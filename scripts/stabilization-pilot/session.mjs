@@ -8,6 +8,36 @@ import { version, map, source, tick, session, ready, evidence, traceRows, bounda
 
 const readme = 'Diagnostic evidence only. No qualification or hidden-state restore.';
 const now = () => performance.now();
+// One common semantic sample per completed external tick in L2. The reference
+// adapter must project its own state with the same units and actor identities.
+export function sourceSample(config,s,index,inputs,effective) {
+  const {walker,driving}=s.game, m=s.taxi_mission.runtime, r=s.trams.runtime;
+  return {version,index,tick:tick(s),clock:s.progress.clock,rng:session(s),
+    environment:config.environment,world:{map:config.map,start:config.start,profile:config.profile,
+      money:s.progress.money,driving,taxi:s.taxi.state,destination:s.taxi.destination,
+      metres:s.taxi.metres,job:m.id,served:m.tram_shift?.served??null,pay:m.pay,
+      goal:s.satnav.goal?.point??null,arrivals:s.satnav.arrivals},
+    actors:{walker:[walker.x,walker.y,walker.h],tram:r.vehicle,doors:r.passengers.doors,
+      cab:s.taxi.agent?.id??null,initial:config.actors,
+      traffic:digest(s.traffic.poses.map(a=>[a.id,a.class,a.transform.origin,a.h,a.loose])),
+      trams:digest(r.actors.map(a=>[a.id,a.kind,a.speed]))},
+    inputs,effective};
+}
+export async function send(driver,cmd) {
+  const result=await driver.call(cmd);
+  assert(!result.error, String(result.error));
+  // Save acknowledges the request with only { save }. Polling remains mandatory.
+  if(cmd.op!=='save') return result;
+  assert(result.save,'missing save acknowledgement');
+  const status=await driver.call({op:'status'});
+  assert(!status.error,String(status.error));
+  return status;
+}
+export function routeRecord(route) {
+  const bytes=Buffer.byteLength(JSON.stringify(route));
+  assert(bytes<=2*1024*1024,'oversized route');
+  return {bytes,sha256:digest(route)};
+}
 export function validate(config) {
   assert.equal(config.map,map);
   assert.equal(config.source,source);
@@ -33,17 +63,18 @@ export async function execute(config, driver, out, journey, baseline=null) {
   if(config.replay) assert(baseline, 'missing replay receipt');
   if(baseline) {
     assert.equal(config.level,'L2');
+    assert.equal(baseline.config.level,'L2','need a matched uninterrupted single-step baseline');
     assert.equal(baseline.version,version);
     assert.deepEqual(baseline.conditions,conditions(config));
     assert(!baseline.gaps.length && baseline.marks.length>0, 'incomplete replay baseline');
   }
   mkdirSync(out); // exclusive run directory, never overwrite a failed receipt
   const started=now(), inputs=[], effective=[], marks=[], gaps=[], stages=[];
-  let s, first=null, setup=null, stage='initial', attempt=0, sim=0;
+  let s, first=null, setup=null, stage='initial', attempt=0, sim=0, sampled=0;
   const save=(file,v)=>writeFileSync(join(out,file),JSON.stringify(v)+'\n',{flag:'wx'});
   const log=(file,v)=>appendFileSync(join(out,file),JSON.stringify(v)+'\n');
   const summary={version,conditions:conditions(config),config,marks,gaps,stages,
-    diagnostic:readme, outcome:unresolved,cause:unresolved, completed:false};
+    diagnostic:readme, outcome:unresolved,cause:unresolved, completed:false,journeyExercised:false};
   save('manifest.json',config);
   function stageAt(name) {
     stage=name;
@@ -57,7 +88,8 @@ export async function execute(config, driver, out, journey, baseline=null) {
       draws:session(state).draws, commands:inputs.length, samples:effective.length};
     marks.push(entry);
     log('boundaries.jsonl',entry);
-    if(baseline) compareCheckpoint(entry,baseline.marks[marks.length-1]);
+    if(baseline && marks.length<=baseline.marks.length)
+      compareCheckpoint(entry,baseline.marks[marks.length-1]);
   };
   async function call(cmd) {
     const before=s?.trams?.time?.world_steps;
@@ -65,22 +97,25 @@ export async function execute(config, driver, out, journey, baseline=null) {
     if(mutates) {
       const row={tick:before,cmd};
       log('commands.jsonl',row);
-      if(baseline) assert.deepEqual(row,baseline.inputs[inputs.length], 'command divergence at '+before);
+      if(baseline && marks.length<baseline.marks.length) assert.deepEqual(row,baseline.inputs[inputs.length], 'command divergence at '+before);
       inputs.push(row);
     }
-    const result=await driver.call(cmd);
-    assert(!result.error, String(result.error));
-    s=result;
-    if(stage==='initial' && !ready(s)) return s;
+    s=await send(driver,cmd);
+    if((stage==='initial'||stage==='reload') && cmd.op==='status' && !ready(s)) return s;
     verifySession(session(s));
     if(cmd.op==='step'||cmd.op==='pad_step') {
       const b=s.batch;
       assert(Number.isInteger(b?.completed) && b.completed>=0 && b.completed<=cmd.count);
       const rows=traceRows(s);
       sim+=rows.length;
+      if(config.level==='L2' && rows.length) {
+        assert.equal(rows.length,1);
+        log('source.jsonl',sourceSample(config,s,sim,inputs.slice(sampled),rows[0].controls));
+        sampled=inputs.length;
+      }
       for(const row of rows) {
         const sample={index:effective.length, ...row};
-        if(baseline) {
+        if(baseline && marks.length<baseline.marks.length) {
           const diff=firstDifference([baseline.effective[sample.index]],[sample]);
           if(diff) {
             first={...diff,index:sample.index,stage};
@@ -104,7 +139,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
     const until=now()+60000;
     while(count>0) {
       assert(now()<until,'held at '+tick(s));
-      await call({op:'step',dt:1/60,count:Math.min(count,12),input});
+      await call({op:'step',dt:1/60,count:Math.min(count,config.level==='L2'?1:12),input});
       count-=s.batch.completed;
       if(!s.batch.completed) {
         log('holds.jsonl',evidence(s));
@@ -130,22 +165,27 @@ export async function execute(config, driver, out, journey, baseline=null) {
     await poll(ready,100000);
     assert.equal(s.progress.clock,config.clock,'initial clock');
     assert.equal(s.native_build.commit,config.build);
-    assert(!s.game.driving&&!s.game.boarding.play&&!s.trams.runtime.vehicle);
+    assert(!s.game.driving&&!s.game.boarding.play&&s.trams.runtime.vehicle==null);
+    assert(s.physics.r2_requested && s.physics.r2_ready,'authentic R2 dependency missing');
+    if(config.level==='L2') log('source.jsonl',sourceSample(config,s,0,[],{}));
     mark('initial',s);
     setup=now()-started;
     summary.receipt=await journey({call,step,mark,shot,poll,stage:stageAt,config,
-      get current(){return s;}, recordWalkRoute:r=>({routeHash:digest(r)})});
+      get current(){return s;}, recordWalkRoute:r=>{
+        const proof=routeRecord(r);
+        log('routes.jsonl',{...proof,route:r});
+        return proof;
+      }});
     mark('end',s);
     if(baseline) {
-      assert.equal(marks.length,baseline.marks.length);
-      assert.equal(inputs.length,baseline.inputs.length);
-      assert.equal(effective.length,baseline.effective.length);
+      assert(marks.length>=baseline.marks.length);
+      summary.prefixCheckedThrough=baseline.marks.at(-1).name;
       assert.equal(gaps.length,0);
     }
     summary.completed=true;
     summary.journeyExercised=!summary.receipt?.variant;
     summary.outcome=normal;
-    summary.cause=null;
+    summary.cause=summary.receipt?.variant==='accident'?unresolved:null;
   } catch(error) {
     if(s) save('failed-state.json',s);
     summary.firstDivergence=first??{stage,tick:s&&tick(s),command:inputs.at(-1),
@@ -164,6 +204,6 @@ export async function execute(config, driver, out, journey, baseline=null) {
   return summary;
 }
 export function conditions(c) {
-  const {level,replay,runner,...common}=c;
+  const {level,replay,runner,through,...common}=c;
   return common;
 }

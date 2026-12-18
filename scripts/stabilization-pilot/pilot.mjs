@@ -9,21 +9,31 @@ import { verifySession } from '../rust-replay-checkpoint.mjs';
 
 const read = file=>JSON.parse(readFileSync(file,'utf8'));
 const lines = file=>readFileSync(file,'utf8').trim().split(/\r?\n/).filter(Boolean).map(JSON.parse);
-export function receipt(dir) {
+export function receipt(dir,through) {
   const result=read(join(dir,'result.json'));
   assert.equal(result.version,version);
   const inputs=lines(join(dir,'commands.jsonl'));
   const effective=lines(join(dir,'effective.jsonl'));
-  assert.equal(result.metrics.commands,inputs.length);
-  assert.equal(result.metrics.completedSteps,effective.length);
-  assert(result.completed && !result.gaps.length,'requires a complete traced run');
+  assert(!result.config.replay,'reference must be uninterrupted');
+  if(through) {
+    const index=result.marks.findIndex(m=>m.name===through);
+    assert(index>=0,'reference did not exercise requested boundary');
+    result.marks=result.marks.slice(0,index+1);
+    const last=result.marks.at(-1);
+    assert(inputs.length>=last.commands && effective.length>=last.samples);
+  } else {
+    assert(result.completed,'need a named earlier boundary for a failed receipt');
+    assert.equal(result.metrics.commands,inputs.length);
+    assert.equal(result.metrics.completedSteps,effective.length);
+  }
+  assert(!result.gaps.length,'requires a complete control trace');
   return {...result,inputs,effective};
 }
 
 export async function pilot(config,driver,out,reference) {
   assert.equal(typeof driver.call,'function');
   assert.equal(!!config.replay,!!reference);
-  return execute(config,driver,out,journeys[config.pilot],reference?receipt(reference):null);
+  return execute(config,driver,out,journeys[config.pilot],reference?receipt(reference,config.through):null);
 }
 
 // Called by the owner after normal launch, identity verification and game lock.

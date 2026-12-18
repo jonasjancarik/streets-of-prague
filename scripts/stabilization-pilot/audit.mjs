@@ -1,0 +1,77 @@
+// Run independent checks on preserved evidence without promoting a partial journey.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { observeTramShift } from '../rust-tram-shift-check.mjs';
+import { approach, distance, evidence, tick, normal, unresolved, source, map, version } from './oracle.mjs';
+
+export function audit(kind,dir) {
+  const read=name=>JSON.parse(readFileSync(join(dir,name+'.json'),'utf8'));
+  const last=read('last'), result=read('result');
+  assert(result.error,'expected a preserved failed receipt');
+  const base={version,kind,dir,level:'L1 offline analysis of incomplete integrated attempt',
+    source,map,build:last.native_build.commit,tick:tick(last),clock:last.progress.clock,
+    originalWallMs:result.elapsed,setupMs:null,matchedReplay:false,qualification:false,
+    actualRng:last.random_streams??null,draws:last.settings.graphics.population.random_draws,
+    controlsComplete:false,receipt:result.error.split('\n')[0]};
+  if(kind==='meterwait') {
+    const s=read('kerb'), w=s.game.walker, agent=s.taxi.agent;
+    assert.equal(s.taxi.state,'Waiting');
+    assert.equal(s.game.view,'eye');
+    assert.equal(agent.stop_edge,agent.route_edge);
+    assert(agent.final && agent.left<2 && agent.speed<.5);
+    const bearing=Math.atan2(agent.y-w.y,agent.x-w.x);
+    const step=readFileSync(join(dir,'timeline.jsonl'),'utf8').trim().split(/\r?\n/)
+      .map(JSON.parse).find(x=>x.label==='step' && x.tick>tick(s));
+    assert(step);
+    const [x,y]=step.position;
+    const projected=(x-w.x)*(agent.x-w.x)+(y-w.y)*(agent.y-w.y);
+    assert(projected<0,'first observed displacement was not away');
+    return {...base,outcome:'test defect',cause:'test defect',exercised:'kerb only',
+      edge:agent.stop_edge,station:agent.station,left:agent.left,before:tick(s),after:step.tick,
+      bearing,heading:w.h,approach:approach(s),initial:distance(w,agent),
+      final:distance(last.game.walker,last.taxi.agent),
+      next:'ce295e034 main.ts eye-relative controls, replay approach and interact under 7 m'};
+  }
+  if(kind==='meterpointer') {
+    const frames=readFileSync(join(dir,'queue.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
+    const i=frames.findIndex(x=>!x.agent);
+    assert(i>0);
+    const {agent,tick:before}=frames[i-1];
+    const same=x=>x?.slot===agent.id.slot && x.generation===agent.id.generation;
+    assert.equal(last.taxi.state,'Off');
+    assert.equal(last.taxi.note,'Your taxi had an accident on the way');
+    assert(last.motion.poses.some(p=>p.loose && same(p.id)));
+    assert(!last.traffic.poses.some(p=>same(p.id)));
+    const contact=last.physics.r2.contacts.find(x=>same(x.source));
+    return {...base,outcome:normal,cause:unresolved,before,after:frames[i].tick,
+      edge:agent.stop_edge,station:agent.stop_station,id:agent.id,contact:contact?.key,
+      exercised:'incoming cab lost',next:'trace per-tick impact and removal, repeat original queue separately'};
+  }
+  assert.equal(kind,'castlerun');
+  const offer=read('tram-shift-source-offer'), m=offer.taxi_mission.runtime;
+  const state={before:{money:offer.progress.money,done:m.progress.tram_done,
+    taxi_done:m.progress.done,earned:m.progress.earned,failed:m.progress.failed,
+    standing:offer.taxi_mission.progress},stops:[],paid:0,run:read('tram-shift-stop-1').taxi_mission.runtime.run};
+  const closures=[];
+  for(let i=1;i<=4;i++) {
+    const s=read('tram-shift-stop-'+i);
+    assert.equal(observeTramShift(state,s),false);
+    assert.equal(state.stops.length,i);
+    closures.push({tick:tick(s),...state.stops.at(-1),accrued:state.paid});
+  }
+  assert.equal(observeTramShift(state,last),false);
+  assert.equal(state.stops.length,4);
+  const sealed=readFileSync(join(dir,'sealed.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
+  const holds=sealed.filter(x=>x.tick===tick(last));
+  const missing=evidence(last).missing;
+  assert(holds.length>1 && missing.length);
+  assert(!last.physics.ready && last.physics.held_source_prefix);
+  return {...base,outcome:'confirmed game defect',cause:unresolved,exercised:'four closures',
+    closures,missing,holdSamples:holds.length,holdMs:holds.at(-1).now-holds[0].now,
+    streamingMissing:last.streaming.required_missing, next:'trace first required ticket through Scene installation and prefix release'};
+}
+
+if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href)
+  console.log(JSON.stringify(audit(process.argv[2],process.argv[3]),null,2));
