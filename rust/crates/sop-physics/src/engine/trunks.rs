@@ -321,17 +321,22 @@ fn grid_range(clip: [f64; 4], work: &mut usize) -> (u64, usize, usize) {
 // A coarse, closed cover of all swept bodies for certified standing
 // instances. Wrap aliases add candidates only. One extra metre beyond
 // the certified radius covers arithmetic padding at map coordinates.
-fn contact_windows(bodies: &[Bounds], work: &mut usize) -> Result<Windows, Error> {
-    let mut cover = [0; GRID_ROWS / 4];
+use sop_world::standing_trees::CONTACT_RADII;
+type ContactWindows = [u64; GRID_ROWS * CONTACT_RADII.len()];
+
+fn contact_windows(bodies: &[Bounds], work: &mut usize) -> Result<ContactWindows, Error> {
+    let mut cover = [0; GRID_ROWS * CONTACT_RADII.len()];
     *work += cover.len();
-    for b in bodies {
-        let (columns, first, count) = grid_range([
-            b.min.x - 16., b.min.z - 16., b.max.x + 16., b.max.z + 16.,
-        ], work);
-        *work += count;
-        if *work > 65536 { return Err(Error::Limit); }
-        for offset in 0..count {
-            cover[((first + offset) % GRID_ROWS) / 4] |= columns;
+    for (rows, r) in cover.as_chunks_mut::<GRID_ROWS>().0.iter_mut().zip(CONTACT_RADII) {
+        for b in bodies {
+            let (columns, first, count) = grid_range([
+                b.min.x - r, b.min.z - r, b.max.x + r, b.max.z + r,
+            ], work);
+            *work += count;
+            if *work > 65536 { return Err(Error::Limit); }
+            for offset in 0..count {
+                rows[(first + offset) % GRID_ROWS] |= columns;
+            }
         }
     }
     Ok(cover)

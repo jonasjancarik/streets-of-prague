@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1126 Narrow standing tree contact searches across dense park sweeps (18 Dec 2026)
+
+R1125A on the pinned beta stopped during the Vinohrady night walk at tick 1377. The exact 55 swept bounds reproduced the refusal on tree 387 of tile (63,62) at 65,537 work units. Certified instances now select a 6 m or 16 m closed sweep cover on 16 × 8 m cells. Uncertified rows retain the complete query. The replay bills both bands and all 10,338 rows at 51,037 of 65,536 units with nine required trees and no unsupported rows. Independent full queries found no required contact among filtered rows. This checks selection only. Retest the walk, crowded routes and streaming transitions on the frozen candidate before relying on prior contact evidence.
+
 ## R1125 Render the surveyed Žižkov skyline and weather-driven night lighting (18 Dec 2026)
 
 R1124A beta retests showed water on P2 across automatic High to Medium replacement, working Smíchov map click guidance and cancellation, and a pedal boat round trip. Opposite-bank rectangular gaps remain despite continuous wall geometry. Taxi pickup and patrol chase stalled in traffic. Added the ce295e034 tower GLB, far view gated by actual near draws, night washes, obstruction lights, beam and cloud illumination to the existing native skyline pass, map handoff, device recovery accounting and Windows full asset list. Strict native and WebAssembly checks, six test targets compiled and the tower asset and WGSL test passed. Optimized gameplay and visual checks pending. No qualification.

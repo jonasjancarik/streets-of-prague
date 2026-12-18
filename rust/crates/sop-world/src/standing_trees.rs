@@ -92,9 +92,10 @@ pub struct Stats {
     pub occupancy_cells: usize,
     pub preparation_cap: usize,
 }
-// A 16 x 32 m cell on a wrapping horizontal grid. Only certify instances
-// whose full contact envelope fits within 15 m for both unit wood extents.
-// Larger templates or unbounded instances always use the full query.
+// Each band occupies 128 rows of 64 wrapping 16 x 8 m cells.
+// Leave one metre beyond the certified envelope for query padding.
+pub const CONTACT_RADII: [f64; 2] = [6., 16.];
+
 fn contact_cell(m: &[f32; 16], outline: Option<&[f32; 8]>) -> Option<u16> {
     let outline = outline?;
     if !m.iter().chain(outline).all(|v| v.is_finite())
@@ -106,10 +107,12 @@ fn contact_cell(m: &[f32; 16], outline: Option<&[f32; 8]>) -> Option<u16> {
     let span = |i: usize| f64::from(m[i]).abs() + f64::from(m[i + 8]).abs();
     // The maximum row sum also bounds each column length by twice that
     // sum. Thus the Source circle, break reach and 0.086 stem fit too.
-    if wide * span(0).max(span(2)) + 0.1 > 15. { return None; }
+    let span = span(0).max(span(2));
+    let radius = (wide * span + 0.1).max(0.75 + 0.12 * span);
+    let band = CONTACT_RADII.iter().position(|&r| radius <= r - 1.)? as u16;
     let x = (m[12] / 16.).floor() as i64;
-    let z = (m[14] / 32.).floor() as i64;
-    Some(((z as u16 & 31) << 6) | (x as u16 & 63))
+    let z = (m[14] / 8.).floor() as i64;
+    Some(((band * 128 + (z as u16 & 127)) << 6) | (x as u16 & 63))
 }
 
 struct Fall {
