@@ -840,7 +840,7 @@ mod tests {
             {"id":"bc","u":"b","v":"c","pts":[[32.,0.],[32.,8.]],"hw":"footway","width":2,"name":"Říční"}
         ])).unwrap();
         let _batch = graph.add_batch(edges).unwrap();
-        let spot = |[x, y]| WalkSpot { x, y, level: None };
+        let spot = |[x, y]: [f64; 2]| WalkSpot { x, y, level: None };
         let start = [0., 0.];
         let pin = [45.5, 8.];
         let mut search = WalkingSearch::new(spot(start), spot(pin), SearchLimits::default()).unwrap();

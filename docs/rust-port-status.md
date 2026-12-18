@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R1192 Release the completed Original retirement wait and integrate bounded guidance (19 Dec 2026)
+
+Stored Character only, no game saves, fixed launch and genuine Start/Setup. Auto control paid 50 Kč once, stable through 4613 (setup/prefix/continuation/total 59.708/75.290/120.054/256.199 s). Replay 58.836/74.700/4.559/139.202 matched through destination including seated revision 335. At 1740 replay held for parking while control reached 1744. Replay switched Ultra→High, 500→400 m. Causality remains open. Including the picker series, three matches of three preboarding prefixes, zero paid replay completions. No snapshot or speedup.
+
+Fixed Ultra 500 m is a separate control. Pickup at 1553 with 109 colliders and no pending cook. At 6110→6111 original was towed after standing 60.5 s. Real retirement and contact acknowledgement completed, but r2_consumer_wait incorrectly retained actual_source_loose_original_retirement. Full verifier rejected a prefix without pending frame. 327.229 s total, 68.288 s setup, 73.510 s to boarding after setup and 184.030 s attempted continuation. Confirmed stale native wait after completion, independent of taxi delay 21 m short. Retest exact retirement and ride. R1192 releases this consumer wait only at the completed Source tail under the existing exact epoch, solve sequence and ACK checks. Pending contact or presolve still holds. All 13 focused tests passed after supplying the CLI fixture’s required tram dependencies and annotating the walk test coordinates. Offline pilot 79/79 passed.
+
+Integrated native_satnav through 481e4b8a8. Preserve full base rows, retain guidance slots in crowded panels, keep distinguishing street and district endings and avoid splitting Czech combining marks. Ordinary caller ≤14 base rows. Verify bilingual pointer, speech and overlays at overhead and pedestrian eye height.
+
+R1191A 0b8ea3362 e1f651db beta-1fc762a18d6a, L2 platprefcontrol-1797633840085, platprefreplay-1797634102722, platultracontrol-1797634308770. See initial-preference.json, trial/result.json, trial/batch-trace.jsonl and last.json.
+
 ## R1191 Pace replay redraws across real worker completions (18 Dec 2026)
 
 R1190A two paid controls in three starts, zero accepted replays of two. Unfocused attempt timed out at 203.830 s without input. Random character control setup/prefix/continuation/outer seconds 61.815/83.301/148.750/295.007, replay rejected at zero after 62.867 (different avatar and generations). Explicit female-adult-08 via picker 60.879/82.727/120.182/264.908, replay rejected at zero after 62.871 (generations only). Both cab 13:1 waiting at 1613, payment 50 Kč once plus 120 frames, exits at 5270 and 4646. Five attempts 889.483 s. No snapshot, speedup or qualification.

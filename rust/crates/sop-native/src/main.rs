@@ -15492,7 +15492,9 @@ mod startup_tests {
     #[test]
     fn startup_observer_tracks_only_committed_session_consumers() {
         let args = ["sop-native","--scripted","--mute","--test-port","17001",
-                    "--test-replay-trace","--trams","--stream","--test-initial-time-ms","1796731200000",
+                    "--test-replay-trace","--trams","--stream","--traffic","--crowd","--cycles",
+                    "--source-atmosphere","--near-traffic-cache","cars.bin","--police",
+                    "--tram-model-cache","trams.bin","--test-initial-time-ms","1796731200000",
                     "--test-render-hz","60","--test-startup-publications","1024"];
         let initial = Options::try_parse_from(args).unwrap().initial_session_random();
         let mut plain = Options::try_parse_from(["sop-native"]).unwrap().initial_session_random();

@@ -632,7 +632,7 @@ impl State {
     /// Only these completed Source consumers may release their own wait. The
     /// physical/support readiness and all other consumer holds remain intact.
     pub fn finish_source_tail_wait(&mut self,scope:(u64,u64))->Result<()> {
-        if !matches!(self.r2_consumer_wait,Some("actual_source_crowd_place"|"actual_police_air_source_surface_or_picture"|"actual_refuse_source_prefix"|"actual_medical_source_prefix"|"actual_fire_source_prefix")){return Ok(());}
+        if !matches!(self.r2_consumer_wait,Some("actual_source_crowd_place"|"actual_source_loose_original_retirement"|"actual_police_air_source_surface_or_picture"|"actual_refuse_source_prefix"|"actual_medical_source_prefix"|"actual_fire_source_prefix")){return Ok(());}
         ensure!(self.r2_requested&&scope.0==self.epoch&&scope.1>0&&self.before.is_none(),"completed Source consumer actual epoch/phase");
         let scene=self.scene.as_deref().context("completed Source consumer Scene absent")?;
         ensure!(scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("completed Source consumer stamp: {e:?}"))?==scope
