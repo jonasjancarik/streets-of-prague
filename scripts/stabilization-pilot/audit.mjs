@@ -9,6 +9,7 @@ import { approach, distance, evidence, tick, normal, unresolved, source, map, ve
 export function audit(kind,dir) {
   const read=name=>JSON.parse(readFileSync(join(dir,name+'.json'),'utf8'));
   const last=read('last'), result=read('result');
+  assert(read('beta-launch').map.includes(map),'receipt map does not match beta');
   assert(result.error,'expected a preserved failed receipt');
   const base={version,kind,dir,level:'L1 offline analysis of incomplete integrated attempt',
     source,map,build:last.native_build.commit,tick:tick(last),clock:last.progress.clock,

@@ -13,6 +13,7 @@ const now = () => performance.now();
 export function sourceSample(config,s,index,inputs,effective) {
   const {walker,driving}=s.game, m=s.taxi_mission.runtime, r=s.trams.runtime;
   return {version,index,tick:tick(s),clock:s.progress.clock,rng:session(s),
+    transit:s.random_streams.transit,entropy:s.random_streams.place_entropy,
     environment:config.environment,world:{map:config.map,start:config.start,profile:config.profile,
       money:s.progress.money,driving,taxi:s.taxi.state,destination:s.taxi.destination,
       metres:s.taxi.metres,job:m.id,served:m.tram_shift?.served??null,pay:m.pay,
@@ -22,6 +23,20 @@ export function sourceSample(config,s,index,inputs,effective) {
       traffic:digest(s.traffic.poses.map(a=>[a.id,a.class,a.transform.origin,a.h,a.loose])),
       trams:digest(r.actors.map(a=>[a.id,a.kind,a.speed]))},
     inputs,effective};
+}
+// The same read-only projection is available to an external baseline recorder.
+export function requireStatus(s) {
+  assert(s.random_streams?.session,'missing status.random_streams.session; capture metadata alone cannot support replay');
+  verifySession(session(s));
+}
+export function initialProjection(s) {
+  requireStatus(s);
+  const w=s.game.walker;
+  return {clock:s.progress.clock,tick:tick(s),seeded:s.random_streams,
+    walker:[w.x,w.y,w.h],money:s.progress.money,build:s.native_build,view:s.game.view,
+    physics:s.physics.r2_requested,traffic:digest(s.traffic.poses),crowd:digest(s.crowd.state),
+    trams:digest(s.trams.runtime.actors),mission:digest(s.taxi_mission.runtime),
+    taxi:digest(s.taxi),installed:digest(s.physics.installed)};
 }
 export async function send(driver,cmd) {
   const result=await driver.call(cmd);
@@ -48,10 +63,12 @@ export function validate(config) {
     assert(config[k] != null && config[k] !== '', 'missing ' + k);
   assert(Number.isFinite(config.clock));
   assert(['original','pilot'].includes(config.runner));
+  assert(Array.isArray(config.suppressed));
   if(config.level==='L1') assert(config.suppressed.every(x=>typeof x==='string' && x.length));
   assert.equal(config.isolatedProfile,true,'requires a disposable isolated save profile');
   assert.equal(config.ordinaryStart,true);
-  assert(Array.isArray(config.suppressed));
+  if(config.through) assert(config.replay);
+  if(config.level==='L2') assert(!config.through || typeof config.through==='string');
   if(config.level!=='L1') assert.equal(config.suppressed.length,0);
   assert(config.level==='L2'||!config.replay);
 }
@@ -102,7 +119,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
     }
     s=await send(driver,cmd);
     if((stage==='initial'||stage==='reload') && cmd.op==='status' && !ready(s)) return s;
-    verifySession(session(s));
+    requireStatus(s);
     if(cmd.op==='step'||cmd.op==='pad_step') {
       const b=s.batch;
       assert(Number.isInteger(b?.completed) && b.completed>=0 && b.completed<=cmd.count);
@@ -163,6 +180,9 @@ export async function execute(config, driver, out, journey, baseline=null) {
   }
   try {
     await poll(ready,100000);
+    summary.initial=initialProjection(s);
+    if(baseline) assert.deepEqual(summary.initial,baseline.initial,'initial world differs');
+    if(config.initial) assert.deepEqual(summary.initial,config.initial,'declared world differs');
     assert.equal(s.progress.clock,config.clock,'initial clock');
     assert.equal(s.native_build.commit,config.build);
     assert(!s.game.driving&&!s.game.boarding.play&&s.trams.runtime.vehicle==null);
@@ -177,6 +197,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
         return proof;
       }});
     mark('end',s);
+    if(config.level==='L2') assert.equal(gaps.length,0,'untraced control frames in L2');
     if(baseline) {
       assert(marks.length>=baseline.marks.length);
       summary.prefixCheckedThrough=baseline.marks.at(-1).name;
@@ -204,6 +225,6 @@ export async function execute(config, driver, out, journey, baseline=null) {
   return summary;
 }
 export function conditions(c) {
-  const {level,replay,runner,through,...common}=c;
+  const {level,replay,runner,through,initial,...common}=c;
   return common;
 }

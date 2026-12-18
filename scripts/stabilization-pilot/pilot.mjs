@@ -71,6 +71,8 @@ export function compareRuns(rows) {
     assert.equal(r.version,version);
     assert.deepEqual(r.conditions,rows[0].conditions,'unmatched conditions');
     assert.equal(r.config.level,rows[0].config.level);
+    assert(r.initial && rows[0].initial,'missing actual initial projection');
+    assert.deepEqual(r.initial,rows[0].initial,'initial world differs');
     assert(!r.config.replay);
     const key=r.config.runner;
     assert(['original','pilot'].includes(key));
@@ -82,7 +84,7 @@ export function compareRuns(rows) {
       assert(Number.isFinite(r.metrics[k])&&r.metrics[k]>=0);
       a[k].push(r.metrics[k]);
     }
-    a.signatures.push(r.marks?.length ? digest(r.marks) : null);
+    a.signatures.push(r.marks?.length ? digest({completed:r.completed,marks:r.marks,first:r.firstDivergence??null}) : null);
   }
   assert(result.original && result.pilot);
   for(const a of Object.values(result)) {

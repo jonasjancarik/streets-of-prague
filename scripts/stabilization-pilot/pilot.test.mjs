@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { approach, boarding, checkArrival, checkReload, traceRows, fare, boundary,
   source, map, version } from './oracle.mjs';
-import { validate, conditions, routeRecord, send } from './session.mjs';
+import { validate, conditions, routeRecord, send, requireStatus } from './session.mjs';
 import { compareRuns, compareSource } from './pilot.mjs';
 import { journeys, riding, settlement, persist } from './journeys.mjs';
 import { observeTramShift, selfTestShift } from '../rust-tram-shift-check.mjs';
@@ -168,11 +168,12 @@ test('first source divergence and missing samples are explicit',()=>{
 });
 
 test('matched comparison excludes failed timings and rejects mismatched starts',()=>{
-  const p={version,conditions:conditions(config),config,marks:[],completed:false,metrics:{runtime_ms:1}};
+  const p={version,initial:{tick:0},conditions:conditions(config),config,marks:[],completed:false,metrics:{runtime_ms:1}};
   const o={...p,config:{...config,runner:'original'}};
   const result=compareRuns([p,o]);
   assert.deepEqual(result.pilot.runtime_ms,[]);
   assert.equal(result.original.repeatable,null);
+  assert.throws(()=>compareRuns([p,{...o,initial:{tick:1}}]));
   assert.throws(()=>compareRuns([p,{...o,conditions:{...p.conditions,clock:0}}]));
 });
 
@@ -265,3 +266,40 @@ test('native save returns a compact acknowledgement, then status must be read',a
   assert.deepEqual(ops,['save','status']);
   await assert.rejects(send({call:async()=>({error:'save failed'})},{op:'save'}),/save failed/);
 });
+
+test('capture-only candidate cannot substitute draw totals for status.random_streams.session',()=>{
+  assert.throws(()=>requireStatus({settings:{graphics:{population:{random_draws:0}}}}),/status.random_streams/);
+  requireStatus({random_streams:{session:rng}});
+  assert.throws(()=>requireStatus({random_streams:{session:{...rng,state:123}}}));
+});
+
+for(const variant of ['cancel','obstruction','accident']) {
+  test('L1 separate taxi '+variant+' does not count as a journey',async()=>{
+    const s=structuredClone(meter), blocker={generation:3,slot:44};
+    s.taxi={state:'Off'};
+    s.pointer_ui={panel:'none'};
+    s.motion={poses:[]};
+    s.traffic={poses:[{id:blocker,transform:{origin:[0,8,2]}}]};
+    const ctx={config:{...config,variant,pickup:{edge:'A',station:4},blocker},
+      mark(){},stage(){},poll:async f=>{assert(f(s));return s;},
+      async call(cmd){
+        if(cmd.op==='pad_step'){
+          if(cmd.buttons===256)s.taxi=s.taxi.state==='Off'?{state:'Menu'}:
+            {state:'Off',note:'Taxi cancelled',agent:null};
+          if(cmd.buttons===8192)s.taxi.selected=1;
+          if(cmd.buttons===1)s.taxi={state:'Coming',agent:{...cab,stop_edge:'A',stop_station:4}};
+          s.batch={completed:1};
+        }
+        return s;
+      },
+      async step(input,n){
+        if(s.taxi.state==='Coming' && n===1 && variant==='accident'){
+          s.taxi={state:'Off',agent:null,note:'Your taxi had an accident on the way'};
+          s.motion.poses=[{id,loose:true}];
+        }
+        if(s.taxi.state==='Coming' && n===60 && variant==='obstruction')s.taxi.state='Waiting';
+        return s;
+      }};
+    assert.equal((await journeys.taxi(ctx)).variant,variant);
+  });
+}
