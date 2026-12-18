@@ -245,6 +245,30 @@ mod tests {
         assert!(zoom_centre(f, [f64::NAN, 0.], 110.).is_err());
     }
     #[test]
+    fn street_hit_radius_tracks_css_pixels_at_both_zoom_limits() {
+        for (width, height, dpr) in [(320, 240, 1.), (641, 961, 1.5), (3440, 1440, 2.)] {
+            for half_height in range(height as f32, dpr, 50.) {
+                let frame = Frame {
+                    owner: 1, width, height, dpr, half_height,
+                    centre: [-4119.27, 2219.78], road_centre: [0.; 2],
+                    me: [0.; 2], heading: 0., selected: None,
+                };
+                let pixel = [0.37 * f64::from(width), 0.41 * f64::from(height)];
+                let point = frame.point(pixel).unwrap().unwrap();
+                let back = frame.pixel(point).unwrap();
+                assert!((back[0] - pixel[0]).hypot(back[1] - pixel[1]) < 1e-8);
+                let world = |x: f64, y: f64| {
+                    let scale = f64::from(dpr);
+                    frame.point([pixel[0] + x * scale, pixel[1] + y * scale]).unwrap().unwrap()
+                };
+                let hit = |y| distance(&[world(-40., y), world(40., y)], point, radius(frame).unwrap());
+                // Source uses a 24 CSS px half-square and half a 24 px stroke.
+                assert!(hit(35.99).is_some());
+                assert!(hit(36.01).is_none());
+            }
+        }
+    }
+    #[test]
     fn hit_area_and_vertex_order_are_separate() {
         let hit = |a, b| distance(&[a, b], [0.; 2], 24.);
         let cross = hit([-200., 0.], [200., 0.]).unwrap();

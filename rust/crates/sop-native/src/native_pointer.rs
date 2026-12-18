@@ -503,7 +503,7 @@ impl App {
         let panel = self.pointer_panel();
         let shift = self.keyboard_keys.contains(&ShiftLeft) || self.keyboard_keys.contains(&ShiftRight);
         let range = match panel {
-            Panel::Audio => matches!(self.audio_settings.selection(), 1..=6 | 9),
+            Panel::Audio => self.audio_settings.volume_item(self.audio_settings.selection()).is_some(),
             Panel::Camera => self.first_person_settings.selection() < 2,
             _ => false,
         };
@@ -924,7 +924,7 @@ impl App {
             };
             // Keep track presses distinct from label presses. Release may
             // move along the same track, but never onto another control.
-            let slider = panel == Panel::Audio && layout.mixer_track(row,item)
+            let slider = panel == Panel::Audio && layout.mixer_track(row,self.audio_settings.volume_item(item).is_some())
                 .is_some_and(|[left,_,right,_]| (left..=right).contains(&x));
             Some(Target {
                 panel,
@@ -1225,7 +1225,7 @@ impl App {
                             && let Some((row,_)) = layout.cell_at(x,y)
                             && let Some(item) = target.item
                             && item == self.audio_settings.selection()
-                            && let Some([left,_,right,_]) = layout.mixer_track(row,item)
+                            && let Some([left,_,right,_]) = layout.mixer_track(row,self.audio_settings.volume_item(item).is_some())
                             && let Some(edit) = self.audio_settings.set_position((x-left)/(right-left),self.audio_preferences.audio())
                         {
                             self.audio_preference(edit)?;
@@ -1489,7 +1489,7 @@ impl App {
                     }
                 }
             }
-            serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"track":item.and_then(|i|layout?.mixer_track(row,i)),"key":target.map(|t|format!("{:?}",t.key)),"decrease":if arrows{span(n.saturating_sub(7),n.saturating_sub(4))}else{None},"increase":if arrows{span(n.saturating_sub(3),n)}else{None},"shortcuts":shortcuts})
+            serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"track":item.and_then(|i|layout?.mixer_track(row,self.audio_settings.volume_item(i).is_some())),"key":target.map(|t|format!("{:?}",t.key)),"decrease":if arrows{span(n.saturating_sub(7),n.saturating_sub(4))}else{None},"increase":if arrows{span(n.saturating_sub(3),n)}else{None},"shortcuts":shortcuts})
         }).collect();
         serde_json::json!({"panel":current,"layout":layout,"street_save":self.street_save_rect(),"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
     }

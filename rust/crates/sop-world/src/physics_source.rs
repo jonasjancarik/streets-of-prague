@@ -246,10 +246,47 @@ impl Prepared {
     /// A render-quality request may replace its prepared World, never its
     /// authoritative Source recipe. Compare exact ordered f64 bits/indices,
     /// including signed zeros and all physical families, without another copy.
-    pub fn same_geometry(&self,other:&Self)->bool {
-        let bits=|a:&[f64],b:&[f64]|a.len()==b.len()&&a.iter().zip(b).all(|(a,b)|a.to_bits()==b.to_bits());
-        Arc::ptr_eq(&self.index,&other.index)&&self.tile==other.tile&&self.source_digest==other.source_digest&&bits(&self.bounds,&other.bounds)&&self.coverage==other.coverage&&self.layers.len()==other.layers.len()
-            &&self.layers.iter().zip(&other.layers).all(|(a,b)|a.kind==b.kind&&a.provenance==b.provenance&&a.level==b.level&&a.role==b.role&&a.degenerate==b.degenerate&&a.bounds.iter().zip(&b.bounds).all(|(a,b)|bits(a,b))&&bits(&a.origin,&b.origin)&&a.positions.len()==b.positions.len()&&a.positions.iter().zip(&b.positions).all(|(a,b)|bits(a,b))&&a.triangles==b.triangles)
+    pub fn same_geometry(&self, other: &Self) -> bool {
+        self.geometry_difference(other).is_none()
+    }
+
+    /// Identify the first failed invariant without logging or copying entire tiles.
+    pub fn geometry_difference(&self, other: &Self) -> Option<(&'static str, Option<Kind>)> {
+        let bits = |a: &[f64], b: &[f64]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(a,b)| a.to_bits() == b.to_bits())
+        };
+        if !Arc::ptr_eq(&self.index, &other.index) || self.tile != other.tile
+            || self.source_digest != other.source_digest || !bits(&self.bounds, &other.bounds)
+        {
+            return Some(("owner, inputs or bounds", None));
+        }
+        for kind in Kind::ALL {
+            if self.coverage(kind) != other.coverage(kind) {
+                return Some(("coverage", Some(kind)));
+            }
+        }
+        for (a,b) in self.layers.iter().zip(&other.layers) {
+            let kind = Some(a.kind);
+            if a.kind != b.kind || a.provenance != b.provenance || a.level != b.level
+                || a.role != b.role || a.degenerate != b.degenerate
+            {
+                return Some(("layer identity or degeneracy", kind));
+            }
+            if !a.bounds.iter().zip(&b.bounds).all(|(a,b)| bits(a,b)) || !bits(&a.origin,&b.origin) {
+                return Some(("layer bounds or origin", kind));
+            }
+            if a.positions.len() != b.positions.len()
+                || !a.positions.iter().zip(&b.positions).all(|(a,b)| bits(a,b))
+            {
+                return Some(("vertices", kind));
+            }
+            if a.triangles != b.triangles {
+                return Some(("triangles", kind));
+            }
+        }
+        let shared = self.layers.len().min(other.layers.len());
+        self.layers.get(shared).or_else(|| other.layers.get(shared))
+            .map(|layer| ("layer count", Some(layer.kind)))
     }
 
     /// Covered map [min_east,min_north,max_east,max_north], not a claim that

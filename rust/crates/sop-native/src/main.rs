@@ -8883,6 +8883,11 @@ impl App {
             }
             return;
         }
+        let (key, repeat) = if !from_pad && !held_elsewhere && state == ElementState::Pressed {
+            self.panel_key(key, repeat)
+        } else {
+            (key, repeat)
+        };
         // Source start screen: the keyboard and controller panel keys reach it
         // first; nothing else (play, F1/F10/F11, pause) acts underneath.
         if self.start.screen.is_open() {

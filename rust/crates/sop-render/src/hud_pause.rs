@@ -125,11 +125,11 @@ fn track([x,y,r,b]: [f32;4]) -> [f32;4] {
 }
 
 impl super::HudLayout {
-    /// Caller supplies the actual mixer item. Scrolling can put either a
+    /// Caller identifies volume controls from the live mixer. Scrolling can put either a
     /// switch or a volume on the same display row.
-    pub fn mixer_track(&self, row: usize, item: usize) -> Option<[f64;4]> {
+    pub fn mixer_track(&self, row: usize, volume: bool) -> Option<[f64;4]> {
         let p = self.pause?;
-        (p.kind == Kind::Audio && p.button(row) && matches!(item, 1..=6 | 9))
+        (p.kind == Kind::Audio && p.button(row) && volume)
             .then(|| track(p.row(row).map(|a| a as f32)).map(f64::from))
     }
 }
@@ -151,9 +151,17 @@ fn option_row(p:&mut Painter<'_>, [x,y,r,b]:[f32;4], text:&str, selected:bool,
         let chip = Font::chip(15.);
         p.text(value,chip,right-8.-chip.width(value),mid+5.,ink);
         let thumb = left+(end-left)*f32::from(n.min(200))/200.;
-        p.rect([left,mid-2.,end-left,4.],ink,0.28);
-        p.rect([left,mid-2.,thumb-left,4.],ink,1.);
-        p.rect([thumb-3.,mid-7.,6.,14.],ink,1.);
+        // Match the Source range accent, retaining contrast on keyboard focus.
+        let accent = [0.83,0.052,0.038];
+        p.rect([left,mid-3.5,end-left,7.],if selected { PAPER } else { [0.86;3] },1.);
+        p.rect([left,mid-3.5,thumb-left,7.],accent,1.);
+        let rim = |i: i32| {
+            let (sin,cos) = (std::f32::consts::TAU * i as f32 / 20.).sin_cos();
+            [thumb + 7.5*cos, mid + 7.5*sin]
+        };
+        for i in 0..20 {
+            super::board::triangle(p, [[thumb,mid],rim(i),rim(i+1)], accent);
+        }
     } else {
         let width=right-x-20.;
         let unit=Font::body(1.,false).width(label)+Font::chip(1.).width(value)*1.2;
@@ -191,8 +199,8 @@ fn sound_buttons_keep_their_semantic_spans() {
         state.update(&rows,w,h).unwrap();
         let l=state.layout().unwrap();
         let [_,y,r,b]=l.row_rect(3).unwrap();
-        assert!(l.mixer_track(3,0).is_none());
-        let [start,_,end,_] = l.mixer_track(3,1).unwrap();
+        assert!(l.mixer_track(3,false).is_none());
+        let [start,_,end,_] = l.mixer_track(3,true).unwrap();
         assert!(start<end && end<r-68.);
         assert_eq!(l.cell_at(start,(y+b)/2.).unwrap().0,3);
         for (offset,start) in [(52.,n-7),(16.,n-3)] {

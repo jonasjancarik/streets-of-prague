@@ -13,8 +13,9 @@ impl HudPlacement {
         let content=lines.get(2..lines.len().saturating_sub(2)).unwrap_or_default();
         let speech=content.iter().take_while(|line|!line.is_empty()).count();
         let objective=content.len().saturating_sub(speech+1);
-        let extra=if objective>0 {11.+1.4*goal*objective as f32} else {0.};
-        let height=name+8.+1.5*body*speech as f32+12.+extra+8.+22.;
+        // Adjacent speech and action margins collapse without an objective.
+        let extra=if objective>0 {11.+1.4*goal*objective as f32+8.} else {0.};
+        let height=name+8.+1.5*body*speech as f32+12.+extra+22.;
         let scale=ratio.min((bottom-top)/height);
         Self {origin:[left,bottom-height*scale],scale,dialogue:Some((right,bottom,compact))}
     }
@@ -84,6 +85,8 @@ fn caption_bounds_follow_portrait_at_both_breakpoints() {
     for (width, compact, x) in [(960,false,252.),(390,true,140.)] {
         let mut hud=super::State::new();
         let p=HudPlacement::mission(&rows,[x,20.,width as f32-36.,600.],compact,1.);
+        // Two speech lines and a single 12px gap before the action.
+        assert_eq!(p.origin[1], if compact {488.} else {464.});
         assert_eq!(hud.update_at(&rows,width,640,Some(p)),Ok(true));
         assert_eq!(hud.update_at(&rows,width,640,Some(p)),Ok(false));
         assert!(hud.vertices().iter().all(|v|v.position[..2].iter().all(|z|z.abs()<=1.)));

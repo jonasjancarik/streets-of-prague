@@ -2,7 +2,7 @@
 //! indices, including the keyboard and controller shortcut footer.
 use super::{
     MAX_COLUMNS, MAX_ROWS, Vertex,
-    board::{INK, PAPER, Painter},
+    board::{INK, PAPER, Painter, triangle},
     typeface::Font,
 };
 
@@ -251,21 +251,6 @@ impl Menu {
                 }
             }
         }
-    }
-}
-
-fn triangle(p: &mut Painter<'_>, points: [[f32; 2]; 3], color: [f32; 3]) {
-    for [x, y] in points {
-        p.out.push(Vertex {
-            position: [
-                2. * x / p.extent.0 as f32 - 1.,
-                1. - 2. * y / p.extent.1 as f32,
-                0.,
-            ],
-            normal: [0., 1., 0.],
-            color,
-            uv: [0.; 2],
-        });
     }
 }
 

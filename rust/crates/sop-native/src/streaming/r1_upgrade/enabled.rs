@@ -352,7 +352,9 @@ impl Work {
             ensure!(tile.world.render_spacing==self.key.spacing,"ground render descriptor lost before publication");
             if self.key.world.upgrade().is_some_and(|w|w.render_spacing!=self.key.spacing||w.render_roof_clutter!=self.key.roof_clutter) && let Some(old)=self.key.physical.as_ref().and_then(Weak::upgrade){
                 let new=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("existing physical source lost")?;
-                ensure!(old.same_geometry(new),"render-only request changed exact authoritative Source geometry");
+                if let Some((reason, kind)) = old.geometry_difference(new) {
+                    anyhow::bail!("render-only request changed exact authoritative Source geometry: {reason} {kind:?}");
+                }
             }
             ensure!(tile.cpu_budget_bytes<=self.permit.bytes(),"Source candidate exceeds its actual worker reservation");
             {let old=self.key.world.upgrade().context("sign old Source World retired")?;ensure!(old.traffic_signs.get().is_none()||tile.world.traffic_signs.get().is_some(),"Source sign candidate lost admitted family; retaining old World");}
