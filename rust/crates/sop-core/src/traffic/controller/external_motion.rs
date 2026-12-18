@@ -124,6 +124,35 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     Ok(station - a.route.station())
 }
 
+/// A physical bus cannot pass through an opposing body during Source's
+/// timed ignore interval. Share the missing lateral clearance before the
+/// noses meet. Measure against each opposing collision circle, including
+/// the overhang through bends. Existing lane, parked-car and merge limits
+/// cap the request, and the ordinary lateral controller still slews it.
+pub(super) fn bus_meeting_offset(
+    along: f64,
+    side: f64,
+    half_length: f64,
+    clearance: f64,
+    current: f64,
+) -> Option<f64> {
+    if along < -half_length || side.abs() > clearance + 0.5 {
+        return None;
+    }
+    // Require right-hand running. Once the circles are abreast, retain
+    // clearance until the tail has passed instead of cutting back early.
+    Some(current + (clearance + side) * 0.5)
+}
+
+#[cfg(test)]
+#[test]
+fn opposing_buses_share_the_missing_width_and_release_after_passing() {
+    assert_eq!(bus_meeting_offset(12., 0., 6., 2.8, 0.), Some(1.4));
+    assert_eq!(bus_meeting_offset(0., -2.8, 6., 2.8, 1.4), Some(1.4));
+    assert_eq!(bus_meeting_offset(-6.1, -2.8, 6., 2.8, 1.4), None);
+    assert_eq!(bus_meeting_offset(5., -4., 6., 2.8, 0.), None);
+}
+
 /// Relative closest approach of two Source collision circles during the
 /// physical braking horizon. Ignore separating pairs and limit straight-line
 /// extrapolation through turns. Stationary queues use the normal gap policy.

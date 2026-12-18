@@ -789,6 +789,8 @@ fn step(
     let right=3.2_f64.min(kerbs.map_or(room_r,|k|k[0]-rel-width/2.).max(0.));
     let nominal=if room_r>=0.{0.}else if room_l+room_r>=0.{room_r}else{(room_r-room_l)/2.};
     let mut meet_slow=false;
+    let physical_bus = migrated && a.bus.is_some() && !edge.is_some_and(|e| e.raw().oneway);
+    let mut meeting = f64::NEG_INFINITY;
     let (mut pieces, mut box_bounds, mut box_margin) = (-1_i64, [0.; 4], 0.);
     let (mut gap, mut blocker) = (f64::INFINITY, None::<Obstacle>);
     let (mut lo, mut hi, mut still_gap, mut still) = (
@@ -843,6 +845,17 @@ fn step(
                     a.speed,
                 )
             });
+        }
+        if physical_bus && o.kind == ObstacleKind::Car
+            && let Some(car) = oc
+            && car.mode == CarMode::Traffic && (car.h - c.h).cos() < -0.85
+            && other.agent(car.key).is_some_and(|b| b.bus.is_some())
+            && let Some(offset) = external_motion::bus_meeting_offset(
+                dx * fx + dy * fy, dx * fy - dy * fx,
+                length / 2. + o.r, width / 2. + o.r + 0.35, a.off,
+            )
+        {
+            meeting = meeting.max(offset);
         }
         let mut lat = (o.x - here.x) * hy - (o.y - here.y) * hx;
         let mut along = (o.x - here.x) * hx + (o.y - here.y) * hy;
@@ -1091,6 +1104,9 @@ fn step(
     let room = lo <= hi && want >= (-left).min(nominal) && want <= right.max(nominal);
     if !room || a.kerb.is_some() || (want < a.off - 0.05 && a.off > -0.3 && oncoming) {
         want = if a.kerb.is_some(){0.}else{a.off};
+    }
+    if room && a.kerb.is_none() && meeting > want {
+        want = want.max(meeting.min(right).min(hi));
     }
     let (mut behind, mut facing, mut in_lane, mut crossing, mut to_left, mut near_siren) = (
         f64::INFINITY,

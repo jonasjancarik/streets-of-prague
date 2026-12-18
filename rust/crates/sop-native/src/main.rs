@@ -8937,6 +8937,9 @@ impl App {
             }
             return;
         }
+        let key = if key == KeyCode::KeyH && (self.pointer.board_help() || self.controls_help.is_open()) {
+            KeyCode::F1
+        } else { key };
         if key==KeyCode::F1 || self.controls_help.is_open() {
             if state==ElementState::Pressed&&!repeat {
                 let action=match key {KeyCode::F1=>Some(sop_app::mvp::ControlsHelpAction::Toggle),KeyCode::KeyD if self.controls_help.credits_open() || self.controls_help.services_open() || self.controls_help.privacy_open() => Some(sop_app::mvp::ControlsHelpAction::Privacy),

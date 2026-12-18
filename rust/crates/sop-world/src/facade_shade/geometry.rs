@@ -645,6 +645,14 @@ fn cells_with_source(
         Some(edges) => source_seam::repair(current, candidates, source_proof, edges, meter)?,
         None => (0, 0.),
     };
+    if edges.is_some() && let Some((index, _)) = step_index.as_ref() {
+        let (cells, area, extra) = restore_source_coverage(
+            current, next, candidates, index, resolve_crossings, meter,
+        )?;
+        seams.0 += cells;
+        seams.1 += area;
+        crossings += extra;
+    }
     let finished = finish_cells(
         current,
         input_ulp,
@@ -769,14 +777,71 @@ fn overlay_candidate(
     covered_only: bool,
     meter: &mut Meter<'_>,
 ) -> Result<usize> {
+    overlay_footprint(ci, candidates, current, next, resolve_crossings, elide_hidden, covered_only, candidates[ci].points, 0, meter)
+}
+
+// After clipping the actual f32 receivers a narrow cell can be left
+// uncovered even when an authenticated pre-cast receiver covers it in
+// full. This occurs at independently triangulated road/kerb boundaries.
+// Replay only that cell, clipping by the recorded f64 footprints while
+// selecting heights on the same final planes as ordinary emission.
+// Partial repairs are discarded, so genuine holes still reach finish_cells.
+fn restore_source_coverage(
+    current: &mut Vec<Cell>, next: &mut Vec<Cell>, candidates: &[GroundTriangle],
+    index: &GroundIndex<'_>, resolve_crossings: bool, meter: &mut Meter<'_>,
+) -> Result<(usize, f64, usize)> {
+    let mut repaired = (0, 0., 0);
+    for slot in 0..current.len() {
+        meter.tick(1)?;
+        let cell = current[slot];
+        if cell.winner.is_some() || current.len() == MAX_CELLS { continue; }
+        let start = current.len();
+        current.push(cell);
+        let mut crossings = 0;
+        for (ci, t) in candidates.iter().enumerate() {
+            meter.tick(1)?;
+            if !t.has_source() { continue; }
+            meter.tick(64)?;
+            let Some(points) = index.source(t)? else { continue; };
+            let [a,b,c] = points;
+            let area = cross([b[0]-a[0], b[2]-a[2]], [c[0]-a[0], c[2]-a[2]]);
+            if !area.is_finite() || area.abs() <= AREA_EPS { continue; }
+            crossings += overlay_footprint(ci, candidates, current, next, resolve_crossings, true, false, points, start, meter)?;
+        }
+        let parts = &current[start..];
+        meter.tick(1 + parts.len() as u64 * 2)?;
+        if parts.is_empty() || parts.iter().any(|c| c.winner.is_none())
+            || (parts.iter().map(|c|c.area().abs()).sum::<f64>() - cell.area().abs()).abs() > AREA_EPS
+        {
+            current.truncate(start);
+            continue;
+        }
+        current[slot] = current.pop().ok_or(Error::Invalid)?;
+        repaired.0 += 1;
+        repaired.1 += cell.area().abs();
+        repaired.2 += crossings;
+    }
+    Ok(repaired)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn overlay_footprint(
+    ci: usize, candidates: &[GroundTriangle], current: &mut Vec<Cell>, next: &mut Vec<Cell>,
+    resolve_crossings: bool, elide_hidden: bool, covered_only: bool,
+    footprint: [[f64;3];3], start: usize, meter: &mut Meter<'_>,
+) -> Result<usize> {
     #[cfg(test)]
     let work_start = meter.work;
     let t = &candidates[ci];
     let mut crossings = 0;
     next.clear();
-    let [a, b, c] = t.points;
+    let [a, b, c] = footprint;
     let sign = cross([b[0] - a[0], b[2] - a[2]], [c[0] - a[0], c[2] - a[2]]).signum();
-    for &cell in current.iter() {
+    if start != 0 {
+        meter.tick(start as u64)?;
+        next.extend_from_slice(&current[..start]);
+    }
+    for &cell in &current[start..] {
         let mut clipped = None;
         let mut outside = [Cell::empty(None); 3];
         let mut outside_count = 0;
@@ -795,7 +860,7 @@ fn overlay_candidate(
                 if overlap.len < 3 {
                     break;
                 }
-                let (yes, no) = split(overlap, t.points[i], t.points[(i + 1) % 3], sign, meter)?;
+                let (yes, no) = split(overlap, footprint[i], footprint[(i + 1) % 3], sign, meter)?;
                 outside[outside_count] = no;
                 outside_count += 1;
                 overlap = yes;
@@ -856,7 +921,7 @@ fn overlay_candidate(
                 if inside.len < 3 {
                     break;
                 }
-                let (yes, no) = split(inside, t.points[i], t.points[(i + 1) % 3], sign, meter)?;
+                let (yes, no) = split(inside, footprint[i], footprint[(i + 1) % 3], sign, meter)?;
                 push(next, no)?;
                 inside = yes;
             }
@@ -1466,6 +1531,9 @@ fn project_piece(
     let raster_proof = if numeric {
         raster_finite_coverage(t,candidates,current,next,input_ulp,combined_quantization,meter)?
     } else { None };
+    // A non-collapsed gap needs the full receiver proof before charging
+    // it against the global quantization limit.
+    let raster_proof = raster_proof.filter(|s| s.cells == 0);
     let raster_direct = raster_proof.is_some();
     let projected = if let Some(proof) = raster_proof { Ok(proof) } else { cells_with_source(
         t, candidates, current, next, input_ulp, resolve_crossings, combined_quantization,

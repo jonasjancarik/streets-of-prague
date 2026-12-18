@@ -1,6 +1,6 @@
 //! Source settings.ts corner controls. Work in CSS pixels, then publish
 //! only the same fitted buttons that were submitted to the street HUD.
-use super::{Buttons, DARK, Layout, MAX_VERTICES, PAPER, Paint, Point, Rect, State};
+use super::{Buttons, Layout, MAX_VERTICES, Paint, Point, Rect, State};
 use std::mem::size_of;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -11,12 +11,14 @@ pub enum Command {
     Map,
     Feedback,
     Credits,
+    Controls,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Fit {
     #[default]
     Label,
+    Board,
     Icons,
     Compact,
     CreditsOnly,
@@ -58,9 +60,17 @@ impl Corners {
         }
     }
 
+    fn credit_font(self) -> super::Font {
+        if self.attribution == Attribution::Full {
+            super::Font::body(11., false)
+        } else {
+            super::Font::body(12., true)
+        }
+    }
+
     fn credit_rect(self) -> Option<Rect> {
         let [w, h] = self.size.map(|x| f64::from(x) / self.scale);
-        let width = f64::from(super::Font::body(12.,true).width(self.credit_text()).ceil());
+        let width = f64::from(self.credit_font().width(self.credit_text()).ceil());
         match self.attribution {
             Attribution::Hidden => None,
             Attribution::Touch => {
@@ -70,7 +80,7 @@ impl Corners {
                     .fold(w - 12., f64::min);
                 Some(Rect(r - width - 18., 12., r, 54.))
             }
-            _ => Some(Rect(12., h - 26., 24. + width, h - 8.)),
+            _ => Some(Rect(12., h - 26., 20. + width, h - 8.)),
         }
     }
 
@@ -165,7 +175,7 @@ impl Corners {
     }
     fn vertex_bound(self) -> usize {
         // Map adds three backing quads and ten strokes.
-        let extra = if self.fit == Fit::Label {
+        let extra = if matches!(self.fit, Fit::Label | Fit::Board) {
             1 + self.label().chars().count() * 55
         } else {
             0
@@ -178,7 +188,7 @@ impl Corners {
         let buttons = if self.fit == Fit::CreditsOnly {
             0
         } else {
-            60 + extra
+            60 + extra + if self.fit == Fit::Board { 18 } else { 0 }
         };
         (buttons + credit) * 6
     }
@@ -209,7 +219,7 @@ impl Corners {
             };
             let r = w - 12. - col as f64 * (s + 6.);
             let t = 12. + row as f64 * (s + 6.);
-            let width = if k == Command::Feedback && self.fit == Fit::Label {
+            let width = if k == Command::Feedback && matches!(self.fit, Fit::Label | Fit::Board) {
                 s + f64::from(super::Font::body(12.,true).width(self.label()).ceil()) + 8.
             } else {
                 s
@@ -217,8 +227,15 @@ impl Corners {
             (k, Rect(r - width, t, r, t + s))
         })
     }
+    fn controls_rect(self) -> Option<Rect> {
+        if self.fit != Fit::Board { return None; }
+        let [w,h] = self.size.map(|v| f64::from(v) / self.scale);
+        let width = if self.cs { 106. } else { 96. };
+        Some(Rect(w - 16. - width, h - 46., w - 16., h - 16.))
+    }
     pub fn hit(self, pixel: Point) -> Option<Command> {
         self.boxes()
+            .chain(self.controls_rect().map(|r| (Command::Controls, r)))
             .chain(self.credit_rect().map(|r| (Command::Credits, r)))
             .find(|(_, r)| r.contains(pixel.map(|x| x / self.scale)))
             .map(|(k, _)| k)
@@ -227,7 +244,7 @@ impl Corners {
         if !hud.valid
             || hud.extent != (self.size[0], self.size[1])
             || !(0.5..=8.).contains(&self.scale)
-            || (self.fit == Fit::Label && self.touch && self.size[0] as f64 / self.scale <= 640.)
+            || (matches!(self.fit, Fit::Label | Fit::Board) && self.touch && self.size[0] as f64 / self.scale <= 640.)
         {
             return false;
         }
@@ -260,7 +277,7 @@ impl Corners {
         true
     }
 }
-const ACCENT: [f32; 3] = [0.91, 0.251, 0.227];
+use super::super::{board::{INK as PAPER, PAPER as DARK}, departures::ACCENT};
 // Square caps and the 24-unit view box from settings.ts.
 impl Paint<'_> {
     fn stroke(&mut self, a: Point, b: Point, width: f64, ink: [f32; 3]) {
@@ -272,14 +289,43 @@ impl Paint<'_> {
         let q = [a[0] - x + y, a[1] - y - x];
         let r = [b[0] + x - y, b[1] + y + x];
         let s = [b[0] + x + y, b[1] + y - x];
-        self.emit([p, q, r, r, q, s], ink, 0.94);
+        self.emit([p, q, r, r, q, s], ink, 0.8);
     }
     fn corner(&mut self, rect: Rect, key: Command, c: Corners) {
         let Rect(l, t, r, b) = rect;
+        if key == Command::Controls {
+            self.rect(rect, DARK, 0.68);
+            self.rect(Rect(l,t,l+4.,b), [0.578,0.018,0.012], 0.85);
+            self.rect(Rect(l+14.,t+6.,l+37.,b-6.), PAPER, 0.3);
+            self.rect(Rect(l+15.,t+7.,l+36.,b-7.), DARK, 0.78);
+            self.caption(Rect(l+14.,t+6.,l+37.,b-6.), "H", PAPER);
+            self.caption(Rect(l+37.,t,r-5.,b), if c.cs {"ovládání"} else {"controls"}, PAPER);
+            return;
+        }
+        if key == Command::Credits && c.attribution == Attribution::Full {
+            let font = c.credit_font();
+            let scale = self.scale.map(|v| v as f32);
+            let mut x = l as f32 + 4.;
+            let y = b as f32 - 5.;
+            let first = self.out.len();
+            for ch in c.credit_text().chars() {
+                if !ch.is_whitespace() {
+                    font.draw_scaled(self.out, scale, ch, [x, y + 1.], [0.;3]);
+                    font.draw_scaled(self.out, scale, ch, [x, y], PAPER);
+                }
+                x += font.advance(ch);
+            }
+            for (i,v) in self.out[first..].iter_mut().enumerate() {
+                v.normal[1] = if i % 12 < 6 { 0.48 } else { 0.6 };
+            }
+            let link = c.credit_text().rsplit_once(" · ").unwrap().1;
+            self.rect(Rect(f64::from(x - font.width(link)), b - 4., f64::from(x), b - 3.), PAPER, 0.6);
+            return;
+        }
         self.rect(Rect(l + 3., t + 3., r + 3., b + 3.), [0.; 3], 0.24);
-        self.rect(rect, PAPER, 0.25);
-        self.rect(Rect(l + 1., t + 1., r - 1., b - 1.), DARK, 0.92);
-        let labelled = key == Command::Feedback && c.fit == Fit::Label;
+        self.rect(rect, PAPER, 0.24);
+        self.rect(Rect(l + 1., t + 1., r - 1., b - 1.), DARK, 0.96);
+        let labelled = key == Command::Feedback && matches!(c.fit, Fit::Label | Fit::Board);
         let center = if labelled {
             l + (b - t) / 2.
         } else {
@@ -298,6 +344,7 @@ impl Paint<'_> {
         };
         let mut line = |x, y, u, v| self.stroke(at(x, y), at(u, v), 1.75, ink);
         match key {
+            Command::Controls => unreachable!(),
             Command::Credits => self.caption(rect, c.credit_text(), PAPER),
             Command::Map => {
                 for (x,y,u,v) in [
@@ -399,6 +446,12 @@ impl crate::Renderer {
                 ..c
             })
             .with_attribution(s, touch, room)?;
+        let board = Corners { fit: Fit::Board, ..c };
+        let c = if s.board.is_some() && c.fit == Fit::Label && !c.touch && touch.is_none()
+            && f64::from(c.size[0]) > 640. * c.scale
+            && f64::from(c.size[1]) > 400. * c.scale
+            && board.vertex_bound() <= room
+        { board } else { c };
         let base = s.vertices.len();
         let mut p = Paint {
             out: &mut s.vertices,
@@ -406,6 +459,9 @@ impl crate::Renderer {
         };
         for (k, r) in c.boxes() {
             p.corner(r, k, c);
+        }
+        if let Some(rect) = c.controls_rect() {
+            p.corner(rect, Command::Controls, c);
         }
         if let Some(rect) = c.credit_rect() {
             p.corner(rect, Command::Credits, c);

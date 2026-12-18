@@ -41,6 +41,7 @@ impl Target {
             Corner::Map => KeyCode::KeyN,
             Corner::Feedback => KeyCode::F1,
             Corner::Credits => KeyCode::KeyC,
+            Corner::Controls => KeyCode::KeyH,
         };
         Self {panel:Panel::None, item:None, key, witness:u64::from(epoch)}
     }
@@ -348,6 +349,9 @@ pub(super) struct State {
 impl State {
     fn layout(&self)->Option<CardWitness>{
         if let Published::Card(l)=self.published {Some(l)} else {None}
+    }
+    pub(super) fn board_help(&self) -> bool {
+        self.corners().is_some_and(|c| c.fit == sop_render::street_touch::corners::Fit::Board)
     }
     fn corners(&self)->Option<Corners>{
         if let Published::Street(c)=self.published {Some(c)} else {None}
@@ -1098,6 +1102,7 @@ impl App {
                         .and_then(|(c,point)|c.hit(point))
                         .filter(|&button|target==Target::corner(button,self.scene_epoch)) {
                         match button {
+                            Corner::Controls=>self.controls_help_action(sop_app::mvp::ControlsHelpAction::Toggle)?,
                             Corner::Settings=>self.pause_action(PauseMenuAction::Toggle,event_loop)?,
                             Corner::Sound=>self.toggle_street_sound(),
                             Corner::Map=>if self.map_available(){ self.pointer_key(KeyCode::KeyN,event_loop); },

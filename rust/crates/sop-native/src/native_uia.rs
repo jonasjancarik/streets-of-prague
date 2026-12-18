@@ -229,6 +229,7 @@ impl MapCue {
 fn corner_label(c: sop_render::street_touch::corners::Corners, point: [f64;2], cs:bool) -> Option<&'static str> {
     use sop_render::street_touch::corners::Command;
     let (en,cz)=match c.hit(point)? {
+        Command::Controls=>("Controls (H)","Ovládání (H)"),
         Command::Credits=>("Map credits and privacy","Poděkování a soukromí"),
         Command::Map=>("Map and directions (N)","Mapa a navigace (N)"),
         Command::Feedback=>("Feedback and web services","Připomínky a webové služby"),

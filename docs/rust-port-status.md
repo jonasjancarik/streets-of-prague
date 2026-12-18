@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1115 Recover verified tram footprints and steer opposing buses apart (18 Dec 2026)
+
+R1114A on deployed beta reached streets via ordinary and random Start, saved a job and drove 223 m across a seam with exit and focus recovery. Two fresh-process restores and one Setup journey exposed receiver rounding at 54_62 and 59_70. Reclip residuals against original double-precision receivers with the same planes, visibility, work and area gates. Both recorded tiles now pass focused replay. Opposing buses stalled before Kobrova over 9124 ticks. Apply kerb-bounded right-hand steering through the existing physical controller. Align district and credit layout with Source and connect stop board help to keyboard, pointer and accessibility. Native and Wasm strict checks and affected test compilation passed before refining the title test. Optimized retest pending. No qualification.
+
 ## R1114 Restore bridge kerb fades and bound dense standing contact searches (18 Dec 2026)
 
 R1113A 0f6ff3e0 on beta-1fc762a18d6a reached streets through ordinary Setup (fresh-1797554193357 and ordinary-1797554268724). Pause resumed before a pending neighbor capture. Job started and manual save completed but throttle alone produced no displacement. Passage support refused at 51_58 and 54_59. Farewalk-1797554318016 hit the 65536 R2 query limit at tick 496 in Skalka. Board and Kobrova exited normally but opposing buses 3 and 19 contacted head-on short of Švandovo divadlo at tick 4350. Restored Source 24 m join depth, padding and distance transform. Certified root cells now reject distant swept bodies conservatively before the existing ordered exact test. Added bus lane and intent observations, matched board ETA accent, measured text and badge size. Twelve world tests and the signed contact grid test passed in r1114b-unit.log. Revalidate all affected grades, contacts and HUD captures. Optimized retest pending. No qualification.
