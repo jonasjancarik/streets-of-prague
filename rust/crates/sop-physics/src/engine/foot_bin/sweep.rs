@@ -99,17 +99,9 @@ impl Sweep {
             // Use the physical displacement relative to unimpeded walking.
             // If also hit by a car, that separate knock has its own consumer.
             // Attribute only the furniture impulse to the walking step.
-            let mixed = b
-                .world
-                .narrow_phase
-                .contact_pairs_with(walker.collider)
-                .any(|pair| {
-                    let other = if pair.collider1 == walker.collider {
-                        pair.collider2
-                    } else {
-                        pair.collider1
-                    };
-                    b.world.colliders[other].parent().is_some_and(|h| {
+            let mixed = b.live_contacts(walker.collider)
+                .any(|(pair, other)| {
+                    other.parent().is_some_and(|h| {
                         !super::super::bridge_opening::released(&b.world.bodies[h])
                     }) && pair.total_impulse_magnitude() > 0.
                 });

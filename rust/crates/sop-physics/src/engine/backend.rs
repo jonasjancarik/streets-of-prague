@@ -157,6 +157,24 @@ impl Backend {
             normal: (at.rotation*hit.normal1).to_array(),
         }))
     }
+    // The narrow phase can still hold an edge after its counterpart
+    // has retired. Only the exact two live generations own a contact.
+    pub(super) fn live_contacts(&self, handle: ColliderHandle)
+        -> impl Iterator<Item = (&ContactPair, &Collider)> + '_
+    {
+        self.world.narrow_phase.contact_pairs_with(handle).filter_map(move |pair| {
+            let other = if pair.collider1 == handle {
+                pair.collider2
+            } else if pair.collider2 == handle {
+                pair.collider1
+            } else {
+                return None;
+            };
+            self.world.colliders.get(handle)?;
+            self.world.colliders.get(other).map(|collider| (pair, collider))
+        })
+    }
+
     pub fn contact(&self, first: Body, second: Body) -> Option<Contact> {
         let pair = self
             .world
@@ -400,6 +418,24 @@ mod tests {
             let rise = world.pose(near).0[1] - original;
             assert!(if mode >= 2 { rise > 0.1 } else { rise < -0.9 }, "{mode}: {rise}");
         }
+    }
+    #[test]
+    fn retired_contact_never_aliases_a_new_collider_before_the_next_solve() {
+        let mut world = Backend::new();
+        let support = floor(&mut world);
+        let body = world.insert_bin([0.3, 0.5, 0.3], [0., 0.5, 0.], [0., 0., 0., 1.]);
+        world.detach(body);
+        for _ in 0..8 { world.step(); }
+        assert!(world.live_contacts(body.collider).any(|(pair, other)|
+            other.parent().is_none() && pair.has_any_active_contact()));
+        world.remove_static(support);
+        assert!(world.live_contacts(body.collider).next().is_none());
+        let next = floor(&mut world);
+        assert_ne!(support, next);
+        assert!(world.live_contacts(body.collider).next().is_none());
+        world.step();
+        assert!(world.live_contacts(body.collider).any(|(pair, _)|
+            pair.collider1 == next || pair.collider2 == next));
     }
     #[test]
     fn rapier_owns_fall_and_sleep_without_render_or_game_clock() {

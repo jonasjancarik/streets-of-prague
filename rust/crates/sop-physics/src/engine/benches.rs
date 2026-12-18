@@ -174,18 +174,9 @@ pub(super) fn prop_landing(backend:&Backend,prop:&Prop,motion:super::prop_impact
     let mut impulse = Vector::ZERO;
     let mut normal = Vector::ZERO;
     let mut speed = 0f64;
-    for pair in backend
-        .world
-        .narrow_phase
-        .contact_pairs_with(prop.body.collider)
-    {
+    for (pair, other) in backend.live_contacts(prop.body.collider) {
         let first = pair.collider1 == prop.body.collider;
-        let other = if first {
-            pair.collider2
-        } else {
-            pair.collider1
-        };
-        if backend.world.colliders[other].parent().is_some() {
+        if other.parent().is_some() {
             continue;
         }
         for manifold in pair.solver_manifolds() {

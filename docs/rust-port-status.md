@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1159 Ignore retired Rapier contact generations during readback (18 Dec 2026)
+
+R1156A stationdrive-1797602102936 exited 101 after tick 9526 in benches.rs:188. The furniture landing reader indexed a missing counterpart. Furniture, loose effects and mixed foot contacts now read only live collider pairs by full handle, preserving Rapier ownership and solve order. Nine backend tests passed including removing and replacing the support before another solve. Native production Clippy and shared wasm check passed. Repeat the drive on the next candidate. The separate metercab contacting-owner refusal remains open.
+
 ## R1158 Enclose spinning chassis corners along standing-contact box axes (18 Dec 2026)
 
 R1153A beta t15shift-1797601185899 served three stops then refused the next batch after tick 26665. Loose garbage truck 8:7 reached 5.024 m radial estimate, 56.63 m/s and 36.27 rad/s. Only on a refused four-wheel radial bound, use the largest world-axis mass-centre translation plus maximum corner chord throughout the tick, saturating at the diameter beyond a half turn. Keep all acceleration, peer and numerical allowances, the 5 m refusal and the real Rapier solve. Both focused geometry tests passed including intermediate truck orientations and an excessive request. Strict production clippy and shared wasm passed. Repeat in game. The cause of the truck speed and spin remains unproven.
