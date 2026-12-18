@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1125 Render the surveyed Žižkov skyline and weather-driven night lighting (18 Dec 2026)
+
+R1124A beta retests showed water on P2 across automatic High to Medium replacement, working Smíchov map click guidance and cancellation, and a pedal boat round trip. Opposite-bank rectangular gaps remain despite continuous wall geometry. Taxi pickup and patrol chase stalled in traffic. Added the ce295e034 tower GLB, far view gated by actual near draws, night washes, obstruction lights, beam and cloud illumination to the existing native skyline pass, map handoff, device recovery accounting and Windows full asset list. Strict native and WebAssembly checks, six test targets compiled and the tower asset and WGSL test passed. Optimized gameplay and visual checks pending. No qualification.
+
 ## R1124 Prepare replacement river surfaces and align the full-screen navigation map (18 Dec 2026)
 
 R1123A crossed on P2 but adaptive tier replacement exposed bare river at arrival. Prepare fresh water against replacement ground on the R1 worker under temporary credit and publish with the new ticket and normal upload accounting. Smíchov comparison also showed a 150 px map inset. Use the full poster area and share title, destination, stop, close and footer geometry with pointer input. Strict native and wasm checks plus six test targets compiled before final button colour adjustment. Optimized retest pending. No qualification.

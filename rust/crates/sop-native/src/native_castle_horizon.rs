@@ -101,7 +101,9 @@ pub(super) async fn prepare(
             .read_bounded("hradcany-horizon.glb", sop_world::castle_horizon::GLB_BYTES)
             .await?;
         let lights = assets.read_bounded("hradcany-lights.webp", 68_786).await?;
-        let data = render::assets::Prepared::decode(&glb, &lights)?;
+        let tower = assets.read_bounded("city-landmarks/zizkov.glb", render::TOWER_BYTES).await?;
+        let data = render::assets::Prepared::decode(&glb, &lights, &tower)?;
+        drop(tower);
         drop(glb);
         drop(lights);
         let bytes = source_bytes(&data);
@@ -194,6 +196,8 @@ impl App {
             street: self.render_detail(),
             sky: self.sky_state.context("castle actual Source sky frame")?,
             seconds: self.progress.clock.t,
+            weather: self.progress.weather.conditions(),
+            elapsed: self.launched.elapsed().as_secs_f64(),
         })
     }
     pub(super) fn castle_horizon_status(&self) -> serde_json::Value {

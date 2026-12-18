@@ -2,6 +2,8 @@
 crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 pub mod assets;
 pub mod policy;
+mod tower;
+pub const TOWER_BYTES:usize=tower::BYTES;
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
 use sop_world::{
@@ -14,13 +16,13 @@ use std::{
     time::Duration,
 };
 use wgpu::util::DeviceExt;
-pub const FRAME_BYTES: usize = 144;
-pub const MIP_TEMPORARY_BYTES: usize = 2 * crate::building_plaster_mips::NO_FLIP_BYTES as usize;
-pub const GPU_RETAINED: usize = source::GEOMETRY_BYTES + assets::GPU_BYTES as usize + FRAME_BYTES;
-pub const QUEUE_COLD: usize = source::GEOMETRY_BYTES + assets::BASE_BYTES;
+pub const FRAME_BYTES: usize = 16*tower::ROWS;
+pub const MIP_TEMPORARY_BYTES: usize = 8 * crate::building_plaster_mips::NO_FLIP_BYTES as usize;
+pub const GPU_RETAINED: usize = source::GEOMETRY_BYTES + assets::GPU_BYTES as usize + FRAME_BYTES + tower::GPU;
+pub const QUEUE_COLD: usize = source::GEOMETRY_BYTES + assets::BASE_BYTES + tower::GEOMETRY + tower::PIXELS;
 pub const GPU_ALLOWANCE: usize = 2 * GPU_RETAINED + FRAME_BYTES + QUEUE_COLD + MIP_TEMPORARY_BYTES;
 const _: () = assert!(
-    source::GEOMETRY_BYTES == 466420 && GPU_RETAINED == 14447580 && GPU_ALLOWANCE == 39847516
+    source::GEOMETRY_BYTES == 466420 && GPU_RETAINED == 14447580 + tower::GPU + FRAME_BYTES - 144 && GPU_ALLOWANCE == 39847516 + 2*tower::GPU + 3*(FRAME_BYTES-144) + tower::GEOMETRY + tower::PIXELS + 96
 );
 pub const CPU_RETAINED: usize = size_of::<Ready>();
 pub const CPU_COLD: usize = CPU_RETAINED + 3 * include_str!("castle.wgsl").len() + 64 * 1024;
@@ -29,12 +31,14 @@ pub const WGSL: &str = include_str!("castle.wgsl");
 pub struct MapBinding {
     map: Weak<MapIndex>,
     placement: Option<Placement>,
+    tower: Option<tower::Matrix>,
 }
 impl MapBinding {
     pub fn prepare(index: &Arc<MapIndex>) -> Result<Self> {
         Ok(Self {
             map: Arc::downgrade(index),
             placement: Placement::for_map(index)?,
+            tower: tower::placement(index)?,
         })
     }
 }
@@ -42,19 +46,22 @@ struct Frame {
     binding: MapBinding,
     picture: policy::Picture,
     visible: [bool; 8],
-    bytes: [[f32; 4]; 9],
+    bytes: [[f32; 4]; tower::ROWS],
     dirty: bool,
 }
 pub(crate) struct Ready {
     owner: Arc<()>,
     scene: Arc<()>,
     samples: u32,
-    pipelines: [crate::antialiasing::Pipeline; 2],
-    binds: [wgpu::BindGroup; 2],
+    pipelines: [crate::antialiasing::Pipeline; 5],
+    binds: [wgpu::BindGroup; 8],
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     uniform: wgpu::Buffer,
-    textures: [wgpu::Texture; 2],
+    textures: [wgpu::Texture; 8],
+    tower_vertices: wgpu::Buffer,
+    tower_indices: wgpu::Buffer,
+    lamps: [[f32;4];18],
     views: [source::View; 8],
     frame: Mutex<Frame>,
 }
@@ -78,6 +85,8 @@ pub struct Input<'a> {
     pub street: bool,
     pub sky: crate::atmosphere::SourceSkyFrame,
     pub seconds: f64,
+    pub weather:sop_core::weather::Conditions,
+    pub elapsed:f64,
 }
 impl Ready {
     fn check(&self, r: &Renderer) -> Result<()> {
@@ -95,13 +104,39 @@ impl Ready {
     }
     fn gpu_bytes(&self) -> usize {
         (self.vertices.size()
-            + self.indices.size()
+            + self.indices.size() + self.tower_vertices.size() + self.tower_indices.size()
             + self.uniform.size()
             + self
                 .textures
                 .iter()
                 .map(crate::texture_resolution::rgba_texture_bytes)
                 .sum::<u64>()) as usize
+    }
+    pub(crate) fn tower<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats, glow:bool) {
+        let f=self.frame.lock().unwrap();
+        if f.bytes[15][3]==0. || (!glow && stats.zizkov_near) {return;}
+        let night=f.bytes[14][3];
+        if glow && night<0.01{return;}
+        if !glow || night>0.01 {
+            let slot=if glow{3}else{2};
+            pass.set_pipeline(&self.pipelines[slot]);
+            pass.set_bind_group(1,&self.binds[slot],&[]);
+            pass.set_vertex_buffer(0,self.tower_vertices.slice(..));
+            pass.set_index_buffer(self.tower_indices.slice(..),wgpu::IndexFormat::Uint16);
+            let start=u32::from(glow);
+            pass.draw_indexed(0..tower::COUNT,0,start..start+1);
+            stats.triangles+=u64::from(tower::COUNT)/3;
+            if glow{stats.zizkov_light_draws+=1;}else{stats.zizkov_far_draws+=1;}
+        }
+        if !glow{return;}
+        pass.set_pipeline(&self.pipelines[4]);
+        for (tex,range,level) in [(7,0..18,night),(4,18..19,1.),(5,19..20,f.bytes[20][0]*0.8),(6,20..21,f.bytes[20][0]*0.55)] {
+            if level<=0.01{continue;}
+            pass.set_bind_group(1,&self.binds[tex],&[]);
+            stats.triangles+=2*range.len() as u64;
+            stats.zizkov_light_draws+=1;
+            pass.draw(0..6,range);
+        }
     }
     pub(crate) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
         let f = self.frame.lock().unwrap();
@@ -211,7 +246,7 @@ impl Renderer {
         let night = self.picture(source.pixels(1), [1024, 512], true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let textures = [
+        let photos = [
             crate::native_asphalt::image::prepare_image(
                 self,
                 source.pixels(0),
@@ -222,6 +257,18 @@ impl Renderer {
             ),
             night.prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb),
         ];
+        let mut photos=photos.into_iter();
+        let textures: [wgpu::Texture;8]=std::array::from_fn(|i| {
+            if let Some(photo)=photos.next(){return photo;}
+            let [w,h]=tower::SIZES[i-2];
+            crate::native_asphalt::image::prepare_image(self,&source.tower.images[i-2],w,h,wgpu::TextureFormat::Rgba8UnormSrgb,4)
+        });
+        let tower_vertices=self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
+            label:Some("Žižkov packed GLB vertices"), contents:&source.tower.vertices, usage:wgpu::BufferUsages::VERTEX,
+        });
+        let tower_indices=self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
+            label:Some("Žižkov GLB indices"), contents:&source.tower.indices, usage:wgpu::BufferUsages::INDEX,
+        });
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -237,7 +284,7 @@ impl Renderer {
                 usage: wgpu::BufferUsages::INDEX,
             });
         let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("castle accepted Source picture144"),
+            label: Some("castle and Žižkov picture"),
             size: FRAME_BYTES as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -278,12 +325,12 @@ impl Renderer {
         let binds = std::array::from_fn(|i| {
             let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("castle authored1 sampler remains unscaled"),
-                address_mode_u: if i == 0 {
+                address_mode_u: if i == 0 || i == 2 {
                     wgpu::AddressMode::Repeat
                 } else {
                     wgpu::AddressMode::ClampToEdge
                 },
-                address_mode_v: if i == 0 {
+                address_mode_v: if i == 0 || i == 2 {
                     wgpu::AddressMode::Repeat
                 } else {
                     wgpu::AddressMode::ClampToEdge
@@ -325,8 +372,13 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(WGSL.into()),
             });
         let attributes = wgpu::vertex_attr_array![0=>Sint16x4,1=>Unorm16x2,2=>Uint32];
+        let tower_attributes=wgpu::vertex_attr_array![0=>Snorm16x4,1=>Snorm8x4,2=>Unorm16x2];
         use crate::antialiasing::street_variants;
         let (pipelines, workers) = street_variants::prepare(self, |i| {
+            let buffers=[Some(wgpu::VertexBufferLayout {
+                array_stride:16,step_mode:wgpu::VertexStepMode::Vertex,
+                attributes:if i<2{&attributes}else{&tower_attributes},
+            })];
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some(if i == 0 {
                         "castle Source ordered alpha"
@@ -336,21 +388,17 @@ impl Renderer {
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {
                         module: &module,
-                        entry_point: Some("vs_main"),
+                        entry_point: Some(match i {0|1=>"vs_main",2|3=>"vs_tower",_=>"vs_glow"}),
                         compilation_options: Default::default(),
-                        buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: 16,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &attributes,
-                        })],
+                        buffers: if i==4 { &[] }else{ &buffers },
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
-                        entry_point: Some(if i == 0 { "fs_day" } else { "fs_lights" }),
+                        entry_point: Some(match i {0=>"fs_day",1=>"fs_lights",2=>"fs_tower",_=>"fs_glow"}),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: crate::source_scene::SCENE_FORMAT,
-                            blend: Some(if i == 0 {
+                            blend: Some(if i == 2 {wgpu::BlendState::REPLACE} else if i == 0 {
                                 wgpu::BlendState::ALPHA_BLENDING
                             } else {
                                 let component = wgpu::BlendComponent {
@@ -367,15 +415,15 @@ impl Renderer {
                         })],
                     }),
                     primitive: wgpu::PrimitiveState {
-                        cull_mode: None,
+                        cull_mode: matches!(i,2|3).then_some(wgpu::Face::Back),
                         ..Default::default()
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(false),
+                        depth_write_enabled: Some(i==2),
                         depth_compare: Some(wgpu::CompareFunction::LessEqual),
                         stencil: Default::default(),
-                        bias: Default::default(),
+                        bias: if i==3 {wgpu::DepthBiasState{constant:-8,slope_scale:-2.,clamp:0.}}else{Default::default()},
                     }),
                     multisample: wgpu::MultisampleState {
                         count: samples,
@@ -416,12 +464,13 @@ impl Renderer {
             indices,
             uniform,
             textures,
+            tower_vertices,tower_indices,lamps:source.tower.lights,
             views: source.geometry.views,
             frame: Mutex::new(Frame {
                 binding,
                 picture: Default::default(),
                 visible: [false; 8],
-                bytes: [[0.; 4]; 9],
+                bytes: [[0.; 4]; tower::ROWS],
                 dirty: false,
             }),
         };
@@ -454,7 +503,7 @@ impl Renderer {
                 seconds: input.seconds,
             },
         )?;
-        let mut bytes = [[0.; 4]; 9];
+        let mut bytes = [[0.; 4]; tower::ROWS];
         if let Some(at) = f.binding.placement {
             bytes[..4].copy_from_slice(&at.model);
             f.visible = [false; 8];
@@ -469,6 +518,7 @@ impl Renderer {
         bytes[4] = [picture.tint[0], picture.tint[1], picture.tint[2], 0.];
         bytes[5..7].copy_from_slice(picture.day.as_chunks::<4>().0);
         bytes[7..9].copy_from_slice(picture.lights.as_chunks::<4>().0);
+        if let Some(matrix)=f.binding.tower {tower::stage(&mut bytes,&input,matrix,&bank.lamps);}
         f.picture = picture;
         if f.bytes != bytes {
             f.bytes = bytes;
@@ -480,6 +530,8 @@ impl Renderer {
         if let Some(bank) = &self.castle_horizon {
             let mut f = bank.frame.lock().unwrap();
             f.binding = binding;
+            f.bytes.fill([0.;4]);
+            f.dirty=true;
             f.picture = Default::default();
             f.visible = [false; 8];
         }
@@ -493,7 +545,7 @@ impl Renderer {
             source_region: f.binding.placement.is_some(),
             origin: f.binding.placement.map(|p| p.at),
             picture: f.picture,
-            image_sizes: b.textures.each_ref().map(|t| [t.width(), t.height()]),
+            image_sizes: std::array::from_fn(|i| [b.textures[i].width(), b.textures[i].height()]),
             gpu_bytes: b.gpu_bytes(),
             pending: f.dirty,
             caster: false,
@@ -516,7 +568,7 @@ impl Renderer {
     }
     pub(crate) fn retained_castle_buffer_bytes(&self) -> u64 {
         self.castle_horizon.as_ref().map_or(0, |b| {
-            b.vertices.size() + b.indices.size() + b.uniform.size()
+            b.vertices.size() + b.indices.size() + b.uniform.size() + b.tower_vertices.size() + b.tower_indices.size()
         })
     }
     pub(crate) fn retained_castle_texture_bytes(&self) -> u64 {

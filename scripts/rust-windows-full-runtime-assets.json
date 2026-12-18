@@ -212,6 +212,7 @@
         "grass-blades.webp",
         "ironwork.webp",
         "ironwork-normal.webp",
+        "city-landmarks/zizkov.glb",
         "hradcany-horizon.glb",
         "hradcany-lights.webp",
         "skylines/hradcany.webp",
@@ -830,6 +831,10 @@
     "helicopters.glb": {
       "bytes": 280236,
       "sha256": "ee47eab03d04da7f0288a55aa04f652d428dd17c39f3912eef3bb7ba36c2f8c1"
+    },
+    "city-landmarks/zizkov.glb": {
+      "bytes": 475132,
+      "sha256": "9698a7a6f7038f04ee9648038177656223a90027d4a9ea5bb85f4a46c817f6ff"
     },
     "hradcany-horizon.glb": {
       "bytes": 1035516,

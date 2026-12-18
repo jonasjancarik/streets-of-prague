@@ -2,15 +2,16 @@
 use anyhow::{Result, ensure};
 use image::{ColorType, ImageDecoder, codecs::webp::WebPDecoder};
 use std::{io::Cursor, mem::size_of};
-pub const CPU_COLD_BYTES: usize = 32 * 1024 * 1024;
+pub const CPU_COLD_BYTES: usize = 40 * 1024 * 1024;
 pub const BASE_BYTES: usize = 10_485_760;
 pub const GPU_BYTES: u64 = 13_981_016;
 pub struct Prepared {
     pub geometry: sop_world::castle_horizon::Geometry,
+    pub(super) tower: super::tower::Asset,
     pixels: [Vec<u8>; 2],
 }
 impl Prepared {
-    pub fn decode(glb: &[u8], lights: &[u8]) -> Result<Self> {
+    pub fn decode(glb: &[u8], lights: &[u8], tower: &[u8]) -> Result<Self> {
         ensure!(
             lights.len() == 68_786
                 && crate::canonical_hash::sha256(lights)
@@ -41,7 +42,7 @@ impl Prepared {
                 "castle full canonical pixels"
             );
         }
-        Ok(Self { geometry, pixels })
+        Ok(Self { geometry, pixels, tower: super::tower::Asset::decode(tower)? })
     }
     pub fn pixels(&self, i: usize) -> &[u8] {
         &self.pixels[i]
@@ -49,6 +50,6 @@ impl Prepared {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.geometry.retained_bytes()
             - size_of::<sop_world::castle_horizon::Geometry>()
-            + self.pixels.iter().map(Vec::capacity).sum::<usize>()
+            + self.tower.heap() + self.pixels.iter().map(Vec::capacity).sum::<usize>()
     }
 }

@@ -2510,6 +2510,7 @@ impl Renderer {
                     kit.draw(&mut pass,&self.pages,main_view,self.world_view,&mut stats,crate::land_use::Stage::Late(ground,mirror.is_some(),crate::land_use::Phase::Finish));
                 }
                 if let Some(kit)=landmark_kit{pass.set_bind_group(2,&self.car_environment()?.bind,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.renderable()).flat_map(|p|&p.landmarks),main_view,(self.ground_picture_street,self.world_view.1,false),&mut stats);pass.set_bind_group(2,&source.empty,&[]);}
+                if let Some(kit)=&self.castle_horizon {pass.set_bind_group(0,&self.bind,&[]);kit.tower(&mut pass,&mut stats,false);pass.set_bind_group(1,&source.empty,&[]);}
                 if let (Some(kit),Some(input))=(&self.street_vegetation,packet.street_vegetation){kit.draw(&mut pass,camera,input,main_view,&mut stats);}
                 // Every other family retains its original exact group layouts.
                 pass.set_bind_group(1, &source.empty, &[]);
@@ -2726,6 +2727,7 @@ impl Renderer {
                 }
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            if let Some(kit)=&self.castle_horizon {pass.set_bind_group(0,&self.bind,&[]);kit.tower(&mut pass,&mut stats,true);pass.set_bind_group(1,&source.empty,&[]);}
             if let Some(markers) = &self.metro_markers {
                 markers.draw(&mut pass, &mut stats, true, true);
                 pass.set_bind_group(1, &source.empty, &[]);

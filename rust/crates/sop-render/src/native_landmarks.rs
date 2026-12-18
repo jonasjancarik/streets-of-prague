@@ -212,6 +212,7 @@ impl Ready {
                     0,
                     first..first+1,
                 );
+                stats.zizkov_near |= source.model.name.as_ref()=="zizkov";
                 stats.landmark_draws += 1;
                 stats.landmark_triangles += u64::from(part.triangles);
                 stats.triangles += u64::from(part.triangles);
