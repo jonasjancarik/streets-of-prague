@@ -268,7 +268,16 @@ impl Route {
         let a = e.path().at(to);
         let b = f.path().at(trim);
         let turn = turn_of(a.ang, b.ang).abs();
-        let path = junction_curve(a, b)?;
+        // Charge actual retained connectors before allocating the new
+        // Polyline. The 2 KiB per lane pair covers even the longest bend.
+        let mut buffer = [[0.; 2]; JUNCTION_POINTS];
+        let samples = junction_samples(a, b, &mut buffer);
+        let points = self.legs.iter().filter(|l| l.edge().is_none())
+            .map(|l| l.path().pts().len()).sum::<usize>() + samples.len();
+        if !self._allocation.covers_owned(points, 0) {
+            self._allocation.ensure_owned(points, 0)?;
+        }
+        let path = Polyline::new(samples.to_vec())?;
         self.legs.back_mut().unwrap().s1 = to;
         self.legs.push_back(RouteLeg {
             path: LegPath::Curve(path),

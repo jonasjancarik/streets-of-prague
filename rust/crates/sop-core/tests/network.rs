@@ -4,6 +4,38 @@ use sop_core::network::*;
 use std::{collections::HashMap, sync::Arc};
 
 #[test]
+fn sharp_connectors_mirror_and_do_not_displace_a_wider_bus_exit() {
+    let a = PathPoint { x: 0., y: 0., ang: 0. };
+    let bend = |side: f64, angle: f64| {
+        junction_curve(a, PathPoint { x: 1., y: side * 3., ang: -side * angle }).unwrap()
+    };
+    assert_eq!(bend(1., 2.39).pts().len(), 9);
+    let left = bend(1., 2.401);
+    let right = bend(-1., 2.401);
+    assert_eq!(left.pts().len(), 29);
+    for (p, q) in left.pts().iter().zip(right.pts()) {
+        assert_eq!(*p, [q[0], -q[1]]);
+    }
+
+    let mut g = DriveGraph::default();
+    let roads = |v| serde_json::from_value(v).unwrap();
+    let _main = g.add_batch(roads(json!([
+        {"id":"a","u":"p","v":"q","pts":[[0,0],[60,0]],"hw":"primary","oneway":true,"width":9},
+        {"id":"b","u":"q","v":"r","pts":[[60,0],[0,3]],"hw":"primary","oneway":true,"width":9}
+    ]))).unwrap();
+    let start = g.edges()[0].clone();
+    assert_eq!(g.next_edge(&start, 0., true, false).unwrap().unwrap().raw().id, "b");
+    let _other = g.add_batch(roads(json!([
+        {"id":"c","u":"q","v":"s","pts":[[60,0],[60,60]],"hw":"residential","oneway":true,"width":9}
+    ]))).unwrap();
+    for main in [false, true] {
+        for lean in [false, true] {
+            assert_eq!(g.next_edge(&start, 0., main, lean).unwrap().unwrap().raw().id, "c");
+        }
+    }
+}
+
+#[test]
 fn worker_memory_reservation_competes_with_graphs_and_releases_after_handoff() {
     let budget = GraphBudget::new(GraphLimits {
         bytes: 1024 * 1024,

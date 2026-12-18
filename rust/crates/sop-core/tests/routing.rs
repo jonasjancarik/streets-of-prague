@@ -662,7 +662,9 @@ fn route_plans_retained_twins_and_zero_length_cycles_have_explicit_lifecycle_gat
         route.advance(&g, 1., &mut choice),
         Err(NetworkError::Limit("route transitions"))
     ));
-    assert!(route.legs().len() <= 9);
+    // After eight transitions the narrow lookahead is full again.
+    assert_eq!(route.legs().iter().filter(|l| l.edge().is_some()).count(), 16);
+    assert_eq!(route.legs().len(), 31);
 }
 // Real R167 Drive here request; optional local data, no network or new corpus.
 #[test]

@@ -1,7 +1,7 @@
 use sop_core::{city_identity::CityIds, network::DriveGraph, traffic::*};
 
 #[test]
-fn rosickych_bike_starts_on_its_already_selected_junction_curve() {
+fn rosickych_narrow_exclusion_and_bike_birth_on_an_admitted_junction_curve() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../public/data/praha_now/tiles/51_61.json");
     let tile: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -27,6 +27,17 @@ fn rosickych_bike_starts_on_its_already_selected_junction_curve() {
     assert!((0. ..1.).contains(&sample));
     let sampler =
         SpawnSampler::new(&graph, vec![edge], SpawnKind::Explicit("bike".into())).unwrap();
+    // ce295e034 narrowAt rejects this historic R301 birth (3.75 m two-way).
+    assert!(traffic
+        .prepare_candidate(&graph, &sampler, &mut || sample, &mut |_, _, _| true)
+        .unwrap()
+        .is_none());
+
+    // Same tile, real Traffic.spawn(null, [edge], 'bike') and update(1/60)
+    // with constant 0.99999 draws on a lane that still admits the birth.
+    let edge = graph.edges().iter().find(|e| e.raw().id == "172514>12439698422>0").unwrap();
+    let sampler = SpawnSampler::new(&graph, vec![edge.clone()], SpawnKind::Explicit("bike".into())).unwrap();
+    let sample = 0.99999;
     let candidate = traffic
         .prepare_candidate(&graph, &sampler, &mut || sample, &mut |_, _, _| true)
         .unwrap()
@@ -37,7 +48,7 @@ fn rosickych_bike_starts_on_its_already_selected_junction_curve() {
                 &graph,
                 candidate,
                 &mut |_| true,
-                &mut || 0.25,
+                &mut || sample,
                 Default::default()
             )
             .unwrap(),
@@ -57,14 +68,18 @@ fn rosickych_bike_starts_on_its_already_selected_junction_curve() {
     };
     assert!(
         traffic
-            .update(&graph, 1. / 60., &mut input, &mut || 0.25)
+            .update(&graph, 1. / 60., &mut input, &mut || sample)
             .unwrap()
             .is_empty()
     );
     let c = &traffic.agents()[0].vehicle().car;
     assert!((initial[0] - p.x).hypot(initial[1] - p.y) < 1e-9);
-    // The first completed position still matches the rejected live step.
-    assert!((c.x + 4432.191274420421).hypot(c.y - 2242.558872108835) < 1e-9);
-    assert!((c.speed() - 3.05).abs() < 1e-9);
+    // Native starts on the connector to avoid a physical jump. Compare after one tick.
+    assert!((c.x + 4398.885842749931).hypot(c.y - 2132.6019176551695) < 1e-9);
+    assert!((traffic.agents()[0].speed() - 5.39998875).abs() < 1e-9);
+    // Velocity follows the chord from Source lookahead(0), excluding its lane-to-curve snap.
+    let chord = (4398.885842749931_f64 - 4398.804224290887)
+        .hypot(2132.6019176551695 - 2132.639650837784);
+    assert!((c.speed() - chord * 60.).abs() < 1e-9);
     assert!(sop_core::play::native_car::readiness_region(c, 0.05).is_ok());
 }

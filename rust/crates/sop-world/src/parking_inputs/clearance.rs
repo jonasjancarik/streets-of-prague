@@ -287,7 +287,7 @@ impl Clearance {
                 && bounds[1] < bounds[3],
             "parking actual corridor bounds"
         );
-        // Canonical profiles/one9-point junction curve are the only temporary
+        // Canonical profiles and one junction curve (at most 29 points) are the only temporary
         // geometry owners; this prepaid scratch also covers stable-sort work.
         const SCRATCH: usize = 8192;
         ensure!(available >= SCRATCH, "parking corridor scratch preparing");

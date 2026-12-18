@@ -34,7 +34,9 @@ impl Builder{
         let row = u32::try_from(self.rows.len()).map_err(|_| NetworkError::Limit("parked circle index"))?;
         for c in &mut self.snapshot.circles[start..] { c.parked_row = row; }
         self.lookup.push((id.encoded(),self.rows.len()));self.retired.push(AtomicU64::new(0));
-        self.rows.push(Row{id,source_row,capsule,car:ExternalCar{key:CarKey(id.encoded()),mode:CarMode::Other,h:car.h,length:car.dimensions().length,working:car.working,bin_round:car.bin_round}});Ok(())
+        // parking.ts marks every accepted parked car loose. This is
+        // controller metadata only. The bank retains ownership until retirement.
+        self.rows.push(Row{id,source_row,capsule,car:ExternalCar{key:CarKey(id.encoded()),mode:CarMode::Loose,h:car.h,length:car.dimensions().length,working:car.working,bin_round:car.bin_round}});Ok(())
     }
     pub fn finish(mut self,index:&Arc<MapIndex>,epoch:u32,ids:&CityIds)->Result<Arc<Bank>,NetworkError>{
         if epoch==0||self.rows.len()!=self.count||self.rows.iter().any(|r|!ids.is_live(r.id)||!ids.contains(r.id)){return Err(NetworkError::Invalid("parked query actual namespace/epoch"));}

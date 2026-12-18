@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1175 Source hairpins, road choice and standing traffic (18 Dec 2026)
+
+Port ce295e034 network.ts sharp connectors (>2.4 radians, two S bends and a 4.5 m arc) through routes, parking clearance and directions. Charge actual retained samples. Filter avoidable reversals above 2.6 before main-road preference. Retire the taxi reverse override for the old collapsed connector. Keep Rapier control and readback. Restore slow same-edge passing and parked Loose classification in production and the controller generator.
+
+L2 component comparisons only. Regenerated graph and route fixtures with unchanged centrum inputs, and 15 × 1500 controller ticks with the original scenarios and tolerances. Pinned TS confirmed frame 160 at 25.408530253846564. The existing shared exact-zero Route.ahead correction (34fc50e34) first separates junction standing at frame 256 and opposing source lanes at 568 from raw ce295e034. Both raw and corrected traces retained locally under r1173-traffic-ce295e034. Current narrow rules reject the old 3.75 m Rosických bike birth. Check that exclusion plus an admitted same-tile connector against TS, using physical chord velocity without the initial snap. Controller 12 passed, network/routing/birth 12 passed, optional Ujezd ignored, strict native and shared wasm passed. Rerun taxi, traffic, service routes, parking and guidance on beta. No gameplay or qualification credit from these checks.
+
 ## R1174 Release uncommitted visual work for missing support (18 Dec 2026)
 
 R1171A streetreturn stalled at 7762 when the off-scene captured 83,41 replacement occupied the lane needed by 86,37. R1172A meterstreet stalled at 7721 with a protected spacing refresh of 59,60 waiting for a union including queued 60,62. Yield joined uncommitted refreshes in these cases. Also interrupt optional private decode for a missing constructor donor, preserving job and memory until acknowledgement. R1172A isolated railhold transferred successfully but tick 330 lasted ~50 s, with ~17 s sampled overlap between missing chosen support and optional decoding. This is a partial explanation only.

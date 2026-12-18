@@ -415,13 +415,13 @@ fn lay(
         if let Some(f) = next {
             if scratch.actual.is_some() {
                 scratch.stage(4*std::mem::size_of::<usize>())?;
-                // junction_curve always constructs exactly nine actual samples.
-                scratch.slice(9)?;
+                scratch.slice(JUNCTION_POINTS)?;
             }
             joins.push(pts.len() - 1);
             // The final Polyline validates and measures the complete route.
             // Avoid building a second set of angles and lengths per junction.
-            for point in &junction_samples(b, f.path().at(trim)) {
+            let mut buffer = [[0.; 2]; JUNCTION_POINTS];
+            for point in junction_samples(b, f.path().at(trim), &mut buffer) {
                 put(
                     &mut pts,
                     &mut levels,

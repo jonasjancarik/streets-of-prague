@@ -1009,9 +1009,12 @@ fn step(
         let merge = o
             .car_key
             .map_or(0., |k| cached_merge(a, other, &mut work.memo, k));
+        // traffic.ts keeps passing order behind a stopped driver on
+        // this edge, but not one waiting on a different approach.
         if merge > 0.
-            && ov >= 0.3
             && let Some(oc) = oc
+            && (ov >= 0.3 || (edge.is_some()
+                && other.agent(oc.key).is_some_and(|b| current_id(b) == current_id(a))))
         {
             let d = merge - length / 2. - oc.length / 2.;
             if d < gap {
@@ -1505,10 +1508,8 @@ fn step(
     a.vehicle.support.grounded = a.kerb.is_some() || next
         .is_some_and(|e| named.map_or(!e.raw().bridge && !e.raw().tunnel, |n| n == 0))
         && (on.is_some() || a.vehicle.support.grounded);
-    if migrated && retreat==0. && !held
-        && let Some(intent)=external_motion::taxi_turn(a,&work.obstacles.values,dt){
-        a.controller.motion_intent=Some(intent);
-    }
+    // Sharp connectors now include the Source turning circle. Taxis use
+    // the same route lookahead and physical steering as other drivers.
     // Clear only after the Source brain, route policy and next intent finish.
     // A held/error attempt cannot silently consume this birth obligation.
     if birth_step { a.police_birth_step=false;if let Some(collection)=a.refuse.as_mut(){collection.birth_step=false;} }

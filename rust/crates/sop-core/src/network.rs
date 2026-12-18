@@ -399,11 +399,59 @@ pub fn junction_trim(e: &DriveEdge, f: &DriveEdge, main: bool) -> f64 {
         .min(e.path().length / 3.)
         .min(f.path().length / 3.)
 }
-pub fn junction_curve(a: PathPoint, b: PathPoint) -> Result<Polyline, NetworkError> {
-    Polyline::new(junction_samples(a, b).to_vec())
+// network.ts SHARP. Two eight-step S bends and at most twelve
+// circular intervals (the longer sweep is below 2π - 2.4).
+pub(crate) const JUNCTION_POINTS: usize = 29;
+const SHARP: f64 = 2.4;
+const TURNING: f64 = 4.5;
+
+fn s_bend(out: &mut [Point], p: Point, d: Point, q: Point) {
+    let k = distance(q[0] - p[0], q[1] - p[1]) / 2.;
+    let c1 = [p[0] + d[0] * k, p[1] + d[1] * k];
+    let c2 = [q[0] - d[0] * k, q[1] - d[1] * k];
+    for (i, point) in out.iter_mut().enumerate() {
+        let t = i as f64 / 8.;
+        let u = 1. - t;
+        *point = std::array::from_fn(|j| u*u*u*p[j] + 3.*u*u*t*c1[j]
+            + 3.*u*t*t*c2[j] + t*t*t*q[j]);
+    }
 }
-/// Turn geometry shared by live route legs and the directions polyline.
-pub(crate) fn junction_samples(a: PathPoint, b: PathPoint) -> [Point; 9] {
+
+fn hairpin(a: PathPoint, b: PathPoint, sweep: f64, out: &mut [Point; JUNCTION_POINTS]) -> &[Point] {
+    let da = [a.ang.cos(), a.ang.sin()];
+    let db = [b.ang.cos(), b.ang.sin()];
+    let side = if da[0]*(b.y-a.y)-da[1]*(b.x-a.x) >= 0. { 1. } else { -1. };
+    let gap = distance(b.x-a.x, b.y-a.y);
+    let (fx, fy) = (da[0]-db[0], da[1]-db[1]);
+    let length = distance(fx, fy); // nonzero for a sharp turn
+    let reach = 5_f64.max(2.5 * (TURNING-gap/2.).max(0.));
+    let centre = [(a.x+b.x)/2.+fx/length*reach, (a.y+b.y)/2.+fy/length*reach];
+    let tangent = |d: Point| [centre[0]+side*TURNING*d[1], centre[1]-side*TURNING*d[0]];
+    s_bend(&mut out[..9], [a.x,a.y], da, tangent(da));
+    let turn = if side*sweep < 0. { sweep + side*std::f64::consts::TAU } else { sweep };
+    let steps = 4.max((turn.abs()*TURNING/1.5).ceil() as usize);
+    for i in 1..steps {
+        let h = a.ang + turn*i as f64/steps as f64;
+        out[8+i] = tangent([h.cos(), h.sin()]);
+    }
+    s_bend(&mut out[8+steps..17+steps], tangent(db), db, [b.x,b.y]);
+    &out[..17+steps]
+}
+
+pub fn junction_curve(a: PathPoint, b: PathPoint) -> Result<Polyline, NetworkError> {
+    let mut buffer = [[0.;2]; JUNCTION_POINTS];
+    Polyline::new(junction_samples(a, b, &mut buffer).to_vec())
+}
+/// Turn geometry shared by live route legs, parking clearance and directions.
+pub(crate) fn junction_samples(a: PathPoint, b: PathPoint, buffer: &mut [Point; JUNCTION_POINTS]) -> &[Point] {
+    let sweep = turn_of(a.ang, b.ang);
+    if sweep.abs() > SHARP {
+        return hairpin(a, b, sweep, buffer);
+    }
+    buffer[..9].copy_from_slice(&rounded_corner(a, b));
+    &buffer[..9]
+}
+fn rounded_corner(a: PathPoint, b: PathPoint) -> [Point; 9] {
     let da = [a.ang.cos(), a.ang.sin()];
     let db = [b.ang.cos(), b.ang.sin()];
     let den = da[0] * db[1] - da[1] * db[0];

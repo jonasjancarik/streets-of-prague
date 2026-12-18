@@ -44,7 +44,7 @@ for(const def of scenarios){
   for(const a of previous)if(!t.agents.includes(a))events.push({kind:'retired',key:cars.get(a.car)});
   rows.push({near,signals:[...signalCalls],draws:random.length,events:[...events],...(frame%30===0||frame===1499?{state:t.agents.map(serialize)}:{})});
  }
- cases.push({definition:def,random,initial,initialDraws,rows,external:external.map(({car:c,key})=>({key,mode:'other',h:c.h,length:c.spec.L,working:!!c.working,bin_round:!!c.binRound,circles:c.circles(),z:c.gz,r:c.r,vx:c.vx,vy:c.vy,kind:c.mode==='player'?'player':'car'}))});
+ cases.push({definition:def,random,initial,initialDraws,rows,external:external.map(({car:c,key})=>({key,mode:c.mode==='loose'?'loose':'other',h:c.h,length:c.spec.L,working:!!c.working,bin_round:!!c.binRound,circles:c.circles(),z:c.gz,r:c.r,vx:c.vx,vy:c.vy,kind:c.mode==='player'?'player':'car'}))});
 }
 const files=['src/traffic.ts','src/network.ts','src/signals.ts','src/car.ts','src/roadLevels.ts','public/cars.glb'];const hashes=Object.fromEntries(files.map(f=>[f,createHash('sha256').update(readFileSync(new URL(f,root))).digest('hex')]));
 writeFileSync(new URL('rust/tests/fixtures/traffic-controller.json',root),JSON.stringify({source:'actual Traffic.update/Route/Car and Signals.prototype.ahead/light; explicit frozen pre-step circles retain actual live Car references, no actor or signal algorithm mirrors',hashes,cases}));console.log(`Exported ${cases.length} actual multi-actor controller traces /${cases.length*1500} steps`);

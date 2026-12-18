@@ -665,13 +665,17 @@ impl DriveGraph {
         if all.len() > self.budget.0.limits.candidates {
             return Err(NetworkError::Limit("next edge candidates"));
         }
-        let has_forward = all.iter().any(|f| Some(f.n) != e.twin());
-        let prefer = main
-            && all
-                .iter()
-                .any(|f| Some(f.n) != e.twin() && main_road(&f.raw.hw));
+        // Source nextEdge removes avoidable hairpins before applying bus
+        // road preference. Retain the original order and single random draw.
+        let twin = e.twin();
+        let forward = all.iter().filter(|f| Some(f.n) != twin).take(2).count();
+        let end = (forward > 1).then(|| e.path().at(e.path().length()).ang);
+        let wide = |f: &DriveEdge| end.is_some_and(|a| turn_of(a, f.path().at(0.).ang).abs() <= 2.6);
+        let avoid = forward > 1 && all.iter().any(|f| Some(f.n) != twin && wide(f));
+        let candidate = |f: &DriveEdge| Some(f.n) != twin && (!avoid || wide(f));
+        let prefer = main && all.iter().any(|f| candidate(f) && main_road(&f.raw.hw));
         let eligible = |f: &&Arc<DriveEdge>| {
-            (!has_forward || Some(f.n) != e.twin()) && (!prefer || main_road(&f.raw.hw))
+            forward == 0 || (candidate(f) && (!prefer || main_road(&f.raw.hw)))
         };
         if !lean {
             let count = all.iter().filter(eligible).count();
