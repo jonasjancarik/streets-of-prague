@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {join,basename} from 'node:path';
+import {map,source,version,boundary} from './oracle.mjs';
+import {traceVersion} from './trace.mjs';
+import {compareTram,tramProof,verifyOrder,preDoor} from './tram-checkpoint.mjs';
+
+// Tiny synthetic control and replay for verifier tests only.
+function fixture() {
+  const tile={tile:[1,2],generation:2};
+  return {
+    physics:{epoch:1,r2:null,r2_ready:true,r2_requested:true,ready:true,world_ready:true,
+      error:null,preparing:false,held_source_prefix:false,r2_consumer_wait:null,
+      pending_conversion_pin_bytes:0,pending_cook_construction_reservation_bytes:0,
+      pending_prior_scene_reservation_bytes:0,pending_source_pin_bytes:0,io:{upgrade:{pending:null}},
+      scene:{epoch:1,static_colliders:3,chunks:1,steps:0,shape_reservation_bytes:64,fault:false},
+      required:[[1,2]],installed:[structuredClone(tile)]},
+    pause_menu:{scene_epoch:1},ground_ready:true,start_screen:{open:false},restoring:false,save:{busy:false},
+    progress:{clock:133200},taxi:{state:'Off',agent:null},taxi_mission:{runtime:{id:null}},
+    game:{driving:false,boarding:{play:null},walker:{x:0,y:0},paused:false},
+    pointer_ui:{focused:true,pressed:false,panel:'none'},
+    gamepad:{using:false,connected:null,controls:{throttle:0},error:null,event_backpressure:false},
+    traffic:{poses:[{id:1}],state:{}},crowd:{state:{poses:[]}},buses:{runtime:{}},
+    police:{runtime:{}},fire:{runtime:{}},satnav:{},
+    navigation:{pending_tiles:0,failed_tiles:0,errors:[],city_hold:null,revision:1,tiles:[tile],ready_tiles:1},
+    streaming:{pending_jobs:0,required_missing:0,failed:0,cpu_bytes:10,gpu_bytes:11,external_gpu_bytes:2},
+    trams:{epoch:1,hold:null,runtime:{actors:[],pictures:{published:2,missing:null}},
+      time:{world_steps:0,real_frames:0,pending:null,world_time:0,fixed_remainder_s:0}},
+    random_streams:{session:{seed:11,draws:0,state:11},place_entropy:'123',
+      transit:{fare_draws:0,last_fare_draw:null,line_waits:0}},
+    replay_startup:{target:2,published:2,workers_busy:false,ready:true},presentation_frame_ready:true,
+    replay_checkpoint:{version:1,start_synchronized:true,epoch:1,world_steps:0,real_frames:0,
+      session_draws:0,draw_order_sha256:'a'.repeat(64),input_owner:'scripted',pending_input:false},
+  };
+}
+
+function make(replay,edit=()=>{}) {
+  const config={level:'L2',pilot:'tram',runner:'pilot',map,source,seed:11,clock:133200,actors:'full',
+    build:'synthetic',scenario:'test',start:'test',environment:'test',profile:'fresh',ordinaryStart:true,
+    isolatedProfile:true,suppressed:[],replay};
+  const files={},marks=[],inputs=[],effective=[],batches=[],samples=[{index:0,tick:0,realFrames:0,clock:133200}],stops=[];
+  const s=fixture(),t=s.trams.time,r=s.trams.runtime,m=s.taxi_mission.runtime;
+  s.native_build={commit:config.build};
+  s.progress.money=1000;
+  s.save.completed=0;
+  s.taxi_mission.ready=true;
+  s.taxi_mission.progress={taxis:0,couriers:0,pubs:0};
+  Object.assign(m,{fault:null,state:'idle',tram_shift:null,progress:{tram_done:0,earned:0,done:0,failed:0}});
+  const a={id:71,line:0,kind:'t15',speed:0,rider:false};
+  const p={at:null,doors:false,pending:false,open_capacity_wait:null,on:1,off:2};
+  Object.assign(r,{epoch:1,vehicle:null,actors:[a],takeovers:0,manual:null,driving:false,
+    passengers:p,lines:[{ref:'9',from:'a',to:'b',halts:6}],fault:null});
+  const send=cmd=>inputs.push({tick:t.world_steps,cmd});
+  let from=0;
+  function step(throttle=0) {
+    const controls={throttle};
+    send({op:'step',dt:1/60,count:1,input:controls});
+    const frame=effective.length+1,rng=s.random_streams.session;
+    s.progress.clock+=1/60;
+    t.real_frames=t.world_steps=s.physics.scene.steps=r.real_frames=r.world_steps=frame;
+    t.world_time=frame/60;
+    s.replay_checkpoint.world_steps=s.replay_checkpoint.real_frames=frame;
+    s.physics.r2={active:true,pending_contacts:false,pending_knock_confirmation:0};
+    samples.push({index:frame,rng,tick:frame,clock:s.progress.clock,realFrames:frame,inputs:inputs.slice(from),
+      effective:controls,actors:{tram:r.vehicle,doors:p.doors},world:{job:m.id}});
+    from=inputs.length;
+    effective.push({index:frame-1,controls,rng});
+    batches.push({command:from-1,offset:frame-1,requested:1,completed:1,pending:null,epoch:1,sceneSteps:frame,rng,worldSteps:frame,realFrames:frame});
+  }
+  function mark(name) {
+    const snap=structuredClone(s);
+    edit(name,snap);
+    files[marks.length+'-'+name+'.json']=JSON.stringify(snap);
+    marks.push({...boundary(name,snap,inputs,effective),worldSteps:t.world_steps,realFrames:t.real_frames,
+      worldTick:t.world_steps,clock:snap.progress.clock,draws:0,commands:inputs.length,batches:batches.length,
+      samples:effective.length});
+  }
+  mark('initial');
+  step();s.trams.boardable=71;mark('arrival');
+  send({op:'interact'});r.vehicle=71;step();mark('before-takeover');
+  send({op:'tram',key:'takeover'});r.takeovers=1;r.manual={options:[],track_nodes:4};a.rider=r.driving=true;
+  m.tram_vehicle=71;step();mark('driver');
+  send({op:'mission',action:'job'});
+  Object.assign(m,{id:'tram',state:'offer',plan:{pay:0,bonus:0,pickup_limit:240}});
+  mark('tram-shift-source-offer');
+  send({op:'mission',action:'job'});Object.assign(m,{state:'on',run:1,pay:0,left:220});
+  for(let i=1;i<=5;i++) {
+    step(1);
+    p.at='station-'+i;p.next={name:p.at};
+    m.tram_shift={served:i-1,open:false,next:p.at};
+    if(i===4||i===5) mark(i===4?'before-fourth-doors':'before-fifth-doors');
+    send({op:'tram',key:'doors'});p.doors=true;step();p.doors=false;
+    m.tram_shift.served=i;m.pay+=78;
+    if(i===5) {
+      s.progress.money+=390;m.progress.earned=390;m.progress.tram_done=1;
+      Object.assign(m,{id:null,state:'idle',tram_shift:null});
+    }
+    step();
+    stops.push({name:p.at,on:1,off:2,pay:78,clock:s.progress.clock,left:m.left});
+    mark('tram-shift-stop-'+i);
+  }
+  mark('tram-shift-source-done');
+  send({op:'save',slot:'hand:2'});s.save.completed++;s.save.last_slot='hand:2';mark('saved');
+  send({op:'pause_menu',action:'toggle'});
+  send({op:'saved_games',action:'activate'});send({op:'saved_games',action:'activate'});
+  s.pause_menu.scene_epoch=2;r.driving=false;mark('reloaded');mark('end');
+  const receipt={id:71,shift:{completed:true,run:1,paid:390,done:1,earned:390,taxi_done:0,stops},
+    saved:{money:1390,counters:m.progress,epoch:1,clock:s.progress.clock}};
+  files['manifest.json']=JSON.stringify(config);
+  files['result.json']=JSON.stringify({version,traceVersion,config,marks,receipt,completed:true,
+    journeyExercised:true,gaps:[],metrics:{commands:inputs.length,batches:batches.length,completedSteps:effective.length}});
+  for(const [name,rows] of Object.entries({commands:inputs,'batch-trace':batches,effective,source:samples,boundaries:marks}))
+    files[name+'.jsonl']=rows.map(row=>JSON.stringify(row)).join('\n');
+  return files;
+}
+
+const compare=(a,b)=>compareTram('control','replay',path=>(path.startsWith('control')?a:b)[basename(path)]);
+test('synthetic input replay reaches both pre-door boundaries and a single paid reload',()=>{
+  const r=compare(make(false),make(true));
+  assert.equal(r.paid,390);
+  assert.equal(r.checkedThrough,'end');
+  assert.equal(r.stops.length,5);
+});
+test('neither a fourth closure nor a stage label can replace the fifth boundary',()=>{
+  const m=JSON.parse(make(false)['result.json']).marks;
+  assert.throws(()=>verifyOrder(m.filter(x=>x.name!=='before-fifth-doors')),/before-fifth-doors/);
+});
+test('reject invalid evidence even when both receipts repeat the same defect',()=>{
+  for(const [at,change] of [
+    ['driver',s=>s.trams.runtime.driving=false],
+    ['before-takeover',s=>s.trams.runtime.vehicle=99],
+    ['before-fourth-doors',s=>s.trams.runtime.passengers.doors=true],
+    ['before-fourth-doors',s=>s.taxi_mission.runtime.tram_shift.served++],
+    ['before-fifth-doors',s=>s.trams.runtime.actors[0].line++],
+    ['before-fifth-doors',s=>s.trams.runtime.passengers.at='station-3'],
+    ['before-fifth-doors',s=>s.taxi_mission.runtime.pay++],
+    ['before-fifth-doors',s=>s.physics.scene.static_colliders=0],
+    ['before-fifth-doors',s=>s.streaming.pending_jobs++],
+    ['before-fifth-doors',s=>s.replay_checkpoint.pending_input=true],
+    ['before-fifth-doors',s=>delete s.replay_checkpoint.draw_order_sha256],
+    ['tram-shift-stop-5',s=>s.progress.money++],
+    ['saved',s=>s.save.last_slot='auto'],
+    ['reloaded',s=>s.taxi_mission.runtime.progress.done++],
+    ['end',s=>s.pause_menu.scene_epoch--]
+  ]) {
+    const edit=(name,s)=>{if(name===at) change(s);};
+    assert.throws(()=>compare(make(false,edit),make(true,edit)),at);
+  }
+});
+test('equal outcome cannot hide different continuation or shifted input',()=>{
+  const a=make(false);
+  for(const edit of [s=>s.progress.clock++,s=>s.replay_checkpoint.draw_order_sha256='e'.repeat(64),
+    s=>s.trams.runtime.actors[0].speed=.1]) {
+    assert.throws(()=>compare(a,make(true,(name,s)=>{if(name==='before-fifth-doors') edit(s);})));
+  }
+  const b=make(true);
+  b['commands.jsonl']=b['commands.jsonl'].replace('"doors"','"bell"');
+  assert.throws(()=>compare(a,b));
+});
+
+test('R1187A L1 demonstrates fourth door input only, without L2 sync or fifth boundary',
+  {skip:!process.env.SOP_SCOPE_TRAM},()=>{
+    const read=name=>readFileSync(join(process.env.SOP_SCOPE_TRAM,'trial',name),'utf8');
+    const load=name=>JSON.parse(read(name+'.json'));
+    const result=load('result'),s=load('8-before-fourth-doors');
+    const r=s.trams.runtime,m=s.taxi_mission.runtime,c=m.progress;
+    const stops=[1,2,3].map(i=>({name:load((i+4)+'-tram-shift-stop-'+i).trams.runtime.passengers.at}));
+    const state={id:71,route:{index:9,line:r.lines[9]},takeovers:1,run:1,paid:288,stops,
+      before:{done:c.tram_done,earned:c.earned,taxi_done:c.done,failed:c.failed,money:9954}};
+    const next=JSON.parse(read('commands.jsonl').split(/\r?\n/)[result.marks[8].commands]);
+    assert.equal(preDoor(s,state,4,next),'Malostranské náměstí');
+    assert.throws(()=>preDoor(s,state,5,next),/shift progress/);
+    assert.throws(()=>preDoor(s,state,4,{...next,tick:next.tick+1}),/next command/);
+    assert.throws(()=>tramProof(s),/synchronized RNG/);
+    assert.throws(()=>verifyOrder(result.marks),/before-fifth-doors/);
+  });
