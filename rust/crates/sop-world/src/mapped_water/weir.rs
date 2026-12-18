@@ -112,17 +112,24 @@ fn slice(
     wet: bool,
     external: usize,
     m: &mut Meter<'_>,
+    separate_page: bool,
 ) -> Result<Slice> {
     let n = chunks
         .iter()
         .filter(|c| c.role == crate::render_roles::Role::GroundBase)
-        .map(|c| c.indices.len() / 3)
-        .sum::<usize>();
-    // Original Page faces are mostly retained by reference; only boundary faces
-    // become three independent cutter vertices. Keep those separate units.
-    ensure!(n <= 131072, "water original triangle census bound");
-    let fixed = n * (size_of::<(usize, [u32; 3])>() + 1 + size_of::<usize>()) + water.len() * 32;
-    m.phase(external + fixed + 65536)?;
+        .try_fold(0usize, |n, c| n.checked_add(c.indices.len() / 3))
+        .context("water original triangle count")?;
+    // A native Page can reference more original faces than the cutter can
+    // create vertices. Each reference still costs at least 12 work units.
+    // Charge all three census arrays before allocation. Only the touched
+    // subset below creates cutter vertices, with its own unchanged limits.
+    let max_faces = if separate_page { WORK / 12 } else { 131072 };
+    ensure!(n as u64 <= max_faces, "water original triangle census bound: {n} > {max_faces}");
+    let fixed = n.checked_mul(size_of::<(usize, [u32; 3])>() + 1 + size_of::<usize>())
+        .and_then(|bytes| bytes.checked_add(water.len().checked_mul(32)?))
+        .context("water original census bytes")?;
+    m.phase(external.checked_add(fixed).and_then(|n| n.checked_add(65536))
+        .context("water original census overlap")?)?;
     let mut boxes = Vec::new();
     boxes.try_reserve_exact(water.len())?;
     for p in water {
@@ -793,6 +800,7 @@ fn prepare_pair(
         false,
         out.retained_bytes() + base.retained_bytes(),
         &mut m,
+        separate_page,
     )
     .context("water original Page footprint clip")?;
     let stats = Stats {

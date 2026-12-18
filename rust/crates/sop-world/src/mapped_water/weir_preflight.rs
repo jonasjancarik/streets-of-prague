@@ -41,10 +41,21 @@ fn actual_praha_native_default_water_packets_fit_original_envelope() -> Result<(
 #[cfg(not(target_arch = "wasm32"))]
 #[ignore = "requires SOP_TEST_PRAHA_DATA with the beta survey"]
 fn beta_tram_water_page_at_52_62() -> Result<()> {
+    beta_water_page(TileId(52, 62), false)
+}
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "requires SOP_TEST_PRAHA_DATA with the beta survey"]
+fn beta_tram_water_page_at_52_66() -> Result<()> {
+    beta_water_page(TileId(52, 66), false)?;
+    beta_water_page(TileId(52, 66), true)
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn beta_water_page(tile: TileId, capture: bool) -> Result<()> {
     let files = Files(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").context("beta data path")?));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
-    let mut input = ready(TileBytes::fetch(&files, &index, TileId(52, 62)))?
+    let mut input = ready(TileBytes::fetch(&files, &index, tile))?
         .with_source_ground()
         .with_ground_spacing(crate::ground_quality::Spacing { fine: 4., flat: 8. })?
         .with_roof_clutter(false)
@@ -56,11 +67,21 @@ fn beta_tram_water_page_at_52_62() -> Result<()> {
         ready(input.fetch_traffic_signs(&files, &index, &sources, Default::default(), &||false))?;
     }
     ready(input.fetch_ground_relief(&files, &index));
-    let p = input.build_with_sources_and_coverage_and_bins(index, Some(sources), &[], None, ||false)?;
+    let p = if capture {
+        let packet = input.build_r1(index, Some(sources), None, ||false)?;
+        assert!(packet.physics.as_ref().unwrap().is_some());
+        packet
+    } else {
+        input.build_with_sources_and_coverage_and_bins(index, Some(sources), &[], None, ||false)?
+    };
     let prepare = |cancel: bool| weir::prepare_native(&p.world, &p.chunks, p.source_digest,
         Budget { preparation_bytes: PREPARATION_BYTES, retained_bytes: PAIR_LIMIT }, &||cancel);
     let bank = prepare(false)?;
-    eprintln!("52_62 water work {} retained {}", bank.stats.work, bank.retained_bytes());
+    let faces = p.chunks.iter().filter(|c| c.role == crate::render_roles::Role::GroundBase)
+        .map(|c| c.indices.len() / 3).sum::<usize>();
+    if tile == TileId(52, 66) { assert!(faces > 131072); }
+    eprintln!("{tile:?} capture {capture} faces {faces} water work {} peak {} retained {}",
+        bank.stats.work, bank.stats.preparation_peak, bank.retained_bytes());
     assert!(bank.stats.work <= 2 * weir::WORK);
     assert!(bank.pair.is_some() && bank.matches_chunks(&Arc::downgrade(&p.chunks)));
     assert!(bank.retained_bytes() <= PAIR_LIMIT && bank.stats.preparation_peak <= PREPARATION_BYTES);

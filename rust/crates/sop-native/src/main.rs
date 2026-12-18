@@ -7905,6 +7905,15 @@ impl App {
     fn capture(&mut self, path: &Path) -> Result<()> { self.capture_frame(path,false) }
     fn capture_photo(&mut self, path: &Path) -> Result<()> { self.capture_frame(path,true) }
     fn capture_frame(&mut self,path:&Path,clean:bool)->Result<()>{self.capture_frame_sink(path,clean,None,false)}
+    fn random_stream_status(&self) -> serde_json::Value {
+        serde_json::json!({
+            "session": {"seed":11, "state":self.random.state(), "draws":self.random.draws()},
+            "transit": self.transit_random.status(),
+            // JavaScript integers cannot represent every launch draw.
+            "place_entropy": self.start.place.launch_entropy().map(|n| n.to_string()),
+        })
+    }
+
     fn capture_frame_sink(&mut self, path: &Path, clean: bool, feedback:Option<&mut Vec<u8>>, all_street_chunks:bool) -> Result<()> {
         anyhow::ensure!(!self.manual_quality_pending(),"manual Quality transaction retains accepted canvas; capture after publication or rollback");
         anyhow::ensure!(self.presentation_frame_ready,"native presentation is preparing; retained packets do not yet share the current camera");
@@ -8206,12 +8215,7 @@ impl App {
         record["settings"] = self.settings_status();
         record["start_screen"] = self.start_screen_status();
         if self.options.test_port.is_some() {
-            record["random_streams"] = serde_json::json!({
-                "session": {"seed":11, "state":self.random.state(), "draws":self.random.draws()},
-                "transit": self.transit_random.status(),
-                // JavaScript integers cannot represent every launch draw.
-                "place_entropy": self.start.place.launch_entropy().map(|n| n.to_string()),
-            });
+            record["random_streams"] = self.random_stream_status();
         }
         record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
         record["vehicle_damage"] = self.vehicle_damage_status();
@@ -11590,6 +11594,7 @@ impl App {
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"stations":self.radio.as_ref().map(|r|{let p=r.station_policy();serde_json::json!({"allowed":p.allowed,"distribution":format!("{:?}",p.distribution)})}),"revision":self.audio_settings.revision()});
             value["first_person_settings"] = self.first_person_status();
             value["start_screen"] = self.start_screen_status();
+            value["random_streams"] = self.random_stream_status();
             value["controls_help"] = self.controls_help.status();
             value["pointer_ui"]=self.pointer_status();
             value["source_links"]=self.source_links.status();

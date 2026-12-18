@@ -452,7 +452,9 @@ impl State {
         let agent = t.and_then(|t| self.agent(t));
         let mut note = String::new();
         self.note.write(&mut note, self.paid, false);
-        serde_json::json!({"state":format!("{:?}",self.phase),"selected":self.selected,"destination":self.dest,"metres":self.metres,"scale":self.scale,"loading":self.loading,"wait":self.wait,"note":note,
+        serde_json::json!({"state":format!("{:?}",self.phase),"selected":self.selected,"destination":self.dest,
+        "pending_destination":match self.pending {Some(Action::Go(i))=>Some(i), _=>None},
+        "metres":self.metres,"scale":self.scale,"loading":self.loading,"wait":self.wait,"note":note,
  "agent":agent.map(|a|{let c=&a.vehicle().car;let order=a.taxi_order().unwrap();let left=order.stop.left(a.route());serde_json::json!({"id":a.vehicle().id(),"external_motion":c.external_motion,"controller":a.source_state(),"intent":a.motion_intent(),"heading":c.h,"route_edge":a.route().head().raw().id,"station":a.route().station(),"stop_edge":order.stop.edge().raw().id,"stop_station":order.stop.station(),"x":c.x,"y":c.y,"speed":c.speed(),"left":left,"final":order.final_stop,"firm":format!("{:?}",order.firm),"fare":order.firm.fare(self.metres).ok()})})})
     }
 }

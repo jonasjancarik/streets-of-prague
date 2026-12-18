@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1177 Separate native water face references from cutter vertices and preserve required donor refresh (18 Dec 2026)
+
+R1175A castlerun refused the 4/8 replacement of [52,66] before the later fifth-stop sealed support hold. Charge original face references against checked storage and the native Page work budget. Keep actual cutter, output, cancellation and browser bounds. On deployed beta-1fc762a18d6a both noncapture and R1 at [52,66] prepared 160297 original faces with 16906524 work and 9765032 B peak. [52,62] also passed. This does not establish a successful fifth stop.
+
+Only defer optional replacements between scatter probes when the current support including landmarks is ready. R1176A paid transfer reached both arrivals but tick 330 still took 26.792 s with observation overhead. Expose refused owners, busy-panel state, pending taxi destinations and matching session RNG evidence on Status and capture. R1176A taxi text and padding selected Anděl by the first ready frame before release and charged once on early exit. Diagnostic runs only. Both first replay collectors failed before booking due to missing Status fields. Anděl to Bozděchova still obstructed with 0.2 m waypoint radius. Strict native and shared wasm checks passed. Full journeys, replay validation and qualification remain open.
+
 ## R1176 Service residency, scatter priority, taxi press and replay checks (18 Dec 2026)
 
 R1175A fc02230aa beta-1fc762a18d6a. Isolated paid rail transfer through two arrivals (9954 Kč) still held t330 for 47.705 s including captures. All 32 [60,62] g89 replacement attempts began between civilian payload gaps. 31 overlapped a new queue. Defer optional detail between scatter probes, keeping Scene, quality and ground dependencies. The eastern drive reached 1584 m across nine tiles, physically installed [86,37] g285 and ended against car 5:4 still 72 m short. Different timing from the original wait. No arrest or arrival credit.

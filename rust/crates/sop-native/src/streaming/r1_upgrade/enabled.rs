@@ -1017,7 +1017,10 @@ impl Streaming {
         // The current scatter probe can already have its payload while its
         // constructor still owns the tick. A new optional replacement here
         // competes with the very next probe, then loses publication at join.
-        let between_probes = self.scatter_pending && self.constructor_source_bounds().is_some();
+        // Payload presence alone is insufficient. A replaced Fantova donor
+        // can require its home to rebuild before this probe is consumable.
+        let between_probes = self.scatter_pending && self.constructor_source_bounds()
+            .is_some_and(|bounds| self.source_crowd_region_ready(bounds));
         let mut selected = None;
         let mut selected_passage = false;
         let mut world_only = false;
@@ -1429,6 +1432,7 @@ impl Streaming {
     pub(crate) fn r1_upgrade_status(&self) -> serde_json::Value {
         serde_json::json!({"preparing":self.upgrades.pending.is_some(),"prepared":self.upgrades.prepared,
             "epoch":self.upgrades.epoch,"published_openings":self.upgrades.published_openings,
+            "refused_owners":self.upgrades.failed,
             "render_fallbacks":self.upgrades.fallback_status(),"published":self.upgrades.published,"cancelled":self.upgrades.cancelled,"error":self.upgrades.error,"wait":self.upgrades.wait,"required_credit_wait":self.upgrades.required_credit_wait,
             "ground_demand_refusals":self.upgrades.ground_demand_refusals,"budget_refusals":self.upgrades.budget_refusals,"budget_before":self.upgrades.budget_before,"budget_after":self.upgrades.budget_after,
             "optional_retired":self.upgrades.retired.iter().map(|t|serde_json::json!({"ticket":t,"restored":self.cache.resident(t.tile).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine))})).collect::<Vec<_>>(),

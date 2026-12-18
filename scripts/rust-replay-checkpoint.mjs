@@ -19,6 +19,7 @@ export function verifySession({ seed, state, draws }) {
 }
 
 export function replayState(s) {
+  assert(s.random_streams?.session, 'observer omitted random_streams.session before replay checkpoint');
   verifySession(s.random_streams.session);
   const { physics: p, traffic } = s;
   assert(s.progress && s.game && s.streaming && s.taxi && traffic.state);
