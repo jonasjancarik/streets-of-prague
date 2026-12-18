@@ -3,7 +3,8 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { TraceCursor, traceSnapshot, sourceActions, compareBatch, traceVersion } from './trace.mjs';
-import { taxiProof, taxiVersion, startupMismatch, boundaryDifference, differentField } from './taxi-checkpoint.mjs';
+import { taxiProof, taxiVersion, startupMismatch, boundaryDifference, differentField,
+  taxiFrame, assertTaxiControl } from './taxi-checkpoint.mjs';
 import { clocks, RideObserver, followLoss } from './meter.mjs';
 import { compareCheckpoint, verifySession } from '../rust-replay-checkpoint.mjs';
 import { version, map, source, tick, session, ready, evidence, boundary,
@@ -85,12 +86,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
   if(baseline) {
     assert.equal(config.level,'L2');
     assert.equal(baseline.config.level,'L2','need a matched uninterrupted single-step baseline');
-    if(taxiPrefix) {
-      assert.equal(baseline.taxiCheckpointVersion,taxiVersion,'need fresh synchronized taxi control');
-      assert(baseline.completed && baseline.journeyExercised && !baseline.config.replay &&
-        baseline.receipt?.paid>0 && baseline.marks.some(m=>m.name==='before-boarding'),
-        'need uninterrupted paid control through before-boarding');
-    }
+    if(taxiPrefix) assertTaxiControl(baseline);
     assert.equal(baseline.version,version);
     assert.equal(baseline.traceVersion,traceVersion);
     assert.deepEqual(baseline.conditions,conditions(config));
@@ -106,7 +102,13 @@ export async function execute(config, driver, out, journey, baseline=null) {
   const log=(file,v)=>appendFileSync(join(out,file),JSON.stringify(v)+'\n');
   const summary={version,traceVersion,conditions:conditions(config),config,marks,gaps,stages,
     diagnostic:readme, outcome:unresolved,cause:unresolved, completed:false,journeyExercised:false};
-  let beforeBoardingAt=null,checking=null;
+  let beforeBoardingAt=null,checking=null,heldSince=null;
+  const retryCosts={};
+  function closeHold(at) {
+    if(heldSince===null) return;
+    retryCosts[heldSince.stage].wall_ms+=at-heldSince.at;
+    heldSince=null;
+  }
   if(taxiPrefix) Object.assign(summary,{taxiCheckpointVersion:taxiVersion,
     method:baseline?'known-start input replay':'uninterrupted control'});
   save('manifest.json',config);
@@ -139,6 +141,8 @@ export async function execute(config, driver, out, journey, baseline=null) {
   };
   async function tracedCall(cmd) {
     const stepping=cmd.op==='step'||cmd.op==='pad_step';
+    const sentAt=now();
+    if(taxiPrefix&&stepping) closeHold(sentAt);
     const prior=stepping && traceSnapshot(s);
     try { trace.before(cmd); }
     catch(error) {
@@ -162,6 +166,10 @@ export async function execute(config, driver, out, journey, baseline=null) {
     if(stepping) {
       const b=s.batch;
       assert(Number.isInteger(b?.completed) && b.completed>=0 && b.completed<=cmd.count);
+      if(taxiPrefix && b.completed===0) {
+        (retryCosts[stage]??={zeroCompleted:0,wall_ms:0}).zeroCompleted++;
+        heldSince={stage,at:sentAt};
+      }
       if(cmd.op==='pad_step' && b.completed===0) {
         padHolds++;
         log('pad-holds.jsonl',{stage,cmd,reason:b.reason,previous,...clocks(s),
@@ -172,12 +180,15 @@ export async function execute(config, driver, out, journey, baseline=null) {
         const batch=trace.accept(s,cmd,prior);
         rows=batch.rows;
         const record={command:inputs.length-1,offset:effective.length,...batch.record};
+        if(taxiPrefix) record.taxiFrame=taxiFrame(s,stage);
         log('batch-trace.jsonl',record);
         if(baseline && marks.length<baseline.marks.length)
           compareBatch(record,baseline.batches[batches],batches);
         batches++;
       } catch(error) {
         first={stage,tick:before,command:cmd,prior,observed:traceSnapshot(s),
+          observed_ms:now()-started,batch:batches,clock:s.progress.clock,
+          difference:differentField(error.expected,error.actual),
           sample:error.traceIndex==null?null:effective.length+error.traceIndex,
           trace:s.batch.controls_draws_state,message:error.message,
           expected:error.expected,actual:error.actual};
@@ -198,7 +209,8 @@ export async function execute(config, driver, out, journey, baseline=null) {
         if(baseline && marks.length<baseline.marks.length) {
           const diff=firstDifference([baseline.effective[sample.index]],[sample]);
           if(diff) {
-            first={...diff,index:sample.index,stage,tick:before,observed:traceSnapshot(s)};
+            first={...diff,index:sample.index,stage,tick:before,observed:traceSnapshot(s),
+              observed_ms:now()-started,difference:differentField(baseline.effective[sample.index],sample)};
             log('effective.jsonl',sample);
             throw Error('effective input or RNG divergence at sample '+sample.index);
           }
@@ -301,10 +313,15 @@ export async function execute(config, driver, out, journey, baseline=null) {
     if(config.level==='L2') assert.equal(gaps.length,0,'untraced control frames in L2');
     if(baseline) {
       assert(marks.length>=baseline.marks.length);
-      summary.prefixCheckedThrough=baseline.marks.at(-1).name;
+      summary.prefixCheckedThrough=config.through??baseline.marks.at(-1).name;
       if(taxiPrefix) {
+        assert.equal(marks.length,baseline.marks.length,'extra taxi boundary');
+        assert.equal(batches,baseline.batches.length,'incomplete taxi batches');
+        assert.equal(inputs.length,baseline.inputs.length,'incomplete taxi commands');
+        assert.equal(effective.length,baseline.effective.length,'incomplete taxi frames');
         assert(beforeBoardingAt!==null,'before-boarding checkpoint not reached');
         assert.deepEqual(summary.receipt,baseline.receipt,'post-checkpoint taxi outcome differs');
+        summary.continuationCheckedThrough='end';
       }
       assert.equal(gaps.length,0);
     }
@@ -315,8 +332,8 @@ export async function execute(config, driver, out, journey, baseline=null) {
   } catch(error) {
     const rejectedAt=now()-started;
     if(s) save('failed-state.json',s);
-    if(taxiPrefix && s && (stage==='initial'||checking==='before-boarding')) {
-      const name=stage==='initial'?'initial':'before-boarding';
+    if(taxiPrefix && s && (stage==='initial'||checking!==null)) {
+      const name=checking??'initial';
       const detail={boundary:name,observed_ms:rejectedAt,clock:s.progress?.clock,
         realFrames:s.trams?.time?.real_frames,worldSteps:s.trams?.time?.world_steps};
       try {
@@ -328,6 +345,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
       first={stage,tick:s.trams?.time?.world_steps,message:error.message,...detail,...first};
     }
     summary.firstDivergence=first??{stage,tick:s&&tick(s),command:inputs.at(-1),
+      observed_ms:rejectedAt,difference:differentField(error.expected,error.actual),
       message:error.message,expected:error.expected,actual:error.actual};
     if(!summary.ownershipLoss && config.pilot==='taxi' && s?.taxi?.state==='Off' && s.taxi.note==='Your taxi had an accident on the way')
       summary.outcome=normal;
@@ -337,11 +355,12 @@ export async function execute(config, driver, out, journey, baseline=null) {
     throw error;
   } finally {
     const total=now()-started;
+    closeHold(started+total);
     summary.metrics={padHolds,batches,effectiveFrames:effective.length,
       finalTime:s?.trams?.time?clocks(s):null,setup_ms:setup,runtime_ms:setup===null?null:total-setup,
       wall_ms:total,completedSteps:sim,commands:inputs.length,checkpoints:marks.length};
     if(taxiPrefix) Object.assign(summary.metrics,{
-      to_before_boarding_ms:beforeBoardingAt===null?null:beforeBoardingAt-setup,
+      retryCosts,to_before_boarding_ms:beforeBoardingAt===null?null:beforeBoardingAt-setup,
       continuation_ms:beforeBoardingAt===null?null:total-beforeBoardingAt});
     save('result.json',summary);
   }

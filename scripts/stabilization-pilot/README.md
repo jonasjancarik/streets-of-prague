@@ -242,12 +242,16 @@ completed, refuse and population RNG boundaries and retry the unchanged input.
 A checkpoint must wait for the pending frame to complete and the scope to clear.
 The fifth closure, payment and reload remain required.
 
-### Platnéřská L2 taxi prefix v1
+### Platnéřská L2 taxi prefix v3
 
-The normal L2 taxi journey requires `sop-taxi-prefix/1` at initial and
+The normal L2 taxi journey requires `sop-taxi-prefix/3` at initial and
 before-boarding. Older records remain readable with `receipt` for diagnosis.
 They cannot serve as new synchronized controls. The verifier takes exactly
 one initial Status from the owner. It never waits for a matching hash.
+Use `--test-replay-trace --test-startup-publications 1024`. Initial
+`replay_startup` must be ready with idle workers and matching target,
+published and tram publication counts. The native draw digest identifies
+immediate draw sites. Shared RNG helpers can hide deeper callers.
 
 Integration must supply an atomic opt-in `Status.replay_checkpoint` on the
 existing scripted trace channel. The native startup barrier must settle
@@ -276,6 +280,8 @@ Offline verification from the repository root with the finished batch path
 
 ```powershell
 $env:SOP_R1187A = (Resolve-Path '.codex-attachments/r1187a-playable-batch').Path
+$env:SOP_PLAT_GATE = (Resolve-Path '.codex-attachments/r1189a-playable-batch/platgatecontrol-1797631466898').Path
+node scripts/stabilization-pilot/pilot.mjs stopped-startup $env:SOP_PLAT_GATE
 node --test scripts/stabilization-pilot/taxi-checkpoint.test.mjs
 ```
 
@@ -291,8 +297,11 @@ Use the same L2 taxi manifest, frozen candidate, beta, linked start, settings
 and seed 11. Set replay false for the uninterrupted paid control. Set replay
 true and through to `before-boarding` for an independent restart. Keep the
 ordinary owner evidence including launch digest and teardown. Compare every
-prefix action, hold, effective frame and checkpoint, then run the ordinary
-continuation through the stable wallet check and compare the paid receipt.
+action, hold, effective frame and checkpoint through the stable wallet check.
+Each step compares clock, RNG, traffic, actor, destination, fare and wallet.
+Require `continuationCheckedThrough` equal to `end` and an identical paid
+receipt. Per-stage `metrics.retryCosts` counts zero-completion calls and
+wall time from dispatch until retry or rejection, already included in totals.
 Record setup, `to_before_boarding_ms`, `continuation_ms` and total outer wall
 cost for every attempt, including failures. A rejected prefix has no successful
 continuation timing. This is input replay only. Direct snapshot resume,

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { traceVersion } from './trace.mjs';
-import { startupMismatch, taxiProof } from './taxi-checkpoint.mjs';
+import { startupMismatch, taxiProof, taxiVersion } from './taxi-checkpoint.mjs';
 import { execute } from './session.mjs';
 import { journeys } from './journeys.mjs';
 import { version, digest, firstDifference } from './oracle.mjs';
@@ -22,8 +22,10 @@ export function receipt(dir,through) {
   if(through) {
     const index=result.marks.findIndex(m=>m.name===through);
     assert(index>=0,'reference did not exercise requested boundary');
-    result.marks=result.marks.slice(0,index+1);
-    const last=result.marks.at(-1);
+    // The restart point limits prefix accounting only. Keep the paid suffix
+    // for the same strict comparisons as the uninterrupted control.
+    if(result.taxiCheckpointVersion!==taxiVersion) result.marks=result.marks.slice(0,index+1);
+    const last=result.marks[index];
     assert(inputs.length>=last.commands && effective.length>=last.samples && batches.length>=last.batches);
   } else {
     assert(result.completed,'need a named earlier boundary for a failed receipt');
