@@ -20,6 +20,39 @@ export function audit(kind,dir,paired) {
     originalWallMs:result.elapsed,setupMs:null,matchedReplay:false,qualification:false,
     actualRng:last.random_streams??null,draws:last.settings.graphics.population.random_draws,
     controlsComplete:false,receipt:result.error.split('\n')[0]};
+  if(kind==='towtram') {
+    const trial=read('trial/result'),failed=read('trial/failed-state');
+    const {prior,command,stage}=trial.firstDivergence;
+    assert.equal(stage,'manual-stops');
+    assert.match(result.error,/unproven retained service/);
+    assert.equal(trial.completed,false);
+    assert.equal(failed.native_build.commit,base.build);
+    assert.equal(trial.config.build,base.build);
+    const batch=new TraceCursor().accept(failed,command,prior);
+    const {prefix,retirement,lastCompleted,rng}=batch.record;
+    assert.equal(prefix,'original-retirement');
+    assert.equal(retirement.removal.cause,'towed');
+    assert.equal(batch.rows.length,1);
+    const offer=read('trial/4-tram-shift-source-offer'),m=offer.taxi_mission.runtime;
+    const first=read('trial/5-tram-shift-stop-1'),second=read('trial/6-tram-shift-stop-2');
+    const shift={before:{money:offer.progress.money,done:m.progress.tram_done,
+      taxi_done:m.progress.done,earned:m.progress.earned,failed:m.progress.failed,
+      standing:offer.taxi_mission.progress},stops:[],paid:0,run:first.taxi_mission.runtime.run};
+    for(const v of [first,second,failed]) {
+      assert.equal(v.trams.runtime.driving,true);
+      assert.equal(observeTramShift(shift,v),false);
+    }
+    assert.equal(shift.stops.length,2);
+    assert.equal(second.player_vehicle.original_present,true);
+    assert.equal(second.physics.r2.original_present,true);
+    assert.equal(second.traffic.state.original_removal,null);
+    assert.equal(second.physics.scene.epoch,retirement.removal.epoch);
+    assert(tick(second)<lastCompleted.worldSteps);
+    return {...base,stage,command,outcome:'test defect',cause:'test defect',
+      gameplay:normal,exercised:'manual takeover and two closures',stops:shift.stops,
+      accrued:shift.paid,lastCompleted,pending:rng,retirement,
+      next:'repeat unchanged input through population release, five closures, payout and reload'};
+  }
   if(kind==='jiripilot') {
     const trial=read('trial/result'),failed=read('trial/failed-state'),called=read('trial/1-called');
     const {prior,command,stage}=trial.firstDivergence;

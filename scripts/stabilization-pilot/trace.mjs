@@ -9,13 +9,14 @@ const statusRng = s => s.random_streams?.session;
 const integer = n => Number.isSafeInteger(n) && n>=0;
 
 const policeWait='actual_police_air_source_surface_or_picture';
+const retirementWait='actual_source_loose_original_retirement';
 const crowdWait='actual_source_crowd_place';
 // ce295e034 main.ts and the native responder loop both run brigade,
 // ambulances, then refuse. Fire and medical expose two independent credits.
 const responders=['fire','medical'];
 const responderOwner=wait=>responders.find(k=>wait==='actual_'+k+'_source_prefix');
 const solvedOrder=[policeWait,...responders.map(k=>'actual_'+k+'_source_prefix'),
-  'actual_refuse_source_prefix',crowdWait];
+  'actual_refuse_source_prefix',retirementWait,crowdWait];
 const serviceWait=x=>solvedOrder.includes(x.wait);
 
 export function traceSnapshot(s) {
@@ -29,7 +30,11 @@ export function traceSnapshot(s) {
     ...(s.physics?.r2_consumer_wait===policeWait ? {police:{
       stamp:police?.stamp,owner:police?.r2_motion?.owner,sequence:police?.r2_motion?.sequence,
       witness:police?.r2_contacts?.witness?.stamp,hold:police?.hold}} : {}),
-    ...(s.physics?.r2_consumer_wait===crowdWait ? {population:{
+    ...(s.physics?.r2_consumer_wait===retirementWait ? {retirement:{
+      removal:s.traffic?.state?.original_removal,life:s.motion?.loose_life,
+      trafficSteps:s.traffic?.state?.steps,playerPresent:s.player_vehicle?.original_present,
+      physicalPresent:s.physics.r2?.original_present,body:s.physics.r2?.body_handle}} : {}),
+    ...([retirementWait,crowdWait].includes(s.physics?.r2_consumer_wait) ? {population:{
       scope:s.navigation?.city_hold,people:s.physics.r2_people?.stamp,
       sequence:c?.sequence,steps:c?.state?.steps,contacts:c?.person_contacts?.sequence,
       updated:c?.person_contacts?.receipt?.updated,initialized:scatter?.initialized,
@@ -71,6 +76,35 @@ function proveResponder(s,x,owner) {
   return owner;
 }
 
+function proveRetirement(s,x) {
+  const {removal:r,life,trafficSteps,playerPresent,physicalPresent,body}=x.retirement;
+  assert(s.traffic?.requested===true && s.traffic.state?.initialized===true &&
+    s.traffic.state.fault===null && s.motion?.fault===null,'unavailable retirement owner');
+  assert(playerPresent===false && physicalPresent===false && body===null,
+    'Original still present or body release unproven');
+  assert(r && r.epoch===x.epoch && r.scene_step===x.sceneSteps,'stale Original removal');
+  // CityLife has a separate sequence from the Scene counter after resets.
+  assert(integer(r.life) && r.life>0 && r.life===trafficSteps && r.life===life?.sequence,
+    'unmatched Original life round');
+  assert(integer(r.standing_seconds*2) && Number.isFinite(r.standing_seconds) &&
+    r.standing_seconds===life.original_waited,'unmatched standing time');
+  assert(r.driving_original===false && typeof r.offscreen==='boolean' &&
+    Number.isFinite(r.speed) && r.speed>=0,'unproven unattended Original');
+  const point=p=>Array.isArray(p) && p.length===2 && p.every(Number.isFinite);
+  assert(point(r.player) && point(r.original) && Number.isFinite(r.distance));
+  const d=Math.hypot(r.original[0]-r.player[0],r.original[1]-r.player[1]);
+  assert(Math.abs(d-r.distance)<1e-9,'inconsistent Original distance');
+  // ce295e034 main.ts checks distance first. Standing advances by 0.5 s
+  // per eligible round, so 60.5 is the first admitted tow.
+  if(r.distance>600) assert.equal(r.cause,'far');
+  else {
+    assert.equal(r.cause,'towed');
+    assert(r.offscreen && r.distance>=40 && r.speed<=0.5 && r.standing_seconds===60.5,
+      'ineligible Original tow');
+  }
+  return 'original-retirement';
+}
+
 function provePrefix(s,x) {
   const {worldSteps,realFrames,sceneSteps,pending:p,epoch,completed,requested}=x;
   assert(integer(worldSteps)&&integer(realFrames)&&integer(epoch)&&realFrames>=completed);
@@ -98,9 +132,9 @@ function provePrefix(s,x) {
   assert.equal(sceneSteps,worldSteps+1,'unmatched R2 service step');
   const owner=responderOwner(x.wait);
   if(owner) return proveResponder(s,x,owner);
-  if(x.wait===crowdWait) {
-    // main.rs retains Phase::Population and holds navigation at the contact
-    // scope. Only accept the observed, initialized Source scatter subcase.
+  if(x.wait===retirementWait || x.wait===crowdWait) {
+    // Both Population boundaries retain the same completed contact scope.
+    // Original retirement precedes scatter in the CityLife round.
     const c=s.crowd,q=x.population;
     assert.equal(s.physics.r2?.active,true);
     assert.equal(x.refuseScope,null);
@@ -111,6 +145,11 @@ function provePrefix(s,x) {
     assert.deepEqual(q.people,q.scope,'population contact scope');
     assert(q.sequence===sceneSteps && q.steps===sceneSteps && q.contacts===sceneSteps &&
       q.updated===true,'unproven population contact sequence');
+    if(x.wait===retirementWait) {
+      assert(q.initialized===true && q.pending===false && integer(q.passes) &&
+        q.region===null,'overlapping or unproven scatter state');
+      return proveRetirement(s,x);
+    }
     assert(q.initialized===true && q.pending===true && integer(q.passes) &&
       Array.isArray(q.region) && q.region.length===2 &&
       q.region.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)),
@@ -242,6 +281,13 @@ export class TraceCursor {
         assert.equal(x.worldSteps-prior.worldSteps,x.pending.completed-prior.pending.completed);
         if(x.sceneSteps===prior.sceneSteps && serviceWait(prior))
           assert(solvedOrder.indexOf(x.wait)>=solvedOrder.indexOf(prior.wait),'responder phase regressed');
+        if(prior.wait===retirementWait && x.sceneSteps===prior.sceneSteps) {
+          assert.deepEqual(s.traffic?.state?.original_removal,prior.retirement.removal,
+            'retirement receipt changed within solve');
+          assert.deepEqual(s.motion?.loose_life,prior.retirement.life,'life round repeated');
+          assert(s.player_vehicle?.original_present===false && s.physics.r2?.original_present===false &&
+            s.physics.r2.body_handle===null,'Original reappeared during retirement');
+        }
         // A staged patrol retries finish_source_patrol without another draw.
         if(prior.wait===policeWait && x.sceneSteps===prior.sceneSteps && x.wait===policeWait)
           assert.deepEqual(x.rng,prior.rng,'staged patrol retry consumed RNG');

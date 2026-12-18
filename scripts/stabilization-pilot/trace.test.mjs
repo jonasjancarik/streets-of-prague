@@ -390,3 +390,78 @@ test('a later refuse hold cannot roll back to brigade within one solve',()=>{
   cursor.accept(s,cmd,{...prior,worldSteps:363,realFrames:363,rng:completed});
   assert.throws(()=>cursor.accept(responder('fire',364),cmd,traceSnapshot(s)),/regressed/);
 });
+
+const towBefore={epoch:1,rng:rng(3981757,951845601),worldSteps:15313,realFrames:15313};
+function retirement(distance=465) {
+  const s=population(),step=15315;
+  s.trams.time.world_steps=s.trams.time.real_frames=step-1;
+  s.physics.scene.steps=step;
+  s.physics.r2_consumer_wait='actual_source_loose_original_retirement';
+  s.physics.r2_people.stamp=[1,step];
+  Object.assign(s.physics.r2,{original_present:false,body_handle:null});
+  s.navigation.city_hold=[1,step];
+  s.crowd.sequence=s.crowd.state.steps=s.crowd.person_contacts.sequence=step;
+  Object.assign(s.crowd.state.source,{scatter_pending:false,support_region:null});
+  s.player_vehicle={original_present:false};
+  const standing=distance>600?0:60.5;
+  s.motion={fault:null,loose_life:{sequence:step,original_waited:standing}};
+  s.traffic={requested:true,state:{initialized:true,fault:null,steps:step,
+    original_removal:{cause:distance>600?'far':'towed',distance,original:[distance,0],player:[0,0],
+      epoch:1,scene_step:step,life:step,standing_seconds:standing,offscreen:true,
+      driving_original:false,speed:0}}};
+  s.batch.completed=1;
+  s.batch.controls_draws_state=[[{throttle:0},3981912,1541505995]];
+  s.random_streams.session=rng(3982065,157079304);
+  return s;
+}
+
+test('retirement requires authenticated removal, eligibility and both body releases',()=>{
+  for(const mutate of [
+    (s,r)=>r.epoch++,(s,r)=>r.scene_step--,(s,r)=>r.life++,
+    s=>s.motion.loose_life.sequence--,s=>s.traffic.state.steps--,
+    s=>s.player_vehicle.original_present=true,s=>s.physics.r2.original_present=true,
+    s=>s.physics.r2.body_handle=[8,0],s=>delete s.traffic.state.original_removal,
+    (s,r)=>r.driving_original=true,(s,r)=>r.speed=0.51,(s,r)=>r.offscreen=false,
+    (s,r)=>r.distance++,(s,r)=>r.cause='far',(s,r)=>r.original[0]=r.distance=39.99,
+    (s,r)=>r.standing_seconds=s.motion.loose_life.original_waited=60,
+    (s,r)=>r.standing_seconds=s.motion.loose_life.original_waited=61,
+    s=>s.crowd.state.source.scatter_pending=true,s=>s.crowd.person_contacts.receipt.updated=false,
+    s=>s.navigation.city_hold[0]++,s=>s.physics.r2_people.stamp[1]--,
+    s=>s.batch.controls_draws_state[0][2]++,s=>s.random_streams.session.state++,
+    s=>s.physics.r2_consumer_wait='actual_source_crowd_place',
+  ]) {
+    const s=retirement();mutate(s,s.traffic.state.original_removal);
+    assert.throws(()=>inspectBatch(s,towBefore),String(mutate));
+  }
+  for(const d of [40,600,601]) {
+    const s=retirement(d),r=s.traffic.state.original_removal;
+    r.speed=d>600?2:0.5;
+    r.offscreen=d<=600;
+    r.life=s.motion.loose_life.sequence=s.traffic.state.steps=18000;
+    assert.equal(inspectBatch(s,towBefore).prefix,'original-retirement');
+    r.cause=d>600?'towed':'far';
+    assert.throws(()=>inspectBatch(s,towBefore));
+  }
+});
+
+test('one completed row before retirement, then synthetic scatter on same scope',()=>{
+  const cursor=new TraceCursor(),s=retirement(),cmd={...command(12),input:{throttle:0}};
+  const {record}=cursor.accept(s,cmd,towBefore);
+  assert.deepEqual(record.lastCompleted,{realFrames:15314,worldSteps:15314,rng:rng(3981912,1541505995)});
+  assert.deepEqual(record.rng,rng(3982065,157079304));
+  assert.throws(()=>cursor.settled());
+  assert.throws(()=>cursor.before(command(1)));
+  const other=structuredClone(record);
+  other.retirement.removal.life++;
+  assert.throws(()=>compareBatch(record,other,1));
+  const held=retirement();
+  Object.assign(held.batch,{completed:0,controls_draws_state:[]});
+  const scatter=structuredClone(held);
+  scatter.physics.r2_consumer_wait='actual_source_crowd_place';
+  Object.assign(scatter.crowd.state.source,{scatter_pending:true,support_region:[[1,2],[3,4]]});
+  const drift=structuredClone(scatter);
+  drift.motion.loose_life.original_waited++;
+  assert.throws(()=>cursor.accept(drift,cmd,traceSnapshot(s)),/life round repeated/);
+  assert.equal(cursor.accept(scatter,cmd,traceSnapshot(s)).record.prefix,'crowd-place');
+  assert.throws(()=>cursor.accept(held,cmd,traceSnapshot(scatter)),/regressed/);
+});

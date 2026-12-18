@@ -64,6 +64,13 @@ test('preserved R1180A taxi, tram and pedestrian failures and independent foot a
     assert.equal(audit('pilotloss',join(root,'pilottaxi-1797619221391')).qualification,false);
     assert.equal(audit('pilottram',join(root,'pilottram-1797619353402'),
       join(root,'pairedtram-1797619642664')).matchedRows,242);
+    const tow=audit('towtram',join(root,'samplepilottram-1797622326361'));
+    assert.equal(tow.lastCompleted.realFrames,15314);
+    assert.equal(tow.retirement.removal.scene_step,15315);
+    assert.equal(tow.retirement.removal.standing_seconds,60.5);
+    assert.equal(tow.accrued,240);
+    assert.deepEqual(tow.stops.map(x=>x.name),['Švandovo divadlo','Újezd']);
+    assert.equal(tow.qualification,false);
     const jiri=audit('jiripilot',join(root,'jiripilot-1797621421534'));
     assert.equal(jiri.lastCompleted.realFrames,21211);
     assert.equal(jiri.owner.fire.credit,21212);
