@@ -20,6 +20,30 @@ export function audit(kind,dir,paired) {
     originalWallMs:result.elapsed,setupMs:null,matchedReplay:false,qualification:false,
     actualRng:last.random_streams??null,draws:last.settings.graphics.population.random_draws,
     controlsComplete:false,receipt:result.error.split('\n')[0]};
+  if(kind==='crowdtram') {
+    const trial=read('trial/result'),failed=read('trial/failed-state');
+    const {prior,command,stage}=trial.firstDivergence;
+    assert.equal(stage,'manual-stops');
+    assert.match(result.error,/unproven retained service/);
+    assert.equal(trial.completed,false);
+    assert.equal(failed.native_build.commit,base.build);
+    assert.equal(trial.config.build,base.build);
+    const {record}=new TraceCursor().accept(failed,command,prior);
+    assert.equal(record.prefix,'crowd-place');
+    assert.equal(failed.trams.runtime.driving,true);
+    const shift=failed.taxi_mission.runtime.tram_shift;
+    assert.equal(shift.served,0);
+    assert.equal(shift.open,true);
+    const batches=readFileSync(join(dir,'trial/batch-trace.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
+    assert.deepEqual(batches.at(-1).rng,prior.rng);
+    assert.equal(batches.at(-1).realFrames,prior.realFrames);
+    const patrolHolds=batches.filter(x=>x.prefix==='police-patrol').length;
+    assert(patrolHolds>0);
+    return {...base,stage,command,outcome:'test defect',cause:unresolved,
+      exercised:'manual takeover before first closure',shift,patrolHolds,
+      owner:record.population,lastCompleted:record.lastCompleted,pending:record.rng,
+      next:'verify same-input continuation through five closures, payout and reload'};
+  }
   if(kind==='pilottram') {
     // R1180A. Separate original run, never a continuation of the failed pilot.
     const trial=read('trial/result'), failed=read('trial/failed-state');

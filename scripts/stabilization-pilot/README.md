@@ -145,3 +145,14 @@ set `$env:SOP_R1180A` to the finished R1180A batch directory and run
 `node --test scripts/stabilization-pilot/foot.test.mjs`. The taxi and tram
 checks reuse the existing audits. The foot check keeps the failed runs separate
 from both successful wrapper observations and does not reconstruct a journey.
+
+### Population wait after T15 takeover
+
+Run `node scripts/stabilization-pilot/audit.mjs crowdtram "$batch/samplepilottram-1797620919081"`
+against the finished R1180A receipt. The pilot reached manual driving with the
+first doors open. Two completed frames after 9763 precede pending R2 step 9766.
+The validator requires matching navigation and people scopes, crowd and updated
+contact sequences, and an initialized pending scatter with a support region.
+It records this evidence for L2 batch comparison. A loose Original retirement or
+an unspecified population wait remains unsupported. A same-run continuation
+through payout and reload is still required.

@@ -64,6 +64,10 @@ test('preserved R1180A taxi, tram and pedestrian failures and independent foot a
     assert.equal(audit('pilotloss',join(root,'pilottaxi-1797619221391')).qualification,false);
     assert.equal(audit('pilottram',join(root,'pilottram-1797619353402'),
       join(root,'pairedtram-1797619642664')).matchedRows,242);
+    const crowd=audit('crowdtram',join(root,'samplepilottram-1797620919081'));
+    assert.equal(crowd.lastCompleted.realFrames,9765);
+    assert.deepEqual(crowd.owner.scope,[1,9766]);
+    assert.equal(crowd.qualification,false);
     const read=(dir,file)=>JSON.parse(readFileSync(join(root,dir,file+'.json'),'utf8'));
     const pilot='pilotfoot-1797619405111',paired='pairedfoot-1797619571632';
     const failed=read(pilot,'trial/failed-state'),stalled=read(paired,'last');
