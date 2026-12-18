@@ -9,6 +9,7 @@ const statusRng = s => s.random_streams?.session;
 const integer = n => Number.isSafeInteger(n) && n>=0;
 
 const policeWait='actual_police_air_source_surface_or_picture';
+const refuseWait='actual_refuse_source_prefix';
 const retirementWait='actual_source_loose_original_retirement';
 const crowdWait='actual_source_crowd_place';
 // ce295e034 main.ts and the native responder loop both run brigade,
@@ -16,7 +17,7 @@ const crowdWait='actual_source_crowd_place';
 const responders=['fire','medical'];
 const responderOwner=wait=>responders.find(k=>wait==='actual_'+k+'_source_prefix');
 const solvedOrder=[policeWait,...responders.map(k=>'actual_'+k+'_source_prefix'),
-  'actual_refuse_source_prefix',retirementWait,crowdWait];
+  refuseWait,retirementWait,crowdWait];
 const serviceWait=x=>solvedOrder.includes(x.wait);
 
 export function traceSnapshot(s) {
@@ -45,6 +46,11 @@ export function traceSnapshot(s) {
         const r=s[k]?.runtime;
         return [k,{stamp:r?.stamp,credit:r?.held_prefix,hold:r?.hold,profile:r?.profile}];
       }))}} : {}),
+    ...([retirementWait,crowdWait].includes(s.physics?.r2_consumer_wait) &&
+      s.refuse?.navigation_scope!=null ? {releasedRefuse:{
+        scope:s.refuse.runtime?.scope,pending:s.refuse.runtime?.pending,
+        hold:s.refuse.runtime?.hold,birth:s.refuse.runtime?.birth,
+        driver:s.refuse.driver_pending}} : {}),
     refuseScope:s.refuse?.navigation_scope,
     stamps:Object.fromEntries(['refuse','medical','fire'].map(k=>[k,s[k]?.pending_source_prefix]))};
 }
@@ -105,7 +111,39 @@ function proveRetirement(s,x) {
   return 'original-retirement';
 }
 
-function provePrefix(s,x) {
+// main.rs clears refuse.credit before population but releases the navigation
+// reservation only after finish_world_city_tail. A scope is not a service credit.
+function provePopulationScope(s,x,previous) {
+  const continuing=previous?.sceneSteps===x.sceneSteps && previous.refuseScope!=null;
+  if(x.refuseScope===null) {
+    assert(!continuing,'lost navigation scope within population step');
+    return;
+  }
+  assert(continuing && x.completed===0 && previous.held===false &&
+    previous.worldSteps===x.worldSteps && previous.tramHold==='world_preparing',
+    'no preceding retained refuse scope');
+  assert.deepEqual(previous.pending,x.pending,'changed pending input during population handoff');
+  assert.deepEqual(x.refuseScope,[x.epoch,x.sceneSteps],'foreign refuse navigation scope');
+  assert.deepEqual(previous.refuseScope,x.refuseScope,'stale prior navigation scope');
+  const released={scope:'actual_source_refuse_shared_primary_union',
+    pending:null,hold:null,birth:null,driver:false};
+  if(previous.wait===refuseWait) {
+    assert.deepEqual(previous.stamps,{refuse:x.sceneSteps,medical:null,fire:null},
+      'unproven prior refuse credit');
+  } else {
+    assert([retirementWait,crowdWait].includes(previous.wait) &&
+      solvedOrder.indexOf(previous.wait)<=solvedOrder.indexOf(x.wait),'unexpected prior phase');
+    assert.deepEqual(previous.population?.scope,x.refuseScope);
+    assert.deepEqual(previous.releasedRefuse,released);
+    assert.deepEqual(previous.stamps,{refuse:null,medical:null,fire:null});
+  }
+  assert(s.refuse.requested===true && s.refuse.initialized===true &&
+    s.refuse.assets_ready===true && s.refuse.error===null,'unavailable refuse owner');
+  assert.deepEqual(x.releasedRefuse,released,'refuse service still active or unknown');
+  for(const k of responders) assert.equal(s[k]?.runtime?.held_prefix,null,'unknown or active '+k);
+}
+
+function provePrefix(s,x,previous) {
   const {worldSteps,realFrames,sceneSteps,pending:p,epoch,completed,requested}=x;
   assert(integer(worldSteps)&&integer(realFrames)&&integer(epoch)&&realFrames>=completed);
   assert(integer(requested)&&completed<requested,'no uncompleted input for a prefix');
@@ -137,7 +175,7 @@ function provePrefix(s,x) {
     // Original retirement precedes scatter in the CityLife round.
     const c=s.crowd,q=x.population;
     assert.equal(s.physics.r2?.active,true);
-    assert.equal(x.refuseScope,null);
+    provePopulationScope(s,x,previous);
     assert(Object.values(x.stamps).every(v=>v===null),'conflicting or missing service prefix');
     assert(c?.requested===true && c.source?.field_ready===true && c.source.error===null &&
       c.state?.fault===null && c.person_contacts?.fault===null,'crowd not ready or faulted');
@@ -170,7 +208,7 @@ function provePrefix(s,x) {
       'unproven police patrol continuation');
     return 'police-patrol';
   }
-  assert.equal(x.wait,'actual_refuse_source_prefix','unproven retained service');
+  assert.equal(x.wait,refuseWait,'unproven retained service');
   assert.equal(x.stamps.refuse,sceneSteps);
   assert.equal(x.stamps.medical,null,'overlapping or unknown medical prefix');
   assert.equal(x.stamps.fire,null,'overlapping or unknown fire prefix');
@@ -188,6 +226,10 @@ export function inspectBatch(s,previous) {
     if(x.stamps[k]!=null || s[k]?.runtime?.held_prefix!=null)
       assert.equal(responderOwner(x.wait),k,'unmatched responder credit');
   }
+  if(previous?.pending && b.completed===0)
+    assert(x.pending,'retained input disappeared without completion');
+  if(x.refuseScope!=null)
+    assert([refuseWait,retirementWait,crowdWait].includes(x.wait),'unexpected refuse scope phase');
   let lower=0;
   if(previous) {
     assert(integer(x.sceneSteps)&&integer(x.epoch)&&integer(x.realFrames)&&integer(x.worldSteps));
@@ -217,7 +259,7 @@ export function inspectBatch(s,previous) {
   const advanced=current.draws!==(last?.draws??previous?.rng.draws??current.draws);
   let prefix=null;
   if(x.pending!=null && (advanced || x.held || serviceWait(x))) {
-    prefix=provePrefix(s,x);
+    prefix=provePrefix(s,x,previous);
     assert(current.draws>=lower,'status precedes completed trace');
   } else {
     if(last) assert.deepEqual(current,last,'status differs from completed boundary');

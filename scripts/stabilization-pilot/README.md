@@ -219,3 +219,25 @@ for retry comparisons without consuming RNG or exposing memory addresses.
 L2 must compare each attempted boundary, including unchanged RNG and zero rows,
 through release against uninterrupted controls. A pending observation is never
 a restorable checkpoint. No observer proposal grants coverage for other phases.
+
+### Refuse and population sharing navigation
+
+Set `$env:SOP_SCOPE_TRAM` to the finished R1187A directory
+`scopepilottram-1797627079104`. Run the following from the repository root.
+
+```powershell
+node scripts/stabilization-pilot/audit.mjs scopetram $env:SOP_SCOPE_TRAM
+node --test scripts/stabilization-pilot/trace.test.mjs
+```
+
+In e0c2d3baf, main.rs clears the refuse credit on service completion but
+releases the navigation scope only when the city tail completes. The
+navigation owner permits a repeat hold at the same epoch and solved step.
+The pilot requires a preceding refuse hold and an unbroken pending input.
+It checks both service and runtime release alongside the independent crowd,
+contact and navigation evidence. A scope without history fails closed.
+
+This L1 receipt ends during the fifth approach. L2 must preserve the separate
+completed, refuse and population RNG boundaries and retry the unchanged input.
+A checkpoint must wait for the pending frame to complete and the scope to clear.
+The fifth closure, payment and reload remain required.

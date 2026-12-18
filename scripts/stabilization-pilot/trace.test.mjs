@@ -465,3 +465,78 @@ test('one completed row before retirement, then synthetic scatter on same scope'
   assert.equal(cursor.accept(scatter,cmd,traceSnapshot(s)).record.prefix,'crowd-place');
   assert.throws(()=>cursor.accept(held,cmd,traceSnapshot(scatter)),/regressed/);
 });
+
+function populationAfterRefuse() {
+  const s=population();
+  Object.assign(s.batch,{requested:1,completed:0,controls_draws_state:[]});
+  Object.assign(s.refuse,{requested:true,initialized:true,assets_ready:true,error:null,
+    navigation_scope:[1,9766],driver_pending:false,runtime:{
+      scope:'actual_source_refuse_shared_primary_union',hold:null,pending:null,birth:null}});
+  s.fire.runtime={held_prefix:null};
+  s.medical.runtime={held_prefix:null};
+  const prior=structuredClone(traceSnapshot(s));
+  delete prior.population;
+  delete prior.releasedRefuse;
+  prior.rng=rng(3018366,957645375);
+  prior.wait='actual_refuse_source_prefix';
+  prior.stamps.refuse=9766;
+  return {s,prior};
+}
+
+test('population can inherit only a released same-solve refuse navigation scope',()=>{
+  const {s,prior}=populationAfterRefuse(),cursor=new TraceCursor();
+  const {record}=cursor.accept(s,command(1),prior);
+  assert.equal(record.prefix,'crowd-place');
+  assert.equal(record.lastCompleted,null);
+  assert.deepEqual(record.refuseScope,record.population.scope);
+  assert.equal(record.releasedRefuse.pending,null);
+  assert.throws(()=>cursor.settled());
+  assert.throws(()=>cursor.before({...command(1),input:{throttle:1}}));
+  const other=structuredClone(record);
+  other.releasedRefuse.pending=[1,9766];
+  assert.throws(()=>compareBatch(record,other,1));
+  assert.equal(cursor.accept(s,command(1),traceSnapshot(s)).rows.length,0);
+  const completed=finish(),state=record.rng.state*16807%2147483647;
+  completed.trams.time.world_steps=completed.trams.time.real_frames=completed.physics.scene.steps=9766;
+  completed.random_streams.session=rng(3018618,state);
+  completed.batch.controls_draws_state=[[{},3018618,state]];
+  assert.equal(cursor.accept(completed,command(1),traceSnapshot(s)).record.prefix,null);
+  cursor.settled();
+});
+
+test('missing history, stale scope, wrong phase, conflicting service or RNG drift fails closed',()=>{
+  assert.throws(()=>inspectBatch(populationAfterRefuse().s));
+  for(const change of [
+    (s,p)=>p.wait='actual_medical_source_prefix',(s,p)=>p.stamps.refuse=null,
+    (s,p)=>p.stamps.fire=9766,(s,p)=>p.refuseScope[1]--,(s,p)=>p.epoch++,
+    (s,p)=>p.sceneSteps--,(s,p)=>p.worldSteps--,(s,p)=>p.pending.steps++,
+    (s,p)=>p.held=true,(s,p)=>p.rng.state++,
+    s=>s.refuse.navigation_scope=null,s=>s.refuse.navigation_scope[0]++,
+    s=>s.refuse.navigation_scope[1]++,s=>s.refuse.pending_source_prefix=9766,
+    s=>s.refuse.runtime.pending=[1,9766],s=>s.refuse.runtime.hold='busy',
+    s=>s.refuse.driver_pending=true,s=>s.refuse.runtime.birth={slot:4},
+    s=>delete s.refuse.runtime,s=>s.refuse.error='fault',
+    s=>s.medical.runtime.held_prefix=9766,s=>delete s.fire.runtime,
+    s=>s.physics.r2_consumer_wait='actual_fire_source_prefix',
+    s=>s.navigation.city_hold[0]++,s=>s.physics.r2_people.stamp[1]--,
+    s=>s.crowd.state.source.scatter_pending=false,s=>s.random_streams.session.state++,
+    s=>s.random_streams.session=crowdBefore.rng,
+  ]) {
+    const {s,prior}=populationAfterRefuse();
+    change(s,prior);
+    assert.throws(()=>inspectBatch(s,prior),String(change));
+  }
+});
+
+test('R1187A manual fifth approach preserves both owners and four credited closures',
+  {skip:!process.env.SOP_SCOPE_TRAM},async()=>{
+    const {audit}=await import('./audit.mjs');
+    const a=audit('scopetram',process.env.SOP_SCOPE_TRAM);
+    assert.deepEqual(a.scope,[1,26863]);
+    assert.equal(a.refuseObservations,13);
+    assert.deepEqual(a.completed.rng,rng(7342078,438021219));
+    assert.deepEqual(a.refuse,rng(7342100,1383153071));
+    assert.deepEqual(a.population,rng(7342292,1099116694));
+    assert.equal(a.accrued,366);
+    assert.equal(a.qualification,false);
+  });

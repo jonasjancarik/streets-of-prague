@@ -7,6 +7,7 @@ import { clocks, crashEvidence, ownershipLoss, lossSample } from './meter.mjs';
 import { requireStatus } from './session.mjs';
 import { TraceCursor, inspectBatch, traceSnapshot } from './trace.mjs';
 import { traceRows } from './oracle.mjs';
+import { verifySession } from '../rust-replay-checkpoint.mjs';
 import { observeTramShift } from '../rust-tram-shift-check.mjs';
 import { approach, distance, evidence, tick, normal, unresolved, source, map, version } from './oracle.mjs';
 
@@ -20,6 +21,63 @@ export function audit(kind,dir,paired) {
     originalWallMs:result.elapsed,setupMs:null,matchedReplay:false,qualification:false,
     actualRng:last.random_streams??null,draws:last.settings.graphics.population.random_draws,
     controlsComplete:false,receipt:result.error.split('\n')[0]};
+  if(kind==='scopetram') {
+    const trial=read('trial/result'),failed=read('trial/failed-state');
+    const {prior,command,stage}=trial.firstDivergence;
+    assert.equal(stage,'fifth-approach');
+    assert.equal(trial.completed,false);
+    assert.equal(failed.native_build.commit,base.build);
+    assert.equal(trial.config.build,base.build);
+    assert.equal(trial.config.source,source);
+    assert.equal(trial.config.map,map);
+    const lines=name=>readFileSync(join(dir,'trial',name+'.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
+    const batches=lines('batch-trace'),commands=lines('commands');
+    const start=batches.findIndex(x=>x.sceneSteps===prior.sceneSteps && x.epoch===prior.epoch);
+    assert(start>0);
+    const holds=batches.slice(start);
+    const {command:index,offset,prefix,lastCompleted,...previous}=holds.at(-1);
+    assert.deepEqual(previous,prior);
+    assert.equal(commands.length,index+2);
+    assert.deepEqual(commands.at(-1),{tick:prior.worldSteps,cmd:command});
+    for(const [i,x] of holds.entries()) {
+      assert.equal(x.prefix,'refuse');
+      assert.equal(x.wait,'actual_refuse_source_prefix');
+      assert.equal(x.command,holds[0].command+i);
+      assert.equal(x.sceneSteps,prior.sceneSteps);
+      assert.deepEqual(x.refuseScope,[prior.epoch,prior.sceneSteps]);
+      assert.deepEqual(x.stamps,{refuse:prior.sceneSteps,medical:null,fire:null});
+      assert.deepEqual(x.rng,prior.rng);
+      assert.deepEqual(x.pending,prior.pending);
+      assert.deepEqual(commands[x.command].cmd,{...command,count:x.completed+1});
+      if(i) assert.equal(x.completed,0);
+    }
+    const completed=holds[0].lastCompleted,effective=lines('effective');
+    assert.equal(effective.length,offset);
+    assert.equal(completed.realFrames,prior.realFrames);
+    assert.equal(completed.worldSteps,prior.worldSteps);
+    assert.deepEqual(completed.rng,effective.at(-1).rng);
+    verifySession(completed.rng);
+    assert.equal(completed.rng.seed,prior.rng.seed);
+    assert(completed.rng.draws<=prior.rng.draws);
+    const {record}=new TraceCursor().accept(failed,command,prior);
+    assert.equal(record.prefix,'crowd-place');
+    assert.equal(record.lastCompleted,null);
+    const offer=read('trial/4-tram-shift-source-offer'),m=offer.taxi_mission.runtime;
+    const shift={before:{money:offer.progress.money,done:m.progress.tram_done,
+      taxi_done:m.progress.done,earned:m.progress.earned,failed:m.progress.failed,
+      standing:offer.taxi_mission.progress},stops:[],paid:0,
+      run:read('trial/5-tram-shift-stop-1').taxi_mission.runtime.run};
+    for(const [i,n] of [5,6,7,9].entries())
+      assert.equal(observeTramShift(shift,read('trial/'+n+'-tram-shift-stop-'+(i+1))),false);
+    assert(failed.trams.runtime.driving);
+    assert.equal(observeTramShift(shift,failed),false);
+    assert.equal(shift.stops.length,4);
+    return {...base,stage,command,outcome:'test defect',cause:'test defect',
+      underlyingHold:unresolved,exercised:'manual takeover and four closures',stops:shift.stops,
+      accrued:shift.paid,scope:record.refuseScope,refuseObservations:holds.length,
+      completed,refuse:prior.rng,population:record.rng,
+      next:'repeat unchanged fifth approach through scope release, final closure, payout and reload'};
+  }
   if(kind==='towtram') {
     const trial=read('trial/result'),failed=read('trial/failed-state');
     const {prior,command,stage}=trial.firstDivergence;
