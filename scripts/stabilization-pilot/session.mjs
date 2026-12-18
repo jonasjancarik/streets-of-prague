@@ -17,6 +17,8 @@ export function validate(config) {
   for (const k of ['build','start','environment','actors','profile','scenario','clock'])
     assert(config[k] != null && config[k] !== '', 'missing ' + k);
   assert(Number.isFinite(config.clock));
+  assert(['original','pilot'].includes(config.runner));
+  if(config.level==='L1') assert(config.suppressed.every(x=>typeof x==='string' && x.length));
   assert.equal(config.isolatedProfile,true,'requires a disposable isolated save profile');
   assert.equal(config.ordinaryStart,true);
   assert(Array.isArray(config.suppressed));
@@ -27,6 +29,7 @@ export function validate(config) {
 // Adapter lifecycle, port ownership, map proof and game lock stay with integration.
 export async function execute(config, driver, out, journey, baseline=null) {
   validate(config);
+  assert.equal(config.runner,'pilot');
   if(config.replay) assert(baseline, 'missing replay receipt');
   if(baseline) {
     assert.equal(config.level,'L2');
@@ -140,6 +143,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
       assert.equal(gaps.length,0);
     }
     summary.completed=true;
+    summary.journeyExercised=!summary.receipt?.variant;
     summary.outcome=normal;
     summary.cause=null;
   } catch(error) {
@@ -149,6 +153,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
     if(config.pilot==='taxi' && s?.taxi?.state==='Off' && s.taxi.note==='Your taxi had an accident on the way')
       summary.outcome=normal;
     summary.failure=error.stack;
+    summary.nextCheck='Reproduce '+stage+' against an uninterrupted trace with matching inputs and RNG';
     throw error;
   } finally {
     const total=now()-started;

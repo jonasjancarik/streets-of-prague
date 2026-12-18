@@ -19,7 +19,7 @@ export const distance = (w, p) => Math.hypot(w.x - p.x, w.y - p.y);
 // ce295e034 src/taxi.ts, src/main.ts and src/satnav.ts
 export const fare = metres => {
   assert(Number.isFinite(metres) && metres >= 0);
-  return 5 * Math.round((45 + metres * .024) / 5);
+  return 5 * Math.round((45 + metres / 1000 * 24) / 5);
 };
 export function approach(s) {
   const w = s.game.walker, c = s.taxi.agent;
