@@ -181,3 +181,68 @@ test('first malformed row reports its exact index and live zero-step status is m
   assert.throws(()=>inspectBatch(s,prior),e=>e.traceIndex===3);
   assert.throws(()=>inspectBatch({batch:held().batch},prior));
 });
+
+// R1180A pilottram. The zero-row retry and completion below are synthetic.
+const tramBefore={epoch:1,rng:rng(118025,2014354599),worldSteps:234,realFrames:234};
+function patrol() {
+  const s=receipt();
+  s.trams.time.world_steps=s.trams.time.real_frames=242;
+  s.physics.scene.steps=243;
+  s.physics.r2={active:true};
+  s.physics.r2_consumer_wait='actual_police_air_source_surface_or_picture';
+  s.refuse.pending_source_prefix=s.refuse.navigation_scope=null;
+  s.police={requested:true,initialized:true,runtime:{fault:null,stamp:243,
+    hold:'Invalid("Police actual sealed birth geometry pending")',
+    r2_motion:{owner:1,sequence:243},r2_contacts:{witness:{stamp:[1,243]}}}};
+  s.batch.completed=8;
+  s.batch.controls_draws_state=[[118384,1997711928],[118743,1745644857],[119102,477111963],
+    [119464,484500761],[119827,444594709],[120189,1680773197],[120552,469027906],
+    [120915,1658047450]].map(pair=>[{throttle:0,steer:0},...pair]);
+  s.random_streams.session=rng(120933,36546224);
+  return s;
+}
+
+test('patrol pending after 242 requires the actual owner, witness and both RNG boundaries',()=>{
+  for(const mutate of [
+    s=>s.police.runtime.stamp--,s=>s.police.runtime.r2_motion.owner++,
+    s=>s.police.runtime.r2_motion.sequence++,s=>s.police.runtime.r2_contacts.witness.stamp[0]++,
+    s=>delete s.police.runtime.r2_contacts,s=>s.police.runtime.hold=null,
+    s=>s.police.runtime.fault='fault',s=>s.physics.r2.active=false,
+    s=>s.physics.r2_consumer_wait='police',s=>s.refuse.navigation_scope=[1,243],
+    s=>s.fire.pending_source_prefix=243,s=>s.physics.epoch++,s=>s.physics.scene.steps--,
+    s=>s.random_streams.session.state++,s=>s.batch.controls_draws_state[7][2]++,
+    s=>{s.physics.held_source_prefix=true;s.physics.scene.steps--},
+    s=>{s.trams.time.pending=null;s.random_streams.session=rng(120915,1658047450)},
+  ]) {
+    const s=patrol();
+    mutate(s);
+    assert.throws(()=>inspectBatch(s,tramBefore));
+  }
+});
+
+test('same-input patrol retry preserves L2 evidence until a complete frame arrives',()=>{
+  const cursor=new TraceCursor(),s=patrol();
+  const {record}=cursor.accept(s,command(12),tramBefore);
+  assert.equal(record.prefix,'police-patrol');
+  assert.deepEqual(record.lastCompleted,{worldSteps:242,realFrames:242,rng:rng(120915,1658047450)});
+  assert.deepEqual(record.rng,rng(120933,36546224));
+  assert.throws(()=>cursor.settled());
+  assert.throws(()=>cursor.before({...command(1),input:{steer:1}}));
+  const held=structuredClone(s);
+  Object.assign(held.batch,{requested:1,completed:0,controls_draws_state:[]});
+  const drift=structuredClone(held);
+  drift.random_streams.session=rng(121321,793316452);
+  assert.throws(()=>cursor.accept(drift,command(1),traceSnapshot(s)),/patrol retry consumed/);
+  const retry=cursor.accept(held,command(1),traceSnapshot(s));
+  assert.equal(retry.record.lastCompleted,null);
+  const replay=JSON.parse(JSON.stringify(retry.record));
+  compareBatch(retry.record,replay,1);
+  replay.police.owner++;
+  assert.throws(()=>compareBatch(retry.record,replay,1));
+  const done=finish();
+  done.trams.time.world_steps=done.trams.time.real_frames=done.physics.scene.steps=243;
+  done.random_streams.session=rng(121321,793316452);
+  done.batch.controls_draws_state=[[{steer:0,throttle:0},121321,793316452]];
+  assert.equal(cursor.accept(done,command(1),traceSnapshot(held)).record.prefix,null);
+  cursor.settled();
+});

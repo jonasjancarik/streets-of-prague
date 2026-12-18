@@ -5,12 +5,12 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { clocks, crashEvidence, ownershipLoss, lossSample } from './meter.mjs';
 import { requireStatus } from './session.mjs';
-import { inspectBatch, traceSnapshot } from './trace.mjs';
+import { TraceCursor, inspectBatch, traceSnapshot } from './trace.mjs';
 import { traceRows } from './oracle.mjs';
 import { observeTramShift } from '../rust-tram-shift-check.mjs';
 import { approach, distance, evidence, tick, normal, unresolved, source, map, version } from './oracle.mjs';
 
-export function audit(kind,dir) {
+export function audit(kind,dir,paired) {
   const read=name=>JSON.parse(readFileSync(join(dir,name+'.json'),'utf8'));
   const last=read('last'), result=read('result');
   assert(read('beta-launch').map.includes(map),'receipt map does not match beta');
@@ -20,6 +20,60 @@ export function audit(kind,dir) {
     originalWallMs:result.elapsed,setupMs:null,matchedReplay:false,qualification:false,
     actualRng:last.random_streams??null,draws:last.settings.graphics.population.random_draws,
     controlsComplete:false,receipt:result.error.split('\n')[0]};
+  if(kind==='pilottram') {
+    // R1180A. Separate original run, never a continuation of the failed pilot.
+    const trial=read('trial/result'), failed=read('trial/failed-state');
+    const {prior,command,stage}=trial.firstDivergence;
+    assert.match(result.error,/unproven retained service/);
+    assert.equal(trial.completed,false);
+    assert.equal(failed.native_build.commit,base.build);
+    assert.equal(trial.config.build,base.build);
+    const {rows,record}=new TraceCursor().accept(failed,command,prior);
+    assert.equal(record.prefix,'police-patrol');
+    const lines=file=>readFileSync(file,'utf8').trim().split(/\r?\n/).map(JSON.parse);
+    const effective=lines(join(dir,'trial/effective.jsonl'));
+    assert.equal(effective.length,prior.realFrames);
+    assert.deepEqual(effective.at(-1).rng,prior.rng);
+    const pilot=[...effective,...rows].map(({controls,rng})=>[controls,rng.draws,rng.state]);
+    assert.equal(pilot.length,242);
+    const original=name=>JSON.parse(readFileSync(join(paired,name+'.json'),'utf8'));
+    const comparison=original('comparison');
+    assert.deepEqual(comparison.config,{...trial.config,runner:'original'});
+    assert.equal(comparison.completed,true);
+    const batches=lines(join(paired,'controls.jsonl'));
+    const at=batches.findIndex(x=>x.tick===pilot.length);
+    assert(at>=0);
+    const originalRows=batches.slice(0,at+1).flatMap(x=>x.rows);
+    assert.equal(originalRows.length,pilot.length);
+    pilot.forEach((row,i)=>assert.deepEqual(row,originalRows[i],'first different completed frame '+(i+1)));
+    const {op,...input}=command;
+    assert.equal(op,'step');
+    for(const batch of batches.slice(at,at+2)) {
+      assert.deepEqual(batch.input,input);
+      assert.deepEqual(batch.status,record.rng);
+    }
+    assert.equal(batches[at+1].rows.length,0);
+    const resumed=batches[at+2];
+    assert.deepEqual(resumed.input,input);
+    assert.equal(resumed.tick,pilot.length+resumed.rows.length);
+    assert(resumed.rows[0][1]>=record.rng.draws);
+    const receipt=original('receipt'),before=original('before-takeover');
+    assert.equal(receipt.completed,true);
+    assert.equal(new Set(receipt.stops.map(s=>s.name)).size,5);
+    assert.equal(receipt.paid,444);
+    for(const name of ['saved','reloaded']) {
+      const s=original(name);
+      assert.equal(s.progress.money,before.progress.money+receipt.paid);
+      assert.equal(s.taxi_mission.runtime.progress.tram_done,1);
+      assert.equal(s.taxi_mission.runtime.progress.earned,receipt.paid);
+      assert.equal(s.taxi_mission.runtime.run,null);
+    }
+    return {...base,stage,command,outcome:'test defect',cause:unresolved,
+      exercised:'scheduled service before takeover',owner:record.police,
+      lastCompleted:record.lastCompleted,pending:record.rng,matchedRows:pilot.length,
+      originalOnly:{paired,nextRow:resumed.rows[0],paid:receipt.paid,reloaded:true},
+      next:'repeat pilot uninterrupted through takeover, five closures, payout and reload'};
+  }
   if(kind==='pilotloss'||kind==='lostcab') {
     // All observations must belong to this receipt. Never fill gaps from a
     // different build, even if an actor number and world step happen to agree.
@@ -172,4 +226,4 @@ export function audit(kind,dir) {
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href)
-  console.log(JSON.stringify(audit(process.argv[2],process.argv[3]),null,2));
+  console.log(JSON.stringify(audit(process.argv[2],process.argv[3],process.argv[4]),null,2));

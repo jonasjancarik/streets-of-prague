@@ -8,13 +8,20 @@ export const traceVersion='sop-pilot-batches/1';
 const statusRng = s => s.random_streams?.session;
 const integer = n => Number.isSafeInteger(n) && n>=0;
 
+const policeWait='actual_police_air_source_surface_or_picture';
+const serviceWait=x=>x.wait===policeWait || x.wait==='actual_refuse_source_prefix';
+
 export function traceSnapshot(s) {
   const {world_steps,real_frames,pending}=s.trams?.time??{};
+  const police=s.police?.runtime;
   return {worldSteps:world_steps,realFrames:real_frames,pending,
     rng:statusRng(s),reason:s.batch?.reason,requested:s.batch?.requested,
     completed:s.batch?.completed,epoch:s.physics?.scene?.epoch,
     sceneSteps:s.physics?.scene?.steps,held:s.physics?.held_source_prefix,
     wait:s.physics?.r2_consumer_wait,tramHold:s.trams?.hold,
+    ...(s.physics?.r2_consumer_wait===policeWait ? {police:{
+      stamp:police?.stamp,owner:police?.r2_motion?.owner,sequence:police?.r2_motion?.sequence,
+      witness:police?.r2_contacts?.witness?.stamp,hold:police?.hold}} : {}),
     refuseScope:s.refuse?.navigation_scope,
     stamps:Object.fromEntries(['refuse','medical','fire'].map(k=>[k,s[k]?.pending_source_prefix]))};
 }
@@ -37,13 +44,27 @@ function provePrefix(s,x) {
     // Before the R2 solve, the controller retains the input itself.
     assert.equal(sceneSteps,worldSteps,'R2 prefix already advanced');
     assert(Object.values(x.stamps).every(v=>v===null),'conflicting or missing service prefix');
-    assert(!x.wait?.endsWith('_source_prefix'),'conflicting service wait');
+    assert(x.wait!==policeWait && !x.wait?.endsWith('_source_prefix'),'conflicting service wait');
     return 'r2';
   }
   // After the solve, the service owns the continuation. The R2 input prefix
   // has been released. Refuse additionally publishes the exact navigation scope.
   assert.equal(x.held,false);
   assert.equal(sceneSteps,worldSteps+1,'unmatched R2 service step');
+  if(x.wait===policeWait) {
+    // main.rs uses this wait for multiple Police continuations. Only the
+    // staged patrol in native_police_birth.rs has this specific hold.
+    assert.equal(s.physics.r2?.active,true);
+    assert.equal(s.police?.requested,true);
+    assert.equal(s.police?.initialized,true);
+    assert.equal(s.police.runtime?.fault,null);
+    assert.equal(x.refuseScope,null);
+    assert(Object.values(x.stamps).every(v=>v===null),'conflicting or missing service prefix');
+    assert.deepEqual(x.police,{stamp:sceneSteps,owner:epoch,sequence:sceneSteps,
+      witness:[epoch,sceneSteps],hold:'Invalid("Police actual sealed birth geometry pending")'},
+      'unproven police patrol continuation');
+    return 'police-patrol';
+  }
   assert.equal(x.wait,'actual_refuse_source_prefix','unproven retained service');
   assert.equal(x.stamps.refuse,sceneSteps);
   assert.equal(x.stamps.medical,null,'overlapping or unknown medical prefix');
@@ -86,7 +107,7 @@ export function inspectBatch(s,previous) {
   const last=rows.at(-1)?.rng;
   const advanced=current.draws!==(last?.draws??previous?.rng.draws??current.draws);
   let prefix=null;
-  if(x.pending!=null && (advanced || x.held || x.wait==='actual_refuse_source_prefix')) {
+  if(x.pending!=null && (advanced || x.held || serviceWait(x))) {
     prefix=provePrefix(s,x);
     assert(current.draws>=lower,'status precedes completed trace');
   } else {
@@ -98,7 +119,7 @@ export function inspectBatch(s,previous) {
       assert(integer(x.pending.steps)&&x.pending.steps>0 && x.sceneSteps===x.worldSteps &&
         !Object.values(x.stamps).some(v=>v!=null),'unproven retained frame');
     }
-    assert(!(x.held || x.wait==='actual_refuse_source_prefix'),'prefix without pending frame');
+    assert(!(x.held || serviceWait(x)),'prefix without pending frame');
   }
   return {rows,prefix,snapshot:x};
 }
@@ -149,6 +170,9 @@ export class TraceCursor {
         assert.equal(x.pending.steps,prior.pending.steps);
         assert.equal(x.pending.scale,prior.pending.scale);
         assert.equal(x.worldSteps-prior.worldSteps,x.pending.completed-prior.pending.completed);
+        // A staged patrol retries finish_source_patrol without another draw.
+        if(prior.wait===policeWait && x.sceneSteps===prior.sceneSteps && x.wait===policeWait)
+          assert.deepEqual(x.rng,prior.rng,'staged patrol retry consumed RNG');
         assert(x.sceneSteps>=prior.sceneSteps,'retained scene regressed');
       } else {
         const remaining=prior.pending.steps-prior.pending.completed;
