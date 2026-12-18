@@ -241,12 +241,47 @@ async function tram(c) {
   return {id,shift:result.receipt,saved};
 }
 
+// ce295e034 main.ts openMap chooses walking from streetEyes()?.onFoot.
+// Native map availability and walking mode are separate predicates.
+export async function prepareFootMap({call,poll}) {
+  const initial=await call({op:'status'});
+  const boundary=s=>[s.trams.epoch,s.trams.time.world_steps,s.trams.time.real_frames,
+    s.progress.clock,s.random_streams.session];
+  const before=boundary(initial);
+  assert(before.slice(0,3).every(n=>Number.isSafeInteger(n)&&n>=0) &&
+    Number.isFinite(before[3]) && before[4],'missing foot map epoch, tick, frame, clock or RNG');
+  let latest;
+  function available(s) {
+    const {game:g,navigation_map:m,satnav:n}=s;
+    latest={view:g.view,available:m?.available,active:m?.active,walking:n?.walking,
+      ready:ready(s),start:s.start_screen?.open,paused:g.paused,driving:g.driving,
+      boarding:g.boarding.play,vehicle:s.trams.runtime.vehicle,pending:s.trams.time.pending,
+      r2:s.physics.r2_ready,boundary:boundary(s)};
+    assert.deepEqual(latest.boundary,before,'foot readiness changed epoch, tick, frame, clock or RNG');
+    assert(['third','eye'].includes(g.view),'unexpected foot view '+g.view);
+    assert(m?.active===false && n?.goal===null,'foot map already active or goal present');
+    assert(g.driving===false && g.boarding.play===null && latest.vehicle===null &&
+      latest.pending===null,'need idle pedestrian without pending input');
+    return latest.ready===true && latest.start===false && s.restoring===false &&
+      g.paused===false && s.save.busy===false && latest.r2===true && m.available===true;
+  }
+  try {
+    const s=available(initial)?initial:await poll(available,15000);
+    if(s.game.view==='eye' && s.satnav.walking===true) return s;
+    if(s.game.view==='third') await call({op:'view',view:'eye'});
+    return await poll(v=>available(v) && v.game.view==='eye' && v.satnav.walking===true,15000);
+  } catch(error) {
+    throw Error('foot map readiness: '+error.message+' '+JSON.stringify(latest),{cause:error});
+  }
+}
+
 async function foot(c) {
   const {call,step,mark,stage,config}=c;
   const name=config.destination;
   assert(typeof name==='string' && name.trim());
+  stage('foot-map-ready');
+  let s=await prepareFootMap(c);
   stage('select-pin');
-  let s=await call({op:'status'});
   const before=s.satnav.arrivals, plans=s.satnav.plans;
   assert.equal(s.satnav.goal,null);
   await call({op:'map',action:'open'});
