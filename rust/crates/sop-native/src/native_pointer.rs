@@ -490,7 +490,40 @@ fn map_footer(row:usize,line:&str,col:usize)->Option<KeyCode>{
         _=>None,
     }
 }
+#[path = "native_panel_keys.rs"]
+mod panel_keys;
+
 impl App {
+    // The host records physical keys before translating modal navigation.
+    pub(super) fn panel_key(&mut self, key: KeyCode, repeat: bool) -> (KeyCode, bool) {
+        use KeyCode::*;
+        if !matches!(key, Tab | Space | NumpadEnter | Home | End | PageUp | PageDown | ArrowLeft | ArrowRight) {
+            return (key, repeat);
+        }
+        let panel = self.pointer_panel();
+        let shift = self.keyboard_keys.contains(&ShiftLeft) || self.keyboard_keys.contains(&ShiftRight);
+        let range = match panel {
+            Panel::Audio => matches!(self.audio_settings.selection(), 1..=6 | 9),
+            Panel::Camera => self.first_person_settings.selection() < 2,
+            _ => false,
+        };
+        if range && !self.transfer.busy() && let Some(step) = panel_keys::jump(key) {
+            let result = if panel == Panel::Audio {
+                if let Some(edit) = self.audio_settings.adjust(step, self.audio_preferences.audio()) {
+                    self.audio_preference(edit)
+                } else { Ok(()) }
+            } else if let Some(edit) = self.first_person_settings.adjust(step, self.audio_preferences.first_person()) {
+                self.audio_preferences.apply_first_person(edit)
+                    .map(|receipt| self.first_person_receipt = Some(receipt))
+                    .map_err(|error| anyhow::anyhow!("camera preferences: {error:?}"))
+            } else { Ok(()) };
+            if let Err(error) = result { tracing::warn!(%error, "range adjustment failed"); }
+            if let Some(window) = &self.window { window.request_redraw(); }
+            return (key, true);
+        }
+        panel_keys::translate(panel, key, shift, range, repeat)
+    }
+
     /// Footer key at a glyph column. The pause menu's vibration span is its own
     /// key; a global "V" token would capture the Czech word "v" elsewhere.
     fn footer_shortcut(
@@ -889,11 +922,15 @@ impl App {
             } else {
                 KeyCode::Enter
             };
+            // Keep track presses distinct from label presses. Release may
+            // move along the same track, but never onto another control.
+            let slider = panel == Panel::Audio && layout.mixer_track(row,item)
+                .is_some_and(|[left,_,right,_]| (left..=right).contains(&x));
             Some(Target {
                 panel,
                 item: Some(item),
                 key,
-                witness: self.pointer_witness(panel, Some(item)),
+                witness: if slider { 1 } else { self.pointer_witness(panel, Some(item)) },
             })
         } else {
             footer
@@ -1182,6 +1219,18 @@ impl App {
                             code=>self.radio_command(audio::RadioCommand::Pick(code as i32-5)),
                         };
                         if let Err(error)=outcome {tracing::warn!(%error,"radio button refused");}
+                    } else if panel == Panel::Audio && target.witness == 1 {
+                        if let Some([x,y]) = self.pointer.position
+                            && let Some(layout) = self.gpu.as_ref().and_then(|g| g.renderer.hud_layout())
+                            && let Some((row,_)) = layout.cell_at(x,y)
+                            && let Some(item) = target.item
+                            && item == self.audio_settings.selection()
+                            && let Some([left,_,right,_]) = layout.mixer_track(row,item)
+                            && let Some(edit) = self.audio_settings.set_position((x-left)/(right-left),self.audio_preferences.audio())
+                        {
+                            self.audio_preference(edit)?;
+                            if let Some(window) = &self.window { window.request_redraw(); }
+                        }
                     } else if panel == Panel::Help && target.key == KeyCode::NumpadEnter {
                         self.toggle_fullscreen();
                     } else if panel==Panel::Start && target.key==KeyCode::Enter
@@ -1440,7 +1489,7 @@ impl App {
                     }
                 }
             }
-            serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"key":target.map(|t|format!("{:?}",t.key)),"decrease":if arrows{span(n.saturating_sub(7),n.saturating_sub(4))}else{None},"increase":if arrows{span(n.saturating_sub(3),n)}else{None},"shortcuts":shortcuts})
+            serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"track":item.and_then(|i|layout?.mixer_track(row,i)),"key":target.map(|t|format!("{:?}",t.key)),"decrease":if arrows{span(n.saturating_sub(7),n.saturating_sub(4))}else{None},"increase":if arrows{span(n.saturating_sub(3),n)}else{None},"shortcuts":shortcuts})
         }).collect();
         serde_json::json!({"panel":current,"layout":layout,"street_save":self.street_save_rect(),"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
     }

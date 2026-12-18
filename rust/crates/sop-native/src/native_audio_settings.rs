@@ -185,6 +185,26 @@ impl Panel {
         if !self.open||item>=usize::from(self.control_count())||usize::from(self.selected)==item{return false;}
         self.selected=item as u8; self.cache=None; true
     }
+    pub(super) fn set_position(&self, position: f64, prefs: &AudioPrefs) -> Option<PreferenceEdit> {
+        if !position.is_finite() { return None; }
+        let bus = self.volume_bus()?;
+        let target = (position.clamp(0., 1.) * 40.).round() as i16;
+        self.adjust(target - i16::from(slider_percent(prefs.volume(bus))) / 5, prefs)
+    }
+    fn volume_bus(&self) -> Option<Bus> {
+        if !self.open { return None; }
+        match self.selected {
+            1..=6 => Some(VOLUME_BUSES[self.selection() - 1]),
+            9 => Some(Bus::Radio),
+            _ => None,
+        }
+    }
+    pub(super) fn adjust(&self, steps: i16, prefs: &AudioPrefs) -> Option<PreferenceEdit> {
+        let bus = self.volume_bus()?;
+        let old = slider_percent(prefs.volume(bus));
+        let next = (i32::from(old) + i32::from(steps) * 5).clamp(0, 200) as u8;
+        (old != next).then(|| PreferenceEdit::Volume(bus, f64::from(next) / 100.))
+    }
     pub fn input(&mut self, key: Key, prefs: &AudioPrefs) -> Action {
         if !self.open {
             return Action::Ignored;
@@ -242,33 +262,9 @@ impl Panel {
                             Action::Edit(PreferenceEdit::Radio(on))
                         }
                     }
-                    9 => {
-                        if key == Key::Activate {
-                            return Action::Consumed;
-                        }
-                        let old = slider_percent(prefs.volume(Bus::Radio));
-                        let next = (i16::from(old) + if key == Key::Right { 5 } else { -5 })
-                            .clamp(0, 200) as u8;
-                        if old == next {
-                            Action::Consumed
-                        } else {
-                            Action::Edit(PreferenceEdit::Volume(Bus::Radio, f64::from(next) / 100.))
-                        }
-                    }
-                    i => {
-                        if key == Key::Activate {
-                            return Action::Consumed;
-                        }
-                        let bus = VOLUME_BUSES[usize::from(i - 1)];
-                        let old = slider_percent(prefs.volume(bus));
-                        let next = (i16::from(old) + if key == Key::Right { 5 } else { -5 })
-                            .clamp(0, 200) as u8;
-                        if old == next {
-                            Action::Consumed
-                        } else {
-                            Action::Edit(PreferenceEdit::Volume(bus, f64::from(next) / 100.))
-                        }
-                    }
+                    _ if key == Key::Activate => Action::Consumed,
+                    _ => self.adjust(if key == Key::Right { 1 } else { -1 }, prefs)
+                        .map_or(Action::Consumed, Action::Edit),
                 }
             }
         }
@@ -412,7 +408,7 @@ impl Panel {
             Save::SessionOnly => "CHANGES LAST THIS SESSION",
             Save::Failed => "COULD NOT SAVE SETTINGS",
         }));
-        self.lines[12].push_str(t("UP DOWN SELECT - LEFT RIGHT CHANGE"));
+        self.lines[12].push_str(t("TAB SELECT - LEFT RIGHT CHANGE - HOME END LIMITS"));
         self.lines[13].push_str(t("ENTER TOGGLE - F10 OR ESC CLOSE"));
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
         &self.lines
@@ -455,7 +451,7 @@ fn text(lang: Lang, en: &str) -> &str {
         "CHANGES SAVED" => "Změny uloženy",
         "CHANGES LAST THIS SESSION" => "Změny platí jen pro tuto hru",
         "COULD NOT SAVE SETTINGS" => "Nastavení se nepodařilo uložit",
-        "UP DOWN SELECT - LEFT RIGHT CHANGE" => "NAHORU DOLŮ VÝBĚR - VLEVO VPRAVO ZMĚNA",
+        "TAB SELECT - LEFT RIGHT CHANGE - HOME END LIMITS" => "TAB VÝBĚR - VLEVO VPRAVO ZMĚNA - HOME END MEZE",
         "ENTER TOGGLE - F10 OR ESC CLOSE" => "ENTER PŘEPNOUT - F10 NEBO ESC ZAVŘÍT",
         _ => en,
     }
@@ -463,6 +459,17 @@ fn text(lang: Lang, en: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn jumps_only_edit_a_focused_range() {
+        let mut p = Panel::default();
+        p.toggle(true);
+        assert!(p.adjust(200, &prefs()).is_none());
+        p.input(Key::Down, &prefs());
+        assert!(matches!(p.set_position(0.626, &prefs()), Some(PreferenceEdit::Volume(Bus::Engine, 1.25))));
+        assert!(p.set_position(f64::NAN, &prefs()).is_none());
+        assert!(matches!(p.adjust(200, &prefs()), Some(PreferenceEdit::Volume(Bus::Engine, 2.0))));
+        assert!(matches!(p.adjust(-200, &prefs()), Some(PreferenceEdit::Volume(Bus::Engine, 0.0))));
+    }
     #[test]
     fn source_two_hundred_percent_range_and_czech_rows_keep_real_control_identity() {
         let mut p = Panel::default();

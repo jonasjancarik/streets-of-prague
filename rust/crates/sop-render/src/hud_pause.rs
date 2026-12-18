@@ -118,6 +118,22 @@ impl Panel {
     }
 }
 
+// The value and both arrow buttons retain their own space on the right.
+fn track([x,y,r,b]: [f32;4]) -> [f32;4] {
+    let end = r - 124.;
+    [end - ((r-x)*0.25).min(108.), y, end, b]
+}
+
+impl super::HudLayout {
+    /// Caller supplies the actual mixer item. Scrolling can put either a
+    /// switch or a volume on the same display row.
+    pub fn mixer_track(&self, row: usize, item: usize) -> Option<[f64;4]> {
+        let p = self.pause?;
+        (p.kind == Kind::Audio && p.button(row) && matches!(item, 1..=6 | 9))
+            .then(|| track(p.row(row).map(|a| a as f32)).map(f64::from))
+    }
+}
+
 // The audio writer appends two semantic shortcut spans. Publish their
 // actual button widths so pointer presses and observer rectangles agree.
 fn option_row(p:&mut Painter<'_>, [x,y,r,b]:[f32;4], text:&str, selected:bool,
@@ -128,12 +144,24 @@ fn option_row(p:&mut Painter<'_>, [x,y,r,b]:[f32;4], text:&str, selected:bool,
     let content=core.unwrap_or(text).trim_start_matches(" - ").trim();
     let (label,value)=content.split_once("  ").map_or((content,""),|(l,v)|(l,v.trim()));
     let mid=(y+b)*0.5;
-    let width=right-x-20.;
-    let unit=Font::body(1.,false).width(label)+Font::chip(1.).width(value)*1.2;
-    let size=13_f32.min((width-8.)/unit.max(1.));
-    p.text(label,Font::body(size,false),x+10.,mid+size*0.35,ink);
-    let chip=Font::chip(size*1.2);
-    p.text(value,chip,right-10.-chip.width(value),mid+size*0.42,ink);
+    if core.is_some() && let Some(n) = value.strip_suffix('%').and_then(|v| v.trim().parse::<u8>().ok()) {
+        let [left,_,end,_] = track([x,y,r,b]);
+        let size = 13_f32.min((left-x-18.) / Font::body(1.,false).width(label).max(1.));
+        p.text(label,Font::body(size,false),x+10.,mid+size*0.35,ink);
+        let chip = Font::chip(15.);
+        p.text(value,chip,right-8.-chip.width(value),mid+5.,ink);
+        let thumb = left+(end-left)*f32::from(n.min(200))/200.;
+        p.rect([left,mid-2.,end-left,4.],ink,0.28);
+        p.rect([left,mid-2.,thumb-left,4.],ink,1.);
+        p.rect([thumb-3.,mid-7.,6.,14.],ink,1.);
+    } else {
+        let width=right-x-20.;
+        let unit=Font::body(1.,false).width(label)+Font::chip(1.).width(value)*1.2;
+        let size=13_f32.min((width-8.)/unit.max(1.));
+        p.text(label,Font::body(size,false),x+10.,mid+size*0.35,ink);
+        let chip=Font::chip(size*1.2);
+        p.text(value,chip,right-10.-chip.width(value),mid+size*0.42,ink);
+    }
     if core.is_some() {
         let n=text.chars().count();
         let start=n-7;
@@ -163,6 +191,10 @@ fn sound_buttons_keep_their_semantic_spans() {
         state.update(&rows,w,h).unwrap();
         let l=state.layout().unwrap();
         let [_,y,r,b]=l.row_rect(3).unwrap();
+        assert!(l.mixer_track(3,0).is_none());
+        let [start,_,end,_] = l.mixer_track(3,1).unwrap();
+        assert!(start<end && end<r-68.);
+        assert_eq!(l.cell_at(start,(y+b)/2.).unwrap().0,3);
         for (offset,start) in [(52.,n-7),(16.,n-3)] {
             let (row,col)=l.cell_at(r-offset,(y+b)/2.).unwrap();
             assert_eq!(row,3);
