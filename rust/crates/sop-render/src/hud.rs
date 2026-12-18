@@ -218,7 +218,7 @@ pub(crate) struct State {
     transit: bool,
     placement:Option<HudPlacement>,
     start:Option<bool>,
-    entrance:[f32;2],
+    entrance:[f32;3],
     status: HudStatus,
     offer: Option<(usize, u32, u32)>,
     dock: Option<OfferDock>,
@@ -244,7 +244,7 @@ impl State {
             transit: false,
             placement:None,
             start:None,
-            entrance:[1.;2],
+            entrance:[1.;3],
             status: HudStatus::default(),
             offer: None,
             dock: None,
@@ -420,6 +420,9 @@ impl State {
         });
         if let Some(panel)=self.pause {self.status.panel=Some(panel.bounds());}
         self.placement=placement;
+        if self.start.is_some() && lines.len()==22 && !matches!(self.board,Some(board::Board::Beta(_))) {
+            for vertex in &mut self.vertices { vertex.normal[1]*=self.entrance[2]; }
+        }
         if let Some(cs)=self.start && !matches!(self.board,Some(board::Board::Beta(_))) {start::wordmark(&mut self.vertices,width,height,cs,self.entrance);}
         for (cached, line) in self.lines.iter_mut().zip(lines) {
             cached.clear();

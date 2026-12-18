@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1139 Fade Start controls on the Source poster clock (18 Dec 2026)
+
+R1138A betaclose switched to Czech, entered Setup, dismissed the note via ×, visited all three views, changed weather, left Pause, zoomed and panned the map and returned to play. Earlier controls appeared ahead of the title. Apply the half-second delay and half-second CSS ease from the first displayed poster frame with immediate reduced-motion visibility. The same candidate reached two rail arrivals on one ticket, bus 176 at Kobrova and visible tram 12 toward Újezd. All four runs exited cleanly. The 55 filtered HUD and motion tests and strict native and wasm checks passed. Repeat entrance timing and scaled views. Wider device and gameplay gates remain.
+
 ## R1138 Center the bilingual beta note and align its pointer controls (18 Dec 2026)
 
 R1137A paid railkeys reached Praha hlavní nádraží and Muzeum with one ticket, 9954 Kč and walking after transfer, clean exit at tick 1325. Separate pointer transfer remained on the train tab with a busy panel. Fibichova daylight matched the TypeScript tower position. Fresh Czech menu clicks opened Setup. Weather returned to Pause and the map attempt was premature. Center the beta note at supported desktop sizes, using Inter for the body, Bebas Neue for title and actions, and separate close, skip and browser targets. Preserve the compact layout and native keyboard hints. All 53 HUD tests, strict native and wasm checks passed and six crates of test code compiled. Repeat pointer transitions on the candidate.

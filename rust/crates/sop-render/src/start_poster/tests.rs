@@ -323,6 +323,7 @@ fn interrupted_sky_and_weather_keep_the_displayed_frame(){
     let mut p=Picture{extent:[1280,720],light:Light::Midday,season:Name::Summer,weather:Kind::Clear,seconds:0.,reduced_motion:false};
     m.frame(pick,p);
     assert_eq!(m.title,[0.;2]);
+    assert_eq!(m.controls,0.);
     p.seconds=0.25;
     p.weather=Kind::Rain;
     m.frame(pick,p);
@@ -337,8 +338,10 @@ fn interrupted_sky_and_weather_keep_the_displayed_frame(){
         assert_eq!(m.shown,before);
     }
     assert_eq!(m.title,[1.;2]);
+    assert!(m.controls>0. && m.controls<1.);
     p.seconds+=5.55;
     m.frame(pick,p);
+    assert_eq!(m.controls,1.);
     assert!((m.shown.effects[6]-0.5).abs()<0.001);
     p.reduced_motion=true;
     m.frame(pick,p);

@@ -308,6 +308,7 @@ struct Motion {
     shown: Look,
     storm_start: f32,
     title: [f32;2],
+    controls:f32,
     to: u32,
     changed: f32,
 }
@@ -317,6 +318,10 @@ impl Motion {
         picture.seconds = (now - *self.start.get_or_insert(now)).max(0.);
         let mut rows = pick.rows(picture);
         let mode = rows[0].mode;
+        // .ls-start uses the CSS default ease after a half-second delay.
+        self.controls=if picture.reduced_motion{1.}else{
+            ease((picture.seconds-0.5)/0.5,[0.25,0.1,0.25,1.])
+        };
         self.title=[0.15,0.27].map(|delay|if picture.reduced_motion{1.}else{
             ease((picture.seconds-delay)/0.6,[0.2,0.8,0.2,1.])
         });
@@ -506,7 +511,7 @@ impl Drop for Bank {
     }
 }
 impl Bank {
-    pub(crate) fn title(&self)->[f32;2]{self.motion.title}
+    pub(crate) fn entrance(&self)->[f32;3]{[self.motion.title[0],self.motion.title[1],self.motion.controls]}
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,

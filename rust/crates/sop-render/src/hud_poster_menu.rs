@@ -211,7 +211,7 @@ fn fresh_poster_clicks_track_the_button_rows_and_footer() {
     rows[15] = "   Jazyk         English".into();
     rows[21] = "L ENGLISH  G GITHUB".into();
     for (w, h) in [(960, 640), (1280, 720), (1920, 1080)] {
-        state.update_start(&rows, w, h, true, [1.; 2]).unwrap();
+        state.update_start(&rows, w, h, true, [1.; 3]).unwrap();
         let layout = state.layout().unwrap();
         assert!(matches!(layout.board, Some(super::board::Board::Start(_))));
         for i in 6..16 {

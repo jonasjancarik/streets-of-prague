@@ -148,7 +148,7 @@ fn close_and_skip_do_not_select_news() {
     rows[2] = "Vítej v betaverzi".into();
     rows[16] = " - Přeskočit, teď mě neruš".into();
     rows[17] = "   Novinky e-mailem - otevřít prohlížeč".into();
-    state.update_start(&rows, 960, 640, true, [1.; 2]).unwrap();
+    state.update_start(&rows, 960, 640, true, [1.; 3]).unwrap();
     let layout = state.layout().unwrap();
     assert_eq!(layout.cell_at(694., 60.), Some((16, 3)));
     assert_eq!(layout.cell_at(605., 336.), Some((16, 3)));

@@ -71,7 +71,7 @@ pub(super) fn metrics(width: u32, height: u32) -> (f32, f32, f32) {
     (0.05 * w, 6. * u + 0.25 * slack, 13. * u)
 }
 
-pub(super) fn wordmark(out: &mut Vec<Vertex>, width: u32, height: u32, cs: bool, entrance:[f32;2]) {
+pub(super) fn wordmark(out: &mut Vec<Vertex>, width: u32, height: u32, cs: bool, entrance:[f32;3]) {
     let (x, y, em) = metrics(width, height);
     let red = [0.57758, 0.01764, 0.01229];
     let paper = [0.8388, 0.7758, 0.6724];
@@ -162,7 +162,7 @@ impl State {
         width: u32,
         height: u32,
         cs: bool,
-        entrance:[f32;2],
+        entrance:[f32;3],
     ) -> Result<bool, HudRejection> {
         if self.entrance!=entrance{
             self.entrance=entrance;
@@ -237,7 +237,7 @@ mod tests {
         let mut s = State::new();
         let mut lines = vec!["◎".repeat(48); 22];
         assert_eq!(
-            s.update_start(&lines, 960, 640, false,[1.;2]),
+            s.update_start(&lines, 960, 640, false,[1.;3]),
             Err(HudRejection::VertexBudget)
         );
         lines.fill("  WEATHER             RAIN                      ".into());
@@ -256,8 +256,8 @@ mod tests {
                     "Streets of Prague"
                 }
                 .into();
-                assert!(s.update_start(&lines, w, h, cs,[1.;2]).unwrap());
-                assert!(!s.update_start(&lines, w, h, cs,[1.;2]).unwrap());
+                assert!(s.update_start(&lines, w, h, cs,[1.;3]).unwrap());
+                assert!(!s.update_start(&lines, w, h, cs,[1.;3]).unwrap());
                 let layout = s.layout().unwrap();
                 assert!(layout.start_card);
                 assert!(layout.row_rect(0).is_none());
@@ -284,7 +284,7 @@ mod tests {
     fn mesh_contains_both_localized_lines_and_shadow() {
         for (cs, n) in [(false, 4854), (true, 2034)] {
             let mut out = Vec::with_capacity(MAX_TITLE_VERTICES);
-            wordmark(&mut out, 1280, 720, cs,[1.;2]);
+            wordmark(&mut out, 1280, 720, cs,[1.;3]);
             assert_eq!(out.len(), n);
             assert!(
                 out.iter()

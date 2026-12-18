@@ -69,7 +69,7 @@ impl LoadingHud {
         });
         self.hud.state.invalidate();
         let text = if let Some(bank)=poster.as_ref() {
-            self.hud.state.update_start(lines, w, h, cs,bank.title()).is_ok()
+            self.hud.state.update_start(lines, w, h, cs,bank.entrance()).is_ok()
         } else {
             let layout = placement(lines, w, h);
             layout.is_some() && self.hud.state.update_at(lines, w, h, layout).is_ok()
@@ -135,7 +135,7 @@ mod tests {
             for artwork in [false,true] {
                 state.invalidate();
                 if artwork {
-                    state.update_start(&lines,w,h,true,[1.;2]).unwrap();
+                    state.update_start(&lines,w,h,true,[1.;3]).unwrap();
                 } else {
                     state.update_at(&lines,w,h,placement(&lines,w,h)).unwrap();
                 }
