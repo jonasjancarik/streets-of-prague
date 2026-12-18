@@ -36,6 +36,14 @@ pub(super) fn retain<T>(
         let Some(resident) = cache.resident(row.tile) else {
             return false;
         };
+        // A temporary support pass can run between dispatch and finish.
+        // Dropping a still-wanted Loading ticket here strands its in-flight
+        // worker and turns the result stale. Keep only the existing CPU
+        // request when there is headroom, without queuing work or an image.
+        if resident.readiness == Readiness::Loading {
+            row.gpu_requested = false;
+            return true;
+        }
         if resident.payload.is_none() || resident.readiness == Readiness::Failed {
             return false;
         }
@@ -345,6 +353,31 @@ mod tests {
         assert!(!requested(&rows, ticket.tile));
         defer_images(&cache, &mut rows, pinned, true);
         assert!(!requested(&rows, ticket.tile));
+    }
+
+    #[test]
+    fn support_transition_preserves_only_already_dispatched_optional_work() {
+        let mut cache = Cache::new(Budget {
+            tiles: 3, jobs: 1, cpu_bytes: 2 * WORKER_BYTES, gpu_bytes: 128,
+        }).unwrap();
+        let row = |x| Demand {
+            tile: TileId(x, 0), priority: 1, required: false,
+            cpu_required: false, gpu_requested: true,
+        };
+        cache.reconcile([row(0), row(1)]).unwrap();
+        let ticket = cache.requests()[0];
+        let mut rows = vec![row(0), row(1), row(2)];
+        let mut pressure = rows.clone();
+        retain(&cache, &mut pressure, None, true, false);
+        assert!(pressure.is_empty());
+        retain(&cache, &mut rows, None, false, false);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].tile, ticket.tile);
+        assert!(!rows[0].gpu_requested && !rows[0].cpu_required && !rows[0].required);
+        cache.reconcile(rows).unwrap();
+        assert!(cache.requests().is_empty());
+        assert!(cache.finish(ticket, Ok(((), 32))));
+        assert_eq!(cache.resident(ticket.tile).unwrap().payload, Some(()));
     }
 
     #[test]

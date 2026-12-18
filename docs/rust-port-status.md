@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1157 Retain already dispatched tile requests during transient support checks (18 Dec 2026)
+
+On R1153A beta t15shift-1797601185899 the stationary wait at Švandovo divadlo accumulated 1149 stale completions before boarding. Demand repeatedly changed from 33 to 28 with jobs in flight. A temporary support filter dropped even the still-wanted loading tickets. Preserve those existing CPU requests only under the existing spare-capacity rules. No optional queue starts or GPU claims, no priority change or pressure override. Seven focused support residency tests passed, with the existing test-only unused reconcile warning. Repeat the timed platform journey and inspect actual ticket turnover. The observation can have additional causes.
+
 ## R1156 Keep live street information and corner controls during conversations (18 Dec 2026)
 
 R1153A dialogue compared with the ce295e034 beta reference at 960×640. Restore the street title, clock and real wallet on a fitted card with the four dialogue buttons. Retain the Source map lock and pointer-up caption behavior, with separate sound, fullscreen and settings hits. Reuse the native corner pass and its prepaid geometry. All 63 HUD tests, strict production clippy and shared wasm check passed. Repeat in game for pointer behavior, scaling, font weight, weather and camera differences. No full parity or qualification claim.
