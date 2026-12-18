@@ -23,9 +23,46 @@ pub(crate) fn write_map_label(row: &mut String, name: &str) {
     }
     let suffix = name.rfind(" · ").map_or("", |i| &name[i..]);
     let suffix = if suffix.chars().count() <= LIMIT / 2 { suffix } else { "" };
-    row.extend(name.chars().take(LIMIT - 3 - suffix.chars().count()));
+    let mut chars = name.chars();
+    row.extend(chars.by_ref().take(LIMIT - 3 - suffix.chars().count()));
+    // If the cut lands inside a Czech letter, omit the complete letter
+    // instead of displaying its unaccented base before the ellipsis.
+    let mark = |c: char| matches!(c, '\u{301}' | '\u{30c}' | '\u{30a}');
+    if chars.next().is_some_and(mark) {
+        while let Some(c) = row.pop() {
+            if !mark(c) {
+                break;
+            }
+        }
+    }
     row.push_str("...");
     row.push_str(suffix);
+}
+
+// The street HUD and its spoken copy share these fields. A prefix alone
+// loses numbered exits and street qualifiers that distinguish two turns.
+// Keep the map's short district suffix, otherwise keep both ends. Avoid
+// splitting Czech combining marks at either edge of the omission.
+fn write_guidance_label(row: &mut String, name: &str) {
+    const WIDTH: usize = 64;
+    const END_CELLS: usize = 24;
+    row.clear();
+    if name.chars().nth(WIDTH).is_none() {
+        row.push_str(name);
+        return;
+    }
+    let mark = |c: char| matches!(c, '\u{301}' | '\u{30c}' | '\u{30a}');
+    let tail = name.rfind(" · ").map(|i| &name[i..])
+        .filter(|suffix| suffix.chars().count() <= WIDTH / 2)
+        .unwrap_or_else(|| &name[name.char_indices().rev().nth(END_CELLS - 1).unwrap().0..])
+        .trim_start_matches(mark);
+    let mut end = name.char_indices().nth(WIDTH - 3 - tail.chars().count()).unwrap().0;
+    while end > 0 && name[end..].starts_with(mark) {
+        end = name[..end].char_indices().next_back().unwrap().0;
+    }
+    row.push_str(&name[..end]);
+    row.push_str("...");
+    row.push_str(tail);
 }
 
 #[test]
@@ -38,6 +75,31 @@ fn map_labels_keep_the_district_and_fit_the_existing_row_budget() {
     assert_eq!(row, format!("{}...", "🚋".repeat(61)));
     write_map_label(&mut row, &"Č".repeat(64));
     assert_eq!(row, "Č".repeat(64));
+    assert_eq!(row.capacity(), 256);
+}
+
+#[test]
+fn map_label_never_splits_a_czech_letter_at_the_prefix_cut() {
+    let mut row = String::with_capacity(256);
+    let district = " · Háje";
+    let prefix = "a".repeat(53);
+    for letter in ["r\u{30c}", "a\u{301}", "u\u{30a}"] {
+        let name = format!("{prefix}{letter}abcd{district}");
+        write_map_label(&mut row, &name);
+        assert_eq!(row, format!("{prefix}...{district}"));
+
+        // The entire decomposed letter fits one cell earlier.
+        let name = format!("{}{letter}abcd{district}", "a".repeat(52));
+        write_map_label(&mut row, &name);
+        assert_eq!(row, format!("{}{letter}...{district}", "a".repeat(52)));
+        assert_eq!(row.chars().count(), 64);
+    }
+
+    // A 33-cell suffix falls back to the ordinary 61-cell prefix.
+    // The first mark fits, but the second would be omitted.
+    let name = format!("{}r\u{30c}\u{301} · {}", "Ř".repeat(59), "Ž".repeat(30));
+    write_map_label(&mut row, &name);
+    assert_eq!(row, format!("{}...", "Ř".repeat(59)));
     assert_eq!(row.capacity(), 256);
 }
 
@@ -359,7 +421,10 @@ impl State {
         let Some(target) = self.core.target() else {
             return base;
         };
-        if base.len() > 14
+        // street_picture supplies at most 8 ordinary and 6 station rows.
+        // Preserve the base verbatim, even for wider action prompts. If a
+        // caller exceeds the retained byte budget, leave its slice intact.
+        if base.len() >= self.hud.len() || base.iter().any(|line| line.len() > 256)
             || target.job
                 && (self.core.here()
                     || !self.core.driving() && !(self.core.walking() && self.walk_contact))
@@ -373,12 +438,15 @@ impl State {
             }
             r.clear();
         }
-        for (i, line) in base.iter().enumerate() {
-            for c in line.chars().take(64) {
-                self.hud[i].push(c);
-            }
-        }
         let i = base.len();
+        for (row, line) in self.hud.iter_mut().zip(base) {
+            row.push_str(line);
+        }
+        // published_directions and nav_rows require fixed offsets. Keep
+        // the Source priority (head, onto, goal, total) in the available
+        // prefix. Never slide a destination into the spoken street slot.
+        let end = (i + 4).min(self.hud.len());
+        let card = &mut self.hud[i..end];
         let w = self.core.way().filter(|_| self.hold.is_none() && (self.core.walking() || self.core.driving()));
         let next = w.and_then(|w| w.turns().iter().find(|t| t.at > self.core.station() - 2.));
         { self.spoken_turn=next.map(|turn|(self.plans,turn.at.to_bits())); }
@@ -449,15 +517,15 @@ impl State {
             None if w.is_some() && remaining.is_none() => '↑',
             None => '◎',
         };
-        write!(self.hud[i], "{arrow} {instruction}").unwrap();
+        write!(card[0], "{arrow} {instruction}").unwrap();
         let distance = if let Some(t) = next {
-            if let Some(name) = &t.onto {
-                write_map_label(&mut self.hud[i + 1], name);
+            if let (Some(row), Some(name)) = (card.get_mut(1), &t.onto) {
+                write_guidance_label(row, name);
             }
-            if let Some(rest) = remaining {
-                if cs { self.hud[i + 3].push_str("zbývá "); }
-                far(&mut self.hud[i + 3], rest);
-                if !cs { self.hud[i + 3].push_str(" to go"); }
+            if let (Some(row), Some(rest)) = (card.get_mut(3), remaining) {
+                if cs { row.push_str("zbývá "); }
+                far(row, rest);
+                if !cs { row.push_str(" to go"); }
             }
             Some(t.at - self.core.station())
         } else if final_approach {
@@ -466,11 +534,13 @@ impl State {
             remaining
         };
         if let Some(d) = distance {
-            self.hud[i].push_str("  ");
-            far(&mut self.hud[i], d);
+            card[0].push_str("  ");
+            far(&mut card[0], d);
         }
-        write_map_label(&mut self.hud[i + 2], target.name);
-        &self.hud[..i + 4]
+        if let Some(row) = card.get_mut(2) {
+            write_guidance_label(row, target.name);
+        }
+        &self.hud[..end]
     }
     #[allow(clippy::too_many_arguments)]
     pub fn update<'a>(
@@ -589,10 +659,109 @@ mod tests {
         assert_eq!(&rows[..14], &base[..]);
         assert!(rows[16].ends_with("... · Háje"));
         assert_eq!(state.goal().unwrap().name(), name);
-        state.spoken_turn = Some((1, 2));
+        base[1] = format!("{}   H OVLÁDÁNÍ", "Ř".repeat(65));
         base.push("extra".into());
+        let rows = state.rows(&base, Lang::Cs);
+        assert_eq!(&rows[..15], &base[..]);
+        assert_eq!(rows[15], "◎ Nasedni do auta a ukáže se cesta");
+        assert!(rows[16].is_empty());
+        assert!(rows[17].ends_with("... · Háje"));
+        base.resize(17, "radio".into());
+        let rows = state.rows(&base, Lang::En);
+        assert_eq!(&rows[..17], &base[..]);
+        assert_eq!(rows[17], "◎ Get in a car to see the way");
+        state.spoken_turn = Some((1, 2));
+        base.push("last".into());
         assert_eq!(state.rows(&base, Lang::Cs), &base[..]);
         assert_eq!(state.spoken_turn(), None);
+        base.truncate(14);
+        base[1] = "🚋".repeat(65);
+        assert_eq!(state.rows(&base, Lang::En), &base[..]);
+        assert!(state.hud.iter().all(|row| row.capacity() <= 256));
+    }
+
+    #[test]
+    fn hidden_job_never_claims_crowded_street_rows_or_speech() {
+        let mut state = State::default();
+        let base = vec!["radio".to_owned(); 15];
+        let job = [400., 0.];
+        state.core.update(0., Mode::Other, [0., 0.], Some(job), Contact::None, 1,
+            &mut |_| Ok::<_, Hold>(None)).unwrap();
+        assert!(state.job());
+        state.spoken_turn = Some((1, 2));
+        assert_eq!(state.rows(&base, Lang::Cs), &base[..]);
+        assert_eq!(state.spoken_turn(), None);
+        state.core.pick(Some(Goal::new(job, "Anděl".into()).unwrap()));
+        assert_eq!(state.rows(&base, Lang::Cs)[17], "Anděl");
+        state.clear();
+        assert!(state.core.quiet());
+        assert_eq!(state.rows(&base, Lang::En), &base[..]);
+    }
+
+    #[test]
+    fn guidance_preserves_long_street_endings_and_czech_marks() {
+        let mut row = String::with_capacity(256);
+        for n in [63, 64, 65] {
+            let name = "🚋".repeat(n);
+            write_guidance_label(&mut row, &name);
+            assert_eq!(row.chars().count(), n.min(64));
+            if n <= 64 { assert_eq!(row, name); }
+            else { assert!(row.contains("...")); }
+        }
+        let name = format!("{}r\u{30c}{}u\u{30a}{}", "a".repeat(36), "b".repeat(10), "c".repeat(23));
+        write_guidance_label(&mut row, &name);
+        assert_eq!(row, format!("{}r\u{30c}...{}", "a".repeat(36), "c".repeat(23)));
+        let name = format!("{}r\u{30c}{}", "a".repeat(36), "b".repeat(30));
+        write_guidance_label(&mut row, &name);
+        assert_eq!(row, format!("{}...{}", "a".repeat(36), "b".repeat(24)));
+        let stem = format!("{} · {}", "Ž".repeat(65), "Ř".repeat(40));
+        for end in [" východ 1", " východ 2"] {
+            write_guidance_label(&mut row, &format!("{stem}{end}"));
+            assert!(row.ends_with(end));
+            assert_eq!(row.chars().count(), 64);
+        }
+        assert_eq!(row.capacity(), 256);
+    }
+
+    #[test]
+    fn crowded_turn_keeps_onto_goal_and_speech_in_both_languages() {
+        let onto = format!("{} nábřeží 17", "Ř".repeat(65));
+        let name = format!("{} vchod 2", "Ž".repeat(66));
+        let mut graph = WalkGraph::default();
+        let edges: Vec<RawStreetEdge> = serde_json::from_value(serde_json::json!([
+            {"id":"ab","u":"a","v":"b","pts":[[0.,0.],[100.,0.]],"hw":"footway","width":2},
+            {"id":"bc","u":"b","v":"c","pts":[[100.,0.],[100.,100.]],"hw":"footway","width":2,"name":onto}
+        ])).unwrap();
+        let _batch = graph.add_batch(edges).unwrap();
+        let spot = |x,y| WalkSpot { x, y, level:None };
+        let mut search = WalkingSearch::new(spot(0.,0.), spot(100.,100.), SearchLimits::default()).unwrap();
+        let WalkingStep::Complete(Some(way)) = search.resume(&graph,
+            &mut |_,_| graph.edges().to_vec(), &mut |_,_,_| true, &mut || 0.).unwrap()
+            else { panic!("expected connected walking path") };
+        let mut state = State::default();
+        state.core.pick(Some(Goal::new([100.,100.], name.clone()).unwrap()));
+        let mut pending = Some(Way::Walk(way));
+        state.core.update(0., Mode::Walking(spot(0.,0.)), [0.,0.], None, Contact::None, 2,
+            &mut |_| Ok::<_, Hold>(pending.take())).unwrap();
+        let base = vec!["radio".to_owned(); 18];
+        for (lang, head, total) in [
+            (Lang::Cs, "↰ Odboč vlevo  100 m", "zbývá 200 m"),
+            (Lang::En, "↰ Turn left  100 m", "200 m to go"),
+        ] {
+            for n in [14, 15, 16, 17, 18, 14] {
+                let rows = state.rows(&base[..n], lang);
+                assert_eq!(&rows[..n], &base[..n]);
+                let card = &rows[n..];
+                assert_eq!(card.len(), 18 - n);
+                if n < 18 { assert_eq!(card[0], head); }
+                if n < 17 { assert!(card[1].ends_with(" nábřeží 17")); }
+                if n < 16 { assert!(card[2].ends_with(" vchod 2")); }
+                if n == 14 { assert_eq!(card[3], total); }
+                assert_eq!(state.spoken_turn(), (n < 18).then_some((0, 100f64.to_bits())));
+            }
+        }
+        assert_eq!(state.goal().unwrap().name(), name);
+        assert_eq!(state.core.way().unwrap().turns()[0].onto.as_deref(), Some(onto.as_str()));
     }
 
     #[test]
@@ -659,6 +828,68 @@ mod tests {
         assert!((state.core.station()-12.).abs()<1e-8);
         state.bind(&index,&Navigation::default()).unwrap();
         assert!(state.core.way().is_none());
+    }
+
+    #[test]
+    fn blocked_walk_card_retires_turn_and_switches_distance_at_source_boundaries() {
+        // satnav.ts card(): the final street ends short of the selected pin.
+        // Keep the same reached line, including its named turn, throughout.
+        let mut graph = WalkGraph::default();
+        let edges: Vec<RawStreetEdge> = serde_json::from_value(serde_json::json!([
+            {"id":"ab","u":"a","v":"b","pts":[[0.,0.],[32.,0.]],"hw":"footway","width":2},
+            {"id":"bc","u":"b","v":"c","pts":[[32.,0.],[32.,8.]],"hw":"footway","width":2,"name":"Říční"}
+        ])).unwrap();
+        let _batch = graph.add_batch(edges).unwrap();
+        let spot = |[x, y]| WalkSpot { x, y, level: None };
+        let start = [0., 0.];
+        let pin = [45.5, 8.];
+        let mut search = WalkingSearch::new(spot(start), spot(pin), SearchLimits::default()).unwrap();
+        let WalkingStep::Complete(Some(way)) = search.resume(&graph,
+            &mut |_, _| graph.edges().to_vec(), &mut |_, b, _| b != pin, &mut || 0.).unwrap()
+            else { panic!("expected nearest footpath") };
+        assert!(way.reached() && way.nearest_path());
+        assert_eq!(way.line().length(), 40.);
+        let mut state = State::default();
+        state.core.pick(Some(Goal::new(pin, "Nádraží".into()).unwrap()));
+        let mut pending = Some(Way::Walk(way));
+        let mut advance = |state: &mut State, me, station| {
+            let result = state.core.update(0., Mode::Walking(spot(me)), me, None, Contact::None, 2,
+                &mut |_| Ok::<_, Hold>(Some(pending.take().expect("unexpected replan"))));
+            assert!(matches!(result, Ok(None)));
+            state.finish_update(result, u64::from(me == start), me, 0.);
+            assert_eq!(state.core.station(), station);
+        };
+        advance(&mut state, start, 0.);
+        advance(&mut state, [32., 1.75], 33.75);
+        for (lang, head, total) in [
+            (Lang::En, "↰ Turn left  10 m", "10 m to go"),
+            (Lang::Cs, "↰ Odboč vlevo  10 m", "zbývá 10 m"),
+        ] {
+            let rows = state.rows(&[], lang);
+            assert_eq!(rows, [head, "Říční", "Nádraží", total]);
+            assert_eq!(state.spoken_turn(), Some((1, 32f64.to_bits())));
+        }
+
+        // At exactly two metres past the turn its street, total and
+        // spoken ID must disappear. At four metres left still use rest.
+        let ahead = ["◎ Destination ahead  10 m", "◎ Cíl je před tebou  10 m"];
+        for (me, station, heads) in [
+            ([32., 2.], 34., ahead),
+            ([30., 4.], 36., ahead),
+            ([30., 4.25], 36.25, ["◎ Walk toward the marker  20 m", "◎ Jdi směrem ke značce  20 m"]),
+            // Stay beyond the nearest-path arrival radius while moving
+            // from 7.25 m to exactly 7 m from the actual pin.
+            ([38.25, 8.], 40., ["◎ Walk toward the marker  10 m", "◎ Jdi směrem ke značce  10 m"]),
+            ([38.5, 8.], 40., ahead),
+        ] {
+            advance(&mut state, me, station);
+            for (lang, head) in [(Lang::En, heads[0]), (Lang::Cs, heads[1])] {
+                assert_eq!(state.rows(&[], lang), [head, "", "Nádraží", ""]);
+                assert_eq!(state.spoken_turn(), None);
+            }
+        }
+        assert_eq!(state.pin_distance, Some(7.));
+        assert_eq!(state.arrivals, 0);
     }
 
     #[test]
