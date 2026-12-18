@@ -152,11 +152,37 @@ impl State {
         let retained: Vec<_> = self.kept.iter().map(|k| k.source.clone()).collect();
         let cold = self.reserve(cache, Self::cold_bytes(physics))?;
         physics.plan_lamp_post_sources(epoch)?;
+        let mut wanted = Vec::<Arc<Lamp>>::with_capacity(CAP);
+        let mut refresh = [None; CAP];
+        for kept in &self.kept {
+            let state = physics
+                .lamp_post_state(epoch, &kept.source)?
+                .context("retained lamp actual authority absent")?;
+            if state.0
+                || physics.lamp_post_interested(kept.source.root())
+                || !physics.can_retire_lamp_post(epoch, &kept.source, walker)?
+            {
+                let ticket = kept.source.key().ticket;
+                if !state.0 && !cache.resident(ticket.tile).is_some_and(|r| r.ticket == ticket) {
+                    refresh[wanted.len()] = Some(kept.source.root());
+                }
+                wanted.push(kept.source.clone());
+            }
+        }
         let offers = match lamps.post_offers(
             source,
             env,
             physics.lamp_post_capacity(),
-            |visit| physics.visit_post_bounds(visit),
+            |visit| {
+                physics.visit_post_bounds(visit);
+                // A contact can pin a standing post beyond the current sweeps.
+                // Rebuild its witness through the same survey, deck and model
+                // checks when the tile generation changes. The transaction
+                // still requires identical physical geometry for a live body.
+                for &[x, ground, z] in refresh.iter().flatten() {
+                    visit([x, -z, x, -z], ground);
+                }
+            },
             if self.source_revision == Some(lamps.post_revision()) {
                 &retained
             } else {
@@ -169,18 +195,6 @@ impl State {
                 return Err(error);
             }
         };
-        let mut wanted = Vec::<Arc<Lamp>>::with_capacity(CAP);
-        for kept in &self.kept {
-            let state = physics
-                .lamp_post_state(epoch, &kept.source)?
-                .context("retained lamp actual authority absent")?;
-            if state.0
-                || physics.lamp_post_interested(kept.source.root())
-                || !physics.can_retire_lamp_post(epoch, &kept.source, walker)?
-            {
-                wanted.push(kept.source.clone());
-            }
-        }
         for offer in &offers {
             if let Some(i) = wanted.iter().position(|p| p.same_actor(offer)) {
                 ensure!(

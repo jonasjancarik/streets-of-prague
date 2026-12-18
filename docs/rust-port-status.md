@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1127 Refresh retained standing lamp sources after tile replacement (18 Dec 2026)
+
+R1126A throughpark on beta passed the original tick 1377 refusal and walked from Vinohrady to Vozová. Returning overhead at 6253 held simulation for the observer timeout with lamp actual current source owner preparing. Five standing posts referenced earlier generations across three installed tiles. Retained standing posts outside current actor sweeps now request fresh placement at their authored point on ticket replacement. Existing survey, model, terrain, body equality and Scene publication checks still apply. Detached bodies retain their original lifetime. Native strict check passed. Replay and broader transitions pending.
+
 ## R1126 Narrow standing tree contact searches across dense park sweeps (18 Dec 2026)
 
 R1125A on the pinned beta stopped during the Vinohrady night walk at tick 1377. The exact 55 swept bounds reproduced the refusal on tree 387 of tile (63,62) at 65,537 work units. Certified instances now select a 6 m or 16 m closed sweep cover on 16 × 8 m cells. Uncertified rows retain the complete query. The replay bills both bands and all 10,338 rows at 51,037 of 65,536 units with nine required trees and no unsupported rows. Independent full queries found no required contact among filtered rows. This checks selection only. Retest the walk, crowded routes and streaming transitions on the frozen candidate before relying on prior contact evidence.
