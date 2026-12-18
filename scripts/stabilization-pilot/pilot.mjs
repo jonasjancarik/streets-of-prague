@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { traceVersion } from './trace.mjs';
+import { startupMismatch, taxiProof } from './taxi-checkpoint.mjs';
 import { execute } from './session.mjs';
 import { journeys } from './journeys.mjs';
 import { version, digest, firstDifference } from './oracle.mjs';
@@ -31,7 +32,11 @@ export function receipt(dir,through) {
     assert.equal(result.metrics.batches,batches.length);
   }
   assert(!result.gaps.length,'requires a complete control trace');
-  return {...result,inputs,effective,batches};
+  return {...result,inputs,effective,batches,readBoundary(name) {
+    const i=result.marks.findIndex(m=>m.name===name);
+    assert(i>=0 && /^[a-z0-9-]+$/.test(name),'missing reference boundary');
+    return read(join(dir,i+'-'+name+'.json'));
+  }};
 }
 
 export async function pilot(config,driver,out,reference) {
@@ -98,9 +103,24 @@ export function compareRuns(rows) {
   return result;
 }
 
+// The outer startup deadline can expire before execute creates a trial.
+export function stoppedStartup(dir) {
+  const get=n=>read(join(dir,n+'.json')),m=get('measurement'),outer=get('result');
+  assert(m.scenario==='taxi'&&m.completedFrames===0&&outer.error,'need a stopped taxi startup');
+  const observations=['bench-ready','last'].map(file=>{
+    const s=get(file);
+    assert.equal(s.trams.time.real_frames,0);
+    return {file,tick:s.trams.time.world_steps,clock:s.progress.clock,rng:s.random_streams.session,
+      difference:startupMismatch(s),issues:taxiProof('initial',s).issues};
+  });
+  return {qualification:false,observations,readyMs:m.readyMs,doneMs:m.doneMs,wallMs:outer.elapsed};
+}
+
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
   const [op,...paths]=process.argv.slice(2);
-  if(op==='source') {
+  if(op==='stopped-startup') {
+    console.log(JSON.stringify(stoppedStartup(paths[0]),null,2));
+  } else if(op==='source') {
     const d=compareSource(...paths.map(lines));
     console.log(JSON.stringify({firstDivergence:d}));
     if(d) process.exitCode=1;
@@ -111,5 +131,5 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
     const config=read(manifest);
     const {withOwnedGame}=await import(pathToFileURL(resolve(adapter)).href);
     await withOwnedGame(config,owner=>ownedPilot(config,owner,resolve(out),reference));
-  } else throw Error('expected run, source or compare');
+  } else throw Error('expected run, source, compare or stopped-startup');
 }

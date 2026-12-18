@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual as same } from 'node:util';
 import { boarding, digest } from './oracle.mjs';
-import { verifySession } from '../rust-replay-checkpoint.mjs';
+import { replayState, verifySession } from '../rust-replay-checkpoint.mjs';
 
-export const taxiVersion='sop-taxi-prefix/1';
+export const taxiVersion='sop-taxi-prefix/2';
 const count=n=>Number.isSafeInteger(n)&&n>=0;
 const positive=n=>count(n)&&n>0;
 const tile=t=>Array.isArray(t)&&t.length===2&&t.every(Number.isSafeInteger);
@@ -12,6 +12,46 @@ const generations=rows=>Array.isArray(rows)&&rows.length>0&&
   new Set(rows.map(r=>r.tile.join(','))).size===rows.length;
 const reservations=['pending_conversion_pin_bytes','pending_cook_construction_reservation_bytes',
   'pending_source_pin_bytes','pending_prior_scene_reservation_bytes'];
+
+// Diagnostic only. Do not normalize missing values to null or dump whole actor lists.
+const show=value=>value===undefined?{missing:true}:
+  value!==null&&typeof value==='object'?{sha256:digest(value)}:value;
+export function differentField(expected,actual,field='') {
+  if(same(expected,actual)) return null;
+  if(expected && actual && typeof expected==='object' && typeof actual==='object' &&
+    Array.isArray(expected)===Array.isArray(actual)) {
+    for(const k of new Set([...Object.keys(expected),...Object.keys(actual)])) {
+      const path=Array.isArray(expected)?field+'['+k+']':(field?field+'.':'')+k;
+      const diff=differentField(expected[k],actual[k],path);
+      if(diff) return diff;
+    }
+  }
+  return {field,expected:show(expected),actual:show(actual)};
+}
+
+// R1189 publishes this only until the first mutating command releases the gate.
+export function startupMismatch(s) {
+  const g=s.replay_startup;
+  if(!positive(g?.target)) return {field:'replay_startup.target',expected:'positive integer',actual:show(g?.target)};
+  return differentField(g.target,g.published,'replay_startup.published') ??
+    differentField(g.published,s.trams?.runtime?.pictures?.published,'trams.runtime.pictures.published') ??
+    differentField(false,g.workers_busy,'replay_startup.workers_busy') ??
+    differentField(true,g.ready,'replay_startup.ready') ??
+    differentField(true,s.presentation_frame_ready,'presentation_frame_ready');
+}
+
+export function boundaryDifference(expected,s) {
+  const fields=v=>({
+    replay_startup:v.replay_startup,replay_checkpoint:v.replay_checkpoint,
+    random_streams:v.random_streams,progress:v.progress,trams:{runtime:{pictures:v.trams?.runtime?.pictures}},
+    physics:{preparing:v.physics?.preparing,scene:{static_colliders:v.physics?.scene?.static_colliders,
+      shape_reservation_bytes:v.physics?.scene?.shape_reservation_bytes},
+      ...Object.fromEntries(reservations.map(k=>[k,v.physics?.[k]]))},
+    navigation:v.navigation,gamepad:v.gamepad,pickup_traffic:v.pickup_traffic,
+    streaming:v.streaming,time:v.trams?.time});
+  return differentField(fields(expected),fields(s)) ??
+    differentField(replayState(expected),replayState(s));
+}
 
 // Add evidence to the existing R1176 groups only at the two taxi boundaries.
 // Return all outstanding readiness failures so the raw mismatches survive.
@@ -23,6 +63,10 @@ export function taxiProof(name,s) {
   const issues=[];
   const need=(ok,key)=>{if(!ok) issues.push(key);};
   verifySession(r.session);
+  if(initial) {
+    const mismatch=startupMismatch(s);
+    if(mismatch) issues.push(mismatch.field);
+  }
   need(typeof r.place_entropy==='string' && /^\d+$/.test(r.place_entropy) &&
     count(r.transit?.fare_draws)&&count(r.transit.line_waits)&&
     (r.transit.fare_draws===0?r.transit.last_fare_draw===null:
@@ -72,13 +116,13 @@ export function taxiProof(name,s) {
     h.real_frames===t.real_frames&&h.world_steps===t.world_steps,'native synchronized boundary');
   need(h?.session_draws===r.session.draws&&typeof h.draw_order_sha256==='string'&&
     /^[0-9a-f]{64}$/.test(h.draw_order_sha256),'native RNG consumer order');
-  need(typeof h?.input_owner==='string'&&h.input_owner.trim().length>0&&h.pending_input===false,
+  need(h?.input_owner===(g?.using?'pad':'scripted')&&h.pending_input===false,
     'native input owner');
   const groups={
     taxiPhysics:[p.preparing,v.static_colliders,v.shape_reservation_bytes,v.chunks,
       v.detached,p.world_ready,p.r2_ready,...reservations.map(k=>p[k])],
     taxiNavigation:n, taxiPad:g, taxiPickup:s.pickup_traffic,
-    taxiSync:h, taxiReadiness:issues,
+    ...(initial?{taxiStartup:s.replay_startup}:{}),taxiSync:h, taxiReadiness:issues,
   };
   return {issues,groups:Object.fromEntries(Object.entries(groups).map(([k,value])=>
     [k,value===undefined?'absent':digest(value)]))};
