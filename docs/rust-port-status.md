@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1169 Compose Czech HUD text without changing input offsets (18 Dec 2026)
+
+R1167A pinwalk resolved a decomposed Šubertova but painted an extra blank. Share the scalar-preserving Czech glyph iterator across row measurement, action widths, vertex budgeting and emission. Preserve original semantic input and pointer columns. Use the complete Source English mixer labels in the pause painter. All 66 focused HUD tests passed, including comparing the decomposed and precomposed painted glyphs. Actual menu, search, clipping and spoken focus checks remain outstanding.
+
 ## R1168 Connect Windows accessible settings at the event-loop boundary (18 Dec 2026)
 
 Merged the UI Automation provider (5374ca2b5) and corrected live mixer identities and toolbar hit tests (2e4e5c37c) after freezing R1167A at 148874d44. App::about_to_wait now publishes visible settings and dispatches validated UIA requests on Windows. The earlier x804 test expected Feedback on the Map button. Combined production Clippy passed. Native settings, UIA, pointer, navigation, taxi, benches and search subset 92 passed, one public tile service test ignored, using beta data. Shared wasm passed with the updated address parser. Desktop Narrator, live UIA clients, actual gain and gameplay on a subsequent candidate remain open. R1167A includes the passenger taxi and map-search merges but excludes this provider.

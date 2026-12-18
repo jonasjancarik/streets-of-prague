@@ -102,13 +102,56 @@ pub(super) struct Row {
     pub widths: [u8; super::MAX_COLUMNS],
 }
 
+// Keep one entry per input scalar for pointer and selection indices.
+// A decomposed Czech letter uses one baked glyph and a zero-width mark.
+pub(super) fn cells(text: &str) -> impl Iterator<Item = Option<char>> + '_ {
+    let mut chars = text.chars().peekable();
+    let mut mark = false;
+    std::iter::from_fn(move || {
+        let c = chars.next()?;
+        if std::mem::take(&mut mark) {
+            return Some(None);
+        }
+        let (bases, letters) = match chars.peek() {
+            Some('\u{301}') => ("AEIOUYaeiouy", "ÁÉÍÓÚÝáéíóúý"),
+            Some('\u{30c}') => ("CDELNRSTZcdelnrstz", "ČĎĚĽŇŘŠŤŽčďěľňřšťž"),
+            Some('\u{30a}') => ("Uu", "Ůů"),
+            _ => return Some(Some(c)),
+        };
+        let composed = bases.find(c).and_then(|i| letters.chars().nth(i));
+        mark = composed.is_some();
+        Some(Some(composed.unwrap_or(c)))
+    })
+}
+
+#[test]
+fn decomposed_search_keeps_source_columns_and_the_same_visible_advances() {
+    let input = "S\u{30c}ubertova ku\u{30a}n\u{30c} pi\u{301}s\u{30c}e";
+    let shown = "Šubertova kůň píše";
+    assert_eq!(cells(input).flatten().collect::<String>(), shown);
+    let measure = |s| Row::measure(s, false, false, false).widths;
+    assert_eq!(measure(input)[1], 0);
+    let painted = |query: &str| {
+        let mut hud = super::State::new();
+        hud.update(&["Find a place".to_owned(), query.to_owned()], 960, 640).unwrap();
+        assert_eq!(hud.lines().unwrap()[1], query);
+        // Ignore the backing, which includes reserved input columns.
+        bytemuck::cast_slice::<_, u8>(&hud.vertices()[6..]).to_vec()
+    };
+    assert_eq!(painted(input), painted(shown));
+    assert!(measure(input).into_iter().filter(|w| *w > 0)
+        .eq(measure(shown).into_iter().filter(|w| *w > 0)));
+    assert_eq!(cells("X\u{301}").flatten().collect::<String>(), "X\u{301}");
+}
+
 impl Row {
     pub fn measure(text: &str, heading: bool, display: bool, fixed: bool) -> Self {
         let font = if heading { Font::display(22.) } else if display { Font::display(18.) }
             else if fixed { Font::mono(15.) } else { Font::body(13., true) };
         let mut widths = [0; super::MAX_COLUMNS];
         let mut x = 0_f32;
-        for (w, c) in widths.iter_mut().zip(text.chars()) {
+        for (w, c) in widths.iter_mut().zip(cells(text)) {
+            let Some(c) = c else { continue };
             let advance = if fixed || !supported(c) { 12. } else { font.advance(c) };
             *w = ((x + advance).round() - x.round()).max(1.) as u8;
             x += advance;

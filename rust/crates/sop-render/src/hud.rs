@@ -187,11 +187,12 @@ fn plan(lines: &[impl AsRef<str>], width: u32, height: u32) -> Result<Plan, HudR
     let mut vertices = 6;
     for line in lines {
         let mut cells = 0;
-        for ch in line.as_ref().chars().take(MAX_COLUMNS + 1) {
+        for ch in typeface::cells(line.as_ref()).take(MAX_COLUMNS + 1) {
             cells += 1;
             if cells > MAX_COLUMNS {
                 return Err(HudRejection::Columns);
             }
+            let Some(ch) = ch else { continue };
             vertices += if typeface::supported(ch) { usize::from(!ch.is_whitespace())*6 } else { glyph(ch)
                 .rows()
                 .iter()
@@ -575,7 +576,7 @@ fn build(
         let text = lines[row].as_ref();
         let n = len as usize;
         let label=typeface::Font::body(16.,false);
-        let w = 60. + text.chars().take(n).skip(2).map(|c|label.advance(c)).sum::<f32>();
+        let w = 60. + typeface::cells(text).take(n).skip(2).flatten().map(|c|label.advance(c)).sum::<f32>();
         if expected + 18 > MAX_VERTICES || w + 24. > width as f32
             || !(text.starts_with("E ") || text.starts_with("X "))
             || (text.chars().count() != n && !text.chars().skip(n).take(3).eq("   ".chars())) {
@@ -674,7 +675,8 @@ fn build(
             advances[row][..(n+3).min(cells)].fill(0);
         }
         let mut pen=ox as f32;
-        for (col, ch) in text.chars().enumerate() {
+        for (col, ch) in typeface::cells(text).enumerate() {
+            let Some(ch) = ch else { continue };
             let mut ink = if col == 0 && matches!(ch, '↰'|'↱'|'↖'|'↗'|'↶'|'↥'|'↑'|'◎') {
                 [108. / 255., 196. / 255., 1.]
             } else if plan.dock.is_some_and(|d|d.sender(row)) {

@@ -143,6 +143,24 @@ fn option_row(p:&mut Painter<'_>, [x,y,r,b]:[f32;4], text:&str, selected:bool,
     let right=if core.is_some(){r-68.}else{r};
     let content=core.unwrap_or(text).trim_start_matches(" - ").trim();
     let (label,value)=content.split_once("  ").map_or((content,""),|(l,v)|(l,v.trim()));
+    // The F10 command rows carry legacy English shortcut labels. Render
+    // the Source control names in Inter, keeping their semantic spans.
+    let label = match label {
+        "ENGINE" => "Engine",
+        "TYRES" => "Tyres",
+        "TRAFFIC" => "Traffic around you",
+        "HORNS" => "Horns and sirens",
+        "TRAMS" => "Trams",
+        "CITY" => "City and birds",
+        "WEATHER" => "Rain and wind",
+        "RADIO VOLUME" => "Car radio",
+        "BANGS" => "Bangs",
+        "SOUND" => "Sound",
+        "CAR RADIO" => "Car radio",
+        "NOISE CANCELLATION" => "Noise cancelling",
+        "NEW CARS" => "New cars",
+        _ => label,
+    };
     let mid=(y+b)*0.5;
     if core.is_some() && let Some(n) = value.strip_suffix('%').and_then(|v| v.trim().parse::<u8>().ok()) {
         let [left,_,end,_] = track([x,y,r,b]);
