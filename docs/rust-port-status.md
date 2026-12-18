@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1138 Center the bilingual beta note and align its pointer controls (18 Dec 2026)
+
+R1137A paid railkeys reached Praha hlavní nádraží and Muzeum with one ticket, 9954 Kč and walking after transfer, clean exit at tick 1325. Separate pointer transfer remained on the train tab with a busy panel. Fibichova daylight matched the TypeScript tower position. Fresh Czech menu clicks opened Setup. Weather returned to Pause and the map attempt was premature. Center the beta note at supported desktop sizes, using Inter for the body, Bebas Neue for title and actions, and separate close, skip and browser targets. Preserve the compact layout and native keyboard hints. All 53 HUD tests, strict native and wasm checks passed and six crates of test code compiled. Repeat pointer transitions on the candidate.
+
 ## R1137 Reconcile optional landmark requests with the protected render union (18 Dec 2026)
 
 R1135A S9 admitted 66 CPU worlds and completed arrival one at Praha hlavní nádraží (9954 Kč), then exited with whole authored Source family residency limit at step 354. FullCity now carries provisional family requests to render reconciliation when optional camera images fill the early list. Mandatory overflow still refuses before publication. The complete visible family, current views, casters and probes still have to fit 49 images. Native and wasm strict checks and six crates of test code compiled. Repeat both paid legs. Ordinary Start retry saved at tick 206, with no displacement observed under the live observer input.

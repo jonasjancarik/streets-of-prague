@@ -201,7 +201,7 @@ impl State {
         self.start_mode(Some(cs));
         let changed = self.update_text(lines, width, height, Some(panel), false)?;
         if changed {
-            if let Some([_,_,right,bottom])=self.status.panel {
+            if !matches!(self.board,Some(board::Board::Beta(_))) && let Some([_,_,right,bottom])=self.status.panel {
                 menu_cover(&mut self.vertices, width, height, right, bottom);
             }
             self.status.vertices = self.vertices.len();

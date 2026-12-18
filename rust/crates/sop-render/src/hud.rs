@@ -17,6 +17,8 @@ mod district;
 mod start;
 #[path="hud_poster_menu.rs"]
 mod poster_menu;
+#[path="hud_beta.rs"]
+mod beta;
 #[path="hud_feedback.rs"]
 mod feedback;
 #[path="hud_street.rs"]
@@ -93,7 +95,7 @@ impl HudLayout {
         [f64::from(p.origin[0])+3.*scale,f64::from(p.origin[1])+scale,scale]
     }
     fn advance(&self, row: usize, n: usize) -> f64 {
-        let scale=if matches!(self.board,Some(board::Board::Start(_))) {2.}else{self.grid()[2]};
+        let scale=if matches!(self.board,Some(board::Board::Start(_)|board::Board::Beta(_))) {2.}else{self.grid()[2]};
         if self.advances[row].iter().all(|&w|w==0) {return n as f64 * 6. * scale;}
         self.advances[row][..n.min(MAX_COLUMNS)].iter().map(|&x|f64::from(x)).sum::<f64>()*scale/2.
     }
@@ -116,6 +118,9 @@ impl HudLayout {
         if !x.is_finite()||!y.is_finite(){return None;}
         if let Some(board::Board::Start(m))=self.board {
             for i in 6..16 {let [l,t,r,b]=m.rect(i)?;if (l..r).contains(&x)&&(t..b).contains(&y){return Some((i,3));}}
+        }else if let Some(board::Board::Beta(note))=self.board {
+            if note.close_hit(x,y){return Some((16,3));}
+            for i in [16,17]{let [l,t,r,b]=note.rect(i)?;if (l..r).contains(&x)&&(t..b).contains(&y){return Some((i,3));}}
         }else if y<top{return None;}
         if self.pause.is_some_and(|p|p.close_hit(x,y)) {
             return Some((4,3));
@@ -128,7 +133,7 @@ impl HudLayout {
         if self.advances[row].iter().all(|&w|w==0) {return Some((row,((x-left)/(6.*s)).floor() as usize));}
         let mut edge=left;
         for (i,&w) in self.advances[row].iter().take(self.columns[row] as usize).enumerate() {
-            edge+=f64::from(w)*if matches!(self.board,Some(board::Board::Start(_))) {1.}else{s/2.};
+            edge+=f64::from(w)*if matches!(self.board,Some(board::Board::Start(_)|board::Board::Beta(_))) {1.}else{s/2.};
             if x<edge{return Some((row,i));}
         }
         self.pause.filter(|_|(4..=12).contains(&row)).map(|_|(row,3))
@@ -365,7 +370,12 @@ impl State {
         self.dock=plan.dock;
         self.board=None;
         self.pause=if placement.is_none() && self.start.is_none() && bars==0. {pause::Panel::fit(lines,width,height)} else {None};
-        if self.start.is_some() && let Some(menu)=poster_menu::Menu::fit(lines,width,height) {
+        if let Some(cs)=self.start && let Some(note)=beta::Note::fit(lines,width,height) {
+            self.vertices.clear();
+            start::wordmark(&mut self.vertices,width,height,cs,self.entrance);
+            note.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
+            self.board=Some(board::Board::Beta(note));
+        }else if self.start.is_some() && let Some(menu)=poster_menu::Menu::fit(lines,width,height) {
             menu.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
             self.board=Some(board::Board::Start(menu));
         }else if self.start.is_some() {
@@ -398,6 +408,7 @@ impl State {
         }
         self.transit = transit;
         self.status.panel=placement.map(|p|{
+            if let Some(board::Board::Beta(note))=self.board {return note.bounds();}
             if let Some(board::Board::Start(menu))=self.board {return menu.bounds();}
             let ratio=p.scale/SCALE;
             for v in &mut self.vertices{
@@ -409,7 +420,7 @@ impl State {
         });
         if let Some(panel)=self.pause {self.status.panel=Some(panel.bounds());}
         self.placement=placement;
-        if let Some(cs)=self.start {start::wordmark(&mut self.vertices,width,height,cs,self.entrance);}
+        if let Some(cs)=self.start && !matches!(self.board,Some(board::Board::Beta(_))) {start::wordmark(&mut self.vertices,width,height,cs,self.entrance);}
         for (cached, line) in self.lines.iter_mut().zip(lines) {
             cached.clear();
             cached.push_str(line.as_ref());

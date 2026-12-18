@@ -7,15 +7,16 @@ pub(super) const PAPER: [f32;3] = [0.007,0.004,0.00368];
 #[derive(Clone,Copy,Debug)]
 pub enum Board {
     Start(super::poster_menu::Menu),
+    Beta(super::beta::Note),
     Transit(Transit),
     Street(super::street::Card),
 }
 impl Board {
     pub fn rect(self,row:usize)->Option<[f64;4]> {
-        match self { Self::Start(m)=>m.rect(row),Self::Transit(t)=>t.rect(row),Self::Street(s)=>s.rect(row) }
+        match self { Self::Beta(b)=>b.rect(row),Self::Start(m)=>m.rect(row),Self::Transit(t)=>t.rect(row),Self::Street(s)=>s.rect(row) }
     }
     pub(super) fn occupied_rows(self)->usize {
-        match self { Self::Start(_)=>22,Self::Transit(t)=>t.occupied_rows,Self::Street(s)=>s.occupied_rows }
+        match self { Self::Start(_)|Self::Beta(_)=>22,Self::Transit(t)=>t.occupied_rows,Self::Street(s)=>s.occupied_rows }
     }
 }
 #[derive(Clone,Copy,Debug)]
