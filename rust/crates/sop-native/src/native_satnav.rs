@@ -253,8 +253,12 @@ impl State {
                                 .is_some_and(|live| Arc::ptr_eq(live, e))
                     })
             }
-            Some(Way::Walk(_)) => false, // no retained edge list: require a fresh actual access proof
-            None => true,
+            // The completed walking line owns its points and turn labels,
+            // not graph edges or permission to move. Keep its progress and
+            // let satnav.ts walkTo's distance, goal and unfinished-path rules
+            // decide when to replan. bind/rebind still revoke the entire
+            // route on graph replacement and active searches restart above.
+            Some(Way::Walk(_)) | None => true,
         };
         if !valid {
             self.core.drop_way();
@@ -619,6 +623,44 @@ mod tests {
         game.driving=true;
         assert!(matches!(Actor::from(&game).mode,Mode::Driving(_)));
     }
+    #[test]
+    fn reached_walk_survives_metadata_growth_but_not_graph_replacement() {
+        let mut nav = Navigation::default();
+        let raw = |id: &str, y: f64| -> RawStreetEdge {
+            serde_json::from_value(serde_json::json!({
+                "id":id,"u":format!("{id}a"),"v":format!("{id}b"),
+                "pts":[[0.,y],[100.,y]],"hw":"footway","width":2
+            })).unwrap()
+        };
+        let _first = nav.walk.add_batch(vec![raw("route",0.)]).unwrap();
+        let index = Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"walk","size":[250,250],"origin":[0,0],"tile":250,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap());
+        let mut state = State::default();
+        state.pick(&index,&nav,Goal::new([100.,0.],"End".into()).unwrap()).unwrap();
+        let spot = |x| WalkSpot { x, y:0., level:None };
+        let mut search = WalkingSearch::new(spot(0.),spot(100.),SearchLimits::default()).unwrap();
+        let WalkingStep::Complete(Some(way)) = search.resume(&nav.walk,
+            &mut |_,_| nav.walk.edges().to_vec(), &mut |_,_,_| true, &mut || 0.).unwrap()
+            else { panic!("expected direct walking route") };
+        assert!(way.reached());
+        let mut pending = Some(Way::Walk(way));
+        state.core.update(0.,Mode::Walking(spot(0.)),[0.,0.],None,Contact::None,
+            nav.walk.count() as usize,&mut |_| Ok::<_,Hold>(pending.take())).unwrap();
+        let _second = nav.walk.add_batch(vec![raw("unrelated",100.)]).unwrap();
+        // Force the host's revision check on the same live graph.
+        assert_ne!(state.revision,Some(nav.revision()));
+        state.validate(&nav);
+        for i in 1..=120 {
+            let x = i as f64 / 10.;
+            state.core.update(1./60.,Mode::Walking(spot(x)),[x,0.],None,Contact::None,
+                nav.walk.count() as usize,&mut |_| -> Result<Option<Way>,Hold> {
+                    panic!("reached walk replanned despite unchanged target and on-route actor")
+                }).unwrap();
+        }
+        assert!((state.core.station()-12.).abs()<1e-8);
+        state.bind(&index,&Navigation::default()).unwrap();
+        assert!(state.core.way().is_none());
+    }
+
     #[test]
     fn final_foot_card_uses_actual_pin_distance_and_core_arrival_notifies_once() {
         const { assert!(std::mem::size_of::<State>()+18*256+256 <= HEADER_BYTES); }
