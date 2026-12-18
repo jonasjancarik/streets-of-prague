@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1174 Release uncommitted visual work for missing support (18 Dec 2026)
+
+R1171A streetreturn stalled at 7762 when the off-scene captured 83,41 replacement occupied the lane needed by 86,37. R1172A meterstreet stalled at 7721 with a protected spacing refresh of 59,60 waiting for a union including queued 60,62. Yield joined uncommitted refreshes in these cases. Also interrupt optional private decode for a missing constructor donor, preserving job and memory until acknowledgement. R1172A isolated railhold transferred successfully but tick 330 lasted ~50 s, with ~17 s sampled overlap between missing chosen support and optional decoding. This is a partial explanation only.
+
+35 focused tests passed including required page admission and the signed service envelope at and over capacity. Corrected an inclusive boundary assertion without changing the production limit. Strict native Clippy and shared wasm check passed. Repeat rail transfer, sustained driving, passenger taxi, municipal vehicles and visual replacement on the next player. Installed owners, paid uploads, physical Scene and playable support gates remain mandatory.
+
 ## R1173 Native water surface and render-page work accounting (18 Dec 2026)
 
 The beta T15 run on R1171A retained the old 52,62 owner when a 4/8 m refresh exceeded the water work bound. R1172A reproduced the same 20,100,353-unit refusal against generation 136 and the scripted journey stopped at tick 10795. Native initial and replacement jobs now budget the full Source surface and the current page cut separately. Each phase keeps its 20M ceiling, all work stays charged cumulatively and memory, cancellation and ownership checks remain in force. Shared prepare retains the prior single budget.

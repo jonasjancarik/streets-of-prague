@@ -59,7 +59,12 @@ mod tests {
         assert_eq!(wait, (false, Some(TileId(2,0))));
         let p = map.tile_interior(wait.1.unwrap()).unwrap();
         assert_eq!(coverage.at(p), wait.1);
-        assert!(coverage.indexed_support(bounds, 4).is_err());
+        // The signed envelope spans -1 through 2 inclusive. Charge even
+        // the off-map cell and the hole before filtering playable tiles.
+        assert_eq!(coverage.indexed_support(bounds, 4).unwrap().collect::<Vec<_>>(),
+            [TileId(0,0), TileId(2,0)]);
+        assert!(coverage.indexed_support(bounds, 3).is_err());
+        assert!(coverage.indexed_support([bounds[0], [750., 21.]], 4).is_err());
     }
     #[test]
     fn held_dispatch_rechecks_the_chosen_footprint_and_the_winning_site() {

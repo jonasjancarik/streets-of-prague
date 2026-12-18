@@ -478,6 +478,22 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         let roof = old.world.render_roof_clutter;
         let claim = p.needs_render_claim(&cache, true, spacing, roof);
         assert!(!claim);
+        // R1171A tick 7762. The Scene had no CPU wait. Tile 86_37
+        // still needed its initial render packet while 83_41 held the slot.
+        {
+            use sop_world::streaming::{Budget, Cache, Demand, TileId};
+            let mut pages = Cache::<()>::new(Budget { tiles: 2, jobs: 1, cpu_bytes: 131072, gpu_bytes: 8192 }).unwrap();
+            let tile = TileId(86, 37);
+            pages.reconcile([Demand { tile, priority: 0, required: true,
+                gpu_requested: true, cpu_required: false }]).unwrap();
+            let yields = |pages: &Cache<()>| source_priority::defer_capture_refresh(
+                required_cpu_packet(pages, |t| t.tile == tile), p.key.scene, p.key.capture, claim);
+            assert!(yields(&pages));
+            let ticket = pages.requests()[0];
+            assert!(yields(&pages));
+            assert!(pages.finish(ticket, Ok(((), 128))));
+            assert!(!yields(&pages));
+        }
         assert!(source_priority::defer_capture_refresh(true, p.key.scene, p.key.capture, claim));
         assert!(!source_priority::defer_capture_refresh(true, false, true,
             p.needs_render_claim(&cache, true, spacing, !roof)));

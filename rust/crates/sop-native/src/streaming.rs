@@ -973,7 +973,7 @@ impl Streaming {
         serde_json::json!({"attempts":self.cpu_admission_attempts,"cpu_world_limit":self.cache.tile_limit(),"render_world_limit":crate::native_physics_main::SOURCE_CHUNKS,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"receiver_only":self.overlay_ground.status(&self.cache),"pending_tiles":pending,"memory_plan":self.gpu_profile.evidence(),"memory_policy":self.memory,"charged_now":gpu_profile::Governor::charged(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()),"source_gpu_profile":self.gpu_profile.tag(),"source_gpu_profile_bytes":self.gpu_profile.bytes(),"gpu_limit_bytes":self.cache.gpu_limit(),"required_actor_gpu_wait_bytes":self.required_actor_gpu_wait,"required_sign_gpu_wait_bytes":self.required_sign_gpu_wait,"coarse_pending":coarse,"required_render_gpu":self.required_gpu_status(),"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_required":self.constructor_required,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
-        serde_json::json!({"captured_jobs":self.physics_jobs.len(),"source_retirement_ready":self.source_retirement_ready,
+        serde_json::json!({"captured_jobs":self.physics_jobs.len(),"constructor_source_pending":self.constructor_source_pending(),"source_retirement_ready":self.source_retirement_ready,
             "idle_cook_reservation_bytes":self.worker_pool.idle_bytes(),
             "direct_cook_worker_reservation_bytes":self.worker_pool.lent_bytes(),
             "optional_source_worker_reservation_bytes":self.worker_pool.optional_bytes(),
@@ -1376,7 +1376,10 @@ impl Streaming {
         self.sync_required_gpu(renderer,physics.as_deref(),continuation,overhead)?;
         // A held parking retirement blocks publication, but must not prevent
         // an optional decoder from noticing the new physical support claim.
-        self.upgrades.interrupt_optional_decode(cpu_needed);
+        // A scatter query can require a new donor after a visual decode
+        // has borrowed the only worker. Dispatch cannot start that donor
+        // until completion returns the cancelled worker and its permit.
+        self.upgrades.interrupt_optional_decode(cpu_needed || self.worker_pool.constructor_only());
         let before_upgrade=self.joined;
         if let Some(p)=physics.as_deref_mut() {
             #[cfg(feature="rapier-physics")]

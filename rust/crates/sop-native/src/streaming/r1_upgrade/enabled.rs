@@ -68,7 +68,7 @@ impl Key {
 }
 /// Only real current Cache demand can claim coarse CPU priority. Failed/known
 /// payloads are separate states; no hypothetical job or actor is manufactured.
-fn required_cpu_packet(cache:&Cache<PreparedTile>,protected:impl Fn(Ticket)->bool)->bool{
+fn required_cpu_packet<T>(cache:&Cache<T>,protected:impl Fn(Ticket)->bool)->bool{
     cache.residents().any(|r|r.payload.is_none()&&matches!(r.readiness,Readiness::Queued|Readiness::Loading)
         &&(r.required()||r.cpu_required()||protected(r.ticket)))
 }
@@ -254,12 +254,12 @@ impl State {
             self.cancel_worker();
         }
     }
-    // A changed physical footprint can arrive after optional work starts.
+    // Physical or constructor demand can arrive after optional work starts.
     // Ask its private decoder to stop at the next cancellation boundary.
     // The running worker still owns the job slot and its entire loan until
     // complete_r1_upgrade receives it and discards the stale result.
-    pub(crate) fn interrupt_optional_decode(&self, scene_cpu: bool) {
-        if scene_cpu && let Some(p) = &self.pending
+    pub(crate) fn interrupt_optional_decode(&self, source_cpu: bool) {
+        if source_cpu && let Some(p) = &self.pending
             && p.candidate.is_none() && source_priority::optional_source(p.key.scene,p.key.capture)
             && !p.scene_expected && !p.charged && p.gpu_owner.is_none() && p.uploaded == 0
         {
@@ -538,7 +538,10 @@ impl Streaming {
         // uncharged quality candidate that has not touched the live Scene.
         let quality_wait = self.upgrades.pending.as_ref().is_some_and(|p| {
             let old = p.key.replacement.old();
-            p.key.scene && !p.scene_expected && !p.charged && p.uploaded == 0
+            // A protected page can retain IR after leaving the live Scene.
+            // It still needs the complete base union for a spacing change.
+            (p.key.scene || self.required_gpu.protected(old))
+                && !p.scene_expected && !p.charged && p.uploaded == 0
                 && p.gpu_owner.is_none() && p.candidate.is_some()
                 && self.cache.resident(old.tile).filter(|r|r.ticket == old)
                     .and_then(|r|r.payload.as_ref()).is_some_and(|prior|
@@ -546,15 +549,19 @@ impl Streaming {
                             prior.world.render_spacing != p.key.spacing || prior.world.render_roof_clutter != p.key.roof_clutter,
                             |t|self.required_gpu.protected(t)))
         });
-        let scene_cpu=physics.needs_cpu_preparation(&self.cache);
+        // A non-Scene refresh can carry cached IR but still block a new
+        // render page. It cannot publish against an unknown union, and
+        // dispatch cannot admit the missing page while it owns the slot.
+        let source_cpu=physics.needs_cpu_preparation(&self.cache)
+            ||self.required_coarse_cpu()||self.constructor_source_pending();
         let stale_capture=self.upgrades.pending.as_ref().is_some_and(|p|{
             !p.scene_expected && !p.charged && p.uploaded==0 && p.gpu_owner.is_none()
                 && p.candidate.is_some() && source_priority::defer_capture_refresh(
-                    scene_cpu, p.key.scene, p.key.capture,
+                    source_cpu, p.key.scene, p.key.capture,
                     p.needs_render_claim(&self.cache, self.required_gpu.protected(p.key.replacement.old()),
                         self.ground_spacing, self.roof_clutter))
         });
-        if stale_capture || quality_wait || self.upgrades.preempt_for_required_cpu(scene_cpu||self.required_coarse_cpu()||self.actor_gpu_waiting())
+        if stale_capture || quality_wait || self.upgrades.preempt_for_required_cpu(source_cpu||self.actor_gpu_waiting())
             ||self.upgrades.preempt_for_parking(self.parking_wire_cpu_need()?,self.cache.cpu_headroom()){
             self.upgrades.cancel_worker();
         }
@@ -1005,7 +1012,8 @@ impl Streaming {
                 && self.cache.resident(ticket.tile).is_some_and(|r| r.ticket==*ticket));
         let required_coarse=self.required_coarse_cpu();
         let scene_cpu=physics.needs_cpu_preparation(&self.cache);
-        let source_cpu_priority=scene_cpu||required_coarse||self.actor_gpu_waiting();
+        let source_cpu=scene_cpu||self.constructor_source_pending()||required_coarse;
+        let source_cpu_priority=source_cpu||self.actor_gpu_waiting();
         let mut selected = None;
         let mut selected_passage = false;
         let mut world_only = false;
@@ -1045,9 +1053,9 @@ impl Streaming {
             // can make its non-Scene replacement mandatory on a protected page.
             let mandatory = self.required_gpu.protected(r.ticket) && (quality_needed
                 || !p.world.passages.pending_ground_neighbors().is_empty());
-            if source_priority::defer_capture_refresh(scene_cpu,scene,capture,mandatory){continue;}
+            if source_priority::defer_capture_refresh(source_cpu,scene,capture,mandatory){continue;}
             if required_coarse && source_priority::quality_waits_for_union(&self.cache,
-                scene && quality_needed, |t| self.required_gpu.protected(t)) {continue;}
+                (scene || self.required_gpu.protected(r.ticket)) && quality_needed, |t| self.required_gpu.protected(t)) {continue;}
             // An unfinished opening retains its CPU ticket after the camera or
             // constructor moves on. Its donors are still requested by retain_openings.
             // Let the same paid job finish even when no image is requested.
