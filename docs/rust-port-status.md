@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1165 Connect modal keyboard input and integrate the first three stabilization branches (18 Dec 2026)
+
+Local merges aabafe2d5, 8de33d5f6 and dba7bf2db bring bench lifecycle and map labels, direct tram grace and cab checks, settings, accessible control text and poster sizing. Native keyboard presses now use the modal translator after physical ownership checks. Shortened labels use three supported dots and retain the district. Dialogue spacing collapses the adjacent margins when no objective is shown. Production Clippy, shared wasm and 65 HUD tests passed. Combined native subset 54/55. native_uia::tests::street_names_follow_only_the_rendered_icon_and_live_state expected Feedback but got Map. Carry to the scoped UIA follow-up and retest. Gameplay and visual rechecks pending.
+
 ## R1164 Refresh the traffic admission reference (18 Dec 2026)
 
 The old admission fixture stopped counting before route planning. The current Source probe includes narrow-run checks and route selection up to new Car. The first case consumes five draws, matching Rust. All 94 generated boundaries matched the local comparison running pinned ce295e034 modules (hash metadata describes checkout files). The focused sop-core admission test passed. `node scripts/rust-reference-traffic.mjs --admission-only` refreshes only this fixture and preserves historical free-flow traces. No simulation change or runtime qualification.

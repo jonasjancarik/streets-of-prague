@@ -23,8 +23,8 @@ pub(crate) fn write_map_label(row: &mut String, name: &str) {
     }
     let suffix = name.rfind(" · ").map_or("", |i| &name[i..]);
     let suffix = if suffix.chars().count() <= LIMIT / 2 { suffix } else { "" };
-    row.extend(name.chars().take(LIMIT - 1 - suffix.chars().count()));
-    row.push('…');
+    row.extend(name.chars().take(LIMIT - 3 - suffix.chars().count()));
+    row.push_str("...");
     row.push_str(suffix);
 }
 
@@ -33,9 +33,9 @@ fn map_labels_keep_the_district_and_fit_the_existing_row_budget() {
     let mut row = String::with_capacity(256);
     write_map_label(&mut row, &format!("{} · Háje", "Ř".repeat(65)));
     assert_eq!(row.chars().count(), 64);
-    assert!(row.ends_with("… · Háje"));
+    assert!(row.ends_with("... · Háje"));
     write_map_label(&mut row, &"🚋".repeat(65));
-    assert_eq!(row, format!("{}…", "🚋".repeat(63)));
+    assert_eq!(row, format!("{}...", "🚋".repeat(61)));
     write_map_label(&mut row, &"Č".repeat(64));
     assert_eq!(row, "Č".repeat(64));
     assert_eq!(row.capacity(), 256);
@@ -583,7 +583,7 @@ mod tests {
         let mut base = vec!["radio".to_owned(); 14];
         let rows = state.rows(&base, Lang::Cs);
         assert_eq!(&rows[..14], &base[..]);
-        assert!(rows[16].ends_with("… · Háje"));
+        assert!(rows[16].ends_with("... · Háje"));
         assert_eq!(state.goal().unwrap().name(), name);
         state.spoken_turn = Some((1, 2));
         base.push("extra".into());
