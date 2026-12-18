@@ -528,8 +528,9 @@ impl World {
         let cancelled = || cancel.is_some_and(|f| f());
         let quality=matches!(picture,GroundPicture::Quality{..});
         // Cover the complete pre-conform position stream alongside the kernel.
-        // Physical-only passes leave collection to the subsequent visible base.
-        let lattice=matches!(picture,GroundPicture::Default{..}) && cut.is_some();
+        // Both physical paths need the original lattice stations. Display
+        // refinement collects its own positions below, never for contacts.
+        let lattice=!quality && cut.is_some();
         let corners=if lattice {3*TRIANGLES}else if quality && self.water_has_labels(){131_072}else{0};
         let picture=picture.remaining(corners*16)?;
         if lattice && let Some(index)=cut.as_mut(){

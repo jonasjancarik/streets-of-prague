@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1170 Keep physical retaining walls independent of terrain detail (18 Dec 2026)
+
+R1167A metertrip reported exact StepWall differences for 59_61 and 58_60. The display tessellation was feeding its own cuts into the physical triangles. Preserve and charge the original physical lattice stations (or TIN fallback). Emit the same ordered faces without a second display mesh, then drape visible walls over the selected terrain. No replacement guard or contact change for the default path. Focused beta regression passed both tiles against default at 4/8, 2/8 and 1/8 including all layers and degeneracies. Live replacement, contact and visual checks pending.
+
 ## R1169 Compose Czech HUD text without changing input offsets (18 Dec 2026)
 
 R1167A pinwalk resolved a decomposed Šubertova but painted an extra blank. Share the scalar-preserving Czech glyph iterator across row measurement, action widths, vertex budgeting and emission. Preserve original semantic input and pointer columns. Use the complete Source English mixer labels in the pause painter. All 66 focused HUD tests passed, including comparing the decomposed and precomposed painted glyphs. Actual menu, search, clipping and spoken focus checks remain outstanding.

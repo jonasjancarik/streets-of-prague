@@ -129,6 +129,7 @@ pub struct World {
     pub shelters:Option<Box<crate::stop_shelters::Prepared>>,
     /// Actual shared f64 ground/render producer; independent of IR emission.
     pub source_ground:bool,
+    physical_wall_cuts:crate::terrain_cut::BaseCuts,
     wall_cuts:crate::terrain_cut::BaseCuts,
     render_ground:Option<crate::physics_source::render_ground::Witness>,
     pub(crate) render_bore:crate::tunnel_earth::Witness,
@@ -498,6 +499,7 @@ impl World {
             landmarks:surfaces.landmarks,
             shelters:None,
             source_ground,
+            physical_wall_cuts:Default::default(),
             wall_cuts:Default::default(),
             render_ground:None,
             render_bore:Default::default(),
@@ -693,13 +695,20 @@ impl World {
                 let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
                 let held_for=|capture_bytes|physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stair_bytes,other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture_bytes,bores:0,limit:budget.phase_limit}.held();
                 if budget.actual_phases{ensure!(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes actual complete worker overlap");}
+                let mut physical_cuts=crate::terrain_cut::BaseCuts::default();
                 let physical_work=if world.render_spacing.is_some(){
                     let bytes=budget.phase_limit.checked_sub(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?).context("ground physical remaining worker")?;
-                    let work=if let Some(c)=capture.as_deref_mut(){world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None{bytes},budget.ground_work,false)?.work}else{0};
+                    let work=if let Some(c)=capture.as_deref_mut(){
+                        let ground=world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None{bytes},budget.ground_work,false)?;
+                        physical_cuts=ground.wall_cuts;
+                        physical_cuts.sort();
+                        ground.work
+                    }else{0};
                     cut_index=None;work
                 }else{0};
                 let held=held_for(capture.as_deref().map_or(0,|c|if world.render_spacing.is_some(){c.observed_stats().retained_bytes}else{c.construction_limit_bytes()}))?;
-                let remaining=budget.phase_limit.checked_sub(held).context("ground actual remaining worker")?;
+                world.physical_wall_cuts=physical_cuts;
+                let remaining=budget.phase_limit.checked_sub(held).and_then(|n|n.checked_sub(world.physical_wall_cuts.bytes())).context("ground actual remaining worker")?;
                 let picture=if let Some(spacing)=world.render_spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
                 let physical=if world.render_spacing.is_some(){None}else{capture.as_deref_mut()};
                 let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,surfaces.render_ground_witness&&render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested())?;
@@ -1313,6 +1322,7 @@ impl World {
         if !perimeter {
             world.add_steps(capture.as_deref_mut(),render_profile)?;
             world.wall_cuts=Default::default();
+            world.physical_wall_cuts=Default::default();
             if source_ground && pavement_budget.is_some() && world.tiles.len() == 1 {
                 let scope = stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),
                     render_parts.as_ref().map_or(0, |p| p.retained_bytes())]);
@@ -1854,6 +1864,7 @@ impl World {
                 &crate::roads::crossers(tile),
                 &self.landings,
             )?;
+            let capture_walls = capture.is_some();
             let mut source = |t| -> Result<()> {
                 if let Some(c) = capture.as_deref_mut() {
                     c.triangle(
@@ -1866,15 +1877,24 @@ impl World {
                 }
                 Ok(())
             };
-            let mut walls = crate::steps::walls_with_source(
-                &sides,
-                &self.wall_cuts,
-                |x, y, s| crate::steps::edge_height(raw, bounds, 2., x, y, Some(s)),
-                bounds,
-                doors.iter().any(|ways|!ways.is_empty()),
-                |x, y, ux, uy| self.door_height(&doors, x, y, ux, uy),
-                &mut source,
-            )?;
+            let height = |x, y, s| crate::steps::edge_height(raw, bounds, 2., x, y, Some(s));
+            let door = |x, y, ux, uy| self.door_height(&doors, x, y, ux, uy);
+            let openings = doors.iter().any(|ways| !ways.is_empty());
+            // The TIN may have no lattice stations at all. In that case
+            // contacts still use the original two-metre fallback, even
+            // when the displayed terrain has additional cut vertices.
+            let mut walls = if self.render_spacing.is_some() && capture_walls {
+                crate::steps::walls_with_source::<false>(
+                    &sides, &self.physical_wall_cuts, height, bounds, openings, door, &mut source,
+                )?;
+                crate::steps::walls_with_source::<true>(
+                    &sides, &self.wall_cuts, height, bounds, openings, door, &mut |_| Ok(()),
+                )?
+            } else {
+                crate::steps::walls_with_source::<true>(
+                    &sides, &self.wall_cuts, height, bounds, openings, door, &mut source,
+                )?
+            };
             // tileWorker.underDecks applies to the parapet geometry. The
             // original step remains in the stamping stream below.
             let mut deck_work=0usize;
@@ -2339,6 +2359,7 @@ impl World {
         // estimated by serialised source bytes in PreparedTile, not omitted here.
         crate::streaming::checked_bytes([
             self.wall_cuts.bytes(),
+            self.physical_wall_cuts.bytes(),
             self.render_ground.as_ref().map_or(0,crate::physics_source::render_ground::Witness::heap_bytes),
             self.render_bore.retained_bytes(),
             #[cfg(not(target_arch="wasm32"))]

@@ -313,3 +313,33 @@ fn actual_native_55_56_render_source_packet(){
  assert!(p.world.source_ground);assert_eq!(p.world.render_spacing,Some(crate::ground_quality::Spacing{fine:4.,flat:8.}));
  assert!(!p.world.render_roof_clutter);assert!(p.physics.as_ref().unwrap().is_none());
 }
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "requires SOP_TEST_PRAHA_DATA pointing to the production survey"]
+fn beta_retaining_walls_keep_physical_stations_across_detail_changes() {
+    let files = Disk(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").unwrap()));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    for id in [TileId(59, 61), TileId(58, 60)] {
+        let build = |spacing| {
+            let mut input = bytes(&files, &index, id)
+                .with_source_ground()
+                .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+                .with_ground_relief_request(crate::ground_relief::Request::Requested);
+            ready(input.fetch_ground_relief(&files, &index));
+            if let Some(detail) = spacing {
+                input = input.with_ground_spacing(detail).unwrap();
+            }
+            input.build_r1(index.clone(), Some(sources.clone()), None, || false).unwrap()
+        };
+        let base = build(None);
+        let source = base.physics.as_ref().unwrap().as_ref().unwrap();
+        assert!(source.layers().iter().any(|l| l.kind() == crate::physics_source::Kind::StepWall));
+        for fine in [4., 2., 1.] {
+            let next = build(Some(crate::ground_quality::Spacing { fine, flat: 8. }));
+            let other = next.physics.as_ref().unwrap().as_ref().unwrap();
+            assert_eq!(source.geometry_difference(other), None, "{id:?} spacing {fine}");
+        }
+    }
+}

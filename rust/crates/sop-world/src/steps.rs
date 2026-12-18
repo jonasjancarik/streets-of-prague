@@ -562,7 +562,7 @@ pub(crate) struct Door {
     pub direction: [f64; 2],
     pub rail: bool,
 }
-fn wall_quad(
+fn wall_quad<const DISPLAY: bool>(
     mesh: &mut Mesh,
     ps: [[f64; 3]; 4],
     normal: [f64; 3],
@@ -576,6 +576,11 @@ fn wall_quad(
     let [a, b, c, _] = ps;
     let facing = ((b[1] - a[1]) * normal[0] - (b[0] - a[0]) * normal[1]) * (c[2] - b[2]);
     let order = if facing < 0. { [0, 2, 1, 0, 3, 2] } else { [0, 1, 2, 0, 2, 3] };
+    if !DISPLAY {
+        let [a,b,c,d,e,f] = order;
+        emit([ps[a], ps[b], ps[c]])?;
+        return emit([ps[d], ps[e], ps[f]]);
+    }
     ordered_quad(mesh, ps, normal, color, order, emit)?;
     for (v, i) in mesh.vertices[start..].iter_mut().zip(order) {
         v.uv = uv[i].map(|x| x as f32);
@@ -593,7 +598,7 @@ pub fn walls(
     bounds: [f64; 4],
     door: impl Fn(f64, f64, f64, f64) -> f64,
 ) -> Result<Walls> {
-    walls_with_source(
+    walls_with_source::<true>(
         sides,
         &Default::default(),
         height,
@@ -611,7 +616,7 @@ pub fn walls(
         &mut |_| Ok(()),
     )
 }
-pub(crate) fn walls_with_source(
+pub(crate) fn walls_with_source<const DISPLAY: bool>(
     sides: &Sides<'_>,
     base:&crate::terrain_cut::BaseCuts,
     height: impl Fn(f64, f64, u8) -> f64,
@@ -745,7 +750,7 @@ pub(crate) fn walls_with_source(
                                 [from, ps[3][2] / 4.5],
                             ]
                         };
-                        wall_quad(
+                        wall_quad::<DISPLAY>(
                             mesh,
                             ps,
                             normal,
@@ -773,7 +778,7 @@ pub(crate) fn walls_with_source(
                             } else {
                                 [at(p, pd), at(r, rd), at(r, r0), at(p, p0)]
                             };
-                            quad(&mut out.door_fills, ps, normal, dark, &mut |_| Ok(()))?;
+                            if DISPLAY { quad(&mut out.door_fills, ps, normal, dark, &mut |_| Ok(()))?; }
                             let [wx, wy] = d.direction;
                             let depth = if (nx * wx + ny * wy) * facing > 0. {
                                 -1.6
@@ -794,7 +799,7 @@ pub(crate) fn walls_with_source(
                                     let h = a[2] / 4.5;
                                     let top = b[2] / 4.5;
                                     let w = depth.abs() / 6.;
-                                    wall_quad(
+                                    wall_quad::<DISPLAY>(
                                         &mut out.faces,
                                         [a, back(a), back(b), b],
                                         [ux, uy, 0.],
