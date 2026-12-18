@@ -514,7 +514,17 @@ mod tests {
         assert_eq!(corner_label(c,[888.,30.],false),Some("Sound on (M)"));
         assert_eq!(corner_label(Corners{sound:false,..c},[888.,30.],true),Some("Zvuk vypnutý (M)"));
         assert_eq!(corner_label(Corners{fullscreen:true,..c},[846.,30.],true),Some("Ukončit celou obrazovku"));
-        assert_eq!(corner_label(c,[804.,30.],false),Some("Feedback and web services"));
+        // At scale 1 the fourth 36 px button ends at 960 - 12 - 3 * 42.
+        // Corners::hit includes the edges and excludes both six-pixel gaps.
+        for point in [[786.,12.],[804.,30.],[822.,48.]] {
+            assert_eq!(corner_label(c,point,false),Some("Map and directions (N)"));
+            assert_eq!(corner_label(c,point,true),Some("Mapa a navigace (N)"));
+        }
+        for point in [[785.,30.],[823.,30.],[804.,11.],[804.,49.]] {
+            assert_eq!(corner_label(c,point,false),None);
+        }
+        assert_eq!(corner_label(c,[780.,30.],false),Some("Feedback and web services"));
+        assert_eq!(corner_label(c,[828.,30.],false),Some("Full screen"));
         assert_eq!(corner_label(c,[909.,30.],true),None);
     }
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};

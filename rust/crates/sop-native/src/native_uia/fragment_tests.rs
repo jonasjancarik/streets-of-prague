@@ -1,6 +1,7 @@
 //! In-process COM contract without opening a player window.
 use super::{controls::*, *};
 use crate::native_pointer::Panel;
+use sop_app::persistence::preferences::Bus;
 use windows::Win32::System::Ole::{SafeArrayDestroy, SafeArrayGetElement};
 use windows_core::Interface;
 
@@ -13,6 +14,7 @@ fn fixture() -> (Link, Picture) {
     let provider = Root(status.clone()).into();
     let slider = Control {
         item: 1,
+        bus: Some(Bus::Engine),
         name: "Motor".into(),
         value: "125 %".into(),
         enabled: true,
@@ -27,6 +29,7 @@ fn fixture() -> (Link, Picture) {
     };
     let toggle = Control {
         item: 0,
+        bus: None,
         name: "Zvuk".into(),
         value: "Vypnuto".into(),
         focused: false,
@@ -158,6 +161,7 @@ fn range_requests_snap_and_never_follow_recycled_rows() {
         assert_eq!(range.Value().unwrap(), 125.);
         range.SetValue(200.).unwrap();
         next.controls[1].item = 9;
+        next.controls[1].bus = Some(Bus::Radio);
         link.publish_controls(next, false);
         assert!(take(&link).is_none());
         assert_eq!(
@@ -177,6 +181,7 @@ fn range_requests_snap_and_never_follow_recycled_rows() {
 fn choices_report_the_published_selection_and_invoke_only_on_request() {
     let (link, mut next) = fixture();
     next.controls[1].kind = Kind::Choice;
+    next.controls[1].bus = None;
     next.controls[1].value = "Bez pohupování".into();
     link.publish_controls(next, false);
     let tree: IRawElementProviderFragmentRoot = link.provider.cast().unwrap();
@@ -202,31 +207,35 @@ fn choices_report_the_published_selection_and_invoke_only_on_request() {
 }
 #[test]
 fn localized_camera_mixer_and_long_station_names() {
-    for (panel, item, line, name, value) in [
+    for (panel, item, bus, line, name, value) in [
         (
             Panel::Audio,
             9,
+            Some(Bus::Radio),
             "Hlasitost rádia     200 % [<] [>]",
             "Hlasitost rádia",
             "200 %",
         ),
         (
             Panel::Audio,
-            10,
-            "Stanice v novém autě Dle posluchačů [<] [>]",
+            12,
+            None,
+            "Stanice v novém autě  Dle posluchačů [<] [>]",
             "Stanice v novém autě",
             "Dle posluchačů",
         ),
         (
             Panel::Audio,
             14,
-            "A very long station name ON [<] [>]",
+            None,
+            "A very long station name  ON [<] [>]",
             "A very long station name",
             "ON",
         ),
         (
             Panel::Camera,
             0,
+            None,
             "Zorné pole            55 stupňů [<] [>]",
             "Zorné pole",
             "55 stupňů",
@@ -234,6 +243,7 @@ fn localized_camera_mixer_and_long_station_names() {
         (
             Panel::Camera,
             1,
+            None,
             "Look sensitivity     125 % [<] [>]",
             "Look sensitivity",
             "125 %",
@@ -241,17 +251,18 @@ fn localized_camera_mixer_and_long_station_names() {
         (
             Panel::Camera,
             2,
+            None,
             "Kamera při chůzi     Bez pohupování",
             "Kamera při chůzi",
             "Bez pohupování",
         ),
     ] {
-        let (label, reading, _) = mixer(panel, item, line).unwrap();
+        let (label, reading, _) = mixer(panel, item, bus, line).unwrap();
         assert_eq!(label, name);
         assert_eq!(reading, value);
     }
-    assert!(mixer(Panel::Camera, 0, "Field of view 85 degrees").is_none());
-    assert!(mixer(Panel::Audio, 1, "Engine 104 %").is_none());
+    assert!(mixer(Panel::Camera, 0, None, "Field of view 85 degrees").is_none());
+    assert!(mixer(Panel::Audio, 1, Some(Bus::Engine), "Engine 104 %").is_none());
 }
 
 #[test]
@@ -286,5 +297,196 @@ fn reentrant_wake_and_invalidated_requests_do_not_replay() {
         next.page = 3;
         link.publish_controls(next, false);
         assert!(range.Value().is_err());
+    }
+}
+
+fn audio_picture(
+    panel: &mut crate::native_audio_settings::Panel,
+    prefs: &sop_app::persistence::preferences::AudioPrefs,
+) -> Picture {
+    use crate::{
+        native_audio_preferences::ProfileMode,
+        native_audio_settings::{Output, Snapshot},
+    };
+    let rows = panel
+        .rows(Snapshot {
+            prefs,
+            effective_on: true,
+            output: Output::Ready,
+            profile: ProfileMode::Disabled,
+            last: None,
+        })
+        .to_vec();
+    let mut picture = Picture {
+        panel: Panel::Audio,
+        ..Default::default()
+    };
+    for (row, text) in rows.iter().enumerate().take(11).skip(3) {
+        let item = panel.pointer_item(row).unwrap();
+        let bus = panel.volume_item(item);
+        let (name, value, kind) = mixer(Panel::Audio, item, bus, &text[3..]).unwrap();
+        let focused = text.starts_with(" - ");
+        assert_eq!(focused, item == panel.selection());
+        picture.controls.push(Control {
+            item,
+            bus,
+            name,
+            value,
+            kind,
+            focused,
+            enabled: true,
+            rect: [0., row as f64, 100., (row + 1) as f64],
+        });
+    }
+    picture
+}
+
+#[test]
+fn live_mixer_ranges_follow_bus_identity_in_both_languages() {
+    use crate::native_audio_settings::{Action as Edit, Key, Panel as Mixer};
+    use sop_app::{
+        persistence::{
+            preferences::{AudioPrefs, Lang, PreferenceEdit},
+            radio_preferences::{Change, Distribution},
+        },
+        sound::radio::STATIONS,
+    };
+    let mut prefs = AudioPrefs {
+        on: true,
+        volumes: [1.; 9],
+        anc: false,
+        radio_on: true,
+    };
+    prefs.volumes[Bus::Trams as usize] = 0.;
+    prefs.volumes[Bus::Bangs as usize] = 2.;
+    prefs.volumes[Bus::Radio as usize] = 1.234;
+    let (link, _) = fixture();
+    let root: IRawElementProviderFragmentRoot = link.provider.cast().unwrap();
+    let mut panel = Mixer::default();
+    panel.toggle(false);
+    for lang in [Lang::En, Lang::Cs] {
+        panel.set_language(lang);
+        for radio in [false, true] {
+            panel.set_radio_available(radio);
+            let count = if radio { 13 + STATIONS.len() } else { 10 };
+            for item in 0..count {
+                panel.pointer_focus(item);
+                let picture = audio_picture(&mut panel, &prefs);
+                let c = picture.controls.iter().find(|c| c.focused).unwrap();
+                assert_eq!(c.item, item);
+                let expected = match (radio, item) {
+                    (_, 1..=6) => Some(
+                        [
+                            Bus::Engine,
+                            Bus::Tyres,
+                            Bus::City,
+                            Bus::Weather,
+                            Bus::Traffic,
+                            Bus::Horns,
+                        ][item - 1],
+                    ),
+                    (true, 9) => Some(Bus::Radio),
+                    (false, 8) | (true, 10) => Some(Bus::Trams),
+                    (false, 9) | (true, 11) => Some(Bus::Bangs),
+                    _ => None,
+                };
+                assert_eq!(c.bus, expected);
+                if let Some(bus) = expected {
+                    let expected_value = match bus {
+                        Bus::Trams => 0,
+                        Bus::Bangs => 200,
+                        Bus::Radio => 125,
+                        _ => 100,
+                    };
+                    assert_eq!(
+                        c.kind,
+                        Kind::Slider {
+                            value: expected_value,
+                            min: 0,
+                            max: 200,
+                            step: 5
+                        }
+                    );
+                    if bus == Bus::Bangs {
+                        assert_eq!(
+                            c.name,
+                            if lang == Lang::Cs {
+                                "Výstřely, výbuchy a nárazy"
+                            } else {
+                                "BANGS"
+                            }
+                        );
+                    }
+                    link.publish_controls(picture, false);
+                    // SAFETY: local COM owners retain the live published picture.
+                    unsafe {
+                        let child: IRawElementProviderSimple =
+                            root.GetFocus().unwrap().cast().unwrap();
+                        let id = child.GetPropertyValue(UIA_AutomationIdPropertyId).unwrap();
+                        assert_eq!(id.vt(), windows::Win32::System::Variant::VT_BSTR);
+                        assert_eq!(
+                            id.Anonymous.Anonymous.Anonymous.bstrVal.to_string(),
+                            format!("sop.Audio.volume.{}", bus.as_str())
+                        );
+                        let range: IRangeValueProvider = child
+                            .GetPatternProvider(UIA_RangeValuePatternId)
+                            .unwrap()
+                            .cast()
+                            .unwrap();
+                        assert_eq!(range.Value().unwrap(), f64::from(expected_value));
+                        range.SetValue(152.5).unwrap();
+                    }
+                    assert_eq!(take(&link), Some((item, Action::Set(155))));
+                    assert!(matches!(panel.set_position(155./200.,&prefs),
+                        Some(PreferenceEdit::Volume(b,v)) if b==bus && v==1.55));
+                } else if item == 12 {
+                    assert_eq!(c.kind, Kind::Choice);
+                    assert_eq!(
+                        c.name,
+                        if lang == Lang::Cs {
+                            "Stanice v novém autě"
+                        } else {
+                            "NEW CARS"
+                        }
+                    );
+                    assert!(matches!(
+                        panel.input(Key::Activate, &prefs),
+                        Edit::Stations(Change::Distribution(Distribution::Audience))
+                    ));
+                } else {
+                    assert!(matches!(c.kind, Kind::Switch(_)));
+                    if item >= 13 {
+                        assert!(
+                            matches!(panel.input(Key::Activate,&prefs),Edit::Stations(Change::Allowed{id,..}) if id==STATIONS[item-13].id)
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // Item 9 changes from Bangs to Radio. An invocation captured on the
+    // old row cannot adjust the new bus, even when both are sliders.
+    panel.set_radio_available(false);
+    panel.pointer_focus(9);
+    link.publish_controls(audio_picture(&mut panel, &prefs), false);
+    // SAFETY: the retained COM reference must reject a retired generation.
+    unsafe {
+        let child: IRawElementProviderSimple = root.GetFocus().unwrap().cast().unwrap();
+        let range: IRangeValueProvider = child
+            .GetPatternProvider(UIA_RangeValuePatternId)
+            .unwrap()
+            .cast()
+            .unwrap();
+        assert_eq!(range.Value().unwrap(), 200.);
+        range.SetValue(50.).unwrap();
+        panel.set_radio_available(true);
+        assert_eq!(panel.selection(), 11);
+        panel.pointer_focus(9);
+        link.publish_controls(audio_picture(&mut panel, &prefs), false);
+        assert!(take(&link).is_none());
+        assert_eq!(
+            range.SetValue(0.).unwrap_err().code().0 as u32,
+            UIA_E_ELEMENTNOTAVAILABLE
+        );
     }
 }
