@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1144 Restore wanted stars and readable incident counts (18 Dec 2026)
+
+R1143A e08f24e7 on beta-1fc762a18d6a. Ordinary Start and bilingual Help showed automatic checks off and privacy opt-in, paused and resumed with no submissions. Separate 46 Kč journeys on tram 12 to Újezd, bus 176 to Kobrova and Petřín funicular exited cleanly. KT8 obs6 forward obstruction needs a matched reference. Bachova Voltar retained damage across exit and reentry. rampbike-1797595433657 again lost the rider between ticks 953 and 1013. Cause open.
+
+Replaced the coarse wanted masks with five tracked stars and restored 12px regular Inter, localized plural forms, separators and opacity to the wreck, arrest and death tally. Preserved street and touch suppression and wanted blink timing. 54 filtered HUD tests, strict native and shared wasm checks passed. Candidate visual and gameplay retests pending, including glow differences. No qualification.
+
 ## R1143 Offer automatic version notices in the native Help panel (18 Dec 2026)
 
 F1 → W → U now offers session-only visible web-version checks via A, pointer or LB on identified interactive streamed builds. Manual default and CLI preserved. Disabling cancels automatic work only. This is a fixed web-version notice, with no executable download. Telemetry intentionally remains separate, default off and enabled only by explicit stored consent. Eleven offline tests passed including malformed and unavailable preference storage, cancellation and bilingual controls. Native strict and shared wasm checks passed. No telemetry sent or live service verdict. R1142A 3763f5d7 restored deck alignment and walking through the previously blocked underpass, with residual terrain discrepancies. Ordinary Start, paid rail transfer through Muzeum and bus 176 to Kobrova exited cleanly. No qualification.

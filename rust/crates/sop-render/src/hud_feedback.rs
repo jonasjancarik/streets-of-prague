@@ -31,7 +31,7 @@ impl Feedback {
         let pixels = 23 * usize::from(self.stars > 0)
             + 16 * usize::from(self.hp.is_some())
             + 16 * usize::from(self.tank.is_some())
-            + 14 * usize::from(self.tally != [0; 3])
+            + 18 * usize::from(self.tally != [0; 3])
             + (10 * scale(width) + 4) * usize::from(self.plate());
         pixels.div_ceil(20)
     }
@@ -48,6 +48,7 @@ struct Canvas<'a> {
     cursor: [f32; 2],
     colour: [f32; 3],
     scale: f32,
+    font: Font,
 }
 impl Canvas<'_> {
     fn rect(&mut self, xy: [f32; 2], wh: [f32; 2], colour: [f32; 3], alpha: f32) -> fmt::Result {
@@ -87,37 +88,31 @@ impl Canvas<'_> {
     }
     fn wanted(&mut self, y: f32, f: Feedback) -> fmt::Result {
         self.rect([10., y], [120., 23.], PAPER, 0.85)?;
-        // Symmetric nine-row five-point star, with the Source inactive slots.
+        // The text atlas covers Latin. Draw the five ★ slots at the Source
+        // 20px size with .08em tracking, using the same winding as rect().
+        const STAR: [[f32; 2]; 10] = [
+            [0., -9.5], [2.13, -2.94], [9.04, -2.94], [3.45, 1.12], [5.59, 7.69],
+            [0., 3.63], [-5.59, 7.69], [-3.45, 1.12], [-9.04, -2.94], [-2.13, -2.94],
+        ];
+        if self.out.len() + 5 * STAR.len() * 3 > MAX_VERTICES {
+            return Err(fmt::Error);
+        }
         for i in 0..5 {
             let on = i < f.stars;
-            let alpha = if !on {
-                0.22
-            } else if f.blink_dim {
-                0.25
-            } else {
-                1.
-            };
-            let x = 14. + f32::from(i) * 23.;
-            for (row, mask) in [16u16, 16, 56, 511, 254, 124, 124, 108, 198]
-                .into_iter()
-                .enumerate()
-            {
-                let mut offset = 0;
-                while offset < 9 {
-                    if mask & (1 << offset) == 0 {
-                        offset += 1;
-                        continue;
-                    }
-                    let from = offset;
-                    while mask & (1 << offset) != 0 {
-                        offset += 1;
-                    }
-                    self.rect(
-                        [x + 2. * from as f32, y + 2. + row as f32 * 2.],
-                        [2. * (offset - from) as f32, 2.],
-                        if on { RED } else { INK },
-                        alpha,
-                    )?;
+            let alpha = if !on { 0.22 } else if f.blink_dim { 0.25 } else { 1. };
+            let x = 26. + f32::from(i) * 21.6;
+            for k in 0..STAR.len() {
+                for [dx, dy] in [[0., 0.], STAR[(k + 1) % STAR.len()], STAR[k]] {
+                    self.out.push(Vertex {
+                        position: [
+                            2. * (x + dx) / self.extent[0] - 1.,
+                            1. - 2. * (y + 12. + dy) / self.extent[1],
+                            0.,
+                        ],
+                        color: if on { RED } else { INK },
+                        normal: [0., alpha, 0.],
+                        uv: [0.; 2],
+                    });
                 }
             }
         }
@@ -127,11 +122,15 @@ impl Canvas<'_> {
     fn tally(&mut self, y: f32, f: Feedback) -> fmt::Result {
         let [wrecked, busted, wasted] = f.tally;
         let base = self.out.len();
-        self.rect([10., y], [1., 14.], PAPER, 0.72)?;
-        self.cursor = [16., y + 2.];
-        self.colour = INK;
-        let scale = self.scale;
-        self.scale = 1.;
+        self.rect([10., y], [1., 18.], PAPER, 0.85)?;
+        self.cursor = [16., y + 14.];
+        self.font = Font::body(12., false);
+        let mut emit = |text: fmt::Arguments<'_>| -> fmt::Result {
+            if self.out.len() > base + 6 {
+                self.write_str(" · ")?;
+            }
+            self.write_fmt(text)
+        };
         if wrecked > 0 {
             let label = match (f.czech, wrecked) {
                 (true, 1) => "rozbité auto",
@@ -140,23 +139,20 @@ impl Canvas<'_> {
                 (false, 1) => "car wrecked",
                 _ => "cars wrecked",
             };
-            write!(self, "{wrecked} {label} ")?;
+            emit(format_args!("{wrecked} {label}"))?;
         }
         if busted > 0 {
-            write!(
-                self,
-                "{} {busted}x ",
-                if f.czech { "dostali tě" } else { "busted" }
-            )?;
+            let label = if f.czech { "dostali tě" } else { "busted" };
+            emit(format_args!("{label} {busted}×"))?;
         }
         if wasted > 0 {
-            write!(
-                self,
-                "{} {wasted}x",
-                if f.czech { "zabit" } else { "wasted" }
-            )?;
+            let label = if f.czech { "zabit" } else { "wasted" };
+            emit(format_args!("{label} {wasted}×"))?;
         }
-        self.scale = scale;
+        self.font = Font::display(9. * self.scale);
+        for v in &mut self.out[base + 6..] {
+            v.normal[1] = 0.6;
+        }
         let end = 2. * (self.cursor[0] + 4.) / self.extent[0] - 1.;
         for i in [2, 3, 5] {
             self.out[base + i].position[0] = end;
@@ -196,7 +192,7 @@ impl Canvas<'_> {
         }
         if f.tally != [0; 3] {
             self.tally(y, f)?;
-            y += 14.;
+            y += 18.;
         }
         if !f.plate() {
             return Ok(());
@@ -204,7 +200,7 @@ impl Canvas<'_> {
         // Reserve the plate first, then fit it to the exact localized width.
         let base = self.out.len();
         self.rect([10., y], [1., 10. * self.scale + 4.], PAPER, 0.87)?;
-        self.cursor = [16., y + 2.];
+        self.cursor = [16., y + 2. + 8. * self.scale];
         if f.earned > 0. {
             self.colour = GREEN;
             write!(self, "+{} ", sop_core::money::kc(f.earned, f.czech))?;
@@ -231,11 +227,11 @@ impl Canvas<'_> {
 }
 impl Write for Canvas<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        let font=Font::display(9.*self.scale);
+        let font = self.font;
         for c in s.chars() {
             if !c.is_whitespace() {
                 if self.out.len()+6>MAX_VERTICES {return Err(fmt::Error);}
-                font.draw_scaled(self.out,self.extent.map(|v|2./v),c,[self.cursor[0],self.cursor[1]+8.*self.scale],self.colour);
+                font.draw_scaled(self.out,self.extent.map(|v|2./v),c,self.cursor,self.colour);
             }
             self.cursor[0]+=font.advance(c);
         }
@@ -250,6 +246,7 @@ pub(super) fn append(out: &mut Vec<Vertex>, f: Feedback, width: u32, height: u32
         cursor: [16., 18. + rows as f32 * 20.],
         colour: INK,
         scale: scale(width) as f32,
+        font: Font::display(9. * scale(width) as f32),
     };
     if canvas.draw(f).is_err() {
         canvas.out.truncate(before);
@@ -259,6 +256,23 @@ pub(super) fn append(out: &mut Vec<Vertex>, f: Feedback, width: u32, height: u32
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn localized_tally_uses_separators_only_between_nonzero_counts() {
+        for (czech, tally, label) in [
+            (false, [0, 1, 0], "busted 1×"),
+            (true, [2, 0, 1], "2 rozbitá auta · zabit 1×"),
+            (false, [1, 2, 3], "1 car wrecked · busted 2× · wasted 3×"),
+        ] {
+            let mut v = Vec::new();
+            append(&mut v, Feedback { czech, tally, ..Default::default() }, 960, 640, 0);
+            let glyphs = &v[6..];
+            assert_eq!(glyphs.len(), label.chars().filter(|c| !c.is_whitespace()).count() * 6);
+            assert!(glyphs.iter().all(|v| v.normal[1] == 0.6));
+            let edge = (v[2].position[0] + 1.) * 480.;
+            assert!((edge - 20. - Font::body(12., false).width(label)).abs() < 0.01);
+        }
+    }
+
     #[test]
     fn five_wanted_slots_dim_only_during_search_and_hide_at_zero() {
         let mut v = Vec::new();
@@ -280,7 +294,7 @@ mod tests {
                 );
                 let slots = &v[6..];
                 let per = slots.len() / 5;
-                assert!(per > 0);
+                assert_eq!(per, 30);
                 assert_eq!(per * 5, slots.len());
                 for (i, chunk) in slots.chunks_exact(per).enumerate() {
                     let alpha = if i >= usize::from(stars) {
