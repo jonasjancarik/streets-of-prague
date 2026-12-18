@@ -44,6 +44,21 @@ pub(super) struct Painter<'a> {
     pub(super) out:&'a mut Vec<Vertex>,
     pub(super) extent:(u32,u32),
 }
+pub(super) fn triangle(p: &mut Painter<'_>, points: [[f32; 2]; 3], color: [f32; 3]) {
+    for [x, y] in points {
+        p.out.push(Vertex {
+            position: [
+                2. * x / p.extent.0 as f32 - 1.,
+                1. - 2. * y / p.extent.1 as f32,
+                0.,
+            ],
+            normal: [0., 1., 0.],
+            color,
+            uv: [0.; 2],
+        });
+    }
+}
+
 impl Painter<'_> {
     pub(super) fn rect(&mut self, xywh:[f32;4], rgb:[f32;3], alpha:f32) {
         let i=self.out.len();

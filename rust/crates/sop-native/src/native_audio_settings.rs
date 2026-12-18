@@ -10,14 +10,16 @@ use sop_app::sound::radio::STATIONS;
 use std::fmt::Write;
 const ROWS: usize = 14;
 const WIDTH: usize = 48;
-const CONTROLS: u8 = 8;
-const VOLUME_BUSES: [Bus; 6] = [
+const CONTROLS: u8 = 10;
+const VOLUME_BUSES: [Bus; 8] = [
     Bus::Engine,
     Bus::Tyres,
     Bus::City,
     Bus::Weather,
     Bus::Traffic,
     Bus::Horns,
+    Bus::Trams,
+    Bus::Bangs,
 ];
 // Source assigns Math.round(volume*100) to its min0/max200/step5 range.
 // Snap the display/control position, never normalize preferences during a read.
@@ -75,7 +77,7 @@ struct DisplayKey {
     selected: u8,
     on: bool,
     effective: bool,
-    volumes: [u8; 6],
+    volumes: [u8; 8],
     anc: bool,
     output: u8,
     save: Save,
@@ -125,8 +127,15 @@ impl Panel {
     #[allow(dead_code, reason = "Live radio host wiring is integration-owned")]
     pub fn set_radio_available(&mut self, available: bool) {
         if self.radio_available != available {
+            // The two radio controls precede Trams and Bangs. Keep focus
+            // on the same bus when a real radio attaches or detaches.
+            self.selected = match (available, self.selected) {
+                (true, 8..=9) => self.selected + 2,
+                (false, 10..=11) => self.selected - 2,
+                (false, 8..) => 7,
+                _ => self.selected,
+            };
             self.radio_available = available;
-            self.selected = self.selected.min(self.control_count() - 1);
             self.cache = None;
         }
     }
@@ -191,13 +200,21 @@ impl Panel {
         let target = (position.clamp(0., 1.) * 40.).round() as i16;
         self.adjust(target - i16::from(slider_percent(prefs.volume(bus))) / 5, prefs)
     }
-    fn volume_bus(&self) -> Option<Bus> {
-        if !self.open { return None; }
-        match self.selected {
-            1..=6 => Some(VOLUME_BUSES[self.selection() - 1]),
+    // Preserve the established F10 radio indices on radio-capable hosts.
+    fn control_index(&self, item: usize) -> usize {
+        if !self.radio_available && item >= 8 { item + 2 } else { item }
+    }
+    pub(super) fn volume_item(&self, item: usize) -> Option<Bus> {
+        match self.control_index(item) {
+            i @ 1..=6 => Some(VOLUME_BUSES[i - 1]),
             9 => Some(Bus::Radio),
+            i @ 10..=11 => Some(VOLUME_BUSES[i - 4]),
             _ => None,
         }
+    }
+    fn volume_bus(&self) -> Option<Bus> {
+        if !self.open { return None; }
+        self.volume_item(self.selection())
     }
     pub(super) fn adjust(&self, steps: i16, prefs: &AudioPrefs) -> Option<PreferenceEdit> {
         let bus = self.volume_bus()?;
@@ -225,14 +242,14 @@ impl Panel {
                     Key::Right => true,
                     _ => !value,
                 };
-                match self.selected {
-                    10 => {
+                match self.control_index(self.selection()) {
+                    12 => {
                         let audience = self.policy.distribution == Distribution::Audience;
                         if target(audience) == audience { return Action::Consumed; }
                         Action::Stations(Change::Distribution(if audience { Distribution::Random } else { Distribution::Audience }))
                     }
-                    i @ 11.. => {
-                        let index = usize::from(i - 11);
+                    i @ 13.. => {
+                        let index = i - 13;
                         let old = self.policy.allowed[index];
                         let allowed = target(old);
                         if old == allowed { return Action::Consumed; }
@@ -281,7 +298,7 @@ impl Panel {
                 _ => Save::Automatic,
             },
         };
-        let station_row = self.selected >= 10;
+        let station_row = self.selected >= 12;
         let save = if station_row && s.profile == ProfileMode::Ready {
             match self.station_save {
                 Some(Ok(PersistenceOutcome::Stored)) => Save::Stored,
@@ -348,7 +365,7 @@ impl Panel {
         if station_row && self.lines[2].is_empty() && !self.policy.allowed.contains(&true) {
             self.lines[2].push_str(t("NO STATIONS SELECTED"));
         }
-        if key.radio_available && self.lines[2].is_empty() {
+        if self.lines[2].is_empty() {
             write!(
                 self.lines[2],
                 "{}-{} {} {} {}",
@@ -371,33 +388,40 @@ impl Panel {
             "NOISE CANCELLATION",
             "CAR RADIO",
             "RADIO VOLUME",
+            "TRAMS",
+            "BANGS",
             "NEW CARS",
         ]
         .into_iter()
         .chain(STATIONS.iter().map(|s| s.name))
+        .enumerate()
+        .filter(|(index, _)| key.radio_available || !matches!(index, 8 | 9))
+        .map(|(_, label)| label)
         .take(usize::from(self.control_count()))
         .enumerate()
         .skip(first)
         .take(8)
         .enumerate()
         {
+            let control = self.control_index(index);
             let line = &mut self.lines[row + 3];
             line.push_str(if index == usize::from(key.selected) {
                 " - "
             } else {
                 "   "
             });
-            write!(line, "{:<19} ", t(label)).unwrap();
-            match index {
+            write!(line, "{:<19}  ", t(label)).unwrap();
+            match control {
                 0 => line.push_str(t(if key.on { "ON" } else { "OFF" })),
                 7 => line.push_str(t(if key.anc { "ON" } else { "OFF" })),
                 8 => line.push_str(t(if key.radio_on { "ON" } else { "OFF" })),
-                10 => line.push_str(t(match self.policy.distribution {
+                12 => line.push_str(t(match self.policy.distribution {
                     Distribution::Random => "EQUAL CHANCE",
                     Distribution::Audience => "BY AUDIENCE",
                 })),
-                i @ 11.. => line.push_str(t(if self.policy.allowed[i - 11] { "ON" } else { "OFF" })),
+                i @ 13.. => line.push_str(t(if self.policy.allowed[i - 13] { "ON" } else { "OFF" })),
                 9 => write!(line, "{:3} %", key.radio_volume).unwrap(),
+                i @ 10..=11 => write!(line, "{:3} %", key.volumes[i - 4]).unwrap(),
                 i => write!(line, "{:3} %", key.volumes[i - 1]).unwrap(),
             };
             line.push_str(" [<] [>]");
@@ -431,6 +455,8 @@ fn text(lang: Lang, en: &str) -> &str {
         "WEATHER" => "Déšť a vítr",
         "TRAFFIC" => "Doprava kolem vás",
         "HORNS" => "Klaksony a sirény",
+        "TRAMS" => "Tramvaje",
+        "BANGS" => "Výstřely, výbuchy a nárazy",
         "NOISE CANCELLATION" => "Potlačení hluku",
         "CAR RADIO" => "Rádio v autě",
         "RADIO VOLUME" => "Hlasitost rádia",
@@ -592,7 +618,7 @@ mod tests {
         let mut p = Panel::default();
         p.toggle(false);
         p.set_radio_available(true);
-        assert!(p.pointer_focus(10));
+        assert!(p.pointer_focus(12));
         assert!(matches!(p.input(Key::Right,&prefs),Action::Stations(Change::Distribution(Distribution::Audience))));
         let policy = Policy { distribution: Distribution::Audience, allowed: [false; 10] };
         p.sync_stations(policy, Some(Ok(PersistenceOutcome::Failed)));
@@ -607,7 +633,7 @@ mod tests {
                 assert!(rows[10].contains(s.name));
                 assert!(rows[2].contains(text(lang, "NO STATIONS SELECTED")));
                 assert!(rows[11].contains(text(lang, "COULD NOT SAVE SETTINGS")));
-                assert_eq!(p.pointer_item(10),Some(11+i));
+                assert_eq!(p.pointer_item(10),Some(13+i));
                 assert!(matches!(p.input(Key::Activate,&prefs),Action::Stations(Change::Allowed{id,allowed:true}) if id==s.id));
             }
         }
@@ -689,10 +715,24 @@ mod tests {
             p.input(Key::Activate, &prefs),
             Action::Edit(PreferenceEdit::Anc(true))
         ));
+        for (index, bus) in [(8, Bus::Trams), (9, Bus::Bangs)] {
+            p.input(Key::Down, &prefs);
+            for enabled in [false, true, false] {
+                p.set_radio_available(enabled);
+                assert_eq!(p.selection(), index + if enabled { 2 } else { 0 });
+                assert_eq!(p.volume_bus(), Some(bus));
+                assert!(matches!(p.set_position(0.75, &prefs), Some(PreferenceEdit::Volume(b, v)) if b == bus && v == 1.5));
+                for lang in [Lang::Cs, Lang::En] {
+                    p.set_language(lang);
+                    assert!(p.rows(snapshot(&prefs))[10].contains("100 %"));
+                    assert_eq!(p.pointer_item(10), Some(p.selection()));
+                }
+            }
+        }
         p.input(Key::Down, &prefs);
         assert_eq!(p.selection(), 0);
         p.input(Key::Up, &prefs);
-        assert_eq!(p.selection(), 7);
+        assert_eq!(p.selection(), 9);
         assert!(matches!(p.input(Key::Mute, &prefs), Action::Sound(false)));
     }
     #[test]

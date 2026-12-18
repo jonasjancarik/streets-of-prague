@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1166 Expose Trams and Bangs in the live native mixer (18 Dec 2026)
+
+Both persisted Source buses now have F10 controls, keyboard range navigation and clickable tracks with English and Czech labels. The panel retains the active bus across real radio attachment and detachment, preserves the established radio shortcuts and uses a shared slider identity for input and observation. Restored a red range and round thumb using the existing HUD painter. Strict native Clippy, shared wasm and native test compilation passed. New bus cases compiled only. Check both volumes, save receipts, focus and actual playback separately.
+
 ## R1165 Connect modal keyboard input and integrate the first three stabilization branches (18 Dec 2026)
 
 Local merges aabafe2d5, 8de33d5f6 and dba7bf2db bring bench lifecycle and map labels, direct tram grace and cab checks, settings, accessible control text and poster sizing. Native keyboard presses now use the modal translator after physical ownership checks. Shortened labels use three supported dots and retain the district. Dialogue spacing collapses the adjacent margins when no objective is shown. Production Clippy, shared wasm and 65 HUD tests passed. Combined native subset 54/55. native_uia::tests::street_names_follow_only_the_rendered_icon_and_live_state expected Feedback but got Map. Carry to the scoped UIA follow-up and retest. Gameplay and visual rechecks pending.
