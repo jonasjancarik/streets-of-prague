@@ -1787,13 +1787,28 @@ impl Streaming {
             external += self.shades.pending_jobs();
         }
         let point = crate::native_traffic::population_point(game, options.player_air.map(|(_,air)|air.point));
+        // Project the occupied street before speculative view fetches refill
+        // the queue. A valid bank alone cannot draw its ground-level rails.
+        let home = self.coverage.at(point);
+        if external == 0 && continuation.is_none() && !self.memory.pressure()
+            && self.required_gpu.complete && !self.actor_gpu_waiting()
+            && self.parking_wire_priority().is_none() && !self.upgrades.active()
+            && self.physics_jobs.is_empty() && !self.worker_pool.priority()
+            && self.overlay_ground.current(&self.cache)
+            && let Some(page) = home.and_then(|tile| self.cache.resident(tile))
+            && page.gpu_requested() && self.cache.playable(page.ticket.tile)
+            && self.cache.residents().all(|r| !(r.required() || r.cpu_required()) || r.payload.is_some())
+        {
+            let ticket = page.ticket;
+            self.start_static_tram_jobs(renderer, runtime, proxy, external, Some(ticket))?;
+            external += self.tram_rails.pending_jobs() + self.tram_bed.pending_jobs();
+        }
         self.dispatch_world_tiles(point,physics.as_deref(),runtime,proxy,external,false)?;
         drop(request_phase);
         let projection_phase = phase("world_projection");
         let _project_jobs=phase("project_jobs");
         // Give the player's actual water page the first idle optional cook.
         // Subsequent planners see the normal pending job and worker credit.
-        let home = self.coverage.at(point);
         if external==0 && !self.memory.pressure()
             && let Some(page)=home.and_then(|tile|self.cache.resident(tile))
             && page.gpu_requested() && matches!(page.readiness, Readiness::Coarse | Readiness::Fine)
@@ -1802,7 +1817,7 @@ impl Streaming {
         }
         if external==0 {self.start_wire_job(runtime,proxy,false)?;}
         self.start_foot_shade(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs(),None)?;
-        if self.overlay_ground.current(&self.cache){self.start_static_tram_jobs(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()))?;}
+        if self.overlay_ground.current(&self.cache){self.start_static_tram_jobs(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),None)?;}
         self.start_water_job(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),None)?;
         let idle = external == 0 && self.cache.counts().pending_jobs == 0
             && self.physics_jobs.is_empty() && !self.upgrades.active()

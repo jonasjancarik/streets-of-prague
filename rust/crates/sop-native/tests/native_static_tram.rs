@@ -11,10 +11,7 @@ use sop_world::{
     tile_job::TileBytes,
 };
 use std::{path::PathBuf, sync::Arc};
-#[test]
-#[ignore = "actual Prague Lidicka crossing projection and recovery priority"]
-fn actual_lidicka_crossing_priority() -> Result<()> {
-    use sop_world::static_tram::Kind;
+fn rail_cache(tiles: &[TileId]) -> Result<(Cache<sop_world::tile_job::PreparedTile>, Vec<Demand>)> {
     let data = Files(std::env::var_os("SOP_ACTUAL_PRAHA").context("Prague bank")?.into());
     let index = Arc::new(MapIndex::decode(&ready(data.read("index.json"))?)?);
     let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&data))?);
@@ -22,7 +19,7 @@ fn actual_lidicka_crossing_priority() -> Result<()> {
         tiles: 49, jobs: 2, cpu_bytes: 768 * 1024 * 1024, gpu_bytes: 512 * 1024 * 1024,
     })?;
     let mut demands = Vec::new();
-    for tile in [TileId(51,57),TileId(52,57),TileId(52,58)] {
+    for &tile in tiles {
         demands.push(Demand { tile, priority: 0, required: true, cpu_required: true, gpu_requested: true });
         cache.reconcile(demands.iter().copied())?;
         let ticket = cache.requests()[0];
@@ -33,6 +30,36 @@ fn actual_lidicka_crossing_priority() -> Result<()> {
         let bytes = packet.cpu_budget_bytes;
         assert!(cache.finish(ticket,Ok((packet,bytes))));
     }
+    Ok((cache, demands))
+}
+
+#[test]
+#[ignore = "actual Prague Malostranska occupied rail projection with adjoining receivers"]
+fn actual_malostranska_occupied_rail() -> Result<()> {
+    use sop_world::static_tram::Kind;
+    let (mut cache, _) = rail_cache(&[TileId(53,65),TileId(53,67),TileId(54,66),TileId(53,66)])?;
+    let home = cache.resident(TileId(53,66)).unwrap().ticket;
+    let mut rails = native_static_tram_jobs::State::new(Kind::Rail)?;
+    rails.reconcile(&mut cache, None)?;
+    assert!(rails.next_work_for(&cache, 1, Some(home))?.is_none());
+    let work = rails.next_work_for(&cache, 0, Some(home))?
+        .context("occupied Malostranska rail projection")?;
+    let done = work.run();
+    assert_eq!(done.ticket(), home);
+    assert!(rails.complete(done, &mut cache, 0)?);
+    let status = rails.status();
+    let row = status["tiles"].as_array().unwrap().iter()
+        .find(|r| r["ticket"]["generation"] == home.generation).unwrap();
+    assert_eq!(row["ready"], true, "{status}");
+    assert_eq!(status["ready_tiles"], 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "actual Prague Lidicka crossing projection and recovery priority"]
+fn actual_lidicka_crossing_priority() -> Result<()> {
+    use sop_world::static_tram::Kind;
+    let (mut cache, demands) = rail_cache(&[TileId(51,57),TileId(52,57),TileId(52,58)])?;
     let home = cache.resident(TileId(52,58)).unwrap().ticket;
     let crossing = cache.resident(TileId(52,57)).unwrap().ticket;
     let point = [-4086.8050852289634,1436.6780766756751];
@@ -347,8 +374,12 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
             + sop_world::facade_shade::Limits::default().bytes;
         // A genuine current worker error keeps its neighbor provenance. A later
         // invalidation releases precisely that old error and permits another job.
+        let stale = sop_world::streaming::Ticket { generation: home_ticket.generation + 1, ..home_ticket };
+        assert!(state.next_work_for(&cache, 0, Some(stale))?.is_none());
+        assert!(state.next_work_for(&cache, 1, Some(home_ticket))?.is_none());
+        assert_eq!(cache.counts().cpu_bytes, base);
         let work = state
-            .next_work(&cache, 0)?
+            .next_work_for(&cache, 0, Some(home_ticket))?
             .context("complete real53_61 cohort")?;
         assert_eq!(
             cache.counts().cpu_bytes - base,

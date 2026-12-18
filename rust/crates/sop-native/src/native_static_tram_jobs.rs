@@ -452,17 +452,29 @@ impl State {
         }
         facade_shade::needed_tram_tiles(p,self.kind,Limits::default()).map(Cow::Owned).map_err(|_|Error::Limit)
     }
+    #[cfg(test)]
     pub fn next_work(
         &mut self,
         cache: &Cache<PreparedTile>,
         other_jobs: usize,
+    ) -> Result<Option<Work<sop_world::streaming::TemporaryCpu>>, Error> {
+        self.next_work_for(cache, other_jobs, None)
+    }
+    /// A named request must never spend the foreground slot on a different
+    /// bank. Receiver signatures, worker admission and CPU loans are shared.
+    pub fn next_work_for(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        other_jobs: usize,
+        only: Option<Ticket>,
     ) -> Result<Option<Work<sop_world::streaming::TemporaryCpu>>, Error> {
         self.backpressure = None;
         if self.pending.is_some() || other_jobs != 0 || cache.counts().pending_jobs != 0 {
             return Ok(None);
         }
         for row in &self.rows {
-            if row.attempted || !row.home.current(cache) {
+            if only.is_some_and(|ticket| row.home.ticket != ticket)
+                || row.attempted || !row.home.current(cache) {
                 continue;
             }
             let mut pin = 0usize;

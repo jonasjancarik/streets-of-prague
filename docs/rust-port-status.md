@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1182 Give occupied rail projections an idle turn before speculative fetches (18 Dec 2026)
+
+R1180A pairedtram-1797619642664 showed missing Malostranská rails at t25741 despite level-zero geometry. Projection [53,66] g2100 had four resident inputs, no job or error, and no upload. R1177A castlewave had the upload. The occupied playable ticket now gets a turn before optional fetches, after critical and foreground shade demand. Existing worker, receiver, generation and CPU loan guards still apply. Scheduling is a suspected contributor. Retest both heights on a rebuilt player after the frozen comparison.
+
+Native strict Clippy and shared wasm passed. Release tests on beta-1fc762a18d6a passed Malostranská occupied priority and Lidická crossing. The separate mixed ownership fixture failed at [53,61] before named admission, missing its expected source row. Check beta geometry and current CPU-only donor rules before relying on its later assertions. No qualification.
+
 ## R1181 Correlate passenger queues and tram detachments with the physical readback (18 Dec 2026)
 
 The opt-in replay observer now exposes traffic decisions within 32 m of a live cab, including the controlled front vehicle, waiting, passing and route station. Actor keys are decimal strings to preserve generation bits. The same observer reports actual tram detachment events from the motion owner. Neither changes simulation. Strict native Clippy and shared wasm passed. R1180A was already frozen and does not include these additional signals.

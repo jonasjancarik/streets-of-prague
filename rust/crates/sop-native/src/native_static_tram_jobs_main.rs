@@ -30,18 +30,19 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &winit::event_loop::EventLoopProxy<Event>,
         other_jobs: usize,
+        only: Option<sop_world::streaming::Ticket>,
     ) -> anyhow::Result<()> {
         if !renderer.static_tram_ready() {
             return Ok(());
         }
         let other = other_jobs + self.wires_pending() + self.shades.pending_jobs()+self.water.pending_jobs();
         let work = if self.tram_bed.pending_jobs() == 0 {
-            self.tram_rails.next_work(&self.cache, other)?
+            self.tram_rails.next_work_for(&self.cache, other, only)?
         } else {
             None
         };
         let work = if work.is_none() && self.tram_rails.pending_jobs() == 0 {
-            self.tram_bed.next_work(&self.cache, other)?
+            self.tram_bed.next_work_for(&self.cache, other, only)?
         } else {
             work
         };
