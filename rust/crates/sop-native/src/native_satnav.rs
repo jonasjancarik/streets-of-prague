@@ -735,6 +735,112 @@ mod tests {
         assert_eq!(row.capacity(), 256);
     }
 
+    #[test]
+    fn taxi_job_pin_override_quiet_radius_and_walking_exchange_share_one_card() {
+        // Source satnav.ts pick/update/card. Feed native update both graphs
+        // through a real metadata receipt, including the contact flag used
+        // by the HUD independently of core's current target.
+        struct Street;
+        impl Ground for Street {
+            fn height(&self, _: f64, _: f64) -> f64 { 0. }
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+        }
+        let index = Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"job","size":[400,400],"origin":[0,0],"tile":400,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":400}}"#).unwrap());
+        let coverage = Coverage::new(&index);
+        let edges = serde_json::json!([
+            {"id":"a","u":"0","v":"1","pts":[[50,50],[200,50]],"hw":"residential","width":6,"lanes":2},
+            {"id":"b","u":"1","v":"2","pts":[[200,50],[200,200]],"hw":"residential","width":6,"lanes":2,"name":"Říční"},
+            {"id":"c","u":"1","v":"3","pts":[[200,50],[350,50]],"hw":"residential","width":6,"lanes":2}
+        ]);
+        let data = serde_json::to_vec(&serde_json::json!({
+            "i":0,"j":0,"box":[0,0,400,400],"drive":edges,"walk":edges
+        })).unwrap();
+        let mut nav = Navigation::default();
+        nav.reconcile_metadata(index.clone(), 1, &[TileId(0, 0)]).unwrap();
+        let work = nav.next_metadata_work().unwrap().unwrap();
+        assert_eq!(nav.complete_metadata(work.prepare(data)).unwrap(),
+            crate::navigation::MetadataCompletion::Installed);
+        assert!(nav.metadata_ready());
+
+        let mut game = Game::default();
+        game.driving = true;
+        game.car.x = 50.;
+        game.car.y = 50.;
+        game.car.h = 0.;
+        let mut state = State::default();
+        let update = |s: &mut State, game: &Game, y: f64, contact: Contact| {
+            for _ in 0..8 {
+                s.update(0., &index, &nav, &coverage, &Street, game, Some([200., y]), contact);
+                assert!(s.hold.is_none(), "unexpected hold: {:?}", s.hold);
+                if s.search.is_none() { break; }
+            }
+            assert!(s.search.is_none());
+            assert_eq!(s.arrivals, 0);
+            assert!(s.arrival_notice.is_none());
+        };
+        let base = ["TAXI".to_owned()];
+        let hidden = |s: &mut State| {
+            for lang in [Lang::En, Lang::Cs] {
+                assert_eq!(s.rows(&base, lang), &base[..]);
+                assert_eq!(s.spoken_turn(), None);
+            }
+        };
+        let turn = |s: &mut State, destination: &str| {
+            for (lang, instruction) in [(Lang::En, "↰ Turn left  "), (Lang::Cs, "↰ Odboč vlevo  ")] {
+                let rows = s.rows(&base, lang);
+                assert!(rows[1].starts_with(instruction));
+                assert_eq!(rows[2], "Říční");
+                assert_eq!(rows[3], destination);
+                assert_eq!(s.spoken_turn().unwrap().0, s.plan_serial());
+            }
+        };
+
+        update(&mut state, &game, 184., Contact::None);
+        assert!(state.job());
+        turn(&mut state, "");
+        state.pick(&index, &nav, Goal::new([200., 164.], "Anděl".into()).unwrap()).unwrap();
+        update(&mut state, &game, 184., Contact::None);
+        assert!(!state.job());
+        assert_eq!(state.target(), Some([200., 164.]));
+        turn(&mut state, "Anděl");
+        state.clear();
+        assert_eq!(state.spoken_turn(), None);
+        for y in [184., 189.] {
+            update(&mut state, &game, y, Contact::None);
+            assert!(state.core.quiet() && state.target().is_none());
+            hidden(&mut state);
+        }
+        // Compare with the last accepted job, not the ignored 5 m sample.
+        update(&mut state, &game, 190., Contact::None);
+        assert!(state.job() && !state.core.quiet());
+        assert_eq!(state.target(), Some([200., 190.]));
+        turn(&mut state, "");
+
+        game.driving = false;
+        game.view = View::Eye;
+        game.walker.x = 50.;
+        game.walker.y = 50.;
+        game.walker_support.level = Some(0);
+        game.walker_support.height = Some(0.);
+        update(&mut state, &game, 190., Contact::None);
+        hidden(&mut state);
+        update(&mut state, &game, 190., Contact::Approach);
+        turn(&mut state, "");
+        game.walker.x = 200.;
+        game.walker.y = 190.;
+        update(&mut state, &game, 190., Contact::Exchange);
+        assert!(state.core.here());
+        hidden(&mut state);
+        // Inside the usual 7 m arrival radius, actual approach still wins.
+        game.walker.y = 186.;
+        update(&mut state, &game, 190., Contact::Approach);
+        assert!(!state.core.here() && state.job());
+        for (lang, head) in [(Lang::En, "◎ Destination ahead  10 m"), (Lang::Cs, "◎ Cíl je před tebou  10 m")] {
+            assert_eq!(&state.rows(&base, lang)[1..], [head, "", "", ""]);
+            assert_eq!(state.spoken_turn(), None);
+        }
+    }
+
     fn walking_turn(onto: &str) -> Way {
         let mut graph = WalkGraph::default();
         let edges: Vec<RawStreetEdge> = serde_json::from_value(serde_json::json!([
