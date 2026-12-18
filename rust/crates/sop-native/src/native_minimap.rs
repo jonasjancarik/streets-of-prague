@@ -197,7 +197,7 @@ impl State {
         self.actor = None;
         self.goal = None;
         #[cfg(not(target_arch="wasm32"))]
-        {self.dots.clear();self.job=false;self.route=None;}
+        self.clear_marks();
         self.segments.clear();
         self.ends = [0; 3];
         self.wait = 0.;
@@ -328,6 +328,8 @@ impl State {
         }
         // A refused graph read cannot move the arrow or goal while
         // retaining the previous look's route station and police markers.
+        #[cfg(not(target_arch="wasm32"))]
+        self.clear_marks();
         self.dpr = dpr;
         self.magnification = magnification;
         self.actor = Some(actor);
@@ -360,23 +362,45 @@ impl State {
             goal: self.goal,
         })
     }
+    #[cfg(not(target_arch="wasm32"))]
+    fn clear_marks(&mut self) {
+        self.dots.clear();
+        self.job = false;
+        self.route = None;
+    }
+
     /// Called only on the same 12 Hz look as the actor and goal. Source
     /// draws actual police cars first, then a job obscured by a custom route.
     #[cfg(not(target_arch="wasm32"))]
     pub fn sample_dots(&mut self,cars:impl IntoIterator<Item=[f64;2]>,mission:Option<[f64;2]>,job:bool)->Result<()> {
+        let Some(me) = self.actor else { return Ok(()) };
+        let secondary = mission.filter(|_| self.goal.is_some() && !job);
+        let half = f64::from((sop_render::minimap::SIZE * self.dpr).round()) * 0.5;
+        let limit = RADIUS * (half + 5.) / half;
+        // The exclusive borrow lets us stage in the existing bounded buffer.
         self.dots.clear();
-        self.job=job;
-        let Some(me)=self.actor else{return Ok(())};
-        let secondary=mission.filter(|_|self.goal.is_some() && !job);
-        let half=f64::from((sop_render::minimap::SIZE*self.dpr).round())*0.5;
-        let limit=RADIUS*(half+5.)/half;
-        for ([x,y],green) in cars.into_iter().map(|p|(p,false)).chain(secondary.map(|p|(p,true))){
-            let (dx,dy)=(x-me.x,y-me.y);
-            ensure!(dx.is_finite()&&dy.is_finite(),"invalid minimap dot");
-            if dx.abs()>limit||dy.abs()>limit {continue;}
-            ensure!(self.dots.len()<sop_render::minimap::MAX_DOTS,"minimap city dot limit");
-            self.dots.push(sop_render::minimap::Dot::new([dx as f32,dy as f32],green));
+        let result: Result<()> = cars.into_iter().map(|p| (p, false))
+            .chain(secondary.map(|p| (p, true)))
+            .try_for_each(|([x, y], green)| {
+                let (dx, dy) = (x - me.x, y - me.y);
+                ensure!(dx.is_finite() && dy.is_finite(), "invalid minimap dot");
+                if dx.abs() > limit || dy.abs() > limit { return Ok(()); }
+                ensure!(self.dots.len() < sop_render::minimap::MAX_DOTS, "minimap city dot limit");
+                self.dots.push(sop_render::minimap::Dot::new([dx as f32, dy as f32], green));
+                Ok(())
+            });
+        if let Err(error) = result {
+            // Publication still runs on error. Unlike a refused road read,
+            // the actor and possibly the street mask have already changed.
+            // Withdraw this look, keeping the mask for the next 12 Hz sample.
+            self.clear_marks();
+            self.actor = None;
+            self.goal = None;
+            self.status.target = None;
+            self.status.refusals += 1;
+            return Err(error);
         }
+        self.job = job;
         Ok(())
     }
     #[cfg(not(target_arch="wasm32"))]
@@ -491,6 +515,55 @@ mod tests {
         assert_eq!((shown.dpr,shown.magnification),(2.,2.));
         assert_eq!(map.status.rebuilds,2);
     }
+    #[test]
+    fn rejected_dots_withdraw_the_whole_look_until_a_complete_sample() {
+        let mut map = State::new().unwrap();
+        let retained = map.retained_bytes();
+        let roads = |_, _, _: &mut Builder<'_>| Ok(KnownRoads { known_tiles: 1, missing_tiles: 0 });
+        let mut actor = Actor { x: 0., y: 0., h: 0. };
+        let goal = Some([310., 0.]);
+        let mut publication = Publication::default();
+        let extent = [960, 640];
+        map.update_with_target(0., true, actor, 1, 1., goal, roads).unwrap();
+        map.sample_dots([[1., 0.]], goal, true).unwrap();
+        map.sample_route(7, 42., true);
+        let mut shown = Vec::new();
+        publication.update(&map, extent, true, |frame| { shown.push(frame.is_some()); Ok(()) }).unwrap();
+
+        actor.x = 300.;
+        assert!(map.update_with_target(TICK, true, actor, 1, 1., goal, roads).unwrap());
+        assert!(map.sample_dots([[302., 0.], [f64::NAN, 0.]], goal, true).is_err());
+        assert!(map.dots.is_empty() && !map.job);
+        assert!(map.sampled_actor().is_none() && map.status().target.is_none());
+        assert_eq!(map.route_station(7), None);
+        publication.update(&map, extent, true, |frame| { shown.push(frame.is_some()); Ok(()) }).unwrap();
+        assert_eq!(shown, [true, false]);
+
+        // A bad secondary or the last dot exceeding capacity must also
+        // reject all preceding police dots, even after a successful recenter.
+        for overflow in [false, true] {
+            assert!(map.update_with_target(TICK, true, actor, 1, 1., goal, roads).unwrap());
+            let n = if overflow { sop_render::minimap::MAX_DOTS } else { 1 };
+            let mission = if overflow { goal } else { Some([301., f64::INFINITY]) };
+            assert!(map.sample_dots(std::iter::repeat_n([303., 0.], n), mission, false).is_err());
+            assert!(map.dots.is_empty() && !map.job);
+            assert!(map.frame(960, 640).is_none());
+            publication.update(&map, extent, true, |_| panic!("already withdrawn")).unwrap();
+        }
+        assert_eq!(map.status().refusals, 3);
+        assert!(map.update_with_target(TICK, true, actor, 1, 1., goal, roads).unwrap());
+        map.sample_dots([[304., 0.]], goal, true).unwrap();
+        map.sample_route(7, 50., true);
+        publication.update(&map, extent, true, |frame| { shown.push(frame.is_some()); Ok(()) }).unwrap();
+        assert_eq!(shown, [true, false, true]);
+        assert_eq!(map.dots.len(), 1);
+        assert_eq!(map.dots[0].offset, [4., 0.]);
+        assert!(map.job);
+        assert_eq!(map.route_station(7), Some(50.));
+        assert_eq!(map.status().rebuilds, 2);
+        assert_eq!(map.retained_bytes(), retained);
+    }
+
     #[test]
     fn city_marks_share_look_and_recentre_without_retaining_a_stale_job(){
         let mut state=State::new().unwrap();
