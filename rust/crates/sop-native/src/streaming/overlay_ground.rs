@@ -455,16 +455,23 @@ mod tests {
         assert_eq!(plan.protected_count(&rows,&pictures)?,47);
         rows.extend(ids(&[(52,65),(52,66),(53,65),(53,66)]).into_iter().map(demand));
         assert!(plan.protected_count(&rows,&pictures).is_err());
-        plan.support_limit=super::super::CPU_WORLDS;
+        plan.support_limit=65;
         assert_eq!(plan.protected_count(&rows,&pictures)?,50);
         assert!(rows.iter().all(|r| r.cpu_required && !r.gpu_requested));
         rows.extend((0..15).map(|i| demand(TileId(i,0))));
         assert_eq!(plan.protected_count(&rows,&pictures)?,65);
         rows.push(demand(TileId(15,0)));
         assert!(plan.protected_count(&rows,&pictures).is_err());
+        // Full-city arrivals retain the old region through the new choice.
+        plan.support_limit=super::super::CPU_WORLDS;
+        assert_eq!(plan.protected_count(&rows,&pictures)?,66);
+        rows.extend((16..31).map(|i| demand(TileId(i,0))));
+        assert_eq!(plan.protected_count(&rows,&pictures)?,81);
+        rows.push(demand(TileId(31,0)));
+        assert!(plan.protected_count(&rows,&pictures).is_err());
         // Charging these as pictures must still refuse even at 50.
         let pictures=(0..50).map(|x|TileId(x,0)).collect::<Vec<_>>();
-        assert!(Plan{support_limit:65,..Plan::default()}.protected_count(&[],&pictures).is_err());
+        assert!(Plan{support_limit:super::super::CPU_WORLDS,..Plan::default()}.protected_count(&[],&pictures).is_err());
         Ok(())
     }
 

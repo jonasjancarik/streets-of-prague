@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1135 Fund overlapping CPU support regions during rail transfers (18 Dec 2026)
+
+R1134A ordinary Start reached 220 ticks. The paid S9 journey admitted 65 worlds without the lamp error but stalled at the destination with no pending jobs. Two of the chosen civilian support cells were missing while the origin remained protected. FullCity now allows two 16-world CPU support regions alongside 49 picture homes. Per-profile byte checks, the 49-picture limit and Rapier bounds remain unchanged. Extended the boundary test through 81 and refusal at 82. Native and wasm strict checks and six crates of test code compiled. Repeat both arrivals and post-trip walking before crediting recovery.
+
 ## R1134 Track the complete streamed lamp ownership set at rail arrivals (18 Dec 2026)
 
 R1133A beta northbound flight and parachute reached a rooftop. Dense park, controller, tram 12 and bus 176 ran again. Ordinary Start had one access violation after resize and two successful repeats. Mikulášská remained obstructed. The paid rail transfer revealed lamp resident owner cap at Praha hlavní nádraží when the 65th CPU world arrived. Use NATIVE_CPU_WORLDS throughout lamp and parking preparation, generated membership and cable retirement with charged 128-bit masks and compile-time width check. Native and shared strict checks passed and six test targets compiled. Repeat full rail arrival and Start. No qualification.

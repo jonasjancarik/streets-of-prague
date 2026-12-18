@@ -699,9 +699,10 @@ impl<T> Cache<T> {
 }
 
 /// Native FullCity metadata bound shared by the independent Source consumers.
-/// 49 resident image homes and one chosen 16-tile CPU support query. Actual
+/// 49 image homes, retained origin support and the chosen destination
+/// support query (up to 16 worlds per support region). Actual
 /// allocations still need the Cache's per-profile residency and byte credits.
-pub const NATIVE_CPU_WORLDS: usize = 49 + 16;
+pub const NATIVE_CPU_WORLDS: usize = 49 + 2 * 16;
 
 mod membership;
 mod source_support;
