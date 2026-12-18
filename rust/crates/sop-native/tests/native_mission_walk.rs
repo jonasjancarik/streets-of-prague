@@ -57,8 +57,8 @@ struct Cells {
 }
 impl Ground for Cells {
     fn unloaded_tile(&self, x: f64, y: f64) -> bool { self.unloaded && !self.ready(x, y) }
-    fn crowd_fence(&self,x:f64,y:f64,r:f64,up:f64,_:&dyn Fn(i32,i32)->bool)->Result<bool,sop_core::network::NetworkError>{
-        assert_eq!((r,up),(0.15,0.));
+    fn walker_fence(&self,x:f64,y:f64,up:f64,ground:Option<f64>)->Result<bool,sop_core::network::NetworkError>{
+        assert_eq!((up,ground),(0.,Some(f64::from(self.level)*10.)));
         Ok(self.fence&&x>440.&&y>52.)
     }
     fn ready(&self, x: f64, y: f64) -> bool {

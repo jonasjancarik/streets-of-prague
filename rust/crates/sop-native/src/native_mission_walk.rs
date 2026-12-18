@@ -282,7 +282,7 @@ impl<G: Ground> Foot<'_, G> {
                 }
             }
             self.charge(1)?;
-            if self.world.crowd_fence(x,y,0.15,0.,&|_,_|true).map_err(|e|error(self.revision,e))?{
+            if self.world.walker_fence(x,y,0.,Some(z)).map_err(|e|error(self.revision,e))?{
                 return Ok(false);
             }
             previous = z;

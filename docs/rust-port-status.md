@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1128 Check walking and handoff fences at the sampled surface height (18 Dec 2026)
+
+R1127A beta night walk advanced to tick 9725 through both earlier failures. Start, paid bus 176, device recovery, seven live radio selections and import to a new slot ran. Two courier runs stalled after pickup and the police route stalled before entry. Source tiles.ts walkAccess passes each sample height to fences.blocks. Restored that argument through walker_fence for walking directions and mission handoffs. Native strict and 15 targeted tests passed, including level assertions. No attribution of the three stalls to this discrepancy. Integrated retests and full qualification remain open.
+
 ## R1127 Refresh retained standing lamp sources after tile replacement (18 Dec 2026)
 
 R1126A throughpark on beta passed the original tick 1377 refusal and walked from Vinohrady to Vozová. Returning overhead at 6253 held simulation for the observer timeout with lamp actual current source owner preparing. Five standing posts referenced earlier generations across three installed tiles. Retained standing posts outside current actor sweeps now request fresh placement at their authored point on ticket replacement. Existing survey, model, terrain, body equality and Scene publication checks still apply. Detached bodies retain their original lifetime. Native strict check passed. Replay and broader transitions pending.

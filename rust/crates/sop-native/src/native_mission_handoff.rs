@@ -172,7 +172,7 @@ pub fn accessible(
             }
         }
         charge(work,1)?;
-        if world.crowd_fence(x,y,0.15,0.,&|_,_|true).map_err(|_|Error::Unready("foot fence coverage"))?{
+        if world.walker_fence(x,y,0.,Some(z)).map_err(|_|Error::Unready("foot fence coverage"))?{
             return Ok(false);
         }
         previous = z;
