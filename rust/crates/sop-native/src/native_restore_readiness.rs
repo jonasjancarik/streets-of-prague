@@ -4,6 +4,15 @@
 use anyhow::{Result, ensure};
 use sop_world::streaming::{Cache, Coverage, NearbyTiles};
 
+// main.ts teleportTo awaits world.loadNow before finding street support
+// and exposing the new district. Keep the smaller save search independent.
+pub const TELEPORT_RADIUS: f64 = 300.;
+pub fn teleport_ready<T>(cache:&Cache<T>,coverage:&Coverage,target:[f64;2],nearby:&mut NearbyTiles)->Result<bool>{
+    ensure!(coverage.at(target).is_some(),"arrival outside map");
+    coverage.around(target,TELEPORT_RADIUS,nearby)?;
+    Ok(nearby.entries().iter().all(|(_,id)|cache.playable(*id)))
+}
+
 pub fn ready<T>(
     cache: &Cache<T>,
     coverage: &Coverage,

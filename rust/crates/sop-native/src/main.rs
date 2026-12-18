@@ -13720,7 +13720,9 @@ impl ApplicationHandler<Event> for App {
                                 .pending_restore
                                 .as_ref()
                                 .filter(|_| self.menu_loading)
-                                .map(|r| r.target).or_else(||self.police.demand()).or_else(||self.hospital.arrival.as_ref().map(|a|a.target)),
+                                .map(|r| (r.target,150.))
+                                .or_else(||self.police.demand().or_else(||self.hospital.arrival.as_ref().map(|a|a.target))
+                                    .map(|target|(target,native_restore_readiness::TELEPORT_RADIUS))),
                         },
                         self.city_traffic
                             .iter()

@@ -103,7 +103,7 @@ pub struct StreamView {
     /// the conservative stopped/transition/street image ownership contract.
     pub overhead_load: Option<([f64; 2], f64)>,
     pub photo_target: Option<([f64; 2], f64)>,
-    pub load_target: Option<[f64; 2]>,
+    pub load_target: Option<([f64; 2], f64)>,
     /// Optional real mission support interest, separate from actor identities
     /// and the required destination of an in-progress save restore.
     pub activity_target: Option<[f64; 2]>,
@@ -1458,7 +1458,7 @@ impl Streaming {
             // Source anywhere loads its real initial380m cohort before Crowd,
             // stock and Footfall may observe it. These are World demands only;
             // actual physics capture still follows the existing actor demands.
-            if self.index.is_source_anywhere()&&let Some(target)=load_target{
+            if self.index.is_source_anywhere()&&let Some((target,_))=load_target{
                 let tile=self.index.tile;let origin=self.index.origin;
                 let lo=[((target[0]-380.+origin[0])/tile).floor() as i32,((target[1]-380.+origin[1])/tile).floor() as i32];
                 let hi=[((target[0]+380.+origin[0])/tile).floor() as i32,((target[1]+380.+origin[1])/tile).floor() as i32];
@@ -2421,9 +2421,9 @@ fn actor_demands_with_current_support(
     }
     // Keep the current scene intact while an owned load candidate waits
     // for real destination collision/coarse data. No actor teleport yet.
-    if let Some(target) = load_target {
+    if let Some((target,radius)) = load_target {
         let mut nearby = sop_world::streaming::NearbyTiles::new(64)?;
-        coverage.around(target, 150., &mut nearby)?;
+        coverage.around(target, radius, &mut nearby)?;
         for (distance, tile) in nearby.entries() {
             demand.push(sop_world::streaming::Demand { cpu_required: false, gpu_requested: true,
                 tile: *tile,
@@ -3172,7 +3172,7 @@ mod tests {
         let target = [1375., 1375.];
         let mut restore_view = view();
         restore_view.eye = [625., 625.];
-        restore_view.load_target = Some(target);
+        restore_view.load_target = Some((target,150.));
         let demand = actor_demands(&coverage, &game, restore_view, [], local()).unwrap();
         let mut nearby = sop_world::streaming::NearbyTiles::new(64).unwrap();
         coverage.around(target, 150., &mut nearby).unwrap();

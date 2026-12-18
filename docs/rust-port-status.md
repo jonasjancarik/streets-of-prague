@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1152 Wait for destination streets and cut the custody camera (18 Dec 2026)
+
+R1150A 64b02a37 eastclick-1797599347905 drove 1588 m across nine tiles. Arrest at 12528, returned to Bartolomějská at 12972, walked through tick 13122. Neither prior fault recurred. Navigation target still 68 m away at arrest. Station overhead camera remained at the old coordinates and the destination eye view lacked streets despite available ground. Match main.ts teleportTo by requesting and awaiting the 300 m destination ring before custody and hospital handoff, then centre overhead on actual walker support. Existing save search stays at 150 m. R1150A reports held at 1966 with parking cold credit and ForeignSource in sign admission, unresolved. Strict native Clippy and shared wasm passed. Recheck arrest, hospital, streaming and old holds. No qualification.
+
 ## R1151 Keep the street card visible during desktop job offers (18 Dec 2026)
 
 R1148A eastclick obs19 exposed the switch back to fixed columns during an offer. The supported desktop layout now combines street gauges, turn information and controls with the separate 460 px offer, measured type, key plates, countdown and actionable decline region. Existing compact and simultaneous-action fallbacks remain. 61 HUD tests, strict native Clippy and shared wasm passed. Live keyboard, pointer, translated text and layout checks pending. No qualification.

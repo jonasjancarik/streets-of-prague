@@ -598,7 +598,14 @@ impl App {
         self.police
             .fade
             .target(scene.fade, self.launched.elapsed().as_secs_f64());
-        if scene.arrival.is_some() {
+        if let Some(arrival) = scene.arrival.as_ref() {
+            if !native_restore_readiness::teleport_ready(&stream.cache,&stream.coverage,arrival.target,&mut self.city_nearby)? {
+                scene.hold=Some("station destination tiles");
+                self.input=Default::default();
+                self.controlled_appearance=None;
+                self.foreground_bodies=None;
+                return Ok(());
+            }
             let crowd = self
                 .city_crowd
                 .as_mut()
@@ -620,6 +627,16 @@ impl App {
                 },
             )?;
             if arrived {
+                if self.overhead_zoom.viewpoint(self.scene_epoch).is_some() {
+                    let w=&self.game.walker;
+                    let z=self.game.walker_support.view(&world).height(w.x,w.y);
+                    self.overhead_zoom.cut_centre(self.scene_epoch,[w.x,w.y],Some(z))?;
+                    if self.game.view==View::Overhead {
+                        self.camera=Some(self.overhead_zoom.scene_frame()?);
+                    }
+                }
+                self.native_follow.reset().map_err(|e|anyhow::anyhow!("station camera: {e:?}"))?;
+                self.eye_camera=Default::default();
                 self.street.clear();
             }
         }

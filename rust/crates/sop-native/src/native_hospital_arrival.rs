@@ -5,6 +5,7 @@ use crate::{
     native_onfoot_arrival::{self, Arrival},
 };
 use anyhow::{Context, Result, ensure};
+use sop_core::play::Ground;
 
 #[derive(Default)]
 pub(super) struct Hospital {
@@ -37,6 +38,10 @@ impl App {
         let mvp = self.mvp.as_ref().context("hospital scene")?;
         let world = GroundView::new(&mvp.world, Some(stream));
         let at = self.hospital.arrival.as_mut().context("hospital arrival")?;
+        if !crate::native_restore_readiness::teleport_ready(&stream.cache,&stream.coverage,at.target,&mut self.city_nearby)? {
+            self.hospital.hold=Some("hospital destination tiles");
+            return Ok(());
+        }
         let field = self
             .source_crowd
             .field
@@ -80,6 +85,11 @@ impl App {
             },
         )? {
             return Ok(());
+        }
+        if self.overhead_zoom.viewpoint(self.scene_epoch).is_some() {
+            let w=&self.game.walker;
+            let z=self.game.walker_support.view(&world).height(w.x,w.y);
+            self.overhead_zoom.cut_centre(self.scene_epoch,[w.x,w.y],Some(z))?;
         }
         self.hospital.completed = self
             .hospital
