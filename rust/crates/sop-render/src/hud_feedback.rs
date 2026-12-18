@@ -71,23 +71,31 @@ impl Canvas<'_> {
     }
     fn bar(&mut self, y: f32, n: u8, colour: [f32; 3], icon: [u8; 7]) -> fmt::Result {
         self.rect([10., y], [150., 16.], PAPER, 0.85)?;
+        self.gauge([14., y], 151., n, colour, icon)
+    }
+    fn gauge(&mut self, [x, y]: [f32; 2], right: f32, n: u8, colour: [f32; 3], icon: [u8; 7]) -> fmt::Result {
+        let width = right - x - 17.;
+        let unit = 11. / 7.;
         for (row, bits) in icon.into_iter().enumerate() {
             for i in 0..7 {
                 if bits & (64 >> i) != 0 {
                     self.rect(
-                        [14. + i as f32 * 2., y + 1. + row as f32 * 2.],
-                        [2.; 2],
+                        [x + i as f32 * unit, y + 2. + row as f32 * unit],
+                        [unit; 2],
                         colour,
                         1.,
                     )?;
                 }
             }
         }
-        self.rect([33., y + 5.], [120., 6.], INK, 0.18)?;
-        self.rect([33., y + 5.], [1.2 * f32::from(n.min(100)), 6.], colour, 1.)
+        self.rect([x + 17., y + 5.], [width, 5.], INK, 0.18)?;
+        self.rect([x + 17., y + 5.], [width * f32::from(n.min(100)) / 100., 5.], colour, 1.)
     }
     fn wanted(&mut self, y: f32, f: Feedback) -> fmt::Result {
         self.rect([10., y], [120., 23.], PAPER, 0.85)?;
+        self.stars(16., y, f)
+    }
+    fn stars(&mut self, left: f32, y: f32, f: Feedback) -> fmt::Result {
         // The text atlas covers Latin. Draw the five ★ slots at the Source
         // 20px size with .08em tracking, using the same winding as rect().
         const STAR: [[f32; 2]; 10] = [
@@ -100,7 +108,7 @@ impl Canvas<'_> {
         for i in 0..5 {
             let on = i < f.stars;
             let alpha = if !on { 0.22 } else if f.blink_dim { 0.25 } else { 1. };
-            let x = 26. + f32::from(i) * 21.6;
+            let x = left + 10. + f32::from(i) * 21.6;
             for k in 0..STAR.len() {
                 for [dx, dy] in [[0., 0.], STAR[(k + 1) % STAR.len()], STAR[k]] {
                     self.out.push(Vertex {
@@ -120,13 +128,22 @@ impl Canvas<'_> {
     }
 
     fn tally(&mut self, y: f32, f: Feedback) -> fmt::Result {
-        let [wrecked, busted, wasted] = f.tally;
         let base = self.out.len();
         self.rect([10., y], [1., 18.], PAPER, 0.85)?;
-        self.cursor = [16., y + 14.];
+        self.counts([16., y + 14.], f)?;
+        let end = 2. * (self.cursor[0] + 4.) / self.extent[0] - 1.;
+        for i in [2, 3, 5] {
+            self.out[base + i].position[0] = end;
+        }
+        Ok(())
+    }
+    fn counts(&mut self, origin: [f32; 2], f: Feedback) -> fmt::Result {
+        let [wrecked, busted, wasted] = f.tally;
+        let base = self.out.len();
+        self.cursor = origin;
         self.font = Font::body(12., false);
         let mut emit = |text: fmt::Arguments<'_>| -> fmt::Result {
-            if self.out.len() > base + 6 {
+            if self.out.len() > base {
                 self.write_str(" · ")?;
             }
             self.write_fmt(text)
@@ -150,12 +167,8 @@ impl Canvas<'_> {
             emit(format_args!("{label} {wasted}×"))?;
         }
         self.font = Font::display(9. * self.scale);
-        for v in &mut self.out[base + 6..] {
+        for v in &mut self.out[base..] {
             v.normal[1] = 0.6;
-        }
-        let end = 2. * (self.cursor[0] + 4.) / self.extent[0] - 1.;
-        for i in [2, 3, 5] {
-            self.out[base + i].position[0] = end;
         }
         Ok(())
     }
@@ -225,6 +238,71 @@ impl Canvas<'_> {
         Ok(())
     }
 }
+/// Paint into the street panel before sizing its backing. The returned offsets
+/// also drive hit testing, so controls follow the visible gauges.
+pub(super) struct Street {
+    pub right: f32,
+    pub before_wallet: f32,
+    pub before_task: f32,
+}
+
+pub(super) fn street(
+    out: &mut Vec<Vertex>, extent: (u32, u32), f: Feedback, mut right: f32,
+    wallet_end: f32, baseline: f32,
+) -> Option<Street> {
+    let mut c = Canvas {
+        out, extent: [extent.0 as f32, extent.1 as f32],
+        cursor: [wallet_end, baseline], colour: INK, scale: 2., font: Font::display(18.),
+    };
+    let before_wallet = if f.stars > 0 {
+        c.stars(34., baseline - 17., f).ok()?;
+        right = right.max(142.);
+        26.
+    } else { 0. };
+    c.cursor[1] += before_wallet;
+    let start = c.out.len();
+    if f.earned > 0. {
+        c.cursor[0] += 9.;
+        c.colour = [0.212, 0.694, 0.254];
+        write!(c, "+{}", sop_core::money::kc(f.earned, f.czech)).ok()?;
+    }
+    if f.paid > 0. {
+        c.cursor[0] += 9.;
+        c.colour = RED;
+        write!(c, "-{}", sop_core::money::kc(f.paid, f.czech)).ok()?;
+    }
+    for v in &mut c.out[start..] { v.normal[1] = 0.85; }
+    if let Some((n, hours)) = f.ticket {
+        let start = c.out.len();
+        c.cursor[0] += 13.;
+        c.colour = INK;
+        c.font = Font::display(14.);
+        let label = if f.czech { "jízdenka" } else { "ticket" };
+        let unit = if hours { "h" } else { "min" };
+        write!(c, "{label}: {n} {unit}").ok()?;
+        for v in &mut c.out[start..] { v.normal[1] = 0.85 * 0.7; }
+    }
+    right = right.max(c.cursor[0]);
+    let gauges = 13. * u8::from(f.hp.is_some()) as f32 + 14. * u8::from(f.tank.is_some()) as f32;
+    let mut y = baseline + before_wallet;
+    let mut before_task = before_wallet + gauges;
+    if f.tally != [0; 3] {
+        c.counts([34., y + gauges + 20.], f).ok()?;
+        right = right.max(c.cursor[0]);
+        before_task += 21.;
+    }
+    for (value, colour, icon, gap) in [
+        (f.hp, if f.hp.is_some_and(|n| n <= 30) { RED } else { GREEN }, [0,54,127,127,62,28,8], 13.),
+        (f.tank, BLUE, [8,8,28,62,62,62,28], 14.),
+    ] {
+        if let Some(n) = value {
+            y += gap;
+            c.gauge([34., y - 2.], right, n, colour, icon).ok()?;
+        }
+    }
+    Some(Street { right, before_wallet, before_task })
+}
+
 impl Write for Canvas<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         let font = self.font;

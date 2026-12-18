@@ -112,16 +112,17 @@ impl Panel {
 pub struct Card {
     right: f32,
     controls: [[f32;4];2],
-    speed_height: f32,
+    task_offset: f32,
+    wallet_offset: f32,
     pub(super) occupied_rows: usize,
 }
 
 impl Card {
     pub(super) fn rect(self, row:usize)->Option<[f64;4]> {
         let y=match row {
-            0=>26., 1=>92.+f64::from(self.speed_height), 2=>52.+f64::from(self.speed_height),
+            0=>26., 1=>92.+f64::from(self.task_offset), 2=>52.+f64::from(self.wallet_offset),
             3|4=>return Some(self.controls[row-3].map(f64::from)),
-            i=>120.+f64::from(self.speed_height)+20.*(i-5) as f64,
+            i=>120.+f64::from(self.task_offset)+20.*(i-5) as f64,
         };
         Some([34.,y,self.right as f64,y+20.])
     }
@@ -129,7 +130,7 @@ impl Card {
 
 pub(super) fn card(
     out:&mut Vec<Vertex>,extent:(u32,u32),lines:&[impl AsRef<str>],trailing:u8,
-    advances:&mut [[u8;super::MAX_COLUMNS];super::MAX_ROWS],
+    feedback:super::Feedback, advances:&mut [[u8;super::MAX_COLUMNS];super::MAX_ROWS],
 )->Option<Card>{
     use super::{board::Painter,typeface::Font};
     let (w,h)=(extent.0 as f32,extent.1 as f32);
@@ -170,28 +171,34 @@ pub(super) fn card(
         right=right.max(34.+body.width(text)+if text.starts_with("[<][>]"){36.}else{0.});
     }
     let extra=lines.len().saturating_sub(5);
-    let height=105.+dy+20.*extra as f32;
+    out.clear();
+    let gauges=super::feedback::street(out,extent,feedback,right,34.+face.width(wallet),68.+dy)?;
+    right=gauges.right;
+    let wallet_offset=dy+gauges.before_wallet;
+    let task_offset=dy+gauges.before_task;
+    let height=105.+task_offset+20.*extra as f32;
     let prompt=speed.is_none() && !matches!(verb,"INTERACT"|"AKCE");
     let pw=60.+button.width(verb);
     if right>w-210. || height+200.>h || pw>w-32. || body.width(controls).max(body.width(save))>w-60. {return None;}
     let mut p=Painter{out,extent};
-    p.out.clear();
+    let foreground=p.out.len();
     advances.fill([0;super::MAX_COLUMNS]);
     let dim=[0.54,0.50,0.43];
     p.rect([20.,20.,right-2.,height],[0.;3],0.3);
     p.rect([16.,16.,right-2.,height],PAPER,0.8);
     p.rect([16.,16.,4.,height],EDGE,1.);
+    p.out.rotate_left(foreground);
     p.text(line(0),title,34.,43.,INK);
     p.text(clock,face,right-face.width(clock),43.,dim);
     if let Some(value)=speed {
         let x=p.text(value,dial,34.,88.,INK);
         p.text("km/h",face,x+6.,88.,dim);
     }
-    p.text(wallet,face,34.,68.+dy,dim);
-    p.rect([34.,80.+dy,right-34.,2.],INK,0.15);
-    p.rect([34.,94.+dy,19.,17.],INK,0.75);
-    p.text("J",body,40.,106.+dy,PAPER);
-    p.text(task,body,60.,106.+dy,dim);
+    p.text(wallet,face,34.,68.+wallet_offset,dim);
+    p.rect([34.,80.+task_offset,right-34.,2.],INK,0.15);
+    p.rect([34.,94.+task_offset,19.,17.],INK,0.75);
+    p.text("J",body,40.,106.+task_offset,PAPER);
+    p.text(task,body,60.,106.+task_offset,dim);
     advances[1][..3].copy_from_slice(&[18,4,4]);
     let measure=|text:&str,dst:&mut [u8]| {
         let mut x=0f32;
@@ -203,7 +210,7 @@ pub(super) fn card(
     };
     measure(task,&mut advances[1][3..]);
     for (i,widths) in advances.iter_mut().enumerate().take(lines.len()).skip(5){
-        let y=134.+dy+20.*(i-5) as f32;
+        let y=134.+task_offset+20.*(i-5) as f32;
         let text=line(i);
         measure(text,widths);
         if speed.is_some() && (text.starts_with("[<][>][RADIO] [") || text.starts_with("[<][>][RÁDIO] [")) {
@@ -253,13 +260,34 @@ pub(super) fn card(
         measure(text,&mut advances[3+i][skip..]);
         bounds[i]=[x,y,w-28.,y+20.];
     }
-    Some(Card{right,controls:bounds,speed_height:dy,occupied_rows:6+extra+(dy as usize).div_ceil(20)})
+    Some(Card{right,controls:bounds,task_offset,wallet_offset,occupied_rows:6+extra+(task_offset as usize).div_ceil(20)})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hud::{MAX_ROWS, State, compact_cards};
+    #[test]
+    fn feedback_keeps_job_and_station_hit_regions_aligned() {
+        let mut s=State::new();
+        s.stage_street(4,0);
+        s.feedback(crate::hud::Feedback {
+            stars: 2, hp: Some(26), tank: Some(90), tally: [2,1,1],
+            paid: 46., ticket: Some((89,false)), czech: true, ..Default::default()
+        });
+        let rows=["J  hledat práci","ÚT 13:16   9 954 Kč   47 KM/H",
+            "E VYSTOUPIT   SHIFT ASISTENT   P PAUZA   F1 NÁPOVĚDA   H SKRÝT",
+            "F5 ULOŽIT   N MAPA","[<][>][RÁDIO] [ČRo Vltava]   SHIFT R PŘEDCHOZÍ"];
+        s.update_gameplay("ÚJEZD - PRAIRIE",&rows,960,640,true).unwrap();
+        let layout=s.layout().unwrap();
+        let shift=26.+13.+14.+21.;
+        assert_eq!(layout.cell_at(40.,150.+shift),Some((1,0)));
+        let [l,t,r,b]=layout.span_rect(5,15,16).unwrap();
+        assert_eq!(t,168.+shift);
+        assert_eq!(layout.cell_at((l+r)*0.5,(t+b)*0.5),Some((5,15)));
+        assert_eq!(s.vertices.iter().filter(|v|v.normal[1]==0.22).count(),90);
+    }
+
     #[test]
     fn driving_speed_and_radio_share_the_published_controls() {
         let mut s=State::new();

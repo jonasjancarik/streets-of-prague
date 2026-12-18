@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1145 Keep incident counts, health, water and ticket information inside the street panel (18 Dec 2026)
+
+R1144A 9fb3b1d3 ordinary-1797595887294 entered play and walked through tick 202. bachret-1797595934588 showed the mixed-case count after a collision, continued through tick 2752 in dry conditions. witness-1797595731512 received a star with a second report pending, which the single-report observer rejected. R1143A ramptrace-1797595554433 sampled the bicycle drop at ticks 954–989 before ejection at 990. TS ce295e034 stab-ui-beta-1797595699689 agrees on all 36 level-zero heights within 3.4e-9 m. Rider parity is unresolved.
+
+Street HUD now sizes its backing and moves job and radio hit regions around live feedback, including 14px ticket validity next to the wallet. Non-street layouts retain standalone feedback. 55 filtered HUD tests, strict native and shared wasm passed. Real inputs, layout, clipping and motion retests remain. No qualification.
+
 ## R1144 Restore wanted stars and readable incident counts (18 Dec 2026)
 
 R1143A e08f24e7 on beta-1fc762a18d6a. Ordinary Start and bilingual Help showed automatic checks off and privacy opt-in, paused and resumed with no submissions. Separate 46 Kč journeys on tram 12 to Újezd, bus 176 to Kobrova and Petřín funicular exited cleanly. KT8 obs6 forward obstruction needs a matched reference. Bachova Voltar retained damage across exit and reentry. rampbike-1797595433657 again lost the rider between ticks 953 and 1013. Cause open.
