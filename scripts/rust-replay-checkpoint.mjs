@@ -5,8 +5,11 @@ import { createHash } from 'node:crypto';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-export function verifySession({ seed, state, draws }) {
-  assert.equal(seed, 11);
+export function verifySession({ seed, state, draws }, expectedSeed = 11) {
+  // A robustness test must supply its independently chosen seed. Never
+  // infer it from the candidate's reported state.
+  assert(Number.isSafeInteger(expectedSeed) && expectedSeed > 0 && expectedSeed < 2147483647);
+  assert.equal(seed, expectedSeed);
   assert(Number.isSafeInteger(draws) && draws >= 0);
   // Check state independently without drawing from the session or mutating it.
   let power = BigInt(draws), base = 16807n, expected = BigInt(seed);
@@ -18,9 +21,9 @@ export function verifySession({ seed, state, draws }) {
   assert.equal(state, Number(expected), 'session state diverges from its draw count');
 }
 
-export function replayState(s) {
+export function replayState(s, expectedSeed = 11) {
   assert(s.random_streams?.session, 'observer omitted random_streams.session before replay checkpoint');
-  verifySession(s.random_streams.session);
+  verifySession(s.random_streams.session, expectedSeed);
   const { physics: p, traffic } = s;
   assert(s.progress && s.game && s.streaming && s.taxi && traffic.state);
   assert(Number.isSafeInteger(p.scene.steps));

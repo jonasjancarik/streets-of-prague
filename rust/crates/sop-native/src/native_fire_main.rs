@@ -213,7 +213,7 @@ impl State {
         }
     }
     pub fn status(&self, renderer: Option<&Renderer>) -> serde_json::Value {
-        serde_json::json!({"initialized":self.owner.is_some(),"assets_ready":self.assets.is_some(),"pending_source_prefix":self.credit.map(|c|c.stamp),"source_target":self.source_target(),"precredit_pages":self.precredit_pages.slice(),"navigation_tiles":self.waits.borrow().nav,
+        serde_json::json!({"initialized":self.owner.is_some(),"assets_ready":self.assets.is_some(),"pending_source_prefix":self.credit.map(|c|c.stamp),"source_target":self.source_target(),"precredit_pages":self.precredit_pages.held(),"paid_service_pages":self.precredit_pages.warm(),"navigation_tiles":self.waits.borrow().nav,
             "loading":self.pending.is_some(),"error":self.error,"gpu_error":self.gpu_error,"cpu_credit":self.cpu.as_ref().map(|p|p.bytes()),
             "role_lod":self.view.as_ref().map(|v|v.role_status()),"runtime":self.owner.as_ref().map(|o|o.status()),"fires":self.fires.as_ref().map(|f|f.status()),"cannon":self.cannon,"birth_bytes":self.birth.retained_bytes(),"cannon_knocked":self.knocked,"source_target_bytes":self.sources.as_ref().map(|s|s.actual_bytes()),"semantic_owner":serde_json::json!({"ready":self.sources.is_some()&&self.semantic_wait.is_none(),"wait":self.semantic_wait,"cache_bytes":self.sources.as_ref().and_then(|s|s.cache_bytes())}),"particle_cpu_bytes":self.particles.as_ref().map(|p|p.actual_bytes()),"render":renderer.map(|r|serde_json::json!({"body":r.fire_engine_status(),"crew":r.fire_people_status(),"particles":r.fire_particle_status()}))})
     }
@@ -441,10 +441,12 @@ impl App {
         Ok(())
     }
     pub(crate) fn fire_precredit_ready(&mut self) -> Result<bool> {
-        self.fire.precredit_pages = Default::default();
-        if !self.options.fire_brigade || self.fire.pending() {
+        if !self.options.fire_brigade {
+            self.fire.precredit_pages = Default::default();
             return Ok(true);
         }
+        if self.fire.pending() { return Ok(true); }
+        self.fire.precredit_pages = Default::default();
         let (
             Some(owner),
             Some(assets),
@@ -510,7 +512,8 @@ impl App {
         for m in owner.crew() {
             ready &= scope(m.policy.point, m.policy.point, 36.)?;
         }
-        if !ready { self.fire.precredit_pages = pages; }
+        if ready { pages.release_claim(); }
+        self.fire.precredit_pages = pages;
         Ok(ready)
     }
     /// Source object references exist independently of the Fire renderer.

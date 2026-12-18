@@ -684,6 +684,10 @@ struct Options {
     /// Include controls and session checkpoints for bounded silent input replays.
     #[arg(long, requires_all=["scripted","mute","test_port"])]
     test_replay_trace: bool,
+    /// Robustness runs only. Never accepted by an ordinary player launch.
+    #[arg(long, requires_all=["scripted","mute","test_port","test_replay_trace"],
+          value_parser=clap::value_parser!(u32).range(1..2147483647))]
+    test_session_seed: Option<u32>,
     /// Replay only the pre-resume population's civil instant for live diagnostics.
     /// The save, wall clock, mixer and all real-time ticks still use normal paths.
     #[arg(long, requires_all=["test_port","metrics_out","resume"], conflicts_with_all=["scripted","mute","test_initial_time_ms"])]
@@ -750,6 +754,10 @@ fn parse_graphics_choice(value:&str)->Result<sop_app::persistence::graphics::Cho
         .ok_or_else(||"expected auto, ultra, high, medium, low, lowest or custom".to_owned())
 }
 impl Options {
+    fn initial_session_random(&self) -> sop_core::random::SessionRandom {
+        self.test_session_seed.map_or_else(Default::default, |seed|
+            sop_core::random::SessionRandom::from_seed(seed).expect("validated session seed"))
+    }
     fn drawn_graphics(&self,inputs:&sop_app::persistence::graphics::Effective)->sop_app::persistence::graphics::Effective{
         let mut drawn=*inputs;
         drawn.clutter=self.clutter.unwrap_or(inputs.clutter);
@@ -3129,7 +3137,7 @@ impl App {
         }
         if let Some((target,place,memory,open,anyone))=held {
             self.startup_stock=None;self.cold_startup=Some(target);
-            self.random=Default::default();
+            self.random=self.options.initial_session_random();
             self.start.place.replace_prepared(place);
             self.start.released=false;self.start.pending=None;self.start.reading=None;
             self.start.fresh_credit=Some(memory);
@@ -7907,7 +7915,7 @@ impl App {
     fn capture_frame(&mut self,path:&Path,clean:bool)->Result<()>{self.capture_frame_sink(path,clean,None,false)}
     fn random_stream_status(&self) -> serde_json::Value {
         serde_json::json!({
-            "session": {"seed":11, "state":self.random.state(), "draws":self.random.draws()},
+            "session": {"seed":self.options.test_session_seed.unwrap_or(11), "state":self.random.state(), "draws":self.random.draws()},
             "transit": self.transit_random.status(),
             // JavaScript integers cannot represent every launch draw.
             "place_entropy": self.start.place.launch_entropy().map(|n| n.to_string()),
@@ -13755,7 +13763,7 @@ impl ApplicationHandler<Event> for App {
                             eye,
                             overhead_load,
                             photo_target,
-                            precredit_pages:self.fire.precredit_pages.slice(),
+                            precredit_pages:Some(&self.fire.precredit_pages),
                             support_target:self.player_air.demand().or(self.police.sight_target).or_else(||self.police.owner.as_ref().and_then(|p|p.response_demand())).or_else(||self.police.owner.as_ref().and_then(|p|p.air()).and_then(|a|a.demand())).or_else(||self.refuse.target()).or_else(||self.medical.source_target()).or_else(||self.fire.source_target()),
                             activity_target: self.missions.as_ref().and_then(|m|m.demand()),
                             load_target: self
@@ -14888,6 +14896,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let lamp_shadows=native_lamp_shadows::State::new(options.stream&&options.source_atmosphere)?;
     let car_areas=if options.stream{native_car_environment_main::CarAreas::deferred()}else{native_car_environment_main::CarAreas::new()?};
     let reduced_motion = native_reduced_motion::Preference::start(&runtime);
+    let session_random = options.initial_session_random();
     let mut app = App {
         camera_random: native_crash_camera::CameraRandom::new(options.scripted),
         police:Default::default(),
@@ -15021,7 +15030,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         audio_error: None,
         recovery: recovery::Recovery::default(),
         wrecked: 0,
-        random: sop_core::random::SessionRandom::default(),
+        random: session_random,
         hospital_placing: false,
         hospital: Default::default(),
         hospital_error: None,
@@ -15353,6 +15362,28 @@ mod startup_tests {
             assert!(Options::try_parse_from(args.into_iter().chain([conflict])).is_err());
         }
         assert_eq!(Options::try_parse_from(["sop-native"]).unwrap().profile_population_time_ms, None);
+    }
+    #[test]
+    fn robustness_seed_requires_a_traced_silent_observer() {
+        let args = ["sop-native","--scripted","--mute","--test-port","17001",
+                    "--test-replay-trace","--test-session-seed","42"];
+        let mut rng = Options::try_parse_from(args).unwrap().initial_session_random();
+        assert_eq!((rng.state(),rng.draws()), (42,0));
+        rng.draw();
+        assert_eq!((rng.state(),rng.draws()), (705894,1));
+        for omitted in [1,2,3,5] {
+            let mut bad = args.to_vec();
+            if omitted==3 { bad.remove(4); }
+            bad.remove(omitted);
+            assert!(Options::try_parse_from(bad).is_err());
+        }
+        for seed in ["0","2147483647","4294967295"] {
+            let mut bad=args;
+            bad[7]=seed;
+            assert!(Options::try_parse_from(bad).is_err());
+        }
+        let ordinary = Options::try_parse_from(["sop-native"]).unwrap();
+        assert_eq!(ordinary.initial_session_random().state(),11);
     }
     #[test]
     fn silent_scripted_batch_cli_is_explicit_and_bounded(){

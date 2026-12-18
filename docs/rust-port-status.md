@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R1180 Reuse paid service images between checks and trace controlled robustness seeds (18 Dec 2026)
+
+R1177A castlewave-1797617642728 on deployed beta completed the five distinct T15 stops through Malostranská at t25159. Hand slot 2 restored 10398 Kč, tram_done 1 and earned 444 in a separate process (t15resume77-1797618401101). Approval for isolated gameplay resumed. This was L1. The earlier failed receipts remain and ordinary integrated completion is outstanding.
+
+At t24613–24631 [51,63] g3643 repeatedly fell from fine to collision between successful checks. Preserve playable service images as optional demand after the active rig and crew checks succeed. Retain the existing mandatory union for a held check. Recompute from current scopes, never warm a missing page, and leave GPU admission, retirement fences and solver ownership intact. The launch-only robustness seed requires the scripted silent replay observer. Production stays at 11. Replay validates the independently expected seed.
+
+The pilot follow-up b8d5f188d passed 23 offline checks. The original Letná runner matched 363 pilot control and RNG rows but differed in initial streaming state. At t6050 cab 73:2 became loose with a tram 133 part 2 contact and the runner read a missing agent before the next taxi update. Retest the free exit separately from paid arrival. No replay or settlement credit. The pilot partial-frame comparison at t363 is a separate test defect.
+
+Six focused tests passed before tightening two test-only retirement assertions. Native release Clippy and shared wasm checks passed. Candidate retests remain open.
+
 ## R1179 Match Source doorway queries and retain full-precision physical meshes (18 Dec 2026)
 
 Pinned streetFacades.ts consumes a Float32Array and projects independently along and out from a wall. Both native step query paths now use that same representation and two-metre cell membership. Rapier still uses the original clipped double-precision geometry. The CPU building_shell_probe accepts --flight-wall=ID to report the footprint, digest and actual vertex bounds.

@@ -13,6 +13,12 @@ impl Default for SessionRandom {
     }
 }
 impl SessionRandom {
+    /// Explicit initial stream for controlled robustness tests. Source starts
+    /// production sessions with 11. Zero is an absorbing Park-Miller state.
+    pub fn from_seed(seed: u32) -> Option<Self> {
+        (1..2147483647).contains(&seed).then_some(Self { state: seed, draws: 0 })
+    }
+
     pub fn draw(&mut self) -> f64 {
         self.state = ((u64::from(self.state) * 16807) % 2147483647) as u32;
         self.draws = self

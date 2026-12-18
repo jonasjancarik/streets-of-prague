@@ -19,10 +19,35 @@ fn choose(
 /// Pages that have already passed a playable check in this precredit pass.
 /// Rebuilt from live rig and crew scopes, never from their navigation radius.
 #[derive(Default)]
-pub(crate) struct ServicePages(super::required_gpu::Tiles);
+pub(crate) struct ServicePages(super::required_gpu::Tiles, bool);
 
 impl ServicePages {
     pub(crate) fn slice(&self) -> &[TileId] { self.0.slice() }
+
+    // After precredit, keep only images that still exist. They may yield to
+    // real demand and cannot trigger a new load or claim a protected slot.
+    pub(crate) fn release_claim(&mut self) { self.1 = true; }
+    pub(crate) fn held(&self) -> &[TileId] { if self.1 { &[] } else { self.slice() } }
+    pub(crate) fn warm(&self) -> &[TileId] { if self.1 { self.slice() } else { &[] } }
+
+    pub(super) fn retain_paid(
+        &self, demand: &mut Vec<sop_world::streaming::Demand>, playable: impl Fn(TileId) -> bool,
+    ) {
+        use sop_world::streaming::Demand;
+        for &tile in self.warm() {
+            if !playable(tile) { continue; }
+            if let Some(i) = demand.iter().position(|r| r.tile == tile) {
+                if demand[i].cpu_required && !demand[i].gpu_requested && !demand[i].required
+                    && demand.iter().filter(|d| d.required || d.gpu_requested || !d.cpu_required).count() >= 49
+                { continue; }
+                demand[i].gpu_requested = true;
+            } else if demand.len() < demand.capacity() && Demand::donor_fits(demand, 49, true) {
+                demand.push(Demand {
+                    tile, required: false, cpu_required: false, gpu_requested: true, priority: 1750,
+                });
+            }
+        }
+    }
 
     fn check(
         &mut self,
@@ -94,6 +119,47 @@ impl Streaming {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paid_sites_after_precredit_are_optional_and_never_resurrected() {
+        use sop_world::streaming::{Budget, Cache, Demand};
+        let sites = [TileId(51,63), TileId(52,63)];
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 2, jobs: 2, cpu_bytes: 256, gpu_bytes: 32,
+        }).unwrap();
+        let mut demand = Vec::with_capacity(2);
+        request_pages(&mut demand, &sites);
+        cache.reconcile(demand).unwrap();
+        let tickets = cache.requests();
+        for &ticket in &tickets {
+            assert!(cache.finish(ticket, Ok(((), 1))));
+            assert!(cache.coarse_ready(ticket, 4));
+        }
+        let mut pages = ServicePages::default();
+        assert!(pages.check(None, sites.into_iter(), |id| cache.playable(id)).unwrap().0);
+        pages.release_claim();
+        assert!(pages.held().is_empty());
+        let cpu = Demand { tile: sites[0], required: false, cpu_required: true,
+            gpu_requested: false, priority: 0 };
+        let mut next = Vec::with_capacity(2);
+        next.push(cpu);
+        pages.retain_paid(&mut next, |id| cache.playable(id));
+        assert_eq!(next.len(), 2);
+        assert!(next.iter().all(|d| !d.required && d.gpu_requested));
+        assert!(next[0].cpu_required);
+        assert!(cache.reconcile_fenced(next, &[], 8).unwrap().tickets.is_empty());
+        for &ticket in &tickets {
+            let r = cache.resident(ticket.tile).unwrap();
+            assert!(r.gpu_requested() && r.ticket == ticket);
+        }
+        let retired = cache.reconcile_fenced(vec![cpu], &[], 8).unwrap();
+        assert_eq!(retired.tickets.len(), 1);
+        let fence = cache.retire_render(cache.resident(sites[0]).unwrap().ticket).unwrap();
+        let mut next = vec![cpu];
+        pages.retain_paid(&mut next, |id| cache.playable(id));
+        assert!(!next[0].gpu_requested);
+        drop(fence);
+    }
+
     #[test]
     fn held_sites_survive_each_others_render_retirement_until_precredit() {
         use sop_world::streaming::{Budget, Cache, Demand, Readiness};

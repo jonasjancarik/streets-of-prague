@@ -99,7 +99,7 @@ const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<crate::native_touch_timetabl
     +std::mem::size_of::<Option<Arc<TrackedAssets>>>()+std::mem::size_of::<TrackedAssets>()+2*std::mem::size_of::<usize>()+4096
     +51*(std::mem::size_of::<Vec<usize>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<std::sync::Weak<World>>>());
 pub struct StreamView<'a> {
-    pub precredit_pages: &'a [TileId],
+    pub(crate) precredit_pages: Option<&'a ServicePages>,
     pub eye: [f64; 2],
     /// Actual accepted overhead camera's Source load radius. None preserves
     /// the conservative stopped/transition/street image ownership contract.
@@ -1566,6 +1566,9 @@ impl Streaming {
                 || self.poles_cpu_wait();
             let needs_room=cpu_blocked||self.actor_gpu_waiting()||parking_pressure||!density_ready;
             let mandatory_residency=needs_room||parking.is_some()||self.worker_pool.priority()||self.rider_support.is_some();
+            if !needs_room && let Some(pages) = precredit_pages {
+                pages.retain_paid(&mut demand, |id| self.cache.playable(id));
+            }
             if mandatory_residency {
                 let pinned=self.upgrades.render_pin().map(|t|t.tile);
                 let parking_only = parking.is_some() && !self.worker_pool.priority()
@@ -2456,7 +2459,7 @@ fn actor_demands_with_current_support(
             });
         }
     }
-    service_support::request_pages(&mut demand, precredit_pages);
+    if let Some(pages) = precredit_pages { service_support::request_pages(&mut demand, pages.held()); }
     if let Some(target)=support_target {
         let tile=coverage.at(target).ok_or_else(||anyhow::anyhow!("police sight demand outside map"))?;
         demand.push(sop_world::streaming::Demand{ cpu_required: false, gpu_requested: true,tile,priority:0,required:true});
@@ -3106,7 +3109,7 @@ mod tests {
             load_target: None,
             activity_target: None,
             support_target: None,
-            precredit_pages: &[],
+            precredit_pages: None,
         }
     }
 
@@ -3221,9 +3224,9 @@ mod tests {
         assert_eq!(interest.eye,[camera.eye[0],-camera.eye[2]]);
         let eye=coverage.at(interest.eye).unwrap();let target=coverage.at(interest.terrain).unwrap();
         assert_ne!(eye,target);
-        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:None,load_target:None,activity_target:None,support_target:None,precredit_pages:&[]},[],local()).unwrap();
+        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:None,load_target:None,activity_target:None,support_target:None,precredit_pages:None},[],local()).unwrap();
         assert!(!base.iter().any(|d|d.tile==target));
-        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:Some((interest.terrain,300.)),load_target:None,activity_target:Some([850.,50.]),support_target:None,precredit_pages:&[]},[],local()).unwrap();
+        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:Some((interest.terrain,300.)),load_target:None,activity_target:Some([850.,50.]),support_target:None,precredit_pages:None},[],local()).unwrap();
         assert!(actual.iter().any(|d|d.tile==eye&&!d.required));
         assert!(actual.iter().any(|d|d.tile==target&&!d.required&&d.priority==PHOTO_TARGET_PRIORITY));
         assert!(actual.iter().any(|d|d.tile==TileId(3,0)&&d.priority==1750),"mission interest must remain separate");
