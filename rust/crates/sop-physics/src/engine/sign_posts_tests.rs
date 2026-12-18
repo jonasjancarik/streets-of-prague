@@ -92,6 +92,17 @@ fn actual_lidicka_signal_pole_detaches_once_with_shared_rigid_delta() {
 }
 
 fn strike(stop:bool,signal_speed:Option<f64>,gantry: bool, lidicka: Option<(f64, f64)>) {
+    strike_with_retirement(stop, signal_speed, gantry, lidicka, false);
+}
+
+#[test]
+#[ignore = "requires actual Home original Source/IPR"]
+fn actual_home_sign_approach_retains_exact_body_after_retirement() {
+    strike_with_retirement(false, None, false, None, true);
+}
+
+fn strike_with_retirement(stop: bool, signal_speed: Option<f64>, gantry: bool,
+    lidicka: Option<(f64, f64)>, retire: bool) {
     let signal=signal_speed.is_some();
     let slow=signal_speed.is_some_and(|v|v<=4.);
     let miss=signal && lidicka.is_some_and(|(_,offset)|offset!=0.);
@@ -372,7 +383,10 @@ fn strike(stop:bool,signal_speed:Option<f64>,gantry: bool, lidicka: Option<(f64,
         c.vy = signal_speed.unwrap_or(13.) * h.sin();
         c
     } else {
-        let mut c = sop_core::driving::Car::new(root[0] + 3., -root[2], std::f64::consts::PI);
+        // Start the retirement case inside the 2 m approach sweep but
+        // beyond the immediate contact sweep of the Hatch's front bumper.
+        let distance = if retire { 4. } else { 3. };
+        let mut c = sop_core::driving::Car::new(root[0] + distance, -root[2], std::f64::consts::PI);
         c.vx = -14.;
         c
     };
@@ -411,6 +425,22 @@ fn strike(stop:bool,signal_speed:Option<f64>,gantry: bool, lidicka: Option<(f64,
         }
         scene.take_r2_prop_impacts(1).unwrap();
         scene.acknowledge_r2(1).unwrap();
+        if retire {
+            assert!(detached.is_none());
+            assert!(scene.can_retire_sign_post(1, &post, None).unwrap());
+            assert!(post.legs().iter().any(|&leg| scene.sign_queries()(leg, true)));
+            // The first R2 solve has also installed the player's vehicle.
+            let charged = scene.status().shape_reservation_bytes;
+            // A live ticket still requires its validated source.
+            assert!(matches!(scene.prepare_sign_posts(1, &[], &wanted, None,
+                Work::prepare(&cache, &scope, &scratch).unwrap()), Err(Error::ForeignSource)));
+            assert_eq!(cache.reconcile([]).unwrap(), [ticket]);
+            scene.prepare_sign_posts(1, &[], &wanted, None,
+                Work::prepare(&cache, &scope, &scratch).unwrap()).unwrap().publish();
+            assert_eq!(scene.props[0].body.body, body.body);
+            assert_eq!(scene.status().shape_reservation_bytes, charged);
+            return;
+        }
         if detached.is_some() {
             if lidicka.is_none() {
                 break;

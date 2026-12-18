@@ -323,6 +323,17 @@ impl Scene {
         }
         Ok(true)
     }
+    // Same two-tick approach margin as the host's sign_queries, without
+    // building a second sweep index during a post transaction.
+    fn approaching_sign_post(&self, lamp: &Lamp) -> bool {
+        if lamp.is_stop() || lamp.signal_id().is_some() {
+            let [x, _, z] = lamp.root();
+            self.wire_pole_source_interest([x, -z, x, -z])
+        } else {
+            lamp.legs().iter().any(|&leg| self.wire_pole_interested(leg))
+        }
+    }
+
     pub fn prepare_sign_posts<'a>(
         &'a mut self,
         epoch: u64,
@@ -376,7 +387,10 @@ impl Scene {
             if let Some(p) = retained
                 && of(p).is_some_and(|old| Arc::ptr_eq(&old, lamp))
                 && (p.detached || (!sources.iter().any(|s| Arc::ptr_eq(s.descriptor, lamp))
-                    && !self.can_retire_sign_post(epoch, lamp, walker)?))
+                    && (!self.can_retire_sign_post(epoch, lamp, walker)?
+                        || (work.cache.resident(lamp.key().ticket.tile)
+                            .is_none_or(|r| r.ticket != lamp.key().ticket)
+                            && self.approaching_sign_post(lamp)))))
             {
                 continue;
             }

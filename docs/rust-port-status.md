@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1154 Retain approaching signs through a retired tile generation (18 Dec 2026)
+
+R1150A reports stopped at tick 1966 with ForeignSource during post admission. The host retains posts in a two-tick approach sweep wider than the immediate contact test. R2 now recognises that sweep for the exact already-admitted descriptor after loss of its birth ticket. New bodies, replacement rows and current tickets still require source validation. The two actual Home sign tests passed with the local Home fixture, including omitted live source rejection, same body and charge through retirement, impact and release. This is a candidate correction pending beta retest. No qualification.
+
 ## R1153 Align dialogue frame and objective with the TypeScript sample (18 Dec 2026)
 
 R1150A dialogue-1797599605025 and ce295e034 stab-ui-beta-1797599649744 showed both sample lines at 960×640. Pointer advanced Marek and the next action dismissed Officer Nováková. Background weather, spawn, minimap and corner HUD differed. Match the reference frame content box, red objective label and key spacing. Strict native Clippy and shared wasm passed. Repeat matched dialogue and live mission checks. No qualification.
