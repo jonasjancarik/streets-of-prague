@@ -1525,7 +1525,7 @@ impl NativeTraffic {
     }
     pub(crate) fn population_status(&self,world:Option<&impl Ground>)->serde_json::Value{
         let region=self.population_support_region();let point=region.map(|b|[(b[0][0]+b[1][0])*0.5,(b[0][1]+b[1][1])*0.5]);
-        serde_json::json!({"initialized":self.initialized,"complete":self.initial_complete(),"active":self.agents().len(),"remaining":self.batch.as_ref().map(|b|b.remaining),"point":point,"selection_wait":self.batch.as_ref().is_some_and(|b|b.selection.is_some()),"gate":self.pending.as_ref().map(|p|p.gate.map_or("Ground".to_owned(),|g|format!("{g:?}"))),"ground_ready":point.zip(world).map(|(p,w)|traffic_footprint_ready_at(w,p)),"base":point.zip(world).filter(|(p,w)|w.ready(p[0],p[1])).map(|(p,w)|w.grid_at(p[0],p[1]))})
+        serde_json::json!({"initialized":self.initialized,"complete":self.initial_complete(),"active":self.agents().len(),"remaining":self.batch.as_ref().map(|b|b.remaining),"point":point,"pending_kind":self.pending.as_ref().map(|p|p.candidate.kind()),"selection_wait":self.batch.as_ref().is_some_and(|b|b.selection.is_some()),"gate":self.pending.as_ref().map(|p|p.gate.map_or("Ground".to_owned(),|g|format!("{g:?}"))),"ground_ready":point.zip(world).map(|(p,w)|traffic_footprint_ready_at(w,p)),"base":point.zip(world).filter(|(p,w)|w.ready(p[0],p[1])).map(|(p,w)|w.grid_at(p[0],p[1]))})
     }
     /// Resume ONLY the already-drawn initial constructor batch. No mover, timer,
     /// contact, life/refill or world credit is replayed.

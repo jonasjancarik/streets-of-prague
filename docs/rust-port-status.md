@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1141 Share heavy vehicle admission across initial and live traffic (18 Dec 2026)
+
+R1139A cutcheck and cutroad stalled on BodyNotReady with ground ready near 105_21. Initial population queried the ordinary kit for heavy vehicles. Both initial callers and ongoing admission now require the same Rapier R2 and retained heavy bank checks. Expose pending kind in the observer. Preserve the selected draw. Strict native check passed, exact cause and beta retests pending. R1139A also completed the delayed report arrest including GPU recovery, save transfer and a Source-checked v1 migration. No qualification.
+
 ## R1140 Keep crossing guardrails on the recovered upper surface (18 Dec 2026)
 
 Source tileWorker and map/fences select the upper sampler for a whole level-zero guardrail when a segment crosses an underpass section within one metre and the absolute directional projection is at most half its length. Both post heights and lateral repair probes now use the same fitted terrain without underpass sections. Standing mesh and physical panels consume the shared span profile. Parallel rails, explicit decks, landing railings, ordinary fences and hedges keep their existing paths. The pinned beta survey has recovered sections in 105_21 and 124_25 but no qualifying level-zero crossing among 14,595 tiles. Runtime upper-span contact alignment remains unobserved. R1139A 38527ea5 exercised the delayed Start reveal, Czech Setup, paused device recovery, inland walking and paid P2 through 17,347 ticks. The historical police replay reached one star after a delayed witness report, which the immediate-heat observer rejected. Tracker follow-up reviewed 52 previously uncertain entries, with nine wider unknowns remaining. No qualification.

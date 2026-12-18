@@ -298,12 +298,23 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
     }
     Ok(ready)
 }
+// An initial draw is retained across frames. Waiting on the ordinary kit for
+// a truck would hold that draw forever, even after the heavy kit is ready.
+pub(super) fn vehicle_ready(mvp: &Mvp, cycle_ready: bool, heavy_ready: bool, need: sop_core::traffic::VehicleNeed) -> bool {
+    use sop_core::driving::VehicleKind;
+    match need.kind {
+        VehicleKind::FourWheel(class) if class.heavy_road() => heavy_ready,
+        VehicleKind::FourWheel(class) => mvp.traffic_bodies.as_ref().is_some_and(|b| b.get(class).is_some()),
+        VehicleKind::TwoWheel(_) => cycle_ready,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::NativeTraffic,
     motion:&mut native_motion::NativeMotion,parking:Option<&native_parking_registry::Registry>,trams:Option<&mut native_tram_main::Candidate>,bus:Option<&mut native_buses::State>,at:[f64;2],game:&Game,progress:&sop_app::progress::Progress,
     random:&mut sop_core::random::SessionRandom,stream:&Streaming,mvp:&Mvp,
     field:&native_footfall::Prepared,signals:&Arc<sop_world::signals::Source>,renderer:&sop_render::Renderer,
-    cycle_ready:bool,traffic_requested:bool,traffic_factor:f64,stop_waiting:bool,buses:bool,centre:[f64;2],radius:f64,mut pins:Option<&mut support::SupportPins>)->Result<bool> {
+    cycle_ready:bool,heavy_ready:bool,traffic_requested:bool,traffic_factor:f64,stop_waiting:bool,buses:bool,centre:[f64;2],radius:f64,mut pins:Option<&mut support::SupportPins>)->Result<bool> {
     let graph=&stream.navigation.drive;let world=GroundView::new(&mvp.world,Some(stream));
     // Source builds both populations around standAtStart before resume.
     // The prepared save may already refer to a distant point or a car.
@@ -332,7 +343,7 @@ fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::N
         let mut offscreen=|x:f64,y:f64|(x-centre[0]).hypot(y-centre[1])>radius;
         let frame=&mut native_traffic::Frame{game,dt:0.,clock:progress.clock.t,density:native_traffic::Density{graphics:if traffic_requested{traffic_factor}else{0.},country:1.,quiet:false},edges:native_traffic::Candidates::Constructor(&edges, at),offscreen:&mut offscreen,profile:native_traffic::Profile::NativeKnownActors};
         let admission=native_traffic::VehicleAdmission{wardrobe,spare_ejections:crowd.shared_rider_admission(stop_waiting,buses,traffic.mounted_riders()+motion.mounted_riders())};
-        let mut ready=|need:sop_core::traffic::VehicleNeed|match need.kind{sop_core::driving::VehicleKind::FourWheel(c)=>mvp.traffic_bodies.as_ref().is_some_and(|b|b.get(c).is_some()),sop_core::driving::VehicleKind::TwoWheel(_)=>cycle_ready};
+        let mut ready = |need| vehicle_ready(mvp, cycle_ready, heavy_ready, need);
         let mut rng=||random.draw();
         let mut support_error=None;
         let mut support=|bounds|accepted_region(stream,&world,&mut pins,&mut support_error,bounds);
@@ -376,7 +387,7 @@ impl App {
         let random=&mut c.startup_random.as_mut().context("Source candidate RNG absent")?.1;
         bootstrap(crowd,traffic,motion,self.parking.candidate.as_ref().map(|p|&p.registry),c.trams.as_mut(),c.buses.as_deref_mut(),
             self.startup_stock.as_ref().and_then(|stock|stock.foot()).context("initial population pavement")?,c.prepared.game(),c.prepared.progress(),random,stream,mvp,field,signals,&gpu.renderer,
-            self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.traffic,self.population_quality.traffic,self.options.stop_waiting,self.options.buses,centre,radius,self.source_crowd.support.as_mut())
+            self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.rapier_r2 && self.heavy_roads.ready(&gpu.renderer, &stream.cache),self.options.traffic,self.population_quality.traffic,self.options.stop_waiting,self.options.buses,centre,radius,self.source_crowd.support.as_mut())
     }
     pub(super) fn maybe_commit_source_cold_startup(&mut self,target:[f64;2])->Result<()> {
         if self.options.buses && self.source_crowd.cold.is_some() { self.bus_service.check_population(self.gpu.as_deref())?; }
@@ -409,7 +420,7 @@ impl App {
             let f=cold.fresh.as_mut().unwrap();let size=window.inner_size();
             let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,self.overhead_zoom.offscreen_radius(camera.fov,f64::from(size.width.max(1))/f64::from(size.height.max(1)))?);
             if !bootstrap(&mut cold.crowd,&mut f.traffic,&mut f.motion.0,self.parking.candidate.as_ref().map(|p|&p.registry),cold.trams.as_mut(),cold.buses.as_deref_mut(),[f.game.walker.x,f.game.walker.y],&f.game,&cold.progress,&mut cold.random,stream,mvp,field,signals,&gpu.renderer,
-                self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.traffic,self.population_quality.traffic,self.options.stop_waiting,self.options.buses,centre,radius,self.source_crowd.support.as_mut())?{return Ok(false);}
+                self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.rapier_r2 && self.heavy_roads.ready(&gpu.renderer, &stream.cache),self.options.traffic,self.population_quality.traffic,self.options.stop_waiting,self.options.buses,centre,radius,self.source_crowd.support.as_mut())?{return Ok(false);}
             let f=cold.fresh.as_mut().unwrap();
             f.motion.1.refresh_poses_owned_with_cycles(&f.motion.0,&mut f.traffic,&mut f.player.bodies(&mut f.game),&world,&mut f.contacts).map_err(|e|anyhow::anyhow!("Source initial poses: {e:?}"))?;
             Ok(true)

@@ -4928,10 +4928,8 @@ impl App {
             wardrobe,
             spare_ejections: self.city_crowd.as_mut().map_or(0, |c| c.shared_rider_admission(self.options.stop_waiting,self.options.buses,traffic.mounted_riders()+motion.mounted_riders())),
         };
-        let mut vehicle_ready = |need: sop_core::traffic::VehicleNeed| match need.kind {
-            sop_core::driving::VehicleKind::FourWheel(class) => if class.heavy_road(){self.options.rapier_r2&&self.heavy_roads.ready(&gpu.renderer,&stream.cache)}else{mvp.traffic_bodies.as_ref().is_some_and(|b|b.get(class).is_some())},
-            sop_core::driving::VehicleKind::TwoWheel(_) => cycle_ready,
-        };
+        let heavy_ready = self.options.rapier_r2 && self.heavy_roads.ready(&gpu.renderer, &stream.cache);
+        let mut vehicle_ready = |need| native_crowd_main::vehicle_ready(mvp, cycle_ready, heavy_ready, need);
         if !city_resume&&let Some(crowd) = &mut self.city_crowd {
             crowd.prepare_frame(&world)?;
         }
