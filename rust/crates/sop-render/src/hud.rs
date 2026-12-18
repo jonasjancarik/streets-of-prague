@@ -109,7 +109,13 @@ impl HudLayout {
     pub fn row_rect(&self, row: usize) -> Option<[f64;4]> {
         if row >= usize::from(self.rows) || self.columns[row] == 0 {return None;}
         if let Some(p)=self.pause {return Some(p.row(row));}
-        if let Some(b)=self.board {return b.rect(row);}
+        if let Some(b)=self.board {
+            if let Some(d)=self.offer_dock {
+                if d.contains(row) {return d.row_bounds((self.width,self.height),row);}
+                return b.rect(if row==0 {0}else{row+1-d.count()});
+            }
+            return b.rect(row);
+        }
         let [x,y,s]=self.grid();
         let [x,top]=self.offer_dock.map_or([x,y+row as f64*10.*s],|d|d.origin((self.width,self.height),row).map(f64::from));
         let rect=[x,top,(x+self.advance(row,self.columns[row] as usize)).min(f64::from(self.width)),(top+10.*s).min(f64::from(self.height))];
@@ -408,6 +414,10 @@ impl State {
         }else if bars==0. && self.dock.is_none()
             && let Some(board)=board::paint(&mut self.vertices,(width,height),lines,marks.departures,marks.action,&mut self.advances[1]) {
             self.board=Some(board);
+        }else if let Some(dock)=self.dock
+            && let Some(card)=dock.combined(&mut self.vertices,(width,height),lines,self.feedback,&mut self.advances) {
+            self.board=Some(board::Board::Street(card));
+            self.dock=Some(dock.styled());
         }else if bars==0. && self.dock.is_none() && placement.is_none()
             && let Some(card)=street::card(&mut self.vertices,(width,height),lines,marks.street_rows,self.feedback,&mut self.advances) {
             self.board=Some(board::Board::Street(card));
@@ -420,7 +430,7 @@ impl State {
         let overlay = if matches!(self.board, Some(board::Board::Street(_))) {
             Feedback { hurt: self.feedback.hurt, ..Default::default() }
         } else { self.feedback };
-        if placement.is_none(){feedback::append(&mut self.vertices,overlay,width,height,painted_rows-self.dock.map_or(0,OfferDock::count));}
+        if placement.is_none(){feedback::append(&mut self.vertices,overlay,width,height,painted_rows.saturating_sub(self.dock.map_or(0,OfferDock::count)));}
         if placement.is_none() {
             let street = match self.board {
                 Some(board::Board::Street(c)) => Some([(c.right+14.)/width as f32, c.bottom/height as f32]),

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1151 Keep the street card visible during desktop job offers (18 Dec 2026)
+
+R1148A eastclick obs19 exposed the switch back to fixed columns during an offer. The supported desktop layout now combines street gauges, turn information and controls with the separate 460 px offer, measured type, key plates, countdown and actionable decline region. Existing compact and simultaneous-action fallbacks remain. 61 HUD tests, strict native Clippy and shared wasm passed. Live keyboard, pointer, translated text and layout checks pending. No qualification.
+
 ## R1150 Budget the actual R2 tram contact array alongside graph joins (18 Dec 2026)
 
 R1148A 739aa528 eastclick-1797598600977 reached arrest at 14094. Station placement removed the car without the prior wheel fault. At 14435 the transfer failed preparing scatter with 198332061 of 202531740 graph bytes in use. The full-city profile now adds exactly the fixed R2 tram × host car contact storage to the legacy plus worker and World allowances. The same allocation still charges the graph and each prior bound remains enforced. Strict native Clippy and shared wasm passed. Updated the coexistence test but have not run it. Station return and subsequent streaming require replay. No qualification.

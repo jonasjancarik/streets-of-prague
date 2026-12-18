@@ -162,6 +162,7 @@ pub(super) fn card(
     if lines.len()!=2+usize::from(trailing) || !(4..=14).contains(&lines.len()) || w<640. || h<420. {return None;}
     let line=|i:usize|lines[i].as_ref();
     let task=match line(1){
+        ""=>"",
         "J  look for work"|"J  hledat práci"=>&line(1)[3..],
         _=>return None,
     };
@@ -218,7 +219,7 @@ pub(super) fn card(
     let gauges=super::feedback::street(out,extent,feedback,right,34.+face.width(wallet),68.+dy)?;
     right=gauges.right;
     let wallet_offset=dy+gauges.before_wallet;
-    let task_offset=dy+gauges.before_task;
+    let task_offset=dy+gauges.before_task-if task.is_empty(){28.}else{0.};
     let height=105.+task_offset+nav_height+20.*extra as f32;
     let prompt=speed.is_none() && !matches!(verb,"INTERACT"|"AKCE");
     let pw=60.+button.width(verb);
@@ -238,11 +239,13 @@ pub(super) fn card(
         p.text("km/h",face,x+6.,88.,dim);
     }
     p.text(wallet,face,34.,68.+wallet_offset,dim);
+    if !task.is_empty() {
     p.rect([34.,80.+task_offset,right-34.,2.],INK,0.15);
     p.rect([34.,94.+task_offset,19.,17.],INK,0.75);
     p.text("J",body,40.,106.+task_offset,PAPER);
     p.text(task,body,60.,106.+task_offset,dim);
     advances[1][..3].copy_from_slice(&[18,4,4]);
+    }
     let measure=|text:&str,dst:&mut [u8]| {
         let mut x=0f32;
         for (c,a) in text.chars().zip(dst) {
