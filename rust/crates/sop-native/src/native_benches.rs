@@ -42,12 +42,7 @@ impl State {
     /// start. These admitted cells/actor loans cannot become preview owners.
     pub(super) fn retire_for_held_start(&mut self, next_epoch: u64) -> Result<()> {
         ensure!(next_epoch > self.epoch, "bench fresh retirement epoch");
-        self.kept.clear();
-        self.published.clear();
-        self.grid_revision = self.grid_revision.checked_add(1).context("bench retirement revision")?;
-        self.epoch = next_epoch;
-        #[cfg(feature="rapier-physics")]
-        { self.detached_rows=None; }
+        self.retire_grid(next_epoch)?;
         self.error = None;
         self.cold_bytes = 0;
         self.preparation_cpu = None;
@@ -55,6 +50,17 @@ impl State {
         // _metadata. Cumulative transaction history is not a new Scene owner.
         Ok(())
     }
+    fn retire_grid(&mut self, epoch: u64) -> Result<()> {
+        self.grid_revision = self.grid_revision.checked_add(1).context("bench retirement revision")?;
+        self.fixing_revision = self.grid_revision;
+        self.kept.clear();
+        self.published.clear();
+        self.epoch = epoch;
+        #[cfg(feature = "rapier-physics")]
+        { self.detached_rows = None; }
+        Ok(())
+    }
+
     pub fn preparation_cpu_bytes(&self)->Option<usize>{self.preparation_cpu}
     fn reserve_cpu(&mut self,cache:&Cache<PreparedTile>,bytes:usize,message:&'static str)->Result<TemporaryCpu>{
         if let Some(permit)=cache.reserve_temporary_cpu(bytes){Ok(permit)}else{self.preparation_cpu=Some(bytes);anyhow::bail!(message)}
@@ -72,6 +78,11 @@ impl State {
     pub(super) fn read_fixings(&mut self,epoch:u64,scene:&crate::native_physics::Scene)->Result<()> {
         let detached=scene.detached_furniture_rows(epoch)
             .map_err(|e|anyhow::anyhow!("furniture fixing epoch: {e:?}"))?;
+        self.publish_fixings(detached)
+    }
+
+    #[cfg(feature = "rapier-physics")]
+    fn publish_fixings(&mut self, detached: impl IntoIterator<Item = u32>) -> Result<()> {
         let mut rows=[u32::MAX;ROWS];
         let mut n=0;
         for row in detached {
@@ -130,7 +141,7 @@ impl State {
         }).unwrap_or(base)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"error":self.error,"kind":0,"same_prop_pool":ACTORS,"transactions":self.transactions,"cold_construction_bytes":self.cold_bytes,"preparation_cpu_bytes":self.preparation_cpu_bytes(),"published_tiles":self.published,"standing_foot_kick":false,"castor_foot_kick":true,"actor_cpu_bytes":self.kept.iter().map(|k|k._charge.bytes()).sum::<usize>(),"metadata_bytes":self._metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actors":self.kept.iter().map(|k|serde_json::json!({"family":k.source.family(),"row":k.source.row(),"tile":k.source.ticket().tile,"digest":k.source.source_digest(),"detached":k.detached})).collect::<Vec<_>>()})
+        serde_json::json!({"error":self.error,"kind":0,"same_prop_pool":ACTORS,"transactions":self.transactions,"cold_construction_bytes":self.cold_bytes,"preparation_cpu_bytes":self.preparation_cpu_bytes(),"published_tiles":self.published,"standing_foot_kick":false,"castor_foot_kick":true,"actor_cpu_bytes":self.kept.iter().map(|k|k._charge.bytes()).sum::<usize>(),"metadata_bytes":self._metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actors":self.kept.iter().map(|k|serde_json::json!({"family":k.source.family(),"row":k.source.row(),"tile":k.source.ticket().tile,"digest":k.source.source_digest(),"detached":self.released(k.source.row())})).collect::<Vec<_>>()})
     }
     fn prepare_metadata(&mut self,cache:&Cache<PreparedTile>,renderer:&Renderer,model:&PreparedBenches)->Result<()>{
         if self._metadata.is_none() {
@@ -280,16 +291,17 @@ impl State {
         street: bool,
         walker:[f64;2],
     ) -> Result<()> {
+        if self.epoch != epoch {
+            self.retire_grid(epoch)?;
+            // Unlike a held restart, this drops the metadata permit. Release
+            // its vector storage even if the new renderer is still loading.
+            self.kept = Vec::new();
+            self.published = Vec::new();
+            self._metadata = None;
+            self.preparation_cpu=None;self.cold_bytes=0;
+        }
         if !renderer.furniture_benches_ready(model) {
             return Ok(());
-        }
-        if self.epoch != epoch {
-            self.kept.clear();
-            self.published.clear();
-            self.grid_revision = self.grid_revision.checked_add(1).context("bench retirement revision")?;
-            self._metadata = None;
-            self.epoch = epoch;
-            self.preparation_cpu=None;self.cold_bytes=0;
         }
         #[cfg(feature="rapier-physics")]
         if let Some(scene)=physics.police_scene() { self.read_fixings(epoch,scene)?; }
@@ -454,4 +466,29 @@ impl State {
         self.error = None;
         Ok(())
     }
+}
+
+#[cfg(all(test, feature = "rapier-physics"))]
+#[test]
+fn detached_rows_follow_reloaded_tickets_until_scene_retirement() {
+    let mut state = State::default();
+    let ticket = Ticket { tile: sop_world::streaming::TileId(1, 2), generation: 1 };
+    state.published.push(ticket);
+    state.publish_fixings([42, 7]).unwrap();
+    let revision = state.grid_revision();
+    assert!(state.released(42));
+    assert!(!state.released(41));
+
+    let replacement = Ticket { generation: 2, ..ticket };
+    state.published[0] = replacement;
+    state.publish_fixings([7, 42]).unwrap();
+    assert_eq!(state.published_fixings(ticket), None);
+    assert_eq!(state.published_fixings(replacement), Some(revision));
+    assert!(state.released(42));
+
+    state.retire_for_held_start(1).unwrap();
+    assert!(!state.released(42));
+    assert_eq!(state.published_fixings(replacement), None);
+    state.published.push(replacement);
+    assert!(state.published_fixings(replacement).unwrap() > revision);
 }
