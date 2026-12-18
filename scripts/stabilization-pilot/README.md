@@ -112,3 +112,19 @@ The separate R1177A lostcab-1797618775968 receipt recorded its own ownership los
 The pilot saves ownership-loss.json before continuing. It keeps the prior controlled cab, matching slot and generation, contacts, loose poses and following samples in loss-observations.json. Inspect first-after-loss.json, after-loss.jsonl, the final failed-state.json and the traced commands together. A retained input finishes first. Subsequent observations use single neutral frames through the ordinary traced adapter, bounded by three completed frames, sixty attempts and a six-second polling deadline. A held notice alone is provisional. Missing evidence, a wallet change, a reappearing agent or an unexpected exit stays unresolved. Every such attempt ends as an incomplete paid journey. No change to checkpoint validation, trip thresholds or full-world requirements.
 
 See [benchmark.md](./benchmark.md) for paired measurement and exclusion rules.
+
+### R1180A patrol hold
+
+From the repository root with the finished R1180A batch directory in `$batch`, run
+
+```powershell
+node scripts/stabilization-pilot/audit.mjs pilottram "$batch/pilottram-1797619353402" "$batch/pairedtram-1797619642664"
+```
+
+This L1 audit checks the failed pilot's actual police patrol geometry hold against
+the solved R2 step, motion owner and contact witness. It compares all 242 completed
+controls and RNG rows with the independent original and checks that original's
+pending RNG, retry, payout and reload. The original does not supply missing pilot
+frames. Other police waits still fail closed. L2 replay must reproduce the hold
+and its owner on the same input before completion. Neither this audit nor a
+restored continuation qualifies the uninterrupted L3 journey or L4 robustness.
