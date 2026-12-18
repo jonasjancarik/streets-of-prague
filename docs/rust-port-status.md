@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1161 Account for actual native ground display allocations during subdivision (18 Dec 2026)
+
+R1158A line 9 t15watch-1797602683980 reached Malostranské náměstí with three stops served. The police placement waiting at tick 19045 needed 52_66 ticket 553, already visible but refused for collision by ground batch geometry/display overlap. The native kernel now charges existing mesh capacity and witness storage against its prepaid worker phase independently of the raw append cap. Each emission still preflights retained scratch, display growth and witness growth. Shared display reservation and work ceilings unchanged. Seven ground render tests, production Clippy and shared wasm passed. Verify the actual replacement and full shift on beta.
+
 ## R1160 Center display and sound settings and publish mixer button positions (18 Dec 2026)
 
 Nested native pages share the pause surface, measured Inter labels, Bebas values and a close target routed through Escape. Sound adjustment controls publish full 32 px hit spans in both languages. All 64 HUD tests passed including Czech spans across three sizes. Production native Clippy and shared wasm passed. Compare actual pointer operation and clipping against the local ce295e034 reference stab-ui-beta-1797602656762. Native subpages still differ from the original five-tab layout, toggles and sliders.

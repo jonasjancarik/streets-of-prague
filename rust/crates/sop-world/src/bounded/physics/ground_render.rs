@@ -65,7 +65,29 @@ use crate::{ground_subdivision as g, ground_quality::Spacing, road_height::Side}
 type Emit<'a>=dyn FnMut([[f64;3];3],Option<[f64;3]>,usize)->Result<()>+'a;
 #[derive(Clone, Copy)]
 pub(in super::super) enum GroundPicture { None { bytes:usize }, Default { bytes:usize }, Quality { spacing:Spacing, bytes:usize } }
+#[cfg(all(test,not(target_arch="wasm32")))]
+#[test]
+fn dense_ground_kernel_pays_live_mesh_and_witness_before_emission() {
+    use crate::ground_work::Profile::{NativeFullCityCache49, Shared};
+    let mib=1024*1024;
+    let phase=GroundPicture::Quality {spacing:Spacing{fine:4.,flat:8.},bytes:30*mib};
+    let kernel=phase.kernel_budget(NativeFullCityCache49,6*mib,9*mib).unwrap();
+    assert_eq!(kernel.bytes(),15*mib);
+    assert!(phase.kernel_budget(NativeFullCityCache49,6*mib,24*mib+1).is_err());
+    assert!(phase.kernel_budget(NativeFullCityCache49,usize::MAX,1).is_err());
+    assert!(phase.kernel_budget(Shared,0,0).is_err());
+}
+
 impl GroundPicture {
+    // Paid siblings have already been deducted from the worker phase. The
+    // kernel coexists with the live mesh, not a second full display family.
+    // render_witness checks each actual old + new buffer and witness growth
+    // against this same phase including retained kernel bytes before allocation.
+    pub(super) fn kernel_budget(self,profile:crate::ground_work::Profile,witness:usize,mesh:usize)->Result<Self>{
+        if !matches!(self,Self::Quality{..}) { return Ok(self); }
+        let display=if profile==crate::ground_work::Profile::Shared {32*1024*1024} else {mesh};
+        self.remaining(crate::streaming::checked_bytes([witness,display])?)
+    }
     pub(super) fn bytes(self)->usize {match self{Self::None{bytes}|Self::Default{bytes}|Self::Quality{bytes,..}=>bytes}}
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_witness(self,profile:crate::ground_work::Profile,mesh:&mut Mesh,t:[[f64;3];3],color:[f32;3],up:bool,kind:Kind,witness:&mut crate::physics_source::render_ground::Builder,phase:usize,kernel:usize,cancel:Option<&dyn Fn()->bool>)->Result<()>{
@@ -121,10 +143,6 @@ impl GroundPicture {
         let Self::Quality{spacing,bytes}=self else{return Ok(());};
         if input.is_empty(){return Ok(());}
         let remaining=SOURCE_GROUND_WORK.checked_sub(*work).context("ground render remaining work")?;
-        // Source geometry and its real display upload Vec coexist while emitting.
-        // The existing16MiB mesh ceiling bounds both current+growth allocations;
-        // reserve that exact worst construction band BEFORE the kernel allocates.
-        let bytes=bytes.checked_sub(32*1024*1024).context("ground batch geometry/display overlap")?;
         let n=finish(world,input,spacing,bytes,remaining,cache,extra,street,base,cancel,emit)?;
         *work=work.checked_add(n).context("ground render work overflow")?;Ok(())
     }
