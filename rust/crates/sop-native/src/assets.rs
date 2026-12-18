@@ -129,9 +129,20 @@ impl Assets {
             Self::Local(root) => {
                 let mut file = tokio::fs::File::open(local_asset(root, path))
                     .await
-                    .with_context(|| format!("read {}", local_asset(root, path).display()))?
-                    .take((limit + 1) as u64);
-                file.read_to_end(&mut bytes).await?;
+                    .with_context(|| format!("read {}", local_asset(root, path).display()))?;
+                if path.ends_with(".glb") {
+                    // Multiple landmark models share one encoded-input loan.
+                    // Geometric Vec growth can exceed it even when the complete
+                    // set fits. Size against the opened file and reject changes.
+                    let len = usize::try_from(file.metadata().await?.len())?;
+                    ensure!(len <= limit, "asset exceeds byte budget: {path}");
+                    bytes.try_reserve_exact(len)?;
+                    bytes.resize(len, 0);
+                    file.read_exact(&mut bytes).await?;
+                    ensure!(file.read(&mut [0]).await? == 0, "model grew during read: {path}");
+                } else {
+                    file.take((limit + 1) as u64).read_to_end(&mut bytes).await?;
+                }
             }
             Self::Http { base, client } => {
                 let url = base.join(path)?;
@@ -150,6 +161,9 @@ impl Assets {
                         length <= limit as u64,
                         "HTTP asset exceeds byte budget: {url}"
                     );
+                    if path.ends_with(".glb") {
+                        bytes.try_reserve_exact(usize::try_from(length)?)?;
+                    }
                 }
                 while let Some(chunk) = response.chunk().await? {
                     ensure!(
@@ -173,6 +187,27 @@ impl Assets {
 mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
+    #[tokio::test]
+    async fn local_models_use_their_encoded_length_within_the_limit() -> Result<()> {
+        let root = std::env::temp_dir();
+        let name = format!("sop-model-{}-{}.glb", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos());
+        let file = root.join(&name);
+        let source = Assets::Local(root);
+        let data = vec![37u8; 65539];
+        let mut writer = tokio::fs::File::create_new(&file).await?;
+        writer.write_all(&data).await?;
+        writer.flush().await?;
+        drop(writer);
+        let short = source.read_bounded(&name, data.len() - 1).await;
+        let exact = source.read_bounded(&name, data.len()).await;
+        tokio::fs::remove_file(file).await?;
+        assert!(short.is_err());
+        let bytes = exact?;
+        assert_eq!(bytes.capacity(), data.len());
+        assert_eq!(bytes, data);
+        Ok(())
+    }
     #[tokio::test]
     async fn real_http_request_and_status_error() -> Result<()> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;

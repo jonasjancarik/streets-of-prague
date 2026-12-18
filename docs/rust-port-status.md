@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1163 Size encoded model reads to their actual file lengths (18 Dec 2026)
+
+R1160A patroltrace refused the 56_64 landmark family at its aggregate 16 MiB encoded input guard. The thirteen beta home and placed models contain 14612672 bytes, but capacity is charged. Local GLBs now use checked metadata from the opened file and exact allocation with EOF verification. HTTP GLBs reserve the bounded declared length when known. All input and aggregate guards remain. Focused native read test passed including the byte limit. Revisit Old Town Square in both views and verify landmark publication on a later candidate.
+
 ## R1162 Preserve the complete city picture while support returns after custody (18 Dec 2026)
 
 R1160A stationdrive-1797603231371 drove 1588 m across nine tiles and arrested at 12540. After release at Bartolomějská, extraction returned Motion(Unready) after tick 12996. The committed city tail now publishes its complete vehicle set only when presentation support is available, matching refresh admission. No body movement or presentation clocks are replayed. Structural errors still propagate. Production Clippy and shared wasm passed. Native bridge regression type-checked only. Repeat the custody transition and walk through fade in both views.
