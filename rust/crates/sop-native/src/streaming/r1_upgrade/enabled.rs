@@ -275,6 +275,12 @@ impl State {
         companion_span(p.key.scene, p.key.capture, p.scene_expected,
             physics.capture_required(p.key.replacement.old().tile))
     }
+    // A joined replacement stays in Cache::in_flight until its redraw
+    // transaction commits. Only that exact ticket can be driven by redraw.
+    pub(crate) fn awaiting_publication(&self, cache: &Cache<PreparedTile>) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.candidate.is_some()
+            && cache.replacement_current(&p.key.replacement))
+    }
     pub(crate) fn worker_running(&self) -> bool {
         self.pending.as_ref().is_some_and(|p|p.candidate.is_none())
     }

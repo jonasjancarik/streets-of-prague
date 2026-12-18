@@ -953,7 +953,8 @@ impl Streaming {
     // Only wait on work that returns via the event loop. An upgrade with
     // a candidate still needs real redraws for its GPU upload and commit.
     pub(super) fn replay_workers_busy(&self) -> bool {
-        self.cache.counts().pending_jobs != 0 || !self.physics_jobs.is_empty()
+        let joined = usize::from(self.upgrades.awaiting_publication(&self.cache));
+        self.cache.counts().pending_jobs > joined || !self.physics_jobs.is_empty()
             || self.upgrades.worker_running() || self.optional_source_jobs() != 0
             || self.wires.pending_jobs() != 0 || self.shades.pending_jobs() != 0
             || self.tram_rails.pending_jobs() != 0 || self.tram_bed.pending_jobs() != 0

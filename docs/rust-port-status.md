@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1190 Allow joined replacements to reach publication (18 Dec 2026)
+
+L2 pre-boarding proof 0/1 controls, 0 replays, no input or journey. 201.040 s total including timeout. Linked Platnéřská seed 11, clock 133200. Native observer exited on its bounded deadline at publication 3/1024, frame zero, 33295 draws. Diagnostic defect before any comparison with ce295e034. At publication three [54,64] generation 7→78 was CPU-ready with no upload yet. Cache keeps the replacement in flight until the redraw commits it. The diagnostic gate blocked that redraw. R1190 allows only the matching prepared replacement to pump while retaining the final zero-job and quiescence checks. Retest against the same target and independently compare all checkpoint groups. R1189A 8cb049f35 (27ca58b6), beta-1fc762a18d6a, platgatecontrol-1797631466898 bench-ready.json, last.json, native.log and result.json.
+
 ## R1189 Bound the silent replay startup observation (18 Dec 2026)
 
 L1 both Bozděchova map selections arrived and cleared the pin at ticks 2965 and 2966 with two plans each. Both queried again at tick 164. The earlier retained-route obstruction remains unresolved. Initial picture counts differed 55/50, draws diverged at frame 2537 and throttle at 2870. Excluded pair. Ordinary menu to streets through 194 steps and separate UI tour through nine exited cleanly. Mixer capture failed during authenticated neighbor-height preparation at tick 50. Retest the original sequence with bounded capture readiness and compare the actual sound controls. L2 harness 69 offline tests passed. Diagnostic native startup now targets a real publication count, drains worker events and reports committed session draw order by immediate call site. Shared adapters can group multiple consumers. Pending live proof at Platnéřská before boarding and comparison through paid exit. No direct snapshot or speedup.

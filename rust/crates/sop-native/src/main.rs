@@ -11561,7 +11561,7 @@ impl App {
     fn replay_start_ready(&self, target:u64, count:u64, busy:bool) -> bool {
         count == target && !busy && self.physics.ready() && self.presentation_frame_ready
             && self.streaming.as_ref().is_some_and(|s|s.filtering_quiescent()
-                && s.cache.counts().required_missing == 0)
+                && s.cache.counts().pending_jobs == 0 && s.cache.counts().required_missing == 0)
     }
 
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
