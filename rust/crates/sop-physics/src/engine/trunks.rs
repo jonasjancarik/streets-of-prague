@@ -271,7 +271,13 @@ fn car_sweep(car: &sop_core::driving::Car, matrix: DMat4, spin: f64, peer: f64, 
     if coarse > 5. && coarse.is_finite()
         && let Some(bound) = super::hatch::corner_speed(car, matrix)
     {
-        return margin(bound);
+        let radial = margin(bound);
+        if radial > 5. && radial.is_finite()
+            && let Some(travel) = super::hatch::corner_axis_travel(car, matrix)
+        {
+            return travel + margin(0.);
+        }
+        return radial;
     }
     coarse
 }

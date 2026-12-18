@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1158 Enclose spinning chassis corners along standing-contact box axes (18 Dec 2026)
+
+R1153A beta t15shift-1797601185899 served three stops then refused the next batch after tick 26665. Loose garbage truck 8:7 reached 5.024 m radial estimate, 56.63 m/s and 36.27 rad/s. Only on a refused four-wheel radial bound, use the largest world-axis mass-centre translation plus maximum corner chord throughout the tick, saturating at the diameter beyond a half turn. Keep all acceleration, peer and numerical allowances, the 5 m refusal and the real Rapier solve. Both focused geometry tests passed including intermediate truck orientations and an excessive request. Strict production clippy and shared wasm passed. Repeat in game. The cause of the truck speed and spin remains unproven.
+
 ## R1157 Retain already dispatched tile requests during transient support checks (18 Dec 2026)
 
 On R1153A beta t15shift-1797601185899 the stationary wait at Švandovo divadlo accumulated 1149 stale completions before boarding. Demand repeatedly changed from 33 to 28 with jobs in flight. A temporary support filter dropped even the still-wanted loading tickets. Preserve those existing CPU requests only under the existing spare-capacity rules. No optional queue starts or GPU claims, no priority change or pressure override. Seven focused support residency tests passed, with the existing test-only unused reconcile warning. Repeat the timed platform journey and inspect actual ticket turnover. The observation can have additional causes.

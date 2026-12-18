@@ -1566,5 +1566,13 @@ fn spinning_car_sweep_encloses_each_transformed_corner_velocity() {
             }
         }
     }
+    // Exercise a marginal radial refusal like the T15 approach without
+    // substituting a smaller peer allowance or clipping the real sweep.
+    let peer = ((5.024 - 0.05) / DT - bound) / 2.5;
+    assert!(peer > 0.);
+    let refined = car_sweep(&car,m,omega.length(),peer,0.);
+    assert!(refined < 5.);
+    assert!(refined >= super::super::hatch::corner_axis_travel(&car,m).unwrap()
+        + 2.5 * peer * DT + 0.049999);
     assert!(car_sweep(&car,m,omega.length(),300.,0.) > 5.);
 }

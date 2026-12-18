@@ -67,6 +67,25 @@ fn mass_layout(spec: sop_core::vehicle::PhysicalSpec, axles: sop_core::vehicle::
 /// Bound every chassis corner by translation of the mass centre plus
 /// its rotational arc. ExternalMotion stores velocity at the model origin.
 pub(super) fn corner_speed(car: &Car, matrix: glam::DMat4) -> Option<f64> {
+    let (velocity, spin, radius) = corner_motion(car, matrix)?;
+    Some(velocity.length() + spin * radius)
+}
+
+/// A standing-contact box expands along each world axis. For every time
+/// in this tick the centre translates at most |v_i| * DT along axis i.
+/// A point on the chassis moves relative to that centre by at most the
+/// chord of the integrated angle, or the diameter after half a turn.
+/// This also encloses intermediate orientations, not just the end pose.
+pub(super) fn corner_axis_travel(car: &Car, matrix: glam::DMat4) -> Option<f64> {
+    let (velocity, spin, radius) = corner_motion(car, matrix)?;
+    if !velocity.is_finite() || !spin.is_finite() || !radius.is_finite() {
+        return None;
+    }
+    let angle = (spin * super::DT).min(std::f64::consts::PI);
+    Some(velocity.abs().max_element() * super::DT + 2. * radius * (angle * 0.5).sin())
+}
+
+fn corner_motion(car: &Car, matrix: glam::DMat4) -> Option<(glam::DVec3, f64, f64)> {
     let motion = car.external_motion?;
     let chassis = car.four_wheel()?;
     let d = car.dimensions();
@@ -80,7 +99,7 @@ pub(super) fn corner_speed(car: &Car, matrix: glam::DMat4) -> Option<f64> {
         cg.y.abs().max((d.height - cg.y).abs()),
         d.width * 0.5 + cg.z.abs(),
     ).length();
-    Some(velocity.length() + omega.length() * radius)
+    Some((velocity, omega.length(), radius))
 }
 
 fn suspension(spec: sop_core::vehicle::PhysicalSpec, axles: sop_core::vehicle::Axles, d: sop_core::vehicle::Dimensions) -> Result<Suspension, Error> {
@@ -595,6 +614,42 @@ mod tests {
     use super::*;
     use rapier3d_f64::prelude::ColliderBuilder;
     mod parking_approaches { include!("parking_approaches.rs"); }
+    #[test]
+    fn spinning_car_sweep_contains_intermediate_refuse_truck_corners() {
+        use glam::{DMat4, DQuat, DVec3};
+        let profile = sop_core::vehicle::profile(FourWheelClass::Garbage, None).unwrap();
+        let mut car = Car::from_profile(profile, 0., 0., 0.).unwrap();
+        let d = car.dimensions();
+        let chassis = car.four_wheel().unwrap();
+        let (cg, _, _) = mass_layout(chassis.physical_spec, chassis.axles, d);
+        let m = DMat4::from_rotation_y(0.9) * DMat4::from_rotation_z(-0.2);
+        let offset = m.transform_vector3(DVec3::from_array(cg.to_array()));
+        for spin in [0., 36.2667, 210.] {
+            let omega = DVec3::new(1., -3., 2.).normalize() * spin;
+            let v = DVec3::new(-34.5, 0.57, -32.9);
+            car.external_motion = Some(ExternalMotion {
+                owner:1, sequence:1, linear_velocity:[v.x,-v.z,v.y],
+                angular_velocity:[omega.x,-omega.z,omega.y], wheel_rotation:[0.;4],
+                wheel_steering:[0.;4], wheel_contact:[false;4], suspension_length:[0.;4],
+                up:0., sleeping:false, wheel_count:4,
+            });
+            let bound = corner_axis_travel(&car, m).unwrap();
+            for i in 0..=60 {
+                let t = super::super::DT * f64::from(i) / 60.;
+                let rotation = DQuat::from_scaled_axis(omega * t);
+                let translation = (v + omega.cross(offset)) * t;
+                for x in [-d.length/2.,d.length/2.] {
+                    for y in [0.,d.height] {
+                        for z in [-d.width/2.,d.width/2.] {
+                            let r = m.transform_vector3(DVec3::new(x,y,z)) - offset;
+                            let travel = translation + (rotation * r - r);
+                            assert!(travel.abs().max_element() <= bound + 1e-10);
+                        }
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn driver_adjustments_are_transient_and_exclude_unattended_wheels() {
         let (_backend, hatch, car) = fixture();
