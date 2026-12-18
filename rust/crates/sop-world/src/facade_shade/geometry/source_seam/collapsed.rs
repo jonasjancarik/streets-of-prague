@@ -748,17 +748,25 @@ fn independently_clipped_endpoint_requires_one_parameter_for_all_axes() {
 // BOTH remaining edges are subsegments of live triangles. Authenticate
 // those XYZ segments independently, with opposite interiors. Only the
 // exact recorded triangle may contribute to the coverage certificate.
-fn flank(face: Face, apex: usize, end: usize, live: Face) -> bool {
+fn flank(face: Face, apex: usize, end: usize, live: Face) -> Option<[f64;2]> {
     let a = face[apex];
     let b = face[end];
     let c = face[3 - apex - end];
-    (0..3).any(|i| {
+    (0..3).find_map(|i| {
         let p = live[i];
         let q = live[(i + 1) % 3];
         let r = live[(i + 2) % 3];
-        side(a,b,c) * side(a,b,r) < 0.
-            && super::station(p,q,a).is_some()
-            && super::station(p,q,b).is_some()
+        if side(a,b,c) * side(a,b,r) >= 0. {return None;}
+        if super::station(p,q,a).is_some() && super::station(p,q,b).is_some() {
+            return Some([0.,1.]);
+        }
+        // A T junction can subdivide either spoke. Retain only the
+        // interval actually shared in XYZ, never extend the live edge.
+        let u=super::line_station(a,b,p)?;
+        let v=super::line_station(a,b,q)?;
+        let l=u.min(v).max(0.);
+        let h=u.max(v).min(1.);
+        (l<h).then_some([l,h])
     })
 }
 
@@ -798,11 +806,27 @@ pub(in super::super) fn draped_slivers(
                 meter.tick(192)?;
                 let Some(live)=index.source(u)? else {continue;};
                 for (k,slot) in planes.iter_mut().enumerate(){
-                    if slot.is_none() && flank(face,apex,(apex+k+1)%3,live){*slot=Some(j);}
+                    if let Some(span)=flank(face,apex,(apex+k+1)%3,live)
+                        && slot.as_ref().is_none_or(|(_,old): &(usize,[f64;2])|span[1]-span[0]>old[1]-old[0]) {
+                        *slot=Some((j,span));
+                    }
                 }
             }
-            let [Some(a),Some(b)]=planes else {continue;};
-            if a==b {continue;}
+            let [Some((a,u)),Some((b,v))]=planes else {continue;};
+            let lo=u[0].max(v[0]);
+            let hi=u[1].min(v[1]);
+            if a==b || lo>=hi {continue;}
+            if lo>0. || hi<1. {
+                meter.tick(32)?;
+                let origin=face[apex];
+                wedge=Cell::empty(None);
+                for (j,t) in [(1,lo),(1,hi),(2,hi),(2,lo)] {
+                    let end=face[(apex+j)%3];
+                    let at=|k:usize| (end[k]-origin[k]).mul_add(t,origin[k]);
+                    wedge.push([at(0),at(2),0.])?;
+                }
+                if wedge.len<3 || wedge.area().abs()<=super::super::AREA_EPS {continue;}
+            }
             for at in (0..cells.len()).rev(){
                 meter.tick(1)?;
                 if cells[at].winner.is_some(){continue;}

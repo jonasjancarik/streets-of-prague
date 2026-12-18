@@ -10924,9 +10924,9 @@ impl App {
                 self.game_hud.show_stations(None);
             }
             // Use the same live job card as the stop board. Keep the compact
-            // shortcut for narrow windows, touch, gamepads and vehicle controls.
+            // shortcut for narrow windows, touch and gamepads.
             let street_work=idle_work && alongside_work && door.is_none() && phase==Phase::Active
-                && actor==Actor::Foot && !touch_hints && !self.pad.using_pad()
+                && !touch_hints && !self.pad.using_pad()
                 && self.recovery.state.frozen<=0. && gpu.config.width>=640 && gpu.config.height>=420;
             self.game_hud.touch_hints(touch_hints,idle_work);
             let (rows,radio_row) = self.game_hud.street_picture(Input {

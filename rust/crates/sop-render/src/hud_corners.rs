@@ -447,7 +447,9 @@ impl crate::Renderer {
             })
             .with_attribution(s, touch, room)?;
         let board = Corners { fit: Fit::Board, ..c };
-        let c = if s.board.is_some() && c.fit == Fit::Label && !c.touch && touch.is_none()
+        // Only a transit board needs the separate H key. The street
+        // card already owns its controls and save/map targets here.
+        let c = if matches!(s.board,Some(super::super::board::Board::Transit(_))) && c.fit == Fit::Label && !c.touch && touch.is_none()
             && f64::from(c.size[0]) > 640. * c.scale
             && f64::from(c.size[1]) > 400. * c.scale
             && board.vertex_bound() <= room

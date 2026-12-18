@@ -720,3 +720,75 @@ fn raw_road_and_cut_edges_both_require_xyz_agreement() {
     cut[2] = [0., 3., 16.];
     assert!(!matches_cut(road, cut));
 }
+
+// A cut may keep two recorded RoadDrape corners and subdivide one of
+// the two other edges. Prove a single station can generate all three
+// uploaded coordinates. The rounding intervals only locate a witness,
+// never enlarge the footprint. Return the innermost matching station.
+fn cut_station(a: Point, b: Point, p: Point) -> Option<f64> {
+    let (mut lo,mut hi)=(0_f64,1_f64);
+    for k in 0..3 {
+        let v=p[k] as f32;
+        let delta=b[k]-a[k];
+        if delta==0. {
+            if a[k] as f32!=v {return None;}
+            continue;
+        }
+        let edge=|q:f32| ((f64::from(q)+p[k])*0.5-a[k])/delta;
+        let l=edge(v.next_down());
+        let h=edge(v.next_up());
+        lo=lo.max(l.min(h));
+        hi=hi.min(l.max(h));
+    }
+    let at=|t:f64|cast(std::array::from_fn(|k|(b[k]-a[k]).mul_add(t,a[k])));
+    (lo>0. && hi>lo && at((lo+hi)*0.5)==p).then_some(lo)
+}
+
+pub(in super::super) fn retained_edge(
+    index:&GroundIndex<'_>, t:&GroundTriangle, meter:&mut Meter<'_>,
+)->Result<Option<Face>> {
+    use crate::physics_source::{Kind,Provenance};
+    if t.has_source(){return Ok(None);}
+    let Some(layers)=index.bore_layers((t.source_code>>28) as usize) else{return Ok(None);};
+    let mut found=None;
+    for layer in layers {
+        meter.tick(3)?;
+        if layer.level()!=0 || layer.kind()!=Kind::Road || layer.provenance()!=Provenance::RoadDrape {continue;}
+        let o=layer.origin();
+        for ids in layer.triangles() {
+            meter.tick(36)?;
+            let raw=ids.map(|j|{
+                let p=layer.positions()[j as usize];
+                [p[0]+o[0],p[2]+o[2],-(p[1]+o[1])]
+            });
+            let uploaded=raw.map(cast);
+            for i in 0..3 {
+                let Some(j)=t.points.iter().position(|&p|p==uploaded[i]) else{continue;};
+                meter.tick(6)?;
+                for d in [1,2] {
+                    let k=(i+d)%3;
+                    let Some(l)=t.points.iter().position(|&p|p==uploaded[k]) else{continue;};
+                    if j==l {continue;}
+                    meter.tick(96)?;
+                    let (a,b,c)=(raw[i],raw[k],raw[3-i-k]);
+                    let p=t.points[3-j-l];
+                    if side(a,b,c)*side(uploaded[i],uploaded[k],p)<=0. {continue;}
+                    let Some(u)=cut_station(a,c,p) else{continue;};
+                    let inside=std::array::from_fn(|axis|(c[axis]-a[axis]).mul_add(u,a[axis]));
+                    if found.replace([a,b,inside]).is_some(){return Ok(None);}
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+#[test]
+fn cut_station_requires_the_same_interpolation_in_xyz() {
+    let a=[-4219.842537914829,14.618700567099133,-931.6452043368927];
+    let b=[-4221.234729349041,14.60938861227917,-933.5777279712348];
+    let mut p=[-4219.91943359375,14.618185997009277,-931.7520751953125];
+    assert!(cut_station(a,b,p).is_some());
+    p[1]+=0.01;
+    assert!(cut_station(a,b,p).is_none());
+}

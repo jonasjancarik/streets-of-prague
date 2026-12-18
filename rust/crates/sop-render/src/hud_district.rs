@@ -10,13 +10,21 @@ pub(super) fn append(out: &mut Vec<Vertex>, title: Title, width: u32, height: u3
     }
     let em = Font::display(1.);
     let units: f32 = title.text().chars().map(|ch|em.advance(ch)).sum();
-    let size = ((w - 48.) / units).min(if width <= 640 {52.}else{88.});
+    // The later short-screen media rule also applies on wide landscapes.
+    let (anchor,em_max,top,bottom,pad) = if height<=460 {
+        (0.56,52.,14.,18.,40.)
+    } else if width<=640 {
+        (0.22,52.,16.,20.,40.)
+    } else {
+        (0.22,88.,20.,26.,100.)
+    };
+    let size = ((w - 48.) / units).min(em_max);
     let font = Font::display(size);
     let dy = size / 9.;
     let sw = units * size;
     let x = (w - sw) / 2.;
     // CSS anchors the announcement independently of the departure count.
-    let y = h * 0.22 + if width <= 640 { 16. } else { 20. } + title.dy;
+    let y = h * anchor + top + title.dy;
     if size < 12. || out.len() + (3 + 2 * count) * 6 > MAX_VERTICES || y + dy * 12. > h {
         return;
     }
@@ -41,12 +49,11 @@ pub(super) fn append(out: &mut Vec<Vertex>, title: Title, width: u32, height: u3
     };
     let edge = [0.578, 0.018, 0.012];
     let ink = super::board::INK;
-    let pad = if width <= 640 {40.} else {100.};
     quad(
         x - pad,
-        y - if width <= 640 {16.} else {20.},
+        y - top,
         sw + 2. * pad,
-        size + if width <= 640 {53.} else {63.},
+        size + top + bottom + 17.,
         0.,
         [0.007, 0.005, 0.004],
         0.5,
@@ -88,8 +95,14 @@ mod tests {
                 .all(|v| v.normal[1] > 0. && v.normal[1] < 0.51)
         );
         let v = out[0];
-        let anchor = 1. - 2. * (360. * 0.22 + title.dy) / 360.;
+        let anchor = 1. - 2. * (360. * 0.56 + title.dy) / 360.;
         assert!((v.position[1] - anchor).abs() < 1e-6);
+        for (width,height,anchor) in [(960,420,0.56),(640,640,0.22),(960,640,0.22)] {
+            out.clear();
+            append(&mut out,title,width,height,5);
+            let expected=1.-2.*(anchor+title.dy/height as f32);
+            assert!((out[0].position[1]-expected).abs()<1e-6);
+        }
         out.resize(MAX_VERTICES - 12, v);
         append(&mut out, title, 1280, 720, 5);
         assert_eq!(out.len(), MAX_VERTICES - 12);

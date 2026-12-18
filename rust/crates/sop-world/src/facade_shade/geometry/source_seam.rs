@@ -4,7 +4,7 @@ use super::{Cell, GroundTriangle, Meter, Result, cross};
 mod cut_road;
 mod collapsed;
 pub(super) use collapsed::{repair as repair_collapsed,draped_slivers};
-pub(super) use cut_road::repair as repair_cut_road;
+pub(super) use cut_road::{repair as repair_cut_road,retained_edge};
 
 /// A pair of authenticated actual Kerb faces must form the authored quad,
 /// including both complete vertical endpoint columns and the real diagonal.

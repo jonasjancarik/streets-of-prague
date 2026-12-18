@@ -667,7 +667,7 @@ fn cells_with_source(
     };
     if edges.is_some() && let Some((index, _)) = step_index.as_ref() {
         let (cells, area, extra) = restore_source_coverage(
-            current, next, candidates, index, resolve_crossings, meter,
+            current, next, candidates, index, resolve_crossings, false, meter,
         )?;
         seams.0 += cells;
         seams.1 += area;
@@ -748,7 +748,17 @@ fn cells_with_source(
                                             let (n,covered)=source_seam::draped_slivers(current,next,candidates,index,meter)?;
                                             seams.0+=n;
                                             seams.1+=covered;
-                                            recheck(current,meter,n!=0,previous)?
+                                            match recheck(current,meter,n!=0,previous) {
+                                                Err(Error::Uncovered{..})=>{
+                                                    let (cells,area,extra)=restore_source_coverage(
+                                                        current,next,candidates,index,resolve_crossings,true,meter)?;
+                                                    seams.0+=cells;
+                                                    seams.1+=area;
+                                                    charge_refinish(current,meter)?;
+                                                    finish_cells(current,input_ulp,close_quantization,crossings+extra,first.area().abs())?
+                                                }
+                                                other=>other?,
+                                            }
                                         }
                                         other=>other?,
                                     }
@@ -805,7 +815,7 @@ fn overlay_candidate(
     covered_only: bool,
     meter: &mut Meter<'_>,
 ) -> Result<usize> {
-    overlay_footprint(ci, candidates, current, next, resolve_crossings, elide_hidden, covered_only, candidates[ci].points, 0, meter)
+    overlay_footprint(ci, candidates, current, next, resolve_crossings, elide_hidden, covered_only, candidates[ci].points, 0, [0.;2], meter)
 }
 
 // After clipping the actual f32 receivers a narrow cell can be left
@@ -818,7 +828,7 @@ fn overlay_candidate(
 // as recovered area, never a gap between the original triangles.
 fn restore_source_coverage(
     current: &mut Vec<Cell>, next: &mut Vec<Cell>, candidates: &[GroundTriangle],
-    index: &GroundIndex<'_>, resolve_crossings: bool, meter: &mut Meter<'_>,
+    index: &GroundIndex<'_>, resolve_crossings: bool, cuts: bool, meter: &mut Meter<'_>,
 ) -> Result<(usize, f64, usize)> {
     let mut repaired = (0, 0., 0);
     for slot in 0..current.len() {
@@ -826,17 +836,30 @@ fn restore_source_coverage(
         let cell = current[slot];
         if cell.winner.is_some() || current.len() == MAX_CELLS { continue; }
         let start = current.len();
-        current.push(cell);
+        // Clip in the cell's local frame. Rounding each intersection at
+        // city coordinates before checking area loses narrow triangles.
+        // Evaluate heights in world space on the actual final receivers.
+        let origin = [cell.points[0][0],cell.points[0][1]];
+        let mut local = cell;
+        meter.tick(2*cell.len as u64)?;
+        for p in &mut local.points[..cell.len] {
+            p[0]-=origin[0];
+            p[1]-=origin[1];
+        }
+        current.push(local);
         let mut crossings = 0;
         for (ci, t) in candidates.iter().enumerate() {
             meter.tick(1)?;
-            if !t.has_source() { continue; }
+            if !cuts && !t.has_source() {continue;}
             meter.tick(64)?;
-            let Some(points) = index.source(t)? else { continue; };
+            let proof=if t.has_source() {index.source(t)?}
+                else {source_seam::retained_edge(index,t,meter)?};
+            let Some(points) = proof else { continue; };
             let [a,b,c] = points;
             let area = cross([b[0]-a[0], b[2]-a[2]], [c[0]-a[0], c[2]-a[2]]);
             if !area.is_finite() || area.abs() <= AREA_EPS { continue; }
-            crossings += overlay_footprint(ci, candidates, current, next, resolve_crossings, true, false, points, start, meter)?;
+            crossings += overlay_footprint(ci, candidates, current, next, resolve_crossings, true, false,
+                points.map(|[x,y,z]|[x-origin[0],y,z-origin[1]]), start, origin, meter)?;
         }
         let parts = &current[start..];
         meter.tick(1 + parts.len() as u64 * 2)?;
@@ -847,6 +870,13 @@ fn restore_source_coverage(
         {
             current.truncate(start);
             continue;
+        }
+        for piece in &mut current[start..] {
+            meter.tick(2*piece.len as u64)?;
+            for p in &mut piece.points[..piece.len] {
+                p[0]+=origin[0];
+                p[1]+=origin[1];
+            }
         }
         current[slot] = current.pop().ok_or(Error::Invalid)?;
         repaired.0 += 1;
@@ -860,11 +890,14 @@ fn restore_source_coverage(
 fn overlay_footprint(
     ci: usize, candidates: &[GroundTriangle], current: &mut Vec<Cell>, next: &mut Vec<Cell>,
     resolve_crossings: bool, elide_hidden: bool, covered_only: bool,
-    footprint: [[f64;3];3], start: usize, meter: &mut Meter<'_>,
+    footprint: [[f64;3];3], start: usize, origin: [f64;2], meter: &mut Meter<'_>,
 ) -> Result<usize> {
     #[cfg(test)]
     let work_start = meter.work;
     let t = &candidates[ci];
+    let height = |receiver: &GroundTriangle, p: [f64;3]| {
+        plane(receiver, [p[0]+origin[0],p[1]+origin[1],p[2]])
+    };
     let mut crossings = 0;
     next.clear();
     let [a, b, c] = footprint;
@@ -905,7 +938,7 @@ fn overlay_footprint(
                 let mut higher = true;
                 for &p in &overlap.points[..overlap.len] {
                     meter.tick(2)?;
-                    let delta = plane(t, p) - plane(&candidates[old], p);
+                    let delta = height(t, p) - height(&candidates[old], p);
                     if !delta.is_finite() {
                         invalid_plane = true;
                         break;
@@ -977,7 +1010,7 @@ fn overlay_footprint(
                 let mut higher = true;
                 for &p in &inside.points[..inside.len] {
                     meter.tick(1)?;
-                    let delta = plane(t, p) - plane(&candidates[old], p);
+                    let delta = height(t, p) - height(&candidates[old], p);
                     if !delta.is_finite() {
                         return Err(Error::Invalid);
                     }
@@ -991,7 +1024,7 @@ fn overlay_footprint(
                     let mut range = [f64::INFINITY, f64::NEG_INFINITY];
                     for &p in &inside.points[..inside.len] {
                         meter.tick(1)?;
-                        let delta = plane(t, p) - plane(&candidates[old], p);
+                        let delta = height(t, p) - height(&candidates[old], p);
                         range[0] = range[0].min(delta);
                         range[1] = range[1].max(delta);
                     }
@@ -1010,8 +1043,8 @@ fn overlay_footprint(
                     meter.tick(4)?;
                     let p = inside.points[i];
                     let q = inside.points[(i + 1) % inside.len];
-                    let dp = plane(t, p) - plane(&candidates[old], p);
-                    let dq = plane(t, q) - plane(&candidates[old], q);
+                    let dp = height(t, p) - height(&candidates[old], p);
+                    let dq = height(t, q) - height(&candidates[old], q);
                     if dp >= 0. {
                         above.push(p)?
                     }
@@ -1772,6 +1805,12 @@ fn project_streamed(
         Some(edges) => source_seam::repair(current, receivers, &|t| index.source(t), edges, meter)?,
         None => (0, 0.),
     };
+    if source_neighbours && edges.is_some() {
+        let (cells,area,extra)=restore_source_coverage(current,next,receivers,index,resolve_crossings,true,meter)?;
+        seams.0+=cells;
+        seams.1+=area;
+        crossings+=extra;
+    }
     let finished = finish_cells(
         current,
         input_ulp,
@@ -2117,6 +2156,10 @@ fn prepare_internal(
     } else {
         None
     };
+    // A diagnostic replay may report several failing faces in one run.
+    // Keep the first uncovered piece and never publish a partial raster.
+    #[cfg(test)]
+    let mut failures = (0usize, None);
     let mut source_area = 0.;
     for &t in &source.triangles {
         meter.tick(1)?;
@@ -2191,7 +2234,7 @@ fn prepare_internal(
             } else {
                 triangle
             };
-            project_piece(
+            let projected = project_piece(
                 &index,
                 piece,
                 0,
@@ -2256,7 +2299,17 @@ fn prepare_internal(
                 } else {
                     e
                 }
-            })?;
+            });
+            #[cfg(test)]
+            if matches!(projected, Err(Error::Uncovered { .. })) && raster_requested
+                && std::env::var_os("SOP_TRAM_PROOF_DIAG").is_some()
+            {
+                failures.0 += 1;
+                failures.1.get_or_insert_with(|| projected.unwrap_err());
+                if failures.0 >= 16 { return Err(failures.1.unwrap()); }
+                continue;
+            }
+            projected?;
         }
         if edge {
             stats.raster = saved_raster;
@@ -2265,6 +2318,8 @@ fn prepare_internal(
             raster.check_output(vertices.len(), indices.len(), limits)?;
         }
     }
+    #[cfg(test)]
+    if let Some(error) = failures.1 { return Err(error); }
     if (source_area - stats.covered_area - stats.skipped.area - stats.skipped.collapsed_area).abs()
         > 1e-9 * (1. + source_area)
     {

@@ -258,7 +258,9 @@ fn actual_native_receipt_owner_cache_and_complete_rail_bank() {
         owners.len()
     );
     if std::env::var_os("SOP_NATIVE_RASTER").is_some() {
-        let projected = crate::facade_shade::prepare_raster(&source, &owners, Limits::default(), 1024 * 1024 - 2 * std::mem::size_of::<usize>(), &|| false);
+        // Use the same metered cooperative continuation as the native worker.
+        let projected = crate::facade_shade::prepare_tram_sliced(&source, &owners,
+            1024 * 1024 - 2 * std::mem::size_of::<usize>(), &|| false, &|_| std::thread::yield_now());
         eprintln!("ACTUAL_RASTER {:?}", projected.as_ref().map(|p| (p.metrics(), p.retained_bytes(), p.stored_vertices(), p.draw_indices(), p.sources().len(), p.pieces().len(), p.receivers().len(), p.references().len(), p.patches.vertices().len(), p.patches.indices().len())));
         let p = projected.expect("complete real raster preparation and retained input caps");
         assert_eq!(p.sources(), source.triangles);

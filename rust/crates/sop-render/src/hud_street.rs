@@ -112,15 +112,16 @@ impl Panel {
 pub struct Card {
     right: f32,
     controls: [[f32;4];2],
+    speed_height: f32,
     pub(super) occupied_rows: usize,
 }
 
 impl Card {
     pub(super) fn rect(self, row:usize)->Option<[f64;4]> {
         let y=match row {
-            0=>26., 1=>92., 2=>52.,
+            0=>26., 1=>92.+f64::from(self.speed_height), 2=>52.+f64::from(self.speed_height),
             3|4=>return Some(self.controls[row-3].map(f64::from)),
-            i=>120.+20.*(i-5) as f64,
+            i=>120.+f64::from(self.speed_height)+20.*(i-5) as f64,
         };
         Some([34.,y,self.right as f64,y+20.])
     }
@@ -139,25 +140,38 @@ pub(super) fn card(
         _=>return None,
     };
     let (clock,wallet)=line(2).split_once("   ")?;
-    if !clock.contains(':') || wallet.contains(" KM/H") {return None;}
+    if !clock.contains(':') {return None;}
+    let (wallet,speed)=if let Some(row)=wallet.strip_suffix(" KM/H") {
+        let (money,value)=row.rsplit_once("   ")?;
+        if value.is_empty() || !value.bytes().all(|c|c.is_ascii_digit()) {return None;}
+        (money,Some(value))
+    }else{(wallet,None)};
+    let dy=if speed.is_some(){48.}else{0.};
     let action=line(3);
     let (verb,hints)=action.rsplit_once("   P ").or_else(||action.rsplit_once("   H "))?;
     let verb=verb.strip_prefix("E ")?;
-    let controls=&action[action.len()-hints.len()-2..];
+    let controls=if speed.is_some(){action}else{&action[action.len()-hints.len()-2..]};
     let save=lines.get(4).map_or("",AsRef::as_ref);
     // Folding controls removes the Ready row. A notice in its place
     // must not be interpreted as a keyboard shortcut.
-    let folded=controls.starts_with("H ");
+    let folded=action.contains("   H ") && !action.contains("   P ");
     if folded && !save.is_empty() && !(save.contains("F5 ") || save.starts_with("SAV") || save.starts_with("ULO")) {return None;}
     let title=Font::display(22.);
     let face=Font::display(18.);
     let body=Font::body(13.,true);
     let button=Font::body(16.,false);
     let mut right=34.+(title.width(line(0))+12.+face.width(clock)).max(face.width(wallet)).max(26.+body.width(task));
-    for row in &lines[5.min(lines.len())..] {right=right.max(34.+body.width(row.as_ref()));}
+    let dial=Font::display(44.);
+    if let Some(value)=speed {
+        right=right.max(224.).max(40.+dial.width(value)+face.width("km/h"));
+    }
+    for row in &lines[5.min(lines.len())..] {
+        let text=row.as_ref();
+        right=right.max(34.+body.width(text)+if text.starts_with("[<][>]"){36.}else{0.});
+    }
     let extra=lines.len().saturating_sub(5);
-    let height=105.+20.*extra as f32;
-    let prompt=!matches!(verb,"INTERACT"|"AKCE");
+    let height=105.+dy+20.*extra as f32;
+    let prompt=speed.is_none() && !matches!(verb,"INTERACT"|"AKCE");
     let pw=60.+button.width(verb);
     if right>w-210. || height+200.>h || pw>w-32. || body.width(controls).max(body.width(save))>w-60. {return None;}
     let mut p=Painter{out,extent};
@@ -169,11 +183,15 @@ pub(super) fn card(
     p.rect([16.,16.,4.,height],EDGE,1.);
     p.text(line(0),title,34.,43.,INK);
     p.text(clock,face,right-face.width(clock),43.,dim);
-    p.text(wallet,face,34.,68.,dim);
-    p.rect([34.,80.,right-34.,2.],INK,0.15);
-    p.rect([34.,94.,19.,17.],INK,0.75);
-    p.text("J",body,40.,106.,PAPER);
-    p.text(task,body,60.,106.,dim);
+    if let Some(value)=speed {
+        let x=p.text(value,dial,34.,88.,INK);
+        p.text("km/h",face,x+6.,88.,dim);
+    }
+    p.text(wallet,face,34.,68.+dy,dim);
+    p.rect([34.,80.+dy,right-34.,2.],INK,0.15);
+    p.rect([34.,94.+dy,19.,17.],INK,0.75);
+    p.text("J",body,40.,106.+dy,PAPER);
+    p.text(task,body,60.,106.+dy,dim);
     advances[1][..3].copy_from_slice(&[18,4,4]);
     let measure=|text:&str,dst:&mut [u8]| {
         let mut x=0f32;
@@ -185,8 +203,34 @@ pub(super) fn card(
     };
     measure(task,&mut advances[1][3..]);
     for (i,widths) in advances.iter_mut().enumerate().take(lines.len()).skip(5){
-        p.text(line(i),body,34.,134.+20.*(i-5) as f32,INK);
-        measure(line(i),widths);
+        let y=134.+dy+20.*(i-5) as f32;
+        let text=line(i);
+        measure(text,widths);
+        if speed.is_some() && (text.starts_with("[<][>][RADIO] [") || text.starts_with("[<][>][RÁDIO] [")) {
+            // The four controls retain the host's bracket spans. Replace
+            // each bracket with padding whose pixels belong to that key.
+            let mut x=34.;
+            let mut col=0;
+            let mut rest=text;
+            while let Some((label,tail))=rest.strip_prefix('[').and_then(|r|r.split_once(']')) {
+                let end=col+label.chars().count()+1;
+                widths[col]=7;
+                widths[end]=10;
+                measure(label,&mut widths[col+1..end]);
+                let width=widths[col..=end].iter().map(|&v|f32::from(v)).sum::<f32>();
+                p.rect([x,y-14.,width-3.,19.],INK,0.15);
+                p.text(label,body,x+7.,y,INK);
+                x+=width;
+                col=end+1;
+                rest=tail;
+                if col==13 && rest.starts_with(' ') {
+                    x+=f32::from(widths[col]);col+=1;rest=&rest[1..];
+                }
+            }
+            p.text(rest,body,x,y,dim);
+        } else {
+            p.text(text,body,34.,y,INK);
+        }
     }
     if prompt {
         let x=((w-pw)*0.5).floor();
@@ -209,13 +253,30 @@ pub(super) fn card(
         measure(text,&mut advances[3+i][skip..]);
         bounds[i]=[x,y,w-28.,y+20.];
     }
-    Some(Card{right,controls:bounds,occupied_rows:6+extra})
+    Some(Card{right,controls:bounds,speed_height:dy,occupied_rows:6+extra+(dy as usize).div_ceil(20)})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hud::{MAX_ROWS, State, compact_cards};
+    #[test]
+    fn driving_speed_and_radio_share_the_published_controls() {
+        let mut s=State::new();
+        s.stage_street(4,0);
+        let rows=["J  hledat práci","ÚT 13:16   10 000 Kč   47 KM/H",
+            "E VYSTOUPIT   SHIFT ASISTENT   P PAUZA   F1 NÁPOVĚDA   H SKRÝT",
+            "F5 ULOŽIT   N MAPA","[<][>][RÁDIO] [ČRo Vltava]   SHIFT R PŘEDCHOZÍ"];
+        s.update_gameplay("ÚJEZD - PRAIRIE",&rows,960,640,true).unwrap();
+        let layout=s.layout().unwrap();
+        assert_eq!(layout.cell_at(40.,150.),Some((1,0)));
+        for col in [1,4,8,15] {
+            let [l,t,r,b]=layout.span_rect(5,col,col+1).unwrap();
+            assert!(t>=168. && b<200.);
+            assert_eq!(layout.cell_at((l+r)*0.5,(t+b)*0.5),Some((5,col)));
+        }
+    }
+
     #[test]
     fn idle_work_and_keyboard_hints_follow_the_painted_card() {
         for (job,controls,save) in [
