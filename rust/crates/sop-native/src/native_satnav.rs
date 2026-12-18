@@ -735,23 +735,15 @@ mod tests {
         assert_eq!(row.capacity(), 256);
     }
 
-    #[test]
-    fn taxi_job_pin_override_quiet_radius_and_walking_exchange_share_one_card() {
-        // Source satnav.ts pick/update/card. Feed native update both graphs
-        // through a real metadata receipt, including the contact flag used
-        // by the HUD independently of core's current target.
-        struct Street;
-        impl Ground for Street {
-            fn height(&self, _: f64, _: f64) -> f64 { 0. }
-            fn solid(&self, _: f64, _: f64) -> bool { false }
-        }
+    struct Street;
+    impl Ground for Street {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+    }
+
+    fn street_fixture(edges: serde_json::Value) -> (Arc<MapIndex>, Coverage, Navigation) {
         let index = Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"job","size":[400,400],"origin":[0,0],"tile":400,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":400}}"#).unwrap());
         let coverage = Coverage::new(&index);
-        let edges = serde_json::json!([
-            {"id":"a","u":"0","v":"1","pts":[[50,50],[200,50]],"hw":"residential","width":6,"lanes":2},
-            {"id":"b","u":"1","v":"2","pts":[[200,50],[200,200]],"hw":"residential","width":6,"lanes":2,"name":"Říční"},
-            {"id":"c","u":"1","v":"3","pts":[[200,50],[350,50]],"hw":"residential","width":6,"lanes":2}
-        ]);
         let data = serde_json::to_vec(&serde_json::json!({
             "i":0,"j":0,"box":[0,0,400,400],"drive":edges,"walk":edges
         })).unwrap();
@@ -761,6 +753,91 @@ mod tests {
         assert_eq!(nav.complete_metadata(work.prepare(data)).unwrap(),
             crate::navigation::MetadataCompletion::Installed);
         assert!(nav.metadata_ready());
+        (index, coverage, nav)
+    }
+
+    #[test]
+    fn driving_card_advances_before_indicator_on_the_same_retained_line() {
+        use sop_core::indicators::Side::{Left, Right};
+        // Both junctions offer a straight alternative. Single lanes keep
+        // the first approach axis-aligned for exact lead-distance checks.
+        let (index, coverage, nav) = street_fixture(serde_json::json!([
+            {"id":"a","u":"0","v":"1","pts":[[50,50],[200,50]],"hw":"residential","width":6,"oneway":true},
+            {"id":"b","u":"1","v":"2","pts":[[200,50],[200,120]],"hw":"residential","width":6,"oneway":true,"name":"Říční"},
+            {"id":"c","u":"1","v":"3","pts":[[200,50],[350,50]],"hw":"residential","width":6,"oneway":true},
+            {"id":"d","u":"2","v":"4","pts":[[200,120],[350,120]],"hw":"residential","width":6,"oneway":true,"name":"Dlouhá"},
+            {"id":"e","u":"2","v":"5","pts":[[200,120],[200,220]],"hw":"residential","width":6,"oneway":true}
+        ]));
+        let mut game = Game::default();
+        game.driving = true;
+        game.car.x = 50.;
+        game.car.y = 50.;
+        game.car.h = 0.;
+        let mut state = State::default();
+        state.pick(&index, &nav, Goal::new([340., 120.], "Cíl".into()).unwrap()).unwrap();
+        state.update(0., &index, &nav, &coverage, &Street, &game, None, Contact::None);
+        let turns = state.drawn().unwrap().turns();
+        assert_eq!(turns.len(), 2);
+        let (left, right) = (turns[0].at, turns[1].at);
+        let plan = state.plan_serial();
+        let mut sample = |state: &mut State, at: f64| {
+            let p = state.drawn().unwrap().line().at(at);
+            game.car.x = p.x;
+            game.car.y = p.y;
+            game.car.h = p.ang;
+            state.update(0., &index, &nav, &coverage, &Street, &game, None, Contact::None);
+            assert_eq!(state.plan_serial(), plan);
+            assert!((state.station() - at).abs() < 1e-8);
+        };
+        // Remain inside the driver's forward projection window.
+        sample(&mut state, 50.);
+        sample(&mut state, left - 40.);
+        assert_eq!(state.signal(9.99), None);
+        assert_eq!(state.signal(10.), Some(Left));
+        sample(&mut state, left - 35.01);
+        assert_eq!(state.signal(0.), None);
+        sample(&mut state, left - 35.);
+        assert_eq!(state.signal(0.), Some(Left));
+
+        // Source card() and signal() deliberately use different cutoffs.
+        // At 20 m/s the second turn is already within four seconds.
+        for (past, street, turn, side) in [
+            (1.99, "Říční", left, Left),
+            (2., "Dlouhá", right, Left),
+            (11.99, "Dlouhá", right, Left),
+            (12., "Dlouhá", right, Right),
+        ] {
+            sample(&mut state, left + past);
+            assert_eq!(state.signal(20.), Some(side));
+            for (lang, arrow) in [(Lang::En, "↱ Turn right"), (Lang::Cs, "↱ Odboč vpravo")] {
+                let rows = state.rows(&[], lang);
+                assert_eq!(rows[1], street);
+                assert_eq!(rows[2], "Cíl");
+                if turn == right { assert!(rows[0].starts_with(arrow)); }
+                else { assert!(rows[0].starts_with('↰')); }
+                assert_eq!(state.spoken_turn(), Some((plan, turn.to_bits())));
+                assert_eq!(state.signal(20.), Some(side));
+            }
+        }
+        assert_eq!(state.signal(0.), None);
+        state.pick(&index, &nav, Goal::new([320., 50.], "Nový cíl".into()).unwrap()).unwrap();
+        assert!(state.drawn().is_none());
+        assert_eq!(state.signal(20.), None);
+        assert_eq!(state.spoken_turn(), None);
+        assert_eq!(state.rows(&[], Lang::En),
+            ["◎ Drive onto a street to see the way", "", "Nový cíl", ""]);
+    }
+
+    #[test]
+    fn taxi_job_pin_override_quiet_radius_and_walking_exchange_share_one_card() {
+        // Source satnav.ts pick/update/card. Feed native update both graphs
+        // through a real metadata receipt, including the contact flag used
+        // by the HUD independently of core's current target.
+        let (index, coverage, nav) = street_fixture(serde_json::json!([
+            {"id":"a","u":"0","v":"1","pts":[[50,50],[200,50]],"hw":"residential","width":6,"lanes":2},
+            {"id":"b","u":"1","v":"2","pts":[[200,50],[200,200]],"hw":"residential","width":6,"lanes":2,"name":"Říční"},
+            {"id":"c","u":"1","v":"3","pts":[[200,50],[350,50]],"hw":"residential","width":6,"lanes":2}
+        ]));
 
         let mut game = Game::default();
         game.driving = true;
