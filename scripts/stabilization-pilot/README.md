@@ -156,3 +156,66 @@ contact sequences, and an initialized pending scatter with a support region.
 It records this evidence for L2 batch comparison. A loose Original retirement or
 an unspecified population wait remains unsupported. A same-run continuation
 through payout and reload is still required.
+
+### Emergency service continuation
+
+Run `node scripts/stabilization-pilot/audit.mjs jiripilot "$batch/jiripilot-1797621421534"`
+to check the preserved L1 handoff from tile parking to brigade dispatch. The
+R2 scene can advance one step without a completed input or an RNG draw. Require
+the service credit and its runtime credit to agree with the solved contact scope.
+The earlier service must have finished, the later service must still be idle,
+and neither may claim a competing credit. This follows the brigade, ambulance
+and refuse order in ce295e034 main.ts. A hold string alone proves no ownership.
+An absent runtime credit, including a wait before the service starts, fails closed.
+
+L2 compares both responder stamps, the held reason, scope, command and RNG at
+each attempted boundary. Reissue the same input until completion and never save
+a checkpoint inside this pending frame. The failed receipt ends before release.
+The test for subsequent medical ownership and completion uses synthetic data.
+
+### Original car retirement and remaining observer coverage
+
+Run `node scripts/stabilization-pilot/audit.mjs towtram "$batch/samplepilottram-1797622326361"`.
+This L1 audit checks the two manual closures, unpaid accrual, prior presence,
+retirement receipt, body release, completed frame and pending RNG separately.
+The original hatch is a non-tile car. In ce295e034 main.ts lines 3185–3195,
+distance over 600 m triggers removal first. Otherwise a stationary or slow,
+unattended car at least 40 m away and offscreen qualifies after **more than**
+60 seconds, measured in 0.5 s rounds. Here the recorded 60.5 s is consistent
+with towing. The receipt is not a continuous visibility replay. The failed
+journey ends before population resumes. Neither payout nor reload was reached.
+
+#### Native continuation inventory and proposed opt-in observer
+
+The phase order comes from `native_city_continuation.rs` and the retained
+payload checks in `main.rs`. Existing proof applies only to the indicated
+subsets. An unrecognized post-solve wait still fails validation.
+
+| Native phase in order | Evidence today or missing owner |
+| --- | --- |
+| DriverImpact, PlayerAir | Need pending landing and air effects credits, including the active motion stamp for impact |
+| Police | Staged patrol geometry is covered. Other police waits need the selected air, response, officer, car or early credit |
+| Brigade, Medical, Refuse | Covered when retained credits, completed stamps or navigation scope prove ownership. A wait before an inner credit still needs explicit evidence |
+| Cannon | Need cannon credit and retained water input |
+| TramDoors, Tours, Contacts, Fires | Need the contact frame plus the active alighter, tour metadata or support, contact cursor or late fire birth owner. These share a scope, so a navigation hold alone cannot identify the phase |
+| Population | Covered for verified Original removal followed by scatter, or verified pending scatter alone. Other population tails need the population token and life cursor |
+
+Keep pre-solve R2 admission, asset precredit and arrest arrival separate from
+the post-solve city phases. A wait label alone does not establish a retained
+input. No diagnostic should infer an extra completed frame from a scene step.
+
+For integration, expose a versioned `city_continuation` object on opted-in
+Status and capture metadata, null when absent. Populate from live retained
+payloads independently of `r2_consumer_wait`. Include `version`, `phase`,
+`epoch`, `dt`, `r2_scope`, `navigation_scope`, `owner_kind`, `owner_epoch`,
+`owner_dt`, `owner_stamp`, `source_sequence`, `contact_scope`,
+`contact_updated`, `population_pending` and a stable retained input ID tied to
+the effective controls. Distinguish absent fields from unavailable evidence.
+Keep Source sequence independent of scene step across resets. Report conflicting
+owners explicitly. Validate fields against the same native resume preconditions,
+contact receipt and phase order. Record owner-specific cursor or token identity
+for retry comparisons without consuming RNG or exposing memory addresses.
+
+L2 must compare each attempted boundary, including unchanged RNG and zero rows,
+through release against uninterrupted controls. A pending observation is never
+a restorable checkpoint. No observer proposal grants coverage for other phases.
