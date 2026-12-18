@@ -30,7 +30,10 @@ try {
     c.fillStyle='#fff';
     const rows=[];
     let x=0,y=0,line=0;
-    for(const [face,weight,size] of [[0,400,40],[1,400,26],[1,600,26],[2,500,24]]){
+    for(const [face,weight,size] of [[0,400,40],[1,400,26],[1,600,26],[2,500,24],[0,400,88]]){
+      // Bebas Neue shares outlines between cases. Reuse only identical
+      // coverage, keeping the per-character bearing and advance independent.
+      const coverage=new Map();
       c.font=weight+' '+size+'px sop'+face;
       for(let code=32;code<384;code++){
         const ch=String.fromCharCode(code);
@@ -40,7 +43,20 @@ try {
         if(x+w>canvas.width){x=0;y+=line;line=0}
         if(y+h>canvas.height)throw Error('font atlas overflow');
         if(code<127||code>=160)c.fillText(ch,x+l,y+a);
-        rows.push(x,y,w,h,l,a,Math.round(m.width*64),size);
+        const advance=Math.round(m.width*64);
+        if(size===88){
+          const pixels=c.getImageData(x,y,w,h).data;
+          let key=w+'x'+h+':';
+          for(let i=3;i<pixels.length;i+=4)key+=String.fromCharCode(pixels[i]);
+          const match=coverage.get(key);
+          if(match){
+            rows.push(...match,w,h,l,a,advance,size);
+            c.clearRect(x,y,w,h);
+            continue;
+          }
+          coverage.set(key,[x,y]);
+        }
+        rows.push(x,y,w,h,l,a,advance,size);
         x+=w;line=Math.max(h,line);
       }
     }
@@ -52,7 +68,7 @@ try {
     return btoa(s);
   },sources);
   const bytes=Buffer.from(data,'base64');
-  assert.equal(bytes.length,2048*1024+4*352*16);
+  assert.equal(bytes.length,2048*1024+5*352*16);
   const target=resolve(root,'rust/assets/fonts/hud-v1.bin');
   if(process.argv.includes('--check'))assert(readFileSync(target).equals(bytes));
   else writeFileSync(target,bytes);

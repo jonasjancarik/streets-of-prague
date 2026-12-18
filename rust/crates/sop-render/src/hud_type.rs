@@ -3,7 +3,7 @@
 use super::Vertex;
 use wgpu::util::DeviceExt;
 
-const TABLE: usize = 352 * 4 * 16;
+const TABLE: usize = 352 * 5 * 16;
 pub(crate) const BYTES: usize = 2048 * 1024;
 static ATLAS: &[u8; TABLE + BYTES] = include_bytes!("../../../assets/fonts/hud-v1.bin");
 
@@ -76,7 +76,10 @@ impl Font {
     }
 
     pub fn draw_scaled(self, out:&mut Vec<Vertex>, scale:[f32;2], ch:char, origin:[f32;2], color:[f32;3]) {
-        let [x,y,w,h,l,a,_,size]=self.metrics(ch);
+        // Keep layout on the original advances. Only coverage changes for
+        // district names, alerts and other titles larger than the normal bake.
+        let raster = if self.0 == 0 && self.1 >= 52. { Self(4, self.1, self.2) } else { self };
+        let [x,y,w,h,l,a,_,size]=raster.metrics(ch);
         let s=self.1/size;
         for (u,t) in [(0.,0.),(0.,1.),(1.,0.),(1.,0.),(0.,1.),(1.,1.)] {
             out.push(Vertex {
@@ -112,4 +115,20 @@ impl Row {
 
 pub(super) fn supported(ch: char) -> bool {
     matches!(ch,' '..='~'|'\u{a0}'..='ſ'|'’'|'‘'|'“'|'”'|'–'|'—'|'−')
+}
+
+#[test]
+fn large_titles_keep_layout_and_sample_the_full_size_bake() {
+    let title = Font::display(88.);
+    let small = Font::display(40.);
+    let mut out = Vec::new();
+    for ch in "STARÉ MĚSTO · Žižkov".chars() {
+        assert!((title.advance(ch) - small.advance(ch) * 2.2).abs() < 0.001);
+        out.clear();
+        title.draw(&mut out, (960,640), ch, [32.,100.], [1.;3]);
+        let [x,y,w,h,_,_,_,size] = Font(4,88.,0.).metrics(ch);
+        assert_eq!(size,88.);
+        assert!(x+w <= 2048. && y+h <= 1024.);
+        assert_eq!(out[0].normal, [-1.-x/2048.,1.,y/1024.]);
+    }
 }

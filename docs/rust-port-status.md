@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1146 Render district and alert titles at display resolution (18 Dec 2026)
+
+R1144A reports-1797596013429 single witness 2885, one star 3415, GPU recovery at arrest door tick 6508, cuff and escort, station on foot zero heat one arrest 10000 Kč, tick 6972. Multiple simultaneous reports remain to replay. police-cell-eye.png exposed soft edges on the 88px Staré Město title. R1145A c742c41a eastdrive-1797596300248 car entered and started, no ready observer directions to a point 1.1 km away. Held handbrake, no journey credit. Clean exit tick 15808.
+
+Bake an additional 88px Bebas Neue raster in the existing R8 texture. All 1408 original glyph rectangles and their metrics match byte-for-byte, retaining small text and layout. The extra metrics cost 5632 embedded bytes. Atlas regeneration check, 56 filtered HUD tests, strict native and shared wasm passed. New candidate comparison pending, no qualification.
+
 ## R1145 Keep incident counts, health, water and ticket information inside the street panel (18 Dec 2026)
 
 R1144A 9fb3b1d3 ordinary-1797595887294 entered play and walked through tick 202. bachret-1797595934588 showed the mixed-case count after a collision, continued through tick 2752 in dry conditions. witness-1797595731512 received a star with a second report pending, which the single-report observer rejected. R1143A ramptrace-1797595554433 sampled the bicycle drop at ticks 954–989 before ejection at 990. TS ce295e034 stab-ui-beta-1797595699689 agrees on all 36 level-zero heights within 3.4e-9 m. Rider parity is unresolved.
