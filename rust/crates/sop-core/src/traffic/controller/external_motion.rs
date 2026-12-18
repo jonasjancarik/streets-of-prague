@@ -35,6 +35,15 @@ pub struct MotionIntent {
     pub braking: bool,
 }
 impl Agent {
+    /// Source switches the centre offset from lane tangent to axle chord
+    /// at half a wheelbase. On folded connectors that can jump an entire
+    /// vehicle width in one tick. Import the last continuous pose before
+    /// this branch can change, then use ordinary steering and readback.
+    pub fn requires_physical_turn(&self) -> bool {
+        let Some(reference) = heavy_reference(&self.vehicle.car) else { return false };
+        folded_reference(&self.route, reference, self.speed)
+    }
+
     /// A newly constructed Source agent has a real route/speed before its first
     /// ordinary AI update. This read-only initial intent consumes no RNG/time.
     pub fn motion_intent(&self) -> MotionIntent {
@@ -55,6 +64,23 @@ impl Agent {
         })
     }
 }
+pub(super) fn folded_reference(route: &Route, reference: HeavyReference, speed: f64) -> bool {
+    let wb = reference.wheelbase;
+    // A terminal lookahead clamped to the last endpoint is not a bend.
+    let mut remaining = route.legs()[0].start() - route.station();
+    for leg in route.legs() {
+        remaining += leg.end() - leg.start();
+        if remaining >= wb { break; }
+    }
+    if remaining < wb { return false; }
+    let rear = route.lookahead(0.).p;
+    let front = route.lookahead(wb).p;
+    // Both endpoints can move by ds. Heavy acceleration and the allowed
+    // reverse speed are each 1.2 in Traffic.step, at the fixed 60 Hz tick.
+    let ds = (speed + 1.2 / 60.).max(1.2) / 60.;
+    (front.x - rear.x).hypot(front.y - rear.y) <= wb / 2. + 2. * ds
+}
+
 /// Source's segment query can project beyond the lane's trimmed end.
 /// Compare the actual endpoints when choosing between adjacent route legs.
 fn on_leg(leg: &RouteLeg, x: f64, y: f64) -> Projection {

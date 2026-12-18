@@ -1,5 +1,36 @@
 use super::*;
 
+#[test]
+#[ignore = "requires surveyed beta SOP_ACTUAL_PRAHA"]
+fn karmelitska_minibus_transfers_before_source_centre_reversal() {
+    let path = std::path::PathBuf::from(std::env::var_os("SOP_ACTUAL_PRAHA").unwrap());
+    let tile: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(path.join("tiles/51_64.json")).unwrap()
+    ).unwrap();
+    let mut graph = DriveGraph::default();
+    let streets: Vec<crate::network::RawStreetEdge> =
+        serde_json::from_value(tile["drive"].clone()).unwrap();
+    let _batch = graph.add_batch(streets.into_iter().filter(|e|
+        matches!(e.id.as_str(), "21711415>1307142674>0" | "1307142674>4987281921>0")
+    ).collect()).unwrap();
+    let edge = graph.edges().iter().find(|e| e.raw().id == "21711415>1307142674>0").unwrap();
+    let mut choice = RouteChoice { random: &mut || 0.5, pick: None };
+    let mut route = Route::new(&graph, edge.clone(), 0., &mut choice,
+        RouteOptions { main: true, lean: false }, SearchLimits::default()).unwrap();
+    let car = Car::from_profile(crate::vehicle::profile(FourWheelClass::Minibus,None).unwrap(),0.,0.,0.).unwrap();
+    let reference = external_motion::heavy_reference(&car).unwrap();
+    assert!(!external_motion::folded_reference(&route, reference, 7.95));
+    // R1186A line 194, using the surveyed lanes and ce295e034 Route.
+    // The full-speed centre calculation below is diagnostic only.
+    let p = route.advance(&graph, 55.460867296652964, &mut choice).unwrap();
+    let (x,y,_) = heavy_centre(&route,p,reference);
+    assert!((x+4430.275934681258).hypot(y-3077.041191046414) < 1e-7);
+    assert!(external_motion::folded_reference(&route, reference, 7.84));
+    let p = route.advance(&graph, 7.86/60., &mut choice).unwrap();
+    let (nx,ny,_) = heavy_centre(&route,p,reference);
+    assert!(((nx-x).hypot(ny-y)*60. - 294.29766802550125).abs() < 1e-6);
+}
+
 fn actual_graph(tile: &str) -> DriveGraph {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join(format!("../../../public/data/praha_now/tiles/{tile}.json"));

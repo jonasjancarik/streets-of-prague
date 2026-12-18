@@ -173,7 +173,7 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     }
     if !crate::native_physics::ridden::admitted(car){return Err("actual_ridden_profile_physics_unavailable".into());}
     if !kept && let Some(p) = &car.physical && let Err(error) = p.handoff(car) {
-        if v.requires_traffic_body() && matches!(candidate.intent, Some(Intent::Traffic(_))) {
+        if matches!(candidate.intent, Some(Intent::Traffic(a)) if v.requires_traffic_body() || a.requires_physical_turn()) {
             return Err(AdmissionError::Fault(anyhow::anyhow!("R2 cannot import required traffic body {id:?}: {error:?}")));
         }
         if contact {
@@ -242,7 +242,8 @@ impl Plan {
             let kept=old[..retained_len].contains(&Some(id));
             // Take the sealed collection truck and any returning patrol
             // into the next solve even outside the camera square.
-            let required = v.requires_traffic_body() && matches!(candidate.intent, Some(Intent::Traffic(_)));
+            let required = !kept && matches!(candidate.intent, Some(Intent::Traffic(a))
+                if v.requires_traffic_body() || a.requires_physical_turn());
             let initial=required||v.car.requires_external_import()||v.pavement_driver()||matches!(candidate.intent,Some(Intent::Parked))||near&&(v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
             // A detached body can travel beyond every primary. Seed the
             // same transitive closure before any legacy proxy is collected.

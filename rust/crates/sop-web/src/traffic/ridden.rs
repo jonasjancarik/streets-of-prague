@@ -27,20 +27,27 @@ pub(super) fn sources<'a>(
     motion: &'a NativeMotion,
     police:Option<&'a crate::native_police::State>,
 ) -> impl Iterator<Item = ContactCandidate<'a>> {
+    sources_with_agent(traffic, motion, police).map(|(candidate, _)| candidate)
+}
+fn sources_with_agent<'a>(
+    traffic: &'a NativeTraffic,
+    motion: &'a NativeMotion,
+    police: Option<&'a crate::native_police::State>,
+) -> impl Iterator<Item = (ContactCandidate<'a>, Option<&'a sop_core::traffic::Agent>)> {
     traffic
         .agents()
         .iter()
-        .map(|a| ContactCandidate {
+        .map(|a| (ContactCandidate {
             vehicle: a.vehicle(),
             intent: Some(Intent::Traffic(a.motion_intent())),
             loose: false,
-        })
-        .chain(motion.loose().iter().map(|v| ContactCandidate {
+        }, Some(a)))
+        .chain(motion.loose().iter().map(|v| (ContactCandidate {
             vehicle: v.vehicle(),
             intent: None,
             loose: true,
-        }))
-        .chain(police.into_iter().flat_map(|p|p.cars()).map(|c|ContactCandidate{vehicle:&c.vehicle,intent:Some(Intent::Police(c.r2_controls)),loose:false}))
+        }, None)))
+        .chain(police.into_iter().flat_map(|p|p.cars()).map(|c|(ContactCandidate{vehicle:&c.vehicle,intent:Some(Intent::Police(c.r2_controls)),loose:false}, None)))
 }
 pub(super) fn vehicle<'a>(id:CityActorId,traffic:&'a NativeTraffic,motion:&'a NativeMotion,police:Option<&'a crate::native_police::State>)->Option<&'a CityVehicle>{traffic.vehicle(id).or_else(||motion.vehicle(id)).or_else(||police?.vehicle(id))}
 pub(super) fn matrix(v: &CityVehicle, world: &impl Ground) -> Result<[[f64; 4]; 4]> {
@@ -103,6 +110,11 @@ impl State {
         self.plan.values.fill(None);
         self.plan.retired.fill(None);
         let mut counts = 0usize;
+        let required = |c: &ContactCandidate<'_>| {
+            matches!(c.intent, Some(Intent::Traffic(_))) && (c.vehicle.requires_traffic_body()
+                || traffic.agents().iter().find(|a| a.vehicle().id() == c.vehicle.id())
+                    .is_some_and(|a| a.requires_physical_turn()))
+        };
         let select = |out: &mut Plan,
                       c: ContactCandidate<'_>,
                       kept: bool,
@@ -120,7 +132,7 @@ impl State {
                 return Err("actual traffic profile unavailable".into());
             }
             if !kept && car.physical.as_ref().is_some_and(|p| p.handoff(car).is_err()) {
-                if v.requires_traffic_body() && matches!(c.intent, Some(Intent::Traffic(_))) {
+                if required(&c) {
                     return Err("unreconciled required traffic body".into());
                 }
                 return Ok(());
@@ -151,7 +163,7 @@ impl State {
             Ok(())
         };
         let result = (|| -> Result<(), String> {
-            for c in sources(traffic, motion,police) {
+            for (c, agent) in sources_with_agent(traffic, motion, police) {
                 let v = c.vehicle;
                 if Some(v.id()) == owned {
                     continue;
@@ -162,7 +174,7 @@ impl State {
                         && (v.car.y - at[1]).abs() <= 16. + v.car.speed() / 60.
                 });
                 if kept
-                    || v.requires_traffic_body() && matches!(c.intent, Some(Intent::Traffic(_)))
+                    || agent.is_some_and(|a| v.requires_traffic_body() || a.requires_physical_turn())
                     || near
                         && (v.car.cycle_rider().is_some()
                             || v.car.four_wheel().is_some() && c.intent.is_some())
