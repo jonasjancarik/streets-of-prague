@@ -24,8 +24,8 @@ export const fare = metres => {
 export function approach(s) {
   const w = s.game.walker, c = s.taxi.agent;
   assert.equal(s.game.view, 'eye');
-  const angle = Math.atan2(c.y - w.y, c.x - w.x) - w.h;
-  return { throttle: Math.cos(angle), steer: Math.sin(angle) };
+  const angle = Math.atan2(c.y - w.y, c.x - w.x) - w.h - (s.game.orbit_yaw??0);
+  return { throttle: Math.cos(angle), steer: Math.sin(angle), run:true };
 }
 export function boarding(s) {
   assert.equal(s.taxi.state, 'Waiting');

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { clocks, RideObserver } from './meter.mjs';
 import { compareCheckpoint, verifySession } from '../rust-replay-checkpoint.mjs';
 import { version, map, source, tick, session, ready, evidence, traceRows, boundary,
   digest, unresolved, normal, firstDifference } from './oracle.mjs';
@@ -12,7 +13,7 @@ const now = () => performance.now();
 // adapter must project its own state with the same units and actor identities.
 export function sourceSample(config,s,index,inputs,effective) {
   const {walker,driving}=s.game, m=s.taxi_mission.runtime, r=s.trams.runtime;
-  return {version,index,tick:tick(s),clock:s.progress.clock,rng:session(s),
+  return {version,index,...clocks(s),tick:tick(s),clock:s.progress.clock,rng:session(s),
     transit:s.random_streams.transit,entropy:s.random_streams.place_entropy,
     environment:config.environment,world:{map:config.map,start:config.start,profile:config.profile,
       money:s.progress.money,driving,taxi:s.taxi.state,destination:s.taxi.destination,
@@ -32,7 +33,7 @@ export function requireStatus(s) {
 export function initialProjection(s) {
   requireStatus(s);
   const w=s.game.walker;
-  return {clock:s.progress.clock,tick:tick(s),seeded:s.random_streams,
+  return {...clocks(s),clock:s.progress.clock,tick:tick(s),seeded:s.random_streams,
     walker:[w.x,w.y,w.h],money:s.progress.money,build:s.native_build,view:s.game.view,
     physics:s.physics.r2_requested,traffic:digest(s.traffic.poses),crowd:digest(s.crowd.state),
     trams:digest(s.trams.runtime.actors),mission:digest(s.taxi_mission.runtime),
@@ -87,6 +88,8 @@ export async function execute(config, driver, out, journey, baseline=null) {
   }
   mkdirSync(out); // exclusive run directory, never overwrite a failed receipt
   const started=now(), inputs=[], effective=[], marks=[], gaps=[], stages=[];
+  const ride=config.pilot==='taxi'?new RideObserver():null;
+  let padHolds=0;
   let s, first=null, setup=null, stage='initial', attempt=0, sim=0, sampled=0;
   const save=(file,v)=>writeFileSync(join(out,file),JSON.stringify(v)+'\n',{flag:'wx'});
   const log=(file,v)=>appendFileSync(join(out,file),JSON.stringify(v)+'\n');
@@ -95,13 +98,13 @@ export async function execute(config, driver, out, journey, baseline=null) {
   save('manifest.json',config);
   function stageAt(name) {
     stage=name;
-    stages.push({name,tick:s && tick(s),wall_ms:now()-started});
+    stages.push({name,...clocks(s),tick:tick(s),wall_ms:now()-started});
   }
   const mark=(name,state)=>{
     assert(/^[a-zA-Z0-9_-]+$/.test(name));
     save(String(attempt++)+'-'+name+'.json',state);
     const cp=boundary(name,state,inputs,effective);
-    const entry={...cp, worldTick:tick(state), clock:state.progress.clock,
+    const entry={...cp,...clocks(state),worldTick:tick(state), clock:state.progress.clock,
       draws:session(state).draws, commands:inputs.length, samples:effective.length};
     marks.push(entry);
     log('boundaries.jsonl',entry);
@@ -109,7 +112,8 @@ export async function execute(config, driver, out, journey, baseline=null) {
       compareCheckpoint(entry,baseline.marks[marks.length-1]);
   };
   async function call(cmd) {
-    const before=s?.trams?.time?.world_steps;
+    const previous=s?.trams?.time && clocks(s);
+    const before=previous?.worldSteps;
     const mutates=!['status','walk_route','capture'].includes(cmd.op);
     if(mutates) {
       const row={tick:before,cmd};
@@ -123,6 +127,11 @@ export async function execute(config, driver, out, journey, baseline=null) {
     if(cmd.op==='step'||cmd.op==='pad_step') {
       const b=s.batch;
       assert(Number.isInteger(b?.completed) && b.completed>=0 && b.completed<=cmd.count);
+      if(cmd.op==='pad_step' && b.completed===0) {
+        padHolds++;
+        log('pad-holds.jsonl',{stage,cmd,reason:b.reason,previous,...clocks(s),
+          effectiveFrames:effective.length,session:session(s),phase:s.taxi.state});
+      }
       const rows=traceRows(s);
       sim+=rows.length;
       if(config.level==='L2' && rows.length) {
@@ -147,8 +156,19 @@ export async function execute(config, driver, out, journey, baseline=null) {
       gaps.push({stage,op:cmd.op,before,after:tick(s),reason:'no per-step control trace'});
     }
     if(mutates) log('events.jsonl',{stage,op:cmd.op,wall_ms:now()-started,
+      previous,...clocks(s),effectiveFrames:effective.length,
       tick:tick(s),clock:s.progress.clock,rng:session(s),completed:s.batch?.completed,
       reason:s.batch?.reason,phase:s.taxi.state,served:s.taxi_mission.runtime.tram_shift?.served});
+    // Inspect every returned batch, including partial advances and pad replies.
+    const crash=ride?.observe(s);
+    if(crash) {
+      summary.crash=crash;
+      summary.outcome=crash.outcome;
+      summary.cause=crash.cause;
+      save('riding-crash.json',crash);
+      stageAt('riding-crash');
+      throw Error(crash.freeExit ? 'free crash exit before paid arrival' : 'crash exit or wallet mismatch');
+    }
     return s;
   }
   async function step(input,count) {
@@ -214,11 +234,13 @@ export async function execute(config, driver, out, journey, baseline=null) {
     if(config.pilot==='taxi' && s?.taxi?.state==='Off' && s.taxi.note==='Your taxi had an accident on the way')
       summary.outcome=normal;
     summary.failure=error.stack;
-    summary.nextCheck='Reproduce '+stage+' against an uninterrupted trace with matching inputs and RNG';
+    summary.nextCheck=summary.crash?.nextCheck??
+      ('Reproduce '+stage+' against an uninterrupted trace with matching inputs and RNG');
     throw error;
   } finally {
     const total=now()-started;
-    summary.metrics={setup_ms:setup,runtime_ms:setup===null?null:total-setup,
+    summary.metrics={padHolds,effectiveFrames:effective.length,
+      finalTime:s?.trams?.time?clocks(s):null,setup_ms:setup,runtime_ms:setup===null?null:total-setup,
       wall_ms:total,completedSteps:sim,commands:inputs.length,checkpoints:marks.length};
     save('result.json',summary);
   }

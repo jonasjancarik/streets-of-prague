@@ -4,6 +4,7 @@ import { approach, boarding, checkArrival, checkReload, traceRows, fare, boundar
   source, map, version } from './oracle.mjs';
 import { validate, conditions, routeRecord, send, requireStatus } from './session.mjs';
 import { compareRuns, compareSource } from './pilot.mjs';
+import { clocks, crashNote, padSample, RideObserver } from './meter.mjs';
 import { journeys, riding, settlement, persist } from './journeys.mjs';
 import { observeTramShift, selfTestShift } from '../rust-tram-shift-check.mjs';
 import { compareCheckpoint } from '../rust-replay-checkpoint.mjs';
@@ -303,3 +304,80 @@ for(const variant of ['cancel','obstruction','accident']) {
     assert.equal((await journeys.taxi(ctx)).variant,variant);
   });
 }
+
+test('Letná holds repeat the same confirmation, consume no controls and delay release',async()=>{
+  const commands=[],waits=[];
+  const statuses=['preparing','ground','complete','complete'];
+  const call=async cmd=>{
+    commands.push(structuredClone(cmd));
+    const reason=statuses.shift();
+    const batch={completed:reason==='complete'?1:0,reason,controls_draws_state:[]};
+    if(!batch.completed) assert.deepEqual(traceRows({batch}),[]);
+    return {batch};
+  };
+  await padSample(call,1,async ms=>waits.push(ms));
+  await padSample(call,0,async ms=>waits.push(ms));
+  assert.deepEqual(commands.map(c=>c.buttons),[1,1,1,0]);
+  assert.deepEqual(commands[0],commands[1]);
+  assert.deepEqual(commands[1],commands[2]);
+  assert.deepEqual(waits,[100,100]);
+});
+
+test('unexpected or endless pad holds cannot advance, release or hang',async()=>{
+  const wait=async()=>{};
+  let calls=0;
+  await assert.rejects(padSample(async cmd=>{
+    assert.equal(cmd.buttons,1);calls++;
+    return {batch:{completed:0,reason:'ground'}};
+  },1,wait),/pad step held/);
+  assert.equal(calls,600);
+  await assert.rejects(padSample(async()=>({batch:{completed:0,reason:'guard'}}),1,wait),/unexpected pad/);
+  await assert.rejects(padSample(async()=>({batch:{completed:2}}),1,wait),/invalid single pad/);
+  assert.throws(()=>traceRows({batch:{completed:0,controls_draws_state:[[{},0,11]]}}));
+});
+
+function acceleratedTrip() {
+  const agent={...cab,metres:0}, stale={...id,generation:1};
+  const prior={...meter,taxi:{state:'Riding',agent,destination:0,metres:.78,scale:3.4},
+    trams:{time:{world_steps:5566,real_frames:5531}},traffic:{poses:[{id}]}};
+  const end={...meter,taxi:{state:'Off',agent:null,note:crashNote},
+    trams:{time:{world_steps:6074,real_frames:5651}},traffic:{poses:[{id:stale}]},
+    motion:{poses:[{id:stale,loose:true},{id,loose:true}]},
+    physics:{r2:{contacts:[{source:stale,key:'stale'},{source:id,key:{Tram:{id:133,part:2}}}]}}};
+  const watch=new RideObserver();
+  watch.observe(meter);
+  watch.observe(prior);
+  return {watch,prior,end};
+}
+
+test('accelerated agent loss preserves identity and free exit without paid credit',()=>{
+  const {watch,prior,end}=acceleratedTrip();
+  const result=watch.observe(end);
+  assert.equal(result.outcome,'normal gameplay supported by TypeScript');
+  assert.equal(result.cause,'unresolved pending evidence');
+  assert(result.freeExit && result.lost && !result.paidJourney);
+  assert.deepEqual(result.before.taxi,prior.taxi);
+  assert.deepEqual(result.after.loose.id,id);
+  assert.deepEqual(result.after.contacts.map(c=>c.key),[{Tram:{id:133,part:2}}]);
+  assert.equal(result.after.realFrames-result.before.realFrames,120);
+  assert.equal(result.after.worldSteps-result.before.worldSteps,508);
+  assert.throws(()=>settlement(prior,end,meter.progress.money),/riding crash/);
+  assert.throws(()=>clocks({trams:{time:{world_steps:6074}}}));
+});
+
+test('debit, stale crash notice and retained ownership cannot establish normal free exit',()=>{
+  const {watch,end}=acceleratedTrip();
+  assert.throws(()=>new RideObserver().observe(end),/without prior/);
+  const charged=watch.observe({...end,progress:{money:9909}});
+  assert(!charged.freeExit && !charged.paidJourney);
+  assert.equal(charged.outcome,'unresolved pending evidence');
+  const present=watch.observe({...end,traffic:{poses:[{id}]}});
+  assert.equal(present.lost,false);
+  assert.equal(present.outcome,'unresolved pending evidence');
+  assert.equal(watch.observe({...end,taxi:{...end.taxi,note:'Zipp   45 Kč   Arrived'}}),undefined);
+});
+
+test('Letná strafe tracks orbit-relative heading and uses the original run input',()=>{
+  const v=approach({...meter,game:{...foot,orbit_yaw:Math.PI/2}});
+  assert(v.run && Math.abs(v.steer)<1e-8 && v.throttle===1);
+});
