@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R1193 Repeat a paid taxi journey from synchronized startup (19 Dec 2026)
+
+R1192A 6a019a4fa c064865f on beta-1fc762a18d6a, L2 platultracontrol-1797635539454 vs platultrareplay-1797635986173, -1797636080062, -1797636512017. Local r1192a-playable-batch/ultra-proof-v1.json and trial/ traces.
+
+L2 fixed Ultra 500 m, only stored female-adult-08 preference, linked Start and Setup, seed 11, 133200 clock, 1024 startup publications. Control and 2/3 independent replays exactly matched all eight boundaries and five full tapes including 7050 commands, 7048 attempts, 7009 effective frames. Zipp 13:1 t1553 before boarding, RNG 1688557 draws state 1112496917, matching draw order and pad, 109 colliders, navigation 41, no pending work. Seated t1589, Staroměstské náměstí t1650, Original retirement t6111 cleared after ACK, paid 50 Kč once after 230.8 m at t7884, balance 9950 through t8004. Known-start replay only. No direct snapshot, matched TS runtime, speedup or ordinary L3 credit.
+
+Setup/prefix/continuation/total seconds control 74.595/76.730/286.985/439.699. First replay rejected before input at CPU bytes 3319954668 vs 3367163943 (63.365 setup, 64.596 total), difference equals one [55,64] generation 1 recipe. Cause unresolved. Then 63.201/75.284/282.904/422.594 and 63.255/75.825/284.513/424.766. Total 1351.655 s including rejection. Auto t1740 hold remains separate, no same-tick control sample.
+
+Integrated spoken turn invalidation and job handoff tests through 71fc9861a after the frozen build. Verify both languages, zooms, pin override, clear, repick and exchange. Offline diagnostic tests 86/86 through 4208607e1.
+
 ## R1192 Release the completed Original retirement wait and integrate bounded guidance (19 Dec 2026)
 
 Stored Character only, no game saves, fixed launch and genuine Start/Setup. Auto control paid 50 Kč once, stable through 4613 (setup/prefix/continuation/total 59.708/75.290/120.054/256.199 s). Replay 58.836/74.700/4.559/139.202 matched through destination including seated revision 335. At 1740 replay held for parking while control reached 1744. Replay switched Ultra→High, 500→400 m. Causality remains open. Including the picker series, three matches of three preboarding prefixes, zero paid replay completions. No snapshot or speedup.
