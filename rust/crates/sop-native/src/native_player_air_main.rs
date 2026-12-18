@@ -250,7 +250,7 @@ pub(super) fn contacts(
     state: &mut State,
     physics: &mut native_physics_main::State,
     host: &mut impl native_motion::HostBodies,
-    traffic: &mut native_traffic::NativeTraffic,
+    (traffic, parked): (&mut native_traffic::NativeTraffic, Option<&dyn native_motion::RestingBodies>),
     motion: &mut native_motion::NativeMotion,
     world: &impl sop_core::play::Ground,
     scope: (u32, [f64; 2]),
@@ -297,12 +297,31 @@ pub(super) fn contacts(
             .map_err(|e| anyhow::anyhow!("actual aircraft Source car ordering: {e:?}"))?;
         // Validate every real chosen owner/support before this aircraft's first
         // effect. The shared sparse product was reserved before the sole solve.
-        for &car_key in &state.contact_keys {
+        let mut active = 0;
+        for index in 0..state.contact_keys.len() {
+            let car_key = state.contact_keys[index];
             let body = host.body(car_key);
             let vehicle = match car_key {
                 CarKey::City(id) => motion.vehicle(id).or_else(|| traffic.vehicle(id)),
                 _ => None,
             };
+            // The frozen spatial query includes dormant parking. Check the
+            // actual registry pose before excluding a separated pair. Never
+            // apply an effect to the frozen snapshot or a second car owner.
+            if body.is_none() && vehicle.is_none() && let CarKey::City(id) = car_key
+                && traffic.parked_capsule(id).map_err(|e|anyhow::anyhow!("aircraft parking membership: {e:?}"))?.is_some()
+            {
+                let parked_body = parked.context("aircraft parking registry")?
+                    .resting_body(id).map_err(|e|anyhow::anyhow!("aircraft parking owner: {e:?}"))?
+                    .context("aircraft current parked car")?;
+                let matrix = parked_body.transform.context("aircraft parked car transform")?
+                    .render_matrix_f64().to_cols_array_2d();
+                anyhow::ensure!(physics.player_air_car_contact(u64::from(epoch), key, Some(id),
+                    air, parked_body.car, matrix)?.is_none(), "aircraft contact requires active parked car");
+                continue;
+            }
+            state.contact_keys[active] = car_key;
+            active += 1;
             let (car, support) = body
                 .map(|b| (b.car, b.support))
                 .or_else(|| vehicle.map(|v| (&v.car, &v.support)))
@@ -323,6 +342,7 @@ pub(super) fn contacts(
                 matrix,
             )?;
         }
+        state.contact_keys.truncate(active);
         for &car_key in &state.contact_keys {
             let hosted = host.body(car_key).is_some();
             let body = host.body(car_key);

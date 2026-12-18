@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1130 Resolve dormant parking during aircraft contact validation (18 Dec 2026)
+
+R1129A verified the pause close click and recovery. Tram 12, P2, controller refocus and Bachova damage handoff repeated. Zítkovy sady helicopter flew north past Palackého náměstí before the aircraft car lookup failed after the tick 962 poll. The frozen spatial query also returns dormant parking. Both contact callers now provide the live registry. Validate those poses with the original contact test before compacting separated pairs in order. Actual impacts still require an active physical owner. Strict native check passed. Repeat flight, bailout, low contact and skyline verification pending.
+
 ## R1129 Add the pause close control and match settings button typography (18 Dec 2026)
 
 R1128A beta Ve Smečkách courier completed at 937 ticks, 10,167 Kč and one job persisted into a fresh process. Touch entry, exit and paused device recovery at tick 227 worked. Officer approach still obstructed. Compared 960×640 pause with ce295e034. Added the Inter close glyph and matching Resume hit area plus 16 px Bebas Neue button tracking, borders and fill. The native action list still differs from Source settings tabs. Strict native and WebAssembly checks passed and six test targets compiled. Pointer, scaling and keyboard retests pending.

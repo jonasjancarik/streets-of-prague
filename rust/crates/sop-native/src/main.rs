@@ -5697,7 +5697,7 @@ impl App {
                                 }
                             }
                             #[cfg(feature="rapier-physics")]
-                            if self.options.player_helicopters {native_player_air_main::contacts(&mut self.player_air,&mut contact_physics.borrow_mut(),host,traffic,motion,&world,(self.scene_epoch,at)).map_err(|error|{tracing::error!(%error,"actual aircraft contact phase");native_motion_bridge::Error::BeforeContacts})?;}
+                            if self.options.player_helicopters {native_player_air_main::contacts(&mut self.player_air,&mut contact_physics.borrow_mut(),host,(traffic,parked.as_deref().map(|p|p as &dyn native_motion::RestingBodies)),motion,&world,(self.scene_epoch,at)).map_err(|error|{tracing::error!(%error,"actual aircraft contact phase");native_motion_bridge::Error::BeforeContacts})?;}
                             Ok(())
                         },
                         |input,host,traffic,motion,event|{
@@ -5770,7 +5770,7 @@ impl App {
                 }
             } else {
                 #[cfg(feature="rapier-physics")]
-                if self.options.player_helicopters {native_player_air_main::contacts(&mut self.player_air,&mut contact_physics.borrow_mut(),&mut bodies,traffic,motion,&world,(self.scene_epoch,at))?;}
+                if self.options.player_helicopters {native_player_air_main::contacts(&mut self.player_air,&mut contact_physics.borrow_mut(),&mut bodies,(traffic,self.parking.live.as_deref().map(|p|p as &dyn native_motion::RestingBodies)),motion,&world,(self.scene_epoch,at))?;}
                 bridge
                     .collide_owned_without_cycles_with_parked(motion, traffic, &mut bodies, &world, self.parking.live.as_deref().map(|r|r as &dyn native_motion::RestingBodies))
                     .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
