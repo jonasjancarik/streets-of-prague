@@ -24,7 +24,10 @@ impl State {
                 return None;
             }
             let columns = self.lines[row].trim_end().chars().count();
-            let [_,right,top]=meter.unwrap_or([16,(16 + columns as u32 * 12).min(width),30 + row as u32 * 20]);
+            let [_,right,top]=meter.unwrap_or_else(||{
+                let pixels=self.advances[row][..columns].iter().map(|&w|u32::from(w)).sum::<u32>();
+                [16,(16+pixels).min(width),30+row as u32*20]
+            });
             if columns == 0 || right <= left || top + 2 > height {
                 return None;
             }
@@ -84,7 +87,7 @@ fn offer_updates_preserve_the_text_and_pointer_revision() {
         let meter = &state.vertices[base..];
         assert_eq!(meter.len(), 12);
         let px = (meter[8].position[0] + 1.) * 480.;
-        assert!((f64::from(px) - x - (end - x) * fraction).abs() < 0.001);
+        assert!((f64::from(px) - x - ((end - x) * fraction).round()).abs() < 0.001);
         assert!(meter.iter().all(|v| {
             let py = f64::from(1. - v.position[1]) * 320.;
             py >= bottom - 2.001 && py <= bottom + 0.001

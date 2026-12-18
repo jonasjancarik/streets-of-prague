@@ -64,9 +64,9 @@ fn menu_cover(out: &mut Vec<Vertex>, width: u32, height: u32, right: f32, bottom
     out.rotate_right(added);
 }
 
-fn metrics(width: u32, height: u32) -> (f32, f32, f32) {
+pub(super) fn metrics(width: u32, height: u32) -> (f32, f32, f32) {
     let (w, h) = (width as f32, height as f32);
-    let u = (w * 0.005625).min(h * 0.01);
+    let u = (w * if w>=0.8*h && w<=1.5*h {0.007}else{0.005625}).min(h * 0.01);
     let slack = (h - 100. * u).max(0.);
     (0.05 * w, 6. * u + 0.25 * slack, 13. * u)
 }
@@ -194,16 +194,16 @@ impl State {
             || panel.origin[1] < 0.
             || !panel.scale.is_finite()
             || !plan(lines, width, height)
-                .is_ok_and(|p| p.vertices + COVER_VERTICES + MAX_TITLE_VERTICES + 6 * lines.len() <= MAX_VERTICES)
+                .is_ok_and(|p| p.vertices + COVER_VERTICES + MAX_TITLE_VERTICES + 240 + 6 * lines.len() <= MAX_VERTICES)
         {
             return self.update_at(lines, width, height, None);
         }
         self.start_mode(Some(cs));
         let changed = self.update_text(lines, width, height, Some(panel), false)?;
         if changed {
-            let right = panel.origin[0] + (cols as f32 * 6. + 4.) * panel.scale;
-            let bottom = panel.origin[1] + (lines.len() as f32 * 10. + 3.) * panel.scale;
-            menu_cover(&mut self.vertices, width, height, right, bottom);
+            if let Some([_,_,right,bottom])=self.status.panel {
+                menu_cover(&mut self.vertices, width, height, right, bottom);
+            }
             self.status.vertices = self.vertices.len();
         }
         Ok(changed)
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn bilingual_title_and_rebased_hits_share_the_accepted_panel() {
         let mut s = State::new();
-        let mut lines = vec!["A".repeat(48); 22];
+        let mut lines = vec!["◎".repeat(48); 22];
         assert_eq!(
             s.update_start(&lines, 960, 640, false,[1.;2]),
             Err(HudRejection::VertexBudget)

@@ -46,6 +46,7 @@ pub(crate) fn upload(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::BindGroup {
 #[derive(Clone, Copy)]
 pub(super) struct Font(usize, f32, f32);
 impl Font {
+    pub fn poster(size:f32,spacing:f32)->Self { Self(0,size,spacing*size) }
     pub fn display(size: f32) -> Self { Self(0, size, size * 0.04) }
     pub fn chip(size: f32) -> Self { Self(0, size, size * 0.05) }
     pub fn body(size: f32, bold: bool) -> Self { Self(if bold { 2 } else { 1 }, size, 0.) }
@@ -101,7 +102,7 @@ impl Row {
         let mut widths = [0; super::MAX_COLUMNS];
         let mut x = 0_f32;
         for (w, c) in widths.iter_mut().zip(text.chars()) {
-            let advance = if fixed { 12. } else { font.advance(c) };
+            let advance = if fixed || !supported(c) { 12. } else { font.advance(c) };
             *w = ((x + advance).round() - x.round()).max(1.) as u8;
             x += advance;
         }

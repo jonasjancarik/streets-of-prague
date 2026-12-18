@@ -15,6 +15,8 @@ mod notice;
 mod district;
 #[path="hud_start.rs"]
 mod start;
+#[path="hud_poster_menu.rs"]
+mod poster_menu;
 #[path="hud_feedback.rs"]
 mod feedback;
 #[path="hud_street.rs"]
@@ -91,7 +93,7 @@ impl HudLayout {
         [f64::from(p.origin[0])+3.*scale,f64::from(p.origin[1])+scale,scale]
     }
     fn advance(&self, row: usize, n: usize) -> f64 {
-        let scale=self.grid()[2];
+        let scale=if matches!(self.board,Some(board::Board::Start(_))) {2.}else{self.grid()[2]};
         if self.advances[row].iter().all(|&w|w==0) {return n as f64 * 6. * scale;}
         self.advances[row][..n.min(MAX_COLUMNS)].iter().map(|&x|f64::from(x)).sum::<f64>()*scale/2.
     }
@@ -111,7 +113,10 @@ impl HudLayout {
     }
     pub fn cell_at(&self, x:f64,y:f64)->Option<(usize,usize)> {
         let [_,top,s]=self.grid();
-        if !x.is_finite()||!y.is_finite()||y<top {return None;}
+        if !x.is_finite()||!y.is_finite(){return None;}
+        if let Some(board::Board::Start(m))=self.board {
+            for i in 6..16 {let [l,t,r,b]=m.rect(i)?;if (l..r).contains(&x)&&(t..b).contains(&y){return Some((i,3));}}
+        }else if y<top{return None;}
         if self.pause.is_some_and(|p|p.close_hit(x,y)) {
             return Some((4,3));
         }
@@ -123,7 +128,7 @@ impl HudLayout {
         if self.advances[row].iter().all(|&w|w==0) {return Some((row,((x-left)/(6.*s)).floor() as usize));}
         let mut edge=left;
         for (i,&w) in self.advances[row].iter().take(self.columns[row] as usize).enumerate() {
-            edge+=f64::from(w)*s/2.;
+            edge+=f64::from(w)*if matches!(self.board,Some(board::Board::Start(_))) {1.}else{s/2.};
             if x<edge{return Some((row,i));}
         }
         self.pause.filter(|_|(4..=12).contains(&row)).map(|_|(row,3))
@@ -360,7 +365,10 @@ impl State {
         self.dock=plan.dock;
         self.board=None;
         self.pause=if placement.is_none() && self.start.is_none() && bars==0. {pause::Panel::fit(lines,width,height)} else {None};
-        if self.start.is_some() {
+        if self.start.is_some() && let Some(menu)=poster_menu::Menu::fit(lines,width,height) {
+            menu.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
+            self.board=Some(board::Board::Start(menu));
+        }else if self.start.is_some() {
             let mut rows=["";MAX_ROWS];
             for (dest,line) in rows.iter_mut().zip(lines).skip(1){*dest=line.as_ref();}
             let rows=&rows[..lines.len()];
@@ -390,6 +398,7 @@ impl State {
         }
         self.transit = transit;
         self.status.panel=placement.map(|p|{
+            if let Some(board::Board::Start(menu))=self.board {return menu.bounds();}
             let ratio=p.scale/SCALE;
             for v in &mut self.vertices{
                 let x=(v.position[0]+1.)*width as f32/2.;let y=(1.-v.position[1])*height as f32/2.;
@@ -822,8 +831,12 @@ mod tests {
                 let nav = state.layout().unwrap().row_rect(2);
                 state.stage_action(rows.len(), Some(station.chars().count()));
                 state.update_gameplay("", &rows, 960, 640, transit).unwrap();
-                assert_eq!(right(&state), 18 + 12 * keys.chars().count() as u32);
-                assert!(original >= right(&state) + 12 * station.chars().count() as u32);
+                let label=typeface::Font::body(13.,true);
+                let key_width=label.width(&rows[1]).round() as u32-label.width(&format!("{station}   ")).round() as u32;
+                let station_width=label.width(station).floor() as u32;
+                let card=18+12*(key_width+6).div_ceil(12);
+                assert_eq!(right(&state),card);
+                assert!(original+12>=right(&state)+station_width);
                 assert_eq!(state.layout().unwrap().row_rect(2), nav);
                 let upper = state.vertices().iter().filter(|v| v.position[1] > 0.).count();
                 assert_eq!(upper, plan(&["PRAHA", keys, "N MAP"],960,640).unwrap().vertices + 12);
@@ -902,8 +915,8 @@ mod tests {
         assert_eq!(state.vertices().len(),original.len());
     }
     #[test]
-    fn preexisting_glyphs_preserve_both_original_snapshots() {
-        // Captured before accents, retention, percent, the menu cursor, the
+    fn atlas_glyphs_preserve_both_text_snapshots() {
+        // Atlas geometry for the two original strings from before accents, the
         // star and the Settings/dialog punctuation. Keep their old blank cells
         // in this frozen compatibility fixture.
         assert_ne!(glyph('%').body, [0; 7]);
@@ -920,22 +933,18 @@ mod tests {
                         })
                         .collect::<String>(),
                 ],
-                5772,
-                [
-                    182, 130, 241, 214, 172, 20, 44, 166, 14, 93, 107, 4, 100, 128, 143, 237, 90,
-                    184, 224, 183, 191, 51, 158, 76, 31, 88, 83, 180, 147, 57, 225, 171,
-                ],
+                486,
+                [90, 177, 3, 83, 136, 181, 52, 118, 74, 126, 216, 36, 132, 188, 195, 225,
+                 204, 3, 67, 85, 46, 99, 28, 244, 186, 44, 197, 190, 56, 30, 237, 151],
             ),
             (
                 vec![
                     "BUSES FROM MALOSTRANSKE NAMESTI".into(),
                     "194 FLORENC 12:08 SCHEDULED".into(),
                 ],
-                4830,
-                [
-                    208, 64, 48, 244, 58, 75, 133, 60, 255, 134, 108, 188, 150, 178, 208, 238, 155,
-                    134, 153, 229, 212, 38, 218, 136, 89, 135, 95, 206, 54, 127, 175, 189,
-                ],
+                318,
+                [35, 74, 147, 59, 58, 226, 121, 230, 75, 196, 14, 125, 250, 197, 82, 8,
+                 25, 175, 241, 142, 16, 198, 21, 143, 245, 147, 171, 113, 205, 12, 232, 141],
             ),
         ];
         let mut state = State::new();

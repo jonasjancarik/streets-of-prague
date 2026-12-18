@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1136 Match fresh poster controls to the Source layout and measure the offer timer (18 Dec 2026)
+
+Matched the pinned TypeScript 960×640 menu using the project fonts. Fresh landscape menus now use the responsive title size, play arrow, button, aligned setting rows, separators and chevrons. Pointer hits use the published controls. Native hints remain and saved, expanded and compact menus retain their existing layouts. Fixed the undocked job meter and fallback symbol widths. Updated old bitmap geometry expectations for the font atlas and retained overflow coverage with fallback icons. All 52 HUD tests passed. Check bilingual pointer input, transitions and in-game readability on the next candidate.
+
 ## R1135 Fund overlapping CPU support regions during rail transfers (18 Dec 2026)
 
 R1134A ordinary Start reached 220 ticks. The paid S9 journey admitted 65 worlds without the lamp error but stalled at the destination with no pending jobs. Two of the chosen civilian support cells were missing while the origin remained protected. FullCity now allows two 16-world CPU support regions alongside 49 picture homes. Per-profile byte checks, the 49-picture limit and Rapier bounds remain unchanged. Extended the boundary test through 81 and refusal at 82. Native and wasm strict checks and six crates of test code compiled. Repeat both arrivals and post-trip walking before crediting recovery.
