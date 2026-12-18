@@ -1493,6 +1493,29 @@ impl NativeMotionBridge {
         self.refresh_ready_poses(motion, traffic, host, world)
     }
 
+    /// At the end of an already committed city tick, a stream transition
+    /// can leave presentation support temporarily unavailable. Keep the
+    /// previous complete picture until extraction can publish all owners.
+    /// No clocks run here and no part of the city tick may be replayed.
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn publish_city_picture(
+        &mut self,
+        motion: &NativeMotion,
+        traffic: &mut NativeTraffic,
+        host: &mut impl native_motion::HostBodies,
+        world: &impl Ground,
+        contacts: Option<&mut cycles::NativeCycleContacts>,
+    ) -> Result<PresentationReadiness, Error> {
+        let ready=self.presentation_readiness_owned(motion, traffic, host, world)?;
+        if ready==PresentationReadiness::Ready {
+            self.refresh_ready_poses(motion, traffic, host, world)?;
+            if let Some(state)=contacts {
+                self.latch(state.refresh_poses().map_err(Error::Cycle))?;
+            }
+        }
+        Ok(ready)
+    }
+
     /// Called before any door, controlled rider or ambient rider clock.
     /// No world step, streaming publication or roster edit can intervene
     /// between this call and prepare_cycle_frame in the same App refresh.

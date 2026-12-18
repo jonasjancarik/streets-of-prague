@@ -146,6 +146,9 @@ fn actual_police_owner_enters_shared_snapshot_and_pair_without_loose_or_lease_du
     let mut contacts=native_motion_bridge::cycles::NativeCycleContacts::new(graph.budget()).unwrap();
     let mut survey=Survey(false,Default::default());
     let expected=host.pose.render_matrix_f64();
+    assert_eq!(bridge.publish_city_picture(&motion,&mut traffic,&mut host,&survey,Some(&mut contacts)).unwrap(),
+        native_motion_bridge::PresentationReadiness::SupportUnavailable);
+    assert_eq!(host.pose.render_matrix_f64(),expected);
     assert!(bridge.stage_picture(&motion,&mut traffic,&host,&survey).unwrap().is_none());
     survey.0=true;
     let mut consumed=0;

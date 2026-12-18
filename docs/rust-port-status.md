@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1162 Preserve the complete city picture while support returns after custody (18 Dec 2026)
+
+R1160A stationdrive-1797603231371 drove 1588 m across nine tiles and arrested at 12540. After release at Bartolomějská, extraction returned Motion(Unready) after tick 12996. The committed city tail now publishes its complete vehicle set only when presentation support is available, matching refresh admission. No body movement or presentation clocks are replayed. Structural errors still propagate. Production Clippy and shared wasm passed. Native bridge regression type-checked only. Repeat the custody transition and walk through fade in both views.
+
 ## R1161 Account for actual native ground display allocations during subdivision (18 Dec 2026)
 
 R1158A line 9 t15watch-1797602683980 reached Malostranské náměstí with three stops served. The police placement waiting at tick 19045 needed 52_66 ticket 553, already visible but refused for collision by ground batch geometry/display overlap. The native kernel now charges existing mesh capacity and witness storage against its prepaid worker phase independently of the raw append cap. Each emission still preflights retained scratch, display growth and witness growth. Shared display reservation and work ceilings unchanged. Seven ground render tests, production Clippy and shared wasm passed. Verify the actual replacement and full shift on beta.

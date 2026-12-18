@@ -6140,15 +6140,10 @@ impl App {
             if population_resume{self.city_continuation=None;}
 
         }
-        if let Some(contacts) = &mut self.cycle_contacts {
-            bridge
-                .refresh_poses_owned_with_cycles(motion, traffic, &mut bodies, &world, contacts)
-                .map_err(|e| anyhow::anyhow!("native cycle presentation: {e:?}"))?;
-        } else {
-            bridge
-                .refresh_poses_owned(motion, traffic, &mut bodies, &world)
-                .map_err(|e| anyhow::anyhow!("native city presentation: {e:?}"))?;
-        }
+        // A missing picture is retried by stage_picture on refresh. The
+        // population and contact phases above have already completed.
+        bridge.publish_city_picture(motion, traffic, &mut bodies, &world, self.cycle_contacts.as_mut())
+            .map_err(|e| anyhow::anyhow!("native city presentation: {e:?}"))?;
         if let Some((view, crowd)) = self.crowd_visuals.as_mut().zip(self.city_crowd.as_ref()) {
             let umbrella=native_umbrellas::rig_target(crowd,view,self.progress.weather.conditions().rain,&self.weather.borrow(),bodies.game().view!=View::Overhead)?;
             view.update_with_umbrella(crowd, camera, dt,umbrella)?;
