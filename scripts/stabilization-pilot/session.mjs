@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { TraceCursor, traceSnapshot, sourceActions, compareBatch, traceVersion } from './trace.mjs';
-import { taxiProof, taxiVersion } from './taxi-checkpoint.mjs';
+import { taxiProof, taxiVersion, startupMismatch, boundaryDifference, differentField } from './taxi-checkpoint.mjs';
 import { clocks, RideObserver, followLoss } from './meter.mjs';
 import { compareCheckpoint, verifySession } from '../rust-replay-checkpoint.mjs';
 import { version, map, source, tick, session, ready, evidence, boundary,
@@ -106,7 +106,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
   const log=(file,v)=>appendFileSync(join(out,file),JSON.stringify(v)+'\n');
   const summary={version,traceVersion,conditions:conditions(config),config,marks,gaps,stages,
     diagnostic:readme, outcome:unresolved,cause:unresolved, completed:false,journeyExercised:false};
-  let beforeBoardingAt=null;
+  let beforeBoardingAt=null,checking=null;
   if(taxiPrefix) Object.assign(summary,{taxiCheckpointVersion:taxiVersion,
     method:baseline?'known-start input replay':'uninterrupted control'});
   save('manifest.json',config);
@@ -115,6 +115,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
     stages.push({name,...clocks(s),tick:tick(s),wall_ms:now()-started});
   }
   const mark=(name,state)=>{
+    checking=name;
     trace.settled();
     assert(/^[a-zA-Z0-9_-]+$/.test(name));
     save(String(attempt++)+'-'+name+'.json',state);
@@ -134,6 +135,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
     if(baseline && marks.length<=baseline.marks.length)
       compareCheckpoint(entry,baseline.marks[marks.length-1]);
     if(taxiPrefix && name==='before-boarding') beforeBoardingAt=now()-started;
+    checking=null;
   };
   async function tracedCall(cmd) {
     const stepping=cmd.op==='step'||cmd.op==='pad_step';
@@ -311,7 +313,20 @@ export async function execute(config, driver, out, journey, baseline=null) {
     summary.outcome=normal;
     summary.cause=summary.receipt?.variant==='accident'?unresolved:null;
   } catch(error) {
+    const rejectedAt=now()-started;
     if(s) save('failed-state.json',s);
+    if(taxiPrefix && s && (stage==='initial'||checking==='before-boarding')) {
+      const name=stage==='initial'?'initial':'before-boarding';
+      const detail={boundary:name,observed_ms:rejectedAt,clock:s.progress?.clock,
+        realFrames:s.trams?.time?.real_frames,worldSteps:s.trams?.time?.world_steps};
+      try {
+        if(baseline) detail.difference=boundaryDifference(baseline.readBoundary(name),s);
+        if(!detail.difference && name==='initial') detail.difference=startupMismatch(s);
+        if(!detail.difference && error.expected!==undefined)
+          detail.difference=differentField(error.expected,error.actual);
+      } catch(diagnosticError) { detail.diagnosticError=diagnosticError.message; }
+      first={stage,tick:s.trams?.time?.world_steps,message:error.message,...detail,...first};
+    }
     summary.firstDivergence=first??{stage,tick:s&&tick(s),command:inputs.at(-1),
       message:error.message,expected:error.expected,actual:error.actual};
     if(!summary.ownershipLoss && config.pilot==='taxi' && s?.taxi?.state==='Off' && s.taxi.note==='Your taxi had an accident on the way')
