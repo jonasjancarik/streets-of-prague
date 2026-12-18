@@ -245,6 +245,9 @@ impl State {
         // The shared immutable index already has its cache-wide charge. This
         // additional header accounts for its pin and opaque graph identities.
         let memory = nav.drive.budget().reserve_memory(HEADER_BYTES)?;
+        // A failed map confirmation hasn't published a replacement.
+        // Retire the last card's identity only after binding succeeds.
+        self.spoken_turn = None;
         self.binding = Some(Binding {
             index: index.clone(),
             drive: nav.drive.identity(),
@@ -265,6 +268,7 @@ impl State {
     pub fn clear(&mut self) {
         self.search = None;
         self.core.pick(None);
+        self.spoken_turn = None;
         self.pin_distance = None;
         self.hold = None;
         self.revision = None;
@@ -280,12 +284,14 @@ impl State {
         self.bind(index, nav)?;
         self.search = None;
         self.core.pick(Some(goal));
+        self.spoken_turn = None;
         self.pin_distance = None;
         self.hold = None;
         self.revision = None;
         Ok(())
     }
     pub fn rebind(&mut self, index: &Arc<MapIndex>) {
+        self.spoken_turn = None;
         self.search = None;
         self.core.drop_way();
         self.revision = None;
@@ -323,6 +329,7 @@ impl State {
             Some(Way::Walk(_)) | None => true,
         };
         if !valid {
+            self.spoken_turn = None;
             self.core.drop_way();
         }
         self.revision = Some(nav.revision());
@@ -630,6 +637,11 @@ impl State {
         self.finish_update(result,plans,me,elapsed);
     }
     fn finish_update(&mut self, result: Result<Option<satnav::Arrival>,Hold>, plans: u64, me: [f64;2], elapsed: f64) {
+        // A completed replacement or a dropped way invalidates the
+        // previous card. A pending walk can still retain its old turn.
+        if result.is_ok() && (plans != 0 || self.core.way().is_none()) {
+            self.spoken_turn = None;
+        }
         self.plans = self.plans.saturating_add(plans);
         // Same immutable update input as the plan/progress, never a later UI
         // lookup, new ground query or guessed endpoint-to-pin connector.
@@ -723,10 +735,7 @@ mod tests {
         assert_eq!(row.capacity(), 256);
     }
 
-    #[test]
-    fn crowded_turn_keeps_onto_goal_and_speech_in_both_languages() {
-        let onto = format!("{} nábřeží 17", "Ř".repeat(65));
-        let name = format!("{} vchod 2", "Ž".repeat(66));
+    fn walking_turn(onto: &str) -> Way {
         let mut graph = WalkGraph::default();
         let edges: Vec<RawStreetEdge> = serde_json::from_value(serde_json::json!([
             {"id":"ab","u":"a","v":"b","pts":[[0.,0.],[100.,0.]],"hw":"footway","width":2},
@@ -738,10 +747,88 @@ mod tests {
         let WalkingStep::Complete(Some(way)) = search.resume(&graph,
             &mut |_,_| graph.edges().to_vec(), &mut |_,_,_| true, &mut || 0.).unwrap()
             else { panic!("expected connected walking path") };
+        Way::Walk(way)
+    }
+
+    #[test]
+    fn spoken_turn_follows_route_lifetime_between_card_publications() {
+        let index = Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"walk","size":[250,250],"origin":[0,0],"tile":250,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap());
+        let nav = Navigation::default();
+        let walking = || Mode::Walking(WalkSpot { x: 0., y: 0., level: None });
+        let old = Some((1, 100f64.to_bits()));
+        let published = || {
+            let mut state = State::default();
+            state.pick(&index, &nav, Goal::new([100., 100.], "Anděl".into()).unwrap()).unwrap();
+            let result = state.core.update(0., walking(), [0., 0.], None, Contact::None, 2,
+                &mut |_| Ok::<_, Hold>(Some(walking_turn("Říční"))));
+            assert!(matches!(result, Ok(None)));
+            state.finish_update(result, 1, [0., 0.], 0.);
+            assert_eq!(state.rows(&[], Lang::Cs)[1], "Říční");
+            assert_eq!(state.spoken_turn(), old);
+            state
+        };
+
+        let mut state = published();
+        state.prepare(&index, &nav).unwrap();
+        state.validate(&nav);
+        assert!(state.core.way().is_some());
+        assert_eq!(state.spoken_turn(), old);
+        state.clear();
+        assert_eq!(state.spoken_turn(), None);
+
+        let new_goal = || Goal::new([150., 50.], "Háje".into()).unwrap();
+        let mut state = published();
+        state.pick(&index, &nav, new_goal()).unwrap();
+        assert_eq!(state.spoken_turn(), None);
+        let mut state = published();
+        state.rebind(&index);
+        assert_eq!(state.spoken_turn(), None);
+        assert_eq!(state.goal().unwrap().name(), "Anděl");
+
+        let mut state = published();
+        let replacement = Navigation::default();
+        let budget = replacement.drive.budget();
+        let full = budget.reserve_memory(budget.limits().bytes - budget.usage().bytes).unwrap();
+        assert!(matches!(state.pick(&index, &replacement, new_goal()), Err(Hold::Limit { .. })));
+        assert_eq!(state.goal().unwrap().name(), "Anděl");
+        assert_eq!(state.spoken_turn(), old);
+        drop(full);
+        state.prepare(&index, &replacement).unwrap();
+        assert_eq!(state.spoken_turn(), None);
+
+        // A pending continuation retains the published turn. A new line
+        // can have the same station, but needs a fresh publication and ID.
+        let mut state = published();
+        let pending = state.core.update_sliced(0., walking(), [0., 0.], None, Contact::None, 2,
+            true, &mut |_| Ok::<_, Hold>(Poll::Pending));
+        assert!(matches!(pending, Ok(None)));
+        state.finish_update(pending, 0, [0., 0.], 0.);
+        assert_eq!(state.spoken_turn(), old);
+        let ready = state.core.update_sliced(0., walking(), [0., 0.], None, Contact::None, 2,
+            true, &mut |_| Ok::<_, Hold>(Poll::Ready(Some(walking_turn("Lidická")))));
+        assert!(matches!(ready, Ok(None)));
+        state.finish_update(ready, 1, [0., 0.], 0.);
+        assert_eq!(state.spoken_turn(), None);
+        assert_eq!(state.rows(&[], Lang::Cs)[1], "Lidická");
+        assert_eq!(state.spoken_turn(), Some((2, 100f64.to_bits())));
+
+        let stopped = state.core.update(0., Mode::Other, [0., 0.], None, Contact::None, 2,
+            &mut |_| -> Result<Option<Way>, Hold> { panic!("unexpected plan") });
+        assert!(matches!(stopped, Ok(None)));
+        state.finish_update(stopped, 0, [0., 0.], 0.);
+        assert!(state.core.way().is_none());
+        assert_eq!(state.spoken_turn(), None);
+    }
+
+    #[test]
+    fn crowded_turn_keeps_onto_goal_and_speech_in_both_languages() {
+        let onto = format!("{} nábřeží 17", "Ř".repeat(65));
+        let name = format!("{} vchod 2", "Ž".repeat(66));
         let mut state = State::default();
         state.core.pick(Some(Goal::new([100.,100.], name.clone()).unwrap()));
-        let mut pending = Some(Way::Walk(way));
-        state.core.update(0., Mode::Walking(spot(0.,0.)), [0.,0.], None, Contact::None, 2,
+        let mut pending = Some(walking_turn(&onto));
+        let start = WalkSpot { x: 0., y: 0., level: None };
+        state.core.update(0., Mode::Walking(start), [0.,0.], None, Contact::None, 2,
             &mut |_| Ok::<_, Hold>(pending.take())).unwrap();
         let base = vec!["radio".to_owned(); 18];
         for (lang, head, total) in [
