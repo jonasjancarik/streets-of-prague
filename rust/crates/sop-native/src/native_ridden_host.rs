@@ -415,3 +415,70 @@ mod source_retirement_tests {
         assert!(Plan::source_retirements(Some(&traffic),None,None,None,None,std::iter::once(old),Some(old)).unwrap().iter().all(Option::is_none),"current player owner survives a historical witness");
     }
 }
+
+// Surveyed lights can sit on the swept path where the line through a
+// junction cuts across a kerb. Preview the actual pole and drivable strip
+// before the bumper reaches it. No change to speed, route, or body state.
+fn signal_clearance(side: f64, half_width: f64, road: impl Fn(f64)->bool) -> Option<f64> {
+    let clearance = half_width + 0.4;
+    if side.abs() >= clearance { return None; }
+    let preferred = if side >= 0. { -1. } else { 1. };
+    for sign in [preferred,-preferred] {
+        let centre = sign * clearance;
+        let correction = side + centre;
+        if correction.abs() <= 3.2
+            && [centre,centre-half_width,centre+half_width].into_iter().all(&road)
+        {
+            return Some(correction);
+        }
+    }
+    None
+}
+
+#[cfg(feature="rapier-physics")]
+impl Plan {
+    pub fn clear_signal_posts(
+        &mut self, traffic: &NativeTraffic, world: &impl Ground,
+        signals: &crate::native_signal_placement::State,
+        detached: impl Fn(u32)->anyhow::Result<bool>,
+    ) -> anyhow::Result<()> {
+        for planned in self.values.iter_mut().flatten() {
+            let Some(Intent::Traffic(intent)) = &mut planned.intent else { continue; };
+            if intent.speed <= 0. {continue;}
+            let Some(v)=traffic.vehicle(planned.id) else {continue;};
+            let car=&v.car;
+            if car.four_wheel().is_none() || v.support.level.or(v.support.road_level).unwrap_or(0)!=0 {continue;}
+            let size=car.dimensions();
+            let half=size.length*0.5;
+            let reach=half+(size.length+car.speed()*0.5).clamp(6.,16.);
+            let (s,c)=intent.heading.sin_cos();
+            let mut nearest=reach;
+            let mut shift=0.;
+            for pole in signals.nearby_poles([car.x,car.y],reach+4.) {
+                let [x,y]=pole.point;
+                let along=(x-car.x)*c+(y-car.y)*s;
+                if pole.bridge || along < -half || along >= nearest {continue;}
+                let side=(x-intent.target[0])*s-(y-intent.target[1])*c;
+                let Some(offset)=signal_clearance(side,size.width*0.5,|d|world.road_at(x+d*s,y-d*c)==Some(true)) else {continue;};
+                if detached(pole.id)? {continue;}
+                // Ramp into the pass, hold the strip alongside the post,
+                // then release as the rear axle clears the junction.
+                let approach=((reach-along)/(reach-half)).clamp(0.,1.);
+                let release=((along+half)/half).clamp(0.,1.);
+                shift=offset*approach*release;
+                nearest=along;
+            }
+            intent.target[0]+=s*shift;
+            intent.target[1]-=c*shift;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn signal_clearance_requires_a_complete_drivable_strip() {
+    assert_eq!(signal_clearance(0.5,1.2,|x|x<0.),Some(0.5-1.6));
+    assert_eq!(signal_clearance(0.5,1.2,|x|x>0.),Some(0.5+1.6));
+    assert_eq!(signal_clearance(0.5,1.2,|x|x.abs()<2.),None);
+    assert_eq!(signal_clearance(2.,1.2,|_|true),None);
+}

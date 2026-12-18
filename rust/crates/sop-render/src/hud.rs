@@ -364,8 +364,8 @@ impl State {
             build((&mut self.vertices, &mut self.advances),rows,(width,height),&text,true,bars,marks);
         }else if let Some(panel)=self.pause {
             panel.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
-        }else if bars==0. && self.dock.is_none() && marks.action.is_none()
-            && let Some(board)=board::paint(&mut self.vertices,(width,height),lines,marks.departures,&mut self.advances[1]) {
+        }else if bars==0. && self.dock.is_none()
+            && let Some(board)=board::paint(&mut self.vertices,(width,height),lines,marks.departures,marks.action,&mut self.advances[1]) {
             self.board=Some(board);
         }else{
             build((&mut self.vertices, &mut self.advances), lines, (width, height), &plan, transit, bars, marks);

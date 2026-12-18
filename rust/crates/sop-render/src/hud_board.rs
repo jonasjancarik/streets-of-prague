@@ -9,9 +9,13 @@ pub struct Board {
     base: usize,
     right: f32,
     tram: bool,
+    prompt: Option<[f32;4]>,
 }
 impl Board {
     pub fn rect(self, row:usize)->Option<[f64;4]> {
+        if row==self.base+if self.tram {2}else{1} && let Some(rect)=self.prompt {
+            return Some(rect.map(f64::from));
+        }
         let y=if row==0 {26.} else if row<self.base {114.} else {
             match row-self.base {
                 0=>52.,1 if self.tram=>140.,2 if !self.tram=>140.,1|2=>76.,i @ 3..=8=>165.+(i-3) as f64*28.,_=>return None,
@@ -42,7 +46,7 @@ fn width(text:&str,font:Font)->f32{text.chars().map(|c|font.advance(c)).sum()}
 
 pub(super) fn paint(
     out:&mut Vec<Vertex>,extent:(u32,u32),lines:&[impl AsRef<str>],
-    data:DepartureBadges, job:&mut [u8;MAX_COLUMNS],
+    data:DepartureBadges, action:Option<[u8;2]>, job:&mut [u8;MAX_COLUMNS],
 )->Option<Board>{
     let [day,hour,minute]=data.time?;
     let base=lines.len().checked_sub(12)?;
@@ -56,9 +60,31 @@ pub(super) fn paint(
     let money=row(0).split_once("   ")?.1;
     let stop=if tram{row(1)}else{prefix};
     let (place,platform)=stop.split_once(" · ").unwrap_or((stop,""));
-    let cs=match row(if tram{2}else{1}) {
-        "HOLD SPACE TO WAIT FOR A TRAM"|"HOLD SPACE TO WAIT FOR A BUS"=>false,
-        "PODRŽENÍM MEZERNÍKU POČKÁŠ NA TRAMVAJ"|"PODRŽENÍM MEZERNÍKU POČKÁŠ NA AUTOBUS"=>true,
+    let prompt_row=if tram{2}else{1};
+    let text=row(prompt_row);
+    let mut prompt=None;
+    let mut instruction=text;
+    if let Some([below,n])=action {
+        if below as usize + prompt_row != 11 || !(text.starts_with("E ")||text.starts_with("X ")){return None;}
+        let (command,tail)=text.split_once("   ").unwrap_or((text,""));
+        if command.chars().count()!=n as usize || command.len()<3 {return None;}
+        instruction=tail;
+        let label=Font::body(16.,false);
+        let w=60.+width(&command[2..],label);
+        if w+24.>extent.0 as f32{return None;}
+        let x=((extent.0 as f32-w)*0.5).floor();
+        let h=extent.1 as f32;
+        let y=h-(h*0.11).max(84.).min(h*0.18)-44.;
+        if y<16.+155.+28.*6.{return None;}
+        prompt=Some((command,x,y,w));
+    }
+    let cs=match instruction {
+        "HOLD SPACE TO WAIT FOR A TRAM"|"HOLD SPACE TO WAIT FOR A BUS"|"HOLD A TO WAIT FOR A TRAM"|"HOLD A TO WAIT FOR A BUS"=>false,
+        "PODRŽENÍM MEZERNÍKU POČKÁŠ NA TRAMVAJ"|"PODRŽENÍM MEZERNÍKU POČKÁŠ NA AUTOBUS"|"PODRŽENÍM A POČKÁŠ NA TRAMVAJ"|"PODRŽENÍM A POČKÁŠ NA AUTOBUS"=>true,
+        "" if prompt.is_some() && (text.contains(" NASTOUPIT DO LINKY ")||task.ends_with("hledat práci"))=>true,
+        "" if prompt.is_some() && (text.contains(" GET ON THE ")||task.ends_with("look for work"))=>false,
+        s if s.starts_with("WAITING FOR A ")=>false,
+        s if s.starts_with("ČEKÁNÍ NA ")=>true,
         _=>return None,
     };
     let body=Font::body(13.,true);
@@ -72,7 +98,7 @@ pub(super) fn paint(
     let eta_width=|eta:&str|eta.chars().flat_map(char::to_lowercase).map(advance).sum::<f32>();
     let title=Font::display(22.);
     let hold=if cs{"Podržením "}else{"Hold "};
-    let key=if cs{"mezerníku"}else{"Space"};
+    let key=if instruction.starts_with("HOLD A ")||instruction.starts_with("PODRŽENÍM A "){"A"}else if cs{"mezerníku"}else{"Space"};
     let wait=match (cs,tram){(true,true)=>" počkáš na tramvaj",(true,false)=>" počkáš na autobus",(false,true)=>" to wait for a tram",_=>" to wait for a bus"};
     let from=match (cs,tram){(true,true)=>"Tramvaje z ",(true,false)=>"Autobusy z ",(false,true)=>"Trams from ",_=>"Buses from "};
     let at=if platform.is_empty(){""}else if cs{", nástupiště "}else{", platform "};
@@ -110,11 +136,15 @@ pub(super) fn paint(
         face.draw(p.out,extent,c,[x,43.],dim);x+=face.advance(c);
     }
     p.text(money,face,34.,68.,dim);
+    if instruction.starts_with("WAITING FOR ") || instruction.starts_with("ČEKÁNÍ NA "){
+        p.text(instruction,body,34.,90.,INK);
+    }else if !instruction.is_empty(){
     let x=p.text(hold,body,34.,90.,INK);
     let kw=width(key,body)+12.;
     p.rect([x,76.,kw,18.],INK,1.);
     p.text(key,body,x+6.,90.,PAPER);
     p.text(wait,body,x+kw+3.,90.,INK);
+    }
     p.rect([34.,102.,right-34.,2.],INK,0.15);
     if !task.is_empty() {
         p.rect([34.,116.,19.,17.],INK,0.75);
@@ -154,5 +184,13 @@ pub(super) fn paint(
             time.draw(p.out,extent,c,[x+(advance(c)-time.advance(c))*0.5,y+17.],eta_color);x+=advance(c);
         }
     }
-    Some(Board{base,right,tram})
+    let prompt=prompt.map(|(command,x,y,w)|{
+        p.rect([x+4.,y+4.,w,44.],[0.002;3],1.);
+        p.rect([x,y,w,44.],PAPER,1.);
+        p.rect([x+8.,y+7.,30.,30.],INK,1.);
+        p.text(&command[..1],Font::display(22.),x+18.,y+26.,PAPER);
+        p.text(&command[2..],Font::body(16.,false),x+44.,y+26.,INK);
+        [x,y,x+w,y+44.]
+    });
+    Some(Board{base,right,tram,prompt})
 }

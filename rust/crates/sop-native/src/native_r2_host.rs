@@ -334,7 +334,7 @@ impl App {
         if let Some(prefix)=self.r2_prefix.as_mut()&&prefix.support.is_some_and(|p|!p.cpu_only()){prefix.support=None;}
         let mut admission_support=self.r2_prefix.and_then(|p|p.support).filter(|p|p.cpu_only());
         let ridden_plan=crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids().chain(handback_id),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support,self.physics.parked_prop_queries(u64::from(self.scene_epoch)));
-        let ridden_plan = match ridden_plan {
+        let mut ridden_plan = match ridden_plan {
             Ok(p) => p,
             Err(crate::native_ridden_host::AdmissionError::Fault(error)) => return Err(error),
             Err(crate::native_ridden_host::AdmissionError::Hold(reason)) => {
@@ -342,6 +342,10 @@ impl App {
                 hold!(reason)
             }
         };
+        if let (Some(traffic),Some(stream),Some(signals))=(&self.city_traffic,&self.streaming,&self.signal_head_placement) {
+            ridden_plan.clear_signal_posts(traffic,&world,signals,|id|
+                Ok(stream.signal_delta(u64::from(self.scene_epoch),&self.physics,id)?.is_some()))?;
+        }
         let vehicle=|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id))).or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id))).or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id)));
         // Resolve all full IDs once while Traffic, Motion and responders
         // are immutably borrowed. Only the existence query sorts coordinates.

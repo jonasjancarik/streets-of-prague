@@ -412,6 +412,12 @@ impl State {
         Ok(())
     }
     #[cfg(feature="rapier-physics")]
+    pub(crate) fn nearby_poles(&self,[x,y]:[f64;2],reach:f64)->impl Iterator<Item=SignalPole>+'_ {
+        self.poles.cells.range(cell([x-reach,y-reach])..=cell([x+reach,y+reach]))
+            .map(|(_, (pole,_))| *pole)
+            .filter(move |pole| (pole.point[0]-x).abs()<=reach && (pole.point[1]-y).abs()<=reach)
+    }
+    #[cfg(feature="rapier-physics")]
     pub(crate) fn signal_posts(&self) -> (&Source,impl Iterator<Item=SignalPole> + '_) {
         (&self.source,self.poles.cells.values().map(|(p,_)|*p))
     }

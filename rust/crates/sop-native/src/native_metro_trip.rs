@@ -96,6 +96,54 @@ impl RowKey {
         1+usize::from(self.note.is_some())+usize::from(self.failed_ticket.is_some())+usize::from(self.hold.is_some())
     }
 }
+
+// Rail stops share services. Praha hlavní nádraží alone can list twenty
+// references plus a Metro interchange. Keep every reference, wrapping at
+// separators, and publish the station index of each continuation row.
+#[derive(Default)]
+struct RailPage {
+    indices: [usize; 32],
+    visible: std::ops::Range<usize>,
+}
+impl RailPage {
+    fn build(
+        &mut self, rows: &mut Vec<String>, count: usize, selected: usize,
+        room: usize, label: impl Fn(usize) -> String,
+    ) -> Result<()> {
+        let first = rows.len();
+        let capacity = room.saturating_sub(first + 2).max(1);
+        let mut start = 0;
+        for i in 0..count {
+            let text = label(i);
+            let mut lines = Vec::new();
+            let mut line = String::new();
+            // The very shortest windows can leave only two lines for a
+            // station. Fit the full note there as well as on desktop.
+            let width = 52.max(text.chars().count().div_ceil(capacity) + 10);
+            for word in text.split_inclusive(' ') {
+                if !line.is_empty() && line.chars().count() + word.chars().count() > width {
+                    lines.push(line);
+                    line = "  ".into();
+                }
+                line.push_str(word);
+            }
+            lines.push(line);
+            if rows.len() - first + lines.len() > capacity {
+                if i > selected { break; }
+                rows.truncate(first);
+                start = i;
+            }
+            for line in lines {
+                ensure!(rows.len() < 30, "rail stop window");
+                self.indices[rows.len()] = i;
+                rows.push(line);
+            }
+            self.visible = start..i+1;
+        }
+        Ok(())
+    }
+}
+
 /// Keep the current row on-screen on short windows, in either direction.
 fn station_window(count:usize, selected:usize, room:usize)->std::ops::Range<usize>{
     let n=room.min(count);
@@ -156,11 +204,13 @@ impl State {
                     return tab_at(col,k.pad,k.tab,(0..lines.len()).map(|i|p.network.tab_label(i,k.lang==Lang::Cs).chars().count())).map(Hit::Tab);
                 }
                 let stops=&lines.get(k.tab)?.stations;
-                let range=station_window(stops.len(),k.sel,k.room.saturating_sub(first+3));
+                let rail=lines[k.tab].line.is_none();
+                let range=if rail {self.rail_page.visible.clone()}else{station_window(stops.len(),k.sel,k.room.saturating_sub(first+3))};
                 if row+2==self.rows.len() && range.len()<stops.len() {
                     return match col {0..=2=>Some(Hit::Page(false)),4..=6=>Some(Hit::Page(true)),_=>None};
                 }
-                let i=range.into_iter().nth(row.checked_sub(first+1)?)?;
+                if row<=first || row+2>=self.rows.len() {return None;}
+                let i=if rail {*self.rail_page.indices.get(row)?}else{range.into_iter().nth(row-first-1)?};
                 let station=stops[i];
                 (Some(station)!=self.from && p.catalogue.stations()[station].on_map).then_some(Hit::Go(i))
             }
@@ -185,7 +235,14 @@ impl State {
             Hit::Page(next)=>{
                 let k=self.row_key?;
                 if k.phase!=Some(Phase::Pick) || k.tab!=self.tab || k.sel!=self.sel {return None;}
-                let count=self.prepared.as_ref()?.network.tabs().get(self.tab)?.stations.len();
+                let tab=self.prepared.as_ref()?.network.tabs().get(self.tab)?;
+                let count=tab.stations.len();
+                if tab.line.is_none(){
+                    let page=&self.rail_page.visible;
+                    let to=if next {page.end}else{page.start.checked_sub(1)?};
+                    if to<count { self.sel=to; self.row_key=None; }
+                    return None;
+                }
                 let first=1+usize::from(k.note.is_some())+usize::from(k.failed_ticket.is_some())+usize::from(k.hold.is_some());
                 let visible=station_window(count,k.sel,k.room.saturating_sub(first+3));
                 // Page by one visible list. Preserve the centred window even at
@@ -250,6 +307,7 @@ pub struct State {
     pub arrival: Option<Arrival>,
     pub arrived_once: bool,
     rows: Vec<String>,
+    rail_page: RailPage,
     row_key: Option<RowKey>,
     note: Option<Note>,
     failed_ticket: Option<u8>,
@@ -285,6 +343,7 @@ impl Default for State {
             arrival: None,
             arrived_once: false,
             rows: Vec::with_capacity(32),
+            rail_page: RailPage::default(),
             row_key: None,
             note: None,
             failed_ticket: None,
@@ -937,8 +996,7 @@ impl State {
                     tab.push_str(&s.name);
                 }
                 let range=station_window(stops.len(),self.sel,room.saturating_sub(self.rows.len()+2));
-                let paged=!cfg!(target_arch="wasm32") && range.len()<stops.len();
-                for i in range {
+                let label=|i:usize| {
                     let station=stops[i];
                     let s=&p.network.stations()[station];
                     let routes=&p.network.stations()[station].routes;
@@ -953,13 +1011,22 @@ impl State {
                             .map(|r|p.network.lines()[r.line].reference.as_str()).collect::<Vec<_>>().join(", ");
                         format!("   {} {others}",if cs{"Přestup na"}else{"Change for"})
                     }else{String::new()};
-                    self.rows.push(format!(
+                    format!(
                         "{} {}{}",
                         if i == self.sel { ">" } else { " " },
                         s.name,
                         note
-                    ));
-                }
+                    )
+                };
+                let visible=if selected.line.is_none() {
+                    self.rail_page.build(&mut self.rows,stops.len(),self.sel,room,label)?;
+                    self.rail_page.visible.len()
+                }else{
+                    let n=range.len();
+                    self.rows.extend(range.map(label));
+                    n
+                };
+                let paged=!cfg!(target_arch="wasm32") && visible<stops.len();
                 let prefix=if paged {"[<] [>] "}else{""};
                 self.rows.push(format!("{prefix}{}",
                     if pad {
@@ -1065,6 +1132,26 @@ impl State {
 #[cfg(test)]
 mod fare_tests {
     use super::*;
+    #[test]
+    fn railway_interchange_wrap_keeps_every_service_and_hit_row() {
+        let hub = "  Praha hlavní nádraží   S9 · R17 · R49 · S7 · R16 · R26 · S2 · S22 · R10 · S61 · R41 · R18 · R19 · S3 · R21 · R43 · S8 · S88 · R9 · R20 — Metro C";
+        assert!(hub.chars().count()>128);
+        for room in [8,12,32] {
+            for selected in 0..10 {
+                let mut page=RailPage::default();
+                let mut rows=vec!["Train".to_owned(),"Trains".to_owned()];
+                page.build(&mut rows,10,selected,room,|i|if i==4 {hub.to_owned()}else{format!("  stop {i}")}).unwrap();
+                assert!(page.visible.contains(&selected));
+                assert!(rows.len()+2<=room);
+                if page.visible.contains(&4) {
+                    let joined=rows.iter().enumerate().skip(2).filter(|(i,_)|page.indices[*i]==4)
+                        .map(|(_,r)|r.trim()).collect::<Vec<_>>().join(" ");
+                    assert_eq!(joined,hub.trim());
+                }
+            }
+        }
+    }
+
     #[cfg(not(target_arch="wasm32"))]
     #[tokio::test]
     #[ignore="requires actual local Praha map"]

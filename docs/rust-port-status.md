@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1117 Wrap railway services and preview roadside signals in physical traffic (18 Dec 2026)
+
+R1116A 8ed0923f on beta uploaded both dry weirs at Vršovice. After walking to the station the 90 minute fare click charged 46 Kč then crashed the destination panel on a long train note. Wrap all references, page complete stations and bind continuation rows to their station. Scripted DX12 tram 99 boarded at Újezd and alighted once at Národní divadlo after 11391 ticks with a 90 minute ticket, no reported tile failures. Keep timetable styling with the action present. Buses 3 and 19 now pass on timed replay, but after boarding and paying the bus stopped against a surveyed signal before Kobrova. Preview standing poles on the drivable strip through R2 steering. Setup failed further along 59_71 near -2373.74,4802.55. Native and Wasm strict checks and affected test compilation passed. Optimized retest pending. No qualification.
+
 ## R1116 Bind dry weirs to their ground pages and trace collapsed road strips (18 Dec 2026)
 
 R1115A 6f0680e1 restored both former-survey and beta hand saves, changed view and completed another save after 227 ticks each. Újezd Controls and Map pointer checks passed. Matched rainy 960x640 source captures prompted tabular countdown, dimming and platform corrections. Vršovice failed water ownership for dry strips in 62_55 and 63_55. Share the water worker predicate with both GPU page creation paths. Setup reached a separate 59_71 rail failure. Retain proven original overlaps and authenticate collapsed drape wedges against both live XYZ edges, preserving coverage limits. Opposing buses contacted in 204 of 210 samples over 9180 ticks. Aim earlier at bounded clearance while retaining steering physics. Native and Wasm strict checks and affected test compilation passed. Optimized retest pending. No qualification.
