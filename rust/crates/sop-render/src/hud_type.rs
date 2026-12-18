@@ -3,7 +3,8 @@
 use super::Vertex;
 use wgpu::util::DeviceExt;
 
-const TABLE: usize = 352 * 5 * 16;
+pub(super) const TURNS: [char; 8] = ['↰','↱','↖','↗','↶','↥','↑','◎'];
+const TABLE: usize = (352 * 5 + TURNS.len()) * 16;
 pub(crate) const BYTES: usize = 2048 * 1024;
 static ATLAS: &[u8; TABLE + BYTES] = include_bytes!("../../../assets/fonts/hud-v1.bin");
 
@@ -55,7 +56,10 @@ impl Font {
     fn metrics(self, ch: char) -> [f32; 8] {
         let c = match ch { '’' | '‘' => '\'', '“' | '”' => '"', '–' | '—' | '−' => '-', _ => ch };
         let code = if (' '..='ſ').contains(&c) { c as usize } else { '?' as usize };
-        let start = (self.0 * 352 + code - 32) * 16;
+        let index = if c > 'ſ' {
+            TURNS.iter().position(|&symbol| symbol == c).map(|i| 5 * 352 + i)
+        } else { None };
+        let start = index.unwrap_or(self.0 * 352 + code - 32) * 16;
         std::array::from_fn(|i| {
             let at = start + i * 2;
             i16::from_le_bytes([ATLAS[at], ATLAS[at + 1]]) as f32
@@ -130,5 +134,17 @@ fn large_titles_keep_layout_and_sample_the_full_size_bake() {
         assert_eq!(size,88.);
         assert!(x+w <= 2048. && y+h <= 1024.);
         assert_eq!(out[0].normal, [-1.-x/2048.,1.,y/1024.]);
+    }
+}
+
+#[test]
+fn every_navigation_symbol_has_visible_dedicated_coverage() {
+    let font = Font::body(26., false);
+    for symbol in TURNS {
+        let [x,y,w,h,_,_,_,_] = font.metrics(symbol).map(|n| n as usize);
+        assert_eq!(font.advance(symbol), 26.);
+        assert_ne!(font.metrics(symbol), font.metrics('?'));
+        let ink = (y..y+h).flat_map(|row| &ATLAS[TABLE+row*2048+x..TABLE+row*2048+x+w]);
+        assert!(ink.filter(|&&pixel| pixel > 100).count() > 20);
     }
 }

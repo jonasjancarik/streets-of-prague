@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1147 Restore graphical navigation arrows, distance labels and street feedback (18 Dec 2026)
+
+R1145A eastnav-1797596755942 confirmed Opatovská · Háje after street lookup, 1636 m route. Drove 763 m across five tiles in snow with overhead, eye and chase views. Blocked behind bus 125, physical slot 26 generation 2 had passed to loose vehicle motion. No arrival credit. First eastmap attempt confirmed during loading. R1146A 7463bbd3 reports-1797596902267 completed another arrest and GPU recovery through tick 7827. Matched 960×640 eye capture at station shows sharper Staré Město lettering than R1144A.
+
+Fixed question-mark turn glyphs on the graphical street card using Inter and explicit outlines for the three absent glyphs. Restored blue divider, indented route rows, and 16px Bebas Neue edge labels. Exact redundant health and wanted text omitted only on the graphical card. Fines and accessible text preserved. Two original packet rejection tests first failed after extending the generic text path. Kept its established bounded symbol handling. All 59 filtered HUD tests, strict native, wasm and atlas regeneration passed. Motion, visual comparison and click retest open. No qualification.
+
 ## R1146 Render district and alert titles at display resolution (18 Dec 2026)
 
 R1144A reports-1797596013429 single witness 2885, one star 3415, GPU recovery at arrest door tick 6508, cuff and escort, station on foot zero heat one arrest 10000 Kč, tick 6972. Multiple simultaneous reports remain to replay. police-cell-eye.png exposed soft edges on the 88px Staré Město title. R1145A c742c41a eastdrive-1797596300248 car entered and started, no ready observer directions to a point 1.1 km away. Held handbrake, no journey credit. Clean exit tick 15808.

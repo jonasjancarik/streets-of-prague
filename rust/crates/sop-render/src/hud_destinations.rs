@@ -1,6 +1,6 @@
 //! Source marker.ts edge arrow and distance. No hit regions or new rows.
 //! The owned HUD allocation pays for both symbols and all glyphs.
-use super::{MAX_VERTICES, Vertex, glyph};
+use super::{MAX_VERTICES, Vertex, typeface::Font};
 use crate::navigation_indicators::destinations::{Distance, Edge};
 use std::io::Write;
 
@@ -20,17 +20,9 @@ pub(super) fn append(out: &mut Vec<Vertex>, edges: [Option<Edge>; 2]) {
         }
         .expect("u32 distance fits fixed label");
         let n = 16 - text.len();
-        let pixels = bytes[..n]
-            .iter()
-            .map(|&ch| {
-                glyph(ch as char)
-                    .rows()
-                    .iter()
-                    .map(|v| v.count_ones() as usize)
-                    .sum::<usize>()
-            })
-            .sum::<usize>();
-        let required = 12 + pixels * 6;
+        let label = std::str::from_utf8(&bytes[..n]).expect("ASCII distance");
+        let font = Font::display(16.);
+        let required = 12 + n * 12; // arrow and type, including shadow
         if out.len() + required > MAX_VERTICES {
             continue;
         }
@@ -46,58 +38,32 @@ pub(super) fn append(out: &mut Vec<Vertex>, edges: [Option<Edge>; 2]) {
             }
         }
         previous = Some([x, y]);
-        let color = if index == 0 {
-            [94. / 255., 230. / 255., 168. / 255.]
-        } else {
-            [108. / 255., 196. / 255., 1.]
-        };
-        let mut vertex = |u: f32, v: f32, color| {
-            out.push(Vertex {
-                position: [2. * u / w - 1., 1. - 2. * v / h, 0.],
-                normal: [0., 1., 0.],
-                color,
-                uv: [0.; 2],
-            })
-        };
-        let half = (n as f32 * 6. + 4.).max(17.);
-        for [u, v] in [
-            [-half, -16.],
-            [-half, 35.],
-            [half, -16.],
-            [half, -16.],
-            [-half, 35.],
-            [half, 35.],
-        ] {
-            vertex(x + u, y + v, [0.012, 0.018, 0.024]);
-        }
+        // CSS #5ee6a8 and #6cc4ff in the linear HUD pipeline.
+        let color = if index == 0 { [0.112, 0.791, 0.392] } else { [0.15, 0.552, 1.] };
         let (sin, cos) = (e.degrees as f32).to_radians().sin_cos();
-        // Source HEAD viewBox 20x20 scaled to 24px, clockwise in screen space.
-        for [u, v] in [
-            [0., -9.],
-            [-8., 9.],
-            [0., 4.5],
-            [0., -9.],
-            [0., 4.5],
-            [8., 9.],
-        ] {
-            vertex(
-                x + 1.2 * (u * cos - v * sin),
-                y + 1.2 * (u * sin + v * cos),
-                color,
-            );
-        }
-        for (i, &ch) in bytes[..n].iter().enumerate() {
-            for (row, bits) in glyph(ch as char).rows().into_iter().enumerate() {
-                for col in 0..5 {
-                    if bits & (1 << (4 - col)) == 0 {
-                        continue;
-                    }
-                    let left = x - 6. * n as f32 + 1. + i as f32 * 12. + col as f32 * 2.;
-                    let top = y + 13. + row as f32 * 2.;
-                    for [u, v] in [[0., 0.], [0., 2.], [2., 0.], [2., 0.], [0., 2.], [2., 2.]] {
-                        vertex(left + u, top + v, color);
-                    }
+        // Source marker.ts centres the 24px icon, 2px gap and 16px label
+        // as a group. Keep the shadow behind both elements.
+        for (shift, ink) in [(1., [0.007, 0.004, 0.004]), (0., color)] {
+            for [u, v] in [
+                [0., -9.], [-8., 9.], [0., 4.5],
+                [0., -9.], [0., 4.5], [8., 9.],
+            ] {
+                let px = x + shift + 1.2 * (u * cos - v * sin);
+                let py = y - 9. + shift + 1.2 * (u * sin + v * cos);
+                out.push(Vertex {
+                    position: [2. * px / w - 1., 1. - 2. * py / h, 0.],
+                    normal: [0., 1., 0.],
+                    color: ink,
+                    uv: [0.; 2],
+                });
+            }
+            let mut left = x + shift - font.width(label) * 0.5;
+            for ch in label.chars() {
+                if ch != ' ' {
+                    font.draw_scaled(out, [2. / w, 2. / h],
+                        ch, [left, y + 19. + shift], ink);
                 }
+                left += font.advance(ch);
             }
         }
     }

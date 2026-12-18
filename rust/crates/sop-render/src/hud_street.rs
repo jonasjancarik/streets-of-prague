@@ -114,6 +114,7 @@ pub struct Card {
     controls: [[f32;4];2],
     task_offset: f32,
     wallet_offset: f32,
+    turn: Option<usize>,
     pub(super) occupied_rows: usize,
 }
 
@@ -122,10 +123,33 @@ impl Card {
         let y=match row {
             0=>26., 1=>92.+f64::from(self.task_offset), 2=>52.+f64::from(self.wallet_offset),
             3|4=>return Some(self.controls[row-3].map(f64::from)),
-            i=>120.+f64::from(self.task_offset)+20.*(i-5) as f64,
+            i=>120.+f64::from(self.task_offset)+20.*(i-5) as f64
+                +match self.turn {Some(n) if i==n=>11.,Some(n) if i>n=>15.,_=>0.},
         };
         Some([34.,y,self.right as f64,y+20.])
     }
+}
+
+// The text-only and accessible layouts retain explicit status. Suppress
+// only exact duplicates of gauges painted in the graphical street card.
+fn balance(text: &str, feedback: super::Feedback) -> &str {
+    let Some(hp) = feedback.hp else { return text };
+    let separator = if feedback.czech { "   ZDRAVÍ " } else { "   HP " };
+    if let Some((money, value)) = text.rsplit_once(separator)
+        && value.strip_suffix('%').and_then(|v| v.parse::<u8>().ok()) == Some(hp)
+    {
+        return money;
+    }
+    text
+}
+
+fn pursuit_only(text: &str, feedback: super::Feedback) -> bool {
+    if feedback.stars == 0 { return false; }
+    let Some(label) = text.strip_prefix(if feedback.czech { "HLEDÁN " } else { "WANTED " })
+        else { return false };
+    let rest = label.trim_start_matches('*');
+    label.len() - rest.len() == usize::from(feedback.stars)
+        && matches!(rest, "  POLICE" | "  SEARCH" | "  POLICIE TĚ VIDÍ" | "  POLICIE TĚ HLEDÁ")
 }
 
 pub(super) fn card(
@@ -147,6 +171,12 @@ pub(super) fn card(
         if value.is_empty() || !value.bytes().all(|c|c.is_ascii_digit()) {return None;}
         (money,Some(value))
     }else{(wallet,None)};
+    let wallet=balance(wallet,feedback);
+    // The host appends pursuit last. Preserve any fine or other notice,
+    // and never renumber an interactive row.
+    let lines=if lines.len()>5 && pursuit_only(line(lines.len()-1),feedback) {
+        &lines[..lines.len()-1]
+    }else{lines};
     let dy=if speed.is_some(){48.}else{0.};
     let action=line(3);
     let (verb,hints)=action.rsplit_once("   P ").or_else(||action.rsplit_once("   H "))?;
@@ -166,8 +196,20 @@ pub(super) fn card(
     if let Some(value)=speed {
         right=right.max(224.).max(40.+dial.width(value)+face.width("km/h"));
     }
-    for row in &lines[5.min(lines.len())..] {
+    let turn=(5..lines.len()).find(|&i|line(i).chars().next().is_some_and(|c|super::typeface::TURNS.contains(&c)));
+    let nav_height=if turn.is_some(){15.}else{0.};
+    let nav_font=|i:usize|match turn {
+        Some(n) if n==i=>Font::display(20.),
+        Some(n) if n+1==i=>Font::body(13.,false),
+        _=>Font::body(12.,false),
+    };
+    for (i,row) in lines.iter().enumerate().skip(5) {
         let text=row.as_ref();
+        if let Some(n)=turn && (n..n+4).contains(&i) {
+            let label=if i==n {text.split_once(' ')?.1}else{text};
+            right=right.max(68.+nav_font(i).width(label));
+            continue;
+        }
         right=right.max(34.+body.width(text)+if text.starts_with("[<][>]"){36.}else{0.});
     }
     let extra=lines.len().saturating_sub(5);
@@ -176,7 +218,7 @@ pub(super) fn card(
     right=gauges.right;
     let wallet_offset=dy+gauges.before_wallet;
     let task_offset=dy+gauges.before_task;
-    let height=105.+task_offset+20.*extra as f32;
+    let height=105.+task_offset+nav_height+20.*extra as f32;
     let prompt=speed.is_none() && !matches!(verb,"INTERACT"|"AKCE");
     let pw=60.+button.width(verb);
     if right>w-210. || height+200.>h || pw>w-32. || body.width(controls).max(body.width(save))>w-60. {return None;}
@@ -210,8 +252,36 @@ pub(super) fn card(
     };
     measure(task,&mut advances[1][3..]);
     for (i,widths) in advances.iter_mut().enumerate().take(lines.len()).skip(5){
-        let y=134.+task_offset+20.*(i-5) as f32;
+        let mut y=134.+task_offset+20.*(i-5) as f32;
         let text=line(i);
+        if let Some(n)=turn && i>=n {
+            if i==n {
+                let blue=[0.15,0.552,1.];
+                let (symbol,label)=text.split_once(' ')?;
+                p.rect([34.,y-12.,right-34.,2.],blue,1.);
+                p.text(symbol,Font::body(26.,false),34.,y+17.,blue);
+                let end=p.text(label,nav_font(i),68.,y+13.,INK);
+                widths[0]=26;
+                widths[1]=8;
+                if text.chars().count()>2 {
+                    let font=nav_font(i);
+                    for (dst,ch) in widths[2..].iter_mut().zip(label.chars()) {
+                        *dst=font.advance(ch).round() as u8;
+                    }
+                }
+                debug_assert!(end<=right+0.01);
+                continue;
+            }
+            y+=nav_height;
+            if i<n+4 {
+                let font=nav_font(i);
+                p.text(text,font,68.,y,if i==n+1 {INK}else{dim});
+                for (col,ch) in text.chars().enumerate() {
+                    widths[col]=font.advance(ch).round() as u8+if col==0{34}else{0};
+                }
+                continue;
+            }
+        }
         measure(text,widths);
         if speed.is_some() && (text.starts_with("[<][>][RADIO] [") || text.starts_with("[<][>][RÁDIO] [")) {
             // The four controls retain the host's bracket spans. Replace
@@ -260,13 +330,41 @@ pub(super) fn card(
         measure(text,&mut advances[3+i][skip..]);
         bounds[i]=[x,y,w-28.,y+20.];
     }
-    Some(Card{right,controls:bounds,task_offset,wallet_offset,occupied_rows:6+extra+(task_offset as usize).div_ceil(20)})
+    Some(Card{right,controls:bounds,task_offset,wallet_offset,turn,occupied_rows:6+extra+((task_offset+nav_height) as usize).div_ceil(20)})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hud::{MAX_ROWS, State, compact_cards};
+    #[test]
+    fn navigation_turn_uses_the_symbol_and_keeps_its_live_click_row() {
+        let mut s=State::new();
+        s.stage_street(7,0);
+        let rows=["J  look for work","TUE 13:02   10,000 Kč   36 KM/H",
+            "E EXIT CAR   P PAUSE   F1 HELP   H HIDE","F5 SAVE   N MAP",
+            "↱ Turn right  90 m","U Modré školy","Opatovská · Háje","910 m to go"];
+        s.update_gameplay("HVĚZDOSLAVOVA",&rows,960,640,true).unwrap();
+        let layout=s.layout().unwrap();
+        let [l,t,r,b]=layout.span_rect(5,0,1).unwrap();
+        assert_eq!(r-l,26.);
+        assert_eq!(layout.cell_at((l+r)*0.5,(t+b)*0.5),Some((5,0)));
+        assert!(s.vertices.iter().any(|v|v.normal[0]<0. && v.color==[0.15,0.552,1.]));
+    }
+
+    #[test]
+    fn accessible_status_is_only_folded_when_the_same_gauge_is_present() {
+        let f = crate::hud::Feedback { hp: Some(82), stars: 2, ..Default::default() };
+        assert_eq!(balance("900 Kč   HP 82%", f), "900 Kč");
+        assert_eq!(balance("900 Kč   HP 72%", f), "900 Kč   HP 72%");
+        assert!(pursuit_only("WANTED **  SEARCH", f));
+        assert!(!pursuit_only("WANTED **  POLICE  Fine owed 100 Kč", f));
+        let cs = crate::hud::Feedback { czech: true, ..f };
+        assert_eq!(balance("900 Kč   ZDRAVÍ 82%", cs), "900 Kč");
+        assert!(pursuit_only("HLEDÁN **  POLICIE TĚ VIDÍ", cs));
+        assert!(!pursuit_only("HLEDÁN *  POLICIE TĚ VIDÍ", cs));
+    }
+
     #[test]
     fn feedback_keeps_job_and_station_hit_regions_aligned() {
         let mut s=State::new();

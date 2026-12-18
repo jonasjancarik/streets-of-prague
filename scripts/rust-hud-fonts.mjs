@@ -60,6 +60,30 @@ try {
         x+=w;line=Math.max(h,line);
       }
     }
+    // Source satnav.ts. Three system-fallback symbols are absent from
+    // pinned Inter. Draw their outlines here instead of using host fonts.
+    y+=line;
+    x=0;
+    c.font='400 26px sop1';
+    c.lineWidth=2;c.strokeStyle='#fff';c.lineJoin='round';
+    const outlines={
+      '↶':'M22 18A9 9 0 1 0 4 18M3 10L4 18L11 14',
+      '↥':'M13 21V4M5 12L13 4L21 12M4 22H22',
+      '◎':'M23 13A10 10 0 1 1 3 13A10 10 0 1 1 23 13M18 13A5 5 0 1 1 8 13A5 5 0 1 1 18 13',
+    };
+    for(const ch of '↰↱↖↗↶↥↑◎'){
+      if(x+32>canvas.width||y+32>canvas.height)throw Error('navigation atlas overflow');
+      c.save();c.translate(x+3,y+3);
+      if(outlines[ch])c.stroke(new Path2D(outlines[ch]));
+      else {
+        const m=c.measureText(ch);
+        c.fillText(ch,13+(m.actualBoundingBoxLeft-m.actualBoundingBoxRight)/2,
+          13+(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2);
+      }
+      c.restore();
+      rows.push(x,y,32,32,3,24,26*64,26);
+      x+=32;
+    }
     const pixels=c.getImageData(0,0,canvas.width,canvas.height).data;
     const b=new Uint8Array(rows.length*2+pixels.length/4),v=new DataView(b.buffer);
     rows.forEach((value,i)=>v.setInt16(i*2,value,true));
@@ -68,7 +92,7 @@ try {
     return btoa(s);
   },sources);
   const bytes=Buffer.from(data,'base64');
-  assert.equal(bytes.length,2048*1024+5*352*16);
+  assert.equal(bytes.length,2048*1024+(5*352+8)*16);
   const target=resolve(root,'rust/assets/fonts/hud-v1.bin');
   if(process.argv.includes('--check'))assert(readFileSync(target).equals(bytes));
   else writeFileSync(target,bytes);
