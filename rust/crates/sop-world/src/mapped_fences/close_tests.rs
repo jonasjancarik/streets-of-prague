@@ -129,3 +129,24 @@ fn packed_sprays_preserve_every_expanded_word_rng_and_resource_refusal() {
         .is_err()
     );
 }
+
+#[test]
+fn dense_street_hedges_share_the_packet_budget() {
+    let sections = (0..700).map(|i| {
+        let x = (i % 100) as f32;
+        let y = (i / 100) as f32 * 5.;
+        Section {
+            endpoints: [x, y, x + 1., y],
+            ground: 189.,
+            height: 1.1,
+            kind: Kind::Hedge as u32,
+            first: 0,
+        }
+    }).collect::<Vec<_>>();
+    let cap = 32 * 1024 * 1024;
+    let prepared = build(&sections, cap, 10_000_000, &|| false).unwrap();
+    assert!(prepared.skin.len() > 65_536);
+    assert_eq!(prepared.sprays.len(), sections.len());
+    assert!(prepared.peak <= cap);
+    assert!(build(&sections, prepared.heap_bytes() - 1, 10_000_000, &|| false).is_err());
+}

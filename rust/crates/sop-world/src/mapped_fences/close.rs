@@ -9,14 +9,14 @@ use glam::{DQuat, DVec3};
 use std::mem::size_of;
 
 const MAX_PATCHES: usize = 256;
-const MAX_SKIN: usize = 65536;
-const MAX_LEAVES: usize = 262144;
-const MAX_INDEX: usize = 393216;
-// Unchanged stored-buffer ceilings. Logical Source output has four vertices
-// and six corners per spray, without a second expanded allocation.
-const MAX_LEAF_BYTES: usize = MAX_LEAVES * 60;
+// Each hedge section owns 96 skin vertices plus up to two end caps.
+// Beta 95_75 exceeds 65,536 vertices. Charge skin and compact sprays
+// together against the remaining worker and resident bytes in reserve().
+const MAX_SKIN: usize = super::MAX_SECTIONS * (96 + 2 * 24);
+const MAX_LEAF_BYTES: usize = super::PREPARATION_BYTES;
+const MAX_LEAVES: usize = MAX_LEAF_BYTES / size_of::<Leaf>();
 pub const QUAD_INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
-const _: () = assert!(QUAD_INDICES.len() <= MAX_INDEX);
+const _: () = assert!(MAX_LEAVES * QUAD_INDICES.len() <= u32::MAX as usize);
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Skin {

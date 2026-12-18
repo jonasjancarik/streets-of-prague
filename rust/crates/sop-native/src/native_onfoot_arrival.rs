@@ -361,7 +361,7 @@ pub fn step_with_density<F:Density+?Sized>(
                 Scatter::Ready(sampler, want) => (sampler, want),
             };
             at.traffic_released=release_and_reset(traffic, game)?;
-            crowd.make_source_pass(&nav.walk,sampler,want,false,centre)?;at.source_scatter=true;
+            crowd.make_source_pass(&nav.walk,nav.revision(),sampler,want,false,centre)?;at.source_scatter=true;
         }
         if !crowd.advance_source_scatter(&nav.walk,ground,crowd.source_wardrobe(),random,&mut |_|false,
             &mut|bounds|ground.ready_region(bounds),&mut |p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?{

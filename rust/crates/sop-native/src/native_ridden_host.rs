@@ -423,13 +423,24 @@ fn signal_clearance(side: f64, half_width: f64, road: impl Fn(f64)->bool) -> Opt
     let clearance = half_width + 0.4;
     if side.abs() >= clearance { return None; }
     let preferred = if side >= 0. { -1. } else { 1. };
-    for sign in [preferred,-preferred] {
-        let centre = sign * clearance;
-        let correction = side + centre;
-        if correction.abs() <= 3.2
-            && [centre,centre-half_width,centre+half_width].into_iter().all(&road)
-        {
-            return Some(correction);
+    // The survey pole can stand behind the kerb. A single tangent pass
+    // can put the outer wheel on pavement even on a wide carriageway.
+    // Probe half-mask-cell increments, nearest side first. Retain the
+    // existing lateral limit and reject strips straddling a refuge.
+    let samples = (2. * half_width / 0.25).ceil() as usize;
+    for sign in [preferred, -preferred] {
+        for step in 0..=12 {
+            let centre = sign * (clearance + f64::from(step) * 0.25);
+            let correction = side + centre;
+            if correction.abs() > 3.2 {
+                break;
+            }
+            if road(centre - sign * half_width) && road(centre + sign * half_width)
+                && road(centre)
+                && (1..samples).all(|i| road(centre - half_width + 2. * half_width * i as f64 / samples as f64))
+            {
+                return Some(correction);
+            }
         }
     }
     None
@@ -481,4 +492,8 @@ fn signal_clearance_requires_a_complete_drivable_strip() {
     assert_eq!(signal_clearance(0.5,1.2,|x|x>0.),Some(0.5+1.6));
     assert_eq!(signal_clearance(0.5,1.2,|x|x.abs()<2.),None);
     assert_eq!(signal_clearance(2.,1.2,|_|true),None);
+    // Deployed beta 51_60, approach to the post at (-4382.9, 2127.5).
+    let shift = signal_clearance(0.5, 1.2, |x| x <= -0.7).unwrap();
+    assert!((shift + 1.6).abs() < 1e-12);
+    assert_eq!(signal_clearance(0.5, 1.2, |x| (-3.3..=-0.7).contains(&x) && !(-1.9..-1.4).contains(&x)), None);
 }

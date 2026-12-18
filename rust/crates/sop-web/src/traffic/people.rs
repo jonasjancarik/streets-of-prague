@@ -110,7 +110,7 @@ pub(super) fn scatter(crowd:&mut crate::native_crowd::NativeCrowd,roads:&roads::
         let edges=roads.walk_candidates(coverage,at,if only_far{330_f64.min(radius+90.)}else{330.*0.6})?;
         if edges.values.is_empty(){crowd.source_empty_scatter(world)?;return Ok(true);}
         let sampler=sop_core::crowd::population::Sampler::new(&roads.walk,&edges.values,|e|Ok(e.path().length()*pull(field,e)?))?;
-        crowd.make_source_pass(&roads.walk,sampler,want,only_far,at)?;
+        crowd.make_source_pass(&roads.walk,roads.revision(),sampler,want,only_far,at)?;
     }
     Ok(crowd.advance_source_scatter(&roads.walk,world,wardrobe,random,&mut|p|(p[0]-camera.eye[0]).hypot(p[1]+camera.eye[2])>radius,&mut|b|roads.source_region_ready(coverage,world,b),picture)?)
 }

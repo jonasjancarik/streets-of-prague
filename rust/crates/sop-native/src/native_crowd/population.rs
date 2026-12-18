@@ -86,8 +86,12 @@ impl NativeCrowd {
         self.source_population.as_ref().and_then(|s| s.needed).or(self.tours_needed)
             .or_else(||self.street_cycles.pass.as_ref()?.pending.as_ref().map(|p|p.bounds()))
     }
-    pub(crate) fn make_source_pass(&mut self, graph: &WalkGraph,
+    pub(crate) fn make_source_pass(&mut self, graph: &WalkGraph, revision: u64,
         sampler: crowd::population::Sampler, want: usize, only_far: bool, centre: [f64; 2]) -> Result<(), NetworkError> {
+        // Destination arrivals can scatter before the ordinary frame sync.
+        // Match the sampler's live walk graph before selecting any people.
+        // Suspended passes retain their original index and RNG position.
+        self.sync_graph(graph, revision)?;
         let pass = Pass::new(graph, &self.core, sampler, want, only_far, centre)?;
         self.begin_source_scatter(pass, want)
     }
@@ -236,7 +240,7 @@ mod tests {
         while let Some(p)=crowd.core.people().first(){let id=p.id();assert!(crowd.retire(id));}
         crowd.source_empty_scatter(&Floor).unwrap();
         let sampler=crowd::population::Sampler::new(&graph,edges,|e|Ok(e.path().length())).unwrap();
-        crowd.make_source_pass(&graph,sampler,2,false,[0.,0.]).unwrap();
+        crowd.make_source_pass(&graph,1,sampler,2,false,[0.,0.]).unwrap();
         let offered=Cell::new(false);let draws=Cell::new(0usize);
         let mut random=||{draws.set(draws.get()+1);0.7};
         assert!(!crowd.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut random,&mut |_|true,&mut |_|!offered.get(),&mut |_|{offered.set(true);true}).unwrap());
@@ -270,7 +274,7 @@ mod tests {
         c.set_source_constructor_topology(crowd::PopulationTopology::prepare(&graph,edges).unwrap()).unwrap();
         assert!(c.construct_source_roster(&graph,&Floor,Wardrobe::default(),&mut||0.7,&mut |_|true,&mut |_|true).unwrap());
         let sampler=crowd::population::Sampler::new(&graph,edges,|e|Ok(e.path().length())).unwrap();
-        c.make_source_pass(&graph,sampler,4,false,[0.,0.]).unwrap();
+        c.make_source_pass(&graph,1,sampler,4,false,[0.,0.]).unwrap();
         assert_eq!(c.scatter_support_positions().count(),0);
         let calls=Cell::new(0);
         let mut random=||{calls.set(calls.get()+1);0.7};
