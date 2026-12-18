@@ -1543,3 +1543,28 @@ fn native_tree_item_room_uses_existing_collider_domain_and_paid_records(){
     assert_eq!(scene.trunks.as_ref().unwrap().capacity,16);
     assert_eq!(scene.status().owned_bytes-before,Trunks::records_bytes());
 }
+
+#[test]
+fn spinning_car_sweep_encloses_each_transformed_corner_velocity() {
+    let m = DMat4::from_rotation_x(0.7) * DMat4::from_rotation_y(1.2);
+    let omega = DVec3::new(39., 12., -30.);
+    let v = DVec3::new(6., 3., -10.);
+    let mut car = sop_core::driving::Car::new(0.,0.,0.);
+    car.external_motion = Some(sop_core::driving::ExternalMotion {
+        owner:1, sequence:1, linear_velocity:[v.x,-v.z,v.y],
+        angular_velocity:[omega.x,-omega.z,omega.y], wheel_rotation:[0.;4],
+        wheel_steering:[0.;4], wheel_contact:[false;4], suspension_length:[0.;4],
+        up:0., sleeping:false, wheel_count:4,
+    });
+    let d = car.dimensions();
+    let bound = super::super::hatch::corner_speed(&car, m).unwrap();
+    for x in [-d.length/2.,d.length/2.] {
+        for y in [0.,d.height] {
+            for z in [-d.width/2.,d.width/2.] {
+                let r = m.transform_vector3(DVec3::new(x,y,z));
+                assert!((v + omega.cross(r)).length() <= bound);
+            }
+        }
+    }
+    assert!(car_sweep(&car,m,omega.length(),300.,0.) > 5.);
+}

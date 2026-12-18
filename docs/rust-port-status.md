@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1133 Refine oversized spinning vehicle sweeps from the Rapier mass centre (18 Dec 2026)
+
+R1132A passed the prior flight, fatal landing, hospital, delayed wreck and resumed walk to tick 2701. An independent flight stopped before canopy deployment when a traffic car spun at 50.88 rad/s and its full-length sweep estimate reached 5.711 m. For otherwise refused four-wheel sweeps with real readback, reconstruct centre velocity and use the farthest corner radius from the shared suspension mass layout. Preserve the 5 m guard, peer and acceleration margins, body authority and work limits. Native and shared strict checks, test compilation and the transformed-corner speed regression passed. Spin cause and integrated replay remain open.
+
 ## R1132 Keep parked owners through aircraft explosion damage and recovery (18 Dec 2026)
 
 R1131A passed hospital preparation and walked about 16 m from the U Nemocnice crossing before the abandoned aircraft explosion hit a missing fire callback owner after tick 2137. The aircraft effect phase recollected and mutated cars without the live parking registry. Threaded the same registry through blast collection, damage and mission interruption. Removed the unused no-parking mutation wrapper. Strict native check passed. Repeat flight, injury, hospital and delayed blast pending.

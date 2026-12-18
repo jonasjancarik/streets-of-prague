@@ -49,8 +49,7 @@ struct Suspension {
     tuning: [WheelTuning; 4],
     neutral: [f64; 4],
 }
-fn suspension(spec: sop_core::vehicle::PhysicalSpec, axles: sop_core::vehicle::Axles, d: sop_core::vehicle::Dimensions) -> Result<Suspension, Error> {
-    let mass = spec.mass;
+fn mass_layout(spec: sop_core::vehicle::PhysicalSpec, axles: sop_core::vehicle::Axles, d: sop_core::vehicle::Dimensions) -> (Vector, f64, f64) {
     let tall = ((spec.height - 1.45) / 0.85).clamp(0., 1.);
     let share = match spec.drive {
         Drive::Fwd => 0.6,
@@ -62,6 +61,31 @@ fn suspension(spec: sop_core::vehicle::PhysicalSpec, axles: sop_core::vehicle::A
         d.height * (0.36 + 0.06 * tall),
         0.,
     );
+    (cg, tall, share)
+}
+
+/// Bound every chassis corner by translation of the mass centre plus
+/// its rotational arc. ExternalMotion stores velocity at the model origin.
+pub(super) fn corner_speed(car: &Car, matrix: glam::DMat4) -> Option<f64> {
+    let motion = car.external_motion?;
+    let chassis = car.four_wheel()?;
+    let d = car.dimensions();
+    let (cg, _, _) = mass_layout(chassis.physical_spec, chassis.axles, d);
+    let render = |[x,y,z]: [f64;3]| glam::DVec3::new(x,z,-y);
+    let omega = render(motion.angular_velocity);
+    let offset = matrix.transform_vector3(glam::DVec3::from_array(cg.to_array()));
+    let velocity = render(motion.linear_velocity) + omega.cross(offset);
+    let radius = glam::DVec3::new(
+        d.length * 0.5 + cg.x.abs(),
+        cg.y.abs().max((d.height - cg.y).abs()),
+        d.width * 0.5 + cg.z.abs(),
+    ).length();
+    Some(velocity.length() + omega.length() * radius)
+}
+
+fn suspension(spec: sop_core::vehicle::PhysicalSpec, axles: sop_core::vehicle::Axles, d: sop_core::vehicle::Dimensions) -> Result<Suspension, Error> {
+    let mass = spec.mass;
+    let (cg, tall, share) = mass_layout(spec, axles, d);
     let inertia = Vector::new(
         0.8 * mass * (d.width * d.width + d.height * d.height) / 12.,
         0.9 * mass * (d.length * d.length + d.width * d.width) / 12.,

@@ -262,6 +262,20 @@ const BODY_CAPACITY: usize = 2+super::NATIVE_R2_PROP_CAPACITY+super::ridden::CAP
 // Failure-only facts. No retained World/actor owner, heap allocation or new
 // gameplay state; the existing scratch reservation pays this stack record.
 struct Refusal { stage:&'static str, tile:Option<TileId>, ordinal:Option<usize>, bodies:usize, max_sweep:f64 }
+// Refine only a refused full-length estimate. Keep the peer, acceleration
+// and numerical allowance and always enforce the same five-metre guard.
+fn car_sweep(car: &sop_core::driving::Car, matrix: DMat4, spin: f64, peer: f64, accel: f64) -> f64 {
+    let margin = |speed: f64| (speed + 2.5 * peer) * DT + 2. * accel * DT * DT + 0.05;
+    let coarse = (car.speed() + 2.5 * peer + spin * car.dimensions().length) * DT
+        + 2. * accel * DT * DT + 0.05;
+    if coarse > 5. && coarse.is_finite()
+        && let Some(bound) = super::hatch::corner_speed(car, matrix)
+    {
+        return margin(bound);
+    }
+    coarse
+}
+
 impl Refusal {
     fn sweep(&mut self, value:f64){if !value.is_finite()||value>self.max_sweep{self.max_sweep=value;}}
 }
@@ -1736,7 +1750,7 @@ impl Scene {
             let d=car.dimensions();let m=DMat4::from_cols_array_2d(&matrix);
             let spin=car.external_motion.map_or(car.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
             let accel=car.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel.abs();
-            let margin=(car.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
+            let margin=car_sweep(car,m,spin,peer,accel);
             refusal.sweep(margin);
             if !margin.is_finite()||margin>5.{tracing::error!(target:"sop_physics::standing",margin,peer,spin,speed=car.speed(),"standing Original sweep exceeds supported bound");return Err(Error::Limit);}
             bodies.push(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|[0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z)))))).expand(margin))?;
@@ -1746,7 +1760,7 @@ impl Scene {
             let d=c.dimensions();let m=DMat4::from_cols_array_2d(&matrix);
             let spin=c.external_motion.map_or(c.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
             let accel=match c.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().accel}.abs();
-            let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
+            let extra=car_sweep(c,m,spin,peer,accel);
             refusal.sweep(extra);
             if !extra.is_finite()||extra>5.{tracing::error!(target:"sop_physics::standing",extra,peer,spin,speed=c.speed(),"standing owned sweep exceeds supported bound");return Err(Error::Limit);}
             bodies.push(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
@@ -1760,7 +1774,7 @@ impl Scene {
             let spin=c.external_motion.map_or(c.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
             if !super::ridden::admitted(c){return Err(Error::ForeignSource);}
             let accel=match c.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().accel}.abs();
-            let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
+            let extra=car_sweep(c,m,spin,peer,accel);
             refusal.sweep(extra);
             if !extra.is_finite()||extra>5.{tracing::error!(target:"sop_physics::standing",extra,peer,spin,speed=c.speed(),id=?p.vehicle.id(),"standing peer sweep exceeds supported bound");return Err(Error::Limit);}
             bodies.push(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
