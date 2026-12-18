@@ -10923,6 +10923,11 @@ impl App {
                 self.radio.as_ref().is_none_or(|r|r.station_policy()!=s.policy)){
                 self.game_hud.show_stations(None);
             }
+            // Use the same live job card as the stop board. Keep the compact
+            // shortcut for narrow windows, touch, gamepads and vehicle controls.
+            let street_work=idle_work && alongside_work && door.is_none() && phase==Phase::Active
+                && actor==Actor::Foot && !touch_hints && !self.pad.using_pad()
+                && self.recovery.state.frozen<=0. && gpu.config.width>=640 && gpu.config.height>=420;
             self.game_hud.touch_hints(touch_hints,idle_work);
             let (rows,radio_row) = self.game_hud.street_picture(Input {
                 lang: self.pause_menu.status().language,
@@ -10950,7 +10955,7 @@ impl App {
                     else if self.manual_after_source == Some(self.scene_epoch) { Save::Queued }
                     else { Save::from_message(&self.saves.message) },
                 map_available,
-                jobs_available: jobs_available && phase==Phase::Active && self.recovery.state.frozen<=0.,
+                jobs_available: jobs_available && !street_work && phase==Phase::Active && self.recovery.state.frozen<=0.,
                 radio,
                 rental:self.shared_bikes.as_ref().zip(self.city_motion.as_ref()).and_then(|(book,(motion,_))|book.hint(motion,&self.player_vehicle,g)).map(|h|native_game_hud::Rental{name:h.name,seconds:h.seconds,paid:h.paid,parked:h.parked}),
                 notice,
@@ -10978,7 +10983,7 @@ impl App {
             if let Some(runtime) = self.missions.as_mut().filter(|m| {
                 let s=m.snapshot();
                 !self.progress.health.dead() && self.recovery.pending.is_none()
-                    && (s.state != sop_core::taxi_mission::State::Idle || s.note_left > 0.)
+                    && (street_work || s.state != sop_core::taxi_mission::State::Idle || s.note_left > 0.)
             }) {
                 let desktop_offer=!touch_hints && phase==Phase::Active && runtime.snapshot().offer_left.is_some();
                 let card=match runtime.rows() {
@@ -11023,7 +11028,7 @@ impl App {
                     gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
                 }
             }
-            if idle_work && (touch_hints || self.pad.using_pad() || !self.audio_preferences.help_folded())
+            if idle_work && !street_work && (touch_hints || self.pad.using_pad() || !self.audio_preferences.help_folded())
                 && phase==Phase::Active && self.recovery.state.frozen<=0. {
                 job_card=native_pointer::JobCard::shortcut(&gpu.renderer,rows,card_id);
             }

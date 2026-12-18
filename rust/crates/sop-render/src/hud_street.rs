@@ -105,10 +105,137 @@ impl Panel {
     }
 }
 
+// The ordinary desktop street uses the same mission card as a platform.
+// Keep the two keyboard rows anchored separately so save, map and help
+// retain their published columns even when the job moves above them.
+#[derive(Clone, Copy, Debug)]
+pub struct Card {
+    right: f32,
+    controls: [[f32;4];2],
+    pub(super) occupied_rows: usize,
+}
+
+impl Card {
+    pub(super) fn rect(self, row:usize)->Option<[f64;4]> {
+        let y=match row {
+            0=>26., 1=>92., 2=>52.,
+            3|4=>return Some(self.controls[row-3].map(f64::from)),
+            i=>120.+20.*(i-5) as f64,
+        };
+        Some([34.,y,self.right as f64,y+20.])
+    }
+}
+
+pub(super) fn card(
+    out:&mut Vec<Vertex>,extent:(u32,u32),lines:&[impl AsRef<str>],trailing:u8,
+    advances:&mut [[u8;super::MAX_COLUMNS];super::MAX_ROWS],
+)->Option<Card>{
+    use super::{board::Painter,typeface::Font};
+    let (w,h)=(extent.0 as f32,extent.1 as f32);
+    if lines.len()!=2+usize::from(trailing) || !(4..=12).contains(&lines.len()) || w<640. || h<420. {return None;}
+    let line=|i:usize|lines[i].as_ref();
+    let task=match line(1){
+        "J  look for work"|"J  hledat práci"=>&line(1)[3..],
+        _=>return None,
+    };
+    let (clock,wallet)=line(2).split_once("   ")?;
+    if !clock.contains(':') || wallet.contains(" KM/H") {return None;}
+    let action=line(3);
+    let (verb,hints)=action.rsplit_once("   P ").or_else(||action.rsplit_once("   H "))?;
+    let verb=verb.strip_prefix("E ")?;
+    let controls=&action[action.len()-hints.len()-2..];
+    let save=lines.get(4).map_or("",AsRef::as_ref);
+    // Folding controls removes the Ready row. A notice in its place
+    // must not be interpreted as a keyboard shortcut.
+    let folded=controls.starts_with("H ");
+    if folded && !save.is_empty() && !(save.contains("F5 ") || save.starts_with("SAV") || save.starts_with("ULO")) {return None;}
+    let title=Font::display(22.);
+    let face=Font::display(18.);
+    let body=Font::body(13.,true);
+    let button=Font::body(16.,false);
+    let mut right=34.+(title.width(line(0))+12.+face.width(clock)).max(face.width(wallet)).max(26.+body.width(task));
+    for row in &lines[5.min(lines.len())..] {right=right.max(34.+body.width(row.as_ref()));}
+    let extra=lines.len().saturating_sub(5);
+    let height=105.+20.*extra as f32;
+    let prompt=!matches!(verb,"INTERACT"|"AKCE");
+    let pw=60.+button.width(verb);
+    if right>w-210. || height+200.>h || pw>w-32. || body.width(controls).max(body.width(save))>w-60. {return None;}
+    let mut p=Painter{out,extent};
+    p.out.clear();
+    advances.fill([0;super::MAX_COLUMNS]);
+    let dim=[0.54,0.50,0.43];
+    p.rect([20.,20.,right-2.,height],[0.;3],0.3);
+    p.rect([16.,16.,right-2.,height],PAPER,0.8);
+    p.rect([16.,16.,4.,height],EDGE,1.);
+    p.text(line(0),title,34.,43.,INK);
+    p.text(clock,face,right-face.width(clock),43.,dim);
+    p.text(wallet,face,34.,68.,dim);
+    p.rect([34.,80.,right-34.,2.],INK,0.15);
+    p.rect([34.,94.,19.,17.],INK,0.75);
+    p.text("J",body,40.,106.,PAPER);
+    p.text(task,body,60.,106.,dim);
+    advances[1][..3].copy_from_slice(&[18,4,4]);
+    let measure=|text:&str,dst:&mut [u8]| {
+        let mut x=0f32;
+        for (c,a) in text.chars().zip(dst) {
+            let from=x.round();
+            x+=body.advance(c);
+            *a=(x.round()-from) as u8;
+        }
+    };
+    measure(task,&mut advances[1][3..]);
+    for (i,widths) in advances.iter_mut().enumerate().take(lines.len()).skip(5){
+        p.text(line(i),body,34.,134.+20.*(i-5) as f32,INK);
+        measure(line(i),widths);
+    }
+    if prompt {
+        let x=((w-pw)*0.5).floor();
+        let y=h-(h*0.11).max(84.).min(h*0.18)-44.;
+        p.rect([x+4.,y+4.,pw,44.],[0.002;3],1.);
+        p.rect([x,y,pw,44.],PAPER,1.);
+        p.rect([x+8.,y+7.,30.,30.],INK,1.);
+        p.text("E",title,x+18.,y+26.,PAPER);
+        p.text(verb,button,x+44.,y+26.,INK);
+    }
+    let mut bounds=[[0.;4];2];
+    let top=h-if save.is_empty(){44.}else{68.};
+    for (i,text) in [controls,save].into_iter().enumerate(){
+        if text.is_empty(){continue;}
+        let y=top+24.*i as f32;
+        let x=w-28.-body.width(text).ceil();
+        p.rect([x-10.,y-2.,w-6.-x,24.],PAPER,0.8);
+        p.text(text,body,x,y+15.,INK);
+        let skip=line(3+i).chars().count()-text.chars().count();
+        measure(text,&mut advances[3+i][skip..]);
+        bounds[i]=[x,y,w-28.,y+20.];
+    }
+    Some(Card{right,controls:bounds,occupied_rows:6+extra})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hud::{MAX_ROWS, State, compact_cards};
+    #[test]
+    fn idle_work_and_keyboard_hints_follow_the_painted_card() {
+        for (job,controls,save) in [
+            ("J  look for work","E INTERACT   P PAUSE   F1 HELP   H HIDE","F5 SAVE   N MAP"),
+            ("J  hledat práci","E AKCE   P PAUZA   F1 NÁPOVĚDA   H SKRÝT","F5 ULOŽIT   N MAPA"),
+        ] {
+            let mut s=State::new();
+            s.stage_street(3,0);
+            s.update_gameplay("ÚJEZD",&[job,"ÚT 13:16   10 000 Kč",controls,save],960,640,true).unwrap();
+            let layout=s.layout().unwrap();
+            assert_eq!(layout.cell_at(40.,102.),Some((1,0)));
+            for (row,line,key) in [(3,controls,"P "),(3,controls,"H "),(4,save,"F5 "),(4,save,"N ")] {
+                let col=line.split_once(key).unwrap().0.chars().count();
+                let [l,t,r,b]=layout.span_rect(row,col,col+1).unwrap();
+                assert!(t>540. && r<=960. && b<=640.);
+                assert_eq!(layout.cell_at((l+r)*0.5,(t+b)*0.5),Some((row,col)));
+            }
+        }
+    }
+
     #[test]
     fn street_suffix_survives_heading_fallback_action_and_job() {
         for (clock, label, speed) in [

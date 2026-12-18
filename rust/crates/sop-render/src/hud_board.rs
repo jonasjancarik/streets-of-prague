@@ -5,14 +5,27 @@ pub(super) const INK: [f32;3] = [0.8388,0.7758,0.6724];
 pub(super) const PAPER: [f32;3] = [0.007,0.004,0.00368];
 
 #[derive(Clone,Copy,Debug)]
-pub struct Board {
+pub enum Board {
+    Transit(Transit),
+    Street(super::street::Card),
+}
+impl Board {
+    pub fn rect(self,row:usize)->Option<[f64;4]> {
+        match self { Self::Transit(t)=>t.rect(row),Self::Street(s)=>s.rect(row) }
+    }
+    pub(super) fn occupied_rows(self)->usize {
+        match self { Self::Transit(t)=>t.occupied_rows,Self::Street(s)=>s.occupied_rows }
+    }
+}
+#[derive(Clone,Copy,Debug)]
+pub struct Transit {
     base: usize,
     pub(super) occupied_rows: usize,
     right: f32,
     tram: bool,
     prompt: Option<[f32;4]>,
 }
-impl Board {
+impl Transit {
     pub fn rect(self, row:usize)->Option<[f64;4]> {
         if row==self.base+if self.tram {2}else{1} && let Some(rect)=self.prompt {
             return Some(rect.map(f64::from));
@@ -198,5 +211,5 @@ pub(super) fn paint(
     // Feedback starts at y = 18 + 20 * rows. Clear the painted shadow,
     // including the 28 px departure rows rather than the logical line count.
     let occupied_rows = (20 + 155 + 28 * n).div_ceil(20);
-    Some(Board{base,right,tram,prompt,occupied_rows})
+    Some(Board::Transit(Transit{base,right,tram,prompt,occupied_rows}))
 }

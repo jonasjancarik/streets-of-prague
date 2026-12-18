@@ -367,10 +367,13 @@ impl State {
         }else if bars==0. && self.dock.is_none()
             && let Some(board)=board::paint(&mut self.vertices,(width,height),lines,marks.departures,marks.action,&mut self.advances[1]) {
             self.board=Some(board);
+        }else if bars==0. && self.dock.is_none() && placement.is_none()
+            && let Some(card)=street::card(&mut self.vertices,(width,height),lines,marks.street_rows,&mut self.advances) {
+            self.board=Some(board::Board::Street(card));
         }else{
             build((&mut self.vertices, &mut self.advances), lines, (width, height), &plan, transit, bars, marks);
         }
-        let painted_rows = self.board.map_or(lines.len(), |board| board.occupied_rows);
+        let painted_rows = self.board.map_or(lines.len(), board::Board::occupied_rows);
         if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,painted_rows-self.dock.map_or(0,OfferDock::count));}
         if placement.is_none(){destinations::append(&mut self.vertices,self.edges);}
         if placement.is_none()&&let Some(title)=self.title{
