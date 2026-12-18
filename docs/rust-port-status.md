@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1178 Observe single-step walker collisions at authored doorsteps (18 Dec 2026)
+
+R1176A pinandel, pintrace and pinaxis from Anděl to Bozděchova stopped at the same spot. At 60 Hz with the normal 0.2 m waypoint radius, the second axis stopped moving at tick 313, the first at 315. Installed doorstep [51,57] wall 3939 ordinal 1 was nearby. Its bounding box alone cannot show whether either probe entered it.
+
+Expose the authored flight coordinates behind installed Rapier steps. Single-step scripted replay traces re-query the five walker cells, doorstep inclusion and fence at both proposed axes with post-tick ground. This observation does not decide motion, replay a contact or prove which support was available mid-tick. Compare against pinned streetFacades.ts, tiles.ts and people.ts before assigning cause. Strict native and shared wasm checks passed. No gameplay or qualification credit.
+
 ## R1177 Separate native water face references from cutter vertices and preserve required donor refresh (18 Dec 2026)
 
 R1175A castlerun refused the 4/8 replacement of [52,66] before the later fifth-stop sealed support hold. Charge original face references against checked storage and the native Page work budget. Keep actual cutter, output, cancellation and browser bounds. On deployed beta-1fc762a18d6a both noncapture and R1 at [52,66] prepared 160297 original faces with 16906524 work and 9765032 B peak. [52,62] also passed. This does not establish a successful fifth stop.

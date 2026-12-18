@@ -11768,6 +11768,8 @@ impl App {
                 let (mut tick_wall,mut refresh_wall,mut audio_wall)=(Duration::ZERO,Duration::ZERO,Duration::ZERO);
                 let mut completed = 0;
                 let mut reason = "complete";
+                let foot_start = (self.options.test_replay_trace && count == 1 && !self.game.driving
+                    && self.game.walker.flight.is_none()).then_some([self.game.walker.x,self.game.walker.y]);
                 let mut trace = self.options.test_replay_trace.then(|| Vec::with_capacity(usize::from(count)));
                 for _ in 0..count {
                     if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::BeforeAttempt){error=Some("product Foot guard pre-attempt failure".into());break;}
@@ -11855,6 +11857,12 @@ impl App {
                     "status_refresh_wall_ms":status_timing.refresh.map(|d|d.as_secs_f64()*1000.),"status_projection_wall_ms":status_timing.projection.map(|d|d.as_secs_f64()*1000.)});
                 if let Some(trace) = trace {
                     result["batch"]["controls_draws_state"] = serde_json::json!(trace);
+                    if completed == 1 && !self.game.driving && self.game.walker.flight.is_none()
+                        && let Some(before) = foot_start && let Some(world) = &self.streaming
+                    {
+                        result["batch"]["post_tick_foot_probes"] =
+                            native_scripted_batch::foot_probes(&self.game, world, before, dt);
+                    }
                 }
                 if let Some(g)=&foot_guard{result["batch"]["product_foot_guard"]=g.receipt();}
                 if let Some(error) = error {

@@ -1,5 +1,38 @@
 //! Scripted receipt selection and silent scheduling; dt/count/readiness stay in Main.
 use std::time::Duration;
+
+// Re-query the post-tick ground at proposed foot positions on a single
+// scripted step. These observations cannot attribute a Rapier correction
+// or a mid-tick support change, and never decide or retry a move.
+pub fn foot_probes(
+    game: &sop_core::play::Game,
+    world: &impl sop_core::play::Ground,
+    before: [f64; 2],
+    dt: f64,
+) -> serde_json::Value {
+    let w = &game.walker;
+    let view = game.walker_support.view(world);
+    let sample = |from: [f64; 2], [x, y]: [f64; 2]| {
+        let stencil = [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
+            .map(|[dx, dy]| {
+                let (a, b) = (x + dx, y + dy);
+                if !world.ready(a, b) {
+                    return None;
+                }
+                Some((world.walker_cell_at(a, b, view.level, view.height), world.doorstep_at(a, b)))
+            });
+        let fence = w.fence_from(world, view.level == sop_core::support::ROOFTOP,
+            from, [x, y], game.walker_support.height).ok();
+        serde_json::json!({"point":[x,y],"cell_doorstep":stencil,"fence":fence})
+    };
+    let after_x = [w.x, before[1]];
+    serde_json::json!({
+        "from": before, "to": [w.x,w.y], "level":view.level, "height":view.height,
+        "x":sample(before, [before[0]+w.vx*dt,before[1]]),
+        "y":sample(after_x, [w.x,before[1]+w.vy*dt]),
+    })
+}
+
 /// A blocked pad_step already polled the input before its support check.
 /// Poll an identical retry with zero elapsed time so a release still works
 /// but neither camera travel nor menu repeat gets an extra frame.

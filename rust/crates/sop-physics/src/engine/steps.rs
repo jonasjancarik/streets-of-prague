@@ -123,7 +123,7 @@ impl Steps {
         Ok(())
     }
     pub(super) fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_authored_doorstep_flights","capacity":CAPACITY,"records_bytes":Self::records_bytes(),"shape_bytes":self.bytes(),"installed":self.installed,"retired":self.retired,"active":self.slots.iter().flatten().map(|s|serde_json::json!({"source":s.identity,"ticket":s.ticket,"bounds":s.bounds,"shape_bytes":s.bytes,"descriptor_alive":s.source.strong_count()>0})).collect::<Vec<_>>()})
+        serde_json::json!({"profile":"source_authored_doorstep_flights","capacity":CAPACITY,"records_bytes":Self::records_bytes(),"shape_bytes":self.bytes(),"installed":self.installed,"retired":self.retired,"active":self.slots.iter().flatten().map(|s|serde_json::json!({"source":s.identity,"ticket":s.ticket,"bounds":s.bounds,"footprint":s.source.upgrade().map(|f| f.authored()),"shape_bytes":s.bytes,"descriptor_alive":s.source.strong_count()>0})).collect::<Vec<_>>()})
     }
 }
 const _: () = assert!(Steps::records_bytes() <= 192 * 1024);
