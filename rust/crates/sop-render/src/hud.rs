@@ -3,6 +3,8 @@
 pub(crate) mod typeface;
 #[path="hud_board.rs"]
 mod board;
+#[path="hud_map.rs"]
+pub(crate) mod map;
 #[path="hud_pause.rs"]
 mod pause;
 #[path="hud_destinations.rs"]
@@ -362,6 +364,8 @@ impl State {
             let mut text=self::plan(rows,width,height)?;
             text.start_card=true;
             build((&mut self.vertices, &mut self.advances),rows,(width,height),&text,true,bars,marks);
+        }else if bars==0. && placement.is_none() && map::paint(&mut self.vertices,(width,height),lines) {
+            self.advances.fill([0;MAX_COLUMNS]);
         }else if let Some(panel)=self.pause {
             panel.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
         }else if bars==0. && self.dock.is_none()

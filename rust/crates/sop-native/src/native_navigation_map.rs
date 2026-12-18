@@ -634,7 +634,7 @@ impl State {
         self.dirty = true;
         Ok(accepted)
     }
-    pub fn rows(&mut self, lang: Lang, walking: bool, pad: bool) -> &[String] {
+    pub fn rows(&mut self, lang: Lang, walking: bool, pad: bool, navigating: bool) -> &[String] {
         if self.search_active() {
             return self.prepared.as_mut().unwrap().search.rows(lang, pad);
         }
@@ -691,10 +691,10 @@ impl State {
                 }
                 _ if pad && cs => "X VYBRAT STŘED MAPY",
                 _ if pad => "X PICK MAP CENTRE",
-                _ if cs && walking => "Klikni na místo nebo mezerníkem vyber střed mapy.",
-                _ if walking => "Click a spot or press Space to pick the centre.",
-                _ if cs => "Klikni na ulici nebo mezerníkem vyber střed mapy.",
-                _ => "Click a street or press Space to pick the centre.",
+                _ if cs && walking => "Klikni nebo ťukni na místo, kam chceš dojít.",
+                _ if walking => "Click or tap where you want to walk.",
+                _ if cs => "Klikni nebo ťukni na ulici, kam chceš jet.",
+                _ => "Click or tap a street where you want to go.",
             },
         );
         write(
@@ -721,6 +721,15 @@ impl State {
                 "ARROWS PAN  +/- ZOOM    F FIND A PLACE"
             },
         );
+        write(&mut self.rows[6], match (cs, walking) {
+            (true, true) => "Dojít sem",
+            (true, false) => "Jet sem",
+            (false, true) => "Walk here",
+            (false, false) => "Drive here",
+        });
+        if navigating {
+            write(&mut self.rows[7], if cs { "Ukončit navigaci" } else { "Stop navigating" });
+        }
         &self.rows
     }
     fn ready_poster(&self)->bool{self.picture().is_some_and(|p|p.sheet.is_some())}
@@ -734,7 +743,7 @@ mod drag_tests {
     use super::*;
     #[test]
     fn drag_preserves_the_world_point_across_redraws_without_selecting_it() {
-        let f=Frame{owner:1,width:960,height:640,dpr:1.,half_height:235.,
+        let f=Frame{owner:1,width:960,height:640,dpr:1.,half_height:320.,
             centre:[12.,34.],road_centre:[12.,34.],me:[0.;2],heading:0.,selected:None};
         let mut drag=Drag::begin(f,[480.,385.]).unwrap();
         assert_eq!(drag.centre(f,[482.,385.]),None);
@@ -745,6 +754,6 @@ mod drag_tests {
         assert_eq!(drag.centre(moved,[520.,410.]),Some(next));
         assert_eq!(drag.centre(moved,[480.,385.]),Some(f.centre));
         assert!(drag.moved());
-        assert!(Drag::begin(f,[0.,0.]).is_none());
+        assert!(Drag::begin(f,[-1.,0.]).is_none());
     }
 }

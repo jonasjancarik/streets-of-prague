@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1124 Prepare replacement river surfaces and align the full-screen navigation map (18 Dec 2026)
+
+R1123A crossed on P2 but adaptive tier replacement exposed bare river at arrival. Prepare fresh water against replacement ground on the R1 worker under temporary credit and publish with the new ticket and normal upload accounting. Smíchov comparison also showed a 150 px map inset. Use the full poster area and share title, destination, stop, close and footer geometry with pointer input. Strict native and wasm checks plus six test targets compiled before final button colour adjustment. Optimized retest pending. No qualification.
+
 ## R1123 Unblock woodland furniture and trim transit panels and rail searches (18 Dec 2026)
 
 R1122A 846411186, 6dee83c5, deployed beta. Diagnostic Start 59,71 now uploaded, walked and saved. The second start near 52,56 hit 40,000,004 work at face 740 before gameplay. Reject disjoint f32 bounds before expensive RoadDrape cut searches. P2 startup first exited 0xc0000374 after surface setup, then reported parking furniture at 47,81. Its 4167 trees alone exceeded the 4096 circle and polygon counts. Budget the actual ordered circles separately, preserving scratch and work guards. Újezd to Petřín funicular boarded, bought one 46 Kč ticket, stayed aboard through Nebozízek and walked after alighting at step 21247. Measured transit backgrounds and transparent reserved rows now apply to passenger cards without timetables too. Historical v2 taxi restore reached briefing and passenger spawn, then observer expected separate people instead of cycles. Historical foot restore reached a witnessed wreck and officer dispatch. Report full and simplified officer IDs together across detail changes, preserving separate draw counts. Live dashboard visible, pointer unverified. Local handover contains case IDs and limitations. Optimized retest pending. No qualification.

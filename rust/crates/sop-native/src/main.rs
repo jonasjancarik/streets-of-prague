@@ -9776,7 +9776,7 @@ impl App {
                     $layout = $gpu.renderer.hud_with_layout(rows, $gpu.config.width, $gpu.config.height)
                         .filter(|_| !self.pad.using_pad());
                 } else if self.navigation_map.active() {
-                    let rows=self.navigation_map.rows(self.pause_menu.status().language,map_walking,self.pad.using_pad());$layout=$gpu.renderer.hud_with_layout(rows,$gpu.config.width,$gpu.config.height);
+                    let rows=self.navigation_map.rows(self.pause_menu.status().language,map_walking,self.pad.using_pad(),self.satnav.target().is_some());$layout=$gpu.renderer.hud_with_layout(rows,$gpu.config.width,$gpu.config.height);
                 } else if self.photo.active() {
                     let rows=self.photo.rows((clock.hour()*60.+clock.minute()) as u32,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.pad.using_pad(),self.photo_error.as_deref());
                     $layout=$gpu.renderer.hud_with_layout(rows,$gpu.config.width,$gpu.config.height);

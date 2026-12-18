@@ -73,6 +73,7 @@ fn required_cpu_packet(cache:&Cache<PreparedTile>,protected:impl Fn(Ticket)->boo
         &&(r.required()||r.cpu_required()||protected(r.ticket)))
 }
 struct Candidate {
+    water: Option<crate::native_water_jobs::Replacement>,
     tile: PreparedTile,
     cooked: Option<Cooked>,
     shape_credit:Option<TemporaryCpu>,
@@ -292,6 +293,7 @@ impl Drop for State {
     }
 }
 struct Work {
+    water: Option<TemporaryCpu>,
     ground_work:sop_world::ground_work::Profile,
     neighbors:Vec<sop_world::native_wires::Coverage>,
     budget:sop_world::tile_job::physics_budget::WorkerBudget,
@@ -300,9 +302,10 @@ struct Work {
     permit: TemporaryCpu,
     map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
+type PreparedUpgrade = (PreparedTile, Option<Cooked>, Option<crate::native_water_jobs::Replacement>);
 pub(crate) struct Finished {
     key: Key,
-    result: Result<(PreparedTile, Option<Cooked>), String>,
+    result: Result<PreparedUpgrade, String>,
     permit: Option<TemporaryCpu>,
     map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
@@ -374,7 +377,10 @@ impl Work {
             );
             ensure!(!self.key.scene||self.map_scope.is_some(),"actual required Scene map owner missing");
             let cooked=physics::cook(&tile,self.key.scene,&self.cancel,self.permit.bytes(),sop_world::streaming::checked_bytes(self.neighbors.iter().map(sop_world::native_wires::Coverage::temporary_bytes))?)?;
-            Ok((tile, cooked))
+            let water = self.water.map(|permit| {
+                crate::native_water_jobs::Replacement::prepare(&tile, permit, &self.cancel)
+            }).transpose()?;
+            Ok((tile, cooked, water))
         })()
         .map_err(|e| format!("{e:#}"));
         Finished {
@@ -553,6 +559,7 @@ impl Streaming {
         let Some(mut pending) = self.upgrades.pending.take() else {
             return Ok(());
         };
+        let mut refreshed_water = None;
         let outcome = (|| -> Result<bool> {
             // The constructor consumes the previous opaque transfer before a
             // second publication can replace it. Keep this candidate/permit.
@@ -912,6 +919,9 @@ impl Streaming {
             if handoff.is_some() {
                 self.worker_pool.give_back(candidate._permit);
             }else{drop(candidate._permit);}
+            if render {
+                refreshed_water = candidate.water.take().map(|bank| (next, bank));
+            }
             self.navigation.queue(next);
             self.geometry_changed();
             self.upgrades.published += 1;
@@ -929,7 +939,14 @@ impl Streaming {
                 self.upgrades.pending = Some(pending);
                 Ok(())
             }
-            Ok(false) => Ok(()),
+            Ok(false) => {
+                // Publication has committed. A device loss during overlay
+                // upload belongs to the new page, never rollback the old one.
+                if let Some((next, water)) = refreshed_water {
+                    self.water.publish_replacement(&mut self.cache, renderer, next, water, bytes_left)?;
+                }
+                Ok(())
+            }
             Err(error) => {
                 // Real loss is not a semantic source refusal. Keep the CPU
                 // candidate/permit and old visible owner; the host retires this
@@ -1236,6 +1253,7 @@ impl Streaming {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let work = Work {
+            water: self.water.reserve_replacement(&self.cache, old),
             ground_work:physics.source_ground_work_profile(),
             neighbors:pins,
             budget,
@@ -1344,7 +1362,7 @@ impl Streaming {
             return Ok(());
         }
         match done.result {
-            Ok((tile, cooked)) => {
+            Ok((tile, cooked, water)) => {
                 let mut permit = done
                     .permit
                     .context("R1 successful upgrade lost its reservation")?;
@@ -1364,6 +1382,7 @@ impl Streaming {
                 let gpu_bytes = tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
                     + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()+tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes());
                 self.upgrades.pending.as_mut().unwrap().candidate = Some(Candidate {
+                    water,
                     tile,
                     cooked,
                     shape_credit:None,

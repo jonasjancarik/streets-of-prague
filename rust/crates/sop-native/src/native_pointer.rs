@@ -650,15 +650,20 @@ impl App {
             let frame=self.navigation_map.picture()?.frame;
             let size=self.window.as_ref()?.inner_size();
             if (size.width,size.height)!=(frame.width,frame.height) {return None;}
-            let key=if frame.point([x,y]).ok()?.is_some() {
-                KeyCode::Space
-            } else {
-                if self.pad.using_pad(){return None;}
-                let layout=self.gpu.as_ref()?.renderer.hud_layout()?;
-                if (layout.width,layout.height)!=(frame.width,frame.height){return None;}
-                let (row,col)=layout.cell_at(x,y)?;
-                let line=self.navigation_map.footer(row)?;
-                map_footer(row,line,col)?
+            use sop_render::navigation_map::{MapHit,map_hit};
+            let renderer=&self.gpu.as_ref()?.renderer;
+            let layout=renderer.hud_layout()?;
+            if (layout.width,layout.height)!=(frame.width,frame.height){return None;}
+            let key=match map_hit(renderer.hud_lines()?,frame.width,frame.height,[x,y])? {
+                MapHit::Street=>{frame.point([x,y]).ok()??;KeyCode::Space}
+                MapHit::Confirm=>KeyCode::Enter,
+                MapHit::Close=>KeyCode::Escape,
+                MapHit::Stop=>KeyCode::KeyK,
+                MapHit::Blocked=>return None,
+                MapHit::Footer(row,col)=>{
+                    if self.pad.using_pad(){return None;}
+                    map_footer(row,self.navigation_map.footer(row)?,col)?
+                }
             };
             return Some(Target{panel,item:None,key,witness:frame.owner});
         }
@@ -772,13 +777,13 @@ impl App {
         let layout=actual;
         if panel == Panel::StartMap {
             let frame=self.navigation_map.picture().map(|p|p.frame);
-            let key=if frame.is_some_and(|f|f.point([x,y]).ok().flatten().is_some()) {
-                KeyCode::Space
-            } else {
-                let (row,col)=layout.cell_at(x,y)?;
+            let key=if let Some((row,col))=layout.cell_at(x,y) {
                 let line=self.start.place.map_footer();
                 if row!=5 || col>=line.chars().count(){return None;}
                 if col>=line[..line.find("ESC ")?].chars().count(){KeyCode::Escape}else{KeyCode::Enter}
+            } else {
+                frame?.point([x,y]).ok()??;
+                KeyCode::Space
             };
             return Some(Target {panel,item:None,key,witness:layout.revision});
         }
@@ -1245,8 +1250,8 @@ impl App {
                         let size=w.inner_size(); (size.width,size.height)==(frame.width,frame.height)
                     }){ self.navigation_map.cancel_touch(); return true; }
                     let pos=[t.location.x,t.location.y];
-                    if !self.navigation_map.touching() && frame.point(pos).ok().flatten().is_none(){
-                        // Keep platform pointer translation for the HUD outside the map.
+                    if !self.navigation_map.touching() && self.pointer_target(pos[0],pos[1]).is_none_or(|t|t.key!=KeyCode::Space){
+                        // Keep platform pointer translation for controls over the map.
                         return true;
                     }
                     if t.phase==winit::event::TouchPhase::Started{

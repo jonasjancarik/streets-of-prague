@@ -241,7 +241,7 @@ mod tests {
             let v = f.point(p).unwrap().unwrap();
             assert!((v[0] - at[0]).hypot(v[1] - at[1]) < 1e-8);
         }
-        assert_eq!(zoom_centre(f, [0., 0.], 110.).unwrap(), f.centre);
+        assert_eq!(zoom_centre(f, [-1., 0.], 110.).unwrap(), f.centre);
         assert!(zoom_centre(f, [f64::NAN, 0.], 110.).is_err());
     }
     #[test]
@@ -267,6 +267,6 @@ mod tests {
             .map(|a| sop_render::minimap::Segment { a, b: a });
         let (centre, extent) = fit(rect(960, 640, 1.).unwrap(), 1., &ring);
         assert_eq!(centre, [18_000., 15_000.]);
-        assert!((16_700. ..16_710.).contains(&extent));
+        assert!((16_215. ..16_217.).contains(&extent));
     }
 }

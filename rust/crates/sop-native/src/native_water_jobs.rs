@@ -145,6 +145,76 @@ fn message(error: impl std::fmt::Display) -> String {
     }
     s[..end].to_owned()
 }
+// A live settings change can replace the whole wet district faster
+// than the ordinary idle lane can repaint it. Prepare a fresh pair on
+// the replacement worker while the old page is still drawable. Never
+// bind a prior world's clipped indices to the incoming ground chunks.
+pub(crate) struct Replacement {
+    bank: Arc<Prepared>,
+    permit: TemporaryCpu,
+    meta: usize,
+}
+
+impl Replacement {
+    pub(crate) fn prepare(
+        tile: &PreparedTile,
+        mut permit: TemporaryCpu,
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
+        let bank = Arc::new(mapped_water::weir::prepare(
+            &tile.world,
+            &tile.chunks,
+            tile.source_digest,
+            mapped_water::Budget {
+                preparation_bytes: mapped_water::PREPARATION_BYTES,
+                retained_bytes: mapped_water::PAIR_LIMIT,
+            },
+            &|| cancel.load(Ordering::Acquire),
+        )?);
+        let meta = Renderer::mapped_water_upload_cpu_requirement(&bank);
+        let bytes = bank.retained_bytes().checked_add(meta).context("water refresh metadata")?;
+        ensure!(bytes <= mapped_water::PAIR_LIMIT, "water refresh packet limit");
+        permit.shrink_to(bytes)?;
+        Ok(Self { bank, permit, meta })
+    }
+}
+
+impl State {
+    pub(crate) fn reserve_replacement(&self, cache: &Cache<PreparedTile>, old: Ticket) -> Option<TemporaryCpu> {
+        self.rows.iter().find(|r| r.seen.ticket == old && r.gpu.is_some() && r.seen.current(cache))?;
+        cache.reserve_temporary_cpu(mapped_water::PREPARATION_BYTES)
+    }
+
+    pub(crate) fn publish_replacement(
+        &mut self,
+        cache: &mut Cache<PreparedTile>,
+        renderer: &mut Renderer,
+        next: Ticket,
+        mut replacement: Replacement,
+        left: &mut usize,
+    ) -> Result<()> {
+        self.reconcile(cache, Some(renderer))?;
+        let Some(row) = self.rows.iter_mut().find(|r| r.seen.ticket == next && r.seen.current(cache))
+        else { return Ok(()); };
+        let tile = cache.resident(next.tile).and_then(|r| r.payload.as_ref()).context("water replacement owner")?;
+        replacement.bank.check(&tile.world, tile.source_digest)?;
+        ensure!(!row.attempted && replacement.bank.matches_chunks(&row.seen.chunks),
+            "water replacement must match the new untouched page");
+        let bytes = replacement.permit.bytes();
+        if !cache.add_fine_cpu_from_permit(next, bytes, &mut replacement.permit) {
+            // No resident admission. Leave the normal bounded worker eligible.
+            self.backpressure = Some("water replacement CPU admission");
+            return Ok(());
+        }
+        row.attempted = true;
+        row.cpu = bytes;
+        row.cpu_meta = replacement.meta;
+        row.ready = Some(replacement.bank);
+        row.restoring = true;
+        self.upload(cache, renderer, left, Some(next))
+    }
+}
+
 pub struct State {
     scope: Arc<()>,
     serial: u64,

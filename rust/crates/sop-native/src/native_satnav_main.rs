@@ -371,9 +371,9 @@ mod pad_tests {
         }
         let mut map = crate::native_navigation_map::State::default();
         for lang in [sop_app::persistence::preferences::Lang::En, sop_app::persistence::preferences::Lang::Cs] {
-            let pad = map.rows(lang, true, true);
+            let pad = map.rows(lang, true, true, false);
             assert!(pad[3].starts_with("X ") && pad[4].contains("Y ") && pad[5].contains("LB/RB"));
-            let keys = map.rows(lang, false, false);
+            let keys = map.rows(lang, false, false, false);
             assert!(keys[4].contains("ENTER") && !keys[5].contains("LB/RB"));
         }
     }

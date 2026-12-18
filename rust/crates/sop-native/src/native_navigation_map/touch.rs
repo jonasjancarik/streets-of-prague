@@ -216,16 +216,16 @@ mod tests {
                 width: 960,
                 height: 640,
                 dpr: 1.,
-                half_height: 235.,
+                half_height: 320.,
                 centre: [12., 34.],
                 road_centre: [12., 34.],
                 me: [0.; 2],
                 heading: 0.,
                 selected: None,
             };
-            for min in [30., 140.] {
+            for min in [30., 180.] {
                 let (centre, half_height) = transform(f, from, to, factor, [min, 1000.]).unwrap();
-                assert_eq!(half_height, 117.5f64.max(min));
+                assert_eq!(half_height, 160_f64.max(min));
                 let new = Frame {
                     centre,
                     half_height,

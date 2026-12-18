@@ -1,6 +1,7 @@
 //! Retained native street-map view. Coordinates are map metres, never terrain.
 use crate::pipeline_builds::PipelineBuild as _;
 mod poster;
+pub use crate::hud::map::{MapHit,map_hit};
 use crate::minimap::{Layer, Segment};
 use anyhow::{Result, ensure};
 use poster::{LAYERS, LIMITS, MARKS};
@@ -18,13 +19,7 @@ pub fn rect(width: u32, height: u32, dpr: f32) -> Result<Rect> {
         width >= 320 && height >= 240 && dpr.is_finite() && (0.5..=2.).contains(&dpr),
         "map output extent"
     );
-    let dpr = dpr.min((height as f32 / 320.).max(0.5));
-    Ok(Rect {
-        x: 20. * dpr,
-        y: 150. * dpr,
-        width: width as f32 - 40. * dpr,
-        height: height as f32 - 170. * dpr,
-    })
+    Ok(Rect { x: 0., y: 0., width: width as f32, height: height as f32 })
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Frame {

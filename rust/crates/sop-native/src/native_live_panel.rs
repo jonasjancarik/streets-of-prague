@@ -523,7 +523,7 @@ mod tests {
         use sop_app::persistence::preferences::Lang;
         let mut r = Reader::default();
         let mut state = crate::native_navigation_map::State::default();
-        let rows = state.rows(Lang::Cs, true, false);
+        let rows = state.rows(Lang::Cs, true, false, false);
         let first = r.map(false, rows, "").unwrap();
         assert!(first.contains("MAPA A NAVIGACE") && first.contains("F HLEDAT"));
         assert_eq!(r.map(false, rows, "Újezd"), Some("Újezd"));

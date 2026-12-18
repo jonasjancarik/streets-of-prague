@@ -404,7 +404,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     let scope=capture.then(||crate::native_physics_main::MapScope::prepare(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue,&cache).unwrap());
     // MapScope owns both its map-data loan and the separate real Scene credit.
     let shared_bytes=scope.as_ref().map_or(0,|s|s.bytes()+crate::native_physics_main::SCENE_RESERVATION);
-    let work = Work {
+    let work = Work { water: None,
         ground_work:Default::default(),
         neighbors:Vec::new(),
         budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum,
@@ -419,7 +419,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         Some(sources),
         None,
     );
-    let (candidate, cooked) = finished.result.unwrap();
+    let (candidate, cooked, _) = finished.result.unwrap();
     assert_eq!(candidate.physics.as_ref().unwrap().is_some(),capture);
     assert_eq!(cooked.is_some(),capture);
     assert!(candidate.world.source_ground);
@@ -459,7 +459,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert_eq!(cache.counts().pending_jobs,before.pending_jobs);
     // Exercise a separate uncancelled completion with the same old owner.
     retained.pending.as_mut().unwrap().cancel=Arc::new(AtomicBool::new(false));
-    retained.pending.as_mut().unwrap().candidate=Some(Candidate{tile:candidate,cooked,
+    retained.pending.as_mut().unwrap().candidate=Some(Candidate{tile:candidate,cooked,water:None,
         _permit:finished.permit.unwrap(),gpu_bytes:0,_map_scope:finished.map_scope,shape_credit:None});
     assert!(retained.active()&&!retained.worker_running());
     retained.interrupt_optional_decode(true);
@@ -580,13 +580,13 @@ fn retained_prague_pairs_publish_in_both_roles_without_a_draw_or_scene() -> Resu
             chunks: Arc::downgrade(&home.chunks), index: Arc::downgrade(&index),
         };
         let budget = WorkerBudget::for_ground_donors(&pins)?;
-        let work = Work { ground_work: profile, neighbors: pins, budget, key: key.clone(),
+        let work = Work { water: None, ground_work: profile, neighbors: pins, budget, key: key.clone(),
             cancel: Arc::new(AtomicBool::new(false)), map_scope: None,
             permit: cache.reserve_temporary_cpu(budget.bytes()).unwrap() };
         cache.reconcile(demand(false))?;
         assert!(key.current(2, &cache));
         let done = work.prepare(fetch(id)?, index.clone(), Some(sources.clone()), None);
-        let (tile, cooked) = done.result.map_err(anyhow::Error::msg)?;
+        let (tile, cooked, _) = done.result.map_err(anyhow::Error::msg)?;
         assert!(cooked.is_none() && matches!(tile.physics, Ok(None)));
         assert!(tile.world.passages.prepared.is_some() && !unfinished_opening(&tile));
         assert!(!tile.world.landmarks.attempted);
