@@ -455,6 +455,12 @@ impl CityVehicle {
     pub fn patrol_import_pending(&self) -> bool {
         self.car.physical.is_some() && self.police_body_key().is_some()
     }
+    /// Called only for a Traffic agent. The collection truck starts with
+    /// a sealed physical birth, even when its route runs off camera. Keep
+    /// that obligation through working stops and passenger-area changes.
+    pub fn requires_traffic_body(&self) -> bool {
+        self.car.bin_round || self.patrol_import_pending()
+    }
     pub fn police_body_key(&self) -> Option<crate::police::BodyKey> {
         Self::police_body_key_for(&self.car,self.paint())
     }

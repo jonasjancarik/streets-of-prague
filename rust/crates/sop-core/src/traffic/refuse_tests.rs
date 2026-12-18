@@ -48,10 +48,12 @@ fn actual_garbage_round_flags_cab_proof_and_namespace_survive_same_body_transfer
     let station = frame.route.station();
     assert!(!frame.car.car.working);
     assert!(frame.car.car.bin_round);
+    assert!(frame.car.requires_traffic_body());
     assert!(!frame.car.has_empty_cabin());
     traffic.stop_refuse(&graph, &token, edge, station).unwrap();
     traffic.work_refuse(&token).unwrap();
     assert!(traffic.refuse_frame(&token).unwrap().car.car.working);
+    assert!(traffic.refuse_frame(&token).unwrap().car.requires_traffic_body());
     assert_eq!(traffic.refuse_frame(&token).unwrap().speed, 0.);
     traffic.resume_refuse(&token).unwrap();
     assert!(!traffic.refuse_frame(&token).unwrap().car.car.working);
@@ -61,6 +63,7 @@ fn actual_garbage_round_flags_cab_proof_and_namespace_survive_same_body_transfer
     assert!(vehicle.pending_refuse_driver());
     assert!(!vehicle.has_empty_cabin());
     assert!(!vehicle.car.bin_round);
+    assert!(!vehicle.requires_traffic_body());
     assert!(!vehicle.car.working);
     assert!(ids.is_live(id));
     let (car, support, mut owner) = vehicle.into_parts();
@@ -108,7 +111,10 @@ fn actual_staged_garbage_keeps_constructor_rng_car_scope_and_cancel_credit() {
         assert!(matches!(traffic.advance_candidate(&graph,&sampler,&mut cursor,&mut ||panic!("held candidate must not redraw"),&mut |point,_,_|{assert_eq!(point,chosen);Ok(None)}).unwrap(),SpawnProgress::Waiting(point) if point==chosen));
     }
     let SpawnProgress::Ready(candidate)=traffic.advance_candidate(&graph,&sampler,&mut cursor,&mut ||{draws+=1;0.5},&mut |point,_,_|{assert_eq!(point,chosen);Ok(Some(true))}).unwrap()else{panic!("same actual Source candidate")};
-    assert_eq!(draws,consumed);
+    // ce295e034 Traffic.spawn draws edge and station before avoid.
+    // Once support arrives Route.extend chooses b, c and d on this graph.
+    assert_eq!(consumed, 2);
+    assert_eq!(draws, consumed + 3);
     let mut synchronous_draws=0;
     let synchronous=traffic.prepare_candidate(&graph,&sampler,&mut ||{synchronous_draws+=1;0.5},&mut |_,_,_|true).unwrap().unwrap();
     assert!(Arc::ptr_eq(candidate.edge(),synchronous.edge()));assert_eq!(candidate.station(),synchronous.station());assert_eq!(candidate.kind(),synchronous.kind());assert_eq!(draws,synchronous_draws);
@@ -179,6 +185,7 @@ fn actual_staged_garbage_keeps_constructor_rng_car_scope_and_cancel_credit() {
     };
     let mut draws = 0;
     assert!(traffic.agents[0].refuse.as_ref().unwrap().birth_step);
+    assert!(traffic.agents[0].vehicle.requires_traffic_body());
     traffic
         .update_guarded(
             &graph,

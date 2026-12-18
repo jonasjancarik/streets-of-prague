@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1185 Admit active collection trucks to the physical traffic solve (18 Dec 2026)
+
+L1 platnerpilot-1797623053626 terminated t2762 at 162.85m metered. Truck 66:5 in bin round lacked physical ownership, region invalid at 225.98 m/s. Confirmed admission gap, speed spike origin unresolved. Compare next solve and retained working stops after rebuild. Native and shared admission now keep bin rounds in the next sole R2 solve after sealed birth, including working stops outside the ordinary camera square. No change to physical bounds. Staged constructor test previously expected zero draws on release. Running ce295e034 network.ts on traffic.json with r=0.5 confirmed three Route.extend draws (b, c, d) following edge and station. Require exactly those and none during holds. Two refuse tests and returning patrol passed.
+
+L1 paired benchmark measurement-1797624938095, 27 attempts through f83801d3c. Platnéřská to Old Town Zipp 13:1 destination 0. Original comparison.json receipts 1797623135898, 1797624260945, 1797624562788 completed 3/3. Pilot trial/result.json 1797623053626, 1797623333163, 1797624771517 completed 2/3. All five arrivals charged 50 Kč once, money 9950 after exit +120 frames. Second pair boarded at 1625 then arrived at 21614 pilot / 21354 original. Third arrived at 8624 / 11491. Draws first differ frames 451, 2420, 481 respectively. Initial streaming differs. Across all pickup sites 2/6 pilot and 3/6 original full paid, wall including failures 969.015 / 1147.894 s. No speed or deterministic repeatability claim. Letná accident and Jiřího failures retained.
+
 ## R1184 Exercise both surveyed bridge rails and real mixed ground ownership (18 Dec 2026)
 
 Corrected the stale ground-projection fixture. On beta-1fc762a18d6a [53,61] carries direct level-one bridge rails. Verify those and the absence of a level-zero ordinary rail there. Exercise ground projection at Malostranská [53,66] with the real [53,65] physical donor and render-only neighbors. Preserve provenance, cancellation, stale-ticket, retry and budget refusal assertions. All four selected native_static_tram checks passed including Lidická priority and occupied Malostranská. No gameplay credit.
