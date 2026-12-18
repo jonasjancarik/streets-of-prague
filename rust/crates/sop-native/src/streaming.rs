@@ -950,6 +950,10 @@ impl Streaming {
     /// or retire before an image-sampler transaction can start. CPU-only jobs
     /// are compatible: their later GPU preparation reads the accepted request.
     pub(super) fn filtering_quiescent(&self)->bool{self.uploads.is_empty()&&!self.upgrades.active()}
+    // Check the actual demand every admitted diagnostic redraw. Otherwise
+    // worker latency decides which simultaneous neighbors enter a generation.
+    pub(super) fn replay_demand(&mut self) { self.last_demand = None; }
+
     // Only wait on work that returns via the event loop. An upgrade with
     // a candidate still needs real redraws for its GPU upload and commit.
     pub(super) fn replay_workers_busy(&self) -> bool {

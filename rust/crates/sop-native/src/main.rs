@@ -137,6 +137,7 @@ mod native_uia;
 mod native_speech;
 mod native_scripted_wait;
 mod native_scripted_batch;
+mod native_replay_pump;
 mod native_scripted_fault;
 mod native_scripted_foot_guard;
 mod native_scripted_foot_guard_main;
@@ -1447,6 +1448,7 @@ struct App {
     replay_controls: Option<Controls>,
     replay_start: Option<Instant>,
     replay_epoch: Option<u32>,
+    replay_pump: native_replay_pump::Pump,
     injected_stall: bool,
 }
 fn valid_controls(input: &Controls) -> bool {
@@ -11553,13 +11555,13 @@ impl App {
         if self.start.screen.is_open() || self.menu_loading || self.startup_pending()
             || self.started.is_none() { return None; }
         let count = self.tram_service.owner.as_ref().map_or(0, |o| o.pictures.published());
-        let busy = self.physics.pending_jobs() != 0
-            || self.streaming.as_ref().is_some_and(|s| s.replay_workers_busy());
-        Some((target, count, busy))
+        Some((target, count, self.replay_busy()))
     }
 
     fn replay_start_ready(&self, target:u64, count:u64, busy:bool) -> bool {
         count == target && !busy && self.physics.ready() && self.presentation_frame_ready
+            && self.input_focused && !self.game.paused && !self.tram_service.frame_pending()
+            && !self.frame_edges.any() && matches!(self.pointer_panel(), native_pointer::Panel::None)
             && self.streaming.as_ref().is_some_and(|s|s.filtering_quiescent()
                 && s.cache.counts().pending_jobs == 0 && s.cache.counts().required_missing == 0)
     }
@@ -12702,8 +12704,7 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             Event::Command(command, reply) => {
-                let value = self.command(command, event_loop);
-                let _ = reply.send(value);
+                self.replay_command(command,reply,event_loop);
             }
             Event::RestorePlaced(result) => {
                 let result=if result.is_ok(){match self.startup_stock_ready(){Ok(false)=>{self.restore_placed=Some(result);return;},Ok(true)=>result,Err(error)=>Err(format!("startup stock: {error:#}"))}}else{result};
@@ -13606,6 +13607,11 @@ impl ApplicationHandler<Event> for App {
                     // demand pass or advancing any simulation or picture clock.
                     if busy || count == target { return; }
                 }
+                // During setup, receiver demand also depends on which real
+                // tile jobs have joined. Let a whole worker wave return first.
+                if self.options.test_startup_publications.is_some() && self.start.screen.is_open()
+                    && self.replay_busy() { return; }
+                if !self.admit_replay_draw() { return; }
                 let mut redraw = self.profiler.redraw();
                 self.hold_manual_quality_pause();
                 // Poll delivers the actual callback even when an idle lost
@@ -13863,6 +13869,9 @@ impl ApplicationHandler<Event> for App {
                         .chain(self.shared_bikes.iter().map(|book| Ok(book.stock_support())));
                     if let Some(point)=self.car_areas.take_place_query() {
                         stream.request_country_place(u64::from(self.scene_epoch),point);
+                    }
+                    if self.options.test_startup_publications.is_some() || self.replay_epoch==Some(self.scene_epoch) {
+                        stream.replay_demand();
                     }
                     stream.update_with_physics(
                         &mut self.game,
@@ -14502,6 +14511,7 @@ impl ApplicationHandler<Event> for App {
                 Ok(true)=>{},Err(error)=>{self.fail(event_loop,format!("Source simple Queue poll: {error:#}"));return;}
             }
         }
+        if self.wait_replay_draw(event_loop) { return; }
         // Use the same native size/minimize observation for rendering,
         // autosave, input and sound. Some desktops deliver no occlusion
         // event when minimizing, or restore size before focus returns.
@@ -15031,6 +15041,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         replay_controls: None,
         replay_start: None,
         replay_epoch: None,
+        replay_pump: Default::default(),
         injected_stall: false,
         options,
         runtime,

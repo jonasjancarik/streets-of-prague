@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R1191 Pace replay redraws across real worker completions (18 Dec 2026)
+
+R1190A two paid controls in three starts, zero accepted replays of two. Unfocused attempt timed out at 203.830 s without input. Random character control setup/prefix/continuation/outer seconds 61.815/83.301/148.750/295.007, replay rejected at zero after 62.867 (different avatar and generations). Explicit female-adult-08 via picker 60.879/82.727/120.182/264.908, replay rejected at zero after 62.871 (generations only). Both cab 13:1 waiting at 1613, payment 50 Kč once plus 120 frames, exits at 5270 and 4646. Five attempts 889.483 s. No snapshot, speedup or qualification.
+
+Real publication 1024, 39 static colliders, navigation 41 and seed 11 draw 33295 matched. Four ticket numbers 73–76 differed by Setup. [55,67] vs [56,61] and [57,61] vs [57,67]. Controlled starts still differ. Across the two successful controls the preboarding groups agreed except tram publications 7518/7550. At step 2194 the recorded RNG diverged. R1191 tests worker waves at setup and command-paced redraws with full demand each admitted pass, still requiring exact agreement. Pilot 69e2a33be checks continuation, 72 offline tests passed.
+
+R1190A ee23562a7 (7e960c02), beta-1fc762a18d6a, L2 Platnéřská. Pilot 094be4f68 platgatecontrol-1797631897949, -1797632113460 and platgatereplay-1797632417895. Pilot 9691d320a platcharcontrol-1797632563234 and platcharreplay-1797632842522. See setup, boundary, trial/3-before-boarding, batch-trace and results.
+
 ## R1190 Allow joined replacements to reach publication (18 Dec 2026)
 
 L2 pre-boarding proof 0/1 controls, 0 replays, no input or journey. 201.040 s total including timeout. Linked Platnéřská seed 11, clock 133200. Native observer exited on its bounded deadline at publication 3/1024, frame zero, 33295 draws. Diagnostic defect before any comparison with ce295e034. At publication three [54,64] generation 7→78 was CPU-ready with no upload yet. Cache keeps the replacement in flight until the redraw commits it. The diagnostic gate blocked that redraw. R1190 allows only the matching prepared replacement to pump while retaining the final zero-job and quiescence checks. Retest against the same target and independently compare all checkpoint groups. R1189A 8cb049f35 (27ca58b6), beta-1fc762a18d6a, platgatecontrol-1797631466898 bench-ready.json, last.json, native.log and result.json.
