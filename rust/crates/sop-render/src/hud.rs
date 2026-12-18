@@ -405,7 +405,13 @@ impl State {
             Feedback { hurt: self.feedback.hurt, ..Default::default() }
         } else { self.feedback };
         if placement.is_none(){feedback::append(&mut self.vertices,overlay,width,height,painted_rows-self.dock.map_or(0,OfferDock::count));}
-        if placement.is_none(){destinations::append(&mut self.vertices,self.edges);}
+        if placement.is_none() {
+            let street = match self.board {
+                Some(board::Board::Street(c)) => Some([(c.right+14.)/width as f32, c.bottom/height as f32]),
+                _ => None,
+            };
+            destinations::append(&mut self.vertices,self.edges,street);
+        }
         if placement.is_none()&&let Some(title)=self.title{
             let rows = painted_rows + overlay.rows(width);
             if title.banner.is_some(){notice::append(&mut self.vertices,title,width,height,rows);}

@@ -242,17 +242,12 @@ impl State {
     ) -> &'a [String] {
         if !self.pending
             || (conditions.rain <= 0.01 && conditions.snow <= 0.01)
-            || source.len() > self.hud.len()
+            || source.len() >= self.hud.len()
         {
             return source;
         }
-        let at = source
-            .iter()
-            .position(String::is_empty)
-            .unwrap_or(source.len());
-        if at == self.hud.len() {
-            return source;
-        }
+        // Empty satnav fields are reserved for the next street and remaining distance.
+        let at = source.len();
         for (out, input) in self.hud.iter_mut().zip(source) {
             out.clear();
             out.push_str(input);
@@ -263,7 +258,7 @@ impl State {
         } else {
             "WEATHER LOADING"
         });
-        &self.hud[..source.len().max(at + 1)]
+        &self.hud[..at + 1]
     }
 }
 #[cfg(test)]

@@ -883,6 +883,15 @@ fn pavement_departure_moves_the_same_lease_without_a_stale_wheel_picture() {
 
 #[test]
 fn actual_loose_door_clock_refreshes_same_id_picture_and_owned_handoff() {
+    loose_sedan_picture(false);
+}
+
+#[test]
+fn taken_sedan_picture_retires_before_the_next_wheel_refresh() {
+    loose_sedan_picture(true);
+}
+
+fn loose_sedan_picture(taken: bool) {
     use native_player_vehicle::NativePlayerVehicle;
     use sop_core::{
         crowd::Look,
@@ -951,6 +960,17 @@ fn actual_loose_door_clock_refreshes_same_id_picture_and_owned_handoff() {
     let mut game = Game::default();
     let mut player = NativePlayerVehicle::default();
     player.prepare_original(&mut game, &Flat).unwrap();
+    if taken {
+        let retired = motion.retire_mission_loose(id).unwrap();
+        assert_eq!(bridge.loose_poses()[0].id, retired.id());
+        bridge.retire_taken_picture(&retired).unwrap();
+        assert!(bridge.loose_poses().is_empty());
+        bridge.refresh_loose_wheel_pictures_owned(&motion, &player.bodies(&mut game)).unwrap();
+        assert!(ids.is_live(id));
+        drop(retired);
+        assert!(!ids.is_live(id));
+        return;
+    }
     let transfer = motion.take_for_control(id).unwrap();
     player
         .adopt_restored_four_wheel(&mut game, transfer, &motion, &Flat, Look::SOURCE_SELF)

@@ -5052,7 +5052,7 @@ impl App {
                     let mut effects=policy_fire.borrow_mut();let(sources,fires)=&mut*effects;
                     if let(Some(sources),Some(fires))=(sources.as_deref_mut(),fires.as_deref_mut()){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
                 });
-                let mut transitions=native_police_main::Transitions{retirement:Some(&retirement),inspector:&mut self.police.inspector,recovery:&mut self.recovery,book:&mut self.shared_bikes,book_ui:&mut self.ticket_notice,book_lang:self.pause_menu.status().language,camera_shake:&mut self.camera_shake,renderer:None,contacts:None,epoch:self.scene_epoch};
+                let mut transitions=native_police_main::Transitions{pictures:None,retirement:Some(&retirement),inspector:&mut self.police.inspector,recovery:&mut self.recovery,book:&mut self.shared_bikes,book_ui:&mut self.ticket_notice,book_lang:self.pause_menu.status().language,camera_shake:&mut self.camera_shake,renderer:None,contacts:None,epoch:self.scene_epoch};
                 police.update(native_police::Frame{epoch:self.scene_epoch,guns:phase.guns,mass:&mut|effect,car|{
                     #[cfg(feature="rapier-physics")]
                     if self.options.rapier_r2{return policy_physics.borrow_mut().r2_police_mass(effect,car).map_err(|error|{tracing::error!(%error,"actual same-body roadblock mass");sop_core::network::NetworkError::Invalid("Source roadblock finite mass transition")});}

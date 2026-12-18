@@ -87,11 +87,16 @@ pub struct LoosePictureRetirement<'a>{vehicle:&'a CityVehicle,_issuer:&'a sop_co
 impl LoosePictureRetirement<'_>{
     pub fn matches(&self,id:CityActorId)->bool{self.vehicle.id()==id}
     pub fn check(&self,pictures:impl Iterator<Item=(CityActorId,sop_core::driving::VehicleKind,bool)>)->Result<(),Error>{
+        Self::check_vehicle(self.vehicle,pictures)
+    }
+    /// The arrest path already holds the removed vehicle in a CityRetired
+    /// receipt. Apply the same identity and picture checks after that splice.
+    pub fn check_vehicle(vehicle:&CityVehicle,pictures:impl Iterator<Item=(CityActorId,sop_core::driving::VehicleKind,bool)>)->Result<(),Error>{
         let mut found=false;
         for (n,(id,kind,loose)) in pictures.enumerate(){
             if n==1024{return Err(Error::Limit);}
-            if id.slot()==self.vehicle.id().slot(){
-                if id!=self.vehicle.id()||kind!=self.vehicle.car.kind()||!loose||found{return Err(Error::Provider);}
+            if id.slot()==vehicle.id().slot(){
+                if id!=vehicle.id()||kind!=vehicle.car.kind()||!loose||found{return Err(Error::Provider);}
                 found=true;
             }
         }

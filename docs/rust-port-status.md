@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1148 Retire confiscated vehicle pictures and separate navigation overlays (18 Dec 2026)
+
+R1147A beta eastclick drove 1.59 km across eight tiles. Arrest spliced out sedan 3713 generation 1 but left its picture at tick 12983. The arrest receipt now validates and retires only its exact loose car or cycle picture before releasing the lease. Wheel ownership checks remain strict. Weather and pursuit messages preserve empty navigation fields. Destination arrows clear the measured street card. The sedan picture regression, 59 HUD tests, strict production native Clippy and shared wasm check passed. Full arrest replay and visual checks pending.
+
+R1147A railkeys and railpointer each paid 46 Kč, changed at Praha hlavní nádraží and reached Muzeum. The first pointer press selected C with the input panel available. R1137A had reported busy. Station terrain needs comparison. Taxi boarded but the driver watchdog expired en route. Ramp bicycle fall recurred. No qualification or promotion.
+
 ## R1147 Restore graphical navigation arrows, distance labels and street feedback (18 Dec 2026)
 
 R1145A eastnav-1797596755942 confirmed Opatovská · Háje after street lookup, 1636 m route. Drove 763 m across five tiles in snow with overhead, eye and chase views. Blocked behind bus 125, physical slot 26 generation 2 had passed to loose vehicle motion. No arrival credit. First eastmap attempt confirmed during loading. R1146A 7463bbd3 reports-1797596902267 completed another arrest and GPU recovery through tick 7827. Matched 960×640 eye capture at station shows sharper Staré Město lettering than R1144A.

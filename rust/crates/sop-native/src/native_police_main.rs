@@ -176,20 +176,15 @@ impl State {
         language: sop_app::persistence::preferences::Lang,
     ) -> &'a [String] {
         let stars = self.owner.as_ref().map_or(0, |p| p.wanted.stars());
-        if stars == 0 || rows.is_empty() || rows.len() > self.ordinary_rows.len() {
+        if stars == 0 || rows.is_empty() || rows.len() >= self.ordinary_rows.len() {
             return rows;
         }
         for (out, row) in self.ordinary_rows.iter_mut().zip(rows) {
             out.clear();
             out.push_str(row);
         }
-        let index = self.ordinary_rows[..rows.len()]
-            .iter()
-            .position(String::is_empty)
-            .unwrap_or(rows.len());
-        if index == self.ordinary_rows.len() {
-            return rows;
-        }
+        // Empty satnav fields are reserved for the next street and remaining distance.
+        let index = rows.len();
         let line = &mut self.ordinary_rows[index];
         line.clear();
         pursuit(line, language == sop_app::persistence::preferences::Lang::Cs, stars,
@@ -200,7 +195,7 @@ impl State {
             use std::fmt::Write;
             write!(line,"{}",sop_core::money::kc(owed,cs)).unwrap();
         }
-        &self.ordinary_rows[..rows.len().max(index + 1)]
+        &self.ordinary_rows[..index + 1]
     }
     pub fn inspector_rows(
         &mut self,
@@ -292,6 +287,7 @@ impl<'b> native_police::Environment for FullEnvironment<'_,'b,'_>{
     }
 }
 pub struct Transitions<'a> {
+    pub pictures: Option<&'a mut crate::native_motion_bridge::NativeMotionBridge>,
     pub retirement:Option<&'a native_traffic::SourceRetirement<'a>>,
     pub inspector: &'a mut Option<native_police::inspector::Inspector>,
     pub recovery: &'a mut recovery::Recovery,
@@ -375,6 +371,10 @@ impl native_police::arrest::Transitions for Transitions<'_> {
                     return Err(NetworkError::Limit("actual retired rental table/epoch"));
                 }
                 if p.vehicle().car.share.is_some(){police.reserve_retirement_room(1)?;}
+                self.pictures.as_deref_mut()
+                    .ok_or(NetworkError::Invalid("arrest picture owner absent"))?
+                    .retire_taken_picture(p.vehicle())
+                    .map_err(|_|NetworkError::Invalid("arrest picture ownership"))?;
             }
             Retired::None => {}
         }
@@ -527,7 +527,7 @@ impl App {
         let (
             Some(mvp),
             Some(stream),
-            Some((motion, _)),
+            Some((motion, pictures)),
             Some(traffic),
             Some(owner),
             Some(scene),
@@ -570,6 +570,7 @@ impl App {
             if let(Some(sources),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
         });
         let mut transition = Transitions {
+            pictures: Some(pictures),
             retirement:Some(&retirement),
             inspector: &mut self.police.inspector,
             recovery: &mut self.recovery,

@@ -4,7 +4,7 @@ use super::{MAX_VERTICES, Vertex, typeface::Font};
 use crate::navigation_indicators::destinations::{Distance, Edge};
 use std::io::Write;
 
-pub(super) fn append(out: &mut Vec<Vertex>, edges: [Option<Edge>; 2]) {
+pub(super) fn append(out: &mut Vec<Vertex>, edges: [Option<Edge>; 2], street: Option<[f32;2]>) {
     let mut previous: Option<[f32; 2]> = None;
     for (index, edge) in edges.into_iter().enumerate() {
         let Some(e) = edge else { continue };
@@ -26,15 +26,19 @@ pub(super) fn append(out: &mut Vec<Vertex>, edges: [Option<Edge>; 2]) {
         if out.len() + required > MAX_VERTICES {
             continue;
         }
+        let [right,bottom] = street.map_or([0.,0.],|[r,b]| [r*w+50.,b*h+24.]);
+        if x < right && y < bottom {
+            if x <= 54. { y = bottom; } else { x = right; }
+        }
         // Keep both arrows readable when the player picks a nearby job site.
         if let Some([a, b]) = previous
             && f32::abs(a - x) < 98.
             && f32::abs(b - y) < 56.
         {
             if x <= 54. || x >= w - 54. {
-                y += if y > h * 0.5 { -60. } else { 60. };
+                y += if y > h * 0.5 && (x >= right || y-60. >= bottom) { -60. } else { 60. };
             } else {
-                x += if x > w * 0.5 { -104. } else { 104. };
+                x += if x > w * 0.5 && (y >= bottom || x-104. >= right) { -104. } else { 104. };
             }
         }
         previous = Some([x, y]);

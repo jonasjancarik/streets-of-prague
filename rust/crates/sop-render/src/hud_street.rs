@@ -110,7 +110,8 @@ impl Panel {
 // retain their published columns even when the job moves above them.
 #[derive(Clone, Copy, Debug)]
 pub struct Card {
-    right: f32,
+    pub(super) right: f32,
+    pub(super) bottom: f32,
     controls: [[f32;4];2],
     task_offset: f32,
     wallet_offset: f32,
@@ -158,7 +159,7 @@ pub(super) fn card(
 )->Option<Card>{
     use super::{board::Painter,typeface::Font};
     let (w,h)=(extent.0 as f32,extent.1 as f32);
-    if lines.len()!=2+usize::from(trailing) || !(4..=12).contains(&lines.len()) || w<640. || h<420. {return None;}
+    if lines.len()!=2+usize::from(trailing) || !(4..=14).contains(&lines.len()) || w<640. || h<420. {return None;}
     let line=|i:usize|lines[i].as_ref();
     let task=match line(1){
         "J  look for work"|"J  hledat práci"=>&line(1)[3..],
@@ -330,7 +331,7 @@ pub(super) fn card(
         measure(text,&mut advances[3+i][skip..]);
         bounds[i]=[x,y,w-28.,y+20.];
     }
-    Some(Card{right,controls:bounds,task_offset,wallet_offset,turn,occupied_rows:6+extra+((task_offset+nav_height) as usize).div_ceil(20)})
+    Some(Card{right,bottom:16.+height,controls:bounds,task_offset,wallet_offset,turn,occupied_rows:6+extra+((task_offset+nav_height) as usize).div_ceil(20)})
 }
 
 #[cfg(test)]

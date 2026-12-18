@@ -215,6 +215,17 @@ impl NativeMotionBridge {
         let proof=motion.loose_picture_retirement(id,ids).map_err(Error::Motion)?;
         self.poses.retain(|p|!proof.matches(p.id));self.cycle_poses.retain(|p|!proof.matches(p.id));Ok(())
     }
+    pub(crate) fn retire_taken_picture(&mut self, vehicle: &sop_core::traffic::CityVehicle) -> Result<(), Error> {
+        self.parked_picture_room(0, 0)?;
+        let cars = self.poses.iter().map(|p| (p.id, VehicleKind::FourWheel(p.class), p.loose));
+        let cycles = self.cycle_poses.iter().enumerate().map(|(i,p)|
+            (p.id, VehicleKind::TwoWheel(p.kind), p.loose && i >= self.traffic_cycles));
+        native_motion::LoosePictureRetirement::check_vehicle(vehicle, cars.chain(cycles))
+            .map_err(|_| Error::Ownership)?;
+        self.poses.retain(|p| p.id != vehicle.id());
+        self.cycle_poses.retain(|p| p.id != vehicle.id());
+        Ok(())
+    }
     pub(crate) fn continuation_bytes()->usize{std::mem::size_of::<Option<ContactPhase>>()}
     pub fn pre_snapshot_return(&self,motion:&NativeMotion,epoch:u64,stamp:u64,id:CityActorId)->Result<native_motion::PreSnapshotReturn,Error>{
         if self.fault.is_some()||self.pending.is_some(){return Err(Error::Sequence)}
