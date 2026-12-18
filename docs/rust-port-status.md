@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1118 Blend fitted street profiles and refresh walking edges before arrival scatter (18 Dec 2026)
+
+Beta R1117A f3336201f railhub-1797561851241 opened the Vršovice list after a single 46 Kč ticket, accepted a continuation-line click for S9 to Praha hlavní nádraží and reached arrival preparation. Tile 61_64 rejected the fitted 12-value profile and scatter aborted on spawn cursor selected edge. Restore magistrala.ts weighted planes, kerb blend, protected streets and survey precedence, plus live walk revision sync before new scatter passes. Five regression expectations compared with Source. Native and Wasm strict and affected test compilation passed. side99-1797561931574 kept the styled board and boarding prompt through a paid DX12 crossing to Národní divadlo, 13290 ticks, one exit. meet176-1797562053480 still stuck before Kobrova after 43114 ticks, clean shutdown. Optimized retest pending. No qualification.
+
 ## R1117 Wrap railway services and preview roadside signals in physical traffic (18 Dec 2026)
 
 R1116A 8ed0923f on beta uploaded both dry weirs at Vršovice. After walking to the station the 90 minute fare click charged 46 Kč then crashed the destination panel on a long train note. Wrap all references, page complete stations and bind continuation rows to their station. Scripted DX12 tram 99 boarded at Újezd and alighted once at Národní divadlo after 11391 ticks with a 90 minute ticket, no reported tile failures. Keep timetable styling with the action present. Buses 3 and 19 now pass on timed replay, but after boarding and paying the bus stopped against a surveyed signal before Kobrova. Preview standing poles on the drivable strip through R2 steering. Setup failed further along 59_71 near -2373.74,4802.55. Native and Wasm strict checks and affected test compilation passed. Optimized retest pending. No qualification.

@@ -285,6 +285,10 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
             Scatter::Empty => { crowd.source_empty_scatter(&world)?; return Ok(true); }
             Scatter::Ready(sampler, want) => (sampler, want),
         };
+        // A train arrival can run before the next ordinary frame sync.
+        // Snapshot the same live graph as the sampler, once per new pass.
+        // A suspended choice keeps its original index and RNG position.
+        crowd.sync_graph(&stream.navigation.walk, stream.navigation.revision())?;
         crowd.make_source_pass(&stream.navigation.walk,sampler,want,only_far,at)?;
     }
     let mut support_error=None;

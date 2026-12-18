@@ -172,7 +172,22 @@ impl Ramps {
         self.boxes.capacity() * std::mem::size_of::<[f64; 5]>()
     }
 }
-pub type Grade = [f64; 10];
+/// Source magistrala.ts uses distinct sampling rules for surveyed and fitted streets.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Grade {
+    Survey([f64; 10]),
+    Fitted([f64; 12]),
+}
+impl std::ops::Deref for Grade {
+    type Target = [f64];
+    fn deref(&self) -> &[f64] {
+        match self {
+            Self::Survey(row) => row,
+            Self::Fitted(row) => row,
+        }
+    }
+}
 pub struct Grades {
     bins: BTreeMap<(i32, i64), Vec<usize>>,
 }
@@ -257,8 +272,11 @@ impl Grades {
         let mut closest = f64::INFINITY;
         let mut height = 0.;
         let mut weight = 0.;
+        let (mut sum, mut total, mut peak) = (0., 0., 0_f64);
+        let (mut guard, mut inside) = (10_f64, -10_f64);
         for &k in list {
-            let [_, half, ax, ay, az, ac, bx, by, bz, bc] = parts[k];
+            let row = &parts[k];
+            let [_, half, ax, ay, az, ac, bx, by, bz, bc] = row.first_chunk::<10>().copied().unwrap();
             let dx = bx - ax;
             let dy = by - ay;
             let length2 = dx * dx + dy * dy;
@@ -274,6 +292,29 @@ impl Grades {
             let ey = y - ay - u * dy;
             let distance2 = ex * ex + ey * ey;
             let beyond = (along - u).powi(2) * length2;
+            if let Grade::Fitted([.., start, end]) = *row {
+                let d = distance2.sqrt();
+                if start < 0. {
+                    guard = guard.min(d - half);
+                    continue;
+                }
+                // Extend past the wheel line to the kerb, then ease into the bank.
+                let shoulder = d - half - (0.75 - 0.12);
+                if shoulder >= 1.65 {
+                    continue;
+                }
+                let w = 1. - shoulder.max(0.) / 1.65;
+                inside = inside.max(half - d);
+                let influence = w * w * (3. - 2. * w) * (start + u * (end - start)) * 0.01;
+                let factor = influence * (-0.4 * distance2 - beyond).exp();
+                let lateral = (dy * ex - dx * ey) / length2.sqrt();
+                // Extrapolate height along the plane. Clamp only bank and weight.
+                sum += factor * ((az + along * (bz - az)) * 0.01 - reference
+                    + lateral * (ac + u * (bc - ac)) * 0.001);
+                total += factor;
+                peak = peak.max(influence);
+                continue;
+            }
             let score = (distance2 + 16. * beyond) / (half * half);
             if score >= closest || distance2 >= (half + 3.).powi(2) {
                 continue;
@@ -290,6 +331,12 @@ impl Grades {
             return Ok(height);
         }
         let original = base()?;
+        let share = (0.5 + (inside + guard + 0.25) / 2.5).clamp(0., 1.);
+        let original = if total != 0. && !total.is_nan() {
+            original + share * peak * (sum / total - original)
+        } else {
+            original
+        };
         if weight != 0. && !weight.is_nan() {
             Ok(original + (height - original) * weight)
         } else {

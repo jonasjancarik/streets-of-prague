@@ -140,7 +140,7 @@ fn first_repeated_queries_and_failure_readiness_are_bounded() {
         w: 1.,
         pts: vec![[-3., -3., 181.], [0., 0., 184.], [3., 3., 187.]],
     }];
-    let parts = [[0., 2., -8., 0., 18400., 20., 8., 0., 18800., -10.]];
+    let parts = [Grade::Survey([0., 2., -8., 0., 18400., 20., 8., 0., 18800., -10.])];
     let r = SourceRamps::new(&ramps, 180.).unwrap();
     let g = SourceGrades::new(&parts, 0, 180.).unwrap();
     let mut sum = 0.;
@@ -175,7 +175,7 @@ fn first_repeated_queries_and_failure_readiness_are_bounded() {
         })
         .collect();
     assert!(SourceRamps::new(&over, 180.).is_err());
-    let broad = [[0., 1000., -1e7, -1e7, 18000., 0., 1e7, 1e7, 18000., 0.]];
+    let broad = [Grade::Survey([0., 1000., -1e7, -1e7, 18000., 0., 1e7, 1e7, 18000., 0.])];
     assert!(SourceGrades::new(&broad, 0, 180.).is_err());
     let invalid = [Ramp {
         fallback: false,
@@ -185,4 +185,21 @@ fn first_repeated_queries_and_failure_readiness_are_bounded() {
         pts: vec![[f64::NAN, 0., 180.]],
     }];
     assert!(SourceRamps::new(&invalid, 180.).is_err());
+}
+
+#[test]
+fn fitted_road_planes_blend_and_respect_neighbouring_streets() {
+    let rows: Vec<Grade> = serde_json::from_str(r#"[
+        [0,2,0,0,19000,0,10,0,20000,0,100,100],
+        [0,2,0,0,19200,0,10,0,20200,0,100,100],
+        [0,2,0,4.25,0,0,10,4.25,0,0,-1,-1],
+        [0,1,0,10,19400,0,10,10,19400,0]
+    ]"#).unwrap();
+    let grades = sop_world::levels::Grades::new(&rows).unwrap();
+    let at = |x, y, side| grades.sample(&rows, || 4., [x, y], 0, side, 180.);
+    assert_eq!(at(5., 0., None), 16.);
+    assert_eq!(at(5., 2.25, None), 10.);
+    assert_eq!(at(5., 0., Some(1)), 4.);
+    assert_eq!(at(5., 10., None), 14.);
+    assert!((at(11., 0., None) - 22.).abs() < 1e-10);
 }
