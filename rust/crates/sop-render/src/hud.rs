@@ -126,6 +126,9 @@ impl HudLayout {
         let a=left+self.advance(row,start);let b=(left+self.advance(row,end)).min(right);
         (end>start&&b>a).then_some([a,top,b,bottom])
     }
+    pub fn settings_close_hit(&self, x:f64, y:f64) -> bool {
+        self.pause.is_some_and(|p| !p.game() && p.close_hit(x,y))
+    }
     pub fn cell_at(&self, x:f64,y:f64)->Option<(usize,usize)> {
         let [_,top,s]=self.grid();
         if !x.is_finite()||!y.is_finite(){return None;}
@@ -135,7 +138,7 @@ impl HudLayout {
             if note.close_hit(x,y){return Some((16,3));}
             for i in [16,17]{let [l,t,r,b]=note.rect(i)?;if (l..r).contains(&x)&&(t..b).contains(&y){return Some((i,3));}}
         }else if y<top{return None;}
-        if self.pause.is_some_and(|p|p.close_hit(x,y)) {
+        if self.pause.is_some_and(|p|p.game() && p.close_hit(x,y)) {
             return Some((4,3));
         }
         let row=if self.offer_dock.is_some() || self.board.is_some() || self.pause.is_some(){
@@ -149,7 +152,7 @@ impl HudLayout {
             edge+=f64::from(w)*if matches!(self.board,Some(board::Board::Start(_)|board::Board::Beta(_))) {1.}else{s/2.};
             if x<edge{return Some((row,i));}
         }
-        self.pause.filter(|_|(4..=12).contains(&row)).map(|_|(row,3))
+        self.pause.filter(|p|p.button(row)).map(|_|(row,3))
     }
 }
 impl HudStatus {
@@ -400,7 +403,7 @@ impl State {
         }
         self.dock=plan.dock;
         self.board=None;
-        self.pause=if placement.is_none() && self.start.is_none() && bars==0. {pause::Panel::fit(lines,width,height)} else {None};
+        self.pause=if placement.is_none() && self.start.is_none() && bars==0. && plan.vertices+360<=MAX_VERTICES {pause::Panel::fit(lines,width,height)} else {None};
         if let Some(cs)=self.start && let Some(note)=beta::Note::fit(lines,width,height) {
             self.vertices.clear();
             start::wordmark(&mut self.vertices,width,height,cs,self.entrance);

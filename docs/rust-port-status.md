@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1160 Center display and sound settings and publish mixer button positions (18 Dec 2026)
+
+Nested native pages share the pause surface, measured Inter labels, Bebas values and a close target routed through Escape. Sound adjustment controls publish full 32 px hit spans in both languages. All 64 HUD tests passed including Czech spans across three sizes. Production native Clippy and shared wasm passed. Compare actual pointer operation and clipping against the local ce295e034 reference stab-ui-beta-1797602656762. Native subpages still differ from the original five-tab layout, toggles and sliders.
+
 ## R1159 Ignore retired Rapier contact generations during readback (18 Dec 2026)
 
 R1156A stationdrive-1797602102936 exited 101 after tick 9526 in benches.rs:188. The furniture landing reader indexed a missing counterpart. Furniture, loose effects and mixed foot contacts now read only live collider pairs by full handle, preserving Rapier ownership and solve order. Nine backend tests passed including removing and replacing the support before another solve. Native production Clippy and shared wasm check passed. Repeat the drive on the next candidate. The separate metercab contacting-owner refusal remains open.

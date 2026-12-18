@@ -780,6 +780,10 @@ impl App {
             return None;
         }
         let layout=actual;
+        if matches!(panel, Panel::Settings | Panel::Audio) && layout.settings_close_hit(x,y) {
+            return Some(Target {panel,item:None,key:KeyCode::Escape,
+                witness:self.pointer_witness(panel,None)});
+        }
         if panel == Panel::StartMap {
             let frame=self.navigation_map.picture().map(|p|p.frame);
             let key=if let Some((row,col))=layout.cell_at(x,y) {

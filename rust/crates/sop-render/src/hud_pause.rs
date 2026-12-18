@@ -8,15 +8,33 @@ pub struct Panel {
     top: f32,
     width: f32,
     height: f32,
+    kind: Kind,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind { Game, Display, Audio }
+
 impl Panel {
+    pub(super) fn game(self) -> bool { self.kind == Kind::Game }
+    pub(super) fn button(self, row: usize) -> bool {
+        match self.kind {
+            Kind::Game => (4..=12).contains(&row),
+            Kind::Display => (3..=11).contains(&row),
+            Kind::Audio => (3..=10).contains(&row),
+        }
+    }
     pub(super) fn fit(lines: &[impl AsRef<str>], w:u32, h:u32) -> Option<Self> {
-        if lines.len()!=16 || !matches!(lines[0].as_ref(),"GAME PAUSED"|"Hra pozastavena")
-            || w < 360 || h < 450 { return None; }
+        if w < 360 || h < 450 { return None; }
+        let title = lines.first()?.as_ref();
+        let kind = match (lines.len(), title) {
+            (16, "GAME PAUSED" | "Hra pozastavena") => Kind::Game,
+            (14, "SOUND SETTINGS - GAME PAUSED" | "Nastavení zvuku - hra pozastavena") => Kind::Audio,
+            (15, s) if matches!(s.split(" | ").next(), Some("SETTINGS - GAME PAUSED" | "Nastavení - hra pozastavena")) => Kind::Display,
+            _ => return None,
+        };
         let width=(w-32).min(460) as f32;
         let height=(h-32).min(620) as f32;
-        Some(Self {left:(w as f32-width)*0.5,top:(h as f32-height)*0.5,width,height})
+        Some(Self {left:(w as f32-width)*0.5,top:(h as f32-height)*0.5,width,height,kind})
     }
     pub(super) fn bounds(self)->[f32;4] {
         [self.left,self.top,self.left+self.width,self.top+self.height]
@@ -30,6 +48,17 @@ impl Panel {
         (l..l+w).contains(&x) && (t..t+h).contains(&y)
     }
     pub(super) fn row(self, i:usize)->[f64;4] {
+        if !self.game() {
+            let count = if self.kind==Kind::Audio {8} else {9};
+            let step=((self.height-182.)/count as f32).min(46.);
+            let (y,h)=match i {
+                0=>(12.,34.),
+                1..=2=>(48.+(i-1) as f32*20.,20.),
+                i if self.button(i)=>(94.+(i-3) as f32*step,step-4.),
+                _=>(self.height-78.+(i-3-count) as f32*20.,20.),
+            };
+            return [self.left+25.,self.top+y,self.left+self.width-20.,self.top+y+h].map(f64::from);
+        }
         let step=((self.height-196.)/9.).min(37.);
         let (y,h)=match i {
             0=>(12.,34.),1..=3=>(48.+(i-1) as f32*18.,18.),
@@ -52,7 +81,9 @@ impl Panel {
         p.text("×",close,cx+(cw-close.width("×"))*0.5,cy+22.,INK);
         for (i,line) in lines.iter().enumerate() {
             let text=line.as_ref();
-            let button=(4..=12).contains(&i);
+            advances[i].fill(0);
+            if text.is_empty() {continue;}
+            let button=self.button(i);
             let selected=button && text.starts_with(" - ");
             let [x,y,r,b]=self.row(i).map(|v|v as f32);
             if button {
@@ -62,6 +93,10 @@ impl Panel {
                         p.rect(side,INK,0.35);
                     }
                 }
+            }
+            if button && !self.game() {
+                option_row(&mut p, [x,y,r,b], text, selected, &mut advances[i]);
+                continue;
             }
             let display=i==0 || i==1 || button;
             let face=|size|if button {Font::chip(size)}else if display {Font::display(size)}else{Font::body(size,false)};
@@ -74,13 +109,68 @@ impl Panel {
             let ink=if selected {PAPER}else if i==1 {[0.85,0.047,0.03]}else{INK};
             p.text(label,font,x+indent,(y+b)*0.5+size*0.35,ink);
             let mut pen=0_f32;
-            advances[i].fill(0);
             for (j,c) in text.chars().enumerate(){
                 let next=pen+if button && j<3 {4.}else{font.advance(c)};
                 advances[i][j]=(next.round()-pen.round()).max(1.) as u8;
                 pen=next;
             }
         }
+    }
+}
+
+// The audio writer appends two semantic shortcut spans. Publish their
+// actual button widths so pointer presses and observer rectangles agree.
+fn option_row(p:&mut Painter<'_>, [x,y,r,b]:[f32;4], text:&str, selected:bool,
+    advances:&mut [u8;MAX_COLUMNS]) {
+    let ink=if selected {PAPER}else{INK};
+    let core=text.strip_suffix(" [<] [>]");
+    let right=if core.is_some(){r-68.}else{r};
+    let content=core.unwrap_or(text).trim_start_matches(" - ").trim();
+    let (label,value)=content.split_once("  ").map_or((content,""),|(l,v)|(l,v.trim()));
+    let mid=(y+b)*0.5;
+    let width=right-x-20.;
+    let unit=Font::body(1.,false).width(label)+Font::chip(1.).width(value)*1.2;
+    let size=13_f32.min((width-8.)/unit.max(1.));
+    p.text(label,Font::body(size,false),x+10.,mid+size*0.35,ink);
+    let chip=Font::chip(size*1.2);
+    p.text(value,chip,right-10.-chip.width(value),mid+size*0.42,ink);
+    if core.is_some() {
+        let n=text.chars().count();
+        let start=n-7;
+        let width=(right-x) as usize;
+        for (i,w) in advances[..start].iter_mut().enumerate() {
+            *w=(((i+1)*width/start)-(i*width/start)) as u8;
+        }
+        advances[start..n].copy_from_slice(&[11,10,11,4,11,10,11]);
+        for (left,s) in [(right,"<"),(right+36.,">")] {
+            p.rect([left,y,32.,b-y],ink,0.16);
+            let f=Font::body(17.,true);
+            p.text(s,f,left+16.-f.width(s)*0.5,mid+5.,ink);
+        }
+    } else {
+        advances[..text.chars().count()].fill(1);
+    }
+}
+
+#[test]
+fn sound_buttons_keep_their_semantic_spans() {
+    let mut state=super::State::new();
+    let mut rows=vec![String::new();14];
+    rows[0]="Nastavení zvuku - hra pozastavena".into();
+    rows[3]=" - Okolní doprava       90 % [<] [>]".into();
+    let n=rows[3].chars().count();
+    for (w,h) in [(960,640),(360,450),(1920,1080)] {
+        state.update(&rows,w,h).unwrap();
+        let l=state.layout().unwrap();
+        let [_,y,r,b]=l.row_rect(3).unwrap();
+        for (offset,start) in [(52.,n-7),(16.,n-3)] {
+            let (row,col)=l.cell_at(r-offset,(y+b)/2.).unwrap();
+            assert_eq!(row,3);
+            assert!((start..start+3).contains(&col));
+            let [a,_,z,_]=l.span_rect(3,start,start+3).unwrap();
+            assert_eq!(z-a,32.);
+        }
+        assert!(l.settings_close_hit(r-13.,y-64.));
     }
 }
 
