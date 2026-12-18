@@ -371,7 +371,7 @@ fn chamfer(
 ) -> Result<(), Error> {
     b.take(dist.len())?;
     for (d, &c) in dist.iter_mut().zip(cells.iter()) {
-        *d = if c != 0 { 0. } else { 10. };
+        *d = if c != 0 { 0. } else { (kerb_height::JOIN_FAR + 2.) as f32 };
     }
     let diagonal = std::f64::consts::SQRT_2;
     b.take(dist.len())?;
@@ -416,7 +416,7 @@ fn chamfer(
     }
     b.take(dist.len())?;
     for (c, &d) in cells.iter_mut().zip(dist.iter()) {
-        let t = ((d as f64 / 1. - 1.5) / (8. - 1.5)).clamp(0., 1.);
+        let t = ((d as f64 / 1. - 1.5) / (kerb_height::JOIN_FAR - 1.5)).clamp(0., 1.);
         *c = source_round(t * t * (3. - 2. * t) * 255.);
     }
     Ok(())
@@ -483,10 +483,10 @@ fn prepare_inner<'a>(
         return Err(Error::Invalid);
     }
     let low_dim = dim(box_, 4., 0., limits)?;
-    let join_dim = dim(box_, 1., 9., limits)?;
+    let join_dim = dim(box_, 1., kerb_height::FADE_PAD, limits)?;
     let mut all = Count::default();
     let low_count = inspect(low.clone(), box_, 4., 0., &mut all, &mut b)?;
-    let join_count = inspect(joins.clone(), box_, 1., 9., &mut all, &mut b)?;
+    let join_count = inspect(joins.clone(), box_, 1., kerb_height::FADE_PAD, &mut all, &mut b)?;
     let n = low_dim[0].checked_mul(low_dim[1]).ok_or(Error::Limit)?;
     let f = if join_count.polygons == 0 {
         0
@@ -523,7 +523,7 @@ fn prepare_inner<'a>(
             Picture {
                 box_,
                 res: 1.,
-                pad: 9.,
+                pad: kerb_height::FADE_PAD,
                 pixel_pad: 0.,
                 dimensions: join_dim,
             },

@@ -2,6 +2,8 @@
 //! The Canvas/chamfer raster producer and effective caller inputs are separate.
 use crate::road_height::Side;
 use serde::Deserialize;
+pub(crate) const JOIN_FAR: f64 = 24.;
+pub(crate) const FADE_PAD: f64 = JOIN_FAR + 1.;
 pub const KERB_HEIGHT: f64 = 0.12;
 #[derive(Deserialize)]
 pub struct Fade {
@@ -88,8 +90,8 @@ impl Raster {
         if let Some(f) = &input.fade {
             if f.w < 2
                 || f.h < 2
-                || f.w != (x1 - x0 + 18.).ceil() as usize
-                || f.h != (y1 - y0 + 18.).ceil() as usize
+                || f.w != (x1 - x0 + 2. * FADE_PAD).ceil() as usize
+                || f.h != (y1 - y0 + 2. * FADE_PAD).ceil() as usize
                 || f.w.checked_mul(f.h) != Some(f.cells.len())
             {
                 return Err(PrepareError::Invalid);
@@ -157,8 +159,8 @@ pub(crate) fn depth_from(box_: [f64; 4], fade: Option<&Fade>, x: f64, y: f64) ->
             &f.cells,
             f.w,
             f.h,
-            (x - box_[0] + 9.) * 1. - 0.5,
-            (y - box_[1] + 9.) * 1. - 0.5,
+            (x - box_[0] + FADE_PAD) * 1. - 0.5,
+            (y - box_[1] + FADE_PAD) * 1. - 0.5,
         ) / 255.
     })
 }

@@ -318,6 +318,25 @@ fn grid_range(clip: [f64; 4], work: &mut usize) -> (u64, usize, usize) {
         bottom.abs_diff(z).min(GRID_ROWS as u64 - 1) as usize + 1)
 }
 
+// A coarse, closed cover of all swept bodies for certified standing
+// instances. Wrap aliases add candidates only. One extra metre beyond
+// the certified radius covers arithmetic padding at map coordinates.
+fn contact_windows(bodies: &[Bounds], work: &mut usize) -> Result<Windows, Error> {
+    let mut cover = [0; GRID_ROWS / 4];
+    *work += cover.len();
+    for b in bodies {
+        let (columns, first, count) = grid_range([
+            b.min.x - 16., b.min.z - 16., b.max.x + 16., b.max.z + 16.,
+        ], work);
+        *work += count;
+        if *work > 65536 { return Err(Error::Limit); }
+        for offset in 0..count {
+            cover[((first + offset) % GRID_ROWS) / 4] |= columns;
+        }
+    }
+    Ok(cover)
+}
+
 struct BodyScratch {
     windows: Windows,
     grid: Grid,
@@ -1347,7 +1366,8 @@ impl Trunks {
         }))
     }
     pub(super) fn scratch_bytes()->usize {
-        std::mem::size_of::<[Option<Candidate>;STORAGE_CAPACITY]>()
+        std::mem::size_of::<Option<Windows>>()
+        +std::mem::size_of::<[Option<Candidate>;STORAGE_CAPACITY]>()
         +std::mem::size_of::<[Option<ColliderHandle>;STORAGE_CAPACITY]>()
         +std::mem::size_of::<[Option<Bounds>;BODY_CAPACITY]>() // actual body/index/cursor overlap proved above
     }
@@ -1775,6 +1795,11 @@ impl Scene {
             tracing::error!(target:"sop_physics::standing",?error,work,"standing body index refused");
         })?;
         let body_index_work=work;
+        let cover = if bank.templates.iter().all(|t| t.wood_extent.iter().all(|&e| e <= 1.))
+            && body_query.bodies.iter().all(|b| b.min.abs().max(b.max.abs()).max_element() < 1e7)
+        {
+            Some(contact_windows(body_query.bodies, &mut work)?)
+        } else { None };
         for s in bank.slots.iter().flatten().filter(|s|s.fall.active()) {
             let ci=self.chunks.iter().position(|c|c.ticket==s.ticket&&Arc::ptr_eq(&c.world,&s.world)).ok_or(Error::ForeignSource)?;
             selected[count]=Some(Candidate{chunk:ci,ticket:s.ticket,ordinal:s.ordinal,matrix:s.matrix,year:s.year,kind:s.kind});count+=1;
@@ -1794,6 +1819,15 @@ impl Scene {
             for (i, &matrix) in trees.matrices.iter().enumerate() {
                 refusal.tile=Some(chunk.ticket.tile);refusal.ordinal=Some(i);
                 if standing.down(i){continue;}
+                if let Some(cover) = &cover {
+                    work += 2;
+                    if work > 65536 { return Err(Error::Limit); }
+                    if let Some(cell) = standing.unit_wood_contact_cell(i)
+                        && cover[usize::from(cell >> 6)] & (1_u64 << (cell & 63)) == 0
+                    {
+                        continue;
+                    }
+                }
                 let root_policy=if i>=trees.count()-trees.shrubs-trees.conifers {standing.ground(i).map(|ground|RootPolicy{ground,reach:standing.breakable(i).map(|r|r.reach)})}else{None};
                 let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work,root_policy).inspect_err(|error|{
                     tracing::error!(target:"sop_physics::standing",?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),

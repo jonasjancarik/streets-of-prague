@@ -195,7 +195,19 @@ impl State {
         traffic: Option<&native_traffic::NativeTraffic>,
         renderer: Option<&Renderer>,
     ) -> serde_json::Value {
-        let actors=traffic.map(|t|t.agents().iter().filter_map(|a|{let b=a.bus()?;let ahead=a.route().lookahead(80.).p;Some(serde_json::json!({"id":a.vehicle().id(),"kind":a.vehicle().car.body_key(),"driving_goal":[ahead.x,ahead.y],"route":self.owner.as_ref().and_then(|o|o.route_of(a.vehicle().id())),"reference":b.line.reference,"to":b.line.destination,"stop":b.stop,"along":b.along,"dwell":b.dwell,"lost":b.lost,"x":a.vehicle().car.x,"y":a.vehicle().car.y,"h":a.vehicle().car.h,"speed":a.speed(),"doors":a.vehicle().car.door,"hired":a.hired(),"external_motion":a.vehicle().car.external_motion}))}).collect::<Vec<_>>());
+        let actors=traffic.map(|t|t.agents().iter().filter_map(|a|{let b=a.bus()?;let ahead=a.route().lookahead(80.).p;
+            // Keep control intent and route position separate from the solved chassis.
+            let lane = a.route().lookahead(0.).p;
+            let station = a.route().station();
+            let section = a.route().legs().front()?.edge().map(|edge| {
+                serde_json::json!({
+                    "width":edge.stretch_at(station).width,
+                    "relative":edge.relative_at(station),
+                    "kerbs":edge.raw().source_lane.as_ref().and_then(|l|l.kerbs),
+                    "oneway":edge.raw().oneway
+                })
+            });
+            Some(serde_json::json!({"intent":a.motion_intent(),"rear_lane":[lane.x,lane.y,lane.ang],"section":section,"id":a.vehicle().id(),"kind":a.vehicle().car.body_key(),"driving_goal":[ahead.x,ahead.y],"route":self.owner.as_ref().and_then(|o|o.route_of(a.vehicle().id())),"reference":b.line.reference,"to":b.line.destination,"stop":b.stop,"along":b.along,"dwell":b.dwell,"lost":b.lost,"x":a.vehicle().car.x,"y":a.vehicle().car.y,"h":a.vehicle().car.h,"speed":a.speed(),"doors":a.vehicle().car.door,"hired":a.hired(),"external_motion":a.vehicle().car.external_motion}))}).collect::<Vec<_>>());
         let runtime=self.owner.as_ref().map(|o|{let mut v=serde_json::json!({"epoch":o.epoch,"initial_left":o.initial_left,"hold":o.hold,"vehicle":o.ride.vehicle,"destination":o.ride.destination,"scale":o.ride.scale,"waiting":o.ride.waiting,"held":o.ride.held,"off":o.ride.off,"boardings":o.boardings,"alightings":o.alightings,"last_landing":o.last_landing});v["captions"]=o.pool.status();v["selected_stop"]=o.board.selected.into();v["due"]=serde_json::json!(o.board.due.iter().map(|d|serde_json::json!({"id":d.id,"route":d.route,"eta":d.eta,"here":d.here,"mine":d.mine,"scheduled":d.scheduled,"late":d.late})).collect::<Vec<_>>());v["metadata_tiles"]=o.metadata_tiles().len().into();v["actors"]=serde_json::json!(actors);v});
         serde_json::json!({"profile":"native_known_actual_complete_bus_feed","ready":self.ready(),"preparing":self.pending.is_some(),"error":self.error,"gpu_error":self.gpu_error,"active":self.active(),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"runtime":runtime,"render":renderer.and_then(|r|r.buses_status()),"required_gaps":["complete_ambient_constructor_order","ambient_stop_queue_qualification","scheduled_bus_finite_gpu_qualification","bus_driving_ordinary_gpu_qualification","bus_dent_burnt_weather_finish"]})
     }

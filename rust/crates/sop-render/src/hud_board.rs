@@ -64,6 +64,8 @@ pub(super) fn paint(
     let body=Font::body(13.,true);
     let time=Font::body(13.,false);
     let face=Font::display(18.);
+    let route_font=Font::display(20.);
+    let eta_width=|eta:&str|eta.chars().flat_map(char::to_lowercase).map(|c|time.advance(c)).sum::<f32>();
     let title=Font::display(22.);
     let hold=if cs{"Podržením "}else{"Hold "};
     let key=if cs{"mezerníku"}else{"Space"};
@@ -83,7 +85,7 @@ pub(super) fn paint(
         let destination=line.get(b..)?;
         let eta=line.get(a..b)?.trim();
         line.get(..a)?.get(..2+usize::from(badge.count))?;
-        right=right.max(84.+width(destination,body)+34.+width(eta,time).max(50.));
+        right=right.max(84.+width(destination,body)+34.+eta_width(eta));
         n=i+1;
     }
     if n==0 || right>extent.0 as f32-180.{return None;}
@@ -133,16 +135,16 @@ pub(super) fn paint(
         let eta=line[a..b].trim();
         let y=165.+i as f32*28.;
         p.rect([34.,y,42.,24.],badge.backing(),1.);
-        p.text(reference,face,55.-width(reference,face)*0.5,y+19.,badge.ink(2,INK));
+        p.text(reference,route_font,55.-width(reference,route_font)*0.5,y+19.,badge.ink(2,INK));
         let color=badge.ink(end,INK);
         p.text(&line[b..],body,84.,y+17.,color);
-        let x=right-26.-width(eta,time).max(50.);
+        let x=right-26.-eta_width(eta);
         if !platform.is_empty(){
             for rect in [[x,y+3.,20.,1.],[x,y+21.,20.,1.],[x,y+3.,1.,18.],[x+19.,y+3.,1.,18.]] {p.rect(rect,color,1.);}
             p.text(platform,body,x+10.-width(platform,body)*0.5,y+16.,color);
         }
-        let eta_color=if eta.ends_with(" MIN"){color}else{badge.ink(end,super::departures::ACCENT)};
-        let mut x=right-eta.chars().flat_map(char::to_lowercase).map(|c|time.advance(c)).sum::<f32>();
+        let eta_color=badge.ink(end,super::departures::ACCENT);
+        let mut x=right-eta_width(eta);
         for c in eta.chars().flat_map(char::to_lowercase){
             time.draw(p.out,extent,c,[x,y+17.],eta_color);x+=time.advance(c);
         }

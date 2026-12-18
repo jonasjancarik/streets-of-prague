@@ -92,7 +92,28 @@ pub struct Stats {
     pub occupancy_cells: usize,
     pub preparation_cap: usize,
 }
+// A 16 x 32 m cell on a wrapping horizontal grid. Only certify instances
+// whose full contact envelope fits within 15 m for both unit wood extents.
+// Larger templates or unbounded instances always use the full query.
+fn contact_cell(m: &[f32; 16], outline: Option<&[f32; 8]>) -> Option<u16> {
+    let outline = outline?;
+    if !m.iter().chain(outline).all(|v| v.is_finite())
+        || m[5] <= 0. || [m[1], m[4], m[6], m[9]].iter().any(|&v| v != 0.)
+    {
+        return None;
+    }
+    let wide = outline.iter().fold(1_f64, |a, v| a.max(f64::from(*v).abs()));
+    let span = |i: usize| f64::from(m[i]).abs() + f64::from(m[i + 8]).abs();
+    // The maximum row sum also bounds each column length by twice that
+    // sum. Thus the Source circle, break reach and 0.086 stem fit too.
+    if wide * span(0).max(span(2)) + 0.1 > 15. { return None; }
+    let x = (m[12] / 16.).floor() as i64;
+    let z = (m[14] / 32.).floor() as i64;
+    Some(((z as u16 & 31) << 6) | (x as u16 & 63))
+}
+
 struct Fall {
+    contact_cell: Option<u16>,
     direction: AtomicU64,
     angle: AtomicU64,
     ground: AtomicU64,
@@ -166,6 +187,9 @@ impl Prepared {
             reach: 0.35 + 0.06 * crown + 0.4,
             flat,
         })
+    }
+    pub fn unit_wood_contact_cell(&self, i: usize) -> Option<u16> {
+        self.falls.get(i)?.contact_cell
     }
     pub fn down(&self, i: usize) -> bool {
         self.falls
@@ -612,17 +636,20 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
     let mut falls = Vec::new();
     falls.try_reserve_exact(count)?;
     let mut post_bounds = crate::parking_inputs::producer::PostBounds::empty();
-    for m in &instances.matrices {
+    for (i, m) in instances.matrices.iter().enumerate() {
         post_bounds.include([m[12], -m[14]])?;
         let ground = world.ground(f64::from(m[12]), -f64::from(m[14]));
         ensure!(ground.is_finite(), "tree pivot support");
         falls.push(Fall {
+            contact_cell: contact_cell(m, instances.outlines.get(i)),
             direction: AtomicU64::new(f64::NAN.to_bits()),
             angle: AtomicU64::new(0f64.to_bits()),
             ground: AtomicU64::new(ground.to_bits()),
             base_height: AtomicU32::new(m[13].to_bits()),
         });
     }
+    let work = prior + instances.work + count as u64 * 32;
+    ensure!(work <= MAX_WORK, "standing contact index work");
     let mut result = Prepared {
         post_bounds,
         stats: Stats {
@@ -633,7 +660,7 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
             big: instances.big,
             shrubs: instances.shrubs,
             conifers: instances.conifers,
-            work: prior + instances.work,
+            work,
             cpu_bytes: 0,
             occupancy_cells: occupancy.cells.len(),
             preparation_cap: bytes,

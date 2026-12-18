@@ -5,6 +5,29 @@ use std::{
     task::{Context, Poll, Waker},
 };
 struct Files(PathBuf);
+
+#[test]
+fn certified_contact_cover_keeps_closed_sweeps_across_signed_grid_seams() {
+    for x in [-1024., -16., 0., 1024.] {
+        for z in [-1024., -32., 0., 1024.] {
+            let b = Bounds {
+                min: DVec3::new(x - 15., 0., z - 15.),
+                max: DVec3::new(x + 33., 1., z + 65.),
+            };
+            let mut work = 0;
+            let cover = contact_windows(&[b], &mut work).unwrap();
+            for dx in [-30., 0., 48.] {
+                for dz in [-30., 0., 80.] {
+                    let col = ((x + dx) / 16.).floor() as i64;
+                    let row = ((z + dz) / 32.).floor() as i64;
+                    assert_ne!(cover[row as usize % 32] & (1_u64 << (col as u32 % 64)), 0);
+                }
+            }
+            assert_eq!(cover[((z / 32.).floor() as i64 + 8).rem_euclid(32) as usize], 0);
+        }
+    }
+}
+
 fn body_scratch(bodies: impl IntoIterator<Item=Option<Bounds>>) -> BodyScratch {
     let mut scratch=BodyScratch::new();for b in bodies.into_iter().flatten(){scratch.push(b).unwrap();}scratch
 }

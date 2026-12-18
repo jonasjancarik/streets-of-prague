@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1114 Restore bridge kerb fades and bound dense standing contact searches (18 Dec 2026)
+
+R1113A 0f6ff3e0 on beta-1fc762a18d6a reached streets through ordinary Setup (fresh-1797554193357 and ordinary-1797554268724). Pause resumed before a pending neighbor capture. Job started and manual save completed but throttle alone produced no displacement. Passage support refused at 51_58 and 54_59. Farewalk-1797554318016 hit the 65536 R2 query limit at tick 496 in Skalka. Board and Kobrova exited normally but opposing buses 3 and 19 contacted head-on short of Švandovo divadlo at tick 4350. Restored Source 24 m join depth, padding and distance transform. Certified root cells now reject distant swept bodies conservatively before the existing ordered exact test. Added bus lane and intent observations, matched board ETA accent, measured text and badge size. Twelve world tests and the signed contact grid test passed in r1114b-unit.log. Revalidate all affected grades, contacts and HUD captures. Optimized retest pending. No qualification.
+
 ## R1113 Authenticate beta transport and bridge banks and restore the map button (18 Dec 2026)
 
 R1112A 6fd783db fresh-1797553535717 stopped before Start on sign catalogue prefix/columns mismatch. The sign data is identical to the surveyed file, the index hash is new. Admit this exact pair with the original name and column checks. Authenticated all 683 passage banks, 19,321 house and street labels, 9,407 regenerated shop signs and matching stop inputs. Regenerated the three transport banks from deployed beta with dedicated hashes. Charles deck clips differ at both ends and the Hus lawn includes new pavement. Replayed both Source producers and kept older banks. All eight vehicle bank paths now use the separate beta stage. Added the Source map icon with pointer and Czech accessibility labels. Native strict passed. Optimized retest pending. No qualification.

@@ -55,7 +55,7 @@ fn fixture() -> Fixture {
 #[test]
 fn source_transparent_alpha_matches_complete_opaque_red_byte_for_byte() {
     let fixture = fixture();
-    assert_eq!(fixture.browser, "158.0.8127.89");
+    assert_eq!(fixture.browser, "159.0.8154.59");
     assert_eq!(fixture.proof.raw_mismatches, 0);
     assert_eq!(fixture.proof.threshold_mismatches, 0);
     assert!(fixture.proof.near_threshold_cells > 0);
@@ -65,7 +65,7 @@ fn source_transparent_alpha_matches_complete_opaque_red_byte_for_byte() {
     for c in fixture.cases {
         for (polys, coverage, res, pad) in [
             (&c.input.low, &c.coverage.low, 4., 0.),
-            (&c.input.joins, &c.coverage.join, 1., 9.),
+            (&c.input.joins, &c.coverage.join, 1., 25.),
         ] {
             let [x0, y0, x1, y1] = c.input.box_;
             assert_eq!(coverage.w, ((x1 - x0 + 2. * pad) * res).ceil() as usize);
