@@ -294,10 +294,17 @@ impl State {
         };
         Some((DIGITS[index], witness))
     }
+    // Source leave/cancel is synchronous. Preserve the reason and meter
+    // while waiting for the next editable Traffic boundary.
+    fn ending(&self) -> bool {
+        self.landing_needed.is_some()
+            || matches!(self.pending, Some(Action::Cancel | Action::Leave(_)))
+    }
+
     pub(super) fn interaction_held(&self)->bool {
         // Source takes the seat synchronously. Until the native traffic
         // boundary accepts it, another interaction must not acquire it too.
-        self.landing_needed.is_some() || self.preparing()
+        self.ending() || self.preparing()
             || matches!(self.pending, Some(Action::Board | Action::Call(_)))
     }
     pub(super) fn landing_pending(&self) -> bool {
@@ -324,10 +331,13 @@ impl State {
             .iter()
             .find(|a| a.vehicle().id() == id && a.taxi_order().is_some())
     }
+    fn pickup_near(&self, distance: f64) -> bool {
+        self.phase == Phase::Waiting && !self.ending() && distance < 7.
+    }
     pub(super) fn near(&self, traffic: &NativeTraffic, game: &Game) -> bool {
-        self.phase == Phase::Waiting && self.agent(traffic).is_some_and(|agent| {
+        self.agent(traffic).is_some_and(|agent| {
             let c = &agent.vehicle().car;
-            (c.x - game.walker.x).hypot(c.y - game.walker.y) < 7.
+            self.pickup_near((c.x - game.walker.x).hypot(c.y - game.walker.y))
         })
     }
     pub(super) fn marker(&self) -> Option<sop_render::navigation_indicators::TaxiMarker> {
@@ -351,8 +361,7 @@ impl State {
         Some(sop_render::navigation_indicators::TaxiMarker {
             position: [c.x as f32, h as f32, -c.y as f32],
             clock: self.marker_clock,
-            near: self.phase == Phase::Waiting
-                && (c.x - game.walker.x).hypot(c.y - game.walker.y) < 7.,
+            near: self.pickup_near((c.x - game.walker.x).hypot(c.y - game.walker.y)),
         })
     }
     pub(super) fn interests(
@@ -409,7 +418,7 @@ impl State {
             Phase::Riding => self.places.len(),
             _ => return false,
         };
-        if n == 0 {
+        if self.ending() || n == 0 {
             return matches!(key, KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Space)
                 || DIGITS.contains(&key);
         }
@@ -469,6 +478,9 @@ impl App {
                 && !self.funicular.active()
                 && !self.ferries.active();
             if !self.taxi.takes_toggle(on_foot) { return false; }
+            if matches!(self.taxi.pending, Some(Action::Board)) {
+                return true; // T cannot cancel after E took the seat.
+            }
             match self.taxi.phase {
                 Phase::Off if !self.police.scripted() && self.recovery.state.frozen <= 0. =>
                 {
@@ -768,6 +780,9 @@ impl App {
             }
             return Ok(None);
         }
+        if !ready && self.taxi.ending() {
+            return Ok(None);
+        }
         if ready && let Some(action) = self.taxi.pending.take() {
             match action {
                 Action::Call(firm) => self.call_taxi(firm)?,
@@ -1064,7 +1079,7 @@ impl State {
                     "{}  {eta:.0} s",if cs { "Na cestě" } else { "On the way" }
                 );
                 if !touch {let _=write!(self.rows[1],"   {} {}",if pad {"A"}else{"Space"},if cs {"Čekat"}else{"Wait"});}
-            } else if distance < 7. {
+            } else if self.pickup_near(distance) {
                 let _ = write!(
                     self.rows[1],
                     "{}",if cs { "Taxi čeká u chodníku" } else { "Waiting at the kerb" }
@@ -1227,6 +1242,38 @@ mod tests {
         s.close(Notice::Broke);
         assert!(!s.landing_pending() && s.interests(None).next().is_none());
     }
+    #[test]
+    fn pickup_requires_waiting_inside_seven_metres_and_respects_cancellation() {
+        let mut s = State { phase: Phase::Coming, ..Default::default() };
+        assert!(!s.pickup_near(0.));
+        s.phase = Phase::Waiting;
+        assert!(!s.pickup_near(7.));
+        assert!(s.pickup_near(6.999));
+        s.pending = Some(Action::Cancel);
+        assert!(s.interaction_held());
+        assert!(!s.pickup_near(0.));
+    }
+
+    #[test]
+    fn queued_exit_survives_destination_input_until_traffic_accepts_it() {
+        for reason in [Notice::None, Notice::Arrived, Notice::Broke] {
+            let mut s = State {
+                phase: Phase::Riding,
+                pending: Some(Action::Leave(reason)),
+                ..Default::default()
+            };
+            assert!(s.ending() && s.interaction_held());
+            for key in [KeyCode::Digit2, KeyCode::ArrowDown, KeyCode::Space] {
+                assert!(s.choice(key));
+                assert!(matches!(s.pending, Some(Action::Leave(cause))
+                    if std::mem::discriminant(&cause) == std::mem::discriminant(&reason)));
+                assert_eq!(s.selected, 0);
+            }
+            s.close(reason);
+            assert!(!s.ending() && !s.interaction_held());
+        }
+    }
+
     #[test]
     fn list_navigation_wraps_without_booking_or_walking() {
         for (phase, count) in [(Phase::Menu, 3), (Phase::Riding, 10)] {
