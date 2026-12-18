@@ -416,6 +416,12 @@ fn world_pipeline(
     })
 }
 impl Renderer {
+    // Setup only compiles pipelines. The loading page continues drawing
+    // with this renderer's kit until the worker reclaims it for play.
+    pub(crate) fn has_scene_hud(&self) -> bool {
+        self.hud.is_some() || self.loading_hud_owner.strong_count() != 0
+    }
+
     pub async fn new(
         instance: &wgpu::Instance,
         surface: Option<&wgpu::Surface<'_>>,

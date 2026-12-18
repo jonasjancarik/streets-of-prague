@@ -208,9 +208,13 @@ impl State {
                 r.ticket==ticket&&r.required()&&r.payload.is_some()))
     }
     fn fail(&mut self, epoch: u64, old: Ticket, spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,mut error: String) -> Result<()> {
-        ensure!(self.failed.len() < 9, "R1 failed upgrade record limit");
-        if self.failed.capacity() < 9 {
-            self.failed.try_reserve_exact(9 - self.failed.len())?;
+        // One refusal per current CPU owner. A visual failure must keep
+        // the authoritative page alive even outside the old 3x3 core.
+        const LIMIT:usize=sop_world::streaming::NATIVE_CPU_WORLDS;
+        self.failed.retain(|(_,ticket,_,_)|ticket.tile!=old.tile);
+        ensure!(self.failed.len()<LIMIT, "R1 failed upgrade record limit");
+        if self.failed.capacity()<LIMIT {
+            self.failed.try_reserve_exact(LIMIT-self.failed.len())?;
         }
         if error.len() > 2048 {
             let mut end = 2045;
@@ -977,7 +981,9 @@ impl Streaming {
         if !self.physics_jobs.is_empty(){return Ok(());}
         self.upgrades
             .failed
-            .retain(|(epoch, _, spacing,clutter)| *epoch == physics::epoch(physics,self.source_epoch)&&*spacing==self.ground_spacing&&*clutter==self.roof_clutter);
+            .retain(|(epoch, ticket, spacing,clutter)| *epoch == physics::epoch(physics,self.source_epoch)
+                && *spacing==self.ground_spacing && *clutter==self.roof_clutter
+                && self.cache.resident(ticket.tile).is_some_and(|r| r.ticket==*ticket));
         let required_coarse=self.required_coarse_cpu();
         let scene_cpu=physics.needs_cpu_preparation(&self.cache);
         let source_cpu_priority=scene_cpu||required_coarse||self.actor_gpu_waiting();

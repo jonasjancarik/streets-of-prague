@@ -462,7 +462,7 @@ fn eighth_tail_saturation_refuses_new_start_before_source_effects_but_stops_and_
 fn complete_queue_host_refusal_unused_and_unwinding_permits_release_native_resources() {
     let (mut control, mut dsp, mut radio, mut host) = setup("none");
     enter(&mut control, &dsp, &mut radio, &mut host);
-    for _ in 0..3 {
+    for _ in 1..super::transport::CAPACITY {
         apply(
             &mut control,
             &dsp,

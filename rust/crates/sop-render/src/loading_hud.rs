@@ -11,11 +11,6 @@ pub struct LoadingHud {
 }
 
 impl Renderer {
-    // Setup only compiles pipelines. The loading page continues drawing
-    // with this renderer's kit until the worker reclaims it for play.
-    pub(crate) fn has_scene_hud(&self) -> bool {
-        self.hud.is_some() || self.loading_hud_owner.strong_count() != 0
-    }
     pub fn take_loading_hud(&mut self) -> Option<LoadingHud> {
         let hud = self.hud.take()?;
         let owner = std::sync::Arc::new(());

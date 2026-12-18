@@ -11085,8 +11085,7 @@ impl App {
         self.live_status.corners(if listening {corners.zip(self.pointer.map_position())} else {None},
             self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs);
         self.pointer.job=job_card;
-        self.pointer.controls=street.map(native_pointer::Controls::Street)
-            .or_else(||fare_card.map(native_pointer::Controls::Fare))
+        self.pointer.controls=native_pointer::Controls::published(street, fare_card)
             .or_else(||timetable_button.map(native_pointer::Controls::Timetable));
         self.transit_card=transit_card;
         if !street.is_some_and(native_pointer::Street::radio_visible){self.game_hud.show_stations(None);}

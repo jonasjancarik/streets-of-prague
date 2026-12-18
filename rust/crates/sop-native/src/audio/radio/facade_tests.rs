@@ -454,8 +454,8 @@ fn policy_listener_reserves_before_store_then_commits_even_after_caught_storage_
     let c = &fixture()["cases"][0];
     let (mut sound, mut voice, mut owner, mut host, _, mut prefs, mut store) = prepared(c);
     sound.sync_source_state(gate(true, true), false);
-    // Four complete native batches fill the queue without advancing the callback.
-    for _ in 0..4 {
+    // Fill the complete native queue without advancing the callback.
+    for _ in 0..super::transport::CAPACITY {
         owner
             .apply(
                 Command::Warm {

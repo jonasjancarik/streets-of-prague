@@ -15,7 +15,7 @@ pub(super) fn append(out: &mut Vec<Vertex>, title: Title, width: u32, height: u3
     let dy = size / 9.;
     let sw = units * size;
     let x = (w - sw) / 2.;
-    let y = (h * 0.22 + size * 0.2).max(28. + rows as f32 * 20.) + title.dy;
+    let y = (h * 0.22 + size * 0.2).max(28. + rows as f32 * 20. + size * 0.2) + title.dy;
     if size < 12. || out.len() + (3 + 2 * count) * 6 > MAX_VERTICES || y + dy * 12. > h {
         return;
     }

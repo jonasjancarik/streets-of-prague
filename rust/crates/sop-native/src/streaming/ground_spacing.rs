@@ -1,9 +1,10 @@
 //! Source-only render request over the existing single world transaction lane.
 use super::*;
 use sop_world::ground_quality::Spacing;
-/// Target, two escaping worker keys/acks, nine bounded failure descriptors and
+/// Target, two escaping worker keys/acks, resident failure descriptors and
 /// exact Weak<physical Prepared> inline allocation/control blocks while held.
 pub(super) const CPU_BYTES: usize = std::mem::size_of::<Option<u64>>()
+    + (sop_world::streaming::NATIVE_CPU_WORLDS - 9) * std::mem::size_of::<(u64,sop_world::streaming::Ticket,Option<Spacing>,bool)>()
     + 12 * std::mem::size_of::<Option<Spacing>>() + 12 * (std::mem::size_of::<(Option<Spacing>,bool)>() - std::mem::size_of::<Option<Spacing>>()) + std::mem::size_of::<(bool,Option<u64>)>()
     + 2 * (std::mem::size_of::<Option<std::sync::Weak<sop_world::physics_source::Prepared>>>()
         + std::mem::size_of::<sop_world::physics_source::Prepared>()

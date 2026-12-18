@@ -612,12 +612,17 @@ pub fn prepare(
     budget: Budget,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
-    let d = &world.tiles[0].metadata;
-    ensure!(
-        d.areas.get("water").is_some_and(|p| !p.is_empty()),
-        "water Base requires mapped polygons"
-    );
     let mut out = prepare_profile(world, digest, budget, cancel, true)?;
+    let d = &world.tiles[0].metadata;
+    if out.stats.polygons==0 {
+        // ground.ts submits concrete and foam independently of A.water.
+        // Leave the actual Page base intact when there is no outline to cut.
+        let owner=Arc::downgrade(chunks);
+        out.dry_weir=Some(owner.clone());
+        ensure!(out.matches_chunks(&owner), "incomplete dry weir packet");
+        ensure!(out.retained_bytes()<=budget.retained_bytes,"dry weir retention");
+        return Ok(out);
+    }
     let mut m = Meter {
         budget,
         work_limit: WORK,
@@ -634,6 +639,7 @@ pub fn prepare(
         parts: Vec::new(),
         stats: super::Stats::default(),
         pair: None,
+        dry_weir: None,
     };
     finish(
         &mut temp,

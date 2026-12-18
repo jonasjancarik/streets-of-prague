@@ -403,7 +403,7 @@ impl State {
                 let bytes = p.retained_bytes().checked_add(meta)
                     .context("water complete retained and uploader reservation")?;
                 ensure!(
-                    p.pair().is_some_and(|pair| pair.matches(&r.seen.chunks)),
+                    p.matches_chunks(&r.seen.chunks),
                     "water SourceAux output owner"
                 );
                 if bytes > mapped_water::PAIR_LIMIT {

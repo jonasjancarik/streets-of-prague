@@ -1,6 +1,6 @@
 //! Source .panel and #hud. Keep pointer, reader and radio geometry in
 //! the original grid. Only the backing follows the visible text contour.
-use super::{MAX_VERTICES, ORIGIN, Vertex, solid};
+use super::{typeface::Row, MAX_VERTICES, ORIGIN, Vertex, solid};
 const PAPER: [f32; 3] = [0.007, 0.004, 0.00368];
 const EDGE: [f32; 3] = [0.57758, 0.01764, 0.01229];
 const INK: [f32; 3] = [0.84, 0.776, 0.672];
@@ -66,6 +66,11 @@ impl Panel {
             if cells == 0 {
                 continue;
             }
+            let text = line.as_ref();
+            let fixed = dock.is_some() || text.contains('[');
+            let row = Row::measure(text, i == 0 && !fixed, i == self.status, fixed);
+            let skip = text.trim_end().chars().count() - cells;
+            let position = |col:usize| row.widths[skip..col].iter().map(|&w| f32::from(w)).sum::<f32>();
             // Adjacent alpha rectangles must not overlap. The original
             // glyphs occupy y=12..30, including Czech accents.
             if dock.is_some_and(|d|d.contains(i)){continue;}
@@ -75,11 +80,11 @@ impl Panel {
             solid(
                 out,
                 extent,
-                [ORIGIN + 4., y, 12. * cells as f32 + 4., h],
+                [ORIGIN + 4., y, position(skip + cells) + 10., h],
                 PAPER,
             );
             for v in out.iter_mut().rev().take(6) {
-                v.normal[1] = 0.91;
+                v.normal[1] = 0.8;
             }
             if i == self.status
                 && let Some((start, end)) = self.speed
@@ -88,9 +93,9 @@ impl Panel {
                     out,
                     extent,
                     [
-                        13. + 12. * start as f32,
+                        14. + position(start),
                         y + 3.,
-                        12. * (end - start) as f32 + 4.,
+                        position(end) - position(start) + 4.,
                         18.,
                     ],
                     INK,
@@ -142,7 +147,7 @@ mod tests {
                     (last + 1) * 6
                 );
                 assert_eq!(
-                    painted.iter().filter(|v| v.normal[1] == 0.91).count(),
+                    painted.iter().filter(|v| v.normal[1] == 0.8).count(),
                     (last + 1) * 6
                 );
                 let panel = Panel::fit(rows, 4, 0).unwrap();
@@ -172,10 +177,12 @@ mod tests {
         let right: Vec<_> = s
             .vertices()
             .chunks_exact(6)
-            .filter(|q| q[0].normal[1] == 0.91)
+            .filter(|q| q[0].normal[1] == 0.8)
             .map(|q| ((q[2].position[0] + 1.) * 240.).round() as usize)
             .collect();
-        assert_eq!(right, [18 + 12 * rows[0].chars().count(), 78]);
-        assert!(s.vertices().iter().any(|v| v.position[1] < -0.5));
+        let layout = s.layout().unwrap();
+        let edge = |i: usize| 24 + layout.advances[i].iter().map(|&w| usize::from(w)).sum::<usize>();
+        assert_eq!(right, [edge(0), edge(3)]);
+        assert!(s.vertices().iter().any(|v| v.position[1] < -0.3));
     }
 }

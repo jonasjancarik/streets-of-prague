@@ -91,10 +91,23 @@ pub struct Prepared {
     pub parts: Vec<Part>,
     pub stats: Stats,
     pub(crate) pair: Option<Box<weir::Pair>>,
+    dry_weir: Option<Weak<Vec<crate::chunks::Chunk>>>,
 }
 impl Prepared {
     pub fn pair(&self) -> Option<&weir::Pair> {
         self.pair.as_deref()
+    }
+    /// A weir line can cross a neighbouring dry tile. Those two strips
+    /// retain the same Page owner but never replace any ground triangles.
+    pub fn matches_chunks(&self, owner:&Weak<Vec<crate::chunks::Chunk>>)->bool {
+        match (self.pair(),self.dry_weir.as_ref()) {
+            (Some(pair),None)=>pair.matches(owner),
+            (None,Some(chunks))=>chunks.strong_count()>0 && chunks.ptr_eq(owner)
+                && self.stats.polygons==0 && self.stats.weirs>0
+                && !self.parts.is_empty()
+                && self.parts.iter().all(|p|matches!(p.kind,Kind::Weir|Kind::WeirFoam)),
+            _=>false,
+        }
     }
     pub fn map_id(&self) -> Option<usize> {
         self.world.upgrade().map(|w| Arc::as_ptr(&w.index) as usize)
@@ -468,6 +481,7 @@ fn prepare_profile(
         parts: Vec::new(),
         stats: Stats::default(),
         pair: None,
+        dry_weir: None,
     };
     for quiet in [false, true] {
         let polys = water

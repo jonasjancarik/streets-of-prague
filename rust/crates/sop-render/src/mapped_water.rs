@@ -258,6 +258,12 @@ impl Ready {
                 if bank.map_id() != Some(input.map) {
                     continue;
                 }
+                if bank.pair().is_none() {
+                    let page=&pages[&o.ticket];
+                    if !page.land_source || !page.water_chunks.as_ref().is_some_and(|owner|bank.matches_chunks(owner)) {
+                        continue;
+                    }
+                }
                 if bank.pair().is_some()
                     && (!paired
                         || self
@@ -603,15 +609,13 @@ impl crate::Renderer {
                 && bank.map_id().is_some(),
             "water actual committed Page/World"
         );
-        {
-            let pair = bank.pair().context("water Source Base pair missing")?;
-            let page = self.pages.get(&ticket).unwrap();
-            ensure!(
-                page.land_source
-                    && self.land_use.is_some()
-                    && page.water_chunks.as_ref().is_some_and(|p| pair.matches(p)),
-                "water actual paired Page/ChunkArc/land source"
-            );
+        let page = &self.pages[&ticket];
+        ensure!(
+            page.land_source && self.land_use.is_some()
+                && page.water_chunks.as_ref().is_some_and(|owner|bank.matches_chunks(owner)),
+            "water actual Page/ChunkArc/land source"
+        );
+        if let Some(pair)=bank.pair() {
             for k in &pair.kept {
                 let c = page
                     .chunks

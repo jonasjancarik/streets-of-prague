@@ -90,7 +90,7 @@ impl HudLayout {
     }
     fn advance(&self, row: usize, n: usize) -> f64 {
         let scale=self.grid()[2];
-        if self.advances[row][0] == 0 {return n as f64 * 6. * scale;}
+        if self.advances[row].iter().all(|&w|w==0) {return n as f64 * 6. * scale;}
         self.advances[row][..n.min(MAX_COLUMNS)].iter().map(|&x|f64::from(x)).sum::<f64>()*scale/2.
     }
     pub fn row_rect(&self, row: usize) -> Option<[f64;4]> {
@@ -115,7 +115,7 @@ impl HudLayout {
         }else{((y-top)/(10.*s)).floor() as usize};
         let [left,top,right,bottom]=self.row_rect(row)?;
         if x<left || x>=right || y<top || y>=bottom {return None;}
-        if self.advances[row][0]==0 {return Some((row,((x-left)/(6.*s)).floor() as usize));}
+        if self.advances[row].iter().all(|&w|w==0) {return Some((row,((x-left)/(6.*s)).floor() as usize));}
         let mut edge=left;
         for (i,&w) in self.advances[row].iter().take(self.columns[row] as usize).enumerate() {
             edge+=f64::from(w)*s/2.;
@@ -478,20 +478,22 @@ fn build(
         let row = lines.len().checked_sub(1 + below as usize)?;
         let text = lines[row].as_ref();
         let n = len as usize;
-        let w = 12. * n as f32 + 38.;
+        let label=typeface::Font::body(16.,false);
+        let w = 60. + text.chars().take(n).skip(2).map(|c|label.advance(c)).sum::<f32>();
         if expected + 18 > MAX_VERTICES || w + 24. > width as f32
             || !(text.starts_with("E ") || text.starts_with("X "))
             || (text.chars().count() != n && !text.chars().skip(n).take(3).eq("   ".chars())) {
             return None;
         }
         let x = ((width as f32 - w) * 0.5).floor();
-        let y = (height as f32 * (1. - cinema)).floor() - 66.;
+        let y = (height as f32 * (1. - cinema)).floor() - (height as f32 * 0.11).max(84.).min(height as f32 * 0.18) - 44.;
         quad(x + 4., y + 4., w, 44., [0.002, 0.002, 0.002]);
         quad(x, y, w, 44., colour);
         quad(x + 8., y + 7., 30., 30., [0.94, 0.91, 0.78]);
         expected += 18;
         Some((row, n, x, y))
     });
+    let mut prompt_pen=action.map_or(0.,|a|a.2+44.);
     // A boarding or station prompt now lives at the bottom. Measure only
     // the glyphs still drawn at the top, leaving the view behind the old
     // label clear. Row origins and the navigation/radio hit grid stay fixed.
@@ -513,7 +515,11 @@ fn build(
             };
             if count == 0 { continue; }
             let columns = if action.is_some() {
-                count
+                let text = line.as_ref();
+                let fixed = text.contains('[') || marks.departures.row(lines.len()-1-row).is_some();
+                let widths = typeface::Row::measure(text,row==0 && !fixed,plan.start_card,fixed).widths;
+                let end=text.trim_end().chars().count();
+                (widths[end-count..end].iter().map(|&w|usize::from(w)).sum::<usize>()+6).div_ceil(12)
             } else {
                 count.max(24).next_multiple_of(6).min(plan.columns)
             };
@@ -554,11 +560,13 @@ fn build(
         }
         let text=line.as_ref();
         let fixed = choice.fill.is_some() || choice.cursor.is_some() || badge.is_some()
-            || plan.dock.is_some() || action.is_some_and(|a|a.0==row)
-            || street.as_ref().is_some_and(|p|row==p.status && p.speed.is_some())
+            || plan.dock.is_some()
             || text.contains('[');
         let measured=typeface::Row::measure(text,row==0 && !fixed,plan.start_card || street.as_ref().is_some_and(|p|p.status==row),fixed);
         advances[row]=measured.widths;
+        if let Some((_,n,_,_))=action.filter(|a|a.0==row) {
+            advances[row][..(n+3).min(cells)].fill(0);
+        }
         let mut pen=ox as f32;
         for (col, ch) in text.chars().enumerate() {
             let mut ink = if col == 0 && matches!(ch, '↰'|'↱'|'↖'|'↗'|'↶'|'↥'|'↑'|'◎') {
@@ -573,24 +581,24 @@ fn build(
             ink=choice.ink(col,ink);
             if let Some(b)=badge {ink=b.ink(col,ink);}
             let mut left = pen;
-            pen+=f32::from(measured.widths[col]);
+            pen+=f32::from(advances[row][col]);
             let mut top = oy as f32 + 4.;
-            if let Some((_, n, x, y)) = action.filter(|a| a.0 == row) {
-                if col < n {
+            if let Some((_, _, x, y)) = action.filter(|a| a.0 == row && col < a.1) {
                     top = y + 15.;
                     left = if col == 0 {
                         ink = colour;
                         x + 18.
                     } else {
-                        x + 48. + (col as f32 - 2.) * 12.
+                        let origin=prompt_pen;
+                        prompt_pen+=typeface::Font::body(16.,false).advance(ch);
+                        origin
                     };
-                } else if col >= n + 3 {
-                    left -= (n + 3) as f32 * 12.;
-                }
             }
             if typeface::supported(ch) {
                 if !ch.is_whitespace() {
-                    let font=if action.is_some_and(|a|a.0==row&&col<a.1) {typeface::Font::display(22.)} else {measured.font};
+                    let font=if action.is_some_and(|a|a.0==row&&col<a.1) {
+                        if col==0{typeface::Font::display(22.)}else{typeface::Font::body(16.,false)}
+                    } else {measured.font};
                     let offset=if fixed {(12.-font.advance(ch))*0.5} else {0.};
                     font.draw(out,(width,height),ch,[left+offset,top+11.],ink);
                 }
@@ -761,7 +769,7 @@ mod tests {
             assert!(draw(&mut s, 800));
             assert_eq!(s.vertices().len(), original.len()+18);
             assert_eq!(s.layout().unwrap().row_rect(4), nav);
-            let below = s.vertices().iter().filter(|v| v.position[1] < -0.5).count();
+            let below = s.vertices().iter().filter(|v| v.position[1] < -0.4).count();
             assert_eq!(below, plan(&[label],800,480).unwrap().vertices - 6 + 18);
             mark(&mut s);
             assert!(!draw(&mut s, 800));
@@ -810,11 +818,11 @@ mod tests {
         let lines = ["TRAM 9", "ÚJEZD", "X GET ON THE 9 TO A   B", "NEXT"].map(str::to_string);
         state.stage_row_action(1, &lines[2]);
         assert!(state.update_gameplay("PRAHA", &lines, 960, 640, true).unwrap());
-        let bottom = state.vertices().iter().filter(|v| v.position[1] < -0.5).count();
+        let bottom = state.vertices().iter().filter(|v| v.position[1] < -0.4).count();
         assert_eq!(bottom, plan(&lines[2..3],960,640).unwrap().vertices - 6 + 18);
         assert!(state.lines().unwrap().ends_with(&lines));
         assert!(state.update_gameplay("PRAHA", &lines, 960, 640, true).unwrap());
-        assert!(!state.vertices().iter().any(|v|v.position[1] < -0.5));
+        assert!(!state.vertices().iter().any(|v|v.position[1] < -0.4));
     }
 
     #[test]
@@ -835,7 +843,7 @@ mod tests {
                 } else {
                     assert!(state.update_gameplay("", &card, 960, 640, false).unwrap());
                 }
-                let bottom = state.vertices().iter().filter(|v| v.position[1] < -0.5).count();
+                let bottom = state.vertices().iter().filter(|v| v.position[1] < -0.4).count();
                 assert_eq!(bottom, plan(&card[6..7],960,640).unwrap().vertices - 6 + 18);
             }
         }

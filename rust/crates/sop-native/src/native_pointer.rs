@@ -279,12 +279,32 @@ pub fn nav_rows(first:usize,rows:&[String])->u32{
     rows.iter().enumerate().skip(first).take(4).filter(|(_,r)|!r.is_empty())
         .fold(0,|mask,(i,_)|mask|1u32.checked_shl(i as u32).unwrap_or_default())
 }
-// The road controls and passenger prices occupy mutually exclusive HUDs.
+// A street machine adds its prices above the street rows. Both inputs
+// belong to the same renderer revision. Passenger cards own their rows.
 #[derive(Clone, Copy)]
 pub(super) enum Controls {
-    Street(Street),
+    Street(Street, Option<u8>),
     Fare(native_fares::Card),
     Timetable(crate::native_touch_timetable::Button),
+}
+impl Controls {
+    pub fn published(street:Option<Street>, fare:Option<native_fares::Card>)->Option<Self>{
+        if let Some(street)=street {
+            let machine=fare.filter(|c|c.seat==native_fares::Seat::Street && !c.fine
+                && c.revision==street.revision).and_then(|c|u8::try_from(c.first).ok());
+            return Some(Self::Street(street,machine));
+        }
+        fare.map(Self::Fare)
+    }
+    fn fare(self)->Option<native_fares::Card> {
+        match self {
+            Self::Street(street,Some(row))=>Some(native_fares::Card{
+                revision:street.revision,seat:native_fares::Seat::Street,fine:false,first:usize::from(row)
+            }),
+            Self::Fare(card)=>Some(card),
+            _=>None,
+        }
+    }
 }
 // The poster owns its own multi-touch gesture. This HUD can retain either
 // a mouse map drag or a single pressed touch target, never both.
@@ -670,7 +690,7 @@ impl App {
                 && let Some(witness)=button.hit(layout.revision,row,col,layout.width,layout.height) {
                 return Some(Target{panel,item:None,key:KeyCode::Enter,witness});
             }
-            if let Some(Controls::Fare(card))=state.controls && card.revision==layout.revision
+            if let Some(card)=state.controls.and_then(Controls::fare) && card.revision==layout.revision
                 && self.fare_visible(card.seat,card.fine)
                 && !self.missions.as_ref().is_some_and(|m|m.dialog_active())
                 && layout.height >= 32 + 20*row as u32
@@ -681,7 +701,7 @@ impl App {
                         witness:(u64::from(self.scene_epoch)<<1)|u64::from(card.fine)});
                 }
             }
-            if let Some(Controls::Street(street))=state.controls && street.revision==layout.revision {
+            if let Some(Controls::Street(street,_))=state.controls && street.revision==layout.revision {
                 if street.nav & 1u32.checked_shl(row as u32)? != 0 && self.map_available(){
                     return Some(Target{panel,item:Some(row),key:KeyCode::KeyN,witness:u64::from(self.scene_epoch)});
                 }
@@ -1097,8 +1117,9 @@ impl App {
                             self.transit_card=None;
                             if let Some(window)=&self.window {window.request_redraw();}
                         }
-                    } else if panel==Panel::None && let Some(Controls::Fare(card))=self.pointer.controls
+                    } else if panel==Panel::None && let Some(card)=self.pointer.controls.and_then(Controls::fare)
                         && target.item==Some(card.seat as usize)
+                        && matches!(target.key,KeyCode::KeyE|KeyCode::KeyB|KeyCode::Digit1|KeyCode::Digit2|KeyCode::Digit3|KeyCode::Digit4)
                     {
                         // Consume both inspection choices here. A fare seat index
                         // can also be a parcel shortcut. Only the normal ride
@@ -1348,7 +1369,7 @@ impl App {
     // Expose the actual on-screen command only if the ordinary pointer
     // resolver would accept its centre in this frame.
     fn street_save_rect(&self) -> Option<[f64;4]> {
-        let Controls::Street(street) = self.pointer.controls? else { return None };
+        let Controls::Street(street,_) = self.pointer.controls? else { return None };
         let row = usize::from(street.hints?.0) + 2;
         let renderer = &self.gpu.as_ref()?.renderer;
         let line = renderer.hud_lines()?.get(row)?;

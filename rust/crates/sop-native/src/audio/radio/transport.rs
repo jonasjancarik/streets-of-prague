@@ -5,7 +5,10 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering},
 };
 use std::{marker::PhantomData, rc::Rc};
-pub(super) const CAPACITY: usize = 4;
+// An accelerated transit frame may enqueue six Warm synchronizations
+// before the device drains its next quantum. Keep ordered, atomic plans
+// for two such bursts plus the existing four command slots.
+pub(super) const CAPACITY: usize = 16;
 pub(super) const FREE: u8 = 0;
 const RESERVED: u8 = 1;
 const LIVE: u8 = 2;
@@ -111,7 +114,7 @@ pub enum InitError {
 impl Control {
     #[cfg(test)]
     pub(super) fn fill_test_queue(&self) {
-        for _ in 0..4 {
+        for _ in 0..CAPACITY {
             self.shared.queue.publish(Plan::default());
         }
     }

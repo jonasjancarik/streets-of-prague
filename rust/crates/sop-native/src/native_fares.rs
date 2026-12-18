@@ -161,7 +161,7 @@ pub(super) struct Card {
     pub revision: u64,
     pub seat: Seat,
     pub fine: bool,
-    first: usize,
+    pub(super) first: usize,
 }
 
 impl Card {

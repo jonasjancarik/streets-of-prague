@@ -8,7 +8,7 @@ mod ring;
 #[cfg(test)]
 #[path = "media/tests.rs"]
 mod tests;
-use super::{DecodedFrame, DecodedMedia, MediaKey, Plan, source, transport::Queue};
+use super::{DecodedFrame, DecodedMedia, MediaKey, Plan, source, transport::{CAPACITY,Queue}};
 use sop_app::persistence::radio_preferences::ResourceError;
 use std::{
     cell::Cell,
@@ -435,7 +435,7 @@ impl Owner {
         }
         self.reap();
         if (b.opens > 0 && !self.shared.callback_alive.load(Ordering::Acquire))
-            || self.shared.queue.len() + self.shared.reserved.load(Ordering::Acquire) >= 4
+            || self.shared.queue.len() + self.shared.reserved.load(Ordering::Acquire) >= CAPACITY
         {
             return Err(ResourceError::Full);
         }
@@ -630,7 +630,7 @@ impl Reader {
                     .store(self.consumed[i], Ordering::Release);
             }
         }
-        for _ in 0..4 {
+        for _ in 0..CAPACITY {
             let Some(p) = self.shared.queue.pop() else {
                 break;
             };
