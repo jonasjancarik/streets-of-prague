@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1181 Correlate passenger queues and tram detachments with the physical readback (18 Dec 2026)
+
+The opt-in replay observer now exposes traffic decisions within 32 m of a live cab, including the controlled front vehicle, waiting, passing and route station. Actor keys are decimal strings to preserve generation bits. The same observer reports actual tram detachment events from the motion owner. Neither changes simulation. Strict native Clippy and shared wasm passed. R1180A was already frozen and does not include these additional signals.
+
+R1177A lostcab-1797618775968 reproduced the t6050 loss of cab 73:2 with tram 133 part 2 contact. At t6051 the player was out with the free crash notice and retained 10000 Kč through t6171. This matches taxi.ts after agent loss. Cause of removal remains open, paid journey failed. Separately, queueretry-1797618587776 reproduced 58:2 behind mini 8:1 and MPV 27:1 at t11033. No inference that the parked hatch caused the queue. Retest both on the next instrumented build. No qualification.
+
 ## R1180 Reuse paid service images between checks and trace controlled robustness seeds (18 Dec 2026)
 
 R1177A castlewave-1797617642728 on deployed beta completed the five distinct T15 stops through Malostranská at t25159. Hand slot 2 restored 10398 Kč, tram_done 1 and earned 444 in a separate process (t15resume77-1797618401101). Approval for isolated gameplay resumed. This was L1. The earlier failed receipts remain and ordinary integrated completion is outstanding.

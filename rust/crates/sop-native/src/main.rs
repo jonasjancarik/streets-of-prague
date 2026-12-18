@@ -11603,6 +11603,33 @@ impl App {
             value["first_person_settings"] = self.first_person_status();
             value["start_screen"] = self.start_screen_status();
             value["random_streams"] = self.random_stream_status();
+            if self.options.test_replay_trace {
+                if let Some(traffic) = self.city_traffic.as_ref()
+                    && let Some(cab) = self.taxi.agent(traffic)
+                {
+                    let p = &cab.vehicle().car;
+                    value["pickup_traffic"] = serde_json::Value::Array(traffic.agents().iter()
+                        .filter(|a| {
+                            let c = &a.vehicle().car;
+                            (c.x-p.x).hypot(c.y-p.y) <= 32.
+                        })
+                        .map(|a| serde_json::json!({
+                            "id":a.vehicle().id(), "key":a.vehicle().id().encoded().to_string(),
+                            "controller":a.source_state(), "intent":a.motion_intent(),
+                            "edge":a.route().head().raw().id, "station":a.route().station(),
+                            "queue":a.queue_observation(),
+                        })).collect());
+                }
+                if let Some((motion, _)) = &self.city_motion {
+                    value["tram_detachments"] = serde_json::Value::Array(motion.tram_events().iter().filter(|e| e.detached.is_some())
+                        .map(|event| serde_json::json!({
+                            "tram": event.tram.id().0, "epoch": event.tram.epoch(),
+                            "car": format!("{:?}",event.car), "detached":event.detached,
+                            "shove":event.rigid_shove, "hit":event.contact.hit,
+                            "point":event.contact.point, "normal":event.contact.normal,
+                        })).collect());
+                }
+            }
             value["controls_help"] = self.controls_help.status();
             value["pointer_ui"]=self.pointer_status();
             value["source_links"]=self.source_links.status();

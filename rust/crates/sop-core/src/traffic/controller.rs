@@ -504,7 +504,30 @@ fn hold(a: &mut Agent) {
     a.speed = 0.;
     a.vehicle.car.braking = true;
 }
+/// A read-only view of the last traffic decision. The front key identifies
+/// only a controlled traffic agent. Player, people and scenery have no key here.
+#[derive(serde::Serialize)]
+pub struct QueueObservation {
+    front: Option<String>,
+    wait: Option<f64>,
+    around: Option<f64>,
+    honks: Option<u64>,
+    for_tram: Option<Point>,
+    signal: bool,
+    passing: bool,
+    narrow_wait: bool,
+}
+
 impl Agent {
+    pub fn queue_observation(&self) -> QueueObservation {
+        let c = &self.controller;
+        QueueObservation {
+            front: c.turns.behind.map(|key| key.0.to_string()),
+            wait: c.wait, around: c.around, honks: c.honks, for_tram: c.for_tram,
+            signal: c.turns.signal, passing: c.turns.passing, narrow_wait: c.turns.waiting(),
+        }
+    }
+
     pub fn for_tram(&self) -> Option<Point> {
         self.controller.for_tram
     }
