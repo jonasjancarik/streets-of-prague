@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { clocks, crashEvidence } from './meter.mjs';
+import { requireStatus } from './session.mjs';
+import { traceRows } from './oracle.mjs';
 import { observeTramShift } from '../rust-tram-shift-check.mjs';
 import { approach, distance, evidence, tick, normal, unresolved, source, map, version } from './oracle.mjs';
 
@@ -16,6 +19,38 @@ export function audit(kind,dir) {
     originalWallMs:result.elapsed,setupMs:null,matchedReplay:false,qualification:false,
     actualRng:last.random_streams??null,draws:last.settings.graphics.population.random_draws,
     controlsComplete:false,receipt:result.error.split('\n')[0]};
+  if(kind==='meterletna') {
+    requireStatus(last);
+    assert.match(result.error,/pad event not advanced/);
+    assert.equal(last.batch.requested,1);
+    assert.equal(last.batch.completed,0);
+    assert.equal(last.batch.reason,'preparing');
+    assert.deepEqual(traceRows(last),[]);
+    assert.equal(last.taxi.state,'Coming');
+    return {...base,...clocks(last),outcome:'test defect',cause:'test defect',
+      holdCause:unresolved,reason:last.batch.reason,completed:last.batch.completed,
+      agent:last.taxi.agent.id,exercised:'booking press only',
+      next:'retry unchanged pad sample until completed before release'};
+  }
+  if(kind==='letnaretry') {
+    requireStatus(last);
+    assert.match(result.error,/null .*fare/);
+    const previous=read('choice'),pre=read('replay-approach');
+    assert.equal(pre.taxi.state,'Waiting');
+    assert.equal(previous.taxi.destination,0);
+    assert.deepEqual(previous.taxi.agent.id,pre.taxi.agent.id);
+    const crash=crashEvidence(previous,last,pre.progress.money);
+    assert(crash.freeExit && crash.lost);
+    const holds=readFileSync(join(dir,'pad-holds.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
+    const prior=read('preboard');
+    assert.equal(prior.effective.length,clocks(read('approach')).realFrames);
+    return {...base,...clocks(last),exercised:'boarded and chose destination, no paid arrival',
+      testFailure:'test defect',outcome:crash.outcome,cause:crash.cause,
+      id:crash.id,previous:clocks(previous),freeExit:crash.freeExit,
+      loose:!!crash.after.loose,contacts:crash.after.contacts?.map(c=>c.key),
+      tracedFrames:prior.effective.length,holds:holds.map(h=>[h.tick,h.fields.buttons,h.reason]),
+      next:crash.nextCheck};
+  }
   if(kind==='meterwait') {
     const s=read('kerb'), w=s.game.walker, agent=s.taxi.agent;
     assert.equal(s.taxi.state,'Waiting');

@@ -8,16 +8,18 @@ From the repository root with Node 24, run the following. Substitute the absolut
 
 ```powershell
 node --test --test-concurrency=1 scripts/stabilization-pilot/pilot.test.mjs
+node scripts/stabilization-pilot/audit.mjs meterletna <meterletna-directory>
+node scripts/stabilization-pilot/audit.mjs letnaretry <letnaretry-directory>
 node scripts/stabilization-pilot/audit.mjs meterwait <meterwait-directory>
 node scripts/stabilization-pilot/audit.mjs meterpointer <meterpointer-directory>
 node scripts/stabilization-pilot/audit.mjs castlerun <castlerun-directory>
 ```
 
-The tests use synthetic transcripts only. They exercise each adapter and check downstream settlement, closure, reload and arrival independently. The three historical audits are specific to the receipts in the assessment below. They require no player or modules from npm. They cannot establish a successful journey.
+The tests use synthetic transcripts only. They exercise each adapter and check downstream settlement, closure, reload and arrival independently. The five historical audits are specific to the receipts in the assessment below. They require no player or modules from npm. They cannot establish a successful journey.
 
 ## Live capability gate
 
-**Require a build that publishes `random_streams.session.{seed,state,draws}` in ordinary Status and all full command responses.** R1176 at `8d7d70a46` exposes the stream on capture metadata only. R1176A meterqueue and meterpress Status receipts cannot run this pilot. Use integration's observer patch once available. The runner refuses incomplete candidates. Never synthesize RNG state from a draw count.
+**Require a build that publishes `random_streams.session.{seed,state,draws}` in ordinary Status and all full command responses.** R1176 at `8d7d70a46` exposes the stream on capture metadata only. R1176A meterqueue and meterpress Status receipts cannot run this pilot. R1177A ac0f01afa provides this field. The runner refuses incomplete candidates. Never synthesize RNG state from a draw count.
 
 Use the existing silent scripted test-port harness with explicit `--test-replay-trace`. Both `step` and `pad_step` need `batch.controls_draws_state` for every completed input frame. Keep the actual R2 scene, active ground, traffic ownership, passengers and world services. The pilot has no app launch, placement, clock, contact, mission or save injection commands. Test telemetry remains opt-in.
 
@@ -76,3 +78,14 @@ Compare only the same level, ordinary scenario, build, initial projection, envir
 | Foot | Synthetic map selection, walking route and picked arrival. No matched historical receipt assessed. | Supply the original named goal and start, trace any blocked junction, confirm actual arrival. |
 
 All three need a patched Status candidate, integration runs, reference projections and uninterrupted replay validation. Matched setup, runtime, diagnostic improvement and repeatability remain unavailable. Keep outcome and cause separate. Use confirmed game defect, test defect, normal gameplay supported by TypeScript or unresolved pending evidence. Review automated classifications against the retained receipts. Preserve every failed attempt. No further migration before assessment.
+
+## R1177A taxi evidence
+
+The observer records world steps, real frames and the count of completed effective control samples separately. An accelerated input can advance several world steps. The effective count describes the run since owner handoff. Compare events.jsonl with the corresponding control ranges in effective.jsonl. New checkpoints include both clocks. Use a newly recorded uninterrupted baseline for exact replay. Historical receipts remain read-only.
+
+A held single pad input can change taxi state before completion. Only preparing and ground holds retry the identical sample, including the button mask, every 100 ms within 600 attempts or 60 seconds. A release must wait for completion. Each zero-completion response goes to pad-holds.jsonl with the reason, input, phase, session and clocks. It must have an empty control trace.
+
+A riding crash stops the paid journey immediately. Inspect riding-crash.json for the prior riding sample and the first observed crash, actor slot and generation, controlled and loose poses, R2 contacts, meter, wallet and clocks. The interval brackets the loss. Neither the last contact nor its impulse establishes the cause. The TypeScript free exit requires separate evidence from successful payment. A crash never earns completion.
+
+- R1177A meterletna-1797616469484 reached Coming at tick 195 on a held confirm. The original runner treated zero completion as a test failure. The underlying preparation delay remains unresolved.
+- R1177A letnaretry-1797616557297 held confirm at 195 and 5505. Its input receipt ends before boarding at 5469. Destination 0 was observed at 5566 world steps and 5531 real frames. At 6074 world steps and 5651 real frames the same taxi 73:2 was loose, with tram 133 part 2 contact and an unchanged 10000 Kč wallet. The free exit agrees with ce295e034. The null agent fare read was a test defect. The collision cause remains open. A fresh uninterrupted run is needed to exercise payment.

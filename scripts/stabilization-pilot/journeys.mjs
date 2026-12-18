@@ -1,17 +1,12 @@
 import assert from 'node:assert/strict';
+import { padSample, crashNote } from './meter.mjs';
 import { beginTramShift, finishTramShift } from '../rust-tram-shift-check.mjs';
 import { walkSourceRoute } from '../rust-courier-walk.mjs';
 import { approach, boarding, checkArrival, checkReload, distance, fare, ready } from './oracle.mjs';
 
 async function pad(c, button) {
   for (const buttons of button===null ? [0] : [1 << button,0]) {
-    const until=Date.now()+60000;
-    let s;
-    do {
-      assert(Date.now()<until,'pad step held');
-      s=await c.call({op:'pad_step',connected:true,focused:true,axes:[0,0,0,0],
-        buttons,triggers:[0,0],count:1});
-    } while(!s.batch.completed);
+    await padSample(c.call,buttons);
   }
   return c.call({op:'status'});
 }
@@ -27,6 +22,7 @@ export function riding(s, id, wallet, destination) {
 }
 
 export function settlement(last, exit, wallet) {
+  assert.notEqual(exit.taxi.note,crashNote,'riding crash cannot settle a paid trip');
   assert.equal(exit.taxi.state,'Off');
   assert.equal(exit.taxi.agent,null);
   assert(!exit.game.driving && !exit.game.boarding.play);
