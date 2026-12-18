@@ -3,7 +3,7 @@ import { isDeepStrictEqual as same } from 'node:util';
 import { boarding, digest } from './oracle.mjs';
 import { replayState, verifySession } from '../rust-replay-checkpoint.mjs';
 
-export const taxiVersion='sop-taxi-prefix/2';
+export const taxiVersion='sop-taxi-prefix/3';
 const count=n=>Number.isSafeInteger(n)&&n>=0;
 const positive=n=>count(n)&&n>0;
 const tile=t=>Array.isArray(t)&&t.length===2&&t.every(Number.isSafeInteger);
@@ -126,4 +126,52 @@ export function taxiProof(name,s) {
   };
   return {issues,groups:Object.fromEntries(Object.entries(groups).map(([k,value])=>
     [k,value===undefined?'absent':digest(value)]))};
+}
+
+// Captured on each L2 step response, including partial and zero-frame holds.
+// Keep the per-attempt fields compact. Full actor sets remain in the marks.
+export function taxiFrame(s,stage) {
+  const h=s.replay_checkpoint,t=s.trams.time,r=s.random_streams,a=s.taxi.agent;
+  verifySession(r.session);
+  assert(h?.version===1 && h.start_synchronized===true && h.epoch===s.physics.scene.epoch &&
+    h.world_steps===t.world_steps && h.real_frames===t.real_frames &&
+    h.session_draws===r.session.draws && typeof h.draw_order_sha256==='string' &&
+    /^[0-9a-f]{64}$/.test(h.draw_order_sha256),'missing or stale ordered RNG evidence');
+  assert(typeof h.pending_input==='boolean' && ['pad','scripted','pause','start','unfocused'].includes(h.input_owner),
+    'missing input ownership');
+  assert(Number.isFinite(s.progress.clock)&&Number.isFinite(s.progress.money)&&
+    Number.isFinite(s.taxi.metres)&&Number.isFinite(s.taxi.scale)&&
+    typeof s.taxi.note==='string'&&typeof s.taxi.state==='string'&&
+    Object.hasOwn(s.taxi,'destination'),'missing taxi clock or meter');
+  assert(r.transit&&typeof r.place_entropy==='string'&&s.taxi_mission.runtime&&
+    Array.isArray(s.traffic.poses),'missing city evidence');
+  if(a!==null) assert(count(a?.id?.generation)&&count(a.id.slot)&&Number.isFinite(a.fare)&&
+    typeof a.firm==='string'&&typeof a.route_edge==='string'&&typeof a.stop_edge==='string'&&
+    typeof a.final==='boolean'&&(a.left===null||Number.isFinite(a.left))&&
+    [a.x,a.y,a.heading,a.speed,a.station,a.stop_station].every(Number.isFinite),'missing taxi actor');
+  const {state,destination,metres,scale,note}=s.taxi;
+  return {stage,clock:s.progress.clock,sync:h,transit:r.transit,entropy:r.place_entropy,
+    state,destination,metres,scale,note,wallet:s.progress.money,
+    actor:a===null?null:{id:a.id,firm:a.firm,fare:a.fare,x:a.x,y:a.y,speed:a.speed,
+      heading:a.heading,edge:a.route_edge,station:a.station,stop:a.stop_edge,
+      stopStation:a.stop_station,left:a.left,final:a.final},
+    mission:digest(s.taxi_mission.runtime),
+    traffic:digest(s.traffic.poses.map(p=>[p.id,p.class,p.transform.origin,p.h,p.loose]))};
+}
+
+export function assertTaxiControl(reference) {
+  assert.equal(reference.taxiCheckpointVersion,taxiVersion,'need fresh synchronized taxi control');
+  assert(reference.completed && reference.journeyExercised && !reference.config.replay &&
+    reference.receipt?.paid>0 && !reference.failure,'need uninterrupted paid control');
+  const {marks,inputs,batches,effective,metrics}=reference;
+  const at=marks.findIndex(m=>m.name==='before-boarding');
+  assert(at>=0);
+  assert.deepEqual(marks.slice(at).map(m=>m.name),
+    ['before-boarding','seated','destination','exit','end'],'missing taxi continuation');
+  const end=marks.at(-1);
+  assert(end.commands===inputs.length&&end.samples===effective.length&&end.batches===batches.length&&
+    end.commands===metrics.commands&&end.samples===metrics.completedSteps&&end.batches===metrics.batches,
+    'truncated taxi control');
+  assert(marks[at].batches<end.batches&&batches.every(b=>b.taxiFrame?.sync?.version===1),
+    'missing taxi frame evidence');
 }
