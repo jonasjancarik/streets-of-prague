@@ -29,8 +29,17 @@ use windows_sys::Win32::UI::{
 #[cfg(windows)]
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-// A provider can be queried from another thread. Only copy the two
-// gauge percentages and the localized focus description, never live state.
+#[cfg(windows)]
+mod controls;
+#[cfg(windows)]
+mod provider;
+#[cfg(windows)]
+mod host;
+#[cfg(all(windows,test))]
+mod fragment_tests;
+
+// A provider can be queried from another thread. Only copy published HUD
+// descriptions and gauge percentages, never live game references.
 // Zero encodes absence, so the empty tank and zero health remain readable.
 #[cfg(windows)]
 #[derive(Default)]
@@ -38,6 +47,8 @@ struct WindowStatus {
     hwnd: AtomicIsize,
     settings_changed: AtomicBool,
     gauges: AtomicU32,
+    controls: std::sync::Mutex<controls::Tree>,
+    wake: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     focus: std::sync::Mutex<String>,
 }
 #[cfg(windows)]
@@ -75,7 +86,7 @@ impl WindowStatus {
 }
 
 #[cfg(windows)]
-#[implement(IRawElementProviderSimple)]
+#[implement(IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot)]
 struct Root(Arc<WindowStatus>);
 #[cfg(windows)]
 impl IRawElementProviderSimple_Impl for Root_Impl {
@@ -329,6 +340,10 @@ impl Live {
         if !enabled {
             #[cfg(windows)]
             self.clear_focus();
+            #[cfg(windows)]
+            if let Some(link)=&self.link {
+                link.publish_controls(Default::default(), self.listening);
+            }
             self.reader.reset();
             self.status = Status::default();
             self.cue = MapCue::default();
