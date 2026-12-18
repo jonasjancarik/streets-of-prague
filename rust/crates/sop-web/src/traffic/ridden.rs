@@ -119,7 +119,12 @@ impl State {
             if !sop_physics::ridden::admitted(car) {
                 return Err("actual traffic profile unavailable".into());
             }
-            if !kept&&car.physical.as_ref().is_some_and(|p|p.handoff(car).is_err()){return Ok(());}
+            if !kept && car.physical.as_ref().is_some_and(|p| p.handoff(car).is_err()) {
+                if v.patrol_import_pending() && matches!(c.intent, Some(Intent::Traffic(_))) {
+                    return Err("unreconciled returning patrol".into());
+                }
+                return Ok(());
+            }
             if !super::shared::traffic_footprint_ready(world, car)
                 || !sop_core::play::native_car::ready(car, world, 1. / 60.)
                 || !driver::rider_level_supported(v, world)
@@ -157,6 +162,7 @@ impl State {
                         && (v.car.y - at[1]).abs() <= 16. + v.car.speed() / 60.
                 });
                 if kept
+                    || v.patrol_import_pending() && matches!(c.intent, Some(Intent::Traffic(_)))
                     || near
                         && (v.car.cycle_rider().is_some()
                             || v.car.four_wheel().is_some() && c.intent.is_some())

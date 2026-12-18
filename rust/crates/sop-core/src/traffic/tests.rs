@@ -103,6 +103,41 @@ fn reference_free_flow(t: &mut Traffic, g: &DriveGraph, dt: f64, r: &mut dyn FnM
     t.update(g, dt, &mut inputs, r).unwrap();
 }
 #[test]
+fn returning_physical_patrol_keeps_the_chase_readback_until_import() {
+    struct Flat;
+    impl crate::play::Ground for Flat {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+    }
+    let (graph, _batch) = graph(&fixture());
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let mut traffic = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();
+    let edge = graph.edges()[0].clone();
+    let sampler = SpawnSampler::new(&graph, vec![edge.clone()], SpawnKind::Explicit("police".into())).unwrap();
+    let candidate = traffic.prepare_candidate(&graph, &sampler, &mut || 0.5, &mut |_,_,_| true).unwrap().unwrap();
+    let SpawnOutcome::Spawned(id) = traffic.admit_police(&graph, candidate, &mut || true, &mut || 0.5).unwrap()
+        else { panic!("patrol admission") };
+    let mut car = traffic.detach(id).unwrap();
+    let station = project(edge.path(), car.car.x, car.car.y, 0., edge.path().length()).s;
+    let physical = crate::physical::Physics::new(&mut car.car, &Flat).unwrap();
+    let before = physical.handoff(&car.car).unwrap();
+    car.car.physical = Some(Box::new(physical));
+    let pose = [car.car.x, car.car.y, car.car.h, car.car.vx, car.car.vy, car.car.w];
+    traffic.adopt_police(&graph, car, edge, station, &mut || 0.5).unwrap();
+    reference_free_flow(&mut traffic, &graph, 1. / 60., &mut || 0.5);
+    let agent = &traffic.agents()[0];
+    assert!(agent.vehicle.patrol_import_pending());
+    assert_eq!(agent.vehicle.id(), id);
+    assert_eq!(agent.route.station(), station);
+    assert!(agent.motion_intent().speed > 0.);
+    let c = &agent.vehicle.car;
+    assert_eq!([c.x, c.y, c.h, c.vx, c.vy, c.w], pose);
+    let after = c.physical.as_ref().unwrap().handoff(c).unwrap();
+    assert_eq!(after.origin, before.origin);
+    assert_eq!(after.axes, before.axes);
+}
+
+#[test]
 fn actual_source_spawn_constructor_refit_rng_and_branch_free_reference_motion() {
     let f = fixture();
     for (index, c) in f["cases"].as_array().unwrap().iter().enumerate() {

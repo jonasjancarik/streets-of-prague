@@ -173,6 +173,9 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     }
     if !crate::native_physics::ridden::admitted(car){return Err("actual_ridden_profile_physics_unavailable".into());}
     if !kept && let Some(p) = &car.physical && let Err(error) = p.handoff(car) {
+        if v.patrol_import_pending() && matches!(candidate.intent, Some(Intent::Traffic(_))) {
+            return Err(AdmissionError::Fault(anyhow::anyhow!("R2 cannot import returning patrol {id:?}: {error:?}")));
+        }
         if contact {
             return Err(AdmissionError::Fault(anyhow::anyhow!("R2 cannot transfer contacting owner {id:?}: {error:?}")));
         }
@@ -237,7 +240,10 @@ impl Plan {
             if Some(id)==owned{continue;}
             let near=centres.clone().into_iter().any(|at|(v.car.x-at[0]).abs()<=16.+v.car.speed()/60.&&(v.car.y-at[1]).abs()<=16.+v.car.speed()/60.);
             let kept=old[..retained_len].contains(&Some(id));
-            let initial=v.car.requires_external_import()||v.pavement_driver()||matches!(candidate.intent,Some(Intent::Parked))||near&&(v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
+            // A rejoining patrol already has a physical solver. Transfer
+            // this same body on the next solve even outside the camera square.
+            let returning = v.patrol_import_pending() && matches!(candidate.intent, Some(Intent::Traffic(_)));
+            let initial=returning||v.car.requires_external_import()||v.pavement_driver()||matches!(candidate.intent,Some(Intent::Parked))||near&&(v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
             // A detached body can travel beyond every primary. Seed the
             // same transitive closure before any legacy proxy is collected.
             let contact = !kept && props(ParkedProbe::new(&v.car, v.support.height))

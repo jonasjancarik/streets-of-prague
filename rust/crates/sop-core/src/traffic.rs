@@ -450,6 +450,11 @@ impl CityVehicle {
     pub fn has_city_owner(&self,ids:&CityIds)->bool{ids.owns(&self.identity)}
     /// Read-only collision-peer union; constructor admission stays pool-specific.
     pub fn has_road_peer_owner(&self,primary:&CityIds)->bool{self.identity.road_peer_owned(primary)}
+    /// Only relevant in the Traffic roster. A chase car can rejoin after
+    /// the current solve with its Source suspension and motion still live.
+    pub fn patrol_import_pending(&self) -> bool {
+        self.car.physical.is_some() && self.police_body_key().is_some()
+    }
     pub fn police_body_key(&self) -> Option<crate::police::BodyKey> {
         Self::police_body_key_for(&self.car,self.paint())
     }

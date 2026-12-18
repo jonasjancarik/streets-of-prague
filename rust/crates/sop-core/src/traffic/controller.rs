@@ -498,7 +498,7 @@ impl Traffic {
     }
 }
 fn hold(a: &mut Agent) {
-    if a.vehicle.car.external_motion.is_some(){a.controller.motion_intent=Some(MotionIntent{target:[a.vehicle.car.x,a.vehicle.car.y],heading:a.vehicle.car.h,speed:0.,braking:true});return;}
+    if a.vehicle.car.external_motion.is_some() || a.vehicle.patrol_import_pending(){a.controller.motion_intent=Some(MotionIntent{target:[a.vehicle.car.x,a.vehicle.car.y],heading:a.vehicle.car.h,speed:0.,braking:true});return;}
     a.vehicle.car.vx = 0.;
     a.vehicle.car.vy = 0.;
     a.speed = 0.;
@@ -774,7 +774,11 @@ fn step(
     r: &mut dyn FnMut() -> f64,
     migrated: bool,
 ) -> Result<(), NetworkError> {
-    let birth_step = a.police_birth_step || a.refuse.as_ref().is_some_and(|collection| collection.birth_step);
+    // Police.rejoin runs after the chase solve, before Traffic.update.
+    // Produce the next control just as for post-solve births. A translated
+    // route pose here would invalidate the very body we must import.
+    let birth_step = a.police_birth_step || a.vehicle.patrol_import_pending()
+        || a.refuse.as_ref().is_some_and(|collection| collection.birth_step);
     let key = CarKey(a.vehicle.id().encoded());
     if migrated{a.speed=(a.vehicle.car.vx*a.vehicle.car.h.cos()+a.vehicle.car.vy*a.vehicle.car.h.sin()).max(0.);}
     let c = &a.vehicle.car;

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1183 Keep the chase body authoritative when a patrol rejoins traffic (18 Dec 2026)
+
+Confirmed game defect on L1 samplepairedtram-1797621086936. 17:2 was under R2 traffic at 9810, pursued during both stops then rejoined after cooling. By t15685 the patrol's route and suspension origins were 99 m apart. Next batch failed R2 transfer Unreconciled. ce295e034 police.ts rejoin transfers to Traffic.adopt. Native adaptation must preserve the solved chassis. Rerun pursuit, rejoin and contact on rebuilt candidate.
+
+The shared traffic brain now computes the next driving intent without advancing the route cursor or writing a pose over a returning Source chassis. Native and shared admission require that chassis on the next Rapier solve regardless of camera proximity. Invalid transfers retain the original safeguards. Strict native Clippy, shared wasm and the focused physical patrol readback regression passed. The frozen comparison still uses R1180A. No qualification.
+
 ## R1182 Give occupied rail projections an idle turn before speculative fetches (18 Dec 2026)
 
 R1180A pairedtram-1797619642664 showed missing Malostranská rails at t25741 despite level-zero geometry. Projection [53,66] g2100 had four resident inputs, no job or error, and no upload. R1177A castlewave had the upload. The occupied playable ticket now gets a turn before optional fetches, after critical and foreground shade demand. Existing worker, receiver, generation and CPU loan guards still apply. Scheduling is a suspected contributor. Retest both heights on a rebuilt player after the frozen comparison.
