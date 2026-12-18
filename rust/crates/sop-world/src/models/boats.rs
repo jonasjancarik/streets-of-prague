@@ -124,10 +124,12 @@ fn word(b: &[u8], at: usize) -> Result<usize> {
 }
 impl Prepared {
     pub fn decode(bytes: &[u8], index: &MapIndex, river: &Arc<FerryPrepared>) -> Result<Arc<Self>> {
+        ensure!((64..=CACHE_LIMIT).contains(&bytes.len()), "boat bank length");
+        let bank=sha256(bytes);
+        let beta=bank==crate::asset_hash::digest(b"09fa6f8ab96bc581f8a6ced270e28969456d8b0677795e1290bd7a60b69f3593");
         ensure!(
-            (64..=CACHE_LIMIT).contains(&bytes.len())
-                && bytes.get(..8) == Some(b"SOPBOAT1")
-                && sha256(bytes) == descriptor::BANK_SHA,
+            (beta || bank == descriptor::BANK_SHA)
+                && bytes.get(..8) == Some(b"SOPBOAT1"),
             "canonical actual Source boat bank"
         );
         let ml = word(bytes, 12)?;
@@ -155,7 +157,7 @@ impl Prepared {
                 && metadata.models.len() == count
                 && metadata.river_sha256 == hex(descriptor::RIVER_SHA)
                 && metadata.river_sha256 == river.metadata.river_sha256
-                && metadata.index_sha256 == hex(descriptor::INDEX_SHA),
+                && metadata.index_sha256 == hex(if beta { super::BETA_INDEX } else { descriptor::INDEX_SHA }),
             "same actual boat/river/map provenance"
         );
         let m = &metadata.map;

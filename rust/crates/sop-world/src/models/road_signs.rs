@@ -257,7 +257,7 @@ impl Bank {
             .context("actual traffic-sign source has no production art bank")?;
         let m = &self.data.maps[ordinal];
         ensure!(
-            hash(&m.index)? == index
+            (hash(&m.index)? == index || (source == survey::SURVEY && index == super::BETA_INDEX))
                 && m.original_names == catalogue.names().len()
                 && m.names[..m.original_names] == *catalogue.names()
                 && m.cols == catalogue.cols(),
@@ -440,6 +440,9 @@ mod tests {
                 assert_eq!(updated.source_digest(), survey::SURVEY);
                 assert_eq!(updated.mapping(&live,4096)?,art.mapping(&live,4096)?);
                 assert!(bank.for_source(survey::SURVEY,[0;32],&live).is_err());
+                let beta = bank.for_source(survey::SURVEY,crate::models::BETA_INDEX,&live)?;
+                assert_eq!(beta.mapping(&live,4096)?,art.mapping(&live,4096)?);
+                assert!(bank.for_source(survey::ART,crate::models::BETA_INDEX,&live).is_err());
             }
             // Actual live Source name append order may differ from the production art
             // catalogue. The original source indices/cutoff and the art names both survive.

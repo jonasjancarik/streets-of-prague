@@ -230,6 +230,7 @@ fn corner_label(c: sop_render::street_touch::corners::Corners, point: [f64;2], c
     use sop_render::street_touch::corners::Command;
     let (en,cz)=match c.hit(point)? {
         Command::Credits=>("Map credits and privacy","Poděkování a soukromí"),
+        Command::Map=>("Map and directions (N)","Mapa a navigace (N)"),
         Command::Feedback=>("Feedback and web services","Připomínky a webové služby"),
         Command::Settings=>("Pause and settings","Pauza a nastavení"),
         Command::Sound if c.sound=>("Sound on (M)","Zvuk zapnutý (M)"),

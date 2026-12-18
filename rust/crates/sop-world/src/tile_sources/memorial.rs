@@ -11,9 +11,11 @@ const BANK: &[u8] = include_bytes!("../../../../assets/memorial-lawn-v1.json");
 const PRAHA_ORIGINAL: &str = "8092a97a5b87d8303014a4b56ff764db844dd10e4fd51e1c54bfe4548b05947e";
 const PRAHA_SURVEY: &str = "da87667e514b6757bb09d9a7a26cae92c8face2bd4010013f59cc34192c40f02";
 const PRAHA_STAGED: &str = "9b728119cc69f05c306b09380a1fa25eb25cac30b494743f6d7e20cf9e31d855";
-const DECODE_BYTES: usize = BANK.len() * 16;
+const BETA: &[u8] = include_bytes!("../../../../assets/memorial-lawn-beta-1fc762a18d6a.json");
+const MAX_BANK: usize = if BANK.len() > BETA.len() { BANK.len() } else { BETA.len() };
+const DECODE_BYTES: usize = MAX_BANK * 16;
 const AREA_KEYS: [&str; 4] = ["park", "no_trees", "ipr_lawn", "ipr_bed"];
-pub(super) fn source_bytes(required:bool)->usize{if required{BANK.len()}else{0}}
+pub(super) fn source_bytes(required:bool)->usize{if required{MAX_BANK}else{0}}
 fn group_bytes(polys:&Vec<Polygon>)->Result<usize>{
     crate::streaming::checked_bytes([polys.capacity()*size_of::<Polygon>(),polys.iter().map(|p|p.capacity()*size_of::<Vec<[f64;2]>>()+p.iter().map(|r|r.capacity()*16).sum::<usize>()).sum()])
 }
@@ -68,9 +70,10 @@ pub(crate) struct Applied { pub peak:usize, pub retained:usize }
 pub(crate) fn apply(center:Option<[f64;2]>, manifest_digest:[u8;32], sound: &mut SoundTile, tile: &mut TileMetadata,
     index: &MapIndex, raw: &[u8], available: usize) -> Result<Applied> {
     if !affected(center, sound) { return Ok(Applied::default()); }
-    ensure!(BANK.len() <= 2 * 1024 * 1024 && DECODE_BYTES <= available,
+    let bytes = if index.area=="praha" && index.built=="2026-12-17T18:51:02Z" { BETA } else { BANK };
+    ensure!(bytes.len() <= 2 * 1024 * 1024 && DECODE_BYTES <= available,
         "actual memorial Source bank decode exceeds remaining input phase");
-    let bank: Bank = serde_json::from_slice(BANK)?;
+    let bank: Bank = serde_json::from_slice(bytes)?;
     ensure!(bank.version == 1 && bank.records.len() <= 64 && bank.sources.len() == 3
         && bank.sources.values().all(|h| h.len() == 64), "memorial production bank version/provenance");
     let key = format!("{}_{}", tile.i, tile.j);

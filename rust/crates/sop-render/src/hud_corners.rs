@@ -8,6 +8,7 @@ pub enum Command {
     Settings,
     Sound,
     Fullscreen,
+    Map,
     Feedback,
     Credits,
 }
@@ -163,8 +164,7 @@ impl Corners {
         if self.cs { "Připomínky" } else { "Feedback" }
     }
     fn vertex_bound(self) -> usize {
-        // The four original icons plus the feedback edge and at most
-        // eleven rows of five bitmap cells per localized character.
+        // Map adds three backing quads and ten strokes.
         let extra = if self.fit == Fit::Label {
             1 + self.label().chars().count() * 55
         } else {
@@ -178,7 +178,7 @@ impl Corners {
         let buttons = if self.fit == Fit::CreditsOnly {
             0
         } else {
-            47 + extra
+            60 + extra
         };
         (buttons + credit) * 6
     }
@@ -195,10 +195,11 @@ impl Corners {
             Command::Settings,
             Command::Sound,
             Command::Fullscreen,
+            Command::Map,
             Command::Feedback,
         ]
         .into_iter()
-        .take(if self.fit == Fit::CreditsOnly { 0 } else { 4 })
+        .take(if self.fit == Fit::CreditsOnly { 0 } else { 5 })
         .enumerate()
         .map(move |(i, k)| {
             let (col, row) = if self.fit == Fit::Compact {
@@ -230,7 +231,7 @@ impl Corners {
         {
             return false;
         }
-        let Some((_, Rect(left, _, _, bottom))) = self.boxes().last() else {
+        let Some((left,bottom)) = self.boxes().map(|(_,r)|(r.0,r.3)).reduce(|(l,b),(x,y)|(l.min(x),b.max(y))) else {
             return false;
         };
         let edge = left * self.scale;
@@ -298,6 +299,13 @@ impl Paint<'_> {
         let mut line = |x, y, u, v| self.stroke(at(x, y), at(u, v), 1.75, ink);
         match key {
             Command::Credits => self.caption(rect, c.credit_text(), PAPER),
+            Command::Map => {
+                for (x,y,u,v) in [
+                    (3.,6.,9.,4.), (9.,4.,15.,6.), (15.,6.,21.,4.),
+                    (3.,20.,9.,18.), (9.,18.,15.,20.), (15.,20.,21.,18.),
+                    (3.,6.,3.,20.), (9.,4.,9.,18.), (15.,6.,15.,20.), (21.,4.,21.,18.),
+                ] { line(x,y,u,v); }
+            }
             Command::Settings => {
                 for (y, x) in [(7., 16.), (17., 10.)] {
                     line(3., y, x - 3., y);
@@ -497,9 +505,9 @@ mod tests {
                     p.corner(rect, key, actual);
                     assert_eq!(actual.hit([rect.0 + 2., rect.1 + 3.]), Some(key));
                 }
-                assert_eq!(vertices.len() > 47 * 6, expected == Fit::Label);
+                assert_eq!(vertices.len() > 60 * 6, expected == Fit::Label);
                 assert!(vertices.len() <= actual.vertex_bound());
-                assert!(c.fitted(&hud, None, 47 * 6 - 1).is_none());
+                assert!(c.fitted(&hud, None, 60 * 6 - 1).is_none());
             }
         }
     }
@@ -537,7 +545,7 @@ mod tests {
                             assert_eq!(c.hit([(r.0 - 3.) * dpr, r.1 * dpr]), None);
                             p.corner(r, k, c);
                         }
-                        assert_eq!(v.len(), if sound { 47 * 6 } else { 37 * 6 });
+                        assert_eq!(v.len(), if sound { 60 * 6 } else { 50 * 6 });
                         assert!(
                             v.iter()
                                 .all(|v| v.position[..2].iter().all(|x| x.abs() < 1.))

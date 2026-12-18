@@ -14,6 +14,10 @@ use std::{
     sync::{Arc, Weak},
 };
 const RAW: &[u8] = include_bytes!("../../../../assets/charles-lamp-boundaries-v1.json");
+const BETA: &[u8] = include_bytes!("../../../../assets/charles-lamp-boundaries-beta-1fc762a18d6a.json");
+fn deployed(index: &crate::MapIndex) -> bool {
+    index.area == "praha" && index.built == "2026-12-17T18:51:02Z"
+}
 pub const RETAINED_BYTES: usize = 128 * 1024;
 pub const PREPARATION_BYTES: usize = 8 * 1024 * 1024;
 const MAX_RAILS: usize = 2048;
@@ -26,15 +30,21 @@ fn clipped_input(world:&World,metadata:&[u8],phase:usize)->Result<Option<(Bridge
     if !bridge.overlaps(tile.r#box) {
         return Ok(None);
     }
+    let beta = deployed(&world.index);
+    let (bytes, hash) = if beta {
+        (BETA, crate::asset_hash::digest(b"9a5d08f48ac4c45581992f261eefad9d69889377f1b67bd8d5b5d25caaa34651"))
+    } else {
+        (RAW, crate::asset_hash::digest(b"0c1b964fcee64380d29433452b92b899ba68f016f417a4ff9514d66990c408c9"))
+    };
     ensure!(
-        RAW.len() <= 32768 && phase >= PREPARATION_BYTES,
+        bytes.len() <= 32768 && phase >= PREPARATION_BYTES,
         "Charles remaining cold phase"
     );
     ensure!(
-        sha256(RAW) == crate::asset_hash::digest(b"0c1b964fcee64380d29433452b92b899ba68f016f417a4ff9514d66990c408c9"),
+        sha256(bytes) == hash,
         "Charles canonical topology checksum"
     );
-    let c: Canonical = serde_json::from_slice(RAW)?;
+    let c: Canonical = serde_json::from_slice(bytes)?;
     ensure!(
         c.format == 1 && c.tiles.len() == 3 && Some(c.bbox) == world.index.bbox_wgs84,
         "Charles canonical map source"
@@ -42,10 +52,9 @@ fn clipped_input(world:&World,metadata:&[u8],phase:usize)->Result<Option<(Bridge
     let Some(input) = c.tiles.into_iter().find(|t| t.id == [tile.i, tile.j]) else {
         return Ok(None);
     };
-    // All three map editions have identical clipped boundaries. Each authenticates
-    // the entire original metadata byte stream, including any utility rows.
+    // The deployed December survey has new clips at both bridge ends.
     let digest = sha256(metadata);
-    let expected = if tile.utility.is_empty() {
+    let expected = if beta || tile.utility.is_empty() {
         input.input_hash
     } else if staged::input_hash(input.id) == Some(digest) {
         digest
@@ -85,8 +94,8 @@ pub fn requested(world: &World) -> bool {
         .first()
         .is_some_and(|t| t.metadata.j == 64 && (52..=54).contains(&t.metadata.i))
 }
-pub fn canonical_hash() -> [u8; 32] {
-    sha256(RAW)
+pub fn canonical_hash(index: &crate::MapIndex) -> [u8; 32] {
+    sha256(if deployed(index) { BETA } else { RAW })
 }
 #[derive(Deserialize)]
 struct Canonical {

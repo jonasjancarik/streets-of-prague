@@ -38,6 +38,7 @@ impl Target {
             Corner::Settings => KeyCode::KeyP,
             Corner::Sound => KeyCode::KeyM,
             Corner::Fullscreen => KeyCode::NumpadEnter,
+            Corner::Map => KeyCode::KeyN,
             Corner::Feedback => KeyCode::F1,
             Corner::Credits => KeyCode::KeyC,
         };
@@ -1099,6 +1100,7 @@ impl App {
                         match button {
                             Corner::Settings=>self.pause_action(PauseMenuAction::Toggle,event_loop)?,
                             Corner::Sound=>self.toggle_street_sound(),
+                            Corner::Map=>if self.map_available(){ self.pointer_key(KeyCode::KeyN,event_loop); },
                             Corner::Fullscreen=>self.toggle_fullscreen(),
                             Corner::Feedback | Corner::Credits=>{
                                 use sop_app::mvp::ControlsHelpAction;
