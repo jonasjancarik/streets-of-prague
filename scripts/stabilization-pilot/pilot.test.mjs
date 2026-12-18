@@ -180,9 +180,12 @@ test('matched comparison excludes failed timings and rejects mismatched starts',
 
 test('synthetic foot pilot uses a real route query contract and waits for picked arrival',async()=>{
   const point=[10,0],name='Test', goal={point,name};
-  const s={game:{...structuredClone(foot),walker_support:{level:0},elapsed:0},
-    progress:{clock:1},navigation:{revision:1},navigation_map:{search:{hits:[goal]}},
-    satnav:{arrivals:0,plans:0,goal:null}};
+  const s={game:{...structuredClone(foot),paused:false,walker_support:{level:0},elapsed:0},
+    start_screen:{open:false},restoring:false,save:{busy:false},ground_ready:true,
+    physics:{ready:true,r2_ready:true},random_streams:{session:{seed:11,draws:0,state:11}},
+    trams:{epoch:1,runtime:{vehicle:null},time:{world_steps:0,real_frames:0,pending:null}},
+    progress:{clock:1},navigation:{revision:1},navigation_map:{active:false,available:true,search:{hits:[goal]}},
+    satnav:{walking:true,arrivals:0,plans:0,goal:null}};
   const ctx={config:{destination:name},stage(){},mark(){},recordWalkRoute:routeRecord,
     poll:async test=>{assert(test(s));return s;},
     async call(cmd){

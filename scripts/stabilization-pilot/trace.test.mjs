@@ -246,3 +246,63 @@ test('same-input patrol retry preserves L2 evidence until a complete frame arriv
   assert.equal(cursor.accept(done,command(1),traceSnapshot(held)).record.prefix,null);
   cursor.settled();
 });
+
+const crowdBefore={epoch:1,rng:rng(3017902,747226470),worldSteps:9763,realFrames:9763};
+function population() {
+  const s=receipt();
+  s.trams.time.world_steps=s.trams.time.real_frames=9765;
+  s.physics.scene.steps=9766;
+  s.physics.r2={active:true};
+  s.physics.r2_consumer_wait='actual_source_crowd_place';
+  s.physics.r2_people={stamp:[1,9766]};
+  s.navigation={city_hold:[1,9766]};
+  s.refuse.pending_source_prefix=s.refuse.navigation_scope=null;
+  s.crowd={requested:true,sequence:9766,source:{field_ready:true,error:null},
+    person_contacts:{sequence:9766,receipt:{updated:true},fault:null},
+    state:{steps:9766,fault:null,source:{initialized:true,scatter_pending:true,
+      scatter_passes:316,support_region:[[-5274.87,1629.78],[-5020.77,1725.33]]}}};
+  s.batch.completed=2;
+  s.batch.controls_draws_state=[[{},3018134,437146348],[{},3018366,957645375]];
+  s.random_streams.session=rng(3018617,1462648667);
+  return s;
+}
+
+test('population requires pending scatter and same solved navigation and contact scope',()=>{
+  for(const change of [
+    s=>s.navigation.city_hold[0]++,s=>s.physics.r2_people.stamp[1]--,
+    s=>delete s.navigation,s=>s.physics.scene.steps--,s=>s.crowd.sequence--,
+    s=>s.crowd.state.steps--,s=>s.crowd.person_contacts.sequence--,
+    s=>s.crowd.person_contacts.receipt.updated=false,s=>s.crowd.state.source.initialized=false,
+    s=>s.crowd.state.source.scatter_pending=false,s=>s.crowd.state.source.support_region=null,
+    s=>s.crowd.state.fault='fault',s=>s.crowd.source.error='error',
+    s=>s.physics.r2_consumer_wait='actual_source_loose_original_retirement',
+    s=>s.medical.pending_source_prefix=9766,s=>s.physics.held_source_prefix=true,
+    s=>s.random_streams.session.state++,s=>s.batch.controls_draws_state[1][2]++,
+    s=>{s.trams.time.pending=null;s.random_streams.session=rng(3018366,957645375)},
+  ]) {
+    const s=population();change(s);
+    assert.throws(()=>inspectBatch(s,crowdBefore));
+  }
+});
+
+test('R1180A population boundary at 9766 and synthetic same-input continuation',()=>{
+  const cursor=new TraceCursor(),s=population();
+  const {record}=cursor.accept(s,command(12),crowdBefore);
+  assert.equal(record.prefix,'crowd-place');
+  assert.deepEqual(record.lastCompleted,{realFrames:9765,worldSteps:9765,rng:rng(3018366,957645375)});
+  assert.deepEqual(record.rng,rng(3018617,1462648667));
+  const other=structuredClone(record);
+  other.population.passes++;
+  assert.throws(()=>compareBatch(record,other,0));
+  assert.throws(()=>cursor.settled());
+  assert.throws(()=>cursor.before({...command(1),input:{throttle:1}}));
+  const retry=population();
+  Object.assign(retry.batch,{requested:1,completed:0,controls_draws_state:[]});
+  assert.equal(cursor.accept(retry,command(1),traceSnapshot(s)).rows.length,0);
+  const done=finish(),state=record.rng.state*16807%2147483647;
+  done.trams.time.world_steps=done.trams.time.real_frames=done.physics.scene.steps=9766;
+  done.random_streams.session=rng(3018618,state);
+  done.batch.controls_draws_state=[[{},3018618,state]];
+  cursor.accept(done,command(1),traceSnapshot(retry));
+  cursor.settled();
+});

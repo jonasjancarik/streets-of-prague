@@ -128,3 +128,31 @@ pending RNG, retry, payout and reload. The original does not supply missing pilo
 frames. Other police waits still fail closed. L2 replay must reproduce the hold
 and its owner on the same input before completion. Neither this audit nor a
 restored continuation qualifies the uninterrupted L3 journey or L4 robustness.
+
+### Pedestrian setup and R1180A regression receipts
+
+Use a fresh ordinary pedestrian start in third person or eye view with an idle map,
+no goal and no pending frame. Keep the same wrapper for both measured runners.
+The successful Anděl wrappers wait for the gameplay observer, switch to eye view
+at tick zero and verify it before starting the trial. The pilot leaves that input
+untouched. Without wrapper preparation it polls map availability for up to 15 s,
+requests eye view once if needed and allows up to 15 s for walking mode. Setup
+cannot advance the clock, world steps, real frames or session RNG. Record wrapper
+inputs separately and match the initial view and setup boundary for L2 comparisons.
+
+To exercise the optional read-only receipt test alongside the synthetic checks,
+set `$env:SOP_R1180A` to the finished R1180A batch directory and run
+`node --test scripts/stabilization-pilot/foot.test.mjs`. The taxi and tram
+checks reuse the existing audits. The foot check keeps the failed runs separate
+from both successful wrapper observations and does not reconstruct a journey.
+
+### Population wait after T15 takeover
+
+Run `node scripts/stabilization-pilot/audit.mjs crowdtram "$batch/samplepilottram-1797620919081"`
+against the finished R1180A receipt. The pilot reached manual driving with the
+first doors open. Two completed frames after 9763 precede pending R2 step 9766.
+The validator requires matching navigation and people scopes, crowd and updated
+contact sequences, and an initialized pending scatter with a support region.
+It records this evidence for L2 batch comparison. A loose Original retirement or
+an unspecified population wait remains unsupported. A same-run continuation
+through payout and reload is still required.

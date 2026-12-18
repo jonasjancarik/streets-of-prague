@@ -9,11 +9,12 @@ const statusRng = s => s.random_streams?.session;
 const integer = n => Number.isSafeInteger(n) && n>=0;
 
 const policeWait='actual_police_air_source_surface_or_picture';
-const serviceWait=x=>x.wait===policeWait || x.wait==='actual_refuse_source_prefix';
+const crowdWait='actual_source_crowd_place';
+const serviceWait=x=>x.wait===crowdWait || x.wait===policeWait || x.wait==='actual_refuse_source_prefix';
 
 export function traceSnapshot(s) {
   const {world_steps,real_frames,pending}=s.trams?.time??{};
-  const police=s.police?.runtime;
+  const police=s.police?.runtime,c=s.crowd,scatter=c?.state?.source;
   return {worldSteps:world_steps,realFrames:real_frames,pending,
     rng:statusRng(s),reason:s.batch?.reason,requested:s.batch?.requested,
     completed:s.batch?.completed,epoch:s.physics?.scene?.epoch,
@@ -22,6 +23,11 @@ export function traceSnapshot(s) {
     ...(s.physics?.r2_consumer_wait===policeWait ? {police:{
       stamp:police?.stamp,owner:police?.r2_motion?.owner,sequence:police?.r2_motion?.sequence,
       witness:police?.r2_contacts?.witness?.stamp,hold:police?.hold}} : {}),
+    ...(s.physics?.r2_consumer_wait===crowdWait ? {population:{
+      scope:s.navigation?.city_hold,people:s.physics.r2_people?.stamp,
+      sequence:c?.sequence,steps:c?.state?.steps,contacts:c?.person_contacts?.sequence,
+      updated:c?.person_contacts?.receipt?.updated,initialized:scatter?.initialized,
+      pending:scatter?.scatter_pending,passes:scatter?.scatter_passes,region:scatter?.support_region}} : {}),
     refuseScope:s.refuse?.navigation_scope,
     stamps:Object.fromEntries(['refuse','medical','fire'].map(k=>[k,s[k]?.pending_source_prefix]))};
 }
@@ -44,13 +50,32 @@ function provePrefix(s,x) {
     // Before the R2 solve, the controller retains the input itself.
     assert.equal(sceneSteps,worldSteps,'R2 prefix already advanced');
     assert(Object.values(x.stamps).every(v=>v===null),'conflicting or missing service prefix');
-    assert(x.wait!==policeWait && !x.wait?.endsWith('_source_prefix'),'conflicting service wait');
+    assert(!serviceWait(x) && !x.wait?.endsWith('_source_prefix'),'conflicting service wait');
     return 'r2';
   }
   // After the solve, the service owns the continuation. The R2 input prefix
   // has been released. Refuse additionally publishes the exact navigation scope.
   assert.equal(x.held,false);
   assert.equal(sceneSteps,worldSteps+1,'unmatched R2 service step');
+  if(x.wait===crowdWait) {
+    // main.rs retains Phase::Population and holds navigation at the contact
+    // scope. Only accept the observed, initialized Source scatter subcase.
+    const c=s.crowd,q=x.population;
+    assert.equal(s.physics.r2?.active,true);
+    assert.equal(x.refuseScope,null);
+    assert(Object.values(x.stamps).every(v=>v===null),'conflicting or missing service prefix');
+    assert(c?.requested===true && c.source?.field_ready===true && c.source.error===null &&
+      c.state?.fault===null && c.person_contacts?.fault===null,'crowd not ready or faulted');
+    assert.deepEqual(q.scope,[epoch,sceneSteps],'population navigation scope');
+    assert.deepEqual(q.people,q.scope,'population contact scope');
+    assert(q.sequence===sceneSteps && q.steps===sceneSteps && q.contacts===sceneSteps &&
+      q.updated===true,'unproven population contact sequence');
+    assert(q.initialized===true && q.pending===true && integer(q.passes) &&
+      Array.isArray(q.region) && q.region.length===2 &&
+      q.region.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)),
+      'unproven Source scatter demand');
+    return 'crowd-place';
+  }
   if(x.wait===policeWait) {
     // main.rs uses this wait for multiple Police continuations. Only the
     // staged patrol in native_police_birth.rs has this specific hold.
