@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { RideObserver, ownershipLoss, followLoss, lossSample, crashNote } from './meter.mjs';
+import { normal, unresolved } from './oracle.mjs';
+import { riding, settlement } from './journeys.mjs';
+
+const id={slot:73,generation:2};
+const waiting={taxi:{state:'Waiting',agent:{id}},progress:{money:10000}};
+const cmd={op:'step',dt:1/60,input:{},count:4};
+const sleep=async()=>{};
+function sample(world,frames,agent,off=false) {
+  const taxi={state:off?'Off':'Riding',agent:agent?{id,firm:'Zipp',fare:45}:null,
+    note:off?crashNote:'',destination:off?null:0,metres:off?0:25.42};
+  return {taxi,progress:{money:10000,clock:133200+world/60},game:{driving:false,boarding:{play:null}},
+    native_build:{commit:'fixture'},random_streams:{session:{seed:11,state:11,draws:0},place_entropy:'launch'},
+    trams:{time:{world_steps:world,real_frames:frames,pending:null}},
+    physics:{epoch:1,r2:{contacts:agent?[]:[{source:id,key:{Tram:{id:133,part:2}}}]}},
+    traffic:{poses:agent?[{id}]:[]},motion:{poses:agent?[]:[{id,loose:true}]},
+    batch:{completed:1,reason:'complete'}};
+}
+function fixture() {
+  const observer=new RideObserver(), prior=sample(6027,5623,true), loss=sample(6050,5627,false);
+  observer.observe(waiting);
+  observer.observe(prior);
+  const report=observer.loss(loss);
+  return {prior,loss,report};
+}
+
+test('missing agent retains previous controlled identity and no presumed exit',()=>{
+  const {prior,loss,report}=fixture();
+  assert.equal(report.before.worldSteps,6027);
+  assert.deepEqual(report.before.controlled.id,id);
+  assert.equal(report.loss.worldSteps,6050);
+  assert.deepEqual(report.loss.loose.id,id);
+  assert.equal(report.loss.contacts[0].key.Tram.id,133);
+  assert(!report.paidJourney && !report.freeExit);
+  assert.equal(report.outcome,unresolved);
+  assert.equal(report.cause,unresolved);
+  assert.throws(()=>riding(loss,id,10000,0),/without a controlled cab/);
+  assert.throws(()=>settlement(prior,loss,10000));
+  assert.throws(()=>ownershipLoss(undefined,loss,10000),/missing prior/);
+});
+
+test('same-run held Off is provisional until the next complete frame',async()=>{
+  const {report,loss}=fixture();
+  const first=sample(6050,5627,false,true);
+  first.batch={completed:0,reason:'preparing'};
+  first.trams.time.pending={steps:1,completed:0};
+  const terminal=sample(6051,5628,false,true);
+  const replies=[first,terminal],retained=[];
+  await followLoss(report,loss,cmd,async next=>{
+    assert.deepEqual(next,{...cmd,count:1});
+    assert.equal(report.outcome,unresolved);
+    return replies.shift();
+  },(n,s)=>retained.push(s),sleep);
+  assert.deepEqual(retained,[first,terminal]);
+  assert.deepEqual(report.following.map(s=>s.held),[true,false]);
+  assert(report.freeExit && !report.paidJourney);
+  assert.equal(report.outcome,normal);
+  assert.equal(report.cause,unresolved);
+});
+
+test('held activation preserves the input and stops at three neutral completed observations',async()=>{
+  const {report,loss}=fixture();
+  loss.trams.time.pending={steps:1,completed:0};
+  const pad={op:'pad_step',buttons:1,count:1};
+  let n=0;
+  await followLoss(report,loss,pad,async next=>{
+    assert.deepEqual(next,n===0?pad:{...cmd,count:1});
+    n++;
+    return sample(6050+n,5627+n,false);
+  },()=>{},sleep);
+  assert.equal(n,3);
+  assert.equal(report.outcome,unresolved);
+  assert(!report.paidJourney);
+});
+
+test('unending hold, early reappearance or unrecognized exit cannot complete the journey',async()=>{
+  const {report,loss}=fixture();
+  const held=sample(6050,5627,false,true);
+  held.batch={completed:0,reason:'ground'};
+  await followLoss(report,loss,cmd,async()=>held,()=>{},sleep);
+  assert.equal(report.following.length,60);
+  assert.equal(report.outcome,unresolved);
+  for(const change of [s=>s.progress.money-=45,s=>s.taxi.note='Arrived',
+    s=>s.traffic.poses.push({id}),s=>s.game.driving=true,s=>s.taxi.agent={id}]) {
+    const f=fixture(),end=sample(6051,5628,false,true);
+    change(end);
+    await followLoss(f.report,f.loss,cmd,async()=>end,()=>{},sleep);
+    assert(!f.report.freeExit && !f.report.paidJourney);
+    assert.equal(f.report.outcome,unresolved);
+  }
+});
+
+test('mismatched build, entropy, actor, epoch and skipped completion fail closed',()=>{
+  const {loss,prior,report}=fixture();
+  for(const change of [s=>s.native_build.commit='other',s=>s.physics.epoch++,
+    s=>s.random_streams.place_entropy='other',s=>s.random_streams.session.state++,
+    s=>s.trams.time.real_frames+=1,s=>s.batch.completed=0]){
+    const end=sample(6051,5628,false,true);change(end);
+    assert.throws(()=>lossSample(report,end));
+  }
+  assert.equal(report.following.length,0);
+  const watch=new RideObserver();
+  watch.observe(waiting);
+  watch.observe({...prior,taxi:{...prior.taxi,agent:{id:{...id,generation:3}}}});
+  assert.throws(()=>watch.loss(loss),/waiting actor/);
+});

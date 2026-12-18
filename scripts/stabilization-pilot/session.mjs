@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { TraceCursor, traceSnapshot, sourceActions, compareBatch, traceVersion } from './trace.mjs';
-import { clocks, RideObserver } from './meter.mjs';
+import { clocks, RideObserver, followLoss } from './meter.mjs';
 import { compareCheckpoint, verifySession } from '../rust-replay-checkpoint.mjs';
 import { version, map, source, tick, session, ready, evidence, boundary,
   digest, unresolved, normal, firstDifference } from './oracle.mjs';
@@ -115,7 +115,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
     if(baseline && marks.length<=baseline.marks.length)
       compareCheckpoint(entry,baseline.marks[marks.length-1]);
   };
-  async function call(cmd) {
+  async function tracedCall(cmd) {
     const stepping=cmd.op==='step'||cmd.op==='pad_step';
     const prior=stepping && traceSnapshot(s);
     try { trace.before(cmd); }
@@ -191,7 +191,32 @@ export async function execute(config, driver, out, journey, baseline=null) {
       previous,...clocks(s),effectiveFrames:effective.length,
       tick:tick(s),clock:s.progress.clock,rng:session(s),completed:s.batch?.completed,
       reason:s.batch?.reason,phase:s.taxi.state,served:s.taxi_mission.runtime.tram_shift?.served});
+    return s;
+  }
+  async function call(cmd) {
+    const observed=await tracedCall(cmd);
+    if((stage==='initial'||stage==='reload') && cmd.op==='status' && !ready(observed)) return observed;
     // Inspect every returned batch, including partial advances and pad replies.
+    if(ride && observed.taxi?.state==='Riding' && observed.taxi.agent===null) {
+      save('ownership-loss.json',observed);
+      stageAt('riding-owner-loss');
+      first={stage,tick:tick(observed),...clocks(observed),command:cmd,
+        message:'Riding without a controlled cab'};
+      const loss=summary.ownershipLoss=ride.loss(observed);
+      try {
+        await followLoss(loss,observed,cmd,tracedCall,(i,state)=>{
+          if(i===0) save('first-after-loss.json',state);
+          log('after-loss.jsonl',{attempt:i,...clocks(state),phase:state.taxi.state,
+            completed:state.batch.completed,reason:state.batch.reason,session:session(state)});
+        });
+      } finally {
+        save('loss-observations.json',loss);
+      }
+      summary.outcome=loss.outcome;
+      summary.cause=loss.cause;
+      throw Error(loss.freeExit?'free exit after cab loss, paid journey incomplete':
+        'cab ownership lost, terminal outcome unresolved');
+    }
     const crash=ride?.observe(s);
     if(crash) {
       summary.crash=crash;
@@ -263,10 +288,10 @@ export async function execute(config, driver, out, journey, baseline=null) {
     if(s) save('failed-state.json',s);
     summary.firstDivergence=first??{stage,tick:s&&tick(s),command:inputs.at(-1),
       message:error.message,expected:error.expected,actual:error.actual};
-    if(config.pilot==='taxi' && s?.taxi?.state==='Off' && s.taxi.note==='Your taxi had an accident on the way')
+    if(!summary.ownershipLoss && config.pilot==='taxi' && s?.taxi?.state==='Off' && s.taxi.note==='Your taxi had an accident on the way')
       summary.outcome=normal;
     summary.failure=error.stack;
-    summary.nextCheck=summary.crash?.nextCheck??
+    summary.nextCheck=summary.ownershipLoss?.nextCheck??summary.crash?.nextCheck??
       ('Reproduce '+stage+' against an uninterrupted trace with matching inputs and RNG');
     throw error;
   } finally {
