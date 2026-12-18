@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { verifySession } from '../rust-replay-checkpoint.mjs';
+
+export const traceVersion='sop-pilot-batches/1';
+
+// A trace row is emitted after a whole external input frame. Status is read
+// after the final attempt, which may have stopped inside the NEXT frame.
+const statusRng = s => s.random_streams?.session;
+const integer = n => Number.isSafeInteger(n) && n>=0;
+
+export function traceSnapshot(s) {
+  const {world_steps,real_frames,pending}=s.trams?.time??{};
+  return {worldSteps:world_steps,realFrames:real_frames,pending,
+    rng:statusRng(s),reason:s.batch?.reason,requested:s.batch?.requested,
+    completed:s.batch?.completed,epoch:s.physics?.scene?.epoch,
+    sceneSteps:s.physics?.scene?.steps,held:s.physics?.held_source_prefix,
+    wait:s.physics?.r2_consumer_wait,tramHold:s.trams?.hold,
+    refuseScope:s.refuse?.navigation_scope,
+    stamps:Object.fromEntries(['refuse','medical','fire'].map(k=>[k,s[k]?.pending_source_prefix]))};
+}
+
+function provePrefix(s,x) {
+  const {worldSteps,realFrames,sceneSteps,pending:p,epoch,completed,requested}=x;
+  assert(integer(worldSteps)&&integer(realFrames)&&integer(epoch)&&realFrames>=completed);
+  assert(integer(requested)&&completed<requested,'no uncompleted input for a prefix');
+  assert(x.reason==='preparing' || (completed===0 && x.reason==='ground'),
+    'unexpected reason for pending input');
+  assert(p && integer(p.completed) && integer(p.steps) && p.completed<p.steps &&
+    p.completed<=worldSteps && p.real_dt===1/60 && p.real_dt===s.batch.dt &&
+    p.dt===1/60 && Number.isFinite(p.scale) && p.scale>=1,
+    'missing or inconsistent pending frame');
+  assert.equal(s.physics.r2_requested,true);
+  assert.equal(s.physics.epoch,epoch);
+  assert.equal(s.trams.epoch,epoch);
+  assert.equal(x.tramHold,'world_preparing');
+  if(x.held===true) {
+    // Before the R2 solve, the controller retains the input itself.
+    assert.equal(sceneSteps,worldSteps,'R2 prefix already advanced');
+    assert(Object.values(x.stamps).every(v=>v===null),'conflicting or missing service prefix');
+    assert(!x.wait?.endsWith('_source_prefix'),'conflicting service wait');
+    return 'r2';
+  }
+  // After the solve, the service owns the continuation. The R2 input prefix
+  // has been released. Refuse additionally publishes the exact navigation scope.
+  assert.equal(x.held,false);
+  assert.equal(sceneSteps,worldSteps+1,'unmatched R2 service step');
+  assert.equal(x.wait,'actual_refuse_source_prefix','unproven retained service');
+  assert.equal(x.stamps.refuse,sceneSteps);
+  assert.equal(x.stamps.medical,null,'overlapping or unknown medical prefix');
+  assert.equal(x.stamps.fire,null,'overlapping or unknown fire prefix');
+  assert.deepEqual(x.refuseScope,[epoch,sceneSteps]);
+  return 'refuse';
+}
+
+export function inspectBatch(s,previous) {
+  const b=s.batch, raw=b.controls_draws_state;
+  assert(integer(b.completed)&&Array.isArray(raw)&&raw.length===b.completed,'need --test-replay-trace');
+  const current=statusRng(s);
+  verifySession(current);
+  const x=traceSnapshot(s);
+  let lower=0;
+  if(previous) {
+    assert(integer(x.sceneSteps)&&integer(x.epoch)&&integer(x.realFrames)&&integer(x.worldSteps));
+    assert(x.pending!==undefined && typeof x.held==='boolean','missing pending frame evidence');
+    verifySession(previous.rng);
+    lower=previous.rng.draws;
+    assert.equal(x.realFrames,previous.realFrames+b.completed,'external frame discontinuity');
+    assert(x.worldSteps>=previous.worldSteps,'world step regression');
+    assert.equal(x.epoch,previous.epoch,'epoch changed inside batch');
+  }
+  const rows=raw.map((row,index)=>{
+    try {
+      assert(Array.isArray(row)&&row.length===3,'invalid effective row');
+      const [controls,draws,state]=row;
+      const rng={seed:current.seed,draws,state};
+      verifySession(rng);
+      assert(draws>=lower,'draw regression at completed row '+index);
+      lower=draws;
+      assert(controls && typeof controls==='object','missing effective control');
+      return {controls,rng};
+    } catch(error) {
+      error.traceIndex=index;
+      throw error;
+    }
+  });
+  const last=rows.at(-1)?.rng;
+  const advanced=current.draws!==(last?.draws??previous?.rng.draws??current.draws);
+  let prefix=null;
+  if(x.pending!=null && (advanced || x.held || x.wait==='actual_refuse_source_prefix')) {
+    prefix=provePrefix(s,x);
+    assert(current.draws>=lower,'status precedes completed trace');
+  } else {
+    if(last) assert.deepEqual(current,last,'status differs from completed boundary');
+    else if(previous) assert.deepEqual(current,previous.rng,'unexplained draws without completion');
+    if(x.pending!=null) {
+      assert(integer(x.requested)&&x.completed<x.requested,'completed batch reports pending frame');
+      assert.equal(x.pending.completed,0,'ambiguous scaled continuation');
+      assert(integer(x.pending.steps)&&x.pending.steps>0 && x.sceneSteps===x.worldSteps &&
+        !Object.values(x.stamps).some(v=>v!=null),'unproven retained frame');
+    }
+    assert(!(x.held || x.wait==='actual_refuse_source_prefix'),'prefix without pending frame');
+  }
+  return {rows,prefix,snapshot:x};
+}
+
+export function traceRows(s) {
+  // Existing isolated empty-list check. TraceCursor always validates live
+  // status via inspectBatch, even on a zero-completion response.
+  if(!s.random_streams && !s.trams && s.batch.completed===0) {
+    assert.deepEqual(s.batch.controls_draws_state,[]);
+    return [];
+  }
+  return inspectBatch(s).rows;
+}
+
+export function sourceActions(commands) {
+  const at=commands.findIndex(({cmd})=>cmd.op==='step'||cmd.op==='pad_step');
+  assert(at>=0,'missing effective command');
+  const first=commands[at];
+  assert.equal(first.cmd.count,1,'L2 requires single-frame commands');
+  for(const retry of commands.slice(at+1))
+    assert.deepEqual(first.cmd,retry.cmd,'held activation changed during L2 trace');
+  return commands.slice(0,at+1);
+}
+
+export function compareBatch(actual,expected,index) {
+  assert(expected,'missing batch replay evidence');
+  assert.deepEqual(actual,expected,'replay batch boundary '+index);
+}
+
+// Validate a held command before reissuing it. Changing count is necessary
+// after a partial batch. Changing the control or button edge is not.
+function control({count,...cmd}) { return cmd; }
+export class TraceCursor {
+  #pending;
+  before(cmd) {
+    if(this.#pending) assert.deepEqual(control(cmd),this.#pending.input,'changed held input');
+  }
+  accept(s,cmd,previous) {
+    this.before(cmd);
+    assert(previous,'missing pre-batch observation');
+    assert.equal(s.batch.requested,cmd.count,'requested batch count');
+    const {rows,prefix,snapshot:x}=inspectBatch(s,previous);
+    if(this.#pending) {
+      const prior=this.#pending.snapshot;
+      assert.deepEqual(previous,prior,'lost retained status before retry');
+      if(!rows.length) {
+        assert(x.pending,'retained input disappeared without completion');
+        assert.equal(x.pending.steps,prior.pending.steps);
+        assert.equal(x.pending.scale,prior.pending.scale);
+        assert.equal(x.worldSteps-prior.worldSteps,x.pending.completed-prior.pending.completed);
+        assert(x.sceneSteps>=prior.sceneSteps,'retained scene regressed');
+      } else {
+        const remaining=prior.pending.steps-prior.pending.completed;
+        assert(x.worldSteps>=prior.worldSteps+remaining,'retained frame did not finish');
+      }
+    }
+    this.#pending=x.pending ? {snapshot:x,input:control(cmd)} : null;
+    const lastCompleted=rows.length ? {rng:rows.at(-1).rng,realFrames:x.realFrames,
+      worldSteps:x.worldSteps-(x.pending?.completed??0)} : null;
+    return {rows,record:{...x,prefix,lastCompleted}};
+  }
+  settled() { assert(!this.#pending,'checkpoint inside pending frame'); }
+}

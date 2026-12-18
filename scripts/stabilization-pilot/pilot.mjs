@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { traceVersion } from './trace.mjs';
 import { execute } from './session.mjs';
 import { journeys } from './journeys.mjs';
 import { version, digest, firstDifference } from './oracle.mjs';
@@ -12,22 +13,25 @@ const lines = file=>readFileSync(file,'utf8').trim().split(/\r?\n/).filter(Boole
 export function receipt(dir,through) {
   const result=read(join(dir,'result.json'));
   assert.equal(result.version,version);
+  assert.equal(result.traceVersion,traceVersion,'need an uninterrupted reference with batch prefix evidence');
   const inputs=lines(join(dir,'commands.jsonl'));
   const effective=lines(join(dir,'effective.jsonl'));
+  const batches=lines(join(dir,'batch-trace.jsonl'));
   assert(!result.config.replay,'reference must be uninterrupted');
   if(through) {
     const index=result.marks.findIndex(m=>m.name===through);
     assert(index>=0,'reference did not exercise requested boundary');
     result.marks=result.marks.slice(0,index+1);
     const last=result.marks.at(-1);
-    assert(inputs.length>=last.commands && effective.length>=last.samples);
+    assert(inputs.length>=last.commands && effective.length>=last.samples && batches.length>=last.batches);
   } else {
     assert(result.completed,'need a named earlier boundary for a failed receipt');
     assert.equal(result.metrics.commands,inputs.length);
     assert.equal(result.metrics.completedSteps,effective.length);
+    assert.equal(result.metrics.batches,batches.length);
   }
   assert(!result.gaps.length,'requires a complete control trace');
-  return {...result,inputs,effective};
+  return {...result,inputs,effective,batches};
 }
 
 export async function pilot(config,driver,out,reference) {

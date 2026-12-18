@@ -5,6 +5,7 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { clocks, crashEvidence } from './meter.mjs';
 import { requireStatus } from './session.mjs';
+import { inspectBatch } from './trace.mjs';
 import { traceRows } from './oracle.mjs';
 import { observeTramShift } from '../rust-tram-shift-check.mjs';
 import { approach, distance, evidence, tick, normal, unresolved, source, map, version } from './oracle.mjs';
@@ -19,6 +20,32 @@ export function audit(kind,dir) {
     originalWallMs:result.elapsed,setupMs:null,matchedReplay:false,qualification:false,
     actualRng:last.random_streams??null,draws:last.settings.graphics.population.random_draws,
     controlsComplete:false,receipt:result.error.split('\n')[0]};
+  if(kind==='pilottaxi') {
+    const lines=file=>readFileSync(join(dir,'trial',file+'.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
+    const failed=read('trial/failed-state'), prior=lines('events').at(-1);
+    const tape=lines('effective'), command=lines('commands').at(-1);
+    assert.deepEqual(failed,last);
+    assert.equal(command.tick,prior.tick);
+    assert.equal(command.cmd.count,last.batch.requested);
+    assert.equal(prior.tick,353);
+    assert.equal(tape.length,353);
+    assert.deepEqual(prior.rng,tape.at(-1).rng);
+    const {rows,prefix,snapshot}=inspectBatch(last);
+    assert.equal(prefix,'refuse');
+    assert.equal(prior.tick+rows.length,snapshot.realFrames);
+    assert.equal(snapshot.worldSteps,363);
+    assert.equal(snapshot.sceneSteps,364);
+    assert.equal(snapshot.requested,12);
+    assert.equal(rows.length,10);
+    assert.equal(last.taxi.state,'Coming');
+    const divergence=read('trial/result').firstDivergence;
+    assert.deepEqual(divergence.actual,rows.at(-1).rng);
+    assert.deepEqual(divergence.expected,snapshot.rng);
+    return {...base,level:'L1',outcome:'test defect',cause:'test defect',holdCause:unresolved,
+      exercised:'incoming cab only',command,prior:prior.rng,completed:rows.length,
+      lastCompleted:rows.at(-1).rng,retained:snapshot,
+      next:'resume the identical control, compare the next completed frame and the independent status'};
+  }
   if(kind==='meterletna') {
     requireStatus(last);
     assert.match(result.error,/pad event not advanced/);
