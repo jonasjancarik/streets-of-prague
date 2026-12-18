@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1167 Identify the physical family behind a refused picture replacement (18 Dec 2026)
+
+R1160A patrol and Bachova logs repeatedly refused render changes on exact geometry disagreement. Report the first failing physical family and comparison at the existing refusal, retaining the old owner and all exact input, coverage, ordered layer, signed-bit vertex and index checks. Strict native Clippy, shared wasm and native test compilation passed. Root cause and repeat journeys outstanding.
+
 ## R1166 Expose Trams and Bangs in the live native mixer (18 Dec 2026)
 
 Both persisted Source buses now have F10 controls, keyboard range navigation and clickable tracks with English and Czech labels. The panel retains the active bus across real radio attachment and detachment, preserves the established radio shortcuts and uses a shared slider identity for input and observation. Restored a red range and round thumb using the existing HUD painter. Strict native Clippy, shared wasm and native test compilation passed. New bus cases compiled only. Check both volumes, save receipts, focus and actual playback separately.
