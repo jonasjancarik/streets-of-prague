@@ -28,6 +28,32 @@ pub(crate) fn write_map_label(row: &mut String, name: &str) {
     row.push_str(suffix);
 }
 
+// The street HUD and its spoken copy share these fields. A prefix alone
+// loses numbered exits and street qualifiers that distinguish two turns.
+// Keep the map's short district suffix, otherwise keep both ends. Avoid
+// splitting Czech combining marks at either edge of the omission.
+fn write_guidance_label(row: &mut String, name: &str) {
+    const WIDTH: usize = 64;
+    const END_CELLS: usize = 24;
+    row.clear();
+    if name.chars().nth(WIDTH).is_none() {
+        row.push_str(name);
+        return;
+    }
+    let mark = |c: char| matches!(c, '\u{301}' | '\u{30c}' | '\u{30a}');
+    let tail = name.rfind(" · ").map(|i| &name[i..])
+        .filter(|suffix| suffix.chars().count() <= WIDTH / 2)
+        .unwrap_or_else(|| &name[name.char_indices().rev().nth(END_CELLS - 1).unwrap().0..])
+        .trim_start_matches(mark);
+    let mut end = name.char_indices().nth(WIDTH - 3 - tail.chars().count()).unwrap().0;
+    while end > 0 && name[end..].starts_with(mark) {
+        end = name[..end].char_indices().next_back().unwrap().0;
+    }
+    row.push_str(&name[..end]);
+    row.push_str("...");
+    row.push_str(tail);
+}
+
 #[test]
 fn map_labels_keep_the_district_and_fit_the_existing_row_budget() {
     let mut row = String::with_capacity(256);
@@ -458,7 +484,7 @@ impl State {
         write!(card[0], "{arrow} {instruction}").unwrap();
         let distance = if let Some(t) = next {
             if let (Some(row), Some(name)) = (card.get_mut(1), &t.onto) {
-                write_map_label(row, name);
+                write_guidance_label(row, name);
             }
             if let (Some(row), Some(rest)) = (card.get_mut(3), remaining) {
                 if cs { row.push_str("zbývá "); }
@@ -476,7 +502,7 @@ impl State {
             far(&mut card[0], d);
         }
         if let Some(row) = card.get_mut(2) {
-            write_map_label(row, target.name);
+            write_guidance_label(row, target.name);
         }
         &self.hud[..end]
     }
@@ -634,6 +660,72 @@ mod tests {
         state.clear();
         assert!(state.core.quiet());
         assert_eq!(state.rows(&base, Lang::En), &base[..]);
+    }
+
+    #[test]
+    fn guidance_preserves_long_street_endings_and_czech_marks() {
+        let mut row = String::with_capacity(256);
+        for n in [63, 64, 65] {
+            let name = "🚋".repeat(n);
+            write_guidance_label(&mut row, &name);
+            assert_eq!(row.chars().count(), n.min(64));
+            if n <= 64 { assert_eq!(row, name); }
+            else { assert!(row.contains("...")); }
+        }
+        let name = format!("{}r\u{30c}{}u\u{30a}{}", "a".repeat(36), "b".repeat(10), "c".repeat(23));
+        write_guidance_label(&mut row, &name);
+        assert_eq!(row, format!("{}r\u{30c}...{}", "a".repeat(36), "c".repeat(23)));
+        let name = format!("{}r\u{30c}{}", "a".repeat(36), "b".repeat(30));
+        write_guidance_label(&mut row, &name);
+        assert_eq!(row, format!("{}...{}", "a".repeat(36), "b".repeat(24)));
+        let stem = format!("{} · {}", "Ž".repeat(65), "Ř".repeat(40));
+        for end in [" východ 1", " východ 2"] {
+            write_guidance_label(&mut row, &format!("{stem}{end}"));
+            assert!(row.ends_with(end));
+            assert_eq!(row.chars().count(), 64);
+        }
+        assert_eq!(row.capacity(), 256);
+    }
+
+    #[test]
+    fn crowded_turn_keeps_onto_goal_and_speech_in_both_languages() {
+        let onto = format!("{} nábřeží 17", "Ř".repeat(65));
+        let name = format!("{} vchod 2", "Ž".repeat(66));
+        let mut graph = WalkGraph::default();
+        let edges: Vec<RawStreetEdge> = serde_json::from_value(serde_json::json!([
+            {"id":"ab","u":"a","v":"b","pts":[[0.,0.],[100.,0.]],"hw":"footway","width":2},
+            {"id":"bc","u":"b","v":"c","pts":[[100.,0.],[100.,100.]],"hw":"footway","width":2,"name":onto}
+        ])).unwrap();
+        let _batch = graph.add_batch(edges).unwrap();
+        let spot = |x,y| WalkSpot { x, y, level:None };
+        let mut search = WalkingSearch::new(spot(0.,0.), spot(100.,100.), SearchLimits::default()).unwrap();
+        let WalkingStep::Complete(Some(way)) = search.resume(&graph,
+            &mut |_,_| graph.edges().to_vec(), &mut |_,_,_| true, &mut || 0.).unwrap()
+            else { panic!("expected connected walking path") };
+        let mut state = State::default();
+        state.core.pick(Some(Goal::new([100.,100.], name.clone()).unwrap()));
+        let mut pending = Some(Way::Walk(way));
+        state.core.update(0., Mode::Walking(spot(0.,0.)), [0.,0.], None, Contact::None, 2,
+            &mut |_| Ok::<_, Hold>(pending.take())).unwrap();
+        let base = vec!["radio".to_owned(); 18];
+        for (lang, head, total) in [
+            (Lang::Cs, "↰ Odboč vlevo  100 m", "zbývá 200 m"),
+            (Lang::En, "↰ Turn left  100 m", "200 m to go"),
+        ] {
+            for n in [14, 15, 16, 17, 18, 14] {
+                let rows = state.rows(&base[..n], lang);
+                assert_eq!(&rows[..n], &base[..n]);
+                let card = &rows[n..];
+                assert_eq!(card.len(), 18 - n);
+                if n < 18 { assert_eq!(card[0], head); }
+                if n < 17 { assert!(card[1].ends_with(" nábřeží 17")); }
+                if n < 16 { assert!(card[2].ends_with(" vchod 2")); }
+                if n == 14 { assert_eq!(card[3], total); }
+                assert_eq!(state.spoken_turn(), (n < 18).then_some((0, 100f64.to_bits())));
+            }
+        }
+        assert_eq!(state.goal().unwrap().name(), name);
+        assert_eq!(state.core.way().unwrap().turns()[0].onto.as_deref(), Some(onto.as_str()));
     }
 
     #[test]
