@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R1179 Match Source doorway queries and retain full-precision physical meshes (18 Dec 2026)
+
+Pinned streetFacades.ts consumes a Float32Array and projects independently along and out from a wall. Both native step query paths now use that same representation and two-metre cell membership. Rapier still uses the original clipped double-precision geometry. The CPU building_shell_probe accepts --flight-wall=ID to report the footprint, digest and actual vertex bounds.
+
+Offline beta [51,57] wall 3939 matched both installed mesh bounds from pinaxis, though the preparation digest differs. Source and the prior native query both predict the observed axis obstruction at ticks 313–316. A separate edge discrepancy is covered by the new regression. Thirteen focused tests and the production Czech sign test passed. Two historical inventory tests need their original maps. Native strict, shared wasm and probe checks passed. Live confirmation remains open.
+
+Pilot merged at 6af829090. Eighteen offline checks and three historical audits passed. R1177A letnaretry boarded Zipp 73:2 then crashed free. Its second attempt rejected a different publication state at tick zero. Automatic approval review blocked the next T15 launch before it ran. No pilot migration, gameplay qualification or executable promotion.
+
 ## R1178 Observe single-step walker collisions at authored doorsteps (18 Dec 2026)
 
 R1176A pinandel, pintrace and pinaxis from Anděl to Bozděchova stopped at the same spot. At 60 Hz with the normal 0.2 m waypoint radius, the second axis stopped moving at tick 313, the first at 315. Installed doorstep [51,57] wall 3939 ordinal 1 was nearby. Its bounding box alone cannot show whether either probe entered it.

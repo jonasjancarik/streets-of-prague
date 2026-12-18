@@ -1,4 +1,7 @@
-//! Five actual route tiles, CPU only: source placement and admission, not GPU qualification.
+//! CPU-only source placement and admission on surveyed tiles.
+//! Use DATA TILE --flight-wall=ID [--r1] for the authored doorstep and mesh
+//! bounds on one wall. Compare the source digest before treating two builds
+//! as the same owner.
 use sop_world::{AssetSource, MapIndex, building_shell, streaming::TileId, tile_job::TileBytes};
 use std::{
     future::Future,
@@ -23,15 +26,25 @@ fn block<T>(f: impl Future<Output = T>) -> T {
 fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().collect();
     anyhow::ensure!(args.len() >= 3, "DATA TILE...");
+    let wall_id = args.iter().find_map(|s| s.strip_prefix("--flight-wall="))
+        .map(str::parse::<u32>).transpose()?;
     let disk = Disk(PathBuf::from(&args[1]));
     let index = Arc::new(MapIndex::decode(&block(disk.read("index.json"))?)?);
     for key in args[2..].iter().filter(|a| !a.starts_with("--")) {
         let (i, j) = key.split_once('_').unwrap();
         let id = TileId(i.parse()?, j.parse()?);
-        let inputs = block(building_shell::Inputs::fetch(&disk, &index, id))?;
         let mut bytes = block(TileBytes::fetch(&disk, &index, id))?;
         block(bytes.fetch_shell(&disk, &index, building_shell::Request::Requested));
-        let mut tile = if args.iter().any(|a| a == "--r1") {
+        let mut tile = if wall_id.is_some() {
+            let sources = Arc::new(block(sop_world::tile_sources::TileSources::fetch(&disk))?);
+            bytes = bytes.with_source_ground()
+                .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+                .with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+            block(bytes.fetch_ground_relief(&disk, &index));
+            bytes.build_with_sources_and_coverage_and_bins_and_physics(
+                index.clone(), Some(sources), &[], None, args.iter().any(|a| a == "--r1"), || false,
+            )?
+        } else if args.iter().any(|a| a == "--r1") {
             bytes.build_r1(index.clone(), None, None, || false)?
         } else {
             bytes.build(index.clone())?
@@ -43,6 +56,28 @@ fn main() -> anyhow::Result<()> {
             .as_ref()
             .expect("actual shell requested");
         anyhow::ensure!(receipt.owns(&index), "actual installed shell owner");
+        if let Some(wall) = wall_id {
+            let source = receipt.close.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+            let key = sop_world::building_close::Key {
+                ticket: sop_world::streaming::Ticket { tile:id, generation:1 },
+                wall, generation:1, digest:source.digest,
+            };
+            let prepared = sop_world::building_close::prepare(source.clone(),key)?;
+            for f in prepared.flights(&tile.world)? {
+                let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+                for vertex in f.vertices() {
+                    for (axis, &value) in vertex.iter().enumerate() {
+                        bounds[0][axis] = bounds[0][axis].min(value);
+                        bounds[1][axis] = bounds[1][axis].max(value);
+                    }
+                }
+                println!("{}", serde_json::json!({
+                    "bounds":bounds, "tile":id, "wall":wall, "digest":source.digest, "ordinal":f.ordinal(),
+                    "footprint":f.authored(), "owns_world":f.owns_world(&tile.world),
+                }));
+            }
+            continue;
+        }
         if args.iter().any(|a|a=="--close"){
             let source=receipt.close.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?;
             for wall in &source.walls {
@@ -60,6 +95,7 @@ fn main() -> anyhow::Result<()> {
                 println!("{}",serde_json::json!({"tile":id,"wall":wall.id,"parents":wall.parents,"source_bytes":source.bytes,"triangles":p.facade.triangle_counts(),"vertices":p.facade.complete().input().position.len()/3,"steps":p.steps.iter().map(|s|s.authored).collect::<Vec<_>>(),"doors":p.facade.complete().door_plates(),"plates":p.facade.complete().plate_mounts(),"work":p.work,"peak_bytes":p.peak_bytes}));
             }
         }
+        let inputs = block(building_shell::Inputs::fetch(&disk, &index, id))?;
         let raw = sop_world::unpack(&block(disk.read(&format!(
             "tiles/{key}.ipr.bin{}",
             if index.gzip { ".gz" } else { "" }

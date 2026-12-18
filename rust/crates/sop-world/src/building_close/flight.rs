@@ -66,16 +66,9 @@ impl Flight {
             + self.draw_attributes.capacity() * size_of::<crate::building_stone::FacadeVertex>()
     }
     pub fn contains(&self, x: f64, map_y: f64) -> bool {
-        let [a, b, c, d, ox, oz, _, _] = self.authored;
-        let p = [x - a, -map_y - b];
-        let u = [c - a, d - b];
-        let det = u[0] * oz - u[1] * ox;
-        if det.abs() < 1e-10 {
-            return false;
-        }
-        let s = (p[0] * oz - p[1] * ox) / det;
-        let t = (u[0] * p[1] - u[1] * p[0]) / det;
-        (0. ..=1.).contains(&s) && (0. ..=1.).contains(&t)
+        // Only Source cell queries use the sidecar representation. Rapier
+        // continues to cook the original full-precision clipped vertices.
+        super::Step { authored: self.authored.map(|v| v as f32) }.contains(x, map_y)
     }
     #[allow(
         clippy::too_many_arguments,

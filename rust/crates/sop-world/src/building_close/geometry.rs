@@ -17,18 +17,49 @@ pub struct Step {
     pub authored: [f32; 8],
 }
 impl Step {
+    // streetFacades.ts receives a Float32Array even when the authored mesh
+    // uses doubles. Its two projections are independent after rounding.
     pub fn contains(&self, x: f64, map_y: f64) -> bool {
-        let [a, b, c, d, ox, oz, _, _] = self.authored.map(f64::from);
-        let p = [x - a, -map_y - b];
-        let u = [c - a, d - b];
-        let det = cell::cross(u, [ox, oz]);
-        if det.abs() < 1e-10 {
+        let [ax, az, bx, bz, ox, oz, _, _] = self.authored.map(f64::from);
+        let (ay, by, oy) = (-az, -bz, -oz);
+        let (px, py) = (x - ax, map_y - ay);
+        let (ux, uy) = (bx - ax, by - ay);
+        let along = (px * ux + py * uy) / (ux * ux + uy * uy);
+        if !(0. ..=1.).contains(&along) {
             return false;
         }
-        let s = cell::cross(p, [ox, oz]) / det;
-        let t = cell::cross(u, p) / det;
-        (0. ..=1.).contains(&s) && (0. ..=1.).contains(&t)
+        let out = (px * ox + py * oy) / (ox * ox + oy * oy);
+        if !(0. ..=1.).contains(&out) {
+            return false;
+        }
+        // Only cells populated by addFlights can return this flight. On an
+        // almost orthogonal rounded basis the projections alone may extend
+        // just across the edge of a two-metre bucket.
+        let indexed = |v: f64, a: f64, b: f64, offset: f64| {
+            let cell = |p: f64| (p / 2.).floor();
+            let low = a.min(b) + offset.min(0.);
+            let high = a.max(b) + offset.max(0.);
+            (cell(low)..=cell(high)).contains(&cell(v))
+        };
+        indexed(x, ax, bx, ox) && indexed(map_y, ay, by, oy)
     }
+}
+
+#[test]
+fn andel_doorstep_uses_source_sidecar_at_the_pavement_edge() {
+    // Deployed beta [51,57], wall 3939 ordinal 1. Reference values from
+    // ce295e034 addFlights + stepAt, including map Y versus render Z.
+    let step = Step { authored: [
+        -4474.303205434071_f64, -1272.4005248214207, -4474.668478327747,
+        -1274.5745758393653, -0.5719829328150036, 0.09610163665800397,
+        16.53721800607738, 16.95206175607738,
+    ].map(|v| v as f32) };
+    assert!(step.contains(-4474.966512310134, 1272.8479349782324));
+    assert!(!step.contains(-4474.967512310134, 1272.8479349782324));
+    assert!(!step.contains(-4475.309501878413, 1274.5195668755948));
+    assert!(step.contains(-4475.309501878413 + 0.3, 1274.396698096524));
+    assert!(step.contains(-4475.286517902917 + 0.3, 1274.5195668755948));
+    assert!(!Step { authored: [0.; 8] }.contains(0., 0.));
 }
 pub struct Prepared {
     pub shop_mounts:Vec<displays::ShopMount>,
