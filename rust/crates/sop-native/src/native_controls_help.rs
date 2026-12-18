@@ -14,6 +14,7 @@ pub struct Panel {
     open: bool,
     prior_pause: bool,
     page: Page,
+    automatic_checks: bool,
     beacon: bool,
     bus_doors: bool,
     pistol: bool,
@@ -26,6 +27,7 @@ impl Default for Panel {
             open: false,
             prior_pause: false,
             page: Page::Controls,
+            automatic_checks: false,
             beacon: false,
             bus_doors: false,
             pistol: false,
@@ -297,8 +299,15 @@ impl Panel {
     }
     pub fn services_open(&self)->bool {self.open&&self.page==Page::Services}
     pub fn updates_open(&self)->bool{self.open&&self.page==Page::Updates}
-    pub fn show_updates(&mut self,state:&crate::native_update::State){
-        if let Some(context)=self.context{self.page=Page::Updates;state.rows(&mut self.lines,context.lang==Lang::Cs);}
+    pub fn show_updates(&mut self,state:&crate::native_update::State, automatic: bool){
+        if let Some(context)=self.context{self.page=Page::Updates;state.rows(&mut self.lines,context.lang==Lang::Cs);
+            self.automatic_checks = automatic;
+            self.lines[5].push_str(match (context.lang==Lang::Cs,automatic) {
+                (true,true) => "A Automatické kontroly pro tuto relaci zapnuty",
+                (true,false) => "A Automatické kontroly pro tuto relaci vypnuty",
+                (false,true) => "A Automatic checks this session on",
+                (false,false) => "A Automatic checks this session off",
+            });}
     }
     pub fn toggle_services(&mut self){
         let Some(context)=self.context else{return;};
@@ -334,7 +343,7 @@ impl Panel {
         self.open = false;
     }
     pub fn pointer_footer(&self,row:usize)->Option<&str>{
-        (self.open&&match self.page{Page::Credits|Page::Authors=>matches!(row,11|12|14),Page::CreditsPrivacy|Page::ServicesPrivacy=>row==14,Page::Services=>matches!(row,1|2|5|6|8|14),Page::Updates=>matches!(row,11|12|14),Page::Controls=>matches!(row,1|14)}).then(||self.lines[row].as_str())
+        (self.open&&match self.page{Page::Credits|Page::Authors=>matches!(row,11|12|14),Page::CreditsPrivacy|Page::ServicesPrivacy=>row==14,Page::Services=>matches!(row,1|2|5|6|8|14),Page::Updates=>matches!(row,5|11|12|14),Page::Controls=>matches!(row,1|14)}).then(||self.lines[row].as_str())
     }
     pub fn rows(&self) -> &[String] {
         &self.lines
@@ -352,7 +361,7 @@ impl crate::App {
         self.pointer.invalidate();
         use sop_app::mvp::ControlsHelpAction;
         match action {
-            ControlsHelpAction::Updates|ControlsHelpAction::CheckUpdates|ControlsHelpAction::OpenPublishedGame=>return self.version_notice_action(action),
+            ControlsHelpAction::Updates|ControlsHelpAction::ToggleWebChecks|ControlsHelpAction::CheckUpdates|ControlsHelpAction::OpenPublishedGame=>return self.version_notice_action(action),
             ControlsHelpAction::Authors => {
                 anyhow::ensure!(self.controls_help.credits_open(), "open credits first");
                 self.controls_help.show_authors();
@@ -573,7 +582,7 @@ mod service_tests {
             panel.toggle_credits();assert!(panel.credits_open());assert!(!panel.services_open());
             panel.toggle_services();assert!(panel.services_open());
             assert!(panel.pointer_footer(5).unwrap().starts_with("U "));
-            panel.show_updates(&crate::native_update::State::default());assert!(panel.updates_open());
+            panel.show_updates(&crate::native_update::State::default(),false);assert!(panel.pointer_footer(5).unwrap().starts_with("A "));assert!(panel.updates_open());
             assert!(panel.accepts_link(Some(sop_app::credits::Destination::PublishedGame)));
             assert!(!panel.accepts_link(Some(sop_app::credits::Destination::Newsletter)));
             assert!(panel.pointer_footer(11).unwrap().starts_with("R "));

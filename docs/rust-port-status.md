@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1143 Offer automatic version notices in the native Help panel (18 Dec 2026)
+
+F1 → W → U now offers session-only visible web-version checks via A, pointer or LB on identified interactive streamed builds. Manual default and CLI preserved. Disabling cancels automatic work only. This is a fixed web-version notice, with no executable download. Telemetry intentionally remains separate, default off and enabled only by explicit stored consent. Eleven offline tests passed including malformed and unavailable preference storage, cancellation and bilingual controls. Native strict and shared wasm checks passed. No telemetry sent or live service verdict. R1142A 3763f5d7 restored deck alignment and walking through the previously blocked underpass, with residual terrain discrepancies. Ordinary Start, paid rail transfer through Muzeum and bus 176 to Kobrova exited cleanly. No qualification.
+
 ## R1142 Sample declared fence decks beyond the driveable mask (18 Dec 2026)
 
 R1141A 9609a006 reached both previously stalled Nupaky spots on tile 105_21. The level-one guardrails visibly zigzagged down through the lower road in cutroad eye and third person. In cutcheck forward motion stopped at the dropped panel from ticks 114 to 204. Follow tileWorker.levelAt and map/fences by selecting the first matching declared height grid without its collision mask and using the normal ground sampler at missing heights. Mesh and physical panels share this selection. No change to road support masks. Strict checks passed. Matched retest pending.

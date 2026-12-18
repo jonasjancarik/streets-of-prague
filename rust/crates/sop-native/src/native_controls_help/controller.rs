@@ -31,6 +31,7 @@ impl Panel {
             (Page::Services, 3) => KeyCode::KeyU,
             (Page::Services, 4) => KeyCode::KeyF,
             (Page::Services, 5) | (Page::Updates, 3) => KeyCode::KeyB,
+            (Page::Updates, 4) => KeyCode::KeyA,
             (Page::Updates, 2) => KeyCode::KeyR,
             _ => return None,
         })
@@ -67,6 +68,11 @@ impl Panel {
                 }
             }
             Page::Updates => {
+                lines[5] = if self.automatic_checks {
+                    t("LB Automatic checks this session on", "LB Automatické kontroly pro tuto relaci zapnuty")
+                } else {
+                    t("LB Automatic checks this session off", "LB Automatické kontroly pro tuto relaci vypnuty")
+                };
                 lines[11] = t("X CHECK (15 MINUTE INTERVAL)", "X ZKONTROLOVAT (INTERVAL 15 MINUT)");
                 lines[12] = t("Y OPEN PUBLISHED WEB GAME", "Y OTEVŘÍT ZVEŘEJNĚNOU WEBOVOU HRU");
                 lines[14] = t("VIEW WEB SERVICES    B CLOSE", "VIEW WEBOVÉ SLUŽBY    B ZAVŘÍT");
@@ -240,7 +246,8 @@ mod tests {
             assert_eq!(panel.pad_shortcut(5), Some(KeyCode::KeyB));
             panel.report_feedback("EXPORT CANCELLED", "EXPORT ZRUŠEN");
             for i in [10, 13] { assert_eq!(panel.pad_lines()[i], panel.rows()[i]); }
-            panel.show_updates(&crate::native_update::State::default());
+            panel.show_updates(&crate::native_update::State::default(),true);
+            assert_eq!(panel.pad_shortcut(4),Some(KeyCode::KeyA));
             assert_eq!(panel.pad_shortcut(8), Some(KeyCode::KeyW));
             assert!(panel.pad_lines()[11].starts_with("X "));
             assert!(panel.pad_lines()[12].starts_with("Y "));

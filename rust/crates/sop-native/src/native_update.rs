@@ -175,6 +175,11 @@ impl State {
         }
         Ok(work)
     }
+    pub fn stop_automatic(&mut self) {
+        if self.pending.as_ref().is_some_and(|p| p.automatic) {
+            self.cancel();
+        }
+    }
     pub fn leave_panel(&mut self) {
         if self.pending.as_ref().is_some_and(|p| !p.automatic) {
             self.cancel();
@@ -441,6 +446,22 @@ mod tests {
         v["game"] = "\u{0}".into();
         assert!(parse(&serde_json::to_vec(&v).unwrap()).is_err());
     }
+    #[test]
+    fn disabling_automatic_checks_preserves_manual_work() {
+        for automatic in [false, true] {
+            let budget = GraphBudget::new(Default::default());
+            let mut state = State::default();
+            let now = Instant::now();
+            let work = if automatic {
+                state.visible(&budget, 1, now)
+            } else {
+                state.request(&budget, 1, now)
+            }.unwrap().unwrap();
+            state.stop_automatic();
+            assert_eq!(work.cancel.load(Ordering::Acquire), automatic);
+        }
+    }
+
     #[test]
     fn visibility_is_independent_of_panel_lifetime_but_bound_to_epoch() {
         let budget = GraphBudget::new(Default::default());

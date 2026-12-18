@@ -21,7 +21,7 @@ impl App {
         ) {
             self.send_version_check(work);
             if self.controls_help.updates_open() {
-                self.controls_help.show_updates(&self.update_notice);
+                self.controls_help.show_updates(&self.update_notice,self.options.check_web_version);
             }
         }
     }
@@ -51,7 +51,7 @@ impl App {
                 self.controls_help.services_open(),
                 "open web services first"
             );
-            self.controls_help.show_updates(&self.update_notice);
+            self.controls_help.show_updates(&self.update_notice,self.options.check_web_version);
             self.clear_play_input();
             return Ok(());
         }
@@ -59,6 +59,20 @@ impl App {
             self.controls_help.updates_open(),
             "open version panel first"
         );
+        if matches!(action, ControlsHelpAction::ToggleWebChecks) {
+            anyhow::ensure!(self.streaming.is_some() && !self.options.foundation, "streamed city required");
+            anyhow::ensure!(!self.options.scripted && crate::native_build_identity::game().is_some(), "identified interactive build required");
+            self.options.check_web_version = !self.options.check_web_version;
+            if self.options.check_web_version {
+                self.check_visible_version();
+            } else {
+                self.update_notice.stop_automatic();
+            }
+            self.controls_help.show_updates(&self.update_notice,self.options.check_web_version);
+            self.clear_play_input();
+            if let Some(window) = &self.window { window.request_redraw(); }
+            return Ok(());
+        }
         let work = (|| {
             let budget = self
                 .streaming
@@ -75,14 +89,14 @@ impl App {
             Ok(work) => work,
             Err(e) => {
                 self.update_notice.refused();
-                self.controls_help.show_updates(&self.update_notice);
+                self.controls_help.show_updates(&self.update_notice,self.options.check_web_version);
                 return Err(e);
             }
         };
         if let Some(work) = work {
             self.send_version_check(work);
         }
-        self.controls_help.show_updates(&self.update_notice);
+        self.controls_help.show_updates(&self.update_notice,self.options.check_web_version);
         self.clear_play_input();
         if let Some(window) = &self.window {
             window.request_redraw();
@@ -93,7 +107,7 @@ impl App {
         self.update_notice
             .finish(done, self.scene_epoch, self.controls_help.updates_open());
         if self.controls_help.updates_open() {
-            self.controls_help.show_updates(&self.update_notice);
+            self.controls_help.show_updates(&self.update_notice,self.options.check_web_version);
         }
         let differs = self.update_notice.differs();
         self.start.screen.published_web_differs(differs);

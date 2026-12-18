@@ -897,3 +897,23 @@ fn language_and_camera_launch_overrides_leave_the_profile_untouched() {
     assert_eq!(restored.startup_language(), Lang::En);
     assert_eq!(restored.startup_view(), Some(View::Overhead));
 }
+
+#[test]
+fn telemetry_requires_explicit_consent_without_rewriting_the_profile() {
+    for value in [None, Some("off"), Some("on"), Some("invalid")] {
+        let mut store = Store::default();
+        if let Some(value) = value {
+            store.map.insert("telemetry".into(), value.into());
+        }
+        let mut prefs = loaded(store);
+        assert_eq!(prefs.statistics_enabled(), value == Some("on"));
+        assert_eq!(prefs.store.inner.map.get("telemetry").map(String::as_str), value);
+        prefs.set_statistics(true);
+        assert!(prefs.statistics_enabled());
+        prefs.store.inner.read_fail.insert("telemetry".into());
+        assert!(!prefs.statistics_enabled());
+        prefs.store.inner.read_fail.clear();
+        prefs.set_statistics(false);
+        assert!(!prefs.statistics_enabled());
+    }
+}

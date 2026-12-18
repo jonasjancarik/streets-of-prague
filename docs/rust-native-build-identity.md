@@ -10,6 +10,8 @@ the fixed URL visible.
 This adapts `src/update.ts`'s version document and fifteen-minute interval. It
 reports whether the published **web** build differs; it does not announce or
 download a Native update. Native keeps manual checks by default.
+In an identified interactive streamed city, A in the version panel toggles automatic checks for this session. Enabling checks requests the current published web version subject to the same cooldown. Turning checks off cancels an outstanding automatic request and preserves manual checks. This setting is independent of telemetry, which intentionally defaults off and requires explicit consent.
+
 With `--stream --check-web-version`, an identified interactive build also checks
 on city load and return from hidden state. Manual and automatic requests share
 one cooldown. Automatic checks survive panel departure. Manual checks cancel
