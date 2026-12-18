@@ -11089,7 +11089,8 @@ impl App {
         self.street_touch.draw(&mut gpu.renderer,touch_overlay,touch_buttons,
             self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs);
         let corners=corner_buttons.and_then(|c|
-            gpu.renderer.street_corners(c,touch_overlay.map(|s|(s.layout,touch_buttons))));
+            gpu.renderer.street_corners(c,touch_overlay.map(|s|(s.layout,touch_buttons)),
+                (heading,&self.progress.clock,self.progress.wallet.balance)));
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_models();
         self.pointer.publish(pointer_panel,pointer_layout);
         self.pointer.publish_corners(corners);

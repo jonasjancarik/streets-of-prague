@@ -22,6 +22,7 @@ pub enum Fit {
     Icons,
     Compact,
     CreditsOnly,
+    Dialogue,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -193,6 +194,10 @@ impl Corners {
         (buttons + credit) * 6
     }
     fn fitted(self, hud: &State, touch: Option<(Layout, Buttons)>, room: usize) -> Option<Self> {
+        if hud.placement.is_some_and(|p| p.dialogue.is_some()) {
+            let c = Self { fit: Fit::Dialogue, ..self };
+            return (c.vertex_bound() <= room && c.fits(hud, touch)).then_some(c);
+        }
         [Fit::Label, Fit::Icons, Fit::Compact]
             .into_iter()
             .map(|fit| Self { fit, ..self })
@@ -209,7 +214,7 @@ impl Corners {
             Command::Feedback,
         ]
         .into_iter()
-        .take(if self.fit == Fit::CreditsOnly { 0 } else { 5 })
+        .take(match self.fit { Fit::CreditsOnly => 0, Fit::Dialogue => 4, _ => 5 })
         .enumerate()
         .map(move |(i, k)| {
             let (col, row) = if self.fit == Fit::Compact {
@@ -255,7 +260,11 @@ impl Corners {
         if left < 12. || self.size[1] as f64 / self.scale < bottom + 12. {
             return false;
         }
-        if hud.lines[..hud.count].iter().enumerate().any(|(i, line)| {
+        if self.fit == Fit::Dialogue {
+            if hud.placement.is_none_or(|p| f64::from(p.origin[1]) < (bottom + 16.) * self.scale) {
+                return false;
+            }
+        } else if hud.lines[..hud.count].iter().enumerate().any(|(i, line)| {
             let [x, y] = hud
                 .dock
                 .map_or([16, 12 + 20 * i as u32], |d| d.origin(hud.extent, i));
@@ -430,6 +439,7 @@ impl crate::Renderer {
         &mut self,
         c: Corners,
         touch: Option<(Layout, Buttons)>,
+        status: (&str, &sop_core::clock::Clock, f64),
     ) -> Option<Corners> {
         let hud = self.hud.as_mut()?;
         let start = hud.count as usize;
@@ -467,6 +477,13 @@ impl crate::Renderer {
         }
         if let Some(rect) = c.credit_rect() {
             p.corner(rect, Command::Credits, c);
+        }
+        if c.fit == Fit::Dialogue {
+            let (place, clock, money) = status;
+            let left = c.boxes().last()?.1.0;
+            let available = room - (p.out.len() - base);
+            super::super::dialogue::status(p.out, s.extent,
+                (c.scale as f32, left as f32, c.cs), (place, clock, money), available);
         }
         let ink = &s.vertices[base..];
         self.queue.write_buffer(

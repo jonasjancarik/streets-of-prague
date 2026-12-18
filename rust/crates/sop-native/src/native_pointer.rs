@@ -632,7 +632,7 @@ impl App {
         if panel!=Panel::None || self.game.paused || self.suspended || self.occluded
             || self.streaming.is_none() || self.pending_restore.is_some() || self.transfer.busy()
             || self.navigation_map.active() || self.photo.active() || self.metro_trip.active()
-            || self.phone_visible(panel) || self.exit_after_source.is_some() { return None; }
+            || self.exit_after_source.is_some() { return None; }
         let w=self.window.as_ref()?;
         let size=w.inner_size();
         let g=&self.gpu.as_ref()?.config;
@@ -644,7 +644,7 @@ impl App {
     fn pointer_target(&self, x: f64, y: f64) -> Option<Target> {
         let panel = self.pointer_panel();
         let state = &self.pointer;
-        if self.phone_visible(panel) || panel==Panel::None && self.metro_trip.active(){return None;}
+        if panel==Panel::None && self.metro_trip.active(){return None;}
         if panel==Panel::None && self.navigation_map.active() {
             if state.panel!=panel || self.start_map_up() || self.occluded || self.suspended {return None;}
             let frame=self.navigation_map.picture()?.frame;
@@ -671,8 +671,13 @@ impl App {
             && let Some(corners)=state.corners()
             && let Some(button)=corners.hit([x,y])
             && self.street_corners(panel).is_some_and(|request| corners.matches_request(request)) {
+            if self.phone_visible(panel) && !matches!(button, Corner::Sound | Corner::Fullscreen | Corner::Settings) {
+                // Source openMap returns immediately while the dialogue is active.
+                return None;
+            }
             return Some(Target::corner(button,self.scene_epoch));
         }
+        if self.phone_visible(panel) { return None; }
         if panel == Panel::None && state.panel == panel && self.desktop.drag.is_none()
             && self.audio_preferences.minimap() && self.map_available()
         {
@@ -990,7 +995,8 @@ impl App {
         // physical cursor shared by Winit and PointerInput, not camera drag
         // coordinates (which are cleared on leaving mouse look).
         let phone = self.phone_visible(panel);
-        if phone && matches!(input, PointerInput::Press | PointerInput::Release) {
+        if phone && matches!(input, PointerInput::Press | PointerInput::Release)
+            && !self.pointer.position.is_some_and(|[x,y]| self.pointer_target(x,y).is_some()) {
             self.pointer.pressed = None;
             self.pointer.capture = Capture::None;
             let hit = self.pointer.position.is_some_and(|at| self.dialogue_hit(at).is_some());

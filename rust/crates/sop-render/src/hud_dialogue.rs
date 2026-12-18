@@ -20,6 +20,63 @@ impl HudPlacement {
     }
 }
 
+
+/// Keep the Source street name, clock and balance above a conversation.
+/// The transient corner pass shares the existing vertex loan and hit regions.
+#[cfg(any(test, not(target_arch="wasm32")))]
+pub(super) fn status(out: &mut Vec<Vertex>, extent: (u32,u32),
+    (scale, left, cs): (f32,f32,bool),
+    (place, clock, money): (&str, &sop_core::clock::Clock, f64), room: usize) {
+    use std::io::Write;
+    let days = if cs { ["PO","ÚT","ST","ČT","PÁ","SO","NE"] }
+        else { ["MON","TUE","WED","THU","FRI","SAT","SUN"] };
+    let Some(day) = days.get(clock.day() as usize) else { return; };
+    let mut time = [0;16];
+    let mut cash = [0;64];
+    let mut t = &mut time[..];
+    let mut m = &mut cash[..];
+    if write!(t,"{day} {:02}:{:02}",clock.hour() as u8,clock.minute() as u8).is_err()
+        || write!(m,"{}",sop_core::money::kc(money,cs)).is_err() {return;}
+    let (tn,mn) = (16-t.len(),64-m.len());
+    let time = std::str::from_utf8(&time[..tn]).expect("formatted time");
+    let cash = std::str::from_utf8(&cash[..mn]).expect("formatted money");
+    let face = Font::display(18.*scale);
+    let title = Font::display(22.*scale);
+    let cap = (left-64.)*scale;
+    let place = if title.width(place)+12.*scale+face.width(time) <= cap { place } else { "" };
+    let content = (title.width(place)+12.*scale+face.width(time)).max(face.width(cash));
+    if content>cap || 6*(3+tn+mn+place.chars().count())>room {return;}
+    let w = content+32.*scale;
+    let mut p = Painter{out,extent};
+    p.rect([20.*scale,20.*scale,w,66.*scale],[0.;3],0.3);
+    p.rect([16.*scale,16.*scale,w,66.*scale],super::board::PAPER,0.8);
+    p.rect([16.*scale,16.*scale,4.*scale,66.*scale],[0.57758,0.01764,0.01229],1.);
+    let x = 34.*scale;
+    p.text(place,title,x,43.*scale,INK);
+    p.text(time,face,x+content-face.width(time),43.*scale,[0.54,0.50,0.43]);
+    p.text(cash,face,x,68.*scale,[0.54,0.50,0.43]);
+}
+
+#[cfg(test)]
+#[test]
+fn conversation_status_uses_current_clock_and_fits_the_corner_loan() {
+    let mut clock = sop_core::clock::Clock { t:133200., linked_time:false };
+    let mut out = Vec::new();
+    for cs in [false,true] {
+        let mut draw = |clock: &sop_core::clock::Clock, room| {
+            out.clear();
+            status(&mut out,(960,640),(1.,786.,cs),("Praha",clock,10000.),room);
+            assert!(out.len() <= room);
+            bytemuck::cast_slice::<_,u8>(&out).to_vec()
+        };
+        assert!(draw(&clock,12).is_empty());
+        let start = draw(&clock,512);
+        assert!(!start.is_empty());
+        clock.t += 60.;
+        assert_ne!(draw(&clock,512),start);
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn caption_bounds_follow_portrait_at_both_breakpoints() {

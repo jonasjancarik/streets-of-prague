@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1156 Keep live street information and corner controls during conversations (18 Dec 2026)
+
+R1153A dialogue compared with the ce295e034 beta reference at 960×640. Restore the street title, clock and real wallet on a fitted card with the four dialogue buttons. Retain the Source map lock and pointer-up caption behavior, with separate sound, fullscreen and settings hits. Reuse the native corner pass and its prepaid geometry. All 63 HUD tests, strict production clippy and shared wasm check passed. Repeat in game for pointer behavior, scaling, font weight, weather and camera differences. No full parity or qualification claim.
+
 ## R1155 Keep route arrows clear of compact jobs and preserve the desktop offer (18 Dec 2026)
 
 R1153A stationdrive obs19 had a route marker through the destination and distance. Inline fallback now reserves measured text and feedback rows for marker clearance. A single side marker or the district title no longer forces desktop offers into the inline grid when the centred strip is free. Banners and competing markers keep the fallback. All 62 HUD tests passed including the marker regression and desktop offer hit targets. Repeat with actual road and job inputs. No qualification.
