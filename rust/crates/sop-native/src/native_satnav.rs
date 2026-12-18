@@ -831,6 +831,68 @@ mod tests {
     }
 
     #[test]
+    fn blocked_walk_card_retires_turn_and_switches_distance_at_source_boundaries() {
+        // satnav.ts card(): the final street ends short of the selected pin.
+        // Keep the same reached line, including its named turn, throughout.
+        let mut graph = WalkGraph::default();
+        let edges: Vec<RawStreetEdge> = serde_json::from_value(serde_json::json!([
+            {"id":"ab","u":"a","v":"b","pts":[[0.,0.],[32.,0.]],"hw":"footway","width":2},
+            {"id":"bc","u":"b","v":"c","pts":[[32.,0.],[32.,8.]],"hw":"footway","width":2,"name":"Říční"}
+        ])).unwrap();
+        let _batch = graph.add_batch(edges).unwrap();
+        let spot = |[x, y]| WalkSpot { x, y, level: None };
+        let start = [0., 0.];
+        let pin = [45.5, 8.];
+        let mut search = WalkingSearch::new(spot(start), spot(pin), SearchLimits::default()).unwrap();
+        let WalkingStep::Complete(Some(way)) = search.resume(&graph,
+            &mut |_, _| graph.edges().to_vec(), &mut |_, b, _| b != pin, &mut || 0.).unwrap()
+            else { panic!("expected nearest footpath") };
+        assert!(way.reached() && way.nearest_path());
+        assert_eq!(way.line().length(), 40.);
+        let mut state = State::default();
+        state.core.pick(Some(Goal::new(pin, "Nádraží".into()).unwrap()));
+        let mut pending = Some(Way::Walk(way));
+        let mut advance = |state: &mut State, me, station| {
+            let result = state.core.update(0., Mode::Walking(spot(me)), me, None, Contact::None, 2,
+                &mut |_| Ok::<_, Hold>(Some(pending.take().expect("unexpected replan"))));
+            assert!(matches!(result, Ok(None)));
+            state.finish_update(result, u64::from(me == start), me, 0.);
+            assert_eq!(state.core.station(), station);
+        };
+        advance(&mut state, start, 0.);
+        advance(&mut state, [32., 1.75], 33.75);
+        for (lang, head, total) in [
+            (Lang::En, "↰ Turn left  10 m", "10 m to go"),
+            (Lang::Cs, "↰ Odboč vlevo  10 m", "zbývá 10 m"),
+        ] {
+            let rows = state.rows(&[], lang);
+            assert_eq!(rows, [head, "Říční", "Nádraží", total]);
+            assert_eq!(state.spoken_turn(), Some((1, 32f64.to_bits())));
+        }
+
+        // At exactly two metres past the turn its street, total and
+        // spoken ID must disappear. At four metres left still use rest.
+        let ahead = ["◎ Destination ahead  10 m", "◎ Cíl je před tebou  10 m"];
+        for (me, station, heads) in [
+            ([32., 2.], 34., ahead),
+            ([30., 4.], 36., ahead),
+            ([30., 4.25], 36.25, ["◎ Walk toward the marker  20 m", "◎ Jdi směrem ke značce  20 m"]),
+            // Stay beyond the nearest-path arrival radius while moving
+            // from 7.25 m to exactly 7 m from the actual pin.
+            ([38.25, 8.], 40., ["◎ Walk toward the marker  10 m", "◎ Jdi směrem ke značce  10 m"]),
+            ([38.5, 8.], 40., ahead),
+        ] {
+            advance(&mut state, me, station);
+            for (lang, head) in [(Lang::En, heads[0]), (Lang::Cs, heads[1])] {
+                assert_eq!(state.rows(&[], lang), [head, "", "Nádraží", ""]);
+                assert_eq!(state.spoken_turn(), None);
+            }
+        }
+        assert_eq!(state.pin_distance, Some(7.));
+        assert_eq!(state.arrivals, 0);
+    }
+
+    #[test]
     fn final_foot_card_uses_actual_pin_distance_and_core_arrival_notifies_once() {
         const { assert!(std::mem::size_of::<State>()+18*256+256 <= HEADER_BYTES); }
         let mut graph=WalkGraph::default();
