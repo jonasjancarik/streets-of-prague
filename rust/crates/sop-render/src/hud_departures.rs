@@ -57,7 +57,7 @@ impl DepartureBadges {
         }
     }
     pub fn clock(mut self, day:u8, hour:u8, minute:u8)->Self {
-        if day<7 && hour<24 && minute<60 && self.stops[0][1]>0 {self.time=Some([day,hour,minute]);}
+        if day<7 && hour<24 && minute<60 && (self.stops[0][1]>0 || self.header.is_some_and(|(_,b)|b.taxi)) {self.time=Some([day,hour,minute]);}
         self
     }
     pub fn bus(&mut self, i: usize, reference: &str, mine: bool) {

@@ -3,6 +3,8 @@
 pub(crate) mod typeface;
 #[path="hud_board.rs"]
 mod board;
+#[path="hud_taxi.rs"]
+mod taxi;
 #[path="hud_dialogue.rs"]
 mod dialogue;
 #[path="hud_map.rs"]
@@ -132,6 +134,7 @@ impl HudLayout {
     pub fn cell_at(&self, x:f64,y:f64)->Option<(usize,usize)> {
         let [_,top,s]=self.grid();
         if !x.is_finite()||!y.is_finite(){return None;}
+        if let Some(board::Board::Taxi(panel))=self.board {return panel.hit(x,y);}
         if let Some(board::Board::Start(m))=self.board {
             for i in 6..16 {let [l,t,r,b]=m.rect(i)?;if (l..r).contains(&x)&&(t..b).contains(&y){return Some((i,3));}}
         }else if let Some(board::Board::Beta(note))=self.board {
@@ -426,6 +429,10 @@ impl State {
             dialogue::paint(&mut self.vertices,(width,height),lines,p,bounds);
         }else if let Some(panel)=self.pause {
             panel.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
+        }else if bars==0. && self.dock.is_none() && placement.is_none()
+            && let Some(panel)=taxi::paint(&mut self.vertices,(width,height),lines,marks.departures) {
+            self.advances.fill([0;MAX_COLUMNS]);
+            self.board=Some(board::Board::Taxi(panel));
         }else if bars==0. && self.dock.is_none()
             && let Some(board)=board::paint(&mut self.vertices,(width,height),lines,marks.departures,marks.action,&mut self.advances[1]) {
             self.board=Some(board);

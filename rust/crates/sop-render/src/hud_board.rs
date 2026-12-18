@@ -9,14 +9,15 @@ pub enum Board {
     Start(super::poster_menu::Menu),
     Beta(super::beta::Note),
     Transit(Transit),
+    Taxi(super::taxi::Panel),
     Street(super::street::Card),
 }
 impl Board {
     pub fn rect(self,row:usize)->Option<[f64;4]> {
-        match self { Self::Beta(b)=>b.rect(row),Self::Start(m)=>m.rect(row),Self::Transit(t)=>t.rect(row),Self::Street(s)=>s.rect(row) }
+        match self { Self::Beta(b)=>b.rect(row),Self::Start(m)=>m.rect(row),Self::Taxi(t)=>t.rect(row),Self::Transit(t)=>t.rect(row),Self::Street(s)=>s.rect(row) }
     }
     pub(super) fn occupied_rows(self)->usize {
-        match self { Self::Start(_)|Self::Beta(_)=>22,Self::Transit(t)=>t.occupied_rows,Self::Street(s)=>s.occupied_rows }
+        match self { Self::Start(_)|Self::Beta(_)=>22,Self::Taxi(t)=>(t.bottom()/20.).ceil() as usize,Self::Transit(t)=>t.occupied_rows,Self::Street(s)=>s.occupied_rows }
     }
 }
 #[derive(Clone,Copy,Debug)]

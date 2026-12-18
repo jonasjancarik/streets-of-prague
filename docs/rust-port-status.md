@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1172 Passenger taxi list, fares and pointer selection (18 Dec 2026)
+
+Compared the pinned taxi.ts menu with the native Václavské náměstí eye view at 960×640. Reflowed the firm and destination controls in the shared renderer. The 312 px card uses a wrapped Inter fare list, Bebas Neue heading and clock, separate cursor and destination treatments, and preserves the native meter, status and exit prompts. Button hit regions map back to the original action and vehicle witness, including the second logical column. Compact views and unsupported combinations retain the prior layout. All 67 HUD tests, strict native Clippy and the wasm check passed. Combined gameplay, controller, pointer, translated layout and clipping checks remain open.
+
+Merged c63815497 at b20c83f6b. Straight-through loose-car passing and articulated clearance now follow traffic.ts. Specialist’s Poděbradská and sharp turn regressions passed, with two other controller failures still open. No causal link to the passenger pickup queue established. R1171A predates this merge and the new card.
+
 ## R1171 Account separately for native survey and display passes near the Castle (18 Dec 2026)
 
 R1167A T15 service stopped at 18151 after three stops. Refuse birth waited for 52_66 with an explicit 4/8 display upgrade rejected by the aggregate ground work ceiling. Keep the 200M native operation ceiling per physical, masking and display refinement phase, include witness cost in the aggregate, and preserve the original shared ceiling. Validate an empty effective paving roster directly against the 20M validation budget, without requiring the unused paving index. Keep the index bound for real paving. Carry actual separate detail work through the land-use meter while charging all prior work. Production beta 52_66 focused regression passed with complete physical IR, 273,050,848 prior clip operations, 278,007,027 before land and 139,770,363 land operations. Does not verify live publication, frame pacing, or tram completion. R1162A landmark input and R1158A police holds remain distinct.

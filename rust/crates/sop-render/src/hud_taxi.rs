@@ -1,0 +1,383 @@
+//! Source #taxi. The host keeps the original row/column identities for
+//! speech, number keys and press/release witnesses. Reflow only the picture.
+use super::{
+    DepartureBadges, Vertex,
+    board::{INK, PAPER, Painter},
+    departures::ACCENT,
+    typeface::Font,
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Panel {
+    header: u8,
+    close: u8,
+    half: u8,
+    count: u8,
+    close_x: f32,
+    close_end: f32,
+    top: f32,
+    heights: [u8; 3],
+}
+
+impl Panel {
+    pub(super) fn bottom(self) -> f32 {
+        self.top
+            + if self.half == 0 {
+                self.heights.into_iter().map(f32::from).sum::<f32>()
+            } else {
+                24. * f32::from(self.count)
+            }
+    }
+    fn button(self, i: usize) -> [f64; 4] {
+        let (y, h) = if self.half == 0 {
+            (
+                self.heights[..i].iter().copied().map(f64::from).sum(),
+                f64::from(self.heights[i]),
+            )
+        } else {
+            (24. * i as f64, 24.)
+        };
+        let y = f64::from(self.top) + y;
+        [46., y, 314., y + h]
+    }
+    pub(super) fn rect(self, row: usize) -> Option<[f64; 4]> {
+        let i = row.checked_sub(usize::from(self.header))?;
+        match (self.half, i) {
+            (0, 0) => Some([
+                f64::from(self.close_x),
+                80.,
+                f64::from(self.close_end),
+                104.,
+            ]),
+            (0, 1..=3) => Some(self.button(i - 1)),
+            (1.., 2..) if i - 2 < usize::from(self.half) => Some(self.button(i - 2)),
+            _ => None,
+        }
+    }
+    pub(super) fn hit(self, x: f64, y: f64) -> Option<(usize, usize)> {
+        let row = usize::from(self.header);
+        if self.half == 0
+            && (f64::from(self.close_x)..f64::from(self.close_end)).contains(&x)
+            && (80. ..104.).contains(&y)
+        {
+            return Some((row, usize::from(self.close)));
+        }
+        let i = (0..usize::from(self.count)).find(|&i| {
+            let [l, t, r, b] = self.button(i);
+            (l..r).contains(&x) && (t..b).contains(&y)
+        })?;
+        let half = usize::from(self.half);
+        Some(if half == 0 {
+            (row + 1 + i, 0)
+        } else {
+            (row + 2 + i % half, 25 * (i / half))
+        })
+    }
+}
+
+// One button at a time. Never format the live fare into a heap allocation.
+#[derive(Clone, Copy, Default)]
+struct Label<'a> {
+    parts: [&'a str; 8],
+    number: Option<char>,
+    cursor: bool,
+    destination: bool,
+}
+impl Label<'_> {
+    fn draw(&self, mut painter: Option<&mut Painter<'_>>, y: f32) -> u8 {
+        let font = Font::body(13., false);
+        let ink = if self.destination { PAPER } else { INK };
+        let mut x = 52.;
+        let mut line = 0_u8;
+        if let Some(key) = self.number {
+            if let Some(p) = painter.as_deref_mut() {
+                font.draw(
+                    p.out,
+                    p.extent,
+                    key,
+                    [x, y + 17.],
+                    if self.destination {
+                        PAPER
+                    } else {
+                        [0.32, 0.29, 0.25]
+                    },
+                );
+            }
+            x += font.advance(key) + font.advance(' ');
+        }
+        let mut words = self
+            .parts
+            .iter()
+            .flat_map(|s| s.split_whitespace())
+            .peekable();
+        while let Some(word) = words.next() {
+            if word.starts_with(['/', ':']) {
+                x -= font.advance(' ');
+            }
+            // Keep the rate and its unit on the same line.
+            let suffix = words
+                .peek()
+                .filter(|s| s.starts_with(['/', ':']))
+                .map_or(0., |s| font.width(s));
+            if x + font.width(word) + suffix > 308. && x > 52. {
+                line += 1;
+                x = 52.;
+            }
+            if let Some(p) = painter.as_deref_mut() {
+                p.text(word, font, x, y + 17. + 18. * f32::from(line), ink);
+            }
+            x += font.width(word) + font.advance(' ');
+        }
+        24 + 18 * line
+    }
+}
+
+pub(super) fn paint(
+    out: &mut Vec<Vertex>,
+    extent: (u32, u32),
+    lines: &[impl AsRef<str>],
+    data: DepartureBadges,
+) -> Option<Panel> {
+    let [day, hour, minute] = data.time?;
+    if extent.0 < 520 || lines.len() < 4 {
+        return None;
+    }
+    let header = usize::from(!lines[0].as_ref().starts_with("TAXI   "));
+    let title = if header == 1 { lines[0].as_ref() } else { "" };
+    let text = lines[header].as_ref().strip_prefix("TAXI   ")?;
+    let (money, tail) = text.split_once("   ")?;
+    let riding = tail.contains(" KM/H   ");
+    let cs = tail.ends_with("Zavřít") || tail.contains("Taxametr");
+    let display = Font::display(22.);
+    if display.width(title) > 202. {
+        return None;
+    }
+    let body = Font::body(13., true);
+    let mut panel = Panel {
+        header: header as u8,
+        close: 0,
+        half: 0,
+        count: 0,
+        close_x: 0.,
+        close_end: 0.,
+        top: 110.,
+        heights: [0; 3],
+    };
+    let mut items = [Label::default(); 10];
+    let subtitle;
+    let mut status = [""; 3];
+    if riding {
+        let half = lines.len().checked_sub(header + 2)?;
+        if !(1..=5).contains(&half) {
+            return None;
+        }
+        panel.half = half as u8;
+        let (firm, details) = tail.split_once("   ")?;
+        let (_, fare) = details.split_once(" KM/H   ")?;
+        let (meter, leave) = fare.split_once("   ").unwrap_or((fare, ""));
+        let instruction = lines[header + 1].as_ref();
+        let mut parts = instruction.split("   ");
+        let goal = parts.next()?;
+        let _controls = parts.next()?;
+        status = [meter, goal, parts.next().unwrap_or("")];
+        subtitle = [
+            firm,
+            if cs { ": kam pojedeme?" } else { ": where to?" },
+            leave,
+        ];
+        panel.top = 152.;
+        for (i, item) in items[..2 * half].iter_mut().enumerate() {
+            let row = header + 2 + i % half;
+            let col = i / half * 25;
+            let line = lines[row].as_ref();
+            let start = line.char_indices().nth(col).map(|p| p.0);
+            let Some(start) = start else { break };
+            let part = &line[start..];
+            let end = part.char_indices().nth(25).map_or(part.len(), |p| p.0);
+            let part = &part[..end];
+            let name = part.get(5..)?.trim();
+            if name.is_empty() {
+                return None;
+            }
+            item.parts[0] = name;
+            item.number = part.chars().nth(2).filter(char::is_ascii_digit);
+            let mark = data.choice(lines.len() - 1 - row, line.chars().count());
+            item.cursor = mark.cursor.is_some_and(|(x, _)| x == col);
+            item.destination = mark.fill.is_some_and(|(x, _)| x == col);
+            if item.draw(None, 0.) != 24 {
+                return None;
+            }
+            panel.count += 1;
+        }
+    } else {
+        if lines.len() != header + 4 {
+            return None;
+        }
+        let close = if cs { "Zavřít" } else { "Close" };
+        panel.close = lines[header].as_ref().strip_suffix(close)?.chars().count() as u8;
+        let get = if cs { "Zavolat taxi" } else { "Get a taxi" };
+        let key = if tail.contains("VIEW ") {
+            " · VIEW "
+        } else if tail.contains("T ") {
+            " · T "
+        } else {
+            " · "
+        };
+        subtitle = [get, key, if cs { "zavřít" } else { "close" }];
+        panel.close_x = 84. + body.width(subtitle[0]);
+        panel.close_end = panel.close_x + body.width(key) + body.width(subtitle[2]);
+        panel.count = 3;
+        for (i, item) in items[..3].iter_mut().enumerate() {
+            let line = lines[header + 1 + i].as_ref();
+            item.number = line.chars().nth(2).filter(char::is_ascii_digit);
+            item.cursor = line.starts_with('>');
+            let (name, rest) = line.get(5..)?.split_once("   ")?;
+            let (price, km) = rest.split_once(" + ")?;
+            let (rate, _) = km.split_once(" Kč/km")?;
+            item.parts = match (i, cs) {
+                (0, false) => [
+                    "Wave down a passing taxi:",
+                    price,
+                    "+",
+                    rate,
+                    "/km",
+                    "",
+                    "",
+                    "",
+                ],
+                (0, true) => [
+                    "Zastavit projíždějící taxi:",
+                    price,
+                    "+",
+                    rate,
+                    "Kč/km",
+                    "",
+                    "",
+                    "",
+                ],
+                (_, true) => [
+                    "Aplikace",
+                    name,
+                    ":",
+                    price,
+                    "+",
+                    rate,
+                    "Kč/km, jede rychle",
+                    "",
+                ],
+                _ => [name, "app:", price, "+", rate, "/km,", "drives fast", ""],
+            };
+            panel.heights[i] = item.draw(None, 0.);
+        }
+    }
+    if panel.bottom() + 48. > extent.1 as f32 {
+        return None;
+    }
+    let mut p = Painter { out, extent };
+    p.out.clear();
+    let height = panel.bottom() - 6.;
+    p.rect([20., 20., 312., height], [0.; 3], 0.3);
+    p.rect([16., 16., 312., height], PAPER, 0.8);
+    p.rect([16., 16., 4., height], [0.57758, 0.01764, 0.01229], 1.);
+    p.text(title, display, 34., 43., INK);
+    let face = Font::display(18.);
+    let days = if cs {
+        ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
+    } else {
+        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    };
+    let label = days[usize::from(day)];
+    let dim = [0.54, 0.50, 0.43];
+    let mut x = p.text(
+        label,
+        face,
+        314. - face.width(label) - face.width(" 00:00"),
+        43.,
+        dim,
+    );
+    for c in [
+        b' ',
+        b'0' + hour / 10,
+        b'0' + hour % 10,
+        b':',
+        b'0' + minute / 10,
+        b'0' + minute % 10,
+    ]
+    .map(char::from)
+    {
+        face.draw(p.out, extent, c, [x, 43.], dim);
+        x += face.advance(c);
+    }
+    p.text(money, face, 34., 68., dim);
+    let top = panel.top - 30.;
+    p.rect([34., top, 42., 24.], [0.8148, 0.5647, 0.0284], 1.);
+    p.text("TAXI", Font::display(20.), 42., top + 19., PAPER);
+    let mut x = 84.;
+    for text in subtitle {
+        x = p.text(text, body, x, top + 17., INK)
+            + if riding && text.starts_with(':') {
+                6.
+            } else {
+                0.
+            };
+    }
+    if riding {
+        p.text(status[0], body, 34., 89., INK);
+        p.text(status[2], Font::body(13., false), 154., 89., INK);
+        p.text(status[1], body, 34., 109., INK);
+    }
+    p.rect([34., panel.top, 3., panel.bottom() - panel.top], INK, 0.25);
+    for (i, item) in items[..usize::from(panel.count)].iter().enumerate() {
+        let [l, t, r, b] = panel.button(i).map(|x| x as f32);
+        if item.destination {
+            p.rect([l, t, r - l, b - t], INK, 1.);
+        }
+        if item.cursor {
+            for y in [t, b - 2.] {
+                p.rect([l, y, r - l, 2.], ACCENT, 1.);
+            }
+            for x in [l, r - 2.] {
+                p.rect([x, t + 2., 2., b - t - 4.], ACCENT, 1.);
+            }
+        }
+        item.draw(Some(&mut p), t);
+    }
+    Some(panel)
+}
+#[test]
+fn taxi_buttons_follow_wrapped_and_reflowed_rows() {
+    let mut hud = super::State::new();
+    let rows = [
+        "TAXI   10,000 Kč    UP/DOWN   SPACE    T Close",
+        "  1  Street taxi   60 Kč + 36 Kč/km  Hail a passing cab",
+        "  2  Zipp   45 Kč + 24 Kč/km  App, drives fast",
+        "  3  Hopla   40 Kč + 26 Kč/km  App, drives fast",
+    ];
+    hud.stage_departures(DepartureBadges::taxi().clock(1, 13, 0).for_rows(4));
+    hud.update_gameplay("Václavské náměstí", &rows, 960, 640, true)
+        .unwrap();
+    let layout = hud.layout().unwrap();
+    assert_eq!(
+        layout.cell_at(190., 91.),
+        Some((1, rows[0].chars().count() - 5))
+    );
+    assert_eq!(layout.cell_at(210., 121.), Some((2, 0)));
+    assert_eq!(layout.cell_at(326., 121.), None);
+    let ride = [
+        "TAXI   9 955 Kč   Zipp   12 KM/H   Taxametr 45 Kč   X Vystoupit",
+        "Cíl: Anděl   D-PAD  A   6× rychlost",
+        "     Praha               >  * Anděl               ",
+        "     Újezd               ",
+    ];
+    let mut badge = DepartureBadges::taxi();
+    badge.taxi_place(2, 25, 25);
+    badge.cursor(2, 25, 25);
+    hud.stage_departures(badge.clock(1, 13, 0).for_rows(4));
+    hud.update_gameplay("Opletalova", &ride, 960, 640, true)
+        .unwrap();
+    let layout = hud.layout().unwrap();
+    assert_eq!(layout.cell_at(62., 160.), Some((3, 0)));
+    assert_eq!(layout.cell_at(62., 184.), Some((4, 0)));
+    assert_eq!(layout.cell_at(62., 208.), Some((3, 25)));
+    assert_eq!(layout.cell_at(62., 232.), None);
+}
