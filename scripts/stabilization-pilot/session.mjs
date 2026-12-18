@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { TraceCursor, traceSnapshot, sourceActions, compareBatch, traceVersion } from './trace.mjs';
+import { taxiProof, taxiVersion } from './taxi-checkpoint.mjs';
 import { clocks, RideObserver, followLoss } from './meter.mjs';
 import { compareCheckpoint, verifySession } from '../rust-replay-checkpoint.mjs';
 import { version, map, source, tick, session, ready, evidence, boundary,
@@ -80,9 +81,16 @@ export async function execute(config, driver, out, journey, baseline=null) {
   validate(config);
   assert.equal(config.runner,'pilot');
   if(config.replay) assert(baseline, 'missing replay receipt');
+  const taxiPrefix=config.level==='L2' && config.pilot==='taxi' && (config.variant??'journey')==='journey';
   if(baseline) {
     assert.equal(config.level,'L2');
     assert.equal(baseline.config.level,'L2','need a matched uninterrupted single-step baseline');
+    if(taxiPrefix) {
+      assert.equal(baseline.taxiCheckpointVersion,taxiVersion,'need fresh synchronized taxi control');
+      assert(baseline.completed && baseline.journeyExercised && !baseline.config.replay &&
+        baseline.receipt?.paid>0 && baseline.marks.some(m=>m.name==='before-boarding'),
+        'need uninterrupted paid control through before-boarding');
+    }
     assert.equal(baseline.version,version);
     assert.equal(baseline.traceVersion,traceVersion);
     assert.deepEqual(baseline.conditions,conditions(config));
@@ -98,6 +106,9 @@ export async function execute(config, driver, out, journey, baseline=null) {
   const log=(file,v)=>appendFileSync(join(out,file),JSON.stringify(v)+'\n');
   const summary={version,traceVersion,conditions:conditions(config),config,marks,gaps,stages,
     diagnostic:readme, outcome:unresolved,cause:unresolved, completed:false,journeyExercised:false};
+  let beforeBoardingAt=null;
+  if(taxiPrefix) Object.assign(summary,{taxiCheckpointVersion:taxiVersion,
+    method:baseline?'known-start input replay':'uninterrupted control'});
   save('manifest.json',config);
   function stageAt(name) {
     stage=name;
@@ -108,12 +119,21 @@ export async function execute(config, driver, out, journey, baseline=null) {
     assert(/^[a-zA-Z0-9_-]+$/.test(name));
     save(String(attempt++)+'-'+name+'.json',state);
     const cp=boundary(name,state,inputs,effective);
+    const proof=taxiPrefix && (name==='initial'||name==='before-boarding')?taxiProof(name,state):null;
+    if(proof) Object.assign(cp.groups,proof.groups);
     const entry={...cp,...clocks(state),worldTick:tick(state), clock:state.progress.clock,
       draws:session(state).draws, commands:inputs.length, batches, samples:effective.length};
     marks.push(entry);
     log('boundaries.jsonl',entry);
+    if(proof?.issues.length) {
+      const expected=baseline?.marks[marks.length-1]?.groups;
+      const changedGroups=expected?Object.keys(cp.groups).filter(k=>cp.groups[k]!==expected[k]):null;
+      first={stage,tick:tick(state),boundary:name,issues:proof.issues,changedGroups};
+      throw Error('unverified '+name+': '+proof.issues.join(', '));
+    }
     if(baseline && marks.length<=baseline.marks.length)
       compareCheckpoint(entry,baseline.marks[marks.length-1]);
+    if(taxiPrefix && name==='before-boarding') beforeBoardingAt=now()-started;
   };
   async function tracedCall(cmd) {
     const stepping=cmd.op==='step'||cmd.op==='pad_step';
@@ -256,7 +276,9 @@ export async function execute(config, driver, out, journey, baseline=null) {
     return call({op:'status'});
   }
   try {
-    await poll(ready,100000);
+    // Integration supplies one synchronized pre-input Status. Never poll for equality.
+    if(taxiPrefix) await call({op:'status'});
+    else await poll(ready,100000);
     summary.initial=initialProjection(s);
     if(baseline) assert.deepEqual(summary.initial,baseline.initial,'initial world differs');
     if(config.initial) assert.deepEqual(summary.initial,config.initial,'declared world differs');
@@ -278,6 +300,10 @@ export async function execute(config, driver, out, journey, baseline=null) {
     if(baseline) {
       assert(marks.length>=baseline.marks.length);
       summary.prefixCheckedThrough=baseline.marks.at(-1).name;
+      if(taxiPrefix) {
+        assert(beforeBoardingAt!==null,'before-boarding checkpoint not reached');
+        assert.deepEqual(summary.receipt,baseline.receipt,'post-checkpoint taxi outcome differs');
+      }
       assert.equal(gaps.length,0);
     }
     summary.completed=true;
@@ -299,6 +325,9 @@ export async function execute(config, driver, out, journey, baseline=null) {
     summary.metrics={padHolds,batches,effectiveFrames:effective.length,
       finalTime:s?.trams?.time?clocks(s):null,setup_ms:setup,runtime_ms:setup===null?null:total-setup,
       wall_ms:total,completedSteps:sim,commands:inputs.length,checkpoints:marks.length};
+    if(taxiPrefix) Object.assign(summary.metrics,{
+      to_before_boarding_ms:beforeBoardingAt===null?null:beforeBoardingAt-setup,
+      continuation_ms:beforeBoardingAt===null?null:total-beforeBoardingAt});
     save('result.json',summary);
   }
   return summary;
