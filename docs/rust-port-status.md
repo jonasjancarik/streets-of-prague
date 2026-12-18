@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1142 Sample declared fence decks beyond the driveable mask (18 Dec 2026)
+
+R1141A 9609a006 reached both previously stalled Nupaky spots on tile 105_21. The level-one guardrails visibly zigzagged down through the lower road in cutroad eye and third person. In cutcheck forward motion stopped at the dropped panel from ticks 114 to 204. Follow tileWorker.levelAt and map/fences by selecting the first matching declared height grid without its collision mask and using the normal ground sampler at missing heights. Mesh and physical panels share this selection. No change to road support masks. Strict checks passed. Matched retest pending.
+
 ## R1141 Share heavy vehicle admission across initial and live traffic (18 Dec 2026)
 
 R1139A cutcheck and cutroad stalled on BodyNotReady with ground ready near 105_21. Initial population queried the ordinary kit for heavy vehicles. Both initial callers and ongoing admission now require the same Rapier R2 and retained heavy bank checks. Expose pending kind in the observer. Preserve the selected draw. Strict native check passed, exact cause and beta retests pending. R1139A also completed the delayed report arrest including GPU recovery, save transfer and a Source-checked v1 migration. No qualification.

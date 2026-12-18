@@ -9,7 +9,7 @@ use std::borrow::Cow;
 type Point = [f64; 2];
 pub(crate) struct Profile<'a> {
     pub points: Cow<'a, [Point]>,
-    level: i32,
+    deck: Option<usize>,
     kind: Kind,
     posts: Vec<(Point, f64)>,
 }
@@ -62,6 +62,12 @@ impl<'a> Profile<'a> {
         ensure!(row.pts.len() <= 32768, "mapped fence survey point budget");
         let kind = Kind::from_source(&row.kind);
         let level = row.level.unwrap_or(0);
+        // tileWorker.levelAt uses the first matching height grid. A surveyed
+        // rail may extend outside the deck's driveable collision mask.
+        let deck = (level != 0)
+            .then(|| w.tiles[0].metadata.structures.iter().position(|s| s.level == level))
+            .flatten()
+            .filter(|&i| w.declared_level(i).is_some());
         let points = if kind == Kind::Hedge && level == 0 {
             let mut pts = Vec::new();
             pts.try_reserve_exact(row.pts.len())?;
@@ -71,8 +77,8 @@ impl<'a> Profile<'a> {
             Cow::Borrowed(row.pts.as_slice())
         };
         let mut posts = Vec::new();
-        if kind == Kind::GuardRail && level == 0 {
-            let upper = w.deck_fit().is_some_and(|fit| fit.crosses_underpass(&points));
+        if kind == Kind::GuardRail && deck.is_none() {
+            let upper = level == 0 && w.deck_fit().is_some_and(|fit| fit.crosses_underpass(&points));
             let height = |x, y| {
                 if upper {
                     w.capture_rail_height::<true>(x, y)
@@ -129,17 +135,16 @@ impl<'a> Profile<'a> {
         }
         Ok(Self {
             points,
-            level,
+            deck,
             kind,
             posts,
         })
     }
     pub fn height(&self, w: &World, [x, y]: Point) -> f64 {
-        if self.level != 0 {
-            let h = w.raw_level_height(x, y, self.level);
-            if h.is_finite() {
-                return h;
-            }
+        if let Some(h) = self.deck.and_then(|i| w.declared_level_sample(i, x, y))
+            && h.is_finite()
+        {
+            return h;
         }
         w.mapped_fence_height(x, y)
     }
