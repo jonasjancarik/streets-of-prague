@@ -352,6 +352,7 @@ mod tests {
             };
             let mut mesh = empty();
             let mut m = Meter {
+                work_limit: crate::land_use::WORK,
                 limit: 1024 * 1024,
                 retained: 0,
                 stats: Default::default(),

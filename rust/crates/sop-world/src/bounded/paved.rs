@@ -73,6 +73,8 @@ pub struct Stats {
     pub work: u64,
     pub work_cap: u64,
     pub parent_clip_work: Option<u64>,
+    // Portion already charged to independent native detail passes.
+    pub detail_work: u64,
     pub combined_clip_work: Option<u64>,
     pub scratch_bound: usize,
     pub phase_peak: usize,
@@ -95,6 +97,7 @@ pub(super) struct Parent {
     // Both traversals stay on the receipt and are charged to land use.
     pub clip: u64,
     pub physical: u64,
+    pub mask: u64,
     pub metadata: u64,
 }
 impl Parent {
@@ -125,8 +128,12 @@ fn source_count<'a>(tiles:impl IntoIterator<Item=&'a TileMetadata>,captured:bool
 }
 #[cfg(test)]
 fn has_source<'a>(tiles:impl IntoIterator<Item=&'a TileMetadata>,captured:bool,work:&mut u64)->Result<bool>{Ok(source_count(tiles,captured,false,work)?>0)}
-fn validate_absence(ground:&Mesh,parent_work:Option<u64>,profile:crate::ground_work::Profile,stats:&mut Stats,cancel:&dyn Fn()->bool)->Result<()>{
-    ensure!(ground.vertices.len().is_multiple_of(3)&&ground.vertices.len()<=262144,"paved complete ground bound");
+fn validate_absence(ground:&Mesh,parent_work:Option<u64>,limit:u64,stats:&mut Stats,cancel:&dyn Fn()->bool)->Result<()>{
+    // This traversal allocates no index. Preflight every triangle against
+    // the same finite validation budget, then charge and poll per face.
+    ensure!(ground.vertices.len().is_multiple_of(3)
+        && ground.vertices.len() as u64 <= WORK.saturating_sub(stats.work) / 8,
+        "paved complete ground validation bound");
     for t in ground.vertices.as_chunks::<3>().0{
         ensure!(!cancel(),"paved cancelled");
         stats.work=stats.work.checked_add(24).context("paved absence validation work overflow")?;
@@ -134,7 +141,7 @@ fn validate_absence(ground:&Mesh,parent_work:Option<u64>,profile:crate::ground_w
         ensure!(t.iter().flat_map(|v|v.position).all(f32::is_finite),"paved finite ground");
     }
     ensure!(!cancel(),"paved cancelled");
-    ensure!(parent_work.unwrap_or(0).checked_add(stats.work).is_some_and(|w|w<=profile.limit()),"paved absence same Source work profile");
+    ensure!(parent_work.unwrap_or(0).checked_add(stats.work).is_some_and(|w|w<=limit),"paved absence same Source work profile");
     Ok(())
 }
 // Land-use pages include aerial asphalt in Source order, before
@@ -202,7 +209,7 @@ impl World {
             phase_admitted = true;
             let mut output = Mesh::default();
             ensure!(
-                ground.vertices.len().is_multiple_of(3) && ground.vertices.len() <= 262144,
+                ground.vertices.len().is_multiple_of(3),
                 "paved complete ground bound"
             );
             receipt.stats.source_triangles = ground.vertices.len() / 3;
@@ -213,11 +220,23 @@ impl World {
                 // actual ground under the existing Source and20M bounds, keep
                 // its full parent count, and explicitly publish only absence.
                 receipt.stats.work_cap=WORK;
-                validate_absence(ground,parent_work,b.ground_work,&mut receipt.stats,cancel)?;
+                if let Some(p) = parent {
+                    let profile = b.ground_work;
+                    let cap = profile.aggregate(self.render_spacing.is_some(), p.physical != 0);
+                    let total = p.clip.checked_add(p.metadata).context("paved parent overflow")?;
+                    ensure!(total <= cap, "paved parent work");
+                    if cap > profile.limit() {
+                        receipt.stats.detail_work = p.clip.checked_sub(p.mask).context("paved detail passes")?;
+                    }
+                    validate_absence(ground,Some(total),cap,&mut receipt.stats,cancel)?;
+                } else {
+                    validate_absence(ground,None,b.ground_work.limit(),&mut receipt.stats,cancel)?;
+                }
                 receipt.source_absent=true;
                 receipt.stats.bytes=crate::pavement_laying::mesh_bytes(&output);
                 return Ok(output);
             }
+            ensure!(ground.vertices.len() <= 262144, "paved ground index bound");
             let work_cap = parent.map_or(Ok(WORK), |p| p.allowance(b.ground_work))?;
             receipt.stats.work_cap = work_cap;
             ensure!(receipt.stats.work < work_cap, "paved source roster work limit");
@@ -499,7 +518,7 @@ mod tests {
     #[test]
     fn separate_capture_keeps_native_and_per_pass_limits() -> Result<()> {
         use crate::ground_work::Profile::{NativeFullCityCache49 as Native,Shared};
-        let p = Parent { clip:132_367_225, physical:61_000_000, metadata:1_000_000 };
+        let p = Parent { clip:132_367_225, mask:60_000_000, physical:61_000_000, metadata:1_000_000 };
         assert_eq!(p.allowance(Shared)?, 0);
         assert_eq!(p.allowance(Native)?, WORK);
         assert_eq!(Parent{physical:0,..p}.allowance(Native)?, 0);
@@ -558,18 +577,18 @@ mod tests {
         let words=|m:&Mesh|m.vertices.iter().flat_map(|v|v.position.into_iter().chain(v.normal).chain(v.color).chain(v.uv)).map(f32::to_bits).collect::<Vec<_>>();
         let original=words(&ground);
         let profile=crate::ground_work::Profile::NativeFullCityCache49;
-        validate_absence(&ground,Some(108_318_832),profile,&mut stats,&||false)?;
+        validate_absence(&ground,Some(108_318_832),profile.limit(),&mut stats,&||false)?;
         assert_eq!(stats.work,work+24);assert_eq!(original,words(&ground));
         assert!(has_source([&tile],false,&mut 0)?,"parking remains eligible on the original noncaptured path");
         tile.areas.entry("square_setts".into()).or_default().push(vec![vec![[0.,0.],[1.,0.],[0.,1.]]]);
         assert!(has_source([&tile],true,&mut 0)?,"real eligible Source input must never take absence path");
         assert_eq!(remaining_work(Some(108_318_832)),0);assert_eq!(remaining_work(Some(99_000_000)),1_000_000);assert_eq!(remaining_work(None),WORK);
-        assert!(validate_absence(&ground,Some(108_318_832),profile,&mut Stats::default(),&||true).is_err());
+        assert!(validate_absence(&ground,Some(108_318_832),profile.limit(),&mut Stats::default(),&||true).is_err());
         ground.vertices[0].position[0]=f32::NAN;
-        assert!(validate_absence(&ground,None,profile,&mut Stats::default(),&||false).is_err());
+        assert!(validate_absence(&ground,None,profile.limit(),&mut Stats::default(),&||false).is_err());
         ground.vertices[0].position[0]=0.;ground.vertices.pop();
-        assert!(validate_absence(&ground,None,profile,&mut Stats::default(),&||false).is_err());
-        assert!(validate_absence(&Mesh::default(),Some(profile.limit()+1),profile,&mut Stats::default(),&||false).is_err());
+        assert!(validate_absence(&ground,None,profile.limit(),&mut Stats::default(),&||false).is_err());
+        assert!(validate_absence(&Mesh::default(),Some(profile.limit()+1),profile.limit(),&mut Stats::default(),&||false).is_err());
         let mut exhausted=WORK;assert!(has_source([&tile],true,&mut exhausted).is_err());
         Ok(())
     }

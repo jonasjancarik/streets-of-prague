@@ -266,6 +266,7 @@ pub struct Budget {
     pub prior_work: u64,
 }
 struct Meter<'a> {
+    work_limit: u64,
     limit: usize,
     retained: usize,
     stats: Stats,
@@ -285,13 +286,13 @@ impl Meter<'_> {
             .checked_add(n)
             .context("land work overflow")?;
         ensure!(
-            self.stats.work + self.stats.prior_work <= WORK,
+            self.stats.work + self.stats.prior_work <= self.work_limit,
             "land shared work limit"
         );
         Ok(())
     }
     fn left(&self) -> u64 {
-        WORK - self.stats.prior_work - self.stats.work
+        self.work_limit - self.stats.prior_work - self.stats.work
     }
 }
 fn bounds(p: impl Iterator<Item = [f64; 2]>) -> [f64; 4] {
@@ -354,6 +355,7 @@ mod cover_tests {
                 ("worn_edge".into(), vec![square(x)]),
             ]);
             let mut meter = Meter {
+                work_limit: WORK,
                 limit: PREPARATION_BYTES,
                 retained: PREPARATION_BYTES,
                 stats: Stats { prior_work, ..Default::default() },
@@ -417,13 +419,19 @@ pub fn prepare(
     budget: Budget,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
+    // Carry only the actual extra operations already admitted by the
+    // separate ground passes. They cannot buy more land-use operations.
+    let detail = world.paved.as_ref().map_or(0, |p| p.stats.detail_work);
+    let work_limit = WORK.checked_add(detail).context("land detail work overflow")?;
     ensure!(
         world.tiles.len() == 1
+            && budget.prior_work >= detail
             && budget.preparation_bytes <= PREPARATION_BYTES
-            && budget.prior_work < WORK,
+            && budget.prior_work < work_limit,
         "land actual tile/budget"
     );
     let mut meter = Meter {
+        work_limit,
         limit: budget.preparation_bytes,
         retained: budget.retained_bytes,
         stats: Stats {

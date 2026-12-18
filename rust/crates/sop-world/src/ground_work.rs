@@ -77,6 +77,19 @@ mod tests {
     }
 }
 impl Profile {
+    // A native detail rebuild runs the original physical pass, then
+    // display masking and refinement. Each keeps its own finite quota.
+    // Shared builds and single-pass recipes retain their original total.
+    pub(crate) const fn aggregate(self, _detail: bool, _physical: bool) -> u64 {
+        match self {
+            Self::Shared => self.limit(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::NativeFullCityCache49 if _detail => self.limit() * if _physical { 3 } else { 2 },
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::NativeFullCityCache49 => self.limit(),
+        }
+    }
+
     pub const fn limit(self) -> u64 {
         match self {
             Self::Shared => 150_000_000,

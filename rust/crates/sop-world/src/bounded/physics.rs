@@ -909,7 +909,9 @@ impl World {
         if coordinates&&witness_enabled{let raw=crate::streaming::checked_bytes([crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.road),out.road_parts_bytes(),crate::pavement_laying::mesh_bytes(&out.kerb)])?;let (sealed,work)=witness.finish(picture.bytes().checked_sub(raw.checked_add(fixed).context("render ground witness final siblings")?).context("render ground witness final overlap")?,cancel)?;out.witness=Some(sealed);witness_work=work;}
         out.witness_work=witness_work;
         out.work=work.checked_add(render_work).and_then(|n|n.checked_add(witness_work)).context("ground combined render work overflow")?;
-        ensure!(out.work<=work_limit,"ground combined render work limit");
+        let aggregate = profile.aggregate(quality, false);
+        ensure!(render_work <= work_limit && out.work <= aggregate,
+            "ground combined render work limit: mask={work}, refine={render_work}, witness={witness_work}, total={}, limit={aggregate}", out.work);
         Ok(out)
     }
 }

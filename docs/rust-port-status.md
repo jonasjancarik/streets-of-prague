@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1171 Account separately for native survey and display passes near the Castle (18 Dec 2026)
+
+R1167A T15 service stopped at 18151 after three stops. Refuse birth waited for 52_66 with an explicit 4/8 display upgrade rejected by the aggregate ground work ceiling. Keep the 200M native operation ceiling per physical, masking and display refinement phase, include witness cost in the aggregate, and preserve the original shared ceiling. Validate an empty effective paving roster directly against the 20M validation budget, without requiring the unused paving index. Keep the index bound for real paving. Carry actual separate detail work through the land-use meter while charging all prior work. Production beta 52_66 focused regression passed with complete physical IR, 273,050,848 prior clip operations, 278,007,027 before land and 139,770,363 land operations. Does not verify live publication, frame pacing, or tram completion. R1162A landmark input and R1158A police holds remain distinct.
+
 ## R1170 Keep physical retaining walls independent of terrain detail (18 Dec 2026)
 
 R1167A metertrip reported exact StepWall differences for 59_61 and 58_60. The display tessellation was feeding its own cuts into the physical triangles. Preserve and charge the original physical lattice stations (or TIN fallback). Emit the same ordered faces without a second display mesh, then drape visible walls over the selected terrain. No replacement guard or contact change for the default path. Focused beta regression passed both tiles against default at 4/8, 2/8 and 1/8 including all layers and degeneracies. Live replacement, contact and visual checks pending.

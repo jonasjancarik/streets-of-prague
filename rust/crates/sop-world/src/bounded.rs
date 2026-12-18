@@ -719,7 +719,8 @@ impl World {
                 let render_work=ground.work;
                 physical_only_work = physical_work;
                 ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
-                ensure!(ground.work<=budget.ground_work.limit(),"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,budget.ground_work.limit(),ground.mask_work,ground.refine_work);
+                let aggregate=budget.ground_work.aggregate(world.render_spacing.is_some(),physical_work!=0);
+                ensure!(ground.work<=aggregate,"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,aggregate,ground.mask_work,ground.refine_work);
                 Some(ground)
             } else {
                 None
@@ -763,7 +764,7 @@ impl World {
             }
             let area_live=crate::pavement_laying::sum_bytes([actual_pavement_siblings,world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&terrain),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes()),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]).map_err(|e|anyhow::anyhow!("{e:?}"))?;
             let parent = captured_ground.as_ref().map(|g| paved::Parent {
-                clip: g.clip_work(), physical: physical_only_work, metadata: g.witness_work,
+                clip: g.clip_work(), mask: g.mask_work, physical: physical_only_work, metadata: g.witness_work,
             });
             let (areas,receipt)=world.paved_areas(pavement_budget,area_live,source_ground,&terrain,parent,&||source_cancel.is_some_and(|f|f()));
             ensure!(!matches!(receipt.error,Some(paved::Error::Cancelled)),"paved area cancelled");

@@ -158,6 +158,7 @@ fn fine_samples_lower_only_adjacent_points_strictly_inside_box_padding() {
         labels: None,
     };
     let mut meter = Meter {
+        work_limit: crate::land_use::WORK,
         limit: 4096,
         retained: 4096,
         stats: Stats::default(),
