@@ -13,6 +13,7 @@ async function pad(c, button) {
 
 export function riding(s, id, wallet, destination) {
   assert.equal(s.taxi.state,'Riding');
+  assert(s.taxi.agent?.id,'Riding without a controlled cab');
   assert.deepEqual(s.taxi.agent.id,id);
   assert.equal(s.taxi.agent.firm,'Zipp');
   assert.equal(s.taxi.agent.fare,fare(s.taxi.metres));

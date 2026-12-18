@@ -7,7 +7,9 @@ These sidecar runners leave the original journeys, assertions and failed receipt
 From the repository root with Node 24, run the following. Substitute the absolute paths of completed receipt directories.
 
 ```powershell
-node --test --test-concurrency=1 scripts/stabilization-pilot/pilot.test.mjs scripts/stabilization-pilot/trace.test.mjs
+node --test --test-concurrency=1 scripts/stabilization-pilot/pilot.test.mjs scripts/stabilization-pilot/trace.test.mjs scripts/stabilization-pilot/loss.test.mjs scripts/stabilization-pilot/benchmark.test.mjs
+node scripts/stabilization-pilot/audit.mjs pilotloss <R1180A-pilottaxi-directory>
+node scripts/stabilization-pilot/audit.mjs lostcab <R1177A-lostcab-directory>
 node scripts/stabilization-pilot/audit.mjs pilottaxi <pilottaxi-directory>
 node scripts/stabilization-pilot/audit.mjs meterletna <meterletna-directory>
 node scripts/stabilization-pilot/audit.mjs letnaretry <letnaretry-directory>
@@ -16,7 +18,7 @@ node scripts/stabilization-pilot/audit.mjs meterpointer <meterpointer-directory>
 node scripts/stabilization-pilot/audit.mjs castlerun <castlerun-directory>
 ```
 
-The offline tests use synthetic transcripts and a minimal numerical receipt fixture. They exercise each adapter and check downstream settlement, closure, reload and arrival independently. The six historical audits are specific to the receipts in the assessment below. They require no player or modules from npm. They cannot establish a successful journey.
+The offline tests use synthetic transcripts and a minimal numerical receipt fixture. They exercise each adapter and check downstream settlement, closure, reload and arrival independently. The eight historical audits are specific to the receipts in the assessment below. They require no player or modules from npm. They cannot establish a successful journey.
 
 ## Live capability gate
 
@@ -99,3 +101,14 @@ R1177A `pilottaxi-1797617594462` exposed an L1 test defect. At world step 353 th
 Trace format `sop-pilot-batches/1` records each attempt in `batch-trace.jsonl`. Keep the prior logs and use a new uninterrupted L2 reference. A record contains the command index, effective sample offset, last completed frame and RNG, status RNG, owner stamps and pending frame. `trace-divergence.jsonl` records the first invalid batch or retained input, including prior and observed boundaries. A complete batch still requires identical final control and status RNG. On a partial batch a different valid state requires explicit pre-solve R2 or post-solve Refuse ownership and matching clocks. Other owners need independent evidence before generalizing the check.
 
 Retry the same control and only the remaining count. A hold never adds an effective sample. L2 checks every native attempt and includes the original activation once in the TypeScript semantic tape. The next completed frame must cover the outstanding substeps and cannot rewind the retained RNG. No checkpoints inside pending frames. For other ambiguous holds, request an opt-in observer field that identifies the retained frame, service owner, epoch, world step and last fully completed RNG boundary, including zero-completion replies. A matched uninterrupted continuation, full fare, ordinary-world qualification and robustness still require separate runs.
+
+
+## Missing cab while Riding
+
+R1180A pilottaxi-1797619221391 stopped at world step 6050, frame 5627. Taxi 73:2 was loose and the current order no longer had a controlled agent. The original observation dereferenced a null id. That is a test defect. This receipt ends before the free-exit outcome can be checked. Contact with tram 133 part 2 does not establish cause.
+
+The separate R1177A lostcab-1797618775968 receipt recorded its own ownership loss, a held Off observation at 6050 with zero completed controls and a confirmed unchanged wallet at 6051. The source calls leave(false) when the cab leaves Traffic during a ride. The two runs have different builds and RNG states. No later state from one may be used to complete the other.
+
+The pilot saves ownership-loss.json before continuing. It keeps the prior controlled cab, matching slot and generation, contacts, loose poses and following samples in loss-observations.json. Inspect first-after-loss.json, after-loss.jsonl, the final failed-state.json and the traced commands together. A retained input finishes first. Subsequent observations use single neutral frames through the ordinary traced adapter, bounded by three completed frames, sixty attempts and a six-second polling deadline. A held notice alone is provisional. Missing evidence, a wallet change, a reappearing agent or an unexpected exit stays unresolved. Every such attempt ends as an incomplete paid journey. No change to checkpoint validation, trip thresholds or full-world requirements.
+
+See [benchmark.md](./benchmark.md) for paired measurement and exclusion rules.

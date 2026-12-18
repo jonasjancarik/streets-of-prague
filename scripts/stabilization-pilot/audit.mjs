@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { clocks, crashEvidence } from './meter.mjs';
+import { clocks, crashEvidence, ownershipLoss, lossSample } from './meter.mjs';
 import { requireStatus } from './session.mjs';
-import { inspectBatch } from './trace.mjs';
+import { inspectBatch, traceSnapshot } from './trace.mjs';
 import { traceRows } from './oracle.mjs';
 import { observeTramShift } from '../rust-tram-shift-check.mjs';
 import { approach, distance, evidence, tick, normal, unresolved, source, map, version } from './oracle.mjs';
@@ -20,6 +20,41 @@ export function audit(kind,dir) {
     originalWallMs:result.elapsed,setupMs:null,matchedReplay:false,qualification:false,
     actualRng:last.random_streams??null,draws:last.settings.graphics.population.random_draws,
     controlsComplete:false,receipt:result.error.split('\n')[0]};
+  if(kind==='pilotloss'||kind==='lostcab') {
+    // All observations must belong to this receipt. Never fill gaps from a
+    // different build, even if an actor number and world step happen to agree.
+    const pilot=kind==='pilotloss';
+    const previous=read(pilot?'trial/5-destination':'choice-state');
+    const loss=read(pilot?'trial/failed-state':'ownership-loss');
+    const kerb=read(pilot?'trial/2-kerb':'kerb-state');
+    const check=s=>{
+      assert.equal(s.native_build.commit,last.native_build.commit);
+      assert.equal(s.random_streams.place_entropy,loss.random_streams.place_entropy);
+      requireStatus(s);
+    };
+    [previous,loss,kerb].forEach(check);
+    assert.deepEqual(kerb.taxi.agent.id,previous.taxi.agent.id);
+    assert.equal(previous.taxi.destination,0);
+    const report=ownershipLoss(previous,loss,kerb.progress.money);
+    assert(report.loss.loose && report.before.controlled && !report.loss.controlled);
+    if(pilot) {
+      assert.match(result.error,/null .*id/);
+      assert.deepEqual(loss,last);
+    } else {
+      const first=read('first-off'),post=read('post-loss');
+      const held=inspectBatch(first,traceSnapshot(loss));
+      assert.equal(held.prefix,'r2');
+      assert.equal(held.rows.length,0);
+      [first,post].forEach(s=>{check(s);lossSample(report,s);});
+      assert(first.trams.time.pending && !post.trams.time.pending && report.freeExit);
+    }
+    return {...base,level:'L1',exercised:'riding with selected destination, no payment',
+      testFailure:pilot?'test defect':null,id:report.id,observedLoss:clocks(loss),
+      lossRng:report.loss.rng,contacts:report.loss.contacts?.map(c=>c.key),
+      following:report.following.map(s=>[s.worldSteps,s.realFrames,s.held,s.taxi.state]),
+      outcome:report.outcome,cause:report.cause,freeExitObserved:report.freeExit,
+      paidJourney:false,next:report.nextCheck};
+  }
   if(kind==='pilottaxi') {
     const lines=file=>readFileSync(join(dir,'trial',file+'.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
     const failed=read('trial/failed-state'), prior=lines('events').at(-1);
