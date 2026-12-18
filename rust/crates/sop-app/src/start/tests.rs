@@ -192,6 +192,10 @@ fn expanded_start_rows_match_every_direct_hit_in_both_languages() {
                 let lines=s.portrait_rows(true);
                 assert!(lines.iter().all(|l|l.chars().count()<=WIDTH));
                 assert!(lines[ROWS-1].starts_with("L "));
+                assert_eq!(lines[ROWS-2], match lang {
+                    Lang::En => "CLICK AN OPTION - ESC CLOSE",
+                    Lang::Cs => "VYBERTE MOŽNOST KLIKNUTÍM - ESC ZAVŘÍT",
+                });
                 let mut ids=std::collections::BTreeSet::new();
                 let mut rows=Vec::new();
                 for row in 0..ROWS {

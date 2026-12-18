@@ -66,6 +66,9 @@ fn menu_cover(out: &mut Vec<Vertex>, width: u32, height: u32, right: f32, bottom
 
 pub(super) fn metrics(width: u32, height: u32) -> (f32, f32, f32) {
     let (w, h) = (width as f32, height as f32);
+    if w <= 0.8 * h {
+        return (0.05 * w, 0.05 * h, 0.17 * w);
+    }
     let u = (w * if w>=0.8*h && w<=1.5*h {0.007}else{0.005625}).min(h * 0.01);
     let slack = (h - 100. * u).max(0.);
     (0.05 * w, 6. * u + 0.25 * slack, 13. * u)
