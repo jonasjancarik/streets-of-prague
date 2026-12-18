@@ -72,6 +72,14 @@ impl<'a> Profile<'a> {
         };
         let mut posts = Vec::new();
         if kind == Kind::GuardRail && level == 0 {
+            let upper = w.deck_fit().is_some_and(|fit| fit.crosses_underpass(&points));
+            let height = |x, y| {
+                if upper {
+                    w.capture_rail_height::<true>(x, y)
+                } else {
+                    w.mapped_fence_height(x, y)
+                }
+            };
             let count = |p: &[Point]| {
                 kind.sections_for_length(hypot2(p[1][0] - p[0][0], p[1][1] - p[0][1]))
             };
@@ -87,7 +95,7 @@ impl<'a> Profile<'a> {
                 }
                 for j in usize::from(!posts.is_empty())..=n {
                     let a = boundary(p[0], p[1], j, n);
-                    posts.push((a, w.mapped_fence_height(a[0], a[1])));
+                    posts.push((a, height(a[0], a[1])));
                 }
             }
             for reverse in [false, true] {
@@ -107,7 +115,7 @@ impl<'a> Profile<'a> {
                         continue;
                     }
                     for side in [-0.6, 0.6] {
-                        let h = w.mapped_fence_height(
+                        let h = height(
                             x - side * (y - v) / len,
                             y + side * (x - u) / len,
                         );

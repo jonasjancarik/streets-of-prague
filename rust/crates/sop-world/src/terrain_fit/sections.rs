@@ -42,7 +42,26 @@ impl Fit {
         }
         Ok(())
     }
-    pub(super) fn sections_at(&self, q: Query, h: f64) -> f64 {
+    // tileWorker selects the upper sampler for the entire barrier, including
+    // adjacent posts and both lateral probes used to repair a steep step.
+    pub(crate) fn crosses_underpass(&self, points: &[[f64; 2]]) -> bool {
+        self.sections.iter().filter(|p| p.underpass).any(|p| {
+            points.windows(2).any(|pair| {
+                let [u, v] = pair[0];
+                let dx = pair[1][0] - u;
+                let dy = pair[1][1] - v;
+                let len = hypot2(dx, dy);
+                if len == 0. || (dx * p.dx + dy * p.dy).abs() > 0.5 * len {
+                    return false;
+                }
+                let t = ((p.x - u) * dx + (p.y - v) * dy) / (len * len);
+                (0.0..=1.0).contains(&t)
+                    && hypot2(p.x - u - dx * t, p.y - v - dy * t) < 1.
+            })
+        })
+    }
+
+    pub(super) fn sections_at<const UPPER: bool>(&self, q: Query, h: f64) -> f64 {
         let Query {
             x,
             y,
@@ -69,6 +88,9 @@ impl Fit {
             (0_f64, 0_f64, 0_f64, 0_f64, 0_f64);
         for &i in self.section_cells.at(x, y, 8.) {
             let p = &self.sections[i];
+            if UPPER && p.underpass {
+                continue;
+            }
             let (u, v) = (x - p.x, y - p.y);
             let d = u * p.dx + v * p.dy;
             if d.abs() >= 6. {
@@ -193,5 +215,51 @@ impl Fit {
         }
         let agreement = hypot2(xx, xy) / total;
         h + (0.4 + 0.6 * agreement) * amount / total * blend * 0.44 * (sum / total / 0.44).tanh()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cut() -> Fit {
+        let mut fit = Fit::default();
+        fit.sections.push(Section {
+            x: 10., y: 10., dx: 1., left: 3., right: 3.,
+            z: 182., underpass: true, ..Default::default()
+        });
+        fit.index_sections().unwrap();
+        fit
+    }
+
+    #[test]
+    fn guardrail_crossing_checks_orientation_projection_and_strict_distance() {
+        let fit = cut();
+        let crosses = |a, b| fit.crosses_underpass(&[a, b]);
+        assert!(crosses([10., 4.], [10., 16.]));
+        assert!(crosses([10., 10.], [10., 16.]));
+        assert!(crosses([10., 16.], [10., 10.]));
+        assert!(!crosses([10., 10.01], [10., 16.]));
+        assert!(!crosses([10., 10.], [10., 10.]));
+        assert!(!crosses([4., 10.], [16., 10.]));
+        assert!(!crosses([8., 8.], [12., 12.]));
+        assert!(crosses([10.999, 4.], [10.999, 16.]));
+        assert!(!crosses([11., 4.], [11., 16.]));
+        assert!(fit.crosses_underpass(&[[0., 4.], [10., 4.], [10., 16.]]));
+        assert!(!Fit::default().crosses_underpass(&[[10., 4.], [10., 16.]]));
+    }
+
+    #[test]
+    fn upper_guardrail_omits_only_the_recovered_cut() {
+        let mut fit = cut();
+        let q = Query { x: 10., y: 10., side: None, reference: 180., bounds: [0., 0., 30., 30.] };
+        assert_eq!(fit.sections_at::<false>(q, 7.), 2.);
+        assert_eq!(fit.sections_at::<true>(q, 7.), 7.);
+        fit.sections[0].underpass = false;
+        fit.sections[0].shared = true;
+        fit.sections[0].z = 186.;
+        assert!(!fit.crosses_underpass(&[[10., 4.], [10., 16.]]));
+        assert_eq!(fit.sections_at::<true>(q, 7.), 6.);
+        assert_eq!(fit.sections_at::<false>(q, 7.), 6.);
     }
 }

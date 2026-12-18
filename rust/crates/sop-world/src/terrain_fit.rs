@@ -212,7 +212,10 @@ impl Fit {
         }
         Ok(())
     }
-    pub(crate) fn at(
+    pub(crate) fn at(&self, tin: &Tin, x: f64, y: f64, side: Option<u8>, reference: f64, h: f64) -> f64 {
+        self.surface_at::<false>(tin, x, y, side, reference, h)
+    }
+    pub(crate) fn surface_at<const UPPER: bool>(
         &self,
         tin: &Tin,
         x: f64,
@@ -245,7 +248,7 @@ impl Fit {
             let h = self
                 .approaches
                 .at(p, h, self.terrace().map(|t| t.label), &raw);
-            self.joined(p, self.sections_at(p, h))
+            self.joined(p, self.sections_at::<UPPER>(p, h))
         };
         let road = |p: Query| match (&self.street, &self.road_grades) {
             (Some(g), Some(rows)) => g.sample(rows, || local(p), [p.x, p.y], 0, p.side, reference),

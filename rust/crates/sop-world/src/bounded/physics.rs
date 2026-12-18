@@ -482,12 +482,15 @@ impl World {
     /// edge, including authored wall/kerb offsets outside that edge. Never use
     /// raw_ground_on's legacy outside-world zero for a captured source face.
     pub(super) fn capture_base_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
+        self.capture_surface::<false>(x, y, side)
+    }
+    fn capture_surface<const UPPER: bool>(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
         let tile = &self.tiles[0];
         let h = self.grades.sample(
             &tile.metadata.magistrala,
             || self.surveyed(x, y, side, || {
                 if let Some(tin)=&self.tin
-                    && let Some(height)=tin.sample(x,y,side,self.index.reference()) {
+                    && let Some(height)=tin.sample_surface::<UPPER>(x,y,side,self.index.reference()) {
                     return height;
                 }
                 self.terrain_samplers.first().map_or(f64::NAN, |s| {
@@ -510,7 +513,10 @@ impl World {
         self.landing_base(x,y,side,h)
     }
     pub(crate) fn capture_height(&self, x: f64, y: f64) -> f64 {
-        self.capture_base_on(x, y, None)
+        self.capture_rail_height::<false>(x, y)
+    }
+    pub(crate) fn capture_rail_height<const UPPER: bool>(&self, x: f64, y: f64) -> f64 {
+        self.capture_surface::<UPPER>(x, y, None)
             - self
                 .kerbs
                 .as_ref()

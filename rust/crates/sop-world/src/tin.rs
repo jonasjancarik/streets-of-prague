@@ -696,8 +696,11 @@ impl Tin {
             .map(|(t, _)| match (&self.fit,self.labels[t]){(Some(f),0)=>f.label(x,y),(_,label)=>label})
     }
     pub fn sample(&self, x: f64, y: f64, side: Option<u8>, reference: f64) -> Option<f64> {
+        self.sample_surface::<false>(x, y, side, reference)
+    }
+    pub(crate) fn sample_surface<const UPPER: bool>(&self, x: f64, y: f64, side: Option<u8>, reference: f64) -> Option<f64> {
         let h=self.raw_sample(x,y,side,reference)?;
-        Some(self.fit.as_ref().map_or(h,|f|f.at(self,x,y,side,reference,h)))
+        Some(self.fit.as_ref().map_or(h,|f|f.surface_at::<UPPER>(self,x,y,side,reference,h)))
     }
     pub(crate) fn raw_sample(&self,x:f64,y:f64,side:Option<u8>,reference:f64)->Option<f64>{
         if !x.is_finite() || !y.is_finite() {

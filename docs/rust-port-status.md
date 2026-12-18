@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1140 Keep crossing guardrails on the recovered upper surface (18 Dec 2026)
+
+Source tileWorker and map/fences select the upper sampler for a whole level-zero guardrail when a segment crosses an underpass section within one metre and the absolute directional projection is at most half its length. Both post heights and lateral repair probes now use the same fitted terrain without underpass sections. Standing mesh and physical panels consume the shared span profile. Parallel rails, explicit decks, landing railings, ordinary fences and hedges keep their existing paths. The pinned beta survey has recovered sections in 105_21 and 124_25 but no qualifying level-zero crossing among 14,595 tiles. Runtime upper-span contact alignment remains unobserved. R1139A 38527ea5 exercised the delayed Start reveal, Czech Setup, paused device recovery, inland walking and paid P2 through 17,347 ticks. The historical police replay reached one star after a delayed witness report, which the immediate-heat observer rejected. Tracker follow-up reviewed 52 previously uncertain entries, with nine wider unknowns remaining. No qualification.
+
 ## R1139 Fade Start controls on the Source poster clock (18 Dec 2026)
 
 R1138A betaclose switched to Czech, entered Setup, dismissed the note via ×, visited all three views, changed weather, left Pause, zoomed and panned the map and returned to play. Earlier controls appeared ahead of the title. Apply the half-second delay and half-second CSS ease from the first displayed poster frame with immediate reduced-motion visibility. The same candidate reached two rail arrivals on one ticket, bus 176 at Kobrova and visible tram 12 toward Újezd. All four runs exited cleanly. The 55 filtered HUD and motion tests and strict native and wasm checks passed. Repeat entrance timing and scaled views. Wider device and gameplay gates remain.
