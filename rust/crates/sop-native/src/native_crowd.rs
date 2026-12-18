@@ -929,6 +929,20 @@ impl NativeCrowd {
             .enumerate()
             .map(|(i, a)| (a.id(), a.person(), self.held[i]))
     }
+    /// Retry the one pre-solve query without replaying a movement, a
+    /// spawn choice or the wider roster. Resolve the generation again.
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn retry_contact_floor(&mut self, id: CityActorId, point: [f64;2], world: &impl Ground) -> Result<bool,NetworkError> {
+        let coverage = self.source_coverage()?;
+        let (p, _) = self.contact_person(id).ok_or(NetworkError::Invalid("retained pedestrian identity"))?;
+        if [p.x,p.y] != point { return Err(NetworkError::Invalid("retained pedestrian position")); }
+        let Some(floor) = source_support(world,p,coverage.as_deref())? else { return Ok(false); };
+        let row = self.indices[id.slot() as usize] as usize;
+        *self.core.people_mut()[row].support_mut() = floor;
+        self.held[row] = false;
+        self.rebuild_people();
+        Ok(true)
+    }
     pub(crate) fn contact_person(&self, id: CityActorId) -> Option<(&Person, bool)> {
         let i = *self.indices.get(id.slot() as usize)? as usize;
         let actor = self.core.people().get(i).filter(|p| p.id() == id)?;
@@ -1092,12 +1106,15 @@ fn source_support(ground: &impl Ground, p: &Person, coverage:Option<&sop_world::
     }
     Ok(Some(support))
 }
+pub(crate) fn support_bounds([x,y]:[f64;2])->[[f64;2];2] {
+    [[x - 8., y - 8.], [x + 8., y + 8.]]
+}
 fn source_support_ready(ground:&impl Ground,point:[f64;2],coverage:Option<&sop_world::streaming::Coverage>)->bool {
     if coverage.is_some_and(|c|c.at(point).is_none()) { return false; }
     let [x, y] = point;
     // A prepared rectangle includes the centre and all eight perimeter probes.
     // On sparse map edges only the original point rules can establish support.
-    if ground.ready_region([[x - 8., y - 8.], [x + 8., y + 8.]]) { return true; }
+    if ground.ready_region(support_bounds(point)) { return true; }
     if !ground.ready(x, y) { return false; }
     for dx in [-8., 0., 8.] {
         for dy in [-8., 0., 8.] {

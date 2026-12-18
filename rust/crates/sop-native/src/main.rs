@@ -4198,7 +4198,7 @@ impl App {
             // main.ts samples touch.active just before inCar.update. A
             // retained Rapier prefix must not resample it on a page retry.
             self.game.car.set_touch_driver(self.game.driving && self.street_touch.enabled());
-            if self.options.rapier_r2 {self.r2_prefix=Some(native_r2_host::Prefix{epoch:self.scene_epoch,dt,controls:ctl,support:None});}
+            if self.options.rapier_r2 {self.r2_prefix=Some(native_r2_host::Prefix{epoch:self.scene_epoch,dt,controls:ctl,support:None,person_floor:None});}
             ctl
         };
         #[cfg(not(feature="rapier-physics"))]
@@ -13775,10 +13775,18 @@ impl ApplicationHandler<Event> for App {
                         .map(|a|crate::native_physics::actors::legacy_car_consumer_region(&a.vehicle().car)
                             .map_err(|e|anyhow::anyhow!("actual retained Traffic consumer footprint: {e:?}"))));
                     #[cfg(not(feature="rapier-physics"))]
-                    let consumer_regions=[];
+                    let consumer_regions=std::iter::empty();
+                    // An R2-relevant pedestrian can be outside camera demand.
+                    // Keep the exact pedestrian floor alongside all car queries.
+                    #[cfg(feature="rapier-physics")]
+                    let consumer_regions = consumer_regions.chain(
+                        self.r2_prefix.filter(|p| p.epoch == self.scene_epoch)
+                            .and_then(|p| p.person_floor)
+                            .map(|(_, point)| Ok(Some(native_crowd::support_bounds(point))))
+                    );
                     // A car search extends 52m on each side. The ordinary
                     // passenger target only requests 24m and is speculative.
-                    let consumer_regions=consumer_regions.into_iter().chain(self.missions.iter()
+                    let consumer_regions=consumer_regions.chain(self.missions.iter()
                         .map(|m|m.car_placement_bounds().map_err(anyhow::Error::from)))
                         .chain(self.shared_bikes.iter().map(|book| Ok(book.stock_support())));
                     if let Some(point)=self.car_areas.take_place_query() {

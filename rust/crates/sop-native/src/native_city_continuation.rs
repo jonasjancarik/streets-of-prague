@@ -9,6 +9,7 @@ pub(crate) struct Prefix{
     pub dt:f64,
     pub controls:sop_core::driving::Controls,
     pub support:Option<crate::native_physics::driver::AdmissionSupport>,
+    pub person_floor: Option<(sop_core::city_identity::CityActorId, [f64; 2])>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {

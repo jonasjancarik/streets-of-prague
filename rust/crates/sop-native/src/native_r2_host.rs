@@ -548,6 +548,18 @@ impl App {
         if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,&ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
         if let Some(refuse)=self.refuse.owner.as_deref_mut()&&let Some(reason)=refuse.append_r2(&mut input,&self.physics,epoch,&near,&world)?{hold!(reason);}
         let _r2_people=crate::native_cpu_phase("r2_people");
+        if let Some((id,point))=self.r2_prefix.and_then(|p|p.person_floor) {
+            let crowd=self.city_crowd.as_mut().context("retained pedestrian owner missing")?;
+            if !crowd.retry_contact_floor(id,point,&world)? {hold!("actual_person_support");}
+            self.r2_prefix.as_mut().unwrap().person_floor=None;
+        }
+        macro_rules! person_floor {
+            ($id:expr,$p:expr) => {{
+                self.r2_prefix.as_mut().context("pedestrian floor outside R2 prefix")?
+                    .person_floor=Some(($id,[$p.x,$p.y]));
+                hold!("actual_person_support");
+            }};
+        }
         if let Some(crowd) = &self.city_crowd {
             let query_limit=input.crowd_query_limit(ridden_plan.len());
             let mut civilian_proxies=0;
@@ -559,7 +571,7 @@ impl App {
                     let radius=match people.primitive(p.state==sop_core::crowd::State::Down,p.animation){
                         Primitive::Capsule{radius,..}|Primitive::Cylinder{radius,..}=>radius,Primitive::Box{half,offset}=>half[0].hypot(half[2])+offset[0].hypot(offset[2]),
                     }+p.vx.hypot(p.vy)*native_physics_dt();
-                    if self.physics.r2_person_unknown_relevant(epoch,id,[p.x,p.y],radius)? {hold!("actual_person_support");}
+                    if self.physics.r2_person_unknown_relevant(epoch,id,[p.x,p.y],radius)? {person_floor!(id,p);}
                     continue;
                 };
                 let candidate=Snapshot {
@@ -569,7 +581,7 @@ impl App {
                     velocity:[p.vx,0.,-p.vy],angular_velocity:[0.;3],mass:0.,
                 };
                 if !self.physics.r2_person_proxy_relevant(epoch,&candidate)? {continue;}
-                if held {hold!("actual_person_support");}
+                if held {person_floor!(id,p);}
                 civilian_proxies+=1;
                 if civilian_proxies>query_limit {hold!("actual_local_crowd_query_capacity");}
                 input.push(candidate).map_err(|e|anyhow::anyhow!("R2 person capacity: {e:?}"))?;

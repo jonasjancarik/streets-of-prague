@@ -249,6 +249,33 @@ mod tests {
         assert_eq!(crowd.contact_people().next().unwrap().0,id);
         let (p,held)=crowd.contact_person(id).expect("new full ID must resolve before next Source support exists");
         assert!(!held&&p.support.height==Some(0.));
+        #[cfg(feature="rapier-physics")]
+        {
+            struct Missing;
+            impl Ground for Missing {
+                fn height(&self, _:f64, _:f64) -> f64 { panic!("no invented floor") }
+                fn solid(&self, _:f64, _:f64) -> bool { false }
+                fn ready(&self, _:f64, _:f64) -> bool { false }
+            }
+            let point = [p.x,p.y];
+            let revision = crowd.contact_revision(id);
+            let steps = crowd.step_sequence();
+            let draws_before = draws.get();
+            crowd.prepared = false;
+            crowd.prepare_frame(&Missing).unwrap();
+            assert!(crowd.contact_person(id).unwrap().1);
+            assert!(!crowd.retry_contact_floor(id,point,&Missing).unwrap());
+            assert!(crowd.retry_contact_floor(id,[point[0]+1.,point[1]],&Floor).is_err());
+            assert!(crowd.contact_person(id).unwrap().1);
+            assert!(crowd.retry_contact_floor(id,point,&Floor).unwrap());
+            let (same,held) = crowd.contact_person(id).unwrap();
+            assert!(!held);
+            assert_eq!(same.support.height,Some(0.));
+            assert_eq!([same.x,same.y],point);
+            assert_eq!(crowd.contact_revision(id),revision);
+            assert_eq!(crowd.step_sequence(),steps);
+            assert_eq!(draws.get(),draws_before);
+        }
         assert_eq!(crowd.poses()[0].id,id);
         assert!(crowd.pre_traffic().iter().any(|p|p.id==id));
         assert!(crowd.source_support_region().is_some());

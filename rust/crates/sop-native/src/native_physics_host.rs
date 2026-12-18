@@ -125,6 +125,8 @@ impl App {
         status["actor_anchor"]=serde_json::json!(if self.player_vehicle.original_present(){"original_vehicle"}else if self.player_vehicle.city_id().is_some(){"owned_city_vehicle"}else{"walker"});
         #[cfg(feature="rapier-physics")]
         {status["held_source_prefix"]=self.r2_prefix.is_some_and(|p|p.epoch==self.scene_epoch).into();
+        status["person_floor"]=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch)
+            .and_then(|p|p.person_floor.map(|(id,point)|serde_json::json!({"epoch":p.epoch,"id":id,"point":point,"bounds":crate::native_crowd::support_bounds(point)}))).into();
         status["source_consumer_support"]=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support.filter(|s|s.cpu_only()).map(|s|serde_json::json!({"epoch":p.epoch,"id":s.id,"region":s.region,"cpu_only":true}))).into();}
         status["io"]=self.streaming.as_ref().map(|s|s.physics_io_status()).into();
         #[cfg(feature="rapier-physics")]

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1186 Request the retained pedestrian floor before another R2 solve (18 Dec 2026)
+
+L1 samplepilottram-1797623597337 stalled on actual_person_support t21644 after four stops, 444 observations in 59.789s, held prefix with no CPU support request. Confirmed game retry gap. Exact pedestrian unobserved. Verify same ID, floor request, next solve and remaining stop on rebuilt candidate. Retain scene, full actor identity and query position. Stream its 8 m terrain window alongside vehicle demand, retry the same support sample and refresh the held flag before proxy admission. Observe physics.person_floor during the hold. Release native clippy with warnings denied and shared wasm check passed. The focused scatter test passed with missing ground, position mismatch, recovery and unchanged steps, revision and draws. Native test binary warns about test-only tram helpers. L1 game retest pending. All ordinary-start gates remain open.
+
 ## R1185 Admit active collection trucks to the physical traffic solve (18 Dec 2026)
 
 L1 platnerpilot-1797623053626 terminated t2762 at 162.85m metered. Truck 66:5 in bin round lacked physical ownership, region invalid at 225.98 m/s. Confirmed admission gap, speed spike origin unresolved. Compare next solve and retained working stops after rebuild. Native and shared admission now keep bin rounds in the next sole R2 solve after sealed birth, including working stops outside the ordinary camera square. No change to physical bounds. Staged constructor test previously expected zero draws on release. Running ce295e034 network.ts on traffic.json with r=0.5 confirmed three Route.extend draws (b, c, d) following edge and station. Require exactly those and none during holds. Two refuse tests and returning patrol passed.
