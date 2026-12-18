@@ -370,10 +370,11 @@ impl State {
         }else{
             build((&mut self.vertices, &mut self.advances), lines, (width, height), &plan, transit, bars, marks);
         }
-        if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len()-self.dock.map_or(0,OfferDock::count));}
+        let painted_rows = self.board.map_or(lines.len(), |board| board.occupied_rows);
+        if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,painted_rows-self.dock.map_or(0,OfferDock::count));}
         if placement.is_none(){destinations::append(&mut self.vertices,self.edges);}
         if placement.is_none()&&let Some(title)=self.title{
-            let rows = lines.len() + self.feedback.rows(width);
+            let rows = painted_rows + self.feedback.rows(width);
             if title.banner.is_some(){notice::append(&mut self.vertices,title,width,height,rows);}
             else{district::append(&mut self.vertices,title,width,height,rows);}
         }

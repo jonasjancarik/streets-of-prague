@@ -7,6 +7,7 @@ pub(super) const PAPER: [f32;3] = [0.007,0.004,0.00368];
 #[derive(Clone,Copy,Debug)]
 pub struct Board {
     base: usize,
+    pub(super) occupied_rows: usize,
     right: f32,
     tram: bool,
     prompt: Option<[f32;4]>,
@@ -67,7 +68,9 @@ pub(super) fn paint(
     if let Some([below,n])=action {
         if below as usize + prompt_row != 11 || !(text.starts_with("E ")||text.starts_with("X ")){return None;}
         let (command,tail)=text.split_once("   ").unwrap_or((text,""));
-        if command.chars().count()!=n as usize || command.len()<3 {return None;}
+        // Transit publishes the whole row so compact layouts retain the
+        // wait key. Here the board paints that suffix above the departures.
+        if text.chars().count()!=n as usize || command.len()<3 {return None;}
         instruction=tail;
         let label=Font::body(16.,false);
         let w=60.+width(&command[2..],label);
@@ -192,5 +195,8 @@ pub(super) fn paint(
         p.text(&command[2..],Font::body(16.,false),x+44.,y+26.,INK);
         [x,y,x+w,y+44.]
     });
-    Some(Board{base,right,tram,prompt})
+    // Feedback starts at y = 18 + 20 * rows. Clear the painted shadow,
+    // including the 28 px departure rows rather than the logical line count.
+    let occupied_rows = (20 + 155 + 28 * n).div_ceil(20);
+    Some(Board{base,right,tram,prompt,occupied_rows})
 }

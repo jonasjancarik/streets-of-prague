@@ -273,6 +273,10 @@ fn strike(stop:bool,signal_speed:Option<f64>,gantry: bool, lidicka: Option<(f64,
         descriptor: &post,
     }];
     let before = scene.status().shape_reservation_bytes;
+    let centre = post.centre();
+    let walker = Some([centre[0], -centre[2]]);
+    assert!(matches!(scene.prepare_sign_posts(1, &[], &wanted, walker,
+        Work::prepare(&cache, &scope, &scratch).unwrap()), Err(Error::ForeignSource)));
     scene
         .prepare_sign_posts(
             1,
@@ -287,6 +291,12 @@ fn strike(stop:bool,signal_speed:Option<f64>,gantry: bool, lidicka: Option<(f64,
     assert!(scene.props[0].row.is_none());
     assert_eq!(scene.status().shape_reservation_bytes, before + 2048);
     let body = scene.props[0].body;
+    if !scene.can_retire_sign_post(1, &post, walker).unwrap() {
+        scene.prepare_sign_posts(1, &[], &wanted, walker,
+            Work::prepare(&cache, &scope, &scratch).unwrap()).unwrap().publish();
+        assert_eq!(scene.props[0].body.body, body.body);
+        assert_eq!(scene.status().shape_reservation_bytes, before + 2048);
+    }
     let shape = scene.backend.world.colliders[body.collider]
         .shape()
         .as_compound()

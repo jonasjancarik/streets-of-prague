@@ -1,6 +1,9 @@
 use super::*;
 use std::sync::Weak;
-pub const MAX_PACKED: usize = 65536;
+// Overhead draws a base and a canopy for each tree. The beta B line
+// already has 40,525 trees resident before the next view is published.
+// Include both poses in the retained buffer and its upload reservation.
+pub const MAX_PACKED: usize = 2 * 65_536;
 const MAX_TILES: usize = 128;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -641,6 +644,7 @@ mod tests {
         input.detail=true;input.canopy=false;assert!(frame.prepare(input,&mut |v|v(&world))?);
         let street=frame.status.parts;assert_eq!(street[8],kinds[2]);assert_eq!(street[9],kinds[3]);
         input.canopy=true;assert!(frame.prepare(input,&mut |v|v(&world))?);assert_eq!(frame.status.parts,street);assert!(!frame.status.canopy_shown);
+        assert!(packed_count(40_525, 0, false, true)? <= MAX_PACKED);
         assert!(packed_count(MAX_PACKED/2+1,0,false,true)?>MAX_PACKED);
         for kind in 0..10{assert_eq!(super::super::casts_shadow(kind,false),kind<6);assert_eq!(super::super::casts_shadow(kind,true),kind<6||kind==8);}
         assert_eq!(Arc::strong_count(&world),owners,"quality keeps no World pins");

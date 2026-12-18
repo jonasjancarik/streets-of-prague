@@ -17,7 +17,8 @@ pub const GPU_RETAINED_BYTES:u64=roots::BYTES as u64+assets::GPU_BYTES+900984+so
 /// 32B mip uniforms, is smaller than the bounded once-per-render pose upload.
 pub const GPU_QUEUE_BYTES:u64=roots::BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
 pub const GPU_ALLOWANCE_BYTES:u64=GPU_RETAINED_BYTES+GPU_QUEUE_BYTES;
-const _:()=assert!(GPU_RETAINED_BYTES<=16*1024*1024&&GPU_ALLOWANCE_BYTES<512*1024*1024);
+const RETAINED_LIMIT: u64 = 24 * 1024 * 1024;
+const _:()=assert!(GPU_RETAINED_BYTES<=RETAINED_LIMIT&&GPU_ALLOWANCE_BYTES<512*1024*1024);
 use anyhow::{Context, Result, ensure};
 pub use frame::{Input, Status};
 use sop_world::models::standing_trees::{PreparedTrees,wood::PreparedWood};
@@ -212,7 +213,7 @@ impl crate::Renderer {
                 + source.indices().len() * 4
                 + frame::MAX_PACKED * size_of::<frame::Packed>()
                 + FRAME_BYTES + sop_world::models::standing_trees::wood::GPU_BYTES) as u64;
-        ensure!(bytes == GPU_RETAINED_BYTES && bytes <= 16 * 1024 * 1024, "standing retained GPU cap/invoice");
+        ensure!(bytes == GPU_RETAINED_BYTES && bytes <= RETAINED_LIMIT, "standing retained GPU cap/invoice");
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let leaves_picture=self.picture(&pixels.leaves,[1536,512],true)?;

@@ -369,11 +369,15 @@ impl Scene {
                 .props
                 .iter()
                 .find(|p| of(p).is_some_and(|old| old.same_actor(lamp)));
-            if retained
-                .is_some_and(|p| p.detached && of(p).is_some_and(|old| Arc::ptr_eq(&old, lamp)))
+            // The swept retirement check can pin a standing post after
+            // its birth tile has left the physics window. Keep that exact
+            // already validated body across unrelated additions, just as
+            // for a detached post. Never admit or rebind from a stale row.
+            if let Some(p) = retained
+                && of(p).is_some_and(|old| Arc::ptr_eq(&old, lamp))
+                && (p.detached || (!sources.iter().any(|s| Arc::ptr_eq(s.descriptor, lamp))
+                    && !self.can_retire_sign_post(epoch, lamp, walker)?))
             {
-                // An unchanged detached authority may outlive its birth tile.
-                // A new descriptor/ticket still authenticates below.
                 continue;
             }
             let source = sources
