@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1150 Budget the actual R2 tram contact array alongside graph joins (18 Dec 2026)
+
+R1148A 739aa528 eastclick-1797598600977 reached arrest at 14094. Station placement removed the car without the prior wheel fault. At 14435 the transfer failed preparing scatter with 198332061 of 202531740 graph bytes in use. The full-city profile now adds exactly the fixed R2 tram × host car contact storage to the legacy plus worker and World allowances. The same allocation still charges the graph and each prior bound remains enforced. Strict native Clippy and shared wasm passed. Updated the coexistence test but have not run it. Station return and subsequent streaming require replay. No qualification.
+
 ## R1149 Use the portrait dialogue layout and original type roles (18 Dec 2026)
 
 R1147A cabfare briefing showed undersized text and the frame behind the body. Follow index.html .dlg rules for the Bebas Neue name, IBM Plex Mono dialogue, compact viewport, right-aligned key and line wrapping. Keep the actual portrait and action owner. 60 HUD tests including desktop and compact captions, strict native Clippy and shared wasm passed. Matched screenshots, long conversations, touch and gameplay remain open. R1148A eastclick obs23 places its arrow below the card. Job offers still switch to compact text. No qualification.

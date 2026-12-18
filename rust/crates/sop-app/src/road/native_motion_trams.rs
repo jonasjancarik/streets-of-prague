@@ -134,6 +134,11 @@ pub(super) struct Cursor {
     foreground: bool,
     retry: Option<Key>,
 }
+// Additional persistent contacts beyond the ordinary event array. Both
+// the full-city budget and the actual allocation use this same capacity.
+const RIGID_PAIRS: usize = MAX_TRAMS * contact_capacity::HOST_CAR_BODIES;
+pub const RIGID_PAIR_BYTES: usize = RIGID_PAIRS * std::mem::size_of::<Contact>();
+
 impl NativeMotion {
     pub fn prepare_trams(&mut self, budget: &sop_core::network::GraphBudget) -> Result<(), Error> {
         self.prepare_tram_events(budget, self.limits.events)
@@ -142,9 +147,8 @@ impl NativeMotion {
         &mut self,
         budget: &sop_core::network::GraphBudget,
     ) -> Result<(), Error> {
-        let capacity = MAX_TRAMS
-            .checked_mul(contact_capacity::HOST_CAR_BODIES)
-            .and_then(|n| n.checked_add(self.limits.events))
+        let capacity = RIGID_PAIRS
+            .checked_add(self.limits.events)
             .ok_or(Error::Limit)?;
         self.prepare_tram_events(budget, capacity)
     }

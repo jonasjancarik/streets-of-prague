@@ -153,6 +153,7 @@ mod tests {
   let pin=map.retained_bytes().unwrap()+2*std::mem::size_of::<usize>();
   let limit=navigation_memory::full_city_bytes(pin).unwrap();
   let native=GraphBudget::new(sop_core::network::GraphLimits{bytes:limit,..Default::default()});
+  let pairs=native.reserve_memory(sop_app::road_motion::trams::RIGID_PAIR_BYTES).unwrap();
   let retained=native.reserve_memory(LIVE+total).unwrap();
   assert!(budget.reserve_memory(navigation_memory::WORKER_BYTES+pin).is_ok(),"released legacy owners were really refunded");
   let worker=native.reserve_memory(navigation_memory::WORKER_BYTES+pin).unwrap();
@@ -164,7 +165,7 @@ mod tests {
   let mut drive=sop_core::network::DriveGraph::with_budget(native.clone());let mut walk=sop_core::network::WalkGraph::with_budget(native.clone());
   let before=native.usage().bytes;let d=drive.add_batch(input.drive).unwrap();let w=walk.add_batch(input.walk).unwrap();let peak=native.usage().bytes;
   eprintln!("Native Graph real53_58 publication: map_pin={pin}, configured_limit={limit}, complete_waiting_upper={total}, simultaneous_peak={peak}, new_graph={}B; Cache+Graph_category_upper={}B",peak-before,2usize*1024*1024*1024+limit);
-  assert!(peak<=limit);let remaining=native.reserve_memory(limit-peak).unwrap();assert!(native.reserve_memory(1).is_err());assert_eq!(native.usage().bytes,limit);drop(remaining);assert_eq!(native.usage().bytes,peak);drop(world);drop(worker);assert_eq!(native.usage().bytes,LIVE+total+peak-before);
+  assert!(peak<=limit);let remaining=native.reserve_memory(limit-peak).unwrap();assert!(native.reserve_memory(1).is_err());assert_eq!(native.usage().bytes,limit);drop(remaining);assert_eq!(native.usage().bytes,peak);drop(world);drop(worker);drop(pairs);assert_eq!(native.usage().bytes,LIVE+total+peak-before);
   let escaped=drive.edges()[0].clone();drive.release(d).unwrap();walk.release(w).unwrap();drop((drive,walk));drop(retained);assert!(native.usage().bytes>0,"escaped real edge keeps its old Graph invoice");drop(escaped);assert_eq!(native.usage().bytes,0);
 
  }
