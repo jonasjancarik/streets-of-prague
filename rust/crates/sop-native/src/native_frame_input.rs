@@ -43,6 +43,7 @@ pub(super) struct Pending {
     edges: [Option<Edge>; 8],
 }
 impl Pending {
+    pub(super) fn any(&self) -> bool { self.edges.iter().any(Option::is_some) }
     // A quick tap can end before the retained press can ring. Still ring
     // once, but never start a repeating crowd pulse after the release.
     pub(super) fn release_bells(&mut self) {

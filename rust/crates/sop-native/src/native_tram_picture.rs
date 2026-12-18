@@ -45,6 +45,7 @@ fn kind(k: Kind) -> usize {
     }
 }
 impl Pictures {
+    pub(crate) fn published(&self) -> u64 { self.published }
     pub fn new(
         source: &PreparedTrams,
         lines: &[std::sync::Arc<sop_core::trams::Line>],

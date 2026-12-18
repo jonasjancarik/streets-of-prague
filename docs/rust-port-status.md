@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1189 Bound the silent replay startup observation (18 Dec 2026)
+
+L1 both Bozděchova map selections arrived and cleared the pin at ticks 2965 and 2966 with two plans each. Both queried again at tick 164. The earlier retained-route obstruction remains unresolved. Initial picture counts differed 55/50, draws diverged at frame 2537 and throttle at 2870. Excluded pair. Ordinary menu to streets through 194 steps and separate UI tour through nine exited cleanly. Mixer capture failed during authenticated neighbor-height preparation at tick 50. Retest the original sequence with bounded capture readiness and compare the actual sound controls. L2 harness 69 offline tests passed. Diagnostic native startup now targets a real publication count, drains worker events and reports committed session draw order by immediate call site. Shared adapters can group multiple consumers. Pending live proof at Platnéřská before boarding and comparison through paid exit. No direct snapshot or speedup.
+
+The opt-in startup observer requires replay tracing, a fixed civil instant and a scripted silent streaming player. It holds redraws for worker completion and stops at the requested actual tram publication, with a 150 s timeout after activation. Read-only startup Status avoids a poll-induced extraction. Independent receipts must still match physical installation, actor and input ownership, navigation generations, clock and real RNG order. No production scheduling or game rule changes. R1188A 828d91227 beta-1fc762a18d6a samplepilotfoot-1797630086010, samplepairedfoot-1797630202385, ordinary-1797630306179, settingsmix-1797630352973, ui-1797630398885. R1189 pilot 094be4f68.
+
 ## R1188 Keep completed walking guidance across navigation revisions (18 Dec 2026)
 
 R1187A e0c2d3baf / 9ba310874e09a7a41f5277ed41eabce007248966a443c208b8d7605a9d8ada6b. Full beta-1fc762a18d6a, L1 seed 11, 133200. No qualification or speed claim.

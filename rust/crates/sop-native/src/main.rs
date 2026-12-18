@@ -684,6 +684,10 @@ struct Options {
     /// Include controls and session checkpoints for bounded silent input replays.
     #[arg(long, requires_all=["scripted","mute","test_port"])]
     test_replay_trace: bool,
+    /// Stop the silent replay pump at an exact real tram publication before first input.
+    #[arg(long, requires_all=["test_replay_trace","test_initial_time_ms","test_render_hz","trams","stream"],
+          value_parser=clap::value_parser!(u16).range(1..=4096))]
+    test_startup_publications: Option<u16>,
     /// Robustness runs only. Never accepted by an ordinary player launch.
     #[arg(long, requires_all=["scripted","mute","test_port","test_replay_trace"],
           value_parser=clap::value_parser!(u32).range(1..2147483647))]
@@ -755,8 +759,11 @@ fn parse_graphics_choice(value:&str)->Result<sop_app::persistence::graphics::Cho
 }
 impl Options {
     fn initial_session_random(&self) -> sop_core::random::SessionRandom {
-        self.test_session_seed.map_or_else(Default::default, |seed|
-            sop_core::random::SessionRandom::from_seed(seed).expect("validated session seed"))
+        let rng = self.test_session_seed.map_or_else(Default::default, |seed|
+            sop_core::random::SessionRandom::from_seed(seed).expect("validated session seed"));
+        if self.test_startup_publications.is_some() {
+            rng.with_trace(sop_world::asset_hash::sha256)
+        } else { rng }
     }
     fn drawn_graphics(&self,inputs:&sop_app::persistence::graphics::Effective)->sop_app::persistence::graphics::Effective{
         let mut drawn=*inputs;
@@ -1438,6 +1445,8 @@ struct App {
     scripted_queue_poll: native_scripted_batch::QueuePolling,
     scripted_pad_clock: native_scripted_batch::PadClock,
     replay_controls: Option<Controls>,
+    replay_start: Option<Instant>,
+    replay_epoch: Option<u32>,
     injected_stall: bool,
 }
 fn valid_controls(input: &Controls) -> bool {
@@ -11539,7 +11548,32 @@ impl App {
             gpu.renderer.source_simple_queue_waiting_on_gpu(),gpu.renderer.device_loss().is_lost(),self.options.test_queue_redraw));
         self.scripted_queue_poll.record(poll_only)
     }
+    fn replay_boundary(&self) -> Option<(u64,u64,bool)> {
+        let target = u64::from(self.options.test_startup_publications?);
+        if self.start.screen.is_open() || self.menu_loading || self.startup_pending()
+            || self.started.is_none() { return None; }
+        let count = self.tram_service.owner.as_ref().map_or(0, |o| o.pictures.published());
+        let busy = self.physics.pending_jobs() != 0
+            || self.streaming.as_ref().is_some_and(|s| s.replay_workers_busy());
+        Some((target, count, busy))
+    }
+
+    fn replay_start_ready(&self, target:u64, count:u64, busy:bool) -> bool {
+        count == target && !busy && self.physics.ready() && self.presentation_frame_ready
+            && self.streaming.as_ref().is_some_and(|s|s.filtering_quiescent()
+                && s.cache.counts().required_missing == 0)
+    }
+
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
+        if let Some((target, count, busy)) = self.replay_boundary()
+            && !matches!(&command,Command::Status|Command::Shutdown|Command::Metrics)
+        {
+            if !self.replay_start_ready(target,count,busy) {
+                return serde_json::json!({"error":"replay startup boundary not ready"});
+            }
+            self.replay_epoch = Some(self.scene_epoch);
+            self.options.test_startup_publications = None;
+        }
         self.latch_scripted_product_error();
         // A command may arrive before the next redraw after actual destruction.
         // Retire the observed device before capture/refresh or any upload.
@@ -11603,6 +11637,10 @@ impl App {
             value["first_person_settings"] = self.first_person_status();
             value["start_screen"] = self.start_screen_status();
             value["random_streams"] = self.random_stream_status();
+            if let Some((target,count,busy)) = self.replay_boundary() {
+                let ready = self.replay_start_ready(target,count,busy);
+                value["replay_startup"] = serde_json::json!({"target":target,"published":count,"workers_busy":busy,"ready":ready});
+            }
             if self.options.test_replay_trace {
                 if let Some(traffic) = self.city_traffic.as_ref()
                     && let Some(cab) = self.taxi.agent(traffic)
@@ -11632,6 +11670,27 @@ impl App {
             }
             value["controls_help"] = self.controls_help.status();
             value["pointer_ui"]=self.pointer_status();
+            if let Some(digest) = self.random.draw_digest() {
+                use std::fmt::Write as _;
+                let mut hex = String::with_capacity(64);
+                for byte in digest { write!(&mut hex, "{byte:02x}").unwrap(); }
+                let pending = self.tram_service.frame_pending() || self.frame_edges.any()
+                    || self.r2_prefix.is_some() || self.city_continuation.is_some()
+                    || value["pointer_ui"]["pressed"] != false;
+                let owner = if !self.input_focused { "unfocused" }
+                    else if self.pad.using_pad() { "pad" }
+                    else if self.start.screen.is_open() { "start" }
+                    else if self.game.paused { "pause" }
+                    else { "scripted" };
+                value["replay_checkpoint"] = serde_json::json!({
+                    "version":1,"epoch":self.scene_epoch,
+                    "start_synchronized":self.replay_epoch==Some(self.scene_epoch) || value["replay_startup"]["ready"]==true,
+                    "world_steps":self.tram_service.completed_world_steps(),
+                    "real_frames":value["trams"]["time"]["real_frames"],
+                    "draw_order_sha256":hex,"session_draws":self.random.draws(),
+                    "input_owner":owner,"pending_input":pending
+                });
+            }
             value["source_links"]=self.source_links.status();
             value["native_build"]=native_build_identity::value();
             value["native_feedback"]=serde_json::json!({"exported":self.feedback.exported,"bytes":self.feedback.bytes,"attachment_extent":[self.feedback.width,self.feedback.height],"page":native_feedback::PAGE,"hosted_import_qualified":false,"submitted_by_native":false});
@@ -11925,6 +11984,9 @@ impl App {
         event_loop: &ActiveEventLoop,
         mut status_timing: Option<&mut native_scripted_batch::StatusTiming>,
     ) -> serde_json::Value {
+        // A replay startup poll must observe the last real extraction. Even a
+        // zero-dt refresh publishes a picture, making network latency an input.
+        let observe_start = matches!(&command, Command::Status) && self.options.test_startup_publications.is_some();
         // Scope preflight precedes any input/Step mutation, including malformed
         // present JSON. Its full refusal still runs ordinary Status refresh(0).
         if let Command::Step{dt,input,count,product_foot_guard:Some(raw),..}=command{
@@ -12472,7 +12534,7 @@ impl App {
         }
         self.maybe_autosave();
         let status_refresh_at=status_timing.as_ref().map(|_|Instant::now());
-        self.refresh(camera_dt);
+        if !observe_start { self.refresh(camera_dt); }
         if let (Some(timing),Some(started))=(status_timing.as_deref_mut(),status_refresh_at){timing.refresh=Some(started.elapsed());}
         if let Some(dt) = audio_dt {
             self.update_audio_frame(dt);
@@ -13534,6 +13596,16 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if let Some((target,count,busy)) = self.replay_boundary() {
+                    let since = self.replay_start.get_or_insert_with(Instant::now);
+                    if since.elapsed() > Duration::from_secs(150) || count > target {
+                        self.fail(event_loop,format!("replay startup missed boundary {count}/{target}, workers busy={busy}"));
+                        return;
+                    }
+                    // Yield to real worker completions without pumping another
+                    // demand pass or advancing any simulation or picture clock.
+                    if busy || count == target { return; }
+                }
                 let mut redraw = self.profiler.redraw();
                 self.hold_manual_quality_pause();
                 // Poll delivers the actual callback even when an idle lost
@@ -14451,6 +14523,12 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
             }
+            if let Some((target,count,busy)) = self.replay_boundary()
+                && (busy || count == target)
+                && self.replay_start.is_some_and(|at|at.elapsed() <= Duration::from_secs(150)) {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(8)));
+                return;
+            }
             if let Some(hz) = self.options.test_render_hz {
                 // Optional detail work must not turn a scripted presentation
                 // limit into FIFO rendering. Actual required pages/lifecycle
@@ -14951,6 +15029,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         scripted_queue_poll: Default::default(),
         scripted_pad_clock: Default::default(),
         replay_controls: None,
+        replay_start: None,
+        replay_epoch: None,
         injected_stall: false,
         options,
         runtime,
@@ -15398,6 +15478,27 @@ mod startup_tests {
         }
         assert_eq!(Options::try_parse_from(["sop-native"]).unwrap().profile_population_time_ms, None);
     }
+    #[test]
+    fn startup_observer_tracks_only_committed_session_consumers() {
+        let args = ["sop-native","--scripted","--mute","--test-port","17001",
+                    "--test-replay-trace","--trams","--stream","--test-initial-time-ms","1796731200000",
+                    "--test-render-hz","60","--test-startup-publications","1024"];
+        let initial = Options::try_parse_from(args).unwrap().initial_session_random();
+        let mut plain = Options::try_parse_from(["sop-native"]).unwrap().initial_session_random();
+        assert_eq!(plain.draw_digest(),None);
+        let mut forks = [initial; 2];
+        let expected = plain.draw();
+        for r in &mut forks { assert_eq!(r.draw(),expected); }
+        assert_eq!(forks[0].draw_digest(),forks[1].draw_digest());
+        let mut other = initial;
+        assert_eq!(other.draw(),expected);
+        assert_ne!(other.draw_digest(),forks[0].draw_digest());
+        assert_ne!(initial.draw_digest(),forks[0].draw_digest());
+        for omitted in ["--test-replay-trace","--scripted","--mute","--trams","--stream"] {
+            assert!(Options::try_parse_from(args.into_iter().filter(|a|*a!=omitted)).is_err());
+        }
+    }
+
     #[test]
     fn robustness_seed_requires_a_traced_silent_observer() {
         let args = ["sop-native","--scripted","--mute","--test-port","17001",

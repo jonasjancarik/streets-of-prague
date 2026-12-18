@@ -950,6 +950,16 @@ impl Streaming {
     /// or retire before an image-sampler transaction can start. CPU-only jobs
     /// are compatible: their later GPU preparation reads the accepted request.
     pub(super) fn filtering_quiescent(&self)->bool{self.uploads.is_empty()&&!self.upgrades.active()}
+    // Only wait on work that returns via the event loop. An upgrade with
+    // a candidate still needs real redraws for its GPU upload and commit.
+    pub(super) fn replay_workers_busy(&self) -> bool {
+        self.cache.counts().pending_jobs != 0 || !self.physics_jobs.is_empty()
+            || self.upgrades.worker_running() || self.optional_source_jobs() != 0
+            || self.wires.pending_jobs() != 0 || self.shades.pending_jobs() != 0
+            || self.tram_rails.pending_jobs() != 0 || self.tram_bed.pending_jobs() != 0
+            || self.water.pending_jobs() != 0 || self.navigation.pending_metadata_jobs() != 0
+    }
+
     pub(super) fn optional_source_jobs(&self) -> usize {
         self.close
             .pending_jobs()
