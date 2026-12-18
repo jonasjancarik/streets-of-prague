@@ -23,7 +23,18 @@ pub(crate) fn write_map_label(row: &mut String, name: &str) {
     }
     let suffix = name.rfind(" · ").map_or("", |i| &name[i..]);
     let suffix = if suffix.chars().count() <= LIMIT / 2 { suffix } else { "" };
-    row.extend(name.chars().take(LIMIT - 3 - suffix.chars().count()));
+    let mut chars = name.chars();
+    row.extend(chars.by_ref().take(LIMIT - 3 - suffix.chars().count()));
+    // If the cut lands inside a Czech letter, omit the complete letter
+    // instead of displaying its unaccented base before the ellipsis.
+    let mark = |c: char| matches!(c, '\u{301}' | '\u{30c}' | '\u{30a}');
+    if chars.next().is_some_and(mark) {
+        while let Some(c) = row.pop() {
+            if !mark(c) {
+                break;
+            }
+        }
+    }
     row.push_str("...");
     row.push_str(suffix);
 }
@@ -64,6 +75,31 @@ fn map_labels_keep_the_district_and_fit_the_existing_row_budget() {
     assert_eq!(row, format!("{}...", "🚋".repeat(61)));
     write_map_label(&mut row, &"Č".repeat(64));
     assert_eq!(row, "Č".repeat(64));
+    assert_eq!(row.capacity(), 256);
+}
+
+#[test]
+fn map_label_never_splits_a_czech_letter_at_the_prefix_cut() {
+    let mut row = String::with_capacity(256);
+    let district = " · Háje";
+    let prefix = "a".repeat(53);
+    for letter in ["r\u{30c}", "a\u{301}", "u\u{30a}"] {
+        let name = format!("{prefix}{letter}abcd{district}");
+        write_map_label(&mut row, &name);
+        assert_eq!(row, format!("{prefix}...{district}"));
+
+        // The entire decomposed letter fits one cell earlier.
+        let name = format!("{}{letter}abcd{district}", "a".repeat(52));
+        write_map_label(&mut row, &name);
+        assert_eq!(row, format!("{}{letter}...{district}", "a".repeat(52)));
+        assert_eq!(row.chars().count(), 64);
+    }
+
+    // A 33-cell suffix falls back to the ordinary 61-cell prefix.
+    // The first mark fits, but the second would be omitted.
+    let name = format!("{}r\u{30c}\u{301} · {}", "Ř".repeat(59), "Ž".repeat(30));
+    write_map_label(&mut row, &name);
+    assert_eq!(row, format!("{}...", "Ř".repeat(59)));
     assert_eq!(row.capacity(), 256);
 }
 
