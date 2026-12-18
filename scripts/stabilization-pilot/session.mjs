@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { compareCheckpoint, verifySession } from '../rust-replay-checkpoint.mjs';
+import { version, map, source, tick, session, ready, evidence, traceRows, boundary,
+  digest, unresolved, normal, firstDifference } from './oracle.mjs';
+
+const readme = 'Diagnostic evidence only. No qualification or hidden-state restore.';
+const now = () => performance.now();
+export function validate(config) {
+  assert.equal(config.map,map);
+  assert.equal(config.source,source);
+  assert.equal(config.seed,11,'R1176 only supports city seed 11');
+  assert(['taxi','tram','foot'].includes(config.pilot));
+  assert(['L1','L2','L3','L4'].includes(config.level));
+  for (const k of ['build','start','environment','actors','profile','scenario','clock'])
+    assert(config[k] != null && config[k] !== '', 'missing ' + k);
+  assert(Number.isFinite(config.clock));
+  assert.equal(config.isolatedProfile,true,'requires a disposable isolated save profile');
+  assert.equal(config.ordinaryStart,true);
+  assert(Array.isArray(config.suppressed));
+  if(config.level!=='L1') assert.equal(config.suppressed.length,0);
+  assert(config.level==='L2'||!config.replay);
+}
+
+// Adapter lifecycle, port ownership, map proof and game lock stay with integration.
+export async function execute(config, driver, out, journey, baseline=null) {
+  validate(config);
+  if(config.replay) assert(baseline, 'missing replay receipt');
+  if(baseline) {
+    assert.equal(config.level,'L2');
+    assert.equal(baseline.version,version);
+    assert.deepEqual(baseline.conditions,conditions(config));
+    assert(!baseline.gaps.length && baseline.marks.length>0, 'incomplete replay baseline');
+  }
+  mkdirSync(out); // exclusive run directory, never overwrite a failed receipt
+  const started=now(), inputs=[], effective=[], marks=[], gaps=[], stages=[];
+  let s, first=null, setup=null, stage='initial', attempt=0, sim=0;
+  const save=(file,v)=>writeFileSync(join(out,file),JSON.stringify(v)+'\n',{flag:'wx'});
+  const log=(file,v)=>appendFileSync(join(out,file),JSON.stringify(v)+'\n');
+  const summary={version,conditions:conditions(config),config,marks,gaps,stages,
+    diagnostic:readme, outcome:unresolved,cause:unresolved, completed:false};
+  save('manifest.json',config);
+  function stageAt(name) {
+    stage=name;
+    stages.push({name,tick:s && tick(s),wall_ms:now()-started});
+  }
+  const mark=(name,state)=>{
+    assert(/^[a-zA-Z0-9_-]+$/.test(name));
+    save(String(attempt++)+'-'+name+'.json',state);
+    const cp=boundary(name,state,inputs,effective);
+    const entry={...cp, worldTick:tick(state), clock:state.progress.clock,
+      draws:session(state).draws, commands:inputs.length, samples:effective.length};
+    marks.push(entry);
+    log('boundaries.jsonl',entry);
+    if(baseline) compareCheckpoint(entry,baseline.marks[marks.length-1]);
+  };
+  async function call(cmd) {
+    const before=s?.trams?.time?.world_steps;
+    const mutates=!['status','walk_route','capture'].includes(cmd.op);
+    if(mutates) {
+      const row={tick:before,cmd};
+      log('commands.jsonl',row);
+      if(baseline) assert.deepEqual(row,baseline.inputs[inputs.length], 'command divergence at '+before);
+      inputs.push(row);
+    }
+    const result=await driver.call(cmd);
+    assert(!result.error, String(result.error));
+    s=result;
+    if(stage==='initial' && !ready(s)) return s;
+    verifySession(session(s));
+    if(cmd.op==='step'||cmd.op==='pad_step') {
+      const b=s.batch;
+      assert(Number.isInteger(b?.completed) && b.completed>=0 && b.completed<=cmd.count);
+      const rows=traceRows(s);
+      sim+=rows.length;
+      for(const row of rows) {
+        const sample={index:effective.length, ...row};
+        if(baseline) {
+          const diff=firstDifference([baseline.effective[sample.index]],[sample]);
+          if(diff) {
+            first={...diff,index:sample.index,stage};
+            log('effective.jsonl',sample);
+            throw Error('effective input or RNG divergence at sample '+sample.index);
+          }
+        }
+        effective.push(sample);
+      }
+      if(rows.length) appendFileSync(join(out,'effective.jsonl'),effective.slice(-rows.length).map(x=>JSON.stringify(x)).join('\n')+'\n');
+    } else if(before!==undefined && tick(s)>before) {
+      gaps.push({stage,op:cmd.op,before,after:tick(s),reason:'no per-step control trace'});
+    }
+    if(mutates) log('events.jsonl',{stage,op:cmd.op,wall_ms:now()-started,
+      tick:tick(s),clock:s.progress.clock,rng:session(s),completed:s.batch?.completed,
+      reason:s.batch?.reason,phase:s.taxi.state,served:s.taxi_mission.runtime.tram_shift?.served});
+    return s;
+  }
+  async function step(input,count) {
+    assert(Number.isSafeInteger(count)&&count>0);
+    const until=now()+60000;
+    while(count>0) {
+      assert(now()<until,'held at '+tick(s));
+      await call({op:'step',dt:1/60,count:Math.min(count,12),input});
+      count-=s.batch.completed;
+      if(!s.batch.completed) {
+        log('holds.jsonl',evidence(s));
+        await sleep(100);
+      }
+    }
+    return s;
+  }
+  async function poll(test,ms=15000) {
+    const deadline=now()+ms;
+    do {
+      if(test(await call({op:'status'}))) return s;
+      await sleep(40);
+    } while(now()<deadline);
+    throw Error('status deadline at '+stage);
+  }
+  async function shot(label,view) {
+    await call({op:'view',view});
+    if(driver.shot) await driver.shot(label,view,out);
+    return call({op:'status'});
+  }
+  try {
+    await poll(ready,100000);
+    assert.equal(s.progress.clock,config.clock,'initial clock');
+    assert.equal(s.native_build.commit,config.build);
+    assert(!s.game.driving&&!s.game.boarding.play&&!s.trams.runtime.vehicle);
+    mark('initial',s);
+    setup=now()-started;
+    summary.receipt=await journey({call,step,mark,shot,poll,stage:stageAt,config,
+      get current(){return s;}, recordWalkRoute:r=>({routeHash:digest(r)})});
+    mark('end',s);
+    if(baseline) {
+      assert.equal(marks.length,baseline.marks.length);
+      assert.equal(inputs.length,baseline.inputs.length);
+      assert.equal(effective.length,baseline.effective.length);
+      assert.equal(gaps.length,0);
+    }
+    summary.completed=true;
+    summary.outcome=normal;
+    summary.cause=null;
+  } catch(error) {
+    if(s) save('failed-state.json',s);
+    summary.firstDivergence=first??{stage,tick:s&&tick(s),command:inputs.at(-1),
+      message:error.message,expected:error.expected,actual:error.actual};
+    if(config.pilot==='taxi' && s?.taxi?.state==='Off' && s.taxi.note==='Your taxi had an accident on the way')
+      summary.outcome=normal;
+    summary.failure=error.stack;
+    throw error;
+  } finally {
+    const total=now()-started;
+    summary.metrics={setup_ms:setup,runtime_ms:setup===null?null:total-setup,
+      wall_ms:total,completedSteps:sim,commands:inputs.length,checkpoints:marks.length};
+    save('result.json',summary);
+  }
+  return summary;
+}
+export function conditions(c) {
+  const {level,replay,runner,...common}=c;
+  return common;
+}
