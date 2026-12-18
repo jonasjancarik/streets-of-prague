@@ -1187,7 +1187,9 @@ impl Screen {
             );
             push_hud(
                 &mut lines[ROWS - 2],
-                t(if !self.resuming && matches!(self.saved, Saved::Found(_)) {
+                t(if self.expanded.is_some() {
+                    "CLICK AN OPTION - ESC CLOSE"
+                } else if !self.resuming && matches!(self.saved, Saved::Found(_)) {
                     "ENTER CHOOSE - ESC BACK"
                 } else {
                     "ENTER CHOOSE"
@@ -1489,6 +1491,7 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "GAME IS STILL GETTING READY" => "Hra se ještě připravuje",
         "NOT AVAILABLE IN THIS GAME YET" => "V této hře zatím nedostupné",
         "UP DOWN SELECT - LEFT RIGHT CHANGE" => "NAHORU DOLŮ VÝBĚR - VLEVO VPRAVO ZMĚNA",
+        "CLICK AN OPTION - ESC CLOSE" => "VYBERTE MOŽNOST KLIKNUTÍM - ESC ZAVŘÍT",
         "ENTER CHOOSE - ESC BACK" => "ENTER POTVRDIT - ESC ZPĚT",
         "ENTER CHOOSE" => "ENTER POTVRDIT",
         // Source characters.ts/cs.ts: the Character row and its looks.

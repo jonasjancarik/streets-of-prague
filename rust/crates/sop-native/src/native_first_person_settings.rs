@@ -133,6 +133,21 @@ impl Panel {
         if !self.open||item>=usize::from(ITEMS)||usize::from(self.selected)==item{return false;}
         self.selected=item as u8; self.cache=None; true
     }
+    pub(super) fn adjust(&self, steps: i16, prefs: &FirstPersonPrefs) -> Option<FirstPersonEdit> {
+        if !self.open || self.selected > 1 { return None; }
+        let (fov, sensitivity) = displayed(prefs);
+        let mut edit = FirstPersonEdit::default();
+        if self.selected == 0 {
+            let value = (f64::from(fov) + f64::from(steps)).clamp(45., 80.);
+            if value == prefs.fov { return None; }
+            edit.fov = Some(value);
+        } else {
+            let value = (f64::from(sensitivity) + f64::from(steps) * 5.).clamp(25., 200.);
+            if value == prefs.sensitivity { return None; }
+            edit.sensitivity = Some(value);
+        }
+        Some(edit)
+    }
     pub fn input(&mut self, key: Key, prefs: &FirstPersonPrefs) -> Action {
         if !self.open {
             return Action::Ignored;
@@ -165,28 +180,8 @@ impl Panel {
             }
             Key::Activate => Action::Consumed,
             Key::Left | Key::Right => {
-                let delta = if key == Key::Left { -1. } else { 1. };
-                let (fov, sensitivity) = displayed(prefs);
-                let edit = if self.selected == 0 {
-                    let value = (f64::from(fov) + delta).clamp(45., 80.);
-                    if value == prefs.fov {
-                        return Action::Consumed;
-                    }
-                    FirstPersonEdit {
-                        fov: Some(value),
-                        ..Default::default()
-                    }
-                } else {
-                    let value = (f64::from(sensitivity) + delta * 5.).clamp(25., 200.);
-                    if value == prefs.sensitivity {
-                        return Action::Consumed;
-                    }
-                    FirstPersonEdit {
-                        sensitivity: Some(value),
-                        ..Default::default()
-                    }
-                };
-                Action::Edit(edit)
+                self.adjust(if key == Key::Right { 1 } else { -1 }, prefs)
+                    .map_or(Action::Consumed, Action::Edit)
             }
         }
     }
@@ -295,9 +290,9 @@ impl Panel {
             (true, Save::Failed) => "Nastavení se nepodařilo uložit",
         });
         self.lines[8].push_str(if cs {
-            "NAHORU DOLŮ VÝBĚR - VLEVO VPRAVO ZMĚNA"
+            "TAB VÝBĚR - VLEVO VPRAVO ZMĚNA - HOME END MEZE"
         } else {
-            "UP DOWN SELECT - LEFT RIGHT CHANGE"
+            "TAB SELECT - LEFT RIGHT CHANGE - HOME END LIMITS"
         });
         self.lines[9].push_str(if cs {
             "F11 NEBO ESC ZAVŘÍT"

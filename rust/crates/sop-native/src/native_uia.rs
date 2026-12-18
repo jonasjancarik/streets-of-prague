@@ -30,7 +30,7 @@ use windows_sys::Win32::UI::{
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 // A provider can be queried from another thread. Only copy the two
-// percentages shown by the HUD, in a single coherent localized snapshot.
+// gauge percentages and the localized focus description, never live state.
 // Zero encodes absence, so the empty tank and zero health remain readable.
 #[cfg(windows)]
 #[derive(Default)]
@@ -38,6 +38,7 @@ struct WindowStatus {
     hwnd: AtomicIsize,
     settings_changed: AtomicBool,
     gauges: AtomicU32,
+    focus: std::sync::Mutex<String>,
 }
 #[cfg(windows)]
 impl WindowStatus {
@@ -47,7 +48,18 @@ impl WindowStatus {
             | u32::from(feedback.czech) << 16;
         self.gauges.store(packed, Ordering::Release);
     }
+    fn focus(&self, panel: crate::native_pointer::Panel, rows: &[String]) {
+        if let Ok(mut text) = self.focus.lock() {
+            text.clear();
+            if let Some(value) = crate::native_live_panel::control(panel, rows) {
+                crate::native_live_panel::describe(panel, rows, value, &mut text);
+            }
+        }
+    }
     fn text(&self) -> Option<String> {
+        if let Ok(text) = self.focus.lock() && !text.is_empty() {
+            return Some(text.clone());
+        }
         let bits = self.gauges.load(Ordering::Acquire);
         let cs = bits >> 16 != 0;
         let mut line = String::new();
@@ -307,8 +319,16 @@ impl Live {
         self.link.as_ref().is_some_and(|link|
             link.status.settings_changed.swap(false, Ordering::AcqRel))
     }
+    #[cfg(windows)]
+    fn clear_focus(&self) {
+        if let Some(link) = &self.link {
+            link.status.focus(crate::native_pointer::Panel::None, &[]);
+        }
+    }
     pub(super) fn begin(&mut self, enabled: bool) -> bool {
         if !enabled {
+            #[cfg(windows)]
+            self.clear_focus();
             self.reader.reset();
             self.status = Status::default();
             self.cue = MapCue::default();
@@ -338,6 +358,7 @@ impl Live {
             // SAFETY: process query with no arguments.
             self.listening = unsafe { UiaClientsAreListening() }.as_bool();
             if !self.listening {
+                self.clear_focus();
                 self.status = Status::default();
                 self.reader.reset();
             }
@@ -362,6 +383,8 @@ impl Live {
         renderer: &sop_render::Renderer,
         lang: sop_app::persistence::preferences::Lang,
     ) {
+        #[cfg(windows)]
+        self.clear_focus();
         let Some(link) = &self.link else { return };
         let pair = renderer
             .navigation_map_status()
@@ -386,6 +409,8 @@ impl Live {
         }
     }
     pub(super) fn photo(&mut self, photo: &crate::native_photo::State, rows: &[String]) {
+        #[cfg(windows)]
+        self.clear_focus();
         if !photo.owns_rows(rows) {
             self.reader.reset();
             return;
@@ -403,6 +428,8 @@ impl Live {
         ride: Option<crate::native_live_panel::Ride>,
         visible: &[String],
     ) {
+        #[cfg(windows)]
+        self.clear_focus();
         let Some(link) = &self.link else { return };
         let message = if let Some((phase, rows, first)) = metro.published_trip(visible) {
             self.reader.metro(phase, rows, first)
@@ -419,6 +446,8 @@ impl Live {
         }
     }
     pub(super) fn start_choices(&mut self,rows:&[String],choices:std::ops::Range<usize>){
+        #[cfg(windows)]
+        self.clear_focus();
         if let Some(link)=&self.link && let Some(message)=self.reader.start_choices(rows,choices){
             notify(link,"sop.panel",message);
         }
@@ -429,6 +458,10 @@ impl Live {
         dialog: bool,
         rows: &[String],
     ) {
+        #[cfg(windows)]
+        if let Some(link) = &self.link {
+            link.status.focus(panel, if dialog { &[] } else { rows });
+        }
         if let Some(link) = &self.link
             && let Some(message) = self.reader.update(panel, dialog, rows)
         {
@@ -552,6 +585,13 @@ mod tests {
                 live.gauges(sop_render::HudFeedback{hp,tank,czech,..Default::default()});
                 assert_eq!(read(),line);
             }
+            let mut rows = vec![String::new(); 14];
+            rows[0] = "SOUND SETTINGS - GAME PAUSED".into();
+            rows[3] = " - SOUND             OFF [<] [>]".into();
+            live.panel(crate::native_pointer::Panel::Audio, false, &rows);
+            assert_eq!(read(), "SOUND OFF. Switch");
+            live.begin(false);
+            assert_eq!(read(), "Water: 0%");
             live.gauges(Default::default());
             assert!(root.GetPropertyValue(UIA_ItemStatusPropertyId).unwrap().is_empty());
             assert_ne!(DestroyWindow(hwnd), 0);

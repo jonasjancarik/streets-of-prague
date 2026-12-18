@@ -162,3 +162,17 @@ fn first_person_czech_glyphs_status_and_dirty_cached_rows_fit_without_hot_alloca
         assert_eq!(panel.revision(), revision);
     });
 }
+
+#[test]
+fn jumps_respect_both_camera_scales_and_leave_motion_alone() {
+    let mut panel = Panel::default();
+    let prefs = FirstPersonPrefs::default();
+    panel.toggle(false);
+    assert_eq!(panel.adjust(-200, &prefs).unwrap().fov, Some(45.));
+    assert_eq!(panel.adjust(200, &prefs).unwrap().fov, Some(80.));
+    panel.input(Key::Down, &prefs);
+    assert_eq!(panel.adjust(-200, &prefs).unwrap().sensitivity, Some(25.));
+    assert_eq!(panel.adjust(200, &prefs).unwrap().sensitivity, Some(200.));
+    panel.input(Key::Down, &prefs);
+    assert!(panel.adjust(4, &prefs).is_none());
+}

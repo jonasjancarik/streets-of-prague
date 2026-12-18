@@ -6,6 +6,10 @@ use crate::{
     native_pointer::Panel,
 };
 
+#[path = "native_control_text.rs"]
+mod control_text;
+pub(super) use control_text::{control, describe};
+
 /// Only use complete submitted controls. Never read a preceding job as a stop.
 #[derive(Clone, Copy)]
 pub(super) struct Ride {
@@ -70,6 +74,7 @@ pub(super) struct Reader {
     owner: Option<Owner>,
     previous: Vec<String>,
     message: String,
+    spoken: String,
 }
 
 impl Reader {
@@ -87,6 +92,12 @@ impl Reader {
             let (cue, keys) = status.split_once("   ").unwrap_or((status, ""));
             let cue = cue.split_once("  ").map_or(cue, |(label, _)| label);
             return self.read(Owner::Dispatch, &[], &[firm, cue, keys, cancel]);
+        }
+        if !dialog && matches!(panel, Panel::Audio | Panel::Camera) {
+            self.spoken.clear();
+            if let Some(value) = control(panel, rows) {
+                describe(panel, rows, value, &mut self.spoken);
+            }
         }
         self.read(Owner::Panel(panel, dialog), rows, &[])
     }
@@ -392,14 +403,14 @@ impl Reader {
                 }
                 Panel::Camera => {
                     add(row(0));
-                    add(focused(3..6));
+                    add(&self.spoken);
                     for i in [6, 7, 8, 9] {
                         add(row(i));
                     }
                 }
                 Panel::Audio => {
                     add(row(0));
-                    add(focused(3..11));
+                    add(&self.spoken);
                     for i in [1, 2, 11, 12, 13] {
                         add(row(i));
                     }
@@ -818,6 +829,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn mixer_focus_speaks_values_without_arrow_marks() {
+        let mut reader = Reader::default();
+        let mut rows = vec![String::new(); 14];
+        rows[0] = "Nastavení zvuku - hra pozastavena".into();
+        rows[4] = " - Motor               125 % [<] [>]".into();
+        let message = reader.update(Panel::Audio, false, &rows).unwrap();
+        assert!(message.ends_with("Motor 125 %. Posuvník 0 až 200 %, krok 5 %"));
+        assert_eq!(reader.update(Panel::Audio, false, &rows), None);
+        rows[4] = " - Motor               130 % [<] [>]".into();
+        assert!(reader.update(Panel::Audio, false, &rows).unwrap().starts_with("Motor 130 %"));
+    }
     #[test]
     fn menu_changes_confirmation_and_controller_focus() {
         let mut reader = Reader::default();
