@@ -511,22 +511,32 @@ fn build(
         && expected + 6 * (lines.len() - 1) <= MAX_VERTICES
     {
         expected -= 6;
+        // Keep a single measured width across each contiguous transit
+        // card. Empty reserved rows still expose the windscreen. Using
+        // twelve pixels per proportional glyph left long dark strips
+        // over the cabin even after the lettering ended.
+        let mut spans = [0usize; MAX_ROWS];
         for (row, line) in lines.iter().enumerate() {
-            let count = line.as_ref().trim_end().chars().count();
-            let count = match action {
-                Some((i, n, _, _)) if i == row => count.saturating_sub(n + 3),
-                _ => count,
-            };
-            if count == 0 { continue; }
-            let columns = if action.is_some() {
-                let text = line.as_ref();
-                let fixed = text.contains('[') || marks.departures.row(lines.len()-1-row).is_some();
-                let widths = typeface::Row::measure(text,row==0 && !fixed,plan.start_card,fixed).widths;
-                let end=text.trim_end().chars().count();
-                (widths[end-count..end].iter().map(|&w|usize::from(w)).sum::<usize>()+6).div_ceil(12)
-            } else {
-                count.max(24).next_multiple_of(6).min(plan.columns)
-            };
+            let text = line.as_ref();
+            let end = text.trim_end().chars().count();
+            let first = action.filter(|a| a.0 == row).map_or(0, |a| a.1 + 3);
+            if first >= end { continue; }
+            let below = lines.len() - 1 - row;
+            let choice = marks.departures.choice(below, text.chars().count());
+            let fixed = plan.dock.is_some() || text.contains('[')
+                || marks.departures.row(below).is_some()
+                || choice.fill.is_some() || choice.cursor.is_some();
+            let widths = typeface::Row::measure(text, row == 0 && !fixed, plan.start_card, fixed).widths;
+            spans[row] = (widths[first..end].iter().map(|&w| usize::from(w)).sum::<usize>() + 6).div_ceil(12);
+        }
+        if transit && !plan.start_card && plan.dock.is_none() && action.is_none() {
+            for group in spans[..lines.len()].split_mut(|&w| w == 0) {
+                if let Some(&width) = group.iter().max() { group.fill(width); }
+            }
+        }
+        for (row, line) in lines.iter().enumerate() {
+            let columns = spans[row];
+            if columns == 0 { continue; }
             let (top,height,backing) = if plan.start_card {
                 let selected=line.as_ref().starts_with(" - ");
                 (1.,10.,if selected {[0.57758,0.01764,0.01229]}else{[0.007,0.004,0.00368]})
@@ -1117,6 +1127,18 @@ mod tests {
         assert_eq!(state.layout().unwrap().cell_at(16., 12.), Some((0,0)));
         assert_eq!(crate::city_cars::tests::ALLOCS.replace(None), Some(0));
         assert_eq!(state.retained_bytes(), cpu);
+    }
+    #[test]
+    fn passenger_panel_tracks_proportional_text_and_leaves_reserved_space_clear() {
+        let mut state = State::new();
+        let lines = ["Lanovka", "6× speed   Hold Shift to speed up", "Valid PID ticket", "", ""];
+        state.update_gameplay("", &lines, 960, 640, true).unwrap();
+        let right = |row: usize| (state.vertices()[6 * row + 2].position[0] + 1.) * 480.;
+        let text_end = state.layout().unwrap().row_rect(1).unwrap()[2];
+        assert!(right(0) >= text_end as f32 && right(0) < 300.);
+        assert_eq!(right(0), right(1));
+        assert_eq!(right(1), right(2));
+        assert_eq!(state.vertices().len(), plan(&lines,960,640).unwrap().vertices + 12);
     }
     #[test]
     fn transit_preserves_every_glyph_and_unmasks_the_windscreen() {

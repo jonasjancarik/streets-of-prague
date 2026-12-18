@@ -846,11 +846,34 @@ fn restore_source_coverage(
             p[0]-=origin[0];
             p[1]-=origin[1];
         }
+        // A retained cut comes from two f32 corners and a station in
+        // the third corner's XYZ rounding cell. Monotonic conversion
+        // means disjoint cast bounds cannot touch this cell. Reject
+        // those before scanning the tile's RoadDrape producers.
+        let mut low = [f32::INFINITY; 2];
+        let mut high = [f32::NEG_INFINITY; 2];
+        if cuts {
+            meter.tick(6 * cell.len as u64)?;
+            for p in &cell.points[..cell.len] {
+                for axis in 0..2 {
+                    low[axis] = low[axis].min(p[axis] as f32);
+                    high[axis] = high[axis].max(p[axis] as f32);
+                }
+            }
+        }
         current.push(local);
         let mut crossings = 0;
         for (ci, t) in candidates.iter().enumerate() {
             meter.tick(1)?;
-            if !cuts && !t.has_source() {continue;}
+            if !t.has_source() {
+                if !cuts { continue; }
+                meter.tick(12)?;
+                if (0..2).any(|axis| {
+                    let k = axis * 2;
+                    t.points.iter().all(|p| p[k] < f64::from(low[axis].next_down()))
+                        || t.points.iter().all(|p| p[k] > f64::from(high[axis].next_up()))
+                }) { continue; }
+            }
             meter.tick(64)?;
             let proof=if t.has_source() {index.source(t)?}
                 else {source_seam::retained_edge(index,t,meter)?};

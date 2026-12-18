@@ -212,6 +212,32 @@ fn actual_land_packets_and_refusal() -> Result<()> {
 }
 
 #[test]
+#[ignore = "requires the deployed beta-1fc762a18d6a survey with native companions"]
+fn actual_podbaba_woodland_preserves_furniture_zones() -> Result<()> {
+    let files = Files(PathBuf::from(std::env::var_os("SOP_ACTUAL_PRAHA").unwrap()));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files))?);
+    let catalogue = Arc::new(sop_world::native_bins::Catalogue::decode(
+        index.clone(),
+        &ready(files.read("street-furniture.json"))?,
+        &ready(files.read("lamps.bin.gz"))?,
+    )?);
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(47, 81)))?
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .with_source_ground()
+        .build_with_sources_and_coverage_and_bins(
+            index, Some(sources), &[], Some(catalogue.clone()), || false,
+        )?;
+    assert_eq!(tile.world.standing.as_ref().unwrap().instances.matrices.len(), 4167);
+    let bins = tile.bins.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?
+        .as_ref().expect("complete woodland furniture");
+    assert!(bins.owns(&tile.world, &catalogue));
+    assert_eq!(bins.source_digest(), tile.source_digest);
+    Ok(())
+}
+
+#[test]
 fn actual_r227_new_home_bins_follow_effective_survey_solids() -> Result<()> {
     let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);

@@ -150,6 +150,15 @@ impl Frame {
         self.status = status;
         Ok(())
     }
+    // The full-pose draw count is intentionally separate from the
+    // simplified batch. Observers need the union in publication order.
+    fn picture_status(&self) -> Status {
+        let mut status = self.status;
+        status.visible = self.ids.len();
+        let n = status.visible.min(MAX_INSTANCES);
+        status.ids[..n].copy_from_slice(&self.ids[..n]);
+        status
+    }
     fn clear(&mut self) {
         self.packed.clear();
         #[cfg(not(target_arch="wasm32"))]
@@ -1101,7 +1110,7 @@ impl Renderer {
         if self.police_people.iter().all(Option::is_none){return None;}
         Some(MedicalPeopleStatus{
             capacity:self.police_people.iter().flatten().map(|p|p.frame.status.capacity).sum(),
-            visible:self.police_people.iter().flatten().map(|p|p.frame.status.visible).sum(),
+            visible:self.police_people.iter().flatten().map(|p|p.frame.ids.len()).sum(),
             ids:std::array::from_fn(|i|self.police_people[i].as_ref().map(|p|p.frame.ids.as_slice())),
             buffers:self.police_people.iter().flatten().map(ReadyCityAvatars::buffer_bytes).sum(),
             textures:self.police_people.iter().flatten().map(ReadyCityAvatars::texture_bytes).sum(),
@@ -1238,19 +1247,17 @@ impl Renderer {
         std::array::from_fn(|i| {
             self.police_people[i]
                 .as_ref()
-                .map_or_else(Status::default, ReadyCityAvatars::status)
+                .map_or_else(Status::default, |p| p.frame.picture_status())
         })
     }
     pub fn police_person_status(&self) -> Status {
         let mut status = Status::default();
         for role in self.police_person_roles() {
             status.capacity = status.capacity.max(role.capacity);
-            for id in role.ids.into_iter().take(role.visible) {
-                if status.visible < MAX_INSTANCES {
-                    status.ids[status.visible] = id;
-                }
-                status.visible += 1;
-            }
+            let start = status.visible.min(MAX_INSTANCES);
+            let n = role.visible.min(MAX_INSTANCES - start);
+            status.ids[start..start + n].copy_from_slice(&role.ids[..n]);
+            status.visible += role.visible;
             status.phones += role.phones;
         }
         status
@@ -1309,7 +1316,7 @@ impl Renderer {
         if self.medical_people.iter().all(Option::is_none){return None;}
         Some(MedicalPeopleStatus{
             capacity:self.medical_people.iter().flatten().map(|p|p.frame.status.capacity).max().unwrap_or(0),
-            visible:self.medical_people.iter().flatten().map(|p|p.frame.status.visible).sum(),
+            visible:self.medical_people.iter().flatten().map(|p|p.frame.ids.len()).sum(),
             ids:std::array::from_fn(|i|self.medical_people[i].as_ref().map(|p|p.frame.ids.as_slice())),
             buffers:self.medical_people.iter().flatten().map(ReadyCityAvatars::buffer_bytes).sum(),
             textures:self.medical_people.iter().flatten().map(ReadyCityAvatars::texture_bytes).sum(),
@@ -1338,7 +1345,7 @@ impl Renderer {
         if self.refuse_people.iter().all(Option::is_none){return None;}
         Some(MedicalPeopleStatus{
             capacity:self.refuse_people.iter().flatten().map(|p|p.frame.status.capacity).max().unwrap_or(0),
-            visible:self.refuse_people.iter().flatten().map(|p|p.frame.status.visible).sum(),
+            visible:self.refuse_people.iter().flatten().map(|p|p.frame.ids.len()).sum(),
             ids:std::array::from_fn(|i|self.refuse_people[i].as_ref().map(|p|p.frame.ids.as_slice())),
             buffers:self.refuse_people.iter().flatten().map(ReadyCityAvatars::buffer_bytes).sum(),
             textures:self.refuse_people.iter().flatten().map(ReadyCityAvatars::texture_bytes).sum(),
@@ -1375,7 +1382,7 @@ impl Renderer {
         if self.fire_people.iter().all(Option::is_none){return None;}
         Some(MedicalPeopleStatus{
             capacity:self.fire_people.iter().flatten().map(|p|p.frame.status.capacity).max().unwrap_or(0),
-            visible:self.fire_people.iter().flatten().map(|p|p.frame.status.visible).sum(),
+            visible:self.fire_people.iter().flatten().map(|p|p.frame.ids.len()).sum(),
             ids:std::array::from_fn(|i|self.fire_people[i].as_ref().map(|p|p.frame.ids.as_slice())),
             buffers:self.fire_people.iter().flatten().map(ReadyCityAvatars::buffer_bytes).sum(),
             textures:self.fire_people.iter().flatten().map(ReadyCityAvatars::texture_bytes).sum(),
@@ -1710,4 +1717,17 @@ impl ReadyCityAvatars {
         for (i,picture)in self._textures.iter_mut().enumerate(){picture._credit=Some(Arc::clone(&credit));image(i,picture);}
         self.texture_bytes=0;(self.body.clone(),self.phone.clone())
     }
+}
+
+#[test]
+fn role_picture_includes_simple_ids_without_extending_pose_draw() {
+    let mut f = Frame::role(16).unwrap();
+    f.status.visible = 1;
+    f.ids.extend(3..14);
+    let status = f.picture_status();
+    assert_eq!(status.visible, 11);
+    assert_eq!(status.ids, [3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(f.status.visible, 1);
+    f.clear();
+    assert_eq!(f.picture_status().visible, 0);
 }

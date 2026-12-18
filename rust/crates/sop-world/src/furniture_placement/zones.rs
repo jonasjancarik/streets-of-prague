@@ -310,10 +310,6 @@ fn preflight(s: &Source<'_>, b: &mut Budget) -> Result<Count, Error> {
         }
         point([f64::from(m[12]), -f64::from(m[14])], s.geo)?;
     }
-    let circles = add(s.reserved.len(), s.tree_matrices.len())?;
-    if circles > CurveLimits::default().circles {
-        return Err(Error::Limit);
-    }
     Ok(c)
 }
 fn ring(r: &[[f64; 2]], geo: Geo) -> Result<canvas_lines::Ring, Error> {
@@ -519,13 +515,20 @@ pub fn prepare_zones(s: &Source<'_>, limits: Limits) -> Result<PreparedZones, Zo
         scratch_bytes: scratch,
         work: limits.work - b.work,
         cells: limits.cells,
-        polygons: limits.polygons,
+        // Each surveyed lamp and standing tree contributes a separate
+        // ordered circle in addition to the preflighted polygon layers.
+        // Dense woodland (47_81 alone has 4167 trees) can exhaust the
+        // polygon quota before painting any of the actual polygons.
+        polygons: add(limits.polygons, circles)?,
         contours: limits.contours,
         vertices: limits.vertices,
         ..Default::default()
     };
     let [w, h] = s.geo.dimensions();
-    let image = canvas_lines::render_opaque_curves(w, h, &draws, l, CurveLimits::default())?;
+    // The two input counts have independent bounds in preflight. Keep
+    // the aggregate edge, contour, vertex, scratch and work safeguards.
+    let curves = CurveLimits { circles, ..Default::default() };
+    let image = canvas_lines::render_opaque_curves(w, h, &draws, l, curves)?;
     let work = b.work + image.work;
     let result = PreparedZones {
         geo: s.geo,

@@ -100,8 +100,9 @@ impl JobCard {
             }
         }
         stage_door(renderer);
-        if board.is_some(){renderer.transit_hud(heading,rows,width,height);}
-        else{renderer.gameplay_hud(heading,rows,width,height);}
+        // Vehicle rows reserve space for changing door and fare prompts,
+        // even on rides without a stop board. Keep those slots transparent.
+        renderer.transit_hud(heading,rows,width,height);
         Ok(None)
     }
 
