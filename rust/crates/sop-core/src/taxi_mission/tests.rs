@@ -1077,6 +1077,46 @@ fn fire_call_records_arrival_bonus_once_stops_deadline_and_preserves_family_prog
 }
 
 #[test]
+fn direct_tram_launch_on_foot_requires_takeover_within_source_grace() {
+    let foot = Input { vehicle: None, car: None, ..input() };
+    let cab = Input { vehicle: Some(Vehicle::Tram), ..foot };
+    for take_over in [false, true] {
+        let mut host = TestHost::new();
+        let mut mission = controller(0.);
+        mission.replace_tram_after_stop(Some(0.)).unwrap();
+        let mut wallet = Wallet::default();
+        let before = wallet.balance;
+        assert!(mission.key(Key::Start(Family::Tram), foot, &mut host).unwrap());
+        assert_eq!(mission.snapshot().steps, 2);
+        host.dialog_done = true;
+        mission.update(1., foot, &mut host, &mut wallet).unwrap();
+        mission.update(19., foot, &mut host, &mut wallet).unwrap();
+        assert_eq!(mission.snapshot().away, 20.);
+        assert_eq!(mission.snapshot().state, State::On);
+        assert!(mission.target().is_none());
+        assert!(!mission.plan().unwrap().tram().unwrap().bound());
+        if take_over {
+            host.tram = Some((true, Some(3), 0, 0));
+            mission.update(0.1, cab, &mut host, &mut wallet).unwrap();
+            assert!(mission.plan().unwrap().tram().unwrap().bound());
+            assert_eq!(mission.snapshot().away, 0.);
+            host.tram = Some((false, Some(3), 2, 1));
+            mission.update(0.1, cab, &mut host, &mut wallet).unwrap();
+            assert_eq!(mission.snapshot().pay, 78.);
+            assert_eq!(mission.snapshot().left, Some(240.));
+        } else {
+            mission.update(0.1, foot, &mut host, &mut wallet).unwrap();
+            assert_eq!(mission.snapshot().state, State::Idle);
+            assert!(mission.events().any(|e| matches!(e, Event::Failed(Failure::Away))));
+            assert_eq!(mission.progress().failed, 1.);
+        }
+        assert_eq!(wallet.balance, before);
+        assert_eq!(mission.tram_done(), Some(0.));
+        assert_eq!(host.draws, 0);
+    }
+}
+
+#[test]
 fn direct_job_launch_plans_once_without_asking_or_accepting_an_offer() {
     for done in [0., 1.] {
         let mut host = TestHost::new();

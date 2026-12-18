@@ -21,21 +21,28 @@ impl Observation<'_>{
     }
 }
 #[derive(Debug)]
-pub struct Serve{scope:Arc<()>,pub served:u8,pub open:Option<u32>,last:Option<u32>,next_key:Option<u32>,next:Place}
+pub struct Serve{scope:Option<Arc<()>>,pub served:u8,pub open:Option<u32>,last:Option<u32>,next_key:Option<u32>,next:Place}
 #[derive(Clone,Copy)]
 pub struct Tick{pub closed:bool,pub pay:f64,pub done:bool}
 impl Serve{
     pub fn new(observation:Observation<'_>)->Result<Self,Error>{
-        observation.validate()?;
-        let mut name=String::new();name.try_reserve_exact(MAX_NAME).map_err(|_|Error::Limit("tram job label"))?;
-        let mut out=Self{scope:observation.scope.clone(),served:0,open:None,last:None,next_key:None,next:Place{name,x:0.,y:0.}};
-        out.observe(Some(observation))?;Ok(out)
+        Self::for_launch(Some(observation))
     }
+    // A direct mission launch can precede takeover. Bind to the first
+    // validated service observation, never to a fabricated cab or stop.
+    pub(crate) fn for_launch(observation:Option<Observation<'_>>)->Result<Self,Error>{
+        let mut name=String::new();name.try_reserve_exact(MAX_NAME).map_err(|_|Error::Limit("tram job label"))?;
+        let mut out=Self{scope:None,served:0,open:None,last:None,next_key:None,next:Place{name,x:0.,y:0.}};
+        out.observe(observation)?;Ok(out)
+    }
+    pub fn bound(&self) -> bool { self.scope.is_some() }
     pub fn retained_bytes(&self)->usize{self.next.name.capacity()+16}
     pub fn target(&self)->Option<&Place>{self.next_key.filter(|key|Some(*key)!=self.last).map(|_|&self.next)}
     fn observe(&mut self,observation:Option<Observation<'_>>)->Result<(),Error>{
         if let Some(t)=observation{
-            t.validate()?;if !Arc::ptr_eq(&self.scope,t.scope){return Err(Error::Invalid("foreign tram service scope"));}
+            t.validate()?;
+            let scope = self.scope.get_or_insert_with(|| t.scope.clone());
+            if !Arc::ptr_eq(scope,t.scope){return Err(Error::Invalid("foreign tram service scope"));}
             if let Some(next)=t.next{self.next_key=Some(next.key);self.next.name.clear();self.next.name.push_str(next.name);[self.next.x,self.next.y]=next.point;return Ok(());}
         }
         self.next_key=None;self.next.name.clear();Ok(())

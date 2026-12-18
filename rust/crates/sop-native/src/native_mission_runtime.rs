@@ -1722,7 +1722,16 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
             return Ok(());
         }
         if plan.family()==core::Family::Fire{self.fire_preflight()?;*self.prepared=briefing.then_some(prepared);return Ok(());}
-        if plan.family()==core::Family::Tram{self.tram()?.ok_or(Error::Unready("actual driven tram"))?.validate()?;*self.prepared=briefing.then_some(prepared);return Ok(());}
+        if plan.family() == core::Family::Tram {
+            // Direct launches may start on foot. Ordinary offers still need a cab.
+            if let Some(tram) = self.tram()? {
+                tram.validate()?;
+            } else if plan.tram().is_none_or(|serve| serve.bound()) {
+                return Err(Error::Unready("actual driven tram"));
+            }
+            *self.prepared = briefing.then_some(prepared);
+            return Ok(());
+        }
         if matches!(plan.family(), core::Family::Fetch | core::Family::Wreck) {
             self.fetch_preflight()?;
             *self.prepared = briefing.then_some(prepared);
