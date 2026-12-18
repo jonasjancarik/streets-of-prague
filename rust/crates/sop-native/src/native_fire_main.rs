@@ -79,6 +79,7 @@ pub(crate) struct State {
     pub cannon_credit:Option<(Prefix,bool)>,
     pub knocked:u64,
     pub waits: RefCell<Waits>,
+    pub precredit_pages: crate::streaming::ServicePages,
     epoch: Option<u32>,
 }
 // Production owners/retirement/impact tables are also charged by their Graph
@@ -169,6 +170,7 @@ impl State {
         self.cannon_credit=None;
         self.epoch = Some(epoch);
         self.waits = Default::default();
+        self.precredit_pages = Default::default();
         // A new semantic scene cancels policy and bodies. Assets remain only
         // while their real cache charge is still owned by the current cache.
         self.error = None;
@@ -211,7 +213,7 @@ impl State {
         }
     }
     pub fn status(&self, renderer: Option<&Renderer>) -> serde_json::Value {
-        serde_json::json!({"initialized":self.owner.is_some(),"assets_ready":self.assets.is_some(),"pending_source_prefix":self.credit.map(|c|c.stamp),"source_target":self.source_target(),"navigation_tiles":self.waits.borrow().nav,
+        serde_json::json!({"initialized":self.owner.is_some(),"assets_ready":self.assets.is_some(),"pending_source_prefix":self.credit.map(|c|c.stamp),"source_target":self.source_target(),"precredit_pages":self.precredit_pages.slice(),"navigation_tiles":self.waits.borrow().nav,
             "loading":self.pending.is_some(),"error":self.error,"gpu_error":self.gpu_error,"cpu_credit":self.cpu.as_ref().map(|p|p.bytes()),
             "role_lod":self.view.as_ref().map(|v|v.role_status()),"runtime":self.owner.as_ref().map(|o|o.status()),"fires":self.fires.as_ref().map(|f|f.status()),"cannon":self.cannon,"birth_bytes":self.birth.retained_bytes(),"cannon_knocked":self.knocked,"source_target_bytes":self.sources.as_ref().map(|s|s.actual_bytes()),"semantic_owner":serde_json::json!({"ready":self.sources.is_some()&&self.semantic_wait.is_none(),"wait":self.semantic_wait,"cache_bytes":self.sources.as_ref().and_then(|s|s.cache_bytes())}),"particle_cpu_bytes":self.particles.as_ref().map(|p|p.actual_bytes()),"render":renderer.map(|r|serde_json::json!({"body":r.fire_engine_status(),"crew":r.fire_people_status(),"particles":r.fire_particle_status()}))})
     }
@@ -236,6 +238,17 @@ pub(crate) struct Environment<'a, 'b> {
     pub waits: &'a RefCell<Waits>,
     pub population: usize,
 }
+fn scope_bounds(a: [f64;2], b: [f64;2], padding: f64) -> Result<[[f64;2];2], NetworkError> {
+    if !a.into_iter().chain(b).chain([padding]).all(f64::is_finite)
+        || !(0. ..=36.).contains(&padding)
+    {
+        return Err(NetworkError::Invalid("fire actual source region"));
+    }
+    let lo = [a[0].min(b[0]) - padding, a[1].min(b[1]) - padding];
+    let hi = [a[0].max(b[0]) + padding, a[1].max(b[1]) + padding];
+    Ok([lo, hi])
+}
+
 impl<'a, 'b> native_fire::Environment for Environment<'a, 'b> {
     type World = GroundView<'b>;
     fn world(&self) -> &Self::World {
@@ -270,14 +283,7 @@ impl<'a, 'b> native_fire::Environment for Environment<'a, 'b> {
         }))
     }
     fn scope(&self, a: [f64; 2], b: [f64; 2], padding: f64) -> Result<bool, NetworkError> {
-        if !a.into_iter().chain(b).chain([padding]).all(f64::is_finite)
-            || !(0. ..=36.).contains(&padding)
-        {
-            return Err(NetworkError::Invalid("fire actual source region"));
-        }
-        let lo = [a[0].min(b[0]) - padding, a[1].min(b[1]) - padding];
-        let hi = [a[0].max(b[0]) + padding, a[1].max(b[1]) + padding];
-        self.stream.service_scope([lo, hi], 128, &mut self.waits.borrow_mut().target)
+        self.stream.service_scope(scope_bounds(a,b,padding)?, 128, &mut self.waits.borrow_mut().target)
     }
     fn navigation_scope(&self, at: [f64; 2], radius: f64) -> Result<bool, NetworkError> {
         let mut waits = self.waits.borrow_mut();
@@ -435,6 +441,7 @@ impl App {
         Ok(())
     }
     pub(crate) fn fire_precredit_ready(&mut self) -> Result<bool> {
+        self.fire.precredit_pages = Default::default();
         if !self.options.fire_brigade || self.fire.pending() {
             return Ok(true);
         }
@@ -486,17 +493,24 @@ impl App {
         if !env.pictures_ready(assets, owner.crew().len())? {
             return Ok(false);
         }
+        // Every scope must be playable in the same pass. Preserve only
+        // pages already checked, leaving the next missing site in waits.
+        let mut pages = crate::streaming::ServicePages::default();
+        let mut scope = |a,b,padding| stream.service_scope_with_pages(
+            scope_bounds(a,b,padding)?, 128, &mut self.fire.waits.borrow_mut().target, Some(&mut pages),
+        );
         let mut ready = true;
         for r in owner.rigs() {
             let p = [r.vehicle.car.x, r.vehicle.car.y];
-            ready &= env.scope(p, p, 16.)?
-                && env.scope(p, r.target.point, 1.)?
+            ready &= scope(p, p, 16.)?
+                && scope(p, r.target.point, 1.)?
                 && env.navigation_scope(p, 431.)?
                 && env.navigation_scope(r.target.point, 101.)?;
         }
         for m in owner.crew() {
-            ready &= env.scope(m.policy.point, m.policy.point, 36.)?;
+            ready &= scope(m.policy.point, m.policy.point, 36.)?;
         }
+        if !ready { self.fire.precredit_pages = pages; }
         Ok(ready)
     }
     /// Source object references exist independently of the Fire renderer.

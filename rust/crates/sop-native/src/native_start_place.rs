@@ -109,6 +109,10 @@ pub struct State {
     rows: [String; ROWS],
 }
 impl State {
+    pub(super) fn launch_entropy(&self) -> Option<u64> {
+        self.entropy
+    }
+
     /// Adopt a preflighted fresh launch while keeping the paid UI row buffers.
     pub(super) fn replace_prepared(&mut self,mut next:Self){
         next.rows=std::mem::take(&mut self.rows);*self=next;

@@ -40,6 +40,7 @@ mod landmarks;
 mod worker_pool;
 mod support_residency;
 mod service_support;
+pub(crate) use service_support::ServicePages;
 mod cold_donors;
 
 // Initial resume also uses the menu writer. Its population and auto write
@@ -97,7 +98,8 @@ const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<crate::native_touch_timetabl
     +std::mem::size_of::<worker_pool::SourceWorkerPool>()+std::mem::size_of::<Option<Ticket>>() /* required Source-credit hold */+std::mem::size_of::<Option<Ticket>>() /* mandatory parking wire home */+std::mem::size_of::<Vec<sop_world::streaming::Demand>>()+crate::native_stream_wires::MAX_HOMES*std::mem::size_of::<sop_world::streaming::Demand>()+4*std::mem::size_of::<usize>() /* reused-phase mandatory donor demand scratch */
     +std::mem::size_of::<Option<Arc<TrackedAssets>>>()+std::mem::size_of::<TrackedAssets>()+2*std::mem::size_of::<usize>()+4096
     +51*(std::mem::size_of::<Vec<usize>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<std::sync::Weak<World>>>());
-pub struct StreamView {
+pub struct StreamView<'a> {
+    pub precredit_pages: &'a [TileId],
     pub eye: [f64; 2],
     /// Actual accepted overhead camera's Source load radius. None preserves
     /// the conservative stopped/transition/street image ownership contract.
@@ -150,6 +152,7 @@ pub struct Streaming {
     rider_support:Option<SupportRegion>,
     constructor_tickets:[Option<Ticket>;CPU_WORLDS],
     constructor_required:bool,
+    scatter_pending:bool,
     load_now_target:Option<[f64;2]>,
     constructor_replacement: Option<sop_world::streaming::Replacement>,
     pub(super) close:crate::native_close_facades::State,
@@ -385,11 +388,12 @@ impl Streaming {
         self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))
     }
     pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.passenger_ahead=PassengerAhead::default();self.platform_tiles=None;self.platform_origin=None;self.platform_missing=None;self.rider_support=None;self.clear_parking_source_claims();}
-    pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool,load_now_target:Option<[f64;2]>)->Result<()> {
+    pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool,scatter:bool,load_now_target:Option<[f64;2]>)->Result<()> {
         anyhow::ensure!(tickets.len()<=CPU_WORLDS,"Source constructor support ticket envelope");
         let mut next=[None;CPU_WORLDS];for (n,ticket) in tickets.iter().enumerate(){
             anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor support owner retired");next[n]=Some(*ticket);
         }
+        self.scatter_pending = scatter;
         if self.load_now_target!=load_now_target {
             self.load_now_target=load_now_target;
             self.last_demand=None;
@@ -827,6 +831,7 @@ impl Streaming {
             rider_support:None,
             constructor_tickets:[None;CPU_WORLDS],
             constructor_required:true,
+            scatter_pending:false,
             load_now_target:None,
             constructor_replacement:None,
             ground_spacing:None,
@@ -973,7 +978,7 @@ impl Streaming {
         serde_json::json!({"attempts":self.cpu_admission_attempts,"cpu_world_limit":self.cache.tile_limit(),"render_world_limit":crate::native_physics_main::SOURCE_CHUNKS,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"receiver_only":self.overlay_ground.status(&self.cache),"pending_tiles":pending,"memory_plan":self.gpu_profile.evidence(),"memory_policy":self.memory,"charged_now":gpu_profile::Governor::charged(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()),"source_gpu_profile":self.gpu_profile.tag(),"source_gpu_profile_bytes":self.gpu_profile.bytes(),"gpu_limit_bytes":self.cache.gpu_limit(),"required_actor_gpu_wait_bytes":self.required_actor_gpu_wait,"required_sign_gpu_wait_bytes":self.required_sign_gpu_wait,"coarse_pending":coarse,"required_render_gpu":self.required_gpu_status(),"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_required":self.constructor_required,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
-        serde_json::json!({"captured_jobs":self.physics_jobs.len(),"constructor_source_pending":self.constructor_source_pending(),"source_retirement_ready":self.source_retirement_ready,
+        serde_json::json!({"captured_jobs":self.physics_jobs.len(),"constructor_source_pending":self.constructor_source_pending(),"scatter_pending":self.scatter_pending,"source_retirement_ready":self.source_retirement_ready,
             "idle_cook_reservation_bytes":self.worker_pool.idle_bytes(),
             "direct_cook_worker_reservation_bytes":self.worker_pool.lent_bytes(),
             "optional_source_worker_reservation_bytes":self.worker_pool.optional_bytes(),
@@ -1351,6 +1356,7 @@ impl Streaming {
             load_target,
             activity_target,
             support_target,
+            precredit_pages,
         } = view;
         let mut bytes_left = sop_world::models::landmarks::upload_budget::FRAME_BYTES;
         let landmark_walker=(!game.driving&&game.boarding.play.is_none()&&game.walker_support.level.unwrap_or(0)==0&&game.walker.flight.is_none()&&!options.external_walker_motion&&self.rider_support.is_none()).then_some([game.walker.x,game.walker.y]);
@@ -1429,6 +1435,7 @@ impl Streaming {
                     load_target,
                     activity_target,
                     support_target,
+                    precredit_pages,
                 },
                 city,
                 options,
@@ -2391,6 +2398,7 @@ fn actor_demands_with_current_support(
         load_target,
         activity_target,
         support_target,
+        precredit_pages,
     } = view;
     let (p, v) = if let Some((_,s))=options.player_air{(s.point,s.velocity)}else if game.driving {
         ([game.car.x, game.car.y], [game.car.vx, game.car.vy])
@@ -2448,6 +2456,7 @@ fn actor_demands_with_current_support(
             });
         }
     }
+    service_support::request_pages(&mut demand, precredit_pages);
     if let Some(target)=support_target {
         let tile=coverage.at(target).ok_or_else(||anyhow::anyhow!("police sight demand outside map"))?;
         demand.push(sop_world::streaming::Demand{ cpu_required: false, gpu_requested: true,tile,priority:0,required:true});
@@ -3089,7 +3098,7 @@ mod tests {
             ..Default::default()
         }
     }
-    fn view() -> StreamView {
+    fn view() -> StreamView<'static> {
         StreamView {
             eye: [50., 50.],
             overhead_load: None,
@@ -3097,6 +3106,7 @@ mod tests {
             load_target: None,
             activity_target: None,
             support_target: None,
+            precredit_pages: &[],
         }
     }
 
@@ -3211,9 +3221,9 @@ mod tests {
         assert_eq!(interest.eye,[camera.eye[0],-camera.eye[2]]);
         let eye=coverage.at(interest.eye).unwrap();let target=coverage.at(interest.terrain).unwrap();
         assert_ne!(eye,target);
-        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:None,load_target:None,activity_target:None,support_target:None},[],local()).unwrap();
+        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:None,load_target:None,activity_target:None,support_target:None,precredit_pages:&[]},[],local()).unwrap();
         assert!(!base.iter().any(|d|d.tile==target));
-        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:Some((interest.terrain,300.)),load_target:None,activity_target:Some([850.,50.]),support_target:None},[],local()).unwrap();
+        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:Some((interest.terrain,300.)),load_target:None,activity_target:Some([850.,50.]),support_target:None,precredit_pages:&[]},[],local()).unwrap();
         assert!(actual.iter().any(|d|d.tile==eye&&!d.required));
         assert!(actual.iter().any(|d|d.tile==target&&!d.required&&d.priority==PHOTO_TARGET_PRIORITY));
         assert!(actual.iter().any(|d|d.tile==TileId(3,0)&&d.priority==1750),"mission interest must remain separate");

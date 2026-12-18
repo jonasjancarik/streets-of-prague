@@ -33,6 +33,14 @@ struct Target {
     witness: u64,
 }
 impl Target {
+    // taxi.ts binds [data-pick] to pointerdown. The separate Close
+    // affordance and other panels retain their validated release.
+    fn taxi_pick(self) -> bool {
+        self.panel == Panel::Taxi && matches!(self.key,
+            KeyCode::Digit0 | KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 |
+            KeyCode::Digit4 | KeyCode::Digit5 | KeyCode::Digit6 | KeyCode::Digit7 |
+            KeyCode::Digit8 | KeyCode::Digit9)
+    }
     fn corner(button: Corner, epoch: u32) -> Self {
         let key = match button {
             Corner::Settings => KeyCode::KeyP,
@@ -360,7 +368,7 @@ impl State {
     pub(super) fn map_position(&self)->Option<[f64;2]>{self.position}
     fn release(&mut self, target: Option<Target>) -> Option<Target> {
         let pressed = self.pressed.take();
-        pressed.filter(|_| pressed == target)
+        pressed.filter(|p| !p.taxi_pick() && pressed == target)
     }
     // Touch ownership is separate from the mouse cursor. A release must
     // still pass the ordinary live panel, row, command and witness checks.
@@ -1005,7 +1013,7 @@ impl App {
             PointerInput::Press
         };
         let cursor=self.pointer.position.replace([x,y]);
-        // Metro and departure buttons act immediately on press. Other HUD
+        // Metro, taxi and departure choices act immediately on press. Other HUD
         // controls keep their normal release semantics, including purchases.
         let result=self.pointer_input(input,event_loop);
         self.pointer.position=cursor;
@@ -1121,6 +1129,11 @@ impl App {
                         self.pointer.capture=self.navigation_map.picture()
                             .and_then(|p|native_navigation_map::Drag::begin(p.frame,[x,y])).map_or(Capture::None,Capture::Map);
                     }
+                    if target.taxi_pick() {
+                        self.pointer_key(target.key, event_loop);
+                    }
+                    // Retain capture to consume the matching mouse or touch
+                    // release even when the selection changed the panel.
                     self.pointer.pressed = Some(target);
                 } else if self.metro_pointer_ready(){
                     overlay_hit=true;
@@ -1773,6 +1786,21 @@ mod tests {
         state.cancel();
         assert_eq!(state.release(Some(map)),None);
     }
+    #[test]
+    fn taxi_choice_is_consumed_on_press_and_never_repeated_on_release() {
+        let pick = Target { panel: Panel::Taxi, item: None, key: KeyCode::Digit6, witness: 12 };
+        assert!(pick.taxi_pick());
+        let mut state = State { pressed: Some(pick), ..Default::default() };
+        assert_eq!(state.release(Some(pick)), None);
+        state.capture = Capture::Touch(8, pick);
+        state.pressed = state.finish_touch(8, false);
+        assert_eq!(state.release(Some(pick)), None);
+        let close = Target { key: KeyCode::KeyT, ..pick };
+        assert!(!close.taxi_pick());
+        state.pressed = Some(close);
+        assert_eq!(state.release(Some(close)), Some(close));
+    }
+
     #[test]
     fn finger_release_cannot_confirm_a_replaced_or_cancelled_panel() {
         let a=Target{panel:Panel::Saves,item:Some(3),key:KeyCode::Enter,witness:4};

@@ -54,6 +54,23 @@ impl Panel {
             _ => None,
         }
     }
+    // Pointer shortcuts retain the host's two-column identities. Their
+    // rectangles follow the same single visual list as hit testing.
+    pub(super) fn span(self, row: usize, start: usize, end: usize) -> Option<[f64; 4]> {
+        let span = start..end;
+        let half = usize::from(self.half);
+        if half == 0 {
+            let col = if row == usize::from(self.header) { usize::from(self.close) } else { 0 };
+            return self.rect(row).filter(|_| span.contains(&col));
+        }
+        let line = row.checked_sub(usize::from(self.header) + 2)?;
+        if line >= half { return None; }
+        let i = if span.contains(&0) { line } else if span.contains(&25) {
+            line + half
+        } else { return None; };
+        (i < usize::from(self.count)).then(|| self.button(i))
+    }
+
     pub(super) fn hit(self, x: f64, y: f64) -> Option<(usize, usize)> {
         let row = usize::from(self.header);
         if self.half == 0
@@ -361,6 +378,9 @@ fn taxi_buttons_follow_wrapped_and_reflowed_rows() {
         layout.cell_at(190., 91.),
         Some((1, rows[0].chars().count() - 5))
     );
+    let close = rows[0].chars().count() - 5;
+    assert_eq!(layout.span_rect(1, close, close + 5), layout.row_rect(1));
+    assert_eq!(layout.span_rect(1, 0, close), None);
     assert_eq!(layout.cell_at(210., 121.), Some((2, 0)));
     assert_eq!(layout.cell_at(326., 121.), None);
     let ride = [
@@ -380,4 +400,9 @@ fn taxi_buttons_follow_wrapped_and_reflowed_rows() {
     assert_eq!(layout.cell_at(62., 184.), Some((4, 0)));
     assert_eq!(layout.cell_at(62., 208.), Some((3, 25)));
     assert_eq!(layout.cell_at(62., 232.), None);
+    for (row, col) in [(3, 0), (4, 0), (3, 25)] {
+        let [l,t,r,b] = layout.span_rect(row, col, col + 6).unwrap();
+        assert_eq!(layout.cell_at((l+r)/2., (t+b)/2.), Some((row, col)));
+    }
+    assert_eq!(layout.span_rect(4, 25, 30), None);
 }

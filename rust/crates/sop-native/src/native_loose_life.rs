@@ -125,6 +125,7 @@ pub(crate) fn release_arrival(
         })?;
     }
     fire.waits = Default::default();
+    fire.precredit_pages = Default::default();
     medical.waits = Default::default();
     Ok(released)
 }

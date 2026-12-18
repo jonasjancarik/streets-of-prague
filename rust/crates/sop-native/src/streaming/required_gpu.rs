@@ -110,7 +110,7 @@ impl Default for Tiles {
     }
 }
 impl Tiles {
-    fn add(&mut self, id: TileId) -> Result<()> {
+    pub(super) fn add(&mut self, id: TileId) -> Result<()> {
         if self.rows[..self.len].contains(&id) {
             return Ok(());
         }

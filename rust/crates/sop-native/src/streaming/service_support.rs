@@ -16,6 +16,45 @@ fn choose(
     (needed.is_none(), pending.or(needed))
 }
 
+/// Pages that have already passed a playable check in this precredit pass.
+/// Rebuilt from live rig and crew scopes, never from their navigation radius.
+#[derive(Default)]
+pub(crate) struct ServicePages(super::required_gpu::Tiles);
+
+impl ServicePages {
+    pub(crate) fn slice(&self) -> &[TileId] { self.0.slice() }
+
+    fn check(
+        &mut self,
+        prior: Option<TileId>,
+        tiles: impl Iterator<Item = TileId>,
+        playable: impl Fn(TileId) -> bool,
+    ) -> Result<(bool, Option<TileId>), NetworkError> {
+        let mut missing = None;
+        for tile in tiles {
+            if !playable(tile) {
+                missing = Some(tile);
+                break;
+            }
+            self.0.add(tile).map_err(|_| NetworkError::Limit("service precredit render union"))?;
+        }
+        Ok((missing.is_none(), prior.filter(|&tile| !playable(tile)).or(missing)))
+    }
+}
+
+pub(super) fn request_pages(demand: &mut Vec<sop_world::streaming::Demand>, pages: &[TileId]) {
+    for &tile in pages {
+        let request = sop_world::streaming::Demand {
+            tile, required: true, cpu_required: false, gpu_requested: true, priority: 0,
+        };
+        if let Some(old) = demand.iter_mut().find(|r| r.tile == tile) {
+            super::merge_demand_role(old, request);
+        } else {
+            demand.push(request);
+        }
+    }
+}
+
 impl Streaming {
     pub(crate) fn service_scope(
         &self,
@@ -23,10 +62,24 @@ impl Streaming {
         limit: i64,
         target: &mut Option<[f64; 2]>,
     ) -> Result<bool, NetworkError> {
+        self.service_scope_with_pages(bounds, limit, target, None)
+    }
+
+    pub(crate) fn service_scope_with_pages(
+        &self,
+        bounds: [[f64; 2]; 2],
+        limit: i64,
+        target: &mut Option<[f64; 2]>,
+        pages: Option<&mut ServicePages>,
+    ) -> Result<bool, NetworkError> {
         let tiles = self.coverage.indexed_support(bounds, limit)
             .map_err(|_| NetworkError::Limit("service source envelope"))?;
         let prior = target.and_then(|p| self.coverage.at(p));
-        let (ready, pending) = choose(prior, tiles, |tile| self.cache.playable(tile));
+        let playable = |tile| self.cache.playable(tile);
+        let (ready, pending) = match pages {
+            Some(pages) => pages.check(prior, tiles, playable)?,
+            None => choose(prior, tiles, playable),
+        };
         if prior != pending {
             *target = pending.map(|tile| {
                 self.index().tile_interior(tile)
@@ -41,6 +94,56 @@ impl Streaming {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn held_sites_survive_each_others_render_retirement_until_precredit() {
+        use sop_world::streaming::{Budget, Cache, Demand, Readiness};
+        let sites = [TileId(51,60), TileId(52,60)];
+        let cpu = || sites.map(|tile| Demand {
+            tile, required: false, cpu_required: true, gpu_requested: false, priority: 0,
+        }).to_vec();
+        for keep in [false, true] {
+            let mut cache = Cache::<()>::new(Budget {
+                tiles: 2, jobs: 2, cpu_bytes: 256, gpu_bytes: 32,
+            }).unwrap();
+            cache.reconcile(cpu()).unwrap();
+            let tickets = cache.requests();
+            assert_eq!(tickets.len(), 2);
+            for &ticket in &tickets { assert!(cache.finish(ticket, Ok(((), 1)))); }
+            for pass in 0..3 {
+                let mut demand = cpu();
+                let mut pins = ServicePages::default();
+                let (ready, missing) = pins.check(None, sites.into_iter(), |tile| cache.playable(tile)).unwrap();
+                assert_eq!(ready, keep && pass == 2);
+                if keep { request_pages(&mut demand, pins.slice()); }
+                if let Some(tile) = missing {
+                    assert_eq!(tile, sites[pass % 2]);
+                    request_pages(&mut demand, &[tile]);
+                } else {
+                    // Host drops the precredit claim when the whole tick can advance.
+                    demand = cpu();
+                }
+                let union: Vec<_> = demand.iter().filter(|d| d.required).map(|d| d.tile).collect();
+                assert!(cache.reconcile_fenced(demand, &union, 8).unwrap().tickets.is_empty());
+                let mut fences = vec![];
+                for &ticket in &tickets {
+                    let r = cache.resident(ticket.tile).unwrap();
+                    assert_eq!(r.ticket, ticket);
+                    if !r.gpu_requested() && r.gpu_bytes != 0 {
+                        fences.push(cache.retire_render(ticket).unwrap());
+                    }
+                }
+                if let Some(tile) = missing {
+                    assert!(cache.coarse_ready(cache.resident(tile).unwrap().ticket, 4));
+                    if pass == 1 { assert_eq!(sites.iter().all(|&id| cache.playable(id)), keep); }
+                } else {
+                    assert_eq!(fences.len(), 2);
+                    assert!(sites.iter().all(|&id| cache.resident(id).unwrap().readiness == Readiness::Collision));
+                }
+                drop(fences);
+            }
+        }
+    }
+
     fn advance(
         prior: Option<TileId>, first: TileId, last: TileId,
         playable: impl Fn(TileId) -> bool,

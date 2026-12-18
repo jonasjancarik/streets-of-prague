@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R1176 Service residency, scatter priority, taxi press and replay checks (18 Dec 2026)
+
+R1175A fc02230aa beta-1fc762a18d6a. Isolated paid rail transfer through two arrivals (9954 Kč) still held t330 for 47.705 s including captures. All 32 [60,62] g89 replacement attempts began between civilian payload gaps. 31 overlapped a new queue. Defer optional detail between scatter probes, keeping Scene, quality and ground dependencies. The eastern drive reached 1584 m across nine tiles, physically installed [86,37] g285 and ended against car 5:4 still 72 m short. Different timing from the original wait. No arrest or arrival credit.
+
+Retain already-playable fire scopes until the same precredit pass succeeds, within the existing render union, charging inline storage to R2. Keep CPU tickets, GPU fences and gameplay readiness. Test the alternating two-site failure and release with actual cache retirement. This mechanism alone does not establish historical cause. Taxi destination and firm choices now act on press per ce295e034 taxi.ts:100. Use painted rectangles for pointer diagnostics and suppress duplicate release. R1175A Czech and English Zipp short rides each charged once (45 Kč) with different approach routes. Recheck on the combined build.
+
+Replay controls are diagnostic only. Silent scripted observer runs can use --test-replay-trace for completed controls, session draws and state. --test-place-entropy accepts the recorded decimal randomStart draw, incompatible with a linked location or resume. It never advances the seeded city stream. scripts/rust-replay-checkpoint.mjs checks seed 11, draw count, effective input and public state before continuing. Missing hidden solver, independent transit entropy and worker state prevent snapshot claims. A fresh save reload restarts actors and jobs per save.ts. L1 diagnostics and L2 comparisons cannot qualify L3 ordinary journeys or L4 robustness.
+
+Native worker, service, CLI and pointer filters passed 53 tests, taxi HUD layout passed, strict native and shared wasm passed during integration. Initial service wrapper assertion caught omitted inline ownership. Corrected the actual charge and kept the assertion. Existing test-only static tram reconcile warning remains. Offline replay comparison rejected changed ticks, commands, controls and observed T15 states. Combined player checks pending.
+
 ## R1175 Source hairpins, road choice and standing traffic (18 Dec 2026)
 
 Port ce295e034 network.ts sharp connectors (>2.4 radians, two S bends and a 4.5 m arc) through routes, parking clearance and directions. Charge actual retained samples. Filter avoidable reversals above 2.6 before main-road preference. Retire the taxi reverse override for the old collapsed connector. Keep Rapier control and readback. Restore slow same-edge passing and parked Loose classification in production and the controller generator.

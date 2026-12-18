@@ -21,6 +21,10 @@ impl SessionRandom {
             .expect("session random stream exhausted");
         f64::from(self.state) / 2147483647.
     }
+    /// Current Park-Miller state without consuming a draw.
+    pub fn state(&self) -> u32 {
+        self.state
+    }
     pub fn draws(&self) -> u64 {
         self.draws
     }

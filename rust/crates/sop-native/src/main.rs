@@ -678,6 +678,12 @@ struct Options {
     /// Reproduce a recorded first-start instant in silent scripted runs only.
     #[arg(long, requires_all=["scripted","mute"])]
     test_initial_time_ms: Option<i64>,
+    /// Replay the independent randomStart draw through ordinary place selection.
+    #[arg(long, requires_all=["scripted","mute","test_port"], conflicts_with_all=["at","resume"])]
+    test_place_entropy: Option<u64>,
+    /// Include controls and session checkpoints for bounded silent input replays.
+    #[arg(long, requires_all=["scripted","mute","test_port"])]
+    test_replay_trace: bool,
     /// Replay only the pre-resume population's civil instant for live diagnostics.
     /// The save, wall clock, mixer and all real-time ticks still use normal paths.
     #[arg(long, requires_all=["test_port","metrics_out","resume"], conflicts_with_all=["scripted","mute","test_initial_time_ms"])]
@@ -1423,6 +1429,7 @@ struct App {
     pose_credit_wait: bool,
     scripted_queue_poll: native_scripted_batch::QueuePolling,
     scripted_pad_clock: native_scripted_batch::PadClock,
+    replay_controls: Option<Controls>,
     injected_stall: bool,
 }
 fn valid_controls(input: &Controls) -> bool {
@@ -4188,6 +4195,9 @@ impl App {
         };
         #[cfg(not(feature="rapier-physics"))]
         let ctl={let _=retained;let body=self.car_key();let input=self.street_touch.road_input(&self.game,body,self.input,dt);let ctl=self.recovery.before_arrest(&mut self.progress,input,dt);self.step_police_arrest(dt,false)?;self.recovery.after_arrest(&mut self.game,&mut self.progress,&mut self.random,&mvp.world.index,ctl,dt)?};
+        // A held R2 prefix can span several observer calls. Retain the
+        // controls actually chosen after recovery until its tick completes.
+        if self.options.test_replay_trace { self.replay_controls = Some(ctl); }
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2 {
             if let(Some(police),Some((motion,_)))=(&mut self.police.owner,&mut self.city_motion){native_r2_police::retirements(&mut self.physics,motion,police,u64::from(self.scene_epoch))?;}
@@ -8195,6 +8205,14 @@ impl App {
         record["first_person_settings"] = self.first_person_status();
         record["settings"] = self.settings_status();
         record["start_screen"] = self.start_screen_status();
+        if self.options.test_port.is_some() {
+            record["random_streams"] = serde_json::json!({
+                "session": {"seed":11, "state":self.random.state(), "draws":self.random.draws()},
+                "transit": self.transit_random.status(),
+                // JavaScript integers cannot represent every launch draw.
+                "place_entropy": self.start.place.launch_entropy().map(|n| n.to_string()),
+            });
+        }
         record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
         record["vehicle_damage"] = self.vehicle_damage_status();
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
@@ -11745,6 +11763,7 @@ impl App {
                 let (mut tick_wall,mut refresh_wall,mut audio_wall)=(Duration::ZERO,Duration::ZERO,Duration::ZERO);
                 let mut completed = 0;
                 let mut reason = "complete";
+                let mut trace = self.options.test_replay_trace.then(|| Vec::with_capacity(usize::from(count)));
                 for _ in 0..count {
                     if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::BeforeAttempt){error=Some("product Foot guard pre-attempt failure".into());break;}
                     self.latch_scripted_product_error();
@@ -11790,6 +11809,9 @@ impl App {
                     let phase_at=Instant::now();self.refresh(dt);refresh_wall+=phase_at.elapsed();
                     let phase_at=Instant::now();self.update_audio_frame(dt);audio_wall+=phase_at.elapsed();
                     self.scripted_pad_clock.complete();
+                    if let Some(trace) = &mut trace {
+                        trace.push((self.replay_controls.take(),self.random.draws(),self.random.state()));
+                    }
                     completed += 1;
                     if let Some(g)=&mut foot_guard{g.complete();}
                     if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::AfterRefresh){error.get_or_insert_with(||"product Foot guard post-refresh failure".into());break;}
@@ -11826,6 +11848,9 @@ impl App {
                     "dt":dt,"simulation_seconds":self.game.elapsed-elapsed_before,"wall_ms":at.elapsed().as_secs_f64()*1000.,"budget_ms":budget.as_millis(),"work_wall_ms":work_wall_ms,"status_wall_ms":status_wall_ms,
                     "tick_wall_ms":tick_wall.as_secs_f64()*1000.,"refresh_wall_ms":refresh_wall.as_secs_f64()*1000.,"audio_wall_ms":audio_wall.as_secs_f64()*1000.,
                     "status_refresh_wall_ms":status_timing.refresh.map(|d|d.as_secs_f64()*1000.),"status_projection_wall_ms":status_timing.projection.map(|d|d.as_secs_f64()*1000.)});
+                if let Some(trace) = trace {
+                    result["batch"]["controls_draws_state"] = serde_json::json!(trace);
+                }
                 if let Some(g)=&foot_guard{result["batch"]["product_foot_guard"]=g.receipt();}
                 if let Some(error) = error {
                     result["error"] = error.into();
@@ -13678,7 +13703,8 @@ impl ApplicationHandler<Event> for App {
                     let constructor_required=true; // Current accepted constructor cohort, then real scatter support.
                     if let Err(error)=self.parking.follow_published(stream){self.fail(event_loop,format!("parking source support publication: {error:#}"));return;}
                     let pins=self.source_crowd.sync_support(stream,self.scene_epoch,self.menu_candidate.as_ref().map(|c|c.epoch),population_region)
-                        .and_then(|tickets|stream.set_crowd_constructor_tickets(tickets,constructor_required,self.startup_stock.as_ref().and_then(|stock|stock.load_now_target())));
+                        .and_then(|tickets|stream.set_crowd_constructor_tickets(tickets,constructor_required,
+                            self.city_crowd.as_ref().is_some_and(|c|c.source_scatter_active()),self.startup_stock.as_ref().and_then(|stock|stock.load_now_target())));
                     if let Err(e)=pins{self.fail(event_loop,format!("Source constructor support: {e:#}"));return;}
                     if let Some(bounds)=population_region { stream.set_source_crowd_support(bounds); }
                     else if let Some(bounds)={#[cfg(feature="rapier-physics")]{prefix_support.filter(|p|p.cpu_only()).map(|p|p.region).or_else(||self.city_continuation.filter(|p|p.epoch==self.scene_epoch).and_then(|_|stream.consumer_support()))}#[cfg(not(feature="rapier-physics"))]{None}} {stream.set_consumer_support(bounds);}
@@ -13716,6 +13742,7 @@ impl ApplicationHandler<Event> for App {
                             eye,
                             overhead_load,
                             photo_target,
+                            precredit_pages:self.fire.precredit_pages.slice(),
                             support_target:self.player_air.demand().or(self.police.sight_target).or_else(||self.police.owner.as_ref().and_then(|p|p.response_demand())).or_else(||self.police.owner.as_ref().and_then(|p|p.air()).and_then(|a|a.demand())).or_else(||self.refuse.target()).or_else(||self.medical.source_target()).or_else(||self.fire.source_target()),
                             activity_target: self.missions.as_ref().and_then(|m|m.demand()),
                             load_target: self
@@ -14614,7 +14641,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     }).map_err(anyhow::Error::msg)?;
     // Source main.ts randomStart: one draw per launch from process entropy
     // (never a game stream), only where the start screen can offer places.
-    let place_entropy = ((start_screen_wanted || options.go) && streamed && !foundation).then(native_start_place::draw_entropy);
+    let place_entropy = ((start_screen_wanted || options.go) && streamed && !foundation).then(|| options.test_place_entropy.unwrap_or_else(native_start_place::draw_entropy));
     // Without a link the map loads round this launch's random street, as Source does.
     let random_seed = place_entropy.filter(|_| options.at.is_empty());
     let location = options.location;
@@ -14866,6 +14893,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         pose_credit_wait: false,
         scripted_queue_poll: Default::default(),
         scripted_pad_clock: Default::default(),
+        replay_controls: None,
         injected_stall: false,
         options,
         runtime,
@@ -15319,6 +15347,15 @@ mod startup_tests {
         assert_eq!(ordinary.test_initial_time_ms,None);
         let selected=Options::try_parse_from(["sop-native","--scripted","--mute","--test-step-budget-ms","250"]).unwrap();assert_eq!(selected.test_step_budget_ms,Some(250));
         for args in [vec!["sop-native","--scripted","--test-step-budget-ms","250"],vec!["sop-native","--mute","--test-step-budget-ms","250"],vec!["sop-native","--scripted","--mute","--test-step-budget-ms","251"]]{assert!(Options::try_parse_from(args).is_err());}
+        let replay = ["sop-native","--scripted","--mute","--test-port","17001","--test-place-entropy","18446744073709551615"];
+        assert_eq!(Options::try_parse_from(replay).unwrap().test_place_entropy, Some(u64::MAX));
+        for omitted in [1,2,3] {
+            let mut args = replay.to_vec();
+            if omitted == 3 { args.remove(4); }
+            args.remove(omitted);
+            assert!(Options::try_parse_from(args).is_err());
+        }
+        assert!(Options::try_parse_from(replay.into_iter().chain(["--at=1,2"])).is_err());
         assert_eq!(Options::try_parse_from(["sop-native","--scripted","--mute","--test-initial-time-ms","1796764525000"]).unwrap().test_initial_time_ms,Some(1796764525000));
         for args in [vec!["sop-native","--scripted","--test-initial-time-ms","1796764525000"],vec!["sop-native","--mute","--test-initial-time-ms","1796764525000"]]{assert!(Options::try_parse_from(args).is_err());}
         assert!(Options::try_parse_from(["sop-native","--scripted","--mute","--test-render-hz","5","--test-queue-redraw"]).unwrap().test_queue_redraw);

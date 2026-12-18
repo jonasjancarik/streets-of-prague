@@ -58,7 +58,10 @@ pub const FOOTPRINTS: usize = 32 + 5 + PROXY_ACTORS;
 //32KiB double charge for their otherwise Graph-owned wrappers.
 // Shared actual spawn cursor and the measured private parked-readback stamp.
 // The corresponding Native typed assertions remain the authority for these sums.
-pub const SERVICE_WRAPPER_BYTES: usize = 37_776;
+// Fire precredit also holds up to one render union of already-playable
+// tiles. Include the inline signed pairs and length in the R2 invoice.
+pub const SERVICE_WRAPPER_BYTES: usize =
+    37_776 + std::mem::size_of::<([[i32; 2]; 49], usize)>();
 // Actual Refuse Main/runtime/view and two shared authenticated skin-cache owners.
 pub const REFUSE_WRAPPER_BYTES:usize=44_808;
 pub const SERVICE_PHASE_BYTES:usize=1312+SERVICE_WRAPPER_BYTES+REFUSE_WRAPPER_BYTES;

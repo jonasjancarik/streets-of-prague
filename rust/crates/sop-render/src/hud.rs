@@ -124,6 +124,9 @@ impl HudLayout {
         (rect[2]>rect[0]&&rect[3]>rect[1]).then_some(rect)
     }
     pub fn span_rect(&self,row:usize,start:usize,end:usize)->Option<[f64;4]>{
+        if let Some(board::Board::Taxi(panel)) = self.board {
+            return panel.span(row, start, end);
+        }
         let [left,top,right,bottom]=self.row_rect(row)?;
         let a=left+self.advance(row,start);let b=(left+self.advance(row,end)).min(right);
         (end>start&&b>a).then_some([a,top,b,bottom])

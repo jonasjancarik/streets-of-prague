@@ -1014,6 +1014,10 @@ impl Streaming {
         let scene_cpu=physics.needs_cpu_preparation(&self.cache);
         let source_cpu=scene_cpu||self.constructor_source_pending()||required_coarse;
         let source_cpu_priority=source_cpu||self.actor_gpu_waiting();
+        // The current scatter probe can already have its payload while its
+        // constructor still owns the tick. A new optional replacement here
+        // competes with the very next probe, then loses publication at join.
+        let between_probes = self.scatter_pending && self.constructor_source_bounds().is_some();
         let mut selected = None;
         let mut selected_passage = false;
         let mut world_only = false;
@@ -1070,6 +1074,10 @@ impl Streaming {
             let landmark_needed=!ground_only && self.needs_landmark_upgrade(renderer, r.ticket.tile, p);
             let ground_needed=self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|home|home.world.passages.required_ground_neighbors().contains(&r.ticket.tile))
                 ||renderer.native_landmarks_ready()&&self.landmark_ground_required(r.ticket.tile);
+            let needed = scene || quality_needed || pending || mandatory || ground_needed && !p.world.source_ground;
+            if between_probes && !needed {
+                continue;
+            }
             let usable=matches!(r.readiness,Readiness::Coarse|Readiness::Fine)
                 ||r.readiness==Readiness::Collision&&!r.gpu_requested()&&r.gpu_bytes==0;
             if !usable||!(quality_needed||needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket,self.ground_spacing,self.roof_clutter)){continue;}
