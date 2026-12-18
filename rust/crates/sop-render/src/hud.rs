@@ -3,6 +3,8 @@
 pub(crate) mod typeface;
 #[path="hud_board.rs"]
 mod board;
+#[path="hud_dialogue.rs"]
+mod dialogue;
 #[path="hud_map.rs"]
 pub(crate) mod map;
 #[path="hud_pause.rs"]
@@ -55,7 +57,12 @@ pub enum HudRejection {
 }
 /// Explicit physical text placement; ordinary HUD defaults remain unchanged.
 #[derive(Clone,Copy,Debug,PartialEq)]
-pub struct HudPlacement {pub origin:[f32;2],pub scale:f32}
+pub struct HudPlacement {
+    pub origin:[f32;2],
+    pub scale:f32,
+    /// Inner right and bottom edges in physical pixels, and compact CSS breakpoint.
+    pub dialogue:Option<(f32,f32,bool)>,
+}
 /// Added metadata only, rounded for the existing nested state/status alignment.
 pub const PLACEMENT_CPU_BYTES:usize=size_of::<[Option<Edge>;2]>().next_multiple_of(std::mem::align_of::<State>())+std::mem::size_of::<Option<HudPlacement>>().div_ceil(std::mem::align_of::<State>())*std::mem::align_of::<State>()+std::mem::size_of::<Option<[f32;4]>>().div_ceil(std::mem::align_of::<HudStatus>())*std::mem::align_of::<HudStatus>();
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -90,7 +97,7 @@ impl HudLayout {
     fn grid(&self)->[f64;3]{
         let p=if self.start_card {
             start::placement(self.width,self.height,usize::from(self.rows),usize::from(self.columns.iter().copied().max().unwrap_or(0)))
-        }else{HudPlacement{origin:[ORIGIN;2],scale:SCALE}};
+        }else{HudPlacement{dialogue:None,origin:[ORIGIN;2],scale:SCALE}};
         let scale=f64::from(p.scale);
         [f64::from(p.origin[0])+3.*scale,f64::from(p.origin[1])+scale,scale]
     }
@@ -352,6 +359,13 @@ impl State {
                 return Err(e);
             }
         };
+        if let Some(p) = placement && let Some((right,bottom,_)) = p.dialogue {
+            if !(p.origin[0]..=width as f32).contains(&right)
+                || !(p.origin[1]..=height as f32).contains(&bottom) || lines.len()<5 {
+                return Err(HudRejection::Extent);
+            }
+            if plan.vertices+36>MAX_VERTICES {return Err(HudRejection::VertexBudget);}
+        }
         let bars=if placement.is_none()&&plan.vertices+12<=MAX_VERTICES{self.cinema}else{0.};
         self.offer = None;
         let mut marks = self.marks;
@@ -387,6 +401,8 @@ impl State {
             build((&mut self.vertices, &mut self.advances),rows,(width,height),&text,true,bars,marks);
         }else if bars==0. && placement.is_none() && map::paint(&mut self.vertices,(width,height),lines) {
             self.advances.fill([0;MAX_COLUMNS]);
+        }else if let Some(p)=placement && let Some(bounds)=p.dialogue {
+            dialogue::paint(&mut self.vertices,(width,height),lines,p,bounds);
         }else if let Some(panel)=self.pause {
             panel.paint(&mut self.vertices,(width,height),lines,&mut self.advances);
         }else if bars==0. && self.dock.is_none()
@@ -421,6 +437,7 @@ impl State {
         self.status.panel=placement.map(|p|{
             if let Some(board::Board::Beta(note))=self.board {return note.bounds();}
             if let Some(board::Board::Start(menu))=self.board {return menu.bounds();}
+            if let Some((right,bottom,_))=p.dialogue {return [p.origin[0],p.origin[1],right,bottom];}
             let ratio=p.scale/SCALE;
             for v in &mut self.vertices{
                 let x=(v.position[0]+1.)*width as f32/2.;let y=(1.-v.position[1])*height as f32/2.;
@@ -1226,12 +1243,12 @@ mod tests {
     fn explicit_dialog_placement_keeps_default_geometry_and_actual_hit_surface(){
         let mut state=State::new();let lines=vec!["ČESKÝ DIALOG".to_owned(),"E  Dál".to_owned()];
         state.update(&lines,960,640).unwrap();let normal=state.vertices().to_vec();
-        let p=HudPlacement{origin:[260.,400.],scale:1.8};
+        let p=HudPlacement{dialogue:None,origin:[260.,400.],scale:1.8};
         assert_eq!(state.update_at(&lines,960,640,Some(p)),Ok(true));
         assert!(state.layout().is_none());assert!(state.status().contains_pixel(265.,405.));assert!(!state.status().contains_pixel(16.,12.));
         assert_eq!(state.update_at(&lines,960,640,Some(p)),Ok(false));
         let accepted=state.vertices().to_vec();
-        assert_eq!(state.update_at(&lines,960,640,Some(HudPlacement{origin:[f32::NAN,0.],scale:2.})),Err(HudRejection::Extent));
+        assert_eq!(state.update_at(&lines,960,640,Some(HudPlacement{dialogue:None,origin:[f32::NAN,0.],scale:2.})),Err(HudRejection::Extent));
         assert_eq!(bytemuck::cast_slice::<_,u8>(state.vertices()),bytemuck::cast_slice::<_,u8>(&accepted));
         state.update(&lines,960,640).unwrap();assert!(state.layout().is_some());assert!(state.status().panel.is_none());
         assert_eq!(bytemuck::cast_slice::<_,u8>(state.vertices()),bytemuck::cast_slice::<_,u8>(&normal));

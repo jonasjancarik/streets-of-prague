@@ -42,6 +42,7 @@ fn placement(lines: &[String], w: u32, h: u32) -> Option<HudPlacement> {
         .floor()
         .min(4.);
     (scale >= 2.).then_some(HudPlacement {
+        dialogue: None,
         origin: [
             (w as f32 - width * scale) * 0.5,
             (h as f32 - height * scale) * 0.5,

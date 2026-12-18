@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1149 Use the portrait dialogue layout and original type roles (18 Dec 2026)
+
+R1147A cabfare briefing showed undersized text and the frame behind the body. Follow index.html .dlg rules for the Bebas Neue name, IBM Plex Mono dialogue, compact viewport, right-aligned key and line wrapping. Keep the actual portrait and action owner. 60 HUD tests including desktop and compact captions, strict native Clippy and shared wasm passed. Matched screenshots, long conversations, touch and gameplay remain open. R1148A eastclick obs23 places its arrow below the card. Job offers still switch to compact text. No qualification.
+
 ## R1148 Retire confiscated vehicle pictures and separate navigation overlays (18 Dec 2026)
 
 R1147A beta eastclick drove 1.59 km across eight tiles. Arrest spliced out sedan 3713 generation 1 but left its picture at tick 12983. The arrest receipt now validates and retires only its exact loose car or cycle picture before releasing the lease. Wheel ownership checks remain strict. Weather and pursuit messages preserve empty navigation fields. Destination arrows clear the measured street card. The sedan picture regression, 59 HUD tests, strict production native Clippy and shared wasm check passed. Full arrest replay and visual checks pending.

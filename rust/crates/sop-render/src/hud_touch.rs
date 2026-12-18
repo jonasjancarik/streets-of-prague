@@ -625,6 +625,7 @@ mod tests {
         let mut s = State::new();
         let lines = ["ČESKÝ DIALOG".into(), "Klepnutím pokračuj".into()];
         let at = super::super::HudPlacement {
+            dialogue: None,
             origin: [260., 400.],
             scale: 1.8,
         };

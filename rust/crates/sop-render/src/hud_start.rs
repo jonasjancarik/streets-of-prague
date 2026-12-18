@@ -121,6 +121,7 @@ pub(super) fn placement(width: u32, height: u32, rows: usize, cols: usize) -> Hu
         .min((h - top - 8.) / (rows.saturating_sub(2) as f32 * 10. + 3.))
         .min((h / 320.).max(1.5));
     HudPlacement {
+        dialogue: None,
         origin: [x, top - 20. * scale],
         scale,
     }

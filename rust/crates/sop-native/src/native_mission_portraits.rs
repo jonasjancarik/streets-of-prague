@@ -326,9 +326,10 @@ fn rows(
         .max(frame_w + 72. * ratio);
     let left = (width as f32 - total) / 2.;
     let body_left = left + frame_w - 14. * ratio;
-    let scale = if mobile { 1.4 } else { 1.8 } * ratio;
-    let text_left = body_left + if mobile { 22. } else { 34. } * ratio;
-    let cols = (((left + total - text_left - 12. * ratio) / scale - 4.) / 6.)
+    let size = if mobile { 14. } else { 18. } * ratio;
+    let text_left = body_left + (6. + if mobile { 22. } else { 34. }) * ratio;
+    let text_right = left + total - if mobile { 12. } else { 22. } * ratio;
+    let cols = ((text_right - text_left) / (size * 0.6))
         .floor()
         .clamp(8., COLUMNS as f32) as usize;
     for r in &mut o.rows {
@@ -358,17 +359,18 @@ fn rows(
     row += 2;
     o.rows[row].push_str(footer);
     o.count = row + 1;
-    let body_h =
-        ((o.count as f32 * 10. + 3.) * scale + 24. * ratio).min(height as f32 - 32. * ratio);
+    let padding = if mobile { 10. } else { 16. } * ratio;
     let bottom = height as f32 - if mobile { 12. } else { 24. } * ratio;
-    let body = [body_left, bottom - body_h, left + total, bottom];
+    let text = sop_render::HudPlacement::mission(
+        &o.rows[..o.count],
+        [text_left, 8.*ratio + padding, text_right, bottom - if mobile {10.} else {14.} * ratio],
+        mobile, ratio,
+    );
+    let body = [body_left, text.origin[1] - padding, left + total, bottom];
     let frame = [left, bottom - frame_h, left + frame_w, bottom];
     o.layout = Some(Layout {
         hit: [left, frame[1].min(body[1]), left + total, bottom],
-        text: sop_render::HudPlacement {
-            origin: [text_left, body[1] + 12. * ratio],
-            scale,
-        },
+        text,
         frame,
         body,
         border,
@@ -435,6 +437,11 @@ pub(super) fn present<T>(
     let black = [20. / 255., 13. / 255., 12. / 255., 0.93];
     let paper = [236. / 255., 228. / 255., 214. / 255., 1.];
     let red = [200. / 255., 36. / 255., 29. / 255., 1.];
+    // The portrait frame overlaps the body by 14 CSS pixels.
+    push(&mut o.instances, l.body, [0.; 4], black, 0, w, h);
+    let mut strip = l.body;
+    strip[2] = strip[0] + 6. * dpr as f32;
+    push(&mut o.instances, strip, [0.; 4], red, 0, w, h);
     let [a, b, c, d] = l.frame;
     let z = l.border;
     push(
@@ -483,10 +490,7 @@ pub(super) fn present<T>(
         w,
         h,
     );
-    push(&mut o.instances, l.body, [0.; 4], black, 0, w, h);
-    let mut strip = l.body;
-    strip[2] = strip[0] + 6. * dpr as f32;
-    push(&mut o.instances, strip, [0.; 4], red, 0, w, h);
+
     if o.last_count > 0 {
         renderer.show_mission_portraits();
     }
