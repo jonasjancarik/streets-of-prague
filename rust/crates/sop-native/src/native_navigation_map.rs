@@ -670,7 +670,7 @@ impl State {
             },
         );
         if let Some(g) = &self.selected {
-            write(&mut self.rows[2], g.name());
+            crate::native_satnav::write_map_label(&mut self.rows[2], g.name());
         }
         write(
             &mut self.rows[3],

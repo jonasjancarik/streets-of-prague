@@ -12,6 +12,35 @@ use sop_world::{
 };
 use std::sync::Arc;
 use std::task::Poll;
+// Keep the full goal for routing. Only the bounded HUD copy may need
+// shortening, and the district distinguishes otherwise identical streets.
+pub(crate) fn write_map_label(row: &mut String, name: &str) {
+    const LIMIT: usize = 64;
+    row.clear();
+    if name.chars().count() <= LIMIT {
+        row.push_str(name);
+        return;
+    }
+    let suffix = name.rfind(" · ").map_or("", |i| &name[i..]);
+    let suffix = if suffix.chars().count() <= LIMIT / 2 { suffix } else { "" };
+    row.extend(name.chars().take(LIMIT - 1 - suffix.chars().count()));
+    row.push('…');
+    row.push_str(suffix);
+}
+
+#[test]
+fn map_labels_keep_the_district_and_fit_the_existing_row_budget() {
+    let mut row = String::with_capacity(256);
+    write_map_label(&mut row, &format!("{} · Háje", "Ř".repeat(65)));
+    assert_eq!(row.chars().count(), 64);
+    assert!(row.ends_with("… · Háje"));
+    write_map_label(&mut row, &"🚋".repeat(65));
+    assert_eq!(row, format!("{}…", "🚋".repeat(63)));
+    write_map_label(&mut row, &"Č".repeat(64));
+    assert_eq!(row, "Č".repeat(64));
+    assert_eq!(row.capacity(), 256);
+}
+
 // satnav.ts far(). JS toFixed chooses the larger decimal on an exact
 // tie. Keep the low bits of the quotient at e.g. 1.15 km, just below half.
 fn far(out: &mut String, distance: f64) {
@@ -322,6 +351,7 @@ impl State {
     ) -> &'a [String] {
         use sop_core::routing::TurnKind;
         use std::fmt::Write;
+        self.spoken_turn = None;
         let Some(target) = self.core.target() else {
             return base;
         };
@@ -418,7 +448,7 @@ impl State {
         write!(self.hud[i], "{arrow} {instruction}").unwrap();
         let distance = if let Some(t) = next {
             if let Some(name) = &t.onto {
-                self.hud[i + 1].extend(name.chars().take(64));
+                write_map_label(&mut self.hud[i + 1], name);
             }
             if let Some(rest) = remaining {
                 if cs { self.hud[i + 3].push_str("zbývá "); }
@@ -435,7 +465,7 @@ impl State {
             self.hud[i].push_str("  ");
             far(&mut self.hud[i], d);
         }
-        self.hud[i + 2].extend(target.name.chars().take(64));
+        write_map_label(&mut self.hud[i + 2], target.name);
         &self.hud[..i + 4]
     }
     #[allow(clippy::too_many_arguments)]
@@ -545,6 +575,22 @@ mod tests {
     use super::*;
     use sop_app::persistence::preferences::Lang;
     use sop_core::{network::{RawStreetEdge,WalkGraph},routing::{SearchLimits,WalkingSearch,WalkingStep}};
+    #[test]
+    fn crowded_card_keeps_the_goal_and_clears_unpublished_speech() {
+        let mut state = State::default();
+        let name = format!("{} · Háje", "Ř".repeat(70));
+        state.core.pick(Some(Goal::new([400., 0.], name.clone()).unwrap()));
+        let mut base = vec!["radio".to_owned(); 14];
+        let rows = state.rows(&base, Lang::Cs);
+        assert_eq!(&rows[..14], &base[..]);
+        assert!(rows[16].ends_with("… · Háje"));
+        assert_eq!(state.goal().unwrap().name(), name);
+        state.spoken_turn = Some((1, 2));
+        base.push("extra".into());
+        assert_eq!(state.rows(&base, Lang::Cs), &base[..]);
+        assert_eq!(state.spoken_turn(), None);
+    }
+
     #[test]
     fn distances_match_source_far_at_metric_boundaries_and_binary_ties() {
         let mut line = String::with_capacity(32);
