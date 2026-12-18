@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1132 Keep parked owners through aircraft explosion damage and recovery (18 Dec 2026)
+
+R1131A passed hospital preparation and walked about 16 m from the U Nemocnice crossing before the abandoned aircraft explosion hit a missing fire callback owner after tick 2137. The aircraft effect phase recollected and mutated cars without the live parking registry. Threaded the same registry through blast collection, damage and mission interruption. Removed the unused no-parking mutation wrapper. Strict native check passed. Repeat flight, injury, hospital and delayed blast pending.
+
 ## R1131 Respect collision-only tile demand during hospital recovery (18 Dec 2026)
 
 R1130A passed the prior flight contact failure, then a real airborne exit and fatal rooftop fall reached Všeobecná fakultní nemocnice. Simulation held at tick 1870 despite 48 collision owners, 31 render pages, zero pending jobs and no missing required tiles. Hospital preparation required even CPU-only tiles to render. Now require every collision payload, every requested GPU page, zero failures, no pending jobs and a playable hospital target before placement. Strict native check passed. Repeat landing injury, recovery, population and subsequent movement pending.

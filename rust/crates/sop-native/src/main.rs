@@ -4963,7 +4963,7 @@ impl App {
             let environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:self.fire.assets.as_deref(),centre,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,centre,radius,nearby:self.police.nearby.as_ref(),tracks:self.police.tracks.as_ref()};
             let mut landing=None;let mut permit=None;
-            let mut damage=|stage:HealthStage,host:&mut native_police::Bodies<'_,native_player_vehicle::Bodies<'_>>,traffic:&mut native_traffic::NativeTraffic,motion:&mut native_motion::NativeMotion,air:Option<(sop_core::helicopter::Key,sop_core::helicopter::Snapshot)>,points:f64,random:&mut dyn FnMut()->f64,effect_sources:&mut native_fire_sources::Sources,effect_fires:&mut native_fires::State| -> Result<HealthResult,NetworkError> {
+            let mut damage=|stage:HealthStage,host:&mut native_police::Bodies<'_,native_player_vehicle::Bodies<'_>>,traffic:&mut native_traffic::NativeTraffic,motion:&mut native_motion::NativeMotion,air:Option<(sop_core::helicopter::Key,sop_core::helicopter::Snapshot)>,points:f64,random:&mut dyn FnMut()->f64,effect_sources:&mut native_fire_sources::Sources,effect_fires:&mut native_fires::State,mut parked:Option<&mut native_parking_registry::Registry>| -> Result<HealthResult,NetworkError> {
                 let fatal=self.recovery.fatal_hit(&self.progress.health,points);
                 let run=self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide);
                 let transfer=air.map(|(_,a)|{let surface=sop_core::helicopter::surface(&world,a.point,a.z).map_err(|_|NetworkError::Invalid("aircraft recovery chosen support"))?;Ok::<_,NetworkError>(HelicopterTransfer{east:a.point[0],north:a.point[1],level:Some(surface.level),height:a.z})}).transpose()?;
@@ -4987,7 +4987,7 @@ impl App {
                             let job_offscreen=|p:[f64;2]|offscreen(p[0],p[1]);
                             let retired_cars=&[];
                             let mut fire_jobs=Some(native_fire_jobs::Jobs{epoch:u64::from(self.scene_epoch),fires:effect_fires,sources:effect_sources,physics:&mission_physics,offscreen:&job_offscreen});
-                            native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),runtime,projection,native_mission_host::Frame{retired_parked:None,parked:self.parking.live.as_deref_mut(),retired:retired_cars,tram:None,fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs),placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,handoff_blocked:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}}).map_err(|_|NetworkError::Invalid("aircraft actual mission wasted"))?;
+                            native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),runtime,projection,native_mission_host::Frame{retired_parked:None,parked:parked.as_deref_mut(),retired:retired_cars,tram:None,fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs),placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,handoff_blocked:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}}).map_err(|_|NetworkError::Invalid("aircraft actual mission wasted"))?;
                         }
                         Action::MissionWasted{active:false}=>{},Action::LeaveFunicular=>{self.funicular.owner.leave();self.funicular.permit=None;},Action::LeaveFerry=>{self.ferries.owner.as_mut().ok_or(NetworkError::Invalid("aircraft ferry owner"))?.leave();self.ferries.permit=None;self.ferries.standing=None;},Action::LeavePid=>{if context.funicular{self.funicular.pid.leave();}
                         if context.ferry{self.ferries.pid.leave();}},
@@ -5003,7 +5003,7 @@ impl App {
                 Ok(HealthResult::Ready{clear_air})
             };
             while let Some(points)=self.driver_impact.pending {
-                if matches!(damage(HealthStage::Prepare,&mut hosted,traffic,motion,None,points,&mut random,sources,fires)
+                if matches!(damage(HealthStage::Prepare,&mut hosted,traffic,motion,None,points,&mut random,sources,fires,self.parking.live.as_deref_mut())
                     .map_err(|e|anyhow::anyhow!("driver landing support: {e:?}"))?,HealthResult::Hold) {
                     self.driver_impact.credit=Some((dt,stamp,source_frame.take().context("driver landing frame")?));
                     self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::DriverImpact});
@@ -5011,12 +5011,12 @@ impl App {
                     self.physics.r2_consumer_wait(Some("driver_landing_exit_support"));
                     return Ok(());
                 }
-                damage(HealthStage::Apply,&mut hosted,traffic,motion,None,points,&mut random,sources,fires)
+                damage(HealthStage::Apply,&mut hosted,traffic,motion,None,points,&mut random,sources,fires,self.parking.live.as_deref_mut())
                     .map_err(|e|anyhow::anyhow!("driver landing recovery: {e:?}"))?;
                 self.driver_impact.applied();
                 self.driver_impact.credit=None;
             }
-            let complete=!self.options.player_helicopters||native_player_air_main::events::update(Frame{state:&mut self.player_air,host:&mut hosted,traffic,motion,sources,fires,particles,world:&world,environment:&environment,epoch:self.scene_epoch,stamp,dt,me:at,receipt:air_receipt,sound:self.sound.as_mut(),ear:listener.right,shake:&mut self.camera_shake,haptics:Some(native_gamepad::BlastSink::new(&mut self.haptics,&mut self.pad_device,self.audio_preferences.haptics()))},&mut random,damage)?;
+            let complete=!self.options.player_helicopters||native_player_air_main::events::update(Frame{state:&mut self.player_air,host:&mut hosted,traffic,motion,parked:self.parking.live.as_deref_mut(),sources,fires,particles,world:&world,environment:&environment,epoch:self.scene_epoch,stamp,dt,me:at,receipt:air_receipt,sound:self.sound.as_mut(),ear:listener.right,shake:&mut self.camera_shake,haptics:Some(native_gamepad::BlastSink::new(&mut self.haptics,&mut self.pad_device,self.audio_preferences.haptics()))},&mut random,damage)?;
             if !complete{self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::PlayerAir});#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_player_air_source_effect_support"));return Ok(());}
             if player_air_resume{self.city_continuation=None;}
             base_bodies.set_player_air(self.player_air.player_context());

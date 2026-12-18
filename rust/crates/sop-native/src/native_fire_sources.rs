@@ -815,16 +815,6 @@ impl Sources {
         e.baseline = car.damage;
         Ok(())
     }
-    pub fn mutate<R>(
-        &mut self,
-        key: Key,
-        host: &mut impl HostBodies,
-        traffic: &mut NativeTraffic,
-        motion: &mut NativeMotion,
-        callback: impl FnOnce(&mut Car) -> Result<R, NetworkError>,
-    ) -> Result<R, NetworkError> {
-        self.mutate_with_parked(key,host,traffic,motion,callback,None)
-    }
     #[allow(clippy::too_many_arguments,reason="Same Source union borrows the actual logical parked owner")]
     pub fn mutate_with_parked<R>(
         &mut self,

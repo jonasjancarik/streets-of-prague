@@ -26,6 +26,7 @@ pub(crate) struct Frame<'a, H, W, E> {
     pub host: &'a mut H,
     pub traffic: &'a mut native_traffic::NativeTraffic,
     pub motion: &'a mut native_motion::NativeMotion,
+    pub parked: Option<&'a mut crate::native_parking_registry::Registry>,
     pub sources: &'a mut native_fire_sources::Sources,
     pub fires: &'a mut native_fires::State,
     pub particles: &'a mut native_fire_particles::Particles,
@@ -87,6 +88,7 @@ pub(crate) fn update<H: HostBodies, W: Ground, E: native_fire::Environment>(
         &mut dyn FnMut() -> f64,
         &mut native_fire_sources::Sources,
         &mut native_fires::State,
+        Option<&mut crate::native_parking_registry::Registry>,
     ) -> Result<HealthResult, NetworkError>,
 ) -> Result<bool> {
     if f.state.effects_finished == Some((f.epoch, f.stamp)) {
@@ -163,7 +165,7 @@ pub(crate) fn update<H: HostBodies, W: Ground, E: native_fire::Environment>(
         };
         let controlled = f.host.controlled_key();
         let driving = f.host.game().driving || f.host.game().boarding.active();
-        f.sources.collect(
+        f.sources.collect_with_parked(
             f.epoch,
             f.stamp,
             native_fire_sources::Phase::PlayerAir,
@@ -172,6 +174,7 @@ pub(crate) fn update<H: HostBodies, W: Ground, E: native_fire::Environment>(
             f.motion,
             |k| driving && k == controlled,
             |_| false,
+            f.parked.as_deref(),
         )?;
         f.sources.near(f.traffic, a.point, sop_core::fire::BLAST)?;
         let current = f.state.current();
@@ -188,7 +191,7 @@ pub(crate) fn update<H: HostBodies, W: Ground, E: native_fire::Environment>(
                 f.motion,
                 current,
                 damage,
-                random,f.sources,f.fires
+                random,f.sources,f.fires,f.parked.as_deref_mut()
             )?,
             HealthResult::Hold
         ) {
@@ -223,7 +226,7 @@ pub(crate) fn update<H: HostBodies, W: Ground, E: native_fire::Environment>(
             f.motion,
             if occupied { None } else { current },
             damage,
-            random,f.sources,f.fires,
+            random,f.sources,f.fires,f.parked.as_deref_mut(),
         )?;
         match result {
             HealthResult::Ready { clear_air: true } => {
@@ -261,10 +264,10 @@ pub(crate) fn update<H: HostBodies, W: Ground, E: native_fire::Environment>(
                         .hypot(a.z - b.ground)
                         / sop_core::fire::BLAST)
                     .max(0.);
-            f.sources.mutate(car, f.host, f.traffic, f.motion, |car| {
+            f.sources.mutate_with_parked(car, f.host, f.traffic, f.motion, |car| {
                 car.damage += points;
                 Ok(())
-            })?;
+            }, f.parked.as_deref_mut())?;
             f.fires.check(f.sources.body(car).unwrap())?;
         }
         f.state
