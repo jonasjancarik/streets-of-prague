@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {basename,join} from 'node:path';
+import {readFileSync} from 'node:fs';
 import {tileChanges,diagnoseStartup} from './taxi-startup.mjs';
 
 const a={tile:[1,2],generation:1},b={tile:[-2,4],generation:2};
@@ -82,5 +83,74 @@ test('R1190A Platnerska generation swaps predate the pending replacement',{skip:
     assert.equal(bench[side].pending,true);
     assert.deepEqual(bench[side].work.replacement.next,{tile:[54,64],generation:78});
     assert.equal(r.observations.at(-1)[side].pending,false);
+  }
+});
+
+test('a missing picker snapshot alone never establishes a preference profile',()=>{
+  const report=diagnoseStartup('control','replay',path=>{
+    if(basename(path)==='chosen.json') throw Object.assign(Error('no picker'),{code:'ENOENT'});
+    return snapshot();
+  });
+  assert.equal(report.preferenceOnly,false);
+  assert.deepEqual(report.gaps.map(g=>g.phase),['chosen','chosen']);
+});
+
+const batch=process.env.SOP_R1192A;
+const frozen=name=>join(batch,name);
+const control='platultracontrol-1797635539454',bad='platultrareplay-1797635986173',
+  good='platultrareplay-1797636080062';
+const read=path=>JSON.parse(readFileSync(path,'utf8'));
+
+test('R1192A fixed Ultra initial streaming digest and retained cook accounting',{skip:!batch},()=>{
+  const r=diagnoseStartup(frozen(control),frozen(bad));
+  assert.equal(r.preferenceOnly,true);
+  assert.deepEqual(r.gaps,[]);
+  assert.equal(r.firstSynchronizedDifference,'boundary');
+  const initial=r.observations.at(-1);
+  assert.equal(initial.phase,'trial/0-initial');
+  assert.deepEqual(initial.streamingChanges,{cpu_bytes:{control:3367163943,replay:3319954668}});
+  assert.deepEqual(initial.accountingChanges,{
+    cache:{control:3367163943,replay:3319954668},chargedCPU:{control:3367163943,replay:3319954668},
+    headroom:{control:5093795801,replay:5141005076},retained_cooks:{control:23,replay:22},
+    retained_cook_bytes:{control:1197819003,replay:1150609728}});
+  assert.equal(initial.tiles.kind,'identical');
+  assert.notEqual(initial.control.streamingDigest,initial.replay.streamingDigest);
+});
+
+test('R1192A synchronized replay matches through paid exit while setup differences stay visible',{skip:!batch},()=>{
+  const r=diagnoseStartup(frozen(control),frozen(good));
+  assert.deepEqual(r.gaps,[]);
+  assert.equal(r.preferenceOnly,true);
+  assert.equal(r.firstObservedDifference,'setup');
+  assert.equal(r.firstSynchronizedDifference,null);
+  assert.deepEqual(r.observations.at(-1).streamingChanges,{});
+  const result=read(join(frozen(good),'trial/result.json'));
+  assert(result.completed&&result.prefixCheckedThrough==='before-boarding'&&result.continuationCheckedThrough==='end');
+  assert.equal(result.receipt.paid,50);
+  for(const name of ['commands','batch-trace','effective','boundaries']) {
+    const tape=dir=>readFileSync(join(frozen(dir),'trial',name+'.jsonl'));
+    const a=tape(control),b=tape(good);
+    assert(a.length&&a.equals(b),name+' differs');
+  }
+});
+
+test('R1192A missing or conflicting preference, character and accounting evidence fails closed',{skip:!batch},()=>{
+  for(const [file,change] of [
+    ['initial-preference.json',()=>{throw Error('missing preference');}],
+    ['initial-preference.json',s=>s.sha='0'.repeat(64)],
+    ['manifest.json',s=>s.profile='fresh'],
+    ['measurement.json',s=>s.initialFiles.push('save.json')],
+    ['start.json',s=>delete s.start_screen.character.chosen],
+    ['setup.json',s=>s.detailed_avatar.body='male-adult-01'],
+    ['0-initial.json',s=>s.start_screen.character.settled=false],
+    ['0-initial.json',s=>delete s.physics.io.idle_cook_reservation_bytes],
+    ['result.json',s=>s.marks[0].groups.streaming='0'.repeat(64)]
+  ]) {
+    const r=diagnoseStartup(frozen(control),frozen(good),path=>{
+      const s=read(path);
+      if(path.includes(good)&&basename(path)===file) change(s);
+      return s;
+    });
+    assert(r.gaps.some(g=>g.side==='replay'),file);
   }
 });
