@@ -21,6 +21,14 @@ impl Panel {
     pub(super) fn bounds(self)->[f32;4] {
         [self.left,self.top,self.left+self.width,self.top+self.height]
     }
+    // The title-bar close control dispatches the same action as Resume.
+    fn close(self) -> [f32;4] {
+        [self.left+self.width-46., self.top+17., 26., 26.]
+    }
+    pub(super) fn close_hit(self, x:f64, y:f64) -> bool {
+        let [l,t,w,h]=self.close().map(f64::from);
+        (l..l+w).contains(&x) && (t..t+h).contains(&y)
+    }
     pub(super) fn row(self, i:usize)->[f64;4] {
         let step=((self.height-196.)/9.).min(37.);
         let (y,h)=match i {
@@ -39,20 +47,29 @@ impl Panel {
         p.rect([self.left+6.,self.top+6.,self.width,self.height],[0.;3],0.4);
         p.rect([self.left,self.top,self.width,self.height],PAPER,0.96);
         p.rect([self.left,self.top,5.,self.height],edge,1.);
+        let [cx,cy,cw,_]=self.close();
+        let close=Font::body(26.,false);
+        p.text("×",close,cx+(cw-close.width("×"))*0.5,cy+22.,INK);
         for (i,line) in lines.iter().enumerate() {
             let text=line.as_ref();
             let button=(4..=12).contains(&i);
             let selected=button && text.starts_with(" - ");
             let [x,y,r,b]=self.row(i).map(|v|v as f32);
             if button {
-                p.rect([x,y,r-x,b-y],INK,if selected{1.}else{0.12});
+                p.rect([x,y,r-x,b-y],INK,if selected{1.}else{0.14});
+                if !selected {
+                    for side in [[x,y,r-x,1.],[x,b-1.,r-x,1.],[x,y+1.,1.,b-y-2.],[r-1.,y+1.,1.,b-y-2.]] {
+                        p.rect(side,INK,0.35);
+                    }
+                }
             }
             let display=i==0 || i==1 || button;
-            let face=|size|if display {Font::display(size)}else{Font::body(size,false)};
-            let target=match i {0=>30.,1|4..=12=>17.,_=>13.};
+            let face=|size|if button {Font::chip(size)}else if display {Font::display(size)}else{Font::body(size,false)};
+            let target=match i {0=>30.,1=>17.,4..=12=>16.,_=>13.};
             let label=if button {text.trim_start_matches(" - ").trim_start()}else{text};
             let indent=if button {12.}else{0.};
-            let size=f32::min(target,(r-x-2.*indent)/face(1.).width(label).max(1.));
+            let right=if i==0 {cx-4.}else{r};
+            let size=f32::min(target,(right-x-2.*indent)/face(1.).width(label).max(1.));
             let font=face(size);
             let ink=if selected {PAPER}else if i==1 {[0.85,0.047,0.03]}else{INK};
             p.text(label,font,x+indent,(y+b)*0.5+size*0.35,ink);

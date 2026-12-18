@@ -112,6 +112,9 @@ impl HudLayout {
     pub fn cell_at(&self, x:f64,y:f64)->Option<(usize,usize)> {
         let [_,top,s]=self.grid();
         if !x.is_finite()||!y.is_finite()||y<top {return None;}
+        if self.pause.is_some_and(|p|p.close_hit(x,y)) {
+            return Some((4,3));
+        }
         let row=if self.offer_dock.is_some() || self.board.is_some() || self.pause.is_some(){
             (0..usize::from(self.rows)).find(|&r|self.row_rect(r).is_some_and(|[_,a,_,b]|y>=a&&y<b))?
         }else{((y-top)/(10.*s)).floor() as usize};

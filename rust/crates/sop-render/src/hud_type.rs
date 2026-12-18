@@ -47,6 +47,7 @@ pub(crate) fn upload(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::BindGroup {
 pub(super) struct Font(usize, f32, f32);
 impl Font {
     pub fn display(size: f32) -> Self { Self(0, size, size * 0.04) }
+    pub fn chip(size: f32) -> Self { Self(0, size, size * 0.05) }
     pub fn body(size: f32, bold: bool) -> Self { Self(if bold { 2 } else { 1 }, size, 0.) }
     pub fn mono(size: f32) -> Self { Self(3, size, 0.) }
 

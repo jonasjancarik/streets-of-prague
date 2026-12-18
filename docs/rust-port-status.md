@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1129 Add the pause close control and match settings button typography (18 Dec 2026)
+
+R1128A beta Ve Smečkách courier completed at 937 ticks, 10,167 Kč and one job persisted into a fresh process. Touch entry, exit and paused device recovery at tick 227 worked. Officer approach still obstructed. Compared 960×640 pause with ce295e034. Added the Inter close glyph and matching Resume hit area plus 16 px Bebas Neue button tracking, borders and fill. The native action list still differs from Source settings tabs. Strict native and WebAssembly checks passed and six test targets compiled. Pointer, scaling and keyboard retests pending.
+
 ## R1128 Check walking and handoff fences at the sampled surface height (18 Dec 2026)
 
 R1127A beta night walk advanced to tick 9725 through both earlier failures. Start, paid bus 176, device recovery, seven live radio selections and import to a new slot ran. Two courier runs stalled after pickup and the police route stalled before entry. Source tiles.ts walkAccess passes each sample height to fences.blocks. Restored that argument through walker_fence for walking directions and mission handoffs. Native strict and 15 targeted tests passed, including level assertions. No attribution of the three stalls to this discrepancy. Integrated retests and full qualification remain open.
