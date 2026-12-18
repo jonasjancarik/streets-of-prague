@@ -775,11 +775,9 @@ fn step(
     let along0 = edge.map_or(f64::NEG_INFINITY, |_| {
         a.route.legs()[0].end() - a.route.station() + 2.
     });
-    let along_you = if a.controller.around.unwrap_or(0.) > 0. {
-        straight_on(&a.route)
-    } else {
-        f64::NEG_INFINITY
-    };
+    // A parked car just past a straight junction needs a passing side
+    // before we reach the connector (traffic.ts straightOn).
+    let straight = straight_on(&a.route);
     let cw=edge.map_or(0.,|e|e.stretch_at(a.route.station()).width);
     let rel=edge.map_or(0.,|e|e.relative_at(a.route.station()));
     let room_l=edge.map_or(3.2,|_|rel+cw/2.-width/2.);
@@ -861,7 +859,13 @@ fn step(
         let mut along = (o.x - here.x) * hx + (o.y - here.y) * hy;
         let you =
             o.kind == ObstacleKind::Player && ov < 0.3 && a.controller.around.unwrap_or(0.) > 0.;
-        let along1 = if you { along_you } else { along0 };
+        let along1 = if you || (o.kind == ObstacleKind::Car
+            && oc.is_some_and(|car| car.mode == CarMode::Loose))
+        {
+            straight
+        } else {
+            along0
+        };
         if (o.kind == ObstacleKind::Car
             && oc.is_none_or(|c| c.mode != CarMode::Traffic || c.working)
             && ov < 0.3)
@@ -874,7 +878,7 @@ fn step(
                 box_bounds.copy_from_slice(&box_info[1..]);
                 if pieces > 1 {
                     box_margin = width / 2.
-                        + (if along0 > f64::NEG_INFINITY || along_you > f64::NEG_INFINITY {
+                        + (if along0 > f64::NEG_INFINITY || straight > f64::NEG_INFINITY {
                             0.35_f64 + 3.2
                         } else {
                             0.

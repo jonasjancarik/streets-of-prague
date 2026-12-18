@@ -176,6 +176,86 @@ fn seed_agent(t: &mut Traffic, g: &DriveGraph, d: &Value, r: &mut dyn FnMut() ->
         bus:None,hired:false,refuse:None,police_birth_step:false,
     });
 }
+// ce295e034 scripts/check-traffic-queues.mjs, Poděbradská, unsplit case.
+// Keep the original three circles under one identity across the junction.
+fn parked_exit(sharp: bool) {
+    let mut roads = json!([
+        {"id":"158745650>292561781>0","u":"158745650","v":"292561781",
+         "pts":[[4597.16,5010.25],[4578.71,5003.17],[4570.07,5000.13],
+                [4565.62,4998.45],[4562.54,4997.35],[4561.49,4996.97],
+                [4556.84,4995.3],[4548.4,4992.42],[4526.27,4986.41]],
+         "kerb":[4.11,3.75],"maxspeed":50,"width":7.5,"lanes":2,"hw":"primary","oneway":true},
+        {"id":"292561781>344315330>0","u":"292561781","v":"344315330",
+         "pts":[[4526.27,4986.41],[4479.97,4969.29],[4477.27,4968.29],[4459.41,4961.59]],
+         "kerb":[3.42,5.63],"maxspeed":50,"width":10.75,"lanes":3,"hw":"primary","oneway":true}
+    ]);
+    if sharp {
+        roads[1]["pts"] = json!([[4526.27,4986.41],[4486.27,4926.41]]);
+    }
+    let mut g = DriveGraph::default();
+    let _batch = g.add_batch(serde_json::from_value(roads).unwrap()).unwrap();
+    let ids = CityIds::new(g.budget(), 1024).unwrap();
+    let mut traffic = Traffic::new(&g, ids, TrafficLimits::default()).unwrap();
+    let mut rng = || 0.5;
+    let driver = json!({"kind":"sedan","edge":0,"s":30,"speed":12,"plan":[1]});
+    seed_agent(&mut traffic, &g, &driver, &mut rng);
+    traffic.prepare_controller(&g, ControllerLimits::default()).unwrap();
+    let p = g.edges()[1].path().at(10.);
+    let parked = ExternalCar {
+        key: CarKey(2), mode: CarMode::Loose, h: p.ang,
+        length: 4.6, working: false, bin_round: false,
+    };
+    let circles = [-1.37, 0., 1.37].map(|d| Obstacle {
+        x: p.x + d * p.ang.cos() + 0.1 * p.ang.sin(),
+        y: p.y + d * p.ang.sin() - 0.1 * p.ang.cos(),
+        z: Some(0.), r: 0.93, vx: 0., vy: 0., kind: ObstacleKind::Car,
+        car_key: Some(parked.key), piece_key: None,
+    });
+    let mut near = |_, _, out: &mut ObstacleBuffer| {
+        for circle in circles {
+            out.push(circle)?;
+        }
+        Ok(())
+    };
+    let mut inputs = ControllerInputs {
+        near: &mut near, parked_cars: None, external_cars: &[parked],
+        emergencies: &[], signals: SignalProvider::Absent,
+    };
+    let mut chose_on_approach = false;
+    for _ in 0..35 * 60 {
+        traffic.update(&g, 1. / 60., &mut inputs, &mut rng).unwrap();
+        let Some(a) = traffic.agents.first() else { break };
+        if current_id(a) == Some("158745650>292561781>0") {
+            chose_on_approach |= a.controller.sides.contains_key(&PassKey::Car(parked.key));
+        } else if sharp {
+            assert!(!chose_on_approach, "must not pass through a sharp turn");
+            return;
+        }
+        if !sharp {
+            let car = &a.vehicle.car;
+            for offset in a.vehicle.collision_offsets() {
+                let x = car.x + offset * car.h.cos();
+                let y = car.y + offset * car.h.sin();
+                for o in circles {
+                    assert!((x - o.x).hypot(y - o.y) >= a.vehicle.collision_radius() + o.r);
+                }
+            }
+        }
+    }
+    assert!(chose_on_approach, "choose a passing side on the incoming lane");
+    assert!(traffic.agents.is_empty(), "driver must finish the route");
+}
+
+#[test]
+fn podebradska_passes_loose_car_before_straight_junction() {
+    parked_exit(false);
+}
+
+#[test]
+fn sharp_turn_limits_loose_car_passing_to_current_road() {
+    parked_exit(true);
+}
+
 #[test]
 fn actual_source_ordinary_controller_keeps_frozen_obstacles_and_live_reference_order() {
     let fixture: Value = serde_json::from_slice(include_bytes!(
