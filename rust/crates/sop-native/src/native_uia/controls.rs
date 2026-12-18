@@ -1,6 +1,7 @@
 //! One immutable description per published row. The UI thread is the only
 //! writer of the picture. COM methods can only request a validated action.
 use crate::native_pointer::Panel;
+use sop_app::persistence::preferences::Bus;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Kind {
@@ -18,6 +19,8 @@ pub(super) enum Kind {
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct Control {
     pub item: usize,
+    // Optional radio controls shift the same bus to a different item.
+    pub bus: Option<Bus>,
     pub name: String,
     pub value: String,
     pub kind: Kind,
@@ -59,6 +62,7 @@ impl Tree {
             || old.controls.len() != next.controls.len()
             || old.controls.iter().zip(&next.controls).any(|(a, b)| {
                 a.item != b.item
+                    || a.bus != b.bus
                     || a.name != b.name
                     || std::mem::discriminant(&a.kind) != std::mem::discriminant(&b.kind)
             });
@@ -107,36 +111,33 @@ pub(super) fn boolean(value: &str) -> Option<bool> {
 
 // Read the exact snapped values that the panel is displaying. The station
 // labels can be longer than the mixer column and can contain whitespace.
-pub(super) fn mixer(panel: Panel, item: usize, line: &str) -> Option<(String, String, Kind)> {
+pub(super) fn mixer(
+    panel: Panel,
+    item: usize,
+    bus: Option<Bus>,
+    line: &str,
+) -> Option<(String, String, Kind)> {
     let core = line.strip_suffix(" [<] [>]").unwrap_or(line).trim();
     let (min, max, step) = match (panel, item) {
-        (Panel::Audio, 1..=6 | 9) => (0, 200, 5),
+        (Panel::Audio, _) if bus.is_some() => (0, 200, 5),
         (Panel::Camera, 0) => (45, 80, 1),
         (Panel::Camera, 1) => (25, 200, 5),
-        (Panel::Audio, 10) | (Panel::Camera, 2) => {
-            let (name, value) = if panel == Panel::Camera {
-                core.split_at_checked(core.char_indices().nth(20)?.0)?
-            } else {
-                let suffix = [
-                    "EQUAL CHANCE",
-                    "BY AUDIENCE",
-                    "Stejná šance",
-                    "Dle posluchačů",
-                ]
-                .into_iter()
-                .find(|s| core.ends_with(s))?;
-                (core.strip_suffix(suffix)?, suffix)
-            };
-            let value = value.trim();
-            return (!value.is_empty()).then(|| (name.trim().into(), value.into(), Kind::Choice));
+        (Panel::Camera, 2) => {
+            let (name, value) = core.split_at_checked(core.char_indices().nth(20)?.0)?;
+            return (!value.trim().is_empty())
+                .then(|| (name.trim().into(), value.trim().into(), Kind::Choice));
         }
         (Panel::Audio, _) => {
-            let (name, value) = core.rsplit_once(' ')?;
-            return Some((
-                name.trim().into(),
-                value.into(),
-                Kind::Switch(boolean(value)?),
-            ));
+            // The writer separates even long translated labels from their value
+            // with two spaces. Only the station distribution has a choice value.
+            let (name, value) = core.rsplit_once("  ")?;
+            let kind = match value {
+                "EQUAL CHANCE" | "BY AUDIENCE" | "Stejná šance" | "Dle posluchačů" => {
+                    Kind::Choice
+                }
+                _ => Kind::Switch(boolean(value)?),
+            };
+            return Some((name.trim().into(), value.into(), kind));
         }
         _ => return None,
     };

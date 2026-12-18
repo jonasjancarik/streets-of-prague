@@ -267,6 +267,10 @@ impl IRawElementProviderSimple_Impl for Child_Impl {
             VARIANT::from(c.value.as_str())
         } else if id == UIA_IsOffscreenPropertyId {
             VARIANT::from(false)
+        } else if id == UIA_AutomationIdPropertyId
+            && let Some(bus) = c.bus
+        {
+            VARIANT::from(format!("sop.Audio.volume.{}", bus.as_str()).as_str())
         } else if id == UIA_AutomationIdPropertyId {
             let tree = self.tree()?;
             VARIANT::from(

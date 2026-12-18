@@ -95,6 +95,11 @@ impl App {
                 _ => None,
             };
             let Some(item) = item else { continue };
+            let bus = if panel == Panel::Audio {
+                self.audio_settings.volume_item(item)
+            } else {
+                None
+            };
             let text = rows.get(row)?;
             let focused = text.starts_with(" - ");
             let line = text
@@ -123,7 +128,7 @@ impl App {
                     (s.label.into(), s.value.into(), kind, enabled, s.selected)
                 }
                 Panel::Audio | Panel::Camera => {
-                    let (name, value, kind) = mixer(panel, item, line)?;
+                    let (name, value, kind) = mixer(panel, item, bus, line)?;
                     let selected = if panel == Panel::Audio {
                         self.audio_settings.selection()
                     } else {
@@ -159,6 +164,7 @@ impl App {
             }
             picture.controls.push(Control {
                 item,
+                bus,
                 name,
                 value,
                 kind,
@@ -206,7 +212,13 @@ impl App {
                 self.settings_panel.pointer_focus(control.item);
             }
             Panel::Audio => {
+                if self.audio_settings.volume_item(control.item) != control.bus {
+                    return;
+                }
                 self.audio_settings.pointer_focus(control.item);
+                if self.audio_settings.selection() != control.item {
+                    return;
+                }
             }
             Panel::Camera => {
                 self.first_person_settings.pointer_focus(control.item);
