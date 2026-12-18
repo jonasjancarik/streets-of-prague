@@ -156,3 +156,19 @@ contact sequences, and an initialized pending scatter with a support region.
 It records this evidence for L2 batch comparison. A loose Original retirement or
 an unspecified population wait remains unsupported. A same-run continuation
 through payout and reload is still required.
+
+### Emergency service continuation
+
+Run `node scripts/stabilization-pilot/audit.mjs jiripilot "$batch/jiripilot-1797621421534"`
+to check the preserved L1 handoff from tile parking to brigade dispatch. The
+R2 scene can advance one step without a completed input or an RNG draw. Require
+the service credit and its runtime credit to agree with the solved contact scope.
+The earlier service must have finished, the later service must still be idle,
+and neither may claim a competing credit. This follows the brigade, ambulance
+and refuse order in ce295e034 main.ts. A hold string alone proves no ownership.
+An absent runtime credit, including a wait before the service starts, fails closed.
+
+L2 compares both responder stamps, the held reason, scope, command and RNG at
+each attempted boundary. Reissue the same input until completion and never save
+a checkpoint inside this pending frame. The failed receipt ends before release.
+The test for subsequent medical ownership and completion uses synthetic data.

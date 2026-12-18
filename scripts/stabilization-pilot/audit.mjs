@@ -20,6 +20,39 @@ export function audit(kind,dir,paired) {
     originalWallMs:result.elapsed,setupMs:null,matchedReplay:false,qualification:false,
     actualRng:last.random_streams??null,draws:last.settings.graphics.population.random_draws,
     controlsComplete:false,receipt:result.error.split('\n')[0]};
+  if(kind==='jiripilot') {
+    const trial=read('trial/result'),failed=read('trial/failed-state'),called=read('trial/1-called');
+    const {prior,command,stage}=trial.firstDivergence;
+    assert.equal(stage,'pickup');
+    assert.match(result.error,/unproven retained frame/);
+    assert.equal(trial.completed,false);
+    assert.equal(failed.native_build.commit,base.build);
+    assert.equal(trial.config.build,base.build);
+    const lines=name=>readFileSync(join(dir,'trial',name+'.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
+    const {command:index,offset,prefix,lastCompleted,...previous}=lines('batch-trace').at(-1);
+    const commands=lines('commands');
+    assert.deepEqual(previous,prior);
+    assert.equal(prefix,'r2');
+    assert.equal(prior.held,true);
+    assert.equal(prior.sceneSteps,prior.worldSteps);
+    assert.deepEqual(lastCompleted.rng,prior.rng);
+    assert.equal(offset+prior.completed,prior.realFrames);
+    assert.deepEqual(commands[index].cmd,command);
+    assert.deepEqual(commands[index+1],{tick:prior.worldSteps,cmd:command});
+    const batch=new TraceCursor().accept(failed,command,prior);
+    assert.equal(batch.record.prefix,'fire');
+    assert.equal(batch.record.lastCompleted,null);
+    assert.equal(batch.record.worldSteps,prior.worldSteps);
+    assert.deepEqual(batch.record.pending,prior.pending);
+    assert.deepEqual(batch.record.rng,prior.rng);
+    assert.equal(called.taxi.state,'Coming');
+    assert.equal(failed.taxi.state,'Coming');
+    assert.deepEqual(failed.taxi.agent.id,called.taxi.agent.id);
+    return {...base,stage,command,outcome:'test defect',cause:unresolved,
+      exercised:'incoming cab before boarding',id:failed.taxi.agent.id,
+      from:prior.wait,lastCompleted,owner:batch.record.responders,
+      pending:batch.record.rng,next:'repeat unchanged held input through release and full paid trip'};
+  }
   if(kind==='crowdtram') {
     const trial=read('trial/result'),failed=read('trial/failed-state');
     const {prior,command,stage}=trial.firstDivergence;

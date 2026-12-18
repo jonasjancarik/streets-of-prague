@@ -10,7 +10,13 @@ const integer = n => Number.isSafeInteger(n) && n>=0;
 
 const policeWait='actual_police_air_source_surface_or_picture';
 const crowdWait='actual_source_crowd_place';
-const serviceWait=x=>x.wait===crowdWait || x.wait===policeWait || x.wait==='actual_refuse_source_prefix';
+// ce295e034 main.ts and the native responder loop both run brigade,
+// ambulances, then refuse. Fire and medical expose two independent credits.
+const responders=['fire','medical'];
+const responderOwner=wait=>responders.find(k=>wait==='actual_'+k+'_source_prefix');
+const solvedOrder=[policeWait,...responders.map(k=>'actual_'+k+'_source_prefix'),
+  'actual_refuse_source_prefix',crowdWait];
+const serviceWait=x=>solvedOrder.includes(x.wait);
 
 export function traceSnapshot(s) {
   const {world_steps,real_frames,pending}=s.trams?.time??{};
@@ -28,8 +34,41 @@ export function traceSnapshot(s) {
       sequence:c?.sequence,steps:c?.state?.steps,contacts:c?.person_contacts?.sequence,
       updated:c?.person_contacts?.receipt?.updated,initialized:scatter?.initialized,
       pending:scatter?.scatter_pending,passes:scatter?.scatter_passes,region:scatter?.support_region}} : {}),
+    ...(responderOwner(s.physics?.r2_consumer_wait) ? {responders:{
+      people:s.physics.r2_people?.stamp,city:s.navigation?.city_hold,
+      ...Object.fromEntries(responders.map(k=>{
+        const r=s[k]?.runtime;
+        return [k,{stamp:r?.stamp,credit:r?.held_prefix,hold:r?.hold,profile:r?.profile}];
+      }))}} : {}),
     refuseScope:s.refuse?.navigation_scope,
     stamps:Object.fromEntries(['refuse','medical','fire'].map(k=>[k,s[k]?.pending_source_prefix]))};
+}
+
+function proveResponder(s,x,owner) {
+  const {sceneSteps,worldSteps,epoch,responders:q}=x;
+  assert.equal(s.physics.r2?.active,true);
+  assert.deepEqual(q.people,[epoch,sceneSteps],'responder R2 contact scope');
+  // Unlike refuse, neither service holds the navigation graph.
+  assert.equal(q.city,null);
+  assert.equal(x.refuseScope,null);
+  assert.equal(x.stamps.refuse,null);
+  for(const k of responders) {
+    const service=s[k],r=q[k],active=k===owner;
+    assert(service?.requested===true && service.initialized===true &&
+      service.assets_ready===true && service.error===null && service.runtime?.fault===null,
+      'missing or faulted '+k+' owner');
+    assert.equal(r.profile,k==='fire'?'source_fire_brigade':'source_ambulance');
+    // Earlier responders already completed the solved step. The current
+    // and later services must still report the preceding completed stamp.
+    assert.equal(r.stamp,k==='fire' && owner==='medical'?sceneSteps:worldSteps,
+      'responder order mismatch for '+k);
+    assert.equal(x.stamps[k],active?sceneSteps:null,'outer credit for '+k);
+    assert.equal(r.credit,x.stamps[k],'runtime credit for '+k);
+    if(active) assert(typeof r.hold==='string' && r.hold.startsWith(k+'_') &&
+      r.hold.length>k.length+1,'missing or conflicting responder hold');
+    else assert.equal(r.hold,null);
+  }
+  return owner;
 }
 
 function provePrefix(s,x) {
@@ -57,6 +96,8 @@ function provePrefix(s,x) {
   // has been released. Refuse additionally publishes the exact navigation scope.
   assert.equal(x.held,false);
   assert.equal(sceneSteps,worldSteps+1,'unmatched R2 service step');
+  const owner=responderOwner(x.wait);
+  if(owner) return proveResponder(s,x,owner);
   if(x.wait===crowdWait) {
     // main.rs retains Phase::Population and holds navigation at the contact
     // scope. Only accept the observed, initialized Source scatter subcase.
@@ -104,6 +145,10 @@ export function inspectBatch(s,previous) {
   const current=statusRng(s);
   verifySession(current);
   const x=traceSnapshot(s);
+  for(const k of responders) {
+    if(x.stamps[k]!=null || s[k]?.runtime?.held_prefix!=null)
+      assert.equal(responderOwner(x.wait),k,'unmatched responder credit');
+  }
   let lower=0;
   if(previous) {
     assert(integer(x.sceneSteps)&&integer(x.epoch)&&integer(x.realFrames)&&integer(x.worldSteps));
@@ -195,6 +240,8 @@ export class TraceCursor {
         assert.equal(x.pending.steps,prior.pending.steps);
         assert.equal(x.pending.scale,prior.pending.scale);
         assert.equal(x.worldSteps-prior.worldSteps,x.pending.completed-prior.pending.completed);
+        if(x.sceneSteps===prior.sceneSteps && serviceWait(prior))
+          assert(solvedOrder.indexOf(x.wait)>=solvedOrder.indexOf(prior.wait),'responder phase regressed');
         // A staged patrol retries finish_source_patrol without another draw.
         if(prior.wait===policeWait && x.sceneSteps===prior.sceneSteps && x.wait===policeWait)
           assert.deepEqual(x.rng,prior.rng,'staged patrol retry consumed RNG');

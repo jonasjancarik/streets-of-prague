@@ -306,3 +306,87 @@ test('R1180A population boundary at 9766 and synthetic same-input continuation',
   cursor.accept(done,command(1),traceSnapshot(retry));
   cursor.settled();
 });
+
+function responder(owner='fire',step=21212,epoch=1) {
+  const s=held();
+  s.random_streams.session=rng(3689476,1634484590);
+  s.trams.time.world_steps=s.trams.time.real_frames=step-1;
+  s.trams.epoch=s.physics.epoch=s.physics.scene.epoch=epoch;
+  s.physics.scene.steps=step;
+  s.physics.r2={active:true};
+  s.physics.r2_people={stamp:[epoch,step]};
+  s.navigation={city_hold:null};
+  s.physics.r2_consumer_wait='actual_'+owner+'_source_prefix';
+  s.refuse.pending_source_prefix=s.refuse.navigation_scope=null;
+  for(const k of ['fire','medical']) {
+    const fire=k==='fire',credit=k===owner?step:null;
+    s[k]={requested:true,initialized:true,assets_ready:true,error:null,pending_source_prefix:credit,
+      runtime:{fault:null,held_prefix:credit,stamp:fire&&owner==='medical'?step:step-1,
+        profile:fire?'source_fire_brigade':'source_ambulance',
+        hold:credit?(fire?'fire_actual_dispatch_choice_support':'medical_policy_source'):null}};
+  }
+  return s;
+}
+
+test('zero-row R2 to brigade transition preserves the same command and RNG through retry',()=>{
+  const cursor=new TraceCursor(),s=responder(),pre=structuredClone(s);
+  pre.physics.held_source_prefix=true;
+  pre.physics.scene.steps--;
+  pre.physics.r2_consumer_wait='actual_source_tile_parking';
+  pre.fire.pending_source_prefix=pre.fire.runtime.held_prefix=pre.fire.runtime.hold=null;
+  const before=traceSnapshot(pre);
+  before.pending=null;
+  before.held=false;
+  before.wait=null;
+  const cmd=command(1);
+  assert.equal(cursor.accept(pre,cmd,before).record.prefix,'r2');
+  const {record}=cursor.accept(s,cmd,traceSnapshot(pre));
+  assert.equal(record.prefix,'fire');
+  assert.equal(record.lastCompleted,null);
+  assert.deepEqual(record.rng,before.rng);
+  assert.throws(()=>cursor.settled());
+  assert.throws(()=>cursor.before({...cmd,input:{steer:1}}));
+  const other=structuredClone(record);
+  other.responders.fire.hold='fire_actual_signal_gathering';
+  assert.throws(()=>compareBatch(record,other,1));
+  assert.equal(cursor.accept(s,cmd,traceSnapshot(s)).rows.length,0);
+  const medical=responder('medical');
+  assert.equal(cursor.accept(medical,cmd,traceSnapshot(s)).record.prefix,'medical');
+  assert.throws(()=>cursor.accept(s,cmd,traceSnapshot(medical)),/regressed/);
+  const done=finish(),state=record.rng.state*16807%2147483647;
+  done.trams.time.world_steps=done.trams.time.real_frames=done.physics.scene.steps=21212;
+  done.random_streams.session=rng(3689477,state);
+  done.batch.controls_draws_state=[[{},3689477,state]];
+  cursor.accept(done,cmd,traceSnapshot(medical));
+  cursor.settled();
+});
+
+test('responder proof depends on scope, dual credits and ordering across service boundaries',()=>{
+  for(const k of ['fire','medical']) {
+    const other=k==='fire'?'medical':'fire';
+    const sample=()=>responder(k,817,4);
+    assert.equal(inspectBatch(sample()).prefix,k);
+    for(const mutate of [
+      s=>delete s[k].runtime.held_prefix,s=>s[k].runtime.held_prefix--,
+      s=>s[k].pending_source_prefix++,s=>s[k].runtime.stamp++,
+      s=>s[other].runtime.stamp--,s=>s[other].runtime.held_prefix=817,
+      s=>s[other].pending_source_prefix=817,s=>s[other].runtime.hold='busy',
+      s=>s[k].runtime.hold=null,s=>s[k].runtime.hold=other+'_policy_source',
+      s=>s[k].runtime.fault='fault',s=>s[k].initialized=false,
+      s=>s.physics.r2_people.stamp[0]--,s=>s.physics.r2_people.stamp[1]++,
+      s=>s.navigation.city_hold=[4,817],s=>s.refuse.pending_source_prefix=817,
+      s=>s.physics.r2_consumer_wait=null,s=>s.physics.r2_consumer_wait='actual_other_source_prefix',
+      s=>s.trams.time.pending=null,s=>s.physics.held_source_prefix=true,
+      s=>s.random_streams.session.state++,s=>s.trams.epoch++,
+    ]) {
+      const s=sample();mutate(s);
+      assert.throws(()=>inspectBatch(s),String(mutate));
+    }
+  }
+});
+
+test('a later refuse hold cannot roll back to brigade within one solve',()=>{
+  const cursor=new TraceCursor(),s=held(),cmd=command(1);
+  cursor.accept(s,cmd,{...prior,worldSteps:363,realFrames:363,rng:completed});
+  assert.throws(()=>cursor.accept(responder('fire',364),cmd,traceSnapshot(s)),/regressed/);
+});
