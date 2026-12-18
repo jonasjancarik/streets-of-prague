@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1184 Exercise both surveyed bridge rails and real mixed ground ownership (18 Dec 2026)
+
+Corrected the stale ground-projection fixture. On beta-1fc762a18d6a [53,61] carries direct level-one bridge rails. Verify those and the absence of a level-zero ordinary rail there. Exercise ground projection at Malostranská [53,66] with the real [53,65] physical donor and render-only neighbors. Preserve provenance, cancellation, stale-ticket, retry and budget refusal assertions. All four selected native_static_tram checks passed including Lidická priority and occupied Malostranská. No gameplay credit.
+
+R1180A Malostranská visible eye and overhead in samplepairedtram-1797622548843 g1603 uploaded. Earlier g2100 missing remains intermittent. Neither checks R1182 priority until rebuild. L1 T15 original samplepairedtram-1797622548843 verified manual five stops t25513, 9954→10386 +432, tram_done 1, same clock and balance after reload. Original 2/3 reported, first lacks active zero stop timing evidence. Pilot 0/4. samplepilottram-1797622326361 retired unattended original t15314 after 60.5s away at 465.3m consistent with main.ts:3184–94. Pilot retained phase rejection was a test defect addressed by cb80b8cdd. Original also towed t14106. Retry needed for five stops and reload. L1 Bozděchova eye map selection to arrival with readiness guard. All three corrected pairs succeeded, pilot/original ticks 2964/2964, 2964/3024, 2965/3023. Draws diverge 2506, 178, 178. Run differs frame 362 in last two. Including earlier failures 3/4 each, wall 350.865 / 365.871 s. Different initial publication counts exclude matched performance. No credit toward earlier blocked foot junction. Frozen R1180A 4a1879154 against ce295e034, seed 11. No eligible timing pairs. Retain all earlier failures.
+
 ## R1183 Keep the chase body authoritative when a patrol rejoins traffic (18 Dec 2026)
 
 Confirmed game defect on L1 samplepairedtram-1797621086936. 17:2 was under R2 traffic at 9810, pursued during both stops then rejoined after cooling. By t15685 the patrol's route and suspension origins were 99 m apart. Next batch failed R2 transfer Unreconciled. ce295e034 police.ts rejoin transfers to Traffic.adopt. Native adaptation must preserve the solved chassis. Rerun pursuit, rejoin and contact on rebuilt candidate.

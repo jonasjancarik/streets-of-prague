@@ -255,15 +255,23 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
     );
     let index = Arc::new(MapIndex::decode(&ready(data.read("index.json"))?)?);
     let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&data))?);
-    let captured_tiles = [
-        TileId(52, 61),
-        TileId(52, 60),
-        TileId(51, 61),
-        TileId(52, 62),
-        TileId(51, 60),
-        TileId(51, 62),
-        TileId(52, 59),
-    ];
+    // The survey maps the old [53,61] pair onto the bridge deck. It
+    // must render directly without requesting a ground projection.
+    let bridge = ready(TileBytes::fetch(&data, &index, TileId(53,61)))?
+        .with_source_ground()
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+        .with_static_tram_request(sop_world::static_tram::Request::Requested)
+        .build_with_sources(index.clone(), Some(sources.clone()))?;
+    let bank = bridge.static_tram.as_ref().unwrap().as_ref().unwrap();
+    assert!(bank.parts.iter().any(|part| matches!(part.kind, Kind::Rail | Kind::SurveyRail)
+        && part.level == 1 && !part.indices.is_empty()));
+    assert!(!bank.parts.iter().any(|part| part.kind == Kind::Rail
+        && part.level == 0 && !part.indices.is_empty()));
+    drop(bridge);
+
+    // Malostranska has a real level-zero rail source with three
+    // neighboring ground receivers. Keep one physical and two render-only.
+    let captured_tiles = [TileId(53, 65)];
     for &quality in profiles {
         let build = |id| {
             let input = ready(TileBytes::fetch(&data, &index, id))?
@@ -291,7 +299,7 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
             assert!(sop_world::facade_shade::Ground::fallback_source(&tile).is_none());
             Ok::<_, anyhow::Error>(tile)
         };
-        let demands = [TileId(52, 61), TileId(53, 61), TileId(54, 61)].map(|tile| Demand {
+        let demands = [TileId(53, 65), TileId(53, 66), TileId(54, 66), TileId(53, 67)].map(|tile| Demand {
             tile,
             priority: 0,
             required: true,
@@ -318,7 +326,7 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
         // The same real World/Ticket can switch independent CPU-only source
         // eligibility without a geometry revision. Only the explicit donor
         // role removes its coordinator row; all ground data remains available.
-        let home_ticket=cache.resident(TileId(53,61)).unwrap().ticket;
+        let home_ticket=cache.resident(TileId(53, 66)).unwrap().ticket;
         let mut cpu_demands=demands;
         let cpu=cpu_demands.iter_mut().find(|d|d.tile==home_ticket.tile).unwrap();
         cpu.required=false;cpu.gpu_requested=false;
@@ -326,14 +334,19 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
         state.reconcile_receivers(&mut cache,None,&[])?;
         assert!(state.status()["tiles"].as_array().unwrap().iter().any(|r|r["ticket"]["generation"]==home_ticket.generation));
         let bed=native_static_tram_jobs::State::new(Kind::Trambed)?;
-        let plan=overlay_ground::Plan::prepare(&cache,&state,&bed,&cpu_demands,&[])?;
-        assert!(plan.sources.contains(home_ticket.tile),"independent CPU-only source keeps receiver closure");
+        let plan=overlay_ground::Plan::prepare(&cache,&state,&bed,&cpu_demands,&[home_ticket.tile])?;
+        assert!(plan.sources.contains(home_ticket.tile),"retained image keeps receiver closure");
         let baseline=cache.counts().cpu_bytes;
-        let work=state.next_work(&cache,0)?.context("real source before donor demotion")?;
+        let work=state.next_work_for(&cache, 0, Some(home_ticket))?.context("real source before donor demotion")?;
         let key=work.key();
-        state.reconcile_receivers(&mut cache,None,&[home_ticket])?;
+        let dormant = overlay_ground::Plan::prepare(&cache,&state,&bed,&cpu_demands,&[])?;
+        assert!(!dormant.sources.contains(home_ticket.tile));
+        let mut roles = overlay_ground::State::default();
+        assert!(roles.accept(&cache, &dormant));
+        assert_eq!(roles.tickets(), &[home_ticket]);
+        state.reconcile_receivers(&mut cache,None,roles.tickets())?;
         assert!(state.status()["tiles"].as_array().unwrap().iter().all(|r|r["ticket"]["generation"]!=home_ticket.generation));
-        assert!(state.receiver_tiles(&cache,home_ticket)?.contains(&TileId(54,61)),"excluded bank still lends complete real ground");
+        assert!(state.receiver_tiles(&cache,home_ticket)?.contains(&TileId(54, 66)),"excluded bank still lends complete real ground");
         drop(work);state.worker_failed(&key,"cancelled by donor demotion".into(),&cache)?;
         assert!(state.status()["errors"].as_array().unwrap().is_empty());
         assert_eq!(cache.counts().cpu_bytes,baseline,"cancelled unpublished loan returned exactly");
@@ -343,7 +356,7 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
         assert!(state.status()["tiles"].as_array().unwrap().iter().any(|r|r["ticket"]["generation"]==home_ticket.generation));
         let base = cache.counts().cpu_bytes;
         let home = cache
-            .resident(TileId(53, 61))
+            .resident(TileId(53, 66))
             .unwrap()
             .payload
             .as_ref()
@@ -351,10 +364,10 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
         let world = Arc::downgrade(&home.world);
         assert!(
             home.physics.as_ref().unwrap().is_none(),
-            "ordinary53_61 home has no physical IR"
+            "ordinary53_66 home has no physical IR"
         );
         let physical = cache
-            .resident(TileId(52, 61))
+            .resident(TileId(53, 65))
             .unwrap()
             .payload
             .as_ref()
@@ -380,11 +393,11 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
         assert_eq!(cache.counts().cpu_bytes, base);
         let work = state
             .next_work_for(&cache, 0, Some(home_ticket))?
-            .context("complete real53_61 cohort")?;
+            .context("complete real53_66 cohort")?;
         assert_eq!(
             cache.counts().cpu_bytes - base,
             expected_loan,
-            "onlyWorld/chunk pins plus8MiB scratch; no duplicateIRloan"
+            "only World/chunk pins plus scratch, no duplicate IR loan"
         );
         assert_eq!(
             proof.upgrade().map(|p| Arc::strong_count(&p) - 1),
@@ -395,7 +408,7 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
         drop(work);
         state.worker_failed(&key, "current worker failure".into(), &cache)?;
         assert_eq!(state.status()["errors"].as_array().unwrap().len(), 1);
-        let neighbor = cache.resident(TileId(52, 61)).unwrap();
+        let neighbor = cache.resident(TileId(53, 65)).unwrap();
         let stamp = native_static_tram_jobs::OwnerStamp::new(
             neighbor.ticket,
             neighbor.payload.as_ref().unwrap(),
@@ -406,7 +419,7 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
         // Cancelled join failures and ordinary cancelled completions both retry;
         // neither leaves attempted=true with no published signature forever.
         let work = state
-            .next_work(&cache, 0)?
+            .next_work_for(&cache, 0, Some(home_ticket))?
             .context("retry after invalidation")?;
         let key = work.key();
         state.cancel_all();
@@ -414,30 +427,30 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
         state.worker_failed(&key, "cancelled join failure".into(), &cache)?;
         assert!(state.status()["errors"].as_array().unwrap().is_empty());
         let work = state
-            .next_work(&cache, 0)?
+            .next_work_for(&cache, 0, Some(home_ticket))?
             .context("retry cancelled join")?;
         state.cancel_all();
         let done = work.run();
         assert!(!state.complete(done, &mut cache, 0)?);
         let work = state
-            .next_work(&cache, 0)?
+            .next_work_for(&cache, 0, Some(home_ticket))?
             .context("retry cancelled completion")?;
         let key = work.key();
         drop(work);
-        cache.reconcile(demands.into_iter().filter(|d| d.tile != TileId(52, 61)))?;
+        cache.reconcile(demands.into_iter().filter(|d| d.tile != TileId(53, 65)))?;
         state.reconcile(&mut cache, None)?;
         state.worker_failed(&key, "stale neighbor join failure".into(), &cache)?;
         assert!(state.status()["errors"].as_array().unwrap().is_empty());
-        assert!(state.next_work(&cache, 0)?.is_none());
+        assert!(state.next_work_for(&cache, 0, Some(home_ticket))?.is_none());
         cache.reconcile(demands)?;
         let t = cache.requests()[0];
-        assert_eq!(t.tile, TileId(52, 61));
+        assert_eq!(t.tile, TileId(53, 65));
         let p = build(t.tile)?;
         let bytes = p.cpu_budget_bytes;
         assert!(cache.finish(t, Ok((p, bytes))));
         state.reconcile(&mut cache, None)?;
         let work = state
-            .next_work(&cache, 0)?
+            .next_work_for(&cache, 0, Some(home_ticket))?
             .context("retry stale neighbor after actual restoration")?;
         // A real completed result refused by the unchanged combined CPU cap also
         // retains its signature, so neighbor invalidation clears only that error.
@@ -455,7 +468,7 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
                 .contains("per-tile auxiliary CPU cap"),
             "cap refusal must not mask another projection failure"
         );
-        cache.reconcile(demands.into_iter().filter(|d| d.tile != TileId(52, 61)))?;
+        cache.reconcile(demands.into_iter().filter(|d| d.tile != TileId(53, 65)))?;
         state.reconcile(&mut cache, None)?;
         assert!(state.status()["errors"].as_array().unwrap().is_empty());
         cache.reconcile([])?;
