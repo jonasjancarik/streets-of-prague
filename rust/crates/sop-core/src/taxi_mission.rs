@@ -1078,7 +1078,12 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             _ => return Err(Error::Unready("saved launch job counter")),
         }
         self.serial.checked_add(1).ok_or(Error::Limit("mission run serial"))?;
-        let Some(plan) = make_plan(input.me, host, family)? else {return Ok(false);};
+        let plan = if family == Family::Tram {
+            tram_plan(input.me, crate::tram_mission::Serve::for_launch(host.tram()?)?)
+        } else {
+            let Some(plan) = make_plan(input.me, host, family)? else {return Ok(false);};
+            plan
+        };
         host.preflight_accept(&plan, self.done_for(family) == 0.)?;
         let result = self.start_plan(plan, host);
         self.guard(result)?;
@@ -1410,6 +1415,20 @@ pub(crate) fn select<K: Copy + Eq, H: Host<K>>(
     };
     Ok(index.map(|index| Selected { places, index }))
 }
+fn tram_plan(me: [f64; 2], serve: crate::tram_mission::Serve) -> Plan {
+    Plan {
+        family: Family::Tram,
+        recipe: Recipe::Tram {
+            anchor: Place { name: "Tram shift".into(), x: me[0], y: me[1] },
+            serve,
+        },
+        pay: 0.,
+        bonus: 0.,
+        pickup_limit: crate::tram_mission::LIMIT,
+        dropoff_limit: 0.,
+    }
+}
+
 fn make_plan<K: Copy + Eq, H: Host<K>>(
     me: [f64; 2],
     host: &mut H,
@@ -1418,7 +1437,7 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
     if family==Family::Tram {
         let Some(observation)=host.tram()? else{return Ok(None);};
         let serve=crate::tram_mission::Serve::new(observation)?;
-        return Ok(Some(Plan{family,recipe:Recipe::Tram{anchor:Place{name:"Tram shift".into(),x:me[0],y:me[1]},serve},pay:0.,bonus:0.,pickup_limit:crate::tram_mission::LIMIT,dropoff_limit:0.}));
+        return Ok(Some(tram_plan(me, serve)));
     }
     if family == Family::Tour {
         let sights = host.sights()?;
