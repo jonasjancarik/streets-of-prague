@@ -166,7 +166,7 @@ fn actual_source_spawn_constructor_refit_rng_and_branch_free_reference_motion() 
 }
 #[test]
 fn actual_source_all_type_admission_boundaries_spawn_weights_and_weekly_density() {
-    let f = fixture();
+    let f: Value = serde_json::from_slice(include_bytes!("../../../../tests/fixtures/traffic-admission.json")).unwrap();
     for b in f["boundaries"].as_array().unwrap() {
         let (g, _receipt) = graph(&f);
         let ids = CityIds::new(g.budget(), 1024).unwrap();

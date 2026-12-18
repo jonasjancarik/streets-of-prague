@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1164 Refresh the traffic admission reference (18 Dec 2026)
+
+The old admission fixture stopped counting before route planning. The current Source probe includes narrow-run checks and route selection up to new Car. The first case consumes five draws, matching Rust. All 94 generated boundaries matched the local comparison running pinned ce295e034 modules (hash metadata describes checkout files). The focused sop-core admission test passed. `node scripts/rust-reference-traffic.mjs --admission-only` refreshes only this fixture and preserves historical free-flow traces. No simulation change or runtime qualification.
+
 ## R1163 Size encoded model reads to their actual file lengths (18 Dec 2026)
 
 R1160A patroltrace refused the 56_64 landmark family at its aggregate 16 MiB encoded input guard. The thirteen beta home and placed models contain 14612672 bytes, but capacity is charged. Local GLBs now use checked metadata from the opened file and exact allocation with EOF verification. HTTP GLBs reserve the bounded declared length when known. All input and aggregate guards remain. Focused native read test passed including the byte limit. Revisit Old Town Square in both views and verify landmark publication on a later candidate.
