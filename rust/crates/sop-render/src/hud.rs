@@ -370,7 +370,7 @@ impl State {
                 || !(p.origin[1]..=height as f32).contains(&bottom) || lines.len()<5 {
                 return Err(HudRejection::Extent);
             }
-            if plan.vertices+36>MAX_VERTICES {return Err(HudRejection::VertexBudget);}
+            if plan.vertices+42>MAX_VERTICES {return Err(HudRejection::VertexBudget);}
         }
         let bars=if placement.is_none()&&plan.vertices+12<=MAX_VERTICES{self.cinema}else{0.};
         self.offer = None;

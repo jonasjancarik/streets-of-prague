@@ -59,6 +59,19 @@ pub(super) fn paint(out:&mut Vec<Vertex>,extent:(u32,u32),lines:&[impl AsRef<str
             continue;
         }
         let size=if objective {goal} else {body}*s;
+        if objective && let Some(prefix)=["New objective ","Nový úkol "].into_iter().find(|k|line.starts_with(k)) {
+            let text=&line[prefix.len()..];
+            let title=if compact {18.}else{22.}*s;
+            let f=Font::display(title);
+            let scale=fit(f.width("◎ ")+f.width(prefix.trim_end())+10.*s+Font::mono(size).width(text));
+            let color=[0.807,0.051,0.042];
+            let title=Font::display(title*scale);
+            let start=p.text("◎ ",title,x,y+size*1.1,color);
+            let end=p.text(prefix.trim_end(),title,start,y+size*1.1,color);
+            p.text(text,Font::mono(size*scale),end+10.*s*scale,y+size*1.1,INK);
+            y+=size*1.4;
+            continue;
+        }
         let font=Font::mono(size);
         p.text(line,Font::mono(size*fit(font.width(line))),x,y+size*1.1,INK);
         y+=size*if objective {1.4} else {1.5};
@@ -66,14 +79,14 @@ pub(super) fn paint(out:&mut Vec<Vertex>,extent:(u32,u32),lines:&[impl AsRef<str
     let footer=lines.last().unwrap().as_ref();
     let (key,label)=footer.split_once("  ").unwrap_or(("",footer));
     let raw=Font::mono(14.*s);
-    let k=fit(raw.width(key)+raw.width(label)+if key.is_empty(){0.}else{20.*s});
+    let k=fit(raw.width(key)+raw.width(label)+if key.is_empty(){0.}else{28.*s});
     let font=Font::mono(14.*s*k);
     let left=right-font.width(label);
     let ink=INK.map(|c|c*0.8);
     p.text(label,font,left,bottom-6.*s,ink);
     if !key.is_empty() {
         let w=font.width(key)+14.*s*k;
-        let a=left-6.*s*k-w;
+        let a=left-14.*s*k-w;
         for b in [bottom-22.*s,bottom-s] {p.rect([a,b,w,s],INK,0.8);}
         for b in [a,a+w-s] {p.rect([b,bottom-21.*s,s,20.*s],INK,0.8);}
         p.text(key,font,a+7.*s*k,bottom-6.*s,ink);

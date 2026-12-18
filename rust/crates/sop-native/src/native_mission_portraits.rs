@@ -319,8 +319,8 @@ fn rows(
     );
     let mobile = width as f64 / dpr <= 640.;
     let border = if mobile { 3. } else { 4. } * ratio;
-    let frame_w = if mobile { 110. } else { 210. } * ratio;
-    let frame_h = if mobile { 110. } else { 200. } * ratio;
+    let frame_w = if mobile { 110. } else { 210. } * ratio + 2. * border;
+    let frame_h = if mobile { 110. } else { 200. } * ratio + 2. * border;
     let total = (1040. * ratio)
         .min(width as f32 - 32. * ratio)
         .max(frame_w + 72. * ratio);

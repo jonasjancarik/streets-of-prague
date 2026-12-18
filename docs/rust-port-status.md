@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R1153 Align dialogue frame and objective with the TypeScript sample (18 Dec 2026)
+
+R1150A dialogue-1797599605025 and ce295e034 stab-ui-beta-1797599649744 showed both sample lines at 960×640. Pointer advanced Marek and the next action dismissed Officer Nováková. Background weather, spawn, minimap and corner HUD differed. Match the reference frame content box, red objective label and key spacing. Strict native Clippy and shared wasm passed. Repeat matched dialogue and live mission checks. No qualification.
+
 ## R1152 Wait for destination streets and cut the custody camera (18 Dec 2026)
 
 R1150A 64b02a37 eastclick-1797599347905 drove 1588 m across nine tiles. Arrest at 12528, returned to Bartolomějská at 12972, walked through tick 13122. Neither prior fault recurred. Navigation target still 68 m away at arrest. Station overhead camera remained at the old coordinates and the destination eye view lacked streets despite available ground. Match main.ts teleportTo by requesting and awaiting the 300 m destination ring before custody and hospital handoff, then centre overhead on actual walker support. Existing save search stays at 150 m. R1150A reports held at 1966 with parking cold credit and ForeignSource in sign admission, unresolved. Strict native Clippy and shared wasm passed. Recheck arrest, hospital, streaming and old holds. No qualification.
