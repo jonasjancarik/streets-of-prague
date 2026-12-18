@@ -318,7 +318,8 @@ impl State {
         self.note = None;
         if let Some(point) = coordinates(&self.query) {
             self.hits.push(Hit {
-                label: self.query.clone().into_boxed_str(),
+                // Keep full precision in the point, never publish the pasted URL as a pin.
+                label: format!("{:.5}, {:.5}", point[1], point[0]).into_boxed_str(),
                 point,
                 geographic: true,
             });
@@ -406,6 +407,9 @@ impl State {
             self.note = Some("throttle");
             return Ok(Submission::None);
         };
+        // Source replaces the street list with the lookup notice. An arrow
+        // or click during the request must not choose an old local result.
+        self.hits.clear();
         self.pending = Some(Pending {
             serial,
             abort: None,
@@ -466,7 +470,7 @@ impl State {
         match done.result {
             Ok(Payload::Names(names)) => {
                 self.names = Some(names);
-                if !matches!(self.note, Some("online" | "looking")) {
+                if self.pending.is_none() && !matches!(self.note, Some("online" | "online_error")) {
                     self.local();
                 }
             }
@@ -483,13 +487,11 @@ impl State {
                 self.cache.push(Cached { query, hits });
                 self.note = Some("online");
             }
-            Err(_) => {
-                self.note = Some(if done.kind {
-                    "online_error"
-                } else {
-                    "names_error"
-                })
+            Err(_) if done.kind => self.note = Some("online_error"),
+            Err(_) if self.pending.is_none() && !matches!(self.note, Some("online" | "online_error")) => {
+                self.note = Some("names_error");
             }
+            Err(_) => {}
         }
         true
     }
@@ -925,6 +927,17 @@ mod tests {
         s.text("Narodni").unwrap();
         assert!(s.hits.iter().any(|h| h.label.as_ref() == "Národní"));
         s.clear().unwrap();
+        s.text("KARLU\u{30a}V MOST").unwrap();
+        s.step_selection(false);
+        assert_eq!(s.selected, Some(s.hits.len() - 1));
+        s.step_selection(true);
+        assert_eq!(s.selected, Some(0));
+        let Submission::Picked(bridge) = s.prepare_submit(&index, &budget, &rate).unwrap() else {
+            panic!("keyboard selection must use the local hit");
+        };
+        assert_eq!(bridge.label.as_ref(), "Karlův most");
+        assert_eq!(bridge.point, [-3881.4, 2986.4]);
+        s.clear().unwrap();
         s.text("Karlův most").unwrap();
         let chosen = s
             .hits
@@ -1031,6 +1044,37 @@ mod tests {
         drop(rate);
         assert_eq!(budget.usage().bytes, 0);
     }
+    #[test]
+    fn pending_address_replaces_local_keyboard_and_pointer_targets() {
+        let (index, _) = actual();
+        let budget = GraphBudget::new(GraphLimits::default());
+        let rate = Rate::new(&budget).unwrap();
+        let mut s = State::default();
+        s.open(&index, 1, &budget, DEFAULT_ENDPOINT).unwrap();
+        s.text("Narodni").unwrap();
+        let names = s.prepare_names(&budget).unwrap().unwrap();
+        assert!(s.finish(names.finish(Ok(br#"{"Narodni":[1.0,2.0]}"#.to_vec()))));
+        assert_eq!(s.pointer_item(3), Some(0));
+        let Submission::Work(_work) = s.prepare_submit(&index, &budget, &rate).unwrap() else {
+            panic!("address request expected");
+        };
+        s.step_selection(true);
+        assert!(s.selected.is_none() && s.pointer_item(3).is_none());
+        s.backspace().unwrap();
+        assert_eq!(s.pointer_item(3), Some(0));
+    }
+
+    #[test]
+    fn coordinate_link_uses_a_short_label_without_rounding_the_destination() {
+        let mut s = State::default();
+        s.query.push_str("https://mapy.com/?x=14.4206123&y=50.0873876");
+        s.local();
+        let hit = &s.hits[0];
+        assert_eq!(hit.label.as_ref(), "50.08739, 14.42061");
+        assert_eq!(hit.point, [14.4206123, 50.0873876]);
+        assert!(hit.geographic);
+    }
+
     #[test]
     fn explicit_provider_and_source_coordinate_links_are_bounded_and_do_not_need_network() {
         assert_eq!(coordinates("14.42060,50.08730"), Some([14.4206, 50.0873]));

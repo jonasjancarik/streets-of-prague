@@ -307,41 +307,36 @@ impl Names {
         out
     }
 }
-fn numeric(s: &str, places: usize) -> Option<f64> {
-    let s = s
-        .trim()
-        .trim_end_matches(['°', 'N', 'S', 'E', 'W', 'n', 's', 'e', 'w'])
-        .trim();
-    let n = s.strip_prefix('-').unwrap_or(s);
-    let (whole, frac) = n.split_once('.')?;
-    if !(1..=3).contains(&whole.len())
-        || frac.len() < places
-        || !whole
-            .bytes()
-            .chain(frac.bytes())
-            .all(|b| b.is_ascii_digit())
-    {
+// Match dev.ts parseSpot: a decimal pair may have a degree sign,
+// whitespace and one axis-specific compass letter after each number.
+fn decimal(s: &str, places: usize) -> Option<(f64, &str)> {
+    let (whole, rest) = s.strip_prefix('-').unwrap_or(s).split_once('.')?;
+    if !(1..=3).contains(&whole.len()) || !whole.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    s.trim_end_matches('°')
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite())
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits < places {
+        return None;
+    }
+    let tail = &rest[digits..];
+    let value = s[..s.len() - tail.len()].parse::<f64>().ok()?;
+    Some((value, tail))
 }
-fn pair(q: &str, places: usize) -> Option<[f64; 2]> {
-    let parts = q.split([',', ';']).map(str::trim).collect::<Vec<_>>();
-    let (a, b) = if parts.len() == 2 {
-        (numeric(parts[0], places)?, numeric(parts[1], places)?)
-    } else {
-        let mut p = q.split_whitespace();
-        let a = numeric(p.next()?, places)?;
-        let b = numeric(p.next()?, places)?;
-        if p.next().is_some() {
-            return None;
-        }
-        (a, b)
-    };
-    Some(if a >= b { [a, b] } else { [b, a] })
+
+fn axis(s: &str, compass: [char; 4]) -> Option<(f64, &str)> {
+    let (value, tail) = decimal(s.trim_start(), 3)?;
+    let tail = tail.strip_prefix('°').unwrap_or(tail);
+    // Keep whitespace when it is itself the separator between the numbers.
+    Some((value, tail.trim_start().strip_prefix(compass).unwrap_or(tail)))
+}
+
+fn pair(q: &str) -> Option<[f64; 2]> {
+    let (a, tail) = axis(q, ['N', 'S', 'n', 's'])?;
+    let second = tail.trim_start().strip_prefix([',', ';']).or_else(|| {
+        tail.starts_with(char::is_whitespace).then_some(tail)
+    })?;
+    let (b, tail) = axis(second, ['E', 'W', 'e', 'w'])?;
+    tail.trim().is_empty().then_some(if a >= b { [a, b] } else { [b, a] })
 }
 /// Source `new URL(q).searchParams.get(key)` (first value): Native's URL
 /// parser; the browser host (wasm32) uses the page's own URL, as Source does.
@@ -362,31 +357,27 @@ fn link_params(q: &str) -> Option<impl Fn(&str) -> Option<String> + use<>> {
 /// Source latitude,longitude ordering; returned longitude,latitude is explicit.
 pub fn coordinates(q: &str) -> Option<[f64; 2]> {
     let mut query = q.trim().to_owned();
-    let at = query.find('@').and_then(|at| {
-        let mut p = query[at + 1..].split(',');
-        let lat = numeric(p.next()?, 1)?;
-        let lon = p
-            .next()?
-            .split(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
-            .next()?;
-        Some([lat, numeric(lon, 1)?])
+    let at = query.match_indices('@').find_map(|(at, _)| {
+        let (lat, tail) = decimal(&query[at + 1..], 1)?;
+        let (lon, _) = decimal(tail.strip_prefix(',')?, 1)?;
+        Some([lat, lon])
     });
     let geo = if let Some(p) = at {
         p
     } else if query.starts_with("http:") || query.starts_with("https:") {
         let get = link_params(&query)?;
-        let x = get("x").and_then(|v| v.parse::<f64>().ok());
-        let y = get("y").and_then(|v| v.parse::<f64>().ok());
+        let x = get("x").and_then(|v| v.trim().parse::<f64>().ok().filter(|n| n.is_finite()));
+        let y = get("y").and_then(|v| v.trim().parse::<f64>().ok().filter(|n| n.is_finite()));
         if let Some((x, y)) = x.zip(y) {
             [y, x]
         } else {
             query = get("query")
                 .or_else(|| get("q"))
                 .or_else(|| get("viewpoint"))?;
-            pair(&query, 3)?
+            pair(&query)?
         }
     } else {
-        pair(&query, 3)?
+        pair(&query)?
     };
     let [lat, lon] = geo;
     (lat.is_finite()
@@ -394,4 +385,19 @@ pub fn coordinates(q: &str) -> Option<[f64; 2]> {
         && (-90. ..=90.).contains(&lat)
         && (-180. ..=180.).contains(&lon))
     .then_some([lon, lat])
+}
+
+#[test]
+fn source_coordinate_separators_and_axis_letters() {
+    for input in [
+        "50.08730° N 14.42060° E",
+        "50.08730 n ; 14.42060 e",
+        "14.42060 50.08730",
+        "https://example.org/@name/@50.08730,14.42060,18z",
+    ] {
+        assert_eq!(coordinates(input), Some([14.4206, 50.0873]), "{input}");
+    }
+    for input in ["50.08730E,14.42060N", "50.08730NN,14.42060", "50.08730N14.42060E"] {
+        assert_eq!(coordinates(input), None, "{input}");
+    }
 }

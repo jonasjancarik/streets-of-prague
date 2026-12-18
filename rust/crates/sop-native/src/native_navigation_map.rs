@@ -298,6 +298,11 @@ impl State {
                 p.roads.clear();
             }
             self.active = false;
+            // Only the confirmed outcome may escape this map session.
+            self.selected = None;
+            self.pending_point = None;
+            self.pending_name = None;
+            self.note = None;
             self.cancel_touch();
             self.maps=tiles::Maps::default();
             self.frame = None;
@@ -338,7 +343,7 @@ impl State {
         let Some(point) = frame.point(pixel)? else {
             return Ok(false);
         };
-        self.pick(point, coverage, nav, lang)
+        self.pick(point, None, coverage, nav, lang)
     }
     /// The same pick at the middle of the map: keyboard and controller users
     /// move the map under it (the start screen's map, Source pickStart).
@@ -349,7 +354,7 @@ impl State {
         lang: Lang,
     ) -> Result<bool> {
         ensure!(self.active, "map is closed");
-        self.pick(self.centre, coverage, nav, lang)
+        self.pick(self.centre, None, coverage, nav, lang)
     }
     /// The named spot a Confirm would return.
     pub fn selected(&self) -> Option<&Goal> {
@@ -412,6 +417,7 @@ impl State {
     fn pick(
         &mut self,
         point: [f64; 2],
+        label: Option<Box<str>>,
         coverage: &Coverage,
         nav: &Navigation,
         lang: Lang,
@@ -424,7 +430,10 @@ impl State {
         }
         // Keep the tap's original CSS scale during async street learning.
         self.pick_radius = self.frame.map(hits::radius).transpose()?.unwrap_or(24. * 40_075_016.685_578_49 * geo[1].to_radians().cos() / (512. * 32768.));
-        self.pending_name = self.poster_name(point,lang)?;
+        self.pending_name = match label {
+            Some(name) => Some(name),
+            None => self.poster_name(point, lang)?,
+        };
         self.pending_point = Some(point);
         self.selected = None;
         let selected = self.resolve_pick(nav, coverage, lang)?;
@@ -610,26 +619,22 @@ impl State {
     ) -> Result<bool> {
         ensure!(self.active, "map is closed");
         let point = if hit.geographic {
-            self.prepared
-                .as_ref()
-                .context("map projection absent")?
-                .projection
-                .to_local(hit.point[0], hit.point[1])?
+            let p = self.prepared.as_ref().context("map projection absent")?;
+            // A valid geographic paste can be outside the projection domain.
+            // Treat it like any other outside click and keep the previous pin.
+            if !p.city.contains(hit.point) {
+                self.note = Some("outside");
+                return Ok(false);
+            }
+            p.projection.to_local(hit.point[0], hit.point[1])?
         } else {
             hit.point
         };
-        let accepted = self.pick(point, coverage, nav, lang)?;
+        let accepted = self.pick(point, Some(hit.label), coverage, nav, lang)?;
         if self.note == Some("outside") {
             return Ok(false);
         }
         self.centre = point;
-        self.pending_name = Some(hit.label);
-        if let Some(goal) = &self.selected {
-            self.selected = Some(Goal::new(
-                goal.point(),
-                self.pending_name.as_deref().unwrap().to_owned(),
-            )?);
-        }
         self.prepared.as_mut().unwrap().search.close();
         self.dirty = true;
         Ok(accepted)
@@ -741,6 +746,72 @@ impl State {
 #[cfg(test)]
 mod drag_tests {
     use super::*;
+    #[test]
+    fn search_cancel_and_confirm_keep_the_committed_pin_separate() {
+        use crate::native_map_search::Hit;
+        let root = std::env::var_os("SOP_TEST_DATA").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index = Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+        let mut nav = Navigation::default();
+        let coverage = Coverage::new(&index);
+        let me = [-4191.7086831193865, 2248.0276864637276];
+        let saved = Goal::new(me, "Saved".into()).unwrap();
+        let mut map = State::default();
+        map.open(&index, &nav, me, Some(&saved), false).unwrap();
+        let outside = Hit { label: "Far".into(), point: [104.4, 0.], geographic: true };
+        assert!(!map.search_pick(outside, &coverage, &nav, Lang::En).unwrap());
+        assert_eq!(map.note(), Some("outside"));
+        assert_eq!(map.selected().unwrap().point(), me);
+
+        let point = [-4119.27, 2219.78];
+        let hit = Hit { label: "Petřínská".into(), point, geographic: false };
+        assert!(!map.search_pick(hit, &coverage, &nav, Lang::Cs).unwrap());
+        assert_eq!(map.pending_point, Some(point));
+        assert_eq!(map.pending_name.as_deref(), Some("Petřínská"));
+        let waiting = map.action(Action::Confirm).unwrap();
+        assert!(!waiting.closed && waiting.goal.is_none() && !waiting.clear);
+        let cancel = map.action(Action::Close).unwrap();
+        assert!(cancel.closed && cancel.goal.is_none() && !cancel.clear);
+        assert!(!map.pending() && map.pending_name.is_none() && map.selected().is_none());
+
+        map.open(&index, &nav, point, Some(&saved), false).unwrap();
+        let confirmed = map.action(Action::Confirm).unwrap();
+        assert!(confirmed.closed && !confirmed.clear);
+        let goal = confirmed.goal.unwrap();
+        assert_eq!(goal.point(), me);
+        assert_eq!(goal.name(), "Saved");
+        map.open(&index, &nav, point, Some(&saved), false).unwrap();
+        let stopped = map.action(Action::Stop).unwrap();
+        assert!(stopped.closed && stopped.clear && stopped.goal.is_none());
+        assert!(map.selected().is_none());
+
+        // A named search must keep its own label through metadata loading,
+        // even when the nearest street has a different name.
+        use crate::native_route_interest::{Interest, Planner};
+        map.open(&index, &nav, me, None, false).unwrap();
+        let geographic = map.prepared.as_ref().unwrap().projection.to_lon_lat(point[0], point[1]).unwrap();
+        let candidate = Hit { label: "Petřínská 1, Praha".into(), point: geographic, geographic: true };
+        assert!(!map.search_pick(candidate.clone(), &coverage, &nav, Lang::Cs).unwrap());
+        let target = map.interest().unwrap();
+        assert!((target[0] - point[0]).hypot(target[1] - point[1]) < 1e-6);
+        let mut planner = Planner::new().unwrap();
+        planner.reconcile_goal(&coverage, Some(Interest { epoch: 1, from: me, goal: target }), true).unwrap();
+        nav.reconcile_metadata(index.clone(), 1, planner.tiles()).unwrap();
+        while let Some(work) = nav.next_metadata_work().unwrap() {
+            let raw = std::fs::read(root.join(work.path())).unwrap();
+            nav.complete_metadata(work.prepare(raw)).unwrap();
+        }
+        map.update(1, &nav, &coverage, me, 0., 960, 640, 1., Lang::Cs).unwrap();
+        let chosen = map.action(Action::Confirm).unwrap().goal.unwrap();
+        assert_eq!(chosen.point(), target);
+        assert_eq!(chosen.name(), candidate.label.as_ref());
+        map.open(&index, &nav, me, Some(&chosen), false).unwrap();
+        assert_eq!(map.selected().unwrap().point(), target);
+        assert!(map.search_pick(candidate, &coverage, &nav, Lang::Cs).unwrap());
+        assert!(map.pending_name.is_none());
+        assert_eq!(map.selected().unwrap().name(), chosen.name());
+    }
+
     #[test]
     fn drag_preserves_the_world_point_across_redraws_without_selecting_it() {
         let f=Frame{owner:1,width:960,height:640,dpr:1.,half_height:320.,
