@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual as same } from 'node:util';
 import { createHash } from 'node:crypto';
-import { verifySession, replayState, checkpoint } from '../rust-replay-checkpoint.mjs';
+import { replayState, checkpoint } from '../rust-replay-checkpoint.mjs';
 
 export const version = 'sop-pilot/1';
 export const map = 'beta-1fc762a18d6a';
@@ -62,17 +62,7 @@ export function boundary(name, s, inputs, effective) {
     support:s.physics.source_consumer_support, epoch:s.pause_menu.scene_epoch }, inputs, effective);
 }
 
-export function traceRows(s) {
-  const b = s.batch, rows = b.controls_draws_state;
-  assert(Array.isArray(rows) && rows.length === b.completed, 'need --test-replay-trace');
-  return rows.map(([controls, draws, state], i) => {
-    const rng = { seed:session(s).seed, draws, state };
-    verifySession(rng);
-    assert(controls && typeof controls === 'object', 'missing effective control');
-    if (i === rows.length-1) assert.deepEqual(rng, session(s));
-    return { controls, rng };
-  });
-}
+export { traceRows } from './trace.mjs';
 
 // Compare in recording order. An absent sample must never count as a match.
 export function firstDifference(expected, actual) {

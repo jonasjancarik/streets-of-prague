@@ -7,7 +7,8 @@ These sidecar runners leave the original journeys, assertions and failed receipt
 From the repository root with Node 24, run the following. Substitute the absolute paths of completed receipt directories.
 
 ```powershell
-node --test --test-concurrency=1 scripts/stabilization-pilot/pilot.test.mjs
+node --test --test-concurrency=1 scripts/stabilization-pilot/pilot.test.mjs scripts/stabilization-pilot/trace.test.mjs
+node scripts/stabilization-pilot/audit.mjs pilottaxi <pilottaxi-directory>
 node scripts/stabilization-pilot/audit.mjs meterletna <meterletna-directory>
 node scripts/stabilization-pilot/audit.mjs letnaretry <letnaretry-directory>
 node scripts/stabilization-pilot/audit.mjs meterwait <meterwait-directory>
@@ -15,7 +16,7 @@ node scripts/stabilization-pilot/audit.mjs meterpointer <meterpointer-directory>
 node scripts/stabilization-pilot/audit.mjs castlerun <castlerun-directory>
 ```
 
-The tests use synthetic transcripts only. They exercise each adapter and check downstream settlement, closure, reload and arrival independently. The five historical audits are specific to the receipts in the assessment below. They require no player or modules from npm. They cannot establish a successful journey.
+The offline tests use synthetic transcripts and a minimal numerical receipt fixture. They exercise each adapter and check downstream settlement, closure, reload and arrival independently. The six historical audits are specific to the receipts in the assessment below. They require no player or modules from npm. They cannot establish a successful journey.
 
 ## Live capability gate
 
@@ -89,3 +90,12 @@ A riding crash stops the paid journey immediately. Inspect riding-crash.json for
 
 - R1177A meterletna-1797616469484 reached Coming at tick 195 on a held confirm. The original runner treated zero completion as a test failure. The underlying preparation delay remains unresolved.
 - R1177A letnaretry-1797616557297 held confirm at 195 and 5505. Its input receipt ends before boarding at 5469. Destination 0 was observed at 5566 world steps and 5531 real frames. At 6074 world steps and 5651 real frames the same taxi 73:2 was loose, with tram 133 part 2 contact and an unchanged 10000 Kč wallet. The free exit agrees with ce295e034. The null agent fare read was a test defect. The collision cause remains open. A fresh uninterrupted run is needed to exercise payment.
+
+
+## Batch observations and replay
+
+R1177A `pilottaxi-1797617594462` exposed an L1 test defect. At world step 353 the passenger taxi was still Coming. A request for 12 neutral controls emitted 10 completed frames. The last row ended at 363 with 121464 draws and state 1015623569. Status had 121481 draws and state 1693678659. Both are valid seed-11 states. Physics had solved step 364 and Refuse retained the same step and navigation scope. That pending attempt had no completed control row. This establishes a boundary mismatch in the previous assertion. It gives no evidence that the city RNG diverged from TypeScript or that the cab reached pickup.
+
+Trace format `sop-pilot-batches/1` records each attempt in `batch-trace.jsonl`. Keep the prior logs and use a new uninterrupted L2 reference. A record contains the command index, effective sample offset, last completed frame and RNG, status RNG, owner stamps and pending frame. `trace-divergence.jsonl` records the first invalid batch or retained input, including prior and observed boundaries. A complete batch still requires identical final control and status RNG. On a partial batch a different valid state requires explicit pre-solve R2 or post-solve Refuse ownership and matching clocks. Other owners need independent evidence before generalizing the check.
+
+Retry the same control and only the remaining count. A hold never adds an effective sample. L2 checks every native attempt and includes the original activation once in the TypeScript semantic tape. The next completed frame must cover the outstanding substeps and cannot rewind the retained RNG. No checkpoints inside pending frames. For other ambiguous holds, request an opt-in observer field that identifies the retained frame, service owner, epoch, world step and last fully completed RNG boundary, including zero-completion replies. A matched uninterrupted continuation, full fare, ordinary-world qualification and robustness still require separate runs.

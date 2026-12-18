@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { TraceCursor, traceSnapshot, sourceActions, compareBatch, traceVersion } from './trace.mjs';
 import { clocks, RideObserver } from './meter.mjs';
 import { compareCheckpoint, verifySession } from '../rust-replay-checkpoint.mjs';
-import { version, map, source, tick, session, ready, evidence, traceRows, boundary,
+import { version, map, source, tick, session, ready, evidence, boundary,
   digest, unresolved, normal, firstDifference } from './oracle.mjs';
 
 const readme = 'Diagnostic evidence only. No qualification or hidden-state restore.';
@@ -83,17 +84,19 @@ export async function execute(config, driver, out, journey, baseline=null) {
     assert.equal(config.level,'L2');
     assert.equal(baseline.config.level,'L2','need a matched uninterrupted single-step baseline');
     assert.equal(baseline.version,version);
+    assert.equal(baseline.traceVersion,traceVersion);
     assert.deepEqual(baseline.conditions,conditions(config));
     assert(!baseline.gaps.length && baseline.marks.length>0, 'incomplete replay baseline');
   }
   mkdirSync(out); // exclusive run directory, never overwrite a failed receipt
   const started=now(), inputs=[], effective=[], marks=[], gaps=[], stages=[];
   const ride=config.pilot==='taxi'?new RideObserver():null;
-  let padHolds=0;
+  const trace=new TraceCursor();
+  let padHolds=0, batches=0;
   let s, first=null, setup=null, stage='initial', attempt=0, sim=0, sampled=0;
   const save=(file,v)=>writeFileSync(join(out,file),JSON.stringify(v)+'\n',{flag:'wx'});
   const log=(file,v)=>appendFileSync(join(out,file),JSON.stringify(v)+'\n');
-  const summary={version,conditions:conditions(config),config,marks,gaps,stages,
+  const summary={version,traceVersion,conditions:conditions(config),config,marks,gaps,stages,
     diagnostic:readme, outcome:unresolved,cause:unresolved, completed:false,journeyExercised:false};
   save('manifest.json',config);
   function stageAt(name) {
@@ -101,17 +104,27 @@ export async function execute(config, driver, out, journey, baseline=null) {
     stages.push({name,...clocks(s),tick:tick(s),wall_ms:now()-started});
   }
   const mark=(name,state)=>{
+    trace.settled();
     assert(/^[a-zA-Z0-9_-]+$/.test(name));
     save(String(attempt++)+'-'+name+'.json',state);
     const cp=boundary(name,state,inputs,effective);
     const entry={...cp,...clocks(state),worldTick:tick(state), clock:state.progress.clock,
-      draws:session(state).draws, commands:inputs.length, samples:effective.length};
+      draws:session(state).draws, commands:inputs.length, batches, samples:effective.length};
     marks.push(entry);
     log('boundaries.jsonl',entry);
     if(baseline && marks.length<=baseline.marks.length)
       compareCheckpoint(entry,baseline.marks[marks.length-1]);
   };
   async function call(cmd) {
+    const stepping=cmd.op==='step'||cmd.op==='pad_step';
+    const prior=stepping && traceSnapshot(s);
+    try { trace.before(cmd); }
+    catch(error) {
+      first={stage,tick:tick(s),command:cmd,observed:traceSnapshot(s),message:error.message,
+        expected:error.expected,actual:error.actual};
+      log('trace-divergence.jsonl',first);
+      throw error;
+    }
     const previous=s?.trams?.time && clocks(s);
     const before=previous?.worldSteps;
     const mutates=!['status','walk_route','capture'].includes(cmd.op);
@@ -123,8 +136,8 @@ export async function execute(config, driver, out, journey, baseline=null) {
     }
     s=await send(driver,cmd);
     if((stage==='initial'||stage==='reload') && cmd.op==='status' && !ready(s)) return s;
-    requireStatus(s);
-    if(cmd.op==='step'||cmd.op==='pad_step') {
+    if(!stepping) requireStatus(s);
+    if(stepping) {
       const b=s.batch;
       assert(Number.isInteger(b?.completed) && b.completed>=0 && b.completed<=cmd.count);
       if(cmd.op==='pad_step' && b.completed===0) {
@@ -132,11 +145,30 @@ export async function execute(config, driver, out, journey, baseline=null) {
         log('pad-holds.jsonl',{stage,cmd,reason:b.reason,previous,...clocks(s),
           effectiveFrames:effective.length,session:session(s),phase:s.taxi.state});
       }
-      const rows=traceRows(s);
+      let rows;
+      try {
+        const batch=trace.accept(s,cmd,prior);
+        rows=batch.rows;
+        const record={command:inputs.length-1,offset:effective.length,...batch.record};
+        log('batch-trace.jsonl',record);
+        if(baseline && marks.length<baseline.marks.length)
+          compareBatch(record,baseline.batches[batches],batches);
+        batches++;
+      } catch(error) {
+        first={stage,tick:before,command:cmd,prior,observed:traceSnapshot(s),
+          sample:error.traceIndex==null?null:effective.length+error.traceIndex,
+          trace:s.batch.controls_draws_state,message:error.message,
+          expected:error.expected,actual:error.actual};
+        log('trace-divergence.jsonl',first);
+        throw error;
+      }
       sim+=rows.length;
       if(config.level==='L2' && rows.length) {
         assert.equal(rows.length,1);
-        log('source.jsonl',sourceSample(config,s,sim,inputs.slice(sampled),rows[0].controls));
+        // Zero-completion attempts remain in the native replay log. They must
+        // never become additional input edges in the semantic reference tape.
+        const actions=sourceActions(inputs.slice(sampled));
+        log('source.jsonl',sourceSample(config,s,sim,actions,rows[0].controls));
         sampled=inputs.length;
       }
       for(const row of rows) {
@@ -144,7 +176,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
         if(baseline && marks.length<baseline.marks.length) {
           const diff=firstDifference([baseline.effective[sample.index]],[sample]);
           if(diff) {
-            first={...diff,index:sample.index,stage};
+            first={...diff,index:sample.index,stage,tick:before,observed:traceSnapshot(s)};
             log('effective.jsonl',sample);
             throw Error('effective input or RNG divergence at sample '+sample.index);
           }
@@ -239,7 +271,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
     throw error;
   } finally {
     const total=now()-started;
-    summary.metrics={padHolds,effectiveFrames:effective.length,
+    summary.metrics={padHolds,batches,effectiveFrames:effective.length,
       finalTime:s?.trams?.time?clocks(s):null,setup_ms:setup,runtime_ms:setup===null?null:total-setup,
       wall_ms:total,completedSteps:sim,commands:inputs.length,checkpoints:marks.length};
     save('result.json',summary);
