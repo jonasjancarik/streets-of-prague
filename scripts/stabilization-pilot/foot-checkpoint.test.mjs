@@ -496,7 +496,7 @@ test('L1 query response owners identify generation changes without inventing pre
     assert.equal(second.change.generations.length,4);
     assert.deepEqual(third.change.generations,[{tile:'50,60',from:68,to:86}]);
     for(const r of [second,third]) {
-      assert.equal(r.trigger,'revision mismatch by helper branch');
+      assert.equal(r.trigger,'unobserved before query');
       assert.equal(r.preQueryRevision,null);
       assert.equal(r.satnav,null);
       assert.equal(r.metadata,null);
@@ -535,3 +535,68 @@ test('same-revision geometry change is a diagnostic only, distinct from live sat
     });
     assert.deepEqual(partial.invalidation.missingRevisionTicks,[110]);
   });
+
+function withDecisions(dir,observations) {
+  return diagnoseFoot(dir,path=>path.endsWith('walk-decisions.json')?
+    JSON.stringify({version:1,observations}):readFileSync(path,'utf8')).invalidation;
+}
+
+test('inline observation and batch interior do not prove a steering refresh',{skip:!atomic},()=>{
+  const dir=frozen(),calls=lines(dir,'actual-commands'),prior=lines(dir,'trial/routes')[0].sha256;
+  const rows=[160,164].map(tick=>{
+    const before=saved(dir,'junction-'+tick);
+    return {tick,step:calls.findIndex(c=>c.tick===tick&&c.completed===1),query:null,
+      phase:tick===160?'batch':'retain',prior,current:prior,before,after:structuredClone(before)};
+  });
+  const result=withDecisions(dir,rows);
+  assert.deepEqual(result.decisions.missing,[100]);
+  assert.deepEqual(result.decisions.observed.map(x=>x.trigger),[null,null]);
+  assert.equal(result.responses.length,1);
+  assert(result.diagnostic.geometryChanged);
+  for(const change of [
+    a=>a[0].phase='retain',a=>a.reverse(),a=>a[1].step--,a=>a[1].query=a[1].step+1,
+    a=>a[1].prior='stale',a=>a[1].after.game.walker.h++,a=>a[1].after.progress.clock++,
+    a=>a[1].after.random_streams.session.state++,a=>a[1].after.trams.time.world_steps++
+  ]) {
+    const bad=structuredClone(rows);change(bad);
+    assert.throws(()=>withDecisions(dir,bad));
+  }
+});
+
+test('only an observed incoming mismatch and its bound immediate reply prove refresh',{skip:!old},()=>{
+  // Synthetic owner pair exercising the historical query shape. The real L1
+  // result has neither of these status observations at the decision boundary.
+  const dir=successful(),calls=lines(dir,'actual-commands'),routes=lines(dir,'trial/routes');
+  const step=calls.findIndex(c=>c.tick===164&&c.completed>0);
+  const event=lines(dir,'trial/events').find(e=>e.tick===164&&e.op==='step');
+  const before=saved(dir,'trial/2-courier-pilot-actual-walking-way');
+  delete before.walk_route;
+  before.trams.time.world_steps=before.trams.time.real_frames=164;
+  before.batch={completed:calls[step].completed,requested:calls[step].cmd.count};
+  before.progress.clock=event.clock;
+  before.random_streams.session=event.rng;
+  Object.assign(before.game.walker,routes[2].route.from);
+  before.navigation.revision=37;
+  const after=structuredClone(before);
+  const owners=saved(dir,'trial/4-courier-pilot-walk-summary').courier_walk.records[2].navigation_owners;
+  Object.assign(after.navigation,{tiles:owners.tiles,retired_revision:owners.retired_revision,revision:38});
+  after.navigation.metadata.wanted=owners.metadata;
+  after.walk_route=routes[2].route;
+  const row={tick:164,step,query:step+1,phase:'refresh',prior:routes[1].sha256,
+    current:routes[2].sha256,before,after};
+  const result=withDecisions(dir,[row]);
+  assert.equal(result.responses[1].trigger,'unobserved before query');
+  assert.equal(result.responses[2].trigger,'observed revision mismatch');
+  assert.equal(result.responses[2].preQueryRevision,37);
+  assert.equal(result.responses[2].responseRevision,38);
+  assert.equal(result.responses[2].satnav.plans,1);
+  assert(result.decisions.observed[0].change.generations.length);
+  for(const change of [
+    r=>r.before.navigation.revision=36,r=>r.after.navigation.tiles[0].generation++,
+    r=>r.after.walk_route.goal.x++,r=>r.query++,r=>r.current=r.prior,
+    r=>r.after.replay_walk_query={world_steps:164}
+  ]) {
+    const bad=structuredClone(row);change(bad);
+    assert.throws(()=>withDecisions(dir,[bad]));
+  }
+});
