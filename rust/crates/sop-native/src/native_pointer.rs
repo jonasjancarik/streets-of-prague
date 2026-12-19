@@ -1969,6 +1969,61 @@ mod tests {
     }
 
     #[test]
+    fn taxi_late_end_and_reused_finger_cannot_repeat_a_destination() {
+        let digit = Target { panel: Panel::Taxi, item: None, key: KeyCode::Digit0, witness: 12 };
+        let mut state = State { panel: Panel::Taxi, ..Default::default() };
+        // A pending Go hides the choices before a delayed lift arrives.
+        state.capture = Capture::Touch(8, digit);
+        state.publish(Panel::None, None);
+        assert_eq!(state.finish_touch(8, false), None);
+
+        // The same OS contact ID can start a new gesture on another cab.
+        let next = Target { witness: 13, ..digit };
+        state.panel = Panel::Taxi;
+        state.capture = Capture::Touch(8, next);
+        assert_eq!(state.finish_touch(7, true), None);
+        let ended = state.finish_touch(8, false);
+        assert_eq!(ended, Some(next));
+        assert_ne!(ended, Some(digit));
+        state.pressed = ended;
+        assert_eq!(state.release(Some(next)), None);
+        assert_eq!(state.finish_touch(8, false), None);
+        assert_eq!(state.release(Some(next)), None);
+    }
+
+    #[test]
+    fn taxi_close_does_not_survive_withdrawal_and_republication() {
+        // Only publication metadata is used by State. Close has witness zero
+        // in every menu, so matching the new target alone cannot reject it.
+        let layout = |revision| sop_render::HudLayout {
+            width: 360, height: 640, revision, rows: 4, columns: [0; 32],
+            start_card: false, offer_dock: None, board: None, pause: None,
+            advances: [[0; 128]; 32],
+        };
+        let close = Target { panel: Panel::Taxi, item: None, key: KeyCode::KeyT, witness: 0 };
+        for touch in [false, true] {
+            let mut state = State::default();
+            state.publish(Panel::Taxi, Some(layout(41)));
+            if touch {
+                state.capture = Capture::Touch(8, close);
+            } else {
+                state.pressed = Some(close);
+            }
+            state.publish(Panel::Taxi, None);
+            state.publish(Panel::Taxi, Some(layout(42)));
+            assert_eq!(state.layout().unwrap().revision, 42);
+            assert_eq!(state.finish_touch(8, false), None);
+            assert_eq!(state.release(Some(close)), None);
+
+            // A fresh tap using the recycled ID still closes exactly once.
+            state.capture = Capture::Touch(8, close);
+            state.pressed = state.finish_touch(8, false);
+            assert_eq!(state.release(Some(close)), Some(close));
+            assert_eq!(state.release(Some(close)), None);
+        }
+    }
+
+    #[test]
     fn finger_release_cannot_confirm_a_replaced_or_cancelled_panel() {
         let a=Target{panel:Panel::Saves,item:Some(3),key:KeyCode::Enter,witness:4};
         let mut state=State {capture:Capture::Touch(8,a),..Default::default()};
