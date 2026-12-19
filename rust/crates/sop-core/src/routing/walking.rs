@@ -618,6 +618,52 @@ mod walking_candidates {
     }
 
     #[test]
+    fn short_legs_and_blocked_pin_use_independent_source_boundaries() {
+        // The start uses the walker's actual level. The final connector uses
+        // the edge's explicit level, or just the bridge/tunnel sign.
+        for (start_level, end_level, explicit) in [(2, 1, None), (-2, -1, None), (3, 3, Some(3))] {
+            let mut deck = edge("deck", [0., 0.], [1., 0.]);
+            deck.bridge = start_level > 0;
+            deck.tunnel = start_level < 0;
+            deck.level = explicit;
+            let mut graph = WalkGraph::default();
+            let _batch = graph.add_batch(vec![deck]).unwrap();
+            // The unit segment keeps the station at exactly 0.02 in both directions.
+            for length in [0., 0.019999, 0.02] {
+                for (a, b) in [(0., length), (length, 0.)] {
+                    for gap in [0.25, 0.250001] {
+                        let from = WalkSpot { x: a, y: 0., level: Some(start_level) };
+                        let goal = WalkSpot { x: b, y: gap, level: None };
+                        let mut search = WalkingSearch::new(from, goal, SearchLimits::default()).unwrap();
+                        let mut probes = Vec::new();
+                        let result = search.resume_with_connectors(&graph,
+                            &mut |_, _| graph.edges().to_vec(),
+                            &mut |kind, p, q, level| {
+                                probes.push((kind, p, q, level));
+                                kind == WalkConnector::Start
+                            }, &mut || 0.).unwrap();
+                        let mut expected = vec![(WalkConnector::Start, [a, 0.], [a, 0.], start_level)];
+                        if gap > 0.25 {
+                            expected.push((WalkConnector::Destination, [b, 0.], [b, gap], end_level));
+                        }
+                        assert_eq!(probes, expected);
+                        if length < 0.02 && gap == 0.25 {
+                            assert!(matches!(result, WalkingStep::Complete(None)));
+                            continue;
+                        }
+                        let WalkingStep::Complete(Some(way)) = result else { panic!("expected path") };
+                        let first = if length < 0.02 { b } else { a };
+                        assert_eq!(way.line().pts(), &[[first, 0.], [b, 0.]]);
+                        assert_eq!(way.line().cum(), &[0., (first - b).abs()]);
+                        assert!(way.reached() && way.turns().is_empty());
+                        assert_eq!(way.nearest_path(), gap > 0.25);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn nearest_preserves_first_accessible_tie_and_strict_radius() {
         let mut graph = WalkGraph::default();
         let _batch = graph.add_batch(vec![
