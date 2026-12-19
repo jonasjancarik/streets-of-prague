@@ -428,6 +428,14 @@ impl App {
             return;
         }
         let at = resume.target;
+        // Continue stages the saved position while the menu still owns the
+        // scene. At commit the staged and final points can already be equal,
+        // so discard the old street's camera before moving the placeholder.
+        self.overhead_zoom.rebind_player(
+            self.scene_epoch,
+            [self.game.walker.x, self.game.walker.y],
+            at,
+        );
         self.game.walker.x = at[0];
         self.game.walker.y = at[1];
         if !resume.is_cycle() {
