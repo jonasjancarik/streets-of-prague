@@ -876,6 +876,51 @@ mod connector_tests {
         }
     }
 
+    const RECIPIENT_LEG: [Point; 2] = [[-4487.53, 1341.71], [-4494.95, 1344.48]];
+
+    #[test]
+    fn recipient_centreline_blocks_both_axes_without_cutting_the_turn() {
+        use sop_core::{driving::Controls, player::Walker, support::Support};
+
+        // Counterfactual, not live ticks. Start exactly on path2 waypoint 2
+        // at running speed facing 3. Unlike the recorded slide at t655,
+        // the first obstructed update here already rejects both axes.
+        let [[x, y], [tx, ty]] = RECIPIENT_LEG;
+        let h = (ty - y).atan2(tx - x);
+        let mut walker = Walker { x, y, h, speed: 7.5, ..Default::default() };
+        let street = recipient_street();
+        let support = Support::default();
+        let view = support.view(&street);
+        let dt = 1. / 60.;
+        for step in 1..=22 {
+            let axis = Cell::new(0);
+            let controls = Controls { throttle: 1., run: true, ..Default::default() };
+            walker.update(dt, controls, 1., |px, py| {
+                let i = axis.get();
+                axis.set(i + 1);
+                street.cells.borrow_mut().clear();
+                let blocked = view.walker_stencil(px, py);
+                assert_eq!(blocked, step == 22, "step {step} axis {i}");
+                if blocked {
+                    let [cx, cy] = [
+                        [-4490.10632933447, 1342.928065899203],
+                        [-4489.98922345563, 1342.9717833229745],
+                    ][i];
+                    let cells = street.cells.borrow();
+                    assert_eq!(cells.len(), 4);
+                    assert_eq!(cells[3], [px, py + 0.3]);
+                    assert!((px - cx).abs() < 1e-8 && (py + 0.3 - cy).abs() < 1e-8);
+                }
+                blocked
+            });
+            assert_eq!(axis.get(), 2);
+            let distance = f64::from(step.min(21)) * 7.5 * dt;
+            assert!((walker.x - x - distance * h.cos()).abs() < 1e-8);
+            assert!((walker.y - y - distance * h.sin()).abs() < 1e-8);
+        }
+    }
+
+
     #[test]
     fn recipient_interior_step_blocks_both_axes_despite_clear_waypoint_probe() {
         use sop_core::network::{WalkGraph, project};
@@ -884,7 +929,7 @@ mod connector_tests {
         let street = recipient_street();
         let points = [
             [-4478.575741894992, 1292.5437002295878], [-4485.31, 1328.99],
-            [-4487.53, 1341.71], [-4494.95, 1344.48], [-4497.87, 1355.94],
+            RECIPIENT_LEG[0], RECIPIENT_LEG[1], [-4497.87, 1355.94],
             [-4498.51, 1357.91], [-4474.6, 1360.63], [-4447.808037192185, 1363.4097804414935],
         ];
         let mut graph = WalkGraph::default();
