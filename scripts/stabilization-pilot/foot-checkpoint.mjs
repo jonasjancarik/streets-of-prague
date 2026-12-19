@@ -83,7 +83,7 @@ export function freshRoute(s,response) {
   assert.deepEqual(xy(route.from),xy(s.game.walker));
   assert.deepEqual(xy(route.goal),pin.point);
   return {tick:164,revision:route.revision,from:xy(route.from),first:route.points[0],
-    reached:route.reached,nearest:route.nearest_path,digest:digest(route)};
+    reached:route.reached,nearest:route.nearest_path,digest:digest(route),geometry:digest(route.points)};
 }
 
 // The native observer appends a query to the completed Step itself. Both files
@@ -284,6 +284,111 @@ export function obstructionSteering(way,walk,{samples,commands}) {
     input:batch.input,orbits,remaining:correction.d,revision:way.revision};
 }
 
+// A helper record stores response owners, never the incoming Step's tile set.
+// A wanted metadata list alone says nothing about pending work.
+function ownership({tiles,metadata,retired_revision}) {
+  const members=new Map(),wanted=new Set();
+  for(const {tile,generation} of tiles) {
+    assert(point(tile)&&tile.every(Number.isSafeInteger)&&!members.has(String(tile))&&
+      Number.isSafeInteger(generation)&&generation>=0,'invalid navigation tile');
+    members.set(String(tile),generation);
+  }
+  for(const tile of metadata) {
+    assert(point(tile)&&tile.every(Number.isSafeInteger)&&!wanted.has(String(tile)),'invalid wanted metadata');
+    wanted.add(String(tile));
+  }
+  assert(members.size&&Number.isSafeInteger(retired_revision));
+  return {members,wanted,hash:digest({tiles,metadata,retired_revision})};
+}
+
+function ownerDelta(previous,current) {
+  const added=(a,b)=>[...a.keys()].filter(k=>!b.has(k));
+  const a=previous.members,b=current.members;
+  return {added:added(b,a),removed:added(a,b),generations:[...a].flatMap(([tile,from])=>
+    b.has(tile)&&b.get(tile)!==from?[{tile,from,to:b.get(tile)}]:[]),
+    wantedAdded:added(current.wanted,previous.wanted),wantedRemoved:added(previous.wanted,current.wanted)};
+}
+
+export function navigationObservation(s,tick) {
+  const n=s.navigation,m=n.metadata,p=s.satnav;
+  assert.equal(s.trams.time.world_steps,tick);
+  assert.deepEqual(p.goal,pin);
+  assert(Number.isSafeInteger(n.revision)&&Number.isSafeInteger(p.revision)&&Number.isSafeInteger(p.plans));
+  const owners={tiles:n.tiles,metadata:m.wanted,retired_revision:n.retired_revision};
+  const settled=m.ready===true&&m.pending===null&&m.pending_jobs===0&&n.pending_tiles===0&&
+    n.city_deferred_metadata===false&&m.backpressure===false&&m.errors?.length===0&&
+    m.wanted.every(tile=>m.ready_tiles?.some(t=>same(t,tile)));
+  return {tick,revision:n.revision,retired:n.retired_revision,ownerHash:ownership(owners).hash,
+    satnav:{revision:p.revision,plans:p.plans},metadata:{settled,pending:m.pending,pendingJobs:m.pending_jobs,
+      pendingTiles:n.pending_tiles,deferred:n.city_deferred_metadata,ready:m.ready,epoch:m.epoch}};
+}
+
+// Fixed pilot goal, no movingGoal or onObstruction callbacks. After a ready
+// WalkRoute the helper can only enter its query branch on a revision mismatch.
+// This identifies the code path, not the unrecorded revision before the RPC.
+function invalidationEvidence({start,first,actual,queries,records,walk},axes=[],snapshots=[],fresh) {
+  const owners=s=>ownership({tiles:s.navigation.tiles,metadata:s.navigation.metadata.wanted,
+    retired_revision:s.navigation.retired_revision});
+  const initial=navigationObservation(first,0),origin=navigationObservation(start,0);
+  assert.deepEqual(walk.goal,pin.point);
+  assert(queries[0].tick===0&&walk.wait.polls===0&&walk.wait.steps===0&&walk.detours.length===0&&
+    walk.ready_paths===records.length,'cannot exclude helper reset');
+  let previous=owners(start);
+  const responses=queries.filter(q=>q.tick<=164).map((q,i)=>{
+    const prior=records[i-1]?.route,r=records[i].route,h=walk.records[i];
+    const current=ownership(h.navigation_owners);
+    assert.deepEqual(h.goal,r.goal);
+    assert.deepEqual(h.from,r.from);
+    assert.deepEqual(h.first_point,r.points[0]);
+    assert(h.points===r.points.length&&h.revision===r.revision&&h.state==='ready'&&
+      q.epoch===first.pause_menu.scene_epoch&&q.frames===q.tick);
+    if(!i) {
+      assert.equal(current.hash,initial.ownerHash);
+      assert.equal(r.revision,initial.revision);
+    } else {
+      const step=actual[actual.indexOf(q)-1];
+      assert(step.cmd.op==='step'&&step.completed>0&&step.tick===q.tick&&step.frames===q.tick&&
+        step.epoch===q.epoch,'missing preceding completed step');
+    }
+    const change=ownerDelta(previous,current);
+    previous=current;
+    return {tick:q.tick,trigger:i?'revision mismatch by helper branch':'initial route',
+      priorRouteRevision:prior?.revision??null,preQueryRevision:null,responseRevision:r.revision,
+      retired:h.navigation_owners.retired_revision,ownerHash:current.hash,change,
+      routeHash:h.sha256,first:r.points[0],geometryChanged:prior?!same(prior.points,r.points):null,
+      satnav:i?null:initial.satnav,metadata:i?null:initial.metadata};
+  });
+  const window=axes.filter(x=>x.tick>=100&&x.tick<=164);
+  const seen=new Set(),changes=[];
+  let last;
+  for(const row of window) {
+    assert(!seen.has(row.tick)&&Number.isSafeInteger(row.tick)&&Number.isSafeInteger(row.revision)&&
+      Number.isSafeInteger(row.satnav.plans)&&Number.isSafeInteger(row.satnav.revision));
+    assert.deepEqual(row.satnav.goal,pin);
+    seen.add(row.tick);
+    const state={revision:row.revision,satnavRevision:row.satnav.revision,plans:row.satnav.plans};
+    if(!same(last,state)) changes.push({tick:row.tick,...state});
+    last=state;
+  }
+  let prior=owners(first);
+  const observed=snapshots.map(([tick,s])=>{
+    const obs=navigationObservation(s,tick),current=owners(s);
+    const row=window.find(x=>x.tick===tick);
+    if(row) {
+      assert.equal(row.revision,obs.revision);
+      assert.deepEqual(row.satnav,s.satnav);
+    }
+    const change=ownerDelta(prior,current);
+    prior=current;
+    return {...obs,change};
+  });
+  const retained=responses.at(-1);
+  return {origin,responses,observed,changes,missingRevisionTicks:Array.from({length:65},(_,i)=>100+i)
+    .filter(t=>!seen.has(t)),diagnostic:fresh?.atQuery?{method:fresh.method,revision:fresh.revision,
+      retainedRevision:retained.responseRevision,retainedHash:retained.routeHash,
+      geometryChanged:digest(records[responses.length-1].route.points)!==fresh.geometry}:null};
+}
+
 function verifyTape(commands,actual,controls,effective,batches,samples) {
   const steps=actual.filter(x=>x.cmd.op==='step');
   const indices=commands.flatMap((x,k)=>x.cmd.op==='step'?[k]:[]);
@@ -429,7 +534,9 @@ export function diagnoseFoot(dir,read=readFile) {
     report.freshJunctionRoute=response===undefined?'unobserved':
       junctionQuery(s,response,tape,before,actual,args,retained);
   }
+  const approach={start,first,actual,queries,records,walk};
   if(result.completed) {
+    if(!samples) report.invalidation=invalidationEvidence(approach);
     assert(result.journeyExercised&&!result.gaps.length);
     assert.deepEqual(result.receipt,{...pin,steps:walk.steps,queries:routes.length});
     if(samples) report.transition=arrivalTransition(json('arrival-before'),
@@ -459,6 +566,8 @@ export function diagnoseFoot(dir,read=readFile) {
   const axes=lines('axes');
   report.postTick=blockedSegment(axes,samples,way.revision,before);
   report.steering=obstructionSteering(way,walk,tape);
+  report.invalidation=invalidationEvidence(approach,axes,
+    [[160,json('junction-160')],[164,json('junction-164')]],report.freshJunctionRoute);
   for(const tick of [160,164,345,375,405]) {
     const s=json('junction-'+tick),axis=axes.find(x=>x.tick===tick),h=s.replay_checkpoint;
     assert(foot(s)&&s.trams.time.world_steps===tick&&s.physics.scene.steps===tick&&
@@ -636,7 +745,7 @@ export function compareFootFailures(control,other,read=readFile) {
       assert(r.initial&&r.preJunction?.retained&&r.freshJunctionRoute?.atQuery&&r.postTick&&
         !r.arrived&&r.outcome==='obstructed without arrival','missing obstruction or query evidence');
     }
-    for(const key of ['initial','routes','preJunction','freshJunctionRoute','postTick','steering','position','target']) {
+    for(const key of ['initial','routes','preJunction','freshJunctionRoute','postTick','steering','invalidation','position','target']) {
       const difference=differentField(left[key],right[key],key);
       if(difference) return {...report,stage,reason:'different observations',difference};
     }
@@ -644,7 +753,7 @@ export function compareFootFailures(control,other,read=readFile) {
     const difference=differentField(axes(control),axes(other),'axes');
     if(difference) return {...report,stage,reason:'different post-step probes',difference};
     return {...report,reproduced:true,reason:left.outcome,preJunction:left.preJunction,
-      freshJunctionRoute:left.freshJunctionRoute,postTick:left.postTick,steering:left.steering};
+      freshJunctionRoute:left.freshJunctionRoute,postTick:left.postTick,steering:left.steering,invalidation:left.invalidation};
   } catch(error) {
     const difference=error.divergence;
     if(difference) return {...report,stage:difference.stage,
