@@ -38,6 +38,13 @@ struct Target {
     witness: u64,
 }
 impl Target {
+    // The tab strip and its close button share the published dialog revision.
+    // None distinguishes the header close from a tab index and from Esc in
+    // the footer, which navigates back one level in the native panels.
+    fn closes_settings(self) -> bool {
+        self.key == KeyCode::Tab && self.item.is_none()
+            && matches!(self.panel,Panel::Pause|Panel::Audio|Panel::Settings|Panel::Help)
+    }
     fn tab(self) -> Option<SettingsTab> {
         if self.key != KeyCode::Tab || !matches!(self.panel,Panel::Pause|Panel::Audio|Panel::Settings|Panel::Help) {
             return None;
@@ -529,19 +536,26 @@ impl App {
         }
     }
 
+    fn leave_settings_tab(&mut self) -> Result<()> {
+        if self.controls_help.is_open() {
+            self.controls_help_action(sop_app::mvp::ControlsHelpAction::Close)?;
+        }
+        if self.audio_settings.is_open() { self.settings_action(AudioSettingsAction::Close)?; }
+        if self.settings_panel.is_open() {
+            self.graphics_settings.cancel_ground();
+            self.settings_panel.close();
+            self.graphics_settings.closed();
+        }
+        Ok(())
+    }
+
     fn select_settings_tab(&mut self, tab:SettingsTab, event_loop:&ActiveEventLoop) -> Result<()> {
         use sop_app::mvp::ControlsHelpAction as Help;
         let Some(current) = self.active_settings_tab() else { return Ok(()) };
         if current != tab {
             // F1 and F10 can also open directly in the street. Return the
             // previous pause ownership before establishing a common parent.
-            if self.controls_help.is_open() { self.controls_help_action(Help::Close)?; }
-            if self.audio_settings.is_open() { self.settings_action(AudioSettingsAction::Close)?; }
-            if self.settings_panel.is_open() {
-                self.graphics_settings.cancel_ground();
-                self.settings_panel.close();
-                self.graphics_settings.closed();
-            }
+            self.leave_settings_tab()?;
             if !self.pause_menu.is_open() { self.pause_action(PauseMenuAction::Toggle,event_loop)?; }
             if !self.pause_menu.is_open() { return Ok(()); }
             self.pause_menu.pointer_focus(0);
@@ -899,9 +913,8 @@ impl App {
         if let Some(index)=layout.settings_tab_at(x,y) && self.active_settings_tab().is_some() {
             return Some(Target {panel,item:Some(index),key:KeyCode::Tab,witness:layout.revision});
         }
-        if matches!(panel, Panel::Settings | Panel::Audio | Panel::Help) && layout.settings_close_hit(x,y) {
-            return Some(Target {panel,item:None,key:KeyCode::Escape,
-                witness:self.pointer_witness(panel,None)});
+        if layout.settings_close_hit(x,y) && self.active_settings_tab().is_some() {
+            return Some(Target {panel,item:None,key:KeyCode::Tab,witness:layout.revision});
         }
         if panel == Panel::StartMap {
             let frame=self.navigation_map.picture().map(|p|p.frame);
@@ -1243,7 +1256,12 @@ impl App {
                     drag.moved()
                 }else{false};
                 if let Some(target) = self.pointer.release(target) && !moved {
-                    if let Some(tab)=target.tab() {
+                    if target.closes_settings() {
+                        self.leave_settings_tab()?;
+                        if self.pause_menu.is_open() {
+                            self.pause_action(PauseMenuAction::Close,event_loop)?;
+                        }
+                    } else if let Some(tab)=target.tab() {
                         self.select_settings_tab(tab,event_loop)?;
                     } else if let Some(button)=self.pointer.corners().zip(self.pointer.position)
                         .and_then(|(c,point)|c.hit(point))
@@ -1600,6 +1618,23 @@ const _: () = assert!(std::mem::size_of::<State>() <= 256);
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dialog_close_is_distinct_from_back_and_cannot_cross_panels() {
+        for panel in [Panel::Pause,Panel::Settings,Panel::Audio,Panel::Help] {
+            let close=Target {panel,item:None,key:KeyCode::Tab,witness:43};
+            assert!(close.closes_settings());
+            assert_eq!(close.tab(),None);
+            for other in [Target {key:KeyCode::Escape,..close}, Target {item:Some(0),..close},
+                Target {panel:Panel::Saves,..close}, Target {witness:44,..close}] {
+                let mut state=State {pressed:Some(close),..Default::default()};
+                assert_eq!(state.release(Some(other)),None);
+                assert_eq!(other.closes_settings(),other.witness==44);
+            }
+            let mut state=State {pressed:Some(close),..Default::default()};
+            assert_eq!(state.release(Some(close)),Some(close));
+            assert_eq!(state.release(Some(close)),None);
+        }
+    }
     #[test]
     fn tab_release_requires_the_original_tab_panel_and_layout() {
         let target=Target { panel:Panel::Audio, item:Some(1), key:KeyCode::Tab, witness:43 };

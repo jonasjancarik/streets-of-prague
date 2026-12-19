@@ -46,6 +46,17 @@ impl Panel {
     pub(super) fn bounds(self)->[f32;4] {
         [self.left,self.top,self.left+self.width,self.top+self.height]
     }
+    // settings.ts keeps the same heading across tab changes. Keep the
+    // native subpage and control mode visible beside it when applicable.
+    fn heading(self, title: &str) -> (&'static str, Option<&str>) {
+        let context = match self.kind {
+            Kind::Display => title.split_once(" | ").map(|(_,page)| page),
+            Kind::Controls => title.split_once(" - ").map(|(_,mode)| mode),
+            Kind::More => Some(title),
+            Kind::Game | Kind::Audio => None,
+        };
+        (if self.cs { "Nastavení" } else { "Settings" }, context)
+    }
     // The title-bar close control dispatches the same action as Resume.
     fn close(self) -> [f32;4] {
         [self.left+self.width-46., self.top+17., 26., 26.]
@@ -128,6 +139,18 @@ impl Panel {
             let button=self.button(i);
             let selected=button && text.starts_with(" - ");
             let [x,y,r,b]=self.row(i).map(|v|v as f32);
+            if i==0 {
+                let (heading,context)=self.heading(text);
+                let font=Font::display(30.);
+                p.text(heading,font,x,self.top+40.,INK);
+                if let Some(context)=context {
+                    let room=cx-10.-(x+font.width(heading)+12.);
+                    let size=15_f32.min(room/Font::chip(1.).width(context).max(1.));
+                    let face=Font::chip(size);
+                    p.text(context,face,cx-10.-face.width(context),self.top+30.+size*0.35,INK);
+                }
+                continue;
+            }
             if button {
                 p.rect([x,y,r-x,b-y],INK,if selected{1.}else{0.14});
                 if !selected {
@@ -140,13 +163,12 @@ impl Panel {
                 option_row(&mut p, [x,y,r,b], text, selected, &mut advances[i]);
                 continue;
             }
-            let display=i==0 || (i==1 && !matches!(self.kind,Kind::Controls|Kind::More)) || button;
+            let display=(i==1 && !matches!(self.kind,Kind::Controls|Kind::More)) || button;
             let face=|size|if button {Font::chip(size)}else if display {Font::display(size)}else{Font::body(size,false)};
-            let target=if i==0 {30.} else if button {16.} else if display {15.} else {13.};
+            let target=if button {16.} else if display {15.} else {13.};
             let label=if button {text.trim_start_matches(" - ").trim_start()}else{text};
             let indent=if button {12.}else{0.};
-            let right=if i==0 {cx-4.}else{r};
-            let size=f32::min(target,(right-x-2.*indent)/face(1.).width(label).max(1.));
+            let size=f32::min(target,(r-x-2.*indent)/face(1.).width(label).max(1.));
             let font=face(size);
             let ink=if selected {PAPER}else if i==1 {[0.85,0.047,0.03]}else{INK};
             p.text(label,font,x+indent,(y+b)*0.5+size*0.35,ink);
@@ -271,6 +293,11 @@ fn bilingual_tab_hits_follow_the_measured_labels_and_exclude_menu_rows() {
             let layout=state.layout().unwrap();
             let panel=layout.pause.unwrap();
             assert_eq!(panel.kind,kind);
+            let (heading,context)=panel.heading(title);
+            assert_eq!(heading,if matches!(kind,Kind::Controls|Kind::Display) {"Nastavení"} else {"Settings"});
+            if kind==Kind::Controls {assert_eq!(context,Some("PĚŠKY"));}
+            if kind==Kind::Display {assert_eq!(panel.heading("Nastavení - hra pozastavena | Střechy").1,Some("Střechy"));}
+            assert!(panel.left+25.+Font::display(30.).width(heading)+22.<panel.close()[0]);
             for (i,(label,font,[x,y,width,height])) in panel.tabs().into_iter().enumerate() {
                 assert!(font.width(label)+7. <= width);
                 let mid=f64::from(y+height*0.5);

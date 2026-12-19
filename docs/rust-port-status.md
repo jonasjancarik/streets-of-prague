@@ -1,5 +1,23 @@
 # Rust engine port: remaining-stage ledger
 
+## R1197 Close settings as one dialog and trace actual walking probes (19 Dec 2026)
+
+R1196A f38ec4e1e, 49580835ce79bd354fe6e45ef8fa8fb1adbe06ea8fdc07554f1f452ed97f2716 on beta-1fc762a18d6a. Isolated gameplay evidence under r1196a-playable-batch. These are individual exercises, no full journey qualification.
+
+L1 tabstrip-1797646302534 at 960×640. English and Czech Game, Display, Controls, Sound, More pointer tabs and settingsTab storage passed. Toolbar reopened Sound. Native × from Sound stopped at pause, a confirmed mismatch with ce295e034 settings.ts. Back and Game resume worked. Grouped rows, picker content, keyboard, touch, accessibility, transitions and device scaling still open. Engine slider and arrows 100→150→155→150% twice. Silent script. No output claim.
+
+ L1 migrate-1797646480998 Source v1 preview and confirmed import, original intact, upgraded slot restored in epoch 3, 10000 Kč, clock 126837.4, walked 13.19 m. Wider compatibility open.
+
+ L1 railkeys-1797646545995 and railscatter-1797647452866 paid Vršovice to hlavní then Metro C Muzeum. 9954 Kč both arrivals, t497/1227 and t497/1044. Second run 125.813 s. Persistent t330 hold 33.064/33.020 s. railscatter transfer.jsonl 536 samples, 39 non-null civilian regions, required_missing positive 422 times and no pending upgrade observed. Check serial support loads and retirement, no exclusive cause established.
+
+ cityhandoff-1797646687437 random Start/Setup, entered Hanbit Dalia, hand:2 occupied. Test kept handbrake on awaiting directions for 12000 steps. Fresh quayrestore-1797646946526 saw missing [55,64] for distant pin. Separate 1670 m looping drive ended short of off-road goal, road end 22.59 m away vs required 10 m. Both test target failures retained. quayroad-1797647312728 same save in fresh process, separate mapped endpoint, 4908 driving steps ≈692 m via Resslova, stopped 0.78 m from goal, exited and saved hand:3, ran 14.375 m on Gorazdova, clean shutdown 136.872 s. No distant destination pass. ordinary-1797646409036 non-scripted diagnostic start, courier accepted and saved. Position unchanged after forward input t1–125, unresolved. No movement credit.
+
+ R1195A failed pair steering followed helper at t103 within 0.2 m, first Y block t152, dual t163, revision 41 retained. Earlier L1 revisions 34→36→38. Static east shoulder rejection with wall 3939 on otherwise open ground does not establish original selection cause.
+
+R1197 gives × its own validated release, dismisses nested settings and the pause owner together, preserves native Back, and restores a common Settings heading with mode context. The opt-in walking replay records up to 1024 ordered level, cell, fence and availability observations per query, flags truncated traces and checks doorstep presence at blocked cells. No edge identity inferred from a cell. Rerun both checks on the rebuilt player.
+
+Native strict and shared web checks passed, 20 core, 3 HUD, 42 native and 124 offline pilot tests passed through 27cb21968. Existing unused tram job methods warning on native tests.
+
 ## R1196 Connect the five settings tabs and reproduce the blocked foot journey (19 Dec 2026)
 
 R1195A 9dece494d 92232e0a beta-1fc762a18d6a. L2 footatomiccontrol-1797644749960 and footatomicreplay-1797644857442, junction-160/164, axes and trial/. L1 settingscapture-1797644968412 against stab-ui-beta-1797602656762 at 960×640.

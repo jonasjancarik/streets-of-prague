@@ -217,6 +217,7 @@ mod native_mission_handoff;
 mod native_mission_posts;
 mod native_foot_courier;
 mod native_mission_walk;
+mod native_walk_observation;
 mod native_bag_placement;
 #[allow(dead_code, reason = "Source mission runtime retains narrow host APIs")]
 mod native_mission_runtime;
@@ -11725,8 +11726,10 @@ impl App {
             {
                 let [x,y] = pin.point();
                 let world = GroundView::new(&mvp.world,Some(stream));
-                let query = native_mission_walk::query(&stream.navigation,&stream.coverage,&world,&self.game,
+                let observed = native_walk_observation::Observation::new(&world);
+                let query = native_mission_walk::query(&stream.navigation,&stream.coverage,&observed,&self.game,
                     sop_core::routing::WalkSpot { x,y,level:None });
+                value["walk_ground"] = observed.finish();
                 value["walk_route"] = match serde_json::to_value(query) {
                     Ok(route) => route,
                     Err(error) => return serde_json::json!({"error":format!("walking response: {error}")}),
@@ -12182,14 +12185,21 @@ impl App {
                 return serde_json::json!({"error":"walking directions require streamed ground"});
             };
             let world = GroundView::new(&mvp.world,Some(stream));
-            let reply = native_mission_walk::query(&stream.navigation,&stream.coverage,&world,&self.game,
-                sop_core::routing::WalkSpot { x,y,level });
+            let goal = sop_core::routing::WalkSpot { x,y,level };
+            let (reply, probes) = if self.options.test_walk_query_step.is_some() {
+                let observed = native_walk_observation::Observation::new(&world);
+                let answer = native_mission_walk::query(&stream.navigation,&stream.coverage,&observed,&self.game,goal);
+                (answer, Some(observed.finish()))
+            } else {
+                (native_mission_walk::query(&stream.navigation,&stream.coverage,&world,&self.game,goal), None)
+            };
             let route = match serde_json::to_value(reply) {
                 Ok(value)=>value,
                 Err(error)=>return serde_json::json!({"error":format!("walking directions serialization: {error}")}),
             };
             let mut status = self.execute_command(Command::Status,event_loop);
             status["walk_route"] = route;
+            if let Some(probes) = probes { status["walk_ground"] = probes; }
             return status;
         }
         if let Command::Mission { action } = command {
