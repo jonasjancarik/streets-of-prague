@@ -618,6 +618,67 @@ mod walking_candidates {
     }
 
     #[test]
+    fn warmwest_reprojection_keeps_the_shared_suffix_and_only_remaining_turns() {
+        // R1198A warmwest-1797651491056 trial/routes.jsonl, t652 and t2036.
+        // Reconstruct the recorded points and turn joins. Alternate edge
+        // direction to exercise reverse slicing, not to infer map ownership.
+        let points = [
+            [-4500.58, 1289.54], [-4491.9, 1243.83], [-4483.15, 1184.3],
+            [-4480.85, 1184.66], [-4475.55, 1185.53], [-4470.47, 1186.37],
+            [-4468.57, 1186.66], [-4467.69, 1182.53], [-4466.78, 1181.93],
+            [-4465.77, 1181.72], [-4465.55, 1180.37], [-4464.59, 1174.55],
+            [-4463.89, 1170.36], [-4463.62, 1168.66], [-4397.580527153479, 1181.3575865157518],
+        ];
+        let joins = [0, 1, 2, 3, 4, 6, 9, 10, 11, 13, 14];
+        let edges = joins.windows(2).enumerate().map(|(i, pair)| {
+            let (a, b) = (pair[0], pair[1]);
+            let mut segment = edge(&format!("west-{i}"), points[a], points[b]);
+            segment.pts = points[a..=b].to_vec();
+            segment.u = a.to_string();
+            segment.v = b.to_string();
+            if i % 2 == 1 {
+                segment.pts.reverse();
+                std::mem::swap(&mut segment.u, &mut segment.v);
+            }
+            segment
+        }).collect();
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(edges).unwrap();
+        let pin = WalkSpot { x: -4398.8, y: 1187.7, level: None };
+        let route = |x, y| {
+            let from = WalkSpot { x, y, level: Some(0) };
+            let mut search = WalkingSearch::new(from, pin, SearchLimits::default()).unwrap();
+            let WalkingStep::Complete(Some(way)) = search.resume(&graph,
+                &mut |_, _| graph.edges().to_vec(), &mut |_, _, _| true, &mut || 0.).unwrap()
+                else { panic!("expected recorded walking line") };
+            way
+        };
+        let earlier = route(-4492.525447823862, 1247.2573804728859);
+        let later = route(-4465.70093164032, 1180.9110177930718);
+        assert_eq!((earlier.streets(), later.streets()), (10, 4));
+        for (way, start, suffix, length) in [
+            (&earlier, [-4492.54995130525, 1247.2527274381353], 1, 171.71125519583137),
+            (&later, [-4465.639789607106, 1180.920981679966], 10, 86.13395108654663),
+        ] {
+            let line = way.line();
+            assert!(distance(line.pts()[0][0] - start[0], line.pts()[0][1] - start[1]) < 1e-8);
+            assert_eq!(&line.pts()[1..line.pts().len() - 1], &points[suffix..]);
+            assert_eq!(line.pts().last(), Some(&[pin.x, pin.y]));
+            assert!(line.cum().windows(2).all(|s| s[1] - s[0] >= 0.02));
+            assert!((line.length() - length).abs() < 1e-8);
+        }
+        let left = TurnKind::Left;
+        let right = TurnKind::Right;
+        assert_eq!(earlier.turns().iter().map(|t| t.kind).collect::<Vec<_>>(), [left, right, right, left]);
+        assert_eq!(later.turns().len(), 1);
+        let turn = &later.turns()[0];
+        assert_eq!(turn.kind, left);
+        assert!((turn.at - 12.426271635261552).abs() < 1e-8);
+        let trimmed = earlier.line().length() - later.line().length();
+        assert!((earlier.turns()[3].at - trimmed - turn.at).abs() < 1e-8);
+    }
+
+    #[test]
     fn walking_slices_pause_before_pop_without_repeating_connectors() {
         use std::cell::Cell;
 
