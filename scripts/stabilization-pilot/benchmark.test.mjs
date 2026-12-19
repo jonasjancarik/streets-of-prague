@@ -827,3 +827,61 @@ test('R1192A equal taxi tapes must prove ownership during booking, worker holds 
       syncBuiltinESMExports();
     }
   });
+
+test('R1177A historical projection omits only the two counters retained by live status',
+  {skip:!letnaRoot},()=>{
+    for(const dir of ['pilottaxi-1797617594462','originaltaxi-1797618450676']){
+      const a=readAttempt({dir:join(letnaRoot,dir),pair:'legacy',retry:0});
+      assert(!a.problems.some(x=>x.startsWith('initial:')),a.problems.join(', '));
+      const {worldSteps,realFrames,...legacy}=a.conditions.initial;
+      assert.deepEqual([worldSteps,realFrames],[0,0]);
+      const file=a.runner==='pilot'?'trial/result.json':'comparison.json';
+      assert.deepEqual(legacy,JSON.parse(readFileSync(join(a.dir,file),'utf8')).initial);
+    }
+  });
+
+test('both paired readers reject vacuous or detached initial claims and unsettled starts',
+  {skip:!historical},t=>{
+    const base=join(historical,'measurement-1797624938095');
+    const specs=JSON.parse(readFileSync(join(base,'plan.json'),'utf8')).attempts.filter(x=>x.pair==='foot2');
+    assert.equal(specs.length,2);
+    const read=fs.readFileSync;
+    let changes=new Map();
+    const mock=t.mock.method(fs,'readFileSync',(path,...args)=>changes.get(path)??read(path,...args));
+    try {
+      syncBuiltinESMExports();
+      for(const spec of specs){
+        const original=spec.runner==='original',dir=join(base,spec.dir);
+        const result=join(dir,original?'comparison.json':'trial/result.json');
+        const status=join(dir,original?'live.json':'trial/0-initial.json');
+        changes.clear();
+        const good=readAttempt(spec,base);
+        assert.equal(good.conditions.initial.realFrames,0);
+        assert(!good.problems.some(x=>x.startsWith('initial:')));
+        for(const change of [
+          r=>r.initial={},r=>r.initial=[],r=>r.initial={clock:r.initial.clock},
+          r=>delete r.initial.seeded,r=>delete r.initial.realFrames,r=>r.initial.walker[0]++,
+          r=>r.initial.traffic='foreign',r=>r.initial.extra=true,
+          (r,s)=>s.trams.time.pending={steps:1},(r,s)=>s.physics.scene.steps++,
+          (r,s)=>s.trams.time.real_frames=r.initial.realFrames=1,
+          (r,s)=>s.trams.time.world_steps=r.initial.worldSteps=r.initial.tick=1,
+          (r,s)=>s.physics.r2_ready=false,(r,s)=>s.game.paused=true,
+          r=>r.config.initial={clock:r.initial.clock},
+          ...original?[]:[r=>{delete r.initial.worldSteps;delete r.initial.realFrames;}]
+        ]){
+          mock.mock.resetCalls();
+          const r=JSON.parse(read(result)),s=JSON.parse(read(status));
+          change(r,s);
+          changes=new Map([[result,JSON.stringify(r)],[status,JSON.stringify(s)]]);
+          const bad=readAttempt(spec,base);
+          assert.equal(bad.conditions.initial,null,String(change));
+          assert(bad.problems.some(x=>x.startsWith('initial:')),String(change));
+          assert.equal(bad.reportedComplete,good.reportedComplete);
+          assert.equal(bad.wallMs,good.wallMs);
+        }
+      }
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });

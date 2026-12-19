@@ -655,10 +655,23 @@ export function readAttempt(spec,base='.') {
   const live=optional(pilot?'trial/0-initial.json':'live.json');
   const initial=inspect('initial',()=>{
     assert(live && r.initial,'missing full initial status');
-    assert(live.physics.r2_ready && live.physics.r2_requested);
     const p=initialProjection(live);
-    for(const k of Object.keys(r.initial)) assert.deepEqual(p[k],r.initial[k],k+' inconsistent with observed start');
-    assert.equal(p.clock,c.clock);assert.equal(p.build.commit,c.build);
+    assert(live.physics.r2_ready===true&&live.physics.r2_requested===true&&
+      live.physics.ready===true&&live.ground_ready===true&&live.start_screen.open===false&&
+      live.game.paused===false&&live.restoring===false&&live.save.busy===false&&
+      live.game.driving===false&&live.game.boarding.play===null&&live.trams.runtime.vehicle===null,
+      'ordinary gameplay start not ready');
+    assert(p.worldSteps===0&&p.realFrames===0&&live.physics.scene.steps===0&&live.trams.time.pending===null,
+      'expected settled frame zero');
+    // Both R1177A roles predate the separate world/frame counters. Accept
+    // only that exact projection, with both counters witnessed above.
+    const {worldSteps,realFrames,...legacy}=p;
+    const preBatch=r.version===version&&!Object.hasOwn(r,'traceVersion')&&
+      !Object.hasOwn(r.metrics??{},'batches')&&!Object.hasOwn(r.marks?.[0]??{},'realFrames');
+    assert(same(p,r.initial)||(preBatch&&same(legacy,r.initial)),'incomplete or detached initial projection');
+    if(c.initial!=null) assert(same(c.initial,p),'declared initial state differs from live start');
+    assert(Number.isFinite(c.clock)&&p.clock===c.clock&&typeof c.build==='string'&&c.build.length>0&&p.build.commit===c.build,
+      'wrong initial clock or build');
     assert.equal(p.seeded.session.seed,c.seed);
     return p;
   });
