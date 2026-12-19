@@ -222,7 +222,7 @@ impl World {
                 receipt.stats.work_cap=WORK;
                 if let Some(p) = parent {
                     let profile = b.ground_work;
-                    let cap = profile.aggregate(self.render_spacing.is_some(), p.physical != 0);
+                    let cap = profile.aggregate(self.display_spacing().is_some(), p.physical != 0);
                     let total = p.clip.checked_add(p.metadata).context("paved parent overflow")?;
                     ensure!(total <= cap, "paved parent work");
                     if cap > profile.limit() {

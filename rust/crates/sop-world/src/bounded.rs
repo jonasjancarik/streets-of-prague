@@ -202,6 +202,18 @@ pub fn in_polygon(p: &Polygon, x: f64, y: f64) -> bool {
     p.first().is_some_and(|r| in_ring(r, x, y)) && !p.iter().skip(1).any(|r| in_ring(r, x, y))
 }
 impl World {
+    // ground.ts finish cuts the displayed pavement at terrace outlines even
+    // when the underlying TIN spans the drop. Keep the requested page key
+    // and the independent R1 capture unchanged at default detail.
+    fn display_spacing(&self) -> Option<crate::ground_quality::Spacing> {
+        self.render_spacing.or_else(|| {
+            (self.source_ground && self.tin.is_some() && self.tiles.len() == 1
+                && self.tiles[0].metadata.terraces.as_ref().is_some_and(|sides|
+                    sides.iter().any(|side| side.label != 1 && !side.polys.is_empty())))
+                .then(crate::ground_quality::Spacing::default)
+        })
+    }
+
     pub fn new(
         index: MapIndex,
         tiles: Vec<Tile>,
@@ -696,7 +708,8 @@ impl World {
                 let held_for=|capture_bytes|physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stair_bytes,other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture_bytes,bores:0,limit:budget.phase_limit}.held();
                 if budget.actual_phases{ensure!(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes actual complete worker overlap");}
                 let mut physical_cuts=crate::terrain_cut::BaseCuts::default();
-                let physical_work=if world.render_spacing.is_some(){
+                let spacing = world.display_spacing();
+                let physical_work=if spacing.is_some(){
                     let bytes=budget.phase_limit.checked_sub(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?).context("ground physical remaining worker")?;
                     let work=if let Some(c)=capture.as_deref_mut(){
                         let ground=world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None{bytes},budget.ground_work,false)?;
@@ -706,11 +719,11 @@ impl World {
                     }else{0};
                     cut_index=None;work
                 }else{0};
-                let held=held_for(capture.as_deref().map_or(0,|c|if world.render_spacing.is_some(){c.observed_stats().retained_bytes}else{c.construction_limit_bytes()}))?;
+                let held=held_for(capture.as_deref().map_or(0,|c|if spacing.is_some(){c.observed_stats().retained_bytes}else{c.construction_limit_bytes()}))?;
                 world.physical_wall_cuts=physical_cuts;
                 let remaining=budget.phase_limit.checked_sub(held).and_then(|n|n.checked_sub(world.physical_wall_cuts.bytes())).context("ground actual remaining worker")?;
-                let picture=if let Some(spacing)=world.render_spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
-                let physical=if world.render_spacing.is_some(){None}else{capture.as_deref_mut()};
+                let picture=if let Some(spacing)=spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
+                let physical=if spacing.is_some(){None}else{capture.as_deref_mut()};
                 let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,surfaces.render_ground_witness&&render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested())?;
                 world.wall_cuts=std::mem::take(&mut ground.wall_cuts);
                 world.wall_cuts.sort();
@@ -719,7 +732,7 @@ impl World {
                 let render_work=ground.work;
                 physical_only_work = physical_work;
                 ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
-                let aggregate=budget.ground_work.aggregate(world.render_spacing.is_some(),physical_work!=0);
+                let aggregate=budget.ground_work.aggregate(spacing.is_some(),physical_work!=0);
                 ensure!(ground.work<=aggregate,"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,aggregate,ground.mask_work,ground.refine_work);
                 Some(ground)
             } else {
@@ -1884,7 +1897,7 @@ impl World {
             // The TIN may have no lattice stations at all. In that case
             // contacts still use the original two-metre fallback, even
             // when the displayed terrain has additional cut vertices.
-            let mut walls = if self.render_spacing.is_some() && capture_walls {
+            let mut walls = if self.display_spacing().is_some() && capture_walls {
                 crate::steps::walls_with_source::<false>(
                     &sides, &self.physical_wall_cuts, height, bounds, openings, door, &mut source,
                 )?;

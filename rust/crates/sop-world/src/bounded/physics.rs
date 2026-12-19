@@ -979,6 +979,79 @@ mod coverage_tests {
     }
     #[test]
     #[cfg(not(target_arch="wasm32"))]
+    #[ignore = "requires the deployed beta map via SOP_ACTUAL_PRAHA"]
+    fn masarykovo_quay_restore_and_terrain() -> Result<()> {
+        let files = Files(std::path::PathBuf::from(std::env::var("SOP_ACTUAL_PRAHA")?));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+        let bins = Arc::new(crate::native_bins::Catalogue::decode(index.clone(),
+            &ready(files.read("street-furniture.json"))?, &ready(files.read("lamps.bin.gz"))?)?);
+        let mut original = None;
+        for requested in [None, Some(crate::ground_quality::Spacing::default())] {
+            let mut input = ready(TileBytes::fetch(&files,&index,crate::streaming::TileId(54,59)))?
+                .with_source_ground()
+                .with_static_tram_request(crate::static_tram::Request::Requested)
+                .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+                .with_roof_clutter(true)
+                .with_standing_request(crate::standing_trees::Request::Requested)
+                .with_land_use_request(crate::land_use::Request::Requested)
+                .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+                .with_ground_relief_request(crate::ground_relief::Request::Requested);
+            if let Some(spacing) = requested {
+                input = input.with_ground_spacing(spacing)?;
+            }
+            ready(input.fetch_shell(&files,&index,crate::building_shell::Request::Requested));
+            ready(input.fetch_ground_relief(&files,&index));
+            ready(input.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false))?;
+            let tile = input.build_r1(index.clone(),Some(sources.clone()),Some(bins.clone()),||false)?;
+            let w = &*tile.world;
+            assert_eq!(w.render_spacing, requested);
+            let x = -3659.8400000000097;
+            let y = 1829.67141149228;
+            let cell = |a,b| sop_core::support::untracked_cell(w,a,b).context("missing cell");
+            let placed = crate::placement::nearest_walkable(cell,x,y,60.)?;
+            // people.ts nearestWalkable requires all four cardinal neighbours.
+            // The bare tile misses the north obstruction at this saved position.
+            let probes = |a| -> Result<_> {
+                Ok([cell(a,y)?,cell(a+1.,y)?,cell(a-1.,y)?,cell(a,y+1.)?,cell(a,y-1.)?])
+            };
+            assert_eq!(probes(x)?, [0,0,0,255,0]);
+            assert_eq!(probes(x+1.)?, [0;5]);
+            assert_eq!(placed, [x+1.,y]);
+            let ir = tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("missing R1")?;
+            let signature = ir.layers().iter().map(|l| {
+                let bytes = l.positions().iter().flatten().flat_map(|x|x.to_le_bytes())
+                    .chain(l.triangles().iter().flatten().flat_map(|i|i.to_le_bytes())).collect::<Vec<_>>();
+                (l.kind(), l.provenance(), l.origin(), crate::asset_hash::sha256(&bytes))
+            }).collect::<Vec<_>>();
+            if let Some(first) = &original { assert_eq!(first,&signature); }
+            else { original = Some(signature); }
+            // Street-side points under the two TPV rays through the missing pavement.
+            for q in [[-3685.3353477856963,1909.624855199107],[-3684.521112973218,1913.889474611129]] {
+                let mut hits = Vec::new();
+                for layer in w.render_ground_layers().context("missing ground witness")? {
+                    let o = layer.origin();
+                    for tri in layer.triangles() {
+                        let v = tri.map(|i|layer.positions()[i as usize]);
+                        let [a,b,c] = v.map(|p|[p[0]+o[0],p[1]+o[1]]);
+                        let det = crate::bounded::cross(a,b,c);
+                        if det.abs()<1e-10 { continue; }
+                        let weights = [crate::bounded::cross(q,b,c),crate::bounded::cross(a,q,c),crate::bounded::cross(a,b,q)].map(|n|n/det);
+                        if weights.iter().all(|n|*n>=-1e-8) {
+                            hits.push((layer.kind(),(0..3).map(|k|weights[k]*v[k][2]).sum::<f64>()));
+                        }
+                    }
+                }
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].0, Kind::Road);
+                assert!((13.6..13.8).contains(&hits[0].1));
+                assert!((hits[0].1 - w.ground(q[0],q[1])).abs() < 0.02);
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    #[cfg(not(target_arch="wasm32"))]
     fn stefanik_lower_walk_is_shared_by_live_capture_and_weather() -> Result<()> {
         let files = Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
         let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
