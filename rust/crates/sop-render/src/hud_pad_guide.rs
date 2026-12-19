@@ -125,11 +125,57 @@ impl TramGuide {
                 TRAM_DRIVER,
             ),
         };
-        Sheet { title, entries, cs, look }
+        Sheet { title, entries, cs, look, note: None }
     }
 
     // Reserve the actual transit HUD's right edge. A rejected sheet leaves
     // the compact controls and their existing hit regions untouched.
+    pub(in crate::hud) fn paint(
+        self, p: &mut Painter<'_>, cs: bool, look: bool, right: f32, prompt: f32, status: f32,
+    ) -> bool {
+        self.sheet(cs, look).paint(p, right, prompt, status)
+    }
+}
+
+const FERRY: &[Entry] = &[
+    ("LB", "Speed up the crossing", "Zrychlit plavbu"),
+    ("X", "Get off onto the bank when it reaches a landing", "Vystoupit na břeh, když přistane"),
+];
+const FUNICULAR: &[Entry] = &[
+    ("LB", "Speed up the ride", "Zrychlit jízdu"),
+    ("X", "Get off while it stands at a station", "Vystoupit, když stojí ve stanici"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::hud) enum PassengerGuide {
+    Ferry,
+    Funicular,
+}
+
+impl PassengerGuide {
+    fn sheet(self, cs: bool, look: bool) -> Sheet {
+        match self {
+            Self::Ferry => Sheet {
+                title: if cs { "Na přívozu" } else { "On the ferry" },
+                entries: FERRY,
+                note: Some(if cs {
+                    "Na přívozu platí jízdenka PID jako v tramvaji."
+                } else {
+                    "The ferry takes a PID ticket, like a tram."
+                }),
+                cs,
+                look,
+            },
+            Self::Funicular => Sheet {
+                title: if cs { "V lanovce" } else { "On the funicular" },
+                entries: FUNICULAR,
+                note: None,
+                cs,
+                look,
+            },
+        }
+    }
+
     pub(in crate::hud) fn paint(
         self, p: &mut Painter<'_>, cs: bool, look: bool, right: f32, prompt: f32, status: f32,
     ) -> bool {
@@ -221,7 +267,7 @@ impl Guide {
             (false, true) => "Pěšky",
             (false, false) => "On foot",
         };
-        Sheet { title, entries: self.entries(), cs: self.cs, look: self.look }
+        Sheet { title, entries: self.entries(), cs: self.cs, look: self.look, note: None }
             .paint(p, right, prompt, status)
     }
 }
@@ -229,6 +275,7 @@ impl Guide {
 struct Sheet {
     title: &'static str,
     entries: &'static [Entry],
+    note: Option<&'static str>,
     cs: bool,
     look: bool,
 }
@@ -264,6 +311,13 @@ impl Sheet {
             height += (17. * n as f32).max(18.) + 4.;
             budget += 6 * (button.len() + text.len()) + 78;
         }
+        // The ferry ticket paragraph spans both columns. Measure it before
+        // emitting any vertices so a rejected guide leaves the HUD intact.
+        if let Some(note) = self.note {
+            let Some(n) = wrap(note, font, 250., |_| {}) else { return false; };
+            height += 4. + 17. * n as f32;
+            budget += 6 * note.len();
+        }
         let bottom = h - if status > 0. { 54. } else { 16. };
         let y = bottom - height;
         if y < 222. || p.out.len() + budget > MAX_VERTICES {
@@ -295,6 +349,13 @@ impl Sheet {
                 baseline += 17.;
             });
             top = (baseline - 13.).max(top + 18.) + 4.;
+        }
+        if let Some(note) = self.note {
+            top += 4.;
+            wrap(note, font, 250., |line| {
+                p.text(line, font, left, top + 13., INK);
+                top += 17.;
+            });
         }
         p.rect([left, top + 4., 250., 1.], INK, 0.13);
         let footer = p.out.len();
@@ -389,6 +450,52 @@ fn tram_guide_uses_only_the_current_seats_bindings() {
                 assert!(!mode.paint(&mut p, cs, look, 180., 0., 0.));
                 assert_eq!(p.out.len(), before);
             }
+        }
+    }
+}
+
+#[test]
+fn passenger_guides_fit_above_notices_and_reject_overlap_atomically() {
+    use PassengerGuide::{Ferry, Funicular};
+    let mut out = Vec::with_capacity(MAX_VERTICES);
+    for (mode, cs, title, min_height) in [
+        (Ferry, false, "On the ferry", 431),
+        (Ferry, true, "Na přívozu", 415),
+        (Funicular, false, "On the funicular", 410),
+        (Funicular, true, "V lanovce", 394),
+    ] {
+        for look in [false, true] {
+            let sheet = mode.sheet(cs, look);
+            assert_eq!(sheet.title, title);
+            assert!(sheet.entries.iter().map(|e| e.0).eq(["LB", "X"]));
+            assert_eq!(sheet.note.is_some(), mode == Ferry);
+            if let Some(note) = sheet.note {
+                assert!(note.contains("PID"));
+                assert!(Font::body(12., true).width(note) <= 250.);
+            }
+
+            // At 960px the guide starts at 662. Allow exactly 20px beside
+            // the ride rows and 16px beside the centred action prompt.
+            out.clear();
+            let mut p = Painter { out: &mut out, extent: (960, min_height) };
+            assert!(mode.paint(&mut p, cs, look, 642., 332., 180.));
+            assert!(!p.out.is_empty());
+            for v in p.out.iter() {
+                let x = (v.position[0] + 1.) * 480.;
+                let y = (1. - v.position[1]) * min_height as f32 * 0.5;
+                assert!((661.99..=960.).contains(&x));
+                assert!(y >= 221.99 && y < min_height as f32 - 44.);
+            }
+
+            let before = p.out.len();
+            assert!(!mode.paint(&mut p, cs, look, 643., 0., 180.));
+            assert!(!mode.paint(&mut p, cs, look, 642., 334., 180.));
+            assert!(!mode.paint(&mut p, cs, look, 642., 0., 267.));
+            p.extent.1 -= 1;
+            assert!(!mode.paint(&mut p, cs, look, 642., 0., 180.));
+            p.extent = (640, 640);
+            assert!(!mode.paint(&mut p, cs, look, 180., 0., 0.));
+            assert_eq!(p.out.len(), before);
         }
     }
 }
