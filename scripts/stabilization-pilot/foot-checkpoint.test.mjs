@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
-import {diagnoseFoot,obstructionSteering,blockedSegment,pickedArrival,insidePickedRadius,
+import {diagnoseFoot,navigationObservation,obstructionSteering,blockedSegment,pickedArrival,insidePickedRadius,
   junctionProof,junctionQuery,freshRoute,arrivalTransition,compareFootFailures,compareFoot,compareFootTapes,distinctFootLaunches} from './foot-checkpoint.mjs';
 
 const root=process.env.SOP_R1192A,old=process.env.SOP_R1180A,aligned=process.env.SOP_R1187A;
@@ -484,4 +484,54 @@ test('older L1 arrival shares the local t164 pose but queried a different steeri
     assert.equal(y[2].tick,164);
     assert.equal(y[2].cmd.yaw,Math.atan2(Math.sin(angle),Math.cos(angle)));
     assert.notEqual(x[2].cmd.yaw,y[2].cmd.yaw);
+  });
+
+test('L1 query response owners identify generation changes without inventing pre-query observations',
+  {skip:!old},()=>{
+    const report=diagnoseFoot(successful()).invalidation;
+    const [initial,second,third]=report.responses;
+    assert.equal(report.origin.revision,34);
+    assert.deepEqual(initial.change.generations,[{tile:'50,57',from:6,to:80}]);
+    assert.deepEqual(report.responses.map(r=>[r.tick,r.responseRevision]),[[0,34],[100,36],[164,38]]);
+    assert.equal(second.change.generations.length,4);
+    assert.deepEqual(third.change.generations,[{tile:'50,60',from:68,to:86}]);
+    for(const r of [second,third]) {
+      assert.equal(r.trigger,'revision mismatch by helper branch');
+      assert.equal(r.preQueryRevision,null);
+      assert.equal(r.satnav,null);
+      assert.equal(r.metadata,null);
+      assert.deepEqual([r.change.added,r.change.removed,r.change.wantedAdded,r.change.wantedRemoved],[[],[],[],[]]);
+    }
+    assert.equal(report.missingRevisionTicks.length,65);
+    assert.equal(report.diagnostic,null);
+  });
+
+test('same-revision geometry change is a diagnostic only, distinct from live satnav and metadata',
+  {skip:!atomic},()=>{
+    const dir=frozen(),report=diagnoseFoot(dir).invalidation;
+    assert.equal(report.responses.length,1);
+    assert.deepEqual(report.changes,[{tick:100,revision:41,satnavRevision:41,plans:1}]);
+    assert.deepEqual(report.missingRevisionTicks,[]);
+    assert.deepEqual(report.observed.map(o=>o.tick),[160,164]);
+    for(const o of report.observed) {
+      assert.equal(o.ownerHash,report.responses[0].ownerHash);
+      assert(o.metadata.settled);
+    }
+    const d=report.diagnostic;
+    assert(d.method==='step'&&d.geometryChanged&&d.retainedRevision===d.revision);
+    const s=saved(dir,'junction-164');
+    for(const alter of [m=>m.pending_jobs++,m=>m.pending=[1],m=>m.ready=false,
+      m=>m.ready_tiles.pop(),m=>delete m.pending_jobs]) {
+      const bad=structuredClone(s);
+      alter(bad.navigation.metadata);
+      assert(!navigationObservation(bad,164).metadata.settled);
+    }
+    s.navigation.tiles.push(s.navigation.tiles[0]);
+    assert.throws(()=>navigationObservation(s,164),/invalid navigation tile/);
+    const partial=diagnoseFoot(dir,path=>{
+      const raw=readFileSync(path,'utf8');
+      if(!path.endsWith('axes.jsonl')) return raw;
+      return raw.trim().split('\n').filter(x=>JSON.parse(x).tick!==110).join('\n');
+    });
+    assert.deepEqual(partial.invalidation.missingRevisionTicks,[110]);
   });
