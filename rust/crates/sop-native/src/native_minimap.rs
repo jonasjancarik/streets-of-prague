@@ -317,8 +317,13 @@ impl State {
                         .expect("minimap revision exhausted");
                 }
                 Ok(coverage) => {
-                    self.status.known_tiles = coverage.known_tiles;
-                    self.status.missing_tiles = coverage.missing_tiles;
+                    // No receipts is not an empty road picture. Keep the
+                    // entire previous look, including its projection and
+                    // coverage. With no picture yet, report what's missing.
+                    if !self.status.ready {
+                        self.status.missing_tiles = coverage.missing_tiles;
+                    }
+                    return Ok(false);
                 }
                 Err(error) => {
                     self.status.refusals += 1;
@@ -515,9 +520,11 @@ mod tests {
         check_empty(&map, 0);
         assert!(map.update(0., true, actor, count, 1., |_, _, _| anyhow::bail!("loading")).is_err());
         check_empty(&map, 0);
-        map.update(TICK, true, actor, count, 1., |_, _, _|
-            Ok(KnownRoads { known_tiles: 0, missing_tiles: 3 })).unwrap();
+        assert!(!map.update_with_target(TICK, true, actor, count, 1., Some([5., 8.]), |_, _, _|
+            Ok(KnownRoads { known_tiles: 0, missing_tiles: 3 })).unwrap());
         check_empty(&map, 3);
+        assert!(map.sampled_actor().is_none() && map.status().target.is_none());
+        assert_eq!(map.status().looks, reset.looks);
 
         let mut replacement = sop_core::network::DriveGraph::default();
         let new = replacement.add_batch(vec![edge("new", 8.)]).unwrap();
@@ -552,6 +559,63 @@ mod tests {
         assert_eq!(map.status.looks, 1);
         assert_eq!(map.clock, 0.);
     }
+    #[test]
+    fn unknown_recentre_keeps_one_complete_look_across_hide_and_reopen() {
+        let mut map = State::new().unwrap();
+        let mut publication = Publication::default();
+        let mut uploads = Vec::new();
+        let mut publish = |map: &State, show| {
+            publication.update(map, [960, 640], show, |frame| {
+                uploads.push(frame);
+                Ok(())
+            }).unwrap();
+        };
+        let known = |_, _, _: &mut Builder<'_>| Ok(KnownRoads { known_tiles: 2, missing_tiles: 1 });
+        let unknown = |_, _, _: &mut Builder<'_>| Ok(KnownRoads { known_tiles: 0, missing_tiles: 4 });
+        let actor = Actor { x: 0., y: 0., h: 0. };
+        let next = Actor { x: 300., y: 0., h: 1. };
+        let goal = Some([70., 0.]);
+        assert!(map.update_with_target(0., true, actor, 5, 1., goal, known).unwrap());
+        map.sample_dots([[10., 0.]], goal, true).unwrap();
+        map.sample_route(3, 25., true);
+        let before = map.status();
+        let old = map.frame(960, 640).unwrap();
+        publish(&map, true);
+
+        // Each move alone requires a new mask. Neither can submit fresh
+        // marks or a new scale against a mask prepared for the old actor.
+        for (pose, scale) in [(next, 1.), (actor, 2.)] {
+            assert!(!map.update(TICK, true, pose, 5, scale, unknown).unwrap());
+            assert_eq!(map.frame(960, 640), Some(old));
+            assert_eq!(map.sampled_actor().unwrap().x, actor.x);
+            assert_eq!(map.status().target, goal);
+            assert_eq!(map.route_station(3), Some(25.));
+            assert!(map.job);
+            assert_eq!(map.dots[0].offset, [10., 0.]);
+            assert_eq!(map.status().looks, before.looks);
+            assert_eq!(map.status().revision, before.revision);
+            assert_eq!((map.status().known_tiles, map.status().missing_tiles), (2, 1));
+            publish(&map, true);
+        }
+        assert!(!map.update(10., false, next, 5, 2., |_, _, _| panic!("hidden")).unwrap());
+        publish(&map, false);
+        assert!(!map.update(0., true, next, 5, 2., |_, _, _| panic!("between looks")).unwrap());
+        publish(&map, true);
+
+        assert!(map.update(TICK, true, next, 5, 2., known).unwrap());
+        map.sample_dots([[305., 0.]], None, false).unwrap();
+        map.sample_route(3, 32., true);
+        let fresh = map.frame(960, 640).unwrap();
+        assert_eq!((fresh.dpr, fresh.heading, fresh.goal), (2., 1., None));
+        assert_eq!(map.status().revision, before.revision + 1);
+        assert_eq!(map.status().looks, before.looks + 1);
+        assert_eq!(map.dots[0].offset, [5., 0.]);
+        assert!(!map.job);
+        assert_eq!(map.route_station(3), Some(32.));
+        publish(&map, true);
+        assert_eq!(uploads, [Some(old), None, Some(old), Some(fresh)]);
+    }
+
     #[test]
     fn failed_recentre_retains_the_sample_and_scale_only_changes_reuse_the_mask() {
         let mut map=State::new().unwrap();
