@@ -147,6 +147,13 @@ impl Governor {
     pub(super) fn pressure(&self) -> bool {
         self.pressure
     }
+    // The first worker is already charged, including when it borrowed the
+    // idle permit. A second simultaneous decode must not itself trigger the
+    // pressure pass that retires its own projection receivers.
+    pub(super) fn companion_fits(&self, counts: Counts, extra: usize) -> bool {
+        !self.pressure && self.pending.is_none()
+            && counts.cpu_bytes.saturating_add(extra) < self.targets[0]
+    }
     pub(super) fn update<T>(
         &mut self,
         profile: &mut Profile,
@@ -251,6 +258,19 @@ mod tests {
         assert!(!g.auto_expansion());
     }
 
+    #[test]
+    fn companion_respects_live_cpu_target_before_next_pressure_sample() {
+        let mib = 1usize << 20;
+        let cache = Cache::<()>::new(Budget { cpu_bytes: 4096*mib, ..Default::default() }).unwrap();
+        let mut g = Governor { targets: [2776*mib, 0], ..Default::default() };
+        let _first_and_world = cache.reserve_temporary_cpu(2408*mib).unwrap();
+        assert!(!g.companion_fits(cache.counts(), 368*mib));
+        assert!(g.companion_fits(cache.counts(), 368*mib-1));
+        g.targets[0] = 3200*mib;
+        assert!(g.companion_fits(cache.counts(), 368*mib));
+        g.pressure = true;
+        assert!(!g.companion_fits(cache.counts(), 368*mib));
+    }
     #[test]
     fn local_pressure_and_queue_retirement_between_hardware_samples() {
         let mib = 1usize << 20;

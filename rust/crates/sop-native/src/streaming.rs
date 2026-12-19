@@ -1116,7 +1116,7 @@ impl Streaming {
                 && !self.source.inner.needs_country_worker(ticket.tile)
                 && cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none());
             if reserved!=0 {
-                if reserved!=1 || !pairable {return false;}
+                if reserved!=1 || !pairable || !self.memory.companion_fits(cache.counts(),worker_budget.bytes()) {return false;}
                 let (_,first,budget)=permits[0].as_ref().expect("first admitted source loan");
                 let Some(permit)=worker_pool::reserve_companion(cache,first,*budget,worker_budget) else {
                     pairable=false;
@@ -1158,6 +1158,7 @@ impl Streaming {
             && self.cache.cpu_headroom()>=3*sop_world::tile_job::physics_budget::WORKER_BYTES {
             while reserved<2 && self.donors.more(){
                 let permit=if let Some((_,first,budget))=&permits[0]{
+                    if !self.memory.companion_fits(self.cache.counts(),worker_budget.bytes()){break;}
                     worker_pool::reserve_companion(&self.cache,first,*budget,worker_budget)
                 }else{idle_worker.take().or_else(||self.cache.reserve_temporary_cpu(worker_budget.bytes()))};
                 let Some(permit)=permit.filter(|p|p.bytes()>=worker_budget.bytes())else{break};

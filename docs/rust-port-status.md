@@ -1,5 +1,21 @@
 # Rust engine port: remaining-stage ledger
 
+## R1206 Check the preset CPU target before dispatching a second tile worker (19 Dec 2026)
+
+L1 R1205A 15627622e binary eea64685ab5f873638e972bccd7467ef2334fa21ef8f27d1518f3c0d5a781f30 beta-1fc762a18d6a. malastorm-1797660684029 same random place and clock as R1203A. Third person, eye and recreated storm retained the full street roof cohort with no missing payloads at origin [-4540,-3228]. Lightning t12280 flash 0.190476, rain 3500 street and 13000 overhead. Actual Destroyed callback, resumed, walked and saved t12448. All 11 pictures rebound including signed zero. 364.574 s exit 0. Earlier t12328 timeout not reproduced, strike and workers unmatched. No L3 or hardware fault credit.
+
+R1205A roofrain-1797661059820 Resslova fixed rain and snow all three views, no missing street cover. Eye vs overhead rain 3500 vs 13000 and snow 2500 vs 10000. 402 vs zero umbrellas across rain and snow eye samples. Recreated after Destroyed, walked and saved t10017. Ten captures rebound. Exit 0 after 231.530 s. Inspected rain eye and snow overhead. Crowd detail in dense Malostranské storm appears mixed at close range. Check Source tier budget, canopy intersections and HUD fallback separately.
+
+R1205A roofcontinue-1797661299513 fresh process Continue from isolated snow save copy. Preserved position, snow, wallet, clock, health, season and weather volume. Walked 9.885 m, selected Clear, intensity 0.56 with cover still 1. Six captures rebound. Exit 0 in 60.755 s.
+
+32c28a3b6 regression exercising actual walking search limits, cancellation, release of both loans and subsequent retry passed by name and in 91 native tests. a48af6f67 reverse stair entries, names and distances passed in 26 core walking and navigation tests.
+
+94bcdc22c stricter paired benchmark requires a continuous ordered wallet history, adjacent neutral exit and unchanged cab. 157 offline pilot tests passed. No historical per-write tape. Existing L2 paid endpoints remain scoped, no matched timing credit. Native spending counters are opt-in aggregates and cannot reconstruct intervening writes. Keep telemetry off. Revisit separate diagnostic wallet observer before future paired trials.
+
+Malostranské overhead t7000–11999 R1205A 1516 observations. 146 of 150 sampled pressure onsets followed 736 MiB captured worker charge above 2910846976 B target, +276 stale, +39 cancelled, zero published upgrades. R1203A equivalent window 57/82, +125 stale, +36 cancelled, +1 published. Association, no timing comparison. Charge the proposed second tile worker against current preset before admitting concurrent work. No change to first-worker progress, retained size checks, mandatory demand, hard caps or physics. Strict native Clippy and shared wasm passed, 125 native focused tests passed including concurrent permit boundary cases. Integrated retest pending.
+
+16aca74aa paired T15 verifier checks takeover, five manual open/close sequences, payout and confirmed reload. All 159 offline checks passed including historical exclusions. Missing takeover or opening receipts cannot qualify R1180A. Separate prior L2 outcomes stand.
+
 ## R1205 Request the full street precipitation roof cohort during streaming (19 Dec 2026)
 
 R1205 requests CPU payloads for all covered sample homes and their Source 3×3 roof neighbors during street rain and snow. Uses the same snapped 72 m square and in-progress rows as the draw. Preserves existing physics and image roles, admission budgets and complete-only publication. Camera moves, dry weather, Metro and overhead release the extra demand on reconciliation. No change to overhead pressure handling.
