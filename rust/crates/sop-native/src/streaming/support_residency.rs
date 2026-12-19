@@ -167,6 +167,109 @@ mod tests {
     use super::*;
     use sop_world::streaming::Budget;
 
+    // Reduced CPU-only demand transitions. The rail trace does not identify
+    // which owner dropped the ticket at reconciliation.
+    fn scatter_cpu(tile: TileId) -> Demand {
+        Demand {
+            tile,
+            priority: 0,
+            required: false,
+            cpu_required: true,
+            gpu_requested: false,
+        }
+    }
+
+    fn dispatched_scatter() -> (Cache<()>, sop_world::streaming::Ticket) {
+        let mut cache = Cache::new(Budget {
+            tiles: 2,
+            jobs: 2,
+            cpu_bytes: WORKER_BYTES,
+            gpu_bytes: 128,
+        })
+        .unwrap();
+        cache.reconcile([scatter_cpu(TileId(63, 63))]).unwrap();
+        let jobs = cache.requests();
+        assert_eq!(jobs.len(), 1);
+        let ticket = jobs[0];
+        let r = cache.resident(ticket.tile).unwrap();
+        assert_eq!(r.readiness, Readiness::Loading);
+        assert!(r.cpu_required() && !r.gpu_requested() && r.payload.is_none());
+        assert_eq!(cache.cpu_headroom(), WORKER_BYTES);
+        (cache, ticket)
+    }
+
+    fn next_scatter(cache: &Cache<()>, full: bool) -> Vec<Demand> {
+        let mut rows = Vec::with_capacity(2);
+        rows.push(scatter_cpu(TileId(62, 62)));
+        if full {
+            rows.push(scatter_cpu(TileId(61, 64)));
+        }
+        reuse_support(cache, &mut rows, true);
+        rows
+    }
+
+    // An omitted loading row loses its cache identity while the dispatched
+    // job still occupies a slot. Renewing demand must reject that stale result.
+    #[test]
+    fn omitted_scatter_currently_retires_loading_and_renewal_gets_new_ticket() {
+        let (mut cache, old) = dispatched_scatter();
+        let rows = next_scatter(&cache, false);
+        assert_eq!(cache.reconcile(rows).unwrap(), vec![old]);
+        assert!(cache.resident(old.tile).is_none());
+        assert_eq!(cache.counts().pending_jobs, 1);
+        let next = scatter_cpu(TileId(62, 62));
+        let jobs = cache.requests();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].tile, next.tile);
+        cache.reconcile([next, scatter_cpu(old.tile)]).unwrap();
+        let renewed = cache.resident(old.tile).unwrap();
+        assert_ne!(renewed.ticket, old);
+        assert_eq!(renewed.readiness, Readiness::Queued);
+        let replacement = renewed.ticket;
+        assert!(cache.requests().is_empty());
+        assert!(!cache.finish(old, Ok(((), 32))));
+        assert_eq!(cache.counts().stale_results, 1);
+        let current = cache.resident(old.tile).unwrap();
+        assert_eq!(current.ticket, replacement);
+        assert!(current.payload.is_none());
+        assert_eq!(cache.requests(), vec![replacement]);
+        assert!(cache.finish(replacement, Ok(((), 32))));
+        assert!(cache.finish(jobs[0], Ok(((), 32))));
+        assert_eq!(cache.counts().collision_ready, 2);
+    }
+
+    #[test]
+    fn mandatory_scatter_replacement_displaces_loading_even_with_cpu_headroom() {
+        let (mut cache, old) = dispatched_scatter();
+        let rows = next_scatter(&cache, true);
+        assert_eq!(cache.reconcile(rows).unwrap(), vec![old]);
+        for tile in [TileId(62, 62), TileId(61, 64)] {
+            assert!(cache.resident(tile).unwrap().cpu_required());
+        }
+        assert!(!cache.finish(old, Ok(((), 32))));
+        assert_eq!(cache.counts().stale_results, 1);
+        let jobs = cache.requests();
+        assert_eq!(jobs.len(), 2);
+        for ticket in jobs {
+            assert!(cache.finish(ticket, Ok(((), 32))));
+        }
+        assert_eq!(cache.counts().collision_ready, 2);
+    }
+
+    #[test]
+    fn scatter_with_less_than_worker_headroom_drops_omitted_loading_ticket() {
+        let (mut cache, old) = dispatched_scatter();
+        let loan = cache.reserve_temporary_cpu(1).unwrap();
+        assert_eq!(cache.cpu_headroom(), WORKER_BYTES - 1);
+        let rows = next_scatter(&cache, false);
+        assert_eq!(cache.reconcile(rows).unwrap(), vec![old]);
+        assert!(cache.resident(TileId(62, 62)).unwrap().cpu_required());
+        assert!(!cache.finish(old, Ok(((), 32))));
+        assert_eq!(cache.counts().stale_results, 1);
+        drop(loan);
+        assert_eq!(cache.cpu_headroom(), WORKER_BYTES);
+    }
+
     #[test]
     fn successive_scatter_choices_reuse_cpu_world_beyond_render_slots() {
         let mut cache = Cache::new(Budget {
