@@ -725,6 +725,10 @@ impl World {
         terrain_picture.kernel_budget(profile,witness.bytes(),0)?.finish_attributed(self,&seeds,&mut grade_cache,None,None,Some(&mut out.wall_cuts),cancel,&mut render_work,&mut|mut t,_,held|{lower(&mut t)?;terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel)})?;
         drop(seeds);
         let mut street=ground_render::Street::default();
+        // Keep the existing bank mask partition on quays. It supplies
+        // additional stations for the upper walk above the river wall.
+        let bank = tile.terraces.as_ref().is_some_and(|sides|
+            sides.iter().any(|side| side.label == 1 && !side.polys.is_empty()));
         for (i, (name, p)) in ordered.iter().enumerate() {
             let joined=quality && matches!(*name,"sett"|"road");
             // Native keeps complete Source material families together. This
@@ -744,18 +748,19 @@ impl World {
             let raw_road=crate::pavement_laying::mesh_bytes(&out.road);
             let surface_picture=road_picture.remaining(raw_road)?.capped(road_phase.bytes().checked_sub(raw_road.checked_add(witness.bytes()).context("road witness seed siblings")?).context("road witness seed phase")?);
             let mut input = Vec::new();
-            polygon(p, &mut |t| {
+            polygon(p, &mut |mut t| {
                 // ground.ts polygons sends the original ears to finish. A
                 // separate flat subdivision before masking doubles refinement
-                // on the long, narrow asphalt triangles along the bank.
+                // on long, narrow triangles along roads and terraces.
                 // Keep the physical drape and raised kerb inputs independent.
-                if quality && *name == "pavement_asphalt" {
-                    ensure!(!cancelled(), "ground asphalt cancelled");
+                if quality && (!bank || *name == "pavement_asphalt") {
+                    ensure!(!cancelled(), "ground polygon cancelled");
+                    if super::cross(t[0],t[1],t[2]) < 0. { t.swap(1,2); }
                     return push(&mut input, t.map(|[x,y]| [x,y,0.]));
                 }
                 surface_picture.surface(self,t,0.,cut,cancel,&mut render_work,&mut |mut t| {
                     ensure!(!cancelled(), "R1 road capture cancelled");
-                    if !quality&&matches!(*name, "parking" | "sett" | "road" | "trambed" | "bed_sett" | "bed_grass" | "bed_gravel" | "bed_asphalt") {
+                    if !quality && matches!(*name, "parking" | "sett" | "road" | "trambed" | "bed_sett" | "bed_grass" | "bed_gravel" | "bed_asphalt") {
                         for p in &mut t {
                             p[2] -= k
                                 .raster
@@ -995,7 +1000,8 @@ mod coverage_tests {
         let bins = Arc::new(crate::native_bins::Catalogue::decode(index.clone(),
             &ready(files.read("street-furniture.json"))?, &ready(files.read("lamps.bin.gz"))?)?);
         let mut failures = Vec::new();
-        for (id,capture) in [crate::streaming::TileId(50,61),crate::streaming::TileId(58,68)]
+        for (id,capture) in [crate::streaming::TileId(50,61),crate::streaming::TileId(58,68),
+            crate::streaming::TileId(60,63)]
             .into_iter().flat_map(|id| [false,true].map(|capture|(id,capture))) {
             let mut input = ready(TileBytes::fetch(&files,&index,id))?
                 .with_source_ground()
