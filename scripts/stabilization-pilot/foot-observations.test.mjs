@@ -104,3 +104,34 @@ test('R1198A t163–164 is an adjacent observed pair but no picked arrival',{ski
   assert(result.adjacent&&result.probePresent&&!result.observable);
   assert.equal(result.reportedEvent,null);
 });
+
+test('only completed frames remain adjacent across a hold or status, for either role',()=>{
+  for(const kind of ['hold','status'])for(const role of ['original','pilot']){
+    const f=footFixture(),gap={...f.commands[1],completed:0};
+    if(kind==='status'){gap.cmd={op:'status'};delete gap.completed;}
+    f.commands.splice(2,0,gap);
+    const result=observe(f);
+    assert(result.framesAdjacent&&!result.adjacent&&!result.observable);
+    assert.deepEqual(result.intervening,[gap.cmd.op]);
+    assert.throws(()=>verify(f,role),/missing adjacent arrival commands/);
+    gap.tick++;
+    assert.equal(observe(f).framesAdjacent,false);
+    gap.tick--;
+    f.files['bench-arrival'].trams.time.pending={completed:0,steps:1};
+    assert.equal(observe(f).framesAdjacent,false);
+    f.files['bench-arrival'].trams.time.pending=null;
+    f.rows[1][0].throttle=0;
+    assert.equal(observe(f).framesAdjacent,false);
+  }
+});
+
+test('matching null controls cannot establish a completed frame pair',()=>{
+  for(const i of [1,2]){
+    const f=footFixture(),s=f.files[i===1?'bench-previous':'bench-arrival'];
+    f.rows[i][0]=s.batch.controls_draws_state[0][0]=null;
+    const result=observe(f);
+    assert(!result.framesAdjacent&&!result.adjacent&&!result.observable);
+    assert.equal(result.reason,'missing step controls');
+    for(const role of ['original','pilot'])assert.throws(()=>verify(f,role),/missing arrival control/);
+  }
+});

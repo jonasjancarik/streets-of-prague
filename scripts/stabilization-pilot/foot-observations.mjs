@@ -6,8 +6,9 @@ import {verifySession} from '../rust-replay-checkpoint.mjs';
 
 export function footDecisionWindow(commands,tape,previous,current){
   const last=commands.findLastIndex(x=>x.completed>0);
-  const end=commands[last],prior=commands[last-1];
-  const report={adjacent:false,observable:false,commandIndex:last,endpoint:end?.frames,
+  const before=commands.findLastIndex((x,i)=>i<last&&x.completed>0);
+  const end=commands[last],prior=commands[before];
+  const report={framesAdjacent:false,adjacent:false,observable:false,commandIndex:last,endpoint:end?.frames,
     completed:end?.completed,holds:commands.filter(x=>x.completed===0).length,
     reportedEvent:current?.satnav?.last_arrival??null,
     probePresent:current?.batch?.post_tick_foot_probes!=null};
@@ -22,7 +23,9 @@ export function footDecisionWindow(commands,tape,previous,current){
     // anywhere inside this batch. The trace has no interior satnav state.
     report.firstFrame=end.frames-end.completed+1;
     if(end.completed>1)return {...report,reason:'penultimate frame inside final batch'};
-    assert(prior?.completed!==0,'intervening hold');
+    // Inspect completed frames across retries for diagnosis only. Keep the
+    // strict last-1 command requirement below, even for read-only status.
+    const between=commands.slice(before+1,last);
     assert(prior?.cmd.op==='step'&&prior.completed===1,'missing adjacent step command');
     assert(previous,'missing previous live foot step');
     for(const [cmd,s,n] of [[prior,previous,end.frames-1],[end,current,end.frames]]){
@@ -34,6 +37,8 @@ export function footDecisionWindow(commands,tape,previous,current){
         b?.requested===1&&b.completed===1&&b.dt===1/60&&b.reason==='complete'&&!s.error,
         'not adjacent settled single steps');
       verifySession(r);
+      const controls=tape[n-1]?.[0];
+      assert(controls&&typeof controls==='object'&&!Array.isArray(controls),'missing step controls');
       assert.deepEqual(b.controls_draws_state,[tape[n-1]],'detached step controls');
       assert.deepEqual(tape[n-1].slice(1),[r.draws,r.state],'detached step RNG');
     }
@@ -43,8 +48,15 @@ export function footDecisionWindow(commands,tape,previous,current){
       current.random_streams.session.draws>=previous.random_streams.session.draws,'discontinuous step clock or RNG');
     assert.deepEqual(probe?.from,xy(previous),'missing or detached probe origin');
     assert.deepEqual(probe?.to,xy(current),'missing or detached probe destination');
-    report.adjacent=true;
     report.priorFrame=prior.frames;
+    for(const x of between)assert(x.frames===prior.frames&&x.epoch===end.epoch&&
+      x.tick===prior.tick&&(x.completed===0||x.completed==null),'detached intervening command');
+    report.framesAdjacent=true;
+    if(before!==last-1){
+      report.intervening=between.map(x=>x.cmd.op);
+      return {...report,reason:between.some(x=>x.completed===0)?'intervening hold':'intervening command'};
+    }
+    report.adjacent=true;
     const n=previous.satnav;
     assert(typeof n.nearest_path==='boolean','missing live nearest_path');
     assert(n.goal&&n.target&&n.revision===previous.navigation.revision&&Number.isSafeInteger(n.plans)&&
