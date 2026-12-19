@@ -693,6 +693,10 @@ struct Options {
     #[arg(long, requires="test_startup_publications",
           value_parser=clap::value_parser!(u16).range(1..=4096))]
     test_reload_publications: Option<u16>,
+    /// Include a fresh route to the current walking pin in this completed step.
+    #[arg(long, requires="test_startup_publications",
+          value_parser=clap::value_parser!(u64).range(1..))]
+    test_walk_query_step: Option<u64>,
     /// Robustness runs only. Never accepted by an ordinary player launch.
     #[arg(long, requires_all=["scripted","mute","test_port","test_replay_trace"],
           value_parser=clap::value_parser!(u32).range(1..2147483647))]
@@ -11706,6 +11710,25 @@ impl App {
                     "input_owner":owner,"pending_input":pending
                 });
             }
+            // Same call as WalkRoute, before the next presentation pass.
+            // Its temporary search never replaces the live guidance or steering line.
+            if step_reply && value["batch"]["completed"] == 1
+                && let Some(tick) = self.options.test_walk_query_step
+                && tick == self.tram_service.completed_world_steps()
+                && value["replay_checkpoint"]["pending_input"] == false
+                && !self.game.driving && !self.game.boarding.active() && self.game.walker.flight.is_none()
+                && let (Some(stream),Some(mvp),Some(pin)) = (&self.streaming,&self.mvp,self.satnav.goal())
+            {
+                let [x,y] = pin.point();
+                let world = GroundView::new(&mvp.world,Some(stream));
+                let query = native_mission_walk::query(&stream.navigation,&stream.coverage,&world,&self.game,
+                    sop_core::routing::WalkSpot { x,y,level:None });
+                value["walk_route"] = match serde_json::to_value(query) {
+                    Ok(route) => route,
+                    Err(error) => return serde_json::json!({"error":format!("walking response: {error}")}),
+                };
+                value["replay_walk_query"] = serde_json::json!({"world_steps":tick,"epoch":self.scene_epoch,"x":x,"y":y});
+            }
             value["source_links"]=self.source_links.status();
             value["native_build"]=native_build_identity::value();
             value["native_feedback"]=serde_json::json!({"exported":self.feedback.exported,"bytes":self.feedback.bytes,"attachment_extent":[self.feedback.width,self.feedback.height],"page":native_feedback::PAGE,"hosted_import_qualified":false,"submitted_by_native":false});
@@ -15513,6 +15536,10 @@ mod startup_tests {
         let reload = |n| Options::try_parse_from(args.into_iter().chain(["--test-reload-publications",n]));
         assert_eq!(reload("1024").unwrap().test_reload_publications,Some(1024));
         assert!(reload("0").is_err() && reload("4097").is_err());
+        assert!(Options::try_parse_from(["sop-native","--test-walk-query-step","164"]).is_err());
+        let query = |n| Options::try_parse_from(args.into_iter().chain(["--test-walk-query-step",n]));
+        assert_eq!(query("164").unwrap().test_walk_query_step,Some(164));
+        assert!(query("0").is_err());
         let initial = Options::try_parse_from(args).unwrap().initial_session_random();
         let mut plain = Options::try_parse_from(["sop-native"]).unwrap().initial_session_random();
         assert_eq!(plain.draw_digest(),None);

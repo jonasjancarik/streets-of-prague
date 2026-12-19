@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R1195 Bind a fresh walking query to a completed frame and verify T15 reload (19 Dec 2026)
+
+R1194A f71639518 5ecb9150 beta-1fc762a18d6a L2 tramreloadcontrol-1797640352491, tramreloadreplay-1797641681206 and -1797642130989, footjunctioncontrol-1797643405962 and footjunctionreplay-1797643509531. See audit.jsonl, trial/, reload-boundary.json, junction-164*.json.
+
+Manual T15 #71 matched on 1/2 independent replays including boarding, takeover, fourth and fifth pre-door checkpoints at 20437 and 25324, 25522 completed frames, five credited closures and 474 Kč. Epoch 2 restored hand:2, 10428 Kč, clock 133625.36666508205, tram_done 1. Independent sop-tram-doors/1 passed through end at 1024 real publications with cleared workers, 16 colliders, navigation 206, 13128155 session draws. Control setup/to fourth after setup/remaining to exit 76.001/925.112/300.786 s, replay 62.624/902.234/295.831 s. First replay test defect at 8971 compared live −0 against serialized 0, rejected after 423.189 s. Compared persisted observations on both sides and logged live negative zeros separately. Original sign unavailable. Total 2985.777 s. Known-start replay only, no direct resume, fresh process restore, matched TS runtime, speedup or L3 claim.
+
+Revision 41 east approach stalled again t163–405. Immediate t164 query returned west connector without changing the walker, guidance, RNG or clock but tram publications advanced 1567→1569. Independent comparison correctly failed (82.043 s). Replay failed before movement on 17 vs 16 retained cooks (60.123 s). R1192A second startup drift of 112640 CPU and 101200 GPU bytes matches one additional grass cell and 460 cards. Timing cause open. Integrated Source graph count retention across yielded searches. R1195 adds a bounded opt-in fresh route observation on the same step, without replacing the live plan.
+
+Corrected a fixture expecting no picked arrival with a reached short line and 6.448 m remaining. TypeScript also permits this arrival. Kept the separate 5 m nearest-path test. Core satnav 15/15, focused native 29/29, offline pilot 118/118, native clippy and shared wasm check passed.
+
 ## R1194 Synchronize diagnostic reload observation and integrate minimap corrections (19 Dec 2026)
 
 R1192A 6a019a4fa c064865f beta-1fc762a18d6a L2 tramgatecontrol-1797636973898, tramgatereplay-1797638276796 (audit.jsonl, trial/, replay doors-25324.json), footgatecontrol-1797639576152 (axes.jsonl), footgatereplay-1797639678803 and -1797639749469.
