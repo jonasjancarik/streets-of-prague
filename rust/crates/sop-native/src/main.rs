@@ -14069,6 +14069,11 @@ impl ApplicationHandler<Event> for App {
                     self.update_audio_frame(dt.min(0.05));
                 } else {
                     self.sync_audio_state();
+                    // A paused scripted settings panel can replace the radio
+                    // repeatedly without a Step. Retire completed generations
+                    // and deliver real media notices just as on a paused live
+                    // redraw, without advancing the simulation or audio clock.
+                    self.poll_radio_media();
                 }
                 sample.audio_ms = elapsed(audio_clock);
                 let paint_clock = self.profiler.clock();

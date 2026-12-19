@@ -1,5 +1,19 @@
 # Rust engine port: remaining-stage ledger
 
+## R1201 Deliver radio completions during paused scripted redraws (19 Dec 2026)
+
+R1200A 7d022f9e4, binary d0aeb4328fdf735cf20dcee5da24064dfbb6102ee95c7c652f02811b000d71d8. L1 paid 176 Švandovo divadlo to Kobrova, bus 19:1, destination 4, 9954 Kč. kobtrace98-1797652377354 t12075, 151.438 s and meet176-1797652796002 t9833, 120.946 s. Both arrived at stop 1628 and released, both exited 0. No nearby contact in 600 approach samples in the traced run. Taxi 4438:1 first seen t10683 at −4693.041,1928.278 versus R1198A t10854 at −4693.089,1928.290. No exact replay, no definitive crash attribution. Inspected overhead and passenger eye images. Wider lines, opposing buses and ordinary journeys remain.
+
+R1200A soundchips-1797652531843 muted 77.103 s. English and Czech On/Off idempotence for sound and noise cancellation, slider and +/- buttons, saved tabs, close/reopen, overhead and eye images. Source comparison still differs in layout, mixer order and radio disclosure. radiochips-1797652723535 audio attached and scripted 68.491 s. English radio passed, second re-enable at cs-radio2 hit the correct control but failed with Resource(Full), four pending workers. radioedges-1797653041836 normal redraw with settings actions 64.980 s. Both cycles passed at paused t9, pending alternated 0/1, resumed t73. R1201 restores bounded completion delivery on scripted redraws. No change to live timing or worker capacity. Retest exact pointer sequence.
+
+R1200A ordinary-1797652613306 live Start, Setup, Zborovská at 04:57. Single observer Input did not move walker t4–128. Live polling rebuilds keyboard/pad controls each frame. Test method unsuitable for sustained movement. Mission offer t162 to active t207, save hand:1, exit 0 in 43.421 s. No walking or job completion credit.
+
+R1200A airward-1797652921939 L1 helicopter entry and ascent, eye flight t761, overhead t1351 at z99.57. Exit and fall, down t1806, recovered on foot by t2001 U Nemocnice. Walked from −3182.05,1540.08 to −3165.84,1554.67, eye t2701. Exit 0 in 112.888 s. No broad recovery qualification.
+
+Offline 55a673259 confirmed R1198A one-shot timeout after 2327/7200 steps, 10 prefix and 17 continuation holds. Last batch started 119.981 s after walking began. Final check after 122.914 s. High-resolution measurement totals 272.723 s for pair and 262.221 s for four rejected L1 starts. Earlier rounded result.json totals use integer milliseconds. No attribution to telemetry. No arrival.
+
+R1201 integrated 3664ccb33 and 55a673259 with their earlier tests and audit. 139 offline, 13 core and 64 native tests passed including six radio lifecycle cases and new connector tests. Existing unused tram methods warning. Retest pending.
+
 ## R1200 Account for angled parked corners in physical bus steering (19 Dec 2026)
 
 R1198A separate L2 diagnostic against ce295e034 with beta-1fc762a18d6a. andelcontrol-1797651191297 obstructed t405 (86.348 s), andelwest-1797651293024 rejected t0 (65.150 s), 16 vs 17 retained cooks. New control warmcontrol-1797651386905 (86.192 s) and warmwest-1797651491056 (186.527 s) both settled with 16 cooks, 930358045 retained bytes, 1024 publications and 32 colliders. Early samples differed, 6 cooks at publication 56 vs 4 at 54, both 11 at 89/82. No timing cause established. Validator 04b979293 matched through t164 including two blocked axes at t163/164, 10 holds and the inline query. Sole authorized turn at t164 used the actual west target and original pin. First change was orbit −1.5717981861 followed by throttle 0.8 and run. Walker passed doorway. Ordinary revision refreshes t594,652,2036. 2327 frames, 27 holds and 2472 commands, 122.914 s at first check after 120 s helper deadline. 61.843 m short, zero arrivals. Validator confirms continuation only. No repeat of this turn, no arrival or L3 credit. All eight starts including prior four rejects 686.437 s. Need complete ordinary-start arrival and independent replay.
