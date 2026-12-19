@@ -1,5 +1,27 @@
 # Rust engine port: remaining-stage ledger
 
+## R1207 Record storm, transfer, Arkalycká contact and courier reload evidence (19 Dec 2026)
+
+R1206A 1aaae9a1c binary 0e70c4b5cd6fa2e63ec7317be0ba884692aa78180616d90da2155e4899ba9c3c, exact beta-1fc762a18d6a. L1 malastorm-1797662424730 common overhead interval ticks 7000–11883. R1203A/R1205A/R1206A observations 1611/1463/937, sampled pressure onsets 79/143/0, additional stale results 117/263/0, cancellations 35/38/0 and published replacements 1/0/2. Ended with all 33 collision tiles ready, zero stale or missing. Supports scheduling correction here. Not matched RNG, worker, storm timing or performance evidence.
+
+Storm strike t11884, flash .595238. First third-person request still preparing, then published [-4540,-3228] with no missing roof payloads. Eye, overhead and device recreation checked. Resumed, walked and saved at t12052, 11 captures rebound. Exit 0 in 278.163 s.
+
+L1 railscatter-1797662708098 Vršovice to hlavní nádraží and C to Muzeum. Paid 46 Kč once. Arrivals t2261 and t2868 wallet 9954. Moved through t3062. Exit 0 in 136.693 s. Civilian support hold at t330 spanned 23.614 s across 366 observations, 30 regions, 75 maximum residents, repeated loading [63,63] four generations and [58,64] two. Another t2261 hold 8.146 s including 11 civilian samples. Both delays remain open. No timing credit against R1198A.
+
+c24a94813 UTF-8 walking text cap and retry tests passed with reverse stairs and retained route checks, 27 core tests. 22fea3257 compares observed taxi and tram outcomes in offline benchmark grouping. 162 pilot checks passed. No new comparable pair. 21140ac50 separates reported and supported causes. 164/165 passed with R1177A omitted, one skipped Letná check then passed with all 23 benchmark tests using R1177A.
+
+L1 eastowner-1797662927135 from Bachova, picked Opatovská · Háje. No arrival. Stopped 68.252 m short after 600 stalled inputs, process exit 0 in 227.798 s. 954 aperture observations. At step 12236 Rapier owner [87,39] g199 face 30798 matches packed plinth triangle 31055 exactly. Impact 10576.734, speed 9.490→1.910 m/s, damage 3.564→9.337, dents v2→3. Faces 30801 and 30800 subsequently contacted. Native log and obs29 show solid wall. No retrospective owner assignment to R1198A.
+
+eastowner lane-grid-comparison.json. TypeScript junctionTrim and junctionCurve on staged Source paths via 3294126867 match all nine points in directions46. Centerline intersects plinth at [4500.93536,-3195.12045]. Offline City.grid with IPR solids and TS sedan worldOutline at recorded native poses returns first hit in t12228–38 at t12233. Sampled geometry conflict, mixed cause open. No matched live TS solve, grid raster and Rapier contacts differ. Preserve geometry and route. Investigate under Plan 042 before any Source correction.
+
+R1206A startpad-1797663371577 random Újezd Start and Setup, pause and resume, scripted pad movement 31.38 m net, courier active at t331 with hand:1. Eye and overhead captures. 49.539 s. No physical device or UI parity claim.
+
+mirujob-1797663424338 Start and Setup at Náměstí Míru via diagnostic entropy, actual two pedestrian handoffs, job done at Slezská. Money 10000→10167, courier_done 1, saved t1050. 59.077 s. Separate Anděl failure open.
+
+Fresh-process Continue on isolated copies parcelcontinue-1797663519892 (54.814 s) and -1797663577576 (58.636 s). Exact position within 1e-8 m, season, health, wallet, clock and job progress. Completed job remained paid once, active job reset to idle at 10000 as save.ts specifies. Both walked 14.375 m after reload with no further award. Scripted and muted. All four exits 0.
+
+Specialist comparison of R1205A Malostranské storm against ce295e034 Low selection found five civilians plus player, 14 donors loaded and no middle tier below 12 slots. No discrepancy established. Medium warmup and visual transitions remain open.
+
 ## R1206 Check the preset CPU target before dispatching a second tile worker (19 Dec 2026)
 
 L1 R1205A 15627622e binary eea64685ab5f873638e972bccd7467ef2334fa21ef8f27d1518f3c0d5a781f30 beta-1fc762a18d6a. malastorm-1797660684029 same random place and clock as R1203A. Third person, eye and recreated storm retained the full street roof cohort with no missing payloads at origin [-4540,-3228]. Lightning t12280 flash 0.190476, rain 3500 street and 13000 overhead. Actual Destroyed callback, resumed, walked and saved t12448. All 11 pictures rebound including signed zero. 364.574 s exit 0. Earlier t12328 timeout not reproduced, strike and workers unmatched. No L3 or hardware fault credit.
