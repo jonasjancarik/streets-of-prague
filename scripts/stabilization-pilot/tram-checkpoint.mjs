@@ -279,6 +279,7 @@ function audit(dir,replay,readFile) {
   const tape=name=>read(name+'.jsonl').trimEnd().split('\n').map(line=>JSON.parse(line));
   const result=load('result'),config=load('manifest'),marks=tape('boundaries');
   const checks={},failures=[];
+  const declared=config.replay===undefined?false:config.replay;
   function check(name,fn) {
     try {checks[name]=fn()??true;return checks[name];}
     catch(error) {
@@ -290,9 +291,10 @@ function audit(dir,replay,readFile) {
   check('manifest',()=>{
     validate(config);
     assert.deepEqual(result.config,config);
+    assert(typeof declared==='boolean'&&(replay===undefined||declared===replay),'wrong tram trial role');
     assert.deepEqual(result.marks,marks);
     assert(config.level==='L2'&&config.pilot==='tram'&&config.map===map&&config.source===source&&
-      config.seed===11&&config.runner==='pilot'&&(config.replay??false)===replay&&config.ordinaryStart&&config.actors==='full'&&
+      config.seed===11&&config.runner==='pilot'&&config.ordinaryStart&&config.actors==='full'&&
       config.suppressed.length===0&&result.completed&&result.journeyExercised&&!result.failure&&
       result.version===version&&result.traceVersion===traceVersion&&!result.gaps.length,'incomplete L2 run');
   });
@@ -427,13 +429,15 @@ function audit(dir,replay,readFile) {
     proofs.restored=proof;
     return {epoch:proof.sync.epoch,published:proof.publication.published,draws:proof.sync.session_draws};
   });
-  return {diagnosticOnly:true,checks,failures,comparison:{conditions:conditions(config),marks,proofs,receipt:result.receipt,
+  return {diagnosticOnly:true,role:declared===true?'replay':declared===false?'control':null,checks,failures,comparison:{conditions:conditions(config),marks,proofs,receipt:result.receipt,
     batches:digest(batches),samples:digest(samples)}};
 }
 
 export function diagnoseTram(dir,read=readFileSync) {
-  const {checks,failures}=audit(dir,false,read);
-  return {diagnosticOnly:true,checks,failures};
+  // A single trial can be inspected in either role. Only compareTram binds
+  // it to an independent control and verifies equality through the end.
+  const {role,checks,failures}=audit(dir,undefined,read);
+  return {diagnosticOnly:true,role,checks,failures};
 }
 
 function owner(dir,read) {
@@ -461,7 +465,7 @@ export function compareTram(control,replay,read=readFileSync) {
 }
 
 if(import.meta.main) {
-  assert([3,4].includes(process.argv.length),'usage: node tram-checkpoint.mjs control/trial [replay/trial]');
+  assert([3,4].includes(process.argv.length),'usage: node tram-checkpoint.mjs trial | control/trial replay/trial');
   const report=process.argv.length===3?diagnoseTram(process.argv[2]):compareTram(...process.argv.slice(2));
   console.log(JSON.stringify(report,null,2));
   if(report.failures?.length) process.exitCode=1;

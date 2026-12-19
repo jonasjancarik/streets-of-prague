@@ -374,3 +374,45 @@ test('R1209A observed door transitions do not substitute for focused marks or a 
     assert.match(r.failures.find(x=>x.name==='snapshot/before-fourth-doors').reason,/unfocused/);
     assert.match(r.failures.find(x=>x.name==='payout').reason,/missing final shift receipt/);
   });
+
+test('standalone diagnosis reads the recorded role without authorizing two controls or two replays',()=>{
+  const files=make(true),read=path=>files[basename(path)];
+  const single=diagnoseTram('replay/trial',read);
+  assert.equal(single.role,'replay');
+  assert.deepEqual(single.failures,[]);
+  assert.equal(single.diagnosticOnly,true);
+  assert.equal(single.checkedThrough,undefined);
+  for(const key of ['manifest.json','result.json']){
+    const x=JSON.parse(files[key]);
+    (x.config??x).replay=false;
+    files[key]=JSON.stringify(x);
+    if(key==='manifest.json')assert.equal(diagnoseTram('replay/trial',read).checks.manifest,false);
+  }
+  assert.equal(diagnoseTram('replay/trial',read).role,'control');
+  assert.throws(()=>compare(make(false),files),/invalid replay/);
+  const control=make(false);
+  control['manifest.json']=make(true)['manifest.json'];
+  control['result.json']=make(true)['result.json'];
+  assert.throws(()=>compare(control,make(true)),/invalid control/);
+});
+
+test('R1194A retained both door marks and synchronized trial reload despite early monitor captures',
+  {skip:!process.env.SOP_R1194A},()=>{
+    const dirs=['tramreloadcontrol-1797640352491','tramreloadreplay-1797642130989']
+      .map(name=>join(process.env.SOP_R1194A,name,'trial'));
+    const r=diagnoseTram(dirs[1]);
+    assert.equal(r.role,'replay');
+    assert.deepEqual(r.failures,[]);
+    assert.equal(r.checks['before-fourth-doors'].tick,20437);
+    assert.equal(r.checks['before-fifth-doors'].tick,25324);
+    assert.deepEqual(r.checks['restored-sync'],{epoch:2,published:1024,draws:13128155});
+    for(const dir of dirs){
+      const early=JSON.parse(readFileSync(join(dir,'..','bench-reloaded.json'),'utf8'));
+      assert.equal(early.replay_startup.ready,false);
+      assert.equal(early.replay_startup.published,1);
+    }
+    const pair=compareTram(...dirs);
+    assert.equal(pair.checkedThrough,'end');
+    assert.equal(pair.paid,474);
+    assert.equal(pair.stops.length,5);
+  });
