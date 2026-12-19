@@ -1,5 +1,19 @@
 # Rust engine port: remaining-stage ledger
 
+## R1219 Trace the Letná detachment and Ve Smečkách queue, share scatter work and retire stale taxi controls (19 Dec 2026)
+
+R1218A 8c61b165c SHA256 b3b7fb0af7c797e1a3aa131834e08d9e61f14b30b8ac0a432530edb4d283222d. L1 receipts in .codex-attachments/r1218a-playable-batch on beta-1fc762a18d6a. railowners-1797688184027 (133.973 s) arrived from Vršovice at hlavní t425 then C Muzeum t600, wallet 9954 and 6.94 m walking by t794. Civilian hold t330 from 61.588 to 87.470 s, 27 requested regions. 44 distinct sampled tile loads, no repeats or logged cancellation during that hold. [63,63] g156 and [58,64] g161 remained through the hold. Five later stale results need attribution. R1216A versus R1218A start collider counts 17 vs 6. Same sampled t330 session draws 76978 but region 11 differed. R1217A had 32 regions. No matched speed comparison.
+
+Ve Smečkách L1 smeckylimit-1797688329349 (182.608 s) and smeckyjam-1797688837200 (190.533 s) both failed Coming vs Waiting t11033. Both t233 seed 11 state 187113946 after 223052 draws, different from R1215A 798660267 after 223068. Cab 58:2 behind mini 8:1 and MPV 27:1 on 2249406271>4775780450>0. Every MPV sample t871–935 and separately t1014–1078 selected foreground CarKey(2), room false. At t1046 the latter first targeted below 0.3 m/s, gap 1.832362 m, target 10.697877 to 0.299126, unchanged through signals and physical limit. This agrees with ce295e034 traffic.ts 717–721,779–784,862–875 for the observed gap and room. Earliest differing lane constraints and car placement remain unknown. Compare the actual passing bounds before classifying persistent blockage.
+
+L1 letnasolve-1797688520892 (121.026 s) failed paid arrival. Controlled 73:2 at sequence 6133 went loose at 6134 with explicit detachment by tram 133 part 2, closing 1.30365 m/s. The 6137 contact is later. t6136 Riding with absent agent after 60.002 m, t6137 still Riding, t6138 Off with crash notice and unchanged 10000. Free cancellation matches ce295e034 taxi.ts 372–384. No matched approach or TS solve to explain contact. Separate from R1214A manual exit, Ve Smečkách pickup and earlier unmatched accidents.
+
+e98f2ed3c publishes pending boarding, routing and exit status, withdrawing unavailable touch actions before drawing and hit publication. Until traffic accepts a seat the host can redraw after input with no simulation step, unlike synchronous Source boarding. Retest the actual redraw and controls on both views and devices.
+
+5f959e5ac shares the ordered walk index and unfiltered exits for successive scatter choices within one immutable graph borrow. Existing suspended cursors own their selection across a yield. A new advance snapshots updated exits. New test checks shared allocation, release, and old versus connected neighbours. Support and all RNG selections still required. Recheck t330 latency, generation sequence and post-arrival simulation. No attribution of the entire stall to index copying.
+
+Three selected core tests, 32 native tests, native strict Clippy, shared wasm32 check and 221 offline checks passed. 813396f34 separates retained routes from diagnostic queries. 0fb8425de requires actual initial collider counts across paired runners and monitors. Generate fresh locks for future comparisons. Prior mismatches and negative replays remain excluded. No new L3 or L4 completion, promotion or forecast from unmatched timings.
+
 ## R1218 Preserve paid transfer tickets and bound the queue and contact diagnostics (19 Dec 2026)
 
 R1218 implementation 63e798b5a, offline diagnostics 9a8ca7908. No optimized R1218 player built yet. 28 native streaming and memory tests, strict native Clippy, shared wasm32 check and 220 offline checks passed. R1209A T15 first unfocused t10915 and failed reload t26197 remain separate. input_focused was the first blocked gate. Focus cause unresolved. No replay continuation or timing credit.
