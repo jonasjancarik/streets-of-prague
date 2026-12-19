@@ -816,21 +816,72 @@ mod connector_tests {
         }
     }
 
-    #[test]
-    fn recipient_interior_step_blocks_both_axes_despite_clear_waypoint_probe() {
-        use sop_core::network::{WalkGraph, project};
-
-        // R1201A delivery-1797654013545 path2, revision 40. Reconstruct
-        // the two legs at the recorded turn. Only wall 1565, ordinal 3,
-        // tile (51,57) is present on otherwise flat, open test ground.
+    fn recipient_street() -> Street {
+        // Tile (51,57), wall 1565, ordinal 3 on otherwise open ground.
         let footprint: [f64; 8] = [
             -4489.074499841685, -1343.631407352461, -4490.9851190790505, -1343.4035181828363,
             0.06869261498000413, 0.5759178106702456, 16.08867925522643, 16.587116755226432,
         ];
-        let street = Street {
+        Street {
             doorstep: Some(sop_world::building_close::Step { authored: footprint.map(|v| v as f32) }),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn recipient_walk_slides_along_step_before_both_axes_stop() {
+        use sop_core::{driving::Controls, player::Walker, support::Support};
+
+        // R1202A parcelaxis-1797655799388, settled-653 through settled-657.
+        // Reproduce the post-tick probes on the isolated flight. They don't
+        // identify an owner in the full world or exercise escape handling.
+        let mut walker = Walker {
+            x: -4490.41185937176, y: 1342.484671383941,
+            h: 2.72735410202259, speed: 7.499999999999998,
+            ..Default::default()
         };
+        let mut street = recipient_street();
+        let mut support = Support::default();
+        support.level = Some(0);
+        let y = 1342.534983008901;
+        let next_y = 1342.585294633861;
+        for (tick, height, attempted_x, attempted_y, stopped) in [
+            (654, 16.121284455542366, -4490.526287254699, y, [false, false]),
+            (655, 16.118735146478855, -4490.640715137638, next_y, [false, true]),
+            (656, 16.1161858374154, -4490.755143020577, next_y, [false, true]),
+            (657, 16.1161858374154, -4490.8695709035155, next_y, [true, true]),
+        ] {
+            street.rise = height;
+            support.height = Some(height);
+            let view = support.view(&street);
+            let settled_x = if stopped[0] { walker.x } else { attempted_x };
+            let attempts = [[attempted_x, walker.y], [settled_x, attempted_y]];
+            let axis = Cell::new(0);
+            walker.update(1. / 60., Controls { throttle: 1., run: true, ..Default::default() }, 1., |px, py| {
+                let i = axis.get();
+                axis.set(i + 1);
+                assert_eq!([px, py], attempts[i], "tick {tick} axis {i}");
+                street.cells.borrow_mut().clear();
+                let blocked = view.walker_stencil(px, py);
+                assert_eq!(blocked, stopped[i], "tick {tick} axis {i}");
+                if blocked {
+                    let cells = street.cells.borrow();
+                    assert_eq!(cells.len(), 4);
+                    assert_eq!(cells[3], [px, py + 0.3]);
+                }
+                blocked
+            });
+            assert_eq!(axis.get(), 2);
+            assert_eq!([walker.x, walker.y], [settled_x, y], "tick {tick}");
+        }
+    }
+
+    #[test]
+    fn recipient_interior_step_blocks_both_axes_despite_clear_waypoint_probe() {
+        use sop_core::network::{WalkGraph, project};
+
+        // R1201A delivery-1797654013545 path2, revision 40.
+        let street = recipient_street();
         let points = [
             [-4478.575741894992, 1292.5437002295878], [-4485.31, 1328.99],
             [-4487.53, 1341.71], [-4494.95, 1344.48], [-4497.87, 1355.94],
