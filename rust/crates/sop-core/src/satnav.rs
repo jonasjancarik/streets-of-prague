@@ -436,6 +436,73 @@ mod tests {
             &mut |_| -> Result<Option<Way>, NetworkError> { panic!("unexpected replan") }).unwrap()
     }
 
+    fn west_points() -> Vec<Point> {
+        let mut west = vec![
+            [-4496.956601047202, 1270.4587135792167],
+            [-4491.9, 1243.83], [-4483.15, 1184.3], [-4480.85, 1184.66],
+            [-4475.55, 1185.53], [-4470.47, 1186.37],
+        ];
+        west.extend_from_slice(&PATH[3..]);
+        west
+    }
+
+    #[test]
+    fn west_connector_retries_while_stationary_but_not_after_rejoining() {
+        // R1195A footatomiccontrol and footatomicreplay both retained the
+        // east line. These are hypothetical samples on the separately
+        // queried west geometry, not evidence that the connector is clear.
+        let west = west_points();
+        let delta = [west[0][0] - DOOR[0], west[0][1] - DOOR[1]];
+        let gap = delta[0].hypot(delta[1]);
+        assert!((gap - 22.120755675588697).abs() < 1e-8);
+        let dt = 1. / 60.;
+        for advancing in [false, true] {
+            let mut s = State::default();
+            s.pick(Some(goal(PIN)));
+            let mut requests = Vec::new();
+            for tick in 0..=273 {
+                let fraction = if advancing { (f64::from(tick) * 6. * dt / gap).min(1.) } else { 0. };
+                let me = [DOOR[0] + fraction * delta[0], DOOR[1] + fraction * delta[1]];
+                let arrival = s.update(dt, Mode::Walking(spot(me)), me, None, Contact::None, 1,
+                    &mut |request| {
+                        let Request::Walk { from, goal } = request else { panic!("expected walk") };
+                        assert_eq!(([from.x, from.y], goal), (me, PIN));
+                        requests.push(tick);
+                        Ok::<_, NetworkError>(Some(andel_way_from(me, &west, true)))
+                    }).unwrap();
+                assert_eq!(arrival, None);
+                assert_eq!(s.target().unwrap().point, PIN);
+                let way = s.drawn().unwrap();
+                assert!(way.reached() && !way.nearest_path());
+                assert!((way.line().length() - 195.3319316198525).abs() < 1e-8);
+                if tick == 90 {
+                    // Repeated binary64 subtraction leaves a positive
+                    // remainder at 90 ticks, just as in Source walkTo.
+                    assert!(s.off > 0.8 && s.wait() > 0. && s.wait() < 1e-12);
+                }
+                if tick == 91 {
+                    assert_eq!((s.off, s.wait()), (0., 1.5));
+                }
+                if advancing && (tick == 151 || tick == 152) {
+                    let projection = project(way.line(), me[0], me[1], -12., 32.);
+                    assert!(s.wait() > 0.);
+                    if tick == 151 {
+                        assert!(projection.d > 7. && s.off > 0.8);
+                    } else {
+                        assert!(projection.d <= 7.);
+                        assert_eq!(s.off, 0.);
+                    }
+                }
+            }
+            if advancing {
+                assert_eq!(requests, [0, 91]);
+                assert!(s.wait() < 0. && s.off == 0.);
+            } else {
+                assert_eq!(requests, [0, 91, 182, 273]);
+            }
+        }
+    }
+
     #[test]
     fn andel_fresh_west_query_does_not_replace_retained_east_guidance() {
         use crate::{network::WalkGraph, routing::{TurnKind, WalkingSearch, WalkingStep}};
@@ -461,12 +528,7 @@ mod tests {
             assert_eq!(way.line().pts().len(), points.len() + 1);
             Way::Walk(way)
         }
-        let mut west = vec![
-            [-4496.956601047202, 1270.4587135792167],
-            [-4491.9, 1243.83], [-4483.15, 1184.3], [-4480.85, 1184.66],
-            [-4475.55, 1185.53], [-4470.47, 1186.37],
-        ];
-        west.extend_from_slice(&PATH[3..]);
+        let west = west_points();
         let west_query = || query(DOOR, &west, &[0, 2, 6, 9, 13, 14]);
         let mut state = walking_state(query(START, &PATH, &[0, 6, 10, 11]));
         let dt = 1. / 60.;
