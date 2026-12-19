@@ -922,6 +922,74 @@ mod connector_tests {
 
 
     #[test]
+    fn recipient_fresh_projection_rejects_four_starts_before_partial_slide() {
+        use sop_core::{driving::Controls, network::WalkGraph, player::Walker, support::Support};
+
+        // R1202A parcelaxis settled-664, revision 40. Five closest projections
+        // in beta tile (51,57), ordered by distance for this isolated query.
+        // The live path3 starts at pickup, not here. Neither fixture models
+        // all support between the stalled walker and the projected start.
+        let from = [-4490.755143020577, 1342.534983008901];
+        let mut graph = WalkGraph::default();
+        let footway = |u: &str, v: &str, pts: &[Point]| {
+            let mut raw = edge(u, v, pts);
+            raw.id = format!("{u}>{v}>0");
+            raw.width = 3.;
+            raw
+        };
+        let _batch = graph.add_batch(vec![
+            footway("10348380300", "13100295710", &[
+                [-4498.51, 1357.91], [-4497.87, 1355.94], RECIPIENT_LEG[1], RECIPIENT_LEG[0],
+                [-4485.31, 1328.99], [-4470.07, 1246.51], [-4477.65, 1244.8], [-4468.57, 1186.66],
+            ]),
+            footway("10348380300", "10348380303", &[
+                [-4498.51, 1357.91], [-4474.6, 1360.63], [-4445.3, 1363.67], [-4422.28, 1365.93],
+            ]),
+            footway("5204179842", "10348380300", &[[-4500.82, 1356.1], [-4498.51, 1357.91]]),
+            footway("5204179842", "13089007923", &[
+                [-4500.82, 1356.1], [-4505.27, 1355.46], [-4510.46, 1354.38],
+            ]),
+            footway("3974466850", "13089007922", &[[-4509.24, 1335.24], [-4512.84, 1353.94]]),
+        ]).unwrap();
+
+        // Wall 3939 belongs to the earlier obstruction and cannot explain
+        // rejection here. Wall 1565 catches two centres, then two negative
+        // shoulders at the same endpoint on distinct edges.
+        let control = wall_3939();
+        let (_, near) = graph.nearest(graph.edges(), from, Some(0), 30., |a, b, _| {
+            access(&control, (a, b)).unwrap()
+        }).unwrap().unwrap();
+        assert!((near.d - 0.3550766709571189).abs() < 1e-8);
+        let street = recipient_street();
+        let mut probes = Vec::new();
+        let (start, hit) = graph.nearest(graph.edges(), from, Some(0), 30., |a, b, level| {
+            assert_eq!(level, 0);
+            street.cells.borrow_mut().clear();
+            let clear = access(&street, (a, b)).unwrap();
+            probes.push((street.cells.borrow().len(), clear));
+            clear
+        }).unwrap().unwrap();
+        assert_eq!(probes, [(1, false), (1, false), (3, false), (3, false), (147, true)]);
+        assert_eq!(start.raw().id, "3974466850>13089007922>0");
+        assert!((hit.d - 19.530615330709132).abs() < 1e-8);
+
+        // A clear connector is not proof of an unobstructed first stride.
+        // At this heading X still fails, but Y can move away from the step.
+        let q = start.path().at(hit.s);
+        let mut walker = Walker {
+            x: from[0], y: from[1], h: (q.y - from[1]).atan2(q.x - from[0]),
+            speed: 7.5, ..Default::default()
+        };
+        let support = Support::default();
+        let view = support.view(&street);
+        let controls = Controls { throttle: 1., run: true, ..Default::default() };
+        walker.update(1. / 60., controls, 1., |x, y| view.walker_stencil(x, y));
+        assert_eq!(walker.x, from[0]);
+        assert!((walker.y - 1342.511352739502).abs() < 1e-8);
+    }
+
+
+    #[test]
     fn recipient_interior_step_blocks_both_axes_despite_clear_waypoint_probe() {
         use sop_core::network::{WalkGraph, project};
 
