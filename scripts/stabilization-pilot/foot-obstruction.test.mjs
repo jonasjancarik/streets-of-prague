@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {auditObstruction,recoveryStudy,walkGround,decideRecovery,verifyRecoveryTape,auditRecovery,reselectionFailures} from './foot-obstruction.mjs';
+import {auditObstruction,recoveryStudy,walkGround,decideRecovery,verifyRecoveryTape,auditRecovery,reselectionFailures,walkingStop} from './foot-obstruction.mjs';
 
 const root=process.env.SOP_R1195A;
 const pair=['footatomiccontrol-1797644749960','footatomicreplay-1797644857442'];
@@ -294,3 +294,42 @@ test('reject detached failures, missing owner evidence, duplicate costs and chan
     assert.throws(()=>reselectionFailures(eligible(),[dir],read),undefined,String(mutate));
   }
 });
+
+test('helper combined budget distinguishes deadline, step cap and separate stall assertion',()=>{
+  const bounded='bounded ordinary walking approach exhausted';
+  assert.equal(walkingStop(bounded,2327,7200,122914),'120 s walking deadline');
+  assert.equal(walkingStop(bounded,7200,7200,119999),'step limit');
+  assert.equal(walkingStop(bounded,7200,7200,120000),'step limit reached, deadline also possible');
+  assert.equal(walkingStop('actual walking route is obstructed',405,7200,120000),'helper no-progress assertion');
+  assert.equal(walkingStop('other',405,7200,120000),'other walking failure');
+  assert.throws(()=>walkingStop(bounded,2327,7200,119999));
+  assert.throws(()=>walkingStop(bounded,2327,7200,null));
+});
+
+test('one consumed warmwest continuation ran out of wall time while moving, without arrival',
+  {skip:!groundRoot},()=>{
+    const r=auditRecovery(join(groundRoot,'warmcontrol-1797651386905'),join(groundRoot,'warmwest-1797651491056'));
+    assert.equal(r.reason,'120 s walking deadline');
+    assert(r.exhausted&&r.decision.consumed&&r.attempts===1&&!r.recovered&&!r.qualified);
+    assert.equal(r.original,'obstructed without arrival');
+    assert.equal(r.matchedThrough,164);
+    assert.equal(r.continuedThrough,2327);
+    const {progress:p,holds:h,limits:l,timingMs:t}=r;
+    assert.deepEqual([l.helperWallMs,l.steps,l.maxSteps],[122914,2327,7200]);
+    assert(Math.abs(l.simulationSeconds-2327/60)<1e-8);
+    assert.deepEqual([p.firstMove,p.lastMove.tick,p.stationaryTail,p.arrivals],[165,2327,0,0]);
+    assert.deepEqual([p.lastBatch.from,p.lastBatch.to],[2267,2327]);
+    assert(p.lastBatch.metres>5.68&&p.lastMove.metres>.099);
+    assert.equal(p.directMetres,61.84290676326594);
+    assert.equal(p.liveLineMetres,67.98105976223037);
+    assert.deepEqual(h.replay.reasons,{preparing:10});
+    assert.deepEqual(h.continuation.reasons,{preparing:7,ground:10});
+    assert.deepEqual([h.replay.count,h.continuation.count],[10,17]);
+    assert(Math.abs(h.continuation.untilNextEventMs-4030.4978)<1e-6);
+    assert.deepEqual([t.wrapperSetup,t.total,t.telemetryCost],[61911,186531.0286,null]);
+    assert(Math.abs(t.sessionToMatchedStep-10041.7367)<1e-6);
+    assert(Math.abs(t.matchedStepToRejection-113406.5548)<1e-6);
+    assert(t.lastBatchStartSinceWalk<120000&&t.lastStepSinceWalk>120000);
+    assert.equal(t.controlTotal,86192.0401);
+    assert.equal(t.controlAndStudy,t.controlTotal+t.total);
+  });

@@ -305,6 +305,118 @@ export function verifyRecoveryTape(baseline,study,history) {
   return {decision:expected,matchedThrough:164,continuedThrough:frame};
 }
 
+// The helper's check() combines two limits. The no-progress assertion
+// has a separate message and its own per-waypoint best-distance counter.
+export function walkingStop(message,steps,maxSteps,wallMs) {
+  assert([steps,maxSteps,wallMs].every(x=>Number.isSafeInteger(x)&&x>=0)&&maxSteps>0);
+  if(message==='actual walking route is obstructed') return 'helper no-progress assertion';
+  if(message!=='bounded ordinary walking approach exhausted') return 'other walking failure';
+  if(steps>=maxSteps) return wallMs>=120000?'step limit reached, deadline also possible':'step limit';
+  assert(wallMs>=120000,'bounded failure without evidence of either limit');
+  return '120 s walking deadline';
+}
+
+function failedContinuation(dir,tape,proof,baseline) {
+  const {commands,batches,samples,effective,result:r}=tape;
+  const read=name=>readFileSync(join(dir,name),'utf8');
+  const json=name=>JSON.parse(read(name+'.json'));
+  const rows=name=>read(name+'.jsonl').trimEnd().split('\n').map(s=>JSON.parse(s));
+  const events=rows('trial/events'),holds=rows('trial/holds');
+  const summary=json('trial/3-courier-pilot-walk-summary'),failed=json('trial/failed-state');
+  const w=summary.courier_walk,last=w.last_control,final=samples.at(-1),n=failed.satnav;
+  const m=r.metrics,d=r.firstDivergence,end=proof.continuedThrough,cut=proof.matchedThrough;
+  assert(r.completed===false&&r.journeyExercised===false&&!r.gaps.length&&
+    d.stage==='walk'&&d.tick===end&&r.failure.includes(d.message)&&
+    r.marks[3]?.name==='courier-pilot-walk-summary'&&r.marks[3].tick===end&&
+    w.steps===end&&w.batching.steps===end&&last.steps===end&&w.step_allowance.profile==='default_courier'&&
+    w.step_allowance.max_steps===7200,'incomplete walking failure');
+  assert.deepEqual(d.command,commands.at(-1));
+  assert.deepEqual(w.goal,pin.point);
+  assert.deepEqual(n.goal,pin);
+  assert.deepEqual(n.target,{...pin,job:false});
+  assert.deepEqual(summary.satnav,n);
+  assert.deepEqual(summary.game.walker,failed.game.walker);
+  assert.deepEqual(last.after,final.actors.walker.slice(0,2));
+  assert.deepEqual(last.before,samples[end-last.count].actors.walker.slice(0,2));
+  assert.deepEqual(last.after,xy(failed.game.walker));
+  assert.deepEqual(final.rng,failed.random_streams.session);
+  assert.deepEqual(final.world.goal,pin.point);
+  assert(n.arrivals===samples[cut].world.arrivals&&final.world.arrivals===n.arrivals&&
+    n.walking&&n.shown&&n.station>=0&&n.station<=n.length&&Number.isFinite(n.length)&&
+    Math.abs(distance(last.after,pin.point)-n.pin_distance)<1e-8,'missing live remaining distance');
+  const native=failed.trams.time;
+  assert([native.world_steps,native.real_frames,failed.physics.scene.steps,failed.replay_checkpoint.world_steps,
+    m.finalTime.worldSteps,m.finalTime.realFrames,m.completedSteps,m.effectiveFrames].every(x=>x===end)&&
+    native.pending===null&&Math.abs(native.world_time-end/60)<1e-8&&
+    Math.abs(w.batching.game_elapsed_delta_s-native.world_time)<1e-8&&
+    last.clock===final.clock&&final.clock===failed.progress.clock,'different native walking time');
+
+  const actual=rows('actual-commands').filter(x=>x.cmd.op!=='walk_route');
+  const controls=rows('actual-controls');
+  assert(commands.length===m.commands&&events.length===commands.length&&actual.length===commands.length&&
+    batches.length===m.batches&&controls.length===end,'incomplete command or timing tape');
+  for(const [i,e] of events.entries()) {
+    assert(Number.isFinite(e.wall_ms)&&e.wall_ms>=(events[i-1]?.wall_ms??0)&&
+      e.op===commands[i].cmd.op&&same(actual[i].cmd,commands[i].cmd)&&e.tick===actual[i].tick&&
+      e.realFrames===actual[i].frames,'different command event '+i);
+  }
+  for(const [i,e] of effective.entries())
+    assert(same(controls[i],[e.controls,e.rng.draws,e.rng.state]),'different recorded controls '+i);
+  const retry=()=>({count:0,reasons:{},untilNextEventMs:0});
+  const replay=retry(),continuation=retry();
+  let hold=0,split;
+  for(const b of batches) {
+    const e=events[b.command];
+    assert(e.op==='step'&&e.tick===b.worldSteps&&e.completed===b.completed&&e.reason===b.reason&&
+      actual[b.command].completed===b.completed&&actual[b.command].epoch===b.epoch,'different batch timing');
+    if(b.completed&&b.worldSteps===cut) split=e.wall_ms;
+    if(b.completed) continue;
+    const h=holds[hold++],next=events[b.command+1];
+    assert(h.tick===b.worldSteps&&same(h.rng.session,b.rng)&&next.op==='step'&&
+      same(commands[b.command].cmd,commands[b.command+1].cmd),'unbound hold or retry');
+    const costs=b.offset<cut?replay:continuation;
+    costs.count++;
+    costs.reasons[b.reason]=(costs.reasons[b.reason]??0)+1;
+    costs.untilNextEventMs+=next.wall_ms-e.wall_ms;
+  }
+  assert(hold===holds.length&&hold===batches.length-end,'missing hold receipt');
+  let firstMove=null,lastMove=null;
+  for(let i=cut+1;i<=end;i++) {
+    const from=samples[i-1].actors.walker.slice(0,2),to=samples[i].actors.walker.slice(0,2);
+    if(!same(from,to)) {
+      firstMove??=i;
+      lastMove={tick:i,from,to,metres:distance(from,to)};
+    }
+  }
+  const measurement=json('measurement'),setup=json('setupTime').elapsed;
+  const walk=r.stages.find(x=>x.name==='walk').wall_ms,finalEvent=events.at(-1).wall_ms;
+  const ordered=xs=>xs.every((x,i)=>Number.isFinite(x)&&x>=(xs[i-1]??0));
+  assert(measurement.completedFrames===end&&measurement.scenario==='foot'&&
+    ordered([measurement.readyMs,setup,measurement.doneMs,measurement.elapsed])&&
+    ordered([m.setup_ms,walk,split,finalEvent,d.observed_ms,m.wall_ms])&&
+    Math.abs(m.wall_ms-m.runtime_ms-m.setup_ms)<1e-6,'inconsistent phase timing');
+  const control=JSON.parse(readFileSync(join(baseline,'measurement.json'),'utf8'));
+  assert(control.scenario==='foot'&&control.completedFrames===405&&
+    ordered([control.readyMs,control.doneMs,control.elapsed]),'missing failed control timing');
+  const batchStart=events.find(e=>e.op==='step'&&e.completed===1&&e.tick===end-last.count);
+  assert(batchStart&&batchStart.wall_ms>=walk&&batchStart.wall_ms<=finalEvent,'missing last batch boundary');
+  const reason=walkingStop(d.message,end,w.step_allowance.max_steps,w.batching.wall_ms);
+  return {reason,attempts:1,exhausted:true,decision:proof.decision,
+    progress:{firstMove,lastMove,stationaryTail:end-(lastMove?.tick??cut),directMetres:n.pin_distance,
+      liveLineMetres:n.length-n.station,station:n.station,liveLength:n.length,arrivals:n.arrivals,
+      lastBatch:{from:end-last.count,to:end,metres:distance(last.before,last.after)}},
+    limits:{helperWallMs:w.batching.wall_ms,deadlineMs:120000,steps:end,maxSteps:w.step_allowance.max_steps,
+      simulationSeconds:native.world_time},holds:{replay,continuation},
+    timingMs:{wrapperSetup:setup,ownerReady:measurement.readyMs,sessionSetup:m.setup_ms,
+      lastBatchStartSinceWalk:batchStart.wall_ms-walk,lastStepSinceWalk:finalEvent-walk,
+      controlTotal:control.elapsed,controlAndStudy:control.elapsed+measurement.elapsed,
+      sessionToWalk:walk,sessionToMatchedStep:split,walkToMatchedStep:split-walk,
+      matchedStepToLastStep:finalEvent-split,matchedStepToRejection:d.observed_ms-split,
+      sessionTotal:m.wall_ms,ownerDone:measurement.doneMs,total:measurement.elapsed,
+      teardown:measurement.elapsed-measurement.doneMs,telemetryCost:null},
+    timingLimits:'Owner and session clocks have separate origins. Retry intervals include processing and the next reply. No matched telemetry-off control.'};
+}
+
 export function auditRecovery(baseline,dir) {
   const report={diagnosticOnly:true,qualified:false,original:'unverified',recovered:false};
   try {
@@ -318,7 +430,7 @@ export function auditRecovery(baseline,dir) {
     const proof=verifyRecoveryTape(a,b,history);
     report.matchedThrough=proof.matchedThrough;
     report.continuedThrough=proof.continuedThrough;
-    assert(b.result.completed===true,'recovery journey failed');
+    if(b.result.completed===false) return {...report,...failedContinuation(dir,b,proof,baseline)};
     const recovered=diagnoseFoot(dir),original=diagnoseFoot(baseline);
     assert.equal(recovered.initial,original.initial,'different initial state');
     assert.deepEqual(recovered.preJunction,original.preJunction);
