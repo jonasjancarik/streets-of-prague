@@ -98,7 +98,11 @@ export function verifyTape(commands,rows,measurement,outer,initial) {
 }
 
 function receipt(dir) {
-  const get=n=>load(join(dir,n+'.json')),pilot=existsSync(join(dir,'trial/result.json'));
+  const get=(n,optional=false)=>{
+    const path=join(dir,n+'.json');
+    return optional&&!existsSync(path)?undefined:load(path);
+  };
+  const pilot=existsSync(join(dir,'trial/result.json'));
   assert(pilot!==existsSync(join(dir,'comparison.json')),'missing or ambiguous runner');
   const runner=pilot?'pilot':'original',r=get(pilot?'trial/result':'comparison'),c=r.config;
   const initial=get(pilot?'trial/0-initial':'live'),owner=get('owner'),launch=get('beta-launch');
@@ -124,7 +128,44 @@ function receipt(dir) {
 const stages={foot:['selected','walking','arrival'],tram:['driver','active','saved','reloaded'],
   taxi:['called','kerb','approach','seated','choice','terminal','exit','walk']};
 
+// Only auditPair may inspect a historical endpoint without the live prior
+// step. The ordinary adapter must always produce a verified transition.
+const historicalAudit=Symbol('historical audit');
+export function journeyStages(get,runner,scenario,route,rows,commands,epoch,mode) {
+  assert(['pilot','original'].includes(runner));
+  const journey=Object.fromEntries(stages[scenario].map(k=>[k,get('bench-'+k)]));
+  if(scenario==='tram') {
+    journey.stops=route.stops.map((_,i)=>get(runner==='pilot'?
+      'trial/'+(i+5)+'-tram-shift-stop-'+(i+1):'tram-shift-stop-'+(i+1)));
+  }
+  if(scenario==='foot') {
+    const previous=get('bench-previous',true);
+    if(previous===undefined&&mode===historicalAudit) return journey;
+    assert(previous,'missing previous live foot step');
+    journey.previous=previous;
+  }
+  const proof=checkJourney(scenario,journey,route,rows);
+  if(scenario==='foot') {
+    const {tick}=proof.decision;
+    assert(epoch===proof.decision.epoch,'different arrival epoch');
+    // Match the final two completed native commands, including their order.
+    // Later read-only monitor requests cannot fill either position.
+    const last=commands.findLastIndex(x=>x.completed>0);
+    for(const delta of [1,0]) {
+      const row=commands[last-delta];
+      assert(row?.cmd.op==='step'&&row.cmd.count===1&&row.cmd.dt===1/60&&
+        row.completed===1&&row.epoch===epoch&&row.tick===tick-delta&&row.frames===tick-delta,
+        'missing adjacent arrival commands');
+    }
+  }
+  return journey;
+}
+
 export function adapt(dir,inputs,route,mapSha256) {
+  return collect(dir,inputs,route,mapSha256);
+}
+
+function collect(dir,inputs,route,mapSha256,mode) {
   dir=realpathSync(dir);
   const {get,initial,identity,r,c,runner}=receipt(dir);
   const outer=get('result'),measurement=get('measurement'),ready=get('bench-ready');
@@ -140,7 +181,7 @@ export function adapt(dir,inputs,route,mapSha256) {
     !ready.save.busy && ready.trams.time.real_frames===0,'unproven monitor readiness');
   const protocol=protocolFor(c,route,inputs,mapSha256);
   const trace=join(dir,'actual-controls.jsonl'),commands=join(dir,'actual-commands.jsonl');
-  const rows=lines(trace),coverage=verifyTape(lines(commands),rows,measurement,outer,initial);
+  const rows=lines(trace),requests=lines(commands),coverage=verifyTape(requests,rows,measurement,outer,initial);
   if(runner==='pilot') {
     assert(!r.gaps?.length && r.metrics.completedSteps===rows.length,'pilot tape gap');
     const tape=lines(join(dir,'trial/effective.jsonl'));
@@ -150,12 +191,7 @@ export function adapt(dir,inputs,route,mapSha256) {
       assert.deepEqual([controls,rng.draws,rng.state],rows[i],'pilot row '+i);
     });
   }
-  const journey=Object.fromEntries(stages[c.pilot].map(k=>[k,get('bench-'+k)]));
-  if(c.pilot==='tram') {
-    journey.stops=route.stops.map((_,i)=>get(runner==='pilot'?
-      'trial/'+(i+5)+'-tram-shift-stop-'+(i+1):'tram-shift-stop-'+(i+1)));
-  }
-  checkJourney(c.pilot,journey,route);
+  const journey=journeyStages(get,runner,c.pilot,route,rows,requests,initial.pause_menu.scene_epoch,mode);
   if(c.pilot==='tram') {
     const tram=journey.driver.trams.runtime;
     assert.equal(tram.actors.find(a=>a.id===tram.vehicle)?.line,route.line,'tram line mismatch');
@@ -213,20 +249,24 @@ export function auditPair(planFile,pair) {
   const attempts=specs.map(spec=>{
     const dir=resolve(base,spec.dir),file=resolve(base,spec.evidence),ev=load(file);
     const inputs=load(file.replace(/\.json$/,'-inputs.json'));
-    const a=adapt(dir,inputs,ev.protocol.route,ev.protocol.mapSha256);
+    const a=collect(dir,inputs,ev.protocol.route,ev.protocol.mapSha256,historicalAudit);
     assert.equal(a.provenance.runner,spec.runner);
     assert.equal(realpathSync(resolve(base,ev.trace)),realpathSync(a.trace),'different trace file');
     for(const k of ['protocol','timing','fullTrace','completedFrames','journey'])
       assert(same(a[k],ev[k]),'inconsistent historical '+k);
     const attempt=readAttempt(spec,base);
-    assert(attempt.completed&&!attempt.problems.length,attempt.problems.join(', '));
+    if(attempt.scenario==='foot'&&!Object.hasOwn(a.journey,'previous')) {
+      assert(attempt.reportedComplete&&!attempt.failed&&!attempt.completed,'expected an unverified historical endpoint');
+      assert.deepEqual(attempt.problems,['gates: missing previous live foot step','full journey not verified']);
+    } else assert(attempt.completed&&!attempt.problems.length,attempt.problems.join(', '));
     assert.equal(a.provenance.identity.scene,attempt.conditions.scene);
     return attempt;
   });
   const reasons=differences(attempts[0].conditions,attempts[1].conditions).map(k=>'different '+k);
+  for(const a of attempts) if(!a.completed) reasons.push(a.runner+' '+a.problems[0]);
   return {pair,qualification:false,preflightVerified:false,reasons,
     attempts:attempts.map(a=>({runner:a.runner,frames:a.observedFrames,scene:a.conditions.scene,
-      times:a.times,verified:a.completed}))};
+      times:a.times,reportedComplete:a.reportedComplete,arrival:a.reportedArrival,problems:a.problems,verified:a.completed}))};
 }
 
 function cli([mode,file,...args]) {

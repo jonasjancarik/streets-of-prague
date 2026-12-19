@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { auditPair, matchLock, protocolFor, verifyTape } from './preflight.mjs';
+import { auditPair, journeyStages, matchLock, protocolFor, verifyTape } from './preflight.mjs';
 
 const config={pilot:'foot',start:'7',destination:'Test'};
 const route={start:'7',name:'Test',point:[1,2]};
@@ -62,16 +62,80 @@ test('external counts include retries once and never use accelerated world steps
 });
 
 const root=process.env.SOP_R1180A;
-test('historical foot controls, inputs, gates and monitor timings agree but scenes differ',
+test('historical foot frames and scenes remain visible without prior-step proof',
   {skip:!root},()=>{
     const file=join(root,'measurement-1797624938095','plan.json');
     for(const [pair,expected] of [['foot2',[2964,2964]],['foot3',[2964,3024]],['foot4',[2965,3023]]]) {
       const report=auditPair(file,pair);
-      assert.deepEqual(report.reasons,['different scene']);
+      assert.deepEqual(report.reasons,['different scene',...report.attempts.map(a=>a.runner+' gates: missing previous live foot step')]);
       assert.deepEqual(report.attempts.map(a=>a.frames),expected);
-      assert(report.attempts.every(a=>a.verified));
+      assert.notEqual(report.attempts[0].scene,report.attempts[1].scene);
+      for(const a of report.attempts){
+        assert(a.reportedComplete&&!a.verified&&a.times.journey>0&&a.times.wall>a.times.journey);
+        assert.deepEqual(a.arrival,{event:'picked',count:1,verified:false});
+        assert.deepEqual(a.problems,['gates: missing previous live foot step','full journey not verified']);
+      }
       assert.equal(report.preflightVerified,false);
       assert.equal(report.qualification,false);
     }
     assert.throws(()=>auditPair(file,'foot1'));
   });
+
+// Separate synthetic monitor receipts for both roles. The lock and the
+// benchmark still own launch equivalence and timing eligibility respectively.
+function footFixture() {
+  const pause_menu={scene_epoch:1},pin={name:route.name,point:route.point};
+  const rows=Array.from({length:3},()=>[{throttle:1},0,11]);
+  const commands=rows.map((_,i)=>({cmd:{op:'step',dt:1/60,count:1},completed:1,
+    frames:i+1,tick:i+1,epoch:1,at:10+i}));
+  function step(t,x){
+    return {pause_menu,physics:{scene:{epoch:1,steps:t}},navigation:{revision:7},
+      trams:{time:{world_steps:t,real_frames:t,pending:null}},progress:{clock:133200+t/60},
+      random_streams:{session:{seed:11,state:11,draws:0}},
+      batch:{requested:1,completed:1,dt:1/60,reason:'complete',controls_draws_state:[structuredClone(rows[t-1])]},
+      game:{driving:false,paused:false,walker:{x,y:2,flight:null},boarding:{play:null}},
+      satnav:{plans:2,revision:7,walking:true,driving:false,hold:null}};
+  }
+  const previous=step(2,4.1),arrival=step(3,4);
+  Object.assign(previous.satnav,{arrivals:0,goal:pin,target:{...pin,job:false},station:90,length:100,
+    shown:true,walking_search:false,nearest_path:false,reached:true,pin_distance:3.1});
+  Object.assign(arrival.satnav,{arrivals:1,last_arrival:'picked',goal:null,target:null,arrival_notice:null});
+  arrival.batch.post_tick_foot_probes={from:[4.1,2],to:[4,2]};
+  return {commands,rows,files:{
+    'bench-selected':{navigation_map:{selected:pin},satnav:{plans:1,arrivals:0},pause_menu,trams:{time:{world_steps:0}}},
+    'bench-walking':{game:{driving:false,walker:{x:100,y:2}},pause_menu,trams:{time:{world_steps:0}},
+      satnav:{plans:2,goal:pin,walking:true,shown:true,arrivals:0}},
+    'bench-previous':previous,'bench-arrival':arrival}};
+}
+function collectFoot(role,{commands,rows,files}){
+  const {measurement,outer,initial}=fixture();
+  verifyTape(commands,rows,{...measurement,completedFrames:3},outer,initial);
+  return journeyStages((key,optional)=>{
+    if(optional)assert.equal(key,'bench-previous');
+    return files[key];
+  },role,'foot',route,rows,commands,1);
+}
+test('both adapters retain matching adjacent live steps with aligned commands and controls',()=>{
+  const left=footFixture(),right=footFixture();
+  const original=collectFoot('original',left),pilot=collectFoot('pilot',right);
+  assert.deepEqual(original,pilot);
+  assert.equal(original.previous,left.files['bench-previous']);
+  assert.equal(pilot.previous,right.files['bench-previous']);
+  assert.notEqual(original.previous,pilot.previous);
+});
+test('neither role can substitute a nearest route, a missing step or a different command',()=>{
+  for(const role of ['original','pilot'])for(const change of [
+    f=>delete f.files['bench-previous'],f=>f.files['bench-previous']=null,
+    f=>f.files['bench-previous'].trams.time.world_steps--,
+    f=>f.files['bench-previous'].satnav.nearest_path=true,
+    f=>delete f.files['bench-previous'].satnav.nearest_path,
+    f=>f.files['bench-previous'].satnav.station=88,
+    f=>f.files['bench-arrival'].satnav.last_arrival='nearest_footpath',
+    f=>f.rows[1][0].throttle=.5,
+    f=>f.commands[1].tick--,
+    f=>f.commands.splice(2,0,{cmd:{op:'step',dt:1/60,count:1},at:11,epoch:1,tick:2,frames:2,completed:0})
+  ]){
+    const f=footFixture();change(f);
+    assert.throws(()=>collectFoot(role,f),undefined,role+' '+String(change));
+  }
+});
