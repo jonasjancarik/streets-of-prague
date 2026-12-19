@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
+import {boundary} from './oracle.mjs';
 import {diagnoseFoot,navigationObservation,obstructionSteering,blockedSegment,pickedArrival,insidePickedRadius,
   junctionProof,junctionQuery,freshRoute,arrivalTransition,compareFootFailures,compareFoot,compareFootTapes,distinctFootLaunches} from './foot-checkpoint.mjs';
 
@@ -600,3 +601,42 @@ test('only an observed incoming mismatch and its bound immediate reply prove ref
     assert.throws(()=>withDecisions(dir,[bad]));
   }
 });
+
+test('R1195A matching unfocused startup or junction observations cannot prove L2 input ownership',
+  {skip:!atomic},()=>{
+    const a=frozen(),b=join(atomic,'footatomicreplay-1797644857442');
+    // Mutate both trials in memory, rebinding the initial public checkpoint.
+    // Tape equality and matching pointer hashes alone cannot establish focus.
+    function run(tick,change,both=true) {
+      const values=new Map();
+      for(const dir of both?[a,b]:[b]){
+        const key=tick?'junction-'+tick:'trial/0-initial',s=saved(dir,key);
+        change(s);
+        values.set(join(dir,key+'.json'),JSON.stringify(s));
+        if(!tick){
+          const result=saved(dir,'trial/result');
+          result.marks[0].groups=boundary('initial',s,[],[]).groups;
+          values.set(join(dir,'trial/result.json'),JSON.stringify(result));
+          values.set(join(dir,'trial/boundaries.jsonl'),result.marks.map(m=>JSON.stringify(m)).join('\n'));
+        }
+      }
+      return compareFootFailures(a,b,path=>values.get(path)??readFileSync(path,'utf8'));
+    }
+    for(const [tick,change,both] of [
+      [0,s=>s.pointer_ui.focused=false],[0,s=>s.gamepad.using=true],
+      [0,s=>delete s.replay_checkpoint.input_owner],[160,s=>s.pointer_ui.focused=false],
+      [345,s=>s.pointer_ui.focused=false],[375,s=>delete s.pointer_ui.focused],
+      [405,s=>s.pointer_ui.pressed=true,false],[345,s=>s.pointer_ui.panel='busy'],
+      [375,s=>s.gamepad.using=true],[405,s=>s.start_screen.open=true],
+      [405,s=>delete s.replay_checkpoint.input_owner],[345,s=>s.replay_checkpoint.pending_input=true]
+    ]){
+      const r=run(tick,change,both);
+      assert(!r.reproduced&&!r.qualified&&!r.arrived,'accepted '+tick+' '+change);
+      assert.equal(r.common.effective,405);
+      assert.match(r.detail,/input owner/);
+    }
+    // The underlying physical trajectory remains independently observable.
+    const axes=lines(a,'axes'),samples=lines(a,'trial/source');
+    const observed=blockedSegment(axes,samples,axes.at(-1).revision,samples[0].world.arrivals);
+    assert.deepEqual([observed.lastMoving.tick,observed.firstBoth,observed.stationary],[162,163,243]);
+  });

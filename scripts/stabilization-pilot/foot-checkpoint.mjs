@@ -18,6 +18,16 @@ const foot=s=>s.game.driving===false&&s.game.boarding.play===null&&s.game.paused
   s.game.walker.flight===null&&s.game.view==='eye'&&s.satnav.walking===true&&s.satnav.driving===false;
 const readFile=path=>readFileSync(path,'utf8');
 
+// Startup and late obstruction samples do not run the full settled scene
+// check. Require the same positive input evidence at these observations.
+function scriptedOwner(s,tick) {
+  const h=s.replay_checkpoint,p=s.pointer_ui;
+  assert(h?.input_owner==='scripted'&&h.pending_input===false&&p?.focused===true&&
+    p.pressed===false&&p.panel==='none'&&s.gamepad?.using===false&&
+    s.game?.paused===false&&s.start_screen?.open===false,
+    'unproven pedestrian input owner at tick '+tick);
+}
+
 // Foot and tram share the same settled L2 scene, real Rapier and owner checks.
 function settled(s,tick,{commands,effective,batches,samples,epoch}) {
   const proof=tramProof(s),h=proof.sync,r=s.random_streams,n=s.satnav;
@@ -549,9 +559,10 @@ export function diagnoseFoot(dir,read=readFile) {
   }
   if(samples) {
     assert.equal(startupMismatch(initial),null);
+    scriptedOwner(initial,0);
     const h=initial.replay_checkpoint;
     assert(h?.start_synchronized===true&&h.epoch===initial.pause_menu.scene_epoch&&h.world_steps===0&&
-      h.real_frames===0&&h.pending_input===false&&h.input_owner==='scripted'&&
+      h.real_frames===0&&
       h.session_draws===initial.random_streams.session.draws&&/^[a-f0-9]{64}$/.test(h.draw_order_sha256),
       'missing synchronized initial state');
     report.initial=digest([marks[0],h,initial.replay_startup]);
@@ -646,13 +657,14 @@ export function diagnoseFoot(dir,read=readFile) {
     [[160,json('junction-160')],[164,json('junction-164')]],report.freshJunctionRoute);
   for(const tick of [160,164,345,375,405]) {
     const s=json('junction-'+tick),axis=axes.find(x=>x.tick===tick),h=s.replay_checkpoint;
+    scriptedOwner(s,tick);
     assert(foot(s)&&s.trams.time.world_steps===tick&&s.physics.scene.steps===tick&&
       s.trams.time.pending===null&&s.physics.ready===true&&s.physics.preparing===false&&
       s.physics.r2.active===true&&s.physics.r2.pending_contacts===false&&s.streaming.pending_jobs===0&&
       s.streaming.required_missing===0&&s.navigation.pending_tiles===0&&h.start_synchronized===true&&
       typeof h.draw_order_sha256==='string'&&/^[a-f0-9]{64}$/.test(h.draw_order_sha256)&&
       h.epoch===s.physics.scene.epoch&&h.world_steps===tick&&h.real_frames===tick&&
-      h.input_owner==='scripted'&&h.pending_input===false&&h.session_draws===axis.session.draws&&
+      h.session_draws===axis.session.draws&&
       s.progress.clock===samples[tick].clock&&s.navigation.revision===way.revision,'stale junction snapshot');
     assert.deepEqual(s.game.walker,axis.walk);
     // The demand origin is the pre-step point, not a freshly solved path.
