@@ -15,6 +15,15 @@ use std::{
 };
 const RAW: &[u8] = include_bytes!("../../../../assets/charles-lamp-boundaries-v1.json");
 const BETA: &[u8] = include_bytes!("../../../../assets/charles-lamp-boundaries-beta-1fc762a18d6a.json");
+const BETA_HASH: [u8; 32] = crate::asset_hash::digest(b"9a5d08f48ac4c45581992f261eefad9d69889377f1b67bd8d5b5d25caaa34651");
+const RAW_HASH: [u8; 32] = crate::asset_hash::digest(b"0c1b964fcee64380d29433452b92b899ba68f016f417a4ff9514d66990c408c9");
+
+#[test]
+fn embedded_topology_preserves_canonical_bytes_on_checkout() {
+    assert_eq!(sha256(RAW), RAW_HASH);
+    assert_eq!(sha256(BETA), BETA_HASH);
+}
+
 fn deployed(index: &crate::MapIndex) -> bool {
     index.area == "praha" && index.built == "2026-12-17T18:51:02Z"
 }
@@ -32,9 +41,9 @@ fn clipped_input(world:&World,metadata:&[u8],phase:usize)->Result<Option<(Bridge
     }
     let beta = deployed(&world.index);
     let (bytes, hash) = if beta {
-        (BETA, crate::asset_hash::digest(b"9a5d08f48ac4c45581992f261eefad9d69889377f1b67bd8d5b5d25caaa34651"))
+        (BETA, BETA_HASH)
     } else {
-        (RAW, crate::asset_hash::digest(b"0c1b964fcee64380d29433452b92b899ba68f016f417a4ff9514d66990c408c9"))
+        (RAW, RAW_HASH)
     };
     ensure!(
         bytes.len() <= 32768 && phase >= PREPARATION_BYTES,
