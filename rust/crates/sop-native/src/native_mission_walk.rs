@@ -584,11 +584,13 @@ mod connector_tests {
         rise: f64,
         level: i32,
         missing: Option<Point>,
+        unloaded: bool,
     }
 
     impl Ground for Street {
         fn height(&self, _: f64, _: f64) -> f64 { 0. }
         fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn unloaded_tile(&self, x: f64, y: f64) -> bool { self.unloaded && !self.ready(x, y) }
         fn ready(&self, x: f64, y: f64) -> bool { self.missing != Some([x, y]) }
         fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
             assert_eq!(level, self.level);
@@ -759,6 +761,141 @@ mod connector_tests {
             assert!(view.walker_stencil(px, py));
             assert_eq!(street.cells.borrow().last().copied(), Some([px + offset[0], py + offset[1]]));
         }
+    }
+
+    const PIN: WalkSpot = WalkSpot { x: 180., y: 54., level: None };
+    const SHOULDER: Point = [50.25, 48.];
+
+    fn install_fork(nav: &mut Navigation, index: Arc<sop_world::MapIndex>, epoch: u64, near_y: i32) {
+        nav.reconcile_metadata(index, epoch, &[TileId(0, 0)]).unwrap();
+        let work = nav.next_metadata_work().unwrap().unwrap();
+        // Order matters: the farther approach is accepted before the closer
+        // one's shoulder is sampled. Both join the same final edge.
+        let raw = serde_json::to_vec(&serde_json::json!({
+            "i":0,"j":0,"box":[0,0,250,250],"drive":[],"walk":[
+                {"id":"far","u":"a","v":"j","hw":"footway","width":2,
+                    "pts":[[20,55],[80,55],[140,50]]},
+                {"id":"near","u":"b","v":"j","hw":"footway","width":2,
+                    "pts":[[20,near_y],[80,near_y],[140,50]]},
+                {"id":"end","u":"j","v":"c","hw":"footway","width":2,"pts":[[140,50],[220,50]]}
+            ]
+        })).unwrap();
+        assert_eq!(nav.complete_metadata(work.prepare(raw)).unwrap(),
+            crate::navigation::MetadataCompletion::Installed);
+    }
+
+    fn fork() -> (Arc<sop_world::MapIndex>, Navigation, Coverage, Game) {
+        let map = Arc::new(sop_world::MapIndex::decode(br#"{"format":2,"area":"fixture","built":"fork",
+            "size":[250,250],"origin":[0,0],"tile":250,"cols":1,"rows":1,
+            "tiles":[[0,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap());
+        let coverage = Coverage::new(&map);
+        let mut nav = Navigation::default();
+        install_fork(&mut nav, map.clone(), 1, 48);
+        let mut game = Game::default();
+        game.walker.x = 50.;
+        game.walker.y = 50.;
+        game.walker_support.level = Some(0);
+        game.walker_support.height = Some(0.);
+        (map, nav, coverage, game)
+    }
+
+    fn yield_after_start(nav: &Navigation, coverage: &Coverage, game: &Game) -> Option<Pending> {
+        let mut pending = None;
+        let mut time = 0.;
+        let reply = advance(&mut pending, nav, coverage, &Street::default(), game, PIN, &mut || {
+            time += 2.;
+            time
+        });
+        assert!(reply.is_none());
+        let cursor = pending.as_ref().unwrap();
+        assert_eq!((cursor.calls, cursor.slices), (1, 1));
+        assert!(cursor.loans[0].is_some() && cursor.loans[1].is_none());
+        pending
+    }
+
+    fn check_fork(reply: Reply, revision: u64, start_y: f64, nearest: bool) {
+        let Reply::Ready { revision: got, way, start_access, .. } = reply else {
+            panic!("expected a walking route");
+        };
+        assert_eq!(got, revision);
+        assert!(start_access && way.actual.reached());
+        assert_eq!(way.actual.nearest_path(), nearest);
+        assert_eq!(way.actual.line().pts()[0], [50., start_y]);
+        let end = [PIN.x, if nearest { 50. } else { PIN.y }];
+        assert_eq!(way.actual.line().pts().last(), Some(&end));
+        assert_eq!(way.gap, PIN.y - end[1]);
+    }
+
+    #[test]
+    fn pending_start_preempts_an_already_accessible_alternative() {
+        let (_, nav, coverage, game) = fork();
+        let bytes = || nav.walk.budget().usage().bytes;
+        let base = bytes();
+        let mut pending = None;
+        for point in [[50., 50.], [50., 48.], SHOULDER] {
+            for unloaded in [false, true] {
+                let street = Street { missing: Some(point), unloaded, ..Default::default() };
+                let reply = advance(&mut pending, &nav, &coverage, &street, &game, PIN, &mut || 0.);
+                assert!(matches!(reply, Some(Reply::Unready { point: p, .. }) if p == point));
+                if point == SHOULDER {
+                    assert!(street.cells.borrow().contains(&[50., 55.]));
+                }
+                assert!(pending.is_none());
+                assert_eq!(bytes(), base);
+            }
+        }
+        // Only a known obstruction may select the farther start.
+        for (blocked, start_y) in [(Some(SHOULDER), 55.), (None, 48.)] {
+            let street = Street { blocked, ..Default::default() };
+            let reply = advance(&mut pending, &nav, &coverage, &street, &game, PIN, &mut || 0.).unwrap();
+            check_fork(reply, nav.revision(), start_y, false);
+            assert!(pending.is_none());
+            assert_eq!(bytes(), base);
+        }
+    }
+
+    #[test]
+    fn yielded_walk_rechecks_start_and_distinguishes_unloaded_destination() {
+        let (_, nav, coverage, game) = fork();
+        let bytes = || nav.walk.budget().usage().bytes;
+        let base = bytes();
+        let destination_shoulder = [179.75, 54.];
+        for point in [SHOULDER, destination_shoulder] {
+            for unloaded in [false, true] {
+                let mut pending = yield_after_start(&nav, &coverage, &game);
+                assert!(bytes() > base);
+                let street = Street { missing: Some(point), unloaded, ..Default::default() };
+                let reply = advance(&mut pending, &nav, &coverage, &street, &game, PIN, &mut || 0.).unwrap();
+                if point == destination_shoulder && unloaded {
+                    check_fork(reply, nav.revision(), 48., true);
+                } else {
+                    assert!(matches!(reply, Reply::Unready { point: p, .. } if p == point));
+                }
+                assert!(pending.is_none());
+                assert_eq!(bytes(), base);
+                let retry = advance(&mut pending, &nav, &coverage, &Street::default(), &game,
+                    PIN, &mut || 0.).unwrap();
+                check_fork(retry, nav.revision(), 48., false);
+                assert_eq!(bytes(), base);
+            }
+        }
+    }
+
+    #[test]
+    fn yielded_walk_replaces_retired_candidate_on_same_graph() {
+        let (map, mut nav, coverage, game) = fork();
+        let revision = nav.revision();
+        let base = nav.walk.budget().usage().bytes;
+        let mut pending = yield_after_start(&nav, &coverage, &game);
+        nav.reconcile_metadata(map.clone(), 2, &[]).unwrap();
+        install_fork(&mut nav, map, 3, 47);
+        assert!(nav.revision() > revision);
+        let reply = advance(&mut pending, &nav, &coverage, &Street::default(), &game, PIN,
+            &mut || 0.).unwrap();
+        check_fork(reply, nav.revision(), 47., false);
+        assert!(pending.is_none());
+        // Equal-size replacement, no retired candidate or search loan left.
+        assert_eq!(nav.walk.budget().usage().bytes, base);
     }
 
     #[test]
