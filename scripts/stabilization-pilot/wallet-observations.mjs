@@ -1,4 +1,4 @@
-// Proposed offline projection only. No native wallet trace exists yet.
+// Native --test-wallet-trace. Observe reads the counter, only wallet_sample drains.
 // sequence is the wallet owner's cumulative count of actual balance writes,
 // sampled independently of journal serialization. Never derive it from changes.
 /** @typedef {{kind:string,delta:number}} Change
@@ -6,7 +6,7 @@
  * @typedef {Journal & {frame:number,epoch:number,tick:number,money:number,
  *   rng:{seed:number,draws:number,state:number},phase:string,destination:number|null,
  *   metres:number,id:{slot:number,generation:number}|null}} WalletFrame
- * @typedef {{index:number,cmd:object,s:object,frames:WalletFrame[],tail:Journal}} Attempt
+ * @typedef {{index:number,cmd:object,s:object|null}} Attempt
  */
 // index is zero-based in actual-commands.jsonl. s is the actual batch reply.
 // Each journal covers writes since the preceding sample, including non-step
@@ -19,7 +19,8 @@ import {verifySession} from '../rust-replay-checkpoint.mjs';
 const nat=n=>Number.isSafeInteger(n)&&n>=0;
 
 /** @param {Iterable<Attempt>} attempts All step and pad_step replies in order. */
-export function walletObservations({initial,sequence,commands,tape,stages,route},attempts){
+export function walletObservations({initial,sequence=initial.wallet_sequence,commands,tape,stages,route},attempts,loadHold){
+  assert(sequence===initial.wallet_sequence,'detached initial wallet sequence');
   let previous=traceSnapshot(initial),money=initial.progress.money;
   const epoch=initial.pause_menu.scene_epoch,history=[],held=[];
   assert(nat(sequence)&&nat(money)&&initial.taxi.state==='Off'&&nat(epoch)&&epoch>0&&
@@ -27,11 +28,11 @@ export function walletObservations({initial,sequence,commands,tape,stages,route}
     'missing initial wallet or settled start');
   verifySession(previous.rng);
   function writes(journal,balance){
-    assert(Array.isArray(journal?.changes)&&nat(journal.sequence)&&
+    assert(Array.isArray(journal?.changes)&&journal.changes.length<=64&&nat(journal.sequence)&&
       journal.sequence===sequence+journal.changes.length,'missing or duplicate wallet writes');
     for(const change of journal.changes){
       const {kind,delta}=change;
-      assert(typeof kind==='string'&&kind.length&&Number.isSafeInteger(delta)&&delta!==0,'invalid wallet write');
+      assert(typeof kind==='string'&&kind.length&&Buffer.byteLength(kind)<=64&&Number.isSafeInteger(delta)&&delta!==0,'invalid wallet write');
       money+=delta;
       assert(nat(money),'invalid balance');
       held.push({kind,delta});
@@ -47,7 +48,16 @@ export function walletObservations({initial,sequence,commands,tape,stages,route}
     }
     const {value:a,done}=iterator.next();
     assert(!done&&a?.index===index,'missing or reordered wallet attempt '+index);
-    const {cmd,s,frames,tail}=a;
+    const {cmd}=a;
+    // The passive monitor uses a null reply for a separately saved full hold.
+    const s=a.s===null?loadHold?.(index):a.s;
+    assert(s?.batch,'missing wallet reply '+index);
+    if(a.s===null)assert(s.trams.time.pending!=null||s.physics.r2_consumer_wait||
+      s.physics.held_source_prefix,'detached wallet hold '+index);
+    const {wallet_frames:frames,wallet_tail:tail}=s.batch;
+    assert(nat(s.wallet_sequence)&&tail?.sequence===s.wallet_sequence,'unbound wallet drain '+index);
+    if(Object.hasOwn(a,'frames'))assert.deepEqual(a.frames,frames,'detached wallet frames');
+    if(Object.hasOwn(a,'tail'))assert.deepEqual(a.tail,tail,'detached wallet tail');
     assert.deepEqual(cmd,command.cmd,'different wallet command '+index);
     const b=s.batch;
     assert(!s.error&&nat(cmd.count)&&cmd.count>0&&b.requested===cmd.count&&

@@ -62,27 +62,37 @@ keyed by `called`, `kerb`, `approach`, `seated`, `choice`, `terminal`,
 `bench-wallet.json`. The `platner2` pair also differed in starting scene
 and instrumentation hash.
 
-The [wallet adapter](wallet-observations.mjs) proposes an offline format.
-Integration must first observe actual writes in `money.rs` at
-`Wallet::take_with` and `give_with`, including `native_taxi.rs` debits.
-At the settled frame-zero `initial` status retain the wallet owner's
-cumulative write count `sequence`, independent of journal serialization.
+The pending native contract requires `--test-wallet-trace` alongside
+`--test-replay-trace --trams --stream --scripted --mute --test-port <port>`.
+Check these flags and the frozen build digest for both roles. Existing
+R1180A receipts lack these observations. Offline fixtures exercise the
+schema only. A successful paid journey on the instrumented build remains
+to be verified.
 
-- In `main.rs::scripted_steps` sample each completed external frame as
-  `{frame,epoch,tick,rng,money,phase,destination,metres,id,sequence,changes}`.
-  Use the actual taxi phase, cab `{slot,generation}` or null, session RNG
-  and ordered `{kind,delta}` writes since the preceding sample across all
-  internal steps. Only an observed quiet interval yields `[]`.
-- Retain one `{index,cmd,s,frames,tail}` per step or pad attempt through
-  `walk`. Use the zero-based command tape index, actual reply `s`, ordered
-  frame array and `tail: {sequence,changes}` through reply status. Include
-  writes between attempts and on holds. The adapter carries these into
-  the next completion. No outstanding writes or pending frame may remain.
+- Use the settled frame-zero runner status as `initial`. Bind
+  `initial.wallet_sequence` to the observed counter, never a presumed
+  zero. `money.rs::observe_writes` reads without resetting or draining it.
+- Read `wallet-attempts.jsonl` in order. Each `{index,cmd,s}` corresponds
+  to one step or pad attempt through `walk`, indexed from zero on the
+  command tape. When `s` is null, use the same attempt’s full
+  `hold-<index>.json.gz`. Keep that file and the raw tapes.
+- `batch.wallet_frames` contains one
+  `{frame,epoch,tick,rng,money,phase,destination,metres,id,sequence,changes}`
+  per completed external frame. `batch.wallet_tail` drains the remaining
+  `{sequence,changes}` through reply status, even on zero completions.
+  Its counter must equal `s.wallet_sequence`. Preserve ordered
+  `{kind,delta}` writes across all internal ticks and retries. Only
+  observed quiet drains have `changes: []`. Nulls indicate unavailable
+  evidence, including refused or overflowing 64-write journals.
 
 ```js
-// Offline, after successful completion and before adapt, using the monitor's save convention.
-const {history} = walletObservations({initial,sequence,commands,tape,stages,route}, attempts);
-// Persist history as bench-wallet.json once in the new attempt directory.
+// Offline before adapt. dir is this attempt's directory.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+const loadHold = i => JSON.parse(gunzipSync(readFileSync(join(dir, 'hold-'+i+'.json.gz'))));
+const {history} = walletObservations({initial,commands,tape,stages,route}, attempts, loadHold);
+writeFileSync(join(dir,'bench-wallet.json'), JSON.stringify(history), {flag:'wx'});
 ```
 
 [Payment verification](benchmark.mjs) requires the same cab and pickup,

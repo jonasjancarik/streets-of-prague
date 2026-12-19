@@ -32,7 +32,7 @@ function taxiFixture(){
   const stages={called:at(2),kerb:at(4),approach:at(5),seated:at(6),choice:at(7),
     terminal:at(9),exit:at(10),walk:at(130)};
   const physics=steps=>({scene:{epoch:1,steps},held_source_prefix:false});
-  const initial={pause_menu:{scene_epoch:1},physics:physics(0),taxi:{state:'Off'},
+  const initial={wallet_sequence:7,pause_menu:{scene_epoch:1},physics:physics(0),taxi:{state:'Off'},
     random_streams:{session:{seed:11,state:11,draws:0}},progress:{money:10000},
     trams:{time:{real_frames:0,world_steps:0,pending:null}}};
   const commands=[],attempts=[];
@@ -49,11 +49,13 @@ function taxiFixture(){
     }
     const index=commands.length;
     commands.push({cmd:structuredClone(cmd),epoch:1,tick,frames:end,completed});
-    attempts.push({index,cmd,s,frames:history.slice(start,end).map(row=>({...row,sequence:row.frame<10?7:8})),
-      tail:{sequence:end<10?7:8,changes:[]}});
+    s.wallet_sequence=end<10?7:8;
+    s.batch.wallet_frames=history.slice(start,end).map(row=>({...row,sequence:row.frame<10?7:8}));
+    s.batch.wallet_tail={sequence:s.wallet_sequence,changes:[]};
+    attempts.push({index,cmd,s});
     start=end;
   }
-  return {input:{initial,sequence:7,commands,tape,route,stages},attempts,history};
+  return {input:{initial,commands,tape,route,stages},attempts,history};
 }
 
 test('complete step and pad observations feed the benchmark payment validator',()=>{
@@ -66,27 +68,27 @@ test('complete step and pad observations feed the benchmark payment validator',(
 
 test('reject absent, reordered, foreign and detached attempts or data',()=>{
   for(const mutate of [
-    (a,c)=>delete c.sequence,
+    (a,c)=>delete c.initial.wallet_sequence,
     a=>a.splice(1,1),
     a=>a.push(a[1]),
     a=>a.reverse(),
-    a=>delete a[1].tail,
+    a=>delete a[1].s.batch.wallet_tail,
     a=>a[1].cmd.buttons.push('A'),
     a=>a[2].index--,
     a=>a[2].s.physics.scene.epoch++,
     a=>a[2].s.progress.money++,
     a=>a[3].s.taxi.metres++,
-    a=>a[3].frames[0].epoch++,
-    a=>a[7].frames[0].rng.draws++,
-    a=>a[7].frames[0].tick++,
-    a=>a[7].frames[0].frame++,
-    a=>a[9].frames.splice(0,1),
-    a=>delete a[9].frames[20].changes,
-    a=>delete a[9].frames[20].metres,
-    a=>a[8].frames[0].changes=[],
-    a=>a[8].frames[0].changes[0].kind='fine',
-    a=>a[9].frames[1].sequence+=2,
-    a=>a[1].tail.sequence+=2,
+    a=>a[3].s.batch.wallet_frames[0].epoch++,
+    a=>a[7].s.batch.wallet_frames[0].rng.draws++,
+    a=>a[7].s.batch.wallet_frames[0].tick++,
+    a=>a[7].s.batch.wallet_frames[0].frame++,
+    a=>a[9].s.batch.wallet_frames.splice(0,1),
+    a=>delete a[9].s.batch.wallet_frames[20].changes,
+    a=>delete a[9].s.batch.wallet_frames[20].metres,
+    a=>a[8].s.batch.wallet_frames[0].changes=[],
+    a=>a[8].s.batch.wallet_frames[0].changes[0].kind='fine',
+    a=>a[9].s.batch.wallet_frames[1].sequence+=2,
+    a=>a[1].s.batch.wallet_tail.sequence+=2,
     (a,c)=>c.tape[0]=[{throttle:1},0,11]
   ]){
     const {input,attempts}=taxiFixture();
@@ -97,27 +99,31 @@ test('reject absent, reordered, foreign and detached attempts or data',()=>{
 
 test('ordered writes in a held attempt survive through the next frame even at equal net cost',()=>{
   const {input,attempts}=taxiFixture();
-  attempts[1].tail={changes:[{kind:'taxi',delta:-45}],sequence:8};
+  attempts[1].s.wallet_sequence=8;
+  attempts[1].s.batch.wallet_tail={changes:[{kind:'taxi',delta:-45}],sequence:8};
   attempts[1].s.progress.money=9955;
-  attempts[2].frames[0].changes=[{kind:'refund',delta:45}];
+  attempts[2].s.batch.wallet_frames[0].changes=[{kind:'refund',delta:45}];
   for(const a of attempts.slice(2)){
-    a.tail.sequence+=2;
-    for(const frame of a.frames)frame.sequence+=2;
+    a.s.wallet_sequence+=2;
+    a.s.batch.wallet_tail.sequence+=2;
+    for(const frame of a.s.batch.wallet_frames)frame.sequence+=2;
   }
   assert.throws(()=>walletObservations(input,attempts),/wrong taxi transaction history at 3/);
 });
 
 test('balance-only and truncated journals cannot prove a single payment',()=>{
   const {input,attempts}=taxiFixture();
-  const exit=attempts[8].frames[0];
+  const exit=attempts[8].s.batch.wallet_frames[0];
   exit.sequence+=2;
-  attempts[8].tail.sequence+=2;
-  for(const frame of attempts[9].frames)frame.sequence+=2;
-  attempts[9].tail.sequence+=2;
+  attempts[8].s.wallet_sequence+=2;
+  attempts[8].s.batch.wallet_tail.sequence+=2;
+  for(const frame of attempts[9].s.batch.wallet_frames)frame.sequence+=2;
+  attempts[9].s.wallet_sequence+=2;
+  attempts[9].s.batch.wallet_tail.sequence+=2;
   assert.throws(()=>walletObservations(input,attempts),/missing or duplicate wallet writes/);
   exit.changes.push({kind:'refund',delta:45},{kind:'taxi',delta:-45});
   assert.throws(()=>walletObservations(input,attempts),/wrong taxi transaction history at 10/);
-  delete attempts[8].frames;
+  delete attempts[8].s.batch.wallet_frames;
   assert.throws(()=>walletObservations(input,attempts),/incomplete wallet batch/);
 });
 
@@ -128,12 +134,15 @@ test('a partial batch keeps its completed balance separate from pending status',
   a.s.batch.reason='preparing';
   a.s.trams.time.pending={completed:0,steps:1};
   assert.equal(walletObservations(input,attempts).proof.paid,45);
-  a.tail={changes:[{kind:'taxi',delta:-45}],sequence:8};
+  a.s.wallet_sequence=8;
+  a.s.batch.wallet_tail={changes:[{kind:'taxi',delta:-45}],sequence:8};
   a.s.progress.money=9955;
-  attempts[1].tail={changes:[{kind:'refund',delta:45}],sequence:9};
+  attempts[1].s.wallet_sequence=9;
+  attempts[1].s.batch.wallet_tail={changes:[{kind:'refund',delta:45}],sequence:9};
   for(const later of attempts.slice(2)){
-    later.tail.sequence+=2;
-    for(const frame of later.frames)frame.sequence+=2;
+    later.s.wallet_sequence+=2;
+    later.s.batch.wallet_tail.sequence+=2;
+    for(const frame of later.s.batch.wallet_frames)frame.sequence+=2;
   }
   assert.throws(()=>walletObservations(input,attempts),/wrong taxi transaction history at 3/);
 });
@@ -147,3 +156,43 @@ test('R1180A Platnéřská balance snapshots lack an owner journal baseline',
     assert.equal(existsSync(join(root,'bench-wallet.json')),false);
     assert.throws(()=>walletObservations({initial},[]),/missing initial wallet/);
   });
+
+test('native zero-start and separate full hold retain sequence through quiet drains',()=>{
+  const {input,attempts}=taxiFixture();
+  input.initial.wallet_sequence=0;
+  for(const {s} of attempts){
+    s.wallet_sequence-=7;
+    s.batch.wallet_tail.sequence-=7;
+    for(const row of s.batch.wallet_frames)row.sequence-=7;
+  }
+  const hold=attempts[1].s;
+  attempts[1].s=null;
+  assert.throws(()=>walletObservations(input,attempts),/missing wallet reply 1/);
+  const proof=walletObservations(input,attempts,index=>{
+    assert.equal(index,1);
+    return hold;
+  }).proof;
+  assert.equal(proof.paid,45);
+  assert.throws(()=>walletObservations(input,attempts,()=>attempts[0].s),/detached wallet hold/);
+});
+
+test('native refused drains, unsafe counts and detached journal copies fail closed',()=>{
+  for(const change of [
+    (a,c)=>c.sequence=0,
+    a=>delete a[1].s.wallet_sequence,
+    a=>a[8].s.wallet_sequence++,
+    a=>a[8].s.batch.wallet_frames[0].sequence=Number.MAX_SAFE_INTEGER+1,
+    a=>a[0].s.batch.wallet_frames[0].changes=null,
+    a=>Object.assign(a[8].s.batch.wallet_frames[0],{sequence:null,changes:null}),
+    a=>a[1].s.batch.wallet_tail={sequence:null,changes:null},
+    a=>a[1].s.batch.wallet_tail.changes=null,
+    a=>a[0].frames=[],
+    a=>a[1].tail={sequence:9,changes:[]},
+    a=>{delete a[1].s.batch.wallet_frames;a[1].frames=[];},
+    a=>{delete a[1].s.batch.wallet_tail;a[1].tail={sequence:7,changes:[]};}
+  ]){
+    const {input,attempts}=taxiFixture();
+    change(attempts,input);
+    assert.throws(()=>walletObservations(input,attempts),undefined,String(change));
+  }
+});
