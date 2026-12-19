@@ -1123,6 +1123,84 @@ mod tests {
         assert!(Goal::new([f64::NAN, 0.], "bad".into()).is_err());
     }
     #[test]
+    fn drive_graph_growth_only_replans_an_unfinished_route_at_source_boundaries() {
+        // satnav.ts: graph growth alone never invalidates a reached, on-course way.
+        // Exact binary frame intervals isolate wait <= 0 and age > 3.
+        const DT: f64 = 1. / 16.;
+        for (pin_x, x, retry_frame) in [
+            (240., 21., None),     // Reached, less than 300 m remaining.
+            (600., 21., Some(16)), // Unfinished, 299 m left: wait expires at 1 s.
+            (600., 20., Some(49)), // Exactly 300 m left: age must exceed 3 s.
+        ] {
+            let mut graph = DriveGraph::default();
+            let edge = |id: &str, u: &str, v: &str, start: f64, end: f64| -> RawStreetEdge {
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "u": u, "v": v, "pts": [[start, 0.], [end, 0.]],
+                    "hw": "residential", "width": 6, "lanes": 2
+                })).unwrap()
+            };
+            let _first = graph.add_batch(vec![edge("a", "0", "1", 0., 320.)]).unwrap();
+            let initial = graph.count() as usize;
+            let y = graph.edges()[0].path().pts()[0][1];
+            let pin = [pin_x, y];
+            let mut state = State::default();
+            state.pick(Some(goal(pin)));
+            let mut plans = Vec::new();
+            let step = |state: &mut State, graph: &DriveGraph, x: f64, plans: &mut Vec<usize>| {
+                let driver = Driver { x, y, h: 0. };
+                let count = graph.count() as usize;
+                let arrival = state.update(
+                    DT, Mode::Driving(driver), [x, y], None, Contact::None, count,
+                    &mut |request| {
+                        let Request::Drive { from, goal } = request else { panic!() };
+                        assert_eq!(goal, pin);
+                        plans.push(count);
+                        find_way(
+                            graph, &mut |_, _| graph.edges().to_vec(),
+                            from, goal, SearchLimits::default(),
+                        ).map(|way| way.map(Way::Drive))
+                    },
+                ).unwrap();
+                assert!(arrival.is_none());
+                assert_eq!(state.goal().unwrap().point(), pin);
+                assert_eq!(state.off, 0.);
+            };
+            step(&mut state, &graph, 0., &mut plans);
+            assert_eq!(plans, vec![initial]);
+            assert_eq!(state.way().unwrap().reached(), retry_frame.is_none());
+            assert_eq!(state.wait(), 1.);
+            let original = state.way().unwrap().line().pts().to_vec();
+
+            let _second = graph.add_batch(vec![edge("b", "1", "2", 320., 640.)]).unwrap();
+            let grown = graph.count() as usize;
+            assert!(grown > initial);
+            for frame in 1_i32..=64 {
+                let position = (1.5 * f64::from(frame)).min(x);
+                step(&mut state, &graph, position, &mut plans);
+                let way = state.way().unwrap();
+                if retry_frame.is_some_and(|at| frame >= at) {
+                    assert_eq!(plans.as_slice(), &[initial, grown]);
+                    assert!(way.reached());
+                    assert_eq!(state.learnt, grown);
+                    if retry_frame == Some(frame) {
+                        assert_eq!((state.station(), state.wait()), (0., 1.));
+                    }
+                } else {
+                    assert_eq!(plans.as_slice(), &[initial]);
+                    assert_eq!(state.learnt, initial);
+                    assert_eq!(way.reached(), retry_frame.is_none());
+                    assert_eq!(way.line().pts(), original.as_slice());
+                    assert!((state.station() - position).abs() < 1e-9);
+                    assert_eq!(state.wait(), 1. - f64::from(frame) * DT);
+                    if retry_frame.is_some() && position == x {
+                        assert_eq!(way.line().length() - state.station(), 320. - x);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn actual_owned_drive_plan_is_retained_and_unready_does_not_replace_goal() {
         let mut graph = DriveGraph::default();
         let rows:Vec<RawStreetEdge>=serde_json::from_value(serde_json::json!([
