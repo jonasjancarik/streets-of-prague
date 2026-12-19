@@ -11,6 +11,7 @@ import { initialProjection, conditions, validate } from './session.mjs';
 import { sourceActions, traceVersion } from './trace.mjs';
 import { assertTaxiControl, taxiProof } from './taxi-checkpoint.mjs';
 import { compareTram } from './tram-checkpoint.mjs';
+import { reloadFailure } from './tram-reload-failure.mjs';
 import { tramPrefix } from './tram-prefix.mjs';
 import { observeTramShift } from '../rust-tram-shift-check.mjs';
 import { verifySession, replayState, compareCheckpoint } from '../rust-replay-checkpoint.mjs';
@@ -750,6 +751,13 @@ export function readAttempt(spec,base='.') {
     review:evidence.review??r.review??null,stages:evidence.stages??[],exitCode:outer.exit?.code??null};
   function inspect(label,fn) {
     try {return fn();} catch(err) {problems.push(label+': '+err.message.split('\n')[0].slice(0,160));return null;}
+  }
+  if(attempt.failed&&pilot&&scenario==='tram'&&c.level==='L2'&&c.replay===false&&
+    attempt.first?.stage==='reload'&&attempt.first.message==='reload publication deadline'){
+    // Preserve the actual failure boundary and cause. An earlier focus
+    // transition is a separate observation, never evidence of why focus changed.
+    try {attempt.reloadObservation=reloadFailure(dir);}
+    catch {attempt.reloadObservation={diagnosticOnly:true,issue:'unsupported or incomplete reload evidence'};}
   }
   if(outer.waterSeen===true){
     let snapshot;

@@ -584,6 +584,15 @@ test('R1192A distinguishes independent paid replay, rejected startup and missing
   assert.equal(r.runs[0].costs.prefixMs,null);
   assert.equal(r.runs[0].costs.setupMs,null);
   assert.equal(r.runs[0].first.tick,0);
+  const repeat=readAttempt({...spec,pair:'independent-repeat',retry:0,
+    dir:join(replayRoot,'platultrareplay-1797636512017')});
+  const all=group([failed,success,repeat]);
+  assert.deepEqual(all.replay.runs.map(x=>x.wallMs),[64596,422594,424766]);
+  assert.match(all.replay.runs[0].first.message,/replay mismatch before initial: streaming/);
+  assert.deepEqual([all.replay.totalWallMs,all.replay.retryWallMs,all.replay.continuationsVerified],
+    [911956,422594,2]);
+  assert.equal(all.pilot.attempts,0);
+  assert.deepEqual(all.cohorts,[]);
   const costs=r.runs[1].costs;
   assert.equal(costs.wrapperSetupMs,63201);
   assert.deepEqual([costs.setupMs,costs.prefixMs,costs.continuationMs,costs.holdRetryMs].map(Math.round),
@@ -1032,4 +1041,23 @@ test('Letná original preboarding tapes use completed offsets, not physics befor
     const inputs=b.inputs.slice();
     inputs[24]={...inputs[24],buttons:1};
     assert.throws(()=>letnaCoverage(a,{...b,inputs}),/unbound pad retry/);
+  });
+
+test('R1209A ledger separates focus transition from failed reload without timing credit',
+  {skip:!process.env.SOP_R1209A},()=>{
+    const dir=join(process.env.SOP_R1209A,'tramreloadcontrol-1797666841587');
+    const report=benchmark([readAttempt({dir,pair:'failed-tram',retry:0})]);
+    const [a]=report.attempts,r=report.scenarios.tram;
+    assert(a.failed&&!a.completed&&!a.attribution.supported);
+    assert.deepEqual([a.first.stage,a.first.tick],['reload',26197]);
+    assert.deepEqual(r.pilot.failureWallMs,[1467389]);
+    assert.equal(r.comparablePairs,0);
+    assert.equal(r.replay.attempts,0);
+    const x=a.reloadObservation;
+    assert.equal(x.focus.firstUnfocused.tick,10915);
+    assert.equal(x.focus.cause,'unresolved');
+    assert.equal(x.finalGate.firstBlocked,'input_focused');
+    assert.equal(x.observedDoorMarks.length,2);
+    assert.equal(x.pairedTimings,null);
+    assert(!x.continuationVerified&&!x.qualification);
   });
