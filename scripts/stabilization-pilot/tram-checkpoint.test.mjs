@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {join,basename} from 'node:path';
 import {map,source,version,boundary} from './oracle.mjs';
 import {traceVersion} from './trace.mjs';
-import {compareTram,tramProof,verifyOrder,preDoor} from './tram-checkpoint.mjs';
+import {compareTram,diagnoseTram,tramProof,verifyOrder,preDoor} from './tram-checkpoint.mjs';
 
 // Tiny synthetic control and replay for verifier tests only.
 function fixture() {
@@ -23,7 +23,9 @@ function fixture() {
     gamepad:{using:false,connected:null,controls:{throttle:0},error:null,event_backpressure:false},
     traffic:{poses:[{id:1}],state:{}},crowd:{state:{poses:[]}},buses:{runtime:{}},
     police:{runtime:{}},fire:{runtime:{}},satnav:{},
-    navigation:{pending_tiles:0,failed_tiles:0,errors:[],city_hold:null,revision:1,tiles:[tile],ready_tiles:1},
+    navigation:{world_tiles:1,city_deferred_world_releases:0,city_deferred_metadata:false,
+      metadata:{ready:true,pending_jobs:0,pending:null,errors:[],epoch:1,wanted:[[1,2]],ready_tiles:[[1,2]]},
+      pending_tiles:0,failed_tiles:0,errors:[],city_hold:null,revision:1,tiles:[tile],ready_tiles:1},
     streaming:{pending_jobs:0,required_missing:0,failed:0,cpu_bytes:10,gpu_bytes:11,external_gpu_bytes:2},
     trams:{epoch:1,hold:null,runtime:{actors:[],pictures:{published:2,missing:null}},
       time:{world_steps:0,real_frames:0,pending:null,world_time:0,fixed_remainder_s:0}},
@@ -107,6 +109,8 @@ function make(replay,edit=()=>{}) {
   s.pause_menu.scene_epoch=2;r.driving=false;mark('reloaded');mark('end');
   const receipt={id:71,shift:{completed:true,run:1,paid:390,done:1,earned:390,taxi_done:0,stops},
     saved:{money:1390,counters:m.progress,epoch:1,clock:s.progress.clock}};
+  files['owner.json']=JSON.stringify({digest:'d'.repeat(64),pid:replay?2:1,started:replay?20:10,
+    args:['--save-dir',replay?'replay/profile':'control/profile']});
   files['manifest.json']=JSON.stringify(config);
   files['result.json']=JSON.stringify({version,traceVersion,config,marks,receipt,completed:true,
     journeyExercised:true,gaps:[],metrics:{commands:inputs.length,batches:batches.length,completedSteps:effective.length}});
@@ -115,7 +119,7 @@ function make(replay,edit=()=>{}) {
   return files;
 }
 
-const compare=(a,b)=>compareTram('control','replay',path=>(path.startsWith('control')?a:b)[basename(path)]);
+const compare=(a,b)=>compareTram('control/trial','replay/trial',path=>(path.startsWith('control')?a:b)[basename(path)]);
 test('synthetic input replay reaches both pre-door boundaries and a single paid reload',()=>{
   const r=compare(make(false),make(true));
   assert.equal(r.paid,390);
@@ -174,4 +178,57 @@ test('R1187A L1 demonstrates fourth door input only, without L2 sync or fifth bo
     assert.throws(()=>preDoor(s,state,4,{...next,tick:next.tick+1}),/next command/);
     assert.throws(()=>tramProof(s),/synchronized RNG/);
     assert.throws(()=>verifyOrder(result.marks),/before-fifth-doors/);
+  });
+
+test('one trial or a copied launch cannot establish an independent replay',()=>{
+  const a=make(false),b=make(true);
+  assert.throws(()=>compareTram('control/trial','control/trial',()=>''),/same trial/);
+  const control=JSON.parse(a['owner.json']),other=JSON.parse(b['owner.json']);
+  for(const copy of [control,{...other,started:control.started},{...other,args:control.args}]) {
+    b['owner.json']=JSON.stringify(copy);
+    assert.throws(()=>compare(a,b),/copied launch/);
+  }
+  b['owner.json']=JSON.stringify({...other,pid:control.pid}); // A later process can reuse a PID.
+  assert.equal(compare(a,b).paid,390);
+  delete b['owner.json'];
+  assert.throws(()=>compare(a,b));
+});
+
+test('world receipts and metadata graph form a union without inventing collision generations',()=>{
+  const trial=make(false);
+  const s=JSON.parse(trial['8-before-fourth-doors.json']);
+  const n=s.navigation;
+  n.metadata.ready_tiles.push([3,4]);
+  assert.throws(()=>tramProof(s),/inventory mismatch/);
+  n.ready_tiles++;
+  tramProof(s);
+  s.physics.required.push([3,4]);
+  assert.throws(()=>tramProof(s),/collision coverage/);
+  s.physics.required.pop();
+  n.metadata.pending_jobs=1;
+  assert.throws(()=>tramProof(s),/unsettled metadata/);
+});
+
+test('missing pre-door proof cannot hide a separate reload failure',()=>{
+  const files=make(false,(name,s)=>{if(name==='reloaded')s.progress.money++;});
+  delete files['10-before-fifth-doors.json'];
+  const r=diagnoseTram('control/trial',path=>files[basename(path)]);
+  assert(r.checks.takeover&&r.checks.payout);
+  assert.equal(r.checks['before-fifth-doors'],false);
+  assert.equal(r.checks.persistence,false);
+  assert.equal(r.checks['snapshot/before-fifth-doors'],false);
+});
+
+test('R1192A frozen control pays and reloads but lacks fifth pre-door proof',
+  {skip:!process.env.SOP_R1192A},()=>{
+    const r=diagnoseTram(join(process.env.SOP_R1192A,'tramgatecontrol-1797636973898','trial'));
+    assert.equal(r.diagnosticOnly,true);
+    assert.deepEqual(r.failures.map(x=>x.name),['order','before-fifth-doors']);
+    assert.equal(r.checks.frames.effective,25522);
+    assert.equal(r.checks.takeover.driverTick,8970);
+    assert.equal(r.checks['snapshot/before-fourth-doors'],true);
+    assert.deepEqual(r.checks['before-fourth-doors'],{tick:20437,stop:'Malostranské náměstí',served:3,accrued:288});
+    assert.match(r.failures[1].reason,/tick 25324/);
+    assert.deepEqual(r.checks.payout,{stops:5,paid:474,money:10428});
+    assert.deepEqual(r.checks.persistence,{money:10428,epoch:2});
   });

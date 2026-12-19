@@ -1,7 +1,7 @@
 // Frozen L2 input replays only. No driver, restore, or qualification path.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {readFileSync,realpathSync} from 'node:fs';
+import {join,resolve,win32} from 'node:path';
 import {boundary,checkReload,digest,map,source,version} from './oracle.mjs';
 import {conditions,validate} from './session.mjs';
 import {startupMismatch} from './taxi-checkpoint.mjs';
@@ -78,11 +78,25 @@ export function tramProof(s) {
     p.io.upgrade.pending===null&&[p.pending_source_pin_bytes,p.pending_conversion_pin_bytes,
       p.pending_prior_scene_reservation_bytes,p.pending_cook_construction_reservation_bytes].every(x=>x===0),
     'unsettled Rapier state');
-  const stream=s.streaming,pictures=s.trams.runtime.pictures;
+  const stream=s.streaming,pictures=s.trams.runtime.pictures,meta=n.metadata;
+  // navigation.rs counts built graph tiles, including navigation_metadata.rs
+  // entries without a world receipt. Preserve both exact sets and generations.
+  const key=tile=>{
+    assert(Array.isArray(tile)&&tile.length===2&&tile.every(Number.isSafeInteger),'invalid navigation tile');
+    return tile.join(',');
+  };
+  assert(meta?.ready===true&&meta.pending_jobs===0&&meta.pending===null&&meta.errors.length===0&&
+    meta.epoch===v.epoch&&n.city_deferred_metadata===false&&n.city_deferred_world_releases===0,
+    'unsettled metadata');
+  const cells=new Set(meta.ready_tiles.map(key));
+  assert(cells.size===meta.ready_tiles.length&&meta.wanted.every(tile=>cells.has(key(tile))),
+    'incomplete metadata coverage');
+  for(const row of n.tiles) cells.add(key(row.tile));
+  assert(n.world_tiles===n.tiles.length&&n.ready_tiles===cells.size,'navigation inventory mismatch');
   assert(stream.pending_jobs===0&&stream.required_missing===0&&stream.failed===0&&
     [stream.cpu_bytes,stream.gpu_bytes,stream.external_gpu_bytes].every(count)&&
     positive(pictures.published)&&pictures.missing===null&&n.pending_tiles===0&&n.failed_tiles===0&&
-    count(n.revision)&&n.ready_tiles===n.tiles.length&&n.city_hold===null&&n.errors.length===0,
+    count(n.revision)&&n.city_hold===null&&n.errors.length===0,
     'unsettled streaming or navigation');
   for(const rows of [n.tiles,p.installed]) {
     assert(rows.length&&rows.every(x=>Array.isArray(x.tile)&&x.tile.length===2&&
@@ -92,22 +106,28 @@ export function tramProof(s) {
   assert(p.required.length&&p.required.every(tile=>p.installed.some(x=>digest(x.tile)===digest(tile)))&&
     p.installed.every(x=>n.tiles.some(y=>digest(x)===digest(y))),'unmatched collision coverage');
   return {sync:h,gamepad:g,navigation:n.tiles,revision:n.revision,
+    metadata:{wanted:meta.wanted,ready:meta.ready_tiles,epoch:meta.epoch},
     colliders:v.static_colliders,chunks:v.chunks,shapeBytes:v.shape_reservation_bytes};
 }
 
-export function verifyShift({marks,states,inputs,samples}) {
-  const pos=name=>order.indexOf(name),get=name=>states[pos(name)],mark=name=>marks[pos(name)];
+function verifyShift({mark,get,inputs,samples},check) {
   const after=name=>inputs[mark(name).commands];
-  const arrival=get('arrival'),before=get('before-takeover'),passenger=before.trams.runtime;
-  const id=arrival.trams.boardable;
-  assert(count(id)&&arrival.trams.runtime.vehicle===null&&after('arrival').cmd.op==='interact');
-  const {route}=actor(arrival,id);
-  assert(passenger.vehicle===id&&!passenger.driving&&passenger.manual===null&&count(passenger.takeovers));
-  assert.deepEqual(actor(before,id).route,route);
-  assert.deepEqual(after('before-takeover'),{tick:before.trams.time.world_steps,cmd:{op:'tram',key:'takeover'}});
-  const takeovers=passenger.takeovers+1,offer=get('tram-shift-source-offer');
-  manual(get('driver'),id,route,takeovers);
-  manual(offer,id,route,takeovers);
+  check('takeover',()=>{
+    const arrival=get('arrival'),before=get('before-takeover'),passenger=before.trams.runtime;
+    const id=arrival.trams.boardable;
+    assert(count(id)&&arrival.trams.runtime.vehicle===null&&after('arrival').cmd.op==='interact');
+    const {route}=actor(arrival,id);
+    assert(passenger.vehicle===id&&!passenger.driving&&passenger.manual===null&&count(passenger.takeovers));
+    assert.deepEqual(actor(before,id).route,route);
+    assert.deepEqual(after('before-takeover'),{tick:before.trams.time.world_steps,cmd:{op:'tram',key:'takeover'}});
+    const takeovers=passenger.takeovers+1,offer=get('tram-shift-source-offer');
+    manual(get('driver'),id,route,takeovers);
+    manual(offer,id,route,takeovers);
+    assert(inputs.filter(x=>x.cmd.op==='tram'&&x.cmd.key==='takeover').length===1,'takeover count');
+    return {id,line:route.line.ref,tick:mark('before-takeover').tick,driverTick:mark('driver').tick};
+  });
+  const offer=get('tram-shift-source-offer'),id=offer.trams.runtime.vehicle;
+  const {route}=actor(offer,id),takeovers=offer.trams.runtime.takeovers;
   const m=offer.taxi_mission.runtime,c=m.progress;
   assert(m.state==='offer'&&m.id==='tram'&&m.plan.pay===0&&m.plan.bonus===0&&m.plan.pickup_limit===240);
   const state={id,route,takeovers,run:get(stop(1)).taxi_mission.runtime.run,paid:0,stops:[],
@@ -115,7 +135,6 @@ export function verifyShift({marks,states,inputs,samples}) {
       money:offer.progress.money,standing:offer.taxi_mission.progress}};
   assert(positive(state.run)&&[c.tram_done,c.earned,c.done,c.failed].every(count));
   assert(inputs.some(x=>x.cmd.op==='mission'&&x.cmd.action==='job'),'missing mission input');
-  assert(inputs.filter(x=>x.cmd.op==='tram'&&x.cmd.key==='takeover').length===1,'takeover count');
   const doors=inputs.flatMap(({cmd},i)=>door(cmd)?[i]:[]);
   assert.equal(doors.length,5,'five door inputs required');
   for(let i=1;i<=5;i++) {
@@ -127,8 +146,12 @@ export function verifyShift({marks,states,inputs,samples}) {
       x.cmd.op==='step'&&x.cmd.input?.throttle===1),'missing manual throttle');
     if(i>=4) {
       const key=i===4?fourth:fifth;
-      assert.equal(mark(key).commands,doors[i-1],'not immediately before doors');
-      assert.equal(preDoor(get(key),state,i,after(key)),p.at,'closed at another stop');
+      check(key,()=>{
+        assert(mark(key),'missing '+key+' snapshot before command index '+doors[i-1]+' at tick '+inputs[doors[i-1]].tick);
+        assert.equal(mark(key).commands,doors[i-1],'not immediately before doors');
+        assert.equal(preDoor(get(key),state,i,after(key)),p.at,'closed at another stop');
+        return {tick:mark(key).tick,stop:p.at,served:i-1,accrued:state.paid};
+      });
     }
     const wave=samples.slice(mark(previous).samples+1,mark(name).samples+1);
     assert(wave.every(x=>x.actors.tram===id)&&wave.some(x=>x.actors.doors===true&&x.world.job==='tram')&&
@@ -175,54 +198,69 @@ function audit(dir,replay,readFile) {
   const load=name=>JSON.parse(read(name+'.json'));
   const tape=name=>read(name+'.jsonl').trimEnd().split('\n').map(line=>JSON.parse(line));
   const result=load('result'),config=load('manifest'),marks=tape('boundaries');
-  verifyOrder(marks);
-  validate(config);
-  assert.deepEqual(result.config,config);
-  assert.deepEqual(result.marks,marks);
-  assert(config.level==='L2'&&config.pilot==='tram'&&config.map===map&&config.source===source&&
-    config.seed===11&&config.runner==='pilot'&&Boolean(config.replay)===replay&&config.ordinaryStart&&config.actors==='full'&&
-    config.suppressed.length===0&&result.completed&&result.journeyExercised&&!result.failure&&
-    result.version===version&&result.traceVersion===traceVersion&&!result.gaps.length,'incomplete L2 run');
-  const inputs=tape('commands'),effective=tape('effective'),batches=tape('batch-trace'),samples=tape('source');
-  assert.equal(inputs.length,result.metrics.commands);
-  assert.equal(samples[0].index,0);
-  assert.equal(batches.length,result.metrics.batches);
-  assert.equal(effective.length,result.metrics.completedSteps);
-  assert.equal(samples.length,effective.length+1);
-  let frame=0,attempt=0,from=0;
-  const counts=[[0,0]];
-  for(const [i,{cmd}] of inputs.entries()) {
-    if(cmd.op==='step'||cmd.op==='pad_step') {
-      const b=batches[attempt++];
-      assert(cmd.dt===1/60&&cmd.count===1&&b.command===i&&b.offset===frame&&b.requested===1&&[0,1].includes(b.completed));
-      verifySession(b.rng);
-      if(b.completed) {
-        const e=effective[frame],sample=samples[frame+1];
-        assert(b.realFrames===frame+1&&e.index===frame&&sample.index===frame+1&&sample.tick===b.worldSteps&&
-          sample.realFrames===b.realFrames&&Number.isFinite(sample.clock));
-        assert.deepEqual(e.rng,b.rng);
-        assert.deepEqual(sample.rng,b.rng);
-        assert.deepEqual(sample.effective,e.controls);
-        assert.deepEqual(sample.inputs,sourceActions(inputs.slice(from,i+1)));
-        from=i+1;
-        frame++;
-      }
+  const checks={},failures=[];
+  function check(name,fn) {
+    try {checks[name]=fn()??true;}
+    catch(error) {
+      checks[name]=false;
+      failures.push({name,reason:error.message.slice(0,320)});
     }
-    counts.push([attempt,frame]);
   }
-  assert.equal(attempt,batches.length);
-  assert.equal(frame,effective.length);
-  const states=[],proofs={};
-  for(const [i,m] of marks.entries()) {
+  check('order',()=>verifyOrder(marks));
+  check('manifest',()=>{
+    validate(config);
+    assert.deepEqual(result.config,config);
+    assert.deepEqual(result.marks,marks);
+    assert(config.level==='L2'&&config.pilot==='tram'&&config.map===map&&config.source===source&&
+      config.seed===11&&config.runner==='pilot'&&(config.replay??false)===replay&&config.ordinaryStart&&config.actors==='full'&&
+      config.suppressed.length===0&&result.completed&&result.journeyExercised&&!result.failure&&
+      result.version===version&&result.traceVersion===traceVersion&&!result.gaps.length,'incomplete L2 run');
+  });
+  const inputs=tape('commands'),effective=tape('effective'),batches=tape('batch-trace'),samples=tape('source');
+  const counts=[[0,0]];
+  check('frames',()=>{
+    assert.equal(inputs.length,result.metrics.commands);
+    assert.equal(samples[0].index,0);
+    assert.equal(batches.length,result.metrics.batches);
+    assert.equal(effective.length,result.metrics.completedSteps);
+    assert.equal(samples.length,effective.length+1);
+    let frame=0,attempt=0,from=0;
+    for(const [i,{cmd}] of inputs.entries()) {
+      if(cmd.op==='step'||cmd.op==='pad_step') {
+        const b=batches[attempt++];
+        assert(cmd.dt===1/60&&cmd.count===1&&b.command===i&&b.offset===frame&&b.requested===1&&[0,1].includes(b.completed));
+        verifySession(b.rng);
+        if(b.completed) {
+          const e=effective[frame],sample=samples[frame+1];
+          assert(b.realFrames===frame+1&&e.index===frame&&sample.index===frame+1&&sample.tick===b.worldSteps&&
+            sample.realFrames===b.realFrames&&Number.isFinite(sample.clock));
+          assert.deepEqual(e.rng,b.rng);
+          assert.deepEqual(sample.rng,b.rng);
+          assert.deepEqual(sample.effective,e.controls);
+          assert.deepEqual(sample.inputs,sourceActions(inputs.slice(from,i+1)));
+          from=i+1;
+          frame++;
+        }
+      }
+      counts.push([attempt,frame]);
+    }
+    assert.equal(attempt,batches.length);
+    assert.equal(frame,effective.length);
+    return {effective:frame,batches:attempt,commands:inputs.length};
+  });
+  const states=new Map(),proofs={};
+  const get=name=>states.get(name),mark=name=>marks.find(m=>m.name===name);
+  for(const [i,m] of marks.entries()) check('snapshot/'+m.name,()=>{
+    assert(order.includes(m.name)&&!states.has(m.name),'invalid or duplicate mark');
     const s=load(i+'-'+m.name),t=s.trams.time;
-    states.push(s);
+    states.set(m.name,s);
     assert(count(m.commands)&&m.commands>=(marks[i-1]?.commands??0));
     assert.deepEqual(counts[m.commands],[m.batches,m.samples]);
     const cp=boundary(m.name,s,inputs.slice(0,m.commands),effective.slice(0,m.samples));
     assert.deepEqual(m,{...cp,worldSteps:t.world_steps,realFrames:t.real_frames,worldTick:t.world_steps,
       clock:s.progress.clock,draws:s.random_streams.session.draws,commands:m.commands,batches:m.batches,samples:m.samples},
       'inconsistent raw evidence at '+m.name);
-    if(i<=order.indexOf('saved')) {
+    if(order.indexOf(m.name)<=order.indexOf('saved')) {
       const sample=samples[m.samples];
       assert(sample.tick===m.worldSteps&&sample.realFrames===m.realFrames&&sample.clock===m.clock,
         'recorded clock differs at '+m.name);
@@ -243,22 +281,66 @@ function audit(dir,replay,readFile) {
       proofs.initial={startup:s.replay_startup,sync:s.replay_checkpoint};
     }
     if(['before-takeover',fourth,fifth].includes(m.name)) proofs[m.name]=tramProof(s);
-  }
-  assert.equal(marks.at(-1).commands,inputs.length);
-  const state=verifyShift({marks,states,inputs,samples});
-  verifyPersistence(state,...states.slice(-4),inputs,result.receipt);
-  return {conditions:conditions(config),marks,proofs,receipt:result.receipt,
-    batches:digest(batches),samples:digest(samples)};
+  });
+  check('end-count',()=>assert.equal(marks.at(-1).commands,inputs.length));
+  check('payout',()=>{
+    const state=verifyShift({mark,get,inputs,samples},check);
+    const done=get('tram-shift-source-done');
+    assert.equal(observeTramShift(state,done),true);
+    assert.equal(result.receipt.id,state.id);
+    assert.equal(result.receipt.shift.run,state.run);
+    assert.deepEqual(result.receipt.shift.stops,state.stops);
+    assert.equal(result.receipt.shift.paid,state.paid);
+    return {stops:state.stops.length,paid:state.paid,money:done.progress.money};
+  });
+  check('persistence',()=>{
+    // Recheck the recorded transaction against the raw done/save/reload
+    // observations independently of whether every approach was captured.
+    const offer=get('tram-shift-source-offer'),c=offer.taxi_mission.runtime.progress;
+    const {id,shift}=result.receipt;
+    assert(shift.stops.length===5&&positive(shift.paid));
+    const state={id,run:shift.run,stops:shift.stops,paid:shift.paid,before:{
+      done:c.tram_done,earned:c.earned,taxi_done:c.done,failed:c.failed,
+      money:offer.progress.money,standing:offer.taxi_mission.progress}};
+    verifyPersistence(state,get('tram-shift-source-done'),get('saved'),get('reloaded'),get('end'),inputs,result.receipt);
+    return {money:get('reloaded').progress.money,epoch:get('reloaded').pause_menu.scene_epoch};
+  });
+  return {diagnosticOnly:true,checks,failures,comparison:{conditions:conditions(config),marks,proofs,receipt:result.receipt,
+    batches:digest(batches),samples:digest(samples)}};
+}
+
+export function diagnoseTram(dir,read=readFileSync) {
+  const {checks,failures}=audit(dir,false,read);
+  return {diagnosticOnly:true,checks,failures};
+}
+
+function owner(dir,read) {
+  const {digest,pid,started,args}=JSON.parse(read(join(dir,'..','owner.json'),'utf8'));
+  const index=args.indexOf('--save-dir');
+  assert(index>=0&&args.lastIndexOf('--save-dir')===index&&args[index+1]&&
+    positive(pid)&&positive(started)&&typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest),
+    'missing trial owner identity');
+  return {digest,pid,started,profile:win32.resolve(args[index+1]).toLowerCase()};
 }
 
 export function compareTram(control,replay,read=readFileSync) {
+  const path=read===readFileSync?realpathSync:resolve;
+  assert.notEqual(path(control),path(replay),'same trial');
+  const left=owner(control,read),right=owner(replay,read);
+  assert.equal(left.digest,right.digest,'different player builds');
+  assert(left.started!==right.started&&left.profile!==right.profile,'copied launch or profile identity');
   const a=audit(control,false,read),b=audit(replay,true,read);
-  assert.deepEqual(b,a,'tram control and replay diverge');
+  assert.deepEqual(a.failures,[],'invalid control');
+  assert.deepEqual(b.failures,[],'invalid replay');
+  assert.deepEqual(b.comparison,a.comparison,'tram control and replay diverge');
   return {diagnosticOnly:true,version:'sop-tram-doors/1',method:'known-start input replay',
-    checkedThrough:'end',id:a.receipt.id,stops:a.receipt.shift.stops,paid:a.receipt.shift.paid};
+    checkedThrough:'end',id:a.comparison.receipt.id,stops:a.comparison.receipt.shift.stops,
+    paid:a.comparison.receipt.shift.paid};
 }
 
 if(import.meta.main) {
-  assert.equal(process.argv.length,4,'usage: node tram-checkpoint.mjs control/trial replay/trial');
-  console.log(JSON.stringify(compareTram(...process.argv.slice(2)),null,2));
+  assert([3,4].includes(process.argv.length),'usage: node tram-checkpoint.mjs control/trial [replay/trial]');
+  const report=process.argv.length===3?diagnoseTram(process.argv[2]):compareTram(...process.argv.slice(2));
+  console.log(JSON.stringify(report,null,2));
+  if(report.failures?.length) process.exitCode=1;
 }
