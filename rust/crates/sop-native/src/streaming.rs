@@ -1214,6 +1214,13 @@ impl Streaming {
                 source.inner.country_scratch(&self.cache, ticket.tile)
             } else { None };
             let prior=previous.take();
+            let scatter_trace = self.scatter_pending
+                && tracing::enabled!(target: "sop_native::scatter", tracing::Level::DEBUG);
+            if scatter_trace {
+                tracing::debug!(target:"sop_native::scatter", ?ticket, constructor, capture, warm,
+                    paired=prior.is_some(), worker_bytes=worker_budget.bytes(),
+                    bounds=?constructor_support, "dispatch");
+            }
             let job=runtime.spawn(async move {
                 let build=|capture:bool|{
                     let facades=facades.clone();let index=index.clone();let sources=sources.clone();
@@ -1261,6 +1268,11 @@ impl Streaming {
                     result=>result,
                 }};
                 let retry_download=result.as_ref().is_err_and(download_retry::transport);
+                if scatter_trace {
+                    tracing::debug!(target:"sop_native::scatter", ?ticket, ok=result.is_ok(),
+                        cancelled=cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)),
+                        bytes=?result.as_ref().ok().map(|p|p.cpu_budget_bytes), "worker complete");
+                }
                 let result=result.map_err(|e:anyhow::Error|format!("{e:#}"));
                 drop(scratch);
                 let permit=permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined Source worker still borrowed")));
@@ -1700,7 +1712,27 @@ impl Streaming {
                 }
             }
             if let Some((union,_,_))=&render_union {
+                // Observe the final union, including paid reuse, without adding demands.
+                // A missing row differs from an optional row displaced by ranking.
+                let trace_scatter = self.scatter_pending
+                    && tracing::enabled!(target: "sop_native::scatter", tracing::Level::DEBUG);
+                if trace_scatter {
+                    for r in self.cache.residents().filter(|r| !demand.iter().any(|d| d.tile == r.ticket.tile)) {
+                        tracing::debug!(target:"sop_native::scatter", ticket=?r.ticket, state=?r.readiness,
+                            cpu=r.cpu_bytes, gpu=r.gpu_bytes, requested=r.gpu_requested(),
+                            priority=r.priority(), required=r.cpu_required(), rows=demand.len(),
+                            capacity=demand.capacity(), slots=self.cache.tile_limit(),
+                            headroom=self.cache.cpu_headroom(), needs_room, cpu_blocked, parking_pressure,
+                            density_ready, cold_support, expansion=self.memory.auto_expansion(),
+                            donor_room=self.donor_room(), bounds=?self.constructor_source_bounds(), "omitted");
+                    }
+                }
                 let retired=self.cache.reconcile_fenced(demand,union.slice(),RENDER_RETIRE_CPU_BYTES)?;
+                if trace_scatter {
+                    for ticket in &retired.tickets {
+                        tracing::debug!(target:"sop_native::scatter", ?ticket, "retired");
+                    }
+                }
                 // Submit the entire cohort before any fallible simulation cleanup.
                 // Unfinished uploads also own real queue writes.
                 for &ticket in &retired.tickets {
