@@ -745,6 +745,28 @@ export function materialFlag(snapshot){
   return report;
 }
 
+// The original diagnostic marks "kerb" BEFORE asserting Waiting. Bind the
+// failed observation to its own checkpoint and pickup samples, never a fare.
+function pickupDeadline(file){
+  const last=read(file('last.json')),kerb=read(file('replay-kerb.json'));
+  const [called,end]=read(file('partial.json')).checkpoints.slice(-2);
+  const rows=lines(file('incoming.jsonl')),t=last.trams.time,a=last.taxi.agent;
+  assert(called.name==='called'&&end.name==='kerb'&&called.tick+180*60===end.tick&&
+    t.world_steps===end.tick&&t.real_frames===end.tick&&t.pending===null&&
+    kerb.tick===end.tick&&same(kerb.taxi,last.taxi)&&digest(last.taxi)===end.groups.taxi&&
+    same(kerb.progress,last.progress),'detached pickup deadline');
+  assert(last.taxi.state==='Coming'&&a?.firm==='Zipp'&&Number.isFinite(a.left)&&
+    last.taxi.destination===null&&last.taxi.metres===0&&Number.isFinite(last.progress.money)&&
+    Number.isFinite(last.progress.clock)&&Number.isSafeInteger(a.id.slot)&&Number.isSafeInteger(a.id.generation));
+  assert(rows.length===180&&rows.every((x,i)=>x.tick===called.tick+60*(i+1)&&
+    x.state==='Coming'&&same(x.cab?.id,a.id)&&x.cab.stop_edge===a.stop_edge&&
+    x.cab.stop_station===a.stop_station)&&same(rows.at(-1).cab,a),'missing or different pickup sample');
+  return {diagnosticOnly:true,stage:'pickup',calledTick:called.tick,tick:end.tick,clock:last.progress.clock,
+    samples:rows.length,state:last.taxi.state,expected:'Waiting',id:a.id,left:a.left,final:a.final,
+    edge:a.stop_edge,station:a.stop_station,money:last.progress.money,destination:last.taxi.destination,
+    gateExercised:false,cause:unresolved};
+}
+
 export function readAttempt(spec,base='.') {
   const dir=realpathSync(resolve(base,spec.dir));
   const file=name=>join(dir,name);
@@ -777,6 +799,15 @@ export function readAttempt(spec,base='.') {
     // transition is a separate observation, never evidence of why focus changed.
     try {attempt.reloadObservation=reloadFailure(dir);}
     catch {attempt.reloadObservation={diagnosticOnly:true,issue:'unsupported or incomplete reload evidence'};}
+  }
+  if(attempt.failed&&!pilot&&!original&&runner==='original'&&scenario==='taxi'&&
+    /\+ 'Coming'\r?\n- 'Waiting'/.test(outer.error)){
+    const observation=inspect('pickup deadline',()=>pickupDeadline(file));
+    if(observation){
+      attempt.pickupObservation=observation;
+      attempt.first={stage:observation.stage,tick:observation.tick,clock:observation.clock,
+        expected:observation.expected,actual:observation.state,message:outer.error};
+    }
   }
   if(outer.waterSeen===true){
     let snapshot;

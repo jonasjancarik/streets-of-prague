@@ -1110,3 +1110,39 @@ test('R1214A fresh west guidance cannot continue the R1195A retained east replay
     assert.equal(ledger.replay.continuationsVerified,0);
     assert.equal(ledger.original.verifiedJourneys,0);
   });
+
+test('R1218A original diagnostic kerb labels retain Coming and wall cost only',
+  {skip:!process.env.SOP_R1218A},()=>{
+    const dirs=['smeckyjam-1797688837200','smeckylimit-1797688329349'];
+    const attempts=dirs.map(name=>readAttempt({dir:join(process.env.SOP_R1218A,name),
+      runner:'original',scenario:'taxi',pair:name,retry:0}));
+    const report=benchmark(attempts),ledger=report.scenarios.taxi;
+    assert.deepEqual(ledger.original.failureWallMs,[190533,182608]);
+    assert.equal(ledger.original.totalWallMs,373141);
+    assert.equal(ledger.original.failuresWithFirstTick,2);
+    assert.equal(ledger.original.attributedFailures,0);
+    assert.equal(ledger.comparablePairs,0);
+    assert.deepEqual(ledger.cohorts,[]);
+    for(const [i,a] of report.attempts.entries()){
+      assert(a.failed&&!a.completed&&!a.reportedComplete&&a.problems.includes('missing runner receipt'));
+      assert(!a.observedResult&&!a.reportedSettlement&&!a.times);
+      assert.match(a.first.message,/AssertionError/);
+      assert.deepEqual([a.first.stage,a.first.tick,a.first.actual,a.first.expected],['pickup',11033,'Coming','Waiting']);
+      const p=a.pickupObservation;
+      assert.deepEqual([p.calledTick,p.samples,p.id,p.destination,p.money],[233,180,{generation:2,slot:58},null,10000]);
+      assert.equal(p.left,[17.15163585103743,23.1528123760365][i]);
+      assert(p.diagnosticOnly&&!p.gateExercised&&p.cause===unresolved);
+    }
+  });
+
+test('pilot pickup deadline keeps its own failed cost outside paid timing cohorts',()=>{
+  const attempt=run('pilot','deadline',0,{...fail,cause:unresolved,
+    first:{stage:'pickup',tick:11033,actual:'Coming',expected:'Waiting'},
+    observedResult:null,reportedSettlement:null,signature:null,controlsSignature:null});
+  const ledger=group([run('original','deadline'),attempt]);
+  assert.deepEqual(ledger.pilot.failureWallMs,[attempt.wallMs]);
+  assert.equal(ledger.pilot.verifiedJourneys,0);
+  assert.equal(ledger.pilot.failuresWithFirstTick,1);
+  assert.equal(ledger.comparablePairs,0);
+  assert.deepEqual(ledger.cohorts,[]);
+});
