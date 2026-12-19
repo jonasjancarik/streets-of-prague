@@ -445,7 +445,7 @@ impl State {
             self.board=Some(board::Board::Street(card));
             self.dock=Some(dock.styled());
         }else if bars==0. && self.dock.is_none() && placement.is_none()
-            && let Some(card)=street::card(&mut self.vertices,(width,height),lines,marks.street_rows,self.feedback,&mut self.advances) {
+            && let Some(card)=street::card(&mut self.vertices,(width,height),lines,marks.street_rows,self.feedback,&mut self.advances,marks.pad_guide) {
             self.board=Some(board::Board::Street(card));
         }else{
             build((&mut self.vertices, &mut self.advances), lines, (width, height), &plan, transit, bars, marks);

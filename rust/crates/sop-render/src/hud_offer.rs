@@ -120,6 +120,7 @@ pub(super) struct Marks {
     pub(super) departures: super::DepartureBadges,
     pub(super) offer_rows: u8,
     pub(super) street_rows: u8,
+    pub(super) pad_guide: Option<super::street::guide::Guide>,
     late: u32,
     warning: u32,
     good: u32,
@@ -167,6 +168,10 @@ impl Marks {
 }
 
 impl State {
+    pub(crate) fn stage_pad_guide(&mut self, driving:bool, look:bool, armed:bool, cs:bool) {
+        self.next_marks.pad_guide=Some(super::street::guide::Guide{driving,look,armed,cs});
+    }
+
     pub(crate) fn stage_street(&mut self, rows: usize, offer_rows: usize) {
         self.next_marks.offer_rows = if offer_rows <= super::MAX_ROWS {offer_rows as u8} else {0};
         self.next_marks.street_rows = if rows <= super::MAX_ROWS { rows as u8 } else { 0 };

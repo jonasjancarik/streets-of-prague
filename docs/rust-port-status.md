@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R1209 Add bilingual on-foot and driving guides to the controller HUD (19 Dec 2026)
+
+R1208A 1bd97abad binary 4f9b752e on beta-1fc762a18d6a. Scripted controller enpadcard-1797664835785 (64.034 s) and cspadcard-1797664904668 (52.314 s) from Start and Setup, pause and resume. Camera and walker XY matched R1206A baselines at t186 eye and overhead and t331 third. X entry prompt shown in reach and cleared on departure. Pointer (52,102) opened job offer after movement in both languages, accepted via mission action, active at save completion 2 and clean exit. L1 only. Different avatar and publication timing, no hardware or replay qualification. R1209 adds idle street controller help following index.html #help-pad. Keeps compact shortcuts when space is insufficient or a different layout owns the screen, preserves save messages and job hit bounds. Armed, camera and device changes invalidate the panel. 73 HUD tests, strict native and wasm checks passed. Live comparison, vehicle transitions, transit and other panels remain open.
+
+TS ce295e034 local beta references stab-ui-beta-1797664965807 en and -1797665002014 cs, simulated pad via standard browser input, 960×640, Sat 07:56, same Újezd coordinates and free cameras. D-pad work label and missing native control guide confirmed. Different startup and traffic, no contextual X in browser captures, district transition, feedback and mute differ. Czech reference leaves the jobs sentence in English. Native uses a Czech translation. No pixel or timing parity claim.
+
+Arkalycká raster vs plinth regression 25113bf50, 3/3 focused passage tests passed. t12232–33 sampled outline stays within the same cut. Separate t12236 native contact. TS collision outcome remains unresolved, no arrival or geometry changes.
+
+3237695a9 adds independent proof and cost reporting. 27 offline benchmark tests passed. No measured door split or new comparable gameplay pair.
+
 ## R1208 Restore the controller street job card and contextual X prompt (19 Dec 2026)
 
 R1208 restores the idle street work card on gamepad at 640×420 and above and displays contextual X below the scene on foot. The D-pad label uses a drawn right arrow. Preserve row and column mapping through device changes. Source ce295e034 main.ts 4181–85, gamepad.ts 45–53 and missions.ts 699–724. Narrow windows, touch, active jobs and station layouts remain separate. R1206A enpadbase-1797664192609 and cspadbase-1797664248398 reached offers via job action after Újezd Start and Setup, with compact text at both heights. No physical device or new pointer credit.

@@ -11068,6 +11068,10 @@ impl App {
                 }
                 let offer_rows=if desktop_offer {card.iter().filter(|line|!line.is_empty()).count()}else{0};
                 gpu.renderer.stage_street_status(rows.len(),offer_rows);
+                if street_work && self.pad.using_pad() && g.walker.flight.is_none() && !c.overturned() {
+                    gpu.renderer.stage_pad_guide(g.driving,g.view!=View::Overhead,self.pistol.armed,
+                        self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs);
+                }
                 if let Some(count)=gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height){
                     job_card=native_pointer::JobCard::above_street(&gpu.renderer,count,rows,card_id);
                 } else {

@@ -82,7 +82,7 @@ impl OfferDock {
         let (no,seconds)=tail.split_once(" - ")?;
         let keys=[yes.split_once(' ')?,no.split_once(' ')?];
         let dock=self.styled();
-        let card=super::street::card(out,extent,&street[..2+trailing.len()],trailing.len() as u8,feedback,advances)?;
+        let card=super::street::card(out,extent,&street[..2+trailing.len()],trailing.len() as u8,feedback,advances,None)?;
         let x=dock.left(extent.0) as f32;
         let y=dock.top(extent.1) as f32;
         if card.bottom+20.>y && card.right+34.>x {return None;}

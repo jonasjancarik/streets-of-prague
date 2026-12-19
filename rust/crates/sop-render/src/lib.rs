@@ -1210,6 +1210,13 @@ impl Renderer {
             }
         }
     }
+    /// Valid for the next street picture only. Camera and weapon changes
+    /// also refresh the guide when the ordinary text rows are unchanged.
+    pub fn stage_pad_guide(&mut self, driving:bool, look:bool, armed:bool, cs:bool) {
+        if let Some(hud) = &mut self.hud {
+            hud.state.stage_pad_guide(driving,look,armed,cs);
+        }
+    }
     /// Street status is always the first row of the native street suffix.
     /// A timetable, menu or standalone job has no such suffix.
     pub fn stage_street_status(&mut self, rows: usize, desktop_offer_rows: usize) {

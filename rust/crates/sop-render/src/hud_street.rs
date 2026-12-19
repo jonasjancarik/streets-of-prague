@@ -1,6 +1,8 @@
 //! Source .panel and #hud. Keep pointer, reader and radio geometry in
 //! the original grid. Only the backing follows the visible text contour.
 use super::{typeface::Row, MAX_VERTICES, ORIGIN, Vertex, solid};
+#[path="hud_pad_guide.rs"]
+pub(super) mod guide;
 const PAPER: [f32; 3] = [0.007, 0.004, 0.00368];
 const EDGE: [f32; 3] = [0.57758, 0.01764, 0.01229];
 const INK: [f32; 3] = [0.84, 0.776, 0.672];
@@ -123,7 +125,7 @@ impl Card {
     pub(super) fn rect(self, row:usize)->Option<[f64;4]> {
         let y=match row {
             0=>26., 1=>92.+f64::from(self.task_offset), 2=>52.+f64::from(self.wallet_offset),
-            3|4=>return Some(self.controls[row-3].map(f64::from)),
+            3|4=>return (self.controls[row-3][2]>0.).then(||self.controls[row-3].map(f64::from)),
             i=>120.+f64::from(self.task_offset)+20.*(i-5) as f64
                 +match self.turn {Some(n) if i==n=>11.,Some(n) if i>n=>15.,_=>0.},
         };
@@ -156,6 +158,7 @@ fn pursuit_only(text: &str, feedback: super::Feedback) -> bool {
 pub(super) fn card(
     out:&mut Vec<Vertex>,extent:(u32,u32),lines:&[impl AsRef<str>],trailing:u8,
     feedback:super::Feedback, advances:&mut [[u8;super::MAX_COLUMNS];super::MAX_ROWS],
+    guide:Option<guide::Guide>,
 )->Option<Card>{
     use super::{board::Painter,typeface::Font};
     let (w,h)=(extent.0 as f32,extent.1 as f32);
@@ -347,9 +350,12 @@ pub(super) fn card(
         p.text(verb,button,x+44.,y+26.,INK);
     }
     let mut bounds=[[0.;4];2];
+    let status=!matches!(save,""|"MENU SAVE"|"MENU SAVE MENU>L3 MAP"|"MENU ULOŽIT"|"MENU ULOŽIT MENU>L3 MAPA");
+    let guided=button_key=="X" && prefix==7 && guide.is_some_and(|g|
+        g.paint(&mut p,right,if prompt {pw}else{0.},if status {body.width(save)}else{0.}));
     let top=h-if save.is_empty(){44.}else{68.};
     for (i,text) in [controls,save].into_iter().enumerate(){
-        if text.is_empty(){continue;}
+        if text.is_empty() || (guided && (i==0 || !status)){continue;}
         let y=top+24.*i as f32;
         let x=w-28.-body.width(text).ceil();
         p.rect([x-10.,y-2.,w-6.-x,24.],PAPER,0.8);
@@ -449,6 +455,28 @@ mod tests {
                 assert_eq!(layout.cell_at((l+r)*0.5,(t+b)*0.5),Some((row,col)));
             }
         }
+    }
+
+    #[test]
+    fn pad_guide_tracks_view_and_device_and_preserves_save_feedback(){
+        let mut s=State::new();
+        let mut rows=["DPAD>  look for work","SAT 07:56   10,000 Kč","X GET IN   MENU PAUSE   THEN X HELP","MENU SAVE MENU>L3 MAP"];
+        for (look,armed,cs) in [(true,false,false),(false,false,false),(true,true,true)]{
+            s.stage_street(3,0);
+            s.stage_pad_guide(false,look,armed,cs);
+            assert!(s.update_gameplay("ÚJEZD",&rows,960,640,true).unwrap());
+            let l=s.layout().unwrap();
+            assert!(l.row_rect(3).is_none() && l.row_rect(4).is_none());
+            assert_eq!(l.cell_at(52.,102.).unwrap().0,1);
+        }
+        rows[3]="SAVE FAILED   MENU RETRY MENU>L3 MAP";
+        s.stage_street(3,0);
+        s.stage_pad_guide(false,true,false,false);
+        s.update_gameplay("ÚJEZD",&rows,960,640,true).unwrap();
+        assert!(s.layout().unwrap().row_rect(4).is_some());
+        s.stage_street(3,0);
+        assert!(s.update_gameplay("ÚJEZD",&rows,960,640,true).unwrap());
+        assert!(s.layout().unwrap().row_rect(3).is_some());
     }
 
     #[test]
