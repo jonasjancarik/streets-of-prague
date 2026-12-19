@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {diagnoseFoot,blockedSegment,pickedArrival,insidePickedRadius,
-  junctionProof,junctionQuery,freshRoute,arrivalTransition,compareFoot,compareFootTapes,distinctFootLaunches} from './foot-checkpoint.mjs';
+  junctionProof,junctionQuery,freshRoute,arrivalTransition,compareFootFailures,compareFoot,compareFootTapes,distinctFootLaunches} from './foot-checkpoint.mjs';
 
 const root=process.env.SOP_R1192A,old=process.env.SOP_R1180A,aligned=process.env.SOP_R1187A;
 const gate=()=>join(root,'footgatecontrol-1797639576152');
@@ -343,4 +343,79 @@ test('same-step and explicit t164 proofs require their own command and state evi
     const bad=structuredClone(observed);change(bad);
     assert.throws(()=>check(bad));
   }
+});
+
+test('failed comparison separates pre-input startup mismatch from missing query evidence',{skip:!root},()=>{
+  const replay=join(root,'footgatereplay-1797639678803');
+  const r=compareFootFailures(gate(),replay);
+  assert(!r.reproduced&&!r.qualified&&!r.arrived);
+  assert.equal(r.reason,'startup difference');
+  assert.equal(r.difference.field,'mark.groups.streaming');
+  assert.equal(compareFootFailures(gate(),gate()).reason,'unverified launch');
+});
+
+test('matching failed attempts remain failed, with exact hold, junction and stencil evidence',
+  {skip:!control||!root},()=>{
+  // In-memory pair only. Use a second existing directory for the distinct-path check.
+  const second=gate();
+  const cache=new Map();
+  function fixture(path) {
+    const other=path.startsWith(join(second));
+    const name=path.slice((other?join(second):join(control)).length+1).replaceAll('\\','/');
+    const saved=file=>{
+      if(!cache.has(file)) cache.set(file,readFileSync(join(control,file),'utf8'));
+      return cache.get(file);
+    };
+    if(name==='owner.json') {
+      const o=JSON.parse(saved(name));
+      o.args.push('--test-walk-query-step','164');
+      if(other) {
+        o.started++;
+        o.args[o.args.indexOf('--save-dir')+1]+='-other';
+      }
+      return JSON.stringify(o);
+    }
+    if(name==='actual-commands.jsonl') return saved(name).trim().split('\n')
+      .filter(s=>!JSON.parse(s).diagnostic).join('\n');
+    if(name==='junction-164.json'||name==='junction-164-fresh.json') {
+      const s=JSON.parse(saved('junction-164.json'));
+      s.walk_route=JSON.parse(saved('junction-164-fresh.json')).walk_route;
+      s.replay_walk_query={world_steps:164,epoch:1,x:-4398.8,y:1187.7};
+      return JSON.stringify(s);
+    }
+    return saved(name);
+  }
+  const run=(file,change)=>compareFootFailures(control,second,path=>{
+    const value=fixture(path);
+    return file&&path===join(second,file)?change(value):value;
+  });
+  const result=run();
+  assert(result.reproduced,JSON.stringify(result));
+  assert.equal(result.outcome,'failed');
+  assert(!result.arrived&&!result.qualified);
+  assert.equal(result.postTick.lastMoving.tick,162);
+  assert.equal(result.postTick.firstBoth,163);
+  assert.equal(result.postTick.stationary,243);
+  assert.equal(result.common.holds,10);
+  assert.equal(result.freshJunctionRoute.atQuery.tick,164);
+  assert.equal(result.preJunction.retained.tick,0);
+  const missing=run('junction-164-fresh.json',()=>{throw Object.assign(Error('missing'),{code:'ENOENT'});});
+  assert.equal(missing.reason,'missing evidence');
+  assert(!missing.reproduced);
+  assert.equal(run('owner.json',s=>s.replace('ultra','high')).stage,'launch');
+  const hold=run('trial/batch-trace.jsonl',s=>{
+    const rows=s.trim().split('\n').map(JSON.parse);
+    rows.find(x=>!x.completed).rng.state++;
+    return rows.map(x=>JSON.stringify(x)).join('\n');
+  });
+  assert.equal(hold.reason,'tape divergence');
+  assert.match(hold.difference.field,/rng.state/);
+  assert.equal(hold.common.batches,hold.difference.attempt);
+  const frame=run('trial/effective.jsonl',s=>{
+    const rows=s.trim().split('\n').map(JSON.parse);
+    rows[199].controls.throttle=0;
+    return rows.map(x=>JSON.stringify(x)).join('\n');
+  });
+  assert.equal(frame.common.effective,199);
+  assert(!frame.reproduced&&!frame.qualified);
 });
