@@ -578,8 +578,9 @@ impl Scene {
     /// One actual solved-world/manifold scan shared by player, owned and NPC bodies.
     /// Returns Source thresholds only; callers apply one selected wall outcome.
     #[allow(clippy::too_many_arguments)]
-    fn solved_world_impacts(&mut self,car:&mut Car,source:Option<sop_core::city_identity::CityActorId>,chassis:Body,velocity:Vector,omega:Vector,vehicle_landing:Option<sop_core::physical::Landing>,mut wall:Option<motion::Impact>)->Result<(Option<motion::Impact>,Option<motion::Impact>),Error>{
+    fn solved_world_impacts(&mut self,car:&mut Car,source:Option<sop_core::city_identity::CityActorId>,chassis:Body,velocity:Vector,omega:Vector,vehicle_landing:Option<sop_core::physical::Landing>,mut wall:Option<motion::Impact>,controlled:bool)->Result<(Option<motion::Impact>,Option<motion::Impact>),Error>{
         let collider=chassis.collider;
+        let mut observe = controlled && tracing::enabled!(target: "sop_physics::wall_contact", tracing::Level::DEBUG);
         let mut landing = vehicle_landing.map(|l| motion::Impact {
             speed: l.speed,
             kind: motion::ImpactKind::Car,
@@ -632,6 +633,31 @@ impl Scene {
                         .position()
                         .transform_point(local);
                     let speed = (velocity + omega.cross(lever)).dot(normal).max(0.);
+                    // Report just the first loaded lateral contact per controlled
+                    // chassis and solve. A cooked collider may combine several
+                    // Source layers, so retain the actual triangle in map space.
+                    if observe && normal.y.abs() <= 0.7 {
+                        observe = false;
+                        let owner = self.chunks.iter().find_map(|chunk| {
+                            let slot = chunk.colliders.iter().position(|h| *h == other)?;
+                            Some((chunk.ticket, slot))
+                        });
+                        let face = if first { m.subshape2 } else { m.subshape1 };
+                        let shape = &self.backend.world.colliders[other];
+                        let triangle = shape.shape().as_trimesh().and_then(|mesh| {
+                            let indices = mesh.indices().get(face as usize)?;
+                            Some(indices.map(|i| {
+                                let v = shape.position().transform_point(mesh.vertices()[i as usize]);
+                                [v.x, -v.z, v.y]
+                            }))
+                        });
+                        tracing::debug!(target: "sop_physics::wall_contact",
+                            epoch=self.epoch, step=self.steps, ?source, ?owner, ?other, face, ?triangle,
+                            doorstep=step_handles.contains(&Some(other)),
+                            trunk=trunk_handles.contains(&Some(other)),
+                            bench=self.benches.iter().flat_map(|b| b.handles()).any(|h| h == other),
+                            speed, impulse=p.data.impulse, ?point, ?normal, "first lateral solver contact");
+                    }
                     let snap=if let Some(trunks) = self.trunks.as_mut() {
                         trunks.contact(
                             (self.epoch, self.steps),
@@ -1215,7 +1241,7 @@ impl Scene {
                 let landing=r.riders.slots.iter_mut().flatten().find(|v|v.id==id).ok_or(Error::ForeignSource)?.bike.take_landing();
                 let(v,w)=am.components();
                 let source_damage_before=p.vehicle.car.damage;
-                let(world_wall,landing)=self.solved_world_impacts(&mut p.vehicle.car,Some(id),body,v,w,landing,board_wall)?;
+                let(world_wall,landing)=self.solved_world_impacts(&mut p.vehicle.car,Some(id),body,v,w,landing,board_wall,false)?;
                 let landing=apply_landing(&mut p.vehicle.car,landing)?;
                 let prop_wins=prop_wall.is_some_and(|p|world_wall.is_none_or(|w|p.contact.closing_speed>=w.speed));
                 let world_wall=if prop_wins{r.npc_prop_effects.finish_car(slot,&mut p.vehicle.car,prop_wall)?;None}else{world_wall};
@@ -1307,7 +1333,7 @@ impl Scene {
                 wall = Some(hit);
             }
         }
-        let (wall,landing)=self.solved_world_impacts(car,source,chassis,velocity,omega,vehicle_landing,wall)?;
+        let (wall,landing)=self.solved_world_impacts(car,source,chassis,velocity,omega,vehicle_landing,wall,controls.is_some())?;
         let toughness = match car.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>car.four_wheel().ok_or(Error::Invalid)?.toughness,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().toughness};
         let wall_damage = wall.map_or(0., |hit| if hit.kind==motion::ImpactKind::Post{0.}else{(hit.speed - toughness).max(0.) * impact_scale(car)});
         if let Some(trunks) = self.trunks.as_mut() {

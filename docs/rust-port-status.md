@@ -1,5 +1,21 @@
 # Rust engine port: remaining-stage ledger
 
+## R1202 Observe physical wall contacts and remove duplicate import cancellation (19 Dec 2026)
+
+R1201A 918707825 binary d3b8c9d69b17f6cdce373959affdfbb88068f881f3b3961c68a30cc5fef194e5. radiochips-1797653913094 repeated R1200A failure sequence with audio attached, bilingual settings open at paused t50. Both re-enables succeeded and stored. Zero pending generations on both Off and one on On. Reopened tabs and resumed to t170. Exit 0 in 96.857 s. Confirmed scripted host fix only. Different ambient start and time, no radio playback longevity or general UI parity credit.
+
+p2beta-1797654149341 L1 P2 from V Podbabě. Paid 46 Kč, aboard t7750, moving interaction retained passenger, Podhoří t17275, on shore t17287 and walked t17347. Checked water from moving ferry and overhead arrival. 112.084 s exit 0. Check distant shoreline and other weather.
+
+delivery-1797654013545 ordinary Start and Setup, Anděl. Collected parcel but failed recipient walk. Revision 40, helper step 706 stationary at −4490.755,1342.535 aiming at −4494.95,1344.48, wallet 10000. 67.546 s exit 0 with assertion. jobtransfer-1797654085614 correctly rejected failed input before launch. Cause unresolved. Separate from Bozděchova obstruction and Míru success.
+
+startpad-1797654090493 Malostranské náměstí through Start and Setup. Pause, resume, scripted pad movement 32.52 m net, mission active and hand save. Eye and overhead captures, 54.415 s exit 0. No hardware controller or completed job claim.
+
+mirujob-1797654269820 L1 replaying the recorded R1198A random start selection at Náměstí Míru with seed 11. Collected parcel and handed over t1050. 10167 Kč, one courier completion, saved hand:1. Exit 0 in 57.608 s. No claim of identical RNG trajectory.
+
+mirutransfer-1797654330717 loaded that save in fresh process, same position within 1e-8 m, one completion and 10167 Kč. Czech export byte identity, duplicate refusal and unchanged original, preview and confirm import into new hand:1797654372156, epoch 2→3, wallet and progression retained, 14.37 m walk. Exit 0 in 49.131 s. Preview repeated Esc on two rows. R1202 retains both actions on the first row and removes the duplicate label and hit target. Retest pending.
+
+R1202 integrated e1fd7baa6. Two focused Arkalycká projection tests passed. New opt-in sop_physics::wall_contact debug target reports first lateral solved-world contact with positive impulse per controlled chassis per step, cooked owner and world triangle where available. Distinguish dynamic and prop contacts separately. No gameplay or collider edits. Native strict and shared check passed for trace. Save tests initially hit Windows permission errors in two file fixtures. Approved rerun passed both transfer targets, one ignored case per target.
+
 ## R1201 Deliver radio completions during paused scripted redraws (19 Dec 2026)
 
 R1200A 7d022f9e4, binary d0aeb4328fdf735cf20dcee5da24064dfbb6102ee95c7c652f02811b000d71d8. L1 paid 176 Švandovo divadlo to Kobrova, bus 19:1, destination 4, 9954 Kč. kobtrace98-1797652377354 t12075, 151.438 s and meet176-1797652796002 t9833, 120.946 s. Both arrived at stop 1628 and released, both exited 0. No nearby contact in 600 approach samples in the traced run. Taxi 4438:1 first seen t10683 at −4693.041,1928.278 versus R1198A t10854 at −4693.089,1928.290. No exact replay, no definitive crash attribution. Inspected overhead and passenger eye images. Wider lines, opposing buses and ordinary journeys remain.

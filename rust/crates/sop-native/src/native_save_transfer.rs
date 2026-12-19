@@ -129,7 +129,9 @@ impl Panel {
         self.dirty = true;
     }
     pub fn pointer_footer(&self,row:usize)->Option<&str>{
-        (!self.dirty&&((row==12&&self.phase==Phase::Preview)||(row==13&&matches!(self.phase,Phase::Reading|Phase::Preview|Phase::Result)))).then(||self.lines[row].as_str())
+        (!self.dirty && matches!((row, self.phase),
+            (12, Phase::Preview) | (13, Phase::Reading | Phase::Result)))
+            .then(|| self.lines[row].as_str())
     }
     pub fn input(&mut self, key: Key) -> Action {
         if self.phase == Phase::Closed || self.phase == Phase::Writing {
@@ -247,7 +249,7 @@ impl Panel {
             },
         };
         lines[12].push_str(self.t(en, cs));
-        if self.phase == Phase::Reading || self.phase == Phase::Preview {
+        if self.phase == Phase::Reading {
             lines[13].push_str(self.t("ESC CANCEL", "Esc zrušit"));
         }
         if self.phase == Phase::Result {
@@ -340,6 +342,9 @@ mod tests {
         panel.install(Ok(import));
         assert_eq!(panel.status().phase, Phase::Preview);
         assert!(panel.rows().iter().all(|row| row.chars().count() <= WIDTH));
+        assert_eq!(panel.pointer_footer(12), Some("Enter importovat - Esc zrušit"));
+        assert!(panel.rows()[13].is_empty());
+        assert_eq!(panel.pointer_footer(13), None);
         let Action::Commit(_owned) = panel.input(Key::Confirm) else {
             panic!("expected one owned write job")
         };
