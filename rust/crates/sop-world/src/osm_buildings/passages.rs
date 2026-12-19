@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn arkalycka_sedan_projects_through_cut_but_toward_separate_lining() {
-        // R1198A eastclick-1797649719559 obs27 and obs29/after. Project
+        // R1198A eastclick-1797649719559 obs27 through obs29/after. Project
         // along each recorded body axis, without simulating further motion.
         let poses = [
             (
@@ -394,6 +394,31 @@ mod tests {
                     0.9993859340417239,
                 ],
                 2.8175972282465915,
+                2.773999427858808,
+                7.4412869559647215,
+                None,
+            ),
+            (
+                [4501.377794164637, -3197.8945535343905, 122.09102385676164],
+                [
+                    -0.22020276968057328,
+                    0.9748509292113748,
+                    0.03429877608201355,
+                ],
+                [
+                    -0.9754376799673624,
+                    -0.2198587518961146,
+                    -0.013544803969520677,
+                ],
+                [
+                    -0.005663278634717351,
+                    -0.036438921916028225,
+                    0.9993198348100087,
+                ],
+                0.4869010128607973,
+                0.4221353480785152,
+                5.130993497982872,
+                Some((5.097931583949967, -2.9019422616966235)),
             ),
             (
                 [4501.3768991160605, -3197.938723670392, 122.09724493234899],
@@ -413,6 +438,9 @@ mod tests {
                     0.9998658716486983,
                 ],
                 0.5016519608841822,
+                0.4619739511596988,
+                5.134472409092108,
+                Some((5.126696082303816, -2.923577036498365)),
             ),
         ];
         let sections = arkalycka(false);
@@ -428,12 +456,72 @@ mod tests {
                 let t = ((ax - x) * dy - (ay - y) * dx) / (u * dy - v * dx);
                 ([x + u * t, y + v * t, z + w * t, 0., 0.], t)
             };
-        for (origin, forward, side, up, expected) in poses {
-            let nose = |lateral: f64, height: f64| {
+        // 87_39.passages.bin.gz, faces 31053..=31058 in map coordinates.
+        // Plaster, projecting plinth and chamfer are separate from the IPR cut.
+        let a = [lining[0][0], lining[0][1], 122.78031319408129];
+        let b = [lining[1][0], lining[1][1], 122.84077203662126];
+        let c = [b[0], b[1], 125.93802633807158];
+        let d = [a[0], a[1], 126.12834679461008];
+        let e = [4499.752806965931, -3195.3390937813338, 122.09457390587572];
+        let f = [4502.609091575735, -3194.8109999467792, 122.15291591751216];
+        let g = [f[0], f[1], 122.78291591751216];
+        let h = [e[0], e[1], 122.72457390587572];
+        let faces = [
+            [a, b, c],
+            [a, c, d],
+            [e, f, g],
+            [e, g, h],
+            [h, g, b],
+            [h, b, a],
+        ];
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let signed = |p: [f64; 3]| ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / dx.hypot(dy);
+        for (origin, forward, side, up, expected, front, rear, dent) in poses {
+            // Positive means on the approach side. Compare actual snapshot
+            // extents only. No swept contact between observations is implied.
+            let body = |along: f64, lateral: f64, height: f64| {
                 std::array::from_fn(|i| {
-                    origin[i] + 2.3 * forward[i] + lateral * side[i] + height * up[i]
+                    origin[i] + along * forward[i] + lateral * side[i] + height * up[i]
                 })
             };
+            let mut nearest = f64::INFINITY;
+            let mut farthest = f64::NEG_INFINITY;
+            let mut bottom = f64::INFINITY;
+            let mut top = f64::NEG_INFINITY;
+            for x in [-2.3, 2.3] {
+                for y in [-0.91, 0.91] {
+                    for z in [0.174, 1.45] {
+                        let corner = body(x, y, z);
+                        nearest = nearest.min(signed(corner));
+                        farthest = farthest.max(signed(corner));
+                        bottom = bottom.min(corner[2]);
+                        top = top.max(corner[2]);
+                    }
+                }
+            }
+            assert!((nearest - front).abs() < 1e-8);
+            assert!((farthest - rear).abs() < 1e-8);
+            for face in faces {
+                assert!(face.iter().any(|p| p[2] < top) && face.iter().any(|p| p[2] > bottom));
+                let face_front = face
+                    .map(signed)
+                    .into_iter()
+                    .fold(f64::NEG_INFINITY, f64::max);
+                assert!(nearest - face_front > 0.);
+            }
+            if let Some((gap, margin)) = dent {
+                // Damage::dent stores z = -left, clamped to the body.
+                // This new rear-left mark is not a solver contact position.
+                let mark = body(-2.3, 0.91, 0.5);
+                assert!((signed(mark) - gap).abs() < 1e-8);
+                let v = [mark[0], mark[1], mark[2], 0., 0.];
+                let section = &sections[1];
+                assert!(section.distance(v, 0) > 0. && section.distance(v, 1) > 0.);
+                // Negative transverse margin is outside section 62. Its
+                // clipping plane alone does not establish a solid wall.
+                assert!((section.distance(v, 2) - margin).abs() < 1e-8);
+            }
+            let nose = |lateral, height| body(2.3, lateral, height);
             for lateral in [-0.91, 0.91] {
                 for height in [0.174, 1.45] {
                     let (p, t) = intersect(nose(lateral, height), forward, wall);
