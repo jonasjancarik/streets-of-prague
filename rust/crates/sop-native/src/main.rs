@@ -13854,6 +13854,7 @@ impl ApplicationHandler<Event> for App {
                 drop(city_phase);
                 let world_phase=stream_phase("stream_world");
                 let service_region = self.service_driver().and_then(|d| d.service_region());
+                let precipitation_origin=self.precipitation_origin();
                 let overhead_load=match self.source_overhead_load(){Ok(v)=>v,Err(e)=>{self.fail(event_loop,format!("Source overhead keep: {e:#}"));return;}};
                 if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
                     if let Err(error)=stream.retain_platform(self.waiting_view){self.fail(event_loop,format!("waiting platform retention: {error:#}"));return;}
@@ -13928,6 +13929,7 @@ impl ApplicationHandler<Event> for App {
                         StreamView {
                             eye,
                             overhead_load,
+                            precipitation_origin,
                             photo_target,
                             precredit_pages:Some(&self.fire.precredit_pages),
                             support_target:self.player_air.demand().or(self.police.sight_target).or_else(||self.police.owner.as_ref().and_then(|p|p.response_demand())).or_else(||self.police.owner.as_ref().and_then(|p|p.air()).and_then(|a|a.demand())).or_else(||self.refuse.target()).or_else(||self.medical.source_target()).or_else(||self.fire.source_target()),

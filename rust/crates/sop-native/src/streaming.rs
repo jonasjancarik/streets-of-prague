@@ -101,6 +101,7 @@ const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<crate::native_touch_timetabl
 pub struct StreamView<'a> {
     pub(crate) precredit_pages: Option<&'a ServicePages>,
     pub eye: [f64; 2],
+    pub precipitation_origin: Option<[f64; 2]>,
     /// Actual accepted overhead camera's Source load radius. None preserves
     /// the conservative stopped/transition/street image ownership contract.
     pub overhead_load: Option<([f64; 2], f64)>,
@@ -1370,6 +1371,7 @@ impl Streaming {
         let StreamView {
             eye,
             overhead_load,
+            precipitation_origin,
             photo_target,
             load_target,
             activity_target,
@@ -1449,6 +1451,7 @@ impl Streaming {
                 StreamView {
                     eye,
                     overhead_load,
+                    precipitation_origin,
                     photo_target,
                     load_target,
                     activity_target,
@@ -1467,6 +1470,20 @@ impl Streaming {
             if self.bridge_rims.is_some() && game.driving && game.car_support.level.is_some_and(|l|l>0) {
                 for tile in crate::native_bridge::owners(&self.coverage,game,self.index.tile)? {
                     demand.push(sop_world::streaming::Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false});
+                }
+            }
+            // Street precipitation samples the complete 3x3 roof neighbourhood
+            // of each home. Keep CPU owners through all nine incremental draws,
+            // including paused camera changes. No GPU or physics claim.
+            if let Some(origin) = precipitation_origin {
+                for tile in self.precipitation_tiles(origin)? {
+                    let roof = sop_world::streaming::Demand { tile, priority:1,
+                        required:false, cpu_required:true, gpu_requested:false };
+                    if let Some(row)=demand.iter_mut().find(|r| r.tile==tile) {
+                        merge_demand_role(row,roof);
+                    } else {
+                        demand.push(roof);
+                    }
                 }
             }
             self.passenger_ahead.request(&mut demand);
@@ -2430,6 +2447,7 @@ fn actor_demands_with_current_support(
     let StreamView {
         eye,
         overhead_load: _,
+        precipitation_origin: _,
         photo_target,
         load_target,
         activity_target,
@@ -3138,6 +3156,7 @@ mod tests {
         StreamView {
             eye: [50., 50.],
             overhead_load: None,
+            precipitation_origin: None,
             photo_target: None,
             load_target: None,
             activity_target: None,
@@ -3257,9 +3276,9 @@ mod tests {
         assert_eq!(interest.eye,[camera.eye[0],-camera.eye[2]]);
         let eye=coverage.at(interest.eye).unwrap();let target=coverage.at(interest.terrain).unwrap();
         assert_ne!(eye,target);
-        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:None,load_target:None,activity_target:None,support_target:None,precredit_pages:None},[],local()).unwrap();
+        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,precipitation_origin:None,photo_target:None,load_target:None,activity_target:None,support_target:None,precredit_pages:None},[],local()).unwrap();
         assert!(!base.iter().any(|d|d.tile==target));
-        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:Some((interest.terrain,300.)),load_target:None,activity_target:Some([850.,50.]),support_target:None,precredit_pages:None},[],local()).unwrap();
+        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,precipitation_origin:None,photo_target:Some((interest.terrain,300.)),load_target:None,activity_target:Some([850.,50.]),support_target:None,precredit_pages:None},[],local()).unwrap();
         assert!(actual.iter().any(|d|d.tile==eye&&!d.required));
         assert!(actual.iter().any(|d|d.tile==target&&!d.required&&d.priority==PHOTO_TARGET_PRIORITY));
         assert!(actual.iter().any(|d|d.tile==TileId(3,0)&&d.priority==1750),"mission interest must remain separate");

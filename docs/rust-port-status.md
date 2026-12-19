@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1205 Request the full street precipitation roof cohort during streaming (19 Dec 2026)
+
+R1205 requests CPU payloads for all covered sample homes and their Source 3×3 roof neighbors during street rain and snow. Uses the same snapped 72 m square and in-progress rows as the draw. Preserves existing physics and image roles, admission budgets and complete-only publication. Camera moves, dry weather, Metro and overhead release the extra demand on reconciliation. No change to overhead pressure handling.
+
+Added cover_source origin and missing payloads to street weather observations. R1203A Malostranské náměstí camera regression includes both [50,63] and [52,63]. Native Clippy and shared wasm check passed, 90 focused tests passed. Retest the timed-out third-person exposure, eye, overhead, device recovery and snow. The specific missing owner at the old timeout remains unknown.
+
 ## R1204 Bind weather captures and retain the navigation decision before arrival (19 Dec 2026)
 
 R1203A bb8d946f1, binary adc554079b8232fb1ffe0cd8a9026b96b9a25521e855eec2fed307efba9d48f4. Full beta-1fc762a18d6a Start and Setup, scripted fixed steps. precipitation-1797657457645 and stormmist-1797657501325 failed before exercising weather, 40.348 and 40.701 s. Harness sent batches without --mute. Subsequent weather runs muted. No audible-output claim.

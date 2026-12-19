@@ -9,19 +9,34 @@ fn cover_tiles(origin: [f64;2], offset: [f64;2], tile: f64) -> Result<[[i32;2];2
         ensure!(v > f64::from(i32::MIN) && v < f64::from(i32::MAX), "weather grid coordinate");
         Ok(v as i32)
     };
-    Ok([
+    let bounds = [
         [cell(origin[0]+1.,0)?-1, cell(-origin[1]-71.,1)?-1],
         [cell(origin[0]+71.,0)?+1, cell(-origin[1]-1.,1)?+1],
-    ])
+    ];
+    let [a,b]=bounds;
+    ensure!(sop_world::streaming::TileId(a[0],a[1]).cells_through(sop_world::streaming::TileId(b[0],b[1])).is_some_and(|n|n<=49),"precipitation source cohort bound");
+    Ok(bounds)
 }
 #[cfg(test)]
 #[test]
 fn cover_includes_partial_edges_and_negative_neighbours() {
     assert_eq!(cover_tiles([-36.,-36.],[0.,0.],250.).unwrap(), [[-2,-2],[1,1]]);
     assert_eq!(cover_tiles([179.,-251.],[0.,0.],250.).unwrap(), [[-1,-1],[2,2]]);
+    // Malostranské náměstí, R1203A third person. The south edge needs
+    // both outer roof neighbours even when the actor ring drops them.
+    let origin=sop_app::precipitation_cover::State::default().sample_origin([-4500.80046,25.48,-3184.47376]);
+    assert_eq!(cover_tiles(origin,[17313.84,13069.33],250.).unwrap(),[[50,63],[52,66]]);
+    assert!(cover_tiles(origin,[0.,0.],1.).is_err());
     assert!(cover_tiles([f64::NAN,0.],[0.,0.],250.).is_err());
 }
 impl crate::streaming::Streaming {
+    pub(super) fn precipitation_tiles(&self, origin: [f64;2]) -> Result<impl Iterator<Item=sop_world::streaming::TileId> + '_> {
+        let index = self.index();
+        let [first,last] = cover_tiles(origin,index.origin,index.tile)?;
+        Ok((first[0]..=last[0]).flat_map(move |i| (first[1]..=last[1])
+            .map(move |j| sop_world::streaming::TileId(i,j)))
+            .filter(|&id| self.coverage.contains_tile(id)))
+    }
     /// Known complete Source 3x3 roof cohort, not partial rooftop_at's -Infinity.
     pub(crate) fn precipitation_roof(&self, x: f64, y: f64) -> Option<f64> {
         use sop_world::streaming::TileId;
@@ -55,7 +70,6 @@ impl crate::streaming::Streaming {
         let mut owners=std::array::from_fn(|_|None);
         let index = self.index();
         let [first, last] = cover_tiles(origin, index.origin, index.tile)?;
-        ensure!(sop_world::streaming::TileId(first[0],first[1]).cells_through(sop_world::streaming::TileId(last[0],last[1])).is_some_and(|n|n<=owners.len()as u64),"precipitation source cohort bound");
         let mut next=0;
         for i in first[0]..=last[0]{for j in first[1]..=last[1]{
             let id=sop_world::streaming::TileId(i,j);
@@ -89,6 +103,15 @@ impl crate::streaming::Streaming {
     }
 }
 impl App {
+    pub(super) fn precipitation_origin(&self) -> Option<[f64;2]> {
+        let c = self.progress.weather.conditions();
+        if self.options.source_atmosphere && self.render_life_size() && !self.metro_trip.active()
+            && (c.rain > 0.01 || c.snow > 0.01) {
+            Some(self.weather.borrow().sample_origin(self.camera?.eye))
+        } else {
+            None
+        }
+    }
     pub(super) fn require_weather_picture(&self) -> Result<()> {
         ensure!(
             self.options.stream
@@ -276,6 +299,12 @@ impl App {
         status["spray_gpu"]=serde_json::json!(self.gpu.as_ref().and_then(|g|g.renderer.spray_status()));
         status["kind"] = serde_json::json!(self.progress.weather.kind());
         status["live"] = self.progress.weather.live.into();
+        if let (Some(stream),Some(origin)) = (&self.streaming,self.precipitation_origin())
+            && let Ok(tiles) = stream.precipitation_tiles(origin) {
+            let missing: Vec<_> = tiles.filter(|&id| stream.cache.resident(id)
+                .is_none_or(|r| r.payload.is_none())).collect();
+            status["cover_source"]=serde_json::json!({"origin":origin,"missing":missing});
+        }
         status["live_http"] = self.live_weather.status();
         status["fixed"] = serde_json::json!(self.progress.weather.fixed);
         status["ready"] = serde_json::json!(
