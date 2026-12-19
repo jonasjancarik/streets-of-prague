@@ -140,9 +140,8 @@ impl<'a> Actor<'a> {
                 h: game.car.h,
             })
         } else if !passenger
-            && !game.boarding.active()
+            && walk::Origin::Guidance(game).eligible()
             && game.view == View::Eye
-            && game.walker.flight.is_none()
             && game.walker_support.level != Some(sop_core::support::ROOFTOP)
         {
             Mode::Walking(WalkSpot {
@@ -615,7 +614,7 @@ impl State {
                     Request::Walk { goal, .. } => {
                         let spot = WalkSpot { x: goal[0], y: goal[1], level: None };
                         self.search = previous.take();
-                        let Some(reply) = walk::advance(&mut self.search, nav, coverage, ground, game,
+                        let Some(reply) = walk::advance_from(&mut self.search, nav, coverage, ground, walk::Origin::Guidance(game),
                             spot, &mut walk::slice_clock()) else { return Ok(Poll::Pending) };
                         plans += 1;
                         match reply {
@@ -1044,6 +1043,99 @@ mod tests {
             line.clear();
             far(&mut line, d);
             assert_eq!(line, expected);
+        }
+    }
+
+    #[test]
+    fn guidance_follows_the_walker_from_driver_release_until_seating() {
+        for (n, side) in [(1, 1.), (2, -1.)] {
+            let mut game = Game::default();
+            game.view = View::Eye;
+            game.driving = true;
+            let door = sop_core::interaction::Door { n, side, front: 0.85, back: -0.29, real: true };
+            assert!(game.boarding.exit(&game.car, door));
+            for tick in 1..=36 {
+                let events = game.boarding.update(&mut game.car, &mut game.walker,
+                    1. / 60., 1., |_| false);
+                assert_eq!(events.left.is_some(), tick == 10);
+                if events.left.is_some() {
+                    assert!(matches!(Actor::from(&game).mode, Mode::Driving(_)));
+                    game.driving = false;
+                }
+                assert_eq!(game.boarding.active(), tick < 36);
+                assert_eq!(matches!(Actor::from(&game).mode, Mode::Walking(_)), tick >= 10);
+                assert!(!matches!(Actor::sample(&game, None, true).mode, Mode::Walking(_)));
+                game.view = View::Overhead;
+                assert!(!matches!(Actor::from(&game).mode, Mode::Walking(_)));
+                game.view = View::Eye;
+            }
+            game.boarding.enter(&game.walker, door, false);
+            assert!(matches!(Actor::from(&game).mode, Mode::Walking(_)));
+            assert!(!walk::Origin::Query(&game).eligible());
+        }
+    }
+
+    #[test]
+    fn yielded_foot_guidance_survives_entry_but_not_stop_or_mode_loss() {
+        use sop_core::boarding::{OutPhase, Play};
+        let (index, coverage, nav) = street_fixture(serde_json::json!([
+            {"id":"a","u":"0","v":"1","pts":[[30,50],[200,50]],"hw":"residential","width":6,"lanes":2}
+        ]));
+        let door = sop_core::interaction::Door { n: 1, side: 1., front: 0.85, back: -0.29, real: true };
+        for action in ["enter", "overhead", "stop", "replace"] {
+            let mut game = Game::default();
+            game.view = View::Eye;
+            game.driving = false;
+            game.walker.x = 50.;
+            game.walker.y = 50.;
+            game.walker_support.level = Some(0);
+            game.walker_support.height = Some(0.);
+            game.boarding.play = Some(Play::Out { door, phase: OutPhase::Rise, t: 0.4 });
+            let mut s = State::default();
+            // The 17 m pin must not be credited at entry by the 25 m non-walk
+            // predicate. Use a farther pin to isolate overhead cancellation.
+            let x = if action == "enter" { 67. } else { 100. };
+            s.pick(&index, &nav, Goal::new([x,50.], "Pin".into()).unwrap()).unwrap();
+            s.validate(&nav);
+            let mut clock = 0.;
+            let mut cursor = None;
+            let actor = Actor::from(&game);
+            s.core.update_sliced(0., actor.mode, actor.point, None, Contact::None,
+                nav.walk.count() as usize, false, &mut |request| {
+                    let Request::Walk { goal, .. } = request else { panic!("expected walk") };
+                    let pin = WalkSpot { x: goal[0], y: goal[1], level: None };
+                    assert!(walk::advance_from(&mut cursor, &nav, &coverage, &Street,
+                        walk::Origin::Guidance(&game), pin, &mut || { clock += 2.; clock }).is_none());
+                    Ok::<_, Hold>(Poll::Pending)
+                }).unwrap();
+            assert!(cursor.is_some());
+            s.search = cursor;
+            // Exit completes before a normal interaction can begin entry.
+            game.boarding.play = None;
+            match action {
+                "enter" => game.boarding.enter(&game.walker, door, false),
+                "overhead" => game.view = View::Overhead,
+                "stop" => s.clear(),
+                _ => s.pick(&index, &nav, Goal::new([150.,50.], "New".into()).unwrap()).unwrap(),
+            }
+            if matches!(action, "replace" | "stop") { assert!(s.search.is_none()); }
+            for _ in 0..8 {
+                s.update(0., &index, &nav, &coverage, &Street, &game, None, Contact::None);
+                assert!(s.hold.is_none());
+                if s.search.is_none() { break; }
+            }
+            assert!(s.search.is_none());
+            assert_eq!(s.arrivals, 0);
+            match action {
+                "enter" | "replace" => {
+                    let end = if action == "enter" { x } else { 150. };
+                    assert_eq!(s.core.way().unwrap().line().pts().last(), Some(&[end,50.]));
+                }
+                _ => {
+                    assert!(s.core.way().is_none());
+                    assert_eq!(s.core.target().is_none(), action == "stop");
+                }
+            }
         }
     }
 

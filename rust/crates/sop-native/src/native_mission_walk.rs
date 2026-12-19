@@ -340,16 +340,40 @@ pub(crate) struct Pending {
     _query_memory: GraphMemory,
 }
 
+// main.ts switches to the visible walker when GetIn.left releases the
+// driver. During ordinary entry it still uses that walker until seated.
+// This only changes guidance. Standalone queries and movement stay gated.
+#[derive(Clone, Copy)]
+pub(crate) enum Origin<'a> {
+    Query(&'a Game),
+    Guidance(&'a Game),
+}
+impl<'a> Origin<'a> {
+    fn game(self) -> &'a Game {
+        match self { Self::Query(g) | Self::Guidance(g) => g }
+    }
+
+    pub(crate) fn eligible(self) -> bool {
+        use sop_core::boarding::{OutPhase, Play};
+        let g = self.game();
+        !g.driving && g.walker.flight.is_none() && (!g.boarding.active()
+            || matches!(self, Self::Guidance(_)) && !g.boarding.direct_driver()
+                && matches!(g.boarding.play,
+                    Some(Play::Out { phase: OutPhase::Rise, .. } | Play::In { .. })))
+    }
+}
+
 #[allow(clippy::result_large_err, reason = "bounded query failure delivered to the same caller")]
-fn start(nav: &Navigation, coverage: &Coverage, world: &impl Ground, game: &Game, goal: WalkSpot)
+fn start(nav: &Navigation, coverage: &Coverage, world: &impl Ground, origin: Origin<'_>, goal: WalkSpot)
     -> Result<Pending, Reply>
 {
     let revision = nav.revision();
+    let game = origin.game();
     let p = [game.walker.x, game.walker.y];
     if !valid(p) || !valid([goal.x, goal.y]) {
         return Err(error(revision, NetworkError::Invalid("walking directions input")));
     }
-    if game.driving || game.boarding.active() || game.walker.flight.is_some() {
+    if !origin.eligible() {
         return Err(Reply::Unready {
             revision,
             point: p,
@@ -425,14 +449,21 @@ pub(crate) fn advance(
     pending: &mut Option<Pending>, nav: &Navigation, coverage: &Coverage,
     world: &impl Ground, game: &Game, goal: WalkSpot, clock: &mut impl FnMut() -> f64,
 ) -> Option<Reply> {
+    advance_from(pending, nav, coverage, world, Origin::Query(game), goal, clock)
+}
+
+pub(crate) fn advance_from(
+    pending: &mut Option<Pending>, nav: &Navigation, coverage: &Coverage,
+    world: &impl Ground, origin: Origin<'_>, goal: WalkSpot, clock: &mut impl FnMut() -> f64,
+) -> Option<Reply> {
     let revision = nav.revision();
     let mut cursor = match pending.take().filter(|c| {
         c.revision == revision && nav.walk.owns_identity(&c.graph)
             && (c.goal.x, c.goal.y, c.goal.level) == (goal.x, goal.y, goal.level)
-            && !game.driving && !game.boarding.active() && game.walker.flight.is_none()
+            && origin.eligible()
     }) {
         Some(c) => c,
-        None => match start(nav, coverage, world, game, goal) {
+        None => match start(nav, coverage, world, origin, goal) {
             Ok(c) => c,
             Err(e) => return Some(e),
         },
@@ -1103,6 +1134,30 @@ mod connector_tests {
         let end = [PIN.x, if nearest { 50. } else { PIN.y }];
         assert_eq!(way.actual.line().pts().last(), Some(&end));
         assert_eq!(way.gap, PIN.y - end[1]);
+    }
+
+    #[test]
+    fn guidance_resumes_during_exit_without_opening_diagnostic_queries() {
+        use sop_core::boarding::{OutPhase, Play};
+        for (n, side) in [(1, 1.), (2, -1.)] {
+            let (_, nav, coverage, mut game) = fork();
+            game.view = sop_core::play::View::Eye;
+            let door = sop_core::interaction::Door { n, side, front: 0.85, back: -0.29, real: true };
+            game.boarding.play = Some(Play::Out { door, phase: OutPhase::Rise, t: 0. });
+            let world = Street::default();
+            let mut pending = None;
+            assert!(matches!(advance(&mut pending, &nav, &coverage, &world, &game, PIN,
+                &mut || 0.), Some(Reply::Unready { .. })));
+            assert!(pending.is_none());
+            let mut time = 0.;
+            assert!(advance_from(&mut pending, &nav, &coverage, &world, Origin::Guidance(&game),
+                PIN, &mut || { time += 2.; time }).is_none());
+            game.walker.x += side;
+            let reply = advance_from(&mut pending, &nav, &coverage, &world,
+                Origin::Guidance(&game), PIN, &mut || 0.).unwrap();
+            check_fork(reply, nav.revision(), 48., false);
+            assert!(pending.is_none());
+        }
     }
 
     #[test]
