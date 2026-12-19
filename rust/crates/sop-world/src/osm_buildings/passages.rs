@@ -291,15 +291,19 @@ mod tests {
         )
         .unwrap();
         for s in &mut sections {
-            if reverse {
-                (s.start, s.end) = (-s.end, -s.start);
-                s.dx = -s.dx;
-                s.dy = -s.dy;
-                s.slope = -s.slope;
-            }
-            assert!(s.valid());
+            orient(s, reverse);
         }
         sections
+    }
+
+    fn orient(s: &mut Section, reverse: bool) {
+        if reverse {
+            (s.start, s.end) = (-s.end, -s.start);
+            s.dx = -s.dx;
+            s.dy = -s.dy;
+            s.slope = -s.slope;
+        }
+        assert!(s.valid());
     }
 
     #[test]
@@ -370,6 +374,69 @@ mod tests {
         }
         Ok(())
     }
+
+    // R1206A eastowner-1797662927135: native.log step 12236, tile (87,39)
+    // generation 199, collider slot 1, face 30798. The three logged vertices
+    // match packed lining face 31055 (257 earlier floor faces are skipped).
+    const ARKALYCKA_PLINTH: [[f64; 3]; 3] = [
+        [4499.752806965931, -3195.3390937813338, 122.09457390587572],
+        [4502.609091575735, -3194.8109999467792, 122.15291591751216],
+        [4502.609091575735, -3194.8109999467792, 122.78291591751216],
+    ];
+
+    #[test]
+    fn arkalycka_raster_transition_stays_inside_the_same_cut_before_plinth_contact() {
+        let [a, b, c] = ARKALYCKA_PLINTH;
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        // aperture.jsonl poses. Follow just the outline sample identified
+        // by lane-grid-comparison.json, not a 3D bumper or a swept test.
+        let poses = [
+            (12232, [4501.633380501361, -3197.7843467964663, 122.1391336279348],
+                1.802371525368536_f64, 0.42252749150521113),
+            (12233, [4501.594366107776, -3197.6338951278944, 122.138591254336],
+                1.8045677033013972, 0.26654419699932136),
+        ];
+        for reverse in [false, true] {
+            // Section 60 also overlaps the previously tested 61/62 pair.
+            let mut s60: Section = serde_json::from_str(r#"{
+                "ax":4506.243486772906,"ay":-3180.793315273836,
+                "dx":-0.93697238698358,"dy":-0.34940341445139433,
+                "half":12.525,"start":0,"end":18.30791679010084,
+                "h":122.2567338329253,"slope":-0.03566957737305552,
+                "minX":4482.037553424358,"maxX":4525.0309867729065,
+                "minY":-3201.6013861457855,"maxY":-3162.005815273836,
+                "spring":2.9,"rise":1.9,"top":4.8
+            }"#).unwrap();
+            orient(&mut s60, reverse);
+            let [s61, s62] = arkalycka(reverse);
+            let sections = [s60, s61, s62];
+            let inside = |[x, y, z]: [f64; 3]| {
+                sections.each_ref().map(|s| (0..16).all(|k| s.distance([x, y, z, 0., 0.], k) >= 0.))
+            };
+            for (tick, origin, yaw, gap) in poses {
+                assert_eq!(inside(origin), [false; 3]);
+                let (sin, cos) = yaw.sin_cos();
+                let x = origin[0] + 2.3 * cos + 0.546 * sin;
+                let y = origin[1] + 2.3 * sin - 0.546 * cos;
+                if tick == 12233 {
+                    assert!((x - 4501.592724435985).abs() < 1e-8);
+                    assert!((y + 3195.2699760715573).abs() < 1e-8);
+                }
+                // Compare at the same z=123 slice as the IPR opening test.
+                assert_eq!(inside([x, y, 123.]), [true, false, true]);
+                let signed = ((x - a[0]) * dy - (y - a[1]) * dx) / dx.hypot(dy);
+                assert!((signed - gap).abs() < 1e-8);
+            }
+            // The separate lining triangle straddles the 62/61 join. The
+            // solver point is associated with that face, not a mesh vertex.
+            assert_eq!(inside(a), [true, false, true]);
+            assert_eq!(inside(b), [true, true, false]);
+            assert_eq!(inside(c), [true, true, false]);
+            let contact = [4501.890005116942, -3194.924341973793, 122.83537265678764];
+            assert_eq!(inside(contact), [true, false, true]);
+        }
+    }
+
 
     #[test]
     fn arkalycka_sedan_projects_through_cut_but_toward_separate_lining() {
@@ -462,9 +529,7 @@ mod tests {
         let b = [lining[1][0], lining[1][1], 122.84077203662126];
         let c = [b[0], b[1], 125.93802633807158];
         let d = [a[0], a[1], 126.12834679461008];
-        let e = [4499.752806965931, -3195.3390937813338, 122.09457390587572];
-        let f = [4502.609091575735, -3194.8109999467792, 122.15291591751216];
-        let g = [f[0], f[1], 122.78291591751216];
+        let [e, f, g] = ARKALYCKA_PLINTH;
         let h = [e[0], e[1], 122.72457390587572];
         let faces = [
             [a, b, c],
