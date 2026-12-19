@@ -6,6 +6,7 @@ import {boundary,checkReload,digest,map,source,version} from './oracle.mjs';
 import {conditions,validate} from './session.mjs';
 import {startupMismatch} from './taxi-checkpoint.mjs';
 import {traceVersion,sourceActions} from './trace.mjs';
+import {tramSample} from './tram-observations.mjs';
 import {observeTramShift} from '../rust-tram-shift-check.mjs';
 import {verifySession} from '../rust-replay-checkpoint.mjs';
 
@@ -174,7 +175,7 @@ export function restoredProof(saved,s,target) {
   return {...sceneProof(s,true),publication:s.replay_startup,prior,random:r,streaming:s.streaming};
 }
 
-function verifyShift({mark,get,inputs,samples},check) {
+function verifyShift({mark,get,inputs,samples,counts},check) {
   const after=name=>inputs[mark(name).commands];
   check('takeover',()=>{
     const arrival=get('arrival'),before=get('before-takeover'),passenger=before.trams.runtime;
@@ -194,7 +195,7 @@ function verifyShift({mark,get,inputs,samples},check) {
   const {route}=actor(offer,id),takeovers=offer.trams.runtime.takeovers;
   const m=offer.taxi_mission.runtime,c=m.progress;
   assert(m.state==='offer'&&m.id==='tram'&&m.plan.pay===0&&m.plan.bonus===0&&m.plan.pickup_limit===240);
-  const state={id,route,takeovers,run:get(stop(1)).taxi_mission.runtime.run,paid:0,stops:[],
+  const state={id,route,takeovers,waves:[],run:get(stop(1)).taxi_mission.runtime.run,paid:0,stops:[],
     before:{done:c.tram_done,earned:c.earned,taxi_done:c.done,failed:c.failed,
       money:offer.progress.money,standing:offer.taxi_mission.progress}};
   assert(positive(state.run)&&[c.tram_done,c.earned,c.done,c.failed].every(count));
@@ -217,12 +218,27 @@ function verifyShift({mark,get,inputs,samples},check) {
         return {tick:mark(key).tick,stop:p.at,served:i-1,accrued:state.paid};
       });
     }
-    const wave=samples.slice(mark(previous).samples+1,mark(name).samples+1);
-    assert(wave.every(x=>x.actors.tram===id)&&wave.some(x=>x.actors.doors===true&&x.world.job==='tram')&&
-      wave.at(-1)?.actors.doors===false&&p.doors===false&&p.open_capacity_wait===null,'missing door wave');
+    // Only completed inputs can witness a wave. An approach sample (even
+    // one at the command tick) or retained zero-step reply cannot open it.
+    const d=doors[i-1],at=counts[d][1],end=mark(name).samples;
+    assert(inputs[d].tick===at&&samples[at].actors.doors===false,'unsettled door input '+i);
+    const wave=samples.slice(at+1,end+1);
+    const open=wave.findIndex(x=>x.actors.doors===true);
+    const close=wave.findIndex((x,k)=>k>open&&x.actors.doors===false);
+    assert(open>=0&&close>open&&p.doors===false&&p.open_capacity_wait===null&&
+      samples.slice(mark(previous).samples+1,end+1).every(x=>x.actors.tram===id&&
+        x.actors.doors===(x.index>at+open&&x.index<=at+close)),'missing or stale door wave '+i);
+    for(const {world:w} of wave.slice(open,close))
+      assert(w.job==='tram'&&w.served===i-1&&w.pay===state.paid&&w.money===state.before.money,
+        'different shift during opening '+i);
     if(i<5) assert(s.taxi_mission.runtime.state==='on'&&s.taxi_mission.runtime.tram_shift?.open===false);
     assert.equal(observeTramShift(state,s),i===5);
     assert.equal(state.stops.length,i);
+    const credit=wave[close].world;
+    assert(i===5?credit.money===state.before.money+state.paid:
+      credit.job==='tram'&&credit.served===i&&credit.pay===state.paid&&credit.money===state.before.money,
+      'different credit at closure '+i);
+    state.waves.push({commandTick:at,openTick:wave[open].tick,closeTick:wave[close].tick,closedAt:p.at});
   }
   return state;
 }
@@ -288,15 +304,23 @@ function audit(dir,replay,readFile) {
     assert.equal(batches.length,result.metrics.batches);
     assert.equal(effective.length,result.metrics.completedSteps);
     assert.equal(samples.length,effective.length+1);
+    const epoch=load('0-initial').pause_menu.scene_epoch;
     let frame=0,attempt=0,from=0;
     for(const [i,{cmd}] of inputs.entries()) {
       if(cmd.op==='step'||cmd.op==='pad_step') {
         const b=batches[attempt++];
         assert(cmd.dt===1/60&&cmd.count===1&&b.command===i&&b.offset===frame&&b.requested===1&&[0,1].includes(b.completed));
         verifySession(b.rng);
-        if(b.completed) {
+        assert(inputs[i].tick===frame&&b.epoch===epoch&&b.worldSteps===frame+b.completed&&b.realFrames===b.worldSteps,
+          'detached tram attempt '+i);
+        if(!b.completed)assert(b.reason!=='complete'&&b.lastCompleted===null,'retained attempt published a completion at '+i);
+        else {
+          assert(b.pending===null&&b.reason==='complete'&&b.sceneSteps===b.worldSteps,
+            'unsettled tram completion '+i);
+          assert.deepEqual(b.lastCompleted,{rng:b.rng,worldSteps:b.worldSteps,realFrames:b.realFrames},
+            'different completed tram frame '+i);
           const e=effective[frame],sample=samples[frame+1];
-          assert(b.realFrames===frame+1&&e.index===frame&&sample.index===frame+1&&sample.tick===b.worldSteps&&
+          assert(b.realFrames===frame+1&&e.index===frame&&sample.index===frame+1&&sample.tick===b.worldSteps&&sample.worldSteps===b.worldSteps&&
             sample.realFrames===b.realFrames&&Number.isFinite(sample.clock));
           assert.deepEqual(e.rng,b.rng);
           assert.deepEqual(sample.rng,b.rng);
@@ -325,6 +349,10 @@ function audit(dir,replay,readFile) {
       clock:s.progress.clock,draws:s.random_streams.session.draws,commands:m.commands,batches:m.batches,samples:m.samples},
       'inconsistent raw evidence at '+m.name);
     if(order.indexOf(m.name)<=order.indexOf('saved')) {
+      tramSample(s);
+      const h=s.replay_checkpoint;
+      assert(h?.start_synchronized===true&&h.epoch===get('initial').pause_menu.scene_epoch&&
+        h.world_steps===m.worldSteps&&h.real_frames===m.realFrames,'detached T15 owner at '+m.name);
       const sample=samples[m.samples];
       assert(sample.tick===m.worldSteps&&sample.realFrames===m.realFrames&&sample.clock===m.clock,
         'recorded clock differs at '+m.name);
@@ -348,9 +376,13 @@ function audit(dir,replay,readFile) {
   });
   check('end-count',()=>assert.equal(marks.at(-1).commands,inputs.length));
   check('payout',()=>{
-    const state=verifyShift({mark,get,inputs,samples},check);
+    const state=verifyShift({mark,get,inputs,samples,counts},check);
     const done=get('tram-shift-source-done');
     assert.equal(observeTramShift(state,done),true);
+    // Source samples carry the door bit and served count. Only the closure
+    // snapshot names the stop. These observations confer no replay credit.
+    checks.observedWaves=state.waves;
+    assert(result.receipt?.shift,'missing final shift receipt');
     assert.equal(result.receipt.id,state.id);
     assert.equal(result.receipt.shift.run,state.run);
     assert.deepEqual(result.receipt.shift.stops,state.stops);
@@ -361,6 +393,7 @@ function audit(dir,replay,readFile) {
     // Recheck the recorded transaction against the raw done/save/reload
     // observations independently of whether every approach was captured.
     const offer=get('tram-shift-source-offer'),c=offer.taxi_mission.runtime.progress;
+    assert(result.receipt?.shift,'missing final shift receipt');
     const {id,shift}=result.receipt;
     assert(shift.stops.length===5&&positive(shift.paid));
     const state={id,run:shift.run,stops:shift.stops,paid:shift.paid,before:{
@@ -371,6 +404,7 @@ function audit(dir,replay,readFile) {
   });
   check('restored-values',()=>{
     const saved=get('saved'),s=get('reloaded');
+    assert(saved&&s,'missing saved or reloaded mark');
     checkReload(s,{epoch:saved.pause_menu.scene_epoch,clock:saved.progress.clock,
       money:saved.progress.money,counters:saved.taxi_mission.runtime.progress});
     return {epoch:s.pause_menu.scene_epoch,money:s.progress.money,clock:s.progress.clock};

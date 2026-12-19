@@ -1,3 +1,4 @@
+import {sourceActions} from './trace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -37,7 +38,7 @@ function fixture() {
   };
 }
 
-function make(replay,edit=()=>{}) {
+function make(replay,edit=()=>{},held=false) {
   const config={level:'L2',pilot:'tram',runner:'pilot',map,source,seed:11,clock:133200,actors:'full',
     build:'synthetic',scenario:'test',start:'test',environment:'test',profile:'fresh',ordinaryStart:true,
     isolatedProfile:true,suppressed:[],replay};
@@ -64,11 +65,11 @@ function make(replay,edit=()=>{}) {
     t.world_time=frame/60;
     s.replay_checkpoint.world_steps=s.replay_checkpoint.real_frames=frame;
     s.physics.r2={active:true,pending_contacts:false,pending_knock_confirmation:0};
-    samples.push({index:frame,rng,tick:frame,clock:s.progress.clock,realFrames:frame,inputs:inputs.slice(from),
-      effective:controls,actors:{tram:r.vehicle,doors:p.doors},world:{job:m.id}});
+    samples.push({index:frame,rng,worldSteps:frame,tick:frame,clock:s.progress.clock,realFrames:frame,inputs:sourceActions(inputs.slice(from)),
+      effective:controls,actors:{tram:r.vehicle,doors:p.doors},world:{job:m.id,served:m.tram_shift?.served??null,pay:m.pay,money:s.progress.money}});
     from=inputs.length;
     effective.push({index:frame-1,controls,rng});
-    batches.push({command:from-1,offset:frame-1,requested:1,completed:1,pending:null,epoch:1,sceneSteps:frame,rng,worldSteps:frame,realFrames:frame});
+    batches.push({command:from-1,offset:frame-1,requested:1,completed:1,pending:null,epoch:1,sceneSteps:frame,rng,worldSteps:frame,realFrames:frame,reason:'complete',lastCompleted:{rng,realFrames:frame,worldSteps:frame}});
   }
   function mark(name) {
     const snap=structuredClone(s);
@@ -92,11 +93,18 @@ function make(replay,edit=()=>{}) {
     p.at='station-'+i;p.next={name:p.at};
     m.tram_shift={served:i-1,open:false,next:p.at};
     if(i===4||i===5) mark(i===4?'before-fourth-doors':'before-fifth-doors');
-    send({op:'tram',key:'doors'});p.doors=true;step();p.doors=false;
+    send({op:'tram',key:'doors'});
+    if(held&&i===4){
+      send({op:'step',dt:1/60,count:1,input:{throttle:0}});
+      batches.push({command:inputs.length-1,offset:t.real_frames,requested:1,completed:0,
+        pending:null,epoch:1,rng:s.random_streams.session,worldSteps:t.world_steps,
+        realFrames:t.real_frames,reason:'ground',lastCompleted:null});
+    }
+    p.doors=true;step();p.doors=false;
     m.tram_shift.served=i;m.pay+=78;
     if(i===5) {
       s.progress.money+=390;m.progress.earned=390;m.progress.tram_done=1;
-      Object.assign(m,{id:null,state:'idle',tram_shift:null});
+      Object.assign(m,{id:null,state:'idle',pay:0,tram_shift:null});
     }
     step();
     stops.push({name:p.at,on:1,off:2,pay:78,clock:s.progress.clock,left:m.left});
@@ -151,6 +159,10 @@ test('reject invalid evidence even when both receipts repeat the same defect',()
     ['before-fifth-doors',s=>s.streaming.pending_jobs++],
     ['before-fifth-doors',s=>s.replay_checkpoint.pending_input=true],
     ['before-fifth-doors',s=>delete s.replay_checkpoint.draw_order_sha256],
+    ['tram-shift-stop-4',s=>s.pointer_ui.focused=false],
+    ['tram-shift-stop-4',s=>s.replay_checkpoint.world_steps--],
+    ['tram-shift-stop-5',s=>{delete s.pointer_ui;delete s.replay_checkpoint;}],
+    ['tram-shift-stop-5',s=>s.replay_checkpoint.input_owner='unfocused'],
     ['tram-shift-stop-5',s=>s.progress.money++],
     ['saved',s=>s.save.last_slot='auto'],
     ['reloaded',s=>s.taxi_mission.runtime.progress.done++],
@@ -321,4 +333,44 @@ test('R1192A gameplay restoration survives separate failure of the opt-in reload
       assert.equal(s.replay_checkpoint.start_synchronized,false);
       assert.throws(()=>restoredProof(saved,s,1024),/missing restored replay_startup/);
     }
+  });
+
+test('equal tram tapes cannot reuse a stale opening or turn a hold into a completed publication',()=>{
+  const build=(replay,mutate)=>{
+    const files=make(replay,undefined,true);
+    const rows=name=>files[name+'.jsonl'].split('\n').map(JSON.parse);
+    const samples=rows('source'),batches=rows('batch-trace');
+    const t=JSON.parse(files['result.json']).marks.find(m=>m.name==='before-fourth-doors').samples;
+    const i=batches.findIndex(b=>!b.completed);
+    mutate(samples,t,batches,i);
+    for(const [name,list] of Object.entries({source:samples,'batch-trace':batches}))
+      files[name+'.jsonl']=list.map(x=>JSON.stringify(x)).join('\n');
+    return files;
+  };
+  const pair=mutate=>compare(build(false,mutate),build(true,mutate));
+  assert.equal(pair(()=>{}).paid,390);
+  for(const mutate of [
+    (s,t)=>{s[t].actors.doors=true;s[t+1].actors.doors=false;},
+    (s,t)=>s[t+1].world.served=2,
+    (s,t)=>s[t+1].world.pay+=78,
+    (s,t)=>s[t+2].world.served=3,
+    (s,t)=>s[t+1].worldSteps=t,
+    (s,t,b,i)=>b[i].lastCompleted=b[i-1].lastCompleted,
+    (s,t,b,i)=>b[i].realFrames++,
+    (s,t,b,i)=>b[i+1].lastCompleted=b[i-1].lastCompleted,
+    (s,t,b,i)=>b[i+1].epoch++
+  ])assert.throws(()=>pair(mutate),/invalid control/,String(mutate));
+});
+
+test('R1209A observed door transitions do not substitute for focused marks or a completed receipt',
+  {skip:!process.env.SOP_R1209A},()=>{
+    const r=diagnoseTram(join(process.env.SOP_R1209A,'tramreloadcontrol-1797666841587','trial'));
+    assert.equal(r.checks.frames.batches-r.checks.frames.effective,375);
+    assert.equal(r.checks.observedWaves.length,5);
+    assert.deepEqual(r.checks.observedWaves.slice(3).map(w=>[w.commandTick,w.openTick,w.closeTick]),
+      [[19798,19799,21299],[24685,24686,26186]]);
+    assert.equal(r.checks.payout,false);
+    assert.equal(r.checks['restored-sync'],false);
+    assert.match(r.failures.find(x=>x.name==='snapshot/before-fourth-doors').reason,/unfocused/);
+    assert.match(r.failures.find(x=>x.name==='payout').reason,/missing final shift receipt/);
   });
