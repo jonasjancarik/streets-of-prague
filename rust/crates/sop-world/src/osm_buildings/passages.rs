@@ -268,6 +268,196 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // beta-1fc762a18d6a, 87_39.passages.json.gz, sections 61 and 62.
+    // These two adjoining sections alone cover the sedan's crossing.
+    fn arkalycka(reverse: bool) -> [Section; 2] {
+        let mut sections: [Section; 2] = serde_json::from_str(
+            r#"[
+            {"ax":4500.825053424358,"ay":-3182.8138861457855,
+             "dx":-0.8748132746445078,"dy":-0.48446025069736437,
+             "half":12.525,"start":-12.525,"end":4.822746313833215,
+             "h":122.05045963503886,"slope":-0.01534452535200464,
+             "minX":4477.818550928773,"maxX":4519.612553424358,
+             "minY":-3203.937815034035,"maxY":-3164.0263861457856,
+             "spring":2.9,"rise":1.9,"top":4.8},
+            {"ax":4496.606050928774,"ay":-3185.150315034035,
+             "dx":-0.8748132746445078,"dy":-0.48446025069736437,
+             "half":12.525,"start":0,"end":4.822746313833215,
+             "h":121.97645688195996,"slope":0.005942292624748447,
+             "minX":4473.599548433189,"maxX":4515.393550928774,
+             "minY":-3206.2742439222843,"maxY":-3166.362815034035,
+             "spring":2.9,"rise":1.9,"top":4.8}
+        ]"#,
+        )
+        .unwrap();
+        for s in &mut sections {
+            if reverse {
+                (s.start, s.end) = (-s.end, -s.start);
+                s.dx = -s.dx;
+                s.dy = -s.dy;
+                s.slope = -s.slope;
+            }
+            assert!(s.valid());
+        }
+        sections
+    }
+
+    #[test]
+    fn arkalycka_angled_cut_keeps_visual_and_physical_openings_aligned() -> Result<()> {
+        // Use the two IPR parents 1005/1006 as inputs to the OSM cutter.
+        // Production IPR instead consumes precomputed edits via Prepared::cut.
+        let a = [4467.4, -3201.04, 132.94];
+        let b = [4520.9, -3191.67, 121.96];
+        let c = [4520.9, -3191.67, 132.94];
+        let d = [4467.4, -3201.04, 121.96];
+        for reverse in [false, true] {
+            let sections = arkalycka(reverse);
+            let mut work = Work {
+                sections: &sections,
+                available: 1024 * 1024,
+                held: 0,
+                peak: 0,
+                work: 0,
+                max_work: 10000,
+                cancel: &|| false,
+            };
+            let mut out = Output::new(1, &mut work)?;
+            for [p, q, r] in [[a, b, c], [b, a, d]] {
+                out.tri(
+                    p,
+                    q,
+                    r,
+                    [[1.; 3]; 3],
+                    [0., -1., 0.],
+                    0.,
+                    [250.; 2],
+                    [-4436.16, 3319.33],
+                    &mut work,
+                )?;
+            }
+            assert_eq!(out.vertices.len(), out.physical.len() * 3);
+            // Horizontal slice at body height. Source subtract with these
+            // two sections gives a conservative subset of the full opening.
+            let mut limits = [[f64::NEG_INFINITY, f64::INFINITY]; 2];
+            for (physical, visual) in out.physical.iter().zip(out.vertices.chunks_exact(3)) {
+                let shown = std::array::from_fn(|i| {
+                    let [x, z, y] = visual[i].position.map(f64::from);
+                    [x, -y, z]
+                });
+                for (bounds, tri) in limits.iter_mut().zip([*physical, shown]) {
+                    let mut side = None;
+                    for i in 0..3 {
+                        let [x, _, z] = tri[i];
+                        let [u, _, v] = tri[(i + 1) % 3];
+                        if (z > 123.) == (v > 123.) {
+                            continue;
+                        }
+                        let hit = x + (123. - z) * (u - x) / (v - z);
+                        let left = hit < 4501.;
+                        assert_eq!(*side.get_or_insert(left), left, "wall crosses the lane");
+                        if left {
+                            bounds[0] = bounds[0].max(hit);
+                        } else {
+                            bounds[1] = bounds[1].min(hit);
+                        }
+                    }
+                }
+            }
+            for [lo, hi] in limits {
+                assert!((lo - 4497.019828016793).abs() < 0.001);
+                assert!((hi - 4505.962551052956).abs() < 0.001);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn arkalycka_sedan_projects_through_cut_but_toward_separate_lining() {
+        // R1198A eastclick-1797649719559 obs27 and obs29/after. Project
+        // along each recorded body axis, without simulating further motion.
+        let poses = [
+            (
+                [4502.204440263003, -3200.112868476942, 122.07950895902738],
+                [
+                    -0.19651096812306723,
+                    0.9799121735530623,
+                    0.033993698384365736,
+                ],
+                [
+                    -0.9805002359348227,
+                    -0.1963341641743792,
+                    -0.008496076135716606,
+                ],
+                [
+                    -0.0016512840733319545,
+                    -0.03500040143284479,
+                    0.9993859340417239,
+                ],
+                2.8175972282465915,
+            ),
+            (
+                [4501.3768991160605, -3197.938723670392, 122.09724493234899],
+                [
+                    -0.21699987458587255,
+                    0.9761414857654576,
+                    0.0076716489310337845,
+                ],
+                [
+                    -0.9760920937289685,
+                    -0.2168751715732613,
+                    -0.014470124908499441,
+                ],
+                [
+                    -0.012461099049226623,
+                    -0.010628251157832653,
+                    0.9998658716486983,
+                ],
+                0.5016519608841822,
+            ),
+        ];
+        let sections = arkalycka(false);
+        let wall = [[4467.4, -3201.04], [4520.9, -3191.67]];
+        // Packed plaster faces 31053/31054 span this segment at z=123.
+        let lining = [
+            [4499.763715390196, -3195.3980938345544],
+            [4502.62, -3194.87],
+        ];
+        let intersect =
+            |[x, y, z]: [f64; 3], [u, v, w]: [f64; 3], [[ax, ay], [bx, by]]: [[f64; 2]; 2]| {
+                let (dx, dy) = (bx - ax, by - ay);
+                let t = ((ax - x) * dy - (ay - y) * dx) / (u * dy - v * dx);
+                ([x + u * t, y + v * t, z + w * t, 0., 0.], t)
+            };
+        for (origin, forward, side, up, expected) in poses {
+            let nose = |lateral: f64, height: f64| {
+                std::array::from_fn(|i| {
+                    origin[i] + 2.3 * forward[i] + lateral * side[i] + height * up[i]
+                })
+            };
+            for lateral in [-0.91, 0.91] {
+                for height in [0.174, 1.45] {
+                    let (p, t) = intersect(nose(lateral, height), forward, wall);
+                    assert!(t > 0.);
+                    assert!(
+                        sections
+                            .iter()
+                            .any(|s| (0..16).all(|k| s.distance(p, k) >= 0.))
+                    );
+                }
+            }
+            let (hit, ahead) = intersect(nose(0., 1.), forward, lining);
+            assert!((ahead - expected).abs() < 1e-8);
+            assert!((lining[0][0]..lining[1][0]).contains(&hit[0]));
+            assert!((122.841..125.938).contains(&hit[2]));
+        }
+        // directions43 also crosses the lining in plan, independent of yaw.
+        let a = [4501.431639008246, -3196.8109312339648, 0.];
+        let b = [4500.4881345836475, -3193.597059233828, 0.];
+        let (hit, t) = intersect(a, std::array::from_fn(|i| b[i] - a[i]), lining);
+        assert!((0. ..1.).contains(&t));
+        assert!((hit[0] - 4500.952351827815).abs() < 1e-8);
+    }
+
     #[test]
     fn wall_and_contact_keep_the_same_jambs_and_vault() -> Result<()> {
         for rise in [0., 1.] {
