@@ -66,7 +66,7 @@ impl App {
             || rows.len()
                 != match panel {
                     Panel::Pause => 16,
-                    Panel::Audio => 14,
+                    Panel::Audio => self.audio_settings.row_count(),
                     Panel::Camera => 10,
                     _ => 15,
                 }

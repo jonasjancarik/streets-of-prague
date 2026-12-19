@@ -9,6 +9,7 @@ use sop_app::persistence::{preferences::PersistenceOutcome, radio_preferences::{
 use sop_app::sound::radio::STATIONS;
 use std::fmt::Write;
 const ROWS: usize = 14;
+const NOTE_ROWS: usize = 5;
 const WIDTH: usize = 48;
 const CONTROLS: u8 = 10;
 const VOLUME_BUSES: [Bus; 8] = [
@@ -94,7 +95,7 @@ pub struct Panel {
     previous_pause: bool,
     selected: u8,
     cache: Option<DisplayKey>,
-    lines: [String; ROWS],
+    lines: [String; ROWS + NOTE_ROWS],
     revision: u64,
     radio_available: bool,
 }
@@ -152,6 +153,9 @@ impl Panel {
     }
     pub fn selection(&self) -> usize {
         usize::from(self.selected)
+    }
+    pub fn row_count(&self) -> usize {
+        if self.selected >= 12 { ROWS + NOTE_ROWS } else { ROWS }
     }
     pub fn revision(&self) -> u64 {
         self.revision
@@ -332,7 +336,7 @@ impl Panel {
             radio_volume: slider_percent(s.prefs.volume(Bus::Radio)),
         };
         if self.cache == Some(key) {
-            return &self.lines;
+            return &self.lines[..self.row_count()];
         }
         self.cache = Some(key);
         self.revision = self.revision.saturating_add(1);
@@ -434,8 +438,53 @@ impl Panel {
         }));
         self.lines[12].push_str(t("TAB SELECT - LEFT RIGHT CHANGE - HOME END LIMITS"));
         self.lines[13].push_str(t("ENTER TOGGLE - F10 OR ESC CLOSE"));
+        // Keep the command rows stable for focus, shortcuts and UI Automation.
+        // settings.ts shows the distribution explanation and station policy
+        // inside the radio disclosure. Here they follow the focused setting.
+        if station_row {
+            let note = match (self.selected, self.policy.distribution, self.lang) {
+                (12, Distribution::Audience, Lang::En) => [
+                    "Stations with more daily listeners appear more",
+                    "often, using audience figures published in May",
+                    "2026. Stations without comparable figures get",
+                    "the same small chance. Cars you have already",
+                    "used keep their station.",
+                ],
+                (12, Distribution::Audience, Lang::Cs) => [
+                    "Stanice s více denními posluchači hrají častěji",
+                    "podle údajů zveřejněných v květnu 2026. Stanice",
+                    "bez srovnatelných údajů mají stejnou malou",
+                    "šanci. Auta, ve kterých jste už jeli, si svou",
+                    "stanici ponechají.",
+                ],
+                (12, _, Lang::En) => [
+                    "Each selected station has an equal chance.",
+                    "Cars you have already used keep their station.", "", "", "",
+                ],
+                (12, _, Lang::Cs) => [
+                    "Každá vybraná stanice má stejnou šanci.",
+                    "Auta, ve kterých jste už jeli, si svou stanici",
+                    "ponechají.", "", "",
+                ],
+                (_, _, Lang::En) => [
+                    "Choose the stations you want to hear.",
+                    "Unchecked stations are skipped in every car.", "", "", "",
+                ],
+                (_, _, Lang::Cs) => [
+                    "Vyberte stanice, které chcete poslouchat.",
+                    "Nezaškrtnuté stanice se v žádném autě nehrají.", "", "", "",
+                ],
+            };
+            for (row, line) in self.lines[ROWS..].iter_mut().zip(note) {
+                row.push_str(line);
+            }
+            if self.selected > 12 && !self.policy.allowed.contains(&true) {
+                self.lines[17].push_str(t("No stations selected. Select a station to"));
+                self.lines[18].push_str(t("hear the radio again."));
+            }
+        }
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
-        &self.lines
+        &self.lines[..self.row_count()]
     }
 }
 fn text(lang: Lang, en: &str) -> &str {
@@ -448,6 +497,8 @@ fn text(lang: Lang, en: &str) -> &str {
         "EQUAL CHANCE" => "Stejná šance",
         "BY AUDIENCE" => "Dle posluchačů",
         "NO STATIONS SELECTED" => "Není vybrána žádná stanice",
+        "No stations selected. Select a station to" => "Není vybraná žádná stanice. Vyberte alespoň",
+        "hear the radio again." => "jednu, aby rádio mohlo znovu hrát.",
         "SOUND" => "Zvuk",
         "ENGINE" => "Motor",
         "TYRES" => "Pneumatiky",
@@ -612,6 +663,34 @@ mod tests {
                 .any(|r| r.contains("RADIO"))
         );
     }
+    #[test]
+    fn radio_policy_notes_follow_focus_language_and_cached_changes() {
+        let prefs = prefs();
+        let mut p = Panel::default();
+        p.toggle(false);
+        p.set_radio_available(true);
+        for lang in [Lang::En, Lang::Cs] {
+            p.set_language(lang);
+            p.pointer_focus(12);
+            for distribution in [Distribution::Random, Distribution::Audience] {
+                p.sync_stations(Policy { distribution, allowed: [true; 10] }, None);
+                let rows = p.rows(snapshot(&prefs));
+                assert_eq!(rows.len(), 19);
+                assert!(rows.iter().all(|l| l.chars().count() <= WIDTH));
+                assert_eq!(rows[14..].join(" ").contains("2026"), distribution == Distribution::Audience);
+                assert_eq!(p.rows(snapshot(&prefs)).len(), 19);
+                assert_eq!(p.pointer_item(10), Some(12));
+                assert_eq!(p.pointer_item(14), None);
+            }
+            p.pointer_focus(13);
+            assert!(p.rows(snapshot(&prefs))[18].is_empty());
+            p.sync_stations(Policy { distribution: Distribution::Random, allowed: [false; 10] }, None);
+            assert!(!p.rows(snapshot(&prefs))[18].is_empty());
+            p.pointer_focus(11);
+            assert_eq!(p.rows(snapshot(&prefs)).len(), 14);
+        }
+    }
+
     #[test]
     fn station_rows_scroll_and_target_the_real_source_ids() {
         let prefs = prefs();

@@ -1,5 +1,21 @@
 # Rust engine port: remaining-stage ledger
 
+## R1203 Explain radio station choices and verify courier obstruction evidence (19 Dec 2026)
+
+R1202A ced9461ea binary 2a96c8eb04034598d5f3e8174832e8d0b7ab0858be809bbc934c8d4c7066a816 on beta-1fc762a18d6a. L1 parcelaxis-1797655799388, seed 11 and recorded Anděl start choice. Sender exchanged t230. Plzeňská recipient failed t936, 47.50 m short after 706 steps, 69.612 s. Settled t652–664 with throttle and run. Post-tick +Y stencil first reports doorstep for Y at 655 and both axes from 657, no fence or city ledger hits/holds there. Grounded at −4490.755,1342.535 from t656. Consistent with wall 1565 ordinal 3 isolated ce295e034 comparison and 36c2074f0. Not a complete pre-solve contact ledger or proof of a port regression. Compare full Source route guidance and helper waypoint advance at 627. Separate from Bozděchova. 891968579 validated the 13 settled replies, axis tape, helper inputs and timeline, excluding one following hold. No credit for recipient exchange.
+
+L1 mirujob-1797655542718 Náměstí Míru to Slezská. Pickup t168, recipient 2.712 m away t1048, released and credited +167 at t1050. One delivery, 10167 Kč, 60.912 s. Auditor 3af29a5d6 confirms handoff and distinguishes failed Anděl delivery. All 147 offline pilot checks passed.
+
+mirutransfer-1797655607303 fresh process retained 10167 Kč and one delivery. Export, duplicate refusal and import hand:1797655649129 preserved hand:1. Load epoch 2→3, 14.375 m walk, 49.555 s. Inspected Czech preview with single Cancel prompt. Other locales, controller and full migration coverage outstanding.
+
+L1 Bachova to Opatovská · Háje sedan eastowner-1797655324383 and -1797655875791, 215.182 and 232.021 s. Arrest before aperture on both at 293.73 and 155.51 m remaining. Released on foot at t10494 and t12252 then walking in eye view. Second obs26 behind bus. No aperture samples or qualified destination. R1198A dent cause unknown, 8bbd41326 shows positive separation in three spaced samples only. Need actual intervening contact owner on a future matching approach. R1203 adds an opt-in scripted log marker under sop_physics::wall_contact to distinguish tracing availability from absent events.
+
+R1203 bilingual radio distribution, retained station and exclusion explanations in Sound with spoken notices and stable shortcut and UIA indices. Focused layout checks at 360×450, 960×640 and 1920×1080. Retest live station choices, both camera heights, keyboard/controller and UIA. Mixer order and collapsed disclosure still differ from settings.ts.
+
+Confirmed test issue before new run. rust-weather-check still expected a 48-byte mist uniform. R960 and R1017 extended it to 96. Exact retained bytes now (13000+10000)×16+192+96 = 368288. Offline self-test rejects the old value. No weather or recovery pass from test repair.
+
+Native Clippy and shared web check passed before the additional trace marker. Five HUD, 84 native and two Arkalycká regressions passed. Existing test-only unused reconcile and next_work warning. No promotion or qualification.
+
 ## R1202 Observe physical wall contacts and remove duplicate import cancellation (19 Dec 2026)
 
 R1201A 918707825 binary d3b8c9d69b17f6cdce373959affdfbb88068f881f3b3961c68a30cc5fef194e5. radiochips-1797653913094 repeated R1200A failure sequence with audio attached, bilingual settings open at paused t50. Both re-enables succeeded and stored. Zero pending generations on both Off and one on On. Reopened tabs and resumed to t170. Exit 0 in 96.857 s. Confirmed scripted host fix only. Different ambient start and time, no radio playback longevity or general UI parity credit.

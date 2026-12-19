@@ -414,6 +414,9 @@ impl Reader {
                     for i in [1, 2, 11, 12, 13] {
                         add(row(i));
                     }
+                    for line in rows.iter().skip(14) {
+                        add(line);
+                    }
                 }
                 Panel::Settings => {
                     add(row(0));

@@ -14661,6 +14661,10 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         )
         .init();
     let mut options = Options::parse();
+    if options.scripted {
+        tracing::debug!(target: "sop_physics::wall_contact",
+            "controlled lateral contact tracing enabled");
+    }
     options.situation.shot=native_start_location::Shot::parse(&options.camera)
         .map_err(anyhow::Error::msg)?;
     anyhow::ensure!(options.situation.shot.is_none() || options.stream,"a geographic camera requires --stream");

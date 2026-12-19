@@ -3,8 +3,11 @@ import assert from'node:assert/strict';
 import{pathToFileURL}from'node:url';
 import{setTimeout as sleep}from'node:timers/promises';
 const frozen=s=>({game:s.game,progress:s.progress,time:s.weather_fx.time});
+// precipitation.rs retains both seed arrays plus the frame uniform and
+// the six vec4s in mist_sheets.rs (R960 and R1017 extended the old three).
+const weatherBufferBytes=(13000+10000)*16+192+96;
 const indices={auto:0,clear:1,cloudy:2,rain:3,storm:4,mist:5,snow:6};
-export function weatherStatus(s,kind,{capture=false}={}){const w=s.weather_fx;assert(w?.ready&&(kind==='auto'?!w.fixed:w.fixed&&w.kind===kind),'actual weather owner unavailable');if(!capture){if(kind!=='auto')assert.equal(s.progress.weather.kind,kind);assert.equal(s.progress.weather.fixed,kind!=='auto');}assert(Number.isFinite(w.time)&&w.time>=0);assert.equal(w.gpu_buffer_bytes,368240);assert.equal(w.gpu_texture_bytes,5184);return w;}
+export function weatherStatus(s,kind,{capture=false}={}){const w=s.weather_fx;assert(w?.ready&&(kind==='auto'?!w.fixed:w.fixed&&w.kind===kind),'actual weather owner unavailable');if(!capture){if(kind!=='auto')assert.equal(s.progress.weather.kind,kind);assert.equal(s.progress.weather.fixed,kind!=='auto');}assert(Number.isFinite(w.time)&&w.time>=0);assert.equal(w.gpu_buffer_bytes,weatherBufferBytes);assert.equal(w.gpu_texture_bytes,5184);return w;}
 export function weatherCapture(s,kind,view){const w=weatherStatus(s,kind,{capture:true}),d=s.capture_draw;const rain=w.conditions.rain>.01,snow=w.conditions.snow>.01;if(view!=='overhead'&&(rain||snow)){assert(!w.pending&&w.cover[3]===1,'complete actual street exposure unavailable');}assert.equal(d.rain_instances,rain?(view==='overhead'?13000:3500):0);assert.equal(d.snow_instances,snow?(view==='overhead'?10000:2500):0);assert.equal(d.rain_draws,Number(rain));assert.equal(d.snow_draws,Number(snow));const mist=w.weather_detail!==false&&w.conditions.mist>.01&&w.mist_source_view_ready;assert.equal(d.mist_draws,Number(mist));assert.equal(d.mist_sheets,mist?Math.min(7,Math.max(3,Math.round(7*Math.min(1,w.conditions.mist/.4)))):0);return{weather:w,draw:d,camera:s.camera};}
 export async function waitWeather({call},kind){const until=Date.now()+15000;while(Date.now()<until){const s=await call({op:'status'});const w=weatherStatus(s,kind);if((w.conditions.rain<=.01&&w.conditions.snow<=.01)||(!w.pending&&w.cover[3]===1))return s;await sleep(50);}assert.fail('complete actual precipitation exposure timed out');}
 export async function selectWeather({call,step,shot},kind){
@@ -112,13 +115,14 @@ export async function checkRemainingWeather({call,step,shot,mark,recreate,live=f
 export async function selfTest(){
  const fixture=()=>{
   const conditions={storm:1,rain:1,snow:0,mist:0,flash:0,strikes:3};
-  const s={game:{view:'eye',paused:false,elapsed:10,walker:{x:1,y:2}},progress:{clock:43200,weather:{kind:'storm',fixed:true,conditions}},physics:{scene:{steps:4}},graphics:{generation:1},audio:{weather:{last:null}},weather_fx:{ready:true,fixed:true,kind:'storm',time:10,conditions,gpu_buffer_bytes:368240,gpu_texture_bytes:5184,pending:false,cover:[0,0,0,1]}};
+  const s={game:{view:'eye',paused:false,elapsed:10,walker:{x:1,y:2}},progress:{clock:43200,weather:{kind:'storm',fixed:true,conditions}},physics:{scene:{steps:4}},graphics:{generation:1},audio:{weather:{last:null}},weather_fx:{ready:true,fixed:true,kind:'storm',time:10,conditions,gpu_buffer_bytes:368288,gpu_texture_bytes:5184,pending:false,cover:[0,0,0,1]}};
   let samples=0;const copy=()=>structuredClone(s),ports={};
   ports.call=async c=>{if(c.op==='pause')s.game.paused=c.value;else if(c.op==='gpu_destroy')s.graphics.ready=false;else assert.equal(c.op,'status');return copy();};
   ports.step=async(_,count)=>{if(!s.game.paused){samples++;s.game.elapsed+=count/60;s.progress.clock+=count/60;s.physics.scene.steps+=count;s.weather_fx.time+=count/60;if(samples===2){conditions.strikes++;conditions.flash=.85;}else if(samples>2)conditions.flash=0;}return copy();};
   ports.shot=async(_,view)=>{s.game.view=view;await ports.step({},24);return{...copy(),camera:{},capture_draw:{rain_draws:1,rain_instances:view==='overhead'?13000:3500,snow_draws:0,snow_instances:0,mist_draws:0,mist_sheets:0}};};
   ports.recreate=async()=>{s.graphics.generation++;s.graphics.ready=true;return copy();};ports.mark=()=>{};return{s,ports};
  };
+ const oldBytes=fixture().s;oldBytes.weather_fx.gpu_buffer_bytes=368240;assert.throws(()=>weatherStatus(oldBytes,"storm"),assert.AssertionError);
  const {s,ports}=fixture();assert(!newFlash(s,3));
  const receipt=await observeLightning(ports);assert.equal(receipt.event.strikes,4);assert.equal(receipt.event.sampled_steps,24);assert.equal(receipt.resumed_decay_steps,12);assert.equal(receipt.pictures.length,4);assert(!s.game.paused);assert.equal(receipt.thunder.audio_output_measured,false);
  const a=fixture().s,b=structuredClone(a);b.game.view='overhead';b.game.paused=true;assert.deepEqual(flashState(a),flashState(b));b.game.walker.x+=.01;assert.notDeepEqual(flashState(a),flashState(b));

@@ -10,6 +10,7 @@ pub struct Panel {
     height: f32,
     kind: Kind,
     cs: bool,
+    radio_note: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +33,7 @@ impl Panel {
         let title = lines.first()?.as_ref();
         let kind = match (lines.len(), title) {
             (16, "GAME PAUSED" | "Hra pozastavena") => Kind::Game,
-            (14, "SOUND SETTINGS - GAME PAUSED" | "Nastavení zvuku - hra pozastavena") => Kind::Audio,
+            (14 | 19, "SOUND SETTINGS - GAME PAUSED" | "Nastavení zvuku - hra pozastavena") => Kind::Audio,
             (15, s) if s.starts_with("KEYBOARD CONTROLS - ") || s.starts_with("OVLÁDÁNÍ KLÁVESNICÍ - ") => Kind::Controls,
             (15, "PUBLISHED GAME VERSION" | "VERZE ZVEŘEJNĚNÉ HRY") => Kind::More,
             (15, s) if matches!(s.split(" | ").next(), Some("SETTINGS - GAME PAUSED" | "Nastavení - hra pozastavena")) => Kind::Display,
@@ -41,7 +42,8 @@ impl Panel {
         let width=(w-32).min(460) as f32;
         let height=(h-32).min(620) as f32;
         let cs = ["Hra ", "Nastavení", "OVLÁDÁNÍ", "VERZE "].iter().any(|prefix| title.starts_with(prefix));
-        Some(Self {left:(w as f32-width)*0.5,top:(h as f32-height)*0.5,width,height,kind,cs})
+        Some(Self {left:(w as f32-width)*0.5,top:(h as f32-height)*0.5,width,height,kind,cs,
+            radio_note:kind==Kind::Audio && lines.len()==19})
     }
     pub(super) fn bounds(self)->[f32;4] {
         [self.left,self.top,self.left+self.width,self.top+self.height]
@@ -81,9 +83,11 @@ impl Panel {
         }
         if !self.game() {
             let count = if self.kind==Kind::Audio {8} else {9};
-            let step=((self.height-182.)/count as f32).min(46.);
+            let leading=if self.radio_note {(self.height/32.).min(16.)}else{0.};
+            let step=((self.height-182.-5.*leading)/count as f32).min(46.);
             let (y,h)=match i {
                 i if self.button(i)=>(94.+(i-3) as f32*step,step-4.),
+                14.. if self.radio_note=>(self.height-83.-(19.-i as f32)*leading,leading),
                 _=>(self.height-78.+(i-3-count) as f32*20.,20.),
             };
             return [self.left+25.,self.top+y,self.left+self.width-20.,self.top+y+h].map(f64::from);
@@ -169,7 +173,7 @@ impl Panel {
             }
             let display=(i==1 && !matches!(self.kind,Kind::Controls|Kind::More)) || button;
             let face=|size|if button {Font::chip(size)}else if display {Font::display(size)}else{Font::body(size,false)};
-            let target=if button {16.} else if display {15.} else {13.};
+            let target=if button {16.} else if display {15.} else if self.radio_note && i>=14 {12.} else {13.};
             let label=if button {text.trim_start_matches(" - ").trim_start()}else{text};
             let indent=if button {12.}else{0.};
             let size=f32::min(target,(r-x-2.*indent)/face(1.).width(label).max(1.));
@@ -293,8 +297,16 @@ fn option_row(p:&mut Painter<'_>, [x,y,r,b]:[f32;4], text:&str, selected:bool,
         "SOUND" => "Sound",
         "CAR RADIO" => "Car radio",
         "NOISE CANCELLATION" => "Noise cancelling",
-        "NEW CARS" => "New cars",
+        "NEW CARS" => "Stations in new cars",
+        "Stanice v novém autě" => "Stanice v nových autech",
         _ => label,
+    };
+    let value = match value {
+        "EQUAL CHANCE" => "Equal chance",
+        "BY AUDIENCE" => "By listener numbers",
+        "Stejná šance" => "Stejná pravděpodobnost",
+        "Dle posluchačů" => "Podle poslechovosti",
+        _ => value,
     };
     let mid=(y+b)*0.5;
     if core.is_some() && let Some(n) = value.strip_suffix('%').and_then(|v| v.trim().parse::<u8>().ok()) {
@@ -412,6 +424,28 @@ fn mixer_switches_follow_translated_rows_after_scroll() {
             assert_eq!(layout.mixer_choices(10,&rows[10]),None);
             assert_eq!(layout.mixer_choices(11,line),None);
         }
+    }
+}
+
+#[test]
+fn station_notes_leave_all_eight_controls_and_shortcuts_reachable() {
+    let mut state=super::State::new();
+    let mut rows=vec![String::new();19];
+    rows[0]="Nastavení zvuku - hra pozastavena".into();
+    rows[10]=" - Stanice v novém autě  Dle posluchačů [<] [>]".into();
+    rows[14]="podle údajů zveřejněných v květnu 2026. Stanice".into();
+    rows[18]="stanici ponechají.".into();
+    for (w,h) in [(360,450),(960,640),(1920,1080)] {
+        state.update(&rows,w,h).unwrap();
+        let l=state.layout().unwrap();
+        let p=l.pause.unwrap();
+        assert!(p.radio_note);
+        assert!(p.row(10)[3]<p.row(14)[1] && p.row(18)[3]<p.row(11)[1]);
+        let [_,y,r,b]=p.row(10);
+        let (row,col)=l.cell_at(r-16.,(y+b)/2.).unwrap();
+        assert_eq!(row,10);
+        assert!(col>=rows[10].chars().count()-3);
+        for i in 14..19 { assert!(!p.button(i)); }
     }
 }
 
