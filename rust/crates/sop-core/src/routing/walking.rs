@@ -679,6 +679,60 @@ mod walking_candidates {
     }
 
     #[test]
+    fn reversed_walk_announces_stairs_only_on_entry_and_uses_sliced_distances() {
+        // Synthetic chain in walking order. Store every edge backwards so
+        // both partial end legs and the bends inside the steps are reversed.
+        let legs: [(&str, &str, &[Point]); 7] = [
+            ("footway", "Úvoz", &[[0., 0.], [8., 0.], [8., 4.]]),
+            ("steps", "Zámecké schody", &[[8., 4.], [9., 1.], [12., 1.]]),
+            ("steps", "Zámecké schody", &[[12., 1.], [9., 2.], [9., 7.]]),
+            ("steps", "", &[[9., 7.], [15., 7.]]),
+            ("footway", "Úvoz", &[[15., 7.], [15., 12.]]),
+            ("steps", "Úvoz", &[[15., 12.], [9., 12.]]),
+            ("footway", "Nerudova", &[[9., 12.], [9., 18.]]),
+        ];
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(legs.into_iter().enumerate().map(|(i, (hw, name, pts))| {
+            let mut raw = edge(&format!("leg-{i}"), pts[1], pts[0]);
+            raw.u = (i + 1).to_string();
+            raw.v = i.to_string();
+            raw.hw = hw.into();
+            raw.name = Some(name.into());
+            raw.pts = pts.iter().rev().copied().collect();
+            raw
+        }).collect()).unwrap();
+        let from = WalkSpot { x: 2., y: -1., level: Some(0) };
+        let goal = WalkSpot { x: 8., y: 16., level: None };
+        let mut search = WalkingSearch::new(from, goal, SearchLimits::default()).unwrap();
+        let WalkingStep::Complete(Some(way)) = search.resume(&graph,
+            &mut |_, _| graph.edges().to_vec(), &mut |_, _, _| true, &mut || 0.).unwrap()
+            else { panic!("expected the reverse walk") };
+        assert!(way.reached() && !way.nearest_path());
+        assert_eq!(way.streets(), 7);
+        assert_eq!(way.line().pts().first(), Some(&[2., 0.]));
+        assert!(way.line().pts().ends_with(&[[9., 16.], [8., 16.]]));
+        assert!((way.line().length() - 46.324555320336756).abs() < 1e-8);
+
+        // ce295e034 walkingDirections.ts follow: stairs overrides a back
+        // turn on entry and a left on re-entry. Inside the flight normal
+        // turns still apply. Repeated and empty names both produce null.
+        let expected = [
+            (10., TurnKind::Stairs, Some("Zámecké schody")),
+            (16.162277660168378, TurnKind::Back, None),
+            (24.324555320336756, TurnKind::Right, None),
+            (30.324555320336756, TurnKind::Left, Some("Úvoz")),
+            (35.324555320336756, TurnKind::Stairs, None),
+            (41.324555320336756, TurnKind::Right, Some("Nerudova")),
+        ];
+        assert_eq!(way.turns().len(), expected.len());
+        for (turn, (at, kind, onto)) in way.turns().iter().zip(expected) {
+            assert_eq!((turn.kind, turn.onto.as_deref()), (kind, onto));
+            assert!((turn.at - at).abs() < 1e-8);
+        }
+    }
+
+
+    #[test]
     fn walking_slices_pause_before_pop_without_repeating_connectors() {
         use std::cell::Cell;
 
