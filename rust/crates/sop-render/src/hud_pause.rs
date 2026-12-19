@@ -151,6 +151,10 @@ impl Panel {
                 }
                 continue;
             }
+            if self.kind==Kind::Audio && button && let Some(switch)=SoundSwitch::parse(text) {
+                switch.paint(&mut p,[x,y,r,b],selected);
+                continue;
+            }
             if button {
                 p.rect([x,y,r-x,b-y],INK,if selected{1.}else{0.14});
                 if !selected {
@@ -182,6 +186,62 @@ impl Panel {
     }
 }
 
+// Only the three settings.ts onOff rows use these controls. The station
+// policy and individual stations have different semantics even when they
+// share the same translated value. Use the actual published row after scroll.
+struct SoundSwitch<'a> {
+    label: &'a str,
+    choices: [&'static str;2],
+    on: bool,
+}
+impl<'a> SoundSwitch<'a> {
+    fn parse(line:&'a str)->Option<Self> {
+        let content=line.strip_suffix(" [<] [>]")?.trim_start_matches(" - ").trim();
+        let (name,value)=content.split_once("  ")?;
+        let (label,choices)=match name {
+            "SOUND"=>("Sound",["On","Off"]),
+            "CAR RADIO"=>("Car radio",["On","Off"]),
+            "NOISE CANCELLATION"=>("Noise cancelling",["On","Off"]),
+            "Zvuk"|"Rádio v autě"|"Potlačení hluku"=>(name,["Zapnutý","Vypnutý"]),
+            _=>return None,
+        };
+        let on=match value.trim() {
+            "ON"|"Zapnutý"=>true,
+            "OFF"|"Vypnutý"=>false,
+            _=>return None,
+        };
+        Some(Self {label,choices,on})
+    }
+
+    fn boxes(&self,[_,y,r,b]:[f32;4])->[[f32;4];2] {
+        let widths=self.choices.map(|name|Font::chip(16.).width(name).ceil()+24.);
+        let top=y+((b-y-30.)*0.5).max(0.);
+        let left=r-widths[1];
+        [[left-5.-widths[0],top,left-5.,b-(top-y)],[left,top,r,b-(top-y)]]
+    }
+
+    fn paint(&self,p:&mut Painter<'_>,rect:[f32;4],selected:bool) {
+        let [x,y,_,b]=rect;
+        let boxes=self.boxes(rect);
+        let accent=[0.85,0.047,0.03];
+        let size=17_f32.min((boxes[0][0]-x-10.)/Font::chip(1.).width(self.label).max(1.));
+        p.text(self.label,Font::chip(size),x,(y+b)*0.5+size*0.35,accent);
+        for (i,[l,t,r,b]) in boxes.into_iter().enumerate() {
+            let active=self.on==(i==0);
+            p.rect([l,t,r-l,b-t],INK,if active {1.} else {0.14});
+            if !active || selected {
+                let (ink,a)=if selected && active {(accent,1.)} else {(INK,0.35)};
+                for side in [[l,t,r-l,1.],[l,b-1.,r-l,1.],[l,t+1.,1.,b-t-2.],[r-1.,t+1.,1.,b-t-2.]] {
+                    p.rect(side,ink,a);
+                }
+            }
+            let font=Font::chip(16.);
+            let label=self.choices[i];
+            p.text(label,font,(l+r-font.width(label))*0.5,(t+b)*0.5+5.6,if active {PAPER} else {INK});
+        }
+    }
+}
+
 // The value and both arrow buttons retain their own space on the right.
 fn track([x,y,r,b]: [f32;4]) -> [f32;4] {
     let end = r - 124.;
@@ -189,6 +249,13 @@ fn track([x,y,r,b]: [f32;4]) -> [f32;4] {
 }
 
 impl super::HudLayout {
+    /// Ordered On, Off, matching settings.ts in both languages.
+    pub fn mixer_choices(&self,row:usize,text:&str)->Option<[[f64;4];2]> {
+        let panel=self.pause?;
+        if panel.kind!=Kind::Audio || !panel.button(row) {return None;}
+        Some(SoundSwitch::parse(text)?.boxes(panel.row(row).map(|v|v as f32))
+            .map(|r|r.map(f64::from)))
+    }
     pub fn settings_tab_at(&self,x:f64,y:f64)->Option<usize>{
         self.pause?.tabs().into_iter().position(|(_,_,[l,t,w,h])|
             (f64::from(l)..f64::from(l+w)).contains(&x) && (f64::from(t)..f64::from(t+h)).contains(&y))
@@ -311,6 +378,39 @@ fn bilingual_tab_hits_follow_the_measured_labels_and_exclude_menu_rows() {
                 assert_eq!(layout.cell_at(x+1.,(y+b)/2.).unwrap().0,i);
             }
             assert_eq!(layout.settings_tab_at(f64::NAN,0.),None);
+        }
+    }
+}
+
+#[test]
+fn mixer_switches_follow_translated_rows_after_scroll() {
+    let mut state=super::State::new();
+    for (title,line,on) in [
+        ("SOUND SETTINGS - GAME PAUSED"," - SOUND                ON [<] [>]",true),
+        ("SOUND SETTINGS - GAME PAUSED","   CAR RADIO            OFF [<] [>]",false),
+        ("Nastavení zvuku - hra pozastavena","   Potlačení hluku      Zapnutý [<] [>]",true),
+        ("Nastavení zvuku - hra pozastavena"," - Rádio v autě         Vypnutý [<] [>]",false),
+    ] {
+        let mut rows=vec![String::new();14];
+        rows[0]=title.into();
+        rows[9]=line.into();
+        rows[10]="   Radio station       ON [<] [>]".into();
+        let switch=SoundSwitch::parse(line).unwrap();
+        assert_eq!(switch.on,on);
+        for (w,h) in [(360,450),(960,640),(1920,1080)] {
+            state.update(&rows,w,h).unwrap();
+            let layout=state.layout().unwrap();
+            let [l,t,r,b]=layout.row_rect(9).unwrap();
+            let boxes=layout.mixer_choices(9,line).unwrap();
+            assert_eq!(boxes[1][0]-boxes[0][2],5.);
+            assert!(boxes[0][0]>l+80.);
+            for (name,[left,top,right,bottom]) in switch.choices.into_iter().zip(boxes) {
+                assert!(left>=l && right<=r && top>=t && bottom<=b);
+                assert!(f64::from(Font::chip(16.).width(name))+20.<=right-left);
+                assert_eq!(layout.cell_at((left+right)*0.5,(top+bottom)*0.5).unwrap().0,9);
+            }
+            assert_eq!(layout.mixer_choices(10,&rows[10]),None);
+            assert_eq!(layout.mixer_choices(11,line),None);
         }
     }
 }

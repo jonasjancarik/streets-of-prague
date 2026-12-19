@@ -1,5 +1,19 @@
 # Rust engine port: remaining-stage ledger
 
+## R1199 Restore bilingual Sound switch buttons and pointer targets (19 Dec 2026)
+
+R1198A delivery-1797649540328, full ordinary Start and Setup. Pedestrian offer, accepted, met sender, collected and handed over to recipient. 10000→10167 Kč, one courier job, saved hand:1, 57.930 s. Separate full qualification still required.
+
+courierreload-1797649932305 wrapper prelaunch assertion (double removal of --at), no player. Corrected courierfresh-1797650061220 resumed hand:1 in new process, same wallet, position, clock and completion, paused t227. Diagnostic GPU reset 0→1 preserved paused state and pose t227. Resumed to t317, hand:2, clean exit 87.560 s. No physical device-loss claim.
+
+L1 meet176-1797649603855 and kobtrace98-1797649936421 boarded 176 Švandovo divadlo, 46 Kč paid, exited before Kobrova. Second attempt t10854 parked taxi 4438:1 first observed loose [50,59] g144. At t10860 real R2 contact with hired bus 19:1, closing 4.658 m/s, bus detached. Early exit consistent with ce295e034 main.ts:3494 lost bus rule. Underlying collision unresolved. Compare approach planning and resting car circles before activation. No stop credit, both shut down.
+
+L1 eastclick-1797649719559 selected Opatovská · Háje with map pointer. 1585 m, stopped on Arkalycká against wall after 12066 steering steps including 600 stalled. obs27, obs29, directions43, after. [87,39] g217 reported all 12 passages ready. 68.7 m from goal, car damage 18.69, no arrival or arrest. Check body envelope against actual portal and collision aperture. No conclusion that geometry is a port defect.
+
+Four R1198A L1 andelreselect starts 1797650254589 / 0328130 / 0402030 / 0618891 rejected t0 before input (65.995, 65.601, 65.281, 65.343 s, 262.220 s total). 15/16/16/16 retained cooks vs 17, CPU bytes 2864401341 or 2910367486 vs 2947169976. No recovery attempted. Keep separate from L2 walking evidence.
+
+R1199 adds explicit On and Off buttons in Source order for sound, noise cancellation and car radio. Shared measured paint and pointer regions and translated Czech states. Existing keyboard, controller and UIA edits retained. Native Clippy and shared web check, 4 panel and 57 native tests passed. Offline pilot 133 passed, 2 skipped. Existing unused tram methods warning in test build. Live checks pending.
+
 ## R1198 Reuse paid civilian floor data during destination scatter (19 Dec 2026)
 
 L1 R1196A railscatter-1797647452866 t330. Of 536 observations, 486 waited for the chosen civilian. Eight CPU-only tiles were observed loading in multiple generations, including [62,52] in generations 158, 160, 175 and 187. CPU residency reached 65 while reuse stopped at 49. Multiple demands and potential evictions remain distinct from the total hold duration.

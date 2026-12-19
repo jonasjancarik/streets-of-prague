@@ -11,6 +11,13 @@ const TABS: [SettingsTab; 5] = [
     SettingsTab::Game, SettingsTab::Display, SettingsTab::Controls, SettingsTab::Sound, SettingsTab::More,
 ];
 
+// Native audio uses Right to set a preference and Left to clear it.
+// The Source buttons appear in the opposite order, On followed by Off.
+fn sound_choice(boxes:[[f64;4];2],x:f64,y:f64)->Option<KeyCode> {
+    boxes.into_iter().zip([KeyCode::ArrowRight,KeyCode::ArrowLeft])
+        .find_map(|([l,t,r,b],key)|((l..r).contains(&x)&&(t..b).contains(&y)).then_some(key))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Panel {
@@ -1011,6 +1018,13 @@ impl App {
             _ => return None,
         };
         if let Some(item) = item {
+            if panel==Panel::Audio
+                && let Some(text)=self.gpu.as_ref()?.renderer.hud_lines()?.get(row)
+                && let Some(boxes)=layout.mixer_choices(row,text)
+            {
+                let key=sound_choice(boxes,x,y)?;
+                return Some(Target {panel,item:Some(item),key,witness:self.pointer_witness(panel,Some(item))});
+            }
             // These glyphs are appended by the two actual numeric-row writers.
             let arrows = panel == Panel::Audio || (panel == Panel::Camera && item < 2);
             let n = usize::from(layout.columns[row]);
@@ -1591,7 +1605,9 @@ impl App {
         let rows:Vec<_>=layout.into_iter().flat_map(|l|(0..usize::from(l.rows)).filter_map(move|row|l.row_rect(row).map(|rect|(row,rect)))).map(|(row,rect)|{
             let target=self.pointer_target((rect[0]+rect[2])/2.,(rect[1]+rect[3])/2.);
             let text=self.gpu.as_ref().and_then(|g|g.renderer.hud_lines()).and_then(|lines|lines.get(row)).map(String::as_str).unwrap_or("");
-            let item=target.and_then(|t|t.item);
+            let choices=layout.and_then(|l|l.mixer_choices(row,text));
+            let item=if choices.is_some() && current==Panel::Audio {self.audio_settings.pointer_item(row)}
+                else {target.and_then(|t|t.item)};
             let arrows=current==Panel::Audio||(current==Panel::Camera&&item.is_some_and(|i|i<2));
             let n=text.chars().count();
             let span=|a,b|layout.and_then(|l|l.span_rect(row,a,b));
@@ -1606,7 +1622,10 @@ impl App {
                     }
                 }
             }
-            serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"track":item.and_then(|i|layout?.mixer_track(row,self.audio_settings.volume_item(i).is_some())),"key":target.map(|t|format!("{:?}",t.key)),"decrease":if arrows{span(n.saturating_sub(7),n.saturating_sub(4))}else{None},"increase":if arrows{span(n.saturating_sub(3),n)}else{None},"shortcuts":shortcuts})
+            let (increase,decrease)=if let Some([on,off])=choices {(Some(on),Some(off))}
+                else if arrows {(span(n.saturating_sub(3),n),span(n.saturating_sub(7),n.saturating_sub(4)))}
+                else {(None,None)};
+            serde_json::json!({"row":row,"rect":rect,"text":text,"item":item,"track":item.and_then(|i|layout?.mixer_track(row,self.audio_settings.volume_item(i).is_some())),"key":target.map(|t|format!("{:?}",t.key)),"decrease":decrease,"increase":increase,"shortcuts":shortcuts})
         }).collect();
         serde_json::json!({"panel":current,"focused":self.input_focused,"loading":self.menu_loading,
             "startup":self.startup_pending(),"exiting":self.exit_requested,"layout":layout,"street_save":self.street_save_rect(),"rows":rows,"position":self.pointer.position,"pressed":self.pointer.pressed.is_some(),"portraits":self.start.portraits.pointer_rects(),"cpu_bytes":std::mem::size_of::<State>()})
@@ -1618,6 +1637,15 @@ const _: () = assert!(std::mem::size_of::<State>() <= 256);
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sound_choices_set_explicit_values_and_ignore_the_gap() {
+        let boxes=[[45.,10.,85.,40.],[90.,10.,134.,40.]];
+        assert_eq!(sound_choice(boxes,45.,10.),Some(KeyCode::ArrowRight));
+        assert_eq!(sound_choice(boxes,90.,39.),Some(KeyCode::ArrowLeft));
+        for (x,y) in [(85.,20.),(89.,20.),(45.,40.),(134.,12.),(f64::NAN,22.)] {
+            assert_eq!(sound_choice(boxes,x,y),None);
+        }
+    }
     #[test]
     fn dialog_close_is_distinct_from_back_and_cannot_cross_panels() {
         for panel in [Panel::Pause,Panel::Settings,Panel::Audio,Panel::Help] {
