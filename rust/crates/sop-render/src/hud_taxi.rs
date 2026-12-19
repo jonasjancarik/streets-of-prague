@@ -16,6 +16,7 @@ pub struct Panel {
     close_x: f32,
     close_end: f32,
     top: f32,
+    split: bool,
     heights: [u8; 3],
 }
 
@@ -25,10 +26,19 @@ impl Panel {
             + if self.half == 0 {
                 self.heights.into_iter().map(f32::from).sum::<f32>()
             } else {
-                24. * f32::from(self.count)
+                24. * f32::from(if self.split { self.half } else { self.count })
             }
     }
     fn button(self, i: usize) -> [f64; 4] {
+        // Short screens retain number order down the first column, then
+        // down the second. Use these same edges for text, outlines and hits.
+        let (left, right, i) = if self.split {
+            let half = usize::from(self.half);
+            let left = 46. + 174. * (i / half) as f64;
+            (left, left + 166., i % half)
+        } else {
+            (46., 314., i)
+        };
         let (y, h) = if self.half == 0 {
             (
                 self.heights[..i].iter().copied().map(f64::from).sum(),
@@ -38,7 +48,7 @@ impl Panel {
             (24. * i as f64, 24.)
         };
         let y = f64::from(self.top) + y;
-        [46., y, 314., y + h]
+        [left, y, right, y + h]
     }
     pub(super) fn rect(self, row: usize) -> Option<[f64; 4]> {
         // An empty ride has no actions. Like the firm menu it has half == 0.
@@ -103,10 +113,10 @@ struct Label<'a> {
     destination: bool,
 }
 impl Label<'_> {
-    fn draw(&self, mut painter: Option<&mut Painter<'_>>, y: f32) -> u8 {
+    fn draw(&self, mut painter: Option<&mut Painter<'_>>, [l, y, r, _]: [f32; 4]) -> u8 {
         let font = Font::body(13., false);
         let ink = if self.destination { PAPER } else { INK };
-        let mut x = 52.;
+        let mut x = l + 6.;
         let mut line = 0_u8;
         if let Some(key) = self.number {
             if let Some(p) = painter.as_deref_mut() {
@@ -138,9 +148,9 @@ impl Label<'_> {
                 .peek()
                 .filter(|s| s.starts_with(['/', ':']))
                 .map_or(0., |s| font.width(s));
-            if x + font.width(word) + suffix > 308. && x > 52. {
+            if x + font.width(word) + suffix > r - 6. && x > l + 6. {
                 line += 1;
-                x = 52.;
+                x = l + 6.;
             }
             if let Some(p) = painter.as_deref_mut() {
                 p.text(word, font, x, y + 17. + 18. * f32::from(line), ink);
@@ -198,6 +208,7 @@ pub(super) fn paint(
         close_x: 0.,
         close_end: 0.,
         top: 110.,
+        split: false,
         heights: [0; 3],
     };
     let mut items = [Label::default(); 10];
@@ -241,10 +252,15 @@ pub(super) fn paint(
             let mark = data.choice(lines.len() - 1 - row, line.chars().count());
             item.cursor = mark.cursor.is_some_and(|(x, _)| x == col);
             item.destination = mark.fill.is_some_and(|(x, _)| x == col);
-            if item.draw(None, 0.) != 24 {
+            panel.count += 1;
+        }
+        if panel.bottom() + 48. > extent.1 as f32 && half > 0 && extent.0 >= 404 {
+            panel.split = true;
+        }
+        for (i, item) in items[..usize::from(panel.count)].iter().enumerate() {
+            if item.draw(None, panel.button(i).map(|v| v as f32)) != 24 {
                 return None;
             }
-            panel.count += 1;
         }
     } else {
         if lines.len() != header + 4 {
@@ -304,7 +320,7 @@ pub(super) fn paint(
                 ],
                 _ => [name, "app:", price, "+", rate, "/km,", "drives fast", ""],
             };
-            panel.heights[i] = item.draw(None, 0.);
+            panel.heights[i] = item.draw(None, [46., 0., 314., 0.]);
         }
     }
     if panel.bottom() + 48. > extent.1 as f32 {
@@ -313,8 +329,9 @@ pub(super) fn paint(
     let mut p = Painter { out, extent };
     p.out.clear();
     let height = panel.bottom() - 6.;
-    p.rect([20., 20., 312., height], [0.; 3], 0.3);
-    p.rect([16., 16., 312., height], PAPER, 0.8);
+    let width = if panel.split { 384. } else { 312. };
+    p.rect([20., 20., width, height], [0.; 3], 0.3);
+    p.rect([16., 16., width, height], PAPER, 0.8);
     p.rect([16., 16., 4., height], [0.57758, 0.01764, 0.01229], 1.);
     p.text(title, display, 34., 43., INK);
     let dim = [0.54, 0.50, 0.43];
@@ -358,7 +375,7 @@ pub(super) fn paint(
                 p.rect([x, t + 2., 2., b - t - 4.], ACCENT, 1.);
             }
         }
-        item.draw(Some(&mut p), t);
+        item.draw(Some(&mut p), [l, t, r, b]);
     }
     Some(panel)
 }
@@ -448,7 +465,7 @@ fn portrait_firm_buttons_keep_close_and_wrapped_row_targets() {
 
 #[test]
 fn ride_targets_follow_compact_slots_with_or_without_a_heading() {
-    for extent in [(360, 640), (480, 800), (960, 640)] {
+    for extent in [(360, 640), (480, 800), (960, 640), (640, 320)] {
         for cs in [false, true] {
             for n in [0usize, 1, 3, 9, 10] {
                 for title in ["", "Náměstí Jiřího z Poděbrad", "Náměstí Františka Palackého v Praze"] {
@@ -486,6 +503,11 @@ fn ride_targets_follow_compact_slots_with_or_without_a_heading() {
                     let panel = paint(&mut Vec::new(), extent, &rows,
                         marks.clock(2, 13, 45).for_rows(2 + half)).unwrap();
                     assert_eq!(usize::from(panel.count), n);
+                    assert_eq!(panel.split, extent.1 == 320 && n > 5);
+                    if panel.split {
+                        assert_eq!(panel.hit(215., 160.), None);
+                        assert_eq!(panel.hit(221., 160.), Some((header + 2, 25)));
+                    }
                     assert!(panel.bottom() + 48. <= extent.1 as f32);
                     assert_eq!(panel.rect(header), None);
                     assert_eq!(panel.span(header, 0, 1), None);
