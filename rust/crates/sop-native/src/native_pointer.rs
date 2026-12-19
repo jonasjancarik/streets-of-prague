@@ -1954,6 +1954,94 @@ mod tests {
         assert_eq!(state.release(Some(map)),None);
     }
     #[test]
+    fn start_map_return_requires_a_fresh_go_but_readiness_redraw_keeps_it() {
+        use crate::native_start_place::{Map, Note, State as PlaceState};
+        use sop_app::persistence::preferences::{Lang, SourceView};
+        use sop_app::start::{Action, Item, Key, Open, Phase, Place, Saved, Screen, Supports};
+
+        // State retains only the publication metadata. No GPU or pixel hit is simulated.
+        fn layout(rows: &[String], revision: u64, start_card: bool) -> sop_render::HudLayout {
+            let mut columns = [0; 32];
+            for (slot, line) in columns.iter_mut().zip(rows) {
+                *slot = line.chars().count() as u8;
+            }
+            sop_render::HudLayout {
+                width: 960, height: 640, revision, rows: rows.len() as u8, columns,
+                start_card, offer_dock: None, board: None, pause: None,
+                advances: [[0; 128]; 32],
+            }
+        }
+        fn go(screen: &Screen) -> Target {
+            let item = screen.pointer_item(6).unwrap();
+            let witness = screen.pointer_identity(item).unwrap();
+            assert_eq!(witness, Item::Go as u64);
+            Target { panel: Panel::Start, item: Some(item), key: KeyCode::Enter, witness }
+        }
+
+        let mut screen = Screen::default();
+        screen.open(Open {
+            lang: Lang::En, now: [14, 5], today: 200., place: Place::Random,
+            view: SourceView::Third, sound: true, character: None,
+            supports: Supports {
+                time: true, season: true, weather: true, view: true, character: true, place: true,
+            },
+        }, Saved::None);
+        let mut state = State::default();
+        state.publish(Panel::Start, Some(layout(screen.portrait_rows(false), 10, true)));
+        let old = go(&screen);
+        state.pressed = Some(old);
+
+        let mut place = PlaceState::default();
+        place.set_map(Map::Open);
+        let rows = place.rows(Lang::En, false, Note::Picked, Some("Anděl"));
+        state.publish(Panel::StartMap, Some(layout(rows, 11, false)));
+        assert!(state.pressed.is_none());
+        assert!(place.map_footer().starts_with("ENTER "));
+        let confirm = Target {
+            panel: Panel::StartMap, item: None, key: KeyCode::Enter,
+            witness: state.layout().unwrap().revision,
+        };
+        // A new map footer revision rejects the old confirmation.
+        state.pressed = Some(confirm);
+        let rows = place.rows(Lang::En, false, Note::Picked, Some("Vyšehrad"));
+        state.publish(Panel::StartMap, Some(layout(rows, 12, false)));
+        let current = Target { witness: state.layout().unwrap().revision, ..confirm };
+        assert_eq!(state.release(Some(current)), None);
+
+        // A separate confirmation returns to the poster while a finger is down.
+        state.capture = Capture::Touch(7, current);
+        screen.set_spot("Vyšehrad");
+        place.set_map(Map::Closed);
+        state.publish(Panel::Start, Some(layout(screen.portrait_rows(false), 13, true)));
+        assert_eq!(state.finish_touch(7, false), None);
+        let returned = go(&screen);
+        assert_eq!(old, returned);
+        assert_eq!(state.release(Some(returned)), None);
+        assert_eq!(screen.phase(), Phase::Choosing);
+
+        state.pressed = Some(returned);
+        state.invalidate();
+        state.publish(Panel::Start, Some(layout(screen.portrait_rows(false), 14, true)));
+        assert_eq!(state.release(Some(go(&screen))), None);
+
+        // Go identifies the same action across a readiness-only redraw.
+        state.pressed = Some(go(&screen));
+        let before = screen.revision();
+        state.publish(Panel::Start, Some(layout(screen.portrait_rows(true), 15, true)));
+        assert_ne!(before, screen.revision());
+        let accepted = state.release(Some(go(&screen))).unwrap();
+        assert_eq!(state.release(Some(accepted)), None);
+        assert_eq!(screen.selected(), Item::Go);
+        assert!(screen.pointer_choice(accepted.item.unwrap(), 200.).is_none());
+        let Action::Start(choice) = screen.input(Key::Activate, 200.) else {
+            panic!("fresh Go should request the selected place");
+        };
+        assert_eq!(choice.place, Place::Map);
+        assert_eq!(screen.spot(), Some("Vyšehrad"));
+        assert_eq!(screen.phase(), Phase::Starting);
+    }
+
+    #[test]
     fn taxi_choice_is_consumed_on_press_and_never_repeated_on_release() {
         let pick = Target { panel: Panel::Taxi, item: None, key: KeyCode::Digit6, witness: 12 };
         assert!(pick.taxi_pick());
