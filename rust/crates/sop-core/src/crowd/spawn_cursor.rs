@@ -61,6 +61,28 @@ impl SpawnAtCursor {
         self.phase == Phase::Complete
     }
 }
+/// One uninterrupted scatter advance. The borrow prevents changes to
+/// adjacency until the caller yields. A held cursor keeps its own Arc.
+pub struct ScatterBatch<'a> {
+    graph: &'a WalkGraph,
+    topology: Option<Arc<PopulationTopology>>,
+}
+impl<'a> ScatterBatch<'a> {
+    pub fn new(graph: &'a WalkGraph) -> Self {
+        Self { graph, topology: None }
+    }
+
+    pub fn begin(&mut self, crowd: &Crowd, actor: Option<CityActorId>, spot: Spot) -> Result<SpawnAtCursor, Error> {
+        if self.topology.as_ref().is_none_or(|t| t.indexed.len() != crowd.indexed.len()
+            || !t.indexed.iter().zip(&crowd.indexed).all(|(a, b)| Arc::ptr_eq(a, b))) {
+            if crowd.indexed.is_empty() || crowd.graph_anchor.as_ref().is_none_or(|e| !self.graph.owns_edge(e)) {
+                return Err(Error::Invalid("scatter batch graph owner"));
+            }
+            self.topology = Some(PopulationTopology::capture(self.graph, &crowd.indexed, None)?);
+        }
+        crowd.scatter_cursor(self.graph, actor, spot, self.topology.clone())
+    }
+}
 impl Crowd {
     pub fn prepared_spawn_at_matches(
         &self,
@@ -92,16 +114,22 @@ impl Crowd {
     }
     /// Explicit-spot Crowd.add used by Source scatterPeople's birth loop.
     pub fn begin_population_add(&self, graph: &WalkGraph, spot: Spot) -> Result<SpawnAtCursor, Error> {
-        self.validate_population_spot(graph, &spot)?;
-        let mut c = self.begin_cursor(graph, [0.; 2], None, Mode::Add)?;
-        c.spot = Some(spot);
-        c.phase = Phase::Construct;
-        Ok(c)
+        self.scatter_cursor(graph, None, spot, None)
     }
     /// Scatter moves the same actor/Look/serial and does not run its constructor.
     pub fn begin_population_relocate(&self, graph: &WalkGraph, id: CityActorId, spot: Spot) -> Result<SpawnAtCursor, Error> {
+        self.scatter_cursor(graph, Some(id), spot, None)
+    }
+    fn scatter_cursor(&self, graph: &WalkGraph, actor: Option<CityActorId>, spot: Spot,
+        topology: Option<Arc<PopulationTopology>>) -> Result<SpawnAtCursor, Error> {
         self.validate_population_spot(graph, &spot)?;
-        let mut c = self.begin_cursor(graph, [0.; 2], None, Mode::Relocate(id))?;
+        let mode = actor.map_or(Mode::Add, Mode::Relocate);
+        let mut c = self.begin_cursor_shared(graph, [0.; 2], None, mode, topology)?;
+        let Some(id) = actor else {
+            c.spot = Some(spot);
+            c.phase = Phase::Construct;
+            return Ok(c);
+        };
         let mut p = self.people.iter().find(|p| p.id() == id)
             .ok_or(Error::Invalid("Source scatter full-ID owner"))?.data.clone();
         p.edge = spot.edge;
@@ -488,4 +516,42 @@ fn cursor_anywhere(
         }
     }
     c.indexed().first().cloned()
+}
+
+#[cfg(test)]
+mod scatter_tests {
+    use super::*;
+
+    #[test]
+    fn uninterrupted_choices_share_exits_but_held_choices_keep_their_original_neighbours() {
+        let mut graph = WalkGraph::default();
+        let initial = graph.add_batch(serde_json::from_value(serde_json::json!([
+            {"id":"first","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,0],[20,0]]}
+        ])).unwrap()).unwrap();
+        let crowd = Crowd::new(&graph, Limits { people: 2, ..Default::default() }).unwrap();
+        let spot = Spot { edge: initial.edges()[0].clone(), station: 5. };
+        let held = {
+            let mut batch = ScatterBatch::new(&graph);
+            let first = batch.begin(&crowd, None, spot.clone()).unwrap();
+            let bytes = graph.budget().usage().bytes;
+            let second = batch.begin(&crowd, None, spot.clone()).unwrap();
+            assert!(Arc::ptr_eq(first.topology.as_ref().unwrap(), second.topology.as_ref().unwrap()));
+            assert_eq!(graph.budget().usage().bytes, bytes);
+            first
+        };
+        let _extension = graph.add_batch(serde_json::from_value(serde_json::json!([
+            {"id":"second","u":"b","v":"c","hw":"footway","width":4,"pts":[[20,0],[40,0]]}
+        ])).unwrap()).unwrap();
+        let before = graph.budget().usage().bytes;
+        {
+            // The crowd index can predate the graph's new connected street.
+            let next = ScatterBatch::new(&graph).begin(&crowd, None, spot.clone()).unwrap();
+            let ordinary = crowd.begin_population_add(&graph, spot).unwrap();
+            let exits = |c: &SpawnAtCursor| c.exits()[0][1].iter()
+                .map(|(edge, forward)| (edge.serial(), *forward)).collect::<Vec<_>>();
+            assert_eq!(exits(&next), exits(&ordinary));
+            assert_eq!(exits(&next).len(), exits(&held).len() + 1);
+        }
+        assert_eq!(graph.budget().usage().bytes, before);
+    }
 }

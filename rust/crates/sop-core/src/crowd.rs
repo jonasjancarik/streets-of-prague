@@ -15,7 +15,7 @@ mod avoidance;
 mod arrival;
 mod ejection;
 mod spawn_cursor;
-pub use spawn_cursor::{SpawnAtCursor, SpawnProgress};
+pub use spawn_cursor::{ScatterBatch, SpawnAtCursor, SpawnProgress};
 mod passenger;
 mod paths;
 mod rider_preflight;

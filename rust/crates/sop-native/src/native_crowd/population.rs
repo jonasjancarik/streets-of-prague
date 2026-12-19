@@ -139,6 +139,7 @@ impl NativeCrowd {
         picture: &mut dyn FnMut(&Person) -> bool,
     ) -> Result<bool, NetworkError> {
         let Some(mut state) = self.source_population.take() else { return Ok(true); };
+        let mut batch = crowd::ScatterBatch::new(graph);
         let result = (|| {
             loop {
                 if state.choice.is_some() && !self.advance_population_choice(&mut state, world, wardrobe, random, support, picture)? {
@@ -153,9 +154,9 @@ impl NativeCrowd {
                 match state.action.as_ref().unwrap() {
                     Action::Retire(id) => { if !self.retire(*id) { return Err(NetworkError::Invalid("Source scatter retire full ID")); } }
                     Action::Relocate(id, spot) => state.choice = Some(Choice {
-                        cursor: self.core.begin_population_relocate(graph, *id, spot.clone())?, relocate: true }),
+                        cursor: batch.begin(&self.core, Some(*id), spot.clone())?, relocate: true }),
                     Action::Add(spot) => state.choice = Some(Choice {
-                        cursor: self.core.begin_population_add(graph, spot.clone())?, relocate: false }),
+                        cursor: batch.begin(&self.core, None, spot.clone())?, relocate: false }),
                     Action::Complete => {
                         state.action=None; state.pass = None; state.initialized = true; state.needed = None;
                         state.passes = state.passes.checked_add(1).ok_or(NetworkError::Limit("Source scatter passes"))?;
