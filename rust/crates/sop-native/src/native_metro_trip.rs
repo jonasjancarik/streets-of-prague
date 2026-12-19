@@ -90,10 +90,14 @@ struct RowKey {
     affordable: u8,
     failed_ticket: Option<u8>,
 }
-#[cfg(not(target_arch="wasm32"))]
 impl RowKey {
+    // Arriving replaces Skip with the hold notice, leaving the station window intact.
+    fn route_notice(self) -> bool {
+        self.hold.is_some() && self.phase != Some(Phase::Arriving)
+    }
+    #[cfg(not(target_arch="wasm32"))]
     fn first(self)->usize{
-        1+usize::from(self.note.is_some())+usize::from(self.failed_ticket.is_some())+usize::from(self.hold.is_some())
+        1+usize::from(self.note.is_some())+usize::from(self.failed_ticket.is_some())+usize::from(self.route_notice())
     }
 }
 
@@ -921,15 +925,9 @@ impl State {
         if let Some(index) = self.failed_ticket {
             self.rows.push(funds_message(lang, usize::from(index)));
         }
-        if self.hold.is_some() {
+        if key.route_notice() {
             self.rows.push(
-                if self.phase == Some(Phase::Arriving) {
-                    if cs {
-                        "Připravujeme výstup..."
-                    } else {
-                        "Preparing your arrival..."
-                    }
-                } else if cs {
+                if cs {
                     "Načítáme trasu..."
                 } else {
                     "Loading the route..."
@@ -1157,7 +1155,8 @@ mod fare_tests {
     #[ignore="requires actual local Praha map"]
     async fn prague_fares_line_tabs_station_windows_and_both_trip_directions(){
         use sop_core::network::{GraphBudget,GraphLimits};
-        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+        let root = std::env::var_os("SOP_TEST_PRAHA_DATA").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
         let index=Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
         let catalogue=Arc::new(Catalogue::decode(index.clone(),&std::fs::read(root.join("metro.json")).unwrap()).unwrap());
         let graph=WalkGraph::with_budget(GraphBudget::new(GraphLimits{bytes:128*1024*1024,..Default::default()}));
@@ -1226,28 +1225,50 @@ mod fare_tests {
         assert_eq!(progress.wallet.balance,initial-46.);
         assert_eq!(state.hit(&rows,3,1),None);
         assert!(state.published_trip(&rows).is_none());
+        // Metro lines have individual tabs. Rail services share one station list.
+        for (i,line) in net.lines().iter().enumerate() {
+            let group=net.tabs().iter().find(|t|t.line==line.rail.is_none().then_some(i)).unwrap();
+            for stop in &line.stops {
+                assert!(group.stations.contains(&station(&stop.name)), "{}", stop.name);
+            }
+        }
         for (pad,lang) in [(true,Lang::Cs),(false,Lang::En)] {
-            for (tab,line) in net.lines().iter().enumerate(){
+            for (tab,group) in net.tabs().iter().enumerate(){
+                let count=group.stations.len();
+                let rail=group.line.is_none();
                 let rows=state.visible_rows(lang,&progress.wallet,pad,12).unwrap().to_vec();
-                let col=rows[1].chars().position(|ch|Some(ch)==line.reference.chars().next()).unwrap_or_default();
-                let hit=(col..rows[1].chars().count()).find_map(|x|state.hit(&rows,1,x).filter(|v|*v==Hit::Tab(tab))).unwrap();
+                let hit=(0..rows[1].chars().count()).find_map(|x|state.hit(&rows,1,x).filter(|v|*v==Hit::Tab(tab))).unwrap();
                 assert!(state.action(hit).is_none());
                 assert_eq!((state.tab,state.sel),(tab,0));
                 for next in [true,false] {
-                    let mut seen=vec![false;line.stops.len()];
-                    for _ in 0..=line.stops.len() {
+                    let mut seen=vec![false;count];
+                    for _ in 0..=count {
                         let rows=state.visible_rows(lang,&progress.wallet,pad,8).unwrap().to_vec();
                         let selected=state.sel;
-                        for (row,i) in station_window(line.stops.len(),selected,4).enumerate() {
-                            let name=&line.stops[i].name;
-                            let text=&rows[row+2][2..];
-                            assert!(text==name || text.strip_prefix(name).is_some_and(|rest|rest.starts_with(' ')));
-                            let id=station(name);
+                        let footer=rows.len()-2;
+                        let visible=if rail { state.rail_page.visible.clone() } else { station_window(count,selected,4) };
+                        assert!(visible.contains(&selected));
+                        let mut row=2;
+                        for i in visible {
+                            let id=group.stations[i];
+                            let name=&net.stations()[id].name;
+                            assert_eq!(rows[row].starts_with("> "),i==selected);
                             let can=id!=from&&data.catalogue.stations()[id].on_map;
-                            assert_eq!(state.hit(&rows,row+2,3),can.then_some(Hit::Go(i)));
+                            let mut text=String::new();
+                            loop {
+                                assert!(row<footer);
+                                if rail { assert_eq!(state.rail_page.indices[row],i); }
+                                assert_eq!(state.hit(&rows,row,3),can.then_some(Hit::Go(i)));
+                                text.push_str(&rows[row][2..]);
+                                row+=1;
+                                if !rail || row==footer || state.rail_page.indices[row]!=i { break; }
+                                assert!(rows[row].starts_with("  "));
+                            }
+                            assert!(&text==name || text.strip_prefix(name).is_some_and(|rest|rest.starts_with(' ')));
+                            if rail && can { assert!(text.ends_with(&net.train_note(id))); }
                             seen[i]=true;
                         }
-                        let footer=rows.len()-2;
+                        assert_eq!(row,footer);
                         assert!(rows[footer].starts_with("[<] [>] "));
                         assert_eq!(state.hit(&rows,footer,3),None);
                         let hit=state.hit(&rows,footer,if next{5}else{1}).unwrap();
@@ -1260,16 +1281,25 @@ mod fare_tests {
                     assert_eq!(state.phase(),Some(Phase::Pick));
                     assert_eq!(progress.wallet.balance,initial-46.);
                 }
-                for (i,s) in line.stops.iter().enumerate(){
+                for (i,&id) in group.stations.iter().enumerate(){
+                    let s=&net.stations()[id];
                     state.sel=i;
                     let rows=state.visible_rows(lang,&progress.wallet,pad,12).unwrap().to_vec();
                     assert!(rows.len()<=12);
                     let row=rows.iter().position(|r|r.starts_with("> ")).unwrap();
-                    assert!(rows[row].contains(&s.name));
-                    let id=station(&s.name);
+                    let mut label=rows[row][2..].to_owned();
+                    if rail {
+                        for j in row+1..rows.len()-2 {
+                            if state.rail_page.indices[j]!=i {break;}
+                            label.push_str(&rows[j][2..]);
+                        }
+                    }
+                    assert!(label.starts_with(&s.name));
                     let can=id!=from&&data.catalogue.stations()[id].on_map;
                     assert_eq!(state.hit(&rows,row,3),can.then_some(Hit::Go(i)));
-                    if net.stations()[id].routes.len()>1 && can {
+                    if rail && can {
+                        assert!(label.ends_with(&net.train_note(id)));
+                    } else if net.stations()[id].routes.len()>1 && can {
                         assert!(rows[row].contains(if pad{"Přestup"}else{"Change"}));
                     }
                 }
@@ -1313,6 +1343,38 @@ mod fare_tests {
                 state.camera(1./60.,&mut zoom,false).unwrap().unwrap();
             }
             assert_eq!(state.phase(),Some(Phase::Arriving));
+            for (lang, notice, menu, keys) in [
+                (Lang::En, "Preparing your arrival...", "MENU pause", "P menu - F5 save"),
+                (Lang::Cs, "Připravujeme výstup...", "MENU nabídka", "P nabídka - F5 uložit"),
+            ] {
+                state.hold = None;
+                let baseline = state.ride_rows(lang, &progress.wallet, false, 8, None).unwrap().0.to_vec();
+                assert!(baseline[4].starts_with(&format!("> {}", net.stations()[b].name)));
+                state.hold = Some("The arrival pavement is preparing");
+                assert_eq!(state.hit(&rows, rows.len() - 2, 1), None);
+                let mut reader = crate::native_live_panel::Reader::default();
+                for (idx, pad) in [false, true, false].into_iter().enumerate() {
+                    let shown = state.ride_rows(lang, &progress.wallet, pad, 8, None).unwrap().0.to_vec();
+                    let footer = shown.len() - 2;
+                    assert_eq!(&shown[..footer], &baseline[..baseline.len() - 2]);
+                    assert_eq!(shown[footer], notice);
+                    assert_eq!(shown[footer + 1], if pad { menu } else { keys });
+                    assert_eq!(shown.iter().filter(|s| s.as_str() == notice).count(), 1);
+                    assert_eq!(state.hit(&shown, footer, 1), None);
+                    assert_eq!(state.hit(&rows, rows.len() - 2, 1), None);
+                    let (phase, published, first) = state.published_trip(&shown).unwrap();
+                    assert_eq!(first, 1);
+                    let spoken = reader.metro(phase, published, first).unwrap();
+                    assert_eq!(spoken.matches(notice).count(), usize::from(idx == 0));
+                    assert!(spoken.contains(if pad { menu } else { keys }));
+                    assert!(!spoken.contains('%'));
+                    let held = state.ride_rows(lang, &progress.wallet, pad, 8, None).unwrap().0.to_vec();
+                    assert_eq!(held, shown);
+                    let (phase, published, first) = state.published_trip(&held).unwrap();
+                    assert_eq!(reader.metro(phase, published, first), None);
+                }
+            }
+            state.hold = None;
             let height=zoom.height();
             assert!(height>175.);
             let destination=state.arrival.as_ref().unwrap().target;
