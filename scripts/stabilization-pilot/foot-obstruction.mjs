@@ -532,9 +532,94 @@ export function reselectionFailures(reference,dirs,read=path=>readFileSync(path,
     failedWallMs:attempts.reduce((sum,v)=>sum+v.timing.totalMs,0)};
 }
 
+function courierPerson(s,h,step){
+  const crowd=s.crowd.state,owner=s.taxi_mission.runtime.handoff_owner;
+  const poses=crowd.poses.filter(p=>same(p.id,h.person));
+  assert(s.crowd.sequence===s.trams.time.world_steps&&crowd.mission.pending===false&&
+    same(crowd.mission.active,h.person)&&same(owner.people[step-1],h.person)&&
+    poses.length===1&&same(xy(poses[0]),h.target),'unbound job actor');
+  assert(typeof poses[0].state==='string'&&poses[0].state.length&&poses[0].state!=='down'&&
+    poses[0].grave===false,'down or unavailable job actor');
+}
+
+// A bounded array of consecutive native Step replies. The first is the
+// timeline anchor. Only subsequent from/to pairs have a witnessed prior pose.
+// native_scripted_batch::foot_probes re-queries after the tick, never naming
+// the solver contact, wall or cause of a correction.
+function courierProbes(frames,{before,after,first,end,w,active}){
+  const a=before.tick,b=after.tick,epoch=end.pause_menu.scene_epoch;
+  assert(Array.isArray(frames)&&b>a&&b-a<=48&&frames.length===b-a+1,'incomplete contact window');
+  const controls=w.controls.filter(c=>first.trams.time.world_steps+c.steps-c.count<a&&
+    first.trams.time.world_steps+c.steps>=b);
+  assert(controls.length===1&&controls[0].index===w.waypoint_index&&same(controls[0].target,w.target)&&
+    same(controls[0].input,{throttle:1,run:true}),'unbound helper control');
+  let prior,firstBlocked=null,firstBoth=null,lastMoved=null,cityActivity=0;
+  for(const [i,s] of frames.entries()){
+    const tick=a+i,t=s.trams.time,p=s.physics,m=s.taxi_mission.runtime;
+    const {walker:v,walker_support:support}=s.game,pos=xy(v),batch=s.batch;
+    assert(t.world_steps===tick&&t.real_frames===tick&&t.pending===null&&s.trams.hold===null&&
+      p.scene.steps===tick&&p.ready===true&&p.scene.fault===false&&p.r2?.active===true&&
+      p.r2.pending_contacts===false&&p.r2.pending_knock_confirmation===0&&
+      [s.pause_menu.scene_epoch,s.trams.epoch,p.epoch,p.scene.epoch,m.epoch].every(e=>e===epoch)&&
+      s.navigation.revision===end.navigation.revision&&
+      Math.abs(s.progress.clock-before.clock-i/60)<1e-8,'stale or pending recipient step');
+    const h=active(s,2);
+    assert(h.near===false&&same(h.person,end.taxi_mission.runtime.handoff.person)&&
+      same(m.me,pos)&&Number.isInteger(s.detailed_avatar.choice)&&s.detailed_avatar.choice===end.detailed_avatar.choice&&
+      s.game.view==='eye'&&s.game.paused===false&&s.game.boarding.play===null&&s.gamepad.using===false&&
+      s.ground_ready===true&&v.z===0&&v.perch===0&&v.down===0&&v.flight===null&&
+      support.overboard===null&&support.level===0&&Number.isFinite(support.gz)&&
+      v.speed>0&&[...pos,v.vx,v.vy,v.h].every(Number.isFinite)&&v.vx<0&&v.vy>0&&
+      same([v.vx,v.vy],controls[0].velocity)&&v.h===controls[0].heading,'wrong controlled walker or heading');
+    courierPerson(s,h,2);
+    assert(!s.error&&batch.requested===1&&batch.completed===1&&batch.reason==='complete'&&
+      batch.dt===1/60,'single settled Step required');
+    const {draws,state}=s.random_streams.session;
+    assert(Number.isSafeInteger(draws)&&Number.isSafeInteger(state));
+    assert.deepEqual(batch.controls_draws_state,[[{aim:null,cap:null,handbrake:false,jump:false,
+      run:true,steer:0,strafe:false,throttle:1},draws,state]],'different effective courier input');
+    const c=s.crowd.person_contacts;
+    assert(c.profile==='native_known_person_contacts'&&c.sequence===tick&&c.fault===null&&
+      c.receipt.updated===true&&c.mutation_records_truncated===false&&Array.isArray(c.events)&&
+      Array.isArray(c.mutation_records)&&c.mutations===c.mutation_records.length&&Array.isArray(c.missing)&&
+      Number.isInteger(c.receipt.hits)&&c.receipt.hits>=0&&Number.isInteger(c.receipt.held)&&
+      c.receipt.held>=0&&Object.hasOwn(c,'carrier'),'incomplete contact ledger');
+    if(c.carrier!==null||c.receipt.hits||c.receipt.held||c.events.length||c.mutations)cityActivity++;
+    if(!i){
+      assert.deepEqual(pos,before.position,'wrong preceding pose');
+      prior=batch.post_tick_foot_probes?.from;
+      assert(prior?.length===2&&prior.every(Number.isFinite),'missing prior anchor position');
+    }
+    const g=batch.post_tick_foot_probes;
+    assert(g&&same(g.from,prior)&&same(g.to,pos)&&g.level===support.level&&
+      g.height===support.gz,'stale or absent foot probes');
+    const blocked=[];
+    // Y starts at the actual post-X position even on a sliding step.
+    for(const [axis,point,k] of [['x',[prior[0]+v.vx*batch.dt,prior[1]],0],
+      ['y',[pos[0],prior[1]+v.vy*batch.dt],1]]){
+      const probe=g[axis],cells=probe?.cell_doorstep;
+      assert(same(probe?.point,point)&&probe.fence===false&&cells?.length===5&&
+        cells.every(cell=>same(cell,[0,false])||same(cell,[255,true])),'unknown or stale axis stencil');
+      const hit=cells.some(cell=>cell[1]);
+      assert(!hit||cells.every((cell,j)=>cell[1]===(j===3)),'not the isolated +Y doorstep signature');
+      assert(pos[k]===(hit?prior[k]:point[k]),'movement contradicts post-step probe');
+      if(hit)blocked.push(axis);
+    }
+    assert(i||!blocked.length,'first sample already obstructed');
+    if(!same(pos,prior))lastMoved=tick;
+    if(blocked.length)firstBlocked??={tick,axes:blocked};
+    if(blocked.length===2)firstBoth??=tick;
+    prior=pos;
+  }
+  assert(same(prior,after.position)&&frames.at(-1).progress.clock===after.clock,'detached window end');
+  return {anchor:a,through:b,firstBlocked,firstBoth,lastMoved,cityActivity,
+    signature:firstBlocked?'post-step +Y doorstep':'no blocked probe observed',
+    collisionOwner:'unproven',causality:'unproven'};
+}
+
 // R1201A pedestrian delivery uses fixed job spots. No manual pin, west
 // recovery or inference of a wall from the helper's progress watchdog.
-export function auditCourier(dir,read=file=>readFileSync(file,'utf8')){
+export function auditCourier(dir,read=file=>readFileSync(file,'utf8'),frames=undefined){
   const json=name=>JSON.parse(read(join(dir,name+'.json')));
   const plan=json('plan'),timeline=read(join(dir,'timeline.jsonl')).trim().split('\n').map(JSON.parse);
   const tick=s=>s.trams.time.world_steps,position=s=>xy(s.game.walker),mission=s=>s.taxi_mission.runtime;
@@ -582,7 +667,8 @@ export function auditCourier(dir,read=file=>readFileSync(file,'utf8')){
     const at=json(label),arrival=json('courier-'+label+'-ordinary-foot-arrival'),after=json(label+'-done');
     assert(h.near===true&&Number.isInteger(h.person?.slot)&&Number.isInteger(h.person.generation)&&
       distance(position(end),h.target)<2.8,'unproven handoff range or actor');
-    for(const s of [at,arrival]){
+    for(const s of [end,at,arrival]){
+      courierPerson(s,h,step);
       assert.deepEqual(active(s,step),h);
       assert.equal(tick(s),tick(end));
       assert.deepEqual(position(s),position(end));
@@ -605,6 +691,7 @@ export function auditCourier(dir,read=file=>readFileSync(file,'utf8')){
     waypoint:w.waypoint_index,point:w.target,steps:w.steps,near:h.near};
   const error=json('result').error;
   if(!error){
+    assert.equal(frames,undefined,'contact window only applies to a stalled leg');
     assert.equal(actions.length,2,'missing recipient interaction');
     const delivered=exchange('recipient',2,recipient),after=json('after');
     for(const s of [delivered,after]){
@@ -634,7 +721,8 @@ export function auditCourier(dir,read=file=>readFileSync(file,'utf8')){
     ledger.events?.length===0&&ledger.mutations===0&&ledger.mutation_records_truncated===false;
   const pushes=w.controls.flatMap(row=>(row.mutations??[]).flatMap(m=>m.CivilianPush?
     [distance(row.after,m.CivilianPush.from),distance(row.after,m.CivilianPush.to)]:[]));
-  return {...report,outcome:ground?'grounded stall at final sample':'stall, ground unproven',
+  const contactWindow=frames===undefined?null:courierProbes(frames,{before:rows[i],after:rows[i+1],first,end,w,active});
+  return {...report,contactWindow,outcome:ground?'grounded stall at final sample':'stall, ground unproven',
     cause:'unresolved pending evidence',lastDifferent:rows[i].tick,firstFinalPosition:rows[i+1].tick,
     requested:c.input,heading:p.h,supportLevel:support.level,actor:h.person,
     contacts:quiet?'final city ledger quiet':current?'city contact or incomplete ledger':'unproven',
@@ -645,10 +733,11 @@ export function auditCourier(dir,read=file=>readFileSync(file,'utf8')){
 
 if(import.meta.main) {
   const args=process.argv.slice(2);
-  assert((args[0]==='--courier'&&args.length===2)||args.length===1||(args.length===3&&args[0]==='--recovery')||
+  assert((args[0]==='--courier'&&[2,3].includes(args.length))||args.length===1||(args.length===3&&args[0]==='--recovery')||
     (args.length>=3&&args[0]==='--startup'),
-    'expected failed directory, --courier directory, --recovery eligible-baseline study, or --startup reference failed-dir ...');
-  const result=args[0]==='--courier'?auditCourier(args[1]):args[0]==='--startup'?reselectionFailures(args[1],args.slice(2)):
+    'expected failed directory, --courier directory [steps.json], --recovery eligible-baseline study, or --startup reference failed-dir ...');
+  const result=args[0]==='--courier'?auditCourier(args[1],undefined,
+    args[2]?JSON.parse(readFileSync(args[2],'utf8')):undefined):args[0]==='--startup'?reselectionFailures(args[1],args.slice(2)):
     args.length===1?auditObstruction(args[0]):auditRecovery(args[1],args[2]);
   console.log(JSON.stringify(result,null,2));
   process.exitCode=args[0]==='--courier'&&result.outcome==='recipient exchanged'?0:1;

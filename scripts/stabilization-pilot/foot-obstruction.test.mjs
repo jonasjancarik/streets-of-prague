@@ -381,3 +381,73 @@ test('Míru courier needs actual near interaction, matching release and counter 
   assert.throws(()=>delivery(successfulCourier,'recipient-done.json',s=>s.taxi_mission.runtime.handoff_owner.last_release.person.slot++),/wrong released actor/);
   assert.throws(()=>delivery(successfulCourier,'after.json',s=>s.taxi_mission.runtime.progress.courier_done--));
 });
+
+// Synthetic Step shapes pinned to the two real timeline endpoints. No
+// intermediate hit time, actor contact or wall is claimed for the real run.
+function courierWindow(){
+  const dir=join(courierRoot,failedCourier);
+  const end=JSON.parse(readFileSync(join(dir,walkSummary),'utf8'));
+  const timeline=readFileSync(join(dir,'timeline.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+  const a=timeline.find(x=>x.tick===652),b=timeline.find(x=>x.tick===664);
+  const control=end.courier_walk.controls.find(x=>x.steps===446);
+  const [vx,vy]=control.velocity;
+  const probe=(point,hit)=>({point,fence:false,cell_doorstep:Array.from({length:5},(_,k)=>
+    hit&&k===3?[255,true]:[0,false])});
+  let previous=a.position;
+  return Array.from({length:13},(_,i)=>{
+    const tick=a.tick+i;
+    const pos=i?[previous[0]+(i<=4?vx/60:0),previous[1]+(i<=2?vy/60:0)]:previous;
+    const from=i?previous:[pos[0]-vx/60,pos[1]-vy/60];
+    previous=pos;
+    const {game,physics,crowd,taxi_mission}=end;
+    const runtime={...taxi_mission.runtime,me:pos};
+    const poses=crowd.state.poses.filter(p=>p.id.slot===runtime.handoff.person.slot);
+    const ledger={...crowd.person_contacts,sequence:tick};
+    const draws=100+i,state=300+i;
+    return {pause_menu:end.pause_menu,navigation:end.navigation,detailed_avatar:end.detailed_avatar,
+      gamepad:end.gamepad,ground_ready:true,random_streams:{session:{draws,state}},
+      satnav:end.satnav,taxi_mission:{runtime},progress:{clock:i===12?b.clock:a.clock+i/60},
+      game:{...game,walker:{...game.walker,x:pos[0],y:pos[1],vx,vy,h:control.heading}},
+      physics:{...physics,scene:{...physics.scene,steps:tick}},
+      trams:{epoch:end.trams.epoch,hold:null,time:{world_steps:tick,real_frames:tick,pending:null}},
+      crowd:{sequence:tick,state:{mission:crowd.state.mission,poses},person_contacts:ledger},
+      batch:{requested:1,completed:1,dt:1/60,reason:'complete',
+        controls_draws_state:[[{aim:null,cap:null,handbrake:false,jump:false,run:true,steer:0,strafe:false,throttle:1},draws,state]],
+        post_tick_foot_probes:{from,to:pos,level:0,height:game.walker_support.gz,
+          x:probe([from[0]+vx/60,from[1]],i>4),y:probe([pos[0],from[1]+vy/60],i>2)}}};
+  });
+}
+function inspectWindow(change=()=>{}){
+  const frames=courierWindow();
+  change(frames);
+  return auditCourier(join(courierRoot,failedCourier),undefined,frames);
+}
+test('courier probes distinguish sliding, both blocked and an unknown collision owner',{skip:!courierRoot},()=>{
+  assert.equal(delivery(failedCourier).contactWindow,null);
+  const r=inspectWindow(f=>f[5].crowd.person_contacts.receipt={updated:true,hits:1,held:0});
+  assert.deepEqual(r.contactWindow,{anchor:652,through:664,firstBlocked:{tick:655,axes:['y']},
+    firstBoth:657,lastMoved:656,cityActivity:1,signature:'post-step +Y doorstep',
+    collisionOwner:'unproven',causality:'unproven'});
+  assert.equal(r.qualified,false);
+  assert.equal(r.cause,'unresolved pending evidence');
+});
+test('courier window rejects sparse, stale, competing, detached and contradictory evidence',{skip:!courierRoot},()=>{
+  for(const change of [
+    f=>delete f[0].batch.post_tick_foot_probes,f=>f[0].batch.post_tick_foot_probes.y.cell_doorstep[3]=[255,true],
+    f=>f[5].game.walker.vx++,f=>f.splice(3,1),f=>f[3]=f[2],f=>f[3].physics.r2.pending_contacts=true,
+    f=>f[3].taxi_mission.runtime.me=[0,0],f=>f[3].gamepad.using=true,
+    f=>f[3].batch.controls_draws_state[0][0].throttle=.8,f=>f[4].batch.controls_draws_state[0][1]++,
+    f=>f[3].crowd.person_contacts.sequence--,f=>f[3].crowd.person_contacts.mutation_records_truncated=true,
+    f=>delete f[3].batch.post_tick_foot_probes,f=>f[3].batch.post_tick_foot_probes.from=[0,0],
+    f=>f[3].batch.post_tick_foot_probes.y.point[0]=f[2].game.walker.x,
+    f=>f[3].batch.post_tick_foot_probes.y.cell_doorstep[3]=[0,false],
+    f=>f[3].batch.post_tick_foot_probes.x.cell_doorstep[3]=[255,true],
+    f=>f[3].batch.post_tick_foot_probes.x.cell_doorstep[0]=null,
+    f=>f[4].batch.post_tick_foot_probes.y.fence=true
+  ])assert.throws(()=>inspectWindow(change),undefined,String(change));
+});
+test('near flag and interaction cannot override a down or replaced recipient',{skip:!courierRoot},()=>{
+  for(const change of [p=>p.state='down',p=>p.id.generation++,p=>p.x++])
+    assert.throws(()=>delivery(successfulCourier,'recipient.json',s=>
+      change(s.crowd.state.poses.find(p=>p.id.slot===s.taxi_mission.runtime.handoff.person.slot))),/job actor/);
+});
