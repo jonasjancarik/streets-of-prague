@@ -4,8 +4,10 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {isDeepStrictEqual as same} from 'node:util';
 import {usableWalk,continuedWalkIndex} from '../rust-courier-walk.mjs';
-import {diagnoseFoot,navigationObservation} from './foot-checkpoint.mjs';
+import {diagnoseFoot,navigationObservation,distinctFootLaunches} from './foot-checkpoint.mjs';
 import {tramProof} from './tram-checkpoint.mjs';
+import {sourceActions} from './trace.mjs';
+import {conditions} from './session.mjs';
 import {digest} from './oracle.mjs';
 
 const pin={name:'Bozděchova',point:[-4398.8,1187.7]};
@@ -199,8 +201,140 @@ export function auditObstruction(dir) {
       priorReply:!!previous,currentMissing:current.crowd?.person_contacts?.missing??null}};
 }
 
+// Pure decision. The owner appends the single returned record before branching,
+// including denial. Never reset that history within a study.
+export function decideRecovery(evidence,history) {
+  assert(Array.isArray(history)&&history.length===0,'recovery decision already consumed');
+  const {initial,previous,current,way,index}=evidence;
+  const study=recoveryStudy({initial,previous,current,way,index,attempts:0});
+  const base={version:1,tick:164,attempt:1,consumed:true,eligible:false};
+  if(!study.candidate) return {...base,reason:study.reason};
+  const {firstTarget:target,position}=study.alternative;
+  const w=current.game.walker,d=distance(position,target);
+  const angle=Math.atan2(target[1]-w.y,target[0]-w.x)-w.h;
+  const yaw=Math.atan2(Math.sin(angle),Math.cos(angle));
+  if(index!==1||!Number.isFinite(yaw)||target[0]>=w.x||Math.abs(yaw)<=1e-4||
+    previous.satnav.arrivals!==initial.satnav.arrivals||previous.satnav.plans!==initial.satnav.plans)
+    return {...base,reason:'different west approach or pin history'};
+  const proof=s=>({sync:s.replay_checkpoint,walker:s.game.walker,clock:s.progress.clock,
+    rng:s.random_streams,ground:s.batch.post_tick_foot_probes,contacts:s.crowd.person_contacts,
+    controls:s.batch.controls_draws_state,satnav:s.satnav});
+  return {...base,eligible:true,epoch:study.ground.fresh.epoch,pin:structuredClone(pin),index,
+    evidence:digest([study.ground,proof(previous),proof(current)]),
+    geometry:study.alternative.geometry,target:[...target],targetIndex:current.walk_route.points.indexOf(target),
+    yaw,heading:w.h+yaw,input:{throttle:d<1?.4:.8,run:d>3&&distance(position,pin.point)>14}};
+}
+
+function studyTape(dir) {
+  const json=name=>JSON.parse(readFileSync(join(dir,name+'.json'),'utf8'));
+  const rows=name=>readFileSync(join(dir,'trial',name+'.jsonl'),'utf8').trimEnd().split('\n').map(s=>JSON.parse(s));
+  const evidence={initial:json('trial/2-courier-pilot-actual-walking-way'),previous:json('junction-163'),
+    current:json('junction-164'),way:rows('routes')[0].route,index:1};
+  return {evidence,owner:json('owner'),manifest:json('trial/manifest'),result:json('trial/result'),
+    commands:rows('commands'),batches:rows('batch-trace'),effective:rows('effective'),samples:rows('source')};
+}
+
+function prefix(tape) {
+  const {samples,commands,effective,batches,evidence}=tape;
+  const end=batches.findIndex(b=>b.worldSteps===164&&b.completed===1);
+  assert(end>=1&&batches[end-1].worldSteps===163&&batches[end-1].completed===1,
+    'missing adjacent completed obstruction steps');
+  for(const [tick,s] of [[163,evidence.previous],[164,evidence.current]]) {
+    const row=samples[tick],batch=batches[end+tick-164];
+    assert(batch.epoch===s.replay_checkpoint.epoch&&batch.offset===tick-1&&!batch.pending&&
+      batch.reason==='complete'&&row.tick===tick&&s.progress.clock===row.clock);
+    assert.deepEqual(row.actors.walker,[...xy(s.game.walker),s.game.walker.h]);
+    assert.deepEqual(row.rng,s.random_streams.session);
+    assert.deepEqual(row.effective,s.batch.controls_draws_state[0][0]);
+    assert.deepEqual(row.world.goal,pin.point);
+  }
+  return {commands:commands.slice(0,batches[end].command+1),batches:batches.slice(0,end+1),
+    effective:effective.slice(0,164),samples:samples.slice(0,165)};
+}
+
+// Compare the first changed steering decision and continuous ordinary motion.
+// This alone is never an arrival proof. diagnoseFoot checks the full saved
+// input/owner tape and live consecutive arrival event on the successful path.
+export function verifyRecoveryTape(baseline,study,history) {
+  assert(Array.isArray(history)&&history.length===1,'need exactly one recorded recovery decision');
+  const expected=decideRecovery(baseline.evidence,[]);
+  assert(expected.eligible,'ineligible original obstruction');
+  assert.deepEqual(decideRecovery(study.evidence,[]),expected,'different settled obstruction');
+  assert.deepEqual(history[0],expected,'different recorded decision');
+  const original=prefix(baseline),actual=prefix(study);
+  for(const key of Object.keys(original)) assert(same(original[key],actual[key]),'changed prefix '+key);
+  const {commands,samples,batches,effective}=study;
+  const tail=commands.slice(original.commands.length);
+  assert.deepEqual(tail[0],{tick:164,cmd:{op:'orbit',yaw:expected.yaw,pitch:0}},'wrong first heading');
+  assert.deepEqual(tail[1],{tick:164,cmd:{op:'step',dt:1/60,count:1,input:expected.input}},
+    'wrong first walking input');
+  let frame=164,attempt=original.batches.length,from=0;
+  for(const [offset,{tick,cmd}] of tail.entries()) {
+    assert(tick===frame,'nonconsecutive command');
+    if(cmd.op==='orbit') {
+      assert((offset===0||frame>164)&&Number.isFinite(cmd.yaw)&&cmd.pitch===0,'extra first turn');
+      continue;
+    }
+    assert(cmd.op==='step'&&cmd.count===1&&cmd.dt===1/60,'nonwalking command');
+    if(frame===164) assert.deepEqual(cmd.input,expected.input,'changed first input during hold');
+    const b=batches[attempt++];
+    assert(b.command===offset+original.commands.length&&b.offset===frame&&[0,1].includes(b.completed)&&
+      b.epoch===expected.epoch&&b.worldSteps===frame+b.completed,'different attempt');
+    if(!b.completed) continue;
+    const before=samples[frame],now=samples[++frame];
+    assert.deepEqual(now.inputs,sourceActions(tail.slice(from,offset+1)),'detached source input');
+    from=offset+1;
+    assert.deepEqual(now.effective,effective[frame-1].controls);
+    assert.deepEqual(now.rng,effective[frame-1].rng);
+    assert(now.tick===frame&&now.world.driving===false&&now.actors.cab===null&&now.actors.tram===null&&
+      Math.abs(now.clock-before.clock-1/60)<1e-9&&distance(before.actors.walker,now.actors.walker)<=7.5/60,
+      'discontinuous on-foot motion');
+    if(frame===165) {
+      assert.equal(now.actors.walker[2],expected.heading,'first turn not applied');
+      assert.deepEqual(now.effective,{...samples[164].effective,...expected.input});
+    }
+    if(frame<samples.length-1||now.world.goal!==null) {
+      assert.deepEqual(now.world.goal,pin.point,'lost original pin');
+      assert.equal(now.world.arrivals,samples[164].world.arrivals,'premature event');
+    }
+  }
+  assert(frame>=165&&frame===effective.length&&samples.length===frame+1&&attempt===batches.length&&
+    tail.at(-1).cmd.op==='step'&&batches.at(-1).completed===1,'incomplete recovery tape');
+  return {decision:expected,matchedThrough:164,continuedThrough:frame};
+}
+
+export function auditRecovery(baseline,dir) {
+  const report={diagnosticOnly:true,qualified:false,original:'unverified',recovered:false};
+  try {
+    assert(auditObstruction(baseline).candidate,'missing eligible baseline');
+    report.original='obstructed without arrival';
+    const a=studyTape(baseline),b=studyTape(dir);
+    distinctFootLaunches(a.owner,b.owner);
+    assert(a.manifest.level==='L2'&&b.manifest.level==='L2');
+    assert.deepEqual(conditions(a.manifest),conditions(b.manifest));
+    const history=JSON.parse(readFileSync(join(dir,'recovery.json'),'utf8'));
+    const proof=verifyRecoveryTape(a,b,history);
+    report.matchedThrough=proof.matchedThrough;
+    report.continuedThrough=proof.continuedThrough;
+    assert(b.result.completed===true,'recovery journey failed');
+    const recovered=diagnoseFoot(dir),original=diagnoseFoot(baseline);
+    assert.equal(recovered.initial,original.initial,'different initial state');
+    assert.deepEqual(recovered.preJunction,original.preJunction);
+    assert.deepEqual(recovered.freshJunctionRoute,original.freshJunctionRoute);
+    assert(recovered.arrived&&recovered.transition?.event.tick===proof.continuedThrough&&
+      b.result.completed===true&&b.result.journeyExercised===true&&!b.result.firstDivergence&&!b.result.failure,
+      'missing strict recovery arrival');
+    return {...report,...proof,recovered:true,arrival:recovered.arrival};
+  } catch(error) {
+    return {...report,reason:error.message.split('\n')[0]};
+  }
+}
+
 if(import.meta.main) {
-  assert.equal(process.argv.length,3,'expected one finished atomic obstruction directory');
-  console.log(JSON.stringify(auditObstruction(process.argv[2]),null,2));
+  const args=process.argv.slice(2);
+  assert(args.length===1||(args.length===3&&args[0]==='--recovery'),
+    'expected failed directory or --recovery eligible-baseline study-directory');
+  const result=args.length===1?auditObstruction(args[0]):auditRecovery(args[1],args[2]);
+  console.log(JSON.stringify(result,null,2));
   process.exitCode=1; // the original journey failed
 }

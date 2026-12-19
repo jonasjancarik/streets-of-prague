@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {auditObstruction,recoveryStudy,walkGround} from './foot-obstruction.mjs';
+import {auditObstruction,recoveryStudy,walkGround,decideRecovery,verifyRecoveryTape,auditRecovery} from './foot-obstruction.mjs';
 
 const root=process.env.SOP_R1195A;
 const pair=['footatomiccontrol-1797644749960','footatomicreplay-1797644857442'];
@@ -173,5 +173,74 @@ test('complete query probes never replace either frame contact ledger',{skip:!ro
   ]) {
     const bad=structuredClone(f);change(bad[key].crowd.person_contacts);
     assert(!recoveryStudy(bad).candidate);
+  }
+});
+
+const groundRoot=process.env.SOP_R1198A;
+const eligible=()=>join(groundRoot,'footgroundreplay-1797649385810');
+const denied=()=>join(groundRoot,'footgroundcontrol-1797649179902');
+function groundTape(dir) {
+  const read=n=>readFileSync(join(dir,n),'utf8');
+  const json=n=>JSON.parse(read(n+'.json'));
+  const rows=n=>read('trial/'+n+'.jsonl').trimEnd().split('\n').map(s=>JSON.parse(s));
+  const evidence={initial:json('trial/2-courier-pilot-actual-walking-way'),current:json('junction-164'),
+    previous:dir===eligible()?json('junction-163'):undefined,way:rows('routes')[0].route,index:1};
+  return {evidence,commands:rows('commands'),batches:rows('batch-trace'),effective:rows('effective'),
+    samples:rows('source')};
+}
+
+test('R1198A decision consumes both eligibility and denial, with no second attempt',{skip:!groundRoot},()=>{
+  for(const dir of [eligible(),denied()]) {
+    const {evidence}=groundTape(dir),before=structuredClone(evidence);
+    const original=auditObstruction(dir),decision=decideRecovery(evidence,[]);
+    assert.deepEqual(evidence,before);
+    assert.equal(original.obstruction.finalTick,405);
+    assert.equal(original.qualified,false);
+    assert.equal(decision.eligible,dir===eligible());
+    assert.equal(original.candidate,decision.eligible);
+    assert(decision.consumed);
+    assert.throws(()=>decideRecovery(evidence,[decision]),/consumed/);
+    if(decision.eligible) {
+      assert.deepEqual(decision.target,[-4496.956601047202,1270.4587135792167]);
+      assert.equal(decision.targetIndex,0);
+      assert.equal(decision.yaw,-1.5717981861043193);
+      assert.equal(decision.heading,-2.9539341716613787);
+      assert.deepEqual(decision.input,{throttle:.8,run:true});
+    } else assert.match(decision.reason,/preceding/);
+  }
+  assert(!auditRecovery(eligible(),denied()).recovered);
+  assert(!auditRecovery(eligible(),eligible()).recovered);
+});
+
+test('one synthetic west turn verifies only the continuation prefix, never arrival',{skip:!groundRoot},()=>{
+  const base=groundTape(eligible()),decision=decideRecovery(base.evidence,[]);
+  assert.throws(()=>verifyRecoveryTape(base,base,[decision]),/heading/);
+  const study=structuredClone(base);
+  const last=study.batches.findIndex(b=>b.worldSteps===165&&b.completed===1);
+  study.batches.length=last+1;
+  study.commands.length=study.batches[last].command+1;
+  study.effective.length=165;
+  study.samples.length=166;
+  study.commands.at(-2).cmd.yaw=decision.yaw;
+  study.samples[165].inputs[0].cmd.yaw=decision.yaw;
+  study.samples[165].actors.walker[2]=decision.heading;
+  const proof=verifyRecoveryTape(base,study,[decision]);
+  assert.equal(proof.matchedThrough,164);
+  assert.equal(proof.continuedThrough,165);
+  assert(!proof.recovered&&!proof.qualified);
+  for(const history of [[],[decision,decision],[{...decision,targetIndex:1}],[{...decision,eligible:false}]])
+    assert.throws(()=>verifyRecoveryTape(base,study,history));
+  for(const change of [
+    x=>x.samples[164].actors.walker[0]++,x=>x.effective[150].rng.state++,
+    x=>x.commands[2].cmd.op='teleport',x=>x.batches.find(b=>!b.completed).reason='other',
+    x=>x.evidence.previous.satnav.plans++,x=>x.evidence.current.batch.post_tick_foot_probes.x.fence=true,
+    x=>x.evidence.current.game.walker.h++,x=>x.evidence.current.satnav.goal.point[0]++,
+    x=>x.commands.at(-1).cmd.input.run=false,x=>x.commands.at(-1).cmd.op='place',
+    x=>x.samples[165].inputs[0].cmd.yaw++,x=>x.effective[164].controls.throttle=0,
+    x=>x.samples[165].world.goal[0]++,x=>x.samples[165].actors.walker[0]++,x=>x.samples[165].actors.walker[2]++,
+    x=>x.commands.push(x.commands.at(-2))
+  ]) {
+    const bad=structuredClone(study);change(bad);
+    assert.throws(()=>verifyRecoveryTape(base,bad,[decision]),undefined,String(change));
   }
 });
