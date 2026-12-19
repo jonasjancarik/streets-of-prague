@@ -617,6 +617,80 @@ function courierProbes(frames,{before,after,first,end,w,active}){
     collisionOwner:'unproven',causality:'unproven'};
 }
 
+// The delivery helper tests d < .55 before advancing. Its index is sparse:
+// infer the intervening decision only from the actual step and orbit sequence.
+function parcelTurn({tape,timeline,first,end,w,path,through}){
+  const radius=.55,start=609,from=path.points[2],to=path.points[3];
+  const samples=tape.filter(x=>x.tick>=start&&x.tick<=through);
+  const rows=timeline.filter(x=>x.tick>=start-1&&x.tick<=through);
+  const steps=rows.filter(x=>x.label==='step'),orbits=rows.filter(x=>x.label==='orbit');
+  assert(samples.length===through-start+1&&steps.length===samples.length+1&&
+    steps[0].tick===start-1&&rows.length===steps.length+1&&orbits.length===1,'incomplete turn or extra command');
+  assert(w.records.length===1&&w.queries===1&&w.ready_paths===1&&w.way_revision===path.revision&&
+    w.detours.length===0&&path.points.length>4,'retained recipient route unverified');
+  const input={throttle:1,run:true},effective={aim:null,cap:null,handbrake:false,jump:false,
+    run:true,steer:0,strafe:false,throttle:1};
+  let turn=null;
+  for(const [i,x] of samples.entries()){
+    const tick=start+i,prior=steps[i],row=steps[i+1],pos=prior.position;
+    const {walker:v,batch:b,contact:c,session:r}=x,g=b.post_tick_foot_probes;
+    assert(x.tick===tick&&x.prior===tick-1&&row.tick===tick&&row.ready===true&&row.ground===true&&
+      row.view==='eye'&&row.driving===false&&row.paused===false&&Math.abs(row.clock-prior.clock-1/60)<1e-8&&
+      x.revision===path.revision&&same(x.handoff,end.taxi_mission.runtime.handoff)&&
+      same(xy(v),row.position)&&same(g?.from,pos)&&same(g.to,row.position),'detached turn step at '+tick);
+    assert(b.requested===1&&b.completed===1&&b.reason==='complete'&&b.dt===1/60&&
+      same(x.input,input)&&same(b.controls_draws_state,[[effective,r.draws,r.state]])&&
+      r.seed===end.random_streams.session.seed&&Number.isSafeInteger(r.state)&&Number.isSafeInteger(r.draws)&&
+      (!i||r.draws>=samples[i-1].session.draws),'different turn controls or RNG at '+tick);
+    assert(c.sequence===tick&&c.profile==='native_known_person_contacts'&&c.receipt.updated===true&&
+      c.receipt.hits===0&&c.receipt.held===0&&c.carrier===null&&c.fault===null&&c.events.length===0&&
+      c.mutation_records_truncated===false&&c.mutations===0&&c.mutation_records.length===0,
+      'contact or incomplete turn ledger at '+tick);
+    const gap=distance(pos,from);
+    if(!turn&&gap<radius){
+      const orbit=orbits[0],previous=samples[i-1]?.walker;
+      assert(i>0&&orbit.tick===prior.tick&&same(orbit.position,pos)&&orbit.clock===prior.clock&&
+        rows.indexOf(orbit)===rows.indexOf(prior)+1&&rows.indexOf(row)===rows.indexOf(orbit)+1,
+        'early or missing waypoint orbit');
+      const heading=Math.atan2(to[1]-pos[1],to[0]-pos[0]);
+      assert(Math.abs(heading-previous.h)>1e-4&&Math.abs(heading-v.h)<1e-12,'wrong turn heading');
+      turn={orbitTick:orbit.tick,previousGap:distance(steps[i-1].position,from),gap,
+        priorHeading:previous.h,firstStep:tick,heading:v.h};
+    }
+    const target=turn?to:from,bearing=Math.atan2(target[1]-pos[1],target[0]-pos[0]);
+    assert(distance(pos,target)>=radius&&Math.abs(bearing-v.h)<=1e-4&&
+      (!i||tick===turn?.firstStep||v.h===samples[i-1].walker.h)&&
+      v.down===0&&v.perch===0&&v.flight===null&&v.z===0&&v.speed>0&&
+      Math.abs(v.vx-Math.cos(v.h)*v.speed)<1e-12&&Math.abs(v.vy-Math.sin(v.h)*v.speed)<1e-12,
+      'early skip or different approach heading at '+tick);
+    // The full settled proof covers the first Y block. Check every earlier
+    // sampled step for actual translation and clear post-step stencils.
+    if(tick<through){
+      const next=[pos[0]+v.vx*b.dt,pos[1]+v.vy*b.dt];
+      assert(same(next,row.position)&&same(g.x.point,[next[0],pos[1]])&&same(g.y.point,next)&&
+        g.level===0&&Number.isFinite(g.height)&&[g.x,g.y].every(p=>p.fence===false&&
+          p.cell_doorstep.length===5&&p.cell_doorstep.every(cell=>same(cell,[0,false]))),
+        'incomplete or obstructed approach at '+tick);
+    }
+  }
+  assert(turn,'no witnessed waypoint transition');
+  const base=first.trams.time.world_steps;
+  const before=w.controls.filter(c=>base+c.steps===turn.orbitTick-1);
+  const after=w.controls.filter(c=>base+c.steps-c.count===turn.firstStep&&base+c.steps>=through);
+  assert(before.length===1&&after.length===1,'missing helper turn anchors');
+  for(const [c,index,heading] of [[before[0],2,turn.priorHeading],[after[0],3,turn.heading]]){
+    const tick=base+c.steps,row=timeline.find(x=>x.label==='step'&&x.tick===tick);
+    const sample=tape.find(x=>x.tick===tick&&x.batch.completed===1);
+    assert(c.index===index&&same(c.target,path.points[index])&&same(c.input,input)&&
+      same(c.before,steps[tick-c.count-start+1]?.position)&&same(c.after,row?.position)&&
+      row.clock===c.clock&&same(c.after,xy(sample.walker))&&sample.walker.h===heading&&c.heading===heading&&
+      same(c.velocity,[sample.walker.vx,sample.walker.vy]),'contradictory helper waypoint summary');
+  }
+  return {...turn,radius,start,through,steps:samples.length,firstInput:samples[turn.firstStep-start].input,
+    revision:path.revision,routeRecord:w.records[0].index,refreshObserved:false,
+    decision:'consistent with helper 2 to 3, index inferred between sparse controls'};
+}
+
 // R1202A records the entire requested window, including clear approach and
 // stationary tail. The last two distinct timeline poses lie *inside* it.
 // Keep the capture bounds independent of supplied data so trimming either
@@ -657,7 +731,7 @@ function parcelAxis({rows,i,frames,read,dir,end}){
       !Object.hasOwn(batch,'post_tick_foot_probes')&&row.tick===b&&same(row.position,steps.at(-2).position)&&
       Math.abs(row.clock-steps.at(-2).clock-1/60)<1e-8,'contradictory trailing parcel hold');
   }
-  return {frames:saved,before:steps[0],after:steps[b-a],tail};
+  return {tape,frames:saved,before:steps[0],after:steps[b-a],tail};
 }
 
 // R1201A pedestrian delivery uses fixed job spots. No manual pin, west
@@ -764,19 +838,20 @@ export function auditCourier(dir,read=file=>readFileSync(file,'utf8'),frames=und
     ledger.events?.length===0&&ledger.mutations===0&&ledger.mutation_records_truncated===false;
   const pushes=w.controls.flatMap(row=>(row.mutations??[]).flatMap(m=>m.CivilianPush?
     [distance(row.after,m.CivilianPush.from),distance(row.after,m.CivilianPush.to)]:[]));
-  let contactWindow=null;
+  let contactWindow=null,turn=null;
   if((rows[i].tick>=652&&rows[i+1].tick<664)||existsSync(join(dir,'parcel-axis.jsonl'))||existsSync(join(dir,'settled-652.json'))){
     const observed=parcelAxis({rows,i,frames,read,dir,end});
     contactWindow={...courierProbes(observed.frames,{...observed,first,end,w,active}),
       source:'settled steps and parcel-axis',followingHolds:observed.tail};
     assert(contactWindow.lastMoved===rows[i+1].tick&&contactWindow.firstBoth===contactWindow.lastMoved+1,
       'inconsistent final movement or missing simultaneous probes');
+    turn=parcelTurn({tape:observed.tape,timeline,first,end,w,path,through:contactWindow.firstBlocked.tick});
   }else if(frames!==undefined){
     assert(rows[i+1].tick-rows[i].tick>1,'dense timeline requires parcel-axis and settled steps');
     contactWindow={...courierProbes(frames,{before:rows[i],after:rows[i+1],first,end,w,active}),
       source:'external steps, no same-run axis tape'};
   }
-  return {...report,contactWindow,outcome:ground?'grounded stall at final sample':'stall, ground unproven',
+  return {...report,contactWindow,turn,outcome:ground?'grounded stall at final sample':'stall, ground unproven',
     cause:'unresolved pending evidence',lastDifferent:rows[i].tick,firstFinalPosition:rows[i+1].tick,
     requested:c.input,heading:p.h,supportLevel:support.level,actor:h.person,
     contacts:quiet?'final city ledger quiet':current?'city contact or incomplete ledger':'unproven',

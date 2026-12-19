@@ -353,6 +353,7 @@ test('R1201A job stall has no witnessed player contact or manual pin recovery',{
   assert.deepEqual([r.level,r.qualified,r.senderDone,r.tick,r.steps,r.revision,r.waypoint],['L1',false,230,936,706,40,3]);
   assert.deepEqual([r.lastDifferent,r.firstFinalPosition,r.position],[652,664,[-4490.755143020577,1342.534983008901]]);
   assert.equal(r.outcome,'grounded stall at final sample');
+  assert.equal(r.turn,null);
   assert.equal(r.contacts,'final city ledger quiet');
   assert.equal(r.axisProbes,'absent');
   assert(r.closestSampledCivilianPush>118&&r.distance>47&&r.near===false);
@@ -460,26 +461,30 @@ test('R1202A dense movement bracket sits within the 13 settled steps and exclude
   assert.deepEqual(r.contactWindow,{anchor:652,through:664,firstBlocked:{tick:655,axes:['y']},
     firstBoth:657,lastMoved:656,cityActivity:0,signature:'post-step +Y doorstep',
     collisionOwner:'unproven',causality:'unproven',source:'settled steps and parcel-axis',followingHolds:1});
+  assert.deepEqual(r.turn,{orbitTick:627,previousGap:.6665228130306725,gap:.541522813030757,
+    priorHeading:1.7438877114861107,firstStep:628,heading:2.72735410202259,radius:.55,
+    start:609,through:655,steps:47,firstInput:{throttle:1,run:true},revision:40,routeRecord:3,
+    refreshObserved:false,decision:'consistent with helper 2 to 3, index inferred between sparse controls'});
   assert.deepEqual(auditCourier(parcelDir),r);
   assert.throws(()=>auditCourier(parcelDir,undefined,frames.slice(3,5)),/incomplete settled/);
   frames[0].pause_menu.scene_epoch++;
   assert.throws(()=>auditCourier(parcelDir,undefined,frames),/differs from settled-652/);
 });
+function changeTape(file,change){
+  return auditCourier(parcelDir,path=>{
+    const raw=readFileSync(path,'utf8');
+    if(path!==join(parcelDir,file))return raw;
+    if(file.endsWith('.jsonl')){
+      const rows=raw.trim().split('\n').map(JSON.parse);
+      change(rows);
+      return rows.map(x=>JSON.stringify(x)).join('\n');
+    }
+    const s=JSON.parse(raw);
+    change(s);
+    return JSON.stringify(s);
+  });
+}
 test('R1202A rejects incomplete, contradictory or stale native, axis and timeline evidence',{skip:!parcelDir},()=>{
-  function changeTape(file,change){
-    return auditCourier(parcelDir,path=>{
-      const raw=readFileSync(path,'utf8');
-      if(path!==join(parcelDir,file))return raw;
-      if(file.endsWith('.jsonl')){
-        const rows=raw.trim().split('\n').map(JSON.parse);
-        change(rows);
-        return rows.map(x=>JSON.stringify(x)).join('\n');
-      }
-      const s=JSON.parse(raw);
-      change(s);
-      return JSON.stringify(s);
-    });
-  }
   for(const change of [
     rows=>rows.splice(rows.findIndex(x=>x.tick===654),1),
     rows=>rows.find(x=>x.tick===652).prior--,
@@ -492,4 +497,16 @@ test('R1202A rejects incomplete, contradictory or stale native, axis and timelin
   assert.throws(()=>changeTape('timeline.jsonl',rows=>rows.find(x=>x.tick===655).clock+=.01),/detached parcel timeline/);
   assert.throws(()=>changeTape('settled-652.json',s=>s.physics.scene.steps++),/stale or pending/);
   assert.throws(()=>changeTape('settled-655.json',s=>s.batch.post_tick_foot_probes.y.cell_doorstep[3]=[0,false]),/detached parcel-axis/);
+});
+test('R1202A helper turn rejects early skip, missing input, changed revision and misleading summary',{skip:!parcelDir},()=>{
+  const axis=change=>changeTape('parcel-axis.jsonl',change);
+  assert.throws(()=>axis(rows=>rows.find(x=>x.tick===627).walker.h=rows.find(x=>x.tick===628).walker.h),/early skip/);
+  assert.throws(()=>axis(rows=>rows.splice(rows.findIndex(x=>x.tick===628),1)),/incomplete turn/);
+  assert.throws(()=>axis(rows=>rows.find(x=>x.tick===628).batch.controls_draws_state[0][0].run=false),/turn controls/);
+  assert.throws(()=>axis(rows=>rows.find(x=>x.tick===628).input.throttle=.8),/turn controls/);
+  assert.throws(()=>axis(rows=>rows.find(x=>x.tick===609).revision++),/detached turn/);
+  assert.throws(()=>axis(rows=>rows.find(x=>x.tick===651).session.state++),/turn controls/);
+  assert.throws(()=>changeTape('timeline.jsonl',rows=>rows.find(x=>x.tick===627&&x.label==='orbit').tick--),/waypoint orbit/);
+  assert.throws(()=>changeTape(walkSummary,s=>s.courier_walk.controls.find(c=>c.steps===396).index=3),/waypoint summary/);
+  assert.throws(()=>changeTape(walkSummary,s=>s.courier_walk.queries++),/retained recipient route/);
 });
