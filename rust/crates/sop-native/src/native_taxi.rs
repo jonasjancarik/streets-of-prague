@@ -301,6 +301,32 @@ impl State {
             || matches!(self.pending, Some(Action::Cancel | Action::Leave(_)))
     }
 
+    // Do not announce a completed exit or payment until end_taxi commits.
+    fn ending_status(&self, cs: bool) -> Option<&'static str> {
+        if !self.ending() { return None; }
+        Some(match (self.riding(), cs) {
+            (false, false) => "Cancelling taxi",
+            (false, true) => "Rušení objednávky taxi",
+            (true, false) => "Getting out of the taxi",
+            (true, true) => "Vystupování z taxi",
+        })
+    }
+
+    // Filter the assembled buttons before both drawing and hit publication.
+    pub(super) fn filter_pending_touch(&self, buttons: &mut sop_render::street_touch::Buttons) {
+        use sop_render::street_touch::Action as Button;
+        if !self.ending() && !matches!(self.pending, Some(Action::Board)) { return; }
+        if buttons.taxi == Some(Button::CancelTaxi) { buttons.taxi = None; }
+        if buttons.action == Some(if self.riding() { Button::Exit } else { Button::Enter }) {
+            buttons.action = None;
+        }
+        if self.riding() && buttons.transport[0] == Some(Button::Fast)
+            || self.coming() && buttons.transport[0] == Some(Button::HoldWait)
+        {
+            buttons.transport[0] = None;
+        }
+    }
+
     pub(super) fn interaction_held(&self)->bool {
         // Source takes the seat synchronously. Until the native traffic
         // boundary accepts it, another interaction must not acquire it too.
@@ -957,13 +983,25 @@ impl State {
     fn destination_rows(&mut self, pad:bool, cs:bool, jam:f64, touch:bool) -> &[String] {
         self.cursor_visible |= pad;
         use std::fmt::Write;
-        if let Some(i) = self.dest.and_then(|i| self.places.source(i)) {
+        // A pending Go still accepts controller and keyboard changes, but
+        // choices_visible withholds pointer ownership until the route commits.
+        let requested = match self.pending {
+            Some(Action::Go(i)) if touch => self.places.source(i),
+            _ => None,
+        };
+        if let Some(i) = requested {
+            self.rows[1].push_str(if cs { "Vybraný cíl: " } else { "Requested: " });
+            self.rows[1].push_str(place_name(i, cs));
+        } else if let Some(i) = self.dest.and_then(|i| self.places.source(i)) {
             self.rows[1].push_str(if cs { "Cíl: " } else { "To " });
             self.rows[1].push_str(place_name(i, cs));
         } else {
             self.rows[1].push_str(if cs { "Kam pojedeme?" } else { "Where to?" });
         }
         let choose=if self.places.len()==0 {if cs {"Žádné cíle na mapě"}else{"No destinations on this map"}}else if pad {"D-PAD  A"}else if touch {if cs {"Klepni na cíl"}else{"Tap a destination"}}else if self.places.len()<10 {"UP/DOWN  SPACE"}else{"1-0 UP/DOWN SPACE"};
+        let choose = if requested.is_some() {
+            if cs { "Hledání trasy" } else { "Routing" }
+        } else { choose };
         let _=write!(self.rows[1],"   {choose}");
         if self.loading {
             self.rows[1].push_str(if cs {"   Načítání ulic"}else{"   Loading streets"});
@@ -974,6 +1012,7 @@ impl State {
         }else if !touch {
             let _=write!(self.rows[1],"   {} {}",if pad {"LB"}else{"SHIFT"},if cs {"Zrychlit"}else{"Speed up"});
         }
+        if requested.is_some() { return &self.rows[..2]; }
         // Keep the whole list selectable without hiding the street ahead.
         // Up/down follows number order, first down the left column.
         let half = self.places.len().div_ceil(2);
@@ -993,6 +1032,36 @@ impl State {
         &self.rows[..2 + half]
     }
 
+    // The host can redraw after X/E but before the next editable traffic
+    // step. During that gap View/T and repeated boarding are both consumed.
+    fn pickup_hints(&mut self, distance: f64, pad: bool, cs: bool, touch: bool) {
+        use std::fmt::Write;
+        if matches!(self.pending, Some(Action::Board)) {
+            self.rows[1].push_str(if cs { "Nastupování do taxi" } else { "Boarding taxi" });
+            return;
+        }
+        if !touch {
+            let cancel = if pad { "VIEW" } else { "T" };
+            let _ = write!(self.rows[0], "    {cancel} {}", if cs { "Zrušit" } else { "Cancel" });
+        }
+        // Coming already has its ETA and wait key.
+        if self.coming() { return; }
+        let enter = if pad { "X" } else { "E" };
+        if self.pickup_near(distance) {
+            let _ = write!(
+                self.rows[1],
+                "{}",if cs { "Taxi čeká u chodníku" } else { "Waiting at the kerb" }
+            );
+            if !touch {let _=write!(self.rows[1],"   {enter} {}",if cs {"Nastoupit"}else{"Get in"});}
+        } else {
+            self.rows[1].push_str(if cs {
+                "Taxi čeká u chodníku. Dojdi ke žluté značce"
+            } else {
+                "Waiting at the kerb. Walk to the yellow marker"
+            });
+        }
+    }
+
     pub(super) fn hud(
         &mut self,
         traffic: &NativeTraffic,
@@ -1010,7 +1079,6 @@ impl State {
             row.clear();
         }
         let _ = write!(self.rows[0], "TAXI   {}",sop_core::money::kc(balance,cs));
-        let cancel = if pad { "VIEW" } else { "T" };
         let enter = if pad { "X" } else { "E" };
         match self.phase {
             Phase::Off => {
@@ -1027,6 +1095,10 @@ impl State {
                 return Some((&self.rows[..4],marks));
             }
             _ => {}
+        }
+        if let Some(status) = self.ending_status(cs) {
+            self.rows[1].push_str(status);
+            return Some((&self.rows[..2], Default::default()));
         }
         let a = self.agent(traffic)?;
         let order = a.taxi_order().unwrap();
@@ -1068,7 +1140,6 @@ impl State {
                 self.rows[0],
                 "   {distance:.0} m {direction}"
             );
-            if !touch {let _=write!(self.rows[0],"    {cancel} {}",if cs {"Zrušit"}else{"Cancel"});}
             if self.coming() {
                 let left = order.stop.left(a.route());
                 let far = if order.final_stop && left.is_finite() {
@@ -1085,19 +1156,8 @@ impl State {
                     "{}  {eta:.0} s",if cs { "Na cestě" } else { "On the way" }
                 );
                 if !touch {let _=write!(self.rows[1],"   {} {}",if pad {"A"}else{"Space"},if cs {"Čekat"}else{"Wait"});}
-            } else if self.pickup_near(distance) {
-                let _ = write!(
-                    self.rows[1],
-                    "{}",if cs { "Taxi čeká u chodníku" } else { "Waiting at the kerb" }
-                );
-                if !touch {let _=write!(self.rows[1],"   {enter} {}",if cs {"Nastoupit"}else{"Get in"});}
-            } else {
-                self.rows[1].push_str(if cs {
-                    "Taxi čeká u chodníku. Dojdi ke žluté značce"
-                } else {
-                    "Waiting at the kerb. Walk to the yellow marker"
-                });
             }
+            self.pickup_hints(distance, pad, cs, touch);
             Some((&self.rows[..2],Default::default()))
         }
     }
@@ -1249,6 +1309,38 @@ mod tests {
         assert!(!s.landing_pending() && s.interests(None).next().is_none());
     }
     #[test]
+    fn pending_board_replaces_both_pickup_actions_across_device_changes() {
+        for cs in [false, true] {
+            let mut s = State { phase: Phase::Waiting, ..Default::default() };
+            // Same row reset as hud(), keeping the actual pending action.
+            let redraw = |s: &mut State, distance, pad, touch| {
+                s.rows[0].clear();
+                s.rows[1].clear();
+                s.rows[0].push_str("TAXI   150 Kč   Zipp   7 m S");
+                s.pickup_hints(distance, pad, cs, touch);
+            };
+            redraw(&mut s, 6.999, true, false);
+            assert!(s.rows[0].ends_with(if cs { "VIEW Zrušit" } else { "VIEW Cancel" }));
+            assert!(s.rows[1].ends_with(if cs { "X Nastoupit" } else { "X Get in" }));
+            s.pending = Some(Action::Board);
+            for (pad, touch) in [(true, false), (false, false), (false, true)] {
+                redraw(&mut s, 6.999, pad, touch);
+                assert_eq!(s.rows[0], "TAXI   150 Kč   Zipp   7 m S");
+                assert_eq!(s.rows[1], if cs { "Nastupování do taxi" } else { "Boarding taxi" });
+                assert!(s.interaction_held());
+            }
+            // The traffic step takes Board and rechecks the unrounded range.
+            assert!(matches!(s.pending.take(), Some(Action::Board)));
+            assert!(!s.pickup_near(7.));
+            redraw(&mut s, 7., false, false);
+            assert!(s.rows[0].ends_with(if cs { "    T Zrušit" } else { "    T Cancel" }));
+            assert!(s.rows[1].ends_with(if cs { "žluté značce" } else { "yellow marker" }));
+            redraw(&mut s, 6.999, false, false);
+            assert!(s.rows[1].ends_with(if cs { "E Nastoupit" } else { "E Get in" }));
+        }
+    }
+
+    #[test]
     fn pickup_requires_waiting_inside_seven_metres_and_respects_cancellation() {
         let mut s = State { phase: Phase::Coming, ..Default::default() };
         assert!(!s.pickup_near(0.));
@@ -1258,6 +1350,60 @@ mod tests {
         s.pending = Some(Action::Cancel);
         assert!(s.interaction_held());
         assert!(!s.pickup_near(0.));
+    }
+
+    #[test]
+    fn held_taxi_actions_retire_only_their_own_prompts() {
+        use sop_render::street_touch::{Action as Button, Buttons};
+        for (phase, pending, action, transport, en, cs) in [
+            (Phase::Coming, Action::Cancel, None, Some(Button::HoldWait), "Cancelling taxi", "Rušení objednávky taxi"),
+            (Phase::Waiting, Action::Cancel, Some(Button::Enter), None, "Cancelling taxi", "Rušení objednávky taxi"),
+            (Phase::Riding, Action::Leave(Notice::None), Some(Button::Exit), Some(Button::Fast),
+                "Getting out of the taxi", "Vystupování z taxi"),
+        ] {
+            let mut s = State { phase, pending: Some(pending), ..Default::default() };
+            assert_eq!(s.ending_status(false), Some(en));
+            assert_eq!(s.ending_status(true), Some(cs));
+            let mut buttons = Buttons {
+                action, taxi: (!s.riding()).then_some(Button::CancelTaxi),
+                transport: [transport, None, Some(Button::Ticket)], ..Default::default()
+            };
+            s.filter_pending_touch(&mut buttons);
+            assert_eq!((buttons.action, buttons.taxi), (None, None));
+            assert_eq!(buttons.transport, [None, None, Some(Button::Ticket)]);
+            s.close(Notice::None);
+            assert_eq!(s.ending_status(false), None);
+        }
+        let mut s = State { phase: Phase::Waiting, pending: Some(Action::Board), ..Default::default() };
+        let mut b = Buttons { action: Some(Button::Enter), taxi: Some(Button::CancelTaxi), ..Default::default() };
+        s.filter_pending_touch(&mut b);
+        assert_eq!((b.action, b.taxi), (None, None));
+        s.phase = Phase::Riding;
+        s.pending = None;
+        s.landing_needed = Some(([[0.; 2]; 2], Notice::Arrived));
+        assert_eq!(s.ending_status(false), Some("Getting out of the taxi"));
+    }
+
+    #[test]
+    fn pending_route_preserves_old_destination_and_live_controller_choices() {
+        use sop_render::street_touch::{Action as Button, Buttons};
+        for cs in [false, true] {
+            let mut s = State { phase: Phase::Riding, dest: Some(0), loading: true, ..Default::default() };
+            assert!(s.choice(KeyCode::Digit6));
+            assert!(!s.choices_visible());
+            let rows = s.destination_rows(false, cs, 0., true);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[1], if cs { "Vybraný cíl: Anděl   Hledání trasy   Načítání ulic" }
+                else { "Requested: Anděl   Routing   Loading streets" });
+            assert_eq!(s.dest, Some(0));
+            let mut b = Buttons { action: Some(Button::Exit), ..Default::default() };
+            s.filter_pending_touch(&mut b);
+            assert_eq!(b.action, Some(Button::Exit));
+            for row in &mut s.rows { row.clear(); }
+            assert_eq!(s.destination_rows(true, cs, 0., false).len(), 7);
+            assert!(s.choice(KeyCode::ArrowDown) && s.choice(KeyCode::Space));
+            assert!(matches!(s.pending, Some(Action::Go(1))));
+        }
     }
 
     #[test]

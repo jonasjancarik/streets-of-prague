@@ -10809,6 +10809,7 @@ impl App {
         let mut touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,parcel_prompt,touch_bus||touch_tram,touch_foot,touch_taxi);
         transport_buttons.foot_action(boarding,touch_bus,foot_prompt,boat_near)
             .attach(&mut touch_buttons,board.is_some(),touch_foot);
+        self.taxi.filter_pending_touch(&mut touch_buttons);
         if touch_overlay.is_some() && let Some((_,air))=self.player_air.current()
             && !air.wrecked && sop_core::helicopter::surface(&world,air.point,air.z)
                 .is_ok_and(|under|air.z-under.height>=2.) {
