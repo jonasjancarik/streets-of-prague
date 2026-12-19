@@ -12,7 +12,7 @@ mod controller;
 mod bus;
 pub mod taxi;
 mod lorry;
-pub use controller::{MotionIntent, QueueObservation};
+pub use controller::{MotionIntent, QueueObservation, SpeedDecision};
 pub use controller::{
     CarKey, CarMode, ControllerInputs, ControllerLimits, Emergency, ExternalCar, Obstacle,
     ObstacleBuffer, ObstacleKind, SignalAhead, SignalProvider, TrafficEvent,

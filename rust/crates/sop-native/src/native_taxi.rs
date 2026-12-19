@@ -319,6 +319,10 @@ impl State {
     pub(super) fn riding(&self) -> bool {
         self.phase == Phase::Riding
     }
+    #[cfg(feature="rapier-physics")]
+    pub(super) fn booked_id(&self) -> Option<CityActorId> {
+        self.id
+    }
     pub(super) fn busy(&self) -> bool {
         self.phase != Phase::Off
     }

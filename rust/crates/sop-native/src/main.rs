@@ -686,6 +686,9 @@ struct Options {
     /// Include controls and session checkpoints for bounded silent input replays.
     #[arg(long, requires_all=["scripted","mute","test_port"])]
     test_replay_trace: bool,
+    /// Limit opt-in queue and contact diagnostics to 32 world steps either side.
+    #[arg(long, requires="test_replay_trace")]
+    test_traffic_step: Option<u64>,
     /// Stop the silent replay pump at an exact real tram publication before first input.
     #[arg(long, requires_all=["test_replay_trace","test_initial_time_ms","test_render_hz","trams","stream"],
           value_parser=clap::value_parser!(u16).range(1..=4096))]
@@ -5374,6 +5377,10 @@ impl App {
         drop(subphase);
         let subphase = crate::native_cpu_phase("city_drivers");
         let mut population=None;
+        traffic.trace_world_step = self.options.test_traffic_step.and_then(|target| {
+            let tick = self.tram_service.completed_world_steps();
+            (tick.abs_diff(target) <= 32).then_some(tick)
+        });
         let receipt = if let Some(f) = contact_frame {
             let prefix = self.contact_prefix.take().context("actual contact population owner")?;
             population = prefix.population;
@@ -5861,6 +5868,27 @@ impl App {
                 let contact_sequence=traffic.step_sequence();
                 #[cfg(feature="rapier-physics")]
                 let contact_sequence=if self.options.rapier_r2{self.physics.r2_contacts_stamp()?.1}else{contact_sequence};
+                #[cfg(feature="rapier-physics")]
+                if self.options.rapier_r2 && let Some(world_step) = traffic.trace_world_step
+                    && tracing::enabled!(target:"sop_native::cab",tracing::Level::DEBUG)
+                    && let Some(id) = self.taxi.booked_id()
+                {
+                    let key = native_motion::Key::City(id);
+                    tracing::debug!(target:"sop_native::cab", world_step, contact_sequence, ?id,
+                        sequence=traffic.step_sequence(), controlled=traffic.vehicle(id).is_some(),
+                        loose=motion.vehicle(id).is_some(), "cab ownership");
+                    for contact in self.physics.r2_contacts().filter(|c| c.source==Some(id)
+                        || matches!(c.key,native_physics::actors::Key::Car(Some(other)) if other==id))
+                    {
+                        tracing::debug!(target:"sop_native::cab", contact_sequence, ?contact, "cab solve");
+                    }
+                    for event in motion.events().iter().filter(|e| e.a==key || e.b==key) {
+                        tracing::debug!(target:"sop_native::cab", contact_sequence, ?event, "cab collision");
+                    }
+                    for event in motion.tram_events().iter().filter(|e| e.car==key) {
+                        tracing::debug!(target:"sop_native::cab", contact_sequence, ?event, "cab tram");
+                    }
+                }
                 self.contact_audio.consume_contacts(
                     sop_app::sound::EventStamp {
                         epoch: u64::from(self.scene_epoch),

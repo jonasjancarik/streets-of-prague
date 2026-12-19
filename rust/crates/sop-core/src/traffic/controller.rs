@@ -395,6 +395,20 @@ impl Traffic {
         can_advance: &mut impl FnMut(&Agent) -> bool,
         external: &mut impl FnMut(&Agent)->bool,
     ) -> Result<&[TrafficEvent], NetworkError> {
+        self.update_observed(g, dt, inputs, r, can_advance, external, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_observed(
+        &mut self,
+        g: &DriveGraph,
+        dt: f64,
+        inputs: &mut ControllerInputs<'_>,
+        r: &mut dyn FnMut() -> f64,
+        can_advance: &mut impl FnMut(&Agent) -> bool,
+        external: &mut impl FnMut(&Agent)->bool,
+        observe: Option<SpeedObserver<'_>>,
+    ) -> Result<&[TrafficEvent], NetworkError> {
         if !dt.is_finite() || dt < 0. {
             return Err(NetworkError::Invalid("traffic dt"));
         }
@@ -475,7 +489,7 @@ impl Traffic {
                         parked:inputs.parked_cars,
                     };
                     let migrated=work.migrated[i];
-                    step(a, g, &others, &mut work, dt, inputs, r,migrated)?;
+                    step(a, g, &others, &mut work, dt, inputs, r,migrated, observe)?;
                 }
                 Ok(())
             })();
@@ -506,7 +520,7 @@ fn hold(a: &mut Agent) {
 }
 /// A read-only view of the last traffic decision. The front key identifies
 /// only a controlled traffic agent. Player, people and scenery have no key here.
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct QueueObservation {
     front: Option<String>,
     wait: Option<f64>,
@@ -763,6 +777,28 @@ fn prepare_lane(a: &Agent, reach: f64, work: &mut Scratch) -> Result<[f64; 5], N
     }
     Ok([count as f64, bounds[0], bounds[1], bounds[2], bounds[3]])
 }
+type SpeedObserver<'a> = &'a dyn Fn(&Agent, SpeedDecision);
+
+/// Observed by the host only for this controller solve. No actor retains
+/// obstacle history or acquires another movement authority.
+#[derive(Debug)]
+pub struct SpeedDecision {
+    pub blocker: Option<Obstacle>,
+    pub still: Option<Obstacle>,
+    pub gap: f64,
+    pub still_gap: f64,
+    pub room: bool,
+    pub before_obstacle: f64,
+    pub after_obstacle: f64,
+    pub after_passing: f64,
+    pub signal_distance: Option<f64>,
+    pub after_signal: f64,
+    pub narrow_limit: Option<f64>,
+    pub before_physical: f64,
+    pub target: f64,
+    pub crossing_brake: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn step(
     a: &mut Agent,
@@ -773,6 +809,7 @@ fn step(
     inputs: &mut ControllerInputs<'_>,
     r: &mut dyn FnMut() -> f64,
     migrated: bool,
+    observe: Option<SpeedObserver<'_>>,
 ) -> Result<(), NetworkError> {
     // Police.rejoin runs after the chase solve, before Traffic.update.
     // Produce the next control just as for post-solve births. A translated
@@ -1259,10 +1296,12 @@ fn step(
         gap = still_gap;
         blocker = still;
     }
+    let before_obstacle = target;
     if blocker.is_some() {
         let approach = if app { (gap - 0.8) * 1.3 } else { (gap - 1.5) * 0.9 };
         target = target.min(approach.max(0.));
     }
+    let after_obstacle = target;
     if a.ignore > 0. && nudge < 4. {
         target = target.min(1.2);
     }
@@ -1280,6 +1319,7 @@ fn step(
         if let Some(max)=stop.target{target=target.min(max);}
         if let Some(open)=stop.doors{a.vehicle.car.passenger_doors(open);}
     }
+    let after_passing = target;
     let light = match &mut inputs.signals {
         SignalProvider::Absent => None,
         SignalProvider::Query(_) if app => return Err(NetworkError::Invalid("taxi driver signal policy")),
@@ -1299,7 +1339,9 @@ fn step(
         }
     };
     a.controller.turns.signal=held;
-    if let Some(max)=narrow::decide(a,g,other,work,dt,inputs,r,hearing && behind<f64::INFINITY,light.map_or(f64::INFINITY,|l|l.distance))?{
+    let after_signal = target;
+    let narrow_limit=narrow::decide(a,g,other,work,dt,inputs,r,hearing && behind<f64::INFINITY,light.map_or(f64::INFINITY,|l|l.distance))?;
+    if let Some(max)=narrow_limit {
         held=true;target=target.min(max);
     }
     if meet_slow {target=target.min(3.25);}
@@ -1422,6 +1464,7 @@ fn step(
             target = 0.;
         }
     }
+    let before_physical = target;
     let heavy_reference = external_motion::heavy_reference(&a.vehicle.car);
     let heavy = heavy_reference.is_some();
     if migrated && retreat==0.
@@ -1434,6 +1477,13 @@ fn step(
     }
     if crossing_brake && retreat == 0. {
         target = 0.;
+    }
+    if let Some(observe) = observe {
+        observe(a, SpeedDecision {
+            blocker, still, gap, still_gap, room, before_obstacle, after_obstacle,
+            after_passing, signal_distance: light.map(|l| l.distance), after_signal,
+            narrow_limit, before_physical, target, crossing_brake,
+        });
     }
     let acc = if target > a.speed {if heavy{1.2}else{3.}} else { 9. };
     let braking=target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);

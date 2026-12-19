@@ -862,6 +862,7 @@ pub struct NativeTraffic {
     wanted: usize,
     fault: Option<NetworkError>,
     steps: u64,
+    pub(crate) trace_world_step: Option<u64>,
     life_rounds: u64,
     refill_rounds: u64,
 }
@@ -1016,6 +1017,7 @@ impl NativeTraffic {
             wanted: 0,
             fault: None,
             steps: 0,
+            trace_world_step: None,
             life_rounds: 0,
             refill_rounds: 0,
         })
@@ -2076,9 +2078,26 @@ impl NativeTraffic {
         }
         let movers=&self.r2_movers;
         let mut external=|a:&traffic::Agent|movers.frame.is_some_and(|(epoch,sequence)|a.vehicle().car.external_motion.is_some_and(|m|m.owner==epoch&&m.sequence==sequence)&&movers.keys.contains(&Some(a.vehicle().id())));
-        for event in
-            self.traffic
-                .update_guarded_with_external(graph, frame.dt, &mut inputs, random, &mut admitted,&mut external)?
+        // A booked cab can still be hundreds of metres away from the queue
+        // at the pickup. Observe the actual controller pass at the player too.
+        let sequence = self.steps;
+        let world_step = self.trace_world_step;
+        let origin = world_step.map(|_| frame.actor());
+        let observe = |a: &traffic::Agent, decision: traffic::SpeedDecision| {
+            let Some([px,py]) = origin else { return };
+            let vehicle = a.vehicle();
+            let c = &vehicle.car;
+            if a.taxi_order().is_some() || (c.x-px).hypot(c.y-py) <= 12. {
+                tracing::debug!(target:"sop_native::queue", ?world_step, sequence, id=?vehicle.id(),
+                    x=c.x, y=c.y, speed=c.speed(), edge=%a.route().head().raw().id,
+                    station=a.route().station(), queue=?a.queue_observation(), ?decision, "traffic request");
+            }
+        };
+        let trace = origin.is_some() && tracing::enabled!(target:"sop_native::queue", tracing::Level::DEBUG);
+        for event in self.traffic.update_observed(
+            graph, frame.dt, &mut inputs, random, &mut admitted, &mut external,
+            trace.then_some(&observe),
+        )?
         {
             self.events.push(Event::Controller(*event));
             if let TrafficEvent::Retired { actor } = *event {
