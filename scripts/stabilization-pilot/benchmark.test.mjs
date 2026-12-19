@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { journeyStages } from './preflight.mjs';
-import { benchmark, spread, checkJourney, readAttempt } from './benchmark.mjs';
+import { map, source, normal, unresolved } from './oracle.mjs';
+import { letna, benchmark, spread, checkJourney, readAttempt } from './benchmark.mjs';
 
 const H='b'.repeat(64),T='c'.repeat(64);
 function run(runner,pair,journey=50,change={}) {
@@ -448,3 +449,77 @@ test('missing observed identities exclude even two equally incomplete result pro
     assert(result.pairs[0].reasons.includes('missing observed '+scenario+' journey'));
   }
 });
+
+function reviewedFailure(){
+  return run('pilot','confirmed',1,{...fail,outcome:'test defect',
+    first:{stage:'pickup',tick:363,clock:133206,command:{tick:353,cmd:{op:'step',count:12,input:{}}},
+      actual:{draws:121464},expected:{draws:121481}},
+    review:{stage:'pickup',tick:363,clock:133206,preconditions:'Coming, ten updates complete, one pending',
+      finding:'confirmed',cause:'test defect',receipt:'trial/result.json#firstDivergence',
+      reference:{location:'scripts/stabilization-pilot/oracle.mjs:72'},
+      why:'Compared completed RNG to a later pending prefix',gate:'paid exit',gateExercised:false,
+      next:'Check each state against its own boundary'}});
+}
+test('failure labels and an accident outcome cannot establish a collision or steering cause',()=>{
+  const crash=run('pilot','crash',1,{...fail,outcome:normal,cause:unresolved,
+    first:{stage:'ride',tick:6050,reason:'lost agent'},review:{reference:{source,location:'src/taxi.ts'},
+      observed:'Off with free exit after loss',gate:'paid exit',gateExercised:false,next:'Review impact contacts'}});
+  const steering=reviewedFailure();
+  steering.pair='steering';steering.dir='steering';
+  Object.assign(steering.review,{finding:'hypothesis',why:'Steering may have cut a corner'});
+  const bare=run('pilot','bare',1,{...fail,cause:'confirmed game defect'});
+  const rows=[crash,steering,bare,reviewedFailure()],snapshot=structuredClone(rows);
+  const report=benchmark(rows),stats=report.scenarios.taxi.pilot;
+  assert.deepEqual(rows,snapshot);
+  assert.deepEqual([stats.failures,stats.reportedCauseFailures,stats.attributedFailures,stats.unresolvedFailures],
+    [4,3,1,3]);
+  assert.deepEqual(stats.failureWallMs,[3,3,3,3]);
+  assert.equal(stats.totalWallMs,12);
+  assert.equal(report.attempts[0].outcome,normal);
+  assert.equal(report.attempts[2].cause,'confirmed game defect');
+  assert.deepEqual(report.attempts.map(a=>a.attribution.cause),[unresolved,unresolved,unresolved,'test defect']);
+  assert.deepEqual(report.attempts.map(a=>a.first),snapshot.map(a=>a.first));
+  assert.deepEqual(report.attempts.map(a=>a.review),snapshot.map(a=>a.review));
+  assert.equal(report.scenarios.taxi.comparablePairs,0);
+});
+test('a causal review needs the same divergence, command, receipt, clock, reference and gate status',()=>{
+  for(const change of [
+    a=>a.review.stage='exit',a=>a.review.tick++,a=>a.review.clock++,a=>delete a.first.command,
+    a=>a.first.command.tick=364,a=>a.first.expected=a.first.actual,a=>delete a.first.actual,
+    a=>a.review.receipt='comparison.json#firstDivergence',a=>delete a.review.preconditions,
+    a=>a.review.gateExercised='no',a=>delete a.review.gate,a=>delete a.review.next,
+    a=>a.review.cause=normal,a=>a.review.why=' ',a=>a.review.reference={source:'other',location:'src/taxi.ts'},
+    a=>a.review.reference={source,replay:{map,receipt:'control',matchedThrough:350}},
+    a=>a.review.reference={source,replay:{map:'wrong',receipt:'control',matchedThrough:362}}
+  ]){
+    const row=reviewedFailure();change(row);
+    const report=benchmark([row]);
+    assert.equal(report.scenarios.taxi.pilot.attributedFailures,0,String(change));
+    assert(report.attempts[0].attribution.gaps.length>0);
+  }
+  for(const reference of [{source,location:'src/taxi.ts'},{source,replay:{map,receipt:'control',matchedThrough:362}}]){
+    const row=reviewedFailure();row.review.reference=reference;
+    assert.equal(group([row]).pilot.attributedFailures,1);
+  }
+});
+const letnaRoot=process.env.SOP_R1177A;
+test('Letná supports the pilot assertion defect while the hold and original loss remain unresolved',
+  {skip:!letnaRoot},()=>{
+    const report=letna(join(letnaRoot,'pilottaxi-1797617594462'),join(letnaRoot,'originaltaxi-1797618450676'));
+    const [pilot,original]=report.attempts;
+    assert.equal(pilot.runnerLabels.cause,unresolved);
+    assert.equal(pilot.attribution.cause,'test defect');
+    assert.equal(pilot.review.holdCause,unresolved);
+    assert.equal(pilot.review.gateExercised,false);
+    assert.deepEqual([pilot.first.command.tick,pilot.first.tick,pilot.review.completedDraws,pilot.review.statusDraws],
+      [353,363,121464,121481]);
+    assert.equal(original.review.testFailure,'test defect');
+    assert.equal(original.review.firstMissing,6050);
+    assert.equal(original.review.lastRecordedInput.before,5461);
+    assert.equal(original.review.impactInput,unresolved);
+    assert.equal(original.attribution.cause,unresolved);
+    assert.equal(report.scenarios.taxi.original.attributedFailures,0);
+    assert.equal(report.scenarios.taxi.pilot.attributedFailures,1);
+    assert.equal(report.scenarios.taxi.comparablePairs,0);
+    assert.equal(report.qualification,false);
+  });

@@ -339,7 +339,8 @@ export function readAttempt(spec,base='.') {
     failed:!!outer.error||!!r.failure||r.completed===false||outer.exit?.code!==0||outer.waterSeen===true,
     first:r.firstDivergence??outer.error?.split('\n')[0]??null,
     outcome:evidence.outcome??r.outcome??unresolved,cause:evidence.cause??r.cause??unresolved,
-    review:evidence.review??null,stages:evidence.stages??[],exitCode:outer.exit?.code??null};
+    runnerLabels:{outcome:r.outcome??null,cause:r.cause??null},
+    review:evidence.review??r.review??null,stages:evidence.stages??[],exitCode:outer.exit?.code??null};
   function inspect(label,fn) {
     try {return fn();} catch(err) {problems.push(label+': '+err.message.split('\n')[0].slice(0,160));return null;}
   }
@@ -481,6 +482,37 @@ function timingEligible(a) {
     sha(payment?.history)&&payment.through===a.observedFrames&&payment.through>=payment.frame+120;
 }
 
+// A runner's classification is an observation to retain, not a causal
+// finding. Bind a confirmed review to the runner's first recorded mismatch.
+// A normal outcome (e.g. free exit after a crash) does not explain the impact.
+function attribution(a) {
+  const {first:f,review:r,cause}=a;
+  const text=x=>typeof x==='string'&&x.trim().length>0;
+  const tick=x=>Number.isSafeInteger(x)&&x>=0;
+  const gaps=[];
+  if(!classes.includes(cause)||cause===unresolved) gaps.push('no classified cause');
+  if(!r||r.finding!=='confirmed'||r.cause!==cause||!text(r.why))
+    gaps.push('no confirmed causal review');
+  if(!text(f?.stage)||!tick(f?.tick)||r?.stage!==f?.stage||r?.tick!==f?.tick||
+      !Number.isFinite(r?.clock)||r.clock<0||(f?.clock!=null&&f.clock!==r.clock))
+    gaps.push('missing or inconsistent first stage, tick or clock');
+  if(!text(r?.preconditions)||!tick(f?.command?.tick)||f.command.tick>f.tick||!text(f.command.cmd?.op))
+    gaps.push('missing preconditions or recorded input');
+  if(f?.actual===undefined||f?.expected===undefined||same(f.actual,f.expected))
+    gaps.push('no recorded expected/actual difference');
+  const receipt=a.runner==='pilot'?'trial/result.json':'comparison.json';
+  if(r?.receipt!==receipt+'#firstDivergence') gaps.push('unbound first divergence receipt');
+  if(!text(r?.gate)||typeof r?.gateExercised!=='boolean'||!text(r?.next))
+    gaps.push('missing gate status or next check');
+  const ref=r?.reference,replay=ref?.replay;
+  const ts=ref?.source===source&&text(ref.location)&&/^src\/.+\.ts(:\d+)?$/.test(ref.location);
+  const matched=ref?.source===source&&replay?.map===map&&text(replay.receipt)&&
+    tick(replay.matchedThrough)&&replay.matchedThrough===f?.tick-1;
+  const test=cause==='test defect'&&text(ref?.location)&&/^scripts\/.+\.mjs:\d+$/.test(ref.location);
+  if(!ts&&!matched&&!test) gaps.push('missing source, matched replay or test reference');
+  return {supported:!gaps.length,cause:gaps.length?unresolved:cause,gaps};
+}
+
 function runnerStats(items) {
   const valid=items.filter(a=>a.completed&&!a.failed&&!a.problems.length&&timingEligible(a));
   const failures=items.filter(a=>a.failed);
@@ -499,7 +531,9 @@ function runnerStats(items) {
     unverified:items.filter(a=>!a.completed&&!a.failed).length,
     verifiedJourneys:items.filter(a=>a.completed).length,completeWithEvidence:valid.length,
     reproducibility:{repeated,eligible},failures:failures.length,
-    attributedFailures:failures.filter(a=>classes.includes(a.cause)&&a.cause!==unresolved).length,
+    reportedCauseFailures:failures.filter(a=>classes.includes(a.cause)&&a.cause!==unresolved).length,
+    attributedFailures:failures.filter(a=>a.attribution.supported).length,
+    unresolvedFailures:failures.filter(a=>!a.attribution.supported).length,
     failuresWithFirstTick:failures.filter(a=>Number.isSafeInteger(a.first?.tick)).length,
     failureWallMs:failures.map(a=>a.wallMs),failedSetupMs:failures.map(a=>a.times?.setup??null),
     failedJourneyMs:failures.map(a=>a.times?.journey??null),
@@ -537,7 +571,8 @@ function pairedStats(pairs) {
   return result;
 }
 
-export function benchmark(attempts) {
+export function benchmark(receipts) {
+  const attempts=receipts.map(a=>a.failed?{...a,attribution:attribution(a)}:a);
   const seen=new Set(), ids=new Set();
   for(const a of attempts) {
     assert(scenarios.includes(a.scenario)&&runners.includes(a.runner));
@@ -642,18 +677,44 @@ export function letna(pilotDir,originalDir) {
   verifySession({draws,state,seed:11});
   verifySession(held.random_streams.session);
   assert.equal(last.taxi.state,'Riding');
+  assert.equal(last.taxi.destination,0);
   assert.equal(last.taxi.agent,null);
   assert(last.motion.poses.some(a=>identity(a.id)&&a.loose));
   assert(!last.traffic.poses.some(a=>identity(a.id)));
   const contacts=last.physics.r2.contacts.filter(x=>identity(x.source)).map(x=>x.key);
+  const command=lines(join(pilotDir,'trial/commands.jsonl')).at(-1);
+  assert.deepEqual(command,{tick:353,cmd:{op:'step',dt:1/60,count:12,input:{}}});
+  assert.deepEqual(p.first.command,command);
+  assert.equal(held.batch.requested,command.cmd.count);
+  assert.equal(held.trams.time.world_steps,command.tick+held.batch.completed);
+  assert.equal(p.first.tick,held.trams.time.world_steps);
+  assert.deepEqual(p.first.actual,{seed:11,draws,state});
+  assert.deepEqual(p.first.expected,held.random_streams.session);
+  assert.equal(pilot.journeyExercised,false);
   Object.assign(p,{outcome:'test defect',cause:'test defect',
-    review:{stage:'pickup',completedDraws:draws,statusDraws:held.random_streams.session.draws,
-      retained:held.physics.r2_consumer_wait,holdCause:unresolved}});
-  Object.assign(o,{outcome:unresolved,cause:unresolved,review:{testFailure:'test defect',
+    review:{stage:'pickup',tick:p.first.tick,clock:held.progress.clock,completedDraws:draws,
+      statusDraws:held.random_streams.session.draws,retained:held.physics.r2_consumer_wait,holdCause:unresolved,
+      finding:'confirmed',cause:'test defect',receipt:'trial/result.json#firstDivergence',
+      evidence:['last.json','trial/commands.jsonl','result.json'],
+      reference:{location:'scripts/stabilization-pilot/oracle.mjs:72'},
+      preconditions:'Taxi Coming with ten completed frames and a retained Refuse prefix at physics step 364',
+      why:'traceRows compared completed frame 363 RNG to status after the retained prefix',
+      gate:'paid destination arrival and exit',gateExercised:false,
+      next:'Check each RNG boundary independently and compare continuation to an uninterrupted control'}});
+  const originalTrace=load(originalDir,'partial');
+  const finalStatus=lines(join(originalDir,'timeline.jsonl')).at(-1);
+  assert(finalStatus.label==='status'&&finalStatus.tick===o.first.tick&&
+    finalStatus.clock===last.progress.clock&&last.trams.time.world_steps===o.first.tick);
+  assert(originalTrace.inputs.at(-1).before<prior.t);
+  Object.assign(o,{outcome:unresolved,cause:unresolved,review:{testFailure:'test defect',stage:o.first.stage,tick:o.first.tick,clock:last.progress.clock,
+    receipt:'comparison.json#firstDivergence',gate:'paid destination arrival and exit',gateExercised:false,
+    reference:{source,location:'src/taxi.ts'},evidence:['meter.jsonl','last.json','result.json','partial.json','timeline.jsonl'],
+    preconditions:'Riding with destination selected and a previously owned cab',
+    observation:finalStatus.label,lastRecordedInput:originalTrace.inputs.at(-1),impactInput:unresolved,
     lastObservedOwned:prior.t,firstMissing:last.trams.time.world_steps,id:prior.agent.id,
     contacts,wallet:last.progress.money,next:'observe ordinary taxi update after loss before reading fare'}});
   const a=normalizeTrace(lines(join(pilotDir,'trial/effective.jsonl')));
-  const b=normalizeTrace(load(originalDir,'partial').effective);
+  const b=normalizeTrace(originalTrace.effective);
   let count=0;
   while(count<Math.min(a.length,b.length)&&same(a[count],b[count])) count++;
   const stages=[['initial','startWorld'],['called','called']].map(([left,right])=>{
