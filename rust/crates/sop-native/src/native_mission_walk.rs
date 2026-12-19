@@ -653,18 +653,22 @@ mod connector_tests {
         }
     }
 
-    #[test]
-    fn andel_t164_east_shoulder_hits_recorded_doorstep() {
+    fn wall_3939() -> Street {
         // Both R1195A junction-164-fresh receipts, tile (51,57), wall 3939,
         // ordinal 1. Match Flight::contains and Source's Float32Array.
         let footprint: [f64; 8] = [
             -4474.303205434071, -1272.4005248214207, -4474.668478327747, -1274.5745758393653,
             -0.5719829328150036, 0.09610163665800397, 16.53721800607738, 16.95206175607738,
         ];
-        let street = Street {
+        Street {
             doorstep: Some(sop_world::building_close::Step { authored: footprint.map(|v| v as f32) }),
             ..Default::default()
-        };
+        }
+    }
+
+    #[test]
+    fn andel_t164_east_shoulder_hits_recorded_doorstep() {
+        let street = wall_3939();
         let east = (WEST.0, [-4475.256473700625, 1274.5795768259538]);
         assert!(!access(&street, east).unwrap());
         let cells = street.cells.borrow();
@@ -675,6 +679,86 @@ mod connector_tests {
         drop(cells);
         // Only this one overlay on otherwise open ground.
         assert!(access(&street, WEST).unwrap());
+    }
+
+    #[test]
+    fn andel_initial_connector_clears_but_east_leg_crosses_step() {
+        use sop_core::{network::{RawStreetEdge, WalkGraph}, routing::WalkConnector};
+
+        // Collapse the two recorded routes into branches and their common
+        // tail. Keep both projections and the separate final pin connector.
+        let street = wall_3939();
+        let join = [-4468.57, 1186.66];
+        let pin = [-4398.8, 1187.7];
+        let edge = |u: &str, v: &str, pts: &[Point]| -> RawStreetEdge {
+            serde_json::from_value(serde_json::json!({
+                "id": u, "u": u, "v": v, "hw": "footway", "width": 2, "pts": pts
+            })).unwrap()
+        };
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(vec![
+            edge("east", "join", &[EAST.1, [-4470.07, 1246.51], [-4477.65, 1244.8], join]),
+            edge("west", "join", &[WEST.1, [-4491.9, 1243.83], [-4483.15, 1184.3],
+                [-4480.85, 1184.66], [-4475.55, 1185.53], [-4470.47, 1186.37], join]),
+            edge("join", "end", &[join, [-4467.69, 1182.53], [-4466.78, 1181.93],
+                [-4465.77, 1181.72], [-4465.55, 1180.37], [-4464.59, 1174.55],
+                [-4463.89, 1170.36], [-4463.62, 1168.66], [-4397.580527153479, 1181.3575865157518]]),
+        ]).unwrap();
+
+        for ((origin, start), length) in [(EAST, 192.90679403335946), (WEST, 195.3319316198525)] {
+            let from = WalkSpot { x: origin[0], y: origin[1], level: Some(0) };
+            let goal = WalkSpot { x: pin[0], y: pin[1], level: None };
+            let mut search = WalkingSearch::new(from, goal, LIMITS).unwrap();
+            let mut checks = Vec::new();
+            let result = search.resume_with_connectors(&graph,
+                &mut |_, _| graph.edges().to_vec(),
+                &mut |kind, a, b, level| {
+                    assert_eq!(level, 0);
+                    let clear = access(&street, (a, b)).unwrap();
+                    checks.push((kind, b, clear));
+                    clear
+                }, &mut || 0.).unwrap();
+            let WalkingStep::Complete(Some(way)) = result else { panic!("expected walking route") };
+            assert!(way.reached() && !way.nearest_path());
+            assert!((way.line().length() - length).abs() < 1e-8);
+            assert_eq!(way.line().pts()[0], start);
+
+            // nearest checks the start. follow checks the final pin gap,
+            // never the interior of a network leg.
+            if origin == WEST.0 {
+                assert_eq!(checks.remove(0), (WalkConnector::Start,
+                    [-4475.256473700625, 1274.5795768259538], false));
+            }
+            assert_eq!(checks, [(WalkConnector::Start, start, true),
+                (WalkConnector::Destination, pin, true)]);
+            if origin == EAST.0 {
+                let step = street.doorstep.as_ref().unwrap();
+                for (s, inside) in [(4.459007179126977, false), (4.6, true), (6., true), (7., false)] {
+                    let p = way.line().at(s);
+                    assert_eq!(step.contains(p.x, p.y), inside);
+                }
+                // A diagnostic connector over the same first segment would fail.
+                assert!(!access(&street, (start, way.line().pts()[1])).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn andel_t164_walker_axis_attempts_hit_different_doorstep_cells() {
+        let street = wall_3939();
+        let support = sop_core::support::Support::default();
+        let view = support.view(&street);
+        let [x, y] = WEST.0;
+        // The centre is outside, so Walker's step-overlap escape does not apply.
+        assert!(!view.walker_stencil(x, y));
+        for (px, py, offset) in [
+            (-4475.205448577132, y, [0., -0.3]),
+            (x, 1274.4873150717488, [0.3, 0.]),
+        ] {
+            street.cells.borrow_mut().clear();
+            assert!(view.walker_stencil(px, py));
+            assert_eq!(street.cells.borrow().last().copied(), Some([px + offset[0], py + offset[1]]));
+        }
     }
 
     #[test]
