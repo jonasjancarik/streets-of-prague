@@ -335,12 +335,13 @@ impl State {
                 })
         };
         if (self.walking && continuing_walk) || (stale && self.wait <= 0.) {
-            // A moving job updates the pin immediately. The in-flight
-            // generator keeps its original endpoint until the next replan.
-            let goal = if self.walking && continuing_walk {
-                self.planned.unwrap_or(goal)
+            // walkTo snapshots both the endpoint and graph count when
+            // starting the generator. Growth during a yield must still
+            // make an unfinished result stale after the retry delay.
+            let (goal, learnt) = if self.walking && continuing_walk && let Some(pin) = self.planned {
+                (pin, self.learnt)
             } else {
-                goal
+                (goal, learnt)
             };
             let request = match mode {
                 Mode::Driving(from) => Request::Drive { from, goal },
@@ -492,6 +493,50 @@ mod tests {
             &mut |_| Ok::<_, NetworkError>(ready.take())).unwrap();
         assert!(ready.is_none() && state.way().unwrap().reached());
         assert_eq!(state.wait(), 1.5);
+    }
+
+    #[test]
+    fn unfinished_walk_remembers_graph_growth_during_a_yield() {
+        use crate::{network::WalkGraph, routing::{WalkingSearch, WalkingStep}};
+        use std::task::Poll;
+
+        let mut graph = WalkGraph::default();
+        let edge = |id: &str, pts: &[Point]| -> RawStreetEdge {
+            serde_json::from_value(serde_json::json!({
+                "id":id, "u":format!("{id}a"), "v":format!("{id}b"),
+                "pts":pts, "hw":"footway", "width":2
+            })).unwrap()
+        };
+        let _first = graph.add_batch(vec![edge("partial", &PATH[..11])]).unwrap();
+        let mut state = State::default();
+        state.pick(Some(goal(PIN)));
+        let mode = Mode::Walking(spot(START));
+        let mut search = WalkingSearch::new(spot(START), spot(PIN), SearchLimits::default()).unwrap();
+        let mut clock = 0.;
+        let first = graph.count() as usize;
+        state.update_sliced(0., mode, START, None, Contact::None, first, false, &mut |_| {
+            let step = search.resume(&graph, &mut |_, _| graph.edges().to_vec(),
+                &mut |_, _, _| true, &mut || { clock += 2.; clock })?;
+            assert!(matches!(step, WalkingStep::Yield));
+            Ok::<_, NetworkError>(Poll::Pending)
+        }).unwrap();
+        let _growth = graph.add_batch(vec![edge("other", &[[0., 0.], [10., 0.]])]).unwrap();
+        let grown = graph.count() as usize;
+        assert!(grown > first);
+        state.update_sliced(0., mode, START, None, Contact::None, grown, true, &mut |_| {
+            let WalkingStep::Complete(Some(way)) = search.resume(&graph,
+                &mut |_, _| graph.edges().to_vec(), &mut |_, _, _| true, &mut || 0.)?
+                else { panic!("expected unfinished walking line") };
+            assert!(!way.reached());
+            Ok::<_, NetworkError>(Poll::Ready(Some(Way::Walk(way))))
+        }).unwrap();
+        assert_eq!(state.learnt, first);
+        // Sixteen exact binary intervals reach the normal 1.5 s delay.
+        for _ in 0..15 { assert_eq!(retain(&mut state, 0.09375, DOOR, grown), None); }
+        let mut calls = 0;
+        state.update(0.09375, Mode::Walking(spot(DOOR)), DOOR, None, Contact::None, grown,
+            &mut |_| { calls += 1; Ok::<_, NetworkError>(None) }).unwrap();
+        assert_eq!((calls, state.learnt), (1, grown));
     }
 
     #[test]
