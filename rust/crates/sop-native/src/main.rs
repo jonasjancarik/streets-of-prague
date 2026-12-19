@@ -689,6 +689,10 @@ struct Options {
     #[arg(long, requires_all=["test_replay_trace","test_initial_time_ms","test_render_hz","trams","stream"],
           value_parser=clap::value_parser!(u16).range(1..=4096))]
     test_startup_publications: Option<u16>,
+    /// Repeat the diagnostic publication gate on an actual saved-game scene commit.
+    #[arg(long, requires="test_startup_publications",
+          value_parser=clap::value_parser!(u16).range(1..=4096))]
+    test_reload_publications: Option<u16>,
     /// Robustness runs only. Never accepted by an ordinary player launch.
     #[arg(long, requires_all=["scripted","mute","test_port","test_replay_trace"],
           value_parser=clap::value_parser!(u32).range(1..2147483647))]
@@ -3065,6 +3069,15 @@ impl App {
         self.tram_service.publish_candidate(trams);
         self.street.clear();
         self.statistics.did(profile_event);
+        // Only a committed replacement has a new tram picture counter. A
+        // failed load or a parking handoff must not arm a new startup gate.
+        if self.replay_epoch == Some(self.scene_epoch) && epoch != self.scene_epoch
+            && let Some(target) = self.options.test_reload_publications
+        {
+            self.replay_start = None;
+            self.replay_epoch = None;
+            self.options.test_startup_publications = Some(target);
+        }
         self.scene_epoch = epoch;self.car_areas.reset_scene();self.scene_stop.clear();
         self.heavy_roads.replace_scene(epoch);self.medical.replace_scene(epoch);self.refuse.replace_scene(epoch);self.fire.replace_scene_with_prepared_source(epoch,prepared_source);self.service_packets=None;self.traffic_take=Default::default();self.city_continuation=None;self.contact_prefix=None;self.contact_record=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
         #[cfg(feature="rapier-physics")]
@@ -15496,6 +15509,10 @@ mod startup_tests {
                     "--source-atmosphere","--near-traffic-cache","cars.bin","--police",
                     "--tram-model-cache","trams.bin","--test-initial-time-ms","1796731200000",
                     "--test-render-hz","60","--test-startup-publications","1024"];
+        assert!(Options::try_parse_from(["sop-native","--test-reload-publications","1024"]).is_err());
+        let reload = |n| Options::try_parse_from(args.into_iter().chain(["--test-reload-publications",n]));
+        assert_eq!(reload("1024").unwrap().test_reload_publications,Some(1024));
+        assert!(reload("0").is_err() && reload("4097").is_err());
         let initial = Options::try_parse_from(args).unwrap().initial_session_random();
         let mut plain = Options::try_parse_from(["sop-native"]).unwrap().initial_session_random();
         assert_eq!(plain.draw_digest(),None);

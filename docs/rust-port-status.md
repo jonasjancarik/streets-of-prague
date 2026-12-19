@@ -1,5 +1,17 @@
 # Rust engine port: remaining-stage ledger
 
+## R1194 Synchronize diagnostic reload observation and integrate minimap corrections (19 Dec 2026)
+
+R1192A 6a019a4fa c064865f beta-1fc762a18d6a L2 tramgatecontrol-1797636973898, tramgatereplay-1797638276796 (audit.jsonl, trial/, replay doors-25324.json), footgatecontrol-1797639576152 (axes.jsonl), footgatereplay-1797639678803 and -1797639749469.
+
+Manual T15 #71 control and replay matched through save. Setup 64.328/63.953 s, takeover t8968, pre-fourth t20437 after 936.850/938.514 s from setup, fourth closed t21949, fifth door input t25324, paid t25522 after five distinct stops, +474 Kč and tram_done 1. Both restored 10428 Kč and clock 133625.36666508205 via hand:2 in process. Control lacked a pre-fifth state, replay sidecar only. No full comparison credit. End captures show the next zero estimate as in ce295e034 jobs.ts and missions.ts. No fresh process or L3 credit.
+
+First divergence on restored epoch 2. Tram pictures 17 vs 11, physics preparing true vs false and streaming bytes differ. Total 1285.860/1287.524 s including failed comparison, 2573.384 s combined. R1192 diagnostic pacing ended on scene replacement. R1194 opt-in --test-reload-publications re-arms the bounded observation after saved scene commit. Retest both epochs and retained workers, fifth marker integrated through 889e5b24c. No change to production saves or timing.
+
+Anděl to Bozděchova stalled at −4475.2242,1274.5855 from t164 to 405 on revision 41, no arrival (83.178 s). Both replays rejected before input at initial streaming (62.104 and 62.417 s), one extra 36802490 B cooked recipe, then same count but 112640 B extra CPU. No inferred obstruction cause or matched Source claim. Integrated navigation and minimap through dda6ed1ac. Retest recenter coverage, dot edges, police, hidden map, route handoff and two-turn guidance in both languages and views.
+
+Focused native tests 25/25, pilot offline 99/99 including historical controls. Native release clippy and shared wasm check passed. Existing unused static tram job methods warned in the test build.
+
 ## R1193 Repeat a paid taxi journey from synchronized startup (19 Dec 2026)
 
 R1192A 6a019a4fa c064865f on beta-1fc762a18d6a, L2 platultracontrol-1797635539454 vs platultrareplay-1797635986173, -1797636080062, -1797636512017. Local r1192a-playable-batch/ultra-proof-v1.json and trial/ traces.

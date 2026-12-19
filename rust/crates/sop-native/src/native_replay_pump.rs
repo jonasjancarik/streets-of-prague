@@ -56,7 +56,17 @@ impl App {
     }
 
     pub(super) fn wait_replay_draw(&mut self, event_loop: &ActiveEventLoop) -> bool {
-        if !self.replay_running() { return false; }
+        if !self.replay_running() {
+            // A saved-game commit can replace the epoch while the next
+            // observer request is queued behind the previous scene's draw.
+            // Retire that draw, but answer the request from the new scene.
+            self.replay_pump.draw = false;
+            if !self.exit_requested && let Some((_,event)) = self.replay_pump.waiting.take() {
+                let Event::Command(cmd,reply) = *event else { unreachable!() };
+                self.replay_command(cmd,reply,event_loop);
+            }
+            return false;
+        }
         if self.replay_pump.waiting.as_ref().is_some_and(|(at,_)| at.elapsed()>Duration::from_secs(12)) {
             self.fail(event_loop,"diagnostic replay worker or redraw deadline".into());
             return true;
