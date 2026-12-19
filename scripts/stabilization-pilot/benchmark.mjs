@@ -854,6 +854,35 @@ function pickupDeadline(file){
     gateExercised:false,cause:unresolved};
 }
 
+// A failed wrapper can exit before either runner writes a receipt. Keep
+// its final startup observation separate from gameplay and replay evidence.
+function startupFailure(file,outer){
+  const wrapper=outer.error.split('\n')[0];
+  const timeout=wrapper.startsWith('Error: timed out t=>t.replay_startup?.ready&&t.replay_checkpoint?.start_synchronized');
+  if(!timeout&&!/^Error: connect ECONNREFUSED /.test(wrapper))return;
+  const s=read(file('last.json')),p=s.replay_checkpoint,t=s.trams?.time;
+  if(!p||p.start_synchronized!==false||p.world_steps!==0||p.real_frames!==0||
+    p.epoch!==1||s.pause_menu?.scene_epoch!==p.epoch||t?.world_steps!==0||t.real_frames!==0||
+    t.pending!==null||!ms(s.progress?.clock))return;
+  const rows=lines(file('timeline.jsonl')),last=rows.at(-1);
+  if(last?.label!=='status'||last.clock!==s.progress.clock||last.phase!==s.start_screen?.phase||
+    last.open!==s.start_screen.open||rows.some(x=>x.tick!=null&&x.tick!==0||x.label==='step'))return;
+  const observation={diagnosticOnly:true,gateExercised:false,cause:unresolved,
+    stage:'startup',tick:0,clock:last.clock,phase:last.phase,inputOwner:p.input_owner,
+    wrapper,publication:null};
+  if(timeout){
+    const r=s.replay_startup;
+    if(r?.ready!==false||!Number.isSafeInteger(r.published)||r.published<0||
+      !Number.isSafeInteger(r.target)||r.target<=r.published)return;
+    return {...observation,kind:'publication deadline',message:wrapper,
+      publication:{published:r.published,target:r.target,ready:r.ready}};
+  }
+  if(outer.exit?.code!==1||last.phase!=='starting'||!last.open||!existsSync(file('native.log')))return;
+  const errors=readFileSync(file('native.log'),'utf8').split(/\r?\n/).filter(x=>x.startsWith('Error:'));
+  if(errors[0]!=='Error: Source startup: parking furniture: Charles canonical topology checksum')return;
+  return {...observation,kind:'native checksum rejection',message:errors[0]};
+}
+
 export function readAttempt(spec,base='.') {
   const dir=realpathSync(resolve(base,spec.dir));
   const file=name=>join(dir,name);
@@ -879,6 +908,14 @@ export function readAttempt(spec,base='.') {
     review:evidence.review??r.review??null,stages:evidence.stages??[],exitCode:outer.exit?.code??null};
   function inspect(label,fn) {
     try {return fn();} catch(err) {problems.push(label+': '+err.message.split('\n')[0].slice(0,160));return null;}
+  }
+  if(attempt.failed&&!pilot&&!original&&typeof outer.error==='string'&&existsSync(file('last.json'))&&
+    existsSync(file('timeline.jsonl'))){
+    const observation=inspect('startup failure',()=>startupFailure(file,outer));
+    if(observation){
+      attempt.startupObservation=observation;
+      attempt.first={stage:observation.stage,tick:observation.tick,clock:observation.clock,message:observation.message};
+    }
   }
   if(attempt.failed&&pilot&&scenario==='tram'&&c.level==='L2'&&c.replay===false&&
     attempt.first?.stage==='reload'&&attempt.first.message==='reload publication deadline'){

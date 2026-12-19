@@ -1167,3 +1167,26 @@ test('pilot pickup deadline keeps its own failed cost outside paid timing cohort
   assert.equal(ledger.comparablePairs,0);
   assert.deepEqual(ledger.cohorts,[]);
 });
+
+test('closed startup diagnostics retain outer costs and first rejection without runner credit',
+  {skip:!process.env.SOP_R1223A||!process.env.SOP_R1224A},()=>{
+    const probe=readAttempt({dir:join(process.env.SOP_R1223A,'eastprobe-1797706284559')});
+    const hud=readAttempt({dir:join(process.env.SOP_R1224A,'plathud-1797707786700')});
+    for(const [a,wall] of [[probe,103199],[hud,51231]]){
+      assert(a.failed&&!a.completed&&!a.reportedComplete&&a.problems.includes('missing runner receipt'));
+      assert.equal(a.wallMs,wall);
+      assert.equal(a.runner,undefined);
+      assert.equal(a.times,undefined);
+      assert.equal(a.first.stage,'startup');
+      assert.equal(a.first.tick,0);
+      assert.equal(a.first.clock,133200);
+      assert.equal(a.cause,unresolved);
+      assert.equal(a.startupObservation.gateExercised,false);
+      assert.throws(()=>benchmark([{...a,pair:'excluded',retry:0,scenario:'foot'}]),assert.AssertionError);
+    }
+    assert.deepEqual(probe.startupObservation.publication,{published:809,target:1024,ready:false});
+    assert.match(probe.first.message,/timed out/);
+    assert.equal(hud.startupObservation.publication,null);
+    assert.match(hud.first.message,/Charles canonical topology checksum$/);
+    assert.match(hud.startupObservation.wrapper,/ECONNREFUSED/);
+  });
