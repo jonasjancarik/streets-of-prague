@@ -622,6 +622,59 @@ mod tests {
     }
 
     #[test]
+    fn andel_reached_east_switches_to_west_only_after_sustained_departure() {
+        // R1213A pinandel-1797679939872, path2 and sampled poses at
+        // t337, 386, 398, 446 and 458. Repeat poses to isolate walkTo's
+        // clock. These are not inferred per-tick inputs or wall clearance.
+        let stalled = [-4475.309501878413, 1274.5195668755948];
+        let inside = [-4481.325795892408, 1273.394047982217];
+        let outside = [-4482.799168028461, 1273.1126682588686];
+        let request_at = [-4488.692656572675, 1271.9871493654748];
+        let rejoined = [-4490.166028708729, 1271.7057696421264];
+        let mut west = west_points();
+        west[0] = [-4496.9474780943965, 1270.4106709325902];
+        let dt = 1. / 60.;
+        let mut s = walking_state(andel_way(&PATH, true));
+        for _ in 0..103 {
+            assert_eq!(retain(&mut s, dt, stalled, 1), None);
+        }
+        let fresh = andel_way_from(stalled, &west, true);
+        assert!(fresh.reached() && s.wait() < 0.);
+        // Counts model growth, not the receipt's navigation revisions.
+        for _ in 0..20 {
+            assert_eq!(retain(&mut s, dt, stalled, 2), None);
+        }
+        assert!((s.station() - 4.508383210748825).abs() < 1e-8);
+        assert_eq!(retain(&mut s, dt, inside, 2), None);
+        assert!((s.station() - 4.522028062072431).abs() < 1e-8);
+        let station = s.station();
+        // Like JS Number, repeated f64 additions cross strict > .8 on
+        // addition 48. The exact .8 boundary is tested separately.
+        for _ in 0..47 {
+            assert_eq!(retain(&mut s, dt, outside, 2), None);
+        }
+        assert!(s.off <= 0.8 && s.off + dt > 0.8);
+        assert_eq!((s.station(), s.learnt), (station, 1));
+        assert!(s.drawn().unwrap().reached());
+        assert!((s.drawn().unwrap().line().length() - 192.90679403335946).abs() < 1e-8);
+        let arrival = s.update(dt, Mode::Walking(spot(request_at)), request_at, None,
+            Contact::None, 2, &mut |request| {
+                let Request::Walk { from, goal } = request else { panic!("expected walk") };
+                assert_eq!(([from.x, from.y], goal), (request_at, PIN));
+                Ok::<_, NetworkError>(Some(andel_way_from(request_at, &west, true)))
+            }).unwrap();
+        assert_eq!(arrival, None);
+        assert_eq!(s.target().unwrap().point, PIN);
+        assert_eq!((s.station(), s.off, s.wait(), s.learnt), (0., 0., 1.5, 2));
+        let line = s.drawn().unwrap().line();
+        assert!((project(line, request_at[0], request_at[1], -12., 32.).d - 8.40400872231945).abs() < 1e-8);
+        assert_eq!(retain(&mut s, dt, request_at, 2), None);
+        assert_eq!(s.off, dt);
+        assert_eq!(retain(&mut s, dt, rejoined, 2), None);
+        assert_eq!(s.off, 0.);
+    }
+
+    #[test]
     fn andel_unfinished_line_needs_growth_and_an_expired_retry_delay() {
         let way = andel_way(&PATH[..11], false);
         assert!(!way.reached() && !way.nearest_path());
