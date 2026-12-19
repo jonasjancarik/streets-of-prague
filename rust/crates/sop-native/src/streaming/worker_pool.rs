@@ -1191,7 +1191,8 @@ mod tests {
             }
         }
         let files = Files(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"),
+            std::env::var_os("SOP_SURVEY_DATA").map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")),
         );
         let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
         let coverage = Arc::new(Coverage::new(&index));
