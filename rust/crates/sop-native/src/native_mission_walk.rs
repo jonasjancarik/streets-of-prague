@@ -562,3 +562,128 @@ fn finish(nav: &Navigation, foot: &Foot<'_, impl Ground>, from: WalkSpot, goal: 
 }
 #[path="native_mission_walk/boat.rs"]
 pub mod boat;
+
+#[cfg(test)]
+mod connector_tests {
+    use super::*;
+
+    // R1195A footatomiccontrol, revision 41. The endpoints and start
+    // level come from the receipts. Ground responses below are controlled.
+    const EAST: (Point, Point) = ([-4483.196764467864, 1277.6469181134466],
+        [-4476.066659576017, 1278.964362324792]);
+    const WEST: (Point, Point) = ([-4475.224202684726, 1274.585539608232],
+        [-4496.956601047202, 1270.4587135792167]);
+
+    #[derive(Default)]
+    struct Street {
+        cells: RefCell<Vec<Point>>,
+        fences: RefCell<Vec<Point>>,
+        blocked: Option<Point>,
+        doorstep: Option<sop_world::building_close::Step>,
+        fence: Option<Point>,
+        rise: f64,
+        level: i32,
+        missing: Option<Point>,
+    }
+
+    impl Ground for Street {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn ready(&self, x: f64, y: f64) -> bool { self.missing != Some([x, y]) }
+        fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+            assert_eq!(level, self.level);
+            if [x, y] == WEST.0 {
+                if level == 0 { 0. } else { f64::NAN }
+            } else { self.rise }
+        }
+        fn walker_cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
+            assert_eq!((level, z), (self.level, self.rise));
+            self.cells.borrow_mut().push([x, y]);
+            // Streaming has already applied the level-zero doorstep overlay.
+            let step = level == 0 && self.doorstep.as_ref().is_some_and(|s| s.contains(x, y));
+            if step || self.blocked == Some([x, y]) { 255 } else { 0 }
+        }
+        fn walker_fence(&self, x: f64, y: f64, up: f64, ground: Option<f64>)
+            -> Result<bool, NetworkError>
+        {
+            assert_eq!((up, ground), (0., Some(self.rise)));
+            self.fences.borrow_mut().push([x, y]);
+            Ok(self.fence == Some([x, y]))
+        }
+    }
+
+    #[expect(clippy::result_large_err, reason = "exercise the actual bounded connector reply")]
+    fn access(world: &Street, (a, b): (Point, Point)) -> Result<bool, Reply> {
+        let map = sop_world::MapIndex::decode(br#"{"format":2,"area":"fixture","built":"walk",
+            "size":[2000,2000],"origin":[5000,0],"tile":2000,"cols":1,"rows":1,
+            "tiles":[[0,0,0]],"terrain":{"n":2,"step":2000}}"#).unwrap();
+        Foot { world, coverage: &Coverage::new(&map), revision: 41,
+            queries: Cell::new(0), limit: MAX_WORLD_CALLS, dry: None }.access(a, b, world.level)
+    }
+
+    #[test]
+    fn andel_connectors_sample_both_shoulders_and_fences() {
+        // Project t164 onto the retained east segment. This third connector
+        // is reconstructed, not a recorded successful access check.
+        let projected = (WEST.0, [-4475.256473700625, 1274.5795768259538]);
+        for (pair, steps) in [(EAST, 19), (WEST, 56), (projected, 1)] {
+            let street = Street::default();
+            assert!(access(&street, pair).unwrap());
+            let (a, b) = pair;
+            let cells = street.cells.borrow();
+            let fences = street.fences.borrow();
+            assert_eq!((cells.len(), fences.len()), (steps * 3, steps));
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len = dx.hypot(dy);
+            for (i, row) in cells.chunks_exact(3).enumerate() {
+                let t = (i + 1) as f64 / steps as f64;
+                assert_eq!(row[0], fences[i]);
+                for (p, side) in row.iter().zip([0., 0.25, -0.25]) {
+                    assert!((p[0] - (a[0] + t * dx - side * dy / len)).abs() < 1e-9);
+                    assert!((p[1] - (a[1] + t * dy + side * dx / len)).abs() < 1e-9);
+                }
+            }
+            let last = &cells[cells.len() - 3..];
+            for &p in last {
+                assert!(!access(&Street { blocked: Some(p), ..Default::default() }, pair).unwrap());
+            }
+            assert!(!access(&Street { fence: Some(fences[steps - 1]), ..Default::default() }, pair).unwrap());
+            assert!(matches!(access(&Street { missing: Some(last[2]), ..Default::default() }, pair),
+                Err(Reply::Unready { point, .. }) if point == last[2]));
+        }
+    }
+
+    #[test]
+    fn andel_t164_east_shoulder_hits_recorded_doorstep() {
+        // Both R1195A junction-164-fresh receipts, tile (51,57), wall 3939,
+        // ordinal 1. Match Flight::contains and Source's Float32Array.
+        let footprint: [f64; 8] = [
+            -4474.303205434071, -1272.4005248214207, -4474.668478327747, -1274.5745758393653,
+            -0.5719829328150036, 0.09610163665800397, 16.53721800607738, 16.95206175607738,
+        ];
+        let street = Street {
+            doorstep: Some(sop_world::building_close::Step { authored: footprint.map(|v| v as f32) }),
+            ..Default::default()
+        };
+        let east = (WEST.0, [-4475.256473700625, 1274.5795768259538]);
+        assert!(!access(&street, east).unwrap());
+        let cells = street.cells.borrow();
+        assert_eq!(cells.len(), 2);
+        assert_eq!(cells[0], east.1);
+        assert!((cells[1][0] + 4475.2110495824945).abs() < 1e-9);
+        assert!((cells[1][1] - 1274.333738160378).abs() < 1e-9);
+        drop(cells);
+        // Only this one overlay on otherwise open ground.
+        assert!(access(&street, WEST).unwrap());
+    }
+
+    #[test]
+    fn connector_uses_terrain_only_at_missing_level_origin() {
+        for level in [0, 1] {
+            for rise in [0.75, -0.75, 0.750001, -0.750001, f64::NAN] {
+                let street = Street { rise, level, ..Default::default() };
+                assert_eq!(access(&street, WEST).unwrap(), rise.abs() <= 0.75);
+            }
+        }
+    }
+}
