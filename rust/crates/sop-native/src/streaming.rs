@@ -393,7 +393,10 @@ impl Streaming {
         let mut next=[None;CPU_WORLDS];for (n,ticket) in tickets.iter().enumerate(){
             anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor support owner retired");next[n]=Some(*ticket);
         }
-        self.scatter_pending = scatter;
+        if self.scatter_pending != scatter {
+            self.scatter_pending = scatter;
+            self.last_demand = None;
+        }
         if self.load_now_target!=load_now_target {
             self.load_now_target=load_now_target;
             self.last_demand=None;
@@ -1670,7 +1673,7 @@ impl Streaming {
                     // rows after the whole mandatory union has been funded.
                     let expansion = self.memory.auto_expansion() && self.donor_room();
                     if !needs_room && (!cold_support || expansion) {
-                        support_residency::reuse_support(&self.cache, &mut demand);
+                        support_residency::reuse_support(&self.cache, &mut demand, self.scatter_pending);
                     }
                     if expansion {
                         let kept=support_residency::retain_expansion(&self.cache,&mut demand);

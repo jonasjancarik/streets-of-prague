@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R1198 Reuse paid civilian floor data during destination scatter (19 Dec 2026)
+
+L1 R1196A railscatter-1797647452866 t330. Of 536 observations, 486 waited for the chosen civilian. Eight CPU-only tiles were observed loading in multiple generations, including [62,52] in generations 158, 160, 175 and 187. CPU residency reached 65 while reuse stopped at 49. Multiple demands and potential evictions remain distinct from the total hold duration.
+
+During active scatter only, allow already paid idle collision payloads in the existing adaptive CPU slots beyond 49, still bounded by Vec capacity, byte headroom, worker reserve and refusal state. Invalidate demand when the pass changes. No change to the render union or Rapier bounds, no added jobs or actor choices. Check timing, memory, generations and arrivals again. Changes to residency can affect prior replay evidence.
+
+Integrated e449b0c4e and 537cc698c. Isolated wall 3939 case clears the initial connector but intersects the next edge. Live cause unresolved. Native strict and shared web checks passed. 52 focused native tests and 126 offline cases passed, with existing unused tram methods warning in test build. No new gameplay credit.
+
 ## R1197 Close settings as one dialog and trace actual walking probes (19 Dec 2026)
 
 R1196A f38ec4e1e, 49580835ce79bd354fe6e45ef8fa8fb1adbe06ea8fdc07554f1f452ed97f2716 on beta-1fc762a18d6a. Isolated gameplay evidence under r1196a-playable-batch. These are individual exercises, no full journey qualification.

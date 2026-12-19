@@ -107,8 +107,13 @@ pub(super) fn retain_expansion<T>(cache:&Cache<T>,demand:&mut Vec<Demand>)->usiz
 /// This runs only after the actual rendering, ground and actor union is final.
 /// No new job, render page, slot reservation or physics obligation is created.
 /// A subsequent request for the tile reinstates its ordinary priority.
-pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>) {
-    let limit = demand.capacity().min(cache.tile_limit()).min(49);
+pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>, scatter: bool) {
+    // At a transfer, successive people can revisit the same CPU-only floor
+    // after the 49 render slots are occupied. Reuse that paid payload until
+    // the scatter ends or a higher-priority demand displaces it. This adds
+    // neither image requests nor Rapier source claims.
+    let slots = demand.capacity().min(cache.tile_limit());
+    let limit = if scatter { slots } else { slots.min(49) };
     if cache.cpu_headroom() < WORKER_BYTES
         || cache.residents().any(|r| r.cpu_rejection.is_some())
     {
@@ -163,6 +168,37 @@ mod tests {
     use sop_world::streaming::Budget;
 
     #[test]
+    fn successive_scatter_choices_reuse_cpu_world_beyond_render_slots() {
+        let mut cache = Cache::new(Budget {
+            tiles: 51, jobs: 2, cpu_bytes: WORKER_BYTES + 20, gpu_bytes: 100,
+        }).unwrap();
+        let support = |x| Demand {
+            tile: TileId(x, 52), priority: 0, required: false,
+            cpu_required: true, gpu_requested: false,
+        };
+        cache.reconcile([support(62)]).unwrap();
+        let ticket = cache.requests()[0];
+        assert!(cache.finish(ticket, Ok(((), 20))));
+        let plan = |cache: &Cache<()>, scatter| {
+            let mut rows = Vec::with_capacity(51);
+            rows.extend((0..50).map(support));
+            reuse_support(cache, &mut rows, scatter);
+            rows
+        };
+        assert_eq!(plan(&cache, false).len(), 50);
+        let rows = plan(&cache, true);
+        assert_eq!(rows.len(), 51);
+        assert_eq!(rows[50].tile, ticket.tile);
+        assert!(!rows[50].cpu_required && !rows[50].gpu_requested && !rows[50].required);
+        assert!(cache.reconcile(rows).unwrap().is_empty());
+        assert!(cache.reconcile([support(62)]).unwrap().iter().all(|t| *t != ticket));
+        assert_eq!(cache.resident(ticket.tile).unwrap().ticket, ticket);
+        assert!(cache.requests().is_empty());
+        let _pressure = cache.reserve_temporary_cpu(1).unwrap();
+        assert_eq!(plan(&cache, true).len(), 50);
+    }
+
+    #[test]
     fn auto_keeps_paid_cpu_through_wire_wait_without_restarting_an_image() {
         let mut cache = Cache::new(Budget { tiles: 3, jobs: 2, cpu_bytes: 3*WORKER_BYTES, gpu_bytes: 128 }).unwrap();
         let row = |x| Demand { tile: TileId(x,58), priority: 1, required: false, cpu_required: false, gpu_requested: false };
@@ -206,7 +242,7 @@ mod tests {
         let mut rows=Vec::with_capacity(3);
         rows.push(image(52));
         let ptr=rows.as_ptr();
-        reuse_support(&cache,&mut rows);
+        reuse_support(&cache, &mut rows, false);
         assert_eq!(rows.len(),1);
         assert_eq!(retain_expansion(&cache,&mut rows),100);
         assert_eq!(ptr,rows.as_ptr());
@@ -217,7 +253,7 @@ mod tests {
         assert_eq!(cache.resident(old.tile).unwrap().readiness,Readiness::Collision);
         let mut held=Vec::with_capacity(3);
         held.push(image(52));
-        reuse_support(&cache,&mut held);
+        reuse_support(&cache, &mut held, false);
         assert_eq!(held.len(),3);
         assert!(cache.reconcile(held).unwrap().is_empty());
         assert!(cache.reconcile([image(50),image(51),image(52)]).unwrap().is_empty());
@@ -257,7 +293,7 @@ mod tests {
         }
         let mut d = Vec::with_capacity(3);
         d.push(support(3));
-        reuse_support(&cache, &mut d);
+        reuse_support(&cache, &mut d, false);
         assert_eq!(d.len(), 3);
         assert!(
             d[1..]
@@ -270,7 +306,7 @@ mod tests {
         assert_eq!(next[0].tile, TileId(3, 0));
         let mut d = Vec::with_capacity(3);
         d.extend([support(3), support(2)]);
-        reuse_support(&cache, &mut d);
+        reuse_support(&cache, &mut d, false);
         assert_eq!(d.len(), 3);
         assert_eq!(d[2].tile, TileId(1, 0));
         assert!(cache.reconcile(d).unwrap().is_empty());
@@ -278,7 +314,7 @@ mod tests {
         let _pressure = cache.reserve_temporary_cpu(1).unwrap();
         let mut d = Vec::with_capacity(3);
         d.push(support(2));
-        reuse_support(&cache, &mut d);
+        reuse_support(&cache, &mut d, false);
         assert_eq!(d.len(), 1);
     }
 
@@ -296,7 +332,7 @@ mod tests {
         let view = Demand { priority: 1, cpu_required: false, gpu_requested: true, ..support(52) };
         let mut rows = vec![support(52), support(51), view];
         let storage = rows.as_ptr();
-        reuse_support(&cache, &mut rows);
+        reuse_support(&cache, &mut rows, false);
         assert_eq!(storage, rows.as_ptr());
         assert_eq!(rows.len(), 3);
         assert!(cache.reconcile_render_union(rows, &[view.tile]).unwrap().is_empty());
@@ -310,7 +346,7 @@ mod tests {
         assert!(!cache.requests().contains(&ticket));
         // A third distinct mandatory owner still displaces idle support.
         let mut rows = vec![support(51), support(52), support(53)];
-        reuse_support(&cache, &mut rows);
+        reuse_support(&cache, &mut rows, false);
         assert_eq!(cache.reconcile(rows).unwrap(), [ticket]);
     }
 
