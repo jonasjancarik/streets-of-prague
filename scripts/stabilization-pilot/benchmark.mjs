@@ -504,8 +504,32 @@ function taxiOwners(ref,samples,folders,first,last){
         h.input_owner===(pad?'pad':'scripted')&&h.world_steps===m.tick&&h.real_frames===frame&&
         (!attempt||same(h,batches[attempt-1].taxiFrame.sync)),
         'unverified taxi input owner at '+m.name);
+      if(m.name==='exit')taxiExit(ref,m,s);
     }
   }
+}
+
+// Equal replay tapes can repeat a manual paid exit. Check the observed
+// transition separately from equality, after preserving the boarding prefix.
+function taxiExit(ref,mark,s){
+  const destination=ref.marks.find(m=>m.name==='destination');
+  const ride=ref.batches.slice(destination.batches,mark.batches);
+  const end=ride.pop(),last=ride.findLast(b=>b.completed===1)?.taxiFrame;
+  const exit=end?.taxiFrame,cmd=ref.inputs[mark.commands-1]?.cmd;
+  assert(!ref.inputs.slice(destination.commands,mark.commands).some(x=>x.cmd.op==='interact')&&
+    cmd?.op==='step'&&cmd.count===1&&cmd.dt===1/60&&same(cmd.input,{})&&
+    end.completed===1&&end.command===mark.commands-1,'manual or unobserved taxi exit');
+  assert(last?.state==='Riding'&&last.actor?.firm==='Zipp'&&same(last.actor.id,ref.receipt.id)&&
+    last.destination===0&&last.destination===ref.receipt.destination&&
+    last.metres===ref.receipt.lastSampleMetres&&last.actor.fare===ref.receipt.paid&&
+    last.sync.real_frames+1===mark.samples,'missing retained terminal ride');
+  assert(exit?.state==='Off'&&exit.actor===null&&exit.note===s.taxi.note&&
+    exit.wallet===s.progress.money&&s.trams.time.real_frames===mark.samples,
+    'detached taxi exit observation');
+  // Use only recorded fields from the completed ride and the full exit mark.
+  const paid=settlement({taxi:{agent:last.actor,metres:last.metres,scale:last.scale,
+    destination:last.destination}},s,last.wallet);
+  assert.equal(paid,ref.receipt.paid,'different retained taxi payment');
 }
 
 // Verify actual independent trial files. A matching public hash or a

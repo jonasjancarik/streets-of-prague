@@ -812,6 +812,8 @@ test('R1192A equal taxi tapes must prove ownership during booking, worker holds 
         ['1-called.json',x=>x.pointer_ui.pressed=true,false,/at called/],
         ['4-seated.json',x=>x.pointer_ui.focused=false,true,/at seated/],
         ['5-destination.json',x=>x.gamepad.using=false,true,/at destination/],
+        ['batch-trace.jsonl',[6927,x=>x.taxiFrame.note='Zipp   50 Kč'],true,/detached taxi exit/],
+        ['batch-trace.jsonl',[6926,x=>x.taxiFrame.actor.final=false],true,/final approach/],
         ['6-exit.json',x=>delete x.replay_checkpoint.input_owner,true,/at exit/]
       ]){
         mock.mock.resetCalls();
@@ -979,4 +981,32 @@ test('R1213A pinandel retains failed outer verdict despite land-only trigger and
     assert.deepEqual(flag.land[0].ticket,{tile:[50,61],generation:75});
     assert.equal(flag.land[0].layer,'ipr_grove');
     assert.match(flag.land[0].error,/stair ground preparation: Limit/);
+  });
+
+test('manual Letná fare is not a destination arrival for either role',
+  {skip:!process.env.SOP_R1214A},()=>{
+    const dir=join(process.env.SOP_R1214A,'letnaretry-1797682297206');
+    const get=k=>JSON.parse(readFileSync(join(dir,k+'.json'),'utf8'));
+    const ride=get('ride'),exit=get('exit'),walk=get('walk');
+    const interactions=readFileSync(join(dir,'timeline.jsonl'),'utf8').trim().split('\n')
+      .map(JSON.parse).filter(x=>x.label==='interact');
+    assert.equal(interactions.at(-1).tick,ride.trams.time.world_steps);
+    assert.deepEqual([ride.taxi.agent.final,ride.taxi.agent.left,ride.taxi.agent.fare],[false,null,45]);
+    assert.equal(exit.taxi.note,'Zipp   45 Kč');
+    assert.equal(exit.trams.time.real_frames-ride.trams.time.real_frames,12);
+    assert.equal(walk.trams.time.real_frames-exit.trams.time.real_frames,120);
+    assert.equal(get('last').progress.money,9955);
+    // The closed receipt has no wallet journal or full continuation tape.
+    // Challenge the independent, otherwise valid synthetic 45 Kč fixture
+    // with each observed disqualifier. Never attach it to the live run.
+    for(const role of ['original','pilot'])for(const [change,reason] of [
+      [f=>Object.assign(f.p.terminal.taxi.agent,{final:ride.taxi.agent.final,left:ride.taxi.agent.left}),/final approach/],
+      [f=>f.p.exit.taxi.note=exit.taxi.note,/Arrived/],
+      [f=>f.commands.splice(9,0,{frames:9,cmd:{op:interactions.at(-1).label}}),/manual taxi exit/]
+    ]){
+      const f=taxiFixture();
+      change(f);
+      assert.throws(()=>journeyStages(k=>k==='bench-wallet'?f.p.history:f.p[k.slice(6)],role,
+        'taxi',f.route,f.tape,f.commands,1),reason);
+    }
   });
