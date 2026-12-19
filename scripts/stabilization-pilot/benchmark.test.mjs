@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { benchmark, spread, checkJourney } from './benchmark.mjs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { benchmark, spread, checkJourney, readAttempt } from './benchmark.mjs';
 
 const H='b'.repeat(64),T='c'.repeat(64);
 function run(runner,pair,journey=50,change={}) {
@@ -134,13 +136,103 @@ test('manual T15 requires five unique close waves, correct payout and reload',()
   }
 });
 
-test('pedestrian navigation needs the selected pin and genuine picked arrival',()=>{
-  const route={name:'Národní',point:[1,2]};
-  const p={selected:{navigation_map:{selected:route},satnav:{plans:1}},
-    walking:{game:{walker:{x:100,y:2}},satnav:{plans:2,goal:route,walking:true,shown:true,arrivals:0}},
-    arrival:{game:{driving:false,walker:{x:1,y:2},boarding:{play:null}},
-      satnav:{arrivals:1,last_arrival:'picked',goal:null}}};
-  assert.deepEqual(checkJourney('foot',p,route).goal,route.point);
-  p.arrival.satnav.last_arrival='nearest_footpath';
-  assert.throws(()=>checkJourney('foot',p,route));
+const route={name:'Národní',point:[1,2],start:'Test'};
+function foot(metres=3) {
+  const pin={name:route.name,point:route.point},pause_menu={scene_epoch:1};
+  const selected={navigation_map:{selected:pin},satnav:{plans:1,arrivals:0},pause_menu,trams:{time:{world_steps:0}}};
+  const walking={game:{driving:false,walker:{x:100,y:2}},pause_menu,trams:{time:{world_steps:0}},
+    satnav:{plans:2,goal:pin,walking:true,shown:true,arrivals:0}};
+  function step(t,x) {
+    return {pause_menu,physics:{scene:{epoch:1,steps:t}},navigation:{revision:7},
+      trams:{time:{world_steps:t,real_frames:t,pending:null}},progress:{clock:133200+t/60},
+      random_streams:{session:{seed:11,state:11,draws:0}},
+      batch:{requested:1,completed:1,dt:1/60,reason:'complete',controls_draws_state:[[{throttle:1},0,11]]},
+      game:{driving:false,paused:false,walker:{x,y:2,flight:null},boarding:{play:null}},
+      satnav:{plans:2,revision:7,walking:true,driving:false,hold:null}};
+  }
+  const previous=step(2,1+metres+.1),arrival=step(3,1+metres);
+  Object.assign(previous.satnav,{arrivals:0,goal:pin,target:{...pin,job:false},station:90,length:100,
+    shown:true,walking_search:false,nearest_path:false,reached:true,pin_distance:metres+.1});
+  Object.assign(arrival.satnav,{arrivals:1,last_arrival:'picked',goal:null,target:null,arrival_notice:null});
+  arrival.batch.post_tick_foot_probes={from:[previous.game.walker.x,2],to:[arrival.game.walker.x,2]};
+  return {selected,walking,previous,arrival};
+}
+test('picked arrival needs the selected pin, live previous line and consecutive settled event',()=>{
+  const p=foot(),proof=checkJourney('foot',p,route);
+  assert.deepEqual(proof.goal,route.point);
+  assert.equal(proof.decision.metres,3);
+  assert.equal(proof.decision.station,90);
+  for(const change of [
+    q=>delete q.previous,q=>q.previous.satnav.goal={name:'other',point:[1,2]},
+    q=>q.previous.satnav.target.job=true,q=>q.previous.satnav.nearest_path=true,
+    q=>delete q.previous.satnav.nearest_path,q=>q.previous.satnav.station=101,
+    q=>q.previous.satnav.pin_distance++,q=>q.previous.satnav.arrivals++,
+    q=>q.arrival.satnav.last_arrival='nearest_footpath',q=>q.arrival.satnav.target=q.previous.satnav.target,
+    q=>q.arrival.satnav.arrival_notice={arrival:'nearest_footpath'},q=>q.arrival.satnav.plans++,
+    q=>q.previous.trams.time.world_steps--,q=>q.previous.batch.completed=0,
+    q=>q.arrival.batch.requested=6,q=>q.arrival.trams.time.pending=3,
+    q=>q.arrival.batch.post_tick_foot_probes.from[0]++,q=>q.arrival.progress.clock++,
+    q=>q.previous.navigation.revision++,q=>q.previous.physics.scene.epoch++,
+    q=>q.arrival.random_streams.session.state++
+  ]) {
+    const q=foot();change(q);
+    assert.throws(()=>checkJourney('foot',q,route),undefined,String(change));
+  }
+  for(const k of ['reached','length','station']){
+    const q=foot(1);
+    q.previous.walk_route={...q.previous.satnav};
+    delete q.previous.satnav[k];
+    assert.throws(()=>checkJourney('foot',q,route),/live arrival inputs/);
+  }
+});
+test('ce295e034 strict distance and remaining station branches use the event position',()=>{
+  for(const [distance,reached,remaining,ok] of [
+    [2.499,false,12,true],[2.5,false,0,false],[2.5,true,11.99,true],
+    [6.999,true,11,true],[7,true,0,false],[3,true,12,false],[3,false,1,false]
+  ]){
+    const p=foot(distance);
+    Object.assign(p.previous.satnav,{reached,station:100-remaining});
+    p.arrival.satnav.arrival_notice={arrival:'picked'};
+    if(ok) assert(checkJourney('foot',p,route).decision);
+    else assert.throws(()=>checkJourney('foot',p,route));
+  }
+});
+test('both final frames must match the effective tape through the actual endpoint',()=>{
+  const p=foot(),tape=Array.from({length:3},()=>[{throttle:1},0,11]);
+  assert(checkJourney('foot',p,route,tape).decision);
+  for(const bad of [tape.slice(1),[...tape,tape[0]],[tape[0],[{},0,11],tape[2]]])
+    assert.throws(()=>checkJourney('foot',p,route,bad),/detached from effective/);
+});
+test('mixed decisions, absent proof, different controls and early aborts cannot shorten foot pairs',()=>{
+  const make=role=>run(role,'walk',50,{scenario:'foot',observedResult:checkJourney('foot',foot(),route)});
+  const compare=change=>benchmark([make('original'),{...make('pilot'),...change}]).scenarios.foot;
+  assert.equal(compare({}).comparablePairs,1);
+  for(const change of [fail,{signature:T},{observedResult:null},
+    {observedResult:checkJourney('foot',foot(2),route)},{completed:false,problems:['missing previous']}]) {
+    const r=compare(change);
+    assert.equal(r.comparablePairs,0);
+    assert.deepEqual(r.cohorts,[]);
+  }
+  const r=compare({completed:false,reportedComplete:true});
+  assert.equal(r.pilot.reportedCompletions,1);
+  assert.equal(r.pilot.unverified,1);
+  assert.equal(r.pilot.verifiedJourneys,0);
+});
+
+const historical=process.env.SOP_R1180A;
+test('historical foot endpoints remain visible without granting comparable journeys',{skip:!historical},()=>{
+  const base=join(historical,'measurement-1797624938095');
+  const specs=JSON.parse(readFileSync(join(base,'plan.json'),'utf8')).attempts;
+  const attempts=specs.filter(x=>['foot2','foot3','foot4'].includes(x.pair)).map(x=>readAttempt(x,base));
+  assert.equal(attempts.length,6);
+  for(const a of attempts) {
+    assert(a.reportedComplete&&!a.completed&&!a.failed);
+    assert.deepEqual(a.reportedArrival,{event:'picked',count:1,verified:false});
+    assert(a.problems.includes('gates: missing previous live foot step'));
+  }
+  const r=benchmark(attempts).scenarios.foot;
+  assert.equal(r.original.unverified,3);
+  assert.equal(r.pilot.unverified,3);
+  assert.equal(r.comparablePairs,0);
+  assert.deepEqual(r.cohorts,[]);
 });

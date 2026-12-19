@@ -5,6 +5,7 @@ import { resolve, join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual as same } from 'node:util';
 import { digest, source, map, classes, unresolved, checkArrival, checkReload, boarding } from './oracle.mjs';
+import { insidePickedRadius } from './foot-checkpoint.mjs';
 import { riding, settlement } from './journeys.mjs';
 import { initialProjection } from './session.mjs';
 import { observeTramShift } from '../rust-tram-shift-check.mjs';
@@ -27,9 +28,58 @@ export function spread(values) {
   return {n:s.length,min:s[0],median:(s[mid]+s[Math.floor((s.length-1)/2)])/2,max:s.at(-1)};
 }
 
+// ce295e034 satnav.ts tests the new position against the retained line,
+// then clears it. Never take station, length or reached from walk_route.
+function footDecision({selected,walking,previous,arrival},route,tape) {
+  assert(previous,'missing previous live foot step');
+  const pin={name:route.name,point:route.point},n=previous.satnav,event=arrival.satnav;
+  const xy=s=>[s.game.walker.x,s.game.walker.y];
+  const distance=s=>Math.hypot(s.game.walker.x-pin.point[0],s.game.walker.y-pin.point[1]);
+  const epoch=selected.pause_menu.scene_epoch,tick=arrival.trams.time.world_steps;
+  assert(Number.isSafeInteger(epoch)&&epoch>0&&Number.isSafeInteger(tick)&&tick>=2);
+  assert(selected.satnav.arrivals===walking.satnav.arrivals&&Number.isSafeInteger(n.arrivals)&&
+    n.arrivals>=0&&n.arrivals===walking.satnav.arrivals,'different arrival counter');
+  assert.deepEqual(n.goal,pin);
+  assert.deepEqual(n.target,{...pin,job:false});
+  assert(n.shown===true&&n.walking_search===false&&n.nearest_path===false&&
+    Number.isSafeInteger(n.plans)&&n.plans>=walking.satnav.plans&&n.plans===event.plans&&
+    Number.isSafeInteger(n.revision)&&n.revision===event.revision&&
+    Number.isFinite(n.pin_distance)&&Math.abs(distance(previous)-n.pin_distance)<1e-8,
+    'missing or changed live walking line');
+  assert(walking.pause_menu.scene_epoch===epoch&&walking.trams.time.world_steps<tick-1&&
+    selected.trams.time.world_steps<=walking.trams.time.world_steps,'different or unordered walking start');
+  const frames=[];
+  for(const [s,t] of [[previous,tick-1],[arrival,tick]]) {
+    const time=s.trams.time,b=s.batch,r=s.random_streams.session;
+    assert(s.pause_menu.scene_epoch===epoch&&s.physics.scene.epoch===epoch&&s.physics.scene.steps===t&&
+      s.navigation.revision===n.revision&&time.world_steps===t&&time.real_frames===t&&time.pending===null&&
+      b?.completed===1&&b.requested===1&&b.reason==='complete'&&b.dt===1/60&&!s.error,
+      'not consecutive settled foot steps');
+    assert(s.game.driving===false&&s.game.paused===false&&s.game.boarding.play===null&&
+      s.game.walker.flight===null&&xy(s).every(Number.isFinite)&&s.satnav.walking===true&&
+      s.satnav.driving===false&&s.satnav.hold===null,'lost pedestrian control');
+    verifySession(r);
+    const frame=b.controls_draws_state?.[0];
+    assert(frame?.[0]&&typeof frame[0]==='object'&&same(b.controls_draws_state,[[frame[0],r.draws,r.state]]),
+      'missing arrival control or RNG');
+    if(tape) assert(tape.length===tick&&same(tape[t-1],frame),'arrival detached from effective tape');
+    frames.push(frame);
+  }
+  assert(Math.abs(arrival.progress.clock-previous.progress.clock-1/60)<1e-8&&
+    frames[1][1]>=frames[0][1],'discontinuous arrival clock or RNG');
+  const probe=arrival.batch.post_tick_foot_probes;
+  assert(same(probe?.from,xy(previous))&&same(probe?.to,xy(arrival)),'detached arrival positions');
+  assert(event.target===null&&event.nearest_path!==true&&
+    (event.arrival_notice===null||event.arrival_notice?.arrival==='picked'),'missing cleared picked event');
+  const metres=distance(arrival);
+  assert(insidePickedRadius(metres,n),'outside live walking arrival predicate');
+  return {epoch,tick,revision:n.revision,plans:n.plans,station:n.station,length:n.length,reached:n.reached,
+    metres,from:xy(previous),to:xy(arrival),clock:arrival.progress.clock,frames:fingerprint(frames)};
+}
+
 // A success flag alone cannot establish equal endpoints. Recheck the relevant
 // assertions against the retained status samples or their verbatim projections.
-export function checkJourney(kind,p,route) {
+export function checkJourney(kind,p,route,tape) {
   assert(p && route,'missing journey evidence');
   if(kind==='taxi') {
     const {called,kerb,approach,seated,choice,terminal,exit,walk}=p;
@@ -92,7 +142,7 @@ export function checkJourney(kind,p,route) {
   assert(!walking.game.driving && walking.satnav.plans>selected.satnav.plans);
   assert(Math.hypot(walking.game.walker.x-route.point[0],walking.game.walker.y-route.point[1])>7);
   checkArrival(arrival,route.point,walking.satnav.arrivals);
-  return {goal:route.point,arrivals:arrival.satnav.arrivals};
+  return {goal:route.point,arrivals:arrival.satnav.arrivals,decision:footDecision(p,route,tape)};
 }
 
 function normalizeTrace(rows) {
@@ -200,7 +250,25 @@ export function readAttempt(spec,base='.') {
   }
   if(r.completed && !outer.error && outer.exit?.code===0 && outer.exit.signal==null &&
     outer.waterSeen===false && !r.failure && !r.receipt?.variant && r.journeyExercised!==false) {
-    const proof=inspect('gates',()=>checkJourney(scenario,evidence.journey,protocol.route));
+    if(scenario==='foot') {
+      const n=evidence.journey?.arrival?.satnav;
+      attempt.reportedArrival={event:n?.last_arrival??null,count:n?.arrivals??null,verified:false};
+    }
+    const proof=inspect('gates',()=>{
+      const journey=evidence.journey;
+      const result=checkJourney(scenario,journey,protocol.route,tape);
+      if(scenario==='foot') {
+        assert(tape?.length&&live?.trams.time.real_frames===0&&live.trams.time.world_steps===0&&
+          live.pause_menu.scene_epoch===result.decision.epoch,'unbound arrival tape or start');
+        if(evidence.trace) assert.equal(realpathSync(resolve(base,evidence.trace)),
+          realpathSync(file('actual-controls.jsonl')),'foreign foot control tape');
+        // Prevent a valid sidecar from supplying another launch's transition.
+        for(const key of ['selected','walking','previous','arrival'])
+          assert(same(journey[key],optional('bench-'+key+'.json')),'different or missing bench-'+key);
+        attempt.reportedArrival.verified=true;
+      }
+      return result;
+    });
     attempt.completed=!!proof;
     if(proof&&tape?.length) attempt.signature=fingerprint({proof,tape});
     if(proof) attempt.observedResult=proof;
@@ -273,11 +341,17 @@ export function benchmark(attempts) {
         if(series.some((a,i)=>i!==a.retry||!ms(a.wallMs))) reasons.push(runner+' incomplete retry ledger');
         const end=series.at(-1);
         if(series.slice(0,-1).some(a=>a.reportedComplete)) reasons.push(runner+' repeated after completion');
-        if(!end.completed||end.problems.length||!end.times) {
+        if(!end.completed||end.failed||end.problems.length||!end.times) {
           reasons.push(runner+' incomplete or excluded');
           continue;
         }
         pair[runner]={...end.times,includingRetries:sum(series.map(a=>a.wallMs))};
+      }
+      if(scenario==='foot'&&pair.original&&pair.pilot) {
+        const [left,right]=runners.map(role=>byId.find(a=>a.runner===role&&a.completed));
+        if(!left?.observedResult?.decision||!right?.observedResult?.decision||
+            !same(left.observedResult,right.observedResult)||!sha(left.signature)||left.signature!==right.signature)
+          reasons.push('different or unverified foot decision or effective tape');
       }
       const originals=byId.filter(a=>a.runner==='original');
       for(const row of originals) {
