@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {lossContact} from './loss-contact.mjs';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
@@ -203,4 +204,45 @@ test('R1215A Letná observed removal precedes tram contact and a confirmed free 
     lossSample(changed,next[1]);
     assert.equal(changed.outcome,unresolved);
     assert(!changed.freeExit&&!changed.paidJourney);
+  });
+
+const solveRoot=process.env.SOP_R1218A;
+test('R1218A same-generation solve proves detachment before the later tram contact',
+  {skip:!solveRoot},()=>{
+    const dir=join(solveRoot,'letnasolve-1797688520892');
+    const r=lossContact(dir);
+    assert.equal(r.issue,undefined);
+    assert.deepEqual(r.detachment,{id,previousSequence:6133,sequence:6134,worldStep:6133,
+      tram:{epoch:1,id:133,part:2},speed:1.3036545988689727,detached:true});
+    assert.equal(r.later.sequence,6137);
+    assert.deepEqual(r.later.tram,r.detachment.tram);
+    assert.equal(r.later.detached,false);
+    assert(r.report.freeExit&&!r.report.paidJourney&&!r.qualification);
+    assert.equal(r.report.outcome,normal);
+    assert.equal(r.cause,unresolved);
+    for(const change of [
+      lines=>lines.filter(x=>!x.includes('"contact_sequence":6134')),
+      lines=>lines.filter(x=>!x.includes('detached: Some(CityActorId { slot: 73,')),
+      ...['cab ownership','cab solve','cab tram'].map(message=>lines=>lines.map(x=>
+        x.includes('"contact_sequence":6134')&&x.includes(message)?x.replace('generation: 2','generation: 3'):x)),
+      lines=>lines.map(x=>x.replace('detached: Some(CityActorId { slot: 73, generation: 2 }',
+        'detached: Some(CityActorId { slot: 73, generation: 3 }')),
+      lines=>lines.map(x=>x.includes('cab tram')?x.replace('"contact_sequence":6134','"contact_sequence":6137'):x)
+    ]){
+      const bad=lossContact(dir,(file,enc)=>{
+        const value=readFileSync(file,enc);
+        return file.endsWith('native.log')?change(value.split('\n')).join('\n'):value;
+      });
+      assert(bad.issue&&bad.detachment===null,String(change));
+      assert(bad.report.freeExit&&!bad.report.paidJourney&&bad.cause===unresolved);
+    }
+  });
+
+test('R1215A later contact alone leaves initial detachment unresolved',
+  {skip:!process.env.SOP_R1215A},()=>{
+    const r=lossContact(join(process.env.SOP_R1215A,'letnaowner-1797684683387'));
+    assert.equal(r.issue,'missing cab solve window');
+    assert.equal(r.detachment,null);
+    assert.equal(r.report.following[0].contacts[0].key.Tram.id,133);
+    assert(r.report.freeExit&&!r.report.paidJourney&&r.cause===unresolved);
   });
