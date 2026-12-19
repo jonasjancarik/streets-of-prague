@@ -98,6 +98,7 @@ fn actual_setts_decode_and_refusal_fit_initial_envelope() {
             .iter()
             .any(|p| p[0] != p[1] && p[1] != p[2])
     );
+    assert!(p.close().chunks_exact(4).any(|p| p[3] < 128));
     let mut bad = MASK.to_vec();
     bad[32] ^= 1;
     let (r, s) = counted(|| a::Prepared::decode(&bad));

@@ -54,7 +54,7 @@ fn fixture() -> Value {
 fn full_cpu_dome_and_fog_inputs_preserve_actual_chrome_source_order() {
     let f = fixture();
     assert_eq!(f["three"], "187");
-    assert_eq!(f["chrome"]["version"]["product"], "Chrome/158.0.8127.89");
+    assert_eq!(f["chrome"]["version"]["product"], "Chrome/159.0.8154.110");
     assert_eq!(f["comparison"]["float32_differences"], 0);
     let cases = f["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 1718);

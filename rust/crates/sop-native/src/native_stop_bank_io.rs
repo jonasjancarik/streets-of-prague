@@ -170,7 +170,7 @@ async fn prepare(
     let icon = native_stop_bank::read_image(&bank, &images, bank.icon, cancel)?;
     let tram = if let Some([far,top]) = bank.tram_shared {
         let raw = assets.read_bounded("lines.json", sop_world::tram_service::READ_LIMIT).await?;
-        anyhow::ensure!(sop_world::asset_hash::sha256(&raw) == sop_world::models::stop_bank::TRAM_CATALOG,
+        anyhow::ensure!(sop_world::asset_hash::sha256(&raw) == sop_world::models::stop_bank::tram_catalog(bank.catalog),
             "tram stop bank and actual track catalogue differ");
         Some([native_stop_bank::read_image(&bank,&images,far,cancel)?,
             native_stop_bank::read_image(&bank,&images,top,cancel)?])

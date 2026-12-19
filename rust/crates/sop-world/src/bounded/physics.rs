@@ -796,11 +796,11 @@ impl World {
             .with_context(|| format!("R1 {name} coverage {i}; prior work={work}"))?;
             let prepare_work=mask.work();
             let color = match *name {
-                "road"|"bed_asphalt" => [98,98,100].map(crate::linear),
-                "sett"|"bed_sett" => [138,132,122].map(crate::linear),
+                "road"|"bed_asphalt" => [122,121,122].map(crate::linear),
+                "sett"|"bed_sett" => [128,123,118].map(crate::linear),
                 "pavement" => [0.43,0.42,0.39],
                 "pavement_asphalt" => [146,144,140].map(crate::linear),
-                "parking"=>[106,105,104].map(crate::linear),
+                "parking"=>[128,127,125].map(crate::linear),
                 "bridge"=>[109,108,106].map(crate::linear),
                 _ => crate::land_use::road_finish(name).map_or([0.30, 0.29, 0.26],|(_,color)|color),
             };
@@ -837,7 +837,7 @@ impl World {
                         out.road.materials.push(crate::MaterialRange{vertices:first..first,family:if sett{crate::MaterialFamily::Setts}else{crate::MaterialFamily::Asphalt}});
                     }
                     for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}
-                    let color=if sett{[138,132,122]}else{[98,98,100]}.map(crate::linear);
+                    let color=if sett{[128,123,118]}else{[122,121,122]}.map(crate::linear);
                     display.render_witness(profile,&mut out.road,t,color,true,Kind::Road,&mut witness,phase.bytes(),scratch,cancel)?;
                     out.road.materials.last_mut().context("street range")?.vertices.end=out.road.vertices.len();
                     Ok(())

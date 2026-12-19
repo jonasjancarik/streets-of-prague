@@ -4,7 +4,10 @@ fn setts_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  let p=vec2(input.world.x,-input.world.z);let pixel=length(fwidth(p));let d=1.-smoothstep(.034,.119,pixel);let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
  let axes=vec2(cos(input.lay),-sin(input.lay));let q=vec2(p.x*axes.x-p.y*axes.y,p.x*axes.y+p.y*axes.x);
  let scan=textureSample(asphalt_scan,asphalt_sampler,q/2.5);var c=input.color*.85;
- if(asphalt_frame.control.y>.5){c=input.color*((scan.r-.5)*1.72+.9);}else if(d>0.){let b=setts_blocks(q);let stone=input.color*(b.y*.4+.8)*(road_noise(p*9.)*.16+.92);c=mix(c,mix(input.color*.5,stone,smoothstep(.004,.02,b.x)),d);}
+ if(asphalt_frame.control.y>.5){c=input.color*((scan.r-.5)*1.72+.9);
+  let jw=road_noise(q*9.+vec2(31.))*.18+.1;
+  c=mix(c,input.color*.32,(1.-smoothstep(jw-.04,jw+.04,scan.a))*.8);
+ }else if(d>0.){let b=setts_blocks(q);let stone=input.color*(b.y*.4+.8)*(road_noise(p*9.)*.16+.92);c=mix(c,mix(input.color*.5,stone,smoothstep(.004,.02,b.x)),d);}
  let broad=road_fbm(p*.2);c*=(broad*.12+.94)*(smoothstep(.5,.68,broad)*.1+.97);
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(asphalt_frame.control.z>.5){c*=(1.-grit.x*.22)*(1.-grit.y*.12*dg);}
  c*=source_ground_relief(p);

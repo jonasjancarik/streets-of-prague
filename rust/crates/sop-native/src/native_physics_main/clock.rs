@@ -53,11 +53,11 @@ impl FixedClock {
             self.dropped += elapsed;
             return Ok(0);
         }
-        self.dropped += elapsed - elapsed.min(0.05);
-        self.left += elapsed.min(0.05);
+        self.dropped += elapsed - elapsed.min(0.15);
+        self.left += elapsed.min(0.15);
         let steps = (self.left / DT).floor() as usize;
         ensure!(
-            steps <= 4 && self.dropped.is_finite(),
+            steps <= 9 && self.dropped.is_finite(),
             "R1 fixed-step scheduler bounds"
         );
         self.left -= steps as f64 * DT;
@@ -135,6 +135,9 @@ mod tests {
         assert_eq!(c.realtime(DT, false)?, 0);
         assert_eq!(c.realtime(DT, false)?, 1);
         assert_eq!(c.realtime(0.05, false)?, 3);
+        // main.ts MAX_FRAME, in native fixed 60 Hz ticks.
+        assert_eq!(c.realtime(0.1, false)?, 6);
+        assert_eq!(c.realtime(1., false)?, 9);
         FixedClock::scripted(DT)?;
         assert!(FixedClock::scripted(0.02).is_err());
         assert_eq!(c.realtime(0., false)?, 0);

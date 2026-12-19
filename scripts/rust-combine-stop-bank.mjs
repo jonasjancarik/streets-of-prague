@@ -14,8 +14,9 @@ function metadata(dir, hash) {
   assert.equal(sha(raw), hash);
   return JSON.parse(raw);
 }
-const b = metadata(bus,'7ad11ceaef6cf4ca139bc53e5c10f8575cb7e9375a8ef85356c2dab3cbd7fbcf');
-const t = metadata(tram,'b9257e889a476ecea708806c8d521524c0106bd6458f1f3859701d7bd594ed2b');
+const current = sha(readFileSync(join(bus,'stop-bank-v2.json'))) === 'ef1568747a62ffaad94584b1d1d441588c8084cc4e41209041daec566f46e85e';
+const b = metadata(bus,current?'ef1568747a62ffaad94584b1d1d441588c8084cc4e41209041daec566f46e85e':'7ad11ceaef6cf4ca139bc53e5c10f8575cb7e9375a8ef85356c2dab3cbd7fbcf');
+const t = metadata(tram,current?'c216cf91a6e694d855b334da428ab536bd0ea529c599e07bd058ef95894f0946':'b9257e889a476ecea708806c8d521524c0106bd6458f1f3859701d7bd594ed2b');
 assert.equal(t.mode,'tram');
 for (const k of ['sources','geometry_sha256','map','version','three','images_file']) assert.deepEqual(t[k], b[k]);
 const {bavail,bsize} = statfsSync(dirname(out));

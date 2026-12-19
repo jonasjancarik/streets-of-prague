@@ -601,6 +601,13 @@ impl World {
             if n>0{world.roofs=world.roofs.append_osm(world.osm_buildings.as_ref().unwrap(),available)?;}
             let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
             let available=limit.checked_sub(held).context("station worker remaining")?;
+            #[cfg(not(target_arch="wasm32"))]
+            if let Some(station)=crate::stations::prepare(&world,available,source_cancel)? {
+                world.building_triangles+=station.vertices.len()/3;
+                physics::append(&mut world.mesh,station,captured,render_profile)?;
+            }
+            let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
+            let available=limit.checked_sub(held).context("stairwell worker remaining")?;
             if let Some(stairs)=crate::models::station_stairwells::prepare(&world,available,source_cancel)?{
                 let n=stairs.frame.vertices.len()+stairs.glass.vertices.len();
                 let room=available.checked_sub(n*std::mem::size_of::<crate::Vertex>()+1024).context("station roof overlap")?;
@@ -1141,8 +1148,8 @@ impl World {
         for tile in &world.tiles {
             for (name, ps) in &tile.metadata.roads {
                 let (color, lift) = match name.as_str() {
-                    "road" => ([98,98,100].map(crate::linear), 0.045),
-                    "sett" => ([138,132,122].map(crate::linear), 0.045),
+                    "road" => ([122,121,122].map(crate::linear), 0.045),
+                    "sett" => ([128,123,118].map(crate::linear), 0.045),
                     "pavement" => ([0.43,0.42,0.39],0.065),
                     "pavement_asphalt" => ([146,144,140].map(crate::linear),0.065),
                     _ => (crate::land_use::road_finish(name).map_or([0.30, 0.29, 0.26],|(_,color)|color), 0.045),
@@ -1210,6 +1217,7 @@ impl World {
             if areas.materials.iter().any(|r|r.family==crate::MaterialFamily::AreaSetts){receipt.square_laying=Some(crate::pavement_laying::prepare_optional_family(&mut areas,world.tiles[0].metadata.r#box,pavement_budget,areas_live,&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()),crate::MaterialFamily::AreaSetts));}
             if mesh.materials.iter().any(|r|r.family==crate::MaterialFamily::PathMosaic){receipt.path_laying=Some(crate::pavement_laying::prepare_optional_family(&mut mesh,world.tiles[0].metadata.r#box,pavement_budget,areas_live,&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()),crate::MaterialFamily::PathMosaic));}
             if mesh.materials.iter().any(|r|r.family==crate::MaterialFamily::Setts){receipt.road_laying=Some(crate::pavement_laying::prepare_optional_family(&mut mesh,world.tiles[0].metadata.r#box,pavement_budget,areas_live,&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()),crate::MaterialFamily::Setts));}
+            if receipt.road_laying.is_some_and(|l|l.error.is_none()){crate::pavement_laying::across_streets(&mut mesh,&world.tiles[0].metadata,&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()))?;}
             ensure!(![receipt.path_laying,receipt.road_laying,receipt.square_laying].into_iter().flatten().any(|r|r.error==Some(crate::pavement_laying::Error::Cancelled)),"paved laying cancelled");
             world.paved=Some(receipt);
             // Areas retain separate semantic materials, so depth policy never
@@ -1240,6 +1248,7 @@ impl World {
                 let mut receipt=world.paved.unwrap_or_default();
                 let laying=crate::pavement_laying::prepare_optional_family(&mut family,world.tiles[0].metadata.r#box,pavement_budget,live, &||source_cancel.is_some_and(|f|f()),crate::MaterialFamily::Setts);
                 ensure!(laying.error!=Some(crate::pavement_laying::Error::Cancelled),"road family laying cancelled");receipt.road_laying=Some(laying);world.paved=Some(receipt);
+                if laying.error.is_none(){crate::pavement_laying::across_streets(&mut family,&world.tiles[0].metadata,&||source_cancel.is_some_and(|c|c()))?;}
             }
             if family.materials.iter().any(|r|r.family==crate::MaterialFamily::Pavement){
                 let laying=crate::pavement_laying::prepare_optional(&mut family,world.tiles[0].metadata.r#box,pavement_budget,live,&||source_cancel.is_some_and(|f|f()));

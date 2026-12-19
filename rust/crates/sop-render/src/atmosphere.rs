@@ -130,7 +130,7 @@ pub fn source_sky(
             && input.eye_reach > 0.,
         "atmosphere requires actual positive height/eyeReach"
     );
-    let (lighting, sun_color) = source_light_parts(input.lighting, light, grade)?;
+    let (lighting, sun_color) = source_light_parts(input.lighting, light, grade, input.rain.max(input.storm))?;
     let w = input.lighting.weather;
     let night = lighting.night;
     let day = 1. - night;
@@ -164,19 +164,19 @@ pub fn source_sky(
     };
     let mut fog_color = before_curve(seen, ex);
     let low = (1. - step(deg, 2., 14.)) * (1. - w.cloud);
-    let look = |day_color, grey, night_color, night_grey, low_color| {
+    let look = |day_color, grey, rain, night_color, night_grey, low_color| {
         let day = mix(
             mix(color(day_color), color(low_color), low * 0.8),
-            color(grey),
+            mix(color(grey), color(rain), input.rain.max(input.storm)),
             w.cloud,
         );
         let night_color = mix(color(night_color), color(night_grey), w.cloud);
         before_curve(mix(day, night_color, night), ex)
     };
-    let zenith = look(0x5783b9, 0x8f979f, 0x070b17, 0x232021, 0x4c6aa6);
-    let horizon = look(0xc1d2df, 0xb4b9bf, 0x1b2132, 0x2c2a2b, 0xecc19a);
-    let cloud_lit = look(0xe9edef, 0xc9ced3, 0x1c2029, 0x3b3533, 0xefcaab);
-    let cloud_base = look(0x95a3b5, 0x8d9399, 0x11141b, 0x2a2625, 0x8f8798);
+    let zenith = look(0x5783b9, 0xc8ccd1, 0x8f979f, 0x070b17, 0x232021, 0x4c6aa6);
+    let horizon = look(0xc1d2df, 0xe0e3e6, 0xb4b9bf, 0x1b2132, 0x2c2a2b, 0xecc19a);
+    let cloud_lit = look(0xe9edef, 0xe2e5e8, 0xc9ced3, 0x1c2029, 0x3b3533, 0xefcaab);
+    let cloud_base = look(0x95a3b5, 0xb3b8be, 0x8d9399, 0x11141b, 0x2a2625, 0x8f8798);
     if input.lighting.street {
         // Actual source aliases its lerp target to the receiver after copy:
         // fog.color.copy(horizon).lerp(fog.color,t). It therefore stays horizon.

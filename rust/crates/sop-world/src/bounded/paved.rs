@@ -155,8 +155,8 @@ fn kind(name: &str) -> Option<([f32; 3], crate::MaterialFamily)> {
     let (c, f) = match name {
         "cover_asphalt" => ([110, 113, 116], AreaAsphalt),
         "square_setts" => ([156, 149, 138], AreaSetts),
-        "square_asphalt" => ([98, 98, 100], AreaAsphalt),
-        "parking" => ([106, 105, 104], AreaAsphalt),
+        "square_asphalt" => ([122,121,122], AreaAsphalt),
+        "parking" => ([128,127,125], AreaAsphalt),
         _ => return None,
     };
     Some((c.map(crate::linear), f))

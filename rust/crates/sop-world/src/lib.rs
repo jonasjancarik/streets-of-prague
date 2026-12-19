@@ -54,6 +54,7 @@ mod map_index_owner;
 pub mod models;
 pub mod mission_places;
 pub mod mapped_fences;
+mod stations;
 pub mod static_tram;
 pub mod metro_markers;
 pub mod metro_network;

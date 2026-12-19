@@ -428,3 +428,56 @@ pub fn sum_bytes(parts: impl IntoIterator<Item = usize>) -> Result<usize, Error>
         .into_iter()
         .try_fold(0usize, |sum, n| sum.checked_add(n).ok_or(Error::Limit))
 }
+
+// src/laying.ts layAlongStreets. Native road meshes have private triangle
+// corners, so adjacent runs can change angle without copying shared vertices.
+pub(crate) fn across_streets(mesh:&mut Mesh, tile:&crate::TileMetadata, cancel:&dyn Fn()->bool) -> anyhow::Result<()> {
+    let segments=tile.drive.iter().filter(|s|!s.bridge&&!s.tunnel).map(|s|s.pts.as_slice())
+        .chain(tile.rails.iter().flatten().filter(|s|s.kind=="tram").map(|s|s.pts.as_slice()));
+    let mut runs=Vec::new();
+    runs.try_reserve_exact(4096)?;
+    let mut work=0;
+    for line in segments {
+        let mut i=0;
+        while i+1<line.len() {
+            if cancel(){anyhow::bail!("street laying cancelled");}
+            let [x,y]=line[i];
+            let mut j=i+1;
+            while j+1<line.len() {
+                let [a,b]=line[j+1];
+                let len=(a-x).hypot(b-y);
+                work+=j-i;
+                if work>100_000 || len<1e-6 || line[i+1..=j].iter().any(|[u,v]|((u-x)*(b-y)-(v-y)*(a-x)).abs()>0.35*len){break;}
+                j+=1;
+            }
+            i=j;
+            let [a,b]=line[j];
+            let len=(a-x).hypot(b-y);
+            if len<0.5 {continue;}
+            let angle=(((b-y).atan2(a-x).to_degrees().rem_euclid(180.).round()+90.)%180.).to_radians() as f32;
+            runs.push((x,y,(a-x)/len,(b-y)/len,len,angle));
+            if runs.len()==4096 {break;}
+        }
+        if runs.len()==4096 {break;}
+    }
+    for range in &mesh.materials {
+        if range.family!=MaterialFamily::Setts {continue;}
+        for tri in mesh.vertices[range.vertices.clone()].chunks_exact_mut(3) {
+            if cancel(){anyhow::bail!("street laying cancelled");}
+            let x=tri.iter().map(|v|v.position[0] as f64).sum::<f64>()/3.;
+            let y=tri.iter().map(|v|-v.position[2] as f64).sum::<f64>()/3.;
+            let mut angle=tri[0].uv[0]+std::f32::consts::FRAC_PI_2;
+            let mut best=18.*18.;
+            work+=runs.len();
+            if work<=10_000_000 {
+                for &(a,b,u,v,len,turn) in &runs {
+                    let s=((x-a)*u+(y-b)*v).clamp(0.,len);
+                    let d=(x-a-u*s).powi(2)+(y-b-v*s).powi(2);
+                    if d<best {best=d; angle=turn;}
+                }
+            }
+            for p in tri {p.uv[0]=angle;}
+        }
+    }
+    Ok(())
+}
