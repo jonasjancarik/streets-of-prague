@@ -236,8 +236,23 @@ impl World {
                 receipt.stats.bytes=crate::pavement_laying::mesh_bytes(&output);
                 return Ok(output);
             }
-            ensure!(ground.vertices.len() <= 262144, "paved ground index bound");
-            let work_cap = parent.map_or(Ok(WORK), |p| p.allowance(b.ground_work))?;
+            // The refinement and physical passes have already been admitted
+            // independently. Only the displayed mask shares the clip budget
+            // with paving. Carry the other charges into land-use accounting
+            // exactly as for an empty paving roster above.
+            let work_cap = if let Some(p) = parent
+                && b.ground_work != crate::ground_work::Profile::Shared
+                && self.display_spacing().is_some()
+            {
+                ensure!(p.physical <= PASS_WORK, "paved physical pass work");
+                let cap = b.ground_work.aggregate(true, p.physical != 0);
+                let total = p.clip.checked_add(p.metadata).context("paved parent overflow")?;
+                let remaining = cap.checked_sub(total).context("paved parent work")?;
+                receipt.stats.detail_work = p.clip.checked_sub(p.mask).context("paved detail passes")?;
+                remaining_work(Some(p.mask)).min(remaining)
+            } else {
+                parent.map_or(Ok(WORK), |p| p.allowance(b.ground_work))?
+            };
             receipt.stats.work_cap = work_cap;
             ensure!(receipt.stats.work < work_cap, "paved source roster work limit");
             let linear = queries == 1 || (queries <= 8 && ground.vertices.len() / 3 > 16384);

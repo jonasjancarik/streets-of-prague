@@ -745,6 +745,14 @@ impl World {
             let surface_picture=road_picture.remaining(raw_road)?.capped(road_phase.bytes().checked_sub(raw_road.checked_add(witness.bytes()).context("road witness seed siblings")?).context("road witness seed phase")?);
             let mut input = Vec::new();
             polygon(p, &mut |t| {
+                // ground.ts polygons sends the original ears to finish. A
+                // separate flat subdivision before masking doubles refinement
+                // on the long, narrow asphalt triangles along the bank.
+                // Keep the physical drape and raised kerb inputs independent.
+                if quality && *name == "pavement_asphalt" {
+                    ensure!(!cancelled(), "ground asphalt cancelled");
+                    return push(&mut input, t.map(|[x,y]| [x,y,0.]));
+                }
                 surface_picture.surface(self,t,0.,cut,cancel,&mut render_work,&mut |mut t| {
                     ensure!(!cancelled(), "R1 road capture cancelled");
                     if !quality&&matches!(*name, "parking" | "sett" | "road" | "trambed" | "bed_sett" | "bed_grass" | "bed_gravel" | "bed_asphalt") {
@@ -975,6 +983,55 @@ mod coverage_tests {
             assert!((h+index.reference()-220.345).abs()<0.0001);
             assert!((w.roofs.at(x,-z)-h).abs()<0.001);
         }
+        Ok(())
+    }
+    #[test]
+    #[cfg(not(target_arch="wasm32"))]
+    #[ignore = "requires the deployed beta map via SOP_ACTUAL_PRAHA"]
+    fn andel_and_letna_terrain_owners() -> Result<()> {
+        let files = Files(std::path::PathBuf::from(std::env::var("SOP_ACTUAL_PRAHA")?));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+        let bins = Arc::new(crate::native_bins::Catalogue::decode(index.clone(),
+            &ready(files.read("street-furniture.json"))?, &ready(files.read("lamps.bin.gz"))?)?);
+        let mut failures = Vec::new();
+        for (id,capture) in [crate::streaming::TileId(50,61),crate::streaming::TileId(58,68)]
+            .into_iter().flat_map(|id| [false,true].map(|capture|(id,capture))) {
+            let mut input = ready(TileBytes::fetch(&files,&index,id))?
+                .with_source_ground()
+                .with_static_tram_request(crate::static_tram::Request::Requested)
+                .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+                .with_roof_clutter(true)
+                .with_standing_request(crate::standing_trees::Request::Requested)
+                .with_land_use_request(crate::land_use::Request::Requested)
+                .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+                .with_ground_relief_request(crate::ground_relief::Request::Requested);
+            ready(input.fetch_shell(&files,&index,crate::building_shell::Request::Requested));
+            ready(input.fetch_ground_relief(&files,&index));
+            ready(input.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false))?;
+            let result = if capture {
+                input.build_r1(index.clone(),Some(sources.clone()),Some(bins.clone()),||false)
+            } else {
+                input.with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::for_facade_cache(false))
+                    .build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(bins.clone()),||false)
+            };
+            match result {
+                Ok(tile) => {
+                    let paved = tile.world.paved.as_ref().context("missing paving")?;
+                    if paved.error.is_some() { failures.push(format!("paving {id:?} capture={capture} {paved:?}")); }
+                    if id == crate::streaming::TileId(50,61) {
+                        assert!(paved.stats.source_triangles > 262144/3);
+                        assert!(paved.stats.triangles > 0);
+                        assert!(paved.stats.work >= 36 * paved.stats.source_triangles as u64);
+                    }
+                    if !matches!(&tile.land_use,Ok(Some(_))) {
+                        failures.push(format!("land {id:?} capture={capture} {:?}",tile.land_use.err()));
+                    }
+                }
+                Err(e) => failures.push(format!("ground {id:?} capture={capture} {e:#}")),
+            }
+        }
+        assert!(failures.is_empty(),"{failures:?}");
         Ok(())
     }
     #[test]

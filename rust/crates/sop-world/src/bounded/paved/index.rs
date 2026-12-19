@@ -30,14 +30,16 @@ impl<'a> Index<'a> {
         linear: bool,
     ) -> Result<Self> {
         let n = ground.vertices.len() / 3;
-        ensure!(n <= 262144 / 3, "paved ground count");
+        // The linear scan borrows the mesh. It allocates no IDs, centres or
+        // nodes, but every triangle still spends validation and query work.
+        ensure!(n <= if linear { u32::MAX as usize } else { 262144 / 3 }, "paved ground count");
         let node_cap = n
             .div_ceil(8)
             .checked_mul(2)
             .context("paved node bound")?
             .max(1);
         ensure!(
-            n * (size_of::<u32>() + size_of::<[f32; 2]>())
+            linear || n * (size_of::<u32>() + size_of::<[f32; 2]>())
                 + node_cap * size_of::<Node>()
                 + size_of::<Self>()
                 <= 2 * 1024 * 1024,
@@ -227,6 +229,28 @@ impl<'a> Index<'a> {
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn dense_linear_scan_spends_work_without_index_storage() -> Result<()> {
+        let mut mesh = Mesh::default();
+        let triangles = 262144 / 3 + 1;
+        for i in 0..triangles {
+            let x = i as f32;
+            mesh.triangle([[x,0.,0.],[x+1.,0.,0.],[x,0.,-1.]],[1.;3]);
+        }
+        let mut work = 0;
+        let index = Index::prepare_for_queries(&mesh,&mut work,WORK,&||false,true)?;
+        assert_eq!(work,24 * triangles);
+        assert_eq!(index.bytes(),size_of::<Index>());
+        let mut hits = Vec::new();
+        let b = [0.2,0.,0.8,0.5];
+        index.query(b,&mut hits,&mut work,&||false)?;
+        assert_eq!(hits,[0]);
+        assert_eq!(work,36 * triangles + 1);
+        assert!(index.query(b,&mut hits,&mut work,&||true).is_err());
+        assert!(Index::prepare_for_queries(&mesh,&mut 0,24 * triangles,&||false,true).is_err());
+        assert!(Index::prepare(&mesh,&mut 0,WORK,&||false).is_err());
+        Ok(())
+    }
     #[test]
     fn single_query_preserves_exact_source_intersection_and_guards()->Result<()>{
         let mut ground=Mesh::default();for x in 0..64{let x=x as f32;ground.triangle([[x,0.,0.],[x+1.,0.,0.],[x,0.,-1.]],[1.;3]);}
