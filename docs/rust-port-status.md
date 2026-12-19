@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R1208 Restore the controller street job card and contextual X prompt (19 Dec 2026)
+
+R1208 restores the idle street work card on gamepad at 640×420 and above and displays contextual X below the scene on foot. The D-pad label uses a drawn right arrow. Preserve row and column mapping through device changes. Source ce295e034 main.ts 4181–85, gamepad.ts 45–53 and missions.ts 699–724. Narrow windows, touch, active jobs and station layouts remain separate. R1206A enpadbase-1797664192609 and cspadbase-1797664248398 reached offers via job action after Újezd Start and Setup, with compact text at both heights. No physical device or new pointer credit.
+
+English and Czech job, pause and map spans round-trip at 640×420, 960×640 and 1440×900. 71 HUD checks and native strict and shared web checks passed. Live bilingual comparison pending.
+
 ## R1207 Record storm, transfer, Arkalycká contact and courier reload evidence (19 Dec 2026)
 
 R1206A 1aaae9a1c binary 0e70c4b5cd6fa2e63ec7317be0ba884692aa78180616d90da2155e4899ba9c3c, exact beta-1fc762a18d6a. L1 malastorm-1797662424730 common overhead interval ticks 7000–11883. R1203A/R1205A/R1206A observations 1611/1463/937, sampled pressure onsets 79/143/0, additional stale results 117/263/0, cancellations 35/38/0 and published replacements 1/0/2. Ended with all 33 collision tiles ready, zero stale or missing. Supports scheduling correction here. Not matched RNG, worker, storm timing or performance evidence.

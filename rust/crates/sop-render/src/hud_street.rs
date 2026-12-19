@@ -161,9 +161,10 @@ pub(super) fn card(
     let (w,h)=(extent.0 as f32,extent.1 as f32);
     if lines.len()!=2+usize::from(trailing) || !(4..=14).contains(&lines.len()) || w<640. || h<420. {return None;}
     let line=|i:usize|lines[i].as_ref();
-    let task=match line(1){
-        ""=>"",
-        "J  look for work"|"J  hledat práci"=>&line(1)[3..],
+    let (key,prefix,task)=match line(1){
+        ""=>("",0,""),
+        "J  look for work"|"J  hledat práci"=>("J",3,&line(1)[3..]),
+        "DPAD>  look for work"|"DPAD>  hledat práci"=>("D-pad",7,&line(1)[7..]),
         _=>return None,
     };
     let (clock,wallet)=line(2).split_once("   ")?;
@@ -181,9 +182,16 @@ pub(super) fn card(
     }else{lines};
     let dy=if speed.is_some(){48.}else{0.};
     let action=line(3);
-    let (verb,hints)=action.rsplit_once("   P ").or_else(||action.rsplit_once("   H "))?;
-    let verb=verb.strip_prefix("E ")?;
-    let controls=if speed.is_some(){action}else{&action[action.len()-hints.len()-2..]};
+    // main.ts shows the same bottom action for the pad. Only the button
+    // changes. Keep the original row and column offsets for pointer input.
+    let (button_key,rest)=action.split_once(' ')?;
+    let split=match button_key {
+        "E" if prefix!=7=>rest.rfind("   P ").or_else(||rest.rfind("   H "))?,
+        "X" if prefix!=3=>rest.rfind("   MENU ")?,
+        _=>return None,
+    };
+    let verb=&rest[..split];
+    let controls=if speed.is_some(){action}else{&rest[split+3..]};
     let save=lines.get(4).map_or("",AsRef::as_ref);
     // Folding controls removes the Ready row. A notice in its place
     // must not be interpreted as a keyboard shortcut.
@@ -193,7 +201,8 @@ pub(super) fn card(
     let face=Font::display(18.);
     let body=Font::body(13.,true);
     let button=Font::body(16.,false);
-    let mut right=34.+(title.width(line(0))+12.+face.width(clock)).max(face.width(wallet)).max(26.+body.width(task));
+    let badge=if prefix==7 {body.width(key).ceil()+28.}else{19.};
+    let mut right=34.+(title.width(line(0))+12.+face.width(clock)).max(face.width(wallet)).max(badge+7.+body.width(task));
     let dial=Font::display(44.);
     if let Some(value)=speed {
         right=right.max(224.).max(40.+dial.width(value)+face.width("km/h"));
@@ -241,10 +250,25 @@ pub(super) fn card(
     p.text(wallet,face,34.,68.+wallet_offset,dim);
     if !task.is_empty() {
     p.rect([34.,80.+task_offset,right-34.,2.],INK,0.15);
-    p.rect([34.,94.+task_offset,19.,17.],INK,0.75);
-    p.text("J",body,40.,106.+task_offset,PAPER);
-    p.text(task,body,60.,106.+task_offset,dim);
-    advances[1][..3].copy_from_slice(&[18,4,4]);
+    p.rect([34.,94.+task_offset,badge,17.],INK,0.75);
+    p.text(key,body,40.,106.+task_offset,PAPER);
+    if prefix==7 {
+        // gamepad.ts uses a right arrow. The atlas has the up arrow
+        // for navigation but no horizontal arrow glyph.
+        let x=34.+badge-17.;
+        let y=102.+task_offset;
+        p.rect([x,y-1.,7.,2.],PAPER,1.);
+        super::board::triangle(&mut p,[[x+6.,y-4.],[x+12.,y],[x+6.,y+4.]],PAPER);
+    }
+    p.text(task,body,41.+badge,106.+task_offset,dim);
+    if prefix==3 {
+        advances[1][..3].copy_from_slice(&[18,4,4]);
+    } else {
+        let width=(badge+7.) as usize;
+        for (i,col) in advances[1][..prefix].iter_mut().enumerate() {
+            *col=(width*(i+1)/prefix-width*i/prefix) as u8;
+        }
+    }
     }
     let measure=|text:&str,dst:&mut [u8]| {
         let mut x=0f32;
@@ -254,7 +278,7 @@ pub(super) fn card(
             *a=(x.round()-from) as u8;
         }
     };
-    measure(task,&mut advances[1][3..]);
+    measure(task,&mut advances[1][prefix..]);
     for (i,widths) in advances.iter_mut().enumerate().take(lines.len()).skip(5){
         let mut y=134.+task_offset+20.*(i-5) as f32;
         let text=line(i);
@@ -319,7 +343,7 @@ pub(super) fn card(
         p.rect([x+4.,y+4.,pw,44.],[0.002;3],1.);
         p.rect([x,y,pw,44.],PAPER,1.);
         p.rect([x+8.,y+7.,30.,30.],INK,1.);
-        p.text("E",title,x+18.,y+26.,PAPER);
+        p.text(button_key,title,x+18.,y+26.,PAPER);
         p.text(verb,button,x+44.,y+26.,INK);
     }
     let mut bounds=[[0.;4];2];
@@ -423,6 +447,31 @@ mod tests {
                 let [l,t,r,b]=layout.span_rect(row,col,col+1).unwrap();
                 assert!(t>540. && r<=960. && b<=640.);
                 assert_eq!(layout.cell_at((l+r)*0.5,(t+b)*0.5),Some((row,col)));
+            }
+        }
+    }
+
+    #[test]
+    fn pad_job_and_menu_keep_published_columns_across_device_changes() {
+        let mut s=State::new();
+        for (job,controls,save) in [
+            ("DPAD>  look for work","X GET IN   MENU PAUSE   THEN X HELP","MENU SAVE MENU>L3 MAP"),
+            ("J  hledat práci","E NASTOUPIT   P PAUZA   F1 NÁPOVĚDA   H SKRÝT","F5 ULOŽIT   N MAPA"),
+            ("DPAD>  hledat práci","X NASTOUPIT   MENU PAUZA   PAK X NÁPOVĚDA","MENU ULOŽIT MENU>L3 MAPA"),
+        ] {
+            for (w,h) in [(640,420),(960,640),(1440,900)] {
+                s.stage_street(3,0);
+                s.update_gameplay("ÚJEZD",&[job,"ÚT 13:16   10 000 Kč",controls,save],w,h,true).unwrap();
+                let layout=s.layout().unwrap();
+                let pad=controls.starts_with("X ");
+                for (row,line,key) in [(1,job,"  "),(3,controls,if pad{"MENU"}else{"P PAUZA"}),
+                    (4,save,if pad{"MENU>L3"}else{"N MAPA"})] {
+                    let col=line.split_once(key).unwrap().0.chars().count();
+                    let [l,t,r,b]=layout.span_rect(row,col,col+1).unwrap();
+                    assert!(r<=f64::from(w)&&b<=f64::from(h));
+                    if row==1 { assert_eq!(t,92.); } else { assert!(t>=f64::from(h)-68.); }
+                    assert_eq!(layout.cell_at((l+r)*0.5,(t+b)*0.5),Some((row,col)));
+                }
             }
         }
     }
