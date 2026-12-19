@@ -41,6 +41,8 @@ impl Panel {
         [46., y, 314., y + h]
     }
     pub(super) fn rect(self, row: usize) -> Option<[f64; 4]> {
+        // An empty ride has no actions. Like the firm menu it has half == 0.
+        if self.count == 0 { return None; }
         let i = row.checked_sub(usize::from(self.header))?;
         match (self.half, i) {
             (0, 0) => Some([
@@ -157,7 +159,7 @@ pub(super) fn paint(
 ) -> Option<Panel> {
     let [day, hour, minute] = data.time?;
     // The 312px card starts at x=16 and its shadow ends at x=332.
-    if extent.0 < 332 || lines.len() < 4 {
+    if extent.0 < 332 || lines.len() < 2 {
         return None;
     }
     let header = usize::from(!lines[0].as_ref().starts_with("TAXI   "));
@@ -166,10 +168,27 @@ pub(super) fn paint(
     let (money, tail) = text.split_once("   ")?;
     let riding = tail.contains(" KM/H   ");
     let cs = tail.ends_with("Zavřít") || tail.contains("Taxametr");
-    let display = Font::display(22.);
-    if display.width(title) > 202. {
-        return None;
-    }
+    let face = Font::display(18.);
+    let days = if cs {
+        ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
+    } else {
+        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    };
+    let label = days[usize::from(day)];
+    let clock = [
+        b' ', b'0' + hour / 10, b'0' + hour % 10,
+        b':', b'0' + minute / 10, b'0' + minute % 10,
+    ].map(char::from);
+    let clock_x = 314. - face.width(label)
+        - clock.iter().map(|&c| face.advance(c)).sum::<f32>();
+    // Keep an eight-pixel gap. A long street can use the whole first line
+    // when the clock fits beside the wallet on the second.
+    let room = clock_x - 34. - 8.;
+    let shift_clock = Font::display(18.).width(title) > room && face.width(money) <= room;
+    let title_room = if shift_clock { 280. } else { room };
+    let display = (16..=22).rev()
+        .map(|px| Font::display(px as f32))
+        .find(|font| font.width(title) <= title_room)?;
     let body = Font::body(13., true);
     let mut panel = Panel {
         header: header as u8,
@@ -186,7 +205,7 @@ pub(super) fn paint(
     let mut status = [""; 3];
     if riding {
         let half = lines.len().checked_sub(header + 2)?;
-        if !(1..=5).contains(&half) {
+        if half > 5 {
             return None;
         }
         panel.half = half as u8;
@@ -196,8 +215,8 @@ pub(super) fn paint(
         let instruction = lines[header + 1].as_ref();
         let mut parts = instruction.split("   ");
         let goal = parts.next()?;
-        let _controls = parts.next()?;
-        status = [meter, goal, parts.next().unwrap_or("")];
+        let controls = parts.next()?;
+        status = [meter, if half == 0 { controls } else { goal }, parts.next().unwrap_or("")];
         subtitle = [
             firm,
             if cs { ": kam pojedeme?" } else { ": where to?" },
@@ -298,32 +317,11 @@ pub(super) fn paint(
     p.rect([16., 16., 312., height], PAPER, 0.8);
     p.rect([16., 16., 4., height], [0.57758, 0.01764, 0.01229], 1.);
     p.text(title, display, 34., 43., INK);
-    let face = Font::display(18.);
-    let days = if cs {
-        ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
-    } else {
-        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    };
-    let label = days[usize::from(day)];
     let dim = [0.54, 0.50, 0.43];
-    let mut x = p.text(
-        label,
-        face,
-        314. - face.width(label) - face.width(" 00:00"),
-        43.,
-        dim,
-    );
-    for c in [
-        b' ',
-        b'0' + hour / 10,
-        b'0' + hour % 10,
-        b':',
-        b'0' + minute / 10,
-        b'0' + minute % 10,
-    ]
-    .map(char::from)
-    {
-        face.draw(p.out, extent, c, [x, 43.], dim);
+    let clock_y = if shift_clock { 68. } else { 43. };
+    let mut x = p.text(label, face, clock_x, clock_y, dim);
+    for c in clock {
+        face.draw(p.out, extent, c, [x, clock_y], dim);
         x += face.advance(c);
     }
     p.text(money, face, 34., 68., dim);
@@ -344,7 +342,9 @@ pub(super) fn paint(
         p.text(status[2], Font::body(13., false), 154., 89., INK);
         p.text(status[1], body, 34., 109., INK);
     }
-    p.rect([34., panel.top, 3., panel.bottom() - panel.top], INK, 0.25);
+    if panel.count > 0 {
+        p.rect([34., panel.top, 3., panel.bottom() - panel.top], INK, 0.25);
+    }
     for (i, item) in items[..usize::from(panel.count)].iter().enumerate() {
         let [l, t, r, b] = panel.button(i).map(|x| x as f32);
         if item.destination {
@@ -441,6 +441,68 @@ fn portrait_firm_buttons_keep_close_and_wrapped_row_targets() {
                 assert_eq!(layout.cell_at(l, t), Some((row, 0)));
                 assert_eq!(layout.cell_at(r-1., b-1.), Some((row, 0)));
                 assert_eq!(layout.cell_at(r, t), None);
+            }
+        }
+    }
+}
+
+#[test]
+fn ride_targets_follow_compact_slots_with_or_without_a_heading() {
+    for extent in [(360, 640), (480, 800), (960, 640)] {
+        for cs in [false, true] {
+            for n in [0usize, 1, 3, 9, 10] {
+                for title in ["", "Náměstí Jiřího z Poděbrad", "Náměstí Františka Palackého v Praze"] {
+                    let mut rows = Vec::new();
+                    if !title.is_empty() { rows.push(title.to_owned()); }
+                    let header = rows.len();
+                    rows.push(if cs {
+                        "TAXI   9 955 Kč   Zipp   12 KM/H   Taxametr 45 Kč   X Vystoupit"
+                    } else {
+                        "TAXI   9,955 Kč   Zipp   12 KM/H   Meter 45 Kč   E Get out"
+                    }.to_owned());
+                    rows.push(match (cs, n) {
+                        (true, 0) => "Kam pojedeme?   Žádné cíle na mapě",
+                        (false, 0) => "Where to?   No destinations on this map",
+                        (true, _) => "Kam pojedeme?   D-PAD  A",
+                        (false, _) => "Where to?   UP/DOWN  SPACE",
+                    }.to_owned());
+
+                    let half = n.div_ceil(2);
+                    for row in 0..half {
+                        let mut line = String::new();
+                        for i in [row, row + half] {
+                            if i >= n { break; }
+                            let name = if cs { "Staroměstské náměstí" } else { "Old Town Square" };
+                            let key = if cs { ' ' } else { char::from(b'0' + ((i+1)%10) as u8) };
+                            line.push_str(&format!("  {key}  {name:<20}"));
+                        }
+                        rows.push(line);
+                    }
+                    let mut marks = DepartureBadges::taxi();
+                    if n > 0 {
+                        marks.cursor(2, 0, 25);
+                        marks.taxi_place(2 + (n-1)%half, 25*((n-1)/half), 25);
+                    }
+                    let panel = paint(&mut Vec::new(), extent, &rows,
+                        marks.clock(2, 13, 45).for_rows(2 + half)).unwrap();
+                    assert_eq!(usize::from(panel.count), n);
+                    assert!(panel.bottom() + 48. <= extent.1 as f32);
+                    assert_eq!(panel.rect(header), None);
+                    assert_eq!(panel.span(header, 0, 1), None);
+                    assert_eq!(panel.hit(190., 91.), None);
+                    for i in 0..n {
+                        let row = header + 2 + i%half;
+                        let col = 25*(i/half);
+                        let [l,t,r,b] = panel.span(row, col, col+1).unwrap();
+                        assert_eq!(panel.hit(l, t), Some((row,col)));
+                        assert_eq!(panel.hit(r-1., b-1.), Some((row,col)));
+                        assert!(r <= extent.0 as f64 && b <= extent.1 as f64);
+                    }
+                    if n%2 == 1 {
+                        assert_eq!(panel.span(header + 1 + half, 25, 26), None);
+                    }
+                    assert_eq!(panel.hit(62., panel.bottom() as f64), None);
+                }
             }
         }
     }
