@@ -86,6 +86,41 @@ export function freshRoute(s,response) {
     reached:route.reached,nearest:route.nearest_path,digest:digest(route)};
 }
 
+// The native observer appends a query to the completed Step itself. Both files
+// must contain that same reply. A separate WalkRoute command is a different proof.
+export function junctionQuery(s,response,tape,before,actual,args,retained) {
+  const atQuery=settled(s,164,tape);
+  const n=livePin(s,before);
+  assert.equal(n.revision,retained.revision,'retained revision changed');
+  const steps=actual.filter(x=>x.cmd.op==='step'&&x.completed===1&&x.tick===164);
+  const [step]=steps;
+  assert(steps.length===1&&step.frames===164&&step.epoch===tape.epoch,'missing unique t164 step');
+  assert.deepEqual(step.cmd,tape.commands[atQuery.command].cmd);
+  const queries=actual.filter(x=>x.diagnostic==='junction-164-fresh');
+  assert(!actual.some(x=>x.tick===164&&x.cmd.op==='walk_route'&&!queries.includes(x)),
+    'extra t164 route command');
+  const flag='--test-walk-query-step';
+  const options=args.filter(x=>x===flag||x.startsWith(flag+'='));
+  if(options.length) {
+    assert.deepEqual(options,[flag]);
+    assert.equal(args[args.indexOf(flag)+1],'164','wrong observer step');
+    assert(!queries.length,'duplicate explicit diagnostic');
+    assert.deepEqual(s.replay_walk_query,{world_steps:164,epoch:tape.epoch,x:pin.point[0],y:pin.point[1]});
+    assert(same(s,response),'detached t164 response');
+    assert(s.walk_route&&Number.isFinite(s.walk_route.length)&&s.walk_route.length>=0&&
+      s.walk_route.stations.every((x,i,a)=>Number.isFinite(x)&&(i?x>=a[i-1]:x===0))&&
+      s.walk_route.stations.at(-1)===s.walk_route.length,'invalid fresh stations');
+  } else {
+    assert(!('replay_walk_query' in s)&&!('walk_route' in s)&&!('replay_walk_query' in response),
+      'unexpected inline diagnostic');
+    const [query]=queries;
+    assert(queries.length===1&&query.tick===164&&query.frames===164&&query.epoch===tape.epoch&&
+      actual[actual.indexOf(step)+1]===query,'missing immediate t164 diagnostic');
+    assert.deepEqual(query.cmd,{op:'walk_route',x:pin.point[0],y:pin.point[1]});
+  }
+  return {...freshRoute(s,response),method:options.length?'step':'explicit',atQuery};
+}
+
 // ce295e034 satnav.ts tests the previous line station against this frame's
 // player position before dropping the line. Never use walk_route here.
 export function insidePickedRadius(metres,{station,length,reached}) {
@@ -328,17 +363,17 @@ export function diagnoseFoot(dir,read=readFile) {
     const retained=routes.findLast(x=>x.tick<160);
     assert(retained,'missing pre-junction route');
     report.preJunction=junctionProof(json('junction-160'),tape,retained,before);
-    if(diagnostic.length) {
-      const [query]=diagnostic;
-      assert(diagnostic.length===1&&query.tick===164&&query.frames===164&&query.epoch===tape.epoch);
-      assert.deepEqual(query.cmd,{op:'walk_route',x:pin.point[0],y:pin.point[1]});
-      const at=actual.indexOf(query),step=actual[at-1];
-      assert(step.cmd.op==='step'&&step.tick===164&&step.completed===1,'query not immediately after t164');
-      const s=json('junction-164');
-      const atQuery=settled(s,164,tape);
-      livePin(s,before);
-      report.freshJunctionRoute={...freshRoute(s,json('junction-164-fresh')),atQuery};
-    } else report.freshJunctionRoute='unobserved';
+    const args=json('owner').args,s=json('junction-164');
+    let response;
+    try { response=json('junction-164-fresh'); }
+    catch(error) {
+      // Older obstructed attempts had no diagnostic. They can never prove arrival.
+      if(error.code!=='ENOENT'||result.completed||diagnostic.length||'walk_route' in s||
+        'replay_walk_query' in s||args.some(x=>x.startsWith('--test-walk-query-step'))) throw error;
+    }
+    assert(!routes.some(x=>x.tick>=160&&x.tick<164),'steering route changed before query');
+    report.freshJunctionRoute=response===undefined?'unobserved':
+      junctionQuery(s,response,tape,before,actual,args,retained);
   }
   if(result.completed) {
     assert(result.journeyExercised&&!result.gaps.length);

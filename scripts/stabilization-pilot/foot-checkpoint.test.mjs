@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {diagnoseFoot,blockedSegment,pickedArrival,insidePickedRadius,
-  junctionProof,freshRoute,arrivalTransition,compareFoot,compareFootTapes,distinctFootLaunches} from './foot-checkpoint.mjs';
+  junctionProof,junctionQuery,freshRoute,arrivalTransition,compareFoot,compareFootTapes,distinctFootLaunches} from './foot-checkpoint.mjs';
 
 const root=process.env.SOP_R1192A,old=process.env.SOP_R1180A,aligned=process.env.SOP_R1187A;
 const gate=()=>join(root,'footgatecontrol-1797639576152');
@@ -285,4 +285,62 @@ test('R1192A first retained attempt precedes the first frame',{skip:!root},()=>{
   assert.throws(()=>compareFootTapes(a,b),({divergence:d})=>
     d.stage==='walk'&&d.attempt===0&&d.frame===0&&d.command===8);
   assert.throws(()=>compareFootTapes(a,a),/deep-equal/); // blocked receipt has no arrival or end
+});
+
+const control=process.env.SOP_FOOT_JUNCTION;
+test('R1194A explicit response changed tram pictures at t164',{skip:!control},()=>{
+  assert.throws(()=>diagnoseFoot(control),error=>error.actual?.groups?.tram!==error.expected?.groups?.tram);
+});
+
+test('same-step and explicit t164 proofs require their own command and state evidence',{skip:!control},()=>{
+  const read=name=>JSON.parse(readFileSync(join(control,name+'.json'),'utf8'));
+  const load=name=>lines(control,'trial/'+name);
+  const step=read('junction-164'),fresh=read('junction-164-fresh');
+  const actual=lines(control,'actual-commands'),args=read('owner').args;
+  const tape={commands:load('commands'),batches:load('batch-trace'),samples:load('source'),
+    effective:load('effective'),epoch:step.replay_checkpoint.epoch};
+  const retained=load('routes')[0].route;
+  // Synthetic positive controls only. Never replace the historical rejected reply.
+  const reply={...step,walk_route:fresh.walk_route};
+  const explicit=(a,r=reply)=>junctionQuery(step,r,tape,0,a,args,retained);
+  assert.equal(explicit(actual).method,'explicit');
+  const commands=actual.filter(x=>!x.diagnostic);
+  assert.throws(()=>explicit(commands));
+  assert.throws(()=>explicit([...actual,actual.find(x=>x.diagnostic)]));
+  assert.throws(()=>explicit(actual,{...reply,replay_walk_query:null}));
+  const observed={...reply,replay_walk_query:{world_steps:164,epoch:tape.epoch,x:-4398.8,y:1187.7}};
+  const flags=[...args,'--test-walk-query-step','164'];
+  const check=(s,r=s,a=commands,options=flags)=>junctionQuery(s,r,tape,0,a,options,retained);
+  const fixture=path=>{
+    if(path.endsWith('owner.json')) return JSON.stringify({...read('owner'),args:flags});
+    if(path.endsWith('actual-commands.jsonl')) return commands.map(x=>JSON.stringify(x)).join('\n');
+    if(path.endsWith('junction-164.json')||path.endsWith('junction-164-fresh.json')) return JSON.stringify(observed);
+    return readFileSync(path,'utf8');
+  };
+  const report=diagnoseFoot(control,fixture);
+  assert(!report.arrived&&report.routes.length===1&&report.routes[0].tick===0);
+  assert.equal(report.freshJunctionRoute.method,'step');
+  assert.equal(report.postTick.finalTick,405);
+  const extra={...actual.find(x=>x.diagnostic)};
+  delete extra.diagnostic;
+  assert.throws(()=>check(observed,observed,[...commands,extra]),/extra t164/);
+  const proof=check(observed,structuredClone(observed));
+  assert.equal(proof.method,'step');
+  assert.equal(proof.atQuery.tick,164);
+  assert.throws(()=>check(observed,observed,actual),/duplicate/);
+  assert.throws(()=>check(observed,observed,commands,args));
+  assert.throws(()=>check(observed,observed,commands,[...flags,...flags]));
+  assert.throws(()=>check(observed,reply),/detached/);
+  assert.throws(()=>check(observed,{...observed,frames:0}),/detached/);
+  const done=commands.find(x=>x.tick===164&&x.completed===1);
+  assert.throws(()=>check(observed,observed,[...commands,done]));
+  for(const change of [
+    s=>delete s.replay_walk_query,s=>delete s.walk_route,s=>s.replay_walk_query.epoch++,
+    s=>s.replay_walk_query.world_steps--,s=>s.replay_walk_query.x++,s=>s.replay_walk_query.y++,
+    s=>s.batch.completed=0,s=>s.batch.controls_draws_state[0][1]++,s=>s.walk_route.goal.x++,
+    s=>s.walk_route.stations[0]=null,s=>s.walk_route.from.y++,s=>s.walk_route.revision++
+  ]) {
+    const bad=structuredClone(observed);change(bad);
+    assert.throws(()=>check(bad));
+  }
 });
