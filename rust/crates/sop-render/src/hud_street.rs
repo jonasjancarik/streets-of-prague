@@ -351,7 +351,7 @@ pub(super) fn card(
     }
     let mut bounds=[[0.;4];2];
     let status=!matches!(save,""|"MENU SAVE"|"MENU SAVE MENU>L3 MAP"|"MENU ULOŽIT"|"MENU ULOŽIT MENU>L3 MAPA");
-    let guided=button_key=="X" && prefix==7 && guide.is_some_and(|g|
+    let guided=button_key=="X" && matches!(prefix,0|7) && guide.is_some_and(|g|
         g.paint(&mut p,right,if prompt {pw}else{0.},if status {body.width(save)}else{0.}));
     let top=h-if save.is_empty(){44.}else{68.};
     for (i,text) in [controls,save].into_iter().enumerate(){
@@ -453,6 +453,63 @@ mod tests {
                 let [l,t,r,b]=layout.span_rect(row,col,col+1).unwrap();
                 assert!(t>540. && r<=960. && b<=640.);
                 assert_eq!(layout.cell_at((l+r)*0.5,(t+b)*0.5),Some((row,col)));
+            }
+        }
+    }
+
+    // The host reserves the empty task slot above the real street suffix.
+    #[test]
+    fn pad_without_job_hides_only_replaced_shortcuts() {
+        for (cs,clock,action,ready,saved,failed) in [
+            (false,"SAT 07:56   10,000 Kč","X GET IN   MENU PAUSE   THEN X HELP",
+                "MENU SAVE MENU>L3 MAP","SAVED   MENU SAVE AGAIN MENU>L3 MAP","SAVE FAILED   MENU RETRY MENU>L3 MAP"),
+            (true,"ÚT 13:16   10 000 Kč   47 KM/H","X VYSTOUPIT   MENU PAUZA   PAK X NÁPOVĚDA",
+                "MENU ULOŽIT MENU>L3 MAPA","ULOŽENO   MENU ZNOVU ULOŽIT MENU>L3 MAPA","ULOŽENÍ SELHALO   MENU ZKUSIT ZNOVU MENU>L3 MAPA"),
+        ] {
+            let mut s=State::new();
+            for save in [saved,failed,ready] {
+                s.stage_street(3,0);
+                s.stage_pad_guide(clock.ends_with("KM/H"),true,false,cs);
+                s.update_gameplay("ÚJEZD",&["",clock,action,save],1280,900,false).unwrap();
+                let l=s.layout().unwrap();
+                assert!(l.row_rect(1).is_none() && l.row_rect(3).is_none());
+                assert!(l.row_rect(2).is_some());
+                assert_eq!(l.cell_at(52.,102.),None);
+                assert_eq!(l.cell_at(1240.,842.),None);
+                if save==ready {
+                    assert!(l.row_rect(4).is_none());
+                    assert_eq!(l.cell_at(1240.,866.),None);
+                } else {
+                    let col=save.split_once("MENU>L3").unwrap().0.chars().count();
+                    let [a,t,b,u]=l.span_rect(4,col,col+1).unwrap();
+                    assert_eq!(t,856.);
+                    assert_eq!(l.cell_at((a+b)*0.5,(t+u)*0.5),Some((4,col)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_task_pad_falls_back_when_prompt_or_viewport_needs_space() {
+        let mut s=State::new();
+        let interact="X AKCE   MENU PAUZA   PAK X NÁPOVĚDA";
+        let board="X NASTOUPIT   MENU PAUZA   PAK X NÁPOVĚDA";
+        for (w,h,action,compact) in [
+            (700,900,interact,false),(700,900,board,true),(1280,900,board,false),
+            (640,900,interact,true),(1280,420,interact,true),
+        ] {
+            s.stage_street(3,0);
+            s.stage_pad_guide(false,false,false,true);
+            s.update_gameplay("ÚJEZD",&["","ÚT 13:16   10 000 Kč",action,"MENU ULOŽIT MENU>L3 MAPA"],w,h,false).unwrap();
+            let l=s.layout().unwrap();
+            assert!(l.row_rect(1).is_none());
+            assert_eq!(l.row_rect(3).is_some(),compact);
+            assert_eq!(l.row_rect(4).is_some(),compact);
+            if compact {
+                let col=action.split_once("MENU").unwrap().0.chars().count();
+                let [a,t,b,u]=l.span_rect(3,col,col+1).unwrap();
+                assert_eq!(t,f64::from(h)-68.);
+                assert_eq!(l.cell_at((a+b)*0.5,(t+u)*0.5),Some((3,col)));
             }
         }
     }
