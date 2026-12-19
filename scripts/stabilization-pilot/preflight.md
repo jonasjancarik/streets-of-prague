@@ -1,36 +1,118 @@
-# Offline comparison preflight
+# Paired pilot readiness
 
-Use Node 24 from the repository root. Read only frozen files and finished
-receipts. Keep all output in a fresh evidence directory. These commands do
-not start the player or write files. Success is diagnostic only.
+**No matched timing pairs yet.** Re-reading the 27 R1180A attempts in
+`measurement-1797624938095/plan.json` retains 14 failures and 13 reported
+completions. All 21 available monitor starts agree with their own runner’s
+actor inventory. That says nothing about agreement between the two runs.
 
-## Check the retained report
+Freeze TypeScript `ce295e034`, deployed `beta-1fc762a18d6a`, seed 11 and the
+same native build, actors, route, deadlines, captures and assertions for
+both roles. Keep the original runners intact. This covers
+the local `.codex-attachments/bench-monitor.mjs`, `bench-pref-monitor.mjs`
+and `bench-junction-monitor.mjs` sources inspected for this handoff. Their
+stage capture logic agrees. Archive the actual sources and hashes for each
+new pair. Historical receipts may predate those sources.
+
+## Integration priorities
+
+Stage names denote full `bench-<name>.json` observations in each
+attempt directory. The monitor writes these from `record(cmd,s)` immediately
+after the wrapper’s `ownedCommand`. The offline adapters read and validate
+them. Missing stages stay unverified.
+
+### 1. Zipp passenger trip needs native payment evidence
+
+The monitor emits `called`, `kerb`, `approach`, `seated`, `choice`,
+`terminal`, `exit` and `walk` when observed. Neither role emits
+`bench-wallet.json`. All five reported Platnéřská completions lack it.
+On `49d987a06`, controls and RNG alone cannot prove each transaction.
+The `platner2` pair also differed in initial scene and instrumentation hash.
+
+- Record actual wallet mutations in `money.rs` at the balance changes in
+  `Wallet::take_with` and `give_with`, including the taxi debit from
+  `native_taxi.rs`. Under opt-in tracing, attach ordered changes and state
+  to each completed external frame alongside `controls_draws_state` in
+  `main.rs::scripted_steps`. Preserve all internal world steps in order.
+  A final batch balance cannot reveal a refund and recharge.
+- In the monitor’s step and pad-step branch, retain one row per completed
+  frame from 1 through `walk`. Write the array once as `bench-wallet.json`.
+  [paymentHistory](benchmark.mjs) needs
+  `{frame,epoch,tick,rng,money,phase,destination,metres,id,changes}`.
+  Use actual world tick, session RNG, cab slot/generation or null, and
+  `changes: []` only for observed quiet frames. Zero-completion holds stay
+  on the command tape. Keep the wallet file beside the receipt after adapt.
+- Match the pickup edge/station, same cab, destination 0 and final approach.
+  The last Riding step and automatic Off step must be adjacent, one world
+  tick apart, with a neutral single 1/60 s exit step. Require one
+  `{kind:"taxi",delta:-paid}` and unchanged balance for at least 120 more
+  frames. In `src/taxi.ts`, Zipp charges `round((45 + 24 * metres/1000)/5)*5`
+  Kč. Accident `leave(false)`, cancellation and manual exit cannot qualify.
+
+### 2. Manual T15 needs monitor transitions
+
+The monitor emits `driver`, `active`, `saved` and `reloaded` conditionally.
+R1180A tram3 original has all four but lacks the following observations.
+Extend the tram branch of `record` for both roles using returned states.
+
+- Save `boardable` from the last settled T15 step before `interact` and
+  `passenger` from the ridden, non-driving step before `tram/takeover`.
+  Bind the same vehicle, numeric line index, driver and mission run through
+  `mission/job` and five manual `tram/doors` commands.
+- Capture `open-1` through `open-5` on completed steps with both passenger
+  doors and shift open. Capture `stop-1` through `stop-5` on settled closures
+  at those same stops. Preserve manual throttle between stops. If a batch
+  hides an entire wave, the missing transition remains unverified.
+  `src/jobs.ts` and `src/missions.ts::serve` award 60 + 6 × (on + off) Kč
+  per credited closure with a 240 s limit. The benchmark requires five
+  distinct names, the same passenger counts and exact payout.
+- After the fifth payout verify a new committed `hand:2` save. Capture
+  `confirming` after the first `saved_games/activate` selects that slot,
+  before the second confirms. Require epoch +1, restored clock, wallet,
+  counters and released vehicle. Keep the slot-only save acknowledgement
+  and both activations on the command tape. No additional completed input
+  after save is supported by this adapter.
+
+L2 `trial/door-times.json` records pre-door times only. R1209A
+`tramreloadcontrol-1797666841587` retained both but missed the reload
+deadline while unfocused. Keep that failure separate from paired timing.
+
+### 3. Foot arrival needs two observable final steps
+
+The current monitor emits `selected`, `walking`, `arrival` and conditionally
+`previous`. All six reported R1180A foot2–4 endpoints ended in six-frame
+batches, lack `previous` and differ in initial scene across roles. The
+current monitor alone cannot recover an interior frame.
+
+At the wrapper’s `step(input,count)` boundary, expose consecutive single
+1/60 s steps on final approach in both roles under the same frozen protocol.
+Preserve every input, hold and deadline. Check `record` receives
+the two settled replies with no intervening command. Keep live satnav goal,
+revision, plans, station, length, reached and nearest-path flag on the prior
+step. Keep `batch.post_tick_foot_probes`, RNG, controls and the cleared
+`picked` arrival on the next step. `src/satnav.ts` requires distance < 7 m
+and either distance < 2.5 m or reached with remaining length < 12 m.
+A nearest-footpath notice or fresh helper route cannot supply this proof.
+Foot timing also requires identical effective tapes and decisions.
+
+## Offline checks
+
+Run Node 24 from the repository root against finished files only. Audit
+recomputes retained evidence with sibling `-inputs.json` preimages. It
+cannot establish a historical lock or authenticate the deployed map.
 
 ```powershell
 $tool = 'scripts/stabilization-pilot/preflight.mjs'
 $env:SOP_R1180A = (Resolve-Path '.codex-attachments/r1180a-playable-batch').Path
-node --test --test-concurrency=1 scripts/stabilization-pilot/preflight.test.mjs
+node --test --test-concurrency=1 scripts/stabilization-pilot/preflight.test.mjs scripts/stabilization-pilot/benchmark.test.mjs
 node $tool audit "$env:SOP_R1180A/measurement-1797624938095/plan.json" foot4
+node $tool audit "$env:SOP_R1180A/measurement-1797624938095/plan.json" platner2
 ```
-
-The audit reads the archived sidecars and their sibling `-inputs.json`
-preimages. It recomputes the original benchmark evidence and checks each
-receipt independently. The archived map index digest is a declaration here.
-The historical files cannot establish a pre-run lock.
-
-The retained L1 report excludes foot1 because the initial projections and
-scenes differ and both attempts failed. It excludes foot2, foot3 and foot4
-because their full initial scenes differ. All six successful journeys pass
-the foot assertions. Their pilot/original external frame counts are 2964/2964,
-2964/3024 and 2965/3023. The original trace is `actual-controls.jsonl`.
-A missing `partial.json` does not invalidate this complete tape. Never
-silently substitute partial controls, frame estimates or an adjacent run.
 
 ## Before scheduling a pair
 
-Create a UTF-8 plan with these fields. Replace the illustrative paths and
-hash with actual frozen artifacts. Paths in the plan are relative to its
-directory. Each role supplies its own independently collected inputs.
+Use a fresh UTF-8 plan per scenario. Resolve paths from its directory.
+Replace the examples with actual frozen artifacts and separate role inputs.
+
 
 ```json
 {
@@ -53,76 +135,48 @@ directory. Each role supplies its own independently collected inputs.
 }
 ```
 
-Use a genuine reference receipt on the intended build and route with
-`trial/0-initial.json` for the pilot or `live.json` for the original.
-The reference supplies the expected start only. It cannot count as a new
-attempt. A caller must independently verify the deployment and planned
-wrapper behaviour. A hash cannot prove which process actually ran.
+The reference must be an independent completed setup on the intended
+build. Use `trial/0-initial.json` for the pilot and `live.json` for the
+original. Keep `owner.json`, `beta-launch.json`, `result.json` and either
+`trial/result.json` or `comparison.json`. The reference cannot be reused
+as an attempt.
 
-Supply the R1180A input format. Each digest uses SHA-256 of UTF-8 JSON.stringify
-with recorded key order, except strings use their literal UTF-8 bytes.
-Binary, map, monitor, wrapper and tape hashes use exact file bytes.
-
-- `machine` is the recorded CPU, GPU and driver array. `profile` is the
-  initial file inventory, including content digests when nonempty. Use an
-  empty array only for an observed empty profile.
-- `instrumentation` includes the monitor file digest as `monitor`,
-  `frameTrace: true`, diagnostics and the complete ordered capture schedule.
-  Preserve the launch flags and frozen wrapper sources.
-- `deadlines` includes positive millisecond values for start, step and
-  session. Include all scenario deadlines. `criteria` and `timing` are the
-  reviewed exact success and common clock definitions. The monitor starts
-  before launch, records the first focused ready status, then completion
-  after the final assertion. Outer elapsed includes teardown.
-- `initialActors` contains traffic from `traffic.poses`, trams from
-  `trams.runtime.actors`, crowd from `crowd.state`, walker from
-  `game.walker` and taxi from `taxi`. Preserve the source Status alongside
-  these values. Collect each attempt's real inputs independently.
-- For taxi add the start, pickupEdge, pickupStation and destination 0 to
-  the route. For tram provide start, line and five ordered distinct stops.
-  Preserve actual journey assertions and all additional protocol details.
+- Each inputs file needs the CPU/GPU/driver `machine` array, `profile`,
+  `instrumentation` with monitor SHA-256, `frameTrace: true`, diagnostics
+  and capture schedule, positive `deadlines` for start, step and session,
+  and exact `criteria` and `timing` strings. Preserve the R1180A input format
+  and key order. The current monitors record profile filenames only in
+  `measurement.initialFiles`. Match that array exactly. Separately verify
+  and archive content hashes before launch, especially the character file.
+- `initialActors` contains traffic poses, tram actors, crowd state, full
+  walker and taxi. Both roles must agree with the reference. The monitor’s
+  `bench-ready.json` and runner start must agree on those actors, clock,
+  actual RNG, build and epoch at settled frame zero, focused with no held
+  input or panel. The foot wrapper may switch to eye view before entry.
+  Both runner starts must match the locked projection and scene.
+- Give both roles the same `route.start`. Taxi needs `pickupEdge`,
+  `pickupStation` and `destination: 0`. Tram needs numeric `line` and
+  five ordered distinct `stops`. Use the real pin for foot.
 
 ```powershell
-node $tool check preflight.json
+$lock = node $tool check preflight.json | ConvertFrom-Json
+$lockSha256 = $lock.lockSha256
 node $tool start preflight.json $lockSha256 $finishedInitialStatus
 node $tool adapt preflight.json $lockSha256 original $finishedOriginal $observedInputs
 node $tool adapt preflight.json $lockSha256 pilot $finishedPilot $observedPilotInputs
 ```
 
-Archive the full check output and use its `lockSha256`. Any failure exits
-nonzero. Run start on a finished setup rehearsal before scheduling measurements.
-Both roles must use the exact same initial boundary after wrapper setup. The
-older third pair matched at wrapper live status, but the pilot's extra status
-read changed tram publication. Preserve that discrepancy. Never overwrite the
-pilot's actual start with an earlier status or skip streaming fields.
+Archive the original lock output. Stop on any nonzero exit. `start` checks
+a finished rehearsal’s projection and scene only. `adapt` checks the
+completed attempt, including both readiness samples. Keep each successful
+stdout as a new UTF-8 JSON sidecar without BOM for the [benchmark plan](benchmark.md).
+Retain `measurement.json`, `actual-commands.jsonl`, `actual-controls.jsonl`
+and pilot `trial/effective.jsonl`. Use the same monotone monitor clock from
+before launch through ready and final assertion. Count all attempts, retries,
+exclusions and teardown costs. A hash cannot attest which process ran.
 
-Capture each successful adapt stdout as a **new** UTF-8 JSON sidecar without
-BOM, then reference it as `evidence` in the [benchmark plan](benchmark.md).
-Retain observed preimages and the lock. Count every attempt and retry.
-On exclusion retain stderr, the original receipt and its wall cost in the
-plan even if there is no success sidecar. A changed binary, route, timing
-definition or startup identity requires a separate cohort.
-
-## Evidence still required from integration
-
-Collect `measurement.json`, `bench-ready.json`, full scenario `bench-*.json`
-samples, command responses and effective controls from the same run. Sum
-completed external frames independently from zero. Keep actual step counts,
-hold attempts, ticks, epochs and the RNG after each frame. A native hand:2
-save acknowledgement has no frame counters. The adapter checks the pre-reload
-endpoint and unchanged frame count through the new epoch. It rejects additional
-post-reload input until separately recorded epoch segments are supported.
-
-The lock records the complete benchmark initial projection, R1176 scene hash,
-source, normalized launch arguments and config. It cannot enforce timing inside
-a live wrapper. Integration must bind each observed input inventory, binary,
-map, wrapper, monitor and time origin to the actual launch. The adapter checks
-recorded metadata and evidence consistency. It cannot authenticate hardware
-or infer missing monitor events from a final status.
-
-L1 remains controlled diagnostics. L2 needs matched actual RNG and controls,
-source comparisons and a validated uninterrupted checkpoint baseline.
-This adapter handles uninterrupted starts only. Submit replay receipts through
-the existing separate benchmark replay path. Preserve L3 ordinary full-world
-qualification and L4 adverse, multi-seed and long-session gates. No synthetic
-or restored observation grants journey credit.
+Compare serial uninterrupted pairs only, aiming for three per scenario.
+Keep L1 diagnostics, L2 known-start replay and direct resume separate.
+Require L3 ordinary-start full beta journeys with authentic Rapier,
+traffic, pedestrians, streaming, persistence and reload, plus L4 robustness.
+No partial, synthetic or replay evidence grants timing or qualification credit.
