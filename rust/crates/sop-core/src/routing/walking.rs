@@ -558,3 +558,111 @@ fn owned_point(pts:&mut Vec<Point>,point:Point,max:usize,scratch:&mut Scratch)->
     if scratch.actual.is_some(){scratch.output(pts.len()+1)?;}
     push_point(pts,point,max)
 }
+
+#[cfg(test)]
+mod walking_candidates {
+    use super::*;
+
+    fn edge(id: &str, a: Point, b: Point) -> RawStreetEdge {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "u": format!("{id}-a"), "v": format!("{id}-b"),
+            "hw": "footway", "width": 2, "pts": [a, b]
+        })).unwrap()
+    }
+
+    #[test]
+    fn andel_inaccessible_east_falls_back_to_west_in_either_order() {
+        // First segments of the R1195A original and t164 queries. Only test
+        // selection here. The native stencil tests exercise the shoulder.
+        let door = [-4475.224202684726, 1274.585539608232];
+        let west = [-4496.956601047202, 1270.4587135792167];
+        let end = [-4491.9, 1243.83];
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(vec![
+            edge("east", [-4476.066659576017, 1278.964362324792], [-4470.07, 1246.51]),
+            edge("west", west, end),
+        ]).unwrap();
+        let edges = graph.edges();
+        for order in [[0, 0, 1], [1, 0, 0]] {
+            let from = WalkSpot { x: door[0], y: door[1], level: Some(0) };
+            let goal = WalkSpot { x: end[0], y: end[1] - 1., level: None };
+            let mut search = WalkingSearch::new(from, goal, SearchLimits::default()).unwrap();
+            let mut probes = Vec::new();
+            let mut radii = Vec::new();
+            let result = search.resume_with_connectors(&graph, &mut |_, r| {
+                radii.push(r);
+                order.iter().map(|&i| edges[i].clone()).collect()
+            }, &mut |kind, a, b, level| {
+                assert_eq!(level, 0);
+                if kind == WalkConnector::Destination {
+                    assert_eq!(b, [goal.x, goal.y]);
+                    return false;
+                }
+                assert_eq!(a, door);
+                let gap = distance(b[0] - a[0], b[1] - a[1]);
+                let east = gap < 1.;
+                if east {
+                    assert!((gap - 0.03281727044781255).abs() < 1e-8);
+                } else {
+                    assert!((gap - 22.120755675588697).abs() < 1e-8);
+                }
+                probes.push(usize::from(!east));
+                !east
+            }, &mut || 0.).unwrap();
+            assert_eq!(radii, [30., 20.]);
+            assert_eq!(probes, [order[0], 1 - order[0]]);
+            let WalkingStep::Complete(Some(way)) = result else { panic!("expected west") };
+            assert_eq!(way.line().pts()[0], west);
+            assert!(way.reached() && way.nearest_path());
+        }
+    }
+
+    #[test]
+    fn nearest_preserves_first_accessible_tie_and_strict_radius() {
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(vec![
+            edge("above", [0., 20.], [10., 20.]),
+            edge("below", [0., -20.], [10., -20.]),
+            edge("limit", [0., 30.], [10., 30.]),
+        ]).unwrap();
+        let e = graph.edges();
+        for order in [[0, 1], [1, 0]] {
+            let candidates = [e[2].clone(), e[order[0]].clone(), e[order[1]].clone()];
+            for radius in [20., 30.] {
+                let mut calls = Vec::new();
+                let hit = graph.nearest(&candidates, [5., 0.], None, radius, |_, b, level| {
+                    calls.push((b, level));
+                    true
+                }).unwrap();
+                if radius == 20. {
+                    assert!(hit.is_none() && calls.is_empty());
+                } else {
+                    assert!(Arc::ptr_eq(&hit.unwrap().0, &candidates[1]));
+                    assert_eq!(calls, [([5., if order[0] == 0 { 20. } else { -20. }], 0)]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nearest_uses_level_span_at_projected_station_before_access() {
+        let mut span = edge("span", [0., 1.], [10., 1.]);
+        span.level = Some(0);
+        span.levels = Some(vec![(5., 2)]);
+        let mut bridge = edge("bridge", [0., 2.], [10., 2.]);
+        bridge.bridge = true;
+        let mut tunnel = edge("tunnel", [0., 3.], [10., 3.]);
+        tunnel.tunnel = true;
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(vec![span, bridge, tunnel]).unwrap();
+        for (x, level, y) in [(4.999, 2, 2.), (5., 2, 1.), (5., 1, 2.), (5., -2, 3.)] {
+            let mut calls = Vec::new();
+            let hit = graph.nearest(graph.edges(), [x, 0.], Some(level), 30., |_, b, l| {
+                calls.push((b[1], l));
+                true
+            }).unwrap();
+            assert!(hit.is_some());
+            assert_eq!(calls, [(y, level)]);
+        }
+    }
+}
