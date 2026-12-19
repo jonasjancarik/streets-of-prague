@@ -1,8 +1,11 @@
-// Frozen R1191A evidence only. Keep absolute renderer revisions fatal even when deltas agree.
+// Frozen receipt diagnostics. Keep absolute renderer revisions fatal even when deltas agree.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {differentField} from './taxi-checkpoint.mjs';
+import {isDeepStrictEqual as same} from 'node:util';
+import {boundary} from './oracle.mjs';
+import {diagnoseStartup} from './taxi-startup.mjs';
+import {differentField,taxiProof} from './taxi-checkpoint.mjs';
 
 const phases=[
   'start','chosen','setup','bench-ready','boundary','common-ready','trial/0-initial',
@@ -37,7 +40,7 @@ function observation(s,phase) {
     owner={input:r.input_owner,pending:r.pending_input,pad:s.gamepad.using};
   }
   return {frame:t.real_frames,tick:t.world_steps,rebuilds:hud.rebuilds,revision:layout?.revision??null,
-    panel,position,focused,pressed,hits:rows.length,owner};
+    panel,position,focused,pressed,hits:rows.length,owner,publication:s.replay_startup};
 }
 
 // This projection isolates *additional* differences. Exact pointer comparison remains independent.
@@ -49,10 +52,48 @@ function withoutCounters(s) {
   return {hud,pointer:{...pointer,layout:geometry}};
 }
 
+// A zero-input rejection cannot supply later booking phases. Keep this
+// diagnosis independent of the successful replay verifier.
+function initialRejection(control,replay,read,gaps){
+  const load=(dir,name)=>read(join(dir,name+'.json'));
+  let result;
+  try {result=load(replay,'trial/result');}
+  catch(error){if(error.code!=='ENOENT')gaps.push({phase:'trial/result',reason:error.message});return;}
+  if(result?.firstDivergence?.stage!=='initial')return;
+  try {
+    assert(result.config.replay===true&&result.completed===false&&result.journeyExercised===false&&
+      result.firstDivergence.tick===0&&result.metrics.commands===0&&result.metrics.batches===0&&
+      result.metrics.completedSteps===0&&result.marks.length===1,'contradictory zero-input rejection');
+    const baseline=load(control,'trial/result');
+    assert(baseline.config.replay===false&&baseline.completed,'missing uninterrupted control');
+    const raw=[];
+    const pair=[control,replay].map((dir,i)=>{
+      const s=load(dir,'trial/0-initial'),m=(i?result:baseline).marks[0];
+      raw.push(s);
+      const cp=boundary('initial',s,[],[]),proof=taxiProof('initial',s);
+      assert(!proof.issues.length&&m.name==='initial'&&m.tick===0&&cp.tick===0&&
+        m.commands===0&&m.samples===0&&m.batches===0&&m.inputs===cp.inputs&&m.effective===cp.effective&&
+        m.clock===s.progress.clock&&m.draws===s.random_streams.session.draws&&
+        same(m.groups,{...cp.groups,...proof.groups}),'unbound initial checkpoint');
+      return {groups:m.groups,pointer:s.pointer_ui,rng:s.random_streams.session,owner:s.replay_checkpoint};
+    });
+    const [a,b]=pair;
+    const changes=(x,y)=>[...new Set([...Object.keys(x),...Object.keys(y)])].filter(k=>!same(x[k],y[k]));
+    const startup=diagnoseStartup(control,replay,read);
+    gaps.push(...startup.gaps);
+    return {tick:0,commands:0,preferenceOnly:startup.preferenceOnly,changedGroups:changes(a.groups,b.groups),
+      changedRawSections:changes(...raw),changedPointerFields:changes(a.pointer,b.pointer),control:a,replay:b,
+      eventSource:'unobserved before first capture',qualification:false};
+  } catch(error){gaps.push({phase:'initial rejection',reason:error.message.split('\n')[0]});}
+}
+
 export function pointerHistory(control,replay,read=path=>JSON.parse(readFileSync(path,'utf8'))) {
   const observations=[],gaps=[],ownerUnavailable=[];
   let previous=null;
-  for(const phase of phases) {
+  const rejection=initialRejection(control,replay,read,gaps);
+  const sequence=rejection?[...phases.slice(0,phases.indexOf('trial/0-initial')),'live','trial/0-initial']:phases;
+  for(const phase of sequence) {
+    if(phase==='chosen'&&rejection?.preferenceOnly)continue;
     const pair=[control,replay].map((dir,i)=>{
       try {
         const s=read(join(dir,phase+'.json'));
@@ -79,7 +120,7 @@ export function pointerHistory(control,replay,read=path=>JSON.parse(readFileSync
   }
   const first=predicate=>observations.find(predicate)?.phase??null;
   const firstDifference=first(o=>o.offset||o.exact||o.ui||o.owner||o.timing);
-  return {diagnosticOnly:true,firstDifference,firstPointer:first(o=>o.exact),
+  return {diagnosticOnly:true,rejection,firstDifference,firstPointer:first(o=>o.exact),
     firstUIBeyondRevision:first(o=>o.ui),firstOwnerDifference:first(o=>o.owner),
     changedDeltas:observations.filter(o=>o.change==='changed-delta').map(o=>o.phase),
     ownerUnavailable,gaps,observations};
@@ -89,5 +130,5 @@ if(import.meta.main) {
   assert.equal(process.argv.length,4,'usage: node taxi-pointer.mjs control-directory replay-directory');
   const r=pointerHistory(...process.argv.slice(2));
   console.log(JSON.stringify(r,null,2));
-  if(r.firstDifference||r.gaps.length) process.exitCode=1;
+  if(r.rejection||r.firstDifference||r.gaps.length) process.exitCode=1;
 }

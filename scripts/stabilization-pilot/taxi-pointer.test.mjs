@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {basename,join} from 'node:path';
+import {readFileSync} from 'node:fs';
 import {pointerHistory} from './taxi-pointer.mjs';
 
 function run(edit=()=>{}) {
@@ -80,3 +81,43 @@ test('R1191A offsets are visible before the taxi layout reappears',{skip:!root},
     assert.equal(end.control.hits,5);
   }
 });
+
+const walletRoot=process.env.SOP_R1220A;
+test('R1220A coordinate mismatch precedes synchronized scripted input and remains fatal',
+  {skip:!walletRoot},()=>{
+    const control=join(walletRoot,'platwallet-1797691298501');
+    const replay=join(walletRoot,'platwalletreplay-1797702462173');
+    const h=pointerHistory(control,replay),r=h.rejection;
+    assert.deepEqual(h.gaps,[]);
+    assert.deepEqual(h.ownerUnavailable,['start','setup']);
+    assert.equal(h.firstPointer,'start');
+    assert.equal(h.firstOwnerDifference,null);
+    assert.deepEqual(r.changedGroups,['pointer']);
+    assert.deepEqual(r.changedPointerFields,['position']);
+    assert.deepEqual(r.control.owner,r.replay.owner);
+    assert.equal(r.replay.owner.input_owner,'scripted');
+    assert.equal(r.replay.owner.pending_input,false);
+    assert.deepEqual(r.control.rng,r.replay.rng);
+    assert.equal(r.replay.rng.draws,33295);
+    assert.equal(r.qualification,false);
+    assert.deepEqual(h.observations.map(x=>x.phase),
+      ['start','setup','bench-ready','boundary','common-ready','live','trial/0-initial']);
+    for(const o of h.observations){
+      assert.equal(o.exact.field,'pointer_ui.position');
+      assert.equal(o.control.position,null);
+      assert.deepEqual(o.replay.position,[328,533]);
+      assert.equal(o.offset,o.phase==='bench-ready'?6:0);
+    }
+    assert.deepEqual(h.changedDeltas,['bench-ready','boundary']);
+    assert(r.changedRawSections.includes('pointer_ui'));
+    const pubs=phase=>{const o=h.observations.find(x=>x.phase===phase);return [o.control.publication.published,o.replay.publication.published];};
+    assert.deepEqual(pubs('bench-ready'),[29,51]);
+    assert.deepEqual(pubs('trial/0-initial'),[1024,1024]);
+    const altered=pointerHistory(control,replay,path=>{
+      const s=JSON.parse(readFileSync(path,'utf8'));
+      if(path===join(replay,'trial','0-initial.json'))s.pointer_ui.position=null;
+      return s;
+    });
+    assert.equal(altered.rejection,undefined);
+    assert(altered.gaps.some(x=>x.reason==='unbound initial checkpoint'));
+  });
