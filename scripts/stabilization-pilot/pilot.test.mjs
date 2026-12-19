@@ -218,10 +218,22 @@ test('synthetic T15 transcript replaces Courier, counts five door waves and relo
     ground_ready:true,save:{busy:false,completed:0},pause_menu:{scene_epoch:1,state:{selected:2}},
     saved_games:{operation:'Idle',state:{entries:1,open:false,selected_slot:'hand:2'}},
     progress:{money:9954,clock:133200},taxi_mission:{ready:true,runtime:m,progress:{taxis:0,couriers:0,pubs:0}}};
-  const marks=[];
-  const ctx={stage(){},mark:name=>marks.push(name),shot:async()=>s,
+  const marks=[],actions=[];
+  const ctx={stage(name){actions.push(name);},mark(name,status){
+    marks.push(name);
+    actions.push(name);
+    if(name==='before-fourth-doors'||name==='before-fifth-doors') {
+      const served=name==='before-fourth-doors'?3:4;
+      assert.equal(status.trams.runtime.passengers.doors,false);
+      assert.equal(status.trams.runtime.passengers.at,'ABCDE'[served]);
+      assert.equal(status.taxi_mission.runtime.tram_shift.served,served);
+      assert.equal(status.taxi_mission.runtime.pay,78*served);
+      assert.equal(status.progress.money,9954);
+    }
+  },shot:async()=>s,
     poll:async f=>{assert(f(s));return s;},
     async call(cmd){
+      actions.push(cmd.op==='tram'?cmd.key:cmd.op);
       if(cmd.op==='interact')r.vehicle=71;
       if(cmd.key==='takeover'){r.driving=true;m.tram_vehicle=71;}
       if(cmd.action==='another'){
@@ -241,6 +253,7 @@ test('synthetic T15 transcript replaces Courier, counts five door waves and relo
       return s;
     },
     async step(input,n){
+      actions.push([input,n]);
       s.progress.clock+=n/60;
       if(m.state==='on'){
         if(r.passengers.doors){
@@ -259,8 +272,22 @@ test('synthetic T15 transcript replaces Courier, counts five door waves and relo
   assert.equal(result.shift.paid,390);
   assert.equal(result.saved.money,10344);
   assert.equal(result.shift.stops.length,5);
-  assert(marks.includes('before-fourth-doors'));
-  assert(marks.includes('before-takeover'));
+  assert.deepEqual(marks,[
+    'arrival','before-takeover','driver','tram-shift-source-offer',
+    'tram-shift-stop-1','tram-shift-stop-2','tram-shift-stop-3',
+    'before-fourth-doors','tram-shift-stop-4','before-fifth-doors','tram-shift-stop-5',
+    'tram-shift-source-done','saved','reloaded'
+  ]);
+  const drive=[{throttle:1},24],wave=[{},18];
+  assert.deepEqual(actions.slice(actions.indexOf('manual-stops'),actions.indexOf('save')),[
+    'manual-stops','status',
+    drive,'doors',wave,'tram-shift-stop-1',
+    drive,'doors',wave,'tram-shift-stop-2',
+    drive,'doors',wave,'tram-shift-stop-3',
+    'fourth-approach',drive,'status','before-fourth-doors','doors',wave,'tram-shift-stop-4',
+    'fifth-approach',drive,'status','before-fifth-doors','doors',wave,'tram-shift-stop-5',
+    'tram-shift-source-done'
+  ]);
 });
 
 test('native save returns a compact acknowledgement, then status must be read',async()=>{

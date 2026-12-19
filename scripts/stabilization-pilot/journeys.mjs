@@ -233,8 +233,10 @@ async function tram(c) {
     if(name==='tram-shift-stop-3') stage('fourth-approach');
     if(name==='tram-shift-stop-4') stage('fifth-approach');
   },call:async cmd=>{
-    if(cmd.op==='tram'&&cmd.key==='doors'&&state.stops.length===3)
-      mark('before-fourth-doors',await call({op:'status'}));
+    if(cmd.op==='tram'&&cmd.key==='doors') {
+      if(state.stops.length===3) mark('before-fourth-doors',await call({op:'status'}));
+      if(state.stops.length===4) mark('before-fifth-doors',await call({op:'status'}));
+    }
     return call(cmd);
   }},state,id);
   const saved=await persist(c);
