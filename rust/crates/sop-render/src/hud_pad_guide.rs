@@ -183,6 +183,59 @@ impl PassengerGuide {
     }
 }
 
+// Source #help-pad .heli-only. The host supplies the same exit state as
+// flight_prompts. Never infer a safe landing from the altitude alone.
+const FLIGHT: [Entry; 3] = [
+    ("RT LT", "Fly forwards and back", "Let vpřed a vzad"),
+    ("Left stick", "Turn", "Zatáčení"),
+    ("A LB", "Climb and come down", "Stoupání a klesání"),
+];
+const LANDED: &[Entry] = &[
+    FLIGHT[0], FLIGHT[1], FLIGHT[2],
+    ("X", "Get out after landing", "Po přistání vystoupíš"),
+];
+const BAIL_OUT: &[Entry] = &[
+    FLIGHT[0], FLIGHT[1], FLIGHT[2],
+    ("X", "Jump out in flight", "Za letu vyskočíš"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::hud) enum FlightGuide {
+    Landed,
+    NoExit,
+    BailOut,
+}
+
+impl FlightGuide {
+    fn sheet(self, cs: bool, look: bool) -> Sheet {
+        Sheet {
+            title: if cs { "Létání" } else { "Flying" },
+            entries: match self {
+                Self::Landed => LANDED,
+                Self::NoExit => &FLIGHT,
+                Self::BailOut => BAIL_OUT,
+            },
+            note: None,
+            cs,
+            look,
+        }
+    }
+
+    pub(in crate::hud) fn paint(
+        self, p: &mut Painter<'_>, cs: bool, look: bool, right: f32, prompt: f32, status: f32,
+    ) -> bool {
+        self.sheet(cs, look).paint(p, right, prompt, status)
+    }
+}
+
+fn key_pair(label: &str) -> Option<(&'static str, &'static str)> {
+    match label {
+        "RT LT" => Some(("RT", "LT")),
+        "A LB" => Some(("A", "LB")),
+        _ => None,
+    }
+}
+
 fn key_width(text: &str) -> f32 {
     let text = text.strip_suffix(" ↑↓").unwrap_or(text);
     let extra = if text == "D-pad" { 13. } else { 0. };
@@ -293,13 +346,10 @@ impl Sheet {
         }
         let tr = |en, cs| if self.cs { cs } else { en };
         let font = Font::body(12., true);
-        let col = key_width("Left stick")
-            .max(key_width("D-pad"))
-            .max(if self.entries.iter().any(|e| e.0 == "RT LT") {
-                key_width("RT") + 4. + key_width("LT")
-            } else {
-                0.
-            });
+        let col = self.entries.iter()
+            .filter_map(|entry| key_pair(entry.0))
+            .map(|(a, b)| key_width(a) + 4. + key_width(b))
+            .fold(key_width("Left stick").max(key_width("D-pad")), f32::max);
         let width = 240. - col;
         let mut height = 33. + 41.;
         let mut budget = 1024;
@@ -332,14 +382,9 @@ impl Sheet {
         p.text(title, Font::chip(17.), left, y + 23., EDGE);
         let mut top = y + 33.;
         for &(button, en, cs) in self.entries {
-            if button == "RT LT" {
-                let end = key(
-                    p,
-                    "RT",
-                    left + col - key_width("RT") - 4. - key_width("LT"),
-                    top,
-                );
-                key(p, "LT", end + 4., top);
+            if let Some((a, b)) = key_pair(button) {
+                let end = key(p, a, left + col - key_width(a) - 4. - key_width(b), top);
+                key(p, b, end + 4., top);
             } else {
                 key(p, button, left + col - key_width(button), top);
             }
@@ -496,6 +541,57 @@ fn passenger_guides_fit_above_notices_and_reject_overlap_atomically() {
             p.extent = (640, 640);
             assert!(!mode.paint(&mut p, cs, look, 180., 0., 0.));
             assert_eq!(p.out.len(), before);
+        }
+    }
+}
+
+#[test]
+fn flight_guide_tracks_exit_support_and_fits_both_camera_footers() {
+    use FlightGuide::{BailOut, Landed, NoExit};
+    assert_eq!(key_pair("RT LT"), Some(("RT", "LT")));
+    assert_eq!(key_pair("A LB"), Some(("A", "LB")));
+    assert_eq!(key_pair("Left stick"), None);
+    let mut out = Vec::with_capacity(MAX_VERTICES);
+    for cs in [false, true] {
+        for look in [false, true] {
+            for mode in [Landed, NoExit, BailOut] {
+                let sheet = mode.sheet(cs, look);
+                assert_eq!(sheet.title, if cs { "Létání" } else { "Flying" });
+                assert_eq!(sheet.look, look);
+                assert!(sheet.entries[..3].iter().map(|e| e.0).eq(["RT LT", "Left stick", "A LB"]));
+                let exit = sheet.entries.get(3).map(|&(button, en, cz)| {
+                    assert_eq!(button, "X");
+                    if cs { cz } else { en }
+                });
+                assert_eq!(exit, match (mode, cs) {
+                    (NoExit, _) => None,
+                    (Landed, true) => Some("Po přistání vystoupíš"),
+                    (Landed, false) => Some("Get out after landing"),
+                    (BailOut, true) => Some("Za letu vyskočíš"),
+                    (BailOut, false) => Some("Jump out in flight"),
+                });
+
+                // Three or four single-line controls, with a bottom notice.
+                let height = if mode == NoExit { 416 } else { 438 };
+                out.clear();
+                let mut p = Painter { out: &mut out, extent: (960, height) };
+                assert!(mode.paint(&mut p, cs, look, 642., 332., 180.));
+                assert!(!p.out.is_empty());
+                for v in p.out.iter() {
+                    let x = (v.position[0] + 1.) * 480.;
+                    let y = (1. - v.position[1]) * height as f32 * 0.5;
+                    assert!((661.99..=960.).contains(&x));
+                    assert!(y >= 221.99 && y < height as f32 - 44.);
+                }
+                let before = p.out.len();
+                assert!(!mode.paint(&mut p, cs, look, 643., 0., 180.));
+                assert!(!mode.paint(&mut p, cs, look, 642., 334., 180.));
+                p.extent.1 -= 1;
+                assert!(!mode.paint(&mut p, cs, look, 642., 0., 180.));
+                p.extent = (640, 640);
+                assert!(!mode.paint(&mut p, cs, look, 180., 0., 0.));
+                assert_eq!(p.out.len(), before);
+            }
         }
     }
 }
