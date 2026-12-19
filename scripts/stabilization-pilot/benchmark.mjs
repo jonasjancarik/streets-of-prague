@@ -461,7 +461,10 @@ export function readAttempt(spec,base='.') {
       return result;
     });
     attempt.completed=!!proof;
-    if(proof&&tape?.length) attempt.signature=fingerprint({proof,tape});
+    if(proof&&tape?.length) {
+      attempt.signature=fingerprint({proof,tape});
+      attempt.controlsSignature=fingerprint(tape.map(row=>row[0]));
+    }
     if(proof) attempt.observedResult=proof;
   }
   if(!attempt.completed) problems.push('full journey not verified');
@@ -504,6 +507,26 @@ function runnerStats(items) {
     retryWallMs:sum(items.filter(a=>a.retry>0).map(a=>a.wallMs)),
     totalWallMs:items.length?sum(items.map(a=>a.wallMs)):null};
 }
+// Compare the work actually completed. Settlement frame, history digest,
+// door timing and steering belong to the separate reproducibility check.
+function observedJourney({scenario,observedResult:r}) {
+  const count=n=>Number.isSafeInteger(n)&&n>=0;
+  if(!count(r?.paid)||!r.paid) return null;
+  if(scenario==='taxi') {
+    if(!count(r.id?.slot)||!count(r.id.generation)||!count(r.destination)) return null;
+    return {actor:r.id,destination:r.destination,fare:r.paid};
+  }
+  const {id,line}=r.service??{};
+  if(!count(id)||!line?.ref||!line.from||!line.to||!count(line.halts)||!line.halts||
+    !Array.isArray(r.stops)||r.stops.length!==5||
+    !r.stops.every(x=>typeof x?.name==='string'&&x.name&&count(x.on)&&count(x.off))||
+    new Set(r.stops.map(x=>x.name)).size!==5) return null;
+  // ce295e034 serve pays per boarding and alighting. Equal total pay can
+  // conceal different waves, even with the same five named stops.
+  return {actor:id,line:{ref:line.ref,from:line.from,to:line.to,halts:line.halts},
+    stops:r.stops.map(x=>x.name),passengers:r.stops.map(x=>[x.on,x.off]),payout:r.paid};
+}
+
 function pairedStats(pairs) {
   const result={pairs:pairs.length,belowThree:pairs.length<3};
   for(const k of ['setup','journey','wall','includingRetries']) {
@@ -531,7 +554,7 @@ export function benchmark(attempts) {
     const groups=new Map(), pairs=[];
     for(const id of new Set(runs.map(a=>a.pair))) {
       const byId=runs.filter(a=>a.pair===id),reasons=[];
-      const pair={id,reasons,stageObservations:[]};
+      const pair={id,reasons,stageObservations:[]},ends={};
       if(scenario==='taxi'&&byId.some(a=>a.level==='L2'||a.conditions.level==='L2')) reasons.push('L2 taxi diagnostic');
       const first=byId[0].conditions;
       for(const row of byId.slice(1)) for(const key of fields(first,row.conditions))
@@ -546,14 +569,27 @@ export function benchmark(attempts) {
           reasons.push(runner+' incomplete or excluded');
           continue;
         }
+        ends[runner]=end;
         pair[runner]={...end.times,includingRetries:sum(series.map(a=>a.wallMs))};
       }
-      if(scenario==='foot'&&pair.original&&pair.pilot) {
-        const [left,right]=runners.map(role=>byId.find(a=>a.runner===role&&a.completed));
-        if(!left?.observedResult?.decision||!right?.observedResult?.decision||
-            !same(left.observedResult,right.observedResult)||!sha(left.signature)||left.signature!==right.signature)
-          reasons.push('different or unverified foot decision or effective tape');
+      if(pair.original&&pair.pilot) {
+        const [left,right]=runners.map(role=>ends[role]);
+        pair.sameEffectiveControls=sha(left.controlsSignature)&&sha(right.controlsSignature)?
+          left.controlsSignature===right.controlsSignature:null;
+        if(scenario==='foot') {
+          if(!left.observedResult?.decision||!right.observedResult?.decision||
+              !same(left.observedResult,right.observedResult)||!sha(left.signature)||left.signature!==right.signature)
+            reasons.push('different or unverified foot decision or effective tape');
+        } else {
+          const a=observedJourney(left),b=observedJourney(right);
+          if(!a||!b) reasons.push('missing observed '+scenario+' journey');
+          else {
+            for(const key of fields(a,b)) reasons.push('different observed '+scenario+' '+key);
+            if(same(a,b)) pair.journey=a;
+          }
+        }
       }
+
       const originals=byId.filter(a=>a.runner==='original');
       for(const row of originals) {
         const candidate=byId.find(a=>a.runner==='pilot'&&a.retry===row.retry);
@@ -569,7 +605,7 @@ export function benchmark(attempts) {
       }
       pairs.push(pair);
       if(!reasons.length) {
-        pair.cohort=fingerprint(first);
+        pair.cohort=fingerprint(pair.journey?{conditions:first,journey:pair.journey}:first);
         if(!groups.has(pair.cohort)) groups.set(pair.cohort,[]);
         groups.get(pair.cohort).push(pair);
       }

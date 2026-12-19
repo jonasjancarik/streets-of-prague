@@ -9,7 +9,8 @@ const H='b'.repeat(64),T='c'.repeat(64);
 function run(runner,pair,journey=50,change={}) {
   const base={binary:H,scene:H,initial:{seed:11,clock:133200,actors:T},protocol:{route:'A',timingSha256:T}};
   return {runner,scenario:'taxi',pair,retry:0,dir:runner+'-'+pair,mode:'uninterrupted',conditions:base,
-    observedResult:{payment:{history:H,frame:10,through:130}},observedFrames:130,reportedSettlement:{verified:true},
+    controlsSignature:H,observedResult:{id:{slot:73,generation:2},destination:0,paid:45,
+      payment:{history:H,frame:10,through:130}},observedFrames:130,reportedSettlement:{verified:true},
     signature:H,problems:[],completed:true,reportedComplete:true,failed:false,wallMs:journey+20,
     times:{setup:10,journey,wall:journey+20},...change};
 }
@@ -379,4 +380,71 @@ test('R1180A sparse T15 closures retain the reported 432 Kč without paired cred
   assert.equal(a.reportedShift.reloaded,10386);
   assert(a.problems.includes('gates: missing T15 takeover, door or load evidence'));
   assert.equal(benchmark(rows).scenarios.tram.comparablePairs,0);
+});
+
+function outcomePair(scenario,id='outcome') {
+  const taxi=scenario==='taxi';
+  return ['original','pilot'].map((runner,i)=>run(runner,id,i?20:50,{
+    scenario,level:'L1',observedFrames:taxi?130:18,reportedShift:{verified:true},
+    observedResult:taxi?taxiProof(taxiFixture()):tramProof(tramFixture())
+  }));
+}
+test('equal declarations and signatures cannot rescue different taxi or T15 outcomes',()=>{
+  for(const [scenario,key,change] of [
+    ['taxi','actor',r=>r.id.generation++],
+    ['taxi','destination',r=>r.destination++],
+    ['taxi','fare',r=>r.paid+=5],
+    ['tram','actor',r=>r.service.id++],
+    ['tram','line',r=>r.service.line.ref='12'],
+    ['tram','line',r=>r.service.line.to='Other terminus'],
+    ['tram','stops',r=>r.stops.reverse()],
+    ['tram','passengers',r=>{r.stops[0].on++;r.stops[0].off--;}],
+    ['tram','payout',r=>{r.stops[4].off++;r.paid+=6;}]
+  ]){
+    const rows=outcomePair(scenario);
+    change(rows[1].observedResult);
+    const r=benchmark(rows).scenarios[scenario];
+    assert.equal(r.comparablePairs,0);
+    assert.deepEqual(r.cohorts,[]);
+    assert(r.pairs[0].reasons.includes('different observed '+scenario+' '+key));
+    assert.equal(r.original.verifiedJourneys,1);
+    assert.equal(r.pilot.verifiedJourneys,1);
+    assert.equal(r.original.totalWallMs,70);
+    assert.equal(r.pilot.totalWallMs,40);
+    assert.equal(r.pairs[0].pilot.journey,20);
+  }
+});
+test('matched workloads permit different controls and durations but stay in separate timing cohorts',()=>{
+  for(const scenario of ['taxi','tram']){
+    const a=outcomePair(scenario,'A'),b=outcomePair(scenario,'B');
+    a[1].signature=T;
+    a[1].controlsSignature=T;
+    a[1].observedFrames++;
+    if(scenario==='taxi'){
+      Object.assign(a[1].observedResult.payment,{history:T,frame:11,through:131});
+      for(const row of b)row.observedResult.id.slot++;
+    }else{
+      Object.assign(a[1].observedResult.service,{takeover:3,closed:[7,10,13,16,19],through:19});
+      for(const row of b) row.observedResult.service.line.ref='12';
+    }
+    const result=benchmark([...a,...b]).scenarios[scenario];
+    assert.equal(result.comparablePairs,2);
+    assert.deepEqual(result.pairs.map(x=>x.sameEffectiveControls),[false,true]);
+    assert.deepEqual(result.cohorts.map(x=>x.pairs),[1,1]);
+    assert.notEqual(result.pairs[0].cohort,result.pairs[1].cohort);
+  }
+});
+test('missing observed identities exclude even two equally incomplete result projections',()=>{
+  for(const scenario of ['taxi','tram']){
+    const rows=outcomePair(scenario);
+    for(const row of rows){
+      delete row.controlsSignature;
+      if(scenario==='taxi')delete row.observedResult.id;
+      else delete row.observedResult.service.line;
+    }
+    const result=benchmark(rows).scenarios[scenario];
+    assert.equal(result.comparablePairs,0);
+    assert.equal(result.pairs[0].sameEffectiveControls,null);
+    assert(result.pairs[0].reasons.includes('missing observed '+scenario+' journey'));
+  }
 });
