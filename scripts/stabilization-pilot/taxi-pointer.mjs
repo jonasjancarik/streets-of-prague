@@ -1,6 +1,6 @@
 // Frozen receipt diagnostics. Keep absolute renderer revisions fatal even when deltas agree.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {isDeepStrictEqual as same} from 'node:util';
 import {boundary} from './oracle.mjs';
@@ -124,6 +124,80 @@ export function pointerHistory(control,replay,read=path=>JSON.parse(readFileSync
     firstUIBeyondRevision:first(o=>o.ui),firstOwnerDifference:first(o=>o.owner),
     changedDeltas:observations.filter(o=>o.change==='changed-delta').map(o=>o.phase),
     ownerUnavailable,gaps,observations};
+}
+
+// The wallet monitor begins its gameplay tape only on the first ready status.
+// Require a separate ordered receipt for setup inputs on the same elapsed clock.
+export const leaveProtocol='start-leave-v1';
+export function verifyStartLeave({prep,started,readyMs,labels,commands,start,setup,ready,initial}){
+  assert(Number.isSafeInteger(started)&&started>0&&prep?.ownerStarted===started,'foreign Start preparation');
+  const {before,after,inputs}=prep;
+  const position=before.pointer_ui.position;
+  assert(position===null||Array.isArray(position)&&position.length===2&&position.every(Number.isFinite),
+    'missing incoming pointer');
+  const activate={op:'start_screen',action:'activate'};
+  assert.deepEqual(inputs.map(x=>x.cmd),[{op:'pointer',kind:'leave'},activate,activate],
+    'expected one unconditional Start leave and two activations');
+  let prior=-1;
+  for(const {at} of inputs){
+    assert(Number.isFinite(at)&&at>=0&&at>prior&&at<readyMs,'late or reordered Start input');
+    prior=at;
+  }
+  assert(Number.isFinite(readyMs)&&commands.every(x=>x.at>=readyMs&&
+    x.cmd.op!=='pointer'&&x.cmd.op!=='start_screen'),'unexpected gameplay pointer or Start command');
+  // Timeline omits command arguments. It can corroborate order, never kind.
+  assert.deepEqual(labels.filter(x=>x!=='status'&&x!=='capture'),
+    [...inputs,...commands].map(x=>x.cmd.op),'different recorded Start history');
+  assert(labels.indexOf('pointer')<labels.indexOf('capture'),'late Start leave');
+  for(const s of [before,after,start,setup,ready,initial]){
+    const p=s.pointer_ui,t=s.trams.time,h=s.replay_checkpoint;
+    assert(!s.error&&p.focused===true&&p.pressed===false&&t.world_steps===0&&t.real_frames===0&&
+      t.pending===null,'unsettled preparation');
+    const menu=s!==ready&&s!==initial;
+    assert(s.start_screen.open===menu&&p.panel===(menu?'start':'none'),'wrong Start panel');
+    if(menu)assert(s.start_screen.phase==='choosing'&&s.start_screen.selected==='go','wrong Start selection');
+    if(s!==start&&s!==setup){
+      assert(h?.input_owner===(menu?'start':'scripted')&&s.gamepad.using===false&&
+        h.pending_input===false&&h.world_steps===0&&h.real_frames===0&&
+        h.epoch===s.pause_menu.scene_epoch,'unowned Start preparation');
+      if(menu)assert(h.start_synchronized===false,'leave after initial lock');
+    }
+    if(s!==before)assert(p.position===null,'pointer changed after leave');
+  }
+  assert(after.pointer_consumed===true&&initial.replay_checkpoint.start_synchronized===true&&
+    initial.replay_startup?.ready===true,'unconfirmed preparation or initial lock');
+  assert.deepEqual(ready.pointer_ui,initial.pointer_ui,'pointer changed between ready and lock');
+  return {before:before.pointer_ui,after:after.pointer_ui,start:start.pointer_ui,
+    setup:setup.pointer_ui,initial:initial.pointer_ui};
+}
+
+export function startLeaveEvidence(dir,config,owner){
+  const read=n=>JSON.parse(readFileSync(join(dir,n+'.json'),'utf8'));
+  const tape=n=>readFileSync(join(dir,n+'.jsonl'),'utf8').trim().split(/\r?\n/).filter(Boolean).map(JSON.parse);
+  const declared=config.pointerPreparation;
+  const recorded=existsSync(join(dir,'pointer-preparation.json'));
+  if(declared===undefined&&!recorded){
+    if(owner?.args?.includes('--test-wallet-trace'))
+      assert(!tape('timeline').some(x=>x.label==='pointer'),'undeclared pointer input');
+    return null;
+  }
+  assert(declared===leaveProtocol&&recorded,'missing or undeclared Start preparation');
+  return verifyStartLeave({prep:read('pointer-preparation'),started:owner.started,
+    readyMs:read('measurement').readyMs,labels:tape('timeline').map(x=>x.label),
+    commands:existsSync(join(dir,'actual-commands.jsonl'))?tape('actual-commands'):[],
+    start:read('start'),setup:read('setup'),ready:read('bench-ready'),initial:read('trial/0-initial')});
+}
+
+export function compareStartLeave(control,replay){
+  if(control===null&&replay===null)return null;
+  assert(control&&replay,'one-sided Start preparation');
+  for(const k of new Set([...Object.keys(control.before),...Object.keys(replay.before)]))
+    if(k!=='position')assert(same(control.before[k],replay.before[k]),'different incoming pointer '+k);
+  for(const k of ['after','start','setup','initial'])
+    assert(same(control[k],replay[k]),'different pointer after preparation at '+k);
+  // Preserve the actual incoming pointer on each side, including any pre-input difference.
+  return {protocol:leaveProtocol,controlBefore:control.before,replayBefore:replay.before,
+    firstIncomingDifference:differentField(control.before,replay.before,'pointer_ui')};
 }
 
 if(import.meta.main) {

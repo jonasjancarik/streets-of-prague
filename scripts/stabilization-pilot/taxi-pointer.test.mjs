@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {basename,join} from 'node:path';
 import {readFileSync} from 'node:fs';
-import {pointerHistory} from './taxi-pointer.mjs';
+import {pointerHistory,verifyStartLeave,compareStartLeave,startLeaveEvidence,leaveProtocol} from './taxi-pointer.mjs';
 
 function run(edit=()=>{}) {
   return pointerHistory('control','replay',path=>{
@@ -121,3 +121,69 @@ test('R1220A coordinate mismatch precedes synchronized scripted input and remain
     assert.equal(altered.rejection,undefined);
     assert(altered.gaps.some(x=>x.reason==='unbound initial checkpoint'));
   });
+
+function prepFixture(position=null){
+  const menu={trams:{time:{world_steps:0,real_frames:0,pending:null}},
+    start_screen:{open:true,phase:'choosing',selected:'go'},gamepad:{using:false},
+    pause_menu:{scene_epoch:1},pointer_ui:{position:null,panel:'start',focused:true,pressed:false},
+    replay_checkpoint:{input_owner:'start',pending_input:false,world_steps:0,real_frames:0,
+      epoch:1,start_synchronized:false}};
+  const before=structuredClone(menu),after=structuredClone(menu);
+  before.pointer_ui.position=position;
+  after.pointer_consumed=true;
+  const ready=structuredClone(menu);
+  ready.start_screen.open=false;
+  ready.pointer_ui.panel='none';
+  ready.replay_checkpoint.input_owner='scripted';
+  const initial=structuredClone(ready);
+  initial.replay_checkpoint.start_synchronized=true;
+  initial.replay_startup={ready:true};
+  return {started:100,readyMs:30,ready,initial,start:structuredClone(menu),setup:structuredClone(menu),
+    prep:{ownerStarted:100,before,after,inputs:[{at:10,cmd:{op:'pointer',kind:'leave'}},
+      {at:15,cmd:{op:'start_screen',action:'activate'}},{at:20,cmd:{op:'start_screen',action:'activate'}}]},
+    labels:['status','pointer','capture','start_screen','status','capture','start_screen','status','view'],
+    commands:[{at:40,cmd:{op:'view',view:'eye'}}]};
+}
+
+test('one declared Start leave precedes the gameplay tape and preserves both incoming positions',()=>{
+  const a=verifyStartLeave(prepFixture()),b=verifyStartLeave(prepFixture([328,533]));
+  const proof=compareStartLeave(a,b);
+  assert.deepEqual(proof.replayBefore.position,[328,533]);
+  assert.equal(proof.controlBefore.position,null);
+  assert.equal(proof.firstIncomingDifference.field,'pointer_ui.position');
+  assert.throws(()=>compareStartLeave(a,null),/one-sided/);
+  b.after.layout={revision:99};
+  assert.throws(()=>compareStartLeave(a,b),/different pointer/);
+});
+
+test('missing, selective, reordered, unowned and post-lock preparation stay excluded',()=>{
+  for(const change of [
+    x=>x.prep.inputs.shift(),
+    x=>x.prep.inputs.unshift(x.prep.inputs[0]),
+    x=>x.prep.inputs[0].cmd.kind='move',
+    x=>x.prep.inputs[2].cmd.action='back',
+    x=>x.prep.inputs[2].at=x.readyMs,
+    x=>x.labels.splice(1,0,'pointer'),
+    x=>x.labels.splice(1,1),
+    x=>x.prep.ownerStarted++,
+    x=>x.prep.before.replay_checkpoint.start_synchronized=true,
+    x=>x.prep.after.replay_checkpoint.input_owner='scripted',
+    x=>x.prep.after.pointer_consumed=false,
+    x=>x.prep.after.pointer_ui.position=[328,533],
+    x=>x.ready.replay_checkpoint.pending_input=true,
+    x=>x.initial.pointer_ui.pressed=true,
+    x=>{x.commands.push({at:50,cmd:{op:'pointer',kind:'leave'}});x.labels.push('pointer');}
+  ]){
+    const x=prepFixture();
+    change(x);
+    assert.throws(()=>verifyStartLeave(x),undefined,String(change));
+  }
+});
+
+test('R1220A monitor has no evidence of a declared leave on either side',{skip:!walletRoot},()=>{
+  for(const name of ['platwallet-1797691298501','platwalletreplay-1797702462173']){
+    const dir=join(walletRoot,name),owner=JSON.parse(readFileSync(join(dir,'owner.json'),'utf8'));
+    assert.equal(startLeaveEvidence(dir,{},owner),null);
+    assert.throws(()=>startLeaveEvidence(dir,{pointerPreparation:leaveProtocol},owner),/missing or undeclared/);
+  }
+});

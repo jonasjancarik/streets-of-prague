@@ -11,6 +11,7 @@ import { initialProjection, conditions, validate } from './session.mjs';
 import { gunzipSync } from 'node:zlib';
 import { walletObservations } from './wallet-observations.mjs';
 import { traceSnapshot, sourceActions, traceVersion } from './trace.mjs';
+import { compareStartLeave, startLeaveEvidence } from './taxi-pointer.mjs';
 import { assertTaxiControl, taxiProof } from './taxi-checkpoint.mjs';
 import { compareTram } from './tram-checkpoint.mjs';
 import { reloadFailure } from './tram-reload-failure.mjs';
@@ -642,6 +643,12 @@ function replayProof(dir,control,r,outer) {
         same(ref.config,read(join(control,'trial/manifest.json')))&&same(conditions(ref.config),ref.conditions),
         'invalid taxi reference');
       assertTaxiControl(ref);
+      const preparation=compareStartLeave(startLeaveEvidence(control,ref.config,owners[0]),
+        startLeaveEvidence(dir,config,owners[1]));
+      if(preparation){
+        assert(!ref.inputs.some(x=>x.cmd.op==='pointer'||x.cmd.op==='start_screen'),'late Start input');
+        report.pointerPreparation=preparation;
+      }
       assert(config.through==='before-boarding'&&r.method===report.method&&r.traceVersion===ref.traceVersion&&
         r.taxiCheckpointVersion===ref.taxiCheckpointVersion&&r.version===ref.version,'wrong taxi replay contract');
       const cut=ref.marks.findIndex(m=>m.name===config.through),boundary=ref.marks[cut];

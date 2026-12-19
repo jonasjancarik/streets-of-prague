@@ -102,14 +102,49 @@ tick apart, neutral single 1/60 s exit, one taxi debit and at least 120
 stable frames. Zipp charges `round((45 + 24 * metres/1000)/5)*5` Kč in
 `src/taxi.ts`. Manual exit, cancellation and accident `leave(false)` cannot qualify.
 
+#### Scripted Start preparation for a fresh wallet pair
+
+R1220A `platwalletreplay-1797702462173` failed at frame zero. Its pointer
+was already at [328, 533] in Start. The control recorded null. Neither
+receipt used the following protocol. Never pair either with a prepared run.
+
+In **both** new manifests set `pointerPreparation: 'start-leave-v1'`.
+Keep the existing monitor and clock. In its `record(cmd,s)` immediately
+after computing `at`, before its readiness early return, append to a
+per-attempt `inputs = []` exposed by that same monitor instance.
+
+```js
+if (readyMs == null && !['status','capture'].includes(cmd.op))
+  inputs.push({at,cmd:structuredClone(cmd)});
+```
+
+In the scratch owner, immediately after the existing choosing/go wait,
+before the first Start capture or activation, use the existing watched
+command path once. Retain the full replies and original timeline.
+
+```js
+const before = s;
+const after = await call('pointer',{kind:'leave'});
+// Keep the normal Start capture, activation, Setup capture and activation.
+// Retain this file once at teardown, including on failure where available.
+json('pointer-preparation',{ownerStarted:started,before,after,inputs:watch.inputs});
+```
+
+The two activations are `{op:'start_screen',action:'activate'}`. Never
+inject preparation into the gameplay tape, retry based on coordinates,
+move the OS cursor or edit observations. The Start owner must be `start`,
+the leave consumed, and the gameplay status `scripted` with no pending
+input. The verifier retains incoming positions separately and compares
+the complete pointer state from the leave reply onward. Archive the same
+wrapper and monitor hashes for both launches. Two receipts alone cannot
+prove what unexecuted branches in a wrapper would have done.
+
 #### Independent Platnéřská replay (L2 only)
 
-The inspected local `stab-beta-platwallet.mjs` is a control. The older
-`stab-beta-platultrareplay.mjs` uses `bench-pref-monitor.mjs` without wallet
-tracing and selects a different control. Neither supplies an instrumented
-replay as written. Integration owns the launch and lock.
+Integration owns the launch and lock. The old `bench-pref-monitor.mjs`
+lacks wallet tracing.
 
-1. Pin `controlDir` to the closed R1220A `platwallet-1797691298501` directory.
+1. Pin `controlDir` to the closed control with the same preparation protocol.
    Use the wallet control's frozen binary, launch arguments and watched
    owner, with a separate run directory, profile and port. Retain the same
    `wallet-monitor.mjs` call to `watch.record(cmd,s)` for every actual reply,
