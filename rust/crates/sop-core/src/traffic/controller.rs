@@ -816,6 +816,7 @@ fn step(
     let mut meet_slow=false;
     let physical_bus = migrated && a.bus.is_some() && !edge.is_some_and(|e| e.raw().oneway);
     let mut meeting = f64::NEG_INFINITY;
+    let mut parked_corners = external_motion::ParkedCorners::default();
     let (mut pieces, mut box_bounds, mut box_margin) = (-1_i64, [0.; 4], 0.);
     let (mut gap, mut blocker) = (f64::INFINITY, None::<Obstacle>);
     let (mut lo, mut hi, mut still_gap, mut still) = (
@@ -883,6 +884,7 @@ fn step(
             meeting = meeting.max(offset);
         }
         let mut lat = (o.x - here.x) * hy - (o.y - here.y) * hx;
+        let mut lane_direction = [hx, hy];
         let mut along = (o.x - here.x) * hx + (o.y - here.y) * hy;
         let you =
             o.kind == ObstacleKind::Player && ov < 0.3 && a.controller.around.unwrap_or(0.) > 0.;
@@ -949,6 +951,7 @@ fn step(
                         continue;
                     }
                     best = d;
+                    lane_direction = [p[2] / p[4], p[3] / p[4]];
                     along = p[5]
                         + clamp(
                             u,
@@ -995,6 +998,11 @@ fn step(
                 }
                 if you {
                     passing_you = true;
+                }
+                if migrated && a.bus.is_some() && o.kind == ObstacleKind::Car
+                    && let Some(car) = oc.filter(|car| car.mode == CarMode::Loose)
+                {
+                    parked_corners.include(lane_direction, car.h, o.r, lat, need, left_of.unwrap());
                 }
                 if left_of.unwrap() {
                     hi = hi.min(lat - need);
@@ -1501,6 +1509,13 @@ fn step(
             a.off.max(want.min(meeting).min(right).min(hi))
         } else {
             a.off
+        };
+        let aim = if migrated && a.bus.is_some() && room && a.kerb.is_none() && !held && retreat == 0.
+            && !meeting.is_finite() && !near_siren && !passing_you
+        {
+            parked_corners.aim(aim, lo.max(-left), hi.min(right), oncoming)
+        } else {
+            aim
         };
         a.controller.motion_intent = Some(MotionIntent {
             target: [ahead.x + ahead.ang.sin() * aim, ahead.y - ahead.ang.cos() * aim],

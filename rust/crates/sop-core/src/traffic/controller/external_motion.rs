@@ -150,6 +150,77 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     Ok(station - a.route.station())
 }
 
+/// Source car circles stop one radius short of each end. At an angle the
+/// physical box projects farther across the lane than that round cap.
+/// Keep Source's passing side and margin, adjusting only the steering target.
+#[derive(Clone, Copy)]
+pub(super) struct ParkedCorners {
+    low: f64,
+    high: f64,
+}
+
+impl Default for ParkedCorners {
+    fn default() -> Self {
+        Self { low: f64::NEG_INFINITY, high: f64::INFINITY }
+    }
+}
+
+impl ParkedCorners {
+    pub(super) fn include(&mut self, lane: [f64; 2], heading: f64, radius: f64,
+                          lateral: f64, need: f64, left_of: bool) {
+        let (s, c) = heading.sin_cos();
+        let along = (c * lane[0] + s * lane[1]).abs();
+        let across = (s * lane[0] - c * lane[1]).abs();
+        // Inverse of Car::collision_radius. End offset is L/2 - radius.
+        let extra = radius * across + (radius - 0.02) * along - radius;
+        if extra <= f64::EPSILON * radius * 2. { return; }
+        if left_of {
+            self.high = self.high.min(lateral - need - extra);
+        } else {
+            self.low = self.low.max(lateral + need + extra);
+        }
+    }
+
+    pub(super) fn aim(self, current: f64, left: f64, right: f64, oncoming: bool) -> f64 {
+        if self.low > self.high { return current; }
+        let offset = current.clamp(self.low, self.high);
+        if offset < left || offset > right
+            || (oncoming && offset < current)
+        {
+            return current;
+        }
+        offset
+    }
+}
+
+#[test]
+fn angled_taxi_corner_projects_beyond_the_round_cap() {
+    // R1198A 176 at t10859, before the first bus/taxi contact.
+    let h = -2.351382439449711_f64;
+    let taxi = 3.0417876816111895;
+    let side = 3.566337114116289;
+    let angle = taxi - h;
+    let lat = side - (2.3 - 0.93) * angle.sin().abs();
+    let expected = side - 2.3 * angle.sin().abs() - 0.91 * angle.cos().abs() - 1.275 - 0.35;
+    let mut bounds = ParkedCorners::default();
+    bounds.include([h.cos(), h.sin()], taxi, 0.93, lat, 2.555, true);
+    assert!((bounds.aim(0., -3.2, 0.72, false) - expected).abs() < 1e-10);
+    assert!(expected < -0.4);
+    assert_eq!(bounds.aim(0., -0.3, 0.72, false), 0.);
+    assert_eq!(bounds.aim(0., -3.2, 0.72, true), 0.);
+    bounds.include([h.cos(), h.sin()], taxi, 0.93, -lat, 2.555, false);
+    assert_eq!(bounds.aim(0., -3.2, 0.72, false), 0.);
+}
+
+#[test]
+fn parallel_and_perpendicular_caps_preserve_source_aim() {
+    for angle in [0., std::f64::consts::FRAC_PI_2, std::f64::consts::PI] {
+        let mut bounds = ParkedCorners::default();
+        bounds.include([1., 0.], angle, 0.93, -2.4, 2.555, false);
+        assert_eq!(bounds.aim(0., -3.2, 0.72, false), 0.);
+    }
+}
+
 /// A physical bus cannot pass through an opposing body during Source's
 /// timed ignore interval. Share the missing lateral clearance before the
 /// noses meet. Measure against each opposing collision circle, including
