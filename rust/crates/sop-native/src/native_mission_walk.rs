@@ -667,6 +667,12 @@ mod connector_tests {
         }
     }
 
+    fn edge(u: &str, v: &str, pts: &[Point]) -> sop_core::network::RawStreetEdge {
+        serde_json::from_value(serde_json::json!({
+            "id": u, "u": u, "v": v, "hw": "footway", "width": 2, "pts": pts
+        })).unwrap()
+    }
+
     fn wall_3939() -> Street {
         // Both R1195A junction-164-fresh receipts, tile (51,57), wall 3939,
         // ordinal 1. Match Flight::contains and Source's Float32Array.
@@ -726,7 +732,7 @@ mod connector_tests {
 
     #[test]
     fn andel_initial_connector_clears_but_east_leg_crosses_step() {
-        use sop_core::{network::{RawStreetEdge, WalkGraph}, routing::WalkConnector};
+        use sop_core::{network::WalkGraph, routing::WalkConnector};
 
         // Reconstruct R1198A's ordered start projections on the recorded
         // branches and their common tail. The first candidate's far end is
@@ -734,11 +740,6 @@ mod connector_tests {
         let street = wall_3939();
         let join = [-4468.57, 1186.66];
         let pin = [-4398.8, 1187.7];
-        let edge = |u: &str, v: &str, pts: &[Point]| -> RawStreetEdge {
-            serde_json::from_value(serde_json::json!({
-                "id": u, "u": u, "v": v, "hw": "footway", "width": 2, "pts": pts
-            })).unwrap()
-        };
         let mut graph = WalkGraph::default();
         let _batch = graph.add_batch(vec![
             edge("tip", "west", &[[-4501.58, 1289.54], [-4500.58, 1289.54]]),
@@ -812,6 +813,68 @@ mod connector_tests {
             street.cells.borrow_mut().clear();
             assert!(view.walker_stencil(px, py));
             assert_eq!(street.cells.borrow().last().copied(), Some([px + offset[0], py + offset[1]]));
+        }
+    }
+
+    #[test]
+    fn recipient_interior_step_blocks_both_axes_despite_clear_waypoint_probe() {
+        use sop_core::network::{WalkGraph, project};
+
+        // R1201A delivery-1797654013545 path2, revision 40. Reconstruct
+        // the two legs at the recorded turn. Only wall 1565, ordinal 3,
+        // tile (51,57) is present on otherwise flat, open test ground.
+        let footprint: [f64; 8] = [
+            -4489.074499841685, -1343.631407352461, -4490.9851190790505, -1343.4035181828363,
+            0.06869261498000413, 0.5759178106702456, 16.08867925522643, 16.587116755226432,
+        ];
+        let street = Street {
+            doorstep: Some(sop_world::building_close::Step { authored: footprint.map(|v| v as f32) }),
+            ..Default::default()
+        };
+        let points = [
+            [-4478.575741894992, 1292.5437002295878], [-4485.31, 1328.99],
+            [-4487.53, 1341.71], [-4494.95, 1344.48], [-4497.87, 1355.94],
+            [-4498.51, 1357.91], [-4474.6, 1360.63], [-4447.808037192185, 1363.4097804414935],
+        ];
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(vec![
+            edge("pickup", "turn", &points[..=5]), edge("turn", "end", &points[5..]),
+        ]).unwrap();
+        let from = WalkSpot { x: -4478.643170417698, y: 1292.5312413221432, level: Some(0) };
+        let goal = WalkSpot { x: -4447.730636981949, y: 1362.6637849941512, level: None };
+        let mut search = WalkingSearch::new(from, goal, LIMITS).unwrap();
+        let WalkingStep::Complete(Some(way)) = search.resume(&graph,
+            &mut |_, _| graph.edges().to_vec(),
+            &mut |a, b, level| {
+                assert_eq!(level, 0);
+                access(&street, (a, b)).unwrap()
+            }, &mut || 0.).unwrap() else { panic!("expected recipient route") };
+        let line = way.line();
+        assert!((line.length() - 123.54319571964348).abs() < 1e-8);
+        assert_eq!(&line.pts()[2..=3], &points[2..=3]);
+        assert!(!access(&street, (points[2], points[3])).unwrap());
+
+        // The helper advanced within 0.55 m at t627. The stopped position
+        // is on the interior approach, with the same remaining distance
+        // on the shorter retained guidance line and the original query.
+        let [x, y] = [-4490.755143020577, 1342.534983008901];
+        let hit = project(line, x, y, 0., line.length());
+        assert!(line.cum()[2] < hit.s && hit.s < line.cum()[3]);
+        assert!((hit.d - 0.3550766709571189).abs() < 1e-8);
+        assert!((line.length() - hit.s - (112.60918663712991 - 42.351488611355016)).abs() < 1e-8);
+        let q = line.at(hit.s);
+        assert!(street.doorstep.as_ref().unwrap().contains(q.x, q.y));
+
+        // A 0.4 m connector stencil to the next waypoint cannot certify
+        // the walker's separate 0.3 m cardinal probes at the very next step.
+        assert!(access(&street, ([x, y], points[3])).unwrap());
+        let support = sop_core::support::Support::default();
+        let view = support.view(&street);
+        assert!(!view.walker_stencil(x, y));
+        for (px, py) in [(x - 6.804174183557355 / 60., y), (x, y + 3.1548714204879396 / 60.)] {
+            street.cells.borrow_mut().clear();
+            assert!(view.walker_stencil(px, py));
+            assert_eq!(street.cells.borrow().last().copied(), Some([px, py + 0.3]));
         }
     }
 
