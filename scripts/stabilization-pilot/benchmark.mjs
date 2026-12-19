@@ -1083,6 +1083,49 @@ export function benchmark(receipts) {
     scenarios:scenariosReport,attempts:attempts.map(({conditions,...a})=>({...a,conditionsHash:fingerprint(conditions)}))};
 }
 
+// Original Letná partial.json records physics before each command, completed
+// step counts and requested pad counts. It omits zero-completion step calls.
+// Compare effective rows only. This cannot prove pending ownership or replay.
+export function letnaCoverage(left,right){
+  function index({inputs,effective,holds}){
+    const rows=normalizeTrace(effective),offsets=[],owner=[];
+    let held=0;
+    for(const [i,x] of inputs.entries()){
+      if(!['step','pad_step'].includes(x.op)){
+        assert(['view','start_screen'].includes(x.op)&&!x.count,'unknown original command');
+        continue;
+      }
+      const {before,op,...fields}=x;
+      assert(Number.isSafeInteger(before)&&before>=0&&Number.isSafeInteger(x.count)&&x.count>0);
+      if(op==='pad_step'){
+        assert.equal(x.count,1);
+        const h=holds[held];
+        if(h?.tick===before&&same(h.fields,fields)){
+          assert(['preparing','ground'].includes(h.reason)&&same(inputs[i+1],x),'unbound pad retry');
+          verifySession(h.session);
+          held++;
+          continue;
+        }
+      }
+      if(before!==owner.length)offsets.push({command:i,physicsBefore:before,completedBefore:owner.length});
+      assert(owner.length+x.count<=rows.length,'missing effective rows');
+      for(let j=0;j<x.count;j++)owner.push(i);
+    }
+    assert(held===holds.length&&owner.length===rows.length,'unaccounted pad hold or frame');
+    return {rows,owner,summary:{frames:rows.length,padHolds:held,offsets}};
+  }
+  const a=index(left),b=index(right),through=Math.min(a.rows.length,b.rows.length);
+  function first(project){
+    for(let i=0;i<through;i++){
+      const values=[project(a.rows[i]),project(b.rows[i])];
+      if(!same(...values))return {index:i,frame:i+1,commands:[a.owner[i],b.owner[i]],values};
+    }
+    return null;
+  }
+  return {coverage:[a.summary,b.summary],through,controls:first(x=>x[0]),rng:first(x=>x.slice(1)),
+    qualification:false};
+}
+
 // Historical comparison of the two failed Letná captures. No missing metadata is inferred.
 export function letna(pilotDir,originalDir) {
   const load=(dir,f)=>read(join(dir,f+'.json'));

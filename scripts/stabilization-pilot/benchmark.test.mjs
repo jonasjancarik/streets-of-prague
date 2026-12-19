@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { doorTime } from './door-times.mjs';
 import { journeyStages } from './preflight.mjs';
 import { digest, map, source, normal, unresolved } from './oracle.mjs';
-import { replayCosts, letna, benchmark, spread, checkJourney, readAttempt, materialFlag } from './benchmark.mjs';
+import { replayCosts, letna, letnaCoverage, benchmark, spread, checkJourney, readAttempt, materialFlag } from './benchmark.mjs';
 
 const H='b'.repeat(64),T='c'.repeat(64);
 function run(runner,pair,journey=50,change={}) {
@@ -1009,4 +1009,27 @@ test('manual Letná fare is not a destination arrival for either role',
       assert.throws(()=>journeyStages(k=>k==='bench-wallet'?f.p.history:f.p[k.slice(6)],role,
         'taxi',f.route,f.tape,f.commands,1),reason);
     }
+  });
+
+test('Letná original preboarding tapes use completed offsets, not physics before as frame index',
+  {skip:!letnaRoot||!process.env.SOP_R1214A},()=>{
+    const load=dir=>({...JSON.parse(readFileSync(join(dir,'partial.json'),'utf8')),
+      holds:readFileSync(join(dir,'pad-holds.jsonl'),'utf8').trim().split('\n').map(JSON.parse)});
+    const a=load(join(letnaRoot,'originaltaxi-1797618450676'));
+    const b=load(join(process.env.SOP_R1214A,'originaltaxi-1797682458513'));
+    const r=letnaCoverage(a,b);
+    assert.deepEqual(r.coverage.map(x=>[x.frames,x.padHolds]),[[5469,1],[5349,2]]);
+    for(const x of r.coverage)assert.deepEqual(x.offsets,[{command:46,physicsBefore:364,completedBefore:363}]);
+    assert.deepEqual(a.effective[362],b.effective[362]);
+    assert.deepEqual(a.effective[363],b.effective[363]);
+    assert.deepEqual(r.rng,{index:1740,frame:1741,commands:[171,171],
+      values:[[453616,2071138048],[453617,1054738513]]});
+    assert.equal(r.controls.frame,5334);
+    assert.equal(r.through,5349);
+    assert.equal(r.qualification,false);
+    assert.throws(()=>letnaCoverage(a,{...b,holds:b.holds.slice(1)}));
+    assert.throws(()=>letnaCoverage(a,{...b,effective:b.effective.slice(0,-1)}));
+    const inputs=b.inputs.slice();
+    inputs[24]={...inputs[24],buttons:1};
+    assert.throws(()=>letnaCoverage(a,{...b,inputs}),/unbound pad retry/);
   });
