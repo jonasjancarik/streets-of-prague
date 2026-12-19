@@ -316,23 +316,70 @@ impl Streaming {
     }
     pub(crate) fn parking_source(&self)->Assets{self.source.inner.clone()}
     pub(crate) fn service_source(&self)->Assets{self.source.inner.clone()}
-    pub(crate) fn parking_credit(&mut self, ticket: Ticket, bytes: usize, live: bool, physics_jobs: usize) -> Option<Arc<sop_world::streaming::TemporaryCpu>> {
-        if self.parking_wire_priority() != Some(ticket) { return None; }
+    // Observe the actual first refusal, never replay a predicate. The later
+    // r2_parking_transition after=None marks gate release, not this loan grant.
+    pub(crate) fn parking_credit(&mut self, ticket: Ticket, bytes: usize, live: bool, physics_jobs: usize, stamp: (u32,u64)) -> Option<Arc<sop_world::streaming::TemporaryCpu>> {
+        static ENABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let trace = live && *ENABLE.get_or_init(|| std::env::var("SOP_NATIVE_PARKING_TRACE").as_deref() == Ok("1"));
+        let snapshot = trace.then(|| (self.worker_pool.parking_snapshot(), self.cache.cpu_headroom()));
+        let mut quote = None;
+        let result = self.parking_decision(ticket, bytes, live, physics_jobs, &mut quote);
+        if let Some(((busy, required, constructor, bootstrap, lent_bytes, optional), headroom_before)) = snapshot {
+            type Key = (u32, Ticket, &'static str, Option<Ticket>, Option<Ticket>);
+            thread_local! {
+                static LAST: std::cell::Cell<(Option<Key>, u16)> = const { std::cell::Cell::new((None, 0)) };
+            }
+            let (last, count) = LAST.get();
+            let (epoch, frame) = stamp;
+            let mut jobs = self.physics_jobs.keys().copied();
+            let donor = jobs.next();
+            let second = jobs.next();
+            let reason = result.as_ref().err().copied().unwrap_or("granted");
+            let key = (epoch, ticket, reason, donor, second);
+            // Grants only close the same observed denial. A superseding ticket
+            // is not evidence that the earlier request received a permit.
+            let paired = last.is_some_and(|k| (k.0, k.1) == (epoch, ticket));
+            if count < 256 && last != Some(key) && (result.is_err() || paired) {
+                tracing::info!(epoch, frame, ?ticket, reason, ?donor, ?second,
+                    ordinal=count+1, capped=(count==255), bytes, ?quote,
+                    worker_limit=sop_world::tile_job::physics_budget::WORKER_BYTES,
+                    job_limit=self.cache.job_limit(), pending=self.cache.counts().pending_jobs,
+                    world_jobs=self.physics_jobs.len(), physics_jobs,
+                    busy, required, constructor, bootstrap, lent_bytes, optional,
+                    upgrade_running=self.upgrades.worker_running(),
+                    headroom_before, headroom_after=self.cache.cpu_headroom(), "parking_credit_transition");
+                LAST.set((result.is_err().then_some(key), count + 1));
+            } else if result.is_ok() {
+                LAST.set((None, count));
+            }
+        }
+        result.ok()
+    }
+
+    fn parking_decision(&mut self, ticket: Ticket, bytes: usize, live: bool, physics_jobs: usize, quoted: &mut Option<usize>) -> std::result::Result<Arc<sop_world::streaming::TemporaryCpu>, &'static str> {
+        if self.parking_wire_priority() != Some(ticket) { return Err("wire_priority"); }
         // Avoid bouncing the same work through the event loop for typed
         // parsing and constructor credit when the full quote fits twice.
         // Completed::retain refunds the unused balance after the worker joins.
         let full = sop_world::tile_job::physics_budget::WORKER_BYTES;
-        let spare = !self.memory.pressure() && self.cache.cpu_headroom() >= 2 * full;
+        let pressure = self.memory.pressure();
+        let spare = !pressure && self.cache.cpu_headroom() >= 2 * full;
         let quote = if spare { bytes.max(full) } else { bytes };
+        *quoted = Some(quote);
         let permit = if let Some((&donor, cancel)) = self.physics_jobs.iter().next() {
-            if !live || !spare || self.physics_jobs.len() != 1 || cancel.load(std::sync::atomic::Ordering::Acquire)
-                || physics_jobs != 0 || self.upgrades.active() || self.optional_source_jobs() != 0
-                || self.wires.pending_jobs() != 0 || self.shades.pending_jobs() != 0
-                || self.tram_rails.pending_jobs() != 0 || self.tram_bed.pending_jobs() != 0
-                || self.water.pending_jobs() != 0 || self.navigation.pending_metadata_jobs() != 0
-            {
-                return None;
-            }
+            if !live { return Err("not_live"); }
+            if !spare { return Err(if pressure { "pressure" } else { "headroom" }); }
+            if self.physics_jobs.len() != 1 { return Err("donor_count"); }
+            if cancel.load(std::sync::atomic::Ordering::Acquire) { return Err("donor_cancelled"); }
+            if physics_jobs != 0 { return Err("physics_jobs"); }
+            if self.upgrades.active() { return Err("upgrade"); }
+            if self.optional_source_jobs() != 0 { return Err("optional_source"); }
+            if self.wires.pending_jobs() != 0 { return Err("wire_jobs"); }
+            if self.shades.pending_jobs() != 0 { return Err("shade_jobs"); }
+            if self.tram_rails.pending_jobs() != 0 { return Err("rail_jobs"); }
+            if self.tram_bed.pending_jobs() != 0 { return Err("bed_jobs"); }
+            if self.water.pending_jobs() != 0 { return Err("water_jobs"); }
+            if self.navigation.pending_metadata_jobs() != 0 { return Err("navigation_jobs"); }
             self.worker_pool.reserve_parking_beside_donor(&self.cache, donor, quote)
         } else {
             self.worker_pool.reserve_parking(&self.cache, quote)
@@ -341,7 +388,7 @@ impl Streaming {
         // longer describes the actual home, post snapshot and recipe worker.
         // Mark only a joined, uncharged optional upload for ordinary stale
         // retirement. The caller retries after its buffers really drop.
-        if permit.is_none() {
+        if permit.is_err() {
             self.parking_credit_refused(ticket, bytes);
         } else {
             self.parking_recipe_blocked = false;

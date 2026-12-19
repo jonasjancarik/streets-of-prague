@@ -481,7 +481,7 @@ impl App {
         let assets = stream.parking_source();
         if assets.dynamic_country().is_some() && assets.needs_country_worker(ticket.tile) { bytes = bytes.max(sop_world::tile_job::physics_budget::WORKER_BYTES); }
         if !stream.parking_cache_spare() { self.parking.zones = None; self.parking.previous=None; }
-        let Some(permit) = stream.parking_credit(ticket, bytes, live, self.physics.pending_jobs()) else { self.parking.wait = Some("actual parking cold worker credit"); return Ok(()); };
+        let Some(permit) = stream.parking_credit(ticket, bytes, live, self.physics.pending_jobs(), (epoch, self.frames)) else { self.parking.wait = Some("actual parking cold worker credit"); return Ok(()); };
         let prepared = stream.cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
         let home = if live{Home::pin(stream.index(),ticket,prepared,home_bytes)?}else{Home::pin_pristine(stream.index(), epoch, ticket, prepared, home_bytes)?};
         let context = native_parking_context::Sources { epoch, page: home.page(), lamps: &self.street_lamps, lamp_source: source,
