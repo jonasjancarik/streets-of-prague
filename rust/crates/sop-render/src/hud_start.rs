@@ -156,6 +156,7 @@ impl State {
     }
     pub(super) fn start_mode(&mut self, language: Option<bool>) {
         if self.start != language {
+            self.trace_invalidation("start_mode");
             self.start = language;
             self.valid = false;
         }
@@ -169,6 +170,7 @@ impl State {
         entrance:[f32;3],
     ) -> Result<bool, HudRejection> {
         if self.entrance!=entrance{
+            self.trace_invalidation("entrance");
             self.entrance=entrance;
             self.valid=false;
         }

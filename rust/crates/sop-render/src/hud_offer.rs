@@ -209,6 +209,7 @@ impl State {
     pub(super) fn take_marks(&mut self) {
         let next = std::mem::take(&mut self.next_marks);
         if self.marks != next {
+            self.trace_invalidation("marks");
             self.marks = next;
             self.valid = false;
         }

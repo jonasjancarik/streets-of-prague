@@ -312,22 +312,35 @@ impl State {
             fare: Default::default(),
         }
     }
+    // Diagnostic only. Do not retain frame history, coordinates or HUD strings.
+    fn tracing_startup(&self) -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        self.status.rebuilds < 32 && *ENABLED.get_or_init(||
+            std::env::var("SOP_TRACE_START_HUD").as_deref() == Ok("1"))
+    }
+    fn trace_invalidation(&self, cause: &'static str) {
+        if self.tracing_startup() {
+            tracing::info!(target: "sop_render::start_hud", prior = self.status.rebuilds,
+                valid = self.valid, cause, "HUD invalidation");
+        }
+    }
     pub fn edges(&mut self,edges:[Option<Edge>;2]){
-        if self.edges!=edges {self.edges=edges;self.valid=false;}
+        if self.edges!=edges {self.trace_invalidation("edges");self.edges=edges;self.valid=false;}
     }
     pub fn feedback(&mut self,value:Feedback){
-        if self.feedback!=value {self.feedback=value;self.valid=false;}
+        if self.feedback!=value {self.trace_invalidation("feedback");self.feedback=value;self.valid=false;}
     }
     pub fn title(&mut self,title:Option<Title>){
-        if self.title!=title {self.title=title;self.valid=false;}
+        if self.title!=title {self.trace_invalidation("title");self.title=title;self.valid=false;}
     }
     pub fn cinema(&mut self,fraction:f32){
         if fraction!=self.cinema && (0. ..=0.07).contains(&fraction){
-            self.cinema=fraction;
+            self.trace_invalidation("cinema");self.cinema=fraction;
             self.valid=false;
         }
     }
     pub fn invalidate(&mut self) {
+        self.trace_invalidation("explicit");
         self.valid = false;
         self.vertices.clear();
         self.offer = None;
@@ -532,6 +545,21 @@ impl State {
             && let Some((mode, cs, look)) = marks.ride_guide
         {
             mode.append(&mut self.vertices, (width, height), cs, look);
+        }
+        if self.tracing_startup() {
+            let changed = (0..lines.len().max(self.count)).fold(0u32, |bits, i| {
+                let different = i >= lines.len() || i >= self.count
+                    || self.lines[i].as_str() != lines[i].as_ref();
+                bits | (u32::from(different) << i)
+            });
+            tracing::info!(target: "sop_render::start_hud",
+                revision = self.status.rebuilds + 1, cached = self.valid,
+                old_rows = self.count, rows = lines.len(), changed_rows = changed,
+                extent_changed = self.extent != (width, height),
+                placement_changed = self.placement != placement, placed = placement.is_some(),
+                transit_changed = self.transit != transit, transit, start = ?self.start,
+                entrance = ?self.entrance, board = self.board.is_some(),
+                "HUD rebuild");
         }
         self.transit = transit;
         self.status.panel=placement.map(|p|{
