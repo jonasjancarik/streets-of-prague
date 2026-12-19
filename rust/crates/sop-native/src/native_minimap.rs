@@ -484,6 +484,115 @@ mod tests {
         assert_eq!(map.route_station(2),None);
     }
     #[test]
+    fn publication_retries_rejections_and_deduplicates_only_accepted_frames() {
+        let mut map = State::new().unwrap();
+        let mut publication = Publication::default();
+        let actor = Actor { x: 0., y: 0., h: 0. };
+        let roads = |_, _, _: &mut Builder<'_>| Ok(KnownRoads { known_tiles: 1, missing_tiles: 0 });
+        let size = [960, 640];
+        let larger = [1200, 900];
+        let reject = |_: Option<Frame>| -> Result<()> { anyhow::bail!("upload unavailable") };
+        let duplicate = |_: Option<Frame>| -> Result<()> { panic!("already accepted") };
+        map.update_with_target(0., true, actor, 1, 1., Some([10., 0.]), roads).unwrap();
+        assert!(publication.update(&map, size, true, reject).is_err());
+        let mut accepted = Vec::new();
+        let mut accept = |frame: Option<Frame>| -> Result<()> {
+            accepted.push(frame.map(|f| (f.width, f.goal)));
+            Ok(())
+        };
+        publication.update(&map, size, true, &mut accept).unwrap();
+        publication.update(&map, size, true, duplicate).unwrap();
+
+        // The renderer returns errors before changing its frame. A failed
+        // withdrawal therefore leaves the same visible key accepted.
+        assert!(publication.update(&map, size, false, reject).is_err());
+        publication.update(&map, size, true, duplicate).unwrap();
+        publication.update(&map, size, false, &mut accept).unwrap();
+        publication.update(&map, size, true, &mut accept).unwrap();
+
+        assert!(publication.update(&map, larger, true, reject).is_err());
+        publication.update(&map, size, true, duplicate).unwrap();
+        publication.update(&map, larger, true, &mut accept).unwrap();
+        map.reset_scene();
+        map.update_with_target(0., true, actor, 1, 1., Some([20., 0.]), roads).unwrap();
+        assert!(publication.update(&map, larger, true, reject).is_err());
+        publication.update(&map, larger, true, &mut accept).unwrap();
+        publication.update(&map, larger, true, duplicate).unwrap();
+        assert_eq!(accepted, [
+            Some((960, Some([10., 0.]))), None, Some((960, Some([10., 0.]))),
+            Some((1200, Some([10., 0.]))), Some((1200, Some([20., 0.]))),
+        ]);
+    }
+
+    #[test]
+    fn builder_refusals_never_publish_staged_roads_and_retry_at_the_same_centre() {
+        let mut graph = sop_core::network::DriveGraph::default();
+        let road = |id: &str, y: f64| -> sop_core::network::RawStreetEdge {
+            serde_json::from_value(serde_json::json!({
+                "id":id, "u":format!("{id}a"), "v":format!("{id}b"),
+                "hw":"primary", "width":6, "pts":[[0.,y],[10.,y]]
+            })).unwrap()
+        };
+        let old = graph.add_batch(vec![road("old", 1.)]).unwrap();
+        let mut map = State::new().unwrap();
+        let bytes = map.retained_bytes();
+        let actor = Actor { x: 0., y: 0., h: 0. };
+        let coverage = KnownRoads { known_tiles: 1, missing_tiles: 0 };
+        map.update(0., true, actor, graph.count(), 1., |_, _, b| {
+            b.add(&old.edges()[0])?;
+            Ok(coverage)
+        }).unwrap();
+        let initial = map.status();
+        let mut publication = Publication::default();
+        let size = [960, 640];
+        publication.update(&map, size, true, |_| Ok(())).unwrap();
+        let new = graph.add_batch(vec![road("new", 2.)]).unwrap();
+        for (inputs, reason) in [(true, "minimap receipt input budget"), (false, "minimap work budget")] {
+            let dt = if inputs { 3. } else { TICK };
+            let error = map.update(dt, true, actor, graph.count(), 1., |_, _, b| {
+                b.add(&new.edges()[0])?;
+                if inputs {
+                    // Duplicate receipts still consume the bounded input count.
+                    for _ in 1..MAX_INPUTS { b.add(&new.edges()[0])?; }
+                    b.add(&old.edges()[0])?;
+                } else {
+                    // Exhaust the remaining work via the real charge path.
+                    // The final three width-group passes must still be paid.
+                    b.charge(MAX_WORK - b.work)?;
+                }
+                Ok(coverage)
+            }).unwrap_err();
+            assert_eq!(error.to_string(), reason);
+            assert_eq!(map.status().revision, initial.revision);
+            assert_eq!(map.status().looks, initial.looks);
+            assert_eq!(map.status().learnt, initial.learnt);
+            let layer = map.layer().unwrap();
+            assert_eq!(layer.ends, [0, 0, 1]);
+            assert_eq!(layer.segments[0].a, [0., 1.]);
+            publication.update(&map, size, true, |_| panic!("partial roads")).unwrap();
+        }
+        assert!(map.update(TICK, true, actor, graph.count(), 1., |centre, _, b| {
+            assert_eq!(centre, [0., 0.]);
+            b.add(&old.edges()[0])?;
+            b.add(&new.edges()[0])?;
+            Ok(coverage)
+        }).unwrap());
+        assert_eq!(map.status().refusals, 2);
+        assert_eq!(map.status().revision, initial.revision + 1);
+        assert_eq!(map.status().learnt, graph.count());
+        let layer = map.layer().unwrap();
+        assert_eq!(layer.ends, [0, 0, 2]);
+        assert_eq!(layer.segments[0].a, [0., 1.]);
+        assert_eq!(layer.segments[1].a, [0., 2.]);
+        let mut uploads = 0;
+        for _ in 0..2 {
+            publication.update(&map, size, true, |_| { uploads += 1; Ok(()) }).unwrap();
+        }
+        assert_eq!(uploads, 1);
+        assert_eq!(map.retained_bytes(), bytes);
+    }
+
+    #[test]
     fn learned_roads_retry_after_two_visible_seconds_and_publish_once() {
         let edge = |id: &str, hw: &str, y: f64, reverse: bool| -> sop_core::network::RawStreetEdge {
             let (x, end) = if reverse { (10., 0.) } else { (0., 10.) };
