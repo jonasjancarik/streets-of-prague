@@ -4,7 +4,9 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {isDeepStrictEqual as same} from 'node:util';
 import {boundary,checkArrival,digest,map,source,unresolved} from './oracle.mjs';
-import {routeRecord,validate} from './session.mjs';
+import {startupMismatch} from './taxi-checkpoint.mjs';
+import {tramProof} from './tram-checkpoint.mjs';
+import {conditions,routeRecord,validate} from './session.mjs';
 import {sourceActions} from './trace.mjs';
 import {verifySession} from '../rust-replay-checkpoint.mjs';
 
@@ -16,8 +18,111 @@ const foot=s=>s.game.driving===false&&s.game.boarding.play===null&&s.game.paused
   s.game.walker.flight===null&&s.game.view==='eye'&&s.satnav.walking===true&&s.satnav.driving===false;
 const readFile=path=>readFileSync(path,'utf8');
 
-export function pickedArrival(s,before,route) {
-  assert(foot(s)&&s.satnav.arrival_notice?.arrival==='picked'&&s.satnav.target===null,'missing picked notice');
+// Foot and tram share the same settled L2 scene, real Rapier and owner checks.
+function settled(s,tick,{commands,effective,batches,samples,epoch}) {
+  const proof=tramProof(s),h=proof.sync,r=s.random_streams,n=s.satnav;
+  const index=batches.findIndex(x=>x.completed===1&&x.realFrames===tick);
+  const b=batches[index],sample=samples[tick],e=effective[tick-1];
+  assert(foot(s)&&epoch===h.epoch&&h.world_steps===tick&&b?.epoch===epoch&&
+    b.worldSteps===tick&&b.sceneSteps===tick&&b.offset===tick-1&&b.pending===null&&
+    b.prefix===null&&b.wait===null&&b.held===false&&b.tramHold===null&&
+    b.requested===1&&b.reason==='complete'&&s.batch.completed===1&&s.batch.requested===1,
+    'not a settled pedestrian step');
+  assert(sample.index===tick&&sample.tick===tick&&sample.realFrames===tick&&sample.worldSteps===tick&&
+    sample.clock===s.progress.clock&&sample.world.driving===false&&sample.actors.tram===null&&
+    sample.actors.cab===null&&sample.world.arrivals===n.arrivals&&e.index===tick-1,'different foot sample');
+  assert.deepEqual(sample.world.goal,n.goal?.point??null);
+  assert.deepEqual(sample.actors.walker,[...xy(s.game.walker),s.game.walker.h]);
+  assert.deepEqual(sample.rng,r.session);
+  assert.deepEqual(sample.transit,r.transit);
+  assert.equal(sample.entropy,r.place_entropy);
+  assert.deepEqual(b.rng,r.session);
+  assert.deepEqual(e.rng,r.session);
+  assert.deepEqual(sample.effective,e.controls);
+  assert.deepEqual(s.batch.controls_draws_state,[[e.controls,r.session.draws,r.session.state]]);
+  const input=commands[b.command];
+  assert(input.tick===tick-1&&input.cmd.op==='step'&&input.cmd.count===1&&input.cmd.dt===1/60);
+  assert.deepEqual(sample.inputs.at(-1),input);
+  const cp=boundary('foot-'+tick,s,commands.slice(0,b.command+1),effective.slice(0,tick));
+  return {tick,epoch,command:b.command,clock:sample.clock,walker:xy(s.game.walker),
+    revision:s.navigation.revision,sync:h,scene:digest(proof),checkpoint:digest(cp),
+    tape:digest([batches.slice(0,index+1),samples.slice(0,tick+1)])};
+}
+
+function livePin(s,before) {
+  const n=s.satnav;
+  assert.deepEqual(n.goal,pin);
+  assert.deepEqual(n.target,{...pin,job:false});
+  assert(n.arrivals===before&&n.shown===true&&n.hold===null&&n.walking_search===false&&
+    Number.isInteger(n.revision)&&n.revision===s.navigation.revision&&Number.isFinite(n.length)&&
+    Number.isFinite(n.station)&&n.length>=0&&n.station>=0&&n.station<=n.length&&
+    typeof n.reached==='boolean'&&Number.isFinite(n.pin_distance)&&
+    Math.abs(distance(s.game.walker)-n.pin_distance)<1e-8,'missing live walking line');
+  return n;
+}
+
+export function junctionProof(s,tape,retained,before) {
+  const proof=settled(s,160,tape);
+  const n=livePin(s,before);
+  assert(retained.revision===n.revision&&retained.tick<=160&&retained.digest&&
+    n.reached&&distance(s.game.walker)>7,'unbound retained route');
+  return {...proof,retained};
+}
+
+// A separate read-only WalkRoute response at t164 must not replace the path
+// used by the steering helper. Main returns Status with walk_route appended.
+export function freshRoute(s,response) {
+  assert(s.trams.time.world_steps===164&&response.trams.time.world_steps===164);
+  assert.deepEqual(tramProof(response),tramProof(s));
+  assert.deepEqual(boundary('query',response,[],[]),boundary('query',s,[],[]));
+  const route=response.walk_route;
+  assert(route?.state==='ready'&&route.profile==='native_known_foot'&&route.revision===s.navigation.revision&&
+    route.start_access===true&&route.points.length>0&&route.points.every(point)&&
+    route.points.length===route.stations.length&&typeof route.reached==='boolean'&&
+    typeof route.nearest_path==='boolean','missing fresh route');
+  assert.deepEqual(xy(route.from),xy(s.game.walker));
+  assert.deepEqual(xy(route.goal),pin.point);
+  return {tick:164,revision:route.revision,from:xy(route.from),first:route.points[0],
+    reached:route.reached,nearest:route.nearest_path,digest:digest(route)};
+}
+
+// ce295e034 satnav.ts tests the previous line station against this frame's
+// player position before dropping the line. Never use walk_route here.
+export function insidePickedRadius(metres,{station,length,reached}) {
+  assert(Number.isFinite(metres)&&metres>=0&&Number.isFinite(station)&&Number.isFinite(length)&&
+    length>=station&&station>=0&&typeof reached==='boolean','missing live arrival inputs');
+  return metres<7&&(metres<2.5||(reached&&length-station<12));
+}
+
+export function arrivalTransition(previous,current,tape,before) {
+  assert(previous&&current,'missing adjacent arrival steps');
+  const tick=current.trams.time.world_steps;
+  assert(tick>160&&tick===tape.effective.length,'missing final arrival step');
+  const prior=settled(previous,tick-1,tape),event=settled(current,tick,tape);
+  const n=livePin(previous,before),after=current.satnav;
+  assert(n.nearest_path!==true&&n.plans===after.plans&&n.revision===after.revision&&
+    current.navigation.revision===n.revision,'arrival route changed');
+  assert(event.clock>prior.clock&&event.sync.session_draws>=prior.sync.session_draws&&
+    (event.sync.session_draws===prior.sync.session_draws)===(event.sync.draw_order_sha256===prior.sync.draw_order_sha256),
+    'discontinuous arrival clock or RNG');
+  assert.deepEqual(current.batch.post_tick_foot_probes.from,prior.walker);
+  assert.deepEqual(current.batch.post_tick_foot_probes.to,event.walker);
+  assert(event.command===prior.command+1&&tape.samples[tick].inputs.length===1,
+    'intervening command or retry at arrival');
+  assert(after.goal===null&&after.target===null&&
+    after.arrivals===before+1&&after.last_arrival==='picked'&&
+    (after.arrival_notice===null||after.arrival_notice?.arrival==='picked'),'missing new picked event');
+  const metres=distance(current.game.walker),remaining=n.length-n.station;
+  assert(insidePickedRadius(metres,n),'outside live walking arrival predicate');
+  checkArrival(current,pin.point,before);
+  return {prior,event,metres,remaining,station:n.station,length:n.length,reached:n.reached};
+}
+
+export function pickedArrival(s,before,route,transition=null) {
+  const notice=s.satnav.arrival_notice;
+  assert(foot(s)&&s.satnav.target===null&&(notice?.arrival==='picked'||(notice===null&&
+    transition?.event.tick===s.trams.time.world_steps&&same(transition.event.walker,xy(s.game.walker)))),
+    'missing picked notice or authoritative event');
   checkArrival(s,pin.point,before);
   assert(route.reached===true&&route.nearest_path===false&&same(route.points.at(-1),pin.point),
     'nearest path is not a picked arrival');
@@ -25,7 +130,7 @@ export function pickedArrival(s,before,route) {
   // substitute for the live satnav station in the <12 m remaining branch.
   const metres=distance(s.game.walker);
   return {metres,insideDirectRadius:metres<2.5,
-    stationAtDecision:'not present in post-arrival status'};
+    stationAtDecision:transition?.station??'not present in post-arrival status'};
 }
 
 function probes(row,previous) {
@@ -173,7 +278,18 @@ export function diagnoseFoot(dir,read=readFile) {
     assert.equal(actual[0].tick,0);
     actual.shift(); // L1 wrapper prepares the initial eye view before session recording.
   }
-  verifyTape(commands,actual,lines('actual-controls'),effective,lines('trial/batch-trace'),samples);
+  if(samples) {
+    assert.equal(startupMismatch(initial),null);
+    const h=initial.replay_checkpoint;
+    assert(h?.start_synchronized===true&&h.epoch===initial.pause_menu.scene_epoch&&h.world_steps===0&&
+      h.real_frames===0&&h.pending_input===false&&h.input_owner==='scripted'&&
+      h.session_draws===initial.random_streams.session.draws&&/^[a-f0-9]{64}$/.test(h.draw_order_sha256),
+      'missing synchronized initial state');
+    report.initial=digest([marks[0],h,initial.replay_startup]);
+  }
+  const batches=lines('trial/batch-trace');
+  verifyTape(commands,actual,lines('actual-controls'),effective,batches,samples);
+  const tape={commands,effective,batches,samples,epoch:initial.pause_menu.scene_epoch};
   const mapOps=commands.filter(x=>['map','map_search'].includes(x.cmd.op)).map(x=>x.cmd);
   assert.deepEqual(mapOps,[{op:'map',action:'open'},{op:'map_search',action:'open'},
     {op:'map_search',action:'text',value:pin.name},{op:'map_search',action:'choose',index:0},
@@ -184,7 +300,9 @@ export function diagnoseFoot(dir,read=readFile) {
     start.satnav.arrivals===before);
   assert.deepEqual(start.satnav.goal,pin);
   const final=state('courier-pilot-walk-summary'),walk=final.courier_walk;
-  const queries=actual.filter(x=>x.cmd.op==='walk_route'),records=lines('trial/routes');
+  const diagnostic=actual.filter(x=>x.diagnostic==='junction-164-fresh');
+  const queries=actual.filter(x=>x.cmd.op==='walk_route'&&x.diagnostic!=='junction-164-fresh');
+  const records=lines('trial/routes');
   assert(queries.length===records.length&&walk.queries===records.length&&walk.records.length===records.length);
   const routes=records.map(({route,...record},i)=>{
     const call=queries[i];
@@ -206,13 +324,31 @@ export function diagnoseFoot(dir,read=readFile) {
   const orbits=commands.filter(x=>x.cmd.op==='orbit');
   Object.assign(report,{exercised:true,pin,routes,frames:effective.length,
     junctionOrbit:orbits.find(x=>x.tick===164)?.cmd??null});
+  if(samples) {
+    const retained=routes.findLast(x=>x.tick<160);
+    assert(retained,'missing pre-junction route');
+    report.preJunction=junctionProof(json('junction-160'),tape,retained,before);
+    if(diagnostic.length) {
+      const [query]=diagnostic;
+      assert(diagnostic.length===1&&query.tick===164&&query.frames===164&&query.epoch===tape.epoch);
+      assert.deepEqual(query.cmd,{op:'walk_route',x:pin.point[0],y:pin.point[1]});
+      const at=actual.indexOf(query),step=actual[at-1];
+      assert(step.cmd.op==='step'&&step.tick===164&&step.completed===1,'query not immediately after t164');
+      const s=json('junction-164');
+      const atQuery=settled(s,164,tape);
+      livePin(s,before);
+      report.freshJunctionRoute={...freshRoute(s,json('junction-164-fresh')),atQuery};
+    } else report.freshJunctionRoute='unobserved';
+  }
   if(result.completed) {
     assert(result.journeyExercised&&!result.gaps.length);
     assert.deepEqual(result.receipt,{...pin,steps:walk.steps,queries:routes.length});
+    if(samples) report.transition=arrivalTransition(json('arrival-before'),
+      state('courier-pilot-ordinary-foot-arrival'),tape,before);
     for(const name of ['courier-pilot-ordinary-foot-arrival','arrived','end']) {
       const s=state(name);
       assert.equal(s.trams.time.world_steps,effective.length);
-      report.arrival=pickedArrival(s,before,records.at(-1).route);
+      report.arrival=pickedArrival(s,before,records.at(-1).route,report.transition);
     }
     return {...report,outcome:'picked arrival',arrived:true};
   }
@@ -229,7 +365,7 @@ export function diagnoseFoot(dir,read=readFile) {
     assert.deepEqual(xy(s.game.walker),walk.last_control.after);
   }
   Object.assign(report,{outcome:'obstructed without arrival',position:walk.last_control.after,
-    target:walk.target,freshJunctionRoute:'unobserved',postTick:null});
+    target:walk.target,postTick:null});
   if(!samples) return report;
   const axes=lines('axes');
   report.postTick=blockedSegment(axes,samples,way.revision,before);
@@ -250,8 +386,6 @@ export function diagnoseFoot(dir,read=readFile) {
     assert.equal(s.route_navigation.planner.queries,queries.length);
     assert.equal(s.satnav.plans,start.satnav.plans);
     assert.equal(s.satnav.length,way.length);
-    if(tick===160) report.preJunction={tick,clock:s.progress.clock,walker:xy(axis.walk),
-      revision:s.navigation.revision,sync:h};
     assert.deepEqual(s.satnav,axis.satnav);
     assert.deepEqual(s.random_streams.session,axis.session);
     assert.deepEqual(s.batch.post_tick_foot_probes,axis.ground);
@@ -259,9 +393,30 @@ export function diagnoseFoot(dir,read=readFile) {
   return report;
 }
 
+export function compareFoot(control,replay) {
+  const load=(dir,name)=>JSON.parse(readFile(join(dir,name+'.json')));
+  const a=load(control,'trial/manifest'),b=load(replay,'trial/manifest');
+  assert(a.level==='L2'&&b.level==='L2'&&!a.replay&&b.replay===true,'need independent L2 trials');
+  assert.deepEqual(conditions(a),conditions(b));
+  const owner=load(control,'owner'),other=load(replay,'owner');
+  assert(owner.digest&&owner.digest===other.digest&&Number.isSafeInteger(owner.started)&&
+    Number.isSafeInteger(other.started)&&owner.started!==other.started,'missing distinct launches');
+  const left=diagnoseFoot(control),right=diagnoseFoot(replay);
+  assert(left.preJunction&&right.preJunction,'pre-junction unexercised');
+  assert.equal(left.initial,right.initial,'different initial evidence');
+  assert.deepEqual(left.preJunction,right.preJunction,'different pre-junction evidence');
+  assert(left.freshJunctionRoute?.atQuery&&right.freshJunctionRoute?.atQuery,'missing t164 diagnostic query');
+  assert.deepEqual(left.freshJunctionRoute,right.freshJunctionRoute,'different diagnostic query');
+  assert(left.arrived&&right.arrived&&left.transition&&right.transition,'missing strict arrival');
+  assert.deepEqual(left.routes,right.routes,'different steering routes');
+  assert.deepEqual(left.transition,right.transition,'different arrival evidence');
+  return {diagnosticOnly:true,arrived:true,transition:left.transition,preJunction:left.preJunction,
+    freshJunctionRoute:left.freshJunctionRoute};
+}
+
 if(import.meta.main) {
-  assert.equal(process.argv.length,3,'usage: node foot-checkpoint.mjs finished-run-directory');
-  const report=diagnoseFoot(process.argv[2]);
+  assert([3,4].includes(process.argv.length),'usage: node foot-checkpoint.mjs finished-directory [replay-directory]');
+  const report=process.argv.length===3?diagnoseFoot(process.argv[2]):compareFoot(...process.argv.slice(2));
   console.log(JSON.stringify(report,null,2));
   if(!report.arrived) process.exitCode=1;
 }

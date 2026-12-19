@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
-import {diagnoseFoot,blockedSegment,pickedArrival} from './foot-checkpoint.mjs';
+import {diagnoseFoot,blockedSegment,pickedArrival,insidePickedRadius,
+  junctionProof,freshRoute,arrivalTransition,compareFoot} from './foot-checkpoint.mjs';
 
 const root=process.env.SOP_R1192A,old=process.env.SOP_R1180A,aligned=process.env.SOP_R1187A;
 const gate=()=>join(root,'footgatecontrol-1797639576152');
@@ -102,3 +103,113 @@ test('independent R1180A arrival has its own fresh route at t164',{skip:!old},()
   assert.equal(fresh.revision,38);
   assert.equal(r.junctionOrbit.yaw,-1.5717981861043193);
 });
+
+test('ce295e034 satnav.ts applies both strict radii and live remaining distance',()=>{
+  const way={length:20,station:8,reached:true};
+  assert(!insidePickedRadius(7,{...way,station:19}));
+  assert(!insidePickedRadius(2.5,way));
+  assert(insidePickedRadius(2.499,{...way,reached:false}));
+  assert(!insidePickedRadius(6.999,way));
+  assert(insidePickedRadius(6.999,{...way,station:8.001}));
+  assert(!insidePickedRadius(3,{...way,station:19,reached:false}));
+  assert.throws(()=>insidePickedRadius(1,{...way,station:null}));
+  assert.throws(()=>insidePickedRadius(1,{...way,reached:undefined}));
+});
+
+const raw=name=>JSON.parse(readFileSync(join(gate(),name+'.json'),'utf8'));
+function gateTape() {
+  const tape=name=>lines(gate(),'trial/'+name);
+  return {commands:tape('commands'),batches:tape('batch-trace'),samples:tape('source'),
+    effective:tape('effective'),epoch:raw('trial/0-initial').pause_menu.scene_epoch};
+}
+
+test('t160 requires the recorded settled scene and its actual input',{skip:!root},()=>{
+  const tape=gateTape(),s=raw('junction-160'),route=diagnoseFoot(gate()).routes[0];
+  const proof=junctionProof(s,tape,route,0);
+  assert.equal(proof.tick,160);
+  assert.equal(proof.command,178);
+  assert.equal(proof.sync.session_draws,203751);
+  assert.equal(proof.epoch,1);
+  for(const change of [
+    x=>x.replay_checkpoint.pending_input=true,x=>x.replay_checkpoint.epoch++,
+    x=>delete x.replay_checkpoint.draw_order_sha256,x=>x.random_streams.session.state++,
+    x=>x.progress.clock++,x=>x.navigation.revision++,x=>x.navigation.pending_tiles++,
+    x=>x.game.walker.x++,x=>x.physics.scene.static_colliders=0,x=>x.physics.preparing=true,
+    x=>x.streaming.pending_jobs++,x=>x.batch.controls_draws_state[0][0].run=false
+  ]) {
+    const bad=structuredClone(s);change(bad);
+    assert.throws(()=>junctionProof(bad,tape,route,0));
+  }
+  const changed=structuredClone(s);
+  changed.replay_checkpoint.draw_order_sha256='e'.repeat(64);
+  assert.notDeepEqual(junctionProof(changed,tape,route,0),proof);
+  tape.commands[proof.command].cmd.input.throttle=0;
+  assert.throws(()=>junctionProof(s,tape,route,0));
+  assert.throws(()=>compareFoot(gate(),join(root,'footgatereplay-1797639678803')),/unexercised/);
+});
+
+test('read-only t164 response is separate from the retained route',{skip:!root},()=>{
+  const s=raw('junction-164'),reply=structuredClone(s);
+  const point=[-4398.8,1187.7],from=[s.game.walker.x,s.game.walker.y];
+  reply.walk_route={revision:s.navigation.revision,state:'ready',profile:'native_known_foot',
+    start_access:true,reached:true,nearest_path:false,points:[from,point],stations:[0,116],
+    from:{x:from[0],y:from[1]},goal:{x:point[0],y:point[1]}};
+  assert.deepEqual(freshRoute(s,reply).first,from);
+  assert.throws(()=>freshRoute(s,s));
+  for(const change of [x=>x.walk_route.from.x++,x=>x.walk_route.goal.y++,x=>x.walk_route.revision++,
+    x=>x.progress.clock++,x=>x.satnav.plans++,x=>x.replay_checkpoint.draw_order_sha256='d'.repeat(64)]) {
+    const bad=structuredClone(reply);change(bad);
+    assert.throws(()=>freshRoute(s,bad));
+  }
+});
+
+// In-memory event fixture only. Retain the shape of the captured Step replies,
+// but move the two synthetic samples near the pin. This is not a recorded arrival.
+function eventFixture() {
+  const tape=gateTape(),current=raw('junction-405'),previous=structuredClone(current);
+  const pin=[-4398.8,1187.7];
+  for(const [s,tick,offset] of [[previous,404,7.05],[current,405,6.95]]) {
+    const sample=tape.samples[tick],w=s.game.walker;
+    w.x=pin[0]+offset;w.y=pin[1];
+    sample.actors.walker=[w.x,w.y,w.h];
+    s.progress.clock=sample.clock;
+    s.trams.time.world_steps=s.trams.time.real_frames=s.physics.scene.steps=
+      s.trams.runtime.world_steps=s.trams.runtime.real_frames=tick;
+    s.trams.time.world_time=tick/60;
+    s.random_streams.session=sample.rng;
+    Object.assign(s.replay_checkpoint,{world_steps:tick,real_frames:tick,session_draws:sample.rng.draws,
+      draw_order_sha256:(tick===405?'b':'a').repeat(64)});
+    s.batch.controls_draws_state=[[sample.effective,sample.rng.draws,sample.rng.state]];
+    s.satnav.pin_distance=offset;
+  }
+  Object.assign(previous.satnav,{length:20,station:9,reached:true});
+  Object.assign(current.satnav,{length:null,station:0,reached:null,goal:null,target:null,
+    pin_distance:null,arrivals:1,last_arrival:'picked',arrival_notice:null,shown:false});
+  Object.assign(tape.samples[405].world,{arrivals:1,goal:null});
+  const g=current.batch.post_tick_foot_probes;
+  g.from=tape.samples[404].actors.walker.slice(0,2);
+  g.to=tape.samples[405].actors.walker.slice(0,2);
+  return {previous,current,tape};
+}
+
+test('HUD-consumed notice needs a consecutive picked event, live line and exact motion evidence',
+  {skip:!root},()=>{
+    const {previous,current,tape}=eventFixture();
+    const verified=arrivalTransition(previous,current,tape,0);
+    assert.equal(verified.remaining,11);
+    const route={points:[[-4398.8,1187.7]],nearest_path:false,reached:true};
+    assert.throws(()=>pickedArrival(current,0,route));
+    assert(!pickedArrival(current,0,route,verified).insideDirectRadius);
+    assert.throws(()=>arrivalTransition(null,current,tape,0));
+    for(const change of [
+      (a,b)=>b.satnav.last_arrival='nearest_footpath',(a,b)=>b.satnav.arrival_notice={arrival:'nearest'},
+      (a,b)=>b.satnav.arrivals++,(a,b)=>delete b.satnav.arrival_notice,
+      (a,b)=>b.game.walker.x++,(a,b)=>b.batch.post_tick_foot_probes.from[0]++,
+      a=>a.satnav.station=8,a=>a.satnav.reached=false,a=>a.satnav.nearest_path=true,
+      a=>delete a.satnav.length,a=>a.satnav.goal.point[0]++,a=>a.trams.time.world_steps--,
+      a=>a.replay_checkpoint.draw_order_sha256='b'.repeat(64)
+    ]) {
+      const a=structuredClone(previous),b=structuredClone(current);change(a,b);
+      assert.throws(()=>arrivalTransition(a,b,tape,0));
+    }
+  });
