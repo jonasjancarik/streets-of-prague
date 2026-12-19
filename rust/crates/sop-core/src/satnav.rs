@@ -437,6 +437,81 @@ mod tests {
     }
 
     #[test]
+    fn andel_fresh_west_query_does_not_replace_retained_east_guidance() {
+        use crate::{network::WalkGraph, routing::{TurnKind, WalkingSearch, WalkingStep}};
+        // R1194A footjunctioncontrol-1797643405962, junction-164 and
+        // junction-164-fresh. Rebuild each recorded line independently,
+        // splitting at its turns. This tests ownership, not why a particular
+        // connector passed the world access probes.
+        fn query(from: Point, points: &[Point], joins: &[usize]) -> Way {
+            let mut graph = WalkGraph::default();
+            let edges: Vec<RawStreetEdge> = joins.windows(2).map(|pair| {
+                let (a, b) = (pair[0], pair[1]);
+                serde_json::from_value(serde_json::json!({
+                    "id":format!("{a}-{b}"), "u":a.to_string(), "v":b.to_string(),
+                    "pts":&points[a..=b], "hw":"footway", "width":2
+                })).unwrap()
+            }).collect();
+            let _batch = graph.add_batch(edges).unwrap();
+            let mut search = WalkingSearch::new(spot(from), spot(PIN), SearchLimits::default()).unwrap();
+            let WalkingStep::Complete(Some(way)) = search.resume(&graph,
+                &mut |_, _| graph.edges().to_vec(), &mut |_, _, _| true, &mut || 0.).unwrap()
+                else { panic!("expected recorded walking line") };
+            assert!(way.reached() && !way.nearest_path());
+            assert_eq!(way.line().pts().len(), points.len() + 1);
+            Way::Walk(way)
+        }
+        let mut west = vec![
+            [-4496.956601047202, 1270.4587135792167],
+            [-4491.9, 1243.83], [-4483.15, 1184.3], [-4480.85, 1184.66],
+            [-4475.55, 1185.53], [-4470.47, 1186.37],
+        ];
+        west.extend_from_slice(&PATH[3..]);
+        let west_query = || query(DOOR, &west, &[0, 2, 6, 9, 13, 14]);
+        let mut state = walking_state(query(START, &PATH, &[0, 6, 10, 11]));
+        let dt = 1. / 60.;
+        // Age the retained plan at the recorded pose without steering.
+        for _ in 0..164 { assert_eq!(retain(&mut state, dt, DOOR, 1), None); }
+        let before = (state.station(), state.off, state.wait(), state.planned, state.learnt);
+        assert!((before.0 - 4.459007179126977).abs() < 1e-8);
+        assert_eq!(before.1, 0.);
+        assert!((before.2 + 1.2333333333333336).abs() < 1e-8);
+
+        let fresh = west_query();
+        assert!((fresh.line().length() - 195.3319316198525).abs() < 1e-8);
+        assert_eq!(fresh.turns()[0].kind, TurnKind::Left);
+        assert!((fresh.turns()[0].at - 87.27418980320938).abs() < 1e-8);
+        let retained = state.drawn().unwrap();
+        assert!((retained.line().length() - 192.90679403335946).abs() < 1e-8);
+        assert_eq!(retained.turns()[0].kind, TurnKind::Right);
+        assert!((retained.turns()[0].at - 105.96328441145678).abs() < 1e-8);
+        assert_eq!((state.station(), state.off, state.wait(), state.planned, state.learnt), before);
+        assert_eq!(retain(&mut state, dt, DOOR, 1), None);
+        assert_eq!(state.station(), before.0);
+
+        state.pick(None);
+        assert!(state.target().is_none() && state.drawn().is_none() && state.planned.is_none());
+        assert_eq!((state.station(), state.off, state.wait()), (0., 0., 0.));
+        state.pick(Some(goal(PIN)));
+        state.update(dt, Mode::Walking(spot(DOOR)), DOOR, None, Contact::None, 1,
+            &mut |request| {
+                let Request::Walk { from, goal } = request else { panic!("expected walking request") };
+                assert_eq!(([from.x, from.y], goal), (DOOR, PIN));
+                Ok::<_, NetworkError>(Some(west_query()))
+            }).unwrap();
+        let line = state.drawn().unwrap().line();
+        assert_eq!(line.pts(), fresh.line().pts());
+        let p = project(line, DOOR[0], DOOR[1], -12., 32.);
+        assert!((p.d - 22.120755675588697).abs() < 1e-8);
+        assert_eq!((state.station(), state.off, state.wait()), (0., 0., 1.5));
+        assert_eq!(retain(&mut state, dt, DOOR, 1), None);
+        assert_eq!((state.station(), state.off, state.wait()), (0., dt, 1.5 - dt));
+        state.pick(Some(goal(PIN)));
+        assert!(state.drawn().is_none() && state.planned.is_none());
+        assert_eq!((state.station(), state.off, state.wait()), (0., 0., 0.));
+    }
+
+    #[test]
     fn andel_doorstep_stall_is_on_the_reached_line_even_after_graph_growth() {
         let way = andel_way(&PATH, true);
         assert!(way.reached() && !way.nearest_path());
