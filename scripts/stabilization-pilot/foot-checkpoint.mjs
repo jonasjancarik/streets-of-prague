@@ -230,6 +230,60 @@ export function blockedSegment(axes,samples,revision,before) {
     distance:distance(end.walk),rng:end.session};
 }
 
+// rust-courier-walk.mjs chooses one target and one input per helper batch.
+// L2 splits the batch into single-frame attempts, not new steering decisions.
+export function obstructionSteering(way,walk,{samples,commands}) {
+  const radius=.2,[connector,target]=way.points;
+  assert(way.points.length>2&&walk.queries===1&&walk.way_revision===way.revision&&
+    walk.waypoint_index===1&&walk.detours.length===0,'different retained approach');
+  assert.deepEqual(walk.goal,pin.point);
+  assert.deepEqual(walk.target,target);
+  const position=t=>samples[t].actors.walker.slice(0,2);
+  const gap=(t,[x,y])=>Math.hypot(x-position(t)[0],y-position(t)[1]);
+  const decision=(tick,point)=>{
+    const [x,y,h]=samples[tick].actors.walker;
+    const angle=Math.atan2(point[1]-y,point[0]-x)-h;
+    const yaw=Math.atan2(Math.sin(angle),Math.cos(angle)),d=gap(tick,point);
+    return {tick,yaw,d,input:{throttle:d<1?.4:.8,run:d>3&&gap(tick,pin.point)>14}};
+  };
+  const checkpoints=walk.controls.filter(x=>x.steps===164);
+  assert.equal(checkpoints.length,1,'missing unique obstruction batch');
+  const [batch]=checkpoints,start=batch.steps-batch.count;
+  assert(batch.count===60&&batch.index===1,'wrong obstruction batch');
+  assert.deepEqual(batch.before,position(start));
+  assert.deepEqual(batch.after,position(batch.steps));
+  assert.deepEqual(batch.target,target);
+  const turn=samples.findIndex((_,i)=>gap(i,connector)<radius);
+  assert.equal(turn,start-1,'turned before or after connector entry');
+  const first=decision(0,connector),change=decision(turn,target),cruise=decision(start,target),
+    correction=decision(batch.steps,target);
+  assert(Math.abs(change.yaw)>1e-4&&Math.abs(cruise.yaw)<=1e-4&&Math.abs(correction.yaw)>1e-4);
+  const orbits=[first,change,correction].map(({tick,yaw})=>({tick,cmd:{op:'orbit',yaw,pitch:0}}));
+  assert.deepEqual(commands.filter(x=>x.cmd.op==='orbit'&&x.tick<=batch.steps),orbits,'different approach orbit');
+  assert.deepEqual(batch.input,cruise.input);
+  assert.equal(batch.heading,samples[batch.steps].actors.walker[2]);
+  for(const record of walk.controls.filter(c=>c.steps<=batch.steps)) {
+    assert.equal(record.index,record.steps<=turn?0:1);
+    assert.deepEqual(record.target,way.points[record.index]);
+  }
+  for(const {tick,cmd:{yaw}} of orbits)
+    assert.equal(samples[tick+1].actors.walker[2],samples[tick].actors.walker[2]+yaw,'different orbit heading');
+  for(let t=turn;t<=batch.steps;t++) {
+    const next=samples[t+1],orbit=orbits.find(o=>o.tick===t);
+    const {input}=t===turn?change:t===batch.steps?correction:cruise;
+    const step={tick:t,cmd:{op:'step',dt:1/60,count:1,input}};
+    assert.deepEqual(next.inputs,orbit?[orbit,step]:[step],'wrong approach input at '+t);
+    assert.deepEqual(next.effective,{...input,aim:null,cap:null,handbrake:false,jump:false,
+      steer:0,strafe:false},'wrong effective steering at '+t);
+    if(t<batch.steps) assert.equal(next.actors.walker[2],batch.heading,'heading drift at '+t);
+  }
+  for(const {tick,cmd} of commands.filter(x=>x.tick>=turn&&x.tick<=batch.steps&&x.cmd.op==='step'))
+    assert.deepEqual(cmd,samples[tick+1].inputs.at(-1).cmd,'changed retry input');
+  return {connector,radius,turn,previousGap:gap(turn-1,connector),turnGap:gap(turn,connector),
+    index:batch.index,target,firstFrame:start+1,lastFrame:batch.steps,heading:batch.heading,
+    input:batch.input,orbits,remaining:correction.d,revision:way.revision};
+}
+
 function verifyTape(commands,actual,controls,effective,batches,samples) {
   const steps=actual.filter(x=>x.cmd.op==='step');
   const indices=commands.flatMap((x,k)=>x.cmd.op==='step'?[k]:[]);
@@ -404,6 +458,7 @@ export function diagnoseFoot(dir,read=readFile) {
   if(!samples) return report;
   const axes=lines('axes');
   report.postTick=blockedSegment(axes,samples,way.revision,before);
+  report.steering=obstructionSteering(way,walk,tape);
   for(const tick of [160,164,345,375,405]) {
     const s=json('junction-'+tick),axis=axes.find(x=>x.tick===tick),h=s.replay_checkpoint;
     assert(foot(s)&&s.trams.time.world_steps===tick&&s.physics.scene.steps===tick&&
@@ -581,7 +636,7 @@ export function compareFootFailures(control,other,read=readFile) {
       assert(r.initial&&r.preJunction?.retained&&r.freshJunctionRoute?.atQuery&&r.postTick&&
         !r.arrived&&r.outcome==='obstructed without arrival','missing obstruction or query evidence');
     }
-    for(const key of ['initial','routes','preJunction','freshJunctionRoute','postTick','position','target']) {
+    for(const key of ['initial','routes','preJunction','freshJunctionRoute','postTick','steering','position','target']) {
       const difference=differentField(left[key],right[key],key);
       if(difference) return {...report,stage,reason:'different observations',difference};
     }
@@ -589,7 +644,7 @@ export function compareFootFailures(control,other,read=readFile) {
     const difference=differentField(axes(control),axes(other),'axes');
     if(difference) return {...report,stage,reason:'different post-step probes',difference};
     return {...report,reproduced:true,reason:left.outcome,preJunction:left.preJunction,
-      freshJunctionRoute:left.freshJunctionRoute,postTick:left.postTick};
+      freshJunctionRoute:left.freshJunctionRoute,postTick:left.postTick,steering:left.steering};
   } catch(error) {
     const difference=error.divergence;
     if(difference) return {...report,stage:difference.stage,
