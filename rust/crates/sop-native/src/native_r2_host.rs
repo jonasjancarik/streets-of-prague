@@ -15,6 +15,36 @@ use sop_core::{
     presentation::car_transform,
 };
 
+// Diagnostic only. One host thread, one previous observation, no ticket ownership.
+// (stage, ticket if applicable, work serial, last host wait, last cohort wait)
+type ParkingObservation = (&'static str, Option<sop_world::streaming::Ticket>, Option<u64>, Option<&'static str>, Option<&'static str>);
+
+fn parking_trace_enabled() -> bool {
+    static ENABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLE.get_or_init(|| std::env::var("SOP_NATIVE_PARKING_TRACE").as_deref() == Ok("1"))
+}
+
+fn parking_transition(app: &App, now: Option<ParkingObservation>) {
+    thread_local! {
+        static LAST: std::cell::Cell<(u32, Option<ParkingObservation>, u16)> =
+            const { std::cell::Cell::new((0, None, 0)) };
+    }
+    LAST.with(|last| {
+        let (epoch, prior, count) = last.get();
+        let prior = if epoch == app.scene_epoch { prior } else {
+            last.set((app.scene_epoch, None, count));
+            None
+        };
+        if count >= 256 || prior == now { return; }
+        last.set((app.scene_epoch, now, count + 1));
+        // None means both parking gates cleared. Later R2 gates can still hold.
+        tracing::info!(epoch = app.scene_epoch, frame = app.frames,
+            sequence = ?app.physics.scripted_sequence(), ordinal = count + 1,
+            capped = (count == 255), before = ?prior, after = ?now,
+            "r2_parking_transition");
+    });
+}
+
 // Source main.ts applies the two contact axes independently after the board
 // kick. Preserve its stencil and support, including the readiness boundary.
 pub fn foot_recoil(game:&mut Game,world:&impl Ground,before:[f64;2],delta:[f64;2]){
@@ -178,16 +208,34 @@ impl App {
             self.physics.r2_consumer_wait(Some("bridge_roof_support"));
             return Ok(false);
         }
-        if !self.retire_parking_tiles()? {
+        let trace = parking_trace_enabled();
+        let mut reason = ("retire.refresh_sources", None);
+        if !self.retire_parking_observed(trace.then_some(&mut reason))? {
+            if trace { parking_transition(self, Some((reason.0, reason.1, None, None, None))); }
             let _held = crate::native_cpu_phase("parking_held_retire");
             self.physics.r2_consumer_wait(Some("actual_source_tile_parking"));
             return Ok(false);
         }
-        if !self.poll_live_parking()? {
+        let mut picture = false;
+        if !self.poll_live_parking(trace.then_some(&mut picture))? {
+            if trace {
+                let (stage, ticket, serial) = if picture {
+                    ("live.picture", None, None)
+                } else if let Some(c) = self.parking.cold.as_deref() {
+                    c.hold_observation()
+                } else {
+                    ("live.no_cohort", None, None)
+                };
+                let cohort_wait = if picture { None } else {
+                    self.parking.cold.as_deref().and_then(|c| c.wait)
+                };
+                parking_transition(self, Some((stage, ticket, serial, self.parking.wait, cohort_wait)));
+            }
             let _held = crate::native_cpu_phase("parking_held_live");
             self.physics.r2_consumer_wait(Some("actual_source_tile_parking"));
             return Ok(false);
         }
+        if trace { parking_transition(self, None); }
         // Parked contacts need the full swept jump and descent on the first attempt.
         if !self.prepare_walker_flight()? || !self.prepare_parked_r2()?{return Ok(false);}
         if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){

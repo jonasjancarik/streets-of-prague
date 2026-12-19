@@ -248,10 +248,17 @@ impl App {
     }
     #[cfg(feature="rapier-physics")]
     pub(super) fn retire_parking_tiles(&mut self)->Result<bool>{
+        self.retire_parking_observed(None)
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(super) fn retire_parking_observed(&mut self, mut observed: Option<&mut (&'static str, Option<sop_world::streaming::Ticket>)>)->Result<bool>{
         // Observe an acknowledged same-Source publication before considering
         // any home stale, including recovery after a later stream update error.
         if let Some(stream)=&self.streaming{self.parking.follow_published(stream)?;}
-        if self.city_continuation.is_some()||self.contact_prefix.is_some(){return Ok(false);}
+        if self.city_continuation.is_some()||self.contact_prefix.is_some(){
+            if let Some(out)=observed {out.0="retire.prefix";}
+            return Ok(false);
+        }
         // Adding the live target below must not turn additive construction's
         // stopped-picture permission into permission to retire its old owners.
         if let Some(stream)=&self.streaming&&self.scene_stop.picture_held(self.scene_epoch,self.city_ids.as_ref(),Some(stream.index()))?{return Ok(true);}
@@ -263,20 +270,32 @@ impl App {
         let Some(registry)=self.parking.live.as_mut()else{return Ok(true);};
         let (Some(stream),Some((motion,bridge)),Some(traffic))=(&self.streaming,&mut self.city_motion,&mut self.city_traffic)else{anyhow::bail!("parking retirement actual scene owners");};
         anyhow::ensure!(registry.owns(stream.index(),self.scene_epoch),"parking retirement actual map/epoch");
-        if !self.physics.r2_acknowledged(u64::from(self.scene_epoch))?{return Ok(false);}
+        if !self.physics.r2_acknowledged(u64::from(self.scene_epoch))?{
+            if let Some(out)=observed {out.0="retire.ack";}
+            return Ok(false);
+        }
         let source_retired=crate::native_ridden_host::Plan::source_retirements(Some(traffic),Some(motion),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids(),self.player_vehicle.city_id()).map_err(|(why,id)|anyhow::anyhow!("Source pre-admission retired roster: {why},fullID={id:?},epoch={}",self.scene_epoch))?;
         for id in source_retired.iter().flatten(){self.physics.retire_r2_car(u64::from(self.scene_epoch),Some(*id)).with_context(||format!("Source pre-admission retired fullID={id:?},epoch={}",self.scene_epoch))?;}
         let reference=|key:sop_core::fire::Key|native_loose_life::service_references(self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.refuse.owner.as_deref(),key)||self.missions.as_ref().is_some_and(|m|m.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}));
         let mut retired=source_retired.iter().any(Option::is_some);
         while let Some(home)=registry.stale_home(stream.index(),&stream.cache,&keep){
+            if let Some(out)=observed.as_deref_mut() {
+                *out=("retire.refresh_last_home",registry.source_tickets().nth(home));
+            }
             retired=true;
             let logical_retained=registry.home_logical(home).filter(|p|{let key=sop_core::fire::Key::City(p.id());reference(key)||self.fire.fires.as_ref().is_some_and(|f|f.contains(key))}).count();
             let parked_memory=if logical_retained>0{self.fire.sources.as_deref_mut().context("parking retained logical Source store")?.prepare_retired_parked_with_cache(traffic.police_ids(),logical_retained,&stream.cache)?}else{None};
             traffic.parked_handback_ready()?;let mut retained=0;
             // Every refusal is checked before the first actual owner is removed.
             for row in 0..registry.home_count(home){if let Some(id)=registry.home_active_at(home,row){
-                let Some(v)=motion.vehicle(id)else{return Ok(false);};
-                match motion.parked_handback_ready(id){Ok(())=>{},Err(native_motion::Error::Sequence)=>return Ok(false),Err(e)=>anyhow::bail!("parking tile retirement phase: {e:?}")}
+                let Some(v)=motion.vehicle(id)else{
+                    if let Some(out)=observed {out.0="retire.vehicle";}
+                    return Ok(false);
+                };
+                match motion.parked_handback_ready(id){Ok(())=>{},Err(native_motion::Error::Sequence)=>{
+                    if let Some(out)=observed {out.0="retire.handback";}
+                    return Ok(false);
+                },Err(e)=>anyhow::bail!("parking tile retirement phase: {e:?}")}
                 bridge.parked_handback_picture_ready(motion,id).map_err(|e|anyhow::anyhow!("parking retired picture preflight: {e:?}"))?;
                 self.physics.parked_source_retirement_ready(u64::from(self.scene_epoch),stream.index(),traffic.police_ids(),v).with_context(||format!("parking tile retirement home={home},row={row},id={id:?},epoch={}",self.scene_epoch))?;
                 traffic.source_loose_retirement_ready(v)?;
@@ -307,10 +326,13 @@ impl App {
         Ok(true)
     }
     #[cfg(feature="rapier-physics")]
-    pub(super) fn poll_live_parking(&mut self)->Result<bool>{
+    pub(super) fn poll_live_parking(&mut self, picture: Option<&mut bool>)->Result<bool>{
         if self.parking.live.is_none(){return Ok(true);}
         let census=self.parking.live.as_ref().unwrap().census();
-        if !self.prepare_parking_picture_census(census)?{return Ok(false);}
+        if !self.prepare_parking_picture_census(census)?{
+            if let Some(out)=picture {*out=true;}
+            return Ok(false);
+        }
         let target=self.live_parking_target();
         let ready = self.poll_parking_work(self.scene_epoch,target,self.progress.parking_night,true)?;
         if ready && let Some(stream) = &mut self.streaming {

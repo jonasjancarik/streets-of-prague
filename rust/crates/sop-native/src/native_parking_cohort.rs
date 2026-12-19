@@ -305,6 +305,24 @@ impl Cohort {
         }
         Ok(())
     }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn hold_observation(&self) -> (&'static str, Option<Ticket>, Option<u64>) {
+        if let Some(p) = &self.pending {
+            // follow_published cancels pending work on same-tile replacement.
+            let home = self.homes.iter().copied().find(|t| t.tile == p.key.tile);
+            return ("live.worker", home, Some(p.key.serial));
+        }
+        match &self.waiting {
+            Some(Wait::Cpu { work, .. }) =>
+                ("live.cpu", Some(work.home.page().ticket()), Some(work.key.serial)),
+            Some(Wait::Graph { work, .. }) =>
+                ("live.graph", Some(work.home.page().ticket()), Some(work.key.serial)),
+            Some(Wait::Publish(done)) =>
+                ("live.publish", Some(done.home.page().ticket()), Some(done.key.serial)),
+            None => ("live.next_candidate", self.next(), None),
+        }
+    }
+
     pub fn pending_cpu_request(&self) -> Option<(Ticket, usize)> {
         match &self.waiting {
             Some(Wait::Cpu { work, bytes }) => {
