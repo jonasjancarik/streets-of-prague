@@ -582,9 +582,17 @@ mod connector_tests {
         doorstep: Option<sop_world::building_close::Step>,
         fence: Option<Point>,
         rise: f64,
+        heights: &'static [f64],
+        samples: Cell<usize>,
         level: i32,
         missing: Option<Point>,
         unloaded: bool,
+    }
+
+    impl Street {
+        fn probe_height(&self) -> f64 {
+            if self.heights.is_empty() { self.rise } else { self.heights[self.samples.get() - 1] }
+        }
     }
 
     impl Ground for Street {
@@ -594,12 +602,16 @@ mod connector_tests {
         fn ready(&self, x: f64, y: f64) -> bool { self.missing != Some([x, y]) }
         fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
             assert_eq!(level, self.level);
+            if !self.heights.is_empty() {
+                self.samples.set(self.samples.get() + 1);
+                return self.probe_height();
+            }
             if [x, y] == WEST.0 {
                 if level == 0 { 0. } else { f64::NAN }
             } else { self.rise }
         }
         fn walker_cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
-            assert_eq!((level, z), (self.level, self.rise));
+            assert_eq!((level, z), (self.level, self.probe_height()));
             self.cells.borrow_mut().push([x, y]);
             // Streaming has already applied the level-zero doorstep overlay.
             let step = level == 0 && self.doorstep.as_ref().is_some_and(|s| s.contains(x, y));
@@ -608,7 +620,7 @@ mod connector_tests {
         fn walker_fence(&self, x: f64, y: f64, up: f64, ground: Option<f64>)
             -> Result<bool, NetworkError>
         {
-            assert_eq!((up, ground), (0., Some(self.rise)));
+            assert_eq!((up, ground), (0., Some(self.probe_height())));
             self.fences.borrow_mut().push([x, y]);
             Ok(self.fence == Some([x, y]))
         }
@@ -670,7 +682,35 @@ mod connector_tests {
 
     #[test]
     fn andel_t164_east_shoulder_hits_recorded_doorstep() {
-        let street = wall_3939();
+        // R1198A footgroundcontrol-1797649179902, revision 41. Initial
+        // walk_ground[458..554] repeats at [640..736] in the final check.
+        let initial = Street {
+            heights: &[
+                16.23184877441477, 16.247508996191613, 16.263169217968482, 16.278829439745294,
+                16.294489661522107, 16.310149883299005, 16.325810105075846, 16.341470326852686,
+                16.357130548629527, 16.372790770406368, 16.38845099218321, 16.40411121396005,
+                16.41986951533869, 16.43842357015245, 16.456977624966243, 16.475531679780005,
+                16.494085734593767, 16.51263978940753, 16.531193844221264, 16.549747899035026,
+            ],
+            ..wall_3939()
+        };
+        assert!(access(&initial, EAST).unwrap());
+        assert_eq!(initial.samples.get(), initial.heights.len());
+        assert_eq!(initial.fences.borrow().len(), 19);
+        let cells = initial.cells.borrow();
+        assert_eq!(cells.len(), 57);
+        for (p, expected) in cells[54..].iter().zip([
+            EAST.1, [-4476.112083694147, 1279.2102009903679], [-4476.021235457886, 1278.7185236592163],
+        ]) {
+            assert!(distance(p[0] - expected[0], p[1] - expected[1]) < 1e-9);
+        }
+
+        // decision-164-step probes 653..=656. Centre clear, positive
+        // shoulder 255 with doorstep=true. No negative shoulder or fence.
+        let street = Street {
+            heights: &[16.60983857956586, 16.608243034208215],
+            ..wall_3939()
+        };
         let east = (WEST.0, [-4475.256473700625, 1274.5795768259538]);
         assert!(!access(&street, east).unwrap());
         let cells = street.cells.borrow();
@@ -678,17 +718,19 @@ mod connector_tests {
         assert_eq!(cells[0], east.1);
         assert!((cells[1][0] + 4475.2110495824945).abs() < 1e-9);
         assert!((cells[1][1] - 1274.333738160378).abs() < 1e-9);
-        drop(cells);
+        assert_eq!(street.samples.get(), 2);
+        assert!(street.fences.borrow().is_empty());
         // Only this one overlay on otherwise open ground.
-        assert!(access(&street, WEST).unwrap());
+        assert!(access(&wall_3939(), WEST).unwrap());
     }
 
     #[test]
     fn andel_initial_connector_clears_but_east_leg_crosses_step() {
         use sop_core::{network::{RawStreetEdge, WalkGraph}, routing::WalkConnector};
 
-        // Collapse the two recorded routes into branches and their common
-        // tail. Keep both projections and the separate final pin connector.
+        // Reconstruct R1198A's ordered start projections on the recorded
+        // branches and their common tail. The first candidate's far end is
+        // synthetic. Only its projected endpoint is in the trace.
         let street = wall_3939();
         let join = [-4468.57, 1186.66];
         let pin = [-4398.8, 1187.7];
@@ -699,9 +741,10 @@ mod connector_tests {
         };
         let mut graph = WalkGraph::default();
         let _batch = graph.add_batch(vec![
-            edge("east", "join", &[EAST.1, [-4470.07, 1246.51], [-4477.65, 1244.8], join]),
-            edge("west", "join", &[WEST.1, [-4491.9, 1243.83], [-4483.15, 1184.3],
+            edge("tip", "west", &[[-4501.58, 1289.54], [-4500.58, 1289.54]]),
+            edge("west", "join", &[[-4500.58, 1289.54], [-4491.9, 1243.83], [-4483.15, 1184.3],
                 [-4480.85, 1184.66], [-4475.55, 1185.53], [-4470.47, 1186.37], join]),
+            edge("east", "join", &[EAST.1, [-4470.07, 1246.51], [-4477.65, 1244.8], join]),
             edge("join", "end", &[join, [-4467.69, 1182.53], [-4466.78, 1181.93],
                 [-4465.77, 1181.72], [-4465.55, 1180.37], [-4464.59, 1174.55],
                 [-4463.89, 1170.36], [-4463.62, 1168.66], [-4397.580527153479, 1181.3575865157518]]),
@@ -727,12 +770,21 @@ mod connector_tests {
 
             // nearest checks the start. follow checks the final pin gap,
             // never the interior of a network leg.
-            if origin == WEST.0 {
-                assert_eq!(checks.remove(0), (WalkConnector::Start,
-                    [-4475.256473700625, 1274.5795768259538], false));
+            let (west, east) = if origin == EAST.0 {
+                ([-4497.795181013253, 1274.874783884307], EAST.1)
+            } else {
+                (WEST.1, [-4475.256473700625, 1274.5795768259538])
+            };
+            assert_eq!(checks.len(), 4);
+            for ((kind, point, clear), (role, expected, accepted)) in checks.into_iter().zip([
+                (WalkConnector::Start, [-4500.58, 1289.54], true),
+                (WalkConnector::Start, west, true),
+                (WalkConnector::Start, east, origin == EAST.0),
+                (WalkConnector::Destination, pin, true),
+            ]) {
+                assert_eq!((kind, clear), (role, accepted));
+                assert!(distance(point[0] - expected[0], point[1] - expected[1]) < 1e-9);
             }
-            assert_eq!(checks, [(WalkConnector::Start, start, true),
-                (WalkConnector::Destination, pin, true)]);
             if origin == EAST.0 {
                 let step = street.doorstep.as_ref().unwrap();
                 for (s, inside) in [(4.459007179126977, false), (4.6, true), (6., true), (7., false)] {
