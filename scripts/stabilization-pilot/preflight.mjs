@@ -144,7 +144,14 @@ export function journeyStages(get,runner,scenario,route,rows,commands,epoch,mode
     assert(previous,'missing previous live foot step');
     journey.previous=previous;
   }
-  const proof=checkJourney(scenario,journey,route,rows);
+  let observed=journey;
+  if(scenario==='taxi'){
+    const history=get('bench-wallet',true);
+    if(history===undefined&&mode===historicalAudit)return journey;
+    observed={...journey,history};
+  }
+  const proof=checkJourney(scenario,observed,route,rows,commands);
+  if(scenario==='taxi') assert(proof.payment.epoch===epoch,'different taxi epoch');
   if(scenario==='foot') {
     const {tick}=proof.decision;
     assert(epoch===proof.decision.epoch,'different arrival epoch');
@@ -199,6 +206,7 @@ function collect(dir,inputs,route,mapSha256,mode) {
     assert.equal(journey.reloaded.trams.time.pending,null);
     verifySession(journey.reloaded.random_streams.session);
   }
+  if(c.pilot==='taxi') assert(initial.taxi.state==='Off'&&initial.progress.money===journey.called.progress.money,'different initial wallet');
   const end=journey.arrival??journey.walk??journey.saved;
   assert.equal(end.trams.time.real_frames,rows.length,'uncovered endpoint');
   assert.equal(end.trams.time.pending,null,'endpoint inside input');
@@ -258,6 +266,9 @@ export function auditPair(planFile,pair) {
     if(attempt.scenario==='foot'&&!Object.hasOwn(a.journey,'previous')) {
       assert(attempt.reportedComplete&&!attempt.failed&&!attempt.completed,'expected an unverified historical endpoint');
       assert.deepEqual(attempt.problems,['gates: missing previous live foot step','full journey not verified']);
+    } else if(attempt.scenario==='taxi'&&!existsSync(join(dir,'bench-wallet.json'))){
+      assert(attempt.reportedComplete&&!attempt.failed&&!attempt.completed,'expected an unverified historical settlement');
+      assert.deepEqual(attempt.problems,['gates: missing continuous taxi wallet history','full journey not verified']);
     } else assert(attempt.completed&&!attempt.problems.length,attempt.problems.join(', '));
     assert.equal(a.provenance.identity.scene,attempt.conditions.scene);
     return attempt;
@@ -266,7 +277,7 @@ export function auditPair(planFile,pair) {
   for(const a of attempts) if(!a.completed) reasons.push(a.runner+' '+a.problems[0]);
   return {pair,qualification:false,preflightVerified:false,reasons,
     attempts:attempts.map(a=>({runner:a.runner,frames:a.observedFrames,scene:a.conditions.scene,
-      times:a.times,reportedComplete:a.reportedComplete,arrival:a.reportedArrival,problems:a.problems,verified:a.completed}))};
+      times:a.times,reportedComplete:a.reportedComplete,arrival:a.reportedArrival,settlement:a.reportedSettlement,problems:a.problems,verified:a.completed}))};
 }
 
 function cli([mode,file,...args]) {

@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { journeyStages } from './preflight.mjs';
 import { benchmark, spread, checkJourney, readAttempt } from './benchmark.mjs';
 
 const H='b'.repeat(64),T='c'.repeat(64);
 function run(runner,pair,journey=50,change={}) {
   const base={binary:H,scene:H,initial:{seed:11,clock:133200,actors:T},protocol:{route:'A',timingSha256:T}};
   return {runner,scenario:'taxi',pair,retry:0,dir:runner+'-'+pair,mode:'uninterrupted',conditions:base,
+    observedResult:{payment:{history:H,frame:10,through:130}},observedFrames:130,reportedSettlement:{verified:true},
     signature:H,problems:[],completed:true,reportedComplete:true,failed:false,wallMs:journey+20,
     times:{setup:10,journey,wall:journey+20},...change};
 }
@@ -90,26 +92,71 @@ test('unmatched stage observations remain visible, different cohorts are separat
   assert.equal(group([run('original','1'),run('pilot','1'),...other]).cohorts.length,2);
 });
 
-test('taxi requires destination arrival, exact debit and a 120-frame post-exit check',()=>{
+function taxiFixture(){
+  const route={pickupEdge:'edge',pickupStation:45,destination:0};
   const agent={firm:'Zipp',id:{slot:73,generation:2},x:0,y:0,stop_edge:'edge',stop_station:45,
     fare:45,final:true,left:1};
-  const game={walker:{x:1,y:0},driving:false,boarding:{play:null}};
-  const sample=(state,money=10000)=>({game,progress:{money},taxi:{state,agent,wait:70,
-    destination:null,metres:0,scale:1}});
-  const t=sample('Riding');
-  Object.assign(t.taxi,{destination:0,metres:1});
-  const exit=sample('Off',9955);
-  Object.assign(exit.taxi,{agent:null,note:'Zipp   45 Kč   Arrived'});
-  exit.trams={time:{real_frames:5600}};
-  const p={called:sample('Coming'),kerb:sample('Waiting'),approach:sample('Waiting'),
-    seated:sample('Riding'),choice:t,terminal:t,exit,walk:{...exit,trams:{time:{real_frames:5720}}}};
-  const route={pickupEdge:'edge',pickupStation:45,destination:0};
-  assert.equal(checkJourney('taxi',p,route).paid,45);
-  for(const alter of [s=>s.exit.taxi.note='Taxi cancelled',s=>s.walk.progress.money-=45,
-    s=>s.terminal.taxi.agent=null,s=>s.walk.trams.time.real_frames--]){
-    const q=structuredClone(p);alter(q);
-    assert.throws(()=>checkJourney('taxi',q,route));
+  const history=[],tape=[],commands=[];
+  for(let frame=1;frame<=130;frame++){
+    const phase=frame===1?'Menu':frame<4?'Coming':frame<6?'Waiting':frame<10?'Riding':'Off';
+    const tick=frame+(frame>=8?3:0);
+    history.push({frame,tick,epoch:1,rng:{seed:11,state:11,draws:0},phase,id:frame>1&&frame<10?agent.id:null,
+      metres:frame>=6&&frame<10?frame-6:0,destination:frame>=7&&frame<10?0:null,
+      money:frame<10?10000:9955,changes:frame===10?[{kind:'taxi',delta:-45}]:[]});
+    tape.push([{throttle:0},0,11]);
+    commands.push({epoch:1,tick,frames:frame,completed:1,cmd:{op:'step',count:1,dt:1/60,input:{}}});
   }
+  function at(frame){
+    const row=history[frame-1];
+    return {pause_menu:{scene_epoch:1},trams:{time:{world_steps:row.tick,real_frames:frame,pending:null}},
+      random_streams:{session:{...row.rng}},progress:{money:row.money,clock:133200+row.tick/60},
+      batch:{requested:1,completed:1,reason:'complete',dt:1/60,controls_draws_state:[structuredClone(tape[frame-1])]},
+      game:{walker:{x:1,y:0},driving:false,boarding:{play:null}},
+      taxi:{state:row.phase,agent:row.id?structuredClone(agent):null,wait:70,destination:row.destination,
+        metres:row.metres,scale:1,note:row.phase==='Off'?'Zipp   45 Kč   Arrived':''}};
+  }
+  return {route,tape,commands,p:{called:at(2),kerb:at(4),approach:at(5),seated:at(6),choice:at(7),
+    terminal:at(9),exit:at(10),walk:at(130),history}};
+}
+const taxiProof=({p,route,tape,commands})=>checkJourney('taxi',p,route,tape,commands);
+test('taxi needs adjacent automatic exit, one exact debit and 120 stable frames',()=>{
+  const f=taxiFixture(),proof=taxiProof(f);
+  assert.equal(proof.paid,45);
+  assert.deepEqual([proof.payment.frame,proof.payment.tick,proof.payment.through],[10,13,130]);
+  for(const role of ['original','pilot']){
+    const get=name=>name==='bench-wallet'?f.p.history:f.p[name.slice(6)];
+    assert.equal(journeyStages(get,role,'taxi',f.route,f.tape,f.commands,1).exit,f.p.exit);
+    assert.throws(()=>journeyStages(n=>n==='bench-wallet'?undefined:get(n),role,'taxi',
+      f.route,f.tape,f.commands,1),/missing continuous/);
+  }
+  for(const alter of [
+    s=>s.exit.taxi.note='Taxi cancelled',s=>s.walk.progress.money-=45,
+    s=>s.terminal.taxi.agent=null,s=>s.walk.trams.time.real_frames--,
+    s=>s.terminal.trams.time.world_steps--,s=>s.exit.trams.time.real_frames++,
+    s=>s.exit.taxi.note='Zipp   45 Kč',s=>s.exit.batch.completed=0,
+    s=>s.choice.progress.money--,s=>s.approach.progress.money--,
+    s=>delete s.history,s=>s.history.splice(7,1),s=>s.history[7].id={slot:73,generation:3},
+    s=>s.history[7].phase='Off',s=>s.history[7].destination=null,s=>s.history[7].metres=0,
+    s=>s.history[7].rng.draws++,s=>s.history[75].money++,s=>delete s.history[75].changes,
+    s=>s.history[9].changes[0].kind='fine',s=>s.history[9].changes[0].delta=-40,
+    s=>s.history[9].changes.push({kind:'refund',delta:45},{kind:'taxi',delta:-45}),
+    s=>{s.history[10].money=10000;s.history[10].changes=[{kind:'refund',delta:45}];
+      s.history[11].changes=[{kind:'taxi',delta:-45}];}
+  ]){
+    const q=taxiFixture();alter(q.p);assert.throws(()=>taxiProof(q),undefined,String(alter));
+  }
+  for(const change of [q=>q.commands.splice(9,0,{frames:9,cmd:{op:'interact'}}),
+    q=>q.commands[9].cmd.input={jump:true},q=>q.tape.pop(),q=>q.tape[9][0].throttle=1]){
+    const q=taxiFixture();change(q);assert.throws(()=>taxiProof(q));
+  }
+});
+
+test('L2 uninterrupted taxi controls never earn paired performance credit',()=>{
+  const rows=['pilot','original'].map(role=>run(role,'L2',10,{level:'L2'}));
+  const result=group(rows);
+  assert.equal(result.comparablePairs,0);
+  assert.deepEqual(result.cohorts,[]);
+  assert(result.pairs[0].reasons.includes('L2 taxi diagnostic'));
 });
 
 test('manual T15 requires five unique close waves, correct payout and reload',()=>{
@@ -235,4 +282,11 @@ test('historical foot endpoints remain visible without granting comparable journ
   assert.equal(r.pilot.unverified,3);
   assert.equal(r.comparablePairs,0);
   assert.deepEqual(r.cohorts,[]);
+});
+test('a summary without transaction coverage cannot earn paired taxi credit',()=>{
+  for(const change of [{observedResult:null},{observedFrames:129},{reportedSettlement:{verified:false}}]){
+    const r=group([run('original','x'),run('pilot','x',1,change)]);
+    assert.equal(r.comparablePairs,0);
+    assert.equal(r.pilot.completeWithEvidence,0);
+  }
 });

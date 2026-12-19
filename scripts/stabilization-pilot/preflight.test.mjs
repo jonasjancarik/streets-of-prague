@@ -139,3 +139,12 @@ test('neither role can substitute a nearest route, a missing step or a different
     assert.throws(()=>collectFoot(role,f),undefined,role+' '+String(change));
   }
 });
+test('historical taxi fare notices remain observable without continuous payment evidence',{skip:!root},()=>{
+  const report=auditPair(join(root,'measurement-1797624938095','plan.json'),'platner2');
+  assert.equal(report.qualification,false);
+  for(const a of report.attempts){
+    assert(a.reportedComplete&&!a.verified&&a.frames>0);
+    assert.deepEqual(a.settlement,{note:'Zipp   50 Kč   Arrived',before:10000,after:9950,walk:9950,verified:false});
+    assert(a.problems.includes('gates: missing continuous taxi wallet history'));
+  }
+});

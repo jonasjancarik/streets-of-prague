@@ -77,9 +77,65 @@ function footDecision({selected,walking,previous,arrival},route,tape) {
     metres,from:xy(previous),to:xy(arrival),clock:arrival.progress.clock,frames:fingerprint(frames)};
 }
 
+// taxiFrame in an L2 checkpoint samples a batch, which can span many
+// frames. For performance credit require the actual wallet changes since
+// the previous frame, including writes during holds and within one frame.
+// A roll-up of the net change cannot prove a single transaction.
+const taxiStages=['called','kerb','approach','seated','choice','terminal','exit','walk'];
+function paymentHistory(p,id,balance,paid,tape,commands) {
+  const {terminal,exit,walk,history}=p;
+  assert(Array.isArray(history)&&history.length,'missing continuous taxi wallet history');
+  const frame=s=>s.trams.time.real_frames;
+  const epoch=terminal.pause_menu.scene_epoch,stop=frame(exit),last=frame(walk);
+  assert(Number.isSafeInteger(epoch)&&epoch>0&&Number.isFinite(balance)&&paid>0&&paid<balance&&
+    Number.isSafeInteger(id.slot)&&Number.isSafeInteger(id.generation),'invalid cab or exhausted wallet');
+  assert(history.length===last&&tape?.length===last,'incomplete taxi history or effective tape');
+  assert(frame(terminal)+1===stop&&terminal.trams.time.world_steps+1===exit.trams.time.world_steps&&
+    Math.abs(exit.progress.clock-terminal.progress.clock-1/60)<1e-8&&
+    Number.isFinite(terminal.taxi.scale)&&terminal.taxi.scale>0&&Number.isFinite(terminal.taxi.agent.left)&&
+    exit.batch?.requested===1&&exit.batch.completed===1&&exit.batch.reason==='complete'&&exit.batch.dt===1/60,
+    'missing adjacent taxi settlement');
+  const command=commands.findIndex(x=>x.frames===stop&&x.completed===1);
+  const a=commands[command-1],b=commands[command];
+  assert(a?.frames===stop-1&&a.completed>0&&a.cmd.op==='step'&&a.epoch===epoch&&a.tick===terminal.trams.time.world_steps&&
+    b.epoch===epoch&&b.tick===exit.trams.time.world_steps&&b.cmd.op==='step'&&b.cmd.count===1&&
+    b.cmd.dt===1/60&&same(b.cmd.input,{}),'interrupted or manual taxi exit');
+  assert.deepEqual(exit.batch.controls_draws_state,[tape[stop-1]],'unbound exit controls');
+  let prior=0;
+  for(const name of taxiStages) {
+    const s=p[name],n=frame(s),row=history[n-1];
+    assert(Number.isSafeInteger(n)&&n>=prior&&n>0&&s.pause_menu.scene_epoch===epoch&&
+      s.trams.time.pending===null&&row?.tick===s.trams.time.world_steps&&s.progress.money===row.money&&
+      same(s.random_streams.session,row.rng)&&s.taxi.state===row.phase&&s.taxi.destination===row.destination&&
+      s.taxi.metres===row.metres&&same(s.taxi.agent?.id??null,row.id),'detached taxi stage '+name);
+    prior=n;
+  }
+  let phase=0,chosen=false,metres=0,tick=0,draws=0;
+  for(const [i,row] of history.entries()){
+    const n=i+1,off=n>=stop;
+    assert(row.frame===n&&row.epoch===epoch&&Number.isSafeInteger(row.tick)&&row.tick>tick&&
+      row.rng.draws>=draws&&same([row.rng.draws,row.rng.state],tape[i].slice(1)),'taxi frame or RNG gap at '+n);
+    verifySession(row.rng);
+    tick=row.tick;draws=row.rng.draws;
+    assert(row.money===(off?balance-paid:balance)&&
+      same(row.changes,n===stop?[{kind:'taxi',delta:-paid}]:[]),'wrong taxi transaction history at '+n);
+    // Loss, cancellation and rebooking break the journey even at equal net cost.
+    const next=off?(row.phase==='Off'?5:-1):['Off','Menu','Coming','Waiting','Riding'].indexOf(row.phase);
+    assert(next>=phase&&same(row.id,next>=2&&next<=4?id:null),'cab loss or early exit at '+n);
+    phase=next;
+    if(phase===4){
+      if(row.destination===0) chosen=true;
+      assert(row.destination===(chosen?0:null)&&Number.isFinite(row.metres)&&row.metres>=metres,
+        'changed destination or reset meter at '+n);
+      metres=row.metres;
+    }else assert(row.destination===null,'destination outside ride at '+n);
+  }
+  return {epoch,frame:stop,tick:exit.trams.time.world_steps,through:last,balance,history:digest(history)};
+}
+
 // A success flag alone cannot establish equal endpoints. Recheck the relevant
 // assertions against the retained status samples or their verbatim projections.
-export function checkJourney(kind,p,route,tape) {
+export function checkJourney(kind,p,route,tape,commands) {
   assert(p && route,'missing journey evidence');
   if(kind==='taxi') {
     const {called,kerb,approach,seated,choice,terminal,exit,walk}=p;
@@ -103,7 +159,7 @@ export function checkJourney(kind,p,route,tape) {
     assert.equal(walk.progress.money,wallet-paid);
     assert(!walk.game.driving && !walk.game.boarding.play);
     assert(walk.trams.time.real_frames>=exit.trams.time.real_frames+120);
-    return {id,paid,destination:route.destination};
+    return {id,paid,destination:route.destination,payment:paymentHistory(p,id,wallet,paid,tape,commands)};
   }
   if(kind==='tram') {
     const {driver,active,stops,saved,reloaded}=p;
@@ -254,9 +310,26 @@ export function readAttempt(spec,base='.') {
       const n=evidence.journey?.arrival?.satnav;
       attempt.reportedArrival={event:n?.last_arrival??null,count:n?.arrivals??null,verified:false};
     }
+    if(scenario==='taxi'){
+      const {called,exit,walk}=evidence.journey??{};
+      attempt.reportedSettlement={note:exit?.taxi?.note??null,before:called?.progress?.money??null,
+        after:exit?.progress?.money??null,walk:walk?.progress?.money??null,verified:false};
+    }
     const proof=inspect('gates',()=>{
       const journey=evidence.journey;
-      const result=checkJourney(scenario,journey,protocol.route,tape);
+      let result;
+      if(scenario==='taxi'){
+        const history=optional('bench-wallet.json');
+        const commands=history?lines(file('actual-commands.jsonl')):null;
+        result=checkJourney(scenario,{...journey,history},protocol.route,tape,commands);
+        assert(live?.trams.time.real_frames===0&&live.trams.time.world_steps===0&&
+          live.pause_menu.scene_epoch===result.payment.epoch&&live.progress.money===result.payment.balance&&
+          live.taxi.state==='Off','unbound initial wallet');
+        for(const key of taxiStages)
+          assert(same(journey[key],optional('bench-'+key+'.json')),'different or missing bench-'+key);
+        assert(same(tape,normalizeTrace(lines(file('actual-controls.jsonl')))),'foreign taxi controls');
+        attempt.reportedSettlement.verified=true;
+      }else result=checkJourney(scenario,journey,protocol.route,tape);
       if(scenario==='foot') {
         assert(tape?.length&&live?.trams.time.real_frames===0&&live.trams.time.world_steps===0&&
           live.pause_menu.scene_epoch===result.decision.epoch,'unbound arrival tape or start');
@@ -278,8 +351,15 @@ export function readAttempt(spec,base='.') {
   return attempt;
 }
 
+function taxiTimingEligible(a) {
+  if(a.scenario!=='taxi') return true;
+  const payment=a.observedResult?.payment;
+  return a.level!=='L2'&&a.conditions.level!=='L2'&&a.reportedSettlement?.verified===true&&
+    sha(payment?.history)&&payment.through===a.observedFrames&&payment.through>=payment.frame+120;
+}
+
 function runnerStats(items) {
-  const valid=items.filter(a=>a.completed&&!a.problems.length);
+  const valid=items.filter(a=>a.completed&&!a.failed&&!a.problems.length&&taxiTimingEligible(a));
   const failures=items.filter(a=>a.failed);
   const cohorts=new Map();
   for(const a of valid) {
@@ -332,6 +412,7 @@ export function benchmark(attempts) {
     for(const id of new Set(runs.map(a=>a.pair))) {
       const byId=runs.filter(a=>a.pair===id),reasons=[];
       const pair={id,reasons,stageObservations:[]};
+      if(scenario==='taxi'&&byId.some(a=>a.level==='L2'||a.conditions.level==='L2')) reasons.push('L2 taxi diagnostic');
       const first=byId[0].conditions;
       for(const row of byId.slice(1)) for(const key of fields(first,row.conditions))
         if(!reasons.includes('different '+key)) reasons.push('different '+key);
@@ -341,7 +422,7 @@ export function benchmark(attempts) {
         if(series.some((a,i)=>i!==a.retry||!ms(a.wallMs))) reasons.push(runner+' incomplete retry ledger');
         const end=series.at(-1);
         if(series.slice(0,-1).some(a=>a.reportedComplete)) reasons.push(runner+' repeated after completion');
-        if(!end.completed||end.failed||end.problems.length||!end.times) {
+        if(!end.completed||end.failed||end.problems.length||!end.times||!taxiTimingEligible(end)) {
           reasons.push(runner+' incomplete or excluded');
           continue;
         }
