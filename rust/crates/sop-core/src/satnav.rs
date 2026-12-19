@@ -389,6 +389,136 @@ mod tests {
     fn goal(point: Point) -> Goal {
         Goal::new(point, "Actual chosen place".into()).unwrap()
     }
+    // R1192A footgatecontrol-1797639576152, revision 41. Preserve the
+    // recorded centreline as one test edge. WalkingSearch owns the result
+    // and decides whether to append the separate 6.46 m pin connector.
+    const START: Point = [-4483.196764467864, 1277.6469181134466];
+    const DOOR: Point = [-4475.224202684726, 1274.585539608232];
+    const PIN: Point = [-4398.8, 1187.7];
+    const PATH: [Point; 12] = [
+        [-4476.066659576017, 1278.964362324792],
+        [-4470.07, 1246.51], [-4477.65, 1244.8], [-4468.57, 1186.66],
+        [-4467.69, 1182.53], [-4466.78, 1181.93], [-4465.77, 1181.72],
+        [-4465.55, 1180.37], [-4464.59, 1174.55], [-4463.89, 1170.36],
+        [-4463.62, 1168.66], [-4397.580527153479, 1181.3575865157518],
+    ];
+    fn spot([x, y]: Point) -> WalkSpot {
+        WalkSpot { x, y, level: Some(0) }
+    }
+    fn andel_way(points: &[Point], pin_access: bool) -> Way {
+        use crate::{network::WalkGraph, routing::{WalkingSearch, WalkingStep}};
+        let mut graph = WalkGraph::default();
+        let edge: RawStreetEdge = serde_json::from_value(serde_json::json!({
+            "id":"andel", "u":"a", "v":"b", "pts":points, "hw":"footway", "width":2
+        })).unwrap();
+        let _batch = graph.add_batch(vec![edge]).unwrap();
+        let mut search = WalkingSearch::new(spot(START), spot(PIN), SearchLimits::default()).unwrap();
+        let WalkingStep::Complete(Some(way)) = search.resume(&graph,
+            &mut |_, _| graph.edges().to_vec(), &mut |_, b, _| b != PIN || pin_access,
+            &mut || 0.).unwrap() else { panic!("expected retained footpath") };
+        Way::Walk(way)
+    }
+    fn walking_state(way: Way) -> State {
+        let mut state = State::default();
+        state.pick(Some(goal(PIN)));
+        let mut pending = Some(way);
+        assert_eq!(state.update(0., Mode::Walking(spot(START)), START, None, Contact::None, 1,
+            &mut |_| Ok::<_, NetworkError>(pending.take())).unwrap(), None);
+        assert!(pending.is_none());
+        state
+    }
+    fn retain(state: &mut State, dt: f64, me: Point, count: usize) -> Option<Arrival> {
+        state.update(dt, Mode::Walking(spot(me)), me, None, Contact::None, count,
+            &mut |_| -> Result<Option<Way>, NetworkError> { panic!("unexpected replan") }).unwrap()
+    }
+
+    #[test]
+    fn andel_doorstep_stall_is_on_the_reached_line_even_after_graph_growth() {
+        let way = andel_way(&PATH, true);
+        assert!(way.reached() && !way.nearest_path());
+        assert!((way.line().length() - 192.90679403335946).abs() < 1e-8);
+        let mut state = walking_state(way);
+        // Pose samples only. Movement and the doorstep stencil belong to
+        // the player/world owners, not to the navigation progress rule.
+        // Age the retry clock, then use the recorded poses from t160.
+        for _ in 0..159 {
+            assert_eq!(retain(&mut state, 1. / 60., PATH[0], 1), None);
+        }
+        for (x, station) in [
+            (-4475.261710654707, 4.452192113290082),
+            (-4475.242956699947, 4.455599640715719),
+        ] {
+            assert_eq!(retain(&mut state, 1. / 60., [x, DOOR[1]], 1), None);
+            assert!((state.station() - station).abs() < 1e-8);
+        }
+        for _ in 162..=405 {
+            assert_eq!(retain(&mut state, 1. / 60., DOOR, 1), None);
+        }
+        assert!((state.station() - 4.459007179126977).abs() < 1e-8);
+        assert!((state.wait() + 5.25).abs() < 1e-8);
+        assert_eq!(state.off, 0.);
+        assert_eq!(retain(&mut state, 0., DOOR, 2), None);
+        assert_eq!(state.target().unwrap().point, PIN);
+
+        // West of the start the nearest point is the first endpoint.
+        // Exactly 7 m resets the timer, exactly 0.8 s does not replan.
+        let outside = [PATH[0][0] - 7.01, PATH[0][1]];
+        let boundary = [PATH[0][0] - 7., PATH[0][1]];
+        let reach_threshold = |s: &mut State| {
+            for _ in 0..8 { assert_eq!(retain(s, 0.09375, outside, 2), None); }
+            assert_eq!(retain(s, 0.05, outside, 2), None);
+            assert_eq!(s.off, 0.8);
+        };
+        reach_threshold(&mut state);
+        assert_eq!(retain(&mut state, 0., boundary, 2), None);
+        assert_eq!(state.off, 0.);
+        assert_eq!(retain(&mut state, 0., DOOR, 2), None);
+        reach_threshold(&mut state);
+        let mut calls = 0;
+        state.update(0.01, Mode::Walking(spot(outside)), outside, None, Contact::None, 2,
+            &mut |_| { calls += 1; Ok::<_, NetworkError>(None) }).unwrap();
+        assert_eq!((calls, state.wait()), (1, 3.));
+    }
+
+    #[test]
+    fn andel_unfinished_line_needs_growth_and_an_expired_retry_delay() {
+        let way = andel_way(&PATH[..11], false);
+        assert!(!way.reached() && !way.nearest_path());
+        let mut state = walking_state(way);
+        for _ in 0..16 { assert_eq!(retain(&mut state, 0.1, DOOR, 1), None); }
+        assert!(state.wait() < 0.);
+        let mut ready = Some(andel_way(&PATH, true));
+        state.update(0., Mode::Walking(spot(DOOR)), DOOR, None, Contact::None, 2,
+            &mut |_| Ok::<_, NetworkError>(ready.take())).unwrap();
+        assert!(ready.is_none() && state.way().unwrap().reached());
+        assert_eq!(state.wait(), 1.5);
+    }
+
+    #[test]
+    fn andel_arrival_uses_the_previous_station_and_the_real_connector() {
+        for access in [false, true] {
+            let way = andel_way(&PATH, access);
+            assert!(way.reached());
+            assert_eq!(way.nearest_path(), !access);
+            let mut state = walking_state(way);
+            for station in (0..=180).step_by(10) {
+                let p = state.way().unwrap().line().at(f64::from(station));
+                assert_eq!(retain(&mut state, 0., [p.x, p.y], 1), None);
+            }
+            // 6.46 m from the pin. At the previous station both variants
+            // still exceed their respective 5 m and 12 m approach gates.
+            assert_eq!(retain(&mut state, 0., PATH[11], 1), None);
+            let (last, arrival) = if access {
+                (PIN, Arrival::Picked)
+            } else {
+                (PATH[11], Arrival::NearestFootpath)
+            };
+            assert_eq!(retain(&mut state, 0., last, 1), Some(arrival));
+            assert!(state.target().is_none() && state.way().is_none());
+            assert_eq!(retain(&mut state, 0., last, 1), None);
+        }
+    }
+
     #[test]
     fn moving_job_changes_the_pin_but_not_the_pending_walk() {
         use std::task::Poll;
