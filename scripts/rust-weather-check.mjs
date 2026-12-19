@@ -8,8 +8,35 @@ const frozen=s=>({game:s.game,progress:s.progress,time:s.weather_fx.time});
 const weatherBufferBytes=(13000+10000)*16+192+96;
 const indices={auto:0,clear:1,cloudy:2,rain:3,storm:4,mist:5,snow:6};
 export function weatherStatus(s,kind,{capture=false}={}){const w=s.weather_fx;assert(w?.ready&&(kind==='auto'?!w.fixed:w.fixed&&w.kind===kind),'actual weather owner unavailable');if(!capture){if(kind!=='auto')assert.equal(s.progress.weather.kind,kind);assert.equal(s.progress.weather.fixed,kind!=='auto');}assert(Number.isFinite(w.time)&&w.time>=0);assert.equal(w.gpu_buffer_bytes,weatherBufferBytes);assert.equal(w.gpu_texture_bytes,5184);return w;}
-export function weatherCapture(s,kind,view){const w=weatherStatus(s,kind,{capture:true}),d=s.capture_draw;const rain=w.conditions.rain>.01,snow=w.conditions.snow>.01;if(view!=='overhead'&&(rain||snow)){assert(!w.pending&&w.cover[3]===1,'complete actual street exposure unavailable');}assert.equal(d.rain_instances,rain?(view==='overhead'?13000:3500):0);assert.equal(d.snow_instances,snow?(view==='overhead'?10000:2500):0);assert.equal(d.rain_draws,Number(rain));assert.equal(d.snow_draws,Number(snow));const mist=w.weather_detail!==false&&w.conditions.mist>.01&&w.mist_source_view_ready;assert.equal(d.mist_draws,Number(mist));assert.equal(d.mist_sheets,mist?Math.min(7,Math.max(3,Math.round(7*Math.min(1,w.conditions.mist/.4)))):0);return{weather:w,draw:d,camera:s.camera};}
+export function weatherCapture(s,kind,view){const w=weatherStatus(s,kind,{capture:true}),d=s.capture_draw;const rain=w.conditions.rain>.01,snow=w.conditions.snow>.01;if(view!=='overhead'&&(rain||snow)){assert(!w.pending&&w.cover[3]===1,'complete actual street exposure unavailable');}assert.equal(d.rain_instances,rain?(view==='overhead'?13000:3500):0);assert.equal(d.snow_instances,snow?(view==='overhead'?10000:2500):0);assert.equal(d.rain_draws,Number(rain));assert.equal(d.snow_draws,Number(snow));
+ // ce295e034 weather.ts:510 hides thin sheets at street height only.
+ const mist=w.weather_detail!==false&&w.conditions.mist>.01&&w.mist_source_view_ready&&(view==='overhead'||w.conditions.mist>=.4);
+ assert.equal(d.mist_draws,Number(mist));assert.equal(d.mist_sheets,mist?Math.min(7,Math.max(3,Math.round(7*Math.min(1,w.conditions.mist/.4)))):0);return{weather:w,draw:d,camera:s.camera};}
 export async function waitWeather({call},kind){const until=Date.now()+15000;while(Date.now()<until){const s=await call({op:'status'});const w=weatherStatus(s,kind);if((w.conditions.rain<=.01&&w.conditions.snow<=.01)||(!w.pending&&w.cover[3]===1))return s;await sleep(50);}assert.fail('complete actual precipitation exposure timed out');}
+// The native capture is Rust JSON. Retain the sign of stationary velocities
+// in the accompanying JS receipts so the same strict check can run offline.
+export function weatherFrameJSON(status){
+ const {game,graphics:{generation},physics:{scene:{epoch,steps}},progress,weather_fx:{time,conditions}}=status;
+ return JSON.stringify({game,graphics:{generation},physics:{scene:{epoch,steps}},progress,weather_fx:{time,conditions}},
+  (_,v)=>Object.is(v,-0)?JSON.rawJSON('-0'):v);
+}
+// Capture carries the actual draw and physics state, but no save progress.
+// Only bind it to a Status pair from the same paused or scripted frame.
+export function bindWeatherPicture(before,draw,after){
+ assert(before.progress&&draw.capture_draw&&Number.isSafeInteger(draw.physics.scene.steps));
+ assert(Number.isSafeInteger(before.graphics.generation));
+ assert.equal(before.graphics.generation,after.graphics.generation);
+ assert.deepEqual(before.progress,after.progress);
+ if(Object.hasOwn(draw,'progress'))assert.deepEqual(draw.progress,before.progress);
+ for(const status of [before,after]){
+  assert.deepEqual(status.game,draw.game);
+  assert.equal(status.physics.scene.epoch,draw.physics.scene.epoch);
+  assert.equal(status.physics.scene.steps,draw.physics.scene.steps);
+  assert.equal(status.weather_fx.time,draw.weather_fx.time);
+  assert.deepEqual(status.weather_fx.conditions,draw.weather_fx.conditions);
+ }
+ return {...draw,progress:before.progress};
+}
 export async function selectWeather({call,step,shot},kind){
   let s=await call({op:'pause_menu',action:'toggle'});assert(s.pause_menu.state.open&&s.game.paused);const before=frozen(s);
   for(let i=0;i<6&&s.pause_menu.state.selected!==4;i++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,4);
@@ -136,6 +163,31 @@ export async function selfTest(){
  weatherCapture(low,'storm','eye');
  low.weather_fx.weather_detail=false;
  assert.throws(()=>weatherCapture(low,'storm','eye'),assert.AssertionError);
+ // Keep strict three-sheet coverage for thin mist overhead, and the
+ // full street draw exactly at THIN_MIST, including after device recreation.
+ for(const view of ['third','eye','overhead']){
+   for(const density of [.01,.12,.399,.4,1]){
+     const pic=await fixture().ports.shot('thin',view);
+     pic.weather_fx.conditions.mist=density;
+     pic.weather_fx.mist_source_view_ready=true;
+     const count=density>=.4?7:view==='overhead'&&density>.01?(density===.12?3:7):0;
+     pic.capture_draw.mist_draws=Number(count>0);
+     pic.capture_draw.mist_sheets=count;
+     weatherCapture(pic,'storm',view);
+     pic.capture_draw.mist_draws=Number(count===0);
+     assert.throws(()=>weatherCapture(pic,'storm',view),assert.AssertionError);
+   }
+ }
+ const snap=await fixture().ports.shot('lightning','eye');
+ snap.game.walker.vy=-0;
+ const {progress,...draw}=snap;
+ const saved=JSON.parse(weatherFrameJSON(snap));
+ assert(Object.is(saved.game.walker.vy,-0));
+ assert.deepEqual(bindWeatherPicture(saved,draw,saved).progress,progress);
+ for(const change of [s=>s.progress.clock++,s=>s.physics.scene.steps++,s=>s.graphics.generation++,s=>s.game.walker.x++]){
+  const changed=structuredClone(snap);change(changed);
+  assert.throws(()=>bindWeatherPicture(snap,draw,changed),assert.AssertionError);
+ }
  const mismatch=fixture().s;mismatch.weather_fx.conditions={...mismatch.weather_fx.conditions,flash:1};assert.throws(()=>newFlash(mismatch,3),/owner differs/);
  const stale=fixture().s;stale.progress.weather.conditions.flash=.85;assert(!newFlash(stale,3),'old flash is not a new strike');
  const bad=fixture();const call=bad.ports.call;bad.ports.call=async c=>{const value=await call(c);if(c.op==='pause'&&c.value)value.game.walker.x+=1;return value;};await assert.rejects(observeLightning(bad.ports),/pausing changed/);

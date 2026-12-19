@@ -8,7 +8,7 @@ import{auditMappedFences,checkMappedFences,waitFences,fenceCapture}from'./rust-m
 import{auditStaticTram,checkStaticTram,staticTramCapture,waitStaticTram}from'./rust-static-tram-check.mjs';
 import{nearestFrontDoor}from'./rust-courier-smoke.mjs';
 import{startupStockPlan,checkStartupInputs}from'./rust-startup-stock-check.mjs';
-import{checkWeather,checkRemainingWeather,weatherStatus,weatherCapture,waitWeather}from'./rust-weather-check.mjs';
+import{bindWeatherPicture,weatherFrameJSON,checkWeather,checkRemainingWeather,weatherStatus,weatherCapture,waitWeather}from'./rust-weather-check.mjs';
 import{auditLandUse,landUseStatus,landUseCapture,waitLandUse,groundLandEye}from'./rust-land-use-check.mjs';
 // Playable native integration, not a performance or audible-loudness qualification.
 // Build the current release first, then: node scripts/rust-route-smoke.mjs
@@ -617,6 +617,13 @@ async function capture(name, view) {
     }
     assert(ready,'standing wire capture readiness did not converge');
   }
+  // Exposure depends on the new camera and can still be preparing after
+  // settling it, particularly when capturing an actual paused storm.
+  const weatherShot=weatherCheck&&view&&name.startsWith('weather-');
+  if(weatherShot&&view!=='overhead'){
+    const w=(await call({op:'status'})).weather_fx;
+    if(w.conditions.rain>.01||w.conditions.snow>.01)await waitWeather({call},w.kind);
+  }
   const binStatus=binsCheck||rapierCheck?valid(await call({op:'status'})):null;
   const sampleState=binStatus??await call({op:'status'});
   const liveAa=sampleState.settings?.graphics?.antialiasing;
@@ -624,7 +631,14 @@ async function capture(name, view) {
   // still governs every draw and capture while that transaction is unavailable.
   const captureSamples=liveAa?(liveAa.source_samples===0?1:liveAa.source_samples):expectedSamples;
   await call({op: 'capture', path: join(out, `${name}.png`)});
-  const captured=JSON.parse(readFileSync(join(out,`${name}.json`)));
+  const rawDraw=JSON.parse(readFileSync(join(out,`${name}.json`)));
+  let captured=rawDraw;
+  if(weatherShot){
+    const after=await call({op:'status'});
+    writeFileSync(join(out,`${name}-before.json`),weatherFrameJSON(sampleState));
+    writeFileSync(join(out,`${name}-after.json`),weatherFrameJSON(after));
+    captured=bindWeatherPicture(sampleState,rawDraw,after);
+  }
   assert.equal(captured.capture_samples,captureSamples,'capture used a different accepted HDR sample count');
   if (facadeCache && name==='cold-third') {
     assert(captured.capture_draw.world_stone_draws>0,'prepared stone geometry was not actually drawn');

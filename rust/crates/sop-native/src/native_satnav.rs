@@ -415,7 +415,7 @@ impl State {
     pub fn status(&self) -> serde_json::Value {
         let way = self.core.way();
         let line = way.map(|w| w.line());
-        serde_json::json!({"profile":"native_known_source_satnav","walking_search":self.search.is_some(),"goal":self.core.goal(),"target":self.core.target().map(|t|serde_json::json!({"point":t.point,"name":t.name,"job":t.job})),"quiet":self.core.quiet(),"here":self.core.here(),"walking":self.core.walking(),"driving":self.core.driving(),"shown":self.core.drawn().is_some(),"revision":self.revision,"hold":self.hold,"plans":self.plans,"arrivals":self.arrivals,"last_arrival":self.last_arrival,"arrival_notice":self.arrival_notice,"pin_distance":self.pin_distance,"station":self.core.station(),"wait":self.core.wait(),"reached":way.map(|w|w.reached()),"length":line.map(|l|l.length()),"points":line.map(|l|l.pts().len()),"turns":way.map(|w|w.turns()),"retained_header_bytes":if self.binding.is_some(){HEADER_BYTES}else{0}})
+        serde_json::json!({"profile":"native_known_source_satnav","walking_search":self.search.is_some(),"goal":self.core.goal(),"target":self.core.target().map(|t|serde_json::json!({"point":t.point,"name":t.name,"job":t.job})),"quiet":self.core.quiet(),"here":self.core.here(),"walking":self.core.walking(),"driving":self.core.driving(),"shown":self.core.drawn().is_some(),"revision":self.revision,"hold":self.hold,"plans":self.plans,"arrivals":self.arrivals,"last_arrival":self.last_arrival,"arrival_notice":self.arrival_notice,"pin_distance":self.pin_distance,"station":self.core.station(),"wait":self.core.wait(),"reached":way.map(|w|w.reached()),"nearest_path":way.map(|w|w.nearest_path()),"length":line.map(|l|l.length()),"points":line.map(|l|l.pts().len()),"turns":way.map(|w|w.turns()),"retained_header_bytes":if self.binding.is_some(){HEADER_BYTES}else{0}})
     }
     pub fn rows<'a>(
         &'a mut self,
@@ -1096,7 +1096,9 @@ mod tests {
                 }).unwrap();
         }
         assert!((state.core.station()-12.).abs()<1e-8);
+        assert_eq!(state.status()["nearest_path"], false);
         state.bind(&index,&Navigation::default()).unwrap();
+        assert_eq!(state.status().get("nearest_path"), Some(&serde_json::Value::Null));
         assert!(state.core.way().is_none());
     }
 
@@ -1190,6 +1192,7 @@ mod tests {
             }
         }
         assert!((state.core.station()-98.).abs()<1e-8);
+        assert_eq!(state.status()["nearest_path"], true);
         assert!(state.pin_distance.unwrap()>19.);
         let before=state.status();
         let en=state.rows(&[],Lang::En);assert_eq!(en[0],"◎ Walk toward the marker  20 m");assert!(en[3].is_empty());
