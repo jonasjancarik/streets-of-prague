@@ -207,6 +207,13 @@ impl State {
         if before!=after {self.detach();}
         else if let Some((e,_))=&mut self.drive {*e=epoch;}
     }
+    /// A pause-menu load is a teleport even if the same save was just loaded.
+    /// Photo can pan without moving the player. Resample the restored support
+    /// on the first frame, preserving any same-position height easing.
+    pub fn rebind_pause_load(&mut self, epoch: u32, before: [f64; 2], after: [f64; 2]) {
+        self.rebind_player(epoch, before, after);
+        self.centre = None;
+    }
     /// main.ts teleportTo cuts horizontally before the destination is ready,
     /// then snaps to real foot support. Both cuts preserve height easing.
     /// Photo likewise overrides camPos and camGround but leaves height alone.

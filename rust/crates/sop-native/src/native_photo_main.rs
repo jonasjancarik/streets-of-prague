@@ -395,6 +395,39 @@ mod controller_tests {
     }
 
     #[test]
+    fn paused_same_slot_reload_discards_photo_pan_before_the_first_tick() {
+        let actor = [-3550.9249992112414, 1794.3244818595936];
+        let mut zoom = Zoom::default();
+        zoom.advance_scene(3, Subject::Foot, actor, [0.; 2], 0., |_, _| Some(18.)).unwrap();
+        zoom.pad(1.25).unwrap();
+        zoom.advance_scene(3, Subject::Foot, actor, [0.; 2], 0.05, |_, _| Some(18.)).unwrap();
+        let height = zoom.height();
+        let mut photo = native_photo::State::default();
+        photo.enter(3, zoom.scene_frame().unwrap(), 43200., true).unwrap();
+        photo.drag(3, -120., 0., false, 800.).unwrap();
+        let [x, z, neg_y] = photo.frame(3, |_, _| Some(24.)).unwrap().unwrap().target;
+        zoom.cut_centre(3, [x, -neg_y], Some(z)).unwrap();
+        assert_ne!([x, -neg_y], actor);
+        assert!(photo.close(3).unwrap().paused);
+        let mut missing = None;
+        Surface { zoom: &mut zoom, epoch: 3, photo: &mut photo, missing: &mut missing }
+            .follow(Subject::Foot, [actor, [0.; 2]], 0., |_, _| panic!(), |_| panic!()).unwrap();
+        assert_eq!(zoom.viewpoint(3), Some(([x, -neg_y], height)));
+
+        photo.reset_on_commit();
+        zoom.rebind_pause_load(4, actor, actor);
+        assert!(zoom.viewpoint(4).is_none());
+        let mut surface = Surface { zoom: &mut zoom, epoch: 4, photo: &mut photo, missing: &mut missing };
+        assert!(surface.follow(Subject::Foot, [actor, [0.; 2]], 0., |_, _| None, |_| true).is_err());
+        assert_eq!(surface.zoom.viewpoint(4), None);
+        surface.follow(Subject::Foot, [actor, [0.; 2]], 0.,
+            |x, y| ([x, y] == actor).then_some(18.), |_| true).unwrap();
+        assert_eq!(surface.zoom.viewpoint(4), Some((actor, height)));
+        assert_eq!(surface.zoom.view_ground(4), Some(18.));
+        assert_eq!(surface.zoom.factor(), 1.25);
+    }
+
+    #[test]
     fn photo_returns_from_last_real_target_with_no_lens_shake_or_orbit_height() {
         let mut zoom=Zoom::default();
         let actor=[0.;2];

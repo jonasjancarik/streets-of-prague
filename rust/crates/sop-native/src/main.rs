@@ -3013,6 +3013,7 @@ impl App {
             cycles,
             startup_contacts,
             startup_random,
+            startup,
             trams,
             shared_bikes,
             ..
@@ -3106,7 +3107,12 @@ impl App {
         {self.r2_prefix=None;}
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
         if let Some(ids)=&self.city_ids{self.parking.publish(epoch,ids,self.streaming.as_mut())?;}self.street_lamps.parking_player_epoch(epoch,previous_lamp_point,&self.game)?;
-        self.overhead_zoom.rebind_player(epoch,previous_lamp_point,native_street_lamps::player_point(&self.game));
+        let player_point = native_street_lamps::player_point(&self.game);
+        if !startup && !is_fresh {
+            self.overhead_zoom.rebind_pause_load(epoch, previous_lamp_point, player_point);
+        } else {
+            self.overhead_zoom.rebind_player(epoch, previous_lamp_point, player_point);
+        }
         if held.is_none(){self.source_crowd.publish_support(epoch)?;}
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();self.street_touch.reset_vehicle();self.steer_guide=Default::default();
