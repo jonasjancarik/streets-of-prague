@@ -1106,6 +1106,93 @@ mod connector_tests {
     }
 
     #[test]
+    fn walking_refusals_release_both_candidate_loans_and_allow_fresh_queries() {
+        // A 15 mm first leg is eligible for nearest, but omitted by follow.
+        // Its successor starts just beyond the 30 m output window at x=50.
+        // The chain is long enough to yield with both candidate loans held.
+        let (map, _, coverage, mut game) = fork();
+        let mut nav = Navigation::default();
+        nav.reconcile_metadata(map, 1, &[TileId(0, 0)]).unwrap();
+        let work = nav.next_metadata_work().unwrap().unwrap();
+        let mut walk = vec![serde_json::json!({
+            "id":"tip","u":"tip","v":"0","hw":"footway","width":2,
+            "pts":[[79.99,50],[80.005,50]]
+        })];
+        for i in 0..34 {
+            let x = 80.005 + 3. * f64::from(i);
+            walk.push(serde_json::json!({
+                "id":format!("leg-{i}"),"u":i.to_string(),"v":(i+1).to_string(),
+                "hw":"footway","width":2,"pts":[[x,50],[x+3.,50]]
+            }));
+        }
+        let raw = serde_json::to_vec(&serde_json::json!({
+            "i":0,"j":0,"box":[0,0,250,250],"drive":[],"walk":walk
+        })).unwrap();
+        assert_eq!(nav.complete_metadata(work.prepare(raw)).unwrap(),
+            crate::navigation::MetadataCompletion::Installed);
+        let usage = || {
+            let b = nav.walk.budget().usage();
+            (b.bytes, b.references, b.edges, b.points,
+                nav.walk.edges().iter().map(Arc::strong_count).collect::<Vec<_>>())
+        };
+        let base = usage();
+        let street = Street::default();
+        let retry = |game: &Game| {
+            let reply = query(&nav, &coverage, &street, game, PIN);
+            let Reply::Ready { from, way, world_queries, .. } = reply else {
+                panic!("expected an independent complete route");
+            };
+            assert_eq!(from.x, 50.02);
+            assert!(way.actual.reached() && !way.actual.nearest_path());
+            assert_eq!(way.actual.line().pts()[0], [80.005, 50.]);
+            assert_eq!(way.actual.line().pts().last(), Some(&[PIN.x, PIN.y]));
+            world_queries
+        };
+        game.walker.x = 50.02;
+        let calls = retry(&game);
+        assert_eq!(usage(), base);
+
+        for reason in ["cancel", "walking query slices", "walking world queries", "actual walking start window"] {
+            if reason == "actual walking start window" { game.walker.x = 50.; }
+            let mut pending = yield_after_start(&nav, &coverage, &game);
+            assert!(usage().0 > base.0);
+            // Seed only the accounting history. The heap yield and the last
+            // world charge in finish() must cross the actual production caps.
+            if reason == "walking query slices" {
+                pending.as_mut().unwrap().slices = MAX_SLICES - 1;
+            }
+            let mut time = 0.;
+            let mut result = advance(&mut pending, &nav, &coverage, &street, &game, PIN, &mut || {
+                time += 2.;
+                time
+            });
+            if reason != "walking query slices" {
+                assert!(result.is_none());
+                let cursor = pending.as_mut().unwrap();
+                assert!(cursor.loans.iter().all(Option::is_some));
+                if reason == "walking world queries" {
+                    cursor.queries += MAX_WORLD_CALLS - calls + 1;
+                }
+                if reason == "cancel" {
+                    drop(pending.take());
+                } else {
+                    result = advance(&mut pending, &nav, &coverage, &street, &game, PIN, &mut || 0.);
+                }
+            }
+            if reason != "cancel" {
+                assert!(matches!(result, Some(Reply::Error { kind: "limit", reason: got, revision })
+                    if got == reason && revision == nav.revision()));
+            }
+            assert!(pending.is_none());
+            assert_eq!(usage(), base);
+            game.walker.x = 50.02;
+            assert_eq!(retry(&game), calls);
+            assert_eq!(usage(), base);
+        }
+    }
+
+
+    #[test]
     fn pending_start_preempts_an_already_accessible_alternative() {
         let (_, nav, coverage, game) = fork();
         let bytes = || nav.walk.budget().usage().bytes;
