@@ -934,6 +934,61 @@ mod connector_tests {
     }
 
     #[test]
+    fn blocked_pin_at_own_projection_serializes_only_the_nearest_path() {
+        use sop_core::satnav::{Arrival, Contact, Goal, Mode, State, Way as Guidance};
+
+        let (_, nav, coverage, mut game) = fork();
+        let base = nav.walk.budget().usage().bytes;
+        // The pin lies four metres off the final edge, directly opposite
+        // the walker. Only the destination connector hits this shoulder.
+        let me = [PIN.x, 50.];
+        game.walker.x = me[0];
+        game.walker.y = me[1];
+        let street = Street { blocked: Some([179.75, PIN.y]), ..Default::default() };
+        let mut pending = yield_after_start(&nav, &coverage, &game);
+        let reply = advance(&mut pending, &nav, &coverage, &street, &game, PIN, &mut || 0.).unwrap();
+        assert!(pending.is_none());
+        let json = serde_json::to_value(&reply).unwrap();
+        assert_eq!(json["state"], "ready");
+        assert_eq!(json["start_gap"], 0.);
+        assert_eq!(json["gap"], 4.);
+        assert_eq!(json["reached"], true);
+        assert_eq!(json["nearest_path"], true);
+        assert_eq!(json["length"], 0.);
+        assert_eq!(json["stations"], serde_json::json!([0., 0.]));
+        assert_eq!(json["points"], serde_json::json!([me, me]));
+        assert_eq!(json["turns"], serde_json::json!([]));
+
+        let Reply::Ready { from, way, .. } = reply else { panic!("expected nearest path") };
+        let at = way.actual.line().at(0.);
+        assert_eq!([at.x, at.y], me);
+        assert!(at.ang.is_finite());
+        let mut state = State::default();
+        state.pick(Some(Goal::new([PIN.x, PIN.y], "Blocked pin".into()).unwrap()));
+        let mut plan = Some(Guidance::Walk(way.into_actual()));
+        for expected in [None, Some(Arrival::NearestFootpath), None] {
+            let arrival = state.update(1. / 60., Mode::Walking(from), me, None, Contact::None, 3,
+                &mut |_| Ok::<_, NetworkError>(Some(plan.take().expect("unexpected continuation"))))
+                .unwrap();
+            assert_eq!(arrival, expected);
+            assert_eq!(state.station(), 0.);
+        }
+        assert!(plan.is_none() && state.way().is_none() && state.target().is_none());
+        assert_eq!(nav.walk.budget().usage().bytes, base);
+
+        // Identical projection with the shoulder clear must append the pin.
+        let open = advance(&mut pending, &nav, &coverage, &Street::default(), &game, PIN,
+            &mut || 0.).unwrap();
+        let Reply::Ready { way, .. } = open else { panic!("expected direct connector") };
+        assert!(way.actual.reached() && !way.actual.nearest_path());
+        assert_eq!(way.actual.line().pts(), &[me, [PIN.x, PIN.y]]);
+        assert_eq!(way.gap, 0.);
+        drop(way);
+        assert!(pending.is_none());
+        assert_eq!(nav.walk.budget().usage().bytes, base);
+    }
+
+    #[test]
     fn yielded_walk_replaces_retired_candidate_on_same_graph() {
         let (map, mut nav, coverage, game) = fork();
         let revision = nav.revision();
