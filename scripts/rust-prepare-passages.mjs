@@ -1,5 +1,6 @@
 // Production source-asset preparation. Runs the actual authored passage code;
 // observes f64 edits/lining before display conversion, never a game or renderer.
+import {stationAt,isShed} from '../src/map/stationSheds.ts';
 import * as THREE from 'three';
 import * as polyclip from 'polyclip-ts';
 import Delaunator from 'delaunator';
@@ -53,7 +54,7 @@ const pickStairs=stairs.slice(stairs.indexOf('const ways ='),stairs.indexOf('exp
 const tilesSource=source(resolve(root,'src/tiles.ts'));
 const hideSource=tilesSource.slice(tilesSource.indexOf('const hide = marks.flatMap'),tilesSource.indexOf('const givesWay ='));
 if(!hideSource.includes('isStationStairwell')||!hideSource.includes('divadlo'))throw Error('Source landmark selection moved');
-const hidden=new Function('marks','t',transpile(pickStairs.replace('export const','const')+hideSource)+';return hide;');
+const hidden=new Function('marks','t','platforms','isShed',transpile(pickStairs.replace('export const','const')+hideSource)+';return hide;');
 function visibleParents(raw,n,meta,hide){
  const result=[],material=((8+n*18+3)&~3)+3*n;
  for(let t=0;t<n;t++){
@@ -226,7 +227,7 @@ async function prepare(key,crossingsOnly){
  });
  const houses=meta.buildings.filter(b=>!(b.minh>=3)&&b.h>=3.25);let paths,sections;
  const raw=meta.ipr?gunzipSync(input("tiles/"+key+".ipr.bin.gz")):null,n=raw?raw.readUInt32LE(0):0;if(n!==(meta.ipr?.triangles??0)||n>262144)throw Error('actual passage IPR count bound');
- const hide=hidden(marks,meta);
+ const hide=hidden(marks,meta,stationAt(index.area,index.origin,index.tile,key).platforms,isShed);
  const liningMasks=hide.filter(rings=>!marks.some(l=>l.mapPassages&&l.polygons.includes(rings))).concat(marks.flatMap(l=>floors.get(l.name)??[]));
  const parents=raw?visibleParents(raw,n,meta,hide):[],count=parents.length;
  const position=new Float64Array(count*9),normal=new Float64Array(count*9),color=new Float32Array(count*9),facade=new Float32Array(count*12),colourAt=(8+n*18+3)&~3;
