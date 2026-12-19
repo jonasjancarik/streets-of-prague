@@ -565,6 +565,108 @@ mod tests {
     }
 
     #[test]
+    fn moving_job_waits_for_the_original_walk_then_retries_the_latest_pin() {
+        use std::task::Poll;
+        // Exact binary intervals keep both retry boundaries unambiguous.
+        const DT: f64 = 0.09375;
+        for (line, intervals) in [(true, 16), (false, 32)] {
+            let mut s = State::default();
+            let mode = Mode::Walking(spot(START));
+            let mut calls = 0;
+            let mut job = PIN;
+            for slice in 0..4 {
+                job = [PIN[0] + 6. * slice as f64, PIN[1]];
+                let result = s.update_sliced(DT, mode, START, Some(job), Contact::Approach,
+                    1 + slice, slice != 0, &mut |request| {
+                        calls += 1;
+                        let Request::Walk { goal, .. } = request else { panic!("expected walk") };
+                        assert_eq!(goal, PIN);
+                        Ok::<_, NetworkError>(if slice < 3 {
+                            Poll::Pending
+                        } else {
+                            Poll::Ready(line.then(|| andel_way(&PATH, true)))
+                        })
+                    }).unwrap();
+                assert_eq!(result, None);
+                assert_eq!(s.target().unwrap().point, job);
+                assert_eq!((s.planned, s.learnt), (Some(PIN), 1));
+                if slice < 3 { assert!(s.wait() <= 0.); }
+            }
+            assert_eq!(calls, 4);
+            assert_eq!(s.way().is_some(), line);
+            assert_eq!(s.wait(), if line { 1.5 } else { 3. });
+
+            job[0] += 6.;
+            for _ in 1..intervals {
+                s.update::<NetworkError>(DT, Mode::Walking(spot(DOOR)), DOOR, Some(job),
+                    Contact::Approach, 5, &mut |_| panic!("early retry")).unwrap();
+                assert_eq!(s.target().unwrap().point, job);
+            }
+            assert_eq!(s.wait(), DT);
+            s.update_sliced(DT, Mode::Walking(spot(DOOR)), DOOR, Some(job), Contact::Approach,
+                5, false, &mut |request| {
+                    let Request::Walk { goal, from } = request else { panic!("expected walk") };
+                    assert_eq!((goal, [from.x, from.y]), (job, DOOR));
+                    Ok::<_, NetworkError>(Poll::Pending)
+                }).unwrap();
+            assert_eq!((s.planned, s.learnt), (Some(job), 5));
+            assert_eq!(s.way().is_some(), line, "keep the prior line until replacement");
+        }
+    }
+
+    #[test]
+    fn pending_walk_cannot_resume_after_mode_loss_pick_or_clear() {
+        use std::task::Poll;
+        let mut s = State::default();
+        let walking = Mode::Walking(spot(START));
+        let begin = |s: &mut State, pin: Point, count: usize| {
+            s.update_sliced(0., walking, START, None, Contact::None, count, false,
+                &mut |request| {
+                    let Request::Walk { goal, .. } = request else { panic!("expected walk") };
+                    assert_eq!(goal, pin);
+                    Ok::<_, NetworkError>(Poll::Pending)
+                }).unwrap();
+            assert_eq!((s.planned, s.learnt), (Some(pin), count));
+        };
+        s.pick(Some(goal(PIN)));
+        begin(&mut s, PIN, 1);
+        // Native takes the cursor before update and drops it when the
+        // old walking callback isn't invoked on the mode transition.
+        s.update_sliced::<NetworkError>(0., Mode::Other, START, None, Contact::None, 2,
+            true, &mut |_| panic!("resumed while not walking")).unwrap();
+        assert_eq!(s.planned, None);
+        assert_eq!(s.target().unwrap().point, PIN);
+        begin(&mut s, PIN, 2);
+
+        // Map pick and clear discard the native cursor before the next
+        // update, so neither call advertises a pending continuation.
+        s.pick(Some(goal(PATH[6])));
+        assert_eq!(s.planned, None);
+        begin(&mut s, PATH[6], 3);
+        s.pick(None);
+        assert_eq!(retain(&mut s, 0.1, START, 4), None);
+        assert!(s.target().is_none() && s.planned.is_none() && s.way().is_none());
+    }
+
+    #[test]
+    fn pin_inside_seven_metres_needs_less_than_twelve_remaining_before_projection() {
+        // Axis-aligned last leg makes the previous 12 m station exact.
+        let corner = [START[0], PIN[1]];
+        let way = andel_way(&[START, corner, PIN], true);
+        assert!(way.reached() && !way.nearest_path());
+        let length = way.line().length();
+        let mut state = walking_state(way);
+        assert_eq!(retain(&mut state, 0., corner, 1), None);
+        assert_eq!(retain(&mut state, 0., [PIN[0] - 12., PIN[1]], 1), None);
+        assert_eq!(length - state.station(), 12.);
+        let near = [PIN[0] - 6.94, PIN[1]];
+        assert_eq!(retain(&mut state, 0., near, 1), None);
+        assert!((length - state.station() - 6.94).abs() < 1e-8);
+        assert_eq!(retain(&mut state, 0., near, 1), Some(Arrival::Picked));
+        assert_eq!(retain(&mut state, 0., near, 1), None);
+    }
+
+    #[test]
     fn moving_job_changes_the_pin_but_not_the_pending_walk() {
         use std::task::Poll;
         let mut s = State::default();
