@@ -484,6 +484,239 @@ mod tests {
         assert_eq!(map.route_station(2),None);
     }
     #[test]
+    fn publication_retries_rejections_and_deduplicates_only_accepted_frames() {
+        let mut map = State::new().unwrap();
+        let mut publication = Publication::default();
+        let actor = Actor { x: 0., y: 0., h: 0. };
+        let roads = |_, _, _: &mut Builder<'_>| Ok(KnownRoads { known_tiles: 1, missing_tiles: 0 });
+        let size = [960, 640];
+        let larger = [1200, 900];
+        let reject = |_: Option<Frame>| -> Result<()> { anyhow::bail!("upload unavailable") };
+        let duplicate = |_: Option<Frame>| -> Result<()> { panic!("already accepted") };
+        map.update_with_target(0., true, actor, 1, 1., Some([10., 0.]), roads).unwrap();
+        assert!(publication.update(&map, size, true, reject).is_err());
+        let mut accepted = Vec::new();
+        let mut accept = |frame: Option<Frame>| -> Result<()> {
+            accepted.push(frame.map(|f| (f.width, f.goal)));
+            Ok(())
+        };
+        publication.update(&map, size, true, &mut accept).unwrap();
+        publication.update(&map, size, true, duplicate).unwrap();
+
+        // The renderer returns errors before changing its frame. A failed
+        // withdrawal therefore leaves the same visible key accepted.
+        assert!(publication.update(&map, size, false, reject).is_err());
+        publication.update(&map, size, true, duplicate).unwrap();
+        publication.update(&map, size, false, &mut accept).unwrap();
+        publication.update(&map, size, true, &mut accept).unwrap();
+
+        assert!(publication.update(&map, larger, true, reject).is_err());
+        publication.update(&map, size, true, duplicate).unwrap();
+        publication.update(&map, larger, true, &mut accept).unwrap();
+        map.reset_scene();
+        map.update_with_target(0., true, actor, 1, 1., Some([20., 0.]), roads).unwrap();
+        assert!(publication.update(&map, larger, true, reject).is_err());
+        publication.update(&map, larger, true, &mut accept).unwrap();
+        publication.update(&map, larger, true, duplicate).unwrap();
+        assert_eq!(accepted, [
+            Some((960, Some([10., 0.]))), None, Some((960, Some([10., 0.]))),
+            Some((1200, Some([10., 0.]))), Some((1200, Some([20., 0.]))),
+        ]);
+    }
+
+    #[test]
+    fn builder_refusals_never_publish_staged_roads_and_retry_at_the_same_centre() {
+        let mut graph = sop_core::network::DriveGraph::default();
+        let road = |id: &str, y: f64| -> sop_core::network::RawStreetEdge {
+            serde_json::from_value(serde_json::json!({
+                "id":id, "u":format!("{id}a"), "v":format!("{id}b"),
+                "hw":"primary", "width":6, "pts":[[0.,y],[10.,y]]
+            })).unwrap()
+        };
+        let old = graph.add_batch(vec![road("old", 1.)]).unwrap();
+        let mut map = State::new().unwrap();
+        let bytes = map.retained_bytes();
+        let actor = Actor { x: 0., y: 0., h: 0. };
+        let coverage = KnownRoads { known_tiles: 1, missing_tiles: 0 };
+        map.update(0., true, actor, graph.count(), 1., |_, _, b| {
+            b.add(&old.edges()[0])?;
+            Ok(coverage)
+        }).unwrap();
+        let initial = map.status();
+        let mut publication = Publication::default();
+        let size = [960, 640];
+        publication.update(&map, size, true, |_| Ok(())).unwrap();
+        let new = graph.add_batch(vec![road("new", 2.)]).unwrap();
+        for (inputs, reason) in [(true, "minimap receipt input budget"), (false, "minimap work budget")] {
+            let dt = if inputs { 3. } else { TICK };
+            let error = map.update(dt, true, actor, graph.count(), 1., |_, _, b| {
+                b.add(&new.edges()[0])?;
+                if inputs {
+                    // Duplicate receipts still consume the bounded input count.
+                    for _ in 1..MAX_INPUTS { b.add(&new.edges()[0])?; }
+                    b.add(&old.edges()[0])?;
+                } else {
+                    // Exhaust the remaining work via the real charge path.
+                    // The final three width-group passes must still be paid.
+                    b.charge(MAX_WORK - b.work)?;
+                }
+                Ok(coverage)
+            }).unwrap_err();
+            assert_eq!(error.to_string(), reason);
+            assert_eq!(map.status().revision, initial.revision);
+            assert_eq!(map.status().looks, initial.looks);
+            assert_eq!(map.status().learnt, initial.learnt);
+            let layer = map.layer().unwrap();
+            assert_eq!(layer.ends, [0, 0, 1]);
+            assert_eq!(layer.segments[0].a, [0., 1.]);
+            publication.update(&map, size, true, |_| panic!("partial roads")).unwrap();
+        }
+        assert!(map.update(TICK, true, actor, graph.count(), 1., |centre, _, b| {
+            assert_eq!(centre, [0., 0.]);
+            b.add(&old.edges()[0])?;
+            b.add(&new.edges()[0])?;
+            Ok(coverage)
+        }).unwrap());
+        assert_eq!(map.status().refusals, 2);
+        assert_eq!(map.status().revision, initial.revision + 1);
+        assert_eq!(map.status().learnt, graph.count());
+        let layer = map.layer().unwrap();
+        assert_eq!(layer.ends, [0, 0, 2]);
+        assert_eq!(layer.segments[0].a, [0., 1.]);
+        assert_eq!(layer.segments[1].a, [0., 2.]);
+        let mut uploads = 0;
+        for _ in 0..2 {
+            publication.update(&map, size, true, |_| { uploads += 1; Ok(()) }).unwrap();
+        }
+        assert_eq!(uploads, 1);
+        assert_eq!(map.retained_bytes(), bytes);
+    }
+
+    #[test]
+    fn learned_roads_retry_after_two_visible_seconds_and_publish_once() {
+        let edge = |id: &str, hw: &str, y: f64, reverse: bool| -> sop_core::network::RawStreetEdge {
+            let (x, end) = if reverse { (10., 0.) } else { (0., 10.) };
+            serde_json::from_value(serde_json::json!({
+                "id":id, "u":format!("{x}-{y}"), "v":format!("{end}-{y}"),
+                "hw":hw, "width":6, "pts":[[x,y],[end,y]]
+            })).unwrap()
+        };
+        let mut graph = sop_core::network::DriveGraph::default();
+        let initial = graph.add_batch(vec![
+            edge("wide", "primary_link", 6., false),
+            edge("thin", "residential", 2., false),
+            edge("mid", "secondary", 4., false),
+        ]).unwrap();
+        let mut map = State::new().unwrap();
+        let bytes = map.retained_bytes();
+        let actor = Actor { x: 0., y: 0., h: 0. };
+        let goal = Some([80., 0.]);
+        let old_count = graph.count();
+        assert!(map.update_with_target(0., true, actor, old_count, 1., goal, |_, _, b| {
+            for e in initial.edges() { b.add(e)?; }
+            Ok(KnownRoads { known_tiles: 1, missing_tiles: 1 })
+        }).unwrap());
+        let next = graph.add_batch(vec![
+            edge("reverse", "primary_link", 6., true),
+            edge("mid2", "tertiary_link", 3., false),
+            edge("thin2", "service", 1., false),
+            edge("wide2", "trunk", 5., false),
+        ]).unwrap();
+        assert_eq!(next.edges()[0].twin(), Some(initial.edges()[0].serial()));
+        let count = graph.count();
+        let no_query = |_, _, _: &mut Builder<'_>| -> Result<KnownRoads> { panic!("premature rebuild") };
+        assert!(!map.update_with_target(90., false, actor, count, 1., None, no_query).unwrap());
+        // Exactly two visible seconds allows a new look but not a rebuild.
+        assert!(map.update_with_target(2., true, actor, count, 1., goal, no_query).unwrap());
+        assert_eq!(map.status().learnt, old_count);
+        map.sample_dots([[4., 5.]], None, false).unwrap();
+        map.sample_route(3, 10., true);
+        let mut publication = Publication::default();
+        let extent = [960, 640];
+        let before = map.frame(960, 640).unwrap();
+        publication.update(&map, extent, true, |frame| {
+            assert_eq!(frame, Some(before));
+            Ok(())
+        }).unwrap();
+
+        let moved = Actor { x: 1., ..actor };
+        let half = 1. / 24.;
+        assert!(!map.update_with_target(half, true, moved, count, 1., None, no_query).unwrap());
+        assert!(map.update_with_target(half, true, moved, count, 1., None, |_, _, b| {
+            b.add(&next.edges()[0])?;
+            anyhow::bail!("receipt unavailable")
+        }).is_err());
+        assert_eq!(map.frame(960, 640), Some(before));
+        assert_eq!(map.layer().unwrap().segments[2].a, [0., 6.]);
+        assert_eq!(map.status().missing_tiles, 1);
+        assert_eq!(map.status().learnt, old_count);
+        assert_eq!(map.route_station(3), Some(10.));
+        assert_eq!(map.dots[0].offset, [4., 5.]);
+        assert!(!map.update_with_target(half, true, moved, count, 1., None, no_query).unwrap());
+        publication.update(&map, extent, true, |_| panic!("refusal published")).unwrap();
+
+        // The reverse edge arrives first this time. Keep that raw direction
+        // once and preserve encounter order within each Source width group.
+        assert!(map.update_with_target(half, true, moved, count, 1., None, |centre, _, b| {
+            assert_eq!(centre, [1., 0.]);
+            for e in next.edges().iter().chain(initial.edges()) {
+                b.add(e)?;
+                b.add(e)?;
+            }
+            Ok(KnownRoads { known_tiles: 2, missing_tiles: 0 })
+        }).unwrap());
+        let s = map.status();
+        assert_eq!((s.looks, s.rebuilds, s.refusals), (3, 2, 1));
+        assert_eq!((s.learnt, s.known_tiles, s.missing_tiles), (count, 2, 0));
+        assert_eq!((s.roads, s.segments), (6, 6));
+        let layer = map.layer().unwrap();
+        assert_eq!(layer.ends, [2, 4, 6]);
+        for (segment, y) in layer.segments.iter().zip([1., 2., 3., 4., 6., 5.]) {
+            assert_eq!(segment.a[1], y);
+        }
+        assert_eq!((layer.segments[4].a, layer.segments[4].b), ([9., 6.], [-1., 6.]));
+        assert!(map.dots.is_empty() && map.route_station(3).is_none());
+        let mut uploads = 0;
+        for _ in 0..2 {
+            publication.update(&map, extent, true, |frame| {
+                uploads += 1;
+                assert_eq!(frame.unwrap().goal, None);
+                Ok(())
+            }).unwrap();
+        }
+        assert_eq!(uploads, 1);
+        assert_eq!(map.retained_bytes(), bytes);
+    }
+
+    #[test]
+    fn recenter_threshold_is_per_axis_and_waits_for_the_next_look() {
+        let mut map = State::new().unwrap();
+        let roads = |_, _, _: &mut Builder<'_>| Ok(KnownRoads { known_tiles: 1, missing_tiles: 0 });
+        let no_query = |_, _, _: &mut Builder<'_>| -> Result<KnownRoads> { panic!("early recenter") };
+        for [x, y] in [[252., 0.], [-252., 0.], [0., 252.], [0., -252.]] {
+            map.reset_scene();
+            let origin = Actor { x: 0., y: 0., h: 0. };
+            let goal = Some([x, y]);
+            assert!(map.update_with_target(0., true, origin, 1, 1., goal, roads).unwrap());
+            let revision = map.status().revision;
+            let inside = Actor { x: 251.99, y: -251.99, h: 0. };
+            assert!(map.update_with_target(1. / 12., true, inside, 1, 1., goal, no_query).unwrap());
+            let edge = Actor { x, y, h: 0. };
+            assert!(!map.update_with_target(1. / 24., true, edge, 1, 1., None, no_query).unwrap());
+            assert!(!map.update_with_target(60., false, edge, 1, 1., None, no_query).unwrap());
+            assert!(!map.update_with_target(0., true, edge, 1, 1., None, no_query).unwrap());
+            assert_eq!(map.status().target, goal);
+            assert!(map.update_with_target(1. / 24., true, edge, 1, 1., None, |centre, _, _| {
+                assert_eq!(centre, [x, y]);
+                Ok(KnownRoads { known_tiles: 1, missing_tiles: 0 })
+            }).unwrap());
+            assert_eq!(map.status().revision, revision + 1);
+            let frame = map.frame(960, 640).unwrap();
+            assert_eq!((frame.offset, frame.goal), ([0., 0.], None));
+        }
+    }
+
+    #[test]
     fn reset_retires_road_statistics_even_when_the_new_graph_has_the_same_count() {
         let mut graph = sop_core::network::DriveGraph::default();
         let edge = |id: &str, y: f64| -> sop_core::network::RawStreetEdge {
