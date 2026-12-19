@@ -2,6 +2,13 @@
 
 ## Rust Windows preview, 19 December 2026
 
+- [ ] Trace the first retained R2 frame with police and transit enabled.
+  Tests at (0,0) and (-2220,2450) showed elapsed 0 even after 15 seconds.
+  F5 and exit wait on the same frame. Check police metadata, support and
+  contact continuation before restoring services. Compare the origin,
+  station, scheduled and verified profiles under Win-Main-7a00574.
+
+
 - [ ] Investigate stutters in the menu preview. At 23:36:52–57 Prague time,
   22 frames took 4.66 s (4.72 FPS). Other dips reached 23.8 and 33.9 FPS.
   Capture individual frame times alongside streaming, parked vehicle preparation,

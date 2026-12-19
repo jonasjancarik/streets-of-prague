@@ -24,3 +24,29 @@ This is a city preview. The release and qualification criteria still apply.
   main station. Rail grades and station meshes cover part of the upstream work.
 * Reproduce the reported stutter separately. The fixed-step catch-up change
   follows main and has not been shown to fix stalls.
+## Local test report, 20 December
+
+Run play.cmd. Traffic, pedestrians, bicycles, player helicopters, Rapier R2,
+weather, audio and stop data are enabled. The full service set stalled the
+simulation on its first step and blocked saves at two starts. The local
+launcher omits police and the services that depend on it, including scheduled
+transit, boats, emergency vehicles, refuse collection and stop queues. Keep
+the full-service packaging configuration for reproducing the issue.
+
+The real Windows test at Pod Sychrovem reached all three camera modes.
+The clock advanced, four manual saves and an autosave were written, and
+the process exited normally. Short movement taps did not change saved
+coordinates. Walking and driving need a sustained input check. A visible
+terrain seam and a missing street-name glyph remain at this start.
+
+The map check found all 52,366 required tile files. All 166 public asset
+digests matched and the six transit and sign checks passed. SHA256SUMS.txt
+covers the launcher, executables, runtime catalogue, map index, paving
+texture and native banks. This local build has no portable release audit.
+
+The seven focused test suites had 18 passes, one ignored test and one
+failure. The shared atmosphere allocation test expects 34,617,488 bytes
+and the renderer reports 120,922,424. Keep the original assertion pending
+review of shadow and lamp allocations. No long performance run was done.
+
+All 304 station packets independently passed offset, triangle count, worker limit and decompression checks.
