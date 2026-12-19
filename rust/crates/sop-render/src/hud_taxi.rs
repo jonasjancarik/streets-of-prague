@@ -705,3 +705,79 @@ fn resize_republishes_digit_zero_and_clears_the_missing_tenth_slot() {
         assert!(!matches!(hud.layout().unwrap().board, Some(super::board::Board::Taxi(_))));
     }
 }
+
+#[test]
+fn crash_notice_replaces_ride_hits_and_expires_back_to_the_street() {
+    // R1215A Letná: the agent disappeared while the seat still said Riding.
+    // The host can publish a street picture before the two-row Off notice.
+    for (cs, w, h, title) in [
+        (false, 960, 640, "MILADY HORÁKOVÉ"),
+        (true, 640, 320, "Náměstí Františka Palackého v Praze"),
+    ] {
+        let (header, goal, places, notice, street) = if cs {
+            ("TAXI   10 000 Kč   Zipp   6 KM/H   Taxametr 45 Kč   X Vystoupit",
+             "Cíl: Staroměstské náměstí   D-PAD  A   3× rychlost",
+             ["Staroměstské náměstí", "Václavské náměstí", "Hlavní nádraží", "Karlovo náměstí", "Náměstí Míru",
+              "Anděl", "Újezd", "Pražský hrad", "Letná", "Vyšehrad"],
+             ["TAXI   10 000 Kč", "Taxi havarovalo a musíš vystoupit. Jízda je zdarma"],
+             ["DPAD>  hledat práci", "ÚT 13:01   10 000 Kč", "X AKCE   MENU PAUZA   PAK X NÁPOVĚDA",
+              "MENU ULOŽIT MENU>L3 MAPA", "ZVUK VYPNUTÝ   MENU PAK LB"])
+        } else {
+            ("TAXI   10,000 Kč   Zipp   6 KM/H   Meter 45 Kč   X Get out",
+             "To Old Town Square   D-PAD  A   3× speed",
+             ["Old Town Square", "Wenceslas Square", "Main Station", "Charles Square", "Náměstí Míru",
+              "Anděl", "Újezd", "Prague Castle", "Letná", "Vyšehrad"],
+             ["TAXI   10,000 Kč", "The taxi crashed. You got out. The ride was free"],
+             ["DPAD>  look for work", "TUE 13:01   10,000 Kč", "X INTERACT   MENU PAUSE   THEN X HELP",
+              "MENU SAVE MENU>L3 MAP", "SOUND MUTED   MENU THEN LB"])
+        };
+        let mut ride = vec![header.to_owned(), goal.to_owned()];
+        for i in 0..5 {
+            let mark = if i == 0 { ">  * " } else { "     " };
+            ride.push(format!("{mark}{:<20}     {:<20}", places[i], places[i + 5]));
+        }
+        let mut hud = super::State::new();
+        let mut marks = DepartureBadges::taxi();
+        marks.cursor(2, 0, 25);
+        marks.taxi_place(2, 0, 25);
+        hud.stage_departures(marks.clock(1, 13, 1).for_rows(ride.len()));
+        hud.update_gameplay(title, &ride, w, h, false).unwrap();
+        let occupied = hud.layout().unwrap();
+        assert!(matches!(occupied.board, Some(super::board::Board::Taxi(_))));
+        let targets = (0..10).map(|i| {
+            let (row, col) = (3 + i % 5, 25 * (i / 5));
+            let [l,t,r,b] = occupied.span_rect(row, col, col + 1).unwrap();
+            let point = ((l + r) / 2., (t + b) / 2.);
+            assert_eq!(occupied.cell_at(point.0, point.1), Some((row, col)));
+            point
+        }).collect::<Vec<_>>();
+
+        let show_street = |hud: &mut super::State| {
+            hud.stage_street(street.len() - 1, 0);
+            hud.stage_pad_guide(false, true, false, cs);
+            assert!(hud.update_gameplay(title, &street, w, h, true).unwrap());
+            let layout = hud.layout().unwrap();
+            assert!(!matches!(layout.board, Some(super::board::Board::Taxi(_))));
+            assert!(targets.iter().all(|&(x,y)| layout.cell_at(x,y).is_none()));
+            assert_eq!(layout.row_rect(3).is_some(), w == 640);
+            layout.revision
+        };
+        let before = show_street(&mut hud);
+        hud.stage_departures(DepartureBadges::default().clock(1, 13, 1).for_rows(2));
+        assert!(hud.update_gameplay(title, &notice, w, h, false).unwrap());
+        let off = hud.layout().unwrap();
+        assert_ne!(before, off.revision);
+        assert!(off.board.is_none());
+        assert_eq!(off.rows, 3);
+        assert_eq!(hud.lines().unwrap()[2], notice[1]);
+        assert!(targets.iter().all(|&(x,y)| off.cell_at(x,y).is_none()));
+        // The notice owns only the top rows. No ride list or controller
+        // sheet should still be painted beneath it.
+        assert!(hud.vertices().iter().all(|v| (1. - v.position[1]) * h as f32 * 0.5 < 152.));
+        let end = notice[1].chars().count();
+        let [l,t,r,b] = off.span_rect(2, end - 1, end).unwrap();
+        assert!(r <= f64::from(w) && b <= f64::from(h));
+        assert_eq!(off.cell_at((l+r)/2., (t+b)/2.), Some((2, end-1)));
+        assert_ne!(off.revision, show_street(&mut hud));
+    }
+}
