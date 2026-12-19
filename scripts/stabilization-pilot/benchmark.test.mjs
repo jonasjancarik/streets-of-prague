@@ -159,28 +159,106 @@ test('L2 uninterrupted taxi controls never earn paired performance credit',()=>{
   assert(result.pairs[0].reasons.includes('L2 taxi diagnostic'));
 });
 
-test('manual T15 requires five unique close waves, correct payout and reload',()=>{
-  const route={stops:['A','B','C','D','E']};
-  function status(i){
-    const money=10000+(i===5?450:0);
-    return {game:{driving:false},progress:{money,clock:100+i},save:{completed:1},
-      taxi:{state:'Off'},pause_menu:{scene_epoch:1},
-      trams:{runtime:{vehicle:71,actors:[{id:71,kind:'t15'}],driving:true,
-        passengers:{at:route.stops[i-1],on:2,off:3,doors:false}}},
-      taxi_mission:{ready:true,progress:{taxis:0,couriers:0,pubs:0},runtime:{state:'on',
-        id:'tram',run:1,pay:i*90,tram_vehicle:71,tram_shift:i===5?null:{served:i},
-        progress:{earned:i===5?450:0,done:0,failed:0,tram_done:i===5?1:0}}}};
+function tramFixture(){
+  const route={line:0,stops:['A','B','C','D','E']};
+  const commands=[],tape=[];
+  function command(cmd){
+    const row={cmd,epoch:1,tick:tape.length,frames:tape.length};
+    if(cmd.op==='step')row.completed=1;
+    commands.push(row);
   }
-  const p={driver:status(0),active:status(0),stops:[1,2,3,4,5].map(status),saved:status(5),reloaded:status(5)};
-  p.saved.save={completed:2,last_slot:'hand:2',busy:false};
-  p.reloaded.trams.runtime.driving=false;
-  p.reloaded.pause_menu.scene_epoch++;
-  assert.equal(checkJourney('tram',p,route).paid,450);
-  for(const alter of [s=>s.stops.pop(),s=>s.stops[4].trams.runtime.passengers.at='A',
-    s=>s.reloaded.progress.money--,s=>s.reloaded.pause_menu.scene_epoch--]){
-    const q=structuredClone(p);alter(q);
-    assert.throws(()=>checkJourney('tram',q,route));
+  function step(throttle=0){
+    tape.push([{throttle},0,11]);
+    command({op:'step',dt:1/60,count:1,input:{throttle}});
   }
+  function status(i,doors=false){
+    const t=tape.length,done=i===5,money=10000+(done?450:0);
+    return {game:{driving:false},progress:{money,clock:100+t/60},save:{completed:1,busy:false},
+      taxi:{state:'Off'},pause_menu:{scene_epoch:1},ground_ready:true,restoring:false,
+      random_streams:{session:{seed:11,state:11,draws:0}},
+      trams:{time:{world_steps:t,real_frames:t,pending:null},runtime:{epoch:1,vehicle:71,
+        lines:[{ref:'9',from:'A',to:'E',halts:5}],takeovers:1,manual:{track_nodes:10,options:[]},fault:null,
+        actors:[{id:71,kind:'t15',line:0,rider:true}],driving:true,
+        passengers:{at:route.stops[doors?i:i-1],on:2,off:3,doors,pending:false,open_capacity_wait:null}}},
+      taxi_mission:{ready:true,progress:{taxis:0,couriers:0,pubs:0},runtime:{state:done?'offer':'on',
+        id:'tram',run:done?null:1,pay:done?0:i*90,tram_vehicle:71,fault:null,
+        tram_shift:{served:done?0:i,open:doors},
+        progress:{earned:done?450:0,done:0,failed:0,tram_done:done?1:0}}}};
+  }
+  step();
+  const boardable=status(0);
+  boardable.trams.boardable=71;
+  Object.assign(boardable.trams.runtime,{vehicle:null,driving:false,manual:null,takeovers:0});
+  boardable.trams.runtime.actors[0].rider=false;
+  command({op:'interact'});step();
+  const passenger=status(0);
+  Object.assign(passenger.trams.runtime,{driving:false,manual:null,takeovers:0});
+  command({op:'tram',key:'takeover'});step();
+  const driver=status(0);
+  Object.assign(driver.taxi_mission.runtime,{id:null,state:'idle',run:null,tram_vehicle:null,tram_shift:null});
+  command({op:'mission',action:'job'});command({op:'mission',action:'job'});step();
+  const active=status(0),open=[],stops=[];
+  for(let i=0;i<5;i++){
+    if(i)step(1);
+    command({op:'tram',key:'doors'});step();open.push(status(i,true));step();stops.push(status(i+1));
+  }
+  commands.push({cmd:{op:'save',slot:'hand:2'}});
+  const saved=status(5);
+  saved.save={completed:2,last_slot:'hand:2',busy:false};
+  command({op:'pause_menu',action:'activate'});command({op:'saved_games',action:'activate'});
+  const confirming={...status(5),saved_games:{state:{selected_slot:'hand:2',confirming:true}}};
+  command({op:'saved_games',action:'activate'});
+  const reloaded=structuredClone(saved);
+  reloaded.pause_menu.scene_epoch=2;
+  Object.assign(reloaded.trams.runtime,{vehicle:null,driving:false,manual:null,epoch:2,takeovers:0});
+  Object.assign(reloaded.taxi_mission.runtime,{id:null,state:'idle',tram_shift:null});
+  return {route,tape,commands,p:{boardable,passenger,driver,active,open,stops,saved,confirming,reloaded}};
+}
+const tramProof=({p,route,tape,commands})=>checkJourney('tram',p,route,tape,commands);
+test('ordinary T15 proof binds passenger, manual command, five waves, exact payout and confirmed reload',()=>{
+  const f=tramFixture(),proof=tramProof(f);
+  assert.equal(proof.paid,450);
+  assert.deepEqual(proof.service.closed,[6,9,12,15,18]);
+  const get=key=>{
+    const [,name,i]=key.split('-');
+    return i?f.p[name==='stop'?'stops':name][i-1]:f.p[name];
+  };
+  for(const role of ['original','pilot'])
+    assert.deepEqual(journeyStages(get,role,'tram',f.route,f.tape,f.commands,1),f.p);
+  for(const change of [
+    s=>delete s.passenger,s=>s.passenger.trams.runtime.driving=true,s=>s.driver.trams.runtime.takeovers++,
+    s=>s.boardable.trams.boardable++,s=>s.driver.trams.runtime.actors[0].kind='t3',
+    s=>s.active.trams.runtime.lines[0].ref='other',s=>s.open[2].trams.runtime.manual=null,
+    s=>s.open[1].trams.runtime.passengers.doors=false,s=>s.open[3].taxi_mission.runtime.run++,
+    s=>s.open[4].trams.runtime.passengers.at='D',s=>s.stops.pop(),
+    s=>s.stops[4].trams.runtime.passengers.at='A',s=>s.stops[4].trams.runtime.passengers.off++,
+    s=>s.stops[1].trams.runtime.actors[0].rider=false,s=>s.stops[2].taxi_mission.runtime.pay++,
+    s=>s.stops[3].taxi_mission.runtime.tram_vehicle++,s=>s.stops[4].progress.money--,
+    s=>s.saved.save.completed--,s=>s.saved.save.last_slot='auto',s=>s.saved.progress.clock++,
+    s=>s.confirming.saved_games.state.selected_slot='hand:1',s=>s.confirming.saved_games.state.confirming=false,
+    s=>s.reloaded.progress.money--,s=>s.reloaded.pause_menu.scene_epoch--,
+    s=>s.reloaded.taxi_mission.runtime.progress.tram_done--,s=>s.reloaded.restoring=true
+  ]){
+    const q=tramFixture();change(q.p);assert.throws(()=>tramProof(q),undefined,String(change));
+  }
+});
+test('T15 excludes detached stage inputs, absent throttle, repeated takeover and unconfirmed reload',()=>{
+  for(const change of [
+    q=>q.commands.find(x=>x.cmd.op==='interact').tick++,q=>q.commands.find(x=>x.cmd.key==='takeover').tick++,
+    q=>q.commands.push({cmd:{op:'tram',key:'takeover'}}),q=>q.commands.find(x=>x.cmd.key==='doors').tick++,
+    q=>q.commands.find(x=>x.cmd.input?.throttle===1).cmd.input.throttle=0,
+    q=>q.commands.find(x=>x.completed&&x.tick===5).completed=0,
+    q=>q.tape[6][0].throttle=0,q=>q.commands.find(x=>x.cmd.op==='save').cmd.slot='auto',
+    q=>q.commands.pop(),q=>q.tape.pop()
+  ]){
+    const q=tramFixture();change(q);assert.throws(()=>tramProof(q),undefined,String(change));
+  }
+  const proof=tramProof(tramFixture());
+  const rows=['original','pilot'].map(role=>run(role,'service',30,{scenario:'tram',level:'L1',
+    observedFrames:18,reportedShift:{verified:true},observedResult:proof}));
+  assert.equal(benchmark(rows).scenarios.tram.comparablePairs,1);
+  rows[0].reportedShift.verified=false;
+  assert.equal(benchmark(rows).scenarios.tram.comparablePairs,0);
 });
 
 const route={name:'Národní',point:[1,2],start:'Test'};
@@ -289,4 +367,16 @@ test('a summary without transaction coverage cannot earn paired taxi credit',()=
     assert.equal(r.comparablePairs,0);
     assert.equal(r.pilot.completeWithEvidence,0);
   }
+});
+test('R1180A sparse T15 closures retain the reported 432 Kč without paired credit',{skip:!historical},()=>{
+  const base=join(historical,'measurement-1797624938095');
+  const specs=JSON.parse(readFileSync(join(base,'plan.json'),'utf8')).attempts.filter(x=>x.pair==='tram3');
+  const rows=specs.map(s=>readAttempt(s,base)),a=rows.find(x=>x.runner==='original');
+  assert(a.reportedComplete&&!a.completed&&!a.failed&&!a.reportedShift.verified);
+  assert.equal(a.observedFrames,25513);
+  assert.equal(new Set(a.reportedShift.stops).size,5);
+  assert.equal(a.reportedShift.saved-a.reportedShift.before,432);
+  assert.equal(a.reportedShift.reloaded,10386);
+  assert(a.problems.includes('gates: missing T15 takeover, door or load evidence'));
+  assert.equal(benchmark(rows).scenarios.tram.comparablePairs,0);
 });

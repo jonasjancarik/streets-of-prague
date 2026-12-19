@@ -5,7 +5,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync }
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual as same } from 'node:util';
-import { checkJourney, readAttempt } from './benchmark.mjs';
+import { checkJourney, readAttempt, tramStages } from './benchmark.mjs';
 import { initialProjection } from './session.mjs';
 import { replayState, verifySession } from '../rust-replay-checkpoint.mjs';
 import { map, source } from './oracle.mjs';
@@ -125,7 +125,7 @@ function receipt(dir) {
   return {get,runner,r,c,initial,identity};
 }
 
-const stages={foot:['selected','walking','arrival'],tram:['driver','active','saved','reloaded'],
+const stages={foot:['selected','walking','arrival'],
   taxi:['called','kerb','approach','seated','choice','terminal','exit','walk']};
 
 // Only auditPair may inspect a historical endpoint without the live prior
@@ -133,11 +133,9 @@ const stages={foot:['selected','walking','arrival'],tram:['driver','active','sav
 const historicalAudit=Symbol('historical audit');
 export function journeyStages(get,runner,scenario,route,rows,commands,epoch,mode) {
   assert(['pilot','original'].includes(runner));
-  const journey=Object.fromEntries(stages[scenario].map(k=>[k,get('bench-'+k)]));
-  if(scenario==='tram') {
-    journey.stops=route.stops.map((_,i)=>get(runner==='pilot'?
-      'trial/'+(i+5)+'-tram-shift-stop-'+(i+1):'tram-shift-stop-'+(i+1)));
-  }
+  const journey=scenario==='tram'?tramStages(get,runner):
+    Object.fromEntries(stages[scenario].map(k=>[k,get('bench-'+k)]));
+  if(scenario==='tram'&&!journey.boardable&&mode===historicalAudit)return journey;
   if(scenario==='foot') {
     const previous=get('bench-previous',true);
     if(previous===undefined&&mode===historicalAudit) return journey;
@@ -151,6 +149,7 @@ export function journeyStages(get,runner,scenario,route,rows,commands,epoch,mode
     observed={...journey,history};
   }
   const proof=checkJourney(scenario,observed,route,rows,commands);
+  if(scenario==='tram') assert(proof.service.epoch===epoch,'different T15 epoch');
   if(scenario==='taxi') assert(proof.payment.epoch===epoch,'different taxi epoch');
   if(scenario==='foot') {
     const {tick}=proof.decision;
@@ -269,6 +268,9 @@ export function auditPair(planFile,pair) {
     } else if(attempt.scenario==='taxi'&&!existsSync(join(dir,'bench-wallet.json'))){
       assert(attempt.reportedComplete&&!attempt.failed&&!attempt.completed,'expected an unverified historical settlement');
       assert.deepEqual(attempt.problems,['gates: missing continuous taxi wallet history','full journey not verified']);
+    } else if(attempt.scenario==='tram'&&!a.journey.boardable){
+      assert(attempt.reportedComplete&&!attempt.failed&&!attempt.completed,'expected an unverified historical shift');
+      assert.deepEqual(attempt.problems,['gates: missing T15 takeover, door or load evidence','full journey not verified']);
     } else assert(attempt.completed&&!attempt.problems.length,attempt.problems.join(', '));
     assert.equal(a.provenance.identity.scene,attempt.conditions.scene);
     return attempt;
@@ -277,7 +279,7 @@ export function auditPair(planFile,pair) {
   for(const a of attempts) if(!a.completed) reasons.push(a.runner+' '+a.problems[0]);
   return {pair,qualification:false,preflightVerified:false,reasons,
     attempts:attempts.map(a=>({runner:a.runner,frames:a.observedFrames,scene:a.conditions.scene,
-      times:a.times,reportedComplete:a.reportedComplete,arrival:a.reportedArrival,settlement:a.reportedSettlement,problems:a.problems,verified:a.completed}))};
+      times:a.times,reportedComplete:a.reportedComplete,arrival:a.reportedArrival,settlement:a.reportedSettlement,shift:a.reportedShift,problems:a.problems,verified:a.completed}))};
 }
 
 function cli([mode,file,...args]) {

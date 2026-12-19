@@ -133,6 +133,107 @@ function paymentHistory(p,id,balance,paid,tape,commands) {
   return {epoch,frame:stop,tick:exit.trams.time.world_steps,through:last,balance,history:digest(history)};
 }
 
+// Ordinary benchmark evidence. No L2 startup barriers, replay marks or
+// renderer publication counters are required for an observed service.
+export function tramStages(get,runner) {
+  const p=Object.fromEntries(['driver','active','saved','reloaded'].map(k=>[k,get('bench-'+k)]));
+  const boardable=get('bench-boardable',true);
+  if(boardable===undefined) {
+    // Older pilot filenames predate the two extra door marks. Read the
+    // old closed waves for reporting only, never infer an open wave.
+    p.stops=Array.from({length:5},(_,i)=>get(runner==='pilot'?
+      'trial/'+(i+5)+'-tram-shift-stop-'+(i+1):'tram-shift-stop-'+(i+1)));
+    return p;
+  }
+  const waves=kind=>Array.from({length:5},(_,i)=>get('bench-'+kind+'-'+(i+1)));
+  return {...p,boardable,passenger:get('bench-passenger'),open:waves('open'),stops:waves('stop'),
+    confirming:get('bench-confirming')};
+}
+
+function serviceProof(p,route,tape,commands) {
+  const {boardable,passenger,driver,active,open,stops,saved,confirming,reloaded}=p;
+  assert(boardable&&passenger&&open?.length===5&&confirming,'missing T15 takeover, door or load evidence');
+  const id=boardable.trams.boardable,epoch=boardable.pause_menu.scene_epoch;
+  const tick=s=>s.trams.time.world_steps;
+  const baseline=passenger.trams.runtime.takeovers;
+  assert(Number.isSafeInteger(id)&&id>=0&&Number.isSafeInteger(epoch)&&epoch>0&&
+    Number.isSafeInteger(baseline)&&baseline>=0&&Number.isSafeInteger(route.line)&&route.line>=0,
+    'missing T15 identity');
+  const line=boardable.trams.runtime.lines[route.line];
+  assert(line?.ref&&line.from&&line.to&&line.halts>0,'missing T15 service');
+  function owned(s,role) {
+    const t=s.trams.time,r=s.trams.runtime,m=s.taxi_mission.runtime;
+    const actors=r.actors.filter(a=>a.id===id),manual=role==='driver';
+    assert(s.pause_menu.scene_epoch===epoch&&r.epoch===epoch&&t.pending===null&&
+      t.world_steps===t.real_frames&&Number.isSafeInteger(t.world_steps)&&t.world_steps>0&&
+      actors.length===1&&actors[0].kind==='t15'&&actors[0].line===route.line&&
+      same(r.lines[route.line],line)&&r.fault===null&&r.vehicle===(role==='waiting'?null:id)&&
+      r.driving===manual&&r.takeovers===baseline+Number(manual)&&
+      (manual?r.manual?.track_nodes>0&&Array.isArray(r.manual.options):r.manual===null)&&
+      actors[0].rider===(role!=='waiting'),'different T15 driver or service');
+    const rng=s.random_streams.session;
+    verifySession(rng);
+    assert(same(tape[t.real_frames-1]?.slice(1),[rng.draws,rng.state]),'tram sample detached from tape');
+    // The immediate driver reply precedes the next mission host update.
+    if(manual&&s!==driver) assert(s.taxi_mission.ready&&m.fault===null&&m.tram_vehicle===id,'wrong mission tram');
+  }
+  owned(boardable,'waiting');owned(passenger,'passenger');owned(driver,'driver');owned(active,'driver');
+  const find=(op,key)=>commands.flatMap((x,i)=>x.cmd.op===op&&(!key||(x.cmd.key??x.cmd.action)===key)?[i]:[]);
+  const at=(i,t)=>commands[i]?.tick===t&&commands[i].frames===t&&commands[i].epoch===epoch;
+  const completed=new Map();
+  for(const [i,x] of commands.entries()) if(x.completed>0) {
+    assert(x.cmd.op==='step'&&x.cmd.dt===1/60&&x.completed<=x.cmd.count&&at(i,x.tick)&&
+      !completed.has(x.tick),'ambiguous tram input');
+    completed.set(x.tick,i);
+  }
+  const board=find('interact').filter(i=>at(i,tick(boardable))),take=find('tram','takeover'),doors=find('tram','doors');
+  assert(board.length===1&&take.length===1&&completed.get(tick(boardable))<board[0]&&
+    completed.get(tick(passenger))>board[0]&&completed.get(tick(passenger))<take[0]&&board[0]<take[0]&&tick(boardable)<tick(passenger)&&
+    at(take[0],tick(passenger))&&tick(passenger)<=tick(driver)&&tick(driver)<=tick(active)&&
+    find('mission','job').some(i=>i>take[0]&&i<doors[0]&&commands[i].tick>=tick(driver)&&
+      commands[i].tick<=tick(active)),'missing passenger takeover or shift input');
+  assert(doors.length===5&&stops.length===5,'five manual door commands required');
+  const mission=active.taxi_mission.runtime;
+  assert(Number.isSafeInteger(mission.run)&&mission.run>0&&mission.tram_shift.open===false&&mission.pay===0);
+  let previous=active;
+  for(const [i,close] of stops.entries()) {
+    const start=open[i],d=doors[i],cmd=commands[d],m=start.taxi_mission.runtime;
+    owned(start,'driver');owned(close,'driver');
+    assert(completed.get(tick(start))>d&&completed.get(tick(close))>completed.get(tick(start))&&
+      (i===4||completed.get(tick(close))<doors[i+1])&&at(d,cmd.tick)&&tick(previous)<=cmd.tick&&cmd.tick<tick(start)&&tick(start)<tick(close)&&
+      (i===0||commands.slice(doors[i-1]+1,d).some(x=>x.cmd.op==='step'&&x.completed>0&&
+        x.frames-x.completed>=tick(previous)&&x.cmd.input?.throttle===1&&
+        tape.slice(x.frames-x.completed,x.frames).some(row=>row[0].throttle===1))),
+      'missing manual approach or misordered door command');
+    const a=start.trams.runtime.passengers,b=close.trams.runtime.passengers,c=close.taxi_mission.runtime;
+    assert(a.doors===true&&b.doors===false&&a.at===route.stops[i]&&b.at===a.at&&
+      b.pending===false&&b.open_capacity_wait===null&&m.id==='tram'&&m.state==='on'&&
+      m.run===mission.run&&m.tram_shift?.open===true&&m.tram_shift.served===i&&
+      m.pay===previous.taxi_mission.runtime.pay&&start.progress.money===active.progress.money&&
+      same(m.progress,mission.progress),'unverified open wave or early payout');
+    if(i<4) assert(c.state==='on'&&c.tram_shift?.open===false&&c.tram_shift.served===i+1&&
+      same(c.progress,mission.progress),'wrong shift on door close');
+    previous=close;
+  }
+  const done=stops[4],counters=done.taxi_mission.runtime.progress;
+  const saves=find('save'),loads=find('saved_games','activate'),slot='hand:2';
+  assert(saves.length===1&&commands[saves[0]].cmd.slot===slot&&saves[0]>doors[4]&&
+    completed.get(tick(done))<saves[0]&&
+    loads.length===2&&loads[0]>saves[0]&&loads.every(i=>at(i,tick(saved)))&&
+    find('pause_menu','activate').some(i=>i>saves[0]&&i<loads[0]),'missing save or confirmed load commands');
+  assert(Number.isSafeInteger(done.save.completed)&&Number.isSafeInteger(saved.save.completed)&&
+    tick(saved)===tick(done)&&Number.isFinite(done.progress.clock)&&saved.progress.clock===done.progress.clock&&
+    saved.pause_menu.scene_epoch===epoch&&confirming.pause_menu.scene_epoch===epoch&&
+    tick(confirming)===tick(saved)&&confirming.saved_games.state.selected_slot===slot&&
+    confirming.saved_games.state.confirming===true&&confirming.restoring===false,'wrong saved slot or confirmation');
+  assert(tape.length===tick(saved)&&reloaded.trams.time.real_frames===tape.length&&
+    reloaded.trams.time.pending===null&&reloaded.save.busy===false&&reloaded.ground_ready===true&&
+    reloaded.restoring===false&&reloaded.trams.runtime.vehicle===null&&reloaded.trams.runtime.manual===null&&
+    reloaded.trams.runtime.epoch===epoch+1,'unsettled reload');
+  for(const s of [saved,reloaded]) assert.deepEqual(s.taxi_mission.runtime.progress,counters,'different saved totals');
+  return {epoch,id,line,run:mission.run,takeover:tick(passenger),closed:stops.map(tick),through:tape.length};
+}
+
 // A success flag alone cannot establish equal endpoints. Recheck the relevant
 // assertions against the retained status samples or their verbatim projections.
 export function checkJourney(kind,p,route,tape,commands) {
@@ -185,7 +286,8 @@ export function checkJourney(kind,p,route,tape,commands) {
     const counters=stops[4].taxi_mission.runtime.progress;
     checkReload(reloaded,{epoch:saved.pause_menu.scene_epoch,clock:saved.progress.clock,
       money:saved.progress.money,counters});
-    return {stops:state.stops.map(({name,on,off})=>({name,on,off})),paid:state.paid};
+    const service=serviceProof(p,route,tape,commands);
+    return {stops:state.stops.map(({name,on,off})=>({name,on,off})),paid:state.paid,service};
   }
   assert.equal(kind,'foot');
   const {selected,walking,arrival}=p;
@@ -315,6 +417,12 @@ export function readAttempt(spec,base='.') {
       attempt.reportedSettlement={note:exit?.taxi?.note??null,before:called?.progress?.money??null,
         after:exit?.progress?.money??null,walk:walk?.progress?.money??null,verified:false};
     }
+    if(scenario==='tram'){
+      const {stops,active,saved,reloaded}=evidence.journey??{};
+      attempt.reportedShift={stops:stops?.map(s=>s.trams.runtime.passengers.at)??null,
+        before:active?.progress.money??null,saved:saved?.progress.money??null,
+        reloaded:reloaded?.progress.money??null,verified:false};
+    }
     const proof=inspect('gates',()=>{
       const journey=evidence.journey;
       let result;
@@ -329,6 +437,16 @@ export function readAttempt(spec,base='.') {
           assert(same(journey[key],optional('bench-'+key+'.json')),'different or missing bench-'+key);
         assert(same(tape,normalizeTrace(lines(file('actual-controls.jsonl')))),'foreign taxi controls');
         attempt.reportedSettlement.verified=true;
+      }else if(scenario==='tram'){
+        const commands=journey?.boardable?lines(file('actual-commands.jsonl')):null;
+        result=checkJourney(scenario,journey,protocol.route,tape,commands);
+        const local=tramStages((name,optionalFile)=>optionalFile?optional(name+'.json')??undefined:
+          read(file(name+'.json')),runner);
+        assert(same(journey,local),'foreign tram samples');
+        assert(live?.pause_menu.scene_epoch===result.service.epoch&&live.trams.time.real_frames===0&&
+          live.trams.runtime.driving===false&&live.trams.runtime.vehicle===null,'unbound service start');
+        assert(same(tape,normalizeTrace(lines(file('actual-controls.jsonl')))),'foreign tram controls');
+        attempt.reportedShift.verified=true;
       }else result=checkJourney(scenario,journey,protocol.route,tape);
       if(scenario==='foot') {
         assert(tape?.length&&live?.trams.time.real_frames===0&&live.trams.time.world_steps===0&&
@@ -351,7 +469,9 @@ export function readAttempt(spec,base='.') {
   return attempt;
 }
 
-function taxiTimingEligible(a) {
+function timingEligible(a) {
+  if(a.scenario==='tram') return a.reportedShift?.verified===true&&a.level!=='L2'&&
+    a.conditions.level!=='L2'&&a.observedResult?.service?.through===a.observedFrames&&a.observedFrames>0;
   if(a.scenario!=='taxi') return true;
   const payment=a.observedResult?.payment;
   return a.level!=='L2'&&a.conditions.level!=='L2'&&a.reportedSettlement?.verified===true&&
@@ -359,7 +479,7 @@ function taxiTimingEligible(a) {
 }
 
 function runnerStats(items) {
-  const valid=items.filter(a=>a.completed&&!a.failed&&!a.problems.length&&taxiTimingEligible(a));
+  const valid=items.filter(a=>a.completed&&!a.failed&&!a.problems.length&&timingEligible(a));
   const failures=items.filter(a=>a.failed);
   const cohorts=new Map();
   for(const a of valid) {
@@ -422,7 +542,7 @@ export function benchmark(attempts) {
         if(series.some((a,i)=>i!==a.retry||!ms(a.wallMs))) reasons.push(runner+' incomplete retry ledger');
         const end=series.at(-1);
         if(series.slice(0,-1).some(a=>a.reportedComplete)) reasons.push(runner+' repeated after completion');
-        if(!end.completed||end.failed||end.problems.length||!end.times||!taxiTimingEligible(end)) {
+        if(!end.completed||end.failed||end.problems.length||!end.times||!timingEligible(end)) {
           reasons.push(runner+' incomplete or excluded');
           continue;
         }
