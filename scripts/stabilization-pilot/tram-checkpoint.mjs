@@ -52,14 +52,18 @@ export function preDoor(s,state,ordinal,next) {
   return p.at;
 }
 
-export function tramProof(s) {
+export function tramProof(s) {return sceneProof(s,false);}
+
+function sceneProof(s,restored) {
   const p=s.physics,v=p.scene,t=s.trams.time,h=s.replay_checkpoint,n=s.navigation,g=s.gamepad;
   const r=s.random_streams;
   verifySession(r.session);
-  assert(positive(t.world_steps)&&t.world_steps===t.real_frames&&v.steps===t.world_steps&&
+  // A committed reload retains the session clock and starts a fresh local simulation.
+  const local=restored?0:t.world_steps;
+  assert(positive(t.world_steps)&&t.world_steps===t.real_frames&&v.steps===local&&
     Number.isFinite(t.world_time)&&Number.isFinite(s.progress.clock)&&t.pending===null&&
-    t.fixed_remainder_s===0&&s.trams.hold===null&&s.trams.runtime.world_steps===t.world_steps&&
-    s.trams.runtime.real_frames===t.real_frames,'incomplete frame or clock');
+    t.fixed_remainder_s===0&&s.trams.hold===null&&s.trams.runtime.world_steps===local&&
+    s.trams.runtime.real_frames===local,'incomplete frame or clock');
   assert(h?.version===1&&h.start_synchronized===true&&positive(h.epoch)&&
     [s.pause_menu.scene_epoch,s.trams.epoch,s.trams.runtime.epoch,p.epoch,v.epoch].every(e=>e===h.epoch)&&
     h.world_steps===t.world_steps&&h.real_frames===t.real_frames&&h.session_draws===r.session.draws&&
@@ -71,8 +75,9 @@ export function tramProof(s) {
     s.pointer_ui.pressed===false&&s.pointer_ui.panel==='none'&&s.game.paused===false&&s.ground_ready===true&&
     s.restoring===false&&s.start_screen.open===false&&s.save.busy===false,
     'wrong input owner');
-  assert(p.r2_requested&&p.r2_ready&&p.r2?.active&&p.r2.pending_contacts===false&&
-    p.r2.pending_knock_confirmation===0&&p.ready&&p.world_ready&&p.error===null&&v.fault===false&&
+  if(restored) assert.equal(p.r2,null,'expected no R2 readback before first restored step');
+  else assert(p.r2?.active&&p.r2.pending_contacts===false&&p.r2.pending_knock_confirmation===0,'R2 contacts');
+  assert(p.r2_requested===true&&p.r2_ready===true&&p.ready===true&&p.world_ready===true&&p.error===null&&v.fault===false&&
     positive(v.static_colliders)&&positive(v.chunks)&&positive(v.shape_reservation_bytes)&&
     p.held_source_prefix===false&&p.r2_consumer_wait===null&&p.preparing===false&&
     p.io.upgrade.pending===null&&[p.pending_source_pin_bytes,p.pending_conversion_pin_bytes,
@@ -108,6 +113,65 @@ export function tramProof(s) {
   return {sync:h,gamepad:g,navigation:n.tiles,revision:n.revision,
     metadata:{wanted:meta.wanted,ready:meta.ready_tiles,epoch:meta.epoch},
     colliders:v.static_colliders,chunks:v.chunks,shapeBytes:v.shape_reservation_bytes};
+}
+
+function publicationTarget(args,flag) {
+  const values=args.flatMap((arg,i)=>arg===flag?[args[i+1]]:
+    arg.startsWith(flag+'=')?[arg.slice(flag.length+1)]:[]);
+  assert(values.length===1&&/^\d+$/.test(values[0])&&positive(Number(values[0]))&&Number(values[0])<=4096,
+    'missing or invalid '+flag);
+  return Number(values[0]);
+}
+
+// f71639518: the reload gate is observable until the next mutating command.
+// No command runs between the reloaded and end marks. The saved mark has no
+// startup gate. Its sync digest belongs to the outgoing epoch.
+export function restoredProof(saved,s,target) {
+  const prior=saved.replay_checkpoint,h=s.replay_checkpoint,r=s.random_streams,t=s.trams.time;
+  assert(positive(target)&&target<=4096,'invalid reload target');
+  assert(s.replay_startup,'missing restored replay_startup');
+  assert.equal(s.replay_startup.target,target,'replay_startup.target differs from launch');
+  const mismatch=startupMismatch(s);
+  assert(!mismatch,'restored '+mismatch?.field);
+  for(const [label,snapshot] of [['saved',saved],['restored',s]]) {
+    const sync=snapshot.replay_checkpoint,random=snapshot.random_streams;
+    assert(sync,label+' missing replay_checkpoint');
+    assert(typeof sync.draw_order_sha256==='string'&&/^[0-9a-f]{64}$/.test(sync.draw_order_sha256),
+      label+' invalid replay_checkpoint.draw_order_sha256');
+    assert(random?.session,label+' missing random_streams.session');
+    verifySession(random.session);
+    const transit=random.transit;
+    assert(count(transit?.fare_draws)&&count(transit.line_waits)&&(transit.fare_draws===0?
+      transit.last_fare_draw===null:Number.isFinite(transit.last_fare_draw)&&
+      transit.last_fare_draw>=0&&transit.last_fare_draw<1),label+' invalid random_streams.transit');
+  }
+  const old=saved.pause_menu.scene_epoch,epoch=old+1;
+  assert(positive(old)&&prior?.epoch===old&&prior.version===1&&prior.start_synchronized===true&&
+    prior.pending_input===false&&prior.input_owner==='scripted'&&
+    [saved.physics.epoch,saved.physics.scene.epoch,saved.trams.epoch,saved.trams.runtime.epoch,
+      saved.taxi_mission.runtime.epoch].every(e=>e===old),'stale saved epoch or input');
+  assert(h?.epoch===epoch&&s.pause_menu.scene_epoch===epoch&&s.taxi_mission.runtime.epoch===epoch,
+    'restored epoch mismatch');
+  assert(h.start_synchronized===true,'missing restored replay_checkpoint.start_synchronized');
+  assert(prior.world_steps===saved.trams.time.world_steps&&prior.real_frames===saved.trams.time.real_frames&&
+    saved.physics.scene.steps===prior.world_steps&&t.world_steps===prior.world_steps&&
+    t.real_frames===prior.real_frames&&t.world_time===saved.trams.time.world_time&&
+    s.progress.clock===saved.progress.clock,'reload changed session clock');
+  assert(s.trams.runtime.driving===false&&s.trams.runtime.vehicle===null&&s.trams.runtime.manual===null&&
+    s.trams.runtime.passengers.doors===false&&s.trams.runtime.fault===null,'stale restored tram');
+  assert(prior.session_draws===saved.random_streams.session.draws&&
+    h.session_draws===r.session.draws&&h.session_draws>prior.session_draws,'stale reload session draws');
+  assert.notEqual(h.draw_order_sha256,prior.draw_order_sha256,'stale reload draw order');
+  assert.equal(r.place_entropy,saved.random_streams.place_entropy,'reload place entropy');
+  assert.equal(s.physics.scene.steps,0,'restored physics.scene.steps');
+  assert.equal(s.trams.runtime.world_steps,0,'restored trams.runtime.world_steps');
+  assert.equal(s.trams.runtime.real_frames,0,'restored trams.runtime.real_frames');
+  assert.equal(s.physics.preparing,false,'restored physics.preparing');
+  assert.equal(s.physics.io.upgrade.preparing,false,'restored physics.io.upgrade.preparing');
+  for(const key of ['pending_source_pin_bytes','pending_conversion_pin_bytes',
+    'pending_prior_scene_reservation_bytes','pending_cook_construction_reservation_bytes'])
+    assert.equal(s.physics[key],0,'restored physics.'+key);
+  return {...sceneProof(s,true),publication:s.replay_startup,prior,random:r,streaming:s.streaming};
 }
 
 function verifyShift({mark,get,inputs,samples},check) {
@@ -200,7 +264,7 @@ function audit(dir,replay,readFile) {
   const result=load('result'),config=load('manifest'),marks=tape('boundaries');
   const checks={},failures=[];
   function check(name,fn) {
-    try {checks[name]=fn()??true;}
+    try {checks[name]=fn()??true;return checks[name];}
     catch(error) {
       checks[name]=false;
       failures.push({name,reason:error.message.slice(0,320)});
@@ -304,6 +368,30 @@ function audit(dir,replay,readFile) {
       money:offer.progress.money,standing:offer.taxi_mission.progress}};
     verifyPersistence(state,get('tram-shift-source-done'),get('saved'),get('reloaded'),get('end'),inputs,result.receipt);
     return {money:get('reloaded').progress.money,epoch:get('reloaded').pause_menu.scene_epoch};
+  });
+  check('restored-values',()=>{
+    const saved=get('saved'),s=get('reloaded');
+    checkReload(s,{epoch:saved.pause_menu.scene_epoch,clock:saved.progress.clock,
+      money:saved.progress.money,counters:saved.taxi_mission.runtime.progress});
+    return {epoch:s.pause_menu.scene_epoch,money:s.progress.money,clock:s.progress.clock};
+  });
+  const targets=check('launch-publications',()=>{
+    const {args}=JSON.parse(readFile(join(dir,'..','owner.json'),'utf8'));
+    const startup=publicationTarget(args,'--test-startup-publications');
+    assert.equal(get('initial').replay_startup.target,startup,'initial publication target');
+    return {startup,reload:publicationTarget(args,'--test-reload-publications')};
+  });
+  check('restored-sync',()=>{
+    const saved=get('saved'),s=get('reloaded');
+    assert(s?.replay_startup,'missing restored replay_startup');
+    assert(targets,'missing launch publication evidence');
+    assert.equal(saved.pause_menu.scene_epoch,get('initial').pause_menu.scene_epoch,'unexpected intervening epoch');
+    const proof=restoredProof(saved,s,targets.reload);
+    const end=restoredProof(saved,get('end'),targets.reload);
+    assert.deepEqual(end,proof,'restored evidence changed without input');
+    assert.equal(mark('reloaded').commands,mark('end').commands,'input after reload');
+    proofs.restored=proof;
+    return {epoch:proof.sync.epoch,published:proof.publication.published,draws:proof.sync.session_draws};
   });
   return {diagnosticOnly:true,checks,failures,comparison:{conditions:conditions(config),marks,proofs,receipt:result.receipt,
     batches:digest(batches),samples:digest(samples)}};
