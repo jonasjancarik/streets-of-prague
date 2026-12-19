@@ -323,12 +323,85 @@ export function navigationObservation(s,tick) {
       pendingTiles:n.pending_tiles,deferred:n.city_deferred_metadata,ready:m.ready,epoch:m.epoch}};
 }
 
+// Optional root walk-decisions.json v1. Indices address actual-commands.jsonl,
+// hashes address trial/routes.jsonl. Reuse replies without adding Status calls.
+function decisionEvidence(context,responses,snapshots) {
+  const {json,lines,actual,queries,records,walk,tape}=context;
+  const ticks=[100,160,164],observed=[];
+  let file;
+  try { file=json('walk-decisions'); }
+  catch(e) { if(e.code!=='ENOENT') throw e; }
+  if(file===undefined) return {observed,missing:ticks};
+  assert(file?.version===1&&Array.isArray(file.observations)&&file.observations.length<=3,
+    'invalid walk decisions');
+  const events=lines('trial/events');
+  for(const entry of file.observations) {
+    const {tick,step,query,phase,before,after,prior,current}=entry;
+    assert(ticks.includes(tick)&&tick>(observed.at(-1)?.tick??0),'duplicate or unordered decision');
+    const call=actual[step],matches=queries.filter(q=>q.tick===tick);
+    const batches=tape.batches.filter(b=>b.worldSteps===tick&&b.completed>0);
+    assert(Number.isSafeInteger(step)&&step>=0&&call.cmd.op==='step'&&call.completed>0&&
+      call.tick===tick&&call.frames===tick&&call.epoch===tape.epoch&&matches.length<=1&&batches.length===1);
+    const [batch]=batches,event=events[batch.command];
+    assert.deepEqual(call.cmd,tape.commands[batch.command].cmd);
+    assert(batch.completed===call.completed&&event.op==='step'&&event.tick===tick&&
+      event.completed===call.completed&&before.batch.completed===call.completed&&
+      before.batch.requested===call.cmd.count&&Number.isFinite(event.clock),'detached decision step');
+    const previous=responses.findLast(r=>r.tick<tick);
+    assert.equal(prior,previous.routeHash,'wrong retained helper route');
+    const old=navigationObservation(before,tick),next=navigationObservation(after,tick);
+    for(const s of [before,after]) {
+      assert(foot(s)&&s.pause_menu.scene_epoch===tape.epoch&&s.trams.time.real_frames===tick&&
+        s.progress.clock===event.clock&&point(xy(s.game.walker))&&Number.isFinite(s.game.walker.h));
+      assert.deepEqual(s.random_streams.session,event.rng);
+      assert.deepEqual(s.random_streams.session,tape.effective[tick-1].rng);
+    }
+    assert.deepEqual(before.game.walker,after.game.walker);
+    assert.deepEqual(before.random_streams,after.random_streams);
+    if(tape.samples) {
+      settled(before,tick,tape);
+      assert.deepEqual(after.replay_checkpoint,before.replay_checkpoint);
+    }
+    const saved=snapshots.find(([t])=>t===tick);
+    if(saved) assert(same(before,saved[1]),'different saved step');
+    const inside=walk.controls.some(x=>x.steps-x.count<tick&&tick<x.steps);
+    if(inside) assert.equal(phase,'batch','decision inside recorded helper batch');
+    let trigger=null;
+    if(matches.length) {
+      const [q]=matches,i=queries.indexOf(q),r=responses[i];
+      assert(phase==='refresh'&&query===step+1&&actual[query]===q&&!q.diagnostic&&
+        !('replay_walk_query' in after)&&!('walk_route' in before),'unbound helper query');
+      assert.deepEqual(q.cmd,{op:'walk_route',x:pin.point[0],y:pin.point[1]});
+      assert.deepEqual(after.walk_route,records[i].route);
+      assert.deepEqual(xy(after.walk_route.from),xy(before.game.walker));
+      assert(current===r.routeHash&&r.ownerHash===next.ownerHash&&r.responseRevision===next.revision,
+        'different query response owner');
+      assert.notEqual(old.revision,previous.responseRevision,'refresh without revision mismatch');
+      trigger='observed revision mismatch';
+      Object.assign(r,{trigger,preQueryRevision:old.revision,satnav:next.satnav,metadata:next.metadata});
+    } else {
+      assert(query===null&&prior===current&&['batch','retain'].includes(phase)&&same(before,after),
+        'detached no-query observation');
+      if(phase==='retain') assert.equal(old.revision,previous.responseRevision,'stale retained route');
+      if('walk_route' in before||'replay_walk_query' in before)
+        assert(saved&&tick===164&&before.replay_walk_query?.world_steps===tick,'unexpected diagnostic');
+    }
+    observed.push({tick,step,query,phase,prior,current,trigger,clock:event.clock,walker:xy(before.game.walker),
+      rng:digest(before.random_streams),before:old,after:next,change:ownerDelta(owners(before),owners(after))});
+  }
+  return {observed,missing:ticks.filter(t=>!observed.some(x=>x.tick===t))};
+}
+
+function owners(s) {
+  return ownership({tiles:s.navigation.tiles,metadata:s.navigation.metadata.wanted,
+    retired_revision:s.navigation.retired_revision});
+}
+
 // Fixed pilot goal, no movingGoal or onObstruction callbacks. After a ready
 // WalkRoute the helper can only enter its query branch on a revision mismatch.
 // This identifies the code path, not the unrecorded revision before the RPC.
-function invalidationEvidence({start,first,actual,queries,records,walk},axes=[],snapshots=[],fresh) {
-  const owners=s=>ownership({tiles:s.navigation.tiles,metadata:s.navigation.metadata.wanted,
-    retired_revision:s.navigation.retired_revision});
+function invalidationEvidence(context,axes=[],snapshots=[],fresh) {
+  const {start,first,actual,queries,records,walk}=context;
   const initial=navigationObservation(first,0),origin=navigationObservation(start,0);
   assert.deepEqual(walk.goal,pin.point);
   assert(queries[0].tick===0&&walk.wait.polls===0&&walk.wait.steps===0&&walk.detours.length===0&&
@@ -352,7 +425,7 @@ function invalidationEvidence({start,first,actual,queries,records,walk},axes=[],
     }
     const change=ownerDelta(previous,current);
     previous=current;
-    return {tick:q.tick,trigger:i?'revision mismatch by helper branch':'initial route',
+    return {tick:q.tick,trigger:i?'unobserved before query':'initial route',
       priorRouteRevision:prior?.revision??null,preQueryRevision:null,responseRevision:r.revision,
       retired:h.navigation_owners.retired_revision,ownerHash:current.hash,change,
       routeHash:h.sha256,first:r.points[0],geometryChanged:prior?!same(prior.points,r.points):null,
@@ -383,7 +456,8 @@ function invalidationEvidence({start,first,actual,queries,records,walk},axes=[],
     return {...obs,change};
   });
   const retained=responses.at(-1);
-  return {origin,responses,observed,changes,missingRevisionTicks:Array.from({length:65},(_,i)=>100+i)
+  const decisions=decisionEvidence(context,responses,snapshots);
+  return {origin,responses,observed,changes,decisions,missingRevisionTicks:Array.from({length:65},(_,i)=>100+i)
     .filter(t=>!seen.has(t)),diagnostic:fresh?.atQuery?{method:fresh.method,revision:fresh.revision,
       retainedRevision:retained.responseRevision,retainedHash:retained.routeHash,
       geometryChanged:digest(records[responses.length-1].route.points)!==fresh.geometry}:null};
@@ -464,13 +538,14 @@ export function diagnoseFoot(dir,read=readFile) {
       cpuBytes:initial.streaming.cpu_bytes,retainedCooks:initial.physics.retained_cooks};
   }
   const actual=lines('actual-commands');
+  let sessionCommands=actual;
   const samples=c.level==='L2'?lines('trial/source'):null;
   assert.equal(commands.length,metrics.commands);
   assert.equal(effective.length,metrics.completedSteps);
   if(!samples&&actual[0].cmd.op==='view'&&commands[0].cmd.op==='map') {
     assert.deepEqual(actual[0].cmd,{op:'view',view:'eye'});
     assert.equal(actual[0].tick,0);
-    actual.shift(); // L1 wrapper prepares the initial eye view before session recording.
+    sessionCommands=actual.slice(1); // L1 wrapper prepares the initial eye view before session recording.
   }
   if(samples) {
     assert.equal(startupMismatch(initial),null);
@@ -482,7 +557,7 @@ export function diagnoseFoot(dir,read=readFile) {
     report.initial=digest([marks[0],h,initial.replay_startup]);
   }
   const batches=lines('trial/batch-trace');
-  verifyTape(commands,actual,lines('actual-controls'),effective,batches,samples);
+  verifyTape(commands,sessionCommands,lines('actual-controls'),effective,batches,samples);
   const tape={commands,effective,batches,samples,epoch:initial.pause_menu.scene_epoch};
   const mapOps=commands.filter(x=>['map','map_search'].includes(x.cmd.op)).map(x=>x.cmd);
   assert.deepEqual(mapOps,[{op:'map',action:'open'},{op:'map_search',action:'open'},
@@ -534,9 +609,10 @@ export function diagnoseFoot(dir,read=readFile) {
     report.freshJunctionRoute=response===undefined?'unobserved':
       junctionQuery(s,response,tape,before,actual,args,retained);
   }
-  const approach={start,first,actual,queries,records,walk};
+  const approach={start,first,actual,queries,records,walk,json,lines,tape};
   if(result.completed) {
-    if(!samples) report.invalidation=invalidationEvidence(approach);
+    report.invalidation=invalidationEvidence(approach,[],samples?
+      [[160,json('junction-160')],[164,json('junction-164')]]:[],report.freshJunctionRoute);
     assert(result.journeyExercised&&!result.gaps.length);
     assert.deepEqual(result.receipt,{...pin,steps:walk.steps,queries:routes.length});
     if(samples) report.transition=arrivalTransition(json('arrival-before'),
@@ -783,9 +859,10 @@ export function compareFoot(control,replay) {
   assert.deepEqual(left.freshJunctionRoute,right.freshJunctionRoute,'different diagnostic query');
   assert(left.arrived&&right.arrived&&left.transition&&right.transition,'missing strict arrival');
   assert.deepEqual(left.routes,right.routes,'different steering routes');
+  assert.deepEqual(left.invalidation,right.invalidation,'different helper or satnav observations');
   assert.deepEqual(left.transition,right.transition,'different arrival evidence');
   return {diagnosticOnly:true,matched,arrived:true,transition:left.transition,preJunction:left.preJunction,
-    freshJunctionRoute:left.freshJunctionRoute};
+    freshJunctionRoute:left.freshJunctionRoute,invalidation:left.invalidation};
 }
 
 if(import.meta.main) {
