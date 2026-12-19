@@ -38,6 +38,39 @@ mod offer;
 #[path="hud_departures.rs"] mod departures;
 pub use departures::DepartureBadges;
 pub use offer::JobTone;
+
+/// The occupied seat and available exit for this HUD publication only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RideGuide {
+    TramPassenger { takeover: bool },
+    TramDriver,
+    Ferry,
+    Funicular,
+    FlightLanded,
+    FlightNoExit,
+    FlightBailOut,
+}
+
+impl RideGuide {
+    fn append(self, out: &mut Vec<Vertex>, extent: (u32, u32), cs: bool, look: bool) {
+        use street::guide::{FlightGuide, PassengerGuide, TramGuide};
+        // Ride prompts, fares, mission cards and feedback are already painted.
+        // Reserve their complete horizontal extent, including any centred action.
+        // No ride rows are replaced, so their published hit spans remain valid.
+        let right = out.iter().map(|v| (v.position[0] + 1.) * (extent.0 as f32 * 0.5))
+            .fold(0_f32, f32::max);
+        let p = &mut board::Painter { out, extent };
+        match self {
+            Self::TramPassenger { takeover } => TramGuide::Passenger { takeover }.paint(p, cs, look, right, 0., 0.),
+            Self::TramDriver => TramGuide::Driver.paint(p, cs, look, right, 0., 0.),
+            Self::Ferry => PassengerGuide::Ferry.paint(p, cs, look, right, 0., 0.),
+            Self::Funicular => PassengerGuide::Funicular.paint(p, cs, look, right, 0., 0.),
+            Self::FlightLanded => FlightGuide::Landed.paint(p, cs, look, right, 0., 0.),
+            Self::FlightNoExit => FlightGuide::NoExit.paint(p, cs, look, right, 0., 0.),
+            Self::FlightBailOut => FlightGuide::BailOut.paint(p, cs, look, right, 0., 0.),
+        };
+    }
+}
 pub use feedback::Feedback;
 use crate::car_environment::frame::titles::Title;
 use crate::navigation_indicators::destinations::Edge;
@@ -348,6 +381,21 @@ impl State {
         let mut rows = [""; MAX_ROWS];
         let fallback=self.title.filter(|t|t.banner.is_some() && !notice::fits(t,width,height,lines.len()+1+self.feedback.rows(width)));
         rows[0] = fallback.as_ref().map_or(heading,Title::text);
+        // A street without a job still has a semantic task slot. Keep it
+        // empty and preserve the original suffix used by pointer and speech.
+        if self.marks.pad_guide.is_some() && extra == 0
+            && lines.len() == usize::from(self.marks.street_rows)
+            && (3..=12).contains(&lines.len()) && width > 640 && height >= 420
+        {
+            for (row, line) in rows[2..].iter_mut().zip(lines) {
+                *row = line.as_ref();
+            }
+            match self.update_text(&rows[..lines.len()+2], width, height, None, transit) {
+                Err(HudRejection::VertexBudget | HudRejection::Columns) =>
+                    return self.update_text(lines, width, height, None, transit),
+                result => return result,
+            }
+        }
         for (row, line) in rows[1..].iter_mut().zip(lines) {
             *row = line.as_ref();
         }
@@ -478,6 +526,12 @@ impl State {
             let rows = painted_rows + overlay.rows(width);
             if title.banner.is_some(){notice::append(&mut self.vertices,title,width,height,rows);}
             else{district::append(&mut self.vertices,title,width,height,rows);}
+        }
+        if transit && placement.is_none() && bars == 0. && self.start.is_none()
+            && self.pause.is_none() && self.dock.is_none() && self.board.is_none()
+            && let Some((mode, cs, look)) = marks.ride_guide
+        {
+            mode.append(&mut self.vertices, (width, height), cs, look);
         }
         self.transit = transit;
         self.status.panel=placement.map(|p|{
@@ -873,6 +927,43 @@ fn ascii_glyph(c: char) -> [u8; 7] {
 mod tests {
     use super::*;
     use sop_world::asset_hash::sha256;
+
+    #[test]
+    fn plain_pad_street_reserves_only_the_missing_task_slot() {
+        let mut s = State::new();
+        let rows = ["SAT 07:56   10,000 Kč", "X GET IN   MENU PAUSE   THEN X HELP",
+                    "SAVE FAILED   MENU RETRY MENU>L3 MAP"];
+        s.stage_street(rows.len(), 0);
+        s.stage_pad_guide(false, true, false, false);
+        s.update_gameplay("PRAHA", &rows, 1280, 900, false).unwrap();
+        let layout = s.layout().unwrap();
+        assert_eq!(layout.rows, 5);
+        assert!(layout.row_rect(1).is_none() && layout.row_rect(3).is_none());
+        assert_eq!(layout.row_rect(4).unwrap()[1], 856.);
+        s.stage_street(rows.len(), 0);
+        s.update_gameplay("PRAHA", &rows, 1280, 900, false).unwrap();
+        assert_eq!(s.layout().unwrap().rows, 4);
+    }
+
+    #[test]
+    fn ride_guide_survives_job_tone_and_expires_without_changing_fare_hits() {
+        let mut s = State::new();
+        let rows = ["JOB", "FERRY", "X GET OFF", "PID TICKET"];
+        let job = [String::from("JOB")];
+        let draw = |s: &mut State| {
+            s.stage_job(JobTone::Note { success: true }, &job, true, 3);
+            s.update_gameplay("PRAHA", &rows, 1280, 900, true).unwrap()
+        };
+        assert!(draw(&mut s));
+        let compact = s.vertices().len();
+        let ticket = s.layout().unwrap().row_rect(4).unwrap();
+        s.stage_ride_guide(RideGuide::Ferry, true, false);
+        assert!(draw(&mut s));
+        assert!(s.vertices().len() > compact);
+        assert_eq!(s.layout().unwrap().row_rect(4), Some(ticket));
+        assert!(draw(&mut s));
+        assert_eq!(s.vertices().len(), compact);
+    }
 
     #[test]
     fn street_action_moves_once_and_reverts_without_changing_click_rows() {

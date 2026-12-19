@@ -120,6 +120,7 @@ pub(super) struct Marks {
     pub(super) departures: super::DepartureBadges,
     pub(super) offer_rows: u8,
     pub(super) street_rows: u8,
+    pub(super) ride_guide: Option<(super::RideGuide, bool, bool)>,
     pub(super) pad_guide: Option<super::street::guide::Guide>,
     late: u32,
     warning: u32,
@@ -168,6 +169,10 @@ impl Marks {
 }
 
 impl State {
+    pub(crate) fn stage_ride_guide(&mut self, mode: super::RideGuide, cs: bool, look: bool) {
+        self.next_marks.ride_guide = Some((mode, cs, look));
+    }
+
     pub(crate) fn stage_pad_guide(&mut self, driving:bool, look:bool, armed:bool, cs:bool) {
         self.next_marks.pad_guide=Some(super::street::guide::Guide{driving,look,armed,cs});
     }
@@ -183,7 +188,10 @@ impl State {
         compact: bool,
         trailing: usize,
     ) {
+        // JobCard::alongside can stage its tone after the passenger seat.
+        let ride_guide = self.next_marks.ride_guide;
         self.next_marks = Marks::card(tone, rows, compact, trailing);
+        self.next_marks.ride_guide = ride_guide;
     }
     pub(crate) fn stage_action(&mut self, street_rows: usize, cells: Option<usize>) {
         self.next_marks.action = cells.and_then(|n| {

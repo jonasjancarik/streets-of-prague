@@ -1470,6 +1470,17 @@ fn valid_controls(input: &Controls) -> bool {
             .aim
             .is_none_or(|a| a.h.is_finite() && a.mag.is_finite() && (0. ..=1.).contains(&a.mag))
 }
+// Exit retention polls B only. During an active takeover tram_key consumes
+// passenger keys and interact_street cannot release the seat. A request
+// waiting for a frame still permits destination selection, but omits RB.
+fn controller_guide_available(
+    hud: native_passenger_hud::PassengerHud, machine_sale: bool,
+    exit_after_source: Option<u32>, tram_takeover: bool,
+) -> bool {
+    hud.pad && !hud.touch && hud.decision.is_none() && !machine_sale
+        && exit_after_source.is_none() && !tram_takeover
+}
+
 // The retained HUD has Czech precomposed glyphs; one scalar is one cell.
 fn departure_hud_line(value: &str) -> String {
     let mut out = String::with_capacity(64);
@@ -10716,6 +10727,17 @@ impl App {
                 .filter(|i| i.core.phase == sop_core::inspector::Phase::Decide)
                 .map(|i| i.core.left),
         };
+        use sop_render::RideGuide;
+        let guide_cs = passenger_hud.lang == sop_app::persistence::preferences::Lang::Cs;
+        let guide_look = g.view != View::Overhead && !metro_watch;
+        let guide_ready = controller_guide_available(passenger_hud, machine_sale,
+            self.exit_after_source, self.tram_service.takeover.is_some())
+            && !modal && !self.exit_requested && !g.paused && !self.progress.health.dead()
+            && self.recovery.pending.is_none() && self.recovery.state.frozen <= 0.
+            && self.recovery.state.wasted_t <= 0. && gpu.config.width > 640;
+        let ride_ready = guide_ready
+            && (self.player_air.active() || self.ferries.active() || self.funicular.active() || self.tram_service.active())
+            && !self.streaming.as_ref().is_some_and(|s| !s.can_tick_with_options(g, play_options));
         if machine_sale {passenger_hud.machine(&mut self.machine_fares);}
         gpu.renderer.stage_machine_fares(machine_sale.then_some(&self.machine_fares));
         // Source interact exchanges first. A platform still publishes its
@@ -10827,7 +10849,23 @@ impl App {
                 }
                 pointer_layout = gpu.renderer.hud_layout();
             }
-        } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value,passenger_hud){let rows=self.police.hud(rows,self.pause_menu.status().language);job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
+        } else if self.player_air.active(){
+            // Mirror native_player_air_main::rows. Do not promise flight controls
+            // during engine failure, or infer a safe landing from height alone.
+            let flight = self.player_air.current().and_then(|(_, air)| {
+                use sop_core::helicopter;
+                if !ride_ready || air.wrecked || air.damage >= 100. { return None; }
+                let landed = helicopter::landed(&world, air).ok()?;
+                let under = helicopter::surface(&world, air.point, air.z).ok()?;
+                Some(if landed { RideGuide::FlightLanded }
+                    else if air.z - under.height >= 2. { RideGuide::FlightBailOut }
+                    else { RideGuide::FlightNoExit })
+            });
+            if let Some(rows)=self.player_air.rows(&world,self.progress.health.value,passenger_hud){
+                if let Some(mode) = flight {
+                    gpu.renderer.stage_ride_guide(mode, guide_cs, guide_look);
+                }
+                let rows=self.police.hud(rows,self.pause_menu.status().language);job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
                     self.missions.as_mut().filter(|_|alongside_work),None,None){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
@@ -10837,7 +10875,13 @@ impl App {
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
                 if listening {spoken_ride=native_live_panel::Ride::vehicle(gpu.renderer.hud_lines().unwrap_or_default(),rows,false);}}
-        } else if self.ferries.active()||nearby==Some(native_interaction::Offer::Ferry){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
+        } else if self.ferries.active()||nearby==Some(native_interaction::Offer::Ferry){
+            let aboard = ride_ready && self.ferries.active();
+            if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){
+                if aboard {
+                    gpu.renderer.stage_ride_guide(RideGuide::Ferry, guide_cs, guide_look);
+                }
+                job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
                     self.missions.as_mut().filter(|_|alongside_work),None,None){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
@@ -10845,7 +10889,13 @@ impl App {
                 if listening && passenger_hud.decision.is_none(){
                     spoken_ride=native_live_panel::Ride::published(gpu.renderer.hud_lines().unwrap_or_default(),rows,native_fares::Seat::Ferry,false);
                 }}
-        } else if self.funicular.active()||nearby==Some(native_interaction::Offer::Funicular){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
+        } else if self.funicular.active()||nearby==Some(native_interaction::Offer::Funicular){
+            let aboard = ride_ready && self.funicular.active();
+            if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){
+                if aboard {
+                    gpu.renderer.stage_ride_guide(RideGuide::Funicular, guide_cs, guide_look);
+                }
+                job_card=match native_pointer::JobCard::alongside(&mut gpu.renderer,heading,rows,[gpu.config.width,gpu.config.height],
                     self.missions.as_mut().filter(|_|alongside_work),None,None){
                     Ok(card)=>card,Err(error)=>{self.failure=Some(format!("passenger mission card: {error}"));return;}
                 };
@@ -10904,10 +10954,22 @@ impl App {
             let driving=self.tram_service.driving();
             let riding=self.tram_service.active();
             let choices=native_transit_input::Choices::tram(&self.tram_service);
+            let tram_guide = if !ride_ready || !riding || self.tram_service.exit.is_some() {
+                None
+            } else if driving {
+                Some(RideGuide::TramDriver)
+            } else {
+                Some(RideGuide::TramPassenger {
+                    takeover: self.city_continuation.is_none() && self.tram_service.takeover_requested.is_none(),
+                })
+            };
             if let Some((rows,badges))=self.tram_service.rows(door,timetable,passenger_hud,self.progress.wallet.balance,mission){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding);
                 if let (Some(tone),Some(card))=(job_tone,mission) {
                     gpu.renderer.stage_job_tone(tone,card,false,0);
+                }
+                if let Some(mode) = tram_guide {
+                    gpu.renderer.stage_ride_guide(mode, guide_cs, guide_look);
                 }
                 if driving{
                     gpu.renderer.stage_departures(badges,rows.len());
@@ -11068,9 +11130,8 @@ impl App {
                 }
                 let offer_rows=if desktop_offer {card.iter().filter(|line|!line.is_empty()).count()}else{0};
                 gpu.renderer.stage_street_status(rows.len(),offer_rows);
-                if street_work && self.pad.using_pad() && g.walker.flight.is_none() && !c.overturned() {
-                    gpu.renderer.stage_pad_guide(g.driving,g.view!=View::Overhead,self.pistol.armed,
-                        self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs);
+                if street_work && guide_ready && g.walker.flight.is_none() && !c.overturned() {
+                    gpu.renderer.stage_pad_guide(g.driving, guide_look, self.pistol.armed, guide_cs);
                 }
                 if let Some(count)=gpu.renderer.gameplay_cards(heading,card,rows,gpu.config.width,gpu.config.height){
                     job_card=native_pointer::JobCard::above_street(&gpu.renderer,count,rows,card_id);
@@ -11096,6 +11157,11 @@ impl App {
                     }
                 } else {
                     gpu.renderer.stage_foot_action(rows.len(), action);
+                    if guide_ready && phase == Phase::Active && gpu.config.height >= 420
+                        && g.walker.flight.is_none() && !c.overturned()
+                    {
+                        gpu.renderer.stage_pad_guide(g.driving, guide_look, self.pistol.armed, guide_cs);
+                    }
                     gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
                 }
             }
@@ -15508,6 +15574,21 @@ fn main() -> Result<()> {
 mod startup_tests {
     use super::{Options, startup_position};
     use clap::Parser;
+
+    #[test]
+    fn retained_exit_and_tram_takeover_override_last_pad_device() {
+        use super::{controller_guide_available, native_passenger_hud::PassengerHud};
+        let hud = PassengerHud {
+            lang: sop_app::persistence::preferences::Lang::Cs,
+            pad: true, touch: false, decision: None,
+        };
+        assert!(controller_guide_available(hud, false, None, false));
+        assert!(!controller_guide_available(hud, false, Some(7), false));
+        assert!(!controller_guide_available(hud, false, None, true));
+        assert!(!controller_guide_available(hud, true, None, false));
+        let fine = PassengerHud { decision: Some(0.), ..hud };
+        assert!(!controller_guide_available(fine, false, None, false));
+    }
 
     #[test]
     fn shader_debug_switch_keeps_the_native_profile() {

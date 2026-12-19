@@ -55,7 +55,7 @@ mod portraits_gpu;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
-pub use hud::{DepartureBadges,JobTone,Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, HudRejection, HudStatus};
+pub use hud::{DepartureBadges,JobTone,RideGuide,Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
@@ -1210,6 +1210,13 @@ impl Renderer {
             }
         }
     }
+    /// One occupied ride picture. Compact actions remain authoritative.
+    pub fn stage_ride_guide(&mut self, mode: RideGuide, cs: bool, look: bool) {
+        if let Some(hud) = &mut self.hud {
+            hud.state.stage_ride_guide(mode, cs, look);
+        }
+    }
+
     /// Valid for the next street picture only. Camera and weapon changes
     /// also refresh the guide when the ordinary text rows are unchanged.
     pub fn stage_pad_guide(&mut self, driving:bool, look:bool, armed:bool, cs:bool) {
