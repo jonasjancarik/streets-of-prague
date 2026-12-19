@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {auditObstruction,recoveryStudy,walkGround,decideRecovery,verifyRecoveryTape,auditRecovery} from './foot-obstruction.mjs';
+import {auditObstruction,recoveryStudy,walkGround,decideRecovery,verifyRecoveryTape,auditRecovery,reselectionFailures,walkingStop} from './foot-obstruction.mjs';
 
 const root=process.env.SOP_R1195A;
 const pair=['footatomiccontrol-1797644749960','footatomicreplay-1797644857442'];
@@ -244,3 +244,92 @@ test('one synthetic west turn verifies only the continuation prefix, never arriv
     assert.throws(()=>verifyRecoveryTape(base,bad,[decision]),undefined,String(change));
   }
 });
+
+const rejected=()=>[254589,328130,402030,618891].map(x=>join(groundRoot,'andelreselect-1797650'+x));
+
+test('four L1 startup rejections retain failed wall costs and unassigned cook identity',{skip:!groundRoot},()=>{
+  const r=reselectionFailures(eligible(),rejected());
+  assert.equal(r.level,'L1');
+  assert.equal(r.reference.level,'L2');
+  assert(!r.qualified&&r.diagnosticOnly&&r.journeysExercised===0);
+  assert.equal(r.cause,'unresolved');
+  assert.equal(r.cookIdentities,null);
+  assert.equal(r.reference.bytes.cpu,2947169976);
+  assert.equal(r.reference.bytes.retained_cooks,17);
+  assert.deepEqual(r.attempts.map(a=>a.delta.cpu),[-82768635,-36802490,-36802490,-36802490]);
+  assert.deepEqual(r.attempts.map(a=>a.delta.retained_cooks),[-2,-1,-1,-1]);
+  assert.deepEqual(r.attempts.map(a=>a.bench.published),[7,10,6,7]);
+  assert.deepEqual(r.attempts.map(a=>a.timing.gatedStatusMs),[64777,64369,64146,64181]);
+  assert.deepEqual(r.attempts.map(a=>a.timing.totalMs),[65995.7648,65600.9676,65281.418999999994,65342.74080000001]);
+  assert.equal(r.failedWallMs,262220.8922);
+  for(const a of r.attempts) {
+    assert.equal(a.difference.field,'streaming.cpu_bytes');
+    assert.deepEqual(a.changedStreaming,['cpu_bytes']);
+    assert.equal(a.residualCPU,0);
+    assert.equal(a.delta.chargedCPU,a.delta.cpu);
+    assert.equal(a.delta.retained_cook_bytes,a.delta.cpu);
+    assert.equal(a.delta.headroom,-a.delta.cpu);
+    for(const k of ['gpu','externalGPU','chargedGPU','reservation','shape','metadata','captured','direct',
+      'idle','optional','owner','aggregateOwner','pendingConversion','pendingCook','pendingPrior','pendingSource'])
+      assert.equal(a.delta[k],0,k);
+  }
+});
+
+test('reject detached failures, missing owner evidence, duplicate costs and changed conditions',{skip:!groundRoot},()=>{
+  const dir=rejected()[1];
+  assert.throws(()=>reselectionFailures(eligible(),[dir,dir]),/profile|launch/);
+  for(const [file,mutate] of [
+    ['study',x=>x.level='L2'],['study',x=>x.ref='wrong'],['owner',x=>delete x.digest],
+    ['owner',x=>x.args.push('--other')],['match-0-initial',x=>x.d.actual++],
+    ['measurement',x=>x.completedFrames++],['measurement',x=>x.elapsed=x.readyMs],
+    ['last',x=>x.wall_time_ms++],['last',x=>x.physics.io.cpu_admission.charged_now[0]++],
+    ['last',x=>delete x.physics.pending_source_pin_bytes],['last',x=>x.random_streams.session.state++],
+    ['result',x=>x.error=null]
+  ]) {
+    const read=path=>{
+      const raw=readFileSync(path,'utf8');
+      if(path!==join(dir,file+'.json')) return raw;
+      const v=JSON.parse(raw);mutate(v);return JSON.stringify(v);
+    };
+    assert.throws(()=>reselectionFailures(eligible(),[dir],read),undefined,String(mutate));
+  }
+});
+
+test('helper combined budget distinguishes deadline, step cap and separate stall assertion',()=>{
+  const bounded='bounded ordinary walking approach exhausted';
+  assert.equal(walkingStop(bounded,2327,7200,122914),'120 s walking deadline');
+  assert.equal(walkingStop(bounded,7200,7200,119999),'step limit');
+  assert.equal(walkingStop(bounded,7200,7200,120000),'step limit reached, deadline also possible');
+  assert.equal(walkingStop('actual walking route is obstructed',405,7200,120000),'helper no-progress assertion');
+  assert.equal(walkingStop('other',405,7200,120000),'other walking failure');
+  assert.throws(()=>walkingStop(bounded,2327,7200,119999));
+  assert.throws(()=>walkingStop(bounded,2327,7200,null));
+});
+
+test('one consumed warmwest continuation ran out of wall time while moving, without arrival',
+  {skip:!groundRoot},()=>{
+    const r=auditRecovery(join(groundRoot,'warmcontrol-1797651386905'),join(groundRoot,'warmwest-1797651491056'));
+    assert.equal(r.reason,'120 s walking deadline');
+    assert(r.exhausted&&r.decision.consumed&&r.attempts===1&&!r.recovered&&!r.qualified);
+    assert.equal(r.original,'obstructed without arrival');
+    assert.equal(r.matchedThrough,164);
+    assert.equal(r.continuedThrough,2327);
+    const {progress:p,holds:h,limits:l,timingMs:t}=r;
+    assert.deepEqual([l.helperWallMs,l.steps,l.maxSteps],[122914,2327,7200]);
+    assert(Math.abs(l.simulationSeconds-2327/60)<1e-8);
+    assert.deepEqual([p.firstMove,p.lastMove.tick,p.stationaryTail,p.arrivals],[165,2327,0,0]);
+    assert.deepEqual([p.lastBatch.from,p.lastBatch.to],[2267,2327]);
+    assert(p.lastBatch.metres>5.68&&p.lastMove.metres>.099);
+    assert.equal(p.directMetres,61.84290676326594);
+    assert.equal(p.liveLineMetres,67.98105976223037);
+    assert.deepEqual(h.replay.reasons,{preparing:10});
+    assert.deepEqual(h.continuation.reasons,{preparing:7,ground:10});
+    assert.deepEqual([h.replay.count,h.continuation.count],[10,17]);
+    assert(Math.abs(h.continuation.untilNextEventMs-4030.4978)<1e-6);
+    assert.deepEqual([t.wrapperSetup,t.total,t.telemetryCost],[61911,186531.0286,null]);
+    assert(Math.abs(t.sessionToMatchedStep-10041.7367)<1e-6);
+    assert(Math.abs(t.matchedStepToRejection-113406.5548)<1e-6);
+    assert(t.lastBatchStartSinceWalk<120000&&t.lastStepSinceWalk>120000);
+    assert.equal(t.controlTotal,86192.0401);
+    assert.equal(t.controlAndStudy,t.controlTotal+t.total);
+  });

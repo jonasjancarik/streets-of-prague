@@ -1,13 +1,15 @@
 // Offline L1 recovery study. No scene commands, steering, retries or arrival credit.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {join,win32} from 'node:path';
 import {isDeepStrictEqual as same} from 'node:util';
 import {usableWalk,continuedWalkIndex} from '../rust-courier-walk.mjs';
 import {diagnoseFoot,navigationObservation,distinctFootLaunches} from './foot-checkpoint.mjs';
 import {tramProof} from './tram-checkpoint.mjs';
 import {sourceActions} from './trace.mjs';
 import {conditions} from './session.mjs';
+import {accounting} from './taxi-startup.mjs';
+import {boundaryDifference,startupMismatch} from './taxi-checkpoint.mjs';
 import {digest} from './oracle.mjs';
 
 const pin={name:'Bozděchova',point:[-4398.8,1187.7]};
@@ -303,6 +305,118 @@ export function verifyRecoveryTape(baseline,study,history) {
   return {decision:expected,matchedThrough:164,continuedThrough:frame};
 }
 
+// The helper's check() combines two limits. The no-progress assertion
+// has a separate message and its own per-waypoint best-distance counter.
+export function walkingStop(message,steps,maxSteps,wallMs) {
+  assert([steps,maxSteps,wallMs].every(x=>Number.isSafeInteger(x)&&x>=0)&&maxSteps>0);
+  if(message==='actual walking route is obstructed') return 'helper no-progress assertion';
+  if(message!=='bounded ordinary walking approach exhausted') return 'other walking failure';
+  if(steps>=maxSteps) return wallMs>=120000?'step limit reached, deadline also possible':'step limit';
+  assert(wallMs>=120000,'bounded failure without evidence of either limit');
+  return '120 s walking deadline';
+}
+
+function failedContinuation(dir,tape,proof,baseline) {
+  const {commands,batches,samples,effective,result:r}=tape;
+  const read=name=>readFileSync(join(dir,name),'utf8');
+  const json=name=>JSON.parse(read(name+'.json'));
+  const rows=name=>read(name+'.jsonl').trimEnd().split('\n').map(s=>JSON.parse(s));
+  const events=rows('trial/events'),holds=rows('trial/holds');
+  const summary=json('trial/3-courier-pilot-walk-summary'),failed=json('trial/failed-state');
+  const w=summary.courier_walk,last=w.last_control,final=samples.at(-1),n=failed.satnav;
+  const m=r.metrics,d=r.firstDivergence,end=proof.continuedThrough,cut=proof.matchedThrough;
+  assert(r.completed===false&&r.journeyExercised===false&&!r.gaps.length&&
+    d.stage==='walk'&&d.tick===end&&r.failure.includes(d.message)&&
+    r.marks[3]?.name==='courier-pilot-walk-summary'&&r.marks[3].tick===end&&
+    w.steps===end&&w.batching.steps===end&&last.steps===end&&w.step_allowance.profile==='default_courier'&&
+    w.step_allowance.max_steps===7200,'incomplete walking failure');
+  assert.deepEqual(d.command,commands.at(-1));
+  assert.deepEqual(w.goal,pin.point);
+  assert.deepEqual(n.goal,pin);
+  assert.deepEqual(n.target,{...pin,job:false});
+  assert.deepEqual(summary.satnav,n);
+  assert.deepEqual(summary.game.walker,failed.game.walker);
+  assert.deepEqual(last.after,final.actors.walker.slice(0,2));
+  assert.deepEqual(last.before,samples[end-last.count].actors.walker.slice(0,2));
+  assert.deepEqual(last.after,xy(failed.game.walker));
+  assert.deepEqual(final.rng,failed.random_streams.session);
+  assert.deepEqual(final.world.goal,pin.point);
+  assert(n.arrivals===samples[cut].world.arrivals&&final.world.arrivals===n.arrivals&&
+    n.walking&&n.shown&&n.station>=0&&n.station<=n.length&&Number.isFinite(n.length)&&
+    Math.abs(distance(last.after,pin.point)-n.pin_distance)<1e-8,'missing live remaining distance');
+  const native=failed.trams.time;
+  assert([native.world_steps,native.real_frames,failed.physics.scene.steps,failed.replay_checkpoint.world_steps,
+    m.finalTime.worldSteps,m.finalTime.realFrames,m.completedSteps,m.effectiveFrames].every(x=>x===end)&&
+    native.pending===null&&Math.abs(native.world_time-end/60)<1e-8&&
+    Math.abs(w.batching.game_elapsed_delta_s-native.world_time)<1e-8&&
+    last.clock===final.clock&&final.clock===failed.progress.clock,'different native walking time');
+
+  const actual=rows('actual-commands').filter(x=>x.cmd.op!=='walk_route');
+  const controls=rows('actual-controls');
+  assert(commands.length===m.commands&&events.length===commands.length&&actual.length===commands.length&&
+    batches.length===m.batches&&controls.length===end,'incomplete command or timing tape');
+  for(const [i,e] of events.entries()) {
+    assert(Number.isFinite(e.wall_ms)&&e.wall_ms>=(events[i-1]?.wall_ms??0)&&
+      e.op===commands[i].cmd.op&&same(actual[i].cmd,commands[i].cmd)&&e.tick===actual[i].tick&&
+      e.realFrames===actual[i].frames,'different command event '+i);
+  }
+  for(const [i,e] of effective.entries())
+    assert(same(controls[i],[e.controls,e.rng.draws,e.rng.state]),'different recorded controls '+i);
+  const retry=()=>({count:0,reasons:{},untilNextEventMs:0});
+  const replay=retry(),continuation=retry();
+  let hold=0,split;
+  for(const b of batches) {
+    const e=events[b.command];
+    assert(e.op==='step'&&e.tick===b.worldSteps&&e.completed===b.completed&&e.reason===b.reason&&
+      actual[b.command].completed===b.completed&&actual[b.command].epoch===b.epoch,'different batch timing');
+    if(b.completed&&b.worldSteps===cut) split=e.wall_ms;
+    if(b.completed) continue;
+    const h=holds[hold++],next=events[b.command+1];
+    assert(h.tick===b.worldSteps&&same(h.rng.session,b.rng)&&next.op==='step'&&
+      same(commands[b.command].cmd,commands[b.command+1].cmd),'unbound hold or retry');
+    const costs=b.offset<cut?replay:continuation;
+    costs.count++;
+    costs.reasons[b.reason]=(costs.reasons[b.reason]??0)+1;
+    costs.untilNextEventMs+=next.wall_ms-e.wall_ms;
+  }
+  assert(hold===holds.length&&hold===batches.length-end,'missing hold receipt');
+  let firstMove=null,lastMove=null;
+  for(let i=cut+1;i<=end;i++) {
+    const from=samples[i-1].actors.walker.slice(0,2),to=samples[i].actors.walker.slice(0,2);
+    if(!same(from,to)) {
+      firstMove??=i;
+      lastMove={tick:i,from,to,metres:distance(from,to)};
+    }
+  }
+  const measurement=json('measurement'),setup=json('setupTime').elapsed;
+  const walk=r.stages.find(x=>x.name==='walk').wall_ms,finalEvent=events.at(-1).wall_ms;
+  const ordered=xs=>xs.every((x,i)=>Number.isFinite(x)&&x>=(xs[i-1]??0));
+  assert(measurement.completedFrames===end&&measurement.scenario==='foot'&&
+    ordered([measurement.readyMs,setup,measurement.doneMs,measurement.elapsed])&&
+    ordered([m.setup_ms,walk,split,finalEvent,d.observed_ms,m.wall_ms])&&
+    Math.abs(m.wall_ms-m.runtime_ms-m.setup_ms)<1e-6,'inconsistent phase timing');
+  const control=JSON.parse(readFileSync(join(baseline,'measurement.json'),'utf8'));
+  assert(control.scenario==='foot'&&control.completedFrames===405&&
+    ordered([control.readyMs,control.doneMs,control.elapsed]),'missing failed control timing');
+  const batchStart=events.find(e=>e.op==='step'&&e.completed===1&&e.tick===end-last.count);
+  assert(batchStart&&batchStart.wall_ms>=walk&&batchStart.wall_ms<=finalEvent,'missing last batch boundary');
+  const reason=walkingStop(d.message,end,w.step_allowance.max_steps,w.batching.wall_ms);
+  return {reason,attempts:1,exhausted:true,decision:proof.decision,
+    progress:{firstMove,lastMove,stationaryTail:end-(lastMove?.tick??cut),directMetres:n.pin_distance,
+      liveLineMetres:n.length-n.station,station:n.station,liveLength:n.length,arrivals:n.arrivals,
+      lastBatch:{from:end-last.count,to:end,metres:distance(last.before,last.after)}},
+    limits:{helperWallMs:w.batching.wall_ms,deadlineMs:120000,steps:end,maxSteps:w.step_allowance.max_steps,
+      simulationSeconds:native.world_time},holds:{replay,continuation},
+    timingMs:{wrapperSetup:setup,ownerReady:measurement.readyMs,sessionSetup:m.setup_ms,
+      lastBatchStartSinceWalk:batchStart.wall_ms-walk,lastStepSinceWalk:finalEvent-walk,
+      controlTotal:control.elapsed,controlAndStudy:control.elapsed+measurement.elapsed,
+      sessionToWalk:walk,sessionToMatchedStep:split,walkToMatchedStep:split-walk,
+      matchedStepToLastStep:finalEvent-split,matchedStepToRejection:d.observed_ms-split,
+      sessionTotal:m.wall_ms,ownerDone:measurement.doneMs,total:measurement.elapsed,
+      teardown:measurement.elapsed-measurement.doneMs,telemetryCost:null},
+    timingLimits:'Owner and session clocks have separate origins. Retry intervals include processing and the next reply. No matched telemetry-off control.'};
+}
+
 export function auditRecovery(baseline,dir) {
   const report={diagnosticOnly:true,qualified:false,original:'unverified',recovered:false};
   try {
@@ -316,7 +430,7 @@ export function auditRecovery(baseline,dir) {
     const proof=verifyRecoveryTape(a,b,history);
     report.matchedThrough=proof.matchedThrough;
     report.continuedThrough=proof.continuedThrough;
-    assert(b.result.completed===true,'recovery journey failed');
+    if(b.result.completed===false) return {...report,...failedContinuation(dir,b,proof,baseline)};
     const recovered=diagnoseFoot(dir),original=diagnoseFoot(baseline);
     assert.equal(recovered.initial,original.initial,'different initial state');
     assert.deepEqual(recovered.preJunction,original.preJunction);
@@ -330,11 +444,100 @@ export function auditRecovery(baseline,dir) {
   }
 }
 
+// Rejected L1 map reselect attempts only. match-0-initial is a difference,
+// not a snapshot. Bind the failing last status to the runner's first ready
+// publication before using its accounting. Never launch, retry or accept.
+function startupReceipt(dir,read,reference=false) {
+  const json=name=>JSON.parse(read(join(dir,name+'.json')));
+  const owner=json('owner'),launch=json('beta-launch'),pref=json('initial-preference');
+  const measurement=json('measurement'),s=json(reference?'trial/0-initial':'last');
+  const timeline=read(join(dir,'timeline.jsonl')).trimEnd().split('\n').map(line=>JSON.parse(line));
+  const ready=timeline.find(t=>t.startup?.ready===true),bench=json('bench-ready');
+  assert(ready&&ready.label==='status'&&ready.tick===0&&ready.frame===s.frames&&
+    ready.wall===s.wall_time_ms&&ready.clock===s.progress.clock&&same(ready.startup,s.replay_startup)&&
+    same(ready.stream,s.streaming)&&(reference||ready===timeline.at(-1)),'detached gated status');
+  assert.equal(startupMismatch(s),null);
+  const h=s.replay_checkpoint,g=s.settings.graphics;
+  assert(h.start_synchronized===true&&h.world_steps===0&&h.real_frames===0&&h.pending_input===false&&
+    h.session_draws===s.random_streams.session.draws&&s.random_streams.session.seed===11&&
+    /^[a-f0-9]{64}$/.test(h.draw_order_sha256)&&s.replay_startup.target===1024&&
+    s.trams.time.world_steps===0&&s.trams.time.real_frames===0&&s.physics.scene.steps===0&&
+    s.progress.clock===133200&&g.stored.tier==='ultra'&&g.automatic.accepted==='ultra'&&
+    g.automatic.enabled===false&&g.street_distance.accepted===500,'different startup conditions');
+  assert(launch.digest===owner.digest&&launch.source.startsWith('ce295e034')&&
+    win32.basename(win32.dirname(launch.map))==='native-beta-1fc762a18d6a','wrong binary or source');
+  const args=owner.args.slice();
+  for(const flag of ['--save-dir','--test-port']) {
+    const i=args.indexOf(flag);
+    assert(i>=0&&args.lastIndexOf(flag)===i&&args[i+1],'missing launch argument '+flag);
+    if(flag==='--save-dir') {
+      assert.equal(win32.normalize(pref.dest),win32.join(args[i+1],'kv-636861726163746572.json'));
+      assert.equal(win32.basename(win32.dirname(args[i+1])),win32.basename(dir));
+    } else assert(/^\d+$/.test(args[i+1])&&+args[i+1]>0&&+args[i+1]<=65535);
+    args[i+1]='<per-launch>';
+  }
+  assert.deepEqual(measurement.initialFiles,['kv-636861726163746572.json']);
+  assert(measurement.scenario==='foot'&&s.detailed_avatar.body==='female-adult-08'&&
+    /^[a-f0-9]{64}$/.test(pref.sha),'missing initial profile');
+  const p=s.physics,m=s.streaming,ad=p.io.cpu_admission;
+  const bytes={...accounting(s),cpu:m.cpu_bytes,gpu:m.gpu_bytes,externalGPU:m.external_gpu_bytes,
+    warmed:p.warmed_cooks,reused:p.reused_cooks,owner:p.owner_record_reservation_bytes,
+    aggregateOwner:p.aggregate_owner_record_reservation_bytes,pendingConversion:p.pending_conversion_pin_bytes,
+    pendingCook:p.pending_cook_construction_reservation_bytes,pendingPrior:p.pending_prior_scene_reservation_bytes,
+    pendingSource:p.pending_source_pin_bytes};
+  assert(Object.values(bytes).every(v=>Number.isSafeInteger(v)&&v>=0),'incomplete accounting');
+  assert.deepEqual(ad.charged_now,ad.memory_plan.charged);
+  const timing={readyMs:measurement.readyMs,gatedStatusMs:ready.sec*1000,
+    doneMs:measurement.doneMs,totalMs:measurement.elapsed};
+  assert(Object.values(timing).every(Number.isFinite)&&0<=timing.readyMs&&
+    timing.readyMs<=timing.gatedStatusMs&&timing.gatedStatusMs<=timing.doneMs&&
+    timing.doneMs<=timing.totalMs,'inconsistent startup timings');
+  return {s,json,owner,measurement,bytes,timing,
+    bench:{published:bench.replay_startup.published,cpu:bench.streaming.cpu_bytes,
+      retained:bench.physics.retained_cook_bytes},
+    conditions:{args,launch,preference:pref.sha,build:s.native_build,walker:s.game.walker,
+      random:s.random_streams,checkpoint:h,publication:s.replay_startup,navigation:s.navigation,
+      colliders:p.scene.static_colliders}};
+}
+
+export function reselectionFailures(reference,dirs,read=path=>readFileSync(path,'utf8')) {
+  assert(dirs.length>0,'missing failed attempts');
+  const ref=startupReceipt(reference,read,true),manifest=ref.json('trial/manifest');
+  assert(manifest.level==='L2'&&manifest.replay===true&&manifest.pilot==='foot'&&
+    manifest.destination===pin.name&&manifest.build===ref.s.native_build.commit,'wrong reference');
+  const owners=[ref.owner];
+  const attempts=dirs.map(dir=>{
+    const v=startupReceipt(dir,read),study=v.json('study'),result=v.json('result');
+    for(const owner of owners) distinctFootLaunches(owner,v.owner);
+    owners.push(v.owner);
+    assert(study.level==='L1'&&study.method==='one map reselection on matched obstruction'&&
+      study.source==='ce295e034'&&study.qualified===false&&win32.basename(study.ref)===win32.basename(reference)&&
+      v.measurement.completedFrames===0,'not a pre-input L1 failure');
+    assert(same(ref.conditions,v.conditions),'different launch or initial world conditions');
+    const difference=boundaryDifference(ref.s,v.s);
+    assert(difference&&difference.field==='streaming.cpu_bytes','different failure stage');
+    assert.deepEqual(v.json('match-0-initial'),{d:difference},'unbound first mismatch');
+    assert(result.error?.split('\n')[0].endsWith(JSON.stringify(difference)),'missing live rejection');
+    const delta=Object.fromEntries(Object.keys(ref.bytes).map(k=>[k,v.bytes[k]-ref.bytes[k]]));
+    const changedKeys=(x,y)=>[...new Set([...Object.keys(x),...Object.keys(y)])].filter(k=>!same(x[k],y[k]));
+    return {directory:win32.basename(dir),difference,delta,bench:v.bench,timing:v.timing,
+      changedStatusGroups:changedKeys(ref.s,v.s),changedStreaming:changedKeys(ref.s.streaming,v.s.streaming),
+      changedPhysics:changedKeys(ref.s.physics,v.s.physics),
+      residualCPU:delta.cpu-delta.retained_cook_bytes};
+  });
+  return {level:'L1',diagnosticOnly:true,qualified:false,outcome:'startup rejected',cause:'unresolved',
+    cookIdentities:null,journeysExercised:0,reference:{level:'L2',bytes:ref.bytes,bench:ref.bench,
+      gatedStatusMs:ref.timing.gatedStatusMs},attempts,
+    failedWallMs:attempts.reduce((sum,v)=>sum+v.timing.totalMs,0)};
+}
+
 if(import.meta.main) {
   const args=process.argv.slice(2);
-  assert(args.length===1||(args.length===3&&args[0]==='--recovery'),
-    'expected failed directory or --recovery eligible-baseline study-directory');
-  const result=args.length===1?auditObstruction(args[0]):auditRecovery(args[1],args[2]);
+  assert(args.length===1||(args.length===3&&args[0]==='--recovery')||
+    (args.length>=3&&args[0]==='--startup'),
+    'expected failed directory, --recovery eligible-baseline study, or --startup reference failed-dir ...');
+  const result=args[0]==='--startup'?reselectionFailures(args[1],args.slice(2)):
+    args.length===1?auditObstruction(args[0]):auditRecovery(args[1],args[2]);
   console.log(JSON.stringify(result,null,2));
   process.exitCode=1; // the original journey failed
 }
