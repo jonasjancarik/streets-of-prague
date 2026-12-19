@@ -103,7 +103,7 @@ pub(super) fn retain_expansion<T>(cache:&Cache<T>,demand:&mut Vec<Demand>)->usiz
     kept
 }
 
-/// Keep already-paid collision worlds when a transient support request ends.
+/// Keep already-paid worlds when a transient support request ends.
 /// This runs only after the actual rendering, ground and actor union is final.
 /// No new job, render page, slot reservation or physics obligation is created.
 /// A subsequent request for the tile reinstates its ordinary priority.
@@ -132,17 +132,23 @@ pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>, scatt
             true
         });
     }
+    // At transfer, preserve a dispatched CPU ticket across successive probes.
+    // A published page can also keep its CPU identity while its render bytes
+    // retire through the normal queue fence. Both need the wider spare margin.
+    let transfer = scatter && cache.cpu_headroom() >= 2 * WORKER_BYTES;
     // Prefer support used in this interval to older idle rows.
     for idle in [false, true] {
         for r in cache.residents() {
             if demand.len() >= limit {
                 return;
             }
-            if r.readiness != Readiness::Collision
-                || r.payload.is_none()
-                || r.gpu_bytes != 0
-                || r.gpu_requested()
-                || !(if idle {
+            let reusable = match r.readiness {
+                Readiness::Collision => r.payload.is_some() && r.gpu_bytes == 0 && !r.gpu_requested(),
+                Readiness::Loading => transfer && !r.gpu_requested() && r.gpu_bytes == 0,
+                Readiness::Fine | Readiness::Coarse => transfer && r.payload.is_some(),
+                _ => false,
+            };
+            if !reusable || !(if idle {
                     r.priority() == IDLE
                 } else {
                     r.cpu_required()
@@ -229,10 +235,10 @@ mod tests {
         rows
     }
 
-    // An omitted loading row loses its cache identity while the dispatched
-    // job still occupies a slot. Renewing demand must reject that stale result.
+    // With only one worker of headroom an omitted loading row loses its cache
+    // identity. Renewing demand must reject the stale result.
     #[test]
-    fn omitted_scatter_currently_retires_loading_and_renewal_gets_new_ticket() {
+    fn omitted_scatter_at_one_worker_retires_loading_and_renewal_gets_new_ticket() {
         let (mut cache, old) = dispatched_scatter();
         let rows = next_scatter(&cache, false);
         assert_eq!(cache.reconcile(rows).unwrap(), vec![old]);
@@ -257,6 +263,23 @@ mod tests {
         assert!(cache.finish(replacement, Ok(((), 32))));
         assert!(cache.finish(jobs[0], Ok(((), 32))));
         assert_eq!(cache.counts().collision_ready, 2);
+    }
+
+    #[test]
+    fn two_worker_scatter_keeps_dispatched_job_across_probes_until_publication() {
+        let (mut cache, old) = dispatched_scatter();
+        cache.set_memory_limits(2 * WORKER_BYTES + 32, 128).unwrap();
+        for _ in 0..2 {
+            let rows = next_scatter(&cache, false);
+            assert_eq!(rows.len(), 2);
+            assert!(!rows[1].cpu_required && !rows[1].gpu_requested);
+            assert!(cache.reconcile(rows).unwrap().is_empty());
+            assert_eq!(cache.resident(old.tile).unwrap().readiness, Readiness::Loading);
+        }
+        assert!(cache.finish(old, Ok(((), 32))));
+        assert!(cache.reconcile([scatter_cpu(old.tile)]).unwrap().iter().all(|t| *t != old));
+        assert_eq!(cache.resident(old.tile).unwrap().ticket, old);
+        assert!(cache.requests().is_empty());
     }
 
     #[test]
@@ -311,6 +334,22 @@ mod tests {
         assert!(cache.fine_ready(ticket, 16));
         assert_eq!(cache.cpu_headroom(), WORKER_BYTES);
         (cache, ticket)
+    }
+
+    #[test]
+    fn transfer_renews_fine_support_without_releasing_gpu_before_fence() {
+        let (mut cache, old) = fine_scatter_world();
+        cache.set_memory_limits(2 * WORKER_BYTES + 32, 128).unwrap();
+        let rows = next_scatter(&cache, false);
+        assert_eq!(rows.len(), 2);
+        assert!(!rows[1].gpu_requested && !rows[1].cpu_required);
+        assert!(cache.reconcile(rows).unwrap().is_empty());
+        let fence = cache.retire_render(old).unwrap();
+        assert_eq!(fence.bytes(), 80);
+        assert_eq!(cache.counts().external_gpu_bytes, 80);
+        assert_eq!(cache.resident(old.tile).unwrap().ticket, old);
+        drop(fence);
+        assert_eq!(cache.counts().external_gpu_bytes, 0);
     }
 
     #[test]
