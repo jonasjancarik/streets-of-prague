@@ -68,7 +68,10 @@ fn ride_preserves_zoom_spring_and_cuts_only_at_the_two_station_boundaries() {
     assert_eq!(z.view_ground(5),Some(23.));
     z.cut_centre(5,[2102.,399.],Some(50.)).unwrap();
     z.advance_scene(5,Subject::Foot,[2102.,399.],[0.;2],0.,|_,_|Some(50.)).unwrap();
-    assert_eq!(z.scene_frame().unwrap().eye,[2102.,173.6,-399.+0.001]);
+    // main.ts evaluates the spring before adding camGround. The decimal
+    // literal 173.6 rounds one representable value below that JS result.
+    let eye_height = 50. + (90. + (300. - 90.) * (0.1 * 1.6));
+    assert_eq!(z.scene_frame().unwrap().eye,[2102.,eye_height,-399.+0.001]);
 }
 
 pub fn overhead_axis([x,y,z]:[f64;3])->bool {
@@ -397,6 +400,26 @@ impl State {
         }
         Ok(radius)
     }
+}
+
+#[test]
+fn paused_place_change_discards_old_street_even_before_new_ground_arrives() {
+    let mut zoom = State::default();
+    let old = [-4479.928402238271, 3188.6307090520127];
+    let new = [-3674.13, 2032.85];
+    zoom.linked_view(7, 1.25, false).unwrap();
+    zoom.advance_scene(7, Subject::Foot, old, [0.; 2], 0., |_, _| Some(23.)).unwrap();
+    zoom.rebind_player(7, old, old);
+    assert_eq!(zoom.viewpoint(7).unwrap().0, old);
+    zoom.rebind_player(7, old, new);
+    assert!(zoom.advance_scene(7, Subject::Foot, new, [0.; 2], 0., |_, _| None).is_err());
+    assert_eq!(zoom.viewpoint(7), None);
+    zoom.advance_scene(7, Subject::Foot, new, [0.; 2], 0., |x, y| {
+        ([x, y] == new).then_some(12.)
+    }).unwrap();
+    assert_eq!(zoom.viewpoint(7).unwrap().0, new);
+    assert_eq!(zoom.view_ground(7), Some(12.));
+    assert_eq!(zoom.factor(), 1.25);
 }
 
 #[test]

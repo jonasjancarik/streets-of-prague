@@ -282,6 +282,13 @@ impl App {
             stream.coverage.at(at).is_some(),
             "start place has no indexed ground"
         );
+        // The held preview has zero camera dt. Its street-page demand must
+        // start at the new spot rather than easing from the old street.
+        self.overhead_zoom.rebind_player(
+            self.scene_epoch,
+            [self.game.walker.x, self.game.walker.y],
+            at,
+        );
         self.game.walker.x = at[0];
         self.game.walker.y = at[1];
         self.game.car = sop_core::driving::Car::new(at[0] - 2., at[1] + 5., self.game.walker.h);
