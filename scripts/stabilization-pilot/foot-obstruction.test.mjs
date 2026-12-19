@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {auditObstruction,recoveryStudy} from './foot-obstruction.mjs';
+import {auditObstruction,recoveryStudy,walkGround} from './foot-obstruction.mjs';
 
 const root=process.env.SOP_R1195A;
 const pair=['footatomiccontrol-1797644749960','footatomicreplay-1797644857442'];
@@ -13,10 +13,30 @@ test('both R1195A failures have a different query but no contact proof for t163'
   assert.deepEqual(results[0],results[1]);
   const r=results[0];
   assert(!r.candidate&&!r.qualified&&r.clearance==='unknown');
+  assert.equal(r.ground.start.status,'absent');
+  assert.equal(r.ground.fresh.status,'absent');
+  assert.equal(r.obstruction.stationary,243);
   assert.match(r.reason,/preceding settled Step/);
   assert.deepEqual(r.alternative.retainedTarget,[-4470.07,1246.51]);
   assert.deepEqual(r.alternative.firstTarget,[-4496.956601047202,1270.4587135792167]);
 });
+
+// Synthetic ordered Access samples. No historical receipt is modified.
+function addGround(s) {
+  const {from,points,start_gap:d}=s.walk_route;
+  const {x,y,level}=from,z=s.game.walker_support.gz;
+  const dx=points[0][0]-x,dy=points[0][1]-y,steps=Math.ceil(d/.4);
+  const origin={level:[x,y,level,z]};
+  const probes=[origin,origin,{level:[x+.2,y,level,z]},{cell:[x+.2,y,level,z,255,true]},origin];
+  for(let i=1;i<=steps;i++) {
+    const a=x+dx*i/steps,b=y+dy*i/steps;
+    probes.push({level:[a,b,level,z]});
+    for(const delta of [0,.25,-.25]) probes.push({cell:[a-delta*dy/d,b+delta*dx/d,level,z,0,false]});
+    probes.push({fence:[a,b,0,z,false]});
+  }
+  s.walk_ground={probes,omitted:0};
+  s.walk_route.world_queries=10+steps*9;
+}
 
 // Synthetic prior reply for negative controls only. Never used by auditObstruction.
 function fixture() {
@@ -36,7 +56,11 @@ function fixture() {
   previous.random_streams.session=row.session;
   previous.replay_checkpoint.session_draws=row.session.draws;
   previous.batch.controls_draws_state[0].splice(1,2,row.session.draws,row.session.state);
-  return {current,previous,way,index:1,attempts:0};
+  const initial=JSON.parse(receipt('trial/2-courier-pilot-actual-walking-way.json'));
+  addGround(initial);
+  addGround(current);
+  way.world_queries=initial.walk_route.world_queries;
+  return {initial,current,previous,way,index:1,attempts:0};
 }
 
 test('two corroborating stationary steps allow a single study without clearance or credit',{skip:!root},()=>{
@@ -82,5 +106,72 @@ test('no repeat, detached, missing, nearest-only or unchanged route',{skip:!root
   ]) {
     const bad=structuredClone(f);change(bad);
     assert(!recoveryStudy(bad).candidate,String(change));
+  }
+});
+
+test('query roles bind the origin and separate failed candidate cells from subsequent fences',{skip:!root},()=>{
+  const {initial,current}=fixture();
+  for(const [s,role] of [[initial,'initial'],[current,'inline']]) {
+    const g=walkGround(s,role);
+    assert(g.complete&&g.finishObserved);
+    assert.deepEqual(g.firstBlocked,{index:3,position:s.walk_ground.probes[3].cell.slice(0,2),
+      level:0,height:s.game.walker_support.gz,value:255,doorstep:true,fence:null});
+    assert.equal(g.firstFence.result,false);
+    assert.equal(g.firstBlockingFence,null);
+    assert.equal(g.clearance,'unknown');
+    assert.equal(g.edge,null);
+  }
+  assert.throws(()=>walkGround(current,'initial'));
+  assert.throws(()=>walkGround(initial,'inline'));
+  current.walk_ground=initial.walk_ground;
+  assert.throws(()=>walkGround(current,'inline'),/origin/);
+});
+
+test('missing support, failed fence, stale response, omissions and malformed cells stay ineligible',{skip:!root},()=>{
+  const f=fixture();
+  for(const change of [
+    s=>delete s.walk_ground,s=>s.walk_ground.probes.pop(),s=>s.walk_ground.probes[0].level[3]=null,
+    s=>s.walk_ground.probes[3].cell[4]=0,s=>s.walk_ground.probes[3].cell[5]=1,
+    s=>s.walk_ground.probes[3].cell[2]=.5,s=>s.walk_ground.probes[3].cell[4]=256,
+    s=>s.walk_ground.probes[3]={unknown:[]},s=>s.walk_ground.probes[3].terrain=[0,0,0],
+    s=>s.walk_ground.omitted=1,s=>s.walk_ground.omitted=-1,s=>s.walk_route.world_queries++,
+    s=>s.walk_ground.probes.at(-1).fence[4]=true,s=>s.walk_ground.probes[9].fence[4]=null,
+    s=>s.walk_ground.probes[7].cell[0]++,s=>s.walk_ground.probes[6].cell[3]++,s=>s.walk_ground.probes[0].level[0]++
+  ]) {
+    const v=structuredClone(f);change(v.current);
+    assert(!recoveryStudy(v).candidate,String(change));
+  }
+  const s=f.current;
+  s.walk_ground.probes[9].fence[4]=null;
+  assert.equal(walkGround(s,'inline').firstUnknown.tag,'fence');
+  s.walk_ground.probes[9].fence[4]=true;
+  assert.equal(walkGround(s,'inline').firstBlockingFence.index,9);
+  s.walk_ground.probes.splice(4,0,{unready:[1,2]},{unloaded:[1,2,true]},{terrain:[1,2,null]});
+  s.walk_route.world_queries+=2;
+  const g=walkGround(s,'inline');
+  assert.equal(g.unknown,3);
+  assert(!g.complete);
+  while(s.walk_ground.probes.length<1024) {
+    s.walk_ground.probes.push({terrain:[1,2,3]});
+    s.walk_route.world_queries++;
+  }
+  s.walk_ground.omitted=4;
+  s.walk_route.world_queries+=6;
+  const truncated=walkGround(s,'inline');
+  assert.equal(truncated.omitted,4);
+  assert.equal(truncated.firstBlocked.index,3);
+  assert(!truncated.complete&&!recoveryStudy(f).candidate);
+  s.walk_ground.probes.push({terrain:[1,2,3]});
+  assert.throws(()=>walkGround(s,'inline'));
+});
+
+test('complete query probes never replace either frame contact ledger',{skip:!root},()=>{
+  const f=fixture();
+  for(const key of ['current','previous']) for(const change of [
+    c=>delete c.receipt,c=>delete c.mutation_records,c=>delete c.mutation_records_truncated,
+    c=>c.mutation_records_truncated=true,c=>c.events.push('PlayerPush')
+  ]) {
+    const bad=structuredClone(f);change(bad[key].crowd.person_contacts);
+    assert(!recoveryStudy(bad).candidate);
   }
 });
