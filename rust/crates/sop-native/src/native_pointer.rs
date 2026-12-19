@@ -4,7 +4,12 @@
 use crate::*;
 use crate::native_mission_hud::Handoff;
 use sop_app::mvp::PointerInput;
+use sop_app::persistence::preferences::SettingsTab;
 use sop_render::street_touch::corners::{Command as Corner, Corners};
+
+const TABS: [SettingsTab; 5] = [
+    SettingsTab::Game, SettingsTab::Display, SettingsTab::Controls, SettingsTab::Sound, SettingsTab::More,
+];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +38,12 @@ struct Target {
     witness: u64,
 }
 impl Target {
+    fn tab(self) -> Option<SettingsTab> {
+        if self.key != KeyCode::Tab || !matches!(self.panel,Panel::Pause|Panel::Audio|Panel::Settings|Panel::Help) {
+            return None;
+        }
+        TABS.get(self.item?).copied()
+    }
     // taxi.ts binds [data-pick] to pointerdown. The separate Close
     // affordance and other panels retain their validated release.
     fn taxi_pick(self) -> bool {
@@ -502,6 +513,70 @@ fn map_footer(row:usize,line:&str,col:usize)->Option<KeyCode>{
 mod panel_keys;
 
 impl App {
+    fn active_settings_tab(&self) -> Option<SettingsTab> {
+        if self.saved_games.is_open() || self.transfer.is_open() || self.transfer.busy()
+            || self.menu_loading || self.startup_pending() || self.exit_requested
+            || self.first_person_settings.is_open() || self.weather.borrow().open
+        { return None; }
+        match self.pointer_panel() {
+            Panel::Pause => Some(SettingsTab::Game),
+            Panel::Settings => Some(SettingsTab::Display),
+            Panel::Audio => Some(SettingsTab::Sound),
+            Panel::Help if self.controls_help.updates_open() => Some(SettingsTab::More),
+            Panel::Help if !self.controls_help.credits_open() && !self.controls_help.privacy_open()
+                && !self.controls_help.authors_open() && !self.controls_help.services_open() => Some(SettingsTab::Controls),
+            _ => None,
+        }
+    }
+
+    fn select_settings_tab(&mut self, tab:SettingsTab, event_loop:&ActiveEventLoop) -> Result<()> {
+        use sop_app::mvp::ControlsHelpAction as Help;
+        let Some(current) = self.active_settings_tab() else { return Ok(()) };
+        if current != tab {
+            // F1 and F10 can also open directly in the street. Return the
+            // previous pause ownership before establishing a common parent.
+            if self.controls_help.is_open() { self.controls_help_action(Help::Close)?; }
+            if self.audio_settings.is_open() { self.settings_action(AudioSettingsAction::Close)?; }
+            if self.settings_panel.is_open() {
+                self.graphics_settings.cancel_ground();
+                self.settings_panel.close();
+                self.graphics_settings.closed();
+            }
+            if !self.pause_menu.is_open() { self.pause_action(PauseMenuAction::Toggle,event_loop)?; }
+            if !self.pause_menu.is_open() { return Ok(()); }
+            self.pause_menu.pointer_focus(0);
+            self.clear_play_input();
+            self.pointer.invalidate();
+            match tab {
+                SettingsTab::Game => {}
+                SettingsTab::Display => self.settings_panel.open(),
+                SettingsTab::Sound => self.settings_action(AudioSettingsAction::Toggle)?,
+                SettingsTab::Controls => self.controls_help_action(Help::Toggle)?,
+                SettingsTab::More => {
+                    self.controls_help_action(Help::Toggle)?;
+                    self.controls_help_action(Help::Services)?;
+                    self.controls_help_action(Help::Updates)?;
+                }
+            }
+            if let Some(window)=&self.window { window.request_redraw(); }
+        }
+        if self.active_settings_tab()==Some(tab) && self.audio_preferences.settings_tab()!=tab {
+            self.audio_preferences.remember_settings_tab(tab);
+        }
+        Ok(())
+    }
+
+    pub(super) fn cycle_settings_tab(&mut self,event_loop:&ActiveEventLoop) -> bool {
+        let Some(current)=self.active_settings_tab() else { return false };
+        let Some(index)=TABS.iter().position(|&t|t==current) else {return false};
+        let backwards=self.keyboard_keys.contains(&KeyCode::ShiftLeft)||self.keyboard_keys.contains(&KeyCode::ShiftRight);
+        let next=(index+if backwards {TABS.len()-1}else{1})%TABS.len();
+        if let Err(error)=self.select_settings_tab(TABS[next],event_loop){
+            tracing::warn!(%error,"settings tab unavailable");
+        }
+        true
+    }
+
     // The host records physical keys before translating modal navigation.
     pub(super) fn panel_key(&mut self, key: KeyCode, repeat: bool) -> (KeyCode, bool) {
         use KeyCode::*;
@@ -821,7 +896,10 @@ impl App {
             return None;
         }
         let layout=actual;
-        if matches!(panel, Panel::Settings | Panel::Audio) && layout.settings_close_hit(x,y) {
+        if let Some(index)=layout.settings_tab_at(x,y) && self.active_settings_tab().is_some() {
+            return Some(Target {panel,item:Some(index),key:KeyCode::Tab,witness:layout.revision});
+        }
+        if matches!(panel, Panel::Settings | Panel::Audio | Panel::Help) && layout.settings_close_hit(x,y) {
             return Some(Target {panel,item:None,key:KeyCode::Escape,
                 witness:self.pointer_witness(panel,None)});
         }
@@ -952,6 +1030,7 @@ impl App {
         }
     }
     fn pointer_focus(&mut self, target: Target) -> bool {
+        if target.tab().is_some() { return false; }
         let Some(item) = target.item else {
             return false;
         };
@@ -1164,12 +1243,19 @@ impl App {
                     drag.moved()
                 }else{false};
                 if let Some(target) = self.pointer.release(target) && !moved {
-                    if let Some(button)=self.pointer.corners().zip(self.pointer.position)
+                    if let Some(tab)=target.tab() {
+                        self.select_settings_tab(tab,event_loop)?;
+                    } else if let Some(button)=self.pointer.corners().zip(self.pointer.position)
                         .and_then(|(c,point)|c.hit(point))
                         .filter(|&button|target==Target::corner(button,self.scene_epoch)) {
                         match button {
                             Corner::Controls=>self.controls_help_action(sop_app::mvp::ControlsHelpAction::Toggle)?,
-                            Corner::Settings=>self.pause_action(PauseMenuAction::Toggle,event_loop)?,
+                            Corner::Settings=>{
+                                self.pause_action(PauseMenuAction::Toggle,event_loop)?;
+                                if self.pause_menu.is_open() {
+                                    self.select_settings_tab(self.audio_preferences.settings_tab(),event_loop)?;
+                                }
+                            }
                             Corner::Sound=>self.toggle_street_sound(),
                             Corner::Map=>if self.map_available(){ self.pointer_key(KeyCode::KeyN,event_loop); },
                             Corner::Fullscreen=>self.toggle_fullscreen(),
@@ -1514,6 +1600,23 @@ const _: () = assert!(std::mem::size_of::<State>() <= 256);
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tab_release_requires_the_original_tab_panel_and_layout() {
+        let target=Target { panel:Panel::Audio, item:Some(1), key:KeyCode::Tab, witness:43 };
+        assert_eq!(target.tab(),Some(SettingsTab::Display));
+        for changed in [
+            Target {item:Some(0),..target},
+            Target {panel:Panel::Pause,..target},
+            Target {witness:44,..target},
+            Target {key:KeyCode::Enter,..target},
+        ] {
+            let mut state=State {pressed:Some(target),..Default::default()};
+            assert_eq!(state.release(Some(changed)),None);
+            assert_eq!(state.release(Some(target)),None);
+        }
+        assert_eq!(Target {panel:Panel::Saves,..target}.tab(),None);
+        assert_eq!(Target {item:None,..target}.tab(),None);
+    }
     #[test]
     fn help_taps_ignore_czech_conjunctions_and_empty_margins() {
         let rows = sop_app::credits::rows(sop_app::persistence::preferences::Lang::Cs);

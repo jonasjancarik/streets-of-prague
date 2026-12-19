@@ -1,5 +1,17 @@
 # Rust engine port: remaining-stage ledger
 
+## R1196 Connect the five settings tabs and reproduce the blocked foot journey (19 Dec 2026)
+
+R1195A 9dece494d 92232e0a beta-1fc762a18d6a. L2 footatomiccontrol-1797644749960 and footatomicreplay-1797644857442, junction-160/164, axes and trial/. L1 settingscapture-1797644968412 against stab-ui-beta-1797602656762 at 960×640.
+
+Negative L2 proof, zero arrivals. Independent --failed validator 87f5ce420 confirmed the same 425 commands, 405 effective frames and 10 holds in both attempts. Setup/total 74.168/96.914 and 64.392/87.037 s (183.951 s combined). Settled t160 with 203751 draws. First dual-axis block t163. Inline t164 query returns west via −4496.9566,1270.4587 on the same publication while retained east line remains reached, station 4.459. Stationary through t405. No claim that the query replaces player guidance. Connector and movement cause open.
+
+Native before captures show list menus instead of the five Source tabs. R1196 adds localized Game, Display, Controls, Sound, More links on the corresponding native panels, measured pointer and touch hits, Ctrl+Tab cycling and toolbar reopening with settingsTab. More opens the existing version panel without a web request. Existing native rows remain, wider layout, accessibility, motion and control parity unqualified.
+
+L1 before captures in English and Czech show 100→150→155→150% Engine volume, persisted settings and return to unpaused gameplay. Silent script, no live output or radio credit. Recheck hit regions, switching, resume and saved selection on the new executable.
+
+Native input and panel tests 37/37, render pause tests 3/3, navigation 16/16 through d55b6a996 and offline pilot 120/120 passed. Production native clippy and shared wasm check passed.
+
 ## R1195 Bind a fresh walking query to a completed frame and verify T15 reload (19 Dec 2026)
 
 R1194A f71639518 5ecb9150 beta-1fc762a18d6a L2 tramreloadcontrol-1797640352491, tramreloadreplay-1797641681206 and -1797642130989, footjunctioncontrol-1797643405962 and footjunctionreplay-1797643509531. See audit.jsonl, trial/, reload-boundary.json, junction-164*.json.

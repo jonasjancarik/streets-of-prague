@@ -8941,6 +8941,10 @@ impl App {
             }
             return;
         }
+        if !from_pad && key==KeyCode::Tab && state==ElementState::Pressed
+            && (self.keyboard_keys.contains(&KeyCode::ControlLeft)||self.keyboard_keys.contains(&KeyCode::ControlRight))
+            && (repeat || self.cycle_settings_tab(event_loop))
+        { return; }
         let (key, repeat) = if !from_pad && !held_elsewhere && state == ElementState::Pressed {
             self.panel_key(key, repeat)
         } else {

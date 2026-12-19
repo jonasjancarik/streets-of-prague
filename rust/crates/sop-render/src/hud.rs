@@ -148,7 +148,8 @@ impl HudLayout {
             return Some((4,3));
         }
         let row=if self.offer_dock.is_some() || self.board.is_some() || self.pause.is_some(){
-            (0..usize::from(self.rows)).find(|&r|self.row_rect(r).is_some_and(|[_,a,_,b]|y>=a&&y<b))?
+            (0..usize::from(self.rows)).find(|&r|self.row_rect(r).is_some_and(|[l,a,right,b]|
+                y>=a && y<b && x>=l && x<right))?
         }else{((y-top)/(10.*s)).floor() as usize};
         let [left,top,right,bottom]=self.row_rect(row)?;
         if x<left || x>=right || y<top || y>=bottom {return None;}
@@ -410,7 +411,7 @@ impl State {
         }
         self.dock=plan.dock;
         self.board=None;
-        self.pause=if placement.is_none() && self.start.is_none() && bars==0. && plan.vertices+360<=MAX_VERTICES {pause::Panel::fit(lines,width,height)} else {None};
+        self.pause=if placement.is_none() && self.start.is_none() && bars==0. && plan.vertices+1536<=MAX_VERTICES {pause::Panel::fit(lines,width,height)} else {None};
         if let Some(cs)=self.start && let Some(note)=beta::Note::fit(lines,width,height) {
             self.vertices.clear();
             start::wordmark(&mut self.vertices,width,height,cs,self.entrance);

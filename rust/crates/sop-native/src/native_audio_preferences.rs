@@ -331,6 +331,13 @@ where
     pub fn minimap(&self) -> bool {
         self.prefs.minimap
     }
+    pub fn settings_tab(&self) -> sop_app::persistence::preferences::SettingsTab {
+        self.prefs.tab
+    }
+    pub fn remember_settings_tab(&mut self, tab:sop_app::persistence::preferences::SettingsTab) -> Persistence {
+        let outcome=self.prefs.edit(PreferenceEdit::Tab(tab),&mut self.store);
+        self.persistence(outcome)
+    }
     pub fn tunnel_view(&self)->sop_core::source_cutaway::Mode{self.prefs.tunnel_view}
     pub fn set_tunnel_view(&mut self,mode:sop_core::source_cutaway::Mode)->Persistence{
         let outcome=self.prefs.edit(PreferenceEdit::TunnelView(mode),&mut self.store);self.persistence(outcome)

@@ -9,10 +9,13 @@ pub struct Panel {
     width: f32,
     height: f32,
     kind: Kind,
+    cs: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind { Game, Display, Audio }
+enum Kind { Game, Display, Controls, Audio, More }
+
+const TABS: [Kind;5] = [Kind::Game, Kind::Display, Kind::Controls, Kind::Audio, Kind::More];
 
 impl Panel {
     pub(super) fn game(self) -> bool { self.kind == Kind::Game }
@@ -21,6 +24,7 @@ impl Panel {
             Kind::Game => (4..=12).contains(&row),
             Kind::Display => (3..=11).contains(&row),
             Kind::Audio => (3..=10).contains(&row),
+            Kind::Controls | Kind::More => false,
         }
     }
     pub(super) fn fit(lines: &[impl AsRef<str>], w:u32, h:u32) -> Option<Self> {
@@ -29,12 +33,15 @@ impl Panel {
         let kind = match (lines.len(), title) {
             (16, "GAME PAUSED" | "Hra pozastavena") => Kind::Game,
             (14, "SOUND SETTINGS - GAME PAUSED" | "Nastavení zvuku - hra pozastavena") => Kind::Audio,
+            (15, s) if s.starts_with("KEYBOARD CONTROLS - ") || s.starts_with("OVLÁDÁNÍ KLÁVESNICÍ - ") => Kind::Controls,
+            (15, "PUBLISHED GAME VERSION" | "VERZE ZVEŘEJNĚNÉ HRY") => Kind::More,
             (15, s) if matches!(s.split(" | ").next(), Some("SETTINGS - GAME PAUSED" | "Nastavení - hra pozastavena")) => Kind::Display,
             _ => return None,
         };
         let width=(w-32).min(460) as f32;
         let height=(h-32).min(620) as f32;
-        Some(Self {left:(w as f32-width)*0.5,top:(h as f32-height)*0.5,width,height,kind})
+        let cs = ["Hra ", "Nastavení", "OVLÁDÁNÍ", "VERZE "].iter().any(|prefix| title.starts_with(prefix));
+        Some(Self {left:(w as f32-width)*0.5,top:(h as f32-height)*0.5,width,height,kind,cs})
     }
     pub(super) fn bounds(self)->[f32;4] {
         [self.left,self.top,self.left+self.width,self.top+self.height]
@@ -48,12 +55,23 @@ impl Panel {
         (l..l+w).contains(&x) && (t..t+h).contains(&y)
     }
     pub(super) fn row(self, i:usize)->[f64;4] {
+        let left=self.left+25.;
+        let right=self.left+self.width-20.;
+        if i==0 {return [left,self.top+10.,right,self.top+42.].map(f64::from);}
+        if matches!(self.kind,Kind::Controls|Kind::More) {
+            let step=(self.height-106.)/14.;
+            let y=self.top+94.+(i-1) as f32*step;
+            return [left,y,right,y+step].map(f64::from);
+        }
+        if i==1 || i==2 {
+            let split=left+(right-left)*if self.game(){0.34}else{0.65};
+            let (x,r)=if i==1 {(left,split-5.)}else{(split,right)};
+            return [x,self.top+42.,r,self.top+59.].map(f64::from);
+        }
         if !self.game() {
             let count = if self.kind==Kind::Audio {8} else {9};
             let step=((self.height-182.)/count as f32).min(46.);
             let (y,h)=match i {
-                0=>(12.,34.),
-                1..=2=>(48.+(i-1) as f32*20.,20.),
                 i if self.button(i)=>(94.+(i-3) as f32*step,step-4.),
                 _=>(self.height-78.+(i-3-count) as f32*20.,20.),
             };
@@ -61,11 +79,28 @@ impl Panel {
         }
         let step=((self.height-196.)/9.).min(37.);
         let (y,h)=match i {
-            0=>(12.,34.),1..=3=>(48.+(i-1) as f32*18.,18.),
+            3=>(88.,18.),
             4..=12=>(106.+(i-4) as f32*step,step-4.),
             _=>(self.height-78.+(i-13) as f32*20.,20.),
         };
         [self.left+25.,self.top+y,self.left+self.width-20.,self.top+y+h].map(f64::from)
+    }
+    // settings.ts uses five flex buttons. Distribute the space remaining
+    // after measuring the translated labels, using the same boxes for hits.
+    fn tabs(self) -> [(&'static str,Font,[f32;4]);5] {
+        let labels=if self.cs {["Hra","Obraz","Ovládání","Zvuk","Další"]}
+            else {["Game","Display","Controls","Sound","More"]};
+        let width=self.width-45.;
+        let measure=|font:Font| labels.iter().map(|s|font.width(s)).sum::<f32>();
+        let font=Font::chip(17_f32.min((width-40.)/measure(Font::chip(1.)).max(1.)));
+        let extra=(width-measure(font))/5.;
+        let mut x=self.left+25.;
+        labels.map(|label|{
+            let w=font.width(label)+extra;
+            let rect=[x,self.top+59.,w,29.];
+            x+=w;
+            (label,font,rect)
+        })
     }
     pub(super) fn paint(self,out:&mut Vec<Vertex>,extent:(u32,u32),lines:&[impl AsRef<str>],
         advances:&mut [[u8;MAX_COLUMNS];MAX_ROWS]) {
@@ -79,6 +114,13 @@ impl Panel {
         let [cx,cy,cw,_]=self.close();
         let close=Font::body(26.,false);
         p.text("×",close,cx+(cw-close.width("×"))*0.5,cy+22.,INK);
+        p.rect([self.left+25.,self.top+87.,self.width-45.,1.],INK,0.2);
+        for (i,(label,font,[x,y,w,h])) in self.tabs().into_iter().enumerate() {
+            let active=self.kind==TABS[i];
+            if active { p.rect([x,y+h-3.,w,3.],edge,1.); }
+            p.text(label,font,x+(w-font.width(label))*0.5,y+20.,
+                if active {INK} else {[0.33,0.29,0.25]});
+        }
         for (i,line) in lines.iter().enumerate() {
             let text=line.as_ref();
             advances[i].fill(0);
@@ -98,9 +140,9 @@ impl Panel {
                 option_row(&mut p, [x,y,r,b], text, selected, &mut advances[i]);
                 continue;
             }
-            let display=i==0 || i==1 || button;
+            let display=i==0 || (i==1 && !matches!(self.kind,Kind::Controls|Kind::More)) || button;
             let face=|size|if button {Font::chip(size)}else if display {Font::display(size)}else{Font::body(size,false)};
-            let target=match i {0=>30.,1=>17.,4..=12=>16.,_=>13.};
+            let target=if i==0 {30.} else if button {16.} else if display {15.} else {13.};
             let label=if button {text.trim_start_matches(" - ").trim_start()}else{text};
             let indent=if button {12.}else{0.};
             let right=if i==0 {cx-4.}else{r};
@@ -125,6 +167,10 @@ fn track([x,y,r,b]: [f32;4]) -> [f32;4] {
 }
 
 impl super::HudLayout {
+    pub fn settings_tab_at(&self,x:f64,y:f64)->Option<usize>{
+        self.pause?.tabs().into_iter().position(|(_,_,[l,t,w,h])|
+            (f64::from(l)..f64::from(l+w)).contains(&x) && (f64::from(t)..f64::from(t+h)).contains(&y))
+    }
     /// Caller identifies volume controls from the live mixer. Scrolling can put either a
     /// switch or a volume on the same display row.
     pub fn mixer_track(&self, row: usize, volume: bool) -> Option<[f64;4]> {
@@ -203,6 +249,42 @@ fn option_row(p:&mut Painter<'_>, [x,y,r,b]:[f32;4], text:&str, selected:bool,
         }
     } else {
         advances[..text.chars().count()].fill(1);
+    }
+}
+
+#[test]
+fn bilingual_tab_hits_follow_the_measured_labels_and_exclude_menu_rows() {
+    let mut state=super::State::new();
+    for (count,title,kind) in [
+        (16,"GAME PAUSED",Kind::Game),
+        (15,"Nastavení - hra pozastavena",Kind::Display),
+        (14,"SOUND SETTINGS - GAME PAUSED",Kind::Audio),
+        (15,"OVLÁDÁNÍ KLÁVESNICÍ - PĚŠKY",Kind::Controls),
+        (15,"PUBLISHED GAME VERSION",Kind::More),
+    ] {
+        let mut rows=vec![String::new();count];
+        rows[0]=title.into();
+        rows[1]="State".into();
+        rows[2]="Notice".into();
+        for (w,h) in [(360,450),(960,640),(1920,1080)] {
+            state.update(&rows,w,h).unwrap();
+            let layout=state.layout().unwrap();
+            let panel=layout.pause.unwrap();
+            assert_eq!(panel.kind,kind);
+            for (i,(label,font,[x,y,width,height])) in panel.tabs().into_iter().enumerate() {
+                assert!(font.width(label)+7. <= width);
+                let mid=f64::from(y+height*0.5);
+                for pos in [x+0.5,x+width-0.5] {
+                    assert_eq!(layout.settings_tab_at(f64::from(pos),mid),Some(i));
+                    assert_eq!(layout.cell_at(f64::from(pos),mid),None);
+                }
+            }
+            for i in [1,2] {
+                let [x,y,_,b]=layout.row_rect(i).unwrap();
+                assert_eq!(layout.cell_at(x+1.,(y+b)/2.).unwrap().0,i);
+            }
+            assert_eq!(layout.settings_tab_at(f64::NAN,0.),None);
+        }
     }
 }
 
