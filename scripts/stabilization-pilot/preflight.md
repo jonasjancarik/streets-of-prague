@@ -13,97 +13,163 @@ and `bench-junction-monitor.mjs` sources inspected for this handoff. Their
 stage capture logic agrees. Archive the actual sources and hashes for each
 new pair. Historical receipts may predate those sources.
 
-## Integration priorities
+## Passive integration for both roles
 
-Stage names denote full `bench-<name>.json` observations in each
-attempt directory. The monitor writes these from `record(cmd,s)` immediately
-after the wrapper’s `ownedCommand`. The offline adapters read and validate
-them. Missing stages stay unverified.
+Use the adapters through `f04aa6ad2` with the pinned TypeScript and beta
+above. Native `9bfcc58e2` exposes the R1204 live `satnav.nearest_path`
+field added in `aa33b8fde` and the controls trace, but lacks a wallet
+journal. Verify the frozen binary independently. These imports
+are relative to a monitor directly under `.codex-attachments/`.
 
-### 1. Zipp passenger trip needs native payment evidence
+```js
+import { tramObservations } from '../scripts/stabilization-pilot/tram-observations.mjs';
+import { walletObservations } from '../scripts/stabilization-pilot/wallet-observations.mjs';
+import { footDecisionWindow } from '../scripts/stabilization-pilot/foot-observations.mjs';
+```
 
-The monitor emits `called`, `kerb`, `approach`, `seated`, `choice`,
-`terminal`, `exit` and `walk` when observed. Neither role emits
-`bench-wallet.json`. All five reported Platnéřská completions lack it.
-On `49d987a06`, controls and RNG alone cannot prove each transaction.
-The `platner2` pair also differed in initial scene and instrumentation hash.
+1. Construct one monitor per attempt before launch. Keep its monotone
+   `performance.now()` origin. Call `record(cmd,s)` once per immutable
+   `ownedCommand` reply. The first ready status sets `readyMs`. Insert
+   passive collection after that guard, before the progress/game filter.
+   Keep the existing `capture(name,s)` for full `bench-<name>.json` files.
+2. Keep `commands` in `actual-commands.jsonl` order, including all
+   `step` and `pad_step` attempts with zero completions. Preserve
+   `{cmd,at,epoch,tick,frames,completed}` where `at` is elapsed ms,
+   `tick` is world steps and `frames` is external real frames. The monitors
+   omit `status` and `capture` from this tape. Keep their callback order
+   separately if needed to establish uninterrupted observation.
+3. Enable opt-in `--test-replay-trace`. Append each completed
+   `batch.controls_draws_state` tuple `[controls,draws,state]` once to
+   `actual-controls.jsonl` (`tape`). Record session `{seed,draws,state}`,
+   `trams.time.{real_frames,world_steps,pending}`, scene epoch, physics
+   steps and actual hold/owner evidence required by [inspectBatch](trace.mjs).
+   A partially completed reply may include RNG from the next pending
+   frame. Never replace a completed tuple with status RNG.
+4. Call `done()` at the final successful assertion and `end()` on teardown.
+   Setup is `readyMs`, journey is `doneMs - readyMs` and wall cost is
+   outer `result.elapsed`, all in ms. Retain every failed or excluded
+   attempt, raw replies, partial tapes, first divergence, outcome and
+   cause separately. Keep missing times unknown. Include retries in total
+   cost. Record the first differing state, input, time and evidence path
+   against `ce295e034` or matched replay, and which gates actually ran. Never backfill stages, run successful `adapt` on a failure or
+   infer speed from simulation ticks.
 
-- Record actual wallet mutations in `money.rs` at the balance changes in
-  `Wallet::take_with` and `give_with`, including the taxi debit from
-  `native_taxi.rs`. Under opt-in tracing, attach ordered changes and state
-  to each completed external frame alongside `controls_draws_state` in
-  `main.rs::scripted_steps`. Preserve all internal world steps in order.
-  A final batch balance cannot reveal a refund and recharge.
-- In the monitor’s step and pad-step branch, retain one row per completed
-  frame from 1 through `walk`. Write the array once as `bench-wallet.json`.
-  [paymentHistory](benchmark.mjs) needs
-  `{frame,epoch,tick,rng,money,phase,destination,metres,id,changes}`.
-  Use actual world tick, session RNG, cab slot/generation or null, and
-  `changes: []` only for observed quiet frames. Zero-completion holds stay
-  on the command tape. Keep the wallet file beside the receipt after adapt.
-- Match the pickup edge/station, same cab, destination 0 and final approach.
-  The last Riding step and automatic Off step must be adjacent, one world
-  tick apart, with a neutral single 1/60 s exit step. Require one
-  `{kind:"taxi",delta:-paid}` and unchanged balance for at least 120 more
-  frames. In `src/taxi.ts`, Zipp charges `round((45 + 24 * metres/1000)/5)*5`
-  Kč. Accident `leave(false)`, cancellation and manual exit cannot qualify.
+### 1. Zipp passenger trip requires native mutation evidence
 
-### 2. Manual T15 needs monitor transitions
+The monitor conditionally saves eight snapshots. Read them as `stages`
+keyed by `called`, `kerb`, `approach`, `seated`, `choice`, `terminal`,
+`exit` and `walk`. All five reported Platnéřská completions lack
+`bench-wallet.json`. The `platner2` pair also differed in starting scene
+and instrumentation hash.
 
-The monitor emits `driver`, `active`, `saved` and `reloaded` conditionally.
-R1180A tram3 original has all four but lacks the following observations.
-Extend the tram branch of `record` for both roles using returned states.
+The [wallet adapter](wallet-observations.mjs) proposes an offline format.
+Integration must first observe actual writes in `money.rs` at
+`Wallet::take_with` and `give_with`, including `native_taxi.rs` debits.
+At the settled frame-zero `initial` status retain the wallet owner's
+cumulative write count `sequence`, independent of journal serialization.
 
-- Save `boardable` from the last settled T15 step before `interact` and
-  `passenger` from the ridden, non-driving step before `tram/takeover`.
-  Bind the same vehicle, numeric line index, driver and mission run through
-  `mission/job` and five manual `tram/doors` commands.
-- Capture `open-1` through `open-5` on completed steps with both passenger
-  doors and shift open. Capture `stop-1` through `stop-5` on settled closures
-  at those same stops. Preserve manual throttle between stops. If a batch
-  hides an entire wave, the missing transition remains unverified.
-  `src/jobs.ts` and `src/missions.ts::serve` award 60 + 6 × (on + off) Kč
-  per credited closure with a 240 s limit. The benchmark requires five
-  distinct names, the same passenger counts and exact payout.
-- After the fifth payout verify a new committed `hand:2` save. Capture
-  `confirming` after the first `saved_games/activate` selects that slot,
-  before the second confirms. Require epoch +1, restored clock, wallet,
-  counters and released vehicle. Keep the slot-only save acknowledgement
-  and both activations on the command tape. No additional completed input
-  after save is supported by this adapter.
+- In `main.rs::scripted_steps` sample each completed external frame as
+  `{frame,epoch,tick,rng,money,phase,destination,metres,id,sequence,changes}`.
+  Use the actual taxi phase, cab `{slot,generation}` or null, session RNG
+  and ordered `{kind,delta}` writes since the preceding sample across all
+  internal steps. Only an observed quiet interval yields `[]`.
+- Retain one `{index,cmd,s,frames,tail}` per step or pad attempt through
+  `walk`. Use the zero-based command tape index, actual reply `s`, ordered
+  frame array and `tail: {sequence,changes}` through reply status. Include
+  writes between attempts and on holds. The adapter carries these into
+  the next completion. No outstanding writes or pending frame may remain.
 
-L2 `trial/door-times.json` records pre-door times only. R1209A
-`tramreloadcontrol-1797666841587` retained both but missed the reload
-deadline while unfocused. Keep that failure separate from paired timing.
+```js
+// Offline, after successful completion and before adapt, using the monitor's save convention.
+const {history} = walletObservations({initial,sequence,commands,tape,stages,route}, attempts);
+// Persist history as bench-wallet.json once in the new attempt directory.
+```
 
-### 3. Foot arrival needs two observable final steps
+[Payment verification](benchmark.mjs) requires the same cab and pickup,
+destination 0, adjacent terminal Riding and automatic Off steps one world
+tick apart, neutral single 1/60 s exit, one taxi debit and at least 120
+stable frames. Zipp charges `round((45 + 24 * metres/1000)/5)*5` Kč in
+`src/taxi.ts`. Manual exit, cancellation and accident `leave(false)` cannot qualify.
 
-The current monitor emits `selected`, `walking`, `arrival` and conditionally
-`previous`. All six reported R1180A foot2–4 endpoints ended in six-frame
-batches, lack `previous` and differ in initial scene across roles. The
-current monitor alone cannot recover an interior frame.
+### 2. Manual T15 requires returned transitions
 
-At the wrapper’s `step(input,count)` boundary, expose consecutive single
-1/60 s steps on final approach in both roles under the same frozen protocol.
-Preserve every input, hold and deadline. Check `record` receives
-the two settled replies with no intervening command. Keep live satnav goal,
-revision, plans, station, length, reached and nearest-path flag on the prior
-step. Keep `batch.post_tick_foot_probes`, RNG, controls and the cleared
-`picked` arrival on the next step. `src/satnav.ts` requires distance < 7 m
-and either distance < 2.5 m or reached with remaining length < 12 m.
-A nearest-footpath notice or fresh helper route cannot supply this proof.
-Foot timing also requires identical effective tapes and decisions.
+```js
+// Once per tram attempt, in monitor scope
+const tram = tramObservations();
+// Inside record(cmd,s), including status and the slot-only save acknowledgement
+const sample = tram.record(cmd,s);
+if (sample) capture(sample.name,sample.state);
+// At teardown retain tram.report() and exclude any issue or missing observation.
+```
+
+Keep existing `driver`, `active`, `saved` and `reloaded` captures. The
+collector returns earlier settled steps for `boardable` at `interact` and
+`passenger` at `tram/takeover`. Bind the same T15, line, driver and
+`mission/job` run. Each manual `tram/doors` needs a completed `open-1` …
+`open-5` step with passenger and shift doors open, then a settled
+`stop-1` … `stop-5` closure at that stop. Keep the actual throttle and
+passenger counts. Five distinct closures earn 60 + 6 × (on + off) Kč
+each under the 240 s limit in `src/jobs.ts` and `src/missions.ts::serve`.
+
+Require the exact payout, a new committed `hand:2` save, `confirming`
+on or after the first `saved_games/activate` before the second activation,
+then epoch +1 with restored clock, wallet, counters and released vehicle.
+No completed input after save is supported. R1180A tram3 original lacks
+the supplemental samples. R1209A `tramreloadcontrol-1797666841587`
+retained boarding and passenger steps but lacks observed opens and missed
+the reload deadline while unfocused. Its L2 door timestamps prove neither
+open waves nor paired timings.
+
+### 3. Foot arrival still lacks a demonstrated unchanged baseline
+
+Keep `selected`, `walking`, `previous` and `arrival` from actual callbacks.
+The monitor only retains a previous settled single step with a live goal.
+Read those last two files as `previous` and `arrival` after the attempt.
+
+```js
+const windowReport = footDecisionWindow(commands,tape,previous,arrival);
+```
+
+`framesAdjacent` describes two checked frame samples. A recorded hold or
+status between them prevents `adjacent` and `observable` even when the
+frame numbers are consecutive. The current monitor omits status reads
+from the tape, so inspect callback order before claiming no intervening
+read. Never drop commands to force adjacency. A hold before both samples
+does not by itself invalidate them. Require two consecutive settled
+`step` commands, each requested and completed once at 1/60 s, with no
+pending input, matching controls, RNG, ticks, epoch, physics and clock.
+Keep live goal, station, length, reached, plans, revision and nearest-path
+flag before arrival, then `batch.post_tick_foot_probes` and cleared
+`picked` event. Always run `adapt` for the actual journey checks.
+`src/satnav.ts` requires distance < 7 m and either distance < 2.5 m or
+reached with remaining length < 12 m. A helper route cannot supply that
+decision. Paired foot timing also needs identical effective tapes and decisions.
+
+All six R1180A foot2–4 endpoints completed six frames in the final batch,
+lack the interior snapshot and probe, and differ in initial scene across
+roles. R1198A t163–164 demonstrates adjacency only, before live
+`nearest_path` and without arrival. The unchanged helper
+`walkingCruiseSteps` can request one step but allows up to six near the
+goal. No verified procedure yet yields both required samples in both
+roles on this route. Keep batching unchanged and exclude hidden decisions.
 
 ## Offline checks
 
-Run Node 24 from the repository root against finished files only. Audit
+Run Node 24 from the repository root against finished files only. Set
+`$receipts` to the archive root if it lives outside this checkout. The
+first command group exercises all three adapters and preflight. Audit
 recomputes retained evidence with sibling `-inputs.json` preimages. It
 cannot establish a historical lock or authenticate the deployed map.
 
 ```powershell
-$tool = 'scripts/stabilization-pilot/preflight.mjs'
-$env:SOP_R1180A = (Resolve-Path '.codex-attachments/r1180a-playable-batch').Path
-node --test --test-concurrency=1 scripts/stabilization-pilot/preflight.test.mjs scripts/stabilization-pilot/benchmark.test.mjs
+$pilot = 'scripts/stabilization-pilot'
+$tool = "$pilot/preflight.mjs"
+$receipts = (Resolve-Path '.codex-attachments').Path
+$env:SOP_R1180A = (Resolve-Path "$receipts/r1180a-playable-batch").Path
+$env:SOP_R1198A = (Resolve-Path "$receipts/r1198a-playable-batch").Path
+$env:SOP_R1209A = (Resolve-Path "$receipts/r1209a-playable-batch").Path
+node --test --test-concurrency=1 "$pilot/wallet-observations.test.mjs" "$pilot/tram-observations.test.mjs" "$pilot/foot-observations.test.mjs" "$pilot/preflight.test.mjs"
+if ($LASTEXITCODE) { throw 'Passive adapter smoke failed' }
 node $tool audit "$env:SOP_R1180A/measurement-1797624938095/plan.json" foot4
 node $tool audit "$env:SOP_R1180A/measurement-1797624938095/plan.json" platner2
 ```
