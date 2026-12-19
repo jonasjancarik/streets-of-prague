@@ -156,7 +156,8 @@ pub(super) fn paint(
     data: DepartureBadges,
 ) -> Option<Panel> {
     let [day, hour, minute] = data.time?;
-    if extent.0 < 520 || lines.len() < 4 {
+    // The 312px card starts at x=16 and its shadow ends at x=332.
+    if extent.0 < 332 || lines.len() < 4 {
         return None;
     }
     let header = usize::from(!lines[0].as_ref().starts_with("TAXI   "));
@@ -405,4 +406,42 @@ fn taxi_buttons_follow_wrapped_and_reflowed_rows() {
         assert_eq!(layout.cell_at((l+r)/2., (t+b)/2.), Some((row, col)));
     }
     assert_eq!(layout.span_rect(4, 25, 30), None);
+}
+
+#[test]
+fn portrait_firm_buttons_keep_close_and_wrapped_row_targets() {
+    for (width, height) in [(360, 640), (480, 800), (960, 640)] {
+        for (first, close) in [
+            ("TAXI   10,000 Kč    UP/DOWN   SPACE    T Close", "Close"),
+            ("TAXI   10 000 Kč    D-PAD   A    VIEW Zavřít", "Zavřít"),
+            ("TAXI   10 000 Kč    Vyber taxi    Zavřít", "Zavřít"),
+        ] {
+            let digit = first.contains("SPACE");
+            let rows = [
+                first,
+                if digit { "  1  Street taxi   60 Kč + 36 Kč/km" }
+                else { ">    Pouliční taxi   60 Kč + 36 Kč/km" },
+                if digit { "  2  Zipp   45 Kč + 24 Kč/km" }
+                else { "     Zipp   45 Kč + 24 Kč/km" },
+                if digit { "  3  Hopla   40 Kč + 26 Kč/km" }
+                else { "     Hopla   40 Kč + 26 Kč/km" },
+            ];
+            let mut hud = super::State::new();
+            hud.stage_departures(DepartureBadges::taxi().clock(2, 13, 45).for_rows(4));
+            hud.update_gameplay("Václavské náměstí", &rows, width, height, true).unwrap();
+            let layout = hud.layout().unwrap();
+            assert!(matches!(layout.board, Some(super::board::Board::Taxi(_))));
+            let col = first.strip_suffix(close).unwrap().chars().count();
+            let [l,t,r,b] = layout.span_rect(1, col, col + 1).unwrap();
+            assert_eq!(layout.cell_at((l+r)/2., (t+b)/2.), Some((1, col)));
+            assert_eq!(layout.span_rect(1, 0, col), None);
+            for row in 2..=4 {
+                let [l,t,r,b] = layout.span_rect(row, 0, 1).unwrap();
+                assert!(r <= f64::from(width) && b <= f64::from(height));
+                assert_eq!(layout.cell_at(l, t), Some((row, 0)));
+                assert_eq!(layout.cell_at(r-1., b-1.), Some((row, 0)));
+                assert_eq!(layout.cell_at(r, t), None);
+            }
+        }
+    }
 }
