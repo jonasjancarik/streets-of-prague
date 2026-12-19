@@ -1,13 +1,13 @@
 // Frozen Anděl → Bozděchova receipts. No player commands or checkpoint reconstruction.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {readFileSync,realpathSync} from 'node:fs';
+import {join,win32} from 'node:path';
 import {isDeepStrictEqual as same} from 'node:util';
-import {boundary,checkArrival,digest,map,source,unresolved} from './oracle.mjs';
-import {startupMismatch} from './taxi-checkpoint.mjs';
+import {version,boundary,checkArrival,digest,map,source,unresolved} from './oracle.mjs';
+import {differentField,startupMismatch} from './taxi-checkpoint.mjs';
 import {tramProof} from './tram-checkpoint.mjs';
 import {conditions,routeRecord,validate} from './session.mjs';
-import {sourceActions} from './trace.mjs';
+import {traceVersion,sourceActions} from './trace.mjs';
 import {verifySession} from '../rust-replay-checkpoint.mjs';
 
 const pin={name:'Bozděchova',point:[-4398.8,1187.7]};
@@ -84,6 +84,41 @@ export function freshRoute(s,response) {
   assert.deepEqual(xy(route.goal),pin.point);
   return {tick:164,revision:route.revision,from:xy(route.from),first:route.points[0],
     reached:route.reached,nearest:route.nearest_path,digest:digest(route)};
+}
+
+// The native observer appends a query to the completed Step itself. Both files
+// must contain that same reply. A separate WalkRoute command is a different proof.
+export function junctionQuery(s,response,tape,before,actual,args,retained) {
+  const atQuery=settled(s,164,tape);
+  const n=livePin(s,before);
+  assert.equal(n.revision,retained.revision,'retained revision changed');
+  const steps=actual.filter(x=>x.cmd.op==='step'&&x.completed===1&&x.tick===164);
+  const [step]=steps;
+  assert(steps.length===1&&step.frames===164&&step.epoch===tape.epoch,'missing unique t164 step');
+  assert.deepEqual(step.cmd,tape.commands[atQuery.command].cmd);
+  const queries=actual.filter(x=>x.diagnostic==='junction-164-fresh');
+  assert(!actual.some(x=>x.tick===164&&x.cmd.op==='walk_route'&&!queries.includes(x)),
+    'extra t164 route command');
+  const flag='--test-walk-query-step';
+  const options=args.filter(x=>x===flag||x.startsWith(flag+'='));
+  if(options.length) {
+    assert.deepEqual(options,[flag]);
+    assert.equal(args[args.indexOf(flag)+1],'164','wrong observer step');
+    assert(!queries.length,'duplicate explicit diagnostic');
+    assert.deepEqual(s.replay_walk_query,{world_steps:164,epoch:tape.epoch,x:pin.point[0],y:pin.point[1]});
+    assert(same(s,response),'detached t164 response');
+    assert(s.walk_route&&Number.isFinite(s.walk_route.length)&&s.walk_route.length>=0&&
+      s.walk_route.stations.every((x,i,a)=>Number.isFinite(x)&&(i?x>=a[i-1]:x===0))&&
+      s.walk_route.stations.at(-1)===s.walk_route.length,'invalid fresh stations');
+  } else {
+    assert(!('replay_walk_query' in s)&&!('walk_route' in s)&&!('replay_walk_query' in response),
+      'unexpected inline diagnostic');
+    const [query]=queries;
+    assert(queries.length===1&&query.tick===164&&query.frames===164&&query.epoch===tape.epoch&&
+      actual[actual.indexOf(step)+1]===query,'missing immediate t164 diagnostic');
+    assert.deepEqual(query.cmd,{op:'walk_route',x:pin.point[0],y:pin.point[1]});
+  }
+  return {...freshRoute(s,response),method:options.length?'step':'explicit',atQuery};
 }
 
 // ce295e034 satnav.ts tests the previous line station against this frame's
@@ -328,17 +363,17 @@ export function diagnoseFoot(dir,read=readFile) {
     const retained=routes.findLast(x=>x.tick<160);
     assert(retained,'missing pre-junction route');
     report.preJunction=junctionProof(json('junction-160'),tape,retained,before);
-    if(diagnostic.length) {
-      const [query]=diagnostic;
-      assert(diagnostic.length===1&&query.tick===164&&query.frames===164&&query.epoch===tape.epoch);
-      assert.deepEqual(query.cmd,{op:'walk_route',x:pin.point[0],y:pin.point[1]});
-      const at=actual.indexOf(query),step=actual[at-1];
-      assert(step.cmd.op==='step'&&step.tick===164&&step.completed===1,'query not immediately after t164');
-      const s=json('junction-164');
-      const atQuery=settled(s,164,tape);
-      livePin(s,before);
-      report.freshJunctionRoute={...freshRoute(s,json('junction-164-fresh')),atQuery};
-    } else report.freshJunctionRoute='unobserved';
+    const args=json('owner').args,s=json('junction-164');
+    let response;
+    try { response=json('junction-164-fresh'); }
+    catch(error) {
+      // Older obstructed attempts had no diagnostic. They can never prove arrival.
+      if(error.code!=='ENOENT'||result.completed||diagnostic.length||'walk_route' in s||
+        'replay_walk_query' in s||args.some(x=>x.startsWith('--test-walk-query-step'))) throw error;
+    }
+    assert(!routes.some(x=>x.tick>=160&&x.tick<164),'steering route changed before query');
+    report.freshJunctionRoute=response===undefined?'unobserved':
+      junctionQuery(s,response,tape,before,actual,args,retained);
   }
   if(result.completed) {
     assert(result.journeyExercised&&!result.gaps.length);
@@ -393,14 +428,101 @@ export function diagnoseFoot(dir,read=readFile) {
   return report;
 }
 
+export function distinctFootLaunches(a,b) {
+  function profile({args,pid,started,digest}) {
+    const i=args.indexOf('--save-dir'),path=args[i+1];
+    assert(i>=0&&args.lastIndexOf('--save-dir')===i&&typeof path==='string'&&win32.isAbsolute(path)&&
+      !args.some(x=>x.startsWith('--save-dir='))&&Number.isSafeInteger(pid)&&pid>0&&
+      Number.isSafeInteger(started)&&started>0&&/^[a-f0-9]{64}$/.test(digest),'missing launch evidence');
+    return win32.resolve(path).toLowerCase();
+  }
+  assert.notEqual(profile(a),profile(b),'shared profile');
+  assert(a.digest===b.digest&&a.started!==b.started,'different binary or copied launch');
+}
+
+function tapes(dir,result) {
+  const rows=name=>readFile(join(dir,'trial',name+'.jsonl')).trimEnd().split('\n').map(s=>JSON.parse(s));
+  return {commands:rows('commands'),batches:rows('batch-trace'),effective:rows('effective'),
+    samples:rows('source'),boundaries:rows('boundaries'),result,
+    stages:rows('events').map(({stage,op})=>({stage,op}))};
+}
+
+// Both sides are parsed from disk. JSON may already have erased a live negative zero.
+// Compare recorded signs exactly and never overturn a live rejection with this check.
+export function compareFootTapes(a,b) {
+  let command=0,attempt=0,frame=0,mark=0;
+  function check(key,index,stage) {
+    const d=differentField(a[key][index],b[key][index],key+'['+index+']');
+    if(!d) return;
+    for(const k of ['expected','actual']) if(Object.is(d[k],-0)) d[k]='-0';
+    const divergence={stage,command,attempt,frame,...d};
+    throw Object.assign(Error('foot replay divergence '+JSON.stringify(divergence)),{divergence});
+  }
+  function boundaries() {
+    while([a,b].some(t=>t.boundaries[mark]?.commands===command)) {
+      check('boundaries',mark,a.boundaries[mark]?.name??b.boundaries[mark].name);
+      const m=a.boundaries[mark++];
+      assert(m.samples===frame&&m.batches===attempt&&m.tick===frame,'misplaced '+m.name);
+    }
+  }
+  check('samples',0,'initial');
+  boundaries();
+  while(command<Math.max(a.commands.length,b.commands.length)) {
+    const stage=a.stages[command]?.stage??b.stages[command]?.stage;
+    check('commands',command,stage);
+    const {tick,cmd}=a.commands[command];
+    assert.equal(tick,frame,'incorrect command tick');
+    if(cmd.op==='step') {
+      check('batches',attempt,stage);
+      const batch=a.batches[attempt];
+      assert(batch?.command===command&&batch.offset===frame&&batch.requested===1&&
+        [0,1].includes(batch.completed),'missing or misplaced attempt '+attempt);
+      if(batch.completed) {
+        check('effective',frame,stage);
+        check('samples',frame+1,stage);
+      }
+    }
+    // A live rejection can flush the divergent frame before logging its stage event.
+    check('stages',command,stage);
+    assert(stage&&cmd.op===a.stages[command].op,'missing command stage');
+    if(cmd.op==='step') {
+      frame+=a.batches[attempt].completed;
+      attempt++;
+    }
+    command++;
+    boundaries();
+  }
+  const counts={commands:command,stages:command,batches:attempt,effective:frame,samples:frame+1,boundaries:mark};
+  for(const [key,n] of Object.entries(counts)) {
+    check(key,n,'end');
+    assert.equal(a[key].length,n,'incomplete or trailing '+key);
+  }
+  assert.deepEqual(a.boundaries.map(m=>m.name),['initial','walking-pin','courier-pilot-actual-walking-way',
+    'courier-pilot-ordinary-foot-arrival','courier-pilot-walk-summary','arrived','end']);
+  assert(a.boundaries.at(-1).commands===command&&a.batches.at(-1)?.completed===1,'unsettled end');
+  for(const {result:r,boundaries:marks} of [a,b]) {
+    assert(r.completed===true&&r.journeyExercised===true&&!r.failure&&!r.firstDivergence&&!r.gaps.length,
+      'incomplete or rejected live journey');
+    assert.equal(r.version,version);
+    assert.equal(r.traceVersion,traceVersion);
+    assert.deepEqual(r.marks,marks);
+    const m=r.metrics;
+    assert.deepEqual([m.commands,m.batches,m.completedSteps,m.effectiveFrames,m.checkpoints],
+      [command,attempt,frame,frame,mark],'incomplete saved tapes');
+  }
+  return {...counts,holds:attempt-frame,format:'persisted JSON only'};
+}
+
 export function compareFoot(control,replay) {
   const load=(dir,name)=>JSON.parse(readFile(join(dir,name+'.json')));
   const a=load(control,'trial/manifest'),b=load(replay,'trial/manifest');
   assert(a.level==='L2'&&b.level==='L2'&&!a.replay&&b.replay===true,'need independent L2 trials');
   assert.deepEqual(conditions(a),conditions(b));
-  const owner=load(control,'owner'),other=load(replay,'owner');
-  assert(owner.digest&&owner.digest===other.digest&&Number.isSafeInteger(owner.started)&&
-    Number.isSafeInteger(other.started)&&owner.started!==other.started,'missing distinct launches');
+  assert.notEqual(realpathSync(control),realpathSync(replay),'same trial');
+  distinctFootLaunches(load(control,'owner'),load(replay,'owner'));
+  const x=load(control,'trial/result'),y=load(replay,'trial/result');
+  assert(x.metrics.commands&&y.metrics.commands,'pre-junction unexercised');
+  const matched=compareFootTapes(tapes(control,x),tapes(replay,y));
   const left=diagnoseFoot(control),right=diagnoseFoot(replay);
   assert(left.preJunction&&right.preJunction,'pre-junction unexercised');
   assert.equal(left.initial,right.initial,'different initial evidence');
@@ -410,7 +532,7 @@ export function compareFoot(control,replay) {
   assert(left.arrived&&right.arrived&&left.transition&&right.transition,'missing strict arrival');
   assert.deepEqual(left.routes,right.routes,'different steering routes');
   assert.deepEqual(left.transition,right.transition,'different arrival evidence');
-  return {diagnosticOnly:true,arrived:true,transition:left.transition,preJunction:left.preJunction,
+  return {diagnosticOnly:true,matched,arrived:true,transition:left.transition,preJunction:left.preJunction,
     freshJunctionRoute:left.freshJunctionRoute};
 }
 
