@@ -144,7 +144,7 @@ import { isMapIndex } from './contracts.ts';
 import type { MapIndex } from './contracts.ts';
 import type { RawTramLine, TramBody } from './trams.ts';
 import type { MetroLine, MetroTransfer } from './metro.ts';
-import { BikeShare } from './bikeshare.ts';
+import { BikeShare, canParkTwoWheeler } from './bikeshare.ts';
 import { rentalCost } from './pricing.ts';
 import { Wallet, PidRide, TICKET, TICKETS, validity, FINE, CHECK_STOP, CHECK_METRO, kc } from './money.ts';
 import { Inspector } from './inspector.ts';
@@ -244,6 +244,9 @@ const PEOPLE = 1200; // at most, round the Old Town Square; fewer where it's qui
 const CROWD_FLOOR = 150; // people round you that graphics.crowd leaves as they are (peopleWanted)
 const FEW_PEOPLE = 40; // on the quietest edge of town
 const VILLAGE_BUILT = 0.08; // the share of a village's ground that buildings stand on
+// The longest single step of the game's world (simulate), and the most game time one
+// frame may move on by: below 1 / MAX_FRAME fps the game slows rather than leaping.
+const STEP = 0.05, MAX_FRAME = 0.15;
 const CROWD = 1; // people a metre of footpath that draws people fully (Footfall.pull)
 const PARKED_TWO = 10; // bikes and motorbikes parked around you
 const SHOVE = 1.2; // m/s a tram pushes a car aside, off its track
@@ -685,7 +688,7 @@ async function main() {
     inMap: (x, y) => world.available.has(world.keyAt(x, y)),
     ready: (x, y) => { const k = world.keyAt(x, y); return !world.available.has(k) || world.loaded.has(k); },
     terrain: (x, y) => world.terrainAt(x, y),
-    surface: (who, x, y) => world.groundFor(who, x, y),
+    surface: (who, x, y) => world.railGroundFor(who, x, y),
     standAt: (x, y) => nearestWalkable(grid, x, y, 30),
     onArrive: async (x, y, name, byTrain) => {
       await teleportTo(x, y);
@@ -1081,6 +1084,14 @@ async function main() {
   };
   scatterPeople(false);
 
+  // Shared bikes at their stations (src/bikeshare.ts), stood there as you come near.
+  const bikeShare = new BikeShare(AREA);
+  const bikeWorld = {
+    loose, seeded, walkNear, free: (x: number, y: number) => grid.at(x, y) === 0, loaded: (x: number, y: number) => grid.at(x, y) !== 255,
+    onRoad: (x: number, y: number) => world.onRoad(x, y),
+    standAt: (x: number, y: number) => nearestWalkable(grid, x, y, 20),
+  };
+
   // Bikes and motorbikes left on the pavements around you, topped up out of sight as you
   // move (far ones go with the rest of the loose cars).
   const parkTwoWheelers = (onlyOffscreen: boolean) => {
@@ -1093,19 +1104,12 @@ async function main() {
       if (onlyOffscreen && !offscreen(x, y)) continue;
       if (loose.some((c) => Math.abs(c.x - x) < 4 && Math.abs(c.y - y) < 4)) continue;
       const c = new Car(seeded() < 0.6 ? 'bike' : 'moto', seeded, x, y, q.ang + (seeded() < 0.5 ? Math.PI : 0));
-      if (!c.worldSamples().every(([sx, sy]) => grid.at(sx, sy) === 0)) continue;
+      if (!canParkTwoWheeler(c, bikeWorld)) continue;
       loose.push(c);
       n++;
     }
   };
   parkTwoWheelers(false);
-  // Shared bikes at their stations (src/bikeshare.ts), stood there as you come near.
-  const bikeShare = new BikeShare(AREA);
-  const bikeWorld = {
-    loose, seeded, walkNear, free: (x: number, y: number) => grid.at(x, y) === 0, loaded: (x: number, y: number) => grid.at(x, y) !== 255,
-    onRoad: (x: number, y: number) => world.onRoad(x, y),
-    standAt: (x: number, y: number) => nearestWalkable(grid, x, y, 20),
-  };
 
   // Busted: out of the car (the police keep it), and a moment before you can move again.
   const stats = { knocked: 0, wrecked: 0, busted: 0, wasted: 0 };
@@ -3384,7 +3388,10 @@ async function main() {
     hitches.begin(now - last);
     const paused = settingsPanel.open || mapOpen();
     frameBegan(now - last, !paused);
-    let dt = paused ? 0 : Math.min(0.05, (now - last) / 1000); // the settings and the map pause the game
+    // A slow frame still moves the game on by the time it took, in steps of at most
+    // STEP (simulate below), so a phone at 12 fps plays at full speed, not in slow
+    // motion. Past MAX_FRAME (a stall, a return to the tab) the game only slows.
+    let dt = paused ? 0 : Math.min(MAX_FRAME, (now - last) / 1000); // the settings and the map pause the game
     // (Filming, a frame's worth of the game's time and no more: see Testkit.frameDt.)
     if (testkit && testkit.frameDt !== undefined) { dt = testkit.frameDt; testkit.frameDt = 0; }
     // In the headset it's always the view from your eyes, straight ahead the way you faced.
@@ -3501,12 +3508,15 @@ async function main() {
     // views: crashCam.ts. Not while the panel runs the world itself.)
     crashCam.live = crashSlowMoOn() && !!eyes && !testkit?.cam && !vr?.active && !testkit?.paused && !!inCar && !arrest.active && !getIn.active;
     const run = testkit?.paused ? 0 : scale * (testkit?.speed ?? 1) * crashCam.step(dt);
-    const steps = metro.active || !(dt * run > 0) ? 0 : Math.ceil(run - 1e-6); // underground, the street waits (and paused, nothing steps)
+    // A sped-up ride already runs several steps a frame: on a slow frame it falls
+    // behind real time rather than multiplying them again.
+    const simDt = run > 1 ? Math.min(dt, STEP) : dt;
+    const steps = metro.active || !(simDt * run > 0) ? 0 : Math.ceil((simDt * run) / STEP - 1e-6); // underground, the street waits (and paused, nothing steps)
     for (let i = 0; i < steps; i++) {
-      simulate((dt * run) / steps, ctl);
+      simulate((simDt * run) / steps, ctl);
       ctl.jump = false;
     }
-    weather.update(dt * run, clock.t, dt);
+    weather.update(simDt * run, clock.t, dt);
     input.jump = false;
     // A ticket that runs out while you ride gives you a moment to buy another.
     const ticketNow = wallet.hasTicket(clock.t);
@@ -3876,7 +3886,10 @@ async function main() {
     const [hx, hy] = underway ? [underway.x, underway.y] : [px(), py()];
     // Eye-height inspection views need the same intact vault as gameplay.
     // Elevated views still look through the cutaway to the player below.
-    const insideView = !!eyes || (!!free?.street && camera.position.y < camGround + 3);
+    // A low, oblique free camera also needs the street depth pass.
+    // Otherwise moving the player under a deck toggles occlusion for
+    // the entire view, exposing the ground beneath distant spans.
+    const insideView = !!eyes || ((streetCam || eyeStreet) && camera.position.y < camGround + 3);
     CUTAWAY.value.set(hx, (underway ? underway.floor : ground(px(), py(), body)) + 2.5, -hy, cutR > 0.3 && !(insideView && !underway) ? cutR : 0);
     DIG.value.set(hx, -hy, (underway || (deep && !insideView)) && cutR > 0.3 ? cutR : 0, 0);
 
@@ -3912,7 +3925,7 @@ async function main() {
     if (camera.near !== nearPlane) { camera.near = nearPlane; camera.updateProjectionMatrix(); }
     // From street level the ground hides what's behind it (see GROUND_DEPTH).
     const cutThroughDeck = cutR > .3 && !deep && !underway;
-    groundDepthView(streetCam || cutThroughDeck || (POST.ao && POST.on));
+    groundDepthView(streetCam || eyeStreet || cutThroughDeck || (POST.ao && POST.on));
     tunnelEarthView(insideView && !!body && world.needsTunnelCut(body), insideView || cutThroughDeck);
     // …and the trees near you are the ones made to be stood under (map/streetTree.ts).
     // (The free camera too, once it is tilted well off straight down.)

@@ -407,6 +407,20 @@ def merge_greenery(t: dict, green: dict, cover: dict | None):
         t["shrubs"] = green["shrubs"]
 
 
+def drop_wall_buildings(buildings: list[dict]) -> list[dict]:
+    """Leaves out the town walls and bastions OSM also maps as buildings where IPR's
+    model has no building on them: extruded, the Hunger Wall became a 747 m house with
+    windows, flat on top, sticking out of Petřín's slope. The surveyed walls
+    (dtm_walls.py) draw them instead. Where IPR has one, it stays as IPR's building."""
+    kept = []
+    for b in buildings:
+        if b.get("townWall") and b.get("noIpr"):
+            continue
+        b.pop("townWall", None)
+        kept.append(b)
+    return kept
+
+
 def building_key(b: dict) -> str:
     """Names one building in a tile across builds: its OSM id and first corner."""
     x, y = b["rings"][0][0]
@@ -517,6 +531,14 @@ def tunnel_tracks(tracks, tile):
             else:
                 down.append({"kind": "rail", "tunnel": True, "pts": pts})
     return below, down
+
+
+def add_tram_tunnels(t, tracks, tile):
+    """Trams follow rails for routing and deckRails for rendering, including below grade."""
+    below, down = tunnel_tracks(tracks, tile)
+    if below or down:
+        t.setdefault("deckRails", []).extend(below)
+        t["rails"].extend({"kind": "tram", "tunnel": True, "pts": r["pts"]} for r in below + down)
 
 
 def in_tunnel(shape, pts):
@@ -831,6 +853,7 @@ def _put_together(area, strict, project_parking):
         from rail_reach import RailReach
         # (With the railway tunnels' tracks the terrain left on the ground: tunnel_tracks.)
         rails += [{"kind": "rail", "tunnel": True, "pts": t["pts"]} for t in terrain.get("tracks", []) if t["level"] == 0]
+        rails += [{"kind": "tram", "pts": t["pts"]} for t in terrain.get("tramTunnels", [])]
         # (Beyond an edge the ground as the tile there has it: its mesh's where it has one,
         # from what tin_tiles.py kept of it. So after new meshes, assemble again.)
         reach = RailReach(rails, meta, terrain, out_dir / "tiles", on_levels,
@@ -888,7 +911,8 @@ def _put_together(area, strict, project_parking):
             for b in t["buildings"]:
                 if building_key(b) in missing:
                     b["noIpr"] = True
-            t["ipr"] = {"buildings": got["buildings"], "triangles": got["triangles"]}
+            t["buildings"] = drop_wall_buildings(t["buildings"])
+            t["ipr"] ={"buildings": got["buildings"], "triangles": got["triangles"]}
             # The ground IPR's houses stand on, for the collision grid (tiles.ts).
             if got.get("solid"):
                 t["solid"] = got["solid"]
@@ -940,6 +964,8 @@ def _put_together(area, strict, project_parking):
                 t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"], heights=reach)
                 # (And the railway tunnels' tracks on their levels, structures.rail_tunnel_pieces.)
                 t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail", heights=reach) + below_ground
+                reach.platform_roofs(k, t["buildings"], t["bridgeTracks"])
+            add_tram_tunnels(t, terrain.get("tramTunnels", []), shape_box(*tile_box(meta, i, j)))
             # (The game doesn't read a track's bridge tag: only deckRails above need it.)
             t["rails"] = [{x: v for x, v in r.items() if x != "bridge"} for r in t["rails"]]
             # (And the ground under those decks without the street's own surfaces, now its

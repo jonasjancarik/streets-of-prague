@@ -22,6 +22,7 @@ export interface GroundLayer {
   blend?: number | null;
   shade?: number;
   stair?: boolean;
+  solid?: boolean; // raised railway geometry, depth-tested in both views
   slab?: boolean;
   parapetStart?: number; // first vertex of the plain parapet's outside, inside and cap quads
   charlesStone?: boolean;
@@ -245,7 +246,7 @@ export class Surfaces {
         g.addEventListener('dispose', () => streetDepth.delete(cover));
         this.group.add(cover);
       }
-      if (l.wall) {
+      if (l.wall && !l.tunnel) {
         const back = new THREE.Mesh(g, WALL_BACK);
         back.renderOrder = -3000;
         this.group.add(back);
@@ -278,7 +279,7 @@ export class Surfaces {
         // After the close ground depth pass (.5), before vegetation (1).
         // The earlier depth pass leaves 30 cm of buried stone visible.
         m.renderOrder = l.pattern === 'stairStone' ? .6 : .7;
-      } else if (!l.slab && !l.deck && !l.tunnel && l.order >= -1000 && l.order < -800) onceAPixel(m, l);
+      } else if (!l.solid && !l.slab && !l.deck && !l.tunnel && l.order >= -1000 && l.order < -800) onceAPixel(m, l);
       if (l.shade === undefined && !l.tunnel) m.receiveShadow = true;
       if (l.slab) m.castShadow = true;
       this.group.add(m);
@@ -339,6 +340,8 @@ export const setSoftShade = (f: (opacity: number) => THREE.Material) => { softSh
 export const softShade = (opacity: number) => softShadeBy?.(opacity) ?? null;
 
 function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: SurfaceTexture | null, mask: SurfaceTexture | null, photo: { texture: THREE.Texture; box: number[] } | null = null, raster: THREE.Texture | null = null, streetStone = false) {
+  if (l.solid) return patterned(new THREE.MeshLambertMaterial({ color: l.color, side: THREE.DoubleSide }),
+    PATTERN[l.pattern ?? 'flat'], time, null);
   if (l.tunnelFinish) return tunnelFinish(l.tunnelFinish);
   // A bridge deck's slab is solid: drawn with depth, so what's under it is hidden
   // (except round the player, see CUTAWAY), and it casts a shadow.
@@ -351,6 +354,7 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
   // behind anything in front of it (a higher deck, a parapet).
   // A tunnel is solid too, and under the ground (see TileWorld's depth-only ground):
   // it shows only round you, when you're in it. Its paint lies on its floor.
+  if (l.tunnel && l.wall) return new THREE.MeshLambertMaterial({ map: concreteMap(), side: THREE.DoubleSide });
   if (l.tunnel) {
     const paint = l.pattern === 'flat' || l.pattern === 'paint';
     const mat = patterned(new THREE.MeshLambertMaterial({ color: l.color, side: THREE.DoubleSide, depthWrite: !paint }), PATTERN[l.pattern ?? 'flat'], time, null, null, false, null, true);
