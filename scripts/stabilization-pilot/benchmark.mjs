@@ -697,6 +697,29 @@ export function readAttempt(spec,base='.') {
   if(timing && ms(timing.readyMs)&&ms(timing.doneMs)&&timing.readyMs<timing.doneMs&&timing.doneMs<=outer.elapsed)
     attempt.times={setup:timing.readyMs,journey:timing.doneMs-timing.readyMs,wall:outer.elapsed};
   else problems.push('missing or inconsistent common timing boundaries');
+  // Equal scenes can share the same invalid input state. Check the monitor
+  // and runner separately: the foot wrapper may switch views before entry.
+  if(attempt.times&&attempt.mode==='uninterrupted') inspect('startup input',()=>{
+    const ready=optional('bench-ready.json');
+    assert(ready&&live,'missing measured startup status');
+    for(const [label,s] of [['monitor',ready],['runner',live]]){
+      const p=s.pointer_ui,h=s.replay_checkpoint;
+      assert(p?.focused===true&&p.pressed===false&&p.panel==='none'&&
+        s.physics.held_source_prefix===false,label+' unfocused, held or modal startup');
+      // R1177A/R1180A predate the optional native owner observation.
+      if(Object.hasOwn(s,'replay_checkpoint'))
+        assert(h?.pending_input===false&&typeof s.gamepad?.using==='boolean'&&
+          h.input_owner===(s.gamepad.using?'pad':'scripted'),label+' conflicting input owner');
+    }
+    assert(ready.ground_ready===true&&ready.physics.ready===true&&ready.start_screen.open===false&&
+      ready.restoring===false&&ready.game.paused===false&&ready.save.busy===false&&
+      ready.trams.time.pending===null&&ready.trams.time.real_frames===0&&ready.trams.time.world_steps===0,
+      'unproven monitor readiness');
+    const before=initialProjection(ready);
+    assert(initial&&same(before.walker,initial.walker)&&same(before.seeded,initial.seeded)&&
+      same(before.build,initial.build)&&before.clock===initial.clock&&
+      ready.pause_menu.scene_epoch===live.pause_menu.scene_epoch,'detached monitor start');
+  });
   const tape=inspect('controls',()=>{
     const rows=evidence.trace?lines(resolve(base,evidence.trace)):
       pilot?lines(file('trial/effective.jsonl')):read(file('partial.json')).effective;

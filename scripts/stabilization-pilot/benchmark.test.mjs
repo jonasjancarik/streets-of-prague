@@ -885,3 +885,62 @@ test('both paired readers reject vacuous or detached initial claims and unsettle
       syncBuiltinESMExports();
     }
   });
+
+test('equally invalid startup inputs cannot earn comparable timing across both roles',
+  {skip:!historical},t=>{
+    // Synthetic matched pair only. Reuse historical file shapes, replace the
+    // scene and journey in memory. Never credit the old incomplete arrivals.
+    const base=join(historical,'measurement-1797624938095');
+    const read=fs.readFileSync,exists=fs.existsSync,json=p=>JSON.parse(read(p));
+    const specs=json(join(base,'plan.json')).attempts.filter(x=>x.pair==='foot2');
+    const files=new Map(),initial=json(join(base,specs[0].dir,'trial/0-initial.json'));
+    const put=(p,x)=>files.set(p,JSON.stringify(x));
+    const journey=foot(),trace=Array(3).fill(JSON.stringify([{throttle:1},0,11])).join('\n');
+    for(const spec of specs){
+      const dir=join(base,spec.dir),metadata=join(base,spec.evidence),e=json(metadata);
+      e.completedFrames=3;e.protocol.route=route;e.journey=journey;
+      put(metadata,e);
+      files.set(join(dir,'actual-controls.jsonl'),trace);
+      for(const [k,v] of Object.entries(journey)) put(join(dir,'bench-'+k+'.json'),v);
+      if(spec.runner==='pilot'){
+        const path=join(dir,'trial/result.json'),r=json(path);
+        r.metrics.completedSteps=3;put(path,r);
+      }
+    }
+    const reader=t.mock.method(fs,'readFileSync',(p,...args)=>files.get(p)??read(p,...args));
+    const has=t.mock.method(fs,'existsSync',p=>files.has(p)||exists(p));
+    try {
+      syncBuiltinESMExports();
+      function pair(change=()=>{}){
+        const attempts=specs.map(spec=>{
+          const dir=join(base,spec.dir),live=structuredClone(initial),ready=json(join(dir,'bench-ready.json'));
+          change(live,ready,spec.runner);
+          put(join(dir,spec.runner==='pilot'?'trial/0-initial.json':'live.json'),live);
+          put(join(dir,'bench-ready.json'),ready);
+          return readAttempt(spec,base);
+        });
+        const r=benchmark(attempts).scenarios.foot;
+        reader.mock.resetCalls();has.mock.resetCalls();
+        return {r,attempts};
+      }
+      const good=pair();
+      assert.equal(good.r.comparablePairs,1,JSON.stringify(good.r.pairs));
+      for(const change of [
+        s=>s.pointer_ui.focused=false,s=>delete s.pointer_ui.focused,s=>s.pointer_ui.pressed=true,
+        s=>s.pointer_ui.panel='map',s=>s.physics.held_source_prefix=true,
+        s=>s.replay_checkpoint={input_owner:'unfocused',pending_input:false},
+        s=>s.replay_checkpoint={input_owner:'scripted',pending_input:true},
+        (_,s)=>s.pointer_ui.focused=false,(_,s)=>s.pointer_ui.panel='busy',
+        (_,s)=>s.pointer_ui.pressed=true,(_,s)=>s.game.walker.x++,(_,s)=>s.pause_menu.scene_epoch++,
+        (_,s,role)=>{if(role==='original') s.pointer_ui.focused=false;}
+      ]){
+        const {r,attempts}=pair(change);
+        assert.equal(r.comparablePairs,0,String(change));
+        assert.deepEqual(r.cohorts,[]);
+        assert(attempts.every(a=>a.completed&&a.times&&a.reportedArrival.verified));
+        assert(attempts.some(a=>a.problems.some(p=>p.startsWith('startup input:'))));
+      }
+    } finally {
+      reader.mock.restore();has.mock.restore();syncBuiltinESMExports();
+    }
+  });
