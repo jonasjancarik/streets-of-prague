@@ -2,25 +2,17 @@
 // Supply each immutable reply once, in command order. Pass any returned
 // {name,state} straight to capture(name,state). No scheduling or file I/O.
 import assert from 'node:assert/strict';
-import {observeTramShift} from '../rust-tram-shift-check.mjs';
+import {doorBatch,observeTramShift} from '../rust-tram-shift-check.mjs';
 
-const names=['boardable','passenger',...Array.from({length:5},(_,i)=>
+import {restoredProof,tramSample} from './tram-checkpoint.mjs';
+import {checkReload} from './oracle.mjs';
+export {tramSample};
+
+const shiftNames=['boardable','passenger',...Array.from({length:5},(_,i)=>
   ['open-'+(i+1),'stop-'+(i+1)]).flat(),'confirming'];
 const tick=s=>s.trams.time.world_steps;
 const settled=s=>Number.isSafeInteger(tick(s))&&tick(s)>0&&s.trams.time.real_frames===tick(s)&&
   s.trams.time.pending===null&&s.trams.runtime.epoch===s.pause_menu.scene_epoch;
-
-// Ordinary samples may omit replay instrumentation. Explicitly conflicting
-// focus, ownership or epoch evidence cannot support a manual transition.
-export function tramSample(s,role){
-  const h=s.replay_checkpoint,epoch=s.pause_menu.scene_epoch;
-  if(s.pointer_ui||h)assert(s.pointer_ui?.focused===true,'unfocused T15 observation');
-  const owner=role==='confirming'&&s.game?.paused===true?'pause':'scripted';
-  if(h)assert(h.epoch===epoch&&h.input_owner===owner&&(role==='command'||h.pending_input===false),
-    'unowned T15 observation');
-  for(const observed of [s.trams.epoch,s.trams.runtime.epoch,s.taxi_mission.runtime.epoch])
-    if(observed!==undefined)assert.equal(observed,epoch,'stale T15 epoch');
-}
 
 export function tramReloadSample(saved,reloaded){
   tramSample(reloaded);
@@ -32,7 +24,11 @@ export function tramReloadSample(saved,reloaded){
   }
 }
 
-export function tramObservations(){
+export function tramObservations({reloadTarget}={}){
+  const sync=reloadTarget!==undefined;
+  if(sync)assert(Number.isSafeInteger(reloadTarget)&&reloadTarget>0&&reloadTarget<=4096,'invalid reload target');
+  const names=sync?[...shiftNames.slice(0,-2),'closed-5','stop-5','confirming','reloaded']:shiftNames;
+  let line,doneState,saved,published;
   let candidate,id,epoch,shift,wave,saveTick,loads=0,issue=null;
   const observed=[];
   function emit(name,state){
@@ -57,7 +53,11 @@ export function tramObservations(){
         'missing settled '+name+' step');
       const prior=candidate;
       candidate=null;
-      if(boarding){id=prior.trams.boardable;epoch=prior.pause_menu.scene_epoch;}
+      if(boarding){
+        id=prior.trams.boardable;
+        epoch=prior.pause_menu.scene_epoch;
+        line=prior.trams.runtime.actors.find(a=>a.id===id).line;
+      }
       return emit(name,prior);
     }
     if(observed.length<2){
@@ -73,17 +73,49 @@ export function tramObservations(){
     }
     if(cmd.op==='save'){
       assert(cmd.slot==='hand:2'&&shift?.stops.length===5&&saveTick===undefined,'missing five closures before save');
-      saveTick=shift.stops[4].tick;
+      saveTick=tick(doneState);
+      if(sync)return emit('stop-5',doneState);
       return null; // Slot acknowledgement has no simulation counters.
     }
     if(cmd.op==='saved_games'&&cmd.action==='activate'){
       assert(saveTick!==undefined&&loads<2,'unexpected load activation');
+      if(sync)assert(saved,'missing committed hand:2 before activation');
       if(++loads===2){
         assert(observed.at(-1)==='confirming','missing hand:2 confirmation');
         return null;
       }
     }
     if(saveTick!==undefined){
+      if(sync){
+        assert(!step&&cmd.op!=='pad_step','unexpected step after T15 save');
+        if(cmd.op==='status'&&!loads&&!saved&&s.save?.last_slot==='hand:2'&&s.save.busy===false){
+          assert(settled(s)&&tick(s)===saveTick&&s.pause_menu.scene_epoch===epoch&&
+            s.save.completed>doneState.save.completed&&s.progress.money===doneState.progress.money&&
+            s.progress.clock===doneState.progress.clock,'detached T15 save');
+          tramSample(s);
+          assert.deepEqual(m.progress,doneState.taxi_mission.runtime.progress,'changed saved T15 totals');
+          saved=s;
+        }
+        if(cmd.op==='status'&&loads===2&&observed.at(-1)!=='reloaded'){
+          const current=s.pause_menu.scene_epoch;
+          if(current===epoch&&published===undefined)return null; // load not committed yet
+          assert(current===epoch+1,'unexpected T15 reload epoch');
+          const gate=s.replay_startup;
+          assert(gate?.target===reloadTarget&&Number.isSafeInteger(gate.published)&&
+            gate.published>=(published??0)&&gate.published<=reloadTarget&&
+            typeof gate.ready==='boolean','invalid T15 reload publication');
+          published=gate.published;
+          if(!gate.ready){
+            assert(s.replay_checkpoint?.start_synchronized!==true,'contradictory T15 reload readiness');
+            return null;
+          }
+          restoredProof(saved,s,reloadTarget);
+          checkReload(s,{epoch,clock:saved.progress.clock,money:saved.progress.money,
+            counters:saved.taxi_mission.runtime.progress});
+          assert.deepEqual(m.progress,saved.taxi_mission.runtime.progress,'different restored T15 totals');
+          return emit('reloaded',s);
+        }
+      }
       if(loads===1&&observed.at(-1)!=='confirming'&&s.saved_games?.state?.confirming===true){
         assert(s.saved_games.state.selected_slot==='hand:2'&&s.restoring===false&&
           s.pause_menu.scene_epoch===epoch&&tick(s)===saveTick,'detached load confirmation');
@@ -110,6 +142,20 @@ export function tramObservations(){
     assert(s.pause_menu.scene_epoch===epoch&&r.vehicle===id&&r.driving===true&&m.tram_vehicle===id,
       'lost manual T15');
     if(!wave){
+      if(sync&&doneState){
+        // The helper may finish the remaining neutral steps of doorBatch
+        // after payout. Keep the actual closure and the save boundary distinct.
+        const first=shift.stops[4];
+        assert(cmd.count===1&&tick(s)===tick(doneState)+1&&tick(s)-first.tick<doorBatch(true,0,2400)&&
+          !p.doors&&!p.pending&&p.open_capacity_wait===null&&p.at===first.name&&
+          p.on===first.on&&p.off===first.off&&m.progress.tram_done===shift.before.done+1,
+          'detached post-payout step');
+        assert.deepEqual(cmd.input,{},'non-neutral post-payout step');
+        assert.deepEqual(m.progress,doneState.taxi_mission.runtime.progress,'changed post-payout totals');
+        assert.equal(observeTramShift(shift,s),true);
+        doneState=s;
+        return null;
+      }
       assert(!p.doors&&!q?.open&&shift.stops.length===(m.progress.tram_done===shift.before.done+1?5:q?.served),
         'unobserved door command or wave');
       return null;
@@ -121,6 +167,10 @@ export function tramObservations(){
       assert(!done&&q.served===n-1&&typeof p.at==='string'&&p.at.length&&
         !shift.stops.some(x=>x.name===p.at),'duplicate or skipped stop');
       assert(wave.at==null||wave.at===p.at,'different stop at door command');
+      const actors=r.actors.filter(a=>a.id===id);
+      assert(actors.length===1&&actors[0].kind==='t15'&&actors[0].rider===true&&
+        Number.isSafeInteger(line)&&actors[0].line===line&&r.manual?.track_nodes>0&&
+        Array.isArray(r.manual.options)&&r.fault===null,'missing manual T15 opening owner');
       if(wave.stop){
         assert(wave.stop===p.at,'different stop during opening');
         return null; // Multiple samples during one boarding wave are normal.
@@ -140,8 +190,9 @@ export function tramObservations(){
     assert.equal(observeTramShift(shift,s),n===5);
     assert.equal(shift.stops.length,n);
     shift.stops[n-1].tick=tick(s);
+    if(n===5)doneState=s;
     wave=null;
-    return emit('stop-'+n,s);
+    return emit(sync&&n===5?'closed-5':'stop-'+n,s);
   }
   return {
     record(cmd,s){

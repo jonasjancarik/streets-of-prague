@@ -6,7 +6,6 @@ import {boundary,checkReload,digest,map,source,version} from './oracle.mjs';
 import {conditions,validate} from './session.mjs';
 import {startupMismatch} from './taxi-checkpoint.mjs';
 import {traceVersion,sourceActions} from './trace.mjs';
-import {tramSample} from './tram-observations.mjs';
 import {observeTramShift} from '../rust-tram-shift-check.mjs';
 import {verifySession} from '../rust-replay-checkpoint.mjs';
 
@@ -17,6 +16,18 @@ const order=['initial','arrival','before-takeover','driver','tram-shift-source-o
 const count=n=>Number.isSafeInteger(n)&&n>=0;
 const positive=n=>count(n)&&n>0;
 const door=cmd=>cmd.op==='tram'&&cmd.key==='doors';
+
+// Ordinary samples may omit replay instrumentation. Explicitly conflicting
+// focus, ownership or epoch evidence cannot support a manual transition.
+export function tramSample(s,role){
+  const h=s.replay_checkpoint,epoch=s.pause_menu.scene_epoch;
+  if(s.pointer_ui||h)assert(s.pointer_ui?.focused===true,'unfocused T15 observation');
+  const owner=role==='confirming'&&s.game?.paused===true?'pause':'scripted';
+  if(h)assert(h.epoch===epoch&&h.input_owner===owner&&(role==='command'||h.pending_input===false),
+    'unowned T15 observation');
+  for(const observed of [s.trams.epoch,s.trams.runtime.epoch,s.taxi_mission.runtime.epoch])
+    if(observed!==undefined)assert.equal(observed,epoch,'stale T15 epoch');
+}
 
 function actor(s,id) {
   const r=s.trams.runtime;

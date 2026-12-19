@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tramObservations,tramSample,tramReloadSample} from './tram-observations.mjs';
+import {restoredProof} from './tram-checkpoint.mjs';
 import {journeyStages} from './preflight.mjs';
 
 const route={line:0,stops:['A','B','C','D','E']};
@@ -232,3 +233,134 @@ test('R1209A fourth and fifth stayed unfocused through payout and early epoch-tw
     assert.equal(last.replay_startup.ready,false);
     assert.throws(()=>tramReloadSample(saved,last),/unfocused/);
   });
+
+// Synthetic response sequence. No live marker is substituted for a missing
+// monitor response. Both epochs retain the same external clock.
+function synchronized(change=()=>{}){
+  const {rows,base:{saved,reloaded:r}}=fixture();
+  const t=saved.trams.time.world_steps,tile={tile:[1,2],generation:2};
+  for(const [s,epoch] of [[saved,1],[r,2]]){
+    s.physics={epoch,scene:{epoch,steps:epoch===1?t:0,static_colliders:3,chunks:1,shape_reservation_bytes:64,fault:false}};
+    s.trams.epoch=s.taxi_mission.runtime.epoch=epoch;
+    s.trams.time.world_time=t/60;
+    s.pointer_ui={focused:true,pressed:false,panel:'none'};
+    s.replay_checkpoint={version:1,epoch,world_steps:t,real_frames:t,start_synchronized:true,
+      input_owner:'scripted',pending_input:false,session_draws:epoch-1,draw_order_sha256:String(epoch).repeat(64)};
+    s.random_streams.transit={fare_draws:0,last_fare_draw:null,line_waits:0};
+    s.random_streams.place_entropy='123';
+  }
+  r.random_streams.session={seed:11,state:184877,draws:1};
+  r.replay_startup={target:5,published:5,ready:true,workers_busy:false};
+  r.trams.runtime.pictures={published:5,missing:null};
+  r.trams.runtime.world_steps=r.trams.runtime.real_frames=r.trams.time.fixed_remainder_s=0;
+  r.trams.hold=null;
+  r.presentation_frame_ready=true;
+  r.start_screen={open:false};
+  r.game.paused=false;
+  r.gamepad={using:false,controls:{},error:null,event_backpressure:false};
+  Object.assign(r.physics,{r2:null,r2_ready:true,r2_requested:true,ready:true,world_ready:true,
+    error:null,preparing:false,held_source_prefix:false,r2_consumer_wait:null,required:[[1,2]],installed:[tile],
+    pending_conversion_pin_bytes:0,pending_cook_construction_reservation_bytes:0,
+    pending_prior_scene_reservation_bytes:0,pending_source_pin_bytes:0,io:{upgrade:{pending:null,preparing:false}}});
+  r.streaming={pending_jobs:0,required_missing:0,failed:0,cpu_bytes:10,gpu_bytes:11,external_gpu_bytes:2};
+  r.navigation={world_tiles:1,city_deferred_world_releases:0,city_deferred_metadata:false,
+    metadata:{ready:true,pending_jobs:0,pending:null,errors:[],epoch:2,wanted:[[1,2]],ready_tiles:[[1,2]]},
+    pending_tiles:0,failed_tiles:0,errors:[],city_hold:null,revision:1,tiles:[tile],ready_tiles:1};
+  const early=structuredClone(r);
+  early.replay_startup={target:5,published:1,ready:false,workers_busy:true};
+  early.trams.runtime.pictures.published=1;
+  early.replay_checkpoint.start_synchronized=false;
+  const status=s=>({cmd:{op:'status'},s});
+  rows.splice(-1,0,status(early),status(early));
+  change({rows,early,r,saved});
+  const observer=tramObservations({reloadTarget:5});
+  const events=rows.map(({cmd,s})=>observer.record(cmd,s)).filter(Boolean);
+  return {events,r,report:observer.report()};
+}
+
+test('first full openings and first ready status survive holds and repeated observations',()=>{
+  const {events,r,report}=synchronized(({rows,r})=>{
+    const i=rows.findIndex(x=>x.key==='open-4'),held=structuredClone(rows[i]);
+    held.s.batch.completed=0;
+    held.s.trams.time.pending={completed:0,steps:1};
+    rows.splice(i,0,held);
+    rows[i+1].s.firstFull=true;
+    rows.push({cmd:{op:'status'},s:structuredClone(r)});
+  });
+  assert.equal(report.issue,null,JSON.stringify(report));
+  assert.deepEqual(report.missing,[]);
+  assert.equal(events.filter(x=>x.name.startsWith('open-')).length,5);
+  assert.equal(events.find(x=>x.name==='open-4').state.firstFull,true);
+  assert.equal(events.length,15);
+  assert.equal(events.at(-1).state,r);
+});
+
+test('early, contradictory or missing reload and incomplete opening cannot earn synchronized evidence',()=>{
+  for(const mutate of [
+    ({rows})=>rows.pop(),
+    ({rows})=>rows.find(x=>x.key==='open-4').s.trams.runtime.actors[0].line++,
+    ({rows})=>rows.find(x=>x.key==='open-5').s.trams.runtime.manual=null,
+    ({saved})=>saved.save.completed=0,
+    ({early})=>early.replay_checkpoint.start_synchronized=true,
+    ({early})=>early.replay_startup.target++,
+    ({r})=>r.replay_startup.published=0,
+    ({r})=>r.replay_startup.workers_busy=true,
+    ({r})=>r.pause_menu.scene_epoch++,
+    ({r})=>r.physics.preparing=true,
+    ({r})=>r.progress.money--,
+    ({r})=>r.pointer_ui.focused=false
+  ]){
+    const {events,report}=synchronized(mutate);
+    assert(report.missing.includes('reloaded'),String(mutate));
+    assert(!events.some(x=>x.name==='reloaded'));
+  }
+});
+
+test('R1194A monitor stopped early while the wrapper retained a separate ready reply',
+  {skip:!process.env.SOP_R1194A},()=>{
+    for(const dir of ['tramreloadcontrol-1797640352491','tramreloadreplay-1797642130989']){
+      const root=join(process.env.SOP_R1194A,dir);
+      const read=name=>JSON.parse(readFileSync(join(root,name+'.json'),'utf8'));
+      const saved=read('bench-saved'),early=read('bench-reloaded'),ready=read('reload-boundary');
+      assert.throws(()=>tramReloadSample(saved,early),/premature/);
+      assert.equal(restoredProof(saved,ready,1024).publication.ready,true);
+      assert.equal(existsSync(join(root,'bench-open-4.json')),false);
+      assert.equal(existsSync(join(root,'bench-open-5.json')),false);
+    }
+  });
+
+test('the first paid closure stays distinct from a later neutral end of the door batch',()=>{
+  function tail({rows},change=()=>{}){
+    const i=rows.findIndex(x=>x.cmd.op==='save'),last=rows[i-1];
+    const steps=Array.from({length:17},(_,j)=>{
+      const x=structuredClone(last);
+      x.cmd.input={};
+      x.s.trams.time.world_steps+=j+1;
+      x.s.trams.time.real_frames+=j+1;
+      x.s.progress.clock+=(j+1)/60;
+      return x;
+    });
+    for(const x of new Set(rows.slice(i).map(x=>x.s))){
+      if(!x.trams)continue;
+      x.trams.time.world_steps+=17;
+      x.trams.time.real_frames+=17;
+      x.progress.clock+=17/60;
+      if(x.replay_checkpoint){
+        x.replay_checkpoint.world_steps+=17;
+        x.replay_checkpoint.real_frames+=17;
+        if(x.pause_menu.scene_epoch===1)x.physics.scene.steps+=17;
+      }
+    }
+    change(steps[8]);
+    rows.splice(i,0,...steps);
+  }
+  const {events,report}=synchronized(tail);
+  assert.equal(report.issue,null,JSON.stringify(report));
+  const tick=name=>events.find(x=>x.name===name).state.trams.time.world_steps;
+  assert.equal(tick('stop-5')-tick('closed-5'),17);
+  assert.equal(tick('reloaded'),tick('stop-5'));
+  for(const mutate of [x=>x.s.progress.money++,x=>x.cmd.input.throttle=1,
+    x=>x.s.trams.time.world_steps++,x=>x.s.trams.runtime.passengers.at='other']){
+    assert(synchronized(x=>tail(x,mutate)).report.issue);
+  }
+});

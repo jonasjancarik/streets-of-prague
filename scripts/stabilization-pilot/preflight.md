@@ -139,15 +139,30 @@ replay as written. Integration owns the launch and lock.
 ### 2. Manual T15 requires returned transitions
 
 ```js
-// Once per tram attempt, in monitor scope
-const tram = tramObservations();
-// Inside record(cmd,s), including status and the slot-only save acknowledgement
+// Once per attempt. Pass the configured launch target only for synchronized runs.
+const tram = tramObservations({reloadTarget}); // undefined for ordinary runs
+// At the top of record(cmd,s) after the common start, before any early return.
+// Include the slot-only save acknowledgement and every existing reload status poll.
 const sample = tram.record(cmd,s);
 if (sample) capture(sample.name,sample.state);
-// At teardown retain tram.report() and exclude any issue or missing observation.
+// At teardown archive tram.report(). Exclude any issue or missing observation.
 ```
 
-Keep existing `driver`, `active`, `saved` and `reloaded` captures. The
+Keep existing `driver`, `active` and committed `saved` captures. In synchronized
+mode take `reloadTarget` from `--test-reload-publications`. Disable only the
+monitor's old first-epoch-change `capture('reloaded',s)` branch in that mode.
+The collector emits `reloaded` once on the first fully verified ready status.
+Keep `closed-5` for the first paid closure. In synchronized mode the
+slot-only save acknowledgement emits `stop-5` from the last settled
+step, after verifying any remaining neutral door-batch steps. R1194A
+paid at t25505 and finished those 17 remaining steps at t25522.
+The existing wrapper owns waits and timeouts. Neither add commands nor
+replace ordinary reload capture when the flag is absent. R1194A recorded
+`bench-reloaded.json` at publication 1, but the wrapper's separate
+`reload-boundary.json` passed the 1,024-publication check. Neither receipt
+has the five passive opening samples. Keep these records as observed.
+
+The
 collector returns earlier settled steps for `boardable` at `interact` and
 `passenger` at `tram/takeover`. Bind the same T15, line, driver and
 `mission/job` run. Each manual `tram/doors` needs a completed `open-1` …
