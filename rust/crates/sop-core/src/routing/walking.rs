@@ -678,8 +678,7 @@ mod walking_candidates {
         assert!((earlier.turns()[3].at - trimmed - turn.at).abs() < 1e-8);
     }
 
-    #[test]
-    fn reversed_walk_announces_stairs_only_on_entry_and_uses_sliced_distances() {
+    fn reversed_stair_edges(exit: &str) -> Vec<RawStreetEdge> {
         // Synthetic chain in walking order. Store every edge backwards so
         // both partial end legs and the bends inside the steps are reversed.
         let legs: [(&str, &str, &[Point]); 7] = [
@@ -689,10 +688,9 @@ mod walking_candidates {
             ("steps", "", &[[9., 7.], [15., 7.]]),
             ("footway", "Úvoz", &[[15., 7.], [15., 12.]]),
             ("steps", "Úvoz", &[[15., 12.], [9., 12.]]),
-            ("footway", "Nerudova", &[[9., 12.], [9., 18.]]),
+            ("footway", exit, &[[9., 12.], [9., 18.]]),
         ];
-        let mut graph = WalkGraph::default();
-        let _batch = graph.add_batch(legs.into_iter().enumerate().map(|(i, (hw, name, pts))| {
+        legs.into_iter().enumerate().map(|(i, (hw, name, pts))| {
             let mut raw = edge(&format!("leg-{i}"), pts[1], pts[0]);
             raw.u = (i + 1).to_string();
             raw.v = i.to_string();
@@ -700,7 +698,13 @@ mod walking_candidates {
             raw.name = Some(name.into());
             raw.pts = pts.iter().rev().copied().collect();
             raw
-        }).collect()).unwrap();
+        }).collect()
+    }
+
+    #[test]
+    fn reversed_walk_announces_stairs_only_on_entry_and_uses_sliced_distances() {
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(reversed_stair_edges("Nerudova")).unwrap();
         let from = WalkSpot { x: 2., y: -1., level: Some(0) };
         let goal = WalkSpot { x: 8., y: 16., level: None };
         let mut search = WalkingSearch::new(from, goal, SearchLimits::default()).unwrap();
@@ -728,6 +732,53 @@ mod walking_candidates {
         for (turn, (at, kind, onto)) in way.turns().iter().zip(expected) {
             assert_eq!((turn.kind, turn.onto.as_deref()), (kind, onto));
             assert!((turn.at - at).abs() < 1e-8);
+        }
+    }
+
+    #[test]
+    fn walking_turn_text_charges_only_emitted_utf8_and_releases_refused_output() {
+        // SearchLimits.bytes also caps node and candidate work. Keep the
+        // final label large enough to isolate the text check on turn six.
+        let exit = "Říční".repeat(400);
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(reversed_stair_edges(&exit)).unwrap();
+        let from = WalkSpot { x: 2., y: -1., level: Some(0) };
+        let goal = WalkSpot { x: 8., y: 16., level: None };
+        let usage = || {
+            let b = graph.budget().usage();
+            (b.bytes, b.points, b.edges, b.references)
+        };
+        let base = usage();
+        // ce295e034 follow emits 16 + 5 + 3600 bytes. The cap itself
+        // belongs to Rust. The two repeated names and empty name add zero.
+        let names = [Some("Zámecké schody"), None, None, Some("Úvoz"), None, Some(exit.as_str())];
+        let exact = 3621;
+        for bytes in [exact - 1, exact] {
+            let limits = SearchLimits { bytes, ..SearchLimits::default() };
+            let mut search = WalkingSearch::new_actual(graph.budget(), from, goal, limits).unwrap();
+            let mut time = 0.;
+            let mut near = |_: Point, _: f64| graph.edges().to_vec();
+            assert!(matches!(search.resume(&graph, &mut near, &mut |_, _, _| true,
+                &mut || { time += 2.; time }).unwrap(), WalkingStep::Yield));
+            assert!(usage().0 > base.0);
+            let result = search.resume(&graph, &mut near, &mut |_, _, _| true, &mut || 0.);
+            if bytes < exact {
+                assert!(matches!(result, Err(NetworkError::Limit("walking turn text"))));
+                // No output or scratch may remain, even before search drops.
+                assert_eq!(usage(), base);
+                continue;
+            }
+            let WalkingStep::Complete(Some(way)) = result.unwrap() else {
+                panic!("expected a complete independent retry")
+            };
+            assert!(way.reached() && !way.nearest_path());
+            assert_eq!(way.turns().iter().map(|t| t.onto.as_deref()).collect::<Vec<_>>(), names);
+            let emitted = way.turns().iter().filter_map(|t| t.onto.as_deref()).map(str::len).sum::<usize>();
+            assert_eq!(emitted, exact);
+            let retained = output_bytes(way.line(), way.turns(), 0).unwrap();
+            assert_eq!(usage(), (base.0 + retained, base.1 + way.line().pts().len(), base.2, base.3));
+            drop(way);
+            assert_eq!(usage(), base);
         }
     }
 
