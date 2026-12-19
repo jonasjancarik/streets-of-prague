@@ -22,7 +22,7 @@ const nat=n=>Number.isSafeInteger(n)&&n>=0;
 export function walletObservations({initial,sequence=initial.wallet_sequence,commands,tape,stages,route},attempts,loadHold){
   assert(sequence===initial.wallet_sequence,'detached initial wallet sequence');
   let previous=traceSnapshot(initial),money=initial.progress.money;
-  const epoch=initial.pause_menu.scene_epoch,history=[],held=[];
+  const epoch=initial.pause_menu.scene_epoch,history=[],held=[],boundaries={};
   assert(nat(sequence)&&nat(money)&&initial.taxi.state==='Off'&&nat(epoch)&&epoch>0&&
     previous.epoch===epoch&&previous.realFrames===0&&previous.worldSteps===0&&previous.pending===null,
     'missing initial wallet or settled start');
@@ -91,6 +91,10 @@ export function walletObservations({initial,sequence=initial.wallet_sequence,com
           [s.taxi.state,s.taxi.destination,s.taxi.metres,s.taxi.agent?.id??null],'detached wallet taxi');
       }
     }
+    // Retain the native replies, separate from the captured stage files.
+    if(frames.length)for(const name of ['terminal','exit','walk']){
+      if(snapshot.realFrames===stages[name].trams.time.real_frames)boundaries[name]=s;
+    }
     previous=snapshot;
   }
   assert(iterator.next().done&&previous.pending===null&&!held.length,'extra or unfinished wallet attempt');
@@ -98,5 +102,17 @@ export function walletObservations({initial,sequence=initial.wallet_sequence,com
   // Delegate fare, adjacent automatic settlement, one debit and walk stability
   // to the same paymentHistory path used by both paired adapters.
   const proof=checkJourney('taxi',{...stages,history},route,tape,commands);
+  // A held tail belongs to an unfinished input. It cannot stand in for
+  // the debit on the observed, uninterrupted automatic exit command.
+  for(const name of ['terminal','exit','walk']){
+    const s=boundaries[name];
+    assert(s&&s.trams.time.pending===null&&stages[name].wallet_sequence===s.wallet_sequence,
+      'detached wallet boundary '+name);
+  }
+  const exit=boundaries.exit;
+  assert(exit.batch.reason==='complete'&&exit.batch.wallet_frames.length===1&&
+    exit.batch.wallet_frames[0].changes.length===1&&exit.batch.wallet_tail.changes.length===0,
+    'missing debit on exit frame');
+  assert.equal(exit.taxi.note,stages.exit.taxi.note,'different observed exit note');
   return {history,proof};
 }

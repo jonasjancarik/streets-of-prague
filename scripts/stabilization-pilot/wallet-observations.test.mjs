@@ -21,7 +21,7 @@ function taxiFixture(){
   }
   function at(frame){
     const row=history[frame-1];
-    return {pause_menu:{scene_epoch:1},trams:{time:{world_steps:row.tick,real_frames:frame,pending:null}},
+    return {wallet_sequence:frame<10?7:8,pause_menu:{scene_epoch:1},trams:{time:{world_steps:row.tick,real_frames:frame,pending:null}},
       random_streams:{session:{...row.rng}},progress:{money:row.money,clock:133200+row.tick/60},
       batch:{requested:1,completed:1,reason:'complete',dt:1/60,controls_draws_state:[structuredClone(tape[frame-1])]},
       game:{walker:{x:1,y:0},driving:false,boarding:{play:null}},
@@ -160,6 +160,7 @@ test('R1180A Platnéřská balance snapshots lack an owner journal baseline',
 test('native zero-start and separate full hold retain sequence through quiet drains',()=>{
   const {input,attempts}=taxiFixture();
   input.initial.wallet_sequence=0;
+  for(const s of Object.values(input.stages))s.wallet_sequence-=7;
   for(const {s} of attempts){
     s.wallet_sequence-=7;
     s.batch.wallet_tail.sequence-=7;
@@ -195,4 +196,27 @@ test('native refused drains, unsafe counts and detached journal copies fail clos
     change(attempts,input);
     assert.throws(()=>walletObservations(input,attempts),undefined,String(change));
   }
+});
+
+test('a taxi debit in the preceding pending tail cannot impersonate a settled automatic exit',()=>{
+  const {input,attempts}=taxiFixture(),prior=attempts[7],exit=attempts[8].s;
+  input.commands[7].cmd.count=prior.cmd.count=prior.s.batch.requested=3;
+  prior.s.batch.reason='preparing';
+  prior.s.trams.time.pending={completed:0,steps:1};
+  prior.s.wallet_sequence=8;
+  prior.s.progress.money=9955;
+  prior.s.batch.wallet_tail={sequence:8,changes:exit.batch.wallet_frames[0].changes};
+  exit.batch.wallet_frames[0].changes=[];
+  assert.throws(()=>walletObservations(input,attempts),/detached wallet boundary terminal/);
+});
+
+test('settlement and stable walk require the observed counters and exit note',()=>{
+  for(const name of ['terminal','exit','walk']){
+    const {input,attempts}=taxiFixture();
+    input.stages[name].wallet_sequence+=2;
+    assert.throws(()=>walletObservations(input,attempts),new RegExp('detached wallet boundary '+name));
+  }
+  const {input,attempts}=taxiFixture();
+  attempts[8].s.taxi.note='Zipp   45 Kč';
+  assert.throws(()=>walletObservations(input,attempts),/different observed exit note/);
 });
