@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
-import {diagnoseFoot,blockedSegment,pickedArrival,insidePickedRadius,
+import {diagnoseFoot,obstructionSteering,blockedSegment,pickedArrival,insidePickedRadius,
   junctionProof,junctionQuery,freshRoute,arrivalTransition,compareFootFailures,compareFoot,compareFootTapes,distinctFootLaunches} from './foot-checkpoint.mjs';
 
 const root=process.env.SOP_R1192A,old=process.env.SOP_R1180A,aligned=process.env.SOP_R1187A;
@@ -419,3 +419,69 @@ test('matching failed attempts remain failed, with exact hold, junction and sten
   assert.equal(frame.common.effective,199);
   assert(!frame.reproduced&&!frame.qualified);
 });
+
+const atomic=process.env.SOP_R1195A;
+const frozen=()=>join(atomic,'footatomiccontrol-1797644749960');
+const saved=(dir,name)=>JSON.parse(readFileSync(join(dir,name+'.json'),'utf8'));
+test('R1195A reached the connector and held the retained heading through both axis hits',{skip:!atomic},()=>{
+  const dir=frozen(),report=compareFootFailures(dir,join(atomic,'footatomicreplay-1797644857442'));
+  assert(report.reproduced&&!report.arrived&&!report.qualified);
+  const proof=report.steering;
+  assert.equal(proof.turn,103);
+  assert(proof.previousGap>=.2&&proof.turnGap<.2);
+  assert.equal(proof.index,1);
+  assert.deepEqual(proof.target,[-4470.07,1246.51]);
+  assert.deepEqual([proof.firstFrame,report.postTick.firstY,report.postTick.firstBoth,proof.lastFrame],
+    [105,152,163,164]);
+  assert.deepEqual(proof.input,{throttle:.8,run:true});
+  const walk=saved(dir,'trial/3-courier-pilot-walk-summary').courier_walk;
+  const way=lines(dir,'trial/routes')[0].route;
+  const tape={samples:lines(dir,'trial/source'),commands:lines(dir,'trial/commands')};
+  for(const change of [
+    w=>w.controls.find(c=>c.steps===164).target[0]++,
+    w=>w.controls.find(c=>c.steps===164).index=0,
+    (_,t)=>t.samples[151].inputs.at(-1).cmd.input.run=false,
+    (_,t)=>t.samples[162].effective.throttle=.4,
+    (_,t)=>t.samples[163].actors.walker[2]+=.01,
+    (_,t)=>t.commands.find(x=>x.tick===164&&x.cmd.op==='orbit').cmd.yaw=0,
+    (_,t)=>t.samples[103].actors.walker[0]--
+  ]) {
+    const w=structuredClone(walk),t=structuredClone(tape);
+    change(w,t);
+    assert.deepEqual(w.last_control,walk.last_control);
+    assert.throws(()=>obstructionSteering(way,w,t));
+  }
+});
+
+test('older L1 arrival shares the local t164 pose but queried a different steering way',
+  {skip:!atomic||!old},()=>{
+    const a=frozen(),b=successful();
+    const current=saved(a,'trial/manifest'),earlier=saved(b,'trial/manifest');
+    assert.notEqual(current.build,earlier.build);
+    assert.equal(earlier.level,'L1');
+    assert(diagnoseFoot(b).arrived);
+    const routes=dir=>lines(dir,'trial/routes').map(x=>x.route);
+    const [retained]=routes(a),prior=routes(b);
+    assert.deepEqual(retained.from,prior[0].from);
+    assert.deepEqual(retained.points.slice(0,2),prior[0].points.slice(0,2));
+    assert.notEqual(retained.revision,prior[0].revision);
+    const calls=dir=>lines(dir,'actual-commands').filter(x=>x.cmd.op==='walk_route').map(x=>x.tick);
+    assert.deepEqual(calls(a),[0]);
+    assert.deepEqual(calls(b).slice(0,3),[0,100,164]);
+    const samples=lines(a,'trial/source');
+    assert.deepEqual([prior[1].from.x,prior[1].from.y],samples[100].actors.walker.slice(0,2));
+    const batch=(dir,i)=>saved(dir,'trial/'+i+'-courier-pilot-walk-summary').courier_walk.controls.find(c=>c.steps===164);
+    const left=batch(a,3),right=batch(b,4);
+    for(const key of ['count','index','input','target','before','after','heading','velocity'])
+      assert.deepEqual(left[key],right[key]);
+    const fresh=saved(a,'junction-164-fresh').walk_route;
+    assert.deepEqual(fresh.points,prior[2].points);
+    assert.deepEqual(fresh.from,prior[2].from);
+    const orbit=dir=>lines(dir,'trial/commands').filter(x=>x.cmd.op==='orbit'&&x.tick<=164);
+    const x=orbit(a),y=orbit(b);
+    assert.deepEqual(x.slice(0,2),y.slice(0,2));
+    const [px,py]=fresh.points[0],angle=Math.atan2(py-left.after[1],px-left.after[0])-left.heading;
+    assert.equal(y[2].tick,164);
+    assert.equal(y[2].cmd.yaw,Math.atan2(Math.sin(angle),Math.cos(angle)));
+    assert.notEqual(x[2].cmd.yaw,y[2].cmd.yaw);
+  });
