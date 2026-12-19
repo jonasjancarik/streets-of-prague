@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {diagnoseFoot,blockedSegment,pickedArrival,insidePickedRadius,
-  junctionProof,freshRoute,arrivalTransition,compareFoot} from './foot-checkpoint.mjs';
+  junctionProof,freshRoute,arrivalTransition,compareFoot,compareFootTapes,distinctFootLaunches} from './foot-checkpoint.mjs';
 
 const root=process.env.SOP_R1192A,old=process.env.SOP_R1180A,aligned=process.env.SOP_R1187A;
 const gate=()=>join(root,'footgatecontrol-1797639576152');
@@ -213,3 +213,76 @@ test('HUD-consumed notice needs a consecutive picked event, live line and exact 
       assert.throws(()=>arrivalTransition(a,b,tape,0));
     }
   });
+
+function savedWalk() {
+  const commands=[0,0,1].map(tick=>({tick,cmd:{op:'step',count:1}}));
+  const batches=commands.map(({tick},command)=>({command,offset:tick,requested:1,
+    completed:command?1:0,rng:{state:command},pending:command===0}));
+  const effective=[0,1].map(index=>({index,controls:[0,1],rng:{state:index+1}}));
+  const samples=[0,1,2].map(index=>({index,clock:index/60}));
+  const boundaries=['initial','walking-pin','courier-pilot-actual-walking-way',
+    'courier-pilot-ordinary-foot-arrival','courier-pilot-walk-summary','arrived','end']
+    .map((name,i)=>({name,commands:i<3?0:3,batches:i<3?0:3,tick:i<3?0:2,samples:i<3?0:2}));
+  const result={version:'sop-pilot/1',traceVersion:'sop-pilot-batches/1',completed:true,
+    journeyExercised:true,gaps:[],marks:structuredClone(boundaries),
+    metrics:{commands:3,batches:3,completedSteps:2,effectiveFrames:2,checkpoints:7}};
+  return {commands,batches,effective,samples,boundaries,result,stages:commands.map(()=>({stage:'walk',op:'step'}))};
+}
+
+test('foot comparison reports earliest changed attempt even with reconverged final state',()=>{
+  const a=savedWalk();
+  assert.equal(compareFootTapes(a,savedWalk()).holds,1);
+  for(const [change,attempt,field] of [
+    [b=>{b.commands[1].cmd.count=2},1,'commands[1].cmd.count'],
+    [b=>{b.batches[0].pending=false},0,'batches[0].pending'],
+    [b=>{b.effective[0].rng.state++},1,'effective[0].rng.state'],
+    [b=>{b.effective[0].controls[1]=0},1,'effective[0].controls[1]'],
+    [b=>{b.samples[1].clock++},1,'samples[1].clock'],
+  ]) {
+    const b=savedWalk();
+    change(b);
+    b.stages.length=attempt; // recorder rejects before logging the event
+    b.commands[2].cmd.count=3;
+    assert.throws(()=>compareFootTapes(a,b),({divergence:d})=>
+      d.stage==='walk'&&d.attempt===attempt&&d.command===attempt&&d.field===field);
+  }
+});
+
+test('missing tails, shifted markers, copied launches and shared profiles are fatal',()=>{
+  for(const key of ['commands','stages','batches','effective','samples','boundaries']) {
+    const b=savedWalk();
+    b[key].pop();
+    assert.throws(()=>compareFootTapes(savedWalk(),b));
+    assert.throws(()=>compareFootTapes(b,structuredClone(b)));
+  }
+  const b=savedWalk();
+  b.boundaries[2].commands++;
+  assert.throws(()=>compareFootTapes(savedWalk(),b),/boundaries\[2\].commands/);
+  const a={started:1,digest:'a'.repeat(64),pid:123,args:['--save-dir','C:/run/profile']};
+  const replay={...a,started:2,args:['--save-dir','C:/other/profile']};
+  distinctFootLaunches(a,replay);
+  assert.throws(()=>distinctFootLaunches(a,{...replay,started:1}),/copied/);
+  assert.throws(()=>distinctFootLaunches(a,{...replay,args:['--save-dir','C:/RUN/other/../profile/']}),/shared/);
+  assert.throws(()=>distinctFootLaunches(a,{...replay,args:[]}),/missing/);
+});
+
+test('persisted JSON signs remain strict and erased signs cannot rescue a live rejection',()=>{
+  const b=savedWalk();
+  b.effective[0].controls=JSON.parse('[-0,1]');
+  assert.throws(()=>compareFootTapes(savedWalk(),b),e=>e.divergence.actual==='-0');
+  const persisted=JSON.parse(JSON.stringify(b));
+  assert.equal(compareFootTapes(savedWalk(),persisted).format,'persisted JSON only');
+  persisted.result.firstDivergence={stage:'walk',message:'live controls differed'};
+  assert.throws(()=>compareFootTapes(savedWalk(),persisted),/rejected live/);
+});
+
+test('R1192A first retained attempt precedes the first frame',{skip:!root},()=>{
+  const rows=name=>lines(gate(),'trial/'+name);
+  const a={commands:rows('commands'),batches:rows('batch-trace'),effective:rows('effective'),
+    samples:rows('source'),boundaries:rows('boundaries'),stages:rows('events').map(({stage,op})=>({stage,op}))};
+  assert.equal(a.batches.filter(b=>!b.completed).length,10);
+  const b={...a,batches:a.batches.slice(1)};
+  assert.throws(()=>compareFootTapes(a,b),({divergence:d})=>
+    d.stage==='walk'&&d.attempt===0&&d.frame===0&&d.command===8);
+  assert.throws(()=>compareFootTapes(a,a),/deep-equal/); // blocked receipt has no arrival or end
+});
