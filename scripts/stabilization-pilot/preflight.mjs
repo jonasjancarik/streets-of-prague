@@ -5,9 +5,9 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync }
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual as same } from 'node:util';
-import { checkJourney, initialActors as actors, measuredStart, pairedInitial, readAttempt, tramStages } from './benchmark.mjs';
+import { checkJourney, initialActors as actors, measuredStart, pairedInitial, pairedScene, readAttempt, tramStages } from './benchmark.mjs';
 import { initialProjection } from './session.mjs';
-import { replayState, verifySession } from '../rust-replay-checkpoint.mjs';
+import { verifySession } from '../rust-replay-checkpoint.mjs';
 import { map, source } from './oracle.mjs';
 
 const load=file=>JSON.parse(readFileSync(file,'utf8').replace(/^\uFEFF/,''));
@@ -115,7 +115,7 @@ function receipt(dir) {
   const args=owner.args.map((x,i)=>['--save-dir','--test-port'].includes(owner.args[i-1])?'[private]':x);
   const {runner:role,...common}=c;
   const identity={config:common,binary:owner.digest,source:launch.source,args,
-    initial:projection,scene:fingerprint(replayState(initial))};
+    initial:projection,scene:pairedScene(initial)};
   return {get,runner,r,c,initial,identity};
 }
 
@@ -283,7 +283,7 @@ function cli([mode,file,...args]) {
   if(mode==='start') {
     const s=load(role);
     assert.deepEqual(initialProjection(s),lock.identity.initial,'different initial projection');
-    assert.equal(fingerprint(replayState(s)),lock.identity.scene,'different scene');
+    assert.equal(pairedScene(s),lock.identity.scene,'different scene');
     return {startMatched:true,qualification:false,lockSha256:expected};
   }
   assert.equal(mode,'adapt');

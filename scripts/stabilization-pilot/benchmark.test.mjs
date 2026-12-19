@@ -945,7 +945,18 @@ test('equally invalid startup inputs cannot earn comparable timing across both r
       }
       const good=pair();
       assert.equal(good.r.comparablePairs,1,JSON.stringify(good.r.pairs));
+      // Same build, actors and frame-zero RNG, differing only in physical
+      // inventory. Later agreement must not replace either startup witness.
+      const colliders=pair((live,ready,role)=>{
+        live.physics.scene.static_colliders=ready.physics.scene.static_colliders=role==='pilot'?17:6;
+      });
+      assert.equal(colliders.r.comparablePairs,0);
+      assert(colliders.r.pairs[0].reasons.includes('different scene'));
+      assert(colliders.attempts.every(a=>a.completed&&a.times));
       for(const change of [
+        (live,ready,role)=>{ready.physics.scene.static_colliders=role==='pilot'?17:6;},
+        live=>delete live.physics.scene.static_colliders,
+        (_,ready)=>delete ready.physics.scene.static_colliders,
         s=>s.pointer_ui.focused=false,s=>delete s.pointer_ui.focused,s=>s.pointer_ui.pressed=true,
         s=>s.pointer_ui.panel='map',s=>s.physics.held_source_prefix=true,
         s=>s.replay_checkpoint={input_owner:'unfocused',pending_input:false},

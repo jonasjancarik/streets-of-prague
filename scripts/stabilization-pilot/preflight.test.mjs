@@ -173,6 +173,8 @@ test('monitor actor changes and held inputs exclude historical measurements in b
           [monitor,s=>s.taxi.state='Coming',/monitor taxi/],
           [monitor,s=>s.game.walker.h++,/monitor walker/],
           [monitor,s=>s.pointer_ui.pressed=true,/held/],
+          [monitor,s=>s.physics.scene.static_colliders++,/monitor static colliders/],
+          [live,s=>delete s.physics.scene.static_colliders,/missing static collider count/],
           [monitor,s=>s.physics.scene.steps++,/settled frame zero/],
           [live,s=>s.pointer_ui.focused=false,/unfocused/],
           [live,s=>s.physics.held_source_prefix=true,/held/],

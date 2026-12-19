@@ -684,6 +684,17 @@ export function pairedInitial(live,r) {
 export const initialActors=s=>({traffic:s.traffic.poses,trams:s.trams.runtime.actors,crowd:s.crowd.state,
   walker:s.game.walker,taxi:s.taxi});
 
+// The runner's actual frame-zero scene is the comparison boundary. Earlier
+// loading samples and later collider convergence cannot stand in for it.
+function staticColliders(s){
+  const count=s.physics.scene.static_colliders;
+  assert(Number.isSafeInteger(count)&&count>=0,'missing static collider count');
+  return count;
+}
+export function pairedScene(s){
+  return fingerprint({...replayState(s),staticColliders:staticColliders(s)});
+}
+
 // The foot wrapper selects eye view between these two snapshots. Compare
 // the five actor groups recorded by the measurement protocol.
 export function measuredStart(ready,live,initial) {
@@ -698,6 +709,7 @@ export function measuredStart(ready,live,initial) {
         h.input_owner===(s.gamepad.using?'pad':'scripted'),label+' conflicting input owner');
   }
   settledStart(ready);
+  assert.equal(staticColliders(ready),staticColliders(live),'monitor static colliders differ from runner start');
   const expected=initialActors(live),observed=initialActors(ready);
   for(const key of Object.keys(expected))
     assert(expected[key]!=null&&same(observed[key],expected[key]),'monitor '+key+' differs from runner start');
@@ -780,7 +792,7 @@ export function readAttempt(spec,base='.') {
   if(!ms(attempt.wallMs)) problems.push('missing outer elapsed');
   const live=optional(pilot?'trial/0-initial.json':'live.json');
   const initial=inspect('initial',()=>pairedInitial(live,r));
-  const scene=inspect('scene',()=>fingerprint(replayState(live)));
+  const scene=inspect('scene',()=>pairedScene(live));
   const args=inspect('launch',()=>{
     assert(owner && sha(owner.digest) && launch?.digest===owner.digest,'missing frozen binary digest');
     assert(c.map===map && launch.map.includes(map) && launch.source.startsWith(source));
