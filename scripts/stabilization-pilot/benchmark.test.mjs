@@ -719,3 +719,51 @@ test('R1192A producer binds all held attempts before fourth doors, even with a v
     events[prefix.find(b=>b.completed===0).command].completed=1;
     assert.equal(measure().doors[fourth],null);
   });
+
+test('R1192A failed tram replay retains one verified prefix and all wall costs',{skip:!replayRoot},()=>{
+  const dir=join(replayRoot,'tramgatereplay-1797638276796');
+  const controlDir=join(replayRoot,'tramgatecontrol-1797636973898');
+  const spec={pair:'tram-reload',retry:0,dir,controlDir};
+  const a=readAttempt(spec),scenario=benchmark([a]).scenarios.tram,r=scenario.replay;
+  const [run]=r.runs;
+  assert.equal(scenario.comparablePairs,0);
+  assert.deepEqual([r.attempts,r.failures,r.inputPrefixesVerified,r.publicBoundariesVerified,
+    r.continuationsVerified,r.incompleteOrUnverified,r.directRestoresVerified,r.totalWallMs],
+    [1,1,1,0,0,1,0,1287524]);
+  assert.equal(run.proof.boundary,fourth);
+  assert.equal(run.proof.continuationVerified,false);
+  assert.equal(run.proof.tramPrefix.qualification,false);
+  assert.deepEqual(run.proof.tramPrefix.verified.map(x=>[x.name,x.tick]),[[fourth,20437]]);
+  assert.match(run.proof.tramPrefix.blocker,/before-fifth-doors/);
+  assert.equal(run.first.stage,'reload');
+  assert.equal(run.first.tick,25522);
+  assert.deepEqual([run.costs.sessionMs,run.costs.setupMs].map(Math.round),[1222155,20]);
+  assert.deepEqual([run.costs.prefixMs,run.costs.continuationMs],[null,null]);
+  assert.deepEqual(run.costs.doors,{[fourth]:null,[fifth]:null});
+  for(const other of [undefined,dir,join(replayRoot,'platultracontrol-1797635539454')]){
+    const rejected=readAttempt({...spec,controlDir:other});
+    assert.equal(rejected.replayProof.prefixVerified,false);
+    assert(rejected.replayProof.issue);
+    assert.equal(rejected.failed,true);
+    assert.equal(rejected.wallMs,r.totalWallMs);
+  }
+});
+
+test('failed tram continuation cannot borrow splits from a sidecar or takeover stage',()=>{
+  const x=tramTimes();
+  for(const failure of [{completed:false},{failure:'reload failed'},{firstDivergence:{tick:5}}]){
+    const costs=replayCosts({...x.r,...failure},90,{doors:()=>x});
+    assert.deepEqual(costs.doors,{[fourth]:null,[fifth]:null});
+    assert.equal(costs.prefixMs,null);
+    assert.equal(costs.continuationMs,null);
+    assert.equal(costs.sessionMs,75);
+  }
+  x.r.config.through='before-takeover';
+  x.r.marks.unshift({name:'before-takeover',tick:1,samples:1});
+  x.r.stages.unshift({name:'takeover',wall_ms:9,tick:1,realFrames:1});
+  assert.equal(measuredDoors(x).prefixMs,4);
+  const costs=replayCosts(x.r,90,{doors:()=>x,failed:true});
+  assert.equal(costs.prefixMs,null);
+  assert.equal(costs.continuationMs,null);
+  assert.equal(costs.setupMs,5);
+});

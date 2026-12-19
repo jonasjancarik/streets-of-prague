@@ -11,6 +11,7 @@ import { initialProjection, conditions, validate } from './session.mjs';
 import { traceVersion } from './trace.mjs';
 import { assertTaxiControl, taxiProof } from './taxi-checkpoint.mjs';
 import { compareTram } from './tram-checkpoint.mjs';
+import { tramPrefix } from './tram-prefix.mjs';
 import { observeTramShift } from '../rust-tram-shift-check.mjs';
 import { verifySession, replayState, compareCheckpoint } from '../rust-replay-checkpoint.mjs';
 
@@ -381,7 +382,7 @@ function doorSplits(r,{rows,ownerStarted,commands,events,proof}) {
 
 // Session timings use the runner's monotone clock. Outer wall and wrapper
 // setup are separate observations. Never add nested retries to either total.
-export function replayCosts(r,wallMs,{events,junction,doors}={}) {
+export function replayCosts(r,wallMs,{events,junction,doors,failed}={}) {
   const m=r.metrics,stages=r.stages,issues=[];
   const costs={sessionMs:null,setupMs:null,prefixMs:null,continuationMs:null,
     boundary:null,holdRetryMs:null,issues};
@@ -410,6 +411,8 @@ export function replayCosts(r,wallMs,{events,junction,doors}={}) {
         stages[stages.indexOf(board[0])-1]?.wall_ms<=split,'unbound preboarding split');
     }else if(r.config.pilot==='tram'){
       costs.doors=Object.fromEntries(doorNames.map(name=>[name,null]));
+      assert(!failed&&r.completed!==false&&!r.failure&&!r.firstDivergence,
+        'failed tram continuation has no verified timing split');
       if(doors){
         try { Object.assign(costs.doors,doorSplits(r,doors())); }
         catch(e){ issues.push(e.message.split('\n')[0]); }
@@ -522,6 +525,15 @@ function replayProof(dir,control,r,outer) {
         r.metrics.commands===ref.inputs.length&&r.metrics.completedSteps===ref.effective.length&&
         r.metrics.batches===ref.batches.length,'unverified taxi continuation '+suffix.join(','));
     }else if(config.pilot==='tram'){
+      if(r.completed===false){
+        // Keep both door observations in one attempt. A later failure
+        // cannot establish public checkpoint, continuation or timing credit.
+        const prefix=tramPrefix(join(control,'trial'),join(dir,'trial'));
+        report.tramPrefix=prefix;
+        assert(doorNames.includes(prefix.longest)&&prefix.verified.at(-1)?.name===prefix.longest,
+          prefix.blocker??'unverified tram prefix');
+        return {...report,prefixVerified:true,boundary:prefix.longest};
+      }
       compareTram(join(control,'trial'),join(dir,'trial'));
       report.doorMarks=Object.fromEntries(doorNames.map(name=>
         [name,digest(reference.marks.find(mark=>mark.name===name))]));
@@ -641,7 +653,7 @@ export function readAttempt(spec,base='.') {
       commands:lines(file('trial/commands.jsonl')),events:lines(file('trial/events.jsonl'))
     }):null;
     attempt.replayCosts=inspect('replay timing',()=>replayCosts(r,attempt.wallMs,foot?
-      {events:lines(file('trial/events.jsonl')),junction:optional('junction-160.json')}:{doors}));
+      {events:lines(file('trial/events.jsonl')),junction:optional('junction-160.json')}:{doors,failed:attempt.failed}));
     if(attempt.replayCosts){
       const valid=measurement&&ms(measurement.readyMs)&&ms(setup)&&measurement.readyMs<=setup&&
         setup<=measurement.doneMs&&measurement.doneMs<=measurement.elapsed&&ms(measurement.elapsed)&&
