@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {tramObservations} from './tram-observations.mjs';
+import {tramObservations,tramSample,tramReloadSample} from './tram-observations.mjs';
 import {journeyStages} from './preflight.mjs';
 
 const route={line:0,stops:['A','B','C','D','E']};
@@ -162,3 +162,73 @@ test('confirmation on activation is retained once even with later status samples
   assert.equal(evidence['bench-confirming'].source,'activation');
   validate('original');
 });
+
+test('manual doors cannot silently switch stops or consume contradictory held steps',()=>{
+  for(const mutate of [
+    get=>get('doors-4').s.trams.runtime.passengers.at='elsewhere',
+    get=>get('doors-5').s.taxi_mission.runtime.run++,
+    get=>get('open-4').s.batch.reason='preparing',
+    get=>get('still-open-4').s.trams.runtime.epoch++,
+    get=>get('stop-5').s.batch.requested=2,
+    get=>get('doors-4').s.pointer_ui={focused:false},
+  ]){
+    const x=collect((rows,get)=>mutate(get));
+    assert(x.report.issue,String(mutate));
+    assert.throws(()=>x.validate('pilot'));
+  }
+});
+
+test('both roles reject observed focus loss and premature synchronized reload despite equal payout',()=>{
+  for(const mutate of [
+    p=>p['bench-open-4'].pointer_ui={focused:false},
+    p=>p['bench-stop-5'].replay_checkpoint={epoch:1,input_owner:'unfocused'},
+    p=>p['bench-reloaded'].replay_startup={published:6,ready:false,target:1024,workers_busy:true},
+    p=>p['bench-reloaded'].replay_startup={published:1024,ready:false,target:1024,workers_busy:false},
+    p=>p['bench-reloaded'].taxi_mission.runtime.epoch=1,
+    p=>p['bench-reloaded'].pointer_ui={focused:false}
+  ]){
+    const x=collect();
+    mutate(x.evidence);
+    for(const role of ['original','pilot'])assert.throws(()=>x.validate(role),undefined,String(mutate));
+  }
+});
+
+test('synchronized reload needs a fresh ready gate and permits the paused confirmation owner',()=>{
+  const {validate,evidence:p}=collect();
+  function observed(s,epoch,input_owner){
+    s.pointer_ui={focused:true};
+    s.replay_checkpoint={epoch,input_owner,pending_input:false,start_synchronized:true};
+  }
+  observed(p['bench-saved'],1,'scripted');
+  observed(p['bench-confirming'],1,'pause');
+  p['bench-confirming'].game.paused=true;
+  const r=p['bench-reloaded'];
+  observed(r,2,'scripted');
+  assert.throws(()=>validate('pilot'),/premature synchronized/);
+  r.replay_startup={target:1024,published:1024,ready:true,workers_busy:false};
+  validate('pilot');
+  r.replay_startup.published=6;
+  assert.throws(()=>validate('pilot'),/premature synchronized/);
+});
+
+test('R1209A fourth and fifth stayed unfocused through payout and early epoch-two capture',
+  {skip:!process.env.SOP_R1209A},()=>{
+    const root=join(process.env.SOP_R1209A,'tramreloadcontrol-1797666841587');
+    const read=n=>JSON.parse(readFileSync(join(root,n+'.json'),'utf8'));
+    const saved=read('bench-saved'),reloaded=read('bench-reloaded');
+    for(const n of ['trial/8-before-fourth-doors','trial/9-tram-shift-stop-4',
+      'trial/10-before-fifth-doors','trial/11-tram-shift-stop-5']){
+      const s=read(n);
+      assert.equal(s.replay_checkpoint.input_owner,'unfocused');
+      assert.throws(()=>tramSample(s),/unfocused/);
+    }
+    assert.equal(saved.progress.money-read('bench-active').progress.money,480);
+    assert.equal(reloaded.progress.money,saved.progress.money);
+    assert.equal(reloaded.replay_startup.published,6);
+    assert.equal(reloaded.replay_startup.ready,false);
+    assert.throws(()=>tramReloadSample(saved,reloaded),/unfocused/);
+    const last=read('last');
+    assert.equal(last.replay_startup.published,1024);
+    assert.equal(last.replay_startup.ready,false);
+    assert.throws(()=>tramReloadSample(saved,last),/unfocused/);
+  });

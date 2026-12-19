@@ -10,11 +10,34 @@ const tick=s=>s.trams.time.world_steps;
 const settled=s=>Number.isSafeInteger(tick(s))&&tick(s)>0&&s.trams.time.real_frames===tick(s)&&
   s.trams.time.pending===null&&s.trams.runtime.epoch===s.pause_menu.scene_epoch;
 
+// Ordinary samples may omit replay instrumentation. Explicitly conflicting
+// focus, ownership or epoch evidence cannot support a manual transition.
+export function tramSample(s,role){
+  const h=s.replay_checkpoint,epoch=s.pause_menu.scene_epoch;
+  if(s.pointer_ui||h)assert(s.pointer_ui?.focused===true,'unfocused T15 observation');
+  const owner=role==='confirming'&&s.game?.paused===true?'pause':'scripted';
+  if(h)assert(h.epoch===epoch&&h.input_owner===owner&&(role==='command'||h.pending_input===false),
+    'unowned T15 observation');
+  for(const observed of [s.trams.epoch,s.trams.runtime.epoch,s.taxi_mission.runtime.epoch])
+    if(observed!==undefined)assert.equal(observed,epoch,'stale T15 epoch');
+}
+
+export function tramReloadSample(saved,reloaded){
+  tramSample(reloaded);
+  const gate=reloaded.replay_startup;
+  if(saved.replay_checkpoint?.start_synchronized===true||gate!=null){
+    assert(gate?.ready===true&&Number.isSafeInteger(gate.target)&&gate.target>0&&
+      gate.published===gate.target&&gate.workers_busy===false&&
+      reloaded.replay_checkpoint?.start_synchronized===true,'premature synchronized T15 reload');
+  }
+}
+
 export function tramObservations(){
   let candidate,id,epoch,shift,wave,saveTick,loads=0,issue=null;
   const observed=[];
   function emit(name,state){
     assert(name===names[observed.length],'unexpected or duplicate '+name);
+    tramSample(state,name);
     observed.push(name);
     return {name,state};
   }
@@ -23,6 +46,11 @@ export function tramObservations(){
     const r=s.trams?.runtime,m=s.taxi_mission?.runtime,p=r?.passengers,q=m?.tram_shift;
     const step=cmd.op==='step';
     const completed=step&&Number.isSafeInteger(s.batch?.completed)&&s.batch.completed>0;
+    if(completed&&tick(s)>0&&s.trams.time.pending===null&&saveTick===undefined){
+      assert(s.batch.completed===cmd.count&&s.batch.requested===cmd.count&&s.batch.reason==='complete',
+        'contradictory settled T15 step');
+      if(shift)tramSample(s);
+    }
     if(cmd.op==='interact'||(cmd.op==='tram'&&cmd.key==='takeover')){
       const boarding=cmd.op==='interact',name=boarding?'boardable':'passenger';
       assert(candidate&&tick(candidate)===tick(s)&&candidate.pause_menu.scene_epoch===s.pause_menu.scene_epoch,
@@ -72,7 +100,10 @@ export function tramObservations(){
       assert(shift&&!wave&&shift.stops.length<5,'unexpected or duplicate door command');
       assert(settled(s)&&s.pause_menu.scene_epoch===epoch&&r.vehicle===id&&r.driving===true,
         'detached door command');
-      wave={tick:tick(s),number:shift.stops.length+1};
+      tramSample(s,'command');
+      assert(m.id==='tram'&&m.state==='on'&&m.run===shift.run&&q?.served===shift.stops.length,
+        'different shift at door command');
+      wave={tick:tick(s),number:shift.stops.length+1,at:p.at};
       return null;
     }
     if(!completed||!shift||!settled(s)) return null;
@@ -89,6 +120,7 @@ export function tramObservations(){
       assert(m.id==='tram'&&m.state==='on'&&m.run===shift.run,'different active shift');
       assert(!done&&q.served===n-1&&typeof p.at==='string'&&p.at.length&&
         !shift.stops.some(x=>x.name===p.at),'duplicate or skipped stop');
+      assert(wave.at==null||wave.at===p.at,'different stop at door command');
       if(wave.stop){
         assert(wave.stop===p.at,'different stop during opening');
         return null; // Multiple samples during one boarding wave are normal.

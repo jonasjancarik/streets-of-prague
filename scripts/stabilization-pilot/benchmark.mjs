@@ -15,6 +15,7 @@ import { assertTaxiControl, taxiProof } from './taxi-checkpoint.mjs';
 import { compareTram } from './tram-checkpoint.mjs';
 import { reloadFailure } from './tram-reload-failure.mjs';
 import { tramPrefix } from './tram-prefix.mjs';
+import { tramSample, tramReloadSample } from './tram-observations.mjs';
 import { observeTramShift } from '../rust-tram-shift-check.mjs';
 import { verifySession, replayState, compareCheckpoint } from '../rust-replay-checkpoint.mjs';
 
@@ -160,6 +161,9 @@ export function tramStages(get,runner) {
 function serviceProof(p,route,tape,commands) {
   const {boardable,passenger,driver,active,open,stops,saved,confirming,reloaded}=p;
   assert(boardable&&passenger&&open?.length===5&&confirming,'missing T15 takeover, door or load evidence');
+  for(const s of [boardable,passenger,driver,active,...open,...stops,saved])tramSample(s);
+  tramSample(confirming,'confirming');
+  tramReloadSample(saved,reloaded);
   const id=boardable.trams.boardable,epoch=boardable.pause_menu.scene_epoch;
   const tick=s=>s.trams.time.world_steps;
   const baseline=passenger.trams.runtime.takeovers;
