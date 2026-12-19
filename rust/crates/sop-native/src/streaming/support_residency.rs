@@ -270,6 +270,107 @@ mod tests {
         assert_eq!(cache.cpu_headroom(), WORKER_BYTES);
     }
 
+    fn fine_scatter_world() -> (Cache<()>, sop_world::streaming::Ticket) {
+        let mut cache = Cache::new(Budget {
+            tiles: 50,
+            jobs: 2,
+            cpu_bytes: WORKER_BYTES + 32,
+            gpu_bytes: 128,
+        })
+        .unwrap();
+        let image = Demand {
+            gpu_requested: true,
+            ..scatter_cpu(TileId(58, 64))
+        };
+        cache.reconcile([image]).unwrap();
+        let ticket = cache.requests()[0];
+        assert!(cache.finish(ticket, Ok(((), 32))));
+        assert!(cache.reserve_upload(ticket, 64));
+        assert!(cache.coarse_ready(ticket, 64));
+        assert!(cache.fine_ready(ticket, 16));
+        assert_eq!(cache.cpu_headroom(), WORKER_BYTES);
+        (cache, ticket)
+    }
+
+    #[test]
+    fn fine_scatter_support_becomes_reusable_after_render_retirement() {
+        let (mut cache, ticket) = fine_scatter_world();
+        let cpu = scatter_cpu(ticket.tile);
+        assert!(cache.retire_render(ticket).is_err());
+        assert_eq!(next_scatter(&cache, false).len(), 1);
+
+        // A CPU claim keeps the ticket through withdrawal of image demand.
+        assert!(cache.reconcile([cpu]).unwrap().is_empty());
+        let fine = cache.resident(ticket.tile).unwrap();
+        assert_eq!(fine.readiness, Readiness::Fine);
+        assert!(fine.cpu_required() && !fine.gpu_requested());
+        assert_eq!(fine.gpu_bytes, 80);
+        assert_eq!(next_scatter(&cache, false).len(), 1);
+
+        let fence = cache.retire_render(ticket).unwrap();
+        let world = cache.resident(ticket.tile).unwrap();
+        assert_eq!(world.readiness, Readiness::Collision);
+        assert_eq!(world.gpu_bytes, 0);
+        assert_eq!(fence.bytes(), 80);
+        let loan = cache.reserve_temporary_cpu(1).unwrap();
+        assert_eq!(next_scatter(&cache, false).len(), 1);
+        drop(loan);
+        let rows = next_scatter(&cache, false);
+        assert_eq!(rows.len(), 2);
+        let idle = rows.iter().find(|r| r.tile == ticket.tile).unwrap();
+        assert!(!idle.required && !idle.cpu_required && !idle.gpu_requested);
+        assert!(cache.reconcile(rows).unwrap().is_empty());
+        cache.reconcile([cpu]).unwrap();
+        let renewed = cache.resident(ticket.tile).unwrap();
+        assert_eq!(renewed.ticket, ticket);
+        assert!(renewed.cpu_required() && renewed.payload.is_some());
+        assert!(cache.requests().is_empty());
+        assert_eq!(cache.counts().external_gpu_bytes, 80);
+        drop(fence);
+        assert_eq!(cache.counts().external_gpu_bytes, 0);
+    }
+
+    #[test]
+    fn omitted_fine_scatter_world_at_auto_expansion_limit_requires_fresh_ticket() {
+        // Exercise both sides of the expansion limit with one spare CPU slot
+        // or more. The live trace does not record this pre-reconcile union.
+        for count in [48, 49] {
+            let (mut cache, old) = fine_scatter_world();
+            let mut rows = Vec::with_capacity(50);
+            rows.extend((0..count).map(|x| scatter_cpu(TileId(x, 62))));
+            reuse_support(&cache, &mut rows, true);
+            assert!(!rows.iter().any(|r| r.tile == old.tile));
+            let kept = retain_expansion(&cache, &mut rows);
+            let retired = cache.reconcile_fenced(rows, &[], 8).unwrap();
+            let cpu = scatter_cpu(old.tile);
+            if count == 48 {
+                assert_eq!(kept, 32);
+                assert!(retired.tickets.is_empty() && retired.fence.is_none());
+                let fence = cache.retire_render(old).unwrap();
+                cache.reconcile([cpu]).unwrap();
+                assert_eq!(cache.resident(cpu.tile).unwrap().ticket, old);
+                assert!(cache.requests().is_empty());
+                drop(fence);
+            } else {
+                assert_eq!(kept, 0);
+                assert_eq!(retired.tickets, vec![old]);
+                assert!(cache.resident(cpu.tile).is_none());
+                let fence = retired.fence.unwrap();
+                assert_eq!(fence.0.bytes(), 80);
+                cache.reconcile([cpu]).unwrap();
+                let jobs = cache.requests();
+                assert_eq!(jobs.len(), 1);
+                assert_eq!(jobs[0].tile, cpu.tile);
+                assert_ne!(jobs[0], old);
+                assert!(cache.finish(jobs[0], Ok(((), 32))));
+                drop(fence);
+            }
+            assert_eq!(cache.counts().collision_ready, 1);
+            assert_eq!(cache.counts().external_gpu_bytes, 0);
+            assert_eq!(cache.cpu_headroom(), WORKER_BYTES);
+        }
+    }
+
     #[test]
     fn successive_scatter_choices_reuse_cpu_world_beyond_render_slots() {
         let mut cache = Cache::new(Budget {
