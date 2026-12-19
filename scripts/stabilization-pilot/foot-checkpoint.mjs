@@ -440,8 +440,8 @@ export function distinctFootLaunches(a,b) {
   assert(a.digest===b.digest&&a.started!==b.started,'different binary or copied launch');
 }
 
-function tapes(dir,result) {
-  const rows=name=>readFile(join(dir,'trial',name+'.jsonl')).trimEnd().split('\n').map(s=>JSON.parse(s));
+function tapes(dir,result,read=readFile) {
+  const rows=name=>read(join(dir,'trial',name+'.jsonl')).trimEnd().split('\n').map(s=>JSON.parse(s));
   return {commands:rows('commands'),batches:rows('batch-trace'),effective:rows('effective'),
     samples:rows('source'),boundaries:rows('boundaries'),result,
     stages:rows('events').map(({stage,op})=>({stage,op}))};
@@ -449,7 +449,7 @@ function tapes(dir,result) {
 
 // Both sides are parsed from disk. JSON may already have erased a live negative zero.
 // Compare recorded signs exactly and never overturn a live rejection with this check.
-export function compareFootTapes(a,b) {
+function scanFootTapes(a,b,names) {
   let command=0,attempt=0,frame=0,mark=0;
   function check(key,index,stage) {
     const d=differentField(a[key][index],b[key][index],key+'['+index+']');
@@ -497,12 +497,9 @@ export function compareFootTapes(a,b) {
     check(key,n,'end');
     assert.equal(a[key].length,n,'incomplete or trailing '+key);
   }
-  assert.deepEqual(a.boundaries.map(m=>m.name),['initial','walking-pin','courier-pilot-actual-walking-way',
-    'courier-pilot-ordinary-foot-arrival','courier-pilot-walk-summary','arrived','end']);
+  assert.deepEqual(a.boundaries.map(m=>m.name),names);
   assert(a.boundaries.at(-1).commands===command&&a.batches.at(-1)?.completed===1,'unsettled end');
   for(const {result:r,boundaries:marks} of [a,b]) {
-    assert(r.completed===true&&r.journeyExercised===true&&!r.failure&&!r.firstDivergence&&!r.gaps.length,
-      'incomplete or rejected live journey');
     assert.equal(r.version,version);
     assert.equal(r.traceVersion,traceVersion);
     assert.deepEqual(r.marks,marks);
@@ -511,6 +508,97 @@ export function compareFootTapes(a,b) {
       [command,attempt,frame,frame,mark],'incomplete saved tapes');
   }
   return {...counts,holds:attempt-frame,format:'persisted JSON only'};
+}
+
+export function compareFootTapes(a,b) {
+  const counts=scanFootTapes(a,b,['initial','walking-pin','courier-pilot-actual-walking-way',
+    'courier-pilot-ordinary-foot-arrival','courier-pilot-walk-summary','arrived','end']);
+  for(const {result:r} of [a,b]) {
+    assert(r.completed===true&&r.journeyExercised===true&&!r.failure&&!r.firstDivergence&&!r.gaps.length,
+      'incomplete or rejected live journey');
+  }
+  return counts;
+}
+
+// Diagnostic only. Two independent controls can reproduce a failure without
+// exercising known-start replay. Neither comparison can establish arrival.
+function obstructionEvidence(dir,read) {
+  const json=name=>JSON.parse(read(join(dir,name+'.json')));
+  const result=json('trial/result'),config=json('trial/manifest'),owner=json('owner');
+  validate(config);
+  assert.deepEqual(result.config,config);
+  assert.deepEqual(result.conditions,conditions(config));
+  assert(config.level==='L2'&&config.runner==='pilot'&&config.pilot==='foot'&&
+    typeof config.replay==='boolean'&&config.isolatedProfile&&config.map===map&&config.source===source,
+    'need isolated L2 foot attempts');
+  const args=owner.args.slice();
+  for(const key of ['--save-dir','--test-port']) {
+    const i=args.indexOf(key);
+    assert(i>=0&&args.lastIndexOf(key)===i&&args[i+1],'missing or ambiguous '+key);
+    if(key==='--test-port') assert(/^\d+$/.test(args[i+1])&&+args[i+1]>0&&+args[i+1]<=65535);
+    args[i+1]='<independent>';
+  }
+  return {dir,json,result,config,owner,args};
+}
+
+export function compareFootFailures(control,other,read=readFile) {
+  const report={diagnosticOnly:true,arrived:false,qualified:false,reproduced:false,
+    outcome:'failed',cause:unresolved};
+  let stage='launch';
+  try {
+    assert.notEqual(realpathSync(control),realpathSync(other),'same trial');
+    const a=obstructionEvidence(control,read),b=obstructionEvidence(other,read);
+    distinctFootLaunches(a.owner,b.owner);
+    assert(!a.config.replay,'first attempt must be a control');
+    assert.deepEqual(a.args,b.args,'different launch arguments');
+    assert.deepEqual(a.result.conditions,b.result.conditions,'different conditions');
+    report.method=b.config.replay?'known-start replay':'independent controls';
+    stage='initial';
+    for(const trial of [a,b]) {
+      const s=trial.json('trial/0-initial'),m=trial.result.marks[0];
+      assert(m.name==='initial'&&m.tick===0&&m.commands===0&&m.batches===0&&m.samples===0);
+      assert.deepEqual(m.groups,boundary('initial',s,[],[]).groups,'unbound initial state');
+      trial.start={mark:m,sync:s.replay_checkpoint,startup:s.replay_startup};
+    }
+    const start=differentField(a.start,b.start);
+    if(start) return {...report,stage,reason:'startup difference',difference:start};
+    if(!a.result.metrics.commands||!b.result.metrics.commands)
+      return {...report,stage,reason:'unexercised approach'};
+    stage='tape';
+    const [x,y]=[a,b].map(t=>tapes(t.dir,t.result,read));
+    const counts=scanFootTapes(x,y,['initial','walking-pin','courier-pilot-actual-walking-way','courier-pilot-walk-summary']);
+    report.common=counts;
+    for(const t of [x,y]) {
+      const r=t.result,d=r.firstDivergence;
+
+      assert(r.completed===false&&r.journeyExercised===false&&!r.receipt&&!r.gaps.length&&
+        d?.stage==='walk'&&d.tick===counts.effective&&d.message==='actual walking route is obstructed'&&
+        r.failure?.includes(d.message),'different or incomplete failure');
+    }
+    stage='junction';
+    const left=diagnoseFoot(control,read),right=diagnoseFoot(other,read);
+    for(const r of [left,right]) {
+      assert(r.initial&&r.preJunction?.retained&&r.freshJunctionRoute?.atQuery&&r.postTick&&
+        !r.arrived&&r.outcome==='obstructed without arrival','missing obstruction or query evidence');
+    }
+    for(const key of ['initial','routes','preJunction','freshJunctionRoute','postTick','position','target']) {
+      const difference=differentField(left[key],right[key],key);
+      if(difference) return {...report,stage,reason:'different observations',difference};
+    }
+    const axes=dir=>read(join(dir,'axes.jsonl')).trimEnd().split('\n').map(s=>JSON.parse(s)).filter(x=>x.tick>=151);
+    const difference=differentField(axes(control),axes(other),'axes');
+    if(difference) return {...report,stage,reason:'different post-step probes',difference};
+    return {...report,reproduced:true,reason:left.outcome,preJunction:left.preJunction,
+      freshJunctionRoute:left.freshJunctionRoute,postTick:left.postTick};
+  } catch(error) {
+    const difference=error.divergence;
+    if(difference) return {...report,stage:difference.stage,
+      reason:difference.expected?.missing||difference.actual?.missing?'missing tape evidence':'tape divergence',difference,
+      common:{commands:difference.command,batches:difference.attempt,effective:difference.frame,
+        holds:difference.attempt-difference.frame}};
+    return {...report,stage,reason:error.code==='ENOENT'?'missing evidence':'unverified '+stage,
+      detail:error.message.slice(0,320)};
+  }
 }
 
 export function compareFoot(control,replay) {
@@ -537,8 +625,11 @@ export function compareFoot(control,replay) {
 }
 
 if(import.meta.main) {
-  assert([3,4].includes(process.argv.length),'usage: node foot-checkpoint.mjs finished-directory [replay-directory]');
-  const report=process.argv.length===3?diagnoseFoot(process.argv[2]):compareFoot(...process.argv.slice(2));
+  const args=process.argv.slice(2),failed=args[0]==='--failed';
+  assert(failed?args.length===3:[1,2].includes(args.length),
+    'usage: node foot-checkpoint.mjs [--failed] control-directory [second-directory]');
+  const report=failed?compareFootFailures(args[1],args[2]):
+    args.length===1?diagnoseFoot(args[0]):compareFoot(...args);
   console.log(JSON.stringify(report,null,2));
   if(!report.arrived) process.exitCode=1;
 }
