@@ -553,17 +553,51 @@ mod tests {
                 let p = state.way().unwrap().line().at(f64::from(station));
                 assert_eq!(retain(&mut state, 0., [p.x, p.y], 1), None);
             }
-            // 6.46 m from the pin. At the previous station both variants
-            // still exceed their respective 5 m and 12 m approach gates.
-            assert_eq!(retain(&mut state, 0., PATH[11], 1), None);
-            let (last, arrival) = if access {
-                (PIN, Arrival::Picked)
+            let length = state.way().unwrap().line().length();
+            let remaining = length - state.station();
+            let gap = (PATH[11][0] - PIN[0]).hypot(PATH[11][1] - PIN[1]);
+            assert!((gap - 6.458585203322494).abs() < 1e-8);
+            // Both lines are reached. The shorter one already qualifies
+            // for ordinary pin arrival, but not the nearest-path notice.
+            let last = if access {
+                assert!((remaining - 12.90679403335946).abs() < 1e-8);
+                assert_eq!(retain(&mut state, 0., PATH[11], 1), None);
+                assert!((length - state.station() - gap).abs() < 1e-8);
+                PIN
             } else {
-                (PATH[11], Arrival::NearestFootpath)
+                assert!((remaining - 6.44820883003698).abs() < 1e-8);
+                PATH[11]
             };
-            assert_eq!(retain(&mut state, 0., last, 1), Some(arrival));
+            assert_eq!(retain(&mut state, 0., last, 1), Some(Arrival::Picked));
             assert!(state.target().is_none() && state.way().is_none());
             assert_eq!(retain(&mut state, 0., last, 1), None);
+        }
+    }
+
+    #[test]
+    fn andel_nearest_path_arrival_requires_less_than_five_metres_previously_remaining() {
+        let end = PATH[11];
+        // Inside the endpoint radius but outside the 7 m pin radius:
+        // only the nearest-path rule can award an arrival here.
+        let near = [end[0], end[1] - 1.];
+        assert!((near[0] - PIN[0]).hypot(near[1] - PIN[1]) > 7.);
+        for (prior, expected) in [(5.01, None), (4.99, Some(Arrival::NearestFootpath))] {
+            let way = andel_way(&PATH, false);
+            assert!(way.reached() && way.nearest_path());
+            let length = way.line().length();
+            let mut state = walking_state(way);
+            for station in (10..=180).step_by(10).map(f64::from).chain([length - prior]) {
+                let p = state.way().unwrap().line().at(station);
+                assert!((p.x - PIN[0]).hypot(p.y - PIN[1]) > 7.);
+                assert_eq!(retain(&mut state, 0., [p.x, p.y], 1), None);
+            }
+            assert!((length - state.station() - prior).abs() < 1e-8);
+            assert_eq!(retain(&mut state, 0., near, 1), expected);
+            if expected.is_none() {
+                assert!(length - state.station() < 5.);
+                assert_eq!(retain(&mut state, 0., near, 1), Some(Arrival::NearestFootpath));
+            }
+            assert!(state.target().is_none() && state.way().is_none());
         }
     }
 
