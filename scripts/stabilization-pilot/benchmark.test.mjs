@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { journeyStages } from './preflight.mjs';
-import { map, source, normal, unresolved } from './oracle.mjs';
+import { digest, map, source, normal, unresolved } from './oracle.mjs';
 import { replayCosts, letna, benchmark, spread, checkJourney, readAttempt } from './benchmark.mjs';
 
 const H='b'.repeat(64),T='c'.repeat(64);
@@ -610,4 +610,78 @@ test('R1195A reproduced obstruction has a measured junction split and zero arriv
   assert.equal(replayCosts(result,a.wallMs,{events,junction}).prefixMs,null);
   x.clock--;x.wall_ms=0;
   assert.equal(replayCosts(result,a.wallMs,{events,junction}).prefixMs,null);
+});
+
+const fourth='before-fourth-doors',fifth='before-fifth-doors';
+function tramTimes(){
+  const marks=[],commands=[],events=[],rows=[],ownerStarted=1234;
+  for(let i=0;i<5;i++){
+    const tick=i+1,stage=i===4?'fifth-approach':i===3?'fourth-approach':'manual-stops';
+    const state={tick,stage,worldSteps:tick,realFrames:tick,effectiveFrames:tick,clock:100+tick,served:i};
+    commands.push({tick:i,cmd:{op:'step'}});
+    events.push({...state,op:'step',completed:1,reason:'complete',rng:{draws:tick},wall_ms:10*tick});
+    if(i>=3){
+      const id={name:i===3?fourth:fifth,tick,realFrames:tick,commands:commands.length};
+      const mark={...id,clock:state.clock,worldSteps:tick,draws:tick,samples:tick,groups:{tram:H}};
+      marks.push(mark);
+      rows.push({...id,ownerStarted,run:1,markSha256:digest(mark),wall_ms:10*tick+2});
+    }
+    commands.push({tick,cmd:{op:'tram',key:'doors'}});
+    events.push({...state,op:'tram',previous:{worldSteps:tick,realFrames:tick},wall_ms:10*tick+4});
+  }
+  const r={config:{pilot:'tram',through:fourth,replay:true},marks,receipt:{shift:{run:1}},
+    metrics:{setup_ms:5,runtime_ms:70,wall_ms:75,commands:commands.length},
+    stages:[{name:'fourth-approach',wall_ms:35},{name:'fifth-approach',wall_ms:45},{name:'save',wall_ms:60}]};
+  const proof={method:'known-start input replay',prefixVerified:true,continuationVerified:true,
+    doorMarks:Object.fromEntries(marks.map(m=>[m.name,digest(m)]))};
+  return {r,proof,events,commands,rows,ownerStarted};
+}
+const measuredDoors=x=>replayCosts(x.r,90,{doors:()=>x});
+test('independent pre-door splits count one replay wall and one continuation',()=>{
+  const x=tramTimes(),costs=measuredDoors(x);
+  assert.deepEqual(costs.issues,[]);
+  assert.deepEqual(costs.doors,{[fourth]:{prefixMs:37,continuationMs:33},[fifth]:{prefixMs:47,continuationMs:23}});
+  assert.equal(costs.prefixMs,37);
+  const a=run('pilot','t',70,{scenario:'tram',mode:'replay',replayCosts:costs,replayProof:x.proof});
+  const summary=benchmark([a]).scenarios.tram.replay;
+  assert.deepEqual([summary.attempts,summary.continuationsVerified,summary.totalWallMs],[1,1,90]);
+  delete x.r.config.through;
+  assert.deepEqual(measuredDoors(x).issues,[]);
+  assert.equal(measuredDoors(x).prefixMs,null);
+  assert.deepEqual(measuredDoors(x).doors,costs.doors);
+  x.r.config.through=fifth;
+  assert.equal(measuredDoors(x).prefixMs,47);
+  x.rows.pop();
+  assert.equal(measuredDoors(x).prefixMs,null);
+  assert.equal(measuredDoors(x).doors[fourth].prefixMs,37);
+  const y=tramTimes();y.rows.shift();
+  assert.equal(measuredDoors(y).doors[fifth].prefixMs,47);
+  assert.equal(measuredDoors(y).prefixMs,null);
+});
+test('reject swapped, duplicate, foreign, detached or unverified door timing',()=>{
+  for(const mutate of [
+    x=>x.rows.reverse(),x=>x.rows[1]=x.rows[0],x=>x.rows[0].ownerStarted++,x=>x.rows[0].run++,
+    x=>x.rows[0].tick++,x=>x.rows[1].commands--,x=>x.rows[0].realFrames++,x=>x.rows[1].wall_ms=42,
+    x=>x.rows[0].wall_ms=39,x=>x.rows[0].wall_ms=45,x=>x.events[7].previous.worldSteps++,
+    x=>x.events[8].stage='fourth-approach',x=>x.events[6].rng.draws++,x=>x.events.pop(),
+    x=>x.commands[7].cmd.key='other',x=>x.commands[9].tick++,x=>x.r.marks[0].groups.tram=T,
+    x=>x.proof.doorMarks[fifth]=H,x=>x.proof.continuationVerified=false,x=>x.proof.method='direct restore'
+  ]){
+    const x=tramTimes();mutate(x);
+    const costs=measuredDoors(x);
+    assert.deepEqual(costs.doors,{[fourth]:null,[fifth]:null},String(mutate));
+    assert.equal(costs.prefixMs,null);
+    assert.equal(costs.sessionMs,75);
+  }
+});
+test('R1192A approach and command times cannot replace missing pre-door marks',{skip:!replayRoot},()=>{
+  const trial=join(replayRoot,'tramgatecontrol-1797636973898','trial');
+  const r=JSON.parse(readFileSync(join(trial,'result.json'),'utf8'));
+  const mark=r.marks.find(m=>m.name===fourth);
+  assert.deepEqual([mark.tick,mark.commands,mark.wall_ms],[20437,20651,undefined]);
+  assert(!r.marks.some(m=>m.name===fifth));
+  // Exercise the historical shape as a replay without granting it a control.
+  const costs=replayCosts({...r,config:{...r.config,replay:true,through:fourth}},r.metrics.wall_ms);
+  assert.deepEqual(costs.doors,{[fourth]:null,[fifth]:null});
+  assert.equal(costs.prefixMs,null);
 });

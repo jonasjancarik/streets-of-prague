@@ -321,9 +321,49 @@ function launchArgs(args) {
   return args.map((s,i)=>['--save-dir','--test-port'].includes(args[i-1])?'[private]':s);
 }
 
+const doorNames=['before-fourth-doors','before-fifth-doors'];
+
+// Optional trial/door-times.json array, captured at mark publication on
+// the session wall_ms clock. Both splits describe the same runtime.
+function doorSplits(r,{rows,ownerStarted,commands,events,proof}) {
+  const m=r.metrics;
+  assert(proof?.method==='known-start input replay'&&proof.prefixVerified&&proof.continuationVerified&&
+    Number.isSafeInteger(ownerStarted)&&ownerStarted>0&&Number.isSafeInteger(r.receipt?.shift?.run),
+    'unverified tram control or launch');
+  assert(Array.isArray(rows)&&rows.length>0&&rows.length<=2&&
+    rows.every((x,i)=>doorNames.includes(x.name)&&(!i||doorNames.indexOf(x.name)>doorNames.indexOf(rows[i-1].name))),
+    'unknown, duplicate or swapped door times');
+  assert(commands.length===m.commands&&events.length===m.commands&&events.every((e,i)=>
+    e.op===commands[i].cmd.op&&ms(e.wall_ms)&&e.wall_ms>=(i?events[i-1].wall_ms:m.setup_ms)&&e.wall_ms<=m.wall_ms),
+    'incomplete or unordered tram command events');
+  const indices=commands.flatMap(({cmd},i)=>cmd.op==='tram'&&cmd.key==='doors'?[i]:[]);
+  assert(indices.length===5,'expected five door commands');
+  return Object.fromEntries(rows.map((x,i)=>{
+    const n=doorNames.indexOf(x.name),index=indices[3+n];
+    const marks=r.marks.filter(y=>y.name===x.name),mark=marks[0];
+    assert(marks.length===1&&x.ownerStarted===ownerStarted&&x.run===r.receipt.shift.run&&
+      x.markSha256===digest(mark)&&x.markSha256===proof.doorMarks?.[x.name]&&
+      x.commands===index&&mark.commands===index&&x.tick===mark.tick&&x.realFrames===mark.realFrames&&
+      Number.isSafeInteger(x.tick)&&x.tick>0&&Number.isSafeInteger(x.realFrames)&&x.realFrames>0&&
+      mark.samples===x.realFrames&&commands[index].tick===x.tick,'foreign or detached '+x.name);
+    const prev=events[index-1],next=events[index],stage=n?'fifth-approach':'fourth-approach';
+    const at=r.stages.findIndex(s=>s.name===stage);
+    assert(at>=0&&r.stages.filter(s=>s.name===stage).length===1&&
+      prev.op==='step'&&prev.completed===1&&prev.reason==='complete'&&prev.rng.draws===mark.draws&&
+      next.previous.realFrames===x.realFrames&&next.previous.worldSteps===mark.worldSteps&&
+      [prev,next].every(e=>e.stage===stage&&e.served===3+n&&e.tick===x.tick&&e.worldSteps===mark.worldSteps&&
+        e.realFrames===x.realFrames&&e.effectiveFrames===mark.samples&&e.clock===mark.clock)&&
+      ms(x.wall_ms)&&(!i||x.wall_ms>rows[i-1].wall_ms)&&
+      r.stages[at].wall_ms<=prev.wall_ms&&prev.wall_ms<=x.wall_ms&&x.wall_ms<=next.wall_ms&&
+      next.wall_ms<=r.stages[at+1]?.wall_ms,'unbound time for '+x.name);
+    return [x.name,{prefixMs:x.wall_ms-m.setup_ms,continuationMs:m.wall_ms-x.wall_ms}];
+  }));
+}
+
+
 // Session timings use the runner's monotone clock. Outer wall and wrapper
 // setup are separate observations. Never add nested retries to either total.
-export function replayCosts(r,wallMs,{events,junction}={}) {
+export function replayCosts(r,wallMs,{events,junction,doors}={}) {
   const m=r.metrics,stages=r.stages,issues=[];
   const costs={sessionMs:null,setupMs:null,prefixMs:null,continuationMs:null,
     boundary:null,holdRetryMs:null,issues};
@@ -351,11 +391,24 @@ export function replayCosts(r,wallMs,{events,junction}={}) {
         board[0].realFrames===marks[0].samples&&split<=board[0].wall_ms&&
         stages[stages.indexOf(board[0])-1]?.wall_ms<=split,'unbound preboarding split');
     }else if(r.config.pilot==='tram'){
-      boundary='before-takeover';
-      const mark=r.marks.filter(x=>x.name===boundary),at=stages.filter(s=>s.name==='takeover');
-      assert(r.config.through===boundary&&mark.length===1&&at.length===1&&mark[0].samples>0&&
-        at[0].tick===mark[0].tick&&at[0].realFrames===mark[0].samples,'missing timed tram boundary');
-      split=at[0].wall_ms;
+      costs.doors=Object.fromEntries(doorNames.map(name=>[name,null]));
+      if(doors){
+        try { Object.assign(costs.doors,doorSplits(r,doors())); }
+        catch(e){ issues.push(e.message.split('\n')[0]); }
+      }
+      for(const name of doorNames) if(!costs.doors[name]) issues.push('no verified time for '+name);
+      boundary=r.config.through??'end';
+      if(doorNames.includes(boundary)){
+        const measured=costs.doors[boundary];
+        assert(measured,'missing timed tram boundary');
+        split=m.setup_ms+measured.prefixMs;
+      }else if(boundary!=='end'){
+        boundary='before-takeover';
+        const mark=r.marks.filter(x=>x.name===boundary),at=stages.filter(s=>s.name==='takeover');
+        assert(r.config.through===boundary&&mark.length===1&&at.length===1&&mark[0].samples>0&&
+          at[0].tick===mark[0].tick&&at[0].realFrames===mark[0].samples,'missing timed tram boundary');
+        split=at[0].wall_ms;
+      }
     }else{
       // This is the time of the observed junction step, not the later
       // walk-summary mark and not a successful arrival or restore.
@@ -370,8 +423,10 @@ export function replayCosts(r,wallMs,{events,junction}={}) {
         'detached junction step');
       split=e.wall_ms;
     }
-    assert(ordered([m.setup_ms,split,m.wall_ms]),'invalid checkpoint time');
-    Object.assign(costs,{boundary,prefixMs:split-m.setup_ms,continuationMs:m.wall_ms-split});
+    if(boundary!=='end'){
+      assert(ordered([m.setup_ms,split,m.wall_ms]),'invalid checkpoint time');
+      Object.assign(costs,{boundary,prefixMs:split-m.setup_ms,continuationMs:m.wall_ms-split});
+    }
   }catch(e){issues.push(e.message.split('\n')[0]);}
   if(m.retryCosts){
     const rows=Object.entries(m.retryCosts),total=sum(rows.map(([,x])=>x?.wall_ms));
@@ -450,6 +505,8 @@ function replayProof(dir,control,r,outer) {
         r.metrics.batches===ref.batches.length,'unverified taxi continuation '+suffix.join(','));
     }else if(config.pilot==='tram'){
       compareTram(join(control,'trial'),join(dir,'trial'));
+      report.doorMarks=Object.fromEntries(doorNames.map(name=>
+        [name,digest(reference.marks.find(mark=>mark.name===name))]));
       report.boundary=config.through??'end';
       assert(r.marks.some(m=>m.name===report.boundary)&&r.prefixCheckedThrough===report.boundary,
         'unexercised tram prefix');
@@ -561,8 +618,12 @@ export function readAttempt(spec,base='.') {
     attempt.replayProof=replayProof(dir,spec.controlDir?resolve(base,spec.controlDir):null,r,outer);
     const measurement=optional('measurement.json'),setup=attempt.setupToReadyMs;
     const foot=c.pilot==='foot'&&existsSync(file('trial/events.jsonl'));
+    const doors=c.pilot==='tram'&&existsSync(file('trial/door-times.json'))?()=>({
+      rows:read(file('trial/door-times.json')),ownerStarted:owner?.started,proof:attempt.replayProof,
+      commands:lines(file('trial/commands.jsonl')),events:lines(file('trial/events.jsonl'))
+    }):null;
     attempt.replayCosts=inspect('replay timing',()=>replayCosts(r,attempt.wallMs,foot?
-      {events:lines(file('trial/events.jsonl')),junction:optional('junction-160.json')}:{}));
+      {events:lines(file('trial/events.jsonl')),junction:optional('junction-160.json')}:{doors}));
     if(attempt.replayCosts){
       const valid=measurement&&ms(measurement.readyMs)&&ms(setup)&&measurement.readyMs<=setup&&
         setup<=measurement.doneMs&&measurement.doneMs<=measurement.elapsed&&ms(measurement.elapsed)&&
