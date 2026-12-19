@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {auditObstruction,recoveryStudy,walkGround,decideRecovery,verifyRecoveryTape,auditRecovery,reselectionFailures,walkingStop} from './foot-obstruction.mjs';
+import {auditObstruction,recoveryStudy,walkGround,decideRecovery,verifyRecoveryTape,auditRecovery,reselectionFailures,walkingStop,auditCourier} from './foot-obstruction.mjs';
 
 const root=process.env.SOP_R1195A;
 const pair=['footatomiccontrol-1797644749960','footatomicreplay-1797644857442'];
@@ -333,3 +333,51 @@ test('one consumed warmwest continuation ran out of wall time while moving, with
     assert.equal(t.controlTotal,86192.0401);
     assert.equal(t.controlAndStudy,t.controlTotal+t.total);
   });
+
+const courierRoot=process.env.SOP_R1201A;
+const failedCourier='delivery-1797654013545',successfulCourier='mirujob-1797654269820';
+function delivery(name,file,mutate){
+  const dir=join(courierRoot,name);
+  return auditCourier(dir,path=>{
+    const raw=readFileSync(path,'utf8');
+    if(!file||path!==join(dir,file))return raw;
+    if(file.endsWith('.jsonl'))return mutate(raw.trim().split('\n').map(JSON.parse)).map(x=>JSON.stringify(x)).join('\n');
+    const copy=JSON.parse(raw);
+    mutate(copy);
+    return JSON.stringify(copy);
+  });
+}
+const walkSummary='courier-recipient-walk-summary.json';
+test('R1201A job stall has no witnessed player contact or manual pin recovery',{skip:!courierRoot},()=>{
+  const r=delivery(failedCourier);
+  assert.deepEqual([r.level,r.qualified,r.senderDone,r.tick,r.steps,r.revision,r.waypoint],['L1',false,230,936,706,40,3]);
+  assert.deepEqual([r.lastDifferent,r.firstFinalPosition,r.position],[652,664,[-4490.755143020577,1342.534983008901]]);
+  assert.equal(r.outcome,'grounded stall at final sample');
+  assert.equal(r.contacts,'final city ledger quiet');
+  assert.equal(r.axisProbes,'absent');
+  assert(r.closestSampledCivilianPush>118&&r.distance>47&&r.near===false);
+  assert.equal(r.cause,'unresolved pending evidence');
+  const stale=delivery(failedCourier,walkSummary,s=>s.crowd.person_contacts.sequence--);
+  assert.equal(stale.contacts,'unproven');
+  const contact=delivery(failedCourier,walkSummary,s=>s.crowd.person_contacts.receipt.hits++);
+  assert.equal(contact.contacts,'city contact or incomplete ledger');
+  assert.equal(contact.playerContact,'unproven across stall');
+  assert.equal(delivery(failedCourier,walkSummary,s=>s.game.walker.down=1).outcome,'stall, ground unproven');
+});
+test('courier rejects a changed spot, manual pin, wrong path, control or missing sender exchange',{skip:!courierRoot},()=>{
+  assert.throws(()=>delivery(failedCourier,walkSummary,s=>s.taxi_mission.runtime.handoff.target[0]++),/changed job target/);
+  assert.throws(()=>delivery(failedCourier,walkSummary,s=>s.satnav.goal=s.satnav.target.point),/manual pin/);
+  assert.throws(()=>delivery(failedCourier,'path2.json',p=>p.points[2][0]++),/changed path/);
+  assert.throws(()=>delivery(failedCourier,walkSummary,s=>delete s.courier_walk.last_control.input));
+  assert.throws(()=>delivery(failedCourier,'timeline.jsonl',rows=>rows.filter(x=>x.label!=='interact')),/ordinary interaction/);
+});
+test('Míru courier needs actual near interaction, matching release and counter increment',{skip:!courierRoot},()=>{
+  const r=delivery(successfulCourier);
+  assert.deepEqual([r.outcome,r.senderDone,r.tick,r.recipientDone,r.moneyDelta,r.qualified],
+    ['recipient exchanged',168,1048,1050,167,false]);
+  assert(r.distance>2.5&&r.distance<2.8);
+  assert.throws(()=>delivery(successfulCourier,walkSummary,s=>s.taxi_mission.runtime.handoff.near=false),/range or actor/);
+  assert.throws(()=>delivery(successfulCourier,'timeline.jsonl',rows=>rows.filter(x=>x.label!=='interact'||x.tick!==1048)),/recipient interaction/);
+  assert.throws(()=>delivery(successfulCourier,'recipient-done.json',s=>s.taxi_mission.runtime.handoff_owner.last_release.person.slot++),/wrong released actor/);
+  assert.throws(()=>delivery(successfulCourier,'after.json',s=>s.taxi_mission.runtime.progress.courier_done--));
+});

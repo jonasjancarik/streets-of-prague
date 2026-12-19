@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join,win32} from 'node:path';
 import {isDeepStrictEqual as same} from 'node:util';
+import {routeSummary} from '../rust-courier-route.mjs';
 import {usableWalk,continuedWalkIndex} from '../rust-courier-walk.mjs';
 import {diagnoseFoot,navigationObservation,distinctFootLaunches} from './foot-checkpoint.mjs';
 import {tramProof} from './tram-checkpoint.mjs';
@@ -531,13 +532,124 @@ export function reselectionFailures(reference,dirs,read=path=>readFileSync(path,
     failedWallMs:attempts.reduce((sum,v)=>sum+v.timing.totalMs,0)};
 }
 
+// R1201A pedestrian delivery uses fixed job spots. No manual pin, west
+// recovery or inference of a wall from the helper's progress watchdog.
+export function auditCourier(dir,read=file=>readFileSync(file,'utf8')){
+  const json=name=>JSON.parse(read(join(dir,name+'.json')));
+  const plan=json('plan'),timeline=read(join(dir,'timeline.jsonl')).trim().split('\n').map(JSON.parse);
+  const tick=s=>s.trams.time.world_steps,position=s=>xy(s.game.walker),mission=s=>s.taxi_mission.runtime;
+  const actions=timeline.filter(x=>x.label==='interact'),queries=timeline.filter(x=>x.label==='walk_route');
+  const start=mission(json('courier-sender-actual-walking-way')),done=start.progress.courier_done;
+  assert.equal(plan.recipe,'pedestrian');
+  assert(Number.isInteger(done)&&Number.isInteger(start.run));
+  let index=0;
+  function active(s,step){
+    const m=mission(s),goal=xy(step===1?plan.from:plan.to);
+    assert.deepEqual([m.id,m.state,m.step,m.run,m.epoch,m.progress.courier_done,s.game.driving],
+      ['courier','on',step,start.run,start.epoch,done,false]);
+    assert.deepEqual(m.plan,plan,'changed delivery plan');
+    assert.deepEqual([s.satnav.goal,s.satnav.target.job],[null,true],'expected job, not manual pin');
+    assert.deepEqual([m.handoff.target,s.satnav.target.point],[goal,goal],'moving or changed job target');
+    assert.deepEqual([m.handoff.pickup,m.handoff.exchanged,m.handoff_owner.exchanged],[step===1,false,[step===2,false]]);
+    return m.handoff;
+  }
+  function leg(label,step){
+    const first=json('courier-'+label+'-actual-walking-way'),end=json('courier-'+label+'-walk-summary');
+    const w=end.courier_walk,goal=active(first,step).target,h=active(end,step);
+    assert.deepEqual(w.goal,goal);
+    assert.equal(tick(first)+w.steps,tick(end));
+    assert(w.records.length);
+    let path;
+    for(const record of w.records){
+      assert.equal(record.index,index);
+      path=json('path'+index);
+      const q=queries[index++];
+      assert.equal(record.sha256,digest(path),'changed path');
+      assert.equal(record.bytes,Buffer.byteLength(JSON.stringify(path)));
+      for(const [key,value] of Object.entries(JSON.parse(JSON.stringify(routeSummary(path)))))assert.deepEqual(record[key],value);
+      assert(q.tick>=tick(first)&&q.tick<=tick(end)&&same(q.position,xy(path.from)),'detached query');
+      if(record===w.records[0]){
+        assert.equal(q.tick,tick(first));
+        assert.deepEqual(path,usableWalk(first,goal,2.5));
+      }
+      assert.deepEqual(xy(path.goal),goal);
+    }
+    assert.equal(path.revision,end.navigation.revision);
+    assert.deepEqual(path.points[w.waypoint_index],w.target);
+    return {first,end,h,w,path};
+  }
+  function exchange(label,step,{end,h}){
+    const at=json(label),arrival=json('courier-'+label+'-ordinary-foot-arrival'),after=json(label+'-done');
+    assert(h.near===true&&Number.isInteger(h.person?.slot)&&Number.isInteger(h.person.generation)&&
+      distance(position(end),h.target)<2.8,'unproven handoff range or actor');
+    for(const s of [at,arrival]){
+      assert.deepEqual(active(s,step),h);
+      assert.equal(tick(s),tick(end));
+      assert.deepEqual(position(s),position(end));
+    }
+    const action=actions[step-1];
+    assert(action?.tick===tick(end)&&same(action.position,position(end)),'missing ordinary interaction');
+    assert.equal(tick(after),tick(end)+2);
+    assert.deepEqual(mission(after).handoff_owner.last_release.person,h.person,'wrong released actor');
+    return after;
+  }
+  const sender=exchange('sender',1,leg('sender',1));
+  active(sender,2);
+  const recipient=leg('recipient',2),{first,end,h,w,path}=recipient;
+  assert.equal(tick(sender),tick(first));
+  assert.deepEqual(position(sender),position(first));
+  assert.equal(index,queries.length);
+  const report={level:'L1',qualified:false,senderDone:tick(sender),job:plan.to.name,
+    target:h.target,targetEvidence:'fixed job spot at observed boundaries',tick:tick(end),
+    position:position(end),distance:distance(position(end),h.target),revision:path.revision,
+    waypoint:w.waypoint_index,point:w.target,steps:w.steps,near:h.near};
+  const error=json('result').error;
+  if(!error){
+    assert.equal(actions.length,2,'missing recipient interaction');
+    const delivered=exchange('recipient',2,recipient),after=json('after');
+    for(const s of [delivered,after]){
+      const m=mission(s);
+      assert.deepEqual([m.state,m.id,m.step,m.progress.courier_done,tick(s)],['idle',null,null,done+1,tick(delivered)]);
+    }
+    return {...report,outcome:'recipient exchanged',recipientDone:tick(delivered),
+      moneyDelta:after.progress.money-end.progress.money};
+  }
+  assert.match(error,/actual walking route is obstructed/);
+  assert.equal(actions.length,1);
+  assert.equal(h.near,false);
+  const last=json('last'),p=end.game.walker,support=end.game.walker_support,c=w.last_control;
+  assert.deepEqual(active(last,2),h);
+  assert.deepEqual([tick(last),position(last)],[tick(end),position(end)]);
+  assert.deepEqual([c.steps,c.index,c.target,c.before,c.after,c.heading,c.clock,c.input],
+    [w.steps,w.waypoint_index,w.target,position(end),position(end),p.h,end.progress.clock,{throttle:1,run:true}]);
+  const rows=timeline.filter(x=>x.label==='step'&&x.tick>tick(first)&&x.tick<=tick(end));
+  const i=rows.findLastIndex(x=>!same(x.position,position(end)));
+  assert(i>=0&&rows[i+1]&&rows.at(-1).tick===tick(end)&&rows.every((x,k)=>x.position?.length===2&&
+    x.position.every(Number.isFinite)&&(!k||x.tick>=rows[k-1].tick)),'missing movement bracket');
+  const ground=p.z===0&&p.down===0&&p.perch===0&&p.flight===null&&support.overboard===null&&
+    Number.isFinite(support.gz)&&Number.isFinite(support.level)&&rows.at(-1).ground===true;
+  const ledger=end.crowd?.person_contacts;
+  const current=ledger?.sequence===tick(end)&&ledger.receipt?.updated===true&&ledger.fault===null;
+  const quiet=current&&ledger.receipt.hits===0&&ledger.receipt.held===0&&ledger.carrier===null&&
+    ledger.events?.length===0&&ledger.mutations===0&&ledger.mutation_records_truncated===false;
+  const pushes=w.controls.flatMap(row=>(row.mutations??[]).flatMap(m=>m.CivilianPush?
+    [distance(row.after,m.CivilianPush.from),distance(row.after,m.CivilianPush.to)]:[]));
+  return {...report,outcome:ground?'grounded stall at final sample':'stall, ground unproven',
+    cause:'unresolved pending evidence',lastDifferent:rows[i].tick,firstFinalPosition:rows[i+1].tick,
+    requested:c.input,heading:p.h,supportLevel:support.level,actor:h.person,
+    contacts:quiet?'final city ledger quiet':current?'city contact or incomplete ledger':'unproven',
+    closestSampledCivilianPush:pushes.length?Math.min(...pushes):null,
+    missingChannels:ledger?.missing??null,playerContact:'unproven across stall',
+    axisProbes:end.batch?.post_tick_foot_probes?'requires separate validation':'absent'};
+}
+
 if(import.meta.main) {
   const args=process.argv.slice(2);
-  assert(args.length===1||(args.length===3&&args[0]==='--recovery')||
+  assert((args[0]==='--courier'&&args.length===2)||args.length===1||(args.length===3&&args[0]==='--recovery')||
     (args.length>=3&&args[0]==='--startup'),
-    'expected failed directory, --recovery eligible-baseline study, or --startup reference failed-dir ...');
-  const result=args[0]==='--startup'?reselectionFailures(args[1],args.slice(2)):
+    'expected failed directory, --courier directory, --recovery eligible-baseline study, or --startup reference failed-dir ...');
+  const result=args[0]==='--courier'?auditCourier(args[1]):args[0]==='--startup'?reselectionFailures(args[1],args.slice(2)):
     args.length===1?auditObstruction(args[0]):auditRecovery(args[1],args[2]);
   console.log(JSON.stringify(result,null,2));
-  process.exitCode=1; // the original journey failed
+  process.exitCode=args[0]==='--courier'&&result.outcome==='recipient exchanged'?0:1;
 }
