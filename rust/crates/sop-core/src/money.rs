@@ -111,15 +111,75 @@ pub struct MoneyEvent<'a> {
 pub const SPEND_KINDS:[&str;5]=["ticket","taxi","fine","shared bike","shared bike left outside a station"];
 pub type Spending=[(u32,f64);SPEND_KINDS.len()];
 
+// Only an explicitly observed wallet owns storage. Keep borrowed event names
+// bounded and copy before the synchronous callback can re-enter the wallet.
+#[derive(Clone, Copy, Debug)]
+struct Write {
+    name: [u8; 64],
+    len: usize,
+    delta: f64,
+}
+
+#[derive(Clone, Debug)]
+struct Journal {
+    sequence: u64,
+    writes: [Write; 64],
+    used: usize,
+    refused: bool,
+}
+
+impl Journal {
+    fn record(&mut self, name: &str, delta: f64) {
+        if delta == 0. { return; }
+        self.sequence = self.sequence.saturating_add(1);
+        if self.refused || self.sequence > 9_007_199_254_740_991 || !delta.is_finite()
+            || name.is_empty() || name.len() > 64 || self.used == self.writes.len()
+        {
+            self.refused = true;
+            return;
+        }
+        let row = &mut self.writes[self.used];
+        row.name[..name.len()].copy_from_slice(name.as_bytes());
+        row.len = name.len();
+        row.delta = delta;
+        self.used += 1;
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Wallet {
     spending: Option<Spending>,
+    journal: Option<Box<Journal>>,
     pub balance: f64,
     pub paid: f64,
     pub paid_t: f64,
     pub got: f64,
     pub got_t: f64,
     ticket: Option<HeldTicket>,
+}
+
+#[test]
+fn wallet_writes_are_ordered_even_when_callbacks_reverse_the_balance() {
+    let mut wallet = Wallet::new(Some(35.));
+    assert_eq!(wallet.drain_writes(|_, _| unreachable!()), None);
+    assert_eq!(wallet.observe_writes(), 0);
+    wallet.take_with(45., "taxi", |wallet, _| {
+        assert_eq!(wallet.observe_writes(), 1);
+        assert_eq!(wallet.take(5., "ticket"), 0.);
+        wallet.give(35., "výplata");
+    });
+    assert_eq!(wallet.balance, 35.);
+    let mut changes = Vec::new();
+    assert_eq!(wallet.drain_writes(|k, d| changes.push((k.to_owned(), d))), Some(2));
+    assert_eq!(changes, [("taxi".to_owned(), -35.), ("výplata".to_owned(), 35.)]);
+    assert_eq!(wallet.drain_writes(|_, _| unreachable!()), Some(2));
+    for _ in 0..65 { wallet.give(1., "tip"); }
+    assert_eq!(wallet.observe_writes(), 67);
+    assert_eq!(wallet.drain_writes(|_, _| unreachable!()), None);
+    assert_eq!(wallet.balance, 100.);
+    wallet.take(45., "taxi");
+    assert_eq!(wallet.observe_writes(), 68);
+    assert_eq!(wallet.drain_writes(|_, _| unreachable!()), None);
 }
 
 impl Default for Wallet {
@@ -136,6 +196,7 @@ impl Wallet {
                 .filter(|n| n.is_finite() && *n >= 0.0)
                 .map_or(START_MONEY, f64::floor),
             spending:None,
+            journal: None,
             paid: 0.0,
             paid_t: 0.0,
             got: 0.0,
@@ -160,6 +221,27 @@ impl Wallet {
         self.spending.as_mut().map(std::mem::take)
     }
 
+    /// Begin once per observed wallet. Status polling must not reset history.
+    pub fn observe_writes(&mut self) -> u64 {
+        self.journal.get_or_insert_with(|| Box::new(Journal {
+            sequence: 0,
+            writes: [Write { name: [0; 64], len: 0, delta: 0. }; 64],
+            used: 0,
+            refused: false,
+        })).sequence
+    }
+
+    /// None means evidence is unavailable. Never emit a truncated interval.
+    pub fn drain_writes(&mut self, mut emit: impl FnMut(&str, f64)) -> Option<u64> {
+        let journal = self.journal.as_deref_mut()?;
+        if journal.refused { return None; }
+        for row in &journal.writes[..journal.used] {
+            emit(std::str::from_utf8(&row.name[..row.len]).expect("copied event name"), row.delta);
+        }
+        journal.used = 0;
+        Some(journal.sequence)
+    }
+
     pub fn take(&mut self, n: f64, what: &str) -> f64 {
         self.take_with(n, what, |_, _| {})
     }
@@ -171,7 +253,9 @@ impl Wallet {
         on_spend: impl FnOnce(&mut Self, MoneyEvent<'a>),
     ) -> f64 {
         let got = js_max(0.0, js_min(self.balance, js_round(n)));
+        let before = self.balance;
         self.balance -= got;
+        if let Some(journal) = &mut self.journal { journal.record(what, self.balance - before); }
         if got > 0.0 {
             if let Some(rows)=self.spending.as_mut()
                 && let Some(i)=SPEND_KINDS.iter().position(|&s|s==what) {
@@ -203,7 +287,9 @@ impl Wallet {
         on_earn: impl FnOnce(&mut Self, MoneyEvent<'a>),
     ) -> f64 {
         let got = js_max(0.0, js_round(n));
+        let before = self.balance;
         self.balance += got;
+        if let Some(journal) = &mut self.journal { journal.record(what, self.balance - before); }
         if got > 0.0 {
             self.got = got;
             self.got_t = 4.0;

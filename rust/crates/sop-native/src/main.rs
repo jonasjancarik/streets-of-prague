@@ -686,6 +686,9 @@ struct Options {
     /// Include controls and session checkpoints for bounded silent input replays.
     #[arg(long, requires_all=["scripted","mute","test_port"])]
     test_replay_trace: bool,
+    /// Record ordered balance changes on silent, explicitly batched replay frames.
+    #[arg(long, requires_all=["test_replay_trace", "trams", "stream"])]
+    test_wallet_trace: bool,
     /// Limit opt-in queue and contact diagnostics to 32 world steps either side.
     #[arg(long, requires="test_replay_trace")]
     test_traffic_step: Option<u64>,
@@ -10809,7 +10812,6 @@ impl App {
         let mut touch_buttons=native_street_touch::buttons(touch_overlay,foot_prompt,parcel_prompt,touch_bus||touch_tram,touch_foot,touch_taxi);
         transport_buttons.foot_action(boarding,touch_bus,foot_prompt,boat_near)
             .attach(&mut touch_buttons,board.is_some(),touch_foot);
-        self.taxi.filter_pending_touch(&mut touch_buttons);
         if touch_overlay.is_some() && let Some((_,air))=self.player_air.current()
             && !air.wrecked && sop_core::helicopter::surface(&world,air.point,air.z)
                 .is_ok_and(|under|air.z-under.height>=2.) {
@@ -11706,7 +11708,13 @@ impl App {
         let brief_drive = matches!(&command,Command::Step{brief_owned_drive:true,..});
         let brief_product=matches!(&command,Command::Step{brief_product_step:true,count:Some(1),..})
             &&self.options.scripted&&self.options.mute&&self.options.rapier_r1&&self.options.rapier_r2&&self.streaming.is_some();
+        if self.options.test_wallet_trace {
+            self.progress.wallet.observe_writes();
+        }
         let mut value = self.execute_command(command, event_loop);
+        if self.options.test_wallet_trace && value.get("game").is_some() {
+            value["wallet_sequence"] = self.progress.wallet.observe_writes().into();
+        }
         self.latch_scripted_product_error();
         if let Some(fault)=self.scripted_product_fault.get() {
             if value["error"].is_null() { value["error"]=fault.into(); }
@@ -11957,6 +11965,30 @@ impl App {
             self.scripted_product_fault=witness;
         }
     }
+    fn wallet_sample(&mut self, frame: bool) -> serde_json::Value {
+        let mut row = if frame {
+            let mut row = self.taxi.wallet_observation(self.city_traffic.as_ref());
+            row["frame"] = self.tram_service.completed_frames().into();
+            row["epoch"] = self.scene_epoch.into();
+            row["tick"] = self.tram_service.completed_world_steps().into();
+            row["money"] = self.progress.wallet.balance.into();
+            row["rng"] = serde_json::json!({
+                "seed": self.options.test_session_seed.unwrap_or(11),
+                "draws": self.random.draws(), "state": self.random.state()
+            });
+            row
+        } else {
+            serde_json::json!({})
+        };
+        let mut changes = Vec::new();
+        let sequence = self.progress.wallet.drain_writes(|kind, delta| {
+            changes.push(serde_json::json!({ "kind": kind, "delta": delta }));
+        });
+        row["sequence"] = sequence.into();
+        row["changes"] = sequence.map(|_| changes).into();
+        row
+    }
+
     fn scripted_steps(
         &mut self,
         dt: f64,
@@ -12009,6 +12041,7 @@ impl App {
                 let foot_start = (self.options.test_replay_trace && count == 1 && !self.game.driving
                     && self.game.walker.flight.is_none()).then_some([self.game.walker.x,self.game.walker.y]);
                 let mut trace = self.options.test_replay_trace.then(|| Vec::with_capacity(usize::from(count)));
+                let mut wallets = self.options.test_wallet_trace.then(|| Vec::with_capacity(usize::from(count)));
                 for _ in 0..count {
                     if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::BeforeAttempt){error=Some("product Foot guard pre-attempt failure".into());break;}
                     self.latch_scripted_product_error();
@@ -12057,6 +12090,9 @@ impl App {
                     if let Some(trace) = &mut trace {
                         trace.push((self.replay_controls.take(),self.random.draws(),self.random.state()));
                     }
+                    if let Some(rows) = &mut wallets {
+                        rows.push(self.wallet_sample(true));
+                    }
                     completed += 1;
                     if let Some(g)=&mut foot_guard{g.complete();}
                     if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::AfterRefresh){error.get_or_insert_with(||"product Foot guard post-refresh failure".into());break;}
@@ -12093,6 +12129,11 @@ impl App {
                     "dt":dt,"simulation_seconds":self.game.elapsed-elapsed_before,"wall_ms":at.elapsed().as_secs_f64()*1000.,"budget_ms":budget.as_millis(),"work_wall_ms":work_wall_ms,"status_wall_ms":status_wall_ms,
                     "tick_wall_ms":tick_wall.as_secs_f64()*1000.,"refresh_wall_ms":refresh_wall.as_secs_f64()*1000.,"audio_wall_ms":audio_wall.as_secs_f64()*1000.,
                     "status_refresh_wall_ms":status_timing.refresh.map(|d|d.as_secs_f64()*1000.),"status_projection_wall_ms":status_timing.projection.map(|d|d.as_secs_f64()*1000.)});
+                if let Some(rows) = wallets {
+                    result["batch"]["wallet_frames"] = serde_json::Value::Array(rows);
+                    // A suspended frame may already have incurred a charge.
+                    result["batch"]["wallet_tail"] = self.wallet_sample(false);
+                }
                 if let Some(trace) = trace {
                     result["batch"]["controls_draws_state"] = serde_json::json!(trace);
                     if completed == 1 && !self.game.driving && self.game.walker.flight.is_none()
@@ -15671,6 +15712,7 @@ mod startup_tests {
                     "--source-atmosphere","--near-traffic-cache","cars.bin","--police",
                     "--tram-model-cache","trams.bin","--test-initial-time-ms","1796731200000",
                     "--test-render-hz","60","--test-startup-publications","1024"];
+        assert!(Options::try_parse_from(args.into_iter().chain(["--test-wallet-trace"])).unwrap().test_wallet_trace);
         assert!(Options::try_parse_from(["sop-native","--test-reload-publications","1024"]).is_err());
         let reload = |n| Options::try_parse_from(args.into_iter().chain(["--test-reload-publications",n]));
         assert_eq!(reload("1024").unwrap().test_reload_publications,Some(1024));
@@ -15720,6 +15762,10 @@ mod startup_tests {
     #[test]
     fn silent_scripted_batch_cli_is_explicit_and_bounded(){
         let ordinary=Options::try_parse_from(["sop-native"]).unwrap();assert_eq!(ordinary.test_step_budget_ms,None);
+        assert!(!ordinary.test_wallet_trace);
+        assert!(Options::try_parse_from(["sop-native", "--test-wallet-trace"]).is_err());
+        let trace = ["sop-native", "--scripted", "--mute", "--test-port", "17001", "--test-wallet-trace"];
+        assert!(Options::try_parse_from(trace).is_err());
         assert_eq!(ordinary.test_initial_time_ms,None);
         let selected=Options::try_parse_from(["sop-native","--scripted","--mute","--test-step-budget-ms","250"]).unwrap();assert_eq!(selected.test_step_budget_ms,Some(250));
         for args in [vec!["sop-native","--scripted","--test-step-budget-ms","250"],vec!["sop-native","--mute","--test-step-budget-ms","250"],vec!["sop-native","--scripted","--mute","--test-step-budget-ms","251"]]{assert!(Options::try_parse_from(args).is_err());}

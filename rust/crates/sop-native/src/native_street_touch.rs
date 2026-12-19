@@ -507,8 +507,29 @@ pub(super) struct Transport {
     water: bool,
     fast: bool,
     coming: bool,
+    hide_taxi_cancel: bool,
 }
 impl Transport {
+    // At this point only the taxi can supply Enter on the street. Apply
+    // this before foot_action and attach merge other owners' identical keys.
+    fn taxi_pending(mut self, seat: Seat, pending: bool) -> Self {
+        if pending {
+            match seat {
+                Seat::Street => {
+                    self.hide_taxi_cancel = true;
+                    self.coming = false;
+                    if self.primary == Some(Action::Enter) { self.primary = None; }
+                }
+                Seat::Taxi => {
+                    self.primary = None;
+                    self.fast = false;
+                }
+                _ => {}
+            }
+        }
+        self
+    }
+
     // Resolve competing offers in enterOrExit order. A waiting taxi already
     // owns Enter, while an open ferry or cabin supplied Ride. Only a street
     // surface can have a boardable bus, aircraft or boat here.
@@ -524,6 +545,9 @@ impl Transport {
         self
     }
     pub(super) fn attach(self, b: &mut Buttons, board: bool, foot: bool) {
+        if self.hide_taxi_cancel && b.taxi == Some(Action::CancelTaxi) {
+            b.taxi = None;
+        }
         b.shoot = self.shoot && foot;
         b.limit_kmh = self.limit_kmh;
         if !matches!(b.action, Some(Action::TakeParcel | Action::Deliver)) {
@@ -674,7 +698,7 @@ impl App {
             }
             _ => {}
         }
-        t
+        t.taxi_pending(s.seat, self.taxi.touch_pending())
     }
     fn touch_camera_frame(&self) -> Option<camera::Frame> {
         let panel = self.pointer_panel();
@@ -1318,6 +1342,60 @@ mod tests {
         let rider=Transport{primary:Some(Action::GetOff),..Default::default()};
         assert_eq!(rider.foot_action(false,true,Some(Helicopter),true).primary,Some(Action::GetOff));
     }
+    #[test]
+    fn pending_taxi_filters_before_other_owners_supply_the_same_button() {
+        use crate::native_game_hud::FootPrompt::{Car, Helicopter};
+        let street = ready(Seat::Street, 1.).published;
+        for (prompt, boat, bus, expected) in [
+            (None, false, false, None),
+            (Some(Car), false, false, Some(Action::Enter)),
+            (Some(Helicopter), false, false, Some(Action::Enter)),
+            (None, true, false, Some(Action::Enter)),
+            (None, false, true, Some(Action::Ride)),
+        ] {
+            let mut b = buttons(street, prompt, None, bus, true, Some(true));
+            Transport { primary: Some(Action::Enter), fare: Some(Action::Ticket), ..Default::default() }
+                .taxi_pending(Seat::Street, true)
+                .foot_action(true, bus, prompt, boat).attach(&mut b, false, true);
+            assert_eq!(b.action, expected);
+            assert_eq!(b.taxi, None);
+            assert_eq!(b.transport[2], Some(Action::Ticket));
+        }
+        // Withdrawal must retire a captured CancelTaxi, even if a timetable
+        // still supplies a wait button in the same picture.
+        let mut held = ready(Seat::Street, 2.);
+        held.buttons.taxi = Some(Action::CancelTaxi);
+        let at = [1730., 1076.];
+        assert_eq!(held.contact(1, Phase::Start, at), (true, None));
+        let mut next = held.buttons;
+        Transport { coming: true, ..Default::default() }
+            .taxi_pending(Seat::Street, true).attach(&mut next, true, true);
+        held.retain_holds(next);
+        held.buttons = next;
+        assert_eq!(held.contact(1, Phase::End, at), (false, None));
+        for board in [false, true] {
+            let mut b = Buttons::default();
+            Transport { coming: true, ..Default::default() }
+                .taxi_pending(Seat::Street, true).attach(&mut b, board, true);
+            assert_eq!(b.transport[0], board.then_some(Action::HoldWait));
+        }
+        for (seat, pending, exit) in [
+            (Seat::Taxi, true, None),
+            (Seat::Taxi, false, Some(Action::Exit)),
+            (Seat::Boat, true, Some(Action::Exit)),
+            (Seat::Car(27), true, Some(Action::Exit)),
+        ] {
+            let mut b = buttons(ready(seat, 1.).published, None, None, false, false, None);
+            let taxi = seat == Seat::Taxi;
+            Transport {
+                primary: matches!(seat, Seat::Taxi | Seat::Boat).then_some(Action::Exit),
+                fast: taxi, ..Default::default()
+            }.taxi_pending(seat, pending).attach(&mut b, false, false);
+            assert_eq!(b.action, exit);
+            assert_eq!(b.transport[0], (taxi && !pending).then_some(Action::Fast));
+        }
+    }
+
     #[test]
     fn only_a_boardable_door_replaces_the_actual_foot_action() {
         use crate::native_game_hud::FootPrompt;

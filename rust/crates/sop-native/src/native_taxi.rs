@@ -312,19 +312,8 @@ impl State {
         })
     }
 
-    // Filter the assembled buttons before both drawing and hit publication.
-    pub(super) fn filter_pending_touch(&self, buttons: &mut sop_render::street_touch::Buttons) {
-        use sop_render::street_touch::Action as Button;
-        if !self.ending() && !matches!(self.pending, Some(Action::Board)) { return; }
-        if buttons.taxi == Some(Button::CancelTaxi) { buttons.taxi = None; }
-        if buttons.action == Some(if self.riding() { Button::Exit } else { Button::Enter }) {
-            buttons.action = None;
-        }
-        if self.riding() && buttons.transport[0] == Some(Button::Fast)
-            || self.coming() && buttons.transport[0] == Some(Button::HoldWait)
-        {
-            buttons.transport[0] = None;
-        }
+    pub(super) fn touch_pending(&self) -> bool {
+        self.ending() || matches!(self.pending, Some(Action::Board))
     }
 
     pub(super) fn interaction_held(&self)->bool {
@@ -478,6 +467,13 @@ impl State {
         }
         true
     }
+    pub(super) fn wallet_observation(&self, t: Option<&NativeTraffic>) -> serde_json::Value {
+        serde_json::json!({
+            "phase": format!("{:?}", self.phase), "destination": self.dest, "metres": self.metres,
+            "id": t.and_then(|traffic| self.agent(traffic)).map(|a| a.vehicle().id())
+        })
+    }
+
     pub(super) fn status(&self, t: Option<&NativeTraffic>) -> serde_json::Value {
         let agent = t.and_then(|t| self.agent(t));
         let mut note = String::new();
@@ -1354,39 +1350,29 @@ mod tests {
 
     #[test]
     fn held_taxi_actions_retire_only_their_own_prompts() {
-        use sop_render::street_touch::{Action as Button, Buttons};
-        for (phase, pending, action, transport, en, cs) in [
-            (Phase::Coming, Action::Cancel, None, Some(Button::HoldWait), "Cancelling taxi", "Rušení objednávky taxi"),
-            (Phase::Waiting, Action::Cancel, Some(Button::Enter), None, "Cancelling taxi", "Rušení objednávky taxi"),
-            (Phase::Riding, Action::Leave(Notice::None), Some(Button::Exit), Some(Button::Fast),
-                "Getting out of the taxi", "Vystupování z taxi"),
+        for (phase, pending, en, cs) in [
+            (Phase::Coming, Action::Cancel, "Cancelling taxi", "Rušení objednávky taxi"),
+            (Phase::Waiting, Action::Cancel, "Cancelling taxi", "Rušení objednávky taxi"),
+            (Phase::Riding, Action::Leave(Notice::None), "Getting out of the taxi", "Vystupování z taxi"),
         ] {
             let mut s = State { phase, pending: Some(pending), ..Default::default() };
+            assert!(s.touch_pending());
             assert_eq!(s.ending_status(false), Some(en));
             assert_eq!(s.ending_status(true), Some(cs));
-            let mut buttons = Buttons {
-                action, taxi: (!s.riding()).then_some(Button::CancelTaxi),
-                transport: [transport, None, Some(Button::Ticket)], ..Default::default()
-            };
-            s.filter_pending_touch(&mut buttons);
-            assert_eq!((buttons.action, buttons.taxi), (None, None));
-            assert_eq!(buttons.transport, [None, None, Some(Button::Ticket)]);
             s.close(Notice::None);
-            assert_eq!(s.ending_status(false), None);
+            assert!(!s.touch_pending());
         }
         let mut s = State { phase: Phase::Waiting, pending: Some(Action::Board), ..Default::default() };
-        let mut b = Buttons { action: Some(Button::Enter), taxi: Some(Button::CancelTaxi), ..Default::default() };
-        s.filter_pending_touch(&mut b);
-        assert_eq!((b.action, b.taxi), (None, None));
+        assert!(s.touch_pending());
         s.phase = Phase::Riding;
         s.pending = None;
         s.landing_needed = Some(([[0.; 2]; 2], Notice::Arrived));
+        assert!(s.touch_pending());
         assert_eq!(s.ending_status(false), Some("Getting out of the taxi"));
     }
 
     #[test]
     fn pending_route_preserves_old_destination_and_live_controller_choices() {
-        use sop_render::street_touch::{Action as Button, Buttons};
         for cs in [false, true] {
             let mut s = State { phase: Phase::Riding, dest: Some(0), loading: true, ..Default::default() };
             assert!(s.choice(KeyCode::Digit6));
@@ -1396,9 +1382,7 @@ mod tests {
             assert_eq!(rows[1], if cs { "Vybraný cíl: Anděl   Hledání trasy   Načítání ulic" }
                 else { "Requested: Anděl   Routing   Loading streets" });
             assert_eq!(s.dest, Some(0));
-            let mut b = Buttons { action: Some(Button::Exit), ..Default::default() };
-            s.filter_pending_touch(&mut b);
-            assert_eq!(b.action, Some(Button::Exit));
+            assert!(!s.touch_pending());
             for row in &mut s.rows { row.clear(); }
             assert_eq!(s.destination_rows(true, cs, 0., false).len(), 7);
             assert!(s.choice(KeyCode::ArrowDown) && s.choice(KeyCode::Space));
