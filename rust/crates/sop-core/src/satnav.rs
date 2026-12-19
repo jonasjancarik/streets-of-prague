@@ -407,13 +407,16 @@ mod tests {
         WalkSpot { x, y, level: Some(0) }
     }
     fn andel_way(points: &[Point], pin_access: bool) -> Way {
+        andel_way_from(START, points, pin_access)
+    }
+    fn andel_way_from(from: Point, points: &[Point], pin_access: bool) -> Way {
         use crate::{network::WalkGraph, routing::{WalkingSearch, WalkingStep}};
         let mut graph = WalkGraph::default();
         let edge: RawStreetEdge = serde_json::from_value(serde_json::json!({
             "id":"andel", "u":"a", "v":"b", "pts":points, "hw":"footway", "width":2
         })).unwrap();
         let _batch = graph.add_batch(vec![edge]).unwrap();
-        let mut search = WalkingSearch::new(spot(START), spot(PIN), SearchLimits::default()).unwrap();
+        let mut search = WalkingSearch::new(spot(from), spot(PIN), SearchLimits::default()).unwrap();
         let WalkingStep::Complete(Some(way)) = search.resume(&graph,
             &mut |_, _| graph.edges().to_vec(), &mut |_, b, _| b != PIN || pin_access,
             &mut || 0.).unwrap() else { panic!("expected retained footpath") };
@@ -550,18 +553,121 @@ mod tests {
                 let p = state.way().unwrap().line().at(f64::from(station));
                 assert_eq!(retain(&mut state, 0., [p.x, p.y], 1), None);
             }
-            // 6.46 m from the pin. At the previous station both variants
-            // still exceed their respective 5 m and 12 m approach gates.
-            assert_eq!(retain(&mut state, 0., PATH[11], 1), None);
-            let (last, arrival) = if access {
-                (PIN, Arrival::Picked)
+            let length = state.way().unwrap().line().length();
+            let remaining = length - state.station();
+            let gap = (PATH[11][0] - PIN[0]).hypot(PATH[11][1] - PIN[1]);
+            assert!((gap - 6.458585203322494).abs() < 1e-8);
+            // Both lines are reached. The shorter one already qualifies
+            // for ordinary pin arrival, but not the nearest-path notice.
+            let last = if access {
+                assert!((remaining - 12.90679403335946).abs() < 1e-8);
+                assert_eq!(retain(&mut state, 0., PATH[11], 1), None);
+                assert!((length - state.station() - gap).abs() < 1e-8);
+                PIN
             } else {
-                (PATH[11], Arrival::NearestFootpath)
+                assert!((remaining - 6.44820883003698).abs() < 1e-8);
+                PATH[11]
             };
-            assert_eq!(retain(&mut state, 0., last, 1), Some(arrival));
+            assert_eq!(retain(&mut state, 0., last, 1), Some(Arrival::Picked));
             assert!(state.target().is_none() && state.way().is_none());
             assert_eq!(retain(&mut state, 0., last, 1), None);
         }
+    }
+
+    #[test]
+    fn andel_nearest_path_arrival_requires_less_than_five_metres_previously_remaining() {
+        let end = PATH[11];
+        // Inside the endpoint radius but outside the 7 m pin radius:
+        // only the nearest-path rule can award an arrival here.
+        let near = [end[0], end[1] - 1.];
+        assert!((near[0] - PIN[0]).hypot(near[1] - PIN[1]) > 7.);
+        for (prior, expected) in [(5.01, None), (4.99, Some(Arrival::NearestFootpath))] {
+            let way = andel_way(&PATH, false);
+            assert!(way.reached() && way.nearest_path());
+            let length = way.line().length();
+            let mut state = walking_state(way);
+            for station in (10..=180).step_by(10).map(f64::from).chain([length - prior]) {
+                let p = state.way().unwrap().line().at(station);
+                assert!((p.x - PIN[0]).hypot(p.y - PIN[1]) > 7.);
+                assert_eq!(retain(&mut state, 0., [p.x, p.y], 1), None);
+            }
+            assert!((length - state.station() - prior).abs() < 1e-8);
+            assert_eq!(retain(&mut state, 0., near, 1), expected);
+            if expected.is_none() {
+                assert!(length - state.station() < 5.);
+                assert_eq!(retain(&mut state, 0., near, 1), Some(Arrival::NearestFootpath));
+            }
+            assert!(state.target().is_none() && state.way().is_none());
+        }
+    }
+
+    #[test]
+    fn blocked_walking_job_requires_exchange_even_at_path_end_or_inside_pin_radius() {
+        let mut state = State::default();
+        let sample = |s: &mut State, me: Point, contact: Contact| {
+            let arrival = s.update(1. / 60., Mode::Walking(spot(me)), me, Some(PIN), contact, 1,
+                &mut |request| {
+                    let Request::Walk { goal, .. } = request else { panic!("expected walk") };
+                    assert_eq!(goal, PIN);
+                    Ok::<_, NetworkError>(Some(andel_way_from(me, &PATH, false)))
+                }).unwrap();
+            assert_eq!(arrival, None, "job handoff cannot issue a picked arrival");
+            assert!(s.target().unwrap().job && s.goal().is_none());
+        };
+        sample(&mut state, START, Contact::Approach);
+        let way = state.drawn().unwrap();
+        assert!(way.reached() && way.nearest_path());
+        let length = way.line().length();
+        let back = way.line().at(length - 2.);
+        for station in (10..=180).step_by(10) {
+            let p = state.drawn().unwrap().line().at(f64::from(station));
+            sample(&mut state, [p.x, p.y], Contact::Approach);
+        }
+        // Repeat the endpoint so both the prior station and proximity
+        // would qualify a picked nearest-path arrival on the second frame.
+        for _ in 0..2 {
+            sample(&mut state, PATH[11], Contact::Approach);
+            assert!((state.station() - length).abs() < 1e-8);
+            assert!(!state.here() && state.drawn().is_some());
+        }
+        let close = [PIN[0], PIN[1] + 2.49];
+        sample(&mut state, close, Contact::Approach);
+        assert!(!state.here() && state.drawn().is_some());
+        sample(&mut state, close, Contact::Exchange);
+        assert!(state.here() && state.drawn().is_none());
+
+        // Still inside 7 m and well inside the normal 17.5 m departure
+        // threshold. Losing exchange eligibility alone restores guidance.
+        assert!((back.x - PIN[0]).hypot(back.y - PIN[1]) < 7.);
+        sample(&mut state, [back.x, back.y], Contact::Approach);
+        assert!(!state.here());
+        let resumed = state.drawn().unwrap();
+        assert!(resumed.nearest_path() && (resumed.line().length() - 2.).abs() < 1e-8);
+    }
+
+    #[test]
+    fn manual_pin_overrides_job_exchange_and_only_the_pick_announces_arrival() {
+        let mut s = State::default();
+        let update = |s: &mut State, me: Point, contact: Contact| {
+            s.update(0., Mode::Walking(spot(me)), me, Some(PIN), contact, 1,
+                &mut |request| {
+                    let Request::Walk { goal, .. } = request else { panic!("expected walk") };
+                    assert_eq!(goal, PATH[11]);
+                    Ok::<_, NetworkError>(None)
+                }).unwrap()
+        };
+        assert_eq!(update(&mut s, PIN, Contact::Exchange), None);
+        assert!(s.here() && s.target().unwrap().job);
+        s.pick(Some(goal(PATH[11])));
+        // The job is in reach, but the selected point is 6.46 m away
+        // without a reached line. Exchange must not complete that pick.
+        assert_eq!(update(&mut s, PIN, Contact::Exchange), None);
+        assert!(!s.target().unwrap().job);
+        assert_eq!(s.planned, Some(PATH[11]));
+        assert_eq!(update(&mut s, PATH[11], Contact::Approach), Some(Arrival::Picked));
+        assert!(s.goal().is_none() && s.target().unwrap().job);
+        assert_eq!(update(&mut s, PIN, Contact::Exchange), None);
+        assert!(s.here() && s.drawn().is_none());
     }
 
     #[test]
