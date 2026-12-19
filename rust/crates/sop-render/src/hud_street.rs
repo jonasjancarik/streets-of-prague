@@ -467,14 +467,18 @@ mod tests {
                 "MENU ULOŽIT MENU>L3 MAPA","ULOŽENO   MENU ZNOVU ULOŽIT MENU>L3 MAPA","ULOŽENÍ SELHALO   MENU ZKUSIT ZNOVU MENU>L3 MAPA"),
         ] {
             let mut s=State::new();
+            let driving=clock.ends_with("KM/H");
             for save in [saved,failed,ready] {
                 s.stage_street(3,0);
-                s.stage_pad_guide(clock.ends_with("KM/H"),true,false,cs);
+                s.stage_pad_guide(driving,true,false,cs);
                 s.update_gameplay("ÚJEZD",&["",clock,action,save],1280,900,false).unwrap();
                 let l=s.layout().unwrap();
                 assert!(l.row_rect(1).is_none() && l.row_rect(3).is_none());
                 assert!(l.row_rect(2).is_some());
-                assert_eq!(l.cell_at(52.,102.),None);
+                // The speed dial moves the passive wallet down by 48 px.
+                // Probe both the fixed point and the absent job's own centre.
+                assert_eq!(l.cell_at(52.,102.),driving.then_some((2,1)));
+                assert_eq!(l.cell_at(52.,if driving {150.} else {102.}),None);
                 assert_eq!(l.cell_at(1240.,842.),None);
                 if save==ready {
                     assert!(l.row_rect(4).is_none());
@@ -486,6 +490,14 @@ mod tests {
                     assert_eq!(l.cell_at((a+b)*0.5,(t+u)*0.5),Some((4,col)));
                 }
             }
+            // Compact hints return in both locales, but the job stays absent.
+            s.stage_street(3,0);
+            s.stage_pad_guide(driving,true,false,cs);
+            s.update_gameplay("ÚJEZD",&["",clock,action,ready],640,900,false).unwrap();
+            let l=s.layout().unwrap();
+            assert!(l.row_rect(1).is_none());
+            assert_eq!(l.cell_at(52.,if driving {150.} else {102.}),None);
+            assert!(l.row_rect(3).is_some() && l.row_rect(4).is_some());
         }
     }
 
