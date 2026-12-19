@@ -925,6 +925,97 @@ mod tests {
         }
         assert_eq!(s.wait(), 3.);
     }
+    // Synthetic decision frames on the Anděl line. Hold a station four
+    // metres before the pin connector (or at the unfinished line's end),
+    // then let a real off-route timeout start a replacement that yields.
+    fn pending_approach(way: Way) -> (State, Point) {
+        use std::task::Poll;
+        let reached = way.reached();
+        let nearest = way.nearest_path();
+        let prior = if reached {
+            let p = way.line().at(way.line().cum()[11] - 4.);
+            [p.x, p.y]
+        } else {
+            PATH[10]
+        };
+        assert!((prior[0] - PIN[0]).hypot(prior[1] - PIN[1]) > 7.);
+        let mut state = walking_state(way);
+        for station in (10..=180).step_by(10).map(f64::from) {
+            if station >= state.way().unwrap().line().length() { break; }
+            let p = state.way().unwrap().line().at(station);
+            assert_eq!(retain(&mut state, 0., [p.x, p.y], 1), None);
+        }
+        for _ in 0..16 {
+            assert_eq!(retain(&mut state, 0.1, prior, 1), None);
+        }
+        let outside = [-4400.008578443093, 1172.602329562019];
+        for _ in 0..8 {
+            assert_eq!(retain(&mut state, 0.1, outside, 1), None);
+        }
+        let mut started = false;
+        assert_eq!(state.update_sliced(0.1, Mode::Walking(spot(outside)), outside, None,
+            Contact::None, 1, false, &mut |_| {
+                started = true;
+                Ok::<_, NetworkError>(Poll::Pending)
+            }).unwrap(), None);
+        assert!(started);
+        let retained = state.way().unwrap();
+        assert_eq!((retained.reached(), retained.nearest_path()), (reached, nearest));
+        let remaining = retained.line().length() - state.station();
+        let expected = if !reached { 0. } else if nearest { 4. } else { 4. + 6.458585203322494 };
+        assert!((remaining - expected).abs() < 1e-8);
+        (state, outside)
+    }
+
+    #[test]
+    fn arrival_before_resume_uses_retained_flags_and_clears_the_line() {
+        let end = PATH[11];
+        // At this point both reached lines qualify for ordinary picked
+        // arrival. Only the shorter one also qualifies for nearest, which
+        // takes precedence in satnav.ts update.
+        let gap = (end[0] - PIN[0]).hypot(end[1] - PIN[1]);
+        assert!(gap > 2.5 && gap < 7.);
+        for (access, expected) in [(false, Arrival::NearestFootpath), (true, Arrival::Picked)] {
+            let (mut state, _) = pending_approach(andel_way(&PATH, access));
+            assert_eq!(state.update_sliced::<NetworkError>(0., Mode::Walking(spot(end)), end,
+                None, Contact::None, 1, true, &mut |_| panic!("arrival precedes resume")).unwrap(),
+                Some(expected));
+            assert!(state.way().is_none() && state.goal().is_none() && state.planned.is_none());
+            assert_eq!((state.station(), state.wait(), state.off), (0., 0., 0.));
+            assert_eq!(retain(&mut state, 0., end, 1), None);
+        }
+    }
+
+    #[test]
+    fn resumed_walk_changes_arrival_only_on_the_next_decision() {
+        use std::task::Poll;
+        let end = PATH[11];
+        for access in [false, true] {
+            for unfinished in [false, true] {
+                let old = if unfinished { andel_way(&PATH[..11], false) } else { andel_way(&PATH, !access) };
+                let (mut state, outside) = pending_approach(old);
+                // The unfinished line has zero remaining but cannot credit
+                // the 6.46 m gap. A reached line must resume outside first.
+                let me = if unfinished { end } else { outside };
+                let mut replacement = Some(andel_way_from(outside, &PATH, access));
+                assert_eq!(state.update_sliced(0., Mode::Walking(spot(me)), me, None,
+                    Contact::None, 1, true, &mut |_| Ok::<_, NetworkError>(Poll::Ready(replacement.take())))
+                    .unwrap(), None);
+                assert!(replacement.is_none() && state.goal().is_some());
+                let way = state.way().unwrap();
+                assert!(way.reached());
+                assert_eq!(way.nearest_path(), !access);
+                assert_eq!(state.station(), 0.);
+                let remaining = if access { 12. } else { 5. };
+                assert!(way.line().length() < remaining);
+                let expected = if access { Arrival::Picked } else { Arrival::NearestFootpath };
+                assert_eq!(retain(&mut state, 0., end, 1), Some(expected));
+                assert!(state.way().is_none() && state.target().is_none());
+            }
+        }
+    }
+
+
     #[test]
     fn pending_walk_has_no_retry_penalty_and_arrival_preempts_resume() {
         use std::task::Poll;
