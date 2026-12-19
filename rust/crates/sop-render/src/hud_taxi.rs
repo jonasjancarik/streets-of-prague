@@ -161,6 +161,47 @@ impl Label<'_> {
     }
 }
 
+// taxi.ts shows a device-specific prompt until a destination is set.
+// Empty maps supply their own localized explanation instead of a command.
+fn ride_hint<'a>(goal: &str, controls: &'a str, empty: bool, cs: bool) -> &'a str {
+    if empty { return controls; }
+    if !matches!(goal, "Where to?" | "Kam pojedeme?") { return ""; }
+    match (controls, cs) {
+        ("D-PAD  A", true) => "Vyber místo · D-PAD  A",
+        ("D-PAD  A", false) => "Pick a place · D-PAD  A",
+        ("Klepni na cíl", _) => "Vyber místo",
+        ("Tap a destination", _) => "Pick a place",
+        ("1-0 UP/DOWN SPACE" | "UP/DOWN  SPACE", true) => "Stiskni číslo",
+        ("1-0 UP/DOWN SPACE" | "UP/DOWN  SPACE", false) => "Press a number",
+        _ => controls,
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct RideLine<'a> {
+    label: &'a str,
+    detail: &'a str,
+    x: f32,
+    extra: f32,
+}
+
+impl<'a> RideLine<'a> {
+    fn new(label: &'a str, detail: &'a str) -> Self {
+        let x = 34. + Font::body(13., true).width(label) + 8.;
+        let wraps = !detail.is_empty() && x + Font::body(13., false).width(detail) > 314.;
+        Self {
+            label, detail,
+            x: if wraps { 34. } else { x },
+            extra: if wraps { 20. } else { 0. },
+        }
+    }
+
+    fn draw(self, p: &mut Painter<'_>, baseline: f32) {
+        p.text(self.label, Font::body(13., true), 34., baseline, INK);
+        p.text(self.detail, Font::body(13., false), self.x, baseline + self.extra, INK);
+    }
+}
+
 pub(super) fn paint(
     out: &mut Vec<Vertex>,
     extent: (u32, u32),
@@ -213,7 +254,7 @@ pub(super) fn paint(
     };
     let mut items = [Label::default(); 10];
     let subtitle;
-    let mut status = [""; 3];
+    let mut status = [RideLine::default(); 2];
     if riding {
         let half = lines.len().checked_sub(header + 2)?;
         if half > 5 {
@@ -227,13 +268,16 @@ pub(super) fn paint(
         let mut parts = instruction.split("   ");
         let goal = parts.next()?;
         let controls = parts.next()?;
-        status = [meter, if half == 0 { controls } else { goal }, parts.next().unwrap_or("")];
+        status = [
+            RideLine::new(meter, parts.next().unwrap_or("")),
+            RideLine::new(goal, ride_hint(goal, controls, half == 0, cs)),
+        ];
         subtitle = [
             firm,
             if cs { ": kam pojedeme?" } else { ": where to?" },
             leave,
         ];
-        panel.top = 152.;
+        panel.top = 152. + status[0].extra + status[1].extra;
         for (i, item) in items[..2 * half].iter_mut().enumerate() {
             let row = header + 2 + i % half;
             let col = i / half * 25;
@@ -355,9 +399,8 @@ pub(super) fn paint(
             };
     }
     if riding {
-        p.text(status[0], body, 34., 89., INK);
-        p.text(status[2], Font::body(13., false), 154., 89., INK);
-        p.text(status[1], body, 34., 109., INK);
+        status[0].draw(&mut p, 89.);
+        status[1].draw(&mut p, 109. + status[0].extra);
     }
     if panel.count > 0 {
         p.rect([34., panel.top, 3., panel.bottom() - panel.top], INK, 0.25);
@@ -527,5 +570,76 @@ fn ride_targets_follow_compact_slots_with_or_without_a_heading() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn ride_prompts_follow_device_destination_and_available_places() {
+    for (goal, controls, cs, expected) in [
+        ("Where to?", "D-PAD  A", false, "Pick a place · D-PAD  A"),
+        ("Kam pojedeme?", "D-PAD  A", true, "Vyber místo · D-PAD  A"),
+        ("Where to?", "Tap a destination", false, "Pick a place"),
+        ("Kam pojedeme?", "Klepni na cíl", true, "Vyber místo"),
+        ("Where to?", "UP/DOWN  SPACE", false, "Press a number"),
+        ("Kam pojedeme?", "1-0 UP/DOWN SPACE", true, "Stiskni číslo"),
+        ("To Main Station", "D-PAD  A", false, ""),
+        ("Cíl: Anděl", "Klepni na cíl", true, ""),
+    ] {
+        let hint = ride_hint(goal, controls, false, cs);
+        assert_eq!(hint, expected);
+        assert_eq!(RideLine::new(goal, hint).extra, 0.);
+    }
+    for (goal, empty, cs) in [
+        ("Where to?", "No destinations on this map", false),
+        ("Kam pojedeme?", "Žádné cíle na mapě", true),
+    ] {
+        let line = RideLine::new(goal, ride_hint(goal, empty, true, cs));
+        assert_eq!((line.label, line.detail), (goal, empty));
+        assert_eq!(line.extra, 0.);
+    }
+}
+
+#[test]
+fn loading_and_meter_share_space_without_moving_the_destination_targets() {
+    for (meter, detail) in [
+        ("Taxametr 10 000 Kč", "Načítání ulic"),
+        ("Meter 1,000,000 Kč", "Loading streets"),
+        ("Taxametr 4 000 000 000 Kč", "SHIFT Zrychlit"),
+        ("Meter 4,000,000,000 Kč", "SHIFT Speed up"),
+    ] {
+        let line = RideLine::new(meter, detail);
+        assert_eq!(line.extra, 0.);
+        assert!(line.x >= 34. + Font::body(13., true).width(meter) + 8.);
+        assert!(line.x + Font::body(13., false).width(detail) <= 314.);
+    }
+    let extent = (360, 640);
+    let mut rows = [
+        "TAXI   150 Kč   Hopla   20 KM/H   Meter 25 Kč   X Get out",
+        "Where to?   D-PAD  A   Loading streets",
+        ">    Anděl                    Main Station        ",
+    ];
+    let mut out = Vec::new();
+    let mut marks = DepartureBadges::taxi();
+    marks.cursor(2, 0, 25);
+    let panel = paint(&mut out, extent, &rows, marks.clock(2, 13, 45).for_rows(3)).unwrap();
+    let first = panel.span(2, 0, 5).unwrap();
+    let second = panel.span(2, 25, 30).unwrap();
+    assert_eq!(panel.hit(62., 160.), Some((2, 0)));
+    assert_eq!(panel.hit(62., 184.), Some((2, 25)));
+    let before = out.len();
+    rows[1] = "Where to?   D-PAD  A";
+    paint(&mut out, extent, &rows, marks.clock(2, 13, 45).for_rows(3)).unwrap();
+    assert_eq!(before - out.len(), "Loadingstreets".len() * 6);
+
+    rows[1] = "To Main Station   D-PAD  A   Loading streets";
+    rows[2] = ">    Anděl                  * Main Station        ";
+    marks.taxi_place(2, 25, 25);
+    let active = paint(&mut out, extent, &rows, marks.clock(2, 13, 45).for_rows(3)).unwrap();
+    assert_eq!(active.span(2, 0, 5), Some(first));
+    assert_eq!(active.span(2, 25, 30), Some(second));
+    for (rect, color) in [(first, ACCENT), (second, INK)] {
+        let x = 2. * rect[0] as f32 / extent.0 as f32 - 1.;
+        let y = 1. - 2. * rect[1] as f32 / extent.1 as f32;
+        assert!(out.iter().any(|v| v.position == [x, y, 0.] && v.color == color));
     }
 }
