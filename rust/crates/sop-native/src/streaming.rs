@@ -1704,6 +1704,12 @@ impl Streaming {
                     let expansion = self.memory.auto_expansion() && self.donor_room();
                     if !needs_room && (!cold_support || expansion) {
                         support_residency::reuse_support(&self.cache, &mut demand, self.scatter_pending);
+                    } else if !needs_room && self.scatter_pending
+                        && let Some(release) = self.memory.scatter_release(
+                            self.cache.counts(), self.gpu_profile.bytes().saturating_sub(self.cache.gpu_capacity()),
+                        )
+                    {
+                        support_residency::trim_scatter(&self.cache, &mut demand, release);
                     }
                     if expansion {
                         let kept=support_residency::retain_expansion(&self.cache,&mut demand);

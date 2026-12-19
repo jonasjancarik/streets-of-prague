@@ -162,6 +162,27 @@ pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>, scatt
     }
 }
 
+/// Keep the final mandatory union intact. Only omit complete CPU-only payloads
+/// that would otherwise be renewed by this pass. Reconcile owns the actual
+/// retirements and accounting. Never spend the projected savings in advance.
+pub(super) fn trim_scatter<T>(cache: &Cache<T>, demand: &mut Vec<Demand>, mut release: usize) {
+    if release == 0 || cache.cpu_headroom() < 2 * WORKER_BYTES {
+        return;
+    }
+    let first = demand.len();
+    if first >= demand.capacity().min(cache.tile_limit()) {
+        return;
+    }
+    // Below the limit reuse_support only appends, in current-then-idle order.
+    reuse_support(cache, demand, true);
+    while release != 0 && demand.len() > first {
+        let tile = demand.pop().expect("appended scatter support").tile;
+        if let Some(r) = cache.resident(tile) {
+            release = release.saturating_sub(r.cpu_bytes);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,6 +390,39 @@ mod tests {
             assert_eq!(cache.counts().external_gpu_bytes, 0);
             assert_eq!(cache.cpu_headroom(), WORKER_BYTES);
         }
+    }
+
+    #[test]
+    fn scatter_releases_only_the_idle_rows_needed_for_the_worker_overage() {
+        let mut cache = Cache::new(Budget {
+            tiles: 6, jobs: 2, cpu_bytes: 3 * WORKER_BYTES, gpu_bytes: 100,
+        }).unwrap();
+        let mut idle = scatter_cpu(TileId(65, 53));
+        idle.cpu_required = false;
+        idle.priority = IDLE;
+        let current = scatter_cpu(TileId(62, 52));
+        cache.reconcile([idle, current]).unwrap();
+        let tickets = cache.requests();
+        assert_eq!(tickets.len(), 2);
+        for ticket in tickets {
+            assert!(cache.finish(ticket, Ok(((), 20))));
+        }
+        let next = scatter_cpu(TileId(63, 51));
+        let plan = |release| {
+            let mut rows = Vec::with_capacity(6);
+            rows.push(next);
+            trim_scatter(&cache, &mut rows, release);
+            rows
+        };
+        assert_eq!(plan(21).len(), 1);
+        let rows = plan(20);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].tile, next.tile);
+        assert_eq!(rows[1].tile, current.tile);
+        let ticket = cache.resident(current.tile).unwrap().ticket;
+        assert_eq!(cache.reconcile(rows).unwrap()[0].tile, idle.tile);
+        assert_eq!(cache.resident(current.tile).unwrap().ticket, ticket);
+        assert_eq!(cache.counts().cpu_bytes, 20);
     }
 
     #[test]

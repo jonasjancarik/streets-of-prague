@@ -144,6 +144,15 @@ impl Governor {
     pub(super) fn below_targets(&self,counts:Counts,carve:usize)->bool {
         Self::charged(counts,carve).into_iter().zip(self.targets).all(|(held,target)|held<target)
     }
+    // A worker reservation can cross the soft target between samples. Only
+    // CPU-only retirements can pay that excess, never GPU or pending pressure.
+    pub(super) fn scatter_release(&self, counts: Counts, carve: usize) -> Option<usize> {
+        let [cpu, gpu] = Self::charged(counts, carve);
+        if !self.auto_expansion() || gpu >= self.targets[1] {
+            return None;
+        }
+        Some(cpu.saturating_sub(self.targets[0].checked_sub(1)?))
+    }
     pub(super) fn pressure(&self) -> bool {
         self.pressure
     }
@@ -256,6 +265,21 @@ mod tests {
         g.pressure = false;
         g.pending = Some(memory::Plan::fallback());
         assert!(!g.auto_expansion());
+    }
+
+    #[test]
+    fn scatter_keeps_strict_targets_and_cannot_pay_gpu_pressure_with_cpu() {
+        let cache = Cache::<()>::new(Budget::default()).unwrap();
+        let mut g = Governor {
+            demand: Some(Demand::accepted(Choice::Auto, &Tier::High.settings(), false, 0)),
+            targets: [100, 100],
+            ..Default::default()
+        };
+        let _loan = cache.reserve_temporary_cpu(109).unwrap();
+        assert_eq!(g.scatter_release(cache.counts(), 99), Some(10));
+        assert_eq!(g.scatter_release(cache.counts(), 100), None);
+        g.pressure = true;
+        assert_eq!(g.scatter_release(cache.counts(), 0), None);
     }
 
     #[test]
