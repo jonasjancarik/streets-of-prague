@@ -203,14 +203,14 @@ impl State {
         self.wait = 0.;
         self.clock = 0.;
         self.built_at = f64::NEG_INFINITY;
-        self.status.ready = false;
-        self.status.visible = false;
-        self.status.target = None;
-        self.status.revision = self
-            .status
-            .revision
-            .checked_add(1)
-            .expect("minimap revision exhausted");
+        // Only publication identity and lifetime counters span scenes.
+        self.status = Status {
+            revision: self.status.revision.checked_add(1).expect("minimap revision exhausted"),
+            looks: self.status.looks,
+            rebuilds: self.status.rebuilds,
+            refusals: self.status.refusals,
+            ..Status::default()
+        };
     }
     /// Query runs only on a source road-picture rebuild. Failed preparation
     /// retains the old picture and never certifies missing receipts as empty.
@@ -478,6 +478,60 @@ mod tests {
         map.reset_scene();
         assert_eq!(map.route_station(2),None);
     }
+    #[test]
+    fn reset_retires_road_statistics_even_when_the_new_graph_has_the_same_count() {
+        let mut graph = sop_core::network::DriveGraph::default();
+        let edge = |id: &str, y: f64| -> sop_core::network::RawStreetEdge {
+            serde_json::from_value(serde_json::json!({
+                "id":id, "u":"a", "v":"b", "hw":"residential", "width":6,
+                "pts":[[0.,y],[10.,y]]
+            })).unwrap()
+        };
+        let old = graph.add_batch(vec![edge("old", 2.)]).unwrap();
+        let mut map = State::new().unwrap();
+        let actor = Actor { x: 0., y: 0., h: 0. };
+        let count = graph.count();
+        let known = KnownRoads { known_tiles: 1, missing_tiles: 2 };
+        assert!(map.update_with_target(0., true, actor, count, 1., Some([5., 2.]), |_, _, b| {
+            b.add(&old.edges()[0])?;
+            Ok(known)
+        }).unwrap());
+        assert!(map.update(TICK, true, actor, count, 2., |_, _, _| anyhow::bail!("refused")).is_err());
+        let before = map.status();
+        assert_eq!((before.known_tiles, before.missing_tiles, before.roads, before.segments, before.learnt),
+            (1, 2, 1, 1, count));
+        map.reset_scene();
+        let reset = map.status();
+        assert_eq!(reset.revision, before.revision + 1);
+        assert_eq!((reset.looks, reset.rebuilds, reset.refusals), (1, 1, 1));
+        assert!(!reset.visible && !reset.ready && reset.target.is_none());
+        let check_empty = |map: &State, missing: usize| {
+            let s = map.status();
+            assert_eq!(s.revision, reset.revision);
+            assert_eq!((s.known_tiles, s.missing_tiles, s.roads, s.segments, s.learnt),
+                (0, missing, 0, 0, 0));
+            assert!(!s.ready && map.layer().is_none() && map.frame(960, 640).is_none());
+        };
+        check_empty(&map, 0);
+        assert!(map.update(0., true, actor, count, 1., |_, _, _| anyhow::bail!("loading")).is_err());
+        check_empty(&map, 0);
+        map.update(TICK, true, actor, count, 1., |_, _, _|
+            Ok(KnownRoads { known_tiles: 0, missing_tiles: 3 })).unwrap();
+        check_empty(&map, 3);
+
+        let mut replacement = sop_core::network::DriveGraph::default();
+        let new = replacement.add_batch(vec![edge("new", 8.)]).unwrap();
+        assert_eq!(replacement.count(), count);
+        assert!(map.update(TICK, true, actor, count, 1., |_, _, b| {
+            b.add(&new.edges()[0])?;
+            Ok(known)
+        }).unwrap());
+        let after = map.status();
+        assert_eq!(after.revision, reset.revision + 1);
+        assert_eq!((after.rebuilds, after.refusals, after.learnt), (2, 2, count));
+        assert_eq!(map.layer().unwrap().segments[0].a, [0., 8.]);
+    }
+
     #[test]
     fn hidden_map_withdraws_once_and_reopens_before_next_look() {
         let mut map = State::new().unwrap();
