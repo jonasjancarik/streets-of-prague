@@ -1,6 +1,6 @@
 // Offline L1 recovery study. No scene commands, steering, retries or arrival credit.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {join,win32} from 'node:path';
 import {isDeepStrictEqual as same} from 'node:util';
 import {routeSummary} from '../rust-courier-route.mjs';
@@ -617,6 +617,49 @@ function courierProbes(frames,{before,after,first,end,w,active}){
     collisionOwner:'unproven',causality:'unproven'};
 }
 
+// R1202A records the entire requested window, including clear approach and
+// stationary tail. The last two distinct timeline poses lie *inside* it.
+// Keep the capture bounds independent of supplied data so trimming either
+// end cannot redefine a shorter successful observation.
+function parcelAxis({rows,i,frames,read,dir,end}){
+  const a=652,b=664;
+  const tape=read(join(dir,'parcel-axis.jsonl')).trim().split('\n').map(JSON.parse);
+  const window=x=>x.tick>=a&&x.tick<=b;
+  const steps=rows.filter(window),axis=tape.filter(window);
+  assert(rows[i].tick>=a&&rows[i+1].tick<b&&steps.length===axis.length&&
+    steps.length>=b-a+1&&steps.length<=b-a+2,'incomplete parcel timeline');
+  const previous=rows.filter(x=>x.tick===a-1);
+  assert(previous.length===1,'missing preceding parcel timeline pose');
+  if(frames!==undefined)assert(Array.isArray(frames)&&frames.length===b-a+1,'incomplete settled parcel window');
+  const saved=[];
+  for(let tick=a;tick<=b;tick++){
+    const k=tick-a,row=steps[k],record=axis[k];
+    const raw=read(join(dir,'settled-'+tick+'.json')),s=JSON.parse(raw);
+    if(frames!==undefined)assert(same(frames[k],s),'supplied frame differs from settled-'+tick);
+    assert(row.tick===tick&&s.trams.time.world_steps===tick&&row.clock===s.progress.clock&&
+      row.view==='eye'&&row.driving===false&&row.paused===false&&row.ready===true&&row.ground===true&&
+      same(row.position,xy(s.game.walker))&&same(s.batch.post_tick_foot_probes?.from,(k?steps[k-1]:previous[0]).position),
+      'detached parcel timeline at '+tick);
+    assert(same(record,{tick,prior:tick-1,input:{throttle:1,run:true},batch:s.batch,walker:s.game.walker,
+      contact:s.crowd.person_contacts,revision:s.navigation.revision,handoff:s.taxi_mission.runtime.handoff,
+      session:s.random_streams.session}),'detached parcel-axis record at '+tick);
+    assert(record.session.seed===end.random_streams.session.seed&&Number.isInteger(record.session.seed)&&
+      (!k||record.session.draws>=axis[k-1].session.draws),'different parcel RNG stream');
+    saved.push(s);
+  }
+  // The next command can hold a prefix at the same tick with an advanced
+  // clock. It is outside the completed window and proves no extra motion.
+  const tail=axis.length-(b-a+1);
+  if(tail){
+    const held=axis.at(-1),batch=held.batch,row=steps.at(-1),prior=axis.at(-2);
+    assert(same(held,{...prior,prior:b,batch})&&batch.requested===1&&batch.completed===0&&
+      batch.dt===1/60&&batch.reason==='preparing'&&same(batch.controls_draws_state,[])&&
+      !Object.hasOwn(batch,'post_tick_foot_probes')&&row.tick===b&&same(row.position,steps.at(-2).position)&&
+      Math.abs(row.clock-steps.at(-2).clock-1/60)<1e-8,'contradictory trailing parcel hold');
+  }
+  return {frames:saved,before:steps[0],after:steps[b-a],tail};
+}
+
 // R1201A pedestrian delivery uses fixed job spots. No manual pin, west
 // recovery or inference of a wall from the helper's progress watchdog.
 export function auditCourier(dir,read=file=>readFileSync(file,'utf8'),frames=undefined){
@@ -721,14 +764,26 @@ export function auditCourier(dir,read=file=>readFileSync(file,'utf8'),frames=und
     ledger.events?.length===0&&ledger.mutations===0&&ledger.mutation_records_truncated===false;
   const pushes=w.controls.flatMap(row=>(row.mutations??[]).flatMap(m=>m.CivilianPush?
     [distance(row.after,m.CivilianPush.from),distance(row.after,m.CivilianPush.to)]:[]));
-  const contactWindow=frames===undefined?null:courierProbes(frames,{before:rows[i],after:rows[i+1],first,end,w,active});
+  let contactWindow=null;
+  if((rows[i].tick>=652&&rows[i+1].tick<664)||existsSync(join(dir,'parcel-axis.jsonl'))||existsSync(join(dir,'settled-652.json'))){
+    const observed=parcelAxis({rows,i,frames,read,dir,end});
+    contactWindow={...courierProbes(observed.frames,{...observed,first,end,w,active}),
+      source:'settled steps and parcel-axis',followingHolds:observed.tail};
+    assert(contactWindow.lastMoved===rows[i+1].tick&&contactWindow.firstBoth===contactWindow.lastMoved+1,
+      'inconsistent final movement or missing simultaneous probes');
+  }else if(frames!==undefined){
+    assert(rows[i+1].tick-rows[i].tick>1,'dense timeline requires parcel-axis and settled steps');
+    contactWindow={...courierProbes(frames,{before:rows[i],after:rows[i+1],first,end,w,active}),
+      source:'external steps, no same-run axis tape'};
+  }
   return {...report,contactWindow,outcome:ground?'grounded stall at final sample':'stall, ground unproven',
     cause:'unresolved pending evidence',lastDifferent:rows[i].tick,firstFinalPosition:rows[i+1].tick,
     requested:c.input,heading:p.h,supportLevel:support.level,actor:h.person,
     contacts:quiet?'final city ledger quiet':current?'city contact or incomplete ledger':'unproven',
     closestSampledCivilianPush:pushes.length?Math.min(...pushes):null,
     missingChannels:ledger?.missing??null,playerContact:'unproven across stall',
-    axisProbes:end.batch?.post_tick_foot_probes?'requires separate validation':'absent'};
+    axisProbes:contactWindow?.source==='settled steps and parcel-axis'?'verified window, final summary excluded':
+      end.batch?.post_tick_foot_probes?'requires separate validation':'absent'};
 }
 
 if(import.meta.main) {

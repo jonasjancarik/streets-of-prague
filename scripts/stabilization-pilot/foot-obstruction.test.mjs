@@ -427,7 +427,7 @@ test('courier probes distinguish sliding, both blocked and an unknown collision 
   const r=inspectWindow(f=>f[5].crowd.person_contacts.receipt={updated:true,hits:1,held:0});
   assert.deepEqual(r.contactWindow,{anchor:652,through:664,firstBlocked:{tick:655,axes:['y']},
     firstBoth:657,lastMoved:656,cityActivity:1,signature:'post-step +Y doorstep',
-    collisionOwner:'unproven',causality:'unproven'});
+    collisionOwner:'unproven',causality:'unproven',source:'external steps, no same-run axis tape'});
   assert.equal(r.qualified,false);
   assert.equal(r.cause,'unresolved pending evidence');
 });
@@ -450,4 +450,46 @@ test('near flag and interaction cannot override a down or replaced recipient',{s
   for(const change of [p=>p.state='down',p=>p.id.generation++,p=>p.x++])
     assert.throws(()=>delivery(successfulCourier,'recipient.json',s=>
       change(s.crowd.state.poses.find(p=>p.id.slot===s.taxi_mission.runtime.handoff.person.slot))),/job actor/);
+});
+
+const parcelDir=process.env.SOP_R1202A&&join(process.env.SOP_R1202A,'parcelaxis-1797655799388');
+test('R1202A dense movement bracket sits within the 13 settled steps and excludes the next hold',{skip:!parcelDir},()=>{
+  const frames=Array.from({length:13},(_,i)=>JSON.parse(readFileSync(join(parcelDir,'settled-'+(652+i)+'.json'),'utf8')));
+  const r=auditCourier(parcelDir,undefined,frames);
+  assert.deepEqual([r.lastDifferent,r.firstFinalPosition,r.revision,r.qualified],[655,656,40,false]);
+  assert.deepEqual(r.contactWindow,{anchor:652,through:664,firstBlocked:{tick:655,axes:['y']},
+    firstBoth:657,lastMoved:656,cityActivity:0,signature:'post-step +Y doorstep',
+    collisionOwner:'unproven',causality:'unproven',source:'settled steps and parcel-axis',followingHolds:1});
+  assert.deepEqual(auditCourier(parcelDir),r);
+  assert.throws(()=>auditCourier(parcelDir,undefined,frames.slice(3,5)),/incomplete settled/);
+  frames[0].pause_menu.scene_epoch++;
+  assert.throws(()=>auditCourier(parcelDir,undefined,frames),/differs from settled-652/);
+});
+test('R1202A rejects incomplete, contradictory or stale native, axis and timeline evidence',{skip:!parcelDir},()=>{
+  function changeTape(file,change){
+    return auditCourier(parcelDir,path=>{
+      const raw=readFileSync(path,'utf8');
+      if(path!==join(parcelDir,file))return raw;
+      if(file.endsWith('.jsonl')){
+        const rows=raw.trim().split('\n').map(JSON.parse);
+        change(rows);
+        return rows.map(x=>JSON.stringify(x)).join('\n');
+      }
+      const s=JSON.parse(raw);
+      change(s);
+      return JSON.stringify(s);
+    });
+  }
+  for(const change of [
+    rows=>rows.splice(rows.findIndex(x=>x.tick===654),1),
+    rows=>rows.find(x=>x.tick===652).prior--,
+    rows=>rows.find(x=>x.tick===653).session.draws++,
+    rows=>rows.find(x=>x.tick===654).input.run=false,
+    rows=>rows.find(x=>x.tick===655).contact.receipt.hits++,
+    rows=>rows.find(x=>x.tick===656).handoff.person.slot++,
+    rows=>rows.find(x=>x.tick===664&&x.prior===664).batch.completed++
+  ])assert.throws(()=>changeTape('parcel-axis.jsonl',change),/parcel/);
+  assert.throws(()=>changeTape('timeline.jsonl',rows=>rows.find(x=>x.tick===655).clock+=.01),/detached parcel timeline/);
+  assert.throws(()=>changeTape('settled-652.json',s=>s.physics.scene.steps++),/stale or pending/);
+  assert.throws(()=>changeTape('settled-655.json',s=>s.batch.post_tick_foot_probes.y.cell_doorstep[3]=[0,false]),/detached parcel-axis/);
 });
