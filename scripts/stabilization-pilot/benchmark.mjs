@@ -675,6 +675,32 @@ export function measuredStart(ready,live,initial) {
     'detached monitor start');
 }
 
+// The wrapper latches waterSeen on the first CPU water tile OR land layer
+// error. Describe only that snapshot. Neither the cause nor eligibility changes.
+export function materialFlag(snapshot){
+  const report={waterSeen:true,observed:'unresolved',file:'water.json',
+    worldSteps:snapshot?.trams?.time?.world_steps??null,water:[],land:[]};
+  if(!snapshot)return {...report,reason:'missing snapshot'};
+  let complete=true;
+  for(const [kind,rows] of [['water',snapshot.mapped_water?.cpu?.tiles],
+    ['land',snapshot.land_use_material?.layers]]){
+    if(!Array.isArray(rows)){complete=false;continue;}
+    for(const [index,row] of rows.entries()){
+      if(!row||!Object.hasOwn(row,'error')){complete=false;continue;}
+      if(!row.error)continue;
+      // land_use.rs includes the spec name in this specific error context.
+      const layer=kind==='land'&&typeof row.error==='string'?
+        /^land (\S+) coverage, remaining work /.exec(row.error)?.[1]:undefined;
+      report[kind].push({index,ticket:row.ticket??null,error:row.error,...(layer?{layer}:{})});
+    }
+  }
+  if(!complete)return {...report,reason:'incomplete tile or layer evidence'};
+  if(report.water.length)report.observed=report.land.length?'both':'water';
+  else if(report.land.length)report.observed='land';
+  else report.reason='no matching error in snapshot';
+  return report;
+}
+
 export function readAttempt(spec,base='.') {
   const dir=realpathSync(resolve(base,spec.dir));
   const file=name=>join(dir,name);
@@ -700,6 +726,12 @@ export function readAttempt(spec,base='.') {
     review:evidence.review??r.review??null,stages:evidence.stages??[],exitCode:outer.exit?.code??null};
   function inspect(label,fn) {
     try {return fn();} catch(err) {problems.push(label+': '+err.message.split('\n')[0].slice(0,160));return null;}
+  }
+  if(outer.waterSeen===true){
+    let snapshot;
+    try {snapshot=optional('water.json');}
+    catch {attempt.materialFlag={...materialFlag(null),reason:'unreadable snapshot'};}
+    attempt.materialFlag??=materialFlag(snapshot);
   }
   if(!r.config) problems.push('missing runner receipt');
   if(typeof c.replay!=='boolean') problems.push('unknown replay mode');

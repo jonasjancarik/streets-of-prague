@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { doorTime } from './door-times.mjs';
 import { journeyStages } from './preflight.mjs';
 import { digest, map, source, normal, unresolved } from './oracle.mjs';
-import { replayCosts, letna, benchmark, spread, checkJourney, readAttempt } from './benchmark.mjs';
+import { replayCosts, letna, benchmark, spread, checkJourney, readAttempt, materialFlag } from './benchmark.mjs';
 
 const H='b'.repeat(64),T='c'.repeat(64);
 function run(runner,pair,journey=50,change={}) {
@@ -945,4 +945,38 @@ test('equally invalid startup inputs cannot earn comparable timing across both r
     } finally {
       reader.mock.restore();has.mock.restore();syncBuiltinESMExports();
     }
+  });
+
+test('combined wrapper flag identifies observed tiles and layers without inferring a cause',()=>{
+  const ticket={tile:[50,61],generation:75},water={ticket,error:'water upload'};
+  const land={ticket,error:'land ipr_grove coverage, remaining work 505: Limit'};
+  const snapshot=(tiles,layers)=>({mapped_water:{cpu:{tiles}},land_use_material:{layers}});
+  const both=materialFlag(snapshot([water],[land]));
+  assert.equal(both.observed,'both');
+  assert.deepEqual(both.water,[{index:0,...water}]);
+  assert.deepEqual(both.land,[{index:0,...land,layer:'ipr_grove'}]);
+  assert.equal(materialFlag(snapshot([water],[])).observed,'water');
+  assert.equal(materialFlag(snapshot([],[land])).observed,'land');
+  for(const missing of [null,{},snapshot([],[]),snapshot([water],undefined),snapshot([{}],[land])]){
+    const flag=materialFlag(missing);
+    assert.equal(flag.observed,'unresolved');
+    assert(flag.reason&&flag.waterSeen);
+  }
+});
+
+test('R1213A pinandel retains failed outer verdict despite land-only trigger and zero exit',
+  {skip:!process.env.SOP_R1213A},()=>{
+    const dir=join(process.env.SOP_R1213A,'pinandel-1797679939872');
+    const a=readAttempt({dir,pair:'unpaired',retry:0,scenario:'foot'});
+    assert(a.failed&&!a.completed&&a.exitCode===0&&a.problems.includes('full journey not verified'));
+    assert.equal(a.cause,unresolved);
+    assert.equal(a.wallMs,78832);
+    const flag=a.materialFlag;
+    assert.equal(flag.observed,'land');
+    assert.equal(flag.worldSteps,0);
+    assert.deepEqual(flag.water,[]);
+    assert.equal(flag.land.length,1);
+    assert.deepEqual(flag.land[0].ticket,{tile:[50,61],generation:75});
+    assert.equal(flag.land[0].layer,'ipr_grove');
+    assert.match(flag.land[0].error,/stair ground preparation: Limit/);
   });
