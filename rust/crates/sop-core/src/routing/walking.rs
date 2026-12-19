@@ -618,6 +618,93 @@ mod walking_candidates {
     }
 
     #[test]
+    fn walking_slices_pause_before_pop_without_repeating_connectors() {
+        use std::cell::Cell;
+
+        // A straight chain keeps the next heap node equal to the number
+        // already popped. Source walkingSearch checks before pops 32 and 64.
+        let mut graph = WalkGraph::default();
+        let chain = (0..70).map(|i| {
+            let x = f64::from(i);
+            let mut segment = edge(&format!("segment-{i}"), [x, 0.], [x + 1., 0.]);
+            segment.u = i.to_string();
+            segment.v = (i + 1).to_string();
+            segment
+        }).collect();
+        let _batch = graph.add_batch(chain).unwrap();
+        let baseline = graph.budget().usage().bytes;
+        let from = WalkSpot { x: 0., y: 1., level: Some(0) };
+        let goal = WalkSpot { x: 70., y: 2., level: None };
+
+        // Each slice supplies only its permitted clock reads. None means
+        // completion, Some(0) is the yield between start and goal selection.
+        let run = |slices: &[(&[f64], Option<usize>)]| {
+            let mut search = WalkingSearch::new(from, goal, SearchLimits::default()).unwrap();
+            let calls = Cell::new(0);
+            for &(times, pause) in slices {
+                let mut times = times.iter().copied();
+                let result = search.resume_with_connectors(&graph,
+                    &mut |point, radius| {
+                        let edge = match calls.get() {
+                            0 => { assert_eq!((point, radius), ([0., 1.], 30.)); 0 }
+                            2 => { assert_eq!((point, radius), ([70., 2.], 20.)); 69 }
+                            _ => panic!("unexpected candidate lookup"),
+                        };
+                        calls.set(calls.get() + 1);
+                        vec![graph.edges()[edge].clone()]
+                    },
+                    &mut |kind, a, b, level| {
+                        let expected = match calls.get() {
+                            1 => (WalkConnector::Start, [0., 1.], [0., 0.], 0),
+                            3 => (WalkConnector::Destination, [70., 0.], [70., 2.], 0),
+                            _ => panic!("unexpected connector check"),
+                        };
+                        assert_eq!((kind, a, b, level), expected);
+                        calls.set(calls.get() + 1);
+                        true
+                    },
+                    &mut || times.next().expect("unexpected clock read"),
+                ).unwrap();
+                assert_eq!(times.next(), None);
+                if let Some(popped) = pause {
+                    assert!(matches!(result, WalkingStep::Yield));
+                    assert!(graph.budget().usage().bytes > baseline);
+                    if popped == 0 {
+                        assert!(matches!(&search.phase, Phase::AfterStart(..)));
+                        assert_eq!(calls.get(), 2);
+                    } else {
+                        let Phase::Loop(state) = &search.phase else { panic!("expected heap pause") };
+                        assert_eq!(calls.get(), 3);
+                        assert_eq!(state.iterations, popped);
+                        assert_eq!(state.heap.a[0].1.as_ref(), popped.to_string());
+                    }
+                } else {
+                    let WalkingStep::Complete(Some(way)) = result else { panic!("expected route") };
+                    assert_eq!(calls.get(), 4);
+                    assert!(way.reached() && !way.nearest_path() && way.turns().is_empty());
+                    assert_eq!((way.streets(), way.line().length()), (70, 72.));
+                    let points = way.line().pts();
+                    assert_eq!(points.len(), 72);
+                    for (i, &p) in points[..71].iter().enumerate() {
+                        assert_eq!(p, [i as f64, 0.]);
+                    }
+                    assert_eq!(points[71], [70., 2.]);
+                }
+            }
+            assert!(matches!(search.phase, Phase::Finished));
+            assert_eq!(graph.budget().usage().bytes, baseline);
+        };
+        run(&[(&[0., 1.5, 1.5, 1.5], None)]);
+        run(&[(&[0., 1.5, 1.5, 1.500001], Some(63)), (&[10.], None)]);
+        run(&[
+            (&[0., 1.500001], Some(0)),
+            (&[10., 11.500001], Some(31)),
+            (&[20., 21.500001], Some(63)),
+            (&[30.], None),
+        ]);
+    }
+
+    #[test]
     fn short_legs_and_blocked_pin_use_independent_source_boundaries() {
         // The start uses the walker's actual level. The final connector uses
         // the edge's explicit level, or just the bridge/tunnel sign.
