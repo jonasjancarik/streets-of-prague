@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import { RideObserver, ownershipLoss, followLoss, lossSample, crashNote } from './meter.mjs';
 import { normal, unresolved } from './oracle.mjs';
@@ -106,3 +108,44 @@ test('mismatched build, entropy, actor, epoch and skipped completion fail closed
   watch.observe({...prior,taxi:{...prior.taxi,agent:{id:{...id,generation:3}}}});
   assert.throws(()=>watch.loss(loss),/waiting actor/);
 });
+
+test('R1214A original Letná retains the ride and loose actor without a later Off sample',
+  {skip:!process.env.SOP_R1214A},()=>{
+    const dir=join(process.env.SOP_R1214A,'originaltaxi-1797682458513');
+    const read=n=>JSON.parse(readFileSync(join(dir,n+'.json'),'utf8'));
+    const rows=n=>readFileSync(join(dir,n+'.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+    const comparison=read('comparison'),loss=read('last'),observer=new RideObserver();
+    assert.equal(comparison.completed,false);
+    assert.deepEqual(comparison.marks.map(m=>m.name),['startWorld','foot','called','kerb','approach']);
+    assert.equal(comparison.firstDivergence.tick,6136);
+    assert.match(comparison.firstDivergence.reason,/null .*id/);
+    const kerb=read('replay-kerb'),seated=read('seated'),choice=read('choice');
+    observer.observe(kerb);
+    observer.observe(seated);
+    observer.observe(choice);
+    assert.deepEqual([kerb.taxi.state,seated.taxi.state,choice.taxi.destination],['Waiting','Riding',0]);
+    assert.deepEqual(seated.taxi.agent.id,kerb.taxi.agent.id);
+    // The t6117 projection lacks full RNG/scene evidence. Keep it separate
+    // from the last retained riding snapshot, without filling missing fields.
+    const observations=rows('cab-observations'),prior=observations.at(-2),lost=observations.at(-1);
+    assert.deepEqual([prior.tick,prior.real,lost.tick,lost.real],[6117,5539,6136,5543]);
+    assert.deepEqual(prior.agent.id,choice.taxi.agent.id);
+    assert.equal(lost.agent,null);
+    assert.deepEqual(lost.loose.id,prior.agent.id);
+    assert.deepEqual([prior.money,lost.money],[10000,10000]);
+    assert.deepEqual(rows('timeline').slice(-2).map(x=>[x.label,x.tick]),[['step',6136],['status',6136]]);
+    const report=observer.loss(loss);
+    assert.deepEqual(report.id,prior.agent.id);
+    assert.equal(report.before.worldSteps,5446);
+    assert.equal(report.before.money,null);
+    assert.deepEqual(report.before.controlled.id,report.id);
+    assert.deepEqual([report.loss.worldSteps,report.loss.realFrames,report.loss.money],[6136,5543,10000]);
+    assert.equal(report.loss.controlled,null);
+    assert.deepEqual(report.loss.loose.id,report.id);
+    assert.deepEqual(report.following,[]);
+    assert(!report.paidJourney&&!report.freeExit);
+    assert.equal(report.outcome,unresolved);
+    assert.equal(report.cause,unresolved);
+    assert.throws(()=>riding(loss,report.id,report.wallet,0),/without a controlled cab/);
+    assert.throws(()=>settlement(choice,loss,report.wallet));
+  });
