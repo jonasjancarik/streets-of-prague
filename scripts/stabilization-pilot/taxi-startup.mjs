@@ -107,7 +107,7 @@ function verifyCharacter(s) {
     s.settings.graphics.stored.choice==='ultra','contradictory character or fixed mode');
 }
 
-function accounting(s) {
+export function accounting(s) {
   const p=s.physics,io=p.io,a=io.cpu_admission,stream=s.streaming;
   const bytes={cache:io.cache_cpu_bytes_including_temporary,chargedCPU:a.charged_now[0],
     chargedGPU:a.charged_now[1],headroom:a.headroom_bytes,limit:a.limit_bytes,

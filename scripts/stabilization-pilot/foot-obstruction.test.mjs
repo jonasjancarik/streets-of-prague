@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {auditObstruction,recoveryStudy,walkGround,decideRecovery,verifyRecoveryTape,auditRecovery} from './foot-obstruction.mjs';
+import {auditObstruction,recoveryStudy,walkGround,decideRecovery,verifyRecoveryTape,auditRecovery,reselectionFailures} from './foot-obstruction.mjs';
 
 const root=process.env.SOP_R1195A;
 const pair=['footatomiccontrol-1797644749960','footatomicreplay-1797644857442'];
@@ -242,5 +242,55 @@ test('one synthetic west turn verifies only the continuation prefix, never arriv
   ]) {
     const bad=structuredClone(study);change(bad);
     assert.throws(()=>verifyRecoveryTape(base,bad,[decision]),undefined,String(change));
+  }
+});
+
+const rejected=()=>[254589,328130,402030,618891].map(x=>join(groundRoot,'andelreselect-1797650'+x));
+
+test('four L1 startup rejections retain failed wall costs and unassigned cook identity',{skip:!groundRoot},()=>{
+  const r=reselectionFailures(eligible(),rejected());
+  assert.equal(r.level,'L1');
+  assert.equal(r.reference.level,'L2');
+  assert(!r.qualified&&r.diagnosticOnly&&r.journeysExercised===0);
+  assert.equal(r.cause,'unresolved');
+  assert.equal(r.cookIdentities,null);
+  assert.equal(r.reference.bytes.cpu,2947169976);
+  assert.equal(r.reference.bytes.retained_cooks,17);
+  assert.deepEqual(r.attempts.map(a=>a.delta.cpu),[-82768635,-36802490,-36802490,-36802490]);
+  assert.deepEqual(r.attempts.map(a=>a.delta.retained_cooks),[-2,-1,-1,-1]);
+  assert.deepEqual(r.attempts.map(a=>a.bench.published),[7,10,6,7]);
+  assert.deepEqual(r.attempts.map(a=>a.timing.gatedStatusMs),[64777,64369,64146,64181]);
+  assert.deepEqual(r.attempts.map(a=>a.timing.totalMs),[65995.7648,65600.9676,65281.418999999994,65342.74080000001]);
+  assert.equal(r.failedWallMs,262220.8922);
+  for(const a of r.attempts) {
+    assert.equal(a.difference.field,'streaming.cpu_bytes');
+    assert.deepEqual(a.changedStreaming,['cpu_bytes']);
+    assert.equal(a.residualCPU,0);
+    assert.equal(a.delta.chargedCPU,a.delta.cpu);
+    assert.equal(a.delta.retained_cook_bytes,a.delta.cpu);
+    assert.equal(a.delta.headroom,-a.delta.cpu);
+    for(const k of ['gpu','externalGPU','chargedGPU','reservation','shape','metadata','captured','direct',
+      'idle','optional','owner','aggregateOwner','pendingConversion','pendingCook','pendingPrior','pendingSource'])
+      assert.equal(a.delta[k],0,k);
+  }
+});
+
+test('reject detached failures, missing owner evidence, duplicate costs and changed conditions',{skip:!groundRoot},()=>{
+  const dir=rejected()[1];
+  assert.throws(()=>reselectionFailures(eligible(),[dir,dir]),/profile|launch/);
+  for(const [file,mutate] of [
+    ['study',x=>x.level='L2'],['study',x=>x.ref='wrong'],['owner',x=>delete x.digest],
+    ['owner',x=>x.args.push('--other')],['match-0-initial',x=>x.d.actual++],
+    ['measurement',x=>x.completedFrames++],['measurement',x=>x.elapsed=x.readyMs],
+    ['last',x=>x.wall_time_ms++],['last',x=>x.physics.io.cpu_admission.charged_now[0]++],
+    ['last',x=>delete x.physics.pending_source_pin_bytes],['last',x=>x.random_streams.session.state++],
+    ['result',x=>x.error=null]
+  ]) {
+    const read=path=>{
+      const raw=readFileSync(path,'utf8');
+      if(path!==join(dir,file+'.json')) return raw;
+      const v=JSON.parse(raw);mutate(v);return JSON.stringify(v);
+    };
+    assert.throws(()=>reselectionFailures(eligible(),[dir],read),undefined,String(mutate));
   }
 });
