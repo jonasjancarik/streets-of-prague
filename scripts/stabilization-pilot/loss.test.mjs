@@ -149,3 +149,58 @@ test('R1214A original Letná retains the ride and loose actor without a later Of
     assert.throws(()=>riding(loss,report.id,report.wallet,0),/without a controlled cab/);
     assert.throws(()=>settlement(choice,loss,report.wallet));
   });
+
+test('R1215A Letná observed removal precedes tram contact and a confirmed free exit',
+  {skip:!process.env.SOP_R1215A},async()=>{
+    const dir=join(process.env.SOP_R1215A,'letnaowner-1797684683387');
+    const read=n=>JSON.parse(readFileSync(join(dir,n+'.json'),'utf8'));
+    const prior=read('prior'),missing=read('missing'),next=[read('postbatch0'),read('postbatch1')];
+    const cab=readFileSync(join(dir,'cab-observations.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+    assert.equal(read('comparison').completed,false);
+    assert.match(read('result').error,/lost passenger taxi before destination/);
+    // prior.json is t6070. The later t6117 projection witnesses ownership,
+    // but does not replace that full snapshot or date the removal precisely.
+    const controlled=cab.findLast(x=>x.agent);
+    assert.deepEqual([controlled.tick,controlled.real,controlled.agent.id],[6117,5539,id]);
+    assert.deepEqual(cab.slice(-3).map(x=>[x.tick,x.real,x.phase,x.money,x.contacts.length]),[
+      [6136,5543,'Riding',10000,0],[6137,5544,'Riding',10000,1],[6138,5545,'Off',10000,0]]);
+    const observer=new RideObserver();
+    observer.observe(read('replay-kerb'));
+    observer.observe(prior);
+    const report=observer.loss(missing);
+    assert.equal(report.before.worldSteps,6070);
+    assert.deepEqual(report.loss.loose.id,id);
+    assert.equal(report.loss.controlled,null);
+    assert.deepEqual(report.loss.contacts,[]);
+    assert.equal(report.outcome,unresolved);
+    let i=0;
+    await followLoss(report,missing,undefined,async command=>{
+      assert.deepEqual(command,{op:'step',dt:1/60,input:{},count:1});
+      assert.equal(report.outcome,unresolved);
+      assert(!report.paidJourney&&!report.freeExit);
+      return next[i++];
+    },(index,s)=>{
+      const status=read('postloss'+index);
+      assert.deepEqual(s.trams.time,status.trams.time);
+      assert.deepEqual(s.taxi,status.taxi);
+      assert.equal(s.progress.money,status.progress.money);
+      assert.equal(s.batch.completed,1);
+    },sleep);
+    assert.equal(i,2);
+    const [contact,off]=report.following;
+    assert.deepEqual([report.loss.worldSteps,contact.worldSteps,off.worldSteps],[6136,6137,6138]);
+    assert.deepEqual(contact.contacts.map(c=>c.key),[{Tram:{epoch:1,id:133,part:2}}]);
+    assert.equal(off.taxi.note,crashNote);
+    assert(report.freeExit&&!report.paidJourney);
+    assert.equal(report.outcome,normal);
+    assert.equal(report.cause,unresolved);
+    assert.throws(()=>settlement(prior,next[1],report.wallet),/crash/);
+    const gap=observer.loss(missing);
+    assert.throws(()=>lossSample(gap,next[1]),/noncontiguous/);
+    assert.equal(gap.outcome,unresolved);
+    const changed=observer.loss(missing);
+    lossSample(changed,{...next[0],progress:{...next[0].progress,money:9955}});
+    lossSample(changed,next[1]);
+    assert.equal(changed.outcome,unresolved);
+    assert(!changed.freeExit&&!changed.paidJourney);
+  });
