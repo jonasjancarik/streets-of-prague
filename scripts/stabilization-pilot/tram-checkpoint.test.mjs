@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {join,basename} from 'node:path';
 import {map,source,version,boundary} from './oracle.mjs';
 import {traceVersion} from './trace.mjs';
-import {compareTram,diagnoseTram,tramProof,verifyOrder,preDoor} from './tram-checkpoint.mjs';
+import {compareTram,diagnoseTram,restoredProof,tramProof,verifyOrder,preDoor} from './tram-checkpoint.mjs';
 
 // Tiny synthetic control and replay for verifier tests only.
 function fixture() {
@@ -13,7 +13,7 @@ function fixture() {
     physics:{epoch:1,r2:null,r2_ready:true,r2_requested:true,ready:true,world_ready:true,
       error:null,preparing:false,held_source_prefix:false,r2_consumer_wait:null,
       pending_conversion_pin_bytes:0,pending_cook_construction_reservation_bytes:0,
-      pending_prior_scene_reservation_bytes:0,pending_source_pin_bytes:0,io:{upgrade:{pending:null}},
+      pending_prior_scene_reservation_bytes:0,pending_source_pin_bytes:0,io:{upgrade:{pending:null,preparing:false}},
       scene:{epoch:1,static_colliders:3,chunks:1,steps:0,shape_reservation_bytes:64,fault:false},
       required:[[1,2]],installed:[structuredClone(tile)]},
     pause_menu:{scene_epoch:1},ground_ready:true,start_screen:{open:false},restoring:false,save:{busy:false},
@@ -48,7 +48,7 @@ function make(replay,edit=()=>{}) {
   s.save.completed=0;
   s.taxi_mission.ready=true;
   s.taxi_mission.progress={taxis:0,couriers:0,pubs:0};
-  Object.assign(m,{fault:null,state:'idle',tram_shift:null,progress:{tram_done:0,earned:0,done:0,failed:0}});
+  Object.assign(m,{epoch:1,fault:null,state:'idle',tram_shift:null,progress:{tram_done:0,earned:0,done:0,failed:0}});
   const a={id:71,line:0,kind:'t15',speed:0,rider:false};
   const p={at:null,doors:false,pending:false,open_capacity_wait:null,on:1,off:2};
   Object.assign(r,{epoch:1,vehicle:null,actors:[a],takeovers:0,manual:null,driving:false,
@@ -75,10 +75,10 @@ function make(replay,edit=()=>{}) {
     edit(name,snap);
     files[marks.length+'-'+name+'.json']=JSON.stringify(snap);
     marks.push({...boundary(name,snap,inputs,effective),worldSteps:t.world_steps,realFrames:t.real_frames,
-      worldTick:t.world_steps,clock:snap.progress.clock,draws:0,commands:inputs.length,batches:batches.length,
+      worldTick:t.world_steps,clock:snap.progress.clock,draws:snap.random_streams.session.draws,commands:inputs.length,batches:batches.length,
       samples:effective.length});
   }
-  mark('initial');
+  mark('initial');delete s.replay_startup;
   step();s.trams.boardable=71;mark('arrival');
   send({op:'interact'});r.vehicle=71;step();mark('before-takeover');
   send({op:'tram',key:'takeover'});r.takeovers=1;r.manual={options:[],track_nodes:4};a.rider=r.driving=true;
@@ -106,11 +106,19 @@ function make(replay,edit=()=>{}) {
   send({op:'save',slot:'hand:2'});s.save.completed++;s.save.last_slot='hand:2';mark('saved');
   send({op:'pause_menu',action:'toggle'});
   send({op:'saved_games',action:'activate'});send({op:'saved_games',action:'activate'});
-  s.pause_menu.scene_epoch=2;r.driving=false;mark('reloaded');mark('end');
+  s.pause_menu.scene_epoch=m.epoch=s.physics.epoch=s.physics.scene.epoch=s.trams.epoch=r.epoch=
+    s.navigation.metadata.epoch=s.replay_checkpoint.epoch=2;
+  s.physics.r2=null;s.physics.scene.steps=r.world_steps=r.real_frames=0;
+  Object.assign(r,{driving:false,manual:null,vehicle:null});
+  s.replay_startup={target:5,published:5,ready:true,workers_busy:false};
+  r.pictures.published=5;
+  s.random_streams.session={seed:11,draws:1,state:184877};
+  Object.assign(s.replay_checkpoint,{session_draws:1,draw_order_sha256:'b'.repeat(64)});
+  mark('reloaded');mark('end');
   const receipt={id:71,shift:{completed:true,run:1,paid:390,done:1,earned:390,taxi_done:0,stops},
     saved:{money:1390,counters:m.progress,epoch:1,clock:s.progress.clock}};
   files['owner.json']=JSON.stringify({digest:'d'.repeat(64),pid:replay?2:1,started:replay?20:10,
-    args:['--save-dir',replay?'replay/profile':'control/profile']});
+    args:['--test-startup-publications','2','--test-reload-publications','5','--save-dir',replay?'replay/profile':'control/profile']});
   files['manifest.json']=JSON.stringify(config);
   files['result.json']=JSON.stringify({version,traceVersion,config,marks,receipt,completed:true,
     journeyExercised:true,gaps:[],metrics:{commands:inputs.length,batches:batches.length,completedSteps:effective.length}});
@@ -223,7 +231,10 @@ test('R1192A frozen control pays and reloads but lacks fifth pre-door proof',
   {skip:!process.env.SOP_R1192A},()=>{
     const r=diagnoseTram(join(process.env.SOP_R1192A,'tramgatecontrol-1797636973898','trial'));
     assert.equal(r.diagnosticOnly,true);
-    assert.deepEqual(r.failures.map(x=>x.name),['order','before-fifth-doors']);
+    assert.deepEqual(r.failures.map(x=>x.name),['order','before-fifth-doors','launch-publications','restored-sync']);
+    assert.match(r.failures[2].reason,/--test-reload-publications/);
+    assert.match(r.failures[3].reason,/missing restored replay_startup/);
+    assert.equal(r.checks['restored-values'].money,10428);
     assert.equal(r.checks.frames.effective,25522);
     assert.equal(r.checks.takeover.driverTick,8970);
     assert.equal(r.checks['snapshot/before-fourth-doors'],true);
@@ -231,4 +242,83 @@ test('R1192A frozen control pays and reloads but lacks fifth pre-door proof',
     assert.match(r.failures[1].reason,/tick 25324/);
     assert.deepEqual(r.checks.payout,{stops:5,paid:474,money:10428});
     assert.deepEqual(r.checks.persistence,{money:10428,epoch:2});
+  });
+
+test('R1194 epoch two requires its own launch target, settled scene and fresh RNG evidence',()=>{
+  const files=make(false),saved=JSON.parse(files['13-saved.json']),restored=JSON.parse(files['14-reloaded.json']);
+  assert.equal(saved.replay_startup,undefined);
+  assert.equal(restoredProof(saved,restored,5).sync.epoch,2);
+  assert.throws(()=>restoredProof(saved,restored,2),/launch/);
+  const invalid=structuredClone(restored);
+  invalid.random_streams.session.state++;
+  assert.throws(()=>restoredProof(saved,invalid,5),/session state/);
+  const stale=structuredClone(saved);
+  stale.replay_checkpoint.session_draws=1;
+  assert.throws(()=>restoredProof(stale,restored,5),/session draws/);
+  const r=diagnoseTram('control/trial',path=>files[basename(path)]);
+  assert.deepEqual(r.checks['restored-sync'],{epoch:2,published:5,draws:1});
+  assert.deepEqual(r.failures,[]);
+  const owner=JSON.parse(files['owner.json']);
+  owner.args.splice(2,2);
+  files['owner.json']=JSON.stringify(owner);
+  const missing=diagnoseTram('control/trial',path=>files[basename(path)]);
+  assert.equal(missing.checks['restored-sync'],false);
+  assert(missing.checks.persistence);
+});
+
+test('equal but stale second epochs never earn replay equivalence',()=>{
+  for(const change of [
+    s=>delete s.replay_startup,
+    s=>s.replay_startup.workers_busy=true,
+    s=>s.replay_startup.published--,
+    s=>s.replay_startup.ready=false,
+    s=>s.trams.runtime.pictures.published--,
+    s=>s.replay_checkpoint.start_synchronized=false,
+    s=>s.replay_checkpoint.pending_input=true,
+    s=>s.replay_checkpoint.epoch=1,
+    s=>s.trams.runtime.epoch=1,
+    s=>s.physics.scene.steps=1,
+    s=>s.trams.runtime.world_steps=1,
+    s=>s.trams.time.world_steps=0,
+    s=>s.presentation_frame_ready=false,
+    s=>s.physics.preparing=true,
+    s=>s.physics.pending_source_pin_bytes++,
+    s=>s.physics.io.upgrade.preparing=true,
+    s=>s.physics.r2={active:true},
+    s=>s.streaming.pending_jobs++,
+    s=>s.navigation.metadata.epoch=1,
+    s=>s.replay_checkpoint.draw_order_sha256='a'.repeat(64),
+    s=>delete s.replay_checkpoint.draw_order_sha256,
+    s=>delete s.random_streams.transit.last_fare_draw,
+    s=>s.replay_checkpoint.session_draws++
+  ]) {
+    const edit=(name,s)=>{if(name==='reloaded'||name==='end')change(s);};
+    const files=make(false,edit);
+    const r=diagnoseTram('control/trial',path=>files[basename(path)]);
+    assert.equal(r.checks['restored-sync'],false,String(change));
+    assert(r.checks.persistence);
+    assert.throws(()=>compare(files,make(true,edit)),/invalid control/);
+  }
+  const changed=make(true,(name,s)=>{
+    if(name==='reloaded'||name==='end') s.replay_checkpoint.draw_order_sha256='c'.repeat(64);
+  });
+  assert.throws(()=>compare(make(false),changed),/diverge/);
+});
+
+test('R1192A gameplay restoration survives separate failure of the opt-in reload gate',
+  {skip:!process.env.SOP_R1192A},()=>{
+    for(const [run,published,preparing] of [['tramgatecontrol-1797636973898',17,true],
+      ['tramgatereplay-1797638276796',11,false]]) {
+      const dir=join(process.env.SOP_R1192A,run,'trial');
+      const read=name=>JSON.parse(readFileSync(join(dir,name+'.json'),'utf8'));
+      const marks=read('result').marks,get=name=>read(marks.findIndex(m=>m.name===name)+'-'+name);
+      const saved=get('saved'),s=get('reloaded');
+      assert.equal(s.progress.money,10428);
+      assert.equal(s.progress.clock,saved.progress.clock);
+      assert.equal(s.pause_menu.scene_epoch,2);
+      assert.equal(s.trams.runtime.pictures.published,published);
+      assert.equal(s.physics.preparing,preparing);
+      assert.equal(s.replay_checkpoint.start_synchronized,false);
+      assert.throws(()=>restoredProof(saved,s,1024),/missing restored replay_startup/);
+    }
   });
