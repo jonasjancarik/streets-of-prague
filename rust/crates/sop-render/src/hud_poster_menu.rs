@@ -13,29 +13,91 @@ pub struct Menu {
     unit: f32,
     button: f32,
     saved: bool,
+    portrait: bool,
+    choices: Choices,
+}
+
+// sop_app::start::choices keeps each button in a padded 48 / columns
+// character slot for pointer identity and screen readers. Use those slots
+// only for indexing, never for text spacing or drawing selection brackets.
+#[derive(Clone, Copy, Debug, Default)]
+struct Choices {
+    first: usize,
+    rows: usize,
+    columns: usize,
+}
+
+impl Choices {
+    fn contains(self, row: usize) -> bool {
+        (self.first..self.first + self.rows).contains(&row)
+    }
+
+    fn cells(self) -> usize {
+        48 / self.columns
+    }
 }
 
 impl Menu {
     pub(super) fn fit(lines: &[impl AsRef<str>], w: u32, h: u32) -> Option<Self> {
-        // Expanded grids and notices retain the per-column layout. A save
-        // replaces Place/Season/Time/Weather with the New game action.
         if lines.len() != 22 || lines[0].as_ref().is_empty() {
             return None;
         }
         let saved = matches!(lines[2].as_ref(), "Saved game" | "Uložená hra");
-        let end = if saved { 13 } else { 16 };
         if !lines[1].as_ref().is_empty()
-            || !lines[5].as_ref().is_empty()
             || (!saved && lines[2..5].iter().any(|l| !l.as_ref().is_empty()))
-            || lines[end..17].iter().any(|l| !l.as_ref().is_empty())
-            || lines[6..end].iter().any(|l| {
-                !(l.as_ref().starts_with(" - ") || l.as_ref().starts_with("   "))
-                    || l.as_ref().trim().is_empty()
-            })
-            || lines[if saved { 8 } else { 7 }..end - 2]
-                .iter()
-                .any(|l| l.as_ref().chars().count() <= 17)
-            || lines[end - 1].as_ref().chars().count() <= 17
+        {
+            return None;
+        }
+        let mut choices = Choices::default();
+        let mut row = 6;
+        for role in 6..16 {
+            if saved && (7..10).contains(&role) {
+                continue;
+            }
+            let s = lines[row].as_ref();
+            if !(s.starts_with(" - ") || s.starts_with("   "))
+                || s.trim().is_empty()
+                || (role != 6 && role != 14 && !(saved && role == 10) && s.chars().count() <= 17)
+            {
+                return None;
+            }
+            row += 1;
+            if !(7..=13).contains(&role) || (saved && role == 10) {
+                continue;
+            }
+            let columns = match role {
+                7 | 12 => 1,     // Place, Character
+                8 | 9 | 11 => 2, // Season, Time, View
+                _ => 3,          // Weather, Graphics
+            };
+            while row < 19 {
+                let s = lines[row].as_ref();
+                if s.is_empty() || s.starts_with("   ") || s.starts_with(" - ") {
+                    break;
+                }
+                let len = s.chars().count();
+                if !(s.starts_with('[') || s.starts_with(' '))
+                    || len > 48
+                    || !len.is_multiple_of(48 / columns)
+                    || choices.rows == 3
+                    || (choices.rows != 0 && row != choices.first + choices.rows)
+                {
+                    return None;
+                }
+                if choices.rows == 0 {
+                    choices = Choices {
+                        first: row,
+                        rows: 0,
+                        columns,
+                    };
+                }
+                choices.rows += 1;
+                row += 1;
+            }
+        }
+        if lines[row..if choices.rows == 0 { 17 } else { 19 }]
+            .iter()
+            .any(|l| !l.as_ref().is_empty())
         {
             return None;
         }
@@ -51,7 +113,10 @@ impl Menu {
         } else {
             em / 13.
         };
-        if unit < 5.4 {
+        // Keep the action button anchored when the choices open. Three
+        // extra rows fit under the wordmark even in a short desktop window.
+        let unit = unit.min((h as f32 - y - 6.) / (58.5 + 4.25 * choices.rows as f32));
+        if unit < 3.8 {
             return None;
         }
         let button = Font::poster(3.4 * unit, 0.06).width(&lines[6].as_ref()[3..]) + 9.4 * unit;
@@ -59,28 +124,60 @@ impl Menu {
             x,
             y,
             saved,
+            portrait,
+            choices,
             unit,
             button,
         })
     }
+    fn role(self, row: usize) -> usize {
+        let shifted = if row >= self.choices.first + self.choices.rows {
+            self.choices.rows
+        } else {
+            0
+        };
+        let i = row - shifted;
+        if self.saved && (8..13).contains(&i) {
+            i + 3
+        } else {
+            i
+        }
+    }
+
     pub(super) fn rect(self, i: usize) -> Option<[f64; 4]> {
         let u = self.unit;
+        let c = self.choices;
+        let extra = 4.25 * c.rows as f32;
         let (x, y, w, h) = match i {
             2 if self.saved => (2., 0.7, 53., 2.3),
             3 if self.saved => (2., 3., 53., 4.5),
             4 if self.saved => (2., 7.5, 53., 2.7),
+            5 => (0., if self.saved { 17.9 } else { 5.95 }, 57., 2.1),
             6 if self.saved => (0., 12., self.button / u, 5.9),
             7 if self.saved => (self.button / u + 1.6, 12.6, 17., 4.7),
-            8..=10 if self.saved => (0., 20. + 4.25 * (i - 8) as f32, 57., 4.25),
-            11 if self.saved => (0., 35., 12., 4.),
-            12 if self.saved => (13., 35., 14., 4.),
-            // HudLayout walks all ten potential controls before footer spans.
-            13..=15 if self.saved => (0., 0., 0., 0.),
             6 => (0., 0., self.button / u, 5.9),
-            i if (7..=13).contains(&i) => (0., 8.5 + 4.25 * (i - 7) as f32, 57., 4.25),
-            14 => (0., 40.5, 12., 4.),
-            15 => (13., 40.5, 14., 4.),
-            17..=21 => (0., 45. + (i - 17) as f32 * 2.7, 57., 2.7),
+            _ if i < self.end() => {
+                let (first, top, tools) = if self.saved {
+                    (8, 20., 35.)
+                } else {
+                    (7, 8.5, 40.5)
+                };
+                if i < first {
+                    return None;
+                }
+                let y = top + 4.25 * (i - first) as f32;
+                if c.contains(i) {
+                    let inset = if self.portrait { 0. } else { 12.88 };
+                    (inset, y, 57. - inset, 4.25)
+                } else {
+                    match self.role(i) {
+                        14 => (0., tools + extra, 12., 4.),
+                        15 => (13., tools + extra, 14., 4.),
+                        _ => (0., y, 57., 4.25),
+                    }
+                }
+            }
+            17..=21 => (0., 45. + extra + (i - 17) as f32 * 2.7, 57., 2.7),
             _ => return None,
         };
         Some(
@@ -93,12 +190,51 @@ impl Menu {
             .map(f64::from),
         )
     }
+    fn end(self) -> usize {
+        (if self.saved { 13 } else { 16 }) + self.choices.rows
+    }
+
+    fn chip(self, i: usize, col: usize) -> [f64; 4] {
+        let [l, t, r, b] = self.rect(i).unwrap();
+        let gap = f64::from(self.unit) * 0.65;
+        let pitch = (r - l + gap) / self.choices.columns as f64;
+        let left = l + pitch * col as f64;
+        [left, t + gap * 0.4, left + pitch - gap, b - gap * 0.6]
+    }
+
+    pub(super) fn choice_span(self, i: usize, start: usize, end: usize) -> Option<[f64; 4]> {
+        if !self.choices.contains(i) || start >= end {
+            return None;
+        }
+        let cells = self.choices.cells();
+        let [l, t, _, b] = self.chip(i, start / cells);
+        let [_, _, r, _] = self.chip(i, (end - 1) / cells);
+        Some([l, t, r, b])
+    }
+
+    pub(super) fn hit(self, x: f64, y: f64, lengths: &[u8; MAX_ROWS]) -> Option<(usize, usize)> {
+        let inside = |[l, t, r, b]: [f64; 4]| (l..r).contains(&x) && (t..b).contains(&y);
+        for (i, &len) in lengths.iter().enumerate().take(self.end()).skip(6) {
+            if self.choices.contains(i) {
+                let cells = self.choices.cells();
+                for col in 0..usize::from(len) / cells {
+                    if inside(self.chip(i, col)) {
+                        return Some((i, col * cells));
+                    }
+                }
+            } else if inside(self.rect(i)?) {
+                return Some((i, 3));
+            }
+        }
+        None
+    }
+
     pub(super) fn bounds(self) -> [f32; 4] {
         [
             self.x,
             self.y,
             self.x + 57. * self.unit,
-            self.y + 58.5 * self.unit,
+            self.y + (58.5 + 4.25 * self.choices.rows as f32) * self.unit,
         ]
     }
     pub(super) fn paint(
@@ -133,12 +269,48 @@ impl Menu {
             let selected = s.starts_with(" - ");
             let split = s.char_indices().nth(17).map_or(s.len(), |(i, _)| i);
             let value = || s[split..].trim();
-            let role = if self.saved && (8..=12).contains(&i) {
-                i + 3
-            } else {
-                i
-            };
+            if self.choices.contains(i) {
+                let cells = self.choices.cells();
+                let mut rest = s;
+                for col in 0..s.chars().count() / cells {
+                    let end = rest
+                        .char_indices()
+                        .nth(cells)
+                        .map_or(rest.len(), |(j, _)| j);
+                    let (slot, tail) = rest.split_at(end);
+                    rest = tail;
+                    let chosen = slot.starts_with('[');
+                    let label = slot.trim().trim_start_matches('[').trim_end_matches(']');
+                    let [a, top, right, bottom] = self.chip(i, col).map(|v| v as f32);
+                    let w = right - a;
+                    let h = bottom - top;
+                    let border = (0.22 * u).max(1.);
+                    p.rect([a, top, w, h], INK, if chosen { 1. } else { 0.5 });
+                    if !chosen {
+                        p.rect(
+                            [a + border, top + border, w - 2. * border, h - 2. * border],
+                            PAPER,
+                            1.,
+                        );
+                    }
+                    let size = (2.12 * u).min((w - 1.6 * u) / Font::chip(1.).width(label).max(1.));
+                    let face = Font::chip(size);
+                    p.text(
+                        label,
+                        face,
+                        a + (w - face.width(label)) * 0.5,
+                        (top + bottom) * 0.5 + 0.36 * size,
+                        if chosen { PAPER } else { INK },
+                    );
+                }
+                continue;
+            }
+            let role = self.role(i);
             match role {
+                5 => {
+                    let size = (1.75 * u).min((r - x) / Font::display(1.).width(s).max(1.));
+                    p.text(s, Font::display(size), x, cy + size * 0.35, INK);
+                }
                 2..=4 if self.saved => {
                     let target = [1.76, 4.18, 2.2][i - 2] * u;
                     let size = target.min((r - x) / Font::poster(1., 0.06).width(s).max(1.));
@@ -193,17 +365,20 @@ impl Menu {
                 }
                 7..=13 => {
                     p.rect([x, t, r - x, 1.], INK, 0.14);
-                    if selected {
+                    let open = self.choices.first == i + 1;
+                    if selected || open {
                         p.rect([x, t + 1., r - x, b - t - 1.], INK, 0.1);
                     }
                     let label = s[3..split].trim();
-                    let label_font = Font::poster(1.87 * u, 0.10);
+                    let label_size =
+                        (1.87 * u).min(12. * u / Font::poster(1., 0.10).width(label).max(1.));
+                    let label_font = Font::poster(label_size, 0.10);
                     p.text(
                         label,
                         label_font,
                         x,
-                        cy + 0.67 * u,
-                        if selected { INK } else { quiet },
+                        cy + 0.36 * label_size,
+                        if selected || open { INK } else { quiet },
                     );
                     let size =
                         (2.53 * u).min(40. * u / Font::poster(1., 0.086).width(value()).max(1.));
@@ -215,12 +390,13 @@ impl Menu {
                         INK,
                     );
                     let cx = r - 1.1 * u;
+                    let vertical = if open { -u } else { u };
                     for sign in [-1., 1.] {
-                        let a = [cx + sign * 0.94 * u, cy - 0.42 * u];
-                        let d = [cx, cy + 0.52 * u];
-                        let c = [cx, cy + 0.06 * u];
-                        let e = [cx + sign * 0.71 * u, cy - 0.65 * u];
-                        let color = if selected { INK } else { quiet };
+                        let a = [cx + sign * 0.94 * u, cy - 0.42 * vertical];
+                        let d = [cx, cy + 0.52 * vertical];
+                        let c = [cx, cy + 0.06 * vertical];
+                        let e = [cx + sign * 0.71 * u, cy - 0.65 * vertical];
+                        let color = if selected || open { INK } else { quiet };
                         triangle(&mut p, [a, d, c], color);
                         triangle(&mut p, [a, c, e], color);
                     }
@@ -230,13 +406,8 @@ impl Menu {
                         p.rect([x, t, r - x, b - t], red, 1.);
                     }
                     let text = if role == 14 { &s[3..] } else { value() };
-                    p.text(
-                        text,
-                        Font::poster(2. * u, 0.05),
-                        x + 0.3 * u,
-                        cy + 0.7 * u,
-                        INK,
-                    );
+                    let size = (2. * u).min((r - x - 0.6 * u) / Font::chip(1.).width(text).max(1.));
+                    p.text(text, Font::chip(size), x + 0.3 * u, cy + 0.35 * size, INK);
                 }
                 _ => {
                     let size = (1.95 * u).min((r - x) / Font::display(1.).width(s).max(1.));
@@ -310,5 +481,75 @@ fn saved_game_actions_and_language_keep_their_semantic_rows() {
         rows[13] = "[Auto]".into();
         assert!(Menu::fit(&rows, w, h).is_none());
         rows[13].clear();
+    }
+}
+
+#[test]
+fn expanded_chips_keep_the_poster_and_pointer_slots() {
+    let mut state = super::State::new();
+    for (saved, parent, cols, count) in [
+        (false, 7, 1, 3),
+        (false, 8, 2, 4),
+        (false, 9, 2, 5),
+        (false, 10, 3, 7),
+        (false, 11, 2, 3),
+        (false, 12, 1, 2),
+        (false, 13, 3, 7),
+        (true, 8, 2, 3),
+        (true, 9, 1, 2),
+        (true, 10, 3, 7),
+    ] {
+        let mut rows = vec![String::new(); 22];
+        let last = if saved { 12 } else { 15 };
+        rows[0] = "Streets of Prague".into();
+        rows[6] = "   Start game".into();
+        rows[7..last - 1].fill("   Place         Location from link".into());
+        if saved {
+            rows[2] = "Saved game".into();
+            rows[6] = "   Continue".into();
+            rows[7] = "   New game".into();
+        }
+        rows[parent].replace_range(..3, " - ");
+        rows[last - 1] = "   Sound on".into();
+        rows[last] = "   Language      Čeština".into();
+        let cells = 48 / cols;
+        let extra = usize::div_ceil(count, cols);
+        rows[parent + 1..19].rotate_right(extra);
+        for n in 0..count {
+            let label = if n == 0 { "[Aktuálně]" } else { " Rain " };
+            rows[parent + 1 + n / cols].push_str(&format!("{label:<cells$}"));
+        }
+        rows[20] = "CLICK AN OPTION - ESC CLOSE".into();
+        rows[21] = "L ČEŠTINA  N NEWSLETTER  G GITHUB".into();
+        for (w, h) in [
+            (360, 640),
+            (800, 450),
+            (960, 640),
+            (1280, 800),
+            (1920, 1080),
+        ] {
+            state.update_start(&rows, w, h, false, [1.; 3]).unwrap();
+            let layout = state.layout().unwrap();
+            let Some(super::board::Board::Start(menu)) = layout.board else {
+                panic!("grid fallback at {w}x{h}")
+            };
+            assert!(menu.bounds()[3] <= h as f32);
+            for n in 0..count {
+                let row = parent + 1 + n / cols;
+                let start = n % cols * cells;
+                let [l, t, r, b] = layout.span_rect(row, start, start + cells).unwrap();
+                assert_eq!(
+                    layout.cell_at((l + r) / 2., (t + b) / 2.),
+                    Some((row, start))
+                );
+                assert_eq!(layout.cell_at(r + 0.1, (t + b) / 2.), None);
+            }
+            for row in [6, parent, last - 1 + extra, last + extra] {
+                let [l, t, r, b] = layout.row_rect(row).unwrap();
+                assert_eq!(layout.cell_at((l + r) / 2., (t + b) / 2.), Some((row, 3)));
+            }
+            let [l, t, r, b] = layout.span_rect(21, 11, 12).unwrap();
+            assert_eq!(layout.cell_at((l + r) / 2., (t + b) / 2.), Some((21, 11)));
+        }
     }
 }

@@ -160,6 +160,9 @@ impl HudLayout {
         if let Some(board::Board::Taxi(panel)) = self.board {
             return panel.span(row, start, end);
         }
+        if let Some(board::Board::Start(menu)) = self.board
+            && end <= usize::from(*self.columns.get(row)?)
+            && let Some(rect) = menu.choice_span(row,start,end) { return Some(rect); }
         let [left,top,right,bottom]=self.row_rect(row)?;
         let a=left+self.advance(row,start);let b=(left+self.advance(row,end)).min(right);
         (end>start&&b>a).then_some([a,top,b,bottom])
@@ -172,7 +175,9 @@ impl HudLayout {
         if !x.is_finite()||!y.is_finite(){return None;}
         if let Some(board::Board::Taxi(panel))=self.board {return panel.hit(x,y);}
         if let Some(board::Board::Start(m))=self.board {
-            for i in 6..16 {let [l,t,r,b]=m.rect(i)?;if (l..r).contains(&x)&&(t..b).contains(&y){return Some((i,3));}}
+            if let Some(hit) = m.hit(x,y,&self.columns) { return Some(hit); }
+            // Only shortcut rows use glyph advances. Leave gaps between chips inert.
+            if y < m.rect(20)?[1] { return None; }
         }else if let Some(board::Board::Beta(note))=self.board {
             if note.close_hit(x,y){return Some((16,3));}
             for i in [16,17]{let [l,t,r,b]=note.rect(i)?;if (l..r).contains(&x)&&(t..b).contains(&y){return Some((i,3));}}
