@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R1214 Separate Anděl arrival, Letná manual payment and the Ve Smečkách startup failure (19 Dec 2026)
+
+R1214A 1a826f11b12a53bcf5a03c8974b85dc3956946f8, optimized SHA256 12becef1c2c48f3b49a76713617600232719f64f41f085b744977158fe44face on beta-1fc762a18d6a. Separate dense linear paving work accounting and refine original asphalt ears over stepped terrain. The first two beta regression sites [50,61] and [58,68] passed. Both stay in the regression set. The earlier cityblock slowdown included 732 of 734 handbrake samples behind 64:5 and no sampled missing tiles in 48.817 s. Separate t12402 hold of about 442 ms ended with ticket 204. Neither establishes the whole cause.
+
+L1 pinandel-1797682204004, 90.317 s. Ordinary map cancel and confirm followed by actual picked arrival within 6.964 m. The helper used a fresh west route from t338. This leaves the R1195A retained east obstruction, timed-out R1198A one-shot steering and courier doorway failure open. No automatic invalidation on graph growth inferred.
+
+L1 letnaretry-1797682297206, 114.709 s. Letná Zipp 73:2 waiting t5333 at 7.019 m, eye-relative strafe, boarded, manual exit. Sampled balance down 45 Kč and stable 120 frames later. No ordered wallet journal. Separate originaltaxi-1797682458513 automatic destination attempt, 114.938 s. At t6136 after 60.002 m Riding had no agent and balance 10000. Confirmed test null dereference, subsequent disposition and collision cause unknown. No destination credit.
+
+Ve Smečkách smeckyqueue-1797682581532 stopped on stale Place assertion. Corrected smeckyqueue-1797682631520 held preparing at t1 before booking, 100.176 s. [60,63] terrain refusal requires a separate fix. The historical MPV 27:1 queue was never exercised here. Preserve prior evidence and rerun. No qualification or promotion.
+
 ## R1213 Drive ten minutes across streamed streets, restore the save and isolate terrain refusals (19 Dec 2026)
 
 R1213A 9bfcc58e2, SHA256 258bb1e8d620a03d9cd12b3b1dc1e867b3a1a85abbf03dfd95f3d844ba2f23dc beta-1fc762a18d6a. cityblock-1797678032845 ordinary menu Place Gorazdova, Setup, full actors and physical world, Auto 1280×800 DX12, audio on. 602.517 simulation seconds, 1771.821 wall seconds including setup and shutdown. Ready first sampled at 35.529 s, tick one 52.569 s. TPV, driver, pedestrian and overhead, orbit, boarding, reverse, 3786.419 m driving with 17 observed stops, first boundary at 27.633 s, back on home tile by 57.617 s. 35 sampled tile transitions across four tiles, zero player contacts/damage. Exit, pause/resume, 79.622 m total walking and hand:1 saved. Health 100, exit 0. First cityblock-1797677980876 rejected before Go by a stale street name assertion corrected for the new route. Scripted one-frame stepping with observer screenshots. No real-time pacing, physical controller or hearing credit. 2332769 consumed radio frames. Full acceptance remains open.
