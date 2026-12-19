@@ -5,7 +5,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync }
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual as same } from 'node:util';
-import { checkJourney, readAttempt, tramStages } from './benchmark.mjs';
+import { checkJourney, initialActors as actors, measuredStart, pairedInitial, readAttempt, tramStages } from './benchmark.mjs';
 import { initialProjection } from './session.mjs';
 import { replayState, verifySession } from '../rust-replay-checkpoint.mjs';
 import { map, source } from './oracle.mjs';
@@ -17,8 +17,6 @@ const sha=x=>typeof x==='string' && /^[a-f0-9]{64}$/.test(x);
 const nat=x=>Number.isSafeInteger(x)&&x>=0;
 const text=x=>typeof x==='string'&&x.trim().length>0;
 const keys=['machine','profile','instrumentation','deadlines','criteria','timing','initialActors'];
-const actors=s=>({traffic:s.traffic.poses,trams:s.trams.runtime.actors,crowd:s.crowd.state,
-  walker:s.game.walker,taxi:s.taxi});
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?
   Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
 const fingerprint=x=>hash(canonical(x));
@@ -112,12 +110,8 @@ function receipt(dir) {
     (c.level==='L1'||!c.suppressed.length),'invalid diagnostic level');
   assert(sha(owner.digest)&&owner.digest===launch.digest&&launch.source.startsWith(source)&&
     launch.map.includes(map)&&owner.args.includes('--test-replay-trace'),'frozen launch evidence');
-  const projection=initialProjection(initial);
-  assert(initial.physics.r2_requested&&initial.physics.r2_ready&&projection.build.commit===c.build&&
-    projection.clock===c.clock&&projection.seeded.session.seed===c.seed,'initial dependencies');
+  const projection=pairedInitial(initial,r);
   assert.deepEqual(projection,r.initial,'runner projection mismatch');
-  assert(projection.worldSteps===0&&projection.realFrames===0&&initial.trams.time.pending===null,
-    'reference must begin at a settled frame zero');
   const args=owner.args.map((x,i)=>['--save-dir','--test-port'].includes(owner.args[i-1])?'[private]':x);
   const {runner:role,...common}=c;
   const identity={config:common,binary:owner.digest,source:launch.source,args,
@@ -182,9 +176,7 @@ function collect(dir,inputs,route,mapSha256,mode) {
   assert.equal(measurement.scenario,c.pilot);
   assert.deepEqual(measurement.initialFiles,inputs.profile,'initial profile differs');
   assert.deepEqual(actors(initial),inputs.initialActors,'actor evidence differs from runner start');
-  assert(ready.pointer_ui?.focused && ready.pointer_ui.panel==='none' && ready.ground_ready &&
-    ready.physics.ready && !ready.start_screen?.open && !ready.restoring && !ready.game.paused &&
-    !ready.save.busy && ready.trams.time.real_frames===0,'unproven monitor readiness');
+  measuredStart(ready,initial,identity.initial);
   const protocol=protocolFor(c,route,inputs,mapSha256);
   const trace=join(dir,'actual-controls.jsonl'),commands=join(dir,'actual-commands.jsonl');
   const rows=lines(trace),requests=lines(commands),coverage=verifyTape(requests,rows,measurement,outer,initial);

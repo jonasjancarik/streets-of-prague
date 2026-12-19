@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { auditPair, journeyStages, matchLock, protocolFor, verifyTape } from './preflight.mjs';
 
 const config={pilot:'foot',start:'7',destination:'Test'};
@@ -148,3 +150,45 @@ test('historical taxi fare notices remain observable without continuous payment 
     assert(a.problems.includes('gates: missing continuous taxi wallet history'));
   }
 });
+
+test('monitor actor changes and held inputs exclude historical measurements in both roles',
+  {skip:!root},t=>{
+    const base=join(root,'measurement-1797624938095'),file=join(base,'plan.json');
+    const read=fs.readFileSync,json=p=>JSON.parse(read(p));
+    const specs=json(file).attempts.filter(x=>x.pair==='foot2');
+    const changes=new Map();
+    const reader=t.mock.method(fs,'readFileSync',(p,...args)=>changes.get(p)??read(p,...args));
+    try {
+      syncBuiltinESMExports();
+      for(const spec of specs){
+        const dir=join(base,spec.dir),monitor=join(dir,'bench-ready.json');
+        const live=join(dir,spec.runner==='pilot'?'trial/0-initial.json':'live.json');
+        const runner=json(live);
+        assert.equal(runner.game.view,'eye');
+        assert.equal(json(monitor).game.view,'third');
+        for(const [path,change,reason] of [
+          [monitor,s=>s.traffic.poses[0].id.generation++,/monitor traffic/],
+          [monitor,s=>s.trams.runtime.actors.pop(),/monitor trams/],
+          [monitor,s=>s.crowd.state.poses.pop(),/monitor crowd/],
+          [monitor,s=>s.taxi.state='Coming',/monitor taxi/],
+          [monitor,s=>s.game.walker.h++,/monitor walker/],
+          [monitor,s=>s.pointer_ui.pressed=true,/held/],
+          [monitor,s=>s.physics.scene.steps++,/settled frame zero/],
+          [live,s=>s.pointer_ui.focused=false,/unfocused/],
+          [live,s=>s.physics.held_source_prefix=true,/held/],
+          [live,s=>s.physics.scene.steps++,/settled frame zero/]
+        ]){
+          const changed=json(path);
+          change(changed);
+          assert.equal(changed.progress.clock,runner.progress.clock);
+          assert.deepEqual(changed.random_streams.session,runner.random_streams.session);
+          changes.set(path,JSON.stringify(changed));
+          assert.throws(()=>auditPair(file,'foot2'),reason);
+          changes.clear();
+          reader.mock.resetCalls();
+        }
+      }
+    } finally {
+      reader.mock.restore();syncBuiltinESMExports();
+    }
+  });

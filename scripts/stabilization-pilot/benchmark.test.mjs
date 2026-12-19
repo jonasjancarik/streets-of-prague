@@ -932,6 +932,8 @@ test('equally invalid startup inputs cannot earn comparable timing across both r
         s=>s.replay_checkpoint={input_owner:'scripted',pending_input:true},
         (_,s)=>s.pointer_ui.focused=false,(_,s)=>s.pointer_ui.panel='busy',
         (_,s)=>s.pointer_ui.pressed=true,(_,s)=>s.game.walker.x++,(_,s)=>s.pause_menu.scene_epoch++,
+        (_,s)=>s.traffic.poses[0].id.generation++,(_,s)=>s.trams.runtime.actors.pop(),
+        (_,s)=>s.crowd.state.poses.pop(),(_,s)=>s.taxi.state='Coming',
         (_,s,role)=>{if(role==='original') s.pointer_ui.focused=false;}
       ]){
         const {r,attempts}=pair(change);

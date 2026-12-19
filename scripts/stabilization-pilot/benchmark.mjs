@@ -620,6 +620,61 @@ function replaySummary(replays) {
     totalWallMs:runs.length?sum(runs.map(x=>x.wallMs)):null,runs};
 }
 
+function settledStart(live) {
+  assert(live.physics.r2_ready===true&&live.physics.r2_requested===true&&
+    live.physics.ready===true&&live.ground_ready===true&&live.start_screen.open===false&&
+    live.game.paused===false&&live.restoring===false&&live.save.busy===false&&
+    live.game.driving===false&&live.game.boarding.play===null&&live.trams.runtime.vehicle===null,
+    'ordinary gameplay start not ready');
+  assert(live.trams.time.world_steps===0&&live.trams.time.real_frames===0&&
+    live.physics.scene.steps===0&&live.trams.time.pending===null,
+    'expected settled frame zero');
+}
+
+export function pairedInitial(live,r) {
+  const c=r.config;
+  assert(live && r.initial,'missing full initial status');
+  const p=initialProjection(live);
+  settledStart(live);
+  // Both R1177A roles predate the separate world/frame counters. Accept
+  // only that exact projection, with both counters witnessed above.
+  const {worldSteps,realFrames,...legacy}=p;
+  const preBatch=r.version===version&&!Object.hasOwn(r,'traceVersion')&&
+    !Object.hasOwn(r.metrics??{},'batches')&&!Object.hasOwn(r.marks?.[0]??{},'realFrames');
+  assert(same(p,r.initial)||(preBatch&&same(legacy,r.initial)),'incomplete or detached initial projection');
+  if(c.initial!=null) assert(same(c.initial,p),'declared initial state differs from live start');
+  assert(Number.isFinite(c.clock)&&p.clock===c.clock&&typeof c.build==='string'&&c.build.length>0&&p.build.commit===c.build,
+    'wrong initial clock or build');
+  assert.equal(p.seeded.session.seed,c.seed);
+  return p;
+}
+
+export const initialActors=s=>({traffic:s.traffic.poses,trams:s.trams.runtime.actors,crowd:s.crowd.state,
+  walker:s.game.walker,taxi:s.taxi});
+
+// The foot wrapper selects eye view between these two snapshots. Compare
+// the five actor groups recorded by the measurement protocol.
+export function measuredStart(ready,live,initial) {
+  assert(ready&&live,'missing measured startup status');
+  for(const [label,s] of [['monitor',ready],['runner',live]]){
+    const p=s.pointer_ui,h=s.replay_checkpoint;
+    assert(p?.focused===true&&p.pressed===false&&p.panel==='none'&&
+      s.physics.held_source_prefix===false,label+' unfocused, held or modal startup');
+    // R1177A/R1180A predate the optional native owner observation.
+    if(Object.hasOwn(s,'replay_checkpoint'))
+      assert(h?.pending_input===false&&typeof s.gamepad?.using==='boolean'&&
+        h.input_owner===(s.gamepad.using?'pad':'scripted'),label+' conflicting input owner');
+  }
+  settledStart(ready);
+  const expected=initialActors(live),observed=initialActors(ready);
+  for(const key of Object.keys(expected))
+    assert(expected[key]!=null&&same(observed[key],expected[key]),'monitor '+key+' differs from runner start');
+  const before=initialProjection(ready);
+  assert(initial&&same(before.seeded,initial.seeded)&&same(before.build,initial.build)&&
+    before.clock===initial.clock&&ready.pause_menu.scene_epoch===live.pause_menu.scene_epoch,
+    'detached monitor start');
+}
+
 export function readAttempt(spec,base='.') {
   const dir=realpathSync(resolve(base,spec.dir));
   const file=name=>join(dir,name);
@@ -653,28 +708,7 @@ export function readAttempt(spec,base='.') {
     problems.push('invalid outcome/cause classification');
   if(!ms(attempt.wallMs)) problems.push('missing outer elapsed');
   const live=optional(pilot?'trial/0-initial.json':'live.json');
-  const initial=inspect('initial',()=>{
-    assert(live && r.initial,'missing full initial status');
-    const p=initialProjection(live);
-    assert(live.physics.r2_ready===true&&live.physics.r2_requested===true&&
-      live.physics.ready===true&&live.ground_ready===true&&live.start_screen.open===false&&
-      live.game.paused===false&&live.restoring===false&&live.save.busy===false&&
-      live.game.driving===false&&live.game.boarding.play===null&&live.trams.runtime.vehicle===null,
-      'ordinary gameplay start not ready');
-    assert(p.worldSteps===0&&p.realFrames===0&&live.physics.scene.steps===0&&live.trams.time.pending===null,
-      'expected settled frame zero');
-    // Both R1177A roles predate the separate world/frame counters. Accept
-    // only that exact projection, with both counters witnessed above.
-    const {worldSteps,realFrames,...legacy}=p;
-    const preBatch=r.version===version&&!Object.hasOwn(r,'traceVersion')&&
-      !Object.hasOwn(r.metrics??{},'batches')&&!Object.hasOwn(r.marks?.[0]??{},'realFrames');
-    assert(same(p,r.initial)||(preBatch&&same(legacy,r.initial)),'incomplete or detached initial projection');
-    if(c.initial!=null) assert(same(c.initial,p),'declared initial state differs from live start');
-    assert(Number.isFinite(c.clock)&&p.clock===c.clock&&typeof c.build==='string'&&c.build.length>0&&p.build.commit===c.build,
-      'wrong initial clock or build');
-    assert.equal(p.seeded.session.seed,c.seed);
-    return p;
-  });
+  const initial=inspect('initial',()=>pairedInitial(live,r));
   const scene=inspect('scene',()=>fingerprint(replayState(live)));
   const args=inspect('launch',()=>{
     assert(owner && sha(owner.digest) && launch?.digest===owner.digest,'missing frozen binary digest');
@@ -697,29 +731,8 @@ export function readAttempt(spec,base='.') {
   if(timing && ms(timing.readyMs)&&ms(timing.doneMs)&&timing.readyMs<timing.doneMs&&timing.doneMs<=outer.elapsed)
     attempt.times={setup:timing.readyMs,journey:timing.doneMs-timing.readyMs,wall:outer.elapsed};
   else problems.push('missing or inconsistent common timing boundaries');
-  // Equal scenes can share the same invalid input state. Check the monitor
-  // and runner separately: the foot wrapper may switch views before entry.
-  if(attempt.times&&attempt.mode==='uninterrupted') inspect('startup input',()=>{
-    const ready=optional('bench-ready.json');
-    assert(ready&&live,'missing measured startup status');
-    for(const [label,s] of [['monitor',ready],['runner',live]]){
-      const p=s.pointer_ui,h=s.replay_checkpoint;
-      assert(p?.focused===true&&p.pressed===false&&p.panel==='none'&&
-        s.physics.held_source_prefix===false,label+' unfocused, held or modal startup');
-      // R1177A/R1180A predate the optional native owner observation.
-      if(Object.hasOwn(s,'replay_checkpoint'))
-        assert(h?.pending_input===false&&typeof s.gamepad?.using==='boolean'&&
-          h.input_owner===(s.gamepad.using?'pad':'scripted'),label+' conflicting input owner');
-    }
-    assert(ready.ground_ready===true&&ready.physics.ready===true&&ready.start_screen.open===false&&
-      ready.restoring===false&&ready.game.paused===false&&ready.save.busy===false&&
-      ready.trams.time.pending===null&&ready.trams.time.real_frames===0&&ready.trams.time.world_steps===0,
-      'unproven monitor readiness');
-    const before=initialProjection(ready);
-    assert(initial&&same(before.walker,initial.walker)&&same(before.seeded,initial.seeded)&&
-      same(before.build,initial.build)&&before.clock===initial.clock&&
-      ready.pause_menu.scene_epoch===live.pause_menu.scene_epoch,'detached monitor start');
-  });
+  if(attempt.times&&attempt.mode==='uninterrupted') inspect('startup input',()=>
+    measuredStart(optional('bench-ready.json'),live,initial));
   const tape=inspect('controls',()=>{
     const rows=evidence.trace?lines(resolve(base,evidence.trace)):
       pilot?lines(file('trial/effective.jsonl')):read(file('partial.json')).effective;
