@@ -1768,6 +1768,48 @@ mod tests {
     }
 
     #[test]
+    fn resumed_save_press_cannot_follow_the_first_job_card_to_a_new_row() {
+        use native_game_hud::Save::Resumed;
+        // cityplacement: frame 48 has a heading and three street rows.
+        // The idle job adds one row without changing the scene or save status.
+        let publish = |state: &mut State, revision, first| {
+            state.publish(Panel::None, None);
+            let street = Street { revision, hints: Some((first, false)), nav: 0, radio: None };
+            state.controls = Controls::published(Some(street), None);
+        };
+        for cs in [false, true] {
+            let label = Resumed.label(cs);
+            let col = label.split_once("F5 ").unwrap().0.chars().count();
+            let hit = |state: &State, row| {
+                let Controls::Street(street, _) = state.controls? else { return None };
+                street.save_hit((row, col), label, 2, false, Resumed, cs)
+            };
+            for release_row in [3, 4] {
+                let mut state = State::default();
+                publish(&mut state, 10, 1);
+                let old = hit(&state, 3).unwrap();
+                state.pressed = Some(old);
+                publish(&mut state, 11, 2);
+                // Even with the identical F5 label, row 3 no longer owns Save.
+                assert_eq!(hit(&state, 3), None);
+                let new = hit(&state, 4).unwrap();
+                assert_eq!((old.key, new.key), (KeyCode::F5, KeyCode::F5));
+                assert_eq!(old.witness, new.witness);
+                let released = hit(&state, release_row);
+                assert_eq!(state.release(released), None);
+                assert_eq!(state.release(Some(new)), None);
+
+                // Repainting the same row must still allow one fresh save.
+                state.pressed = Some(new);
+                publish(&mut state, 12, 2);
+                let current = hit(&state, 4);
+                assert_eq!(state.release(current), Some(new));
+                assert_eq!(state.release(current), None);
+            }
+        }
+    }
+
+    #[test]
     fn street_shortcuts_follow_actual_glyphs_under_job_cards() {
         for first in [0u8,3,8] {
             let street=Street{revision:2,nav:0,hints:Some((first,false)),radio:None};
