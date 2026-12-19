@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {bindWallet,replayWallet,compareWallet} from './benchmark.mjs';
+import {receipt} from './pilot.mjs';
+import {assertTaxiControl} from './taxi-checkpoint.mjs';
 import {traceSnapshot} from './trace.mjs';
 import {walletObservations} from './wallet-observations.mjs';
 
@@ -291,10 +293,16 @@ test('wallet replay rejects detached charge, owner, held drain and RNG despite i
 const root1220=process.env.SOP_R1220A;
 test('R1220A instrumented uninterrupted wallet binds to actual trial and archived holds',{skip:!root1220},()=>{
   const dir=join(root1220,'platwallet-1797691298501');
-  const read=name=>readFileSync(join(dir,'trial',name),'utf8');
-  const rows=name=>read(name+'.jsonl').trim().split(/\r?\n/).map(JSON.parse);
-  const summary=replayWallet(dir,{...JSON.parse(read('result.json')),inputs:rows('commands'),
-    batches:rows('batch-trace'),effective:rows('effective')});
+  const ref=receipt(join(dir,'trial'),'before-boarding');
+  assertTaxiControl(ref);
+  assert.equal(ref.readBoundary('before-boarding').trams.time.world_steps,1553);
+  assert.equal(ref.marks.at(-1).name,'end');
+  const ready=JSON.parse(readFileSync(join(dir,'bench-ready.json'),'utf8'));
+  const initial=ref.readBoundary('initial');
+  assert.equal(ready.replay_checkpoint.start_synchronized,false);
+  assert.equal(initial.replay_checkpoint.start_synchronized,true);
+  assert.deepEqual(initial,JSON.parse(readFileSync(join(dir,'live.json'),'utf8')));
+  const summary=replayWallet(dir,ref);
   assert.equal(summary.paid,50);
   assert.equal(summary.payment.tick,8633);
   assert.equal(summary.payment.through-summary.payment.frame,120);

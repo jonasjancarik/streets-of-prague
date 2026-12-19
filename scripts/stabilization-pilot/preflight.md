@@ -62,12 +62,13 @@ keyed by `called`, `kerb`, `approach`, `seated`, `choice`, `terminal`,
 `bench-wallet.json`. The `platner2` pair also differed in starting scene
 and instrumentation hash.
 
-The pending native contract requires `--test-wallet-trace` alongside
+The native contract requires `--test-wallet-trace` alongside
 `--test-replay-trace --trams --stream --scripted --mute --test-port <port>`.
 Check these flags and the frozen build digest for both roles. Existing
-R1180A receipts lack these observations. Offline fixtures exercise the
-schema only. A successful paid journey on the instrumented build remains
-to be verified.
+R1180A receipts lack these observations. The closed R1220A L2 control on native
+`86293bdb4` recorded 7,794 wallet attempts, 31 archived holds, five
+additional inline ground waits and 7,758 completed frames. The single
+50 Kč debit occurred at t8633, followed by 120 stable frames.
 
 - Use the settled frame-zero runner status as `initial`. Bind
   `initial.wallet_sequence` to the observed counter, never a presumed
@@ -100,6 +101,40 @@ destination 0, adjacent terminal Riding and automatic Off steps one world
 tick apart, neutral single 1/60 s exit, one taxi debit and at least 120
 stable frames. Zipp charges `round((45 + 24 * metres/1000)/5)*5` Kč in
 `src/taxi.ts`. Manual exit, cancellation and accident `leave(false)` cannot qualify.
+
+#### Independent Platnéřská replay (L2 only)
+
+The inspected local `stab-beta-platwallet.mjs` is a control. The older
+`stab-beta-platultrareplay.mjs` uses `bench-pref-monitor.mjs` without wallet
+tracing and selects a different control. Neither supplies an instrumented
+replay as written. Integration owns the launch and lock.
+
+1. Pin `controlDir` to the closed R1220A `platwallet-1797691298501` directory.
+   Use the wallet control's frozen binary, launch arguments and watched
+   owner, with a separate run directory, profile and port. Retain the same
+   `wallet-monitor.mjs` call to `watch.record(cmd,s)` for every actual reply,
+   including retries, neutral pad steps and pending frames. Preserve
+   screenshots, deadlines and all assertions.
+2. Keep the aligned first status. The control's `bench-ready.json` was
+   unsynchronized at 29 tram publications. `live.json` and
+   `trial/0-initial.json` agree at 1,024 with startup synchronized.
+   Both samples were at world step zero with the same session RNG.
+   Pass `{...config,replay:true,through:'before-boarding'}` to
+   `ownedPilot`, keep its watched owner and new trial directory, and pass
+   `join(controlDir,'trial')` as argument four. Keep all marks through
+   `end`. This replays from startup, without snapshot restore.
+3. The monitor saves raw attempts and stages only. Once the replay closes
+   successfully, materialize its journal once with the exclusive write
+   above (local `verify-wallet-v2.mjs <replayDir>` uses the pinned pickup
+   and `live.json`). Pass null hold references through unchanged with
+   `loadHold`. Do not overwrite any journal or backfill failed attempts.
+4. With verifier `2f1f7e2a3` or later, inspect
+   `readAttempt({dir:replayDir,controlDir,pair:'platwallet',retry:0}).replayProof`
+   from `benchmark.mjs` using the actual retry index. Require
+   `prefixVerified`, `continuationVerified` and the instrumented `wallet`
+   report. An independently verified gameplay prefix alone cannot establish
+   wallet equivalence. Preserve failures and costs separately. This does
+   not establish an original/pilot timing pair or full-world qualification.
 
 ### 2. Manual T15 requires returned transitions
 
