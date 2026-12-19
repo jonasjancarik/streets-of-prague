@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R1217 Measure rail transfer reloads and trim idle support to the active CPU target (19 Dec 2026)
+
+R1216A 93797801f SHA256 b87f498735a7188ec9b242dea9b6fb34c4dd98bc585d079882b510aca96171fb, L1 railowners-1797685764839 145.338 s. R1217A e71cb1e7a SHA256 be78df870938557720d179d1fb737070f3ba54dfaec062ccf9336d4aabb49de3, L1 railowners-1797686445268 145.214 s. Pinned beta-1fc762a18d6a full-world scripted diagnostic Vršovice via hlavní to Muzeum. Both reached two arrivals, retained 9954 Kč, moved after exit and shut down. First t330 civilian preparation span 31.756 s over 31 support regions, then 29.681 s over 32. Different populations and schedules not excluded. No speedup or ordinary-launch qualification credit.
+
+R1216A diagnostic traced actual merged demand omissions, dispatch and completion. Two reconciliations discarded 333930779 and 103831686 CPU bytes in groups of 12 and 4 collision pages. Auto High expansion was active without pressure, slots available, donor_room false and about 4.9 GB hard headroom. R1217 keeps paid CPU pages until the soft target is satisfied, releasing idle rows first. No prospective credit, render or worker changes. Strict native, shared web and 26 focused streaming tests passed. Sampled t330 loading tickets 53 over 48 tiles then 50 over 46. Earlier repeated [65,52], [65,53], [57,61], [62,52] absent from repeat list on R1217A. New actual omissions [63,63] generations 152/155 and [60,51] 173 cancelled despite spare capacity. [58,64] generation 186 Fine also retired and reacquired. Preserve these separate causes for follow-up. Broad preparation cost remains open.
+
+Offline Letná loss tests 7/7 including R1215A status and completed-frame ownership evidence. HUD 86/86 including new bilingual crash notice teardown. No additional live paid ride credit.
+
 ## R1215 Retest stepped terrain, distinguish taxi loss from pickup delay and measure paid rail holds (19 Dec 2026)
 
 R1215A 34a48363a3109638d1cc6b40550db467893e2a82 SHA256 5bc75e2c0751556a2591f35e31bd18d8c7bc8f433c6bf97522c53cf63073efd9 on unchanged beta-1fc762a18d6a. Inland stepped polygons retain their original ears until refinement. An earlier variant failed a 2 cm quay tolerance. Preserve shoreline partitioning. r1213-pair6 and r1212-quay6 pass on [50,61], [58,68], [60,63] with and without capture and [54,59] quay respectively. Native strict and production passed. 29 core route, 37 native, 216 pilot offline tests passed. R1209A human preview unchanged.
