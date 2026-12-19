@@ -174,7 +174,7 @@ export function pointerHistory(control,replay,read=path=>JSON.parse(readFileSync
 // The wallet monitor begins its gameplay tape only on the first ready status.
 // Require a separate ordered receipt for setup inputs on the same elapsed clock.
 export const leaveProtocol='start-leave-v1';
-export function verifyStartLeave({prep,started,readyMs,labels,commands,start,setup,ready,initial}){
+export function verifyStartLeave({prep,started,readyMs,doneMs,labels,commands,trial,commandCount,start,setup,ready,initial}){
   assert(Number.isSafeInteger(started)&&started>0&&prep?.ownerStarted===started,'foreign Start preparation');
   const {before,after,inputs}=prep;
   const position=before.pointer_ui.position;
@@ -188,8 +188,20 @@ export function verifyStartLeave({prep,started,readyMs,labels,commands,start,set
     assert(Number.isFinite(at)&&at>=0&&at>prior&&at<readyMs,'late or reordered Start input');
     prior=at;
   }
-  assert(Number.isFinite(readyMs)&&commands.every(x=>x.at>=readyMs&&
-    x.cmd.op!=='pointer'&&x.cmd.op!=='start_screen'),'unexpected gameplay pointer or Start command');
+  // The timeline knows only operation names. Bind the typed monitor tape
+  // to the session's pre-command ticks before granting any prefix credit.
+  assert(Number.isFinite(readyMs)&&Number.isFinite(doneMs)&&doneMs>=readyMs&&
+    count(commandCount)&&commands.length===commandCount&&trial.length===commandCount,
+    'missing Start command coverage');
+  const epoch=initial.pause_menu.scene_epoch;
+  assert(count(epoch)&&epoch>0,'missing initial epoch');
+  for(const [i,x] of commands.entries()){
+    const tick=i?commands[i-1].tick:0;
+    assert(Number.isFinite(x.at)&&x.at>=readyMs&&x.at<=doneMs&&(!i||x.at>commands[i-1].at)&&
+      x.epoch===epoch&&count(x.tick)&&count(x.frames)&&x.cmd.op!=='pointer'&&x.cmd.op!=='start_screen'&&
+      trial[i].tick===tick&&same(x.cmd,trial[i].cmd),'different Start command at '+i);
+    if(!i&&x.cmd.op==='view')assert(x.tick===0&&x.frames===0,'view detached from frame zero');
+  }
   // Timeline omits command arguments. It can corroborate order, never kind.
   assert.deepEqual(labels.filter(x=>x!=='status'&&x!=='capture'),
     [...inputs,...commands].map(x=>x.cmd.op),'different recorded Start history');
@@ -204,7 +216,7 @@ export function verifyStartLeave({prep,started,readyMs,labels,commands,start,set
     if(s!==start&&s!==setup){
       assert(h?.input_owner===(menu?'start':'scripted')&&s.gamepad.using===false&&
         h.pending_input===false&&h.world_steps===0&&h.real_frames===0&&
-        h.epoch===s.pause_menu.scene_epoch,'unowned Start preparation');
+        h.epoch===epoch&&epoch===s.pause_menu.scene_epoch,'unowned Start preparation');
       if(menu)assert(h.start_synchronized===false,'leave after initial lock');
     }
     if(s!==before)assert(p.position===null,'pointer changed after leave');
@@ -228,8 +240,11 @@ export function startLeaveEvidence(dir,config,owner){
     return null;
   }
   assert(declared===leaveProtocol&&recorded,'missing or undeclared Start preparation');
+  const {readyMs,doneMs}=read('measurement');
   return verifyStartLeave({prep:read('pointer-preparation'),started:owner.started,
-    readyMs:read('measurement').readyMs,labels:tape('timeline').map(x=>x.label),
+    readyMs,doneMs,commandCount:read('trial/result').metrics.commands,
+    trial:existsSync(join(dir,'trial/commands.jsonl'))?tape('trial/commands'):[],
+    labels:tape('timeline').map(x=>x.label),
     commands:existsSync(join(dir,'actual-commands.jsonl'))?tape('actual-commands'):[],
     start:read('start'),setup:read('setup'),ready:read('bench-ready'),initial:read('trial/0-initial')});
 }

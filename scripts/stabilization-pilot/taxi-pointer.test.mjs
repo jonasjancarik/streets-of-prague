@@ -144,8 +144,30 @@ function prepFixture(position=null){
     prep:{ownerStarted:100,before,after,inputs:[{at:10,cmd:{op:'pointer',kind:'leave'}},
       {at:15,cmd:{op:'start_screen',action:'activate'}},{at:20,cmd:{op:'start_screen',action:'activate'}}]},
     labels:['status','pointer','capture','start_screen','status','capture','start_screen','status','view'],
-    commands:[{at:40,cmd:{op:'view',view:'eye'}}]};
+    doneMs:60,commandCount:1,trial:[{tick:0,cmd:{op:'view',view:'eye'}}],
+    commands:[{at:40,tick:0,frames:0,epoch:1,cmd:{op:'view',view:'eye'}}]};
 }
+
+test('Start monitor requires typed session commands from the same frame-zero epoch',()=>{
+  for(const mutate of [
+    x=>x.commands[0].cmd.view='other',
+    x=>{x.commands=[];x.labels.pop();},
+    x=>x.trial=[],
+    x=>x.trial[0].tick++,
+    x=>x.commands[0].epoch++,
+    x=>x.commands[0].frames++,
+    x=>x.commands[0].at=x.doneMs+1,
+    x=>x.ready.pause_menu.scene_epoch=x.ready.replay_checkpoint.epoch=2
+  ]){
+    const x=prepFixture();
+    mutate(x);
+    assert.throws(()=>verifyStartLeave(x),undefined,String(mutate));
+  }
+  // An initial rejection may genuinely precede all gameplay commands.
+  const x=prepFixture();
+  x.commands=[];x.labels.pop();x.trial=[];x.commandCount=0;
+  assert(verifyStartLeave(x));
+});
 
 test('one declared Start leave precedes the gameplay tape and preserves both incoming positions',()=>{
   const a=verifyStartLeave(prepFixture()),b=verifyStartLeave(prepFixture([328,533]));
