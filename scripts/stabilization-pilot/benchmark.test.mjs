@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { doorTime } from './door-times.mjs';
 import { journeyStages } from './preflight.mjs';
 import { digest, map, source, normal, unresolved } from './oracle.mjs';
 import { replayCosts, letna, benchmark, spread, checkJourney, readAttempt } from './benchmark.mjs';
@@ -621,7 +622,7 @@ function tramTimes(){
     commands.push({tick:i,cmd:{op:'step'}});
     events.push({...state,op:'step',completed:1,reason:'complete',rng:{draws:tick},wall_ms:10*tick});
     if(i>=3){
-      const id={name:i===3?fourth:fifth,tick,realFrames:tick,commands:commands.length};
+      const id={name:i===3?fourth:fifth,tick,realFrames:tick,commands:commands.length,batches:tick};
       const mark={...id,clock:state.clock,worldSteps:tick,draws:tick,samples:tick,groups:{tram:H}};
       marks.push(mark);
       rows.push({...id,ownerStarted,run:1,markSha256:digest(mark),wall_ms:10*tick+2});
@@ -630,7 +631,7 @@ function tramTimes(){
     events.push({...state,op:'tram',previous:{worldSteps:tick,realFrames:tick},wall_ms:10*tick+4});
   }
   const r={config:{pilot:'tram',through:fourth,replay:true},marks,receipt:{shift:{run:1}},
-    metrics:{setup_ms:5,runtime_ms:70,wall_ms:75,commands:commands.length},
+    metrics:{setup_ms:5,runtime_ms:70,wall_ms:75,commands:commands.length,batches:5,completedSteps:5},
     stages:[{name:'fourth-approach',wall_ms:35},{name:'fifth-approach',wall_ms:45},{name:'save',wall_ms:60}]};
   const proof={method:'known-start input replay',prefixVerified:true,continuationVerified:true,
     doorMarks:Object.fromEntries(marks.map(m=>[m.name,digest(m)]))};
@@ -660,6 +661,11 @@ test('independent pre-door splits count one replay wall and one continuation',()
 });
 test('reject swapped, duplicate, foreign, detached or unverified door timing',()=>{
   for(const mutate of [
+    x=>delete x.rows[0].batches,x=>x.rows[1].batches--,x=>x.r.metrics.batches++,x=>{
+      const mark=x.r.marks[0];
+      x.rows[0].batches=++mark.batches;
+      x.proof.doorMarks[fourth]=x.rows[0].markSha256=digest(mark);
+    },
     x=>x.rows.reverse(),x=>x.rows[1]=x.rows[0],x=>x.rows[0].ownerStarted++,x=>x.rows[0].run++,
     x=>x.rows[0].tick++,x=>x.rows[1].commands--,x=>x.rows[0].realFrames++,x=>x.rows[1].wall_ms=42,
     x=>x.rows[0].wall_ms=39,x=>x.rows[0].wall_ms=45,x=>x.events[7].previous.worldSteps++,
@@ -685,3 +691,31 @@ test('R1192A approach and command times cannot replace missing pre-door marks',{
   assert.deepEqual(costs.doors,{[fourth]:null,[fifth]:null});
   assert.equal(costs.prefixMs,null);
 });
+
+test('R1192A producer binds all held attempts before fourth doors, even with a valid mark hash',
+  {skip:!replayRoot},()=>{
+    const dir=join(replayRoot,'tramgatecontrol-1797636973898');
+    const json=name=>JSON.parse(readFileSync(join(dir,name+'.json'),'utf8'));
+    const tape=name=>readFileSync(join(dir,'trial',name+'.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
+    const r=json('trial/result'),mark=r.marks.find(m=>m.name===fourth);
+    const commands=tape('commands'),events=tape('events'),batches=tape('batch-trace');
+    const prefix=batches.filter(b=>b.command<mark.commands);
+    assert.equal(prefix.length,mark.batches);
+    assert.equal(prefix.filter(b=>b.completed===0).length,196);
+    assert(prefix.every(b=>events[b.command].completed===b.completed&&
+      events[b.command].effectiveFrames===b.offset+b.completed));
+    const ownerStarted=json('owner').started,run=json('trial/8-before-fourth-doors').taxi_mission.runtime.run;
+    // Simulated elapsed sample and proof exercise only the timing adapter.
+    const proof={method:'known-start input replay',prefixVerified:true,continuationVerified:true,
+      doorMarks:{[fourth]:digest(mark)}};
+    const row=doorTime(mark,936800.125,ownerStarted,run);
+    const replay={...r,config:{...r.config,replay:true,through:fourth}};
+    const measure=()=>replayCosts(replay,r.metrics.wall_ms,{doors:()=>({ownerStarted,commands,events,proof,rows:[row]})});
+    assert.equal(measure().doors[fourth].prefixMs,row.wall_ms-r.metrics.setup_ms);
+    assert.equal(measure().doors[fifth],null);
+    row.batches=mark.samples;
+    assert.equal(measure().doors[fourth],null);
+    row.batches=mark.batches;
+    events[prefix.find(b=>b.completed===0).command].completed=1;
+    assert.equal(measure().doors[fourth],null);
+  });

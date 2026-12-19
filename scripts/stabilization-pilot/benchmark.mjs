@@ -336,13 +336,31 @@ function doorSplits(r,{rows,ownerStarted,commands,events,proof}) {
   assert(commands.length===m.commands&&events.length===m.commands&&events.every((e,i)=>
     e.op===commands[i].cmd.op&&ms(e.wall_ms)&&e.wall_ms>=(i?events[i-1].wall_ms:m.setup_ms)&&e.wall_ms<=m.wall_ms),
     'incomplete or unordered tram command events');
-  const indices=commands.flatMap(({cmd},i)=>cmd.op==='tram'&&cmd.key==='doors'?[i]:[]);
+  // compareTram has already checked each batch-trace command/offset and
+  // mark against both complete tapes. Independently count the timed events,
+  // including zero-completion attempts, without loading that tape again.
+  const indices=[],counts=[];
+  let batches=0,frames=0;
+  for(const [i,{cmd}] of commands.entries()){
+    if(cmd.op==='step'||cmd.op==='pad_step'){
+      const e=events[i];
+      assert((e.completed===0||e.completed===1)&&e.effectiveFrames===frames+e.completed,
+        'inconsistent tram batch event');
+      batches++;
+      frames+=e.completed;
+    }else if(cmd.op==='tram'&&cmd.key==='doors'){
+      indices.push(i);
+      counts.push({batches,frames});
+    }
+  }
+  assert(batches===m.batches&&frames===m.completedSteps,'incomplete tram batch events');
   assert(indices.length===5,'expected five door commands');
   return Object.fromEntries(rows.map((x,i)=>{
     const n=doorNames.indexOf(x.name),index=indices[3+n];
     const marks=r.marks.filter(y=>y.name===x.name),mark=marks[0];
     assert(marks.length===1&&x.ownerStarted===ownerStarted&&x.run===r.receipt.shift.run&&
       x.markSha256===digest(mark)&&x.markSha256===proof.doorMarks?.[x.name]&&
+      x.batches===mark.batches&&x.batches===counts[3+n].batches&&mark.samples===counts[3+n].frames&&
       x.commands===index&&mark.commands===index&&x.tick===mark.tick&&x.realFrames===mark.realFrames&&
       Number.isSafeInteger(x.tick)&&x.tick>0&&Number.isSafeInteger(x.realFrames)&&x.realFrames>0&&
       mark.samples===x.realFrames&&commands[index].tick===x.tick,'foreign or detached '+x.name);
