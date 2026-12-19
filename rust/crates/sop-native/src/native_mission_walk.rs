@@ -816,24 +816,188 @@ mod connector_tests {
         }
     }
 
-    #[test]
-    fn recipient_interior_step_blocks_both_axes_despite_clear_waypoint_probe() {
-        use sop_core::network::{WalkGraph, project};
-
-        // R1201A delivery-1797654013545 path2, revision 40. Reconstruct
-        // the two legs at the recorded turn. Only wall 1565, ordinal 3,
-        // tile (51,57) is present on otherwise flat, open test ground.
+    fn recipient_street() -> Street {
+        // Tile (51,57), wall 1565, ordinal 3 on otherwise open ground.
         let footprint: [f64; 8] = [
             -4489.074499841685, -1343.631407352461, -4490.9851190790505, -1343.4035181828363,
             0.06869261498000413, 0.5759178106702456, 16.08867925522643, 16.587116755226432,
         ];
-        let street = Street {
+        Street {
             doorstep: Some(sop_world::building_close::Step { authored: footprint.map(|v| v as f32) }),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn recipient_walk_slides_along_step_before_both_axes_stop() {
+        use sop_core::{driving::Controls, player::Walker, support::Support};
+
+        // R1202A parcelaxis-1797655799388, settled-653 through settled-657.
+        // Reproduce the post-tick probes on the isolated flight. They don't
+        // identify an owner in the full world or exercise escape handling.
+        let mut walker = Walker {
+            x: -4490.41185937176, y: 1342.484671383941,
+            h: 2.72735410202259, speed: 7.499999999999998,
+            ..Default::default()
         };
+        let mut street = recipient_street();
+        let mut support = Support::default();
+        support.level = Some(0);
+        let y = 1342.534983008901;
+        let next_y = 1342.585294633861;
+        for (tick, height, attempted_x, attempted_y, stopped) in [
+            (654, 16.121284455542366, -4490.526287254699, y, [false, false]),
+            (655, 16.118735146478855, -4490.640715137638, next_y, [false, true]),
+            (656, 16.1161858374154, -4490.755143020577, next_y, [false, true]),
+            (657, 16.1161858374154, -4490.8695709035155, next_y, [true, true]),
+        ] {
+            street.rise = height;
+            support.height = Some(height);
+            let view = support.view(&street);
+            let settled_x = if stopped[0] { walker.x } else { attempted_x };
+            let attempts = [[attempted_x, walker.y], [settled_x, attempted_y]];
+            let axis = Cell::new(0);
+            walker.update(1. / 60., Controls { throttle: 1., run: true, ..Default::default() }, 1., |px, py| {
+                let i = axis.get();
+                axis.set(i + 1);
+                assert_eq!([px, py], attempts[i], "tick {tick} axis {i}");
+                street.cells.borrow_mut().clear();
+                let blocked = view.walker_stencil(px, py);
+                assert_eq!(blocked, stopped[i], "tick {tick} axis {i}");
+                if blocked {
+                    let cells = street.cells.borrow();
+                    assert_eq!(cells.len(), 4);
+                    assert_eq!(cells[3], [px, py + 0.3]);
+                }
+                blocked
+            });
+            assert_eq!(axis.get(), 2);
+            assert_eq!([walker.x, walker.y], [settled_x, y], "tick {tick}");
+        }
+    }
+
+    const RECIPIENT_LEG: [Point; 2] = [[-4487.53, 1341.71], [-4494.95, 1344.48]];
+
+    #[test]
+    fn recipient_centreline_blocks_both_axes_without_cutting_the_turn() {
+        use sop_core::{driving::Controls, player::Walker, support::Support};
+
+        // Counterfactual, not live ticks. Start exactly on path2 waypoint 2
+        // at running speed facing 3. Unlike the recorded slide at t655,
+        // the first obstructed update here already rejects both axes.
+        let [[x, y], [tx, ty]] = RECIPIENT_LEG;
+        let h = (ty - y).atan2(tx - x);
+        let mut walker = Walker { x, y, h, speed: 7.5, ..Default::default() };
+        let street = recipient_street();
+        let support = Support::default();
+        let view = support.view(&street);
+        let dt = 1. / 60.;
+        for step in 1..=22 {
+            let axis = Cell::new(0);
+            let controls = Controls { throttle: 1., run: true, ..Default::default() };
+            walker.update(dt, controls, 1., |px, py| {
+                let i = axis.get();
+                axis.set(i + 1);
+                street.cells.borrow_mut().clear();
+                let blocked = view.walker_stencil(px, py);
+                assert_eq!(blocked, step == 22, "step {step} axis {i}");
+                if blocked {
+                    let [cx, cy] = [
+                        [-4490.10632933447, 1342.928065899203],
+                        [-4489.98922345563, 1342.9717833229745],
+                    ][i];
+                    let cells = street.cells.borrow();
+                    assert_eq!(cells.len(), 4);
+                    assert_eq!(cells[3], [px, py + 0.3]);
+                    assert!((px - cx).abs() < 1e-8 && (py + 0.3 - cy).abs() < 1e-8);
+                }
+                blocked
+            });
+            assert_eq!(axis.get(), 2);
+            let distance = f64::from(step.min(21)) * 7.5 * dt;
+            assert!((walker.x - x - distance * h.cos()).abs() < 1e-8);
+            assert!((walker.y - y - distance * h.sin()).abs() < 1e-8);
+        }
+    }
+
+
+    #[test]
+    fn recipient_fresh_projection_rejects_four_starts_before_partial_slide() {
+        use sop_core::{driving::Controls, network::WalkGraph, player::Walker, support::Support};
+
+        // R1202A parcelaxis settled-664, revision 40. Five closest projections
+        // in beta tile (51,57), ordered by distance for this isolated query.
+        // The live path3 starts at pickup, not here. Neither fixture models
+        // all support between the stalled walker and the projected start.
+        let from = [-4490.755143020577, 1342.534983008901];
+        let mut graph = WalkGraph::default();
+        let footway = |u: &str, v: &str, pts: &[Point]| {
+            let mut raw = edge(u, v, pts);
+            raw.id = format!("{u}>{v}>0");
+            raw.width = 3.;
+            raw
+        };
+        let _batch = graph.add_batch(vec![
+            footway("10348380300", "13100295710", &[
+                [-4498.51, 1357.91], [-4497.87, 1355.94], RECIPIENT_LEG[1], RECIPIENT_LEG[0],
+                [-4485.31, 1328.99], [-4470.07, 1246.51], [-4477.65, 1244.8], [-4468.57, 1186.66],
+            ]),
+            footway("10348380300", "10348380303", &[
+                [-4498.51, 1357.91], [-4474.6, 1360.63], [-4445.3, 1363.67], [-4422.28, 1365.93],
+            ]),
+            footway("5204179842", "10348380300", &[[-4500.82, 1356.1], [-4498.51, 1357.91]]),
+            footway("5204179842", "13089007923", &[
+                [-4500.82, 1356.1], [-4505.27, 1355.46], [-4510.46, 1354.38],
+            ]),
+            footway("3974466850", "13089007922", &[[-4509.24, 1335.24], [-4512.84, 1353.94]]),
+        ]).unwrap();
+
+        // Wall 3939 belongs to the earlier obstruction and cannot explain
+        // rejection here. Wall 1565 catches two centres, then two negative
+        // shoulders at the same endpoint on distinct edges.
+        let control = wall_3939();
+        let (_, near) = graph.nearest(graph.edges(), from, Some(0), 30., |a, b, _| {
+            access(&control, (a, b)).unwrap()
+        }).unwrap().unwrap();
+        assert!((near.d - 0.3550766709571189).abs() < 1e-8);
+        let street = recipient_street();
+        let mut probes = Vec::new();
+        let (start, hit) = graph.nearest(graph.edges(), from, Some(0), 30., |a, b, level| {
+            assert_eq!(level, 0);
+            street.cells.borrow_mut().clear();
+            let clear = access(&street, (a, b)).unwrap();
+            probes.push((street.cells.borrow().len(), clear));
+            clear
+        }).unwrap().unwrap();
+        assert_eq!(probes, [(1, false), (1, false), (3, false), (3, false), (147, true)]);
+        assert_eq!(start.raw().id, "3974466850>13089007922>0");
+        assert!((hit.d - 19.530615330709132).abs() < 1e-8);
+
+        // A clear connector is not proof of an unobstructed first stride.
+        // At this heading X still fails, but Y can move away from the step.
+        let q = start.path().at(hit.s);
+        let mut walker = Walker {
+            x: from[0], y: from[1], h: (q.y - from[1]).atan2(q.x - from[0]),
+            speed: 7.5, ..Default::default()
+        };
+        let support = Support::default();
+        let view = support.view(&street);
+        let controls = Controls { throttle: 1., run: true, ..Default::default() };
+        walker.update(1. / 60., controls, 1., |x, y| view.walker_stencil(x, y));
+        assert_eq!(walker.x, from[0]);
+        assert!((walker.y - 1342.511352739502).abs() < 1e-8);
+    }
+
+
+    #[test]
+    fn recipient_interior_step_blocks_both_axes_despite_clear_waypoint_probe() {
+        use sop_core::network::{WalkGraph, project};
+
+        // R1201A delivery-1797654013545 path2, revision 40.
+        let street = recipient_street();
         let points = [
             [-4478.575741894992, 1292.5437002295878], [-4485.31, 1328.99],
-            [-4487.53, 1341.71], [-4494.95, 1344.48], [-4497.87, 1355.94],
+            RECIPIENT_LEG[0], RECIPIENT_LEG[1], [-4497.87, 1355.94],
             [-4498.51, 1357.91], [-4474.6, 1360.63], [-4447.808037192185, 1363.4097804414935],
         ];
         let mut graph = WalkGraph::default();
