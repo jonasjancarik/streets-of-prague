@@ -605,25 +605,44 @@ impl World {
         }
         ensure!(ordered.len() <= 4096, "R1 ground polygon count");
         let coordinates=!matches!(picture,GroundPicture::None{..});
-        let _=picture.remaining(if coordinates{kerb_render::BYTES+if witness_enabled{4096*4}else{0}}else{0})?;
+        let raised = k.raster.is_some() && !k.lines.is_empty();
         let mut top_coordinates=Vec::new();
         let mut top_features=Vec::new();
-        if coordinates&&witness_enabled{top_features.try_reserve_exact(4096)?;ensure!(top_features.capacity()<=4096,"kerb original feature capacity");}
-        if coordinates{top_coordinates.try_reserve_exact(4096)?;ensure!(top_coordinates.capacity()<=4096,"kerb original coordinate capacity");}
-        let mut tops = Vec::new();
-        k.top_with_feature(coordinates&&witness_enabled,|t,uv,feature| {
-            if tops.len() >= 4096 {
-                return Err(kerbs::Error::Limit);
+        if coordinates && !raised {
+            let _ = picture.remaining(kerb_render::BYTES + if witness_enabled { 4096*4 } else { 0 })?;
+            if witness_enabled {
+                top_features.try_reserve_exact(4096)?;
+                ensure!(top_features.capacity()<=4096,"kerb original feature capacity");
             }
-            push(&mut tops, t.map(|p| [p[0], p[1], 0.])).map_err(|_| kerbs::Error::Limit)?;
-            if coordinates{top_coordinates.push(uv);}
-            if coordinates&&witness_enabled{top_features.push(feature);}
-            Ok(())
-        })?;
-        // Both independently admitted contributor streams have4096 entries.
-        // Native may use their full sum inside the EXISTING8192-footprint mask;
-        // Shared retains its historical combined4096 admission. No geometry is
-        // merged, filtered or reordered, and fixed below pays actual capacity.
+            top_coordinates.try_reserve_exact(4096)?;
+            ensure!(top_coordinates.capacity()<=4096,"kerb original coordinate capacity");
+        }
+        let mut tops = Vec::new();
+        let mut render_work=0u64;
+        // raisedKerbs offsets the *sampled* line. Offsetting before splitting
+        // changes the normals at bends and can cut away terrain outside the
+        // actual stone (Nerudova ride, rail receiver 47_67). Prepare once and
+        // publish in the original order after terrain and roads.
+        let stones = if raised {
+            let scratch = picture.remaining(ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>())?;
+            let faces = ground_render::prepare_stones(
+                self, k, scratch, &mut grade_cache, cancel, &mut render_work, work_limit,
+            )?;
+            if !quality { grade_cache = None; }
+            faces
+        } else {
+            k.top_with_feature(coordinates && witness_enabled, |t, uv, feature| {
+                if tops.len() >= 4096 {
+                    return Err(kerbs::Error::Limit);
+                }
+                push(&mut tops, t.map(|p| [p[0], p[1], 0.])).map_err(|_| kerbs::Error::Limit)?;
+                if coordinates { top_coordinates.push(uv); }
+                if coordinates && witness_enabled { top_features.push(feature); }
+                Ok(())
+            })?;
+            Vec::new()
+        };
+        let picture = picture.remaining(stones.capacity() * std::mem::size_of::<ground_render::Face>())?;
         let upper_limit=match profile{
             crate::ground_work::Profile::Shared=>4096,
             #[cfg(not(target_arch="wasm32"))]
@@ -634,6 +653,10 @@ impl World {
         for &t in stairs.iter().chain(&tops) {
             ensure!(upper.len() < upper_limit, "R1 upper footprint limit; stairs={},kerbs={},limit={upper_limit}",stairs.len(),tops.len());
             push(&mut upper, t)?;
+        }
+        for face in stones.iter().filter(|face|face.cap) {
+            ensure!(upper.len()<upper_limit,"R1 sampled kerb footprint limit");
+            push(&mut upper,face.t.map(|p|[p[0],p[1],0.]))?;
         }
         // Only immutable contributor polygons/upper triangles are cached. The
         // bounds of each freshly draped input stay below, per surface. Default
@@ -654,7 +677,6 @@ impl World {
         let fixed=crate::streaming::checked_bytes([top_features.capacity()*std::mem::size_of::<u32>(),cached_bounds.as_ref().map_or(0,|b|b.retained_bytes()),(if quality{3}else{2})*TRIANGLES*72,if quality{(self.tiles[0].metadata.magistrala.len()+usize::from(self.underpass.is_some()))*32+std::mem::size_of::<Vec<[f64;4]>>()}else{0},if coordinates{kerb_render::BYTES}else{0},8*1024*1024,tops.capacity()*72,upper.capacity()*72,ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>()])?;
         let mut witness=crate::physics_source::render_ground::Builder::new(work_limit,if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice},witness_enabled);
         if coordinates&&witness_enabled{witness.feature_input_work((3*k.lines.len()+k.lines.iter().map(|l|l.points.len().saturating_sub(1)).sum::<usize>()) as u64,cancel)?;}
-        let mut render_work=0u64;
         let terrain_picture=picture.remaining(fixed)?;
         let mut input = Vec::new();
         let lower = |t: &mut [[f64;3];3]| -> Result<()> {
@@ -829,9 +851,9 @@ impl World {
         let surface_picture=kerb_picture.remaining(raw_kerb)?.capped(kerb_phase.bytes().checked_sub(raw_kerb.checked_add(witness.bytes()).context("kerb witness seed siblings")?).context("kerb witness seed phase")?);
         let (mut stair_mask, scans) = coverage_prepared(std::iter::empty(),stairs,None,cancel,work_limit-work,None,profile)?;
         let granite = [crate::linear(154), crate::linear(152), crate::linear(147)];
-        if k.raster.is_some() && !k.lines.is_empty() {
-            let free=std::cell::Cell::new(kerb_phase.bytes().saturating_sub(raw_kerb+witness.bytes()));
-            ground_render::stones(self,k,picture,&mut grade_cache,cancel,||free.get(),&mut render_work,work_limit,|face,held|{
+        if raised {
+            let held=grade_cache.as_ref().map_or(0,|v|v.capacity()*32);
+            for face in stones {
                 let mut publish=|t:[[f64;3];3]|->Result<()>{
                     if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb,Provenance::Kerb,0,Role::Solid,t)?;}
                     witness.set_feature(if witness_enabled{face.feature}else{0});
@@ -847,13 +869,12 @@ impl World {
                             ensure!(v.uv.iter().all(|u|u.is_finite()),"raised kerb coordinate");
                         }
                     }
-                    free.set(kerb_phase.bytes().saturating_sub(crate::pavement_laying::mesh_bytes(&out.kerb)+witness.bytes()));
                     Ok(())
                 };
                 if face.cap && !stairs.is_empty(){
                     stair_mask.clip_source_with_origin(&[face.t],cancel,|_,t|publish(t))
-                }else{publish(face.t)}
-            })?;
+                }else{publish(face.t)}?;
+            }
             work+=scans+stair_mask.work();
         }else{
         let mut input = Vec::new();let mut origins=Vec::new();

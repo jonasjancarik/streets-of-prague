@@ -36,6 +36,16 @@ fn ready<T>(f: impl Future<Output = T>) -> T {
 #[test]
 #[ignore = "explicit actual native receipt/home and existing Prague assets required; no game/GPU"]
 fn actual_native_receipt_owner_cache_and_complete_rail_bank() {
+    receipt_rail_bank(false);
+}
+
+#[test]
+#[ignore = "R1209A Nerudova last pre-failure receipt and deployed Prague beta required"]
+fn nerudova_rail_bank_with_late_southern_receiver() {
+    receipt_rail_bank(true);
+}
+
+fn receipt_rail_bank(nerudova: bool) {
     let files = Disk(PathBuf::from(
         std::env::var_os("SOP_ACTUAL_PRAHA").expect("actual Prague data"),
     ));
@@ -57,10 +67,15 @@ fn actual_native_receipt_owner_cache_and_complete_rail_bank() {
     );
     let rows = reply["static_tram"]["layers"].as_array().unwrap();
     let build = |id: TileId| {
-        let row = rows
+        let recorded = rows
             .iter()
-            .find(|r| r["ticket"]["tile"] == serde_json::json!([id.0, id.1]))
-            .expect("actual receiver row");
+            .find(|r| r["ticket"]["tile"] == serde_json::json!([id.0, id.1]));
+        // t9545 predates the final worker publication. Rebuild that single
+        // neighbour from the same survey at default spacing. Its generation
+        // belongs only to this geometry test, never a live replay claim.
+        let late = nerudova && id == TileId(47, 66);
+        assert_eq!(recorded.is_none(), late, "receiver {id:?}");
+        let row = recorded.unwrap_or(&serde_json::Value::Null);
         let mut b = ready(TileBytes::fetch(&files, &index, id))
             .unwrap()
             .with_source_ground()
@@ -107,6 +122,9 @@ fn actual_native_receipt_owner_cache_and_complete_rail_bank() {
             )
         }
         .unwrap();
+        if late {
+            return (Ticket { tile: id, generation: 1 }, p);
+        }
         assert_eq!(
             row["source_digest"],
             serde_json::to_value(p.source_digest).unwrap()
@@ -123,10 +141,14 @@ fn actual_native_receipt_owner_cache_and_complete_rail_bank() {
             p,
         )
     };
-    let home_id = std::env::var("SOP_RAIL_HOME")
-        .ok()
-        .map(|s| serde_json::from_str::<[i32; 2]>(&s).unwrap())
-        .unwrap_or([53, 58]);
+    let home_id = if nerudova {
+        [47, 67]
+    } else {
+        std::env::var("SOP_RAIL_HOME")
+            .ok()
+            .map(|s| serde_json::from_str::<[i32; 2]>(&s).unwrap())
+            .unwrap_or([53, 58])
+    };
     let home = build(TileId(home_id[0], home_id[1]));
     let source = Source::from_tram(
         home.0,
@@ -137,6 +159,12 @@ fn actual_native_receipt_owner_cache_and_complete_rail_bank() {
     )
     .unwrap();
     let mut tiles = vec![home];
+    if nerudova {
+        assert_eq!(
+            source.needed_tiles(),
+            &[TileId(46, 67), TileId(47, 66), TileId(47, 67), TileId(48, 67)]
+        );
+    }
     for &id in source.needed_tiles() {
         if !tiles.iter().any(|(t, _)| t.tile == id) {
             tiles.push(build(id));
@@ -257,7 +285,7 @@ fn actual_native_receipt_owner_cache_and_complete_rail_bank() {
         source.retained_bytes(),
         owners.len()
     );
-    if std::env::var_os("SOP_NATIVE_RASTER").is_some() {
+    if nerudova || std::env::var_os("SOP_NATIVE_RASTER").is_some() {
         // Use the same metered cooperative continuation as the native worker.
         let projected = crate::facade_shade::prepare_tram_sliced(&source, &owners,
             1024 * 1024 - 2 * std::mem::size_of::<usize>(), &|| false, &|_| std::thread::yield_now());

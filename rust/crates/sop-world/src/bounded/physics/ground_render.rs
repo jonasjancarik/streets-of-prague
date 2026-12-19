@@ -344,4 +344,4 @@ mod upper_bounds_tests{
 }
 
 mod raised;
-pub(super) use raised::stones;
+pub(super) use raised::{Face, prepare_stones};

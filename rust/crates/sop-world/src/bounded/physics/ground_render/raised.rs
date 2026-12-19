@@ -10,8 +10,39 @@ pub(in super::super) struct Face {
     pub cap: bool,
 }
 
+/// Retain the same samples through subtraction and publication. A strip
+/// contributes two cap triangles and at most four wall triangles. Charge
+/// growing storage alongside the live subdivision kernel and its old buffer.
+pub(in super::super) fn prepare_stones(
+    world: &World,
+    k: &kerbs::Prepared,
+    picture: GroundPicture,
+    cache: &mut Option<Vec<[f64; 4]>>,
+    cancel: Option<&dyn Fn() -> bool>,
+    work: &mut u64,
+    limit: u64,
+) -> Result<Vec<Face>> {
+    const MAX: usize = 3 * 8192;
+    let mut faces = Vec::new();
+    let free = std::cell::Cell::new(picture.bytes());
+    stones(world, k, picture, cache, cancel, || free.get(), work, limit, |face, held| {
+        if faces.len() == faces.capacity() {
+            let next = (faces.capacity().max(64) * 2).min(MAX);
+            ensure!(next > faces.len(), "raised kerb face limit");
+            let _ = picture.remaining(held + (faces.capacity() + next) * size_of::<Face>())?;
+            faces.try_reserve_exact(next - faces.len())?;
+            ensure!(faces.capacity() <= MAX, "raised kerb capacity");
+            free.set(picture.remaining(faces.capacity() * size_of::<Face>())?.bytes());
+        }
+        ensure!(held <= free.get(), "raised kerb sample overlap");
+        faces.push(face);
+        Ok(())
+    })?;
+    Ok(faces)
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(in super::super) fn stones(
+fn stones(
     world: &World,
     k: &kerbs::Prepared,
     picture: GroundPicture,
