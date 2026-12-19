@@ -87,13 +87,58 @@ function initialRejection(control,replay,read,gaps){
   } catch(error){gaps.push({phase:'initial rejection',reason:error.message.split('\n')[0]});}
 }
 
+// The native checkpoint hash includes pointer_ui, but a hidden layout has
+// no revision. The renderer counter can already differ before the next panel.
+export function initialHudDifference(a,b){
+  for(const s of [a,b]){
+    const h=s.replay_checkpoint;
+    assert(h?.start_synchronized===true&&h.world_steps===0&&h.real_frames===0&&
+      s.trams.time.world_steps===0&&s.trams.time.real_frames===0&&s.replay_startup?.ready===true&&
+      count(s.hud?.state?.rebuilds),'missing synchronized initial HUD');
+  }
+  return differentField(a.hud.state,b.hud.state,'hud.state');
+}
+
+function leaveHistory(control,replay,read,gaps){
+  if(![control,replay].some(d=>existsSync(join(d,'after-leave.json'))))return;
+  const get=(d,n)=>read(join(d,n+'.json'));
+  try{
+    const live=[control,replay].map(d=>get(d,'live'));
+    const hud=initialHudDifference(...live);
+    const strict=existsSync(join(replay,'hud-gate.json'))&&!existsSync(join(replay,'trial/result.json'));
+    if(strict){
+      const gate=get(replay,'hud-gate');
+      assert(hud&&same(gate.control,live[0].hud.state)&&same(gate.replay,live[1].hud.state)&&
+        get(replay,'measurement').completedFrames===0&&get(replay,'result').error?.includes('pre-input HUD state mismatch'),
+        'unbound pre-input HUD rejection');
+    }
+    const sides=[control,replay].map((dir,i)=>{
+      const trial=existsSync(join(dir,'trial/result.json'));
+      if(trial)assert(same(get(dir,'trial/0-initial').hud.state,live[i].hud.state),'detached initial HUD');
+      const status=name=>{
+        const s=get(dir,name);
+        return {position:s.pointer_ui.position,owner:s.replay_checkpoint.input_owner,
+          tick:s.trams.time.world_steps,consumed:s.pointer_consumed??null};
+      };
+      return {before:status('before-leave'),after:status('after-leave'),
+        declared:trial?get(dir,'trial/manifest').pointerPreparation??null:null,
+        sidecar:existsSync(join(dir,'pointer-preparation.json'))};
+    });
+    return {hud,strict,control:sides[0],replay:sides[1],
+      preferenceOnly:!strict&&diagnoseStartup(control,replay,read).preferenceOnly};
+  }catch(error){gaps.push({phase:'leave history',reason:error.message.split('\n')[0]});}
+}
+
 export function pointerHistory(control,replay,read=path=>JSON.parse(readFileSync(path,'utf8'))) {
   const observations=[],gaps=[],ownerUnavailable=[];
   let previous=null;
   const rejection=initialRejection(control,replay,read,gaps);
-  const sequence=rejection?[...phases.slice(0,phases.indexOf('trial/0-initial')),'live','trial/0-initial']:phases;
+  const leave=leaveHistory(control,replay,read,gaps);
+  const at=phases.indexOf('trial/0-initial');
+  const sequence=leave||rejection?[...phases.slice(0,at),'live',
+    ...phases.slice(at,leave?.strict?at:rejection?at+1:undefined)]:phases;
   for(const phase of sequence) {
-    if(phase==='chosen'&&rejection?.preferenceOnly)continue;
+    if(phase==='chosen'&&(rejection?.preferenceOnly||leave?.preferenceOnly))continue;
     const pair=[control,replay].map((dir,i)=>{
       try {
         const s=read(join(dir,phase+'.json'));
@@ -120,7 +165,7 @@ export function pointerHistory(control,replay,read=path=>JSON.parse(readFileSync
   }
   const first=predicate=>observations.find(predicate)?.phase??null;
   const firstDifference=first(o=>o.offset||o.exact||o.ui||o.owner||o.timing);
-  return {diagnosticOnly:true,rejection,firstDifference,firstPointer:first(o=>o.exact),
+  return {diagnosticOnly:true,rejection,leave,firstDifference,firstPointer:first(o=>o.exact),
     firstUIBeyondRevision:first(o=>o.ui),firstOwnerDifference:first(o=>o.owner),
     changedDeltas:observations.filter(o=>o.change==='changed-delta').map(o=>o.phase),
     ownerUnavailable,gaps,observations};
@@ -167,7 +212,8 @@ export function verifyStartLeave({prep,started,readyMs,labels,commands,start,set
   assert(after.pointer_consumed===true&&initial.replay_checkpoint.start_synchronized===true&&
     initial.replay_startup?.ready===true,'unconfirmed preparation or initial lock');
   assert.deepEqual(ready.pointer_ui,initial.pointer_ui,'pointer changed between ready and lock');
-  return {before:before.pointer_ui,after:after.pointer_ui,start:start.pointer_ui,
+  assert(count(initial.hud?.state?.rebuilds),'missing synchronized initial HUD');
+  return {hud:initial.hud.state,before:before.pointer_ui,after:after.pointer_ui,start:start.pointer_ui,
     setup:setup.pointer_ui,initial:initial.pointer_ui};
 }
 
@@ -191,6 +237,7 @@ export function startLeaveEvidence(dir,config,owner){
 export function compareStartLeave(control,replay){
   if(control===null&&replay===null)return null;
   assert(control&&replay,'one-sided Start preparation');
+  assert(control.hud&&same(control.hud,replay.hud),'different synchronized initial HUD');
   for(const k of new Set([...Object.keys(control.before),...Object.keys(replay.before)]))
     if(k!=='position')assert(same(control.before[k],replay.before[k]),'different incoming pointer '+k);
   for(const k of ['after','start','setup','initial'])

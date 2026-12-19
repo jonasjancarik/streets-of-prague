@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {basename,join} from 'node:path';
+import {readAttempt} from './benchmark.mjs';
 import {readFileSync} from 'node:fs';
 import {pointerHistory,verifyStartLeave,compareStartLeave,startLeaveEvidence,leaveProtocol} from './taxi-pointer.mjs';
 
@@ -138,6 +139,7 @@ function prepFixture(position=null){
   const initial=structuredClone(ready);
   initial.replay_checkpoint.start_synchronized=true;
   initial.replay_startup={ready:true};
+  initial.hud={state:{rebuilds:27}};
   return {started:100,readyMs:30,ready,initial,start:structuredClone(menu),setup:structuredClone(menu),
     prep:{ownerStarted:100,before,after,inputs:[{at:10,cmd:{op:'pointer',kind:'leave'}},
       {at:15,cmd:{op:'start_screen',action:'activate'}},{at:20,cmd:{op:'start_screen',action:'activate'}}]},
@@ -187,3 +189,45 @@ test('R1220A monitor has no evidence of a declared leave on either side',{skip:!
     assert.throws(()=>startLeaveEvidence(dir,{pointerPreparation:leaveProtocol},owner),/missing or undeclared/);
   }
 });
+
+test('equal prepared pointer states cannot hide a synchronized HUD discrepancy',()=>{
+  const a=prepFixture(),b=prepFixture();
+  b.initial.hud.state.rebuilds--;
+  assert.throws(()=>compareStartLeave(verifyStartLeave(a),verifyStartLeave(b)),/initial HUD/);
+  delete b.initial.hud;
+  assert.throws(()=>verifyStartLeave(b),/missing synchronized initial HUD/);
+});
+
+const root22=process.env.SOP_R1222A;
+test('R1222A synchronized HUD differs before the first visible layout and seated rejection',
+  {skip:!root22},()=>{
+    const control=join(root22,'platleave-1797703649542');
+    const replay=join(root22,'platleavereplay-1797704127100');
+    const h=pointerHistory(control,replay);
+    const hud={field:'hud.state.rebuilds',expected:27,actual:26};
+    assert.deepEqual(h.gaps,[]);
+    assert.deepEqual(h.leave.hud,hud);
+    assert.equal(h.firstDifference,'bench-ready');
+    assert.equal(h.firstPointer,'firm-state');
+    const at=name=>h.observations.find(x=>x.phase===name);
+    assert.equal(at('trial/0-initial').exact,null);
+    assert.equal(at('firm-state').control.tick,193);
+    assert.equal(at('trial/4-seated').replay.tick,1589);
+    assert.equal(at('trial/4-seated').exact.field,'pointer_ui.layout.revision');
+    assert.equal(h.firstOwnerDifference,null);
+    const attempt=readAttempt({dir:replay,controlDir:control,pair:'leave',retry:0});
+    assert.deepEqual(attempt.replayProof.initialHud,hud);
+    assert.match(attempt.replayProof.issue,/undeclared pointer input/);
+    assert.equal(attempt.replayProof.prefixVerified,false);
+    assert.equal(attempt.replayProof.continuationVerified,false);
+    assert.equal(attempt.wallMs,141145);
+    const strict=pointerHistory(control,join(root22,'platstrict-1797704331546'));
+    assert.equal(strict.leave.strict,true);
+    assert.deepEqual(strict.leave.hud,hud);
+    assert.equal(strict.observations.at(-1).phase,'live');
+    for(const side of [h.leave.control,h.leave.replay,strict.leave.replay]){
+      assert.deepEqual(side.after,{position:null,owner:'start',tick:0,consumed:null});
+      assert.equal(side.declared,null);
+      assert.equal(side.sidecar,false);
+    }
+  });
