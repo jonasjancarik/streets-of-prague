@@ -555,7 +555,14 @@ function replayProof(dir,control,r,outer) {
     if(config.pilot==='foot'&&!r.completed){
       const f=compareFootFailures(control,dir);
       assert(f.reproduced&&f.method==='known-start replay',f.reason);
-      return {...report,prefixVerified:true,boundary:'junction-160 step',reproducedFailure:true};
+      // A diagnostic query may differ from the route that drove the walker.
+      // Keep both identities without treating either as a recovery decision.
+      const {preJunction:pre,freshJunctionRoute:q,postTick:p}=f;
+      const obstruction={checkpoint:pre.tick,retained:pre.retained,lastMoving:p.lastMoving.tick,
+        firstBoth:p.firstBoth,failedAt:p.finalTick,cause:f.cause,
+        diagnosticQuery:{tick:q.tick,revision:q.revision,from:q.from,first:q.first,digest:q.digest,
+          geometry:q.geometry,method:q.method,geometryChanged:f.invalidation?.diagnostic?.geometryChanged??null}};
+      return {...report,prefixVerified:true,boundary:'junction-160 step',reproducedFailure:true,obstruction};
     }
     const controlExit=read(join(control,'result.json'));
     assert(controlExit.exit?.code===0&&controlExit.exit.signal==null&&!controlExit.error&&

@@ -611,6 +611,15 @@ test('R1195A reproduced obstruction has a measured junction split and zero arriv
   const r=benchmark([a]).scenarios.foot.replay;
   assert.deepEqual([r.inputPrefixesVerified,r.continuationsVerified,r.failures,r.totalWallMs],[1,0,1,87037]);
   assert(r.runs[0].proof.reproducedFailure);
+  const blocked=r.runs[0].proof.obstruction;
+  assert.deepEqual([blocked.checkpoint,blocked.lastMoving,blocked.firstBoth,blocked.failedAt],[160,162,163,405]);
+  assert.equal(blocked.cause,unresolved);
+  assert.deepEqual([blocked.retained.revision,blocked.diagnosticQuery.revision],[41,41]);
+  assert.equal(blocked.diagnosticQuery.tick,164);
+  assert(blocked.diagnosticQuery.geometryChanged);
+  assert.notEqual(blocked.retained.digest,blocked.diagnosticQuery.digest);
+  assert(blocked.retained.first[0]>blocked.retained.from[0]);
+  assert(blocked.diagnosticQuery.first[0]<blocked.diagnosticQuery.from[0]);
   assert.equal(r.runs[0].costs.holdRetryMs,null);
   assert.deepEqual([a.replayCosts.prefixMs,a.replayCosts.continuationMs].map(Math.round),[9808,11647]);
   const result=JSON.parse(readFileSync(join(dir,'trial/result.json'),'utf8'));
@@ -1060,4 +1069,33 @@ test('R1209A ledger separates focus transition from failed reload without timing
     assert.equal(x.observedDoorMarks.length,2);
     assert.equal(x.pairedTimings,null);
     assert(!x.continuationVerified&&!x.qualification);
+  });
+
+test('R1214A fresh west guidance cannot continue the R1195A retained east replay',
+  {skip:!blockedRoot||!process.env.SOP_R1214A},()=>{
+    const dir=join(process.env.SOP_R1214A,'pinandel-1797682204004');
+    const read=n=>JSON.parse(readFileSync(join(dir,n+'.json'),'utf8'));
+    const controlDir=join(blockedRoot,'footatomiccontrol-1797644749960');
+    const failed=readAttempt({dir:join(blockedRoot,'footatomicreplay-1797644857442'),
+      controlDir,pair:'blocked',retry:0});
+    const {retained,diagnosticQuery}=failed.replayProof.obstruction;
+    const w=read('courier-pin-walk-summary').courier_walk;
+    const path=read('path2'),initial=read('path0');
+    assert.equal(digest(path),w.records[2].sha256);
+    assert.deepEqual(initial.goal,path.goal);
+    assert.deepEqual(initial.points[0],retained.first);
+    assert.deepEqual([initial.revision,path.revision],[36,40]);
+    assert.notEqual(digest(initial),retained.digest);
+    assert.notEqual(digest(path.points),diagnosticQuery.geometry);
+    const rows=readFileSync(join(dir,'timeline.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+    const query=rows.filter(x=>x.label==='walk_route')[2];
+    assert.equal(query.tick,337);
+    assert.deepEqual(query.position,[path.from.x,path.from.y]);
+    assert(path.points[0][0]<path.from.x&&rows.find(x=>x.tick===338&&x.label==='step').position[0]<path.from.x);
+    assert.equal(read('courier-pin-ordinary-foot-arrival').satnav.last_arrival,'picked');
+    const fresh=readAttempt({dir,controlDir,pair:'blocked',runner:'original',scenario:'foot',retry:0});
+    const ledger=benchmark([failed,fresh]).scenarios.foot;
+    assert.equal(ledger.comparablePairs,0);
+    assert.equal(ledger.replay.continuationsVerified,0);
+    assert.equal(ledger.original.verifiedJourneys,0);
   });
