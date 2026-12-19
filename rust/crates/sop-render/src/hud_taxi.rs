@@ -494,6 +494,11 @@ fn portrait_firm_buttons_keep_close_and_wrapped_row_targets() {
             let col = first.strip_suffix(close).unwrap().chars().count();
             let [l,t,r,b] = layout.span_rect(1, col, col + 1).unwrap();
             assert_eq!(layout.cell_at((l+r)/2., (t+b)/2.), Some((1, col)));
+            assert_eq!(layout.cell_at(l, t), Some((1, col)));
+            assert_eq!(layout.cell_at(r - 0.5, b - 0.5), Some((1, col)));
+            for (x, y) in [(l - 0.5, t), (r, t), (l, t - 0.5), (l, b)] {
+                assert_eq!(layout.cell_at(x, y), None);
+            }
             assert_eq!(layout.span_rect(1, 0, col), None);
             for row in 2..=4 {
                 let [l,t,r,b] = layout.span_rect(row, 0, 1).unwrap();
@@ -641,5 +646,62 @@ fn loading_and_meter_share_space_without_moving_the_destination_targets() {
         let x = 2. * rect[0] as f32 / extent.0 as f32 - 1.;
         let y = 1. - 2. * rect[1] as f32 / extent.1 as f32;
         assert!(out.iter().any(|v| v.position == [x, y, 0.] && v.color == color));
+    }
+}
+
+#[test]
+fn resize_republishes_digit_zero_and_clears_the_missing_tenth_slot() {
+    let mut hud = super::State::new();
+    let mut rows = vec![
+        "TAXI   150 Kč   Zipp   0 KM/H   Meter 45 Kč   E Get out".to_owned(),
+        "Where to?   1-0 UP/DOWN SPACE   Loading streets".to_owned(),
+    ];
+    for i in 1..=5 {
+        rows.push(format!("  {i}  {:<20}  {}  {:<20}", "Anděl", (i + 5) % 10, "Vyšehrad"));
+    }
+    // Same text, different viewport. A tenth choice moves from the bottom
+    // of the list to the last row on the right, retaining its host column.
+    let mut previous = None;
+    for (width, height, split) in [
+        (360, 440, false), (404, 440, false), (404, 439, true),
+        (404, 320, true), (360, 640, false),
+    ] {
+        hud.stage_departures(DepartureBadges::taxi().clock(1, 13, 0).for_rows(7));
+        hud.update_gameplay("Opletalova", &rows, width, height, true).unwrap();
+        let layout = hud.layout().unwrap();
+        assert_ne!(previous, Some(layout.revision));
+        previous = Some(layout.revision);
+        let rect = layout.span_rect(7, 25, 30).unwrap();
+        assert_eq!(rect, if split { [220., 248., 386., 272.] } else { [46., 368., 314., 392.] });
+        let [l, t, r, b] = rect;
+        assert_eq!(layout.cell_at(l, t), Some((7, 25)));
+        assert_eq!(layout.cell_at(r - 0.5, b - 0.5), Some((7, 25)));
+        assert_eq!(layout.cell_at(r, t), None);
+        assert_eq!(layout.cell_at(l, b), None);
+        assert_eq!(layout.cell_at(221., 249.), Some((7, if split { 25 } else { 0 })));
+        if split {
+            assert_eq!(layout.cell_at(211.5, t), Some((7, 0)));
+            assert_eq!(layout.cell_at(212., t), None);
+            assert_eq!(layout.cell_at(219.5, t), None);
+            assert_eq!(layout.cell_at(47., 369.), None);
+        }
+    }
+
+    rows[1] = "Where to?   UP/DOWN  SPACE   Loading streets".to_owned();
+    rows[6] = format!("  5  {:<20}", "Anděl");
+    hud.stage_departures(DepartureBadges::taxi().clock(1, 13, 0).for_rows(7));
+    hud.update_gameplay("Opletalova", &rows, 404, 320, true).unwrap();
+    let layout = hud.layout().unwrap();
+    assert_eq!(layout.span_rect(7, 25, 30), None);
+    assert_eq!(layout.cell_at(220., 247.5), Some((6, 25)));
+    assert_eq!(layout.cell_at(220., 248.), None);
+    assert_eq!(layout.cell_at(385.5, 271.5), None);
+    assert_eq!(layout.cell_at(46., 248.), Some((7, 0)));
+
+    // Below either fit threshold the renderer must drop the old taxi board.
+    for (w, h) in [(403, 320), (404, 319)] {
+        hud.stage_departures(DepartureBadges::taxi().clock(1, 13, 0).for_rows(7));
+        hud.update_gameplay("Opletalova", &rows, w, h, true).unwrap();
+        assert!(!matches!(hud.layout().unwrap().board, Some(super::board::Board::Taxi(_))));
     }
 }
