@@ -1,5 +1,17 @@
 # Rust engine port: remaining-stage ledger
 
+## R1210 Record controller transitions and Medium storm recovery and time T15 door marks (19 Dec 2026)
+
+R1209A 49d987a06 binary 21554edc on beta-1fc762a18d6a. L1 ordinary menus with scripted controller and fixed launch clock. enpadcard-1797666143117 and cspadcard-1797666207772 at 960×640 repeated the job badge click, offer, acceptance and save. At t186 the lower guide matches the TS reference panel bounds, with some different text wrapping, live look versus free-camera zoom and translated jobs. enpadcar-1797666259823 and cspadcar-1797666316470 at 1280×900 boarded an estate with X, used RT then A, disconnected with throttle released, reconnected and exited with X. Eye and overhead guides visible, saves completed with zero final HUD rejections. Short muted trial, no real device, sustained driving or radio credit.
+
+Fresh R1209A padcontinue-1797666610500 from enpadcard and -1797666678044 from cspadcar, isolated copies. Position, wallet 10000, clock, season, health and counters matched. Jobs idle per Source, then 14.375 m movement each. Both restored in English without the original CLI language overrides. Verify settings persistence via menu separately.
+
+R1209A mediumstorm-1797666375307 (227.986 s). Medium preset, 14 donors loaded, 12 slots at 22 m. Eye at t11992 had 938 active and 2 detailed instances in the draw. Not a saturation test. Compare actual candidates and visibility before attributing differences.
+
+Same Medium trial passed mist and storm captures, GPU destroy and recreation at t11992, continued to t12148 in rain and saved, clean shutdown. Recovered one graphics generation. No performance claim.
+
+R1210 adds trial/door-times.json for owned L2 tram pilots only. Session monotonic observations at fourth and fifth boundary publication are outside the replay marks. Bind launch, run, batch and command counts and digest. 176/176 offline checks. No split credited retroactively, fresh trial pending.
+
 ## R1209 Add bilingual on-foot and driving guides to the controller HUD (19 Dec 2026)
 
 R1208A 1bd97abad binary 4f9b752e on beta-1fc762a18d6a. Scripted controller enpadcard-1797664835785 (64.034 s) and cspadcard-1797664904668 (52.314 s) from Start and Setup, pause and resume. Camera and walker XY matched R1206A baselines at t186 eye and overhead and t331 third. X entry prompt shown in reach and cleared on departure. Pointer (52,102) opened job offer after movement in both languages, accepted via mission action, active at save completion 2 and clean exit. L1 only. Different avatar and publication timing, no hardware or replay qualification. R1209 adds idle street controller help following index.html #help-pad. Keeps compact shortcuts when space is insufficient or a different layout owns the screen, preserves save messages and job hit bounds. Armed, camera and device changes invalidate the panel. 73 HUD tests, strict native and wasm checks passed. Live comparison, vehicle transitions, transit and other panels remain open.

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { TraceCursor, traceSnapshot, sourceActions, compareBatch, traceVersion } from './trace.mjs';
 import { taxiProof, taxiVersion, startupMismatch, boundaryDifference, differentField,
   taxiFrame, assertTaxiControl } from './taxi-checkpoint.mjs';
 import { clocks, RideObserver, followLoss } from './meter.mjs';
+import { doorTime } from './door-times.mjs';
 import { compareCheckpoint, verifySession } from '../rust-replay-checkpoint.mjs';
 import { version, map, source, tick, session, ready, evidence, boundary,
   digest, unresolved, normal, firstDifference } from './oracle.mjs';
@@ -93,6 +94,12 @@ export async function execute(config, driver, out, journey, baseline=null) {
     assert(!baseline.gaps.length && baseline.marks.length>0, 'incomplete replay baseline');
   }
   mkdirSync(out); // exclusive run directory, never overwrite a failed receipt
+  // Only owned tram trials have a launch receipt. Keep monotonic timing out
+  // of the deterministic mark, its digest and all replay comparisons.
+  const ownerFile=join(out,'..','owner.json');
+  const timedDoors=config.level==='L2' && config.pilot==='tram' && existsSync(ownerFile);
+  const ownerStarted=timedDoors?JSON.parse(readFileSync(ownerFile,'utf8')).started:null;
+  const doorTimes=[];
   const started=now(), inputs=[], effective=[], marks=[], gaps=[], stages=[];
   const ride=config.pilot==='taxi'?new RideObserver():null;
   const trace=new TraceCursor();
@@ -128,6 +135,9 @@ export async function execute(config, driver, out, journey, baseline=null) {
       draws:session(state).draws, commands:inputs.length, batches, samples:effective.length};
     marks.push(entry);
     log('boundaries.jsonl',entry);
+    if(timedDoors && (name==='before-fourth-doors'||name==='before-fifth-doors')){
+      doorTimes.push(doorTime(entry,now()-started,ownerStarted,state.taxi_mission.runtime.run));
+    }
     if(proof?.issues.length) {
       const expected=baseline?.marks[marks.length-1]?.groups;
       const changedGroups=expected?Object.keys(cp.groups).filter(k=>cp.groups[k]!==expected[k]):null;
@@ -363,6 +373,7 @@ export async function execute(config, driver, out, journey, baseline=null) {
       retryCosts,to_before_boarding_ms:beforeBoardingAt===null?null:beforeBoardingAt-setup,
       continuation_ms:beforeBoardingAt===null?null:total-beforeBoardingAt});
     save('result.json',summary);
+    if(doorTimes.length) save('door-times.json',doorTimes);
   }
   return summary;
 }
