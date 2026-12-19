@@ -36,6 +36,17 @@ export function matchPrefixTapes(mark,reference,actual) {
 }
 
 export function matchTramSnapshot(m,a,s) {
+  // Equality alone can repeat the same lost focus or missing owner. These
+  // are point observations only, never evidence of focus between marks.
+  for(const [role,state] of [['control',a],['replay',s]]){
+    const h=state.replay_checkpoint;
+    assert(h?.version===1&&h.start_synchronized===true&&h.epoch===state.pause_menu.scene_epoch&&
+      h.world_steps===m.worldSteps&&h.real_frames===m.realFrames&&h.session_draws===m.draws&&
+      h.input_owner==='scripted'&&h.pending_input===false&&state.pointer_ui?.focused===true&&
+      state.pointer_ui.pressed===false&&state.gamepad?.using===false&&
+      state.start_screen?.open===false&&state.game.paused===false,
+      role+' input ownership unproven at '+m.name+' tick '+m.tick);
+  }
   // Input and effective hashes already match the audited control via the
   // tapes. Recompute the native groups independently from the raw state.
   const cp=boundary(m.name,s,[],[]);
@@ -53,6 +64,7 @@ export function matchTramSnapshot(m,a,s) {
 
 export function tramPrefix(control,trial) {
   const report={diagnosticOnly:true,method:'known-start input replay',verified:[],longest:null,
+    inputOwnershipScope:'recorded boundaries only',
     continuationVerified:false,qualification:false};
   try {
     assert.notEqual(realpathSync(control),realpathSync(trial),'same trial');

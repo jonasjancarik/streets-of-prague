@@ -75,3 +75,50 @@ test('matching public marks cannot hide changed native pre-door evidence',{skip:
     assert.throws(()=>matchTramSnapshot(m,s,altered),String(change));
   }
 });
+
+const lostRoot=process.env.SOP_R1209A;
+const reader=(root,run)=>name=>JSON.parse(readFileSync(join(root,run,'trial',name+'.json'),'utf8'));
+
+test('R1209A matching unfocused interior marks cannot establish scripted ownership',
+  {skip:!lostRoot},()=>{
+    const read=reader(lostRoot,'tramreloadcontrol-1797666841587');
+    const marks=read('result').marks;
+    const one=read('5-tram-shift-stop-1'),two=read('6-tram-shift-stop-2');
+    assert.equal(one.pointer_ui.focused,true);
+    assert.equal(two.pointer_ui.focused,false);
+    assert.equal(two.replay_checkpoint.input_owner,'unfocused');
+    matchTramSnapshot(marks[5],one,structuredClone(one));
+    assert.throws(()=>matchTramSnapshot(marks[6],two,structuredClone(two)),/input ownership/);
+  });
+
+test('input ownership must be evidenced on both sides even between pre-door marks',
+  {skip:!root},()=>{
+    const read=reader(root,'tramgatecontrol-1797636973898');
+    const m=read('result').marks[6],s=read('6-tram-shift-stop-2');
+    for(const change of [
+      x=>delete x.replay_checkpoint.input_owner,x=>delete x.replay_checkpoint.pending_input,
+      x=>x.replay_checkpoint.input_owner='unfocused',x=>x.replay_checkpoint.pending_input=true,
+      x=>x.pointer_ui.focused=false,x=>delete x.pointer_ui.focused,
+      x=>x.replay_checkpoint.world_steps--,x=>x.replay_checkpoint.epoch++
+    ]){
+      const altered=structuredClone(s);change(altered);
+      assert.throws(()=>matchTramSnapshot(m,s,altered),String(change));
+      assert.throws(()=>matchTramSnapshot(m,altered,s),String(change));
+      assert.throws(()=>matchTramSnapshot(m,altered,structuredClone(altered)),String(change));
+    }
+  });
+
+test('loss sampled after door four blocks the next comparison only',{skip:!root||!lostRoot},()=>{
+  const control=reader(root,'tramgatecontrol-1797636973898');
+  const replay=reader(root,'tramgatereplay-1797638276796');
+  const marks=control('result').marks;
+  const lost=reader(lostRoot,'tramreloadcontrol-1797666841587')('9-tram-shift-stop-4');
+  const at='8-before-fourth-doors',after='9-tram-shift-stop-4';
+  matchTramSnapshot(marks[8],control(at),replay(at));
+  // Negative mutation only. No real transition tick is inferred between marks.
+  const changed=replay(after);
+  changed.pointer_ui.focused=lost.pointer_ui.focused;
+  changed.replay_checkpoint.input_owner=lost.replay_checkpoint.input_owner;
+  assert.throws(()=>matchTramSnapshot(marks[9],control(after),changed),/input ownership/);
+  matchTramSnapshot(marks[8],control(at),replay(at));
+});
