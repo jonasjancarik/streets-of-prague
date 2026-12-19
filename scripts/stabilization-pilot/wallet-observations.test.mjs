@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
+import {bindWallet,replayWallet,compareWallet} from './benchmark.mjs';
+import {traceSnapshot} from './trace.mjs';
 import {walletObservations} from './wallet-observations.mjs';
 
 // The benchmark's 45 Kč journey with an accelerated frame and a held pad
@@ -219,4 +221,82 @@ test('settlement and stable walk require the observed counters and exit note',()
   const {input,attempts}=taxiFixture();
   attempts[8].s.taxi.note='Zipp   45 Kč';
   assert.throws(()=>walletObservations(input,attempts),/different observed exit note/);
+});
+
+// Reduce the R1220A terminal observations to the held-pad fixture's clock.
+function reducedWallet(){
+  const {input,attempts}=taxiFixture();
+  const id={slot:13,generation:1};
+  for(const s of [...Object.values(input.stages),...attempts.map(a=>a.s)]){
+    if(s.taxi.agent)s.taxi.agent.id=id;
+    if(s.taxi.metres===3){s.taxi.metres=230.54434001314388;s.taxi.agent.fare=50;}
+    if(s.progress.money===9955){
+      s.progress.money=9950;
+      s.taxi.note='Zipp   50 Kč   Arrived';
+    }
+    for(const row of s.batch.wallet_frames??[]){
+      if(row.id)row.id=id;
+      if(row.metres===3)row.metres=s.taxi.metres;
+      if(row.money===9955)row.money=9950;
+      if(row.changes.length)row.changes[0].delta=-50;
+    }
+  }
+  const ref=structuredClone({
+    inputs:input.commands.map(({cmd},i)=>({cmd,tick:input.commands[i-1]?.tick??0})),
+    effective:input.tape.map(([controls,draws,state])=>({controls,rng:{draws,state,seed:11}})),
+    receipt:{id,paid:50,destination:0},
+    batches:attempts.map(({index,s})=>({command:index,...traceSnapshot(s),taxiFrame:{
+      state:s.taxi.state,destination:s.taxi.destination,metres:s.taxi.metres,
+      actor:s.taxi.agent,wallet:s.progress.money}}))
+  });
+  const held=attempts[1].s;
+  attempts[1].s=null;
+  return {input,attempts,held,ref,run:()=>bindWallet(input,attempts,()=>held,ref).summary};
+}
+
+test('equal net debit and completed frames cannot hide native counter or intermediate meter changes',()=>{
+  const base=reducedWallet().run();
+  assert.equal(base.paid,50);
+  compareWallet(base,reducedWallet().run());
+  const x=reducedWallet();
+  x.input.initial.wallet_sequence++;
+  for(const s of [...Object.values(x.input.stages),...x.attempts.map(a=>a.s??x.held)]){
+    s.wallet_sequence++;
+    if(s.batch.wallet_tail)s.batch.wallet_tail.sequence++;
+    for(const row of s.batch.wallet_frames??[])row.sequence++;
+  }
+  const offset=x.run();
+  assert.deepEqual(offset.payment,base.payment);
+  assert.throws(()=>compareWallet(base,offset),/initialSequence/);
+  const y=reducedWallet();
+  y.attempts[7].s.batch.wallet_frames[0].metres+=0.1;
+  assert.throws(()=>compareWallet(base,y.run()),/payment/);
+});
+
+test('wallet replay rejects detached charge, owner, held drain and RNG despite identical end balance',()=>{
+  for(const [mutate,issue] of [
+    [x=>x.attempts[8].s.batch.wallet_frames[0].frame--,/wrong wallet frame/],
+    [x=>x.ref.batches[7].taxiFrame.actor.id.generation++,/owner or state/],
+    [x=>x.held.batch.wallet_tail.sequence++,/unbound wallet drain/],
+    [x=>x.ref.batches[1].rng.draws++,/different wallet batch/],
+    [x=>x.ref.effective[8].rng.state++,/effective frame/],
+    [x=>x.ref.inputs[8].tick--,/wallet command/]
+  ]){
+    const x=reducedWallet();
+    mutate(x);
+    assert.throws(x.run,issue);
+  }
+});
+
+const root1220=process.env.SOP_R1220A;
+test('R1220A instrumented uninterrupted wallet binds to actual trial and archived holds',{skip:!root1220},()=>{
+  const dir=join(root1220,'platwallet-1797691298501');
+  const read=name=>readFileSync(join(dir,'trial',name),'utf8');
+  const rows=name=>read(name+'.jsonl').trim().split(/\r?\n/).map(JSON.parse);
+  const summary=replayWallet(dir,{...JSON.parse(read('result.json')),inputs:rows('commands'),
+    batches:rows('batch-trace'),effective:rows('effective')});
+  assert.equal(summary.paid,50);
+  assert.equal(summary.payment.tick,8633);
+  assert.equal(summary.payment.through-summary.payment.frame,120);
+  assert.equal(summary.payment.history,'f36e23063b59e087762f6a74dc2ba089fe678d364a0cde6d500603497daeff57');
 });

@@ -8,7 +8,9 @@ import { digest, boundary as checkpointBoundary, version, source, map, classes, 
 import { insidePickedRadius, distinctFootLaunches, compareFoot, compareFootFailures } from './foot-checkpoint.mjs';
 import { riding, settlement } from './journeys.mjs';
 import { initialProjection, conditions, validate } from './session.mjs';
-import { sourceActions, traceVersion } from './trace.mjs';
+import { gunzipSync } from 'node:zlib';
+import { walletObservations } from './wallet-observations.mjs';
+import { traceSnapshot, sourceActions, traceVersion } from './trace.mjs';
 import { assertTaxiControl, taxiProof } from './taxi-checkpoint.mjs';
 import { compareTram } from './tram-checkpoint.mjs';
 import { reloadFailure } from './tram-reload-failure.mjs';
@@ -535,6 +537,67 @@ function taxiExit(ref,mark,s){
 
 // Verify actual independent trial files. A matching public hash or a
 // successful runner flag alone never proves a replay or its continuation.
+// The pilot's taxiFrame contains balances but no native write counters or
+// drains. For instrumented L2 runs bind the raw monitor to the already
+// compared trial tapes. Leave older uninstrumented proofs separate.
+export function replayWallet(dir,ref){
+  const file=name=>join(dir,name);
+  const commands=lines(file('actual-commands.jsonl')),tape=lines(file('actual-controls.jsonl'));
+  const initial=read(file('trial/0-initial.json'));
+  const stages=Object.fromEntries(taxiStages.map(k=>[k,read(file('bench-'+k+'.json'))]));
+  const {stop_edge:pickupEdge,stop_station:pickupStation}=stages.kerb.taxi.agent;
+  const route={pickupEdge,pickupStation,destination:ref.receipt.destination};
+  const attempts=lines(file('wallet-attempts.jsonl'));
+  const loadHold=i=>JSON.parse(gunzipSync(readFileSync(file('hold-'+i+'.json.gz'))));
+  const result=bindWallet({initial,commands,tape,stages,route},attempts,loadHold,ref);
+  assert(same(result.history,read(file('bench-wallet.json'))),'different saved wallet history');
+  for(const [i,m] of ref.marks.entries()){
+    const s=read(file('trial/'+i+'-'+m.name+'.json'));
+    assert.equal(s.wallet_sequence,result.sequences[m.batches],'different wallet counter at '+m.name);
+  }
+  return result.summary;
+}
+
+export function bindWallet(input,attempts,loadHold,ref){
+  const {commands,tape,initial}=input;
+  assert(commands.length===ref.inputs.length&&attempts.length===ref.batches.length&&
+    tape.length===ref.effective.length,'incomplete wallet replay tapes');
+  for(const [i,c] of commands.entries()){
+    assert(same(c.cmd,ref.inputs[i].cmd)&&ref.inputs[i].tick===(i?commands[i-1].tick:0),
+      'different wallet command at '+i);
+  }
+  for(const [i,[controls,draws,state]] of tape.entries()){
+    const e=ref.effective[i];
+    assert(same(controls,e.controls)&&e.rng.draws===draws&&e.rng.state===state,
+      'different wallet effective frame '+(i+1));
+  }
+  const sequences=[initial.wallet_sequence];
+  let held;
+  function* rows(){
+    for(const [i,a] of attempts.entries()){
+      const b=ref.batches[i],s=a.s===null?loadHold(a.index):a.s;
+      const snapshot=traceSnapshot(s),f=b.taxiFrame;
+      assert(b.command===a.index&&Object.entries(snapshot).every(([k,v])=>same(b[k],v)),
+        'different wallet batch at command '+a.index);
+      assert(f.wallet===s.progress.money&&f.state===s.taxi.state&&f.destination===s.taxi.destination&&
+        f.metres===s.taxi.metres&&same(f.actor?.id??null,s.taxi.agent?.id??null),
+        'different wallet owner or state at command '+a.index);
+      sequences.push(s.wallet_sequence);
+      // Preserve the adapter's independent full-hold check without a second read.
+      held=s;
+      yield a;
+    }
+  }
+  const {history,proof}=walletObservations(input,rows(),()=>held);
+  assert(proof.paid===ref.receipt.paid&&same(proof.id,ref.receipt.id),'different wallet receipt');
+  return {history,sequences,summary:{initialSequence:initial.wallet_sequence,
+    drains:digest(sequences),...proof}};
+}
+
+export function compareWallet(base,actual){
+  for(const key of ['initialSequence','drains','id','paid','destination','payment'])
+    assert(base[key]!=null&&same(base[key],actual[key]),'different replay wallet '+key);
+}
 function replayProof(dir,control,r,outer) {
   const report={method:r.method??'known-start input replay',prefixVerified:false,
     continuationVerified:false,restoreVerified:false};
@@ -606,6 +669,13 @@ function replayProof(dir,control,r,outer) {
         r.metrics.commands===ref.inputs.length&&r.metrics.completedSteps===ref.effective.length&&
         r.metrics.batches===ref.batches.length,'unverified taxi continuation '+suffix.join(','));
       taxiOwners(ref,tapes[3][1],[control,dir],cut+1,ref.marks.length-1);
+      const traced=owners[0].args.includes('--test-wallet-trace');
+      if(traced||[control,dir].some(d=>existsSync(join(d,'wallet-attempts.jsonl')))){
+        assert(traced,'wallet journal without launch instrumentation');
+        const base=replayWallet(control,ref),actual=replayWallet(dir,ref);
+        compareWallet(base,actual);
+        report.wallet=actual;
+      }
     }else if(config.pilot==='tram'){
       if(r.completed===false){
         // Keep both door observations in one attempt. A later failure
