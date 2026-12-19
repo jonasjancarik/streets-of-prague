@@ -4,10 +4,13 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve, join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual as same } from 'node:util';
-import { digest, source, map, classes, unresolved, checkArrival, checkReload, boarding } from './oracle.mjs';
-import { insidePickedRadius } from './foot-checkpoint.mjs';
+import { digest, boundary as checkpointBoundary, version, source, map, classes, unresolved, checkArrival, checkReload, boarding } from './oracle.mjs';
+import { insidePickedRadius, distinctFootLaunches, compareFoot, compareFootFailures } from './foot-checkpoint.mjs';
 import { riding, settlement } from './journeys.mjs';
-import { initialProjection } from './session.mjs';
+import { initialProjection, conditions, validate } from './session.mjs';
+import { traceVersion } from './trace.mjs';
+import { assertTaxiControl, taxiProof } from './taxi-checkpoint.mjs';
+import { compareTram } from './tram-checkpoint.mjs';
 import { observeTramShift } from '../rust-tram-shift-check.mjs';
 import { verifySession, replayState, compareCheckpoint } from '../rust-replay-checkpoint.mjs';
 
@@ -318,6 +321,168 @@ function launchArgs(args) {
   return args.map((s,i)=>['--save-dir','--test-port'].includes(args[i-1])?'[private]':s);
 }
 
+// Session timings use the runner's monotone clock. Outer wall and wrapper
+// setup are separate observations. Never add nested retries to either total.
+export function replayCosts(r,wallMs,{events,junction}={}) {
+  const m=r.metrics,stages=r.stages,issues=[];
+  const costs={sessionMs:null,setupMs:null,prefixMs:null,continuationMs:null,
+    boundary:null,holdRetryMs:null,issues};
+  const ordered=xs=>xs.every((v,i)=>ms(v)&&(!i||v>=xs[i-1]));
+  const equal=(x,y)=>Math.abs(x-y)<1e-6;
+  if(!ms(m?.wall_ms)||(ms(wallMs)&&m.wall_ms>wallMs)){
+    issues.push('missing or inconsistent session wall');return costs;
+  }
+  costs.sessionMs=m.wall_ms;
+  if(!ms(m.setup_ms)||!ms(m.runtime_ms)||!equal(m.setup_ms+m.runtime_ms,m.wall_ms)||
+    !Array.isArray(stages)||!ordered([m.setup_ms,...stages.map(x=>x.wall_ms),m.wall_ms])){
+    issues.push('missing or inconsistent session setup and stage times');return costs;
+  }
+  costs.setupMs=m.setup_ms;
+  try {
+    assert(r.config.replay===true&&(!r.method||r.method==='known-start input replay'),'not an input replay');
+    let split,boundary;
+    if(r.config.pilot==='taxi'){
+      boundary='before-boarding';
+      assert(r.config.through===boundary&&ms(m.to_before_boarding_ms)&&ms(m.continuation_ms)&&
+        equal(m.to_before_boarding_ms+m.continuation_ms,m.runtime_ms),'missing preboarding split');
+      split=m.setup_ms+m.to_before_boarding_ms;
+      const board=stages.filter(s=>s.name==='board'),marks=r.marks.filter(x=>x.name===boundary);
+      assert(board.length===1&&marks.length===1&&marks[0].samples>0&&board[0].tick===marks[0].tick&&
+        board[0].realFrames===marks[0].samples&&split<=board[0].wall_ms&&
+        stages[stages.indexOf(board[0])-1]?.wall_ms<=split,'unbound preboarding split');
+    }else if(r.config.pilot==='tram'){
+      boundary='before-takeover';
+      const mark=r.marks.filter(x=>x.name===boundary),at=stages.filter(s=>s.name==='takeover');
+      assert(r.config.through===boundary&&mark.length===1&&at.length===1&&mark[0].samples>0&&
+        at[0].tick===mark[0].tick&&at[0].realFrames===mark[0].samples,'missing timed tram boundary');
+      split=at[0].wall_ms;
+    }else{
+      // This is the time of the observed junction step, not the later
+      // walk-summary mark and not a successful arrival or restore.
+      boundary='junction-160 step';
+      assert(junction&&events?.length===m.commands&&ordered([m.setup_ms,...events.map(x=>x.wall_ms),m.wall_ms]),
+        'missing ordered junction events');
+      const matches=events.filter(x=>x.op==='step'&&x.completed===1&&x.realFrames===160);
+      const e=matches[0],t=junction.trams.time;
+      assert(matches.length===1&&e.reason==='complete'&&e.stage==='walk'&&e.tick===160&&e.worldSteps===160&&
+        e.effectiveFrames===160&&e.previous.realFrames===159&&t.world_steps===160&&t.real_frames===160&&
+        t.pending===null&&e.clock===junction.progress.clock&&same(e.rng,junction.random_streams.session),
+        'detached junction step');
+      split=e.wall_ms;
+    }
+    assert(ordered([m.setup_ms,split,m.wall_ms]),'invalid checkpoint time');
+    Object.assign(costs,{boundary,prefixMs:split-m.setup_ms,continuationMs:m.wall_ms-split});
+  }catch(e){issues.push(e.message.split('\n')[0]);}
+  if(m.retryCosts){
+    const rows=Object.entries(m.retryCosts),total=sum(rows.map(([,x])=>x?.wall_ms));
+    if(ms(total)&&total<=m.runtime_ms&&rows.every(([k,x])=>stages.some(s=>s.name===k)&&
+      Number.isSafeInteger(x?.zeroCompleted)&&x.zeroCompleted>0)&&
+      rows.reduce((n,[,x])=>n+x.zeroCompleted,0)===m.batches-m.completedSteps)
+      costs.holdRetryMs=total;
+    else issues.push('inconsistent held retry costs');
+  }
+  return costs;
+}
+
+// Verify actual independent trial files. A matching public hash or a
+// successful runner flag alone never proves a replay or its continuation.
+function replayProof(dir,control,r,outer) {
+  const report={method:r.method??'known-start input replay',prefixVerified:false,
+    continuationVerified:false,restoreVerified:false};
+  try {
+    assert(report.method==='known-start input replay','unsupported restore or replay method');
+    assert(control,'missing independent controlDir');
+    const config=r.config;
+    validate(config);
+    assert(config.level==='L2'&&config.replay===true&&config.runner==='pilot'&&
+      same(config,read(join(dir,'trial/manifest.json')))&&same(r.conditions,conditions(config)),'invalid replay manifest');
+    assert(realpathSync(control)!==dir,'same trial');
+    const reference=read(join(control,'trial/result.json'));
+    assert(reference.config.replay===false&&reference.config.level==='L2'&&
+      same(reference.conditions,r.conditions)&&same(reference.initial,r.initial),'different known start');
+    const owners=[control,dir].map(d=>read(join(d,'owner.json')));
+    distinctFootLaunches(...owners);
+    assert(same(...owners.map(x=>launchArgs(x.args))),'different launch arguments');
+    if(config.pilot==='foot'&&!r.completed){
+      const f=compareFootFailures(control,dir);
+      assert(f.reproduced&&f.method==='known-start replay',f.reason);
+      return {...report,prefixVerified:true,boundary:'junction-160 step',reproducedFailure:true};
+    }
+    const controlExit=read(join(control,'result.json'));
+    assert(controlExit.exit?.code===0&&controlExit.exit.signal==null&&!controlExit.error&&
+      controlExit.waterSeen===false&&reference.completed&&reference.journeyExercised&&
+      !reference.failure&&!reference.firstDivergence,'incomplete uninterrupted control');
+    if(config.pilot==='taxi'){
+      const ref={...reference,inputs:lines(join(control,'trial/commands.jsonl')),
+        effective:lines(join(control,'trial/effective.jsonl')),batches:lines(join(control,'trial/batch-trace.jsonl'))};
+      assert(ref.version===version&&ref.traceVersion===traceVersion&&!ref.gaps.length&&
+        same(ref.config,read(join(control,'trial/manifest.json')))&&same(conditions(ref.config),ref.conditions),
+        'invalid taxi reference');
+      assertTaxiControl(ref);
+      assert(config.through==='before-boarding'&&r.method===report.method&&r.traceVersion===ref.traceVersion&&
+        r.taxiCheckpointVersion===ref.taxiCheckpointVersion&&r.version===ref.version,'wrong taxi replay contract');
+      const cut=ref.marks.findIndex(m=>m.name===config.through),boundary=ref.marks[cut];
+      assert(cut>0&&boundary.samples>0&&r.marks.length>cut,'unexercised boarding boundary');
+      const tapes=[['commands',ref.inputs,boundary.commands],['effective',ref.effective,boundary.samples],
+        ['batch-trace',ref.batches,boundary.batches],['source',lines(join(control,'trial/source.jsonl')),boundary.samples+1]];
+      assert(tapes[3][1].length===ref.effective.length+1,'truncated source tape');
+      const suffix=[];
+      for(const [name,base,count] of tapes){
+        const actual=lines(join(dir,'trial',name+'.jsonl'));
+        assert(count>0&&base.length>=count&&actual.length>=count&&same(actual.slice(0,count),base.slice(0,count)),
+          'different prefix '+name);
+        if(!same(actual,base))suffix.push(name);
+      }
+      for(let i=0;i<=cut;i++) compareCheckpoint(r.marks[i],ref.marks[i]);
+      for(const folder of [dir,control]) for(const i of [0,cut]){
+        const mark=ref.marks[i],s=read(join(folder,'trial',i+'-'+mark.name+'.json'));
+        const cp=checkpointBoundary(mark.name,s,ref.inputs.slice(0,mark.commands),ref.effective.slice(0,mark.samples));
+        const proof=taxiProof(mark.name,s);
+        assert(!proof.issues.length&&same({...cp.groups,...proof.groups},mark.groups)&&
+          mark.inputs===cp.inputs&&mark.effective===cp.effective&&mark.tick===cp.tick,'unbound '+mark.name);
+      }
+      assert(r.firstDivergence?.boundary!==config.through&&
+        r.stages.some(x=>x.name==='board'&&x.tick===boundary.tick),'rejected taxi boundary');
+      report.prefixVerified=true;report.boundary=config.through;
+      assert(r.prefixCheckedThrough===config.through&&r.continuationCheckedThrough==='end'&&
+        !suffix.length&&same(r.marks,ref.marks)&&same(r.receipt,ref.receipt)&&
+        r.metrics.commands===ref.inputs.length&&r.metrics.completedSteps===ref.effective.length&&
+        r.metrics.batches===ref.batches.length,'unverified taxi continuation '+suffix.join(','));
+    }else if(config.pilot==='tram'){
+      compareTram(join(control,'trial'),join(dir,'trial'));
+      report.boundary=config.through??'end';
+      assert(r.marks.some(m=>m.name===report.boundary)&&r.prefixCheckedThrough===report.boundary,
+        'unexercised tram prefix');
+    }else{
+      assert(compareFoot(control,dir).arrived);
+      report.boundary='junction-160 step';
+    }
+    assert(r.completed&&r.journeyExercised&&!r.failure&&!r.firstDivergence&&!r.gaps.length&&
+      outer.exit?.code===0&&outer.exit.signal==null&&!outer.error&&outer.waterSeen===false,
+      'incomplete replay attempt');
+    report.prefixVerified=true;report.continuationVerified=true;
+  }catch(e){report.issue=e.message.split('\n')[0].slice(0,170);}
+  return report;
+}
+
+function replaySummary(replays) {
+  const runs=replays.map(a=>({dir:a.dir,pair:a.pair,runner:a.runner,retry:a.retry,failed:a.failed,
+    reportedComplete:a.reportedComplete,first:a.first,wallMs:ms(a.wallMs)?a.wallMs:null,
+    proof:a.replayProof??null,costs:a.replayCosts??null}));
+  const known=runs.filter(x=>x.proof?.method==='known-start input replay');
+  const verified=known.filter(x=>x.proof.prefixVerified&&x.proof.continuationVerified&&
+    !x.failed&&x.reportedComplete);
+  const retryLedgerComplete=runs.every(x=>!x.retry||runs.some(y=>y.pair===x.pair&&y.runner===x.runner&&
+    y.retry===x.retry-1&&y.proof?.method===x.proof?.method));
+  return {attempts:runs.length,publicBoundariesVerified:replays.filter(a=>a.replayValidated).length,
+    inputPrefixesVerified:known.filter(x=>x.proof.prefixVerified).length,
+    continuationsVerified:verified.length,incompleteOrUnverified:runs.length-verified.length,
+    directRestoreAttempts:runs.filter(x=>x.proof?.method==='direct restore').length,directRestoresVerified:0,
+    failures:runs.filter(x=>x.failed).length,retries:runs.filter(x=>x.retry>0).length,
+    retryLedgerComplete,retryWallMs:runs.length&&retryLedgerComplete?sum(runs.filter(x=>x.retry>0).map(x=>x.wallMs)):null,
+    totalWallMs:runs.length?sum(runs.map(x=>x.wallMs)):null,runs};
+}
+
 export function readAttempt(spec,base='.') {
   const dir=realpathSync(resolve(base,spec.dir));
   const file=name=>join(dir,name);
@@ -391,8 +556,23 @@ export function readAttempt(spec,base='.') {
   if(!tape?.length || tape.length!==evidence.completedFrames || evidence.fullTrace!==true || r.gaps?.length ||
       (pilot && tape.length!==r.metrics?.completedSteps))
     problems.push('incomplete effective control coverage');
-  if(c.replay) {
-    attempt.replayValidated=!!inspect('checkpoint replay',()=>{
+  if(c.replay||r.method==='direct restore') {
+    attempt.mode='replay';
+    attempt.replayProof=replayProof(dir,spec.controlDir?resolve(base,spec.controlDir):null,r,outer);
+    const measurement=optional('measurement.json'),setup=attempt.setupToReadyMs;
+    const foot=c.pilot==='foot'&&existsSync(file('trial/events.jsonl'));
+    attempt.replayCosts=inspect('replay timing',()=>replayCosts(r,attempt.wallMs,foot?
+      {events:lines(file('trial/events.jsonl')),junction:optional('junction-160.json')}:{}));
+    if(attempt.replayCosts){
+      const valid=measurement&&ms(measurement.readyMs)&&ms(setup)&&measurement.readyMs<=setup&&
+        setup<=measurement.doneMs&&measurement.doneMs<=measurement.elapsed&&ms(measurement.elapsed)&&
+        ms(attempt.wallMs)&&setup<=attempt.wallMs;
+      attempt.replayCosts.wrapperSetupMs=valid?setup:null;
+      if(!valid) attempt.replayCosts.issues.push('missing ordered wrapper setup');
+    }
+    if(!evidence.replay) attempt.replayValidated=false;
+    else attempt.replayValidated=!!inspect('checkpoint replay',()=>{
+      assert(c.replay&&attempt.replayProof.method==='known-start input replay','not a known-start replay');
       const v=evidence.replay;
       assert(v?.uninterrupted && v.uninterrupted.config.replay===false && v.current);
       assert(r.prefixCheckedThrough===v.current.name && c.level==='L2');
@@ -650,8 +830,7 @@ export function benchmark(receipts) {
       pilot:runnerStats(runs.filter(a=>a.runner==='pilot')),
       pairs,comparablePairs:pairs.filter(p=>!p.reasons.length).length,
       cohorts:[...groups].map(([key,v])=>({key,...pairedStats(v)})),
-      replay:{attempts:replays.length,publicBoundariesVerified:replays.filter(a=>a.replayValidated).length,
-        totalWallMs:replays.length?sum(replays.map(a=>a.wallMs)):null},
+      replay:replaySummary(replays),
     };
   }
   return {format:'sop-benchmark/1',source,map,qualification:false,

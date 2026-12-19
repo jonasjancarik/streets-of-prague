@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { journeyStages } from './preflight.mjs';
 import { map, source, normal, unresolved } from './oracle.mjs';
-import { letna, benchmark, spread, checkJourney, readAttempt } from './benchmark.mjs';
+import { replayCosts, letna, benchmark, spread, checkJourney, readAttempt } from './benchmark.mjs';
 
 const H='b'.repeat(64),T='c'.repeat(64);
 function run(runner,pair,journey=50,change={}) {
@@ -523,3 +523,91 @@ test('Letná supports the pilot assertion defect while the hold and original los
     assert.equal(report.scenarios.taxi.comparablePairs,0);
     assert.equal(report.qualification,false);
   });
+
+const replayTaxi=()=>({
+  config:{pilot:'taxi',replay:true,through:'before-boarding'},method:'known-start input replay',
+  metrics:{setup_ms:2,runtime_ms:28,wall_ms:30,to_before_boarding_ms:10,continuation_ms:18,
+    batches:7,completedSteps:6,retryCosts:{pickup:{zeroCompleted:1,wall_ms:3}}},
+  stages:[{name:'pickup',wall_ms:4},{name:'board',wall_ms:13,tick:5,realFrames:5}],
+  marks:[{name:'before-boarding',tick:5,samples:5}]
+});
+test('timed replay phases require ordered runner clocks and an actual matching boundary',()=>{
+  const cost=replayCosts(replayTaxi(),40);
+  assert.deepEqual(cost,{sessionMs:30,setupMs:2,prefixMs:10,continuationMs:18,boundary:'before-boarding',
+    holdRetryMs:3,issues:[]});
+  for(const change of [
+    r=>r.method='direct restore',r=>delete r.metrics.to_before_boarding_ms,r=>r.metrics.runtime_ms++,
+    r=>r.metrics.setup_ms=-1,r=>r.metrics.continuation_ms++,r=>r.stages.reverse(),
+    r=>r.stages[1].wall_ms=11,r=>r.marks[0].samples--,r=>r.marks.push(r.marks[0]),
+    r=>r.config.through='exit',r=>r.metrics.wall_ms=41
+  ]){
+    const r=replayTaxi();change(r);
+    const bad=replayCosts(r,40);
+    assert.equal(bad.prefixMs,null,String(change));
+    assert.equal(bad.continuationMs,null);
+    assert(bad.issues.length);
+  }
+  const r=replayTaxi();
+  r.metrics.retryCosts.pickup.wall_ms=31;
+  assert.equal(replayCosts(r,40).holdRetryMs,null);
+  const tram={config:{pilot:'tram',through:'before-takeover',replay:true},
+    metrics:{setup_ms:5,runtime_ms:70,wall_ms:75},marks:[{name:'before-takeover',tick:20,samples:20}],
+    stages:[{name:'takeover',wall_ms:25,tick:20,realFrames:20}]};
+  assert.equal(replayCosts(tram,90).prefixMs,20);
+  tram.config.through='before-fourth-doors';
+  assert.equal(replayCosts(tram,90).prefixMs,null);
+});
+test('public marks, replay claims, direct resume and missing retries cannot manufacture a verified continuation',()=>{
+  const one=run('pilot','r',10,{mode:'replay',replayValidated:true});
+  const direct=run('pilot','d',11,{mode:'replay',replayProof:{method:'direct restore',prefixVerified:true,continuationVerified:true}});
+  const failed=run('pilot','f',10,{...fail,mode:'replay',retry:2,replayProof:{
+    method:'known-start input replay',prefixVerified:true,continuationVerified:true}});
+  const r=group([one,direct,failed]).replay;
+  assert.deepEqual([r.publicBoundariesVerified,r.directRestoreAttempts,r.directRestoresVerified,
+    r.continuationsVerified,r.incompleteOrUnverified,r.failures],[1,1,0,0,3,1]);
+  assert.equal(r.retryWallMs,null);
+  assert.equal(r.totalWallMs,64);
+  assert.equal(group([{...one,wallMs:null}]).replay.totalWallMs,null);
+});
+const replayRoot=process.env.SOP_R1192A;
+test('R1192A distinguishes independent paid replay, rejected startup and missing control',{skip:!replayRoot},()=>{
+  const controlDir=join(replayRoot,'platultracontrol-1797635539454');
+  const spec={pair:'taxi-replay',dir:join(replayRoot,'platultrareplay-1797636080062'),retry:1,controlDir};
+  const failed=readAttempt({...spec,dir:join(replayRoot,'platultrareplay-1797635986173'),retry:0});
+  const success=readAttempt(spec);
+  const report=group([failed,success]),r=report.replay;
+  assert.equal(report.comparablePairs,0);
+  assert.deepEqual([r.attempts,r.failures,r.inputPrefixesVerified,r.continuationsVerified,
+    r.directRestoresVerified,r.totalWallMs,r.retryWallMs],[2,1,1,1,0,487190,422594]);
+  assert.equal(r.runs[0].costs.prefixMs,null);
+  assert.equal(r.runs[0].costs.setupMs,null);
+  assert.equal(r.runs[0].first.tick,0);
+  const costs=r.runs[1].costs;
+  assert.equal(costs.wrapperSetupMs,63201);
+  assert.deepEqual([costs.setupMs,costs.prefixMs,costs.continuationMs,costs.holdRetryMs].map(Math.round),
+    [23,75284,282904,6449]);
+  for(const missing of [undefined,spec.dir]){
+    const unverified=readAttempt({...spec,controlDir:missing});
+    assert.equal(unverified.replayProof.continuationVerified,false);
+    assert.equal(unverified.replayProof.prefixVerified,false);
+    assert(unverified.replayProof.issue);
+  }
+});
+const blockedRoot=process.env.SOP_R1195A;
+test('R1195A reproduced obstruction has a measured junction split and zero arrival credit',{skip:!blockedRoot},()=>{
+  const dir=join(blockedRoot,'footatomicreplay-1797644857442');
+  const a=readAttempt({dir,pair:'blocked',retry:0,controlDir:join(blockedRoot,'footatomiccontrol-1797644749960')});
+  const r=benchmark([a]).scenarios.foot.replay;
+  assert.deepEqual([r.inputPrefixesVerified,r.continuationsVerified,r.failures,r.totalWallMs],[1,0,1,87037]);
+  assert(r.runs[0].proof.reproducedFailure);
+  assert.equal(r.runs[0].costs.holdRetryMs,null);
+  assert.deepEqual([a.replayCosts.prefixMs,a.replayCosts.continuationMs].map(Math.round),[9808,11647]);
+  const result=JSON.parse(readFileSync(join(dir,'trial/result.json'),'utf8'));
+  const junction=JSON.parse(readFileSync(join(dir,'junction-160.json'),'utf8'));
+  const events=readFileSync(join(dir,'trial/events.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+  const x=events.find(e=>e.effectiveFrames===160);
+  x.clock++;
+  assert.equal(replayCosts(result,a.wallMs,{events,junction}).prefixMs,null);
+  x.clock--;x.wall_ms=0;
+  assert.equal(replayCosts(result,a.wallMs,{events,junction}).prefixMs,null);
+});
