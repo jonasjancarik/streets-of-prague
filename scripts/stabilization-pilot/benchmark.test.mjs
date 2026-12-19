@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import fs, { readFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { doorTime } from './door-times.mjs';
 import { journeyStages } from './preflight.mjs';
@@ -767,3 +768,62 @@ test('failed tram continuation cannot borrow splits from a sidecar or takeover s
   assert.equal(costs.continuationMs,null);
   assert.equal(costs.setupMs,5);
 });
+
+test('R1192A equal taxi tapes must prove ownership during booking, worker holds and ride',
+  {skip:!replayRoot},t=>{
+    const spec={pair:'taxi-owners',retry:0,dir:join(replayRoot,'platultrareplay-1797636080062'),
+      controlDir:join(replayRoot,'platultracontrol-1797635539454')};
+    const read=fs.readFileSync;
+    const rows=name=>read(join(spec.controlDir,'trial',name+'.jsonl'),'utf8').trimEnd().split('\n').map(JSON.parse);
+    const batches=rows('batch-trace'),held=batches.filter(x=>!x.completed);
+    assert.deepEqual([batches.length,held.length,held.filter(x=>x.taxiFrame.sync.pending_input).length],[7048,39,34]);
+    assert.deepEqual(batches.slice(201,203).map(x=>x.taxiFrame.sync.input_owner),['scripted','pad']);
+    assert(readAttempt(spec).replayProof.continuationVerified);
+
+    // In-memory read substitutions on both sides in this isolated test only.
+    // Do not change the preserved receipts or the session logger.
+    let file,mutate;
+    const mock=t.mock.method(fs,'readFileSync',(path,...args)=>{
+      const data=read(path,...args);
+      if(![spec.dir,spec.controlDir].some(dir=>path===join(dir,'trial',file))) return data;
+      if(file.endsWith('.jsonl')){
+        const lines=data.trimEnd().split('\n');
+        const [index,change]=mutate,x=JSON.parse(lines[index]);
+        change(x);
+        lines[index]=JSON.stringify(x);
+        return lines.join('\n');
+      }
+      const x=JSON.parse(data);
+      mutate(x);
+      return JSON.stringify(x);
+    });
+    try {
+      syncBuiltinESMExports();
+      for(const [name,change,prefix,issue] of [
+        ['batch-trace.jsonl',[0,x=>x.taxiFrame.sync.input_owner='unfocused'],false,/attempt 0 /],
+        ['batch-trace.jsonl',[0,x=>x.taxiFrame.sync.pending_input=false],false,/attempt 0 /],
+        ['batch-trace.jsonl',[4,x=>delete x.taxiFrame.sync.input_owner],false,/attempt 4 /],
+        ['batch-trace.jsonl',[201,x=>x.taxiFrame.sync.input_owner='pad'],false,/attempt 201 /],
+        ['batch-trace.jsonl',[202,x=>x.taxiFrame.sync.input_owner='scripted'],false,/attempt 202 /],
+        ['batch-trace.jsonl',[1658,x=>x.taxiFrame.sync.input_owner='start'],true,/attempt 1658 /],
+        ['batch-trace.jsonl',[2919,x=>x.taxiFrame.sync.input_owner='unfocused'],true,/attempt 2919 /],
+        ['batch-trace.jsonl',[1630,x=>x.taxiFrame.sync.pending_input=true],true,/attempt 1630 /],
+        ['source.jsonl',[192,x=>x.inputs.at(-1).cmd.focused=false],false,/source action at frame 192/],
+        ['1-called.json',x=>x.pointer_ui.pressed=true,false,/at called/],
+        ['4-seated.json',x=>x.pointer_ui.focused=false,true,/at seated/],
+        ['5-destination.json',x=>x.gamepad.using=false,true,/at destination/],
+        ['6-exit.json',x=>delete x.replay_checkpoint.input_owner,true,/at exit/]
+      ]){
+        mock.mock.resetCalls();
+        file=name;mutate=change;
+        const a=readAttempt(spec);
+        assert.equal(a.replayProof.prefixVerified,prefix,String(issue));
+        assert.equal(a.replayProof.continuationVerified,false);
+        assert.match(a.replayProof.issue,issue);
+        assert(a.reportedComplete&&!a.failed,'observed paid completion remains recorded');
+      }
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });

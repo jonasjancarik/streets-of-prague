@@ -8,7 +8,7 @@ import { digest, boundary as checkpointBoundary, version, source, map, classes, 
 import { insidePickedRadius, distinctFootLaunches, compareFoot, compareFootFailures } from './foot-checkpoint.mjs';
 import { riding, settlement } from './journeys.mjs';
 import { initialProjection, conditions, validate } from './session.mjs';
-import { traceVersion } from './trace.mjs';
+import { sourceActions, traceVersion } from './trace.mjs';
 import { assertTaxiControl, taxiProof } from './taxi-checkpoint.mjs';
 import { compareTram } from './tram-checkpoint.mjs';
 import { tramPrefix } from './tram-prefix.mjs';
@@ -460,6 +460,54 @@ export function replayCosts(r,wallMs,{events,junction,doors,failed}={}) {
   return costs;
 }
 
+// Only the L2 paid journey uses this input sequence. Retain all other
+// observed owners in taxiFrame for failure diagnostics. The control and
+// replay tapes must already match through the requested boundary.
+function taxiOwners(ref,samples,folders,first,last){
+  const {marks,batches,inputs}=ref;
+  const prior=marks[first-1];
+  let at=prior?.commands??0,attempt=prior?.batches??0,frame=prior?.samples??0;
+  let pad=attempt>0&&batches[attempt-1].taxiFrame.sync.input_owner==='pad';
+  for(let i=first;i<=last;i++){
+    const m=marks[i];
+    assert(m.commands>=at&&m.commands<=inputs.length,'invalid taxi mark order');
+    for(let j=at;j<m.commands;j++){
+      const cmd=inputs[j].cmd;
+      if(cmd.op!=='step'&&cmd.op!=='pad_step') continue;
+      const b=batches[attempt],h=b?.taxiFrame?.sync;
+      // The neutral connection does not activate the pad. Native gamepad
+      // state retains ownership through releases and subsequent step calls.
+      if(cmd.op==='pad_step'){
+        assert(cmd.connected===true&&cmd.focused===true&&cmd.axes.length===4&&
+          cmd.axes.every(x=>x===0)&&Number.isSafeInteger(cmd.buttons),'unexpected taxi pad input at '+j);
+        if(cmd.buttons!==0) pad=true;
+      }
+      assert(b?.command===j&&b.offset===frame&&b.requested===1&&[0,1].includes(b.completed)&&
+        h?.start_synchronized===true&&h.epoch===b.epoch&&h.world_steps===b.worldSteps&&
+        h.real_frames===b.realFrames&&h.real_frames===frame+b.completed&&h.session_draws===b.rng.draws&&
+        h.input_owner===(pad?'pad':'scripted')&&typeof h.pending_input==='boolean'&&
+        (b.pending===null||h.pending_input)&&(!b.completed||!h.pending_input),
+        'unverified taxi input owner at attempt '+attempt+' command '+j);
+      attempt++;
+      if(b.completed){
+        frame++;
+        assert(samples[frame]?.index===frame&&same(samples[frame].inputs,sourceActions(inputs.slice(at,j+1))),
+          'unbound taxi source action at frame '+frame);
+        at=j+1;
+      }
+    }
+    assert(at===m.commands&&frame===m.samples&&attempt===m.batches,'unsettled taxi mark '+m.name);
+    for(const folder of folders){
+      const s=read(join(folder,'trial',i+'-'+m.name+'.json')),h=s.replay_checkpoint;
+      assert(s.pointer_ui?.focused===true&&s.pointer_ui.pressed===false&&s.gamepad?.using===pad&&
+        s.start_screen?.open===false&&s.game.paused===false&&h?.pending_input===false&&
+        h.input_owner===(pad?'pad':'scripted')&&h.world_steps===m.tick&&h.real_frames===frame&&
+        (!attempt||same(h,batches[attempt-1].taxiFrame.sync)),
+        'unverified taxi input owner at '+m.name);
+    }
+  }
+}
+
 // Verify actual independent trial files. A matching public hash or a
 // successful runner flag alone never proves a replay or its continuation.
 function replayProof(dir,control,r,outer) {
@@ -519,11 +567,13 @@ function replayProof(dir,control,r,outer) {
       }
       assert(r.firstDivergence?.boundary!==config.through&&
         r.stages.some(x=>x.name==='board'&&x.tick===boundary.tick),'rejected taxi boundary');
+      taxiOwners(ref,tapes[3][1],[control,dir],0,cut);
       report.prefixVerified=true;report.boundary=config.through;
       assert(r.prefixCheckedThrough===config.through&&r.continuationCheckedThrough==='end'&&
         !suffix.length&&same(r.marks,ref.marks)&&same(r.receipt,ref.receipt)&&
         r.metrics.commands===ref.inputs.length&&r.metrics.completedSteps===ref.effective.length&&
         r.metrics.batches===ref.batches.length,'unverified taxi continuation '+suffix.join(','));
+      taxiOwners(ref,tapes[3][1],[control,dir],cut+1,ref.marks.length-1);
     }else if(config.pilot==='tram'){
       if(r.completed===false){
         // Keep both door observations in one attempt. A later failure
