@@ -943,8 +943,29 @@ test('equally invalid startup inputs cannot earn comparable timing across both r
         reader.mock.resetCalls();has.mock.resetCalls();
         return {r,attempts};
       }
+      const steps=[1,2,3].map(n=>({cmd:{op:'step',count:1,dt:1/60,input:{throttle:1}},
+        completed:1,epoch:1,frames:n,tick:n,at:n}));
+      function commands(rows){
+        for(const spec of specs)files.set(join(base,spec.dir,'actual-commands.jsonl'),
+          rows.map(x=>JSON.stringify(x)).join('\n'));
+      }
+      commands(steps);
       const good=pair();
       assert.equal(good.r.comparablePairs,1,JSON.stringify(good.r.pairs));
+      // Both roles can have identical endpoint snapshots while the original
+      // command tape cannot have yielded two adjacent single-step replies.
+      for(const rows of [
+        [steps[0],steps[1],{...steps[1],completed:0},steps[2]],
+        [steps[0],{...steps[2],cmd:{op:'step',dt:1/60,count:6},completed:2}],
+        [steps[0],steps[1],{...steps[2],cmd:{op:'step',dt:1/60,count:6}}],
+      ]){
+        commands(rows);
+        const bad=pair();
+        assert.equal(bad.r.comparablePairs,0);
+        assert(bad.attempts.every(a=>a.reportedComplete&&!a.reportedArrival.verified&&
+          !a.completed&&a.times&&a.problems.some(p=>p.startsWith('gates: foot decision window'))));
+      }
+      commands(steps);
       // Same build, actors and frame-zero RNG, differing only in physical
       // inventory. Later agreement must not replace either startup witness.
       const colliders=pair((live,ready,role)=>{

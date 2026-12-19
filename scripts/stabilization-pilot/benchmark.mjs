@@ -5,6 +5,7 @@ import { resolve, join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual as same } from 'node:util';
 import { digest, boundary as checkpointBoundary, version, source, map, classes, unresolved, checkArrival, checkReload, boarding } from './oracle.mjs';
+import { footDecisionWindow } from './foot-observations.mjs';
 import { insidePickedRadius, distinctFootLaunches, compareFoot, compareFootFailures } from './foot-checkpoint.mjs';
 import { riding, settlement } from './journeys.mjs';
 import { initialProjection, conditions, validate } from './session.mjs';
@@ -1027,6 +1028,11 @@ export function readAttempt(spec,base='.') {
         // Prevent a valid sidecar from supplying another launch's transition.
         for(const key of ['selected','walking','previous','arrival'])
           assert(same(journey[key],optional('bench-'+key+'.json')),'different or missing bench-'+key);
+        // Independent receipt reads bypass journeyStages. Recheck the local
+        // command window even when both endpoint snapshots match the metadata.
+        const decision=footDecisionWindow(lines(file('actual-commands.jsonl')),tape,
+          journey.previous,journey.arrival);
+        assert(decision.observable,'foot decision window: '+decision.reason);
         attempt.reportedArrival.verified=true;
       }
       return result;

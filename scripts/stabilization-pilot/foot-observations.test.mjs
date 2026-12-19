@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {footDecisionWindow} from './foot-observations.mjs';
 import {journeyStages} from './preflight.mjs';
@@ -135,3 +135,26 @@ test('matching null controls cannot establish a completed frame pair',()=>{
     for(const role of ['original','pilot'])assert.throws(()=>verify(f,role),/missing arrival control/);
   }
 });
+
+test('R1195A t163 obstacle is a single step without a retained adjacent decision pair',
+  {skip:!process.env.SOP_R1195A},()=>{
+    for(const run of ['footatomiccontrol-1797644749960','footatomicreplay-1797644857442']){
+      const dir=join(process.env.SOP_R1195A,run),commands=lines(dir,'actual-commands');
+      const end=commands.findIndex(x=>x.tick===164&&x.completed===1);
+      const segment=commands.slice(end-4,end+1);
+      assert.deepEqual(segment.map(x=>x.tick),[160,161,162,163,164]);
+      assert(segment.every(x=>x.cmd.op==='step'&&x.cmd.count===1&&x.completed===1));
+      assert.equal(commands.filter(x=>x.completed===0).at(-1).tick,137);
+      assert(!existsSync(join(dir,'junction-163.json')));
+      const axes=lines(dir,'axes'),hit=axes.find(x=>x.tick===163);
+      assert.deepEqual(hit.ground.from,hit.ground.to);
+      for(const axis of ['x','y'])assert(hit.ground[axis].cell_doorstep.some(([cell,door])=>cell===255&&door));
+      const result=footDecisionWindow(commands.slice(0,end+1),lines(dir,'actual-controls').slice(0,164),
+        undefined,json(dir,'junction-164'));
+      assert.equal(result.holds,10);
+      assert.equal(result.reason,'missing previous live foot step');
+      assert(!result.observable);
+      assert.equal(result.reportedEvent,null);
+      assert.equal(json(dir,'junction-405').satnav.arrivals,0);
+    }
+  });
