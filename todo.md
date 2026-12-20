@@ -31,6 +31,10 @@
 - [x] Compare exact chunk indexing and packed shadow bindings in R10.
   Meshes and test depth matched. Wilsonova loads got slower across
   different workloads. Retain the R8 recommendation.
+- [x] Skip empty land intersections and pack terrain edges in R12. Four
+  matched Wilsonova resumes averaged 2.994 vs 2.902 seconds of crowd wait.
+- [ ] Trace the demand owners for 62_59, 58_64 and 65_63 ahead of the
+  first two live pedestrian holds. Check required captures before reordering.
 - [x] Replay 51 recorded relocation paths against R11 tile-local support
   with verified landmark assets, including 62_59 and 71_55.
 - [ ] Check live doorways, obstacles and cross-home fences. Resolve

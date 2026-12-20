@@ -65,6 +65,37 @@ fn interior(
     between(p) && between(q) && key(end) != key(a) && key(end) != key(b)
 }
 
+fn packed_open_edges(g: &g::Geometry, open: &mut Vec<u32>, available: usize) -> bool {
+    const BITS: usize = 21;
+    const COUNT: usize = 1 << BITS;
+    let n = g.indices.len();
+    // open is already paid. Drop keys before any other scratch is needed.
+    if n < 128
+        || n > COUNT
+        || g.positions.len() > COUNT
+        || n * size_of::<u64>() + size_of::<Vec<u64>>() > available
+    {
+        return false;
+    }
+    let mut keys = Vec::<u64>::new();
+    if keys.try_reserve_exact(n).is_err() || keys.capacity() != n {
+        return false;
+    }
+    for e in 0..n as u32 {
+        let [a, b] = edge(g, e);
+        let pair = ((a.min(b) as u64) << BITS) | a.max(b) as u64;
+        keys.push((pair << BITS) | u64::from(e));
+    }
+    keys.sort_unstable();
+    for (i, &v) in keys.iter().enumerate() {
+        let pair = v >> BITS;
+        if (i == 0 || keys[i - 1] >> BITS != pair) && (i + 1 == n || keys[i + 1] >> BITS != pair) {
+            open.push((v & (COUNT as u64 - 1)) as u32);
+        }
+    }
+    true
+}
+
 pub(super) fn emit(
     g: &g::Geometry,
     sides: Option<&[u8]>,
@@ -83,21 +114,28 @@ pub(super) fn emit(
     budget.spend(sort_cost(n))?;
     let mut open = Vec::new();
     budget.reserve(&mut open, n)?;
-    open.extend(0..u32::try_from(n)?);
-    let key = |e: u32| {
-        let [a, b] = edge(g, e);
-        [a.min(b), a.max(b)]
-    };
-    open.sort_unstable_by_key(|&e| key(e));
-    let mut len = 0;
-    for i in 0..n {
-        let k = key(open[i]);
-        if (i == 0 || key(open[i - 1]) != k) && (i + 1 == n || key(open[i + 1]) != k) {
-            open[len] = open[i];
-            len += 1;
+    // Each undirected edge is identified by its two endpoint indices.
+    // Sort compact keys when both the key and temporary array fit. Equal
+    // endpoints are discarded as a group. Open edges are always restored
+    // to input order below, independent of ties in either sorting path.
+    if !packed_open_edges(g, &mut open, budget.bytes) {
+        open.extend(0..u32::try_from(n)?);
+        let key = |e: u32| {
+            let [a, b] = edge(g, e);
+            [a.min(b), a.max(b)]
+        };
+        open.sort_unstable_by_key(|&e| key(e));
+        let mut len = 0;
+        for i in 0..n {
+            let k = key(open[i]);
+            if (i == 0 || key(open[i - 1]) != k) && (i + 1 == n || key(open[i + 1]) != k) {
+                open[len] = open[i];
+                len += 1;
+            }
         }
+        open.truncate(len);
     }
-    open.truncate(len);
+    let len = open.len();
     budget.spend(sort_cost(len) + sort_cost(2 * len))?;
     open.sort_unstable();
     let mut ends = Vec::new();
@@ -265,6 +303,41 @@ mod tests {
             indices,
             extra: None,
         }
+    }
+
+    #[test]
+    fn packed_keys_match_scalar_boundary_with_duplicate_and_reversed_edges() {
+        let mut positions = Vec::new();
+        let mut indices = Vec::new();
+        for i in 0..64 {
+            let at = positions.len();
+            let x = i as f64;
+            positions.extend([[x, 0., 0.], [x, 0., 1.], [x + 1., 0., 0.]]);
+            indices.extend([at, at + 1, at + 2]);
+            if i % 2 == 0 {
+                indices.extend([at + 2, at + 1, at]);
+            }
+            if i % 3 == 0 {
+                indices.extend([at, at + 1, at + 2]);
+            }
+        }
+        let g = mesh(positions, indices);
+        let mut open = Vec::with_capacity(g.indices.len());
+        let bytes = g.indices.len() * size_of::<u64>() + size_of::<Vec<u64>>();
+        assert!(!packed_open_edges(&g, &mut open, bytes - 1));
+        assert!(open.is_empty());
+        assert!(packed_open_edges(&g, &mut open, bytes));
+        open.sort_unstable();
+        let key = |e| {
+            let [a, b] = edge(&g, e);
+            (a.min(b), a.max(b))
+        };
+        let all = 0..g.indices.len() as u32;
+        let expected = all.clone().filter(|&e| {
+            all.clone().filter(|&other| key(e) == key(other)).count() == 1
+        }).collect::<Vec<_>>();
+        assert!(!expected.is_empty());
+        assert_eq!(open, expected);
     }
 
     #[test]

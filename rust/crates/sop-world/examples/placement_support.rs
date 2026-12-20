@@ -144,12 +144,14 @@ fn main() -> Result<()> {
     let sources = Arc::new(ready(TileSources::fetch(&files))?);
     // Optional full-build replay. Digesting output is outside the timer.
     let mut args = args.peekable();
+    let land = args.next_if(|a| a == "--land").is_some();
     let chunks = args.next_if(|a| a == "--chunks").is_some();
+    anyhow::ensure!(!(land && chunks), "choose either land or chunk replay");
     let assets = args
         .next_if(|a| a == "--landmarks")
         .map(|_| Files(PathBuf::from(args.next().expect("public assets directory"))));
     let retries: Vec<Retry> = if args.next_if(|a| a == "--paths").is_some() {
-        anyhow::ensure!(!chunks, "choose either paths or chunk replay");
+        anyhow::ensure!(!chunks && !land, "choose paths or a mesh replay");
         let bytes = std::fs::read(args.next().expect("path report"))?;
         let paths: Vec<Retry> = serde_json::from_slice(&bytes)?;
         anyhow::ensure!(!paths.is_empty(), "empty path report");
@@ -207,6 +209,44 @@ fn main() -> Result<()> {
             || false,
         )?;
         let full_time = start.elapsed();
+        if land {
+            use sop_world::asset_hash::sha256;
+            use std::fmt::Write;
+            let mut manifest = String::new();
+            let bank = a
+                .land_use
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("{key} land: {e}"))?
+                .as_ref()
+                .expect("requested land");
+            for part in &bank.parts {
+                writeln!(
+                    manifest,
+                    "{} {:?} {:?} {:?} {:?} {}",
+                    part.layer,
+                    part.visibility,
+                    part.bounds.map(|axis| axis.map(f32::to_bits)),
+                    sha256(bytemuck::cast_slice(&part.vertices)),
+                    sha256(bytemuck::cast_slice(&part.indices)),
+                    part.retained_bytes()
+                )?;
+            }
+            let digest: String = sha256(manifest.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            println!(
+                "{key} {} {} {} {} {} {} {digest}",
+                full_time.as_micros(),
+                bank.stats.authored_polygons,
+                bank.stats.triangles,
+                bank.parts.len(),
+                a.cpu_budget_bytes,
+                bank.stats.work
+            );
+            passed += 1;
+            continue;
+        }
         if chunks {
             let mut manifest = String::new();
             use sop_world::asset_hash::sha256;
@@ -315,7 +355,7 @@ fn main() -> Result<()> {
         );
         passed += 1;
     }
-    if chunks {
+    if chunks || land {
         anyhow::ensure!(passed > 0, "no input tiles");
         return Ok(());
     }

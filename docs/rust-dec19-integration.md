@@ -16,6 +16,112 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R12 terrain and land-use preparation, 20 December
+
+### What blocks relocation
+
+In the R11 Wilsonova capture a 767 ms relocation hold included a 704 ms
+build of 65_50. The 651 ms request for three tiles ran two jobs together
+before starting the third. Cutting dispatch time alone will not solve this.
+
+In eight cold tile profiles, land-use meshes took 992 ms across all full
+builds. Remote builds still need the same collision and walking queries.
+The full path now queries the ground index before constructing the polygon
+mask. The first ground chunk still validates all authored polygons. Subsequent
+chunks skip mask construction when there are zero ground candidates.
+The index and its cancellation and work checks remain active.
+
+Run the placement_support example with --land or --chunks, followed by
+--landmarks R11_PUBLIC and the 50 tiles in r11ids.txt. Each comparison
+used the R8 map and R11 models, original, new, new, original. Times exclude
+fetch, neighbour asset input gathering and digest calculation.
+
+The four land trials took 17.581, 17.358, 17.352 and 17.564 seconds.
+Land-use preparation alone averaged 3.505 seconds before and 3.284 after.
+All 50 digests matched across 5,548 polygons, 6,212,130 triangles and
+5,296 output parts, including order, visibility, bounds, vertex and index
+bytes and retained sizes. The work counter dropped from 1,470,421,462 to
+1,356,944,591. Temporary phase timers were removed from the game build.
+
+### Rejected terrain trial
+
+The row filter rejected terrace outlines outside the horizontal query
+row. All 50 mesh digests matched, but with the land change already
+included, total time was 17.367 and 17.341 seconds versus 17.575 and
+17.476 before both. There was no clear gain over land alone. The extra
+index is omitted. The first compile missed the raised kerb constructor.
+It was corrected before measurement. See the rowtrial12 files locally.
+
+
+### Packed terrain edges
+
+The terrain seam builder now sorts 64-bit keys containing two vertex
+indices and the original corner. It keeps the old comparator for small
+meshes, large indices and constrained scratch space. Temporary keys
+are dropped before gathering the open edge endpoints.
+
+The paired 50-tile chunk trials took 17.579, 17.266, 17.340 and 17.557 s
+in the same order as above. Combined mean preparation fell from 17.568 to
+17.303 s (1.5%). The reference included temporary phase timers. Treat
+this as an offline estimate. Forty tile means fell, ten rose. The largest
+increase was 14.62 ms at 69_50. The 69_52 and 65_50 means fell 18.78
+and 8.74 ms. All chunk digests matched across 16,503,222 corners,
+4,562,296 vertices and 11,689 chunks. The sum of CPU sizes was
+1,302,634,443 bytes, not a simultaneous memory measurement.
+
+### Release checks
+
+The packaged launcher ran with audio and exited with code zero. Captures
+in verify12 show the repaired road from above and beside the wall.
+The nearby bicycle still sits at an odd angle and the street label
+shows a question mark. This smoke run overlapped compilation and is
+excluded from timing.
+
+All 23 focused release tests passed with landmark-assets (seam edges,
+land use, ground subdivision, stairs and landmark cuts). This was a
+filtered test run. The wider survey and fixture failures recorded in
+R11 are still open.
+
+### Wilsonova direct resume
+
+Four fresh processes used the R12 launch arguments, R8 data and banks,
+R11 models, a private copy of hand:1797726927829, 1920×1080 High,
+audio, CPU diagnostics and population time 1797726927829. The game lock
+serialized these trials after compilation. All exited normally. This
+uses --resume, unlike the earlier in-game load. Times in seconds are
+on the game trace clock through physics step 180 in scene 2. Crowd
+wait sums intervals ending with actual_source_crowd_place.
+
+| Trial | Step 60 | Step 180 | Crowd wait | Frame p95 / max ms | Peak working set MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| resume11a | 22.799 | 24.968 | 2.986 | 18.83 / 83.81 | 1435 |
+| resume12a | 22.483 | 24.651 | 2.936 | 23.49 / 84.55 | 1450 |
+| resume12b | 22.063 | 24.214 | 2.869 | 17.82 / 43.02 | 1457 |
+| resume11b | 22.491 | 24.642 | 3.003 | 17.63 / 135.61 | 1459 |
+
+The same 43 tile builds and 11 recorded choices matched in all four
+traces, including serials, stations, bounds, phases, residency and
+draw counts. The GPU allocator peaked at 867 MiB in every sample set.
+The seven missing in-game pedestrian tiles took a summed 2.354 s vs
+2.305 s of job time, including parallel work. Mean sampled crowd
+wait fell 92 ms (3.1%) and mean step 60 was 372 ms earlier. With two
+trials each, overlapping step 180 times and a worse p95 on resume12a,
+there is no reliable general frame-time win. R8 remains available.
+
+In every run 62_59 and 58_64 started during the first people hold
+before 64_62 and 64_63. During the second, 65_63 started 29–39 ms
+in and the requested 64_61 started 499–552 ms in. Trace the demand
+owner and capture priority before changing scheduling. Timing alone
+cannot establish that any of these jobs is optional. See resume12.mjs,
+summary12.mjs, dispatch12.cjs and the four local trace.json files in r2-check.
+
+The final release example reproduced all 50 land digests, 49 grid
+comparisons and one fallback. On 51 recorded paths it prepared 61
+requests with 77,574 tile-local probes and 215 fence hits. The first
+invocation passed --paths before --landmarks and failed parsing a
+tile ID (r12paths.err). The corrected run is r12route.txt. These
+offline checks do not cover the full live roster or train transfers.
+
 ## R11 pedestrian queries and landmark geometry, 20 December
 
 ### Inputs and remaining refusals

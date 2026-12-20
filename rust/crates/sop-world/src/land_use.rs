@@ -512,7 +512,7 @@ pub fn prepare(
         meter.work(polys.len() as u64)?;
         meter.stats.authored_polygons += polys.len();
         let mut output = Mesh::default();
-        for ((ground, index), &policy) in meshes.iter().zip(&indices).zip(&policies) {
+        for (ordinal, ((ground, index), &policy)) in meshes.iter().zip(&indices).zip(&policies).enumerate() {
             let mut nearby = Vec::new();
             for p in polys {
                 ensure!(
@@ -523,6 +523,16 @@ pub fn prepare(
                     fixed + prepared.heap_bytes() + mesh_bytes(&output) + 12 * 1024 * 1024,
                 )?;
                 let b = bounds(p.iter().flatten().copied());
+                let mut work = 0;
+                index.query(b, &mut nearby, &mut work, cancel)?;
+                meter.work(work)?;
+                // Validate every polygon on the first ground chunk, even
+                // outside the tile. On subsequent chunks the same polygon
+                // cannot emit triangles without a ground candidate. Keep
+                // the original chunk/polygon order for every intersection.
+                if ordinal != 0 && nearby.is_empty() {
+                    continue;
+                }
                 let (mut authored, scans) = crate::bounded::physics::coverage(
                     std::iter::once(p),
                     &[],
@@ -531,9 +541,6 @@ pub fn prepare(
                     Some(b),
                 ).with_context(||format!("land {} coverage, remaining work {}",spec.name,meter.left()))?;
                 meter.work(scans)?;
-                let mut work = 0;
-                index.query(b, &mut nearby, &mut work, cancel)?;
-                meter.work(work)?;
                 let scratch=fixed+nearby.capacity()*size_of::<u32>()+9*1024*1024;
                 meter.phase(scratch+prepared.heap_bytes()+mesh_bytes(&output)+nearby.len()*size_of::<[[f64;3];3]>())?;
                 let mut candidates = Vec::new();
