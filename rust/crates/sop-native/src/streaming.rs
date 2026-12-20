@@ -1880,6 +1880,25 @@ impl Streaming {
                 // A missing row differs from an optional row displaced by ranking.
                 let trace_scatter = self.scatter_pending
                     && tracing::enabled!(target: "sop_native::scatter", tracing::Level::DEBUG);
+                // Placement can finish before the next residency pass. Preserve
+                // the reason for bulk releases even after the scatter flag clears.
+                if tracing::enabled!(target: "sop_native::residency", tracing::Level::DEBUG) {
+                    let omitted = self.cache.residents().filter(|r| r.payload.is_some()
+                        && !demand.iter().any(|d| d.tile == r.ticket.tile)).count();
+                    if omitted > 0 {
+                        let counts = self.cache.counts();
+                        tracing::debug!(target:"sop_native::residency",
+                            revision=self.navigation.revision(), scatter=self.scatter_pending,
+                            ready=counts.collision_ready, wanted=counts.wanted, omitted,
+                            rows=demand.len(), capacity=demand.capacity(), slots=self.cache.tile_limit(),
+                            cpu=counts.cpu_bytes, headroom=self.cache.cpu_headroom(),
+                            needs_room, cpu_blocked, parking_pressure, density_ready, cold_support,
+                            pressure=self.memory.pressure(), actor_wait=self.actor_gpu_waiting(),
+                            upgrade_wait=self.required_source_cpu_wait(), cpu_needed,
+                            worker_priority=self.worker_pool.priority(), donor_room=self.donor_room(),
+                            expansion=self.memory.auto_expansion(), "paid worlds omitted");
+                    }
+                }
                 if trace_scatter {
                     for r in self.cache.residents().filter(|r| !demand.iter().any(|d| d.tile == r.ticket.tile)) {
                         tracing::debug!(target:"sop_native::scatter", ticket=?r.ticket, state=?r.readiness,

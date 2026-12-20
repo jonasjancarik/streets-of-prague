@@ -77,6 +77,8 @@
 - [x] R30 verified the seam filter on all 50 land and render chunk digests.
 - [x] R31 measured bounded worker handoff on four completed train routes.
 - [ ] Investigate R31 tick 342 differences, 3927-edge graph and missed fare click.
+- [x] R32 reconstructed 61 weighted choices across four held graph captures.
+- [ ] Reproduce the 34-tile handoff under residency logging. Verify stable publication against Source order.
 - [ ] Keep R26 disabled pending exact replay, pressure and cancellation checks.
 - [ ] Exercise live land promotion and repeat complete routes before enabling.
 - [ ] Isolate the first pose and draw difference between unchanged R20

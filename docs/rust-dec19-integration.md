@@ -16,6 +16,50 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R32 transfer graph reconstruction, 20 December
+
+Diagnostic build only. Use R31 for play. R32 adds a debug event on the
+sop_native::residency target for paid payloads absent from the incoming
+demand, even after scatter ends. An omission is measured before reconcile.
+It is not proof of eviction or of memory pressure.
+
+R31 reanalysis (report32.cjs) found all four completed routes used 5978
+walking edges at tick 330 and reached 78290 session draws at scatter end.
+At 342 the fastest run full31on2 had 34/49 collision tiles and 45 held
+actors vs 48/49 and 25 held in each other run. The smaller graph observed
+at 354 therefore follows an already divergent movement step. The earlier
+logs do not identify the cause of the 34-tile state.
+
+Two locked short32.mjs runs used version 32, clear weather, separate
+profiles and SOP_SCATTER_WINDOW=1. Both reached 366 and exited cleanly.
+First holds were 22.320 and 21.967 seconds. After scatter both requested
+49 rows and reported no pressure. A omitted 16 paid worlds at revision
+97 and B omitted 22 at revision 90. Neither reproduced the 34-tile case.
+At tick 342 both had 48 ready tiles and 25 held actors. Poses matched at
+342 and 354. By 366 sixteen poses differed despite 88486 draws each.
+
+Run node scripts/rust-transfer-order.mjs DATA RUN_A RUN_B with the R8
+survey and r2-check/short32a and short32b. Also checked short24a and
+short24b, and all four cross-pairs. The fixture requires navigation.jsonl,
+trace.json and native.log. Use the held revision from relocation samples.
+Sampling the last snapshot for a tick can include later retirements.
+An initial replay using tick alone found only 4403 of 5025 edges in R24.
+
+At tick 354 these four captures share 47 tiles and 5025 walking edges.
+The replay keeps the surviving 3548-edge prefix as a weight only. It
+reconstructs the 1477 later edges from survey paths, continuous ownership
+and observed installation order. All 61 draws into that suffix selected
+the recorded street at the recorded index. First R32 difference was slot
+1035 at the same draw, indices 4099 and 4086. Both streets are in 63_56.
+The earlier part of the graph is outside this replay's verification.
+
+In R32, 14/14 shared actor and draw pairs in this suffix picked different
+streets. R24 differed on 2/16. Sorting the suffix by edge ID eliminated
+those differences offline, including across all four cross-pairs. It
+changes the original mapping for some draws. Do not enable it in live
+play without checking actor outcomes, saves and Source ordering. No
+frame-time or stall improvement is claimed for this diagnostic build.
+
 ## R31 pedestrian handoff, 20 December
 
 Local Windows experiment. Keep R8 and R11 next to R31. play.cmd uses
