@@ -16,6 +16,40 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R40 temporary station workaround, 20 December
+
+Launch R40 with play.cmd. Keep the R8 and R11 sibling folders and their
+asset inventories. The trial land cache and parking override are off.
+R40 uses its own profile. No changes to the TypeScript or browser builds.
+
+Native train and metro exits still require actual safe walker placement,
+tracked finite pavement height, traffic and service reset and camera reset.
+Skip the mass destination pedestrian relocation. Leave existing people
+with their owners. Use the normal supported poses and city-life passes.
+For 1800 simulation steps after each exit, drop an unfinished ambient
+placement if its cursor yields for missing ground before committing.
+The old person stays in place. A later update can choose another spot.
+An explicit full scatter clears this grace period. Hospital and arrest
+arrivals keep their regular path. The population may be sparse and RNG
+and later actor identities can change. No guarantee of identical replay.
+A blocked floor, real services or subsequent ordinary updates can still
+cause waits. This temporary workaround supersedes the R38 trial for play.
+
+Preserve the train39 failure. Skipping the initial pass alone left
+an ordinary retry pending at tick 425. The next metro interaction
+returned "city Source phase is preparing" and the process exited 0.
+The R40 check used full38.mjs 40 train40 and verify40.cjs train40.
+A single locked scripted DX12 run, 960x640 High, real Rapier, clear,
+muted and fresh profile, reached Praha hlavní nádraží and Muzeum.
+Fare 46, traffic released 39 at each exit, tracked walker heights
+30.02 and 31.86 m, 170 and 495 unheld pedestrian poses respectively.
+Walked 6.90 m and exited 0. Only recorded arrival hold was pavement.
+First presented tick 330 to first presented 342 took 6.092 s versus
+27.693 and 26.801 s in the earlier full38offA and full38off2 controls.
+The scripted route through tick 1214 took 35.175 s including captures.
+No long recovery, 1080p, audio or bridge-view qualification here.
+Defer additional transfer experiments. Continue Plan 043 outside rail.
+
 ## R38 parking and pedestrian handoff, 20 December
 
 Archived trial. R39 supersedes this work for play. The environment

@@ -83,6 +83,7 @@
 - [x] R36 scoped the local land bank, budgeted reads and verified live fallback.
 - [ ] R36 first hold improved, route did not. Resolve roster differences, verify pressure and cancellation, and investigate repeated builds.
 - [x] R37 compared 34 verified land records with ordinary builds, including funded collision lookahead. Keep 59_61 excluded pending tunnel-depth diagnosis.
+- [x] R40 skipped mass ambient relocation on train and metro exit. Verified both arrivals and walking. Defer transfer optimization and continue non-rail Plan 043 work.
 - [x] R38 confirmed the 384 MiB parking reservation at handoff. Keep the smaller-loan trial disabled. Defer deeper transfer work.
 - [ ] Reproduce short37on's transient pressure with residency logging. Trace 69 to 34 to 49 wanted rows and preserve required support within budget. Check stable publication against Source order.
 - [ ] Keep R26 disabled pending exact replay, pressure and cancellation checks.

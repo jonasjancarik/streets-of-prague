@@ -124,6 +124,7 @@ pub struct Arrival {
     pub crowd: Option<crate::native_crowd::arrival::Receipt>,
     pub traffic_released: usize,
     source_scatter:bool,
+    pub(crate) station_arrival: bool,
     search: sop_world::placement::ArrivalSearch,
 }
 impl Arrival {
@@ -149,6 +150,7 @@ impl Arrival {
             crowd: None,
             traffic_released: 0,
             source_scatter:false,
+            station_arrival: false,
             search: sop_world::placement::ArrivalSearch::new(target),
         }
     }
@@ -345,6 +347,16 @@ pub fn step_with_density<F:Density+?Sized>(
     if !at.began {ensure!(crowd.preflight_arrival(&nav.walk)? && traffic.preflight_arrival_release()?,"Metro pending population changed during hold");}
     if !place(at,hold,game,ground)?{return Ok(false);}
     if crowd.source_population_enabled(){
+        // Temporary native train workaround. The player has a verified
+        // pavement and the usual service reset still runs exactly once.
+        // Leave ambient walkers in place for ordinary city-life updates.
+        // Do not start a destination pass or retain a delayed pass.
+        if at.station_arrival && !at.source_scatter {
+            at.traffic_released = release_and_reset(traffic, game)?;
+            crowd.station_handoff(ground)?;
+            game.camera.fresh = true;
+            return Ok(true);
+        }
         if !at.source_scatter {
             let centre=[game.walker.x,game.walker.y];
             let scope = Neighbourhood { nav, index, coverage, district };

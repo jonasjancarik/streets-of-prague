@@ -40,6 +40,10 @@ pub fn step_with_services(state:&mut State,game:&mut Game,nav:&Navigation,covera
         .arrival
         .as_mut()
         .context("Metro arrival request absent")?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        at.station_arrival = true;
+    }
     let ready = native_onfoot_arrival::step_with_density(
         at,
         &mut state.hold,

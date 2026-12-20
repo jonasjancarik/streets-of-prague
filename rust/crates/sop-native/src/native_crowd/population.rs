@@ -13,13 +13,14 @@ pub(super) struct State {
     pub needed: Option<[[f64; 2]; 2]>,
     pub wanted: usize,
     pub passes: u64,
+    station_recovery_until: u64,
     topology: Option<Arc<crowd::PopulationTopology>>,
 }
 struct Choice { cursor: SpawnAtCursor, relocate: bool }
 impl State {
     pub fn new(settings: Settings) -> Self {
         Self { settings, wardrobe:Default::default(), constructed: 0, initialized: false, pass: None, choice: None, action:None,
-            needed: None, wanted: 0, passes: 0, topology: None }
+            needed: None, wanted: 0, passes: 0, station_recovery_until: 0, topology: None }
     }
 }
 impl NativeCrowd {
@@ -37,6 +38,15 @@ impl NativeCrowd {
             return Err(NetworkError::Invalid("Source Crowd constructor already started"));
         }
         state.topology = Some(topology); Ok(())
+    }
+    pub(crate) fn station_handoff(&mut self, world: &impl Ground) -> Result<(), NetworkError> {
+        self.source_empty_scatter(world)?;
+        if let Some(state) = self.source_population.as_mut() {
+            // Let the normal city-life passes refill the street from resident
+            // ground for 30 simulation seconds after a train or metro exit.
+            state.station_recovery_until = self.steps.saturating_add(30 * 60);
+        }
+        Ok(())
     }
     pub(crate) fn source_empty_scatter(&mut self,world:&impl Ground)->Result<(),NetworkError>{let s=self.source_population.as_mut().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;if s.pass.is_some()||s.choice.is_some()||s.action.is_some(){return Err(NetworkError::Invalid("Source empty scatter phase"));}s.initialized=true;s.wanted=self.core.people().len();self.prepared=false;self.prepare_frame(world)?;self.refresh(world)?;Ok(())}
     #[cfg(not(target_arch="wasm32"))]
@@ -106,6 +116,9 @@ impl NativeCrowd {
         // Destination arrivals can scatter before the ordinary frame sync.
         // Match the sampler's live walk graph before selecting any people.
         // Suspended passes retain their original index and RNG position.
+        if !only_far && let Some(state) = self.source_population.as_mut() {
+            state.station_recovery_until = 0;
+        }
         self.sync_graph(graph, revision)?;
         let pass = Pass::new(graph, &self.core, sampler, want, only_far, centre)?;
         self.begin_source_scatter(pass, want)
@@ -285,6 +298,14 @@ impl NativeCrowd {
         };
         if trace { tracing::trace!(target:"sop_native::placement","retry end"); }
         if let SpawnProgress::Support(bounds) = progress? {
+            // Support yields before the cursor commits a move or a birth.
+            // Keep the original actor, discard only this unfinished choice
+            // and let a later maintenance pass try again. Never fake a floor.
+            if self.steps < state.station_recovery_until && state.pass.is_some() {
+                state.choice = None;
+                state.needed = None;
+                return Ok(true);
+            }
             state.needed = Some(bounds); return Ok(false);
         }
         if !choice.relocate {
