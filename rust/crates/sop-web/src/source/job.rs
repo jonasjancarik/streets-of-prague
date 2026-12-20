@@ -224,6 +224,7 @@ impl SourceJob {
                     }
                     ensure!(!cancelled(), "Source job cancelled");
                     let tile = bytes
+                        .with_optional_overlay()
                         .with_source_ground()
                         .with_worker_budget(recipe)
                         .build_with_sources_and_coverage_and_bins_and_physics(

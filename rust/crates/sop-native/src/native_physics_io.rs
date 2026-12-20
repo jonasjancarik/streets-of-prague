@@ -16,11 +16,9 @@ use winit::event_loop::EventLoopProxy;
 fn input_limit(path: &str) -> usize {
     use sop_world::{passages, tile_job::physics_budget};
     match path {
-        "traffic-signs.json" => sop_world::sign_placement::raw::ReaderLimits::default().raw_bytes,
         p if p.starts_with("tiles/") && p.ends_with(".passages.bin.gz") => passages::PACKED_LIMIT,
         p if p.starts_with("tiles/") && p.ends_with(".passages.json.gz") => passages::ENCODED_LIMIT,
-        p if p.starts_with("tiles/") && p.ends_with(".json") => physics_budget::METADATA,
-        _ => physics_budget::READ_BYTES,
+        _ => physics_budget::source_input_limit(path),
     }
 }
 

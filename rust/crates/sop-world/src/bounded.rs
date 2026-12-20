@@ -739,7 +739,13 @@ impl World {
                 let held=held_for(capture.as_deref().map_or(0,|c|if spacing.is_some(){c.observed_stats().retained_bytes}else{c.construction_limit_bytes()}))?;
                 world.physical_wall_cuts=physical_cuts;
                 let remaining=budget.phase_limit.checked_sub(held).and_then(|n|n.checked_sub(world.physical_wall_cuts.bytes())).context("ground actual remaining worker")?;
-                let picture=if let Some(spacing)=spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
+                // Support-only donors have neither a display consumer nor an
+                // IR collector. Keep the physical terrain, kerb and road queries
+                // but never allocate a throwaway display lattice or witness.
+                let support_only = render_parts.as_ref().is_some_and(|p| p.is_support_only());
+                let picture=if support_only && capture.is_none() {
+                    physics::GroundPicture::None { bytes: remaining }
+                } else if let Some(spacing)=spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
                 let physical=if spacing.is_some(){None}else{capture.as_deref_mut()};
                 let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,surfaces.render_ground_witness&&render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested())?;
                 world.wall_cuts=std::mem::take(&mut ground.wall_cuts);

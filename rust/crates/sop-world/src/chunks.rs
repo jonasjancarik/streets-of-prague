@@ -57,16 +57,17 @@ pub fn bounds_visible(bounds: [[f32; 3]; 2], matrix: glam::Mat4) -> bool {
     false
 }
 pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
-    partition_inner(mesh, cell, true)
+    partition_inner(mesh, cell, true, MAX_CHUNK_TRIANGLES, None)
 }
 /// Captured component storage preserves every attribute bit, including signed
 /// zero. The public/default partition keeps its historical zero normalization.
+#[cfg(test)]
 pub(crate) fn partition_exact(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
-    partition_inner(mesh, cell, false)
+    partition_inner(mesh, cell, false, MAX_CHUNK_TRIANGLES, None)
 }
 type GroupKey=(crate::Visibility,bool,crate::MaterialFamily,i32,i32);
 mod preparation;
-pub(crate) use preparation::preparation_bound;
+pub(crate) use preparation::{preparation_bound, reduced_bound};
 fn visit_groups(mesh:&Mesh,cell:f32,mut visit:impl FnMut(GroupKey,usize)->Result<()>)->Result<()>{
     mesh.validate_materials()?;
     crate::render_roles::validate(&mesh.render_roles, mesh.vertices.len())?;
@@ -144,9 +145,19 @@ fn visit_groups(mesh:&Mesh,cell:f32,mut visit:impl FnMut(GroupKey,usize)->Result
     }
     Ok(())
 }
-fn partition_inner(mesh: &Mesh, cell: f32, normalize_zero: bool) -> Result<Vec<Chunk>> {
+pub(crate) fn partition_limited(mesh: &Mesh, cell: f32, batch: usize, cancel: Option<&dyn Fn() -> bool>) -> Result<Vec<Chunk>> {
+    partition_inner(mesh, cell, false, batch, cancel)
+}
+fn partition_inner(mesh: &Mesh, cell: f32, normalize_zero: bool, batch_size: usize, cancel: Option<&dyn Fn() -> bool>) -> Result<Vec<Chunk>> {
+    ensure!((1..=MAX_CHUNK_TRIANGLES).contains(&batch_size), "invalid chunk batch");
     let mut groups=BTreeMap::<GroupKey,Vec<usize>>::new();
-    visit_groups(mesh,cell,|key,first|{groups.entry(key).or_default().push(first);Ok(())})?;
+    visit_groups(mesh,cell,|key,first|{
+        if first.is_multiple_of(3072) {
+            ensure!(!cancel.is_some_and(|f| f()), "partition grouping cancelled");
+        }
+        groups.entry(key).or_default().push(first);
+        Ok(())
+    })?;
     crate::streaming::checked_bytes([
         mesh.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>()
     ])?;
@@ -154,10 +165,11 @@ fn partition_inner(mesh: &Mesh, cell: f32, normalize_zero: bool) -> Result<Vec<C
     for ((visibility, double_sided, material, _, _), group) in groups {
         let mut start = 0;
         while start < group.len() {
+            ensure!(!cancel.is_some_and(|f| f()), "partition batch cancelled");
             let role = crate::render_roles::at(&mesh.render_roles, group[start]);
             let mut end = start + 1;
             while end < group.len()
-                && end - start < MAX_CHUNK_TRIANGLES
+                && end - start < batch_size
                 && crate::render_roles::at(&mesh.render_roles, group[end]) == role
             {
                 end += 1;

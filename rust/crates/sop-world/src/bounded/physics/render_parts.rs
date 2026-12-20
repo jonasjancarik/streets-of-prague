@@ -100,7 +100,7 @@ impl RenderParts {
                 .context("ground border after road junctions")?;
             border::append(&mut mesh, bounds, available, cancel)?;
         }
-        self.stage(mesh,scope,profile,cancel)
+        self.stage_component(mesh,scope,profile,cancel,true)
     }
     pub(crate) fn retained_bytes(&self) -> usize {
         self.bore_witness.retained_bytes()+self.chunks.capacity() * std::mem::size_of::<crate::chunks::Chunk>()
@@ -111,15 +111,22 @@ impl RenderParts {
                 .sum::<usize>()
     }
     pub(crate) fn stage(&mut self, mesh: Mesh, scope:StageScope,profile:crate::ground_work::Profile,cancel:Option<&dyn Fn()->bool>) -> Result<()> {
+        self.stage_component(mesh,scope,profile,cancel,false)
+    }
+    fn stage_component(&mut self, mesh: Mesh, scope: StageScope, profile: crate::ground_work::Profile,
+        cancel: Option<&dyn Fn()->bool>, allow_split: bool) -> Result<()> {
         ensure!(!cancel.is_some_and(|f|f()),"R1 component staging cancelled");
         // A staged component is moved into partitioning. There is no second
         // raw append buffer. Pay its actual capacity and all live siblings,
         // then require the structural partition quote before any allocation.
-        if profile == crate::ground_work::Profile::Shared {
-            ensure!(mesh.vertices.len() <= 262_144,
-                "R1 component raw corner limit: role={:?} corners={} capacity={} bound=262144",
-                mesh.render_roles.first().map(|r|r.role),mesh.vertices.len(),mesh.vertices.capacity());
-        } else {
+        // Keep the browser's 16 MiB display allocation limit. Larger than
+        // legacy components also pay the actual backing stores and all
+        // retained chunks inside the remaining worker loan.
+        if profile == crate::ground_work::Profile::Shared && mesh.vertices.len() > 262_144 {
+            ensure!(mesh.vertices.capacity() <= (16 * 1024 * 1024) / std::mem::size_of::<crate::Vertex>(),
+                "R1 shared component exceeds display allocation");
+        }
+        if profile != crate::ground_work::Profile::Shared || mesh.vertices.len() > 262_144 {
             self.check_raw_owner(&mesh, scope.child()?)?;
         }
         let processed_corners = self
@@ -133,7 +140,7 @@ impl RenderParts {
         if self.support_only {
             ensure!(scope.held()?.checked_add(crate::pavement_laying::mesh_bytes(&mesh)).is_some_and(|n|n<=scope.limit),"support component actual worker overlap");
             drop(mesh); // No renderer consumer, Chunk allocation or publication.
-        }else{self.partition(mesh, scope.child()?,Some(scope),profile,cancel)?;}
+        }else{self.partition(mesh, scope.child()?,Some(scope),profile,cancel,allow_split)?;}
         self.processed_corners=processed_corners;
         Ok(())
     }
@@ -147,7 +154,7 @@ impl RenderParts {
             mesh.vertices.len());
         Ok(())
     }
-    fn partition(&mut self, mesh: Mesh, budget: usize,scope:Option<StageScope>,profile:crate::ground_work::Profile,cancel:Option<&dyn Fn()->bool>) -> Result<()> {
+    fn partition(&mut self, mesh: Mesh, budget: usize,scope:Option<StageScope>,profile:crate::ground_work::Profile,cancel:Option<&dyn Fn()->bool>,allow_split:bool) -> Result<()> {
         // After f64/clip scratch is gone, reuse its two32MiB categories beside
         // the existing64MiB publication category, inside the SAME336MiB recipe.
         // Conservative full-corner/group/index/lookup overlap preflight.
@@ -158,7 +165,7 @@ impl RenderParts {
         // Shared keeps the legacy bound whenever fragmented input makes it less.
         // Validation/cancellation/layout errors propagate, never become a quote.
         let quote=crate::chunks::preparation_bound(&mesh,64.,cancel)?;
-        let partition_bytes=legacy.min(quote.bytes);
+        let partition_bytes=if mesh.vertices.len() > 262_144 { quote.bytes } else { legacy.min(quote.bytes) };
         #[cfg(not(target_arch="wasm32"))]
         let partition_bytes=if profile==crate::ground_work::Profile::NativeFullCityCache49{
             if std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some(){eprintln!("Source partition native role={:?} corners={} vertex_capacity={} input={} retained_parts={} caller_held={:?} child_limit={budget} group_runs={} joint_runs={} chunks={} bound={}",mesh.render_roles.first().map(|r|r.role),mesh.vertices.len(),mesh.vertices.capacity(),crate::pavement_laying::mesh_bytes(&mesh),self.retained_bytes(),scope.map(StageScope::held).transpose()?,quote.group_runs,quote.joint_runs,quote.chunk_bound,quote.bytes);}
@@ -167,16 +174,32 @@ impl RenderParts {
             if std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some(){eprintln!("Source partition shared role={:?} corners={} input={} retained_parts={} child_limit={budget} legacy={legacy} structural={} chosen={partition_bytes} group_runs={} joint_runs={} chunks={}",mesh.render_roles.first().map(|r|r.role),mesh.vertices.len(),crate::pavement_laying::mesh_bytes(&mesh),self.retained_bytes(),quote.bytes,quote.group_runs,quote.joint_runs,quote.chunk_bound);}
             partition_bytes
         };
-        let next = self
+        let owners = self
             .retained_bytes()
             .checked_add(self.chunks.capacity() * std::mem::size_of::<crate::chunks::Chunk>())
             .context("R1 staged record growth overflow")?
             .checked_add(crate::pavement_laying::mesh_bytes(&mesh))
-            .context("R1 component actual input owner overflow")?
-            .checked_add(partition_bytes)
+            .context("R1 component actual input owner overflow")?;
+        // Clipped display components can trade extra draw chunks for lower
+        // scratch. Collision, direct tunnel and final publication stay exact.
+        let mut batch = crate::chunks::MAX_CHUNK_TRIANGLES;
+        let mut selected = partition_bytes;
+        if allow_split && selected > budget.saturating_sub(owners) {
+            for smaller in [4096, 2048, 1024] {
+                let cost = crate::chunks::reduced_bound(&mesh, &quote, smaller)?;
+                if cost < selected {
+                    batch = smaller;
+                    selected = cost;
+                }
+                if selected <= budget.saturating_sub(owners) { break; }
+            }
+        }
+        let next = owners.checked_add(selected)
             .context("R1 component partition overflow")?;
         ensure!(next <= budget,"R1 staged partition budget: role={:?} corners={} vertex_capacity={} input={} retained_parts={} need={next} child_limit={budget} caller={scope:?} caller_held={:?}",mesh.render_roles.first().map(|r|r.role),mesh.vertices.len(),mesh.vertices.capacity(),crate::pavement_laying::mesh_bytes(&mesh),self.retained_bytes(),scope.map(StageScope::held).transpose()?);
         if let Some(scope)=scope{let whole=scope.held()?.checked_add(next).context("Source complete stage overlap overflow")?;ensure!(whole<=scope.limit,"Source complete stage exceeds actual worker: {whole}/{}",scope.limit);}
+        let mut chunks = crate::chunks::partition_limited(&mesh, 64., batch, cancel)?;
+        ensure!(!cancel.is_some_and(|f| f()), "partition publication cancelled");
         #[cfg(test)]
         self.reference.append(Mesh {
             vertices: mesh.vertices.clone(),
@@ -206,18 +229,16 @@ impl RenderParts {
                 })
                 .collect(),
         });
-        let mut chunks = crate::chunks::partition_exact(&mesh, 64.)?;
         #[cfg(test)]
         prove_attributes(&mesh, &chunks);
         // Mesh and temporary grouping/lookup storage are actually gone before
         // the next source component is partitioned.
         drop(mesh);
         self.chunks.try_reserve_exact(chunks.len())?;
+        let incoming = crate::streaming::checked_bytes(chunks.iter().map(crate::chunks::Chunk::retained_bytes))?;
+        ensure!(self.retained_bytes().checked_add(incoming).is_some_and(|n| n <= 64 * 1024 * 1024),
+            "R1 retained partition budget");
         self.chunks.append(&mut chunks);
-        ensure!(
-            self.retained_bytes() <= 64 * 1024 * 1024,
-            "R1 retained partition budget"
-        );
         Ok(())
     }
     pub(crate) fn finish(
@@ -249,7 +270,7 @@ impl RenderParts {
                 "R1 processed render triangle limit"
             );
         }
-        self.partition(mesh, budget,None,profile,cancel)?;
+        self.partition(mesh, budget,None,profile,cancel,false)?;
         #[cfg(test)]
         {
             let reference = crate::chunks::partition_exact(&self.reference, 64.)?;
@@ -387,7 +408,7 @@ mod admission_tests{
         Ok(())
     }
     #[test]
-    fn dense_native_component_uses_worker_bytes_and_keeps_shared_gate() -> Result<()> {
+    fn dense_native_component_uses_worker_bytes() -> Result<()> {
         use crate::ground_work::Profile::{NativeFullCityCache49 as Native,Shared};
         let n=780_000;
         assert!(n>raw_vertex_limit(Native));
@@ -407,7 +428,54 @@ mod admission_tests{
         // Retained output must reduce the next component's budget.
         assert!(stage.stage(mesh(n),caller,Native,None).is_err());
         assert_eq!(stage.processed_corners,n);
-        assert!(RenderParts::default().stage(mesh(262_851),caller,Shared,None).is_err());
+        assert!(RenderParts::default().stage(mesh(n),caller,Shared,None).is_err());
+        Ok(())
+    }
+    #[test]
+    fn clipped_batches_fit_both_profiles_or_fail_atomically() -> Result<()> {
+        use crate::ground_work::Profile::{NativeFullCityCache49, Shared};
+        let n = 262_851;
+        let m = mesh(n);
+        let full = crate::chunks::preparation_bound(&m,64.,None)?;
+        let reduced = crate::chunks::reduced_bound(&m,&full,1024)?;
+        assert!(reduced < full.bytes);
+        let required = reduced + crate::pavement_laying::mesh_bytes(&m);
+        for profile in [Shared, NativeFullCityCache49] {
+            let mut parts = RenderParts::default();
+            assert!(parts.stage_visible(mesh(n),None,scope(required-1),profile,None).is_err());
+            assert!(parts.chunks.is_empty());
+            assert_eq!(parts.processed_corners,0);
+            let calls = std::cell::Cell::new(0);
+            let cancel = || { calls.set(calls.get()+1); calls.get() > n/3 + 100 };
+            assert!(parts.stage_visible(mesh(n),None,scope(required),profile,Some(&cancel)).is_err());
+            assert!(parts.chunks.is_empty());
+            assert_eq!(parts.processed_corners,0);
+            assert!(parts.reference.vertices.is_empty());
+            parts.stage_visible(mesh(n),None,scope(required),profile,None)?;
+            assert_eq!(parts.processed_corners,n);
+            assert!(parts.chunks.iter().all(|c| c.indices.len() <= 3072));
+            assert_eq!(parts.chunks.iter().map(|c| c.indices.len()).sum::<usize>(),n);
+        }
+        Ok(())
+    }
+    #[test]
+    fn dense_shared_component_pays_peak_before_publication() -> Result<()> {
+        use crate::ground_work::Profile::Shared;
+        let n = 262_851;
+        let m = mesh(n);
+        let required = crate::chunks::preparation_bound(&m,64.,None)?.bytes
+            + crate::pavement_laying::mesh_bytes(&m);
+        let mut stage = RenderParts::default();
+        let mut caller = scope(required + 1024);
+        caller.capture = 1025;
+        assert!(stage.stage(m,caller,Shared,None).is_err());
+        assert_eq!(stage.processed_corners,0);
+        assert!(stage.chunks.is_empty());
+        caller.capture = 1024;
+        stage.stage(mesh(n),caller,Shared,None)?;
+        assert_eq!(stage.processed_corners,n);
+        assert!(!stage.chunks.is_empty());
+        assert!(stage.stage(mesh(n),caller,Shared,None).is_err());
         Ok(())
     }
     #[test]

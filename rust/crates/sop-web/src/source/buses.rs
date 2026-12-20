@@ -139,6 +139,9 @@ impl State{
     retained.cpu.shrink_to(r.retained_stop_sign_cpu_bytes())?;bank.picture=Some(retained);
    }
    Ok(_)=>unreachable!(),
+   Err(error) if !candidate && matches!(key.purpose, Purpose::Service) => {
+    return Err(error.context("Required scheduled bus catalogue failed during arrival"));
+   }
    Err(error)=>{if candidate{self.arrival_error=Some(format!("scheduled bus: {error:#}"));}else{self.buses.error=Some(format!("{error:#}"));}}
   }Ok(())
  }

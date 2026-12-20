@@ -2,6 +2,12 @@
 
 ## Rust Windows preview, 19 December 2026
 
+- [x] Port main's standing-obstacle lane merge. See R44 controller measurements.
+- [x] Pass the unchanged police restore worker case on December 19 and verify R44 native ground through step 60.
+- [x] Load December 19 tile 52_61 in real Rust Chrome with Rapier, traffic and support-only terrain. Check low CPU refusal.
+- [ ] Verify contiguous browser scenery around 52_61 with traffic and the reduced-budget police request for 52_62. Keep the 11/12 failed browser receipts.
+- [ ] Verify native support-only promotion before using it on live pedestrian jobs. Keep native controls and traffic replay comparisons.
+
 - R43 checked the dense police tile in native gameplay. Keep parking experiments off pending repeatable reductions in total holds. See docs/rust-dec19-integration.md.
 
 - [x] Measure driving cache retention on Na Louži. R42 avoided two repeated

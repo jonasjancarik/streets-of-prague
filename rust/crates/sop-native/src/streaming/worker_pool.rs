@@ -73,11 +73,10 @@ pub(crate) fn reserve_companion<T>(
     let full = |b| matches!(b, WorkerBudget::Maximum | WorkerBudget::Generated | WorkerBudget::SourceGround);
     if !full(first_budget) || !full(second) || !cache.owns_temporary_cpu(first)
         || first.bytes() < first_budget.bytes()
-        || cache.cpu_headroom() < second.bytes() + 2 * PHYSICS_BYTES
     {
         return None;
     }
-    cache.reserve_temporary_cpu(second.bytes())
+    cache.reserve_background_cpu(second.bytes(), 2 * PHYSICS_BYTES)
 }
 
 /// Only a real retained fixed phase with paused unpublished parking work

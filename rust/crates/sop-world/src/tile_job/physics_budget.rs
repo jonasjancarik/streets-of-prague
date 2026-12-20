@@ -117,6 +117,23 @@ pub const READ_BYTES: usize = 2 * 1024 * 1024;
 /// The terrain reader already funds this transport size. Permit a dense
 /// JSON to use it too, within the aggregate encoded and decoded budgets.
 pub const METADATA: usize = READ_BYTES;
+
+/// The map-wide catalogue has its own decoder and retained owner. Tile
+/// metadata is still covered by the worker's aggregate input allowance.
+pub fn source_input_limit(path: &str) -> usize {
+    match path {
+        "traffic-signs.json" => crate::sign_placement::raw::ReaderLimits::default().raw_bytes,
+        p if p.starts_with("tiles/") && p.ends_with(".json") => METADATA,
+        _ => READ_BYTES,
+    }
+}
+
+#[test]
+fn shared_survey_read_limit_is_scoped() {
+    assert!(source_input_limit("traffic-signs.json") >= 2_632_292);
+    assert_eq!(source_input_limit("tiles/52_61.json"), METADATA);
+    assert_eq!(source_input_limit("other/traffic-signs.json"), READ_BYTES);
+}
 const _: () = assert!(METADATA * 16 + 3 * READ_BYTES + METADATA <= INPUT_BYTES);
 const IPR: usize = 1024 * 1024;
 const HEIGHTS: usize = 1024 * 1024;

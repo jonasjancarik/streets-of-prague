@@ -83,7 +83,7 @@ impl Plan {
     }
     pub(super) fn sample(adapter: Option<&wgpu::Adapter>, charged: [u64; 2]) -> Self {
         let info = adapter.map(wgpu::Adapter::get_info);
-        Self::refresh(
+        let mut plan = Self::refresh(
             ram(),
             #[cfg(target_os = "macos")]
             adapter.and_then(metal_local),
@@ -92,7 +92,11 @@ impl Plan {
             info.as_ref()
                 .is_some_and(|i| i.device_type == wgpu::DeviceType::DiscreteGpu),
             charged,
-        )
+        );
+        use sop_world::streaming::capped_bytes;
+        plan.cpu = capped_bytes(plan.cpu, std::env::var("SOP_CITY_CPU_MIB").ok().as_deref());
+        plan.gpu = capped_bytes(plan.gpu, std::env::var("SOP_CITY_GPU_MIB").ok().as_deref());
+        plan
     }
 }
 

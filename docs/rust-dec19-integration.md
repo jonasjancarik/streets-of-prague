@@ -1,8 +1,108 @@
 # December 19 Rust city integration
 
-Local Windows preview based on the main changes through eea9ee1b1. Use the
+Local Windows preview based on the main changes through eea9ee1b1 plus the traffic port from dc5366c3c. Use the
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
+
+## R44 shared resource management and December browser checks
+
+Windows uses the existing RAM and adapter sampling at binding and refresh.
+SOP_CITY_CPU_MIB and SOP_CITY_GPU_MIB cap the full-city plan before
+renderer charges. The browser has separate ceilings for its one-job cache.
+cityCpuMiB and cityGpuMiB lower them. Positive whole MiB only. Invalid
+or overflowing values retain the platform ceiling. The limits govern the
+city ledger, not whole-process RSS or the driver's private allocations.
+
+The shared cache reserves optional work together with protected room,
+then immediately returns the protected part. A native companion leaves
+two physics allowances. Optional web pages and weather leave a frame
+allowance. Existing worker identity, repayment, cancellation, weather
+reclamation, duplicate ground release and stale-completion checks still
+apply. There is no new background pool.
+
+For clipped display components the structural preflight can shrink a
+lookup from 8192 triangles to 4096, 2048 or 1024. Count extra headers,
+all vertices and indices, existing chunks, reallocations, source mesh,
+grouping and caller-owned data before choosing. A fitting default
+retains its original order and sizes. The smaller batches can increase
+draw count. They do not reduce collision or cut the triangle list.
+A failed or cancelled batch publishes no chunks. Native direct tunnel
+and final mesh paths retain their original bounds. Shared components
+above 262,144 corners must fit the 16 MiB display allocation, measured
+owners and full structural quote in the actual worker. Keep the 192 MiB
+child and 64 MiB retained caps and the independent work limits.
+
+The support-only path keeps the physical ground pass, shells, roofs,
+kerbs and navigation without constructing a disposable display terrain.
+The browser uses it for crowd donors. Native gameplay retains its
+full-world promotion path while live promotion parity is outstanding.
+Native deferred land remains experimental. Browser reduced workers may
+omit an unsuccessful all-or-nothing decorative area overlay, keeping
+its error receipt. Collision and the main pavement pass still have to
+succeed. A missing overlay can persist until the tile reloads.
+
+The browser now reads the edition-specific traffic sign and bus catalogues
+under their own decoder limits. Timed bus lines retain their calls and
+same-cache charges. The stop bank funds tram and bus images. The 12-class
+vehicle bank, measured formed-car decode peak and authenticated 5120-pixel
+shop atlas all keep device and credit checks.
+
+Reproduce from r2-live with scripts/rust-browser-build.ps1 and
+scripts/rust-browser-dense.mjs PUBLIC STOP_BANK NEW_OUTPUT MODE. Use
+R11/public, R8/assets/native/stop-bank-v2 and SOP_MAP_DATA=R8/public/data.
+Modes are low, road and traffic. SOP_DENSE_SETTLE=1 adds 20 one-second
+samples after walking. The profile is disposable. Local Chrome launcher
+uses a separate profile. No browser save import or mission restore.
+
+Chrome 159 WebGPU, 960 × 640, December 19 Praha, exact tile from R43.
+Local receipts under r2-check/dense-*. low10 refused 300 MiB before
+fetching the tile (368 MiB needed). road10 observed frames at 7.529 s.
+traffic10 observed frames at 22.653 s, 65 physics steps, ten static
+colliders, no tile errors, peak sampled WASM linear memory 499,580,928 B.
+Peak sampled CPU charges were 813,213,030 of 817,889,268 B, including
+worker reservations. These are sampled figures, not allocator peaks.
+traffic11 then found a 52_62 optional paving rejection during a longer
+police request. Keep that failure and all earlier Chrome startup evidence.
+
+traffic12 requested another page and advanced to frame 1258 with no
+failed pages, but the early key press did not move the walker. Keep that
+failed check. The repeat waits for 60 frames and requires observed movement.
+The HTTP host mounts R8/public/data separately from R11 public models. Missing
+landmark inputs still refuse support publication.
+
+The final R44b-Chrome build passed low13, road13 and traffic13. Low
+reported the missing startup credit in 555 ms. Road showed frames at
+7.594 s, moved and loaded all nine tiles. Full traffic observed a frame
+at 22.388 s. Over 20 more one-second samples it reached frame 1313 with
+1319 physics steps, ten static colliders, 308 active ambient pedestrians,
+nine support donors, zero failed pages and zero crowd holds at the end.
+The largest sampled WASM memory was 510,132,224 B. Only the home tile
+was requested in the settled samples, so distant gaps remain and the
+repeat does not prove a specific police route crossed 52_62. Verify that
+neighbour explicitly. Both packaged launchers separately reached frame
+32 with ten static colliders in fresh headless Chrome contexts.
+
+Windows R44 loaded 52_61 from the packaged path with real R2 Rapier.
+The native log records 262,851 GroundBase corners, 11,584,140 input
+bytes and 38,213,730 caller bytes. Ground was present with zero missing
+pages and zero errors through step 60. The start and end summaries in
+survey44native/survey.json match R43 byte for byte. This launch used
+an isolated profile. It did not replay a player's saved mission.
+
+All 37 selected Windows tests passed with SOP_SURVEY_DATA on R8,
+including the unchanged police restore search and cook test, worker
+retirement and memory recovery. See r44-tests.log and the earlier
+r43-tests-survey.log for the original failure.
+
+All 11 targeted shared tests passed, including dense peak admission,
+batch cancellation, recovery of CPU and GPU credit and December bus
+lines (r44-final-geometry.log). Offline placement_support compared
+160,000 grid samples across 16 tiles using R11 landmarks with no fallback.
+On 52_61 a single full build took 511.74 ms and support took 164.11 ms.
+Reported world bytes increased slightly there (4,677,871 to 4,686,432).
+The support path used more world bytes on 14 of 16 tiles. See
+r44-support.log. This is a construction comparison only. Live native
+promotion and end-to-end stall measurements remain open.
 
 ## Rebuilding the city inputs
 

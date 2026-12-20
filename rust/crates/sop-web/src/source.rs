@@ -72,10 +72,8 @@ impl Data {
     fn limit(path: &str) -> usize {
         if matches!(path, "index.json" | "landmarks.json") {
             4 * 1024 * 1024
-        } else if path.starts_with("tiles/") && path.ends_with(".json") {
-            512 * 1024
         } else {
-            2 * 1024 * 1024
+            sop_world::tile_job::physics_budget::source_input_limit(path)
         }
     }
 }
@@ -367,15 +365,20 @@ impl State {
     ) -> Result<(Self, sop_app::mvp::Mvp)> {
         ensure!(base.len()<=2048&&assets.0.len()<=2048,"Source data/asset URL exceeds bounded host metadata");
         ensure!(start.is_none_or(|s|s.len()<=80),"Source start coordinate length");
+        use sop_world::streaming::capped_bytes;
+        let search = web_sys::window().context("Source window")?.location().search()
+            .map_err(|e| anyhow::anyhow!("Source budget query: {e:?}"))?;
+        let limits = web_sys::UrlSearchParams::new_with_str(&search)
+            .map_err(|e| anyhow::anyhow!("Source budget query: {e:?}"))?;
         let mut cache = Cache::new(Budget {
             tiles: 9,
             jobs: 1,
-            cpu_bytes: CPU,
-            gpu_bytes: GPU,
+            cpu_bytes: capped_bytes(CPU, limits.get("cityCpuMiB").as_deref()),
+            gpu_bytes: capped_bytes(GPU, limits.get("cityGpuMiB").as_deref()),
         })?;
         let cold = cache
             .reserve_temporary_cpu(JOB)
-            .context("Source initial worker-recipe credit")?;
+            .with_context(|| format!("City loading needs {} MiB of worker memory. The configured CPU budget is {} MiB.", JOB >> 20, cache.cpu_limit() >> 20))?;
         let data = Data {
             base: crate::browser::FetchAssets(base.clone()),
             signal: None,
@@ -568,7 +571,9 @@ impl State {
     async fn decode_materials(&mut self,assets:&crate::browser::FetchAssets,tunnels:&[Vec<u8>;2],mut cold:crate::rapier::WorkerCredit)->Result<()> {
         ensure!(self.cache.owns_temporary_cpu(&cold)&&cold.bytes()==material_decode_bytes()?,"Source exact same-cache material phase credit before IO/decode");
         sop_render::source_material_assets::Prepared::validate_tunnels(tunnels)?;
-        let pixels=Arc::new(sop_render::source_material_assets::Prepared::fetch(assets,4096).await?);
+        // CPU decode ceiling for the authenticated 1024 x 5120 shop atlas.
+        // native_display::validate_limits separately checks the actual device.
+        let pixels=Arc::new(sop_render::source_material_assets::Prepared::fetch(assets,5120).await?);
         self.material_decodes=self.material_decodes.saturating_add(1);
         // fetch has returned only the completed pixels; all encoded inputs,
         // decoder scratch and earlier scan futures have dropped. Those pixels
@@ -1097,7 +1102,7 @@ impl State {
                 if credit_error.is_some(){return false;}
                 let required=cache.resident(ticket.tile).is_some_and(|r|r.required()||r.cpu_required());
                 if (hold_optional||self.weather_requested||traffic_requested)&&!required{return false;}
-                permit=cache.reserve_temporary_cpu(JOB);
+                permit=if required { cache.reserve_temporary_cpu(JOB) } else { cache.reserve_background_cpu(JOB, FRAME) };
                 if permit.is_none()&&required&&let Some(physics)=physics.as_mut(){
                     let birth=if !credit_boundary{match city.map(|c|c.sealed_birth_worker_scope(cache,index,physics,ticket)).transpose(){
                         Ok(scope)=>scope.flatten(),Err(error)=>{credit_error=Some(error);return false;}
@@ -1205,13 +1210,13 @@ impl State {
                 else{self.roofs.wait=Some("same_cache_roof_cold_credit");return Ok(None);}
         }
         if selected.is_none()&&!hold_optional{
-            let mut permit=None;let tickets=self.cache.requests_admitted(0,|cache,_|{permit=cache.reserve_temporary_cpu(JOB);permit.is_some()});
+            let mut permit=None;let tickets=self.cache.requests_admitted(0,|cache,_|{permit=cache.reserve_background_cpu(JOB, FRAME);permit.is_some()});
             if let Some(ticket)=tickets.first().copied(){let install=self.physics.as_ref().is_some_and(|p|p.demands().any(|d|d.tile==ticket.tile));selected=Some((Key::Page(ticket),permit.context("optional Source loan")?,Work::Build{physics:self.physics.is_some(),install,recipe:RECIPE}));}
         }
         if selected.is_none()&&!hold_optional&&self.arrival.is_none()
             &&let Some(weather)=self.weather_grounds.as_mut()
             &&let Some(key)=weather.next(&self.index,&self.sources,&self.cache,self.grounds.as_ref())?{
-                if let Some(permit)=self.cache.reserve_temporary_cpu(GROUND_JOB){selected=Some((Key::WeatherGround(key),permit,Work::WeatherGround));}
+                if let Some(permit)=self.cache.reserve_background_cpu(GROUND_JOB, FRAME){selected=Some((Key::WeatherGround(key),permit,Work::WeatherGround));}
                 else{weather.wait=Some("same_cache_weather_ground_cold_credit");return Ok(None);}
         }
         let Some((ticket,permit,work))=selected else{return Ok(None);};
@@ -1655,7 +1660,7 @@ impl State {
         // Bound each macro expansion independently; the snapshot schema and
         // values stay identical. The CPU ledger below is unchanged.
         let resident_tickets=self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>();
-        let mut status=serde_json::json!({"profile":"source_ground_streaming","area":self.index.area,"initial_point":self.initial_point,"precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"active_worker_bytes":self.active_loan,"ground_cold_bytes":TRAFFIC_GROUND_JOB,"weather_ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":material_decode_bytes().ok(),"material_cold_limit_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"police_pose_capacity":self.police_people_capacity,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow.map(|r|r.quality),"shadow_resources":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
+        let mut status=serde_json::json!({"profile":"source_ground_streaming","area":self.index.area,"initial_point":self.initial_point,"precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"active_worker_bytes":self.active_loan,"ground_cold_bytes":TRAFFIC_GROUND_JOB,"weather_ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":material_decode_bytes().ok(),"material_cold_limit_bytes":COLD,"gpu_capacity":self.cache.gpu_capacity(),"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"police_pose_capacity":self.police_people_capacity,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow.map(|r|r.quality),"shadow_resources":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
         let tail=serde_json::json!({"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
             "presentation_gpu_bytes":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held_bytes":self.queue_held(),"standing_gpu_bytes":self.standing_gpu(),"gpu_limit":self.cache.gpu_capacity(),"gpu_page_limit":self.cache.gpu_limit(),"gpu_wait":self.gpu_wait,
             "resident_tickets":resident_tickets,"remaining_native_parity":true});

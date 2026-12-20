@@ -142,10 +142,10 @@ impl WebGame {
         Self::prepare(canvas,data,assets,backend,session,Profile::Detailed,ColdEffects::new(ao,mist)).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Explicit opt-in Source profile flags; existing B1 constructors stay compatible")]
-    pub async fn create_source_rapier(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,materials:bool,detailed:bool,ao:Option<String>,mist:Option<String>)->Result<WebGame,JsValue>{
+    pub async fn create_source_rapier(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,materials:bool,detailed:bool,ao:Option<String>,mist:Option<String>,start:Option<String>)->Result<WebGame,JsValue>{
         ensure_browser_profile(materials,detailed).map_err(js_error)?;
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,Profile::Rapier{materials,detailed},ColdEffects::new(ao,mist)).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Rapier{materials,detailed},ColdEffects{start,..ColdEffects::new(ao,mist)}).await.map_err(js_error)
     }
     #[allow(clippy::too_many_arguments,reason="Existing Source constructor plus one optional requested post dependency")]
     pub async fn create_source_van(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,ao:Option<String>,mist:Option<String>)->Result<WebGame,JsValue>{

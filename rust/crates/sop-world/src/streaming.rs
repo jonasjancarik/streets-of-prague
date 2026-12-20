@@ -74,6 +74,42 @@ pub struct Budget {
     pub cpu_bytes: usize,
     pub gpu_bytes: usize,
 }
+/// Optional host limits may lower an adapter or WASM ceiling, never raise it.
+/// Malformed, zero and unrepresentable overrides keep the platform default.
+pub fn capped_bytes(platform: usize, mib: Option<&str>) -> usize {
+    mib.and_then(|s| s.parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .and_then(|n| n.checked_mul(1024 * 1024))
+        .map_or(platform, |n| n.min(platform))
+}
+
+#[test]
+fn memory_caps_and_overlapping_loans() {
+    let mib = 1024 * 1024;
+    for input in [None, Some("0"), Some("6"), Some("bad"), Some("18446744073709551615")] {
+        assert_eq!(capped_bytes(4 * mib, input), 4 * mib);
+    }
+    let cache = Cache::<()>::new(Budget {
+        cpu_bytes: capped_bytes(4 * mib, Some("2")),
+        gpu_bytes: capped_bytes(4 * mib, Some("1")),
+        ..Default::default()
+    }).unwrap();
+    assert!(cache.reserve_background_cpu(usize::MAX, 1).is_none());
+    assert!(cache.reserve_background_cpu(mib + 1, mib).is_none());
+    let optional = cache.reserve_background_cpu(mib, mib).unwrap();
+    assert_eq!(optional.bytes(), mib);
+    let critical = cache.reserve_temporary_cpu(mib).unwrap();
+    assert!(cache.reserve_background_cpu(1, 0).is_none());
+    drop((critical, optional));
+    let worker = cache.reserve_temporary_cpu(mib + 1).unwrap();
+    assert!(cache.reserve_temporary_cpu(mib).is_none());
+    let upload = cache.reserve_temporary_gpu(mib).unwrap();
+    assert!(cache.reserve_temporary_gpu(1).is_none());
+    drop((worker, upload));
+    assert_eq!(cache.cpu_headroom(), 2 * mib);
+    assert_eq!(cache.gpu_limit(), mib);
+}
+
 impl Default for Budget {
     fn default() -> Self {
         Self {
@@ -222,6 +258,14 @@ impl<T> Cache<T> {
         let resident: usize = self.entries.values().map(|e| e.cpu_bytes).sum();
         let available = self.budget.cpu_bytes.saturating_sub(resident);
         TemporaryCpu::reserve_on_ledger(&self.temporary_cpu,available,bytes)
+    }
+    /// Admit optional work only when its peak fits alongside the host's
+    /// next critical phase. Check both in one ledger operation, then return
+    /// the protected room immediately so a real critical owner can use it.
+    pub fn reserve_background_cpu(&self, peak: usize, protected: usize) -> Option<TemporaryCpu> {
+        let mut loan = self.reserve_temporary_cpu(peak.checked_add(protected)?)?;
+        if protected != 0 { loan.shrink_to(peak).ok()?; }
+        Some(loan)
     }
     /// Immutable declared admission limit, independent of concurrent loans.
     pub fn job_limit(&self)->usize { self.budget.jobs }

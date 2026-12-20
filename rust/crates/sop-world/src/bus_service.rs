@@ -75,7 +75,7 @@ impl Prepared {
     ) -> Result<Arc<Self>> {
         let hash=Self::validate(&index,bytes,cancel)?;
         let _staging=budget.reserve_memory(Self::preparation_bound(bytes)?)?;
-        Self::decode(index,graph,budget,bytes,cancel,hash)
+        Self::decode(index,graph,budget,bytes,cancel,hash,None)
     }
     /// Existing DOM staging is temporary worker storage, distinct from every
     /// escaping route/Line which remains charged to the SAME GraphBudget.
@@ -86,7 +86,7 @@ impl Prepared {
     )->Result<Arc<Self>> {
         let hash=Self::validate(&index,bytes,cancel)?;
         ensure!(staging.bytes()>=Self::preparation_bound(bytes)?,"bus actual Cache DOM staging credit");
-        Self::decode(index,graph,budget,bytes,cancel,hash)
+        Self::decode(index,graph,budget,bytes,cancel,hash,None)
     }
     pub fn preparation_bound(bytes:&[u8])->Result<usize>{
         ensure!(bytes.len()<=READ_LIMIT,"bus source input bound");
@@ -108,7 +108,7 @@ impl Prepared {
         );
         Ok(source_sha256)
     }
-    fn decode(index:Arc<MapIndex>,graph:DriveGraphIdentity,budget:&GraphBudget,bytes:&[u8],cancel:&impl Fn()->bool,source_sha256:[u8;32])->Result<Arc<Self>>{
+    fn decode(index:Arc<MapIndex>,graph:DriveGraphIdentity,budget:&GraphBudget,bytes:&[u8],cancel:&impl Fn()->bool,source_sha256:[u8;32],mut staging:Option<&mut Preparation>)->Result<Arc<Self>>{
         let routes = Arc::new(Routes::decode(bytes)?);
         let count = if let Some(pilot) = &routes.pilot {
             ensure!(
@@ -124,13 +124,23 @@ impl Prepared {
             );
             routes.lines.len()
         };
-        let memory = budget.reserve_memory(
-            size_of::<Self>()
-                + index.retained_bytes()?
-                + routes.retained_bytes()
-                + count * size_of::<Arc<Line>>()
-                + 4 * size_of::<usize>(),
-        )?;
+        let base = size_of::<Self>() + index.retained_bytes()? + routes.retained_bytes()
+            + count * size_of::<Arc<Line>>() + 4 * size_of::<usize>();
+        let memory = match staging.as_deref_mut() {
+            Some(loan) => Storage::Cache(loan.retain(base)?),
+            None => Storage::Graph(budget.reserve_memory(base)?),
+        };
+        // Same authenticated routes and timed pilot trips on both hosts.
+        // Each escaping line keeps its own charge on the original ledger.
+        let mut make_line = |reference, destination, path, stops, calls| -> Result<Arc<Line>> {
+            if let Some(loan) = staging.as_deref_mut() {
+                let bytes = Line::timed_storage_bytes(&reference,&destination,&path,&stops,&calls)?;
+                let credit = loan.retain(bytes)?.into_core();
+                Ok(Line::prepare_source_timed(reference,destination,path,stops,calls,budget,credit,source_sha256)?)
+            } else {
+                Ok(Line::prepare_timed(reference,destination,path,stops,calls,budget)?)
+            }
+        };
         let mut lines = Vec::with_capacity(count);
         for line in &routes.lines {
             ensure!(!cancel(), "bus metadata preparation canceled");
@@ -143,12 +153,11 @@ impl Prepared {
                     platform: h.platform.clone(),
                 })
                 .collect();
-            lines.push(Line::prepare(
+            lines.push(make_line(
                 line.reference.clone(),
                 line.destination.clone(),
                 line.path.clone(),
-                stops,
-                budget,
+                stops, Vec::new(),
             )?);
         }
         // Source BusPilot creates a separate line per trip. Keep stop-board
@@ -163,7 +172,7 @@ impl Prepared {
                     platform: Some(h.platform.clone()),
                 }).collect();
                 let calls = trip.calls.iter().map(|h| [h.arrival, h.departure]).collect();
-                lines.push(Line::prepare_timed("227".into(), trip.destination.clone(), path.clone(), stops, calls, budget)?);
+                lines.push(make_line("227".into(), trip.destination.clone(), path.clone(), stops, calls)?);
             }
         }
         Ok(Arc::new(Self {
@@ -174,7 +183,7 @@ impl Prepared {
             graph,
             budget: budget.clone(),
             _source:None,
-            memory: Storage::Graph(memory),
+            memory,
         }))
     }
     /// Full immutable map catalogue. The private Preparation was authenticated
@@ -184,20 +193,7 @@ impl Prepared {
     pub fn prepare_source(index:Arc<MapIndex>,graph:DriveGraphIdentity,budget:&GraphBudget,bytes:&[u8],cancel:&impl Fn()->bool,staging:&mut Preparation)->Result<Arc<Self>>{
         let source_sha256=Self::validate(&index,bytes,cancel)?;
         ensure!(staging.bytes()>=Self::preparation_bound(bytes)?,"bus actual Cache DOM staging credit");
-        let routes=Arc::new(Routes::decode(bytes)?);
-        ensure!(routes.lines.len()==602&&routes.shards.iter().all(|v|!*v),"actual bus route feed/declared timetable profile");
-        let base=size_of::<Self>()+index.retained_bytes()?+routes.retained_bytes()+routes.lines.len()*size_of::<Arc<Line>>()+4*size_of::<usize>();
-        let memory=staging.retain(base)?;
-        let mut lines=Vec::with_capacity(routes.lines.len());
-        for line in &routes.lines{
-            ensure!(!cancel(),"bus metadata preparation canceled");
-            let reference=line.reference.clone();let destination=line.destination.clone();let path=line.path.clone();
-            let stops=line.stops.iter().map(|h|Halt{along:h.along,name:h.name.clone(),platform:h.platform.clone()}).collect();
-            let bytes=Line::storage_bytes(&reference,&destination,&path,&stops)?;
-            let credit=staging.retain(bytes)?.into_core();
-            lines.push(Line::prepare_source(reference,destination,path,stops,budget,credit,source_sha256)?);
-        }
-        Ok(Arc::new(Self{index,routes,lines,source_sha256,graph,budget:budget.clone(),_source:None,memory:Storage::Cache(memory)}))
+        Self::decode(index,graph,budget,bytes,cancel,source_sha256,Some(staging))
     }
     pub fn cache_owned_bytes(&self)->usize{
         match &self.memory{Storage::Cache(memory)=>memory.bytes()+self.lines.iter().map(|l|l.storage_charge()).sum::<usize>(),Storage::Graph(memory)=>{let _=memory.bytes();0}}
@@ -236,6 +232,27 @@ impl Prepared {
 mod tests {
     use super::*;
     use sop_core::network::{DriveGraph, GraphBudget, GraphLimits};
+
+    #[test]
+    #[ignore = "requires SOP_SURVEY_DATA December 19 Praha"]
+    fn december_source_timed_lines_share_credit() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var("SOP_SURVEY_DATA")?);
+        let index = Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json"))?)?);
+        let raw = std::fs::read(root.join("buses.json"))?;
+        let graph = DriveGraph::default();
+        let cache = crate::streaming::Cache::<()>::new(Default::default())?;
+        let bytes = READ_LIMIT * 34 + 65536;
+        let mut staging = Preparation::new(&cache,cache.reserve_temporary_cpu(bytes).unwrap())?;
+        let service = Prepared::prepare_source(index,graph.identity(),graph.budget(),&raw,&||false,&mut staging)?;
+        assert_eq!(service.lines.len(),597+101);
+        assert!(service.cache_owned_by(&cache));
+        let trip = service.lines.last().unwrap().clone();
+        drop((service,staging));
+        assert_eq!(cache.counts().cpu_bytes,trip.storage_charge());
+        drop(trip);
+        assert_eq!(cache.counts().cpu_bytes,0);
+        Ok(())
+    }
     #[test]
     #[ignore = "requires PID edition with the matching CPU-exported bus and stop banks"]
     fn complete_pid_edition_matches_each_trip_and_platform() {

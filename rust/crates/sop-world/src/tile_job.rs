@@ -42,6 +42,7 @@ pub struct TileBytes {
     landmarks:Option<crate::landmarks::Inputs>,
     source_ground_requested:bool,
     support_world_only:bool,
+    optional_overlay:bool,
     defer_land:bool,
     #[cfg(not(target_arch="wasm32"))]
     land_trial:bool,
@@ -262,6 +263,13 @@ impl TileBytes {
     pub fn with_ground_spacing(mut self, spacing:crate::ground_quality::Spacing)->Result<Self>{self.ground_spacing=Some(spacing.validate()?);self.source_ground_requested=true;Ok(self)}
     /// Host must hold this SAME validated recipe through worker/completion.
     /// Every cold phase below uses its ceiling before allocating.
+    /// A reduced worker may return the underlying complete road and ground
+    /// when the all-or-nothing visual overlay pass refuses its own work.
+    /// The error receipt stays on the World. Never relax IR or support checks.
+    pub fn with_optional_overlay(mut self) -> Self {
+        self.optional_overlay = true;
+        self
+    }
     pub fn with_worker_budget(mut self, budget: physics_budget::WorkerBudget) -> Self {
         self.worker_budget = budget;
         self
@@ -391,7 +399,7 @@ impl TileBytes {
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
             trial_digest: index.road_trial.as_ref().map(|p|p.identity()),
             preview_digest: index.bridge_preview.as_ref().map(|p|p.identity()),
-            support_world_only:false, defer_land:false,
+            support_world_only:false, optional_overlay:false, defer_land:false,
             #[cfg(not(target_arch="wasm32"))]
             land_trial:false,
             worker_budget:physics_budget::WorkerBudget::Maximum,
@@ -1171,7 +1179,15 @@ impl TileBytes {
             self.facade_staging_bytes = 0;
         }
         if self.worker_budget.actual_phases(){
-            ensure!(world.paved.as_ref().is_none_or(|p|p.error.is_none()&&p.path_laying.is_none_or(|r|r.error.is_none())&&p.road_laying.is_none_or(|r|r.error.is_none())&&p.square_laying.is_none_or(|r|r.error.is_none())),"bounded Generated worker cannot publish incomplete paved content");
+            use crate::bounded::paved::Error as OverlayError;
+            let omitted = self.optional_overlay && !cancelled()
+                && world.paved.as_ref().is_some_and(|p| matches!(p.error,
+                    Some(OverlayError::Limit | OverlayError::Preparation)));
+            ensure!(omitted || world.paved.as_ref().is_none_or(|p|
+                p.error.is_none() && p.path_laying.is_none_or(|r| r.error.is_none())
+                && p.road_laying.is_none_or(|r| r.error.is_none())
+                && p.square_laying.is_none_or(|r| r.error.is_none())),
+                "bounded Generated worker cannot publish incomplete paved content: {:?}", world.paved);
             ensure!(world.pavement.is_none_or(|p|p.error.is_none()),"bounded Generated worker cannot publish incomplete pavement content");
         }
         // Source ground relief + sky view, in this same paid worker, after the
