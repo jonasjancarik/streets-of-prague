@@ -107,3 +107,4 @@ pub mod inspector;
 pub mod trams;
 
 pub mod refuse;
+pub mod walk_geometry;
