@@ -13,8 +13,12 @@
 - [x] Measure early collision preparation at Wilsonova. R4 warmed the four
   placement tiles and avoided the second 60_61 IPR fetch. Total load time
   remains variable. See docs/rust-dec19-integration.md for all six trials.
-- [ ] Trace the second 60_62 fetch and the wait before scene 2 appears.
-  Compare time through step 60 and actual walking input with R3.
+- [x] Reuse CPU street data during destination population. R5 had zero
+  repeat tile builds before scene 2 in three Wilsonova loads. Compared
+  step 60 with R4 and matched R3 scripted movement. See the R5 report.
+- [ ] Investigate the 60_62 replacement job after handoff. watch1/p37.json
+  shows a scene capture on the same tile with no pending passage. Check
+  landmark and render requirements before changing the replacement.
 - [ ] Shorten the wait for movement after loading Wilsonova. Compare
   simulation_s against consumer_wait for parking, crowd placement and
   r1_source_or_bin. Rendering keeps running during these waits. Measure

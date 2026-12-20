@@ -16,6 +16,44 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R5 Windows preview, 20 December
+
+Double-click play.cmd in this folder. This preview gets a separate profile.
+F5 saves manually. Exit normally for autosave. The earlier previews remain
+separate. R5 includes R4 and lets Auto High keep already prepared street
+data while the game places people at the destination. Existing memory
+checks, worker reserves and demand priorities still apply.
+
+Quick check with interactive audio and Rapier. Loaded the same Wilsonova
+hand save from the pause menu at 0,0. Times start at the last scene frame
+before loading. Repeats count additional successful tile_build jobs for
+the same coordinates before the first destination frame, then cumulatively
+through the first frame reporting at least 60 physics steps.
+
+| Trace | Destination appeared (s) | Step 1 (s) | Step 60 (s) | Repeats before scene | Through step 60 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| R4 place1 | 13.06 | 17.01 | 23.06 | 3 | 4 |
+| R4 place2 | 18.02 | 22.17 | 24.51 | 6 | 6 |
+| R5 stock1 | 13.42 | 17.82 | 21.53 | 0 | 1 |
+| R5 stock2 | 12.40 | 18.13 | 24.79 | 0 | 0 |
+| R5 stock3 | 13.47 | 17.89 | 21.57 | 0 | 1 |
+
+All three R5 loads resumed and exited normally. The population varies by
+run. These results show less repeated work on this route. Overall timings
+overlap. Parking, collision preparation and pedestrian placement can still
+hold movement. The earlier 60_62 second fetch occurred during a separate
+scene replacement job in watch1. This change leaves that job intact.
+
+Walking smoke with scripted forward and run input, muted, direct save
+resume. R3 refWalk and R5 stockWalk both moved 2.043 m in 0.4 simulated
+seconds and ended at the same coordinates. This checks movement only.
+Time to physical keyboard response remains unmeasured.
+
+Local evidence under .codex-attachments/r2-check includes compare-load.mjs,
+across.mjs and resume-walk.mjs. Retained failed trials reuse1 through reuse3
+kept checking for a save request after it was consumed. walk5a used a
+one-time control command that live input polling overwrote.
+
 ## R4 experimental Windows preview, 20 December
 
 Run play.cmd in the R4 folder for a separate local profile. Keep R3 as

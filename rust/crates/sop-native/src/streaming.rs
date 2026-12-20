@@ -1755,7 +1755,15 @@ impl Streaming {
                     // rows after the whole mandatory union has been funded.
                     let expansion = self.memory.auto_expansion() && self.donor_room();
                     if !needs_room && (!cold_support || expansion) {
-                        support_residency::reuse_support(&self.cache, &mut demand, self.scatter_pending);
+                        // A save restore scatters the private roster before the
+                        // live crowd can report a pending pass. Reuse its paid
+                        // CPU floors across searches beyond the 49 image slots.
+                        // The save request has already moved into the candidate
+                        // at this point. Stock owns the target until commit.
+                        let restoring = expansion && self.load_now_target.is_some();
+                        support_residency::reuse_support(
+                            &self.cache, &mut demand, self.scatter_pending || restoring,
+                        );
                     } else if !needs_room && self.scatter_pending
                         && let Some(release) = self.memory.scatter_release(
                             self.cache.counts(), self.gpu_profile.bytes().saturating_sub(self.cache.gpu_capacity()),
