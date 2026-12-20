@@ -154,6 +154,7 @@ pub struct Streaming {
     constructor_tickets:[Option<Ticket>;CPU_WORLDS],
     constructor_required:bool,
     scatter_pending:bool,
+    restore_handoff:Option<Instant>,
     load_now_target:Option<[f64;2]>,
     constructor_replacement: Option<sop_world::streaming::Replacement>,
     pub(super) close:crate::native_close_facades::State,
@@ -446,6 +447,10 @@ impl Streaming {
             self.last_demand = None;
         }
         if self.load_now_target!=load_now_target {
+            // Several live placement passes follow the private save roster.
+            // Bridge that gap using only already paid floors. A new restore
+            // supersedes the handoff, even if the old pass never started.
+            self.restore_handoff=load_now_target.is_none().then(Instant::now);
             self.load_now_target=load_now_target;
             self.last_demand=None;
         }
@@ -883,6 +888,7 @@ impl Streaming {
             constructor_tickets:[None;CPU_WORLDS],
             constructor_required:true,
             scatter_pending:false,
+            restore_handoff:None,
             load_now_target:None,
             constructor_replacement:None,
             ground_spacing:None,
@@ -1789,7 +1795,11 @@ impl Streaming {
                         // CPU floors across searches beyond the 49 image slots.
                         // The save request has already moved into the candidate
                         // at this point. Stock owns the target until commit.
-                        let restoring = expansion && self.load_now_target.is_some();
+                        let restoring = expansion && (self.load_now_target.is_some()
+                            // Separate waves revisit tiles 6–8 s after the
+                            // scene appears. Keep the spare margin check on
+                            // every demand, including between placement holds.
+                            || self.restore_handoff.is_some_and(|t| t.elapsed() < Duration::from_secs(12)));
                         support_residency::reuse_support(
                             &self.cache, &mut demand, self.scatter_pending || restoring,
                         );

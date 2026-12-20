@@ -11,7 +11,7 @@ use winit::event_loop::ActiveEventLoop;
 fn setting(row: Row, value: &str) -> Kind {
     use Row::*;
     match row {
-        FirstPerson | Graphics | Quality | KeepLevel | SwitchAuto | QualityBack | ShadowBack
+        FirstPerson | Graphics | Levels | Surfaces | Quality | KeepLevel | SwitchAuto | QualityBack | ShadowBack
         | MaterialBack | RoofControls | RoofBack | PopulationControls | PopulationBack => {
             Kind::Button
         }

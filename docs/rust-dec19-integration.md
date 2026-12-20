@@ -16,6 +16,128 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R7 Windows preview, 20 December
+
+### Display controls
+
+Pause, open Settings and choose Graphics. Graphics level now opens the
+preset controls with a click. The first activation from Auto selects the
+current tier manually. Further clicks cycle the levels. Left and Right
+stop at the ends. Shadows and Surfaces have separate entries. Smooth
+edges (MSAA) is accessible directly on the graphics page.
+
+The old menu hid the levels page behind Left on a row called Graphics.
+Enter opened shadows and Right opened surfaces. Those keyboard shortcuts
+remain. The preset row now shows the requested tier while it is being
+prepared. Wait for the change to finish before choosing another level.
+Some switches on R6 took about 15 seconds. Texture changes can still need
+a restart. The capture path reads the resolved game picture. A screenshot
+cannot by itself establish the physical sample count.
+
+### Pod Sychrovem II
+
+Reproduced at 50.05956 N, 14.46568 E in tile 69_52. The browser test used
+main eea9ee1b1 with the original survey, winter, High and a 1280 by 800
+canvas. Walk to local (5.80806, -10.15493), face 247.084 degrees and look
+down 20.05 degrees. Rust uses -2.74163 and -0.35 radians. Compare
+tsdegrees/eye.png and road7/road1.png in the local r2-check evidence.
+Time of day and lighting differ. Both have a torn bank and broken wall.
+Rust also exposes a large opening across the road. Check the step wall
+and road heights against the corresponding terrain cuts before editing
+the survey. The top-down view alone does not expose the failure clearly.
+
+All 14,595 original JSON tiles matched their nativeSurveyInput SHA-256
+receipts in the R6 city used for R7. The parsed indexes matched too.
+The native package adds lane, terrain, paint and other derived data.
+No regeneration of the copied survey was indicated.
+
+### Quick verification and limitations
+
+40 focused settings tests passed, including disabled input, requested
+preset feedback and the direct MSAA control. A scripted pause mid-step
+during police air surface preparation kept edits blocked for over 30 s
+(gclick7m). The test was stopped. Resume play briefly before trying
+again. The final hint explains this in English and Czech. No physics or
+graphics safety gate was bypassed.
+
+A scripted pointer run after a completed step opened Graphics level,
+selected High from Auto, then Medium. Arrows selected Low, Medium and
+High. Physical samples were 4 on High and 1 on Medium and Low. Ultra
+failed on a missing facade number in that run (gready7). R7 includes
+the prepared native-frontage-art directory from the local menu preview.
+The shop catalogues matched by SHA-256. All 28,728 artwork files passed
+label key and font/source profile checks or decompressed print digest
+checks. FRONTAGE-SHA256.txt covers that directory, including its index.
+Use the same bank only with matching shop ordinals and artwork profiles.
+Coverage outside this route is unqualified.
+
+The final build switched from High to Ultra at 4 samples (gultra7).
+Toggling AA there exceeded the 20 s control timeout. Do not treat
+graphics changes as instant. A busy transaction can reject captures.
+The scripted pointer tests require muted audio. Ordinary launch and
+station runs use the normal audio path with isolated test saves.
+The timing batches preceded the final hint text and frontage addition.
+
+From manual High the AA button changed 4 to 1 to 4 physical samples
+without restarting, taking 337 and 339 ms (gaa7). The Surfaces button
+opened Materials. The final ordinary game run (road7) reached gameplay,
+captured four views and exited normally. The road opening remains.
+
+### Station save trials
+
+The first experiment (hand1–3) held already paid CPU tiles through the
+first placement handoff for at most three seconds. Later requests rebuilt
+tiles 6–8 seconds after display. The final build (warm1–3) permits reuse
+for up to 12 seconds after the private restore ends, including gaps
+between placement passes. It requires Auto expansion, spare worker
+capacity and memory below targets. It starts no speculative builds.
+
+Seconds from the same Wilsonova save load except for the last two columns.
+Waits sum frame intervals classified by consumer_wait after the destination
+appears and before physics step 60. The first display interval is excluded.
+
+| Run | Scene | Step 1 | Step 60 | Pedestrian wait | Parking wait |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| hand1 | 14.25 | 19.00 | 23.54 | 2.95 | 0.87 |
+| hand2 | 11.02 | 15.79 | 18.49 | 1.44 | 0.63 |
+| hand3 | 12.66 | 15.47 | 23.98 | 5.25 | 1.80 |
+| warm1 | 15.16 | 18.26 | 23.59 | 2.67 | 0.57 |
+| warm2 | 15.48 | 20.10 | 24.14 | 2.69 | 1.10 |
+| warm3 | 13.66 | 16.32 | 20.56 | 2.32 | 1.15 |
+
+R6 stone1–3 had five repeat builds through step 60, all after display.
+R7 warm1–3 had one, before display. Median pedestrian wait fell from
+3.35 to 2.67 s. Median physics source/bin wait rose from 1.79 to 2.84 s.
+Median step 60 rose from 21.76 to 23.59 s. These separate batches had
+different tile counts and timing. They do not prove an overall speedup.
+Keep R6 available and repeat in alternating order before wider rollout.
+Local evidence is under .codex-attachments/r2-check, including
+compare-load.mjs, r7times.mjs, the logs and individual traces.
+
+### Engine priorities
+
+The primary checkout's Plan 043 is dated 20 December. Apply it alongside
+Plan 042 and docs/rust-engine-architecture.md. Keep the existing wgpu,
+Rapier and fixed-step simulation. In priority order,
+
+The plan's walk-edge index experiment saved about 1.5 ms over 2,400
+selections. That result cannot account for multi-second waits. R7 does
+not include that separate experiment.
+
+1. Attribute time between destination display and step 60 to separate
+   consumer waits. Repeat on the real Vršovice train transfer. A station
+   save does not reproduce the train's exact actor stream. Compare actor
+   identity, placement and random draws before changing query semantics.
+2. Measure the remote pedestrian-only ground queries against the smaller
+   support builder. Exclude visible, physics and parking owners. Verify
+   levels, steps, movable objects and fallback before precomputing samples.
+3. Separate collision readiness from detail uploads and instrument the
+   slow graphics transactions. Measure time to reach an editable state,
+   pressure, cancellations and full-tile promotion cost.
+4. Test route lookahead, street visibility and flight transitions after
+   the stall work. Measure shadows and fine foliage separately. Browser
+   shipping decisions and full release qualification remain open.
+
 ## R6 Windows preview, 20 December
 
 Run play.cmd from this folder. R6 keeps its own profile. F5 saves manually.

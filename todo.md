@@ -19,6 +19,16 @@
 - [x] R6 prepares independent destination models on the funded collision
   build. The second 60_62 geometry fetch disappeared in all three trials.
 - [x] Integrated eea9ee1b1 and batched connected paint centre checks.
+- [x] Make graphics levels, surfaces and MSAA directly clickable in the
+  pause menu. Retain the arrow shortcuts. See the R7 checks.
+- [ ] Reduce the time to apply a preset and profile foliage aliasing
+  separately from physical MSAA sample counts.
+- [ ] Fix the broken bank and retaining wall on Pod Sychrovem II in both
+  versions and the larger opening across the Rust road. Reproduce from
+  tile 69_52 at local (5.80806, -10.15493), heading 247.084 degrees.
+  The original map matches all Rust source receipts. See the R7 report.
+- [ ] Replay the train transfer with per-query support costs and placement
+  equivalence checks. Keep this separate from the Wilsonova save timings.
 - [ ] Investigate the cycle pose error after diagnostic relocation.
   See .codex-attachments/r2-check/zebra6b/run.log and check-zebra2.mjs.
 - [ ] Check repeated model reads by adjacent tiles and the missing

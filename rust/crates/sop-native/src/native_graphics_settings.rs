@@ -659,6 +659,7 @@ impl App {
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
             population:sop_app::settings::Population{crowd_bits:Some(self.population_quality.crowd.factor().to_bits()),traffic_bits:Some(self.population_quality.traffic.to_bits()),room:self.population_quality.crowd.room() as u8,crowd_fixed:self.population_quality.crowd_override},
+            applying:self.graphics_settings.manual.request.as_ref().map(|r|r.prefs.choice),
             ground_preparing:self.manual_quality_pending()||self.auto_quality_pending()||self.graphics_settings.pending_ground.is_some()||self.view_distance.pending()||self.probe_request.pending(),probe_preparing:self.probe_request.pending(),
             streaming_memory:self.options.rapier_r2.then_some(self.audio_preferences.streaming_memory),
             street_models:self.graphics_settings.inputs.street.model_chip(),

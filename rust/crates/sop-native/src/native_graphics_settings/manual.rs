@@ -14,7 +14,7 @@ use probe_anchor::ProbeAnchor;
 pub(super) struct State { pub(super) request:Option<Request>, shortcut:Option<Choice>, device_failed:bool }
 impl std::fmt::Debug for State{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.debug_struct("ManualQuality").field("pending",&self.request.is_some()).finish()}}
 pub(super) struct Request {
-    prefs:GraphicsPrefs, write_custom:bool, row:Row, inputs:Effective, previous:Option<Spacing>, clutter:bool,
+    pub(super) prefs:GraphicsPrefs, write_custom:bool, row:Row, inputs:Effective, previous:Option<Spacing>, clutter:bool,
     epoch:u32, generation:u64, pub(super) display:RetainedSourceDisplay,
     boundary:ManualBoundary, probe_anchor:Option<ProbeAnchor>,
     rollback:bool, cancel:bool, resume:bool, _cpu:TemporaryCpu,
