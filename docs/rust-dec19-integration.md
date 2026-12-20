@@ -16,6 +16,63 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R42 startup tile retention while driving, 20 December
+
+Launch play.cmd for ordinary play or Try-driving.cmd to set SOP_DRIVE_DONORS=1
+for this process. Both use the R42 profile, the R40 station workaround,
+the R8 map and service banks and the R11 models and audio. Leave R41
+queue prediction off. This is a local Windows preview only.
+
+At the first eight-second Auto cache trim, if the car is already moving
+at 6 m/s or more, project its velocity for up to 12 seconds or one tile.
+If this crosses a boundary, prefer the newly exposed two-tile view strip,
+then adjacent ground for parking. Keep the existing shared-neighbour order
+within each group. This only reorders completed private startup jobs before
+the normal 384 MiB limit. It never schedules work, extends the 45-second
+expiry, issues tickets or changes the live admission or pressure checks.
+A turn after eviction can make the prediction wrong. There is no benefit
+if the player waits until after the trim to drive.
+
+### Evidence
+
+Local r2-check runs used drive41settle.mjs 42 with fresh muted scripted
+DX12 960×640 profiles, real Rapier, clear weather, seed 11 and
+SOP_NATIVE_PARKING_TRACE=1. The control explicitly disables both trials.
+Each run drove 189.28 m net on Na Louži, applied the handbrake, settled
+with ground and physics ready, zero failed, missing or pending tiles and
+exited cleanly. The endpoint, peak speed of 10.08 m/s, 1308 steps, 86
+pedestrian IDs and final session RNG state after 183783 draws matched.
+
+| Run | Driving wall s | Parking hold s | Crowd hold s | All held s | Tile build union s | Peak working set MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| drive42off | 12.202 | 2.395 | 0.597 | 3.836 | 3.623 | 3636 |
+| drive42on | 10.402 | 1.411 | 0 | 2.112 | 2.220 | 3593 |
+| drive42onB | 10.311 | 1.305 | 0 | 2.014 | 2.200 | 3591 |
+| drive42offB | 10.478 | 1.615 | 0 | 2.495 | 2.932 | 3574 |
+
+Both controls rebuilt 69_51 and 64_51. Both trials reused them. The
+first control also rebuilt 63_55 for a different pedestrian placement.
+The credit trace shows parking waiting on the 69_51 worker in both
+controls. Two occupied workers still delayed parking in both trials.
+Peak sampled GPU allocation was 2320 MiB in all four. Measurements do
+not establish steady FPS, GPU execution time or improvements on other roads.
+
+The trial runs matched each other on final pedestrian positions and
+headings. One position differed from the first control by 1546 m.
+The controls themselves differed in 19 positions. Only the first control
+added parked home 64_54, with 3850 accepted vehicles vs 3728 elsewhere.
+Keep this experimental pending consistent publication and actor replay.
+Check braking, changes of direction, longer drives and memory pressure.
+
+Run node scripts/rust-driving-holds.mjs TRACE... for individual worker
+overlap and sampled fixed-step holds from step 60 through the trace end,
+including the settling period. Driving wall time begins after boarding
+and excludes settling. Each held frame labels the preceding sample interval.
+Overlap does not prove a specific job blocked the car. The trace lacks
+queue timestamps and worker generation IDs. Ambiguous matches remain
+unassigned. GPU timings were unavailable. See compare42.jsonl, the drive
+folders, r42-retention.log and r42-report-tests.log in r2-check.
+
 ## R41 driving queue trial, 20 December
 
 Use play.cmd for ordinary play. Try-road.cmd sets SOP_ROAD_AHEAD=1 for

@@ -2,6 +2,12 @@
 
 ## Rust Windows preview, 19 December 2026
 
+- [x] Measure driving cache retention on Na Louži. R42 avoided two repeated
+  builds in both trials. Keep opt-in pending consistent actor replay.
+- [ ] Investigate parking credit waits behind two active tile workers,
+  including the 65_50 and 67_50 pair. Keep the job and CPU limits.
+- [ ] Compare direction changes, late starts and distant placement outcomes
+  on the same actor order before broadening startup retention.
 - [ ] Plan 043 driving. R41 matched zero of 16 dispatched tiles on Na Louži.
   Measure outer view overlap, actual reorder count and required ground gaps
   before enabling road prediction. Keep flight diversion and pressure gates.

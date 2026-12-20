@@ -14695,7 +14695,7 @@ impl ApplicationHandler<Event> for App {
                 || streaming::replacing_live_scene(self.menu_loading, startup_pending) {
                 stream.release_donors();
             } else if !startup_pending {
-                stream.handoff_donors(Instant::now());
+                stream.handoff_donors(Instant::now(), &self.game);
             }
         }
         // No regular redraw is requested until gpu.is_some(). Adapter and

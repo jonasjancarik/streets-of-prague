@@ -212,15 +212,38 @@ impl Streaming {
             && !self.cache.residents().any(|r| r.cpu_rejection.is_some())
     }
 
-    pub(crate) fn handoff_donors(&mut self, now: Instant) {
+    pub(crate) fn handoff_donors(&mut self, now: Instant, game: &sop_core::play::Game) {
         if self.donors.active {
-            self.donors.handoff(now, self.donor_room(), self.memory.auto_expansion());
+            let room = self.donor_room();
+            let auto = self.memory.auto_expansion();
+            // The first trim brings the sum below WORKER_BYTES. Live handoff
+            // never appends more entries, so the trial runs at most once.
+            static DRIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if room && auto && game.driving && !self.scatter_pending && self.load_now_target.is_none()
+                && *DRIVE.get_or_init(|| std::env::var_os("SOP_DRIVE_DONORS").as_deref() == Some(std::ffi::OsStr::new("1")))
+                && self.donors.handoff.is_some_and(|start|
+                    (8..45).contains(&now.saturating_duration_since(start).as_secs()))
+                && self.donors.staged.iter().flatten().map(|r| r.worker.bytes()).sum::<usize>() > WORKER_BYTES
+            {
+                let p = [game.car.x, game.car.y];
+                if let Some(q) = drive_retention::project(p, [game.car.vx, game.car.vy], self.index.tile)
+                    && let (Some(a), Some(b)) = (self.coverage.at(p), self.coverage.at(q))
+                    && a != b
+                {
+                    drive_retention::prefer(&mut self.donors.staged, [a.0,a.1], [b.0,b.1], |row| {
+                        let id = row.as_ref()?.job.ticket().tile;
+                        Some([id.0,id.1])
+                    });
+                    tracing::debug!(target:"sop_native::road",from=?a,to=?b,"driving startup cache trim");
+                }
+            }
+            self.donors.handoff(now, room, auto);
         }
     }
 
-    pub(super) fn check_live_donors(&mut self, now: Instant) {
+    pub(super) fn check_live_donors(&mut self, now: Instant, game: &sop_core::play::Game) {
         if self.donors.handoff.is_some() {
-            self.handoff_donors(now);
+            self.handoff_donors(now, game);
         }
     }
 

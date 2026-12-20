@@ -42,6 +42,7 @@ mod support_residency;
 mod service_support;
 pub(crate) use service_support::ServicePages;
 mod cold_donors;
+mod drive_retention;
 mod returned_donors;
 mod scatter_handoff;
 
@@ -1137,17 +1138,17 @@ impl Streaming {
         if !self.memory.below_targets(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()){return Ok(());}
         self.worker_pool.set_phase(false,true,false);
         self.restore_r1_worker();
-        self.dispatch_world_tiles(crate::native_traffic::population_point(game,None),None,None,Some(physics),runtime,proxy,0,true,false,None)
+        self.dispatch_world_tiles(game,crate::native_traffic::population_point(game,None),None,None,Some(physics),runtime,proxy,0,true,false,None)
     }
 
-    fn dispatch_world_tiles(&mut self,player:[f64;2],destination:Option<([f64;2],f64)>,
+    fn dispatch_world_tiles(&mut self,game:&sop_core::play::Game,player:[f64;2],destination:Option<([f64;2],f64)>,
         landmark_home: Option<TileId>,
         physics:Option<&crate::native_physics_main::State>,runtime:&tokio::runtime::Runtime,
         proxy:&EventLoopProxy<Event>,external:usize,cold:bool,scatter_handoff:bool,road:Option<&sop_world::streaming::RoadAhead>)->Result<()> {
         self.downloads.poll(&mut self.cache, Instant::now());
         // Retained-capacity failures have their own requeue policy.
         // Their measured-size permit must exist before requests marks Loading.
-        self.check_live_donors(Instant::now());
+        self.check_live_donors(Instant::now(),game);
         self.cache.requeue_cpu_capacity();
         let mut retry_permits:[Option<sop_world::streaming::RetainedPermit>;2]=[None,None];let mut retry_reserved=0;let mut retry_rows=[None;2];
         let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu,sop_world::tile_job::physics_budget::WorkerBudget)>;2]=[None,None];
@@ -2128,7 +2129,7 @@ impl Streaming {
                 .map(|local|sop_world::streaming::RoadAhead::predict(&self.coverage,&self.navigation.drive,
                     local,car,[game.car.vx,game.car.vy],game.car_support.level))
         } else { None };
-        self.dispatch_world_tiles(point,load_target,landmark_home,physics.as_deref(),runtime,proxy,external,false,scatter_handoff,road.as_ref())?;
+        self.dispatch_world_tiles(game,point,load_target,landmark_home,physics.as_deref(),runtime,proxy,external,false,scatter_handoff,road.as_ref())?;
         drop(request_phase);
         let projection_phase = phase("world_projection");
         let _project_jobs=phase("project_jobs");
