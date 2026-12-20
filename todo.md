@@ -8,6 +8,12 @@
 - [x] Log slow gameplay frames and simulation progress in the Windows preview.
   A controlled 220 ms delay produced a 221.3 ms entry. Compare the simulation
   clock and consumer_wait with frame intervals when investigating a freeze.
+- [x] R3 shows tile progress when loading a distant save. See the two
+  Wilsonova trials in docs/rust-dec19-integration.md.
+- [ ] Shorten the wait for movement after loading Wilsonova. Compare
+  simulation_s against consumer_wait for parking, crowd placement and
+  r1_source_or_bin. Rendering keeps running during these waits. Measure
+  time to playable movement separately from map preparation.
 - [ ] Investigate stutters in the menu preview. At 23:36:52–57 Prague time,
   22 frames took 4.66 s (4.72 FPS). Other dips reached 23.8 and 33.9 FPS.
   Capture individual frame times alongside streaming, parked vehicle preparation,

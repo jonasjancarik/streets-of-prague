@@ -84,6 +84,22 @@ impl Surface {
         }
     }
 
+    // The next scene draw owns surface recovery, even when a loading
+    // page consumes the outstanding FIFO acquisition first.
+    pub fn acquire_loading(&mut self) -> Result<Option<wgpu::SurfaceTexture>> {
+        if self.fault.is_some() {
+            return Ok(None);
+        }
+        match self.acquire()?.0 {
+            Texture::Success(frame) | Texture::Suboptimal(frame) => Ok(Some(frame)),
+            Texture::Timeout | Texture::Occluded => Ok(None),
+            fault => {
+                self.fault = Some(fault);
+                Ok(None)
+            }
+        }
+    }
+
     pub fn acquire(&mut self) -> Result<(Texture, Option<f64>)> {
         if let Some(fault) = self.fault.take() { return Ok((fault,None)); }
         if let Some((frame, ms)) = self.take()? { return Ok((frame, Some(ms))); }

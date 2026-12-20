@@ -1455,6 +1455,7 @@ struct App {
     profiler: Profiler,
     benchmark: Option<benchmark::Benchmark>,
     last_redraw: Option<Instant>,
+    destination_page: Option<native_loading::DestinationPage>,
     // Back off until the pending GPU write retires if the second packet
     // could not fit. The normal tick deadline still retries admission.
     pose_credit_wait: bool,
@@ -14247,6 +14248,11 @@ impl ApplicationHandler<Event> for App {
                     if self.camera.is_some() && self.mvp.is_some() && let Some(timing)=timing_frame.take() {
                         timing.preparing();
                     }
+                    if self.menu_loading && !self.options.scripted && !self.exit_requested
+                        && let Err(error) = self.present_destination(now)
+                    {
+                        self.fail(event_loop, format!("destination page: {error:#}"));
+                    }
                     return;
                 }
                 // Poll BEFORE this pending gate. A skipped draw submits no old
@@ -14513,6 +14519,9 @@ impl ApplicationHandler<Event> for App {
                             work.record(&mut sample);
                         }
                         self.profiler.frame(sample, sim_at, &gpu.renderer.queue);
+                        if let Some(page) = self.destination_page.take() {
+                            page.finish();
+                        }
                         self.last_redraw = Some(now);
                         self.frames += 1;
                         self.counter_frames += 1;
@@ -15260,6 +15269,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         profiler: Profiler::new(trace.clone(), options.diagnostics != "basic"),
         benchmark: options.benchmark.clone().map(benchmark::Benchmark::new),
         last_redraw: None,
+        destination_page: None,
         pose_credit_wait: false,
         scripted_queue_poll: Default::default(),
         scripted_pad_clock: Default::default(),

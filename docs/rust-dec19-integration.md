@@ -16,6 +16,32 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R3 cross-town save loading, 20 December
+
+Run play.cmd from the R3 folder. This preview starts with a separate profile.
+When a destination takes more than 150 ms to prepare without a scene frame,
+the loading screen shows available map tiles and elapsed time. The bar tracks
+the map only. The game may still need time to populate the street.
+
+Quick Windows check with full city services, audio and Rapier. Started at
+0,0 and loaded the same isolated Wilsonova manual save from the pause menu.
+Local traces and logs are in .codex-attachments/r2-check under each run name.
+
+| Run | Scene frame gap | Loading updates | Longest loading update gap |
+| --- | ---: | ---: | ---: |
+| R2 across2 | 5839 ms | 0 | - |
+| R2 across3 | 5332 ms | 0 | - |
+| R3 progress1 | 5798 ms | 54 | 191 ms |
+| R3 progress2 | 5458 ms | 51 | 232 ms |
+
+Loading updates do not advance simulation or count as gameplay frames.
+The update gap measures CPU presentation times including entry and return to
+scene rendering. Both R3 runs restored scene 2, advanced beyond one simulated
+second and exited normally. No load speed improvement established. The
+simulation still waits several seconds after the scene changes while rendering
+continues. Check worker dependencies before attributing this to parking.
+Long play, recovery during device loss and broader release checks remain open.
+
 ## Still open
 
 * Check station navigation and passenger height on raised platforms. The
