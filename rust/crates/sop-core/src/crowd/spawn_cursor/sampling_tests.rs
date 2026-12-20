@@ -88,6 +88,28 @@ fn frozen_selection_matches_the_scan_at_rounding_boundaries_and_work_limits() {
 }
 
 #[test]
+fn repeated_side_bounds_recheck_admission_and_change_with_the_edge() {
+    let mut graph = WalkGraph::default();
+    let batch = graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"a","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,0],[12,5],[20,0]]},
+        {"id":"b","u":"b","v":"c","hw":"footway","width":6,"pts":[[20,0],[20,70]]}
+    ])).unwrap()).unwrap();
+    let [a, b] = [&batch.edges()[0], &batch.edges()[1]];
+    let mut sides = SideBounds::default();
+    let mut requests = Vec::new();
+    for (edge, accept) in [(a, true), (a, false), (b, false), (b, true), (a, false)] {
+        let missing = sides.support(edge, &mut |bounds| {
+            requests.push(bounds);
+            accept
+        });
+        assert_eq!(missing, (!accept).then(|| side_bounds(edge)));
+    }
+    let (a, b) = (side_bounds(a), side_bounds(b));
+    assert_ne!(a, b);
+    assert_eq!(requests, [a, a, b, b, a]);
+}
+
+#[test]
 fn only_fresh_indoor_rejections_can_skip_support() {
     let mut graph = WalkGraph::default();
     let _batch = graph
@@ -105,19 +127,19 @@ fn only_fresh_indoor_rejections_can_skip_support() {
     let q = Queries::new(&Street, 100_000);
     assert!(crowd.indoor(&q, inside, true));
     assert!(!crowd.indoor(&q, outside, true));
-    let blocked =
-        |edge: &Arc<WalkEdge>| SpawnProgress::Support(side_support(edge, &mut |_| false).unwrap());
+    let mut sides = SideBounds::default();
+    let blocked = |edge: &Arc<WalkEdge>| SpawnProgress::Support(side_bounds(edge));
     let mode = Mode::Add;
     assert_eq!(
-        crowd.placement_indoor(mode, inside, &q, &mut |_| panic!("cached rejection")),
+        crowd.placement_indoor(mode, &mut sides, inside, &q, &mut |_| panic!("cached rejection")),
         Ok(true)
     );
     assert_eq!(
-        crowd.placement_indoor(Mode::Callback, inside, &q, &mut |_| false),
+        crowd.placement_indoor(Mode::Callback, &mut sides, inside, &q, &mut |_| false),
         Err(blocked(inside))
     );
     assert_eq!(
-        crowd.placement_indoor(mode, outside, &q, &mut |_| false),
+        crowd.placement_indoor(mode, &mut sides, outside, &q, &mut |_| false),
         Err(blocked(outside))
     );
     // Four failed alternatives still require real positioning on the last edge.
@@ -152,7 +174,7 @@ fn only_fresh_indoor_rejections_can_skip_support() {
     );
     crowd.clock += 3.;
     assert_eq!(
-        crowd.placement_indoor(mode, inside, &q, &mut |_| false),
+        crowd.placement_indoor(mode, &mut sides, inside, &q, &mut |_| false),
         Err(blocked(inside))
     );
 }
@@ -233,7 +255,7 @@ fn placement_bounds_cover_lateral_and_thin_probes_without_end_tiles() {
     ])).unwrap()).unwrap();
     let crowd = Crowd::new(&graph, Limits::default()).unwrap();
     for edge in graph.edges() {
-        let bounds = side_support(edge, &mut |_| false).unwrap();
+        let bounds = side_bounds(edge);
         if edge.path().length() > 200. {
             // The old ten-metre end padding demanded both adjacent tiles.
             assert!(bounds[0][0] > 0. && bounds[1][0] < 250.);

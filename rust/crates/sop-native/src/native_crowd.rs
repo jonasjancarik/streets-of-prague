@@ -869,19 +869,44 @@ impl NativeCrowd {
                 }
             }
             let held = &self.held_generations;
-            self.core.update_with_tours(
-                graph,
-                host.and_then(|h|h.turn_pull),
-                &env,
-                dt,
-                &self.threats,
-                player,
-                figure_size,
-                random,
-                &mut |p| held[p.id().slot() as usize] != p.id().generation(),
-                seen,
-                self.tours.as_deref_mut(),
-            )?;
+            let mut update = |rng: &mut dyn FnMut() -> f64,
+                              ready: &mut dyn FnMut(&crowd::Civilian) -> bool| {
+                self.core.update_with_tours(
+                    graph,
+                    host.and_then(|h|h.turn_pull),
+                    &env,
+                    dt,
+                    &self.threats,
+                    player,
+                    figure_size,
+                    rng,
+                    ready,
+                    seen,
+                    self.tours.as_deref_mut(),
+                )
+            };
+            let mut ready = |p: &crowd::Civilian| held[p.id().slot() as usize] != p.id().generation();
+            if tracing::enabled!(target: "sop_native::people_choices", tracing::Level::TRACE) {
+                // Core calls ready once before each actor. Offsets into the actual
+                // draw stream separate held actors from different branch lengths.
+                let offset = std::cell::Cell::new(0usize);
+                let mut actors = Vec::new();
+                let mut draws = Vec::new();
+                update(&mut || {
+                    let value = random();
+                    draws.push(value.to_bits());
+                    offset.set(draws.len());
+                    value
+                }, &mut |p| {
+                    let admitted = ready(p);
+                    actors.push((p.id().slot(), p.id().generation(), admitted, offset.get()));
+                    admitted
+                })?;
+                tracing::trace!(target: "sop_native::people_choices", step=self.steps,
+                    revision=?self.revision, ?actors, ?draws, "crowd update");
+            } else {
+                update(random, &mut ready)?;
+            }
             self.advance_driver_pictures(dt);
             if !defer_pose {
                 self.refresh(ground)?;

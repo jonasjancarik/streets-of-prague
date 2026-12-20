@@ -162,7 +162,32 @@ impl NativeCrowd {
                 }
                 let Some(pass) = state.pass.as_mut() else { return Ok(true); };
                 let kept = self.mission.as_ref().and_then(|r| r.active);
-                if state.action.is_none(){state.action=Some(pass.next(&self.core,random,offscreen,&|id|Some(id)==kept)?);}
+                if state.action.is_none() {
+                    let mut next = |rng: &mut dyn FnMut() -> f64| {
+                        pass.next(&self.core, rng, offscreen, &|id| Some(id) == kept)
+                    };
+                    state.action = Some(if tracing::enabled!(target: "sop_native::people_choices", tracing::Level::TRACE) {
+                        let mut draws = Vec::new();
+                        let action = next(&mut || {
+                            let value = random();
+                            draws.push(value.to_bits());
+                            value
+                        })?;
+                        let (kind, actor, spot) = match &action {
+                            Action::Relocate(id, spot) => ("move", Some(*id), Some(spot)),
+                            Action::Add(spot) => ("add", None, Some(spot)),
+                            Action::Retire(id) => ("retire", Some(*id), None),
+                            Action::Complete => ("complete", None, None),
+                        };
+                        let selected = spot.map(|s| (&s.edge.raw().id, s.station.to_bits()));
+                        tracing::trace!(target: "sop_native::people_choices", step=self.steps,
+                            pass=state.passes, revision=?self.revision, kind, ?actor, ?selected,
+                            ?draws, "scatter choice");
+                        action
+                    } else {
+                        next(random)?
+                    });
+                }
                 if let Some(Action::Relocate(_,spot)|Action::Add(spot))=state.action.as_ref(){
                     let p=spot.edge.path().at(spot.station);state.needed=Some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);
                 }
@@ -204,7 +229,28 @@ impl NativeCrowd {
         let trace = choice.relocate && state.needed.is_some()
             && tracing::enabled!(target:"sop_native::placement",tracing::Level::TRACE);
         if trace { tracing::trace!(target:"sop_native::placement",bounds=?state.needed,"retry begin"); }
-        let progress = self.core.advance_spawn_at_cursor(&mut choice.cursor, &env, wardrobe, random, ready);
+        let mut advance = |rng: &mut dyn FnMut() -> f64| {
+            self.core.advance_spawn_at_cursor(&mut choice.cursor, &env, wardrobe, rng, ready)
+        };
+        let progress = if state.pass.is_some()
+            && tracing::enabled!(target: "sop_native::people_choices", tracing::Level::TRACE)
+        {
+            let mut draws = Vec::new();
+            let progress = advance(&mut || {
+                let value = random();
+                draws.push(value.to_bits());
+                value
+            });
+            // Ignore empty polling attempts. Concatenate nonempty chunks up to
+            // Ready to compare one choice across different support schedules.
+            if !draws.is_empty() || matches!(&progress, Ok(SpawnProgress::Ready)) {
+                tracing::trace!(target: "sop_native::people_choices", step=self.steps,
+                    pass=state.passes, ?progress, ?draws, "scatter cursor");
+            }
+            progress
+        } else {
+            advance(random)
+        };
         if trace { tracing::trace!(target:"sop_native::placement","retry end"); }
         if let SpawnProgress::Support(bounds) = progress? {
             state.needed = Some(bounds); return Ok(false);

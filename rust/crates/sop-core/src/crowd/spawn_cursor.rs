@@ -296,6 +296,7 @@ impl Crowd {
     fn placement_indoor(
         &mut self,
         mode: Mode,
+        sides: &mut SideBounds,
         edge: &Arc<WalkEdge>,
         q: &Queries<'_>,
         ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
@@ -306,7 +307,7 @@ impl Crowd {
         if !matches!(mode, Mode::Callback) && cached == Some(true) {
             return Ok(true);
         }
-        if let Some(bounds) = side_support(edge, ready) {
+        if let Some(bounds) = sides.support(edge, ready) {
             return Err(SpawnProgress::Support(bounds));
         }
         Ok(cached.unwrap_or_else(|| self.indoor(q, edge, true)))
@@ -328,6 +329,7 @@ impl Crowd {
         r: &mut dyn FnMut() -> f64,
         ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
     ) -> Result<SpawnProgress, Error> {
+        let mut sides = SideBounds::default();
         loop {
             match c.phase {
                 Phase::Nearest => {
@@ -348,7 +350,7 @@ impl Crowd {
                             continue;
                         }
                         let e = &c.spot.as_ref().unwrap().edge;
-                        if let Some(bounds) = side_support(e, ready) {
+                        if let Some(bounds) = sides.support(e, ready) {
                             return Ok(SpawnProgress::Support(bounds));
                         }
                         if !self.indoor(q, e, true) {
@@ -395,7 +397,7 @@ impl Crowd {
                 }
                 Phase::PlaceIndoor => {
                     let p = c.person.as_ref().unwrap();
-                    let indoor = match self.placement_indoor(c.mode, &p.edge, q, ready) {
+                    let indoor = match self.placement_indoor(c.mode, &mut sides, &p.edge, q, ready) {
                         Ok(value) => value,
                         Err(hold) => return Ok(hold),
                     };
@@ -420,7 +422,7 @@ impl Crowd {
                             c.adjacent += 1;
                             continue;
                         }
-                        let indoor = match self.placement_indoor(c.mode, &e, q, ready) {
+                        let indoor = match self.placement_indoor(c.mode, &mut sides, &e, q, ready) {
                             Ok(value) => value,
                             Err(hold) => return Ok(hold),
                         };
@@ -453,7 +455,7 @@ impl Crowd {
                         c.phase = Phase::Position;
                         continue;
                     }
-                    let indoor = match self.placement_indoor(c.mode, &p.edge, q, ready) {
+                    let indoor = match self.placement_indoor(c.mode, &mut sides, &p.edge, q, ready) {
                         Ok(value) => value,
                         Err(hold) => return Ok(hold),
                     };
@@ -474,7 +476,7 @@ impl Crowd {
                         let bounds = retry_bounds(&p.edge, p.station);
                         (!ready(bounds)).then_some(bounds)
                     } else {
-                        side_support(&p.edge, ready)
+                        sides.support(&p.edge, ready)
                     };
                     if let Some(bounds) = missing {
                         return Ok(SpawnProgress::Support(bounds));
@@ -581,10 +583,34 @@ fn retry_bounds(edge: &WalkEdge, station: f64) -> [[f64; 2]; 2] {
     bounds
 }
 
-fn side_support(
-    edge: &Arc<WalkEdge>,
-    ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
-) -> Option<[[f64; 2]; 2]> {
+// Indoor, adjacent and position can request the same envelope in succession.
+// All candidates in one advance belong to one graph with unique edge serials.
+// Cache only immutable geometry on the stack. Even a hit must ask the host
+// again for readiness and pins. Nothing survives a yield or graph change.
+#[derive(Default)]
+struct SideBounds {
+    last: Option<(u64, [[f64; 2]; 2])>,
+}
+impl SideBounds {
+    fn support(
+        &mut self,
+        edge: &WalkEdge,
+        ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
+    ) -> Option<[[f64; 2]; 2]> {
+        let serial = edge.serial().0;
+        let bounds = match self.last {
+            Some((key, bounds)) if key == serial => bounds,
+            _ => {
+                let bounds = side_bounds(edge);
+                self.last = Some((serial, bounds));
+                bounds
+            }
+        };
+        (!ready(bounds)).then_some(bounds)
+    }
+}
+
+fn side_bounds(edge: &WalkEdge) -> [[f64; 2]; 2] {
     // Path::at uses a constant normal per segment. Side probes and
     // zero-dodge placement move along that normal, never by the full
     // lateral reach down the length of a street. Include both ends of
@@ -604,7 +630,7 @@ fn side_support(
             bounds[1][axis] = bounds[1][axis].max(a.max(b) + margin);
         }
     }
-    (!ready(bounds)).then_some(bounds)
+    bounds
 }
 fn cursor_anywhere(
     c: &SpawnAtCursor,
