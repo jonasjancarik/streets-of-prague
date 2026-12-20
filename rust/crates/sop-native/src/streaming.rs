@@ -468,7 +468,7 @@ impl Streaming {
     pub(crate) fn parking_wire_receipt(&self,ticket:Ticket)->Option<&Arc<sop_world::native_wires::Receipt>>{
         self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))
     }
-    pub(crate) fn cancel_city_source(&mut self){self.parking_share=None;self.parking_gap=Default::default();self.navigation.cancel_city();self.passenger_ahead=PassengerAhead::default();self.platform_tiles=None;self.platform_origin=None;self.platform_missing=None;self.rider_support=None;self.clear_parking_source_claims();}
+    pub(crate) fn cancel_city_source(&mut self){self.prune_private(true);self.set_private_target(None);self.parking_share=None;self.parking_gap=Default::default();self.navigation.cancel_city();self.passenger_ahead=PassengerAhead::default();self.platform_tiles=None;self.platform_origin=None;self.platform_missing=None;self.rider_support=None;self.clear_parking_source_claims();}
     pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool,scatter:bool,load_now_target:Option<[f64;2]>)->Result<()> {
         anyhow::ensure!(tickets.len()<=CPU_WORLDS,"Source constructor support ticket envelope");
         let mut next=[None;CPU_WORLDS];for (n,ticket) in tickets.iter().enumerate(){
@@ -2020,6 +2020,7 @@ impl Streaming {
                     self.navigation.retire(ticket);
                 }
             } else { drop(demand); }
+            self.prune_private(false);
             // Queue ownership, not CPU support retirement, releases render credit.
             let mut retire_render = [None; 49];
             for (slot, row) in retire_render.iter_mut().zip(self.cache.residents().filter(|r| !r.gpu_requested() && r.gpu_bytes != 0 && render_union.as_ref().is_some_and(|(u,_,_)|!u.slice().contains(&r.ticket.tile)))) {
@@ -2064,7 +2065,7 @@ impl Streaming {
         }
         if let Some(ticket) = self.navigation.next_ticket() {
             let began = Instant::now();
-            self.navigation.install_next(&self.cache);
+            if let Some(source)=self.placement.nav(ticket){self.navigation.install_with_support(&self.cache,Some(source));}else{self.navigation.install_next(&self.cache);}
             self.source.trace.span(
                 format!("navigation_install_{}_{}", ticket.tile.0, ticket.tile.1),
                 began,

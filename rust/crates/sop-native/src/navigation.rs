@@ -456,23 +456,24 @@ impl Navigation {
         }
     }
     pub fn install_next(&mut self, cache: &Cache<PreparedTile>) {
+        self.install_with_support(cache,None);
+    }
+    pub fn install_with_support(&mut self,cache:&Cache<PreparedTile>,support:Option<(Ticket,&Result<sop_world::navigation::Input,String>,&sop_world::bounded::World)>) {
         if self.city_hold.stamp.is_some(){return;}
         let Some(ticket) = self.pending.pop_front() else {
             return;
         };
         self.queued.remove(&ticket);
-        let Some(tile) = cache
-            .resident(ticket.tile)
-            .filter(|r| r.ticket == ticket)
-            .and_then(|r| r.payload.as_ref())
-        else {
+        let Some((navigation,world)) = cache.resident(ticket.tile)
+            .filter(|r| r.ticket == ticket).and_then(|r| r.payload.as_ref())
+            .map(|t|(&t.navigation,t.world.as_ref()))
+            .or_else(||support.filter(|s|s.0==ticket).map(|(_,n,w)|(n,w))) else {
             return;
         };
         // A metadata worker can temporarily reserve the same graph memory.
         // Preserve the queued World request rather than parking a false data
         // error solely because this cold fingerprint staging is busy.
-        let staging = tile
-            .navigation
+        let staging = navigation
             .as_ref()
             .ok()
             .map_or(Some(metadata::FINGERPRINT_STAGING), |i| {
@@ -489,8 +490,7 @@ impl Navigation {
             return;
         };
         let result = (|| -> anyhow::Result<()> {
-            let input = tile
-                .navigation
+            let input = navigation
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             let fingerprint = metadata::fingerprint(input)?;
@@ -501,11 +501,11 @@ impl Navigation {
                 );
                 if r.metadata {
                     anyhow::ensure!(
-                        Arc::ptr_eq(&r.index, &tile.world.index),
+                        Arc::ptr_eq(&r.index, &world.index),
                         "foreign metadata map owner"
                     );
                 }
-                anyhow::ensure!(r.built_up==tile.world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),"World/metadata built-up source mismatch");
+                anyhow::ensure!(r.built_up==world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),"World/metadata built-up source mismatch");
                 r.worlds = r
                     .worlds
                     .checked_add(1)
@@ -520,10 +520,10 @@ impl Navigation {
                     ticket.tile,
                     TileReceipt {
                         name_bounds: TileReceipt::name_bounds(&batches),
-                        built_up:tile.world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),
+                        built_up:world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),
                         batches,
                         fingerprint,
-                        index: tile.world.index.clone(),
+                        index: world.index.clone(),
                         worlds: 1,
                         metadata: self.metadata.wants(ticket.tile),
                     },

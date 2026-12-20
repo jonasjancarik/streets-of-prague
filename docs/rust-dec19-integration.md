@@ -4,6 +4,35 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R48 private navigation ownership, 21 December
+
+Keep SOP_PRIVATE_PLACEMENT off. R46 remains the Windows preview. The
+isolated R48 trial keeps the existing street packet, pays for retained
+navigation input, and installs it through the ordinary graph queue. Up
+to eight private slots are eligible for reuse for 12 seconds. Reconcile
+drops copies for pressure, slot limits and ordinary resident ownership.
+Scene cancellation retires the private receipts.
+
+Same station restore and launcher as R47. Trial then control, both exit 0.
+The final walker coordinates matched. Compare choices through step 180.
+The frame statistics cover the entire capture, including restore. Polling
+stopped at 4.08 s and 4.28 s of simulated play respectively.
+
+| Recording | Held intervals | Held ms | Pass 1 ms | p95 / max ms | Choices |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| resume48on | 320 | 5360 | 2611 | 25.10 / 81.84 | 2650 |
+| resume48off | 269 | 4555 | 2437 | 24.32 / 55.83 | 2643 |
+
+Six distinct private builds, no repeat. First 2600 choice events matched
+including graph revisions. At step 63, pass 3, slot 1032 chose a different
+edge with revision 44 on both sides. The control paired 64_62 with 64_63,
+then 64_61 with 65_63. The trial ran 64_62 alone, paired 64_63 with
+65_63 and later ran 64_61. It also serialized 58_66 and 59_66 before
+58_65. Equal revision counts cannot prove equal graph ordering. Preserve
+ordinary request and publication order in a future test before attributing
+this divergence to geometry. Evidence in r2-check/resume48on and
+r2-check/resume48off, plus r48-build.log. No browser runtime change tested.
+
 ## R47 private placement experiment, 21 December
 
 Default off. Only an outstanding relocation cursor can query a private remote

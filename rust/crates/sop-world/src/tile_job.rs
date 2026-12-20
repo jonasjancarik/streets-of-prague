@@ -189,9 +189,16 @@ impl TileBytes {
     /// Run the full furniture site and placement producers when a catalogue
     /// is present. A failed receipt cannot become an empty pedestrian grid.
     pub fn build_source_support_with_catalogue(
-        mut self, index: Arc<MapIndex>, sources: Arc<crate::tile_sources::TileSources>,
+        self, index: Arc<MapIndex>, sources: Arc<crate::tile_sources::TileSources>,
         catalogue: Option<Arc<crate::native_bins::Catalogue>>, cancelled: impl Fn() -> bool,
     ) -> Result<SupportWorld> {
+        self.build_support_with_navigation(index,sources,catalogue,cancelled).map(|p|p.0)
+    }
+    /// Keep the already prepared street input when the host owns a graph receipt.
+    pub fn build_support_with_navigation(
+        mut self, index: Arc<MapIndex>, sources: Arc<crate::tile_sources::TileSources>,
+        catalogue: Option<Arc<crate::native_bins::Catalogue>>, cancelled: impl Fn() -> bool,
+    ) -> Result<(SupportWorld,Result<crate::navigation::Input,String>)> {
         ensure!(self.shell_requested,"support World requires actual Shell request");
         let id=self.id;
         self.source_ground_requested=true;self.support_world_only=true;
@@ -219,8 +226,8 @@ impl TileBytes {
         let shell=packet.shell.as_ref().map_err(|e|anyhow::anyhow!("Source support Shell: {e}"))?.as_ref().context("Source support Shell absent")?;
         ensure!(shell.owns(&index)&&packet.world.source_ground&&packet.world.source_roof_readiness().is_ready(),"Source support ground/roof/Shell incomplete: tile={id:?}, shell_owned={}, source_ground={}, roof={:?}",shell.owns(&index),packet.world.source_ground,packet.world.source_roof_readiness());
         let world=Arc::clone(&packet.world);let source_digest=packet.source_digest;
-        drop(packet); // Transient packet fields die before the escaping World.
-        Ok(SupportWorld{world,source_digest,furniture})
+        let navigation=packet.navigation;
+        Ok((SupportWorld{world,source_digest,furniture},navigation))
     }
     /// Called only after the host has borrowed the real Source worker credit.
     /// Initial coarse seeds stay unchanged until a complete replacement exists.

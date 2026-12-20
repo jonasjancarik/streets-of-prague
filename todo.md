@@ -9,6 +9,7 @@
 - [x] Replay 252,908 native queries through private placement and fresh R1 cache admission with pressure, cancellation and stale completions.
 - [x] Verify private fence history after a Rapier break and a kicked container through staged scene replacement on 52_61. Restore falls on accepted native tile completion.
 - [ ] Preserve physics-owned fence falls and publication-dependent furniture across a live promotion.
+- [ ] Preserve normal worker pairing and walk graph insertion order for private relocation. R48 still changed slot 1032 at step 63 and added 805 ms of holds. Keep disabled.
 - [ ] Verify native support-only promotion before using it on live pedestrian jobs. Keep native controls and traffic replay comparisons.
 
 - R43 checked the dense police tile in native gameplay. Keep parking experiments off pending repeatable reductions in total holds. See docs/rust-dec19-integration.md.

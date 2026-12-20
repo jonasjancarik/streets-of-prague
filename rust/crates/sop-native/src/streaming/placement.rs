@@ -6,16 +6,21 @@ use sop_world::{
     tile_job::{SupportWorld, physics_budget::WorkerBudget},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
+type Streets = Result<sop_world::navigation::Input, String>;
+type Built = (SupportWorld, Streets);
 type Bounds = [[f64; 2]; 2];
 
 pub(crate) struct Finished {
     job: Preparation,
     bounds: Bounds,
-    result: Result<SupportWorld>,
+    result: Result<Built>,
     permit: Arc<TemporaryCpu>,
     map: Arc<crate::native_physics_main::MapScope>,
 }
 struct Page {
+    ticket: Ticket,
+    streets: Streets,
+    since: Instant,
     support: SupportWorld,
     _credit: TemporaryCpu,
 }
@@ -27,9 +32,13 @@ struct Slot {
 pub(super) struct Trial {
     pub(super) target: Option<Bounds>,
     failed: bool,
-    slots: [Option<Slot>; 4],
+    slots: [Option<Slot>; 8],
 }
 impl Trial {
+    pub(super) fn nav(&self, ticket: Ticket) -> Option<(Ticket, &Streets, &World)> {
+        let p = self.slot(ticket.tile)?.page.as_ref()?;
+        Some((p.ticket, &p.streets, &p.support.world))
+    }
     fn slot(&self, id: TileId) -> Option<&Slot> {
         self.slots.iter().flatten().find(|s| s.id == id)
     }
@@ -49,25 +58,58 @@ impl Trial {
 }
 impl Streaming {
     pub(crate) fn private_search_active(&self) -> bool {
-        self.placement
-            .slots
-            .iter()
-            .flatten()
-            .any(|s| s.page.is_some())
+        self.placement.target.is_some()
+            && self
+                .placement
+                .slots
+                .iter()
+                .flatten()
+                .any(|s| s.page.is_some())
     }
     pub(crate) fn set_private_target(&mut self, bounds: Option<Bounds>) {
         if bounds != self.placement.target {
-            self.placement = Trial {
-                target: bounds,
-                ..Default::default()
-            };
+            self.placement.target = bounds;
+            self.placement.failed = false;
+            for slot in &mut self.placement.slots {
+                if slot.as_ref().is_some_and(|s| s.page.is_none()) {
+                    *slot = None;
+                }
+            }
             self.last_demand = None;
         }
     }
     fn fallback_placement(&mut self) {
         self.placement.failed = true;
-        self.placement.slots = Default::default();
+        self.prune_private(true);
         self.last_demand = None;
+    }
+    pub(super) fn prune_private(&mut self, clear: bool) {
+        if self.placement.slots.iter().all(Option::is_none) {
+            return;
+        }
+        let mut room = self
+            .cache
+            .tile_limit()
+            .saturating_sub(self.cache.residents().count());
+        for slot in &mut self.placement.slots {
+            let Some(s) = slot else { continue };
+            if clear
+                || room == 0
+                || self.memory.pressure()
+                || self.cache.resident(s.id).is_some()
+                || s.page
+                    .as_ref()
+                    .is_some_and(|p| p.since.elapsed() > Duration::from_secs(12))
+            {
+                if let Some(page) = s.page.take() {
+                    self.navigation.retire(page.ticket);
+                }
+                *slot = None;
+                self.last_demand = None;
+            } else {
+                room -= 1;
+            }
+        }
     }
     pub(super) fn dispatch_placement(
         &mut self,
@@ -144,7 +186,7 @@ impl Streaming {
         tracing::debug!(target:"sop_native::scatter",?ticket,?bounds,"private dispatch");
         runtime.spawn(async move {
             let begin = Instant::now();
-            let result: Result<SupportWorld> = async {
+            let result: Result<Built> = async {
                 let input = crate::native_physics_io::Capped(&source);
                 let mut bytes = TileBytes::fetch(&input, &index, id)
                     .await?
@@ -166,7 +208,7 @@ impl Streaming {
                     .await?;
                 let pins = (permit.clone(), map.clone());
                 let (out, _pins) = tokio::task::spawn_blocking(move || {
-                    let out = bytes.build_source_support_with_catalogue(
+                    let out = bytes.build_support_with_navigation(
                         index,
                         sources,
                         Some(catalogue),
@@ -181,7 +223,7 @@ impl Streaming {
             source.trace.span(
                 format!("placement_build_{}_{}", id.0, id.1),
                 begin,
-                result.as_ref().ok().and_then(|s| s.retained_bytes().ok()),
+                result.as_ref().ok().and_then(|s| s.0.retained_bytes().ok()),
             );
             let _ = proxy.send_event(Event::PrivatePlacement(Box::new(Finished {
                 job,
@@ -224,14 +266,19 @@ impl Streaming {
                     && !physics.capture_required(id),
                 "private demand changed"
             );
-            let support = result?;
+            let (support, streets) = result?;
+            let nav_bytes = streets
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+                .retained_bytes();
             #[cfg(feature = "rapier-physics")]
             physics.refresh_private_fences(id, &support)?;
             let mut credit = Arc::try_unwrap(permit)
                 .map_err(|_| anyhow::anyhow!("private worker still running"))?;
             let bytes = support
                 .retained_bytes()?
-                .checked_add(std::mem::size_of::<Page>() + 64)
+                .checked_add(nav_bytes)
+                .and_then(|n| n.checked_add(std::mem::size_of::<Page>() + 64))
                 .context("private placement size")?;
             credit.shrink_to(bytes)?;
             let slot = self
@@ -241,7 +288,11 @@ impl Streaming {
                 .flatten()
                 .find(|s| s.id == id && s.page.is_none())
                 .context("old private job")?;
+            self.navigation.queue(ticket);
             slot.page = Some(Box::new(Page {
+                ticket,
+                streets,
+                since: Instant::now(),
                 support,
                 _credit: credit,
             }));
@@ -269,6 +320,12 @@ impl Streaming {
                 .at(point)
                 .is_some_and(|t| t.0.abs_diff(id.0).max(t.1.abs_diff(id.1)) > 3)
         };
+        #[cfg(feature = "rapier-physics")]
+        if let Some(page) = self.placement.slot(id).and_then(|s| s.page.as_ref())
+            && !physics.is_some_and(|p| p.refresh_private_fences(id, &page.support).is_ok())
+        {
+            return false;
+        }
         self.placement.target == Some(bounds)
             && !self.placement.failed
             && self.scatter_pending
