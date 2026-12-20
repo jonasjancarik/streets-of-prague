@@ -16,9 +16,13 @@
 - [x] Reuse CPU street data during destination population. R5 had zero
   repeat tile builds before scene 2 in three Wilsonova loads. Compared
   step 60 with R4 and matched R3 scripted movement. See the R5 report.
-- [ ] Investigate the 60_62 replacement job after handoff. watch1/p37.json
-  shows a scene capture on the same tile with no pending passage. Check
-  landmark and render requirements before changing the replacement.
+- [x] R6 prepares independent destination models on the funded collision
+  build. The second 60_62 geometry fetch disappeared in all three trials.
+- [x] Integrated eea9ee1b1 and batched connected paint centre checks.
+- [ ] Investigate the cycle pose error after diagnostic relocation.
+  See .codex-attachments/r2-check/zebra6b/run.log and check-zebra2.mjs.
+- [ ] Check repeated model reads by adjacent tiles and the missing
+  city-landmarks/jindrisska-vez.glb in the local preview inventory.
 - [ ] Shorten the wait for movement after loading Wilsonova. Compare
   simulation_s against consumer_wait for parking, crowd placement and
   r1_source_or_bin. Rendering keeps running during these waits. Measure

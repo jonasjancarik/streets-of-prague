@@ -1,6 +1,6 @@
 # December 19 Rust city integration
 
-Local Windows preview based on the main changes through 7a00574d9. Use the
+Local Windows preview based on the main changes through eea9ee1b1. Use the
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
@@ -15,6 +15,49 @@ This is a city preview. The release and qualification criteria still apply.
 * Regenerate the city service and stop banks against that same survey.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
+
+## R6 Windows preview, 20 December
+
+Run play.cmd from this folder. R6 keeps its own profile. F5 saves manually.
+Keep the folder together and exit normally to finish autosave.
+
+The only upstream commit since 7a00574d9 changes ground.ts and adds
+scripts/check-paint-laying.mjs. Both files match eea9ee1b1. Rust now
+groups connected paint within each render chunk or tram part. Pieces up
+to 15 m across take a single angle. Vertex and centre samples share the
+same lookup pass. Chunk boundaries can differ from the browser mesh.
+
+The upstream test passed in 23 ms for 600 pieces over 80,000 triangles.
+All three focused Rust release tests passed. The native fixture took
+4.76 ms for 605 pieces, including seam and long stripe cases. These are
+individual checks of different implementations. The Rust version already
+batched corner checks before R6.
+
+The first funded collision build for a destination now includes eligible
+independently placed models. The same three Wilsonova runs as R5 had no
+failed streaming tiles. The station model digest, bounds, vertex and
+triangle counts, solid rows and house rows matched R5 in all three loads.
+The second building geometry fetch for 60_62 disappeared. Other tiles
+can still request the station model.
+
+| Trial | Scene appeared (s) | First physics step (s) | Step 60 (s) |
+| --- | ---: | ---: | ---: |
+| stone1 | 13.17 | 15.20 | 21.49 |
+| stone2 | 13.52 | 19.36 | 21.76 |
+| stone3 | 12.24 | 15.30 | 22.11 |
+
+Median first step fell from 17.89 s to 15.30 s. Median step 60 was 21.76 s
+versus 21.57 s on R5. No consistent overall speedup established. Parking
+and crowd waits remain open. The separate scripted walking check matched
+the R5 endpoint after 2.043 m in 0.4 simulated seconds. Local evidence
+under .codex-attachments/r2-check includes stone1 to stone3, stoneWalk,
+stoneView, check-station.mjs and paint-check.log. The existing preview
+asset set still lacks city-landmarks/jindrisska-vez.glb.
+
+Crossing checks at Pod Soutratim include stoneView/overhead.png,
+stoneView/third.png and side6/eye0.png. A diagnostic Place command during
+scene preparation was deferred. Retrying it led to a cycle pose error and
+exit 1 in zebra6b/run.log. Ordinary launches at the crossing succeeded.
 
 ## R5 Windows preview, 20 December
 

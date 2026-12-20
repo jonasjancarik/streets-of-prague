@@ -1108,10 +1108,11 @@ impl Streaming {
         if !self.memory.below_targets(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()){return Ok(());}
         self.worker_pool.set_phase(false,true,false);
         self.restore_r1_worker();
-        self.dispatch_world_tiles(crate::native_traffic::population_point(game,None),None,Some(physics),runtime,proxy,0,true)
+        self.dispatch_world_tiles(crate::native_traffic::population_point(game,None),None,None,Some(physics),runtime,proxy,0,true)
     }
 
     fn dispatch_world_tiles(&mut self,player:[f64;2],destination:Option<([f64;2],f64)>,
+        landmark_home: Option<TileId>,
         physics:Option<&crate::native_physics_main::State>,runtime:&tokio::runtime::Runtime,
         proxy:&EventLoopProxy<Event>,external:usize,cold:bool)->Result<()> {
         self.downloads.poll(&mut self.cache, Instant::now());
@@ -1259,6 +1260,20 @@ impl Streaming {
             let retry_scope=retry_permit.as_ref().map(|_|self._cpu_admission_charge.clone());
             let cancel=source_worker.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
             if let Some(cancel)=&cancel {self.physics_jobs.insert(ticket,cancel.clone());}
+            // The destination can otherwise require a complete second World
+            // just to install a placed model. Only use the funded warm job
+            // when all offers use independent placement, never donor grids.
+            let initial_models = self.landmark_assets.as_ref().filter(|_| {
+                warm && landmark_home == Some(ticket.tile)
+                    && sources.as_ref().is_some_and(|s| s.landmark_entries(ticket.tile)
+                        .is_ok_and(|mut entries| {
+                            let mut home = false;
+                            entries.all(|entry| {
+                                home |= entry.home == Some(ticket.tile);
+                                entry.placed && entry.face.is_none()
+                            }) && home
+                        }))
+            }).cloned();
             let staged=if !cold && !capture && !warm && retry_permit.is_none(){
                 permit.as_ref().and_then(|loan|self.donors.take(ticket.tile,ground_work,&index,loan))
             }else{None};
@@ -1277,6 +1292,7 @@ impl Streaming {
                 let build=|capture:bool|{
                     let facades=facades.clone();let index=index.clone();let sources=sources.clone();
                     let catalogue=catalogue.clone();let cancel=cancel.clone();let source=source.clone();
+                    let initial_models=initial_models.as_ref();
                     let map_scope=&map_scope;let permit=&permit;let retry_permit=&retry_permit;let scratch=scratch.as_ref();
                     async move {
                     let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?.with_scratch(scratch)?)}else{None};
@@ -1287,6 +1303,19 @@ impl Streaming {
                     if signs_requested{let context=sources.as_ref().ok_or_else(||anyhow::anyhow!("sign actual Source map context"))?;let check=||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire));if let Some(scope)=&country{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&attempts.input(&crate::native_physics_io::Capped(&source)),&index,context,Default::default(),&check).await?;}}
                     // After the shell: its neighbour shapes are reused for the sky view.
                     if let Some(scope)=&country{bytes.fetch_ground_relief(&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}),&index).await;}else if source_worker{bytes.fetch_ground_relief(&attempts.input(&crate::native_physics_io::Capped(&source)),&index).await;}else{bytes.fetch_ground_relief(&attempts.input(&*source),&index).await;}
+                    if capture && let (Some(assets), Some(context)) = (initial_models, &sources) {
+                        let overlap = sop_world::streaming::checked_bytes([
+                            bytes.landmark_input_bytes()?, 16 * 1024 * 1024,
+                            index.retained_bytes()?, context.retained_bytes(), 64 * 1024,
+                        ])?;
+                        if overlap <= worker_budget.bytes() {
+                            bytes.fetch_landmarks_with_neighbors(
+                                &attempts.input(&landmarks::Capped(assets)),
+                                &attempts.input(&landmarks::DataCapped::new(&source, context)),
+                                &index, context, &[], &[],
+                            ).await?;
+                        }
+                    }
                     if let Some(cache)=facades {if let Some(scope)=&country{bytes.fetch_facades(&attempts.input(&*cache),&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace})).await;}else{bytes.fetch_facades(&attempts.input(&*cache),&attempts.input(&*source)).await;}}
                     drop(country);if source_worker{bytes=bytes.with_worker_budget(worker_budget);}
                     let trace=source.trace.clone();
@@ -1937,7 +1966,10 @@ impl Streaming {
             self.start_static_tram_jobs(renderer, runtime, proxy, external, Some(ticket))?;
             external += self.tram_rails.pending_jobs() + self.tram_bed.pending_jobs();
         }
-        self.dispatch_world_tiles(point,load_target,physics.as_deref(),runtime,proxy,external,false)?;
+        let landmark_home = load_target
+            .filter(|_| renderer.native_landmarks_ready())
+            .and_then(|(target, _)| self.coverage.at(target));
+        self.dispatch_world_tiles(point,load_target,landmark_home,physics.as_deref(),runtime,proxy,external,false)?;
         drop(request_phase);
         let projection_phase = phase("world_projection");
         let _project_jobs=phase("project_jobs");
