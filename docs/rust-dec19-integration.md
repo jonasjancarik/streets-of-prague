@@ -16,6 +16,66 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R13 pedestrian worker handoff, 20 December
+
+The first pair of unrelated jobs (62_59 at priority 1900 and 58_64
+at 2008) was admitted without active constructor bounds. The diagnostic
+run probe13a found CPU and optional GPU demand respectively, neither
+a physics capture. This build leaves that interval unchanged.
+
+A second gap had a different cause. Svatý Prokop occupies 64_63 and
+65_63 in landmark-sites-e0af0444.json. After the first choice's tile
+64_63 finished, 65_63 started as a CPU-only priority 100 job with the
+old request bounds. The next request for 64_61 arrived on the following
+redraw. A source build cannot take a second worker while another batch
+is already running. The priority-zero choice had to wait.
+
+On the transition from pending to satisfied during active scatter,
+delay unrelated admissions for that one dispatch only. The next
+redraw can pair the next choice and the landmark through the existing
+two-loan rule. Physics CPU demand disables the delay and captures stay
+eligible. No ticket, worker budget, geometry or residency rule changes.
+The probe13b debug log confirmed the two dispatches in the same batch.
+The temporary owner instrumentation was removed before building R13.
+
+### Wilsonova direct resume
+
+Same conditions and clock as R12. Fresh processes in the order below,
+no compiler running, no scatter debug. actors13.mjs started extra status
+sampling after three seconds of simulation, outside the step 180 timing
+window. See summary12.mjs and compare13.cjs beside the trace folders.
+
+| Trial | Step 60 s | Step 180 s | Crowd wait s | Frame p95 / max ms | Peak working set MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| resume12c | 22.085 | 24.237 | 2.902 | 18.11 / 53.76 | 1448 |
+| resume13a | 21.752 | 23.870 | 2.519 | 18.75 / 65.95 | 1451 |
+| resume13b | 21.705 | 23.856 | 2.518 | 21.71 / 82.64 | 1446 |
+| resume12d | 22.236 | 24.404 | 2.886 | 17.99 / 130.05 | 1425 |
+
+The 64_61 build started 513 and 514 ms into the second hold in R12,
+30 ms both times in R13. The next pair started about 100 ms later
+relative to its own request. Overall, mean crowd wait fell from
+2.894 to 2.518 s (13.0%). Mean step 60 was 432 ms earlier and step 180
+was 458 ms earlier. All four GPU allocator peaks were 867 MiB. Both
+R13 frame p95s were worse. Treat this as a station load improvement
+only. The first pair still occupies about 330 ms and full CPU world
+builds still account for most of the wait.
+
+All four runs accepted the same 43 tiles with zero reported failures or
+stale results. All 11 recorded choices matched including request bounds,
+residency, serials and draw counts. Across 20 distinct matching crowd
+sequences after step 180, the 330 pose records (including IDs, appearance
+and coordinates), random streams and idle boarding state matched exactly.
+This did not exercise boarding a train, memory pressure or cancellation.
+The pedestrian-only builder remains offline.
+
+The packaged play.cmd launched with audio, captured four views at the
+repaired road in verify13 and exited normally. Overhead and eye-level
+views still show continuous pavement and wall. The bicycle angle and
+street label issue remain. Two 315–316 ms frame warnings occurred during
+this capture run, which is excluded from timed results. Native validation
+here covered actual release runs. The full unit suite was not repeated.
+
 ## R12 terrain and land-use preparation, 20 December
 
 ### What blocks relocation

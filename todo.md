@@ -33,8 +33,12 @@
   different workloads. Retain the R8 recommendation.
 - [x] Skip empty land intersections and pack terrain edges in R12. Four
   matched Wilsonova resumes averaged 2.994 vs 2.902 seconds of crowd wait.
-- [ ] Trace the demand owners for 62_59, 58_64 and 65_63 ahead of the
-  first two live pedestrian holds. Check required captures before reordering.
+- [x] Pair the next pedestrian choice with the second Svatý Prokop tile
+  in R13 via a one-turn handoff. Wilsonova crowd wait fell 13%. Compare
+  the frame p95 regression in docs/rust-dec19-integration.md.
+- [ ] Identify the precise source of priority 1900 for 62_59 and optional
+  58_64 before the first live pedestrian request. Test the first 330 ms
+  delay separately, retaining the current capture and parking guarantees.
 - [x] Replay 51 recorded relocation paths against R11 tile-local support
   with verified landmark assets, including 62_59 and 71_55.
 - [ ] Check live doorways, obstacles and cross-home fences. Resolve

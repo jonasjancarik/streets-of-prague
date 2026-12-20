@@ -1114,13 +1114,13 @@ impl Streaming {
         if !self.memory.below_targets(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()){return Ok(());}
         self.worker_pool.set_phase(false,true,false);
         self.restore_r1_worker();
-        self.dispatch_world_tiles(crate::native_traffic::population_point(game,None),None,None,Some(physics),runtime,proxy,0,true)
+        self.dispatch_world_tiles(crate::native_traffic::population_point(game,None),None,None,Some(physics),runtime,proxy,0,true,false)
     }
 
     fn dispatch_world_tiles(&mut self,player:[f64;2],destination:Option<([f64;2],f64)>,
         landmark_home: Option<TileId>,
         physics:Option<&crate::native_physics_main::State>,runtime:&tokio::runtime::Runtime,
-        proxy:&EventLoopProxy<Event>,external:usize,cold:bool)->Result<()> {
+        proxy:&EventLoopProxy<Event>,external:usize,cold:bool,scatter_handoff:bool)->Result<()> {
         self.downloads.poll(&mut self.cache, Instant::now());
         // Retained-capacity failures have their own requeue policy.
         // Their measured-size permit must exist before requests marks Loading.
@@ -1146,6 +1146,12 @@ impl Streaming {
         let mut tickets=self.cache.requests_admitted(external,|cache,ticket| {
             let pause_candidate=self.view_distance.yield_candidate(ticket.tile, now);
             let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
+            // The simulation consumes a completed scatter choice on the next
+            // redraw. Keep its slot free for one turn so an unrelated build
+            // cannot occupy both source workers before the next choice.
+            if scatter_handoff && !constructor && !physics.is_some_and(|p|p.capture_required(ticket.tile)) {
+                return false;
+            }
             if !cold && !constructor
                 && (pause_candidate || optional_turn)
                 && !physics.is_some_and(|p|p.capture_required(ticket.tile))
@@ -1491,7 +1497,10 @@ impl Streaming {
             || physics.as_deref().is_some_and(|p| p.pending_jobs() != 0);
         let bootstrap = !cpu_needed && (load_target.is_some()
             || physics.as_deref().is_some_and(|p| p.awaiting_configuration()));
-        let constructor_changed=self.worker_pool.set_constructor(self.constructor_source_pending());
+        let pending=self.constructor_source_pending();
+        let constructor_changed=self.worker_pool.set_constructor(pending);
+        let scatter_handoff=constructor_changed && !pending && self.scatter_pending
+            && self.constructor_source_bounds().is_some() && !cpu_needed;
         if self.worker_pool.set_phase(cpu_needed, bootstrap, busy)||constructor_changed {
             self.last_demand = None;
         }
@@ -1979,7 +1988,7 @@ impl Streaming {
         let landmark_home = load_target
             .filter(|_| renderer.native_landmarks_ready())
             .and_then(|(target, _)| self.coverage.at(target));
-        self.dispatch_world_tiles(point,load_target,landmark_home,physics.as_deref(),runtime,proxy,external,false)?;
+        self.dispatch_world_tiles(point,load_target,landmark_home,physics.as_deref(),runtime,proxy,external,false,scatter_handoff)?;
         drop(request_phase);
         let projection_phase = phase("world_projection");
         let _project_jobs=phase("project_jobs");
