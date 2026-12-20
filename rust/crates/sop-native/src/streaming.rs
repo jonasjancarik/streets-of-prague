@@ -1137,13 +1137,13 @@ impl Streaming {
         if !self.memory.below_targets(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()){return Ok(());}
         self.worker_pool.set_phase(false,true,false);
         self.restore_r1_worker();
-        self.dispatch_world_tiles(crate::native_traffic::population_point(game,None),None,None,Some(physics),runtime,proxy,0,true,false)
+        self.dispatch_world_tiles(crate::native_traffic::population_point(game,None),None,None,Some(physics),runtime,proxy,0,true,false,None)
     }
 
     fn dispatch_world_tiles(&mut self,player:[f64;2],destination:Option<([f64;2],f64)>,
         landmark_home: Option<TileId>,
         physics:Option<&crate::native_physics_main::State>,runtime:&tokio::runtime::Runtime,
-        proxy:&EventLoopProxy<Event>,external:usize,cold:bool,scatter_handoff:bool)->Result<()> {
+        proxy:&EventLoopProxy<Event>,external:usize,cold:bool,scatter_handoff:bool,road:Option<&sop_world::streaming::RoadAhead>)->Result<()> {
         self.downloads.poll(&mut self.cache, Instant::now());
         // Retained-capacity failures have their own requeue policy.
         // Their measured-size permit must exist before requests marks Loading.
@@ -1166,7 +1166,7 @@ impl Streaming {
             && !self.memory.pressure() && self.parking_wire_priority().is_none();
         let now = Instant::now();
         let optional_turn=self.view_distance.yield_optional(now);
-        let mut tickets=self.cache.requests_admitted(external,|cache,ticket| {
+        let mut tickets=self.cache.requests_along_road(external,road,|cache,ticket| {
             let pause_candidate=self.view_distance.yield_candidate(ticket.tile, now);
             let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
             // The simulation consumes a completed scatter choice on the next
@@ -1237,6 +1237,12 @@ impl Streaming {
             permits[reserved]=Some((ticket,permit,worker_budget));reserved+=1;
             true
         });
+        if let Some(prediction)=road {
+            for ticket in &tickets {
+                let eta=prediction.rank(ticket.tile);
+                tracing::debug!(target:"sop_native::road",tile=?ticket.tile,eta_ms=?((eta!=u16::MAX).then_some(eta)),"road queue dispatch");
+            }
+        }
         let mut private=[None,None];
         if cold && pairable && tickets.is_empty() && !worker_lent && !optional_worker
             && !self.upgrades.active() && self.cache.residents().all(|r|r.payload.is_some())
@@ -2107,7 +2113,22 @@ impl Streaming {
                 });
             }
         }
-        self.dispatch_world_tiles(point,load_target,landmark_home,physics.as_deref(),runtime,proxy,external,false,scatter_handoff)?;
+        static ROAD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let road = if game.driving && *ROAD.get_or_init(|| std::env::var_os("SOP_ROAD_AHEAD").as_deref()==Some(std::ffi::OsStr::new("1")))
+            && !options.car_absent && options.player_air.is_none() && load_target.is_none()
+            && !self.scatter_pending && !self.memory.pressure() && !self.worker_pool.priority()
+            && !self.upgrades.active() && self.source.inner.dynamic_country().is_none()
+            && game.car.vx.hypot(game.car.vy)>=6.
+            && self.cache.counts().pending_jobs+external < self.cache.job_limit()
+            && self.cache.residents().filter(|r| r.readiness==sop_world::streaming::Readiness::Queued)
+                .try_fold(0, |n,r| (!self.required_gpu.protected(r.ticket)).then_some(n+1)).is_some_and(|n| n>=2)
+        {
+            let car = [game.car.x,game.car.y];
+            self.coverage.at(car).and_then(|id|self.navigation.overview_batch(id).ok())
+                .map(|local|sop_world::streaming::RoadAhead::predict(&self.coverage,&self.navigation.drive,
+                    local,car,[game.car.vx,game.car.vy],game.car_support.level))
+        } else { None };
+        self.dispatch_world_tiles(point,load_target,landmark_home,physics.as_deref(),runtime,proxy,external,false,scatter_handoff,road.as_ref())?;
         drop(request_phase);
         let projection_phase = phase("world_projection");
         let _project_jobs=phase("project_jobs");

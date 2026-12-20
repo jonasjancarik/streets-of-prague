@@ -9,6 +9,8 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 mod nearby;
+mod road_ahead;
+pub use road_ahead::RoadAhead;
 mod preparation;
 mod deferred_land;
 pub use deferred_land::{DeferredLand,LandJob,LandResult};
@@ -496,6 +498,16 @@ impl<T> Cache<T> {
     pub fn requests_admitted(
         &mut self,
         external_jobs: usize,
+        admit: impl FnMut(&Self, Ticket) -> bool,
+    ) -> Vec<Ticket> {
+        self.requests_along_road(external_jobs, None, admit)
+    }
+
+    /// Only break ties within an optional priority band. Demand and admission stay authoritative.
+    pub fn requests_along_road(
+        &mut self,
+        external_jobs: usize,
+        road: Option<&RoadAhead>,
         mut admit: impl FnMut(&Self, Ticket) -> bool,
     ) -> Vec<Ticket> {
         let room = self
@@ -508,7 +520,11 @@ impl<T> Cache<T> {
             .filter(|e| e.readiness == Readiness::Queued)
             .map(|e| (e.demand, e.ticket))
             .collect();
-        queued.sort_by_key(|(d, _)| (!(d.required || d.cpu_required), d.priority, d.tile));
+        queued.sort_by_key(|(d, _)| {
+            let optional = !(d.required || d.cpu_required);
+            let eta = if optional { road.map_or(u16::MAX, |r| r.rank(d.tile)) } else { 0 };
+            (optional, d.priority, eta, d.tile)
+        });
         let mut out = Vec::with_capacity(room.min(queued.len()));
         for (_, ticket) in queued {
             if out.len() == room {

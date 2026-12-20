@@ -2,6 +2,10 @@
 
 ## Rust Windows preview, 19 December 2026
 
+- [ ] Plan 043 driving. R41 matched zero of 16 dispatched tiles on Na Louži.
+  Measure outer view overlap, actual reorder count and required ground gaps
+  before enabling road prediction. Keep flight diversion and pressure gates.
+
 - [x] Restore police and transit at both December starts. The old rail sign
   bank rejected the new route order and R45. Verified movement, manual save,
   autosave and normal exit. See docs/rust-dec19-integration.md.

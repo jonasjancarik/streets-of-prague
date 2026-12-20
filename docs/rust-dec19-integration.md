@@ -16,6 +16,45 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R41 driving queue trial, 20 December
+
+Use play.cmd for ordinary play. Try-road.cmd sets SOP_ROAD_AHEAD=1 for
+the same R41 profile. Both use R8 and R11 sibling assets and include the
+R40 temporary rail workaround. No TypeScript or survey changes here.
+
+The candidate ranks optional queue ties by projected lane travel, including
+junction branches. It looks up to six seconds or 150 m ahead at 6 m/s or
+more, with at most twelve edge visits. It holds no persistent graph pins,
+adds no requests and leaves required work, admission, budgets and retirement
+in place. Prediction is skipped under pressure, for destination loading,
+and for queues with a protected render ticket. Reversal and braking discard
+the old ranking on the next dispatch. Existing admitted jobs keep their
+ordinary lifecycle.
+
+Three release tests passed including all 51 sampled same-edge crossings in
+tiles 68–70 by 51–53. This measures whether the destination was among the
+candidates, without measuring false positives or a frame-time benefit.
+
+Local evidence under r2-check includes r41-test.log, r41-build.log, drive41on,
+drive41off and drive41settled. In the packaged DX12 scripted runs at 960×640,
+the driver boarded on Na Louži, drove 189.28 m net at up to 10.08 m/s and
+braked. All three reached identical coordinates and exited cleanly. The first
+enabled run ended with three required tiles pending. The matched repeats
+sampled until ground was ready and required and pending counts were zero.
+
+| Trial | Drive wall time | Ground unavailable in step replies | Last input to settled sample |
+| --- | ---: | ---: | ---: |
+| Off | 12.059 s | 6 of 144 | 671 ms |
+| On | 12.202 s | 6 of 146 | 33 ms |
+
+Status polling is coarse and step replies are batched. Neither is a frame
+timing. Both runs had zero tile or presentation errors. None of the 16
+logged dispatches across the two enabled drives had a direct road match.
+Nearby road tiles were already resident while the queue was filling the
+outer view. No evidence of improved driving performance. Keep this disabled.
+Next compare the predicted camera footprint against queued work and measure
+actual changes to dispatch order before attempting a longer benchmark.
+
 ## R40 temporary station workaround, 20 December
 
 Launch R40 with play.cmd. Keep the R8 and R11 sibling folders and their
