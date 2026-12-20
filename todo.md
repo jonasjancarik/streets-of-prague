@@ -80,7 +80,8 @@
 - [x] R32 reconstructed 61 weighted choices across four held graph captures.
 - [x] R33 compared preloaded path records against fresh polylines. Keep fresh construction.
 - [x] R34–R35 validated indexed land replay on 50 survey and 44 transfer tiles.
-- [ ] Bind land records to build and neighborhood inputs, budget the worker and test live fallback.
+- [x] R36 scoped the local land bank, budgeted reads and verified live fallback.
+- [ ] R36 first hold improved, route did not. Resolve roster differences, verify pressure and cancellation, and investigate repeated builds.
 - [ ] Reproduce the 34-tile handoff under residency logging. Verify stable publication against Source order.
 - [ ] Keep R26 disabled pending exact replay, pressure and cancellation checks.
 - [ ] Exercise live land promotion and repeat complete routes before enabling.

@@ -1329,6 +1329,13 @@ impl Streaming {
                 && remote(player) && destination.is_none_or(|(point,_)|remote(point))
                 && self.cache.resident(ticket.tile).is_some_and(|r| r.cpu_required() && !r.gpu_requested())
                 && std::env::var_os("SOP_DEFER_PEDESTRIAN_LAND").as_deref()==Some(std::ffi::OsStr::new("1"));
+            let land_trial = self.scatter_pending && constructor && !cold && !warm && !capture
+                && !defer_land && donor.is_none() && staged.is_none() && retry_permit.is_none()
+                && physics.is_some_and(|p| p.requested()) && signs_requested
+                && source.inner.dynamic_country().is_none() && !self.memory.pressure()
+                && self.parking_wire_priority().is_none()
+                && self.cache.resident(ticket.tile).is_some_and(|r| r.cpu_required() && !r.gpu_requested())
+                && std::env::var_os("SOP_LAND_BANK").is_some();
             let prior=previous.take();
             let scatter_trace = self.scatter_pending
                 && tracing::enabled!(target: "sop_native::scatter", tracing::Level::DEBUG);
@@ -1377,6 +1384,7 @@ impl Streaming {
                     drop(country);if source_worker{bytes=bytes.with_worker_budget(worker_budget);}
                     let trace=source.trace.clone();
                     if defer_land && !capture {bytes=bytes.defer_land_mesh();}
+                    if land_trial && !capture { bytes = bytes.with_land_trial(); }
                     let build_scope=map_scope.clone();
                     let worker_pin=permit.clone();let retained_pin=retry_permit.clone();
                     let (result,_build_scope,_worker_pin,_retained_pin)=tokio::task::spawn_blocking(move|| {

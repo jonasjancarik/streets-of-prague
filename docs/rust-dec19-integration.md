@@ -16,6 +16,62 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R36 live land trial, 20 December
+
+Keep R8 and R11 alongside this local Windows package. Try-land.cmd
+checks the executable and survey then enables the 18-tile bank for the
+child process. play.cmd keeps ordinary generation. Both use the same
+isolated R36 profile. No citywide coverage or general release claim.
+
+Only a CPU-only pedestrian constructor can try a hit. Exclude active
+capture, warm and donated jobs, dynamic country, pressure, parking,
+retry and land deferral. Construct the actual World and chunks as usual.
+Before land generation check the build and map scope, tile input digest,
+prior work, profile and ordered cooked chunks. The scope covers the
+executable, asset inventories, index and available survey tile files
+in the 44-tile test set with one ring of neighbors (644 inputs total).
+A changed scope disables the whole trial. This is a conservative local
+check. Incremental neighbor invalidation and independent distribution
+are still open. Trust the packaged script and pin list as local files.
+
+A hit verifies the pinned receipt, file length and SHA-256, bounds,
+indices, work and preparation limits. Charge packet plus decoded output
+and 128 KiB scratch to the current worker. Attach the decoded parts to
+the new World with the current source digest and actual retained bytes.
+Keep the existing cancellation, publication and GPU flow. A miss drops
+the trial buffers before ordinary generation. No changes to walk order.
+
+The full36capture control missed the fare click again and stopped before
+boarding. Preserve it. full36.mjs and short36.mjs use keyboard confirmation
+for the 46 fare and station instead. Full36seed recorded eligible inputs
+in an isolated directory using SOP_LAND_CAPTURE=1 and explicit .allow
+files. All 18 packets (86213780 bytes) matched R35 offline bytes exactly.
+The seed is excluded from timings. All four measured locked DX12 and
+Rapier runs used the same executable, disabled R31 window, clear weather,
+fixed steps and independent muted profiles. They reached both stations,
+paid 46, walked more than 6.8 m and exited normally. Timings exclude
+launcher preflight and include route probes. Hits include repeat reads.
+
+| Run | Hits | Builds in hold | Hold s | Worker s | Route s | Total s | Peak process / GPU MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| full36off | 0 | 46 | 22.569 | 22.832 | 58.914 | 104.249 | 4124 / 2320 |
+| full36on | 18 | 43 | 20.592 | 19.434 | 62.313 | 107.220 | 4117 / 2320 |
+| full36on2 | 23 | 45 | 21.068 | 19.861 | 61.120 | 106.084 | 4139 / 2319 |
+| full36off2 | 0 | 43 | 22.893 | 21.206 | 63.190 | 105.848 | 4162 / 2320 |
+
+Mean first wait fell 22.731 to 20.830 s (8.36%). The eight comparable
+single-build tiles all improved on average, from 3.863 to 3.154 s
+combined. Mean route increased from 61.052 to 61.717 s. No end-to-end
+win established. First pair agreed on IDs at 61/61 aligned snapshots
+but poses differed throughout. Reverse pair differed on IDs at 17/65.
+Even unchanged controls diverged on poses at 61/64. Keep opt-in.
+
+short36miss supplied wrong pins only for 62_52 and 66_54. Neither hit.
+Both workers completed successfully and 21 other hits were observed.
+The test reached 366 and exited 0. Check r2-check/report36.cjs,
+matched36.cjs, actors31.cjs, pins36.cjs and the individual run folders.
+Test low-memory rejection, cancellation and longer play separately.
+
 ## R34 and R35 offline land meshes, 20 December
 
 The optimized placement_support example can replay trusted same-build

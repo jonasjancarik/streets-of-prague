@@ -6,6 +6,11 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 mod depth;
+#[cfg(not(target_arch="wasm32"))]
+#[doc(hidden)]
+pub mod record;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) mod trial;
 /// Last in the upload stream, consumed by the overhead depth pass only.
 pub const TUNNEL_DEPTH:u16=u16::MAX;
 #[cfg(not(target_arch="wasm32"))]
@@ -191,7 +196,7 @@ impl Part {
         self.vertices.capacity() * 16 + self.indices.capacity() * 4
     }
 }
-#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Stats {
     pub authored_polygons: usize,
     pub triangles: usize,

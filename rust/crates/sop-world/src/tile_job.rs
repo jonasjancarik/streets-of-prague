@@ -43,6 +43,8 @@ pub struct TileBytes {
     source_ground_requested:bool,
     support_world_only:bool,
     defer_land:bool,
+    #[cfg(not(target_arch="wasm32"))]
+    land_trial:bool,
     ground_spacing:Option<crate::ground_quality::Spacing>,
     roof_clutter:bool,
     worker_budget:physics_budget::WorkerBudget,
@@ -298,6 +300,11 @@ impl TileBytes {
     pub fn with_standing_request(mut self,request:crate::standing_trees::Request)->Self{self.standing_request=request;self}
 
     pub fn defer_land_mesh(mut self)->Self{self.defer_land=true;self}
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn with_land_trial(mut self) -> Self {
+        self.land_trial = true;
+        self
+    }
     pub fn with_land_use_request(mut self,request:crate::land_use::Request)->Self{self.land_use_request=request;self}
 
     pub fn with_static_tram_request(mut self,request:crate::static_tram::Request)->Self{self.static_tram_request=request;self}
@@ -385,6 +392,8 @@ impl TileBytes {
             trial_digest: index.road_trial.as_ref().map(|p|p.identity()),
             preview_digest: index.bridge_preview.as_ref().map(|p|p.identity()),
             support_world_only:false, defer_land:false,
+            #[cfg(not(target_arch="wasm32"))]
+            land_trial:false,
             worker_budget:physics_budget::WorkerBudget::Maximum,
             ground_work:Default::default(),
             passages,
@@ -624,6 +633,10 @@ impl TileBytes {
     )->Result<PreparedTile>{
         ensure!(!cancelled(), "tile preparation cancelled");
         let (loan, coverage_bytes) = self.donor_loan(coverage, capture_physics)?;
+        #[cfg(not(target_arch="wasm32"))]
+        let land_trial = self.land_trial && !capture_physics && coverage.is_empty()
+            && !self.support_world_only && self.ground_spacing.is_none()
+            && self.trial_digest.is_none() && self.preview_digest.is_none();
         self.worker_budget = loan;
         let worker_bytes=self.worker_budget.bytes().min(allowance);
         self.check_worker_profile()?;
@@ -1556,7 +1569,22 @@ impl TileBytes {
                     deferred_land=Some(crate::streaming::DeferredLand{budget,extra_peak,owner:Arc::new(())});
                     return Ok(None);
                 }
+                #[cfg(not(target_arch="wasm32"))]
+                let trial = if land_trial {
+                    crate::land_use::trial::Trial::new(self.id, source_digest, &world, &chunks,
+                        self.ground_work, budget, &cancelled)
+                } else { None };
+                #[cfg(not(target_arch="wasm32"))]
+                if let Some(mut loaded) = trial.as_ref().and_then(|r| r.load(&world, source_digest, budget, &cancelled)) {
+                    loaded.stats.preparation_peak = loaded.stats.preparation_peak.max(extra_peak);
+                    return Ok(Some(loaded));
+                }
+                ensure!(!cancelled(), "land preparation cancelled");
                 let mut prepared=crate::land_use::prepare(&world,&chunks,source_digest,budget,&cancelled)?;
+                #[cfg(not(target_arch="wasm32"))]
+                if let Some(t) = trial {
+                    let _ = t.save(&prepared, budget, &cancelled);
+                }
                 prepared.stats.preparation_peak=prepared.stats.preparation_peak.max(extra_peak);Ok(Some(prepared))
             })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
