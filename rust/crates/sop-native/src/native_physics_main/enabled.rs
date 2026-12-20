@@ -257,6 +257,22 @@ impl State {
         self.scene.as_deref_mut().context("taxi R2 scene")?.hire_taxi(epoch,graph,traffic,booking,draw).map_err(|e|anyhow::anyhow!("taxi refit: {e:?}"))
     }
     pub fn fallen_sections(&self)->usize{self.scene.as_deref().map_or(0,Scene::fallen_sections)}
+    // A just-joined CPU page can serve crowd queries before the first
+    // renderer refresh. Apply the scene's falls at that boundary too.
+    pub fn refresh_joined_fences(&self, cache: &Cache<PreparedTile>, ticket: Ticket) -> Result<()> {
+        if self.fallen_sections() == 0 {
+            return Ok(());
+        }
+        if let Some(bank) = cache.resident(ticket.tile)
+            .filter(|r| r.ticket == ticket)
+            .and_then(|r| r.payload.as_ref())
+            .and_then(|p| p.mapped_fences.as_ref().ok())
+            .and_then(Option::as_deref)
+        {
+            self.refresh_fence_page(bank)?;
+        }
+        Ok(())
+    }
     pub fn refresh_fence_page(&self,bank:&sop_world::mapped_fences::Prepared)->Result<()>{
         if let Some(scene)=&self.scene{scene.refresh_fence_page(self.epoch,bank).map_err(|e|anyhow::anyhow!("Source fence reload {e:?}"))?;}
         Ok(())

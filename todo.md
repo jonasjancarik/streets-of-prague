@@ -7,6 +7,7 @@
 - [x] Load December 19 tile 52_61 in real Rust Chrome with Rapier, traffic and support-only terrain. Check low CPU refusal.
 - [ ] Verify contiguous browser scenery around 52_61 with traffic and the reduced-budget police request for 52_62. Keep the 11/12 failed browser receipts.
 - [x] Replay 252,908 native queries through private placement and fresh R1 cache admission with pressure, cancellation and stale completions.
+- [x] Verify private fence history after a Rapier break and a kicked container through staged scene replacement on 52_61. Restore falls on accepted native tile completion.
 - [ ] Preserve physics-owned fence falls and publication-dependent furniture across a live promotion.
 - [ ] Verify native support-only promotion before using it on live pedestrian jobs. Keep native controls and traffic replay comparisons.
 

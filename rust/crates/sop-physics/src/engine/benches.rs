@@ -694,6 +694,7 @@ impl Scene {
 mod tests {
     use super::*;
     mod dense;
+    mod placement;
     use sop_world::{
         AssetSource,
         streaming::{Budget, Demand, TileId},

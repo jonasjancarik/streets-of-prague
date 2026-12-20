@@ -4,6 +4,52 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R46 mutable pedestrian blockers, 21 December
+
+The Windows host now restores fallen sections on both accepted tile
+completion paths before the cache can serve subsequent crowd queries.
+The picture refresh still updates the renderer after later physical hits.
+The private support helper checks the scene epoch, map owner, home,
+existing falls and, for an installed chunk, the digest and exact section
+order before applying scene history. Reloaded sections use the positive
+direction, matching fences.ts. It does not publish a page or collider.
+
+Run sop-physics release library tests with sop-world/landmark-assets,
+SOP_SURVEY_DATA on R8/public/data/praha_now and the filters
+placement_replays_actual_break and placement_keeps_kicked_container
+with --ignored --nocapture --test-threads=1. Both passed on 52_61
+(r46-replace.log). These are isolated Rapier tests with genuine map
+geometry and controlled inputs.
+
+* A physical probe broke section 0. The fence collider went from 780
+  to 776 triangles. The opening persisted in private support, through
+  retirement without an installed chunk and on a new full install.
+  A stale epoch, wrong home, changed digest and mismatched ordinal
+  with equal fall count were rejected before changing the private copy.
+* A walker kick detached container 16793. The live and private furniture
+  cells changed from 255 to 0. After an actual staged cache and scene
+  replacement the same body stayed detached and the cell stayed open.
+  A private receipt could not publish live furniture. The first attempt
+  (r46-mutable.log) omitted the coarse acknowledgement. The final test
+  asserts refusal then models that acknowledgement with zero GPU bytes.
+
+Keep r46-base.log. Three older Ujezd contact cases failed before solving
+because the December 19 Ujezd traffic-sign catalogue has no matching
+production art bank. The isolated test map is a hash-checked copy of
+the primary local Ujezd input. No sign check or legacy test was relaxed.
+
+The packaged Windows executable ran at 960 x 640 with an isolated
+profile, DX12, scripted input and muted audio. The R2 test loaded
+262,851 GroundBase corners and reached step 60 without missing ground
+or errors. survey46native/survey.json matched R44 byte for byte.
+Exit code 0. No in-game collision or save restore in this launch.
+
+The native crowd still uses full tiles. Dispatch of private placement,
+renderer promotion, live mutation replay during a journey, identity
+and random stream comparisons and end-to-end wait measurements remain
+open. The new helper is exercised in the physics tests. Only the early
+restore of ordinary joined pages is enabled in the Windows preview.
+
 ## R45 placement to full tile, 21 December
 
 The shared placement builder skips the second chimney decode, wire
@@ -54,8 +100,8 @@ Rapier scene, publish a renderer page or transfer fallen shapes. Require
 the physics owner to restore live mutations before changing worlds.
 Keep native gameplay on the ordinary path until a private placement
 query can exclude shared consumers, then verify the entire route with
-the actual random stream and later visible demand. R44 remains the
-Windows preview.
+the actual random stream and later visible demand. R44 was the
+Windows preview for that comparison.
 
 ## R44 shared resource management and December browser checks
 

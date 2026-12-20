@@ -13450,6 +13450,11 @@ impl ApplicationHandler<Event> for App {
                     let (ticket,accepted)=(*done).publish(&mut stream.cache);
                     stream.physics_tile_complete(ticket);
                     if accepted {
+                        #[cfg(feature="rapier-physics")]
+                        if let Err(error) = self.physics.refresh_joined_fences(&stream.cache, ticket) {
+                            self.fail(event_loop, format!("restoring joined fence sections: {error:#}"));
+                            return;
+                        }
                         stream.track_tile_result(ticket, retry_download, &mut self.statistics);
                         if stream.cache.resident(ticket.tile).is_some_and(|r|r.payload.is_some()){stream.geometry_changed();}
                         stream.navigation.queue(ticket);
@@ -13483,6 +13488,11 @@ impl ApplicationHandler<Event> for App {
                             .map_err(anyhow::Error::msg),
                     );
                     if accepted {
+                        #[cfg(feature="rapier-physics")]
+                        if let Err(error) = self.physics.refresh_joined_fences(&stream.cache, ticket) {
+                            self.fail(event_loop, format!("restoring joined fence sections: {error:#}"));
+                            return;
+                        }
                         stream.track_tile_result(ticket, retry_download, &mut self.statistics);
                         if stream
                             .cache
