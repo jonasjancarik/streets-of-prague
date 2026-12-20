@@ -4,6 +4,59 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R45 placement to full tile, 21 December
+
+The shared placement builder skips the second chimney decode, wire
+preparation, land and static tram draw data and lamp rail queries. These
+are discarded when the private worker returns its World. Keep sign
+inputs when present. Omitting them from the support side changed the
+base cell at (-4202.59, 2284.42) on 52_61 from 255 to 0. Keep
+r45-upgrade.log for this failed experiment. Requested signs must now
+produce a receipt or the private build fails. Browser pages and donors
+both still omit native sign placement. Cross-host blocker parity is open.
+
+Run the release placement_support example with landmark-assets on the
+R8 survey and --landmarks R11/public --furniture --upgrade --live
+QUERIES followed by the unique i_j keys in the recording. The example
+uses a one-job 512 MiB cache. Inputs shared with the host and the
+reference copy are outside this simulated budget. The private preparation
+cannot claim a resident or upload. Retain the support loan while testing
+a one-byte shortfall, cancellation and retry, a late result after
+retirement and a fresh R1 rebuild. Verify the source digest, roof state,
+fence sections, physics input, nonempty chunks, recorded answers and
+full return of CPU credit after retirement.
+
+On probe17f, 187,459 recorded queries across 33 tiles matched both
+before and after removing display work. No fallback. In r45-live.log
+and r45-nodisplay.log the rounded support totals are 6.290 and 6.202 s.
+One pair is insufficient to claim a speedup. The candidate's median
+support build took 161 ms versus 323 ms for ordinary preparation,
+excluding input fetches. The fresh R1 rebuild including fetch took 428 ms
+median, 1,091 ms p95 and 1,165 ms worst. Summed full retained charges
+were 1,023,819,674 B across the 33 promotions. Maximum simultaneous
+support and worker reservations were 426,191,065 B. These are cache
+charges and CPU preparation times, not RSS or frame stalls.
+
+The load17a recording passed all 65,449 queries across 33 tiles without
+fallback (r45-load.log). Median support and ordinary preparation took
+152 and 313 ms. Full rebuilds took 428 ms median, 1,080 ms p95 and
+1,142 ms worst. Peak reservation reached 434,864,830 B on 58_64.
+Across these two captures all 252,908 recorded queries matched.
+
+R45-Chrome passed both packaged launcher checks at frame 32. The separate
+dense-traffic45 walk reached frame 1300, 1313 physics steps and 10
+colliders with nine donors, 308 active pedestrians and no final holds.
+First observed frames at 22.309 s. Peak sampled WASM linear memory
+511,246,336 B. One visible page. Distant gaps remain.
+
+This test rebuilds fresh physics inputs. It does not install a live
+Rapier scene, publish a renderer page or transfer fallen shapes. Require
+the physics owner to restore live mutations before changing worlds.
+Keep native gameplay on the ordinary path until a private placement
+query can exclude shared consumers, then verify the entire route with
+the actual random stream and later visible demand. R44 remains the
+Windows preview.
+
 ## R44 shared resource management and December browser checks
 
 Windows uses the existing RAM and adapter sampling at binding and refresh.

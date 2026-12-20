@@ -198,6 +198,12 @@ impl TileBytes {
         self.worker_budget=physics_budget::WorkerBudget::SourceSupport;
         let needs_fences=self.mapped_fences_request==crate::mapped_fences::Request::Requested;
         let packet=self.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources),&[],catalogue.clone(),false,&cancelled)?;
+        // Sign posts contribute to placement_raw. A failed requested
+        // catalogue must not turn a blocked cell into walkable ground.
+        if packet.world.traffic_signs_requested {
+            ensure!(packet.world.traffic_signs.get().is_some(), "support sign blockers unavailable: {:?}",
+                packet.world.traffic_signs_error.get());
+        }
         let furniture = if let Some(owner) = catalogue {
             let receipt = packet.benches.as_ref().map_err(|e|anyhow::anyhow!("support furniture: {e}"))?
                 .as_ref().context("support furniture receipt absent")?;
@@ -1493,7 +1499,9 @@ impl TileBytes {
         // The actual row recipe runs after clip/partition/standing scratch has
         // gone. Keep immutable rows charged through later wire/bin/land phases.
         let smoke_metadata=&world.tiles[0].metadata;
-        let chimney_smoke=if let Some(counts)=&smoke_metadata.ipr {
+        // A placement worker never exports a render packet. Avoid a second
+        // IPR decode solely for smoke emitters and the display-only tails.
+        let chimney_smoke=if self.support_world_only {None} else if let Some(counts)=&smoke_metadata.ipr {
             // Earlier clip/partition raw scratch was deliberately released.
             // Decode again only for this small cold phase, with the overlap
             // below paid before constructing any retained puff rows.
@@ -1538,7 +1546,11 @@ impl TileBytes {
         // Encoded/metadata inputs remain in the independently enforced48MiB
         // category. Bins follow it, with their own preallocation64MiB ceiling.
         let wire_limit=worker_bytes.checked_sub(physics_budget::INPUT_BYTES).context("wire phase remaining actual worker")?;
-        let wires = crate::native_wires::prepare_with_limit(
+        let wires = if self.support_world_only {
+            // No empty success receipt. Only the World and its furniture
+            // escape this path, and promotion fetches fresh wire coverage.
+            Err(crate::native_wires::Error::Invalid("placement has no wire packet"))
+        } else { crate::native_wires::prepare_with_limit(
             Arc::clone(&world),
             &decoded_metadata,
             sources.as_deref(),
@@ -1547,7 +1559,7 @@ impl TileBytes {
             source_digest,
             &cancelled,
             wire_limit,
-        );
+        ) };
         if matches!(wires, Err(crate::native_wires::Error::Cancelled)) {
             anyhow::bail!("tile preparation cancelled");
         }
@@ -1564,7 +1576,7 @@ impl TileBytes {
         ])?;
         ensure!(!cancelled(), "tile preparation cancelled");
         let mut deferred_land = None;
-        let land_use = if self.land_use_request==crate::land_use::Request::Requested {
+        let land_use = if !self.support_world_only && self.land_use_request==crate::land_use::Request::Requested {
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
             let prior=world.paved.as_ref().map_or(0,|p|p.stats.parent_clip_work.unwrap_or(0)+p.stats.work+p.path_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.road_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.square_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0))+world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)).unwrap_or(0);
             (||->Result<Option<crate::land_use::Prepared>>{
@@ -1624,7 +1636,7 @@ impl TileBytes {
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,
             if self.support_world_only {world.fence_sections.get().map_or(0,|s|s.bytes())}else{0},
             mapped_fences.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;
-        let static_tram=if self.static_tram_request==crate::static_tram::Request::Requested {
+        let static_tram=if !self.support_world_only && self.static_tram_request==crate::static_tram::Request::Requested {
             (||->Result<Option<Box<crate::static_tram::Prepared>>>{
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
                 let preparation_bytes=worker_bytes.checked_sub(live).context("static tram remaining worker phase")?.min(crate::static_tram::PREPARATION_BYTES);
@@ -1642,7 +1654,7 @@ impl TileBytes {
         }else{Ok(None)};
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,static_tram.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;
         let lamp_rails=(||->Result<Option<Box<crate::street_lamps::rails::Prepared>>>{
-            if !crate::street_lamps::rails::requested(&world){return Ok(None)}
+            if self.support_world_only || !crate::street_lamps::rails::requested(&world){return Ok(None)}
             // Actual encoded inputs/final owners remain live during this preparation.
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
             let phase=worker_bytes.checked_sub(live).context("Charles remaining phase")?.min(crate::street_lamps::rails::PREPARATION_BYTES);

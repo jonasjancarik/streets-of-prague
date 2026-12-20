@@ -1,4 +1,6 @@
-//! Compare immutable queries only. Run with a prepared map directory and i_j tile IDs.
+//! Compare placement and mutable overlays with a prepared map and i_j tile IDs.
+//! --landmarks PUBLIC --furniture --upgrade also rebuilds a full R1 packet
+//! under cache pressure. It never publishes an actual Rapier scene or GPU page.
 #[path = "placement_support/land_record.rs"]
 mod land_record;
 use anyhow::Result;
@@ -285,6 +287,11 @@ fn main() -> Result<()> {
     } else {
         None
     };
+    let upgrade = args.next_if(|a| a == "--upgrade").is_some();
+    anyhow::ensure!(
+        !upgrade || (!chunks && !land && catalogue.is_some() && assets.is_some()),
+        "--upgrade needs --landmarks PUBLIC --furniture and both builders"
+    );
     let live: Vec<LiveQuery> = if args.next_if(|a| a == "--live").is_some() {
         anyhow::ensure!(
             catalogue.is_some() && !land && !chunks,
@@ -564,6 +571,25 @@ fn main() -> Result<()> {
             )?;
             full_time = start.elapsed();
         }
+        // The reference build is outside the simulated cache. The placement
+        // loan covers its own inputs and retained result, not the oracle.
+        use sop_world::streaming::{Budget, Cache, Demand, Readiness};
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let mut cache = Cache::new(Budget {
+            tiles: 1,
+            jobs: 1,
+            cpu_bytes: 512 * 1024 * 1024,
+            gpu_bytes: 1024,
+        })?;
+        let initial = cache.cpu_headroom();
+        let private = upgrade.then(|| {
+            let job = cache.claim_preparation(id, 0).unwrap();
+            let loan = cache
+                .reserve_temporary_cpu(WorkerBudget::SourceSupport.bytes())
+                .unwrap();
+            assert!(cache.claim_preparation(id, 0).is_none());
+            (job, loan)
+        });
         let small = prepare(false)?;
         let start = Instant::now();
         let b = match small.build_source_support_with_catalogue(
@@ -584,6 +610,16 @@ fn main() -> Result<()> {
             }
         };
         let small_time = start.elapsed();
+        let held = if let Some((job, mut loan)) = private {
+            assert!(cache.finish_preparation(&job));
+            assert!(!cache.finish_preparation(&job));
+            assert!(cache.resident(id).is_none());
+            assert!(!cache.reserve_upload(job.ticket(), 1));
+            loan.shrink_to(b.retained_bytes()? + std::mem::size_of_val(&b))?;
+            Some((job.ticket(), loan))
+        } else {
+            None
+        };
         assert_eq!(
             a.world.landmark_base_grid_digest(),
             b.world.landmark_base_grid_digest()
@@ -797,6 +833,111 @@ fn main() -> Result<()> {
                     .map_or(0, |r| r.retained_bytes()),
             b.retained_bytes()?
         );
+        if let Some((private, loan)) = held {
+            drop(a);
+            // The private result may never become a visual or physics page.
+            // A fresh job reacquires the source even for the same coordinates.
+            let d = Demand {
+                tile: id,
+                priority: 0,
+                cpu_required: true,
+                gpu_requested: true,
+                required: true,
+            };
+            cache.reconcile([d])?;
+            let budget = WorkerBudget::Maximum.bytes();
+            let pressure = cache
+                .reserve_temporary_cpu(cache.cpu_headroom() - budget + 1)
+                .unwrap();
+            assert!(
+                cache
+                    .requests_admitted(0, |c, _| c.reserve_temporary_cpu(budget).is_some())
+                    .is_empty()
+            );
+            assert_eq!(cache.resident(id).unwrap().readiness, Readiness::Queued);
+            drop(pressure);
+            let cancelled = cache.requests()[0];
+            let permit = cache.reserve_temporary_cpu(budget).unwrap();
+            let stopped = prepare(false)?.build_r1(
+                index.clone(),
+                Some(sources.clone()),
+                catalogue.clone(),
+                || true,
+            );
+            let error = stopped.err().expect("cancelled capture built a tile");
+            anyhow::ensure!(
+                format!("{error:#}").to_lowercase().contains("cancel"),
+                "unexpected cancellation error {error:#}"
+            );
+            assert!(cache.finish_prepared(cancelled, Err(error), permit));
+            assert_eq!(cache.resident(id).unwrap().readiness, Readiness::Failed);
+            assert!(cache.retry(id));
+            assert_eq!(cache.cpu_headroom(), initial - loan.bytes());
+            for stale in [true, false] {
+                let worker = cache.reserve_temporary_cpu(budget).unwrap();
+                let t = cache.requests()[0];
+                assert_ne!(private, t);
+                assert!(cache.resident(id).unwrap().payload.is_none());
+                let start = Instant::now();
+                let input =
+                    prepare(false)?.with_land_use_request(sop_world::land_use::Request::Requested);
+                let rebuilt = input.build_r1(
+                    index.clone(),
+                    Some(sources.clone()),
+                    catalogue.clone(),
+                    || false,
+                )?;
+                let elapsed = start.elapsed();
+                assert_eq!(b.source_digest, rebuilt.source_digest);
+                assert!(!Arc::ptr_eq(&b.world, &rebuilt.world));
+                assert!(!rebuilt.chunks.is_empty());
+                assert!(rebuilt.physics.as_ref().is_ok_and(Option::is_some));
+                assert_eq!(
+                    b.world.source_roof_readiness(),
+                    rebuilt.world.source_roof_readiness()
+                );
+                let bytes = rebuilt.cpu_budget_bytes;
+                if stale {
+                    cache.reconcile([])?;
+                    cache.reconcile([d])?;
+                    assert_ne!(cache.resident(id).unwrap().ticket, t);
+                    assert!(!cache.finish_prepared(t, Ok((rebuilt, bytes)), worker));
+                    assert_eq!(cache.cpu_headroom(), initial - loan.bytes());
+                    continue;
+                }
+                // Replay the original live queries before the synthetic falls.
+                // A fresh IR has standing shapes. A real host must reapply
+                // any later falls through physics before switching owners.
+                let fresh = rebuilt.world.fence_sections.get().unwrap();
+                assert_eq!(fresh.count(), 0);
+                assert_eq!(fresh.sections().len(), support.sections().len());
+                for (left, right) in fresh.sections().iter().zip(support.sections()) {
+                    assert_eq!(bytemuck::bytes_of(left), bytemuck::bytes_of(right));
+                }
+                for q in live.iter().filter(|q| TileId(q.i, q.j) == id) {
+                    q.check(
+                        &rebuilt.world,
+                        rebuilt.benches.as_ref().ok().and_then(|r| r.as_deref()),
+                        false,
+                    )?;
+                }
+                assert!(cache.finish_prepared(t, Ok((rebuilt, bytes)), worker));
+                let r = cache.resident(id).unwrap();
+                assert_eq!(r.readiness, Readiness::Collision);
+                assert_eq!(r.gpu_bytes, 0);
+                assert_eq!(cache.cpu_headroom(), initial - loan.bytes() - bytes);
+                println!(
+                    "{key} upgrade_us={} support_charge={} full_charge={bytes} peak_reserved={}",
+                    elapsed.as_micros(),
+                    loan.bytes(),
+                    budget + loan.bytes()
+                );
+            }
+            drop(b);
+            drop(loan);
+            cache.reconcile([])?;
+            assert_eq!(cache.cpu_headroom(), initial);
+        }
         passed += 1;
     }
     if chunks || land {
@@ -825,6 +966,7 @@ fn main() -> Result<()> {
     );
     println!("released_rgb_bytes={released}");
     println!("compared={passed} fallback={fallback} road/roof/solid/level/fence hits={hits:?}");
+    anyhow::ensure!(!upgrade || fallback == 0, "upgrade coverage incomplete");
     anyhow::ensure!(passed > 0, "no comparable tiles");
     Ok(())
 }
