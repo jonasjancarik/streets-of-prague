@@ -2670,3 +2670,12 @@ it, with its CPU slowed four times or its GPU made the limit at a pixel ratio of
 - **Collapsed runs** (17–23 fps, the slowest frames 150–450 ms) came on every build,
   v0.14.0 included once while tiles were still building, more often on a phone at
   33 °C and over.
+
+**Follow-up, 133615c8:** the lane ahead is merged into straight pieces (within 3 cm,
+lanePieces.ts) before the standing cars are measured against it, and `runAhead` builds
+its RunEdge strings only for the streets it keeps. On the M5 with its CPU slowed four
+times, traffic's update took 6–10% less per call (1.46/1.73 → 1.33/1.64 ms over paired
+runs), and the loop over pieces fell from about 24% of it to about 10%. Not measured on
+the Pixel 5: at about 0.3 ms a step it would be lost in the run-to-run noise of frame
+times there. What is left is mostly gathering and walking what is near each car (about
+49 things a car a step, 33 of them other cars' circles): some 45% of the update.
