@@ -626,6 +626,7 @@ impl crate::Renderer {
         }
         let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
             #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
+            #[cfg(not(target_arch="wasm32"))] primary_bounds:None,
             primary_heads: [0;4], chunks: Vec::new(),
             stone:Vec::new(), close:None,
             ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,

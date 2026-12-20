@@ -104,6 +104,7 @@ mod tests {
         );
         let page = Page {
             #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
+            #[cfg(not(target_arch="wasm32"))] primary_bounds:None,
             primary_heads: [0;4], chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
             ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,

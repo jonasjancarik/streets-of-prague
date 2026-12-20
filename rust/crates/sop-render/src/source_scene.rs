@@ -2294,6 +2294,11 @@ impl Renderer {
                 #[cfg(not(target_arch="wasm32"))]
                 let mut bound_geometry = None;
                 for page in self.pages.values().filter(|p|p.renderable()) {
+                    #[cfg(not(target_arch="wasm32"))]
+                    let outside = (!split || page.primary_heads[phase] != 0)
+                        && page.primary_outside(camera.view_projection);
+                    #[cfg(target_arch="wasm32")]
+                    let outside = false;
                     for chunk in page.primary_chunks(split.then_some(phase)) {
                         use sop_world::render_roles::Role;
                         if fences.is_some()&&page.fence_source&&chunk.role==sop_world::render_roles::Role::MappedFence{continue;}
@@ -2304,6 +2309,12 @@ impl Renderer {
                             .visible(self.world_view.0, self.world_view.1)
                         {
                             stats.world_hidden += 1;
+                            continue;
+                        }
+                        // Keep role filtering and visibility accounting in draw order.
+                        if outside {
+                            stats.world_chunk_tests_saved += 1;
+                            stats.world_culled += 1;
                             continue;
                         }
                         if !chunk.visible(camera.view_projection) {

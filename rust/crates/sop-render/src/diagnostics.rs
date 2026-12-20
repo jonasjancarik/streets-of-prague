@@ -157,6 +157,7 @@ pub struct DrawStats {
     pub world_atlas_fallback_draws: u64,
     pub world_chunks: u64,
     pub world_culled: u64,
+    pub world_chunk_tests_saved: u64,
     pub street_occluded: u64,
     pub street_occluded_triangles: u64,
     pub street_sweep_ms: Option<f64>,

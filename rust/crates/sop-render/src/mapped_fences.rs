@@ -552,6 +552,7 @@ impl crate::Renderer {
         let bank = bank.filter(|_| self.mapped_fences.is_some());
         let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
             #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
+            #[cfg(not(target_arch="wasm32"))] primary_bounds:None,
             primary_heads: [0;4], chunks: Vec::new(),
             stone:Vec::new(), close:None,
             land: Vec::new(),
