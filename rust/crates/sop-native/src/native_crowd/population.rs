@@ -201,7 +201,12 @@ impl NativeCrowd {
     ) -> Result<bool, NetworkError> {
         let choice = state.choice.as_mut().ok_or(NetworkError::Invalid("Source Crowd chosen cursor absent"))?;
         let env = NativeEnvironment { ground: world, traffic: None, velocities: None, foreground: None };
-        if let SpawnProgress::Support(bounds) = self.core.advance_spawn_at_cursor(&mut choice.cursor, &env, wardrobe, random, ready)? {
+        let trace = choice.relocate && state.needed.is_some()
+            && tracing::enabled!(target:"sop_native::placement",tracing::Level::TRACE);
+        if trace { tracing::trace!(target:"sop_native::placement",bounds=?state.needed,"retry begin"); }
+        let progress = self.core.advance_spawn_at_cursor(&mut choice.cursor, &env, wardrobe, random, ready);
+        if trace { tracing::trace!(target:"sop_native::placement","retry end"); }
+        if let SpawnProgress::Support(bounds) = progress? {
             state.needed = Some(bounds); return Ok(false);
         }
         if !choice.relocate {

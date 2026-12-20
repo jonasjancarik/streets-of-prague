@@ -16,6 +16,37 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R17 live placement queries, 20 December
+
+In r2-check, probe17a and probe17f resumed Wilsonova directly. load17a
+loaded it through the in-game menu from Pod Sychrovem II. All exited 0.
+These are intrusive diagnostics. Keep R13 for play. At sequence 258 the
+330 poses, IDs and random streams in probe17a matched resume13a and
+resume12c. Both direct runs retained the same 43 jobs and 11 choices.
+
+Run scripts/rust-placement-live.mjs on a JSON log with
+RUST_LOG=sop_native=info,sop_native::scatter=debug,sop_native::placement=trace.
+Feed its output to placement_support DATA --landmarks PUBLIC --furniture
+--live QUERIES followed by each unique i_j. Use a short isolated run.
+The two early logs lack shared fence calls. probe17f includes them.
+
+* r17f.txt matched 187,459 calls in 119 productive retries across 33 tiles.
+  There were 92,210 cells, 6,772 road calls and 88,477 fence checks with
+  76 hits. 73,160 cells had published furniture and 96 nonzero contributions.
+  The live indexed fence answers agreed with both local banks on this path.
+  Neither a market hit nor an occupied doorstep occurred. This does not
+  test stale publication, other owners blocking a query or fallen fixtures.
+* r17load.txt matched 65,449 cell and road queries across 33 tiles.
+* r17live.err and r17live-b.txt retain the model mismatch and seven
+  MissingLandmark rejections. Compare the observed cold full tile first.
+  Rebuild incomplete roofs with real landmark assets for the full and
+  support comparison. Never admit a cold support tile on that basis.
+* The interest trace in probe17f shows 62_59 was a CPU ground overlay
+  addition, priority 1900, before scatter. Keep it. The origin of 58_64
+  is unresolved. The second and third diagonal choices requested 64_61
+  and 58_66 without a local cell, fence centre or road probe there.
+  Verify narrower coverage against actual actors before relying on this.
+
 ## Pedestrian support with native furniture, 20 December
 
 The earlier offline runs supplied no bin catalogue. That also omitted

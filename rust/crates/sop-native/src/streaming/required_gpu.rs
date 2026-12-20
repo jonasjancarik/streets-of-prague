@@ -435,7 +435,7 @@ impl Streaming {
                 row.gpu_requested |= tiles.contains(tile);
                 row.cpu_required |= ground.cpu.contains(tile);
             } else {
-                demand.push(Demand {
+                tracing::trace!(target:"sop_native::interest",?tile,"overlay");demand.push(Demand {
                     tile,
                     priority: 1900,
                     required: false,

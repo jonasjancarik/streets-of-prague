@@ -137,6 +137,91 @@ impl Retry {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct LiveQuery {
+    i: i32,
+    j: i32,
+    x: f64,
+    y: f64,
+    #[serde(flatten)]
+    kind: LiveKind,
+}
+#[derive(serde::Deserialize)]
+#[serde(tag = "message", rename_all = "lowercase")]
+enum LiveKind {
+    Cell {
+        cell: u8,
+        furniture: u8,
+        market: bool,
+        published: bool,
+        models: usize,
+    },
+    Road {
+        road: Option<bool>,
+    },
+    Fence {
+        radius: f64,
+        up: f64,
+        hit: bool,
+    },
+}
+impl LiveQuery {
+    fn check(
+        &self,
+        world: &World,
+        receipt: Option<&sop_world::native_benches::Receipt>,
+        observed: bool,
+    ) -> Result<()> {
+        let (x, y) = (self.x, self.y);
+        match self.kind {
+            LiveKind::Road { road } => {
+                anyhow::ensure!(world.road_at(x, y) == road, "live road mismatch at {x},{y}");
+            }
+            LiveKind::Cell {
+                cell,
+                furniture,
+                market,
+                published,
+                models,
+            } => {
+                anyhow::ensure!(
+                    !observed || models == world.landmarks.replacements.len(),
+                    "live model count mismatch at {x},{y}"
+                );
+                // Never infer publication from a candidate receipt. Detect
+                // stale or detached contributors before trusting this replay.
+                let overlay = |r: &sop_world::native_benches::Receipt| {
+                    if market {
+                        255
+                    } else if published {
+                        r.standing_cell(0, x, y, 0, |_| false)
+                    } else {
+                        0
+                    }
+                };
+                let receipt =
+                    receipt.ok_or_else(|| anyhow::anyhow!("no live furniture receipt"))?;
+                anyhow::ensure!(
+                    overlay(receipt) == furniture,
+                    "live furniture change or stale owner at {x},{y}"
+                );
+                anyhow::ensure!(
+                    world.crowd_grid_at(x, y, furniture) == cell,
+                    "live crowd cell mismatch at {x},{y}"
+                );
+            }
+            LiveKind::Fence { radius, up, hit } => {
+                let blocked = |w: &World| w.crowd_fence(x, y, radius, up, &|_, _| true).unwrap();
+                anyhow::ensure!(
+                    blocked(world) == hit,
+                    "live fence mismatch or off-owner blocker at {x},{y}"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let files = Files(PathBuf::from(args.next().expect("prepared map directory")));
@@ -159,6 +244,19 @@ fn main() -> Result<()> {
     } else {
         None
     };
+    let live: Vec<LiveQuery> = if args.next_if(|a| a == "--live").is_some() {
+        anyhow::ensure!(
+            catalogue.is_some() && !land && !chunks,
+            "live replay needs --furniture and both builders"
+        );
+        let bytes = std::fs::read(args.next().expect("live report"))?;
+        let rows: Vec<LiveQuery> = serde_json::from_slice(&bytes)?;
+        anyhow::ensure!(!rows.is_empty() && rows.len() <= 200000, "live report size");
+        rows
+    } else {
+        Vec::new()
+    };
+    let mut live_checked = std::collections::BTreeSet::new();
     let mut occupied = 0usize;
     let mut movable = 0usize;
     let mut overlaps = 0usize;
@@ -188,7 +286,13 @@ fn main() -> Result<()> {
     for key in args {
         let (i, j) = key.split_once('_').expect("tile i_j");
         let id = TileId(i.parse()?, j.parse()?);
-        let prepare = || -> Result<TileBytes> {
+        // Cold placement jobs can precede the visual landmark upgrade.
+        // Match the observed stage per tile. The per-query count check
+        // still rejects a trace spanning incompatible generations.
+        let cold = live
+            .iter()
+            .any(|q| TileId(q.i, q.j) == id && matches!(q.kind, LiveKind::Cell { models: 0, .. }));
+        let prepare = |cold: bool| -> Result<TileBytes> {
             let mut input = ready(TileBytes::fetch(&files, &index, id))?
                 .with_source_ground()
                 .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
@@ -205,7 +309,7 @@ fn main() -> Result<()> {
                 Default::default(),
                 &|| false,
             ))?;
-            if let Some(assets) = &assets {
+            if let Some(assets) = assets.as_ref().filter(|_| !cold) {
                 ready(input.fetch_landmarks_with_neighbors(
                     assets,
                     &files,
@@ -214,11 +318,13 @@ fn main() -> Result<()> {
                     &[],
                     &[],
                 ))?;
+            }
+            if assets.is_some() || !live.is_empty() {
                 input = input.with_standing_request(sop_world::standing_trees::Request::Requested);
             }
             Ok(input)
         };
-        let full = prepare()?.with_land_use_request(sop_world::land_use::Request::Requested);
+        let full = prepare(cold)?.with_land_use_request(sop_world::land_use::Request::Requested);
         let start = Instant::now();
         let a = full.build_with_sources_and_coverage_and_bins(
             index.clone(),
@@ -301,7 +407,31 @@ fn main() -> Result<()> {
             passed += 1;
             continue;
         }
-        let small = prepare()?;
+        let mut a = a;
+        for q in live.iter().filter(|q| TileId(q.i, q.j) == id) {
+            q.check(
+                &a.world,
+                a.benches.as_ref().ok().and_then(|r| r.as_deref()),
+                true,
+            )?;
+        }
+        let mut full_time = full_time;
+        if cold && !a.world.source_roof_readiness().is_ready() && assets.is_some() {
+            println!("{key} rebuilding cold baseline with landmark inputs");
+            drop(a);
+            let full =
+                prepare(false)?.with_land_use_request(sop_world::land_use::Request::Requested);
+            let start = Instant::now();
+            a = full.build_with_sources_and_coverage_and_bins(
+                index.clone(),
+                Some(sources.clone()),
+                &[],
+                catalogue.clone(),
+                || false,
+            )?;
+            full_time = start.elapsed();
+        }
+        let small = prepare(false)?;
         let start = Instant::now();
         let b = match small.build_source_support_with_catalogue(
             index.clone(),
@@ -398,6 +528,19 @@ fn main() -> Result<()> {
                     }
                 }
             }
+        }
+        for (ordinal, query) in live
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| TileId(q.i, q.j) == id)
+        {
+            query.check(
+                &a.world,
+                a.benches.as_ref().ok().and_then(|r| r.as_deref()),
+                false,
+            )?;
+            query.check(&b.world, b.furniture.as_deref(), false)?;
+            anyhow::ensure!(live_checked.insert(ordinal), "duplicate live query");
         }
         let models = &a.world.landmarks.replacements;
         assert_eq!(
@@ -526,6 +669,10 @@ fn main() -> Result<()> {
     if chunks || land {
         anyhow::ensure!(passed > 0, "no input tiles");
         return Ok(());
+    }
+    if !live.is_empty() {
+        println!("live_queries={} matched={}", live.len(), live_checked.len());
+        anyhow::ensure!(live_checked.len() == live.len(), "incomplete live replay");
     }
     if !retries.is_empty() {
         let requested: usize = retries.iter().map(|r| r.missing.len()).sum();

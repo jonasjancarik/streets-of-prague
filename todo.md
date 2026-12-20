@@ -36,7 +36,8 @@
 - [x] Pair the next pedestrian choice with the second Svatý Prokop tile
   in R13 via a one-turn handoff. Wilsonova crowd wait fell 13%. Compare
   the frame p95 regression in docs/rust-dec19-integration.md.
-- [ ] Identify the precise source of priority 1900 for 62_59 and optional
+- [x] Identify the CPU ground overlay requesting 62_59 at priority 1900.
+- [ ] Identify the optional request for
   58_64 before the first live pedestrian request. Test the first 330 ms
   delay separately, retaining the current capture and parking guarantees.
 - [x] Replay 51 recorded relocation paths against R11 tile-local support
@@ -47,6 +48,7 @@
   passed. Separately replayed all seven Wilsonova tiles from resume13a.
 - [x] Run the native furniture catalogue in both support and full builds.
   Compare 5,810 individual detachment cases in the 50-tile replay.
+- [x] Replay 187,459 actual retries and query answers including fences.
 - [ ] Verify published furniture tickets, market occupancy and stale rows
   against live pedestrian queries before enabling lightweight support.
 - [ ] Check live doorways, obstacles and indexed cross-home fences. Resolve

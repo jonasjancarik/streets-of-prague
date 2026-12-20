@@ -1295,6 +1295,14 @@ impl Streaming {
             let prior=previous.take();
             let scatter_trace = self.scatter_pending
                 && tracing::enabled!(target: "sop_native::scatter", tracing::Level::DEBUG);
+            if tracing::enabled!(target:"sop_native::scatter",tracing::Level::DEBUG)
+                && let Some(row)=self.cache.resident(ticket.tile)
+                && row.priority()==1900 {
+                tracing::debug!(target:"sop_native::scatter",?ticket, constructor,capture,warm,
+                    required=row.required(), cpu=row.cpu_required(),gpu=row.gpu_requested(),
+                    scatter=self.scatter_pending, restoring=self.load_now_target.is_some(),
+                    pending=?constructor_support, handoff=scatter_handoff,"dispatch 1900");
+            }
             if scatter_trace {
                 tracing::debug!(target:"sop_native::scatter", ?ticket, constructor, capture, warm,
                     paired=prior.is_some(), worker_bytes=worker_budget.bytes(),
@@ -3027,7 +3035,17 @@ impl Ground for Streaming {
             return None;
         }
         let furniture = self.street_furniture(id,world,x,y);
-        Some(world.crowd_grid_at(x,y,furniture))
+        let cell = world.crowd_grid_at(x,y,furniture);
+        if self.scatter_pending && tracing::enabled!(target:"sop_native::placement", tracing::Level::TRACE)
+            && let Some(row) = self.cache.resident(id)
+        {
+            tracing::trace!(target:"sop_native::placement", i=id.0, j=id.1,
+                generation=row.ticket.generation, x, y, cell, furniture,
+                published=self.benches.published_fixings(row.ticket).is_some(),
+                market=self.market_cell(id,world,x,y), doorstep=self.close.overlay_cell(0,x,y,0)!=0,
+                models=world.landmarks.replacements.len(), "cell");
+        }
+        Some(cell)
     }
     fn walker_fence(&self,x:f64,y:f64,up:f64,ground:Option<f64>)->Result<bool,sop_core::network::NetworkError>{
         self.standing_fence_at(x,y,0.15,up,&|_,_|true,ground)
@@ -3043,7 +3061,13 @@ impl Ground for Streaming {
         (lo.0..=hi.0).all(|i|(lo.1..=hi.1).all(|j|self.cache.resident(TileId(i,j)).is_some_and(|r|r.payload.is_some())&&self.landmark_tile_ready(TileId(i,j))))
     }
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {
-        self.world(x, y).and_then(|w| w.road_at(x, y))
+        let road = self.world(x, y).and_then(|w| w.road_at(x, y));
+        if self.scatter_pending && tracing::enabled!(target:"sop_native::placement", tracing::Level::TRACE)
+            && let Some(id) = self.coverage.at([x,y])
+        {
+            tracing::trace!(target:"sop_native::placement",i=id.0,j=id.1,x,y,road,"road");
+        }
+        road
     }
     fn rooftop_at(&self, x: f64, y: f64) -> f64 {
         use sop_world::streaming::TileId;

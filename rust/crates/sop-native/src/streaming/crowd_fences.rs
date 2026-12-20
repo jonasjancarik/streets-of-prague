@@ -172,7 +172,13 @@ impl super::Streaming {
         up: f64,
         include: &dyn Fn(i32, i32) -> bool,
     ) -> Result<bool, NetworkError> {
-        self.standing_fence_at(x,y,r,up,include,None)
+        let hit = self.standing_fence_at(x,y,r,up,include,None)?;
+        if self.scatter_pending && tracing::enabled!(target:"sop_native::placement", tracing::Level::TRACE)
+            && let Some(id) = self.coverage.at([x,y])
+        {
+            tracing::trace!(target:"sop_native::placement", i=id.0, j=id.1, x,y,radius=r,up,hit,"fence");
+        }
+        Ok(hit)
     }
     pub(super) fn standing_fence_at(&self,x:f64,y:f64,r:f64,up:f64,include:&dyn Fn(i32,i32)->bool,ground:Option<f64>) -> Result<bool, NetworkError> {
         let mut q = Query::new(x, y, r, up)?;
