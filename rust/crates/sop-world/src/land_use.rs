@@ -402,13 +402,14 @@ fn append(out:&mut Mesh,t:[[f64;3];3],policy:crate::Visibility,meter:&mut Meter<
     }else{
         out.visibility.push(crate::VisibilityRange{vertices:first..first+3,policy});
     }
-    out.triangle(
-        t.map(|p| sop_core::render_position(p[0], p[1], p[2])),
-        [1.; 3],
-    );
-    for v in out.vertices.iter_mut().rev().take(3) {
-        v.normal = [0., 1., 0.];
-    }
+    // Land is always shaded facing up. Avoid computing and then
+    // discarding a normalized cross product for every clipped triangle.
+    out.vertices.extend(t.map(|p| GeneralVertex {
+        position: sop_core::render_position(p[0], p[1], p[2]),
+        normal: [0., 1., 0.],
+        color: [1.; 3],
+        uv: [0.; 2],
+    }));
     Ok(())
 }
 // All changes are to unpublished owned output. Any error drops the whole family.
@@ -755,11 +756,8 @@ fn compact(
                         p.position[2].to_bits(),
                         p.uv[0].to_bits(),
                     ];
-                    let id = if let Some(&id) = lookup.get(&key) {
-                        id
-                    } else {
+                    let id = *lookup.entry(key).or_insert_with(|| {
                         let id = vertices.len() as u32;
-                        lookup.insert(key, id);
                         vertices.push(Vertex {
                             position: p.position,
                             lay: p.uv[0],
@@ -769,7 +767,7 @@ fn compact(
                             bounds[1][a] = bounds[1][a].max(p.position[a]);
                         }
                         id
-                    };
+                    });
                     indices.push(id);
                 }
             }

@@ -37,8 +37,8 @@
   in R13 via a one-turn handoff. Wilsonova crowd wait fell 13%. Compare
   the frame p95 regression in docs/rust-dec19-integration.md.
 - [x] Identify the CPU ground overlay requesting 62_59 at priority 1900.
-- [ ] Identify the optional request for
-  58_64 before the first live pedestrian request. Test the first 330 ms
+- [x] Trace 58_64 at priority 2008 to the optional camera ring.
+- [ ] Test the first 330 ms
   delay separately, retaining the current capture and parking guarantees.
 - [x] Replay 51 recorded relocation paths against R11 tile-local support
   with verified landmark assets, including 62_59 and 71_55.
@@ -48,7 +48,12 @@
   passed. Separately replayed all seven Wilsonova tiles from resume13a.
 - [x] Run the native furniture catalogue in both support and full builds.
   Compare 5,810 individual detachment cases in the 50-tile replay.
-- [x] Replay 187,459 actual retries and query answers including fences.
+- [x] Replay 187,459 live queries across 119 productive retries.
+- [x] Reject R18 diagonal pruning after the pose and RNG mismatch.
+- [ ] Identify the first divergent draw when navigation membership changes.
+- [x] Compare R20 land meshes against 50 controls, including retention.
+- [ ] Investigate the 126 ms step-zero frame in resume20b and compare working sets
+  on the train route before claiming a frame-time improvement.
 - [ ] Verify published furniture tickets, market occupancy and stale rows
   against live pedestrian queries before enabling lightweight support.
 - [ ] Check live doorways, obstacles and indexed cross-home fences. Resolve

@@ -16,6 +16,81 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R20 land-use meshes, 20 December
+
+The land family now emits upward normals directly, avoiding a normalized
+cross product that was immediately discarded. Vertex compaction uses one
+entry lookup. The key, authored order, original map and budgets stay intact.
+
+Run placement_support DATA --land --landmarks PUBLIC with r11ids.txt.
+The paired order was r20after1, r20before1, r20before2, r20after2.
+Preparation totals excluding input gathering and digest calculation were
+17.164, 17.314, 17.305 and 17.207 s. All 50 ordered digests, work counts
+and retained sizes matched. The 37 faster tiles gave a small overall
+reduction of 0.72%. The five Wilsonova tiles in this set averaged 1.538 s
+before and 1.540 s after. Do not extrapolate to the train route.
+
+### Interference before the first pedestrian request
+
+The priority 2008 job was optional camera demand. The resume13c camera
+eye maps to 60_62 with the survey origin and 250 m grid. Coverage::demand
+uses tier 2 with radius 2 for the eye. Offset (-2,+2) gives 58_64 and
+2000 + 4 + 4. The priority 1900 CPU overlay is confirmed in probe17f.
+Neither is a placement request. Both later appeared in the navigation install queue.
+The 134 install spans for 62_59 in resume13c took 0.60 ms total.
+An attempt during city hold returns immediately. These are not 134
+rebuilds. The queue order alone does not establish a causal link.
+
+### Packaged Wilsonova trials
+
+actors13.mjs used a separate copy of the station save for each launch,
+High at 1920 × 1080 with the same population clock and normal audio.
+All four exited 0 after passing step 180. No compiler or other game ran.
+Times below are milliseconds from the CPU trace through step 180.
+
+| Run | Crowd wait | Seven tile jobs summed | Step 180 | Frame p95 | Worst | Peak working set MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| resume13c | 2535 | 2303 | 24026 | 17.79 | 54.55 | 1434 |
+| resume20a | 2502 | 2286 | 24028 | 18.24 | 41.82 | 1466 |
+| resume20b | 2485 | 2285 | 23858 | 17.89 | 125.55 | 1456 |
+| resume13d | 2502 | 2293 | 23838 | 18.43 | 53.82 | 1452 |
+
+43 tile jobs, 11 held choices with matching random counts, 867 MiB
+GPU allocator peak. All 330 poses and identities plus boarding state
+and random streams matched at 23 common ticks in the four comparisons.
+Crowd wait averaged 2.519 vs 2.494 seconds. Total time to step 180
+averaged 23.932 vs 23.943 seconds. Two launches each cannot distinguish
+a small speedup from noise. R20 retains a 126 ms outlier before simulation starts. The frame reports
+6.19 ms of CPU work at step zero. With physics advancing, the worst
+intervals through step 180 were 34.59, 31.83, 31.67 and 33.00 ms in
+table order. The cause of the initial gap remains open. Compare the
+working set on a longer trip. No change to memory limits. This is a local
+preview, with R13 retained. The light support builder remains offline.
+
+## R18 and R19 rejected trials, 20 December
+
+R18 split long relocation edges into eight distance ranges on a miss.
+All 38 selected crowd tests passed. One survey benchmark was ignored.
+Every sampled position and normal fit the diagonal test envelope. The
+live test failed gameplay equivalence. Keep rejected18.patch, resume18a
+and the rejected binary as evidence only.
+
+Wilsonova skipped 64_61, still requested 58_66 and added 59_57 later.
+Navigation installation order changed. The first three common post-load
+ticks with resume13a were 258, 298 and 311. At 258 the actor IDs matched
+but the poses differed and session draws rose from 112,987 to 113,015.
+The graph is captured again when a new scatter batch begins. The missing
+tile may affect selection even when no placement point is on it. The
+cause of the first divergent draw still needs isolation. An immediate
+repeat of R13 matched both previous controls across nine shared ticks.
+The R18 wait of 2.485 s versus 2.535 s in resume13c is ineligible.
+
+R19 tested a compact first-use index for land mesh output. All 50
+digests matched. Full preparation in r19before1, r19after1, r19after2
+and r19before2 took 17.321, 17.198, 17.223 and 17.142 seconds. Across
+the five overlapping Wilsonova tiles the original averaged 1.536 s
+and the trial 1.565 s. Dropped the index. See rejected19.patch.
+
 ## R17 live placement queries, 20 December
 
 In r2-check, probe17a and probe17f resumed Wilsonova directly. load17a
