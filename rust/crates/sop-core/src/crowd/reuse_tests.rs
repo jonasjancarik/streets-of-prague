@@ -97,7 +97,17 @@ fn actual_prague_steps_support_covers_every_source_probe_without_unused_corner_t
     let mut graph=WalkGraph::default();let _batch=graph.add_batch(serde_json::from_value(serde_json::json!([raw])).unwrap()).unwrap();
     let edge=graph.edges()[0].clone();assert_eq!(edge.raw().width,2.);assert_eq!(edge.side(),0.);
     assert_eq!(super::paths::side_measure_reach(&edge),7.);
-    let expected=[[-2837.71,320.46],[-2737.59,429.71]];
+    // The projected footprint must stay inside the previous isotropic
+    // envelope, still cover every real call and keep both required tiles.
+    let radial = [[-2837.71, 320.46], [-2737.59, 429.71]];
+    let expected = [
+        [-2836.139847277966, 322.85562153912707],
+        [-2737.9967332184506, 428.66567281481605],
+    ];
+    for axis in 0..2 {
+        assert!(expected[0][axis] >= radial[0][axis]);
+        assert!(expected[1][axis] <= radial[1][axis]);
+    }
     let legacy=[[-2844.71,313.46],[-2730.59,436.71]];
     struct Trace { bounds:Option<[[f64;2];2]>,calls:RefCell<Vec<(u8,[u64;4])>> }
     impl Trace {
@@ -133,7 +143,7 @@ fn actual_prague_steps_support_covers_every_source_probe_without_unused_corner_t
     let index:serde_json::Value=serde_json::from_slice(&std::fs::read(data.join("index.json")).unwrap()).unwrap();
     let origin=[index["origin"][0].as_f64().unwrap(),index["origin"][1].as_f64().unwrap()];let size=index["tile"].as_f64().unwrap();
     let count=|b:[[f64;2];2]|{let lo=[((b[0][0]+origin[0])/size).floor()as i32,((b[0][1]+origin[1])/size).floor()as i32];let hi=[((b[1][0]+origin[0])/size).floor()as i32,((b[1][1]+origin[1])/size).floor()as i32];(hi[0]-lo[0]+1)*(hi[1]-lo[1]+1)};
-    assert_eq!(count(legacy),4);assert_eq!(count(expected),2);assert!(46+count(expected)<=49);
+    assert_eq!(count(legacy),4);assert_eq!(count(radial),2);assert_eq!(count(expected),2);assert!(46+count(expected)<=49);
     eprintln!("ACTUAL_STEPS_SOURCE queries={} full_vs_held_exact=true support_tiles={} legacy_tiles={}",reference.1.len(),count(expected),count(legacy));
 }
 struct Clear;

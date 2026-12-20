@@ -301,14 +301,12 @@ impl File {
             .collect();
         let mut labels = vec![None; triangles.len()];
         let mut queue = VecDeque::new();
-        let mut edges = BTreeMap::new();
         let has = |v: u32, s: u8| self.h[v as usize].iter().any(|&(label, _)| label == s);
         for (t, tri) in triangles.iter().enumerate() {
             capture::take(&mut budget, 3)?;
             let mut label = None;
             for k in 0..3 {
                 let (a, b, c) = (tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]);
-                edges.insert((a, b), t);
                 if let Some(&(l, r)) = sides.get(&(a, b)) {
                     let (a, b, c) = (
                         self.xy[a as usize],
@@ -336,15 +334,18 @@ impl File {
                 queue.push_back(t);
             }
         }
-        // Fill all directed edges, including those skipped by an early label match.
-        for (t, tri) in triangles.iter().enumerate() {
+        // Constraining the triangulation maintains opposite half-edges.
+        // Reuse them directly instead of building another directed-edge tree.
+        // Keep the existing work charges, cancellation points and FIFO ties.
+        for _ in &triangles {
             capture::take(&mut budget, 3)?;
-            for k in 0..3 {
-                edges.insert((tri[k], tri[(k + 1) % 3]), t);
-            }
         }
+        let all_seeded = queue.len() == triangles.len();
         while let Some(t) = queue.pop_front() {
             capture::take(&mut budget, 3)?;
+            if all_seeded {
+                continue;
+            }
             let tri = triangles[t];
             for k in 0..3 {
                 let a = tri[k];
@@ -352,9 +353,14 @@ impl File {
                 if sides.contains_key(&(a, b)) {
                     continue;
                 }
-                if let Some(&other) = edges.get(&(b, a))
-                    && labels[other].is_none()
-                {
+                let opposite = cdt.mesh.halfedges[3 * t + k];
+                if opposite == delaunay::EMPTY {
+                    continue;
+                }
+                let other = opposite / 3;
+                debug_assert_eq!(triangles[other][opposite % 3], b);
+                debug_assert_eq!(triangles[other][(opposite + 1) % 3], a);
+                if labels[other].is_none() {
                     labels[other] = labels[t];
                     queue.push_back(other);
                 }
@@ -383,7 +389,7 @@ impl File {
             // No lookup owner exists yet. Finish labels first, then release the
             // completed constraint scratch before allocating either lookup.
             let released=cdt.completed_point_scratch_bytes();
-            drop(cdt);drop(bins);drop(edges);drop(sides);drop(queue);
+            drop(cdt);drop(bins);drop(sides);drop(queue);
             capture::lookup_after_release(self.xy.len(),released)?;
         }
         let mut cells = BTreeMap::<_, Vec<_>>::new();

@@ -222,6 +222,15 @@ struct Sides {
     inside: f64,
     _allocation: OwnedAllocation,
 }
+impl Sides {
+    fn fresh(&self, clock: f64) -> bool {
+        clock - self.at < 60.
+    }
+
+    fn indoor(&self) -> bool {
+        self.inside > 0.3
+    }
+}
 // Sorted by cell then original graph/point ordinal. Geometry remains in the
 // existing indexed Arc owner. Two u32 ordinals fit the original 24 bytes.
 struct IndexedSegment {
@@ -295,14 +304,18 @@ impl<'a> Queries<'a> {
         allowance - self.left.get() + self.survey.as_ref().map_or(0, |s| s.probes.get())
     }
     fn charge(&self) -> bool {
+        self.charge_many(1)
+    }
+    fn charge_many(&self, count: usize) -> bool {
         if self.fault.get().is_some() {
             return false;
         }
-        if self.left.get() == 0 {
+        let Some(remaining) = self.left.get().checked_sub(count) else {
+            self.left.set(0);
             self.fault.set(Some(Error::Limit("crowd step work")));
             return false;
-        }
-        self.left.set(self.left.get() - 1);
+        };
+        self.left.set(remaining);
         true
     }
     fn get<T>(&self, fallback: T, f: impl FnOnce() -> Result<T, Error>) -> T {

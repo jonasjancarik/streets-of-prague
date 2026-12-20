@@ -1,0 +1,281 @@
+use super::*;
+
+struct Street;
+impl Environment for Street {
+    fn cell(&self, x: f64, _: f64) -> Result<u8, Error> {
+        Ok(if x > 90. { 255 } else { 0 })
+    }
+    fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, Error> {
+        Ok(false)
+    }
+    fn road(&self, _: f64, _: f64) -> Result<Option<bool>, Error> {
+        Ok(None)
+    }
+    fn obstacles(
+        &self,
+        _: f64,
+        _: f64,
+        _: f64,
+        _: &mut dyn FnMut(Obstruction),
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+#[test]
+fn frozen_selection_matches_the_scan_at_rounding_boundaries_and_work_limits() {
+    let rows: Vec<_> = (0..512)
+        .map(|i| {
+            let length = 0.5 + f64::from(i * 37 % 97) * 0.731;
+            serde_json::json!({"id":format!("e{i}"),"u":format!("a{i}"),"v":format!("b{i}"),
+            "hw":"footway","width":4,"pts":[[0,i],[length,i]]})
+        })
+        .collect();
+    let mut graph = WalkGraph::default();
+    let _batch = graph
+        .add_batch(serde_json::from_value(serde_json::Value::Array(rows)).unwrap())
+        .unwrap();
+    let crowd = Crowd::new(&graph, Limits::default()).unwrap();
+    let before = graph.budget().usage().bytes;
+    // Constructor order and membership can differ from the live index.
+    let edges: Vec<_> = graph.edges().iter().rev().skip(5).cloned().collect();
+    let topology = PopulationTopology::prepare(&graph, &edges).unwrap();
+    let cursor = crowd
+        .begin_population_constructor_with_topology(&graph, &topology)
+        .unwrap();
+    let total: f64 = edges.iter().map(|e| e.path().length()).sum();
+    let check = |u: f64, allowance: usize| {
+        let expected = Queries::new(&Street, allowance);
+        let mut x = expected.random(&mut || u) * total;
+        let mut selected = Some(&edges[0]);
+        for edge in &edges {
+            if !expected.charge() {
+                selected = None;
+                break;
+            }
+            x -= edge.path().length();
+            if x < 0. {
+                selected = Some(edge);
+                break;
+            }
+        }
+        let actual = Queries::new(&Street, allowance);
+        let mut draws = 0;
+        let choice = cursor_anywhere(&cursor, &actual, &mut || {
+            draws += 1;
+            u
+        });
+        assert_eq!(draws, usize::from(allowance > 0));
+        assert_eq!(choice.map(|e| e.serial()), selected.map(|e| e.serial()));
+        assert_eq!(actual.left.get(), expected.left.get());
+        assert_eq!(actual.fault.get(), expected.fault.get());
+    };
+    for i in 0..1024 {
+        let u = (f64::from(i) + 0.5) / 1024.;
+        check(u, 100_000);
+        check(u, i as usize % 512);
+    }
+    let mut sum = 0.;
+    for edge in &edges {
+        sum += edge.path().length();
+        let u = sum / total;
+        for value in [u.next_down(), u, u.next_up()] {
+            check(value, 100_000);
+        }
+    }
+    drop((cursor, topology));
+    assert_eq!(graph.budget().usage().bytes, before);
+}
+
+#[test]
+fn only_fresh_indoor_rejections_can_skip_support() {
+    let mut graph = WalkGraph::default();
+    let _batch = graph
+        .add_batch(
+            serde_json::from_value(serde_json::json!([
+                {"id":"outside","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,0],[20,0]]},
+                {"id":"inside","u":"c","v":"d","hw":"footway","width":4,"pts":[[100,0],[120,0]]}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+    let inside = &graph.edges()[1];
+    let outside = &graph.edges()[0];
+    let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+    let q = Queries::new(&Street, 100_000);
+    assert!(crowd.indoor(&q, inside, true));
+    assert!(!crowd.indoor(&q, outside, true));
+    let blocked =
+        |edge: &Arc<WalkEdge>| SpawnProgress::Support(side_support(edge, &mut |_| false).unwrap());
+    let mode = Mode::Add;
+    assert_eq!(
+        crowd.placement_indoor(mode, inside, &q, &mut |_| panic!("cached rejection")),
+        Ok(true)
+    );
+    assert_eq!(
+        crowd.placement_indoor(Mode::Callback, inside, &q, &mut |_| false),
+        Err(blocked(inside))
+    );
+    assert_eq!(
+        crowd.placement_indoor(mode, outside, &q, &mut |_| false),
+        Err(blocked(outside))
+    );
+    // Four failed alternatives still require real positioning on the last edge.
+    let spot = Spot {
+        edge: inside.clone(),
+        station: 5.,
+    };
+    let mut cursor = ScatterBatch::new(&graph).begin(&crowd, None, spot).unwrap();
+    let progress = crowd
+        .advance_spawn_at_cursor(
+            &mut cursor,
+            &Street,
+            Wardrobe::default(),
+            &mut || 0.75,
+            &mut |_| false,
+        )
+        .unwrap();
+    assert_eq!(progress, blocked(inside));
+    assert_eq!((cursor.phase, cursor.loops), (Phase::Position, 4));
+    assert!(crowd.pending().is_none());
+    assert_eq!(
+        crowd
+            .advance_spawn_at_cursor(
+                &mut cursor,
+                &Street,
+                Wardrobe::default(),
+                &mut || panic!("held choice rerolled"),
+                &mut |_| true
+            )
+            .unwrap(),
+        SpawnProgress::Ready
+    );
+    crowd.clock += 3.;
+    assert_eq!(
+        crowd.placement_indoor(mode, inside, &q, &mut |_| false),
+        Err(blocked(inside))
+    );
+}
+
+// CPU-only control for the six tiles around the railway arrival. Both paths
+// use the same cursor function. The private cursor has no shared index.
+#[test]
+#[ignore = "requires a Prague survey and an optimized build"]
+fn arrival_edge_selection_cost() {
+    use std::{hint::black_box, path::PathBuf, time::Instant};
+
+    let data = std::env::var_os("SOP_PRAGUE_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")
+        });
+    let mut graph = WalkGraph::default();
+    let mut batches = Vec::new();
+    for tile in ["60_61", "60_62", "60_63", "61_61", "61_62", "61_63"] {
+        let bytes = std::fs::read(data.join(format!("tiles/{tile}.json"))).unwrap();
+        let mut tile: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        batches.push(
+            graph
+                .add_batch(serde_json::from_value(tile["walk"].take()).unwrap())
+                .unwrap(),
+        );
+    }
+    let crowd = Crowd::new(&graph, Limits::default()).unwrap();
+    let scan = crowd.begin_population_constructor(&graph).unwrap();
+    let start = Instant::now();
+    let topology = PopulationTopology::prepare(&graph, graph.edges()).unwrap();
+    let build = start.elapsed();
+    let indexed = crowd
+        .begin_population_constructor_with_topology(&graph, &topology)
+        .unwrap();
+    let mut seed = 11u32;
+    let draws: Vec<_> = (0..2400)
+        .map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            f64::from(seed) / 4294967296.
+        })
+        .collect();
+    let sample = |cursor: &SpawnAtCursor| {
+        let mut selected = Vec::with_capacity(draws.len());
+        let start = Instant::now();
+        for &u in &draws {
+            let q = Queries::new(&Street, 100_000);
+            let edge = cursor_anywhere(black_box(cursor), &q, &mut || u).unwrap();
+            selected.push((edge.serial(), q.left.get()));
+        }
+        (start.elapsed(), selected)
+    };
+    assert_eq!(sample(&scan).1, sample(&indexed).1);
+    eprintln!(
+        "{} edges, {} draws, shared topology preparation {build:?}, {} length bytes",
+        graph.edges().len(),
+        draws.len(),
+        std::mem::size_of_val(&topology.reach[..])
+    );
+    for i in 0..6 {
+        let (a, b) = if i % 2 == 0 {
+            (sample(&scan), sample(&indexed))
+        } else {
+            let b = sample(&indexed);
+            (sample(&scan), b)
+        };
+        assert_eq!(a.1, b.1);
+        eprintln!("pass {i} scan {:?}, indexed {:?}", a.0, b.0);
+    }
+}
+
+#[test]
+fn placement_bounds_cover_lateral_and_thin_probes_without_end_tiles() {
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"straight","u":"a","v":"b","hw":"footway","width":4,"pts":[[4,20],[245,20]]},
+        {"id":"bend","u":"b","v":"c","hw":"footway","width":4,"pts":[[245,20],[245,55],[260,74],[260,74],[250,74]]}
+    ])).unwrap()).unwrap();
+    let crowd = Crowd::new(&graph, Limits::default()).unwrap();
+    for edge in graph.edges() {
+        let bounds = side_support(edge, &mut |_| false).unwrap();
+        if edge.path().length() > 200. {
+            // The old ten-metre end padding demanded both adjacent tiles.
+            assert!(bounds[0][0] > 0. && bounds[1][0] < 250.);
+            assert_eq!((bounds[0][1], bounds[1][1]), (10., 30.));
+        }
+        let check = |x: f64, y: f64| {
+            assert!(x >= bounds[0][0] && x <= bounds[1][0]);
+            assert!(y >= bounds[0][1] && y <= bounds[1][1]);
+        };
+        struct Probe<F>(F);
+        impl<F: Fn(f64, f64)> Environment for Probe<F> {
+            fn cell(&self, x: f64, y: f64) -> Result<u8, Error> {
+                (self.0)(x, y);
+                Ok(if (x + y).floor() as i32 % 5 == 0 { 255 } else { 0 })
+            }
+            fn road(&self, x: f64, y: f64) -> Result<Option<bool>, Error> {
+                (self.0)(x, y);
+                Ok(None)
+            }
+            fn obstacles(&self, x: f64, y: f64, r: f64, _: &mut dyn FnMut(Obstruction)) -> Result<(), Error> {
+                (self.0)(x - r, y - r);
+                (self.0)(x + r, y + r);
+                Ok(())
+            }
+            fn fence(&self, x: f64, y: f64, r: f64, _: f64) -> Result<bool, Error> {
+                (self.0)(x - r, y - r);
+                (self.0)(x + r, y + r);
+                Ok(false)
+            }
+        }
+        let env = Probe(check);
+        let q = Queries::new(&env, 1_000_000);
+        assert!(crowd.measure_sides(&q, edge).is_some());
+        // Also cover both signs at the full lateral reach with query padding.
+        for n in 0..=500 {
+            let p = edge.path().at(edge.path().length() * n as f64 / 500.);
+            for d in [-8., 8.] {
+                let x = p.x + p.ang.sin() * d;
+                let y = p.y - p.ang.cos() * d;
+                check(x - 2., y - 2.);
+                check(x + 2., y + 2.);
+            }
+        }
+    }
+}

@@ -262,6 +262,28 @@ impl Crowd {
         }
         result
     }
+    // Only skip the support request for a candidate we already have to reject.
+    // Keep the original suspension phase for outdoor edges, as the graph can
+    // change during a wait. Position always requires support, even on attempt 4.
+    fn placement_indoor(
+        &mut self,
+        mode: Mode,
+        edge: &Arc<WalkEdge>,
+        q: &Queries<'_>,
+        ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
+    ) -> Result<bool, SpawnProgress> {
+        let cached = self.sides.get(&edge.serial().0)
+            .filter(|m| edge.path().length() >= 2. && m.fresh(self.clock))
+            .map(Sides::indoor);
+        if !matches!(mode, Mode::Callback) && cached == Some(true) {
+            return Ok(true);
+        }
+        if let Some(bounds) = side_support(edge, ready) {
+            return Err(SpawnProgress::Support(bounds));
+        }
+        Ok(cached.unwrap_or_else(|| self.indoor(q, edge, true)))
+    }
+
     fn advance_spawn_cursor_inner(
         &mut self,
         c: &mut SpawnAtCursor,
@@ -337,10 +359,11 @@ impl Crowd {
                 }
                 Phase::PlaceIndoor => {
                     let p = c.person.as_ref().unwrap();
-                    if let Some(bounds) = side_support(&p.edge, ready) {
-                        return Ok(SpawnProgress::Support(bounds));
-                    }
-                    if self.indoor(q, &p.edge, true) {
+                    let indoor = match self.placement_indoor(c.mode, &p.edge, q, ready) {
+                        Ok(value) => value,
+                        Err(hold) => return Ok(hold),
+                    };
+                    if indoor {
                         c.origin = c.indexed().iter()
                             .position(|e| Arc::ptr_eq(e, &p.edge))
                             .ok_or(Error::Invalid("spawn cursor selected edge"))?;
@@ -361,10 +384,11 @@ impl Crowd {
                             c.adjacent += 1;
                             continue;
                         }
-                        if let Some(bounds) = side_support(&e, ready) {
-                            return Ok(SpawnProgress::Support(bounds));
-                        }
-                        if self.indoor(q, &e, true) {
+                        let indoor = match self.placement_indoor(c.mode, &e, q, ready) {
+                            Ok(value) => value,
+                            Err(hold) => return Ok(hold),
+                        };
+                        if indoor {
                             c.adjacent += 1;
                             continue;
                         }
@@ -386,10 +410,11 @@ impl Crowd {
                         continue;
                     }
                     let p = c.person.as_ref().unwrap();
-                    if let Some(bounds) = side_support(&p.edge, ready) {
-                        return Ok(SpawnProgress::Support(bounds));
-                    }
-                    if !self.indoor(q, &p.edge, true) {
+                    let indoor = match self.placement_indoor(c.mode, &p.edge, q, ready) {
+                        Ok(value) => value,
+                        Err(hold) => return Ok(hold),
+                    };
+                    if !indoor {
                         c.phase = Phase::Position;
                         continue;
                     }
@@ -486,16 +511,23 @@ fn side_support(
     edge: &Arc<WalkEdge>,
     ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
 ) -> Option<[[f64; 2]; 2]> {
-    // Cover every real side probe and lane fallback, plus the SAME existing
-    // two-metre ground/query margin. The old blanket14m reach demanded tiles
-    // that a narrow Source path never queries, blocking its retained choice.
-    let margin = super::paths::side_measure_reach(edge)
-        .max(edge.raw().width / 2.).max(edge.side().abs()) + 2.;
+    // Path::at uses a constant normal per segment. Side probes and
+    // zero-dodge placement move along that normal, never by the full
+    // lateral reach down the length of a street. Include both ends of
+    // every segment, including both normals at each bend. Keep 0.75 m
+    // for thin-wall tests and the original 2 m query margin. Cap each
+    // axis at the prior envelope (thin probes start >=1 m inside it).
+    let reach = super::paths::side_measure_reach(edge)
+        .max(edge.raw().width / 2.).max(edge.side().abs());
+    let path = edge.path();
     let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
-    for p in edge.path().pts() {
-        for a in 0..2 {
-            bounds[0][a] = bounds[0][a].min(p[a] - margin);
-            bounds[1][a] = bounds[1][a].max(p[a] + margin);
+    for (ends, angle) in path.pts().windows(2).zip(&path.angs()[1..]) {
+        let (sin, cos) = angle.sin_cos();
+        for (axis, component) in [sin, cos].into_iter().enumerate() {
+            let margin = 2. + reach.min(reach * component.abs() + 0.75);
+            let (a, b) = (ends[0][axis], ends[1][axis]);
+            bounds[0][axis] = bounds[0][axis].min(a.min(b) - margin);
+            bounds[1][axis] = bounds[1][axis].max(a.max(b) + margin);
         }
     }
     (!ready(bounds)).then_some(bounds)
@@ -505,7 +537,18 @@ fn cursor_anywhere(
     q: &Queries<'_>,
     r: &mut dyn FnMut() -> f64,
 ) -> Option<Arc<WalkEdge>> {
-    let mut x = q.random(r) * c.indexed().iter().map(|e| e.path().length()).sum::<f64>();
+    let draw = q.random(r);
+    let mut x = if let Some(t) = &c.topology {
+        let x = draw * t.total_length;
+        if let Some(i) = Crowd::unambiguous_edge(&t.reach, t.total_length, x, || true) {
+            // Preserve the work limit and receipt of the original subtraction
+            // loop, including a refusal part way through a suspended choice.
+            return q.charge_many(i + 1).then(|| t.indexed[i].clone());
+        }
+        x
+    } else {
+        draw * c.indexed().iter().map(|e| e.path().length()).sum::<f64>()
+    };
     for e in c.indexed() {
         if !q.charge() {
             return None;
@@ -517,6 +560,9 @@ fn cursor_anywhere(
     }
     c.indexed().first().cloned()
 }
+
+#[cfg(test)]
+mod sampling_tests;
 
 #[cfg(test)]
 mod scatter_tests {
