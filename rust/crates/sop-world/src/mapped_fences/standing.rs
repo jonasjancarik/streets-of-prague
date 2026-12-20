@@ -20,7 +20,7 @@ impl Standing {
             count: AtomicUsize::default(),
         })
     }
-    pub(super) fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         size_of::<Self>()
             + 2 * size_of::<usize>()
             + self.sections.capacity() * size_of::<Section>()

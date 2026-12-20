@@ -163,6 +163,10 @@ fn main() -> Result<()> {
     let mut touched = 0usize;
     let mut probes = 0usize;
     let mut fence_hits = 0usize;
+    let mut sections = 0usize;
+    let mut across = 0usize;
+    let mut dropped = 0usize;
+    let mut freed = 0usize;
     let mut passed = 0;
     let mut fallback = 0;
     let mut hits = [0; 5];
@@ -307,6 +311,23 @@ fn main() -> Result<()> {
             "roof readiness {key}"
         );
         assert_eq!(a.world.level_grids_ready(), b.world.level_grids_ready());
+        // Native Field indexes every resident bank, even outside the
+        // point's owner. Compare its entire ordered input before probing
+        // across tile edges and mutating either disposable World.
+        let bank = a.mapped_fences.as_ref().unwrap().as_ref().unwrap();
+        let support = b.world.fence_sections.get().unwrap();
+        let full = a.world.fence_sections.get().unwrap();
+        assert_eq!(bank.sections().len(), support.sections().len());
+        assert_eq!(full.count(), 0);
+        assert_eq!(support.count(), 0);
+        for (ordinal, (left, right)) in bank.sections().iter().zip(support.sections()).enumerate() {
+            assert_eq!(
+                bytemuck::bytes_of(left),
+                bytemuck::bytes_of(right),
+                "{key} fence {ordinal}"
+            );
+        }
+        sections += bank.sections().len();
         for (i, retry) in retries
             .iter()
             .enumerate()
@@ -348,10 +369,43 @@ fn main() -> Result<()> {
                 );
             }
         }
+        // Test actual off-tile blockers at their endpoints. Publish a
+        // fall by ordinal, as the live physics owner does. Do this after
+        // all unchanged-world comparisons, on these disposable copies.
+        for (ordinal, section) in bank.sections().iter().enumerate() {
+            let [ax, ay, bx, by] = section.endpoints.map(f64::from);
+            for [x, y] in [[ax, ay], [bx, by]] {
+                let owner =
+                    |axis: usize, v: f64| ((v + index.origin[axis]) / index.tile).floor() as i32;
+                if TileId(owner(0, x), owner(1, y)) == id || !section.blocks(x, y, 0.1, 0.) {
+                    continue;
+                }
+                let query = |w: &World| w.crowd_fence(x, y, 0.1, 0., &|_, _| true).unwrap();
+                assert!(query(&a.world) && query(&b.world));
+                assert!(
+                    !b.world
+                        .crowd_fence(x, y, 0.1, 0., &|i, j| TileId(i, j) != id)
+                        .unwrap()
+                );
+                across += 1;
+                for state in [full, support] {
+                    assert!(state.publish(ordinal, sop_world::mapped_fences::Fall::Positive)?);
+                    assert!(!state.publish(ordinal, sop_world::mapped_fences::Fall::Negative)?);
+                }
+                dropped += 1;
+                assert_eq!(
+                    query(&a.world),
+                    query(&b.world),
+                    "{key} fallen fence {ordinal}"
+                );
+                freed += usize::from(!query(&b.world));
+                break;
+            }
+        }
         println!(
             "{key} full={full_time:.2?} support={small_time:.2?} full_world={} support_world={}",
             a.world.retained_bytes()?,
-            b.world.retained_bytes()?
+            b.retained_bytes()?
         );
         passed += 1;
     }
@@ -371,6 +425,7 @@ fn main() -> Result<()> {
             "incomplete retry coverage"
         );
     }
+    println!("sections={sections} off_owner={across} fallen={dropped} cleared={freed}");
     println!("compared={passed} fallback={fallback} road/roof/solid/level/fence hits={hits:?}");
     anyhow::ensure!(passed > 0, "no comparable tiles");
     Ok(())

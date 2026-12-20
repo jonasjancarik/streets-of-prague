@@ -72,6 +72,14 @@ pub struct TileBytes {
 pub struct WorldPin(usize);
 /// A CPU support completion, never render or Collision page readiness.
 pub struct SupportWorld {pub world:Arc<World>,pub source_digest:[u8;32]}
+impl SupportWorld {
+    /// The standing bank outlives the worker without a PreparedTile to
+    /// charge its shared storage. Map and metadata pins remain host-owned.
+    pub fn retained_bytes(&self) -> Result<usize> {
+        checked_bytes([self.world.retained_bytes()?,
+            self.world.fence_sections.get().map_or(0, |s| s.bytes())])
+    }
+}
 impl WorldPin {
     pub fn prepare(world: &World, decoded_metadata_bytes: usize) -> Result<Self> {
         Ok(Self(checked_bytes([
@@ -168,7 +176,12 @@ impl TileBytes {
         let id=self.id;
         self.source_ground_requested=true;self.support_world_only=true;
         self.worker_budget=physics_budget::WorkerBudget::SourceSupport;
+        let needs_fences=self.mapped_fences_request==crate::mapped_fences::Request::Requested;
         let packet=self.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources),&[],None,false,&cancelled)?;
+        if needs_fences {
+            ensure!(packet.mapped_fences.as_ref().map_err(|e|anyhow::anyhow!("support fences: {e}"))?.is_none()
+                && packet.world.fence_sections.get().is_some(), "support fence owner missing or drawable");
+        }
         ensure!(!cancelled()&&packet.chunks.is_empty()&&packet.physics.as_ref().is_ok_and(Option::is_none),"support World has render/Collision publication or cancellation");
         let shell=packet.shell.as_ref().map_err(|e|anyhow::anyhow!("Source support Shell: {e}"))?.as_ref().context("Source support Shell absent")?;
         ensure!(shell.owns(&index)&&packet.world.source_ground&&packet.world.source_roof_readiness().is_ready(),"Source support ground/roof/Shell incomplete: tile={id:?}, shell_owned={}, source_ground={}, roof={:?}",shell.owns(&index),packet.world.source_ground,packet.world.source_roof_readiness());
@@ -1491,12 +1504,20 @@ impl TileBytes {
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
                 let preparation_bytes=worker_bytes.checked_sub(live).context("mapped fences actual remaining phase")?.min(crate::mapped_fences::PREPARATION_BYTES);
                 let retained_bytes=if capture_physics{physics_budget::retained_room(worker_bytes,cpu_budget_bytes)?}else{preparation_bytes};
-                let bank=crate::mapped_fences::prepare(&world,source_digest,crate::mapped_fences::Budget{preparation_bytes,retained_bytes},&cancelled)?;
+                let budget=crate::mapped_fences::Budget{preparation_bytes,retained_bytes};
+                if self.support_world_only {
+                    let standing=crate::mapped_fences::prepare_standing(&world,budget,&cancelled)?;
+                    ensure!(world.fence_sections.set(standing).is_ok(),"duplicate mapped fence owner");
+                    return Ok(None);
+                }
+                let bank=crate::mapped_fences::prepare(&world,source_digest,budget,&cancelled)?;
                 ensure!(world.fence_sections.set(bank.standing.clone()).is_ok(),"duplicate mapped fence owner");
                 Ok(Some(Box::new(bank)))
             })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
-        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,mapped_fences.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;
+        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,
+            if self.support_world_only {world.fence_sections.get().map_or(0,|s|s.bytes())}else{0},
+            mapped_fences.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;
         let static_tram=if self.static_tram_request==crate::static_tram::Request::Requested {
             (||->Result<Option<Box<crate::static_tram::Prepared>>>{
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;

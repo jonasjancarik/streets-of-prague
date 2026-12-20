@@ -16,6 +16,44 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## Pedestrian support fence replay, 20 December
+
+The playable build remains R13. The offline SourceSupport path now
+surveys mapped fences without allocating draw vertices or close hedge
+meshes. It preserves per-material offsets, ordinals, vertex validation,
+work limits and cancellation. A requested fence failure rejects support.
+The World keeps its own standing bank. SupportWorld::retained_bytes
+counts that bank after the transient packet drops. The worker also
+charges the bank before allowing further preparation.
+
+Run placement_support with the R8 data directory, --landmarks R11_PUBLIC,
+--paths r11paths.json and the 50 tiles in r11ids.txt. Local r14route.txt
+records 49 full comparisons and the existing 56_64 fallback. The latter
+still hits OSM same paid worker remaining, a byte limit. The earlier
+partial-raster work fix is independent. Check the shared model charge
+and live raw IPR storage together before changing any admission logic.
+
+Across 8,305 sections the complete native bank and lightweight standing
+sections were byte-identical in ordinal order. On disposable Worlds,
+104 sections blocked an endpoint outside their owning tile. Excluding
+that owner removed its contribution. Publishing a fall by ordinal agreed
+in both copies and a second hit could not reverse it. Of 104 points,
+103 cleared and one remained blocked. This tests each owner separately.
+Live indexed lookup across a changing cache and promotion after a fall
+still need coverage. The 51 held paths covered all 61 requested entries
+and 77,574 tile-local probes with 215 fence hits.
+
+Across 49 comparable builds the full path took 16.922 s and support
+12.897 s. Earlier R12 totals were 16.869 and 12.774 s. These single
+sweeps give no evidence of a speedup from the fence change. The new
+bank charge added 446,122 bytes to the old sum of retained World sizes.
+This is a reporting correction, not a simultaneous peak or extra bank.
+
+Twelve focused release tests passed, including support offsets,
+cancellation and short memory. The isolated checkout lacks ujezd_now.
+The actual Ujezd guard rail test was filtered out and the facade cache
+fixture test was ignored by its existing annotation.
+
 ## R13 pedestrian worker handoff, 20 December
 
 The first pair of unrelated jobs (62_59 at priority 1900 and 58_64

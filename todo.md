@@ -41,7 +41,9 @@
   delay separately, retaining the current capture and parking guarantees.
 - [x] Replay 51 recorded relocation paths against R11 tile-local support
   with verified landmark assets, including 62_59 and 71_55.
-- [ ] Check live doorways, obstacles and cross-home fences. Resolve
+- [x] Compare the ordered support fence banks and publish 104 off-tile
+  falls in disposable Worlds. See the pedestrian support fence replay.
+- [ ] Check live doorways, obstacles and indexed cross-home fences. Resolve
   56_64 support refusal and the 51_64 survey input budget failure.
   Keep full fallback and enforce the existing work and memory limits.
 - [ ] Plan 043 first stage. Profile pedestrian-only tiles at Wilsonova,
