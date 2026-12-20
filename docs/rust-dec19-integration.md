@@ -81,6 +81,35 @@ finished 60 solves with six chunks, 141385288 B of reserved shape storage,
 20880124 B of owned Scene storage and no missing or failed ground.
 The start and end survey.json summaries were byte-identical.
 
+## R44 traffic comparison with origin/main dc5366c3c
+
+133615c89 applies to the shared Rust controller. Both use the sampled lane
+path. Rust now merges joined pieces within 3 cm only in the scratch lane
+for standing obstacles. Raw Route output, collision paths and limits stay
+intact. Inputs above 64 pieces skip the quadratic pass. Narrow runs delay
+cloning the Arc until keeping an edge. Rust already avoided string IDs.
+
+Six paired release runs per version, 100,000 calls each on one sedan with
+12 obstacle circles (three repeated four times), dt 1e-8 to hold the scene
+nearly fixed. Medians in ns per Traffic::update, including setup inside
+the controller, excluding graph and actor creation.
+
+| Scene | Pieces at 28 m | Before | After |
+| --- | --- | ---: | ---: |
+| Synthetic sampled street | 11 → 2 | 1406.5 | 1001 |
+| Poděbradská approach | 7 → 5 | 1296 | 1166 |
+| Same approach, sharp exit | 7 → 5 | 1294.5 | 1167 |
+| Petřínská from 52_61 | 11 → 1 | 1350.5 | 919.5 |
+
+The query count is a separate probe. These microbenchmarks do not predict
+frame time, gameplay stalls or typical city traffic costs. Local evidence
+in r2-check/traffic44, r44-fresh-timings.log and r44-timing.json. Discarded
+the first comparison because Cargo reused the same executable. Rebuilt and
+checked different executable hashes before timing. Baseline and candidate
+both fail heavy construction (Empty) and two-wheel courier colour on the
+December survey. One surveyed minibus test ignored. Candidate passed 52
+including the temporary timing case and two new lane tests, baseline 50.
+
 ## R43 driving admission trials
 
 One Na Louži pass per setting, 960 × 640 DX12. Control, share, retention,

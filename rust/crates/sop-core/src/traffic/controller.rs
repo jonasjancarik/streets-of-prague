@@ -705,6 +705,8 @@ fn grow_lane_buffer<T>(buffer:&mut Vec<T>,needed:usize,maximum:usize,credit:&mut
     credit.retain_owned(0,base+*lane_bytes)?;
     Ok(())
 }
+mod lane_pieces;
+
 fn prepare_lane(a: &Agent, reach: f64, work: &mut Scratch) -> Result<[f64; 5], NetworkError> {
     let length = a.vehicle.car.dimensions().length;
     let count = a.route.ahead_bounded_with_growth(
@@ -714,6 +716,7 @@ fn prepare_lane(a: &Agent, reach: f64, work: &mut Scratch) -> Result<[f64; 5], N
     if count > work.limits.lane_pieces {
         return Err(NetworkError::Limit("traffic lane pieces"));
     }
+    let count = lane_pieces::merge(work.lane[..count * 5].as_chunks_mut::<5>().0);
     grow_lane_buffer(&mut work.pieces,count,work.limits.lane_pieces,&mut work._allocation,&mut work.lane_bytes,work.limits.bytes)?;
     work.pieces.clear();
     if count <= 1 {
