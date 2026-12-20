@@ -862,6 +862,7 @@ enum Event {
     PhysicsCook(Box<native_physics_main::Finished>),
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="No-feature Work is uninhabited; no cook event can be constructed"))]
     PhysicsCookFailed(native_physics_main::Key,String),
+    PrivatePlacement(Box<streaming::placement::Finished>),
     ColdDonor(Box<streaming::ColdDonor>),
     LandMesh(Box<sop_world::streaming::LandResult>),
     StreamPhysicsTile(bool, Box<native_physics_io::TileFinished>),
@@ -13445,6 +13446,11 @@ impl ApplicationHandler<Event> for App {
                 let pending=self.startup_pending()&&!self.exit_requested&&!self.suspended&&!self.occluded;
                 if let Some(stream)=&mut self.streaming {stream.complete_donor(done,pending);}
             }
+            Event::PrivatePlacement(done) => {
+                if let Some(stream)=&mut self.streaming {
+                    stream.finish_placement(*done,&self.physics);
+                }
+            }
             Event::StreamPhysicsTile(retry_download, done) => {
                 if let Some(stream)=&mut self.streaming {
                     let (ticket,accepted)=(*done).publish(&mut stream.cache);
@@ -14046,6 +14052,10 @@ impl ApplicationHandler<Event> for App {
                         .or_else(||self.menu_candidate.as_ref()?.startup_contacts.as_ref()?.0.source_support_region().map(|b| ("menu_people", b)))
                         .or_else(||self.city_crowd.as_ref()?.source_support_region().map(|b| ("people", b)));
                     let population_region = request.map(|(_, bounds)| bounds);
+                    let private=request.and_then(|(owner,b)| (owner=="people"
+                        && self.city_crowd.as_ref().is_some_and(|c|c.relocating(b))
+                        && std::env::var_os("SOP_PRIVATE_PLACEMENT").as_deref()==Some(std::ffi::OsStr::new("1"))).then_some(b));
+                    stream.set_private_target(private);
                     if self.profiler.placement_changed(self.scene_epoch, request) {
                         let graph = &stream.navigation.walk;
                         let choice = request.and_then(|(owner, bounds)| match owner {

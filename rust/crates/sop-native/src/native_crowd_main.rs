@@ -289,9 +289,25 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
     }
     let mut support_error=None;
     if let Some(pins)=pins.as_deref_mut(){pins.begin_scatter();}
-    let ready=crowd.advance_source_scatter(&stream.navigation.walk,&world,wardrobe,random,
+    let ready=if stream.private_search_active(){
+        let search=crate::streaming::placement::Search(stream);
+        crowd.advance_scatter_search(&stream.navigation.walk,&world,&search,wardrobe,random,
+            &mut|p|(p[0]-centre[0]).hypot(p[1]-centre[1])>radius,
+            &mut|bounds,relocate|{
+                if relocate && search.ready_for(bounds){
+                    if let Some(pins)=pins.as_deref_mut() && let Err(e)=pins.capture(&stream.cache,&stream.coverage,Some(bounds)){
+                        support_error=Some(e);return false
+                    }
+                    tracing::debug!(target:"sop_native::scatter",?bounds,"private search");
+                    return true
+                }
+                accepted_region(stream,&world,&mut pins,&mut support_error,bounds)
+            },&mut|p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?
+    }else{
+    crowd.advance_source_scatter(&stream.navigation.walk,&world,wardrobe,random,
         &mut|p|(p[0]-centre[0]).hypot(p[1]-centre[1])>radius,
-        &mut|bounds|accepted_region(stream,&world,&mut pins,&mut support_error,bounds),&mut|p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?;
+        &mut|bounds|accepted_region(stream,&world,&mut pins,&mut support_error,bounds),&mut|p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?
+    };
     if let Some(error)=support_error{return Err(error);}
     if let Some(pins)=pins {
         pins.finish_scatter_batch(&stream.cache,&stream.coverage,crowd.scatter_support_positions())?;

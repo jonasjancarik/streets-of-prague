@@ -273,6 +273,11 @@ impl State {
         }
         Ok(())
     }
+    pub fn refresh_private_fences(&self, tile:TileId, support:&sop_world::tile_job::SupportWorld)->Result<()> {
+        self.scene.as_deref().context("missing placement scene")?
+            .refresh_placement_fences(self.epoch,tile,support)
+            .map_err(|e|anyhow::anyhow!("private fence history {e:?}"))
+    }
     pub fn refresh_fence_page(&self,bank:&sop_world::mapped_fences::Prepared)->Result<()>{
         if let Some(scene)=&self.scene{scene.refresh_fence_page(self.epoch,bank).map_err(|e|anyhow::anyhow!("Source fence reload {e:?}"))?;}
         Ok(())

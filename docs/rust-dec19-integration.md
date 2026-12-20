@@ -4,6 +4,22 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R47 private placement experiment, 21 December
+
+Default off. Only an outstanding relocation cursor can query a private remote
+page under SOP_PRIVATE_PLACEMENT=1. The source worker loan follows the page.
+No renderer, collision body or ordinary actor gets private terrain.
+
+Station restore, resume47off / resume47on, 4 simulated seconds, same saved
+walker endpoint. Cumulative held intervals rose from 4782 to 6195 ms
+(282 to 371 frames), first pass 2651 to 2820 ms. Frame p95 fell from
+22.01 to 19.10 ms but worst rose from 58.01 to 94.84 ms. Seven builds,
+including repeat work for 64_62 and 60_58. Navigation revision was 40
+instead of 44 by step 32. Even ignoring revision, the first changed edge
+appeared at step 94, pass 4, slot 1048. Through step 180 there were
+2646 versus 2643 choice events. Reject for normal play. Keep original
+trace.json and run.log under r2-check for both runs.
+
 ## R46 mutable pedestrian blockers, 21 December
 
 The Windows host now restores fallen sections on both accepted tile

@@ -50,6 +50,10 @@ impl NativeCrowd {
     }
     pub(crate) fn source_empty_scatter(&mut self,world:&impl Ground)->Result<(),NetworkError>{let s=self.source_population.as_mut().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;if s.pass.is_some()||s.choice.is_some()||s.action.is_some(){return Err(NetworkError::Invalid("Source empty scatter phase"));}s.initialized=true;s.wanted=self.core.people().len();self.prepared=false;self.prepare_frame(world)?;self.refresh(world)?;Ok(())}
     #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn relocating(&self, bounds:[[f64;2];2])->bool{
+        self.source_population.as_ref().is_some_and(|s|s.needed==Some(bounds)
+            && s.pass.is_some() && s.choice.as_ref().is_some_and(|c|c.relocate))
+    }
     pub(crate) fn held_placement(&self, graph: &WalkGraph, bounds: [[f64;2];2]) -> Option<serde_json::Value> {
         let state = self.source_population.as_ref()?;
         if state.needed != Some(bounds) { return None; }
@@ -140,7 +144,7 @@ impl NativeCrowd {
                     state.choice = Some(Choice { cursor: self.core.begin_population_constructor_with_topology(graph,
                         state.topology.as_ref().ok_or(NetworkError::Invalid("Source World constructor cohort absent"))?)?, relocate: false });
                 }
-                if !self.advance_population_choice(&mut state, world, wardrobe, random, support, picture)? {
+                if !self.advance_population_choice(&mut state, world, world, wardrobe, random, support, picture)? {
                     return Ok(false);
                 }
                 state.constructed += 1;
@@ -166,12 +170,25 @@ impl NativeCrowd {
         support: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
         picture: &mut dyn FnMut(&Person) -> bool,
     ) -> Result<bool, NetworkError> {
+        self.advance_scatter_search(graph,world,world,wardrobe,random,offscreen,&mut|b,_|support(b),picture)
+    }
+    pub(crate) fn advance_scatter_search(
+        &mut self, graph:&WalkGraph,world:&impl Ground,search:&impl Ground,wardrobe:Wardrobe,
+        random:&mut dyn FnMut()->f64,offscreen:&mut dyn FnMut([f64;2])->bool,
+        support:&mut dyn FnMut([[f64;2];2],bool)->bool,picture:&mut dyn FnMut(&Person)->bool,
+    )->Result<bool,NetworkError>{
         let Some(mut state) = self.source_population.take() else { return Ok(true); };
         let mut batch = crowd::ScatterBatch::new(graph);
         let result = (|| {
             loop {
-                if state.choice.is_some() && !self.advance_population_choice(&mut state, world, wardrobe, random, support, picture)? {
-                    return Ok(false);
+                if let Some(c)=&state.choice {
+                    let remote=c.relocate;
+                    let done=if remote {
+                        self.advance_population_choice(&mut state,world,search,wardrobe,random,&mut|b|support(b,true),picture)?
+                    }else{
+                        self.advance_population_choice(&mut state,world,world,wardrobe,random,&mut|b|support(b,false),picture)?
+                    };
+                    if !done{return Ok(false)}
                 }
                 let Some(pass) = state.pass.as_mut() else { return Ok(true); };
                 let kept = self.mission.as_ref().and_then(|r| r.active);
@@ -233,12 +250,12 @@ impl NativeCrowd {
         result
     }
     fn advance_population_choice(
-        &mut self, state: &mut State, world: &impl Ground, wardrobe: Wardrobe,
+        &mut self, state: &mut State, world: &impl Ground, search:&impl Ground, wardrobe: Wardrobe,
         random: &mut dyn FnMut() -> f64, ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
         picture: &mut dyn FnMut(&Person) -> bool,
     ) -> Result<bool, NetworkError> {
         let choice = state.choice.as_mut().ok_or(NetworkError::Invalid("Source Crowd chosen cursor absent"))?;
-        let env = NativeEnvironment { ground: world, traffic: None, velocities: None, foreground: None };
+        let env = NativeEnvironment { ground: search, traffic: None, velocities: None, foreground: None };
         let trace = choice.relocate && state.needed.is_some()
             && tracing::enabled!(target:"sop_native::placement",tracing::Level::TRACE);
         if trace { tracing::trace!(target:"sop_native::placement",bounds=?state.needed,"retry begin"); }
