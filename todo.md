@@ -79,6 +79,8 @@
 - [ ] Investigate R31 tick 342 differences, 3927-edge graph and missed fare click.
 - [x] R32 reconstructed 61 weighted choices across four held graph captures.
 - [x] R33 compared preloaded path records against fresh polylines. Keep fresh construction.
+- [x] R34–R35 validated indexed land replay on 50 survey and 44 transfer tiles.
+- [ ] Bind land records to build and neighborhood inputs, budget the worker and test live fallback.
 - [ ] Reproduce the 34-tile handoff under residency logging. Verify stable publication against Source order.
 - [ ] Keep R26 disabled pending exact replay, pressure and cancellation checks.
 - [ ] Exercise live land promotion and repeat complete routes before enabling.

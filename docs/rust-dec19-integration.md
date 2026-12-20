@@ -16,6 +16,66 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R34 and R35 offline land meshes, 20 December
+
+The optimized placement_support example can replay trusted same-build
+static land meshes. It is an offline experiment. The game still uses
+ordinary generation. No change to graph order, collision or GPU readiness.
+
+Use the December R8 data and R11 public assets. Build sop-world with
+landmark-assets and the placement_support example. Insert one of the
+following after DATA --land --record and before --landmarks PUBLIC and
+the tile IDs. An unused directory is required for the first command.
+
+* --write-bank DIR writes one SOPLAND1 file per tile after fresh generation.
+* --index-bank --read-bank DIR verifies against independently generated
+  meshes and creates a new 88-byte lookup record per tile.
+* --replay-bank DIR --promote tries the indexed file after deferred World
+  construction. On miss, use the normal ticketed land promotion. Compare
+  against --land --record alone for ordinary eager preparation.
+
+The decoder checks tile, source digest, expected file digest, exact length,
+indices, finite attributes, bounds, visibility bits, a 32 MiB record cap
+and separate allocation limit. Writes and reads use little-endian data.
+Round trips verified raw vertices, index order and all part attributes.
+Checked cancellation, undersized budgets, truncation and stale identities.
+r35bad verified missing, wrong-tile and byte-damaged inputs all fell back
+and reproduced the original hashes. Keep r34records, r34promote, r34write,
+r34read, r34read2, r35index, r35play and r35bad output and error logs.
+
+For 50 December tiles, generating the deferred land family took 3.236 s.
+In-memory decoding took 0.054 s. File reads and decoding took 0.114 and
+0.111 s excluding index lookup. Disk cache was not flushed. Peak recorded
+file plus array bytes for one tile were 19023732. This excludes the base
+World and builder. The full indexed files total 135983536 bytes.
+
+R35 ran reference, replay, replay, reference. Times in seconds cover the
+entire tile build after source fetching, including replay lookup, hashing
+and reading. Validation against reference and printing are outside timing.
+Use node r2-check/check35.cjs to verify. r11ids.txt covers 50 tiles.
+r35railids.txt is the union of 44 distinct tile IDs built during the first
+pedestrian wait in the four completed R31 runs. It includes other consumers
+and excludes repeat builds. Rail bank size was 164829560 bytes.
+
+| Set | Reference s | Replay s | Mean saving | Faster tiles |
+| --- | --- | --- | --- | --- |
+| December | 16.656, 16.668 | 13.563, 13.643 | 3.059 s (18.36%) | 50/50 |
+| Transfer | 18.883, 19.321 | 15.420, 15.533 | 3.625 s (18.98%) | 44/44 |
+
+All geometry hashes matched, including ordered parts, materials by layer,
+visibility and bounds. The original hashes include spare allocation capacity.
+They differed on 38 and 30 tiles respectively. Keep both checks. Decoded
+arrays reserve exact lengths. Replay prints base plus decoded array bytes,
+not a complete live cache charge. Work and authored polygon counts on hits
+are stored producer values. Hits never mint a publication receipt.
+
+Before live use, authenticate a manifest covering all neighbor revisions,
+settings, generator version and scope. Require full fallback for dynamic
+or incompatible inputs. Charge key scratch, input, retained allocations
+and original pins to the existing worker. Verify stale job cancellation,
+memory pressure and promotion before live transfer and save replays.
+These offline savings do not prove a shorter interactive pause.
+
 ## R33 offline walking paths, 20 December
 
 TypeScript network.ts WalkGraph.add appends unseen edges in input order.

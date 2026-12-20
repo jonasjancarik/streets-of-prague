@@ -1,4 +1,6 @@
 //! Compare immutable queries only. Run with a prepared map directory and i_j tile IDs.
+#[path = "placement_support/land_record.rs"]
+mod land_record;
 use anyhow::Result;
 use sop_world::{AssetSource, streaming::TileId, tile_sources::TileSources};
 use sop_world::{MapIndex, tile_job::TileBytes};
@@ -230,11 +232,44 @@ fn main() -> Result<()> {
     // Optional full-build replay. Digesting output is outside the timer.
     let mut args = args.peekable();
     let land = args.next_if(|a| a == "--land").is_some();
+    let record = land && args.next_if(|a| a == "--record").is_some();
+    // --land --record [--write-bank DIR | --read-bank DIR] [--promote]
+    let index_bank = record && args.next_if(|a| a == "--index-bank").is_some();
+    let replay = if record {
+        args.next_if(|a| a == "--replay-bank")
+            .map(|_| PathBuf::from(args.next().expect("trusted replay directory")))
+    } else {
+        None
+    };
+    let bank_dir = if record {
+        if let Some(flag) = args.next_if(|a| a == "--write-bank" || a == "--read-bank") {
+            let path = PathBuf::from(args.next().expect("land record directory"));
+            let write = flag == "--write-bank";
+            if write {
+                std::fs::create_dir(&path)?;
+            } else {
+                anyhow::ensure!(path.is_dir(), "missing land record directory");
+            }
+            Some((path, write))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let promote = args.next_if(|a| a == "--promote").is_some();
     let cancel = args.next_if(|a| a == "--cancel").is_some();
     anyhow::ensure!(
         (!promote || land) && (!cancel || promote),
         "use --land --promote [--cancel]"
+    );
+    anyhow::ensure!(
+        !index_bank || matches!(bank_dir, Some((_, false))),
+        "index requires --read-bank"
+    );
+    anyhow::ensure!(
+        replay.is_none() || (promote && !cancel && !index_bank && bank_dir.is_none()),
+        "replay requires --promote and no other record modes"
     );
     let chunks = args.next_if(|a| a == "--chunks").is_some();
     anyhow::ensure!(!(land && chunks), "choose either land or chunk replay");
@@ -346,6 +381,34 @@ fn main() -> Result<()> {
         )?;
         let full_time = start.elapsed();
         if land {
+            if let Some(dir) = &replay {
+                let read = Instant::now();
+                if let Some(hit) = land_record::replay(dir, id, &a) {
+                    let elapsed = start.elapsed();
+                    let triangles: usize = hit.parts.iter().map(|p| p.indices.len() / 3).sum();
+                    eprintln!(
+                        "{key} hit_us={} parts_heap={}",
+                        read.elapsed().as_micros(),
+                        hit.heap
+                    );
+                    let digest = land_digest(&hit.parts, true)?;
+                    eprintln!("{key} geometry={}", land_digest(&hit.parts, false)?);
+                    // Offline result only. Report base plus decoded arrays,
+                    // without creating a live Prepared receipt or GPU owner.
+                    println!(
+                        "{key} {} {} {} {} {} {} {digest}",
+                        elapsed.as_micros(),
+                        hit.authored,
+                        triangles,
+                        hit.parts.len(),
+                        a.cpu_budget_bytes + hit.heap,
+                        hit.work
+                    );
+                    passed += 1;
+                    continue;
+                }
+                eprintln!("{key} miss");
+            }
             use sop_world::streaming::{Budget, Cache, Demand, Readiness};
             let mut cache = Cache::new(Budget {
                 tiles: 1,
@@ -413,31 +476,23 @@ fn main() -> Result<()> {
             } else {
                 &a
             };
-            use sop_world::asset_hash::sha256;
-            use std::fmt::Write;
-            let mut manifest = String::new();
+
             let bank = a
                 .land_use
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!("{key} land: {e}"))?
                 .as_ref()
                 .expect("requested land");
-            for part in &bank.parts {
-                writeln!(
-                    manifest,
-                    "{} {:?} {:?} {:?} {:?} {}",
-                    part.layer,
-                    part.visibility,
-                    part.bounds.map(|axis| axis.map(f32::to_bits)),
-                    sha256(bytemuck::cast_slice(&part.vertices)),
-                    sha256(bytemuck::cast_slice(&part.indices)),
-                    part.retained_bytes()
-                )?;
+            if record {
+                land_record::check(bank, bank_dir.as_ref())?;
             }
-            let digest: String = sha256(manifest.as_bytes())
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
+            if index_bank {
+                land_record::index(&bank_dir.as_ref().unwrap().0, a, bank)?;
+            }
+            let digest = land_digest(&bank.parts, true)?;
+            if record {
+                eprintln!("{key} geometry={}", land_digest(&bank.parts, false)?);
+            }
             println!(
                 "{key} {} {} {} {} {} {} {digest}",
                 full_time.as_micros(),
@@ -772,4 +827,31 @@ fn main() -> Result<()> {
     println!("compared={passed} fallback={fallback} road/roof/solid/level/fence hits={hits:?}");
     anyhow::ensure!(passed > 0, "no comparable tiles");
     Ok(())
+}
+
+fn land_digest(parts: &[sop_world::land_use::Part], charge: bool) -> Result<String> {
+    use sop_world::asset_hash::sha256;
+    use std::fmt::Write;
+    let mut manifest = String::new();
+    for part in parts {
+        writeln!(
+            manifest,
+            "{} {:?} {:?} {:?} {:?} {}",
+            part.layer,
+            part.visibility,
+            part.bounds.map(|axis| axis.map(f32::to_bits)),
+            sha256(bytemuck::cast_slice(&part.vertices)),
+            sha256(bytemuck::cast_slice(&part.indices)),
+            if charge {
+                part.retained_bytes()
+            } else {
+                part.gpu_bytes()
+            }
+        )?;
+    }
+    let digest: String = sha256(manifest.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(digest)
 }
