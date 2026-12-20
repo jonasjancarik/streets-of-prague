@@ -247,13 +247,23 @@ fn placement_bounds_cover_lateral_and_thin_probes_without_end_tiles() {
         impl<F: Fn(f64, f64)> Environment for Probe<F> {
             fn cell(&self, x: f64, y: f64) -> Result<u8, Error> {
                 (self.0)(x, y);
-                Ok(if (x + y).floor() as i32 % 5 == 0 { 255 } else { 0 })
+                Ok(if (x + y).floor() as i32 % 5 == 0 {
+                    255
+                } else {
+                    0
+                })
             }
             fn road(&self, x: f64, y: f64) -> Result<Option<bool>, Error> {
                 (self.0)(x, y);
                 Ok(None)
             }
-            fn obstacles(&self, x: f64, y: f64, r: f64, _: &mut dyn FnMut(Obstruction)) -> Result<(), Error> {
+            fn obstacles(
+                &self,
+                x: f64,
+                y: f64,
+                r: f64,
+                _: &mut dyn FnMut(Obstruction),
+            ) -> Result<(), Error> {
                 (self.0)(x - r, y - r);
                 (self.0)(x + r, y + r);
                 Ok(())
@@ -278,4 +288,133 @@ fn placement_bounds_cover_lateral_and_thin_probes_without_end_tiles() {
             }
         }
     }
+}
+
+#[test]
+fn fresh_relocation_retry_uses_the_same_twenty_alternatives_and_no_extra_draws() {
+    use crate::city_identity::CityIds;
+    let mut graph = WalkGraph::default();
+    let batch = graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"long","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,0],[0,75],[0,75],[75,75],[75,225]]},
+        {"id":"inside","u":"c","v":"d","hw":"footway","width":4,"pts":[[100,0],[120,0]]}
+    ])).unwrap()).unwrap();
+    let long = batch.edges()[0].clone();
+    let inside = batch.edges()[1].clone();
+    let mut crowd = Crowd::new(
+        &graph,
+        Limits {
+            people: 2,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ids = CityIds::new(graph.budget(), 2).unwrap();
+    let mut first = crowd
+        .begin_population_add(
+            &graph,
+            Spot {
+                edge: long.clone(),
+                station: 0.,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        crowd
+            .advance_spawn_at_cursor(
+                &mut first,
+                &Street,
+                Wardrobe::default(),
+                &mut || 0.25,
+                &mut |_| true
+            )
+            .unwrap(),
+        SpawnProgress::Ready
+    );
+    let id = crowd.admit(&ids, &mut |_| true).unwrap().unwrap();
+    let q = Queries::new(&Street, 100_000);
+    assert!(crowd.indoor(&q, &inside, true));
+    let mut cursor = crowd
+        .begin_population_relocate(
+            &graph,
+            id,
+            Spot {
+                edge: inside,
+                station: 4.,
+            },
+        )
+        .unwrap();
+    let mut draws = 0;
+    let bounds = retry_bounds(&long, 75.);
+    assert!(bounds[0][1] > 50. && bounds[1][1] < 100.);
+    let result = crowd
+        .advance_spawn_at_cursor(
+            &mut cursor,
+            &Street,
+            Wardrobe::default(),
+            &mut || {
+                draws += 1;
+                0.25
+            },
+            &mut |_| false,
+        )
+        .unwrap();
+    assert_eq!(draws, 2);
+    assert_eq!(result, SpawnProgress::Support(bounds));
+    let (phase, e, s, n) = cursor.support_choice().unwrap();
+    assert_eq!(
+        (phase, e.serial(), s, n),
+        ("position", long.serial(), 75., 1)
+    );
+    assert!(crowd.local_retry(&cursor, e));
+    crowd.clock += 60.;
+    assert!(!crowd.local_retry(&cursor, e));
+    crowd.clock -= 60.;
+    struct Block([[f64; 2]; 2]);
+    impl Environment for Block {
+        fn cell(&self, x: f64, y: f64) -> Result<u8, Error> {
+            for (i, p) in [x, y].into_iter().enumerate() {
+                assert!(self.0[0][i] + 2. <= p && p <= self.0[1][i] - 2.);
+            }
+            Ok(255)
+        }
+        fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, Error> {
+            panic!("solid first")
+        }
+        fn road(&self, _: f64, _: f64) -> Result<Option<bool>, Error> {
+            panic!("no new side survey")
+        }
+        fn obstacles(
+            &self,
+            _: f64,
+            _: f64,
+            _: f64,
+            _: &mut dyn FnMut(Obstruction),
+        ) -> Result<(), Error> {
+            unreachable!()
+        }
+    }
+    for ready in [false, true] {
+        let progress = crowd
+            .advance_spawn_at_cursor(
+                &mut cursor,
+                &Block(bounds),
+                Wardrobe::default(),
+                &mut || panic!("held retry rerolled"),
+                &mut |b| {
+                    assert_eq!(b, bounds);
+                    ready
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            progress,
+            if ready {
+                SpawnProgress::Ready
+            } else {
+                SpawnProgress::Support(bounds)
+            }
+        );
+    }
+    assert_eq!(crowd.people()[0].id(), id);
+    assert_eq!(crowd.people()[0].person().station, 65.);
 }

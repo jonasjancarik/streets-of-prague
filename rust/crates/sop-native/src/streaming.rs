@@ -2951,6 +2951,16 @@ impl Ground for GroundView<'_> {
     }
 }
 impl Streaming {
+    pub(crate) fn placement_tiles(&self, bounds: [[f64;2];2]) -> Option<Vec<serde_json::Value>> {
+        Some(self.coverage.source_support(bounds).ok()?.map(|id| {
+            let item = self.cache.resident(id);
+            serde_json::json!({
+                "tile":id, "generation":item.map(|r|r.ticket.generation),
+                "resident":item.is_some_and(|r|r.payload.is_some()),
+                "landmarks":self.landmark_tile_ready(id)
+            })
+        }).collect())
+    }
     pub(crate) fn source_crowd_region_ready(&self,bounds:[[f64;2];2])->bool {
         self.coverage.source_support(bounds).is_ok_and(|mut tiles|tiles.all(|id|self.cache.resident(id).is_some_and(|r|r.payload.is_some())&&self.landmark_tile_ready(id)))
     }

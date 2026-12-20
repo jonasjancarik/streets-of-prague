@@ -39,6 +39,21 @@ impl NativeCrowd {
         state.topology = Some(topology); Ok(())
     }
     pub(crate) fn source_empty_scatter(&mut self,world:&impl Ground)->Result<(),NetworkError>{let s=self.source_population.as_mut().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;if s.pass.is_some()||s.choice.is_some()||s.action.is_some(){return Err(NetworkError::Invalid("Source empty scatter phase"));}s.initialized=true;s.wanted=self.core.people().len();self.prepared=false;self.prepare_frame(world)?;self.refresh(world)?;Ok(())}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn held_placement(&self, graph: &WalkGraph, bounds: [[f64;2];2]) -> Option<serde_json::Value> {
+        let state = self.source_population.as_ref()?;
+        if state.needed != Some(bounds) { return None; }
+        let choice = state.choice.as_ref()?;
+        let (phase, edge, station, retries) = choice.cursor.support_choice()?;
+        let at = edge.path().at(station);
+        Some(serde_json::json!({
+            "phase":phase, "edge":edge.raw().id, "serial":edge.serial().0,
+            "station":station, "point":[at.x,at.y], "length":edge.path().length(),
+            "owned":graph.owns_edge(edge), "live":graph.edges().iter().any(|e|std::ptr::eq(e.as_ref(),edge)),
+            "relocate":choice.relocate, "retries":retries, "work":choice.cursor.work(),
+            "constructed":state.constructed, "passes":state.passes
+        }))
+    }
     pub(crate) fn source_population_status(&self)->Option<serde_json::Value>{self.source_population.as_ref().map(|s|serde_json::json!({"constructor_room":s.settings.room(),"factor":s.settings.factor(),"constructed":s.constructed,"wanted":s.wanted,"initialized":s.initialized,"scatter_passes":s.passes,"scatter_pending":s.pass.is_some()||s.action.is_some()||s.choice.is_some(),"support_region":s.needed,"local_physics_limit":48,"logical_capacity":self.capacity,"namespace_capacity":self.ids.namespace_capacity()}))}
     pub(crate) fn source_wardrobe(&self)->Wardrobe{self.source_population.as_ref().map_or(Default::default(),|s|s.wardrobe)}
     pub(crate) fn source_population_enabled(&self) -> bool { self.source_population.is_some() }

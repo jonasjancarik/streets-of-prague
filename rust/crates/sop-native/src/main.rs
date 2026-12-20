@@ -14020,14 +14020,32 @@ impl ApplicationHandler<Event> for App {
                     let prefix_support=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support);
                     #[cfg(feature="rapier-physics")]
                     let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||prefix_support.filter(|p|!p.cpu_only()).map(|p|p.region)).or(tram_region);
-                    let population_region=self.parking.support_region()
-                        .or_else(||self.menu_candidate.as_ref()?.buses.as_ref()?.pending_region())
-                        .or_else(||self.source_crowd.cold.as_ref()?.buses.as_ref()?.pending_region())
-                        .or_else(||self.source_crowd.cold.as_ref().and_then(|c|c.support_region()))
-                        .or_else(||self.menu_candidate.as_ref().and_then(|c|c.traffic.as_ref()).and_then(|t|t.population_support_region()))
-                        .or_else(||self.city_traffic.as_ref().and_then(|t|t.population_support_region()))
-                        .or_else(||self.menu_candidate.as_ref().and_then(|c|c.startup_contacts.as_ref()).and_then(|c|c.0.source_support_region()))
-                        .or_else(||self.city_crowd.as_ref().and_then(|c|c.source_support_region()));
+                    let request = self.parking.support_region().map(|b| ("parking", b))
+                        .or_else(||self.menu_candidate.as_ref()?.buses.as_ref()?.pending_region().map(|b| ("menu_bus", b)))
+                        .or_else(||self.source_crowd.cold.as_ref()?.buses.as_ref()?.pending_region().map(|b| ("cold_bus", b)))
+                        .or_else(||self.source_crowd.cold.as_ref()?.support_region().map(|b| ("cold", b)))
+                        .or_else(||self.menu_candidate.as_ref()?.traffic.as_ref()?.population_support_region().map(|b| ("menu_traffic", b)))
+                        .or_else(||self.city_traffic.as_ref()?.population_support_region().map(|b| ("traffic", b)))
+                        .or_else(||self.menu_candidate.as_ref()?.startup_contacts.as_ref()?.0.source_support_region().map(|b| ("menu_people", b)))
+                        .or_else(||self.city_crowd.as_ref()?.source_support_region().map(|b| ("people", b)));
+                    let population_region = request.map(|(_, bounds)| bounds);
+                    if self.profiler.placement_changed(self.scene_epoch, request) {
+                        let graph = &stream.navigation.walk;
+                        let choice = request.and_then(|(owner, bounds)| match owner {
+                            "people" => self.city_crowd.as_ref()?.held_placement(graph, bounds),
+                            "menu_people" => self.menu_candidate.as_ref()?.startup_contacts.as_ref()?.0.held_placement(graph, bounds),
+                            "cold" => self.source_crowd.cold.as_ref()?.crowd.held_placement(graph, bounds),
+                            _ => None,
+                        });
+                        let tiles = population_region.and_then(|bounds| stream.placement_tiles(bounds));
+                        self.profiler.marker("placement_request", serde_json::json!({
+                            "epoch":self.scene_epoch, "owner":request.map(|r|r.0),
+                            "bounds":population_region, "tiles":tiles, "choice":choice,
+                            "revision":stream.navigation.revision(), "draws":self.random.draws(),
+                            "startup_draws":self.source_crowd.cold.as_ref().map(|c|c.random.draws()),
+                            "menu_draws":self.menu_candidate.as_ref().and_then(|c|c.startup_random.map(|(_,r)|r.draws()))
+                        }));
+                    }
                     let constructor_required=true; // Current accepted constructor cohort, then real scatter support.
                     if let Err(error)=self.parking.follow_published(stream){self.fail(event_loop,format!("parking source support publication: {error:#}"));return;}
                     let pins=self.source_crowd.sync_support(stream,self.scene_epoch,self.menu_candidate.as_ref().map(|c|c.epoch),population_region)

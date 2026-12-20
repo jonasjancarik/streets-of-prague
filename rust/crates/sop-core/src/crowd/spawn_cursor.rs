@@ -49,6 +49,34 @@ enum Mode {
     Relocate(CityActorId),
 }
 impl SpawnAtCursor {
+    /// Read only the choice already held by this cursor. In Adjacent the
+    /// person still owns the rejected edge until the candidate is accepted.
+    pub fn support_choice(&self) -> Option<(&'static str, &WalkEdge, f64, usize)> {
+        let (phase, edge, station) = match self.phase {
+            Phase::Anywhere => {
+                let s = self.spot.as_ref()?;
+                ("anywhere", &s.edge, s.station)
+            }
+            Phase::Adjacent => {
+                let p = self.person.as_ref()?;
+                let end = usize::from(p.station > p.edge.path().length() / 2.);
+                let (e, forward) = self.exits().get(self.origin)?[end].get(self.adjacent)?;
+                ("adjacent", e, if *forward { 0. } else { e.path().length() })
+            }
+            Phase::PlaceIndoor | Phase::PlaceAnywhere | Phase::Position => {
+                let p = self.person.as_ref()?;
+                let label = match self.phase {
+                    Phase::PlaceIndoor => "indoor",
+                    Phase::PlaceAnywhere => "retry",
+                    _ => "position",
+                };
+                (label, &p.edge, p.station)
+            }
+            _ => return None,
+        };
+        Some((phase, edge.as_ref(), station, self.loops))
+    }
+
     fn indexed(&self) -> &[Arc<WalkEdge>] { self.topology.as_ref().map_or(&self.indexed, |t| &t.indexed) }
     fn exits(&self) -> &[[Adjacency; 2]] { self.topology.as_ref().map_or(&self.exits, |t| &t.exits) }
     pub fn retained_bytes(&self) -> usize {
@@ -284,6 +312,14 @@ impl Crowd {
         Ok(cached.unwrap_or_else(|| self.indoor(q, edge, true)))
     }
 
+    // Only retrying a real relocation can use this shortcut. Checking
+    // freshness again on resume prevents a stale lane from initiating an
+    // unprotected measurement of the rest of the edge.
+    fn local_retry(&self, c: &SpawnAtCursor, edge: &WalkEdge) -> bool {
+        matches!(c.mode, Mode::Relocate(_)) && c.loops > 0
+            && edge.path().length() > 20.
+            && self.sides.get(&edge.serial().0).is_some_and(|m| m.fresh(self.clock))
+    }
     fn advance_spawn_cursor_inner(
         &mut self,
         c: &mut SpawnAtCursor,
@@ -410,6 +446,13 @@ impl Crowd {
                         continue;
                     }
                     let p = c.person.as_ref().unwrap();
+                    if self.local_retry(c, &p.edge)
+                        && !self.sides[&p.edge.serial().0].indoor()
+                    {
+                        // No more random draws or indoor queries before Position.
+                        c.phase = Phase::Position;
+                        continue;
+                    }
                     let indoor = match self.placement_indoor(c.mode, &p.edge, q, ready) {
                         Ok(value) => value,
                         Err(hold) => return Ok(hold),
@@ -426,25 +469,28 @@ impl Crowd {
                     c.loops += 1;
                 }
                 Phase::Position => {
-                    let p = c.person.as_mut().unwrap();
-                    if let Some(bounds) = side_support(&p.edge, ready) {
+                    let p = c.person.as_ref().unwrap();
+                    let missing = if self.local_retry(c, &p.edge) {
+                        let bounds = retry_bounds(&p.edge, p.station);
+                        (!ready(bounds)).then_some(bounds)
+                    } else {
+                        side_support(&p.edge, ready)
+                    };
+                    if let Some(bounds) = missing {
                         return Ok(SpawnProgress::Support(bounds));
                     }
+                    let p = c.person.as_mut().unwrap();
                     p.stuck = 0.;
                     p.cap = f64::INFINITY;
                     p.dodge = 0.;
                     p.dodge_to = 0.;
                     let mut point = self.spot(q, p, 0.);
                     let station = p.station;
-                    for k in 1..=20 {
+                    for k in 1..=POSITION_ATTEMPTS {
                         if !q.blocked(point.0, point.1, 0.) {
                             break;
                         }
-                        p.station = clamp(
-                            station + if k % 2 == 1 { 1. } else { -1. } * ((k as f64) / 2.).ceil(),
-                            0.,
-                            p.edge.path().length(),
-                        );
+                        p.station = retry_station(station, k, p.edge.path().length());
                         point = self.spot(q, p, 0.);
                     }
                     (p.x, p.y, p.heading) = point;
@@ -507,6 +553,34 @@ impl Crowd {
         Ok(())
     }
 }
+const POSITION_ATTEMPTS: usize = 20;
+
+fn retry_station(station: f64, k: usize, length: f64) -> f64 {
+    let sign = if k % 2 == 1 { 1. } else { -1. };
+    clamp(station + sign * ((k as f64) / 2.).ceil(), 0., length)
+}
+
+// With fresh sides, spot only reads the actual station and the 20
+// alternative positions. Evaluate those same points, including clamping
+// and bend normals. Dodge starts at zero and the lane only shrinks.
+// Keep the two metre query margin around every possible lateral offset.
+fn retry_bounds(edge: &WalkEdge, station: f64) -> [[f64; 2]; 2] {
+    let reach = super::paths::side_measure_reach(edge)
+        .max(edge.raw().width / 2.).max(edge.side().abs());
+    let path = edge.path();
+    let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
+    for k in 0..=POSITION_ATTEMPTS {
+        let p = path.at(retry_station(station, k, path.length()));
+        let (sin, cos) = p.ang.sin_cos();
+        for (i, (x, normal)) in [(p.x, sin), (p.y, cos)].into_iter().enumerate() {
+            let margin = 2. + reach * normal.abs();
+            bounds[0][i] = bounds[0][i].min(x - margin);
+            bounds[1][i] = bounds[1][i].max(x + margin);
+        }
+    }
+    bounds
+}
+
 fn side_support(
     edge: &Arc<WalkEdge>,
     ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,

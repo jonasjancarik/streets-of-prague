@@ -26,6 +26,10 @@
 - [x] Repair the Pod Sychrovem II bank and wall on the December survey
   for both previews. See R8 in docs/rust-dec19-integration.md. Repeat
   the cross-section test before applying the repair to any future survey.
+- [x] Record held placement phase, edge, bounds, graph ownership and
+  draw counts in R9. Compare step 60 and step 90. No reliable live win.
+- [ ] Replay cold relocation retries on recorded tiles, including 62_59
+  and 71_55. Retest real doorways, live changes and landmark roof refusal.
 - [ ] Plan 043 first stage. Profile pedestrian-only tiles at Wilsonova,
   validate roof, barrier and actor queries against full builds, then
   measure safe promotion under the existing memory budget.

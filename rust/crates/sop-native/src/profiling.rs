@@ -193,6 +193,8 @@ pub struct Profiler {
     pub source_gpu: Vec<SourceGpuSample>,
     pub completions: Arc<Mutex<Vec<Completion>>>,
     pub events: Vec<Value>,
+    placement: Option<(u32, &'static str, [[f64; 2]; 2])>,
+    placement_events: usize,
     pub memories: Vec<Value>,
     pub inputs: Vec<Input>,
     pending: Vec<(u64, String, Instant)>,
@@ -212,6 +214,8 @@ impl Profiler {
             source_gpu: Vec::new(),
             completions: Arc::new(Mutex::new(Vec::new())),
             events: Vec::new(),
+            placement: None,
+            placement_events: 0,
             memories: Vec::new(),
             inputs: Vec::new(),
             pending: Vec::new(),
@@ -255,6 +259,18 @@ impl Profiler {
         let room = 216_000 - self.gpu.len() - self.source_gpu.len();
         self.dropped_gpu_samples += samples.len().saturating_sub(room) as u64;
         self.source_gpu.extend(samples.into_iter().take(room));
+    }
+    // At most 512 changes in the existing bounded event stream. No JSON,
+    // graph scans or tile enumeration during ordinary play or repeated holds.
+    pub fn placement_changed(&mut self, epoch: u32, region: Option<(&'static str, [[f64; 2]; 2])>) -> bool {
+        if !self.trace.enabled || self.placement_events >= 512 || self.events.len() >= 4096 {
+            return false;
+        }
+        let next = region.map(|(owner, bounds)| (epoch, owner, bounds));
+        if self.placement == next { return false; }
+        self.placement = next;
+        self.placement_events += 1;
+        true
     }
     pub fn marker(&mut self, name: &str, value: Value) {
         if self.trace.enabled && self.events.len() < 4096 {

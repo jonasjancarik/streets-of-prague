@@ -16,6 +16,147 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R9 pedestrian placement, 20 December
+
+### What was holding the simulation
+
+The existing actual_source_crowd_place label includes the population
+continuation for pedestrians, traffic and several other services. R9
+records placement_request events when the active owner or bounds change.
+These include scene, session and startup draw counts, edge ID and serial,
+path station, retry phase, integrated graph membership, map bounds, tile
+residency, generation and landmark readiness. The trace is opt-in and
+bounded to 512 changes within the existing 4,096 event cap. Same-owner
+changes at identical bounds can coalesce. It does not record every draw.
+
+Replay with node scripts/rust-placement-requests.mjs TRACE.json.
+The report splits frame intervals at ownership changes. It joins tile
+jobs and completion tickets by tile and time, without treating concurrent
+activity as proof of exclusive use. Three Node tests cover ownership
+changes, stale scenes, partial overlaps and incomplete histories.
+
+Across three diagnostic Wilsonova loads, 13 holds overlapped retries
+relocating existing pedestrians. All 13 edges were still present in the
+integrated walking graph. Ten chosen positions were already in loaded
+tiles. The full path checks asked for 15 missing tiles, including three
+requests for tiles built earlier in those sessions. All 15 had an
+overlapping build and accepted result. This accounted for 6.45 of 6.61
+seconds of population waits in those captures. Step 63 matters here.
+In diag9b it added 867 ms beyond the old step 60 window.
+
+### Change under test
+
+For a relocation retry on a path longer than 20 m with fresh pavement
+measurements, check the selected station and the same twenty alternate
+stations as the actual placement loop. Include the lateral reach and
+two-metre margin at every point. Keep the original selection, attempts,
+lane logic and random stream. Recheck freshness on resume. An expired
+measurement still needs the entire path. This changes neither the
+pedestrian count nor the collision and rendering readiness requirements.
+
+A geometric replay of the original 13 choices found that 5 of 15 missing
+tiles would still be needed if every measurement were fresh. This is
+an upper bound on the opportunity. The diagnostic build did not record
+freshness. Do not infer ten avoided loads from that replay.
+
+37 crowd unit tests and five integration tests passed. The new test
+crosses a bend with a repeated vertex, forces all twenty alternatives,
+checks actor identity and verifies a held choice takes no more draws.
+The separately invoked 925-edge benchmark passed for 2,400 draws.
+
+### Lightweight world comparison
+
+The offline placement_support example compares the original world and
+the Source support builder on a 100 × 100 grid per tile. The input list
+in support9ids.txt includes every missing tile from the three diagnostic
+runs and five controls. Reproduce in the Rust workspace with
+
+    cargo run --release -p sop-world --features landmark-assets --example placement_support -- MAP_DIRECTORY 58_65 62_61 69_52
+
+The two builders agreed at 140,000 points across 14 tiles on terrain,
+roof height, road presence, level heights, standing fence queries, walker
+cells and crowd cells with two injected furniture states. There were
+24,019 positive road samples, 34,748 roofs above ground, 171 nonzero
+level height differences from ground and 1,253 positive fence probes.
+Five more tiles refused the lightweight path due to missing landmark roof
+inputs. The 14 timed builds took 4.54 s full and 3.20 s lightweight in
+one fixed-order run excluding fetch. The World objects retained nearly
+the same memory. These results do not cover every doorway, live furniture
+change, neighbouring fence, landmark or renderer promotion. The runtime
+continues to use full builds.
+
+### Live trials
+
+Same prepared R8 map and Wilsonova slot, High 1280 × 800, audio and
+Rapier enabled. The first cold diagnostic run reached graphics readiness
+after 24.4 s and timed out before the first gameplay frame. Kept diag9a
+and extended the harness startup timeout for both groups. The successful
+runs used automatic timing rather than a fixed simulation tick to open
+the menu. Even with seed 11, different choices and tile sets are possible.
+All diagnostic controls ran before the local retry group. Use the same
+step 60 analysis as R8 and a second window through step 90 for later
+placement holds. Peak memory is the whole-process high-water mark.
+
+| Run | Scene ms | Step 1 ms | Step 60 ms | Crowd ms | Build overlap ms | Parking ms | Physics input ms | Builds | Repeat | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| diag9d | 11667 | 14154 | 21992 | 2636 | 2187 | 1867 | 3752 | 44 | 0 | 3146 |
+| diag9b | 12423 | 15520 | 19074 | 217 | 148 | 2045 | 2592 | 41 | 0 | 3220 |
+| diag9c | 13301 | 15237 | 19757 | 2853 | 2393 | 1234 | 34 | 47 | 1 | 3102 |
+| Diagnostics median | 12423 | 15237 | 19757 | 2636 | 2187 | 1867 | 2592 | 44 | 0 | 3146 |
+| local9a | 13603 | 16738 | 22593 | 968 | 813 | 1793 | 2909 | 41 | 1 | 3217 |
+| local9b | 13210 | 16823 | 20323 | 2285 | 1995 | 1201 | 1784 | 45 | 0 | 3159 |
+| local9c | 13201 | 15457 | 18456 | 1801 | 1543 | 1152 | 410 | 46 | 0 | 3109 |
+| Local retry median | 13210 | 16738 | 20323 | 1801 | 1543 | 1201 | 1784 | 45 | 0 | 3159 |
+
+| Run | Frames | p50 ms | p95 ms | p99 ms | Worst ms | Over 50 ms | Over 100 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| diag9d | 621 | 16.7 | 17.8 | 34.5 | 102.4 | 1 | 1 |
+| diag9b | 402 | 16.6 | 17.9 | 35.9 | 139.7 | 2 | 1 |
+| diag9c | 390 | 16.6 | 18.1 | 36.5 | 134.4 | 1 | 1 |
+| local9a | 540 | 16.6 | 18.1 | 35.2 | 104.2 | 1 | 1 |
+| local9b | 429 | 16.7 | 18.2 | 34.5 | 110.5 | 1 | 1 |
+| local9c | 317 | 16.6 | 18.5 | 36.6 | 101.1 | 1 | 1 |
+
+| Trial | Step 90 after display ms | Population wait ms | Held steps | Requests | Live graph choices | Missing tiles | Failed reservations |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| diag9d | 10975 | 2636 | 1,32 | 6 | 6 | 8 | 0 |
+| diag9b | 8086 | 1118 | 32,63 | 2 | 2 | 2 | 0 |
+| diag9c | 7056 | 2853 | 1,32 | 5 | 5 | 5 | 0 |
+| local9a | 10073 | 1452 | 1,63 | 3 | 3 | 3 | 0 |
+| local9b | 8598 | 3102 | 1,32,63 | 5 | 5 | 5 | 0 |
+| local9c | 6673 | 2669 | 1,63 | 4 | 4 | 6 | 0 |
+
+The shorter window produced a lower median reported population wait
+(2,636 to 1,801 ms) alongside a slower transition to step 60 (19,757
+to 20,323 ms). Through step 90 the population wait was 2,636 versus
+2,669 ms. Step 90 after display took 8,086 versus 8,598 ms. This is
+inconclusive. Keep R8 as the default. Do not extrapolate the early
+window or geometric replay to a general speed improvement.
+
+All 13 observed R9 placement holds across the complete captures were
+still in the retry phase on long paths. The shortened Position request
+did not account for any recorded waits. This cannot count how many
+fresh requests succeeded without a hold. The next target is a cold
+measurement requiring a distant tile. The additional offline run
+support9local.txt compared 130,000 points on 13 tiles and refused
+71_55 for missing landmark roofs. The same 72_53 tile occurred in both
+offline sets. Further work needs a matched replay of the actual walk
+queries, including mutable objects, cancellation, promotion, admission
+limits, and the original train journey.
+
+### Local launcher
+
+R9 is experimental. Keep its folder next to R8. Its play.cmd reads
+the R8 map and assets and creates a separate profile. The six timed
+runs used that same map from the R8 working directory with isolated
+profiles, with the respective executables selected directly. An extra
+smoke through the R9 launcher and monitor, using a local test port,
+reached normal play at Pod Sychrovem II, captured four views and exited
+with code zero. The monitor recorded backtraces enabled and slow frames
+during the screenshot sequence. No forced crash test was performed.
+The test-only profile and captures are in verify9. The original profiles
+and the R8 package were not changed.
+
 ## R8 Windows and local web previews, 20 December
 
 ### Pod Sychrovem II
