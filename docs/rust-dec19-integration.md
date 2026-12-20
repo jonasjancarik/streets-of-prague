@@ -16,6 +16,71 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R38 parking and pedestrian handoff, 20 December
+
+Archived trial. R39 supersedes this work for play. The environment
+switches were tested directly with the isolated package. All three use a separate R38 profile.
+
+In 30 earlier train recordings, the first sample after placement at
+tick 330 always had a 384 MiB reservation in the shared optional worker.
+25 samples met or exceeded the soft CPU target. The two recordings
+with sampled pressure in that gap, full31on2 and short37on, were also
+the two that dropped to 34 residents at 342. A missed pressure sample
+cannot rule out a shorter excursion. See history38.cjs.
+
+The new parking loan trace connects the exact CPU charge at handoff to
+the live parking job. With SOP_PARKING_TARGET=1 in Auto High, keep the
+measured initial requirement when the full speculative parking loan
+would reach or cross the soft target. Charge the real request and let
+the existing worker request further credit for later phases. No change
+to the maximum, parking recipe, required work, memory targets or graph.
+The check runs on the currently charged bytes, including any idle loan.
+Keep the full required request even when larger than available soft room.
+
+Use full38.mjs with version 38. Same DX12 high 960x640 fixed-step rail
+test as R37. Fresh muted profiles, real Rapier, clear weather, independent
+game locks. The first full38off recorder stopped at tick 330 due to
+undeclared lastNav. Keep failed38nav.mjs and its evidence. Remove the
+unused assignment and repeat as full38offA. full38seed is an untimed
+recording. Exclude 59_61 and compare every packet with R35 using
+pins38.cjs. All 34 matched, totaling 133715277 bytes.
+
+Each group runs parking control, trial, trial, control. Only the second
+group enables land records. Intervals include scripted polling and
+captures. Worker time is summed across jobs during the first hold.
+Process and GPU peaks are MiB. The route covers ticks 330 through 1214.
+
+| Run | Hits | First parking MiB | Hold s | Worker s | Route s | Total s | Process / GPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| full38offA | 0 | 384 | 22.924 | 21.778 | 68.435 | 113.405 | 4176 / 2320 |
+| full38on | 0 | 384 | 24.261 | 23.037 | 58.548 | 103.297 | 4105 / 2320 |
+| full38on2 | 0 | 76 | 23.272 | 21.943 | 66.617 | 111.608 | 4089 / 2320 |
+| full38off2 | 0 | 384 | 22.027 | 21.767 | 68.171 | 113.248 | 4151 / 2320 |
+| both38off | 42 | 384 | 19.49 | 18.895 | 64.588 | 109.622 | 4145 / 2320 |
+| both38on | 42 | 384 | 21.852 | 19.846 | 63.974 | 108.891 | 4104 / 2319 |
+| both38on2 | 39 | 76 | 22.288 | 21.128 | 61.422 | 106.262 | 4110 / 2320 |
+| both38off2 | 40 | 384 | 20.505 | 18.841 | 62.266 | 107.008 | 4149 / 2321 |
+
+| Run | p50 ms | p95 ms | p99 ms | Worst ms | Over 50 / 100 ms | Sim s per real s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| full38offA | 13.06 | 32.75 | 98.64 | 1317.96 | 87 / 28 | 0.215 |
+| full38on | 13.97 | 35.77 | 98.22 | 2325.82 | 84 / 21 | 0.252 |
+| full38on2 | 13.15 | 35.06 | 101.97 | 1336.39 | 87 / 39 | 0.221 |
+| full38off2 | 13.14 | 34.34 | 107.70 | 1357.98 | 87 / 47 | 0.216 |
+| both38off | 12.98 | 33.55 | 100.49 | 1351.48 | 89 / 34 | 0.228 |
+| both38on | 13.19 | 35.13 | 98.37 | 1310.61 | 87 / 25 | 0.230 |
+| both38on2 | 13.03 | 34.78 | 99.73 | 1274.26 | 86 / 30 | 0.240 |
+| both38off2 | 13.03 | 34.10 | 106.91 | 1506.72 | 83 / 50 | 0.237 |
+
+All eight reached both stations and exited cleanly. The smaller loan
+was used twice each in full38on2 and both38on2. At handoff this saved
+308 MiB of reserved capacity. Both38off2 reproduced the pressure signal
+and 34 collision tiles. All other runs had 48 at tick 342. Full38on
+had 2858 unpresented redraws in its worst interval during scripted
+stepping. It never used the smaller loan. Pedestrian replay still
+differs and the runs do not establish a reliable transfer speedup.
+Keep parking and land trials disabled. See loans38.cjs and table38.cjs.
+
 ## R37 extended land trial, 20 December
 
 Try-land.cmd enables the verified bank and SOP_LAND_EXTENDED for this

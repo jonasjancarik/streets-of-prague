@@ -369,7 +369,16 @@ impl Streaming {
         let full = sop_world::tile_job::physics_budget::WORKER_BYTES;
         let pressure = self.memory.pressure();
         let spare = !pressure && self.cache.cpu_headroom() >= 2 * full;
-        let quote = if spare { bytes.max(full) } else { bytes };
+        // A full parking loan is an optimization. After a transfer it can
+        // push already paid pedestrian worlds over the Auto target for one
+        // frame. Keep the requested minimum and let Work quote later phases.
+        let guard = live && spare && self.memory.auto_expansion()
+            && std::env::var_os("SOP_PARKING_TARGET").as_deref() == Some(std::ffi::OsStr::new("1"));
+        let quote = if spare && (!guard || self.memory.companion_fits(self.cache.counts(), full)) {
+            bytes.max(full)
+        } else {
+            bytes
+        };
         *quoted = Some(quote);
         let permit = if let Some((&donor, cancel)) = self.physics_jobs.iter().next() {
             if !live { return Err("not_live"); }
@@ -396,6 +405,10 @@ impl Streaming {
         if permit.is_err() {
             self.parking_credit_refused(ticket, bytes);
         } else {
+            if live && spare && bytes < full {
+                tracing::debug!(target:"sop_native::scatter", ?ticket, bytes, quote, guard,
+                    charged=self.cache.counts().cpu_bytes, "parking loan");
+            }
             self.parking_recipe_blocked = false;
         }
         permit
