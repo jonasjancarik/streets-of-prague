@@ -39,6 +39,7 @@ impl Trial {
         chunks: &[Chunk],
         profile: crate::ground_work::Profile,
         budget: Budget,
+        physics: bool,
         cancel: &dyn Fn() -> bool,
     ) -> Option<Self> {
         if cancel()
@@ -72,10 +73,11 @@ impl Trial {
             return None;
         }
         // Bind the exact survey/build scope, local files including passages,
-        // effective ground profile and ordered cooked inputs. Donors, capture
+        // effective ground profile and ordered cooked inputs. Donors, mandatory capture
         // jobs, dynamic country and speculative upgrades are excluded upstream.
         let mut hash = Context::new(&SHA256);
-        hash.update(b"land-worker-1");
+        hash.update(b"land-worker-2");
+        hash.update(&[u8::from(physics)]);
         hash.update(scope.as_bytes());
         hash.update(&digest);
         hash.update(&id.0.to_le_bytes());

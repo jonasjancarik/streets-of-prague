@@ -634,7 +634,7 @@ impl TileBytes {
         ensure!(!cancelled(), "tile preparation cancelled");
         let (loan, coverage_bytes) = self.donor_loan(coverage, capture_physics)?;
         #[cfg(not(target_arch="wasm32"))]
-        let land_trial = self.land_trial && !capture_physics && coverage.is_empty()
+        let land_trial = self.land_trial && coverage.is_empty()
             && !self.support_world_only && self.ground_spacing.is_none()
             && self.trial_digest.is_none() && self.preview_digest.is_none();
         self.worker_budget = loan;
@@ -1572,7 +1572,7 @@ impl TileBytes {
                 #[cfg(not(target_arch="wasm32"))]
                 let trial = if land_trial {
                     crate::land_use::trial::Trial::new(self.id, source_digest, &world, &chunks,
-                        self.ground_work, budget, &cancelled)
+                        self.ground_work, budget, capture_physics, &cancelled)
                 } else { None };
                 #[cfg(not(target_arch="wasm32"))]
                 if let Some(mut loaded) = trial.as_ref().and_then(|r| r.load(&world, source_digest, budget, &cancelled)) {

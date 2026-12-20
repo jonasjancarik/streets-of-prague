@@ -16,6 +16,100 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R37 extended land trial, 20 December
+
+Try-land.cmd enables the verified bank and SOP_LAND_EXTENDED for this
+local preview. Keep R8 and R11 next to R37. play.cmd uses ordinary
+generation. Both launchers use one R37 profile, separate from R36.
+
+During a pedestrian wait the trial can serve CPU-required ground jobs,
+including jobs that also prepare optional collision lookahead. The worker
+still builds its own World, collision inputs and render chunks. Only the
+final land family can be decoded. Separate physics and ordinary inputs
+in the receipt hash. Exclude mandatory captures, initial model installation,
+GPU demand, pressure, retry permits, donors, parking priority and dynamic
+country. Use the existing worker reservation and retained-room check.
+CPU-only describes demand at dispatch. Subsequent consumers can change.
+
+The seed run wrote 35 records. Of these, 34 matched the independent R35
+offline packets byte for byte (133715277 bytes total). Quarantine 59_61
+under full37seed/unverified, outside the package. Its 2793337-byte packet
+had identical source digest and length but six different bytes, all in
+the last part, layer 65535 (tunnel depth). At two vertices the live
+heights were 0.192 and 0.242 m lower. See delta37.cjs. Investigate the
+depth_boxes inputs and ground samples before attempting any reuse there.
+Keep the whole tile on ordinary generation. No survey edits in this trial.
+
+Run full36.mjs with version 37 and a fresh directory per run. Use the
+launcher scope and pins for on runs, unset SOP_LAND_BANK for off runs.
+All measured runs use the same release executable, Rapier, DX12, muted
+isolated profiles, fixed steps, clear weather and the game lock. Confirm
+fare with Enter. Exclude full37seed and launcher preflight from timing.
+The route includes probes and captures and uses ticks 330 through 1214.
+
+| Run | Hits | Builds in hold | Hold s | Worker s | Route s | Total s | Peak process / GPU MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| full37off | 0 | 47 | 24.810 | 23.771 | 67.282 | 112.442 | 4101 / 2320 |
+| full37on | 39 | 47 | 19.955 | 20.648 | 63.479 | 108.903 | 4092 / 2320 |
+| full37on2 | 41 | 43 | 20.941 | 18.231 | 65.795 | 110.720 | 4132 / 2320 |
+| full37off2 | 0 | 46 | 20.826 | 21.986 | 57.930 | 102.747 | 4150 / 2319 |
+
+All four reached both stations, paid 46, walked over 6.8 m and exited
+normally. All 195 reserved results in the hold were accepted. All 50
+lookahead traces returned collision data. Hits include repeat reads
+throughout the route. Read and decode took 144 and 152 ms in total.
+Mean hold fell from 22.818 to 20.448 s. Mean route rose from 62.606 to
+64.637 s. The second control beat both trials. No reliable journey gain.
+
+Compare accepted single-build tiles with a single hit in each enabled
+run and a consistent job type across all four runs. For 16 ordinary
+jobs mean summed work fell from 6.402 to 5.246 s. For eight lookahead
+jobs it fell from 4.453 to 3.772 s. All 24 improved on average. The
+eight lookahead IR byte counts matched across runs. This checks sizes,
+not collider geometry. Intervals without a tile build totaled 4.085 to
+5.494 s. Reads accounted for about 0.8 s of this. The remaining gaps
+include decoding and the handoff between choices.
+
+The first pair shared IDs at 72/72 snapshots, with different poses on
+69 from tick 359. The reverse pair differed on IDs at 17/63 from 834.
+Even the two controls differed on poses at all 63 aligned samples.
+All runs ended the first hold at 78290 draws. At tick 330 the controls
+gave slot 1135 different streets from the same draw and 5978 edges.
+Their first navigation installation difference was at position 24,
+66_53 vs 65_57, before this worker trial became eligible.
+
+Two additional short runs used short36.mjs and recorded navigation
+snapshots to tick 366. origin-nav37.cjs checks the middle of the
+starting graph using the revision from the relocation trace. Both
+runs lost 66_52 before the boarding draw. Reconstruct the surviving
+order after the first 2338 edges and before 3483. All five choices
+in that interval out of 40 recorded samples per run matched the
+survey street and ordinal. This excludes the unordered metadata
+prefix and later destination additions. The full runs lack matching
+navigation snapshots. Applying the same retirement assumption there
+reproduces slot 1135 in both controls, but remains an inference.
+
+Both short runs reached 69 collision-ready tiles while still on tick
+330. With scatter ending, short37off retained 49. short37on dropped
+to 34 wanted and ready, then wanted 49 with only 34 ready at tick 342.
+One sample at 67.204 s shows memory pressure in short37on, between
+pressure-free samples at 66.990 and 67.340. At 66.990 CPU charges
+were 3424 MiB against a 3392 MiB target. The control also briefly
+exceeded target. Do not infer the cache caused pressure or relax the cap.
+At 342 there were 45 held actors vs 25. At 354 the graphs had 3927
+vs 5025 edges. scripts/rust-transfer-order.mjs verified the individual
+suffix choices but failed the equal-membership assertion. Preserve
+order37-failed.log. By 366 both had 48 navigation tiles but 130 poses
+differed. Check demand ranking and exact pressure transition before
+reusing paid support across the handoff. No change to graph order here.
+
+See report37.cjs, verify37.cjs, segments37.cjs, actors31.cjs, poses37.cjs,
+prefix37.cjs and the run directories under r2-check. Cargo release
+land_worker_record passed both tests for exact retained room, cancellation,
+stale input, truncation, invalid vertices and indices. The placement_support
+example built after codec extraction. Live cancellation and stable replay
+remain open. Keep the trial opt-in.
+
 ## R36 live land trial, 20 December
 
 Keep R8 and R11 alongside this local Windows package. Try-land.cmd

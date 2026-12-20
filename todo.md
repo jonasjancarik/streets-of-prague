@@ -82,7 +82,8 @@
 - [x] R34–R35 validated indexed land replay on 50 survey and 44 transfer tiles.
 - [x] R36 scoped the local land bank, budgeted reads and verified live fallback.
 - [ ] R36 first hold improved, route did not. Resolve roster differences, verify pressure and cancellation, and investigate repeated builds.
-- [ ] Reproduce the 34-tile handoff under residency logging. Verify stable publication against Source order.
+- [x] R37 compared 34 verified land records with ordinary builds, including funded collision lookahead. Keep 59_61 excluded pending tunnel-depth diagnosis.
+- [ ] Reproduce short37on's transient pressure with residency logging. Trace 69 to 34 to 49 wanted rows and preserve required support within budget. Check stable publication against Source order.
 - [ ] Keep R26 disabled pending exact replay, pressure and cancellation checks.
 - [ ] Exercise live land promotion and repeat complete routes before enabling.
 - [ ] Isolate the first pose and draw difference between unchanged R20
