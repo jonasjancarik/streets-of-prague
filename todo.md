@@ -73,6 +73,8 @@
 - [x] R24 verified fallback edge order can diverge even on identical draws.
 - [ ] R23 slot 1099 extra retry remains intermittent. R25 queue ordering rejected.
 - [x] R26 measured separately charged CPU reuse across four transfers.
+- [x] R27–R29 profiled ground work and rejected two changes on 50 tiles.
+- [x] R30 verified the seam filter on all 50 land and render chunk digests.
 - [ ] Keep R26 disabled pending exact replay, pressure and cancellation checks.
 - [ ] Exercise live land promotion and repeat complete routes before enabling.
 - [ ] Isolate the first pose and draw difference between unchanged R20

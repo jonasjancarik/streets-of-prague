@@ -161,8 +161,17 @@ pub(super) fn emit(
             let lo = ends.partition_point(|&v| x(v) < a[0].min(b[0]) - 1e-8);
             let hi = ends.partition_point(|&v| x(v) <= a[0].max(b[0]) + 1e-8);
             budget.spend(2 * (1 + ends.len().max(1).ilog2() as usize) + hi - lo)?;
+            // The projected point must be inside ab and within 1e-8 m
+            // of the line. Leave extra room for world-coordinate roundoff.
+            // Charge the complete x interval above, even for distant ends.
+            let z_min = a[2].min(b[2]) - 1e-6;
+            let z_max = a[2].max(b[2]) + 1e-6;
             for &v in &ends[lo..hi] {
                 let p = vertex(v);
+                let z = g.positions[p][2];
+                if z < z_min || z > z_max {
+                    continue;
+                }
                 if interior(g, sides, ab, edge(g, v / 2), p) {
                     if cut.len() == cut.capacity() {
                         budget.reserve(cut, cut.len().max(2) * 2)?;
@@ -368,6 +377,37 @@ mod tests {
         assert!(out[0].0 && out[1].0 && !out[2].0);
         for (_, t) in out {
             assert!(t.contains(&[c[0], -c[2], c[1]]));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn horizontal_seam_keeps_sub_tolerance_offsets_with_distant_endpoints() -> Result<()> {
+        let g = mesh(
+            vec![
+                [0., 0., 0.],
+                [6., 0., 0.],
+                [0., 0., 6.],
+                [2., 0., -5e-9],
+                [4., 0., -5e-9],
+                [3., 0., -1.],
+                [1., 0., -100.],
+                [5., 0., -100.],
+                [3., 0., -101.],
+            ],
+            vec![0, 1, 2, 4, 3, 5, 7, 6, 8],
+        );
+        let mut first = Vec::new();
+        emit(&g, None, 4096, 4096, None, |i, t, _| {
+            if i == 0 {
+                first.push(t);
+            }
+            Ok(())
+        })?;
+        assert_eq!(first.len(), 3);
+        assert!(first.iter().flatten().all(|&id| id <= 4));
+        for id in [3, 4] {
+            assert!(first.iter().flatten().any(|&v| v == id));
         }
         Ok(())
     }

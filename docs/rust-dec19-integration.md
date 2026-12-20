@@ -16,6 +16,78 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R30 ground mesh seams, 20 December
+
+Local Windows trial. Use play.cmd with R8 and R11 alongside it. Keep
+the optional donor cache and land deferral disabled. First transfer
+stalls and pedestrian replay differences remain open.
+
+Before comparing opposite half-edges, skip endpoints beyond the edge's
+z interval plus one micrometre. A split needs a projection inside the
+edge and a perpendicular distance at most 10 nanometres. Keep the exact
+predicate, order, cancellation and full interval charge. No new allocation.
+
+Same 50 December tiles and landmark inputs as R27. Each row brackets two
+trial runs with reference builds. Times in seconds cover tile preparation
+only. Digests, counts, CPU charges and reported work matched throughout.
+The chunk digest includes positions, indices, materials and bounds.
+
+| Replay | Reference s | Trial s | Mean reduction | Tiles faster |
+| --- | --- | --- | ---: | ---: |
+| Land | 17.286, 17.406 | 16.767, 17.127 | 2.30% | 28 |
+| Render chunks | 17.270, 17.044 | 16.966, 16.634 | 2.08% | 34 |
+
+Some tiles slowed down. In the chunk replay 62_64 took 56 ms longer on
+average while 69_51 saved 38 ms. See r2-check/r30*.txt for individual
+measurements. These totals do not predict the delay at a station.
+
+Five release seam tests passed including near-collinear endpoints.
+Two locked DX12 and Rapier trials used full26.mjs with version 30,
+clear weather and separate muted profiles. Both completed the train,
+metro, fare and walk checks and exited normally. See report30.cjs.
+
+| Run | Builds | Hold s | Work s | Route s | Total s | Peak process / GPU MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| full30a | 44 | 23.940 | 21.899 | 70.864 | 127.277 | 4270 / 2318 |
+| full30b | 44 | 24.508 | 22.155 | 58.775 | 103.169 | 4128 / 2320 |
+
+Compared with the two earlier R26 runs with donor reuse off, mean first
+hold rose from 24.04 to 24.22 s and mean route from 62.37 to 64.82 s.
+Worker time fell from 22.98 to 22.03 s with one fewer build each time.
+These historical controls cannot separate scheduling variance from a
+regression. No demonstrated live speedup. Keep R30 experimental.
+
+Pairing by walk count, full26off2 and full30a share 69 sampled ticks.
+IDs differ on four, poses on 66 and random state on 59. For full26off
+and full30b IDs match on all 69 but poses differ on 53 and random state
+on 40. Arrivals match on all shared ticks. The two R26 controls also
+differ on 17 of 62 ID snapshots. Resolve publication order and replay
+before treating remote support as safe for normal play.
+
+## R27 through R29 ground preparation, 20 December
+
+Offline release replay of r2-check/r11ids.txt, 50 December tiles with
+R11 landmark assets. The placement_support --land timer covers full
+preparation. Land digests alone cannot certify rendered road geometry.
+The order was reference, trial, trial, reference.
+
+| Experiment | Reference s | Trial s | Tiles faster | Decision |
+| --- | --- | --- | ---: | --- |
+| R27 single-plane clipping | 17.130, 17.029 | 17.110, 17.083 | 24 | Reject |
+| R29 x-sorted lowered ramps | 17.097, 16.963 | 17.194, 17.440 | 3 | Reject |
+
+R27 passed 11 stair ground tests. Counts, land hashes, charges and work
+matched. R29 matched except for eight extra bytes per tile and took 1.69%
+longer. Neither patch is in the preview. Keep r27-rejected.patch and
+r29-rejected.patch with their raw timings under r2-check.
+
+R28 temporary timers located 7.359 s inside ground generation, including
+3.359 s in the road loop, 2.518 s finishing terrain and 1.136 s clipping
+terrain. A separate nested pass measured 2.252 s in refinement and 1.157 s
+in emission across terrain and other batches. Both passes matched the
+reference land records excluding time. See r28profile.err and r28finish.err.
+The timers were removed. These are worker costs, not measured frame stalls.
+
 ## R26 startup tile reuse, 20 December
 
 Experimental local preview. Leave SOP_REUSE_STARTUP_DONORS unset for
