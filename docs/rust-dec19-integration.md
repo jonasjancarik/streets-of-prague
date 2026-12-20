@@ -16,6 +16,35 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## Plan 043 first specialist integration, 20 December
+
+The three isolated branches started from 062531850. Main integrated them
+in order after R22. Source through 6f8fe3a8c is under test. Keep playing
+R20 until matched live measurements are available.
+
+* 97f9f4c27 reuses edge bounds within one pedestrian advance and adds
+  optional sop_native::people_choices=trace diagnostics. All 38 ordinary
+  crowd tests passed. All three native population tests passed with Rapier
+  and landmark assets after setting SOP_TEST_UJEZD_DATA to the primary
+  checkout's public/data/ujezd_now. Retain the missing-fixture failure in
+  r2-check/r23-native.log alongside r23-native2.log.
+* The separately run optimized survey test (r23-edge.log) used 925 edges
+  and 2,400 draws. Shared topology took 226 microseconds to prepare.
+  Indexed selection took 83–95 microseconds versus 1.565–1.616 ms scanning
+  over six passes. This tests the existing index. It does not isolate the
+  new bounds reuse or explain seconds of support waits.
+* ac460dd2c adds offline walk records. The invalidation test passed.
+  The December replay verified 117 requests on 70 edges across 91 tiles,
+  20,685 bytes total. Cold built 70, warm reused 70 (r23-bank1/2.log).
+  Runtime consumption and end-to-end timings remain open.
+* 6f8fe3a8c skips individual visibility tests on fully offscreen primary
+  pages. Both ordered visibility and uncertain fallback tests passed
+  (r23-render.log). Compare against SOP_DIRECT_WORLD_CHUNKS=1 at matched
+  cameras and inspect draw counts, frame tails and world encode time.
+
+Next run the same locked route twice to separate the first pedestrian
+draw divergence from streaming. Keep optional land deferral disabled.
+
 ## R22 remote pedestrian land, 20 December
 
 R20 remains the playable recommendation. R22 is local and defaults to
