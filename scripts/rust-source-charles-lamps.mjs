@@ -10,13 +10,16 @@ const code=ts.transpileModule(bodies.join('\n'),{compilerOptions:{module:ts.Modu
 // piers, guides, bounds or placement returned by this original Source function.
 Function('exports','proj4','bridge','difference','SPECS','NO_BRIDGE','ARCH_ORIGIN','PARAPET_MID','LAMP_TO_PARAPET','UNDER_ARCHES',code)(exports,proj4,bridge,difference,{}, {statues:[],piers:[],parapets:[]},constants.ARCH_ORIGIN,constants.PARAPET_W/2,2.5,16);
 
-const deployed=process.argv[2]==='--beta'&&process.argv[3];
+const december=process.argv[2]==='--dec19';
+const deployed=(december||process.argv[2]==='--beta')&&process.argv[3];
+if(december)assert(deployed && process.argv.length===5,'use --dec19 PREPARED_MAP --write or --check');
 const base=deployed?path.relative(root,path.resolve(deployed))+'/':'public/data/praha_now/',index=JSON.parse(read(base+'index.json')),b=exports.placeBridge(index.bbox_wgs84);if(b.piers.length!==30||b.parapets.length!==2)throw Error('actual complete Source Charles input required');
 const result={format:1,scope:'Original Source clipDecks ordered boundary polygons only. Runtime must match actual map and exact input metadata; heights remain actual runtime grids.',source:Object.fromEntries(['src/statues.ts','src/charlesBridge.json','src/bridgeStone.ts'].map(p=>[p,hash(Buffer.from(read(p).toString().replaceAll('\r\n','\n')))])),bbox:index.bbox_wgs84,tiles:[]};
 for(const id of [[52,64],[53,64],[54,64]]){const p=base+'tiles/'+id.join('_')+'.json',raw=read(p),t=JSON.parse(raw),ss=exports.clipDecks(t.structures,b.piers,t.box);result.tiles.push({id,input_hash:[...Buffer.from(hash(raw),'hex')],bounds:t.box,structures:ss.flatMap((s,i)=>s.kind==='bridge'?[{ordinal:i,level:s.level,polys:s.polys}]:[])});}
 const bytes=Buffer.from(JSON.stringify(result)+'\n');if(bytes.length>32768)throw Error('canonical Charles topology cap');
-if(deployed)assert.equal(hash(read(base+'index.json')),'7d60dff161b39a136dba0c2b55658bc5074439a69efb1267304ac9752829baa6');
-const output=deployed?'rust/assets/charles-lamp-boundaries-beta-1fc762a18d6a.json':'rust/assets/charles-lamp-boundaries-v1.json';
+if(december)assert.equal(hash(read(base+'index.json')),'0e376a0c2d5b423c4cfd1daa77f8d04eebf9453732e680e4ddde3eda83d445d6');
+else if(deployed)assert.equal(hash(read(base+'index.json')),'7d60dff161b39a136dba0c2b55658bc5074439a69efb1267304ac9752829baa6');
+const output=december?'rust/assets/charles-lamp-boundaries-dec19-2026.json':deployed?'rust/assets/charles-lamp-boundaries-beta-1fc762a18d6a.json':'rust/assets/charles-lamp-boundaries-v1.json';
 const [action,survey,...extra]=process.argv.slice(deployed?4:2);
 assert(!extra.length&&['--write','--check'].includes(action),'use --write or --check [SURVEY_MAP]');
 if(action==='--write'&&!survey)fs.writeFileSync(output,bytes);
