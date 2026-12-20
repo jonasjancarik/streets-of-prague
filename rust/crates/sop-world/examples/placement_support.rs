@@ -150,6 +150,20 @@ fn main() -> Result<()> {
     let assets = args
         .next_if(|a| a == "--landmarks")
         .map(|_| Files(PathBuf::from(args.next().expect("public assets directory"))));
+    let catalogue = if args.next_if(|a| a == "--furniture").is_some() {
+        Some(Arc::new(sop_world::native_bins::Catalogue::from_map(
+            index.clone(),
+            ready(files.read("street-furniture.json"))?,
+            &ready(files.read("lamps.bin.gz"))?,
+        )?))
+    } else {
+        None
+    };
+    let mut occupied = 0usize;
+    let mut movable = 0usize;
+    let mut overlaps = 0usize;
+    let mut removals = 0usize;
+    let mut furniture_cleared = 0usize;
     let retries: Vec<Retry> = if args.next_if(|a| a == "--paths").is_some() {
         anyhow::ensure!(!chunks && !land, "choose paths or a mesh replay");
         let bytes = std::fs::read(args.next().expect("path report"))?;
@@ -210,7 +224,7 @@ fn main() -> Result<()> {
             index.clone(),
             Some(sources.clone()),
             &[],
-            None,
+            catalogue.clone(),
             || false,
         )?;
         let full_time = start.elapsed();
@@ -289,7 +303,12 @@ fn main() -> Result<()> {
         }
         let small = prepare()?;
         let start = Instant::now();
-        let b = match small.build_source_support_world(index.clone(), sources.clone(), || false) {
+        let b = match small.build_source_support_with_catalogue(
+            index.clone(),
+            sources.clone(),
+            catalogue.clone(),
+            || false,
+        ) {
             Ok(w) => w,
             Err(e) => {
                 fallback += 1;
@@ -313,6 +332,73 @@ fn main() -> Result<()> {
         );
         assert_eq!(a.world.level_grids_ready(), b.world.level_grids_ready());
         assert_eq!(a.source_digest, b.source_digest, "{key} source");
+        if let Some(catalogue) = &catalogue {
+            let full = a.benches.as_ref().unwrap().as_ref().unwrap();
+            let support = b.furniture.as_ref().unwrap();
+            assert!(full.owns(&a.world, catalogue) && support.owns(&b.world, catalogue));
+            assert!(!support.owns(&a.world, catalogue));
+            assert_eq!(full.metadata_hash(), support.metadata_hash());
+            assert_eq!(full.instances().len(), support.instances().len());
+            for (p, q) in full.instances().iter().zip(support.instances()) {
+                assert_eq!(
+                    (p.row, p.family, p.matrix, p.spot),
+                    (q.row, q.family, q.matrix, q.spot)
+                );
+            }
+            // Use the live receipt API to enumerate all removable row IDs
+            // and then test actual removal, including permanent overlaps.
+            let cells = (index.tile * 2.).ceil() as i32;
+            for i in 0..cells {
+                for j in 0..cells {
+                    let x = id.0 as f64 * index.tile - index.origin[0] + i as f64 * 0.5 + 0.25;
+                    let y = id.1 as f64 * index.tile - index.origin[1] + j as f64 * 0.5 + 0.25;
+                    let query = |receipt: &sop_world::native_benches::Receipt| {
+                        let mut rows = Vec::new();
+                        let fixed = receipt.standing_cell(0, x, y, 0, |row| {
+                            rows.push(row);
+                            true
+                        });
+                        (fixed, rows)
+                    };
+                    let (fixed, rows) = query(full);
+                    let actual = query(support);
+                    assert_eq!(fixed, actual.0, "{key} fixed {x},{y}");
+                    assert_eq!(rows, actual.1, "{key} furniture {x},{y}");
+                    if rows.is_empty() && fixed == 0 {
+                        continue;
+                    }
+                    occupied += 1;
+                    movable += usize::from(!rows.is_empty() && fixed == 0);
+                    overlaps += usize::from(rows.len() + usize::from(fixed != 0) > 1);
+                    for removed in std::iter::once(None).chain(rows.iter().copied().map(Some)) {
+                        let value = |r: &sop_world::native_benches::Receipt| {
+                            r.standing_cell(0, x, y, 0, |row| Some(row) == removed)
+                        };
+                        let expected = if fixed != 0 || rows.iter().any(|&r| Some(r) != removed) {
+                            255
+                        } else {
+                            0
+                        };
+                        assert_eq!(value(full), expected);
+                        assert_eq!(value(support), expected);
+                        if removed.is_some() {
+                            removals += 1;
+                            furniture_cleared += usize::from(expected == 0);
+                        }
+                        assert_eq!(
+                            a.world.placement_raw(x, y, value(full)),
+                            b.world.placement_raw(x, y, value(support))
+                        );
+                        assert_eq!(support.standing_cell(255, x, y, 0, |_| true), 255);
+                        assert_eq!(support.standing_cell(0, x, y, 1, |_| false), 0);
+                        assert_eq!(
+                            a.world.crowd_grid_at(x, y, value(full)),
+                            b.world.crowd_grid_at(x, y, value(support))
+                        );
+                    }
+                }
+            }
+        }
         let models = &a.world.landmarks.replacements;
         assert_eq!(
             models.len(),
@@ -427,7 +513,12 @@ fn main() -> Result<()> {
         }
         println!(
             "{key} full={full_time:.2?} support={small_time:.2?} full_world={} support_world={}",
-            a.world.retained_bytes()?,
+            a.world.retained_bytes()?
+                + a.benches
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .map_or(0, |r| r.retained_bytes()),
             b.retained_bytes()?
         );
         passed += 1;
@@ -449,6 +540,9 @@ fn main() -> Result<()> {
         );
     }
     println!("sections={sections} off_owner={across} fallen={dropped} cleared={freed}");
+    println!(
+        "furniture_cells={occupied} removable={movable} overlapping={overlaps} removals={removals} cleared={furniture_cleared}"
+    );
     println!("released_rgb_bytes={released}");
     println!("compared={passed} fallback={fallback} road/roof/solid/level/fence hits={hits:?}");
     anyhow::ensure!(passed > 0, "no comparable tiles");

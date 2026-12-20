@@ -16,6 +16,47 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## Pedestrian support with native furniture, 20 December
+
+The earlier offline runs supplied no bin catalogue. That also omitted
+the furniture site pass which can exclude building rows. The new
+build_source_support_with_catalogue path runs the same producers as the
+full tile with a shared catalogue. The old entry point stays catalogue-free.
+A requested receipt must match its World, catalogue, source digest and
+tile. The support worker retains and charges the standing-cell receipt,
+including bin and fixed occupancy, and drops the other transient outputs.
+This creates no render or physics readiness.
+
+Run the placement_support example on R8 data with --landmarks R11_PUBLIC
+--furniture --paths r11paths.json followed by the tiles in r11ids.txt.
+The final r16detail run used Catalogue::from_map like the native game.
+It checked half-metre cell centres across 50 tiles and matched standing
+contributors and instance rows, transforms and locations. Of 5,809
+occupied cells, 5,619 had no permanent contributor and 186 had overlap.
+Removing individual contributors cleared 5,434 of 5,810 cases in the
+furniture layer. The two Worlds agreed on the resulting raw and projected
+grid values. Existing solid and nonzero-level checks also passed.
+The 51 paths, 77,574 tile-local probes and 104 off-owner fence checks
+still matched. All 50 tiles passed without fallback. Full builds took a
+summed 17.495 s and support builds 12.686 s. The separate first trial
+r16furn used direct decoding and sampled only the first removable row.
+
+Three Wilsonova replays (r16wilson-a/b/c) used r15wilson-paths.json
+and the seven recorded missing tiles. The four paths and 10,135 probes
+matched each time. The grid covered 915 furniture cells and 946 removal
+cases per run. Summed full/support milliseconds were 2267.89/1653.58,
+2277.59/1647.54 and 2276.34/1642.68. A catalogue-free control also
+matched the earlier path and fence counts. These are offline builder
+times with the full builder first, not a measured live improvement.
+
+NativeCrowd's placement query uses Ground::grid_at. Streaming checks
+landmark readiness, active market occupancy and the current published
+bench ticket before applying detached rows. A candidate receipt alone
+is insufficient. The close facade doorstep overlay is separate in
+overlay_cell_at and doorstep_at. Live checks for ticket replacement,
+markets, doorsteps, fence indexing, moving obstacles, low-memory refusal
+and promotion remain open. R13 is still the playable preview.
+
 ## Pedestrian support memory and roof detail, 20 December
 
 The offline comparison now completes the original 50 tiles with no

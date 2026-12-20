@@ -45,6 +45,10 @@
   falls in disposable Worlds. See the pedestrian support fence replay.
 - [x] Fit 56_64 within the original SourceSupport loan. All 50 tiles
   passed. Separately replayed all seven Wilsonova tiles from resume13a.
+- [x] Run the native furniture catalogue in both support and full builds.
+  Compare 5,810 individual detachment cases in the 50-tile replay.
+- [ ] Verify published furniture tickets, market occupancy and stale rows
+  against live pedestrian queries before enabling lightweight support.
 - [ ] Check live doorways, obstacles and indexed cross-home fences. Resolve
   the separate 51_64 survey input budget failure.
   Keep full fallback and enforce the existing work and memory limits.

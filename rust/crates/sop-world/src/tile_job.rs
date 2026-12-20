@@ -71,13 +71,20 @@ pub struct TileBytes {
 /// its decoded source metadata size. This is accounting, not ground readiness.
 pub struct WorldPin(usize);
 /// A CPU support completion, never render or Collision page readiness.
-pub struct SupportWorld {pub world:Arc<World>,pub source_digest:[u8;32]}
+pub struct SupportWorld {
+    pub world: Arc<World>,
+    pub source_digest: [u8; 32],
+    /// Candidate occupancy only. The host must authenticate the current
+    /// publication ticket and apply detached rows at query time.
+    pub furniture: Option<Arc<crate::native_benches::Receipt>>,
+}
 impl SupportWorld {
     /// The standing bank outlives the worker without a PreparedTile to
     /// charge its shared storage. Map and metadata pins remain host-owned.
     pub fn retained_bytes(&self) -> Result<usize> {
         checked_bytes([self.world.retained_bytes()?,
-            self.world.fence_sections.get().map_or(0, |s| s.bytes())])
+            self.world.fence_sections.get().map_or(0, |s| s.bytes()),
+            self.furniture.as_ref().map_or(0, |receipt| receipt.retained_bytes())])
     }
 }
 impl WorldPin {
@@ -171,13 +178,28 @@ impl PreparedTile {
 impl TileBytes {
     /// Identical semantic Ground/roof/Shell producer without unused render
     /// Chunks. The caller retains the exact SourceSupport worker loan.
-    pub fn build_source_support_world(mut self,index:Arc<MapIndex>,sources:Arc<crate::tile_sources::TileSources>,cancelled:impl Fn()->bool)->Result<SupportWorld>{
+    pub fn build_source_support_world(self,index:Arc<MapIndex>,sources:Arc<crate::tile_sources::TileSources>,cancelled:impl Fn()->bool)->Result<SupportWorld>{
+        self.build_source_support_with_catalogue(index, sources, None, cancelled)
+    }
+    /// Run the full furniture site and placement producers when a catalogue
+    /// is present. A failed receipt cannot become an empty pedestrian grid.
+    pub fn build_source_support_with_catalogue(
+        mut self, index: Arc<MapIndex>, sources: Arc<crate::tile_sources::TileSources>,
+        catalogue: Option<Arc<crate::native_bins::Catalogue>>, cancelled: impl Fn() -> bool,
+    ) -> Result<SupportWorld> {
         ensure!(self.shell_requested,"support World requires actual Shell request");
         let id=self.id;
         self.source_ground_requested=true;self.support_world_only=true;
         self.worker_budget=physics_budget::WorkerBudget::SourceSupport;
         let needs_fences=self.mapped_fences_request==crate::mapped_fences::Request::Requested;
-        let packet=self.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources),&[],None,false,&cancelled)?;
+        let packet=self.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources),&[],catalogue.clone(),false,&cancelled)?;
+        let furniture = if let Some(owner) = catalogue {
+            let receipt = packet.benches.as_ref().map_err(|e|anyhow::anyhow!("support furniture: {e}"))?
+                .as_ref().context("support furniture receipt absent")?;
+            ensure!(receipt.owns(&packet.world, &owner) && receipt.tile() == id
+                && receipt.source_digest() == packet.source_digest, "support furniture ownership");
+            Some(Arc::clone(receipt))
+        } else { None };
         if needs_fences {
             ensure!(packet.mapped_fences.as_ref().map_err(|e|anyhow::anyhow!("support fences: {e}"))?.is_none()
                 && packet.world.fence_sections.get().is_some(), "support fence owner missing or drawable");
@@ -187,7 +209,7 @@ impl TileBytes {
         ensure!(shell.owns(&index)&&packet.world.source_ground&&packet.world.source_roof_readiness().is_ready(),"Source support ground/roof/Shell incomplete: tile={id:?}, shell_owned={}, source_ground={}, roof={:?}",shell.owns(&index),packet.world.source_ground,packet.world.source_roof_readiness());
         let world=Arc::clone(&packet.world);let source_digest=packet.source_digest;
         drop(packet); // Transient packet fields die before the escaping World.
-        Ok(SupportWorld{world,source_digest})
+        Ok(SupportWorld{world,source_digest,furniture})
     }
     /// Called only after the host has borrowed the real Source worker credit.
     /// Initial coarse seeds stay unchanged until a complete replacement exists.
@@ -1366,7 +1388,7 @@ impl TileBytes {
         // Prepare its only placement pass before sealing the indexed geometry.
         world.traffic_signs_requested=self.signs.is_some();
         let world = Arc::new(world);
-        // Support has no bin catalogue and never enters native_bins::prepare.
+        // Catalogue-free support never enters native_bins::prepare.
         // Keep the entire input and retained allowance even in that case.
         let bin_scratch = if self.support_world_only && catalogue.is_none() {
             0
