@@ -16,6 +16,49 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R23 pedestrian traces and visibility measurements, 20 December
+
+Local Windows trial built from e02174bbc. Keep R8 and R11 siblings.
+Land deferral remains off. The paired scripted routes used real Rapier,
+960 by 640 DX12, muted test profiles and the game lock. Keep R20 available.
+
+Both aligned23full and aligned23direct reached Praha hlavní nádraží and
+Muzeum, paid the expected fare and walked over 6.8 m. The first hold took
+22.938 / 23.957 seconds with 44 / 43 tile builds. Each observed 39 CPU-only
+loads. Tile work was 22.005 / 21.837 seconds. Peak process working set
+4114 / 4155 MiB, GPU 2320 MiB both. Elapsed with captures 113.448 / 110.042 s.
+IDs at the saved arrival snapshots matched, poses and draw counts diverged.
+The startup weather differed, so do not use this pair to claim a speedup.
+
+The detailed aligned23a run hit the harness 4 MiB log bound at tick 420
+and was terminated. Keep the partial log. short23b exited cleanly at 366.
+Comparing their shared prefix, navigation revisions first differ at 342.
+At 354 the cursor for slot 1055 yielded for support in one run only. Both
+then used the same placement draws through the choice for slot 1099 on
+2092351511>3223962345>0. Its cursor used two draws versus four. Slot 1100
+then picked a different edge. All 271 update admission flags match through
+365. Inspect indoor retries, weighted fallback edges and graph membership
+before changing placement semantics. A support yield alone does not prove
+a change of outcome. Do not infer bit-identical replay from arrival counts.
+
+The vis23on/off pause-menu captures retained prior precipitation because
+simulation time was frozen. Use street23on/off instead. Both started clear
+at Ukrajinská with matching cameras, primary counts and triangle totals.
+Each held view covers 180–209 frames. Values below are shortcut / direct
+in milliseconds. Direct used SOP_DIRECT_WORLD_CHUNKS=1.
+
+| View | Tests saved per sample frame | Median world encode | Median CPU | Frame interval p50 | p95 | p99 |
+| --- | ---: | --- | --- | --- | --- | --- |
+| Overhead | 4005 | 0.349 / 0.403 | 3.18 / 3.21 | 17.03 / 17.07 | 17.29 / 17.35 | 17.44 / 19.10 |
+| Eye | 168 | 0.765 / 0.755 | 6.31 / 6.03 | 17.11 / 17.09 | 24.52 / 24.19 | 25.54 / 24.56 |
+| Third | 168 | 0.769 / 0.774 | 6.54 / 6.27 | 17.16 / 17.12 | 24.85 / 24.31 | 25.51 / 24.64 |
+
+Overhead pixels match exactly. Eye and third differed at 5 and 14 of
+614,400 pixels respectively by at most one RGB level. Shadow and car
+probe schedules differed. One pair suggests an overhead benefit and
+possible street CPU regression. Repeat and check dense city, river and
+flight before rollout. Keep the trial separate from the recommended game.
+
 ## Plan 043 first specialist integration, 20 December
 
 The three isolated branches started from 062531850. Main integrated them

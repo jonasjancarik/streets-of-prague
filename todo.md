@@ -68,7 +68,9 @@
   tile replay and the rejected eviction trial.
 - [x] R22 tested optional remote land deferral on 50 tiles and one rail pair.
 - [x] Integrate the three Plan 043 specialist patches and verify 45 focused tests.
-- [ ] Compare primary page visibility against direct chunk checks on matched cameras.
+- [x] R23 compared three clear Ukrajinská cameras against direct chunk checks.
+- [ ] Repeat street and flight checks. Investigate street CPU regression.
+- [ ] Trace the tick 354 indoor retries of slot 1099 and compare fallback edge sets.
 - [ ] Exercise live land promotion and repeat complete routes before enabling.
 - [ ] Isolate the first pose and draw difference between unchanged R20
   train controls after the hold clears at 78,290 draws.
