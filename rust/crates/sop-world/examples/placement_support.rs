@@ -91,6 +91,9 @@ fn main() -> Result<()> {
     let files = Files(PathBuf::from(args.next().expect("prepared map directory")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources = Arc::new(ready(TileSources::fetch(&files))?);
+    // Optional full-build replay. Digesting output is outside the timer.
+    let mut args = args.peekable();
+    let chunks = args.next_if(|a| a == "--chunks").is_some();
     let mut passed = 0;
     let mut fallback = 0;
     let mut hits = [0; 5];
@@ -126,6 +129,41 @@ fn main() -> Result<()> {
             || false,
         )?;
         let full_time = start.elapsed();
+        if chunks {
+            let mut manifest = String::new();
+            use sop_world::asset_hash::sha256;
+            use std::fmt::Write;
+            let mut corners = 0;
+            let mut vertices = 0;
+            for c in a.chunks.iter() {
+                corners += c.indices.len();
+                vertices += c.vertices.len();
+                writeln!(
+                    manifest,
+                    "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
+                    c.visibility,
+                    c.material,
+                    c.role,
+                    c.double_sided,
+                    c.bounds.map(|row| row.map(f32::to_bits)),
+                    sha256(bytemuck::cast_slice(&c.vertices)),
+                    sha256(bytemuck::cast_slice(&c.indices)),
+                    c.retained_bytes()
+                )?;
+            }
+            let digest: String = sha256(manifest.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            println!(
+                "{key} {} {corners} {vertices} {} {} {digest}",
+                full_time.as_micros(),
+                a.chunks.len(),
+                a.cpu_budget_bytes
+            );
+            passed += 1;
+            continue;
+        }
         let small = prepare()?;
         let start = Instant::now();
         let b = match small.build_source_support_world(index.clone(), sources.clone(), || false) {
@@ -162,6 +200,10 @@ fn main() -> Result<()> {
             b.world.retained_bytes()?
         );
         passed += 1;
+    }
+    if chunks {
+        anyhow::ensure!(passed > 0, "no input tiles");
+        return Ok(());
     }
     println!("compared={passed} fallback={fallback} road/roof/solid/level/fence hits={hits:?}");
     anyhow::ensure!(passed > 0, "no comparable tiles");

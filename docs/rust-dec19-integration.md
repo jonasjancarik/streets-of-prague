@@ -16,6 +16,127 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R10 tile preparation and sun shadows, 20 December
+
+### What the pedestrian requests cost
+
+Across the six R9 captures, even a hypothetical path centreline with a
+two metre margin still crossed 25 of the 30 missing tile requests.
+Only three of 26 holds had no missing tiles under that approximation.
+The actual walking queries can reach farther. Keep their support checks.
+These counts include repeated tiles and are not estimates of saved time.
+
+R10 speeds up the existing full builder. During exact mesh indexing a
+four-byte scratch slot holds a fingerprint and a reference to the output
+vertex. Each match checks all 44 bytes. After 32 probes the table falls
+back to the original map. The normalized public path is unchanged.
+
+Run the placement_support example below with --chunks after the map
+directory and before the tile list. Compare identical release builds with
+and without the lookup change. The 32 tiles include all distinct misses
+from the six recordings and controls. Four runs in original, new, new,
+original order took 10.906, 10.676, 10.668 and 10.823 seconds of full
+preparation excluding fetch and hashing. That's about 1.8% faster in
+this replay. All 32 per-tile digests and charges matched on every pass,
+covering 10,133,001 corners, 2,891,668 indexed vertices and 7,452 chunks.
+The aggregate charge of 686,515,054 bytes is a sum, not peak memory.
+Ten focused chunk and render preparation tests passed.
+
+### Sun shadows
+
+R10 keeps the packed vertex and index buffers bound across compatible
+world casters within one page. Other geometry starts with its own
+bindings. Set SOP_DIRECT_SUN_STREAMS=1 before launching to compare
+the original path. CPU diagnostics report sun_shadow_encode_ms and
+sun_shadow_stream_reuses. The timing measures CPU encoding only.
+
+The DX12 test dx12_shared_chunk_streams_match_local_slices passed.
+It compares the complete 64 × 64 depth readbacks including culling,
+a pipeline change and a second run of packed geometry.
+
+At Pod Sychrovem II, stationary eye view at 1920 × 1080 with a clear
+June afternoon, take the last seven seconds of each recording. Include
+only frames with one sun pass. Reuse counts and draws are medians.
+
+| Run | Samples | Draws | Reuses | Encode median ms | Encode p95 ms | CPU work median ms | Interval median ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| sun10direct1 | 211 | 92 | 0 | 0.178 | 0.245 | 7.063 | 16.420 |
+| sun10shared1 | 211 | 92 | 86 | 0.177 | 0.267 | 7.015 | 16.485 |
+| sun10shared2 | 210 | 92 | 86 | 0.176 | 0.235 | 6.927 | 16.414 |
+| sun10direct2 | 210 | 92 | 0 | 0.179 | 0.213 | 7.017 | 16.404 |
+
+This saves repeated binding calls. The timings do not establish a
+reliable frame rate improvement.
+
+### Wilsonova save loads
+
+Three ordinary audio launches per version from Pod Sychrovem II with
+the same station save, CPU diagnostics and 1280 × 800 High. R10 used
+its package directory and sibling R8 assets. Civil time and random
+choices varied. The first table measures through step 60. The second
+reports valid destination frame intervals from display to step 60.
+Peak working set is sampled across the recording.
+
+| Run | Scene ms | Step 1 ms | Step 60 ms | Crowd ms | Build overlap ms | Parking ms | Physics input ms | Builds | Repeat | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| local9a | 13603 | 16738 | 22593 | 968 | 813 | 1793 | 2909 | 41 | 1 | 3217 |
+| local9b | 13210 | 16823 | 20323 | 2285 | 1995 | 1201 | 1784 | 45 | 0 | 3159 |
+| local9c | 13201 | 15457 | 18456 | 1801 | 1543 | 1152 | 410 | 46 | 0 | 3109 |
+| R9 median | 13210 | 16738 | 20323 | 1801 | 1543 | 1201 | 1784 | 45 | 0 | 3159 |
+| load10a | 13757 | 19906 | 24473 | 1885 | 1483 | 833 | 4587 | 45 | 1 | 3387 |
+| load10b | 9540 | 13101 | 22059 | 5904 | 5057 | 1817 | 2669 | 48 | 1 | 3127 |
+| load10c | 12348 | 16940 | 22024 | 3603 | 3097 | 1084 | 2969 | 44 | 1 | 3239 |
+| R10 median | 12348 | 16940 | 22059 | 3603 | 3097 | 1084 | 2969 | 45 | 1 | 3239 |
+
+| Run | Frames | p50 ms | p95 ms | p99 ms | Worst ms | Over 50 ms | Over 100 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| local9a | 540 | 16.6 | 18.1 | 35.2 | 104.2 | 1 | 1 |
+| local9b | 429 | 16.7 | 18.2 | 34.5 | 110.5 | 1 | 1 |
+| local9c | 317 | 16.6 | 18.5 | 36.6 | 101.1 | 1 | 1 |
+| load10a | 645 | 16.6 | 17.9 | 36.2 | 140.3 | 1 | 1 |
+| load10b | 753 | 16.7 | 18.0 | 34.4 | 107.1 | 1 | 1 |
+| load10c | 582 | 16.6 | 17.8 | 36.3 | 101.0 | 1 | 1 |
+
+Step 63 can hold again. The first R10 trace stopped at step 79.
+For a common checkpoint after that hold, compare all six at step 70.
+
+| Trial | Step 70 after display ms | Population wait ms | Held steps | Requests | Live graph choices | Missing tiles | Failed reservations |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| local9a | 9707 | 1452 | 1,63 | 3 | 3 | 3 | 0 |
+| local9b | 8148 | 3102 | 1,32,63 | 5 | 5 | 5 | 0 |
+| local9c | 6339 | 2669 | 1,63 | 4 | 4 | 6 | 0 |
+| load10a | 12755 | 3703 | 1,63 | 7 | 7 | 8 | 0 |
+| load10b | 12685 | 5904 | 1,32 | 10 | 10 | 15 | 0 |
+| load10c | 10393 | 4019 | 1,32,63 | 7 | 7 | 7 | 0 |
+
+Step 90 after display took 13,018 and 10,727 ms in the two complete
+R10 recordings. Population waits were 5,904 and 4,019 ms. Keep the
+short trace in the step 60 and 70 comparisons.
+
+This is a worse live result. Median time to step 60 increased from
+20.32 to 22.06 seconds and the median population wait through step
+70 went from 2.67 to 4.02 seconds. The R10 runs requested 30 missing
+tiles versus 14 through step 70. All 24 R10 held choices in that
+window were relocation retries on the live graph. Each missing tile
+had an overlapping job and an accepted result. Those jobs reported
+about 755 MiB in total across R10 versus 333 MiB across R9. These
+are summed job sizes, not resident memory. Physics input waits also
+grew. These
+are different workloads, so this cannot isolate the cause. The small
+mesh preparation gain is insufficient. Next, replay identical cold
+queries with matching actor and draw sequences before comparing any
+new support path. Keep the train transfer as a separate gate.
+
+### Launcher check
+
+Keep R10 beside R8. Its play.cmd uses R8's repaired map and prepared
+banks with an independent profile. The launcher smoke with a local
+test port reached play with audio and exited with code zero after
+four captures. The road looked continuous overhead and at eye height.
+The bicycle angle and incorrect street label remain. The log recorded
+slow frames around capture. Exclude that launch from performance results.
+Keep R8 as the default. R10 is an experiment.
+
 ## R9 pedestrian placement, 20 December
 
 ### What was holding the simulation

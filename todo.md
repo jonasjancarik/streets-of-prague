@@ -28,6 +28,9 @@
   the cross-section test before applying the repair to any future survey.
 - [x] Record held placement phase, edge, bounds, graph ownership and
   draw counts in R9. Compare step 60 and step 90. No reliable live win.
+- [x] Compare exact chunk indexing and packed shadow bindings in R10.
+  Meshes and test depth matched. Wilsonova loads got slower across
+  different workloads. Retain the R8 recommendation.
 - [ ] Replay cold relocation retries on recorded tiles, including 62_59
   and 71_55. Retest real doorways, live changes and landmark roof refusal.
 - [ ] Plan 043 first stage. Profile pedestrian-only tiles at Wilsonova,

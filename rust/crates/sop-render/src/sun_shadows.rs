@@ -155,13 +155,20 @@ pub(crate) fn vertex_pipeline(device:&wgpu::Device,module:&wgpu::ShaderModule,la
  pipeline(device,&wgpu::RenderPipelineDescriptor{label:None,layout:Some(&layout),vertex:wgpu::VertexState{module,entry_point:Some(entry),compilation_options:Default::default(),buffers},fragment:None,primitive:wgpu::PrimitiveState{cull_mode:cull,..Default::default()},depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None},alpha)
 }
 #[derive(Clone)]
-pub(crate) struct Static {world:[wgpu::RenderPipeline;2],stone:[wgpu::RenderPipeline;2],landmark:[wgpu::RenderPipeline;2]}
+pub(crate) struct Static {
+ #[cfg(not(target_arch="wasm32"))]
+ pub reuse_world_streams:bool,
+ world:[wgpu::RenderPipeline;2],stone:[wgpu::RenderPipeline;2],landmark:[wgpu::RenderPipeline;2]}
 impl Static{
  pub fn new(r:&crate::Renderer)->Self{
  let module=crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor{label:Some("Source static world-position shadow caster"),source:wgpu::ShaderSource::Wgsl("struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>};@group(0) @binding(0) var<uniform> camera:Camera;@vertex fn vs_main(@location(0)position:vec3<f32>)->@builtin(position) vec4<f32>{return camera.view_projection*vec4(position,1.);}".into())},r.shadow_quality());
  const ATTR:[wgpu::VertexAttribute;1]=wgpu::vertex_attr_array![0=>Float32x3];
  let make=|stride|[false,true].map(|double|vertex_pipeline(&r.device,&module,&[Some(&r.camera_layout)],"vs_main",&[Some(wgpu::VertexBufferLayout{array_stride:stride,step_mode:wgpu::VertexStepMode::Vertex,attributes:&ATTR})],if double{None}else{Some(wgpu::Face::Back)},None));
- Self{world:make(44),stone:make(44),landmark:make(40)}
+ Self{
+    #[cfg(not(target_arch="wasm32"))]
+    reuse_world_streams:std::env::var_os("SOP_DIRECT_SUN_STREAMS").is_none(),
+    world:make(44),stone:make(44),landmark:make(40)
+ }
  }
  pub fn world(&self,double:bool)->&wgpu::RenderPipeline{&self.world[usize::from(double)]}
  pub fn stone(&self,double:bool)->&wgpu::RenderPipeline{&self.stone[usize::from(double)]}

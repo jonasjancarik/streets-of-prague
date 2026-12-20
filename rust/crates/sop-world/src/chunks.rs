@@ -2,7 +2,8 @@
 //! Index only identical vertices (including normals/colours), preserving seams.
 use crate::{Mesh, Vertex};
 use anyhow::{Result, ensure};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+mod lookup;
 
 pub const MAX_CHUNK_TRIANGLES: usize = 8192;
 #[derive(Debug)]
@@ -171,19 +172,17 @@ fn partition_inner(mesh: &Mesh, cell: f32, normalize_zero: bool) -> Result<Vec<C
                 material,
                 role,
             };
-            let mut lookup = HashMap::<[u32; 11], u32>::new();
+            let mut lookup = lookup::Lookup::new(batch.len() * 3, normalize_zero);
             for first in batch {
                 for v in &mesh.vertices[*first..*first + 3] {
-                    let key = vertex_key(v, normalize_zero);
-                    let index = *lookup.entry(key).or_insert_with(|| {
-                        let i = chunk.vertices.len() as u32;
+                    let index = lookup.index(&chunk.vertices, v, normalize_zero);
+                    if index as usize == chunk.vertices.len() {
                         for a in 0..3 {
                             chunk.bounds[0][a] = chunk.bounds[0][a].min(v.position[a]);
                             chunk.bounds[1][a] = chunk.bounds[1][a].max(v.position[a]);
                         }
                         chunk.vertices.push(*v);
-                        i
-                    });
+                    }
                     chunk.indices.push(index);
                 }
             }

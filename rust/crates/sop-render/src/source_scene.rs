@@ -2099,7 +2099,9 @@ impl Renderer {
         if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
             t.source_marker(i, &mut encoder, crate::diagnostics::SourceMarker::Sun);
         }
+        let sun_start = self.profiling.then(Instant::now);
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
+        stats.sun_shadow_encode_ms = elapsed(sun_start);
         {
             let bg = packet.background;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -3310,6 +3312,7 @@ impl Renderer {
   }
   {let mut counts=maps.counts.lock().unwrap();counts[0]=counts[0].saturating_add(1);counts[1]=d.sun_shadow_world_draws+d.sun_shadow_close_draws+d.sun_shadow_landmark_draws+d.world_draws;counts[2]=d.actor_draws;counts[3]=d.sun_shadow_vegetation_draws;counts[4]=d.umbrella_instances;}
   stats.sun_shadow_flat_equipment_draws = d.sun_shadow_flat_equipment_draws;
+  stats.sun_shadow_stream_reuses=d.sun_shadow_stream_reuses;
   stats.sun_shadow_passes=1;stats.sun_shadow_world_draws=d.sun_shadow_world_draws;stats.sun_shadow_close_draws=d.sun_shadow_close_draws;stats.sun_shadow_landmark_draws=d.sun_shadow_landmark_draws;stats.sun_shadow_actor_draws=d.actor_draws;stats.sun_shadow_vegetation_draws=d.sun_shadow_vegetation_draws;stats.sun_shadow_triangles=d.sun_shadow_triangles+d.triangles;
   Ok(())
  }

@@ -45,11 +45,13 @@ pub(crate) fn preparation_bound(mesh:&Mesh,cell:f32,cancel:Option<&dyn Fn()->boo
     // Only one lookup is alive: keep the original generous640/corner allowance
     // for <=24576 entries, covering both old/new SwissTable buckets, control
     // bytes and alignment. Separately cover the old active vertex allocation.
+    // The compact lookup uses <16 bytes per active corner and releases
+    // that storage before the general fallback gets its first allocation.
     let lookup=mul(active,640)?;
     let bucket=crate::streaming::checked_bytes([size_of::<[u32;11]>(),size_of::<u32>(),2*size_of::<usize>(),16])?;
     ensure!(mul(8,bucket)?<=640,"partition pinned lookup allowance");
     let active_growth=mul(active,size_of::<Vertex>())?;
-    let headers=size_of::<BTreeMap<GroupKey,Vec<usize>>>()+size_of::<HashMap<[u32;11],u32>>()+size_of::<Vec<Chunk>>()+size_of::<PreparationQuote>();
+    let headers=size_of::<BTreeMap<GroupKey,Vec<usize>>>()+size_of::<super::lookup::Lookup>()+size_of::<Vec<Chunk>>()+size_of::<PreparationQuote>();
     let bytes=crate::streaming::checked_bytes([tree,group_offsets,output_vertices,output_indices,output_headers,lookup,active_growth,headers])?;
     Ok(PreparationQuote{bytes,group_runs,joint_runs,chunk_bound})
 }

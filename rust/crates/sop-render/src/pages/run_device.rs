@@ -35,6 +35,12 @@ fn frame(r: &crate::Renderer, reuses: u64) -> Vec<u8> {
     assert_eq!(stats.world_draws, 4);
     assert_eq!(stats.world_culled, 1);
     assert_eq!(stats.world_stream_reuses, reuses);
+    let data = readback(r, &texture);
+    assert!(ready(errors.pop()).is_none());
+    data
+}
+
+fn readback(r: &crate::Renderer, texture: &wgpu::Texture) -> Vec<u8> {
     let size = 64 * 256;
     let buffer = r.device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -45,7 +51,14 @@ fn frame(r: &crate::Renderer, reuses: u64) -> Vec<u8> {
     let mut encoder = r.device.create_command_encoder(&Default::default());
 
     encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
+        wgpu::TexelCopyTextureInfo {
+            aspect: if texture.format() == wgpu::TextureFormat::Depth32Float {
+                wgpu::TextureAspect::DepthOnly
+            } else {
+                wgpu::TextureAspect::All
+            },
+            ..texture.as_image_copy()
+        },
         wgpu::TexelCopyBufferInfo {
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {
@@ -64,12 +77,68 @@ fn frame(r: &crate::Renderer, reuses: u64) -> Vec<u8> {
             timeout: Some(Duration::from_secs(30)),
         })
         .unwrap();
-    assert!(ready(errors.pop()).is_none());
     let data = buffer.slice(..).get_mapped_range().unwrap().to_vec();
     buffer.unmap();
 
     data
 }
+// The colour fixture immediately before this pass wrote the identity
+// matrix into the same camera. Compare the entire depth target including
+// the culled chunk, pipeline change and final switch to a different run.
+fn sun_depth(r: &crate::Renderer, shared: bool) -> Vec<u8> {
+    let errors = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut kit = crate::sun_shadows::Static::new(r);
+    kit.reuse_world_streams = shared;
+    let depth = r.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = depth.create_view(&Default::default());
+    let mut encoder = r.device.create_command_encoder(&Default::default());
+    let mut stats = crate::diagnostics::DrawStats::default();
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, &r.bind, &[]);
+        for page in r.pages.values() {
+            page.draw_sun_shadow(
+                &mut pass,
+                &kit,
+                glam::Mat4::IDENTITY.to_cols_array_2d(),
+                (false, false),
+                &mut stats,
+            );
+        }
+    }
+    assert_eq!(stats.sun_shadow_world_draws, 4);
+    assert_eq!(stats.sun_shadow_triangles, 4);
+    assert_eq!(stats.sun_shadow_stream_reuses, if shared { 2 } else { 0 });
+    r.queue.submit([encoder.finish()]);
+    let data = readback(r, &depth);
+    assert!(ready(errors.pop()).is_none());
+    assert!(data.chunks_exact(4).any(|p| p == 0.5f32.to_le_bytes()));
+    data
+}
+
 #[test]
 #[ignore = "requires a Windows DX12 GPU and FXC"]
 fn dx12_shared_chunk_streams_match_local_slices() {
@@ -129,6 +198,12 @@ fn dx12_shared_chunk_streams_match_local_slices() {
     );
     r.commit_tile(ticket);
     let packed = frame(&r, 2);
+    let shared_depth = sun_depth(&r, true);
+    let direct_depth = sun_depth(&r, false);
+    assert!(
+        shared_depth == direct_depth,
+        "packed and direct sun caster depth"
+    );
     for chunk in &mut r.pages.get_mut(&ticket).unwrap().chunks {
         let super::Storage::Run(_, span) = &mut chunk.storage else {
             panic!("expected packed upload")

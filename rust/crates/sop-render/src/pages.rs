@@ -147,7 +147,24 @@ impl Page {
     pub(crate) fn draw_sun_shadow<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],view:(bool,bool),stats:&mut crate::diagnostics::DrawStats){
  // Secondary caster visibility is independent of the primary street cone.
  if !self.ready{return;}
- for c in &self.chunks {if matches!(c.role,sop_world::render_roles::Role::Transmission|sop_world::render_roles::Role::StepWall|sop_world::render_roles::Role::StationGlass|sop_world::render_roles::Role::GroundBase|sop_world::render_roles::Role::GroundOverlay|sop_world::render_roles::Role::GroundUtility|sop_world::render_roles::Role::GroundCourtPaint|sop_world::render_roles::Role::GroundRoadPaint|sop_world::render_roles::Role::GroundTactile|sop_world::render_roles::Role::RoadLanePaint|sop_world::render_roles::Role::RoadParkingPaint|sop_world::render_roles::Role::RoadArrowPaint)||!c.visible(matrix){continue;}p.set_pipeline(kit.world(c.double_sided));p.set_vertex_buffer(0,c.vertices());p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_world_draws+=1;stats.sun_shadow_triangles+=u64::from(c.count)/3;}
+ // Bindings are local to the uninterrupted world caster loop. The
+ // close/stone and landmark draws below use their own vertex streams.
+ #[cfg(not(target_arch="wasm32"))]
+ let mut bound_geometry = None;
+ for c in &self.chunks {
+    if matches!(c.role,sop_world::render_roles::Role::Transmission|sop_world::render_roles::Role::StepWall|sop_world::render_roles::Role::StationGlass|sop_world::render_roles::Role::GroundBase|sop_world::render_roles::Role::GroundOverlay|sop_world::render_roles::Role::GroundUtility|sop_world::render_roles::Role::GroundCourtPaint|sop_world::render_roles::Role::GroundRoadPaint|sop_world::render_roles::Role::GroundTactile|sop_world::render_roles::Role::RoadLanePaint|sop_world::render_roles::Role::RoadParkingPaint|sop_world::render_roles::Role::RoadArrowPaint)||!c.visible(matrix){continue;}
+    p.set_pipeline(kit.world(c.double_sided));
+    stats.sun_shadow_world_draws+=1;
+    stats.sun_shadow_triangles+=u64::from(c.count)/3;
+    #[cfg(not(target_arch="wasm32"))]
+    if kit.reuse_world_streams {
+        stats.sun_shadow_stream_reuses += u64::from(c.draw_primary(p, &mut bound_geometry, 0));
+        continue;
+    }
+    p.set_vertex_buffer(0,c.vertices());
+    p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+    p.draw_indexed(0..c.count,0,0..1);
+ }
  for c in self.stone.iter().chain(self.close.iter().flat_map(|p|&p.parts)){if !c.visible(matrix){continue;}p.set_pipeline(kit.stone(false));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_close_draws+=1;stats.sun_shadow_flat_equipment_draws+=u64::from(c.family==sop_world::facade_route::FacadeFamily::FlatEquipment);stats.sun_shadow_triangles+=u64::from(c.count)/3;}
  for model in &self.landmarks{model.draw_sun_shadow(p,kit,matrix,view,stats);}
  }

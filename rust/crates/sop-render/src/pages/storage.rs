@@ -1,5 +1,5 @@
 //! Pack the vertices, then the unchanged local indices, of a ticket's
-//! bounded upload. The main colour pass can retain both bindings across
+//! bounded upload. Colour and sun caster passes can retain bindings across
 //! culling and material changes. All other passes keep exact local slices.
 #[cfg(all(test, windows))]
 #[path = "run_device.rs"]
