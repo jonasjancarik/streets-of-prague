@@ -958,6 +958,22 @@ impl TileBytes {
             landmarks=input.prepare(&index,sources.as_ref().context("landmark manifest")?,&tile,&[],&decoded_metadata,live,worker_bytes,coverage);
             building_triangles+=landmarks.replacements.iter().map(|r|r.model.triangles.len()).sum::<usize>();
         }
+        // Replacement has authenticated every atlas. Support never uploads
+        // images. Keep geometry, the original JPEGs and model identity, but
+        // release decoded pixels before the terrain and shell allocations.
+        // Never mutate or clone a donor's shared model. A later draw must
+        // pass normal atlas readiness through a fresh full preparation.
+        if self.support_world_only {
+            for replacement in &mut landmarks.replacements {
+                if let Some(owner) = Arc::get_mut(replacement)
+                    && let Some(model) = Arc::get_mut(&mut owner.model)
+                {
+                    for texture in &mut model.textures {
+                        texture.rgb8 = None;
+                    }
+                }
+            }
+        }
         // Only the nested alias needed the prior home as a height provider.
         // Validate that precise reciprocal pair before returning to the
         // adjacent-only inputs of the new home. Keep the full donor loan.
@@ -1187,8 +1203,16 @@ impl TileBytes {
                 let start=shell_span.context("shell authenticated span absent")?.shell_start(&world.mesh)?;
                 let mut excluded=facades.as_ref().map_or_else(Vec::new,|f|f.replacement_parents().collect::<Vec<_>>());if let Some(p)=&world.passages.prepared{excluded.extend(p.edits.iter().map(|e|e.parent));}excluded.extend(world.landmarks.parents());excluded.sort_unstable();excluded.dedup();
                 let live=phase_bytes(&world,metadata_budget,&facade_chunks,sky_bytes + excluded.capacity()*std::mem::size_of::<u32>())?.checked_sub(raw.len()).context("IPR shell source backing")?;
-                ensure!(live+crate::building_shell::preparation_bound(input,raw)?<=worker_bytes,"shell same actual worker envelope");
-                let mut prepared=crate::building_shell::prepare_limited_with_sky_cancelled(&world,input,raw,&excluded,worker_bytes-live,relief_field.as_ref(),&cancelled)?;prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
+                // The IPR preparation bound includes both raw.len() and
+                // input.bytes. The support worker already prepaid the latter
+                // in metadata_budget. Other phases still retain the full pin.
+                let live = if self.support_world_only {
+                    live.checked_sub(input.bytes).context("support Shell input backing")?
+                } else { live };
+                let bound = crate::building_shell::preparation_bound(input,raw)?;
+                ensure!(live.checked_add(bound).is_some_and(|n| n <= worker_bytes),
+                    "shell same actual worker envelope: live {live}, preparation {bound}, limit {worker_bytes}, models {}, input {}", world.landmarks.retained_bytes(), input.bytes);
+                let mut prepared=crate::building_shell::prepare_limited_with_sky_cancelled(&world,input,raw,&excluded,worker_bytes-live,relief_field.as_ref(),self.support_world_only,&cancelled)?;prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
                 facade_chunks.try_reserve_exact(prepared.chunks.len()+prepared.roof_chunks.len()+prepared.surface_chunks.len())?;let(ready,mut chunks)=prepared.install(&mut world.mesh,start)?;
                 facade_chunks.append(&mut chunks);receipt=Some(ready);
             }
@@ -1342,10 +1366,17 @@ impl TileBytes {
         // Prepare its only placement pass before sealing the indexed geometry.
         world.traffic_signs_requested=self.signs.is_some();
         let world = Arc::new(world);
+        // Support has no bin catalogue and never enters native_bins::prepare.
+        // Keep the entire input and retained allowance even in that case.
+        let bin_scratch = if self.support_world_only && catalogue.is_none() {
+            0
+        } else {
+            crate::native_bins::MAX_PREP
+        };
         let bin_catalogue = catalogue.clone();
         ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,
             capture.as_ref().ok().and_then(Option::as_ref).map_or(0, |c| c.observed_stats().retained_bytes),
-            crate::native_bins::MAX_PREP])?<=worker_bytes,
+            bin_scratch])?<=worker_bytes,
             "bin phase exceeds admitted worker");
         let (bins,benches) = match catalogue {
             Some(c) => crate::native_bins::prepare(
@@ -1546,6 +1577,10 @@ impl TileBytes {
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,lamp_rails.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;
         ensure!(!cancelled(),"tile preparation cancelled");
         if capture_physics { physics_budget::retained_room(worker_bytes,cpu_budget_bytes)?; }
+        if self.support_world_only {
+            ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES, cpu_budget_bytes])? <= worker_bytes,
+                "support final inputs and packet exceed admitted worker");
+        }
         // Coverage Arcs belong to the still-charged outer worker, never this payload.
         // Keep their overlap in every phase above; drop only the false retained charge.
         let cpu_budget_bytes=cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor retained accounting")?;

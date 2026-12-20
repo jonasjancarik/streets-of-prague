@@ -16,6 +16,78 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## Pedestrian support memory and roof detail, 20 December
+
+The offline comparison now completes the original 50 tiles with no
+fallback. R13 remains the live build. A support World cannot be promoted
+by copying its readiness. Rendering must prepare a new complete page.
+
+### Old Town 56_64
+
+TileBytes includes the landmark outcome in the caller's byte count,
+then moves it into World. The support worker now charges this once in
+building preparation, together with the separate raw IPR buffer. Raster
+admission counts the detached meshes and other live buffers using the
+same accounting as the detail grid. Support with no bin catalogue skips
+the 64 MiB reservation for a call that cannot occur. The input allowance
+and final retained-size check stay in force. Shell preparation also
+counts the prepaid input once.
+
+The intermediate runs r15alias, r15bins and r15shell moved the failure
+through bins to the shell. Even with corrected accounting, 132,296,427
+live bytes plus 78,582,868 preparation bytes exceeded the 184,549,376
+byte limit. The limit has not changed. The first atlas trial failed to
+compile because the replacement itself is shared. Only after successful
+validation and exclusive ownership of both replacement and model can
+the support worker retire its decoded RGB pixels. It keeps the original
+JPEGs, geometry, identity and roof queries. The draw path still requires
+complete atlases. The next run (r15owned) reached the roof decoration
+budget. The support shell now omits those draw chunks and retains the
+ordinary surface and roof lookup producers.
+
+### Results
+
+With R8 data and R11_PUBLIC models, the r15roof replay matched source
+digests, model geometry and JPEGs, ground, roof, levels, roads,
+occupancy and 8,352 fence sections. All 51 recorded paths covered their
+61 requested entries, with 77,574 tile-local probes and 215 fence hits.
+All 104 off-owner fall tests agreed. The grid also compared 10,000
+points per tile. The Old Town tile took 423.27 ms full and 368.52 ms
+support. Reported retained World sizes were 116,716,207 and 47,514,351
+bytes respectively. Support includes the fence bank separately. These
+are partial payload measures, not process peaks.
+
+Across the 50 tiles, support retired 102,236,160 bytes of decoded pixels
+in aggregate. Full preparation totaled 17.202 s and support 12.357 s.
+Across the 49 previously successful tiles the corresponding support
+total fell from 12.897 s to 11.988 s. These single sweeps time the
+builder only, full first. They cannot establish a live load improvement.
+
+### Wilsonova subset
+
+The earlier 50-tile list omitted two of the seven missing tiles in
+resume13a. Reconstruct the four held retries with rust-placement-requests.mjs
+and rust-placement-paths.mjs. Use their missing IDs as the example inputs.
+Local r15wilson-a/b/c used the recorded order, reverse, recorded order.
+
+| Run | Full ms | Support ms |
+| --- | ---: | ---: |
+| a | 2212.24 | 1590.39 |
+| b | 2199.24 | 1594.43 |
+| c | 2196.12 | 1613.72 |
+
+Every run accepted all seven and matched 10,135 path probes across five
+point-owning tiles. The grid exercised all seven. All 253 fence sections
+matched. The path samples had zero fence hits, the grid had 115. Mean
+summed preparation dropped from 2202.53 to 1599.51 ms (27.4%). Live
+workers overlap, and a shared or visible consumer still needs the full
+builder. Pending checks include moving furniture, door overlays, changing
+resident fence banks, stale support and later full promotion.
+
+All five focused release tests passed (r15support-tests.log), including
+model accounting, one-byte refusal, cancellation, retained worker credit
+and support fence offsets. The broader 51_64 input failure is separate.
+
 ## Pedestrian support fence replay, 20 December
 
 The playable build remains R13. The offline SourceSupport path now

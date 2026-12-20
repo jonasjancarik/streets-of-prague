@@ -15,7 +15,17 @@ pub(crate) struct StageScope {
  pub external:usize,pub world:usize,pub model_alias:usize,pub raw_ipr:usize,
  pub buildings:usize,pub stairs:usize,pub other_meshes:usize,pub capture:usize,pub bores:usize,pub limit:usize,
 }
-impl StageScope{fn child(self)->Result<usize>{Ok(self.limit.checked_sub(self.held()?).context("Source stage remaining worker loan")?.min(192*1024*1024))}pub(crate) fn held(self)->Result<usize>{ensure!(self.limit<=crate::tile_job::physics_budget::WORKER_BYTES,"Source stage actual worker loan");crate::streaming::checked_bytes([self.external.checked_sub(self.model_alias).context("Source stage model alias invoice")?,self.world,self.raw_ipr,self.buildings,self.stairs,self.other_meshes,self.capture,self.bores])}}
+impl StageScope {
+    /// The caller moves the landmark outcome into World, but retains
+    /// a distinct decompressed IPR input until shell preparation.
+    pub(crate) fn external_inputs(external: usize, model_alias: usize, raw_ipr: usize) -> Result<usize> {
+        crate::streaming::checked_bytes([
+            external.checked_sub(model_alias).context("Source stage model alias invoice")?,
+            raw_ipr,
+        ])
+    }
+}
+impl StageScope{fn child(self)->Result<usize>{Ok(self.limit.checked_sub(self.held()?).context("Source stage remaining worker loan")?.min(192*1024*1024))}pub(crate) fn held(self)->Result<usize>{ensure!(self.limit<=crate::tile_job::physics_budget::WORKER_BYTES,"Source stage actual worker loan");crate::streaming::checked_bytes([Self::external_inputs(self.external,self.model_alias,self.raw_ipr)?,self.world,self.buildings,self.stairs,self.other_meshes,self.capture,self.bores])}}
 #[derive(Default)]
 pub(crate) struct RenderParts {
     support_only: bool,
@@ -311,6 +321,24 @@ fn prove_attributes(mesh: &Mesh, chunks: &[crate::chunks::Chunk]) {
 mod admission_tests{
     use super::*;
     fn scope(limit:usize)->StageScope{StageScope{external:0,world:0,model_alias:0,raw_ipr:0,buildings:0,stairs:0,other_meshes:0,capture:0,bores:0,limit}}
+    #[test]
+    fn support_input_charge_removes_only_the_moved_model() -> Result<()> {
+        // 30 encoded + 80 landmark bytes, with a separate 12 byte raw input.
+        assert_eq!(StageScope::external_inputs(110, 80, 12)?, 42);
+        let mut phase = scope(142);
+        phase.external = 110;
+        phase.model_alias = 80;
+        phase.raw_ipr = 12;
+        phase.world = 100;
+        assert_eq!(phase.held()?, 142);
+        assert_eq!(phase.child()?, 0);
+        phase.limit -= 1;
+        assert!(phase.child().is_err());
+        assert!(StageScope::external_inputs(79, 80, 12).is_err());
+        assert!(StageScope::external_inputs(usize::MAX, 0, 1).is_err());
+        Ok(())
+    }
+
     fn same_chunks(before:&[crate::chunks::Chunk],after:&[crate::chunks::Chunk]){
         assert_eq!(before.len(),after.len());
         for(a,b)in before.iter().zip(after){assert_eq!(a.indices,b.indices);assert_eq!(bytemuck::cast_slice::<_,u8>(&a.vertices),bytemuck::cast_slice::<_,u8>(&b.vertices));assert_eq!((a.visibility,a.double_sided,a.material,a.role),(b.visibility,b.double_sided,b.material,b.role));assert!(a.bounds.iter().flatten().zip(b.bounds.iter().flatten()).all(|(a,b)|a.to_bits()==b.to_bits()));}

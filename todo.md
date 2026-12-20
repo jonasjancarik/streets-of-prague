@@ -43,8 +43,10 @@
   with verified landmark assets, including 62_59 and 71_55.
 - [x] Compare the ordered support fence banks and publish 104 off-tile
   falls in disposable Worlds. See the pedestrian support fence replay.
+- [x] Fit 56_64 within the original SourceSupport loan. All 50 tiles
+  passed. Separately replayed all seven Wilsonova tiles from resume13a.
 - [ ] Check live doorways, obstacles and indexed cross-home fences. Resolve
-  56_64 support refusal and the 51_64 survey input budget failure.
+  the separate 51_64 survey input budget failure.
   Keep full fallback and enforce the existing work and memory limits.
 - [ ] Plan 043 first stage. Profile pedestrian-only tiles at Wilsonova,
   validate roof, barrier and actor queries against full builds, then

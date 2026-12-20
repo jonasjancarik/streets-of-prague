@@ -584,8 +584,17 @@ impl World {
             let budget=pavement_budget.as_ref().map(|b|b.as_ref().map_err(|e|anyhow::anyhow!("OSM actual worker recipe: {e:?}"))).transpose()?;
             let limit=budget.map_or(crate::tile_job::physics_budget::WORKER_BYTES,|b|b.phase_limit);
             let external=budget.map_or(crate::tile_job::physics_budget::INPUT_BYTES,|b|b.external_bytes);
+            // TileBytes moves the billed landmark outcome into World. Charge
+            // that allocation once, plus the separate decompressed IPR pin,
+            // just as StageScope does after the building mesh is detached.
+            let external = if render_parts.as_ref().is_some_and(|p| p.is_support_only()) {
+                let budget = budget.context("support building worker credit")?;
+                let raw_ipr = surfaces.ipr_source.as_ref().map_or(0, |p|
+                    p.capacity() + std::mem::size_of::<Vec<u8>>() + 2 * std::mem::size_of::<usize>());
+                physics::StageScope::external_inputs(budget.external_bytes, world.landmarks.retained_bytes(), raw_ipr)?
+            } else { external };
             let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
-            let available=limit.checked_sub(held).context("OSM same paid worker remaining")?;
+            let available=limit.checked_sub(held).with_context(||format!("OSM same paid worker remaining: {held} > {limit}, external {external}, landmarks {}", world.landmarks.retained_bytes()))?;
             let mut prepared=crate::osm_buildings::prepare(&world,&excluded,available,&||source_cancel.is_some_and(|c|c()))?;
             prepared.stats.phase_bytes=prepared.stats.phase_bytes.checked_add(held).context("OSM complete worker phase")?;
             let n=prepared.vertices.len();
@@ -979,7 +988,18 @@ impl World {
         }
         if !world.landmarks.is_empty(){
             let budget=surfaces.pavement_budget.as_ref().context("landmark raster requires actual Source-worker credit")?.as_ref().map_err(|e|anyhow::anyhow!("landmark raster worker: {e:?}"))?;
-            let live=crate::streaming::checked_bytes([world.retained_bytes()?,budget.external_bytes,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),world.landmarks.raster_preparation_bound(&world)?])?;
+            let raster = world.landmarks.raster_preparation_bound(&world)?;
+            let live = if render_parts.as_ref().is_some_and(|p| p.is_support_only()) {
+                stage_scope!([
+                    raster,
+                    crate::pavement_laying::mesh_bytes(&paved_areas),
+                    render_parts.as_ref().map_or(0, |p| p.retained_bytes()),
+                    captured_ground.as_ref().map_or(0, |g|
+                        crate::pavement_laying::mesh_bytes(&g.road) + g.kerb_and_parts_bytes()),
+                ]).held()?
+            } else {
+                crate::streaming::checked_bytes([world.retained_bytes()?,budget.external_bytes,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),raster])?
+            };
             ensure!(budget.phase_limit<=crate::tile_job::physics_budget::WORKER_BYTES&&live<=budget.phase_limit,"landmark raster same actual Source-worker phase");
         }
         let landmark_cells=world.landmarks.raster_cells(&world)?;

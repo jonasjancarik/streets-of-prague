@@ -163,6 +163,7 @@ fn main() -> Result<()> {
     let mut touched = 0usize;
     let mut probes = 0usize;
     let mut fence_hits = 0usize;
+    let mut released = 0usize;
     let mut sections = 0usize;
     let mut across = 0usize;
     let mut dropped = 0usize;
@@ -311,6 +312,28 @@ fn main() -> Result<()> {
             "roof readiness {key}"
         );
         assert_eq!(a.world.level_grids_ready(), b.world.level_grids_ready());
+        assert_eq!(a.source_digest, b.source_digest, "{key} source");
+        let models = &a.world.landmarks.replacements;
+        assert_eq!(
+            models.len(),
+            b.world.landmarks.replacements.len(),
+            "{key} models"
+        );
+        for (full, support) in models.iter().zip(&b.world.landmarks.replacements) {
+            let (left, right) = (&full.model, &support.model);
+            assert_eq!(left.digest, right.digest, "{key} model");
+            assert_eq!(left.positions, right.positions, "{key} positions");
+            assert_eq!(left.triangles, right.triangles, "{key} triangles");
+            assert!(left.atlases_ready());
+            assert_eq!(left.textures.len(), right.textures.len());
+            for (a, b) in left.textures.iter().zip(&right.textures) {
+                assert!(a.jpeg == b.jpeg, "{key} compressed atlas");
+                if b.rgb8.is_none() {
+                    released += a.rgb8.as_ref().unwrap().capacity();
+                    assert!(!right.atlases_ready());
+                }
+            }
+        }
         // Native Field indexes every resident bank, even outside the
         // point's owner. Compare its entire ordered input before probing
         // across tile edges and mutating either disposable World.
@@ -426,6 +449,7 @@ fn main() -> Result<()> {
         );
     }
     println!("sections={sections} off_owner={across} fallen={dropped} cleared={freed}");
+    println!("released_rgb_bytes={released}");
     println!("compared={passed} fallback={fallback} road/roof/solid/level/fence hits={hits:?}");
     anyhow::ensure!(passed > 0, "no comparable tiles");
     Ok(())
