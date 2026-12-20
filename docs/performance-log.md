@@ -2640,3 +2640,33 @@ thread sat idle longer, and the pipeline count after loading depends on when it 
 read (116 or 132 for the same commit), so it can't settle it either. The phone's lower frame rate since then (28–29 fps against 22–28 fps at
 Medium, with worse slowest frames) is a separate question: this work is in the
 tile worker, not in the frame.
+
+## 20 December 2026 — Pixel 5 frames since v0.14.0
+
+Standing on the Old Town Square (WebGPU, Medium, the tier's pixel ratio, 40 s), main
+was a little slower per frame than v0.14.0 and stuttered more. The M5 showed none of
+it, with its CPU slowed four times or its GPU made the limit at a pixel ratio of 4.
+
+- **Run to run, the main thread's time per frame follows the draw calls** (about
+  0.28 ms a call), which vary from 128 to 144 for one build with what is in view.
+  Allowing for that: v0.14.0 about 27 ms, 15 December about 31 ms, main about 29.5 ms.
+  A bisect by commit followed noise as much as the builds: it first named the merge of
+  #15 (road ribbons), then f429fd27 (a deck's edge, a few quads), which a paired run
+  didn't bear out.
+- **The slowest 1% of frames:** 78 ms in every v0.14.0 run, 89–212 ms on main. With
+  `--stalls` they are the world's simulation, not the GPU: `traffic.update` up to
+  28 ms and the crowd's update up to 37 ms in one frame, no shader or pipeline builds.
+- **Traffic per step:** 3.2 ms on v0.14.0, 3.8 ms on main (`--stalls`); a profile of
+  v0.14.0 against the day before the sub-steps puts `update` in traffic.ts at 1.5 →
+  2.7 ms a frame. Its hot loop, which hasn't changed, tests each nearby obstacle against
+  every piece of a car's path ahead; since #15 the lanes follow the street's middle
+  measured every 4 m (laneMiddle.ts), so that path has more pieces.
+- **Sub-steps (fd4b3ac3):** 1,301 world steps in 1,101 frames: about one frame in six
+  takes two. Under the profiler, where every frame is slower, they doubled the
+  simulation's cost per frame (21.8 → 14.7 fps against v0.14.0). A guard that allowed
+  extra steps only while they took at most half the frame made no measurable difference
+  in three paired runs (27.7 against 24.9 fps, one run collapsing) and wasn't kept: in
+  normal play a step (10–15 ms) rarely crosses that line.
+- **Collapsed runs** (17–23 fps, the slowest frames 150–450 ms) came on every build,
+  v0.14.0 included once while tiles were still building, more often on a phone at
+  33 °C and over.
