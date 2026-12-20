@@ -1,4 +1,5 @@
 //! Bounded Stage 2 CPU world: immutable terrain, source polygons and a 0.5m collision raster.
+mod landmark_cut;
 pub mod roof_projection;
 pub mod weather_projection;
 mod bridge_opening;
@@ -901,7 +902,14 @@ impl World {
                     let end = (((pair[1] - bounds[0]) * 2. - 0.5).floor() as isize)
                         .min(width as isize - 1);
                     if end >= start as isize {
-                        if cut==0{world.cells[row * width + start..=row * width + end as usize].fill(1);}else{let(tile,solid)=owner.expect("typed partial solid owner");for col in start..=end as usize{landmark_cut_work=landmark_cut_work.checked_add(cut).context("landmark partial raster work overflow")?;ensure!(landmark_cut_work<=16_777_216,"landmark partial raster work bound");let x=bounds[0]+(col as f64+0.5)/2.;if !world.landmarks.excludes_solid_cell(tile,solid,[x,y]){world.cells[row*width+col]=1;}}}
+                        let cells = &mut world.cells[row*width+start..=row*width+end as usize];
+                        if cut == 0 {
+                            cells.fill(1);
+                        } else {
+                            let (tile,solid) = owner.expect("typed partial solid owner");
+                            landmark_cut::paint(cells,start,bounds[0],y,
+                                world.landmarks.partial_footprints(tile,solid),&mut landmark_cut_work)?;
+                        }
                     }
                 }
             }

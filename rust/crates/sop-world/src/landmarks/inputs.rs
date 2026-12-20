@@ -59,14 +59,10 @@ impl Outcome {
             .map(Vec::len)
             .sum()
     }
-    pub(crate) fn excludes_solid_cell(&self, tile: TileId, row: u32, point: [f64; 2]) -> bool {
+    pub(crate) fn partial_footprints(&self, tile: TileId, row: u32) -> impl Iterator<Item=&Polygon> + Clone {
         self.sites()
-            .filter(|p| p.tile == tile && p.partial_solids.binary_search(&row).is_ok())
-            .any(|p| {
-                p.footprints
-                    .iter()
-                    .any(|poly| in_polygon(poly, point[0], point[1]))
-            })
+            .filter(move |p| p.tile == tile && p.partial_solids.binary_search(&row).is_ok())
+            .flat_map(|p| p.footprints.iter())
     }
     pub fn excludes_house(&self, row: u32) -> bool {
         self.sites()

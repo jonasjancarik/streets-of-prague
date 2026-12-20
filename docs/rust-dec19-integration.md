@@ -16,6 +16,90 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R11 pedestrian queries and landmark geometry, 20 December
+
+### Inputs and remaining refusals
+
+The Rust placement table rust/assets/landmark-sites-e0af0444.json
+lists 122 distinct model files. R8 included nine. R11 keeps those
+nine and adds the 113 missing files (123,939,196 bytes). All 122
+were checked against the TypeScript eea9ee1 source preview. Eight of
+the original nine differ from the Rust checkout. LANDMARKS.sha256
+describes the actual package. The existing runtime-assets.json lists
+the base inventory. R11 uses the R8 city and service banks in place
+and has a separate profile. No prior preview files were replaced.
+
+The offline comparison now fetches authored landmarks with neighbours
+and requests standing trees on both sides when --landmarks is set.
+With only the R8 assets, seven of 50 support builds refused. The full
+builder also reported missing landmark roofs on those seven tiles.
+Supplying the missing models cleared six, including 62_59 and 71_55.
+
+The original full build of 56_64 with the Rust models exceeded the
+16,777,216 partial raster work limit. R11 tests each polygon edge once
+per block of up to 64 cells, using the same crossing direction and
+strict comparison. Holes subtract from their own footprint and existing
+solids survive a cut. The limit is unchanged. Charges cover row cells,
+polygon and ring visits, edges and up to seven comparisons per crossing.
+Two focused release tests passed, including overlaps, holes, vertex ties,
+block boundaries and refusal under exhausted work. The full build now
+reports ready roofs. The lightweight build still refuses 56_64 at the
+OSM worker budget. No fabricated readiness or larger memory loan.
+
+Additional failures are preserved. The two older actual_square_five
+and actual_tyn_whole tests stopped at missing fixture files in the
+isolated checkout. The survey test surveyed_square_passages_and_five_landmarks_share_three_donors
+with SOP_SURVEY_DATA pointing to the R8 map refused tile 51_64 at
+57,921,656 bytes against 50,331,648 for terrain and level inputs.
+That test uses Rust checkout models and stopped before the square.
+See r11mask-tests.log and r11survey.log in the local r2-check folder.
+
+### Measured walking paths
+
+Reproduce from nine reports made by rust-placement-requests.mjs.
+Use diag9d, diag9b, diag9c, local9a through local9c and load10a
+through load10c. The tile list r11ids.txt includes controls.
+
+    node scripts/rust-placement-paths.mjs MAP_DIRECTORY REPORTS... > paths.json
+    cargo run --release -p sop-world --features landmark-assets --example placement_support -- MAP_DIRECTORY --landmarks R11_PUBLIC --paths paths.json TILE_IDS...
+
+The standalone 50-tile run with package assets compared 490,000 grid
+points on the 49 accepted tiles. Timed preparation was 17.43 seconds
+full versus 13.20 seconds support. This single fixed-order replay
+excludes fetching, model input preparation, checks and any later
+promotion. It does not measure player wait.
+
+The path replay checked 51 held relocation choices. It reconstructed
+each live edge and verified its length and chosen point, then sampled
+both sides at 25 cm intervals out to the full measurement reach, even
+beyond early exits. All 61 missing tile instances built successfully.
+53 contained sample centres. For these, 77,574 tile-local comparisons
+matched, including 215 positive 10 cm fence probes. Eight requested
+tiles had no such centres. This is insufficient to remove them.
+The comparison omits cross-home fences, thin obstacle offsets, live
+furniture and doors, final lane choice and actor identity. The runtime
+still uses the full builder. Promotion, cancellation, stale jobs, low
+memory, random sequence equivalence and the train journey remain open.
+
+### Windows verification
+
+The packaged launcher with a temporary local control port reached
+Pod Sychrovem II with audio and exited with code zero. The separate
+Old Town start reached the square at (-3218, 3130) and exited normally.
+Four views were captured per start. Check verify11 and hus11 in r2-check.
+The road remains continuous. The bike angle and street label remain
+incorrect at the first start. Capture frames triggered slow-frame logs.
+
+One R11 Wilsonova manual save check (load11a) at High 1280 × 800
+reached display at 11.25 seconds, step one at 16.52 seconds and
+step 60 at 20.79 seconds. The 575 valid destination frames through
+step 60 had median 16.65 ms, p95 17.73 ms and worst 111.45 ms.
+There were 44 builds, one repeat and a sampled peak working set of
+3,215 MiB. Step 90 took 10.60 seconds from display, with 2.64 seconds
+of population waits at steps 1 and 63, five held choices, seven missing
+tiles and zero reservation failures. One sample cannot establish a live
+speedup. Keep R8 as the default during further testing.
+
 ## R10 tile preparation and sun shadows, 20 December
 
 ### What the pedestrian requests cost

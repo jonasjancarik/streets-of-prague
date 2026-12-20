@@ -86,6 +86,57 @@ fn compare(a: &World, b: &World, x: f64, y: f64, hits: &mut [usize; 5]) {
     }
 }
 
+// Sample the full lateral search at the stations used by measure_sides.
+// Include points beyond its first obstacle so this covers every early exit.
+// This compares immutable tile-local answers, not the live furniture overlay.
+#[derive(serde::Deserialize)]
+struct Retry {
+    id: String,
+    pts: Vec<[f64; 2]>,
+    width: f64,
+    length: f64,
+    station: f64,
+    point: [f64; 2],
+    missing: Vec<String>,
+}
+
+impl Retry {
+    fn probes(&self, mut visit: impl FnMut(f64, f64)) -> Result<()> {
+        let path = sop_core::network::Polyline::new(self.pts.clone())
+            .map_err(|e| anyhow::anyhow!("invalid retry path {}: {e:?}", self.id))?;
+        let p = path.at(self.station);
+        anyhow::ensure!(
+            (path.length() - self.length).abs() < 1e-5
+                && (p.x - self.point[0]).hypot(p.y - self.point[1]) < 1e-5,
+            "changed station on {}",
+            self.id
+        );
+        let n = 2usize.max((path.length() / 3.).round() as usize + 1);
+        anyhow::ensure!(
+            n <= 65536 && self.width.is_finite() && self.width > 0.,
+            "invalid survey dimensions"
+        );
+        let far = 14f64.min(self.width / 2. + 6.);
+        for i in 0..=n {
+            let at = if i == n {
+                self.station
+            } else {
+                path.length() * i as f64 / (n - 1) as f64
+            };
+            let p = path.at(at);
+            visit(p.x, p.y);
+            for sign in [1., -1.] {
+                let mut d = 0.25;
+                while d <= far {
+                    visit(p.x + sign * p.ang.sin() * d, p.y - sign * p.ang.cos() * d);
+                    d += 0.25;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let files = Files(PathBuf::from(args.next().expect("prepared map directory")));
@@ -94,6 +145,22 @@ fn main() -> Result<()> {
     // Optional full-build replay. Digesting output is outside the timer.
     let mut args = args.peekable();
     let chunks = args.next_if(|a| a == "--chunks").is_some();
+    let assets = args
+        .next_if(|a| a == "--landmarks")
+        .map(|_| Files(PathBuf::from(args.next().expect("public assets directory"))));
+    let retries: Vec<Retry> = if args.next_if(|a| a == "--paths").is_some() {
+        anyhow::ensure!(!chunks, "choose either paths or chunk replay");
+        let bytes = std::fs::read(args.next().expect("path report"))?;
+        let paths: Vec<Retry> = serde_json::from_slice(&bytes)?;
+        anyhow::ensure!(!paths.is_empty(), "empty path report");
+        paths
+    } else {
+        Vec::new()
+    };
+    let mut checked = std::collections::BTreeSet::new();
+    let mut touched = 0usize;
+    let mut probes = 0usize;
+    let mut fence_hits = 0usize;
     let mut passed = 0;
     let mut fallback = 0;
     let mut hits = [0; 5];
@@ -117,6 +184,17 @@ fn main() -> Result<()> {
                 Default::default(),
                 &|| false,
             ))?;
+            if let Some(assets) = &assets {
+                ready(input.fetch_landmarks_with_neighbors(
+                    assets,
+                    &files,
+                    &index,
+                    &sources,
+                    &[],
+                    &[],
+                ))?;
+                input = input.with_standing_request(sop_world::standing_trees::Request::Requested);
+            }
             Ok(input)
         };
         let full = prepare()?.with_land_use_request(sop_world::land_use::Request::Requested);
@@ -170,7 +248,11 @@ fn main() -> Result<()> {
             Ok(w) => w,
             Err(e) => {
                 fallback += 1;
-                println!("{key} fallback {e:#}");
+                println!(
+                    "{key} fallback {e:#} full_roof={:?} full_errors={:?}",
+                    a.world.source_roof_readiness(),
+                    a.world.landmarks.errors
+                );
                 continue;
             }
         };
@@ -179,7 +261,39 @@ fn main() -> Result<()> {
             a.world.landmark_base_grid_digest(),
             b.world.landmark_base_grid_digest()
         );
+        assert_eq!(
+            a.world.source_roof_readiness(),
+            b.world.source_roof_readiness(),
+            "roof readiness {key}"
+        );
         assert_eq!(a.world.level_grids_ready(), b.world.level_grids_ready());
+        for (i, retry) in retries
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.missing.contains(&key))
+        {
+            let before = probes;
+            retry.probes(|x, y| {
+                let owner =
+                    |axis: usize, v: f64| ((v + index.origin[axis]) / index.tile).floor() as i32;
+                if TileId(owner(0, x), owner(1, y)) != id {
+                    return;
+                }
+                compare(&a.world, &b.world, x, y, &mut [0; 5]);
+                let fence = a.world.crowd_fence(x, y, 0.1, 0., &|_, _| true).unwrap();
+                assert_eq!(
+                    fence,
+                    b.world.crowd_fence(x, y, 0.1, 0., &|_, _| true).unwrap(),
+                    "{} fence at {x},{y}",
+                    retry.id
+                );
+                fence_hits += usize::from(fence);
+                probes += 1;
+            })?;
+            if checked.insert((i, key.clone())) {
+                touched += usize::from(probes > before);
+            }
+        }
         for ix in 0..100 {
             for iy in 0..100 {
                 let at = |axis: usize, i: i32, k: i32| {
@@ -204,6 +318,18 @@ fn main() -> Result<()> {
     if chunks {
         anyhow::ensure!(passed > 0, "no input tiles");
         return Ok(());
+    }
+    if !retries.is_empty() {
+        let requested: usize = retries.iter().map(|r| r.missing.len()).sum();
+        println!(
+            "paths={} requested={requested} prepared={} touched={touched} probes={probes} fence_hits={fence_hits}",
+            retries.len(),
+            checked.len()
+        );
+        anyhow::ensure!(
+            requested > 0 && checked.len() == requested && probes > 0,
+            "incomplete retry coverage"
+        );
     }
     println!("compared={passed} fallback={fallback} road/roof/solid/level/fence hits={hits:?}");
     anyhow::ensure!(passed > 0, "no comparable tiles");

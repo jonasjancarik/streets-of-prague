@@ -31,8 +31,11 @@
 - [x] Compare exact chunk indexing and packed shadow bindings in R10.
   Meshes and test depth matched. Wilsonova loads got slower across
   different workloads. Retain the R8 recommendation.
-- [ ] Replay cold relocation retries on recorded tiles, including 62_59
-  and 71_55. Retest real doorways, live changes and landmark roof refusal.
+- [x] Replay 51 recorded relocation paths against R11 tile-local support
+  with verified landmark assets, including 62_59 and 71_55.
+- [ ] Check live doorways, obstacles and cross-home fences. Resolve
+  56_64 support refusal and the 51_64 survey input budget failure.
+  Keep full fallback and enforce the existing work and memory limits.
 - [ ] Plan 043 first stage. Profile pedestrian-only tiles at Wilsonova,
   validate roof, barrier and actor queries against full builds, then
   measure safe promotion under the existing memory budget.
