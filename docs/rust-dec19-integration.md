@@ -16,6 +16,44 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R26 startup tile reuse, 20 December
+
+Experimental local preview. Leave SOP_REUSE_STARTUP_DONORS unset for
+ordinary play. Set it to 1 only for measurement. Keep R8 and R11 next
+to R26. The paired train route still pauses for more than 20 seconds.
+
+Track only unmodified tickets from existing cold donors. On retirement,
+the optional cache moves a CPU payload into a fresh temporary reservation
+on the same ledger. The old ticket, GPU fence, physics and navigation
+owners follow normal retirement. Exclude captured or deferred products,
+dynamic country, replacement generations and pressure. Reuse once for a
+fresh scatter request with a matching map, ground work profile and funded
+worker. Never create demand. Cap at 12 tiles, 192 MiB and 45 seconds.
+22 streaming tests passed including new credit and GPU retirement checks.
+
+Run r2-check/full26.mjs with version 26 and an unused label. Four locked
+clear DX12 runs with isolated profiles, real Rapier and fixed steps reached
+both stations, paid 46 and walked 6.90 m. GPU peak 2320 MiB throughout.
+report26.cjs checks the recorded trials. First hold and summed worker
+time use native timestamps. Route covers tick 330 through 1214 including
+probes and captures. Total also includes startup and shutdown.
+
+| Run | Reuse MiB | Builds | Hold s | Work s | Route s | Total s | Peak working set MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| full26on | 131 | 44 | 24.273 | 23.239 | 67.218 | 123.996 | 4210 |
+| full26off | 0 | 45 | 24.987 | 23.589 | 59.614 | 102.330 | 4136 |
+| full26off2 | 0 | 45 | 23.090 | 22.380 | 65.123 | 110.654 | 4147 |
+| full26on2 | 159 | 41 | 21.686 | 22.055 | 57.285 | 102.218 | 4115 |
+
+Five and six reuse hits respectively. Mean first hold fell 1.06 s, but
+mean route time was 62.25 vs 62.37 s. No reliable end-to-end benefit.
+All four first holds ended at 78,290 draws. Poses matched through tick
+354. After that, even the unchanged control runs diverged. Two IDs
+differed at Muzeum between controls and in the second pair. Equal graph
+sizes across trials still gave different fallback edges for slot 1035.
+Keep reuse disabled pending repeatable publication order, exact population
+checks, pressure, cancellation and longer gameplay tests.
+
 ## R24 and R25 pedestrian graph order, 20 December
 
 R24 adds opt-in sop_native::people_fallback=trace. For a relocation

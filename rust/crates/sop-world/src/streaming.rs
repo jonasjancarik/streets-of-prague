@@ -381,11 +381,20 @@ impl<T> Cache<T> {
     /// The host authenticates independent view/caster/reflection owners without
     /// changing CPU/physics or gameplay-required flags on their shared tickets.
     pub fn reconcile_render_union(&mut self, demands:impl IntoIterator<Item=Demand>,render_required:&[TileId])->Result<Vec<Ticket>> {
-        Ok(self.reconcile_inner(demands,render_required,None)?.tickets)
+        Ok(self.reconcile_inner(demands,render_required,None,None)?.tickets)
     }
 
     pub fn reconcile_fenced(&mut self, demands:impl IntoIterator<Item=Demand>,render_required:&[TileId],callback_bytes:usize)->Result<Retirement> {
-        self.reconcile_inner(demands,render_required,Some(callback_bytes))
+        self.reconcile_inner(demands,render_required,Some(callback_bytes),None)
+    }
+
+    /// The callback runs synchronously after removal and must reserve fresh
+    /// CPU credit before keeping a payload. GPU retirement stays with the fence.
+    pub fn reconcile_fenced_with_retirement(
+        &mut self, demands: impl IntoIterator<Item=Demand>, render_required:&[TileId],
+        callback_bytes:usize, mut retired:impl FnMut(&Self, Resident<T>),
+    )->Result<Retirement>{
+        self.reconcile_inner(demands,render_required,Some(callback_bytes),Some(&mut retired))
     }
 
     // Called with unique, authenticated tickets just before infallible removal.
@@ -409,7 +418,7 @@ impl<T> Cache<T> {
         Ok(Some((TemporaryGpu { used:self.temporary_gpu.clone(),bytes },cpu)))
     }
 
-    fn reconcile_inner(&mut self, demands:impl IntoIterator<Item=Demand>,render_required:&[TileId],callback_bytes:Option<usize>)->Result<Retirement> {
+    fn reconcile_inner(&mut self, demands:impl IntoIterator<Item=Demand>,render_required:&[TileId],callback_bytes:Option<usize>,mut on_retire:Option<&mut dyn FnMut(&Self,Resident<T>)>)->Result<Retirement> {
         ensure!(render_required.len()<=self.budget.tiles,"independent render union exceeds residency slots");
         let mut wanted = BTreeMap::<TileId, Demand>::new();
         for d in demands {
@@ -443,7 +452,8 @@ impl<T> Cache<T> {
             None=>None,
         };
         for ticket in &retired {
-            self.entries.remove(&ticket.tile);
+            let row = self.entries.remove(&ticket.tile).expect("authenticated retirement");
+            if let Some(callback)=on_retire.as_mut(){ callback(self, row); }
         }
         for (id, demand) in wanted {
             if let Some(entry) = self.entries.get_mut(&id) {
@@ -869,6 +879,36 @@ mod signed_grid_tests {
         let mut addition=cache.reserve_temporary_gpu(77088).unwrap();current.prepare_transfer(&mut addition,40142520+77088).unwrap().publish();
         assert_eq!(current.bytes(),40142520+77088,"new actor joins beside all retained current meshes/art");assert_eq!(addition.bytes(),0);assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,18512);drop(addition);
         drop(current);drop(others);assert_eq!(cache.counts().external_gpu_bytes,0);assert_eq!(cache.counts().gpu_bytes,393331352);
+    }
+    #[test]
+    fn retired_payload_needs_new_cpu_credit_and_never_restores_gpu_readiness() {
+        let mut c = Cache::<u32>::new(Budget {tiles:1,jobs:1,cpu_bytes:64,gpu_bytes:16}).unwrap();
+        let tile = TileId(2, 3);
+        let d = || Demand {tile,required:true,cpu_required:true,gpu_requested:true,priority:0};
+        c.reconcile([d()]).unwrap();
+        let old = c.requests()[0];
+        assert!(c.finish(old,Ok((13,48))));
+        assert!(c.coarse_ready(old,12));
+        let mut saved = None;
+        let retired = c.reconcile_fenced_with_retirement([], &[], 8, |ledger,row| {
+            assert!(ledger.resident(tile).is_none());
+            assert!(ledger.reserve_temporary_cpu(57).is_none());
+            saved = Some((row.payload.unwrap(),ledger.reserve_temporary_cpu(row.cpu_bytes).unwrap()));
+        }).unwrap();
+        assert_eq!(retired.tickets,vec![old]);
+        assert_eq!(c.counts().cpu_bytes,56);
+        assert_eq!(c.counts().external_gpu_bytes,12);
+        c.reconcile([d()]).unwrap();
+        let new = c.requests()[0];
+        assert_ne!(old,new);
+        assert_eq!(c.resident(tile).unwrap().readiness,Readiness::Loading);
+        let (p,credit) = saved.unwrap();
+        assert_eq!(p,13);
+        drop(retired);
+        assert_eq!(c.counts().external_gpu_bytes,0);
+        drop(credit);
+        assert!(c.finish(new,Ok((p,48))));
+        assert_eq!(c.resident(tile).unwrap().readiness,Readiness::Collision);
     }
     #[test]
     fn actual_required_sign_overlap_precedes_optional_detail_and_survives_queue_cancel(){

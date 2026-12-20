@@ -72,7 +72,8 @@
 - [ ] Repeat street and flight checks. Investigate street CPU regression.
 - [x] R24 verified fallback edge order can diverge even on identical draws.
 - [ ] R23 slot 1099 extra retry remains intermittent. R25 queue ordering rejected.
-- [ ] Measure separately charged reuse of retired CPU worlds across transfers.
+- [x] R26 measured separately charged CPU reuse across four transfers.
+- [ ] Keep R26 disabled pending exact replay, pressure and cancellation checks.
 - [ ] Exercise live land promotion and repeat complete routes before enabling.
 - [ ] Isolate the first pose and draw difference between unchanged R20
   train controls after the hold clears at 78,290 draws.
