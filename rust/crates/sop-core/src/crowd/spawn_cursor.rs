@@ -77,6 +77,13 @@ impl SpawnAtCursor {
         Some((phase, edge.as_ref(), station, self.loops))
     }
 
+    /// Borrow the exact weighted fallback domain of a relocation, including
+    /// after a support yield. A live graph may already have changed by then.
+    pub fn relocation_domain(&self) -> Option<(CityActorId, &[Arc<WalkEdge>])> {
+        let Mode::Relocate(id) = self.mode else { return None };
+        Some((id, self.indexed()))
+    }
+
     fn indexed(&self) -> &[Arc<WalkEdge>] { self.topology.as_ref().map_or(&self.indexed, |t| &t.indexed) }
     fn exits(&self) -> &[[Adjacency; 2]] { self.topology.as_ref().map_or(&self.exits, |t| &t.exits) }
     pub fn retained_bytes(&self) -> usize {

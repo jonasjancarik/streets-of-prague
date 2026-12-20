@@ -229,10 +229,12 @@ impl NativeCrowd {
         let trace = choice.relocate && state.needed.is_some()
             && tracing::enabled!(target:"sop_native::placement",tracing::Level::TRACE);
         if trace { tracing::trace!(target:"sop_native::placement",bounds=?state.needed,"retry begin"); }
+        let fallback = choice.relocate
+            && tracing::enabled!(target: "sop_native::people_fallback", tracing::Level::TRACE);
         let mut advance = |rng: &mut dyn FnMut() -> f64| {
             self.core.advance_spawn_at_cursor(&mut choice.cursor, &env, wardrobe, rng, ready)
         };
-        let progress = if state.pass.is_some()
+        let progress = if fallback || state.pass.is_some()
             && tracing::enabled!(target: "sop_native::people_choices", tracing::Level::TRACE)
         {
             let mut draws = Vec::new();
@@ -241,6 +243,36 @@ impl NativeCrowd {
                 draws.push(value.to_bits());
                 value
             });
+            if fallback && !draws.is_empty() {
+                if let Some((id, edges)) = choice.cursor.relocation_domain() {
+                    // Only PlaceAnywhere consumes draws in a relocation, in
+                    // (edge, station) pairs. Replay the reference subtraction
+                    // on the held cohort without touching RNG or query state.
+                    let total = edges.iter().map(|e| e.path().length()).sum::<f64>();
+                    for pair in draws.chunks_exact(2) {
+                        let mut x = f64::from_bits(pair[0]) * total;
+                        let ordinal = edges.iter().position(|e| {
+                            x -= e.path().length();
+                            x < 0.
+                        }).unwrap_or(0);
+                        if let Some(edge) = edges.get(ordinal) {
+                            let station = f64::from_bits(pair[1]) * edge.path().length();
+                            tracing::trace!(target: "sop_native::people_fallback",
+                                step=self.steps, pass=state.passes, slot=id.slot(), generation=id.generation(),
+                                revision=?self.revision, count=edges.len(), total, ordinal,
+                                draw=pair[0], station_draw=pair[1], edge=%edge.raw().id,
+                                serial=edge.serial().0, station, "relocation sample");
+                        }
+                    }
+                    let actual = self.core.people().iter().find(|p| p.id() == id)
+                        .filter(|_| choice.cursor.complete()).map(|p| p.person().edge.raw().id.as_str());
+                    let held = choice.cursor.support_choice().map(|(phase, e, _, retries)|
+                        (phase, e.raw().id.as_str(), retries));
+                    tracing::trace!(target: "sop_native::people_fallback",
+                        step=self.steps, pass=state.passes, slot=id.slot(), generation=id.generation(),
+                        ?actual, ?held, ?progress, "relocation result");
+                }
+            }
             // Ignore empty polling attempts. Concatenate nonempty chunks up to
             // Ready to compare one choice across different support schedules.
             if !draws.is_empty() || matches!(&progress, Ok(SpawnProgress::Ready)) {

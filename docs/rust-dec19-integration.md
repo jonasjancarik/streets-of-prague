@@ -16,6 +16,45 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R24 and R25 pedestrian graph order, 20 December
+
+R24 adds opt-in sop_native::people_fallback=trace. For a relocation
+the only random calls inside the cursor are length-weighted fallback
+and station pairs. Replay the reference subtraction on the same captured
+edge slice. Record separately the actual published edge on completion
+or the held candidate. No extra draws or retained graph snapshots.
+
+Two R24 clear-weather replays used the same executable through tick 366
+with common boundaries every 12 steps after boarding. In r2-check see
+short24.mjs and short24a/b. Their 81 fallback draw pairs matched including
+step, pass and actor slot. Ready results checked against the final sampled
+edge in all 60 / 59 immediately completed chunks. The remaining 19 / 20
+chunks yielded. Navigation revision 117 had the same 47 World tile IDs,
+metadata IDs, 5,025 walk edges and total 132,644.62339924256 m in each run.
+
+At tick 354, slot 1055 chose 29745838>309144268>0 in 62_56 in A and
+1446059125>1446059127>0 in 59_59 in B with the same draw. Slot 1288
+also exchanged those tiles. At revision 64 run A had installed 62_56
+and one other ticket was queued. Run B installed 59_59 first. Both
+had 5,595 walk edges by revision 66. Poses at 342 and 354 agreed exactly. Only slots 1055 and 1288
+differed at 366 despite 88,509 session draws each. Slot 1099 used one
+fallback in both. The earlier R23 extra retry was not reproduced here.
+
+R25 tried request generation order only for pairs already queued outside
+a city hold. short25a/b swapped two and four pairs respectively. The
+first pause was 24.972 / 21.685 s against 23.601 / 24.391 s in R24.
+At tick 354 the domains contained 5,025 / 5,133 edges. By 366 the
+two R25 runs differed in 42 poses and ended at 88,509 / 88,486 draws.
+Reject this policy. r25-rejected.patch holds the exact experiment.
+Keep R23 for playable comparisons. R24 and R25 are diagnostic binaries.
+
+Both R24 runs rebuilt 13 of the same previously built tiles for 7.818 /
+7.875 s summed worker time. Seven were still resident at boarding. None
+remained at the first civilian wait. Investigate private CPU reuse with
+new admission and full accounting. Do not retain old navigation receipts,
+physics state, or renderer resources. See r2-check/compare24.cjs for the
+paired draw and pose checks.
+
 ## R23 pedestrian traces and visibility measurements, 20 December
 
 Local Windows trial built from e02174bbc. Keep R8 and R11 siblings.

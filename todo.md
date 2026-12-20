@@ -70,7 +70,9 @@
 - [x] Integrate the three Plan 043 specialist patches and verify 45 focused tests.
 - [x] R23 compared three clear Ukrajinská cameras against direct chunk checks.
 - [ ] Repeat street and flight checks. Investigate street CPU regression.
-- [ ] Trace the tick 354 indoor retries of slot 1099 and compare fallback edge sets.
+- [x] R24 verified fallback edge order can diverge even on identical draws.
+- [ ] R23 slot 1099 extra retry remains intermittent. R25 queue ordering rejected.
+- [ ] Measure separately charged reuse of retired CPU worlds across transfers.
 - [ ] Exercise live land promotion and repeat complete routes before enabling.
 - [ ] Isolate the first pose and draw difference between unchanged R20
   train controls after the hold clears at 78,290 draws.
