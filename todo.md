@@ -23,10 +23,14 @@
   pause menu. Retain the arrow shortcuts. See the R7 checks.
 - [ ] Reduce the time to apply a preset and profile foliage aliasing
   separately from physical MSAA sample counts.
-- [ ] Fix the broken bank and retaining wall on Pod Sychrovem II in both
-  versions and the larger opening across the Rust road. Reproduce from
-  tile 69_52 at local (5.80806, -10.15493), heading 247.084 degrees.
-  The original map matches all Rust source receipts. See the R7 report.
+- [x] Repair the Pod Sychrovem II bank and wall on the December survey
+  for both previews. See R8 in docs/rust-dec19-integration.md. Repeat
+  the cross-section test before applying the repair to any future survey.
+- [ ] Plan 043 first stage. Profile pedestrian-only tiles at Wilsonova,
+  validate roof, barrier and actor queries against full builds, then
+  measure safe promotion under the existing memory budget.
+- [ ] Plan 043 later stages. Evaluate offline city data, journey streaming,
+  visibility and steady frame costs in order with matched route replays.
 - [ ] Replay the train transfer with per-query support costs and placement
   equivalence checks. Keep this separate from the Wilsonova save timings.
 - [ ] Investigate the cycle pose error after diagnostic relocation.

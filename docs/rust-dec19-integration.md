@@ -16,6 +16,184 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R8 Windows and local web previews, 20 December
+
+### Pod Sychrovem II
+
+Use the new isolated map copies. The original survey and earlier previews
+are unchanged. Both clients read the same repaired 69_52.tin.bin.gz.
+This is a local correction for the 19 December survey. It is not a general
+terrain generator fix and will need review if the original mesh changes.
+
+At the end of the wall the triangulation recorded high ground intruding
+onto the low road and repeated alternating heights on the bank. Fit a low
+street grade, retain the raised terrace, and ease the bank into the lawn.
+The repair changed 110 heights, preserving every horizontal position, side
+ID and breakline. It introduces no per-frame processing. The road test
+samples four parallel lines across 12 m at 10 cm intervals. The largest
+jump on the worst line fell from 89.1 cm to 5.0 cm. These are terrain
+reads, not vehicle suspension measurements.
+
+Reproduce with Node 24, an original input and a new output file. After
+checking, install the output as tiles/69_52.tin.bin.gz in a separate
+praha_now directory. Both scripts check the input or measured defect.
+The repair refuses a different source digest or an existing output.
+
+    node scripts/repair-sychrovem-tin.mjs ORIGINAL OUTPUT
+    node scripts/check-sychrovem-tin.mjs ORIGINAL OUTPUT
+
+The local web reference is main-eea9ee1 at 2a9d01620, based on eea9ee1b1.
+It runs with the copied survey and no scene overrides. Open the separate
+Play-TypeScript-R8.cmd in r2-check to serve the web preview locally.
+The launcher depends on the surrounding project and its Node dependencies.
+The Windows preview starts with play.cmd, with a separate profile.
+
+The Rust performance changes are on codex/rust-placement-trial at 298e18a2f.
+The local Compare-R8.html beside the preview folders switches between
+original and repaired images. Inspect the base of the wall and the road.
+Props, HUD, time of day and weather vary between captures. The Rust
+bicycle still stands at an unlikely angle and the street label shows a
+question mark. The two versions differ in the upper wall detail.
+
+### Engine work
+
+- Terrain assembly now uses the constrained triangulation's existing
+  opposite half-edges to propagate side labels. This removes a temporary
+  tree of directed edges and its duplicate inserts. FIFO propagation,
+  work accounting and cancellation points are preserved.
+- Integrated the scoped Plan 043 walking-network index, indoor rejection
+  shortcut and tests from the local rust-main-7a00574 experiment. It
+  retains the scan around floating-point boundaries and at work limits.
+  A stale measurement still needs support. Actual placement still checks
+  readiness. Other worktree changes are not included.
+- 120 survey tiles and 1,152,368 triangles gave identical per-tile hashes
+  of vertex indices, side labels and kept/lost constraint counts. One
+  release comparison took 1,577 ms before and 792 ms after for terrain
+  assembly alone. Five terrain tests passed, including bitwise sampling.
+- Side and placement requests use each path segment's normal and both
+  endpoints. Keep the two-metre margin, thin-wall allowance and the old
+  outer limit. A six-tile survey of 948 distinct raw walking IDs found
+  35 smaller tile sets, 1,295 to 1,256 tile intersections before caching.
+  This estimate in bounds8.mjs uses the raw paths before graph filtering.
+- 36 crowd unit tests and five integration tests passed. The first run
+  lacked the local index fixture. After tightening the request the old
+  rectangle assertion failed. Kept its outer limit, checked the exact
+  new rectangle and retained all recorded probe and actor assertions.
+  The separate 925-edge, 2,400-draw test matched the scan. Across six
+  passes the indexed path took 85–95 microseconds versus 1.57–1.75 ms.
+  Building the shared topology took 220 microseconds. The additional
+  cumulative lengths occupied 7,400 bytes.
+- A failed 56_64 build in the first trial led to a missing prepared
+  memorial bank for the December survey. Regenerated it with
+  scripts/rust-prepare-memorial-lawn.mjs. The older source digests remain
+  supported. Both memorial tests passed and the full builder now loads it.
+
+### Pedestrian support experiment
+
+The smaller CPU builder matched 2,500 ground reads per tile on seven
+tiles. Across two builds per tile the timed portion took 4.72 seconds
+versus 6.87 for the full builder. File reads and initial preparation are
+outside these timings. Four other tiles refused the lightweight path due
+to missing landmark roof inputs, including 56_64. The full builder remains
+active. Check roofs, barriers, actor changes, admission and later promotion
+before substituting any reduced world. Local evidence includes support8c.txt,
+support8d.txt, tin8pre.txt, tin8post.txt and crowd8finalbench.log in r2-check.
+
+### Wilsonova save loads
+
+The first six runs alternated order by pair, R7 then intermediate R8,
+intermediate then R7, R7 then intermediate. Both used the R8 directory
+with the same repaired survey, real Rapier, audio, services, isolated saves
+and the same saved slot. Runs last8a through last8c use the new bounds and
+memorial bank, before the Charles Bridge data correction. Windows cache state was uncontrolled. The start menu was
+driven by elapsed time, so arrival choices and work vary. Medians are
+descriptive. The train trip and 1080p qualification remain open. All runs used High at 1280 by 800.
+
+Run node scripts/rust-placement-waits.mjs with the trace.json paths
+to reproduce waits8.json. Times start at the transition redraw gap and
+end at the first displayed destination frame at or beyond step 60.
+Attribute intervals to the reported wait at their end, excluding the
+first destination redraw and the step 60 frame. Count successful tile
+builds started in that window. Overlap is the union of build spans during
+pedestrian waits. A matching tile result gives a possible generation
+only for an unambiguous single build. Queue entry time, exact blocking
+edge, time needed by other consumers and GPU completion are unresolved.
+Peak process working set covers the whole run. Frame intervals include
+the first destination redraw and end before step 60.
+
+| Run | Scene ms | Step 1 ms | Step 60 ms | Crowd ms | Build overlap ms | Parking ms | Physics input ms | Builds | Repeat | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| p7a | 13116 | 15307 | 21123 | 2902 | 2436 | 1530 | 1639 | 43 | 1 | 3180 |
+| p7b | 12659 | 18556 | 25178 | 3787 | 3109 | 1450 | 3896 | 46 | 1 | 3321 |
+| p7c | 10134 | 15427 | 19322 | 2735 | 2334 | 1185 | 3478 | 41 | 0 | 3117 |
+| R7 median | 12659 | 15427 | 21123 | 2902 | 2436 | 1450 | 3478 | 43 | 1 | 3180 |
+| p8a | 13293 | 16221 | 23109 | 3787 | 3002 | 1084 | 1535 | 51 | 0 | 3284 |
+| p8b | 13272 | 16873 | 23243 | 5045 | 4266 | 1200 | 1801 | 51 | 0 | 3261 |
+| p8c | 14468 | 19243 | 22826 | 2402 | 2082 | 717 | 3369 | 46 | 0 | 3271 |
+| Intermediate median | 13293 | 16873 | 23109 | 3787 | 3002 | 1084 | 1801 | 51 | 0 | 3271 |
+| last8a | 10921 | 14674 | 21140 | 2485 | 2272 | 500 | 5171 | 41 | 0 | 3209 |
+| last8b | 12414 | 16285 | 18922 | 784 | 641 | 1049 | 2937 | 41 | 0 | 3200 |
+| last8c | 11588 | 15590 | 17865 | 751 | 658 | 983 | 2719 | 40 | 0 | 3090 |
+| R8 median | 11588 | 15590 | 18922 | 784 | 658 | 983 | 2937 | 41 | 0 | 3200 |
+
+| Run | Frames | p50 ms | p95 ms | p99 ms | Worst ms | Over 50 ms | Over 100 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| p7a | 476 | 16.6 | 18.3 | 35.1 | 181.4 | 2 | 2 |
+| p7b | 754 | 16.6 | 17.9 | 35.4 | 110.6 | 1 | 1 |
+| p7c | 554 | 16.6 | 18.2 | 35.0 | 101.8 | 1 | 1 |
+| p8a | 592 | 16.6 | 17.9 | 35.9 | 140.8 | 1 | 1 |
+| p8b | 601 | 16.7 | 17.9 | 34.7 | 139.2 | 1 | 1 |
+| p8c | 504 | 16.6 | 18.4 | 36.3 | 100.5 | 1 | 1 |
+| last8a | 616 | 16.6 | 18.0 | 34.1 | 107.2 | 1 | 1 |
+| last8b | 393 | 16.7 | 18.1 | 34.9 | 131.0 | 1 | 1 |
+| last8c | 379 | 16.7 | 17.7 | 35.2 | 141.1 | 1 | 1 |
+
+The intermediate build regressed. Its three trials had a median 51 tile
+builds versus 43 with R7. One build of 56_64 failed on p8a. A zero-byte
+62_64 span on p7b had no recorded failed reservation. Both traces remain
+in the comparison. The tighter request group had zero failed reservations
+and zero repeated builds. Its pedestrian waits ranged from 0.75 to 2.49 s.
+Median time to step 60 improved by 2.20 s, while step 1 took 0.16 s longer.
+Each tighter run still had one frame over 100 ms. Peak working set varied
+from 3,090 to 3,209 MiB. No claim of a steady FPS or memory improvement.
+
+During the three tighter runs, worker builds overlapped 3.57 s out of
+4.02 s of pedestrian waits in total. Installation on the sampled frames
+accounted for about 99 ms. Confirm the triggering path and ownership of
+each distant tile before changing cache policy. The paired trials use
+different sets of edges and cannot establish how much each change saved.
+
+### Old Town startup
+
+The first additional start at (-3188.84, 3055.67) stopped before frame
+one on a Charles Bridge parking furniture digest check. See hus8/run.log
+and trace.json. The required deck outlines changed on 53_64 and 54_64
+since the previous deployed survey. Exported the three bridge tiles from
+the prepared R8 directory using the original TypeScript clipper. All three
+metadata hashes were checked against the packaged files. Earlier surveys
+retain their original boundaries and the runtime still checks exact bytes.
+
+    node scripts/rust-source-charles-lamps.mjs --dec19 PREPARED_MAP --write
+    node scripts/rust-source-charles-lamps.mjs --dec19 PREPARED_MAP --check
+
+The packaged executable adds the bridge input fix at 82cbde3f5 to
+298e18a2f. The Old Town retry rendered four views and exited normally.
+Tile 54_64 built successfully. The game snapped to a walking start near
+(-3218, 3130). Pod Sychrovem II passed again in snow. Compare-R8.html
+uses the earlier rain captures for a clearer view of the grass. See
+road8bridge and hus8b in r2-check for the last captures. The tests ran
+the packaged game with play.cmd flags, CPU diagnostics and temporary
+save directories. They exercised the native executable directly and
+did not retest the monitor or simulate a crash.
+
+A final Wilsonova smoke on this exact binary (bridge8a) reached first
+display in 11.07 s, step 1 in 14.65 s and step 60 in 17.22 s. Pedestrian
+wait totalled 1.15 s, parking 1.00 s and physics inputs 2.22 s. There were
+37 successful builds and no repeats. The worst frame was 133.5 ms.
+This is one additional sample outside the three-run comparison.
+All three final launches ended with zero missing required tiles and no
+recorded failed reservations. These are short local checks only.
+
 ## R7 Windows preview, 20 December
 
 ### Display controls
