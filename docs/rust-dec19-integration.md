@@ -16,6 +16,82 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R43 native geometry admission, 20 December
+
+The police restore fixture calls build_r1 with the default Shared profile.
+It uses a 768 MiB cache and a historical scene. The Windows launcher selects
+NativeFullCityCache49 through source_work_for_mode when Rapier R2 is enabled.
+The browser and legacy R1 still use Shared.
+
+The original 29-test worker run lacked an explicit map in the isolated
+checkout. With SOP_SURVEY_DATA set to the December 17 map all 29 passed.
+With R8's December 19 map 28 passed and the police restore case failed on
+GroundBase at 262851 corners vs 262144. Keep r43-tests.log,
+r43-tests-dec17.log and r43-tests-survey.log in r2-check. No relaxation
+of the fixture or its memory assertions. The unchanged R42 Windows preview
+already handled the larger survey at this location.
+
+### Limits and accounting
+
+* Native display growth now reserves space for the actual triangle and
+  witness growth before choosing spare capacity. The old array, its
+  replacement, other mesh arrays, kernel scratch and witness coexist
+  within the assigned phase. Shared retains its prior growth request.
+* Native staged and final ordinary components no longer inherit the
+  append path's two-buffer corner cap. A moved raw component must fit
+  the smaller of 64 MiB or remaining worker space after retained chunks.
+  Preflight still charges mesh capacities, prior output, additional chunk
+  headers, partition groups, index storage, lookup and replacement growth.
+  Staging deducts the caller's live World, input, stairs, buildings, bores,
+  sibling meshes and capture data, capped at 192 MiB for its child phase.
+* Actual appends still pay for both arrays plus growth within 64 MiB.
+  The retained partition cap remains 64 MiB. The 32 MiB capture budget,
+  262144 unique indexed positions, one million native capture triangles,
+  fine mesh cap of three million corners, polygon and TIN input checks,
+  per-chunk splits and cancellation checks remain. Those limits bound
+  separate work, lookup, indexing or untrusted input costs.
+* The worker ceiling is still 384 MiB. Each active worker must acquire
+  independent credit from the same cache, including simultaneous jobs.
+  The second tile also needs the existing two-worker headroom reserve.
+  No per-tile check assumes access to all physical RAM.
+
+The six focused geometry tests in r43-geometry.log include exact chunk
+comparisons, cancellation, constrained growth, the Shared refusal and a
+780000-corner native partition. The latter succeeded at its quoted budget,
+failed one byte below and failed when earlier output occupied the same space.
+
+Ten additional tests in r43-extra.log check worker overlap, capture
+limits, signed-zero preservation, cancellation and decompression bounds.
+
+### Packaged police location check
+
+Both survey42original and survey43native used survey43.mjs with
+SOP_SOURCE_GROUND_WORK=1 at (-4191.708683119387, 2248.0276864637276),
+fresh profiles, R2, DX12 960×640 and the December 19 survey. This exercises
+the location and real physics, not a save/load or police mission replay.
+Tile 52_61 metadata SHA-256 was
+b5d050af2ce278c6f5a079bee23190363b388e340ea9044277133dd13060f87a.
+
+All 73 GroundBase partition records matched as multisets. The 262851-corner
+component had 11584140 B of input, 38213730 B of caller data and 46992108 B
+of estimated partition storage. There were no prior chunks at that stage.
+Total estimated phase overlap was 96789978 B (92.31 MiB). This is a
+conservative allocation estimate, not the process working set. Both runs
+finished 60 solves with six chunks, 141385288 B of reserved shape storage,
+20880124 B of owned Scene storage and no missing or failed ground.
+The start and end survey.json summaries were byte-identical.
+
+## R43 driving admission trials
+
+One Na Louži pass per setting, 960 × 640 DX12. Control, share, retention,
+retention plus gap took 12.125, 10.589, 12.046 and 11.704 seconds.
+Parking holds were 2522, 1845, 1657 and 991 ms. The share case never
+granted a shared slot. Gap fired once but crowd holds returned (618 ms)
+and total holds grew from 2276 to 2372 ms versus retention alone.
+Same actor IDs and random state, different poses and some differing
+parked counts. No reliable speedup. Leave SOP_PARKING_SHARE and
+SOP_PARKING_GAP off. Local evidence in r2-check/compare43.jsonl.
+
 ## R42 startup tile retention while driving, 20 December
 
 Launch play.cmd for ordinary play or Try-driving.cmd to set SOP_DRIVE_DONORS=1

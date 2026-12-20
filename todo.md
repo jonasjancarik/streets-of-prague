@@ -2,6 +2,8 @@
 
 ## Rust Windows preview, 19 December 2026
 
+- R43 checked the dense police tile in native gameplay. Keep parking experiments off pending repeatable reductions in total holds. See docs/rust-dec19-integration.md.
+
 - [x] Measure driving cache retention on Na Louži. R42 avoided two repeated
   builds in both trials. Keep opt-in pending consistent actor replay.
 - [ ] Investigate parking credit waits behind two active tile workers,

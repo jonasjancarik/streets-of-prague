@@ -350,20 +350,22 @@ impl SourceWorkerPool {
         Some(permit)
     }
     /// One live recipe can share the two-job cache with an already funded
-    /// CPU donor. Never borrow the donor's permit or start a second world.
+    /// CPU donor or a verified optional driving job. Never borrow the donor's permit or start a second world.
     /// A retired ticket still consumes its slot until the worker joins.
     pub(crate) fn reserve_parking_beside_donor<T>(
         &mut self,
         cache: &Cache<T>,
         donor: sop_world::streaming::Ticket,
         bytes: usize,
+        optional: bool,
     ) -> std::result::Result<Arc<TemporaryCpu>, &'static str> {
         let row = cache.resident(donor.tile).ok_or("donor_absent")?;
         if row.ticket != donor { return Err("donor_replaced"); }
         if row.readiness != sop_world::streaming::Readiness::Loading { return Err("donor_not_loading"); }
-        if !row.cpu_required() { return Err("donor_not_cpu"); }
+        let optional=optional && !row.cpu_required() && row.cpu_rejection.is_none();
+        if !optional && !row.cpu_required() { return Err("donor_not_cpu"); }
         if row.required() { return Err("donor_required"); }
-        if row.gpu_requested() { return Err("donor_gpu"); }
+        if !optional && row.gpu_requested() { return Err("donor_gpu"); }
         if cache.job_limit() < 2 { return Err("job_limit"); }
         if cache.counts().pending_jobs != 1 { return Err("pending_jobs"); }
         if cache.cpu_headroom() < 2 * PHYSICS_BYTES { return Err("donor_headroom"); }
@@ -515,6 +517,33 @@ mod tests {
         assert_eq!(cache.cpu_headroom(), 4 * PHYSICS_BYTES - 1);
     }
     #[test]
+    fn optional_driving_job_requires_current_ticket_and_independent_credit() {
+        let tile = TileId(69, 51);
+        let mut pool = SourceWorkerPool::default();
+        pool.set_phase(false,false,true);
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 2, jobs: 2, cpu_bytes: 3 * PHYSICS_BYTES, gpu_bytes: 1,
+        }).unwrap();
+        let row = Demand { tile, priority: 2, required: false, cpu_required: false, gpu_requested: true };
+        cache.reconcile([row]).unwrap();
+        let original = cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
+        let ticket = cache.requests()[0];
+        assert_eq!(pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,false).err(),Some("donor_not_cpu"));
+        cache.reconcile([Demand { required:true, ..row }]).unwrap();
+        assert_eq!(pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,true).err(),Some("donor_required"));
+        cache.reconcile([row]).unwrap();
+        let recipe = pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,true).unwrap();
+        assert_eq!(cache.cpu_headroom(),PHYSICS_BYTES);
+        cache.reconcile([row,Demand {tile:TileId(70,51),..row}]).unwrap();
+        assert!(cache.requests_with_external_jobs(pool.optional_jobs()).is_empty());
+        drop(recipe);
+        assert_eq!(original.bytes(),PHYSICS_BYTES);
+        assert_eq!(cache.requests().len(),1);
+        assert_eq!(pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,true).err(),Some("pending_jobs"));
+        cache.reconcile([]).unwrap();
+        assert!(pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,true).is_err());
+    }
+    #[test]
     fn live_parking_and_cpu_donor_remain_independently_funded_until_both_join() {
         let tile = TileId(55, 59);
         let mut pool = SourceWorkerPool::default();
@@ -527,7 +556,7 @@ mod tests {
         let donor = cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
         let ticket = cache.requests_admitted(0, |_, _| true)[0];
         let denied = |pool: &mut SourceWorkerPool, cache: &Cache<()>, reason: &str| {
-            assert_eq!(pool.reserve_parking_beside_donor(cache, ticket, PHYSICS_BYTES).err(), Some(reason));
+            assert_eq!(pool.reserve_parking_beside_donor(cache, ticket, PHYSICS_BYTES, false).err(), Some(reason));
         };
         assert_eq!(pool.reserve_parking(&cache, 1).err(), Some("pool_busy"));
         let pressure = cache.reserve_temporary_cpu(1).unwrap();
@@ -546,7 +575,7 @@ mod tests {
         pool.set_constructor(true);
         denied(&mut pool, &cache, "constructor");
         pool.set_constructor(false);
-        let parking = pool.reserve_parking_beside_donor(&cache, ticket, PHYSICS_BYTES).unwrap();
+        let parking = pool.reserve_parking_beside_donor(&cache, ticket, PHYSICS_BYTES, false).unwrap();
         assert_eq!(cache.cpu_headroom(), PHYSICS_BYTES);
         let joined = parking.clone();
         drop(parking);
@@ -558,7 +587,7 @@ mod tests {
         assert_eq!(donor.bytes(), PHYSICS_BYTES);
         cache.reconcile([]).unwrap();
         cache.reconcile([row]).unwrap();
-        assert!(pool.reserve_parking_beside_donor(&cache, ticket, PHYSICS_BYTES).is_err());
+        assert!(pool.reserve_parking_beside_donor(&cache, ticket, PHYSICS_BYTES, false).is_err());
         assert!(!cache.finish(ticket, Ok(((), 1))));
         drop(donor);
         assert_eq!(cache.counts().cpu_bytes, 0);

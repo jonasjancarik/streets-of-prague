@@ -43,6 +43,7 @@ mod service_support;
 pub(crate) use service_support::ServicePages;
 mod cold_donors;
 mod drive_retention;
+mod parking_window;
 mod returned_donors;
 mod scatter_handoff;
 
@@ -88,7 +89,7 @@ pub(crate) const GROUND_RELIEF_CAPACITY:u32=51;
 const CITY_SUPPORT_HALF: f64 = 8.;
 pub(crate) const CPU_WORLDS:usize=sop_world::streaming::NATIVE_CPU_WORLDS;
 const _: () = assert!(CPU_WORLDS == crate::native_physics_main::SOURCE_CHUNKS + 2 * 16);
-const PARKING_SOURCE_CLAIM_BYTES:usize=std::mem::size_of::<[Option<Ticket>;49]>();
+const PARKING_SOURCE_CLAIM_BYTES:usize=std::mem::size_of::<parking_window::Window>()+std::mem::size_of::<Option<Ticket>>() + std::mem::size_of::<[Option<Ticket>;49]>();
 const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<returned_donors::Returns>()+std::mem::size_of::<crate::native_touch_timetable::State>()+std::mem::size_of::<cold_donors::Donors>()+std::mem::size_of::<crate::native_overhead_zoom::State>()+crate::native_foot_shade::PROOF_BYTES+std::mem::size_of::<gpu_profile::Profile>()+std::mem::size_of::<gpu_profile::Governor>()+sop_render::hero_sky::CPU_BYTES+r1_upgrade::UPGRADE_CPU_BYTES+PARKING_SOURCE_CLAIM_BYTES+sop_render::HUD_PLACEMENT_CPU_BYTES+sop_render::mission_portraits::SLOT_CPU_BYTES+std::mem::size_of::<crate::native_mission_portraits::State>()+std::mem::size_of::<Option<u64>>() /* same-wait scoped cancellation revision */+crate::native_cutaway::CPU_BYTES+2*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>() /* current/candidate SELF credit headers */+8*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>() /* Medical/Fire/Refuse/Tram current+candidate */+std::mem::size_of::<Option<crate::native_avatar_donors::GpuCredit>>()+std::mem::size_of::<Option<Box<crate::native_avatar_donors::Warm>>>()+crate::native_population_quality::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryCpu>>() /* R1 retirement loan header */+required_gpu::CPU_BYTES+overlay_ground::CPU_BYTES+crate::native_standing_trees::NATIVE_HEADERS+probe_interest::CPU_BYTES+crate::native_car_probe::CPU_BYTES+crate::native_view_distance::CPU_BYTES+view_distance::CPU_BYTES+sop_render::SOURCE_VIEW_PAGE_CPU_BYTES+sop_render::signal_heads::CUE_CPU_BYTES+sop_render::source_mirror::DRIVER_HEADER_CPU_BYTES+sop_render::car_probe::SHADER_CPU_BYTES+sop_render::car_probe::OFF_CPU_BYTES+sop_render::simple_people::SHADOW_CPU_BYTES+crate::native_parking_picture::HANDOFF_CPU_BYTES+crate::native_antialiasing::CPU_BYTES+sop_render::antialiasing::COLD_RECIPE_CPU_BYTES+crate::native_castle_horizon::NATIVE_HEADERS+std::mem::size_of::<Option<usize>>() /* exact required actor GPU wait */+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* independent required sign quote and unused loan */+std::mem::size_of::<usize>() /* recurring selected-cohort GPU overlap */+std::mem::size_of::<u64>() /* Source retirement readiness header/alignment */+crate::native_street_ironwork::NATIVE_HEADERS+std::mem::size_of::<Option<crate::native_police_gpu::Credit>>()+2*std::mem::size_of::<Option<crate::native_police_gpu::AirCredit>>()+sop_render::texture_resolution::POLICY_CPU_BYTES+std::mem::size_of::<String>()+4*sop_app::settings::WIDTH+4*std::mem::size_of::<u64>() /* aligned bounded Settings snapshot delta */+crate::native_render_targets::CPU_BYTES+sop_render::texture_filtering::RETAINED_CPU_BYTES+sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::WALL_CPU_BYTES+sop_render::land_use::DEPTH_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_render::land_use::LATE_LAYERS_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::skids::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+sop_render::umbrellas::birds::CPU_BYTES+sop_core::birds::CPU_BYTES+crate::native_markets::CPU+sop_render::umbrellas::festive::CPU+sop_world::terraces::CPU_BYTES+sop_render::umbrellas::terraces::CPU_BYTES+std::mem::size_of::<crowd_fences::Field>()+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+CPU_WORLDS*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+CPU_WORLDS*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
     +std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* prepaid waiting actor buffer */
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
@@ -232,6 +233,8 @@ pub struct Streaming {
     shade_revision:u64,
     downloads: download_retry::Pending,
     wire_backpressure: Option<&'static str>,
+    parking_gap:parking_window::Window,
+    parking_share:Option<Ticket>,
     parking_wire_home:Option<Ticket>,
     parking_recipe_blocked:bool,
     parking_source_homes:[Option<Ticket>;49],
@@ -330,6 +333,9 @@ impl Streaming {
         let snapshot = trace.then(|| (self.worker_pool.parking_snapshot(), self.cache.cpu_headroom()));
         let mut quote = None;
         let result = self.parking_decision(ticket, bytes, live, physics_jobs, &mut quote);
+        if live && result.is_ok() && parking_window::gap_enabled() {
+            self.parking_gap.granted(Instant::now(),[ticket.tile.0,ticket.tile.1]);
+        }
         if let Some(((busy, required, constructor, bootstrap, lent_bytes, optional), headroom_before)) = snapshot {
             type Key = (u32, Ticket, &'static str, Option<Ticket>, Option<Ticket>);
             thread_local! {
@@ -395,7 +401,13 @@ impl Streaming {
             if self.tram_bed.pending_jobs() != 0 { return Err("bed_jobs"); }
             if self.water.pending_jobs() != 0 { return Err("water_jobs"); }
             if self.navigation.pending_metadata_jobs() != 0 { return Err("navigation_jobs"); }
-            self.worker_pool.reserve_parking_beside_donor(&self.cache, donor, quote)
+            let optional = self.parking_share==Some(donor) && !self.required_gpu.protected(donor)
+                && self.memory.companion_fits(self.cache.counts(),quote);
+            let result=self.worker_pool.reserve_parking_beside_donor(&self.cache, donor, quote, optional);
+            if optional && result.is_ok() {
+                tracing::debug!(target:"sop_native::road",?donor,?ticket,"parking used free slot");
+            }
+            result
         } else {
             self.worker_pool.reserve_parking(&self.cache, quote)
         };
@@ -454,7 +466,7 @@ impl Streaming {
     pub(crate) fn parking_wire_receipt(&self,ticket:Ticket)->Option<&Arc<sop_world::native_wires::Receipt>>{
         self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))
     }
-    pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.passenger_ahead=PassengerAhead::default();self.platform_tiles=None;self.platform_origin=None;self.platform_missing=None;self.rider_support=None;self.clear_parking_source_claims();}
+    pub(crate) fn cancel_city_source(&mut self){self.parking_share=None;self.parking_gap=Default::default();self.navigation.cancel_city();self.passenger_ahead=PassengerAhead::default();self.platform_tiles=None;self.platform_origin=None;self.platform_missing=None;self.rider_support=None;self.clear_parking_source_claims();}
     pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool,scatter:bool,load_now_target:Option<[f64;2]>)->Result<()> {
         anyhow::ensure!(tickets.len()<=CPU_WORLDS,"Source constructor support ticket envelope");
         let mut next=[None;CPU_WORLDS];for (n,ticket) in tickets.iter().enumerate(){
@@ -978,6 +990,7 @@ impl Streaming {
             shade_revision:u64::MAX,
             downloads: Default::default(),
             wire_backpressure: None,
+            parking_gap:Default::default(),parking_share:None,
             parking_wire_home:None,parking_recipe_blocked:false,parking_source_homes:[None;49],
             donors:Default::default(),
             returned:Default::default(),
@@ -1166,6 +1179,10 @@ impl Streaming {
             && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
             && !self.memory.pressure() && self.parking_wire_priority().is_none();
         let now = Instant::now();
+        let driving = !cold && game.driving && destination.is_none() && !self.scatter_pending
+            && !scatter_handoff && constructor_support.is_none() && self.rider_support.is_none()
+            && !self.worker_pool.priority() && !self.required_source_cpu_wait() && pairable;
+        let allow_gap = driving && parking_window::gap_enabled();
         let optional_turn=self.view_distance.yield_optional(now);
         let mut tickets=self.cache.requests_along_road(external,road,|cache,ticket| {
             let pause_candidate=self.view_distance.yield_candidate(ticket.tile, now);
@@ -1203,7 +1220,17 @@ impl Streaming {
                 && cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none());
             if reserved!=0 {
                 if reserved!=1 || !pairable || !self.memory.companion_fits(cache.counts(),worker_budget.bytes()) {return false;}
-                let (_,first,budget)=permits[0].as_ref().expect("first admitted source loan");
+                let (prior,first,budget)=permits[0].as_ref().expect("first admitted source loan");
+                if allow_gap && [*prior,ticket].into_iter().all(|t|
+                    !self.required_gpu.protected(t) && cache.resident(t.tile)
+                        .is_some_and(|r|r.cpu_required() && !r.gpu_requested()))
+                    && self.parking_gap.take(now,[prior.tile.0,prior.tile.1],[ticket.tile.0,ticket.tile.1])
+                {
+                    // Start the first job now. No later job may jump the companion.
+                    pairable=false;
+                    tracing::debug!(target:"sop_native::road",?prior,?ticket,"parking reserved companion slot");
+                    return false;
+                }
                 let Some(permit)=worker_pool::reserve_companion(cache,first,*budget,worker_budget) else {
                     pairable=false;
                     return false;
@@ -1332,6 +1359,13 @@ impl Streaming {
                     None
                 })
             }else{None};
+            if driving && parking_window::share_enabled() && !capture && !warm && !constructor
+                && donor.is_none() && retry_permit.is_none() && staged.is_none()
+                && !self.required_gpu.protected(ticket)
+                && self.cache.resident(ticket.tile).is_some_and(|r|!r.cpu_required()&&!r.required())
+            {
+                self.parking_share=Some(ticket);
+            }
             let scratch = if source_worker && staged.is_none() {
                 source.inner.country_scratch(&self.cache, ticket.tile)
             } else { None };

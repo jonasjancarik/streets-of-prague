@@ -112,13 +112,16 @@ impl RenderParts {
     }
     pub(crate) fn stage(&mut self, mesh: Mesh, scope:StageScope,profile:crate::ground_work::Profile,cancel:Option<&dyn Fn()->bool>) -> Result<()> {
         ensure!(!cancel.is_some_and(|f|f()),"R1 component staging cancelled");
-        // Native uses the same byte-derived raw envelope as captured append;
-        // the complete structural partition invoice must still fit below.
-        let bound=if profile==crate::ground_work::Profile::Shared{262_144}else{raw_vertex_limit(profile)};
-        ensure!(
-            mesh.vertices.len() <= bound,
-            "R1 component raw corner limit: role={:?} corners={} capacity={} bound={bound}",mesh.render_roles.first().map(|r|r.role),mesh.vertices.len(),mesh.vertices.capacity()
-        );
+        // A staged component is moved into partitioning. There is no second
+        // raw append buffer. Pay its actual capacity and all live siblings,
+        // then require the structural partition quote before any allocation.
+        if profile == crate::ground_work::Profile::Shared {
+            ensure!(mesh.vertices.len() <= 262_144,
+                "R1 component raw corner limit: role={:?} corners={} capacity={} bound=262144",
+                mesh.render_roles.first().map(|r|r.role),mesh.vertices.len(),mesh.vertices.capacity());
+        } else {
+            self.check_raw_owner(&mesh, scope.child()?)?;
+        }
         let processed_corners = self
             .processed_corners
             .checked_add(mesh.vertices.len())
@@ -132,6 +135,16 @@ impl RenderParts {
             drop(mesh); // No renderer consumer, Chunk allocation or publication.
         }else{self.partition(mesh, scope.child()?,Some(scope),profile,cancel)?;}
         self.processed_corners=processed_corners;
+        Ok(())
+    }
+    fn check_raw_owner(&self, mesh: &Mesh, budget: usize) -> Result<()> {
+        let input = crate::pavement_laying::mesh_bytes(mesh);
+        let retained = self.retained_bytes();
+        let available = budget.checked_sub(retained).context("R1 retained parts exceed worker")?
+            .min(RENDER_APPEND_BYTES);
+        ensure!(input <= available,
+            "R1 component storage: corners={} input={input} retained={retained} available={available}",
+            mesh.vertices.len());
         Ok(())
     }
     fn partition(&mut self, mesh: Mesh, budget: usize,scope:Option<StageScope>,profile:crate::ground_work::Profile,cancel:Option<&dyn Fn()->bool>) -> Result<()> {
@@ -224,11 +237,12 @@ impl RenderParts {
             ensure!(!cancel.is_some_and(|f|f()),"support World cancelled");
             drop(mesh);return Ok(Vec::new());
         }
-        // Same512K allocation envelope checked by captured append. The actual
-        // retained/input/grouping/reallocation invoice below must still fit
-        // the caller's remaining Source worker bytes before partitioning.
-        let bound = if fine { 3_000_000 } else { raw_vertex_limit(profile) };
-        ensure!(mesh.vertices.len() <= bound, "R1 final raw corner bound");
+        if fine || profile == crate::ground_work::Profile::Shared {
+            let bound = if fine { 3_000_000 } else { raw_vertex_limit(profile) };
+            ensure!(mesh.vertices.len() <= bound, "R1 final raw corner bound");
+        } else {
+            self.check_raw_owner(&mesh, budget)?;
+        }
         if !fine {
             ensure!(
                 self.processed_corners.checked_add(mesh.vertices.len()).is_some_and(|n|n<=3*crate::physics_source::Limits::tile_capture(profile).triangles),
@@ -370,6 +384,30 @@ mod admission_tests{
         staged.stage_visible(mesh(600_000),None,scope(crate::tile_job::physics_budget::WORKER_BYTES),Profile::NativeFullCityCache49,None)?;
         assert_eq!(staged.processed_corners,600_000);
         same_chunks(&before,&staged.chunks);
+        Ok(())
+    }
+    #[test]
+    fn dense_native_component_uses_worker_bytes_and_keeps_shared_gate() -> Result<()> {
+        use crate::ground_work::Profile::{NativeFullCityCache49 as Native,Shared};
+        let n=780_000;
+        assert!(n>raw_vertex_limit(Native));
+        let m=mesh(n);
+        let required=crate::chunks::preparation_bound(&m,64.,None)?.bytes
+            +crate::pavement_laying::mesh_bytes(&m);
+        let mut stage=RenderParts::default();
+        let mut caller=scope(required+1024);
+        caller.capture=1025;
+        assert!(stage.stage(m,caller,Native,None).is_err());
+        assert_eq!(stage.processed_corners,0);
+        assert!(stage.chunks.is_empty());
+        caller.capture=1024;
+        stage.stage(mesh(n),caller,Native,None)?;
+        assert_eq!(stage.processed_corners,n);
+        assert!(!stage.chunks.is_empty());
+        // Retained output must reduce the next component's budget.
+        assert!(stage.stage(mesh(n),caller,Native,None).is_err());
+        assert_eq!(stage.processed_corners,n);
+        assert!(RenderParts::default().stage(mesh(262_851),caller,Shared,None).is_err());
         Ok(())
     }
     #[test]
