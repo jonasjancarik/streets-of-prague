@@ -122,6 +122,7 @@ export function runAhead(route: Route, len: number): Run | null {
     for (const t of placesOf(e)) {
       if (t.b <= from || t.a >= leg.s1) continue;
       const at = t.a <= 1 ? into : i === 0 && from >= t.a ? 0 : here + t.a - from;
+      if (!t.narrow && !edges.length) continue;
       const item = runEdge(e, t, at);
       if (t.narrow) {
         // (Never between a dead end and the way back out: two cars in one, the first
@@ -131,8 +132,7 @@ export function runAhead(route: Route, len: number): Run | null {
         edges.push(...pending, item);
         run += t.b - Math.max(t.a, from);
         pending = [];
-      } else if (!edges.length) continue;
-      else if (Math.min(t.b, leg.s1) - Math.max(t.a, from) < len + 4) pending.push(item);
+      } else if (Math.min(t.b, leg.s1) - Math.max(t.a, from) < len + 4) pending.push(item);
       else return { edges, wait: edges[0].at };
     }
   }

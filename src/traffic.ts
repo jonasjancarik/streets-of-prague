@@ -6,6 +6,7 @@ import { MAIN_ROADS, Route, clamp, relAt, roadWeight, stretchAt, stretchesOf } f
 import { MEET_SLOW, MEET_SPEED, PATIENCE, RUN_AHEAD, mayEnter, meetRoomAt, narrowAt, narrowOf, placeWidth, runAhead, waitsOn } from './narrowRuns.ts';
 import type { Run, RunEdge, Turn } from './narrowRuns.ts';
 import type { DriveEdge, DriveGraph } from './network.ts';
+import { mergeLane } from './lanePieces.ts';
 import { levelOnLane, roadHint } from './roadLevels.ts';
 import type { Signals } from './signals.ts';
 import { prepareTraffic, pickTraffic } from './spawn.ts';
@@ -117,6 +118,8 @@ const BIN_ROOM = 2.5;
 // The lane ahead of the car being moved (Route.ahead), reused from car to car, and
 // each of its pieces as six numbers: start, direction and length, distance along.
 const lane: number[] = [], pieceAt: number[] = [];
+// How far (m) the pieces of that lane may stray from it when merged (lanePieces.ts).
+const LANE_TOL = 0.03;
 // The key for you on foot among the things a car has chosen a side to pass (passSide).
 const YOU = {};
 
@@ -592,7 +595,7 @@ export class Traffic {
         if ((o.kind === 'car' && (o.car?.mode !== 'traffic' || o.car.working) && ov < 0.3) || you || (o.kind === 'piece' && ov < 0.3)) {
           // Standing: how far along the lane it is and how far to its side, round the bends.
           if (pieces < 0) {
-            pieces = a.route.ahead(L / 2 + 3, reach + 4, lane);
+            pieces = mergeLane(lane, a.route.ahead(L / 2 + 3, reach + 4, lane), LANE_TOL);
             if (pieces > 1) {
               for (let i = 0, k = 0; i < pieces * 5; i += 5, k += 6) {
                 const ax = lane[i], ay = lane[i + 1], ux = lane[i + 2] - ax, uy = lane[i + 3] - ay;
