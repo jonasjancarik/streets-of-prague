@@ -66,6 +66,8 @@
   visibility and steady frame costs in order with matched route replays.
 - [x] Replay the S9 and C transfer at matched ticks. See R21 for the 65
   tile replay and the rejected eviction trial.
+- [x] R22 tested optional remote land deferral on 50 tiles and one rail pair.
+- [ ] Exercise live land promotion and repeat complete routes before enabling.
 - [ ] Isolate the first pose and draw difference between unchanged R20
   train controls after the hold clears at 78,290 draws.
 - [ ] Replay the train transfer with per-query support costs and placement

@@ -16,6 +16,31 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R22 remote pedestrian land, 20 December
+
+R20 remains the playable recommendation. R22 is local and defaults to
+eager construction. SOP_DEFER_PEDESTRIAN_LAND=1 postpones final land mesh
+generation on eligible distant CPU-only scatter requests. Keep the terrain,
+collision and placement inputs. Require ticketed promotion before upload.
+
+In 50 offline December cases the retained land cost was 139,622,184 bytes.
+Eager preparation took 17.250 s, deferred 14.076 s plus 3.210 s to promote
+all. Digests matched, with 40 additional bytes per prepared tile and a
+conservative 16 additional bytes after promotion. Checked refusal under
+pressure and three stale cancellations before retry.
+
+One locked train/metro pair in r2-check (aligned22a and aligned22off)
+showed 20.951 vs 22.952 s first hold, 44 vs 43 builds, 4192 vs 4164 MiB
+peak working set and 2320 MiB GPU each. Total elapsed including captures
+was worse at 119.158 vs 104.049 s. The enabled run deferred 23 meshes and
+never promoted one. Actor IDs, arrivals and fare matched, but poses and
+draw offsets diverged after the hold. These runs differ in workload and
+cannot establish an end-to-end gain. Test live promotion before rollout.
+
+Plan 043 specialists started from 062531850. Integrate edge sampling and
+choice traces, offline walk records and conservative render page bounds
+separately from this trial. Keep builds and locked live checks serial.
+
 ## R21 train and metro placement, 20 December
 
 Keep R20 for play. R21 was an eviction experiment only. Its isolated

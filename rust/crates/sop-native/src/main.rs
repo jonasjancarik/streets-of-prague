@@ -863,6 +863,7 @@ enum Event {
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="No-feature Work is uninhabited; no cook event can be constructed"))]
     PhysicsCookFailed(native_physics_main::Key,String),
     ColdDonor(Box<streaming::ColdDonor>),
+    LandMesh(Box<sop_world::streaming::LandResult>),
     StreamPhysicsTile(bool, Box<native_physics_io::TileFinished>),
     PhysicsUpgrade(Box<streaming::UpgradeFinished>),
     StreamTile(
@@ -13434,6 +13435,12 @@ impl ApplicationHandler<Event> for App {
                     && let Err(e)=self.physics.complete(&stream.cache,*done){self.fail(event_loop,format!("R1 cook publication: {e:#}"));}
             }
             Event::PhysicsCookFailed(key,error) => {self.physics.worker_failed(key,error);}
+            Event::LandMesh(done) => {
+                if let Some(stream) = &mut self.streaming {
+                    let installed = stream.cache.finish_land(*done);
+                    tracing::debug!(target:"sop_native::scatter", installed, "land promotion");
+                }
+            }
             Event::ColdDonor(done) => {
                 let pending=self.startup_pending()&&!self.exit_requested&&!self.suspended&&!self.occluded;
                 if let Some(stream)=&mut self.streaming {stream.complete_donor(done,pending);}

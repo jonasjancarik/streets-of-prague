@@ -448,6 +448,7 @@ pub(super) fn page_gpu_bytes(
     tile: &sop_world::tile_job::PreparedTile,
     renderer: &Renderer,
 ) -> Result<usize> {
+    anyhow::ensure!(tile.deferred_land.is_none(), "land mesh still pending");
     Ok(page_gpu_bytes_with_landmarks(tile,renderer,tile.world.landmarks.bounded_upload_gpu_bytes()?))
 }
 fn page_gpu_bytes_with_landmarks(tile:&sop_world::tile_job::PreparedTile,renderer:&Renderer,landmarks:usize)->usize{

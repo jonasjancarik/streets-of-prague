@@ -230,6 +230,12 @@ fn main() -> Result<()> {
     // Optional full-build replay. Digesting output is outside the timer.
     let mut args = args.peekable();
     let land = args.next_if(|a| a == "--land").is_some();
+    let promote = args.next_if(|a| a == "--promote").is_some();
+    let cancel = args.next_if(|a| a == "--cancel").is_some();
+    anyhow::ensure!(
+        (!promote || land) && (!cancel || promote),
+        "use --land --promote [--cancel]"
+    );
     let chunks = args.next_if(|a| a == "--chunks").is_some();
     anyhow::ensure!(!(land && chunks), "choose either land or chunk replay");
     let assets = args
@@ -326,6 +332,11 @@ fn main() -> Result<()> {
         };
         let full = prepare(cold)?.with_land_use_request(sop_world::land_use::Request::Requested);
         let start = Instant::now();
+        let full = if promote {
+            full.defer_land_mesh()
+        } else {
+            full
+        };
         let a = full.build_with_sources_and_coverage_and_bins(
             index.clone(),
             Some(sources.clone()),
@@ -335,6 +346,73 @@ fn main() -> Result<()> {
         )?;
         let full_time = start.elapsed();
         if land {
+            use sop_world::streaming::{Budget, Cache, Demand, Readiness};
+            let mut cache = Cache::new(Budget {
+                tiles: 1,
+                jobs: 1,
+                cpu_bytes: 512 * 1024 * 1024,
+                gpu_bytes: 1024,
+            })?;
+            let a = if promote {
+                anyhow::ensure!(
+                    a.deferred_land.is_some() && matches!(a.land_use, Ok(None)),
+                    "missing recipe {key}"
+                );
+                let mut d = Demand {
+                    tile: id,
+                    priority: 0,
+                    cpu_required: true,
+                    gpu_requested: false,
+                    required: false,
+                };
+                cache.reconcile([d])?;
+                let t = cache.requests()[0];
+                let base = a.cpu_budget_bytes;
+                assert!(cache.finish(t, Ok((a, base))));
+                assert!(cache.begin_land(t, 0).is_none());
+                d.gpu_requested = true;
+                cache.reconcile([d])?;
+                assert!(cache.begin_land(t, 1).is_none());
+                let loan = cache
+                    .reserve_temporary_cpu(cache.cpu_headroom() - 1)
+                    .expect("pressure");
+                assert!(cache.begin_land(t, 0).is_none());
+                drop(loan);
+                let job = cache.begin_land(t, 0).expect("promotion");
+                assert!(cache.begin_land(t, 0).is_none());
+                assert_eq!(cache.counts().pending_jobs, 1);
+                if cancel {
+                    cache.reconcile([])?;
+                    cache.reconcile([d])?;
+                    assert!(cache.requests().is_empty());
+                    assert!(!cache.finish_land(job.run()));
+                    assert_eq!(cache.counts().cpu_bytes, 0);
+                    assert_ne!(cache.requests()[0], t);
+                    passed += 1;
+                    println!("{key} stale cancelled");
+                    continue;
+                }
+                let began = Instant::now();
+                let result = job.run();
+                assert!(cache.finish_land(result));
+                let row = cache.resident(id).unwrap();
+                assert_eq!(row.ticket, t);
+                assert_eq!(row.readiness, Readiness::Collision);
+                assert_eq!(cache.counts().pending_jobs, 0);
+                assert_eq!(row.cpu_bytes, cache.counts().cpu_bytes);
+                let p = row.payload.as_ref().unwrap();
+                assert_eq!(p.cpu_budget_bytes, row.cpu_bytes);
+                assert!(p.deferred_land.is_none());
+                eprintln!(
+                    "{key} promote_us={} retained={} extra={}",
+                    began.elapsed().as_micros(),
+                    base,
+                    row.cpu_bytes - base
+                );
+                p
+            } else {
+                &a
+            };
             use sop_world::asset_hash::sha256;
             use std::fmt::Write;
             let mut manifest = String::new();

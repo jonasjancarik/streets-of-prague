@@ -486,6 +486,11 @@ impl Streaming {
                 complete = false;
                 continue;
             };
+            if tile.deferred_land.is_some() {
+                unknown += 1;
+                complete = false;
+                continue;
+            }
             if let Some(old)=self.upgrades.fallback_ticket(&self.cache,r.ticket){
                 // The old Page has its own real payload/device/loans. This is
                 // CURRENT coarse coverage, never the new fine image or credit

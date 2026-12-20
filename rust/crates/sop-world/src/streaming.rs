@@ -10,6 +10,8 @@ use std::sync::{
 };
 mod nearby;
 mod preparation;
+mod deferred_land;
+pub use deferred_land::{DeferredLand,LandJob,LandResult};
 pub use preparation::Preparation;
 mod street_view;
 pub use street_view::{StreetView,ViewTiles,MAX_VIEW_SCAN};

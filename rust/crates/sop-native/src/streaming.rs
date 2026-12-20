@@ -1292,6 +1292,20 @@ impl Streaming {
             let scratch = if source_worker && staged.is_none() {
                 source.inner.country_scratch(&self.cache, ticket.tile)
             } else { None };
+            // The worker still builds the ordinary collision, navigation,
+            // furniture and paint data in the same order. Only the final
+            // land mesh can wait. Never defer a donor, capture or shared page.
+            let remote = |point| coverage.at(point).is_some_and(|home|
+                home.0.abs_diff(ticket.tile.0).max(home.1.abs_diff(ticket.tile.1)) > 3);
+            let defer_land = self.scatter_pending && constructor && !cold && !capture && !warm
+                && donor.is_none() && staged.is_none() && retry_permit.is_none()
+                && physics.is_some_and(|p|p.requested()) && signs_requested
+                && land_use_request == sop_world::land_use::Request::Requested
+                && source.inner.dynamic_country().is_none()
+                && self.parking_wire_priority().is_none() && !self.memory.pressure()
+                && remote(player) && destination.is_none_or(|(point,_)|remote(point))
+                && self.cache.resident(ticket.tile).is_some_and(|r| r.cpu_required() && !r.gpu_requested())
+                && std::env::var_os("SOP_DEFER_PEDESTRIAN_LAND").as_deref()==Some(std::ffi::OsStr::new("1"));
             let prior=previous.take();
             let scatter_trace = self.scatter_pending
                 && tracing::enabled!(target: "sop_native::scatter", tracing::Level::DEBUG);
@@ -1304,7 +1318,7 @@ impl Streaming {
                     pending=?constructor_support, handoff=scatter_handoff,"dispatch 1900");
             }
             if scatter_trace {
-                tracing::debug!(target:"sop_native::scatter", ?ticket, constructor, capture, warm,
+                tracing::debug!(target:"sop_native::scatter", ?ticket, constructor, capture, warm, defer_land,
                     paired=prior.is_some(), worker_bytes=worker_budget.bytes(),
                     bounds=?constructor_support, "dispatch");
             }
@@ -1339,6 +1353,7 @@ impl Streaming {
                     if let Some(cache)=facades {if let Some(scope)=&country{bytes.fetch_facades(&attempts.input(&*cache),&attempts.input(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace})).await;}else{bytes.fetch_facades(&attempts.input(&*cache),&attempts.input(&*source)).await;}}
                     drop(country);if source_worker{bytes=bytes.with_worker_budget(worker_budget);}
                     let trace=source.trace.clone();
+                    if defer_land && !capture {bytes=bytes.defer_land_mesh();}
                     let build_scope=map_scope.clone();
                     let worker_pin=permit.clone();let retained_pin=retry_permit.clone();
                     let (result,_build_scope,_worker_pin,_retained_pin)=tokio::task::spawn_blocking(move|| {
@@ -1996,6 +2011,21 @@ impl Streaming {
         let landmark_home = load_target
             .filter(|_| renderer.native_landmarks_ready())
             .and_then(|(target, _)| self.coverage.at(target));
+        // A live image request can arrive while a CPU-only job is
+        // running. Recheck demand every frame and keep the original ticket.
+        if external == 0 && !self.upgrades.active() && self.physics_jobs.is_empty()
+            && self.cache.counts().pending_jobs==0 {
+            let ticket=self.cache.residents()
+                .filter(|r| r.gpu_requested() && r.payload.as_ref().is_some_and(|p|p.deferred_land.is_some()))
+                .min_by_key(|r|(!self.required_gpu.protected(r.ticket),r.priority(),r.ticket))
+                .map(|r|r.ticket);
+            if let Some(ticket)=ticket && let Some(job)=self.cache.begin_land(ticket,external){
+                let proxy=proxy.clone();
+                runtime.spawn_blocking(move||{
+                    let _=proxy.send_event(Event::LandMesh(Box::new(job.run())));
+                });
+            }
+        }
         self.dispatch_world_tiles(point,load_target,landmark_home,physics.as_deref(),runtime,proxy,external,false,scatter_handoff)?;
         drop(request_phase);
         let projection_phase = phase("world_projection");
@@ -2087,6 +2117,7 @@ impl Streaming {
                 .payload
                 .as_ref()
                 .unwrap();
+            if tile.deferred_land.is_some() {continue;}
             let total = view_distance::page_gpu_bytes(tile,renderer)?;
             let admitted=if self.upgrades.fallback_ticket(&self.cache,ticket).is_some(){self.cache.reserve_upload(ticket,total)}else if self.required_gpu.protected(ticket){self.required_gpu.claim.as_mut().is_some_and(|claim|self.cache.reserve_upload_from_claim(ticket,total,claim))}else{self.cache.reserve_upload(ticket,total)};
             if !admitted {continue;}

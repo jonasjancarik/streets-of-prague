@@ -42,6 +42,7 @@ pub struct TileBytes {
     landmarks:Option<crate::landmarks::Inputs>,
     source_ground_requested:bool,
     support_world_only:bool,
+    defer_land:bool,
     ground_spacing:Option<crate::ground_quality::Spacing>,
     roof_clutter:bool,
     worker_budget:physics_budget::WorkerBudget,
@@ -121,6 +122,7 @@ pub struct PreparedTile {
     /// Cold actual Charles clipDecks rail-foot query; never retained across World replacement.
     pub lamp_rails:Result<Option<Box<crate::street_lamps::rails::Prepared>>,String>,
     pub world: Arc<World>,
+    pub deferred_land: Option<crate::streaming::DeferredLand>,
     pub land_use:Result<Option<crate::land_use::Prepared>,String>,
     pub mapped_fences:Result<Option<Box<crate::mapped_fences::Prepared>>,String>,
     pub static_tram:Result<Option<Box<crate::static_tram::Prepared>>,String>,
@@ -295,6 +297,7 @@ impl TileBytes {
     /// before admitting the matching scene. Off-profile callers remain unchanged.
     pub fn with_standing_request(mut self,request:crate::standing_trees::Request)->Self{self.standing_request=request;self}
 
+    pub fn defer_land_mesh(mut self)->Self{self.defer_land=true;self}
     pub fn with_land_use_request(mut self,request:crate::land_use::Request)->Self{self.land_use_request=request;self}
 
     pub fn with_static_tram_request(mut self,request:crate::static_tram::Request)->Self{self.static_tram_request=request;self}
@@ -381,7 +384,7 @@ impl TileBytes {
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
             trial_digest: index.road_trial.as_ref().map(|p|p.identity()),
             preview_digest: index.bridge_preview.as_ref().map(|p|p.identity()),
-            support_world_only:false,
+            support_world_only:false, defer_land:false,
             worker_budget:physics_budget::WorkerBudget::Maximum,
             ground_work:Default::default(),
             passages,
@@ -1531,6 +1534,7 @@ impl TileBytes {
                 .map_or(0, |w| w.retained_bytes()),
         ])?;
         ensure!(!cancelled(), "tile preparation cancelled");
+        let mut deferred_land = None;
         let land_use = if self.land_use_request==crate::land_use::Request::Requested {
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
             let prior=world.paved.as_ref().map_or(0,|p|p.stats.parent_clip_work.unwrap_or(0)+p.stats.work+p.path_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.road_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.square_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0))+world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)).unwrap_or(0);
@@ -1547,11 +1551,16 @@ impl TileBytes {
                 let retained_bytes=if capture_physics {
                     physics_budget::retained_room(worker_bytes,cpu_budget_bytes)?
                 }else{preparation_bytes};
-                let mut prepared=crate::land_use::prepare(&world,&chunks,source_digest,crate::land_use::Budget{preparation_bytes,retained_bytes,prior_work:prior},&cancelled)?;
+                let budget=crate::land_use::Budget{preparation_bytes,retained_bytes,prior_work:prior};
+                if self.defer_land && !capture_physics && !self.support_world_only {
+                    deferred_land=Some(crate::streaming::DeferredLand{budget,extra_peak,owner:Arc::new(())});
+                    return Ok(None);
+                }
+                let mut prepared=crate::land_use::prepare(&world,&chunks,source_digest,budget,&cancelled)?;
                 prepared.stats.preparation_peak=prepared.stats.preparation_peak.max(extra_peak);Ok(Some(prepared))
             })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
-        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,land_use.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,crate::land_use::Prepared::heap_bytes))])?;
+        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,if deferred_land.is_some(){2*std::mem::size_of::<usize>()}else{0},land_use.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,crate::land_use::Prepared::heap_bytes))])?;
         let mapped_fences=if self.mapped_fences_request==crate::mapped_fences::Request::Requested {
             (||->Result<Option<Box<crate::mapped_fences::Prepared>>>{
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
@@ -1615,7 +1624,7 @@ impl TileBytes {
             chimney_smoke,
             close:Arc::new(Vec::new()),
             shell,shell_requested:self.shell_requested,ground_relief,
-            world,land_use,mapped_fences,static_tram,lamp_rails,
+            world,land_use,deferred_land,mapped_fences,static_tram,lamp_rails,
             source_digest,
             chunks: Arc::new(chunks),
             world_pin,
