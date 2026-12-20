@@ -6,7 +6,7 @@ pushd "%~dp0" || goto :nofolder
 if not exist "profile\" mkdir "profile" || goto :noprofile
 echo Starting Streets of Prague (native preview). Close the game window to exit.
 echo Logs: profile\last-run.log and profile\diagnostics
-"%~dp0sop-monitor.exe" --stream --source-atmosphere --traffic --crowd --cycles --player-helicopters --rapier-r1 --rapier-r2 --near-traffic-cache "assets\native\near-traffic-v1.bin" --assets "public" --data "public\data\praha_now" --save-dir "profile" --departures "public\data\praha_now" --stop-bank-cache "assets\native\stop-bank-v2" --at=0,0 %*
+"%~dp0sop-monitor.exe" --stream --source-atmosphere --traffic --crowd --cycles --police --rapier-r1 --rapier-r2 --trams --buses --funiculars --ferries --boats --ambulances --fire-brigade --refuse --player-helicopters --stop-waiting --bus-model-cache "assets\native\bus-service-v1.bin" --boat-model-cache "assets\native\river-boats-v1.bin" --funicular-model-cache "assets\native\funicular-v1.bin" --ferry-model-cache "assets\native\ferry-service-v1.bin" --tram-model-cache "assets\native\tram-services-v2.bin" --near-traffic-cache "assets\native\near-traffic-v1.bin" --assets "public" --data "public\data\praha_now" --save-dir "profile" --departures "public\data\praha_now" --stop-bank-cache "assets\native\stop-bank-v2" --at=0,0 %*
 set "SOP_EXIT=%ERRORLEVEL%"
 popd
 if "%SOP_EXIT%"=="0" exit /b 0

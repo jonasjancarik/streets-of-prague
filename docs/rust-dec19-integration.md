@@ -24,7 +24,49 @@ This is a city preview. The release and qualification criteria still apply.
   main station. Rail grades and station meshes cover part of the upstream work.
 * Reproduce the reported stutter separately. The fixed-step catch-up change
   follows main and has not been shown to fix stalls.
-## Local test report, 20 December
+
+## Full-service Windows preview, 20 December
+
+Run play.cmd for ordinary play with sound. Police, scheduled buses and trams,
+funiculars, ferries, boats, emergency vehicles, refuse collection and stop
+queues are enabled alongside traffic, pedestrians, bicycles and Rapier R2.
+
+The new timetable adds R45 and reorders lines. The old rail print catalogue
+failed to load. Police initialization waited for metro preparation and the
+first simulation step never finished. The new build selects a matching print
+bank by route and station identity. It keeps both previous banks. It also
+accepts the verified December passage producer for all 685 passage files.
+
+Rebuild signs from the matching public/data/praha_now metro.json and
+trains.json with node scripts/rust-generate-metro-markers.mjs --dec19.
+Set SOP_NATIVE_DATA to the staged city and run
+node --test scripts/rust-rail-catalogue.test.mjs before launching.
+
+### Checks
+
+* Both regression checks passed. The older timetable triggered the expected
+  mismatch against the new bank. The new bank has 71 stations and 182 textures.
+* All 52,366 required tile files were present. All 166 asset hashes and six
+  service and sign checks passed.
+* Both starts (0,0) and (-2220,2450) initialized police and metro. The live
+  checks reached 173 and 182 physics steps respectively, wrote manual and
+  automatic saves, and exited normally. A separate scripted movement check
+  changed the player position by about two metres over 122 fixed steps.
+* Ordinary play.cmd startup, the start menu, F5 and autosave on exit passed.
+  Test saves are stored separately from this preview.
+* A diagnostic run with a deliberate 220 ms delay logged 221.3 ms. Local
+  gameplay logs include wall intervals over 100 ms and previous-frame timings
+  when available. Queue acknowledgement is optional and is not GPU render time.
+  The once-per-second log includes simulation time and pending work.
+
+### Limits
+
+The station start still waited briefly for parking and pedestrian placement.
+Long driving, train journeys and sustained performance remain unverified.
+The earlier renderer allocation test mismatch, street-name glyph and terrain
+seam remain open. No clean-machine or portable release certification.
+
+## Earlier reduced-service preview, superseded on 20 December
 
 Run play.cmd. Traffic, pedestrians, bicycles, player helicopters, Rapier R2,
 weather, audio and stop data are enabled. The full service set stalled the

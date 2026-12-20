@@ -16,9 +16,10 @@ const stripped=ast.statements.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.get
 const mast=ts.createSourceFile('metro.ts',metro,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
 const wanted=['signs','signMaterial','signGeometry','postGeometry','postMaterial'];
 const declarations=mast.statements.filter(s=>wanted.some(n=>ts.isFunctionDeclaration(s)?s.name?.text===n:ts.isVariableStatement(s)&&s.declarationList.declarations.some(d=>d.name.getText(mast)===n))).map(s=>s.getText(mast)).join('\n');
-const lines=JSON.parse(read('public/data/centrum_now/metro.json')).lines;
-const rail=process.argv.includes('--rail');
-if(rail) lines.push(...JSON.parse(read('rust/assets/praha-trains-e0af0444.json')).lines);
+const december=process.argv.includes('--dec19');
+const lines=JSON.parse(read(december?'public/data/praha_now/metro.json':'public/data/centrum_now/metro.json')).lines;
+const rail=december||process.argv.includes('--rail');
+if(rail) lines.push(...JSON.parse(read(december?'public/data/praha_now/trains.json':'rust/assets/praha-trains-e0af0444.json')).lines);
 const semantic=[Buffer.from('METROPRINT1')],u32=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n);return b;},text=s=>{const b=Buffer.from(s);semantic.push(u32(b.length),b);};
 semantic.push(u32(lines.length));
 const stations=[];
@@ -58,7 +59,7 @@ globalThis.exportMetro=async(stations)=>{
 const threeUrl=new URL(import.meta.resolve('three'));
 const transpile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
 const modules=new Map([['/entry.js',transpile(entry)],['/three.js',readFileSync(threeUrl,'utf8')],['/three.core.js',readFileSync(new URL('./three.core.js',threeUrl),'utf8')],['/merge.js',readFileSync(new URL('../examples/jsm/utils/BufferGeometryUtils.js',threeUrl),'utf8')],['/src/wear.ts',transpile(read('src/wear.ts'))]]);
-const output=join(root,rail?'rust/assets/rail-markers-v1.bin':'rust/assets/metro-markers-v1.bin');mkdirSync(dirname(output),{recursive:true});
+const output=join(root,december?'rust/assets/rail-markers-dec19.bin':rail?'rust/assets/rail-markers-v1.bin':'rust/assets/metro-markers-v1.bin');mkdirSync(dirname(output),{recursive:true});
 let browser;
 try{
  browser=await chromium.launch({channel:'chrome',headless:true,timeout:30000,args:['--disable-gpu','--disable-software-rasterizer']});
@@ -71,10 +72,11 @@ try{
  for(const t of r.textures){const raw=Buffer.from(t.rgba,'base64');if(raw.length!==t.width*t.height*4||![64,256].includes(t.width)||![64,656].includes(t.height))throw Error('texture bound');if(t.state.colour!=='srgb'||!t.state.flip||t.state.premultiply)throw Error('source Canvas state changed');const upload=Buffer.alloc(raw.length),row=t.width*4;for(let y=0;y<t.height;y++)raw.copy(upload,(t.height-1-y)*row,y*row,(y+1)*row);const zip=deflateSync(upload,{level:9});t.offset=offset;t.bytes=zip.length;t.sha256=hex(upload);offset+=zip.length;chunks.push(zip);delete t.rgba;}
  delete r.geometry;
  const sources=['src/metroMarker.ts','src/railTrain.ts','src/metro.ts','src/streetQuality.ts','src/wear.ts'].map(path=>({path,sha256:canonical(path)}));
+ if(december) sources.push(...['metro','trains'].map(name=>({path:'public/data/praha_now/'+name+'.json',sha256:canonical('public/data/praha_now/'+name+'.json')})));
  const meta={version:1,print_sha256:printHash,sources,generator_sha256:canonical('scripts/rust-generate-metro-markers.mjs'),geometry_bytes:geometry.length,geometry_sha256:hex(geometry),...r};
  const metadata=Buffer.from(JSON.stringify(meta));if(metadata.length>256*1024||offset>4*1024*1024)throw Error('cache bound');
  const body=Buffer.concat([Buffer.from('SOPMETR1'),u32(metadata.length),metadata,...chunks]);const cache=Buffer.concat([body,hash(body)]);writeFileSync(output,cache);
- const descriptor=join(root,'rust/crates/sop-world/src/models/',rail?'rail_markers_descriptor.rs':'metro_markers_descriptor.rs');writeFileSync(descriptor,`// Generated from original Source geometry and Canvas; AGPL-3.0 source remains in src/.\npub const CACHE_SHA256:[u8;32]=[${[...hash(cache)]}];\npub const PRINT_SHA256:[u8;32]=[${[...Buffer.from(printHash,'hex')]}];\n`);
+ const descriptor=join(root,'rust/crates/sop-world/src/models/',december?'rail_dec19_descriptor.rs':rail?'rail_markers_descriptor.rs':'metro_markers_descriptor.rs');writeFileSync(descriptor,`// Generated from original Source geometry and Canvas; AGPL-3.0 source remains in src/.\npub const CACHE_SHA256:[u8;32]=[${[...hash(cache)]}];\npub const PRINT_SHA256:[u8;32]=[${[...Buffer.from(printHash,'hex')]}];\n`);
  mkdirSync(join(root,'.codex-attachments/metro-markers-e0af0444'),{recursive:true});writeFileSync(join(root,'.codex-attachments/metro-markers-e0af0444/source-export.json'),JSON.stringify({...meta,cache_sha256:hex(cache),cache_bytes:cache.length,browser_version:browser.version(),gpu:false},null,2));
  console.log(JSON.stringify({output,bytes:cache.length,geometry_bytes:geometry.length,vertices:r.vertices,indices:r.indices,textures:r.textures.length,generic:r.generic.length,stations:r.detail.length,icons:r.icons.length,print_sha256:printHash,cache_sha256:hex(cache),gpu:false}));
 }finally{if(browser)await browser.close();}

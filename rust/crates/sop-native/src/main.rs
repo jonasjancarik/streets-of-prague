@@ -13146,7 +13146,11 @@ impl ApplicationHandler<Event> for App {
                 if let Some(result) = metro_source {
                     match result {
                         Ok(source) => self.metro = Some(native_metro::State::new(source)),
-                        Err(error) => self.metro_error = Some(error),
+                        Err(error) => {
+                            tracing::error!(%error, police = self.options.police,
+                                "Metro catalogue unavailable. Full police simulation requires metro preparation");
+                            self.metro_error = Some(error);
+                        }
                     }
                 }
 
@@ -14568,8 +14572,22 @@ impl ApplicationHandler<Event> for App {
                         fps,
                         gpu.renderer.world_triangles()
                     ));
+                    #[cfg(feature="rapier-physics")]
+                    let wait = self.physics.consumer_wait_reason(
+                        self.r2_prefix.is_some() || self.city_continuation.is_some()
+                            || self.contact_prefix.is_some() || self.tram_service.frame_pending()
+                    );
+                    #[cfg(not(feature="rapier-physics"))]
+                    let wait: Option<&str> = None;
                     tracing::info!(
                         frames = self.frames,
+                        scene = self.scene_epoch,
+                        simulation_s = self.game.elapsed,
+                        paused = self.game.paused,
+                        loading = self.menu_loading,
+                        pending_jobs = self.streaming.as_ref().map(|s| s.cache.counts().pending_jobs),
+                        graphics = self.graphics_settings.inputs().tier.as_str(),
+                        consumer_wait = wait,
                         fps,
                         triangles = gpu.renderer.world_triangles(),
                         "frame counters"
