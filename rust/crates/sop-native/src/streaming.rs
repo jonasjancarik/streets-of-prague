@@ -43,6 +43,7 @@ mod service_support;
 pub(crate) use service_support::ServicePages;
 mod cold_donors;
 mod returned_donors;
+mod scatter_handoff;
 
 // Initial resume also uses the menu writer. Its population and auto write
 // belong to the same unpublished scene, including its prepaid tile loans.
@@ -155,6 +156,7 @@ pub struct Streaming {
     constructor_tickets:[Option<Ticket>;CPU_WORLDS],
     constructor_required:bool,
     scatter_pending:bool,
+    scatter_window: Option<scatter_handoff::Handoff>,
     restore_handoff:Option<Instant>,
     load_now_target:Option<[f64;2]>,
     constructor_replacement: Option<sop_world::streaming::Replacement>,
@@ -446,6 +448,9 @@ impl Streaming {
         }
         if self.scatter_pending != scatter {
             self.scatter_pending = scatter;
+            if let Some(window) = &mut self.scatter_window {
+                *window = Default::default();
+            }
             self.last_demand = None;
         }
         if self.load_now_target!=load_now_target {
@@ -890,6 +895,8 @@ impl Streaming {
             constructor_tickets:[None;CPU_WORLDS],
             constructor_required:true,
             scatter_pending:false,
+            scatter_window: (std::env::var_os("SOP_SCATTER_WINDOW").as_deref()
+                == Some(std::ffi::OsStr::new("1"))).then(scatter_handoff::Handoff::default),
             restore_handoff:None,
             load_now_target:None,
             constructor_replacement:None,
@@ -1150,9 +1157,11 @@ impl Streaming {
             let pause_candidate=self.view_distance.yield_candidate(ticket.tile, now);
             let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
             // The simulation consumes a completed scatter choice on the next
-            // redraw. Keep its slot free for one turn so an unrelated build
+            // redraw. Keep its slot free for one turn (or the bounded trial) so an unrelated build
             // cannot occupy both source workers before the next choice.
-            if scatter_handoff && !constructor && !physics.is_some_and(|p|p.capture_required(ticket.tile)) {
+            if scatter_handoff && !constructor
+                && !physics.is_some_and(|p|p.capture_required(ticket.tile))
+            {
                 return false;
             }
             if !cold && !constructor
@@ -1536,8 +1545,12 @@ impl Streaming {
             || physics.as_deref().is_some_and(|p| p.awaiting_configuration()));
         let pending=self.constructor_source_pending();
         let constructor_changed=self.worker_pool.set_constructor(pending);
-        let scatter_handoff=constructor_changed && !pending && self.scatter_pending
+        let eligible_handoff=!pending && self.scatter_pending
             && self.constructor_source_bounds().is_some() && !cpu_needed;
+        let scatter_handoff = match &mut self.scatter_window {
+            Some(window) => window.hold(Instant::now(), constructor_changed, eligible_handoff),
+            None => constructor_changed && eligible_handoff,
+        };
         if self.worker_pool.set_phase(cpu_needed, bootstrap, busy)||constructor_changed {
             self.last_demand = None;
         }

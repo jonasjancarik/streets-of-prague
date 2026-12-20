@@ -16,6 +16,55 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R31 pedestrian handoff, 20 December
+
+Local Windows experiment. Keep R8 and R11 next to R31. play.cmd uses
+ordinary settings. Try-window.cmd sets SOP_SCATTER_WINDOW=1 for its child.
+Both use the same local R31 profile. Avoid switching during a session.
+
+At a pending-to-ready transition, give the next pedestrian choice up to
+150 ms to claim a worker. No sleep. Redraw and process existing work.
+Keep active constructor requests and physics captures eligible. Stop on
+physics CPU demand, scatter exit or a new pending request. Never refresh
+the timer on an unchanged ready frame. Default behavior retains the
+original one-dispatch handoff. No change to memory limits. Both standalone
+timer tests passed (check31.log).
+
+In R30, 7 and 6 CPU-only priority 1900 ground jobs fell outside recorded
+choice tiles during the first hold. These jobs accounted for 2.238 and
+1.905 s of worker time. Keep their demand intact. They can provide ground
+for other consumers. Timings can overlap. A rough diagonal path replay
+identified just one candidate build (62_62) across the available paths.
+Four choices per run had no matching path in the older fixture. Keep
+the existing coverage checks.
+
+Run r2-check/full26.mjs with version 31 and separate test profiles.
+report31r.cjs checks the completed runs. The first control full31off
+failed before boarding. Click 7 at (103,81) left ticket selection open,
+money unchanged. Destination was null at input 9. Process exited 0.
+Keep the failed capture and assertion. Retried with unchanged inputs.
+All four completed runs reached both stations, paid 46, walked over
+6.8 m and exited cleanly. GPU peak 2320 MiB. Same locked clear-weather
+DX12 route, fixed steps and real Rapier as R26. Times in seconds.
+
+| Run | Builds | Overlay jobs | Hold | Worker | Route | Total | Peak process MiB | Walk edges at 354 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| full31on | 43 | 5 | 22.521 | 21.115 | 62.391 | 118.944 | 4263 | 5095 |
+| full31off2 | 47 | 6 | 24.258 | 23.447 | 66.111 | 109.058 | 4143 | 5025 |
+| full31off3 | 45 | 6 | 22.575 | 22.470 | 56.743 | 102.136 | 4123 | 5095 |
+| full31on2 | 39 | 4 | 21.656 | 19.915 | 56.074 | 101.251 | 4103 | 3927 |
+
+Mean first wait was 22.09 s enabled vs 23.42 s disabled. Mean route
+was 59.23 vs 61.43 s but total including startup was 110.10 vs 105.60 s.
+The two runs with 5095 edges differed by only 54 ms in first wait.
+Do not infer a scheduling win. Investigate the 3927-edge cohort first.
+
+actors31.cjs aligns by tick, arrival count and occurrence within tick.
+At tick 425 repeated observations can differ even with equal arrivals.
+All shared ID snapshots agreed. First pair differed in poses and random
+state on 60/63 samples, reversed pair on 53/53 from tick 342. Controls
+differed on 61/64 from tick 363. Keep this trial disabled by default.
+
 ## R30 ground mesh seams, 20 December
 
 Local Windows trial. Use play.cmd with R8 and R11 alongside it. Keep
@@ -59,8 +108,8 @@ regression. No demonstrated live speedup. Keep R30 experimental.
 
 Pairing by walk count, full26off2 and full30a share 69 sampled ticks.
 IDs differ on four, poses on 66 and random state on 59. For full26off
-and full30b IDs match on all 69 but poses differ on 53 and random state
-on 40. Arrivals match on all shared ticks. The two R26 controls also
+and full30b IDs match on all 69 but poses differ on 52 and random state
+on 39. Arrivals match on all shared ticks. The two R26 controls also
 differ on 17 of 62 ID snapshots. Resolve publication order and replay
 before treating remote support as safe for normal play.
 
