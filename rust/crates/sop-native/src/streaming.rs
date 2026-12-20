@@ -1108,10 +1108,10 @@ impl Streaming {
         if !self.memory.below_targets(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()){return Ok(());}
         self.worker_pool.set_phase(false,true,false);
         self.restore_r1_worker();
-        self.dispatch_world_tiles(crate::native_traffic::population_point(game,None),Some(physics),runtime,proxy,0,true)
+        self.dispatch_world_tiles(crate::native_traffic::population_point(game,None),None,Some(physics),runtime,proxy,0,true)
     }
 
-    fn dispatch_world_tiles(&mut self,player:[f64;2],
+    fn dispatch_world_tiles(&mut self,player:[f64;2],destination:Option<([f64;2],f64)>,
         physics:Option<&crate::native_physics_main::State>,runtime:&tokio::runtime::Runtime,
         proxy:&EventLoopProxy<Event>,external:usize,cold:bool)->Result<()> {
         self.downloads.poll(&mut self.cache, Instant::now());
@@ -1243,7 +1243,12 @@ impl Streaming {
                 && source.inner.dynamic_country().is_none()
                 && self.cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none())
                 && self.memory.collision_lookahead().is_some_and(|radius|
-                    worker_pool::near_source(player,centre,index.tile,radius))
+                    worker_pool::near_source(player,centre,index.tile,radius)
+                    // Placement requests precede the wider startup cohort.
+                    // Keep the live view and cap speculative collision work
+                    // at the smaller of the placement and accepted view radii.
+                    || destination.is_some_and(|(point, limit)|
+                        worker_pool::near_source(point,centre,index.tile,radius.min(limit))))
                 && prepared.as_mut().is_some_and(|(_,permit,budget)|
                     worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget()));
             let worker_budget=prepared.as_ref().map_or(worker_budget,|(_,_,budget)|*budget);
@@ -1924,7 +1929,7 @@ impl Streaming {
             self.start_static_tram_jobs(renderer, runtime, proxy, external, Some(ticket))?;
             external += self.tram_rails.pending_jobs() + self.tram_bed.pending_jobs();
         }
-        self.dispatch_world_tiles(point,physics.as_deref(),runtime,proxy,external,false)?;
+        self.dispatch_world_tiles(point,load_target,physics.as_deref(),runtime,proxy,external,false)?;
         drop(request_phase);
         let projection_phase = phase("world_projection");
         let _project_jobs=phase("project_jobs");

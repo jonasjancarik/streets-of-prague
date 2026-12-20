@@ -10,6 +10,11 @@
   clock and consumer_wait with frame intervals when investigating a freeze.
 - [x] R3 shows tile progress when loading a distant save. See the two
   Wilsonova trials in docs/rust-dec19-integration.md.
+- [x] Measure early collision preparation at Wilsonova. R4 warmed the four
+  placement tiles and avoided the second 60_61 IPR fetch. Total load time
+  remains variable. See docs/rust-dec19-integration.md for all six trials.
+- [ ] Trace the second 60_62 fetch and the wait before scene 2 appears.
+  Compare time through step 60 and actual walking input with R3.
 - [ ] Shorten the wait for movement after loading Wilsonova. Compare
   simulation_s against consumer_wait for parking, crowd placement and
   r1_source_or_bin. Rendering keeps running during these waits. Measure

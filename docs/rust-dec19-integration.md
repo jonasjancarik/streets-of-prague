@@ -16,6 +16,36 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R4 experimental Windows preview, 20 December
+
+Run play.cmd in the R4 folder for a separate local profile. Keep R3 as
+the reference build. R4 prepares collision data during existing tile builds
+within the placement radius, capped by the active view and existing worker
+credit. It also retains the live player lookahead. Cold startup is unchanged.
+
+Repeated the R3 Wilsonova test with the same hand save and launch flags.
+Times in seconds from the last scene frame before the loading page. The last
+column measures only the delay from the first new scene frame to physics.
+Each row uses the first displayed frame reporting that physics sequence.
+No player input was injected to measure control response.
+
+| Trace | Scene 2 | Step 1 | Step 60 | Scene to step 1 |
+| --- | ---: | ---: | ---: | ---: |
+| R3 progress1 | 13.62 | 20.77 | 24.33 | 7.15 |
+| R3 progress2 | 10.87 | 15.33 | 21.84 | 4.46 |
+| Wider trial dest1 | 15.15 | 20.99 | 24.24 | 5.84 |
+| Wider trial dest2 | 11.11 | 16.06 | 22.46 | 4.95 |
+| R4 place1 | 13.06 | 17.01 | 23.06 | 3.94 |
+| R4 place2 | 18.02 | 22.17 | 24.51 | 4.15 |
+
+The wider trial missed the first two requests. R4 warmed all four nearby
+tiles in both trials. The repeat IPR fetch for 60_61 disappeared, while
+60_62 was fetched again. Both saves resumed and exited normally. The two
+R4 runs had shorter waits after scene change but longer overall times to
+step 60 on average. No overall speedup established. Keep investigating
+the scene change delay and the crowd placement wait after step 1.
+Local evidence lives in .codex-attachments/r2-check under each trace name.
+
 ## R3 cross-town save loading, 20 December
 
 Run play.cmd from the R3 folder. This preview starts with a separate profile.
