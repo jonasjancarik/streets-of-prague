@@ -64,6 +64,10 @@
   measure safe promotion under the existing memory budget.
 - [ ] Plan 043 later stages. Evaluate offline city data, journey streaming,
   visibility and steady frame costs in order with matched route replays.
+- [x] Replay the S9 and C transfer at matched ticks. See R21 for the 65
+  tile replay and the rejected eviction trial.
+- [ ] Isolate the first pose and draw difference between unchanged R20
+  train controls after the hold clears at 78,290 draws.
 - [ ] Replay the train transfer with per-query support costs and placement
   equivalence checks. Keep this separate from the Wilsonova save timings.
 - [ ] Investigate the cycle pose error after diagnostic relocation.

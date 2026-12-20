@@ -16,6 +16,89 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R21 train and metro placement, 20 December
+
+Keep R20 for play. R21 was an eviction experiment only. Its isolated
+patch, binaries, r21test-build.log and r21test-b-build.log remain in
+r2-check. The first new test expected a renewal on zero overage. That
+is a no-op. After correcting that expectation all 17 residency tests
+passed. Reverted the trial because the following runs do not establish
+gameplay equivalence or a reduction in duplicate work.
+
+### Route
+
+rail21.mjs used the R1222 railowners inputs with the December R20
+launcher banks, fresh profiles, DX12 scripted 960 × 640, muted, fixed
+clock 1796731200000, real Rapier and the shared game lock. rail20a took
+24.020 s from the first blocked pedestrian choice at step 330 to clear.
+45 tile builds covered 42 IDs. Rebuilding 58_64, 65_52 and 68_55 cost
+1.287 s of worker time. The first had become an optional camera page.
+The latter two were idle CPU worlds dropped during pressure relief.
+The trial released the largest idle rows first within each existing
+priority group, preserving funded demand and the same memory limits.
+
+The original input replay spent unequal numbers of simulation ticks
+waiting at each transfer. Only use aligned21.mjs for the paired route.
+It replaces the long idle batches with waits through tick 425 and 1020.
+Use that script as the record of actual waits. The numbered input files
+show the original actions before substitution. Both versions ran S9
+from Praha-Vršovice to Praha hlavní nádraží and C to Muzeum. All fixed
+runs reached both stations, then walked 6.90 m through tick 1214 with
+9954 left. The old beta station endpoint differs from this survey.
+
+| Run | Tick 330 hold s | Tile builds | Retried builds | Prior prepared hits | Process peak MiB | Full run s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| aligned20a | 23.757 | 46 | 2 | 2 | 4218 | 114.837 |
+| aligned21a | 21.742 | 42 | 2 | 6 | 4156 | 99.660 |
+| aligned20b | 24.594 | 44 | 3 | 6 | 4160 | 111.829 |
+
+GPU allocator peak 2320 MiB for all three. No dropped frames in the
+trace recorder. railreport3.mjs uses the native clock and first people
+request after reaching step 330. Do not mix wall and native clock origins.
+The 4096 startup spans cover the first hold only. The table counts jobs
+starting in that interval with 20 ms lead time. Full run includes probes,
+captures and shutdown. Timing is not a promotion or qualification gate.
+
+See rail21-results.txt, rail21-actors.txt and rail21-control.txt.
+The 144 poses, IDs and random streams matched at boarding. All three
+finished the hold at 78,290 draws. R21 and the first control agreed at
+342, 343 and 354, then differed at 363. At draw 84,735 the recorded
+retry edge differed with navigation revision 117 vs 118. The unchanged
+controls already differed at 342. At both arrivals all runs agreed on
+271 and 495 identities respectively but poses and draws differed.
+Tile completion order, donor availability and held choices varied.
+Do not attribute the timing difference to eviction policy.
+
+### Support work and promotion
+
+Run scripts/rust-placement-paths.mjs --transfer MAP with the three
+aligned trace.json files in control A, control B, trial order. Pass
+rail21paths.json to placement_support after --landmarks PUBLIC
+--furniture --paths, followed by the unique missing IDs. All 117 live
+owned edges reconstructed, including indoor and new actor requests.
+13 retired or unowned choices were explicitly excluded. Legacy output
+remained byte identical across the previous nine captures.
+
+rail21compare.txt counted 152 requested path/tile pairs on 65 tiles.
+142 contained a probe. 188,614 sampled positions included 629 fence hits.
+All 65 compared without fallback, including 7,779 removal cases. The
+full and support builds totaled 26.974 and 19.672 seconds before input
+and digest costs. rail21extra.txt checks the four remaining worker tiles
+separately. This is offline probe coverage, not exact live call replay.
+
+rail21-candidates.cjs joins CPU-only loading samples to actual constructor
+dispatches by generation, excluding warm jobs and physics captures.
+Six of 21 distinct candidates in control A and seven of 20 in B later
+showed coarse or fine imagery. For a first trial restrict to tiles outside
+the three-tile camera ring around destination 60_62 in both axes combined
+(Chebyshev distance greater than three). Of those with actual builds,
+15 dispatches in A and 14 in B had no later sampled image demand. Their
+offline build sums were 8.203 vs 5.792 s and 7.248 vs 5.098 s respectively.
+This screen cannot authorize publication. Check other claimants at
+dispatch and completion, retain support separately and require full
+promotion for any new visual or physics demand. Verify later loads,
+stale jobs and cancellation before enabling the shortcut.
+
 ## R20 land-use meshes, 20 December
 
 The land family now emits upward normals directly, avoiding a normalized
