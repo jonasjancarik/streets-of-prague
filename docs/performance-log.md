@@ -2630,7 +2630,13 @@ now, 2.9 s before.
 | M5, headless Chrome (median of 3, ABBAAB) | 15.2 s | 12.4 s |
 | Pixel 5, cooled to 30 °C before each (3 each, ABBAAB) | 48.5 s | 41.7 s |
 
-The rest of the gap to v0.14.0 (about 1.15× on the M5, 3–17 December) is not yet
-found. The phone's lower frame rate since then (28–29 fps against 22–28 fps at
+The rest of the gap to v0.14.0 has no single cause. Paired against v0.14.0 (five
+loads each, M5), loading was 1.02–1.03× up to 12 December and 1.07–1.17× at every
+point sampled from 15 to 17 December, with single readings of 1.23× and 1.30×: it
+creeps up over the lane, stop-line and tram-stop paint and the tram islands, and a
+bisect over it ends on noise. Neither the tile workers' total time (each job timed
+from the page) nor the main thread's profile while loading grew with it; the main
+thread sat idle longer, and the pipeline count after loading depends on when it is
+read (116 or 132 for the same commit), so it can't settle it either. The phone's lower frame rate since then (28–29 fps against 22–28 fps at
 Medium, with worse slowest frames) is a separate question: this work is in the
 tile worker, not in the frame.
