@@ -82,6 +82,20 @@ pub struct Polyline {
     angs: Vec<f64>,
     length: f64,
 }
+impl crate::walk_geometry::Key<'_> {
+    /// Local, trusted offline experiment. A miss or invalid record uses
+    /// Polyline::new at the caller. Never creates a graph or support receipt.
+    pub fn decode_path(&self, bytes: &[u8]) -> Option<Polyline> {
+        let samples = self.decode(bytes)?;
+        Some(Polyline {
+            pts: self.pts.to_vec(),
+            cum: samples.cum,
+            angs: samples.angs,
+            length: samples.length,
+        })
+    }
+}
+
 impl Polyline {
     pub fn new(pts: Vec<Point>) -> Result<Self, NetworkError> {
         if pts.len() < 2 || pts.iter().flatten().any(|x| !x.is_finite()) {

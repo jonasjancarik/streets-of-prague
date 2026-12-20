@@ -16,6 +16,36 @@ This is a city preview. The release and qualification criteria still apply.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+## R33 offline walking paths, 20 December
+
+TypeScript network.ts WalkGraph.add appends unseen edges in input order.
+people.ts anywhere subtracts lengths in that order. Keep Rust insertion
+order too. The R32 ID sort would change the selected edge.
+
+The release walk_geometry example now accepts MAP EDGES --bench.
+For the 47 World tiles in short32a at navigation revision 115, collect
+unique walk records by ID, excluding trunk, primary, motorway and their
+links. Use id, width and pts. r2-check/r33set0.json and r33set1.json
+split these 5025 records at 2513 to respect the example input limit.
+Each run verified ownership, source coordinates, width and dependency
+revisions against the R8 survey. A decoded Polyline matched fresh length,
+retained size and all 49497 sampled positions and headings bit for bit.
+The release invalidation test passed including repeated vertices, stale
+neighbors, corruption, truncation and changed width.
+
+Both batches used 50 passes in each direction per mode. Time is ns per
+edge, including allocation and drop, excluding file reads and validation
+against the independent builder. The pair of banks took 1031122 bytes.
+
+| Batch | Fresh | Decode with key ready | Build key and decode |
+| --- | --- | --- | --- |
+| 0 | 118.8 / 115.7 | 280.0 / 277.7 | 803.4 / 797.4 |
+| 1 | 119.7 / 121.2 | 297.2 / 292.0 | 541.2 / 529.2 |
+
+A fresh build of every path costs about 0.60 ms vs 1.44 ms with preloaded
+keyed records and 3.36 ms including keys. No runtime bank enabled. The
+large cost remains World preparation. See r33bench0.log and r33bench1.log.
+
 ## R32 transfer graph reconstruction, 20 December
 
 Diagnostic build only. Use R31 for play. R32 adds a debug event on the

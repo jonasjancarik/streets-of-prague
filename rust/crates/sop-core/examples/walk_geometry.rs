@@ -1,4 +1,6 @@
 //! cargo run -p sop-core --example walk_geometry -- MAP rail21paths.json CACHE
+//! Or MAP EDGES --bench with 1..=4096 unique survey rows (id, pts, width).
+//! The benchmark uses memory only. It never writes to the survey or cache.
 //! Use a dedicated scratch directory. Re-run to check warm reuse. Inputs are
 //! trusted local survey fixtures. Cache reads are limited even on corrupt files.
 use serde::Deserialize;
@@ -65,6 +67,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let index: Index = serde_json::from_slice(&read(&map.join("index.json"), 64 << 20)?)?;
     let grid = Grid { origin: index.origin, tile: index.tile };
+    if cache.as_os_str() == "--bench" {
+        return benchmark(map, paths, grid);
+    }
     let requests: Vec<Request> = serde_json::from_slice(&read(paths, 8 << 20)?)?;
     assert!((1..=4096).contains(&requests.len()));
     let mut groups = BTreeMap::<&str, Vec<&Request>>::new();
@@ -134,5 +139,76 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("requests={} edges={} tiles={} rebuilt={rebuilt} reused={} bytes={total}",
         requests.len(), groups.len(), revisions.len(), groups.len() - rebuilt);
+    Ok(())
+}
+// Measure a preloaded bank with and without key construction. Keep survey
+// reads, byte generation and exact checks outside the timed loops.
+fn benchmark(map: &Path, cohort: &Path, grid: Grid) -> Result<(), Box<dyn std::error::Error>> {
+    use std::{hint::black_box, time::Instant};
+
+    let edges: Vec<Edge> = serde_json::from_slice(&read(cohort, 8 << 20)?)?;
+    assert!((1..=4096).contains(&edges.len()));
+    let mut revisions = BTreeMap::new();
+    let mut by_id = BTreeMap::new();
+    for edge in &edges {
+        assert!(by_id.insert(edge.id.as_str(), edge).is_none());
+        for tile in edge.source(grid).tiles().ok_or("unsupported path")? {
+            revisions.insert(tile, 0);
+        }
+    }
+    let mut found = BTreeSet::new();
+    for (&[x, y], revision) in &mut revisions {
+        let bytes = read(&map.join(format!("tiles/{x}_{y}.json")), 64 << 20)?;
+        *revision = fingerprint(&bytes);
+        let survey: Survey = serde_json::from_slice(&bytes)?;
+        for actual in survey.walk {
+            if let Some(edge) = by_id.get(actual.id.as_str()) {
+                actual.check(edge);
+                if actual.source(grid).tiles().unwrap().contains(&[x, y]) {
+                    found.insert(actual.id);
+                }
+            }
+        }
+    }
+    assert_eq!(found.len(), edges.len());
+    let revision = |t| revisions.get(&t).copied();
+    let mut records = Vec::new();
+    let mut total = 0;
+    let mut stations = 0;
+    for edge in &edges {
+        let key = edge.source(grid).key(revision).unwrap();
+        let bytes = key.build().unwrap();
+        let path = key.decode_path(&bytes).unwrap();
+        let reference = Polyline::new(edge.pts.clone())?;
+        assert_eq!(path.retained_bytes(), reference.retained_bytes());
+        assert_eq!(path.length().to_bits(), reference.length().to_bits());
+        let count = 2.max((path.length() / 3.).round() as usize + 1);
+        for i in 0..count {
+            let at = path.length() * i as f64 / (count - 1) as f64;
+            let position = |p: &Polyline| {
+                let v = p.at(at);
+                [v.x, v.y, v.ang].map(f64::to_bits)
+            };
+            assert_eq!(position(&path), position(&reference));
+        }
+        stations += count;
+        total += bytes.len();
+        records.push((key, bytes));
+    }
+    println!("edges={} dependencies={} stations={stations} bytes={total}", edges.len(), revisions.len());
+    for mode in ["build", "decode", "key+decode", "key+decode", "decode", "build"] {
+        let start = Instant::now();
+        for _ in 0..50 {
+            for (edge, (key, bytes)) in edges.iter().zip(&records) {
+                let p = match mode {
+                    "build" => Polyline::new(black_box(&edge.pts).clone())?,
+                    "decode" => key.decode_path(black_box(bytes)).unwrap(),
+                    _ => edge.source(grid).key(revision).unwrap().decode_path(black_box(bytes)).unwrap(),
+                };
+                black_box(p);
+            }
+        }
+        println!("{mode} ns/edge={:.1}", start.elapsed().as_nanos() as f64 / (50 * edges.len()) as f64);
+    }
     Ok(())
 }

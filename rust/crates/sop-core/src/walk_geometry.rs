@@ -90,7 +90,7 @@ impl<'a> Source<'a> {
 pub struct Key<'a> {
     prefix: Vec<u8>,
     tiles: Vec<Tile>,
-    pts: &'a [Point],
+    pub(crate) pts: &'a [Point],
 }
 
 pub struct Samples {
@@ -159,12 +159,21 @@ mod tests {
         assert_eq!(key.dependencies(), &[[0, 0], [1, 0]]);
         let mut bytes = key.build().unwrap();
         assert_eq!(key.decode(&bytes).unwrap().cum, [0., 0., 70.]);
+        let path = key.decode_path(&bytes).unwrap();
+        let original = Polyline::new(edge.pts.to_vec()).unwrap();
+        for station in [-1., 0., 0.01, 35., 70., 71.] {
+            let at = |p: &Polyline| {
+                let v = p.at(station);
+                [v.x, v.y, v.ang].map(f64::to_bits)
+            };
+            assert_eq!(at(&path), at(&original));
+        }
         for i in 0..bytes.len() {
-            assert!(key.decode(&bytes[..i]).is_none());
+            assert!(key.decode_path(&bytes[..i]).is_none());
         }
         for x in 0..3 {
             let changed = edge.key(|t| Some(if t == [x, 0] { 2 } else { 1 })).unwrap();
-            assert_eq!(changed.decode(&bytes).is_some(), x == 2);
+            assert_eq!(changed.decode_path(&bytes).is_some(), x == 2);
         }
         assert!(edge.key(|_| None).is_none());
         let i = bytes.len() - 9;
