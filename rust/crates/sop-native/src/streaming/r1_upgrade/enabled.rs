@@ -907,6 +907,16 @@ impl Streaming {
             if let Some(actual)=handoff {
                 ensure!(candidate._permit.bytes().checked_sub(candidate.tile.cpu_budget_bytes)==Some(actual.bytes())&&self.cache.owns_temporary_cpu(&candidate._permit),"R1 same-cache post-publication worker handoff changed");
             }
+            // A CPU-only upgrade used to destroy the clean placement input.
+            // Reuse is optional and cannot take credit reserved for the Scene.
+            let keep_header = if !render && !pending.key.scene && !pending.key.capture
+                && returned_donors::people() && !self.memory.pressure() && self.donor_room()
+            {
+                self.returned.replacement_header(&self.cache, old).filter(|header| {
+                    let bytes = self.cache.resident(old.tile).unwrap().cpu_bytes.saturating_add(*header);
+                    self.memory.companion_fits(self.cache.counts(), bytes)
+                })
+            } else { None };
             let page = if render{Some(renderer.prepare_tile_replacement(old, next, normal, typed)?)}else{None};
             let mut cache = self.cache.prepare_reserved_replacement(
                 &pending.key.replacement,
@@ -932,7 +942,14 @@ impl Streaming {
                 let retired=cache.publish_retiring_gpu(candidate.tile);
                 let cpu=pending.retirement_cpu.take().expect("charged replacement retirement CPU prepaid");
                 retire_after_submission(renderer,retired,cpu);
-            }else{cache.publish(candidate.tile);}
+            } else if let Some(header) = keep_header {
+                let saved = cache.publish_saving_cpu(candidate.tile, header,
+                    2 * sop_world::tile_job::physics_budget::WORKER_BYTES);
+                if let Some((payload, credit)) = saved {
+                    tracing::debug!(target:"sop_native::scatter", ?old, ?next, "placement upgrade handoff");
+                    self.returned.replaced(&self.cache, old, payload, credit);
+                }
+            } else { cache.publish(candidate.tile); }
             for ticket in &mut self.constructor_tickets {
                 if *ticket == Some(old) { *ticket = Some(next); }
             }

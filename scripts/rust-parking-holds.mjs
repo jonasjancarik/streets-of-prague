@@ -56,7 +56,30 @@ export function breakdown(trace, transitions, epoch) {
   }
   const held = waits.reduce((sum,w) => sum + w.ms, 0);
   assert(Math.abs(held - Object.values(totals).reduce((a,b) => a+b, 0)) < 1e-4);
-  return {held, totals, waits: waits.sort((a,b) => b.ms-a.ms)};
+  // A new consumer may take the same step after a few redraws without
+  // a hold flag. Report a conservative observed interval, separate from
+  // charged hold time. Do not bridge a step change or a scene change.
+  const stalledSteps = [];
+  for (let i = 0; i < frames.length;) {
+    const start = frames[i], step = start.physics_step;
+    let heldFrames = 0, spans = 0, previous = false;
+    do {
+      const current = Boolean(frames[i].fixed_step_held);
+      if (current) {
+        heldFrames++;
+        if (!previous) spans++;
+      }
+      previous = current;
+      i++;
+    } while (i < frames.length && frames[i].physics_step === step);
+    if (!heldFrames || !Number.isSafeInteger(step)) continue;
+    const end = frames[i-1];
+    const observedMs = end.at_ms - start.at_ms;
+    assert(Number.isFinite(observedMs) && observedMs >= 0);
+    stalledSteps.push({step, first:start.frame, last:end.frame, observedMs, heldFrames, spans});
+  }
+  stalledSteps.sort((a,b) => b.observedMs-a.observedMs);
+  return {held, totals, stalledSteps, waits: waits.sort((a,b) => b.ms-a.ms)};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -66,8 +89,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       .filter(s => s.includes('r2_parking_transition')).map(s => JSON.parse(s).fields)
       .filter(t => t.message === 'r2_parking_transition');
     const epoch = trace.frames.at(-1).scene_epoch;
-    const {held, totals, waits} = breakdown(trace, transitions, epoch);
-    console.log(JSON.stringify({dir, held, totals, worst: waits.slice(0,3)}, (_,v) =>
+    const {held, totals, waits, stalledSteps} = breakdown(trace, transitions, epoch);
+    console.log(JSON.stringify({dir, held, totals, worst: waits.slice(0,3), longestUnchanged: stalledSteps.slice(0,3)}, (_,v) =>
       typeof v === 'number' ? Math.round(v) : v));
   }
 }

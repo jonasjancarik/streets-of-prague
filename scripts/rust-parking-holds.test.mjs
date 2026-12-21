@@ -31,3 +31,17 @@ test('reject incomplete frame, transition and placement histories', () => {
     assert.throws(()=>breakdown(...args));
   }
 });
+
+test('count redraws between holds on one step separately from held time', () => {
+  const args = fixture();
+  const frames = args[0].frames;
+  frames[4].at_ms = 80;
+  const {held, waits, stalledSteps} = breakdown(...args);
+  assert.equal(held, 40);
+  assert.equal(waits.length, 2);
+  assert.deepEqual(stalledSteps, [
+    {step:1, first:0, last:4, observedMs:70, heldFrames:4, spans:2}
+  ]);
+  frames[3].physics_step = 2;
+  assert.deepEqual(breakdown(...args).stalledSteps.map(x=>x.observedMs), [20, 0]);
+});

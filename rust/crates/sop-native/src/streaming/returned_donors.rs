@@ -92,6 +92,39 @@ impl Returns {
             }
         }
     }
+    // Only the original uncaptured CPU preparation can enter the bank.
+    // The replacement can contain mutable Scene or neighbour state.
+    pub(super) fn replacement_header(&self, cache: &Cache<PreparedTile>, old: Ticket) -> Option<usize> {
+        if !people() || !self.origin.iter().flatten().any(|&(t, _)| t == old) {
+            return None;
+        }
+        let row = cache.resident(old.tile)?;
+        if row.ticket != old || row.gpu_requested() || row.gpu_bytes != 0
+            || row.cpu_rejection.is_some() || row.error.is_some()
+            || row.cpu_bytes.checked_add(size_of::<Saved>())? > limit()
+        {
+            return None;
+        }
+        Some(size_of::<Saved>())
+    }
+
+    pub(super) fn replaced(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        ticket: Ticket,
+        payload: PreparedTile,
+        credit: TemporaryCpu,
+    ) {
+        let Some(slot) = self.origin.iter_mut().find(|o| o.is_some_and(|(t, _)| t == ticket)) else {
+            return;
+        };
+        let Some((_, profile)) = slot.take() else { return };
+        if !cache.owns_temporary_cpu(&credit) || cache.cpu_headroom() < 2 * WORKER_BYTES {
+            return;
+        }
+        self.save(ticket, profile, payload, credit, Instant::now());
+    }
+
     pub(super) fn retire(
         &mut self,
         cache: &Cache<PreparedTile>,
@@ -113,10 +146,30 @@ impl Returns {
             return;
         }
         let Some(payload) = row.payload else { return };
-        if !clean(&payload)
+        let Some(bytes) = row.cpu_bytes.checked_add(size_of::<Saved>()) else {
+            return;
+        };
+        if bytes > limit() { return; }
+        let Some(credit) = cache.reserve_background_cpu(bytes, 2 * WORKER_BYTES) else {
+            return;
+        };
+        self.save(ticket, profile, payload, credit, now);
+    }
+
+    fn save(
+        &mut self,
+        ticket: Ticket,
+        profile: Profile,
+        payload: PreparedTile,
+        credit: TemporaryCpu,
+        now: Instant,
+    ) {
+        let bytes = credit.bytes();
+        let cap = limit();
+        if bytes > cap || !clean(&payload)
             || payload.deferred_land.is_some()
             || !matches!(&payload.physics, Ok(None))
-            || payload.cpu_budget_bytes > row.cpu_bytes
+            || payload.cpu_budget_bytes.checked_add(size_of::<Saved>()).is_none_or(|n| n > bytes)
             || !payload
                 .world
                 .tiles
@@ -125,12 +178,9 @@ impl Returns {
         {
             return;
         }
-        let Some(bytes) = row.cpu_bytes.checked_add(size_of::<Saved>()) else {
-            return;
-        };
-        let cap = limit();
-        if bytes > cap || cache.cpu_headroom() < 2 * WORKER_BYTES + bytes {
-            return;
+        // Never keep two reusable preparations for one map tile.
+        for slot in &mut self.saved {
+            if slot.as_ref().is_some_and(|p| p.tile == ticket.tile) { *slot = None; }
         }
         while self
             .saved
@@ -152,9 +202,6 @@ impl Returns {
             *old = None;
         }
         let Some(slot) = self.saved.iter_mut().find(|s| s.is_none()) else {
-            return;
-        };
-        let Some(credit) = cache.reserve_temporary_cpu(bytes) else {
             return;
         };
         tracing::debug!(target:"sop_native::scatter",?ticket,bytes,"returned tile preparation");

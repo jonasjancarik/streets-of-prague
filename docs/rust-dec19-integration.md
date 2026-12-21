@@ -4,6 +4,35 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R100 retired CPU preparation and unchanged simulation steps
+
+pair99reuse upgraded 64_65, 64_66 and 65_65 during/after the first
+762 m retry. Their original tickets bypassed ordinary retirement.
+R100 lets the existing opt-in people bank retain a clean, CPU-only
+preparation on non-Scene upgrade with separate credit, while keeping
+the current live tile on the normal publication path. No larger bank.
+Nine replacement tests, 41 native tests and three analysis tests passed.
+
+pair100reuse and pair100breuse reused four and five such preparations.
+On the first drive all four tiles on the second 762 m request were reused
+(35 ms vs 1425 ms initially). That included ordinary retirements. The
+new handoff specifically recovered 64_66 ticket 179 as 195. The repeat
+still had a 1.44 s request on the same street. Drives took 94.323 and
+98.579 s. mixed100reuse took 91.468 s with 24.206 s held but did not
+reuse any of the three upgrade returns. No overall speedup established.
+
+The separate longestUnchanged metric uses first and last observed time
+on one physics step including unheld redraws between holds. On mixed100reuse
+step 2392 a 1126 ms crowd hold and 972 ms parking hold with intervening
+redraws left the simulation unchanged for at least 2181 ms. Retain the
+existing contiguous waits and their original attribution.
+
+Do not recommend the R100 mixed trial. mixed100breuse failed the 90 s
+driver deadline after step 3093. The simulation stayed at 3095 waiting
+on actual_medical_source_prefix. Ticket generations cycled on tile 59_67
+at the edge of the view. Preserve timeline.jsonl, run.log and last.json.
+Stop cache tuning and address ambient waits directly.
+
 ## R99 Wilsonova paired work and repeat costs
 
 R98 step 2393 needed 60_61 and 61_61, then 59_60 and 60_60. The last
