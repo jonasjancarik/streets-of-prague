@@ -4,6 +4,42 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R110 Windows worker scheduling experiment
+
+Keep R108 recommended. During ordinary driving avoid filling both city
+slots with optional scenery. Allow a required direct Rapier cook to take
+a fresh, separately charged pin alongside one uncancelled, current loading
+ticket. Require a second slot, two maximum reservations of headroom and
+a whole worker below the current target. Retain the single pending cook,
+epoch and completion checks. No change to physical readiness. 116 focused
+tests passed, including stale ticket, slot count and memory checks.
+
+Three completed High Wilsonova runs out of four attempts. slots110b
+ended at 662 m with contact against car slot 7 and failed the unchanged
+distance check. Preserved last state, inputs, trace and failure. Completed
+runs used 3/3/4 concurrent cook starts. Median longest step fell from
+R109 583 to 306 ms (R108 389). Total held median 1.819 vs 1.898 and
+1.675 respectively. Median elapsed 66.519 vs 66.651 and 65.489 s.
+Individual longest steps 363/129/306 ms. No sampled mandatory rebuilds
+on these runs. Peak sampled CPU 3276 MiB, GPU 1471 MiB. Confirm had
+a wanted star. Reviewed overhead, cockpit and chase endpoint captures.
+
+Pobřežní shifted110 completed in 128.091 s, 2.122 s held vs R109
+2.332 and R108 4.014. One run each, variable traffic and step counts.
+63_67 first sampled loading near (-2018,2981), about 830 m to its
+closest boundary. Rebuilding it at step 6884 accounted for most of
+the 539 ms worst pause. At 3072 MiB CPU, limited110 completed in
+74.712 s with 2871 MiB sampled peak but had zero concurrent cook
+starts, 13 mandatory rebuilds and 9.289 s held vs 8.048 and 7.894.
+Separate optional pairing from direct admission in further comparisons.
+No sampled lamp loss or pedestrian holds on the five completed drives.
+
+Local docs/evidence/r110 includes measurements110.json and costs110.json.
+Excluding held frames, normal Wilsonova p95 CPU work 14.17–14.30 ms,
+simulation 6.65–6.73 ms, submit 3.58–3.74 ms and street sweep
+1.64–1.66 ms. Timers overlap. Submit measures CPU time, not GPU duration.
+Frame p95 above 24 ms still misses the 60 Hz target. Windows only.
+
 ## R109 Windows experiment
 
 Keep R108 as the recommended preview. On fixed High the initial support

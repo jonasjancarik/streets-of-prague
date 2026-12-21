@@ -1286,6 +1286,13 @@ impl Streaming {
             if reserved!=0 {
                 if reserved!=1 || !pairable || !self.memory.companion_fits(cache.counts(),worker_budget.bytes()) {return false;}
                 let (prior,first,budget)=permits[0].as_ref().expect("first admitted source loan");
+                // Do not fill both slots with optional scenery during a drive.
+                // A required companion can still take its ordinary turn.
+                if driving && [*prior,ticket].into_iter().all(|t|
+                    !self.required_gpu.protected(t) && cache.resident(t.tile)
+                        .is_some_and(|r|!r.cpu_required() && !r.required())) {
+                    return false;
+                }
                 if allow_gap && [*prior,ticket].into_iter().all(|t|
                     !self.required_gpu.protected(t) && cache.resident(t.tile)
                         .is_some_and(|r|r.cpu_required() && !r.gpu_requested()))
@@ -2238,7 +2245,15 @@ impl Streaming {
                     && worker_pool::companion_cook(&self.cache,self.memory.collision_cpu_target(),other));
                 // Keep the replacement's worker loan exclusive even while
                 // its CPU task is finished and the upload is still pending.
-                if let Some(span) = beside_visual {
+                let beside_city = game.driving && load_target.is_none()
+                    && self.constructor_source_bounds().is_none() && !self.scatter_pending
+                    && !self.upgrades.active() && !self.r1_worker_lent()
+                    && self.physics_jobs.len() == 1
+                    && self.physics_jobs.iter().any(|(ticket, cancel)|
+                        !cancel.load(std::sync::atomic::Ordering::Acquire)
+                        && worker_pool::city_companion(&self.cache, *ticket,
+                            self.memory.collision_cpu_target(), other));
+                if let Some(span) = beside_visual.or_else(|| beside_city.then_some("collision_beside_city")) {
                     let work=p.plan_stream_cook(&self.cache,true,None)?;
                     if work.is_some(){self.source.trace.span(span,Instant::now(),None);}
                     work

@@ -125,6 +125,22 @@ pub(super) fn companion_cook<T>(cache:&Cache<T>, target:usize, other:usize)->boo
         && used.saturating_add(PHYSICS_BYTES)<=target
 }
 
+/// A single in-flight city build has its own paid permit. The direct
+/// physics cook must take a fresh pin, never borrow the city's credit.
+#[cfg(feature="rapier-physics")]
+pub(super) fn city_companion<T>(
+    cache: &Cache<T>,
+    ticket: sop_world::streaming::Ticket,
+    target: usize,
+    other: usize,
+) -> bool {
+    companion_cook(cache, target, other)
+        && cache.resident(ticket.tile).is_some_and(|r| {
+            r.ticket == ticket && r.readiness == sop_world::streaming::Readiness::Loading
+                && r.cpu_rejection.is_none()
+        })
+}
+
 /// A second ordinary cook owns its entire reservation. Keep two maximum
 /// recipes free for publication overlap and the next required physics job.
 pub(crate) fn reserve_companion<T>(
@@ -494,6 +510,35 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    fn direct_cook_requires_a_live_city_job_and_spare_capacity() {
+        let cap = PHYSICS_BYTES * 3;
+        for jobs in [1, 2] {
+            let mut cache = Cache::new(Budget {tiles:2, jobs, cpu_bytes:cap, gpu_bytes:1}).unwrap();
+            let demand = Demand { tile:TileId(55,57), priority:0, required:false,
+                cpu_required:false, gpu_requested:true };
+            cache.reconcile([demand]).unwrap();
+            let old = cache.requests()[0];
+            let city = cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
+            assert_eq!(city_companion(&cache, old, cap, 1), jobs == 2);
+            assert!(!city_companion(&cache, old, cap, 2));
+            assert!(!city_companion(&cache, old, 0, 1));
+            let extra = cache.reserve_temporary_cpu(1).unwrap();
+            assert!(!city_companion(&cache, old, cap, 1));
+            drop(extra);
+            assert!(cache.finish(old, Ok(((), 32))));
+            drop(city);
+            assert!(!city_companion(&cache, old, cap, 1));
+            cache.reconcile([]).unwrap();
+            cache.reconcile([demand]).unwrap();
+            let current = cache.requests()[0];
+            assert_ne!(old, current);
+            assert!(!city_companion(&cache, old, cap, 1));
+            assert_eq!(city_companion(&cache, current, cap, 1), jobs == 2);
+        }
+    }
+
     #[cfg(feature="rapier-physics")]
     #[test]
     fn visual_replacement_cook_preserves_a_worker_and_real_job_ceiling() {
