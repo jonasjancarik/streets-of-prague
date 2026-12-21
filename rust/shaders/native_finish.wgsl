@@ -28,7 +28,7 @@ fn behind_glass(input:Output,width:f32)->Pane{
   let gap=mix(.16,.36,pane_hash(household,4.))+(1.-near.y)*.03;
   c=mix(c,linen*.8,.34);
   let side=1.-smoothstep(gap,gap+.02,min(near.x,1.-near.x));
-  let dyed=mix(vec3(.36,.24,.16),mix(vec3(.20,.26,.27),vec3(.44,.38,.27),step(.5,tone)),step(.33,tone));
+  let dyed=mix(vec3(.23,.17,.13),mix(vec3(.19,.22,.22),vec3(.37,.33,.26),step(.5,tone)),step(.33,tone));
   c=mix(c,dyed*mix(.62,1.,fold),side);cloth=max(.34,side);
  }else if(kind<.70){
   // A roller blind part of the way down.
@@ -46,6 +46,13 @@ fn behind_glass(input:Output,width:f32)->Pane{
   let leaf=vnoise(near*vec2(26.,34.)+vec2(household))*.6+vnoise(near*vec2(60.,70.))*.4;
   let plant=step(near.y,tall)*step(abs(x-.5)*2.,mix(.42,.95,leaf*smoothstep(.02,tall,near.y)+.1))*step(.24,leaf+step(near.y,.055));
   c=mix(c,select(mix(vec3(.05,.085,.030),vec3(.10,.15,.055),leaf),vec3(.30,.15,.09),near.y<.055),plant*.9);cloth=max(cloth,plant);
+ }
+ // The inner casement of a box window stands a hand and a half behind the glass.
+ if(pane_hash(household,10.)<.86){
+  let q=vec2(u,v)-vec2(dot(eye,along),eye.y)/toward*vec2(.13,.09);let e=max(width*.6,.004);
+  let bars=max(max(1.-smoothstep(.030,.030+e,abs(q.x-.5)),smoothstep(.945-e,.945,max(q.x,1.-q.x))),max(1.-smoothstep(.022,.022+e,abs(q.y-.70)),smoothstep(.955-e,.955,max(q.y,1.-q.y))));
+  let lit=mix(.10,.27,(1.-smoothstep(.2,1.05,q.y)))*(1.-.45*(1.-smoothstep(0.,.012,abs(abs(q.x-.5)-.026))));
+  c=mix(c,vec3(1.,.97,.90)*lit,bars*(1.-cloth*.35));
  }
  return Pane(c,cloth,0.);
 }

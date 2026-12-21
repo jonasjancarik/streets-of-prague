@@ -39,7 +39,7 @@ pub fn cell(c: &Cell, out: &mut Faces) {
     let head = c.h - t;
     let wide = SURROUND.min(l - 0.08);
     out.architrave(
-        &[[0., 0.028], [0.022, 0.04], [0.04, 0.04], [0.05, BODY], [wide, BODY], [wide, 0.002]],
+        &[[0., 0.028], [0.022, 0.04], [0.04, 0.04], [0.05, BODY], [wide - 0.010, BODY], [wide, BODY - 0.010], [wide, 0.002]],
         c.o,
         foot,
         STUCCO,

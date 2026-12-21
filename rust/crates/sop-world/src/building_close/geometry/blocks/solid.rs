@@ -78,6 +78,20 @@ impl Faces {
             );
         }
     }
+    /// An upright or level bar of joinery with its long front edges taken off.
+    pub fn post(&mut self, [l, b, r, t]: [f64; 4], back: f64, front: f64, cut: f64) {
+        let c = cut.min((r - l).min(t - b) * 0.3);
+        self.flat([l + c, b + c, r - c, t - c], front, PAINT, 1.);
+        let o = [[l, b], [r, b], [r, t], [l, t]];
+        let i = [[l + c, b + c], [r - c, b + c], [r - c, t - c], [l + c, t - c]];
+        for k in 0..4 {
+            let n = (k + 1) % 4;
+            let ao = [0.8, 0.95, 1., 0.95][k];
+            let z = front - c;
+            self.quad([P::new(o[k][0], o[k][1], z), P::new(o[n][0], o[n][1], z), P::new(i[n][0], i[n][1], front), P::new(i[k][0], i[k][1], front)], PAINT, ao);
+            self.quad([P::new(o[k][0], o[k][1], back), P::new(o[n][0], o[n][1], back), P::new(o[n][0], o[n][1], z), P::new(o[k][0], o[k][1], z)], PAINT, ao * 0.8);
+        }
+    }
     /// A block with its front edges cut at 45 degrees, as rusticated stones have.
     pub fn stone(&mut self, [l, b, r, t]: [f64; 4], front: f64, cut: f64, kind: i32) {
         if kind == STUCCO {
@@ -113,6 +127,9 @@ impl Faces {
     /// `returned` the ends turn back to the wall as far as the profile stands out.
     pub fn moulding(&mut self, p: Profile, x0: f64, x1: f64, returned: bool, kind: i32) {
         let k = if returned { 1. } else { 0. };
+        // The ends run back to the wall, or to the deepest point of a recessed part.
+        let back = p.iter().map(|q| q[1]).fold(0., f64::min);
+        let back = if p.iter().all(|q| q[1] < 0.) || back < 0. { back } else { 0. };
         if kind == STUCCO {
             self.cast_profile(p, [x0, x1], k, 0.);
         }
@@ -131,16 +148,16 @@ impl Faces {
             );
             if h > y + 1e-6 {
                 let l = [
-                    P::new(x0 - k * z, y, 0.),
+                    P::new(x0 - k * z, y, back),
                     P::new(x0 - k * z, y, z),
                     P::new(x0 - k * d, h, d),
-                    P::new(x0 - k * d, h, 0.),
+                    P::new(x0 - k * d, h, back),
                 ];
                 let r = [
-                    P::new(x1 + k * d, h, 0.),
+                    P::new(x1 + k * d, h, back),
                     P::new(x1 + k * d, h, d),
                     P::new(x1 + k * z, y, z),
-                    P::new(x1 + k * z, y, 0.),
+                    P::new(x1 + k * z, y, back),
                 ];
                 self.quad(l, kind, ao * 0.9);
                 self.quad(r, kind, ao * 0.9);

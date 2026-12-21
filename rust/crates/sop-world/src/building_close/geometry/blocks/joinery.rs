@@ -75,7 +75,7 @@ impl Window {
         let mut lights = Vec::new();
         match self.sash {
             Sash::Replaced => {
-                out.block([m - 0.055, y0, m + 0.055, y1], leaf - 0.03, plane - 0.006, PAINT);
+                out.post([m - 0.055, y0, m + 0.055, y1], leaf - 0.03, plane - 0.006, 0.008);
                 lights.push([x0, y0, m - 0.055, y1]);
                 lights.push([m + 0.055, y0, x1, y1]);
             }
@@ -87,11 +87,11 @@ impl Window {
                     let a = l + w * i as f64 / units;
                     let c = l + w * (i + 1) as f64 / units;
                     if i > 0 {
-                        out.block([a - 0.06, y0, a + 0.06, y1], leaf - 0.03, plane + 0.008, PAINT);
+                        out.post([a - 0.06, y0, a + 0.06, y1], leaf - 0.03, plane + 0.008, 0.008);
                     }
                     let m = (a + c) * 0.5;
-                    out.block([m - 0.036, y0, m + 0.036, bar - 0.04], leaf - 0.03, plane, PAINT);
-                    out.block([m - 0.026, bar + 0.04, m + 0.026, y1], leaf - 0.03, plane, PAINT);
+                    out.post([m - 0.036, y0, m + 0.036, bar - 0.04], leaf - 0.03, plane, 0.008);
+                    out.post([m - 0.026, bar + 0.04, m + 0.026, y1], leaf - 0.03, plane, 0.008);
                     let (a, c) = (x0.max(a + 0.06), x1.min(c - 0.06));
                     lights.push([a, y0, m - 0.036, bar - 0.04]);
                     lights.push([m + 0.036, y0, c, bar - 0.04]);
@@ -103,7 +103,7 @@ impl Window {
                 let bar = b + h * 0.705;
                 transom(out, x0, x1, bar, plane);
                 // The meeting stile, with the small capital under the transom.
-                out.block([m - 0.036, y0, m + 0.036, bar - 0.045], leaf - 0.03, plane + 0.006, PAINT);
+                out.post([m - 0.036, y0, m + 0.036, bar - 0.045], leaf - 0.03, plane + 0.006, 0.008);
                 out.moulding(
                     &[
                         [bar - 0.135, plane + 0.006],
@@ -121,7 +121,7 @@ impl Window {
                 if self.sash == Sash::Casement {
                     lights.push([x0, bar + 0.045, x1, y1]);
                 } else {
-                    out.block([m - 0.03, bar + 0.04, m + 0.03, y1], leaf - 0.03, plane, PAINT);
+                    out.post([m - 0.03, bar + 0.04, m + 0.03, y1], leaf - 0.03, plane, 0.008);
                     lights.push([x0, bar + 0.045, m - 0.03, y1]);
                     lights.push([m + 0.03, bar + 0.045, x1, y1]);
                 }
@@ -138,24 +138,61 @@ impl Window {
     }
     /// One leaf: its rail, its panes and any glazing bars.
     fn light(&self, out: &mut Faces, at: [f64; 4], opening: [f64; 4], plane: f64) {
-        let rail = if self.sash == Sash::Replaced { 0.062 } else { 0.042 };
-        let [l, b, r, t] = at;
-        let [x, y, u, v] = [l + rail, b + rail * 1.2, r - rail, t - rail];
-        let back = plane - 0.026;
-        rim(out, at, [x, y, u, v], plane, back);
+        let rail = if matches!(self.sash, Sash::Replaced | Sash::Uneven) { 0.062 } else { 0.042 };
+        // A hairline of shadow parts the leaf from its frame.
+        let [l, b, r, t] = [at[0] + 0.004, at[1] + 0.004, at[2] - 0.004, at[3] - 0.004];
+        ring(out, at, [l, b, r, t], plane - 0.02, plane - 0.02, 0.18);
+        let [x, y, u, v] = [l + rail, b + rail * 1.25, r - rail, t - rail];
+        let (cut, back) = (0.005, plane - 0.020);
+        ring(out, [l, b, r, t], [l + cut, b + cut, r - cut, t - cut], plane - cut, plane, 0.97);
+        ring(out, [l + cut, b + cut, r - cut, t - cut], [x, y, u, v], plane, plane, 0.94);
+        // The putty slopes from the rail down to the glass.
+        let bead = 0.011;
+        ring(out, [x, y, u, v], [x + bead * 0.3, y + bead * 0.3, u - bead * 0.3, v - bead * 0.3], plane, plane - 0.007, 0.72);
+        ring(out, [x + bead * 0.3, y + bead * 0.3, u - bead * 0.3, v - bead * 0.3], [x + bead, y + bead, u - bead, v - bead], plane - 0.007, back, 0.86);
         out.quad(
             [(x, y), (u, y), (u, v), (x, v)]
                 .map(|(x, y)| pane(x, y, back, opening, self.household)),
             GLASS,
             0.95,
         );
+        if !matches!(self.sash, Sash::Replaced | Sash::Uneven) && t - b > 0.7 {
+            // The drip bar on the bottom rail, and the hinges on the hung side.
+            out.moulding(
+                &[[b + 0.004, plane], [b + 0.004, plane + 0.017], [b + 0.010, plane + 0.021], [b + 0.022, plane + 0.017], [b + 0.036, plane]],
+                l + 0.006,
+                r - 0.006,
+                false,
+                PAINT,
+            );
+            let outer = if l - opening[0] < opening[2] - r { l - 0.004 } else { r + 0.004 };
+            for k in [0.14, 0.86] {
+                let y = b + (t - b) * k;
+                out.turned(outer, plane + 0.004, &[[y - 0.052, 0.003], [y - 0.047, 0.0085], [y - 0.002, 0.0085], [y, 0.0065], [y + 0.002, 0.0085], [y + 0.047, 0.0085], [y + 0.052, 0.003]], 6, true, PAINT);
+            }
+        }
         if self.sash == Sash::Barred && v - y > 0.6 {
             let rows = ((v - y) / 0.42).round().max(2.) as usize;
             for i in 1..rows {
                 let c = y + (v - y) * i as f64 / rows as f64;
-                out.flat([x, c - 0.012, u, c + 0.012], plane - 0.004, PAINT, 0.95);
+                out.post([x, c - 0.013, u, c + 0.013], back, plane - 0.003, 0.007);
             }
         }
+    }
+}
+/// Four mitred faces between two rectangles at their own depths.
+fn ring(out: &mut Faces, [l, b, r, t]: [f64; 4], [x, y, u, v]: [f64; 4], outer: f64, inner: f64, ao: f64) {
+    let o = [[l, b], [r, b], [r, t], [l, t]];
+    let i = [[x, y], [u, y], [u, v], [x, v]];
+    for k in 0..4 {
+        let n = (k + 1) % 4;
+        // A ring that falls inward is darkest under its head.
+        let shade = if inner < outer { [1., 0.92, 0.72, 0.92][k] } else { 1. };
+        out.quad(
+            [P::new(o[k][0], o[k][1], outer), P::new(o[n][0], o[n][1], outer), P::new(i[n][0], i[n][1], inner), P::new(i[k][0], i[k][1], inner)],
+            PAINT,
+            ao * shade,
+        );
     }
 }
 /// A frame between two rectangles: its face, and its inner edges back to the glass.
