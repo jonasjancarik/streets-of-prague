@@ -38,6 +38,9 @@ impl State {
     pub fn lamp_posts_requested(&self) -> bool {
         self.r2_requested
     }
+    pub fn lamp_posts_waiting(&self) -> bool {
+        self.lamp_wait
+    }
     pub fn hold_lamp_posts(&mut self, wait: bool) {
         self.lamp_wait = wait;
     }

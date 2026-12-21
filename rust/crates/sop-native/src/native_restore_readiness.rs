@@ -72,8 +72,14 @@ mod tests {
             "readiness must not relabel or remove the failed result"
         );
         assert!(!ready(&cache, &coverage, [200., 125.], &mut nearby).unwrap());
+        // The same cursor used by hospital recovery needs 300 m.
+        // Ground alone at the neighbouring site is insufficient.
+        assert!(!teleport_ready(&cache, &coverage, [25., 125.], &mut nearby).unwrap());
         assert!(cache.finish(b, Ok(((), 1))));
+        assert!(!teleport_ready(&cache, &coverage, [25., 125.], &mut nearby).unwrap());
         assert!(cache.coarse_ready(b, 1));
+        assert!(teleport_ready(&cache, &coverage, [25., 125.], &mut nearby).unwrap());
+        assert!(!teleport_ready(&cache, &coverage, [225., 125.], &mut nearby).unwrap());
         assert!(ready(&cache, &coverage, [200., 125.], &mut nearby).unwrap());
         assert!(
             !ready(&cache, &coverage, [400., 125.], &mut nearby).unwrap(),

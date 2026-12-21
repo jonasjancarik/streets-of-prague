@@ -4189,6 +4189,14 @@ impl App {
         if !self.medical_precredit_ready()?{#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_medical_source_precredit"));self.physics.discard_wall_debt();return Ok(false);}
         if !self.prepare_source_retention()?{#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_source_semantic_retention_precredit"));self.physics.discard_wall_debt();return Ok(false);}
         if !self.fire_precredit_ready()?{#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_fire_source_precredit"));self.physics.discard_wall_debt();return Ok(false);}
+        // Once these checks pass, a subsequent hold belongs to the actual
+        // physical source (or a new consumer), even on a retained prefix.
+        #[cfg(feature="rapier-physics")]
+        if matches!(self.physics.consumer_wait_reason(false), Some("actual_refuse_source_precredit"
+            | "actual_medical_source_precredit" | "actual_source_semantic_retention_precredit"
+            | "actual_fire_source_precredit")) {
+            self.physics.r2_consumer_wait(None);
+        }
         // R2 preparation follows the real Source arrest transition below.
         // R1 retains its existing pre-step boundary.
         if !self.police_sight_ready()? {return Ok(false);}
@@ -6709,6 +6717,18 @@ impl App {
         let (Some(stream), Some(_mvp)) = (&self.streaming, &self.mvp) else {
             return;
         };
+        // The city arrival keeps its own cursor and verifies the entire
+        // 300 m teleport area, placement, Footfall and passenger/crew
+        // transitions. Old contact tiles and optional pictures outside
+        // that area cannot improve placement or stop its progress.
+        if self.hospital.arrival.is_some() {
+            if let Err(e)=self.hospital_population() {
+                let why=format!("hospital population: {e:#}");
+                self.hospital_error=Some(why.clone());
+                self.failure=Some(why);
+            }
+            return;
+        }
         let c = stream.cache.counts();
         // Support-only tiles keep collision payloads without ever uploading
         // a picture. Require all payloads and every requested render page.
@@ -6723,14 +6743,6 @@ impl App {
             .at(target.local)
             .is_some_and(|id| stream.cache.playable(id))
         {
-            return;
-        }
-        if self.hospital.arrival.is_some() {
-            if let Err(e)=self.hospital_population() {
-                let why=format!("hospital population: {e:#}");
-                self.hospital_error=Some(why.clone());
-                self.failure=Some(why);
-            }
             return;
         }
         let snapshot = saves::restore::CollisionSnapshot {
@@ -10307,7 +10319,18 @@ impl App {
             if let Some(traffic) = &mut self.city_traffic {
                 match bridge.stage_picture(motion, traffic, &bodies, &world) {
                     Ok(Some(ready)) => staged_picture = Some(ready),
-                    Ok(None) => return,
+                    Ok(None) => {
+                        // Crossing town (e.g. hospital recovery) can evict ground
+                        // for the previous traffic picture. A post retry cannot
+                        // wait for that picture: the next solve is what lets
+                        // traffic retire those actors. Keep all normal source
+                        // checks, never advance light time or publish the partial frame.
+                        #[cfg(feature="rapier-physics")]
+                        if self.physics.lamp_posts_waiting() {
+                            self.refresh_street_lamps(0.);
+                        }
+                        return;
+                    }
                     Err(error) => {
                         self.cycle_error.get_or_insert_with(||format!("owned presentation readiness: {error:?}"));
                         return;
