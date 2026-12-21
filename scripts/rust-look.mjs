@@ -20,7 +20,8 @@
 //   --size 1600x1000
 //
 // Only one game runs at a time (scripts/game-lock.mjs); a wait there is the queue.
-process.env.SOP_MAX_GAMES ??= '1';
+// (Imports run before any statement, so the limit is itself the first import.)
+import 'data:text/javascript,process.env.SOP_MAX_GAMES??="1"';
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -114,7 +115,7 @@ async function look(place, hour, slot) {
       s = await call({ op: 'status' });
       if (s.ready && s.graphics.ready && s.ground_ready && s.physics.ready && s.physics.r2_ready && !s.streaming?.required_missing
         && s.streaming?.fine_ready >= 9) break;
-      if (s.failure || s.tile_errors?.length) throw Error(JSON.stringify([s.failure, s.tile_errors]));
+      if (s.failure) throw Error(JSON.stringify(s.failure));
       await delay(150);
     }
     s = await step(Number(o.settle));
@@ -130,6 +131,7 @@ async function look(place, hour, slot) {
       await call({ op: 'capture', path: join(out, `${label}-${view}.png`) });
     }
     const w = s.game.walker;
+    if (s.tile_errors?.length) console.log(`${label}: tile errors ${JSON.stringify(s.tile_errors).slice(0, 400)}`);
     console.log(`${label}: x ${w.x.toFixed(1)} y ${w.y.toFixed(1)}, ${o.views} in ${out}`);
     await call({ op: 'shutdown' });
   } catch (e) {

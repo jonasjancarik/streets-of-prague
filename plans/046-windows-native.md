@@ -198,8 +198,19 @@ delivered 156 position changes per second at 158 FPS, with p95 9.61 ms
 in both. The median time from API steering change to a submitted half
 response rose from 12.35 to 17.31 ms over 199 samples per run. These are
 game submissions. The Windows desktop reports 59 Hz, so they cannot
-establish panel scanout or input-to-photon latency. Recheck after moving
-the sample past simulation and comparing two actual Rapier solves.
+establish panel scanout or input-to-photon latency. Sampling immediately
+after simulation (oneID14) reduced average cruise distance error from
+4.68 to 1.07 cm per frame, with 16.57 ms median half response.
+
+On the shared driving segment before the bridge, the five D13 modes
+showed 60, 160, 59, 118 and 155 distinct positions/s respectively for
+60 Hz, interpolated 60, two 120 Hz solves showing only the final pose,
+showing the real midpoint, and blending both. Simulation CPU per advancing
+frame rose from 3.19 to 3.53 ms with two solves. Keep 120 experimental.
+At the bridge the 120 Hz sedan stopped across the lane in several runs
+while the 60 Hz peer continued north. Do not rank failed full routes.
+Under changing host pressure a separate camera-image wait lasted 36 s
+near (-2125, 2774) and an unfunded collision job waited 26 s near departure.
 
 **DX12 decision, 21 Dec.** Keep wgpu. On the RTX 5060 Ti the release build
 on Wilsonova spent 1.42 ms in finish, 0.04 ms uploading poses, 0 in probe
