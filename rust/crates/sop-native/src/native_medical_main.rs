@@ -477,6 +477,11 @@ impl App {
                     gpu.renderer
                         .medical_people_ready(member, &assets.medics[member].source, 1024)
                 });
+            // A live service on this renderer already paid for its immutable assets.
+            // Recheck the retained byte invoice on installation or recovery only.
+            if ready && self.medical.compact && self.medical.owner.is_some() {
+                return Ok(());
+            }
             if !ready
                 && !self
                     .medical

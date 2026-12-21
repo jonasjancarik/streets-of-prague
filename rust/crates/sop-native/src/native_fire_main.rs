@@ -610,6 +610,11 @@ impl App {
                     gpu.renderer
                         .fire_people_ready(member, &assets.fighters[member].source, 1024)
                 });
+            // A live service on this renderer already paid for its immutable assets.
+            // Recheck the retained byte invoice on installation or recovery only.
+            if ready && self.fire.compact && self.fire.owner.is_some() {
+                return Ok(());
+            }
             if !ready
                 && !self
                     .fire

@@ -93,6 +93,7 @@ pub struct State {
     scope: Arc<()>,
     pending: Option<Arc<AtomicBool>>,
     cpu: Option<Arc<std::sync::Mutex<TemporaryCpu>>>,
+    cpu_compact: bool,
     gpu_attempt: Option<sop_render::RendererOwner>,
     pub error: Option<String>,
     pub gpu_error: Option<String>,
@@ -113,6 +114,7 @@ impl Default for State {
             scope: Arc::new(()),
             pending: None,
             cpu: None,
+            cpu_compact: false,
             gpu_attempt: None,
             error: None,
             gpu_error: None,
@@ -159,6 +161,7 @@ impl State {
                 }
                 self.prepared = Some(prepared);
                 self.cpu = Some(cpu);
+                self.cpu_compact = false;
             }
             Err(e) => self.error = Some(e),
         }
@@ -293,6 +296,7 @@ impl App {
             self.bus_service.replace_scene(self.scene_epoch);
             self.bus_service.prepared = None;
             self.bus_service.cpu = None;
+            self.bus_service.cpu_compact = false;
             self.bus_service.error = None;
             self.bus_service.gpu_error = None;
             self.bus_service.gpu_attempt = None;
@@ -460,15 +464,14 @@ impl App {
             });
         }
         if candidate { return Ok(()); }
-        // Cold reservation covers decode and initial publication. Compact only
-        // after reserving the retained bank plus the bounded decoded-caption pool.
-        let retained = prepared.retained_bytes()?
-            // Each decoded set now retains its exact original worker loan
-            // in the shared Pool until the last real slot owner retires.
-            + 2 * 1024 * 1024;
-        if let Some(cpu)=&self.bus_service.cpu{
-            let mut loan=cpu.lock().map_err(|_|anyhow::anyhow!("bus retained credit lock"))?;
-            if loan.bytes()>retained{loan.shrink_to(retained)?;}
+        // The prepared graph, timetable and models are immutable. Recount
+        // all routes/stops only on first live publication of a new bank.
+        // Each decoded caption retains its own worker credit in the pool.
+        if !self.bus_service.cpu_compact && let Some(cpu) = &self.bus_service.cpu {
+            let retained = prepared.retained_bytes()? + 2 * 1024 * 1024;
+            let mut loan = cpu.lock().map_err(|_| anyhow::anyhow!("bus retained credit lock"))?;
+            if loan.bytes() > retained { loan.shrink_to(retained)?; }
+            self.bus_service.cpu_compact = true;
         }
         Ok(())
     }
