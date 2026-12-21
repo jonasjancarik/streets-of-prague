@@ -24,7 +24,7 @@
 - [x] Trial deferring quality-only work for installed Rapier sources while required collision or live parking waits. See R69 through R72. Keep both switches opt-in.
 - [x] Fit native HDR targets to budget at 1440p, check 4x High and automatic Medium through the station drive. See R74.
 - [ ] Check live resize and manual AA switching with a scaled target. Verify feedback capture.
-- [ ] Diagnose the Wilsonova station depression at the matched high72on and high74on camera.
+- [ ] Check the retaining sides and complete tunnel traversal at Wilsonova before considering the R75 service ramp experiment. See ts75smooth5 and pilot75on.
 - [ ] Reproduce roof68first step 3000 with Low and check pressure, donors, manual rollback and recovery.
 - [ ] Preserve ordinary support triangle count failure on dc3bde726. Investigate park65solo presentation failure and distant step 1 streets. Keep R60 and R62 through R64 opt-in. Verify ordinary reuse, mutable blockers, pressure and browser rail coverage.
 - [ ] Reconcile the R63 Prague geometry counts and Ujezd production sign catalogue against matched fixtures. Keep existing assertions. R56 parking overlap reduced its own gate time but lost end to end.

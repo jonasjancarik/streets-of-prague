@@ -51,6 +51,42 @@ beside the road in overhead and eye views. Both use High, 4x and the
 same eye [-2253.254008385247, 30.683167895921887, -2457.6189422597404].
 Trace the elevation and collision inputs before changing the survey.
 
+## R75 Wilsonova station terrain comparison
+
+ts75b reproduces the depression in the TypeScript preview at 50.08174, 14.43412,
+heading 12 degrees. Tile 60_62 TIN SHA256 matches both previews
+(db7622cc7efaef0d425674be2e727ea89054c95c922a84d9eb27d2e6c3f3e5c0).
+Ten TypeScript ground probes at 3 m north, 0.61 m east increments from
+(-2253.31, 2457.325) reach 29.878 then 26.177 m local ground. A bridge
+footprint covers part of the depression and a stair route runs south
+to the tunnel. Keep those separate authorities intact in any repair.
+
+The station service road 290929524>11987243138>0 starts at (-2237,
+2495.24), level -1. Cross sections follow its axis uphill. The trench
+is a descending approach. Do not flatten it up to surrounding pavement.
+scripts/trial-wilsonova-ramp.mjs is a separate experiment, not part of
+R74. It changes 370 single-level TIN vertices in the approach. Max change
+118 cm. SHA256 of compressed output is
+7ab40906e22e806dfd4438090da55ccfa61fc3ad7735ff01a01420cd2778603e.
+Rebuilt output matched. Existing destination and wrong input rejected.
+
+ts75profile and ts75smooth5 sample 53 rows from y 2450 to 2502, each
+at x = -2237 + (y - 2495.24) * .404 plus offsets -5 through 5 metres.
+Use the Vite middleware before map-data. Earlier overlays had no confirmed
+tile interception and were excluded. On the central three tracks y 2455
+through 2492 mean absolute second difference fell from 5.78 to 1.16 cm,
+worst first difference 23.34 to 15.97 cm. 325 of 583 level-zero probes
+changed, with max change 79.62 cm. All 60 lower-level probes unchanged.
+Ground interpolation changes extend beyond edited vertices, including
+4.28 cm at the north end from y 2494. No full traversal proof.
+
+pilot75on uses the R74 binary and a separate survey subset with the same
+compressed trial tile. At 72 steps Rapier was ready, zero required
+missing or failed, eye height 30.542 versus 30.683 at matching XY.
+The overhead HUD still showed loading. Both previews show rough banks
+and the tunnel mouth needs a full approach test. Keep ordinary maps
+unchanged. See Compare-R75.html for matched pairs within each game.
+
 ## R69 to R72 collision and parking scheduling
 
 Use R72 Try-retry.cmd alongside R8 and R11. It enables initial streets,
