@@ -4,6 +4,50 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R58 and R59 retired pedestrian tile trial
+
+SOP_REUSE_PEOPLE_TILES=1 reuses the startup retirement ledger for
+ordinary CPU-only placement jobs. The map must be fixed, the ticket
+and profile must match their owner, and both a fresh loan and a normal
+completion are required. No dynamic country, captures, collision IR,
+failed optional producers, changed fence banks or deferred land.
+Hold at most 12 preparations for 45 seconds within 384 MiB. Keep
+two full worker reservations free and release under pressure.
+Do not enable by default.
+
+R58 initial fixed replay reuse58on diverged in crowd updates at step 1,
+before the first reuse. The car deviated from the route at step 1434.
+Preserve the rail failure below. Initial filters in matched58.mjs and
+check58-before.mjs falsely included the next update in the reference
+at step 120. Keep reuse58bon through reuse58gon. verify58.mjs uses the
+first 120 updates, ignores graph revision and compares the final floor
+sample for each completed positive snapshot step below 120. It accepts
+reuse58bon retrospectively. reuse58hon did not match.
+
+R59 fixed57.mjs with feedback steering, no TAPE, same setup as R57.
+Both finished with zero missing required, failed or pending tiles.
+
+| Run | Metres | Steps | Drive ms | Held ms | People ms | Accepts / unique | CPU / GPU MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| reuse59on | 961.83 | 4302 | 94969 | 65976 | 30110 | 91 / 68 | 3629 / 1233 |
+| reuse59off | 959.72 | 4062 | 89316 | 60310 | 28295 | 84 / 54 | 3629 / 1243 |
+
+score58.cjs matched 11 reuses from 42 saved preparations to new accepted
+tickets. Ten worker intervals measured 0 ms at millisecond resolution
+and one measured 1 ms. Total reused charges were 285 MiB across the
+drive. Tile 61_66 was saved after generation 141, then 15 other entries
+arrived before generation 224. No hit. Its workers took 862 and 864 ms.
+The control built it three times in 854, 850 and 867 ms.
+
+The two R59 runs started at revisions 28 and 29 with different updates
+at step 1. Only reuse59on matched the R57 input digest and all 421
+common car positions of lead57off. Its first changed sampled pose was
+step 2100 and first changed choices were at 2123. Its drive was slower
+than both R57 controls and the R59 control. No demonstrated end-to-end
+win. Timing comparisons still need matched population work. Check graph
+membership during placement retries before increasing retention.
+Private placement, driving floor reuse and parking overlap remained off.
+
 ## R59 December rail coverage, 21 December
 
 The first off-route R58 drive found a real geometry limit. Keep

@@ -1,5 +1,5 @@
-//! One reuse of a startup donor after its live ticket retires.
-//! Retain only the original cold payload on the same ledger. A hit
+//! Reuse of CPU preparation after its live ticket retires.
+//! Retain only eligible payloads on the same ledger. A hit
 //! must still claim a new worker, ticket and normal publication.
 use super::*;
 use sop_world::{
@@ -10,7 +10,25 @@ use sop_world::{
 use std::mem::size_of;
 
 const SLOTS: usize = 12;
-const LIMIT: usize = WORKER_BYTES / 2;
+fn limit() -> usize {
+    if people() { WORKER_BYTES } else { WORKER_BYTES / 2 }
+}
+pub(super) fn people() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("SOP_REUSE_PEOPLE_TILES").as_deref() == Some(std::ffi::OsStr::new("1"))
+    })
+}
+
+// A payload can acquire fence falls while resident. Never transfer those
+// writes or turn a failed optional producer into a successful cache hit.
+fn clean(p: &PreparedTile) -> bool {
+    p.world.fence_sections.get().is_none_or(|s| s.count() == 0)
+        && p.shell.is_ok() && p.ground_relief.is_ok() && p.lamp_rails.is_ok()
+        && p.land_use.is_ok() && p.mapped_fences.is_ok() && p.static_tram.is_ok()
+        && p.facade_error.is_none() && p.navigation.is_ok() && p.parking.is_ok()
+        && p.sound.is_ok() && p.wires.is_ok() && p.bins.is_ok() && p.benches.is_ok()
+}
 const TTL: Duration = Duration::from_secs(45);
 
 struct Saved {
@@ -34,6 +52,7 @@ impl Default for Returns {
     }
 }
 pub(super) fn enabled() -> bool {
+    if people() { return true; }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         std::env::var_os("SOP_REUSE_STARTUP_DONORS").as_deref() == Some(std::ffi::OsStr::new("1"))
@@ -76,7 +95,8 @@ impl Returns {
             return;
         }
         let Some(payload) = row.payload else { return };
-        if payload.deferred_land.is_some()
+        if (people() && !clean(&payload))
+            || payload.deferred_land.is_some()
             || !matches!(&payload.physics, Ok(None))
             || payload.cpu_budget_bytes > row.cpu_bytes
             || !payload
@@ -90,7 +110,8 @@ impl Returns {
         let Some(bytes) = row.cpu_bytes.checked_add(size_of::<Saved>()) else {
             return;
         };
-        if bytes > LIMIT || cache.cpu_headroom() < 2 * WORKER_BYTES + bytes {
+        let cap = limit();
+        if bytes > cap || cache.cpu_headroom() < 2 * WORKER_BYTES + bytes {
             return;
         }
         while self
@@ -99,7 +120,7 @@ impl Returns {
             .flatten()
             .map(|s| s.credit.bytes())
             .sum::<usize>()
-            > LIMIT - bytes
+            > cap - bytes
             || self.saved.iter().all(Option::is_some)
         {
             let Some(old) = self
@@ -118,7 +139,7 @@ impl Returns {
         let Some(credit) = cache.reserve_temporary_cpu(bytes) else {
             return;
         };
-        tracing::debug!(target:"sop_native::scatter",?ticket,bytes,"returned startup donor");
+        tracing::debug!(target:"sop_native::scatter",?ticket,bytes,"returned tile preparation");
         *slot = Some(Box::new(Saved {
             tile: ticket.tile,
             profile,
@@ -139,7 +160,8 @@ impl Returns {
             .iter_mut()
             .find(|s| s.as_ref().is_some_and(|r| r.tile == ticket.tile))?
             .take()?;
-        if row.profile != profile
+        if (people() && !clean(&row.payload))
+            || row.profile != profile
             || row.at.elapsed() >= TTL
             || !loan.same_cache_as(&row.credit)
             || loan.bytes() < row.payload.cpu_budget_bytes
@@ -147,7 +169,7 @@ impl Returns {
         {
             return None;
         }
-        tracing::debug!(target:"sop_native::scatter",?ticket,bytes=row.credit.bytes(),"reused startup donor");
+        tracing::debug!(target:"sop_native::scatter",?ticket,bytes=row.credit.bytes(),"reused tile preparation");
         Some(row.payload)
     }
 }

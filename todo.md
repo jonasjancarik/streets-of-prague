@@ -12,7 +12,9 @@
 - [x] Preserve normal queue pairing and compare logical floor support on the station restore. R54 matched 10,560 sampled poses in both orders.
 - [x] Drive Wilsonova with both R54 settings and isolate parking gates. Both boarded. R54 private placement regressed the drive and changed poses. R55 failed to repeat. See integration report.
 - [x] Replay 4302 Wilsonova steps with identical controls and 425 matched car samples. See R57.
-- [ ] Measure immutable preparation reuse on 61_66 and adjacent retries. Check the first changed pose at 2610 and graph order before attribution. R56 parking overlap reduced its own gate time but lost end to end.
+- [x] Measure retired tile reuse on 61_66 and adjacent retries. R59 saved 11 builds with no demonstrated journey gain. Keep it disabled.
+- [x] Repair 59_56 rail geometry and check the December offline fixture, R2 step 60 and native GPU upload.
+- [ ] Compare graph membership and retry candidates before the changed poses at 2100 and 2610. Check browser rail coverage separately. R56 parking overlap reduced its own gate time but lost end to end.
 - [ ] Keep R54 opt-in. Check higher frame p95, graph revision timing, moving route, boarding, and full promotion with memory pressure.
 - [ ] Verify native support-only promotion before using it on live pedestrian jobs. Keep native controls and traffic replay comparisons.
 
