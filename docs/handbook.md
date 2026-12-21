@@ -2570,7 +2570,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   full-size truck: a bonnet at chest height, a tall grille, a shallow band of glass and a
   recessed, ribbed load bed. At street level the paint and glass mirror the street more
   faintly and out of focus than from above (`CAR_REFLECT.street` in `src/car.ts`): a
-  sharp, bright street on every panel made smooth bodies look crumpled. The bonnet's profile and the van's waist come from `build.py`, so a
+  sharp, bright street on every panel made smooth bodies look crumpled. In the native game a thin lacquer
+  mirrors the sky, clouds and houses over the paint's own colour, so dark and coloured
+  roofs keep their colour from above; the glass is told from paint by the mesh, not by
+  how it looks after dust (`rust/shaders/street_mirror.wgsl`). The bonnet's profile and the van's waist come from `build.py`, so a
   change there needs both files rebuilt.
   The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes
