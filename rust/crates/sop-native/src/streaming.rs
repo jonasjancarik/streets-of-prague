@@ -1776,11 +1776,6 @@ impl Streaming {
         let landmark_walker=(!game.driving&&game.boarding.play.is_none()&&game.walker_support.level.unwrap_or(0)==0&&game.walker.flight.is_none()&&!options.external_walker_motion&&self.rider_support.is_none()).then_some([game.walker.x,game.walker.y]);
         if let Some(p)=physics.as_deref_mut(){self.refresh_landmark_physics(p,landmark_walker)?;}
         let point = crate::native_traffic::population_point(game, options.player_air.map(|(_,air)|air.point));
-        #[cfg(feature="rapier-physics")]
-        if let Some(p) = physics.as_deref_mut() {
-            let target = if self.required_source_cpu_wait() { 0 } else { self.memory.collision_cpu_target() };
-            p.trim_recipes(&self.cache, target, point);
-        }
         let cpu_needed = physics.as_deref().is_some_and(|p| p.needs_cpu_preparation(&self.cache));
         let busy = !self.physics_jobs.is_empty() || self.upgrades.worker_running()
             || physics.as_deref().is_some_and(|p| p.pending_jobs() != 0);
@@ -1796,6 +1791,15 @@ impl Streaming {
         };
         if self.worker_pool.set_phase(cpu_needed, bootstrap, busy)||constructor_changed {
             self.last_demand = None;
+        }
+        // Releasing an idle construction loan can return a whole worker here.
+        // Trim optional collision recipes only after that refund, before
+        // making any new claim. Otherwise a single resident hit can throw
+        // away several other streets and start recooking them on this frame.
+        #[cfg(feature="rapier-physics")]
+        if let Some(p) = physics.as_deref_mut() {
+            let target = if self.required_source_cpu_wait() { 0 } else { self.memory.collision_cpu_target() };
+            p.trim_recipes(&self.cache, target, point);
         }
         self.restore_r1_worker();
         // Establish the mandatory claim before an optional R1 candidate can
