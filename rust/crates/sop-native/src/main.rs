@@ -1078,7 +1078,8 @@ impl Gpu {
             return Ok(());
         }
         if self.renderer.source_scene().is_some(){
-            let extent=resolution.extent(SourceExtent::new(size.width,size.height)?,device_ratio)?;
+            let samples = self.renderer.source_scene().unwrap().sample_count();
+            let extent=resolution.native_extent(SourceExtent::new(size.width,size.height)?,device_ratio,samples)?;
             if self.source_target.as_ref().is_none_or(|t|t.extent()!=extent){self.replace_source_target(extent,cache,runtime)?;}
         }
         // Surface mutation follows successful complete target preparation.
@@ -7067,7 +7068,12 @@ impl App {
         let target_inputs=(||->Result<_>{
             let render_samples=if source_atmosphere{sop_render::antialiasing::Choice::from_source(self.graphics_settings.inputs().samples)?.physical_samples()}else{1};
             let resolution=sop_render::render_resolution::Resolution::new(self.graphics_settings.inputs().max_ratio,self.options.dpr)?;
-            let extent=resolution.extent(SourceExtent::new(size.width.max(1),size.height.max(1))?,device_ratio)?;
+            let display = SourceExtent::new(size.width.max(1),size.height.max(1))?;
+            let extent = if source_lighting {
+                resolution.native_extent(display, device_ratio, render_samples)?
+            } else {
+                resolution.extent(display, device_ratio)?
+            };
             let credit=if source_lighting{self.streaming.as_ref().map(|stream|native_render_targets::Credit::reserve(&stream.cache,sop_render::source_scene::TargetQuote::new(extent,render_samples,prepare_post,prepare_ambient,prepare_mirror)?)).transpose()?}else{None};
             let auxiliary=if source_lighting{self.streaming.as_ref().map(|stream|native_graphics_settings::AuxiliaryCredit::reserve(&stream.cache,sop_render::manual_quality::auxiliary_quote(render_samples,prepare_post,prepare_ambient,prepare_river)?,if prepare_ambient{sop_render::source_post::AMBIENT_COLD_QUEUE_BYTES as usize}else{0})).transpose()?}else{None};
             let metrics=if source_lighting{self.streaming.as_ref().map(|stream|native_auto_metrics::Metrics::new(&stream.cache)).transpose()?}else{None};

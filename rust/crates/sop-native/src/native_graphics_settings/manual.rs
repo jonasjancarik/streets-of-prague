@@ -266,11 +266,12 @@ impl App {
     }
     pub(crate) fn manual_quality_gpu_request(&self,inputs:Effective)->Result<manual_quality::Request>{
         let gpu=self.gpu.as_ref().context("manual Quality GPU absent")?;
-        let extent=Resolution::new(inputs.max_ratio,self.options.dpr)?.extent(
-            sop_render::source_scene::SourceExtent::new(gpu.config.width,gpu.config.height)?,gpu.device_ratio)?;
+        let samples = sop_render::antialiasing::Choice::from_source(inputs.samples)?;
+        let extent=Resolution::new(inputs.max_ratio,self.options.dpr)?.native_extent(
+            sop_render::source_scene::SourceExtent::new(gpu.config.width,gpu.config.height)?,gpu.device_ratio,samples.physical_samples())?;
         let mut shadows=shadow_request(inputs);shadows.lamp_level=self.options.lamp_shadows.unwrap_or(inputs.cars);
         let post=PostState{tier_glow:inputs.post,ao_level:inputs.ao,..self.post}.settings();
-        Ok(manual_quality::Request{samples:sop_render::antialiasing::Choice::from_source(inputs.samples)?,extent,shadows,
+        Ok(manual_quality::Request{samples,extent,shadows,
             filtering:sop_render::texture_filtering::Filtering::from_source(inputs.aniso)?,ambient:post.ao_level>0,post:post.on()})
     }
     pub(crate) fn poll_manual_quality(&mut self){

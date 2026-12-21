@@ -4,6 +4,53 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R74 native render target sizing
+
+Use R74 play.cmd with the existing R8 and R11 sibling assets. Try-retry.cmd
+also opts into the R72 streaming experiments. Keep the 19 December survey.
+All five package entries matched SHA256SUMS.txt. No changes to profiles,
+survey or browser sizing.
+
+A 2560 by 1440 4x HDR buffer alone requests 206438400 bytes, exceeding
+the 128 MiB ceiling (stress72on). The native resolution policy now finds
+the largest integer long edge whose HDR, mirror and post targets all fit
+their per-target ceilings. Actual allocation still requires the complete
+cache reservation. Preserve the physical viewport, camera aspect, UI,
+input and sample choice. Keep explicit DPR exact. Startup, resize and
+quality preset requests use the same calculation. An explicit oversized
+DPR can still be refused. The existing feedback screenshot path requires
+a one-to-one target, so scaled feedback capture remains limited.
+
+views73on passed target admission and failed the exact chimney camera
+check at the first street frame. Smoke now uses the viewport aspect in
+the weather packet. Raster dimensions remain the internal pixel size.
+Keep the exact camera equality check and both earlier failure logs.
+
+views74on restored the station at 2560 by 1440. High used a 2063 by 1160
+internal target with 4 samples and 147961536 GPU bytes. Auto changed to
+Medium at step 3089, using full-size rendering with one physical sample
+and 50992640 GPU bytes. Both charges matched owned bytes exactly. The
+959.08 m drive finished in 83.377 s with 53.088 s held across R2. Frame
+p50/p95/p99/max in ms were 14.39/84.98/114.24/715.30 including captures.
+Longest hold 3.177 s at step 3094. No missing or failed tile at exit.
+High and Medium settings have different AA. Manual AA and resize transitions
+still need separate interactive checks.
+
+high74on held 4x through both station views at step 72. The two 1440p
+pairs are from different positions. Do not compare them as matched AA
+screenshots. 8 focused release tests passed in r74-retest.log. The
+initial renderer-only Cargo selection included an unavailable native
+feature. The corrected selection exposed the old 104-slot AA assertion
+in r74-render.log. The installed and funded counts are 106 with 5 fence,
+10 tram (including EndCurtain and PathBorder) and 91 donor slots. Updated
+the expected counts without changing production funding.
+
+Known issue near Wilsonova station, different from Pod Sychrovem II.
+high72on (1080p) and high74on (1440p) show the same sunken ground
+beside the road in overhead and eye views. Both use High, 4x and the
+same eye [-2253.254008385247, 30.683167895921887, -2457.6189422597404].
+Trace the elevation and collision inputs before changing the survey.
+
 ## R69 to R72 collision and parking scheduling
 
 Use R72 Try-retry.cmd alongside R8 and R11. It enables initial streets,

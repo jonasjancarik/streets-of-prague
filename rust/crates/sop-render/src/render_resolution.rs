@@ -28,6 +28,43 @@ impl Resolution {
         self.max_ratio
     }
     pub const fn fixed_ratio(self)->Option<f64>{self.fixed_ratio}
+    /// Keep a full-size physical viewport and fit the native drawing buffer
+    /// into the existing HDR, mirror and post ceilings. Reserve room for all
+    /// three so a later weather change cannot invalidate the chosen size.
+    /// Explicit DPR requests stay exact and retain normal admission errors.
+    pub fn native_extent(
+        self, display: SourceExtent, device_ratio: f64, samples: u32,
+    ) -> Result<SourceExtent> {
+        use crate::source_scene::{TargetQuote, validate_samples};
+        validate_samples(samples)?;
+        let requested = self.extent(display, device_ratio)?;
+        let fits = |e| TargetQuote::new(e, samples, true, true, true);
+        if self.fixed_ratio.is_some() || fits(requested).is_ok() {
+            return Ok(requested);
+        }
+        // Search the long edge in integer pixels. The rounded-up half-size
+        // mirror can exceed its own limit even when HDR fits.
+        let longest = requested.width().max(requested.height());
+        let candidate = |edge: u32| -> Result<SourceExtent> {
+            let scale = |n: u32| {
+                ((u64::from(n) * u64::from(edge) / u64::from(longest)) as u32).max(1)
+            };
+            Ok(SourceExtent::new(scale(requested.width()), scale(requested.height()))?
+                .with_viewport(display))
+        };
+        let (mut lo, mut hi) = (1, longest);
+        while lo < hi {
+            let mid = lo + (hi - lo).div_ceil(2);
+            if fits(candidate(mid)?).is_ok() {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let fitted = candidate(lo)?;
+        fits(fitted)?;
+        Ok(fitted)
+    }
     pub fn extent(self, display: SourceExtent, device_ratio: f64) -> Result<SourceExtent> {
         ensure!(
             device_ratio.is_finite() && device_ratio > 0.,
@@ -79,6 +116,28 @@ mod tests {
         assert!(q.cpu_cold > 0);
         assert!(q.cpu_retained > 0);
     }
+    #[test]
+    fn native_budget_preserves_viewport_samples_and_exact_override() {
+        use crate::source_scene::TargetQuote;
+        let r = Resolution::new(1., None).unwrap();
+        let hd = SourceExtent::new(1920, 1080).unwrap();
+        assert_eq!(r.native_extent(hd, 1., 4).unwrap(), hd);
+        for (w, h) in [(2560, 1440), (3840, 2160), (2160, 3840), (3441, 1441)] {
+            let display = SourceExtent::new(w, h).unwrap();
+            assert!(TargetQuote::new(display, 4, true, true, true).is_err());
+            let scaled = r.native_extent(display, 1., 4).unwrap();
+            assert_eq!(scaled.viewport(), display);
+            assert!(scaled.scaled());
+            TargetQuote::new(scaled, 4, true, true, true).unwrap();
+            let edge = scaled.width().max(scaled.height()) + 1;
+            let larger = SourceExtent::new(w * edge / w.max(h), h * edge / w.max(h)).unwrap();
+            assert!(TargetQuote::new(larger, 4, true, true, true).is_err());
+            let fixed = Resolution::new(1., Some(1.)).unwrap();
+            assert_eq!(fixed.native_extent(display, 1., 4).unwrap(), display);
+        }
+        assert!(r.native_extent(hd, 1., 2).is_err());
+    }
+
     #[test]
     fn source_ratio_preserves_physical_viewport_and_fixed_override() {
         let display = SourceExtent::new(1921, 1081).unwrap();
