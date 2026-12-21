@@ -1,6 +1,6 @@
 {
-  "bytes": 863754,
-  "sha256": "a576d8968cf7d48f4cf24290d5e872a9962024557f3d73f8ff1a88060c82292c",
+  "bytes": 864030,
+  "sha256": "b08fd26191849e6b58181f5314672e4c1cb0a155566a60711e026f29638c1d28",
   "inputs": {
     "street-road": "8af483c1fd0ad2dbbdfc2534da5d42e7f5575dd031d19255955eeb5fb8d52019",
     "street-extra": "70abd6c03b44a438c51c3ee3ebfbabe30abf9fa7cf213f91186f75a27f28e2a9",
@@ -10,9 +10,9 @@
   },
   "bodies": {
     "hatch": {
-      "triangles": 3084,
-      "vertices": 2755,
-      "seen": 25923,
+      "triangles": 3092,
+      "vertices": 2771,
+      "seen": 25707,
       "parts": [
         1740,
         207,
@@ -29,11 +29,11 @@
       "error": 0.0485
     },
     "sedan": {
-      "triangles": 3381,
-      "vertices": 3121,
-      "seen": 33949,
+      "triangles": 3306,
+      "vertices": 2990,
+      "seen": 33140,
       "parts": [
-        2041,
+        1958,
         199,
         200,
         221,
@@ -48,11 +48,11 @@
       "error": 0.0595
     },
     "suv": {
-      "triangles": 3453,
-      "vertices": 3118,
-      "seen": 30582,
+      "triangles": 3463,
+      "vertices": 3134,
+      "seen": 30360,
       "parts": [
-        1824,
+        1826,
         270,
         281,
         285,
@@ -67,11 +67,11 @@
       "error": 0.06
     },
     "van": {
-      "triangles": 4401,
+      "triangles": 4404,
       "vertices": 4027,
-      "seen": 30211,
+      "seen": 29642,
       "parts": [
-        1982,
+        1977,
         250,
         256,
         258,
@@ -88,9 +88,9 @@
       "error": 0.0593
     },
     "coupe": {
-      "triangles": 2793,
-      "vertices": 2380,
-      "seen": 31755,
+      "triangles": 2801,
+      "vertices": 2389,
+      "seen": 31409,
       "parts": [
         1750,
         273,
@@ -99,14 +99,14 @@
         244
       ],
       "kit": [],
-      "error": 0.0477
+      "error": 0.046
     },
     "estate": {
-      "triangles": 3432,
-      "vertices": 3046,
-      "seen": 29207,
+      "triangles": 3441,
+      "vertices": 3063,
+      "seen": 28973,
       "parts": [
-        1813,
+        1814,
         271,
         282,
         275,
@@ -121,11 +121,11 @@
       "error": 0.0596
     },
     "taxi": {
-      "triangles": 3008,
-      "vertices": 2770,
-      "seen": 28695,
+      "triangles": 3007,
+      "vertices": 2781,
+      "seen": 28461,
       "parts": [
-        1794,
+        1785,
         225,
         233,
         242,
@@ -138,23 +138,23 @@
       "error": 0.0596
     },
     "pickup": {
-      "triangles": 3286,
-      "vertices": 2903,
-      "seen": 30584,
+      "triangles": 3289,
+      "vertices": 2917,
+      "seen": 30210,
       "parts": [
-        2038,
+        2033,
         308,
         320,
         301,
         319
       ],
       "kit": [],
-      "error": 0.0596
+      "error": 0.0597
     },
     "mini": {
-      "triangles": 3104,
-      "vertices": 2747,
-      "seen": 24451,
+      "triangles": 3112,
+      "vertices": 2759,
+      "seen": 24259,
       "parts": [
         1743,
         205,
@@ -171,11 +171,11 @@
       "error": 0.0422
     },
     "mpv": {
-      "triangles": 3400,
-      "vertices": 3085,
-      "seen": 28682,
+      "triangles": 3410,
+      "vertices": 3101,
+      "seen": 28484,
       "parts": [
-        1924,
+        1926,
         238,
         232,
         239,
@@ -190,9 +190,9 @@
       "error": 0.0594
     },
     "smallvan": {
-      "triangles": 3912,
-      "vertices": 3591,
-      "seen": 28195,
+      "triangles": 3920,
+      "vertices": 3595,
+      "seen": 27627,
       "parts": [
         1746,
         212,
@@ -211,11 +211,11 @@
       "error": 0.0597
     },
     "classic": {
-      "triangles": 2662,
-      "vertices": 2398,
-      "seen": 26187,
+      "triangles": 2673,
+      "vertices": 2415,
+      "seen": 25963,
       "parts": [
-        1745,
+        1748,
         165,
         173,
         169,
@@ -228,11 +228,11 @@
       "error": 0.0592
     },
     "hatch_old": {
-      "triangles": 3103,
+      "triangles": 3112,
       "vertices": 2803,
-      "seen": 25680,
+      "seen": 25562,
       "parts": [
-        1741,
+        1742,
         213,
         224,
         211,
@@ -244,14 +244,14 @@
         120,
         122
       ],
-      "error": 0.052
+      "error": 0.0509
     },
     "estate_old": {
-      "triangles": 3368,
-      "vertices": 3064,
-      "seen": 27788,
+      "triangles": 3375,
+      "vertices": 3075,
+      "seen": 27676,
       "parts": [
-        1748,
+        1747,
         278,
         279,
         274,

@@ -128,7 +128,7 @@ struct History {
     near: bool,
     motion: Option<HatchMotion>,
     /// Extras and dirt (`kit.rs`), settled where the car was first seen.
-    kit: u32,
+    kit: Option<u32>,
 }
 /// Only the published logical rows survive a device replacement. Pending
 /// poses, staging, model handles and frame sequence belong to the old device.
@@ -362,9 +362,12 @@ impl Frame {
                 class: i.class,
                 near: false,
                 motion: None,
-                kit: super::kit::choose(i.class, crate::hatch::registration_number(i.position), i.paint),
+                kit: None,
             });
-            let kit = if i.occupied || i.forward_speed.abs() > 0.25 { super::kit::driven(h.kit) } else { h.kit };
+            let own = *h.kit.get_or_insert_with(|| {
+                super::kit::choose(i.class, crate::hatch::registration_number(i.position), i.paint)
+            });
+            let kit = if i.occupied || i.forward_speed.abs() > 0.25 { super::kit::driven(own) } else { own };
             let driven = player.filter(|p| p.id() == i.id);
             let reach = f64::from(if driven.is_some() {
                 view.reach.max(24.)

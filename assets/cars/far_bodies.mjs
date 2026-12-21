@@ -140,6 +140,41 @@ function simplify(triangles, target, error, join) {
   return { rows, index: kept, reached };
 }
 
+// A lamp is a few thin strips behind a cover, and the first thing to collapse. Stand one
+// flat light in for each (tags 2, 4 ahead and 6, 8 behind), no larger than twice its glow,
+// so that a car's lights still show down the street and from above.
+function lamps(lit) {
+  const rows = [], index = [];
+  for (const tag of [2, 4, 6, 8]) {
+    const list = lit.filter((r) => r[9] === tag);
+    assert(list.length, 'lamp ' + tag);
+    const n = [0, 0, 0], mid = [0, 0, 0], tint = [0, 0, 0];
+    let area = 0;
+    for (let t = 0; t < list.length; t += 3) {
+      const [a, b, c] = list.slice(t, t + 3), e = [0, 1, 2].map((k) => b[k] - a[k]), f = [0, 1, 2].map((k) => c[k] - a[k]);
+      const w = Math.hypot(e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]) / 2;
+      area += w;
+      for (let k = 0; k < 3; k++) { n[k] += w * (a[3 + k] + b[3 + k] + c[3 + k]) / 3; mid[k] += w * (a[k] + b[k] + c[k]) / 3; tint[k] += w * a[6 + k]; }
+    }
+    n[1] *= .3; if (n[0] * (tag <= 4 ? 1 : -1) < 0) n[0] *= -1;
+    const l = Math.hypot(...n), out = n.map((x) => x / l), flat = Math.hypot(out[0], out[2]);
+    const along = [-out[2] / flat, 0, out[0] / flat];
+    const up = [out[1] * along[2] - out[2] * along[1], out[2] * along[0] - out[0] * along[2], out[0] * along[1] - out[1] * along[0]];
+    if (up[1] < 0) for (let k = 0; k < 3; k++) { up[k] *= -1; along[k] *= -1; }
+    const at = mid.map((x) => x / area), dot = (r, d) => d[0] * (r[0] - at[0]) + d[1] * (r[1] - at[1]) + d[2] * (r[2] - at[2]);
+    const span = (d) => { const x = list.map((r) => dot(r, d)); return [Math.min(...x), Math.max(...x)]; };
+    const [x0, x1] = span(along), [y0, y1] = span(up), top = Math.max(...list.map((r) => dot(r, out)));
+    const tall = Math.min(y1 - y0, Math.max(.035, 2 * area / (x1 - x0))), y = Math.max(y0, Math.min(y1 - tall, -tall / 2));
+    const first = rows.length;
+    for (const [u, h] of [[x0, y], [x1, y], [x1, y + tall], [x0, y + tall]])
+      rows.push([0, 1, 2].map((k) => at[k] + along[k] * u + up[k] * h + out[k] * (top + .004)).concat(out, tint.map((x) => x / area), tag));
+    const [a, b, , d] = rows.slice(first), e = [0, 1, 2].map((k) => b[k] - a[k]), f = [0, 1, 2].map((k) => d[k] - a[k]);
+    const front = (e[1] * f[2] - e[2] * f[1]) * out[0] + (e[0] * f[1] - e[1] * f[0]) * out[2] > 0;
+    index.push(...(front ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]).map((k) => first + k));
+  }
+  return { rows, index };
+}
+
 bodies.cache = bodies();
 // The parts of the kit that still show from above and down the street, tagged 16, 32 …
 const kits = (() => {
@@ -179,7 +214,7 @@ for (const kind of CLASSES) {
   };
   const panes = new Set(Array.from(i.subarray(glass)));
   const { front, back } = seen(v, keep);
-  const wheels = [[], [], [], []], shell = [];
+  const wheels = [[], [], [], []], shell = [], lit = [];
   const axles = [1, -1].map((side) => {
     let lo = Infinity, hi = -Infinity;
     for (const k of keep) if (v[k * 13 + 11] < 0 && v[k * 13] * side > 0) { lo = Math.min(lo, v[k * 13]); hi = Math.max(hi, v[k * 13]); }
@@ -187,10 +222,11 @@ for (const kind of CLASSES) {
   });
   for (let t = 0; t < keep.length; t += 3) {
     const f = front[t / 3], b = back[t / 3];
-    if (f + b < 3 || hair(t)) continue;
+    const glows = v[keep[t] * 13 + 11] >= 0 && [2, 4, 6, 8].includes(Math.floor(v[keep[t] * 13 + 12]) % 16);
+    if (!glows && (f + b < 3 || hair(t))) continue;
     const flip = b > f, order = flip ? [2, 1, 0] : [0, 1, 2];
     const a = keep[t] * 13, wheel = v[a + 11] < 0;
-    const list = wheel ? wheels[(v[a] > 0 ? 0 : 2) + (v[a + 2] > 0 ? 1 : 0)] : shell;
+    const list = wheel ? wheels[(v[a] > 0 ? 0 : 2) + (v[a + 2] > 0 ? 1 : 0)] : glows ? lit : shell;
     // Turn the normals of a flipped sheet unless they already agree with its new front.
     const p = order.map((k) => keep[t + k] * 13);
     const e1 = [0, 1, 2].map((k) => v[p[1] + k] - v[p[0] + k]), e2 = [0, 1, 2].map((k) => v[p[2] + k] - v[p[0] + k]);
@@ -209,7 +245,7 @@ for (const kind of CLASSES) {
   }
   const parts = [simplify(shell, BODY, .06, true), ...wheels.map((w) => simplify(w, WHEEL, .05))];
   const map = new Map(), rows = [], index = [], kit = kits.get(kind);
-  for (const { rows: r, index: ix } of [...parts, ...kit]) for (const j of ix) {
+  for (const { rows: r, index: ix } of [...parts, lamps(lit), ...kit]) for (const j of ix) {
     const key = r[j];
     if (!map.has(key)) { map.set(key, rows.length); rows.push(key); }
     index.push(map.get(key));
