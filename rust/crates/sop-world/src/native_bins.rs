@@ -852,6 +852,7 @@ mod tests {
                 Some(&source),
                 Arc::clone(&c),
                 p.source_digest,
+                &[],
                 || true
             )
             .is_err()
@@ -863,6 +864,7 @@ mod tests {
                 None,
                 Arc::clone(&c),
                 p.source_digest,
+                &[],
                 || false
             )
             .is_err()
@@ -876,6 +878,7 @@ mod tests {
                 Some(&source),
                 foreign,
                 p.source_digest,
+                &[],
                 || false
             )
             .is_err()

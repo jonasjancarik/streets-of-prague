@@ -1,6 +1,8 @@
 """Bake the street props for the native game and, with --preview, picture them.
 
-  blender -b --factory-startup -P assets/street-props/build.py -- [--preview DIR] [--only Citylight,Hoarding]
+  blender -b --factory-startup -P assets/street-props/build.py -- [--preview DIR] [--glb DIR] [--only Citylight,Hoarding]
+
+--glb writes the near models with their prints, for scripts/render-model.mjs.
 
 Writes rust/assets/street-props.bin and the table that indexes it,
 rust/crates/sop-world/src/native_bins/street_props/models.rs (not with --only).
@@ -54,7 +56,7 @@ if not only:
     out.write_text("\n".join(text), newline="\n")
     print(len(data), "bytes")
 
-if "--preview" in opt:
+if "--preview" in opt or "--glb" in opt:
     import bpy
     from mathutils import Vector
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -68,7 +70,7 @@ if "--preview" in opt:
     s.world.node_tree.nodes["Background"].inputs[0].default_value = (0.55, 0.65, 0.8, 1)
     sheets = {k: bpy.data.images.load(str(root / f"rust/assets/street-ads-{k}.webp")) for k in "ab"}
 
-    def material(name, image=None):
+    def material(name, image=None, glow=0):
         m = bpy.data.materials.new(name)
         m.use_nodes = True
         t, b = m.node_tree, m.node_tree.nodes["Principled BSDF"]
@@ -81,11 +83,16 @@ if "--preview" in opt:
             t.links.new(i.outputs[0], x.inputs[1])
             t.links.new(c.outputs[0], x.inputs[2])
             t.links.new(x.outputs[0], b.inputs["Base Color"])
+            if "--glb" in opt:
+                t.links.new(i.outputs[0], b.inputs["Base Color"])
+            if glow:
+                t.links.new(i.outputs[0], b.inputs["Emission Color"])
+                b.inputs["Emission Strength"].default_value = glow
         else:
             t.links.new(c.outputs[0], b.inputs["Base Color"])
         return m
 
-    mats = [material("plain"), material("a", sheets["a"]), material("b", sheets["b"])]
+    mats = [material("plain"), material("a", sheets["a"]), material("b", sheets["b"]), material("a-lit", sheets["a"], 1.6), material("b-lit", sheets["b"], 0.4)]
 
     def rect(slot, base=3):
         """The same slot rules as props.wgsl: which sheet, and x, y, w, h on it."""
@@ -103,7 +110,7 @@ if "--preview" in opt:
         for o in list(bpy.data.objects):
             bpy.data.objects.remove(o)
         shift = max(np.ptp(full[:, 0]) * 1.35, 0.4)
-        for arr, dx in ((full, 0.0), (simple, shift)):
+        for arr, dx in ((full, 0.0), (simple, shift))[:1 if "--glb" in opt else 2]:
             me = bpy.data.meshes.new(name)
             me.from_pydata([(p[0] + dx, -p[2], p[1]) for p in arr[:, :3]], [], [(i, i + 1, i + 2) for i in range(0, len(arr), 3)])
             col, uv = me.color_attributes.new("c", "FLOAT_COLOR", "CORNER"), me.uv_layers.new(name="uv")
@@ -113,11 +120,18 @@ if "--preview" in opt:
                 col.data[i].color = (*v[6:9], 1)
                 if v[9] >= 0:
                     slot = int(min(arr[i // 3 * 3 + j][9] for j in range(3)) // 2)
-                    k, (x, y, w, h) = rect(slot)
+                    k, (x, y, w, h) = rect(slot, 3 if "--preview" in opt else [r[0] for r in models.REGISTRY].index(name))
                     uv.data[i].uv = ((x + (v[9] - 2 * slot) * w) / 2048, 1 - (y + v[10] * h) / 2048)
-                    me.polygons[i // 3].material_index = k
+                    lit = slot < 10 or 50 <= slot < 60 or 15 <= slot < 20
+                    me.polygons[i // 3].material_index = k + 2 if lit and "--glb" in opt else k
+            me.color_attributes.active_color = col
             me.normals_split_custom_set([(v[3], -v[5], v[4]) for v in arr])
             bpy.context.collection.objects.link(bpy.data.objects.new(name, me))
+        if "--glb" in opt:
+            path = Path(opt["--glb"]) / f"{name}.glb"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            bpy.ops.export_scene.gltf(filepath=str(path), export_vertex_color="ACTIVE", export_all_vertex_colors=False)
+            continue
         lo, hi = np.minimum(full[:, :3].min(0), [9, 0, 9]), full[:, :3].max(0)
         right = shift + simple[:, 0].max()
         span = right - lo[0]
