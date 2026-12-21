@@ -618,10 +618,15 @@ class Group:
     def about(self):
         return {"stands": self.stands, "label": self.label, "trades": self.trades, "width": self.width, "depth": self.depth}
 
-    def add(self, prop, x=0, y=0, z=0, turn=0, tilt=(0, 0), scale=1.0, tint=(1, 1, 1), far=True):
-        """y: how far its middle is in front of the back edge (positive towards the street)."""
+    def add(self, prop, x=0, y=0, z=0, turn=0, tilt=(0, 0), scale=1.0, tint=(1, 1, 1), far=True, yaw=0, pivot=(0, 0, 0)):
+        """y: how far its middle is in front of the back edge (positive towards the street).
+
+        turn spins it on its own foot, then tilt leans it, then yaw swings the leaning thing round.
+        pivot: the point of the prop that lands on x, y, z.
+        """
         size = scale if isinstance(scale, (tuple, list)) else (scale,) * 3
-        m = Matrix.Translation((x, -y, z)) @ euler(tilt[0], tilt[1], 0) @ euler(0, 0, turn) @ Matrix.Diagonal((*size, 1))
+        m = (Matrix.Translation((x, -y, z)) @ euler(0, 0, yaw) @ euler(tilt[0], tilt[1], 0) @ euler(0, 0, turn)
+             @ Matrix.Diagonal((*size, 1)) @ Matrix.Translation([-v for v in pivot]))
         self.items.append((prop, m, tint if isinstance(tint, (tuple, list)) else (tint,) * 3, far))
         return self
 

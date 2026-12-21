@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kit import Family, Mat, Shape, glass
-from stuff import glaze, paper, plain, wood
+from stuff import drink, glaze, paper, plain, surface
 import tableware
 
 F = Family("bistro-room", 2048)
@@ -21,8 +21,10 @@ clear = glass("clear", (0.30, 0.36, 0.34), 0.13)
 
 # ------------------------------------------------------------ table and what is on it
 
-oak = wood("table-oak", "tex-wood-oak.webp", 0.42, "x", sat=0.92, val=0.80, wear=0.35, rough=(0.28, 0.5), weight=0.95, bevel=0.003)
-iron = plain("cast-iron", (0.022, 0.022, 0.024), 0.5, grain=0.0006, scale=90, weight=0.35, bevel=0.003, worn=(0.10, 0.09, 0.08))
+OAK = dict(picture="tex-tabletop.webp", span=0.60, relief=0.0003, worn=(0.46, 0.35, 0.22), wear=0.8, rub=0.15)
+oak = surface("table-oak", colour=(0.35, 0.245, 0.120), rough=(0.24, 0.44), weight=1.15, bevel=0.003, **OAK)
+iron = surface("cast-iron", "tex-iron.webp", (0.022, 0.022, 0.023), 0.15, (0.42, 0.6), relief=0.0008, weight=0.4, bevel=0.003, worn=(0.10, 0.09, 0.08), dust=0.5)
+lip = glass("lip", (0.70, 0.78, 0.75), 0.34)
 T = 0.75
 s = Shape()
 s.box((0.80, 0.60, 0.026), oak, (0, 0, T - 0.013), 0.004, cuts=(12, 9, 1), skip="-z")
@@ -50,14 +52,22 @@ s = Shape()
 
 def spoon(u, v):
     """A flat-bottomed soup spoon: its bowl, a neck, and a channelled handle curving up."""
-    half = [0.012, 0.0205, 0.0225, 0.017, 0.0095, 0.0078, 0.0078, 0.0085, 0.0100][round(v * 8)]
+    def ease(t):
+        t = min(1, max(0, t))
+        return t * t * (3 - 2 * t)
     side = u * 2 - 1
-    return half * side, 0.150 * v, (0.0115 if v < 0.4 else 0.0035) * side * side + 0.060 * max(0, v - 0.3) ** 1.25
+    bowl = 0.0225 * math.sqrt(max(0.0, 1 - ((v - 0.19) / 0.205) ** 2)) if v < 0.19 else 0.0225
+    neck = ease((v - 0.19) / 0.26)
+    half = bowl * (1 - neck) + (0.0076 + 0.0030 * ease((v - 0.6) / 0.4)) * neck
+    half *= math.sqrt(max(0.02, 1 - ((v - 0.93) / 0.072) ** 2)) if v > 0.93 else 1
+    rim = 0.0120 * (1 - neck) + 0.0030 * neck
+    tip = 0.0115 * max(0, 1 - v / 0.10) ** 2
+    return half * side, 0.150 * v, max(rim * abs(side) ** 2.6, tip) + 0.060 * max(0, v - 0.3) ** 1.25
 
 
-s.grid(spoon, 4, 8, china, (0.04, 0.15))
+s.grid(spoon, 12, 36, china, (0.04, 0.15))
 with s.density(0.6):
-    s.grid(lambda u, v: tuple(a - (0.0022 if k == 2 else 0) for k, a in enumerate(spoon(u, v))), 4, 8, china, (0.04, 0.15), flip=True)
+    s.grid(lambda u, v: tuple(a - (0.0022 if k == 2 else 0) for k, a in enumerate(spoon(u, v))), 12, 36, china, (0.04, 0.15), flip=True)
 F.prop("spoon", s, 60, 8)
 s = Shape()
 s.lathe([(0.030, 0), (0.0315, 0.004), (0.048, 0.017), (0.050, 0.0185), (0.0475, 0.0185), (0.032, 0.0085)], 18, china, disc=True)
@@ -65,7 +75,7 @@ dip = plain("dip", (0.16, 0.012, 0.004), 0.06, vary=0.4, scale=260, weight=0.8)
 s.lathe([(0.0375, 0.0115), (0, 0.0118)], 18, dip, disc=True)
 F.prop("dish", s, 40, 12)
 
-steel = plain("steel", (0.56, 0.56, 0.55), 0.26, 1.0, grain=0.0002, scale=60, dirt=0.6, weight=0.7)
+steel = surface("steel", "tex-steel.webp", (0.54, 0.54, 0.53), 0.20, (0.22, 0.38), 1.0, relief=0.0001, weight=0.9)
 m = Mat("napkins")
 layers = m.wave(1, m.coord(scale=(260, 6, 6)), 1.2, "X", 3)
 napkins = m.finish(m.mix(layers, (0.55, 0.54, 0.51), (0.80, 0.79, 0.76)), 0.95, normal=m.bump(layers, 0.0012, 0.8), weight=0.9)
@@ -79,26 +89,15 @@ with s.at(0.004, -0.004, 0.106, rot=(6, 14, 4)):  # one pulled half out
     s.grid(lambda u, v: ((u - 0.5) * 0.010 + 0.006 * math.sin(v * 4 + u), (v - 0.5) * 0.112, 0.026 * math.sin(u * 3.0) * (0.6 + 0.4 * v)), 4, 4, napkins, (0.05, 0.11))
 F.prop("napkin-holder", s, 45, 24)
 
-tissue = plain("tissue", (0.78, 0.77, 0.74), 0.95, vary=0.05, grain=0.0022, scale=34, weight=0.6, dirt=0.7)
-crumple = random.Random(8)
-bumps = [[crumple.uniform(0.15, 1) for _ in range(9)] for _ in range(8)]
+tableware.crumpled_napkin(F)
 
-
-def crumpled(u, v):
-    i, j = round(u * 8), round(v * 7)
-    rise = bumps[j][i] * math.sin(min(max(u, 0.05), 0.95) * math.pi) ** 0.6 * math.sin(min(max(v, 0.05), 0.95) * math.pi) ** 0.6
-    pull = 1 - 0.32 * abs(v - 0.5) - 0.25 * bumps[j][(i + 4) % 9]
-    return (u - 0.5) * 0.105 * pull + 0.007 * bumps[j][i], (v - 0.5) * 0.085 * pull + 0.012 * bumps[j][(i + 3) % 9], 0.002 + 0.036 * rise
-
-
+tea = drink("tea", (0.66, 0.50, 0.13), (0.42, 0.27, 0.035))
 s = Shape()
-s.grid(crumpled, 8, 7, tissue, (0.12, 0.1))
-F.prop("crumpled-napkin", s, 50, 12)
-
-tea = plain("tea", (0.62, 0.46, 0.09), 0.07, vary=0.12, scale=30, weight=0.6)
-s = Shape()
-s.lathe([(0.0285, 0.007), (0.0325, 0.072), (0, 0.072)], 16, tea, disc=False)
-s.lathe([(0.0290, 0.0), (0.0305, 0.004), (0.0375, 0.125), (0.0365, 0.1262), (0.0355, 0.125), (0.0335, 0.074)], 16, clear, disc=False)
+s.lathe([(0.0285, 0.007), (0.0325, 0.072), (0, 0.072)], 20, tea, disc=False)
+s.lathe([(0.0290, 0.0), (0.0305, 0.006)], 20, lip, disc=False)
+s.lathe([(0.0305, 0.006), (0.0375, 0.1245)], 20, clear, disc=False)
+s.lathe([(0.0375, 0.1245), (0.0368, 0.1262), (0.0355, 0.1250)], 20, lip, disc=False)
+s.lathe([(0.0355, 0.125), (0.0335, 0.074)], 20, clear, disc=False)
 F.prop("tea-glass", s, 40, 24)
 
 
@@ -129,8 +128,10 @@ chopsticks(g, -0.115, -0.200, T, 8, 5)
 
 # ------------------------------------------------------------ bentwood chair
 
-beech = wood("bentwood", "tex-wood-walnut.webp", 0.5, "z", sat=1.1, val=2.0, wear=0.9, rough=(0.22, 0.42), weight=0.42, bevel=0.004)
-beech_flat = wood("bentwood-flat", "tex-wood-walnut.webp", 0.5, "x", sat=1.1, val=2.0, wear=0.9, rough=(0.22, 0.42), weight=0.42, bevel=0.004)
+BEECH = dict(picture="tex-lacquer.webp", colour=(0.135, 0.040, 0.016), span=0.15, rough=(0.20, 0.36), relief=0.00025, weight=0.6, bevel=0.004,
+             worn=(0.36, 0.19, 0.085), wear=0.9, rub=0.45, dirt=0.7)
+beech = surface("bentwood", grain="z", **BEECH)
+beech_flat = surface("bentwood-flat", grain="x", **BEECH)
 m = Mat("cane")
 p = m.picture("tex-cane.webp", m.coord(kind="UV", scale=(1.7, 1.7, 1)))
 g_ = m.grey(p)
@@ -138,9 +139,9 @@ worn = m.ramp(m.noise(9, 3), (0.4, 0.0), (0.7, 0.35))
 cane = m.finish(m.mix(worn, m.tone(p, sat=0.8, val=0.85), m.tone(p, sat=0.6, val=0.55)), 0.5, normal=m.bump(g_, 0.0015, 0.8), weight=0.6)
 s = Shape()
 SEAT = 0.455
-s.lathe([(0.172, SEAT + 0.004), (0.09, SEAT + 0.001), (0, SEAT - 0.002)], 20, cane, disc=True)
-s.lathe([(0.194, SEAT - 0.030), (0.2025, SEAT - 0.022), (0.2025, SEAT + 0.001), (0.196, SEAT + 0.009), (0.176, SEAT + 0.009), (0.171, SEAT + 0.003)], 24, beech_flat, disc=False)
-s.lathe([(0, SEAT - 0.030), (0.194, SEAT - 0.030)], 24, beech_flat, disc=True)
+s.lathe([(0.172, SEAT + 0.004), (0.09, SEAT + 0.001), (0, SEAT - 0.002)], 40, cane, disc=True)
+s.lathe([(0.194, SEAT - 0.030), (0.2025, SEAT - 0.022), (0.2025, SEAT + 0.001), (0.196, SEAT + 0.009), (0.176, SEAT + 0.009), (0.171, SEAT + 0.003)], 56, beech_flat, disc=False)
+s.lathe([(0, SEAT - 0.030), (0.194, SEAT - 0.030)], 56, beech_flat, disc=True)
 
 
 def smooth(points, n):
@@ -157,32 +158,32 @@ def smooth(points, n):
 
 half = [(-0.185, 0.225, 0.0), (-0.178, 0.178, 0.25), (-0.186, 0.150, SEAT - 0.01), (-0.192, 0.185, 0.62), (-0.165, 0.222, 0.78), (-0.090, 0.243, 0.865)]
 back = half + [(0, 0.247, 0.885)] + [(-x, y, z) for x, y, z in reversed(half)]
-path = smooth(back, 3)
-s.tube(path, [0.0125 + 0.004 * math.exp(-((q[2] - SEAT) / 0.12) ** 2) for q in path], 7, beech)
+path = smooth(back, 6)
+s.tube(path, [0.0125 + 0.004 * math.exp(-((q[2] - SEAT) / 0.12) ** 2) for q in path], 14, beech)
 inner = [(-0.118, 0.158, SEAT + 0.004), (-0.122, 0.186, 0.60), (-0.098, 0.216, 0.73), (0, 0.232, 0.79), (0.098, 0.216, 0.73), (0.122, 0.186, 0.60), (0.118, 0.158, SEAT + 0.004)]
-s.tube(smooth(inner, 3), 0.0095, 6, beech, caps=False)
+s.tube(smooth(inner, 6), 0.0095, 12, beech, caps=False)
 for x in (-1, 1):
-    s.tube([(x * 0.205, -0.205, 0.0), (x * 0.176, -0.160, 0.24), (x * 0.126, -0.118, SEAT - 0.026)], [0.0110, 0.0145, 0.0180], 7, beech)
-s.tube([(0.163 * math.cos(t), 0.158 * math.sin(t) + 0.008, 0.245) for t in (2 * math.pi * k / 18 for k in range(18))], 0.0085, 6, beech_flat, closed=True)
+    s.tube(smooth([(x * 0.205, -0.205, 0.0), (x * 0.176, -0.160, 0.24), (x * 0.126, -0.118, SEAT - 0.026)], 5), [0.0110 + 0.0070 * k / 10 for k in range(11)], 14, beech)
+s.tube([(0.163 * math.cos(t), 0.158 * math.sin(t) + 0.008, 0.245) for t in (2 * math.pi * k / 48 for k in range(48))], 0.0085, 12, beech_flat, closed=True)
 F.prop("chair-wood", s, 40, 220)
 g = F.group("bistro-chair-wood", "Bentwood café chair with a cane seat", ["bistro", "restaurant", "cafe", "pub"], 0.44, 0.48, "floor")
 g.add("chair-wood", 0, 0)
 
 # ------------------------------------------------------------ till counter
 
-green = plain("green-paint", (0.030, 0.085, 0.062), 0.42, vary=0.10, scale=40, grain=0.0004, weight=0.4, bevel=0.002, worn=(0.26, 0.19, 0.11), dirt=0.8)
-m = Mat("counter-front")
-c = m.coord()
-z = m.xyz(c)[2]
-n = m.noise(18, 4, coord=c)
-base = m.mix(m.ramp(n, (0.3, 0.0), (0.7, 1.0)), (0.026, 0.074, 0.054), (0.036, 0.098, 0.072))
-scuffs = m.math("MULTIPLY", m.ramp(m.noise(1, 5, 0.7, coord=m.coord(scale=(40, 40, 9))), (0.56, 0.0), (0.66, 1.0)), m.ramp(z, (0.10, 1.0), (0.42, 0.0)))
-base = m.mix(m.math("MULTIPLY", scuffs, 0.6), base, (0.20, 0.17, 0.12))
-base = m.mix(m.math("MULTIPLY", m.edge(0.002, 5), m.ramp(m.noise(50, 3, coord=c), (0.45, 0.0), (0.65, 0.8))), base, (0.24, 0.17, 0.10))
-base = m.mix(m.math("MULTIPLY", m.cavity(0.012), 0.75), base, (0.008, 0.016, 0.012))
-grain = m.noise(1, 4, coord=m.coord(scale=(220, 220, 7)))
-front = m.finish(base, m.ramp(n, (0.3, 0.34), (0.7, 0.5)), normal=m.bump(grain, 0.0004, 0.5, bevel=0.002), weight=0.5)
-counter_top = wood("counter-top", "tex-wood-oak.webp", 0.48, "x", (0.13, 0.31, 0), sat=0.95, val=0.60, wear=0.5, rough=(0.22, 0.42), weight=0.85, bevel=0.004)
+PAINT = dict(picture="tex-paint-wood.webp", colour=(0.030, 0.088, 0.064), span=0.30, rough=(0.34, 0.54), relief=0.0007, bevel=0.002, worn=(0.36, 0.27, 0.17), wear=0.9, dirt=0.85, chips=1.0)
+
+
+def kicked(m, base, rough):
+    """Shoes scuff the lowest boards."""
+    z = m.xyz()[2]
+    scuffs = m.math("MULTIPLY", m.ramp(m.noise(1, 5, 0.7, coord=m.coord(scale=(40, 40, 9))), (0.56, 0.0), (0.66, 1.0)), m.ramp(z, (0.10, 1.0), (0.42, 0.0)))
+    return m.mix(m.math("MULTIPLY", scuffs, 0.6), base, (0.20, 0.17, 0.12)), rough
+
+
+green = surface("green-paint", weight=0.5, more=kicked, **PAINT)
+front = surface("counter-front", weight=0.75, more=kicked, boards=("X", 1.12 / 12, 0.56), **PAINT)
+counter_top = surface("counter-top", colour=(0.29, 0.195, 0.090), rough=(0.18, 0.36), weight=1.0, bevel=0.004, shift=(0.13, 0.31, 0), **OAK)
 kick = plain("kick", (0.02, 0.02, 0.02), 0.6, weight=0.25)
 W, D, TOP = 1.20, 0.55, 0.95
 s = Shape()
