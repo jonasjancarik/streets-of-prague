@@ -14,6 +14,7 @@
 use crate::{AssetSource, MapIndex, bounded::World, building_shell::Shape, sky_view, streaming::TileId};
 use anyhow::{Context, Result, ensure};
 use std::{mem::size_of, sync::Arc};
+pub mod cues;
 pub mod math;
 #[cfg(test)]
 mod tests;
@@ -83,15 +84,18 @@ pub struct Prepared {
     pub kind: ReliefKind,
     pub relief: Layer,
     pub sky: Layer,
+    /// Kerbs, walls, lanes and gathering places for the paving shaders.
+    pub cues: Option<cues::Cues>,
     pub source_digest: [u8; 32],
     pub stats: Stats,
 }
 impl Prepared {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.relief.retained_bytes() + self.sky.retained_bytes()
+            + self.cues.as_ref().map_or(0, |c| c.texels.capacity())
     }
     pub fn upload_bytes(&self) -> usize {
-        self.relief.upload_bytes() + self.sky.upload_bytes()
+        self.relief.upload_bytes() + self.sky.upload_bytes() + self.cues.as_ref().map_or(0, |c| c.texels.len())
     }
 }
 /// Worker inputs fetched beside the tile: the shadowers when no shell input
@@ -353,7 +357,7 @@ pub(crate) fn prepare(
     let row = if world.relief_has_tin() { relief_side * size_of::<EdgeSample>() } else { 0 };
     let peak = sky_view::scratch_for(b, shapes)?
         .max(row)
-        .checked_add(2 * layers + 256 * 256 + 4096)
+        .checked_add(2 * layers + 256 * 256 + 4096 + if cfg!(target_arch = "wasm32") { 0 } else { 2 * cues::bytes(b) })
         .context("ground relief preparation overflow")?;
     ensure!(peak <= available, "ground relief preparation exceeds the remaining actual worker");
     let mut work = Work { used: 0, cancelled };
@@ -377,6 +381,8 @@ pub(crate) fn prepare(
         box_: [b[0], b[1], b[0] + sky_n as f64 * sky_view::STEP, b[1] + sky_n as f64 * sky_view::STEP],
         texels: sky,
     };
+    let marks = cues::prepare(world, &mut work)?;
+    let cue_bytes = marks.as_ref().map_or(0, |c| c.texels.len());
     let mut stats = Stats {
         work: work.used,
         preparation_peak: peak,
@@ -397,16 +403,19 @@ pub(crate) fn prepare(
     stats.sky_mean = (total as f64 / field.texels.len() as f64 / 255.) as f32;
     stats.sky_enclosed = field.texels.iter().filter(|&&t| t < 128).count() as u32;
     let mut digest = Vec::new();
-    digest.try_reserve_exact(96 + relief.upload_bytes() + sky.upload_bytes())?;
+    digest.try_reserve_exact(96 + relief.upload_bytes() + sky.upload_bytes() + cue_bytes)?;
     digest.extend_from_slice(b"sop-ground-relief-v1");
     digest.extend_from_slice(&source_digest);
     digest.extend_from_slice(&shapes_digest);
     for t in relief.texels.iter().chain(&sky.texels) {
         digest.extend_from_slice(&t.to_le_bytes());
     }
+    if let Some(c) = &marks {
+        digest.extend_from_slice(&c.texels);
+    }
     let source_digest = crate::asset_hash::sha256(&digest);
     drop(digest);
-    let mut prepared = Prepared { tile, kind, relief, sky, source_digest, stats };
+    let mut prepared = Prepared { tile, kind, relief, sky, cues: marks, source_digest, stats };
     prepared.stats.retained_bytes = prepared.retained_bytes();
     Ok((prepared, field))
 }

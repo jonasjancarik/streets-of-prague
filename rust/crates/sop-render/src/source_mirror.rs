@@ -109,7 +109,7 @@ pub const OWNER_BUFFER_BYTES: u64 = CAMERA_BYTES + FACADE_TRANSFORM_BYTES + SIGN
 pub const DRIVER_HEADER_CPU_BYTES:usize=2*std::mem::size_of::<std::sync::atomic::AtomicU64>()+2*std::mem::size_of::<u64>();
 
 fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let [relief_uniform, relief_maps, relief_sampler] = crate::ground_relief::layout_entries();
+    let [relief_uniform, relief_maps, relief_sampler, relief_cues] = crate::ground_relief::layout_entries();
     d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("Source ground wet mirror + relief/sky view (group 2)"),
         entries: &[
@@ -142,11 +142,12 @@ fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
             relief_uniform,
             relief_maps,
             relief_sampler,
+            relief_cues,
         ],
     })
 }
 fn ground_bind(d: &wgpu::Device, g: &GroundMirror, relief: &crate::ground_relief::Atlas, uniform: &wgpu::Buffer, view: &wgpu::TextureView, label: &str) -> wgpu::BindGroup {
-    let [a, b, c] = relief.entries();
+    let [a, b, c, e] = relief.entries();
     d.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(label),
         layout: &g.layout,
@@ -157,6 +158,7 @@ fn ground_bind(d: &wgpu::Device, g: &GroundMirror, relief: &crate::ground_relief
             a,
             b,
             c,
+            e,
         ],
     })
 }
@@ -314,7 +316,7 @@ impl Renderer {
             wgpu::util::TextureDataOrder::LayerMajor,
             &[0; OFF_TEXTURE_BYTES as usize],
         );
-        let [ra, rb, rc] = relief.entries();
+        let [ra, rb, rc, rd] = relief.entries();
         let off = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Source ground mirror off"),
             layout: &layout,
@@ -328,6 +330,7 @@ impl Renderer {
                 ra,
                 rb,
                 rc,
+                rd,
             ],
         });
         let validation = validation.pop();

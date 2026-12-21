@@ -373,7 +373,7 @@ fn mask(
         wgpu::BufferUsages::UNIFORM,
     )?;
     let view = texture.create_view(&Default::default());
-    let [ra, rb, rc] = r.ground_relief_atlas()?.entries();
+    let [ra, rb, rc, rd] = r.ground_relief_atlas()?.entries();
     let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("Source tram mask/cut + ground relief/sky view"),
         layout,
@@ -393,6 +393,7 @@ fn mask(
             ra,
             rb,
             rc,
+            rd,
         ],
     });
     Ok(Mask {
@@ -865,7 +866,7 @@ mod tests {
             },
             count: None,
         });
-        // The shared ground's relief/sky view (bindings 20..22).
+        // The shared ground's relief/sky view (bindings 20..23).
         let relief = crate::ground_relief::layout_entries();
-    [entries[0], entries[1], entries[2], relief[0], relief[1], relief[2]]
+    [entries[0], entries[1], entries[2], relief[0], relief[1], relief[2], relief[3]]
 }

@@ -163,23 +163,7 @@ fn street(
         width.is_finite() && width > 0. && width <= 100. && lanes.is_finite() && lanes <= 64.,
         "wear source width/lanes"
     );
-    let mut offsets = [0.; 64];
-    let num = if r.oneway {
-        let n = lanes.max(1.);
-        let w = width / n;
-        for (i, d) in offsets.iter_mut().take(n.ceil() as usize).enumerate() {
-            *d = -width / 2. + (i as f64 + 0.5) * w
-        }
-        n.ceil() as usize
-    } else {
-        let n = (lanes.max(2.) / 2.).floor() as usize;
-        let w = width / (2 * n) as f64;
-        for (i, pair) in offsets.as_chunks_mut::<2>().0.iter_mut().take(n).enumerate() {
-            pair[0] = (i as f64 + 0.5) * w;
-            pair[1] = -pair[0];
-        }
-        n * 2
-    };
+    let (offsets, num) = crate::ground_relief::cues::lane_offsets(width, lanes, r.oneway);
     let offsets = &offsets[..num];
     let length = |p: &[Point]| hypot2(p[1][0] - p[0][0], p[1][1] - p[0][1]);
     let steps = |l: f64| round(l / 4.).max(1.) as usize;
