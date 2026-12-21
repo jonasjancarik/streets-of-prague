@@ -8,7 +8,7 @@ use super::*;
 
 const BRASS: i32 = 6;
 /// Door paints: browns mostly, then ox-blood, green, grey.
-const PAINTS: [u32; 8] = [0x5b3622, 0x4a2c1c, 0x6d4327, 0x3f2a1e, 0x54251e, 0x2f4a3a, 0x4d5150, 0x2c3a4a];
+const PAINTS: [u32; 8] = [0x5b3622, 0x4a2c1c, 0x6d4327, 0x3f2a1e, 0x43221c, 0x2f4a3a, 0x4d5150, 0x2c3a4a];
 
 /// The door of layer `layer`, if it is one: its opening, the rise of its arch
 /// and how deep it stands.

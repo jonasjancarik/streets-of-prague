@@ -28,12 +28,14 @@ pub fn cell(c: &Cell, out: &mut Faces) {
     let sill: Vec<V> = LEDGE.iter().map(|[y, z]| [b + y, z + if *z > 0.01 { 0.034 } else { 0. }]).collect();
     out.moulding(&sill, x0 + 0.02, x1 - 0.02, true, STUCCO);
     out.quad(
-        [P::new(l, foot, 0.03), P::new(r, foot, 0.03), P::new(r, b + 0.004, -0.2), P::new(l, b + 0.004, -0.2)],
+        [P::new(l, b + 0.008, 0.03), P::new(r, b + 0.008, 0.03), P::new(r, b + 0.026, -0.2), P::new(l, b + 0.026, -0.2)],
         PAINT,
         0.9,
     );
     let sheet = out.0.len() - 1;
-    out.painted(sheet, color(0x6f7474));
+    out.painted(sheet, color(0x59564f));
+    // The same sheet goes on over the ledge and drips clear of it.
+    out.flashing(b - 0.016, 0.109, x0 + 0.02, x1 - 0.02);
     out.reveal(&[[l, b], [r, b], [r, t], [l, t]], 0.028, -0.17);
     // A bead at the opening, a hollow, the broad flat, and a square edge.
     let head = c.h - t;

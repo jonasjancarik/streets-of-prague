@@ -95,9 +95,9 @@ fn color_at(input:Output,f:vec4<f32>,width:f32)->vec4<f32>{
   let close=fade(width,.0035,.012);wall=wall*(1.+(vnoise(f.xy*240.)*.6+vnoise(f.xy*97.)*.4-.5)*.17*close);
   let run=smoothstep(.58,.80,vnoise(vec2(f.x*11.+house,f.y*.8))*.7+vnoise(vec2(f.x*37.,f.y*1.7+house))*.3);
   wall=mix(wall,wall*vec3(.60,.57,.53),run*upright*mix(.25,.75,age)*fade(width,.05,.18));
-  let length_=1.24;let k=floor(f.x/length_+house*.137);let away=abs(fract(f.x/length_+house*.137)-.5)*length_;let leak=trim_hash(vec2(k,house+floor(f.y*.33)));
-  let seam=smoothstep(length_*.5-.0022-width*.6,length_*.5-.0008,away)*fade(width,.004,.013);
-  let below=exp(-pow((length_*.5-away)/mix(.02,.09,leak),2.))*step(.55,leak);
+  let length_=1.24;let k=floor(f.x/length_+house*.137);let away=abs(fract(f.x/length_+house*.137)-.5)*length_;let leak=trim_hash(vec2(k,house+floor(f.y*.33)));let run_on=step(.045,abs(input.detail.w));
+  let seam=run_on*smoothstep(length_*.5-.0022-width*.6,length_*.5-.0008,away)*fade(width,.004,.013);
+  let below=run_on*exp(-pow((length_*.5-away)/mix(.02,.09,leak),2.))*step(.55,leak);
   wall=wall*(1.-seam*.38);wall=mix(wall,wall*vec3(.50,.47,.42),below*mix(.35,.85,age)*(.4+.6*upright)*fade(width,.05,.18));
  }
  // NATIVE_STREET_TAGS

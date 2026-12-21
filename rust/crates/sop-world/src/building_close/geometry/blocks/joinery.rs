@@ -163,6 +163,8 @@ impl Window {
         ring(out, at, [l, b, r, t], plane - 0.02, plane - 0.02, 0.18);
         let [x, y, u, v] = [l + rail, b + rail * 1.25, r - rail, t - rail];
         let (cut, back) = (0.005, plane - 0.020);
+        // The edge of the leaf, down into the gap.
+        ring(out, [l, b, r, t], [l, b, r, t], plane - 0.02, plane - cut, 0.45);
         ring(out, [l, b, r, t], [l + cut, b + cut, r - cut, t - cut], plane - cut, plane, 0.97);
         ring(out, [l + cut, b + cut, r - cut, t - cut], [x, y, u, v], plane, plane, 0.94);
         // The putty slopes from the rail down to the glass.
