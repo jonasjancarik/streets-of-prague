@@ -5,13 +5,13 @@ use glam::{Mat4, Vec3};
 use sop_world::native_bins::rubbish::{Item, Piece};
 use std::f32::consts::TAU;
 
-const SIDES: usize = 16;
+const SIDES: usize = 24;
 const CUP_SIDES: usize = 14;
 const BOTTLE_SIDES: usize = 10;
 const CONTENTS: u32 = 2 * BOTTLE_SIDES as u32 * (2 * 11 + 1) + 12 + 2 * (2 + 3 * 5);
 // Triangles per kind. Keep these in Item::ALL order.
 const TRIANGLES: [u32; Item::COUNT] = [
-    SIDES as u32 * (8 * 2 + 1),
+    SIDES as u32 * (10 * 2 + 1),
     16 + 2 + 4 * 4 + 2 * 11 + CONTENTS,
     CUP_SIDES as u32 * (10 * 2 + 2),
     6 * 2 + 3 * 2,
@@ -51,10 +51,12 @@ impl Writer<'_> {
         let mut last = [[0.; 3]; SIDES];
         for (row, [y, radius, shift, crush, fold]) in [
             [0., 0.13, 0., 0.84, 0.09],
-            [0.036, 0.196, 0., 0.86, 0.06],
-            [0.15, 0.205, 0.007, 0.91, 0.095],
-            [0.256, 0.183, -0.001, 0.87, 0.1],
-            [0.33, 0.13, 0.021, 0.84, 0.2],
+            [0.02, 0.176, 0., 0.86, 0.05],
+            [0.06, 0.202, 0.002, 0.88, 0.05],
+            [0.15, 0.207, 0.007, 0.91, 0.06],
+            [0.225, 0.197, 0.002, 0.88, 0.08],
+            [0.29, 0.165, 0.008, 0.86, 0.13],
+            [0.345, 0.112, 0.024, 0.84, 0.22],
             [0.403, 0.032, 0.046, 0.77, 0.35],
             [0.41, 0.033, 0.046, 0.77, 0.06],
             [0.419, 0.033, 0.047, 0.77, 0.06],
@@ -69,8 +71,8 @@ impl Writer<'_> {
                 let rad =
                     radius * (1. + fold * ((i % 2) as f32 - 0.5 + (a * 3. + y * 18.).cos() * 0.49));
                 let lip = match row {
-                    1..=4 => 0.018,
-                    8 => 0.031,
+                    1..=5 => 0.016,
+                    10 => 0.031,
                     _ => 0.,
                 };
                 [
@@ -81,7 +83,7 @@ impl Writer<'_> {
             });
             if row != 0 {
                 let colour = [
-                    0x22272e, 0x272d35, 0x2b323a, 0x30373f, 0x2d333b, 0xd6a960, 0xb88f47, 0x343c45,
+                    0x1d2228, 0x22272e, 0x272d35, 0x2b323a, 0x2e353d, 0x30373f, 0x2d333b, 0xd6a960, 0xb88f47, 0x343c45,
                 ][row - 1];
                 self.strip(colour, last, ring);
             }
@@ -392,7 +394,42 @@ impl Writer<'_> {
     }
 }
 
+/// Round a kind's gentle bends: where faces meet below the crease angle they share
+/// one normal, so a bottle reads as glass and a sack as soft film.
+fn soften(vertices: &mut [u8], crease: f32) {
+    let mut faces: Vec<(Vec3, Vec3)> = Vec::with_capacity(vertices.len() / 44);
+    for triangle in vertices.chunks_exact(3 * 44) {
+        let points: [[f32; 11]; 3] = bytemuck::pod_read_unaligned(triangle);
+        let [a, b, c] = points.map(|p| Vec3::from_slice(&p));
+        // Twice the area, so slivers count for little.
+        let face = (b - a).cross(c - a);
+        faces.extend([(a, face), (b, face), (c, face)]);
+    }
+    let least = crease.to_radians().cos();
+    for (vertex, &(at, own)) in vertices.chunks_exact_mut(44).zip(&faces) {
+        let one = own.normalize();
+        let sum: Vec3 = faces
+            .iter()
+            .filter(|(p, n)| p.distance_squared(at) < 1e-9 && n.dot(one) >= least * n.length())
+            .map(|(_, n)| *n)
+            .sum();
+        vertex[12..24].copy_from_slice(bytemuck::bytes_of(&sum.normalize().to_array()));
+    }
+}
+/// Degrees between faces that still read as one surface, in Item::ALL order.
+const CREASE: [f32; Item::COUNT] = [66., 40., 40., 35., 62., 42., 20., 70., 35., 42., 32.];
+
 pub(super) fn append(bytes: &mut Vec<u8>) {
+    let start = bytes.len();
+    write(bytes);
+    let mut rest = &mut bytes[start..];
+    for (triangles, crease) in TRIANGLES.into_iter().zip(CREASE) {
+        let (own, after) = rest.split_at_mut(triangles as usize * 3 * 44);
+        soften(own, crease);
+        rest = after;
+    }
+}
+fn write(bytes: &mut Vec<u8>) {
     let mut w = Writer(bytes);
     w.sack();
     w.carton();
@@ -510,6 +547,12 @@ mod tests {
         assert_eq!(top, 0.266);
     }
 
+    #[test]
+    fn tmp_dump_litter() {
+        let mut bytes = Vec::new();
+        append(&mut bytes);
+        std::fs::write(std::env::var("SOP_TMP_DUMP").unwrap(), bytes).unwrap();
+    }
     #[test]
     fn actual_ranges_normals_footprints_and_culling() {
         let mut bytes = Vec::new();

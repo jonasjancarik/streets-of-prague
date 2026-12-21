@@ -5,6 +5,9 @@ fn land_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.,
 // How the slab climbs along its two sides; taken from its shape, because a slope read
 // from neighbouring pixels breaks into dots where one slab ends.
 var<private> land_lean:vec2<f32>;
+var<private> land_joint:f32;
+// Dry roughness: sawn granite is polished by soles, concrete stays open and matt.
+var<private> land_rough:f32=.76;
 fn land_pours(c:vec3<f32>,q:vec2<f32>,stone:bool)->vec4<f32>{
  let size=select(vec2(3.,2.4),vec2(.6,.4),stone);
  let row=floor(q.y/size.y);
@@ -37,8 +40,19 @@ fn land_pours(c:vec3<f32>,q:vec2<f32>,stone:bool)->vec4<f32>{
    let tint=mix(vec3(1.04,1.,.95),vec3(.96,.99,1.04),road_hash(vec2(id,8.9)));
    k*=(id*.2+.89)*tint;
    k*=vec3(1.)+vec3(1.5,1.4,1.25)*grain;
-   let fine=road_noise(q*70.);
-   k*=1.-smoothstep(.7,.86,fine)*.24*near+(1.-smoothstep(.1,.26,fine))*.14*near;
+   // Sawn granite: pale, grey and black crystals a few millimetres across.
+   let sharp=(1.-smoothstep(.0009,.0042,aa*1.6))*near*asphalt_frame.control.w;
+   if(sharp>0.){
+     let at=mat2x2<f32>(.81,.59,-.59,.81)*q;
+     let g=at*400.+(vec2(road_noise(at*260.),road_noise(at*260.+vec2(31.,7.)))-vec2(.5))*1.6;
+     let big=grime_grain(g*.43+vec2(71.,13.));let small=grime_grain(g+vec2(big*9.));
+     k*=mix(1.,select(select(mix(1.01,1.13,big),.9,small<.46),.55,small<.11)*1.02,sharp*.8);
+     // Quartz and mica break smooth, feldspar dull.
+     land_rough-=select(-.05,.14,small<.46)*sharp;
+   }
+   k*=1.+(road_noise(q*150.)-.5)*.16*near;
+   land_joint=joint*fade;
+   land_rough=mix(land_rough-.12*smoothstep(.3,.7,road_noise(q*.9+vec2(id*23.)))+.14*verge+grain*.25,.97,land_joint);
    k*=road_noise(q*1.7+vec2(id*41.,id*13.))*.14+.93;
    k*=1.-verge*.1+arris*.08*fade;
    k*=mix(1.-(1.-smoothstep(.004,.015,chip))*.28,1.-joint*.55,fade);
@@ -53,12 +67,15 @@ fn land_pours(c:vec3<f32>,q:vec2<f32>,stone:bool)->vec4<f32>{
    k*=(road_noise(q*vec2(.7,48.)+vec2(id*31.))-.5)*.07*near+1.;
    let fine=road_noise(q*63.);
    k*=1.-smoothstep(.76,.9,fine)*.22*near+(1.-smoothstep(.08,.22,fine))*.12*near;
+   // The trowel closed the skin in broad strokes; pores and laitance stay open.
+   land_rough=.9-.22*smoothstep(.45,.75,road_noise(q*vec2(1.1,9.)+vec2(id*13.)))*(1.-verge*.6)+.08*smoothstep(.76,.9,fine)*near-grain*.3;
    let damp=road_noise(q*.3+vec2(id*5.,1.));
    k*=1.-smoothstep(.62,.84,damp)*.13;
    let seam=abs(road_noise(q*.8+vec2(id*17.))-.5);
    let broken=step(.6,id)*smoothstep(.48,.6,damp);
    k*=1.-(1.-smoothstep(0.,max(.01,aa*1.4),seam))*broken*mid*.3;
    k=mix(k,k*vec3(.8,.88,.68),(1.-smoothstep(.25,.5,damp))*verge*.55);
+   land_joint=joint*fade;land_rough=mix(land_rough,.97,land_joint);
    k*=1.-verge*.1;
    k*=mix(1.-(1.-smoothstep(.01,.04,chip))*.2,1.-joint*.6,fade);
    let d=land_detail(q,1.);

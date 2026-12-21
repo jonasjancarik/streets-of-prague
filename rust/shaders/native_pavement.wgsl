@@ -3,26 +3,35 @@
 @group(1) @binding(6) var pavement_relief:texture_2d<f32>;
 @group(1) @binding(7) var pavement_far_sampler:sampler;
 fn pavement_layout(p:vec2<f32>,s:vec4<f32>)->f32{let pick=road_hash(floor(p/44.+vec2(.37,.71))+vec2(9.1));return select(select(s.b,s.g,pick<.78),s.r,pick<.45);}
-// The six centimetre cubes of the scan's own grid, split by hand: how much of this
-// pixel is joint, how near the broken edge, the way out and the cube's own numbers.
-struct Cube{joint:f32,shoulder:f32,out:vec2<f32>,at:vec2<f32>,own:vec3<f32>};
+// Cubes split by hand, four to seven centimetres long in rows of about six: how much
+// of this pixel is joint, how near the broken edge, the way out, the cube's own
+// numbers and the middle of its place, which gives it one colour.
+struct Cube{joint:f32,shoulder:f32,out:vec2<f32>,at:vec2<f32>,own:vec3<f32>,middle:vec2<f32>};
 fn pavement_cube(q:vec2<f32>,foot:vec2<f32>)->Cube{
- let cell=floor(q/.06);let own=grime_hash(cell+vec2(5.,17.));let turn=(own.x-.5)*.13;
- var at=q-(cell+vec2(.5))*.06;at=vec2(at.x-at.y*turn,at.y+at.x*turn);
- let w=at+(vec2(road_noise(q*53.),road_noise(q*53.+vec2(19.)))-vec2(.5))*.0058;
- let half_=vec2(.0283)-vec2(.0034)*fract(own.yz*vec2(13.7,9.1))*vec2(1.,.8);let r=.008;
- let k=abs(w)-half_+vec2(r);let m=max(k,vec2(0.));let far=length(m);let inside=r-far-min(max(k.x,k.y),0.);
- let out=select(select(vec2(0.,1.),vec2(1.,0.),k.x>k.y),m/max(far,.0001),far>0.)*sign(w);
- let edge=max(dot(foot,abs(out))*.6,.0008);let blur=smoothstep(.003,.014,edge);
- return Cube(mix(1.-smoothstep(-edge,edge,inside),.16,blur),mix(1.-smoothstep(.0005,.009,inside),.3,blur),out*(1.-blur),at*(1.-blur),own);
+ let row=floor(q.y/.06);let x=q.x/.06;let k=floor(x);
+ let cut=vec3(k,k+1.,k+2.)+(vec3(grime_grain(vec2(k,row)),grime_grain(vec2(k+1.,row)),grime_grain(vec2(k+2.,row)))-vec3(.5))*.42;
+ var n=k;var a=cut.x;var b=cut.y;
+ if(x<cut.x){n=k-1.;b=cut.x;a=n+(grime_grain(vec2(n,row))-.5)*.42;}else if(x>=cut.y){n=k+1.;a=cut.y;b=cut.z;}
+ let own=grime_hash(vec2(n,row)+vec2(5.,17.));let turn=(own.x-.5)*.13;
+ let middle=vec2((a+b)*.5,row+.5)*.06;
+ var at=q-middle;at=vec2(at.x-at.y*turn,at.y+at.x*turn);
+ var w=at;if(asphalt_frame.control.w>.5){w+=(vec2(road_noise(q*53.),road_noise(q*53.+vec2(19.)))-vec2(.5))*.0058;}
+ let half_=vec2((b-a)*.03,.03)-vec2(.0016)-vec2(.0034)*fract(own.yz*vec2(13.7,9.1))*vec2(1.,.8);let r=.008;
+ let e=abs(w)-half_+vec2(r);let m=max(e,vec2(0.));let far=length(m);let inside=r-far-min(max(e.x,e.y),0.);
+ let out=select(select(vec2(0.,1.),vec2(1.,0.),e.x>e.y),m/max(far,.0001),far>0.)*sign(w);
+ let edge=max(dot(foot,abs(out))*.6,.0008);let blur=smoothstep(.002,.0105,mix(edge,length(foot)*.6,.65));
+ // Now and then one is out and the bed shows.
+ let gone=step(.996,own.z);
+ return Cube(mix(max(gone,1.-smoothstep(-edge,edge,inside)),.16,blur),mix(1.-smoothstep(.0005,.009,inside),.3,blur),out*(1.-blur),at*(1.-blur),own,middle);
 }
 fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  let p=vec2(input.world.x,-input.world.z);let pixel=length(fwidth(p));let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
  let axes=vec2(cos(input.lay),-sin(input.lay));let q0=vec2(p.x*axes.x-p.y*axes.y,p.x*axes.y+p.y*axes.x);
  // Rows are laid by eye and wander a little.
- let q=q0+(vec2(road_noise(q0*1.7),road_noise(q0*1.7+vec2(23.)))-vec2(.5))*.034;
- var factor=vec3(1.);var relief=vec4(0.);
- if(asphalt_frame.control.y>.5){let sample=textureSample(asphalt_scan,asphalt_sampler,q/1.92);relief=textureSample(pavement_relief,asphalt_sampler,q/1.92);let warm=relief.b-.5;factor=(vec3(.23,.025,-.19)*warm+vec3(1.))*(pavement_layout(q,sample)*1.6);}
+ let q=q0+(vec2(road_noise(q0*1.7),road_noise(q0*1.7+vec2(23.)))-vec2(.5))*.034+(vec2(road_noise(q0*7.1),road_noise(q0*7.1+vec2(31.)))-vec2(.5))*.012;
+ let foot=abs(dpdx(q))+abs(dpdy(q));let cube=pavement_cube(q,foot);
+ var factor=vec3(1.);
+ if(asphalt_frame.control.y>.5){let whole=mix(cube.middle,q,smoothstep(.02,.05,pixel));let sample=textureSampleGrad(asphalt_scan,asphalt_sampler,whole/1.92,dpdx(q)/1.92,dpdy(q)/1.92);let warm=(cube.own.y-.5)*.5;factor=(vec3(.23,.025,-.19)*warm+vec3(1.))*(pavement_layout(q,sample)*1.6);}
  else{factor=vec3(pavement_layout(q,textureSample(pavement_far,pavement_far_sampler,q/2.))*1.25);}
  let mend=mosaic_repair(q);
  if(mend.x>.5&&asphalt_frame.control.y>.5){
@@ -43,14 +52,16 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(asphalt_frame.control.z>.5){c*=(1.-grit.x*.22)*(1.-grit.y*.12*dg);}
  let street=street_at(p);
  // Every cube is cut from another piece of marble and set by hand.
- let foot=abs(dpdx(q))+abs(dpdy(q));let fine=(1.-smoothstep(.02,.07,pixel))*asphalt_frame.control.y;
+ let fine=(1.-smoothstep(.02,.07,pixel))*asphalt_frame.control.y;
  let close=(1.-smoothstep(.0015,.008,pixel))*asphalt_frame.control.y;
- let cube=pavement_cube(q,foot);let joint=cube.joint*fine;
+ let joint=cube.joint*fine;
  if(mend.x<1.5){
   let own=cube.own;let vein=road_noise(q*47.+own.xy*31.);let grain=road_noise(vec2(q.x*.8-q.y*.6,q.x*.6+q.y*.8)*211.);
   let stone=mix(vec3(1.05,1.,.93),vec3(.93,.99,1.05),own.y)*(.88+.26*own.x-.16*step(.94,own.z))*mix(1.,.74,cube.shoulder)*(1.+((vein-.5)*.24+(grain-.5)*.16)*close);
   let sand=vec3(.2,.174,.135)*(.7+.6*grain)*mix(1.,.7,cube.shoulder*(1.-cube.joint));
-  c=mix(c*.9,mix(c*stone,sand,cube.joint),fine);
+  // One in a hundred was replaced with whatever stone was at hand.
+  let other=mix(c,vec3(.36,.31,.265)*(.75+.5*own.x),step(.985,own.y));
+  c=mix(c*.9,mix(other*stone,sand,cube.joint),fine);
  }
  if(mend.x>1.5){c=worn_asphalt(vec3(.13,.13,.132)*(.8+.4*road_noise(p*31.)),p,Street(9.,0.,9.,0.,0.,9.),pixel).colour*(1.-.45*(1.-smoothstep(.02,.05,mend.z)));}
  c=worn_pavement(c,p,street,joint,pixel);
@@ -66,7 +77,7 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  var rough=mix(.72,mix(.48+.2*cube.own.z+.25*cube.shoulder,.96,joint),fine);if(wet>.01){rough=mix(rough,.26+.3*joint,ground_soak(wet,1.-joint,fine));}
  var n=n0;if(asphalt_frame.control.y>.5&&mend.x<1.5){
   let bump=(vec2(road_noise(q*61.),road_noise(q*61.+vec2(9.)))-vec2(.5))*close;
-  let v=(((cube.own.zx-vec2(.5))*.13-cube.out*cube.shoulder*cube.shoulder*.9-cube.at*1.6)*(1.-cube.joint)+bump*mix(.16,.5,cube.joint))*fine;
+  let v=(((cube.own.zx-vec2(.5))*.13-cube.out*cube.shoulder*cube.shoulder*.9-cube.at*.9)*(1.-cube.joint)+bump*mix(.16,.5,cube.joint))*fine;
   n=ground_tilt(n,vec2(v.x*axes.x+v.y*axes.y,v.y*axes.x-v.x*axes.y));
  }
  c=source_dig_colour(c,input.world,dig);

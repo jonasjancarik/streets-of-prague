@@ -13,19 +13,23 @@ fn grime_hash(p0:vec2<f32>)->vec3<f32>{
  q+=vec3(dot(q,q.yxz+vec3(33.33)));
  return fract((q.xxy+q.yzz)*q.zyx);
 }
+// One of the noise tile's own values, unblended.
+fn grime_grain(p:vec2<f32>)->f32{let i=floor(p);return textureLoad(source_noise,vec2<i32>(i-256.*floor(i/256.)),0).r;}
 // Rainwater stays by the kerb and in the wheel paths rather than on the crown.
 fn street_puddle(p:vec2<f32>,s:Street,wet:f32)->f32{
  let low=s.road*(1.-smoothstep(.1,.9,s.kerb))*.13+(1.-smoothstep(.1,.45,abs(s.lane-.85)))*.045;
  return smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35+low)*smoothstep(.35,.9,wet);
 }
-// Round spots, one at most in each cell. `share` of the cells have one.
+// Spots, one at most in each cell. `share` of the cells have one; where the
+// share runs out they shrink away instead of being cut off.
 fn grime_spot(p:vec2<f32>,cell:f32,share:f32,small:f32,large:f32,pixel:f32)->f32{
  let q=p/cell;let i=floor(q);let h=grime_hash(i);
  if(h.x>=share){return 0.;}
- let r=mix(small,large,h.x/max(share,.001));
+ let r=mix(small,large,fract(h.x*91.7))*smoothstep(0.,.25*share,share-h.x);if(r<=0.){return 0.;}
  let room=max(0.,1.-2.*r/cell);
  let off=(fract(q)-vec2(.5)-(h.yz-vec2(.5))*room)*cell;
- return 1.-smoothstep(r*.75-pixel*.5,r+pixel*.5,length(off));
+ let ragged=(road_noise(p*3.2/large)-.5)*.5+(road_noise(p*9./large)-.5)*.22;
+ return 1.-smoothstep(r*.62-pixel*.5,r+pixel*.5,length(off)*(1.+ragged));
 }
 // Dry leaves lying singly: colour, and how much of the pixel they cover.
 fn grime_leaves(c:vec3<f32>,p:vec2<f32>,share:f32,pixel:f32)->vec3<f32>{
@@ -97,23 +101,35 @@ fn ground_soak(wet:f32,high:f32,near:f32)->f32{return mix(wet,smoothstep(high*.6
 // Sun with a real lobe, lamps, and the sky at a low angle. From above the
 // plain light is enough.
 fn ground_finish(c:vec3<f32>,n:vec3<f32>,world:vec3<f32>,rough:f32,shine:f32)->vec3<f32>{
- if(asphalt_frame.control.y<.5){return source_ground_lit(c,n,world,shine);}
+ if(asphalt_frame.control.y*asphalt_frame.control.w<.5){return source_ground_lit(c,n,world,shine);}
  let v=normalize(asphalt_frame.eye.xyz-world);let e=1.-clamp(dot(n,v),0.,1.);let e2=e*e;
  let sky=source_atmosphere.horizon.rgb*source_ground_sky(world)*.55;
  return surface_standard(c,n,world,rough,0.,shine)+sky*(.02+max(0.,.96-rough)*e2*e2*e);
 }
+// Close up moss is a crowd of small cushions, not a green haze. How close is set by
+// the surface that asks.
+var<private> grime_close:f32=0.;
 fn grime_moss(c:vec3<f32>,amount:f32,p:vec2<f32>)->vec3<f32>{
- return mix(c,mix(vec3(.035,.042,.02),vec3(.085,.098,.04),road_noise(p*37.)),amount);
+ if(amount<=.004){return c;}
+ var cover=amount;var tuft=road_noise(p*37.);
+ if(grime_close>0.){
+  let fine=road_noise(p*96.)*.55+road_noise(mat2x2<f32>(.6,.8,-.8,.6)*p*231.)*.45;
+  cover=mix(cover,smoothstep(.56,.7,amount*.62+fine*.5),grime_close);tuft=mix(tuft,smoothstep(.3,.75,fine),grime_close);
+ }
+ return mix(c,mix(vec3(.03,.036,.017),vec3(.085,.098,.04),tuft),cover);
 }
 // Asphalt: wheel paths, cracks, sealed cracks, crazing, drips and the gutter.
 fn worn_asphalt(c0:vec3<f32>,p:vec2<f32>,s:Street,pixel:f32)->Worn{
  var c=c0;var flat_=0.;var shine=0.;var slope=vec2(0.);var rough=.9;
+ grime_close=1.-smoothstep(.002,.007,pixel);
  // A fresh mend has not cracked yet.
  // Some stretches were resurfaced lately, and only a carriageway cracks.
  let fresh=smoothstep(.52,.6,road_noise(p*.006+vec2(67.)));
  let age=smoothstep(.3,.7,road_noise(p*.019+vec2(17.)))*(1.-fresh)*s.road*step(road_mend.z,1.5);
  let wheel=1.-smoothstep(.12,.5,abs(s.lane-.85));
  c*=1.+age*.1-fresh*s.road*.1-wheel*(.06+.08*age);
+ // The binder of a fresh mend still shines; years of sun leave it dull.
+ rough-=.2*step(1.5,road_mend.z)+.06*fresh*s.road;
  flat_=wheel*.45;rough-=wheel*.07;let near=1.-smoothstep(.006,.022,pixel);
  let seen=1.-smoothstep(.03,.12,pixel);
  let bend=vec2(road_noise(p*1.9),road_noise(p*1.9+vec2(37.)))-vec2(.5);
@@ -166,7 +182,7 @@ fn worn_asphalt(c0:vec3<f32>,p:vec2<f32>,s:Street,pixel:f32)->Worn{
   if(pixel<.08){
    let gather=smoothstep(.45,.7,road_noise(p*.7+vec2(83.)));
    let drips=max(grime_spot(p,.62,.4*gather,.03,.13,pixel),grime_spot(p+bend*.02+vec2(3.7),.17,.5*gather,.006,.03,pixel));
-   c=mix(c,c*vec3(.42,.41,.43),drips*parked*(1.-smoothstep(.03,.08,pixel)));shine+=drips*parked*.1;rough-=drips*parked*.3;
+   c=mix(c,c*vec3(.42,.41,.43),drips*parked*(.45+.55*road_noise(p*47.))*(1.-smoothstep(.03,.08,pixel)));rough-=drips*parked*.05;
   }
  }
  // Under trees the road is stained and leaves collect.
@@ -193,7 +209,9 @@ fn worn_pavement(c0:vec3<f32>,p:vec2<f32>,s:Street,joint:f32,pixel:f32)->vec3<f3
  c*=mix(vec3(1.),vec3(.7,.69,.64),foot*(.35+.5*patch_));
  let seen=1.-smoothstep(.02,.07,pixel);
  c*=1.-joint*seen*(.25+.35*film);
- let damp=smoothstep(.5,.72,road_noise(p*.06+vec2(3.)));
+ // Low ground quality keeps the broad dirt and leaves out the small.
+ if(asphalt_frame.control.w<.5){return c;}
+ let damp=smoothstep(.5,.72,road_noise(p*.06+vec2(3.)));grime_close=1.-smoothstep(.002,.007,pixel);
  c=grime_moss(c,joint*seen*(1.-smoothstep(.05,.7,s.wall))*damp*.75,p);
  let edge=(1.-s.road)*(1.-smoothstep(.3,.75,s.kerb));
  c*=1.-edge*.1*patch_;

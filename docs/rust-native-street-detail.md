@@ -54,7 +54,7 @@ their original collision shapes and overhead models.
 
 ## Dirt and wear on the ground
 
-`sop-world/src/ground_relief/cues.rs` bakes one RGBA texel per half metre for each tile: distance to the kerb (and which side), distance to a house wall, people or parked cars against trees, and distance to a lane centre. It takes 1 MB per tile and the renderer keeps it as another array beside the relief atlas. Tram, river and browser shaders go without it and get plain ground.
+`sop-world/src/ground_relief/cues.rs` bakes one RGBA texel per half metre for each tile: distance to the kerb (and which side), distance to a house wall, people or parked cars against trees, and distance to a lane centre. It takes 1 MB per tile. The renderer keeps all tiles in one read-only storage buffer, because the ground shaders already use the sixteen images a stage may have. Tram, river, GL and browser shaders go without it and get plain ground.
 
 `rust/shaders/street_grime.wgsl` turns the cues into marks, shared by asphalt, setts, mosaic, slabs and road paint:
 
@@ -64,9 +64,17 @@ their original collision shapes and overhead models.
 - paint wears off where wheels cross it
 - pieces of mosaic are relaid in another tone, or filled with asphalt.
 
+Weeds are real tufts: `ground_relief/weeds.rs` lists places in the joint between kerb and gutter and at the foot of house walls, and the grass near the player plants them.
+
 Each mark fades out before it gets smaller than a pixel. From above only the broad tone, the mends and the wheel paths remain.
 
-Mends are geometry: `land_use/mends.rs` lays trenches, relaid lanes, pothole squares and a surveyor's spray marks in the street wear layer. The one spare value of its vertices holds a tone and the distance to the sawn edge.
+Mends are geometry: `land_use/mends.rs` lays trenches, relaid lanes, pothole squares and a surveyor's spray marks in the street wear layer. Half of the trenches have an arm to a house, crossings are often cut askew and some squares are L-shaped. The one spare value of its vertices holds a tone and the distance to the sawn edge. About half of the mapped manholes on asphalt, fewer on setts, sit in the square cut when their frame was reset.
+
+The close castings (`street_ironwork/ironwork.wgsl`) are polished where the pattern stands proud, with rust and soil in the hollows. Each cover has its own age from its position, and a gully shows a dark shaft under its bars.
+
+Kerbs (`kerb_stone.wgsl`) are drawn stone by stone: uneven lengths, own tone, split faces, bush-hammered tops, broken arrises, tyre rubber and soil in the joints. Beyond about 3 km from the centre more and more stretches are cast concrete. Slabs, concrete, kerbs, fresh and old asphalt each have their own dry roughness and take up water differently. In front of the kerb many asphalt streets have two courses of setts (`land_use/kerb_row.rs`), in most blocks near Staroměstské náměstí and few on the outskirts. They lie in the street wear layer, whose one spare value then holds their direction and the place across them.
+
+Up close each surface is worked out stone by stone in its shader: asphalt has rounded chips of three sizes sunk in bitumen, setts are hewn cushions of speckled granite, each at its own tilt, and mosaic is split cubes in wandering rows, some replaced and a few missing. Slope and gloss come from the same shapes, so low sun and rain pick them out. Joints fade into their mean by the width a pixel has across them, which keeps the distance quiet. Low ground quality leaves out the crystals, hewn outlines and small dirt.
 
 About half of the streets with setts have them in arcs, chosen by the laying angle of the street (`native_setts.wgsl`). The others have straight courses across the road.
 

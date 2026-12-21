@@ -96,7 +96,7 @@ fn land_surface(i:Output,front:bool,id:u32)->vec4<f32>{if(id==1u){let result=roa
  }else{
    c=land_pattern(id,i.color,p,q);
  }
- let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(id==3u||id==4u||id==9u){c*=(1.-grit.x*.22)*(1.-grit.y*.12*land_detail(p,.6));}if(id==3u||id==4u||id==9u){c=worn_pavement(c,p,street_at(p),0.,length(fwidth(p)));}c*=source_ground_relief(p);let w=asphalt_frame.weather;let paved=id<=4u||id==9u||id>=22u;let road=id==1u||id==2u;var wet=w.x;var shine=0.;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}if(wet>.01){c*=mix(1.,select(.78,.6,paved),wet);if(paved){let puddle=street_puddle(p,street_at(p),wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;let d=land_detail(p,.12)*puddle;if(w.w>.01&&d>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*d;}}}if(w.y>.01){let lie=select(select(1.,.15+.85*w.z,paved),w.z,road);let n=road_fbm2(p*.3+vec2(9.));let cover=smoothstep(n*.6,n*.6+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}c=source_dig_colour(c,i.world,true);var lit:vec3<f32>;if(id==3u||id==4u||id==9u){lit=ground_finish(c,normalize(normal),i.world,mix(.76,.3,wet),shine);}else{lit=source_ground_lit(c,normalize(normal),i.world,shine);}let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),land_layer.colour_alpha.a),i.view_depth);}
+ let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(id==3u||id==4u||id==9u){c*=(1.-grit.x*.22)*(1.-grit.y*.12*land_detail(p,.6));}if(id==3u||id==4u||id==9u){c=worn_pavement(c,p,street_at(p),land_joint,length(fwidth(p)));}c*=source_ground_relief(p);let w=asphalt_frame.weather;let paved=id<=4u||id==9u||id>=22u;let road=id==1u||id==2u;var wet=w.x;var shine=0.;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}let soaked=ground_soak(wet,1.4-land_rough,land_detail(p,.12)*f32(id==4u||id==9u));if(wet>.01){c*=mix(1.,select(.78,.6,paved),soaked);if(paved){let puddle=street_puddle(p,street_at(p),wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;let d=land_detail(p,.12)*puddle;if(w.w>.01&&d>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*d;}}}if(w.y>.01){let lie=select(select(1.,.15+.85*w.z,paved),w.z,road);let n=road_fbm2(p*.3+vec2(9.));let cover=smoothstep(n*.6,n*.6+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}c=source_dig_colour(c,i.world,true);var lit:vec3<f32>;if(id==3u||id==4u||id==9u){lit=ground_finish(c,normalize(normal),i.world,mix(land_rough,mix(.42,.14,smoothstep(.1,.45,shine))+.3*land_joint,soaked),shine);}else{lit=source_ground_lit(c,normalize(normal),i.world,shine);}let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),land_layer.colour_alpha.a),i.view_depth);}
 
 // A mend is asphalt of its own age (sop-world land_use/mends.rs): the lay holds
 // 8 x tone plus the metres to its sawn edge, known up to .12.
@@ -125,12 +125,27 @@ fn road_mended(i:Output)->vec4<f32>{
     let inside=smoothstep(-.04,.04,(ground_cue(p).r-.5)*6.4-.1);
     return vec4(c.rgb,smoothstep(0.,max(pixel,.004),edge)*inside);
 }
+// Two courses of setts along the kerb (sop-world land_use/kerb_row.rs). The lay holds
+// their direction in steps of two degrees and how far across them this point lies.
+fn kerb_row(i:Output)->vec4<f32>{
+    let p=vec2(i.world.x,-i.world.z);let code=i.lay-1024.;
+    let way=floor(code*.5);let across=clamp(code-way*2.-.5,0.,.9999)*2.;let row=floor(across);
+    let a=way*3.14159265/90.;let axes=vec2(cos(a),-sin(a));
+    let foot=abs(dpdx(p))+abs(dpdy(p));
+    var o=i;o.color=vec3(.254,.231,.195);let c=o.color*.85;
+    let stone=setts_stone(vec2(p.x*axes.x-p.y*axes.y,(across-row-.5)*.12),way*2.+row+977.,.12,.145);
+    let bed=setts_bed(c,Laid(stone,vec2(1.,0.)),p,.25,foot);
+    let lit=setts_lit(o,vec3(0.,1.,0.),true,p,axes,bed.colour,bed,street_at(p),0.);
+    // From above two courses are thinner than a pixel and only tint the edge.
+    return vec4(lit.rgb,1.-.65*smoothstep(.1,.3,length(foot)));
+}
 @fragment fn fs_land(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
     if land_layer.properties.x==255. {
         // webgpu/soft.ts. Linearized display colour (.08,.07,.06),
         // squared interpolated alpha, no weather lighting or fog.
         let dig=source_dig();
         if !front || source_cut_hidden(i.world) || distance(i.world.xz,dig.xy)<dig.z {discard;}
+        if i.lay>=1000. {return kerb_row(i);}
         if i.lay>=8. {return road_mended(i);}
         let colour=vec3(.0071944093,.0059810596,.0048963101)/max(abs(land_season.bed.w),.001);
         return vec4(colour,i.lay*i.lay*land_layer.colour_alpha.a);

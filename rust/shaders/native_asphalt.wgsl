@@ -32,19 +32,25 @@ fn road_lamp_glints(world:vec3<f32>,normal:vec3<f32>,shine:f32,rough:f32)->vec3<
  }
  return glints*(lamp_frame.control.y*shine*9.*smoothstep(.2,.8,normal.y));
 }
-// Crushed stone in bitumen, angular chips of about a centimetre packed close: how
-// far inside its chip a point is, the chip's own numbers and the way out.
+// Crushed stone sunk in bitumen, worn round, from eleven millimetres down to two:
+// how high a point stands on its chip (nought in the binder), the chip's own numbers
+// and the way down. Every size has one chip to a cell, so a size costs one look.
 struct Chip{inside:f32,own:vec3<f32>,out:vec2<f32>};
-fn asphalt_chip(p:vec2<f32>)->Chip{
- let q=mat2x2<f32>(.83,.56,-.56,.83)*p*104.;let i=floor(q);let f=fract(q);
- var a=8.;var b=8.;var ra=vec2(0.);var rb=vec2(0.);var own=vec3(0.);
- for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
-  let g=vec2(f32(x),f32(y));let h=grime_hash(i+g);let r=g+h.xy*.9+vec2(.05)-f;let d=dot(r,r);
-  if(d<a){b=a;rb=ra;a=d;ra=r;own=h;}else if(d<b){b=d;rb=r;}
- }}
- // Sizes are mixed, and binder and sand fill what is left between.
- let apart=rb-ra;let far=max(length(apart),.001);let mix_=fract(own*vec3(31.7,47.1,17.3));
- return Chip((b-a)*.5/far-.26*fract(own.x*77.3)*fract(own.y*61.9),mix_,apart/far);
+fn asphalt_size(q:vec2<f32>,salt:f32,often:f32)->Chip{
+ let i=floor(q);let h=grime_hash(i+vec2(salt,salt*1.7));let own=fract(h*vec3(31.7,47.1,17.3));
+ let radius=.24+.22*own.z;let v=q-i-vec2(.5)-(h.xy-vec2(.5))*(1.-2.*radius);
+ let t=h.z*6.28;let a=abs(vec2(v.x*cos(t)-v.y*sin(t),v.x*sin(t)+v.y*cos(t))*vec2(1.,1.+.35*own.y));
+ // Between a disc and a square with its corners off.
+ let far=mix(length(a),max(max(a.x,a.y),(a.x+a.y)*.74),.55)/radius;
+ return Chip(select(0.,max(0.,1.-far),fract(h.x*7.3+h.y*3.1)<often),own,v/max(length(v),.0001));
+}
+fn asphalt_chip(p0:vec2<f32>)->Chip{
+ // Broken outlines, no two alike.
+ let p=p0+(vec2(road_noise(p0*157.),road_noise(p0*157.+vec2(37.)))-vec2(.5))*.0072;
+ var g=asphalt_size(mat2x2<f32>(.83,.56,-.56,.83)*p*82.,3.,.7);
+ if(g.inside<=0.){g=asphalt_size(mat2x2<f32>(.34,-.94,.94,.34)*p*137.,41.,.75);}
+ if(g.inside<=0.){g=asphalt_size(mat2x2<f32>(.97,.24,-.24,.97)*p*243.,83.,.8);}
+ return g;
 }
 fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool,dig:bool)->vec4<f32>{
  let p=vec2(input.world.x,-input.world.z);let pixel=length(fwidth(p));
@@ -55,23 +61,22 @@ fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool,dig:bool)->vec4<f32>{
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;
  // Close up the same stones again, turned and finer, so the grain stays sharp
  // and the four metres of the scan do not repeat.
- var grain=scan.rgb;let close=(1.-smoothstep(.0025,.009,pixel))*asphalt_frame.control.y;
+ var grain=scan.rgb;let close=(1.-smoothstep(.0025,.009,pixel))*asphalt_frame.control.y*asphalt_frame.control.w;
  if(close>0.){
   let m=mat2x2<f32>(.61,.79,-.79,.61);let g=textureSampleGrad(asphalt_scan,asphalt_sampler,m*p/1.31,m*dpdx(p)/1.31,m*dpdy(p)/1.31).rgb;
   let back=transpose(m)*(g.gb-vec2(.5));grain=mix(grain,vec3(grain.r*.5+g.r*.5+(g.r-.5)*.35,(grain.gb-vec2(.5))*.7+back*1.1+vec2(.5)),close);
  }
  var stones=vec2(0.);var shown=0.;
- if(asphalt_frame.control.y>.5&&pixel<.012){
+ if(asphalt_frame.control.y*asphalt_frame.control.w>.5&&pixel<.006){
   // Traffic wears the binder off the top of the stones; a new mend still has it.
-  let bare=select(select(.62,.3,road_mend.z>1.5),.78,road_mend.z<.5)*(.35+.55*road_noise(p*.7+vec2(13.))+.45*road_noise(p*5.3));
-  let k=1.-smoothstep(.0008,.0115,pixel);let chip=asphalt_chip(p);let own=chip.own;
-  // Some chips still lie under binder, and some have been torn out.
-  let open=smoothstep(own.z-.12,own.z+.12,bare*.8);let lost=step(.965,own.y)*k;
-  let top=smoothstep(.05,.14+pixel*30.,chip.inside)*open;shown=top*k*(1.-lost);
-  let tone=.95+(own.x-.5)*.3+.55*smoothstep(.93,1.,own.x)-.22*(1.-smoothstep(0.,.1,own.x));
-  c*=mix(vec3(1.),mix(vec3(.86),tone*mix(vec3(1.05,1.,.95),vec3(.98,1.,1.02),own.y)*1.14,top),k);
-  c*=1.-lost*.5;
-  stones=((own.yx-vec2(.5))*.4-chip.out*(1.-smoothstep(.04,.2,chip.inside))*.6)*k*mix(.3,1.,open)*(1.-2.*lost);
+  let bare=select(select(.7,.3,road_mend.z>1.5),.9,road_mend.z<.5)*(.45+.5*road_noise(p*.7+vec2(13.))+.4*road_noise(p*5.3));
+  let k=1.-smoothstep(.0014,.006,pixel);let chip=asphalt_chip(p);let own=chip.own;
+  let top=smoothstep(0.,.3,chip.inside)*k*smoothstep(own.z-.25,own.z+.25,bare);shown=top;
+  let tone=1.03+(own.x-.5)*.2+.22*smoothstep(.9,1.,own.x);
+  c*=1.+(grime_grain(mat2x2<f32>(.6,.8,-.8,.6)*p*540.)-.5)*.26*(1.-smoothstep(.0008,.003,pixel));
+  c*=mix(vec3(1.-.05*k),tone*mix(vec3(1.02,1.,.975),vec3(.985,1.,1.015),own.y),top);
+  // They stand half a millimetre proud and fall off at the rim.
+  stones=((own.yx-vec2(.5))*.16-chip.out*(1.-smoothstep(.05,.5,chip.inside))*.34)*top;
  }
  if(asphalt_frame.control.y>.5){c*=1.+(grain.r-.5)*1.48;}else{
   if(d>0.){c+=vec3((road_noise(p*16.)-.5)*.07*d);}

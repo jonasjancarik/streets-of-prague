@@ -16,6 +16,8 @@ mod wood;
 mod wear;
 #[cfg(not(target_arch="wasm32"))]
 mod mends;
+#[cfg(not(target_arch="wasm32"))]
+mod kerb_row;
 use std::{
     collections::{BTreeMap, HashMap},
     mem::size_of,

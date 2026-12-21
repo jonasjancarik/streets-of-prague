@@ -13,7 +13,7 @@ fn setts_stone(l:vec2<f32>,row:f32,course:f32,long:f32)->Sett{
  var at=vec2((x-(a+b)*.5)*long,l.y+(own.y-.5)*.006);
  let turn=(own.x-.5)*.12;at=vec2(at.x-at.y*turn,at.y+at.x*turn);
  // Hewn by hand: the outline is never straight.
- let hewn=(vec2(road_noise(l*31.+vec2(row*3.7,0.)),road_noise(l*31.+vec2(19.,row*5.3)))-vec2(.5))*.011;
+ var hewn=vec2(0.);if(asphalt_frame.control.w>.5){hewn=(vec2(road_noise(l*31.+vec2(row*3.7,0.)),road_noise(l*31.+vec2(19.,row*5.3)))-vec2(.5))*.011;}
  let half_=vec2((b-a)*long,course)*.5-vec2(.0045+.005*own.z);let w=at+hewn;
  let r=.02;let q=abs(w)-half_+vec2(r);let m=max(q,vec2(0.));let far=length(m);
  let inside=r-far-min(max(q.x,q.y),0.);
@@ -51,46 +51,60 @@ fn setts_arcs(q:vec2<f32>)->Laid{
 struct Bed{colour:vec3<f32>,slope:vec2<f32>,rough:f32,joint:f32,high:f32};
 fn setts_bed(base:vec3<f32>,g:Laid,p:vec2<f32>,trodden:f32,foot:vec2<f32>)->Bed{
  let pixel=length(foot);
- let s=g.stone;let own=s.own;let seen=1.-smoothstep(.05,.2,pixel);let near=1.-smoothstep(.003,.012,pixel);
+ let s=g.stone;let own=s.own;let seen=1.-smoothstep(.03,.12,pixel);let near=(1.-smoothstep(.003,.012,pixel))*asphalt_frame.control.y*asphalt_frame.control.w;
  let more=fract(own*vec3(37.1,53.7,91.3));
  // Bluish and warm grey granite, now and then a rusty or a black one.
  var tint=mix(vec3(.93,.985,1.07),vec3(1.07,1.,.92),smoothstep(.35,.65,more.x));
  tint=mix(tint,vec3(1.17,.96,.8),step(.93,more.y));
  var stone=base*tint*mix(.72,1.22,own.x)*mix(1.,.52,step(.955,more.z));
  // Places are kept to about half a millimetre far out in the city, so nothing is finer.
- let a=mat2x2<f32>(.81,.59,-.59,.81)*p;let b=mat2x2<f32>(.37,-.93,.93,.37)*p;
- let fine=road_noise(a*197.);let coarse=road_noise(b*89.+vec2(5.));let grain=fine*.5+coarse*.5;
- let mica=smoothstep(.52,.95,fine*.55+road_noise(b*143.+vec2(41.))*.6);
- stone*=1.+(grain-.5)*.62*near;stone*=1.-mica*.4*near;
- stone*=mix(1.,.8+.4*road_noise(p*34.+own.xy*50.),seen);
+ var grain=.5;var rub=vec2(0.);
+ if(near>0.){
+  let a=mat2x2<f32>(.81,.59,-.59,.81)*p;grain=road_noise(a*89.);rub=vec2(road_noise(a*83.+vec2(9.)),grain)-vec2(.5);
+  stone*=1.+(grain-.5)*.2*near;
+  // Crystals of a few millimetres: pale feldspar, grey quartz, black mica. Bent
+  // cells keep their edges sharp and lose the square.
+  let sharp=1.-smoothstep(.0009,.0042,pixel);
+  if(sharp>0.){
+   let g=a*400.+(vec2(road_noise(a*260.),road_noise(a*260.+vec2(31.,7.)))-vec2(.5))*1.5+rub*.8;let big=grime_grain(g*.43+vec2(71.,13.));let small=grime_grain(g+vec2(big*9.));
+   let mineral=select(select(mix(1.02,1.2,big),.86,small<.46),.42,small<.13);
+   stone*=mix(1.,mineral*1.03,sharp*.85);
+  }
+ }
+ stone*=mix(1.,.86+.28*road_noise(p*21.+own.xy*50.),seen);
  // Joints blur by the width a pixel has across them, so the ones along the view last.
  let world_out=vec2(s.out.x*g.turn.x-s.out.y*g.turn.y,s.out.x*g.turn.y+s.out.y*g.turn.x);
- let edge=max(dot(foot,abs(world_out))*.6,.0012);let far=smoothstep(.006,.026,mix(edge,pixel*.6,.5));
+ let edge=max(dot(foot,abs(world_out))*.6,.0012);let far=smoothstep(.0016,.0245,mix(edge,pixel*.6,.65));
  // Tops are worn pale and smooth, shoulders stay rough and hold the dirt.
  let shoulder=mix(1.-smoothstep(.002,.021,s.inside),.3,far);
  stone*=mix(vec3(1.03),vec3(.7,.67,.61),shoulder*.75);
  // A few stones are gone and the hole has silted up.
  let gone=step(own.z*.5+more.x*.5,.035);
  let joint=mix(max(gone,1.-smoothstep(-edge,edge,s.inside)),.2,far);
- let sand=vec3(.112,.096,.074)*(.7+.6*road_noise(p*47.))*(1.+(grain-.5)*.9*near)*mix(1.,.62,(1.-smoothstep(-.006,0.,s.inside))*(1.-gone));
+ let sand=vec3(.112,.096,.074)*(.7+.6*road_noise(p*47.))*(1.+((grain-.5)*.4+(road_noise(p*290.)-.5)*.75)*near)*mix(1.,.62,(1.-smoothstep(-.006,0.,s.inside))*(1.-gone));
  let c=mix(base*.76,mix(stone,sand,joint),seen);
  // Each stone is a flat cushion set at its own angle.
  let fall=s.out*(shoulder*shoulder*1.15+.05)+s.at*1.1;
  let lean=(vec2(own.y,own.z)-vec2(.5))*mix(.17,.1,trodden);
- var slope=(lean*(1.-far*.6)-fall*(1.-far))*(1.-joint)+(vec2(road_noise(a*83.),coarse)-vec2(.5))*mix(.34,.7,joint)*near;
+ var slope=(lean*(1.-far*.6)-fall*(1.-far))*(1.-joint)+rub*mix(.2,.7,joint)*near;
  slope=vec2(slope.x*g.turn.x-slope.y*g.turn.y,slope.x*g.turn.y+slope.y*g.turn.x);
- let rough=mix(mix(.74,.5,trodden)+.2*shoulder+(grain-.5)*.2*near,.97,joint);
+ let rough=mix(mix(.74,.5,trodden)+.2*shoulder+.12*far+(grain-.5)*.2*near,.97,joint);
  return Bed(c,slope*seen,mix(.82,rough,seen),joint*seen,mix(.5,mix(.55+.3*own.x-.3*shoulder,.05,joint),seen));
 }
 fn setts_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
- let p=vec2(input.world.x,-input.world.z);let pixel=length(fwidth(p));let d=1.-smoothstep(.034,.119,pixel);let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
+ let p=vec2(input.world.x,-input.world.z);
  let axes=vec2(-sin(input.lay),-cos(input.lay));let q=vec2(p.x*axes.x-p.y*axes.y,p.x*axes.y+p.y*axes.x);
  let bowed=road_hash(vec2(round(input.lay*40.),7.))>.45;
  var c=input.color*.85;var bed=Bed(c,vec2(0.),.8,0.,.5);
- let street=street_at(p);let trodden=1.-smoothstep(.15,.6,abs(street.lane-.85));let close=asphalt_frame.control.y>.5;
+ let street=street_at(p);let trodden=1.-smoothstep(.15,.6,abs(street.lane-.85));
  // From high above the stones run together and only their mean is left.
  let foot=abs(dpdx(p))+abs(dpdy(p));
  if(length(foot)<.2){if(bowed){bed=setts_bed(c,setts_arcs(q),p,trodden,foot);}else{bed=setts_bed(c,setts_courses(q),p,trodden,foot);}c=bed.colour;}else{c*=.76;}
+ return setts_lit(input,n0,dig,p,axes,c,bed,street,trodden);
+}
+// Dirt, weather and light on a bed of setts, wherever it lies.
+fn setts_lit(input:Output,n0:vec3<f32>,dig:bool,p:vec2<f32>,axes:vec2<f32>,c0:vec3<f32>,bed:Bed,street:Street,trodden:f32)->vec4<f32>{
+ var c=c0;let pixel=length(fwidth(p));let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);let close=asphalt_frame.control.y>.5;
  let broad=road_fbm(p*.2);c*=(broad*.12+.94)*(smoothstep(.5,.68,broad)*.1+.97);
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(asphalt_frame.control.z>.5){c*=(1.-grit.x*.22)*(1.-grit.y*.12*dg);}
  let joint=bed.joint;let high=bed.high;
@@ -98,8 +112,8 @@ fn setts_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  c=mix(c,c*vec3(.86,.85,.83),trodden*.6);
  // Soil fills the joints and greens where wheels do not reach it.
  c=mix(c,c*vec3(.55,.5,.42),joint*dr*(1.-trodden)*.6);
- c=grime_moss(c,joint*dr*(1.-trodden)*smoothstep(.5,.75,road_noise(p*.13+vec2(77.))*.75+road_noise(p*1.9)*.25+kerbside*.2)*.6,p);
- c=worn_pavement(c,p,street,0.,pixel);
+ grime_close=1.-smoothstep(.002,.007,pixel);c=grime_moss(c,joint*dr*(1.-trodden)*smoothstep(.5,.75,road_noise(p*.13+vec2(77.))*.75+road_noise(p*1.9)*.25+kerbside*.2)*.6,p);
+ c=mix(c,worn_pavement(c,p,street,0.,pixel),.55);
  let gutter=street.road*(1.-smoothstep(.02,.5,street.kerb));
  c=grime_grit(c,p,gutter*smoothstep(.3,.65,road_noise(p*.55+vec2(61.)))*.8,pixel);c*=1.-gutter*.2;
  c=grime_leaves(c,p,gutter*(.02+.35*street.tree),pixel);

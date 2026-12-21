@@ -92,14 +92,14 @@ let pixel=length(fwidth(p));let near=1.-smoothstep(.008,.028,pixel);let dg=1.-sm
    scrubbed=smoothstep(.55-.4*wheel*age,1.-.3*wheel*age,bare)*.95;
    let gaps=mix(.5,road_noise(p*61.+vec2(23.)),1.-smoothstep(.006,.016,pixel));
    let gone=mix(scrubbed,smoothstep(.62-scrubbed*.5,.72-scrubbed*.5,gaps)*step(.02,scrubbed),1.-smoothstep(.006,.016,pixel));
-   c=mix(c,vec3(.15,.15,.153),mix(wheel*age*.4,gone*.92*smoothstep(.0045,.008,pixel),seen));
+   c=mix(c,vec3(.15,.15,.153),mix(wheel*age*.4,gone*.92*smoothstep(.0028,.005,pixel),seen));
  }
- if(asphalt_frame.control.y*asphalt_frame.control.w>.5&&pixel<.009&&laid<.5){
+ if(asphalt_frame.control.y*asphalt_frame.control.w>.5&&pixel<.006&&laid<.5){
    // Paint goes from the top of the stones first and stays in the hollows.
-   let stone=asphalt_chip(p);let k=1.-smoothstep(.003,.009,pixel);
+   let stone=asphalt_chip(p);let k=1.-smoothstep(.002,.006,pixel);
    let worn=max(age*(.08+.4*wear),scrubbed);
-   if(k>.4){coverage*=1.-step(stone.own.z,worn)*step(.06,stone.inside+.3*step(.6,scrubbed));}
-   c*=1.-(1.-smoothstep(.02,.16,stone.inside))*.3*k;
+   if(k>.4){coverage*=1.-step(stone.own.z,worn)*step(.12,stone.inside+.3*step(.6,scrubbed));}
+   c*=1.-(1.-smoothstep(0.,.3,stone.inside))*.1*k;
    c*=1.+(stone.own.x-.5)*.14*k;
  }
  c*=1.-.22*street.road*(1.-smoothstep(.05,.7,street.kerb));

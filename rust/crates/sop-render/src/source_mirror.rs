@@ -141,7 +141,7 @@ fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
             relief_maps,
             relief_sampler,
     ];
-    entries.extend(crate::ground_relief::cue_layout_entry());
+    entries.extend(crate::ground_relief::cue_layout_entry(d));
     d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("Source ground wet mirror + relief/sky view (group 2)"),
         entries: &entries,

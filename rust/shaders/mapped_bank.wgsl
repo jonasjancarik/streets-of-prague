@@ -31,7 +31,9 @@ fn water_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.
         // Keep derivatives uniform across the foam and both solid strips.
         let base=water_linear(select(vec3(154.,151.,141.),vec3(124.,119.,108.),kind==3u)/255.);
         let finish=land_pours(base,q,kind==3u);
-        let tilted=land_tilt(i.world,n,finish.a);
+        let a=i.bank.x;
+        let lean=vec2(cos(a)*land_lean.x-sin(a)*land_lean.y,sin(a)*land_lean.x+cos(a)*land_lean.y);
+        let tilted=ground_tilt(land_tilt(i.world,n,finish.a),lean);
         c=select(c,finish.rgb,grit_surface);
         n=select(n,tilted,grit_surface);
     }else if(kind==3u){
@@ -53,10 +55,12 @@ fn water_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.
     var wet=w.x;
     if(w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}
     var shine=0.;
+    var rough=.86;
     if(wet>.01){
         c*=mix(1., .6,wet);
         let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);
         shine=(.1+.4*puddle)*wet;
+        rough=mix(rough,mix(.45,.14,puddle),wet);
         c*=1.-puddle*.35;
         if(w.w>.01&&ripple*puddle>0.){
             shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*ripple*puddle;
@@ -74,7 +78,7 @@ fn water_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.
     c=source_dig_colour(c,i.world,true);
     let s=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);
     let s2=s*s;
-    let lit=source_ground_lit(c,n,i.world,shine)+source_wet_mirror(i.world,shine)*shine
+    let lit=ground_finish(c,n,i.world,rough,shine)+source_wet_mirror(i.world,shine)*shine
         +source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);
     if(source_cut_hidden(i.world)){discard;}
     return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);

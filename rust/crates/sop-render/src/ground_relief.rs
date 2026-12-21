@@ -7,8 +7,8 @@
 //!
 //! Ownership: the renderer owns ONE atlas (one R16Float 2D array texture, two
 //! layers per tile slot: relief, sky; one uniform with a bounded exact-coordinate
-//! directory and per-slot boxes; one linear clamp sampler; one RGBA8 array
-//! of `sop_world::ground_relief::cues`, a layer per tile slot), prepared before any
+//! directory and per-slot boxes; one linear clamp sampler; one storage buffer
+//! of `sop_world::ground_relief::cues`, a square of packed texels per tile slot), prepared before any
 //! ground material at the host's page capacity. Every Source ground group 2
 //! (the ground hook, mapped water, tram bed) appends bindings 20..22. A tile's
 //! layers are written once during its bounded page upload, published to the
@@ -92,19 +92,23 @@ pub(crate) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
         },
     ]
 }
-/// Only the roads and pavements read the cues. The tram and river groups, and
-/// the browser build with its sixteen images, go without.
-pub(crate) fn cue_layout_entry() -> Option<wgpu::BindGroupLayoutEntry> {
-    (!cfg!(target_arch = "wasm32")).then_some(wgpu::BindGroupLayoutEntry {
+/// Only the roads and pavements read the cues. The tram and river groups, the
+/// browser build and GL (`portable::adapt_source`) go without. They lie in a
+/// buffer because the ground already binds the sixteen images a stage may have.
+pub(crate) fn cue_layout_entry(device: &wgpu::Device) -> Option<wgpu::BindGroupLayoutEntry> {
+    holds_cues(device).then_some(wgpu::BindGroupLayoutEntry {
         binding: BINDING_CUES,
         visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-            multisampled: false,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: std::num::NonZeroU64::new(4),
         },
         count: None,
     })
+}
+fn holds_cues(device: &wgpu::Device) -> bool {
+    !cfg!(target_arch = "wasm32") && !crate::shadow_quality::portable::needed(device)
 }
 /// The cue lookup, or its plain answer for a group without the texture.
 pub(crate) fn cue_wgsl() -> &'static str {
@@ -161,8 +165,7 @@ pub(crate) struct Atlas {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     cue_extent: u32,
-    cues: wgpu::Texture,
-    cue_view: wgpu::TextureView,
+    cues: Option<wgpu::Buffer>,
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
     slots: Vec<Option<Slot>>,
@@ -237,23 +240,20 @@ impl Atlas {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        let cue_side = if enabled { cue_extent(grid[2]) } else { 1 };
-        ensure!(cue_side <= device.limits().max_texture_dimension_2d, "ground cue atlas device limits");
-        let cues = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("ground kerb/wall/lane/gathering cues (RGBA8 per tile)"),
-            size: wgpu::Extent3d { width: cue_side, height: cue_side, depth_or_array_layers: capacity },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let cue_view = cues.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("ground cue layers"),
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
+        let cue_side = if enabled && holds_cues(device) { cue_extent(grid[2]) } else { 1 };
+        let cue_size = cue_bytes(cue_side, capacity);
+        ensure!(cue_size <= device.limits().max_buffer_size, "ground cue buffer device limits");
+        let cues = if holds_cues(device) {
+            ensure!(cue_size <= device.limits().max_storage_buffer_binding_size as u64, "ground cue buffer device limits");
+            Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("ground kerb/wall/lane/gathering cues (RGBA8 per tile)"),
+                size: cue_size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }))
+        } else {
+            None
+        };
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Source ground relief directory/boxes"),
             size: UNIFORM_BYTES,
@@ -261,7 +261,7 @@ impl Atlas {
             mapped_at_creation: false,
         });
         // A fresh buffer is zero: an empty directory. Only the head is written.
-        let head: [f32; 8] = [grid[0] as f32, grid[1] as f32, grid[2] as f32, f32::from(u8::from(enabled)), extent as f32, 1. / extent as f32, if cue_side > 1 { 1. / f32::from(cue_side as u16) } else { 0. }, 0.];
+        let head: [f32; 8] = [grid[0] as f32, grid[1] as f32, grid[2] as f32, f32::from(u8::from(enabled)), extent as f32, 1. / extent as f32, if cue_side > 1 { f32::from(cue_side as u16) } else { 0. }, 0.];
         queue.write_buffer(&uniform, 0, bytemuck::cast_slice(&head));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Source relief/sky LinearFilter ClampToEdge, no mips"),
@@ -272,10 +272,10 @@ impl Atlas {
         let mut slots = Vec::new();
         slots.try_reserve_exact(capacity as usize)?;
         slots.resize_with(capacity as usize, || None);
-        Ok(Self { enabled, capacity, extent, grid, texture, view, cue_extent: cue_side, cues, cue_view, uniform, sampler, slots, expected: BTreeMap::new(), published: BTreeMap::new(), counters: Counters::default() })
+        Ok(Self { enabled, capacity, extent, grid, texture, view, cue_extent: cue_side, cues, uniform, sampler, slots, expected: BTreeMap::new(), published: BTreeMap::new(), counters: Counters::default() })
     }
     pub(crate) fn cue_entry(&self) -> Option<wgpu::BindGroupEntry<'_>> {
-        cue_layout_entry().map(|e| wgpu::BindGroupEntry { binding: e.binding, resource: wgpu::BindingResource::TextureView(&self.cue_view) })
+        self.cues.as_ref().map(|b| wgpu::BindGroupEntry { binding: BINDING_CUES, resource: b.as_entire_binding() })
     }
     pub(crate) fn entries(&self) -> [wgpu::BindGroupEntry<'_>; 3] {
         [
@@ -285,7 +285,7 @@ impl Atlas {
         ]
     }
     pub(crate) fn gpu_bytes(&self) -> u64 {
-        u64::from(self.extent) * u64::from(self.extent) * 2 * 2 * u64::from(self.capacity) + cue_bytes(self.cue_extent, self.capacity) + UNIFORM_BYTES
+        u64::from(self.extent) * u64::from(self.extent) * 2 * 2 * u64::from(self.capacity) + self.cues.as_ref().map_or(0, wgpu::Buffer::size) + UNIFORM_BYTES
     }
     fn slot_of(&self, ticket: Ticket) -> Option<u32> {
         self.slots.iter().position(|s| s.as_ref().is_some_and(|s| s.ticket == ticket)).map(|i| i as u32)
@@ -385,7 +385,7 @@ impl Atlas {
                 wgpu::Extent3d { width: layer.extent[0], height: layer.extent[1], depth_or_array_layers: 1 },
             );
         }
-        if self.cue_extent > 1 {
+        if let Some(buffer) = self.cues.as_ref().filter(|_| self.cue_extent > 1) {
             let side = self.cue_extent;
             let plain;
             let texels = match &p.cues {
@@ -398,17 +398,7 @@ impl Atlas {
                     &plain[..]
                 }
             };
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.cues,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d { x: 0, y: 0, z: slot },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                texels,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * 4), rows_per_image: Some(side) },
-                wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
-            );
+            queue.write_buffer(buffer, cue_bytes(side, slot), texels);
         }
         let record: [f32; 12] = [
             p.relief.box_[0] as f32, p.relief.box_[1] as f32, p.relief.box_[2] as f32, p.relief.box_[3] as f32,

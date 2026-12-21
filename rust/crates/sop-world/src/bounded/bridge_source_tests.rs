@@ -413,7 +413,10 @@ fn actual_source_zebra_building_visibility()->Result<()>{
             let faces=wear.clone().map(|p|p.indices.len()/3).sum::<usize>();
             let bytes=wear.clone().map(|p|p.gpu_bytes()).sum::<usize>();
             eprintln!("{id:?} street wear faces={faces} bytes={bytes}");
-            assert!(faces>0&&wear.flat_map(|p|&p.vertices).all(|p|(-1e-5..=0.95001).contains(&p.lay)));
+            // Shade up to .95, a mend's tone and rim from 8, a kerb row's direction from 1024.
+            let lays=||wear.clone().flat_map(|p|&p.vertices).map(|p|p.lay);
+            assert!(faces>0&&lays().all(|l|(-1e-5..=0.95001).contains(&l)||(8. ..600.).contains(&l)||(1024.4..=1383.6).contains(&l)));
+            assert!(lays().any(|l|l<=0.95001));
             let shade=bank.parts.iter().filter(|p|usize::from(p.layer)==crate::land_use::WALL_SHADE);
             let faces=shade.clone().map(|p|p.indices.len()/3).sum::<usize>();
             let vertices=shade.clone().flat_map(|p|&p.vertices);

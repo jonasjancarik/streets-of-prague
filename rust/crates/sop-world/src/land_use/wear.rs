@@ -1,6 +1,6 @@
 //! Source ground.ts streetWear and joint gutter shading. All randomness
 //! is positional, independent of the gameplay generator and traffic state.
-use super::{Meter, Prepared, STREET_WEAR, World, mends, shade};
+use super::{Meter, Prepared, STREET_WEAR, World, kerb_row, mends, shade};
 use crate::{
     ground_subdivision as g,
     roads::{self, Street},
@@ -11,7 +11,7 @@ use sop_core::network::offset_point;
 use std::collections::HashMap;
 type Point = [f64; 2];
 
-fn rnd(x: f64, y: f64, k: usize) -> f64 {
+pub(super) fn rnd(x: f64, y: f64, k: usize) -> f64 {
     let v = (x * 127.1 + y * 311.7 + k as f64 * 74.7).sin() * 43758.5453;
     v - v.floor()
 }
@@ -65,22 +65,31 @@ pub(super) fn prepare(w: &World, out: &mut Prepared, m: &mut Meter<'_>) -> Resul
     let t = &w.tiles[0].metadata;
     let mut mesh = empty();
     let mut base = 0;
-    for polygon in t
+    let asphalt = t.roads.get("road").map_or(0, Vec::len);
+    for (polygon_id, polygon) in t
         .roads
         .get("road")
         .into_iter()
         .chain(t.roads.get("sett"))
         .chain(t.areas.get("parking"))
         .flatten()
+        .enumerate()
     {
         for (k, ring) in polygon.iter().enumerate() {
             let n = ring.len();
-            if mesh.positions.len() + 2 * n > 4096 {
+            if mesh.positions.len() + 6 * n > 8192 {
                 flush(&mut mesh, w, out, m, 4096)?
             }
-            m.phase(out.heap_bytes() + 2 * mesh.retained_bytes() + n * 112 + 4096)?;
-            m.work(n as u64 * 12)?;
-            reserve(&mut mesh, n * 2, n * 6)?;
+            m.phase(out.heap_bytes() + 2 * mesh.retained_bytes() + n * 336 + 4096)?;
+            m.work(n as u64 * 24)?;
+            reserve(&mut mesh, n * 6, n * 12)?;
+            // First the stones, then the dirt that gathers over them.
+            if polygon_id < asphalt && n >= 3 {
+                kerb_row::lay(&mut mesh, ring, k == 0, |i| {
+                    let edge = base + i;
+                    Ok(w.gutter_edges.get(edge / 8).context("kerb row edges")? & (1 << (edge % 8)) != 0)
+                })?;
+            }
             shade::skirt(&mut mesh, ring, k == 0, Some((&w.gutter_edges, base)))?;
             base += n;
         }
@@ -118,7 +127,7 @@ pub(super) fn prepare(w: &World, out: &mut Prepared, m: &mut Meter<'_>) -> Resul
             flush(&mut mesh, w, out, m, scratch)?
         }
         street(e, &ways, t.r#box, &mut mesh, m, scratch + out.heap_bytes())?;
-        repairs(e, &mut mesh, m, scratch + out.heap_bytes())?;
+        repairs(e, &t.utility, &mut mesh, m, scratch + out.heap_bytes())?;
     }
     flush(&mut mesh, w, out, m, scratch)
 }
@@ -249,7 +258,7 @@ fn street(
     Ok(())
 }
 /// Dug up and closed again. Setts are mended too, only less often.
-fn repairs(e: &Edge<'_>, mesh: &mut g::Geometry, m: &mut Meter<'_>, prior: usize) -> Result<()> {
+fn repairs(e: &Edge<'_>, covers: &[crate::utility_covers::Mark], mesh: &mut g::Geometry, m: &mut Meter<'_>, prior: usize) -> Result<()> {
     let r = e.road;
     if r.bridge || r.tunnel || matches!(r.hw.as_str(), "service" | "pedestrian" | "track" | "footway" | "path" | "cycleway" | "steps") {
         return Ok(());
@@ -267,6 +276,12 @@ fn repairs(e: &Edge<'_>, mesh: &mut g::Geometry, m: &mut Meter<'_>, prior: usize
     let (offsets, num) = crate::ground_relief::cues::lane_offsets(width, lanes, r.oneway);
     for mend in mends::choose(r, e.pts[0], total, width, &offsets[..num], crate::road_markings::paint::cobbled(r)) {
         mends::lay(mesh, &e.pts, mend, m, prior)?;
+    }
+    m.work((covers.len() * e.pts.len()) as u64)?;
+    for &[x, y, _] in covers.iter().filter(|c| c[2] == 0.) {
+        if let Some(mend) = mends::round_cover([x, y], &e.pts, total, width, crate::road_markings::paint::cobbled(r)) {
+            mends::lay(mesh, &e.pts, mend, m, prior)?;
+        }
     }
     mends::spray(mesh, &e.pts, total, width, m, prior)
 }
