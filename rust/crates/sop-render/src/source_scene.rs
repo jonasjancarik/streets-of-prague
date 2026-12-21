@@ -1965,6 +1965,8 @@ impl Renderer {
         let slot = timer.as_mut().and_then(|t| t.acquire_source());
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
+        stats.upload_bytes += std::mem::size_of_val(&camera) as u64;
+        stats.upload_calls += 1;
         self.lighting_uniform(&packet.lighting)?;
         if let Some(input)=packet.charles_stone{self.charles_stone.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=16;stats.upload_calls+=1;}
         if packet.charles_statues.0!=0{let f=packet.native_windows.as_ref().context("statue actual furniture cut frame")?;self.charles_statues.as_ref().unwrap().upload_cut(&self.queue,f.source_cut());stats.upload_bytes+=16;stats.upload_calls+=1;}
@@ -1988,28 +1990,30 @@ impl Renderer {
         if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let Some(input)=packet.street_vegetation{self.upload_street_vegetation_frame(input)?;stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input,packet.grade.exposure());stats.upload_bytes+=144;stats.upload_calls+=1;}
-        let mut volume_upload=(0u64,0u64);
         if let Some(input)=packet.precipitation.and_then(|p|p.volume){
             ensure!(target.local_mist_depth.is_some(),"mist sampled-depth target unavailable");
-            volume_upload=self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).context("mist depth capability absent")?.flush(self,input)?;
+            let volume_upload=self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).context("mist depth capability absent")?.flush(self,input)?;
+            stats.upload_bytes += volume_upload.0;
+            stats.upload_calls += volume_upload.1;
         }
         if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=crate::precipitation::FRAME_UPLOAD_BYTES;stats.upload_calls+=2;}
         let castle_upload=self.flush_castle_horizon()?;stats.upload_bytes+=castle_upload.0;stats.upload_calls+=castle_upload.1;
         let ironwork_upload=self.flush_street_ironwork(&camera)?;stats.upload_bytes+=ironwork_upload.0;stats.upload_calls+=ironwork_upload.1;
         self.queue
             .write_buffer(&source.grade, 0, packet.grade.bytes());
+        stats.upload_bytes += packet.grade.bytes().len() as u64;
+        stats.upload_calls += 1;
         if let Some((p, _, frame)) = post {
             stats.upload_bytes += p.upload(&self.queue, frame);
-            stats.upload_calls += 1;
+            stats.upload_calls += 1 + u64::from(frame.ambient.is_some());
         }
         // The reflected camera has its own buffer: the scene camera written
         // above is never rewritten between the mirror and the scene passes.
-        let mut mirror_family_upload = (0u64, 0u64);
         if let Some((m, _, frame, ground)) = mirror {
             stats.upload_bytes += m.upload(&self.queue, frame) + self.upload_ground_mirror(&ground);
             stats.upload_calls += 2;
             if let Some(u) = &mirror_families {
-                mirror_family_upload = m.upload_families(&self.queue, u);
+                let mirror_family_upload = m.upload_families(&self.queue, u);
                 stats.upload_bytes += mirror_family_upload.0;
                 stats.upload_calls += mirror_family_upload.1;
             }
@@ -2020,15 +2024,23 @@ impl Renderer {
                 0,
                 atmospheric.uniform.bytes(),
             );
+            stats.upload_bytes += atmospheric.uniform.bytes().len() as u64;
+            stats.upload_calls += 1;
         }
         if let Some((kit, frame, token)) = stone {
             kit.upload(&self.queue, &self.lighting_owner, token, frame)?;
+            stats.upload_bytes += crate::native_stone::FRAME_UPLOAD_BYTES;
+            stats.upload_calls += 2;
         }
         if let Some((kit, frame, _)) = display {
             kit.upload(&self.queue, frame);
+            stats.upload_bytes += crate::native_display::FRAME_UPLOAD_BYTES;
+            stats.upload_calls += 1;
         }
         if let Some((kit, frame, _)) = windows {
             kit.upload(&self.queue, frame);
+            stats.upload_bytes += crate::native_windows::FRAME_UPLOAD_BYTES;
+            stats.upload_calls += 2;
         }
         let mut encoder = self
             .device
@@ -3080,48 +3092,10 @@ impl Renderer {
         }
         if self.profiling {
             let mut uploads = self.uploads.lock().unwrap();
-            stats.upload_bytes = uploads.0
-                + if windows.is_some() {
-                    crate::native_windows::FRAME_UPLOAD_BYTES
-                } else {
-                    0
-                }
-                + if display.is_some() {
-                    crate::native_display::FRAME_UPLOAD_BYTES
-                } else {
-                    0
-                }
-                + if stone.is_some() {
-                    crate::native_stone::FRAME_UPLOAD_BYTES
-                } else {
-                    0
-                }
-                + volume_upload.0 + if packet.precipitation.is_some(){crate::precipitation::FRAME_UPLOAD_BYTES}else{0}
-                + if post.is_some(){crate::source_post::UNIFORM_BYTES}else{0}
-                + if post.is_some_and(|(_,_,f)|f.ambient.is_some()){crate::source_post::AMBIENT_FRAME_BYTES}else{0}
-                + if mirror.is_some(){crate::source_mirror::CAMERA_BYTES+crate::source_mirror::GROUND_UNIFORM_BYTES}else{0}
-                + mirror_family_upload.0
-                + river_upload.0
-                + if packet.atmospheric().is_some(){32}else{0}
-                + 128
-                + if packet.atmospheric().is_some() {
-                    304
-                } else {
-                    0
-                };
-            stats.upload_calls = uploads.1
-                + u64::from(windows.is_some())
-                + u64::from(display.is_some())
-                + volume_upload.1 + 2*u64::from(packet.precipitation.is_some())
-                + u64::from(post.is_some())
-                + u64::from(post.is_some_and(|(_,_,f)|f.ambient.is_some()))
-                + 2*u64::from(mirror.is_some())
-                + mirror_family_upload.1
-                + river_upload.1
-                + u64::from(packet.atmospheric().is_some())
-                + 2
-                + u64::from(packet.atmospheric().is_some())
-                + if stone.is_some() { 2 } else { 0 };
+            // Preserve the writes counted while preparing and encoding this frame.
+            // Other producers (including pose delivery) use the shared ledger.
+            stats.upload_bytes += uploads.0;
+            stats.upload_calls += uploads.1;
             *uploads = (0, 0);
         }
         stats.total_cpu_ms = elapsed(start);

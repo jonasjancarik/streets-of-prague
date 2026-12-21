@@ -301,6 +301,7 @@ impl Renderer {
                 .write_buffer(&p.storage, 0, bytemuck::cast_slice(&p.rows));
         }
         p.sequence += 1;
+        self.record_upload(std::mem::size_of_val(input) as u64, u64::from(!input.is_empty()));
         Ok(())
     }
     pub fn fire_particle_status(&self) -> Option<Status> {

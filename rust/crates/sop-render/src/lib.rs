@@ -420,6 +420,14 @@ fn world_pipeline(
     })
 }
 impl Renderer {
+    fn record_upload(&self, bytes: u64, calls: u64) {
+        if self.profiling && calls != 0 {
+            let mut uploads = self.uploads.lock().unwrap();
+            uploads.0 += bytes;
+            uploads.1 += calls;
+        }
+    }
+
     // Setup only compiles pipelines. The loading page continues drawing
     // with this renderer's kit until the worker reclaims it for play.
     pub(crate) fn has_scene_hud(&self) -> bool {
