@@ -1,4 +1,5 @@
 // Print Source's seven levels offline. No browser or platform fonts required at runtime.
+// The native game now draws invented names from rust/assets/shop-art-v1 and no longer reads these.
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {join,dirname} from 'node:path';
@@ -11,7 +12,7 @@ const source=read('src/facadeFinishes.ts'),ast=ts.createSourceFile('facadeFinish
 const printer=ast.statements.filter(s=>ts.isFunctionDeclaration(s)?s.name?.text==='shopLetters':ts.isVariableStatement(s)&&s.declarationList.declarations.some(d=>d.name.getText(ast)==='SIGN_WORDS')).map(s=>s.getText(ast)).join('\n');
 assert(printer.includes('function shopLetters()')&&printer.includes('export const SIGN_WORDS'));
 const shops=process.argv[2];
-assert(shops,'supply --banners or path to shops.json');
+assert(shops,'supply the path to shops.json');
 const entry=ts.transpileModule(read('src/shopSigns.ts').replace("import { SIGN_WORDS } from './facadeFinishes.ts';",ast.statements.find(s=>ts.isVariableStatement(s)&&s.declarationList.declarations.some(d=>d.name.getText(ast)==='SIGN_WORDS')).getText(ast))+`
 const captures=[];
 const copier={copyTextureToTexture(t){
@@ -38,11 +39,8 @@ let browser;try{
   const bytes=Buffer.concat(levels.map((v,i)=>{const b=Buffer.from(v,'base64');assert.equal(b.length,262144>>(2*(i%7)));return b;}));
   return bytes;
  }
- const banners=await print(null);
- if(shops==='--banners'){
-  writeFileSync(new URL('rust/assets/shop-banners-v1.bin',root),banners);
-  console.log(hex(banners),banners.length);
- }else{
+ await print(null);
+ {
   const {trades,names=[],shops:rows}=JSON.parse(readFileSync(shops,'utf8'));
   const table=JSON.parse(read('rust/assets/close-facade-data-v1.json')).trades;
   const dir=join(dirname(shops),'native-frontage-art');mkdirSync(dir,{recursive:true});

@@ -109,6 +109,14 @@ async function look(place, hour, slot) {
     }
     return call({ op: 'status' });
   };
+  // The detailed house and shop fronts near the player are prepared one wall at a time
+  // and can trail well behind the rest of the street, so let them all appear.
+  const fronts = async () => {
+    const end = Date.now() + 60_000;
+    const left = () => (s.close_facades?.rows ?? []).filter((r) => r.wanted && !r.visible && !r.source_none && !r.error).length;
+    while (left() && Date.now() < end) { s = await step(20); await delay(250); }
+    if (left()) console.log(`${label}: ${left()} detailed fronts still missing (${s.close_facades.backpressure ?? 'no reason given'})`);
+  };
   try {
     while (!confirmsPort(log, port)) { running(); await delay(60); }
     for (;;) {
@@ -127,6 +135,7 @@ async function look(place, hour, slot) {
         const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
         await call({ op: 'orbit', yaw, pitch: Number(o.pitch ?? place.pitch ?? -0.06) });
         s = await step(24);
+        await fronts();
       }
       await call({ op: 'capture', path: join(out, `${label}-${view}.png`) });
     }

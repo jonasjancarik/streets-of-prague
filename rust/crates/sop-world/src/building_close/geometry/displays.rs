@@ -16,13 +16,14 @@ pub(super) fn shop_mounts(
     seed: f64,
     pipe: f64,
     order: &[(usize, i32)],
+    doors: &[[f64; 2]],
     module_at: &impl Fn(usize, usize) -> usize,
     meter: &mut Meter,
 ) -> Result<Vec<ShopMount>> {
     if order.is_empty() {
         return Ok(Vec::new());
     }
-    let mut avoid = Vec::new();
+    let mut avoid = doors.to_vec();
     for j in 0..bays {
         let layer = module_at(j, 0);
         let mw = bay.min(tables().f_street_width[layer]);

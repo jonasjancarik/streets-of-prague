@@ -1,5 +1,30 @@
 # Native Source shop-sign lettering
 
+## Whole shopfronts and the shop art sheet, 21 December 2026
+
+`building_close/geometry/shopfront.rs` now builds the ground floor of every shop bay near
+the camera as one front with its own door: painted timber with pilasters, 1960s to 1980s
+aluminium over tiles or ribbed sheet, a flat modern panel, plastic frames in plaster, or
+timber deep in a stone surround. A shop takes one bay or a pair. The sign is picked first
+from its trade, and how the sign is made (lightbox, painted board, cut letters, neon, printed
+banner) picks the kind of front; the historic centre and panel estates weight that choice
+differently. The same mapped shop always gets the same front. Where a front doesn't fit
+round a downpipe or a meter door, or the wall is too short, the older bay remains.
+
+Fascias, hanging signs, posters, notices, window film and tiles come from one 2048 x 2048
+sheet, `rust/assets/shop-art-v1.png` with its list in the `.json`. Regenerate it with
+`node assets/facades/shop-art.mjs`. All names and brands on it are invented; shops from the
+map keep their trade but no longer show their real name. Alpha is the cut-out up to one half
+and the glow after dark above it. The sheet fills the texture that held 58 streamed name
+prints, so GPU memory is unchanged, and it adds no draw: pictures and tiles are ordinary
+kind 13 faces whose colour holds the texture place and whose detail.w is
+-(1 + closing hour + 32 x tile).
+
+After dark each trade closes at its own hour. Pubs and corner shops stay lit late, some
+windows stay lit all night, and others go dark or drop a shutter. Lit windows also shine on
+the pavement through the contact-shade stream (alpha above one half, in three bands by
+closing time).
+
 ## Connected native qualification, 1 December
 
 Frozen `9f1f6fc8` (source `87c3a548`) passes the default ordinary route at

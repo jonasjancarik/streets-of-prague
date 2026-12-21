@@ -28,7 +28,6 @@ impl<'a> Group<'a> {
     }
 }
 pub(crate) struct Page {
-    _signs:Option<sop_world::building_close::signs::PagePins>,
     pub parts: Vec<GpuStoneChunk>,
     original_indices: Vec<(usize, wgpu::Buffer)>,
     source: Weak<Source>,
@@ -46,7 +45,6 @@ impl Page {
 /// Exclusive renderer borrow preserves every preflight until the adjacent
 /// synchronous physics/Ground publication. No await/frame/tick in this token.
 pub struct Prepared<'a> {
-    signs:Option<sop_world::building_close::signs::PagePins>,
     renderer: &'a mut Renderer,
     ticket: Ticket,
     source: Weak<Source>,
@@ -57,7 +55,6 @@ pub struct Prepared<'a> {
     board_bank:Option<crate::frontage_boards::Prepared>,
 }
 impl Prepared<'_> {
-    pub fn with_signs(mut self,signs:Option<sop_world::building_close::signs::PagePins>)->Self{self.signs=signs;self}
     pub fn with_frontage_boards(mut self,bank:Option<crate::frontage_boards::Prepared>)->Self {self.board_bank=bank;self}
     pub fn bytes(&self) -> usize {
         self.new_bytes
@@ -82,7 +79,6 @@ impl Prepared<'_> {
             }
         }
         page.close = Some(Page {
-            _signs:self.signs,
             parts: self.parts,
             original_indices: originals,
             source: self.source,
@@ -236,7 +232,7 @@ impl Renderer {
             indices,
             new_bytes: bytes,
             old_bytes,
-            signs:None,board_bank:None,
+            board_bank:None,
         })
     }
 }

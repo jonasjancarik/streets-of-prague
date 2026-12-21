@@ -120,7 +120,7 @@ const page = async (list, words) => {
     sans: "bold {s} 'Arial'", black: "{s} 'Arial Black'", 'fat': "{s} 'Impact'", 'fat-i': "italic {s} 'Impact'", geo: "bold {s} 'Century Gothic'",
     round: "bold {s} 'Tw Cen MT'", thin: "300 {s} 'Segoe UI Light'", serif: "bold {s} 'Georgia'", 'serif-caps': "bold {s} 'Palatino Linotype'",
     didone: "bold {s} 'Garamond'", script: "bold {s} 'Segoe Script'", slab: "bold {s} 'Bookman Old Style'", 'black-letter': "bold {s} 'Monotype Corsiva'",
-    deco: "{s} 'Bahnschrift'", retro: "{s} 'Franklin Gothic Heavy'", brush: "{s} 'Mistral'", ultra: "{s} 'Gill Sans Ultra Bold'", poster: "bold {s} 'Trebuchet MS'", hand: "{s} 'Ink Free'", comic: "bold {s} 'Comic Sans MS'",
+    deco: "{s} 'Bahnschrift'", retro: "{s} 'Franklin Gothic Heavy'", brush: "{s} 'Mistral'", ultra: "{s} 'Segoe UI Black'", poster: "bold {s} 'Trebuchet MS'", hand: "{s} 'Ink Free'", comic: "bold {s} 'Comic Sans MS'",
   };
   const font = (name, size) => FONT[name].replace('{s}', size + 'px');
   const fit = (g, text, name, width, size) => { for (; size > 6; size--) { g.font = font(name, size); if (g.measureText(text).width <= width) break; } return size; };

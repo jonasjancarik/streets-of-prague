@@ -8,7 +8,6 @@ use crate::{
 };
 pub struct Complete {
     pub primary: Prepared,
-    pub signs: Vec<signs::Print>,
     pub chunks: Vec<FacadeChunk>,
     pub flights: Vec<Arc<Flight>>,
     pub boards: Vec<Arc<Board>>,
@@ -49,10 +48,6 @@ pub async fn prepare_complete_reserved(
     input_pin_bytes: usize,
     reserved: usize,
 ) -> Result<Complete> {
-    prepare_signed(source,key,world,assets,cancelled,input_pin_bytes,reserved,None).await
-}
-#[allow(clippy::too_many_arguments)]
-pub async fn prepare_signed(source:Arc<Source>,key:Key,world:&Arc<World>,assets:&impl AssetSource,cancelled:&impl Fn()->bool,input_pin_bytes:usize,reserved:usize,pool:Option<&signs::Pool>)->Result<Complete>{
     ensure!(reserved <= crate::tile_job::physics_budget::WORKER_BYTES, "close worker ceiling");
     let limit = reserved
         .checked_sub(input_pin_bytes)
@@ -61,13 +56,7 @@ pub async fn prepare_signed(source:Arc<Source>,key:Key,world:&Arc<World>,assets:
         source.owns(&world.index) && !cancelled(),
         "close complete actual owner/cancellation"
     );
-    let signs=if let Some(pool)=pool {
-        let wall=source.walls.iter().find(|w|w.id==key.wall).context("signed wall identity")?;
-        pool.wall(wall,assets,limit.saturating_sub(source.bytes),cancelled).await?
-    } else {Vec::new()};
-    let art=signs.capacity()*size_of::<signs::Print>()+signs.iter().map(|p|p.pixels().len()).sum::<usize>();
-    let limit=limit.checked_sub(art).context("shop print loan")?;
-    let mut primary = super::prepare_limited(source, key, limit, cancelled,&signs)?;
+    let mut primary = super::prepare_limited(source, key, limit, cancelled)?;
     ensure!(
         primary.facade.accounting().retained_bytes
             + primary.retained_aux_bytes()
@@ -267,9 +256,8 @@ pub async fn prepare_signed(source:Arc<Source>,key:Key,world:&Arc<World>,assets:
         flights,
         boards,
         labels,
-        signs,
-        retained_bytes:retained_bytes+art,
-        peak_bytes: peak.max(if art==0{0}else{1024*1024}) + input_pin_bytes + art,
+        retained_bytes,
+        peak_bytes: peak + input_pin_bytes,
         input_pin_bytes,
         work,
     })

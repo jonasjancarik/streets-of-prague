@@ -468,6 +468,12 @@ from the local Prague OpenStreetMap extract. The display contents reuse the stre
 window atlas; the fascia words are generic Czech trade names drawn in code
 (`SIGN_WORDS` in `src/facadeFinishes.ts`). [OpenStreetMap contributors, ODbL](https://www.openstreetmap.org/copyright).
 
+The native game's fascias, hanging signs, posters, notices, window film and tile
+swatches (`rust/assets/shop-art-v1.png`) are drawn in code by `assets/facades/shop-art.mjs`.
+The shop names, breweries, brands and events are invented. The lettering is rasterised
+from typefaces installed with Windows and Office; no font files are included. Street
+View pictures of Prague shopping streets were looked at for proportions and habits only.
+
 ## House numbers
 
 `pipeline/build_addresses.py` takes each address's conscription and street numbers

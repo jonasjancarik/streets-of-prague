@@ -10,6 +10,7 @@ use glam::DVec3;
 mod kit;
 mod balcony;
 mod displays;
+mod shopfront;
 
 /// Authored flight: render X/Z are map X/-Y; Y is absolute elevation.
 #[derive(Clone, Copy, Debug)]
@@ -193,7 +194,8 @@ impl Output {
                 self.fields[0].extend(world.to_array().map(|n| n as f32));
                 self.fields[1].extend(normal.to_array().map(|n| n as f32));
                 self.fields[2].extend(
-                    paint
+                    p.uv.map(|[u, v]| [u, v, 0.])
+                        .or(paint)
                         .unwrap_or_else(|| {
                             std::array::from_fn(|k| {
                                 let a = f64::from(src[0].vertex.color[k]);
@@ -217,7 +219,7 @@ impl Output {
                         as f32,
                 );
                 let fascia = kind == 13;
-                let value = if fascia {
+                let value = if fascia && p.uv.is_none() {
                     finish.unwrap_or(0.) + 0.04 + 0.92 * p.light
                 } else {
                     finish.unwrap_or(p.z)
@@ -303,6 +305,7 @@ fn clip(poly: &[P], a: V, b: V, sign: f64) -> Vec<P> {
                 z: last.z + (p.z - last.z) * t,
                 light: last.light + (p.light - last.light) * t,
                 word: last.word.zip(p.word).map(|(a, b)| a + (b - a) * t),
+                uv: last.uv.zip(p.uv).map(|(a, b)| [0, 1].map(|k| a[k] + (b[k] - a[k]) * t)),
             });
         }
         if d >= 0. {
@@ -388,14 +391,13 @@ const WALL_PAINT: [u32; 8] = [
 ];
 
 pub fn prepare(source: Arc<Source>, key: Key) -> Result<Prepared> {
-    prepare_limited(source, key, PREPARATION_BYTES, &|| false,&[])
+    prepare_limited(source, key, PREPARATION_BYTES, &|| false)
 }
 pub(crate) fn prepare_limited(
     source: Arc<Source>,
     key: Key,
     limit: usize,
     cancelled: &impl Fn() -> bool,
-    prints:&[signs::Print],
 ) -> Result<Prepared> {
     ensure!(
         limit.saturating_sub(source.bytes) <= PREPARATION_BYTES
@@ -434,8 +436,8 @@ pub(crate) fn prepare_limited(
     let storey = tables().f_storey[style]
         * (0.8 + (((f[3] - style as f64) * 1024.).floor() % 32.) * 0.45 / 31.);
     let mut stalls=Vec::new();
-    let mut slots=[0i32;35];
     let mut displays = BTreeMap::<usize, (i32, i32)>::new();
+    let mut named = BTreeMap::<usize, (i32, i32, u32)>::new();
     if bay >= 1.8 {
         for &[u, stock, word] in &w.shops {
             let j = (f64::from(u) / bay).floor() as i32;
@@ -456,10 +458,10 @@ pub(crate) fn prepare_limited(
                 if tables().f_door.contains(&layer) && !tables().shopfronts.contains(&layer) {
                     continue;
                 }
-                let (trade,slot)=signs::resolve(prints,word as i32);
-                slots[k as usize]=slot;
+                let (trade,name)=shopfront::identity(word as i32);
                 if matches!(trade,2|32){stalls.push((k as usize,trade));}
                 displays.insert(k as usize, (stock as i32, trade));
+                named.insert(k as usize, (stock as i32, trade, name));
                 break;
             }
         }
@@ -481,7 +483,9 @@ pub(crate) fn prepare_limited(
     let mut modeled = false;
     // Utility doors, mounted labels, and downpipes share the same Source masks.
     let auxiliaries = kit::wall(w, width, bay, bays, ground, storey, style, seed, &module_at)?;
-    let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&module_at,&mut out.meter)?;
+    let row = shopfront::Row { wall: w, width, bay, bays, ground, style, interwar, seed, busy: &auxiliaries.busy };
+    let fronts = shopfront::plan(&row, &named, &module_at, &mut out.meter)?;
+    let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&fronts.doors,&module_at,&mut out.meter)?;
     for src in w.input.as_chunks::<3>().0 {
         ensure!(!cancelled(), "close Source triangle preparation cancelled");
         let minx = src
@@ -500,7 +504,7 @@ pub(crate) fn prepare_limited(
             .iter()
             .map(|v| f64::from(v.facade[1]))
             .fold(f64::NEG_INFINITY, f64::max);
-        for face in &auxiliaries.faces {
+        for face in auxiliaries.faces.iter().chain(&fronts.faces) {
             out.emit(
                 src,
                 &face.points,
@@ -511,6 +515,13 @@ pub(crate) fn prepare_limited(
                 face.finish,
                 bay,
             )?;
+        }
+        for board in &fronts.boards {
+            out.board_tag = Some(board.bay as u32);
+            for face in shopfront::chalkboard(board) {
+                out.emit(src, &face.points, 0, face.ao, face.kind, face.paint, face.finish, bay)?;
+            }
+            out.board_tag = None;
         }
         let band = |out: &mut Output, lo: f64, hi: f64| -> Result<()> {
             if hi > lo {
@@ -571,6 +582,10 @@ pub(crate) fn prepare_limited(
             for j in ((minx / bay).floor().max(0.) as usize)
                 ..bays.min((maxx / bay).ceil().max(0.) as usize)
             {
+                if row == 0 && fronts.covers(j) {
+                    modeled = true;
+                    continue;
+                }
                 let layer = module_at(j, row);
                 let fits = *eligibility
                     .entry((j, row))
@@ -635,7 +650,7 @@ pub(crate) fn prepare_limited(
                                 && (j.is_multiple_of(2)
                                     || !tables().shopfronts.contains(&module_at(j - 1, 0)))
                         },
-                        |m| m.1 >= 0 || slots[j]>0,
+                        |m| m.1 >= 0,
                     );
                 let room=mapped.or_else(||if shop{displays.get(&other).copied()}else{None});
                 let any=(pick(seed,group as f64,9.)*20.).floor() as usize;
@@ -645,9 +660,6 @@ pub(crate) fn prepare_limited(
                     _=>any,
                 };
                 let trade=mapped.map_or_else(||tables().stock_signs[stock],|m|m.1);
-                let own=if mapped.is_some(){slots[j]}else{0};
-                let lettering=if own>0{own*64+if trade<0{63}else{trade}}else{trade};
-                let room_slot=if mapped.is_some(){own}else if room.is_some(){slots.get(other).copied().unwrap_or_default()}else{0};
                 let furnishing = pick(seed, j as f64, 20. + row as f64);
                 let shape_key = layer * 4 + usize::from(row > 0) * 2 + usize::from(awning);
                 if let std::collections::btree_map::Entry::Vacant(e) = shapes.entry(shape_key) {
@@ -704,9 +716,9 @@ pub(crate) fn prepare_limited(
                     let value = if pane {
                         Some(furnishing)
                     } else if kind == 13 {
-                        Some(f64::from(lettering))
+                        Some(f64::from(trade))
                     } else if kind == 9 {
-                        Some((stock+1) as f64 + f64::from(room_slot*64))
+                        Some((stock+1) as f64)
                     } else {
                         None
                     };
@@ -737,7 +749,7 @@ pub(crate) fn prepare_limited(
                         face.ao,
                         face.kind,
                         face.paint,
-                        if face.kind==13{Some(f64::from(lettering))}else{face.finish},
+                        if face.kind==13{Some(f64::from(trade))}else{face.finish},
                         bay,
                     )?;
                     out.flight_tag = None;
@@ -793,7 +805,7 @@ pub(crate) fn prepare_limited(
                 }
             }
         }
-        kit::foot(&mut out, w, src, bay, bays, ground, style, &module_at)?;
+        kit::foot(&mut out, w, src, bay, bays, ground, style, &module_at, &fronts)?;
     }
     if !modeled || out.fields[0].is_empty() {
         ensure!(!cancelled(), "close Source None cancelled");

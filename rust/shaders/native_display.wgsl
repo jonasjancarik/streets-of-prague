@@ -113,55 +113,37 @@ fn interior(f:vec4<f32>,b:f32,frontage:f32,eye:vec3<f32>,n:vec3<f32>,world:vec3<
  let trim=mix(vec3(.155,.115,.078),vec3(.30,.265,.213),smoothstep(.12,.16,v));
  let flat=select(vec3(.125,.081,.055),vec3(.39,.35,.28),ray.y>0.);
  let lining=select(flat,trim,tx<ty)*mix(1.,.62,hit.z/depth);let rear=step(tz,min(tx,ty)+.0001);
- let slot=floor(frontage/64.);let open=select(step(.33,pick(seed,column,10.)),print_open(slot),slot>.5);let night=smoothstep(.01,.09,light.control.w);
+ let slot=floor(frontage/64.);let open=select(step(.33,pick(seed,column,10.)),shop_open(slot-1.),slot>.5);let night=smoothstep(.01,.09,light.control.w);
  return mix(lining,stock,rear)*mix(.68,mix(.07,.6,open),night);
 }
 @group(1) @binding(11) var vinyl:texture_2d<f32>;
 struct Film {colour:vec3<f32>,cover:f32,frost:f32};
-struct Pane {at:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>,aa:f32};
 fn film_box(at:vec2<f32>,a:vec2<f32>,b:vec2<f32>,aa:f32)->f32{
  let edges=smoothstep(a-aa,a+aa,at)*(vec2(1.)-smoothstep(b-aa,b+aa,at));
  return edges.x*edges.y;
 }
-fn poster(p:Pane,slot:f32,w:f32,y:f32)->vec4<f32>{
- let uv=vec2(p.at.x,(p.at.y-y)*8.)/w+vec2(.5);
- let level=print_level(p.dx/w,p.dy/(w/8.),0.);
- return vec4(print_sample(slot,uv,0.,level),film_box(uv,vec2(0.),vec2(1.),p.aa/w));
-}
 fn window_film(f:vec4<f32>,bay:f32,frontage:f32)->Film{
  let seed=floor(fract(f.w)*32768.);let index=floor(f.x/bay);let slot=floor(frontage/64.);
  let at=vec2((.5-fract(f.x/bay))*bay,f.y);let dx=dpdx(at);let dy=dpdy(at);
- let aa=max(.002,max(length(dx),length(dy)));let p=Pane(at,dx,dy,aa);
+ let aa=max(.002,max(length(dx),length(dy)));
  let choice=pick(seed,index,31.);
  var cover=0.;var colour=vec3(0.);var frost=0.;
+ // A modelled front carries its own paper; only frosted film is drawn here.
+ if(slot>.5){
+  let film=modulo(floor((slot-1.)/32.),4.);
+  if(film>1.5){frost=1.-smoothstep(1.55-aa,1.55+aa,at.y);}
+  else if(film>.5){frost=film_box(at,vec2(-bay,.95),vec2(bay,1.5),aa);}
+  return Film(vec3(.84,.86,.88),frost*.95,frost);
+ }
  if(choice>.12&&choice<.37){
   frost=film_box(at,vec2(-bay*.5,.9),vec2(bay*.5,1.5),aa);
   cover=frost*.93;colour=vec3(.84,.86,.88);
-  if(slot>.5){
-   let logo=poster(p,slot,min(bay*.85,2.2),1.2);
-   colour=mix(colour,logo.rgb,logo.a);cover=max(cover,logo.a);
-  }else{
    let lines=step(.42,fract((at.y-.95)*24.))*film_box(at,vec2(-bay*.5,1.08),vec2(bay*.5,1.32),aa);
    cover*=1.-lines*.7;
-  }
  }else if(choice<.5){
   frost=1.-smoothstep(1.4-aa,1.4+aa,at.y);cover=frost*.95;colour=vec3(.84,.86,.88);
- }else if(choice<.7){
-  let which=floor(pick(seed,index,32.)*4.);let w=min(bay*.92,2.4);
-  let banner=poster(p,1.+which,w,1.75);let second=poster(p,1.+modulo(which+1.,4.),w,1.35);
-  let both=step(.5,pick(seed,index,34.))*second.a;
-  cover=max(banner.a,both);colour=mix(mix(colour,second.rgb,both),banner.rgb,banner.a);
- }else if(choice<.84){
-  let s=select(1.+floor(pick(seed,index,35.)*4.),slot,slot>.5);
-  let w=min(bay*.62,1.3);
-  cover=film_box(at,vec2(-w*.5,.7),vec2(w*.5,1.95),aa);
-  let field=print_sample(s,vec2(.05+4./512.,.5),0.,3.);let head=poster(p,s,w,1.7);
-  colour=mix(mix(field,vec3(.96),(1.-smoothstep(1.43,1.45,at.y))*smoothstep(.83,.85,at.y)*.85),head.rgb,head.a);
- }else if(choice>.92&&slot<.5){
-  let banner=poster(p,5.,min(bay*.6,1.4),1.45);
-  cover=.97;colour=mix(vec3(.43,.33,.22),banner.rgb,banner.a);
  }
- if(pick(seed,index,36.)<.5&&slot<.5){
+ if(pick(seed,index,36.)<.5){
   let words=array<u32,20>(0u,1u,2u,3u,4u,24u,14u,10u,34u,35u,19u,16u,20u,30u,36u,25u,15u,17u,21u,37u);
   let word=f32(words[u32(clamp(modulo(floor(frontage),64.)-1.,0.,19.))]);
   let wide=min(bay*.8,1.9);let tall=wide/8.;
@@ -183,8 +165,7 @@ fn window_film(f:vec4<f32>,bay:f32,frontage:f32)->Film{
 }
 fn closed_shop(f:vec4<f32>,b:f32,slot:f32)->f32{
  if(slot<.5){return shutter(f,b);}
- let column=floor(f.x/(f.z/b*2.));let seed=floor(fract(f.w)*32768.);
- return smoothstep(.01,.09,light.control.w)*(1.-print_open(slot))*step(pick(seed,column,24.),.75);
+ return smoothstep(.01,.09,light.control.w)*(1.-shop_open(slot-1.))*step(127.5,slot-1.);
 }
 fn emission(input:Output,f:vec4<f32>,b:f32,n:vec3<f32>,film:Film,closed:f32)->vec3<f32>{
  let view=normalize(camera.eye.xyz-input.world);let ray=reflect(-view,n);let style=floor(f.w);
