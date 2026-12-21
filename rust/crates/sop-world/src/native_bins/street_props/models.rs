@@ -25,11 +25,13 @@ pub enum Model {
     ScaffoldNet,
     Banner,
     WallPainting,
-    Notice,
-    Sticker,
+    Toilet,
+    DumpedFurniture,
+    Kegs,
+    Charger,
 }
 impl Model {
-    pub const ALL: [Self; 25] = [Self::Citylight, Self::DigitalCitylight, Self::GlazedColumn, Self::PastedColumn, Self::PastedColumnOld, Self::Billboard, Self::DoubleBillboard, Self::LitBillboard, Self::LitDoubleBillboard, Self::Hoarding, Self::Print, Self::Scooter, Self::FallenScooter, Self::WheelieBin, Self::PavingWorks, Self::Cone, Self::Skip, Self::ScaffoldBase, Self::Scaffold, Self::ScaffoldBraced, Self::ScaffoldNet, Self::Banner, Self::WallPainting, Self::Notice, Self::Sticker];
+    pub const ALL: [Self; 27] = [Self::Citylight, Self::DigitalCitylight, Self::GlazedColumn, Self::PastedColumn, Self::PastedColumnOld, Self::Billboard, Self::DoubleBillboard, Self::LitBillboard, Self::LitDoubleBillboard, Self::Hoarding, Self::Print, Self::Scooter, Self::FallenScooter, Self::WheelieBin, Self::PavingWorks, Self::Cone, Self::Skip, Self::ScaffoldBase, Self::Scaffold, Self::ScaffoldBraced, Self::ScaffoldNet, Self::Banner, Self::WallPainting, Self::Toilet, Self::DumpedFurniture, Self::Kegs, Self::Charger];
 }
 pub struct Mesh {
     pub ranges: [[u32; 2]; 2],
@@ -37,8 +39,8 @@ pub struct Mesh {
     pub near: f32,
     pub reach: f32,
 }
-pub const BYTES: usize = 2394480;
-pub const MESHES: [Mesh; 25] = [
+pub const BYTES: usize = 3180144;
+pub const MESHES: [Mesh; 27] = [
     Mesh { ranges: [[0, 900], [900, 84]], bounds: [[-0.700, -0.010, -0.170], [0.700, 2.670, 0.170]], near: 45.0, reach: 420.0 },
     Mesh { ranges: [[984, 264], [1248, 48]], bounds: [[-0.650, -0.010, -0.098], [0.650, 2.730, 0.098]], near: 45.0, reach: 420.0 },
     Mesh { ranges: [[1296, 4644], [5940, 612]], bounds: [[-0.686, -0.010, -0.686], [0.686, 3.720, 0.686]], near: 45.0, reach: 420.0 },
@@ -62,6 +64,8 @@ pub const MESHES: [Mesh; 25] = [
     Mesh { ranges: [[53364, 960], [54324, 48]], bounds: [[-1.260, -0.010, 1.143], [1.260, 2.010, 1.245]], near: 45.0, reach: 700.0 },
     Mesh { ranges: [[54372, 6], [54378, 6]], bounds: [[-0.510, -0.510, -0.010], [0.510, 0.510, 0.010]], near: 700.0, reach: 700.0 },
     Mesh { ranges: [[54384, 6], [54390, 6]], bounds: [[-0.510, -0.510, -0.010], [0.510, 0.510, 0.010]], near: 700.0, reach: 700.0 },
-    Mesh { ranges: [[54396, 6], [54402, 6]], bounds: [[-0.510, -0.510, -0.010], [0.510, 0.510, 0.010]], near: 60.0, reach: 60.0 },
-    Mesh { ranges: [[54408, 6], [54414, 6]], bounds: [[-0.510, -0.510, -0.010], [0.510, 0.510, 0.010]], near: 40.0, reach: 40.0 },
+    Mesh { ranges: [[54396, 2454], [56850, 162]], bounds: [[-0.590, 0.030, -0.590], [0.590, 2.490, 0.602]], near: 35.0, reach: 260.0 },
+    Mesh { ranges: [[57012, 1404], [58416, 504]], bounds: [[-1.326, -0.055, -0.568], [1.520, 1.535, 0.869]], near: 30.0, reach: 180.0 },
+    Mesh { ranges: [[58920, 11868], [70788, 432]], bounds: [[-0.768, -0.010, -0.206], [0.622, 1.180, 0.618]], near: 25.0, reach: 140.0 },
+    Mesh { ranges: [[71220, 948], [72168, 108]], bounds: [[-0.210, -0.010, -0.150], [0.284, 1.530, 0.223]], near: 28.0, reach: 160.0 },
 ];

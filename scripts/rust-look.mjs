@@ -5,8 +5,9 @@
 //
 // A place is latitude, longitude and compass heading, as Google Street View and
 // mapy.cz Panorama give them, so a reference picture and a game picture can share a
-// viewpoint. Named places are in scripts/rust-look-spots.json. The game loads once
-// per place and hour (about a minute each).
+// viewpoint. Named places are in scripts/rust-look-spots.json. Several can follow --at as
+// "corner:50.0715,14.4045,243;gate:50.08,14.41,90". The game loads once per hour of day
+// (about a minute) and then travels from place to place.
 //
 //   --views eye,third,overhead   which cameras (default all three)
 //   --hours 13        hour of day, may be 13.5; a comma list loads each
@@ -49,7 +50,10 @@ if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a
 
 const named = JSON.parse(readFileSync(join(root, 'scripts/rust-look-spots.json'), 'utf8'));
 const places = o.at
-  ? [{ name: o.name, at: o.at.split(',').map(Number) }]
+  ? o.at.split(';').map((v) => {
+      const [name, at] = v.includes(':') ? v.split(':') : [o.name, v];
+      return { name, at: at.split(',').map(Number) };
+    })
   : (o.spots === 'all' ? Object.keys(named) : o.spots.split(',')).map((name) => {
       if (!named[name]) throw Error(`no place "${name}"; there are ${Object.keys(named).join(', ')}`);
       return { name, ...named[name] };
@@ -64,11 +68,12 @@ const freePort = () => new Promise((done) => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); });
 });
 
-async function look(place, hour, slot) {
-  const label = o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name;
+async function look(hour, slot) {
+  const labelled = (place) => o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name;
+  let label = labelled(places[0]);
   const out = resolve(o.out), save = join(out, `.save-${process.pid}-${label}`);
   mkdirSync(save, { recursive: true });
-  const [lat, lon, heading = 0] = place.at;
+  const [lat, lon, heading = 0] = places[0].at;
   // The game's clock counts seconds from Monday midnight; day 1 is a Tuesday.
   writeFileSync(join(save, 'kv-736176653a6175746f.json'), JSON.stringify({
     v: 2, area: 'praha', at: 1781604000000, lon, lat, heading, money: 10000, health: 100, heat: 0,
@@ -88,7 +93,7 @@ async function look(place, hour, slot) {
     RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
   let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
-  const until = Date.now() + 200_000;
+  let until = Date.now() + 200_000;
   const running = () => {
     if (Date.now() > until) throw Error('timed out');
     if (child.exitCode !== null) throw Error(`the game ended with ${child.exitCode}`);
@@ -111,32 +116,46 @@ async function look(place, hour, slot) {
   };
   try {
     while (!confirmsPort(log, port)) { running(); await delay(60); }
-    for (;;) {
-      s = await call({ op: 'status' });
-      const usable = s.ready && s.graphics.ready && s.ground_ready && s.physics.ready && s.physics.r2_ready;
-      if (usable && !s.streaming?.required_missing && s.streaming?.fine_ready >= 9) break;
-      // A tile that failed never arrives: go on once nothing more has loaded for 12 s.
-      const now = JSON.stringify([s.streaming?.fine_ready, s.streaming?.coarse_ready, s.streaming?.collision_ready]);
-      if (now !== seen) { seen = now; quiet = Date.now(); }
-      if (usable && s.tile_errors?.length && Date.now() - quiet > 12_000) break;
-      if (s.failure) throw Error(JSON.stringify(s.failure));
-      await delay(150);
-    }
-    s = await step(Number(o.settle));
-    for (const view of o.views.split(',').sort((a) => (a === 'overhead' ? -1 : 1))) {
-      await call({ op: 'view', view });
-      s = await step(view === 'overhead' ? 90 : 12);
-      if (view !== 'overhead') {
-        const turn = (90 - heading - Number(o.yaw)) * Math.PI / 180 - s.game.walker.h;
-        const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
-        await call({ op: 'orbit', yaw, pitch: Number(o.pitch ?? place.pitch ?? -0.06) });
-        s = await step(24);
+    let origin;
+    for (const place of places) {
+      label = labelled(place);
+      if (origin) {
+        // Metres from the first place, near enough for a viewpoint within the city.
+        const [la, lo] = place.at, k = Math.PI / 180;
+        const x = origin.x + (lo - lon) * 111_409 * Math.cos((la + lat) / 2 * k), y = origin.y + (la - lat) * 111_232;
+        until = Date.now() + 200_000;
+        seen = ''; quiet = Date.now();
+        await call({ op: 'travel', x, y, h: 0 });
+        await step(2);
       }
-      await call({ op: 'capture', path: join(out, `${label}-${view}.png`) });
+      for (;;) {
+        s = await call({ op: 'status' });
+        const usable = s.ready && s.graphics.ready && s.ground_ready && s.physics.ready && s.physics.r2_ready;
+        if (usable && !s.streaming?.required_missing && s.streaming?.fine_ready >= 9) break;
+        // A tile that failed never arrives: go on once nothing more has loaded for 12 s.
+        const now = JSON.stringify([s.streaming?.fine_ready, s.streaming?.coarse_ready, s.streaming?.collision_ready]);
+        if (now !== seen) { seen = now; quiet = Date.now(); }
+        if (usable && s.tile_errors?.length && Date.now() - quiet > 12_000) break;
+        if (s.failure) throw Error(JSON.stringify(s.failure));
+        await delay(150);
+      }
+      s = await step(Number(o.settle));
+      for (const view of o.views.split(',').sort((a) => (a === 'overhead' ? -1 : 1))) {
+        await call({ op: 'view', view });
+        s = await step(view === 'overhead' ? 90 : 12);
+        if (view !== 'overhead') {
+          const turn = (90 - (place.at[2] ?? 0) - Number(o.yaw)) * Math.PI / 180 - s.game.walker.h;
+          const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
+          await call({ op: 'orbit', yaw, pitch: Number(o.pitch ?? place.pitch ?? -0.06) });
+          s = await step(24);
+        }
+        await call({ op: 'capture', path: join(out, `${label}-${view}.png`) });
+      }
+      const w = s.game.walker;
+      if (s.tile_errors?.length) console.log(`${label}: tile errors ${JSON.stringify(s.tile_errors).slice(0, 400)}`);
+      console.log(`${label}: x ${w.x.toFixed(1)} y ${w.y.toFixed(1)}, ${o.views} in ${out}`);
+      origin ??= { x: w.x, y: w.y };
     }
-    const w = s.game.walker;
-    if (s.tile_errors?.length) console.log(`${label}: tile errors ${JSON.stringify(s.tile_errors).slice(0, 400)}`);
-    console.log(`${label}: x ${w.x.toFixed(1)} y ${w.y.toFixed(1)}, ${o.views} in ${out}`);
     await call({ op: 'shutdown' });
   } catch (e) {
     console.error(`${label}: ${e.message}\n${log.slice(-1500)}`);
@@ -152,5 +171,5 @@ async function look(place, hour, slot) {
 }
 
 const slot = await checkIn('game', `rust-look.mjs ${o.spots ?? o.name}`);
-for (const place of places) for (const hour of o.hours.split(',').map(Number)) await look(place, hour, slot);
+for (const hour of o.hours.split(',').map(Number)) await look(hour, slot);
 process.exit(process.exitCode ?? 0);

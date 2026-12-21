@@ -187,13 +187,15 @@ enum Family {
     Scooters,
     Household,
     Scaffold,
+    Charger,
+    Kegs,
 }
 impl Family {
     fn cell(self) -> f64 {
         match self {
             Self::Advertising | Self::Household => 62.5,
-            Self::Scooters => 125.,
-            Self::Works | Self::Skip | Self::Scaffold => 250.,
+            Self::Scooters | Self::Kegs => 125.,
+            Self::Works | Self::Skip | Self::Scaffold | Self::Charger => 250.,
         }
     }
     fn chance(self, s: &Station) -> f64 {
@@ -211,6 +213,8 @@ impl Family {
             Self::Skip => 0.10,
             Self::Scooters if centre => 0.45,
             Self::Scooters => if inner { 0.22 } else { 0.05 },
+            Self::Charger => if inner { 0.3 } else { 0.12 },
+            Self::Kegs => if centre { 0.35 } else if inner { 0.14 } else { 0. },
             Self::Household if s.main => 0.,
             Self::Household if centre => 0.12,
             Self::Household => 0.30,
@@ -223,7 +227,8 @@ impl Family {
             Self::Works => 4.5,
             Self::Skip => 3.75,
             Self::Scooters => 3.25,
-            Self::Household => 2.5,
+            Self::Household | Self::Charger => 2.5,
+            Self::Kegs => 2.75,
             Self::Scaffold => 2.75,
         }
     }
@@ -296,6 +301,10 @@ impl Placer<'_> {
                         self.put(Model::Cone, at, next() * TAU, 0.3, None);
                     }
                 }
+                let at = s.at(0.85, 4. * if next() < 0.5 { -1. } else { 1. });
+                if next() < 0.5 && self.fits(at, 0.65) {
+                    self.put(Model::Toilet, at, s.across() + TAU / 4. + next() * 0.1, 0.8, Some([0.58, 0.58]));
+                }
             }
             Family::Skip => {
                 let at = s.at(1.2, 0.);
@@ -303,6 +312,21 @@ impl Placer<'_> {
                     return false;
                 }
                 self.put(Model::Skip, at, s.to_road() + next() * 0.08 - 0.04, 2., Some([1.7, 0.88]));
+            }
+            Family::Charger => {
+                let at = s.at(0.5, 0.);
+                if !self.fits(at, 0.3) {
+                    return false;
+                }
+                self.put(Model::Charger, at, s.to_road(), 1., Some([0.2, 0.14]));
+            }
+            Family::Kegs => {
+                // Set down at the kerb for the dray, so never in front of a door.
+                let at = s.at(0.62, 0.);
+                if !self.fits(at, 0.55) {
+                    return false;
+                }
+                self.put(Model::Kegs, at, s.to_road() + next() * 0.3 - 0.15, 0.9, None);
             }
             Family::Scooters => {
                 let count = 2 + (next() * 4.) as usize;
@@ -338,7 +362,7 @@ impl Placer<'_> {
     fn infer(&mut self, cancelled: &impl Fn() -> bool) -> Result<()> {
         let stations = stations(self.around, cancelled)?;
         let [x0, y0, x1, _] = self.around.world.tiles[0].metadata.r#box;
-        for family in [Family::Scaffold, Family::Works, Family::Skip, Family::Advertising, Family::Scooters, Family::Household] {
+        for family in [Family::Scaffold, Family::Works, Family::Skip, Family::Advertising, Family::Charger, Family::Scooters, Family::Kegs, Family::Household] {
             ensure!(!cancelled(), "street props cancelled");
             let size = family.cell();
             let across = ((x1 - x0) / size).ceil() as usize;
@@ -455,8 +479,22 @@ impl Placer<'_> {
     }
 }
 impl Placer<'_> {
-    /// About half the bare gables carry something: an old painted advert, a hoarding, or
-    /// both sizes of nothing at all.
+    /// Old furniture that someone left beside the recycling containers.
+    fn dumped(&mut self) {
+        let around = self.around;
+        for p in around.spots.iter().filter(|p| p.kind == Kind::Paper && unit(p.x, p.y, 0xd0) < 0.22) {
+            let turn = unit(p.x, p.y, 0xd1) * TAU;
+            for k in 0..12 {
+                let (s, c) = (turn + f64::from(k) * TAU / 12.).sin_cos();
+                let at = [p.x + c * 2.7, p.y + s * 2.7];
+                if self.fits(at, 0.95) {
+                    self.put(Model::DumpedFurniture, at, p.angle, 1.2, None);
+                    break;
+                }
+            }
+        }
+    }
+    /// Two bare gables in three carry an old painted advert or a hoarding.
     fn gable(&mut self, g: &crate::building_shell::Gable) {
         let [x, y] = g.at;
         let height = g.high - g.low;
@@ -536,6 +574,7 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
         for g in a.gables.iter().flatten() {
             out.gable(g);
         }
+        out.dumped();
         out.infer(cancelled)?;
     }
     Ok((out.props, out.solids))
