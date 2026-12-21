@@ -329,14 +329,20 @@ class Kit:
         """A folded silver mat behind the windscreen of a car left in the sun."""
         low = self.base()
         top = low
-        while self.screen(0.0, top + 0.02) and top < 2.4:
+        while self.screen(0.013, top + 0.02) and top < 2.4:
             top += 0.02
         columns, rows = 21, []
         for h in (low + 0.035, (low + top) / 2, top - 0.045):
-            half = max((z for z in np.arange(0.2, 0.9, 0.01) if self.screen(z, h) and self.screen(-z, h)), default=0) - 0.02
+            # Out to the pillars and no further: the quarter-lights beyond are glass too.
+            half = 0.2
+            while any(self.screen(half + d, h) and self.screen(-half - d, h) for d in (0.01, 0.02)):
+                half += 0.01
+            half -= 0.02
             row = []
             for i in range(columns):
-                found = self.screen((i / (columns - 1) * 2 - 1) * half, h)
+                # One ray can slip between two panes of the mesh, so try beside it as well.
+                z = (i / (columns - 1) * 2 - 1) * half
+                found = next((f for dz, dh in ((0, 0), (0.004, 0.003), (-0.004, 0.003), (0.009, -0.004), (-0.009, -0.004), (0.015, 0.008), (-0.015, 0.008)) if (f := self.screen(z + dz, h + dh))), None)
                 if found:
                     row.append(found[0] - found[1] * (0.018 + 0.016 * (i % 2)))
             rows.append(row)

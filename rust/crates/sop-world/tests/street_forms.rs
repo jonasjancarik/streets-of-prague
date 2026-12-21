@@ -153,3 +153,32 @@ fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<(
     }
     Ok(())
 }
+
+/// The things owners add follow each body's metal, and nothing else about it moves.
+#[test]
+fn owner_kit_joins_every_road_body_between_metal_and_glass() {
+    let cars = include_bytes!("../../../../public/e0af0444/cars.glb");
+    let load = || {
+        PreparedNearTraffic::from_portable(cars)
+            .unwrap()
+            .with_street_forms(cars)
+            .unwrap()
+    };
+    let plain = load();
+    let fitted = load().with_kit().unwrap();
+    for (a, b) in plain.bodies().iter().zip(fitted.bodies()) {
+        let bytes = bytemuck::cast_slice::<_, u8>;
+        assert!(bytes(&a.vertices) == bytes(&b.vertices[..a.vertices.len()]));
+        assert!(!b.kit.is_empty() && b.kit.len().is_multiple_of(3));
+        let (at, end) = (b.kit.start as usize, b.kit.end as usize);
+        assert_eq!(a.indices[..at], b.indices[..at]);
+        assert_eq!(a.indices[at..], b.indices[end..]);
+        for &i in &b.indices[at..end] {
+            assert!(b.vertices[i as usize].painted >= 16.);
+            assert!(i as usize >= a.vertices.len());
+        }
+        for d in &b.draws {
+            assert!(d.surface != Surface::Glazing || d.indices.start >= b.kit.end);
+        }
+    }
+}

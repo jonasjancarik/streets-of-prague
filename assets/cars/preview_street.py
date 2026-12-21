@@ -25,6 +25,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 ONLY = argv[1].split(",") if len(argv) > 1 and argv[1] != "all" else None
 PAINT = argv[2] if len(argv) > 2 else "#8d9398"
 VIEWS = argv[3].split(",") if len(argv) > 3 else ["front", "side", "rear"]
+OLD = "old" in argv[4:]  # the older hatch
 FAR = "far" in argv[4:]
 KIT = next(([int(k) for k in a[4:].split("+")] for a in argv[4:] if a.startswith("kit=")), [])  # kit=1+2+9
 CAMERAS = {  # eye position and target, as shares of the car's length ahead and metres
@@ -161,7 +162,7 @@ scene.collection.objects.link(cam)
 scene.camera = cam
 fixed = set(scene.objects)
 
-for body, raw, base in far() if FAR else packets():
+for body, raw, base in far() if FAR else packets(OLD):
     if ONLY and body["class"] not in ONLY:
         continue
     load(body, raw, base)

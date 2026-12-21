@@ -15,14 +15,16 @@ ROOT = Path(__file__).resolve().parents[2]
 CLASSES = "hatch sedan suv van coupe estate taxi pickup mini mpv smallvan classic".split()
 
 
-def packets():
-    """(description, bytes, offset of the geometry) for every class."""
-    for name in ("street-road-v1", "street-extra-v1"):
+def packets(old=False):
+    """(description, bytes, offset of the geometry) for every class, or for the older hatch."""
+    for name in ("street-old-v1",) if old else ("street-road-v1", "street-extra-v1"):
         raw = gzip.open(ROOT / f"rust/assets/{name}.bin.gz").read()
         size = struct.unpack_from("<I", raw, 12)[0]
         meta = json.loads(raw[64 : 64 + size])
         for body in meta["bodies"]:
             yield body, raw, 64 + size
+    if old:
+        return
     for kind in ("sedan", "coupe"):
         raw = gzip.open(ROOT / f"rust/assets/formed-{kind}-v1.bin.gz").read()
         size, n, m = struct.unpack_from("<3I", raw, 12)

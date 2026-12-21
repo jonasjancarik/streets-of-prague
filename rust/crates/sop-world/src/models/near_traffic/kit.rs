@@ -5,8 +5,8 @@ use super::{CLASSES, NearTrafficVertex, PreparedNearTraffic, Surface, hash_text,
 use anyhow::{Context, Result, ensure};
 use std::io::Read;
 
-const SIZE: usize = 3123188;
-const DIGEST: &str = "364344aeb2626ed7a596be335a45b593d9f31a046fdead7e526ee7833ce882f3";
+const SIZE: usize = 3174020;
+const DIGEST: &str = "bb22e376026987d03ff6f9c50290e4ac7d0ed27cc79ca8c7d63351ea0262eedf";
 /// Numbered 1 to this; `painted` holds 16 times the number.
 pub const PARTS: u32 = 15;
 

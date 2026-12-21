@@ -1,6 +1,6 @@
 {
-  "bytes": 3123188,
-  "sha256": "364344aeb2626ed7a596be335a45b593d9f31a046fdead7e526ee7833ce882f3",
+  "bytes": 3174020,
+  "sha256": "bb22e376026987d03ff6f9c50290e4ac7d0ed27cc79ca8c7d63351ea0262eedf",
   "inputs": {
     "street-road": "8af483c1fd0ad2dbbdfc2534da5d42e7f5575dd031d19255955eeb5fb8d52019",
     "street-extra": "70abd6c03b44a438c51c3ee3ebfbabe30abf9fa7cf213f91186f75a27f28e2a9",
@@ -9,8 +9,8 @@
   },
   "bodies": {
     "hatch": {
-      "vertices": 4526,
-      "triangles": 4789,
+      "vertices": 4589,
+      "triangles": 4869,
       "parts": [
         1,
         2,
@@ -19,6 +19,7 @@
         5,
         6,
         7,
+        8,
         9,
         10,
         11,
@@ -44,14 +45,15 @@
       ]
     },
     "sedan": {
-      "vertices": 4118,
-      "triangles": 4565,
+      "vertices": 4181,
+      "triangles": 4645,
       "parts": [
         1,
         2,
         3,
         4,
         5,
+        8,
         9,
         10,
         11,
@@ -76,8 +78,8 @@
       ]
     },
     "suv": {
-      "vertices": 4364,
-      "triangles": 4713,
+      "vertices": 4427,
+      "triangles": 4793,
       "parts": [
         1,
         2,
@@ -85,6 +87,7 @@
         4,
         5,
         7,
+        8,
         9,
         10,
         11,
@@ -110,8 +113,8 @@
       ]
     },
     "van": {
-      "vertices": 6766,
-      "triangles": 7062,
+      "vertices": 6829,
+      "triangles": 7142,
       "parts": [
         1,
         2,
@@ -120,6 +123,7 @@
         5,
         6,
         7,
+        8,
         9,
         10,
         12,
@@ -140,12 +144,13 @@
       ]
     },
     "coupe": {
-      "vertices": 464,
-      "triangles": 244,
+      "vertices": 527,
+      "triangles": 324,
       "parts": [
         5,
         6,
         7,
+        8,
         12,
         13
       ],
@@ -168,8 +173,8 @@
       ]
     },
     "estate": {
-      "vertices": 4514,
-      "triangles": 4793,
+      "vertices": 4577,
+      "triangles": 4873,
       "parts": [
         1,
         2,
@@ -178,6 +183,7 @@
         5,
         6,
         7,
+        8,
         9,
         10,
         11,
@@ -203,14 +209,15 @@
       ]
     },
     "taxi": {
-      "vertices": 3660,
-      "triangles": 3865,
+      "vertices": 3723,
+      "triangles": 3945,
       "parts": [
         3,
         4,
         5,
         6,
         7,
+        8,
         9,
         10,
         11,
@@ -236,12 +243,13 @@
       ]
     },
     "pickup": {
-      "vertices": 830,
-      "triangles": 653,
+      "vertices": 893,
+      "triangles": 733,
       "parts": [
         5,
         6,
         7,
+        8,
         9,
         10,
         11,
@@ -267,8 +275,8 @@
       ]
     },
     "mini": {
-      "vertices": 4364,
-      "triangles": 4713,
+      "vertices": 4427,
+      "triangles": 4793,
       "parts": [
         1,
         2,
@@ -276,6 +284,7 @@
         4,
         5,
         7,
+        8,
         9,
         10,
         11,
@@ -301,8 +310,8 @@
       ]
     },
     "mpv": {
-      "vertices": 4442,
-      "triangles": 4757,
+      "vertices": 4505,
+      "triangles": 4837,
       "parts": [
         1,
         2,
@@ -311,6 +320,7 @@
         5,
         6,
         7,
+        8,
         9,
         10,
         11,
@@ -336,8 +346,8 @@
       ]
     },
     "smallvan": {
-      "vertices": 6768,
-      "triangles": 7109,
+      "vertices": 6831,
+      "triangles": 7189,
       "parts": [
         1,
         2,
@@ -346,6 +356,7 @@
         5,
         6,
         7,
+        8,
         9,
         10,
         12,
@@ -366,14 +377,15 @@
       ]
     },
     "classic": {
-      "vertices": 3490,
-      "triangles": 3668,
+      "vertices": 3553,
+      "triangles": 3748,
       "parts": [
         3,
         4,
         5,
         6,
         7,
+        8,
         9,
         12,
         13
