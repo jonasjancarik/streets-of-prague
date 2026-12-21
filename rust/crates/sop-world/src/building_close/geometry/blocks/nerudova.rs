@@ -157,7 +157,6 @@ fn cartouche(out: &mut Faces, [x, y]: V, size: f64) {
     }
 }
 pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces) {
-    let _ = module;
     let w = f.width;
     for row in 1..=f.rows() {
         // A shallow band marks each floor, as wide as the rail between panels.
@@ -174,6 +173,7 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
             out.moulding(&[[y - 0.10, 0.002], [y - 0.095, 0.018], [y + 0.045, 0.018], [y + 0.05, 0.002]], 0., w, false, STUCCO);
         }
     }
+    ground::plinth(f, module, out, 0.50, 0.03, PLASTER);
     for t in &f.tops {
         cornice(out, *t);
     }

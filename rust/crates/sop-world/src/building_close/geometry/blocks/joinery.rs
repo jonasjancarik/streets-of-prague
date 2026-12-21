@@ -5,7 +5,7 @@ use super::*;
 
 /// Detail codes read by native_finish.wgsl: x is 300 plus the place across the
 /// opening, w twice the household's number plus the height in the opening.
-fn glass(x: f64, y: f64, z: f64, [l, b, r, t]: [f64; 4], household: f64) -> P {
+pub fn pane(x: f64, y: f64, z: f64, [l, b, r, t]: [f64; 4], household: f64) -> P {
     let mut p = P::new(x, y, z);
     let part = |v: f64, lo: f64, hi: f64| ((v - lo) / (hi - lo)).clamp(0., 1.);
     p.code = Some([
@@ -58,6 +58,11 @@ impl Window {
             household: 1. + (pick(seed, at, 64.) * (HOUSEHOLDS - 2.)).floor(),
             open: !replaced && pick(seed, at, 65.) < 0.045,
         }
+    }
+    /// Ground-floor windows are not left open.
+    pub fn shut(mut self) -> Self {
+        self.open = false;
+        self
     }
     pub fn build(&self, out: &mut Faces, o: [f64; 4], plane: f64) {
         let from = out.0.len();
@@ -140,7 +145,7 @@ impl Window {
         rim(out, at, [x, y, u, v], plane, back);
         out.quad(
             [(x, y), (u, y), (u, v), (x, v)]
-                .map(|(x, y)| glass(x, y, back, opening, self.household)),
+                .map(|(x, y)| pane(x, y, back, opening, self.household)),
             GLASS,
             0.95,
         );
@@ -220,6 +225,6 @@ fn opened(out: &mut Faces, [l, b, r, t]: [f64; 4], opening: [f64; 4], plane: f64
         [[r, t, plane], [l, t, plane], [l, t, back], [r, t, back]],
         [[l, t, plane], [l, b, plane], [l, b, back], [l, t, back]],
     ] {
-        out.quad(q.map(|p| glass(p[0], p[1], p[2], opening, 0.)), GLASS, 0.7);
+        out.quad(q.map(|p| pane(p[0], p[1], p[2], opening, 0.)), GLASS, 0.7);
     }
 }

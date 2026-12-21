@@ -175,13 +175,12 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
             let tall = o[3] - o[1];
             if r[4] == 0. && tall > f.ground * 0.49 {
                 portal(f, out, o);
-            } else if r[4] == 0. && tall > 1.15 {
-                keyed(out, o);
             }
         }
     }
-    let courses = ((f.ground - 0.92) / 0.40).round().max(2.) as usize;
-    rustic(f, module, [0.60, f.ground - 0.30], courses, out, Finish::Smooth);
+    let courses = ((f.ground - 0.84) / 0.42).round().max(2.) as usize;
+    ground::plinth(f, module, out, 0.52, 0.045, PLASTER);
+    rustic(f, module, [0.56, f.ground - 0.28], courses, out, Finish::Smooth);
 }
 /// Architrave, frieze with brackets, and the corona under the gutter.
 fn cornice(out: &mut Faces, [a, b, top]: [f64; 3], bay: f64) {
@@ -238,34 +237,4 @@ fn portal(f: &Front, out: &mut Faces, o: [f64; 4]) {
         true,
         STUCCO,
     );
-}
-/// A ground-floor window: a flat lintel cut into wedge stones, the middle one
-/// standing forward, and a sill on two small blocks.
-fn keyed(out: &mut Faces, [l, b, r, t]: [f64; 4]) {
-    let (w, mid) = (r - l, (l + r) * 0.5);
-    let (low, high) = (t + 0.09, t + 0.40);
-    let n = 5;
-    for i in 0..n {
-        let at = |k: f64, y: f64| {
-            let spread = 1. + (y - low) * 0.55;
-            mid + (k / n as f64 - 0.5) * (w + 0.18) * spread
-        };
-        let key = i == n / 2;
-        let z = if key { 0.105 } else { 0.05 };
-        let (y0, y1) = if key { (low - 0.05, high + 0.03) } else { (low, high) };
-        let (a, c) = (i as f64 + 0.03, i as f64 + 0.97);
-        let front = [[at(a, y0), y0], [at(c, y0), y0], [at(c, y1), y1], [at(a, y1), y1]];
-        out.quad(front.map(|p| P::new(p[0], p[1], z)), STUCCO, 1.);
-        for k in 0..4 {
-            let (p, q) = (front[k], front[(k + 1) % 4]);
-            out.quad(
-                [P::new(p[0], p[1], 0.), P::new(q[0], q[1], 0.), P::new(q[0], q[1], z), P::new(p[0], p[1], z)],
-                STUCCO,
-                [0.7, 0.88, 1., 0.88][k],
-            );
-        }
-    }
-    for x in [l + 0.02, r - 0.16] {
-        out.block([x, b - 0.25, x + 0.14, b - 0.085], 0., 0.075, STUCCO);
-    }
 }

@@ -597,12 +597,22 @@ pub(crate) fn prepare_limited(
                 let fits = *eligibility
                     .entry((j, row))
                     .or_insert_with(|| fits(w, layer, j, bottom, h, bay));
-                if let Some(set) = set.filter(|_| fits && row > 0) {
+                if let Some(set) = set.filter(|_| fits && (row > 0 || blocks::ground::takes(layer, h))) {
                     let faces = cells
                         .entry((layer, row))
-                        .or_insert_with(|| blocks::cell(set, layer, row, bay, h));
+                        .or_insert_with(|| {
+                            if row > 0 {
+                                blocks::cell(set, layer, row, bay, h)
+                            } else {
+                                Some(blocks::ground::cell(&set.ground(), layer, bay, h))
+                            }
+                        });
                     if let Some(faces) = faces {
-                        let windows = blocks::window(set, layer, row, j, bay, h, seed);
+                        let windows = if row > 0 {
+                            blocks::window(set, layer, row, j, bay, h, seed)
+                        } else {
+                            blocks::ground::window(&set.ground(), layer, j, bay, h, seed)
+                        };
                         let extras = kit::bay(
                             layer, j, row, bay, h, style, seed, false, false, None, -1,
                             &[color(0); 2],
@@ -722,7 +732,10 @@ pub(crate) fn prepare_limited(
                 }
                 for tri in &shapes[&shape_key].tris {
                     out.meter.tick(1)?;
-                    let p = tri.p.map(|p| p.shifted(j as f64 * bay, bottom));
+                    let mut p = tri.p.map(|p| p.shifted(j as f64 * bay, bottom));
+                    if set.is_some() && !shop && tri.kind == 0 && p.iter().all(|p| p.z > -0.02) {
+                        p = p.map(blocks::render);
+                    }
                     if p.iter().all(|p| p.x > maxx)
                         || p.iter().all(|p| p.x < minx)
                         || p.iter().all(|p| p.y > maxy)
@@ -758,6 +771,15 @@ pub(crate) fn prepare_limited(
                     out.flight_tag = tri.flight.map(|i| ((j as u32) << 16) | i as u32);
                     out.emit(src, &p, if layer==113{41}else{layer as i32}, tri.ao, kind, paint, value, bay)?;
                     out.flight_tag = None;
+                }
+                if row == 0 && set.is_some() {
+                    for face in blocks::door(layer, j, bay, h, style, seed) {
+                        out.meter.tick(1)?;
+                        let p = face.points.iter().map(|p| p.shifted(j as f64 * bay, bottom)).collect::<Vec<_>>();
+                        if kit::Face::spans(&p, [minx, miny, maxx, maxy]) {
+                            out.emit(src, &p, layer as i32, face.ao, face.kind, face.paint, face.finish, bay)?;
+                        }
+                    }
                 }
                 if (1..=4).contains(&row)&&(cell::is_loggia(layer)||layer==113){
                     // The local seed is a pure function of row and bay, so a

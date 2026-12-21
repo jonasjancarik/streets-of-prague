@@ -193,7 +193,8 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
         cornice(out, *t);
     }
     let courses = ((f.ground - 0.98) / 0.42).round().max(2.) as usize;
-    rustic(f, module, [0.60, f.ground - 0.36], courses, out, Finish::Smooth);
+    ground::plinth(f, module, out, 0.52, 0.055, STUCCO);
+    rustic(f, module, [0.56, f.ground - 0.36], courses, out, Finish::Smooth);
 }
 /// Dentils under a deep corona with a leaf frieze's worth of plain wall below.
 fn cornice(out: &mut Faces, [a, b, top]: [f64; 3]) {

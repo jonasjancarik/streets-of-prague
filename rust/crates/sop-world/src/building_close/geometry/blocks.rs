@@ -10,10 +10,15 @@ use super::*;
 pub mod joinery;
 pub mod solid;
 mod balbinova;
+mod belehradska;
 mod borivojova;
+mod door;
 mod fixtures;
+pub mod ground;
 mod moravska;
 mod nerudova;
+mod zahrebska;
+pub use door::door;
 pub use fixtures::fixtures;
 use joinery::{Sash, Window};
 use solid::*;
@@ -27,6 +32,10 @@ pub enum Finish {
     Ruled = 1,
     /// Small ceramic tiles in straight joints.
     Tiled = 2,
+    /// Coarse grey render thrown on and scraped.
+    Rough = 3,
+    /// A panel of stone chippings.
+    Chipped = 4,
 }
 impl Finish {
     fn code(self, run: f64) -> f64 {
@@ -42,12 +51,20 @@ fn plaster(mut p: P, finish: Finish, run: f64, shade: f64) -> P {
 pub enum Set {
     Borivojova78,
     Moravska43,
+    Belehradska83,
+    /// With its ruled bands, or in smooth render.
+    Zahrebska36(Finish),
     Nerudova7,
     /// With its tiles, or in plain render as its neighbours have it.
     Balbinova16(Finish),
 }
 fn composition(facade: f64) -> usize {
     ((facade * 32768.).fract() * 8.).floor() as usize
+}
+/// The wall of a cell the blocks leave alone, in the set's own render. Drawn
+/// relief and joinery behind the face stay as they are.
+pub fn render(p: P) -> P {
+    if p.z > -0.02 { plaster(p, Finish::Smooth, 0., p.light) } else { p }
 }
 /// Whole buildings share look, composition and the two-tone bit.
 pub fn set_for(facade: f64) -> Option<Set> {
@@ -57,6 +74,12 @@ pub fn set_for(facade: f64) -> Option<Set> {
     match (style, look) {
         (0, 0) if composition(facade) / 2 % 2 == 0 => Some(Set::Borivojova78),
         (0, 0) => Some(Set::Moravska43),
+        (0, 6) => Some(Set::Zahrebska36(if composition(facade) % 2 == 1 {
+            Finish::Ruled
+        } else {
+            Finish::Smooth
+        })),
+        (0, 7) => Some(Set::Belehradska83),
         (1, 1) => Some(Set::Nerudova7),
         (2, 2 | 13) => Some(Set::Balbinova16(if composition(facade) % 3 == 0 {
             Finish::Tiled
@@ -74,6 +97,8 @@ pub struct Cell {
     pub layer: usize,
     /// The opening: left, bottom, right, top.
     pub o: [f64; 4],
+    /// How far the head of the opening is arched.
+    pub rise: f64,
 }
 impl Cell {
     pub fn new(layer: usize, row: usize, bay: f64, h: f64) -> Option<Self> {
@@ -82,16 +107,88 @@ impl Cell {
         let mw = bay.min(t.f_street_width[layer]);
         let x = |v: f64| (bay - mw) * 0.5 + mw * v / 256.;
         let o = [x(r[0]), (1. - r[3] / 512.) * h, x(r[2]), (1. - r[1] / 512.) * h];
-        (r[4] == 0. && ![26, 111, 113].contains(&layer) && o[2] - o[0] > 0.5 && o[3] - o[1] > 0.7 && o[1] > 0.3).then_some(Self {
+        ((r[4] == 0. || layer == 73) && ![26, 111, 113].contains(&layer) && o[2] - o[0] > 0.5 && o[3] - o[1] > 0.7 && o[1] > 0.3).then_some(Self {
             bay,
             h,
             row,
             layer,
             o,
+            rise: r[4] / 512. * h,
         })
+    }
+    /// The arc of the head from left to right; its two corners if it is square.
+    fn head(&self) -> Vec<V> {
+        let [l, _, r, t] = self.o;
+        if self.rise < 0.01 {
+            return vec![[l, t], [r, t]];
+        }
+        let (mid, half) = ((l + r) * 0.5, (r - l) * 0.5);
+        let radius = (half * half + self.rise * self.rise) / (2. * self.rise);
+        let turn = (half / radius).asin();
+        (0..=8)
+            .map(|i| {
+                let a = turn * (i as f64 / 4. - 1.);
+                [mid + radius * a.sin(), t - radius * (1. - a.cos())]
+            })
+            .collect()
+    }
+    /// The whole edge of the opening, counter-clockwise from its left foot.
+    fn edge(&self) -> Vec<V> {
+        let [l, b, r, _] = self.o;
+        let mut e = vec![[l, b], [r, b]];
+        e.extend(self.head().into_iter().rev());
+        e
+    }
+    /// The moulded frame of an opening, following its head.
+    fn surround(&self, p: Profile, foot: f64, out: &mut Faces) {
+        if self.rise < 0.01 {
+            return out.architrave(p, self.o, foot, STUCCO);
+        }
+        let [l, _, r, t] = self.o;
+        let spring = t - self.rise;
+        for i in 1..p.len() {
+            let ([o, z], [q, d]) = (p[i - 1], p[i]);
+            for (a, c, u, v) in [(l - q, l - o, d, z), (r + o, r + q, z, d)] {
+                out.quad([P::new(a, foot, u), P::new(c, foot, v), P::new(c, spring, v), P::new(a, spring, u)], STUCCO, 0.95);
+            }
+        }
+        // The head, drawn a little past the jambs to meet them.
+        let mut line = self.head();
+        line[0] = [l, spring];
+        let n = line.len();
+        line[n - 1] = [r, spring];
+        for i in 1..p.len() {
+            for k in 1..n {
+                let at = |k: usize, q: V| {
+                    let s = line[k];
+                    let out = (s[0] - (l + r) * 0.5) / ((r - l) * 0.5);
+                    P::new(s[0] + out * q[0], s[1] + q[0], q[1])
+                };
+                out.quad([at(k - 1, p[i - 1]), at(k, p[i - 1]), at(k, p[i]), at(k - 1, p[i])], STUCCO, 0.95);
+            }
+        }
+        for (x, s) in [(l, -1.), (r, 1.)] {
+            // The square shoulder between jamb and arc.
+            for i in 1..p.len() {
+                let ([o, z], [q, d]) = (p[i - 1], p[i]);
+                let mut f = [
+                    P::new(x + s * o, spring, z),
+                    P::new(x + s * q, spring, d),
+                    P::new(x + s * q, spring + q, d),
+                    P::new(x + s * o, spring + o, z),
+                ];
+                if s < 0. {
+                    f.reverse();
+                }
+                out.quad(f, STUCCO, 0.95);
+            }
+        }
     }
     /// The plain wall round the opening, in one piece with its neighbours.
     fn wall(&self, out: &mut Faces, finish: Finish) {
+        if self.rise > 0.01 {
+            self.spandrels(out, finish);
+        }
         let [l, b, r, t] = self.o;
         let xs = [0., l, r, self.bay];
         let ys = [0., b, t, self.h];
@@ -112,6 +209,17 @@ impl Cell {
                     1.,
                 );
             }
+        }
+    }
+    /// The wall above an arched head, down to its springing.
+    fn spandrels(&self, out: &mut Faces, finish: Finish) {
+        let [l, _, r, t] = self.o;
+        let head = self.head();
+        let mid = head.len() / 2;
+        for i in 1..head.len() {
+            let corner = if i <= mid { [l, t] } else { [r, t] };
+            let f = [corner, head[i - 1], head[i]];
+            out.push(f.iter().map(|p| plaster(P::new(p[0], p[1], 0.), finish, 0., 1.)).collect(), PLASTER, 1.);
         }
     }
     /// Under a ledge: its shade, and the dirt the rain has carried off it.
@@ -151,6 +259,8 @@ pub fn cell(set: Set, layer: usize, row: usize, bay: f64, h: f64) -> Option<Vec<
     match set {
         Set::Borivojova78 => borivojova::cell(&c, &mut out),
         Set::Moravska43 => moravska::cell(&c, &mut out),
+        Set::Belehradska83 => belehradska::cell(&c, &mut out),
+        Set::Zahrebska36(finish) => zahrebska::cell(&c, finish, &mut out),
         Set::Nerudova7 => nerudova::cell(&c, &mut out),
         Set::Balbinova16(finish) => balbinova::cell(&c, finish, &mut out),
     }
@@ -165,6 +275,9 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
         Set::Borivojova78 if pick(seed, 1., 60.) < 0.5 => Sash::Casement,
         Set::Borivojova78 => Sash::Divided,
         Set::Moravska43 | Set::Nerudova7 => Sash::Casement,
+        Set::Belehradska83 => Sash::Divided,
+        Set::Zahrebska36(Finish::Ruled) => Sash::Divided,
+        Set::Zahrebska36(_) => Sash::Casement,
         Set::Balbinova16(_) => Sash::Broad,
     };
     let mut out = Faces::default();
@@ -172,10 +285,59 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
     out.0
 }
 impl Set {
+    pub fn ground(self) -> ground::Ground {
+        let plain = ground::Ground {
+            finish: Finish::Smooth,
+            sash: Sash::Casement,
+            plane: -0.17,
+            frame: &[],
+            stone: false,
+            barred: 0.45,
+            lattice: false,
+        };
+        match self {
+            Set::Borivojova78 => plain,
+            Set::Moravska43 => ground::Ground {
+                stone: true,
+                sash: Sash::Divided,
+                barred: 0.3,
+                ..plain
+            },
+            Set::Belehradska83 => ground::Ground {
+                finish: Finish::Rough,
+                sash: Sash::Divided,
+                plane: -0.15,
+                ..plain
+            },
+            Set::Zahrebska36(_) => ground::Ground {
+                sash: Sash::Divided,
+                plane: -0.15,
+                frame: &[[0., 0.034], [0.008, 0.04], [0.142, 0.04], [0.15, 0.002]],
+                barred: 0.7,
+                lattice: true,
+                ..plain
+            },
+            Set::Nerudova7 => ground::Ground {
+                plane: -0.12,
+                frame: &[[0., 0.022], [0.014, 0.034], [0.135, 0.034], [0.15, 0.002]],
+                stone: true,
+                barred: 0.85,
+                ..plain
+            },
+            Set::Balbinova16(finish) => ground::Ground {
+                finish,
+                sash: Sash::Broad,
+                plane: -0.085,
+                barred: 0.25,
+                ..plain
+            },
+        }
+    }
     /// How far back the window stands.
     fn plane(self) -> f64 {
         match self {
             Set::Borivojova78 | Set::Moravska43 => -0.17,
+            Set::Belehradska83 | Set::Zahrebska36(_) => -0.15,
             // Malá Strana windows sit near the face of the wall.
             Set::Nerudova7 => -0.11,
             Set::Balbinova16(_) => -0.085,
@@ -256,43 +418,24 @@ pub fn front(set: Set, f: &Front, module: &impl Fn(usize, usize) -> usize) -> Ve
     match set {
         Set::Borivojova78 => borivojova::front(f, module, &mut out),
         Set::Moravska43 => moravska::front(f, module, &mut out),
+        Set::Belehradska83 => belehradska::front(f, module, &mut out),
+        Set::Zahrebska36(finish) => zahrebska::front(f, module, finish, &mut out),
         Set::Nerudova7 => nerudova::front(f, module, &mut out),
-        Set::Balbinova16(_) => balbinova::front(f, &mut out),
+        Set::Balbinova16(_) => balbinova::front(f, module, &mut out),
     }
     out.0
 }
 /// Rusticated courses over the ground floor, stopping at its openings.
 /// `course` gives a course's height and how deep its joints are cut.
 fn rustic(f: &Front, module: &impl Fn(usize, usize) -> usize, [from, to]: V, count: usize, out: &mut Faces, finish: Finish) {
-    let t = tables();
     let step = (to - from) / count as f64;
     let (joint, depth, cut) = (0.034, 0.030, 0.018);
     for j in 0..f.bays {
-        let layer = module(j, 0);
-        if t.shopfronts.contains(&layer) || !f.fits(layer, j) {
-            continue;
-        }
-        let mw = f.bay.min(t.f_street_width[layer]);
-        let x = j as f64 * f.bay;
-        let mut holes = Vec::new();
-        for r in &t.openings[layer] {
-            let side = |v: f64| x + (f.bay - mw) * 0.5 + mw * v / 256.;
-            let [b, t] = [r[3], r[1]].map(|v| (1. - v / 512.) * f.ground);
-            // A portal's hood takes the wall above it too.
-            let (pad, above) = if t - b > f.ground * 0.49 { (0.27, 1.) } else { (0.13, 0.13) };
-            holes.push([side(r[0]) - pad, b - 0.12, side(r[2]) + pad, t + above]);
-        }
         for i in 0..count {
             let (b, u) = (from + step * i as f64 + joint * 0.5, from + step * (i + 1) as f64 - joint * 0.5);
-            let mut spans = vec![[x, x + f.bay]];
-            for h in holes.iter().filter(|h| h[1] < u && h[3] > b) {
-                spans = spans
-                    .into_iter()
-                    .flat_map(|[a, c]| [[a, c.min(h[0])], [a.max(h[2]), c]])
-                    .filter(|[a, c]| c - a > 0.02)
-                    .collect();
-            }
-            for [a, c] in spans {
+            // A portal's hood takes the wall above it too.
+            let pads = |door| if door { [0.27, 0.12, 1.] } else { [0.0, 0.06, 0.0] };
+            for [a, c] in ground::between(f, module, j, [b, u], pads) {
                 let from = out.0.len();
                 out.moulding(&[[b, 0.002], [b + cut, depth], [u - cut, depth], [u, 0.002]], a, c, false, PLASTER);
                 for q in &mut out.0[from..] {
@@ -323,4 +466,102 @@ fn quoins(out: &mut Faces, x: f64, left: bool, [from, to]: V, kind: i32) {
         let [a, c] = if left { [x, x + w] } else { [x - w, x] };
         out.stone([a + 0.006, y + 0.008, c - 0.006, y + h - 0.008], 0.036, 0.018, kind);
     }
+}
+/// Writes a sample front of every set as JSON, for `assets/facade-blocks/draw.py`
+/// to render without the game: `SOP_BLOCKS=out.json cargo test … -- --ignored`.
+#[test]
+#[ignore = "writes a picture source"]
+fn draw_sets() {
+    let Ok(path) = std::env::var("SOP_BLOCKS") else { return };
+    let mut sets = Vec::new();
+    for (name, style, look, composition) in [
+        ("borivojova", 0, 0, 5),
+        ("moravska", 0, 0, 7),
+        ("belehradska", 0, 7, 5),
+        ("plain", 0, 6, 5),
+        ("artnouveau", 0, 5, 5),
+        ("nerudova", 1, 1, 5),
+        ("burgher", 1, 9, 5),
+        ("balbinova", 2, 2, 3),
+        ("interwar", 2, 13, 1),
+    ] {
+        let facade = style as f64 + ((512 * 5 + look) as f64 + (composition as f64 + 0.5) / 8.) / 32768.;
+        let Some(set) = set_for(facade) else { continue };
+        let t = tables();
+        let (bay, ground, storey) = (t.f_bay[style], t.f_ground[style], t.f_storey[style]);
+        let (bays, rows) = (6usize, 4usize);
+        let (w, h) = (bay * bays as f64, ground + storey * rows as f64 + 0.35);
+        let corner = |x: f64, y: f64| InputVertex {
+            vertex: Vertex {
+                position: [x as f32, y as f32, 0.],
+                normal: [0., 0., 1.],
+                color: [0.5; 3],
+                uv: [0.; 2],
+            },
+            facade: [x as f32, y as f32, 0., 0.],
+            sky: 1.,
+        };
+        let wall = Wall {
+            id: 0,
+            parents: Vec::new(),
+            input: [[0., 0.], [w, 0.], [w, h], [0., 0.], [w, h], [0., h]].map(|p| corner(p[0], p[1])).to_vec(),
+            links: Vec::new(),
+            bounds: [[0.; 3]; 2],
+            normal: [0., 0., 1.],
+            shops: Vec::new(),
+            plaques: Vec::new(),
+        };
+        let seed = 37.;
+        let module = |j: usize, row: usize| super::super::module(facade, j, row, bays);
+        let f = Front::new(&wall, w, bay, bays, ground, storey, seed);
+        let mut faces = front(set, &f, &module);
+        faces.extend(fixtures(&f, &module));
+        let mut add = |list: Vec<Face>, x: f64, y: f64| {
+            faces.extend(list.into_iter().map(|mut q| {
+                q.points = q.points.iter().map(|p| p.shifted(x, y)).collect();
+                q
+            }));
+        };
+        for row in 0..=rows {
+            for j in 0..bays {
+                let layer = module(j, row);
+                let x = j as f64 * bay;
+                if row > 0 {
+                    let y = ground + (row - 1) as f64 * storey;
+                    add(cell(set, layer, row, bay, storey).unwrap_or_default(), x, y);
+                    add(window(set, layer, row, j, bay, storey, seed), x, y);
+                } else if ground::takes(layer, ground) {
+                    add(ground::cell(&set.ground(), layer, bay, ground), x, 0.);
+                    add(ground::window(&set.ground(), layer, j, bay, ground, seed), x, 0.);
+                } else {
+                    add(door(layer, j, bay, ground, style, seed), x, 0.);
+                    let old = cell::shape(layer, bay, ground, bay.min(t.f_street_width[layer]), false, style, false).unwrap();
+                    let old = old.tris.iter().map(|t| Face {
+                        points: t.p.to_vec(),
+                        layer: 0,
+                        kind: t.kind,
+                        ao: t.ao,
+                        paint: None,
+                        finish: None,
+                    });
+                    add(old.collect(), x, 0.);
+                }
+            }
+        }
+        let count: usize = faces.iter().map(|q| q.points.len() - 2).sum();
+        println!("{name}: {count} triangles");
+        let list: Vec<_> = faces
+            .iter()
+            .map(|q| {
+                serde_json::json!([
+                    q.kind,
+                    q.ao,
+                    q.paint,
+                    q.points.iter().map(|p| [p.x, p.y, p.z, p.light, p.code.map_or(-1., |c| c[0]), p.code.map_or(0., |c| c[1])]).collect::<Vec<_>>()
+                ])
+            })
+            .collect();
+        sets.push(serde_json::json!({"name": name, "width": w, "height": h, "faces": list}));
+    }
+    std::fs::write(path, serde_json::to_vec(&sets).unwrap()).unwrap();
 }

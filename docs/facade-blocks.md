@@ -20,6 +20,8 @@ the type of hood follows that drawing, which keeps the change at 42 m quiet.
 | --- | --- |
 | Bořivojova 78 | tenements with the neo-Renaissance look, compositions 0, 1, 4 and 5 |
 | Moravská 43 and 45 | tenements with the neo-Renaissance look, compositions 2, 3, 6 and 7 |
+| Bělehradská, beside 83 | tenements with the early 20th-century look |
+| Záhřebská 36 | tenements with the plain look; ruled bands for odd compositions, smooth render and a few hoods for even |
 | Nerudova 7 | Baroque style with the Baroque look |
 | Balbínova 16 | functionalist style with the functionalist and interwar-flats looks; tiled for compositions 0, 3 and 6, plain render for the rest |
 
@@ -55,6 +57,24 @@ blind or plants. Bells, flue cowls, a cable or a lightning conductor
   cornice over the ground floor; main cornice on dentils.
 - Simplified: no bay windows or balconies; the leaf frieze is rounded lumps in the
   arrangement of the original, not its carving.
+
+### Bělehradská, the house beside no. 83, Vinohrady
+
+- 50.07567, 14.43225, heading 95. Street View of June 2026.
+- Rental house of about 1912, between Art Nouveau and Cubism.
+- Taken: coarse grey render; windows without a frame over dark two-step sills; fluted
+  strips beside the first-floor windows; band of square lozenge panels with gilded
+  buttons; three thin ledges over the ground floor.
+- Simplified: the round balconies in their recess are left out.
+
+### Záhřebská 36, Vinohrady
+
+- čp. 626. 50.07261, 14.43878, heading 170. Street View of September 2025.
+- Tenement of the late 19th century, its front simplified later.
+- Taken: light render ruled into courses; flat painted frames; panels of coarse
+  chippings under the first two floors' windows; white lattice grilles on the ground floor.
+- Simplified: one straight hood on the first floor comes from the plain houses of the same
+  streets, because the wall drawing has it.
 
 ### Nerudova 7, Malá Strana
 

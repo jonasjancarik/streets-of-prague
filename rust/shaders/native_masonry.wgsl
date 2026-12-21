@@ -40,6 +40,17 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->vec3<f32>{
   let joint=1.-smoothstep(.0025,.0035+width*.7,min(e.x,e.y));let tile=masonry_hash12(cell+vec2(seed))-.5;
   c=c*(1.+fade(width,.03,.12)*tile*.26)*(1.-fade(width,.02,.07)*joint*.34);
  }
+ if(finish==4.){
+  // Chippings a thumb wide, dark in the gaps.
+  let q=f.xy*34.;let cell=floor(q+vec2(vnoise(q*.6)*.9,vnoise(q*.6+vec2(7.))*.9));let e=fract(q+vec2(vnoise(q*.6)*.9,vnoise(q*.6+vec2(7.))*.9))-.5;
+  let stone=1.-smoothstep(.12,.30,dot(e,e)*1.25);let near=fade(width,.006,.03);
+  c=c*mix(.70,mix(.38,.72+.5*masonry_hash12(cell),stone),near);
+ }
+ if(finish==3.){
+  // Thrown render: grit that shows close to, soot in it further off.
+  let grit=vnoise(f.xy*92.)*.6+vnoise(f.xy*41.+vec2(seed))*.4-.5;
+  c=c*(1.+fade(width,.01,.05)*grit*.42)*(.94+.12*vnoise(f.xy*vec2(1.7,1.1)+vec2(seed)));
+ }
  if((u32(frame.parameters.z)&2u)==0u&&rain>.001){
   // Rain washes a ledge clean in stripes and leaves soot between them.
   let stripe=vnoise(vec2(f.x*13.+seed,f.y*.55))*.65+vnoise(vec2(f.x*37.+seed,f.y*.9))*.35;

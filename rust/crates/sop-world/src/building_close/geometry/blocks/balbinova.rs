@@ -33,7 +33,8 @@ pub fn cell(c: &Cell, finish: Finish, out: &mut Faces) {
         c.under(out, finish, [x - 0.07, x + 0.07, b - 0.047, 1.0], 0.95, 0.94);
     }
 }
-pub fn front(f: &Front, out: &mut Faces) {
+pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces) {
+    ground::plinth(f, module, out, 0.46, 0.02, STUCCO);
     let w = f.width;
     // The cornice over the ground floor and a slab at the top.
     let y = f.ground - 0.03;
