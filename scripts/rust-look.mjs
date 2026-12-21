@@ -20,7 +20,8 @@
 //   --size 1600x1000
 //
 // Only one game runs at a time (scripts/game-lock.mjs); a wait there is the queue.
-process.env.SOP_MAX_GAMES ??= '1';
+// (Imports run before any statement, so the limit is itself the first import.)
+import 'data:text/javascript,process.env.SOP_MAX_GAMES??="1"';
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
