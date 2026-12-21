@@ -15,6 +15,7 @@
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
 //   --life            with traffic, buses, people and the services; --trams adds trams
 //                     (scripted runs stop at some places on a tram shade limit)
+//   --ao 1            ambient shading for this run: off, 1, 2 or 3 (default as set)
 //   --bin PATH        the game to run (default .night/ from rust-worktree.mjs, else the main checkout's)
 //   --assets PATH     the public folder (default this checkout's)
 //   --size 1600x1000
@@ -46,7 +47,7 @@ const { values: o } = parseArgs({ options: {
   season: { type: 'string', default: '175' }, weather: { type: 'string', default: 'clear' },
   pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
-  settle: { type: 'string', default: '330' },
+  settle: { type: 'string', default: '330' }, ao: { type: 'string' },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
 
@@ -82,7 +83,7 @@ async function look(place, hour, slot) {
   const life = ['--traffic', '--crowd', '--cycles', '--police', '--buses', '--refuse', '--ambulances', '--fire-brigade', '--stop-waiting',
     '--bus-model-cache', join(bank, 'bus-service-v1.bin'), ...(o.trams ? ['--trams', '--tram-model-cache', join(bank, 'tram-services-v2.bin')] : []),
     '--near-traffic-cache', join(bank, 'near-traffic-v1.bin'), '--departures', join(main, 'public/data/praha_now')];
-  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life ? life : []),
+  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life ? life : []), ...(o.ao ? ['--ao', o.ao] : []),
     '--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250',
     '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', join(bank, 'praha_now'), '--assets', assets,
     '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', 'dx12', '--present', 'immediate'];
