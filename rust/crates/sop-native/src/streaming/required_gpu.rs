@@ -222,7 +222,7 @@ impl Streaming {
             |ticket| union.protected(ticket),
             |p| !p.world.passages.pending_ground_neighbors().is_empty()
                 || p.world.render_spacing != self.ground_spacing
-                || p.world.render_roof_clutter != self.roof_clutter,
+                || !crate::streaming::ground_spacing::roof_matches(p.world.render_roof_clutter, self.roof_clutter),
         )
     }
 

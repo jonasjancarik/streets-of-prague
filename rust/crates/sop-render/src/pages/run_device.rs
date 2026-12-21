@@ -125,6 +125,7 @@ fn sun_depth(r: &crate::Renderer, shared: bool) -> Vec<u8> {
                 &kit,
                 glam::Mat4::IDENTITY.to_cols_array_2d(),
                 (false, false),
+                true,
                 &mut stats,
             );
         }

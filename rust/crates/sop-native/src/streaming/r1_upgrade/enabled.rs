@@ -593,7 +593,7 @@ impl Streaming {
             let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,self.roof_clutter,
                 pending.key.scene==physics.capture_required(pending.key.replacement.old().tile)
                     && !(pending.key.world_only && self.required_gpu.protected(pending.key.replacement.old()))
-                    && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required()||r.payload.as_ref().is_some_and(|p|p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter||unfinished_opening(p)))));
+                    && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required()||r.payload.as_ref().is_some_and(|p|p.world.render_spacing!=self.ground_spacing||!crate::streaming::ground_spacing::roof_matches(p.world.render_roof_clutter, self.roof_clutter)||unfinished_opening(p)))));
             let continuation_ineligible=if let Some(scope)=continuation{
                 !pending.key.scene||!physics.capture_required(pending.key.replacement.old().tile)
                     ||!physics.continuation_source_current(scope,pending.key.replacement.old().tile)?
@@ -1072,7 +1072,7 @@ impl Streaming {
             // their distant detail must not spend the next chosen query's worker
             // credit or evict its neighbors during a held scene replacement.
             // Actual body support and required chosen/donor pages still qualify.
-            let quality_needed=p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter;
+            let quality_needed=p.world.render_spacing!=self.ground_spacing||!crate::streaming::ground_spacing::roof_matches(p.world.render_roof_clutter, self.roof_clutter);
             // A capture uses a physics worker, never a plain SourceGround
             // claim. Only a quality change or a pending passage with donors
             // can make its non-Scene replacement mandatory on a protected page.

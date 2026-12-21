@@ -152,7 +152,7 @@ impl Page {
 
     pub(crate) fn renderable(&self)->bool{self.ready&&self.render_enabled.unwrap_or(true)}
     pub(crate) fn empty()->Self{Self::default()}
-    pub(crate) fn draw_sun_shadow<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],view:(bool,bool),stats:&mut crate::diagnostics::DrawStats){
+    pub(crate) fn draw_sun_shadow<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],view:(bool,bool),roof_clutter:bool,stats:&mut crate::diagnostics::DrawStats){
  // Secondary caster visibility is independent of the primary street cone.
  if !self.ready{return;}
  // Bindings are local to the uninterrupted world caster loop. The
@@ -173,7 +173,7 @@ impl Page {
     p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
     p.draw_indexed(0..c.count,0,0..1);
  }
- for c in self.stone.iter().chain(self.close.iter().flat_map(|p|&p.parts)){if !c.visible(matrix){continue;}p.set_pipeline(kit.stone(false));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_close_draws+=1;stats.sun_shadow_flat_equipment_draws+=u64::from(c.family==sop_world::facade_route::FacadeFamily::FlatEquipment);stats.sun_shadow_triangles+=u64::from(c.count)/3;}
+ for c in self.stone.iter().chain(self.close.iter().flat_map(|p|&p.parts)){if !show_roof_family(c.family,roof_clutter)||!c.visible(matrix){continue;}p.set_pipeline(kit.stone(false));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_close_draws+=1;stats.sun_shadow_flat_equipment_draws+=u64::from(c.family==sop_world::facade_route::FacadeFamily::FlatEquipment);stats.sun_shadow_triangles+=u64::from(c.count)/3;}
  for model in &self.landmarks{model.draw_sun_shadow(p,kit,matrix,view,stats);}
  }
  pub fn bytes(&self) -> u64 {
@@ -800,4 +800,19 @@ fn check_facade_style(chunk:&sop_world::facade_route::StoneChunk,family:sop_worl
             anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail==[-1.,1.,1.,0.]&&a.facade[2]==0.&&(a.facade[3]==0.||(a.facade[3]==5.&&a.facade[0]==0.))&&a.sky.is_finite()),"shelter actual Source BLANK/roof attributes");
         }
     Ok(())
+}
+
+// A retained high-detail page must agree across the camera, mirrors and sun.
+pub(crate) fn show_roof_family(family: sop_world::facade_route::FacadeFamily, clutter: bool) -> bool {
+    clutter || family != sop_world::facade_route::FacadeFamily::RoofClutter
+}
+
+#[test]
+fn disabling_roof_clutter_preserves_flat_equipment_and_roofs() {
+    use sop_world::facade_route::FacadeFamily::*;
+    assert!(!show_roof_family(RoofClutter, false));
+    assert!(show_roof_family(RoofClutter, true));
+    for family in [FlatEquipment, RoofSurface, OsmBuilding, Shell] {
+        assert!(show_roof_family(family, false));
+    }
 }

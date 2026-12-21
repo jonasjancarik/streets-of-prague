@@ -118,7 +118,7 @@ impl Streaming {
             // Rebuilding its prepared lining still consumes the original
             // ground neighbors, even when there are no unfinished openings.
             let quality = world.render_spacing != self.ground_spacing
-                || world.render_roof_clutter != self.roof_clutter;
+                || !crate::streaming::ground_spacing::roof_matches(world.render_roof_clutter, self.roof_clutter);
             Some((row.ticket.tile, passages.required_ground_neighbors(),
                 demand::needs_ground(!passages.pending_ground_neighbors().is_empty(),
                     self.required_gpu.protected(row.ticket),quality)))
@@ -130,7 +130,7 @@ impl Streaming {
             p.world.passages.prepared.is_none()
                 || !p.world.source_ground
                 || p.world.render_spacing != self.ground_spacing
-                || p.world.render_roof_clutter != self.roof_clutter
+                || !crate::streaming::ground_spacing::roof_matches(p.world.render_roof_clutter, self.roof_clutter)
                 || (physics.is_some_and(|s| s.capture_required(id)) && matches!(&p.physics, Ok(None)))
                 || self.needs_landmark_upgrade(renderer, id, p)
         }, |id| cold && self.cache.resident(id).is_some_and(|r|

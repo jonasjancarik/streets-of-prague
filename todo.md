@@ -20,7 +20,9 @@
 - [x] Separate the step 3210 parking hold from people and repeat Wilsonova on Auto and fixed High. See R65.
 - [x] Trace Auto retirements and Scene upgrades on Wilsonova. R66 collision priority remains opt-in after two slower trial drives.
 - [x] R67 removed unused triangulation from private placement. Five pages from 2687053835>4949262951>0 improved 28.7% offline. End-to-end waits remain.
-- [ ] Check 59_65 eligibility at placement67retry step 3006 and repeated Scene upgrades during graphics changes. Preserve ordinary support triangle count failure on dc3bde726. Investigate park65solo presentation failure and distant step 1 streets. Keep R60 and R62 through R64 opt-in. Verify ordinary reuse, mutable blockers, pressure and browser rail coverage.
+- [x] Trace 59_65 at placement67retry step 3006 and test richer roof reuse. See R68. Keep reuse opt-in.
+- [ ] Test deferring spacing-only replacement of installed pages while a required collision tile is missing. Reproduce roof68first step 3000 with Low and check pressure, donors, manual rollback and recovery.
+- [ ] Preserve ordinary support triangle count failure on dc3bde726. Investigate park65solo presentation failure and distant step 1 streets. Keep R60 and R62 through R64 opt-in. Verify ordinary reuse, mutable blockers, pressure and browser rail coverage.
 - [ ] Reconcile the R63 Prague geometry counts and Ujezd production sign catalogue against matched fixtures. Keep existing assertions. R56 parking overlap reduced its own gate time but lost end to end.
 - [ ] Keep R54 opt-in. Check higher frame p95, graph revision timing, moving route, boarding, and full promotion with memory pressure.
 - [ ] Verify native support-only promotion before using it on live pedestrian jobs. Keep native controls and traffic replay comparisons.

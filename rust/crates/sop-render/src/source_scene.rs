@@ -123,6 +123,7 @@ pub struct SourceFramePacket {
     atmosphere: Option<AtmosphericFrame>,
     native_stone: Option<crate::native_stone::NativeStoneFrame>,
     native_display: Option<crate::native_display::NativeDisplayFrame>,
+    roof_clutter_visible: bool,
     native_windows: Option<crate::native_windows::NativeWindowFrame>,
     native_masonry: bool,
     native_metals: bool,
@@ -227,6 +228,7 @@ impl SourceFramePacket {
             atmosphere: None,
             native_stone: None,
             native_display: None,
+            roof_clutter_visible: true,
             native_windows: None,
             native_masonry: false,
             native_metals: false,
@@ -426,7 +428,7 @@ impl SourceFramePacket {
     }
     /// Same accepted Source roof controls; the existing16B roof weather owner
     /// is shared by raw IPR, OSM, optional clutter and SurveyRoof landmarks.
-    pub fn with_native_roof_quality(mut self,detail:bool,clutter:bool)->Self{if let Some(w)=&mut self.native_windows{w.set_roof_quality(detail,clutter);}self}
+    pub fn with_native_roof_quality(mut self,detail:bool,clutter:bool)->Self{self.roof_clutter_visible=clutter;if let Some(w)=&mut self.native_windows{w.set_roof_quality(detail,clutter);}self}
     /// Street models include the optional close overhead view. Keep the
     /// material flags together on initial, live and captured frames.
     pub fn with_building_view(self,ground:sop_world::ground_quality::Controls,roofs:bool,clutter:bool,models:bool)->Self{
@@ -2397,7 +2399,7 @@ impl Renderer {
                 let mut facade_state = None;
                 for (chunk,is_board) in self.pages.values().filter(|p|p.renderable()).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).map(|c|(c,false)).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|(&p.chunk,true)))) {
                         stats.world_chunks += 1;
-                        if !chunk
+                        if !crate::pages::show_roof_family(chunk.family, packet.roof_clutter_visible) || !chunk
                             .visibility
                             .visible(self.world_view.0, self.world_view.1)
                         {
@@ -3121,7 +3123,7 @@ impl Renderer {
   // the top of the screen) still shows in the puddles.
   let mut facade_state=None;
   for chunk in self.pages.values().filter(|p|p.ready).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|&p.chunk))){
-   if !chunk.visibility.visible(self.world_view.0,self.world_view.1){continue;}
+   if !crate::pages::show_roof_family(chunk.family, packet.roof_clutter_visible) || !chunk.visibility.visible(self.world_view.0,self.world_view.1){continue;}
    if !chunk.visible(vp){culled+=1;continue;}
    use sop_world::facade_route::FacadeFamily as F;
    // A typed kit projects through its group-2 StoneTransforms: only with the
@@ -3258,7 +3260,7 @@ impl Renderer {
   let source=self.source_scene.as_ref().context("sun shadow Source scene")?;let view=maps.texture.create_view(&Default::default());let mut d=DrawStats::default();
   {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source High sun/moon current casters"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});
   pass.set_bind_group(0,&maps.camera_bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&shared.shadow_bind,&[]);
-  for page in self.pages.values(){page.draw_sun_shadow(&mut pass,&maps.static_kit,input.uniform.matrix,(self.ground_picture_street,self.world_view.1),&mut d);}
+  for page in self.pages.values(){page.draw_sun_shadow(&mut pass,&maps.static_kit,input.uniform.matrix,(self.ground_picture_street,self.world_view.1),packet.roof_clutter_visible,&mut d);}
   if packet.charles_statues.0!=0{self.charles_statues.as_ref().context("Charles statues sun owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,packet.charles_statues.0,packet.charles_statues.1,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if packet.standing_signs&&let Some(signs)=&self.road_signs{signs.draw(&mut pass,&maps.camera_bind,&shared.shadow_bind,1,true,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if packet.charles_arches{self.charles_arches.as_ref().context("Charles sun caster owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}

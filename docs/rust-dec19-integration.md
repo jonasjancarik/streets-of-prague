@@ -4,6 +4,50 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R68 retained rooftop detail trial
+
+In placement67retry, the 7.249 s hold at step 3006 waited for 59_65.
+61_64 was already running. Seven more jobs started on installed pages
+before 59_65. Six of those seven have a prior sampled job with clutter on
+and unchanged spacing. The original generation of 61_63 was not sampled.
+All seven new jobs requested clutter off. Including 61_64, seven observed
+on-to-off transitions overlapped this gap. Across the drive, 11 such
+installed transitions were visible with matching prior generations.
+
+SOP_REUSE_ROOFS=1 lets richer resident pages meet a lower roof request.
+Spacing, passage donors, ownership and incoming descriptors still matter.
+The entire page stays charged until replacement or eviction. A sparse
+page cannot meet a richer request. The frame hides RoofClutter only when
+disabled across the main view, secondary views and sun shadow pass.
+Flat equipment and roof surfaces keep their existing visibility.
+There is no change to the browser's streaming policy.
+
+Run Try-roofs.cmd with R8 and R11 alongside R68 for the opt-in combination
+from R67 plus roof reuse. All five checksums verified. Both locked Auto
+drives from the same copied station save completed without outstanding
+jobs or missing tiles. The driver steers adaptively. The runs follow
+different timing, actors, routes and tier histories.
+
+| Run | Metres | Medium / Low step | Drive s | Held s | Worst hold s | Frame p95 ms |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| placement67retry | 959.57 | 2826 / none | 87.176 | 59.300 | 7.249 | 78.08 |
+| roof68first | 957.46 | 2694 / 2988 | 100.511 | 63.608 | 6.108 | 80.79 |
+| roof68views | 959.13 | 3006 / 3534 | 84.102 | 53.258 | 2.947 | 77.31 |
+
+Neither R68 run showed an installed clutter downgrade at unchanged
+spacing among sampled pairs. Low requested fine 4 and flat 8. At step
+3000 in roof68first five new installed refreshes preceded missing 60_65.
+In roof68views no installed refresh started during a sampled missing
+interval. 59_65 was requested at step 3008. Overhead and driver's eye
+captures after timing show the road and surroundings in Low. They do
+not independently qualify reflection, shadow or manual switching parity.
+Frame metrics include the capture tail in roof68views. Keep reuse off
+by default. A consistent journey improvement is still unproven.
+
+Focused release tests passed 10 native and one renderer case after updating
+the shadow test fixture for the visibility argument. Preserve r68-tests.log
+for the initial compile failure and r68-retest.log for the successful run.
+
 ## R67 private pedestrian geometry
 
 Try-placement.cmd enables initial streets, private placement and parking
