@@ -5656,7 +5656,7 @@ impl App {
             if stream.private_search_active() {
                 update_people!(&streaming::placement::Search(stream));
             } else {
-                update_people!(&world);
+                update_people!(&stream.crowd_ground());
             }
         }
         let subphase = crate::native_cpu_phase("city_contacts");

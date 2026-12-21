@@ -11,6 +11,7 @@ pub(crate) mod view_distance;
 mod required_gpu;
 mod overlay_ground;
 mod crowd_fences;
+mod crowd_grid;
 use crate::{
     Event,
     assets::Assets,

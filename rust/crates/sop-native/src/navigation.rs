@@ -721,7 +721,7 @@ pub(crate) mod tests {
         streaming::{Budget, Demand, TileId},
     };
     use std::sync::Arc;
-    fn payload(id: TileId, bad_walk: bool) -> PreparedTile {
+    pub(crate) fn payload(id: TileId, bad_walk: bool) -> PreparedTile {
         let index=Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"test","size":[20,10],"origin":[0,0],"tile":10,"cols":2,"rows":1,"tiles":[[0,0,0],[1,0,0]],"terrain":{"n":2,"step":10}}"#).unwrap());
         let x = id.0 as f64 * 10.;
         let metadata_bytes = serde_json::json!({"i":id.0,"j":id.1,"box":[x,0.,x+10.,10.]})

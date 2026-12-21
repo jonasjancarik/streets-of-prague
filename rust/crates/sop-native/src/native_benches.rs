@@ -6,8 +6,8 @@ use sop_core::Camera;
 use sop_render::{Renderer, furniture_benches::TileView};
 use sop_world::{
     models::furniture_benches::PreparedBenches,
-    native_benches::Bench,
-    streaming::{Cache, Readiness, TemporaryCpu, Ticket},
+    native_benches::{Bench, Receipt},
+    streaming::{Cache, Readiness, Resident, TemporaryCpu, Ticket, TileId},
     tile_job::PreparedTile,
 };
 use std::{mem::size_of, sync::Arc};
@@ -115,9 +115,24 @@ impl State {
     }
     /// The unlevelled grid query already chose its tile. Read its current
     /// receipt only, with the same detached-row witness as physical views.
-    pub(super) fn crowd_cell(&self, cache: &Cache<PreparedTile>, id: sop_world::streaming::TileId, x: f64, y: f64) -> u8 {
-        let Some(ticket) = self.published.iter().find(|t| t.tile == id) else { return 0; };
-        self.ticket_cell(cache, *ticket, x, y)
+    pub(super) fn crowd_cell(&self, cache: &Cache<PreparedTile>, id: TileId, x: f64, y: f64) -> u8 {
+        let Some(ticket) = self.crowd_ticket(id) else { return 0; };
+        self.ticket_cell(cache, ticket, x, y)
+    }
+
+    fn crowd_ticket(&self, id: TileId) -> Option<Ticket> {
+        self.published.iter().copied().find(|t| t.tile == id)
+    }
+
+    /// The caller already borrowed this exact resident for the grid. A retired
+    /// publication must never stamp furniture onto a replacement generation.
+    pub(super) fn crowd_receipt<'a>(&self, row: &'a Resident<PreparedTile>) -> Option<&'a Receipt> {
+        let receipt = row.payload.as_ref()?.benches.as_ref().ok()?.as_deref()?;
+        (self.crowd_ticket(row.ticket.tile) == Some(row.ticket)).then_some(receipt)
+    }
+
+    pub(super) fn standing_cell(&self, receipt: &Receipt, x: f64, y: f64) -> u8 {
+        receipt.standing_cell(0, x, y, 0, |row| self.released(row))
     }
 
     fn ticket_cell(&self, cache: &Cache<PreparedTile>, ticket: Ticket, x: f64, y: f64) -> u8 {
@@ -126,9 +141,7 @@ impl State {
             .and_then(|r| r.payload.as_ref())
             .and_then(|tile| tile.benches.as_ref().ok())
             .and_then(Option::as_ref) else { return 0; };
-        receipt.standing_cell(0, x, y, 0, |row| {
-            self.released(row)
-        })
+        self.standing_cell(receipt, x, y)
     }
 
     /// Only actual published Source owners contribute standing cells. The
@@ -481,6 +494,21 @@ impl State {
         self.error = None;
         Ok(())
     }
+}
+
+#[test]
+fn crowd_ticket_tracks_the_first_publication_and_its_generation() {
+    let mut state = State::default();
+    let tile = TileId(1, 2);
+    let first = Ticket { tile, generation: 1 };
+    let next = Ticket { tile, generation: 2 };
+    assert_eq!(state.crowd_ticket(tile), None);
+    state.published.extend([first, next]);
+    assert_eq!(state.crowd_ticket(tile), Some(first));
+    state.published.remove(0);
+    assert_eq!(state.crowd_ticket(tile), Some(next));
+    state.retire_for_held_start(1).unwrap();
+    assert_eq!(state.crowd_ticket(tile), None);
 }
 
 #[cfg(all(test, feature = "rapier-physics"))]
