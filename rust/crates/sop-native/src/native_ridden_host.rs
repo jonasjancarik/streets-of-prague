@@ -204,13 +204,78 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
         return Ok(());
     }
     if !crate::native_traffic::traffic_chassis_ready(world, car){return Err(support_error(v,support,"chassis").into());}
-    if !crate::native_physics::driver::rider_level_supported(v,world){return Err(support_error(v,support,"rider_level").into());}
+    // Ground-fit checks are for importing a rider. A retained Rapier bike
+    // can have one wheel in midair at the edge of a bridge. Retrying the
+    // import against the same surface would block the very step that can
+    // resolve its contacts. Keep the swept world gate above and the normal
+    // finite transform, scene ownership and collider gates on every step.
+    let live_cycle = kept && car.two_wheel().is_some()
+        && car.external_motion.is_some_and(|motion| motion.wheel_count == 2);
+    if !live_cycle && !crate::native_physics::driver::rider_level_supported(v,world) {
+        return Err(support_error(v,support,"rider_level").into());
+    }
     car_transform(car,&v.support,world).map_err(|_|support_error(v,support,"transform"))?;
     let police_limit=if cop{police.map_or(Ok(crate::native_physics::actors::contact_capacity::POLICE_CARS),|p|p.r2_car_admission_limit(id)).map_err(|_|"actual_police_primary_namespace")?}else{crate::native_physics::actors::contact_capacity::POLICE_CARS};
     if cop{counts[1]+=1;}else if medic{counts[2]+=1;}else if firefighter{counts[3]+=1;}else{counts[0]+=1;}
     if counts[0]>crate::native_physics::actors::contact_capacity::ROAD_PEERS||counts[1]>police_limit||counts[2]>crate::native_physics::actors::contact_capacity::MEDICAL_CARS||counts[3]>crate::native_physics::actors::contact_capacity::FIRE_CARS{return Err("actual_local_road_police_capacity".into());}
     if i==CAPACITY{return Err("actual_ridden_physics_capacity".into());}
     out.values[i]=Some(Planned{id,intent:if bare&&candidate.loose&&!kept&&!matches!(candidate.intent,Some(Intent::Parked)){Some(Intent::SourceLoose)}else{candidate.intent.map(resolve)}});Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn retained_rider_can_step_with_a_wheel_off_the_bridge() {
+    use sop_core::{city_identity::CityIds, driving::ExternalMotion, network::{GraphBudget, GraphLimits}, support::Support};
+    // Wilsonova, controller 22:289 at step 4012. The rear wheel remains
+    // in contact just beyond the end of the declared level 1 mask.
+    const X: f64 = -1999.7805197922244;
+    const Y: f64 = 3008.0133997439552;
+    const DECK: f64 = 19.97484638870182;
+    struct Bridge(bool);
+    impl Ground for Bridge {
+        fn height(&self, x: f64, _: f64) -> f64 {
+            // Fitted ground under rear, centre and front respectively.
+            if x < X { 19.724810573252604 } else if x == X { 19.683898004746485 } else { 19.6765438377357 }
+        }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn ready(&self, _: f64, _: f64) -> bool { self.0 }
+        fn ready_region(&self, _: [[f64; 2]; 2]) -> bool { self.0 }
+        fn raw_level_height(&self, x: f64, _: f64, level: i32) -> f64 {
+            if level != 1 || x < X { f64::NAN } else if x == X { DECK } else { 19.987588301172224 }
+        }
+    }
+    let budget = GraphBudget::new(GraphLimits::default());
+    let ids = CityIds::new(&budget, 1).unwrap();
+    let car = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, X, Y, 0.7938560736359022).unwrap();
+    let mut support = Support::default();
+    support.level = Some(1);
+    support.height = Some(DECK);
+    let mut v = CityVehicle::from_restored_cycle(&budget, &ids, car, support, "#123456").unwrap();
+    v.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();
+    let step = |v: &CityVehicle, kept, ready| {
+        let mut plan = Plan::default();
+        let mut request = None;
+        let candidate = Candidate { vehicle: v, intent: None, loose: false };
+        match select(&mut plan, &mut [0; 4], candidate, kept, false, &Bridge(ready), &mut request, None) {
+            Ok(()) => { assert_eq!(plan.ids().next(), Some(v.id())); assert!(request.is_none()); true }
+            Err(AdmissionError::Hold("actual_ridden_vehicle_support")) => {
+                assert_eq!(request.unwrap().id, v.id());
+                false
+            }
+            Err(other) => panic!("unexpected admission error {other:?}"),
+        }
+    };
+    assert!(!step(&v, false, true));
+    assert!(!step(&v, true, true));
+    v.car.origin = [X, Y, 19.956018357890564];
+    v.car.external_motion = Some(ExternalMotion {
+        owner: 2, sequence: 4012, linear_velocity: [0.; 3], angular_velocity: [0.; 3],
+        wheel_rotation: [0.; 4], wheel_steering: [0.; 4], wheel_contact: [false, true, false, false],
+        suspension_length: [0.045, 0.0363559, 0., 0.], up: 0.916, sleeping: false, wheel_count: 2,
+    });
+    assert!(!step(&v, false, true));
+    assert!(!step(&v, true, false));
+    assert!(step(&v, true, true));
 }
 fn retired_source(id:CityActorId,traffic:Option<&NativeTraffic>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>)->bool {
     fire.is_some_and(|p|p.retired_before_contacts(id))||traffic.is_some_and(|t|t.retired_before_contacts(id))||police.is_some_and(|p|p.retired_before_contacts(id))||medical.is_some_and(|p|p.retired_before_contacts(id))
