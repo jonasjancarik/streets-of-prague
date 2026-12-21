@@ -2539,19 +2539,17 @@ impl Streaming {
                     *at += n;
                     continue;
                 }
-                let bytes = if *at < land_end {
-                    land.unwrap().parts[*at - normal - typed].gpu_bytes()
-                } else {
-                    fences.unwrap().upload_part(*at - land_end)?.bytes()
-                };
+                if *at < land_end {
+                    let n = renderer.upload_land_use_batch(ticket, land.unwrap(), *at - normal - typed, &mut bytes_left)?;
+                    if n == 0 { break; }
+                    *at += n;
+                    continue;
+                }
+                let bytes = fences.unwrap().upload_part(*at - land_end)?.bytes();
                 if bytes > bytes_left {
                     break;
                 }
-                if *at < land_end {
-                    renderer.upload_land_use_part(ticket, land.unwrap(), *at - normal - typed)?;
-                } else {
-                    renderer.upload_mapped_fence_part(ticket, fences.unwrap(), *at - land_end)?;
-                }
+                renderer.upload_mapped_fence_part(ticket, fences.unwrap(), *at - land_end)?;
                 bytes_left = bytes_left.saturating_sub(bytes);
                 *at += 1;
             }

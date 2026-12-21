@@ -823,11 +823,13 @@ impl Streaming {
                     pending.uploaded += n;
                     continue;
                 }
-                let bytes = if at < land_end {
-                    land.unwrap().parts[at - normal - typed].gpu_bytes()
-                } else {
-                    fences.unwrap().upload_part(at - land_end)?.bytes()
-                };
+                if at < land_end {
+                    let n = renderer.upload_land_use_batch(next, land.unwrap(), at - normal - typed, bytes_left)?;
+                    if n == 0 { return Ok(true); }
+                    pending.uploaded += n;
+                    continue;
+                }
+                let bytes = fences.unwrap().upload_part(at - land_end)?.bytes();
                 ensure!(
                     bytes <= 4 * 1024 * 1024,
                     "R1 primary upload exceeds frame bound"
@@ -835,11 +837,7 @@ impl Streaming {
                 if bytes > *bytes_left {
                     return Ok(true);
                 }
-                if at < land_end {
-                    renderer.upload_land_use_part(next, land.unwrap(), at - normal - typed)?;
-                } else {
-                    renderer.upload_mapped_fence_part(next, fences.unwrap(), at - land_end)?;
-                }
+                renderer.upload_mapped_fence_part(next, fences.unwrap(), at - land_end)?;
                 pending.uploaded += 1;
                 *bytes_left = bytes_left.saturating_sub(bytes);
             }
