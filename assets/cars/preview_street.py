@@ -4,9 +4,13 @@ Reads the packed street bodies in rust/assets (street-road-v1, street-extra-v1, 
 them a paint colour and the shader's finishes, and renders each class from eye height.
 
 blender -b --factory-startup -P assets/cars/preview_street.py -- OUT [class,class] [paint #rrggbb] [views] [far] [old] [kit=1+9]
+blender -b --factory-startup -P assets/cars/preview_street.py -- OUT row=CARS.json
+
+CARS.json lists cars parked nose to tail: {"kind": "hatch_old", "paint": "#e8e6e1", "kit": [4, 5], "dirt": 5}.
 """
 
 import gzip
+import json
 import math
 import struct
 import sys
@@ -22,6 +26,7 @@ from packets import CLASSES, OLD as OLDER, ROOT, geometry, packets
 argv = sys.argv[sys.argv.index("--") + 1 :]
 OUT = Path(argv[0])
 OUT.mkdir(parents=True, exist_ok=True)
+ROW = json.loads(Path(argv[1][4:]).read_text()) if len(argv) > 1 and argv[1].startswith("row=") else None
 ONLY = argv[1].split(",") if len(argv) > 1 and argv[1] != "all" else None
 PAINT = argv[2] if len(argv) > 2 else "#8d9398"
 VIEWS = argv[3].split(",") if len(argv) > 3 else ["front", "side", "rear"]
@@ -92,7 +97,7 @@ def material(glass):
     return m
 
 
-def load(body, raw, base):
+def load(body, raw, base, PAINT=PAINT, KIT=KIT, OLD=OLD, dirt=0, at=(0, 0, 0)):
     v, idx, split = geometry(body, raw, base)
     if FAR and not KIT:
         idx = idx[v[idx[:, 0], 12] < 16]
@@ -109,6 +114,12 @@ def load(body, raw, base):
     tone = v[:, 6:9] * np.where((own & 1)[:, None] == 1, linear(PAINT), 1.0)
     luma = v[:, 6:9] @ np.array([0.3, 0.59, 0.11])
     wheel = v[:, 11] < 0
+    if dirt:  # the still part of car_film in city_cars/dust.wgsl
+        sill = 1 - np.clip((v[:, 1] - 0.22) / 0.64, 0, 1)
+        tail = np.clip((-1.25 - v[:, 0]) / 0.85, 0, 1) * (1 - np.clip((v[:, 1] - 1) / 0.5, 0, 1))
+        film = max(0, dirt - 2) / 5 * np.clip(0.1 + 0.4 * sill + 0.27 * tail, 0, 0.72)
+        film[(luma < 0.04) & (v[:, 8] > v[:, 6] * 1.2)] *= 0.35
+        tone = tone + (np.array([0.205, 0.18, 0.145]) - tone) * film[:, None]
     rough = np.where(own & 1, 0.28, 0.55)
     rough[code == 2] = 0.12
     rough[np.isin(code, (3, 4))] = 0.8
@@ -133,6 +144,7 @@ def load(body, raw, base):
             a.data.foreach_set("value", values.astype("f4"))
         ob = bpy.data.objects.new(body["class"], mesh)
         mesh.materials.append(material(part))
+        ob.location = at
         bpy.context.scene.collection.objects.link(ob)
 
 
@@ -154,7 +166,7 @@ sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
 sun.data.energy, sun.data.angle = 3.0, 0.01
 sun.rotation_euler = (math.radians(42), math.radians(12), math.radians(25))
 scene.collection.objects.link(sun)
-bpy.ops.mesh.primitive_plane_add(size=60)
+bpy.ops.mesh.primitive_plane_add(size=200)
 road = bpy.data.materials.new("road")
 road.use_nodes = True
 road.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.09, 0.09, 0.095, 1)
@@ -165,6 +177,46 @@ cam.data.lens = 40
 scene.collection.objects.link(cam)
 scene.camera = cam
 fixed = set(scene.objects)
+
+
+def shoot(name, eye, aim):
+    cam.location = eye
+    cam.rotation_euler = (Vector(aim) - Vector(eye)).to_track_quat("-Z", "Y").to_euler()
+    scene.render.filepath = str(OUT / f"{name}.png")
+    bpy.ops.render.render(write_still=True)
+
+
+def row():
+    """Parked cars along a kerb at y = 1.15, seen from the road and from above."""
+    known = {b["class"]: (b, r, o) for b, r, o in packets()}
+    known |= {b["class"] + "_old": (b, r, o) for b, r, o in packets(old=True)}
+    x = 0.0
+    for car in ROW:
+        body, raw, base = known[car["kind"]]
+        low, high = body["bounds"][0][0], body["bounds"][1][0]
+        load(body, raw, base, car["paint"], car.get("kit", []), car["kind"].endswith("_old"), car.get("dirt", 0), (x - low, 0, 0))
+        x += high - low + 0.75
+    for low, high, tone in (((-30, 1.15, 0), (x + 30, 4.2, 0.12), (0.2, 0.19, 0.17)), ((-30, 4.2, 0), (x + 30, 5, 12), (0.5, 0.43, 0.3))):
+        bpy.ops.mesh.primitive_cube_add(size=1, location=[(a + b) / 2 for a, b in zip(low, high)])
+        bpy.context.object.scale = [b - a for a, b in zip(low, high)]
+        m = bpy.data.materials.new("plain")
+        m.use_nodes = True
+        m.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (*tone, 1)
+        m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.9
+        bpy.context.object.data.materials.append(m)
+    scene.render.resolution_x, scene.render.resolution_y = 1600, 800
+    cam.data.lens = 26
+    shoot("eye", (x * 0.62, -5.2, 1.65), (x * 0.62 - 7, 0.6, 0.5))
+    shoot("back", (x * 0.38, -5.2, 1.65), (x * 0.38 + 7, 0.6, 0.5))
+    cam.data.lens = 34
+    shoot("third", (x * 0.75, -8.5, 4.2), (x * 0.45, 0.6, 0.3))
+    cam.data.lens = 46
+    shoot("above", (x / 2, -0.01, 46), (x / 2, 0, 0))
+
+
+if ROW:
+    row()
+    sys.exit()
 
 for body, raw, base in far() if FAR else packets(OLD):
     if ONLY and body["class"] not in ONLY:
