@@ -125,7 +125,12 @@ fn actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice(){
         let anchor=pose(&game,&cache.resident(home).unwrap().payload.as_ref().unwrap().world);
         state.plan_landmark_sources(&index,&[tyn]).unwrap();
         for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(state.capture_required(tyn));assert!(state.demands().iter().any(|d|d.tile==tyn&&d.required));}
-        let fantova=sources.landmark_entries(TileId(60,62)).unwrap().find(|e|e.name=="fantova").unwrap().home.unwrap();state.plan_landmark_sources(&index,&[tyn,fantova]).unwrap();for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(state.capture_required(tyn)&&state.capture_required(fantova));}state.plan_landmark_sources(&index,&[]).unwrap();state.refresh_demands(anchor).unwrap();assert!(!state.capture_required(tyn)&&!state.capture_required(fantova));let all=[tyn,fantova,TileId(54,65),TileId(59,60),TileId(61,59)];assert_eq!(sop_world::landmarks::COUPLED_HOMES,all.len());state.plan_landmark_sources(&index,&all).unwrap();for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(all.into_iter().all(|tile|state.capture_required(tile)));}state.plan_landmark_sources(&index,&[]).unwrap();state.refresh_demands(anchor).unwrap();assert!(all.into_iter().all(|tile|!state.capture_required(tile)));state.plan_landmark_sources(&index,&all).unwrap();state.reset();assert!(state.landmark_required.iter().all(Option::is_none));state.configure(2,scope.clone(),model.clone(),&car,LegacyHatchRole::NullControl,&cache).unwrap();
+        let fantova=sources.landmark_entries(TileId(60,62)).unwrap().find(|e|e.name=="fantova").unwrap().home.unwrap();state.plan_landmark_sources(&index,&[tyn,fantova]).unwrap();for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(state.capture_required(tyn)&&state.capture_required(fantova));}state.plan_landmark_sources(&index,&[]).unwrap();state.refresh_demands(anchor).unwrap();assert!(!state.capture_required(tyn)&&!state.capture_required(fantova));let all=[tyn,fantova,TileId(54,65),TileId(59,60),TileId(61,59)];
+        assert!(all.len() <= sop_world::landmarks::COUPLED_HOMES);
+        let overflow = [tyn; sop_world::landmarks::COUPLED_HOMES + 1];
+        assert!(state.plan_landmark_sources(&index, &overflow).unwrap_err().to_string()
+            .contains("complete authored home source bank"));
+        state.plan_landmark_sources(&index,&all).unwrap();for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(all.into_iter().all(|tile|state.capture_required(tile)));}state.plan_landmark_sources(&index,&[]).unwrap();state.refresh_demands(anchor).unwrap();assert!(all.into_iter().all(|tile|!state.capture_required(tile)));state.plan_landmark_sources(&index,&all).unwrap();state.reset();assert!(state.landmark_required.iter().all(Option::is_none));state.configure(2,scope.clone(),model.clone(),&car,LegacyHatchRole::NullControl,&cache).unwrap();
         eprintln!("actual Praha52_61 configure r2={r2} StateInline={} SceneInline={} sceneOwned={} reservedRecords={} reservation={} tileBytes={tile_bytes}",std::mem::size_of::<State>(),std::mem::size_of::<Scene>(),state.scene.as_ref().unwrap().status().owned_bytes,record_budget(r2),scene_reservation(r2));
         drop(state);drop(scope);assert_eq!(cache.counts().cpu_bytes,baseline,"actual State+MapScope drop returns all mode credit");
     }
@@ -989,7 +994,19 @@ fn actual_praha_home_uses_complete_catalogue_and_shared_map_through_cook_and_res
         .unwrap(),
     );
     assert_eq!(catalogue.survey_rows(), 168136);
-    assert_eq!(catalogue.mapped_bins(), 5957);
+    // The survey can insert different furniture before this district.
+    // Check the whole bin count and the original three actual positions.
+    let survey: serde_json::Value = serde_json::from_slice(
+        &ready(files.read("street-furniture.json")).unwrap()
+    ).unwrap();
+    let points = survey["points"].as_array().unwrap();
+    let bin = survey["kinds"].as_array().unwrap().iter().position(|k| k == "bin").unwrap();
+    let is_bin = |row: &serde_json::Value| row[2].as_u64() == Some(bin as u64);
+    assert_eq!(catalogue.mapped_bins(), points.iter().filter(|r| is_bin(r)).count());
+    let [rejected, first, second] = [(-4200.4, 2273.3), (-4113.8, 2225.9), (-4113.1, 2217.7)]
+        .map(|(x, y)| points.iter().position(|r| is_bin(r)
+            && r[0].as_f64() == Some(x) && r[1].as_f64() == Some(y)).unwrap() as u32);
+    drop(survey);
     let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let home = TileId(52, 61);
     let mut bytes = ready(TileBytes::fetch(&files, &index, home)).unwrap();
@@ -1017,10 +1034,10 @@ fn actual_praha_home_uses_complete_catalogue_and_shared_map_through_cook_and_res
         .map(|r| r.row)
         .collect::<Vec<_>>();
     assert!(
-        !rows.contains(&15766),
+        !rows.contains(&rejected),
         "Source-rejected spawn row cannot be resurrected"
     );
-    assert!(rows.contains(&16071) && rows.contains(&16072));
+    assert!(rows.contains(&first) && rows.contains(&second));
     let mut bad = sop_world::unpack(&ready(files.read("lamps.bin.gz")).unwrap()).unwrap();
     let last_y = 4 + (catalogue.survey_rows() * 2 - 1) * 4;
     bad[last_y..last_y + 4].copy_from_slice(&f32::NAN.to_le_bytes());
