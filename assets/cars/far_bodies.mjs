@@ -1,0 +1,236 @@
+// The cars seen from above and further down the street, cut down from the close street
+// bodies, so that a parked car keeps its shape, lamps and wheels when it changes model.
+//
+//   node assets/cars/far_bodies.mjs
+//
+// Run after the packets in rust/assets (street-road, street-extra, formed-sedan,
+// formed-coupe) or the kit (kit.py) change. For each class: glass becomes opaque dark panes, every triangle
+// that no camera above the road can see goes (drawn from many directions into an id
+// buffer), the rest turns its front to those cameras and is simplified with
+// meshoptimizer, wheels and body apart. sop-world's models/traffic/far.rs reads the result.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { MeshoptSimplifier } from 'meshoptimizer';
+
+const root = new URL('../../', import.meta.url);
+const CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup', 'mini', 'mpv', 'smallvan', 'classic'];
+const WHEEL = 120, BODY = 1750; // triangles for one wheel and for all the rest
+const WINDOW = [0.0129, 0.0212, 0.0296]; // #1e2830, linear
+const PLATE = [0.62, 0.64, 0.61];
+// Part, triangles and error: bars, box or ladder, wheel trims, steel wheels, both liveries.
+const FITTED = [[1, 60, .03], [2, 130, .03], [3, 120, .04], [4, 120, .04], [14, 380, .012], [15, 240, .01]];
+const JOIN = .011; // metres between paint panels to close
+const SIZE = 640;
+
+await MeshoptSimplifier.ready;
+MeshoptSimplifier.useExperimentalFeatures = true;
+
+function bodies() {
+  const all = new Map();
+  for (const name of ['street-road', 'street-extra', 'formed-sedan', 'formed-coupe']) {
+    const raw = gunzipSync(readFileSync(new URL(`rust/assets/${name}-v1.bin.gz`, root)));
+    const json = raw.readUInt32LE(12), meta = JSON.parse(raw.subarray(64, 64 + json));
+    const list = meta.bodies ?? [{ ...meta, class: name.slice(7), vertex_offset: 0, vertex_count: raw.readUInt32LE(16),
+      index_offset: raw.readUInt32LE(16) * 52, index_count: raw.readUInt32LE(20) }];
+    for (const b of list) {
+      const at = 64 + json;
+      const v = new Float32Array(raw.buffer.slice(raw.byteOffset + at + b.vertex_offset, raw.byteOffset + at + b.vertex_offset + b.vertex_count * 52));
+      const i = new Uint32Array(raw.buffer.slice(raw.byteOffset + at + b.index_offset, raw.byteOffset + at + b.index_offset + b.index_count * 4));
+      all.set(b.class, { v, i, glass: b.groups[0].count, lamp: b.headlamp });
+    }
+  }
+  return all;
+}
+
+// How much of each triangle shows, counted in pixels: positive from its front, negative
+// from its back. Directions run from just above the road to straight overhead.
+function seen(v, idx) {
+  const n = idx.length / 3, front = new Float64Array(n), back = new Float64Array(n);
+  const depth = new Float32Array(SIZE * SIZE), id = new Int32Array(SIZE * SIZE), scale = SIZE / 7;
+  const views = [[0, 90]];
+  for (const [up, count] of [[3, 24], [16, 20], [35, 12], [60, 8]]) for (let k = 0; k < count; k++) views.push([360 * (k + .5) / count, up]);
+  for (const [turn, up] of views) {
+    const a = turn * Math.PI / 180, e = up * Math.PI / 180;
+    const d = [Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)]; // towards the eye
+    const r = [-Math.sin(a), 0, Math.cos(a)];
+    const u = [d[1] * r[2] - d[2] * r[1], d[2] * r[0] - d[0] * r[2], d[0] * r[1] - d[1] * r[0]].map((x) => -x);
+    depth.fill(-Infinity); id.fill(-1);
+    const px = new Float32Array(v.length / 13 * 3);
+    for (let i = 0, j = 0; i < v.length; i += 13, j += 3) {
+      const x = v[i], y = v[i + 1] - .8, z = v[i + 2];
+      px[j] = (x * r[0] + z * r[2]) * scale + SIZE / 2;
+      px[j + 1] = (x * u[0] + y * u[1] + z * u[2]) * scale + SIZE / 2;
+      px[j + 2] = x * d[0] + y * d[1] + z * d[2];
+    }
+    for (let t = 0; t < n; t++) {
+      const [A, B, C] = [idx[t * 3] * 3, idx[t * 3 + 1] * 3, idx[t * 3 + 2] * 3];
+      const area = (px[B] - px[A]) * (px[C + 1] - px[A + 1]) - (px[C] - px[A]) * (px[B + 1] - px[A + 1]);
+      if (Math.abs(area) < 1e-9) continue;
+      const x0 = Math.max(0, Math.ceil(Math.min(px[A], px[B], px[C]) - .5)), x1 = Math.min(SIZE - 1, Math.floor(Math.max(px[A], px[B], px[C]) - .5));
+      const y0 = Math.max(0, Math.ceil(Math.min(px[A + 1], px[B + 1], px[C + 1]) - .5)), y1 = Math.min(SIZE - 1, Math.floor(Math.max(px[A + 1], px[B + 1], px[C + 1]) - .5));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const X = x + .5, Y = y + .5;
+        const wa = ((px[B] - X) * (px[C + 1] - Y) - (px[C] - X) * (px[B + 1] - Y)) / area;
+        const wb = ((px[C] - X) * (px[A + 1] - Y) - (px[A] - X) * (px[C + 1] - Y)) / area;
+        if (wa < 0 || wb < 0 || wa + wb > 1) continue;
+        const z = wa * px[A + 2] + wb * px[B + 2] + (1 - wa - wb) * px[C + 2], at = y * SIZE + x;
+        if (z > depth[at]) { depth[at] = z; id[at] = t; }
+      }
+    }
+    const face = new Int8Array(n);
+    for (let t = 0; t < n; t++) {
+      const [A, B, C] = [idx[t * 3] * 13, idx[t * 3 + 1] * 13, idx[t * 3 + 2] * 13];
+      const e1 = [0, 1, 2].map((k) => v[B + k] - v[A + k]), e2 = [0, 1, 2].map((k) => v[C + k] - v[A + k]);
+      const g = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      face[t] = Math.sign(g[0] * d[0] + g[1] * d[1] + g[2] * d[2]);
+    }
+    for (const t of id) if (t >= 0) (face[t] >= 0 ? front : back)[t]++;
+  }
+  return { front, back };
+}
+
+function simplify(triangles, target, error, join) {
+  // One vertex per place, colour and tag, with the mean normal of the panels that meet there.
+  const map = new Map(), rows = [], index = new Uint32Array(triangles.length);
+  // Panels stop a few millimetres short of one another. Closed up, their open edges move
+  // together instead of parting into black gaps.
+  if (join) {
+    const place = (r) => r.slice(0, 3).map((x) => Math.round(x * 2000)).join(), edges = new Map(), rims = new Map();
+    triangles.forEach((r, i) => {
+      if (r[9] !== 1) return;
+      const n = triangles[i - i % 3 + (i + 1) % 3], key = [place(r), place(n)].sort().join(' ');
+      edges.set(key, edges.has(key) ? null : [r, n]);
+    });
+    for (const pair of edges.values()) if (pair) for (const [r, n] of [pair, [pair[1], pair[0]]]) {
+      const key = place(r);
+      if (!rims.has(key)) rims.set(key, { at: r.slice(0, 3), beside: new Set() });
+      rims.get(key).beside.add(place(n));
+    }
+    const list = [...rims.entries()], moved = new Map(), taken = new Set();
+    const pairs = [];
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const [p, q] = [list[i][1].at, list[j][1].at], d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+      if (d < JOIN && !list[i][1].beside.has(list[j][0])) pairs.push([d, i, j]);
+    }
+    for (const [, i, j] of pairs.sort((x, y) => x[0] - y[0])) {
+      if (taken.has(i) || taken.has(j)) continue;
+      taken.add(i); taken.add(j);
+      const mid = [0, 1, 2].map((c) => (list[i][1].at[c] + list[j][1].at[c]) / 2);
+      moved.set(list[i][0], mid); moved.set(list[j][0], mid);
+    }
+    triangles = triangles.map((r) => (moved.has(place(r)) ? [...moved.get(place(r)), ...r.slice(3)] : r));
+  }
+  triangles.forEach((r, i) => {
+    const key = [...r.slice(0, 3).map((x) => Math.round(x * 2000)), ...r.slice(6, 9).map((c) => Math.round(Math.sqrt(c) * 7)), r[9]].join();
+    let k = map.get(key);
+    if (k === undefined) { map.set(key, k = rows.length); rows.push([...r]); }
+    else for (let c = 3; c < 6; c++) rows[k][c] += r[c];
+    index[i] = k;
+  });
+  for (const r of rows) { const l = Math.hypot(r[3], r[4], r[5]) || 1; for (let c = 3; c < 6; c++) r[c] /= l; }
+  const pos = new Float32Array(rows.flatMap((r) => r.slice(0, 3)));
+  const attr = new Float32Array(rows.flatMap((r) => [...r.slice(3, 6), ...r.slice(6, 9).map((c) => Math.sqrt(c)), r[9]]));
+  let kept = index;
+  // Small loose fittings go first, then edges collapse until the budget or the error ends it.
+  const [out, reached] = MeshoptSimplifier.simplifyWithAttributes(kept, pos, 3, attr, 7, [.35, .35, .35, 1.6, 1.6, 1.6, 2], null, target * 3, error, ['Prune', 'Permissive', 'ErrorAbsolute']);
+  kept = out;
+  return { rows, index: kept, reached };
+}
+
+bodies.cache = bodies();
+// The parts of the kit that still show from above and down the street, tagged 16, 32 …
+const kits = (() => {
+  const raw = gunzipSync(readFileSync(new URL('rust/assets/street-kit-v1.bin.gz', root))), out = new Map();
+  let at = 8;
+  for (const kind of CLASSES) {
+    const n = raw.readUInt32LE(at), m = raw.readUInt32LE(at + 4); at += 8;
+    const v = new Float32Array(raw.buffer.slice(raw.byteOffset + at, raw.byteOffset + at + n * 52)); at += n * 52;
+    const i = new Uint32Array(raw.buffer.slice(raw.byteOffset + at, raw.byteOffset + at + m * 4)); at += m * 4;
+    out.set(kind, FITTED.map(([part, target, error], k) => {
+      const list = [];
+      for (let t = 0; t < m; t += 3) if (Math.floor(v[i[t] * 13 + 12] / 16) === part)
+        for (let c = 0; c < 3; c++) { const q = i[t + c] * 13; const lift = part > 13 ? .016 : 0; list.push([v[q], v[q + 1], v[q + 2] + lift * Math.sign(v[q + 5]) * +(Math.abs(v[q + 5]) > .5), ...v.subarray(q + 3, q + 9), 16 * (k + 1)]); }
+      return list.length ? simplify(list, target, error) : null;
+    }).filter(Boolean));
+  }
+  return out;
+})();
+const packed = [], report = {};
+for (const kind of CLASSES) {
+  const { v, i, glass, lamp } = bodies.cache.get(kind);
+  const code = (k) => Math.round((v[k * 13 + 12] % 1) * 16), keep = [];
+  for (let t = 0; t < i.length; t += 3) {
+    const a = i[t] * 13;
+    if (t >= glass && code(i[t]) === 8) continue; // the clear cover over a lamp
+    if (v[a + 11] === 13) continue; // the cabin, behind panes that are now opaque
+    keep.push(i[t], i[t + 1], i[t + 2]);
+  }
+  // Shut lines and weather strips are thinner than a pixel out here; simplified, they
+  // only leave black splinters on the paint.
+  const hair = (t) => {
+    const p = [0, 1, 2].map((k) => keep[t + k] * 13);
+    if (v[p[0] + 11] < 0 || Math.floor(v[p[0] + 12]) % 16 || v[p[0] + 6] + v[p[0] + 7] + v[p[0] + 8] > .3) return false;
+    const e = [0, 1, 2].map((k) => [0, 1, 2].map((c) => v[p[(k + 1) % 3] + c] - v[p[k] + c]));
+    const cross = Math.hypot(e[0][1] * e[1][2] - e[0][2] * e[1][1], e[0][2] * e[1][0] - e[0][0] * e[1][2], e[0][0] * e[1][1] - e[0][1] * e[1][0]);
+    return cross / Math.max(...e.map((x) => Math.hypot(...x))) < .0065;
+  };
+  const panes = new Set(Array.from(i.subarray(glass)));
+  const { front, back } = seen(v, keep);
+  const wheels = [[], [], [], []], shell = [];
+  const axles = [1, -1].map((side) => {
+    let lo = Infinity, hi = -Infinity;
+    for (const k of keep) if (v[k * 13 + 11] < 0 && v[k * 13] * side > 0) { lo = Math.min(lo, v[k * 13]); hi = Math.max(hi, v[k * 13]); }
+    return (lo + hi) / 2;
+  });
+  for (let t = 0; t < keep.length; t += 3) {
+    const f = front[t / 3], b = back[t / 3];
+    if (f + b < 3 || hair(t)) continue;
+    const flip = b > f, order = flip ? [2, 1, 0] : [0, 1, 2];
+    const a = keep[t] * 13, wheel = v[a + 11] < 0;
+    const list = wheel ? wheels[(v[a] > 0 ? 0 : 2) + (v[a + 2] > 0 ? 1 : 0)] : shell;
+    // Turn the normals of a flipped sheet unless they already agree with its new front.
+    const p = order.map((k) => keep[t + k] * 13);
+    const e1 = [0, 1, 2].map((k) => v[p[1] + k] - v[p[0] + k]), e2 = [0, 1, 2].map((k) => v[p[2] + k] - v[p[0] + k]);
+    const g = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    for (const q of p) {
+      const own = Math.floor(v[q + 12]) % 16, plate = v[q + 11] >= 5 && v[q + 11] <= 11;
+      const s = g[0] * v[q + 3] + g[1] * v[q + 4] + g[2] * v[q + 5] < 0 ? -1 : 1;
+      let tint = panes.has(q / 13) ? WINDOW : plate ? PLATE : [v[q + 6], v[q + 7], v[q + 8]];
+      // Without its clear cover a headlamp is a dark hole. Put the shine of the cover back.
+      if (own !== 1 && Math.hypot(v[q] - lamp[0], (v[q + 1] - lamp[2]) * 1.6, Math.abs(v[q + 2]) - lamp[1]) < .2) tint = tint.map((c, k) => c * .5 + [.30, .34, .36][k] * .5);
+      // The lining of a wheel arch ends on the same edge as the wing. Set it back so that it
+      // can't show through once both have fewer corners.
+      const well = !wheel && own === 0 && v[q + 1] < 1 && axles.some((x) => Math.hypot(v[q] - x, v[q + 1] - .33) < .47) && Math.abs(v[q + 2]) > .5;
+      list.push([v[q], v[q + 1], v[q + 2] - (well ? .035 * Math.sign(v[q + 2]) : 0), s * v[q + 3], s * v[q + 4], s * v[q + 5], ...tint, own]);
+    }
+  }
+  const parts = [simplify(shell, BODY, .06, true), ...wheels.map((w) => simplify(w, WHEEL, .05))];
+  const map = new Map(), rows = [], index = [], kit = kits.get(kind);
+  for (const { rows: r, index: ix } of [...parts, ...kit]) for (const j of ix) {
+    const key = r[j];
+    if (!map.has(key)) { map.set(key, rows.length); rows.push(key); }
+    index.push(map.get(key));
+  }
+  assert(rows.length < 65536 && index.length);
+  const vertices = Buffer.alloc(rows.length * 14);
+  rows.forEach((r, k) => {
+    const o = k * 14, l = Math.hypot(r[3], r[4], r[5]) || 1;
+    for (let c = 0; c < 3; c++) vertices.writeInt16LE(Math.round(r[c] * 4096), o + c * 2);
+    for (let c = 0; c < 3; c++) vertices.writeInt8(Math.round(r[3 + c] / l * 127), o + 6 + c);
+    for (let c = 0; c < 3; c++) vertices.writeUInt8(Math.round(Math.sqrt(r[6 + c]) * 255), o + 9 + c);
+    vertices.writeUInt8(r[9], o + 12);
+  });
+  const indices = Buffer.from(Uint16Array.from(index).buffer), head = Buffer.alloc(8);
+  head.writeUInt32LE(rows.length, 0); head.writeUInt32LE(index.length, 4);
+  packed.push(head, vertices, indices);
+  report[kind] = { triangles: index.length / 3, vertices: rows.length, seen: (shell.length + wheels.flat().length) / 3, parts: parts.map((p) => p.index.length / 3), kit: kit.map((p) => p.index.length / 3), error: +parts[0].reached.toFixed(4) };
+  console.log(kind, JSON.stringify(report[kind]));
+}
+const raw = Buffer.concat([Buffer.from('SOPFAR01'), ...packed]);
+writeFileSync(new URL('rust/assets/traffic-far-v1.bin.gz', root), gzipSync(raw, { level: 9 }));
+const sha = (b) => createHash('sha256').update(b).digest('hex');
+writeFileSync(new URL('rust/assets/traffic-far-v1.json', root), JSON.stringify({ bytes: raw.length, sha256: sha(raw),
+  inputs: Object.fromEntries(['street-road', 'street-extra', 'formed-sedan', 'formed-coupe'].map((n) => [n, sha(gunzipSync(readFileSync(new URL(`rust/assets/${n}-v1.bin.gz`, root))))])), bodies: report }, null, 2) + '\n');
+console.log(raw.length, sha(raw));

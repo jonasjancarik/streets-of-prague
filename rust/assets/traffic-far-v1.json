@@ -1,0 +1,230 @@
+{
+  "bytes": 742774,
+  "sha256": "335099e1f16fbe94050c78346cd35b1874142db286e502bdecd78d86f2b5f560",
+  "inputs": {
+    "street-road": "8af483c1fd0ad2dbbdfc2534da5d42e7f5575dd031d19255955eeb5fb8d52019",
+    "street-extra": "70abd6c03b44a438c51c3ee3ebfbabe30abf9fa7cf213f91186f75a27f28e2a9",
+    "formed-sedan": "d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24",
+    "formed-coupe": "c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64"
+  },
+  "bodies": {
+    "hatch": {
+      "triangles": 3084,
+      "vertices": 2755,
+      "seen": 25923,
+      "parts": [
+        1740,
+        207,
+        214,
+        211,
+        210
+      ],
+      "kit": [
+        92,
+        168,
+        120,
+        122
+      ],
+      "error": 0.0485
+    },
+    "sedan": {
+      "triangles": 3381,
+      "vertices": 3121,
+      "seen": 33949,
+      "parts": [
+        2041,
+        199,
+        200,
+        221,
+        211
+      ],
+      "kit": [
+        92,
+        173,
+        124,
+        120
+      ],
+      "error": 0.0595
+    },
+    "suv": {
+      "triangles": 3453,
+      "vertices": 3118,
+      "seen": 30582,
+      "parts": [
+        1824,
+        270,
+        281,
+        285,
+        268
+      ],
+      "kit": [
+        94,
+        171,
+        136,
+        124
+      ],
+      "error": 0.06
+    },
+    "van": {
+      "triangles": 4401,
+      "vertices": 4027,
+      "seen": 30211,
+      "parts": [
+        1982,
+        250,
+        256,
+        258,
+        242
+      ],
+      "kit": [
+        100,
+        130,
+        139,
+        129,
+        454,
+        461
+      ],
+      "error": 0.0593
+    },
+    "coupe": {
+      "triangles": 2793,
+      "vertices": 2380,
+      "seen": 31755,
+      "parts": [
+        1750,
+        273,
+        276,
+        250,
+        244
+      ],
+      "kit": [],
+      "error": 0.0477
+    },
+    "estate": {
+      "triangles": 3432,
+      "vertices": 3046,
+      "seen": 29207,
+      "parts": [
+        1813,
+        271,
+        282,
+        275,
+        280
+      ],
+      "kit": [
+        92,
+        175,
+        124,
+        120
+      ],
+      "error": 0.0596
+    },
+    "taxi": {
+      "triangles": 3008,
+      "vertices": 2770,
+      "seen": 28695,
+      "parts": [
+        1794,
+        225,
+        233,
+        242,
+        243
+      ],
+      "kit": [
+        133,
+        138
+      ],
+      "error": 0.0596
+    },
+    "pickup": {
+      "triangles": 3286,
+      "vertices": 2903,
+      "seen": 30584,
+      "parts": [
+        2038,
+        308,
+        320,
+        301,
+        319
+      ],
+      "kit": [],
+      "error": 0.0596
+    },
+    "mini": {
+      "triangles": 3104,
+      "vertices": 2747,
+      "seen": 24451,
+      "parts": [
+        1743,
+        205,
+        229,
+        209,
+        216
+      ],
+      "kit": [
+        92,
+        170,
+        120,
+        120
+      ],
+      "error": 0.0422
+    },
+    "mpv": {
+      "triangles": 3400,
+      "vertices": 3085,
+      "seen": 28682,
+      "parts": [
+        1924,
+        238,
+        232,
+        239,
+        233
+      ],
+      "kit": [
+        94,
+        172,
+        140,
+        128
+      ],
+      "error": 0.0594
+    },
+    "smallvan": {
+      "triangles": 3912,
+      "vertices": 3591,
+      "seen": 28195,
+      "parts": [
+        1746,
+        212,
+        236,
+        218,
+        237
+      ],
+      "kit": [
+        98,
+        130,
+        124,
+        120,
+        379,
+        412
+      ],
+      "error": 0.0597
+    },
+    "classic": {
+      "triangles": 2662,
+      "vertices": 2398,
+      "seen": 26187,
+      "parts": [
+        1745,
+        165,
+        173,
+        169,
+        171
+      ],
+      "kit": [
+        119,
+        120
+      ],
+      "error": 0.0592
+    }
+  }
+}

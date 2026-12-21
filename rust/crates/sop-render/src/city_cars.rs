@@ -11,6 +11,7 @@ pub const MAX_INSTANCES: usize = 1024;
 pub mod fleet;
 pub mod near;
 pub mod capacity;
+pub mod kit;
 pub(crate) mod impacts;
 pub const FAR_IMPACT_BYTES:usize=impacts::bytes(MAX_INSTANCES);
 pub const MAX_CANDIDATES: usize = 16384;
@@ -164,6 +165,8 @@ impl Frame {
             let tag = i.paint[3];
             if (2048. ..4096.).contains(&tag) && tag.fract() == 0. {
                 plain.paint[3] = 1.;
+                plain.paint[2] = kit::far_colour(i.paint[2]);
+                ensure!((0. ..512.).contains(&i.paint[2]), "city car kit word");
             }
             let model = validate_instance(plain)?;
             let clip = vp * model;
@@ -376,7 +379,8 @@ impl Renderer {
                 bytemuck::cast_slice::<_, f32>(&b.vertices)
                     .iter()
                     .all(|v| v.is_finite())
-                    && b.vertices.iter().all(|v| matches!(v.painted, 0. | 1. | 2. | 4. | 6. | 8.)),
+                    && b.vertices.iter().all(|v| matches!(v.painted, 0. | 1. | 2. | 4. | 6. | 8.)
+                        || (v.painted % 16. == 0. && v.painted <= 96.)),
                 "traffic body attributes"
             );
             for n in [b.vertices.len() * 40, b.indices.len() * 4] {

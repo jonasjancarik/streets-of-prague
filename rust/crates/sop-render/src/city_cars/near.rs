@@ -127,6 +127,8 @@ struct History {
     class: FourWheelClass,
     near: bool,
     motion: Option<HatchMotion>,
+    /// Extras and dirt (`kit.rs`), settled where the car was first seen.
+    kit: u32,
 }
 /// Only the published logical rows survive a device replacement. Pending
 /// poses, staging, model handles and frame sequence belong to the old device.
@@ -355,7 +357,9 @@ impl Frame {
                 class: i.class,
                 near: false,
                 motion: None,
+                kit: super::kit::choose(i.class, crate::hatch::registration_number(i.position), i.paint),
             });
+            let kit = if i.occupied || i.forward_speed.abs() > 0.25 { super::kit::driven(h.kit) } else { h.kit };
             let driven = player.filter(|p| p.id() == i.id);
             let reach = f64::from(if driven.is_some() {
                 view.reach.max(24.)
@@ -374,7 +378,11 @@ impl Frame {
                     self.tagged.push(Tagged {
                         id: i.id,
                         class,
-                        pose: p.pose.context("controlled close pose missing")?,
+                        pose: {
+                            let mut pose = p.pose.context("controlled close pose missing")?;
+                            pose.shift[3] = kit as f32;
+                            pose
+                        },
                         external:p.external,
                         dents:p.input.dents,
                         occupied: i.occupied,
@@ -422,7 +430,10 @@ impl Frame {
                             } else {
                                 [0., 0., 0., 1.]
                             },
-                            shift: if physical { wheels.shift } else { [0.; 4] },
+                            shift: {
+                                let [x, y, z, _] = if physical { wheels.shift } else { [0.; 4] };
+                                [x, y, z, kit as f32]
+                            },
                         },
                         external,
                         dents: i.wheel_picture.as_ref().map_or_default(|p|p.dents),
@@ -441,10 +452,11 @@ impl Frame {
                         self.impacts.push((self.far.len() as u16,ordinal as u16));
                     }
                 }
+                let [r, g, b] = super::kit::far_paint(i.paint, kit);
                 self.far.push(super::Instance {
                     class: i.class,
                     model: i.model,
-                    paint: [i.paint[0],i.paint[1],i.paint[2],(2048+i.lamps+u32::from(i.paint[3]==2. && i.lamps&128==0)*128) as f32],
+                    paint: [r,g,b,(2048+i.lamps+u32::from(i.paint[3]==2. && i.lamps&128==0)*128) as f32],
                 });
                 status.far += 1;
             }
@@ -580,7 +592,7 @@ fn actual_wheels(motion:&mut HatchMotion,external:Option<sop_core::driving::Exte
         Ok((wheels,actual))
     }else{Ok((motion.update(position,heading,steering,travel)?,Default::default()))}
 }
-fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
+pub(super) fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
     ensure!(
         s.matches(old).count() == 1,
         "near car shader contract moved: {old}"
@@ -589,7 +601,9 @@ fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
     Ok(())
 }
 pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
-    street_finish(chassis_shader(profile)?)
+    let mut s = street_finish(chassis_shader(profile)?)?;
+    super::kit::shader(&mut s, profile.is_some())?;
+    Ok(s)
 }
 /// Apply the same material pass to the dedicated player hatch and traffic.
 pub(crate) fn street_finish(mut s: String) -> Result<String> {
@@ -741,6 +755,18 @@ struct Body {
     indices: wgpu::Buffer,
     opaque: Range<u32>,
     glazing: Range<u32>,
+    /// The end of `opaque`: all that a car with its own formed body takes from here.
+    kit: Range<u32>,
+}
+impl Body {
+    fn range(&self, glazing: bool, replaced: bool) -> Range<u32> {
+        match (glazing, replaced) {
+            (false, false) => self.opaque.clone(),
+            (false, true) => self.kit.clone(),
+            (true, false) => self.glazing.clone(),
+            (true, true) => 0..0,
+        }
+    }
 }
 struct Scene {
     token: Arc<()>,
@@ -895,17 +921,10 @@ impl ReadyNearCityCars {
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, &self.material, &[]);
         for (class, (b, instances)) in self.bodies.iter().zip(&self.frame.ranges).enumerate() {
-            if self.frame.replaces_body(class, source) {
+            let range = b.range(glazing, self.frame.replaces_body(class, source));
+            if instances.is_empty() || range.is_empty() {
                 continue;
             }
-            if instances.is_empty() {
-                continue;
-            }
-            let range = if glazing {
-                b.glazing.clone()
-            } else {
-                b.opaque.clone()
-            };
             p.set_vertex_buffer(0, b.vertices.slice(..));
             p.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
             // Hide only the actual occupied ordinary body glazing in Eye; retain the
@@ -940,17 +959,10 @@ impl ReadyNearCityCars {
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, &self.material, &[]);
         for (class, (b, instances)) in self.bodies.iter().zip(&self.frame.ranges).enumerate() {
-            if self.frame.replaces_body(class, source) {
+            let range = b.range(glazing, self.frame.replaces_body(class, source));
+            if instances.is_empty() || range.is_empty() {
                 continue;
             }
-            if instances.is_empty() {
-                continue;
-            }
-            let range = if glazing {
-                b.glazing.clone()
-            } else {
-                b.opaque.clone()
-            };
             p.set_vertex_buffer(0, b.vertices.slice(..));
             p.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
             // Hide only the actual occupied ordinary body glazing in Eye; retain the
@@ -1253,6 +1265,7 @@ impl Renderer {
                     .unwrap()
                     .indices
                     .clone(),
+                kit: b.kit.clone(),
             })
             .collect();
         let (legacy, source, body_workers) = fleet(

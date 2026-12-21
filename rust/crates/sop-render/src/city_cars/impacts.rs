@@ -252,7 +252,7 @@ pub(crate) fn shader(mut source: String) -> Result<String> {
  var traffic_out:Output;
  var p=position;var n=normal;
  let flags=far_flags(paint.w);
- traffic_out.car_area=flags>>8u;
+ traffic_out.car_area=(flags>>8u)+16u*(far_fit(paint)&7u);
  if paint.w>=8192. {
   let index=(bitcast<u32>(paint.w)&0x01ffffffu)>>11u;
   let movement=dent_move(position,index);
@@ -318,10 +318,16 @@ fn far_surface(vertex:Output,front:bool)->vec3<f32>{{
  let diffuse=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud,1.);
  let highlight=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud);
  let lamps={lamp};
- let reflected=car_coat(c,n,v,lamps,f32(in.car_area));
+ let reflected=car_coat(c,n,v,lamps,f32(in.car_area%16u));
  return diffuse+highlight+c*{diffuse_lamp}+reflected+in.color*max(in.lamp,0.)*1.6;
 }}
 "#));
+    edit(
+        &mut source,
+        "normalize(i.normal),1.);return worn;",
+        "normalize(i.normal),car_worn(i.car_area/16u));return car_dust(worn,i.wear_local,i.wear_original,normalize(i.normal),i.car_area/16u);",
+    )?;
+    source.push_str(super::kit::DUST);
     source.push_str(&crate::car_environment::frame::wgsl());
     source.push_str(&blow_shader()?);
     Ok(source)
@@ -340,7 +346,7 @@ fn far_flags(word:f32)->u32{
  return u32(word)&2047u;
 }
 fn far_lamp(painted:f32,word:f32)->f32{
- if painted<2. {return 0.;}
+ if painted<2. || painted>=16. {return 0.;}
  let flags=far_flags(word);
  if (flags&128u)!=0u {return 0.;}
  let lamp=u32(painted)/2u;

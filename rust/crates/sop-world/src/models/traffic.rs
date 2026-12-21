@@ -1,6 +1,8 @@
 //! Shared static bodies for ordinary source traffic. The source variants share
 //! geometry; paint is an instance input. Close foreground cars remain separate.
 use super::{Transform, decoder, global_matrices, hatch_geometry::rgb, hierarchy_order};
+#[cfg(not(target_arch = "wasm32"))]
+mod far;
 use anyhow::{Context, Result, ensure};
 use glam::{Mat3, Quat, Vec3};
 use sop_core::vehicle::FourWheelClass;
@@ -297,6 +299,8 @@ impl PreparedTrafficBodies {
             }
             bodies.push(body);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        far::install(&mut bodies)?;
         let mut headlights = [None; HEADLIGHT_KEYS.len()];
         // TYPES.coupe is the one ordinary explicit Spec mount not overwritten
         // by loadCars (there is no coupe_street_trim in cars.glb).

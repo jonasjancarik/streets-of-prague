@@ -2,10 +2,10 @@ use sop_core::vehicle::FourWheelClass;
 use sop_world::models::traffic::{CLASSES, PreparedTrafficBodies};
 
 #[test]
-fn shipped_cars_prepare_all_eight_distinct_shared_ordinary_bodies() {
+fn shipped_cars_prepare_every_distinct_shared_ordinary_bodies() {
     let bodies =
-        PreparedTrafficBodies::decode(include_bytes!("../../../../public/cars.glb")).unwrap();
-    assert_eq!(bodies.bodies().len(), 8);
+        PreparedTrafficBodies::decode(include_bytes!("../../../../public/e0af0444/cars.glb")).unwrap();
+    assert_eq!(bodies.bodies().len(), CLASSES.len());
     assert!(bodies.retained_bytes() < 8 * 1024 * 1024);
     assert!(bodies.get(FourWheelClass::Police).is_none());
     let mut shapes = std::collections::BTreeSet::new();
@@ -51,7 +51,7 @@ fn shipped_cars_prepare_all_eight_distinct_shared_ordinary_bodies() {
     }
     assert_eq!(
         shapes.len(),
-        8,
+        CLASSES.len(),
         "different source classes were replaced by a shared hatch shape"
     );
 }
