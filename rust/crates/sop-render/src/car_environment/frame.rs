@@ -325,34 +325,39 @@ pub fn unpack_area(packed: u32) -> (u32, u8) {
     (packed % AREA_STEP, ((packed / AREA_STEP) % (DENT_STEP / AREA_STEP)) as u8)
 }
 
-/// CAR_GLOSS, CAR_REFLECT and CAR_STRIPS (car.ts), as the shader takes them.
+/// What shiny surfaces mirror; shared with the other lit families.
+pub const STREET_MIRROR: &str = include_str!("../../../../shaders/street_mirror.wgsl");
+
+/// The vehicles' finish, as the shader takes it.
 pub mod constants {
+    /// Lacquer seen straight on: 4 % and a little for polish.
+    pub const LACQUER: f32 = 0.045;
+    pub const PANE: f32 = 0.14;
+    /// The most any grazing panel returns.
+    pub const GRAZE: f32 = 0.75;
+    /// Mip levels of softness: orange peel, not frosting.
+    pub const SOFT: f32 = 0.5;
+    pub const FLAKES: f32 = 0.75;
+    pub const WET: f32 = 1.35;
+    pub const DARKER: f32 = 0.85;
+    /// Street lamps in the coat.
     pub const DRY: f32 = 0.25;
-    pub const SKY: f32 = 0.5;
     pub const LAMPS: f32 = 0.12;
     pub const RIM: [f32; 2] = [0.5, 0.8];
-    pub const RIM_SKY: f32 = 4.;
     pub const RIM_LAMPS: f32 = 0.3;
-    pub const DARKER: f32 = 0.85;
-    pub const GLASS: f32 = 3.5;
-    /// CAR_MIRROR (1: the street round the car; 0 only for comparing).
-    pub const MIRROR: f32 = 1.;
-    pub const TOP: f32 = 0.32;
-    pub const SIDE: f32 = 2.4;
-    pub const WET: f32 = 1.5;
+    pub const GLASS: f32 = 2.5;
     pub const EDGE: f32 = 0.17;
     pub const RAGGED: f32 = 0.09;
-    pub const HORIZON: f32 = 2.4;
-    pub const ZENITH: f32 = 1.3;
+    /// The sun again in the mirrored street; shadows can't reach it, so keep it faint.
     pub const GLINT: f32 = 0.08;
-    pub const SHARP: f32 = 400.;
-    pub const STREET_TOP: f32 = 0.07;
-    pub const STREET_SIDE: f32 = 1.1;
-    pub const STREET_GLASS: f32 = 1.8;
-    pub const STREET_SOFT: f32 = 3.;
+    pub const SUN: f32 = 0.045;
+    pub const SUN_SHARP: f32 = 420.;
+    pub const SHEEN: f32 = 0.35;
+    pub const SHEEN_SHARP: f32 = 22.;
+    pub const SHARP: f32 = 900.;
     pub const STRIP_TOP: f32 = 0.7;
+    pub const ACROSS: f32 = 0.55;
     pub const STRIP_HORIZON: f32 = 0.806;
-    pub const STRIP_GAIN: f32 = 3.5;
 }
 
 /// What the car materials hear each picture.
@@ -408,42 +413,71 @@ struct CarEnvironment {{control:vec4<f32>}};
 @group(2) @binding(9) var car_strips:texture_2d<f32>;
 @group(2) @binding(10) var car_strips_sampler:sampler;
 fn car_luma(c:vec3<f32>)->f32{{return dot(c,vec3(.3,.59,.11));}}
-fn car_glazed(c:vec3<f32>)->bool{{return car_luma(c)<.04&&c.z>c.x*1.25;}}
+// Set by source_car_wear, which knows the mesh's own colour.
+fn car_glazed()->bool{{return car_pane;}}
+{MIRROR}
 // Snow on what faces up, and wet paint a little darker (webgpu/vehicles.ts).
 fn car_weather(c:vec3<f32>,n:vec3<f32>)->vec3<f32>{{
  let cover=smoothstep(.75,.95,n.y)*smoothstep(.1,.6,car_environment.control.w)*.6;
  return mix(c,vec3(.8,.82,.86),cover)*mix(1.,{DARKER:?},car_environment.control.z*smoothstep(.35,.9,n.y));
 }}
-// carStreet: the street round the car in the world direction r, in the car's
-// kind of area; `soft` mip levels down for paint that isn't a mirror.
+// The street round the car in the world direction r, in the car's kind of
+// area; `soft` mip levels down for paint that isn't a mirror.
 fn car_street_soft(r:vec3<f32>,area:f32,soft:f32)->vec3<f32>{{
  let a=atan2(r.z,r.x);
  let edge={EDGE:?}+{RAGGED:?}*(.55*sin(a*5.)+.3*sin(a*13.+1.7)+.15*sin(a*31.+.4));
- let sky=light.sky_ref.rgb*mix({HORIZON:?},{ZENITH:?},smoothstep(.1,.9,r.y));
- let walls=light.street_ref.rgb*mix(.75,1.05,smoothstep(-.02,edge,r.y));
- let ground=light.street_ref.rgb*.5;let above=smoothstep(-.06,0.,r.y);
- let made=mix(ground,mix(walls,sky,smoothstep(edge-.015,edge+.015,r.y)),above);
- let v={STRIP_HORIZON:?}*(1.-r.y/max(length(r.xz),.001)/{STRIP_TOP:?});
- let s=textureSampleBias(car_strips,car_strips_sampler,vec2(a/6.2832+.5,1.-(area+clamp(v,.01,.99))/{kinds:?}),soft);
- let street=s.rgb*car_luma(light.street_ref.rgb)*{STRIP_GAIN:?};
- let strip=select(mix(mix(ground,sky,above),street,s.a*step(0.,v)),ground,v>1.);
+ let sky=mirror_sky(r);let lit=mirror_wall(r);let ground=mirror_ground(r);
+ let above=smoothstep(-.06,0.,r.y);
+ let made=mix(ground,mix(lit*.42,sky,smoothstep(edge-.015,edge+.015,r.y)),above);
+ // Doors look slightly down, across the road to parked cars and doorways rather
+ // than on to bare ground for ever: stretch that band and let openings break it.
+ let slope=r.y/max(length(r.xz),.001);let below=smoothstep(.02,-.06,slope);
+ let v={STRIP_HORIZON:?}*(1.-slope*mix(1.,{ACROSS:?},below)/{STRIP_TOP:?});
+ let openings=mix(1.,.30+.55*smoothstep(-.35,.25,sin(a*19.)+.6*sin(a*43.+1.3)),below*smoothstep(-.34,-.24,slope));
+ // The angle wraps behind the car: take the short way round, or a coarse mip draws a line there.
+ let at=vec2(a/6.2832+.5,1.-(area+clamp(v,.01,.99))/{kinds:?});let wide=exp2(soft);
+ let dx=dpdx(at);let dy=dpdy(at);
+ let s=textureSampleGrad(car_strips,car_strips_sampler,at,vec2(dx.x-round(dx.x),dx.y)*wide,vec2(dy.x-round(dy.x),dy.y)*wide);
+ let strip=select(mix(mix(ground,sky,above),s.rgb*lit*openings,s.a*step(0.,v)),ground,v>1.);
  let c=select(made,strip,car_environment.control.x>.5);
  return c+light.radiance.rgb*pow(max(dot(r,light.sun.xyz),0.),{SHARP:?})*{GLINT:?};
 }}
-// carCoat: c the paint, n the shading normal, v towards the eye (world).
+// The sun in the lacquer: a small hard glint, and round it the broad sheen of
+// metallic flakes in the paint's own colour. `sun` is what shadow and cloud leave.
+fn car_highlight(c:vec3<f32>,n:vec3<f32>,v:vec3<f32>,coat:f32,sun:f32)->vec3<f32>{{
+ let glint=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3({SUN:?}*coat),{SUN_SHARP:?},sun);
+ return glint+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,c*({SHEEN:?}*car_metal(c)*coat),{SHEEN_SHARP:?},sun);
+}}
+// Greys, silvers and blues are metallic; white, black and strong reds are solid.
+fn car_metal(c:vec3<f32>)->f32{{
+ let high=max(c.r,max(c.g,c.b));let chroma=(high-min(c.r,min(c.g,c.b)))/max(high,.001);
+ return select(smoothstep(.02,.06,high)*(1.-smoothstep(.45,.62,high))*(1.-smoothstep(.55,.8,chroma)),0.,car_glazed());
+}}
+// Clear coat or glass: c the paint, n the shading normal, v towards the eye (world).
 fn car_coat(c:vec3<f32>,n:vec3<f32>,v:vec3<f32>,lamp:vec3<f32>,area:f32)->vec3<f32>{{
- let street=car_environment.control.y;let wet=car_environment.control.z;
- let glass=select(1.,mix({GLASS:?},{STREET_GLASS:?},street),car_glazed(c));
- let coat=mix({DRY:?},1.,wet)*glass*smoothstep(.35,.9,n.y);
- let slant=1.-max(dot(n,v),0.);let s4=slant*slant*slant*slant;
- let rim=s4*mix({RIM0:?},{RIM1:?},wet)*glass;
- let tint=light.sky_ref.rgb*{SKY:?}*coat+light.sky_ref.rgb*{RIM_SKY:?}*rim;
- let mirrored=car_street_soft(reflect(-v,n),area,{STREET_SOFT:?}*street)*(mix({TOP:?},{STREET_TOP:?},street)+mix({SIDE:?},{STREET_SIDE:?},street)*s4)*glass*mix(1.,{WET:?},wet);
- return mix(tint,mirrored,{MIRROR:?})+lamp*({LAMPS:?}*coat+{RIM_LAMPS:?}*rim);
+ let wet=car_environment.control.z;
+ let glazed=car_glazed();let nv=clamp(dot(n,v),0.,1.);
+ // Lacquer returns 4 %; a pane has two faces, and the blend takes part of it back.
+ let reflect_share=mirror_fresnel(nv,select({LACQUER:?},{PANE:?},glazed));
+ let share=min(reflect_share,{GRAZE:?})*mix(1.,{WET:?},wet*(1.-reflect_share));
+ let mirrored=car_street_soft(reflect(-v,n),area,{SOFT:?})*share;
+ // Metallic paint: flakes lie flat under the lacquer, so grey, silver and blue
+ // bodies show sky above and street below in their own colour.
+ let metal=car_metal(c);
+ let r=reflect(-v,n);
+ let flakes=mix(light.ground.rgb*.7,light.sky.rgb,smoothstep(-.25,.35,r.y))-mix(light.ground.rgb,light.sky.rgb,n.y*.5+.5);
+ let slant=1.-nv;let s4=slant*slant*slant*slant;let up=smoothstep(.35,.9,n.y);
+ let glass=select(1.,{GLASS:?},glazed);
+ return mirrored+c*flakes*(.31831*{FLAKES:?}*metal)+lamp*({LAMPS:?}*mix({DRY:?},1.,wet)*up+{RIM_LAMPS:?}*s4*mix({RIM0:?},{RIM1:?},wet))*glass;
 }}
 "#,
+        MIRROR = STREET_MIRROR,
         kinds = KINDS.len() as f32,
         RIM0 = RIM[0],
         RIM1 = RIM[1],
     )
+}
+/// Trams and the funicular have no road wear, which sets `car_pane` elsewhere.
+pub fn rail_wgsl() -> String {
+    format!("var<private> car_pane:bool=false;\n{}", wgsl())
 }

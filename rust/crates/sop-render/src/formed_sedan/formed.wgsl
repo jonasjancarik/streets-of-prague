@@ -113,7 +113,7 @@ fn shade(i:Out,front:bool,glass:bool)->vec4<f32>{
  let lamp=source_lamp_base(i.world,n,true,false);
  let mirrored=finish*source_coach_reflection(car_coat(c,n,v,lamp,f32(i.car_area)),n,v,i.world,glass||code==1.,glass);
  var lit:vec3<f32>;var alpha=1.;
- if(glass){lit=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud_at(i.world),1.)+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud_at(i.world));let code=round(i.surface.y);let cover=step(7.5,code);let rear=select(0.,.18,code==7.);let grazing=pow(1.-abs(dot(n,v)),3.);alpha=mix(.39+smoothstep(1.22,1.41,i.surface.w)*.15+rear,.085,cover)+grazing*mix(.32,.26,cover);}else{lit=physical(c,n,v,i.world,round(i.surface.y),geometry_rough);}
+ if(glass){lit=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud_at(i.world),1.)+car_highlight(c,n,v,1.,cloud_at(i.world));let code=round(i.surface.y);let cover=step(7.5,code);let rear=select(0.,.18,code==7.);let grazing=pow(1.-abs(dot(n,v)),3.);alpha=mix(.39+smoothstep(1.22,1.41,i.surface.w)*.15+rear,.085,cover)+grazing*mix(.32,.26,cover);}else{lit=physical(c,n,v,i.world,round(i.surface.y),geometry_rough);}
  lit+=i.color*max(i.surface.x,0.)*1.6+mirrored+c*source_lamp_diffuse(lamp,n);return formed_fog(vec4(lit,select(alpha,impact_alpha(alpha,hit.a),glass)),i.depth);
 }
 @fragment fn fs_opaque(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return shade(i,front,false);}
