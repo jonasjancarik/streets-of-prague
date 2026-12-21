@@ -1391,7 +1391,9 @@ The metro ride uses its overhead cutaway camera.
   laid like shingles over every broadleaf crown's tufts, which keep its shape, shade and
   shadow underneath, and over shrubs and conifers; a spray whose leaves have fallen is not
   drawn. The free camera uses the street models once tilted more than 35°. The hole that opens the floors above you in a
-  passage is off, windows mirror the sky by how flat you look along the wall, and what
+  passage is off, windows mirror the sky by how flat you look along the wall (the native game
+  adds the houses opposite, their roofline and clouds, over curtains and blinds that
+  differ by household: `rust/shaders/pane_mirror.wgsl` and `household.wgsl`), and what
   stands beside a lamp takes no more than a ceiling of its light (`WALL_MOST`). Seen at a
   slant the river is a mirror of that sky (`skyAt`, with a darker band for the far bank),
   and wet ground mirrors the sky low over the far end of the street. Under Testing: pause, one frame at a time, slow
