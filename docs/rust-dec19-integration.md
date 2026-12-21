@@ -4,6 +4,99 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R63 preserve navigation across a World replacement
+
+Try-navigation.cmd sets SOP_KEEP_NAVIGATION=1. Use play.cmd for ordinary
+local play with the R8 and R11 sibling assets. Neither enables R60 or R62.
+No default gameplay optimisation is promoted from this trial.
+
+After successful publication in both native R1 replacement paths, transfer
+the old navigation receipt when the actual newer ticket is resident with
+the same tile, Arc map, built-up receipt and ordered drive/walk fingerprint.
+Refuse during a city hold, queued or failed ownership, invalid input, or
+insufficient staging budget. Fall back to normal retirement and admission.
+Keep the revision change so mutable measurements still invalidate.
+Geometry, physics installation, parking and render ownership remain separate.
+
+All 12 release navigation tests passed in r63-nav.log. The new test checks
+edge identity, changed streets, foreign map, held topology, missing payload,
+duplicate attempts and release under the replacement owner.
+
+With only navigation retention enabled, nav63a and nav63b each transferred
+13 receipts including 60_59. The latter preserved serials starting at
+3189 across generation 72 to 120 without another insertion. The same
+input digest as step62c/d gave 217.59 m in 1266 steps. The first 122
+retry samples in nav63b matched step62c. At 590 the domains contained
+5324 versus 5416 edges. The earlier order change is avoidable, but
+asynchronous membership still differs. The two R63 starts themselves
+had different initial graphs. audit61.cjs checked all 137 / 126 samples.
+
+nav63long ran the longer R55 road-following controls, no graph trace.
+48 transfers, 961.78 m in 4062 steps. Drive 94687 ms, held 66775 ms,
+people 32633 ms, 87 accepted jobs across 59 distinct tiles. Seven stale
+results. All three R63 runs settled with zero required missing, failed
+or pending jobs. No repeatable improvement in total drive time.
+
+Keep both broader test logs. r63-stream.log had 50 passes, five failures
+and one ignored. The hardcoded local fixture directory lacked Prague
+inputs. Added missing files from the index-matched R8 survey to ignored
+r2-live/public/data/praha_now, preserving existing files. Five neighboring
+JSON files differed (54_62, 54_63, 55_59, 55_60, 55_62). This partial
+fixture is not the package survey. r63-survey.log has 51 passes including
+the unchanged police test, four failures and one ignored. Two Ujezd
+fixtures lack matching production sign art. The Prague border invoice
+expected (1504,820,1) and got (1482,808,1). The six-tile tram test
+expected (68,4,6) layers, furniture and fences and got (65,5,6).
+These checks exercise source assets and geometry before the new transfer.
+Do not relax their criteria. No browser or interactive audio run this stage.
+
+## R61 retry replay and R62 restore timing
+
+Enable sop_native::walk_domain=trace and sop_native::people_fallback=trace
+together. The native trace records newly assigned serials with edge IDs,
+lengths and the introducing tile in groups of at most 64. On a relocation
+retry it records the held order as runs of consecutive serials, plus the
+exact prefix length before the sampled edge. No additional RNG calls.
+Local r2-check/audit61.cjs reconstructs the list and replays the original
+sequential subtraction and station draws. A serial's introducing tile is
+not necessarily its only owner. JS must preserve the u64 draw bits and
+Rust's negative zero empty prefix.
+
+R61 domain61off and domain61on replayed identical 4314-step controls.
+All 270 and 204 retry pairs reproduced the logged edge and station.
+The first 119 choices of fallback edge matched. At step 621 pass 21 slot
+1058 generation 1, the common edge draw 0.9493532823162867 selected
+ordinal 4826 in 5062 edges with a 124907.759 m prefix versus 5113 in
+5294 with 129732.235 m. There were 250 IDs only in the first domain
+from 64_59 and 64_60, and 482 only in the second from 65_63, 66_62
+and 66_63. First changed pose at 630. Car positions differed from 1734.
+The sole reuse hit followed crowd update 2143. Trial stopped short at
+468.22 m versus 961.44 m. Treat this as a failed route despite a clean
+script exit. Preserve the logs and do not compare drive times.
+
+R62 tests SOP_STEP_HANDOFF=1 with reuse disabled. Release the extra
+restore retention on the first demand update at or beyond R2 scene step
+720, retaining the pressure gates. Without a scene counter the original wall
+timer applies. All four short drives released it at step 726. All completed
+1266 steps and 217.59 m with zero missing required or failed tiles.
+
+| Run | Startup revision | Held ms | People ms | Retry pairs | CPU / GPU MiB |
+| --- | --- | --- | --- | --- | --- |
+| step62a | 30 | 9721 | 4608 | 128 | 3629 / 1198 |
+| step62b | 29 | 10474 | 5715 | 133 | 3600 / 1197 |
+| step62c | 28 | 9052 | 3796 | 128 | 3600 / 1198 |
+| step62d | 28 | 11841 | 4507 | 126 | 3600 / 1199 |
+
+A and B differed on the first retry with 62 extra edges from 63_63 in
+A. C and D had identical inputs and all 99 common car positions. At
+step 683 pass 23 slot 1133, draw 0.6384255120709658 selected a street
+from 56_62 versus 57_64. All 5395 IDs present in both. Moving only
+the contiguous 129 entries from 60_59 at ordinal 5266 in D back to
+3188 reproduced C's entire ID order. Both initially added those streets
+at serial 3189. D re-added them after step 653, C after 1097. Both had
+just one accepted ordinary worker result for this tile. The fixed timer
+did not prevent this reorder. Leave it disabled.
+
 ## R60 pedestrian retry costs and reuse eligibility
 
 TypeScript people.ts place() retries a blocked indoor path using up

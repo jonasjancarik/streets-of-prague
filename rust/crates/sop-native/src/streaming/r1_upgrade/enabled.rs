@@ -880,7 +880,7 @@ impl Streaming {
             );
             self.before_foot_shade_source_replace(&stamp, Some(renderer))?;
             self.wires.retire(old);
-            self.navigation.retire(old);
+            // Navigation transfers only after the replacement is visible.
             self.uploads.remove(&old);
             let mut candidate = pending.candidate.take().unwrap();
             // Transfer runtime state at this synchronous publication boundary,
@@ -945,7 +945,7 @@ impl Streaming {
             if render {
                 refreshed_water = candidate.water.take().map(|bank| (next, bank));
             }
-            self.navigation.queue(next);
+            self.navigation.replace_world(old, next, &self.cache);
             self.geometry_changed();
             self.upgrades.published += 1;
             if opening {

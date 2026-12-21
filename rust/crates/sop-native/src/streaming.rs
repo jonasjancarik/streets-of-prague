@@ -39,6 +39,13 @@ mod lamp_shadows;
 mod landmarks;
 mod worker_pool;
 mod support_residency;
+const RESTORE_FLOOR_STEPS: u64 = 12 * 60;
+#[cfg(feature="rapier-physics")]
+fn step_handoff_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("SOP_STEP_HANDOFF").as_deref()
+        == Some(std::ffi::OsStr::new("1")))
+}
 mod service_support;
 pub(crate) use service_support::ServicePages;
 mod cold_donors;
@@ -1718,6 +1725,20 @@ impl Streaming {
         if self.worker_pool.set_phase(cpu_needed,bootstrap,busy)||constructor_changed{self.last_demand=None;}
         self.restore_r1_worker();
         drop(upgrade_phase);
+        // A wall timer can expire in the middle of a blocked placement
+        // even though the simulation has not moved. On a fresh R2 scene
+        // test a fixed step horizon for the already paid restore floors.
+        #[cfg(feature="rapier-physics")]
+        let restore_step = if self.restore_handoff.is_some() && step_handoff_enabled() {
+            physics.as_deref().and_then(|p| p.scripted_sequence())
+        } else { None };
+        #[cfg(not(feature="rapier-physics"))]
+        let restore_step: Option<u64> = None;
+        if restore_step.is_some_and(|step| step >= RESTORE_FLOOR_STEPS) {
+            self.restore_handoff = None;
+            self.last_demand = None;
+            tracing::debug!(target:"sop_native::scatter", ?restore_step, "restore floor horizon");
+        }
         let demand_phase = phase("world_demand");
         if self
             .last_demand
@@ -1994,7 +2015,8 @@ impl Streaming {
                             // Separate waves revisit tiles 6–8 s after the
                             // scene appears. Keep the spare margin check on
                             // every demand, including between placement holds.
-                            || self.restore_handoff.is_some_and(|t| t.elapsed() < Duration::from_secs(12)));
+                            || self.restore_handoff.is_some_and(|t| restore_step.is_some()
+                                || t.elapsed() < Duration::from_secs(12)));
                         support_residency::reuse_support(
                             &self.cache, &mut demand, self.scatter_pending || restoring,
                         );

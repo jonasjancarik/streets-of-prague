@@ -279,6 +279,23 @@ impl NativeCrowd {
                     // (edge, station) pairs. Replay the reference subtraction
                     // on the held cohort without touching RNG or query state.
                     let total = edges.iter().map(|e| e.path().length()).sum::<f64>();
+                    // Read the held cursor, not the current graph. A support
+                    // yield can span multiple graph changes. Record the exact
+                    // order as consecutive serial runs in bounded chunks.
+                    if tracing::enabled!(target: "sop_native::walk_domain", tracing::Level::TRACE) {
+                        let mut runs = Vec::with_capacity(64);
+                        let mut offset = 0;
+                        for span in edges.chunk_by(|a, b| a.serial().0.checked_add(1) == Some(b.serial().0)) {
+                            runs.push([span[0].serial().0, span.len() as u64]);
+                            offset += span.len();
+                            if runs.len() == 64 || offset == edges.len() {
+                                tracing::trace!(target: "sop_native::walk_domain",
+                                    step=self.steps, pass=state.passes, slot=id.slot(),
+                                    generation=id.generation(), offset, ?runs, "walk fallback domain");
+                                runs.clear();
+                            }
+                        }
+                    }
                     for pair in draws.chunks_exact(2) {
                         let mut x = f64::from_bits(pair[0]) * total;
                         let ordinal = edges.iter().position(|e| {
@@ -287,11 +304,12 @@ impl NativeCrowd {
                         }).unwrap_or(0);
                         if let Some(edge) = edges.get(ordinal) {
                             let station = f64::from_bits(pair[1]) * edge.path().length();
+                            let prefix = edges[..ordinal].iter().map(|e| e.path().length()).sum::<f64>();
                             tracing::trace!(target: "sop_native::people_fallback",
                                 step=self.steps, pass=state.passes, slot=id.slot(), generation=id.generation(),
                                 revision=?self.revision, count=edges.len(), total, ordinal,
                                 draw=pair[0], station_draw=pair[1], edge=%edge.raw().id,
-                                serial=edge.serial().0, station, "relocation sample");
+                                serial=edge.serial().0, station, prefix, "relocation sample");
                         }
                     }
                     let actual = self.core.people().iter().find(|p| p.id() == id)

@@ -96,7 +96,7 @@ impl Streaming {
         self.upgrades.fallbacks.rows.push(Fallback{old,next,epoch:pending.key.epoch,digest,world,old_world,owner,cpu_bytes,gpu_bytes,probe_ready});
         // Semantic consumers must observe the new ticket/World. The old render
         // resources continue solely under their original page and paid owners.
-        self.navigation.retire(old);self.navigation.queue(next);self.uploads.remove(&old);
+        self.navigation.replace_world(old,next,&self.cache);self.uploads.remove(&old);
         for ticket in &mut self.constructor_tickets{if *ticket==Some(old){*ticket=Some(next);}}
         self.constructor_replacement=Some(pending.key.replacement.clone());
         drop(candidate._permit);

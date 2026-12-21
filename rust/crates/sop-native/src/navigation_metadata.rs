@@ -467,7 +467,7 @@ impl Navigation {
                     if t.built_up!=built_up{return Err("World/metadata built-up source mismatch".into());}
                     t.metadata = true;
                 } else {
-                    let batches = self.add_input(input).map_err(bounded_message)?;
+                    let batches = self.add_tile_input(key.tile, input).map_err(bounded_message)?;
                     self.tiles.insert(
                         key.tile,
                         TileReceipt {

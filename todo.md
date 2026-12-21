@@ -15,7 +15,9 @@
 - [x] Measure retired tile reuse on 61_66 and adjacent retries. R59 saved 11 builds with no demonstrated journey gain. Keep it disabled.
 - [x] Repair 59_56 rail geometry and check the December offline fixture, R2 step 60 and native GPU upload.
 - [x] Compare R57/R59 initial choices and revisions and measure R60 on Wilsonova. The first paired run reused 61_66 three times.
-- [ ] Record precise retry graph membership and prefix at divergence. Verify ordinary reuse, mutable blockers and pressure. Keep the trial disabled. Check browser rail coverage separately. R56 parking overlap reduced its own gate time but lost end to end.
+- [x] Reconstruct retry graph membership, serial order and prefix. R63 kept 60_59 in place across an upgrade.
+- [ ] Check membership changes before step 590 and initial roster variation. Keep R60, R62 and R63 opt-in. Verify ordinary reuse, mutable blockers, pressure and browser rail coverage.
+- [ ] Reconcile the R63 Prague geometry counts and Ujezd production sign catalogue against matched fixtures. Keep existing assertions. R56 parking overlap reduced its own gate time but lost end to end.
 - [ ] Keep R54 opt-in. Check higher frame p95, graph revision timing, moving route, boarding, and full promotion with memory pressure.
 - [ ] Verify native support-only promotion before using it on live pedestrian jobs. Keep native controls and traffic replay comparisons.
 
