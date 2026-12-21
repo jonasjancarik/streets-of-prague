@@ -17,6 +17,8 @@ mod fixtures;
 pub mod ground;
 mod moravska;
 mod nerudova;
+mod nerudova_stone;
+mod veletrzni;
 mod zahrebska;
 pub use door::door;
 pub use fixtures::fixtures;
@@ -52,9 +54,11 @@ pub enum Set {
     Borivojova78,
     Moravska43,
     Belehradska83,
+    Veletrzni41,
     /// With its ruled bands, or in smooth render.
     Zahrebska36(Finish),
     Nerudova7,
+    Nerudova9,
     /// With its tiles, or in plain render as its neighbours have it.
     Balbinova16(Finish),
 }
@@ -74,6 +78,7 @@ pub fn set_for(facade: f64) -> Option<Set> {
     match (style, look) {
         (0, 0) if composition(facade) / 2 % 2 == 0 => Some(Set::Borivojova78),
         (0, 0) => Some(Set::Moravska43),
+        (0, 5) => Some(Set::Veletrzni41),
         (0, 6) => Some(Set::Zahrebska36(if composition(facade) % 2 == 1 {
             Finish::Ruled
         } else {
@@ -81,6 +86,7 @@ pub fn set_for(facade: f64) -> Option<Set> {
         })),
         (0, 7) => Some(Set::Belehradska83),
         (1, 1) => Some(Set::Nerudova7),
+        (1, 9) => Some(Set::Nerudova9),
         (2, 2 | 13) => Some(Set::Balbinova16(if composition(facade) % 3 == 0 {
             Finish::Tiled
         } else {
@@ -261,7 +267,9 @@ pub fn cell(set: Set, layer: usize, row: usize, bay: f64, h: f64) -> Option<Vec<
         Set::Moravska43 => moravska::cell(&c, &mut out),
         Set::Belehradska83 => belehradska::cell(&c, &mut out),
         Set::Zahrebska36(finish) => zahrebska::cell(&c, finish, &mut out),
+        Set::Veletrzni41 => veletrzni::cell(&c, &mut out),
         Set::Nerudova7 => nerudova::cell(&c, &mut out),
+        Set::Nerudova9 => nerudova_stone::cell(&c, &mut out),
         Set::Balbinova16(finish) => balbinova::cell(&c, finish, &mut out),
     }
     Some(out.0)
@@ -274,12 +282,14 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
     let sash = match set {
         Set::Borivojova78 if pick(seed, 1., 60.) < 0.5 => Sash::Casement,
         Set::Borivojova78 => Sash::Divided,
-        Set::Moravska43 | Set::Nerudova7 => Sash::Casement,
+        Set::Moravska43 | Set::Veletrzni41 | Set::Nerudova7 => Sash::Casement,
         Set::Belehradska83 => Sash::Divided,
         Set::Zahrebska36(Finish::Ruled) => Sash::Divided,
         Set::Zahrebska36(_) => Sash::Casement,
+        Set::Nerudova9 => Sash::Barred,
         Set::Balbinova16(_) => Sash::Broad,
     };
+    let sash = if c.o[2] - c.o[0] > 1.6 { Sash::Broad } else { sash };
     let mut out = Faces::default();
     Window::pick(sash, seed, j, row).build(&mut out, c.o, set.plane());
     out.0
@@ -309,6 +319,12 @@ impl Set {
                 plane: -0.15,
                 ..plain
             },
+            Set::Veletrzni41 => ground::Ground {
+                plane: -0.15,
+                stone: true,
+                barred: 0.35,
+                ..plain
+            },
             Set::Zahrebska36(_) => ground::Ground {
                 sash: Sash::Divided,
                 plane: -0.15,
@@ -324,6 +340,14 @@ impl Set {
                 barred: 0.85,
                 ..plain
             },
+            Set::Nerudova9 => ground::Ground {
+                sash: Sash::Barred,
+                plane: -0.10,
+                frame: &[[0., 0.028], [0.162, 0.028], [0.17, 0.002]],
+                stone: true,
+                barred: 0.8,
+                ..plain
+            },
             Set::Balbinova16(finish) => ground::Ground {
                 finish,
                 sash: Sash::Broad,
@@ -337,9 +361,10 @@ impl Set {
     fn plane(self) -> f64 {
         match self {
             Set::Borivojova78 | Set::Moravska43 => -0.17,
-            Set::Belehradska83 | Set::Zahrebska36(_) => -0.15,
+            Set::Belehradska83 | Set::Veletrzni41 | Set::Zahrebska36(_) => -0.15,
             // Malá Strana windows sit near the face of the wall.
             Set::Nerudova7 => -0.11,
+            Set::Nerudova9 => -0.09,
             Set::Balbinova16(_) => -0.085,
         }
     }
@@ -420,7 +445,9 @@ pub fn front(set: Set, f: &Front, module: &impl Fn(usize, usize) -> usize) -> Ve
         Set::Moravska43 => moravska::front(f, module, &mut out),
         Set::Belehradska83 => belehradska::front(f, module, &mut out),
         Set::Zahrebska36(finish) => zahrebska::front(f, module, finish, &mut out),
+        Set::Veletrzni41 => veletrzni::front(f, module, &mut out),
         Set::Nerudova7 => nerudova::front(f, module, &mut out),
+        Set::Nerudova9 => nerudova_stone::front(f, module, &mut out),
         Set::Balbinova16(_) => balbinova::front(f, module, &mut out),
     }
     out.0

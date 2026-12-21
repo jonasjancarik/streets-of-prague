@@ -162,23 +162,10 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
         }
     }
     for j in 0..f.bays {
-        let layer = module(j, 0);
-        let t = tables();
-        if t.shopfronts.contains(&layer) || !f.fits(layer, j) {
-            continue;
-        }
-        let mw = f.bay.min(t.f_street_width[layer]);
-        let x = |v: f64| j as f64 * f.bay + (f.bay - mw) * 0.5 + mw * v / 256.;
-        for r in &t.openings[layer] {
-            let y = |v: f64| (1. - v / 512.) * f.ground;
-            let o = [x(r[0]), y(r[3]), x(r[2]), y(r[1])];
-            let tall = o[3] - o[1];
-            if r[4] == 0. && tall > f.ground * 0.49 {
-                portal(f, out, o);
-            }
+        if let Some(o) = ground::doorway(f, module, j) {
+            portal(f, out, o);
         }
     }
-    let courses = ((f.ground - 0.84) / 0.42).round().max(2.) as usize;
     ground::plinth(f, module, out, 0.52, 0.045, PLASTER);
     rustic(f, module, [0.56, f.ground - 0.28], courses, out, Finish::Smooth);
 }

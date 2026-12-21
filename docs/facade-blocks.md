@@ -21,8 +21,10 @@ the type of hood follows that drawing, which keeps the change at 42 m quiet.
 | Bořivojova 78 | tenements with the neo-Renaissance look, compositions 0, 1, 4 and 5 |
 | Moravská 43 and 45 | tenements with the neo-Renaissance look, compositions 2, 3, 6 and 7 |
 | Bělehradská, beside 83 | tenements with the early 20th-century look |
+| Veletržní 41 | tenements with the Art Nouveau look |
 | Záhřebská 36 | tenements with the plain look; ruled bands for odd compositions, smooth render and a few hoods for even |
 | Nerudova 7 | Baroque style with the Baroque look |
+| Nerudova 9 | Baroque style with the burgher look |
 | Balbínova 16 | functionalist style with the functionalist and interwar-flats looks; tiled for compositions 0, 3 and 6, plain render for the rest |
 
 What differs from window to window is drawn from the wall's seed: about one in eleven has a
@@ -67,6 +69,17 @@ blind or plants. Bells, flue cowls, a cable or a lightning conductor
   buttons; three thin ledges over the ground floor.
 - Simplified: the round balconies in their recess are left out.
 
+### Veletržní 41, Letná
+
+- čp. 304. 50.10140, 14.42655, heading 235. A visitor's panorama of August 2019 in Google Maps.
+- Art Nouveau rental house of about 1908.
+- Taken: pale flat frames hanging below the sill; board hood over a row of teeth
+  (first floor), bent gable with a shield (second floor); stepped tongues under the
+  sills; ruled ground floor closed by upright teeth; portal with knotted heads and a
+  panel of curling stems.
+- Simplified: the round bay windows and the attic are left out; the owls on the
+  portal are rounded lumps; the iron balconet comes from the wall drawing, not the house.
+
 ### Záhřebská 36, Vinohrady
 
 - čp. 626. 50.07261, 14.43878, heading 170. Street View of September 2025.
@@ -87,6 +100,14 @@ blind or plants. Bells, flue cowls, a cable or a lightning conductor
 - Simplified: the volute gable is left out; the dark fields are a darker shade of the
   house's own colour.
 
+### Nerudova 9, Malá Strana
+
+- 50.08856, 14.40049, heading 175. The same panorama as no. 7.
+- Burgher house, Renaissance or early Baroque in origin.
+- Taken: flat grey stone frames with the sill as part of the frame; smooth wall; deep
+  boarded eaves on beam ends; barred casements close to the face.
+- Simplified: the original's windows stand in pairs inside one frame.
+
 ### Balbínova 16, Vinohrady
 
 - 50.07802, 14.43463, heading 298. Street View of September 2025.
@@ -99,7 +120,6 @@ blind or plants. Bells, flue cowls, a cable or a lightning conductor
 
 ## Looked at, not yet modelled
 
-- Nerudova 9 (50.08856, 14.40049, heading 175): windows in pairs inside one stone frame.
 - Křižíkova 44, Karlín (50.09290, 14.45295, heading 340): dark render, relief panels.
 - Křižíkova 30 (50.09216, 14.44958, heading 340): low plain house, arched ground floor.
 - Bořivojova, opposite no. 88 (50.08291, 14.44834, heading 160): half-columns, vermiculated base.

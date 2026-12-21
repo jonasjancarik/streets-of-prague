@@ -194,6 +194,17 @@ fn grille(out: &mut Faces, [l, b, r, t]: [f64; 4], rings: bool) {
         }
     }
 }
+/// The opening of a square-headed street door in bay `j`, in wall metres.
+pub fn doorway(f: &Front, module: &impl Fn(usize, usize) -> usize, j: usize) -> Option<[f64; 4]> {
+    let layer = module(j, 0);
+    let t = tables();
+    if t.shopfronts.contains(&layer) || t.openings[layer].first()?[4] > 0. || !f.fits(layer, j) {
+        return None;
+    }
+    let x = j as f64 * f.bay;
+    let [l, b, r, t] = *holes(layer, f.bay, f.ground).first()?;
+    (t - b > f.ground * 0.49).then_some([x + l, b, x + r, t])
+}
 /// The parts of a stretch of wall not taken by openings, their margins added.
 pub fn between(f: &Front, module: &impl Fn(usize, usize) -> usize, j: usize, [b, t]: V, pads: impl Fn(bool) -> [f64; 3]) -> Vec<V> {
     let layer = module(j, 0);
