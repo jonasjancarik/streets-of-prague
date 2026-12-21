@@ -1,0 +1,201 @@
+"""A small mesh kit for the native street props. Metres, y up, +z is the front.
+
+Every vertex is position, normal, linear colour and uv (44 bytes). A uv.x of 0 or more
+is print: 2 * slot + u, with v from the top. Below 0 it is -material, and uv.y is that
+material's own number (see props.wgsl).
+"""
+import math, random
+import numpy as np
+
+PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT = range(1, 12)
+
+
+def srgb(h):
+    if not isinstance(h, int):
+        return tuple(h)
+    v = [((h >> s) & 255) / 255 for s in (16, 8, 0)]
+    return tuple(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in v)
+
+
+def rot(axis, a):
+    c, s = math.cos(a), math.sin(a)
+    return np.array({"x": [[1, 0, 0], [0, c, -s], [0, s, c]], "y": [[c, 0, s], [0, 1, 0], [-s, 0, c]], "z": [[c, -s, 0], [s, c, 0], [0, 0, 1]]}[axis])
+
+
+class Mesh:
+    def __init__(self):
+        self.v = []  # rows of 11 floats, three to a triangle
+        self.at = (np.eye(3), np.zeros(3))
+
+    def move(self, offset=(0, 0, 0), turn=np.eye(3)):
+        """Where the next pieces go."""
+        self.at = (np.asarray(turn, float), np.asarray(offset, float))
+        return self
+
+    def tri(self, p, n, colour, uv):
+        r, o = self.at
+        for i in range(3):
+            q, m = r @ np.asarray(p[i], float) + o, r @ np.asarray(n[i], float)
+            self.v.append([*q, *(m / max(1e-9, np.linalg.norm(m))), *colour, *uv[i]])
+
+    def poly(self, pts, colour, mat=PAINT, param=0.5, normals=None, uv=None):
+        pts = [np.asarray(p, float) for p in pts]
+        n = np.zeros(3)
+        for i in range(1, len(pts) - 1):
+            n = n + np.cross(pts[i] - pts[0], pts[i + 1] - pts[0])
+        if np.linalg.norm(n) < 1e-12:
+            return
+        normals = normals or [n] * len(pts)
+        uv = uv or [(-mat, param)] * len(pts)
+        c = srgb(colour)
+        for i in range(1, len(pts) - 1):
+            ids = (0, i, i + 1)
+            if np.linalg.norm(np.cross(pts[i] - pts[0], pts[i + 1] - pts[0])) > 1e-10:
+                self.tri([pts[k] for k in ids], [normals[k] for k in ids], c, [uv[k] for k in ids])
+
+    def sheet(self, slot, a, b, c, d, colour=0xFFFFFF, crop=(0, 0, 1, 1)):
+        """Print on a quad: bottom left, bottom right, top right, top left."""
+        u0, v0, u1, v1 = crop
+        self.poly([a, b, c, d], colour, uv=[(2 * slot + u0, v1), (2 * slot + u1, v1), (2 * slot + u1, v0), (2 * slot + u0, v0)])
+
+    def box(self, lo, hi, colour, mat=PAINT, param=0.5, bevel=0.0, skip=""):
+        lo, hi = np.minimum(lo, hi).astype(float), np.maximum(lo, hi).astype(float)
+        b = min(bevel, *((hi - lo) / 2.01)) if bevel else 0
+        for axis in range(3):
+            for side in (0, 1):
+                if ("-", "+")[side] + "xyz"[axis] in skip:
+                    continue
+                u, w = (axis + 1) % 3, (axis + 2) % 3
+                q = []
+                for s, t in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    p = np.zeros(3)
+                    p[axis] = (lo, hi)[side][axis]
+                    p[u] = hi[u] - b if s else lo[u] + b
+                    p[w] = hi[w] - b if t else lo[w] + b
+                    q.append(p)
+                self.poly(q if side else q[::-1], colour, mat, param)
+        if not b:
+            return
+        mid, half = (lo + hi) / 2, (hi - lo) / 2
+
+        def outward(p, way):
+            self.poly(p[::-1] if np.dot(np.cross(p[1] - p[0], p[2] - p[0]), way) < 0 else p, colour, mat, param)
+
+        for axis in range(3):  # twelve chamfers, then eight corners
+            u, w = (axis + 1) % 3, (axis + 2) % 3
+            for s in (-1, 1):
+                for t in (-1, 1):
+                    p = []
+                    for k, l in ((-1, 0), (1, 0), (1, 1), (-1, 1)):
+                        q = np.zeros(3)
+                        q[axis] = k * (half[axis] - b)
+                        q[u] = s * (half[u] - (b if l else 0))
+                        q[w] = t * (half[w] - (0 if l else b))
+                        p.append(mid + q)
+                    out = np.zeros(3)
+                    out[u], out[w] = s, t
+                    outward(p, out)
+        for s in (-1, 1):
+            for t in (-1, 1):
+                for r in (-1, 1):
+                    k = np.array((s, t, r), float)
+                    outward([mid + k * (half - b * (1 - np.eye(3)[i])) for i in range(3)], k)
+
+    def lathe(self, profile, colour, sides=24, mat=PAINT, param=0.5, sharp=0.5, arc=(0, math.tau)):
+        """Turn (radius, y) round the y axis, bottom to top. Bends over `sharp` radians stay hard."""
+        n = len(profile)
+        cols = colour if isinstance(colour, list) else [colour] * (n - 1)
+        seg = [math.atan2(profile[i][0] - profile[i + 1][0], profile[i + 1][1] - profile[i][1]) for i in range(n - 1)]
+        for i in range(n - 1):
+            (r0, y0), (r1, y1) = profile[i], profile[i + 1]
+            lo = (seg[i] + seg[i - 1]) / 2 if i and abs(seg[i] - seg[i - 1]) < sharp else seg[i]
+            hi = (seg[i] + seg[i + 1]) / 2 if i + 2 < n and abs(seg[i] - seg[i + 1]) < sharp else seg[i]
+            for k in range(sides):
+                a, b = (arc[0] + (arc[1] - arc[0]) * j / sides for j in (k, k + 1))
+                P = lambda r, t, y: (r * math.sin(t), y, r * math.cos(t))
+                N = lambda e, t: (math.cos(e) * math.sin(t), math.sin(e), math.cos(e) * math.cos(t))
+                self.poly([P(r0, a, y0), P(r0, b, y0), P(r1, b, y1), P(r1, a, y1)], cols[i], mat, param, [N(lo, a), N(lo, b), N(hi, b), N(hi, a)])
+
+    def tube(self, path, radius, colour, sides=8, mat=METAL, param=0.4, closed=False, caps=True):
+        path = [np.asarray(p, float) for p in path]
+        rings, last = [], None
+        for i, p in enumerate(path):
+            a = path[i - 1] if i or closed else p
+            b = path[(i + 1) % len(path)] if i + 1 < len(path) or closed else p
+            d = b - a
+            d = d / np.linalg.norm(d)
+            if last is None:
+                last = np.cross(d, (0, 1, 0) if abs(d[1]) < 0.9 else (1, 0, 0))
+            last = last - d * np.dot(last, d)
+            last = last / np.linalg.norm(last)
+            side = np.cross(d, last)
+            r = radius[i] if isinstance(radius, (list, tuple)) else radius
+            rings.append([(p + r * (math.cos(t) * last + math.sin(t) * side), math.cos(t) * last + math.sin(t) * side) for t in (math.tau * k / sides for k in range(sides))])
+        for i in range(len(rings) - (0 if closed else 1)):
+            A, B = rings[i], rings[(i + 1) % len(rings)]
+            for k in range(sides):
+                j = (k + 1) % sides
+                self.poly([A[k][0], A[j][0], B[j][0], B[k][0]], colour, mat, param, [A[k][1], A[j][1], B[j][1], B[k][1]])
+        if caps and not closed:
+            self.poly([p for p, _ in rings[0]][::-1], colour, mat, param)
+            self.poly([p for p, _ in rings[-1]], colour, mat, param)
+
+    def patch(self, slot, radius, centre, y0, w, h, colour=0xFFFFFF, steps=5, tilt=0.0, mat=None, param=0.5, crop=(0, 0, 1, 1)):
+        """A sheet pasted on a cylinder, its middle at angle `centre`."""
+        grid = []
+        for j in (0, 1):
+            row = []
+            for k in range(steps + 1):
+                s = k / steps * 2 - 1
+                x, y = s * w / 2, (j - 0.5) * h
+                x, y = x * math.cos(tilt) - y * math.sin(tilt), x * math.sin(tilt) + y * math.cos(tilt)
+                a = centre + x / radius
+                row.append(((radius * math.sin(a), y0 + h / 2 + y, radius * math.cos(a)), (math.sin(a), 0, math.cos(a)), (2 * (slot or 0) + crop[0] + (crop[2] - crop[0]) * k / steps, crop[3] if j == 0 else crop[1])))
+            grid.append(row)
+        for k in range(steps):
+            q = [grid[0][k], grid[0][k + 1], grid[1][k + 1], grid[1][k]]
+            uv = [p[2] for p in q] if mat is None else [(-mat, param)] * 4
+            self.poly([p[0] for p in q], colour, normals=[p[1] for p in q], uv=uv)
+
+    def array(self):
+        return np.array(self.v, dtype=np.float64).reshape(-1, 11)
+
+
+def occlusion(arrays, rays=48, reach=0.7, floor=True, strength=0.85):
+    """Darken the colour of vertices that see little sky. Framed prints stay clean: with only
+    their corners to shade, the frame would dim the whole poster."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    rng = random.Random(7)
+    dirs = []
+    while len(dirs) < rays:
+        d = Vector((rng.gauss(0, 1), rng.gauss(0, 1), rng.gauss(0, 1)))
+        if d.length > 0.1:
+            dirs.append(d.normalized())
+    pts = [Vector(q) for q in arrays[:, :3]]
+    faces = [(i, i + 1, i + 2) for i in range(0, len(pts), 3)]
+    if floor:
+        n = len(pts)
+        pts += [Vector((-9, 0, -9)), Vector((-9, 0, 9)), Vector((9, 0, 9)), Vector((9, 0, -9))]
+        faces += [(n, n + 1, n + 2), (n, n + 2, n + 3)]
+    tree = BVHTree.FromPolygons(pts, faces)
+    seen = {}
+    for i, row in enumerate(arrays):
+        if 0 <= row[9] < 40 or 100 <= row[9] < 120:
+            continue
+        key = tuple(np.round(row[:6], 4))
+        if key not in seen:
+            n = Vector(row[3:6])
+            q = Vector(row[:3]) + n * 0.004
+            hit = total = 0.0
+            for d in dirs:
+                k = d.dot(n)
+                if k <= 0.05:
+                    continue
+                total += k
+                at = tree.ray_cast(q, d, reach)
+                if at[0] is not None:
+                    hit += k * (1 - at[3] / reach) ** 0.5
+            seen[key] = 1 - strength * hit / max(total, 1e-6)
+        arrays[i, 6:9] *= seen[key]
+    return arrays

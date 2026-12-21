@@ -126,9 +126,9 @@ if "mug" in wanted:
     sweep((0.004, 0.026, 0.02), 0.55)
     glass = material("glass", (1, 1, 1), 0.015, 0, 1, 1.5)
     lathe("body", [(0.42, 0), (0.46, 0.02), (0.47, 0.08), (0.455, 0.16), (0.462, 0.7), (0.47, 1.34), (0.452, 1.36), (0.435, 1.33), (0.42, 0.7), (0.41, 0.2), (0.36, 0.14), (0.0, 0.13)], glass, 144, 12, 0.03, (0.18, 1.02))
-    beer = material("beer", (1.0, 0.60, 0.10), 0.02, 0, 1, 1.34)
+    beer = material("beer", (1.0, 0.72, 0.22), 0.02, 0, 1, 1.34)
     lathe("beer", [(0.0, 0.135), (0.355, 0.145), (0.405, 0.205), (0.4155, 0.7), (0.424, 1.08), (0.0, 1.08)], beer)
-    foam = material("foam", (1.0, 0.93, 0.78), 0.75)
+    foam = material("foam", (1.0, 0.95, 0.84), 0.75, emit=(1, 0.9, 0.72, 0.35))
     foam.node_tree.nodes["Principled BSDF"].inputs["Subsurface Weight"].default_value = 0.35
     foam.node_tree.nodes["Principled BSDF"].inputs["Subsurface Radius"].default_value = (0.1, 0.08, 0.05)
     f = lathe("foam", [(0.0, 1.082), (0.424, 1.082), (0.428, 1.33), (0.45, 1.375), (0.47, 1.43), (0.44, 1.5), (0.34, 1.545), (0.2, 1.56), (0.0, 1.565)], foam)
@@ -153,7 +153,7 @@ if "mug" in wanted:
     bpy.ops.mesh.primitive_plane_add(size=1, location=(0, 0.62, 0.68), rotation=(math.pi / 2, 0, 0))
     card = bpy.context.object
     card.scale = (0.74, 1.15, 1)
-    card.data.materials.append(material("card", emit=(1, 0.86, 0.6, 5.5)))
+    card.data.materials.append(material("card", (0, 0, 0), emit=(1, 0.55, 0.12, 2.6)))
     card.visible_camera = card.visible_diffuse = card.visible_shadow = False
     render("mug")
 

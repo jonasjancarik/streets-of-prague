@@ -1,0 +1,110 @@
+// Street props (furniture_bins/props.rs). A vertex uv.x of 0 or more is print: twice the
+// slot plus the place across it, uv.y from the top. Below 0 it is minus a material, and
+// uv.y that material's roughness or other number. See assets/street-props.
+struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) local:vec3<f32>,@location(5) depth:f32,@location(6) @interpolate(flat) edition:vec2<f32>};
+@vertex fn vs_prop(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) uv:vec2<f32>,@builtin(instance_index) index:u32)->PropOut{
+ var o:PropOut;let m=models[index];let w=vec4((m*vec4(p,1.)).xyz,1.);
+ o.edition=vec2(m[0].w,m[1].w);o.world=w.xyz;o.clip=camera.view_projection*w;o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
+}
+/// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers.
+fn print_cell(slot:i32,design:i32)->vec4<f32>{
+ if(slot<10||slot>=50){
+    let i=(design+7*(slot%10))%15;
+    return vec4(f32(409*(i%5))+2.,f32(604*(i/5))+2.,405.,600.);
+ }
+ if(slot<20){
+    let i=(design+slot)%8;
+    return vec4(f32(1024*(i%2))+2.,f32(483*(i/2))+2.,1020.,479.);
+ }
+ let i=(design+slot)%12;
+ if(slot<40){return vec4(f32(4+170*i),1815.,160.,226.);}
+ return vec4(f32(4+170*i),1938.,160.,104.);
+}
+fn print_sample(slot:i32,cell:vec4<f32>,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->vec3<f32>{
+ // Hold the filter footprint inside the print, or a distant poster takes in its neighbour.
+ let foot=min(max(abs(dx),abs(dy))*.75+.5/cell.zw,vec2(.5));
+ let at=(cell.xy+clamp(uv,foot,1.-foot)*cell.zw)/2048.;
+ let gx=dx*cell.zw/2048.;let gy=dy*cell.zw/2048.;
+ if((slot>=10&&slot<20)||(slot>=40&&slot<50)){return textureSampleGrad(relief,atlas_sampler,at,gx,gy).rgb;}
+ return textureSampleGrad(atlas,atlas_sampler,at,gx,gy).rgb;
+}
+@fragment fn fs_prop(i:PropOut)->@location(0) vec4<f32>{
+ var n=normalize(i.normal);let v=normalize(camera.eye.xyz-i.world);
+ let gn=normalize(view_normal(n));let derivatives=max(abs(dpdx(gn)),abs(dpdy(gn)));let gr=max(max(derivatives.x,derivatives.y),derivatives.z);
+ let lx=dpdx(i.local);let ly=dpdy(i.local);let ux=dpdx(i.uv);let uy=dpdy(i.uv);
+ let fine=1.-smoothstep(.04,.25,length(abs(lx)+abs(ly)));
+ let dark=options.z;
+ var c=i.color;var glow=vec3(0.);var rough=.8;var glass=0.;
+ if(i.uv.x>-.5){
+    let slot=i32(floor((i.uv.x+.5)*.5));
+    var uv=vec2(i.uv.x-2.*f32(slot),i.uv.y);
+    let design=i32(i.edition.x);
+    let led=slot>=50&&slot<60;
+    var paint:vec3<f32>;
+    if(led){
+       // A new campaign rolls up every nine seconds.
+       let t=i.edition.y/9.;let roll=uv.y+smoothstep(.93,1.,fract(t));
+       let shown=design+4*(slot-50)+i32(floor(t))+select(0,1,roll>1.);
+       paint=print_sample(slot,print_cell(50,shown),vec2(uv.x,fract(roll)),ux,uy);
+    }else{
+       paint=print_sample(slot,print_cell(slot,design),uv,ux,uy);
+    }
+    if(led){
+       c=vec3(.012);glow=paint*mix(.62,.8,dark);rough=.12;glass=1.;
+    }else if(slot<10){
+       // Tubes behind the paper: a little brighter by the lamps than in the corners.
+       let tubes=.86+.14*cos((uv.y-.5)*18.85)*(1.-2.*abs(uv.x-.5));
+       c*=paint*.93;glow=paint*i.color*(.95*dark*tubes);rough=.1;glass=1.;
+    }else if(slot<20){
+       c*=paint*(1.-.10*wear_noise(uv*vec2(5.,3.)+f32(design)));rough=.75;
+       if(slot>=15){
+          let across=.62+.38*cos((fract(uv.x*3.)-.5)*5.);
+          glow=paint*vec3(1.,.86,.64)*(dark*across*mix(.95,.22,smoothstep(0.,.95,uv.y)));
+       }
+    }else{
+       // Pasted paper cockles, yellows and catches the rain.
+       let q=i.local.xy*vec2(1.,1.)+vec2(i.local.z*1.7,0.);
+       let crease=wear_noise(q*26.)-.5;let damp=wear_noise(vec2(q.x*7.,q.y*1.3)+4.7);
+       c*=paint*(1.+.16*crease*fine)*mix(vec3(1.),vec3(.80,.74,.62),.65*smoothstep(.55,.95,damp));
+       rough=.86;
+    }
+ }else{
+    let material=i32(round(-i.uv.x));let p=i.local;rough=i.uv.y;
+    if(material==1||material==2){
+       c*=mix(vec3(1.),furniture_detail(powder_coat,p/.8,lx/.8,ly/.8),.8);
+       c=mix(c,worn(c,p,n,fine,false),.75*options.x);
+    }else if(material==3){glass=1.;
+    }else if(material==4){
+       let grain=wear_noise(vec2(p.x+p.z*1.3,p.y)*40.);let patches=wear_noise(vec2(p.x+p.z,p.y)*2.7);
+       c*=.78+.24*patches+.22*(grain-.5)*fine;c=mix(c,worn(c,p,n,fine,false),options.x);
+    }else if(material==5){
+       c*=mix(vec3(1.),furniture_detail(scuffs,p/.9,lx/.9,ly/.9),.9);c=mix(c,worn(c,p,n,fine,true),.8*options.x);
+    }else if(material==6){glow=c*i.uv.y*dark;rough=.4;
+    }else if(material==7){
+       let grain=wear_noise(vec2((p.x+p.z)*55.,p.y*4.))*.6+wear_noise(vec2((p.x+p.z)*4.,p.y*55.))*.4;
+       c*=.82+.36*grain*fine+.18*(1.-fine);rough=.8;
+    }else if(material==8){
+       let q=vec2(p.x+p.z*1.7,p.y);c*=.80+.30*wear_noise(q*9.)+.18*(wear_noise(q*45.)-.5)*fine;
+    }else if(material==10){
+       // Retroreflective board: alternate red and white fields.
+       let red=step(.5,fract((p.x+p.z)*2.+.25));
+       c*=mix(vec3(.78),vec3(.62,.025,.02),red);c=mix(c,worn(c,p,n,fine,true),.8*options.x);
+    }else if(material==11){
+       // Household bins: mixed waste, paper, plastics or kitchen waste.
+       let bins=array<vec3<f32>,6>(vec3(.022,.024,.026),vec3(.03,.032,.034),vec3(.022,.024,.026),vec3(.018,.075,.27),vec3(.70,.42,.02),vec3(.11,.055,.028));
+       c*=bins[u32(i.edition.x)%6u]*mix(vec3(1.),furniture_detail(scuffs,p/.9,lx/.9,ly/.9),.9);
+       c=mix(c,worn(c,p,n,fine,true),.8*options.x);
+    }
+ }
+ rough=min(max(rough,.045)+gr,1.);
+ let nv=clamp(dot(n,v),0.,1.);let fab=textureSampleLevel(dfg,dfg_sampler,vec2(rough,nv),0.).rg;
+ let cloud=base_cloud_lit(textureSampleLevel(clouds,cloud_sampler,base_cloud_uv(i.world.xz,light.cloud.xy,light.cloud.w),0.).r,light.cloud.z);
+ let radiance=light.radiance.xyz*cloud*source_sun_visibility(i.world,n);
+ let f0=vec3(.04);
+ var color=source_direct_diffuse(n,v,light.sun.xyz,radiance,c,f0,1.)+source_direct_specular(n,light.sun.xyz,radiance,ggx(rough,n,v,light.sun.xyz),source_direct_compensation(fab,f0))+source_indirect_diffuse(base_hemi(n,light.sky.xyz,light.ground.xyz),c,source_single_scatter(fab,f0,1.),source_multi_scatter(fab,f0,1.));
+ // The pane mirrors the sky above and the dim street below the horizon.
+ let r=reflect(-v,n);
+ let mirrored=mix(light.ground.xyz*.35,light.sky.xyz,smoothstep(-.05,.45,r.y+.12*(wear_noise(r.xz*6.+i.world.xz*.1)-.5)))*.318;
+ color+=glass*mirrored*(.04+.96*pow(1.-nv,5.));
+ return bins_fog(vec4(color+glow,1.),i.depth);
+}

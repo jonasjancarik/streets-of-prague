@@ -16,6 +16,7 @@ mod inference;
 pub mod fountains;
 pub mod rubbish;
 pub mod sites;
+pub mod street_props;
 pub use rigid::{MAX_RIGID_BINS, RigidPose, RigidSource};
 const MAX_JSON: usize = 16 * 1024 * 1024;
 const MAX_ROWS: usize = 131072;
@@ -317,6 +318,7 @@ impl MappedInstance {
         match self.kind {
             WallPostBox => Some([0.8999999761581421, 1.39803147315979]),
             AdvertisingColumn => Some([0., 3.490000009536743]),
+            StreetProp => Some([0., 2.7]),
             DrinkingFountain => Some([0., 1.065000057220459]),
             k if k as usize>=20 && !k.flat()=>Some(furniture::models::BOUNDS[k as usize-20].map(|p|p[1])),
             _ => None,
@@ -335,6 +337,7 @@ pub struct Receipt {
     grates: Vec<[f32;16]>,
     drinking_bowls: Vec<[f32;16]>,
     rubbish: Vec<rubbish::Piece>,
+    props: Vec<street_props::Prop>,
     work: u64,
     staging_bytes: usize,
 }
@@ -366,6 +369,7 @@ impl Receipt {
     pub fn grates(&self)->&[[f32;16]] {&self.grates}
     pub fn drinking_bowls(&self) -> &[[f32; 16]] { &self.drinking_bowls }
     pub fn rubbish(&self) -> &[rubbish::Piece] { &self.rubbish }
+    pub fn props(&self) -> &[street_props::Prop] { &self.props }
     pub fn work(&self) -> u64 {
         self.work
     }
@@ -376,6 +380,7 @@ impl Receipt {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.instances.capacity() * size_of::<Instance>() + self.mapped.capacity()*size_of::<MappedInstance>()+self.grates.capacity()*64
             + self.rubbish.capacity() * size_of::<rubbish::Piece>()
+            + self.props.capacity() * size_of::<street_props::Prop>()
             + self.drinking_bowls.capacity() * size_of::<[f32; 16]>()
     }
     pub fn pinned_world_bytes(&self) -> Result<usize> {
@@ -457,7 +462,7 @@ pub(crate) fn prepare(
     let count=candidates().count();
     let plans=&world.planned_furniture;
     let plan_reserve=plans.len()*(size_of::<MappedInstance>()+size_of::<furniture::Spot>()+64)+crate::native_benches::standing_reservation(plans.len())+crate::native_benches::extra_bytes(plans.iter().map(|p|crate::native_benches::standing_extra(p.kind,p.size)).sum());
-    let reserve=json.len()*16+solid_bytes+plan_reserve+rubbish::MAX_BYTES+fountains::MAX_BYTES
+    let reserve=json.len()*16+solid_bytes+plan_reserve+rubbish::MAX_BYTES+fountains::MAX_BYTES+street_props::MAX_BYTES
         + count*(size_of::<Row>()+16+size_of::<MappedInstance>()+size_of::<crate::native_benches::Instance>())
         +crate::native_benches::standing_reservation(count)
         +crate::native_benches::extra_bytes(candidates().map(|r|crate::native_benches::standing_extra(r.kind,r.size)).sum());
@@ -551,6 +556,16 @@ pub(crate) fn prepare(
             }
         }
     }
+    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps};
+    let (props,solids)=street_props::prepare(&around,complete,&cancelled)?;
+    if !solids.is_empty(){
+        let matrices=furniture::furniture_matrices(&solids,Default::default())?;
+        out.spots.try_reserve_exact(solids.len())?;
+        out.spots.extend(solids);
+        for (dst,src) in out.matrices.iter_mut().zip(matrices){
+            if !src.is_empty(){dst.extend(src);}
+        }
+    }
     out.validate_native_data()?;
     use furniture::Kind;
     let bins=out.matrices[Kind::Bin as usize].len();
@@ -591,7 +606,7 @@ pub(crate) fn prepare(
     let drinking_bowls = fountains::prepare(&world, &out.spots, &out.matrices[Kind::DrinkingFountain as usize], &cancelled)?;
     let mut bins=Receipt {
         world,catalogue,inferred,tile,source_digest,metadata_hash:sha256(json),instances,mapped,
-        grates,work:out.work,staging_bytes,rubbish:Vec::new(),drinking_bowls,
+        grates,work:out.work,staging_bytes,rubbish:Vec::new(),props,drinking_bowls,
     };
     let seats=crate::native_benches::stamp(&bins,[x0,y0,x1,y1],benches,&out.spots)?;
     bins.rubbish=rubbish::prepare(&bins.world,&seats,&out.spots,&cancelled)?;

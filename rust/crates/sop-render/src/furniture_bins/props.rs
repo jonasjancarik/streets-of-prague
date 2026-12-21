@@ -1,0 +1,157 @@
+//! Street furniture with its own mesh bank and printed sheets (assets/street-props and
+//! assets/street-ads): citylights, advertising columns, billboards and shelter posters.
+//! It shares the bins' pose buffer, layouts and camera transaction; one draw per model
+//! and level of detail.
+use super::*;
+use sop_world::{
+    furniture_placement::Kind,
+    native_bins::street_props::{BYTES, MESHES},
+};
+use wgpu::util::DeviceExt;
+
+const SOURCE: &[u8; BYTES] = include_bytes!("../../../../assets/street-props.bin");
+/// Two 2048 px sheets, with their mips.
+pub(super) const TEXTURES: u64 = 2 * 22_369_620;
+pub(super) const BUFFER: u64 = BYTES as u64;
+/// Surveyed kinds that these models replace.
+pub(super) fn replaces(kind: Kind) -> bool {
+    use Kind::*;
+    matches!(kind, AdvertisingColumn | Billboard | DoubleBillboard | LitBillboard | LitDoubleBillboard | StreetProp)
+}
+pub(super) struct Bank {
+    vertices: wgpu::Buffer,
+    sheets: [wgpu::Texture; 2],
+    bind: wgpu::BindGroup,
+}
+impl Bank {
+    pub(super) fn upload(
+        renderer: &Renderer,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        street: &street::Bank,
+    ) -> Result<Self> {
+        let upload = |src: &[u8]| -> Result<wgpu::Texture> {
+            let pixels = image::load_from_memory_with_format(src, image::ImageFormat::WebP)?.into_rgba8();
+            ensure!(pixels.dimensions() == (2048, 2048), "street advertisement sheet");
+            Ok(renderer
+                .picture(pixels.as_raw(), [2048, 2048], true)?
+                .prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb))
+        };
+        let sheets = [
+            upload(include_bytes!("../../../../assets/street-ads-a.webp"))?,
+            upload(include_bytes!("../../../../assets/street-ads-b.webp"))?,
+        ];
+        let bind = street.bind_sheets(renderer, layout, sampler, &sheets[0], &sheets[1]);
+        let vertices = renderer.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("street props"),
+            contents: SOURCE,
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        Ok(Self { vertices, sheets, bind })
+    }
+    pub(super) fn texture_bytes(&self) -> u64 {
+        self.sheets.iter().map(crate::texture_resolution::rgba_texture_bytes).sum()
+    }
+}
+/// What this frame draws: a run of poses for every model and level of detail.
+#[derive(Default)]
+pub(super) struct Visible {
+    first: u32,
+    counts: [[u32; 2]; MESHES.len()],
+    sorted: Vec<(u8, [f32; 16])>,
+}
+impl Visible {
+    pub(super) fn new() -> Self {
+        Self { sorted: Vec::with_capacity(paving::CAPACITY), ..Default::default() }
+    }
+    pub(super) fn bytes(&self) -> usize {
+        self.sorted.capacity() * size_of::<(u8, [f32; 16])>()
+    }
+}
+impl Frame {
+    pub(super) fn prepare_props(&mut self, camera: &CameraUniform, seconds: f64, status: &mut Status) {
+        let clip = glam::Mat4::from_cols_array_2d(&camera.view_projection);
+        let eye = glam::Vec3::from_slice(&camera.eye);
+        self.props.sorted.clear();
+        self.props.counts = Default::default();
+        self.props.first = (MAX_INSTANCES + self.paving.len()) as u32;
+        let room = paving::CAPACITY - self.paving.len();
+        for pin in &self.next_pins {
+            for p in pin.receipt.props() {
+                let mesh = &MESHES[p.model as usize];
+                let away = eye.distance(glam::Vec3::from_slice(&p.matrix[12..15]));
+                if (status.street && away > mesh.reach)
+                    || self.props.sorted.len() >= room
+                    || !crate::city_cars::visible(mesh.bounds, clip * glam::Mat4::from_cols_array(&p.matrix))
+                {
+                    continue;
+                }
+                let plain = usize::from(!status.street || away > mesh.near);
+                let mut m = p.matrix;
+                // The unused affine row carries the design and the screens' clock.
+                m[3] = f32::from(p.design);
+                m[7] = seconds.rem_euclid(9. * 15.) as f32;
+                self.props.counts[p.model as usize][plain] += 1;
+                self.props.sorted.push((p.model as u8 * 2 + plain as u8, m));
+            }
+        }
+        self.props.sorted.sort_unstable_by_key(|p| p.0);
+        self.paving.extend(self.props.sorted.iter().map(|p| p.1));
+        status.props_visible = self.props.sorted.len() as u32;
+    }
+}
+impl ReadyBins {
+    pub(super) fn draw_props<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats, shadow: bool) {
+        if self.frame.status.props_visible == 0 {
+            return;
+        }
+        let pipeline = &self.pipelines[2];
+        if shadow {
+            p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(pipeline));
+        } else {
+            p.set_pipeline(pipeline);
+        }
+        p.set_bind_group(1, &self.pose_bind, &[]);
+        p.set_bind_group(2, &self.props_bank.bind, &[]);
+        p.set_vertex_buffer(0, self.props_bank.vertices.slice(..));
+        let mut base = self.frame.props.first;
+        for (mesh, counts) in MESHES.iter().zip(self.frame.props.counts) {
+            for ([start, count], instances) in mesh.ranges.into_iter().zip(counts) {
+                if instances == 0 {
+                    continue;
+                }
+                p.draw(start..start + count, base..base + instances);
+                base += instances;
+                stats.actor_draws += 1;
+                stats.furniture_bin_draws += 1;
+                stats.furniture_bin_instances += u64::from(instances);
+                stats.triangles += u64::from(count / 3) * u64::from(instances);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_model_is_finite_within_its_bounds_and_names_a_print_or_a_material() {
+        let mut at = 0;
+        for mesh in &MESHES {
+            assert!(mesh.near <= mesh.reach);
+            for [start, count] in mesh.ranges {
+                assert_eq!(start, at);
+                assert!(count > 0 && count % 3 == 0);
+                at += count;
+                for v in SOURCE[start as usize * 44..(start + count) as usize * 44].chunks_exact(44) {
+                    let f: Vec<f32> = v.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+                    assert!(f.iter().all(|v| v.is_finite()));
+                    assert!((0..3).all(|k| (mesh.bounds[0][k]..=mesh.bounds[1][k]).contains(&f[k])));
+                    assert!((f[3] * f[3] + f[4] * f[4] + f[5] * f[5] - 1.).abs() < 0.01);
+                    assert!((-12. ..140.).contains(&f[9]) && (0. ..=1.01).contains(&f[10]));
+                }
+            }
+        }
+        assert_eq!(at as usize * 44, BYTES);
+    }
+}

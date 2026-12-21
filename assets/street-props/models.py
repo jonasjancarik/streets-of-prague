@@ -1,0 +1,519 @@
+"""The street props themselves. Each function fills a kit.Mesh; REGISTRY orders them for the game."""
+import math, random
+from kit import *
+
+# Slots: 0-9 portrait posters lit from behind, 10-14 landscape, 15-19 landscape lit by its
+# lamps, 20-39 small notices, 40-49 stickers, 50-59 a digital screen, 60-69 pasted portraits.
+CASE, DARK, STEEL, ZINC, CONCRETE = 0x4A504E, 0x2A2D2D, 0x8D9292, 0x9DA3A3, 0x8B877E
+
+
+def citylight(m, far=False):
+    """A freestanding backlit case with a 1.18 x 1.75 m poster on either face."""
+    w, y0, y1, d = 0.69, 0.62, 2.66, 0.105
+    if far:
+        m.box((-w, y0, -d), (w, y1, d), CASE)
+        m.box((-0.44, 0, -0.07), (0.44, y0, 0.07), DARK)
+    else:
+        m.box((-0.5, 0, -0.16), (0.5, 0.045, 0.16), DARK, METAL, 0.6, bevel=0.012)
+        m.box((-0.44, 0.045, -0.075), (0.44, y0, 0.075), DARK, param=0.45, bevel=0.02)
+        for x in (-0.3, 0.3):
+            for z in (0.0755, -0.079):
+                m.box((x - 0.012, 0.16, z), (x + 0.012, 0.5, z + 0.0035), 0x1C1E1E)
+        out = []  # the outline from the bottom right corner, anticlockwise
+        for sx, top, a0 in ((1, 0, -90), (1, 1, 0), (-1, 1, 90), (-1, 0, 180)):
+            q = 0.09 if top else 0.03
+            for k in range(6):
+                a = math.radians(a0 + 18 * k)
+                out.append((sx * (w - q) + q * math.cos(a), (y1 - q if top else y0 + q) + q * math.sin(a), math.cos(a), math.sin(a)))
+        n = len(out)
+        for i in range(n):
+            a, b = out[i], out[(i + 1) % n]
+            m.poly([(a[0], a[1], d), (a[0], a[1], -d), (b[0], b[1], -d), (b[0], b[1], d)], CASE, param=0.42, normals=[(a[2], a[3], 0)] * 2 + [(b[2], b[3], 0)] * 2)
+        gx, g0, g1 = 0.618, 0.735, 2.545
+        ring = [(gx, g0), (gx, g1), (-gx, g1), (-gx, g0)]
+        for s in (1, -1):
+            m.move(turn=rot("y", 0 if s > 0 else math.pi))
+            for i, hole in enumerate(ring):  # bezel, reveal, dark mask, lock
+                q = [(p[0], p[1], d) for p in out[6 * i:6 * i + 6]]
+                nxt, corner = out[(6 * i + 6) % n], ring[(i + 1) % 4]
+                m.poly([(*hole, d), *q], CASE, param=0.42)
+                m.poly([(*hole, d), q[-1], (nxt[0], nxt[1], d), (*corner, d)], CASE, param=0.42)
+                m.poly([(*hole, d), (*corner, d), (*corner, d - 0.012), (*hole, d - 0.012)], DARK)
+            z = d - 0.012
+            for x0, a0, x1, b1 in ((-gx, g0, gx, 0.765), (-gx, 2.515, gx, g1), (-gx, 0.765, -0.592, 2.515), (0.592, 0.765, gx, 2.515)):
+                m.poly([(x0, a0, z), (x1, a0, z), (x1, b1, z), (x0, b1, z)], 0x17191A, GLASS, 0.2)
+            m.box((-0.055, 0.665, d), (0.055, 0.7, d + 0.004), 0x23282A)
+        m.move()
+    for i, s in enumerate((1, -1)):
+        z = (d - 0.012 if not far else d + 0.003) * s
+        m.sheet(i, (-0.592 * s, 0.765, z), (0.592 * s, 0.765, z), (0.592 * s, 2.515, z), (-0.592 * s, 2.515, z))
+
+
+def digital(m, far=False):
+    """A slim LED totem: black glass from edge to edge and a cooling grille in the foot."""
+    w, d, h = 0.64, 0.085, 2.72
+    glass = 0x0B0C0D
+    if far:
+        m.box((-w, 0, -d), (w, h, d), glass, GLASS, 0.1)
+    else:
+        m.box((-w, 0, -d), (w, h, d), 0x1B1D1E, METAL, 0.35, bevel=0.012, skip="+z-z")
+        for s in (0, math.pi):
+            m.move(turn=rot("y", s))
+            m.poly([(-w + 0.012, 0.52, d), (w - 0.012, 0.52, d), (w - 0.012, h - 0.012, d), (-w + 0.012, h - 0.012, d)], glass, GLASS, 0.1)
+            m.poly([(-w + 0.012, 0.012, d), (w - 0.012, 0.012, d), (w - 0.012, 0.52, d), (-w + 0.012, 0.52, d)], 0x25282A, METAL, 0.5)
+            for k in range(9):
+                y, z = 0.11 + 0.036 * k, d + 0.002
+                m.poly([(-0.46, y, z), (0.46, y, z), (0.46, y + 0.016, z), (-0.46, y + 0.016, z)], 0x050505)
+        m.move()
+    for i, s in enumerate((1, -1)):
+        z = (d + 0.0025) * s
+        m.sheet(50 + i, (-0.585 * s, 0.76, z), (0.585 * s, 0.76, z), (0.585 * s, 2.49, z), (-0.585 * s, 2.49, z))
+
+
+def column(m, far=False):
+    """The glazed advertising column of the 2000s: three curved bays, two posters in each."""
+    body, light = 0x6E716C, 0x85887F
+    sides = 12 if far else 36
+    if far:
+        m.lathe([(0.66, 0), (0.66, 0.24), (0.61, 0.26), (0.61, 3.4), (0.67, 3.43), (0.67, 3.66), (0.4, 3.7), (0, 3.71)], body, sides)
+    else:
+        m.lathe([(0.60, 0), (0.60, 0.035), (0.665, 0.05), (0.665, 0.2), (0.655, 0.225), (0.62, 0.235), (0.62, 3.40)], body, sides, param=0.42)
+        m.lathe([(0.62, 3.40), (0.662, 3.41), (0.672, 3.43), (0.672, 3.62), (0.655, 3.655), (0.55, 3.675), (0.3, 3.70), (0, 3.705)], light, sides, param=0.42)
+        m.lathe([(0.674, 3.515), (0.676, 3.52), (0.676, 3.535), (0.674, 3.54)], 0x33363A, sides)
+    half = math.radians(51.5)
+    for bay in range(3):
+        c = math.tau * bay / 3
+        for k in range(2):
+            m.patch(3 * k + bay, 0.632, c, 0.33 + k * 1.52, 0.632 * half * 2 - 0.05, 1.50, steps=4 if far else 10)
+        if far:
+            continue
+        for a in (c - half, c + half):  # the curved pane's frame
+            m.move(turn=rot("y", a))
+            m.box((-0.014, 0.235, 0.61), (0.014, 3.4, 0.652), light, METAL, 0.45, skip="-z")
+        m.move()
+        m.lathe([(0.643, 0.235), (0.643, 0.33)], 0x232626, 10, GLASS, 0.2, arc=(c - half, c + half))
+        m.lathe([(0.643, 3.35), (0.643, 3.4)], 0x232626, 10, GLASS, 0.2, arc=(c - half, c + half))
+        m.lathe([(0.637, 1.83), (0.637, 1.85)], 0x232626, 10, GLASS, 0.2, arc=(c - half, c + half))
+        a = c + math.pi / 3
+        for y in (0.6, 2.9):  # locks on the mullion
+            m.move((0.619 * math.sin(a), y, 0.619 * math.cos(a)), rot("y", a))
+            m.box((-0.018, -0.018, 0), (0.018, 0.018, 0.006), 0xA9ADA9, METAL, 0.3)
+        m.move()
+
+
+def pasted(m, seed, dome, far=False):
+    """A plastered cylinder with years of posters on it, some torn, some fresh."""
+    R, H = 0.6, 3.05
+    r = random.Random(seed)
+    sides = 12 if far else 32
+    m.lathe([(0.66, 0), (0.66, 0.3), (0.64, 0.33), (0.6, 0.335)], 0x24463A if dome else 0x77736B, sides, PAINT if dome else STONE, 0.6 if dome else 0.9)
+    m.lathe([(0.6, 0.335), (0.6, H)], 0xA39D8F, sides, STONE, 0.9)
+    if dome:  # the older pattern, with a cast green cornice and a bell roof
+        m.lathe([(0.6, H - 0.05), (0.64, H - 0.04), (0.65, H), (0.72, H + 0.05), (0.735, H + 0.09), (0.72, H + 0.12), (0.62, H + 0.15), (0.52, H + 0.22), (0.4, H + 0.34), (0.24, H + 0.44), (0.09, H + 0.49), (0.06, H + 0.52)], 0x24463A, sides, param=0.5, sharp=0.7)
+        m.lathe([(0.06, H + 0.52), (0.075, H + 0.55), (0.07, H + 0.6), (0.03, H + 0.64), (0, H + 0.65)], 0x24463A, 6 if far else 12, param=0.5, sharp=0.9)
+    else:
+        m.lathe([(0.6, H - 0.04), (0.665, H - 0.03), (0.672, H + 0.02), (0.62, H + 0.055), (0.0, H + 0.2)], 0x5C625F, sides, METAL, 0.55)
+    lift = 0.03 if far else 0.0  # the coarse cylinder's flats would bury a print
+    layer = 0.0
+    for _ in range(44):  # torn remains and blanked-out sheets under the current ones
+        layer += 0.00012
+        w, h = r.uniform(0.18, 0.8), r.uniform(0.12, 0.7)
+        args = r.uniform(0, math.tau), r.uniform(0.36, H - 0.1 - h), w, h, r.choice([0xD8D2C2, 0xC9C1AC, 0xE6E2D8, 0xB9AE97, 0x9DB0B4, 0xC9A79A, 0xE0D49A]), 4, r.uniform(-0.05, 0.05), PAPER, 0.9
+        if not far:
+            m.patch(None, R + 0.0032 + layer, *args)
+    a, slot = 0.0, 0
+    while a + 0.585 / R < math.tau - 0.02:  # a course of B1 posters, then notices wherever they fit
+        w = 0.585
+        layer += 0.0002
+        m.patch(60 + slot % 9, R + 0.004 + lift + layer, a + w / R / 2, 1.42 + r.uniform(-0.05, 0.05), w, 0.865, steps=2 if far else 6, tilt=r.uniform(-0.012, 0.012), colour=r.choice([0xFFFFFF, 0xF6F2EA, 0xEDE9E0]))
+        a += w / R + r.uniform(0.005, 0.06)
+        slot += 1
+    order = r.sample(range(12), 12)
+    for y in (0.38, 0.72, 2.34):
+        a = r.uniform(0, 0.8)
+        end = a + math.tau - 0.75
+        while a < end:
+            if r.random() < (0.92 if y > 1 else 0.72):
+                layer += 0.0002
+                w = r.choice([0.42, 0.42, 0.36])
+                order.append(order.pop(0))
+                m.patch(20 + order[0], R + 0.006 + lift + layer, a + w / R / 2, y + r.uniform(-0.03, 0.07), w, w * 1.412, steps=2 if far else 4, tilt=r.uniform(-0.05, 0.05), colour=r.choice([0xFFFFFF, 0xF3EDDF, 0xE4DED0]))
+            a += r.uniform(0.72, 0.86)
+
+
+def board(m, faces, lit, far=False, wall=False):
+    """A 5.1 x 2.4 m billboard on one stout post, or fixed flat to a wall."""
+    frame, W, H = 0x2F6B3C, 2.55, 1.2
+    y = 0.0 if wall else 3.98
+    back = 0.0 if wall else (0.2 if faces == 1 else -0.3)
+    front = 0.14 if wall else 0.3
+    m.move((0, y, 0))
+    if far:
+        m.box((-W - 0.07, -H - 0.07, back), (W + 0.07, H + 0.07, front), frame)
+    else:
+        for x0, y0, x1, y1 in ((-W - 0.08, H, W + 0.08, H + 0.08), (-W - 0.08, -H - 0.08, W + 0.08, -H), (-W - 0.08, -H, -W, H), (W, -H, W + 0.08, H)):
+            m.box((x0, y0, back - (0.022 if faces == 2 else 0)), (x1, y1, front + 0.022), frame, param=0.4, bevel=0.008)
+        if faces == 1 and not wall:  # sheet back, rails and ribs
+            m.poly([(W, -H, 0.25), (-W, -H, 0.25), (-W, H, 0.25), (W, H, 0.25)], 0x9A9C97, METAL, 0.6)
+            for k in range(1, 4):
+                q = -H + 0.6 * k
+                m.box((-W, q - 0.035, 0.17), (W, q + 0.035, 0.25), ZINC, METAL, 0.5)
+            for k in range(1, 5):
+                x = -W + W * 2 * k / 5
+                m.box((x - 0.012, -H, 0.24), (x + 0.012, H, 0.252), 0x868983, METAL, 0.6)
+    for i in range(faces):
+        s = 1 if i == 0 else -1
+        z = (front + (0.004 if far else 0)) * s
+        m.sheet((15 if lit else 10) + i, (-W * s, -H, z), (W * s, -H, z), (W * s, H, z), (-W * s, H, z))
+    if lit:
+        for i in range(faces):
+            s = 1 if i == 0 else -1
+            for x in (-1.7, 0, 1.7):
+                z = front * s
+                m.move((0, y, 0))
+                if not far:
+                    m.tube([(x, H + 0.05, z * 0.4), (x, H + 0.17, z * 0.7), (x, H + 0.2, z + 0.62 * s), (x, H + 0.15, z + 0.78 * s)], 0.016, 0x5D6260, 6)
+                m.move((x, y + H + 0.12, z + 0.86 * s), rot("x", 0.75 * s))
+                m.box((-0.17, -0.035, -0.09), (0.17, 0.035, 0.09), 0x303435, METAL, 0.45, bevel=0 if far else 0.01)
+                m.poly([(-0.15, -0.0365, -0.07), (0.15, -0.0365, -0.07), (0.15, -0.0365, 0.07), (-0.15, -0.0365, 0.07)], 0xFFF4DE, LAMP, 1.0)
+    m.move()
+    if wall:
+        return
+    top = y + (0.75 if faces == 1 else -H)
+    if far:
+        m.box((-0.15, 0, -0.15), (0.15, top, 0.15), STEEL, METAL, 0.6)
+        return
+    # A rolled tube on a bolted plate, stiffened by gussets, in a concrete foot.
+    m.lathe([(0.165, 0.1), (0.165, top), (0, top + 0.01)], STEEL, 20, METAL, 0.6)
+    m.box((-0.29, 0.08, -0.29), (0.29, 0.105, 0.29), STEEL, METAL, 0.6)
+    m.box((-0.42, -0.2, -0.38), (0.42, 0.08, 0.38), CONCRETE, STONE, 0.9, bevel=0.025)
+    for k in range(4):
+        m.move(turn=rot("y", math.pi / 2 * k))
+        for s in (-0.006, 0.006):
+            q = [(s, 0.105, 0.16), (s, 0.105, 0.27), (s, 0.3, 0.16)]
+            m.poly(q if s < 0 else q[::-1], STEEL, METAL, 0.6)
+        m.box((0.2, 0.105, 0.2), (0.24, 0.135, 0.24), ZINC, METAL, 0.4)
+    m.move()
+    if faces == 1:
+        for h in (-0.62, 0.0, 0.62):  # brackets from the post to the rails
+            m.box((-0.26, y + h - 0.05, 0.1), (0.26, y + h + 0.05, 0.18), STEEL, METAL, 0.6)
+    else:
+        m.box((-1.3, top - 0.16, -0.12), (1.3, top - 0.08, 0.12), STEEL, METAL, 0.6)
+
+
+def print_plane(m, far=False):
+    """One portrait print of unit size, scaled by its instance to a shelter's light box."""
+    m.sheet(0, (-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0))
+
+
+def scooter(m, far=False, fallen=False):
+    """A shared scooter of the invented operator Jede, on its stand or knocked over."""
+    body, dark, teal = 0xE8EAE6, 0x23272A, 0x17A398
+    lean = rot("x", 1.43) @ rot("y", 0.0) if fallen else rot("x", -0.13)
+    m.move((0, 0.075 if fallen else 0.012, 0), lean)
+    top, foot = (-0.47, 1.14), (-0.62, 0.2)  # the stem leans back towards the rider
+    if far:
+        m.box((-0.5, 0.1, -0.08), (0.42, 0.17, 0.08), dark)
+        m.box((-0.62, 0.15, -0.03), (-0.55, 0.6, 0.03), teal)
+        m.box((-0.56, 0.6, -0.03), (-0.49, 1.14, 0.03), body)
+        m.box((-0.5, 1.11, -0.24), (-0.45, 1.16, 0.24), dark)
+        for x in (-0.66, 0.5):
+            m.box((x - 0.1, 0.0, -0.025), (x + 0.1, 0.2, 0.025), dark)
+        m.move()
+        return
+    for x in (-0.66, 0.5):  # tyre, hub
+        for z0, z1, r, c in ((-0.024, 0.024, 0.112, 0x181A1B), (-0.032, 0.032, 0.062, 0x8E9494)):
+            at = m.at
+            m.at = (at[0] @ rot("x", math.pi / 2), at[1] + at[0] @ np.array((x, 0.112, 0)))
+            edge = 0.012 if r > 0.1 else 0.004
+            m.lathe([(0, z0), (r - edge, z0), (r, z0 + edge), (r, z1 - edge), (r - edge, z1), (0, z1)], c, 18, PLASTIC if r > 0.1 else METAL, 0.7 if r > 0.1 else 0.35, sharp=0.9)
+            m.at = at
+    m.box((-0.46, 0.105, -0.085), (0.36, 0.165, 0.085), dark, PLASTIC, 0.6, bevel=0.018)
+    m.box((-0.42, 0.166, -0.068), (0.32, 0.169, 0.068), 0x34393B, PLASTIC, 0.9)
+    m.box((-0.44, 0.118, 0.0855), (0.34, 0.15, 0.0875), teal)
+    m.box((-0.44, 0.118, -0.0875), (0.34, 0.15, -0.0855), teal)
+    m.tube([(0.3, 0.14, 0.05), (0.5, 0.112, 0.045)], 0.014, dark, 6, METAL, 0.5)
+    m.tube([(0.3, 0.14, -0.05), (0.5, 0.112, -0.045)], 0.014, dark, 6, METAL, 0.5)
+    fender = [(0.5 + 0.135 * math.cos(a), 0.112 + 0.135 * math.sin(a)) for a in (0.1, 0.6, 1.1, 1.6, 2.1, 2.5)]
+    for (x0, y0), (x1, y1) in zip(fender, fender[1:]):
+        q = [(x0, y0, 0.035), (x1, y1, 0.035), (x1, y1, -0.035), (x0, y0, -0.035)]
+        m.poly(q[::-1], dark, PLASTIC, 0.5)
+        m.poly(q, dark, PLASTIC, 0.5)
+    m.box((0.632, 0.13, -0.022), (0.642, 0.165, 0.022), 0xB3201B, LAMP, 0.5)
+    for z in (-0.036, 0.036):  # fork
+        m.tube([(-0.66, 0.112, z), (-0.625, 0.26, z)], 0.011, dark, 6, METAL, 0.5)
+    m.tube([(-0.44, 0.14, 0), (-0.58, 0.2, 0), (-0.635, 0.3, 0)], [0.045, 0.045, 0.034], dark, 8, PLASTIC, 0.6)
+    m.tube([(-0.625, 0.24, 0), (-0.565, 0.62, 0)], 0.032, teal, 12, PAINT, 0.35)
+    m.tube([(-0.565, 0.62, 0), (-0.482, 1.13, 0)], 0.026, body, 12, PAINT, 0.35)
+    m.box((-0.53, 0.86, -0.05), (-0.44, 1.02, 0.05), dark, PLASTIC, 0.5, bevel=0.012)
+    m.tube([(-0.47, 1.15, -0.23), (-0.49, 1.14, -0.1), (-0.49, 1.14, 0.1), (-0.47, 1.15, 0.23)], 0.013, dark, 8)
+    for s in (-1, 1):
+        m.tube([(-0.476, 1.147, s * 0.13), (-0.468, 1.151, s * 0.235)], 0.018, 0x141617, 8, PLASTIC, 0.8)
+        m.tube([(-0.5, 1.135, s * 0.11), (-0.535, 1.115, s * 0.2)], 0.006, 0x9AA0A0, 5)
+    m.box((-0.53, 1.13, -0.045), (-0.47, 1.17, 0.045), dark, PLASTIC, 0.3, bevel=0.01)
+    m.box((-0.548, 1.02, -0.022), (-0.528, 1.055, 0.022), 0xF2F6F5, LAMP, 0.4)
+    m.tube([(-0.51, 1.12, 0.04), (-0.58, 0.95, 0.05), (-0.62, 0.6, 0.045), (-0.63, 0.35, 0.03)], 0.004, 0x101112, 4)
+    m.tube([(-0.08, 0.105, 0.05), (0.02, 0.0, 0.17)], 0.009, 0x8E9494, 6)  # stand
+    m.move()
+
+
+def wheelie(m, far=False):
+    """A 240-litre household bin. TINT takes its colour from the instance."""
+    b, t, H = (0.225, 0.25), (0.285, 0.34), 0.99
+    corner = lambda k, x, z: [(-x, k, -z), (-x, k, z), (x, k, z), (x, k, -z)]
+    lo, hi = corner(0.05, *b), corner(H, *t)
+    for i in range(4):
+        j = (i + 1) % 4
+        m.poly([lo[i], lo[j], hi[j], hi[i]], 0xFFFFFF, TINT, 0.6)
+    m.poly(lo[::-1], 0x777777, TINT, 0.7)
+    m.box((-0.3, H - 0.055, -0.355), (0.3, H, 0.355), 0xE8E8E8, TINT, 0.6, bevel=0 if far else 0.012)
+    lid = [(-0.36, H + 0.045), (-0.2, H + 0.085), (0.1, H + 0.085), (0.32, H + 0.05), (0.385, H - 0.02)]
+    for (z0, y0), (z1, y1) in zip(lid, lid[1:]):
+        m.poly([(-0.305, y0, z0), (-0.305, y1, z1), (0.305, y1, z1), (0.305, y0, z0)], 0xFFFFFF, TINT, 0.5)
+    for s in (-1, 1):
+        q = [(s * 0.305, y, z) for z, y in lid] + [(s * 0.305, H - 0.01, -0.36)]
+        m.poly(q if s < 0 else q[::-1], 0xE0E0E0, TINT, 0.55)
+    if far:
+        m.box((-0.27, 0, -0.34), (0.27, 0.2, -0.2), 0x17191A)
+        return
+    m.box((-0.25, 0.3, 0.262), (0.25, 0.33, 0.29), 0xDDDDDD, TINT, 0.6, bevel=0.008)
+    for x in (-0.13, 0.13):  # moulded ribs
+        m.poly([(x - 0.012, 0.36, 0.292), (x + 0.012, 0.36, 0.292), (x + 0.012, 0.9, 0.342), (x - 0.012, 0.9, 0.342)], 0xC8C8C8, TINT, 0.6)
+    m.tube([(-0.24, H + 0.0, -0.36), (-0.24, H + 0.03, -0.42), (0.24, H + 0.03, -0.42), (0.24, H + 0.0, -0.36)], 0.016, 0xD0D0D0, 7, TINT, 0.6)
+    m.tube([(-0.29, 0.1, -0.24), (0.29, 0.1, -0.24)], 0.012, 0x777B7B, 6)
+    for s in (-1, 1):
+        at = m.at
+        m.at = (rot("z", math.pi / 2), np.array((s * 0.272, 0.1, -0.24)))
+        m.lathe([(0, -0.026), (0.088, -0.026), (0.1, -0.016), (0.1, 0.016), (0.088, 0.026), (0, 0.026)], 0x17191A, 16, PLASTIC, 0.8, sharp=0.9)
+        m.at = at
+    m.poly([(-0.06, 0.70, 0.3315), (0.06, 0.70, 0.3315), (0.06, 0.77, 0.338), (-0.06, 0.77, 0.338)], 0xE9E6DC, PAPER, 0.7)
+
+
+def barrier(m, x, z, turn, width=1.5, lamp=True, far=False):
+    """A roadworks fence: a striped board over a plain one on two rubber feet."""
+    base, off = rot("y", turn), np.array((x, 0, z))
+    m.at = (base, off)
+    w = width / 2
+    for y0, y1, mat, c in ((0.82, 1.07, STRIPE, 0xFFFFFF), (0.22, 0.34, STRIPE, 0xFFFFFF)):
+        m.box((-w, y0, -0.012), (w, y1, 0.012), c, mat, 0.6)
+    if far:
+        return m.move()
+    for s in (-1, 1):
+        q = s * (w - 0.16)
+        m.box((q - 0.02, 0.05, -0.034), (q + 0.02, 1.02, -0.013), ZINC, METAL, 0.4)
+        m.box((q - 0.1, 0, -0.38), (q + 0.1, 0.075, 0.38), 0x1F2122, PLASTIC, 0.9, bevel=0.012)
+    if lamp:
+        q = w - 0.16
+        m.box((q - 0.055, 1.07, -0.045), (q + 0.055, 1.12, 0.045), 0x2A2D2E, PLASTIC, 0.6)
+        m.at = (base @ rot("x", math.pi / 2), base @ np.array((q, 1.21, 0)) + off)
+        m.lathe([(0, -0.04), (0.075, -0.035), (0.09, -0.02), (0.09, 0.02), (0.075, 0.035), (0, 0.04)], 0xFF9A1F, 14, LAMP, 0.7, sharp=0.9)
+    m.move()
+
+
+def works(m, far=False):
+    """A hole in the pavement: sand bed, heap of setts, tools, and a fence round it."""
+    r = random.Random(5)
+    for x, z, a, w in ((0, 1.12, 0.03, 2.9), (0.05, -1.12, math.pi - 0.02, 2.9), (1.62, 0, math.pi / 2 + 0.05, 1.7), (-1.62, 0.04, -math.pi / 2, 1.7)):
+        barrier(m, x, z, a, w, lamp=abs(x) < 1, far=far)
+    sand = 0xA68A5F
+    n = 8 if far else 20
+    prof = [(0.72, 0.035), (0.62, 0.09), (0.42, 0.25), (0.2, 0.42), (0.0, 0.47)]
+    ring = lambda k, i: ((-0.78 + prof[i][0] * (1 + 0.12 * math.sin(3 * k * math.tau / n + i)) * math.cos(math.tau * k / n)), prof[i][1] * (1 + 0.1 * math.sin(2 * k * math.tau / n + 2 * i)), -0.22 - prof[i][0] * (0.9 + 0.1 * math.cos(5 * k * math.tau / n)) * math.sin(math.tau * k / n))
+    for i in range(len(prof) - 1):
+        for k in range(n):
+            m.poly([ring(k, i), ring(k + 1, i), ring(k + 1, i + 1), ring(k, i + 1)], sand, STONE, 1.0)
+    m.poly([(-1.4, 0.034, 0.85), (1.35, 0.034, 0.9), (1.4, 0.034, -0.9), (-1.45, 0.034, -0.85)], 0x8B7552, STONE, 1.0)
+    stones = [0x8D8F90, 0x6D7277, 0xA9A6A0, 0x595E63]
+    if far:
+        m.box((0.3, 0.03, -0.6), (1.05, 0.28, 0.2), 0x83868A, STONE, 0.9)
+        return
+    for _ in range(95):  # the heap of lifted setts
+        a, d = r.uniform(0, math.tau), abs(r.gauss(0, 0.3))
+        y = max(0.035, 0.36 * (1 - d / 0.62) + r.uniform(-0.03, 0.03))
+        if d > 0.75:
+            y = 0.035
+        s = r.uniform(0.045, 0.055)
+        m.move((0.66 + d * math.cos(a), y + s * 0.6, -0.25 + d * 0.9 * math.sin(a)), rot("y", r.uniform(0, 6)) @ rot("x", r.uniform(-0.6, 0.6)) @ rot("z", r.uniform(-0.6, 0.6)))
+        m.box((-s, -s, -s), (s, s, s), r.choice(stones), STONE, 0.9)
+    m.move()
+    for i in range(9):  # a corner already relaid
+        for j in range(4):
+            x, z = -1.3 + i * 0.112 + (j % 2) * 0.05, 0.42 + j * 0.112
+            m.box((x, 0.03, z), (x + 0.1, 0.075 + r.uniform(0, 0.008), z + 0.1), r.choice(stones), STONE, 0.9, skip="-y")
+    # A shovel left standing in the sand, a rubber mallet and a bucket.
+    m.tube([(-0.72, 0.36, -0.2), (-0.5, 1.28, -0.02)], 0.017, 0xB08A55, 8, WOOD, 0.7)
+    m.move((-0.72, 0.36, -0.2), rot("z", -0.23) @ rot("x", 0.19))
+    m.box((-0.12, -0.2, -0.006), (0.12, 0.06, 0.006), 0x5B6063, METAL, 0.45, bevel=0.004)
+    m.move((0.05, 0.034, 0.55))
+    m.lathe([(0.115, 0), (0.15, 0.27), (0.158, 0.275), (0.15, 0.285), (0.14, 0.27), (0.108, 0.02), (0, 0.02)], 0x23282B, 18, PLASTIC, 0.6)
+    m.move((-0.15, 0.06, 0.2), rot("y", 0.7))
+    m.box((-0.03, 0, -0.06), (0.03, 0.055, 0.06), 0x15181A, PLASTIC, 0.8, bevel=0.008)
+    m.tube([(0, 0.028, 0.05), (0, 0.028, 0.36)], 0.013, 0xB08A55, 6, WOOD, 0.7)
+    m.move()
+
+
+def cone(m, far=False):
+    m.box((-0.19, 0, -0.19), (0.19, 0.035, 0.19), 0x1E2021, PLASTIC, 0.8, bevel=0 if far else 0.01)
+    m.lathe([(0.135, 0.035), (0.107, 0.17), (0.083, 0.28), (0.062, 0.38), (0.042, 0.47), (0.03, 0.52), (0.0, 0.52)], [0xE4491A, 0xF2F0EA, 0xE4491A, 0xF2F0EA, 0xE4491A, 0xC23B12], 6 if far else 20, PLASTIC, 0.5)
+
+
+def skip(m, far=False):
+    """A builders' skip half full of plaster, brick and old boards."""
+    r, c = random.Random(3), 0xB7701E
+    A, B = [(-1.05, 0.12), (1.05, 0.12), (1.7, 1.12), (-1.7, 1.12)], 0.86
+    for s in (-1, 1):
+        q = [(x, y, s * B) for x, y in A]
+        m.poly(q if s > 0 else q[::-1], c, param=0.6)
+        q = [(x * 0.985, y, s * (B - 0.02)) for x, y in A]
+        m.poly(q[::-1] if s > 0 else q, 0x7C5526, param=0.8)
+    for (x0, y0), (x1, y1) in ((A[1], A[2]), (A[3], A[0]), (A[0], A[1])):
+        q = [(x0, y0, B), (x0, y0, -B), (x1, y1, -B), (x1, y1, B)]
+        m.poly(q, c, param=0.6)
+        m.poly(q[::-1], 0x7C5526, param=0.8)
+    rim = [(-1.72, 1.12, B + 0.02), (1.72, 1.12, B + 0.02), (1.72, 1.12, -B - 0.02), (-1.72, 1.12, -B - 0.02)]
+    n = 6 if far else 16
+    h = [[0.72 + 0.3 * math.exp(-((i / n - 0.45) ** 2 + (j / n - 0.5) ** 2) * 7) + r.uniform(-0.05, 0.05) for j in range(n + 1)] for i in range(n + 1)]
+    P = lambda i, j: ((i / n * 2 - 1) * 1.45, h[i][j], (j / n * 2 - 1) * (B - 0.02))
+    for i in range(n):
+        for j in range(n):
+            m.poly([P(i, j), P(i, j + 1), P(i + 1, j + 1), P(i + 1, j)], r.choice([0x9C9082, 0x8A7F73, 0xA79C8D, 0x9A6A50]), STONE, 1.0)
+    if far:
+        return
+    for a, b in zip(rim, rim[1:] + rim[:1]):
+        m.tube([a, b], 0.035, c, 6, PAINT, 0.6)
+    for x in (-0.7, 0.0, 0.7):
+        for s in (-1, 1):
+            m.box((x - 0.035, 0.14, s * B), (x + 0.035, 1.1, s * (B + 0.045)), c, param=0.6)
+    for s in (-1, 1):
+        for x in (-1.2, 1.2):  # lifting pins
+            m.tube([(x, 0.78, s * B), (x, 0.78, s * (B + 0.12))], 0.035, 0x4A4E50, 8)
+    for _ in range(42):
+        x, z = r.uniform(-1.25, 1.25), r.uniform(-0.7, 0.7)
+        i, j = int((x / 1.45 + 1) / 2 * n), int((z / (B - 0.02) + 1) / 2 * n)
+        m.move((x, h[i][j] + 0.02, z), rot("y", r.uniform(0, 6)) @ rot("x", r.uniform(-0.7, 0.7)) @ rot("z", r.uniform(-0.5, 0.5)))
+        if r.random() < 0.6:
+            m.box((-0.13, -0.035, -0.06), (0.13, 0.035, 0.06), r.choice([0x8E4A33, 0xA05B40, 0x7B4331, 0xB8AFA2]), STONE, 0.9)
+        else:
+            k = r.uniform(0.06, 0.13)
+            m.box((-k, -k * 0.5, -k * 0.8), (k, k * 0.5, k * 0.8), 0xB9B0A2, STONE, 0.9)
+    for k in range(5):
+        m.move((-0.5 + 0.22 * k, 0.98 + 0.05 * k, -0.1 + 0.12 * k), rot("y", 0.2 * k - 0.3) @ rot("z", 0.18 + 0.07 * k))
+        m.box((-1.0, -0.013, -0.06), (0.9, 0.013, 0.06), r.choice([0x8A6A45, 0x6F563A, 0xB9B4A6]), WOOD, 0.8)
+    m.move()
+
+
+TUBE, PLANK = 0xA7ADAD, 0xA08560
+
+
+def post(m, x, z, y0, y1, far, colour=TUBE):
+    if far:
+        m.box((x - 0.03, y0, z - 0.03), (x + 0.03, y1, z + 0.03), colour, METAL, 0.45, skip="-y+y")
+    else:
+        m.tube([(x, y0, z), (x, y1, z)], 0.025, colour, 7, METAL, 0.45, caps=False)
+
+
+def scaffold(m, braced, far=False):
+    """One bay and one lift of a frame scaffold: 2.5 m wide, 2 m high, the wall at z = 0."""
+    a, b = 0.36, 1.1
+    for x in (-1.25, 1.25):
+        for z in (a, b):
+            post(m, x, z, 0, 2.0, far)
+        if not far:
+            for y in (1.62, 1.92):
+                m.tube([(x, y, a), (x, y, b)], 0.02, TUBE, 5, METAL, 0.45, caps=False)
+    for y in (0.5, 1.0):
+        if far:
+            m.box((-1.25, y - 0.02, b - 0.02), (1.25, y + 0.02, b + 0.02), TUBE, METAL, 0.45, skip="-x+x")
+        else:
+            m.tube([(-1.25, y, b + 0.03), (1.25, y, b + 0.03)], 0.02, TUBE, 6, METAL, 0.45, caps=False)
+    m.box((-1.25, 0.0, b - 0.045), (1.25, 0.15, b - 0.015), PLANK, WOOD, 0.8, skip="" if far else "-y")
+    if far:
+        m.box((-1.25, 1.95, a), (1.25, 2.0, b), PLANK, WOOD, 0.8)
+    else:
+        for k in range(3):  # the deck of three boards, with hooks over the frame
+            z = a + 0.02 + 0.235 * k
+            m.box((-1.24, 1.95, z), (1.24, 1.995, z + 0.225), [0xA08560, 0x957A56, 0xAB916C][k], WOOD, 0.8)
+    if braced and not far:
+        m.tube([(-1.22, 0.05, b + 0.05), (1.22, 1.95, b + 0.05)], 0.02, TUBE, 6, METAL, 0.45)
+        for x in (-0.18, 0.18):  # a ladder up to the next deck
+            m.box((0.55 + x - 0.018, 0.02, 0.7), (0.55 + x + 0.018, 2.1, 0.735), 0xC4C9C8, METAL, 0.4)
+        for k in range(7):
+            m.box((0.38, 0.18 + 0.28 * k, 0.705), (0.72, 0.21 + 0.28 * k, 0.73), 0xC4C9C8, METAL, 0.4)
+
+
+def scaffold_base(m, far=False):
+    """The lowest lift: a boarded canopy that people walk under, 2.5 m to the first deck."""
+    a, b, c = 0.36, 1.1, 1.72
+    for x in (-1.25, 1.25):
+        for z, top in ((a, 2.5), (b, 2.5), (c, 2.95)):
+            post(m, x, z, 0, top, far)
+            if not far:
+                m.box((x - 0.15, 0, z - 0.11), (x + 0.15, 0.045, z + 0.11), PLANK, WOOD, 0.8)
+                m.box((x - 0.075, 0.045, z - 0.075), (x + 0.075, 0.053, z + 0.075), TUBE, METAL, 0.4)
+        for y0, y1, colour in ((0.3, 0.65, 0xC5281F), (0.65, 1.0, 0xF0EEE8), (1.0, 1.35, 0xC5281F), (1.35, 1.7, 0xF0EEE8)):
+            m.box((x - 0.038, y0, c - 0.038), (x + 0.038, y1, c + 0.038), colour, PLASTIC, 0.6, skip="-y+y" if y1 < 1.7 else "-y")
+        if not far:
+            for y in (2.1, 2.42):
+                m.tube([(x, y, a), (x, y, c)], 0.02, TUBE, 5, METAL, 0.45, caps=False)
+    # The canopy, tipped up over the pavement, and its fascia.
+    n = 1 if far else 6
+    lo, hi = np.array((0, 2.44, a)), np.array((0, 2.82, c + 0.16))
+    for k in range(n):
+        p, q = lo + (hi - lo) * k / n, lo + (hi - lo) * (k + 0.96) / n
+        w = 1.25
+        top = [(-w, p[1] + 0.03, p[2]), (-w, q[1] + 0.03, q[2]), (w, q[1] + 0.03, q[2]), (w, p[1] + 0.03, p[2])]
+        colour = [0xA08560, 0x8F7552, 0xAC9370, 0x9A805C][k % 4]
+        m.poly(top, colour, WOOD, 0.8)
+        m.poly([(x, y - 0.03, z) for x, y, z in top][::-1], colour, WOOD, 0.8)
+    m.box((-1.25, 2.72, c + 0.15), (1.25, 3.02, c + 0.18), 0x8A7150, WOOD, 0.8)
+    m.box((-1.25, 2.45, b - 0.02), (1.25, 2.5, b + 0.02), TUBE, METAL, 0.45)
+    if not far:
+        m.move((0, 2.36, 1.0))  # a bulkhead lamp under the boards
+        m.box((-0.11, 0, -0.05), (0.11, 0.07, 0.05), 0x2A2D2E, PLASTIC, 0.6)
+        m.box((-0.09, -0.03, -0.035), (0.09, 0, 0.035), 0xFFE2B0, LAMP, 1.0)
+        m.move()
+
+
+def scaffold_net(m, far=False):
+    """Debris netting laced to one bay and lift, slack between the ties."""
+    n, k = (2, 2) if far else (10, 8)
+    z = lambda x, y: 1.17 + 0.05 * math.sin(math.pi * (x / 2.5 + 0.5)) * math.sin(math.pi * y / 2) + 0.018 * math.sin(x * 9 + 2.2 * y) * math.sin(math.pi * y / 2)
+    P = lambda i, j: ((i / n - 0.5) * 2.5, j / k * 2.0)
+    N = lambda x, y: (-(z(x + 0.01, y) - z(x - 0.01, y)) / 0.02, -(z(x, y + 0.01) - z(x, y - 0.01)) / 0.02, 1)
+    for i in range(n):
+        for j in range(k):
+            q = [P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)]
+            m.poly([(x, y, z(x, y)) for x, y in q], 0xFFFFFF, NET, 0.9, normals=[N(x, y) for x, y in q])
+            m.poly([(x, y, z(x, y) - 0.004) for x, y in q][::-1], 0x9A9A9A, NET, 0.9, normals=[tuple(-v for v in N(x, y)) for x, y in q][::-1])
+
+
+def banner(m, far=False):
+    """A landscape print of unit size, for sheets hung on scaffolds and gables."""
+    m.sheet(10, (-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0))
+
+
+# name, builder, how far away the full model is drawn, how far the plain one, occlusion
+REGISTRY = [
+    ("Citylight", citylight, 45, 420, True),
+    ("DigitalCitylight", digital, 45, 420, True),
+    ("GlazedColumn", column, 45, 420, True),
+    ("PastedColumn", lambda m, far=False: pasted(m, 11, True, far), 45, 420, True),
+    ("PastedColumnOld", lambda m, far=False: pasted(m, 29, False, far), 45, 420, True),
+    ("Billboard", lambda m, far=False: board(m, 1, False, far), 70, 900, True),
+    ("DoubleBillboard", lambda m, far=False: board(m, 2, False, far), 70, 900, True),
+    ("LitBillboard", lambda m, far=False: board(m, 1, True, far), 70, 900, True),
+    ("LitDoubleBillboard", lambda m, far=False: board(m, 2, True, far), 70, 900, True),
+    ("Hoarding", lambda m, far=False: board(m, 1, True, far, True), 70, 900, False),
+    ("Print", print_plane, 420, 420, False),
+    ("Scooter", scooter, 28, 160, True),
+    ("FallenScooter", lambda m, far=False: scooter(m, far, True), 28, 160, True),
+    ("WheelieBin", wheelie, 30, 200, True),
+    ("PavingWorks", works, 40, 260, True),
+    ("Cone", cone, 25, 160, True),
+    ("Skip", skip, 40, 300, True),
+    ("ScaffoldBase", scaffold_base, 45, 700, False),
+    ("Scaffold", lambda m, far=False: scaffold(m, False, far), 40, 700, False),
+    ("ScaffoldBraced", lambda m, far=False: scaffold(m, True, far), 40, 700, False),
+    ("ScaffoldNet", scaffold_net, 45, 700, False),
+    ("Banner", banner, 700, 700, False),
+]
