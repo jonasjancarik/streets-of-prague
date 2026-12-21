@@ -28,7 +28,7 @@ impl LightingUniform {
             sun_direction: v(s.sun_direction),
             sun_radiance: v(s.sun_radiance),
             hemi_sky: v(s.hemi_sky),
-            hemi_ground: v(s.ground_light()),
+            hemi_ground: v(s.hemi_ground),
             sky_ref: [s.sky_ref[0] as f32,s.sky_ref[1] as f32,s.sky_ref[2] as f32,s.hour as f32],
             street_ref: v(s.street_ref),
             cloud: [

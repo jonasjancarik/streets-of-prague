@@ -86,16 +86,6 @@ pub struct SourceLightingSnapshot {
     pub dark: f64,
     pub windows: f64,
 }
-/// Share of the sun reaching the street that pale paving sends back up: a quarter
-/// is reflected, and about a quarter of what a wall or an eave looks down on is sunlit.
-const PAVING: [f64; 3] = [0.064, 0.060, 0.054];
-impl SourceLightingSnapshot {
-    /// Light from below: the source's ground colour and the sunlit paving's bounce.
-    pub fn ground_light(&self) -> [f64; 3] {
-        let high = self.sun_direction[1].max(0.);
-        std::array::from_fn(|i| self.hemi_ground[i] + self.sun_radiance[i] * high * PAVING[i])
-    }
-}
 #[derive(Clone, Copy)]
 struct Mood {
     deg: f64,
