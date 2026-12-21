@@ -4,6 +4,53 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R79 live Wilsonova input
+
+Local R79 Windows preview with R8/R11 content. road79.mjs uses the game
+lock, a fresh copy of the station save, High at 1920×1080 with immediate
+DX12 presentation and normal mixer. No scripted Step commands. Send
+continuous controls through Input and sample Status for pursuit roughly
+every 12 physics steps. The engine advances itself at its normal rate.
+Input is refreshed during holds. The existing opt-in live resume profiler
+keeps only throttle, steering and handbrake across pad polling while
+driving for under 750 ms. Clear on focus loss or input reset. No new
+input path is enabled for ordinary launches. The test still incurs
+local status calls and diagnostic logging.
+
+Keep realtime79off (R78 pad polling cleared inputs before movement)
+and live79off (boarding rejected during city preparation). road79.mjs
+retries just that preparation error at most 100 times, 100 ms apart.
+Use the R78 flags with SOP_ADAPTIVE_PEOPLE=0/1 and no other changes.
+Local scripts and receipts are in r2-check. window79.mjs joins the
+existing parking breakdown to physics steps after merging through the
+final brake. prefix79.mjs ends at the first car sample with y ≥ 2790.
+The startup span array reached 4096 on the control. Use frame and
+placement records for these figures, not a reconstruction of every
+worker from startup spans.
+
+road79off completed 959.88 m in 104.346 s. 9048 drive frames, p50/95/99
+7.16/27.61/39.41 ms, worst 86.65 ms, 15 over 50 and zero over 100.
+Fixed steps were held 36.807 s, including 23.028 s overlapping people
+requests. Step 2072 remained held across 331 frames for 2.349 s. A
+retry for the pedestrian search overlapped 60_67, 61_66 and 61_67.
+road79on failed the distance check at 452.59 m. The car took more
+damage and stopped. No cause established. Do not compare full times.
+
+road79bon completed 959.55 m in 96.078 s. 6755 drive frames, p50/95/99
+10.68/30.62/99.95 ms, worst 272.65 ms, 160 over 50 and 67 over 100.
+Held 23.249 s including 7.366 s overlapping people. Worst hold 1.502 s.
+The redraws immediately preceding the 67 slow intervals spent 8407 ms in
+simulation out of 9037 ms of redraw work. Investigate individual fixed
+steps around 2414–2441. Only 14 of 68 slow intervals across the whole
+interactive log overlapped logged scatter choices by wall timestamp.
+Do not assign all simulation cost to relocation. Both full drives ended
+with zero failed, pending or required missing pages.
+
+The opening stretch to y ≥ 2790 took 31.416/30.321/27.917 s in run
+order with 2.660/2.524/0.158 s overlapping people. The spread between
+adaptive drives and different step counts preclude a stable speedup
+claim. Leave all experimental cache settings disabled by default.
+
 ## R76–78 driving and pedestrian support
 
 Fixed High Wilsonova, station restore and adaptive steering in fixed76.mjs.

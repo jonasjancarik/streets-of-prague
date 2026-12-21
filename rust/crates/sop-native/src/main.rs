@@ -1154,6 +1154,8 @@ struct App {
     streaming: Option<Streaming>,
     game: Game,
     input: Controls,
+    // Only the opt-in live resume profiler may hold analog driving controls.
+    profile_drive: Option<(Instant, f64, f64, bool)>,
     pad: native_gamepad::State,
     street_touch: native_street_touch::State,
     photo: native_photo::State,
@@ -2298,6 +2300,7 @@ impl App {
         self.sync_haptics();
     }
     fn clear_play_input(&mut self) {
+        self.profile_drive = None;
         #[cfg(feature="rapier-physics")]
         { self.launch_drive = None; }
         self.frame_edges = Default::default();
@@ -12483,6 +12486,11 @@ impl App {
             Command::Input { input } => {
                 if valid_controls(&input) {
                     self.input = if self.photo.active(){Controls::default()}else{input};
+                    if self.options.profile_population_time_ms.is_some() {
+                        self.profile_drive = (self.game.driving && self.input_focused
+                            && !self.game.paused && !self.photo.active())
+                            .then(|| (Instant::now(), input.throttle, input.steer, input.handbrake));
+                    }
                     self.profiler.input("api");
                 } else {
                     error = Some("controls/aim must be finite and within input ranges".to_string());
@@ -13883,6 +13891,20 @@ impl ApplicationHandler<Event> for App {
                     native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},timing_block,now,dt*1000.,self.streaming.as_ref().is_some_and(|s|s.cache.counts().pending_jobs>0||s.optional_source_jobs()>0),
                     self.audio_preferences.graphics().choice==sop_app::persistence::graphics::Choice::Auto)));
                 self.poll_gamepad(event_loop, dt);
+                // Polling rebuilds the keyboard/pad state every redraw. Apply only
+                // the continuous axes after it, never replay buttons or advance time.
+                if let Some((sent, throttle, steer, brake)) = self.profile_drive {
+                    if self.input_focused && self.game.driving && !self.game.paused
+                        && !self.photo.active() && !self.visibility.hidden()
+                        && sent.elapsed() < Duration::from_millis(750)
+                    {
+                        self.input.throttle = throttle;
+                        self.input.steer = steer;
+                        self.input.handbrake = brake;
+                    } else {
+                        self.profile_drive = None;
+                    }
+                }
                 if self.started.is_some()
                     && self.gpu.is_some()
                     && !self.occluded
@@ -15356,6 +15378,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         streaming: None,
         game: Game::default(),
         input: Controls::default(),
+        profile_drive: None,
         pad: Default::default(),
         street_touch: Default::default(),
         photo: Default::default(),

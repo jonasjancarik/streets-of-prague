@@ -7,7 +7,8 @@
 - [x] Load December 19 tile 52_61 in real Rust Chrome with Rapier, traffic and support-only terrain. Check low CPU refusal.
 - [x] Verify 52_62 directly as the Rust Chrome traffic home with collision and measured CPU/GPU charges. See dense-neighbor78b.
 - [x] Test swept driving support, pose hints and adaptive page capacity on Wilsonova. R78 reduced holds but took longer. Keep all three off by default.
-- [ ] Compare R78 with one physics step per input and ordinary real-time driving. Separate scripted batches from actual redraw stalls and verify actor parity.
+- [x] Drive Wilsonova with real-time physics and audio without scripted batches. See R79 including the failed adaptive drive.
+- [ ] Isolate simulation work near road79bon steps 2414–2441. Verify actor parity and a single-step replay before enabling private support.
 - [ ] Verify contiguous browser scenery around 52_61 with traffic and the reduced-budget police request for 52_62. Keep the 11/12 failed browser receipts.
 - [x] Replay 252,908 native queries through private placement and fresh R1 cache admission with pressure, cancellation and stale completions.
 - [x] Verify private fence history after a Rapier break and a kicked container through staged scene replacement on 52_61. Restore falls on accepted native tile completion.
