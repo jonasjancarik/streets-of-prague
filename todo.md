@@ -20,7 +20,8 @@
 - [x] Trace light98base step 2393 and test ordered worker overlap on Wilsonova. R99 mixed settings remain opt-in.
 - [x] Reuse collision inputs from startup street builds and repeat the drive in reverse build order. See R107.
 - [x] Predict queued collision capture for 60_66 and compare with a 3072 MiB CPU cap. See R108.
-- [ ] Address redundant cold captures, 59_65 and shared worker contention. Check a diverted route and constrained elapsed time.
+- [x] Test startup retention through 59_65, 3072 MiB CPU and the turn to Pobřežní. R109 experimental, mixed results.
+- [ ] Resolve worker contention without displacing required loads. Repeat both drives including 63_67 and constrained elapsed time.
 - [x] Skip unpublished tour starts on unavailable floors. Limit rail picture waits to riders and selected bodies.
 - [ ] Force device recovery and delayed uploads with and without riders.
 - [x] Verify R105 on Wilsonova and both December Chrome collision fixtures with low-memory refusal.

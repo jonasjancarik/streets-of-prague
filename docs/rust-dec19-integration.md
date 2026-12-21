@@ -4,6 +4,47 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R109 Windows experiment
+
+Keep R108 as the recommended preview. On fixed High the initial support
+pass discarded three paid worlds with over 5 GiB city CPU headroom. R109
+also applies the existing optional expansion retention during cold support
+when no room request or scatter is pending and two workers fit below the
+pressure limits. The same 49-row cap, worker-sized retention bound and
+image retirement apply. This can also run during load support. No new
+loads or physics claims. 115 focused tests passed.
+
+All three 960 m Wilsonova drives avoided immediate duplicate builds of
+59_65, 62_59 and 63_63 and sampled no mandatory collision rebuild. That
+did not translate to a consistent speedup. Other worlds including 63_61
+and 63_62 were built again later. Median elapsed 66.651 vs R108 65.489 s,
+intervals held 1.898 vs 1.675 s, median worst step 583 vs 389 ms.
+R109 individual worst steps 226/583/640 ms, p99 frames 28.12/28.15/27.96
+ms, no missing lamp input or pedestrian waits. Peak sampled city CPU
+3216/3350/3198 MiB. At 3072 MiB CPU the new retention did not fire.
+12 mandatory rebuilds, 75.787 s elapsed, 8.048 s held, worst 1.198 s.
+Worker delays near steps 1370–1460 overlapped required 58_65 and 60_65
+loads and optional 61_65 and 62_65. Inspect actual jobs before changing
+their priority. A wait label can outlast the jobs.
+
+Extended drive via the Wilsonova exit to Pobřežní. Both first attempts
+stopped near (-1998,3552). Camera replay shows cars blocking the lane.
+Preserved failed assertions in diverge108, diverge109 and impacts109.
+A separate controller shifted toward the centre lane and slowed earlier.
+Both passed the unchanged endpoint assertion, 1324 m displacement, about
+1.55 km on the odometer. One pair, R109 first, High, normal memory.
+
+| Build | Elapsed s | Held s | Worst ms | Physics replacements | Final physics step |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| R108 | 134.854 | 4.014 | 558 | 2 | 7874 |
+| R109 | 127.731 | 2.332 | 549 | 1 | 7568 |
+
+Different step counts and traffic prevent attributing elapsed savings
+to retention alone. Both rebuilt 63_67, ended with 253/253 active and
+no sampled lamp loss. Reviewed overhead, cockpit and chase views. See
+local docs/evidence/r109 for traces, controls, diagnostics and screenshots.
+No browser change. Further work needs repeat checks on both routes.
+
 ## R108 Windows driving preview
 
 Predict up to eight seconds of car travel, capped at half a tile. Keep

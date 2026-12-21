@@ -2096,9 +2096,16 @@ impl Streaming {
                     {
                         support_residency::trim_scatter(&self.cache, &mut demand, release);
                     }
-                    if expansion {
+                    // A fixed preset also narrows briefly while the opening
+                    // support set is assembled. Preserve paid worlds through
+                    // that handoff only with the same two-worker margin. The
+                    // 49-row cap and ordinary image retirement still apply.
+                    if expansion || (cold_support && !needs_room && !self.scatter_pending && self.donor_room()) {
                         let kept=support_residency::retain_expansion(&self.cache,&mut demand);
-                        if kept!=0 {self.source.trace.span("auto_retained_expansion_cpu",Instant::now(),Some(kept));}
+                        if kept!=0 {
+                            let name=if expansion { "auto_retained_expansion_cpu" } else { "cold_retained_expansion_cpu" };
+                            self.source.trace.span(name,Instant::now(),Some(kept));
+                        }
                     }
                 }
             }
