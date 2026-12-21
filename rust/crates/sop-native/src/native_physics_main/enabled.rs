@@ -32,6 +32,12 @@ fn cook_worker_bytes(
     tile: &PreparedTile,
     source: &sop_world::physics_source::Prepared,
 ) -> Result<usize> {
+    Ok(cook_worker_quote(tile, source)?.1)
+}
+fn cook_worker_quote(
+    tile: &PreparedTile,
+    source: &sop_world::physics_source::Prepared,
+) -> Result<(usize, usize)> {
     let conversion = Cooked::conversion_bytes(source)
         .map_err(|e| anyhow::anyhow!("R1 converted input preflight: {e:?}"))?;
     let bytes = tile
@@ -43,7 +49,7 @@ fn cook_worker_bytes(
         bytes <= sop_world::tile_job::physics_budget::WORKER_BYTES,
         "R1 sealed cook staging exceeds shared worker envelope"
     );
-    Ok(bytes)
+    Ok((conversion, bytes))
 }
 const fn record_budget(r2:bool)->usize{if r2{super::NATIVE_R2_RECORD_BYTES}else{crate::native_physics::OWNER_RECORD_BYTES}}
 fn shape_budget(r2:bool)->usize{scene_reservation(r2)-record_budget(r2)}
@@ -123,8 +129,7 @@ pub struct Key {
 // collider, shape handle or additional floor is published into Rapier.
 struct Reusable {
     ticket: Ticket,
-    source: Arc<sop_world::physics_source::Prepared>,
-    cooked: Cooked,
+    cooked: crate::native_physics::CachedCook,
     loan: TemporaryCpu,
 }
 
@@ -1529,7 +1534,13 @@ impl State {
         self.plan_stream_cook(cache,other_jobs < 2,credit)
     }
     pub fn plan_stream_cook(&mut self,cache:&Cache<PreparedTile>,worker_available:bool,credit:Option<&Arc<TemporaryCpu>>)->Result<Option<Work>> {
-        let can_dispatch = worker_available
+        let cap = if worker_available { sop_world::tile_job::physics_budget::WORKER_BYTES } else { 0 };
+        self.plan_cook_with_cap(cache, cap, credit)
+    }
+
+    pub fn plan_cook_with_cap(&mut self, cache: &Cache<PreparedTile>, cap: usize,
+        credit: Option<&Arc<TemporaryCpu>>) -> Result<Option<Work>> {
+        let can_dispatch = cap != 0
             && !credit.is_some_and(|c|cache.owns_temporary_cpu(c)&&Arc::strong_count(c)>1);
         if !self.requested
             || self.scene.is_none()
@@ -1567,21 +1578,21 @@ impl State {
             {
                 continue;
             }
-            // An uninstalled recipe already pays for the source and immutable
-            // shapes. Move that credit with the result, including across a
-            // deferred Scene install. Never take the shared worker on a hit.
+            // A recipe owns only immutable shapes. Authenticate the exact
+            // resident source and borrow it through synchronous publication.
             let retained = self.reusable.iter().position(|row| row.as_ref().is_some_and(|c|
-                c.ticket == r.ticket && Arc::ptr_eq(&c.source, source) && cache.owns_temporary_cpu(&c.loan)
-                    && c.loan.bytes() >= p.cpu_budget_bytes));
+                c.ticket == r.ticket && c.cooked.matches(source) && cache.owns_temporary_cpu(&c.loan)));
             if retained.is_none() && !can_dispatch {
                 return Ok(None);
             }
             let (conversion_bytes, pin_bytes) = if let Some(i) = retained {
                 (0, self.reusable[i].as_ref().unwrap().loan.bytes())
             } else {
-                (Cooked::conversion_bytes(source)
-                    .map_err(|e| anyhow::anyhow!("R1 converted input preflight: {e:?}"))?,
-                    cook_worker_bytes(p,source)?)
+                let quote = cook_worker_quote(p, source)?;
+                if quote.1 > cap {
+                    return Ok(None);
+                }
+                quote
             };
             let pin=if retained.is_some() {
                 None
@@ -1611,13 +1622,14 @@ impl State {
             // Cold construction is backed by the worker pin above. Actual
             // immutable retained capacities are checked at atomic Scene install;
             // remaining retained room is not a construction-scratch limit.
+            let source_bytes = if retained.is_some() { 0 } else { p.cpu_budget_bytes };
             self.pending = Some(Pending {
                 lookahead: false,
-                construction_bytes: pin_bytes - p.cpu_budget_bytes - conversion_bytes,
+                construction_bytes: pin_bytes - source_bytes - conversion_bytes,
                 finished:None,
                 key,
                 cancel: cancel.clone(),
-                source_bytes: p.cpu_budget_bytes,
+                source_bytes,
                 conversion_bytes,
                 scene_reservation_bytes:self._charge.as_ref().unwrap().bytes(),
             });
@@ -1625,7 +1637,9 @@ impl State {
                 let ready = *self.reusable[i].take().unwrap();
                 let pin = CookPin::Retained { _permit: ready.loan };
                 let done = Finished {
-                    key, source: ready.source, result: Ok(ready.cooked), _pin: pin,
+                    key, source: source.clone(),
+                    result: Ok(ready.cooked.restore(source).context("R1 resident recipe source changed")?),
+                    _pin: pin,
                     _scene_charge: self._charge.as_ref().unwrap().clone(),
                     _map_scope: self.map_scope.as_ref().unwrap().clone(),
                 };
@@ -1649,7 +1663,7 @@ impl State {
         let accepted=self.finish_cook(cache,done)?;
         if accepted{self.synchronize(cache)?;}Ok(accepted)
     }
-    fn finish_cook(&mut self,cache:&Cache<PreparedTile>,done:Finished)->Result<bool>{
+    fn finish_cook(&mut self,cache:&Cache<PreparedTile>,mut done:Finished)->Result<bool>{
         if self.pending.as_ref().is_none_or(|p|p.key!=done.key){drop(done);self.reclaim_scene_credit()?;return Ok(false);}
         if self.pending.as_ref().unwrap().lookahead {
             let pending = self.pending.take().unwrap();
@@ -1677,9 +1691,22 @@ impl State {
                 .map_err(|e|anyhow::anyhow!("R1 resident install {:?}: {e:?}; live={:?}; candidate={:?}",done.key.ticket,self.scene.as_deref().unwrap().status(),c.stats())));
         let credit=match result{
             Ok(0)=>None,
-            Ok(bytes)=>match cache.reserve_temporary_cpu(bytes){Some(c)=>Some(c),None=>{
-                self.pending.as_mut().unwrap().finished=Some(done);self.ready=false;return Ok(false);
-            }},
+            Ok(bytes) => {
+                if let CookPin::Retained { _permit: loan } = &mut done._pin {
+                    // This is the very same immutable shape. Transfer any
+                    // supplement, without a second reservation or a deferred
+                    // reference to the borrowed World. The complete candidate
+                    // remains paid through the normal install checks.
+                    let mut credit = cache.reserve_temporary_cpu(0)
+                        .context("R1 resident recipe credit ledger")?;
+                    loan.move_bytes_to(&mut credit, bytes)?;
+                    Some(credit)
+                } else if let Some(credit) = cache.reserve_temporary_cpu(bytes) {
+                    Some(credit)
+                } else {
+                    self.pending.as_mut().unwrap().finished=Some(done);self.ready=false;return Ok(false);
+                }
+            }
             Err(e)=>{self.pending=None;ensure!(self.failed.len()<64,"R1 failed receipt cap");self.failed.push(done.key.ticket);self.error=Some(format!("{e:#}"));self.ready=false;return Err(e);}
         };
         self.keep_recipe(cache, &done);

@@ -206,7 +206,42 @@ pub struct CookStats {
     pub converted_input_bytes: usize,
     pub shape_reservation_bytes: usize,
 }
+#[cfg(not(target_arch = "wasm32"))]
+impl super::CachedCook {
+    pub fn matches(&self, source: &std::sync::Arc<Prepared>) -> bool {
+        std::ptr::eq(self.source.as_ptr(), std::sync::Arc::as_ptr(source))
+    }
+
+    /// The caller borrows the same resident source through synchronous
+    /// installation. The Scene still verifies World, digest, ticket and epoch.
+    pub fn restore(self, source: &std::sync::Arc<Prepared>) -> Option<Cooked> {
+        self.matches(source).then(|| Cooked {
+            world: source.world().clone(),
+            panes: self.panes,
+            digest: self.digest,
+            tile: self.tile,
+            colliders: self.colliders,
+            shape_bytes: self.shape_bytes,
+            stats: self.stats,
+        })
+    }
+}
+
 impl Cooked {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn into_cached(self, source: &std::sync::Arc<Prepared>) -> Option<super::CachedCook> {
+        source.check_world(&self.world.index, &self.world, self.tile, self.digest).ok()?;
+        Some(super::CachedCook {
+            source: std::sync::Arc::downgrade(source),
+            panes: self.panes,
+            digest: self.digest,
+            tile: self.tile,
+            colliders: self.colliders,
+            shape_bytes: self.shape_bytes,
+            stats: self.stats,
+        })
+    }
+
     /// Actual converted arrays, before their ownership is consumed by Parry.
     /// Sealed-source workers reserve this overlap beside the escaping tile pin.
     pub fn conversion_bytes(source: &Prepared) -> Result<usize, CookError> {

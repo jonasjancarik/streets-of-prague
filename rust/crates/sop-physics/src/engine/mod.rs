@@ -135,6 +135,18 @@ pub struct Cooked {
     shape_bytes: usize,
     stats: CookStats,
 }
+/// Uninstalled immutable shapes. A retained recipe must neither keep an
+/// evicted World alive nor be usable with a replacement's source.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct CachedCook {
+    source: std::sync::Weak<sop_world::physics_source::Prepared>,
+    panes: Vec<shelters::Cold>,
+    digest: [u8; 32],
+    tile: TileId,
+    colliders: Vec<rapier3d_f64::prelude::Collider>,
+    shape_bytes: usize,
+    stats: CookStats,
+}
 /// Exclusive checked publication. No simulation or other Scene mutation can
 /// invalidate map/ticket/shape preflight before this token is published.
 pub struct PreparedInstall<'a> {

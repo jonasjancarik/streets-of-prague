@@ -113,32 +113,55 @@ pub(crate) fn fund_lookahead<T>(
     true
 }
 
-/// A replacement already holds one cache job. A required cook can own
-/// the second, with a fresh pin no larger than PHYSICS_BYTES. Keep a
-/// further full worker below the hard limit for publication. The cook
-/// itself must fit the current preset target, which is zero under pressure.
-#[cfg(feature="rapier-physics")]
-pub(super) fn companion_cook<T>(cache:&Cache<T>, target:usize, other:usize)->bool{
-    let used=cache.cpu_limit().saturating_sub(cache.cpu_headroom());
-    other==1 && cache.job_limit()>=2 && cache.counts().pending_jobs==1
-        && cache.cpu_headroom()>=2*PHYSICS_BYTES
-        && used.saturating_add(PHYSICS_BYTES)<=target
+/// One full generated worker can seal both render data and collision input.
+/// On a small cache, pay the retained output from that same loan after join.
+/// Keep room for a maximum-sized follow-up worker even with a 96 MiB page.
+/// Never add a job or turn a smaller constructor/retry into a capture.
+pub(super) fn prepaid_capture<T>(
+    cache: &Cache<T>,
+    permit: &TemporaryCpu,
+    budget: sop_world::tile_job::physics_budget::WorkerBudget,
+) -> bool {
+    use sop_world::tile_job::physics_budget::{RETAINED_BYTES, WorkerBudget};
+    budget == WorkerBudget::Generated
+        && permit.bytes() == budget.bytes()
+        && cache.owns_temporary_cpu(permit)
+        && cache.counts().pending_jobs == 1
+        && cache.cpu_headroom() >= PHYSICS_BYTES + RETAINED_BYTES - budget.bytes()
 }
 
-/// A single in-flight city build has its own paid permit. The direct
-/// physics cook must take a fresh pin, never borrow the city's credit.
+/// An in-flight job owns its independent loan. Preserve a whole worker
+/// for publication even when the direct cook has a much smaller exact
+/// bound. Never let the second job cross the active preset's target.
+#[cfg(feature="rapier-physics")]
+pub(super) fn companion_cook<T>(cache: &Cache<T>, target: usize, other: usize) -> usize {
+    if other != 1 || cache.job_limit() < 2 || cache.counts().pending_jobs != 1 {
+        return 0;
+    }
+    let headroom = cache.cpu_headroom();
+    let used = cache.cpu_limit().saturating_sub(headroom);
+    headroom.saturating_sub(PHYSICS_BYTES)
+        .min(target.saturating_sub(used))
+        .min(PHYSICS_BYTES)
+}
+
+/// A city build must still own its current Loading ticket. No reuse of
+/// its pin, including while a cancelled completion is in flight.
 #[cfg(feature="rapier-physics")]
 pub(super) fn city_companion<T>(
     cache: &Cache<T>,
     ticket: sop_world::streaming::Ticket,
     target: usize,
     other: usize,
-) -> bool {
-    companion_cook(cache, target, other)
-        && cache.resident(ticket.tile).is_some_and(|r| {
-            r.ticket == ticket && r.readiness == sop_world::streaming::Readiness::Loading
-                && r.cpu_rejection.is_none()
-        })
+) -> usize {
+    if cache.resident(ticket.tile).is_some_and(|r| {
+        r.ticket == ticket && r.readiness == sop_world::streaming::Readiness::Loading
+            && r.cpu_rejection.is_none()
+    }) {
+        companion_cook(cache, target, other)
+    } else {
+        0
+    }
 }
 
 /// A second ordinary cook owns its entire reservation. Keep two maximum
@@ -319,6 +342,18 @@ impl SourceWorkerPool {
     }
     pub(crate) fn priority(&self) -> bool {
         self.required && !self.bootstrap || self.constructor
+    }
+    /// A completely funded direct worker already occupies the lane that
+    /// residency protects. Count only its exclusive, current permit. Keep
+    /// room for a maximum recipe and the full retained output after join.
+    pub(crate) fn funded_source<T>(&self, cache: &Cache<T>,
+        budget: sop_world::tile_job::physics_budget::WorkerBudget) -> bool {
+        use sop_world::tile_job::physics_budget::RETAINED_BYTES;
+        self.required && !self.bootstrap && !self.lent()
+            && self.idle.as_ref().is_some_and(|p| {
+                cache.owns_temporary_cpu(p) && p.bytes() >= budget.bytes()
+                    && cache.cpu_headroom() >= RETAINED_BYTES + PHYSICS_BYTES.saturating_sub(p.bytes())
+            })
     }
     pub(crate) fn lent(&self) -> bool {
         self.idle.as_ref().is_some_and(|p| Arc::strong_count(p) > 1)
@@ -521,21 +556,27 @@ mod tests {
             cache.reconcile([demand]).unwrap();
             let old = cache.requests()[0];
             let city = cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
-            assert_eq!(city_companion(&cache, old, cap, 1), jobs == 2);
-            assert!(!city_companion(&cache, old, cap, 2));
-            assert!(!city_companion(&cache, old, 0, 1));
+            assert_eq!(city_companion(&cache, old, cap, 1), if jobs == 2 { PHYSICS_BYTES } else { 0 });
+            assert_eq!(city_companion(&cache, old, cap, 2), 0);
+            assert_eq!(city_companion(&cache, old, 0, 1), 0);
             let extra = cache.reserve_temporary_cpu(1).unwrap();
-            assert!(!city_companion(&cache, old, cap, 1));
+            assert_eq!(city_companion(&cache, old, cap, 1), if jobs == 2 { PHYSICS_BYTES - 1 } else { 0 });
             drop(extra);
+            // 653 MiB remained beside the Wilsonova job. A 269 MiB
+            // preflight fits without touching the publication reserve.
+            let busy = cache.reserve_temporary_cpu(115 * MIB).unwrap();
+            assert_eq!(city_companion(&cache, old, cap, 1),
+                if jobs == 2 { 269 * MIB } else { 0 });
+            drop(busy);
             assert!(cache.finish(old, Ok(((), 32))));
             drop(city);
-            assert!(!city_companion(&cache, old, cap, 1));
+            assert_eq!(city_companion(&cache, old, cap, 1), 0);
             cache.reconcile([]).unwrap();
             cache.reconcile([demand]).unwrap();
             let current = cache.requests()[0];
             assert_ne!(old, current);
-            assert!(!city_companion(&cache, old, cap, 1));
-            assert_eq!(city_companion(&cache, current, cap, 1), jobs == 2);
+            assert_eq!(city_companion(&cache, old, cap, 1), 0);
+            assert_eq!(city_companion(&cache, current, cap, 1), if jobs == 2 { PHYSICS_BYTES } else { 0 });
         }
     }
 
@@ -551,25 +592,50 @@ mod tests {
             assert!(cache.coarse_ready(old,0));
             let replacement=cache.begin_replacement(old,0).unwrap();
             let visual=cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
-            assert_eq!(companion_cook(&cache,cap,1),jobs==2);
-            assert!(!companion_cook(&cache,cap,2));
-            assert!(!companion_cook(&cache,0,1));
+            assert_eq!(companion_cook(&cache,cap,1), if jobs == 2 { PHYSICS_BYTES } else { 0 });
+            assert_eq!(companion_cook(&cache,cap,2), 0);
+            assert_eq!(companion_cook(&cache,0,1), 0);
             let exact = cap - PHYSICS_BYTES;
-            assert_eq!(companion_cook(&cache,exact,1),jobs==2);
-            assert!(!companion_cook(&cache,exact-1,1));
+            assert_eq!(companion_cook(&cache,exact,1), if jobs == 2 { PHYSICS_BYTES } else { 0 });
+            assert_eq!(companion_cook(&cache,exact-1,1), if jobs == 2 { PHYSICS_BYTES - 1 } else { 0 });
             // R744 first completed observations had 698.5 and 767.2 MB
             // under the preset target, with over 5 GB of hard headroom.
             for margin in [698_503_568,767_155_819] {
-                assert_eq!(companion_cook(&cache,32+PHYSICS_BYTES+margin,1),jobs==2);
+                assert_eq!(companion_cook(&cache,32+PHYSICS_BYTES+margin,1), if jobs == 2 { PHYSICS_BYTES } else { 0 });
             }
             let pin=cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
             assert_eq!(cache.cpu_headroom(),PHYSICS_BYTES);
-            assert!(!companion_cook(&cache,cap,1));
+            assert_eq!(companion_cook(&cache,cap,1), 0);
             cache.cancel_replacement(&replacement);
             drop(visual);
             assert_eq!(cache.counts().cpu_bytes,32+pin.bytes());
-            assert!(!companion_cook(&cache,cap,1));
+            assert_eq!(companion_cook(&cache,cap,1), 0);
         }
+    }
+    #[test]
+    fn resident_support_counts_only_a_fully_paid_exclusive_worker() {
+        use sop_world::tile_job::physics_budget::{WorkerBudget, RETAINED_BYTES};
+        let budget = Budget { tiles: 2, jobs: 2,
+            cpu_bytes: PHYSICS_BYTES + RETAINED_BYTES, gpu_bytes: 1 };
+        let cache = Cache::<()>::new(budget).unwrap();
+        let other = Cache::<()>::new(budget).unwrap();
+        let mut pool = SourceWorkerPool::default();
+        let recipe = WorkerBudget::Generated;
+        pool.set_phase(true, false, false);
+        pool.restore_with_budget(&cache, false, recipe);
+        assert!(pool.funded_source(&cache, recipe));
+        assert!(!pool.funded_source(&other, recipe));
+        assert!(!pool.funded_source(&cache, WorkerBudget::Maximum));
+        let loan = pool.credit().unwrap().clone();
+        assert!(!pool.funded_source(&cache, recipe));
+        drop(loan);
+        let excess = cache.reserve_temporary_cpu(1).unwrap();
+        assert!(!pool.funded_source(&cache, recipe));
+        drop(excess);
+        assert!(pool.funded_source(&cache, recipe));
+        pool.set_phase(false, false, false);
+        assert!(!pool.funded_source(&cache, recipe));
+        assert_eq!(cache.counts().cpu_bytes, 0);
     }
     #[test]
     fn companion_needs_two_full_independent_loans_and_preserves_physics_overlap() {
@@ -1211,6 +1277,36 @@ mod tests {
         assert_eq!(driving_source_radius(125., 250., true), 250.);
         assert_eq!(driving_source_radius(0., 250., true), 0.);
     }
+    #[test]
+    fn prepaid_capture_transfers_only_a_fully_funded_single_worker() {
+        use sop_world::tile_job::physics_budget::{RETAINED_BYTES, WorkerBudget};
+        let budget = WorkerBudget::Generated;
+        let cap = PHYSICS_BYTES + RETAINED_BYTES;
+        let make = || Cache::<()>::new(Budget {
+            tiles: 2, jobs: 2, cpu_bytes: cap, gpu_bytes: 1,
+        }).unwrap();
+        let mut cache = make();
+        let other = make();
+        let permit = cache.reserve_temporary_cpu(budget.bytes()).unwrap();
+        let foreign = other.reserve_temporary_cpu(budget.bytes()).unwrap();
+        let row = |x| Demand { tile: TileId(x,63), priority: 0, required: false,
+            cpu_required: false, gpu_requested: true };
+        cache.reconcile([row(61), row(62)]).unwrap();
+        assert!(!prepaid_capture(&cache, &permit, budget));
+        let ticket = cache.requests_along_road(1, None, |_, _| true)[0];
+        assert!(!prepaid_capture(&cache, &foreign, budget));
+        assert!(!prepaid_capture(&cache, &permit, WorkerBudget::SourceGround));
+        assert!(!prepaid_capture(&cache, &permit, WorkerBudget::generated_within(budget.bytes()).unwrap()));
+        assert!(prepaid_capture(&cache, &permit, budget));
+        let held = cache.reserve_temporary_cpu(1).unwrap();
+        assert!(!prepaid_capture(&cache, &permit, budget));
+        drop(held);
+        assert_eq!(cache.requests().len(), 1);
+        assert!(!prepaid_capture(&cache, &permit, budget));
+        assert!(cache.finish_prepared(ticket, Ok(((), RETAINED_BYTES)), permit));
+        assert_eq!(cache.cpu_headroom(), PHYSICS_BYTES);
+    }
+
     #[test]
     fn lookahead_uses_actual_tile_bounds_and_pays_only_available_capture_gap() {
         use sop_world::tile_job::physics_budget::WorkerBudget;

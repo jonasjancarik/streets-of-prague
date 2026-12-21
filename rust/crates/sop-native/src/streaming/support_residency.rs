@@ -5,7 +5,7 @@ use sop_world::{
 };
 
 /// Keep already paid, still wanted CPU worlds when the largest worker fits
-/// alongside every current charge. While parking alone holds the worker lane,
+/// alongside every current charge. With the worker lane already funded,
 /// a second cook cannot start. A missing required payload still takes priority,
 /// as does a refused reservation for the in-flight job's measured remainder.
 /// Do not start new optional tile loads here.
@@ -16,9 +16,9 @@ pub(super) fn retain<T>(
     demand: &mut Vec<Demand>,
     pinned: Option<TileId>,
     needs_room: bool,
-    parking_only: bool,
+    funded_lane: bool,
 ) {
-    let occupied = parking_only
+    let occupied = funded_lane
         && demand
             .iter()
             .filter(|d| d.required || d.cpu_required)

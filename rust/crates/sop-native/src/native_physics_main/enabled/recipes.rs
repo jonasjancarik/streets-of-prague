@@ -12,11 +12,15 @@ const _: () = assert!(
         <= size_of::<[Option<Reusable>; 3]>()
 );
 
-fn retained_bytes(source: usize, cooked: &Cooked) -> Option<usize> {
+pub(super) fn retained_bytes(cooked: &Cooked) -> Option<usize> {
+    // A Weak keeps the Prepared allocation and its Arc counters alive after
+    // eviction. Its World and layer buffers are dropped by the last owner.
+    // Charge both the weak allocation and the boxed directory entry. The
+    // worker's own Cooked header remains covered during handoff as well.
     cooked
         .owned_bytes_without_world()
         .ok()?
-        .checked_add(source)?
+        .checked_add(size_of::<sop_world::physics_source::Prepared>() + SCENE_BOX_BYTES)?
         .checked_add(size_of::<Reusable>() + SCENE_BOX_BYTES)
 }
 
@@ -27,8 +31,16 @@ fn fits(cache: &Cache<PreparedTile>, target: usize, additional: usize) -> bool {
     used.saturating_add(additional).saturating_add(WORKER_BYTES) <= target.min(cache.cpu_limit())
 }
 
+// Rank the actual closest edge, even for a partial tile. The player's
+// position only orders optional work. Required support is always authoritative.
+fn distance_squared([x, y]: [f64; 2], [x0, y0, x1, y1]: [f64; 4]) -> f64 {
+    let dx = (x0 - x).max(x - x1).max(0.);
+    let dy = (y0 - y).max(y - y1).max(0.);
+    dx * dx + dy * dy
+}
+
 impl State {
-    pub fn trim_recipes(&mut self, cache: &Cache<PreparedTile>, target: usize) {
+    pub fn trim_recipes(&mut self, cache: &Cache<PreparedTile>, target: usize, player: [f64; 2]) {
         self.recipe_target = target;
         for entry in &mut self.reusable {
             if let Some(old) = entry
@@ -41,15 +53,40 @@ impl State {
                 *entry = None;
             }
         }
-        // Prefer recent support when another consumer needs space.
-        for entry in self.reusable.iter_mut().rev() {
-            if entry.is_none() {
-                continue;
+        // Two paid city jobs already occupy both slots. Reserving a
+        // third worker against the soft target here repeatedly discarded
+        // the very shapes the next preflight needed. Keep the hard margin
+        // and the preset ceiling. New work still uses the stricter fits().
+        let occupied = cache.counts().pending_jobs == 2;
+        let retention_target = if occupied {
+            target.saturating_add(WORKER_BYTES).min(cache.cpu_limit())
+        } else {
+            target
+        };
+        // A far street can have the newest ticket. Under pressure release
+        // distant recipes first, keeping required and near support longest.
+        // Only rank when another consumer actually needs space.
+        if self.reusable.iter().any(Option::is_some) && !fits(cache, retention_target, 0) {
+            let mut order = [(false, 0., 0); SLOTS];
+            let mut count = 0;
+            for (i, entry) in self.reusable.iter().enumerate() {
+                let Some(row) = entry else { continue };
+                let id = row.ticket.tile;
+                let required = self.required.iter().any(|d| d.tile == id);
+                let distance = cache.resident(id).and_then(|r| r.payload.as_ref())
+                    .map_or(f64::INFINITY, |t| distance_squared(player, t.world.bounds));
+                order[count] = (required, distance, i);
+                count += 1;
             }
-            if fits(cache, target, 0) {
-                break;
+            order[..count].sort_unstable_by(|a, b| {
+                a.0.cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)).then(b.2.cmp(&a.2))
+            });
+            for &(_, _, i) in &order[..count] {
+                self.reusable[i] = None;
+                if fits(cache, retention_target, 0) {
+                    break;
+                }
             }
-            *entry = None;
         }
         if let Some(p) = self.pending.as_ref().filter(|p| p.lookahead)
             && (target == 0
@@ -98,14 +135,8 @@ impl State {
         if !self.r2_requested || done.source.capture_profile() != Profile::NativeFullCityCache49 {
             return;
         }
-        let Some(p) = cache
-            .resident(done.key.ticket.tile)
-            .and_then(|r| r.payload.as_ref())
-        else {
-            return;
-        };
         let Ok(cooked) = &done.result else { return };
-        let Some(bytes) = retained_bytes(p.cpu_budget_bytes, cooked) else {
+        let Some(bytes) = retained_bytes(cooked) else {
             return;
         };
         if !fits(cache, self.recipe_target, bytes) {
@@ -114,12 +145,11 @@ impl State {
         let Some(loan) = cache.reserve_temporary_cpu(bytes) else {
             return;
         };
-        let Some(recipe) = cooked.copy_prepared() else {
+        let Some(recipe) = cooked.copy_prepared().and_then(|c| c.into_cached(&done.source)) else {
             return;
         };
         self.retain_recipe(Reusable {
             ticket: done.key.ticket,
-            source: done.source.clone(),
             cooked: recipe,
             loan,
         });
@@ -130,7 +160,7 @@ impl State {
     // Remember each attempted generation until retirement, including cancelled
     // jobs. A full table skips optional work only. Generation zero is unused.
     // A skipped or failed ticket is still cooked normally on demand.
-    pub fn plan_lookahead(&mut self, cache: &Cache<PreparedTile>) -> Option<Work> {
+    pub fn plan_lookahead(&mut self, cache: &Cache<PreparedTile>, player: [f64; 2]) -> Option<Work> {
         if !self.native_full_city_cache49_selected()
             || !self.ready()
             || self.pending.is_some()
@@ -142,7 +172,7 @@ impl State {
         }
         let slot = self.warm_attempts.iter().position(|g| *g == 0)?;
         let scene = self.scene.as_ref()?;
-        let (ticket, tile, source) = cache
+        let (_, ticket, tile, source) = cache
             .residents()
             .filter_map(|r| {
                 if self.warm_attempts.contains(&r.ticket.generation)
@@ -156,14 +186,13 @@ impl State {
                 let src = tile.physics.as_ref().ok()?.as_ref()?;
                 (src.capture_profile() == Profile::NativeFullCityCache49
                     && !scene.matches_source(r.ticket, src))
-                .then_some((r.ticket, tile, src))
+                .then(|| (distance_squared(player, tile.world.bounds), r.ticket, tile, src))
             })
-            .min_by_key(|row| row.0.generation)?;
-        let bytes = cook_worker_bytes(tile, source).ok()?;
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.generation.cmp(&b.1.generation)))?;
+        let (conversion_bytes, bytes) = cook_worker_quote(tile, source).ok()?;
         if !fits(cache, self.recipe_target, bytes) {
             return None;
         }
-        let conversion_bytes = Cooked::conversion_bytes(source).ok()?;
         let limits = CookLimits::for_source(source);
         let pin = cache.reserve_temporary_cpu(bytes)?;
         let charge = self._charge.clone()?;
@@ -227,15 +256,15 @@ impl State {
         let CookPin::Fresh { _permit: mut loan } = done._pin else {
             return;
         };
-        let Some(bytes) = retained_bytes(tile.cpu_budget_bytes, &cooked) else {
+        let Some(bytes) = retained_bytes(&cooked) else {
             return;
         };
         if !cache.owns_temporary_cpu(&loan) || loan.shrink_to(bytes).is_err() {
             return;
         }
+        let Some(cooked) = cooked.into_cached(&done.source) else { return };
         self.retain_recipe(Reusable {
             ticket,
-            source: done.source,
             cooked,
             loan,
         });

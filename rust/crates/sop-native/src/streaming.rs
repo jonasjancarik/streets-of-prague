@@ -1400,22 +1400,57 @@ impl Streaming {
             // private parking neighbours during renderer startup. A funded
             // capture here travels with that same paid, one-shot payload.
             let cold_neighbor = cold && donor.is_some() && self.donor_room();
+            // A private donor can already own exactly the collision input
+            // needed here. Let the usual ticket/profile/loan checks below
+            // consume it instead of launching a second identical producer.
+            let captured_donor = !cold && donor.is_none() && retry_reserved == 0
+                && landmark_home != Some(ticket.tile) && self.donors.captured(ticket.tile);
+            // Some streets start life as CPU ground for a visible neighbour.
+            // Preserve their collision input during that same build. Use the
+            // existing startup and driving radii, with no new demand or upload.
+            // The first scatter also visits the immediate neighbours of
+            // the visible ring. If this normal constructor owns a full,
+            // upgradeable loan, seal the exact input here. Do not retry
+            // a smaller recipe, add a job, or fund a speculative permit.
+            let opening_support = constructor && !cold && donor.is_none()
+                && external == 0 && reserved == 1 && retry_reserved == 0
+                && (self.load_now_target.is_some()
+                    || physics.is_some_and(|p| p.scripted_sequence().unwrap_or(0) == 0));
+            let local = !cold && !constructor && destination.is_none();
+            let startup = local && (self.load_now_target.is_some()
+                || physics.is_some_and(|p| p.scripted_sequence().unwrap_or(0) == 0));
+            let local_page = self.cache.resident(ticket.tile).is_some_and(|r|
+                r.gpu_requested() || (r.cpu_required() && local
+                    && (startup || (game.driving && !self.scatter_pending))));
+            let mut prepaid_capture = false;
             let warm=(donor.is_none() || cold_neighbor) && !capture && signs_requested && shell_request==sop_world::building_shell::Request::Requested
+                && !captured_donor
                 && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
                 && physics.is_some_and(|p|p.requested())
                 && source.inner.dynamic_country().is_none()
                 && (cold_neighbor || self.cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none()))
                 && self.memory.collision_lookahead().is_some_and(|radius|
-                    worker_pool::journey_source(player, centre, index.tile, radius, cold_neighbor,
-                        (!cold && game.driving && destination.is_none() && !constructor)
-                            .then_some([game.car.vx, game.car.vy]))
+                    worker_pool::journey_source(player, centre, index.tile, radius,
+                            cold_neighbor || opening_support || (startup && local_page),
+                        (local && game.driving).then_some([game.car.vx, game.car.vy]))
                     // Placement requests precede the wider startup cohort.
                     // Keep the live view and cap speculative collision work
                     // at the smaller of the placement and accepted view radii.
                     || destination.is_some_and(|(point, limit)|
                         worker_pool::near_source(point,centre,index.tile,radius.min(limit))))
-                && prepared.as_mut().is_some_and(|(_,permit,budget)|
-                    worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget()));
+                && prepared.as_mut().is_some_and(|(_,permit,budget)| {
+                    if worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget()) {
+                        return true;
+                    }
+                    prepaid_capture = donor.is_none() && !constructor && external == 0
+                        && reserved == 1 && retry_reserved == 0 && self.physics_jobs.is_empty()
+                        && local_page
+                        && worker_pool::prepaid_capture(&self.cache, permit, *budget);
+                    prepaid_capture
+                });
+            tracing::debug!(target:"sop_native::residency", ?ticket, capture, warm, cold, startup,
+                local_page, constructor, opening_support, prepaid_capture, captured_donor, external, reserved, retry_reserved,
+                headroom=self.cache.cpu_headroom(), budget=?worker_budget, "tile recipe");
             let worker_budget=prepared.as_ref().map_or(worker_budget,|(_,_,budget)|*budget);
             let permit=prepared.map(|(_,permit,_)|Arc::new(permit));
             anyhow::ensure!(source_worker==permit.is_some(),"Source worker reservation mismatch");
@@ -1615,7 +1650,11 @@ impl Streaming {
                 let event=match (permit,retry_permit){
                     (Some(worker),Some(retained))=>Event::StreamPhysicsTile(retry_download,Box::new(crate::native_physics_io::TileFinished::new_dual_with_scope(ticket,result,worker,retained,map_scope,retry_scope.expect("dual retry scope")))),
                     (Some(permit),None)=>{
-                        let done=Box::new(crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope));
+                        let done=Box::new(if prepaid_capture {
+                            crate::native_physics_io::TileFinished::joined_capture(ticket,result,permit,map_scope)
+                        } else {
+                            crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope)
+                        });
                         // Keep both the payload and its loan through ordered enqueue,
                         // even when a later fetch fails or finishes first.
                         Event::StreamPhysicsTile(retry_download,worker_pool::in_ticket_order(done,prior).await)
@@ -1723,10 +1762,11 @@ impl Streaming {
         let mut bytes_left = sop_world::models::landmarks::upload_budget::FRAME_BYTES;
         let landmark_walker=(!game.driving&&game.boarding.play.is_none()&&game.walker_support.level.unwrap_or(0)==0&&game.walker.flight.is_none()&&!options.external_walker_motion&&self.rider_support.is_none()).then_some([game.walker.x,game.walker.y]);
         if let Some(p)=physics.as_deref_mut(){self.refresh_landmark_physics(p,landmark_walker)?;}
+        let point = crate::native_traffic::population_point(game, options.player_air.map(|(_,air)|air.point));
         #[cfg(feature="rapier-physics")]
         if let Some(p) = physics.as_deref_mut() {
             let target = if self.required_source_cpu_wait() { 0 } else { self.memory.collision_cpu_target() };
-            p.trim_recipes(&self.cache, target);
+            p.trim_recipes(&self.cache, target, point);
         }
         let cpu_needed = physics.as_deref().is_some_and(|p| p.needs_cpu_preparation(&self.cache));
         let busy = !self.physics_jobs.is_empty() || self.upgrades.worker_running()
@@ -1988,7 +2028,8 @@ impl Streaming {
                 let pinned=self.upgrades.render_pin().map(|t|t.tile);
                 let parking_only = parking.is_some() && !self.worker_pool.priority()
                     && self.rider_support.is_none() && self.worker_pool.optional_jobs() != 0;
-                support_residency::retain(&self.cache, &mut demand, pinned, needs_room, parking_only);
+                let funded = self.worker_pool.funded_source(&self.cache, self.r1_worker_budget());
+                support_residency::retain(&self.cache, &mut demand, pinned, needs_room, parking_only || funded);
                 if self.worker_pool.priority()||self.actor_gpu_waiting(){
                     // A CPU support pin may also occur in the ordinary optional
                     // camera ring. The same applies to a refused actual actor
@@ -2241,20 +2282,24 @@ impl Streaming {
             let work = {
                 let available = other < self.cache.job_limit().min(2) && !self.r1_worker_lent()
                     && self.worker_pool.optional_jobs() == 0 && self.physics_jobs.is_empty();
-                let beside_visual = self.upgrades.companion_cook_span(p).filter(|_| available
-                    && worker_pool::companion_cook(&self.cache,self.memory.collision_cpu_target(),other));
-                // Keep the replacement's worker loan exclusive even while
-                // its CPU task is finished and the upload is still pending.
+                let target = self.memory.collision_cpu_target();
+                let beside_visual = self.upgrades.companion_cook_span(p).filter(|_| available)
+                    .map(|span| (span, worker_pool::companion_cook(&self.cache, target, other)));
+                // The in-flight build keeps its independent loan. Only lend
+                // the spare slot when the complete cook quote fits beside it.
                 let beside_city = game.driving && load_target.is_none()
                     && self.constructor_source_bounds().is_none() && !self.scatter_pending
                     && !self.upgrades.active() && !self.r1_worker_lent()
-                    && self.physics_jobs.len() == 1
-                    && self.physics_jobs.iter().any(|(ticket, cancel)|
-                        !cancel.load(std::sync::atomic::Ordering::Acquire)
-                        && worker_pool::city_companion(&self.cache, *ticket,
-                            self.memory.collision_cpu_target(), other));
-                if let Some(span) = beside_visual.or_else(|| beside_city.then_some("collision_beside_city")) {
-                    let work=p.plan_stream_cook(&self.cache,true,None)?;
+                    && self.physics_jobs.len() == 1;
+                let companion = beside_visual.or_else(|| {
+                    if !beside_city { return None; }
+                    let (ticket, cancel) = self.physics_jobs.iter().next()?;
+                    if cancel.load(std::sync::atomic::Ordering::Acquire) { return None; }
+                    Some(("collision_beside_city", worker_pool::city_companion(
+                        &self.cache, *ticket, target, other)))
+                });
+                if let Some((span, cap)) = companion.filter(|&(_, cap)| cap != 0) {
+                    let work=p.plan_cook_with_cap(&self.cache,cap,None)?;
                     if work.is_some(){self.source.trace.span(span,Instant::now(),None);}
                     work
                 } else {
@@ -2296,7 +2341,6 @@ impl Streaming {
             self.start_foot_shade(renderer, runtime, proxy, external, Some(ticket))?;
             external += self.shades.pending_jobs();
         }
-        let point = crate::native_traffic::population_point(game, options.player_air.map(|(_,air)|air.point));
         // Project the occupied street before speculative view fetches refill
         // the queue. A valid bank alone cannot draw its ground-level rails.
         let home = self.coverage.at(point);
@@ -2375,13 +2419,17 @@ impl Streaming {
         self.sync_required_gpu(renderer,physics.as_deref(),continuation,overhead)?;
         // Last in the existing worker queue. No new demand, world, Rapier
         // owner or renderer dependency is created to populate this cache.
+        // A parking recipe waiting for this same lane has no running job
+        // yet. Do not send another speculative cook ahead of that claim.
+        // Required cooks above still run even when parking is waiting.
         #[cfg(feature="rapier-physics")]
         if idle && continuation.is_none() && self.required_gpu.complete
+            && self.parking_wire_priority().is_none()
             && self.optional_source_jobs() == 0
             && self.wires.pending_jobs() + self.shades.pending_jobs() + self.tram_rails.pending_jobs()
                 + self.tram_bed.pending_jobs() + self.water.pending_jobs() == 0
             && let Some(p) = physics.as_deref_mut()
-            && let Some(work) = p.plan_lookahead(&self.cache)
+            && let Some(work) = p.plan_lookahead(&self.cache, point)
         {
             crate::native_physics_io::start_cook(work,runtime,proxy);
         }
@@ -2541,6 +2589,15 @@ impl Streaming {
         }
         drop(_project_extras);
         drop(projection_phase);
+        // Reconciliation can retire a world or attach a navigation batch after
+        // the opening density pass. Publish its receipts before deciding whether
+        // to advance. Missing real page credit still leaves tick_wait in force.
+        if density_ready && !self.built_up_ready() {
+            self.built_up.refresh(
+                &self.index, &self.cache, self.navigation.revision(),
+                self.navigation.built_up_receipts(),
+            )?;
+        }
         let ready = self.can_tick_with_options(game, options);
         if ready && !self.ready {
             game.camera.fresh = true;
@@ -2644,8 +2701,10 @@ impl Streaming {
         let demand=gpu_profile::Demand::accepted(choice,settings,half,chip);
         let before=self.memory.pressure();
         self.memory.update(&mut self.gpu_profile,&mut self.cache,adapter,demand,now);
-        if self.memory.collision_lookahead().is_none() || self.cache.cpu_headroom()<2*sop_world::tile_job::physics_budget::WORKER_BYTES{
+        if self.memory.collision_lookahead().is_none() {
             self.release_donors();
+        } else {
+            self.trim_cold_support();
         }
         if returned_donors::enabled(){
             let room=!self.memory.pressure() && self.donor_room();
