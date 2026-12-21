@@ -14,6 +14,30 @@ pub(crate) async fn in_ticket_order<T>(packet: T, prior: Option<tokio::task::Joi
     packet
 }
 
+/// A projection task can occupy the second slot on the first frame of a
+/// scatter. Recheck both tickets before attaching a later job. No old loan
+/// is transferred. The original task owns it through ordered publication.
+pub(super) fn late_floor_pair<T>(
+    cache: &Cache<T>,
+    first: sop_world::streaming::Ticket,
+    second: sop_world::streaming::Ticket,
+) -> Option<TemporaryCpu> {
+    use sop_world::streaming::Readiness;
+    use sop_world::tile_job::physics_budget::WorkerBudget::SourceGround;
+    if cache.job_limit() < 2 || cache.counts().pending_jobs != 1 {
+        return None;
+    }
+    for (ticket, state) in [(first, Readiness::Loading), (second, Readiness::Queued)] {
+        let row = cache.resident(ticket.tile)?;
+        if row.ticket != ticket || row.readiness != state || !row.cpu_required()
+            || row.gpu_requested() || row.cpu_rejection.is_some() || row.payload.is_some()
+        {
+            return None;
+        }
+    }
+    cache.reserve_background_cpu(SourceGround.bytes(), 2 * PHYSICS_BYTES)
+}
+
 /// Capture the immutable collision source during the original, already
 /// scheduled city build. Use the accepted view radius to the closest point
 /// on the tile, never its centre or a body or Scene membership rule.
@@ -482,6 +506,31 @@ mod tests {
         drop(second);
         assert_eq!(cache.cpu_headroom(), budget.cpu_bytes);
     }
+    #[test]
+    fn late_pair_requires_current_cpu_only_tickets_and_preserves_two_workers() {
+        use sop_world::tile_job::physics_budget::WorkerBudget::SourceGround;
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 2, jobs: 2, cpu_bytes: 2 * (PHYSICS_BYTES + SourceGround.bytes()), gpu_bytes: 1,
+        }).unwrap();
+        let first = Demand { tile: TileId(60, 61), priority: 0, required: false, cpu_required: true, gpu_requested: false };
+        let second = Demand { tile: TileId(61, 61), priority: 1, ..first };
+        cache.reconcile([first, second]).unwrap();
+        let a = cache.reserve_temporary_cpu(SourceGround.bytes()).unwrap();
+        let one = cache.requests_admitted(1, |_, _| true)[0];
+        let two = cache.resident(second.tile).unwrap().ticket;
+        let byte = cache.reserve_temporary_cpu(1).unwrap();
+        assert!(late_floor_pair(&cache, one, two).is_none());
+        drop(byte);
+        let b = late_floor_pair(&cache, one, two).unwrap();
+        assert_eq!(cache.cpu_headroom(), 2 * PHYSICS_BYTES);
+        drop(b);
+        cache.reconcile([first, Demand { gpu_requested:true, ..second }]).unwrap();
+        assert!(late_floor_pair(&cache, one, two).is_none());
+        cache.reconcile([second]).unwrap();
+        assert!(late_floor_pair(&cache, one, two).is_none());
+        drop(a);
+    }
+
     #[tokio::test]
     async fn faster_second_tile_cannot_pass_a_retired_first_or_release_its_loan() {
         use sop_world::tile_job::physics_budget::WorkerBudget::Maximum;

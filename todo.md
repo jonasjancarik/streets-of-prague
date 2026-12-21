@@ -17,7 +17,8 @@
 - [x] Reserve distant mounted riders, test slot 85 and repeat both live Wilsonova drives. See R92.
 - [ ] Reproduce the actual lane88reuse collision and test dense rider and courier capacity under pressure.
 - [x] Verify compact terrain lookups against all ordered lists on 11 tiles and recheck night lighting on Wilsonova. See R98.
-- [ ] Investigate consecutive placement retries at light98base step 2393. Keep simulation holds separate from render frame metrics.
+- [x] Trace light98base step 2393 and test ordered worker overlap on Wilsonova. R99 mixed settings remain opt-in.
+- [ ] Trace missing reuse for 64_65, 64_66 and 65_65 in pair99reuse, then check private-to-public reloads and actor parity on both mixed routes.
 - [ ] Identify the non-crowd caller behind the one-draw shift at steps 942–944 of the R93 controls. Check the direction of actor 1240 after step 2929 and retain failed distance receipts.
 - [x] Keep night lights through authenticated simulation waits and verify an in-wait capture, R90–91.
 - [ ] Reduce the underlying waits. light90fixed still spent 30.225 seconds in holds overlapping placement.

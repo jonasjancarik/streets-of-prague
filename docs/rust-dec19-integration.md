@@ -4,6 +4,72 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R99 Wilsonova paired work and repeat costs
+
+R98 step 2393 needed 60_61 and 61_61, then 59_60 and 60_60. The last
+two had just been evicted at the first request, despite having no GPU
+owners and an invoice of 75,258,245 and 30,721,213 CPU bytes. Reloads
+started 1.32 and 2.26 s later. Reusing the existing R55 driving floors
+option alone still did not improve the trip. The original trace did not
+record the exact cause of serialization.
+
+SOP_LATE_FLOOR_PAIR=1 allows a second ordinary full terrain job to
+join a still running first CPU-only job on a later frame of the same
+driving scatter if an external slot is now free. No new demand.
+Require the same current tickets, active region, no cancellation, no
+capture, no dynamic country, no optional worker or active upgrade and
+no pressure. Pay the full second worker and preserve two full physics
+loans of headroom. Keep the completion handle for ordered enqueue.
+Neither ticket can publish without the usual normal result checks.
+The private target uses its existing path. Off by default.
+
+40 focused release tests passed (r99-tests.log), including one byte
+short, exact fit, GPU promotion, stale first, faster second enqueue
+ordering, and the actual police restore. In pair99repeat, 58_61 ticket
+192 dispatched with one external job. 44 ms later, ticket 195 for 58_62
+joined. Their worker intervals were 258 and 244 ms. Both results were
+accepted, in order, 29 ms apart. This overlap was rare.
+
+High 1080p real-time with audio, from merge to braking. Same driver and
+station restore with different live traffic and different retry choices.
+Only floor99live uses the older R55 switch. pair99reuse adds the existing
+12-slot reuse bank. mixed99reuse adds private placement, swept interest,
+private pose hints and adaptive page capacity to that configuration.
+
+| Run | Drive s | Held s | People s | Worst hold s | Frame p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| light98base | 96.969 | 31.015 | 18.847 | 2.780 | 26.04 |
+| floor99live | 100.076 | 31.880 | 21.642 | 2.742 | 27.70 |
+| pair99live | 99.150 | 33.125 | 22.833 | 1.939 | 25.47 |
+| pair99repeat | 105.500 | 35.414 | 24.557 | 2.540 | 25.56 |
+| pair99reuse | 91.971 | 25.751 | 15.420 | 2.241 | 25.48 |
+| mixed99reuse | 91.284 | 25.946 | 11.984 | 1.750 | 26.58 |
+| mixed99breuse | 97.870 | 28.729 | 17.128 | 1.513 | 27.25 |
+
+Local count99.cjs matches accepted tickets to scatter job timestamps in
+the driving window, then unions overlapping worker intervals. On R98,
+5.113 of 17.996 s of these jobs covered only repeated pages. On
+pair99repeat, 10.784 of 23.302 s covered only repeats. With the bank,
+pair99reuse had 15 reuse hits in 48 such jobs and 1.396 of 14.500 s
+covered only repeats. Worker time is distinct from blocked time.
+The 762 m retry in pair99reuse asked twice for 64_65, 64_66, 65_65
+and 65_66. Only the last tile had a returned preparation. Investigate
+retirement and eligibility before increasing capacity.
+
+Both mixed drives settled with zero pending, missing or failed pages.
+The profiler reported 3606 MiB peak sampled CPU and 1217/1215 MiB GPU.
+There were 4/13 stale results and 32/47 private preparations during
+the full runs. Of those, 22/28 had later public jobs on the same tile.
+Check that cost against future journeys and actor order before any
+default change. Both mixed drives kept input and glows in 2917 combined
+driving samples. No repeatable total journey improvement established.
+
+Local R99 Try-support.cmd selects the mixed settings with High. The
+driver ran the packaged executable with separate test profiles, fixed
+population time, DX12 immediate and diagnostics. The launcher keeps
+normal menu input and its own R99 profile. Seven hashes verified.
+R98 Chrome remains unchanged.
+
 ## R94–98 shared terrain lookup and lighting regression check
 
 R94 replay diagnosis (rng94.cjs). At step 941 all three R93 runs started
