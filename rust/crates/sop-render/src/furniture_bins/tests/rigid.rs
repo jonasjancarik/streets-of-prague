@@ -202,5 +202,6 @@ fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_pa
         world.upgrade().is_none(),
         "detached draw must not keep retired home World/IR alive"
     );
-    assert_eq!(OWNED_GPU_BYTES, 37_558_896);
+    // The street props add their mesh bank and two poster sheets with mips.
+    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + 2 * 22_369_620 + sop_world::native_bins::street_props::BYTES as u64);
 }
