@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn angle_bits_and_work_match_each_post_across_chunks_ties_and_skipped_rows() {
         let mut graph = DriveGraph::default();
-        graph.add_batch(vec![
+        let receipt = graph.add_batch(vec![
             road("tunnel", &[[-20., 0.], [20., 0.]], true),
             road("first", &[[-20., 8.], [20., 8.]], false),
             road("second", &[[20., -8.], [-20., -8.]], false),
@@ -175,6 +175,7 @@ mod tests {
                 _ => {}
             }
         }
+        assert!(graph.release(receipt).is_ok());
     }
 
     #[test]
@@ -183,10 +184,13 @@ mod tests {
         let rows = [Row { id: 1, point: [0., 0.], kind: 0 }; 2];
         let mut work = MAX_WORK - 1;
         assert_eq!(Batch::new(&graph, &rows).angle(0, &mut work).unwrap(), None);
-        graph.add_batch(vec![road("new", &[[4., 1.], [4., -1.]], false)]).unwrap();
+        let receipt = graph.add_batch(vec![road("new", &[[4., 1.], [4., -1.]], false)]).unwrap();
         let mut batch = Batch::new(&graph, &rows);
         assert_eq!(batch.angle(0, &mut work).unwrap(), Some(0.));
         assert_eq!(work, MAX_WORK);
         assert!(batch.angle(1, &mut work).is_err());
+        assert!(graph.release(receipt).is_ok());
+        let mut work = 0;
+        assert_eq!(Batch::new(&graph, &rows).angle(0, &mut work).unwrap(), None);
     }
 }
