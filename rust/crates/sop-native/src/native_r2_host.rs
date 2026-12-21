@@ -19,6 +19,18 @@ use sop_core::{
 // (stage, ticket if applicable, work serial, last host wait, last cohort wait)
 type ParkingObservation = (&'static str, Option<sop_world::streaming::Ticket>, Option<u64>, Option<&'static str>, Option<&'static str>);
 
+fn rail_picture_required(before: usize, after: usize, riding: bool) -> bool {
+    riding || before != after
+}
+
+#[test]
+fn rail_picture_required_for_any_selected_body_or_passenger() {
+    assert!(!rail_picture_required(12, 12, false));
+    assert!(rail_picture_required(12, 9, false));
+    assert!(rail_picture_required(12, 12, true));
+    assert!(rail_picture_required(12, 9, true));
+}
+
 fn parking_trace_enabled() -> bool {
     static ENABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLE.get_or_init(|| std::env::var("SOP_NATIVE_PARKING_TRACE").as_deref() == Ok("1"))
@@ -643,14 +655,24 @@ impl App {
             admitted.map_err(|e|anyhow::anyhow!("R2 walker capacity: {e:?}"))?;
         }
         if self.options.funiculars {
-            if self.gpu.as_ref().is_none_or(|g|self.funicular.prepared.as_ref().is_none_or(|p|!g.renderer.funicular_ready(p))){hold!("actual_funicular_picture_owner");}
+            // The CPU roster determines proximity, including riders and both
+            // endpoints. Keep device recovery and every selected hazard strict.
+            let before = input.remaining();
             if let Some(reason)=self.funicular.prepare_physics(self.progress.clock.t,&world,&near,&mut input)?{hold!(reason);}
+            if self.gpu.as_ref().is_none_or(|g| self.funicular.prepared.as_ref().is_none_or(|p|
+                (rail_picture_required(before, input.remaining(), self.funicular.active())) && !g.renderer.funicular_ready(p))) {
+                hold!("actual_funicular_picture_owner");
+            }
         }
         if self.options.trams{
             let Some(trams)=self.tram_service.owner.as_mut()else{hold!("actual_tram_runtime_owner");};
-            if self.gpu.as_ref().is_none_or(|g|g.renderer.trams_admission(&trams.models).is_err()){hold!("actual_tram_picture_owner");}
+            let before = input.remaining();
             let rail_near=|x:f64,y:f64,v:f64|near(x,y,v)||self.physics.r2_prop_centres().any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
             if let Some(reason)=trams.prepare_physics(self.progress.clock.t,&world,&rail_near,&mut input,ridden_plan.len())?{hold!(reason);}
+            if self.gpu.as_ref().is_none_or(|g| (rail_picture_required(before, input.remaining(), trams.active()))
+                && g.renderer.trams_admission(&trams.models).is_err()) {
+                hold!("actual_tram_picture_owner");
+            }
         }
         drop(_r2_people);
         drop(subphase);

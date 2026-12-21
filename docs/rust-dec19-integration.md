@@ -4,6 +4,61 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R105 local Windows preview and remaining simulation waits
+
+Run Streets-of-Prague-eea9ee1-R105/play.cmd in the r2-check folder. Keep
+R8 and R11 alongside it. See README.txt for saves and diagnostics.
+Local preview only. The quick checks used the packaged executable and
+launcher options with isolated copies of the reference save.
+
+| Wilsonova High | Metres | Elapsed s | Held s | Worst s | Placement | Collision | Parking | Police | p99 frame ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| light98base | 961 | 96.97 | 31.02 | 2.78 | 19.30 | 7.78 | 2.00 | 1.68 | 26.04 |
+| rail105a | 960 | 72.85 | 8.13 | 1.25 | 0 | 7.81 | 0.061 | 0 | 28.55 |
+| rail105b | 961 | 72.64 | 7.29 | 1.50 | 0 | 6.91 | 0.023 | 0 | 28.18 |
+
+Same 1920 x 1080 DX12 route, fixed starting population time, real Rapier
+and audio. Count interactive held-frame intervals between drive start and
+final driving step. The game redraws during a hold, so frame times alone
+hide the longest pauses. Overall p99 frame intervals were 2.1 to 2.5 ms
+higher on R105, which spends less time redrawing a held simulation. Both runs ended 387/387 after 16 and 22 deferred
+choices. 1,624 parked cars including 10 and 4 active. No sampled light
+loss, failed or missing tiles, stale results or pending jobs at exit.
+Both patrols were present during the drive. Neither run reached a star
+or dispatched an ambulance. The R104 one-star regression remains open.
+These runs do not establish isolated speedups for rail or guided tours.
+
+The rail preparation pass now checks current and next contact bodies first.
+An empty local cohort without a passenger can wait for graphics while play
+continues. Retain the device, CPU assets and picture checks for selected
+bodies and riders. Existing picture paths skip unavailable GPU assets.
+Keep owned cars, selected wheels and standing trees strict where missing
+models could hide hazards. No cross-scene picture reuse.
+
+An unpublished tour start with no floor drops the offer and finishes the
+same step. Keep group release, corners and current members protected.
+Manual tram door alighters belong to a real passenger operation. Retain
+that gate. Do not remove waits for a sealed refuse truck, patient, fire
+dispatch, active furniture or building collision. Neither drive measured
+a hold from those consumers. Live vehicle footprints still account for
+89/94 and 104/104 sampled missing tile observations on collision holds.
+The other five overlapped rail or air support. Preserve genuine contacts.
+
+12 tour tests and 93 native tests passed, including a real-car parking
+conflict before IDs, rail admission and the medical corridor. Checksums
+verified. Keep the older Újezd sign failure recorded under R103. Longer
+checks include live worker replacement, late GPU upload and device recovery,
+medical dispatch, save/replay divergence and pursuit under streaming load.
+
+Chrome 159 R105 passed the Rust WebGPU traffic tests on 52_61 and 52_62
+separately. Each authenticated the December file hash, submitted graphics,
+moved the walker and advanced Rapier with static colliders. Peak sampled
+WASM linear memory was 499,580,928 and 501,809,152 bytes. Charged CPU
+was 601,177,672 and 614,822,392 bytes at settle. The 300 MiB CPU case
+refused a 368 MiB worker before launch. Both packaged launcher checks
+passed. The traffic view can have gaps outside its one home tile.
+No browser drive or browser performance parity is implied.
+
 ## R104 ambient patrol and physical support
 
 Two R103 drives recorded sealed patrol birth geometry pending. R104 skips

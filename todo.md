@@ -18,6 +18,9 @@
 - [ ] Reproduce the actual lane88reuse collision and test dense rider and courier capacity under pressure.
 - [x] Verify compact terrain lookups against all ordered lists on 11 tiles and recheck night lighting on Wilsonova. See R98.
 - [x] Trace light98base step 2393 and test ordered worker overlap on Wilsonova. R99 mixed settings remain opt-in.
+- [x] Skip unpublished tour starts on unavailable floors. Limit rail picture waits to riders and selected bodies.
+- [ ] Force device recovery and delayed uploads with and without riders.
+- [x] Verify R105 on Wilsonova and both December Chrome collision fixtures with low-memory refusal.
 - [x] Trace Scene demand to active vehicle footprints and isolate sealed patrol birth holds.
 - [ ] Reduce held time on one-star drives without losing vehicle ground or imminent contacts.
 - [x] Let new parked cars arrive without holding the road. Compare park103a/b.
@@ -28,7 +31,7 @@
 - [x] Trace missing reuse for 64_65, 64_66 and 65_65 in pair99reuse. Further cache trials and parity checks parked at user request.
 - [ ] Identify the non-crowd caller behind the one-draw shift at steps 942–944 of the R93 controls. Check the direction of actor 1240 after step 2929 and retain failed distance receipts.
 - [x] Keep night lights through authenticated simulation waits and verify an in-wait capture, R90–91.
-- [ ] Reduce the underlying waits. light90fixed still spent 30.225 seconds in holds overlapping placement.
+- [x] Remove ambient placement waits on Wilsonova. R105 had zero in both repeats.
 - [ ] Reproduce both selective fallbacks live. Check the repeated 295 m edge in local84on at steps 2332 and 2487 and ordinary later demand for 64_65. Verify actor parity and a single-step replay before enabling private support.
 - [ ] Verify contiguous browser scenery around 52_61 with traffic and the reduced-budget police request for 52_62. Keep the 11/12 failed browser receipts.
 - [x] Replay 252,908 native queries through private placement and fresh R1 cache admission with pressure, cancellation and stale completions.

@@ -288,6 +288,18 @@ impl Tours {
         }
         false
     }
+    /// Unpublished starts have made no actor changes. Preserve this
+    /// step's completed groups, spawn timer and consumed random draws.
+    /// The caller resumes the same input to finish existing corner work.
+    pub fn skip_unavailable_start(&mut self) -> bool {
+        if self.frame.is_some_and(|f| f.spawn) && matches!(self.pending, Some(Pending::Start { .. })) {
+            self.pending = None;
+            true
+        } else {
+            false
+        }
+    }
+
     fn begin(&mut self, input: Input, graph: &WalkGraph) -> Result<(), Error> {
         if !self.owns_graph(graph)
             || input.stamp.0 == 0
