@@ -70,6 +70,46 @@ struct AirPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,gu
 struct CarPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty,conditions:RoadConditions,index:usize,prepared:bool,target_height:f64,shot:Option<(CityActorId,police::Shot)>}
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum EarlyStage{Patrol,Wanted,Enlist,Send,Spawn,Trim}
+#[derive(Clone, Copy)]
+struct Dispatch {
+    seconds: f64,
+    // At most one placement batch can yield to streaming. An outstanding
+    // response then regains the usual mandatory support path.
+    deferred: bool,
+}
+impl Dispatch {
+    fn new(seconds: f64) -> Self {
+        Self { seconds, deferred: false }
+    }
+    fn due(&mut self, dt: f64) -> bool {
+        self.seconds -= dt;
+        if self.seconds >= 0. {
+            return false;
+        }
+        self.seconds = 1.5;
+        true
+    }
+
+    fn seek_ready(self, retained: bool) -> bool {
+        !retained && !self.deferred
+    }
+}
+#[test]
+fn chaser_placement_retries_once_without_restarting_an_existing_dispatch() {
+    let mut timer = Dispatch::new(0.01);
+    assert!(!timer.due(0.01));
+    assert!(timer.due(1. / 60.));
+    assert!(timer.seek_ready(false));
+    assert!(!timer.seek_ready(true));
+    timer.deferred = true;
+    assert_eq!(timer.seconds, 1.5);
+    for _ in 0..48 {
+        assert!(!timer.due(1. / 32.));
+    }
+    assert!(timer.due(1. / 60.));
+    assert!(!timer.seek_ready(false));
+    assert!(!timer.seek_ready(true));
+}
 struct EarlyPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,guns:police::GunDifficulty,conditions:RoadConditions,stage:EarlyStage,policy:Option<police::Step>,chasing:usize,want:usize}
 struct OfficerPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty,index:usize,target_key:Option<native_motion::Key>,shot:Option<(CityActorId,police::Shot)>}
 #[derive(Clone,Copy)]
@@ -258,7 +298,7 @@ pub struct State {
     pending: Option<SpawnCandidate>,
     pending_chaser: Option<(sop_core::traffic::PoliceConstructor, usize)>,
     spawn_t: f64,
-    send_t: Option<f64>,
+    send_t: Option<Dispatch>,
     search: police::Search,
     ordinal: u64,
     last_stamp: Option<u64>,
@@ -477,6 +517,9 @@ impl State {
             status["missing"].as_array_mut().unwrap().retain(|v|v!="four_plus_star_response"&&v!="car_shooting");
         }
         status["response_setup"]=serde_json::json!({"pending":self.response_credit.is_some(),"wait":self.response_wait,"demand":self.response_demand,"block_in":self.block_t,"cutoff_in":self.cut_t,"block":self.block.as_ref().map(|b|serde_json::json!({"key":b.key(),"spot":b.spot,"elapsed":b.elapsed,"cars":b.ids().collect::<Vec<_>>()}))});
+        if let Some(timer) = self.send_t.filter(|s| s.deferred) {
+            status["response_setup"]["placement_retry_s"] = timer.seconds.into();
+        }
         status["tracers"]=serde_json::json!({"active":self.tracers.len(),"pictures":self.tracers.pictures().collect::<Vec<_>>()});
         status["officer_callback"]=self.officer_credit.as_ref().map(|p|serde_json::json!({"epoch":p.epoch,"stamp":p.stamp,"index":p.index,"target_car":p.target_key.map(|k|format!("{k:?}")),"shot":p.shot.map(|(person,shot)|serde_json::json!({"person":person,"shot":shot}))})).unwrap_or(serde_json::Value::Null);
         #[cfg(feature="rapier-physics")]
@@ -1406,20 +1449,19 @@ impl State {
         if early.stage==EarlyStage::Send{
         if chasing < want {
             match self.send_t {
-                None => self.send_t = Some(response.send * (1. + sample(random)?)),
-                Some(t) => {
-                    let t = t - frame.dt;
-                    if t < 0. {
-                        self.send_t = Some(1.5);
+                None => self.send_t = Some(Dispatch::new(response.send * (1. + sample(random)?))),
+                Some(mut timer) => {
+                    if timer.due(frame.dt) {
+                        self.send_t = Some(timer);
                         if full{early.stage=EarlyStage::Spawn;}else{
                         if self.spawn_chaser(frame,traffic,motion,pictures,policy.goal.point,random)? {
                             self.send_t = None
                         } else if self.hold.is_some() {
-                            self.send_t = Some(-1.);
+                            self.send_t = Some(Dispatch::new(-1.));
                         }
                         }
                     } else {
-                        self.send_t = Some(t)
+                        self.send_t = Some(timer)
                     }
                 }
             }
@@ -1743,6 +1785,15 @@ impl State {
             }
             Err(error) => return Err(error),
         };
+        // A fresh offscreen proposal has no actor, crew, event or lease.
+        // Try the remaining streets in the 30-attempt search before
+        // pinning a remote Scene page. If none are suitable, the normal
+        // 1.5 s dispatch timer retries with current sight and a fresh goal.
+        // Keep the original strict path for a retained constructor or a
+        // second batch, so a pursuit cannot starve on unloaded geometry.
+        let seek_ready = cfg!(all(feature = "rapier-physics", not(target_arch = "wasm32")))
+            && self.full_source() && self.hold.is_none()
+            && self.send_t.is_some_and(|timer| timer.seek_ready(self.pending_chaser.is_some()));
         let mut remaining = self.pending_chaser.as_ref().map_or(30, |(_, n)| *n);
         while remaining > 0 || self.pending_chaser.is_some() {
             let candidate = if let Some((candidate, _)) = self.pending_chaser.take() {
@@ -1770,8 +1821,7 @@ impl State {
                 )?
             };
             // Source .some short-circuits in the actual 12(+8) sample order.
-            // Unknown support retains this exact constructor and its one paint
-            // draw, rather than consuming another selection on the next step.
+            // Unavailable ground can never pass as an empty collision grid.
             let mut blocked = false;
             for [x, y] in candidate.car().world_samples() {
                 if frame.environment.world().outside_coverage(x, y) {
@@ -1779,6 +1829,11 @@ impl State {
                     break;
                 }
                 if !frame.environment.world().ready(x, y) {
+                    if seek_ready {
+                        self.send_t.as_mut().unwrap().deferred = true;
+                        blocked = true;
+                        break;
+                    }
                     self.pending_chaser = Some((candidate, remaining));
                     self.hold = Some(NetworkError::Invalid(
                         "police spawn collision support unavailable",
@@ -1798,6 +1853,10 @@ impl State {
             support.track(frame.environment.world(), p[0], p[1]);
             let physical_birth=if self.full_source(){
                 match frame.environment.source_birth(candidate.car(),&support,None,(frame.epoch,frame.stamp),BirthPeers{traffic,motion,bodies:&*frame.bodies,police:&self.cars,staged:&[]})?{
+                    BirthReady::Missing(_) if seek_ready => {
+                        self.send_t.as_mut().unwrap().deferred = true;
+                        continue;
+                    }
                     BirthReady::Missing(point)=>{self.response_demand=Some(point);self.pending_chaser=Some((candidate,remaining));self.hold=Some(NetworkError::Invalid("Police actual sealed birth geometry pending"));return Ok(false);},
                     BirthReady::Blocked=>{drop(candidate);self.hold=None;self.response_demand=None;return Ok(false);},
                     BirthReady::Ready=>{},
