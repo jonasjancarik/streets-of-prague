@@ -1395,7 +1395,9 @@ impl Streaming {
                 && source.inner.dynamic_country().is_none()
                 && self.cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none())
                 && self.memory.collision_lookahead().is_some_and(|radius|
-                    worker_pool::near_source(player,centre,index.tile,radius)
+                    worker_pool::near_source(player, centre, index.tile,
+                        worker_pool::driving_source_radius(radius, index.tile,
+                            !cold && game.driving && destination.is_none() && !constructor))
                     // Placement requests precede the wider startup cohort.
                     // Keep the live view and cap speculative collision work
                     // at the smaller of the placement and accepted view radii.

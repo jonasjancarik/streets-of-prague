@@ -4,6 +4,30 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R106 collision capture on the moving street boundary
+
+A queued tile can be outside the 400 m view when its first build starts.
+On rail105b, 60_65 was 492 m from the car and 62_65 was 590 m away.
+The car or a simulated vehicle later needed collision there, forcing a
+second build while driving. Include collision inputs within one extra
+tile on funded driving jobs. No change to demand, Scene admission, job
+count or CPU reservations. Low memory still declines optional captures.
+
+| Run | Metres | Elapsed s | Held s | Worst s | Collision s | Cook s | p99 frame ms | Sampled peak CPU MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ring106a | 960 | 70.32 | 5.28 | 1.06 | 4.56 | 0.50 | 30.73 | 3270 |
+| ring106b | 962 | 70.48 | 6.49 | 1.52 | 5.81 | 0.39 | 27.29 | 3158 |
+
+Same Wilsonova conditions as R105. Sampled Scene rebuilds fell from
+12 and 11 to eight each. Seven remaining tiles on each drive came from
+the startup parking preparation. More cook time, a slightly worse longest
+pause in B and higher CPU peaks than R105 (2974 and 3041 MiB). No pressure
+samples, missing lamp input, placement or police holds. Both drives
+finished at 386/386 people and 1,624 parked cars with no failed, missing,
+pending or stale tiles. Package hashes and clean exits checked.
+
+94 focused native tests passed in r106-tests.log.
+
 ## R105 local Windows preview and remaining simulation waits
 
 Run Streets-of-Prague-eea9ee1-R105/play.cmd in the r2-check folder. Keep

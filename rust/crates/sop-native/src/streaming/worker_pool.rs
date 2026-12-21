@@ -47,6 +47,17 @@ pub(crate) fn near_source(player: [f64; 2], centre: [f64; 2], side: f64, radius:
         && edge(0).hypot(edge(1)) <= radius
 }
 
+/// A moving view already queues streets outside its render radius. Keep
+/// their collision input during that same build, at most one tile farther
+/// out. This selects no new tickets and cannot enlarge the required set.
+pub(crate) fn driving_source_radius(radius: f64, side: f64, driving: bool) -> f64 {
+    if driving && radius.is_finite() && radius > 0. && side.is_finite() && side > 0. {
+        radius + side.min(radius)
+    } else {
+        radius
+    }
+}
+
 /// Upgrade only full loans after normal one/two-job admission. Leave the
 /// publication and required-job reserves intact even with both jobs live.
 /// A short funded retry must keep its own measured recipe.
@@ -1099,6 +1110,17 @@ mod tests {
         }
         assert_eq!(source_budget(true,false,false,true,false),WorkerBudget::Maximum);
         eprintln!("Continue actual Cache boundary: full={} ordinary={} missing_retained=[16728261,18206494] pool_metadata={}B",WorkerBudget::Generated.bytes(),recipe.bytes(),std::mem::size_of::<SourceWorkerPool>());
+    }
+    #[test]
+    fn driving_capture_covers_the_first_queued_ring_only() {
+        let centre = [0., 0.];
+        let radius = driving_source_radius(400., 250., true);
+        assert!(near_source([617., 0.], centre, 250., radius));
+        assert!(near_source([775., 0.], centre, 250., radius));
+        assert!(!near_source([776., 0.], centre, 250., radius));
+        assert_eq!(driving_source_radius(400., 250., false), 400.);
+        assert_eq!(driving_source_radius(125., 250., true), 250.);
+        assert_eq!(driving_source_radius(0., 250., true), 0.);
     }
     #[test]
     fn lookahead_uses_actual_tile_bounds_and_pays_only_available_capture_gap() {
