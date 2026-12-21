@@ -4,6 +4,46 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R57 fixed-input control, 21 December
+
+Two R56 runs with private placement, driving floor reuse and parking
+overlap disabled. The R55 driver now records each control and its duration.
+The follower verifies the boarding prefix and replays the remaining inputs
+including braking. Local r2-check/fixed57.mjs takes 56 and a fresh run
+name. Set TAPE=lead57off for replay. Use SOP_NATIVE_PARKING_TRACE=1.
+Both inputs.json files have SHA256
+06992a034b0f4c0a9e2f645d37c0d066c1618ec22bcd8544f40242f0f7da0e71.
+
+| Recording | Drive ms | Held ms | People ms | Retry ms | Full accepts / unique | CPU / GPU MiB |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| lead57off | 85916 | 55874 | 27216 | 24687 | 80 / 56 | 3655 / 1235 |
+| repeat57off | 88817 | 59276 | 29966 | 27478 | 87 / 58 | 3600 / 1235 |
+
+Both completed 4302 steps and 961.83 m. All 425 common car position
+samples matched exactly. Both settled with zero failed, missing required
+or pending tiles. Eight and five stale results respectively. Same startup
+revision 28. Compare trace55.cjs, diff57.cjs, audit57.cjs and timeline57.cjs
+with the two recording names in order. Intersect held time with placement
+windows as in R55. Other work can overlap.
+
+First sampled pose difference at step 2610, actor 1030 generation 1.
+Its step 2588 move selected 2122011846>8415357404>0 with identical
+station and draws at graph revisions 179 and 180. First crowd update
+difference excluding revision at 2962, first choice difference at 3053.
+Earlier R55 and R56 controls could already diverge in the menu before
+driving. The initial graph kept growing while the menu prepared actors.
+Different random draws followed the same first 2221 choices in
+decode56off and floor55off. Do not infer a speedup from small elapsed
+differences or force a different RNG order to match recordings.
+
+Every people wait included an absent tile. Retry accounted for 42/45
+and 47/50 waits. Matching absent tile IDs to full accepts inside those
+windows gave 56 accepts for 40 distinct tiles and 66 for 45. Both loaded
+61_66 three times. The 60_67, 61_66, 61_67 group coincided with 1925
+and 1981 ms windows. Use these tiles to measure reuse of immutable
+preparation separately from live graph membership and mutable blockers.
+No change to gameplay defaults.
+
 ## R56 optional tile decode and live parking, 21 December
 
 The opt-in SOP_PARKING_DECODE=1 test lets live parking share a two-job
