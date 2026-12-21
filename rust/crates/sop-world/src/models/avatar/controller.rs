@@ -82,6 +82,7 @@ pub struct AvatarController {
     /// Source p.self. Civilians share posing, without player-only corrections.
     self_actor: bool,
     mounted: bool,
+    plain_palette: bool,
     order: [usize; 64],
     registered: [bool; 64],
     count: usize,
@@ -130,6 +131,7 @@ impl AvatarController {
             claimed: false,
             self_actor: true,
             mounted: false,
+            plain_palette: false,
             order: [0; 64],
             registered: [false; 64],
             count: 0,
@@ -332,6 +334,8 @@ impl AvatarController {
     ) -> Result<AvatarVisualState> {
         self.validate(source, clips, input)?;
         let (position, turn, _) = math::decompose(input.target);
+        let was_plain = std::mem::take(&mut self.plain_palette);
+        let previous_count = self.count;
         if !self.claimed {
             self.state.speed = 0.;
             self.last = position;
@@ -464,6 +468,10 @@ impl AvatarController {
                     / (4. * std::f64::consts::PI);
             sampled_phase -= sampled_phase.floor();
         }
+        // All animation, idle draws and identity checks still run. Only
+        // uncorrected civilian skeletons are independent of camera and root.
+        let plain = !self.self_actor && !self.mounted && input.seat.is_none();
+        let mut same = cfg!(windows) && dt == 0. && plain && was_plain && self.count == previous_count;
         let mut phone = 0.;
         for (slot, &i) in self.order[..self.count].iter().enumerate() {
             let c = &clips.clips[i];
@@ -485,14 +493,21 @@ impl AvatarController {
                     }
                 }
             }
-            self.samples[slot] = AvatarClipSample {
+            let next = AvatarClipSample {
                 clip: i,
                 time: self.sample_times[i],
                 weight: if i == self.arm { w * 50. } else { w },
             };
+            if same {
+                let old = self.samples[slot];
+                same = old.clip == next.clip && old.time.to_bits() == next.time.to_bits()
+                    && old.weight.to_bits() == next.weight.to_bits();
+            }
+            self.samples[slot] = next;
         }
-        self.evaluator
-            .sample(source, clips, &self.samples[..self.count])?;
+        if !same {
+            self.evaluator.sample(source, clips, &self.samples[..self.count])?;
+        }
         let placed = if let Some(seat) = input.seat {
             seat.place(input.target, clips.seated_hips)?
         } else {
@@ -542,6 +557,7 @@ impl AvatarController {
             grounded,
             ..self.state
         };
+        self.plain_palette = plain;
         Ok(self.state)
     }
     pub fn evaluator(&self) -> &AvatarEvaluator {
@@ -556,6 +572,7 @@ impl AvatarController {
     pub fn release(&mut self, source: &AvatarSource) -> Result<()> {
         self.corrections.release(source, &mut self.evaluator)?;
         self.claimed = false;
+        self.plain_palette = false;
         self.umbrella_up=false;
         self.mounted = false;
         Ok(())
