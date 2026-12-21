@@ -752,6 +752,17 @@ mod worker_invoice_tests{
 
     #[test]
     fn actual_private_parking_homes_survive_credit_retry_and_reject_obsolete_completion(){
+        parking_publication_fixture("ujezd_now", [2, 1], false);
+    }
+
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    #[ignore = "requires SOP_SURVEY_DATA pointing to assembled December Prague with technicalLots"]
+    fn prague_parking_rejects_replaced_result_and_newly_occupied_space() {
+        parking_publication_fixture("praha_now", [60, 62], true);
+    }
+
+    fn parking_publication_fixture(map: &str, origin: [i32; 2], check_replacement: bool) {
         use sop_world::{AssetSource,tile_job::TileBytes,tile_sources::TileSources,streaming::{Budget,Cache,Demand,Ticket}};
         use std::{future::Future,task::{Context as TaskContext,Poll,Waker}};
         struct Files(std::path::PathBuf);
@@ -761,15 +772,33 @@ mod worker_invoice_tests{
         }
         fn ready<F:Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut TaskContext::from_waker(Waker::noop())){Poll::Ready(v)=>v,Poll::Pending=>panic!("immediate real file fixture")}}
         let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
-        let files=Files(public.join("data/ujezd_now"));
+        let files = if check_replacement {
+            Files(std::env::var_os("SOP_SURVEY_DATA").expect("assembled Prague survey").into())
+        } else {
+            Files(public.join("data").join(map))
+        };
         let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
         let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
         let mut cache=Cache::new(Budget{tiles:49,jobs:2,cpu_bytes:768*1024*1024,gpu_bytes:512*1024*1024}).unwrap();
-        let tiles=[TileId(2,1),TileId(2,2)];
+        let [x, y] = origin;
+        let tiles=[TileId(x,y),TileId(x,y+1)];
         cache.reconcile(tiles.map(|tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false})).unwrap();
-        for ticket in cache.requests(){let tile=ready(TileBytes::fetch(&files,&index,ticket.tile)).unwrap().with_source_ground().with_standing_request(sop_world::standing_trees::Request::Requested).build_with_sources(index.clone(),Some(sources.clone())).unwrap();let bytes=tile.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((tile,bytes))));}
+        let build = |id| {
+            let bytes = ready(TileBytes::fetch(&files, &index, id)).unwrap()
+                .with_source_ground()
+                .with_standing_request(sop_world::standing_trees::Request::Requested);
+            let bytes = if check_replacement {
+                bytes.with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            } else { bytes };
+            bytes.build_with_sources(index.clone(), Some(sources.clone())).unwrap()
+        };
+        for ticket in cache.requests() {
+            let tile = build(ticket.tile);
+            let bytes = tile.cpu_budget_bytes;
+            assert!(cache.finish(ticket, Ok((tile, bytes))));
+        }
         let graph=GraphBudget::new(sop_core::network::GraphLimits::default());
-        let target=[2.5*index.tile-index.origin[0],1.5*index.tile-index.origin[1]];
+        let target=[(x as f64+0.5)*index.tile-index.origin[0],(y as f64+0.5)*index.tile-index.origin[1]];
         let mut keep=[None;49];for (out,tile) in keep.iter_mut().zip(tiles){*out=Some(tile);}
         let mut cohort=crate::native_parking_cohort::Cohort::live(&index,&cache,&graph,(2,target,false,851),&[None;49],&keep).unwrap().unwrap();
         let mut claimed=[None;49];
@@ -839,6 +868,62 @@ mod worker_invoice_tests{
             assert!(cohort.after_join(next.tile,&index,2,&cache).is_none());
             assert!(cohort.after_join(ticket.tile,&other,2,&cache).is_none());
             assert!(cohort.after_join(ticket.tile,&index,3,&cache).is_none());
+
+        }
+        #[cfg(feature="rapier-physics")]
+        if check_replacement {
+            let next = cohort.next().unwrap();
+            // A real worker has completed but its result is still in the
+            // event queue. Publish a new generation before delivering it.
+            let prepare = |cache: &Cache<sop_world::tile_job::PreparedTile>, ticket: Ticket, serial| {
+                let tile = cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
+                let home = Home::pin(&index, ticket, tile, Home::pin_bytes(tile).unwrap()).unwrap();
+                let snapshot = crate::native_parking_context::Snapshot {
+                    candidate_epoch: None, posts: Vec::new(), stamp: 0,
+                };
+                let permit = Arc::new(cache.reserve_temporary_cpu(
+                    sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap());
+                Work::new(Start {
+                    terraces: Default::default(), epoch: 2, serial, home, index: index.clone(),
+                    source: Assets::new(&files.0.to_string_lossy()).unwrap(), snapshot,
+                    night: false, graph: graph.clone(), cancel: Arc::new(AtomicBool::new(false)), permit,
+                }).unwrap()
+            };
+            let old = prepare(&cache, next, cohort.next_serial().unwrap());
+            let cancelled = old.cancel_flag();
+            cohort.begin(&old, &index).unwrap();
+            let late = old.run_local();
+            assert!(matches!(&late, ResultKind::Complete(_)));
+            let replacement = cache.begin_replacement(next, 0).unwrap();
+            let updated = build(next.tile);
+            let bytes = updated.cpu_budget_bytes;
+            let previous = cache.prepare_replacement(&replacement, bytes, 0).unwrap().publish(updated);
+            cohort.follow_published(&cache, &replacement).unwrap();
+            drop(previous);
+            assert!(cancelled.load(Ordering::Acquire));
+            cohort.finish(late, &index, &cache, Some(true), &graph).unwrap();
+            assert_eq!(cohort.next(), Some(replacement.next()));
+            assert_eq!(cohort.recipes().count(), 1);
+            let fresh = prepare(&cache, replacement.next(), cohort.next_serial().unwrap());
+            cohort.begin(&fresh, &index).unwrap();
+            let result = fresh.run_local();
+            cohort.finish(result, &index, &cache, Some(true), &graph).unwrap();
+            assert!(cohort.ready() && cohort.tickets_current(&cache));
+
+            // Move the occupancy probe into a real generated space at
+            // publication, after preparation but before allocating live IDs.
+            let positions = |c: &crate::native_parking_cohort::Cohort| c.recipes()
+                .flat_map(|r| r.output.cars.cars.iter().map(|p| [p.car.x, p.car.y]))
+                .collect::<Vec<_>>();
+            let before = positions(&cohort);
+            let car = *before.first().expect("real generated parking space");
+            cohort.skip_occupied(|near| near(car));
+            let after = positions(&cohort);
+            assert!(!after.contains(&car));
+            assert!(!after.is_empty() && after.len() < before.len());
+            assert_eq!(after, before.into_iter().filter(|p| after.contains(p)).collect::<Vec<_>>());
+            cohort.skip_occupied(|near| near(car));
+            assert_eq!(after, positions(&cohort));
         }
         cache.reconcile([]).unwrap();assert!(!cohort.tickets_current(&cache),"real retirement still invalidates an obsolete choice");
     }

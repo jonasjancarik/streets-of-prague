@@ -11438,6 +11438,9 @@ impl App {
         }
         if self.streaming.as_mut().is_some_and(|s| !s.recovered_picture_ready()) { return; }
         self.presentation_frame_ready = true;
+        if self.generation != 0 {
+            self.admit_ready_auto_policy();
+        }
     }
     fn refresh_people_view(&mut self) -> Result<()> {
         let detail=self.render_models();let life_size=self.render_life_size();
