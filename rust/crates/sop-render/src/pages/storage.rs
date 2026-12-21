@@ -1,6 +1,6 @@
-//! Pack the vertices, then the unchanged local indices, of a ticket's
-//! bounded upload. Colour and sun caster passes can retain bindings across
-//! culling and material changes. All other passes keep exact local slices.
+//! Pack a bounded upload in one native vertex/index buffer. Indices address the
+//! start of the packed vertices, so adjacent visible ranges can share a draw.
+//! A replacement index list (water trimming) still uses the original vertex slice.
 #[cfg(all(test, windows))]
 #[path = "run_device.rs"]
 mod device;
@@ -28,18 +28,22 @@ const _: () = assert!(size_of::<SlicePair>() <= 3 * size_of::<u64>());
 
 #[cfg(not(target_arch = "wasm32"))]
 impl SlicePair {
-    fn draw(self) -> (std::ops::Range<u32>, i32) {
-        let start = (self.i0 - self.split) / 4;
-        let end = (self.i1 - self.split) / 4;
-        (
-            start..end,
-            (self.v0 / size_of::<sop_world::Vertex>() as u32) as i32,
-        )
+    fn draw(self) -> std::ops::Range<u32> {
+        (self.i0 - self.split) / 4..(self.i1 - self.split) / 4
     }
 }
 
 impl GpuChunk {
     pub(crate) fn vertices(&self) -> wgpu::BufferSlice<'_> {
+        match &self.storage {
+            Storage::Separate(v, _) => v.slice(..),
+            #[cfg(not(target_arch = "wasm32"))]
+            Storage::Run(b, r) => b.slice(..u64::from(r.v1)),
+        }
+    }
+    // A replacement index list was generated in the original local coordinate
+    // system. It cannot be used with the packed vertex origin.
+    pub(crate) fn local_vertices(&self) -> wgpu::BufferSlice<'_> {
         match &self.storage {
             Storage::Separate(v, _) => v.slice(..),
             #[cfg(not(target_arch = "wasm32"))]
@@ -80,8 +84,7 @@ impl GpuChunk {
                 pass.set_index_buffer(buffer.slice(split..), wgpu::IndexFormat::Uint32);
                 *bound = Some(buffer);
             }
-            let (indices, base) = range.draw();
-            pass.draw_indexed(indices, base, instance);
+            pass.draw_indexed(range.draw(), 0, instance);
             reuse
         } else {
             *bound = None;
@@ -98,6 +101,59 @@ impl GpuChunk {
             #[cfg(not(target_arch = "wasm32"))]
             Storage::Run(..) => anyhow::bail!("prefix cannot overwrite a completed geometry run"),
         }
+    }
+}
+
+/// Only buffer-contiguous, visible triangle lists with the current material
+/// and instance can share a draw. Flush before changing pipeline or bind groups.
+/// A gap (culled geometry or a different phase) always starts a new range.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub(crate) struct PrimaryBatch<'a> {
+    bound: Option<&'a wgpu::Buffer>,
+    pending: Option<(std::ops::Range<u32>, u32)>,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl<'a> PrimaryBatch<'a> {
+    pub(crate) fn flush(&mut self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some((indices, first)) = self.pending.take() {
+            pass.draw_indexed(indices, 0, first..first + 1);
+        }
+    }
+
+    pub(crate) fn draw(
+        &mut self,
+        pass: &mut wgpu::RenderPass<'_>,
+        chunk: &'a GpuChunk,
+        first: u32,
+        stats: &mut crate::diagnostics::DrawStats,
+    ) {
+        if let Storage::Run(buffer, slice) = &chunk.storage
+            && slice.shared && chunk.count.is_multiple_of(3)
+        {
+            let indices = slice.draw();
+            let reuse = self.bound == Some(buffer);
+            stats.world_stream_reuses += u64::from(reuse);
+            if reuse && let Some((prior, instance)) = &mut self.pending
+                && *instance == first && prior.end == indices.start
+            {
+                prior.end = indices.end;
+                stats.world_draws_merged += 1;
+                return;
+            }
+            self.flush(pass);
+            if !reuse {
+                let split = u64::from(slice.split);
+                pass.set_vertex_buffer(0, buffer.slice(..split));
+                pass.set_index_buffer(buffer.slice(split..), wgpu::IndexFormat::Uint32);
+                self.bound = Some(buffer);
+            }
+            self.pending = Some((indices, first));
+        } else {
+            self.flush(pass);
+            stats.world_stream_reuses += u64::from(chunk.draw_primary(pass, &mut self.bound, first));
+        }
+        stats.world_draws += 1;
     }
 }
 
@@ -154,10 +210,29 @@ mod native {
         }
         Ok((end, bytes))
     }
-    fn packed(run: &[Chunk]) -> impl Iterator<Item = &[u8]> {
-        run.iter()
-            .map(|c| streams(c)[0])
-            .chain(run.iter().map(|c| streams(c)[1]))
+    // The local check in vertex_bytes runs before writing. A 4 MiB run
+    // cannot overflow u32 after adding its vertex offset. Use bounded stack
+    // scratch instead of allocating another full set of rebased indices.
+    fn packed(run: &[Chunk], mut write: impl FnMut(&[u8])) {
+        for c in run {
+            write(bytemuck::cast_slice(&c.vertices));
+        }
+        let mut base = 0u32;
+        let mut scratch = [0u32; 256];
+        for c in run {
+            if base == 0 {
+                write(bytemuck::cast_slice(&c.indices));
+            } else {
+                for src in c.indices.chunks(scratch.len()) {
+                    let dst = &mut scratch[..src.len()];
+                    for (to, &from) in dst.iter_mut().zip(src) {
+                        *to = base + from;
+                    }
+                    write(bytemuck::cast_slice(dst));
+                }
+            }
+            base += c.vertices.len() as u32;
+        }
     }
 
     fn vertex_bytes(run: &[Chunk]) -> Result<u32> {
@@ -235,11 +310,11 @@ mod native {
                     wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
                     |dst| {
                         let mut start = 0;
-                        for data in packed(run) {
+                        packed(run, |data| {
                             let end = start + data.len();
                             dst.slice(start..end).copy_from_slice(data);
                             start = end;
-                        }
+                        });
                         Ok(())
                     },
                 )?;
@@ -271,7 +346,7 @@ mod native {
         }
     }
     #[test]
-    fn exact_bound_preserves_local_indices_and_signed_zero() {
+    fn exact_bound_rebases_to_identical_vertices_and_preserves_signed_zero() {
         let c = |x: f32, reversed: bool| Chunk {
             vertices: [x, 1., 2.]
                 .map(|x| sop_world::Vertex {
@@ -301,19 +376,20 @@ mod native {
         chunks[2].vertices.push(extra);
         chunks[2].indices[1] = 3;
         let split = vertex_bytes(&chunks).unwrap();
-        let data = packed(&chunks).flatten().copied().collect::<Vec<_>>();
+        let mut data = Vec::new();
+        packed(&chunks, |bytes| data.extend_from_slice(bytes));
         let mut indices = 0;
         for (c, r) in chunks.iter().zip(layout(&chunks, split, true)) {
-            let [v, i] = streams(c);
+            let [v, _] = streams(c);
             assert_eq!(&data[r.v0 as usize..r.v1 as usize], v);
-            assert_eq!(&data[r.i0 as usize..r.i1 as usize], i);
-            let (range, base) = r.draw();
+            let range = r.draw();
             assert_eq!(range.start, indices);
             for (j, k) in range.enumerate() {
                 let offset = split as usize + k as usize * 4;
-                let local = u32::from_ne_bytes(data[offset..offset + 4].try_into().unwrap());
+                let index = u32::from_ne_bytes(data[offset..offset + 4].try_into().unwrap());
                 let stride = size_of::<sop_world::Vertex>();
-                let start = (base as usize + local as usize) * stride;
+                let start = index as usize * stride;
+                assert_eq!(start, r.v0 as usize + c.indices[j] as usize * stride);
                 assert_eq!(
                     &data[start..start + stride],
                     bytemuck::bytes_of(&c.vertices[c.indices[j] as usize])

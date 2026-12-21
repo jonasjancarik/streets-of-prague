@@ -6,6 +6,8 @@ use sop_world::{chunks::Chunk, streaming::Ticket};
 mod primary_bounds;
 mod storage;
 use storage::Storage;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use storage::PrimaryBatch;
 mod replacement;
 mod view_history;
 pub use view_history::OverheadHistory;

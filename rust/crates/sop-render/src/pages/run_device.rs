@@ -32,7 +32,8 @@ fn frame(r: &crate::Renderer, reuses: u64) -> Vec<u8> {
         64,
         None,
     );
-    assert_eq!(stats.world_draws, 4);
+    assert_eq!(stats.world_draws, if reuses == 0 { 5 } else { 4 });
+    assert_eq!(stats.world_draws_merged, u64::from(reuses != 0));
     assert_eq!(stats.world_culled, 1);
     assert_eq!(stats.world_stream_reuses, reuses);
     let data = readback(r, &texture);
@@ -130,9 +131,9 @@ fn sun_depth(r: &crate::Renderer, shared: bool) -> Vec<u8> {
             );
         }
     }
-    assert_eq!(stats.sun_shadow_world_draws, 4);
-    assert_eq!(stats.sun_shadow_triangles, 4);
-    assert_eq!(stats.sun_shadow_stream_reuses, if shared { 2 } else { 0 });
+    assert_eq!(stats.sun_shadow_world_draws, 5);
+    assert_eq!(stats.sun_shadow_triangles, 5);
+    assert_eq!(stats.sun_shadow_stream_reuses, if shared { 3 } else { 0 });
     r.queue.submit([encoder.finish()]);
     let data = readback(r, &depth);
     assert!(ready(errors.pop()).is_none());
@@ -180,25 +181,28 @@ fn dx12_shared_chunk_streams_match_local_slices() {
     let chunks = [
         triangle(-0.75, [1., 0., 0.], true),
         triangle(5., [1.; 3], true),
-        triangle(-0.25, [0., 1., 0.], false),
-        triangle(0.25, [0., 0., 1.], true),
-        triangle(0.75, [1., 1., 0.], true),
+        // Same material across a gap, then a state change, then two
+        // contiguous compatible ranges that should become one draw.
+        triangle(-0.38, [0., 1., 0.], true),
+        triangle(0., [0., 0., 1.], false),
+        triangle(0.38, [1., 0., 1.], false),
+        triangle(0.75, [1., 1., 0.], false),
     ];
     // The last draw must switch buffers even with no change of pipeline.
-    let mut budget = chunks[0].bytes() * 4;
+    let mut budget = chunks[0].bytes() * 5;
     assert_eq!(
         r.upload_primary_batch(ticket, &chunks, &[], 0, &mut budget)
             .unwrap(),
-        4
+        5
     );
-    budget = chunks[4].bytes();
+    budget = chunks[5].bytes();
     assert_eq!(
-        r.upload_primary_batch(ticket, &chunks, &[], 4, &mut budget)
+        r.upload_primary_batch(ticket, &chunks, &[], 5, &mut budget)
             .unwrap(),
         1
     );
     r.commit_tile(ticket);
-    let packed = frame(&r, 2);
+    let packed = frame(&r, 3);
     let shared_depth = sun_depth(&r, true);
     let direct_depth = sun_depth(&r, false);
     assert!(
@@ -216,5 +220,15 @@ fn dx12_shared_chunk_streams_match_local_slices() {
     let colors = local
         .chunks_exact(4)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(colors.len(), 5);
+    assert_eq!(colors.len(), 6);
+
+    // Independent buffers preserve the original unadjusted local indices.
+    // Compare the actual DX12 image and shadow depth byte for byte.
+    r.retire_tile(ticket);
+    for chunk in &chunks {
+        r.stage_chunk(ticket, chunk, false).unwrap();
+    }
+    r.commit_tile(ticket);
+    assert!(frame(&r, 0) == packed);
+    assert!(sun_depth(&r, false) == shared_depth);
 }

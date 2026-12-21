@@ -223,6 +223,8 @@ impl Ready {
         let depth=matches!(phase,Wall::Behind);
         use sop_world::render_roles::Role;
         let role=if matches!(phase,Wall::Panel){Role::StonePanel}else{Role::StepWall};
+        #[cfg(not(target_arch="wasm32"))]
+        let mut batch = crate::pages::PrimaryBatch::default();
         for page in pages.values().filter(|p|p.renderable()&&p.land_source){
             for c in &page.chunks {
                 if c.role!=role || !c.visibility.visible(view.0,view.1){continue;}
@@ -233,13 +235,20 @@ impl Ready {
                     for axis in [0,2]{bounds[0][axis]-=0.05;bounds[1][axis]+=0.05;}
                 }
                 if !c.visible_at(bounds,*main.matrix)||main.hidden(bounds){continue;}
-                pass.set_vertex_buffer(0,c.vertices());
-                pass.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..c.count,0,behind..behind+1);
-                stats.world_draws+=1;
+                #[cfg(not(target_arch="wasm32"))]
+                batch.draw(pass, c, behind, stats);
+                #[cfg(target_arch="wasm32")]
+                {
+                    pass.set_vertex_buffer(0,c.vertices());
+                    pass.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..c.count,0,behind..behind+1);
+                    stats.world_draws+=1;
+                }
                 stats.triangles+=u64::from(c.count)/3;
             }
         }
+        #[cfg(not(target_arch="wasm32"))]
+        batch.flush(pass);
     }
     pub(crate) fn bind_street_depth<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,page:&crate::pages::Page){
         let tunnel=page.land.last().is_some_and(|part|part.layer==sop_world::land_use::TUNNEL_DEPTH);
@@ -268,17 +277,26 @@ impl Ready {
         main:crate::source_scene::MainView<'_>,view:(bool,bool),stats:&mut crate::diagnostics::DrawStats,
     ){
         self.bind_road(p,BRIDGE_SHADOW);
+        #[cfg(not(target_arch="wasm32"))]
+        let mut batch = crate::pages::PrimaryBatch::default();
         for c in pages.values().filter(|page|page.renderable()).flat_map(|page|page.primary_chunks(Some(2))) {
             if !c.visibility.visible(view.0,view.1){continue;}
             let mut bounds=c.bounds;
             for corner in &mut bounds {corner[0]+=3.;corner[2]+=3.5;}
             if !c.visible_at(bounds,*main.matrix)||main.hidden(bounds){continue;}
-            p.set_vertex_buffer(0,c.vertices());
-            p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
-            p.draw_indexed(0..c.count,0,0..1);
-            stats.world_draws+=1;
+            #[cfg(not(target_arch="wasm32"))]
+            batch.draw(p, c, 0, stats);
+            #[cfg(target_arch="wasm32")]
+            {
+                p.set_vertex_buffer(0,c.vertices());
+                p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+                p.draw_indexed(0..c.count,0,0..1);
+                stats.world_draws+=1;
+            }
             stats.triangles+=u64::from(c.count)/3;
         }
+        #[cfg(not(target_arch="wasm32"))]
+        batch.flush(p);
     }
     pub(crate) fn bind_road<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,slot:usize){
         p.set_pipeline(&self.road);

@@ -112,6 +112,8 @@ pub struct DrawStats {
     pub standing_tree_culled_triangles:u64,
     pub world_encode_ms: f64,
     pub world_stream_reuses: u64,
+    #[cfg(not(target_arch="wasm32"))]
+    pub world_draws_merged: u64,
     pub sun_shadow_stream_reuses: u64,
     pub sun_shadow_encode_ms: f64,
     pub actors_encode_ms: f64,
@@ -119,6 +121,9 @@ pub struct DrawStats {
     pub total_cpu_ms: f64,
     pub encode_ms: f64,
     pub submit_ms: f64,
+    /// Encoder finalization within submit_ms, before flushing poses or submitting.
+    #[cfg(not(target_arch="wasm32"))]
+    pub encoder_finish_ms: f64,
     pub upload_bytes: u64,
     pub upload_calls: u64,
     pub world_draws: u64,

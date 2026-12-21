@@ -180,7 +180,11 @@ impl GpuPair {
     ) {
         if let Ok(i) = self.kept.binary_search_by_key(&chunk, |k| k.chunk) {
             let p = &self.kept[i];
-            pass.set_vertex_buffer(0, original.vertices());
+            pass.set_vertex_buffer(0, if p.indices.is_some() {
+                original.local_vertices()
+            } else {
+                original.vertices()
+            });
             pass.set_index_buffer(
                 p.indices.as_ref().map_or_else(|| original.indices(), |i| i.slice(..)),
                 p.index_format,

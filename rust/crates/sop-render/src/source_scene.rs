@@ -2191,6 +2191,8 @@ impl Renderer {
                         for (ticket,page) in self.pages.iter().filter(|(_,p)|p.renderable()&&p.land_source) {
                             let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
                             kit.bind_street_depth(&mut pass,page);
+                            #[cfg(not(target_arch="wasm32"))]
+                            let mut depth_batch = crate::pages::PrimaryBatch::default();
                             for (id,c) in page.chunks.iter().enumerate() {
                                 if c.role!=sop_world::render_roles::Role::GroundBase || !c.visibility.visible(self.world_view.0,self.world_view.1){continue;}
                                 let mut bounds=c.bounds;
@@ -2199,16 +2201,27 @@ impl Renderer {
                                 #[cfg(not(target_arch="wasm32"))]
                                 if main_view.hidden(bounds){continue;}
                                 if let Some(pair)=pair {pair.draw_outside(&mut pass,id,c,&mut stats);}else{
-                                    pass.set_vertex_buffer(0,c.vertices());
-                                    pass.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
-                                    pass.draw_indexed(0..c.count,0,0..1);
-                                    stats.world_draws+=1;
+                                    #[cfg(not(target_arch="wasm32"))]
+                                    depth_batch.draw(&mut pass, c, 0, &mut stats);
+                                    #[cfg(target_arch="wasm32")]
+                                    {
+                                        pass.set_vertex_buffer(0,c.vertices());
+                                        pass.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+                                        pass.draw_indexed(0..c.count,0,0..1);
+                                        stats.world_draws+=1;
+                                    }
                                     stats.triangles+=u64::from(c.count)/3;
                                 }
                             }
+                            #[cfg(not(target_arch="wasm32"))]
+                            depth_batch.flush(&mut pass);
                         }
                     }
                     kit.draw_step_walls(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Wall::Back);
+                #[cfg(not(target_arch="wasm32"))]
+                let mut base_batch = crate::pages::PrimaryBatch::default();
+                #[cfg(not(target_arch="wasm32"))]
+                let mut base_state = None;
                     for (ticket,page) in self.pages.iter().filter(|(_,p)| p.renderable() && p.land_source) {
                         let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
                         for (chunk_id,chunk) in page.chunks.iter().enumerate().filter(|(_,c)| c.role == sop_world::render_roles::Role::GroundBase) {
@@ -2229,17 +2242,44 @@ impl Renderer {
                                 continue;
                             }
                             let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
+                            #[cfg(not(target_arch="wasm32"))]
+                        if base_state != Some(double) {
+                            base_batch.flush(&mut pass);
                             kit.bind_base(&mut pass, double);
+                            base_state = Some(double);
+                        }
+                        #[cfg(target_arch="wasm32")]
+                        kit.bind_base(&mut pass, double);
                             if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
-                            if let Some(pair)=pair {pair.draw_outside(&mut pass,chunk_id,chunk,&mut stats);}else{
-                            pass.set_vertex_buffer(0, chunk.vertices());
-                            pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
-                            pass.draw_indexed(0..chunk.count, 0, 0..1);
+                            if let Some(pair) = pair {
+                            // Water trims use their own local indices and vertex origin.
+                            #[cfg(not(target_arch="wasm32"))]
+                            {
+                                base_batch.flush(&mut pass);
+                                base_batch = Default::default();
+                            }
+                            pair.draw_outside(&mut pass, chunk_id, chunk, &mut stats);
+                        } else {
+                            #[cfg(not(target_arch="wasm32"))]
+                            base_batch.draw(&mut pass, chunk, 0, &mut stats);
+                            #[cfg(target_arch="wasm32")]
+                            {
+                                pass.set_vertex_buffer(0, chunk.vertices());
+                                pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
+                                pass.draw_indexed(0..chunk.count, 0, 0..1);
+                            }
                             stats.land_use_base_draws += 1;
-                            stats.world_draws += 1;
+                            #[cfg(target_arch="wasm32")]
+                            { stats.world_draws += 1; }
                             stats.triangles += u64::from(chunk.count) / 3;
                             }
                             if packet.atmospheric().is_some_and(|a|a.uniform.cutaway().cut[3]>0.){
+                                #[cfg(not(target_arch="wasm32"))]
+                                {
+                                    base_batch.flush(&mut pass);
+                                    base_batch = Default::default();
+                                    base_state = None;
+                                }
                                 kit.bind_reveal_base(&mut pass);
                                 if let Some(pair)=pair{pair.draw_outside(&mut pass,chunk_id,chunk,&mut stats);}else{
                                     pass.set_vertex_buffer(0,chunk.vertices());pass.set_index_buffer(chunk.indices(),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..chunk.count,0,0..1);
@@ -2248,6 +2288,8 @@ impl Renderer {
                             }
                         }
                     }
+                    #[cfg(not(target_arch="wasm32"))]
+                    base_batch.flush(&mut pass);
                     if let (Some(w),Some(input))=(water,packet.mapped_water){w.draw_ground_colour(&mut pass,&self.pages,camera.view_projection,input,kit,&mut stats);}
                     kit.draw(&mut pass, &self.pages, main_view, self.world_view, &mut stats,crate::land_use::Stage::Early(asphalt.context("land requires asphalt")?.0));
                     if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),(ground_bind.context("water ground mirror")?,mirror.is_some()),&mut stats);}
@@ -2294,7 +2336,7 @@ impl Renderer {
                 let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
                 let mut first_instance = 0u32;
                 #[cfg(not(target_arch="wasm32"))]
-                let mut bound_geometry = None;
+                let mut batch = crate::pages::PrimaryBatch::default();
                 for page in self.pages.values().filter(|p|p.renderable()) {
                     #[cfg(not(target_arch="wasm32"))]
                     let outside = (!split || page.primary_heads[phase] != 0)
@@ -2336,6 +2378,8 @@ impl Renderer {
                         let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
                         let state = (chunk.material, double);
                         if state != material_state {
+                            #[cfg(not(target_arch="wasm32"))]
+                            batch.flush(&mut pass);
                             first_instance = 0;
                             let road_finish=land_use.zip(crate::land_use::road_slot(chunk.material));
                             if let Some((kit,slot))=road_finish{kit.bind_road(&mut pass,slot);}
@@ -2364,8 +2408,7 @@ impl Renderer {
                         }
                         #[cfg(not(target_arch="wasm32"))]
                         {
-                            stats.world_stream_reuses += u64::from(chunk.draw_primary(
-                                &mut pass, &mut bound_geometry, first_instance));
+                            batch.draw(&mut pass, chunk, first_instance, &mut stats);
                         }
                         #[cfg(target_arch="wasm32")]
                         {
@@ -2373,7 +2416,8 @@ impl Renderer {
                             pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
                             pass.draw_indexed(0..chunk.count, 0, first_instance..first_instance+1);
                         }
-                        stats.world_draws += 1;
+                        #[cfg(target_arch="wasm32")]
+                        { stats.world_draws += 1; }
                         if chunk.material==sop_world::MaterialFamily::KerbStone{if asphalt.is_some(){stats.surface_standard_draws+=1;stats.kerb_stone_draws+=1;stats.kerb_stone_triangles+=u64::from(chunk.count)/3;}else{stats.kerb_stone_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::GraniteTread{if asphalt.is_some(){stats.surface_standard_draws+=1;stats.granite_tread_draws+=1;stats.granite_tread_triangles+=u64::from(chunk.count)/3;}else{stats.granite_tread_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::CharlesStone{if packet.charles_stone.is_some_and(|i|i.street){stats.charles_stone_draws+=1;stats.charles_stone_triangles+=u64::from(chunk.count/3);}else{stats.charles_stone_fallback_draws+=1;}}
@@ -2394,6 +2438,8 @@ impl Renderer {
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
+                #[cfg(not(target_arch="wasm32"))]
+                batch.flush(&mut pass);
                 }
                 pass.set_bind_group(2, &source.empty, &[]);
                 let mut facade_state = None;
@@ -2930,7 +2976,11 @@ impl Renderer {
         #[cfg(not(target_arch="wasm32"))]
         if let (Some(p),Some(a))=(&self.car_probe,&probe_advance){let(b,c)=p.upload(self,a);stats.upload_bytes+=b;stats.upload_calls+=c;}
         #[cfg(not(target_arch="wasm32"))]
-        let submission=self.submit_with_source_people(poses,encoder.finish())?;
+        let submission = {
+            let commands = encoder.finish();
+            stats.encoder_finish_ms = elapsed(submit);
+            self.submit_with_source_people(poses, commands)?
+        };
         #[cfg(target_arch="wasm32")]
         let submission=self.queue.submit([encoder.finish()]);
         if let Some(m)=&self.source_mirror{m.submitted_drivers(mirror_driver_instances);}
