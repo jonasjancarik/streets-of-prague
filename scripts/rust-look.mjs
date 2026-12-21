@@ -104,7 +104,7 @@ async function look(place, hour, slot, set, again = false) {
     RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
   let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
-  const until = Date.now() + 200_000;
+  const until = Date.now() + 260_000;
   const running = () => {
     if (Date.now() > until) throw Error('timed out');
     if (child.exitCode !== null) throw Error(`the game ended with ${child.exitCode}`);
@@ -125,6 +125,23 @@ async function look(place, hour, slot, set, again = false) {
     }
     return call({ op: 'status' });
   };
+  // Detailed house fronts are prepared after the ground, a few at a time, and until then
+  // the flat far wall is drawn. Wait for all of them, or until none has come for 15 s.
+  const fronts = async () => {
+    let last = '', since = Date.now();
+    for (;;) {
+      const c = s.close_facades;
+      if (!c || (!c.pending_jobs && c.visible_walls >= Math.min(c.high_walls ?? 0, c.considered_interest))) break;
+      const now = JSON.stringify([c.visible_walls, c.rows?.filter((r) => r.cpu || r.visible).length]);
+      if (now !== last) { last = now; since = Date.now(); }
+      if (Date.now() - since > 15_000) break;
+      s = await step(6);
+      await delay(100);
+    }
+    const c = s.close_facades;
+    return c ? `${c.visible_walls} of ${Math.min(c.high_walls ?? 0, c.considered_interest)}` : 'none';
+  };
+  const shown = [];
   try {
     while (!confirmsPort(log, port)) { running(); await delay(60); }
     for (;;) {
@@ -147,12 +164,13 @@ async function look(place, hour, slot, set, again = false) {
         const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
         await call({ op: 'orbit', yaw, pitch: Number(o.pitch ?? place.pitch ?? -0.06) });
         s = await step(24);
+        shown.push(`${view} ${await fronts()}`);
       }
       await call({ op: 'capture', path: join(out, `${label}-${view}.png`) });
     }
     const w = s.game.walker;
     if (s.tile_errors?.length) console.log(`${label}: tile errors ${JSON.stringify(s.tile_errors).slice(0, 400)}`);
-    console.log(`${label}: x ${w.x.toFixed(1)} y ${w.y.toFixed(1)}, ${o.views} in ${out}`);
+    console.log(`${label}: x ${w.x.toFixed(1)} y ${w.y.toFixed(1)}, ${o.views} in ${out}; detailed fronts drawn: ${shown.join(', ') || 'not asked for'}`);
     await call({ op: 'shutdown' });
   } catch (e) {
     // The game sizes its memory from what is free as it starts, and gives up at once when
