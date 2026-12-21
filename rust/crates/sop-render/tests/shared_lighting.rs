@@ -46,6 +46,11 @@ fn uniform128_carries_only_agreed_state_and_validates_float_boundaries() {
         ]
     );
     assert_eq!(v[1][0], s.sun_radiance[0] as f32);
+    let below = s.ground_light();
+    assert_eq!(v[3], [below[0] as f32, below[1] as f32, below[2] as f32, 0.]);
+    for i in 0..3 {
+        assert!(below[i] > s.hemi_ground[i] && below[i] < s.hemi_sky[i], "shade stays shade");
+    }
     assert_eq!(
         v[6],
         [

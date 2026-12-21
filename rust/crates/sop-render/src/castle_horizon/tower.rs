@@ -247,7 +247,7 @@ pub fn stage(
     rows[14] = row(l.sun_direction, night);
     rows[15] = row(l.sun_radiance, 1.);
     rows[16] = row(l.hemi_sky, 0.);
-    rows[17] = row(l.hemi_ground, 0.);
+    rows[17] = row(l.ground_light(), 0.);
     let murk = |d| step(sky.murk, 0.05, 0.5) * step(d, 600., 3000.);
     let power = night * (1. - murk(far) * 0.8) * if input.street { 1. } else { 0.04 };
     let laser = std::array::from_fn(|i| {
