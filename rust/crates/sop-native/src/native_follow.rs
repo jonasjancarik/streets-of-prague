@@ -514,14 +514,47 @@ impl<G: Ground> Blocked for NativeBlocking<'_, G> {
 pub(crate) fn picture_camera(mut camera: Camera, game: &Game, world: &impl Ground,
     centre: [f64; 2], delta: [f64; 2]) -> Option<Camera> {
     if !world.ready(centre[0], centre[1]) { return None; }
-    let covered = game.driving && chase_support(world, centre, &game.car_support, 0.).1;
-    let mut blocker = NativeBlocking { ground: world, covered, centre, probes: 0 };
     for p in [&mut camera.eye, &mut camera.target] {
         p[0] += delta[0];
         p[2] -= delta[1];
     }
-    clamp_eye(&mut camera, centre, &mut blocker).ok()?;
+    // Match host::foot's collision policy. The untracked street grid sees
+    // the building beneath a rooftop walker as a wall across the whole ray.
+    if game.driving || (game.walker_support.level != Some(sop_core::support::ROOFTOP)
+        && game.walker.flight.is_none())
+    {
+        let covered = game.driving && chase_support(world, centre, &game.car_support, 0.).1;
+        let mut blocker = NativeBlocking { ground: world, covered, centre, probes: 0 };
+        clamp_eye(&mut camera, centre, &mut blocker).ok()?;
+    }
     Some(camera)
+}
+
+#[test]
+fn shifted_walker_camera_clears_roofs_but_respects_street_walls() {
+    struct Building;
+    impl Ground for Building {
+        fn solid(&self, x: f64, _: f64) -> bool { x >= 1. }
+        fn ready(&self, x: f64, _: f64) -> bool { x >= 0. }
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+    }
+    let mut game = Game::default();
+    game.driving = false;
+    game.walker.x = 0.;
+    game.walker.y = 0.;
+    let raw = Camera {
+        eye: [3., 2., 0.], target: [0., 1., 0.], up: [0., 1., 0.], fov: 50., near: 0.1,
+    };
+    let shifted = |game: &Game, delta| picture_camera(raw, game, &Building, delta, delta);
+    game.walker_support.level = Some(sop_core::support::ROOFTOP);
+    let roof = shifted(&game, [0.125, 0.25]).unwrap();
+    assert_eq!(roof.eye, [3.125, 2., -0.25]);
+    assert_eq!(roof.target, [0.125, 1., -0.25]);
+    assert!(shifted(&game, [-0.125, 0.]).is_none());
+    game.walker_support.level = Some(0);
+    let street = shifted(&game, [0.125, 0.25]).unwrap();
+    assert_eq!(street.target, roof.target);
+    assert!((0.125..1.).contains(&street.eye[0]));
 }
 
 fn clamp_eye(

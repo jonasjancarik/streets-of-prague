@@ -1,7 +1,7 @@
 //! Fixed formed hatch: source compact motion/appearance and readiness-owned GPU data.
 use crate::pipeline_builds::PipelineBuild as _;
 mod filtering;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use sop_world::models::HatchFittings;
 use std::f64::consts::TAU;
 pub const ROLL_CENTRE: f32 = 0.44;
@@ -71,6 +71,14 @@ impl HatchMotion {
         let offset=*self.external_offset.get_or_insert(self.angle);
         self.position=position;self.angle=(offset-rotation)%TAU;
         Ok(HatchWheels{roll:[self.angle.cos()as f32,self.angle.sin()as f32,steering.sin()as f32,-(self.plate as f32)],level:[0.,0.,0.,1.],shift:[0.;4]})
+    }
+    /// Called only after preparing a sampled external wheel picture. Leave
+    /// the draw packet untouched and retain the accepted angle for handoff.
+    pub fn retain_external_phase(&mut self, rotation: f64) -> Result<()> {
+        ensure!(rotation.is_finite(), "invalid accepted wheel rotation");
+        let offset = self.external_offset.context("missing accepted external wheel")?;
+        self.angle = (offset - rotation) % TAU;
+        Ok(())
     }
     pub fn external_offset(&self)->Option<f64>{self.external_offset}
     pub fn new(fittings: &HatchFittings, position: [f64; 2]) -> Result<Self> {
@@ -924,6 +932,16 @@ impl Renderer {
   let mut history=HatchMotion::from_mounts(&mounts,[2.7,-184.]).unwrap();let plate=history.registration();
   let first=history.external([3.,-184.],0.1,0.4).unwrap();let held=history.external([3.,-184.],0.1,0.4).unwrap();
   assert_eq!(first.roll,held.roll);assert_eq!(plate,history.registration());
+  let mut sampled = history;
+  let picture = sampled.external([3., -184.], 0.1, 0.2).unwrap();
+  assert_ne!(picture.roll, first.roll);
+  assert!(sampled.retain_external_phase(f64::NAN).is_err());
+  sampled.retain_external_phase(0.4).unwrap();
+  assert_eq!(sampled.angle, history.angle);
+  let mut accepted = history;
+  assert_eq!(
+      sampled.update([3.1,-184.], 0., 0., [0.;4]).unwrap().roll,
+      accepted.update([3.1,-184.], 0., 0., [0.;4]).unwrap().roll);
   assert!((history.external_offset().unwrap()-((2.7-184.)%TAU)).abs()<1e-12);
   let before=history.external_offset();
   assert!(history.update([f64::NAN,-184.],0.,0.,[0.;4]).is_err());assert_eq!(history.external_offset(),before,"refused extraction cannot change authority history");

@@ -152,7 +152,7 @@ impl State {
         let owned = self.owned.as_mut().context("controlled motion absent")?;
         let packet = owned
             .motion
-            .prepare(source, camera, aspect, view, body.driven_input())?;
+            .prepare_picture(source, camera, aspect, view, body.driven_input(), body.accepted_phase)?;
         self.packet = Some(packet);
         self.role = Some(body.role);
         self.awaiting_return = false;
@@ -251,6 +251,7 @@ mod tests {
         assert!(state.adopt(2, motion()).is_err());
         assert_eq!(state.status(), before);
         let body = ControlledFourWheel {
+            accepted_phase: None,
             dents:Default::default(),
             external:None,
             id: lease.id(),

@@ -73,6 +73,19 @@ impl ControlledMotion {
         view: NearView,
         input: DrivenInput,
     ) -> Result<DrivenInstance> {
+        self.prepare_picture(source, camera, aspect, view, input, None)
+    }
+    /// The displayed rotation may fall between solves. The history passed
+    /// back to the city must still end on the same step as input.position.
+    pub fn prepare_picture(
+        &mut self,
+        source: &PreparedNearTraffic,
+        camera: Camera,
+        aspect: f32,
+        view: NearView,
+        input: DrivenInput,
+        accepted_phase: Option<f64>,
+    ) -> Result<DrivenInstance> {
         ensure!(source.owns(&self.owner), "controlled motion model replaced");
         ensure!(
             input.id == self.id && input.class == self.class,
@@ -170,6 +183,10 @@ impl ControlledMotion {
             }
             let m = motion.as_mut().unwrap();
             let(wheels,actual)=super::actual_wheels(m,input.external,input.position,input.heading,input.steering,input.travel)?;external=actual;
+            if let Some(phase) = accepted_phase {
+                ensure!(input.external.is_some(), "sampled wheel requires a physical readback");
+                m.retain_external_phase(phase)?;
+            }
             Some(HatchPose::new(
                 instance.model,
                 HatchAppearance {

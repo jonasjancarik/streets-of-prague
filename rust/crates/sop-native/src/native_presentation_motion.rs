@@ -22,13 +22,42 @@ pub(crate) struct Sample {
 enum Mode {
     #[default]
     Off,
+    Auto,
     Blend,
     Midpoint,
 }
 
+/// Avoid an extra fractional tick of latency on a 60 Hz presentation
+/// loop. Observe real redraws so high-refresh FIFO benefits too. Across
+/// half a second, require three spare presents to start and one to stay.
+#[derive(Default)]
+struct Cadence {
+    elapsed: f64,
+    frames: u32,
+    active: bool,
+}
+
+impl Cadence {
+    fn observe(&mut self, dt: f64) -> bool {
+        if dt >= 0.25 || dt < 0. || !dt.is_finite() {
+            *self = Self::default();
+        } else if dt > 0. {
+            self.frames += 1;
+            self.elapsed += dt;
+            if self.elapsed >= 0.5 {
+                let extra = (f64::from(self.frames) - self.elapsed * 60.).round();
+                self.active = extra >= if self.active { 1. } else { 3. };
+                self.elapsed = 0.;
+                self.frames = 0;
+            }
+        }
+        self.active
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Subject {
-    Walking,
+    Walking(Option<i32>),
     Driving(Option<CityActorId>, u64),
 }
 
@@ -56,6 +85,11 @@ impl Endpoint {
     fn read(game: &Game, epoch: u32, tick: u64, id: Option<CityActorId>) -> Option<Self> {
         let (subject, point, heading, pose, wheels) = if game.driving {
             let car = &game.car;
+            // Dedicated responder, bus and heavy pages publish their own
+            // bodies. Never move a camera or lamp ahead of that body.
+            if id.is_some() && !sop_core::traffic::CityVehicle::supported_player_four_wheel(car) {
+                return None;
+            }
             let ext = car.external_motion.filter(|m| m.wheel_count == 4)?;
             let t = Transform {
                 origin: car.origin,
@@ -81,7 +115,7 @@ impl Endpoint {
             if w.flight.is_some() || w.down > 0. || w.perch != 0. {
                 return None;
             }
-            (Subject::Walking, [w.x, w.y], w.h, None, None)
+            (Subject::Walking(game.walker_support.level), [w.x, w.y], w.h, None, None)
         };
         (point.into_iter().all(f64::is_finite) && heading.is_finite()).then_some(Self {
             epoch,
@@ -102,7 +136,8 @@ impl Endpoint {
         let dist = (self.point[0] - old.point[0]).hypot(self.point[1] - old.point[1]);
         if self.tick == old.tick {
             // A same-step teleport or ownership transfer cannot be motion.
-            return dist < 1e-7 && self.pose.map(|p| p.origin) == old.pose.map(|p| p.origin);
+            return dist < 1e-7 && self.heading == old.heading
+                && self.pose.map(|p| p.origin) == old.pose.map(|p| p.origin);
         }
         if old.tick.checked_add(1) != Some(self.tick) {
             return false;
@@ -114,7 +149,7 @@ impl Endpoint {
                     && DVec3::from(a.axes[0]).dot(b.axes[0].into()) > 0.7
                     && DVec3::from(a.axes[2]).dot(b.axes[2].into()) > 0.7
             }
-            (None, None) => dist <= 0.5,
+            (None, None) => dist <= 0.5 && turn(self.heading - old.heading).abs() <= 0.35,
             _ => false,
         }
     }
@@ -145,6 +180,11 @@ fn pose(a: Transform, b: Transform, t: f64) -> Transform {
     result
 }
 
+fn turn(angle: f64) -> f64 {
+    use std::f64::consts::{PI, TAU};
+    if angle.abs() <= PI { angle } else { (angle + PI).rem_euclid(TAU) - PI }
+}
+
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
@@ -162,6 +202,8 @@ fn blend(a: Endpoint, b: Endpoint, t: f64, middle: Option<Transform>) -> Endpoin
         out.pose = Some(root);
     } else {
         out.point = std::array::from_fn(|i| lerp(a.point[i], b.point[i], t));
+        // Orbit and free look are still sampled directly from current input.
+        out.heading = b.heading - (1. - t) * turn(b.heading - a.heading);
     }
     if let (Some(old), Some(next)) = (a.wheels, b.wheels) {
         let row = |x: [f64; 4], y: [f64; 4]| std::array::from_fn(|i| lerp(x[i], y[i], t));
@@ -177,6 +219,7 @@ fn blend(a: Endpoint, b: Endpoint, t: f64, middle: Option<Transform>) -> Endpoin
 
 pub(crate) struct History {
     mode: Mode,
+    cadence: Cadence,
     tracing: bool,
     generation: u64,
     previous: Option<Endpoint>,
@@ -192,10 +235,12 @@ impl Default for History {
         let mode = match std::env::var("SOP_PRESENTATION_INTERPOLATION").as_deref() {
             Ok("1") if cfg!(windows) => Mode::Blend,
             Ok("midpoint") if cfg!(windows) => Mode::Midpoint,
+            Err(std::env::VarError::NotPresent) if cfg!(windows) => Mode::Auto,
             _ => Mode::Off,
         };
         Self {
             mode,
+            cadence: Cadence::default(),
             tracing: std::env::var_os("SOP_MOTION_TRACE").is_some(),
             generation: 0,
             previous: None,
@@ -262,10 +307,10 @@ impl History {
         }
     }
 
-    pub(crate) fn eye_point(&self) -> Option<[f64; 2]> {
+    pub(crate) fn walker(&self) -> Option<([f64; 2], f64)> {
         self.shown
-            .filter(|s| s.subject == Subject::Walking)
-            .map(|s| s.point)
+            .filter(|s| matches!(s.subject, Subject::Walking(_)))
+            .map(|s| (s.point, s.heading))
     }
 
     pub(crate) fn set_picture_camera(&mut self, camera: &mut Option<Camera>, adjusted: Camera) {
@@ -296,7 +341,7 @@ impl History {
     ) -> Option<Camera> {
         let (now, s) = (self.latest?, self.shown?);
         match s.view {
-            View::Third => {
+            View::Third | View::Eye if s.view == View::Third || (game.driving && !cockpit) => {
                 let delta = [s.point[0] - now.point[0], s.point[1] - now.point[1]];
                 if delta == [0.; 2] {
                     return None;
@@ -329,11 +374,17 @@ impl History {
             return;
         };
         match s.subject {
-            Subject::Walking => {
+            Subject::Walking(_) => {
                 let actor = &mut bodies.frame.actors[0];
                 if actor.visible && bodies.frame.canopy.is_none() {
                     actor.transform.origin[0] += s.point[0] - now.point[0];
                     actor.transform.origin[1] += s.point[1] - now.point[1];
+                    if s.heading != now.heading {
+                        let (sin, cos) = (s.heading - now.heading).sin_cos();
+                        for [x, y, _] in &mut actor.transform.axes {
+                            (*x, *y) = (cos * *x - sin * *y, sin * *x + cos * *y);
+                        }
+                    }
                 }
             }
             Subject::Driving(id, _) => {
@@ -352,6 +403,7 @@ impl History {
                     };
                     c.transform = root;
                     if let Some(ext) = &mut c.external {
+                        c.accepted_phase = Some(ext.wheel_rotation[0]);
                         ext.wheel_rotation = w.phase;
                         ext.wheel_steering = w.steering;
                         c.travel = w.travel;
@@ -377,9 +429,13 @@ impl App {
     }
 
     #[cfg(feature = "rapier-physics")]
-    pub(crate) fn admit_motion(&mut self, redraw: Instant) {
+    pub(crate) fn admit_motion(&mut self, redraw: Instant, dt: f64) {
         self.motion_sample = None;
-        if self.presentation_motion.mode == Mode::Off {
+        if self.presentation_motion.mode == Mode::Off
+            || (self.presentation_motion.mode == Mode::Auto
+                && !self.presentation_motion.cadence.observe(dt))
+        {
+            self.presentation_motion.clear();
             return;
         }
         let Some(remainder) = self.physics.motion_remainder() else {
@@ -395,14 +451,13 @@ impl App {
             && self.exit_after_source.is_none()
             && self.game.boarding.play.is_none()
             && self.crash_scale == 1.
+            && !self.crash_camera.pending_cut()
             && self.crash_camera.angle().is_none()
             && !self.photo.free()
             && self.metro_trip.trip.is_none()
             && !self.player_air.active()
-            && !self.bus_service.active()
-            && !self.tram_service.active()
-            && !self.ferries.active()
-            && !self.boats.active();
+            && !self.police.active()
+            && !self.surface_ride();
         let endpoint = self
             .physics
             .scripted_sequence()
@@ -502,8 +557,8 @@ impl History {
             ]
         } else {
             let w = &game.walker;
-            let p = self.eye_point().unwrap_or([w.x, w.y]);
-            [w.x, w.y, p[0], p[1], w.h, w.h]
+            let (p, heading) = self.walker().unwrap_or(([w.x, w.y], w.h));
+            [w.x, w.y, p[0], p[1], w.h, heading]
         };
         let input = self
             .command
@@ -546,6 +601,23 @@ mod tests {
         }
     }
     #[test]
+    fn cadence_only_blends_when_presenting_spare_frames() {
+        let mut c = Cadence::default();
+        for _ in 0..64 {
+            assert!(!c.observe(1. / 60.));
+        }
+        for hz in [75., 144., 120.] {
+            for _ in 0..150 { c.observe(1. / hz); }
+            assert!(c.active, "{hz} Hz");
+        }
+        for _ in 0..90 { c.observe(1. / 60.); }
+        assert!(!c.active);
+        for _ in 0..72 { c.observe(1. / 120.); }
+        assert!(c.active);
+        assert!(!c.observe(1.5));
+        assert!(!c.observe(f64::NAN));
+    }
+    #[test]
     fn repeat_samples_use_only_the_two_accepted_endpoints() {
         let mut h = History::default();
         h.mode = Mode::Blend;
@@ -581,7 +653,7 @@ mod tests {
                 ..ok
             },
             Endpoint {
-                subject: Subject::Walking,
+                subject: Subject::Walking(None),
                 ..ok
             },
         ] {
@@ -591,6 +663,18 @@ mod tests {
             assert_ne!(next.generation, first.generation);
             assert!(h.shown.is_none());
         }
+    }
+    #[test]
+    fn walker_turns_use_the_short_arc_and_do_not_join_floors_or_immediate_look_changes() {
+        let start = Endpoint { subject: Subject::Walking(Some(1)), pose: None,
+            heading: 3.10, ..endpoint(4, 0.) };
+        let next = Endpoint { tick: 5, heading: -3.10, ..start };
+        assert!(next.follows(&start));
+        let half = blend(start, next, 0.5, None);
+        assert!((half.heading.abs() - std::f64::consts::PI).abs() < 1e-12);
+        assert!(!Endpoint { subject: Subject::Walking(Some(2)), ..next }.follows(&start));
+        assert!(!Endpoint { tick: 4, ..next }.follows(&start));
+        assert!(!Endpoint { heading: 1.5, ..next }.follows(&start));
     }
     #[test]
     fn an_accepted_midpoint_can_describe_nonuniform_motion() {

@@ -10311,10 +10311,10 @@ impl App {
                             walking_eye, self.audio_preferences.first_person().fov,
                         );
                         self.camera = Some(frame.camera);
-                        if let Some([x,y]) = self.presentation_motion.eye_point()
-                            && [x,y] != [w.x,w.y] && world.ready(x,y)
+                        if let Some(([x,y], heading)) = self.presentation_motion.walker()
+                            && ([x,y] != [w.x,w.y] || heading != w.h) && world.ready(x,y)
                             && let Ok(Some(mut lens)) = visual_eye.frame_with_clearance(
-                                sop_core::camera::EyeInput { x,y,..eye_input }, probe)
+                                sop_core::camera::EyeInput { x, y, heading, ..eye_input }, probe)
                         {
                             lens.camera.fov = frame.camera.fov;
                             self.presentation_motion.set_picture_camera(&mut self.camera, lens.camera);
@@ -10569,9 +10569,12 @@ impl App {
             && !self.menu_loading && !self.held_start_preview()
         {
             let w = &self.game.walker;
+            let ([x, y], heading) = self.presentation_motion.walker()
+                .filter(|([x, y], _)| world.ready(*x, *y))
+                .unwrap_or(([w.x, w.y], w.h));
             world.ready(w.x,w.y).then(|| sop_render::navigation_indicators::WalkerRing {
-                point: [w.x,w.y], heading: w.h, perch: w.perch, depth_test,
-                ground: self.game.walker_support.view(&world).height(w.x,w.y),
+                point: [x,y], heading, perch: w.perch, depth_test,
+                ground: self.game.walker_support.view(&world).height(x,y),
                 fog: None,
             })
         } else { None };
@@ -14412,7 +14415,7 @@ impl ApplicationHandler<Event> for App {
                 sample.simulation_ms = elapsed(sim_clock);
                 self.maybe_autosave();
                 #[cfg(feature="rapier-physics")]
-                self.admit_motion(now);
+                self.admit_motion(now, dt);
                 let extract_clock = self.profiler.clock();
                 if self.mvp.is_some() {
                     self.refresh(if self.options.scripted {
