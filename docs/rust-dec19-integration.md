@@ -4,6 +4,64 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R66 collision priority and Wilsonova comparisons
+
+Local package R66 is the trial binary from 79857d940. Its scheduler
+prioritizes missing required Scene physics input among already eligible
+R1 replacement jobs in the same phase. Passage precedence and distance
+ties remain. No changed demand, cancellation, publication or budget gates.
+Try-drive.cmd adds R64 initial streets and R56 parking sharing. Keep R8
+and R11 alongside it. All five SHA256SUMS entries matched. The next
+source revision gates the ordering behind SOP_COLLISION_FIRST=1 because
+the drive did not improve. Do not use R66 as the ordinary preview.
+
+tier66base used the R64 binary, road66.mjs, R65 Auto settings including
+initial streets and decode sharing, with residency debugging. High fell
+to Medium at step 2898. Revision 150 omitted 18 paid worlds (47 ready,
+2927 MiB CPU, no pressure or mandatory need for room). No later
+reserved_tile_result was observed for the 18 collision tickets. At step
+3008 frame counters sampled r1_source_or_bin during a 6695 ms hold.
+Increasing retention alone is poorly supported by this run.
+
+cook66.mjs added compact per-poll Scene and upgrade status to the same
+driver. Use choice66.cjs to compare the active upgrade's old generation
+with installed tickets during sampled gaps in required Scene coverage.
+Count intervals only between consecutive missing reports at the same
+step. A job first observed during a gap can have been selected earlier.
+Sampled times are approximate. Use rust-parking-holds.mjs for contiguous
+profiler holds. R64 control, R66, R66, R64 control. All settled at the far
+end of Wilsonova without failed, pending or required missing tiles.
+
+| Run | Metres / steps | Drive s | All held s | People alone s | Missing sampled s | Already installed overlap s | CPU / GPU MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| cook66base | 961.55 / 4242 | 82.924 | 49.970 | 20.801 | 10.544 | 1.528 | 3600 / 1238 |
+| cook66first | 961.78 / 4062 | 93.539 | 62.307 | 27.450 | 15.092 | 3.021 | 3655 / 1233 |
+| cook66second | 960.43 / 4314 | 94.154 | 62.809 | 29.496 | 10.257 | 0.971 | 3629 / 1234 |
+| cook66control | 961.55 / 4242 | 85.591 | 53.754 | 22.012 | 9.654 | 1.092 | 3620 / 1242 |
+
+Interactive p50/p95/p99/worst intervals in ms in the same order were
+13/80/100/144, 14/73/95/209, 14/78/97/144 and 14/75/99/214.
+First control step 3095 held 2856 ms. While 60_65 was absent, replacements
+189 and 190 for installed 61_65 and 61_63 appeared before 60_65.
+No such newly observed refreshes on either trial or the last control.
+Existing jobs can still overlap new gaps. The two trials were slower,
+with different demands and paths, so do not claim a causal improvement.
+
+At control step 3322 three pedestrian requests occupied a 3855 ms hold.
+The final 762 m edge needed five nonresident pages in the rectangle.
+geom66.cjs matched all 164 requested edge IDs across the four drives.
+A segment box estimate with road half-width, side probes, thin-wall
+and 2 m margins excluded only 7 of 197 nonresident references. This
+estimate does not verify exact lateral offsets, support coverage or
+unique builds. Prioritize cheaper support preparation over narrowing bounds.
+
+Guarded release tests with the December survey (r66-tests.log) covered
+source priority, worker pool, support residency, GPU profile and R1
+upgrades. 76 passed including the new ordering test, one ignored. Same
+four failures as r63-survey.log. Two fixtures lack production traffic-sign
+art. Border and tram counts remain (1482,808,1) and (65,5,6) against
+(1504,820,1) and (68,4,6). Keep the original assertions and receipts.
+
 ## R65 distinguish parking waits from pedestrian waits
 
 Use node scripts/rust-parking-holds.mjs DIR ... with SOP_NATIVE_PARKING_TRACE=1,

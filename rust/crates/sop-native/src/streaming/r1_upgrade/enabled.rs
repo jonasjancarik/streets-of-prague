@@ -1036,6 +1036,10 @@ impl Streaming {
         let between_probes = self.scatter_pending && self.constructor_source_bounds()
             .is_some_and(|bounds| self.source_crowd_region_ready(bounds));
         let mut selected = None;
+        // Keep the historical ordering until matched drives show a journey gain.
+        static PRIORITIZE_MISSING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let prioritize_missing = *PRIORITIZE_MISSING.get_or_init(||
+            std::env::var_os("SOP_COLLISION_FIRST").as_deref() == Some(std::ffi::OsStr::new("1")));
         let mut selected_rank = None;
         let mut world_only = false;
         let mut cold_landmark = false;
@@ -1110,7 +1114,7 @@ impl Streaming {
             // before a nearer optional model can occupy their worker credit.
             // Mandatory Scene and protected quality requests retain precedence.
             let passage = !required_phase && pending;
-            let rank = (needs_ir, passage, distance(r.ticket.tile));
+            let rank = (prioritize_missing && needs_ir, passage, distance(r.ticket.tile));
             if selected_rank.is_none_or(|old| source_priority::prefer_upgrade(rank, old)) {
                 selected_rank = Some(rank);
                 world_only = ground_only;
