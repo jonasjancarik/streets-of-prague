@@ -10,3 +10,4 @@
 2026-12-17T22:47:55Z	beta v0.14.0-467-g870939ce	Same 17 Dec praha map plus crossings.json (crossings' OSM tags, no road change); the same 3 Statenická spots the road fit held back, accepted for the 17 Dec rebuild
 2026-12-19T08:15:52Z	beta v0.14.0-479-g48b2fa06	Same 17 Dec praha map; street setts laid across the street (code only, no road change); the same 3 Statenická spots the road fit held back, accepted for the 17 Dec rebuild
 2026-12-19T21:35:18Z	beta v0.14.0-506-gb81dccdf	Full praha rebuild 19 Dec with #23 and #24: 4 earlier blocking spots gone; the same 3 Statenická spots the road fit held back, unchanged since the 17 Dec rebuild
+2026-12-21T20:16:18Z	beta v0.14.0-514-ga0103558	Same 19 Dec praha map as beta-081c22c8e0f4; code only (paint-laying speed-up, merged lane pieces); the same 3 Statenická spots the road fit held back, unchanged since the 17 Dec rebuild
