@@ -42,6 +42,48 @@ fn distance_squared([x, y]: [f64; 2], [x0, y0, x1, y1]: [f64; 4]) -> f64 {
 }
 
 impl State {
+    fn eviction_order(&self, cache: &Cache<PreparedTile>, player: [f64; 2])
+        -> impl Iterator<Item = (bool, f64, usize)> + use<>
+    {
+        let mut order = [(false, 0., 0); SLOTS];
+        let mut count = 0;
+        for (i, entry) in self.reusable.iter().enumerate() {
+            let Some(row) = entry else { continue };
+            let id = row.ticket.tile;
+            let required = self.required.iter().any(|d| d.tile == id);
+            let distance = cache.resident(id).and_then(|r| r.payload.as_ref())
+                .map_or(f64::INFINITY, |t| distance_squared(player, t.world.bounds));
+            order[count] = (required, distance, i);
+            count += 1;
+        }
+        order[..count].sort_unstable_by(|a, b| {
+            a.0.cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)).then(b.2.cmp(&a.2))
+        });
+        order.into_iter().take(count)
+    }
+
+    // A companion job may borrow only uninstalled, nonessential copies.
+    // Do not discard any unless they cover the entire shortfall. The caller
+    // rechecks the worker and the full ledger before reserving its own pin.
+    pub(super) fn release_optional_recipes(&mut self, cache: &Cache<PreparedTile>,
+        player: [f64; 2], needed: usize) -> bool {
+        let mut slots = [0; SLOTS];
+        let mut bytes = 0;
+        for (n, (required, _, i)) in self.eviction_order(cache, player).enumerate() {
+            if required { break; }
+            let row = self.reusable[i].as_ref().unwrap();
+            if !cache.owns_temporary_cpu(&row.loan) { return false; }
+            bytes += row.loan.bytes();
+            slots[n] = i;
+            if bytes >= needed {
+                for &slot in &slots[..=n] { self.reusable[slot] = None; }
+                tracing::debug!(target:"sop_native::residency", needed, bytes, rows=n + 1, "collision loan released");
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn trim_recipes(&mut self, cache: &Cache<PreparedTile>, target: usize, player: [f64; 2]) {
         self.recipe_target = target;
         for entry in &mut self.reusable {
@@ -68,21 +110,7 @@ impl State {
         // distant recipes first, keeping required and near support longest.
         // Only rank when another consumer actually needs space.
         if self.reusable.iter().any(Option::is_some) && !fits(cache, retention_target, 0) {
-            let mut order = [(false, 0., 0); SLOTS];
-            let mut count = 0;
-            for (i, entry) in self.reusable.iter().enumerate() {
-                let Some(row) = entry else { continue };
-                let id = row.ticket.tile;
-                let required = self.required.iter().any(|d| d.tile == id);
-                let distance = cache.resident(id).and_then(|r| r.payload.as_ref())
-                    .map_or(f64::INFINITY, |t| distance_squared(player, t.world.bounds));
-                order[count] = (required, distance, i);
-                count += 1;
-            }
-            order[..count].sort_unstable_by(|a, b| {
-                a.0.cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)).then(b.2.cmp(&a.2))
-            });
-            for &(_, _, i) in &order[..count] {
+            for (_, _, i) in self.eviction_order(cache, player) {
                 tracing::debug!(target:"sop_native::residency", ticket=?self.reusable[i].as_ref().unwrap().ticket, target_bytes=target, headroom=cache.cpu_headroom(), "collision trim");
                 self.reusable[i] = None;
                 if fits(cache, retention_target, 0) {

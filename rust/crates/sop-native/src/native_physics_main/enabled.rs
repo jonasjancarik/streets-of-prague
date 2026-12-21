@@ -1538,11 +1538,12 @@ impl State {
     }
     pub fn plan_stream_cook(&mut self,cache:&Cache<PreparedTile>,worker_available:bool,credit:Option<&Arc<TemporaryCpu>>)->Result<Option<Work>> {
         let cap = if worker_available { sop_world::tile_job::physics_budget::WORKER_BYTES } else { 0 };
-        self.plan_cook_with_cap(cache, cap, credit)
+        self.plan_cook_with_cap(cache, cap, credit, None)
     }
 
-    pub fn plan_cook_with_cap(&mut self, cache: &Cache<PreparedTile>, cap: usize,
-        credit: Option<&Arc<TemporaryCpu>>) -> Result<Option<Work>> {
+    pub fn plan_cook_with_cap(&mut self, cache: &Cache<PreparedTile>, mut cap: usize,
+        credit: Option<&Arc<TemporaryCpu>>, companion: Option<([f64; 2], &dyn Fn() -> usize)>,
+    ) -> Result<Option<Work>> {
         let can_dispatch = cap != 0
             && !credit.is_some_and(|c|cache.owns_temporary_cpu(c)&&Arc::strong_count(c)>1);
         if !self.requested
@@ -1553,8 +1554,8 @@ impl State {
         {
             return Ok(None);
         }
-        for demand in &self.required {
-            let Some(r) = cache.resident(demand.tile) else {
+        for i in 0..self.required.len() {
+            let Some(r) = cache.resident(self.required[i].tile) else {
                 continue;
             };
             let Some(p) = &r.payload else {
@@ -1592,6 +1593,11 @@ impl State {
                 (0, self.reusable[i].as_ref().unwrap().loan.bytes())
             } else {
                 let quote = cook_worker_quote(p, source)?;
+                if quote.1 > cap && let Some((point, refresh)) = companion
+                    && self.release_optional_recipes(cache, point, quote.1 - cap)
+                {
+                    cap = refresh();
+                }
                 if quote.1 > cap {
                     tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, cap, bytes=quote.1, headroom=cache.cpu_headroom(), "collision quote blocked");
                     return Ok(None);
@@ -1755,7 +1761,12 @@ impl State {
                 .map_err(|e| anyhow::anyhow!("R1 pinned-source retirement refused: {e:?}"))?;
         }
         self.failed.retain(|t| *t != ticket);
-        self.ready = false;
+        // Streaming runs between synchronization and clock admission. Removing
+        // an unrelated page cannot invalidate the checked R2 support set.
+        // Scene::retire still refuses pins and the step checks fresh demands.
+        if !self.r2_requested || self.required.iter().any(|d| d.tile == ticket.tile) {
+            self.ready = false;
+        }
         Ok(())
     }
     pub fn begin_fixed(

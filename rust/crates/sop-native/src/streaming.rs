@@ -2323,7 +2323,8 @@ impl Streaming {
                         &self.cache, *ticket, target, other)))
                 });
                 if let Some((span, cap)) = companion.filter(|&(_, cap)| cap != 0) {
-                    let work=p.plan_cook_with_cap(&self.cache,cap,None)?;
+                    let refresh = || worker_pool::companion_cook(&self.cache, target, other);
+                    let work = p.plan_cook_with_cap(&self.cache, cap, None, Some((point, &refresh)))?;
                     if work.is_some(){self.source.trace.span(span,Instant::now(),None);}
                     work
                 } else {
