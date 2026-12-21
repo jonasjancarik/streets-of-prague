@@ -7,6 +7,45 @@ from kit import *
 CASE, DARK, STEEL, ZINC, CONCRETE = 0x4A504E, 0x2A2D2D, 0x8D9292, 0x9DA3A3, 0x8B877E
 
 
+def scribble(m, seed, place, w, h, colour=0x15161A):
+    """A tag in marker or spray. `place(u, v)` gives the point and normal u right and v up of its middle."""
+    r = random.Random(seed)
+    a = [r.uniform(0.6, 1.0) for _ in range(4)]
+    n = 34
+    line = []
+    for k in range(n + 1):
+        t = k / n
+        u = (t - 0.5) * w * 0.8 + 0.13 * w * a[0] * math.sin(t * math.tau * 3 + a[1] * 6)
+        v = h * 0.42 * (a[2] * math.sin(t * math.tau * 3.5 + a[3] * 6) * 0.75 + 0.25 * math.cos(t * 23 * a[0]))
+        line.append((u, v))
+    line.append((line[-1][0] - w * 0.8, -h * 0.5))  # the underline, in one go
+    for (u0, v0), (u1, v1) in zip(line, line[1:]):
+        q = max(1e-6, math.hypot(u1 - u0, v1 - v0))
+        k = 0.055 * h / q
+        du, dv = -(v1 - v0) * k, (u1 - u0) * k
+        ends = [place(u0 - du, v0 - dv), place(u1 - du, v1 - dv), place(u1 + du, v1 + dv), place(u0 + du, v0 + dv)]
+        normal = ends[0][1]
+        p = [np.asarray(e[0], float) for e in ends]
+        if np.dot(np.cross(p[1] - p[0], p[2] - p[0]), normal) < 0:
+            ends = ends[::-1]
+        m.poly([e[0] for e in ends], colour, PAPER, 0.7, normals=[e[1] for e in ends])
+
+
+def flat(x, y, z, s=1):
+    """A place on a face at z that looks along +z, or -z with s = -1."""
+    return lambda u, v: ((x + u * s, y + v, z), (0, 0, s))
+
+
+def round_(radius, a, y):
+    return lambda u, v: ((radius * math.sin(a + u / radius), y + v, radius * math.cos(a + u / radius)), (math.sin(a + u / radius), 0, math.cos(a + u / radius)))
+
+
+def sticker(m, slot, place, w=0.13, tilt=0.0):
+    c, s, h = math.cos(tilt), math.sin(tilt), w * 0.65
+    q = [place(c * u - s * v, s * u + c * v)[0] for u, v in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))]
+    m.sheet(slot, *q, colour=0xE9E5DA)
+
+
 def citylight(m, far=False):
     """A freestanding backlit case with a 1.18 x 1.75 m poster on either face."""
     w, y0, y1, d = 0.69, 0.62, 2.66, 0.105
@@ -44,6 +83,10 @@ def citylight(m, far=False):
                 m.poly([(x0, a0, z), (x1, a0, z), (x1, b1, z), (x0, b1, z)], 0x17191A, GLASS, 0.2)
             m.box((-0.055, 0.665, d), (0.055, 0.7, d + 0.004), 0x23282A)
         m.move()
+        sticker(m, 40, flat(0.1, 0.36, 0.0765), 0.14, 0.12)
+        sticker(m, 47, flat(-0.16, 0.27, 0.0765), 0.09, -0.3)
+        sticker(m, 44, flat(0.05, 0.4, -0.0765, -1), 0.13, -0.08)
+        scribble(m, 4, flat(-0.02, 0.33, -0.078, -1), 0.4, 0.17, 0xC9CCD0)
     for i, s in enumerate((1, -1)):
         z = (d - 0.012 if not far else d + 0.003) * s
         m.sheet(i, (-0.592 * s, 0.765, z), (0.592 * s, 0.765, z), (0.592 * s, 2.515, z), (-0.592 * s, 2.515, z))
@@ -99,6 +142,10 @@ def column(m, far=False):
             m.move((0.619 * math.sin(a), y, 0.619 * math.cos(a)), rot("y", a))
             m.box((-0.018, -0.018, 0), (0.018, 0.018, 0.006), 0xA9ADA9, METAL, 0.3)
         m.move()
+        for k, (slot, y, tilt) in enumerate(((40, 1.38, 0.1), (45, 1.61, -0.16), (42, 1.24, -0.05), (48, 1.7, 0.2))):
+            if (k + bay) % 2 == 0:
+                m.patch(slot + bay, 0.624, a + 0.02 * (k - 1.5), y, 0.115, 0.075, colour=0xE9E5DA, steps=2, tilt=tilt)
+        scribble(m, 20 + bay, round_(0.625, a, 0.95 + 0.1 * bay), 0.17, 0.12, [0x15161A, 0x2A3E8C, 0x15161A][bay])
 
 
 def pasted(m, seed, dome, far=False):
@@ -124,10 +171,13 @@ def pasted(m, seed, dome, far=False):
     a, slot = 0.0, 0
     while a + 0.585 / R < math.tau - 0.02:  # a course of B1 posters, then notices wherever they fit
         w = 0.585
-        layer += 0.0002
+        layer += 0.0008
         m.patch(60 + slot % 9, R + 0.004 + lift + layer, a + w / R / 2, 1.42 + r.uniform(-0.05, 0.05), w, 0.865, steps=2 if far else 6, tilt=r.uniform(-0.012, 0.012), colour=r.choice([0xFFFFFF, 0xF6F2EA, 0xEDE9E0]))
         a += w / R + r.uniform(0.005, 0.06)
         slot += 1
+    if not far:
+        scribble(m, seed, round_(0.664, 2.1, 0.17), 0.5, 0.16, 0xC4C7C2 if dome else 0x1B1C20)
+        scribble(m, seed + 3, round_(0.664, 5.0, 0.18), 0.36, 0.14, 0x9E2C3A)
     order = r.sample(range(12), 12)
     for y in (0.38, 0.72, 2.34):
         a = r.uniform(0, 0.8)
@@ -143,16 +193,21 @@ def pasted(m, seed, dome, far=False):
 
 def board(m, faces, lit, far=False, wall=False):
     """A 5.1 x 2.4 m billboard on one stout post, or fixed flat to a wall."""
-    frame, W, H = 0x2F6B3C, 2.55, 1.2
+    frame, W, H = 0x4B564E, 2.55, 1.2
     y = 0.0 if wall else 3.98
     back = 0.0 if wall else (0.2 if faces == 1 else -0.3)
     front = 0.14 if wall else 0.3
     m.move((0, y, 0))
     if far:
-        m.box((-W - 0.07, -H - 0.07, back), (W + 0.07, H + 0.07, front), frame)
+        m.box((-W - 0.07, -H - 0.07, back), (W + 0.07, H + 0.07, front), frame, RUSTY, 0.6)
     else:
         for x0, y0, x1, y1 in ((-W - 0.08, H, W + 0.08, H + 0.08), (-W - 0.08, -H - 0.08, W + 0.08, -H), (-W - 0.08, -H, -W, H), (W, -H, W + 0.08, H)):
-            m.box((x0, y0, back - (0.022 if faces == 2 else 0)), (x1, y1, front + 0.022), frame, param=0.4, bevel=0.008)
+            m.box((x0, y0, back - (0.022 if faces == 2 else 0)), (x1, y1, front + 0.022), frame, RUSTY, 0.62, bevel=0.008)
+        for x in (-W, -W / 3, W / 3, W):  # bolted joints, where the rust starts
+            for q in (-H, H):
+                m.box((x - 0.07, q - 0.045 + math.copysign(0.04, q), front + 0.02), (x + 0.07, q + 0.045 + math.copysign(0.04, q), front + 0.027), frame, RUSTY, 0.85)
+                for e in (-0.04, 0.04):
+                    m.box((x + e - 0.012, q - 0.012 + math.copysign(0.04, q), front + 0.027), (x + e + 0.012, q + 0.012 + math.copysign(0.04, q), front + 0.036), 0x6B5140, RUSTY, 1.0)
         if faces == 1 and not wall:  # sheet back, rails and ribs
             m.poly([(W, -H, 0.25), (-W, -H, 0.25), (-W, H, 0.25), (W, H, 0.25)], 0x9A9C97, METAL, 0.6)
             for k in range(1, 4):
@@ -184,15 +239,18 @@ def board(m, faces, lit, far=False, wall=False):
         m.box((-0.15, 0, -0.15), (0.15, top, 0.15), STEEL, METAL, 0.6)
         return
     # A rolled tube on a bolted plate, stiffened by gussets, in a concrete foot.
-    m.lathe([(0.165, 0.1), (0.165, top), (0, top + 0.01)], STEEL, 20, METAL, 0.6)
-    m.box((-0.29, 0.08, -0.29), (0.29, 0.105, 0.29), STEEL, METAL, 0.6)
+    m.lathe([(0.165, 0.1), (0.165, 0.45), (0.165, top), (0, top + 0.01)], [0x7E807A, STEEL, STEEL], 20, RUSTY, 0.6)
+    m.box((-0.29, 0.08, -0.29), (0.29, 0.105, 0.29), 0x7E807A, RUSTY, 0.85)
+    for k, (a, h) in enumerate(((0.3, 1.52), (0.9, 1.34), (-0.5, 1.63), (2.9, 1.45), (3.6, 1.6))):
+        m.patch(40 + k * 3 % 10, 0.168 + 0.001 * k, a, h, 0.12, 0.078, colour=0xE9E5DA, steps=4, tilt=0.25 * math.sin(k * 2.3))
+    scribble(m, 31, round_(0.169, 0.1, 1.12), 0.26, 0.14)
     m.box((-0.42, -0.2, -0.38), (0.42, 0.08, 0.38), CONCRETE, STONE, 0.9, bevel=0.025)
     for k in range(4):
         m.move(turn=rot("y", math.pi / 2 * k))
         for s in (-0.006, 0.006):
             q = [(s, 0.105, 0.16), (s, 0.105, 0.27), (s, 0.3, 0.16)]
-            m.poly(q if s < 0 else q[::-1], STEEL, METAL, 0.6)
-        m.box((0.2, 0.105, 0.2), (0.24, 0.135, 0.24), ZINC, METAL, 0.4)
+            m.poly(q if s < 0 else q[::-1], 0x7E807A, RUSTY, 0.8)
+        m.box((0.2, 0.105, 0.2), (0.24, 0.135, 0.24), 0x6B5140, RUSTY, 1.0)
     m.move()
     if faces == 1:
         for h in (-0.62, 0.0, 0.62):  # brackets from the post to the rails

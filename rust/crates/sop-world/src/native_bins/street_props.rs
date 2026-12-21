@@ -577,5 +577,43 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
         out.dumped();
         out.infer(cancelled)?;
     }
+    vary(&mut out.props);
     Ok((out.props, out.solids))
+}
+/// The posters on a piece, as `print_cell` in props.wgsl picks them: portraits from bit 0,
+/// landscapes from bit 16. Screens change by themselves.
+fn shown(p: &Prop, design: u16) -> u32 {
+    let (portraits, wide) = match p.model {
+        Model::Citylight => (2, None),
+        Model::GlazedColumn => (6, None),
+        Model::PastedColumn | Model::PastedColumnOld => (6, None),
+        Model::Print => (1, None),
+        Model::Billboard => (0, Some((10, 1))),
+        Model::DoubleBillboard => (0, Some((10, 2))),
+        Model::LitBillboard | Model::Hoarding => (0, Some((15, 1))),
+        Model::LitDoubleBillboard => (0, Some((15, 2))),
+        _ => return 0,
+    };
+    let design = u32::from(design);
+    let mut set = (0..portraits).fold(0, |set, slot| set | 1 << ((design + 5 * slot) % 13));
+    if let Some((slot, faces)) = wide {
+        set |= (0..faces).fold(0, |set, k| set | 1 << (16 + (design + slot + k) % 8));
+    }
+    set
+}
+/// Neighbours within sight show different campaigns wherever the set allows it.
+fn vary(props: &mut [Prop]) {
+    for i in 0..props.len() {
+        if shown(&props[i], 0) == 0 {
+            continue;
+        }
+        let at = |p: &Prop| [p.matrix[12], p.matrix[14]];
+        let [x, z] = at(&props[i]);
+        let first = props[i].design % 1024;
+        let best = (0..104u16).min_by_key(|&k| {
+            let mine = shown(&props[i], first + k);
+            props[..i].iter().filter(|p| (at(p)[0] - x).hypot(at(p)[1] - z) < 70.).map(|p| (shown(p, p.design) & mine).count_ones()).sum::<u32>()
+        });
+        props[i].design = first + best.unwrap_or(0);
+    }
 }

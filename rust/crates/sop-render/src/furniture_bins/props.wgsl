@@ -4,7 +4,11 @@
 struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) local:vec3<f32>,@location(5) depth:f32,@location(6) @interpolate(flat) edition:vec2<f32>};
 @vertex fn vs_prop(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) uv:vec2<f32>,@builtin(instance_index) index:u32)->PropOut{
  var o:PropOut;let m=models[index];let w=vec4((m*vec4(p,1.)).xyz,1.);
- o.edition=vec2(m[0].w,m[1].w);o.world=w.xyz;o.clip=camera.view_projection*w;o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
+ o.edition=vec2(m[0].w,m[1].w);o.world=w.xyz;
+ // Placed from the eye. Kilometres from the origin the plain product loses centimetres of
+ // depth at ten metres, and the column showed through its own posters.
+ let near=(m*vec4(p,0.)).xyz+(m[3].xyz-camera.eye.xyz);
+ o.clip=camera.view_projection*vec4(near,0.)+camera.view_projection*vec4(camera.eye.xyz,1.);o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
 }
 /// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers.
 fn print_cell(slot:i32,design:i32)->vec4<f32>{
@@ -29,6 +33,8 @@ fn print_sample(slot:i32,cell:vec4<f32>,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)-
  if((slot>=10&&slot<20)||(slot>=40&&slot<50)){return textureSampleGrad(relief,atlas_sampler,at,gx,gy).rgb;}
  return textureSampleGrad(atlas,atlas_sampler,at,gx,gy).rgb;
 }
+/// Material 12 writes roughness .5 for sound paint and up to 1 where it rusts first.
+fn uv_rust(v:f32)->f32{return clamp(v*2.-1.,0.,1.);}
 @fragment fn fs_prop(i:PropOut)->@location(0) vec4<f32>{
  var n=normalize(i.normal);let v=normalize(camera.eye.xyz-i.world);
  let gn=normalize(view_normal(n));let derivatives=max(abs(dpdx(gn)),abs(dpdy(gn)));let gr=max(max(derivatives.x,derivatives.y),derivatives.z);
@@ -75,12 +81,32 @@ fn print_sample(slot:i32,cell:vec4<f32>,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)-
        let crease=wear_noise(q*26.)-.5;let damp=wear_noise(vec2(q.x*7.,q.y*1.3)+4.7);
        c*=paint*(1.+.16*crease*fine)*mix(vec3(1.),vec3(.80,.74,.62),.65*smoothstep(.55,.95,damp));
        rough=.86;
+       if(slot<40||slot>=60){
+          // Every sheet has its own age: bleached by the sun, and torn in from the edges down
+          // to white pulp and then to whatever was pasted below.
+          let age=fract(f32(design%64)*.618+f32(slot)*.371);
+          c=mix(c,vec3(dot(c,vec3(.3,.55,.15)))*vec3(1.08,1.04,.92)+.05,.55*age*age);
+          let edge=min(min(uv.x,1.-uv.x)*.6,min(uv.y,1.-uv.y)*.85);
+          let at=uv*vec2(6.,8.5)+vec2(f32(slot)*3.7,f32(design%31)*1.9);
+          let torn=.30*age*smoothstep(.52,.92,wear_noise(at*.45))+.012*(wear_noise(at*5.)-.4);
+          if(edge<torn){discard;}
+          if(edge<torn+.006+.016*wear_noise(at*3.)&&torn>.012){c=vec3(.62,.60,.55);}
+       }
     }
  }else{
     let material=i32(round(-i.uv.x));let p=i.local;rough=i.uv.y;
     if(material==1||material==2){
        c*=mix(vec3(1.),furniture_detail(powder_coat,p/.8,lx/.8,ly/.8),.8);
        c=mix(c,worn(c,p,n,fine,false),.75*options.x);
+    }else if(material==12){
+       // Old outdoor paint: chalked, streaked by rain, rusting from its edges and joints.
+       let run=p.x+p.z*1.3+i.world.x*.17;
+       let streak=wear_noise(vec2(run*19.,p.y*.9))*wear_noise(vec2(run*5.,p.y*.35)+3.1);
+       let bloom=wear_noise(vec2(run*6.,p.y*6.)+i.world.xz*.07);
+       c=mix(c,vec3(dot(c,vec3(.33))),.25)*(1.-.45*smoothstep(.22,.6,streak));
+       let rust=smoothstep(.60,.86,bloom+.32*uv_rust(i.uv.y)+.25*streak)*options.x;
+       c=mix(c,mix(vec3(.16,.052,.018),vec3(.075,.030,.016),wear_noise(vec2(run,p.y)*60.)),rust);
+       rough=.62+.3*rust;
     }else if(material==3){glass=1.;
     }else if(material==4){
        let grain=wear_noise(vec2(p.x+p.z*1.3,p.y)*40.);let patches=wear_noise(vec2(p.x+p.z,p.y)*2.7);

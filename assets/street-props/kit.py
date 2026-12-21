@@ -7,7 +7,7 @@ material's own number (see props.wgsl).
 import math, random
 import numpy as np
 
-PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT = range(1, 12)
+PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT, RUSTY = range(1, 13)
 
 
 def srgb(h):
