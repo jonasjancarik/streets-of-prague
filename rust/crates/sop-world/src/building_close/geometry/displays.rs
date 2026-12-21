@@ -76,7 +76,7 @@ pub(super) fn shop_mounts(
                     mounts.push(ShopMount {
                         wall,
                         normal: [w.normal[0], w.normal[2]].map(f64::from),
-                        model: 8 + 2 * usize::from(word == 32) + variant,
+                        model: 8 + 2 * usize::from(word != 2) + variant,
                         pose: Default::default(),
                     });
                     avoid.push([left - 0.12, right + 0.12]);

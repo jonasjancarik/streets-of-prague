@@ -459,7 +459,8 @@ pub(crate) fn prepare_limited(
                     continue;
                 }
                 let (trade,name)=shopfront::identity(word as i32);
-                if matches!(trade,2|32){stalls.push((k as usize,trade));}
+                // Two corner shops in five put their fruit outside like a greengrocer.
+                if matches!(trade,2|32)||trade==16&&name%5<2{stalls.push((k as usize,trade));}
                 displays.insert(k as usize, (stock as i32, trade));
                 named.insert(k as usize, (stock as i32, trade, name));
                 break;

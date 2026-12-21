@@ -11,12 +11,15 @@ banner) picks the kind of front; the historic centre and panel estates weight th
 differently. The same mapped shop always gets the same front. Where a front doesn't fit
 round a downpipe or a meter door, or the wall is too short, the older bay remains.
 
-Fascias, hanging signs, posters, notices, window film and tiles come from one 2048 x 2048
-sheet, `rust/assets/shop-art-v1.png` with its list in the `.json`. Regenerate it with
+Fascias, hanging signs, posters, notices, window film and tiles come from one 2048 x 4608
+sheet, `rust/assets/shop-art-v1.webp` with its list in the `.json`. Regenerate it with
 `node assets/facades/shop-art.mjs`. All names and brands on it are invented; shops from the
 map keep their trade but no longer show their real name. Alpha is the cut-out up to one half
-and the glow after dark above it. The sheet fills the texture that held 58 streamed name
-prints, so GPU memory is unchanged, and it adds no draw: pictures and tiles are ordinary
+and the glow after dark above it. Its middle holds eight more shop interiors (a pub, a
+restaurant, a tobacconist and so on), numbers 20 to 27 after the twenty of
+`shop-displays.webp`, and the foot eight rows of goods, cut out, that stand on a podium
+between the glass and the room. The sheet replaces the texture that held 58 streamed name
+prints and takes 28 MB more GPU memory (`native_display::FRONT_BYTES`, 50.3 MB), and it adds no draw: pictures and tiles are ordinary
 kind 13 faces whose colour holds the texture place and whose detail.w is
 -(1 + closing hour + 32 x tile).
 

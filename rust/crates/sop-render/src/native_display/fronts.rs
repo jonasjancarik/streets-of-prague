@@ -2,25 +2,27 @@
 //! native_shop_signs.wgsl. Alpha holds the cut-out below one half and the glow above it.
 use std::io::Cursor;
 
-const SIDE: u32 = 2048;
+const WIDTH: u32 = 2048;
+const HEIGHT: u32 = 4608;
 const LEVELS: u32 = 7;
-/// Seven levels of RGBA8, the same as the shop prints this sheet replaced.
+/// Seven levels of RGBA8, twice the shop prints this sheet replaced: the lower part holds
+/// eight more shop interiors, posters, window films and rows of goods.
 pub const GPU_BYTES: u64 = {
     let (mut bytes, mut i) = (0, 0);
     while i < LEVELS {
-        bytes += (SIDE as u64 >> i) * (SIDE as u64 >> i) * 4;
+        bytes += (WIDTH as u64 >> i) * (HEIGHT as u64 >> i) * 4;
         i += 1;
     }
     bytes
 };
-static SHEET: &[u8] = include_bytes!("../../../../assets/shop-art-v1.png");
+static SHEET: &[u8] = include_bytes!("../../../../assets/shop-art-v1.webp");
 
-fn halve(source: &[u8], side: usize, light: &[f32; 256]) -> Vec<u8> {
-    let half = side / 2;
-    let mut out = vec![0; half * half * 4];
+fn halve(source: &[u8], width: usize, light: &[f32; 256]) -> Vec<u8> {
+    let half = width / 2;
+    let mut out = vec![0; source.len() / 4];
     for (i, texel) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (i % half * 2, i / half * 2);
-        let four = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| ((y + b) * side + x + a) * 4);
+        let four = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| ((y + b) * width + x + a) * 4);
         for k in 0..3 {
             let mean = four.iter().map(|&p| light[source[p + k] as usize]).sum::<f32>() * 0.25;
             let value = if mean <= 0.003_130_8 { mean * 12.92 } else { 1.055 * mean.powf(1. / 2.4) - 0.055 };
@@ -33,7 +35,7 @@ fn halve(source: &[u8], side: usize, light: &[f32; 256]) -> Vec<u8> {
 pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
     let t = d.create_texture(&wgpu::TextureDescriptor {
         label: Some("shop art sheet"),
-        size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
         mip_level_count: LEVELS,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -45,21 +47,21 @@ pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
         let v = i as f32 / 255.;
         if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
     });
-    let mut pixels = image::ImageReader::with_format(Cursor::new(SHEET), image::ImageFormat::Png)
+    let mut pixels = image::ImageReader::with_format(Cursor::new(SHEET), image::ImageFormat::WebP)
         .decode()
         .expect("embedded shop art sheet")
         .into_rgba8()
         .into_raw();
     for mip_level in 0..LEVELS {
-        let side = SIDE >> mip_level;
+        let (width, height) = (WIDTH >> mip_level, HEIGHT >> mip_level);
         if mip_level > 0 {
-            pixels = halve(&pixels, side as usize * 2, &light);
+            pixels = halve(&pixels, width as usize * 2, &light);
         }
         q.write_texture(
             wgpu::TexelCopyTextureInfo { texture: &t, mip_level, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             &pixels,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * 4), rows_per_image: None },
-            wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
     }
     t
@@ -67,6 +69,6 @@ pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
 #[test]
 fn sheet_decodes_and_keeps_its_budget() {
     let sheet = image::load_from_memory(SHEET).unwrap();
-    assert_eq!((sheet.width(), sheet.height()), (SIDE, SIDE));
-    assert_eq!(GPU_BYTES, 64 * 349_504);
+    assert_eq!((sheet.width(), sheet.height()), (WIDTH, HEIGHT));
+    assert_eq!(GPU_BYTES, 144 * 349_504);
 }

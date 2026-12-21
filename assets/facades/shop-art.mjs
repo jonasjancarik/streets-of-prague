@@ -1,10 +1,13 @@
 // Draws the shop art atlas: fascias, hanging signs, posters, notices and window vinyl
 // for the native shopfronts. Every name, brand and telephone number here is invented.
 //
-//   node assets/facades/shop-art.mjs            → rust/assets/shop-art-v1.png, .json
+//   node assets/facades/shop-art.mjs            → rust/assets/shop-art-v1.webp, .json
 //   node assets/facades/shop-art.mjs --preview DIR   also writes day and night previews
 //
-// One 2048 x 2048 sheet. RGB is the art by day; alpha packs cut-out and glow: 0 is cut
+// The lower half holds pictures made by scripts/generate-art.mjs from shop-art-prompts.json;
+// they aren't committed, so draw them again first (--art DIR if they lie elsewhere).
+//
+// One 2048 x 4608 sheet. RGB is the art by day; alpha packs cut-out and glow: 0 is cut
 // away, 128 is solid and unlit, 255 solid and fully lit after dark. shop-art-v1.json lists
 // each piece's rectangle, its trade (an index into close-facade-data's words, -1 none) and
 // how it is made, for building_close/shopfront.rs. The typefaces are the machine's own
@@ -30,7 +33,7 @@ const F = [
   ['RESTAURACE', 'C', 'NA RŮŽKU', 'restaurace', { ink: '#2c2620', font: 'serif-caps' }],
   ['RESTAURACE', 'L', 'Pizzeria Fontanella', 'pizza · pasta · rozvoz', { bg: '#f4efe2', ink: '#a3181d', stripe: ['#16803c', '#ffffff', '#c4161c'], font: 'script' }],
   ['RESTAURACE', 'P', 'Hostinec Na Slunci', 'česká kuchyně', { bg: '#1d3527', ink: '#f0e3bd', font: 'slab' }],
-  ['RESTAURACE', 'L', 'ASIJSKÉ BISTRO NEFRIT', 'polední menu od 129 Kč', { bg: '#a70f16', ink: '#ffd86b', font: 'sans' }],
+  ['RESTAURACE', 'L', 'ASIJSKÉ BISTRO NEFRIT', 'polední menu od 129 Kč', { bg: '#a70f16', ink: '#ffd86b', font: 'sans', stock: 24 }],
   ['RESTAURACE', 'C', 'Zahrada', 'restaurace & bar', { ink: '#e8e2d4', font: 'thin' }],
   ['KAVÁRNA', 'P', 'Kavárna Na rohu', '', { bg: '#1c2b33', ink: '#f3ead8', font: 'didone' }],
   ['KAVÁRNA', 'C', 'kafe paravan', '', { ink: '#262321', font: 'geo' }],
@@ -39,11 +42,11 @@ const F = [
   ['PIVNICE', 'P', 'Pivnice U Soudku', 'tankové pivo Hradobor', { bg: '#143a24', ink: '#e6cf8e', font: 'black-letter' }],
   ['PIVNICE', 'L', 'HOSPODA NA SLAMNÍKU', 'Kozlíček 11° · Hradobor 12°', { bg: '#f6f1e0', ink: '#14532d', font: 'slab' }],
   ['PIVNICE', 'P', 'Výčep U Medvěda', '', { bg: '#46240f', ink: '#efd7a0', font: 'serif' }],
-  ['BAR', 'L', 'HERNA ★ BAR', 'NONSTOP', { bg: '#15163c', ink: '#ffcf2e', font: 'fat' }],
+  ['BAR', 'L', 'HERNA ★ BAR', 'NONSTOP', { bg: '#15163c', ink: '#ffcf2e', font: 'fat', stock: 23 }],
   ['BAR', 'N', 'Bar Půlnoc', '', { ink: '#ff3d7f', font: 'script' }],
   ['BAR', 'C', 'SOVA', 'cocktail bar', { ink: '#d9c48f', font: 'deco' }],
-  ['BISTRO', 'L', 'KEBAB SULTÁN', 'döner · falafel · dürüm', { bg: '#ffce00', ink: '#c0101a', font: 'black' }],
-  ['BISTRO', 'L', 'RYCHLÉ OBČERSTVENÍ', 'párek v rohlíku · langoš · hranolky', { bg: '#ffffff', ink: '#d2141c', font: 'sans' }],
+  ['BISTRO', 'L', 'KEBAB SULTÁN', 'döner · falafel · dürüm', { bg: '#ffce00', ink: '#c0101a', font: 'black', stock: 24 }],
+  ['BISTRO', 'L', 'RYCHLÉ OBČERSTVENÍ', 'párek v rohlíku · langoš · hranolky', { bg: '#ffffff', ink: '#d2141c', font: 'sans', stock: 24 }],
   ['BISTRO', 'C', 'bistro LŽÍCE', '', { ink: '#f1ede2', font: 'geo' }],
   ['PEKAŘSTVÍ', 'P', 'Pekařství Hrouda', 'od roku 1991', { bg: '#7a4a1e', ink: '#fbeccb', font: 'serif' }],
   ['PEKAŘSTVÍ', 'L', 'PEKÁRNA KLÁSEK', 'chléb · pečivo · chlebíčky', { bg: '#f7e3a8', ink: '#7a3b0c', font: 'round' }],
@@ -58,7 +61,7 @@ const F = [
   ['SMĚNÁRNA', 'L', 'SMĚNÁRNA · EXCHANGE', '0 % PROVIZE · NO COMMISSION', { bg: '#ffd200', ink: '#111111', font: 'black' }],
   ['MÓDA', 'C', 'Butik Adéla', '', { ink: '#33232b', font: 'didone' }],
   ['MÓDA', 'B', 'TEXTIL · GALANTERIE', 'dámské · pánské · dětské', { bg: ['#ffffff', '#ffe5ea'], ink: '#1b2f7d', font: 'sans' }],
-  ['MÓDA', 'P', 'SECOND HAND Skříň', 'každé pondělí nové zboží', { bg: '#e6532d', ink: '#fff6e4', font: 'poster' }],
+  ['MÓDA', 'P', 'SECOND HAND Skříň', 'každé pondělí nové zboží', { bg: '#e6532d', ink: '#fff6e4', font: 'poster', stock: 25 }],
   ['MÓDA', 'C', 'LINIE', 'fashion store', { ink: '#1a1a1a', font: 'thin' }],
   ['OBUV', 'C', 'OBUV', '', { ink: '#7b1418', font: 'retro' }],
   ['OBUV', 'L', 'OPRAVNA OBUVI · KLÍČE', 'broušení nožů · brašnářství', { bg: '#ffffff', ink: '#13356e', font: 'sans' }],
@@ -88,7 +91,7 @@ const F = [
   ['TRAFIKA', 'L', 'TABÁK', 'tisk · tobacco · tickets', { bg: '#ffd500', ink: '#151515', font: 'black' }],
   ['GALERIE', 'C', 'Galerie Rám', '', { ink: '#1d1d1d', font: 'thin' }],
   ['STAROŽITNOSTI', 'P', 'Starožitnosti Pendlovky', '', { bg: '#2b2119', ink: '#d9bd80', font: 'serif' }],
-  ['HRAČKY', 'L', 'HRAČKY KÁČA', '', { bg: '#19a0db', ink: '#ffe600', font: 'ultra' }],
+  ['HRAČKY', 'L', 'HRAČKY KÁČA', '', { bg: '#19a0db', ink: '#ffe600', font: 'ultra', stock: 27 }],
   ['ELEKTRO', 'L', 'ELEKTRO JISKRA', 'prodej · opravy · žárovky', { bg: '#14223c', ink: '#ffd400', font: 'black' }],
   ['MASÁŽE', 'L', 'Thajské masáže Orchidej', '', { bg: '#57215f', ink: '#ffdf9a', font: 'script' }],
   ['OVOCE A ZELENINA', 'B', 'OVOCE · ZELENINA', 'čerstvé každý den', { bg: ['#7cc142', '#f9d423'], ink: '#ffffff', edge: '#1f6b22', font: 'black', fruit: 1 }],
@@ -98,8 +101,8 @@ const F = [
   ['SPORT', 'L', 'KOLA LYŽE SPORT', 'servis · půjčovna', { bg: '#e2231a', ink: '#ffffff', font: 'fat-i' }],
   ['', 'L', 'ČISTÍRNA ODĚVŮ', 'praní prádla · mandl', { bg: '#dff1fb', ink: '#0a5a9c', font: 'sans', stock: 9, frost: 1 }],
   ['', 'P', 'Zámečnictví Kozák', 'klíče · zámky · trezory', { bg: '#23272b', ink: '#e7e2d3', font: 'slab', stock: 13, frost: 1 }],
-  ['', 'L', 'DOMÁCÍ POTŘEBY', 'sklo · porcelán · nádobí', { bg: '#ffffff', ink: '#13713a', font: 'retro', stock: 3 }],
-  ['', 'C', 'ŽELEZÁŘSTVÍ', '', { ink: '#26303a', font: 'retro', stock: 13 }],
+  ['', 'L', 'DOMÁCÍ POTŘEBY', 'sklo · porcelán · nádobí', { bg: '#ffffff', ink: '#13713a', font: 'retro', stock: 26 }],
+  ['', 'C', 'ŽELEZÁŘSTVÍ', '', { ink: '#26303a', font: 'retro', stock: 26 }],
   ['', 'L', 'CHOVATELSKÉ POTŘEBY', 'krmiva · akvaristika', { bg: '#f7b500', ink: '#15401f', font: 'round', stock: 11 }],
   ['', 'P', 'Krejčovství Nitka', 'opravy oděvů · zipy', { bg: '#f1e7d2', ink: '#6b1f33', font: 'didone', stock: 6 }],
   ['', 'C', 'ateliér Hrana', '', { ink: '#2a2a2a', font: 'thin', stock: 9 }],
@@ -110,11 +113,38 @@ const F = [
 ];
 if (F.length > 88) throw Error('88 fascias fit the sheet, not ' + F.length);
 
-const page = async (list, words) => {
-  const S = 2048, make = () => { const c = document.createElement('canvas'); c.width = c.height = S; return c.getContext('2d', { willReadFrequently: true }); };
+// Pictures from shop-art-prompts.json (scripts/generate-art.mjs), under the drawn half of
+// the sheet. A room is the back wall behind the glass; its place here is its stock number
+// less twenty in native_display.wgsl. The number is how much a picture glows after dark.
+const ROOMS = ['pub', 'restaurant', 'trafika', 'herna', 'bistro', 'secondhand', 'household', 'toys'];
+const POSTERS = [
+  ['sleva', '*'], ['vyprodej', '*'], ['koncert', '*'], ['divadlo', '*'], ['strihy', 'KADEŘNICTVÍ'], ['kebab', 'BISTRO'],
+  ['ovoce', 'POTRAVINY', 'OVOCE A ZELENINA'], ['kava', 'KAVÁRNA', 'CUKRÁRNA', 'PEKAŘSTVÍ'], ['moda', 'MÓDA', 'OBUV'], ['losy', 'TRAFIKA', 'POTRAVINY'],
+  ['lekarna', 'LÉKÁRNA', 'DROGERIE'], ['pivo', 'PIVNICE', 'RESTAURACE', 'BAR', 'POTRAVINY'], ['zmrzlina', 'ZMRZLINA', 'CUKRÁRNA', 'POTRAVINY'], ['mobil', 'MOBILY', 'ELEKTRO'],
+];
+// Rows of goods cut out of flat magenta, in the order native_display.wgsl numbers them.
+const GOODS = ['fashion', 'bakery', 'flowers', 'books', 'goods', 'table', 'grocery', 'treasures'];
+const FILMS = [['potraviny', 'POTRAVINY', 'OVOCE A ZELENINA'], ['zastavarna', 'ŠPERKY', 'ELEKTRO', 'STAROŽITNOSTI'], ['lekarna', 'LÉKÁRNA'], ['herna', 'BAR']];
+const BLADES = [['hradobor', .75, 'PIVNICE', 'RESTAURACE'], ['podlesnik', .85, 'PIVNICE', 'RESTAURACE', 'BAR']];
+// These take the place of a drawn hanging sign of the same name.
+const REDRAWN = [['kava', 'Káva', 0], ['nehty', 'Nehty', .85], ['klice', 'Klíče', .3], ['restaurace', 'Restaurace', 0]];
+const given = process.argv.indexOf('--art');
+const artDir = given > 0 ? process.argv[given + 1] : new URL('docs/evidence/night/art/shops/', root).pathname.replace(/^\/(?=[A-Z]:)/, '');
+const trades = (list) => list.map(t => t === '*' ? -2 : W(t));
+const PICTURES = [
+  ...ROOMS.map((n, i) => ({ file: 'room-' + n, set: 'room', rect: [i % 4 * 512, 2048 + (i >> 2) * 512, 512, 512], lit: 0 })),
+  ...POSTERS.map(([n, ...t], i) => ({ file: 'poster-' + n, set: 'poster', rect: [i % 8 * 256, 3072 + (i >> 3) * 384, 256, 384], lit: .1, words: trades(t) })),
+  ...FILMS.map(([n, ...t], i) => ({ file: 'film-' + n, set: 'film', rect: [i * 384, 3840, 384, 240], lit: .12, words: trades(t) })),
+  ...BLADES.map(([n, lit, ...t], i) => ({ file: 'blade-' + n, set: 'blade', rect: [1536 + i * 256, 3840, 256, 256], lit, words: trades(t) })),
+  ...GOODS.map((n, i) => ({ file: 'front-' + n, set: 'goods', rect: [i % 4 * 512, 4096 + (i >> 2) * 256, 512, 256], lit: 0 })),
+  ...REDRAWN.map(([n, name, lit]) => ({ file: 'blade-' + n, over: name, lit })),
+].map(p => ({ ...p, src: `http://art.invalid/${p.file}.png` }));
+
+const page = async (list, words, pictures) => {
+  const S = 2048, H = 4608, make = () => { const c = document.createElement('canvas'); c.width = S; c.height = H; return c.getContext('2d', { willReadFrequently: true }); };
   // day, what is there (white), what glows (white)
   const day = make(), solid = make(), glow = make(), all = [day, solid, glow];
-  solid.fillStyle = glow.fillStyle = '#000'; for (const g of [solid, glow]) g.fillRect(0, 0, S, S);
+  solid.fillStyle = glow.fillStyle = '#000'; for (const g of [solid, glow]) g.fillRect(0, 0, S, H);
   const items = [];
   const FONT = {
     sans: "bold {s} 'Arial'", black: "{s} 'Arial Black'", 'fat': "{s} 'Impact'", 'fat-i': "italic {s} 'Impact'", geo: "bold {s} 'Century Gothic'",
@@ -297,7 +327,45 @@ const page = async (list, words) => {
   tile('wood', 1856, (x, y) => { rect(x, y, 96, 96, '#6b4022'); for (let i = 0; i < 220; i++) { day.fillStyle = `rgba(${rnd() < .5 ? '40,20,8' : '150,96,52'},${.1 + rnd() * .22})`; day.fillRect(x + rnd() * 96, y, 1 + rnd() * 1.5, 96); } });
   tile('ribbed', 1952, (x, y) => { for (let i = 0; i < 12; i++) { const g = day.createLinearGradient(0, y + i * 8, 0, y + i * 8 + 8); g.addColorStop(0, '#c9cccc'); g.addColorStop(.5, '#9b9f9f'); g.addColorStop(1, '#6f7373'); day.fillStyle = g; day.fillRect(x, y + i * 8, 96, 8); } });
 
-  const a = day.getImageData(0, 0, S, S), b = solid.getImageData(0, 0, S, S).data, c = glow.getImageData(0, 0, S, S).data, out = new Uint8Array(S * S * 4);
+  // ---- Pictures ----
+  for (const p of pictures) {
+    const i = new Image(); i.src = p.src; await i.decode();
+    const at = p.over ? items.find(o => o.name === p.over && o.set === 'blade') : null, [x, y, w, h] = at ? at.rect : p.rect;
+    const k = Math.min(i.width / w, i.height / h), cw = w * k, ch = h * k;
+    rect(x, y, w, h, '#fff', p.lit);
+    day.imageSmoothingQuality = 'high'; day.drawImage(i, (i.width - cw) / 2, (i.height - ch) / 2, cw, ch, x, y, w, h);
+    if (p.set === 'goods') {
+      // Work out what is background at full size, then bring picture and cut-out down together.
+      const big = document.createElement('canvas'); big.width = i.width; big.height = i.height;
+      const g = big.getContext('2d', { willReadFrequently: true }); g.drawImage(i, 0, 0);
+      const d = g.getImageData(0, 0, i.width, i.height), t = d.data;
+      let left = i.width, right = 0, top = i.height, foot = 0;
+      for (let k = 0; k < t.length; k += 4) {
+        const pink = Math.min(t[k], t[k + 2]) - t[k + 1], a = Math.max(0, Math.min(1, (150 - pink) / 90));
+        // Take the magenta back out of soft edges.
+        if (pink > 25) { const cut = pink * .9; t[k] -= cut; t[k + 2] -= cut; }
+        t[k + 3] = a * 255;
+        if (a > .5) { const u = k / 4 % i.width, v = k / 4 / i.width | 0; left = Math.min(left, u); right = Math.max(right, u); top = Math.min(top, v); foot = Math.max(foot, v); }
+      }
+      g.putImageData(d, 0, 0);
+      const scale = Math.min((w - 12) / (right - left + 1), (h - 6) / (foot - top + 1)), sw = (right - left + 1) * scale, sh = (foot - top + 1) * scale;
+      day.clearRect(x, y, w, h); solid.fillStyle = '#000'; solid.fillRect(x, y, w, h);
+      day.drawImage(big, left, top, right - left + 1, foot - top + 1, x + (w - sw) / 2, y + h - sh, sw, sh);
+      const small = day.getImageData(x, y, w, h), mask = solid.getImageData(x, y, w, h);
+      for (let k = 0; k < small.data.length; k += 4) { const a = small.data[k + 3]; mask.data[k] = mask.data[k + 1] = mask.data[k + 2] = a; small.data[k + 3] = 255; if (a < 8) small.data[k] = small.data[k + 1] = small.data[k + 2] = 60; }
+      day.putImageData(small, x, y); solid.putImageData(mask, x, y);
+      continue;
+    }
+    if (p.set !== 'room') { state = x + y; wear(x, y, w, h, .4); }
+    if (at) at.lit = p.lit > 0;
+    else if (p.set !== 'room') add(p.set, p.file, x, y, w, h, { words: p.words, lit: p.lit > .2 });
+  }
+
+  // Drawn pieces that a picture now does better.
+  const better = { poster: ['Sleva', 'Výprodej', 'Koncert', 'Střihy', 'Kebab', 'Losy', 'Ovoce', 'Divadlo', 'Móda'], film: ['herna', 'potraviny', 'zelený kříž'], blade: ['Hradobor'] };
+  for (let i = items.length; i--;) if (better[items[i].set]?.includes(items[i].name)) items.splice(i, 1);
+
+  const a = day.getImageData(0, 0, S, H), b = solid.getImageData(0, 0, S, H).data, c = glow.getImageData(0, 0, S, H).data, out = new Uint8Array(S * H * 4);
   for (let i = 0; i < a.data.length; i += 4) { out[i] = a.data[i]; out[i + 1] = a.data[i + 1]; out[i + 2] = a.data[i + 2]; out[i + 3] = Math.round(b[i] / 255 * (128 + c[i] * 127 / 255)); }
   let s = ''; for (let i = 0; i < out.length; i += 32768) s += String.fromCharCode(...out.subarray(i, i + 32768));
   return { rgba: btoa(s), items };
@@ -305,6 +373,8 @@ const page = async (list, words) => {
 
 // Colour type 6 PNG with the filter that suits flat art, small enough to keep in git.
 import { deflateSync, crc32 } from 'node:zlib';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 function png(rgba, w, h, channels = 4) {
   const chunk = (t, d) => { const b = Buffer.concat([Buffer.from(t), d]), n = Buffer.alloc(4), c = Buffer.alloc(4); n.writeUInt32BE(d.length); c.writeUInt32BE(crc32(b)); return Buffer.concat([n, b, c]); };
   const row = w * channels, raw = Buffer.alloc((row + 1) * h);
@@ -316,16 +386,23 @@ function png(rgba, w, h, channels = 4) {
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-gpu', '--disable-background-networking'] });
 try {
   const p = await browser.newPage(); p.on('pageerror', e => { throw e; });
-  const { rgba, items } = await p.evaluate(`(${page})(${JSON.stringify(F)}, ${JSON.stringify(words)})`);
+  await p.route('http://art.invalid/**', (r) => {
+    const name = r.request().url().split('/').pop();
+    return name ? r.fulfill({ contentType: 'image/png', body: readFileSync(join(artDir, name)) }) : r.fulfill({ contentType: 'text/html', body: '<!doctype html>' });
+  });
+  await p.goto('http://art.invalid/');
+  const { rgba, items } = await p.evaluate(`(${page})(${JSON.stringify(F)}, ${JSON.stringify(words)}, ${JSON.stringify(PICTURES)})`);
   const bytes = Buffer.from(rgba, 'base64');
-  writeFileSync(new URL('rust/assets/shop-art-v1.png', root), png(bytes, 2048, 2048));
+  // WebP keeps alpha exact and colours under the cut-out; Pillow writes it through uv.
+  execFileSync('uv', ['run', '--with', 'pillow', 'python', '-c', 'import sys;from PIL import Image;Image.frombytes("RGBA",(2048,4608),sys.stdin.buffer.read()).save(sys.argv[1],quality=92,exact=True,method=6,alpha_quality=100)',
+    fileURLToPath(new URL('rust/assets/shop-art-v1.webp', root))], { input: bytes });
   writeFileSync(new URL('rust/assets/shop-art-v1.json', root), '[\n' + items.map(i => ' ' + JSON.stringify(i)).join(',\n') + '\n]\n');
   const at = process.argv.indexOf('--preview');
   if (at > 0) {
     const dir = process.argv[at + 1]; mkdirSync(dir, { recursive: true });
-    const d = Buffer.alloc(2048 * 2048 * 3), n = Buffer.alloc(2048 * 2048 * 3);
-    for (let i = 0; i < 2048 * 2048; i++) { const a = bytes[i * 4 + 3], there = Math.min(1, a / 128), g = Math.max(0, (a - 128) / 127); for (let k = 0; k < 3; k++) { d[i * 3 + k] = bytes[i * 4 + k] * there + 170 * (1 - there); n[i * 3 + k] = bytes[i * 4 + k] * there * Math.min(1, .12 + g); } }
-    writeFileSync(join(dir, 'shop-art-day.png'), png(d, 2048, 2048, 3)); writeFileSync(join(dir, 'shop-art-night.png'), png(n, 2048, 2048, 3));
+    const d = Buffer.alloc(2048 * 4608 * 3), n = Buffer.alloc(2048 * 4608 * 3);
+    for (let i = 0; i < 2048 * 4608; i++) { const a = bytes[i * 4 + 3], there = Math.min(1, a / 128), g = Math.max(0, (a - 128) / 127); for (let k = 0; k < 3; k++) { d[i * 3 + k] = bytes[i * 4 + k] * there + 170 * (1 - there); n[i * 3 + k] = bytes[i * 4 + k] * there * Math.min(1, .12 + g); } }
+    writeFileSync(join(dir, 'shop-art-day.png'), png(d, 2048, 4608, 3)); writeFileSync(join(dir, 'shop-art-night.png'), png(n, 2048, 4608, 3));
   }
   console.log(items.length, 'pieces');
 } finally { await browser.close(); }

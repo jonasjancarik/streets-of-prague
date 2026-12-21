@@ -33,7 +33,7 @@ fn none() -> i32 {
 static ART: LazyLock<Vec<Art>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../../../assets/shop-art-v1.json")).expect("shop art list")
 });
-const SHEET: f64 = 2048.;
+const SHEET: V = [2048., 4608.];
 /// Closing hour for lights that stay on until morning.
 const ALWAYS: u32 = 31;
 
@@ -142,8 +142,8 @@ impl Build {
     fn art(&mut self, [l, b, r, t]: R, z: f64, a: &Art, until: u32) {
         let [u, v, w, h] = a.rect;
         // Half a texel in, so neighbours on the sheet stay out of the filter.
-        let (u0, u1) = ((u + w - 0.6) / SHEET, (u + 0.6) / SHEET);
-        let (v0, v1) = ((v + h - 0.6) / SHEET, (v + 0.6) / SHEET);
+        let (u0, u1) = ((u + w - 0.6) / SHEET[0], (u + 0.6) / SHEET[0]);
+        let (v0, v1) = ((v + h - 0.6) / SHEET[1], (v + 0.6) / SHEET[1]);
         let at = |x, y, u, v| {
             let mut p = P::new(x, y, z);
             p.uv = Some([u, v]);
@@ -264,11 +264,16 @@ fn stock_of(word: i32) -> i32 {
         return i as i32;
     }
     match tables().words.get(word.max(0) as usize).map(String::as_str) {
-        Some("RESTAURACE" | "BAR" | "PIVNICE" | "BISTRO" | "ZMRZLINA" | "CUKRÁRNA") if word >= 0 => 4,
-        Some("TRAFIKA" | "OVOCE A ZELENINA") => 11,
+        _ if word < 0 => 3,
+        Some("PIVNICE" | "BAR") => 20,
+        Some("RESTAURACE") => 21,
+        Some("TRAFIKA") => 22,
+        Some("BISTRO") => 24,
+        Some("ZMRZLINA" | "CUKRÁRNA") => 4,
+        Some("OVOCE A ZELENINA") => 11,
         Some("DROGERIE") => 7,
         Some("SMĚNÁRNA" | "BANKA") => 9,
-        Some("PAPÍRNICTVÍ") => 0,
+        Some("PAPÍRNICTVÍ") => 27,
         Some("ZAHRADNICTVÍ") => 2,
         Some("MASÁŽE") => 12,
         _ => 3,
@@ -465,7 +470,29 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
     } else {
         0
     };
-    let pane_value = f64::from(stock + 1) + 64. * f64::from(1 + until + 32 * frost + 128 * u32::from(blind));
+    // Down after closing: 1 a steel shutter, 2 a see-through roller grille.
+    let guard = if blind {
+        1
+    } else if unit.open && kind != Kind::Timber && chance(key, 19) < if is(&["ŠPERKY", "TRAFIKA", "ELEKTRO", "MOBILY"]) { 0.8 } else { 0.16 } {
+        2
+    } else {
+        0
+    };
+    let sill = match kind {
+        Kind::Timber => 0.62,
+        Kind::Aluminium => 0.36,
+        Kind::Modern => 0.12,
+        Kind::Plaster => 0.70,
+        Kind::Stone => 0.66,
+    } + 0.16 * chance(key, 14) * f64::from(u8::from(kind != Kind::Modern));
+    // Goods on a podium just inside the glass, in tenths of a metre, for the trades that have
+    // a row of them on the sheet (native_display.wgsl picks the row).
+    let podium = if frost < 2 && matches!(stock, 0..=6 | 8..=13 | 16 | 18 | 20 | 21 | 24..=27) && chance(key, 43) < 0.8 {
+        ((sill + 0.06) * 10.).ceil() as u32
+    } else {
+        0
+    };
+    let pane_value = f64::from(stock + 1) + 64. * f64::from(1 + until + 32 * frost + 128 * guard + 512 * podium);
     let hex = u32::from_str_radix(name.colour.trim_start_matches('#'), 16).unwrap_or(0x333333);
     let tone = color(hex).iter().sum::<f64>() / 3.;
 
@@ -550,13 +577,6 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         Kind::Timber => 0.2,
         _ => 0.04,
     };
-    let sill = match kind {
-        Kind::Timber => 0.62,
-        Kind::Aluminium => 0.36,
-        Kind::Modern => 0.12,
-        Kind::Plaster => 0.70,
-        Kind::Stone => 0.66,
-    } + 0.16 * chance(key, 14) * f64::from(u8::from(kind != Kind::Modern));
     let head = match kind {
         Kind::Timber | Kind::Stone => Some((top - 0.55).max(2.12)),
         Kind::Aluminium if chance(key, 15) < 0.6 => Some((top - 0.45).max(2.1)),
@@ -895,7 +915,8 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         let y = (low + sign_h * 0.5 - size * 0.5).clamp(2.35, (ceiling - size).max(2.35));
         let (z0, z1) = (0.24, 0.24 + size);
         let [u, v, w, h] = a.rect;
-        let (u0, u1, v0, v1) = ((u + 0.6) / SHEET, (u + w - 0.6) / SHEET, (v + h - 0.6) / SHEET, (v + 0.6) / SHEET);
+        let (u0, u1) = ((u + 0.6) / SHEET[0], (u + w - 0.6) / SHEET[0]);
+        let (v0, v1) = ((v + h - 0.6) / SHEET[1], (v + 0.6) / SHEET[1]);
         for side in [1., -1.] {
             let at = |y: f64, z: f64, u: f64, v: f64| {
                 let mut p = P::new(x + side * 0.05, y, z);

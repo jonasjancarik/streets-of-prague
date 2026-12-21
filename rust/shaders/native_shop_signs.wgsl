@@ -17,8 +17,8 @@
  // -(1 + closing hour + 32 * tile): tile 0 is a picture, the rest repeat.
  let art=input.detail.w<-.5;let code=max(0.,-floor(input.detail.w+.5)-1.);let tile=floor(code/32.);
  let ax=dpdx(input.color.xy);let ay=dpdy(input.color.xy);
- let repeated=(vec2(1280.+96.*(tile-1.),1928.)+fract(input.color.xy)*94.+vec2(1.))/2048.;
- let scale=select(1.,94./2048.,tile>.5);
+ let repeated=(vec2(1280.+96.*(tile-1.),1928.)+fract(input.color.xy)*94.+vec2(1.))/vec2(2048.,4608.);
+ let scale=select(vec2(1.),94./vec2(2048.,4608.),tile>.5);
  let picture=textureSampleGrad(shop_art,shop_sampler,select(input.color.xy,repeated,tile>.5),ax*scale,ay*scale);
  if(art&&picture.a<.25){discard;}
  let glow=textureSampleGrad(sign_mask,sign_sampler,pos,dpdx(pos)*24.,dpdy(pos)*24.).r;

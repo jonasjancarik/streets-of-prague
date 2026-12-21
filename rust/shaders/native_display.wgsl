@@ -97,6 +97,11 @@ fn box_times(face:vec2<f32>,size:vec2<f32>,depth:f32,ray:vec3<f32>)->vec4<f32>{
  let ty=select(face.y,size.y-face.y,ray.y>0.)/max(.001,abs(ray.y));let tz=depth/ray.z;
  return vec4(tx,ty,tz,max(0.,min(tz,min(tx,ty))));
 }
+fn lining_at(v:f32,tx:f32,ty:f32,up:f32,deep:f32)->vec3<f32>{
+ let trim=mix(vec3(.155,.115,.078),vec3(.30,.265,.213),smoothstep(.12,.16,v));
+ let flat=select(vec3(.125,.081,.055),vec3(.39,.35,.28),up>0.);
+ return select(flat,trim,tx<ty)*mix(1.,.62,deep);
+}
 fn interior(f:vec4<f32>,b:f32,frontage:f32,eye:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{
  let width=f.z/b*2.;let height=storey(f).x;let column=floor(f.x/width);let seed=floor(fract(f.w)*32768.);
  let design=modulo(floor(frontage),64.)-1.;
@@ -109,12 +114,27 @@ fn interior(f:vec4<f32>,b:f32,frontage:f32,eye:vec3<f32>,n:vec3<f32>,world:vec3<
  let section=clamp(vec2(1.-abs(modulo(sx,2.)-1.),sy),vec2(.012),vec2(.988));
  let uv=(vec2(modulo(design,2.),9.-floor(design*.5))+section)/vec2(2.,10.);
  let lod=clamp(log2(max(distance(camera.eye.xyz,world)/4.,1.)),0.,5.);
- let stock=textureSampleLevel(shops,shop_sampler,uv,lod).rgb;
- let trim=mix(vec3(.155,.115,.078),vec3(.30,.265,.213),smoothstep(.12,.16,v));
- let flat=select(vec3(.125,.081,.055),vec3(.39,.35,.28),ray.y>0.);
- let lining=select(flat,trim,tx<ty)*mix(1.,.62,hit.z/depth);let rear=step(tz,min(tx,ty)+.0001);
- let slot=floor(frontage/64.);let open=select(step(.33,pick(seed,column,10.)),shop_open(slot-1.),slot>.5);let night=smoothstep(.01,.09,light.control.w);
- return mix(lining,stock,rear)*mix(.68,mix(.07,.6,open),night);
+ // Interiors from twenty on are the pictures in the middle of the shop art sheet.
+ let extra=design-20.;
+ let room=(vec2(modulo(extra,4.),4.+floor(extra/4.))+vec2(section.x,1.-section.y))/vec2(4.,9.);
+ var stock=textureSampleLevel(shops,shop_sampler,uv,lod).rgb;
+ if(extra>-.5){stock=textureSampleLevel(shop_art,shop_sampler,room,lod).rgb;}
+ let slot=floor(frontage/64.);
+ var back=mix(lining_at(v,tx,ty,ray.y,hit.z/depth),stock,step(tz,min(tx,ty)+.0001));
+ // Goods stand on a podium just behind the glass, cut out in front of the room.
+ let podium=floor(max(slot-1.,0.)/512.);
+ if(podium>.5){
+  let near=face+ray.xy*(.3/ray.z);let base=podium*.1;
+  let row=array<f32,28>(3.,1.,2.,7.,5.,5.,0.,5.,4.,5.,5.,6.,5.,4.,4.,5.,0.,6.,7.,4.,5.,5.,4.,5.,6.,0.,4.,3.)[u32(clamp(design,0.,27.))];
+  let side=near.x/2.2+pick(seed,column,44.);let across=fract(side);
+  let up=(near.y-base)/1.1;
+  let goods=textureSampleLevel(shop_art,shop_sampler,(vec2(modulo(row,4.)*512.,4096.+floor(row/4.)*256.)+clamp(vec2(across,1.-up)*vec2(512.,256.),vec2(2.),vec2(510.,254.)))/vec2(2048.,4608.),min(lod,3.));
+  let inside=near.x>0.&&near.x<width;
+  if(inside&&up>0.&&up<1.&&goods.a>.25){back=goods.rgb*.94;}
+  else if(up<=0.&&near.y>0.&&inside){back=mix(vec3(.42,.39,.34),vec3(.62,.60,.56),step(.5,pick(seed,column,45.)))*mix(.55,1.,smoothstep(-.35,0.,up));}
+ }
+ let open=select(step(.33,pick(seed,column,10.)),shop_open(slot-1.),slot>.5);let night=smoothstep(.01,.09,light.control.w);
+ return back*mix(.68,mix(.07,.6,open),night);
 }
 @group(1) @binding(11) var vinyl:texture_2d<f32>;
 struct Film {colour:vec3<f32>,cover:f32,frost:f32};
@@ -163,11 +183,18 @@ fn window_film(f:vec4<f32>,bay:f32,frontage:f32)->Film{
  }
  return Film(colour,cover,frost);
 }
-fn closed_shop(f:vec4<f32>,b:f32,slot:f32)->f32{
+fn closed_shop(f:vec4<f32>,b:f32,slot:f32,width:f32)->f32{
  if(slot<.5){return shutter(f,b);}
- return smoothstep(.01,.09,light.control.w)*(1.-shop_open(slot-1.))*step(127.5,slot-1.);
+ let guard=modulo(floor((slot-1.)/128.),4.);
+ let down=smoothstep(.01,.09,light.control.w)*(1.-shop_open(slot-1.));
+ if(guard<1.5){return down*guard;}
+ // A roller grille: rods every ten centimetres with staggered links between them.
+ let rod=abs(fract(f.y*10.)-.5)*.1;let row=floor(f.y*10.);
+ let link=abs(fract(f.x*5.+.5*modulo(row,2.))-.5)*.2;
+ let wire=max(1.-smoothstep(.005,.005+max(width,.001),rod),1.-smoothstep(.004,.004+max(width,.001),link));
+ return down*mix(.17,wire,1.-smoothstep(.02,.06,width));
 }
-fn emission(input:Output,f:vec4<f32>,b:f32,n:vec3<f32>,film:Film,closed:f32)->vec3<f32>{
+fn emission(input:Output,f:vec4<f32>,b:f32,frontage:f32,n:vec3<f32>,film:Film,closed:f32)->vec3<f32>{
  let view=normalize(camera.eye.xyz-input.world);let ray=reflect(-view,n);let style=floor(f.w);
  let zone=select(select(select(1.,3.,style==4.),2.,style==3.),0.,style==1.);
  let height=.806*(1.-ray.y/max(length(ray.xz),.001)/.7);
@@ -175,13 +202,15 @@ fn emission(input:Output,f:vec4<f32>,b:f32,n:vec3<f32>,film:Film,closed:f32)->ve
  let fresnel=pow(1.-abs(dot(view,n)),4.)*.48+.10;
  let reflection=street.rgb*street.a*fresnel*(1.-smoothstep(.42,.77,ray.y))*(1.-light.control.w*.80);
  let sky=mix(atmosphere.horizon.rgb,atmosphere.zenith.rgb,smoothstep(0.,1.,ray.y))*smoothstep(.01,.40,ray.y)*fresnel*input.sky;
- let stock=interior(f,b,input.detail.w,-view,n,input.world);
+ let stock=interior(f,b,frontage,-view,n,input.world);
  let behind=stock*(1.-film.cover)+vec3(dot(stock,vec3(.3,.59,.11)))*film.frost*.55*smoothstep(.01,.09,light.control.w);
  return (behind*(1.-fresnel)+reflection+sky)*(1.-closed);
 }
 @fragment fn fs_display(input:Output)->@location(0) vec4<f32>{
- cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let closed=closed_shop(f,b,floor(input.detail.w/64.));
- let film=window_film(f,f.z/b,input.detail.w);
+ cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);
+ // Whole numbers only survive interpolation once rounded.
+ let frontage=floor(input.detail.w+.5);let closed=closed_shop(f,b,floor(frontage/64.),width_at(f));
+ let film=window_film(f,f.z/b,frontage);
  let dx=dpdxCoarse(f.xy);let dy=-dpdyCoarse(f.xy);
  var surface=display_color(f.y,1.,0.,closed)+(film.colour-vec3(.010,.014,.016))*film.cover*(1.-closed);
  if closed>.5 && (u32(frame.parameters.z)&2u)==0u {
@@ -196,7 +225,7 @@ fn emission(input:Output,f:vec4<f32>,b:f32,n:vec3<f32>,film:Film,closed:f32)->ve
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
  let direct=(vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud))))*(diffuse*vec3(.3183098861837907));
  let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);
- let rgba=max(vec4(direct+indirect+emission(input,f,b,n,film,closed)+diffuse*source_lamp_light(input.world,nw,true),1.),vec4(0.));
+ let rgba=max(vec4(direct+indirect+emission(input,f,b,frontage,n,film,closed)+diffuse*source_lamp_light(input.world,nw,true),1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}
  return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }

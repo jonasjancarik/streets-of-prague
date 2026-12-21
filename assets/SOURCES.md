@@ -469,8 +469,11 @@ window atlas; the fascia words are generic Czech trade names drawn in code
 (`SIGN_WORDS` in `src/facadeFinishes.ts`). [OpenStreetMap contributors, ODbL](https://www.openstreetmap.org/copyright).
 
 The native game's fascias, hanging signs, posters, notices, window film and tile
-swatches (`rust/assets/shop-art-v1.png`) are drawn in code by `assets/facades/shop-art.mjs`.
-The shop names, breweries, brands and events are invented. The lettering is rasterised
+swatches (`rust/assets/shop-art-v1.webp`) are drawn in code by `assets/facades/shop-art.mjs`.
+Its eight shop interiors, eight rows of window goods, the larger posters and window films and six of the hanging
+signs were generated for the game with OpenAI's image model through the Codex CLI; the
+prompts are in `assets/facades/shop-art-prompts.json`. The shop names, breweries, brands
+and events are invented. The lettering is rasterised
 from typefaces installed with Windows and Office; no font files are included. Street
 View pictures of Prague shopping streets were looked at for proportions and habits only.
 
