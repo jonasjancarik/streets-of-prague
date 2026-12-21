@@ -10,11 +10,15 @@ import {chromium} from 'playwright';
 import {checkIn} from './game-lock.mjs';
 
 const [assets, bank, out, mode='traffic'] = process.argv.slice(2);
-assert(assets && bank && out && ['traffic','road','low'].includes(mode),
-  'Usage: node scripts/rust-browser-dense.mjs PUBLIC STOP_BANK NEW_OUTPUT [traffic|road|low]');
+assert(assets && bank && out && ['traffic','road','low','neighbor'].includes(mode),
+  'Usage: node scripts/rust-browser-dense.mjs PUBLIC STOP_BANK NEW_OUTPUT [traffic|road|low|neighbor]');
 const root=resolve(import.meta.dirname,'..');
 const url='http://127.0.0.1:8276/rust-host/index.html';
-const query='?area=praha&start=14.407037721644963,50.079845779217706&backend=webgpu&world=source&materials=source&actors=detailed&physics=rapier'
+// Exercise the neighboring page as a required home with full traffic.
+const neighbor=mode==='neighbor';
+const homeId=neighbor?'52_62':'52_61';
+const startLat=neighbor?'50.08210':'50.079845779217706';
+const query='?area=praha&start=14.407037721644963,'+startLat+'&backend=webgpu&world=source&materials=source&actors=detailed&physics=rapier'
   +(mode==='road'?'':'&traffic=source')+(mode==='low'?'&cityCpuMiB=300&cityGpuMiB=128':'');
 mkdirSync(out);
 const slot=await checkIn('bench','Rust browser December 19 dense tile');
@@ -34,7 +38,7 @@ try {
   page=await browser.newPage({viewport:{width:960,height:640}});
   page.on('pageerror',e=>receipt.errors.push(String(e)));
   page.on('response',async r=>{
-    if(r.url().endsWith('/52_61.json')&&r.ok()){
+    if(r.url().endsWith('/'+homeId+'.json')&&r.ok()){
       try {receipt.tile=createHash('sha256').update(await r.body()).digest('hex');}
       catch(e){receipt.errors.push(String(e));}
     }
@@ -87,9 +91,9 @@ try {
     assert(last.frames>status.frames);
     assert(Math.hypot(last.game.walker.x-status.game.walker.x,
       last.game.walker.y-status.game.walker.y)>0.1,'walker did not move');
-    assert.equal(receipt.tile,'b5d050af2ce278c6f5a079bee23190363b388e340ea9044277133dd13060f87a');
+    assert.equal(receipt.tile,neighbor?'9351a6ba492b0998eec00391507565524156b476249dbd9dccccb507e7ee5355':'b5d050af2ce278c6f5a079bee23190363b388e340ea9044277133dd13060f87a');
     const end=last.streaming;
-    const home=end.resident_tickets.find(r=>r.ticket.tile.join('_')==='52_61');
+    const home=end.resident_tickets.find(r=>r.ticket.tile.join('_')===homeId);
     assert(home?.gpu_bytes>0 && home.cpu_bytes>0 && !home.error);
     assert.equal(end.counts.failed,0);
     const scene=end.physics.scene;

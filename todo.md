@@ -5,6 +5,9 @@
 - [x] Port main's standing-obstacle lane merge. See R44 controller measurements.
 - [x] Pass the unchanged police restore worker case on December 19 and verify R44 native ground through step 60.
 - [x] Load December 19 tile 52_61 in real Rust Chrome with Rapier, traffic and support-only terrain. Check low CPU refusal.
+- [x] Verify 52_62 directly as the Rust Chrome traffic home with collision and measured CPU/GPU charges. See dense-neighbor78b.
+- [x] Test swept driving support, pose hints and adaptive page capacity on Wilsonova. R78 reduced holds but took longer. Keep all three off by default.
+- [ ] Compare R78 with one physics step per input and ordinary real-time driving. Separate scripted batches from actual redraw stalls and verify actor parity.
 - [ ] Verify contiguous browser scenery around 52_61 with traffic and the reduced-budget police request for 52_62. Keep the 11/12 failed browser receipts.
 - [x] Replay 252,908 native queries through private placement and fresh R1 cache admission with pressure, cancellation and stale completions.
 - [x] Verify private fence history after a Rapier break and a kicked container through staged scene replacement on 52_61. Restore falls on accepted native tile completion.

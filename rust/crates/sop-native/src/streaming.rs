@@ -1855,7 +1855,10 @@ impl Streaming {
                         // Only subtract a new demand owned solely by this relocation.
                         // A shared page keeps its ordinary priority and publication.
                         if !demand.iter().any(|d| d.tile==tile)
-                            && self.placement_candidate(tile,bounds,crate::native_traffic::population_point(game,options.player_air.map(|(_,air)|air.point)),load_target,physics.as_deref())
+                            && self.placement_candidate(tile,bounds,crate::native_traffic::population_point(game,options.player_air.map(|(_,air)|air.point)),load_target,physics.as_deref(),
+                                (game.driving && options.player_air.is_none() && overhead_load.is_none()
+                                    && photo_target.is_none() && load_target.is_none() && activity_target.is_none())
+                                    .then_some([game.car.vx, game.car.vy]))
                             {
                             if self.placement.slot(tile).is_some(){continue;}
                             // Keep new requests in ordinary priority order until both

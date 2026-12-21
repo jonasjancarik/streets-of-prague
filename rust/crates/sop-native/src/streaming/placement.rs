@@ -28,12 +28,14 @@ pub(super) struct Slot {
     id: TileId,
     page: Option<Box<Page>>,
 }
+const BASE_SLOTS: usize = 8;
+const MAX_SLOTS: usize = 24;
 #[derive(Default)]
 pub(super) struct Trial {
     pub(super) target: Option<Bounds>,
     failed: bool,
     pub(super) candidates: [Option<TileId>; 8],
-    slots: [Option<Slot>; 8],
+    slots: [Option<Slot>; MAX_SLOTS],
 }
 impl Trial {
     pub(super) fn nav(&self, ticket: Ticket) -> Option<(Ticket, &Streets, &World)> {
@@ -58,6 +60,35 @@ impl Trial {
     }
 }
 impl Streaming {
+    // Snapshot only optional pose hints. A live cache ticket (including a
+    // pending promotion), the player, contacts, selected placement and every
+    // other actor keep their own ordinary demand. Never lend a private page
+    // to the renderer or the physics scene.
+    pub(crate) fn covered_pose_hints(
+        &self, driving: bool, car: [f64; 2], velocity: [f64; 2],
+    ) -> impl Fn([f64; 2]) -> bool + use<> {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let tile = self.index.tile;
+        let mut pages = [None; MAX_SLOTS];
+        if driving && self.private_search_active() && !self.memory.pressure()
+            && self.view_distance.candidate.is_none() && self.view_distance.error.is_none()
+            && let Some(view) = self.view_distance.current
+            && *ENABLED.get_or_init(|| std::env::var("SOP_PRIVATE_POSES").as_deref() == Ok("1"))
+        {
+            for (dst, slot) in pages.iter_mut().zip(&self.placement.slots) {
+                let Some(slot) = slot else { continue };
+                if slot.page.is_none() || self.cache.resident(slot.id).is_some() { continue; }
+                let lower = [f64::from(slot.id.0)*tile-self.index.origin[0],
+                    f64::from(slot.id.1)*tile-self.index.origin[1]];
+                if outside_drive_view(lower, tile, car, velocity, view.eye, f64::from(view.distance)) {
+                    *dst = Some(lower);
+                }
+            }
+        }
+        let active = pages.iter().any(Option::is_some);
+        move |point| active && pages.iter().flatten().any(|lo| interior_pose(*lo, tile, point))
+    }
+
     pub(crate) fn private_search_active(&self) -> bool {
         !self.placement.failed
             && self
@@ -126,10 +157,24 @@ impl Streaming {
             }
         }
     }
+    // The active worker and all retained pages are already on the ledger.
+    // Extra pages may use spare room only while another full worker fits
+    // under both the live target and hard cap. No extra job is started.
+    fn private_slot_available(&self) -> bool {
+        let used = self.placement.slots.iter().flatten().count();
+        static ADAPTIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        allow_slot(used, || {
+            let full = sop_world::tile_job::physics_budget::WORKER_BYTES;
+            *ADAPTIVE.get_or_init(|| std::env::var("SOP_ADAPTIVE_PEOPLE").as_deref() == Ok("1"))
+                && self.cache.cpu_headroom() >= full
+                && self.memory.companion_fits(self.cache.counts(), full)
+        })
+    }
+
     pub(super) fn can_dispatch_private(&self, ticket: Ticket, bytes: usize) -> bool {
         !self.placement.failed
             && self.placement.candidates.contains(&Some(ticket.tile))
-            && self.placement.slots.iter().any(Option::is_none)
+            && self.private_slot_available()
             && self.placement.slot(ticket.tile).is_none()
             && self.cache.residents().count() + self.placement.slots.iter().flatten().count()
                 <= self.cache.tile_limit()
@@ -322,6 +367,7 @@ impl Streaming {
         player: [f64; 2],
         destination: Option<([f64; 2], f64)>,
         physics: Option<&crate::native_physics_main::State>,
+        drive: Option<[f64; 2]>,
     ) -> bool {
         let remote = |point| {
             self.coverage
@@ -351,7 +397,25 @@ impl Streaming {
             && !self.memory.pressure()
             && self.parking_wire_priority().is_none()
             && physics.is_some_and(|p| p.requested() && !p.capture_required(id))
-            && remote(player)
+            && (remote(player) || drive.is_some_and(|velocity| {
+                static SWEPT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                if !*SWEPT.get_or_init(|| std::env::var("SOP_SWEPT_PEOPLE").as_deref() == Ok("1"))
+                    || self.view_distance.candidate.is_some() || self.view_distance.error.is_some()
+                    || !self.coverage.at(player).is_some_and(|home|
+                        home.0.abs_diff(id.0).max(home.1.abs_diff(id.1)) == 3)
+                { return false; }
+                let Some(view) = self.view_distance.current else { return false };
+                let tile = self.index.tile;
+                let lower = [f64::from(id.0)*tile-self.index.origin[0],
+                    f64::from(id.1)*tile-self.index.origin[1]];
+                let outside = outside_drive_view(lower, tile, player, velocity, view.eye,
+                    f64::from(view.distance));
+                if outside {
+                    tracing::debug!(target:"sop_native::scatter", ?id, ?player, ?velocity,
+                        eye=?view.eye, distance=view.distance, "swept support candidate");
+                }
+                outside
+            }))
             && destination.is_none_or(|(p, _)| remote(p))
     }
 }
@@ -512,4 +576,72 @@ impl Ground for Search<'_> {
         }
         Ok(false)
     }
+}
+
+// A conservative box encloses the eye, car and existing three-second
+// prediction. Test distance to the nearest point of the entire tile.
+// A turn will still regenerate ordinary demand and promote the paid page.
+fn outside_drive_view(
+    lower: [f64; 2], tile: f64, car: [f64; 2], velocity: [f64; 2],
+    eye: [f64; 2], distance: f64,
+) -> bool {
+    if !tile.is_finite() || tile <= 0. || !distance.is_finite() || distance <= 0. {
+        return false;
+    }
+    let mut gap = [0.; 2];
+    for i in 0..2 {
+        let end = car[i] + 3. * velocity[i];
+        let upper = lower[i] + tile;
+        if ![lower[i], upper, car[i], end, eye[i]].into_iter().all(f64::is_finite) {
+            return false;
+        }
+        let min = car[i].min(end).min(eye[i]);
+        let max = car[i].max(end).max(eye[i]);
+        gap[i] = (min - upper).max(lower[i] - max).max(0.);
+    }
+    // Keep an extra 40 metres for the next demand refresh and camera motion.
+    gap[0].hypot(gap[1]) > distance.max(400.) + 40.
+}
+
+#[test]
+fn driving_search_protects_the_whole_tile_view_and_prediction() {
+    let allow = |lo, v, eye, range| outside_drive_view(lo, 250., [0., 0.], v, eye, range);
+    assert!(allow([500., 0.], [0., 20.], [0.; 2], 400.));
+    assert!(!allow([500., 0.], [20., 0.], [0.; 2], 400.));
+    assert!(!allow([-750., 0.], [-21., 0.], [0.; 2], 400.));
+    assert!(!allow([500., 0.], [0.; 2], [60., 0.], 400.));
+    assert!(!allow([500., 0.], [0.; 2], [0.; 2], 600.));
+    assert!(!allow([500., 0.], [f64::NAN, 0.], [0.; 2], 400.));
+    assert!(outside_drive_view([-1563.84, 2930.67], 250., [-2109.96, 2798.78],
+        [8.11, 14.85], [-2113., 2793.], 400.));
+}
+
+fn interior_pose(lo: [f64; 2], tile: f64, point: [f64; 2]) -> bool {
+    (0..2).all(|i| point[i] - CITY_SUPPORT_HALF > lo[i]
+        && point[i] + CITY_SUPPORT_HALF < lo[i] + tile)
+}
+
+#[test]
+fn pose_hint_keeps_edges_and_invalid_coordinates_public() {
+    let fits = |p| interior_pose([-250., 0.], 250., p);
+    assert!(fits([-125., 125.]));
+    assert!(!fits([-242., 125.]));
+    assert!(!fits([-125., 242.]));
+    assert!(!fits([-125., 7.]));
+    assert!(!fits([f64::NAN, 125.]));
+}
+
+fn allow_slot(used: usize, spare: impl FnOnce() -> bool) -> bool {
+    used < BASE_SLOTS || (used < MAX_SLOTS && spare())
+}
+
+#[test]
+fn extra_support_slots_require_spare_credit_and_keep_a_hard_limit() {
+    assert!(allow_slot(7, || panic!()));
+    assert!(!allow_slot(8, || false));
+    assert!(allow_slot(8, || true));
+    assert!(!allow_slot(23, || false));
+    assert!(allow_slot(23, || true));
+    assert!(!allow_slot(24, || panic!()));
+    assert!(!allow_slot(usize::MAX, || panic!()));
 }

@@ -14137,6 +14137,10 @@ impl ApplicationHandler<Event> for App {
                     if self.options.test_startup_publications.is_some() || self.replay_epoch==Some(self.scene_epoch) {
                         stream.replay_demand();
                     }
+                    let covered = stream.covered_pose_hints(
+                        self.game.driving && overhead_load.is_none() && photo_target.is_none()
+                            && !self.menu_loading && self.pending_restore.is_none(),
+                        [self.game.car.x, self.game.car.y], [self.game.car.vx, self.game.car.vy]);
                     stream.update_with_physics(
                         &mut self.game,
                         StreamView {
@@ -14172,6 +14176,7 @@ impl ApplicationHandler<Event> for App {
                                 self.city_crowd
                                     .iter()
                                     .flat_map(|c| c.poses())
+                                    .filter(|p| !covered([p.x, p.y]))
                                     .map(|p| ([p.x, p.y], [p.x, p.y])),
                             )
                             .chain(

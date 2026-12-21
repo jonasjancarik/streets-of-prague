@@ -4,6 +4,78 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R76–78 driving and pedestrian support
+
+Fixed High Wilsonova, station restore and adaptive steering in fixed76.mjs.
+All runs use private placement, parking decode, initial streets, wait for
+scene and parking retry. Each row adds one switch to the previous trial.
+Defaults unchanged. Times in seconds. People is the duration of held
+intervals overlapping pedestrian work, not a causal attribution.
+
+| Run | Drive | Held | People | p95 ms | Retired with public owner |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| swept76off | 96.141 | 59.534 | 29.175 | 90.06 | 8/14 |
+| swept76on | 82.606 | 42.805 | 16.237 | 98.47 | 15/21 |
+| swept76bon | 93.407 | 50.606 | 19.572 | 95.73 | 17/22 |
+| swept76boff | 82.793 | 49.598 | 23.370 | 90.56 | 6/9 |
+| poses77off | 84.725 | 44.821 | 16.690 | 96.84 | 18/23 |
+| poses77on | 92.598 | 51.941 | 24.630 | 94.80 | 7/15 |
+| adaptive78off | 101.032 | 59.343 | 32.415 | 91.01 | 7/13 |
+| adaptive78on | 105.648 | 51.249 | 18.319 | 107.66 | 20/42 |
+
+SOP_SWEPT_PEOPLE=1 lets third-ring driving requests use private floors
+when the entire tile clears the eye, car and three-second prediction
+by at least the larger of street range and 400 m plus another 40 m.
+In R76 the first actor difference was step 621, sample difference 630
+and choice difference 652. The car traces first diverged at 2418 and
+1830. Both pairs reduced people overlap but frame p95 rose in both.
+
+SOP_PRIVATE_POSES=1 skips optional stationary CPU pose hints strictly
+inside an already paid remote private page. Public owners, boundary
+footprints and separate physics demands retain their priority. The first
+pose difference in R77 occurred at step 1500. There were 29 ordinary
+constructor dispatches without capture while eight private slots were in
+use versus nine in the control. This count includes unrelated work.
+
+SOP_ADAPTIVE_PEOPLE=1 allows slots nine through 24 only if another
+full worker fits within cache credit and the live memory target after
+reservations. The pool size, pressure handling, promotion and total page
+limits still apply. The private page table is charged at its new size.
+
+The R78 pair completed 961/959 m with no failed or missing pages at the
+end. Peak slots 8/21. Charged CPU 3655/3600 MiB and GPU 1214/1214 MiB.
+Longest hold 3363/2058 ms. Full accepted results 97/64. First sampled
+pose difference step 1500, car 1830, actors 1963 and choices 1977.
+Interactive frame intervals over 150 ms increased from 18 to 101.
+The p99 interval increased from 141 to 271 ms. Keep Try-adaptive.cmd
+experimental. Reconcile elapsed time outside recorded redraw work
+before attributing the slowdown to a particular system. No reverse
+repeat for this slower trial.
+
+The driver sends 12 steps per steering decision. In 17/18 and 85/101
+intervals over 150 ms, physics advanced at least ten steps between
+successive recorded frames. The slow intervals accumulated 210/1109
+steps. These are scripted throughput measurements. Repeat with
+unbatched input before extrapolating to player-visible frame pacing.
+
+All 42 focused release tests passed with December survey data, including
+placement, priority, worker pool, parking window and ground spacing.
+
+### R78 browser neighbor
+
+The neighbor mode of scripts/rust-browser-dense.mjs exercises 52_62
+as home with traffic and Rapier. The first coordinates put the walker
+south of the intended tile. dense-neighbor78 fetched the right bytes
+but failed the residency check. Keep that failure. With latitude
+50.08210, SOP_DENSE_SETTLE=1 and R45 WASM, dense-neighbor78b passed
+in Chrome 159.0.8154.110. Verified SHA-256, movement, 1334 frames,
+1342 physics steps, 11 static colliders and no failed pages. The
+resident tile held 28,245,095 CPU and 10,299,468 GPU bytes. Sampled
+peaks were 817,889,268 of 817,889,268 CPU bytes including reservations,
+536,793,446 of 582,657,628 GPU bytes including external charges, and
+551,026,688 WASM linear bytes. This tests one resident traffic tile.
+The constrained police route from 52_61 and continuous scenery remain open.
+
 ## R74 native render target sizing
 
 Use R74 play.cmd with the existing R8 and R11 sibling assets. Try-retry.cmd
