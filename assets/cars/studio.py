@@ -35,6 +35,9 @@ CAMERAS = {  # eye, target, lens
     "lamp": ((-3.6, -1.75, 1.35), (-1.95, -0.55, 0.72), 42),
     "flank": ((-0.9, -2.7, 1.55), (-0.3, -0.7, 0.78), 35),
     "wheel": ((2.05, -2.2, 0.75), (1.35, -0.8, 0.42), 45),
+    "plate": ((-3.4, -0.5, 1.0), (-2.2, 0.0, 0.76), 70),
+    "eye": ((2.9, -1.3, 1.1), (2.1, -0.62, 0.66), 55),
+    "bay": ((1.9, -1.9, 0.6), (1.46, -0.8, 0.45), 50),
     "game": ((-7.5, -7.5, 5.2), (0, 0, 0.5), 45),
 }
 
@@ -151,7 +154,7 @@ def bare():
         faces = [(i * w + j, (i + 1) * w + j, (i + 1) * w + j + 1, i * w + j + 1) for i in range(len(skin.cols) - 1) for j in range(w - 1)]
         for side in (1, -1) if skin.size[0] > 3.9 else (1,):
             mesh = bpy.data.meshes.new("skin")
-            mesh.from_pydata((at * (1, side, 1)).tolist(), [], faces)
+            mesh.from_pydata((at * (1, side, 1)).tolist(), [], faces if side > 0 else [f[::-1] for f in faces])
             mesh.polygons.foreach_set("use_smooth", [True] * len(faces))
             mesh.normals_split_custom_set_from_vertices((n * (1, side, 1)).tolist())
             mesh.materials.append(finish("Paint"))

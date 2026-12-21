@@ -39,9 +39,10 @@ function wheel(rim: Rim) {
     [.719, .469, '#202326'], [.692, .461, '#0f1213'], [.645, .394, '#171819']]);
   const steel = rim === 'steel' || rim === 'truck' || rim === 'classic';
   const recess = rim === 'classic' ? .105 : 0;
+  // Close rings keep the bright edge from running into the dark sides.
   // A single rolled rim, from the dark inside of the barrel to the turned face.
-  turn('#383c3d', [[.65, -.41], [.666, .395], [.651, .455, steel ? '#757d80' : '#c9ced0'],
-    [.618, .453, steel ? '#62696b' : '#a9afb2'], [.598, .396 - recess, '#52585a'], [.593, -.36]]);
+  turn('#383c3d', [[.65, -.41], [.666, .395], [.6535, .447], [.651, .455, steel ? '#757d80' : '#c9ced0'],
+    [.618, .453, steel ? '#62696b' : '#a9afb2'], [.6165, .447, '#52585a'], [.598, .396 - recess, '#52585a'], [.593, -.36]]);
   const disc = (colour: string, radius: number, z: number, segments = 24) =>
     part(new THREE.CircleGeometry(radius, segments).translate(0, 0, z), colour);
   // A bright swept track and a darker hub, visible through the gaps in the casting.

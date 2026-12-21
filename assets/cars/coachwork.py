@@ -21,6 +21,7 @@ FINISHES.update(
         "Seat": "#3a393b",
         "Chrome": "#aeb5b7",
         "DarkChrome": "#666e71",
+        "Metal": "#70757b",
         "LampHousing": "#222323",
         "Optic": "#c2cccf",
         "Indicator": "#dfa154",

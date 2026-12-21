@@ -70,7 +70,7 @@ def clamped(rows, v):
 class Skin3:
     """A surface f(s, t) with s and t in 0..1, walked in metres."""
 
-    def __init__(self, f, out, relief=None, turn=6.0, reach=(0.13, 0.085)):
+    def __init__(self, f, out, relief=None, turn=7.0, reach=(0.15, 0.10)):
         self.f, self.relief = f, relief
         s = np.linspace(0, 1, 801)
         t = np.linspace(0, 1, 401)
@@ -86,6 +86,7 @@ class Skin3:
         self.cols = self.stations(0, turn, reach[0])
         self.rows = self.stations(1, turn, reach[1])
         self.net = None
+        self.extra = None
 
     def raw(self, p):
         return self.f(np.interp(p[:, 0], self.a, self.s), np.interp(p[:, 1], self.b, self.t))
@@ -132,6 +133,19 @@ class Skin3:
         cost = np.maximum(cost, np.diff(fine) / reach)
         total = np.r_[0, np.cumsum(cost)]
         return np.interp(np.linspace(0, total[-1], int(math.ceil(total[-1])) + 1), total, fine)
+
+    def along(self, axis, value, b, end=0):
+        """Where the skin passes x (axis 0) or y (axis 1) at height b; for y, towards the tail or nose."""
+        a = np.linspace(0, self.size[0], 1600)
+        b = np.atleast_1d(b)
+        out = []
+        for v, h in zip(np.broadcast_to(value, b.shape), b):
+            q = self.surface(np.c_[a, np.full_like(a, h)])
+            half = slice(None) if axis == 0 else slice(0, 400) if end < 0 else slice(1200, None)
+            k, w = q[half, axis], a[half]
+            i = np.argsort(k)
+            out.append((np.interp(v, k[i], w[i]), h))
+        return np.array(out)
 
     def find(self, spots):
         """Where the skin is, seen from the side ("x", x, z), an end ("y", y, z) or above ("p", x, y).
@@ -196,6 +210,18 @@ def dense(line, gap=0.05, closed=True):
     return np.array(out)
 
 
+def flow(line, parts=None, gap=0.05):
+    """A smooth curve through every point of an open line, cut `parts` times between two points
+    or at most `gap` apart."""
+    line = np.asarray(line, float)
+    way = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+    if parts:
+        t = np.concatenate([np.linspace(p, q, parts, endpoint=False) for p, q in zip(way, way[1:])] + [way[-1:]])
+    else:
+        t = np.linspace(0, way[-1], max(2, math.ceil(way[-1] / gap) + 1))
+    return np.c_[spline(list(zip(way, line[:, 0])), t), spline(list(zip(way, line[:, 1])), t)]
+
+
 def inset(loop, by):
     """Move an outline inwards (or out, if negative) by `by`, in (a, b)."""
     loop = np.asarray(loop, float)
@@ -225,22 +251,56 @@ def distance(loop, p):
     return np.sqrt((((w - d * t[..., None]) ** 2).sum(2)).min(1))
 
 
-def mesh2(outline, holes, cols, rows, pad=0.35):
-    """Triangles inside an outline and outside its holes, on the skin's own stations."""
-    loops = [np.asarray(l, float) for l in (outline, *holes)]
-    a, b = np.meshgrid(cols, rows, indexing="ij")
-    da, db = np.gradient(cols), np.gradient(rows)
-    room = np.minimum(*np.meshgrid(da, db, indexing="ij")).ravel() * pad
-    p = np.c_[a.ravel(), b.ravel()]
+def trim(skin, loop, gap=0.002, soft=None):
+    """Draw an outline in by half a shut line, except where it runs along the skin's own edge
+    or along `soft`, a line where the same panel goes on as another piece."""
+    loop = np.asarray(loop, float)
+    far = np.linalg.norm(np.roll(loop, 1, 0) - loop, axis=1) > 2e-4
+    loop = dense(loop[far], 0.06)  # a long edge has to follow the skin, not cut across it
+    out = inset(loop, gap)
+    for k in (0, 1):
+        for edge in (0, skin.size[k]):
+            on = np.abs(loop[:, k] - edge) < 1e-6
+            out[on, k] = edge
+    if soft is not None and len(soft):
+        same = ((loop[:, None] - soft[None]) ** 2).sum(2).min(1) < 1e-12
+        out[same] = loop[same]
+    return np.clip(out, 0, skin.size)
+
+
+def mesh2(outline, holes, cols, rows, pad=0.35, extra=None):
+    """Triangles inside an outline and outside its holes, on the skin's own stations.
+
+    Points are joined as if the stations were evenly spaced, so that long thin cells along a
+    crease stay in line with it instead of being cut across.
+    """
+    grid = lambda p: np.c_[np.interp(p[:, 0], cols, np.arange(len(cols))), np.interp(p[:, 1], rows, np.arange(len(rows)))]
+    true = lambda p: np.c_[np.interp(p[:, 0], np.arange(len(cols)), cols), np.interp(p[:, 1], np.arange(len(rows)), rows)]
+    exact = np.concatenate([np.asarray(l, float) for l in (outline, *holes)])
+    loops = [grid(np.asarray(l, float)) for l in (outline, *holes)]
+    a, b = np.meshgrid(np.arange(len(cols)), np.arange(len(rows)), indexing="ij")
+    room = pad
+    p = np.c_[a.ravel(), b.ravel()].astype(float)
     keep = inside(loops[0], p) & (distance(loops[0], p) > room)
     for hole in loops[1:]:
         keep &= ~inside(hole, p) & (distance(hole, p) > room)
+    p = p[keep]
+    if extra is not None and len(extra):
+        # Rings of points round the wheels, where the skin turns faster than its stations.
+        extra = grid(extra)
+        own = inside(loops[0], extra) & (distance(loops[0], extra) > 0.08)
+        for hole in loops[1:]:
+            own &= ~inside(hole, extra) & (distance(hole, extra) > 0.08)
+        extra = extra[own]
+        if len(extra) and len(p):
+            p = p[(((p[:, None] - extra[None]) ** 2).sum(2)).min(1) > 0.4**2]
+        p = np.concatenate([p, extra])
     points, edges = [], []
     for loop in loops:
         k = len(points)
         points += [Vector(q) for q in loop]
         edges += [(k + i, k + (i + 1) % len(loop)) for i in range(len(loop))]
-    points += [Vector(q) for q in p[keep]]
+    points += [Vector(q) for q in p]
     at, _, faces, *_ = delaunay_2d_cdt(points, edges, [], 0, 1e-7)
     at = np.array([tuple(q) for q in at])
     tri = np.array([f for f in faces if len(f) == 3])
@@ -250,7 +310,9 @@ def mesh2(outline, holes, cols, rows, pad=0.35):
         good &= ~inside(hole, mid)
     e, f = at[tri[:, 1]] - at[tri[:, 0]], at[tri[:, 2]] - at[tri[:, 0]]
     good &= np.abs(e[:, 0] * f[:, 1] - e[:, 1] * f[:, 0]) > 1e-10
-    return at, tri[good]
+    back = true(at)
+    back[: len(exact)] = exact  # outlines keep their exact place
+    return back, tri[good]
 
 
 class Shop:
@@ -276,9 +338,16 @@ class Shop:
             m.faces.append((i, j, k) if ok else (i, k, j))
             m.finishes.append(mat)
 
-    def panel(self, mat, skin, outline, holes=(), lift=0.0, pad=0.35):
-        at, tri = mesh2(outline, holes, skin.cols, skin.rows, pad)
-        self.add(mat, skin.point(at, lift), skin.normal(at), tri)
+    def panel(self, mat, skin, outline, holes=(), lift=0.0, pad=0.35, back=False, every=1):
+        at, tri = mesh2(outline, holes, skin.cols[::every], skin.rows[::every], pad, skin.extra if every == 1 else None)
+        self.add(mat, skin.point(at, lift), skin.normal(at) * (-1 if back else 1), tri)
+
+    def sheet(self, mat, loop, at, normal, holes=(), step=0.3):
+        """A nearly flat piece: `at` lifts its own (p, q) outline into the car."""
+        lo, hi = loop.min(0), loop.max(0)
+        cols, rows = (np.linspace(a, b, max(3, int((b - a) / step) + 2)) for a, b in zip(lo, hi))
+        p, tri = mesh2(loop, holes, cols, rows)
+        self.add(mat, at(p), np.broadcast_to(np.array(normal, float), (len(p), 3)).copy(), tri)
 
     def band(self, mat, rings, normals, closed=True):
         """Quads between equal rows of points."""
@@ -290,6 +359,19 @@ class Shop:
                 a, b = r * n + i, r * n + (i + 1) % n
                 tris += [(a, b, b + n), (a, b + n, a + n)]
         self.add(mat, points, normals, np.array(tris))
+
+    def strip(self, mat, skin, low, high, rows=5, n=40):
+        """A lofted band of the skin between two lines that run side by side."""
+
+        def even(line):
+            line = np.asarray(line, float)
+            d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+            t = np.linspace(0, d[-1], n)
+            return np.c_[np.interp(t, d, line[:, 0]), np.interp(t, d, line[:, 1])]
+
+        a, b = even(low), even(high)
+        cuts = [a + (b - a) * t for t in np.linspace(0, 1, rows)]
+        self.band(mat, [skin.point(c) for c in cuts], [skin.normal(c) for c in cuts], False)
 
     def edge(self, mat, skin, line, depth, closed=True, lean=0.0, roll=0.0, start=0.0):
         """The turned-in edge of a panel (or the wall of a recess) along an outline.
@@ -322,20 +404,23 @@ class Shop:
         n = skin.normal(line)
         self.band(mat, [skin.point(line + side, -sink), skin.point(line - side, -sink)], [n, n], closed)
 
-    def moulding(self, mat, skin, line, width, height, lift=0.0, closed=False):
-        """A strip with rounded edges laid along a line on the skin."""
+    def moulding(self, mat, skin, line, width, height, lift=0.0, closed=False, flat=False):
+        """A strip laid along a line on the skin, with rounded edges or a flat face."""
         line = np.asarray(line, float)
         ends = (np.roll(line, -1, 0) - np.roll(line, 1, 0)) if closed else np.gradient(line, axis=0)
         e = ends / np.maximum(np.linalg.norm(ends, axis=1, keepdims=True), 1e-9)
         across = np.c_[-e[:, 1], e[:, 0]]
         n = skin.normal(line)
         p = skin.point(line)
-        flat = skin.point(line + across * 0.004) - skin.point(line - across * 0.004)
-        flat /= np.maximum(np.linalg.norm(flat, axis=1, keepdims=True), 1e-9)
+        wide = skin.point(line + across * 0.004) - skin.point(line - across * 0.004)
+        wide /= np.maximum(np.linalg.norm(wide, axis=1, keepdims=True), 1e-9)
         rows, sides = [], []
-        for x, h, tilt in ((-0.5, 0, -1), (-0.38, 0.8, -0.6), (0, 1, 0), (0.38, 0.8, 0.6), (0.5, 0, 1)):
-            rows.append(p + flat * x * width + n * (lift + h * height))
-            s = n * (1 - abs(tilt)) + flat * tilt
+        shape = ((-0.5, 0, -1), (-0.38, 0.8, -0.6), (0, 1, 0), (0.38, 0.8, 0.6), (0.5, 0, 1))
+        if flat:
+            shape = ((-0.5, 0, -1), (-0.5, 1, -0.45), (0.5, 1, 0.45), (0.5, 0, 1))
+        for x, h, tilt in shape:
+            rows.append(p + wide * x * width + n * (lift + h * height))
+            s = n * (1 - abs(tilt)) + wide * tilt
             sides.append(s / np.linalg.norm(s, axis=1, keepdims=True))
         self.band(mat, rows, sides, closed)
 
