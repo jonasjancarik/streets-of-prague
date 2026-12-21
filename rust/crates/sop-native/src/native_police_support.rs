@@ -57,6 +57,21 @@ pub(super) fn sight_support(
     Ok(None)
 }
 
+// Observation may miss a witness until terrain arrives. Physical actions
+// keep the strict clear() contract and cannot infer a free shot.
+pub(super) fn visible(world: &impl Ground, a: Point, b: Point) -> Result<bool, NetworkError> {
+    if a.into_iter().chain(b).any(|v| !v.is_finite()) {
+        return Err(NetworkError::Invalid("police sight endpoints"));
+    }
+    if !world.ready(a[0], a[1]) || !world.ready(b[0], b[1]) {
+        return Ok(false);
+    }
+    match clear(world, a, b) {
+        Err(NetworkError::Invalid("police sight support unavailable")) => Ok(false),
+        result => result,
+    }
+}
+
 pub(crate) fn clear(world: &impl Ground, a: Point, b: Point) -> Result<bool, NetworkError> {
     let n = (distance(a, b) / 2.).ceil() as usize;
     if n > 1000 {
@@ -90,6 +105,10 @@ mod sight_tests {
         let ray = |gap| clear(&Border(gap), [0., 0.], [4., 0.]);
         assert!(!ray(true).unwrap());
         assert!(ray(false).is_err());
+        assert!(!visible(&Border(false), [0., 0.], [4., 0.]).unwrap());
+        assert!(!visible(&Border(false), [0., 0.], [2., 0.]).unwrap());
+        assert!(visible(&Border(false), [0., 0.], [1., 0.]).unwrap());
+        assert!(visible(&Border(false), [0., 0.], [f64::NAN, 0.]).is_err());
     }
     struct Playable<'a> {
         coverage: &'a Coverage,

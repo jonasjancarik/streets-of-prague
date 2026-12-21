@@ -4,6 +4,34 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R104 ambient patrol and physical support
+
+Two R103 drives recorded sealed patrol birth geometry pending. R104 skips
+unpublished patrols on missing ground, unavailable candidate streets or
+blocked birth clearance. Retry on the existing two-second timer. Unknown
+observation rays count as obstructed. Active police, shots, physical cars,
+arrests and direct action checks retain strict support. Missing route
+receipts can use ordinary no-route steering and replan. No change to
+shared emergency pathfinding limits. Timing and random choices may diverge.
+
+| Run | Metres | Elapsed s | Held s | Worst s | Placement | Collision | Parking | Police |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| patrol104a | 960 | 74.67 | 9.90 | 1.76 | 0 | 9.41 | 0.041 | 0 |
+| patrol104b | 961 | 76.24 | 9.11 | 1.32 | 0 | 8.75 | 0.023 | 0 |
+
+Regression relative to park103a/b. Both reached one star while both R103
+drives stayed at zero. Both recovered patrol presence after a gap, ended
+386/386 and 1,624 parked, no missing light samples or police faults. All
+125 and 140 sampled missing tile observations on collision holds matched
+a real vehicle support footprint, including 11 and 3 overlapping rail or
+air support. Counts can repeat a step. Keep those physical requirements.
+A future handoff needs to preserve vehicle motion and approaching contacts.
+
+81 tests passed including dispatch, shot resume, patrol transfer and
+obstructed sight. The first run lacked a fire route fixture. Retain
+r104-tests.log and r104b-tests.log. Restored only missing local fixtures
+from the same index and checked hashes. Package checksums passed.
+
 ## R103 late parking and requester tracing
 
 Keep startup, retirement and accepted picture readiness strict. A live

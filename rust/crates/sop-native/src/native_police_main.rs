@@ -503,6 +503,7 @@ impl App {
             && !stream.service_scope([[point[0]-65.,point[1]-65.],[point[0]+65.,point[1]+65.]],128,&mut self.police.sight_target)? {
             return Ok(false);
         }
+        if !police.strict_sight_required() { return Ok(true); }
         self.police.sight_target =
             police.sight_support(traffic, &world, &stream.coverage, point, crowd)?;
         #[cfg(feature = "rapier-physics")]

@@ -280,6 +280,21 @@ fn sample(random: &mut impl FnMut() -> f64) -> Result<f64, NetworkError> {
         Err(NetworkError::Invalid("police shared random"))
     }
 }
+// Missing navigation uses the existing no-route steering path and replan
+// timer. Keep limits, invalid owners, ground and contact failures strict.
+fn optional_way<T>(result: Result<Option<T>, NetworkError>) -> Result<Option<T>, NetworkError> {
+    match result {
+        Err(NetworkError::Invalid("police street receipts unavailable" | "police path receipts unavailable")) => Ok(None),
+        other => other,
+    }
+}
+#[test]
+fn unavailable_route_can_retry_without_swallowing_contact_or_budget_errors() {
+    assert_eq!(optional_way::<u8>(Err(NetworkError::Invalid("police path receipts unavailable"))).unwrap(), None);
+    assert_eq!(optional_way(Ok(Some(7))).unwrap(), Some(7));
+    assert!(optional_way::<u8>(Err(NetworkError::Invalid("PIT collision support unavailable"))).is_err());
+    assert!(optional_way::<u8>(Err(NetworkError::Limit("police path"))).is_err());
+}
 fn unavailable(error: NetworkError) -> bool {
     matches!(
         error,
@@ -1064,8 +1079,8 @@ impl State {
                     .edges(frame.navigation, frame.coverage, frame.target.point, 320.)
                 {
                     Ok(edges) => edges,
-                    Err(error) if unavailable(error) => {
-                        self.hold = Some(error);
+                    Err(NetworkError::Invalid("police candidate receipts unavailable")) => {
+                        self.spawn_t = 2.;
                         return Ok(());
                     }
                     Err(error) => return Err(error),
@@ -1095,18 +1110,11 @@ impl State {
             self.response_demand = None;
             return Ok(());
         }
-        let mut verified=[None;32];
-        if let Some(point)=sight_support(frame.environment.world(),frame.coverage,[p.x,p.y],frame.target.point,&mut verified)?{
-            // Retain the exact already selected constructor, never re-roll a
-            // patrol because its future sight corridor is still preparing.
-            self.pending=Some(candidate);
-            if self.full_source(){self.response_demand=Some(point);}
-            self.hold=Some(NetworkError::Invalid("police sight support unavailable"));
-            return Ok(());
-        }
+        // No vehicle or lease yet. Retry ordinary patrol selection on its
+        // existing timer when this offscreen street has not loaded.
         if !frame.environment.world().ready(p.x, p.y) {
-            self.pending = Some(candidate);
-            self.hold = Some(NetworkError::Invalid("police patrol support unavailable"));
+            self.hold = None;
+            self.response_demand = None;
             return Ok(());
         }
         if self.full_source(){
@@ -1142,6 +1150,10 @@ impl State {
             SpawnOutcome::Empty => {}
         }
         Ok(())
+    }
+    pub(crate) fn strict_sight_required(&self) -> bool {
+        self.arresting || self.wanted.stars() > 0 || !self.cars.is_empty()
+            || !self.officers.is_empty() || self.air_pending()
     }
     /// Read-only certificate for the next ordinary sight phase. The bounded
     /// finite mover/other-contact/witness envelope covers BOTH
@@ -1259,7 +1271,7 @@ impl State {
             if prefix.epoch!=frame.epoch||prefix.stamp!=frame.stamp||prefix.dt!=frame.dt||prefix.target.point!=frame.target.point||prefix.target.velocity!=frame.target.velocity{return Err(NetworkError::Invalid("police air retained prefix owner"));}
             let policy=prefix.policy;frame.guns=prefix.guns;return self.finish_air_and_officers(&mut frame,traffic,motion,pictures,policy,random,on_busted);
         }
-        if let Some(point)=self.sight_support(traffic, frame.environment.world(), frame.coverage, frame.target.point, frame.crowd)? {
+        if self.strict_sight_required() && let Some(point)=self.sight_support(traffic, frame.environment.world(), frame.coverage, frame.target.point, frame.crowd)? {
             if self.full_source(){self.response_demand=Some(point);}
             self.hold=Some(NetworkError::Invalid("police sight support unavailable"));
             return Ok(());
@@ -2422,7 +2434,7 @@ fn chase_controls<E: Environment, H: HostBodies>(
         && goal.in_car
         && dist < 40.
         && level
-        && clear(frame.environment.world(), point, goal.point)?
+        && sight::visible(frame.environment.world(), point, goal.point)?
     {
         let t = 0.8f64.min(dist / 25.);
         let mut aim=police::Aim{point:[goal.point[0]+goal.velocity[0]*t,goal.point[1]+goal.velocity[1]*t],speed:12f64.max(goal.speed+6.)};
@@ -2462,7 +2474,7 @@ fn chase_controls<E: Environment, H: HostBodies>(
                 routes.roadside(frame.navigation, frame.coverage,
                     [goal.point[0]+vx*k,goal.point[1]+vy*k], goal.level)?
             };
-            chase.path = routes.route(
+            chase.path = optional_way(routes.route(
                 frame.navigation,
                 frame.coverage,
                 point,
@@ -2475,7 +2487,7 @@ fn chase_controls<E: Environment, H: HostBodies>(
                         .ok_or(NetworkError::Invalid("police actual car level"))?,
                     goal.level,
                 ],
-            )?;
+            ))?;
             chase.follower.station = 0.;
             chase.follower.replan = 1.2 + sample(random)? * 0.8;
         }
@@ -2580,7 +2592,7 @@ impl<E: Environment> Eyes<'_, E> {
         } else {
             reach
         };
-        Ok(d < far && clear(self.environment.world(), point, at)?)
+        Ok(d < far && sight::visible(self.environment.world(), point, at)?)
     }
 }
 impl<E: Environment> police::Observations for Eyes<'_, E> {
@@ -2638,7 +2650,7 @@ impl<E: Environment> police::Observations for Eyes<'_, E> {
         // drivers. The existing report delay gives them time to recover.
         for (_, p, _) in self.crowd.contact_people() {
             if distance([p.x, p.y], at) < radius
-                && (hear || clear(self.environment.world(), [p.x, p.y], at)?)
+                && (hear || sight::visible(self.environment.world(), [p.x, p.y], at)?)
             {
                 count += 1;
                 if count == 9 {
@@ -2654,7 +2666,7 @@ impl<E: Environment> police::Observations for Eyes<'_, E> {
             .filter(|v| v.police_body_key().is_none())
         {
             let p = [v.car.x, v.car.y];
-            if distance(p, at) < radius && (hear || clear(self.environment.world(), p, at)?) {
+            if distance(p, at) < radius && (hear || sight::visible(self.environment.world(), p, at)?) {
                 count += 1;
                 if count == 9 {
                     return Ok(count);

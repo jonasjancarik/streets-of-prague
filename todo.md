@@ -18,6 +18,8 @@
 - [ ] Reproduce the actual lane88reuse collision and test dense rider and courier capacity under pressure.
 - [x] Verify compact terrain lookups against all ordered lists on 11 tiles and recheck night lighting on Wilsonova. See R98.
 - [x] Trace light98base step 2393 and test ordered worker overlap on Wilsonova. R99 mixed settings remain opt-in.
+- [x] Trace Scene demand to active vehicle footprints and isolate sealed patrol birth holds.
+- [ ] Reduce held time on one-star drives without losing vehicle ground or imminent contacts.
 - [x] Let new parked cars arrive without holding the road. Compare park103a/b.
 - [ ] Force a parked-space conflict and ticket replacement while the worker runs.
 - [x] Use available ground for far ambient placement. Zero placement waits on both R102 drives.

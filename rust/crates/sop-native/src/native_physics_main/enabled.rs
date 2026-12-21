@@ -1860,6 +1860,11 @@ impl State {
             "bin": self.bin_support,
             "hatch": self.nearby.as_ref().map(|n| n.entries().iter().map(|(_, t)| t).collect::<Vec<_>>()),
         });
+        if let Some(scene) = self.scene.as_deref() {
+            for name in ["vehicle", "rail_or_air", "tree", "walker", "doorstep"] {
+                status["source_owners"][name] = serde_json::json!(scene.support_owner_tiles(name));
+            }
+        }
         status["bin_support_wait"]=serde_json::to_value(self.bin_support).expect("serializable tile identifier");
         status
     }
