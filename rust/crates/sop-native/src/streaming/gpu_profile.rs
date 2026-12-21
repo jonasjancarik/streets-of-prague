@@ -116,6 +116,8 @@ pub(super) struct Governor {
     sampled: Option<Instant>,
     #[serde(skip)]
     measured: Option<Instant>,
+    #[serde(skip)]
+    pub(super) cold_adapter: Option<wgpu::Adapter>,
 }
 impl Governor {
     pub(super) fn charged(c: Counts, carve: usize) -> [usize; 2] {
@@ -167,6 +169,27 @@ impl Governor {
         !self.pressure && self.pending.is_none()
             && counts.cpu_bytes.saturating_add(extra) < self.targets[0]
     }
+    /// A device admitted at ColdAdapter can have workers, images and
+    /// active CPU owners before Ready. Re-sample it like a live device:
+    /// keep both ledgers unchanged until a reduced pair of limits fits.
+    pub(super) fn publish_cold<T>(
+        &mut self,
+        profile: &mut Profile,
+        cache: &mut Cache<T>,
+        next: Profile,
+        now: Instant,
+    ) -> bool {
+        let (Some(demand), Profile::FullCity(plan)) = (self.demand, next) else {
+            return false;
+        };
+        self.pending = Some(plan);
+        self.sampled = Some(now);
+        self.measured = None;
+        self.refresh_requested = false;
+        self.update_with(profile, cache, demand, now, |_| plan);
+        true
+    }
+
     pub(super) fn update<T>(
         &mut self,
         profile: &mut Profile,
@@ -245,6 +268,28 @@ impl Governor {
 }
 
 impl Profile {
+    /// Map and actor setup can take seconds before GPU creation even
+    /// starts. Sample the shared pool again at that boundary. Only CPU
+    /// owners are live. Never credit uncreated images against RAM.
+    pub(super) fn before_renderer<T>(&mut self, cache: &mut Cache<T>) {
+        self.before_renderer_with(cache, |held| memory::Plan::sample(None, held));
+    }
+
+    fn before_renderer_with<T>(
+        &mut self,
+        cache: &mut Cache<T>,
+        sample: impl FnOnce([u64; 2]) -> memory::Plan,
+    ) {
+        let Self::FullCity(old) = self else { return };
+        let next = sample([cache.counts().cpu_bytes as u64, 0]);
+        let Some(carve) = old.gpu.checked_sub(cache.gpu_capacity()) else { return };
+        if next.cpu >= old.cpu && next.gpu >= old.gpu
+            && cache.set_memory_limits(next.cpu, next.gpu - carve).is_ok()
+        {
+            *old = next;
+        }
+    }
+
     pub(super) fn rebind(adapter: &wgpu::Adapter, held: [usize; 2]) -> Self {
         Self::FullCity(memory::Plan::sample(Some(adapter), held.map(|n| n as u64)))
     }
@@ -299,6 +344,63 @@ mod tests {
         g.pressure = true;
         assert!(!g.companion_fits(cache.counts(), 368*mib));
     }
+    #[test]
+    fn before_renderer_rechecks_only_paid_cpu_and_preserves_the_fixed_carve() {
+        let mib = 1usize << 20;
+        let mut plan = memory::Plan::fallback();
+        plan.cpu = 777 * mib;
+        plan.gpu = 518 * mib;
+        let mut profile = Profile::FullCity(plan);
+        let mut cache = Cache::<()>::new(Budget {
+            cpu_bytes: plan.cpu,
+            gpu_bytes: plan.gpu - 128 * mib,
+            ..Default::default()
+        }).unwrap();
+        let held = cache.reserve_temporary_cpu(767 * mib).unwrap();
+        let unbuilt = cache.reserve_temporary_gpu(160 * mib).unwrap();
+        assert!(cache.reserve_temporary_cpu(32 * mib).is_none());
+        profile.before_renderer_with(&mut cache, |paid| {
+            assert_eq!(paid, [(767 * mib) as u64, 0]);
+            memory::Plan::fallback()
+        });
+        assert!(cache.reserve_temporary_cpu(32 * mib).is_some());
+        assert_eq!(profile.bytes() - cache.gpu_capacity(), 128 * mib);
+        assert!(cache.owns_temporary_cpu(&held) && cache.owns_temporary_gpu(&unbuilt));
+    }
+
+    #[test]
+    fn cold_publication_defers_a_smaller_sample_until_the_worker_returns() {
+        let mib = 1usize << 20;
+        let mut plan = memory::Plan::fallback();
+        let mut profile = Profile::FullCity(plan);
+        let mut cache = Cache::<()>::new(Budget {
+            cpu_bytes: plan.cpu,
+            gpu_bytes: plan.gpu - 128 * mib,
+            ..Default::default()
+        }).unwrap();
+        let start = Instant::now();
+        let mut g = Governor::default();
+        let no_probe = |_| panic!("unexpected hardware sample");
+        let demand = Demand::accepted(Choice::High, &Tier::High.settings(), false, 0);
+        let next = start + Duration::from_millis(8);
+        assert!(!g.publish_cold(&mut profile, &mut cache, Profile::FullCity(plan), start));
+        g.update_with(&mut profile, &mut cache, demand, start, no_probe);
+        let loan = cache.reserve_temporary_cpu(1792 * mib).unwrap();
+        let image = cache.reserve_temporary_gpu(160 * mib).unwrap();
+        plan.cpu = 1536 * mib;
+        plan.gpu = 1024 * mib;
+        assert!(g.publish_cold(&mut profile, &mut cache, Profile::FullCity(plan), next));
+        assert!(g.pressure() && g.pending.is_some() && g.collision_lookahead().is_none());
+        assert_eq!((cache.cpu_limit(), cache.gpu_capacity()), (2048 * mib, 1152 * mib));
+        assert!(cache.owns_temporary_cpu(&loan) && cache.owns_temporary_gpu(&image));
+        assert!(cache.reserve_temporary_cpu(257 * mib).is_none());
+        drop(loan);
+        g.update_with(&mut profile, &mut cache, demand, next + Duration::from_millis(250), no_probe);
+        assert_eq!((cache.cpu_limit(), cache.gpu_capacity()), (plan.cpu, plan.gpu - 128 * mib));
+        assert!(cache.owns_temporary_gpu(&image));
+        assert!(g.pending.is_none() && !g.pressure());
+    }
+
     #[test]
     fn local_pressure_and_queue_retirement_between_hardware_samples() {
         let mib = 1usize << 20;

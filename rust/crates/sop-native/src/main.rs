@@ -6850,6 +6850,9 @@ impl App {
         if self.scene.is_none() && self.mvp.is_none() {
             return;
         }
+        if cfg!(windows) && self.generation == 0 && let Some(stream) = &mut self.streaming {
+            stream.refresh_before_renderer();
+        }
         self.initializing = true;
         let window = window.clone();
         let show_loading = self.generation==0 && self.loading_page.is_some() && self.mvp.is_some();
@@ -13652,7 +13655,7 @@ impl ApplicationHandler<Event> for App {
                     let point=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
                     // All initialization loans have been reserved before spawn.
                     // Retry at normal publication if the early sample has no room.
-                    if stream.bind_memory(&adapter).is_ok(){
+                    if stream.bind_cold_memory(&adapter).is_ok(){
                         stream.refresh_memory(&adapter,self.audio_preferences.graphics().choice,
                             &self.options.drawn_graphics(self.graphics_settings.inputs()),self.image_quality.half(),self.audio_preferences.streaming_memory,Instant::now());
                         if let Err(e)=stream.queue_cold_view(point){self.fail(event_loop,format!("cold view: {e:#}"));return;}

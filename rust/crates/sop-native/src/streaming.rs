@@ -2769,11 +2769,26 @@ impl Streaming {
         }
         if before!=self.memory.pressure(){self.last_demand=None;}
     }
+    pub(crate) fn refresh_before_renderer(&mut self) {
+        self.gpu_profile.before_renderer(&mut self.cache);
+    }
+
+    pub(crate) fn bind_cold_memory(&mut self, adapter: &wgpu::Adapter) -> Result<()> {
+        self.bind_memory(adapter)?;
+        self.memory.cold_adapter = Some(adapter.clone());
+        Ok(())
+    }
+
     pub(crate) fn bind_memory(&mut self, adapter: &wgpu::Adapter) -> Result<()> {
         if matches!(self.gpu_profile, gpu_profile::Profile::Historical) { return Ok(()); }
         let carve = self.gpu_profile.bytes().checked_sub(self.cache.gpu_capacity()).context("fixed renderer carve")?;
         let next = gpu_profile::Profile::rebind(adapter,gpu_profile::Governor::charged(self.cache.counts(),carve));
         let capacity = next.bytes().checked_sub(carve).context("available device budget below renderer carve")?;
+        if self.memory.cold_adapter.take().as_ref() == Some(adapter)
+            && self.memory.publish_cold(&mut self.gpu_profile, &mut self.cache, next, std::time::Instant::now())
+        {
+            return Ok(());
+        }
         self.cache.set_memory_limits(next.cpu(), capacity)?;
         self.gpu_profile = next;
         self.memory=Default::default();
