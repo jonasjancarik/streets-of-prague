@@ -1040,6 +1040,20 @@ impl Streaming {
         static PRIORITIZE_MISSING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let prioritize_missing = *PRIORITIZE_MISSING.get_or_init(||
             std::env::var_os("SOP_COLLISION_FIRST").as_deref() == Some(std::ffi::OsStr::new("1")));
+        static WAIT_FOR_SCENE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let gap = scene_cpu && continuation.is_none()
+            && *WAIT_FOR_SCENE.get_or_init(||
+                std::env::var("SOP_WAIT_FOR_SCENE").as_deref() == Ok("1"))
+            && physics.missing_required_source(&self.cache);
+        // Several planning passes may precede the next parking poll.
+        // Keep yielding until that decision, grant or owner change.
+        static PARKING_RETRY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let home = self.parking_wire_priority();
+        let parking = source_priority::parking_retry_current(&mut self.parking_retry, home)
+            && continuation.is_none()
+            && home.is_some_and(|ticket| self.parking_wire_receipt(ticket).is_some())
+            && *PARKING_RETRY.get_or_init(||
+                std::env::var("SOP_PARKING_RETRY").as_deref() == Ok("1"));
         let mut selected_rank = None;
         let mut world_only = false;
         let mut cold_landmark = false;
@@ -1102,6 +1116,17 @@ impl Streaming {
             let usable=matches!(r.readiness,Readiness::Coarse|Readiness::Fine)
                 ||r.readiness==Readiness::Collision&&!r.gpu_requested()&&r.gpu_bytes==0;
             if !usable||!(quality_needed||needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket,self.ground_spacing,self.roof_clutter)){continue;}
+            // Keep pending passages, ground donors and landmark changes eligible.
+            // Never interrupt a running worker or relax a publication gate.
+            if source_priority::defer_installed_quality(
+                (gap || parking) && scene, quality_needed,
+                pending || landmark_needed || (ground_needed && !p.world.source_ground),
+                || physics.bench_source_current(r.ticket, p),
+            ) {
+                tracing::debug!(target: "sop_native::scatter", ticket=?r.ticket,
+                    gap, parking, "deferred installed quality");
+                continue;
+            }
             let landmark_coupled=!ground_only&&renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
             // Even a single-tile landmark must retain the old page's
             // passage support. A donor-only page can still supply its

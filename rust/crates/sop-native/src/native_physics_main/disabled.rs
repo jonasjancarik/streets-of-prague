@@ -70,6 +70,7 @@ impl State {
     pub fn kick_boards(&mut self,_epoch:u64,_walker:&sop_core::player::Walker,_level:i32,_active:bool)->Result<()>{Ok(())}
     pub fn with_board_knocks(&mut self,_epoch:u64,_consume:impl FnMut(u64,&sop_world::building_close::Board,f64,f64,[f64;3],Option<sop_core::city_identity::CityActorId>)->Result<()>)->Result<()>{Ok(())}
     pub fn step_keys(&self)->impl Iterator<Item=(Ticket,u32,u32,[u8;32])>+'_ {std::iter::empty()}
+    pub(crate) fn missing_required_source(&self, _: &Cache<PreparedTile>) -> bool { false }
     pub fn capture_required(&self, _tile: sop_world::streaming::TileId) -> bool {
         false
     }

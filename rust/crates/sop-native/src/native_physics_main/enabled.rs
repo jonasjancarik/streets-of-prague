@@ -1393,6 +1393,11 @@ impl State {
     pub fn pending_jobs(&self) -> usize {
         usize::from(self.pending.is_some())
     }
+    // Only a live, unmet collision demand should hold back installed scenery.
+    pub(crate) fn missing_required_source(&self, cache: &Cache<PreparedTile>) -> bool {
+        self.r2_requested && self.scene.as_deref().is_some_and(|s| s.steps() > 0)
+            && self.error.is_none() && !self.sources_ready(cache)
+    }
     fn sources_ready(&self, cache: &Cache<PreparedTile>) -> bool {
         let Some(scene) = &self.scene else {
             return false;

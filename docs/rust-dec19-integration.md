@@ -4,6 +4,90 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R69 to R72 collision and parking scheduling
+
+Use R72 Try-retry.cmd alongside R8 and R11. It enables initial streets,
+private placement, parking decode sharing, SOP_WAIT_FOR_SCENE and
+SOP_PARKING_RETRY. It disables roof reuse and R66 collision ordering.
+The new switches remain off by default. Windows only. No browser change.
+
+An installed Rapier source must match both ticket and physics owner.
+After step zero, a missing required source can delay starting another
+quality-only rebuild on a page already installed in the current scene.
+Keep passage, landmark and ground prerequisites eligible, leave additive
+continuation handling unchanged and finish workers already in progress.
+Use the normal publication and memory checks. R69 incorrectly excluded
+the always-required crowd constructor cohort, even while driving. Its
+two runs are negative controls. R70 checks live R2 steps instead.
+
+Auto 1080p station save, muted, scripted release. Timing varies with
+worker completion, crowd choices and graphics changes. Columns give
+seconds from driving start, seconds held across interactive R2 including
+startup, p95 frame interval and the sampled Low transition step.
+
+| Run | Drive s | Held s | p95 ms | Low step |
+| --- | ---: | ---: | ---: | ---: |
+| gap69on | 90.787 | 52.180 | 81.31 | 3450 |
+| gap69off | 70.745 | 39.348 | 86.96 | 3942 |
+| gap70on | 87.017 | 49.120 | 87.28 | stayed High |
+| gap70off | 96.607 | 58.962 | 74.49 | 2730 |
+| refresh70off | 82.323 | 48.177 | 89.24 | stayed High |
+| refresh70on | 98.887 | 61.771 | 73.63 | 2526 |
+
+The gap trials include R68 roof reuse. The refresh trials disable it.
+All six reached the destination with required terrain and roofs ready.
+Keep the 3746 ms raw interval at gap69on step 3486. It was outside
+fixed-step hold accounting. Neither R70 on run logged a deferral.
+Do not attribute the timing differences to this rule.
+
+gap70off held step 2887 for 7812 ms. The parking analysis attributed
+3181 ms to people alone and 4328 ms to parking credit alone. Actual
+parking_credit_transition at frame 4236 reported pool_busy, upgrade
+running and 5933 MiB headroom. It granted at 4554. The profiler label
+does not by itself prove a memory shortage. R71 retains one charged
+ticket slot for a live pool_busy refusal. The next eligible planning
+pass consumes it once. A changed parking home or generation invalidates
+the request. Parking still has to obtain its own loan.
+
+Both R71 and R72 pairs enabled collision deferral in both passes and
+varied only parking retry. The on/off labels in these pairs refer to
+parking. The routes use adaptive steering. Counts include R2 startup.
+
+| Run | Auto from High | Drive s | Held s | p50 / p95 / p99 / max frame ms | >50 / >100 | Peak sampled CPU / GPU MiB | Collision / parking deferrals |
+| --- | --- | ---: | ---: | --- | --- | --- | --- |
+| retry71on | Medium 2706 | 90.459 | 52.940 | 14.17 / 83.83 / 130.70 / 204.81 | 381 / 113 | 3655 / 1240 | 5 / 3 |
+| retry71off | Low 3018 | 93.189 | 57.984 | 13.41 / 74.76 / 118.45 / 179.12 | 379 / 109 | 3600 / 1236 | 12 / 0 |
+| retry72off | Medium 3222 | 79.764 | 46.256 | 13.81 / 83.85 / 117.44 / 200.50 | 391 / 93 | 3655 / 1240 | 5 / 0 |
+| retry72on | Medium 3354 | 72.730 | 40.633 | 14.29 / 84.46 / 122.63 / 273.35 | 371 / 84 | 3600 / 1238 | 17 / 0 |
+
+R71 step 3114, parking home 63_66. First busy refusal at frame 3702,
+three visual candidates deferred at 05:01:28.913 UTC, then generation
+255 on 62_63 entered before parking tried again. The grant came 1077 ms
+after deferral and 2424 ms after refusal. R72 preserves the ticket
+between planning passes until a new parking decision, cancellation or
+changed home. Only yield with the current wire receipt. All five R72
+package checksums verified.
+
+No sampled new installed Scene refresh during a missing collision interval
+in these four drives. This does not cancel in-flight jobs. In retry72on,
+3.271 s of installed jobs still overlapped 12.995 s of sampled gaps.
+Required ground and roof readiness returned, no missing pages, failed
+jobs or pending jobs at the final check. Peak counters are streaming
+charges, not total process memory. The R72 pair made 37 versus 25
+pedestrian requests. The faster run never exercised the parking yield.
+No controlled journey gain yet.
+
+retry72bon repeated the same on drive in 80.009 s. Medium at 3282,
+11 collision deferrals and no parking opportunity. The separate 2048 by
+1152 stress1152on run reached 959.13 m in 82.902 s with required terrain
+and roofs ready. Its worker was granted at frame 3882, 810 ms after
+refusal and 144 ms after first deferral. 21 collision and 50 parking
+candidate skips include repeated passes over the same tickets. Different
+resolution and timing preclude a direct speedup claim. stress72on at
+2560 by 1440 exited 1 before play at the HDR target limit. Preserve it.
+39 focused native tests passed including actual police restore, priority,
+parking window, worker budget and retry generation. See r72-tests.log.
+
 ## R68 retained rooftop detail trial
 
 In placement67retry, the 7.249 s hold at step 3006 waited for 59_65.

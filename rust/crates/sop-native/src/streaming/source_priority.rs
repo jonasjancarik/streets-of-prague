@@ -33,6 +33,22 @@ pub(crate) fn prefer_upgrade(candidate: (bool, bool, f64), current: (bool, bool,
     distance < old_distance
 }
 
+pub(crate) fn parking_retry_current(
+    retry: &mut Option<sop_world::streaming::Ticket>,
+    home: Option<sop_world::streaming::Ticket>,
+) -> bool {
+    if *retry != home { *retry = None; }
+    retry.is_some()
+}
+
+/// Leave the lane to actual scene or parking demand while a visual-only replacement
+/// would rebuild a collider already owned by the current Rapier scene.
+pub(crate) fn defer_installed_quality(
+    gap: bool, quality: bool, prerequisite: bool, current: impl FnOnce() -> bool,
+) -> bool {
+    gap && quality && !prerequisite && current()
+}
+
 pub(crate) fn prepare_source(cpu_needed: bool, scene: bool, capture: bool) -> bool {
     !cpu_needed || !optional_source(scene, capture)
 }
@@ -128,6 +144,34 @@ pub(crate) fn shadow_victim<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parking_retry_spans_planning_passes_and_is_generation_bound() {
+        use sop_world::streaming::{Ticket, TileId};
+        let ticket = Ticket { tile: TileId(60, 63), generation: 285 };
+        let mut retry = Some(ticket);
+        assert!(parking_retry_current(&mut retry, Some(ticket)));
+        // A second planning pass can precede the next parking poll.
+        assert!(parking_retry_current(&mut retry, Some(ticket)));
+        retry = None; // Grant or any refusal other than a busy lane.
+        assert!(!parking_retry_current(&mut retry, Some(ticket)));
+        for stale in [None, Some(Ticket { generation: 306, ..ticket })] {
+            retry = Some(ticket);
+            assert!(!parking_retry_current(&mut retry, stale));
+            assert!(retry.is_none());
+        }
+    }
+
+    #[test]
+    fn installed_quality_yields_only_during_a_real_gap() {
+        assert!(defer_installed_quality(true, true, false, || true));
+        // Missing or stale ticket, including cached IR awaiting installation.
+        assert!(!defer_installed_quality(true, true, false, || false));
+        // The same installed page is eligible again as soon as the gap closes.
+        assert!(!defer_installed_quality(false, true, false, || panic!()));
+        assert!(!defer_installed_quality(true, false, false, || panic!()));
+        assert!(!defer_installed_quality(true, true, true, || panic!()));
+    }
 
     #[test]
     fn missing_scene_input_precedes_nearby_refresh_in_both_orders() {
