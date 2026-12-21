@@ -712,6 +712,10 @@ struct Options {
     /// The save, wall clock, mixer and all real-time ticks still use normal paths.
     #[arg(long, requires_all=["test_port","metrics_out","resume"], conflicts_with_all=["scripted","mute","test_initial_time_ms"])]
     profile_population_time_ms: Option<i64>,
+    /// During a live drive return just the control feedback for input/status.
+    /// Full inspection refreshes the world and serializes every owner.
+    #[arg(long, requires_all=["profile_population_time_ms","rapier_r2"])]
+    profile_drive_telemetry: bool,
     /// Retain the prior queue self-redraw policy for a controlled scripted A/B.
     #[arg(long, requires_all=["scripted","mute","test_render_hz"])]
     test_queue_redraw: bool,
@@ -11787,6 +11791,7 @@ impl App {
             if value["error"].is_null() { value["error"]=fault.into(); }
             else { value["scripted_first_producer_error"]=fault.into(); }
         }
+        if value.get("drive_telemetry").is_some() { return value; }
         let outer_status_at=(step_reply&&value.get("batch").is_some_and(serde_json::Value::is_object)).then(Instant::now);
         if value.get("game").is_some() {
             self.append_command_validation(&mut value);
@@ -12238,6 +12243,10 @@ impl App {
     ) -> serde_json::Value {
         // A replay startup poll must observe the last real extraction. Even a
         // zero-dt refresh publishes a picture, making network latency an input.
+        let drive_telemetry = self.options.profile_drive_telemetry
+            && matches!(&command, Command::Status | Command::Input { .. })
+            && self.game.driving && !self.game.paused && !self.startup_pending()
+            && self.scene_epoch > 1 && self.presentation_frame_ready;
         let observe_start = matches!(&command, Command::Status) && self.options.test_startup_publications.is_some();
         // Scope preflight precedes any input/Step mutation, including malformed
         // present JSON. Its full refusal still runs ordinary Status refresh(0).
@@ -12797,6 +12806,16 @@ impl App {
             return serde_json::json!({"error":format!("{e:#}")});
         }
         self.maybe_autosave();
+        if drive_telemetry {
+            let car = &self.game.car;
+            return serde_json::json!({
+                "drive_telemetry": true, "ready": self.gpu.is_some(), "frames": self.frames,
+                "physics": {"scene": {"steps": self.physics.scripted_sequence()}},
+                "game": {"driving": true, "paused": false, "view": self.game.view,
+                    "boarding": self.game.boarding, "car": {"x":car.x,"y":car.y,"h":car.h,
+                        "vx":car.vx,"vy":car.vy}}
+            });
+        }
         let status_refresh_at=status_timing.as_ref().map(|_|Instant::now());
         if !observe_start { self.refresh(camera_dt); }
         if let (Some(timing),Some(started))=(status_timing.as_deref_mut(),status_refresh_at){timing.refresh=Some(started.elapsed());}
@@ -14486,15 +14505,23 @@ impl ApplicationHandler<Event> for App {
                 sample.people_picture_ms = elapsed(picture_phase);
                 picture_phase = self.profiler.clock();
                 let _paint_surfaces=stream_phase("paint_surfaces");
+                let phase = stream_phase("paint_umbrellas");
                 if let Err(error)=self.refresh_umbrella_picture(){self.fail(event_loop,format!("umbrella render extraction: {error:#}"));return;}
+                drop(phase);
+                let phase = stream_phase("paint_vehicle_lights");
                 if let Err(error)=self.refresh_vehicle_light_picture(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
+                drop(phase);
+                let phase = stream_phase("paint_car_shades");
                 if let Err(error)=self.refresh_car_shade_picture(){self.fail(event_loop,format!("Source under-car picture: {error:#}"));return;}
+                drop(phase);
                 // Source streaks.update after the lights as drawn, for this frame's camera.
                 self.refresh_streaks();
                 if let Err(error)=self.refresh_castle_horizon(){self.fail(event_loop,format!("Source castle picture: {error:#}"));return;}
                 if let Err(error)=self.refresh_street_ironwork(){self.fail(event_loop,format!("Source close ironwork picture: {error:#}"));return;}
                 if let Err(error)=self.refresh_fallen_fences(){self.fail(event_loop,format!("fallen fence picture: {error:#}"));return;}
+                let phase = stream_phase("paint_vegetation");
                 if let Err(error)=self.refresh_street_vegetation(){self.fail(event_loop,format!("street vegetation picture: {error:#}"));return;}
+                drop(phase);
                 // Source car environment frame (strips on, street view, wet, snow).
                 self.refresh_car_environment();
                 sample.surface_picture_ms = elapsed(picture_phase);
@@ -15862,6 +15889,9 @@ mod startup_tests {
             "--metrics-out", "live.json", "--profile-population-time-ms", "1797232486000"];
         let opt = Options::try_parse_from(args).unwrap();
         assert_eq!(opt.profile_population_time_ms, Some(1797232486000));
+        assert!(!opt.profile_drive_telemetry);
+        assert!(Options::try_parse_from(args.into_iter().chain(["--profile-drive-telemetry"])).is_err());
+        assert!(Options::try_parse_from(["sop-native", "--profile-drive-telemetry"]).is_err());
         let civil = crate::civil_time::PragueClock::new().unwrap();
         let night = crate::native_startup_stock_main::parking_night;
         assert!(!night(&civil, opt.profile_population_time_ms, true).unwrap());
