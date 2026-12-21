@@ -111,6 +111,9 @@ fn post_colour(at: vec2<f32>, coord: vec2<f32>) -> vec4<f32> {
 // Three BloomNode luminosityHighPass at the bloom's own (quarter) size.
 @fragment fn fs_high(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let c = post_colour(p.xy * post.bloom_size.zw, p.xy);
+    // One invalid pixel would otherwise blur over the whole picture and turn it black.
+    // Tested on the bits, since a compiler may assume that c == c.
+    if any((bitcast<vec4<u32>>(c) & vec4(0x7f800000u)) == vec4(0x7f800000u)) { return vec4(0.); }
     let a = smoothstep(post.bloom.x, post.bloom.x + post.bloom.y, dot(c.rgb, POST_LUMA));
     return mix(vec4(0.), c, a);
 }
