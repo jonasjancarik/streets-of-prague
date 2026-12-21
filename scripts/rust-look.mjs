@@ -16,6 +16,8 @@
 //   --life            with traffic, buses, people and the services; --trams adds trams
 //                     (scripted runs stop at some places on a tram shade limit)
 //   --ao 1            ambient shading for this run: off, 1, 2 or 3 (default as set)
+//   --sets before=PATH,after,shade=@1   the same views from several games in one run: a name,
+//                     the game's path (default --bin) and @ its ambient shading; each is a load
 //   --bin PATH        the game to run (default .night/ from rust-worktree.mjs, else the main checkout's)
 //   --assets PATH     the public folder (default this checkout's)
 //   --size 1600x1000
@@ -47,7 +49,7 @@ const { values: o } = parseArgs({ options: {
   season: { type: 'string', default: '175' }, weather: { type: 'string', default: 'clear' },
   pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
-  settle: { type: 'string', default: '330' }, ao: { type: 'string' },
+  settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
 
@@ -68,9 +70,18 @@ const freePort = () => new Promise((done) => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); });
 });
 
-async function look(place, hour, slot, again = false) {
+// Each set is one game to load: its name in the file names, its program and its shading.
+const sets = (o.sets ?? '').split(',').map((set) => {
+  const [name, how = ''] = set.split('=');
+  const [path, ao = o.ao] = how.split('@');
+  const game = path ? resolve(path) : bin;
+  if (!existsSync(game)) throw Error(`no game at ${game}`);
+  return { name, game, ao };
+});
+
+async function look(place, hour, slot, set, again = false) {
   let retry = false;
-  const label = o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name;
+  const label = (o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name) + (set.name && `-${set.name}`);
   const out = resolve(o.out), save = join(out, `.save-${process.pid}-${label}`);
   mkdirSync(save, { recursive: true });
   const [lat, lon, heading = 0] = place.at;
@@ -84,12 +95,12 @@ async function look(place, hour, slot, again = false) {
   const life = ['--traffic', '--crowd', '--cycles', '--police', '--buses', '--refuse', '--ambulances', '--fire-brigade', '--stop-waiting',
     '--bus-model-cache', join(bank, 'bus-service-v1.bin'), ...(o.trams ? ['--trams', '--tram-model-cache', join(bank, 'tram-services-v2.bin')] : []),
     '--near-traffic-cache', join(bank, 'near-traffic-v1.bin'), '--departures', join(main, 'public/data/praha_now')];
-  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life ? life : []), ...(o.ao ? ['--ao', o.ao] : []),
+  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life ? life : []), ...(set.ao ? ['--ao', set.ao] : []),
     '--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250',
     '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', join(bank, 'praha_now'), '--assets', assets,
     '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', 'dx12', '--present', 'immediate'];
   await slot.take();
-  const child = spawn(bin, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
+  const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
     RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
   let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
@@ -161,11 +172,11 @@ async function look(place, hour, slot, again = false) {
     if (child.exitCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), delay(5000)]);
     if (!process.exitCode) try { rmSync(save, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
     slot.rest?.();
-    if (retry) { await delay(20_000); await look(place, hour, slot, true); }
+    if (retry) { await delay(20_000); await look(place, hour, slot, set, true); }
   }
 }
 
-const loads = places.length * o.hours.split(',').length;
+const loads = places.length * o.hours.split(',').length * sets.length;
 if (loads > 4) throw Error(`${loads} loads in one run; at most 4`);
 const where = /[\\/]worktrees[\\/]/.test(root) ? basename(root) : 'the main checkout';
 if (entries().some((e) => e.where === where && e.what?.startsWith('rust-look'))) throw Error(`${where} already has a run queued; add the places to that one or wait`);
@@ -174,5 +185,5 @@ const pause = existsSync(last) ? statSync(last).mtimeMs + 600_000 - Date.now() :
 if (pause > 0) { console.error(`last run was recent; waiting ${Math.ceil(pause / 1000)} s`); await delay(pause); }
 process.on('exit', () => writeFileSync(last, ''));
 const slot = await checkIn('game', `rust-look.mjs ${o.spots ?? o.name}`);
-for (const place of places) for (const hour of o.hours.split(',').map(Number)) await look(place, hour, slot);
+for (const place of places) for (const hour of o.hours.split(',').map(Number)) for (const set of sets) await look(place, hour, slot, set);
 process.exit(process.exitCode ?? 0);
