@@ -317,11 +317,9 @@ impl App {
         }
         if retired {
             let point=self.player_air.current().map_or_else(||if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]},|(_,s)|s.point);
-            self.physics.refresh_source_retirement_support(u64::from(self.scene_epoch),point)?;
-            // This genuine owner change invalidates State::ready. The fixed
-            // prefix stays held until the NEXT normal synchronize revalidates
-            // surviving support; never continue into strict R2 admission now.
-            return Ok(false);
+            return self.physics.refresh_source_retirement_support(
+                u64::from(self.scene_epoch), point, &stream.cache,
+            );
         }
         Ok(true)
     }

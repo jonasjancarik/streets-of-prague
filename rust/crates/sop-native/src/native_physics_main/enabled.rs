@@ -592,15 +592,23 @@ impl State {
         ensure!(self.r2_requested&&epoch==self.epoch,"parked Source retirement actual epoch");
         self.scene.as_deref_mut().context("parked Source retirement Scene absent")?.retire_source_parked_car(epoch,map,ids,vehicle).map_err(|e|anyhow::anyhow!("parked Source exact retirement id={:?},epoch={epoch}: {e:?}",vehicle.id()))
     }
-    pub(crate) fn refresh_source_retirement_support(&mut self,epoch:u64,point:[f64;2])->Result<()> {
+    pub(crate) fn refresh_source_retirement_support(
+        &mut self, epoch: u64, point: [f64; 2], cache: &Cache<PreparedTile>,
+    ) -> Result<bool> {
+        let was_ready = self.ready();
         ensure!(epoch==self.epoch&&self.r2_requested,"Source retirement support epoch");
         self.scene.as_deref_mut().context("Source retirement support Scene absent")?.refresh_source_retirement_support(epoch).map_err(|e|anyhow::anyhow!("Source surviving support refresh: {e:?}"))?;
         self.plan_lamp_post_sources(epoch)?;
-        let anchor=[[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[point[0],0.,-point[1],1.]];
+        // During an admitted prefix keep its original, checked support anchor.
+        let anchor = self.before.unwrap_or([[1.,0.,0.,0.],[0.,1.,0.,0.],
+            [0.,0.,1.,0.],[point[0],0.,-point[1],1.]]);
         self.refresh_demands(anchor)?;
         self.retire_unused()?;
-        self.ready=false;
-        Ok(())
+        // Retirement cannot grant admission. It can preserve a prior check
+        // only if all surviving pins still match the cache AND the Scene.
+        // Recheck the bench transaction as well, since chunks may have left.
+        self.ready = was_ready && self.sources_ready(cache);
+        Ok(self.ready())
     }
     pub fn retire_r2_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>)->Result<()>{
         ensure!(self.r2_requested&&epoch==self.epoch,"R2 actual retirement epoch");

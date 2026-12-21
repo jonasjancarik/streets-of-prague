@@ -72,6 +72,20 @@ fn check_andel_neighbor(finish:bool) {
     assert_eq!(state.scene.as_ref().unwrap().steps(),0);assert_eq!(game.elapsed,0.);
     eprintln!("actual Anděl final rows={rows:?}; same Home={home_ticket:?}; installed={:?}",state.scene.as_ref().unwrap().tickets().collect::<Vec<_>>());
 
+    // A real two-page demand stays admissible after a distant owner
+    // retires. A previously held or newly missing source may not pass.
+    let point = [anchor[3][0], -anchor[3][2]];
+    assert!(state.refresh_source_retirement_support(1, point, &cache).unwrap());
+    state.hold_support();
+    assert!(!state.refresh_source_retirement_support(1, point, &cache).unwrap());
+    state.synchronize_anchor(anchor, &cache).unwrap();
+    assert!(state.ready());
+    let away = index.tile_interior(TileId(52, 57)).unwrap();
+    assert!(!state.refresh_source_retirement_support(1, away, &cache).unwrap());
+    assert!(state.capture_required(TileId(52, 57)));
+    state.synchronize_anchor(anchor, &cache).unwrap();
+    assert!(state.ready());
+
     // The full-city handoff keeps every authored instance visible in
     // the catalogue. Only reachable rows keep a standing Rapier body.
     let input = crate::native_physics::actors::Inputs::default();
