@@ -12,7 +12,7 @@
 //   --hours 13        hour of day, may be 13.5; a comma list loads each
 //   --season 175      day of the year; 340 has the Christmas lights
 //   --weather clear   clear, cloudy, rain, snow, fog …
-//   --pitch -0.08     camera pitch in radians; --yaw 0 turns from the heading (degrees)
+//   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
 //   --life            with traffic, buses, people and the services; --trams adds trams
 //                     (scripted runs stop at some places on a tram shade limit)
 //   --bin PATH        the game to run (default .night/ from rust-worktree.mjs, else the main checkout's)
@@ -42,7 +42,7 @@ const { values: o } = parseArgs({ options: {
   season: { type: 'string', default: '175' }, weather: { type: 'string', default: 'clear' },
   pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
-  settle: { type: 'string', default: '90' },
+  settle: { type: 'string', default: '330' },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
 
@@ -103,7 +103,7 @@ async function look(place, hour, slot) {
   };
   const step = async (n) => {
     while (n > 0) {
-      const reply = await call({ op: 'step', dt: 1 / 60, input: {}, count: n });
+      const reply = await call({ op: 'step', dt: 1 / 60, input: {}, count: Math.min(n, 120) });
       if (reply.batch?.completed) n -= reply.batch.completed; else await delay(150);
     }
     return call({ op: 'status' });
@@ -118,11 +118,12 @@ async function look(place, hour, slot) {
       await delay(150);
     }
     s = await step(Number(o.settle));
-    for (const view of o.views.split(',')) {
+    for (const view of o.views.split(',').sort((a) => (a === 'overhead' ? -1 : 1))) {
       await call({ op: 'view', view });
-      s = await step(12);
+      s = await step(view === 'overhead' ? 90 : 12);
       if (view !== 'overhead') {
-        const yaw = (Number(o.yaw) + (place.yaw ?? 0)) * Math.PI / 180;
+        const turn = (90 - heading - Number(o.yaw)) * Math.PI / 180 - s.game.walker.h;
+        const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
         await call({ op: 'orbit', yaw, pitch: Number(o.pitch ?? place.pitch ?? -0.06) });
         s = await step(24);
       }
@@ -131,7 +132,6 @@ async function look(place, hour, slot) {
     const w = s.game.walker;
     console.log(`${label}: x ${w.x.toFixed(1)} y ${w.y.toFixed(1)}, ${o.views} in ${out}`);
     await call({ op: 'shutdown' });
-    rmSync(save, { recursive: true, force: true });
   } catch (e) {
     console.error(`${label}: ${e.message}\n${log.slice(-1500)}`);
     if (s) writeFileSync(join(out, `${label}-last.json`), JSON.stringify(s));
@@ -140,6 +140,7 @@ async function look(place, hour, slot) {
   } finally {
     writeFileSync(join(out, `${label}.log`), log);
     if (child.exitCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), delay(5000)]);
+    if (!process.exitCode) try { rmSync(save, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
     slot.rest?.();
   }
 }
