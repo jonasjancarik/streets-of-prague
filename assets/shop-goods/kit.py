@@ -141,6 +141,14 @@ class Mat:
         dot = self.node("VectorMath", {0: soft, 1: hard}, operation="DOT_PRODUCT").outputs["Value"]
         return self.math("MULTIPLY", self.math("SUBTRACT", 1.0, dot), gain, clamp=True)
 
+    def dusty(self, base, amount=0.35, colour=(0.42, 0.40, 0.37), up=True, scale=22):
+        """Household dust: patchy, and only where it can settle."""
+        patch = self.ramp(self.noise(scale, 5, 0.65), (0.30, 0.25), (0.70, 1.0))
+        if up:
+            z = self.node("SeparateXYZ", {"Vector": self.node("NewGeometry").outputs["Normal"]}).outputs[2]
+            patch = self.math("MULTIPLY", patch, self.ramp(z, (0.55, 0.0), (0.95, 1.0)))
+        return self.mix(self.math("MULTIPLY", patch, amount), base, colour)
+
     def cavity(self, distance=0.02):
         """1 in corners and creases, 0 in the open: for dirt."""
         ao = self.node("AmbientOcclusion", {"Distance": distance}, samples=16, only_local=True).outputs["AO"]
@@ -438,8 +446,10 @@ class Family:
         self.props[name], self.far[name] = o, far
         return name
 
-    def group(self, name, label, trades, width, depth):
-        g = Group(self, name, label, trades, width, depth)
+    def group(self, name, label, trades, width, depth, stands="sill"):
+        """stands: "sill" (origin in the middle of the back edge), "floor" (middle of the
+        footprint) or "" (fixed to a wall or ceiling, so it throws no shadow below)."""
+        g = Group(self, name, label, trades, width, depth, stands)
         self.groups[name] = g
         return g
 
@@ -541,6 +551,9 @@ class Family:
 
     def build(self):
         quick = "--quick" in sys.argv
+        used = {item[0] for g in self.groups.values() for item in g.items}
+        for name in [n for n in self.props if n not in used]:
+            bpy.data.objects.remove(self.props.pop(name))
         self.pack()
         if "--no-bake" not in sys.argv:
             self.bake(quick)
@@ -562,12 +575,12 @@ class Baked:
 
 
 class Group:
-    def __init__(self, family, name, label, trades, width, depth):
+    def __init__(self, family, name, label, trades, width, depth, stands):
         self.family, self.name, self.label, self.trades = family, name, label, trades
-        self.width, self.depth, self.items = width, depth, []
+        self.width, self.depth, self.stands, self.items = width, depth, stands, []
 
     def about(self):
-        return {"label": self.label, "trades": self.trades, "width": self.width, "depth": self.depth}
+        return {"stands": self.stands, "label": self.label, "trades": self.trades, "width": self.width, "depth": self.depth}
 
     def add(self, prop, x=0, y=0, z=0, turn=0, tilt=(0, 0), scale=1.0, tint=(1, 1, 1), far=True):
         """y: how far its middle is in front of the back edge (positive towards the street)."""
@@ -609,31 +622,32 @@ class Group:
         p, n, t, uv, c, ok = (np.concatenate(a) for a in (points, normals, tangents, uvs, tints, solid))
         tri = p.reshape(-1, 3, 3)
         opaque = ok[::3]
-        w, d = self.width / 2 + 0.02, 0.5
+        near, away = (0.0, -0.5) if self.stands == "sill" else (self.depth / 2 + 0.08, -self.depth / 2 - 0.08)
+        w = self.width / 2 + (0.02 if self.stands == "sill" else 0.08)
         faces = [tuple(map(tuple, f)) for f in tri[opaque]]
         verts = [Vector(v) for f in faces for v in f]
         things = BVHTree.FromPolygons(verts, [(i, i + 1, i + 2) for i in range(0, len(verts), 3)])
-        light = occlusion(things, p, n, floor=True)
+        light = occlusion(things, p, n, floor=bool(self.stands))
         c[:, :3] *= np.where(ok, 0.12 + 0.88 * light, 1)[:, None]
         # The soft shadow that the group throws on the sill.
         step = 0.17 if far else 0.065
-        nx, ny = max(2, round(w * 2 / step)), max(2, round(d / step))
-        gx, gy = np.linspace(-w, w, nx + 1), np.linspace(0.0, -d, ny + 1)
+        nx, ny = max(2, round(w * 2 / step)), max(2, round((near - away) / step))
+        gx, gy = np.linspace(-w, w, nx + 1), np.linspace(near, away, ny + 1)
         sill = np.array([(x, y, 0.0015) for y in gy for x in gx])
         up = np.tile([0.0, 0.0, 1.0], (len(sill), 1))
         shade = 1 - occlusion(things, sill, up, floor=False, reach=0.4)
         for k, (x, y, _) in enumerate(sill):  # fades out at the rim, except at the back
-            edge = min((w - abs(x)) / 0.05, (d + y) / 0.02, 1)
+            edge = min((w - abs(x)) / 0.05, (y - away) / 0.02, 1, 1 if self.stands == "sill" else (near - y) / 0.05)
             shade[k] *= max(edge, 0)
         quads = []
-        for j in range(ny):
+        for j in range(ny if self.stands else 0):
             for i in range(nx):
                 a = j * (nx + 1) + i
                 q = (a, a + nx + 1, a + nx + 2, a + 1)
                 if max(shade[k] for k in q) > 0.02:
                     quads += [q[0], q[1], q[2], q[0], q[2], q[3]]
         b = Baked()
-        s = np.array(quads, int)
+        s = np.array(quads, int).reshape(-1)
         flat = np.tile([1.0, 0.0, 0.0, 1.0], (len(s), 1))
         ink = np.zeros((len(s), 4))
         ink[:, 3] = shade[s] * 0.8
