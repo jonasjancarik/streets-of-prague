@@ -424,6 +424,12 @@ impl State {
         self.scene.as_deref().context("R2 person query Scene absent")?.r2_person_proxy_relevant(epoch, candidate)
             .map_err(|e| anyhow::anyhow!("R2 actual person relevance: {e:?}"))
     }
+    pub fn r2_civilian_proxy(&self, epoch: u64, candidate: &crate::native_physics::actors::PersonQuery)
+        -> Result<Option<crate::native_physics::actors::Snapshot>>
+    {
+        self.scene.as_deref().context("R2 person query Scene absent")?.r2_civilian_proxy(epoch, candidate)
+            .map_err(|e| anyhow::anyhow!("R2 actual civilian relevance: {e:?}"))
+    }
     pub fn r2_person_query_snapshot(&mut self,epoch:u64,s:&crate::native_physics::actors::Snapshot)->Result<()> {
         self.scene.as_deref_mut().context("R2 person query Scene absent")?.r2_person_query_snapshot(epoch,s).map_err(|e|anyhow::anyhow!("R2 Walker query: {e:?}"))
     }

@@ -634,13 +634,14 @@ impl App {
                     if self.physics.r2_person_unknown_relevant(epoch,id,[p.x,p.y],radius)? {person_floor!(id,p);}
                     continue;
                 };
-                let candidate=Snapshot {
-                    key:ActorKey::Person(id),
+                let query = crate::native_physics::actors::PersonQuery {
+                    id,
                     primitive:people.primitive(p.state==sop_core::crowd::State::Down,p.animation),
-                    matrix:glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(p.heading),glam::DVec3::new(p.x,height+p.z,-p.y)).to_cols_array_2d(),
-                    velocity:[p.vx,0.,-p.vy],angular_velocity:[0.;3],mass:0.,
+                    position: [p.x, height + p.z, -p.y],
+                    heading: p.heading,
+                    velocity: [p.vx, 0., -p.vy],
                 };
-                if !self.physics.r2_person_proxy_relevant(epoch,&candidate)? {continue;}
+                let Some(candidate) = self.physics.r2_civilian_proxy(epoch, &query)? else { continue; };
                 if held {person_floor!(id,p);}
                 civilian_proxies+=1;
                 if civilian_proxies>query_limit {hold!("actual_local_crowd_query_capacity");}

@@ -256,6 +256,13 @@ impl Scene {
         self.person_queries.as_deref().ok_or(Error::ForeignSource)?
             .relevant(&self.backend, candidate, previous, epoch, self.steps + 1)
     }
+    pub fn r2_civilian_proxy(&self, epoch: u64, candidate: &actors::PersonQuery) -> Result<Option<actors::Snapshot>, Error> {
+        self.check_epoch(epoch)?;
+        let previous = self.r2.as_ref().and_then(|r| r.proxies.budget_slots()
+            .find(|(s, _)| s.key == actors::Key::Person(candidate.id)).map(|(_, b)| b.collider));
+        self.person_queries.as_deref().ok_or(Error::ForeignSource)?
+            .civilian(&self.backend, candidate, previous, epoch, self.steps + 1)
+    }
     pub fn r2_person_query_snapshot(&mut self, epoch:u64, candidate:&actors::Snapshot) -> Result<(),Error> {
         self.check_epoch(epoch)?;
         self.person_queries.as_deref_mut().ok_or(Error::ForeignSource)?

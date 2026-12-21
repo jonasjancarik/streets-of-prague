@@ -7,6 +7,7 @@ use super::{
 };
 use rapier3d_f64::{
     math::{Pose, Rotation, Vector},
+    parry::bounding_volume::{Aabb, BoundingVolume},
     prelude::*,
 };
 use sop_core::city_identity::CityActorId;
@@ -73,6 +74,11 @@ pub enum Primitive {
     Cylinder { radius:f64, half_height:f64, offset:f64 },
 }
 impl Primitive {
+    fn valid_capsule(radius: f64, half_segment: f64, offset: f64) -> bool {
+        radius.is_finite() && radius > 0. && radius <= 1.
+            && (0. ..=3.).contains(&half_segment)
+            && offset.is_finite() && offset.abs() <= 4.
+    }
     /// The same canonical chassis for owned snapshots and proposed-body queries.
     /// Creating its shape never claims an actor key or a movement authority.
     pub fn car_chassis(car:&sop_core::driving::Car)->Self{
@@ -88,11 +94,56 @@ pub struct Snapshot {
     pub angular_velocity: [f64; 3],
     pub mass: f64,
 }
+/// An upright-axis civilian has yaw only, no angular velocity or scale.
+/// Keep these narrower inputs until a physical proxy is actually needed.
+pub struct PersonQuery {
+    pub id: CityActorId,
+    pub primitive: Primitive,
+    pub position: [f64; 3],
+    pub heading: f64,
+    pub velocity: [f64; 3],
+}
+impl PersonQuery {
+    pub(super) fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            key: Key::Person(self.id),
+            primitive: self.primitive,
+            matrix: glam::DMat4::from_rotation_translation(
+                glam::DQuat::from_rotation_y(self.heading),
+                glam::DVec3::from_array(self.position),
+            ).to_cols_array_2d(),
+            velocity: self.velocity,
+            angular_velocity: [0.; 3],
+            mass: 0.,
+        }
+    }
+    /// Yaw leaves both endpoints of a vertical capsule unchanged. Use the
+    /// same endpoints, skin and velocity expansion as Snapshot::query_aabb.
+    /// A fallen person's box needs the full orientation-dependent path.
+    pub(super) fn capsule_bounds(&self, prediction: f64) -> Result<Option<Aabb>, Error> {
+        let Primitive::Capsule { radius, half_segment, offset } = self.primitive else {
+            return Ok(None);
+        };
+        if !Primitive::valid_capsule(radius, half_segment, offset)
+            || !self.heading.is_finite()
+            || !self.position.into_iter().chain(self.velocity).all(f64::is_finite)
+            || !prediction.is_finite() || prediction < 0.
+        {
+            return Err(Error::Invalid);
+        }
+        let [x, y, z] = self.position;
+        let mut bounds = Aabb::new(
+            Vector::new(x, y + (offset - half_segment), z) - Vector::splat(radius),
+            Vector::new(x, y + (offset + half_segment), z) + Vector::splat(radius),
+        );
+        bounds.loosen(prediction / 2. + super::DT * glam::DVec3::from_array(self.velocity).length());
+        Ok(Some(bounds))
+    }
+}
 impl Snapshot {
     /// Exact rigid primitive extent, without allocating a SharedShape. This is
     /// also the Source civilian query extent before local collider admission.
-    pub(super) fn query_aabb(&self, prediction: f64) -> Result<rapier3d_f64::parry::bounding_volume::Aabb, Error> {
-        use rapier3d_f64::parry::bounding_volume::{Aabb, BoundingVolume};
+    pub(super) fn query_aabb(&self, prediction: f64) -> Result<Aabb, Error> {
         self.validate()?;
         if !prediction.is_finite() || prediction < 0. { return Err(Error::Invalid); }
         let m = glam::DMat4::from_cols_array_2d(&self.matrix);
@@ -168,15 +219,7 @@ impl Snapshot {
                 radius,
                 half_segment,
                 offset,
-            } => {
-                radius.is_finite()
-                    && radius > 0.
-                    && radius <= 1.
-                    && half_segment.is_finite()
-                    && (0. ..=3.).contains(&half_segment)
-                    && offset.is_finite()
-                    && offset.abs() <= 4.
-            }
+            } => Primitive::valid_capsule(radius, half_segment, offset),
             Primitive::Cylinder{radius,half_height,offset}=>
                 matches!(self.key,Key::PlayerAir(_))&&radius==1.3&&half_height==1.5&&offset==1.5,
         };
