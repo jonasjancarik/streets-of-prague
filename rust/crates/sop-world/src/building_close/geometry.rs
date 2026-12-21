@@ -735,11 +735,12 @@ pub(crate) fn prepare_limited(
                     );
                     e.insert(shape);
                 }
+                let shade = set.filter(|_| !shop && row == 0).map_or(0, |set| blocks::relief::list(set, style, layer, row, h));
                 for tri in &shapes[&shape_key].tris {
                     out.meter.tick(1)?;
                     let mut p = tri.p.map(|p| p.shifted(j as f64 * bay, bottom));
                     if set.is_some() && !shop && row == 0 {
-                        let Some(kept) = blocks::keep(tri.kind, tri.flight.is_some(), p) else { continue };
+                        let Some(kept) = blocks::keep(tri.kind, tri.flight.is_some(), p, shade) else { continue };
                         p = kept;
                     } else if set.is_some() && !shop && tri.kind == 0 && p.iter().all(|p| p.z > -0.02) {
                         p = p.map(blocks::render);

@@ -29,6 +29,11 @@ fn holes(layer: usize, bay: f64, h: f64) -> Vec<[f64; 4]> {
         .map(|r| [x(r[0]), y(r[3]), x(r[2]), y(r[1])])
         .collect()
 }
+/// A street door, by its foot and head as shares of the storey: tall, and standing
+/// on the ground or a few steps up. A tall window starts higher.
+pub fn is_door(foot: f64, head: f64) -> bool {
+    head - foot > 0.49 && foot < 0.22
+}
 /// Cells the blocks can stand in for: windows, vents and blank wall.
 pub fn takes(layer: usize, h: f64) -> bool {
     let t = tables();
@@ -36,7 +41,7 @@ pub fn takes(layer: usize, h: f64) -> bool {
         && !t.gates.contains(&layer)
         && t.openings[layer].iter().all(|r| {
             let (b, t) = (1. - r[3] / 512., 1. - r[1] / 512.);
-            r[4] == 0. && t - b <= 0.49 && b * h > 0.12
+            r[4] == 0. && !is_door(b, t) && b * h > 0.12
         })
         // Without an opening it must be a wall, not a drawn passage or steps.
         && (!t.openings[layer].is_empty() || [23, 35, 47, 118, 129].contains(&layer))
@@ -208,7 +213,7 @@ pub fn doorway(f: &Front, module: &impl Fn(usize, usize) -> usize, j: usize) -> 
     }
     let x = j as f64 * f.bay;
     let [l, b, r, t] = *holes(layer, f.bay, f.ground).first()?;
-    (t - b > f.ground * 0.49).then_some([x + l, b, x + r, t])
+    is_door(b / f.ground, t / f.ground).then_some([x + l, b, x + r, t])
 }
 /// The parts of a stretch of wall not taken by openings, their margins added.
 pub fn between(f: &Front, module: &impl Fn(usize, usize) -> usize, j: usize, [b, t]: V, pads: impl Fn(bool) -> [f64; 3]) -> Vec<V> {
@@ -219,7 +224,7 @@ pub fn between(f: &Front, module: &impl Fn(usize, usize) -> usize, j: usize, [b,
     let x = j as f64 * f.bay;
     let mut spans = vec![[x, x + f.bay]];
     for o in holes(layer, f.bay, f.ground) {
-        let [side, below, above] = pads(o[3] - o[1] > f.ground * 0.49);
+        let [side, below, above] = pads(is_door(o[1] / f.ground, o[3] / f.ground));
         if o[1] - below >= t || o[3] + above <= b {
             continue;
         }

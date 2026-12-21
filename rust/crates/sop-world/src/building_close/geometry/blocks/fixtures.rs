@@ -21,7 +21,7 @@ pub fn fixtures(f: &Front, module: &impl Fn(usize, usize) -> usize) -> Vec<Face>
             continue;
         }
         let Some([l, b, r, top]) = opening(layer, j, f.ground) else { continue };
-        if top - b > f.ground * 0.49 && r - l < 2.2 {
+        if super::ground::is_door(b / f.ground, top / f.ground) && r - l < 2.2 {
             bells(&mut out, [r + 0.34, b + 1.22], (pick(f.seed, j as f64, 71.) * 4.).floor() as usize + 3);
         }
     }

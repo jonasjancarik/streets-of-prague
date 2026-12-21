@@ -7,6 +7,8 @@ use super::*;
 pub const STUCCO: i32 = 3;
 pub const PLASTER: i32 = 0;
 pub const REVEAL: i32 = 2;
+/// Bare stone, in the steps' granite or a sandstone.
+pub const STONE: i32 = 4;
 pub const PAINT: i32 = 11;
 pub const IRON: i32 = 8;
 pub const GLASS: i32 = 16;

@@ -4,12 +4,10 @@
 use super::*;
 
 const FRAME: f64 = 0.17;
-const STONE: [f64; 3] = [0.40, 0.37, 0.33];
 
 pub fn cell(c: &Cell, out: &mut Faces) {
     let [l, b, r, t] = c.o;
     c.wall(out, Finish::Smooth);
-    let from = out.0.len();
     let (x0, y0, x1, y1) = (l - FRAME, b - FRAME * 0.9, r + FRAME, t + FRAME);
     let z = 0.028;
     // Four long stones, their joints left open.
@@ -19,17 +17,16 @@ pub fn cell(c: &Cell, out: &mut Faces) {
         [x0, b + 0.004, l, t - 0.004],
         [r, b + 0.004, x1, t - 0.004],
     ] {
-        out.stone([a, d, u, v], z, 0.008, PAINT);
+        out.stone([a, d, u, v], z, 0.008, STONE);
     }
     let shade = [0.8, 0.85, 0.55, 0.85];
     for (i, (a, d)) in [([l, b], [r, b]), ([r, b], [r, t]), ([r, t], [l, t]), ([l, t], [l, b])].into_iter().enumerate() {
         out.quad(
             [P::new(a[0], a[1], z), P::new(d[0], d[1], z), P::new(d[0], d[1], -0.09), P::new(a[0], a[1], -0.09)],
-            PAINT,
+            STONE,
             shade[i],
         );
     }
-    out.painted(from, STONE);
     match c.layer {
         // The hood some of its neighbours have.
         109 if c.h - y1 > 0.3 => {

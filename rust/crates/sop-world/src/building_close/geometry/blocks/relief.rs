@@ -106,12 +106,19 @@ pub fn tag(faces: &mut [Face], list: usize) {
             match (f.kind, p.code) {
                 (PLASTER, Some(c)) if c[0] >= 200. => p.code = Some([c[0], list as f64]),
                 (GLASS, Some(c)) if (300. ..302.).contains(&c[0]) => p.code = Some([c[0] + 2. * list as f64, c[1]]),
-                (STUCCO | REVEAL, None) => p.code = Some([1000. + list as f64, p.z]),
+                (STUCCO | REVEAL | STONE, None) => p.code = Some([1000. + list as f64, p.z]),
                 (PAINT, None) if recessed && list > 0 => p.code = Some([1000. + list as f64, f.finish.unwrap_or(0.)]),
                 _ => {}
             }
         }
     }
+}
+/// A point of an older cell's wall, with the list of its bay.
+pub fn shaded(mut p: P, list: usize) -> P {
+    if let Some(c) = &mut p.code && c[0] >= 200. && c[0] < 300. {
+        c[1] = list as f64;
+    }
+    p
 }
 /// Codes that wait for the wall's direction, by kind.
 pub fn turn(kind: i32, code: V, normal: DVec3) -> V {
@@ -120,7 +127,7 @@ pub fn turn(kind: i32, code: V, normal: DVec3) -> V {
         ((a / std::f64::consts::TAU * 1024.).round() as i64 % 1024) as f64 * 512.
     };
     match kind {
-        STUCCO | REVEAL | PAINT if code[0] >= 1000. => [code[0] + step(), code[1]],
+        STUCCO | REVEAL | STONE | PAINT if code[0] >= 1000. => [code[0] + step(), code[1]],
         _ => code,
     }
 }
@@ -137,13 +144,10 @@ fn build(set: Set, style: usize, look: usize, layer: usize, row: usize, h: f64) 
         open = c.o;
         front = 0.028;
     } else {
-        if !ground::takes(layer, h) {
-            return None;
-        }
-        let made = ground::faces(&set.ground(), layer, bay, h);
         open = ground::largest(layer, bay, h).unwrap_or([0.; 4]);
         front = set.ground().frame.first().map_or(0., |p| p[1]);
-        casters = made.1;
+        // A door's cell is an older one; only the ledges across it cast here.
+        casters = if ground::takes(layer, h) { ground::faces(&set.ground(), layer, bay, h).1 } else { Vec::new() };
     }
     // Ledges and strips that run past the cell come from the whole front.
     let rows = 7;

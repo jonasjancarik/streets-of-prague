@@ -74,14 +74,14 @@ pub fn render(p: P) -> P {
 /// What a set keeps of an older door cell, whose steps the physics uses: the wall
 /// gets the set's render, the steps turn to granite, and the old plinth goes,
 /// as every set has its own.
-pub fn keep(kind: i32, flight: bool, p: [P; 3]) -> Option<[P; 3]> {
+pub fn keep(kind: i32, flight: bool, p: [P; 3], list: usize) -> Option<[P; 3]> {
     match kind {
-        PLASTER if p.iter().all(|p| p.z > -0.02) => Some(p.map(render)),
-        4 if flight => Some(p.map(|mut q| {
+        PLASTER if p.iter().all(|p| p.z > -0.02) => Some(p.map(|p| relief::shaded(render(p), list))),
+        STONE if flight => Some(p.map(|mut q| {
             q.code = Some([1000., q.z]);
             q
         })),
-        4 if p.iter().all(|q| q.z >= 0. && q.y < 0.6) => None,
+        STONE if p.iter().all(|q| q.z >= 0. && q.y < 0.6) => None,
         _ => Some(p),
     }
 }
@@ -617,8 +617,9 @@ fn draw_sets() {
                     }
                 } else {
                     add(door(layer, j, bay, ground, style, seed), x, 0.);
+                    let shade = relief::list(set, style, layer, 0, ground);
                     let old = cell::shape(layer, bay, ground, bay.min(t.f_street_width[layer]), false, style, false).unwrap();
-                    let old = old.tris.iter().filter_map(|t| Some((t, keep(t.kind, t.flight.is_some(), t.p)?))).map(|(t, p)| Face {
+                    let old = old.tris.iter().filter_map(|t| Some((t, keep(t.kind, t.flight.is_some(), t.p, shade)?))).map(|(t, p)| Face {
                         points: p.to_vec(),
                         layer: 0,
                         kind: t.kind,
