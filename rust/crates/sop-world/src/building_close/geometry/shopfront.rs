@@ -1021,4 +1021,48 @@ mod tests {
         println!("{built} fronts, at most {most} faces");
         assert!(built > 3000 && most < 520, "{built} {most}");
     }
+    /// Writes a street of fronts for assets/facades/shop-fronts-preview.py to render, so that
+    /// they can be judged without the game: SHOP_FRONTS=out.json cargo test … -- --ignored
+    #[test]
+    #[ignore = "writes a file for the preview"]
+    fn write_preview() {
+        let Ok(path) = std::env::var("SHOP_FRONTS") else { return };
+        let mut streets = Vec::new();
+        // Style, houses of two or four bays, trades.
+        for (street, style, words) in [
+            ("vinohrady", 1, [16, 4, 19, 10, 7, 14, 21, -1]),
+            ("zizkov", 2, [8, 26, 20, 5, 34, 17, 6, 2]),
+            ("estate", 3, [16, 26, 10, 8, 19, 30, 7, 11]),
+            ("old town", 0, [18, 4, 0, 21, 5, 24, 3, 13]),
+        ] {
+            let (ground, bay) = (tables().f_ground[style], tables().f_bay[style]);
+            let width = bay * 2.;
+            let mut last = -1;
+            let mut fronts = Vec::new();
+            for (n, word) in words.into_iter().enumerate() {
+                let mut wall = wall(width as f32, 12.);
+                if street == "old town" {
+                    wall.bounds = [[-3170., 0., -3099.], [-3170., 12., -3099.]];
+                }
+                let row = Row { wall: &wall, width, bay, bays: 2, ground, style, interwar: false, seed: 5., busy: &[] };
+                let unit = Unit { from: 0, count: 2, key: n as u32 * 7919 + 11, word, open: n != 6 || style != 2 };
+                let mut out = Fronts::default();
+                last = build(&row, &unit, last, &mut out).unwrap_or(-1);
+                let faces = out
+                    .faces
+                    .iter()
+                    .map(|f| {
+                        serde_json::json!({
+                            "kind": f.kind, "layer": f.layer, "ao": f.ao, "paint": f.paint, "finish": f.finish,
+                            "points": f.points.iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>(),
+                            "uv": f.points.iter().filter_map(|p| p.uv).collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                fronts.push(faces);
+            }
+            streets.push(serde_json::json!({ "name": street, "width": width, "ground": ground, "fronts": fronts }));
+        }
+        std::fs::write(path, serde_json::to_vec(&streets).unwrap()).unwrap();
+    }
 }
