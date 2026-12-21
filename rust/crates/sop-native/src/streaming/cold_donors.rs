@@ -399,6 +399,39 @@ mod tests {
     }
 
     #[test]
+    fn captured_neighbor_keeps_real_collision_without_publishing_a_private_ticket() {
+        let Some(root) = std::env::var_os("SOP_SURVEY_DATA") else { return };
+        let files = Files(PathBuf::from(root));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let id = TileId(61, 64);
+        let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+        let bins = Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+        let work = Profile::NativeFullCityCache49;
+        let tile = ready(TileBytes::fetch(&files, &index, id)).unwrap()
+            .with_ground_work(work)
+            .build_r1(index.clone(), Some(sources), Some(bins), || false).unwrap();
+        let bytes = tile.cpu_budget_bytes;
+        let capture = Arc::downgrade(tile.physics.as_ref().unwrap().as_ref().unwrap());
+        let mut cache = Cache::<PreparedTile>::new(Budget::default()).unwrap();
+        let job = cache.claim_preparation(id, 0).unwrap();
+        assert!(cache.finish_preparation(&job));
+        let worker = cache.reserve_temporary_cpu(bytes + size_of::<Finished>()).unwrap();
+        let mut donors = Donors::default();
+        donors.staged[0] = Some(Box::new(Finished { job, result: Ok(tile), worker, map: None, work }));
+        let loan = cache.reserve_temporary_cpu(bytes).unwrap();
+        let staged = donors.take(id, work, &index, &loan).unwrap();
+        assert!(Arc::ptr_eq(staged.physics.as_ref().unwrap().as_ref().unwrap(), &capture.upgrade().unwrap()));
+        assert!(cache.resident(id).is_none());
+        assert_eq!(cache.counts().cpu_bytes, bytes);
+        drop(staged);
+        drop(loan);
+        assert!(capture.upgrade().is_none());
+        assert_eq!(cache.counts().cpu_bytes, 0);
+    }
+
+    #[test]
     fn actual_private_tile_is_one_shot_with_matching_map_profile_and_cache_loan() {
         let (files, index) = city();
         let id = TileId(52, 55);

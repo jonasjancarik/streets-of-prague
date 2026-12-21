@@ -4,6 +4,57 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R107 Windows driving preview
+
+The first outer streets were already prepared privately for late parking.
+When the existing two-worker reserve, pressure target and capture budget
+allow, include real collision data in that same preparation. Charge its
+retained bytes until transfer to the live ticket or expiry. Keep ordinary
+publication, cancellation, occupied parking and active collision checks.
+The game does not add a demand for a private tile.
+
+### Same Wilsonova drive, 1920 × 1080 High, DX12
+
+| Run | Metres | Drive s | Held s | Worst hold s | Sim s/s | Frame p50 / p95 / p99 / max ms | >50 / >100 ms | CPU / GPU MiB | First live step s |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | ---: |
+| rail105a | 960 | 72.85 | 8.13 | 1.25 | .833 | 11.12 / 24.78 / 28.55 / 89.94 | 2 / 0 | 2974 / 1479 | 50.11 |
+| rail105b | 961 | 72.64 | 7.29 | 1.50 | .837 | 10.81 / 23.99 / 28.18 / 63.22 | 2 / 0 | 3041 / 1470 | 37.46 |
+| early107a | 961 | 66.43 | 2.19 | .73 | .916 | 11.03 / 24.38 / 27.94 / 87.67 | 1 / 0 | 3190 / 1470 | 49.62 |
+| early107b | 960 | 67.92 | 3.42 | .90 | .895 | 10.83 / 23.86 / 28.66 / 73.16 | 2 / 0 | 3345 / 1471 | 38.00 |
+| reverse107 | 960 | 66.74 | 2.77 | .72 | .911 | 10.69 / 23.80 / 27.58 / 67.27 | 1 / 0 | 3268 / 1469 | 38.79 |
+| reverse105 | 961 | 72.39 | 7.59 | 1.20 | .852 | 10.65 / 23.63 / 27.18 / 62.76 | 1 / 0 | 3008 / 1470 | 37.76 |
+
+A and B are first and repeat launches with separate profiles. No OS cache
+flush. Reverse pair ran R107 before R105. Same saved start, population
+time, weather and steering policy, with variable traffic and input timing.
+CPU and GPU are sampled peak charges in the measured driving window.
+First live step includes setup and restore. No input latency claim.
+The 3-run median held time fell 64% while p99 frame intervals were
+similar. Worker cook waits rose from 0.09–0.14 s to 0.59–0.81 s. Peak CPU rose by 304 MiB across
+the three driving runs, with no sampled pressure. Neither extra memory
+nor the remaining subsecond pauses should be treated as free.
+
+Both first R107 drives reused 16 prebuilt collision inputs (72 MiB).
+Scene replacements visible during holds fell from 10–12 to two in all
+three runs. 59_65 and 60_66 remain. No placement or police holds and no missing lamp input
+samples during measured R107 drives. End counts 387/387, 386/386, 386/386.
+All six exited cleanly. The endpoint overhead, driver and third-person
+captures showed matching road and light coverage with different vehicles.
+
+Local records in docs/evidence/r107 include measurements107.json, raw
+traces, timeline samples and the reverse pair screenshots. Full runtime
+logs remain in r2-check. R107 affects Windows. R105 Chrome is unchanged.
+Outstanding work includes constrained drives, walk and rail arrivals,
+turns, braking, input latency, pursuit and full release qualification.
+
+98 focused native tests passed with SOP_SURVEY_DATA set to R8. Keep
+r107-tests.log (missing terrain files) and r107c-tests.log. The isolated
+61_64 JSON differs from R8 and was left intact. The new test reads the
+complete packaged survey, checks shared collision identity, absence of
+a live private ticket and refund on drop. Only test code changed after
+building the measured executable. The older 52_55 test uses the matching
+local metadata with missing survey payloads restored.
+
 ## R106 collision capture on the moving street boundary
 
 A queued tile can be outside the 400 m view when its first build starts.
@@ -15,7 +66,7 @@ count or CPU reservations. Low memory still declines optional captures.
 
 | Run | Metres | Elapsed s | Held s | Worst s | Collision s | Cook s | p99 frame ms | Sampled peak CPU MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ring106a | 960 | 70.32 | 5.28 | 1.06 | 4.56 | 0.50 | 30.73 | 3270 |
+| ring106a | 960 | 70.32 | 5.28 | 1.06 | 4.56 | 0.50 | 30.73 | 3051 |
 | ring106b | 962 | 70.48 | 6.49 | 1.52 | 5.81 | 0.39 | 27.29 | 3158 |
 
 Same Wilsonova conditions as R105. Sampled Scene rebuilds fell from

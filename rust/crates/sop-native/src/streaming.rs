@@ -1389,15 +1389,19 @@ impl Streaming {
             // Retain the same IR a later mandatory replacement would have to rebuild.
             let centre=[(f64::from(ticket.tile.0)+0.5)*index.tile-index.origin[0],
                         (f64::from(ticket.tile.1)+0.5)*index.tile-index.origin[1]];
-            let warm=donor.is_none() && !capture && signs_requested && shell_request==sop_world::building_shell::Request::Requested
+            // The first streets beyond the view are often already built as
+            // private parking neighbours during renderer startup. A funded
+            // capture here travels with that same paid, one-shot payload.
+            let cold_neighbor = cold && donor.is_some() && self.donor_room();
+            let warm=(donor.is_none() || cold_neighbor) && !capture && signs_requested && shell_request==sop_world::building_shell::Request::Requested
                 && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
                 && physics.is_some_and(|p|p.requested())
                 && source.inner.dynamic_country().is_none()
-                && self.cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none())
+                && (cold_neighbor || self.cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none()))
                 && self.memory.collision_lookahead().is_some_and(|radius|
                     worker_pool::near_source(player, centre, index.tile,
                         worker_pool::driving_source_radius(radius, index.tile,
-                            !cold && game.driving && destination.is_none() && !constructor))
+                            cold_neighbor || (!cold && game.driving && destination.is_none() && !constructor)))
                     // Placement requests precede the wider startup cohort.
                     // Keep the live view and cap speculative collision work
                     // at the smaller of the placement and accepted view radii.
