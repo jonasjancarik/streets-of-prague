@@ -229,7 +229,7 @@ pub(super) fn upload(r: &crate::Renderer, geometry: &Geometry, plan: &Plan) -> R
     )?;
     let ready = r.static_tram.as_ref().context("native tram kit absent")?;
     let view = ready.ground._texture.create_view(&Default::default());
-    let [ra, rb, rc, rd] = r.ground_relief_atlas()?.entries();
+    let [ra, rb, rc] = r.ground_relief_atlas()?.entries();
     let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("tram actual bounded clipping input"),
         layout: &ready.projection.layout,
@@ -249,7 +249,6 @@ pub(super) fn upload(r: &crate::Renderer, geometry: &Geometry, plan: &Plan) -> R
             ra,
             rb,
             rc,
-            rd,
             wgpu::BindGroupEntry {
                 binding: 6,
                 resource: data.as_entire_binding(),

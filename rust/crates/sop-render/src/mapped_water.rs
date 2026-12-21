@@ -422,7 +422,6 @@ impl crate::Renderer {
                     relief[0],
                     relief[1],
                     relief[2],
-                    relief[3],
                 ],
             });
         let frame = crate::buffer_upload::create(
@@ -710,7 +709,6 @@ impl crate::Renderer {
                     relief[0].clone(),
                     relief[1].clone(),
                     relief[2].clone(),
-                    relief[3].clone(),
                 ],
             });
             parts.push(GpuPart {

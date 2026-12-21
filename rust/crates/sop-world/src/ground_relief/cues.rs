@@ -244,13 +244,16 @@ fn marks(world: &World, bins: Option<&crate::native_bins::Receipt>, mut each: im
     use crate::furniture_placement::Kind::*;
     let at = |m: &[f32; 16]| [m[12], -m[14]];
     let t = &world.tiles[0].metadata;
-    for row in &t.sheds {
-        if let [x, y, ..] = row[..] {
-            each(Gather { at: [x as f32, y as f32], radius: 5., weight: 0.9 })?;
-        }
+    for [x, y, ..] in world.shelters.iter().flat_map(|s| s.lightboxes()) {
+        each(Gather { at: [x, y], radius: 5., weight: 0.9 })?;
     }
     for s in t.native_paint.iter().flat_map(|p| &p.stops) {
-        each(Gather { at: [s.x as f32, s.y as f32], radius: 7., weight: 0.6 })?;
+        // Riders wait on the pavement to the right of the standing tram.
+        let (sin, cos) = s.ang.sin_cos();
+        for back in [6., 15.] {
+            let (u, v) = (-s.from - back, s.far + 1.4);
+            each(Gather { at: [s.x + cos * u + sin * v, s.y + sin * u - cos * v].map(|v| v as f32), radius: 6., weight: 0.6 })?;
+        }
     }
     for end in t.crossings.iter().flat_map(|c| [c.first(), c.last()]).flatten() {
         each(Gather { at: end.map(|v| v as f32), radius: 2.5, weight: 0.5 })?;

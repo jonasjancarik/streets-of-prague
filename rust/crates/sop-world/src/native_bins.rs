@@ -648,7 +648,7 @@ mod tests {
         let catalogue = Arc::new(Catalogue::from_map(index.clone(), ready(files.read("street-furniture.json")).unwrap(),
             &ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
         let source = Arc::new(ready(TileSources::fetch(&files)).unwrap());
-        let mut counts = [0; 5];
+        let mut counts = [0; rubbish::Item::COUNT];
         let mut fountains = 0;
         for id in [TileId(54,62),TileId(55,65),TileId(55,66),TileId(57,65),TileId(57,66)] {
             let tile = ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()

@@ -116,6 +116,8 @@ pub fn shader(pavement: bool) -> Result<String> {
     } else {
         crate::native_asphalt::shader()?
     };
+    // The tram's group 2 is its own and has no cue texture.
+    s = s.replace(crate::ground_relief::CUES, crate::ground_relief::PLAIN_CUES);
     if !pavement {
         let start = s
             .find("struct Output")
@@ -145,7 +147,7 @@ pub fn shader(pavement: bool) -> Result<String> {
     ground_flag(s)
 }
 fn ground_flag(mut source:String)->Result<String>{let at=source.find("struct Output").context("tram actual World output")?;let end=at+source[at..].find("};").context("tram output end")?;source.insert_str(end,"@location(7) @interpolate(flat) source_ground:u32,");Ok(source)}
-pub fn charles_setts_shader()->Result<String>{let s=crate::native_setts::shader()?;let body=include_str!("../../../shaders/static_tram.wgsl").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");let prefix=&body[..body.find("fn tram_profile").context("Charles existing deck vertex seam")?];ground_flag(format!("{s}\n{prefix}\n@fragment fn fs_charles_setts(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{var o=i;o.color=tram_linear(vec3(128.,123.,112.)/255.);o.lay=atan2(-.259,.966);let c=setts_surface(o,tram_normal(i.world,front),false);tram_keep(i.world);return c;}}"))}
+pub fn charles_setts_shader()->Result<String>{let s=crate::native_setts::shader()?.replace(crate::ground_relief::CUES,crate::ground_relief::PLAIN_CUES);let body=include_str!("../../../shaders/static_tram.wgsl").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");let prefix=&body[..body.find("fn tram_profile").context("Charles existing deck vertex seam")?];ground_flag(format!("{s}\n{prefix}\n@fragment fn fs_charles_setts(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{var o=i;o.color=tram_linear(vec3(128.,123.,112.)/255.);o.lay=atan2(-.259,.966);let c=setts_surface(o,tram_normal(i.world,front),false);tram_keep(i.world);return c;}}"))}
 #[derive(Clone,Copy)]
 pub(crate) struct View<'a>{pub main:crate::source_scene::MainView<'a>,pub street:bool,pub stone:Option<&'a crate::charles_stone::Ready>,pub atmosphere:&'a crate::shared_atmosphere::ReadyAtmosphere}
 pub(crate) struct Ready {
@@ -373,7 +375,7 @@ fn mask(
         wgpu::BufferUsages::UNIFORM,
     )?;
     let view = texture.create_view(&Default::default());
-    let [ra, rb, rc, rd] = r.ground_relief_atlas()?.entries();
+    let [ra, rb, rc] = r.ground_relief_atlas()?.entries();
     let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("Source tram mask/cut + ground relief/sky view"),
         layout,
@@ -393,7 +395,6 @@ fn mask(
             ra,
             rb,
             rc,
-            rd,
         ],
     });
     Ok(Mask {
@@ -866,7 +867,7 @@ mod tests {
             },
             count: None,
         });
-        // The shared ground's relief/sky view (bindings 20..23).
+        // The shared ground's relief/sky view (bindings 20..22).
         let relief = crate::ground_relief::layout_entries();
-    [entries[0], entries[1], entries[2], relief[0], relief[1], relief[2], relief[3]]
+    [entries[0], entries[1], entries[2], relief[0], relief[1], relief[2]]
 }

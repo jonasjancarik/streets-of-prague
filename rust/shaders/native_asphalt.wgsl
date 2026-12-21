@@ -34,23 +34,23 @@ fn road_lamp_glints(world:vec3<f32>,normal:vec3<f32>,shine:f32,rough:f32)->vec3<
 }
 fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool,dig:bool)->vec4<f32>{
  let p=vec2(input.world.x,-input.world.z);let pixel=length(fwidth(p));
- let d=1.-smoothstep(.012,.042,pixel);let dc=1.-smoothstep(.03,.105,pixel);let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
- var c=input.color*(road_fbm(p*.3)*.18+.9);
- c*=mix(1.,.9,smoothstep(.62,.66,road_fbm(p*.07+vec2(3.))));
+ let d=1.-smoothstep(.012,.042,pixel);let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
+ var c=input.color*vec3(.99,1.,.97)*(road_fbm2(p*.3)*.18+.9);
+ c*=mix(1.,.9,smoothstep(.62,.66,road_fbm2(p*.07+vec2(3.))));
  let scan=textureSample(asphalt_scan,asphalt_sampler,p/4.);
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;
  if(asphalt_frame.control.y>.5){c*=1.+(scan.r-.5)*1.48;}else{
   if(d>0.){c+=vec3((road_noise(p*16.)-.5)*.07*d);}
  }
- c*=1.-smoothstep(.6,.85,road_noise(p*vec2(.9,.25)+vec2(23.)))*.06;
- if(dc>0.){let crack=(1.-smoothstep(0.,.016,abs(road_noise(p*.7)-.5)))*smoothstep(.42,.6,road_noise(p*.31+vec2(9.)));c*=1.-crack*.3*dc*smoothstep(.55,.7,road_noise(p*.06+vec2(2.)));}
+ let street=street_at(p);
+ let worn=worn_asphalt(c,p,street,pixel);c=worn.colour;
  if(asphalt_frame.control.y<.5&&asphalt_frame.control.z>.5){c*=(1.-grit.x*.22)*(1.-grit.y*.12*dg);}
  // Source groundColor: the tile's hill shading x broad (ground_relief), or the broad alone.
  c*=source_ground_relief(p);
  let w=select(asphalt_frame.weather,vec4(0.),sheltered);var wet=w.x;var shine=0.;if(w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}
- if(wet>.01){c*=mix(1.,.6,wet);let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);var gloss=1.;if(asphalt_frame.control.y>.5){gloss=mix(scan.r*.9+.55,1.32+(scan.r-.5)*.45,wet*dg);}shine=(puddle*.4+gloss*.1)*wet;c*=1.-puddle*.35;if(w.w>.01&&dr*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
+ if(wet>.01){c*=mix(1.,.6,wet);let puddle=street_puddle(p,street,wet);var gloss=1.;if(asphalt_frame.control.y>.5){gloss=mix(scan.r*.9+.55,1.32+(scan.r-.5)*.45,wet*dg);}shine=(puddle*.4+(gloss+worn.shine*3.)*.1)*wet;c*=1.-puddle*.35;if(w.w>.01&&dr*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*w.z*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;}
- var n=n0;if(asphalt_frame.control.y>.5){let xy=(scan.gb-vec2(.5))*.48*(1.-asphalt_frame.weather.x*.65);n=normalize(n+vec3(xy.x,0.,-xy.y)*abs(n.y));}
+ var n=n0;if(asphalt_frame.control.y>.5){let xy=(scan.gb-vec2(.5))*.48*(1.-asphalt_frame.weather.x*.65)*(1.-worn.smooth_*.7);n=normalize(n+vec3(xy.x,0.,-xy.y)*abs(n.y));}
  c=source_dig_colour(c,input.world,dig);
  var lit=source_ground_lit(c,n,input.world,shine)+road_lamp_glints(input.world,n,shine,.009);
  // Source mirrorOf: the sky, under the wet-street mirror where drawn (source_mirror).

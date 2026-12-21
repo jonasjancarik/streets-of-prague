@@ -46,7 +46,7 @@ pub struct Status {
     pub paving_visible:[usize;2],
     pub street_visible:usize,
     pub shelter_prints:u32,
-    pub rubbish_visible: [u32; 5],
+    pub rubbish_visible: [u32; sop_world::native_bins::rubbish::Item::COUNT],
     pub fittings_visible: [u32; 2],
     street_rows:[[u32;22];2],
     pub fixed_candidates:[usize;3],

@@ -10,7 +10,7 @@ use anyhow::{Result, ensure};
 use glam::{DMat4, DVec3};
 use std::f64::consts::TAU;
 
-const LIMIT: usize = 96;
+const LIMIT: usize = 192;
 pub(super) const MAX_BYTES: usize = LIMIT * size_of::<Piece>();
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
@@ -20,11 +20,21 @@ pub enum Item {
     Cup,
     Ticket,
     Filter,
+    Can,
+    PizzaBox,
+    DogBag,
+    Leaflet,
+    Bottle,
+    Napkin,
 }
 impl Item {
-    pub const ALL: [Self; 5] = [Self::Sack, Self::Carton, Self::Cup, Self::Ticket, Self::Filter];
+    pub const COUNT: usize = 11;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Sack, Self::Carton, Self::Cup, Self::Ticket, Self::Filter, Self::Can,
+        Self::PizzaBox, Self::DogBag, Self::Leaflet, Self::Bottle, Self::Napkin,
+    ];
     pub fn radius(self) -> f64 {
-        [0.245, 0.30, 0.09, 0.082, 0.022][self as usize]
+        [0.245, 0.30, 0.09, 0.082, 0.022, 0.075, 0.265, 0.06, 0.13, 0.15, 0.045][self as usize]
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +43,16 @@ pub struct Piece {
     pub matrix: [f32; 16],
 }
 
+/// Something people stand at: a piece of furniture, or the pavement beside a tram.
+struct Place {
+    x: f64,
+    y: f64,
+    floor: Option<f64>,
+    angle: f64,
+    kind: Option<Kind>,
+    /// Along the standing tram, and how far to its right the pavement begins.
+    stop: Option<[f64; 3]>,
+}
 // Fit a plane using the actual terrain. Check the edges too, since the centre
 // alone would admit a cup straddling a kerb, or a box protruding into traffic.
 fn pose(
@@ -86,11 +106,20 @@ pub(super) fn prepare(
         .then(|| world.ground(x, y))
         .filter(|h| h.is_finite())
     };
-    for p in spots {
+    let stops = world.tiles[0].metadata.native_paint.iter().flat_map(|p| &p.stops);
+    let places = spots
+        .iter()
+        .map(|p| Place { x: p.x, y: p.y, floor: Some(p.z), angle: p.angle, kind: Some(p.kind), stop: None })
+        .chain(stops.map(|s| Place { x: s.x, y: s.y, floor: None, angle: s.ang, kind: None, stop: Some([s.from, s.to.min(s.from + 22.), s.far]) }));
+    for p in places {
         let chance = match p.kind {
-            Kind::Plastic | Kind::Paper => 0.55,
-            Kind::Bin => 0.46,
-            Kind::Bench => 0.14,
+            Some(Kind::Plastic | Kind::Paper) => 0.55,
+            Some(Kind::Bin) => 0.62,
+            Some(Kind::Bench) => 0.3,
+            Some(Kind::Glass | Kind::ClearGlass) => 0.5,
+            Some(Kind::TicketMachine | Kind::TouchTicketMachine | Kind::ParkingMachine) => 0.45,
+            Some(Kind::DogBags) => 0.4,
+            None => 0.85,
             _ => continue,
         };
         if pieces.len() == LIMIT {
@@ -122,7 +151,7 @@ pub(super) fn prepare(
             let Some(matrix) = pose(x, y, p.angle + turn, radius, &sample) else {
                 return Ok(false);
             };
-            if (f64::from(matrix[13]) - p.z).abs() > 0.18 {
+            if p.floor.is_some_and(|z| (f64::from(matrix[13]) - z).abs() > 0.18) {
                 return Ok(false);
             }
             if pieces.len() == pieces.capacity() {
@@ -132,8 +161,8 @@ pub(super) fn prepare(
             Ok(true)
         };
         let side = if r.next_unit() < 0.5 { 1. } else { -1. };
-        if matches!(p.kind, Kind::Paper | Kind::Plastic) {
-            let item = if p.kind == Kind::Paper {
+        if matches!(p.kind, Some(Kind::Paper | Kind::Plastic)) {
+            let item = if p.kind == Some(Kind::Paper) {
                 Item::Carton
             } else {
                 Item::Sack
@@ -145,26 +174,58 @@ pub(super) fn prepare(
                     break;
                 }
             }
-        } else {
-            let u = side * if p.kind == Kind::Bin { 0.42 } else { 0.80 };
-            let v = 0.70 + r.next_unit() * 0.32;
-            let pick = r.next_unit();
-            if pick < 0.82 {
-                offer(
-                    if pick < 0.4 { Item::Cup } else { Item::Ticket },
-                    u,
-                    v,
-                    r.next_unit() * TAU,
-                )?;
+            continue;
+        }
+        if matches!(p.kind, Some(Kind::Glass | Kind::ClearGlass)) {
+            // Bottles that did not fit are left standing by the container.
+            for i in 0..1 + (r.next_unit() * 3.) as u8 {
+                offer(Item::Bottle, side * (0.9 + 0.33 * f64::from(i)), 0.25 + r.next_unit() * 0.6, r.next_unit() * TAU)?;
             }
-            for _ in 0..(r.next_unit() * 4.) as u8 {
-                offer(
-                    Item::Filter,
-                    u + r.next_unit() * 0.56 - 0.28,
-                    v + r.next_unit() * 0.38 - 0.19,
-                    r.next_unit() * TAU,
-                )?;
+            continue;
+        }
+        // What lies here: how likely, and how far out from the middle.
+        let (near, reach, table): (f64, f64, &[(Item, f64)]) = match p.kind {
+            Some(Kind::Bin) => (0.42, 0.55, &[
+                (Item::Cup, 0.3), (Item::Ticket, 0.2), (Item::Can, 0.24), (Item::Napkin, 0.36),
+                (Item::PizzaBox, 0.11), (Item::DogBag, 0.12), (Item::Bottle, 0.1),
+            ]),
+            Some(Kind::Bench) => (0.7, 0.5, &[
+                (Item::Can, 0.3), (Item::Cup, 0.25), (Item::Napkin, 0.3), (Item::Bottle, 0.2), (Item::PizzaBox, 0.05),
+            ]),
+            Some(Kind::DogBags) => (0.4, 0.9, &[(Item::DogBag, 0.9)]),
+            Some(_) => (0.5, 0.9, &[(Item::Ticket, 0.9), (Item::Ticket, 0.45), (Item::Leaflet, 0.2)]),
+            // A stop: people wait, finish a cigarette and board.
+            None => (0.6, 1., &[
+                (Item::Ticket, 0.7), (Item::Ticket, 0.5), (Item::Leaflet, 0.45), (Item::Cup, 0.35),
+                (Item::Can, 0.25), (Item::Napkin, 0.5), (Item::Ticket, 0.4),
+            ]),
+        };
+        for &(item, share) in table {
+            if r.next_unit() < share {
+                let (a, b) = (r.next_unit(), r.next_unit());
+                let (u, v) = match p.stop {
+                    Some([from, to, side]) => (-from - a * (to - from), side + 0.35 + b * 2.4),
+                    None => (side * (near + a * reach), (if p.kind == Some(Kind::Bin) { 0.3 } else { -0.2 }) + b * (0.5 + 0.5 * reach)),
+                };
+                offer(item, u, v, r.next_unit() * TAU)?;
             }
+        }
+        let ends = match p.kind {
+            Some(Kind::Bin | Kind::Bench) => 5.,
+            None => 9.,
+            _ => 2.,
+        };
+        let (u, v) = match p.stop {
+            Some([from, to, side]) => (-from - r.next_unit() * (to - from), side + 0.9 + r.next_unit()),
+            None => (side * near, 0.4 + r.next_unit() * 0.5),
+        };
+        for _ in 0..(r.next_unit() * ends) as u8 {
+            offer(
+                Item::Filter,
+                u + (r.next_unit() - 0.5) * (0.56 + 0.4 * reach),
+                v + (r.next_unit() - 0.5) * (0.38 + 0.4 * reach),
+                r.next_unit() * TAU,
+            )?;
         }
     }
     Ok(pieces)

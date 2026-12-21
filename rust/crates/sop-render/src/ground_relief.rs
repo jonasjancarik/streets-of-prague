@@ -10,7 +10,7 @@
 //! directory and per-slot boxes; one linear clamp sampler; one RGBA8 array
 //! of `sop_world::ground_relief::cues`, a layer per tile slot), prepared before any
 //! ground material at the host's page capacity. Every Source ground group 2
-//! (the ground hook, mapped water, tram bed) appends bindings 20..23. A tile's
+//! (the ground hook, mapped water, tram bed) appends bindings 20..22. A tile's
 //! layers are written once during its bounded page upload, published to the
 //! directory when its page becomes visible, and retired with the page. GPU
 //! recovery uploads again from the immutable CPU receipts the cache retains.
@@ -62,7 +62,7 @@ fn cue_extent(tile: f64) -> u32 {
 fn cue_bytes(side: u32, capacity: u32) -> u64 {
     u64::from(side) * u64::from(side) * 4 * u64::from(capacity)
 }
-pub(crate) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 4] {
+pub(crate) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
     [
         wgpu::BindGroupLayoutEntry {
             binding: BINDING_UNIFORM,
@@ -90,18 +90,28 @@ pub(crate) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 4] {
             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
             count: None,
         },
-        wgpu::BindGroupLayoutEntry {
-            binding: BINDING_CUES,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2Array,
-                multisampled: false,
-            },
-            count: None,
-        },
     ]
 }
+/// Only the roads and pavements read the cues. The tram and river groups, and
+/// the browser build with its sixteen images, go without.
+pub(crate) fn cue_layout_entry() -> Option<wgpu::BindGroupLayoutEntry> {
+    (!cfg!(target_arch = "wasm32")).then_some(wgpu::BindGroupLayoutEntry {
+        binding: BINDING_CUES,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    })
+}
+/// The cue lookup, or its plain answer for a group without the texture.
+pub(crate) fn cue_wgsl() -> &'static str {
+    if cfg!(target_arch = "wasm32") { PLAIN_CUES } else { CUES }
+}
+pub(crate) const CUES: &str = include_str!("../../../shaders/ground_cues.wgsl");
+pub(crate) const PLAIN_CUES: &str = "fn ground_cue(p:vec2<f32>)->vec4<f32>{return vec4(0.,1.,.5,1.);}\n";
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Counters {
     pub uploads: u64,
@@ -264,12 +274,14 @@ impl Atlas {
         slots.resize_with(capacity as usize, || None);
         Ok(Self { enabled, capacity, extent, grid, texture, view, cue_extent: cue_side, cues, cue_view, uniform, sampler, slots, expected: BTreeMap::new(), published: BTreeMap::new(), counters: Counters::default() })
     }
-    pub(crate) fn entries(&self) -> [wgpu::BindGroupEntry<'_>; 4] {
+    pub(crate) fn cue_entry(&self) -> Option<wgpu::BindGroupEntry<'_>> {
+        cue_layout_entry().map(|e| wgpu::BindGroupEntry { binding: e.binding, resource: wgpu::BindingResource::TextureView(&self.cue_view) })
+    }
+    pub(crate) fn entries(&self) -> [wgpu::BindGroupEntry<'_>; 3] {
         [
             wgpu::BindGroupEntry { binding: BINDING_UNIFORM, resource: self.uniform.as_entire_binding() },
             wgpu::BindGroupEntry { binding: BINDING_MAPS, resource: wgpu::BindingResource::TextureView(&self.view) },
             wgpu::BindGroupEntry { binding: BINDING_SAMPLER, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-            wgpu::BindGroupEntry { binding: BINDING_CUES, resource: wgpu::BindingResource::TextureView(&self.cue_view) },
         ]
     }
     pub(crate) fn gpu_bytes(&self) -> u64 {

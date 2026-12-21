@@ -52,21 +52,29 @@ fountain count second. The cast ribs and brass collar on each bollard
 share the existing street mesh and draw call. All three fixtures keep
 their original collision shapes and overhead models.
 
+## Dirt and wear on the ground
+
+`sop-world/src/ground_relief/cues.rs` bakes one RGBA texel per half metre for each tile: distance to the kerb (and which side), distance to a house wall, people or parked cars against trees, and distance to a lane centre. It takes 1 MB per tile and the renderer keeps it as another array beside the relief atlas. Tram, river and browser shaders go without it and get plain ground.
+
+`rust/shaders/street_grime.wgsl` turns the cues into marks, shared by asphalt, setts, mosaic, slabs and road paint:
+
+- asphalt has darker, smoother wheel paths, cracks (some filled with bitumen), crazing, and oil under parked cars
+- grit, leaves and moss gather at the kerb; damp and moss follow the foot of a wall; gum and spills lie where people wait
+- puddles prefer the gutter and the wheel paths
+- paint wears off where wheels cross it
+- pieces of mosaic are relaid in another tone, or filled with asphalt.
+
+Each mark fades out before it gets smaller than a pixel. From above only the broad tone, the mends and the wheel paths remain.
+
+Mends are geometry: `land_use/mends.rs` lays trenches, relaid lanes, pothole squares and a surveyor's spray marks in the street wear layer. The one spare value of its vertices holds a tone and the distance to the sawn edge.
+
+About half of the streets with setts have them in arcs, chosen by the laying angle of the street (`native_setts.wgsl`). The others have straight courses across the road.
+
 ## Pavement rubbish
 
-With street detail enabled, look for tied sacks and open cartons beside recycling
-containers, and dropped cups, tickets and cigarette ends near bins and benches.
-At Haštalská, look inside the carton for two uncapped bottles and a folded
-newspaper. They share the carton mesh, placement and visibility checks.
-The tile worker samples the pavement around each item and tilts it to match the
-slope. The seed comes from the furniture's original position, so knocking a bin
-over leaves the litter in place. These pieces are decorative and have no collision.
+Things people drop lie where they would drop them: cups, cans, napkins, cigarette ends and now and then a pizza box around bins; bottles beside glass containers; tickets and leaflets where people wait for a tram; tied bags near dog-bag posts. A sack or an open carton stands by some paper and plastic containers; at Haštalská, look inside the carton for two uncapped bottles and a folded newspaper. The tile worker tilts each piece to the slope. Knocking a bin over leaves the litter in place. The pieces are decorative and have no collision.
 
-The furniture renderer shares its vertex buffer and draws up to 64 pieces per
-view. The largest pieces disappear beyond 42 m, cups and tickets beyond 18 m,
-and cigarette ends beyond 8 m. Overhead views and deep snow hide the whole set.
-See `sop-world/src/native_bins/rubbish.rs` for placement and
-`sop-render/src/furniture_bins/rubbish.rs` for the meshes.
+A tile has at most 192 of them and a view draws at most 112. Sacks and cartons disappear beyond 42 metres, small pieces beyond 8 to 18. Overhead views and deep snow hide the whole set. See `sop-world/src/native_bins/rubbish.rs` for placement and `sop-render/src/furniture_bins/rubbish.rs` for the meshes.
 
 ## Vegetation
 

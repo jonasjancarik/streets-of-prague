@@ -10,13 +10,20 @@ const CUP_SIDES: usize = 14;
 const BOTTLE_SIDES: usize = 10;
 const CONTENTS: u32 = 2 * BOTTLE_SIDES as u32 * (2 * 11 + 1) + 12 + 2 * (2 + 3 * 5);
 // Triangles per kind. Keep these in Item::ALL order.
-const TRIANGLES: [u32; 5] = [
+const TRIANGLES: [u32; Item::COUNT] = [
     SIDES as u32 * (8 * 2 + 1),
     16 + 2 + 4 * 4 + 2 * 11 + CONTENTS,
     CUP_SIDES as u32 * (10 * 2 + 2),
     6 * 2 + 3 * 2,
     6 * (4 * 2 + 2),
+    CAN_SIDES as u32 * (8 * 2 + 2) + 2,
+    2 * 18,
+    7 * (4 * 2 + 1) + 4,
+    2 * 5 * 2 + 2 * 8,
+    BOTTLE_SIDES as u32 * (10 * 2 + 2),
+    6 * (3 * 2 + 2),
 ];
+const CAN_SIDES: usize = 10;
 pub(super) const BYTES: usize = {
     let mut total = 0;
     let mut i = 0;
@@ -243,6 +250,122 @@ impl Writer<'_> {
             );
         }
     }
+    /// An empty drink can somebody stepped on, with its opened tab end.
+    fn can(&mut self) {
+        self.tipped::<CAN_SIDES>(
+            &[
+                (-0.058, 0.021, 0x8d9193),
+                (-0.055, 0.026, 0xb9bdbf),
+                (-0.05, 0.0325, 0xc9cdce),
+                (-0.022, 0.032, 0x1f6b5c),
+                (-0.004, 0.0235, 0x1f6b5c),
+                (0.012, 0.0245, 0xe9e2cf),
+                (0.047, 0.0325, 0x1f6b5c),
+                (0.056, 0.027, 0xc9cdce),
+                (0.053, 0.0235, 0x777b7d),
+            ],
+            |x| 0.0332 - x * x * 1.4,
+        );
+        let x = 0.0536;
+        self.quad(0x15181a, [[x, 0.037, -0.008], [x, 0.049, -0.006], [x, 0.049, 0.006], [x, 0.037, 0.008]]);
+    }
+    /// A delivery box left half open, grease showing through the lid.
+    fn pizza_box(&mut self) {
+        let w = 0.165;
+        let tray = |y: f32| [[-w, y, -w], [w, y, -w], [w, y, w], [-w, y, w]];
+        self.strip(0xb99265, tray(0.), tray(0.038));
+        // Inside of the tray, seen under the lid.
+        self.quad(0x8a6a45, [[-w, 0.012, w], [w, 0.012, w], [w, 0.012, -w], [-w, 0.012, -w]]);
+        let (s, c) = 0.36f32.sin_cos();
+        // The lid turns on the back edge.
+        let lid = |u: f32, v: f32, lift: f32| [u, 0.038 + v * s + lift * c, -w + v * c - lift * s];
+        let long = 2. * w - 0.004;
+        let mut sheet = |colour, u0, v0, u1, v1, lift| {
+            self.quad(colour, [lid(u0, v1, lift), lid(u1, v1, lift), lid(u1, v0, lift), lid(u0, v0, lift)]);
+        };
+        sheet(0xeae2d2, -w, 0., w, long, 0.);
+        sheet(0xb3272b, -0.1, 0.1, 0.1, 0.112, 0.0008);
+        sheet(0xb3272b, -0.1, 0.205, 0.1, 0.217, 0.0008);
+        sheet(0x2f6a3f, -0.075, 0.125, 0.075, 0.19, 0.0008);
+        for i in 0..5 {
+            let x = -0.06 + 0.026 * i as f32;
+            sheet(0xf2ead8, x, 0.136, x + 0.013, 0.179, 0.0014);
+        }
+        sheet(0xc9ab7c, 0.03, 0.235, 0.085, 0.29, 0.0008);
+        // Underside and the front flap that no longer tucks in.
+        self.quad(0xc7a375, [lid(-w, 0., -0.001), lid(w, 0., -0.001), lid(w, long, -0.001), lid(-w, long, -0.001)]);
+        let flap = |u: f32, d: f32| {
+            let [x, y, z] = lid(u, long, 0.);
+            [x, y - d, z + d * 0.25]
+        };
+        self.quad(0xe2d8c5, [flap(-w, 0.036), flap(w, 0.036), flap(w, 0.), flap(-w, 0.)]);
+        self.quad(0xc7a375, [flap(-w, 0.), flap(w, 0.), flap(w, 0.036), flap(-w, 0.036)]);
+    }
+    /// Tied off by its own handles.
+    fn dog_bag(&mut self) {
+        let ring = |y: f32, r: f32| {
+            std::array::from_fn::<_, 7, _>(|i| {
+                let (s, c) = (TAU * i as f32 / 7.).sin_cos();
+                let r = r * (1. + 0.13 * ((i * 3 % 7) as f32 / 3. - 1.));
+                [r * c * 1.15, y, r * s]
+            })
+        };
+        let mut last = ring(0., 0.024);
+        for (y, r, colour) in [(0.012, 0.035, 0x1d2420), (0.028, 0.033, 0x262e29), (0.041, 0.013, 0x1a201d), (0.047, 0.007, 0x2b342e)] {
+            let next = ring(y, r);
+            self.strip(colour, last, next);
+            last = next;
+        }
+        for i in 0..7 {
+            self.triangle(0x2b342e, last[(i + 1) % 7], last[i], [0., 0.05, 0.]);
+        }
+        for side in [-1f32, 1.] {
+            let [a, b, c] = [[0., 0.045, 0.005 * side], [side * 0.034, 0.068, 0.012], [side * 0.03, 0.058, -0.012]];
+            self.triangle(0x2f3932, a, b, c);
+            self.triangle(0x2f3932, a, c, b);
+        }
+    }
+    /// A leaflet that has curled in the damp: headline, picture, small print.
+    fn leaflet(&mut self) {
+        let height = |x: f32| 0.003 + 0.9 * (x + 0.02).max(0.).powi(2) + 0.5 * (-x - 0.06).max(0.).powi(2) * 4.;
+        let xs = [-0.105f32, -0.065, -0.02, 0.03, 0.07, 0.105];
+        for i in 0..5 {
+            let (a, b) = (xs[i], xs[i + 1]);
+            let face = [[a, height(a), -0.07], [a, height(a), 0.07], [b, height(b), 0.07], [b, height(b), -0.07]];
+            self.quad([0xe8b63a, 0xe8b63a, 0xece6d8, 0xece6d8, 0xe4decf][i], face);
+            let [p, q, r, s] = face;
+            self.quad(0xb9b4a6, [s, r, q, p]);
+        }
+        let mut print = |x0: f32, x1: f32, z0: f32, z1: f32, colour| {
+            let y = |x| height(x) + 0.0008;
+            self.quad(colour, [[x0, y(x0), z0], [x0, y(x0), z1], [x1, y(x1), z1], [x1, y(x1), z0]]);
+        };
+        print(-0.098, -0.07, -0.058, 0.03, 0x8f2430);
+        print(-0.06, -0.026, -0.058, 0.058, 0x2f5a7c);
+        for i in 0..6 {
+            let x = -0.012 + 0.0068 * i as f32;
+            print(x, x + 0.0028, -0.058, if i % 3 == 2 { 0.01 } else { 0.05 }, 0x5f5a50);
+        }
+    }
+    /// A paper napkin screwed up and dropped.
+    fn napkin(&mut self) {
+        let ring = |row: usize, y: f32, r: f32| {
+            std::array::from_fn::<_, 6, _>(|i| {
+                let k = ((i * 37 + row * 53) % 11) as f32 / 10.;
+                let (s, c) = (TAU * (i as f32 + 0.3 * row as f32) / 6.).sin_cos();
+                let r = r * (0.72 + 0.5 * k);
+                [r * c * 1.2, (y + (k - 0.5) * 0.008).max(0.), r * s]
+            })
+        };
+        let rings = [ring(0, 0.001, 0.016), ring(1, 0.01, 0.027), ring(2, 0.023, 0.024), ring(3, 0.032, 0.01)];
+        for (k, colour) in [0xd3cec2, 0xe9e5da, 0xf1eee6].into_iter().enumerate() {
+            self.strip(colour, rings[k], rings[k + 1]);
+        }
+        for i in 0..6 {
+            self.triangle(0xdedacd, rings[3][(i + 1) % 6], rings[3][i], [0.002, 0.034, 0.001]);
+            self.triangle(0xb8b3a6, rings[0][i], rings[0][(i + 1) % 6], [0., 0., 0.]);
+        }
+    }
     fn tipped<const N: usize>(&mut self, profile: &[(f32, f32, u32)], height: impl Fn(f32) -> f32) {
         let ring = |x: f32, radius: f32| {
             std::array::from_fn::<_, N, _>(|i| {
@@ -302,6 +425,33 @@ pub(super) fn append(bytes: &mut Vec<u8>) {
         ],
         |_| 0.004,
     );
+    w.can();
+    w.pizza_box();
+    w.dog_bag();
+    w.leaflet();
+    // An empty beer bottle on its side.
+    w.tipped::<BOTTLE_SIDES>(
+        &[
+            (-0.118, 0.026, 0x3b2412),
+            (-0.114, 0.0325, 0x4a2c14),
+            (-0.075, 0.033, 0x4a2c14),
+            (-0.02, 0.0332, 0xe7dfc6),
+            (-0.012, 0.0332, 0x2d5b3a),
+            (0.028, 0.0325, 0x4a2c14),
+            (0.068, 0.0165, 0x4a2c14),
+            (0.106, 0.0135, 0x4a2c14),
+            (0.114, 0.0145, 0x5a3617),
+            (0.119, 0.0125, 0x5a3617),
+            (0.112, 0.0095, 0x140c07),
+        ],
+        |x| if x < 0.028 { 0.0335 } else { 0.0335 - (x - 0.028) * 0.19 },
+    );
+    w.napkin();
+}
+/// Material slots after the shelter lightbox (43). The fittings took 49 and 50.
+fn slot(item: Item) -> f32 {
+    let i = item as usize as f32;
+    if i < 5. { 44. + i } else { 46. + i }
 }
 
 fn visible(p: &Piece, eye: Vec3, clip: Mat4) -> bool {
@@ -309,7 +459,9 @@ fn visible(p: &Piece, eye: Vec3, clip: Mat4) -> bool {
     let r = p.item.radius() as f32;
     let reach = match p.item {
         Item::Sack | Item::Carton => 42.,
-        Item::Cup | Item::Ticket => 18.,
+        Item::PizzaBox => 34.,
+        Item::Cup | Item::Ticket | Item::Can | Item::Leaflet | Item::Bottle | Item::DogBag => 18.,
+        Item::Napkin => 14.,
         Item::Filter => 8.,
     };
     m.w_axis.truncate().distance_squared(eye) < reach * reach
@@ -320,7 +472,7 @@ impl Frame {
     pub(super) fn prepare_rubbish(&mut self, camera: &crate::CameraUniform, status: &mut Status) {
         let clip = Mat4::from_cols_array_2d(&camera.view_projection);
         let eye = Vec3::from_slice(&camera.eye);
-        let limit = (self.paving.len() + 64).min(paving::CAPACITY);
+        let limit = (self.paving.len() + 112).min(paving::CAPACITY);
         for item in Item::ALL {
             for pin in &self.next_pins {
                 for p in pin.receipt.rubbish() {
@@ -331,8 +483,7 @@ impl Frame {
                         continue;
                     }
                     let mut m = p.matrix;
-                    // Material slots after the shelter lightbox (43).
-                    m[3] = 44. + item as usize as f32;
+                    m[3] = slot(item);
                     self.paving.push(m);
                     status.rubbish_visible[item as usize] += 1;
                     status.street_visible += 1;

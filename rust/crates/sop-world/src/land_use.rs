@@ -14,6 +14,8 @@ mod shade;
 mod wood;
 #[cfg(not(target_arch="wasm32"))]
 mod wear;
+#[cfg(not(target_arch="wasm32"))]
+mod mends;
 use std::{
     collections::{BTreeMap, HashMap},
     mem::size_of,

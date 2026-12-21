@@ -146,7 +146,6 @@ impl GpuPair {
                 relief[0].clone(),
                 relief[1].clone(),
                 relief[2].clone(),
-                relief[3].clone(),
             ],
         });
         let base = GpuPart {
