@@ -752,3 +752,13 @@ an original illustration inspired by the subject of the sgraffito.
 The step heights follow the game's terrain. The pulpit, bell and rear
 walls are approximations. Rebuild with
 `uv run --project pipeline python assets/city-landmarks/petrin_calvary.py`.
+
+## Goods in shop windows
+
+`public/shop-goods/` is modelled in code by `assets/shop-goods/` (`kit.py` holds the tools
+and the file format, one script per trade). Labels, menus, packaging and some flat surface
+pictures (wood, crusts, peel, leaves) were generated for the game with
+`scripts/generate-art.mjs` from `assets/shop-goods/art-prompts.json`; every name on them
+is invented. `assets/shop-goods/art/` holds the shrunk pictures that the models are baked
+from. No scans or photographs from elsewhere are used. Rebuild a trade with
+`blender -b --factory-startup --python-exit-code 1 -P assets/shop-goods/bistro.py`.
