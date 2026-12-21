@@ -46,7 +46,7 @@ def sticker(m, slot, place, w=0.13, tilt=0.0):
     m.sheet(slot, *q, colour=0xE9E5DA)
 
 
-BRONZE, BRONZE_LIGHT, SEAM = 0x35302B, 0x4A433C, 0x070707
+BRONZE, BRONZE_LIGHT, SEAM = 0x4B463F, 0x5D574E, 0x070707
 
 
 def louvres(m, x0, x1, y0, y1, z, n, colour):
@@ -112,7 +112,7 @@ def citylight(m, far=False):
         m.box((-w, 2.44, -d), (w, h, d), BRONZE, METAL, 0.5)
         light_case(m, 0, 0.6, 2.44, d, True)
         return
-    m.box((-0.74, 0, -0.14), (0.74, 0.012, 0.14), 0x3E3B37, RUSTY, 0.8, bevel=0.003)
+    m.box((-0.74, 0, -0.14), (0.74, 0.012, 0.14), 0x55524C, RUSTY, 0.62, bevel=0.003)
     for x in (-0.69, 0.69):  # uprights are half-round extrusions with a cap
         m.move((x, 0, 0))
         m.lathe([(0.0, 0.012), (0.052, 0.012), (0.052, h), (0.047, h + 0.008), (0, h + 0.012)], BRONZE, 14, METAL, 0.4)
@@ -159,7 +159,6 @@ def lamp_panel(m, far=False):
         m.move()
         for z in (-0.031, 0.031):
             screw(m, 0.15, y, z, 1 if z > 0 else -1, 0.009)
-    m.tube([(0.09, y0 + 0.5, 0.0), (0.13, y0 + 0.56, 0.03), (0.17, y0 + 0.5, 0.02), (0.2, y0 + 0.44, 0.0)], 0.009, 0x141414, 6, PLASTIC, 0.7)
 
 
 def digital(m, far=False):
