@@ -798,7 +798,54 @@ impl R2Movers {
 
 #[path="native_parking_queries.rs"]
 pub(crate) mod parked_queries;
+// A ground fit is independent of the view, lights, paint and wheel clocks.
+// Never reuse physical readback, a retained held pose, or a changing roll/lift.
+// Compare exact bits so even a change across a tile or deck boundary refits.
+#[derive(Clone, Copy, PartialEq)]
+struct GroundFitKey {
+    revision: (u32, u64),
+    id: CityActorId,
+    geometry: [u64; 7],
+    level: Option<i32>,
+    grounded: bool,
+}
+impl GroundFitKey {
+    fn new(v: &CityVehicle, revision: Option<(u32, u64)>) -> Option<Self> {
+        let revision = revision?;
+        let c = &v.car;
+        if c.physical.is_some() || c.external_motion.is_some() || c.rollover().is_some()
+            || c.two_wheel().is_some_and(|bike| bike.tipped.is_some()) {
+            return None;
+        }
+        let shape = c.dimensions();
+        Some(Self {
+            revision, id: v.id(), level: v.support.level, grounded: v.support.grounded,
+            geometry: [c.x, c.y, c.h, c.lean(), shape.width, shape.length, v.support.height?].map(f64::to_bits),
+        })
+    }
+}
+type GroundFit = Option<(GroundFitKey, Transform)>;
+
+// Only the terrain survey is reusable. The actual rider, wheels, doors,
+// service roles and draw eligibility are sampled at their usual clocks.
+fn picture_transform(
+    fit: &mut GroundFit, revision: Option<(u32, u64)>, hits: &mut u64,
+    v: &CityVehicle, world: &impl Ground,
+) -> Result<Transform, presentation::ExtractError> {
+    let key = GroundFitKey::new(v, revision);
+    if let Some((old, transform)) = *fit && Some(old) == key {
+        *hits += 1;
+        return Ok(transform);
+    }
+    let transform = presentation::car_transform(&v.car, &v.support, world)?;
+    *fit = key.map(|k| (k, transform));
+    Ok(transform)
+}
+
 pub struct NativeTraffic {
+    ground_fits: Vec<GroundFit>,
+    picture_revision: Option<(u32, u64)>,
+    pub(crate) reused_ground_fits: u64,
     parking_sources:Vec<std::sync::Arc<parked_queries::Bank>>,
     parking_frozen:Vec<parked_queries::Frame>,
     _parking_frame_memory:sop_core::network::GraphMemory,
@@ -919,7 +966,8 @@ impl NativeTraffic {
         {
             return Err(NetworkError::Limit("native traffic limits"));
         }
-        let paint_slot_memory=graph.budget().reserve_memory(2048*(std::mem::size_of::<(CityActorId,usize)>()+1)+64+std::mem::size_of::<std::collections::HashMap<CityActorId,usize>>())?;
+        let paint_slot_memory=graph.budget().reserve_memory(
+            limits.agents * std::mem::size_of::<GroundFit>() + 2048*(std::mem::size_of::<(CityActorId,usize)>()+1)+64+std::mem::size_of::<std::collections::HashMap<CityActorId,usize>>())?;
         let mut paint_slots=std::collections::HashMap::new();paint_slots.try_reserve(1024).map_err(|_|NetworkError::Limit("Traffic full-ID picture slots"))?;if paint_slots.capacity()>2048{return Err(NetworkError::Limit("Traffic picture slot invoice"));}
         let r2_movers=R2Movers::new(graph)?;
         let query=QueryMarks::new(graph.budget())?;
@@ -959,6 +1007,9 @@ impl NativeTraffic {
             },
         )?;
         Ok(Self {
+            ground_fits: vec![None; limits.agents],
+            picture_revision: None,
+            reused_ground_fits: 0,
             parking_sources,parking_frozen,_parking_frame_memory:parking_frame_memory,
             refuse_birth: None,
             police_birth:None,
@@ -2335,7 +2386,7 @@ impl NativeTraffic {
     fn extract_picture(&mut self, world: &impl Ground, staged:bool) -> Result<(), NetworkError> {
         let mut cursor=0;
         if !staged { self.begin_picture(self.traffic.agents().len())?; }
-        for a in self.traffic.agents() {
+        for (index, a) in self.traffic.agents().iter().enumerate() {
             let v = a.vehicle();
             let c = &v.car;
             let height = v
@@ -2368,6 +2419,12 @@ impl NativeTraffic {
                     .filter(|(id, _, _)| *id == v.id())
                     .map(|(_, _, pose)| pose)
                     .ok_or(NetworkError::Invalid("held traffic transform unavailable"))?
+            } else if staged {
+                // Four-wheelers used the staged packet above. Lean may have
+                // changed since preflight for a two-wheeler, so recheck its key.
+                picture_transform(&mut self.ground_fits[index], self.picture_revision,
+                    &mut self.reused_ground_fits, v, world)
+                    .map_err(|_| NetworkError::Invalid("native traffic body transform"))?
             } else {
                 presentation::car_transform(c, &v.support, world)
                     .map_err(|_| NetworkError::Invalid("native traffic body transform"))?
@@ -2394,6 +2451,34 @@ impl NativeTraffic {
         let result = self.extract(world);
         self.latch(result)
     }
+    // Only the live host can attest to the whole support generation. Other
+    // callers (including staging worlds) always use the supplied Ground.
+    pub(crate) fn with_picture_ground<T>(&mut self, revision: Option<(u32, u64)>,
+        f: impl FnOnce(&mut Self) -> T) -> T {
+        let prior = std::mem::replace(&mut self.picture_revision, revision);
+        let result = f(self);
+        self.picture_revision = prior;
+        result
+    }
+
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn picture_ground(&self) -> Option<(u32, u64)> {
+        self.picture_revision
+    }
+
+    // Traffic fills the front of the prepaid fit bank. Loose bodies use
+    // its tail in reverse order, independent of changes in traffic count.
+    // A reduced-capacity bank simply surveys any overflow as before.
+    pub(crate) fn loose_picture_transform(
+        &mut self, index: usize, v: &CityVehicle, world: &impl Ground,
+    ) -> Result<Transform, presentation::ExtractError> {
+        let spare = &mut self.ground_fits[self.traffic.agents().len()..];
+        let Some(fit) = spare.iter_mut().rev().nth(index) else {
+            return presentation::car_transform(&v.car, &v.support, world);
+        };
+        picture_transform(fit, self.picture_revision, &mut self.reused_ground_fits, v, world)
+    }
+
     /// Presentation-only preflight. False means precisely an unavailable
     /// car_transform support query, never a gameplay hold or invalid body.
     /// Scan all agents so an unavailable one cannot hide an invalid peer.
@@ -2408,7 +2493,7 @@ impl NativeTraffic {
             // after missing support to expose failures on later actors.
             self.begin_picture(self.traffic.agents().len())?;
             let mut ready = true;
-            for a in self.traffic.agents() {
+            for (fit, a) in self.ground_fits.iter_mut().zip(self.traffic.agents()) {
                 let v = a.vehicle();
                 let c = &v.car;
                 let height = v.support.height.filter(|h|h.is_finite())
@@ -2418,7 +2503,7 @@ impl NativeTraffic {
                 let transform = if held(&self.held_mask, v.id()) && !self.refuse_birth.as_ref().is_some_and(|birth| birth.id == v.id()) && !self.police_birth.as_ref().is_some_and(|birth|birth.id==v.id()) {
                     cached.ok_or(NetworkError::Invalid("held traffic transform unavailable"))?.2
                 } else {
-                    match presentation::car_transform(c, &v.support, world) {
+                    match picture_transform(fit, self.picture_revision, &mut self.reused_ground_fits, v, world) {
                         Ok(t) => t,
                         Err(presentation::ExtractError::Unready) => { ready=false; continue; }
                         Err(_) => return Err(NetworkError::Invalid("native traffic body transform")),
@@ -2912,6 +2997,52 @@ mod presentation_tests {
     }
 
     #[test]
+    fn loose_ground_fit_tail_respects_capacity_identity_support_and_revision() {
+        let graph = DriveGraph::default();
+        let ids = CityIds::new(graph.budget(), 32).unwrap();
+        let mut traffic = NativeTraffic::new(&graph, ids.clone(), Limits {
+            agents: 1, ..Default::default()
+        }).unwrap();
+        let world = GroundProbe::default();
+        let bike = || {
+            let mut support = sop_core::support::Support::default();
+            support.track(&world, 20., 0.);
+            CityVehicle::from_restored_cycle(
+                graph.budget(), &ids,
+                Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, 20., 0., 0.).unwrap(),
+                support, "#aabbcc",
+            ).unwrap()
+        };
+        let mut first = bike();
+        let second = bike();
+        let stamp = Some((4, 1));
+        let bytes = traffic.scratch_bytes();
+        traffic.with_picture_ground(stamp, |t| {
+            t.loose_picture_transform(0, &first, &world).unwrap();
+            let samples = world.samples.get();
+            t.loose_picture_transform(0, &first, &world).unwrap();
+            assert_eq!(world.samples.get(), samples);
+            // Overflow still surveys the body and cannot displace the fit.
+            t.loose_picture_transform(1, &second, &world).unwrap();
+            assert_eq!(world.samples.get(), samples + 4);
+            t.loose_picture_transform(0, &first, &world).unwrap();
+            first.support.grounded = !first.support.grounded;
+            t.loose_picture_transform(0, &first, &world).unwrap();
+            first.support.grounded = !first.support.grounded;
+            t.loose_picture_transform(0, &first, &world).unwrap();
+            t.loose_picture_transform(0, &second, &world).unwrap();
+            assert_eq!(t.reused_ground_fits, 2);
+        });
+        let missing = GroundProbe { missing: true, ..Default::default() };
+        for revision in [None, Some((4, 2)), Some((5, 1))] {
+            assert!(matches!(traffic.with_picture_ground(revision, |t|
+                t.loose_picture_transform(0, &second, &missing)),
+                Err(presentation::ExtractError::Unready)));
+        }
+        assert_eq!(traffic.scratch_bytes(), bytes);
+    }
+
+    #[test]
     fn picture_wait_keeps_last_frame_then_publishes_one_support_sample_set() {
         let fixture: serde_json::Value =
             serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
@@ -2960,6 +3091,13 @@ mod presentation_tests {
             assert_ne!(picture, initial);
             traffic.refresh_poses(&slope).unwrap();
             assert_eq!(slope.samples.get(), calls * 2);
+            for (generation, multiple) in [(1, 3), (1, 3), (2, 4)] {
+                assert!(traffic.with_picture_ground(Some((4, generation)), |t| t.presentation_ready(&slope)).unwrap());
+                traffic.publish_ready_poses(&slope).unwrap();
+                assert_eq!(slope.samples.get(), calls * multiple);
+            }
+            assert_eq!(traffic.reused_ground_fits, 1);
+            assert!(!traffic.with_picture_ground(Some((5, 2)), |t| t.presentation_ready(&missing)).unwrap());
             assert_eq!(picture, serde_json::to_value(traffic.poses()).unwrap());
         }
     }

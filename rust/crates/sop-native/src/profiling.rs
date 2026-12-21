@@ -77,6 +77,7 @@ impl sop_world::AssetSource for TrackedAssets {
 #[derive(Default, Serialize)]
 pub struct Frame {
     pub frame: u64,
+    pub reused_ground_fits: u64,
     pub at_ms: f64,
     pub phase: String,
     pub interval_valid: bool,

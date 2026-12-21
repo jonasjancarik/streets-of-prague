@@ -885,6 +885,59 @@ fn pavement_departure_moves_the_same_lease_without_a_stale_wheel_picture() {
 }
 
 #[test]
+fn loose_cycle_ground_fit_spans_tick_and_redraw_but_rechecks_lean() {
+    use sop_core::{network::GraphBudget, support::Support, traffic::CityVehicle, two_wheel::Kind};
+    let graph = DriveGraph::default();
+    let ids = CityIds::new(graph.budget(), 32).unwrap();
+    let mut support = Support::default();
+    support.track(&Flat, 20., 0.);
+    let bike = CityVehicle::from_restored_cycle(
+        graph.budget(), &ids, Car::from_two_wheel(Kind::Bike, 20., 0., 0.).unwrap(),
+        support, "#aabbcc",
+    ).unwrap();
+    let id = bike.id();
+    let mut motion = NativeMotion::with_graph(
+        Default::default(), &GraphBudget::new(Default::default()),
+    ).unwrap();
+    let transfer = motion.reserve_control_return(bike).unwrap();
+    motion.return_controlled(transfer).unwrap();
+    let mut bridge = NativeMotionBridge::new(&GraphBudget::new(Default::default())).unwrap();
+    let mut traffic = NativeTraffic::new(&graph, ids, Default::default()).unwrap();
+    let mut contacts = native_motion_bridge::cycles::NativeCycleContacts::new(graph.budget()).unwrap();
+    let mut game = Game::default();
+    game.refresh_support(&Flat);
+    let survey = Survey(Default::default());
+    let revision = Some((1, 2));
+    traffic.with_picture_ground(revision, |t| {
+        bridge.publish_city_picture(&motion, t, &mut game, &survey, Some(&mut contacts))
+    }).unwrap();
+    assert_eq!(traffic.reused_ground_fits, 1);
+    let host_queries = survey.0.get() - 4;
+    for drawn in [false, true] {
+        let before = survey.0.get();
+        let hits = traffic.reused_ground_fits;
+        let ready = traffic.with_picture_ground(revision, |t| {
+            bridge.stage_picture(&motion, t, &game, &survey)
+        }).unwrap().unwrap();
+        assert_eq!(traffic.reused_ground_fits, hits + 1);
+        assert_eq!(traffic.picture_ground(), None);
+        bridge.prepare_cycle_frame(
+            ready, &mut motion, &mut traffic, &mut game, &survey, &mut contacts,
+            || Ok(Some(1. / 60.)), &|_| drawn, &|_| false,
+        ).unwrap();
+        // The offscreen bike did not lean. Its first visible clock advances
+        // the kickstand lean and must get exactly one new four-height survey.
+        assert_eq!(survey.0.get() - before, host_queries + if drawn { 4 } else { 0 });
+        assert_eq!(traffic.reused_ground_fits, hits + if drawn { 1 } else { 2 });
+        assert_eq!(traffic.picture_ground(), None);
+        let bike = motion.vehicle(id).unwrap();
+        let fresh = sop_core::presentation::car_transform(&bike.car, &bike.support, &Flat).unwrap();
+        assert_eq!(bridge.loose_cycle_poses()[0].transform.render_matrix_f64(),
+            fresh.render_matrix_f64());
+    }
+}
+
+#[test]
 fn actual_loose_door_clock_refreshes_same_id_picture_and_owned_handoff() {
     loose_sedan_picture(false);
 }

@@ -6266,7 +6266,8 @@ impl App {
         }
         // A missing picture is retried by stage_picture on refresh. The
         // population and contact phases above have already completed.
-        bridge.publish_city_picture(motion, traffic, &mut bodies, &world, self.cycle_contacts.as_mut())
+        traffic.with_picture_ground(Some((self.scene_epoch, stream.joined())), |traffic|
+            bridge.publish_city_picture(motion, traffic, &mut bodies, &world, self.cycle_contacts.as_mut()))
             .map_err(|e| anyhow::anyhow!("native city presentation: {e:?}"))?;
         if let Some((view, crowd)) = self.crowd_visuals.as_mut().zip(self.city_crowd.as_ref()) {
             let umbrella=native_umbrellas::rig_target(crowd,view,self.progress.weather.conditions().rain,&self.weather.borrow(),bodies.game().view!=View::Overhead)?;
@@ -10317,7 +10318,9 @@ impl App {
         if let Some((motion, bridge)) = &mut self.city_motion {
             let bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
             if let Some(traffic) = &mut self.city_traffic {
-                match bridge.stage_picture(motion, traffic, &bodies, &world) {
+                let revision = self.streaming.as_ref().map(|s| (self.scene_epoch, s.joined()));
+                match traffic.with_picture_ground(revision, |traffic|
+                    bridge.stage_picture(motion, traffic, &bodies, &world)) {
                     Ok(Some(ready)) => staged_picture = Some(ready),
                     Ok(None) => {
                         // Crossing town (e.g. hospital recovery) can evict ground
@@ -14609,6 +14612,7 @@ impl ApplicationHandler<Event> for App {
                             #[cfg(feature="rapier-physics")]
                             {
                                 sample.physics_step = self.physics.scripted_sequence();
+                                sample.reused_ground_fits = self.city_traffic.as_ref().map_or(0, |t| t.reused_ground_fits);
                                 sample.consumer_wait = self.physics.consumer_wait_reason(self.r2_prefix.is_some() || self.city_continuation.is_some());
                             }
                             if self.options.trams || self.options.buses || self.options.funiculars || self.options.ferries {

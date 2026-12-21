@@ -55,6 +55,7 @@ pub enum PresentationReadiness {
 pub(crate) struct ReadyPicture {
     agents: usize,
     loose: usize,
+    ground: Option<(u32, u64)>,
 }
 
 impl native_motion::FireTrafficAccess for NativeTraffic {
@@ -1238,7 +1239,7 @@ impl NativeMotionBridge {
                 let transform = if v.held() {
                     v.retained_transform().ok_or(Error::Pose)?
                 } else {
-                    match presentation::car_transform(&vehicle.car, &vehicle.support, world) {
+                    match traffic.loose_picture_transform(index, vehicle, world) {
                         Ok(p) => p,
                         Err(presentation::ExtractError::Unready) => {
                             ready = false;
@@ -1328,6 +1329,9 @@ impl NativeMotionBridge {
                 }
                 let transform = if v.held() {
                     v.retained_transform().ok_or(Error::Pose)?
+                } else if staged {
+                    traffic.loose_picture_transform(loose_index, vehicle, world)
+                        .map_err(|_| Error::Pose)?
                 } else {
                     presentation::car_transform(c, &vehicle.support, world)
                         .map_err(|_| Error::Pose)?
@@ -1531,6 +1535,7 @@ impl NativeMotionBridge {
             == PresentationReadiness::Ready).then(|| ReadyPicture {
                 agents: traffic.agents().len(),
                 loose: motion.loose().len(),
+                ground: traffic.picture_ground(),
             }))
     }
 
@@ -1557,7 +1562,12 @@ impl NativeMotionBridge {
         let Some(dt) = clock()? else { return Ok(None) };
         self.advance_cycle_picture(traffic, motion, dt, owns, drawn)
             .map_err(|e| anyhow::anyhow!("cycle render clock: {e:?}"))?;
-        self.refresh_ready_poses(motion, traffic, host, world)
+        // The single-use admission spans the same immutable Ground as its
+        // preflight. Re-evaluate the exact key after the rider clock, using
+        // a newer explicit host revision in preference to the admitted one.
+        let revision = traffic.picture_ground().or(ready.ground);
+        traffic.with_picture_ground(revision, |traffic|
+            self.refresh_ready_poses(motion, traffic, host, world))
             .map_err(|e| anyhow::anyhow!("cycle pre-claim poses: {e:?}"))?;
         self.latch(state.refresh_poses().map_err(Error::Cycle))
             .map_err(|e| anyhow::anyhow!("cycle contacts: {e:?}"))?;
