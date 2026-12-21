@@ -4,6 +4,39 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R59 December rail coverage, 21 December
+
+The first off-route R58 drive found a real geometry limit. Keep
+r2-check/reuse58on/result.json, last.json, trace.json and r58-rail.log.
+At step 4086 the scripted check reported a failed rail projection.
+The last snapshot has one pending rail worker. Of the unfinished
+tiles, 59_56 had all its ground dependencies loaded. Rebuilding with
+SOP_NATIVE_TRAM_ERROR pointing to that snapshot and SOP_ACTUAL_PRAHA
+pointing to the December survey reproduced the convex cell point
+failure at face 257 after 3,185,462 work units. The offline receipt
+charged 5,187,812 bytes versus 5,187,804 live. The first test driver also
+requested a nonexistent Trambed. The regression checks its absence and
+the actual 724 Rail triangles before running sliced projection.
+
+The shared Rust overlay now divides large convex fans across an existing
+diagonal between clips. Both pieces retain the same winner, weights,
+triangle order and coordinates. Keep the 16-corner scratch buffer,
+512-cell queue, area safeguards and existing projection work and memory
+budgets. A full queue rejects the split before either half is appended.
+The additional work is charged. No change to physical or source geometry.
+
+The December fixture passed with 4,185,175 work units and 147,290 bytes
+reported for sliced Rail (r59-rail.log). Related release tests passed
+92 with 28 ignored (r59-world.log). These include the fan equivalence
+and queue limit check and CPU credit test on retired payloads.
+
+R59 live59.mjs started at the footway near -2388.68,1064.12 on DX12,
+scripted, muted, 960 by 640. rail59off/verified.json records 59_56
+ready and uploaded with 59_57 and 60_56, zero rail errors, live R2
+physics, 60 steps and zero required tiles missing. No browser replay
+or visual comparison of this location yet. play.cmd is local and needs
+the R8 and R11 sibling assets.
+
 ## R57 fixed-input control, 21 December
 
 Two R56 runs with private placement, driving floor reuse and parking
