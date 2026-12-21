@@ -212,6 +212,17 @@ while the 60 Hz peer continued north. Do not rank failed full routes.
 Under changing host pressure a separate camera-image wait lasted 36 s
 near (-2125, 2774) and an unfunded collision job waited 26 s near departure.
 
+With the same 4 GiB cap in `oneD15` / `oneID15`, the station drive ran
+at 139.6 / 139.4 FPS. The middle of the drive showed 57 / 137 different
+player poses per second. Cruise distance error fell from 10.2 to 1.3 cm
+per submission. First steering response took 11.6 / 11.0 ms median, half
+response 11.6 / 15.4 ms. Among moving samples with continuous identity
+within 60 m, the blended picture repeated no positions in 1,240 walker
+and 3,031 traffic frames. The unblended run also waited 1.4 s at tick
+2402 for two world jobs and a 33 ms collision rebuild of (59,64). It
+had prepared and discarded that street twice. Treat this as a separate
+streaming problem when comparing the two modes.
+
 **DX12 decision, 21 Dec.** Keep wgpu. On the RTX 5060 Ti the release build
 on Wilsonova spent 1.42 ms in finish, 0.04 ms uploading poses, 0 in probe
 uploads and 0.28 ms submitting (`liveB8`, clear weather). In 4,761 active
