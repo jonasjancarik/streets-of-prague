@@ -56,6 +56,7 @@ pub fn hatch_family(code: &str, paint_w: &str) -> Result<String> {
     let ret = begin + s[begin..].find("return ").context("Source Hatch lighting return")?;
     let end = ret + s[ret..].find(';').context("Source Hatch lighting end")?;
     s.insert_str(end, &format!("+coat*car_coat(color,n,v,{lamp},f32(in.car_area))"));
+    replace_once(&mut s, "base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22*coat),45.,cloud)", "car_highlight(color,n,v,coat,cloud)")?;
     s.push_str(&frame::wgsl());
     let mut s=crate::source_wear::hatch(&s)?;
     // Cycles share this shader family but have no blow rows.

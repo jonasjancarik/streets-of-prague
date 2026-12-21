@@ -485,7 +485,7 @@ mod tests {
             let far=crate::city_cars::impacts::shader(base.unwrap()).unwrap();
             validate(&far).unwrap();
             assert!(far.contains("in.normal=select(-vertex.normal,vertex.normal,front)"));
-            assert!(far.contains("base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud)"));
+            assert!(far.contains("let highlight=car_highlight(c,n,v,1.,cloud);"));
             #[cfg(not(target_arch="wasm32"))]
             {
                 let probe=crate::car_probe::installed_shader(far.as_str().into()).unwrap();
