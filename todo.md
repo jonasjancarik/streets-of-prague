@@ -18,6 +18,8 @@
 - [ ] Reproduce the actual lane88reuse collision and test dense rider and courier capacity under pressure.
 - [x] Verify compact terrain lookups against all ordered lists on 11 tiles and recheck night lighting on Wilsonova. See R98.
 - [x] Trace light98base step 2393 and test ordered worker overlap on Wilsonova. R99 mixed settings remain opt-in.
+- [x] Let new parked cars arrive without holding the road. Compare park103a/b.
+- [ ] Force a parked-space conflict and ticket replacement while the worker runs.
 - [x] Use available ground for far ambient placement. Zero placement waits on both R102 drives.
 - [ ] Replay a live medical dispatch with retirement pressure.
 - [x] Diagnose mixed100breuse step 3095 medical service stall on 59_67. Keep the failed deadline.

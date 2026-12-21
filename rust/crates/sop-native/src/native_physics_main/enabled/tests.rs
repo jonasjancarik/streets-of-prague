@@ -293,7 +293,7 @@ fn r2_completed_step_survives_source_support_and_wall_debt_holds_until_acknowled
         "undrained contact effects cannot be acknowledged");
     assert!(state.scene.as_ref().unwrap().r2_pending_contacts(),
         "a refused receipt must remain resumable independently of the pre-solve anchor");
-    for reason in ["actual_source_crowd_place","actual_source_loose_original_retirement","actual_police_air_source_surface_or_picture","actual_refuse_source_prefix","actual_medical_source_prefix","actual_fire_source_prefix"] {
+    for reason in ["actual_source_crowd_place","actual_source_loose_original_retirement","actual_police_air_source_surface_or_picture","actual_police_patrol","actual_police_wanted","actual_police_enlist","actual_police_send","actual_police_spawn","actual_police_trim","actual_police_car_shot","actual_police_car","actual_police_officer_shot","actual_police_officer","actual_police_response","actual_police_air","actual_refuse_source_prefix","actual_medical_source_prefix","actual_fire_source_prefix"] {
         state.r2_consumer_wait(Some(reason));
         assert!(!state.population_world_support_consumed((3,1)).unwrap(),"unacknowledged contacts still own logical floor support");
         assert!(state.finish_source_tail_wait((3,1)).is_err(),"pending contact authority still owns the wait");
@@ -306,7 +306,7 @@ fn r2_completed_step_survives_source_support_and_wall_debt_holds_until_acknowled
     assert!(state.before.is_none());
     assert!(!state.scene.as_ref().unwrap().r2_pending_contacts());
     assert_eq!(state.scene.as_ref().unwrap().steps(), 1);
-    for reason in ["actual_source_crowd_place","actual_source_loose_original_retirement","actual_police_air_source_surface_or_picture","actual_refuse_source_prefix","actual_medical_source_prefix","actual_fire_source_prefix"] {
+    for reason in ["actual_source_crowd_place","actual_source_loose_original_retirement","actual_police_air_source_surface_or_picture","actual_police_patrol","actual_police_wanted","actual_police_enlist","actual_police_send","actual_police_spawn","actual_police_trim","actual_police_car_shot","actual_police_car","actual_police_officer_shot","actual_police_officer","actual_police_response","actual_police_air","actual_refuse_source_prefix","actual_medical_source_prefix","actual_fire_source_prefix"] {
         state.r2_consumer_wait(Some(reason));
         assert_eq!(state.population_world_support_consumed((3,1)).unwrap(),reason=="actual_source_crowd_place");
         assert!(!state.population_world_support_consumed((3,0)).unwrap());

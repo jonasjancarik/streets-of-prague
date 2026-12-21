@@ -16,6 +16,19 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+fn overlaps(center: [f64; 2], length: f64, anchor: [f64; 2]) -> bool {
+    let radius = length * 0.5 + 3.;
+    (center[0] - anchor[0]).powi(2) + (center[1] - anchor[1]).powi(2) < radius * radius
+}
+
+#[test]
+fn late_parking_rechecks_an_occupied_space_and_preserves_boundary() {
+    let space = [12., -14.];
+    assert!(!overlaps(space, 4., [15., -10.]));
+    assert!(overlaps(space, 4., [15., -11.]));
+    assert!(overlaps(space, 4., space));
+}
+
 const HOMES: usize = crate::native_physics_main::SOURCE_CHUNKS;
 struct Pending {
     key: Key,
@@ -435,6 +448,20 @@ impl Cohort {
     }
     /// Actual completed recipes, not offers, a historical district estimate,
     /// or a count inferred from the old primary/finite actor ceiling.
+    pub fn skip_occupied(&mut self, occupied: impl Fn(&dyn Fn([f64; 2]) -> bool) -> bool) {
+        for recipe in self.recipes.iter_mut().flatten() {
+            let output = &mut recipe.output;
+            output.cars.cars.retain(|p| {
+                let c = &p.car;
+                !occupied(&|point| overlaps([c.x, c.y], c.dimensions().length, point))
+            });
+            let cars = &output.cars.cars;
+            output.counts.accepted = cars.len();
+            output.counts.four_wheel = cars.iter().filter(|p| p.car.four_wheel().is_some()).count();
+            output.counts.moto = cars.iter().filter(|p| p.car.two_wheel().is_some()).count();
+            output.counts.pavement = cars.iter().filter(|p| p.pavement.is_some()).count();
+        }
+    }
     pub fn census(&self, index: &Arc<MapIndex>, cache: &Cache<PreparedTile>) -> Result<Census> {
         ensure!(
             self.ready() && self.map.ptr_eq(&Arc::downgrade(index)),

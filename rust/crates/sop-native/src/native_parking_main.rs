@@ -239,7 +239,7 @@ impl App {
         let mut keep=stream.parking_semantic_keep(&gpu.renderer,&circles[..len])?;
         // A live constructor's already accepted tickets remain held through its
         // own atomic publication/cancellation, even before a GPU Page exists.
-        if let Some(cohort)=&self.parking.cold {for t in cohort.tickets(){if !keep.contains(&Some(t.tile)){let slot=keep.iter_mut().find(|t|t.is_none()).context("Source parking constructor/keep union exceeds49")?;*slot=Some(t.tile);}}}
+        if !self.parking.live_mode && let Some(cohort)=&self.parking.cold {for t in cohort.tickets(){if !keep.contains(&Some(t.tile)){let slot=keep.iter_mut().find(|t|t.is_none()).context("Source parking constructor/keep union exceeds49")?;*slot=Some(t.tile);}}}
         Ok(Some(keep))
     }
     #[cfg(feature="rapier-physics")]
@@ -338,7 +338,9 @@ impl App {
         if ready && let Some(stream) = &mut self.streaming {
             stream.view_distance.parking_ready();
         }
-        Ok(ready)
+        // A missing existing picture still holds above. Only additive work
+        // may trail the fixed step, including its unpaid picture capacity.
+        Ok(true)
     }
     /// Service the existing required-World priority before waiting for R1 to
     /// become ready. A paused parking Work still owns the shared worker slot;
@@ -398,7 +400,7 @@ impl App {
                 self.parking.cold=Some(Box::new(next));self.parking.live_mode=false;
             }
         }
-        if live&&self.parking.cold.as_ref().is_some_and(|c|!c.tickets_current(&stream.cache)){self.parking.previous=None;self.parking.cold=None;self.parking.live_mode=false;stream.clear_parking_source_claims();self.parking.wait=Some("actual parking source page retired");return Ok(false);}
+        if live&&self.parking.cold.as_ref().is_some_and(|c|!c.tickets_current(&stream.cache) || c.tickets().iter().any(|t| !keep.contains(&Some(t.tile)))){self.parking.previous=None;self.parking.cold=None;self.parking.live_mode=false;stream.clear_parking_source_claims();self.parking.wait=Some("actual parking source page retired");return Ok(false);}
         let cohort = self.parking.cold.as_mut().unwrap();
         stream.set_parking_source_homes(cohort.tickets())?;
         if stream.parking_should_yield(){cohort.yield_required_world();self.parking.previous=None;stream.clear_parking_source_claims();self.parking.wait=Some("actual required World worker before parking");return Ok(false);}
@@ -409,6 +411,24 @@ impl App {
         }
         if cohort.ready() {
             self.parking.previous=None;
+            if live {
+                // Re-read positions on every publication attempt, after worker
+                // latency and before reserving identities. Never touch live cars.
+                let police = self.police.owner.iter().flat_map(|o| o.cars());
+                let fire = self.fire.owner.iter().flat_map(|o| o.rigs());
+                let medical = self.medical.owner.iter().flat_map(|o| o.rigs());
+                let taxi = self.city_traffic.as_ref().and_then(|t| self.taxi.agent(t));
+                let loose = self.city_motion.iter().flat_map(|(m, _)| m.loose());
+                cohort.skip_occupied(|near| {
+                    let vehicle = |v: &sop_core::traffic::CityVehicle| near([v.car.x, v.car.y]);
+                    near(target) || near([self.game.car.x, self.game.car.y])
+                        || police.clone().any(|r| vehicle(&r.vehicle))
+                        || fire.clone().any(|r| vehicle(&r.vehicle) || near(r.target.point))
+                        || medical.clone().any(|r| vehicle(&r.vehicle) || near(r.patient.point))
+                        || taxi.is_some_and(|a| vehicle(a.vehicle()))
+                        || loose.clone().any(|a| vehicle(a.vehicle()))
+                });
+            }
             let census = cohort.census(stream.index(), &stream.cache)?;
             if live{
                 let mut total=self.parking.live.as_ref().unwrap().census();total.accepted+=census.accepted;total.four_wheel+=census.four_wheel;total.moto+=census.moto;

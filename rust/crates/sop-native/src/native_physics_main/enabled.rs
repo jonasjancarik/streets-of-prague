@@ -653,7 +653,7 @@ impl State {
     /// Only these completed Source consumers may release their own wait. The
     /// physical/support readiness and all other consumer holds remain intact.
     pub fn finish_source_tail_wait(&mut self,scope:(u64,u64))->Result<()> {
-        if !matches!(self.r2_consumer_wait,Some("actual_source_crowd_place"|"actual_source_loose_original_retirement"|"actual_police_air_source_surface_or_picture"|"actual_refuse_source_prefix"|"actual_medical_source_prefix"|"actual_fire_source_prefix")){return Ok(());}
+        if !matches!(self.r2_consumer_wait,Some("actual_source_crowd_place"|"actual_source_loose_original_retirement"|"actual_police_air_source_surface_or_picture"|"actual_police_patrol"|"actual_police_wanted"|"actual_police_enlist"|"actual_police_send"|"actual_police_spawn"|"actual_police_trim"|"actual_police_car_shot"|"actual_police_car"|"actual_police_officer_shot"|"actual_police_officer"|"actual_police_response"|"actual_police_air"|"actual_refuse_source_prefix"|"actual_medical_source_prefix"|"actual_fire_source_prefix")){return Ok(());}
         ensure!(self.r2_requested&&scope.0==self.epoch&&scope.1>0&&self.before.is_none(),"completed Source consumer actual epoch/phase");
         let scene=self.scene.as_deref().context("completed Source consumer Scene absent")?;
         ensure!(scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("completed Source consumer stamp: {e:?}"))?==scope
@@ -1847,6 +1847,19 @@ impl State {
         status["resident_cook_shape_credit_wait"]=serde_json::json!(self.pending.as_ref().is_some_and(|p|p.finished.is_some()));
         status["supplementary_shape_credit_bytes"]=serde_json::json!(self.scene.as_deref().map_or(0,Scene::supplementary_shape_bytes));
         status["landmark_source_homes"] = serde_json::json!(self.landmark_required.as_slice());
+        // Report overlapping owners rather than assigning a missing tile to
+        // whichever caller happened to insert its demand first.
+        status["source_owners"] = serde_json::json!({
+            "home": self.home,
+            "body_or_step": self.scene.as_deref().map(|s| s.support_demands().map(|d| d.tile).collect::<Vec<_>>()),
+            "lamp": self.lamp_required.iter().flatten().collect::<Vec<_>>(),
+            "flight_or_board": self.step_required.iter().flatten().collect::<Vec<_>>(),
+            "landmark": self.landmark_required.iter().flatten().collect::<Vec<_>>(),
+            "air": self.air_required.iter().flatten().collect::<Vec<_>>(),
+            "police": self.police_required.iter().flatten().collect::<Vec<_>>(),
+            "bin": self.bin_support,
+            "hatch": self.nearby.as_ref().map(|n| n.entries().iter().map(|(_, t)| t).collect::<Vec<_>>()),
+        });
         status["bin_support_wait"]=serde_json::to_value(self.bin_support).expect("serializable tile identifier");
         status
     }

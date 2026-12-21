@@ -1685,6 +1685,25 @@ impl State {
     pub(crate) fn air_mut(&mut self)->Option<&mut air::State>{self.air.as_deref_mut()}
     fn early_credit(&self)->Option<&EarlyPrefix>{self.source_storage.as_ref().and_then(|s|s.early_prefix.as_ref())}
     fn car_credit(&self)->Option<&CarPrefix>{self.source_storage.as_ref().and_then(|s|s.car_prefix.as_ref())}
+    pub(crate) fn pending_operation(&self) -> &'static str {
+        if let Some(p) = self.early_credit() {
+            return match p.stage {
+                EarlyStage::Patrol => "actual_police_patrol",
+                EarlyStage::Wanted => "actual_police_wanted",
+                EarlyStage::Enlist => "actual_police_enlist",
+                EarlyStage::Send => "actual_police_send",
+                EarlyStage::Spawn => "actual_police_spawn",
+                EarlyStage::Trim => "actual_police_trim",
+            };
+        }
+        if let Some(p) = self.car_credit() {
+            return if p.shot.is_some() { "actual_police_car_shot" } else { "actual_police_car" };
+        }
+        if let Some(p) = &self.officer_credit {
+            return if p.shot.is_some() { "actual_police_officer_shot" } else { "actual_police_officer" };
+        }
+        if self.response_credit.is_some() { "actual_police_response" } else { "actual_police_air" }
+    }
     pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()||self.response_credit.is_some()||self.officer_credit.is_some()||self.car_credit().is_some()||self.early_credit().is_some()}
     pub(crate) fn air_credit_matches(&self,epoch:u32,dt:f64)->bool{self.air_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.response_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.officer_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.car_credit().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.early_credit().is_some_and(|p|p.epoch==epoch&&p.dt==dt)}
     pub(crate) fn air_frame_target(&self)->Option<Target>{self.response_credit.as_ref().map(|p|p.target).or_else(||self.air_credit.as_ref().map(|p|p.target)).or_else(||self.officer_credit.as_ref().map(|p|p.target)).or_else(||self.car_credit().map(|p|p.target)).or_else(||self.early_credit().map(|p|p.target))}

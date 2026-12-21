@@ -4,6 +4,35 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R103 late parking and requester tracing
+
+Keep startup, retirement and accepted picture readiness strict. A live
+addition can now wait for a worker or publication capacity while play
+continues. Recheck current vehicle, player, responders, destinations, taxi
+and loose bodies before assigning IDs. Skip occupied spaces at half the car
+length plus 3 m. Discard out-of-view or stale work. Replacements still
+require an authenticated ticket and old worker completions lose authority.
+Late cars and identity order can vary with loading.
+
+| Run | Metres | Elapsed s | Held s | Worst s | Placement | Collision | Parking | Police |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| park103a | 962 | 71.94 | 6.87 | 1.21 | 0 | 4.30 | 0.045 | 2.13 |
+| park103b | 962 | 72.99 | 8.14 | 1.21 | 0 | 6.72 | 0.048 | 0.94 |
+
+Same Wilsonova protocol as R102. Both exited 0 with 1,624 registered cars,
+387/387 pedestrians, no sampled lamp input loss and no parking error.
+Police time shifted upward on the first run. Observed holds were patrol
+birth clearance. 79 and 90 missing tile samples during unattributed
+collision waits matched Scene body or step requirements, plus one Hatch
+sample in A. Some active simulated vehicles remain hundreds of metres away.
+Do not drop support by distance. Further attribution and live occupied-slot
+and replacement tests remain open.
+
+58 tests passed including December medical retirement and parking radius.
+One legacy physics test stopped before its assertions with the same Újezd
+traffic-sign art mismatch as R46. See r103-tests.log. Package hashes checked.
+No long qualification or save parity claim.
+
 ## R101–102 resident ambient placement and ambulance holds
 
 Only far maintenance tries alternatives against the available grid. Unloaded

@@ -5252,7 +5252,7 @@ impl App {
                     #[cfg(feature="rapier-physics")]
                     if police.full_source(){let scope=policy_physics.borrow().r2_contacts_stamp()?;self.police.navigation_scope=Some(scope);self.streaming.as_mut().context("Police held navigation")?.navigation.hold_city(scope)?;}
                     self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Police});
-                    #[cfg(feature="rapier-physics")] self.physics.r2_consumer_wait(Some("actual_police_air_source_surface_or_picture"));
+                    #[cfg(feature="rapier-physics")] self.physics.r2_consumer_wait(Some(police.pending_operation()));
                     return Ok(());
                 }
                 self.police.phase_view=None;
