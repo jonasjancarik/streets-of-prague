@@ -817,7 +817,17 @@ impl Streaming {
                     pending.uploaded+=n;
                     continue;
                 }
-                let bytes = if at<land_end{land.unwrap().parts[at-normal-typed].gpu_bytes()}else if at<fence_end{fences.unwrap().upload_part(at-land_end)?.bytes()}else if at<tram_end{tram.unwrap().upload_part_bytes(at-fence_end)?}else{candidate.tile.world.landmarks.replacements[at-tram_end].model.gpu_bytes()};
+                if at >= fence_end {
+                    let n = renderer.upload_static_tram_batch(next, tram.unwrap(), &candidate.tile.world, at - fence_end, bytes_left)?;
+                    if n == 0 { return Ok(true); }
+                    pending.uploaded += n;
+                    continue;
+                }
+                let bytes = if at < land_end {
+                    land.unwrap().parts[at - normal - typed].gpu_bytes()
+                } else {
+                    fences.unwrap().upload_part(at - land_end)?.bytes()
+                };
                 ensure!(
                     bytes <= 4 * 1024 * 1024,
                     "R1 primary upload exceeds frame bound"
@@ -825,7 +835,11 @@ impl Streaming {
                 if bytes > *bytes_left {
                     return Ok(true);
                 }
-                if at<land_end{renderer.upload_land_use_part(next,land.unwrap(),at-normal-typed)?;}else if at<fence_end{renderer.upload_mapped_fence_part(next,fences.unwrap(),at-land_end)?;}else if at<tram_end{renderer.upload_static_tram_part(next,tram.unwrap(),&candidate.tile.world,at-fence_end)?;}else{unreachable!("bounded landmark handled before regular parts");}
+                if at < land_end {
+                    renderer.upload_land_use_part(next, land.unwrap(), at - normal - typed)?;
+                } else {
+                    renderer.upload_mapped_fence_part(next, fences.unwrap(), at - land_end)?;
+                }
                 pending.uploaded += 1;
                 *bytes_left = bytes_left.saturating_sub(bytes);
             }

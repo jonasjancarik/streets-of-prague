@@ -91,7 +91,7 @@ impl crate::Renderer {
             let bounds=patch.bounds().context("tram exact seam bounds")?;
             for range in plan.ranges() {
                 let indices=crate::buffer_upload::create(&self.device,"tram exact certified seam index page",bytemuck::cast_slice(&patch.indices()[range.clone()]),wgpu::BufferUsages::INDEX)?;
-                parts.push(GpuPart{hold:None,top_only:false,vertices:vertices.clone(),indices,index_format:wgpu::IndexFormat::Uint32,count:range.len() as u32,charles_setts:0,bounds,kind,level:0});
+                parts.push(GpuPart{hold:None,top_only:false,vertices:vertices.clone(),indices,index_format:wgpu::IndexFormat::Uint32,first_index:0,count:range.len() as u32,charles_setts:0,bounds,kind,level:0});
             }
         }
         let projection=super::projection::upload(self,geometry,&complete_plan)?;
