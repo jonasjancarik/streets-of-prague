@@ -13,6 +13,21 @@ pub(super) struct Targets {
     pub side_friction_stiffness: [f64; 4],
 }
 impl Targets {
+    /// Rapier 0.36 scales propulsion and the tire limit by dt, but its
+    /// lateral solver removes 0.2 * stiffness of the contact slip per wheel.
+    /// For small pure lateral slip the wheels see a common initial velocity.
+    /// Match its remaining fraction across two solves: (1 - k_half)^2 =
+    /// 1 - k. Actual contacts, chassis roll and saturation still use Rapier.
+    pub(super) fn for_solve(mut self, dt: f64) -> Self {
+        if dt == super::DT * 0.5 {
+            for side in &mut self.side_friction_stiffness {
+                let k = 0.2 * f64::from(self.wheel_count) * *side;
+                *side /= 1. + (1. - k).max(0.).sqrt();
+            }
+        }
+        self
+    }
+
     /// Only the two primary slots can hold player commands, never the rider
     /// roster. Scale the already damage-adjusted wheels, not the retained
     /// baseline. A negative wet coefficient cannot be a Rapier grip limit.

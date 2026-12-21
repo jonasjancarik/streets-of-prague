@@ -393,7 +393,7 @@ impl Hatch {
         for side in &mut tires.side_friction_stiffness {
             *side *= grip;
         }
-        if self.tires.apply(self.vehicle.controller_mut(), tires)? {
+        if self.tires.apply(self.vehicle.controller_mut(), tires.for_solve(dt))? {
             backend.world.wake_up(self.body(), true);
         }
         let body = &backend.world.bodies[self.body()];
@@ -982,6 +982,42 @@ mod tests {
         }
         assert_eq!(h.tires.status(), status);
     }
+    #[test]
+    fn rapier_substeps_match_small_slip_more_closely_than_two_full_impulses() {
+        fn lateral(solves: u32, full_impulse: bool) -> f64 {
+            let (mut b, mut h, mut c) = fixture();
+            for _ in 0..180 {
+                step(&mut b, &mut h, &mut c, None);
+            }
+            let owner = h.body();
+            b.world.bodies[owner].set_linvel(Vector::new(0., 0., 0.025), true);
+            b.world.integration_parameters.dt = super::super::DT / f64::from(solves);
+            let mut tires = h.tire_targets(Default::default(), true).unwrap();
+            if full_impulse {
+                // Invert the small-slip half-step mapping so each test
+                // solve starts with the original 60 Hz lateral stiffness.
+                let original = tires.side_friction_stiffness;
+                for side in &mut tires.side_friction_stiffness {
+                    *side *= 2. - 0.2 * f64::from(tires.wheel_count) * *side;
+                }
+                let actual = tires.for_solve(super::super::DT * 0.5).side_friction_stiffness;
+                for (a, b) in actual.into_iter().zip(original) {
+                    assert!((a - b).abs() < 1e-12);
+                }
+            }
+            for _ in 0..solves {
+                h.update(&mut b, Some(Controls::default()), tires, &c).unwrap();
+                b.step();
+            }
+            b.world.bodies[owner].linvel().z
+        }
+        let one = lateral(1, false);
+        let split = lateral(2, false);
+        let doubled = lateral(2, true);
+        eprintln!("lateral m/s after 1/60 s: one={one} split={split} doubled={doubled}");
+        assert!((split - one).abs() < (doubled - one).abs());
+    }
+
     #[test]
     fn weather_same_controller_uses_source_snow_grip_limit_during_real_lateral_slip() {
         use sop_core::vehicle::RoadConditions;

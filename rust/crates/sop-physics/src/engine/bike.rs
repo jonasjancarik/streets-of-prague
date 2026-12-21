@@ -290,7 +290,7 @@ impl Bike {
         {
             return Err(Error::Invalid);
         }
-        if self.tires.apply(self.vehicle.controller_mut(), tires)? {
+        if self.tires.apply(self.vehicle.controller_mut(), tires.for_solve(dt))? {
             backend.world.wake_up(self.body(), true);
         }
         let b = &backend.world.bodies[self.body()];
