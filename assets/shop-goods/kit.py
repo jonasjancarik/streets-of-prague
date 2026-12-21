@@ -1,6 +1,6 @@
 """Shared tools for the goods that stand in shop windows.
 
-A family script (bistro.py, grocery.py, …) builds props once, bakes them all into one
+A family script (bistro.py, corner.py, …) builds props once, bakes them all into one
 atlas, and arranges copies of them into groups. Run one with
 
     blender -b --factory-startup --python-exit-code 1 -P assets/shop-goods/bistro.py
@@ -11,7 +11,7 @@ B metalness).
 
 Axes here: X along the shopfront, -Y towards the street, Z up, metres. Origin: middle of
 the group's back edge, on the sill. In the GLB that is Y up and +Z towards the street.
-Nodes are "<group>" and "<group>.far". Each has a "goods" primitive, and "goods-glass"
+Nodes are "<group>", "<group>.mid" and "<group>.far". Each has a "goods" primitive, and "goods-glass"
 (blended) for clear glass and for the soft contact shadow on the sill, which is black.
 COLOR_0 is linear: occlusion between the things in a group times each copy's own tint.
 """
@@ -148,6 +148,14 @@ class Mat:
             z = self.node("SeparateXYZ", {"Vector": self.node("NewGeometry").outputs["Normal"]}).outputs[2]
             patch = self.math("MULTIPLY", patch, self.ramp(z, (0.55, 0.0), (0.95, 1.0)))
         return self.mix(self.math("MULTIPLY", patch, amount), base, colour)
+
+    def splash(self, base, height, colour=(0.20, 0.175, 0.145)):
+        """Dried street water and grit, thick at the ground and gone at this height."""
+        z = self.xyz()[2]
+        spots = self.noise(1, 5, 0.75, coord=self.coord(scale=(70, 70, 28)))
+        reach = self.math("SUBTRACT", 1.0, self.math("DIVIDE", z, height), clamp=True)
+        return self.mix(self.ramp(self.math("ADD", self.math("MULTIPLY", reach, 0.55), self.math("MULTIPLY", spots, 0.62)),
+                                  (0.50, 0.0), (0.78, 0.75)), base, colour)
 
     def cavity(self, distance=0.02):
         """1 in corners and creases, 0 in the open: for dirt."""
@@ -386,6 +394,34 @@ class Shape:
                 self.face([ring[k] for k in order], [(off + x * radii[at], y * radii[at]) for x, y in c],
                           [(0.5 + x / 2, 0.5 + y / 2) for x, y in c], mat)
 
+    def loft(self, w, d, r, rings, mat, corner=3, disc=None):
+        """A rounded rectangle carried through (inset, z) rings: trays, trims, soft boxes.
+
+        Rings run up the outside, over the rim and down the inside, as for lathe.
+        """
+        off = self._island()
+        rows = []
+        for inset, z in rings:
+            x, y, k = w / 2 - inset, d / 2 - inset, max(0.0004, r - inset)
+            row = []
+            for q, (cx, cy) in enumerate(((x - k, y - k), (k - x, y - k), (k - x, k - y), (x - k, k - y))):
+                for i in range(corner + 1):
+                    a = math.pi / 2 * (q + i / corner)
+                    row.append((cx + k * math.cos(a), cy + k * math.sin(a), z))
+            rows.append(row)
+        n = len(rows[0])
+        run, along = [0.0], [0.0]
+        for i in range(n):
+            run.append(run[-1] + math.dist(rows[0][i], rows[0][(i + 1) % n]))
+        for a, b in zip(rings, rings[1:]):
+            along.append(along[-1] + math.dist(a, b))
+        ids = [[self.vert(p) for p in row] for row in rows]
+        for j in range(len(rings) - 1):
+            for i in range(n):
+                corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+                self.face([ids[b][a % n] for a, b in corners], [(off + run[a], along[b]) for a, b in corners],
+                          [(run[a] / run[-1], along[b] / along[-1]) for a, b in corners], mat)
+
     def slab(self, outline, low, high, mat, side=None, bevel=0.0):
         """Stand a flat outline (counter-clockwise x, y) up between two heights."""
         n = len(outline)
@@ -559,13 +595,13 @@ class Family:
             self.bake(quick)
         nodes = []
         for g in self.groups.values():
-            near, far = g.mesh(False), g.mesh(True)
-            print(f"{g.name}: {near.count} triangles near, {far.count} far")
+            near, mid, far = g.mesh(0), g.mesh(1), g.mesh(2)
+            print(f"{g.name}: {near.count} triangles near, {mid.count} middle, {far.count} far")
             used = {}
             for prop, *_ in g.items:
                 used[prop] = used.get(prop, 0) + sum(len(p.vertices) - 2 for p in self.props[prop].data.polygons)
             print("    ", ", ".join(f"{k} {v}" for k, v in sorted(used.items(), key=lambda kv: -kv[1])))
-            nodes += [(g.name, near), (f"{g.name}.far", far)]
+            nodes += [(g.name, near), (f"{g.name}.mid", mid), (f"{g.name}.far", far)]
         write_glb(OUT / f"{self.name}.glb", self.name, nodes, {g.name: g.about() for g in self.groups.values()})
         self.log("wrote", f"{self.name}.glb")
 
@@ -589,13 +625,18 @@ class Group:
         self.items.append((prop, m, tint if isinstance(tint, (tuple, list)) else (tint,) * 3, far))
         return self
 
-    def mesh(self, far):
+    def mesh(self, level):
+        """level: 0 near, 1 middle, 2 far."""
+        far = level == 2
         cache, points, normals, tangents, uvs, tints, solid, polys = {}, [], [], [], [], [], [], []
         base = 0
         for prop, m, tint, wanted in self.items:
-            keep = self.family.far[prop] if far else 0
+            keep = self.family.far[prop] if level else 0
             if far and not (wanted and keep):
                 continue
+            if level == 1:  # halfway between the two in ratio
+                full = sum(len(q.vertices) - 2 for q in self.family.props[prop].data.polygons)
+                keep = max(8, 1.15 * math.sqrt(full * keep)) if keep else full
             if prop not in cache:
                 cache[prop] = corners(self.family.props[prop], keep)
             p, n, t, uv, mats = cache[prop]
@@ -630,7 +671,7 @@ class Group:
         light = occlusion(things, p, n, floor=bool(self.stands))
         c[:, :3] *= np.where(ok, 0.12 + 0.88 * light, 1)[:, None]
         # The soft shadow that the group throws on the sill.
-        step = 0.17 if far else 0.065
+        step = (0.065, 0.10, 0.17)[level]
         nx, ny = max(2, round(w * 2 / step)), max(2, round((near - away) / step))
         gx, gy = np.linspace(-w, w, nx + 1), np.linspace(near, away, ny + 1)
         sill = np.array([(x, y, 0.0015) for y in gy for x in gx])

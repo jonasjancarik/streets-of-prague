@@ -1,5 +1,6 @@
 """Things on tables and shelves of a bistro: each function adds its props to a family."""
 import math
+import random
 
 from kit import Mat, Shape, glass
 from stuff import bottle, glaze, leaf, paper, plain, soil
@@ -189,3 +190,20 @@ def snake_plant(F):
     s.lathe([(0.0787, 0.1345), (0.045, 0.1395), (0, 0.1395)], 14, earth, disc=True)
     s.lathe([(0.0890, 0.0), (0.0980, 0.0120), (0.0950, 0.0132), (0.0890, 0.0040), (0.057, 0.0035)], 22, pot, disc=False)
     F.prop("pot", s, 45, 40)
+
+
+def crumpled_napkin(F):
+    """A paper napkin that has been used."""
+    tissue = plain("tissue", (0.78, 0.77, 0.74), 0.95, vary=0.05, grain=0.0022, scale=34, weight=0.6, dirt=0.7)
+    crumple = random.Random(8)
+    bumps = [[crumple.uniform(0.15, 1) for _ in range(9)] for _ in range(8)]
+
+    def crumpled(u, v):
+        i, j = round(u * 8), round(v * 7)
+        rise = bumps[j][i] * math.sin(min(max(u, 0.05), 0.95) * math.pi) ** 0.6 * math.sin(min(max(v, 0.05), 0.95) * math.pi) ** 0.6
+        pull = 1 - 0.32 * abs(v - 0.5) - 0.25 * bumps[j][(i + 4) % 9]
+        return (u - 0.5) * 0.105 * pull + 0.007 * bumps[j][i], (v - 0.5) * 0.085 * pull + 0.012 * bumps[j][(i + 3) % 9], 0.002 + 0.036 * rise
+
+    s = Shape()
+    s.grid(crumpled, 8, 7, tissue, (0.12, 0.1))
+    F.prop("crumpled-napkin", s, 50, 12)

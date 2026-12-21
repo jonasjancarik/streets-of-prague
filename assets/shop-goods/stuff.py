@@ -2,26 +2,113 @@
 import math
 import random
 
-from kit import Mat, Shape
+import bpy
+import numpy as np
+
+from kit import ART, Mat, Shape
 
 TURN = {"x": (0, 0, 0), "y": (0, 0, -90), "z": (0, 90, 0)}
 
 
 def wood(name, picture="tex-wood-oak.webp", span=0.45, grain="x", shift=(0, 0, 0), sat=1.0, val=1.0,
-         rough=(0.38, 0.62), wear=0.25, bevel=0.0015, weight=1.0, grime=0.5):
+         rough=(0.38, 0.62), wear=0.25, bevel=0.0015, weight=1.0, grime=0.5, hue=0.5, splash=0.0):
     m = Mat(name)
     turned = m.coord(turn=TURN[grain], at=shift)
     c = m.node("Mapping", {"Vector": turned, "Scale": (1 / span, 1.5 / span, 1.5 / span)}).outputs[0]
     p = m.picture(picture, c, box=True)
     grey = m.grey(p)
-    p = m.tone(p, sat=sat, val=val)
+    p = m.tone(p, hue, sat, val)
     # Handled edges go paler, corners and undersides gather dirt.
     p = m.mix(m.math("MULTIPLY", m.edge(bevel * 1.6, 5), wear), p, m.tone(p, sat=0.8, val=1.7))
     p = m.mix(m.math("MULTIPLY", m.cavity(0.012), grime), p, m.tone(p, val=0.35))
     blot = m.noise(9, 3)
     p = m.mix(0.25, p, m.ramp(blot, (0.3, 0.55), (0.7, 1.0)), "MULTIPLY")
+    if splash:
+        p = m.splash(p, splash)
     r = m.ramp(m.math("ADD", m.math("MULTIPLY", grey, 0.5), m.math("MULTIPLY", blot, 0.5)), (0.2, rough[1]), (0.7, rough[0]))
     return m.finish(p, r, normal=m.bump(grey, 0.0007, 0.6, bevel=bevel), weight=weight)
+
+
+def mean(image):
+    """Average colour of a picture, linear."""
+    if "mean" not in image:
+        px = np.empty(len(image.pixels), np.float32)
+        image.pixels.foreach_get(px)
+        px = px.reshape(-1, 4)[::7, :3]
+        image["mean"] = np.where(px <= 0.04045, px / 12.92, ((px + 0.055) / 1.055) ** 2.4).mean(0).tolist()
+    return list(image["mean"])
+
+
+def surface(name, picture, colour, span, rough=(0.35, 0.6), metal=0.0, relief=0.0004, grain="x", shift=(0, 0, 0), contrast=1.0,
+            bevel=0.0015, weight=1.0, worn=None, wear=0.6, rub=0.0, dirt=0.6, splash=0.0, dust=0.0, boards=None, chips=0.0, more=None):
+    """A real substance: a flat picture of it at true size (span metres wide), brought to `colour`.
+
+    Relief and roughness come from the same picture, so scratches, pores and chips answer the light.
+    worn: what shows where edges are knocked; rub: how much hands and shoes polish the open faces.
+    boards: (axis, pitch, offset), each board then has its own piece of the picture and its own tone.
+    chips: for painted things, how much of the bare wood or primer in the picture to keep in its own colour.
+    more(m, base, rough): anything particular to this object, before edges and dirt.
+    """
+    m = Mat(name)
+    turned = m.coord(turn=TURN[grain], at=shift)
+    tone = 1.0
+    if boards:
+        axis, pitch, offset = boards
+        i = m.math("FLOOR", m.math("DIVIDE", m.math("ADD", m.xyz()["XYZ".index(axis)], offset), pitch))
+        jump = m.node("TexWhiteNoise", {"W": i}, noise_dimensions="1D")
+        turned = m.node("VectorMath", {0: turned, 1: jump.outputs["Color"]}, operation="ADD").outputs[0]
+        tone = m.math("ADD", 0.80, m.math("MULTIPLY", jump.outputs["Value"], 0.38))
+    image = bpy.data.images.load(str(ART / picture), check_existing=True)
+    aspect = image.size[0] / image.size[1]
+    c = m.node("Mapping", {"Vector": turned, "Scale": (1 / span, aspect / span, aspect / span)}).outputs[0]
+    p = m.picture(picture, c, box=True)
+    average = mean(image)
+    gain = [v / max(a, 0.004) for v, a in zip(colour, average)]
+    luma = 0.2126 * average[0] + 0.7152 * average[1] + 0.0722 * average[2]
+    detail = m.math("DIVIDE", m.grey(p), 2 * luma, clamp=True)  # 0.5 is the ordinary surface
+    base = m.node("VectorMath", {0: p, 1: gain}, operation="MULTIPLY").outputs[0]
+    if chips:  # the paint takes the wanted colour, what lies bare under it keeps its own
+        red, green, blue = m.node("SeparateColor", {"Color": p}).outputs[:3]
+        bare = m.math("MULTIPLY", m.math("SUBTRACT", red, m.math("MULTIPLY", green, 0.75)), 14, clamp=True)
+        some = m.ramp(m.noise(7, 3, 0.6), (0.44, 0.0), (0.58, 1.0))
+        paint = m.mix(1.0, colour, m.ramp(detail, (0.0, 0.0), (0.5, 0.5), (1.0, 1.0)), "MULTIPLY")
+        paint = m.node("VectorMath", {0: paint, "Scale": 2.0}, operation="SCALE").outputs[0]
+        base = m.mix(m.math("MULTIPLY", m.math("MULTIPLY", bare, some), chips), paint, p)
+    base = m.mix(1 - contrast, base, colour) if contrast < 1 else base
+    # Slow change over the whole thing, as age and sun leave it.
+    slow = m.noise(5, 4, 0.6)
+    base = m.mix(1.0, base, m.math("MULTIPLY", tone, m.ramp(slow, (0.3, 0.80), (0.7, 1.0))), "MULTIPLY")
+    r = m.math("ADD", m.ramp(slow, (0.3, rough[0]), (0.7, rough[1])),
+               m.math("MULTIPLY", m.math("ABSOLUTE", m.math("SUBTRACT", detail, 0.5)), 0.7), clamp=True)
+    if rub:
+        polish = m.math("MULTIPLY", m.ramp(m.noise(8, 3), (0.48, 0.0), (0.66, 1.0)), rub)
+        base = m.mix(polish, base, worn or tuple(min(1, v * 1.5) for v in colour))
+        r = m.math("SUBTRACT", r, m.math("MULTIPLY", polish, 0.12))
+    if more:
+        base, r = more(m, base, r)
+    if worn:
+        knocked = m.math("MULTIPLY", m.edge(bevel * 1.7, 6), m.ramp(m.noise(70, 4, 0.65), (0.40, 0.0), (0.56, 1.0)))
+        base = m.mix(m.math("MULTIPLY", knocked, wear), base, worn)
+        r = m.math("ADD", r, m.math("MULTIPLY", knocked, 0.2), clamp=True)
+    base = m.mix(m.math("MULTIPLY", m.cavity(0.012), dirt), base, tuple(v * 0.25 for v in colour))
+    if dust:
+        base = m.dusty(base, dust)
+    if splash:
+        base = m.splash(base, splash)
+    return m.finish(base, r, metal, normal=m.bump(detail, relief * 2, 0.8, bevel=bevel), weight=weight)
+
+
+def drink(name, colour, deep, rough=0.06, bubbles=0.0, weight=0.8):
+    """A drink seen through its glass: darker where it is deep, paler at the skin, with bubbles."""
+    m = Mat(name)
+    v = m.xyz(m.coord(kind="UV"))[1]
+    base = m.mix(m.ramp(v, (0.0, 0.0), (0.85, 0.75), (1.0, 1.0)), deep, colour)
+    base = m.mix(0.35, base, m.ramp(m.noise(28, 4, 0.6), (0.3, 0.55), (0.7, 1.0)), "MULTIPLY")
+    if bubbles:
+        dots = m.ramp(m.cells(420), (0.10, 1.0), (0.24, 0.0))
+        lanes = m.ramp(m.noise(1, 2, coord=m.coord(scale=(110, 110, 6))), (0.48, 0.0), (0.62, 1.0))
+        base = m.mix(m.math("MULTIPLY", m.math("MULTIPLY", dots, lanes), bubbles), base, tuple(min(1, c * 1.5 + 0.18) for c in colour))
+    return m.finish(base, rough, weight=weight, occlusion=0.01)
 
 
 def glaze(name, colour, rim=None, speck=None, rough=0.16, clay=(0.42, 0.30, 0.20), foot=0.0, streak=0.0, crackle=False, weight=1.0,
@@ -69,7 +156,7 @@ def paper(name, picture, rough=0.55, weight=2.0, tone=(1, 0.93), relief=0.00015)
                     normal=m.bump(m.math("ADD", m.math("MULTIPLY", fibre, 0.3), m.noise(45, 2, coord=c)), relief, 0.5), weight=weight)
 
 
-def plain(name, colour, rough=0.4, metal=0.0, vary=0.12, bevel=0.0008, weight=0.7, grain=0.0002, scale=120, dirt=0.4, worn=None):
+def plain(name, colour, rough=0.4, metal=0.0, vary=0.12, bevel=0.0008, weight=0.7, grain=0.0002, scale=120, dirt=0.4, worn=None, splash=0.0):
     """Plastic, paint, enamel or metal: one colour with a little life in it."""
     m = Mat(name)
     c = m.coord()
@@ -78,6 +165,8 @@ def plain(name, colour, rough=0.4, metal=0.0, vary=0.12, bevel=0.0008, weight=0.
     if worn:
         base = m.mix(m.math("MULTIPLY", m.edge(bevel * 1.5, 6), m.ramp(m.noise(90, 3, coord=c), (0.35, 0.0), (0.6, 1.0))), base, worn)
     base = m.mix(m.math("MULTIPLY", m.cavity(0.01), dirt), base, tuple(v * 0.3 for v in colour))
+    if splash:
+        base = m.splash(base, splash)
     r = m.ramp(m.noise(scale * 0.4, 4, coord=c), (0.3, rough * 0.82), (0.75, min(1, rough * 1.2)))
     return m.finish(base, r, metal, normal=m.bump(m.noise(scale * 3, 3, coord=c), grain, 0.5, bevel=bevel), weight=weight)
 
