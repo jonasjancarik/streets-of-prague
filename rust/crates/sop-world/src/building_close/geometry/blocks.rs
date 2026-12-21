@@ -594,6 +594,7 @@ fn draw_sets() {
         let mut faces = front(set, &f, &module);
         relief::tag(&mut faces, 0);
         faces.extend(fixtures(&f, &module));
+        faces.extend(super::kit::wall(&wall, w, bay, bays, ground, storey, style, seed, &module).unwrap().faces);
         let mut add = |list: Vec<Face>, x: f64, y: f64| {
             faces.extend(list.into_iter().map(|mut q| {
                 q.points = q.points.iter().map(|p| p.shifted(x, y)).collect();
