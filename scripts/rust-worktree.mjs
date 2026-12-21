@@ -5,10 +5,11 @@
 //   node scripts/rust-worktree.mjs cargo check -p sop-render --release
 //   node scripts/rust-worktree.mjs cargo test -p sop-world --release rubbish
 //
-// Every worktree compiles into one shared target folder, so dependencies are built once
-// and a worktree's own crates keep their artefacts beside the others'. Cargo runs
-// one at a time behind a lock; a wait is the queue. Prefer --release for checks and
-// tests: the dependencies are already built that way.
+// There are two lanes, game builds and everything else, each with one shared target
+// folder, so dependencies are built once and a worktree's own crates keep their
+// artefacts beside the others'. A lane runs one cargo at a time, first come, first
+// served; a wait is the queue. Prefer --release for checks and tests: the dependencies
+// are already built that way.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -34,8 +35,9 @@ if (action === 'setup') {
 }
 if (action !== 'build' && action !== 'cargo') { console.error('setup, build or cargo …'); process.exit(2); }
 
+const lane = action === 'build' ? 'build' : 'checks';
 const portable = join(main, '.local-rust');
-const env = { ...process.env, CARGO_TARGET_DIR: process.env.SOP_NIGHT_TARGET ?? join(portable, 'night-target') };
+const env = { ...process.env, CARGO_TARGET_DIR: process.env.SOP_NIGHT_TARGET ?? join(portable, lane === 'build' ? 'night-target' : 'night-target-checks') };
 if (existsSync(join(portable, 'cargo/bin/cargo.exe'))) {
   const mingw = readdirSync(portable).find((n) => /^llvm-mingw-.*-ucrt-x86_64$/.test(n));
   const bin = join(portable, mingw, 'bin'), clang = join(bin, 'x86_64-w64-mingw32-clang.exe');
@@ -50,25 +52,43 @@ if (existsSync(join(portable, 'cargo/bin/cargo.exe'))) {
   env[key] = `${bin};${join(portable, 'cargo/bin')};${env[key]}`;
 }
 
-const lock = join(homedir(), '.cache/streets-of-prague/build.lock');
+const lock = join(homedir(), `.cache/streets-of-prague/${lane}.lock`);
 mkdirSync(dirname(lock), { recursive: true });
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-let said = false;
+// First come, first served: each waiter leaves a ticket, and only the oldest living one
+// may take the lock.
+const tickets = join(dirname(lock), `${lane}-queue`);
+mkdirSync(tickets, { recursive: true });
+const ticket = `${String(Date.now()).padStart(15, '0')}-${process.pid}`;
+writeFileSync(join(tickets, ticket), basename(root));
+process.on('exit', () => rmSync(join(tickets, ticket), { force: true }));
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(130));
+const ahead = () => readdirSync(tickets).sort().filter((t) => {
+  if (t >= ticket) return false;
+  if (alive(Number(t.split('-')[1]))) return true;
+  rmSync(join(tickets, t), { force: true });
+  return false;
+}).length;
+let said = -1;
 for (;;) {
-  try { writeFileSync(lock, JSON.stringify({ pid: process.pid, where: basename(root) }), { flag: 'wx' }); break; } catch (e) {
-    if (e.code !== 'EEXIST' && e.code !== 'EPERM') throw e;
-    let held;
-    try { held = JSON.parse(readFileSync(lock, 'utf8')); } catch {}
-    if (held && !alive(held.pid)) { rmSync(lock, { force: true }); continue; }
-    if (!said) { console.error(`waiting for the build in ${held?.where ?? 'another worktree'}`); said = true; }
-    await delay(1500);
+  const before = ahead();
+  if (!before) {
+    try { writeFileSync(lock, JSON.stringify({ pid: process.pid, where: basename(root) }), { flag: 'wx' }); break; } catch (e) {
+      if (e.code !== 'EEXIST' && e.code !== 'EPERM') throw e;
+      let held;
+      try { held = JSON.parse(readFileSync(lock, 'utf8')); } catch {}
+      if (held && !alive(held.pid)) { rmSync(lock, { force: true }); continue; }
+    }
   }
+  if (said !== before) { console.error(`waiting for cargo, ${before} ahead in the queue`); said = before; }
+  await delay(before ? 1000 : 300);
 }
 process.on('exit', () => rmSync(lock, { force: true }));
+rmSync(join(tickets, ticket), { force: true });
 
 const args = action === 'build' ? ['build', '--release', '--locked', '-p', 'sop-native', '--bin', 'sop-native', ...rest] : rest;
 const began = Date.now();
-const { status } = spawnSync('cargo', [...args.slice(0, 1), '-j', process.env.SOP_JOBS ?? '7', ...args.slice(1)], { cwd: join(root, 'rust'), env, stdio: 'inherit' });
+const { status } = spawnSync('cargo', [...args.slice(0, 1), '-j', process.env.SOP_JOBS ?? '5', ...args.slice(1)], { cwd: join(root, 'rust'), env, stdio: 'inherit' });
 console.error(`cargo ${args[0]}: ${((Date.now() - began) / 1000).toFixed(0)} s, exit ${status}`);
 if (status === 0 && action === 'build') {
   mkdirSync(join(root, '.night'), { recursive: true });

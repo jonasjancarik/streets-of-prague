@@ -19,20 +19,23 @@
 //   --assets PATH     the public folder (default this checkout's)
 //   --size 1600x1000
 //
-// Only one game runs at a time (scripts/game-lock.mjs); a wait there is the queue.
+// Only one game runs at a time (scripts/game-lock.mjs); a wait there is the queue, and
+// benchmarks go first. A checkout may have one run queued, of at most four pictures' loads,
+// and waits ten minutes between runs, so that the machine stays usable for others.
 // (Imports run before any statement, so the limit is itself the first import.)
-import 'data:text/javascript,process.env.SOP_MAX_GAMES??="1"';
+import 'data:text/javascript,process.env.SOP_MAX_GAMES="1"';
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { createServer } from 'node:net';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { command } from './rust-control.mjs';
 import { confirmsPort } from './rust-portable-smoke.mjs';
 
-const { checkIn } = await import('./game-lock.mjs');
+const { checkIn, entries } = await import('./game-lock.mjs');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // Worktrees share the main checkout's prepared map and model banks.
 const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim();
@@ -86,9 +89,9 @@ async function look(place, hour, slot) {
   await slot.take();
   const child = spawn(bin, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
     RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
-  let log = '', s;
+  let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
-  const until = Date.now() + 300_000;
+  const until = Date.now() + 200_000;
   const running = () => {
     if (Date.now() > until) throw Error('timed out');
     if (child.exitCode !== null) throw Error(`the game ended with ${child.exitCode}`);
@@ -113,8 +116,12 @@ async function look(place, hour, slot) {
     while (!confirmsPort(log, port)) { running(); await delay(60); }
     for (;;) {
       s = await call({ op: 'status' });
-      if (s.ready && s.graphics.ready && s.ground_ready && s.physics.ready && s.physics.r2_ready && !s.streaming?.required_missing
-        && s.streaming?.fine_ready >= 9) break;
+      const usable = s.ready && s.graphics.ready && s.ground_ready && s.physics.ready && s.physics.r2_ready;
+      if (usable && !s.streaming?.required_missing && s.streaming?.fine_ready >= 9) break;
+      // A tile that failed never arrives: go on once nothing more has loaded for 12 s.
+      const now = JSON.stringify([s.streaming?.fine_ready, s.streaming?.coarse_ready, s.streaming?.collision_ready]);
+      if (now !== seen) { seen = now; quiet = Date.now(); }
+      if (usable && s.tile_errors?.length && Date.now() - quiet > 12_000) break;
       if (s.failure) throw Error(JSON.stringify(s.failure));
       await delay(150);
     }
@@ -147,6 +154,14 @@ async function look(place, hour, slot) {
   }
 }
 
+const loads = places.length * o.hours.split(',').length;
+if (loads > 4) throw Error(`${loads} loads in one run; at most 4`);
+const where = /[\\/]worktrees[\\/]/.test(root) ? basename(root) : 'the main checkout';
+if (entries().some((e) => e.where === where && e.what?.startsWith('rust-look'))) throw Error(`${where} already has a run queued; add the places to that one or wait`);
+const last = join(homedir(), '.cache/streets-of-prague', `look-${where.replaceAll(' ', '-')}`);
+const pause = existsSync(last) ? statSync(last).mtimeMs + 600_000 - Date.now() : 0;
+if (pause > 0) { console.error(`last run was recent; waiting ${Math.ceil(pause / 1000)} s`); await delay(pause); }
+process.on('exit', () => writeFileSync(last, ''));
 const slot = await checkIn('game', `rust-look.mjs ${o.spots ?? o.name}`);
 for (const place of places) for (const hour of o.hours.split(',').map(Number)) await look(place, hour, slot);
 process.exit(process.exitCode ?? 0);
