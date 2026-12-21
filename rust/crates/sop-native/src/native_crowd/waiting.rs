@@ -249,18 +249,19 @@ mod tests {
             c.prepare_first(&graph, &Clear, point, Wardrobe::default(), &mut || 0.4).unwrap();
             order.push(c.admit(&Clear, &mut |_| true).unwrap().unwrap());
         }
-        let visible = |c: &NativeCrowd| c.pre_traffic().iter().map(|p| p.id).collect::<Vec<_>>();
+        let visible = |c: &mut NativeCrowd| c.pre_traffic().iter().map(|p| p.id).collect::<Vec<_>>();
         let [x, y] = c.waiting_person(order[0]).unwrap().point;
         let [a, b] = c.waiting_person(order[2]).unwrap().point;
         assert!(c.waiting_hold(order[2], crowd::Hold {
             key: crowd::HoldKey::ORDINARY, serial: 7, x: a, y: b, heading: 0.
         }, false).unwrap());
         c.gather_kerb_people(&Clear, [[x + 12., y], [a, b - 12.]].into_iter());
-        assert_eq!(visible(&c), [order[1]]);
+        assert!(!c.people_dirty);
+        assert_eq!(visible(&mut c), [order[1]]);
         c.gather_kerb_people(&Clear, [[a, b], [x - 11.99, y + 11.99]].into_iter());
-        assert_eq!(visible(&c), order);
+        assert_eq!(visible(&mut c), order);
         c.gather_kerb_people(&Clear, std::iter::empty());
-        assert_eq!(visible(&c), [order[1]]);
+        assert_eq!(visible(&mut c), [order[1]]);
         struct Road;
         impl Ground for Road {
             fn height(&self, _: f64, _: f64) -> f64 { 0. }
@@ -268,8 +269,12 @@ mod tests {
             fn road_at(&self, _: f64, _: f64) -> Option<bool> { Some(true) }
         }
         c.gather_kerb_people(&Road, std::iter::empty());
-        assert_eq!(visible(&c), [order[1], order[2]]);
+        assert_eq!(visible(&mut c), [order[1], order[2]]);
         assert_eq!(c.contact_people().map(|p|p.0).collect::<Vec<_>>(), order);
+        c.refresh(&Clear).unwrap();
+        assert!(c.people_dirty);
+        c.gather_kerb_people(&Clear, std::iter::empty());
+        assert_eq!(visible(&mut c), [order[1]]);
     }
 
     #[test]

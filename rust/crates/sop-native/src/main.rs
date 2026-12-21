@@ -5384,7 +5384,7 @@ impl App {
         if !tail_resume && let Some(crowd) = &mut self.city_crowd {
             crowd.gather_traffic_people(&world, traffic);
         }
-        let civilian_people:&[native_traffic::PersonObstacle]=self.city_crowd.as_ref().map_or(&[],|c|c.pre_traffic());
+        let civilian_people:&[native_traffic::PersonObstacle]=if tail_resume { &[] } else { self.city_crowd.as_mut().map_or(&[], |c| c.pre_traffic()) };
         // The original Traffic frame already consumed this snapshot. Contact
         // continuation must not rebuild any earlier actor phase.
         let people=if tail_resume{self.police.people_snapshot.as_slice()}else if let Some(police)=&self.police.owner{police.traffic_people(civilian_people,&mut self.police.people_snapshot)?;

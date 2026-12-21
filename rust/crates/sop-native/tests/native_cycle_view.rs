@@ -240,6 +240,65 @@ mod native_cycle_view {
             let overflow=leases[5..].iter().map(|l|PersonPose{id:l.id(),..people[0]});
             assert!(v.update_with_people(&a.model,poses(&cars),overflow,&[],0.).is_err());
         }
+        #[test]
+        fn held_roster_reclassifies_for_shadow_capture_and_camera_turn_without_allocating() {
+            use simple_people::Coverage::*;
+            let a = assets();
+            let graph = GraphBudget::new(GraphLimits::default());
+            let mut view = CycleView::new_population(
+                a.assets.clone(), &a.model, a.detailed.clone(), |_, _| -1, 4, &graph,
+            ).unwrap();
+            let ids = CityIds::new(&graph, 4).unwrap();
+            let leases: [_; 4] = std::array::from_fn(|_| ids.allocate().unwrap());
+            let look = car(Kind::Bike, 3., None).rider.unwrap();
+            let people: [_; 4] = std::array::from_fn(|i| PersonPose {
+                id: leases[i].id(),
+                revision: Default::default(),
+                appearance: sop_core::crowd::Appearance {
+                    group: 1, person: i, choice: 13, look,
+                },
+                rider_seed: None,
+                animation: Default::default(),
+                transform: Transform {
+                    origin: [i as f64, 3., 0.],
+                    axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+                },
+                held: i == 2,
+            });
+            let mut camera = input();
+            camera.street = false;
+            view.plan_claims([], camera, ready()).unwrap();
+            view.finish_claims().unwrap();
+            view.update_with_people(&a.model, [], people, &[], 0.).unwrap();
+            assert!(view.simple.is_empty());
+            assert_eq!(view.status().simple_riders, 4);
+            let bytes = view.retained_bytes();
+            ALLOCS.set(Some(0));
+            for _ in 0..2 {
+                view.prepare_civilians_by(&a.model, |[x, _, _]| match x as usize {
+                    0 => ShadowOnly, 2 => Hidden, _ => Visible,
+                }).unwrap();
+                assert_eq!((view.simple.len(), view.shadow_only), (3, 1));
+                for (row, index) in view.simple.iter().zip([1, 3, 0]) {
+                    assert_eq!(row.id, leases[index].id());
+                }
+                assert!(view.people_slots[2].as_ref().unwrap().look.is_none());
+            }
+            // Same accepted simulation, a different camera. Previously hidden
+            // actors must appear even if their own animation is held.
+            view.prepare_civilians_by(&a.model, |[x, _, _]| {
+                if x == 2. { Visible } else { Hidden }
+            }).unwrap();
+            assert_eq!((view.simple.len(), view.shadow_only), (1, 0));
+            assert_eq!(view.simple[0].id, leases[2].id());
+            view.prepare_civilians(&a.model, None).unwrap();
+            assert_eq!(view.simple.len(), 4);
+            for (row, lease) in view.simple.iter().zip(&leases) {
+                assert_eq!(row.id, lease.id());
+            }
+            assert_eq!(ALLOCS.replace(None), Some(0));
+            assert_eq!(view.retained_bytes(), bytes);
+        }
         fn input() -> Input {
             Input {
                 camera: Camera {

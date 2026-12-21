@@ -21,16 +21,16 @@ impl NativeCrowd{
         if primary.crowd_pool().is_some_and(|pool|pool.same_pool(&self.ids)){return Ok(0);}
         Err(NetworkError::Invalid("civilian primary identity namespace"))
     }
-    pub(super) fn tram_extra_live(&self)->usize{self.shared_people.iter().flatten().filter(|&&(id,role)|matches!(role,Role::TramDriver|Role::TramAlighter)&&self.core.people().iter().any(|p|p.id()==id)).count()}
+    pub(super) fn tram_extra_live(&self)->usize{self.shared_people.iter().flatten().filter(|&&(id,role)|matches!(role,Role::TramDriver|Role::TramAlighter)&&self.contact_person(id).is_some()).count()}
     pub(super) fn ordinary_available(&self)->usize{if self.source_population.is_some(){return if self.core.source_reuses(){self.ids.available()}else{self.core.source_vacancies().min(self.ids.available())};}self.base_capacity.saturating_sub(self.core.people().len().saturating_sub(self.tram_extra_live()+self.fire_driver_live()+if self.source_population.is_some(){self.ambient_actors.len()}else{0})).min(self.core.available())}
     pub(crate) fn tram_available(&self)->usize{self.callback_capacity.saturating_sub(self.base_capacity).min(super::TRAM_PEOPLE).saturating_sub(self.tram_extra_live()+self.tram_reserved+usize::from(self.tram_driver_reserved)).min(self.ids.available())}
     pub(crate) fn reserve_tram_wave(&mut self,n:usize)->bool{if self.tram_reserved!=0||n>self.tram_available(){return false;}let Ok(credit)=self.ids.reserve_capacity(n)else{return false;};self.tram_wave=Some(credit);self.tram_reserved=n;true}
     pub(crate) fn cancel_tram_wave(&mut self){self.tram_reserved=0;self.tram_wave=None;}
 
-    pub(super) fn fire_driver_live(&self)->usize{self.shared_people.iter().flatten().filter(|&&(id,role)|role==Role::FireDriver&&self.core.people().iter().any(|p|p.id()==id)).count()}
+    pub(super) fn fire_driver_live(&self)->usize{self.shared_people.iter().flatten().filter(|&&(id,role)|role==Role::FireDriver&&self.contact_person(id).is_some()).count()}
     pub(crate) fn fire_driver_available(&self)->usize{self.callback_capacity.saturating_sub(self.base_capacity+super::TRAM_PEOPLE).min(super::FIRE_DRIVER_PEOPLE).saturating_sub(self.fire_driver_live()+usize::from(self.source_birth_kind()==Some(SourceBirthKind::FireDriver))).min(self.ids.available())}
     fn shared_role_live(&self,role:Role)->bool{
-        self.shared_people.iter().flatten().any(|&(id,kind)|kind==role&&self.core.people().iter().any(|p|p.id()==id))
+        self.shared_people.iter().flatten().any(|&(id,kind)|kind==role&&self.contact_person(id).is_some())
     }
     pub(super) fn note_shared_person(&mut self,id:CityActorId,role:Role)->Result<(),NetworkError>{
         // In the full city, passengers.ts and main.ts publish through
@@ -45,7 +45,7 @@ impl NativeCrowd{
             return Ok(());
         }
         let at=self.shared_people.iter().position(|p|p.is_some_and(|(old,_)|old==id))
-            .or_else(||self.shared_people.iter().position(|p|p.is_none_or(|(old,_)|!self.core.people().iter().any(|a|a.id()==old))))
+            .or_else(||self.shared_people.iter().position(|p|p.is_none_or(|(old,_)|self.contact_person(old).is_none())))
             .ok_or(NetworkError::Limit("shared civilian role records"))?;
         self.shared_people[at]=Some((id,role));Ok(())
     }
@@ -54,12 +54,16 @@ impl NativeCrowd{
     /// Reserve missing real roles before a future mounted actor is admitted.
     /// Existing people/mission/constructor/ejection reservations remain charged.
     pub(crate) fn shared_rider_admission(&mut self,stop:bool,driver:bool,mounted:usize)->usize{
-        let spare=self.spare_ejections();let stop_circulation=self.stop_credit(stop);let bus_driver=self.driver_credit(driver);
+        let spare = self.spare_ejections();
+        let owned_stop = self.shared_role_live(Role::Stop);
+        let owned_driver = self.driver_reserved || self.shared_role_live(Role::BusDriver);
+        let stop_circulation = usize::from(stop && !owned_stop);
+        let bus_driver = usize::from(driver && !owned_driver);
         let requested=stop_circulation+bus_driver;let mounted_limit=1024;
         let after_existing=spare;
         let reserved_people=requested.min(after_existing);
         self.shared_admission=Snapshot{spare_people:spare,protected_mounted:mounted,stop_circulation,bus_driver,
-            owned_stop:usize::from(self.shared_role_live(Role::Stop)),owned_driver:usize::from(self.driver_reserved||self.shared_role_live(Role::BusDriver)),
+            owned_stop:usize::from(owned_stop),owned_driver:usize::from(owned_driver),
             reserved_people,reservation_shortfall:requested-reserved_people,mounted_limit,mounted_backpressure:false,
             reason:if stop&&driver{"stop_circulation_and_source_bus_driver"}else if stop{"stop_circulation"}else if driver{"source_bus_driver"}else{"mounted_ejections"}};
         mounted_limit

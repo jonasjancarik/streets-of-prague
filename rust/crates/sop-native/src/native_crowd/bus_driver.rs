@@ -334,10 +334,11 @@ mod tests {
         assert_eq!(start.seat, seat);
         assert_eq!(start.door, car.interaction_vehicle().beside(door,0.06));
         assert_eq!(start.duration, 0.62);
-        c.held_generations[id.slot() as usize] = id.generation();
+        let row = c.indices[id.slot() as usize] as usize;
+        c.held[row] = true;
         c.advance_driver_pictures(0.1);
         assert_eq!(c.driver_picture(id,next).unwrap().1.unwrap().elapsed,0.);
-        c.held_generations[id.slot() as usize] = id.generation() + 1;
+        c.held[row] = false;
         for _ in 0..37 { c.advance_driver_pictures(1./60.); }
         assert!(c.driver_picture(id,next).unwrap().1.is_some());
         c.advance_driver_pictures(1./60.);

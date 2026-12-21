@@ -205,7 +205,7 @@ const _: () = assert!(std::mem::size_of::<Option<Neighbors>>() * NEIGHBOR_SLOTS 
 pub struct NativePersonContacts {
     _memory: Option<sop_core::network::GraphMemory>,
     logical_memory:Option<sop_world::streaming::TemporaryCpu>,
-    civilian_ids: Vec<CityActorId>,
+    civilian_limit: usize,
     external_keys: Vec<ExternalKey>,
     bodies: std::collections::HashMap<Key,Body>,
     marks: std::collections::HashMap<Key,u64>,
@@ -240,7 +240,6 @@ impl NativePersonContacts {
             || people > sop_core::crowd::population::PEOPLE * sop_core::crowd::population::MAX_FACTOR
             + sop_core::crowd::population::EXTRA_PICTURES { return Err(NetworkError::Limit("Source person contact roster")); }
         let bytes = std::mem::size_of::<Self>() + 64
-            + people * std::mem::size_of::<CityActorId>()
             + 2048 * (std::mem::size_of::<(Key,Body)>() + std::mem::size_of::<(Key,u64)>() + 2) + 64
             + 1024 * std::mem::size_of::<ExternalKey>()
             + limits.cars * std::mem::size_of::<Key>()
@@ -270,7 +269,7 @@ impl NativePersonContacts {
         let mut marks=std::collections::HashMap::new();marks.try_reserve(1025).map_err(|_|NetworkError::Limit("person mark full-ID reserve"))?;
         if bodies.capacity()>2048||marks.capacity()>2048{return Err(NetworkError::Limit("person full-ID allocation bound"));}
         Ok(Self {
-            _memory: memory, logical_memory:None, civilian_ids: reserve(people)?,
+            _memory: memory, logical_memory:None, civilian_limit: people,
             bodies,
             external_keys: reserve(1024)?,
             marks,
@@ -292,7 +291,7 @@ impl NativePersonContacts {
         self.bus_passenger = None;
         self.funicular_passenger=None;
         self.funicular_frame=None;
-        self.bodies.clear();self.marks.clear();
+        self.bodies.clear();
         self.external_keys.clear();
         self.marks.clear();
         self.candidates.clear();
@@ -315,7 +314,6 @@ impl NativePersonContacts {
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
-            + self.civilian_ids.capacity() * std::mem::size_of::<CityActorId>()
             + self.external_keys.capacity() * std::mem::size_of::<ExternalKey>()
             + (self.bodies.capacity()*8).div_ceil(7).next_power_of_two() * (std::mem::size_of::<(Key,Body)>()+1)+32
             + (self.marks.capacity()*8).div_ceil(7).next_power_of_two() * (std::mem::size_of::<(Key,u64)>()+1)+32
@@ -382,10 +380,10 @@ impl NativePersonContacts {
     ) -> Result<(), NetworkError> {
         self.charge()?;
         if self.bodies.len()==1025{return Err(NetworkError::Limit("person body active membership"));}
-        if self.bodies.contains_key(&key) {
+        let std::collections::hash_map::Entry::Vacant(slot) = self.bodies.entry(key) else {
             return Err(NetworkError::Invalid("duplicate person-pass car owner"));
-        }
-        self.bodies.insert(key, Body {
+        };
+        slot.insert(Body {
             key,
             capsule: Capsule::from_car(car, height)?,
             role,
@@ -634,20 +632,19 @@ impl NativePersonContacts {
         }
         let result = (|| {
             self.external_keys.clear();
+            let mut external_slots = [0u64; 16];
             owner.visit(&mut |key| {
                 self.charge()?;
                 if key.id.slot() >= 1024 || self.external_keys.len() == 1024 {
                     return Err(NetworkError::Limit("external person identities"));
                 }
-                for existing in &self.external_keys {
-                    if existing.id.slot() == key.id.slot() {
-                        return Err(NetworkError::Invalid("duplicate external person slot"));
-                    }
+                let slot = key.id.slot() as usize;
+                let bit = 1u64 << (slot % 64);
+                if external_slots[slot / 64] & bit != 0 {
+                    return Err(NetworkError::Invalid("duplicate external person slot"));
                 }
-                if crowd
-                    .contact_people()
-                    .any(|(id, _, _)| id.slot() == key.id.slot())
-                {
+                external_slots[slot / 64] |= bit;
+                if crowd.owns_contact_slot(key.id.slot()) {
                     return Err(NetworkError::Invalid("external person also owned by Crowd"));
                 }
                 let p = owner
@@ -759,16 +756,15 @@ impl NativePersonContacts {
                     (charges, trams.get(i))
                 })
             };
-            self.civilian_ids.clear();
-            for (id, _, _) in crowd.contact_people() {
-                if self.civilian_ids.len() == self.civilian_ids.capacity() { return Err(NetworkError::Limit("Source person contact snapshot")); }
-                self.civilian_ids.push(id);
-            }
+            // Until the external pass, only leap and push can mutate Crowd.
+            // Neither can admit, retire or reorder a person. Keep every
+            // fresh post-impact lookup below, without copying the whole roster.
+            let civilians = crowd.contact_people().len();
+            if civilians > self.civilian_limit { return Err(NetworkError::Limit("Source person contact snapshot")); }
             let mut neighbors = [None; NEIGHBOR_SLOTS];
-            for person_index in 0..self.civilian_ids.len() {
-                let id = self.civilian_ids[person_index];
+            for person_index in 0..civilians {
                 self.charge()?;
-                let (p, held) = crowd.contact_person(id)
+                let (id, p, held) = crowd.contact_row(person_index)
                     .ok_or(NetworkError::Invalid("person contact civilian"))?;
                 if held {
                     self.last.held += 1;
@@ -1064,6 +1060,13 @@ mod officer_projection_tests {
         async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
             Ok(std::fs::read(self.0.join(p))?)
         }
+        async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+            match std::fs::read(self.0.join(p)) {
+                Ok(data) => Ok(Some(data)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        }
     }
     fn ready<F: Future>(f: F) -> F::Output {
         let mut f = std::pin::pin!(f);
@@ -1071,6 +1074,41 @@ mod officer_projection_tests {
             Poll::Ready(v) => v,
             _ => panic!("immediate actual Source"),
         }
+    }
+    #[test]
+    fn tracked_ujezd_walkers_preserve_surface_across_real_bridge_mask() {
+        use sop_core::support::{CLIMB, Support, lowest_bridge, surface};
+        // Use the survey with real bridge levels. The portable legacy
+        // controls predate levels and only have the bare terrain here.
+        let input = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        let index = Arc::new(MapIndex::decode(&ready(input.read("index.json")).unwrap()).unwrap());
+        // Ground support uses the landmark footprint but has no dependency
+        // on a production traffic-sign art bank for this small survey.
+        let manifest = ready(input.read("landmarks.json")).unwrap();
+        let sources = Arc::new(sop_world::tile_sources::TileSources::decode(Some(&manifest)).unwrap());
+        let tile = ready(TileBytes::fetch(&input, &index, TileId(0, 2))).unwrap()
+            .build_r1(index, Some(sources), None, || false).unwrap();
+        let world = &*tile.world;
+        // This tile has one bridge. Walk a cross section spanning both mask
+        // edges and compare to the original ground/reach/wall decision.
+        let mut masked = 0;
+        for i in 0..64 {
+            let (x, y) = (-560., 78. + f64::from(i) * 0.25);
+            assert!(world.has_levels(x, y));
+            let ground = world.terrain_height(x, y);
+            let deck = lowest_bridge(world, x, y);
+            masked += usize::from(deck.is_some());
+            for z in [ground, deck.map_or(ground, |(_, h)| h)] {
+                let expected = deck.filter(|&(_, h)| {
+                    (h - z).abs().min((h - ground).abs()) < CLIMB || world.base_cell(x, y) == 255
+                }).map_or(0, |(level, _)| level);
+                let mut walker = Support::default();
+                assert!(walker.restore_surface(x, y - 0.25, 0, z));
+                assert_eq!(walker.track(world, x, y), expected);
+                assert_eq!(walker.height, Some(surface(world, x, y, expected)));
+            }
+        }
+        assert!(masked > 0 && masked < 64);
     }
     #[test]
     fn actual_police_corner_projection_preserves_the_same_walkable_radius() {
@@ -1086,8 +1124,10 @@ mod officer_projection_tests {
         let stalled = [-4144.752617768639, 1935.9573485526412];
         assert_eq!(
             world.height(stalled[0], stalled[1]),
-            11.392946325689024,
-            "same real R19 support"
+            // The R19 correction case on the December 19 Prague survey.
+            // Independently sampled with src/tin.ts at this same point.
+            11.373594226947887,
+            "surveyed floor at the R19 corner"
         );
         let free = |p: [f64; 2]| {
             sop_core::police::foot_samples(p)

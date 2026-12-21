@@ -1162,13 +1162,13 @@ impl NativeTraffic {
     /// not include the unmounted walker, people or tram circles.
     pub(crate) fn frozen_walk_obstacles(
         &self,p:[f64;2],radius:f64,
-        visit:&mut impl FnMut(Option<BodyKey>,Obstacle)->Result<(),NetworkError>,
+        visit:&mut impl FnMut(Option<BodyKey>,Obstacle,Option<[f64; 2]>)->Result<(),NetworkError>,
     )->Result<(),NetworkError>{
-        self.snapshot.visit_combined(&self.parking_frozen,p,radius,&mut |c|{
+        self.snapshot.visit_indexed(&self.parking_frozen,p,radius,&mut |c, parked|{
             match c.body {
                 Some(BodyKey::City(id)) if self.retired_mask.contains(&id)=>Ok(()),
                 None if c.value.kind!=ObstacleKind::Piece=>Ok(()),
-                _=>visit(c.body,c.value),
+                _=>visit(c.body,c.value,parked.map(|capsule| capsule.velocity)),
             }
         })
     }

@@ -16,6 +16,7 @@ impl NativeCrowd{
         }
         for id in ids[..len].iter().flatten(){self.core.knock(*id,[d[0]*0.01,d[1]*0.01],2,random)?;}
         self.prepared=false;
-        self.rebuild_people();Ok(())
+        self.people_dirty = true;
+        Ok(())
     }
 }

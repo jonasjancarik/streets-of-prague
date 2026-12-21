@@ -585,9 +585,46 @@ mod tests {
         assert!(crowd.poses().is_empty());
         let first=crowd.core.people()[0].id();assert!(crowd.contact_person(first).unwrap().1);
         // The SAME logical IDs acquire real support through the ordinary live path.
-        crowd.prepared=false;crowd.prepare_frame(&Floor).unwrap();crowd.refresh(&Floor).unwrap();
+        // The 2,400 walkers on this 20 m street occupy only a few 128 m boxes.
+        struct Decks(Cell<usize>);
+        impl Ground for Decks {
+            fn height(&self, _: f64, _: f64) -> f64 { 0. }
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+            fn ready_region(&self, _: [[f64; 2]; 2]) -> bool {
+                self.0.set(self.0.get() + 1);
+                true
+            }
+            fn level_height(&self, _: f64, _: f64, level: i32) -> f64 {
+                if level == 1 { 7. } else { 0. }
+            }
+        }
+        let decks = Decks(Cell::new(0));
+        crowd.prepared = false;
+        crowd.prepare_frame(&decks).unwrap();
+        let checks = decks.0.get();
+        assert!((1..=4).contains(&checks), "{checks} region checks");
+        crowd.refresh(&decks).unwrap();
+        assert_eq!(decks.0.get(), checks * 2, "fresh proof for the next traversal");
         assert_eq!(crowd.poses().len(),2400);assert_eq!(crowd.poses()[0].id,first);
         assert!(crowd.poses().iter().all(|p|!p.held&&p.height==0.));
+        assert!(crowd.picture_in_order);
+        assert!(crowd.people_dirty);
+
+        let mut walker = crowd.core.people()[0].person().clone();
+        let mut floors = FloorPass::new(&decks, Some(&coverage));
+        for (level, height) in [(0, 0.), (1, 7.), (0, 0.)] {
+            walker.support.hint = Some(sop_core::support::Hint::Number(level));
+            let floor = floors.sample(&walker).unwrap().unwrap();
+            assert_eq!((floor.level, floor.height), (Some(level), Some(height)));
+        }
+        assert_eq!(decks.0.get(), checks * 2 + 1);
+        // Losing a page immediately holds the occupants, even at unchanged coordinates.
+        crowd.prepared = false;
+        crowd.prepare_frame(&Missing).unwrap();
+        crowd.refresh(&Missing).unwrap();
+        assert_eq!(crowd.poses().len(), 2400);
+        assert!(crowd.poses().iter().all(|p| p.held && p.height == 0.));
+        assert!(crowd.pre_traffic().iter().all(|p| p.vx == 0. && p.vy == 0.));
     }
 
 }
