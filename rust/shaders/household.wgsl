@@ -31,7 +31,7 @@ fn room_behind(pos:vec2<f32>,way:vec3<f32>,size:vec2<f32>,household:f32)->vec3<f
  // A paper or glass shade on its flex.
  let lamp=vec3(size.x*.5+mix(-.5,.5,pane_hash(household,18.)),high.y-.62,depth*.45);let s=dot(lamp-vec3(pos,0.),way)/dot(way,way);let miss=(vec3(pos,0.)+way*s-lamp).xy;
  let globe=1.-smoothstep(.13,.15,length(miss*vec2(1.,1.25)));let flex=(1.-smoothstep(.003,.012,abs(miss.x)))*step(0.,miss.y);
- return mix(c,vec3(.13,.125,.11)*(1.+miss.y*2.),max(globe,flex*.5));
+ return mix(c,vec3(.13,.125,.11)*(1.+miss.y*2.),max(globe,flex*.5)*step(household,497.5));
 }
 // Gathered cloth: x the light it gives back, y how closely it is woven here.
 // Pleats run down from the rail, wander a little, and open towards the hem.
