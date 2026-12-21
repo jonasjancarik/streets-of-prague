@@ -14329,6 +14329,8 @@ impl ApplicationHandler<Event> for App {
                 let sim_at = Instant::now();
                 let sim_clock = self.profiler.clock();
                 if !self.options.scripted && self.options.rapier_r1 {
+                    #[cfg(feature = "rapier-physics")]
+                    self.physics.pace_fifo(self.gpu.as_ref().is_some_and(|g| g.config.present_mode == wgpu::PresentMode::Fifo));
                     if let Some(epoch) = self.exit_after_source
                         && (epoch != self.scene_epoch || self.fixed_frame_held()) {
                         self.cancel_source_exit();
@@ -14641,6 +14643,9 @@ impl ApplicationHandler<Event> for App {
                             #[cfg(feature="rapier-physics")]
                             {
                                 sample.physics_step = self.physics.scripted_sequence();
+                                if !self.options.scripted && self.physics.requested() {
+                                    sample.physics_remainder_ms = Some(self.physics.realtime_remainder_ms());
+                                }
                                 sample.reused_ground_fits = self.city_traffic.as_ref().map_or(0, |t| t.reused_ground_fits);
                                 sample.consumer_wait = self.physics.consumer_wait_reason(self.r2_prefix.is_some() || self.city_continuation.is_some());
                             }

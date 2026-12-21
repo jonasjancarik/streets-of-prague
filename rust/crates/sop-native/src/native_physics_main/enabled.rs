@@ -1877,6 +1877,12 @@ impl State {
             .with_render_poses(f)
             .map_err(|e| anyhow::anyhow!("R1 render pose: {e:?}"))
     }
+    pub fn realtime_remainder_ms(&self) -> f64 {
+        self.clock.remainder_s() * 1000.
+    }
+    pub fn pace_fifo(&mut self, enabled: bool) {
+        self.clock.pace_fifo(self.r2_requested && enabled);
+    }
     pub fn realtime_steps(&mut self, elapsed: f64, held: bool) -> Result<usize> {
         self.clock.realtime(elapsed, held)
     }

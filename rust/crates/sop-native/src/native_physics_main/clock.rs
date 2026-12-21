@@ -37,8 +37,12 @@ pub struct FixedClock {
     left: f64,
     dropped: f64,
     held: bool,
+    pace_fifo: bool,
 }
 impl FixedClock {
+    pub fn pace_fifo(&mut self, enabled: bool) {
+        self.pace_fifo = enabled;
+    }
     pub fn realtime(&mut self, elapsed: f64, held: bool) -> Result<usize> {
         ensure!(
             elapsed.is_finite() && elapsed >= 0.,
@@ -55,11 +59,22 @@ impl FixedClock {
         }
         self.dropped += elapsed - elapsed.min(0.15);
         self.left += elapsed.min(0.15);
-        let steps = (self.left / DT).floor() as usize;
+        let mut steps = (self.left / DT).floor() as usize;
+        // At a refresh near 60 Hz a late wake can cross the second tick
+        // boundary and the next early wake misses its first tick. Keep
+        // the extra credit through that short wobble. A real slow frame
+        // still catches up. Never borrow time or exceed the nine-tick cap.
+        if self.pace_fifo && steps == 2 && (elapsed - DT).abs() <= DT * 0.4
+            && self.left < 2.25 * DT
+        {
+            steps = 1;
+        }
+        // One deferred tick can remain across a long frame or mode switch.
         ensure!(
-            steps <= 9 && self.dropped.is_finite(),
+            steps <= 10 && self.dropped.is_finite(),
             "R1 fixed-step scheduler bounds"
         );
+        steps = steps.min(9);
         self.left -= steps as f64 * DT;
         Ok(steps)
     }
@@ -78,6 +93,9 @@ impl FixedClock {
     pub fn discard_planned(&mut self, steps: usize) {
         self.dropped += steps as f64 * DT;
         self.discard();
+    }
+    pub fn remainder_s(&self) -> f64 {
+        self.left
     }
     pub fn alpha(&self) -> f64 {
         (self.left / DT).clamp(0., 1.)
@@ -124,6 +142,46 @@ mod tests {
         }
         assert_eq!(ticks,180);
         assert!(clock.remainder()<1e-10);
+        Ok(())
+    }
+    #[test]
+    fn fifo_jitter_carries_paid_time_across_a_late_then_early_present() -> Result<()> {
+        let mut c = FixedClock::default();
+        c.pace_fifo(true);
+        let mut elapsed = 0.;
+        let mut ticks = 0;
+        for i in 0..600 {
+            let dt = DT + if i % 2 == 0 { -0.002 } else { 0.002 };
+            let n = c.realtime(dt, false)?;
+            assert_eq!(n, usize::from(i != 0));
+            elapsed += dt;
+            ticks += n;
+            assert!(c.left >= 0. && c.left < 1.25 * DT);
+            assert!((elapsed - c.left - ticks as f64 * DT).abs() < 1e-10);
+        }
+        assert_eq!(c.realtime(0.15, false)?, 9);
+        assert_eq!(c.realtime(0.01, true)?, 0);
+        assert_eq!(c.realtime(0.5, false)?, 0);
+        assert_eq!(c.realtime(DT, false)?, 1);
+        c.pace_fifo(false);
+        assert_eq!(c.realtime(DT - 0.001, false)?, 0);
+        assert_eq!(c.realtime(DT + 0.002, false)?, 2);
+        Ok(())
+    }
+    #[test]
+    fn fifo_slow_frames_and_high_refresh_keep_exact_credit() -> Result<()> {
+        let mut c = FixedClock::default();
+        c.pace_fifo(true);
+        let mut elapsed = 0.;
+        let mut ticks = 0;
+        for input in [1. / 144., 1. / 120., 1. / 72., DT, 1. / 55., 1. / 50., 1. / 30., 0.11] {
+            for _ in 0..300 {
+                elapsed += input;
+                ticks += c.realtime(input, false)?;
+                assert!(c.left >= 0. && c.left < 1.25 * DT);
+                assert!((elapsed - c.left - ticks as f64 * DT).abs() < 1e-9);
+            }
+        }
         Ok(())
     }
     #[test]

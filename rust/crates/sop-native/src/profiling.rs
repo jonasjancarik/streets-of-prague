@@ -87,6 +87,9 @@ pub struct Frame {
     // preparation. Only actual fixed-step readbacks count as progress.
     pub scene_epoch: u32,
     pub physics_step: Option<u64>,
+    /// Wall time still available to the fixed clock after admission.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub physics_remainder_ms: Option<f64>,
     // A held post-solve city continuation may have advanced Rapier while
     // the same world step is still awaiting its remaining Source consumers.
     #[serde(skip_serializing_if="Option::is_none")]
