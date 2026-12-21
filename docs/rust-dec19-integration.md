@@ -4,6 +4,37 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R64 keep the constructor streets for first placement
+
+Try-startup.cmd sets SOP_INITIAL_STREETS=1. Ordinary play.cmd leaves the
+experiment off. Keep R8 and R11 beside R64. Verified all five SHA256SUMS
+entries. The opt-in native path retains the constructor topology until
+scatter completes, including empty completion. Reuse requires graph ownership,
+live sorted edges and pointer identity for the spot. Outside spots take the
+ordinary path. Later updates use the live graph. Core scatter tests passed
+7 with 1 ignored. No browser runtime change.
+
+Three station restores (init64a/b/c, drive62.mjs, separate profiles)
+reached 1,266 steps and 217.59 m each. With revisions 29/30/30, initial64.cjs
+found the same 1,818 ordered edges, 71 fallback draws, 2,401 scatter choices
+and step-zero pose snapshot in all three. Two menu requests each. Earlier
+nav63a/b had 3,320/3,188 edges and different initial poses. Live choices
+diverged at step 1 between A and B, with poses different by step 30.
+First live pedestrian request bounds were centred 795/823/823 m from
+spawn. Held frame time overlapping pedestrian requests was 961/1425/1135 ms
+out of 5275/9511/7623 ms total held. This overlap can include other work.
+Interactive interval p50/p95/p99/worst in ms for A, B and C respectively
+were 17/89/97/206, 15/84/91/163 and 16/84/93/157.
+
+init64long (fixed57.mjs) matched the initial choices and pose hashes.
+The full domain audit requires trace targets absent from this driver.
+Wilsonova reached 959.13 m in 80.096 s, 4,278 steps, 49.492 s held,
+19.387 s overlapping 31 pedestrian requests, 3.051 s longest hold at
+step 3210. Frame intervals 13.82/78.64/92.65/165.69 ms. Peak sampled
+stream CPU/GPU charges 3629/1233 MiB. No failed, stale, pending or missing
+tiles at finish. The prior nav63long took 94.687 s but differed in step
+count, trace settings and demand. No causal speedup established.
+
 ## R63 preserve navigation across a World replacement
 
 Try-navigation.cmd sets SOP_KEEP_NAVIGATION=1. Use play.cmd for ordinary

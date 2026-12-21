@@ -100,14 +100,38 @@ impl SpawnAtCursor {
 /// adjacency until the caller yields. A held cursor keeps its own Arc.
 pub struct ScatterBatch<'a> {
     graph: &'a WalkGraph,
+    initial: Option<&'a Arc<PopulationTopology>>,
     topology: Option<Arc<PopulationTopology>>,
 }
 impl<'a> ScatterBatch<'a> {
     pub fn new(graph: &'a WalkGraph) -> Self {
-        Self { graph, topology: None }
+        Self { graph, initial: None, topology: None }
+    }
+
+    /// Reuse the paid loadNow topology for the first placement only. The
+    /// immutable graph borrow prevents retirement during this advance.
+    /// Check every resumed batch and use normal live selection for an
+    /// unowned, retired or unordered cohort.
+    pub fn initial(graph: &'a WalkGraph, topology: &'a Arc<PopulationTopology>) -> Self {
+        let edges = &topology.indexed;
+        let mut batch = Self::new(graph);
+        if topology.owns(graph) && edges.iter().all(|edge| edge.refs() > 0)
+            && edges.windows(2).all(|pair| pair[0].serial().0 < pair[1].serial().0)
+        {
+            batch.initial = Some(topology);
+        }
+        batch
     }
 
     pub fn begin(&mut self, crowd: &Crowd, actor: Option<CityActorId>, spot: Spot) -> Result<SpawnAtCursor, Error> {
+        // A sampler can include a street outside the initial cohort. Never
+        // discard its choice or substitute an unowned street.
+        if let Some(t) = self.initial
+            && let Ok(i) = t.indexed.binary_search_by_key(&spot.edge.serial().0, |e| e.serial().0)
+            && Arc::ptr_eq(&t.indexed[i], &spot.edge)
+        {
+            return crowd.scatter_cursor(self.graph, actor, spot, Some(Arc::clone(t)));
+        }
         if self.topology.as_ref().is_none_or(|t| t.indexed.len() != crowd.indexed.len()
             || !t.indexed.iter().zip(&crowd.indexed).all(|(a, b)| Arc::ptr_eq(a, b))) {
             if crowd.indexed.is_empty() || crowd.graph_anchor.as_ref().is_none_or(|e| !self.graph.owns_edge(e)) {
@@ -674,6 +698,40 @@ mod sampling_tests;
 #[cfg(test)]
 mod scatter_tests {
     use super::*;
+
+    #[test]
+    fn first_scatter_keeps_constructor_order_and_rechecks_retired_edges() {
+        let mut graph = WalkGraph::default();
+        let add = |graph: &mut WalkGraph, id: &str, x: i32| {
+            graph.add_batch(serde_json::from_value(serde_json::json!([
+                {"id":id,"u":"a","v":id,"hw":"footway","width":4,"pts":[[0,0],[x,0]]}
+            ])).unwrap()).unwrap()
+        };
+        let first = add(&mut graph, "first", 10);
+        let other = add(&mut graph, "other", 20);
+        let initial = PopulationTopology::prepare(&graph, graph.edges()).unwrap();
+        let extra = add(&mut graph, "extra", 30);
+        let crowd = Crowd::new(&graph, Limits { people: 2, ..Default::default() }).unwrap();
+        let spot = Spot { edge: first.edges()[0].clone(), station: 5. };
+        let held = {
+            let mut batch = ScatterBatch::initial(&graph, &initial);
+            let held = batch.begin(&crowd, None, spot.clone()).unwrap();
+            assert!(Arc::ptr_eq(held.topology.as_ref().unwrap(), &initial));
+            assert_eq!(held.indexed().len(), 2);
+            assert_eq!(held.exits()[0][0].len(), 2);
+            let outside = Spot { edge: extra.edges()[0].clone(), station: 5. };
+            let live = batch.begin(&crowd, None, outside).unwrap();
+            assert_eq!(live.indexed().len(), 3);
+            assert_eq!(live.exits()[0][0].len(), 3);
+            held
+        };
+        graph.release(other).unwrap();
+        let mut crowd = crowd;
+        crowd.sync_graph(&graph).unwrap();
+        let next = ScatterBatch::initial(&graph, &initial).begin(&crowd, None, spot).unwrap();
+        assert_eq!(next.indexed()[1].raw().id, "extra");
+        assert_eq!(held.indexed()[1].raw().id, "other");
+    }
 
     #[test]
     fn uninterrupted_choices_share_exits_but_held_choices_keep_their_original_neighbours() {

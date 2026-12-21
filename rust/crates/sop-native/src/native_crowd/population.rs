@@ -48,7 +48,7 @@ impl NativeCrowd {
         }
         Ok(())
     }
-    pub(crate) fn source_empty_scatter(&mut self,world:&impl Ground)->Result<(),NetworkError>{let s=self.source_population.as_mut().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;if s.pass.is_some()||s.choice.is_some()||s.action.is_some(){return Err(NetworkError::Invalid("Source empty scatter phase"));}s.initialized=true;s.wanted=self.core.people().len();self.prepared=false;self.prepare_frame(world)?;self.refresh(world)?;Ok(())}
+    pub(crate) fn source_empty_scatter(&mut self,world:&impl Ground)->Result<(),NetworkError>{let s=self.source_population.as_mut().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;if s.pass.is_some()||s.choice.is_some()||s.action.is_some(){return Err(NetworkError::Invalid("Source empty scatter phase"));}s.topology=None;s.initialized=true;s.wanted=self.core.people().len();self.prepared=false;self.prepare_frame(world)?;self.refresh(world)?;Ok(())}
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn relocating(&self, bounds:[[f64;2];2])->bool{
         self.source_population.as_ref().is_some_and(|s|s.needed==Some(bounds)
@@ -149,7 +149,11 @@ impl NativeCrowd {
                 }
                 state.constructed += 1;
             }
-            state.topology = None;
+            // TypeScript constructs and scatters against the loadNow streets.
+            // Retain the same budgeted topology through the initial pass only.
+            if std::env::var_os("SOP_INITIAL_STREETS").as_deref() != Some(std::ffi::OsStr::new("1")) {
+                state.topology = None;
+            }
             Ok(true)
         })();
         self.source_population = Some(state);
@@ -178,7 +182,11 @@ impl NativeCrowd {
         support:&mut dyn FnMut([[f64;2];2],bool)->bool,picture:&mut dyn FnMut(&Person)->bool,
     )->Result<bool,NetworkError>{
         let Some(mut state) = self.source_population.take() else { return Ok(true); };
-        let mut batch = crowd::ScatterBatch::new(graph);
+        let initial = state.topology.clone();
+        let mut batch = match &initial {
+            Some(initial) => crowd::ScatterBatch::initial(graph, initial),
+            None => crowd::ScatterBatch::new(graph),
+        };
         let result = (|| {
             loop {
                 if let Some(c)=&state.choice {
@@ -228,7 +236,7 @@ impl NativeCrowd {
                     Action::Add(spot) => state.choice = Some(Choice {
                         cursor: batch.begin(&self.core, None, spot.clone())?, relocate: false }),
                     Action::Complete => {
-                        state.action=None; state.pass = None; state.initialized = true; state.needed = None;
+                        state.action=None; state.pass = None; state.topology = None; state.initialized = true; state.needed = None;
                         state.passes = state.passes.checked_add(1).ok_or(NetworkError::Limit("Source scatter passes"))?;
                         self.prepared = false;
                         self.prepare_frame(search)?;
