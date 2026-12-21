@@ -417,30 +417,37 @@ class Kit:
 
     def oval(self):
         """The white CZ oval that older cars still wear, low on the left of the tail."""
-        mid, _ = self.tail(0.9, 0)
-        for z in (-0.52, -0.46, -0.40):
-            for y in (0.78, 0.84, 0.72, 0.90, 0.66, 0.96):
-                spots = [self.tail(y + b, z + a) for a, b in ((0, 0), (-0.09, 0), (0.09, 0), (0, 0.06), (0, -0.06))]
-                # Clear paint only: every ray must meet the same nearly flat panel.
-                if any(p is None for p, _ in spots):
+        ring = [(k * 0.094 * math.cos(t), k * 0.066 * math.sin(t)) for k in (0.35, 0.7, 1) for t in (math.tau * i / 20 for i in range(20))]
+        for z in (-0.52, -0.46, -0.40, -0.35):
+            for y in (0.78, 0.84, 0.72, 0.90, 0.66, 0.96, 0.60, 1.02):
+                spots = [self.tail(y + b, z + a)[0] for a, b in ring]
+                if not all(spots) or not all(self.painted(p) for p in spots[::3]):
                     continue
-                xs = [p.x for p, _ in spots]
-                found = self.skin.find_nearest(spots[0][0])
-                if max(xs) - min(xs) < 0.035 and self.painted(found[0]):
+                # One smooth panel, with no shut line, lamp or step in it.
+                p = np.array(spots)
+                side = np.c_[np.ones(len(p)), p[:, 1] - y, p[:, 2] - z, (p[:, 1] - y) ** 2, (p[:, 2] - z) ** 2]
+                off = side @ np.linalg.lstsq(side, p[:, 0], rcond=None)[0] - p[:, 0]
+                if np.abs(off).max() < 0.0012 and np.ptp(p[:, 0]) < 0.05:
                     def place(a, b, d=0.004):
-                        p, n = self.tail(y + b, z - a)  # read from behind: left to right is +z to -z reversed
+                        p, n = self.tail(y + b, z + a)  # read from behind, where right is the car's own right
                         return (p + n * d, n) if p else (None, None)
                     return self.badge(place)
         print("  no oval on", self.kind)
 
     def badge(self, place):
-        def disc(part, w, h, colour, d):
-            pts = [place(w * math.cos(t), h * math.sin(t), d) for t in (math.tau * k / 20 for k in range(20))]
-            if all(p for p, _ in pts):
-                self.flat(part, [p for p, _ in pts], colour, normal=pts[0][1])
-        disc(OVAL, 0.078, 0.050, (0.01, 0.01, 0.01), 0.003)
-        disc(OVAL, 0.073, 0.045, WHITE, 0.005)
-        self.write(OVAL, "CZ", 0.062, lambda a, b: place(a, b - 0.021, 0.007), (0.01, 0.01, 0.01))
+        def disc(w, h, colour, d):
+            """Laid on in rings, since no tail is quite flat."""
+            at = len(self.rows)
+            spots = [place(0, 0, d)] + [place(k * w * math.cos(t), k * h * math.sin(t), d) for k in (0.5, 1) for t in (math.tau * i / 18 for i in range(18))]
+            self.rows += [(*p, *n, *colour, 0, 0, 0, OVAL * 16) for p, n in spots]
+            for i in range(18):
+                j = (i + 1) % 18
+                for t in ((0, 1 + i, 1 + j), (1 + i, 19 + i, 19 + j), (1 + i, 19 + j, 1 + j)):
+                    a, b, c = (spots[k][0] for k in t)
+                    self.index += [at + k for k in (t if (b - a).cross(c - a).dot(spots[0][1]) > 0 else t[::-1])]
+        disc(0.078, 0.050, (0.01, 0.01, 0.01), 0.002)
+        disc(0.073, 0.045, WHITE, 0.0035)
+        self.write(OVAL, "CZ", 0.062, lambda a, b: place(a, b - 0.021, 0.005), (0.01, 0.01, 0.01))
 
     def painted(self, point):
         """Whether the nearest corner of the body is painted metal."""

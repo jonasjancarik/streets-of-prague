@@ -31,7 +31,8 @@ ONLY = argv[1].split(",") if len(argv) > 1 and argv[1] != "all" else None
 PAINT = argv[2] if len(argv) > 2 else "#8d9398"
 VIEWS = argv[3].split(",") if len(argv) > 3 else ["front", "side", "rear"]
 OLD = "old" in argv[4:]  # the older hatch and estate
-FAR = "far" in argv[4:]
+SMALL = "small" in argv[4:]
+FAR = SMALL or "far" in argv[4:]  # or the still smaller ones for the end of the street
 KIT = next(([int(k) for k in a[4:].split("+")] for a in argv[4:] if a.startswith("kit=")), [])  # kit=1+2+9
 CAMERAS = {  # eye position and target, as shares of the car's length ahead and metres
     "front": ((0.95, -2.6, 1.6), (0.04, 0, 0.62)),
@@ -57,7 +58,7 @@ def far():
     """The cut-down bodies for overhead and beyond the close range (far_bodies.mjs)."""
     raw = gzip.open(ROOT / "rust/assets/traffic-far-v1.bin.gz").read()
     at = 8
-    for kind in [*CLASSES, *OLDER]:
+    for turn, kind in enumerate([*CLASSES, *OLDER] * 2):
         n, m = struct.unpack_from("<2I", raw, at)
         rows = np.frombuffer(raw, np.dtype([("p", "<i2", 3), ("n", "i1", 3), ("c", "u1", 3), ("t", "u1"), ("_", "u1")]), n, at + 8)
         index = np.frombuffer(raw, "<u2", m, at + 8 + n * 14)
@@ -67,7 +68,7 @@ def far():
         v[:, 6:9], v[:, 12] = (rows["c"] / 255) ** 2, rows["t"]
         body = {"class": kind, "vertex_count": n, "index_count": m, "vertex_offset": 0, "index_offset": n * 52}
         body |= {"groups": [{"count": m}], "bounds": [v[:, :3].min(0).tolist(), v[:, :3].max(0).tolist()]}
-        if OLD != kind.endswith("_old"):
+        if OLD != kind.endswith("_old") or SMALL != (turn >= len(CLASSES) + len(OLDER)):
             continue
         body["class"] = kind.removesuffix("_old")
         yield body, v.tobytes() + index.astype("<u4").tobytes(), 0

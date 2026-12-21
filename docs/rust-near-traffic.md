@@ -38,7 +38,7 @@ keep their own rendering paths.
 Each car gets a kit word when it is first seen, drawn from the same number as its
 registration (`sop-render/src/city_cars/kit.rs`), and keeps it for as long as the city
 keeps the car. It holds fifteen optional parts, how dirty the car is, and whether a hatch
-is the older body.
+or an estate is the older body.
 
 - **Parts** are modelled onto the finished bodies by `assets/cars/kit.py`: roof bars, a
   roof box (a ladder on vans), plastic wheel trims, bare steel wheels, old motorway stamps,
@@ -48,10 +48,13 @@ is the older body.
   body's metal and its glass and share its draw; the vertex shader folds away the ones a
   car lacks. A moving car has no mat behind the screen and no flyer.
 - **Dirt** (`city_cars/dust.wgsl`) runs from just washed to filthy: road film on the
-  sills, wheel arches and tail, and dulled varnish.
-- **The older hatch** (`assets/cars/vima_old.py`) is a small upright car of about 2000 with
-  black bumpers. It has the later hatch's wheels, cabin, doors and handling, so the game
-  still sees one class. About a quarter of hatches wear it.
+  sills and the tail, a fan of spray behind each wheel, dulled varnish, and glass that is
+  clean only where the wipers sweep. It travels above the area bits of `car_area`. The
+  reflection probe finds its calls by their text, so `car_probe/shader.rs` has to know the
+  form a `car_coat` call takes; `car_environment`'s tests fail if one is passed over.
+- **The older hatch and estate** (`assets/cars/vima_old.py`, `avanta_old.py`) are small
+  upright cars of about 2000 with black bumpers. They have the later bodies' wheels, cabin,
+  doors and handling, so the game still sees one class. About a quarter wear them.
 - **Paint** shares are in `sop-core/src/traffic_catalog.rs`. One entry is one draw, so
   repeats are weights. Changing the list does not change how many random numbers are used.
 
@@ -64,14 +67,41 @@ the packets into `near_traffic/kit.rs`, `near_traffic/street.rs` and `traffic/fa
 
 ```
 blender -b --factory-startup --python-exit-code 1 -P assets/cars/vima_old.py
+blender -b --factory-startup --python-exit-code 1 -P assets/cars/avanta_old.py
 node scripts/rust-generate-street-forms.mjs --old
 blender -b --factory-startup --python-exit-code 1 -P assets/cars/kit.py
 node assets/cars/far_bodies.mjs
 ```
 
 `assets/cars/preview_street.py` renders any packed body without the game; its options are
-at the top of the file. `old` picks the older hatch, `far` the cut-down body and `kit=1+4`
+at the top of the file. `old` picks the older bodies, `far` the cut-down body and `kit=1+4`
 shows parts.
+
+## Building another modern car
+
+The estate (`assets/cars/estate.py`, `estate_form.py`) is the pattern for the next ones.
+Panels are cut out of four smooth skins, so shut lines, lamps and arches always meet.
+
+**Shared, take as they are**
+- `panelwork.py`: skins, cutting, seams, mouldings, bands.
+- In `estate.py`: `ring`, `arch_band`, `leg`, `join`, `line`, `half`, `recess`, `lamp_map`,
+  `ribbon`, `body_edge`, and the order of work in `body_side`, `glasshouse` (seals,
+  printed glass edge, cowl), `underside`, `roof` and `fittings`.
+- In `estate_form.py`: `_lower`, `_upper`, `loop_surface`, `flare`, `coons`, `skins`.
+- Wheels: `src/streetWheels.ts`. Give a new class its own rim name.
+- Materials follow the part names in `src/sedanFinish.ts`; nothing to do per car.
+
+**Per class**
+- Fixed by the game and not to be moved: `AXLES`, `HUB`, `HINGE`, `POST`, `LATCH`, the door
+  pivots in `make`, the footprint and the plate heights.
+- The form: `PLAN`, `ROWS`, `FOOT`, `HEAD`, `BONNET_CORNER`, `COWL_CORNER`, the crowns in
+  `_bonnet` and `_roof`.
+- The face: outlines `HEAD`, `TAIL`, `GRILLE`, `MOUTH`, `PLATE_BOX`, the lamp insides, and the
+  shut lines `DOOR_*`, `GATE_*`, `BUMPER_*`, `VALANCE`, `CHIN`, with the window outlines
+  `round1` to `round3` in `glasshouse`. A van has no `round3` and needs side and rear doors.
+- Heights for `kit.py` (roof bars, box) and `FULLER` in `far_bodies.mjs`.
+
+Stay under 47,000 triangles close up. Check a form in `preview_street.py` first.
 
 ## Original close-up models
 

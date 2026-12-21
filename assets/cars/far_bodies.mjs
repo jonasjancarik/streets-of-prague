@@ -18,8 +18,12 @@ const root = new URL('../../', import.meta.url);
 const CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup', 'mini', 'mpv', 'smallvan', 'classic', 'hatch_old', 'estate_old'];
 const INPUTS = ['street-road', 'street-extra', 'formed-sedan', 'formed-coupe', 'street-old'];
 const WHEEL = 120, BODY = 1750; // triangles for one wheel and for all the rest
+// Rebuilt bodies (estate.py) keep their wheels, lamps, grille and mirrors out here as well.
+const FULLER = { estate: [420, 6400] };
+// Every class again, for cars about seventy pixels long and less.
+const SMALL = 620;
 const WINDOW = [0.0129, 0.0212, 0.0296]; // #1e2830, linear
-const PLATE = [0.62, 0.64, 0.61];
+const PLATE = [0.62, 0.64, 0.61], LENS = [0.20, 0.23, 0.25], RED = [0.22, 0.012, 0.014];
 // Part, triangles and error: bars, box or ladder, wheel trims, steel wheels, both liveries.
 const FITTED = [[1, 60, .03], [2, 130, .03], [3, 120, .04], [4, 120, .04], [14, 380, .012], [15, 240, .01]];
 const JOIN = .011; // metres between paint panels to close
@@ -92,7 +96,7 @@ function seen(v, idx) {
   return { front, back };
 }
 
-function simplify(triangles, target, error, join) {
+function simplify(triangles, target, error, join, care = 1) {
   // One vertex per place, colour and tag, with the mean normal of the panels that meet there.
   const map = new Map(), rows = [], index = new Uint32Array(triangles.length);
   // Panels stop a few millimetres short of one another. Closed up, their open edges move
@@ -100,7 +104,7 @@ function simplify(triangles, target, error, join) {
   if (join) {
     const place = (r) => r.slice(0, 3).map((x) => Math.round(x * 2000)).join(), edges = new Map(), rims = new Map();
     triangles.forEach((r, i) => {
-      if (r[9] !== 1) return;
+      if (r[9] !== 1 && (join === true || r[6] !== WINDOW[0])) return;
       const n = triangles[i - i % 3 + (i + 1) % 3], key = [place(r), place(n)].sort().join(' ');
       edges.set(key, edges.has(key) ? null : [r, n]);
     });
@@ -113,7 +117,7 @@ function simplify(triangles, target, error, join) {
     const pairs = [];
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
       const [p, q] = [list[i][1].at, list[j][1].at], d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-      if (d < JOIN && !list[i][1].beside.has(list[j][0])) pairs.push([d, i, j]);
+      if (d < (join === true ? JOIN : join) && !list[i][1].beside.has(list[j][0])) pairs.push([d, i, j]);
     }
     for (const [, i, j] of pairs.sort((x, y) => x[0] - y[0])) {
       if (taken.has(i) || taken.has(j)) continue;
@@ -135,7 +139,7 @@ function simplify(triangles, target, error, join) {
   const attr = new Float32Array(rows.flatMap((r) => [...r.slice(3, 6), ...r.slice(6, 9).map((c) => Math.sqrt(c)), r[9]]));
   let kept = index;
   // Small loose fittings go first, then edges collapse until the budget or the error ends it.
-  const [out, reached] = MeshoptSimplifier.simplifyWithAttributes(kept, pos, 3, attr, 7, [.35, .35, .35, 1.6, 1.6, 1.6, 2], null, target * 3, error, ['Prune', 'Permissive', 'ErrorAbsolute']);
+  const [out, reached] = MeshoptSimplifier.simplifyWithAttributes(kept, pos, 3, attr, 7, [.35, .35, .35, 1.6, 1.6, 1.6, 2].map((w) => w * care), null, target * 3, error, ['Prune', 'Permissive', 'ErrorAbsolute']);
   kept = out;
   return { rows, index: kept, reached };
 }
@@ -175,6 +179,34 @@ function lamps(lit) {
   return { rows, index };
 }
 
+// On a rebuilt body the cover is opaque out here, and the lit guides behind it are pressed
+// on to its face, so the lamp keeps its own outline round the corner of the car.
+function guides(lit, cover) {
+  const faces = [];
+  for (let t = 0; t < cover.length; t += 3) {
+    const [a, b, c] = cover.slice(t, t + 3), n = [3, 4, 5].map((k) => (a[k] + b[k] + c[k]) / 3), l = Math.hypot(...n);
+    faces.push({ at: [0, 1, 2].map((k) => (a[k] + b[k] + c[k]) / 3), n: n.map((x) => x / l) });
+  }
+  const moved = lit.map((r) => {
+    let best = null, least = Infinity;
+    for (const f of faces) {
+      const d = [0, 1, 2].map((k) => r[k] - f.at[k]), up = d[0] * f.n[0] + d[1] * f.n[1] + d[2] * f.n[2];
+      const side = d[0] ** 2 + d[1] ** 2 + d[2] ** 2 - .9 * up * up;
+      if (side < least) { least = side; best = [f, up]; }
+    }
+    return [...[0, 1, 2].map((k) => r[k] + best[0].n[k] * (.006 - best[1])), ...best[0].n, ...r.slice(6)];
+  });
+  // Pressed flat, the sides of a guide have no width left.
+  const kept = [];
+  for (let t = 0; t < moved.length; t += 3) {
+    const [a, b, c] = moved.slice(t, t + 3), e = [0, 1, 2].map((k) => b[k] - a[k]), f = [0, 1, 2].map((k) => c[k] - a[k]);
+    const g = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+    if (Math.hypot(...g) < 4e-6) continue;
+    kept.push(...(g[0] * a[3] + g[1] * a[4] + g[2] * a[5] > 0 ? [a, b, c] : [a, c, b]));
+  }
+  return simplify(kept, 220, .004);
+}
+
 bodies.cache = bodies();
 // The parts of the kit that still show from above and down the street, tagged 16, 32 …
 const kits = (() => {
@@ -193,13 +225,13 @@ const kits = (() => {
   }
   return out;
 })();
-const packed = [], report = {};
+const packed = [], small = [], report = {};
 for (const kind of CLASSES) {
   const { v, i, glass, lamp } = bodies.cache.get(kind);
   const code = (k) => Math.round((v[k * 13 + 12] % 1) * 16), keep = [];
   for (let t = 0; t < i.length; t += 3) {
     const a = i[t] * 13;
-    if (t >= glass && code(i[t]) === 8) continue; // the clear cover over a lamp
+    if (t >= glass && code(i[t]) === 8 && !FULLER[kind]) continue; // the clear cover over a lamp
     if (v[a + 11] === 13) continue; // the cabin, behind panes that are now opaque
     keep.push(i[t], i[t + 1], i[t + 2]);
   }
@@ -232,20 +264,74 @@ for (const kind of CLASSES) {
     const e1 = [0, 1, 2].map((k) => v[p[1] + k] - v[p[0] + k]), e2 = [0, 1, 2].map((k) => v[p[2] + k] - v[p[0] + k]);
     const g = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
     for (const q of p) {
-      const own = Math.floor(v[q + 12]) % 16, plate = v[q + 11] >= 5 && v[q + 11] <= 11;
+      const own = Math.floor(v[q + 12]) % 16, cover = panes.has(q / 13) && code(q / 13) === 8, plate = v[q + 11] >= 5 && v[q + 11] <= 11;
       const s = g[0] * v[q + 3] + g[1] * v[q + 4] + g[2] * v[q + 5] < 0 ? -1 : 1;
-      let tint = panes.has(q / 13) ? WINDOW : plate ? PLATE : [v[q + 6], v[q + 7], v[q + 8]];
+      let tint = cover ? (v[q] > 0 ? LENS : RED) : panes.has(q / 13) ? WINDOW : plate ? PLATE : [v[q + 6], v[q + 7], v[q + 8]];
       // Without its clear cover a headlamp is a dark hole. Put the shine of the cover back.
-      if (own !== 1 && Math.hypot(v[q] - lamp[0], (v[q + 1] - lamp[2]) * 1.6, Math.abs(v[q + 2]) - lamp[1]) < .2) tint = tint.map((c, k) => c * .5 + [.30, .34, .36][k] * .5);
+      if (own !== 1 && !FULLER[kind] && Math.hypot(v[q] - lamp[0], (v[q + 1] - lamp[2]) * 1.6, Math.abs(v[q + 2]) - lamp[1]) < .2) tint = tint.map((c, k) => c * .5 + [.30, .34, .36][k] * .5);
       // The lining of a wheel arch ends on the same edge as the wing. Set it back so that it
       // can't show through once both have fewer corners.
       const well = !wheel && own === 0 && v[q + 1] < 1 && axles.some((x) => Math.hypot(v[q] - x, v[q + 1] - .33) < .47) && Math.abs(v[q + 2]) > .5;
       list.push([v[q], v[q + 1], v[q + 2] - (well ? .035 * Math.sign(v[q + 2]) : 0), s * v[q + 3], s * v[q + 4], s * v[q + 5], ...tint, own]);
     }
   }
-  const parts = [simplify(shell, BODY, .06, true), ...wheels.map((w) => simplify(w, WHEEL, .05))];
-  const map = new Map(), rows = [], index = [], kit = kits.get(kind);
-  for (const { rows: r, index: ix } of [...parts, lamps(lit), ...kit]) for (const j of ix) {
+  const [tyre, body] = FULLER[kind] ?? [WHEEL, BODY];
+  const cover = FULLER[kind] && shell.filter((r) => r[6] === LENS[0] || r[6] === RED[0]);
+  const full = [simplify(shell, body, body > BODY ? .02 : .06, true), ...wheels.map((w) => simplify(w, tyre, body > BODY ? .02 : .05))];
+  const lights = cover ? guides(lit, cover) : lamps(lit);
+  // Lamps and grille of a rebuilt body thin out by themselves, or the paint swallows them.
+  const [face, skin] = [[], []], flat = shell.map(plain);
+  for (let t = 0; t < flat.length; t += 3) {
+    const r = flat[t], hue = cover && r[9] !== 1 && r[6] !== WINDOW[0] && (r[0] > 1.6 || r[0] < -1.7) && r[1] > .25;
+    (hue ? face : skin).push(...flat.slice(t, t + 3));
+  }
+  const least = [coarse(skin), ...(face.length ? [simplify(face, 200, .03, false, .5)] : []), ...wheels.map(disc)];
+  report[kind] = { full: write(packed, [...full, lights, ...kits.get(kind)]), small: write(small, [...least, cover ? thin(lights) : lights, ...kits.get(kind).map(thin)]),
+    seen: (shell.length + wheels.flat().length) / 3, parts: [full, least].map((all) => all.map((p) => p.index.length / 3)), error: +full[0].reached.toFixed(4) };
+  console.log(kind, JSON.stringify(report[kind]));
+}
+
+// Glass, its black frames and its seals are one dark band from sixty metres.
+function plain(r) {
+  if (r[9] === 1 || r[6] * .3 + r[7] * .59 + r[8] * .11 > .06) return r;
+  return [...r.slice(0, 6), ...(r[1] > .82 ? WINDOW : [.012, .013, .014]), r[9]];
+}
+
+// Each pass welds what the last one brought together, and so gets further.
+function coarse(list) {
+  let part = simplify(list, 2 * SMALL, .05, .016, .3);
+  for (const error of [.08, .11, .14]) if (part.index.length / 3 > SMALL) part = simplify(Array.from(part.index, (k) => part.rows[k]), SMALL, error, .02, .2);
+  return part;
+}
+
+// A tyre and a rim, plain and round.
+function disc(list) {
+  const lo = [0, 1, 2].map((k) => Math.min(...list.map((r) => r[k]))), hi = [0, 1, 2].map((k) => Math.max(...list.map((r) => r[k])));
+  const side = Math.sign(lo[2] + hi[2]), radius = (hi[1] - lo[1]) / 2, x = (lo[0] + hi[0]) / 2, y = (lo[1] + hi[1]) / 2;
+  const out = side > 0 ? hi[2] : lo[2], inside = side > 0 ? lo[2] : hi[2], n = 14, rows = [], index = [];
+  const ring = (k, z, normal, tint) => { for (let i = 0; i < n; i++) {
+    const a = 2 * Math.PI * i / n, c = Math.cos(a), s = Math.sin(a);
+    rows.push([x + c * radius * k, y + s * radius * k, z, ...normal(c, s), ...tint, 0]);
+  } };
+  const RUBBER = [.012, .012, .013], face = () => [0, 0, side];
+  ring(1, inside, (c, s) => [c, s, 0], RUBBER); ring(1, out - side * .015, (c, s) => [c, s, 0], RUBBER);
+  ring(.98, out, face, RUBBER); ring(.72, out, face, RUBBER);
+  ring(.72, out - side * .004, face, [.17, .175, .18]); ring(.16, out - side * .03, face, [.10, .105, .11]);
+  const quad = (a, b, c, d) => index.push(...(side > 0 ? [a, b, c, a, c, d] : [a, c, b, a, d, c]));
+  for (const [p, q] of [[0, 1], [2, 3], [4, 5]]) for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    quad(p * n + i, p * n + j, q * n + j, q * n + i);
+  }
+  return { rows, index };
+}
+
+function thin({ rows, index }) {
+  return simplify(Array.from(index, (k) => rows[k]), Math.min(60, index.length / 3), .12, false, .3);
+}
+
+function write(into, parts) {
+  const map = new Map(), rows = [], index = [];
+  for (const { rows: r, index: ix } of parts) for (const j of ix) {
     const key = r[j];
     if (!map.has(key)) { map.set(key, rows.length); rows.push(key); }
     index.push(map.get(key));
@@ -261,11 +347,10 @@ for (const kind of CLASSES) {
   });
   const indices = Buffer.from(Uint16Array.from(index).buffer), head = Buffer.alloc(8);
   head.writeUInt32LE(rows.length, 0); head.writeUInt32LE(index.length, 4);
-  packed.push(head, vertices, indices);
-  report[kind] = { triangles: index.length / 3, vertices: rows.length, seen: (shell.length + wheels.flat().length) / 3, parts: parts.map((p) => p.index.length / 3), kit: kit.map((p) => p.index.length / 3), error: +parts[0].reached.toFixed(4) };
-  console.log(kind, JSON.stringify(report[kind]));
+  into.push(head, vertices, indices);
+  return { triangles: index.length / 3, vertices: rows.length };
 }
-const raw = Buffer.concat([Buffer.from('SOPFAR01'), ...packed]);
+const raw = Buffer.concat([Buffer.from('SOPFAR02'), ...packed, ...small]);
 writeFileSync(new URL('rust/assets/traffic-far-v1.bin.gz', root), gzipSync(raw, { level: 9 }));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 writeFileSync(new URL('rust/assets/traffic-far-v1.json', root), JSON.stringify({ bytes: raw.length, sha256: sha(raw),

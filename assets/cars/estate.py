@@ -144,7 +144,7 @@ PLATE_BOX = half([("y", 0, .672, -1), ("y", .286, .672, -1), ("y", .286, .812, -
 def recess(shop, skin, loop, depth, wall="LampHousing", floor="LampHousing", lean=-0.006, closed=True):
     """A pocket with walls and a floor. Its floor may close along the car's middle."""
     shop.edge(wall, skin, loop, depth, closed, lean)
-    shop.panel(floor, skin, trim(skin, loop, 0.004), lift=-depth, every=2)
+    shop.panel(floor, skin, trim(skin, loop, 0.004), lift=-depth, every=5)
 
 
 def lamp_map(loop, low, high):
@@ -227,8 +227,8 @@ def body_side(body, ends, doors, s):
     m.panel("Paint", L, trim(L, rump, soft=BAND_RUMP[-1]))
     b.panel("Paint", L, gaps(gate))
     low = lambda x: L.along(0, x, 0.0)
-    m.strip("Trim", L, join(low(AXLES[0] + ARCH), (LA, 0)), CHIN - (0, .002), 7, 34)
-    m.strip("Trim", L, join((0, 0), low(AXLES[1] - ARCH)), VALANCE - (0, .002), 9, 36)
+    m.strip("Trim", L, join(low(AXLES[0] + ARCH), (LA, 0)), CHIN - (0, .002), 5, 30)
+    m.strip("Trim", L, join((0, 0), low(AXLES[1] - ARCH)), VALANCE - (0, .002), 6, 30)
     b.strip("Trim", L, join(low(AXLES[0] - ARCH), low(AXLES[1] + ARCH)), SKIRT - (0, .002), 6, 16)
     for axle, cut in ((AXLES[0], NOSE_CUT), (AXLES[1], TAIL_CUT)):
         b.seam(L, L.find([ring(axle, ARCH + d, cut, cut + 1)[0] for d in (.004, .03, .058)]))
@@ -253,7 +253,7 @@ def body_side(body, ends, doors, s):
         out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
         wall = p + out * 0.010
         inner = wall * (1, 0, 1) + (0, lap, 0)
-        b.band("Trim", [wall, wall * 0.5 + inner * 0.5, inner], [-out] * 3, False)
+        b.band("Trim", [wall, inner], [-out] * 2, False)
         disc = inner[:, [0, 2]]
         b.sheet("Trim", disc, lambda q: np.c_[q[:, 0], np.full(len(q), lap), q[:, 1]], (0, 1, 0))
 
@@ -285,7 +285,7 @@ def body_side(body, ends, doors, s):
 
     # Inner faces of the doors, seen when they open and through the glass.
     for shop, loop in ((front, door1), (rear, door2)):
-        rim = trim(L, loop)
+        rim = trim(L, loop)[::2]
         p = L.point(rim, -0.002)
         card = p * (0.985, 0, 1) + (0.015 * p[:, 0].mean(), 0.772, 0)
         away = p - p.mean(0)
@@ -331,7 +331,7 @@ def headlamp(m):
         x = np.cross((0, 0, 1.0), face)
         x /= np.linalg.norm(x)
         y = np.cross(face, x)
-        turn = 20
+        turn = 16
         t = np.linspace(0, math.tau, turn, endpoint=False)
         square = lambda k: np.sign(k) * np.abs(k) ** 0.62
         flat = np.broadcast_to(face, (turn, 3))
@@ -345,7 +345,7 @@ def headlamp(m):
         m.band("DarkChrome", [outline(size * 1.12, .020, True), outline(size * 1.06, .0225, True), outline(size * .99, .021, True)], [spread, flat, flat * .8 - spread * .6])
         m.band("LampHousing", [outline(size * .99, .021, True), outline(size * .84, .004, False)], [-spread * .8 + flat * .6] * 2)
         rows, sides = [], []
-        for a in np.linspace(0, math.pi / 2 - 0.02, 4):
+        for a in np.linspace(0, math.pi / 2 - 0.02, 3):
             rows.append(outline(size * .84 * math.cos(a), 0.004 + size * 0.42 * math.sin(a), False))
             sides.append(spread * math.cos(a) + flat * math.sin(a))
         m.band("ProjectorGlass", rows, sides)
@@ -402,7 +402,7 @@ def grille(m):
     # The lower intake: a dark mesh of bars, and a fog lamp in the duct at each corner.
     m.edge("Trim", L, MOUTH, 0.045, False, -0.006)
     m.panel("LampHousing", L, trim(L, MOUTH, 0.004), lift=-0.045, every=2)
-    m.moulding("Trim", L, MOUTH, 0.014, 0.006, 0.0)
+    m.moulding("Trim", L, MOUTH, 0.014, 0.006, 0.0, False, True)
     for z in (.292, .318, .344, .370):
         row = L.find([("y", y, z, 1) for y in np.linspace(0, .640, 11)])
         row[0, 0] = LA
