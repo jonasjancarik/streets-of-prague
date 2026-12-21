@@ -62,7 +62,8 @@ fn actual_andel_ordinary_driver_clears_two_short_connectors() {
 fn city_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::taxi::Firm>,
     turn: Option<(&str, f64)>, andel: bool) {
     let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let (id, path, entry) = if andel {
         (TileId(51, 58), "tiles/51_58.json", "317872847>9108397269>0")

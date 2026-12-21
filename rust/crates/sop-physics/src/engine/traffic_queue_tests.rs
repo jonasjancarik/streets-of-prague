@@ -15,7 +15,8 @@ fn vrchlickeho_physical_queue_stops_and_restarts_without_a_shunt() {
 }
 fn queue(tile_id: TileId, lane: &str) {
     let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let raw: serde_json::Value = serde_json::from_slice(
         &ready(files.read(&format!("tiles/{}_{}.json", tile_id.0, tile_id.1))).unwrap(),
