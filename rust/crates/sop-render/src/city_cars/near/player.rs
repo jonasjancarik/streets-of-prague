@@ -394,12 +394,19 @@ mod tests {
     #[ignore = "requires existing actual source near-traffic cache; CPU only"]
     fn actual_sedan_controlled_pose_seat_history_and_full_capacity_updates() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let public = std::env::var_os("SOP_NATIVE_PUBLIC")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| root.join("public"));
         let cache =
-            std::fs::read(root.join(".codex-attachments/cache/near-traffic-v1.bin")).unwrap();
-        let cars = std::fs::read(root.join("public/cars.glb")).unwrap();
+            std::fs::read(
+                std::env::var_os("SOP_NEAR_TRAFFIC_CACHE")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| root.join(".codex-attachments/cache/near-traffic-v1.bin")),
+            ).unwrap();
+        let cars = std::fs::read(public.join("cars.glb")).unwrap();
         let source = PreparedNearTraffic::decode(&cache, &cars).unwrap();
         let seats = AvatarDriverSeats::prepare(
-            &std::fs::read(root.join("public/car-drivers.glb")).unwrap(),
+            &std::fs::read(public.join("car-drivers.glb")).unwrap(),
         )
         .unwrap();
         let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), MAX_INSTANCES).unwrap();

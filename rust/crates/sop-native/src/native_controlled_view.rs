@@ -225,6 +225,9 @@ mod tests {
     }
     fn actual_motion_for_class(class: FourWheelClass) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let public = std::env::var_os("SOP_NATIVE_PUBLIC")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| root.join("public"));
         let cache = std::fs::read(
             std::env::var_os("SOP_NEAR_TRAFFIC_CACHE")
                 .map(std::path::PathBuf::from)
@@ -233,11 +236,11 @@ mod tests {
         .unwrap();
         let source = PreparedNearTraffic::decode(
             &cache,
-            &std::fs::read(root.join("public/cars.glb")).unwrap(),
+            &std::fs::read(public.join("cars.glb")).unwrap(),
         )
         .unwrap();
         let seats = sop_world::models::avatar::AvatarDriverSeats::prepare(
-            &std::fs::read(root.join("public/car-drivers.glb")).unwrap(),
+            &std::fs::read(public.join("car-drivers.glb")).unwrap(),
         )
         .unwrap();
         let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 8).unwrap();
