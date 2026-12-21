@@ -3,12 +3,12 @@
 //! Moravská 43 (red, small square panes) and Bořivojova 78 (brown, three
 //! panels). They hang in the opening of the older door cells, whose steps the
 //! physics uses.
-use super::joinery::pane;
+use super::joinery::{HALL, pane};
 use super::*;
 
 const BRASS: i32 = 6;
 /// Door paints: browns mostly, then ox-blood, green, grey.
-const PAINTS: [u32; 8] = [0x5b3622, 0x4a2c1c, 0x6d4327, 0x3f2a1e, 0x6e2420, 0x2f4a3a, 0x4d5150, 0x2c3a4a];
+const PAINTS: [u32; 8] = [0x5b3622, 0x4a2c1c, 0x6d4327, 0x3f2a1e, 0x54251e, 0x2f4a3a, 0x4d5150, 0x2c3a4a];
 
 /// The door of layer `layer`, if it is one: its opening, the rise of its arch
 /// and how deep it stands.
@@ -34,7 +34,7 @@ pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -
         return Vec::new();
     };
     let mut out = Faces::default();
-    let small = pick(seed, 7., 81.) < 0.4;
+    let small = pick(seed, 7., 81.) < 0.28;
     let paint = color(PAINTS[(pick(seed, 8., 81.).powf(1.5) * 8.).floor() as usize % 8]);
     let z = back + 0.055;
     let (l, r) = (l + 0.014, r - 0.014);
@@ -56,7 +56,7 @@ pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -
             let q = [arc(c, 0.90), [mid, spring], [mid, spring], arc(a, 0.90)];
             let q = [q[1], q[3], q[0]];
             out.push(
-                q.iter().map(|p| pane(p[0], p[1], z - 0.03, [l, spring, r, t], 1.)).collect(),
+                q.iter().map(|p| pane(p[0], p[1], z - 0.03, [l, spring, r, t], HALL)).collect(),
                 GLASS,
                 0.8,
             );
@@ -95,6 +95,15 @@ pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -
     out.block([mid + 0.052, y - 0.12, mid + 0.092, y + 0.13], z, z + 0.008, BRASS);
     out.bar([mid + 0.072, y + 0.04, z], [mid + 0.072, y + 0.04, z + 0.055], 0.009, BRASS);
     out.bar([mid + 0.072, y + 0.04, z + 0.055], [mid + 0.185, y + 0.04, z + 0.055], 0.010, BRASS);
+    // A kick plate on each leaf, and a letter flap in the rail of one.
+    for (a, c) in [(l + 0.05, mid - 0.05), (mid + 0.05, r - 0.05)] {
+        out.block([a, b + 0.035, c, b + 0.035 + 0.115], z, z + 0.004, BRASS);
+    }
+    if !small {
+        let (x, y) = ((mid + r) * 0.5, b + 0.01 + (top - b - 0.01) * if wide { 0.645 } else { 0.5475 });
+        out.block([x - 0.135, y - 0.034, x + 0.135, y + 0.034], z, z + 0.006, BRASS);
+        out.block([x - 0.115, y - 0.021, x + 0.115, y + 0.021], z + 0.006, z + 0.012, BRASS);
+    }
     let _ = j;
     out.0
 }
@@ -180,7 +189,7 @@ fn glazed(out: &mut Faces, [l, b, r, t]: [f64; 4], z: f64, rim: f64, grille: boo
     for (a, c, ao) in [([x, y], [u, y], 0.8), ([u, y], [u, v], 0.65), ([u, v], [x, v], 0.45), ([x, v], [x, y], 0.65)] {
         out.quad([P::new(a[0], a[1], z), P::new(c[0], c[1], z), P::new(c[0], c[1], w), P::new(a[0], a[1], w)], PAINT, ao);
     }
-    out.quad([(x, y), (u, y), (u, v), (x, v)].map(|(a, c)| pane(a, c, w, at, 1.)), GLASS, 0.85);
+    out.quad([(x, y), (u, y), (u, v), (x, v)].map(|(a, c)| pane(a, c, w, at, HALL)), GLASS, 0.85);
     if grille {
         let mid = (x + u) * 0.5;
         let g = w + 0.014;

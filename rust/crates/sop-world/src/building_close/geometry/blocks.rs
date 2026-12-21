@@ -568,7 +568,9 @@ fn draw_sets() {
         let facade = style as f64 + ((512 * 5 + look) as f64 + (composition as f64 + 0.5) / 8.) / 32768.;
         let Some(set) = set_for(facade) else { continue };
         let t = tables();
-        let (bay, ground, storey) = (t.f_bay[style], t.f_ground[style], t.f_storey[style]);
+        // The height the shaders work out from this façade number.
+        let fit = ((facade.fract() * 1024.).floor() % 32.) * 0.45 / 31.;
+        let (bay, ground, storey) = (if look == 13 { t.f_mod[13] } else { t.f_bay[style] }, t.f_ground[style], t.f_storey[style] * (0.8 + fit));
         let (bays, rows) = (6usize, 4usize);
         let (w, h) = (bay * bays as f64, ground + storey * rows as f64 + 0.35);
         let wall = sample([w, h], 0.5);
@@ -576,6 +578,7 @@ fn draw_sets() {
         let module = |j: usize, row: usize| super::super::module(facade, j, row, bays);
         let f = Front::new(&wall, w, bay, bays, ground, storey, seed);
         let mut faces = front(set, &f, &module);
+        relief::tag(&mut faces, 0);
         faces.extend(fixtures(&f, &module));
         let mut add = |list: Vec<Face>, x: f64, y: f64| {
             faces.extend(list.into_iter().map(|mut q| {
@@ -589,11 +592,15 @@ fn draw_sets() {
                 let x = j as f64 * bay;
                 if row > 0 {
                     let y = ground + (row - 1) as f64 * storey;
-                    add(cell(set, layer, row, bay, storey).unwrap_or_default(), x, y);
-                    add(window(set, layer, row, j, bay, storey, seed), x, y);
+                    for mut part in [cell(set, layer, row, bay, storey).unwrap_or_default(), window(set, layer, row, j, bay, storey, seed)] {
+                        relief::tag(&mut part, relief::list(set, style, layer, row, storey));
+                        add(part, x, y);
+                    }
                 } else if ground::takes(layer, ground) {
-                    add(ground::faces(&set.ground(), layer, bay, ground).0, x, 0.);
-                    add(ground::window(&set.ground(), layer, j, bay, ground, seed), x, 0.);
+                    for mut part in [ground::faces(&set.ground(), layer, bay, ground).0, ground::window(&set.ground(), layer, j, bay, ground, seed)] {
+                        relief::tag(&mut part, relief::list(set, style, layer, 0, ground));
+                        add(part, x, 0.);
+                    }
                 } else {
                     add(door(layer, j, bay, ground, style, seed), x, 0.);
                     let old = cell::shape(layer, bay, ground, bay.min(t.f_street_width[layer]), false, style, false).unwrap();
@@ -618,11 +625,13 @@ fn draw_sets() {
                     q.kind,
                     q.ao,
                     q.paint,
-                    q.points.iter().map(|p| [p.x, p.y, p.z, p.light, p.code.map_or(-1., |c| c[0]), p.code.map_or(0., |c| c[1])]).collect::<Vec<_>>()
+                    q.points.iter().map(|p| [p.x, p.y, p.z, p.light, p.code.map_or(0., |c| c[0]), p.code.map_or(q.finish.unwrap_or(p.z), |c| c[1])]).collect::<Vec<_>>()
                 ])
             })
             .collect();
-        sets.push(serde_json::json!({"name": name, "width": w, "height": h, "ground": ground, "bay": bay, "faces": list}));
+        sets.push(serde_json::json!({"name": name, "width": w, "height": h, "ground": ground, "bay": bay, "facade": facade, "faces": list}));
     }
-    std::fs::write(path, serde_json::to_vec(&sets).unwrap()).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&sets).unwrap()).unwrap();
+    let boxes: Vec<u8> = relief::bank().values.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+    std::fs::write(format!("{path}.relief"), boxes).unwrap();
 }

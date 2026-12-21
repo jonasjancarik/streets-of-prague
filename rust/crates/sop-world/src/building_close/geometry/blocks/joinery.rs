@@ -14,7 +14,9 @@ pub fn pane(x: f64, y: f64, z: f64, [l, b, r, t]: [f64; 4], household: f64) -> P
     ]);
     p
 }
-const HOUSEHOLDS: f64 = 500.;
+const HOUSEHOLDS: f64 = 499.;
+/// Glass of a street door: a dark hall and no curtains.
+pub const HALL: f64 = 499.;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Sash {
@@ -37,6 +39,8 @@ pub struct Window {
     paint: [f64; 3],
     household: f64,
     open: bool,
+    /// Bevels, putty, drip bars and hinges: the floors a walker can stand near.
+    fine: bool,
 }
 impl Window {
     /// A house keeps one kind of window; a flat here and there has new ones.
@@ -57,6 +61,7 @@ impl Window {
             paint: color(PAINTS[if white { 0 } else { house_paint }]),
             household: 1. + (pick(seed, at, 64.) * (HOUSEHOLDS - 2.)).floor(),
             open: !replaced && pick(seed, at, 65.) < 0.045,
+            fine: row <= 2,
         }
     }
     /// Ground-floor windows are not left open.
@@ -138,7 +143,19 @@ impl Window {
     }
     /// One leaf: its rail, its panes and any glazing bars.
     fn light(&self, out: &mut Faces, at: [f64; 4], opening: [f64; 4], plane: f64) {
-        let rail = if matches!(self.sash, Sash::Replaced | Sash::Uneven) { 0.062 } else { 0.042 };
+        let rail = if self.sash == Sash::Replaced { 0.062 } else { 0.042 };
+        if !self.fine {
+            let [l, b, r, t] = at;
+            let [x, y, u, v] = [l + rail, b + rail * 1.25, r - rail, t - rail];
+            let back = plane - 0.020;
+            rim(out, at, [x, y, u, v], plane, back);
+            out.quad(
+                [(x, y), (u, y), (u, v), (x, v)].map(|(x, y)| pane(x, y, back, opening, self.household)),
+                GLASS,
+                0.95,
+            );
+            return;
+        }
         // A hairline of shadow parts the leaf from its frame.
         let [l, b, r, t] = [at[0] + 0.004, at[1] + 0.004, at[2] - 0.004, at[3] - 0.004];
         ring(out, at, [l, b, r, t], plane - 0.02, plane - 0.02, 0.18);
@@ -156,7 +173,7 @@ impl Window {
             GLASS,
             0.95,
         );
-        if !matches!(self.sash, Sash::Replaced | Sash::Uneven) && t - b > 0.7 {
+        if self.sash != Sash::Replaced && t - b > 0.7 {
             // The drip bar on the bottom rail, and the hinges on the hung side.
             out.moulding(
                 &[[b + 0.004, plane], [b + 0.004, plane + 0.017], [b + 0.010, plane + 0.021], [b + 0.022, plane + 0.017], [b + 0.036, plane]],
