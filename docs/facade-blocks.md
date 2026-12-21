@@ -32,7 +32,27 @@ plain replacement frame, one in twenty stands open, and each has its own curtain
 blind or plants. Bells, flue cowls, a cable or a lightning conductor
 (`blocks/fixtures.rs`) go on any older or functionalist front.
 
+## Joinery, rooms and weathering
+
+The parts below are shared by all sets.
+
+- Windows (`blocks/joinery.rs`): chamfered posts and leaves, putty, a drip bar and hinges
+  on the ground, first and second floors; plainer bars above, where nobody can see them.
+- Street doors (`blocks/door.rs`): raised panels, kick plate, letter flap and handle, in dark
+  oak or a faded paint. The glass is clear, small-paned, behind a grille, or etched. The
+  steps stay those of the older door cell, because walking and physics use them.
+- Rooms (`rust/shaders/household.wgsl`): one household number per window chooses its
+  curtains, blind, plant, lamp and furniture. `Window::pick` in Rust and `household_of` in
+  the shader must agree; a test checks the Rust side of the formula.
+- Plaster (`native_masonry.wgsl`): joints, run-off below sills, patches, cracks and splash
+  dirt are worked out from the position on the wall, so they need no pictures.
+- Shade under mouldings (`blocks/relief.rs`, `native_relief.wgsl`): each cell has a short list
+  of boxes standing for its mouldings. The shader follows the sun through them and fades
+  the result out with distance. The table has room for 4,000 entries of 16 bytes and is
+  the same for every house.
+
 ## The houses
+
 
 ### Bořivojova 78, Žižkov
 
@@ -43,7 +63,8 @@ blind or plants. Bells, flue cowls, a cable or a lightning conductor
   whole front that breaks forward under each window; smooth apron; render ruled into
   courses of 37 cm; corner blocks; dentilled cornice over the ground floor; ground floor
   in courses with cut edges; bracketed main cornice; window with an undivided light
-  over two leaves and a small capital on the middle post.
+  over two leaves and a small capital on the middle post; dark sheet metal over the
+  sills and cornices.
 - Simplified: the paired windows of the original are single here, because the wall
   drawing has single ones; the granite-like blocks beside the entrance axis are plain
   corner blocks at the ends of the front; the ornament in the pediments is one rosette.
