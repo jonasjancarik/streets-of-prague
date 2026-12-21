@@ -1331,6 +1331,8 @@ struct App {
     #[cfg(feature="rapier-physics")]
     r2_ridden_plan:native_ridden_host::Plan,
     #[cfg(feature="rapier-physics")]
+    r2_ridden_scratch: Option<native_ridden_host::Plan>,
+    #[cfg(feature="rapier-physics")]
     r2_person_stamp: Option<(u64,u64)>,
     bin_source: Option<Arc<native_bin_assets::Prepared>>,
     bin_source_error: Option<String>,
@@ -15610,6 +15612,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         r2_people: None,
         #[cfg(feature="rapier-physics")]
         r2_ridden_plan:Default::default(),
+        #[cfg(feature="rapier-physics")]
+        r2_ridden_scratch: None,
         #[cfg(feature="rapier-physics")]
         r2_person_stamp: None,
         bin_source: None,

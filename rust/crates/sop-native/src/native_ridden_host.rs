@@ -296,6 +296,7 @@ impl Plan {
     }
     #[allow(clippy::too_many_arguments)] // The existing bounded owners remain separately borrowed.
     pub fn prepare(
+        &mut self,
         traffic: Option<&NativeTraffic>,
         motion: Option<&NativeMotion>,
         police: Option<&crate::native_police::State>,
@@ -308,7 +309,7 @@ impl Plan {
         world: &impl Ground,
         support:&mut Option<AdmissionSupport>,
         props: impl Fn(ParkedProbe<'_>) -> anyhow::Result<bool>,
-    ) -> Result<Self, AdmissionError> {
+    ) -> Result<(), AdmissionError> {
         *support=None;
         let mut old = [None; CAPACITY];
         let mut retained_len=0;
@@ -319,7 +320,12 @@ impl Plan {
             old[i] = Some(id);
             retained_len=i+1;
         }
-        let mut out = Self::default();
+        // The two funded rosters alternate only on acceptance. Each producer
+        // writes a dense prefix (also on partial failure), so only that prefix
+        // needs clearing on reuse. Preserve the tail of empty slots.
+        let out = &mut self.0;
+        for slot in out.values.iter_mut().take_while(|slot| slot.is_some()) { *slot = None; }
+        for slot in out.retired.iter_mut().take_while(|slot| slot.is_some()) { *slot = None; }
         let mut counts=[0usize;4];
         for candidate in sources(traffic,motion,police,medical,fire){
             let v=candidate.vehicle;let id=v.id();
@@ -336,7 +342,7 @@ impl Plan {
             let contact = !kept && props(ParkedProbe::new(&v.car, v.support.height))
                 .map_err(AdmissionError::Fault)?;
             if kept || initial || contact {
-                select(&mut out,&mut counts,candidate,kept,contact,world,support,police)?;
+                select(out,&mut counts,candidate,kept,contact,world,support,police)?;
             }
         }
         // Primary bodies and every already-selected finite body seed the SAME
@@ -364,7 +370,7 @@ impl Plan {
                 taxi_surface::approach(agent, world, intent);
             }
         }
-        Ok(out)
+        Ok(())
     }
 }
 pub fn matrix(
@@ -481,9 +487,12 @@ mod source_retirement_tests {
             let expected = agent.motion_intent();
             let candidate = sources(Some(traffic),None,None,None,None).next().unwrap();
             assert!(matches!(candidate.intent,Some(Intent::Traffic(a)) if std::ptr::eq(a,agent)));
+            let mut plan = Plan::default();
+            let banks = (plan.values.as_ptr(), plan.retired.as_ptr());
             for owned in [None, Some(id)] {
-                let plan = Plan::prepare(Some(traffic),None,None,None,None,
+                plan.prepare(Some(traffic),None,None,None,None,
                     std::iter::empty(),owned,[],[None;2],&Flat,&mut None,|_|Ok(false)).unwrap();
+                assert_eq!(banks, (plan.values.as_ptr(), plan.retired.as_ptr()));
                 if owned.is_some() {
                     assert!(plan.is_empty());
                 } else {

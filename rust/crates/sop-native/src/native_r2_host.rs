@@ -211,6 +211,14 @@ impl App {
         Ok(true)
     }
     pub(super) fn prepare_r2_tick(&mut self) -> Result<bool> {
+        // Keep both accepted and in-progress rosters paid across retries.
+        // An early hold must not publish the partly assembled candidate.
+        let mut candidate = self.r2_ridden_scratch.take().unwrap_or_default();
+        let result = self.prepare_r2_candidate(&mut candidate);
+        self.r2_ridden_scratch = Some(candidate);
+        result
+    }
+    fn prepare_r2_candidate(&mut self, ridden_plan: &mut crate::native_ridden_host::Plan) -> Result<bool> {
         let _cpu_phase = crate::native_cpu_phase("r2_prepare");
         let subphase = crate::native_cpu_phase("r2_prefix");
         if self.game.driving && self.game.car_support.level.is_some_and(|l|l>0)
@@ -393,9 +401,9 @@ impl App {
         // the whole preflight/Source prefix finishes, not merely this guard.
         if let Some(prefix)=self.r2_prefix.as_mut()&&prefix.support.is_some_and(|p|!p.cpu_only()){prefix.support=None;}
         let mut admission_support=self.r2_prefix.and_then(|p|p.support).filter(|p|p.cpu_only());
-        let ridden_plan=crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids().chain(handback_id),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support,self.physics.parked_prop_queries(u64::from(self.scene_epoch)));
-        let mut ridden_plan = match ridden_plan {
-            Ok(p) => p,
+        let admission = ridden_plan.prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids().chain(handback_id),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support,self.physics.parked_prop_queries(u64::from(self.scene_epoch)));
+        match admission {
+            Ok(()) => {},
             Err(crate::native_ridden_host::AdmissionError::Fault(error)) => return Err(error),
             Err(crate::native_ridden_host::AdmissionError::Hold(reason)) => {
                 if let Some(prefix) = self.r2_prefix.as_mut() { prefix.support = admission_support; }
@@ -581,7 +589,7 @@ impl App {
                 })
         } else { None };
         let epoch = u64::from(self.scene_epoch);
-        self.physics.begin_r2_person_queries(epoch,&ridden_plan,original.is_some(),owned_id)?;
+        self.physics.begin_r2_person_queries(epoch,ridden_plan,original.is_some(),owned_id)?;
         if let Some((car,matrix))=original { self.physics.r2_person_query_cold_car(epoch,None,car,Some(matrix[3][1]))?; }
         if let Some((id,car,matrix))=owned { self.physics.r2_person_query_cold_car(epoch,Some(id),car,Some(matrix[3][1]))?; }
         for v in peers() {
@@ -603,9 +611,9 @@ impl App {
             else{road_peers+=1;}
         }
         ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS&&police_peers<=police_limit&&medical_peers<=crate::native_physics::actors::contact_capacity::MEDICAL_CARS&&fire_peers<=crate::native_physics::actors::contact_capacity::FIRE_CARS,"R2 local road/police/medical/fire peer envelope: road={road_peers}, police={police_peers}, medical={medical_peers}, fire={fire_peers}");
-        if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),&ridden_plan,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
-        if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,&ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
-        if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,&ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
+        if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),ridden_plan,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
+        if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
+        if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
         if let Some(refuse)=self.refuse.owner.as_deref_mut()&&let Some(reason)=refuse.append_r2(&mut input,&self.physics,epoch,&near,&world)?{hold!(reason);}
         let _r2_people=crate::native_cpu_phase("r2_people");
         if let Some((id,point))=self.r2_prefix.and_then(|p|p.person_floor) {
@@ -777,7 +785,7 @@ impl App {
             }};
             Some((id,&v.car,matrix))
         }else{None};
-        let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),&world)?;
+        let prepared=crate::native_ridden_host::prepared(ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),&world)?;
         let walker=if let Some(s)=self.player_air.flight_body(){
             Some(([s.matrix[3][0],-s.matrix[3][2]],[s.velocity[0],-s.velocity[2]]))
         }else{(!self.game.driving&&!self.player_air.active()).then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]))};
@@ -863,7 +871,7 @@ impl App {
             )?;
         }
         drop(selected);
-        self.r2_ridden_plan=ridden_plan;
+        std::mem::swap(&mut self.r2_ridden_plan, ridden_plan);
         self.r2_input = Some(input);
         Ok(true)
     }
