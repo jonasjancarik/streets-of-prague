@@ -229,6 +229,7 @@ impl Frame {
             street,
             ..Default::default()
         };
+        let mut receipts = [None; MAX_TILES];
         for t in tiles {
             ensure!(self.next_pins.len() < MAX_TILES, "bin tile view cap");
             ensure!(
@@ -250,22 +251,40 @@ impl Frame {
             {
                 ensure!(Arc::ptr_eq(old, c), "bin foreign map/catalogue owner");
             }
-            for i in t.receipt.instances() {
+            receipts[status.tiles] = Some(t.receipt);
+            self.next_pins.push(Pin {
+                ticket: t.ticket,
+                receipt: Arc::clone(t.receipt),
+            });
+            status.tiles += 1;
+        }
+        let options = [wear, f32::from(street), 0., 0.];
+        // Only committed, immutable rows can reuse the previous draw ranges.
+        // The current light, material and clock updates still run in the caller.
+        if rigid.is_empty()
+            && self.status.rigid_candidates == 0
+            && self.status.street == street
+            && self.camera.as_ref().is_some_and(|c| bytemuck::bytes_of(c) == bytemuck::bytes_of(&camera))
+            && self.pins.len() == self.next_pins.len()
+            && self.pins.iter().zip(&self.next_pins).all(|(a, b)| {
+                a.ticket == b.ticket && Arc::ptr_eq(&a.receipt, &b.receipt)
+            })
+        {
+            self.paving.clear();
+            return Ok((camera, self.status, options));
+        }
+        for receipt in receipts[..status.tiles].iter().flatten().copied() {
+            for i in receipt.instances() {
                 if let Some(p) = rigid.iter().find(|p| p.source().row() == i.row) {
                     ensure!(
-                        p.source().home() == t.receipt.tile()
-                            && p.source().source_digest() == t.receipt.source_digest(),
+                        p.source().home() == receipt.tile()
+                            && p.source().source_digest() == receipt.source_digest(),
                         "rigid bin changed home source"
                     );
                     continue;
                 }
                 self.push(i.row, bytemuck::cast(i.matrix), bounds, clip, &mut status)?;
             }
-            self.next_pins.push(Pin {
-                ticket: t.ticket,
-                receipt: Arc::clone(t.receipt),
-            });
-            status.tiles += 1;
         }
         for &p in rigid {
             self.push_rigid(p, bounds, clip, &mut status)?;
@@ -285,7 +304,7 @@ impl Frame {
         }
         self.prepare_paving(clip,&mut status)?;
         self.prepare_street(clip,&mut status)?;
-        Ok((camera, status, [wear, f32::from(street), 0., 0.]))
+        Ok((camera, status, options))
     }
     fn publish(&mut self, camera: CameraUniform, status: Status, options: [f32; 4]) {
         std::mem::swap(&mut self.pins, &mut self.next_pins);
@@ -519,6 +538,9 @@ impl Renderer {
         options[2]=dark as f32;
         let clock_upload=if street && status.street_visible!=0{bank.street_bank.tick(&self.queue,((seconds/60.).floor().rem_euclid(720.)) as u32)}else{(0,0)};
         if !bank.frame.next.is_empty() {
+            if let Some(benches) = &mut self.furniture_benches {
+                benches.bin_prefix_written(bank.frame.next.len());
+            }
             self.queue
                 .write_buffer(&bank.poses, 0, bytemuck::cast_slice(&bank.frame.next));
         }

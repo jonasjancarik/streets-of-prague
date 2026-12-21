@@ -48,6 +48,7 @@ struct Frame {
     catalogue: Option<Arc<Catalogue>>,
     status: Status,
     camera: Option<CameraUniform>,
+    prefix_overlapped: bool,
     wear: f32,
 }
 impl Frame {
@@ -61,6 +62,7 @@ impl Frame {
             catalogue: None,
             status: Default::default(),
             camera: None,
+            prefix_overlapped: false,
             wear: 0.,
         }
     }
@@ -79,6 +81,17 @@ impl Frame {
             + (self.pins.capacity() + self.next_pins.capacity()) * size_of::<Pin>()
             + self.ids.capacity() * 4
             + self.next.capacity() * 64 + self.groups.capacity()
+    }
+    fn can_reuse_standing(&self, camera: &CameraUniform, street: bool, first: usize) -> bool {
+        !self.prefix_overlapped
+            && self.status.rigid == 0
+            && self.status.street == street
+            && self.status.first_instance == first
+            && self.camera.as_ref().is_some_and(|c| bytemuck::bytes_of(c) == bytemuck::bytes_of(camera))
+            && self.pins.len() == self.next_pins.len()
+            && self.pins.iter().zip(&self.next_pins).all(|(a, b)| {
+                a.ticket == b.ticket && Arc::ptr_eq(&a.receipt, &b.receipt)
+            })
     }
     fn push(
         &mut self,
@@ -136,6 +149,11 @@ impl ReadyBenches {
     pub(crate) fn clear(&mut self) {
         self.frame.clear();
     }
+    pub(crate) fn bin_prefix_written(&mut self, count: usize) {
+        // A failed bench transaction may leave several bin writes between
+        // publications. A later shorter prefix cannot restore overwritten rows.
+        self.frame.prefix_overlapped |= count > self.frame.status.first_instance;
+    }
     pub(crate) fn retire(&mut self, ticket: Ticket) {
         if self.frame.pins.iter().any(|p| p.ticket == ticket) {
             self.clear();
@@ -190,6 +208,30 @@ fn group_poses<T>(counts:[u32;ALL.len()], groups:&mut [u8], poses:&mut [T]) {
 }
 
 #[test]
+fn standing_benches_require_the_same_view_and_intact_shared_pose_range() {
+    let mut f = Frame::new();
+    let mut camera = CameraUniform {
+        view_projection: glam::Mat4::IDENTITY.to_cols_array_2d(),
+        eye: [0., 1., 0., 1.],
+    };
+    f.status.street = true;
+    f.status.first_instance = 3;
+    assert!(!f.can_reuse_standing(&camera, true, 3));
+    f.camera = Some(camera);
+    assert!(f.can_reuse_standing(&camera, true, 3));
+    assert!(!f.can_reuse_standing(&camera, false, 3));
+    assert!(!f.can_reuse_standing(&camera, true, 2));
+    f.prefix_overlapped = true;
+    assert!(!f.can_reuse_standing(&camera, true, 3));
+    f.prefix_overlapped = false;
+    f.status.rigid = 1;
+    assert!(!f.can_reuse_standing(&camera, true, 3));
+    f.status.rigid = 0;
+    camera.view_projection[3][0] = 0.00001;
+    assert!(!f.can_reuse_standing(&camera, true, 3));
+}
+
+#[test]
 fn grouping_preserves_each_visible_pose_including_sparse_and_full_frames() {
     for n in [0,1,7,37,MAX_INSTANCES] {
         let kind=|i:usize| ((i*17+i/5+3)%ALL.len()) as u8;
@@ -235,6 +277,7 @@ impl PreparedFrame<'_> {
         frame.status = self.status;
         frame.catalogue = self.owner.take();
         frame.camera = Some(self.camera);
+        frame.prefix_overlapped = false;
         frame.wear = self.wear;
         self.published = true;
         self.status
@@ -377,6 +420,7 @@ impl Renderer {
                 owner = Some(p.source().catalogue().clone());
             }
         }
+        let mut receipts = [None; MAX_TILES];
         for t in tiles {
             ensure!(
                 frame.next_pins.len() < MAX_TILES
@@ -400,12 +444,32 @@ impl Renderer {
             } else {
                 owner = Some(t.receipt.catalogue().clone());
             }
-            let edition=t.receipt.poster_edition();
-            for i in t.receipt.instances() {
+            receipts[status.tiles] = Some(t.receipt);
+            frame.next_pins.push(Pin {
+                ticket: t.ticket,
+                receipt: t.receipt.clone(),
+            });
+            status.tiles += 1;
+        }
+        if rigid.is_empty() && frame.can_reuse_standing(&camera, street, first_instance) {
+            let status = frame.status;
+            self.poll_device_loss()?;
+            return Ok(PreparedFrame {
+                renderer: self,
+                camera,
+                status,
+                owner,
+                wear,
+                published: false,
+            });
+        }
+        for receipt in receipts[..status.tiles].iter().flatten().copied() {
+            let edition = receipt.poster_edition();
+            for i in receipt.instances() {
                 if let Some(p) = rigid.iter().find(|p| p.source().row() == i.row) {
                     ensure!(
-                        p.source().ticket().tile == t.ticket.tile
-                            && p.source().source_digest() == t.receipt.source_digest(),
+                        p.source().ticket().tile == receipt.tile()
+                            && p.source().source_digest() == receipt.source_digest(),
                         "bench rigid changed original source"
                     );
                     continue;
@@ -424,11 +488,6 @@ impl Renderer {
                     if i.family==Family::PosterCase {m[1][3]=edition as f32;}
                 }
             }
-            frame.next_pins.push(Pin {
-                ticket: t.ticket,
-                receipt: t.receipt.clone(),
-            });
-            status.tiles += 1;
         }
         for p in rigid {
             let m = p.model().map(|c| c.map(|v| v as f32));
