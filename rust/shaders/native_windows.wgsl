@@ -227,6 +227,46 @@ fn room_at(at:vec2<f32>,size:vec2<f32>,along:vec3<f32>,ray:vec3<f32>,n:vec3<f32>
  let surface=select(select(flat,side,tx<=travel+.001),back,tz<=travel+.001);let lit=surface*mix(1.1,.6,deep);
  let blind=step(p,.28)*step(mix(.45,.75,fract(p*17.3)),at.y);return mix(lit,vec3(.85,.8,.7),blind);
 }
+// What a house window mirrors: the houses over the way, sky above their roofs and
+// the street below. `high` metres up the wall, `pane` tells windows apart, `part`
+// is the place across the bay, `pixel` metres to a pixel.
+fn pane_mirror(world:vec3<f32>,high:f32,wall:vec3<f32>,pane:vec2<f32>,part:f32,pixel:f32)->vec3<f32>{
+ let view=normalize(camera.eye.xyz-world);let along=vec3(wall.z,0.,-wall.x);
+ // No two casements hang quite true, so each shows its own piece of the street.
+ let leaf=pane+vec2(step(.5,part)*.37,0.);let near=1.-smoothstep(.10,.45,pixel);
+ let n=normalize(wall+(along*(hash_of(leaf.x,leaf.y)-.5)*.050+vec3(0.,(hash_of(leaf.y+7.3,leaf.x)-.5)*.034,0.))*near);
+ let share=mirror_fresnel(dot(view,n),.15);let r=reflect(-view,n);
+ let out=max(dot(r,wall),.02);let far=14./out;
+ // Follow the mirrored line of sight across a street of ordinary width.
+ let hit=high+r.y*far;let place=dot(world,along)+dot(r,along)*far;
+ let house=floor(place/19.);let roof=17.+4.*(hash_of(house,3.1)-.5);
+ let open=smoothstep(-.3-pixel*8.,.3+pixel*8.,hit-roof);
+ let sky=mirror_sky(vec3(r.x,max(r.y,.02),r.z));
+ var front=vec3(.42);
+ if((u32(frame.parameters.z)&2u)==0u){
+  let lod=clamp(log2(max(pixel*(1.+far*.06)*7.,1.)),.5,5.);
+  front=textureSampleLevel(strips,strip_sampler,vec2(place/150.,1.-(1.+mix(.96,.37,clamp(hit/roof,0.,1.)))/7.),lod).rgb;
+ }
+ // Between two house fronts the shaded one is lit by the sunny one.
+ let wall_light=mirror_wall(r)+light.radiance.rgb*(.12*.31831);
+ let lit=mix(mirror_ground(r),front*wall_light*1.25,smoothstep(-.4,.4,hit));
+ let sun=light.radiance.rgb*(24.*pow(max(dot(r,light.sun.xyz),0.),1800.)*open*near);
+ return (mix(lit,sky,open)+sun)*share;
+}
+// By day a pane isn't black behind: net curtains, drapes at the sides, a blind part
+// way down or the pale back of a room, in the light that falls through the window.
+fn pane_cloth(at:vec2<f32>,pane:vec2<f32>,view:vec3<f32>,wall:vec3<f32>,wide:f32)->vec3<f32>{
+ let p=hash_of(pane.x+1.7,pane.y);let q=hash_of(pane.y+5.1,pane.x);
+ let slip=vec2(dot(view,vec3(wall.z,0.,-wall.x)),view.y)/max(dot(view,wall),.25);
+ let near=at-slip*vec2(.06/max(wide,.5),.03);let fine=1.-smoothstep(.004,.03,fwidth(at.x));
+ let fold=1.+.09*fine*cos(near.x*wide*(30.+q*22.)+q*9.+2.2*sin(near.x*wide*(5.+q*4.)+p*20.));
+ let net=select(0.,mix(.10,.24,q)*fold*(1.-smoothstep(.0,.02,near.y-select(1.1,.62,q<.3))),p<.52);
+ let drapes=select(0.,.13*fold*smoothstep(0.,.02,abs(near.x-.5)-mix(.17,.30,q)),p>.40&&p<.72);
+ let blind=select(0.,.26*smoothstep(0.,.012,near.y-mix(.35,.8,q)),p>.72&&p<.86);
+ let deep=at-slip*vec2(.45,.40);let room=.030*smoothstep(.35,1.1,deep.y)+.012*step(.5,fract(deep.x*1.4+q));
+ let tone=mix(vec3(1.,.93,.80),vec3(.95,.98,1.),q);
+ return tone*(max(max(net,drapes),blind)+room);
+}
 fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx:vec3<f32>,dwy:vec3<f32>,dfx:f32,dfy:f32)->vec3<f32>{
  var g=vec3(0.);let windows=light.control.w;let st=storey(f);let cell=vec2(floor(f.x/f.z*b),floor((f.y-st.x)/st.y));
  let dark=1.-smoothstep(.13,.22,luma(diffuse)/max(luma(input.color.rgb),.02));let glass=select(dark*smoothstep(1.03,1.12,diffuse.b/max(diffuse.r,.01)),dark,f.y<st.x);
@@ -239,9 +279,12 @@ fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx
   g=lamp*lit*glass*.55*seen;
  }
  if(bn.y<.15&&f.z>.1&&b>.5){
-  let view=normalize(camera.eye.xyz-input.world);let facing=max(dot(view,bn),0.);let up=reflect(-view,bn).y+(hash_of(cell.x+seed_of(f)*53.,cell.y)-.5)*.22;
-  let fresnel=pow(1.-facing,4.)*.85+.045;let sky=mix(atmosphere.horizon.rgb,atmosphere.zenith.rgb,smoothstep(0.,1.2,up));
-  g=g+sky*fresnel*smoothstep(-.04,.2,up)*glass*mix(.3,1.,input.sky);
+  g=g+pane_mirror(input.world,f.y,bn,vec2(cell.x+seed_of(f)*53.,cell.y),fract(f.x/f.z*b),length(dwx)+length(dwy))*glass*mix(.45,1.,input.sky);
+  // Panes that carry their own cloth, and authored rooms, keep them.
+  if(input.detail.x<299.5&&!(input.detail.w>0.&&input.detail.w<.74)){
+   let at=vec2(fract(f.x/f.z*b),select(fract((f.y-st.x)/st.y),clamp(f.y/st.x,0.,1.),f.y<st.x));
+   g=g+pane_cloth(at,vec2(cell.x+seed_of(f)*53.,cell.y),normalize(camera.eye.xyz-input.world),bn,f.z/b)*(light.sky.rgb+light.ground.rgb)*(glass*.12*mix(.5,1.,input.sky));
+  }
  }return g;
 }
 @fragment fn fs_windows(input:Output)->@location(0) vec4<f32>{
