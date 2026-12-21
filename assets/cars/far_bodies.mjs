@@ -3,7 +3,7 @@
 //
 //   node assets/cars/far_bodies.mjs
 //
-// Run after the packets in rust/assets (street-road, street-extra, formed-sedan,
+// Run after the packets in rust/assets (street-road, street-extra, street-old, formed-sedan,
 // formed-coupe) or the kit (kit.py) change. For each class: glass becomes opaque dark panes, every triangle
 // that no camera above the road can see goes (drawn from many directions into an id
 // buffer), the rest turns its front to those cameras and is simplified with
@@ -15,7 +15,8 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { MeshoptSimplifier } from 'meshoptimizer';
 
 const root = new URL('../../', import.meta.url);
-const CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup', 'mini', 'mpv', 'smallvan', 'classic'];
+const CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup', 'mini', 'mpv', 'smallvan', 'classic', 'hatch_old'];
+const INPUTS = ['street-road', 'street-extra', 'formed-sedan', 'formed-coupe', 'street-old'];
 const WHEEL = 120, BODY = 1750; // triangles for one wheel and for all the rest
 const WINDOW = [0.0129, 0.0212, 0.0296]; // #1e2830, linear
 const PLATE = [0.62, 0.64, 0.61];
@@ -29,7 +30,7 @@ MeshoptSimplifier.useExperimentalFeatures = true;
 
 function bodies() {
   const all = new Map();
-  for (const name of ['street-road', 'street-extra', 'formed-sedan', 'formed-coupe']) {
+  for (const name of INPUTS) {
     const raw = gunzipSync(readFileSync(new URL(`rust/assets/${name}-v1.bin.gz`, root)));
     const json = raw.readUInt32LE(12), meta = JSON.parse(raw.subarray(64, 64 + json));
     const list = meta.bodies ?? [{ ...meta, class: name.slice(7), vertex_offset: 0, vertex_count: raw.readUInt32LE(16),
@@ -38,7 +39,7 @@ function bodies() {
       const at = 64 + json;
       const v = new Float32Array(raw.buffer.slice(raw.byteOffset + at + b.vertex_offset, raw.byteOffset + at + b.vertex_offset + b.vertex_count * 52));
       const i = new Uint32Array(raw.buffer.slice(raw.byteOffset + at + b.index_offset, raw.byteOffset + at + b.index_offset + b.index_count * 4));
-      all.set(b.class, { v, i, glass: b.groups[0].count, lamp: b.headlamp });
+      all.set(name === 'street-old' ? 'hatch_old' : b.class, { v, i, glass: b.groups[0].count, lamp: b.headlamp });
     }
   }
   return all;
@@ -232,5 +233,5 @@ const raw = Buffer.concat([Buffer.from('SOPFAR01'), ...packed]);
 writeFileSync(new URL('rust/assets/traffic-far-v1.bin.gz', root), gzipSync(raw, { level: 9 }));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 writeFileSync(new URL('rust/assets/traffic-far-v1.json', root), JSON.stringify({ bytes: raw.length, sha256: sha(raw),
-  inputs: Object.fromEntries(['street-road', 'street-extra', 'formed-sedan', 'formed-coupe'].map((n) => [n, sha(gunzipSync(readFileSync(new URL(`rust/assets/${n}-v1.bin.gz`, root))))])), bodies: report }, null, 2) + '\n');
+  inputs: Object.fromEntries(INPUTS.map((n) => [n, sha(gunzipSync(readFileSync(new URL(`rust/assets/${n}-v1.bin.gz`, root))))])), bodies: report }, null, 2) + '\n');
 console.log(raw.length, sha(raw));

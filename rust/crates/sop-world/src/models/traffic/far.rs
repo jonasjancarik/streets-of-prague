@@ -8,8 +8,8 @@ use anyhow::{Context, Result, ensure};
 use sop_core::vehicle::FourWheelClass;
 use std::io::Read;
 
-const SIZE: usize = 742774;
-const DIGEST: &str = "335099e1f16fbe94050c78346cd35b1874142db286e502bdecd78d86f2b5f560";
+const SIZE: usize = 800468;
+const DIGEST: &str = "f2741581c68b09d82d6c5a8915759d84723c7c5d6ac7724d1ad3775ad727f687";
 const VERTEX: usize = 14;
 const UNDERSIDE: (usize, usize) = (24, 36);
 
@@ -30,6 +30,25 @@ fn vertex(b: &[u8]) -> TrafficVertex {
     }
 }
 
+fn shape(data: &mut &[u8]) -> Result<(Vec<TrafficVertex>, Vec<u32>)> {
+    let head = take(data, 8)?;
+    let count = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap()) as usize;
+    let (n, m) = (count(0), count(4));
+    ensure!(n > 0 && n <= 65536 && m > 0 && m.is_multiple_of(3), "far car body size");
+    let vertices: Vec<_> = take(data, n * VERTEX)?.chunks_exact(VERTEX).map(vertex).collect();
+    ensure!(
+        vertices.iter().all(|v| matches!(v.painted, 0. | 1. | 2. | 4. | 6. | 8.)
+                || (v.painted % 16. == 0. && v.painted <= 96.)),
+        "far car body tags"
+    );
+    let indices: Vec<_> = take(data, m * 2)?
+        .chunks_exact(2)
+        .map(|i| u32::from(u16::from_le_bytes([i[0], i[1]])))
+        .collect();
+    ensure!(indices.iter().all(|&i| (i as usize) < n), "far car body index");
+    Ok((vertices, indices))
+}
+
 /// Keep each class's place in the bank, and its headlamps, and give it the new shape.
 pub(super) fn install(bodies: &mut [Body]) -> Result<()> {
     let mut raw = Vec::new();
@@ -44,36 +63,33 @@ pub(super) fn install(bodies: &mut [Body]) -> Result<()> {
     let mut data = raw.strip_prefix(b"SOPFAR01").context("far car body format")?;
     for (body, class) in bodies.iter_mut().zip(CLASSES) {
         ensure!(body.class == class, "far car body order");
-        let head = take(&mut data, 8)?;
-        let count = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap()) as usize;
-        let (n, m) = (count(0), count(4));
-        ensure!(n > 0 && n <= 65536 && m > 0 && m.is_multiple_of(3), "far car body size");
+        let (mut vertices, mut indices) = shape(&mut data)?;
         let (under, under_indices) = if class == FourWheelClass::Coupe { (0, 0) } else { UNDERSIDE };
         let (old, old_indices) = (body.vertices.len() - under, body.indices.len() - under_indices);
-        let mut vertices = Vec::with_capacity(n + under);
-        vertices.extend(take(&mut data, n * VERTEX)?.chunks_exact(VERTEX).map(vertex));
-        ensure!(
-            vertices.iter().all(|v| matches!(v.painted, 0. | 1. | 2. | 4. | 6. | 8.)
-                    || (v.painted % 16. == 0. && v.painted <= 96.)),
-            "far car body tags"
-        );
+        let n = vertices.len() as u32;
         vertices.extend_from_slice(&body.vertices[old..]);
-        let mut indices = Vec::with_capacity(m + under_indices);
-        for i in take(&mut data, m * 2)?.chunks_exact(2) {
-            let i = u32::from(u16::from_le_bytes([i[0], i[1]]));
-            ensure!((i as usize) < n, "far car body index");
-            indices.push(i);
-        }
-        indices.extend(body.indices[old_indices..].iter().map(|i| i - old as u32 + n as u32));
+        indices.extend(body.indices[old_indices..].iter().map(|i| i - old as u32 + n));
+        body.vertices = vertices;
+        body.indices = indices;
+    }
+    // The hatch of about 2000 shares the later one's buffers and underside.
+    let hatch = &mut bodies[0];
+    let (vertices, indices) = shape(&mut data)?;
+    let (start, first) = (hatch.indices.len(), hatch.vertices.len() as u32);
+    hatch.vertices.extend(vertices);
+    hatch.indices.extend(indices.into_iter().map(|i| i + first));
+    hatch.indices.extend_from_within(start - UNDERSIDE.1..start);
+    hatch.old = start as u32..hatch.indices.len() as u32;
+    for body in bodies {
+        body.vertices.shrink_to_fit();
+        body.indices.shrink_to_fit();
         body.bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
-        for v in &vertices {
+        for v in &body.vertices {
             for a in 0..3 {
                 body.bounds[0][a] = body.bounds[0][a].min(v.position[a]);
                 body.bounds[1][a] = body.bounds[1][a].max(v.position[a]);
             }
         }
-        body.vertices = vertices;
-        body.indices = indices;
     }
     ensure!(data.is_empty(), "far car body leftovers");
     Ok(())

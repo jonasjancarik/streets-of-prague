@@ -554,7 +554,7 @@ def rear_optic(m, sample, s, cells, columns=15):
     )
 
 
-def finish(name, body, ends, doors, mount, pivots):
+def finish(name, body, ends, doors, mount, pivots, broad=("Paint",)):
     root = body.build(name)
     trim = ends.build(name + "_street_trim")
     trim["headlamp"] = mount
@@ -574,7 +574,7 @@ def finish(name, body, ends, doors, mount, pivots):
         painted = {
             i
             for face in mesh.polygons
-            if mesh.materials[face.material_index].name == "Paint"
+            if mesh.materials[face.material_index].name in broad
             for i in face.vertices
         }
         for i in painted:

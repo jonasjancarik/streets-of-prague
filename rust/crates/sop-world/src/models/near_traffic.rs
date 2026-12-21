@@ -1,6 +1,7 @@
 //! Bounded offline actual-source ordinary near pages. No renderer or JS runtime.
 //! Base prepareStreetCar pages and authenticated requestStreetForm replacements.
 #[cfg(not(target_arch="wasm32"))]
+mod kit;
 mod street;
 #[cfg(not(target_arch="wasm32"))]
 pub(super) use street::shade_hatch;
@@ -41,6 +42,10 @@ pub struct Body {
     pub wheel_mounts: [f64; 16],
     pub cabin_layout: Vec<f64>,
     pub bounds: [[f32; 3]; 2],
+    /// The end of the metal: what owners have added (kit.rs). Empty until `with_kit`.
+    pub kit: Range<u32>,
+    /// The metal, with kit, and the glass of a second body, further along the same indices.
+    pub old: Option<[Range<u32>; 2]>,
 }
 impl Body {
     pub fn bytes(&self) -> usize {
@@ -272,6 +277,7 @@ impl PreparedNearTraffic {
                 "public/smallvan-street.glb",
                 "public/classic-street.glb",
             ],
+            "requestStreetForm-old" => &["public/hatch_old-street.glb"],
             "requestStreetForm-patrol"=> &["public/e0af0444/police-street.glb","public/e0af0444/police_city-street.glb"],
             _=> &[],
         };
@@ -467,6 +473,8 @@ impl PreparedNearTraffic {
                 wheel_mounts: info.wheel_mounts,
                 cabin_layout: info.cabin_layout.clone(),
                 bounds: info.bounds,
+                kit: 0..0,
+                old: None,
             });
         }
         let prepared = Self {

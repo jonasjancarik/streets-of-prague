@@ -153,6 +153,11 @@ struct Tagged {
     occupied: bool,
     forward_speed: f64,
 }
+impl Tagged {
+    fn old(&self) -> bool {
+        self.pose.shift[3] as u32 >> super::kit::OLD & 1 == 1
+    }
+}
 struct Frame {
     sequence: u64,
     pending: bool,
@@ -480,7 +485,8 @@ impl Frame {
         }
         // All insertions above preserve the sorted history invariant.
         debug_assert!(self.next_history.windows(2).all(|p| p[0].id.slot() < p[1].id.slot()));
-        self.tagged.sort_unstable_by_key(|i| i.class);
+        // Within a class the older bodies come last, so that each body is one run of rows.
+        self.tagged.sort_unstable_by_key(|i| (i.class, i.old()));
         self.packed.clear();
         self.external.clear();
         self.dents.clear();
@@ -757,6 +763,8 @@ struct Body {
     glazing: Range<u32>,
     /// The end of `opaque`: all that a car with its own formed body takes from here.
     kit: Range<u32>,
+    /// Metal and glass of the older body some cars of the class wear.
+    old: Option<[Range<u32>; 2]>,
 }
 impl Body {
     fn range(&self, glazing: bool, replaced: bool) -> Range<u32> {
@@ -902,6 +910,20 @@ impl ReadyNearCityCars {
         );
         Ok(())
     }
+    /// Each body with its indices and the rows that wear it.
+    fn runs(&self, source: bool, glazing: bool) -> impl Iterator<Item = (&Body, Range<u32>, Range<u32>)> {
+        self.bodies.iter().zip(&self.frame.ranges).enumerate().flat_map(move |(class, (b, rows))| {
+            let main = b.range(glazing, self.frame.replaces_body(class, source));
+            let old = b.old.as_ref().map_or(0..0, |o| o[usize::from(glazing)].clone());
+            // Rows follow `tagged`, which is sorted by class and then by age.
+            let turn = if old.is_empty() {
+                rows.end
+            } else {
+                (self.frame.tagged.partition_point(|t| (t.class, t.old()) < (class, true)) as u32).clamp(rows.start, rows.end)
+            };
+            [(b, main, rows.start..turn), (b, old, turn..rows.end)]
+        }).filter(|(_, range, rows)| !range.is_empty() && !rows.is_empty())
+    }
     pub(crate) fn draw<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
@@ -920,11 +942,8 @@ impl ReadyNearCityCars {
         p.set_pipeline(pipeline);
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, &self.material, &[]);
-        for (class, (b, instances)) in self.bodies.iter().zip(&self.frame.ranges).enumerate() {
-            let range = b.range(glazing, self.frame.replaces_body(class, source));
-            if instances.is_empty() || range.is_empty() {
-                continue;
-            }
+        for (b, range, instances) in self.runs(source, glazing) {
+            let instances = &instances;
             p.set_vertex_buffer(0, b.vertices.slice(..));
             p.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
             // Hide only the actual occupied ordinary body glazing in Eye; retain the
@@ -958,11 +977,8 @@ impl ReadyNearCityCars {
         p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(pipeline));
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, &self.material, &[]);
-        for (class, (b, instances)) in self.bodies.iter().zip(&self.frame.ranges).enumerate() {
-            let range = b.range(glazing, self.frame.replaces_body(class, source));
-            if instances.is_empty() || range.is_empty() {
-                continue;
-            }
+        for (b, range, instances) in self.runs(source, glazing) {
+            let instances = &instances;
             p.set_vertex_buffer(0, b.vertices.slice(..));
             p.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
             // Hide only the actual occupied ordinary body glazing in Eye; retain the
@@ -1098,8 +1114,8 @@ impl Renderer {
         if let Some(far) = &mut self.city_cars {
             far.frame.scratch.clear();
             far.frame.packed.clear();
-            far.frame.ranges = std::array::from_fn(|_| 0..0);
-            far.frame.shadow_ranges = std::array::from_fn(|_| 0..0);
+            far.frame.ranges = std::array::from_fn(|_| [0..0, 0..0]);
+            far.frame.shadow_ranges = std::array::from_fn(|_| [0..0, 0..0]);
             far.frame.camera = None;
             far.frame.status = super::Status::default();
         }
@@ -1266,6 +1282,7 @@ impl Renderer {
                     .indices
                     .clone(),
                 kit: b.kit.clone(),
+                old: b.old.clone(),
             })
             .collect();
         let (legacy, source, body_workers) = fleet(

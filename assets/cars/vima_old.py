@@ -8,6 +8,7 @@ taller tail, black bumpers and rubbing strips.
 
 import math
 import sys
+from functools import partial
 from pathlib import Path
 
 from mathutils import Vector
@@ -55,7 +56,7 @@ def width(x, z):
     w -= 0.046 * (1 - smooth(h / 0.20)) + 0.040 * smooth((h - 0.845) / 0.155) ** 1.2
     w += 0.009 * smooth((h - 0.70) / 0.035) * (1 - smooth((h - 0.80) / 0.05))
     gap = min(math.hypot(x - a, z - 0.31) for a in vima.AXLES)
-    return w + 0.020 * (1 - smooth((gap - vima.ARCH - 0.022) / 0.030))
+    return w + 0.019 * math.exp(-(((gap - vima.ARCH - 0.012) / 0.052) ** 2))
 
 
 def crown(k, q):
@@ -347,12 +348,27 @@ def dressed(body, m, cap, crown):
                 return (x, s * (width(x, z) + 0.003 + 0.011 * math.sin(math.pi * v) ** 0.4), z)
 
             mesh.grid("RubStrip", [lerp(a, b, t) for t in steps(8)], [0, 0.25, 0.75, 1], strip, (0, s, 0.1))
+        # The bumpers run back along the wings to the wheel openings.
+        for k, axle in ((1, vima.AXLES[0]), (-1, vima.AXLES[1])):
+            end = FRONT if k > 0 else BACK
+
+            def wing(u, v):
+                z = lerp(0.206, BUMPER, v)
+                reach = vima.ARCH + 0.034
+                near = axle + k * math.sqrt(max(0, reach**2 - max(z - 0.31, 0) ** 2))
+                x = lerp(near, end + k * 0.004, u)
+                return (x, s * (width(x, max(z, 0.23)) + 0.007 + 0.006 * math.sin(math.pi * v) ** 0.5), z)
+
+            m.patch("RubStrip", 5, 8, wing, (0, s, 0))
+            m.patch("RubStrip", 1, 8, lambda u, v: Vector(wing(0, v)) - Vector((0, s * 0.05 * u, 0)), (-k, 0, 0))
+            m.patch("RubStrip", 5, 1, lambda u, v: Vector(wing(u, 1)) - Vector((0, s * 0.02 * v, 0)), (0, 0, 1))
     return ends(body, m, cap, crown)
 
 
 # The later car's assembly looks these up when it runs.
 vima.belt, vima.width, vima.crown, vima.cap, vima.roof, vima.bonnet = belt, width, crown, cap, roof, bonnet
 vima.side, vima.ends = side, dressed
+vima.finish = partial(vima.finish, broad=("Paint", "RubStrip"))
 
 if __name__ == "__main__":
     export("hatch_old", vima.make)

@@ -548,8 +548,9 @@ class Kit:
 bpy.ops.wm.read_factory_settings(use_empty=True)
 FONT = bpy.data.fonts.load(str(Path(bpy.utils.resource_path("LOCAL")) / "datafiles/fonts/Inter.woff2"))
 found = {body["class"]: (body, raw, base) for body, raw, base in packets()}
+found["hatch_old"] = next(packets(old=True))
 packed, report = [], {}
-for kind in CLASSES:
+for kind in [*CLASSES, "hatch_old"]:
     body, raw, base = found[kind]
     kit = Kit(body, raw, base)
     # Seats are x, z and width; the rear one is a bench across the car.
@@ -568,6 +569,6 @@ for kind in CLASSES:
 raw = b"SOPKIT01" + b"".join(packed)
 (ROOT / "rust/assets/street-kit-v1.bin.gz").write_bytes(gzip.compress(raw, 9, mtime=0))
 digest = hashlib.sha256(raw).hexdigest()
-inputs = {n: hashlib.sha256(gzip.open(ROOT / f"rust/assets/{n}-v1.bin.gz").read()).hexdigest() for n in ("street-road", "street-extra", "formed-sedan", "formed-coupe")}
+inputs = {n: hashlib.sha256(gzip.open(ROOT / f"rust/assets/{n}-v1.bin.gz").read()).hexdigest() for n in ("street-road", "street-extra", "street-old", "formed-sedan", "formed-coupe")}
 (ROOT / "rust/assets/street-kit-v1.json").write_text(json.dumps({"bytes": len(raw), "sha256": digest, "inputs": inputs, "bodies": report}, indent=2) + "\n")
 print(len(raw), digest)

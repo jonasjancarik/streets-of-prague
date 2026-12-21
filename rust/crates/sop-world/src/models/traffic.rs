@@ -67,8 +67,14 @@ pub struct Body {
     pub vertices: Vec<TrafficVertex>,
     pub indices: Vec<u32>,
     pub bounds: [[f32; 3]; 2],
+    /// The end of `indices`: a second, older body some cars of the class wear. May be empty.
+    pub old: std::ops::Range<u32>,
 }
 impl Body {
+    /// The indices of the ordinary body.
+    pub fn main(&self) -> std::ops::Range<u32> {
+        0..if self.old.is_empty() { self.indices.len() as u32 } else { self.old.start }
+    }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.vertices.capacity() * 40 + self.indices.capacity() * 4
     }
@@ -171,6 +177,7 @@ impl PreparedTrafficBodies {
                 vertices: Vec::new(),
                 indices: Vec::new(),
                 bounds: [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]],
+                old: 0..0,
             };
             let mut vertex_count = 0usize;
             let mut index_count = 0usize;

@@ -76,6 +76,32 @@ fn part_light_only_affects_wheels_calipers_and_cabins() {
 }
 
 impl PreparedNearTraffic {
+    pub(super) fn old_form(cars: &[u8]) -> Result<super::Body> {
+        const SIZE: usize = 1961749;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(SIZE + 1)?;
+        flate2::read::GzDecoder::new(
+            &include_bytes!("../../../../../assets/street-old-v1.bin.gz")[..],
+        )
+        .take((SIZE + 1) as u64)
+        .read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() == SIZE && sha256(&bytes) == hash_text("6d92707345da2bfd8945364f99f4a8cd4e852c50e2c6ad29337e4800e0abf0e7")?,
+            "older hatch identity"
+        );
+        Self::decode_catalogue(
+            &bytes,
+            cars,
+            b"SOPFORM1",
+            "sop-street-forms-v1",
+            "requestStreetForm-old",
+            &[FourWheelClass::Hatch],
+            None,
+        )?
+        .bodies
+        .pop()
+        .context("older hatch body")
+    }
     pub fn with_street_forms(self, cars: &[u8]) -> Result<Self> {
         ensure!(
             self.provenance.source_stage == "source-street-wheels-pre-formed",

@@ -1,9 +1,10 @@
 {
-  "bytes": 3174020,
-  "sha256": "bb22e376026987d03ff6f9c50290e4ac7d0ed27cc79ca8c7d63351ea0262eedf",
+  "bytes": 3472308,
+  "sha256": "d13f7f079c2a6a3fa86b5752af7d58140eaee18f779eb2dee433cd9a5d60a4ce",
   "inputs": {
     "street-road": "8af483c1fd0ad2dbbdfc2534da5d42e7f5575dd031d19255955eeb5fb8d52019",
     "street-extra": "70abd6c03b44a438c51c3ee3ebfbabe30abf9fa7cf213f91186f75a27f28e2a9",
+    "street-old": "6d92707345da2bfd8945364f99f4a8cd4e852c50e2c6ad29337e4800e0abf0e7",
     "formed-sedan": "d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24",
     "formed-coupe": "c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64"
   },
@@ -405,6 +406,42 @@
           -0.68,
           0.0,
           1.2
+        ]
+      ]
+    },
+    "hatch_old": {
+      "vertices": 4607,
+      "triangles": 4893,
+      "parts": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ],
+      "seats": [
+        [
+          0.02,
+          0.42,
+          0.5
+        ],
+        [
+          0.02,
+          -0.42,
+          0.5
+        ],
+        [
+          -0.88,
+          0.0,
+          1.35
         ]
       ]
     }

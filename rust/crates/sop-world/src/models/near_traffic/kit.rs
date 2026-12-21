@@ -5,8 +5,8 @@ use super::{CLASSES, NearTrafficVertex, PreparedNearTraffic, Surface, hash_text,
 use anyhow::{Context, Result, ensure};
 use std::io::Read;
 
-const SIZE: usize = 3174020;
-const DIGEST: &str = "bb22e376026987d03ff6f9c50290e4ac7d0ed27cc79ca8c7d63351ea0262eedf";
+const SIZE: usize = 3472308;
+const DIGEST: &str = "d13f7f079c2a6a3fa86b5752af7d58140eaee18f779eb2dee433cd9a5d60a4ce";
 /// Numbered 1 to this; `painted` holds 16 times the number.
 pub const PARTS: u32 = 15;
 
@@ -16,10 +16,42 @@ fn count(data: &mut &[u8]) -> Result<usize> {
     Ok(u32::from_le_bytes(*n) as usize)
 }
 
+/// One body's kit: its vertices go to `vertices`, and the indices that reach them come back.
+fn read(data: &mut &[u8], vertices: &mut Vec<NearTrafficVertex>) -> Result<Vec<u32>> {
+    let (n, m) = (count(data)?, count(data)?);
+    ensure!(n <= 16384 && m <= 65536 && m.is_multiple_of(3), "car kit size");
+    let (rows, rest) = data.split_at_checked(n * 52).context("short car kit")?;
+    let (index, rest) = rest.split_at_checked(m * 4).context("short car kit")?;
+    *data = rest;
+    let first = vertices.len() as u32;
+    vertices.reserve_exact(n);
+    for row in rows.as_chunks::<52>().0 {
+        let v: NearTrafficVertex = bytemuck::pod_read_unaligned(row);
+        let part = (v.painted / 16.).floor() as u32;
+        ensure!(
+            v.position.iter().chain(&v.normal).all(|x| x.is_finite())
+                && v.color.iter().all(|x| (0.0..=1.).contains(x))
+                && (1..=PARTS).contains(&part)
+                && matches!(v.painted % 16., 0. | 0.0625 | 0.125 | 0.1875 | 0.25)
+                && ((-1.0..0.).contains(&v.hinge[2])
+                    || matches!(v.hinge[2], 0. | 1. | 2. | 3. | 4.)),
+            "car kit vertex"
+        );
+        vertices.push(v);
+    }
+    let mut indices = Vec::with_capacity(m);
+    for i in index.as_chunks::<4>().0 {
+        let i = u32::from_le_bytes(*i);
+        ensure!((i as usize) < n, "car kit index");
+        indices.push(first + i);
+    }
+    Ok(indices)
+}
+
 impl PreparedNearTraffic {
-    /// Add the kit to every road body. The formed sedan and coupe draw only this part of
-    /// their page here (see `Body::kit`).
-    pub fn with_kit(mut self) -> Result<Self> {
+    /// Add the kit to every road body, and the older hatch with its own. The formed sedan
+    /// and coupe draw only this part of their page here (see `Body::kit`).
+    pub fn with_kit(mut self, cars: &[u8]) -> Result<Self> {
         let mut raw = Vec::new();
         raw.try_reserve_exact(SIZE + 1)?;
         flate2::read::GzDecoder::new(
@@ -34,27 +66,8 @@ impl PreparedNearTraffic {
         let mut data = raw.strip_prefix(b"SOPKIT01").context("car kit format")?;
         for (body, class) in self.bodies.iter_mut().zip(CLASSES) {
             ensure!(body.class == class && body.kit.is_empty(), "car kit order");
-            let (n, m) = (count(&mut data)?, count(&mut data)?);
-            ensure!(n <= 16384 && m <= 65536 && m.is_multiple_of(3), "car kit size");
-            let (rows, rest) = data.split_at_checked(n * 52).context("short car kit")?;
-            let (index, rest) = rest.split_at_checked(m * 4).context("short car kit")?;
-            data = rest;
-            let first = body.vertices.len() as u32;
-            body.vertices.reserve_exact(n);
-            for row in rows.as_chunks::<52>().0 {
-                let v: NearTrafficVertex = bytemuck::pod_read_unaligned(row);
-                let part = (v.painted / 16.).floor() as u32;
-                ensure!(
-                    v.position.iter().chain(&v.normal).all(|x| x.is_finite())
-                        && v.color.iter().all(|x| (0.0..=1.).contains(x))
-                        && (1..=PARTS).contains(&part)
-                        && matches!(v.painted % 16., 0. | 0.0625 | 0.125 | 0.1875 | 0.25)
-                        && ((-1.0..0.).contains(&v.hinge[2])
-                            || matches!(v.hinge[2], 0. | 1. | 2. | 3. | 4.)),
-                    "car kit vertex"
-                );
-                body.vertices.push(v);
-            }
+            let added = read(&mut data, &mut body.vertices)?;
+            let m = added.len() as u32;
             let metal = body
                 .draws
                 .iter_mut()
@@ -62,30 +75,78 @@ impl PreparedNearTraffic {
                 .context("car body metal")?;
             ensure!(metal.indices.start == 0, "car kit follows the metal");
             let at = metal.indices.end;
-            metal.indices.end += m as u32;
-            body.kit = at..at + m as u32;
+            metal.indices.end += m;
+            body.kit = at..at + m;
             for d in &mut body.draws {
                 if d.surface == Surface::Glazing {
                     ensure!(d.indices.start == at, "car glass follows the metal");
-                    d.indices = d.indices.start + m as u32..d.indices.end + m as u32;
+                    d.indices = d.indices.start + m..d.indices.end + m;
                 }
             }
-            let mut added = Vec::with_capacity(m);
-            for i in index.as_chunks::<4>().0 {
-                let i = u32::from_le_bytes(*i);
-                ensure!((i as usize) < n, "car kit index");
-                added.push(first + i);
-            }
-            body.indices.reserve_exact(m);
+            body.indices.reserve_exact(m as usize);
             body.indices.splice(at as usize..at as usize, added);
         }
+        self.old_hatch(cars, &mut data)?;
         ensure!(data.is_empty(), "car kit leftovers");
         // The ten fitted shells and the sedan and coupe base pages take 23,672,200 bytes
-        // (street.rs); the kit adds SIZE less its headers.
+        // (street.rs); the kit adds SIZE less its headers, the older hatch 1.5 MB.
         ensure!(
             self.retained_bytes() <= 28 * 1024 * 1024,
             "road bodies with kit retained budget"
         );
         Ok(self)
+    }
+
+    /// The hatch of about 2000 (assets/cars/vima_old.py) stands on the later one's wheels
+    /// and cabin, so only its shell joins the page.
+    fn old_hatch(&mut self, cars: &[u8], data: &mut &[u8]) -> Result<()> {
+        let old = Self::old_form(cars)?;
+        let body = &mut self.bodies[0];
+        ensure!(
+            old.class == body.class
+                && old.wheel_mounts == body.wheel_mounts
+                && old.cabin_layout == body.cabin_layout,
+            "older hatch changes chassis"
+        );
+        let shared = |v: &NearTrafficVertex| v.hinge[2] < 0. || v.hinge[2] == 13.;
+        let kit_free = |v: &&NearTrafficVertex| v.painted < 16.;
+        let mut parts = body
+            .vertices
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| kit_free(v) && shared(v))
+            .map(|(i, v)| (i as u32, *v))
+            .collect::<Vec<_>>()
+            .into_iter();
+        let mut place = Vec::with_capacity(old.vertices.len());
+        for v in &old.vertices {
+            if shared(v) {
+                let (at, same) = parts.next().context("older hatch wheels and cabin")?;
+                ensure!(
+                    same.position == v.position && same.hinge == v.hinge && same.painted == v.painted,
+                    "older hatch wheels and cabin"
+                );
+                place.push(at);
+            } else {
+                place.push(body.vertices.len() as u32);
+                body.vertices.push(*v);
+            }
+        }
+        ensure!(parts.next().is_none(), "older hatch wheels and cabin");
+        let group = |surface| {
+            let d = old.draws.iter().find(|d| d.surface == surface).context("older hatch surface")?;
+            let indices = &old.indices[d.indices.start as usize..d.indices.end as usize];
+            Ok::<_, anyhow::Error>(indices.iter().map(|&i| place[i as usize]))
+        };
+        let start = body.indices.len() as u32;
+        body.indices.extend(group(Surface::Opaque)?);
+        let kit = read(data, &mut body.vertices)?;
+        body.indices.extend(kit);
+        let glass = body.indices.len() as u32;
+        body.indices.extend(group(Surface::Glazing)?);
+        body.old = Some([start..glass, glass..body.indices.len() as u32]);
+        body.vertices.shrink_to_fit();
+        body.indices.shrink_to_fit();
+        Ok(())
     }
 }

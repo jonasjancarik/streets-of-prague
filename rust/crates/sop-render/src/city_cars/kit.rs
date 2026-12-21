@@ -20,6 +20,9 @@ pub const TRADE: u32 = 14;
 pub const COURIER: u32 = 15;
 /// Three bits above the parts: 0 leaves the shared wear alone, 1 is just washed, 7 filthy.
 const DIRT: u32 = 16;
+/// Above the dirt: this hatch is the older one (`Body::old` in both banks).
+pub const OLD: u32 = 19;
+pub(super) const FAR_OLD: f32 = 512.;
 
 pub(super) const DUST: &str = include_str!("dust.wgsl");
 
@@ -79,7 +82,8 @@ pub fn choose(class: Class, seed: u32, paint: [f32; 4]) -> u32 {
     add(COURIER, van && light && firm < 0.17);
     add(TRADE, van && light && (0.17..0.36).contains(&firm));
     let dirt = chance().powf(if old || van { 1.1 } else { 1.9 });
-    kit | (1 + (dirt * 6.99) as u32) << DIRT
+    let first = class == Class::Hatch && old && chance() < 0.8;
+    kit | (1 + (dirt * 6.99) as u32) << DIRT | u32::from(first) << OLD
 }
 
 /// Nobody drives with a mat behind the screen or a card under the wiper.
@@ -93,7 +97,7 @@ const FAR: [u32; 6] = [BARS, BOX, CAPS, STEEL, TRADE, COURIER];
 /// above it; the shader reads it back from any row tagged 2048 or more.
 pub(super) fn far_paint([r, g, b, _]: [f32; 4], kit: u32) -> [f32; 3] {
     let parts = FAR.iter().enumerate().fold(0, |all, (i, part)| all | ((kit >> part & 1) << (3 + i)));
-    [r, g, b * 0.5 + (kit >> DIRT | parts) as f32]
+    [r, g, b * 0.5 + (kit >> DIRT & 7 | parts) as f32 + if kit >> OLD & 1 == 1 { FAR_OLD } else { 0. }]
 }
 pub(super) fn far_colour(blue: f32) -> f32 {
     blue.fract() * 2.
@@ -139,19 +143,23 @@ mod tests {
         };
         assert_eq!(choose(Class::Hatch, 123_456, white), choose(Class::Hatch, 123_456, white));
         assert!((1300..1900).contains(&share(Class::Hatch, white, CAPS)));
+        assert!((800..1250).contains(&share(Class::Hatch, white, OLD)));
+        assert_eq!(share(Class::Mini, white, OLD), 0);
         assert!(share(Class::Estate, white, BOX) < share(Class::Estate, white, BARS));
         assert!(share(Class::Van, white, COURIER) > 500);
         assert_eq!(share(Class::Van, red, COURIER) + share(Class::Hatch, white, COURIER), 0);
         for i in 0..4000 {
             let kit = choose(Class::Smallvan, i, white);
-            assert!((1..8).contains(&(kit >> DIRT)) && kit & 1 == 0);
+            assert!((1..8).contains(&(kit >> DIRT & 7)) && kit >> OLD == 0 && kit & 1 == 0);
             assert!(kit >> CAPS & 1 == 0 || kit >> STEEL & 1 == 0);
             assert!(kit >> TRADE & 1 == 0 || kit >> COURIER & 1 == 0);
             assert_eq!(kit as f32 as u32, kit);
             for blue in [0., 0.3, 1.] {
                 let [r, _, b] = far_paint([0.2, 0.4, blue, 1.], kit);
-                assert_eq!((r, b as u32 & 7), (0.2, kit >> DIRT));
-                assert!((far_colour(b) - blue).abs() < 1e-4 && b < 512.);
+                assert_eq!((r, b as u32 & 7), (0.2, kit >> DIRT & 7));
+                assert!((far_colour(b) - blue).abs() < 1e-4 && b < FAR_OLD);
+                let [_, _, b] = far_paint([0.2, 0.4, blue, 1.], kit | 1 << OLD);
+                assert!((far_colour(b) - blue).abs() < 1e-4 && (FAR_OLD..2. * FAR_OLD).contains(&b));
             }
             assert_eq!(driven(kit) >> SHADE & 1, 0);
         }
