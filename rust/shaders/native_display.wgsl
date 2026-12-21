@@ -102,7 +102,66 @@ fn lining_at(v:f32,tx:f32,ty:f32,up:f32,deep:f32)->vec3<f32>{
  let flat=select(vec3(.125,.081,.055),vec3(.39,.35,.28),up>0.);
  return select(flat,trim,tx<ty)*mix(1.,.62,deep);
 }
+// The room behind a modelled front: a photographed back wall that carries on round the
+// sides, a lowered ceiling with light panels, a hard floor and goods close to the glass.
+fn shop_room(f:vec4<f32>,b:f32,frontage:f32,eye:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{
+ let width=f.z/b*2.;let column=floor(f.x/width);let seed=floor(fract(f.w)*32768.);
+ let design=modulo(frontage,64.)-1.;let code=floor(frontage/64.)-1.;
+ let height=3.05;let depth=1.5+.9*pick(seed,column,46.);
+ let face=vec2(width*(1.-fract(f.x/width)),min(f.y,height-.01));
+ let ray=vec3(dot(eye,vec3(n.z,0.,-n.x)),eye.y,max(.001,-dot(eye,n)));
+ let t=box_times(face,vec2(width,height),depth,ray);let hit=vec3(face,0.)+ray*t.w;
+ let rear=t.z<=min(t.x,t.y);let level=!rear&&t.y<t.x;
+ let along=select(select(-hit.z,width+hit.z,ray.x>0.),hit.x,rear||level);
+ let sx=(along-width*.25)/2.7+.5;
+ let section=clamp(vec2(1.-abs(modulo(sx,2.)-1.),hit.y/2.7),vec2(.012),vec2(.985));
+ let lod=clamp(log2(max(distance(camera.eye.xyz,world)/4.,1.)),0.,5.);
+ let extra=design-20.;var room=vec3(0.);
+ if(extra>-.5){
+  room=textureSampleLevel(shop_art,shop_sampler,(vec2(modulo(extra,4.),4.+floor(extra/4.))+vec2(section.x,1.-section.y))/vec2(4.,10.875),lod).rgb;
+ }else{
+  room=textureSampleLevel(shops,shop_sampler,(vec2(modulo(design,2.),9.-floor(design*.5))+section)/vec2(2.,10.),lod).rgb;
+ }
+ // Which light the trade keeps: warm where people sit, cold where goods are sold.
+ let warm=design==4.||design==5.||design==20.||design==21.||design==0.;
+ let cold=design==11.||design==22.||design==24.||design==8.||design==13.||design==17.;
+ let tint=select(select(vec3(1.,.93,.83),vec3(.92,.98,1.05),cold),vec3(1.05,.80,.55),warm);
+ let night=smoothstep(.01,.09,light.control.w);let open=shop_open(code);
+ let lamps=mix(1.,open,night);
+ var shown=room;
+ if(level&&ray.y>0.){
+  let at=vec2(fract(hit.x/1.25),hit.z/depth);
+  let panel=smoothstep(.12,.15,at.x)*(1.-smoothstep(.55,.58,at.x))*smoothstep(.25,.3,at.y)*(1.-smoothstep(.62,.67,at.y));
+  shown=vec3(.52,.51,.48)*(.55+.45*lamps)+tint*panel*select(2.6,.7,warm)*lamps;
+ }else if(level){
+  let tile=abs(fract(vec2(hit.x,hit.z)/.45)-.5);let joint=smoothstep(.485,.495,max(tile.x,tile.y));
+  let stone=mix(vec3(.30,.27,.23),vec3(.42,.40,.37),pick(seed,column,47.));
+  shown=stone*(1.-joint*.35)*mix(1.,.6,hit.z/depth);
+ }else if(!rear){shown=room*mix(.78,.62,hit.z/depth);}
+ // Corners gather shade; daylight reaches in from the window and fades towards the back.
+ let edge=min(min(hit.x,width-hit.x)+select(1.,0.,rear||level),min(min(hit.y,height-hit.y)+select(0.,1.,level),depth-hit.z+select(0.,1.,rear)));
+ shown*=mix(.62,1.,smoothstep(0.,.32,edge));
+ let day=mix(.30,.44,1.-hit.z/depth);
+ var gain=mix(vec3(day)+tint*.13,tint*mix(.035,.62,open),night);
+ let podium=modulo(floor(code/512.),16.);
+ if(podium>.5&&t.w*ray.z>.3){
+  let near=face+ray.xy*(.3/ray.z);let base=podium*.1;
+  let rows=array<f32,28>(3.,1.,2.,7.,5.,5.,0.,5.,4.,5.,5.,6.,5.,4.,4.,5.,0.,6.,7.,4.,5.,5.,4.,5.,6.,0.,4.,3.);
+  let row=rows[u32(clamp(design,0.,27.))];
+  let across=fract(near.x/2.2+pick(seed,column,44.));let up=(near.y-base)/1.1;
+  if(up>0.&&up<1.){
+   let place=vec2(modulo(row,4.)*512.,4096.+floor(row/4.)*256.);
+   let goods=textureSampleLevel(shop_art,shop_sampler,(place+clamp(vec2(across,1.-up)*vec2(512.,256.),vec2(2.),vec2(510.,254.)))/vec2(2048.,5568.),min(lod,3.));
+   if(goods.a>.25){shown=goods.rgb*mix(.72,1.,smoothstep(0.,.12,up));gain=mix(vec3(.62),tint*mix(.04,.78,open),night);}
+  }else if(up<=0.){
+   shown=mix(vec3(.40,.35,.28),vec3(.62,.60,.56),step(.5,pick(seed,column,45.)))*mix(.5,.95,smoothstep(-.35,0.,up));
+   gain=mix(vec3(.5),tint*mix(.03,.5,open),night);
+  }
+ }
+ return shown*gain;
+}
 fn interior(f:vec4<f32>,b:f32,frontage:f32,eye:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{
+ if(frontage>63.5){return shop_room(f,b,frontage,eye,n,world);}
  let width=f.z/b*2.;let height=storey(f).x;let column=floor(f.x/width);let seed=floor(fract(f.w)*32768.);
  let design=modulo(floor(frontage),64.)-1.;
  let depth=1.05;let face=vec2(width*(1.-fract(f.x/width)),f.y);
@@ -114,26 +173,9 @@ fn interior(f:vec4<f32>,b:f32,frontage:f32,eye:vec3<f32>,n:vec3<f32>,world:vec3<
  let section=clamp(vec2(1.-abs(modulo(sx,2.)-1.),sy),vec2(.012),vec2(.988));
  let uv=(vec2(modulo(design,2.),9.-floor(design*.5))+section)/vec2(2.,10.);
  let lod=clamp(log2(max(distance(camera.eye.xyz,world)/4.,1.)),0.,5.);
- // Interiors from twenty on are the pictures in the middle of the shop art sheet.
- let extra=design-20.;
- let room=(vec2(modulo(extra,4.),4.+floor(extra/4.))+vec2(section.x,1.-section.y))/vec2(4.,9.);
- var stock=textureSampleLevel(shops,shop_sampler,uv,lod).rgb;
- if(extra>-.5){stock=textureSampleLevel(shop_art,shop_sampler,room,lod).rgb;}
- let slot=floor(frontage/64.);
- var back=mix(lining_at(v,tx,ty,ray.y,hit.z/depth),stock,step(tz,min(tx,ty)+.0001));
- // Goods stand on a podium just behind the glass, cut out in front of the room.
- let podium=floor(max(slot-1.,0.)/512.);
- if(podium>.5){
-  let near=face+ray.xy*(.3/ray.z);let base=podium*.1;
-  let row=array<f32,28>(3.,1.,2.,7.,5.,5.,0.,5.,4.,5.,5.,6.,5.,4.,4.,5.,0.,6.,7.,4.,5.,5.,4.,5.,6.,0.,4.,3.)[u32(clamp(design,0.,27.))];
-  let side=near.x/2.2+pick(seed,column,44.);let across=fract(side);
-  let up=(near.y-base)/1.1;
-  let goods=textureSampleLevel(shop_art,shop_sampler,(vec2(modulo(row,4.)*512.,4096.+floor(row/4.)*256.)+clamp(vec2(across,1.-up)*vec2(512.,256.),vec2(2.),vec2(510.,254.)))/vec2(2048.,4608.),min(lod,3.));
-  let inside=near.x>0.&&near.x<width;
-  if(inside&&up>0.&&up<1.&&goods.a>.25){back=goods.rgb*.94;}
-  else if(up<=0.&&near.y>0.&&inside){back=mix(vec3(.42,.39,.34),vec3(.62,.60,.56),step(.5,pick(seed,column,45.)))*mix(.55,1.,smoothstep(-.35,0.,up));}
- }
- let open=select(step(.33,pick(seed,column,10.)),shop_open(slot-1.),slot>.5);let night=smoothstep(.01,.09,light.control.w);
+ let stock=textureSampleLevel(shops,shop_sampler,uv,lod).rgb;
+ let back=mix(lining_at(v,tx,ty,ray.y,hit.z/depth),stock,step(tz,min(tx,ty)+.0001));
+ let open=step(.33,pick(seed,column,10.));let night=smoothstep(.01,.09,light.control.w);
  return back*mix(.68,mix(.07,.6,open),night);
 }
 @group(1) @binding(11) var vinyl:texture_2d<f32>;

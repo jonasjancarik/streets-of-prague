@@ -3,10 +3,12 @@
 use std::io::Cursor;
 
 const WIDTH: u32 = 2048;
-const HEIGHT: u32 = 4608;
+/// The drawn sheet, and below it fifteen rows of slots for names from the map.
+const DRAWN: u32 = 4608;
+const HEIGHT: u32 = DRAWN + 15 * 64;
 const LEVELS: u32 = 7;
-/// Seven levels of RGBA8, twice the shop prints this sheet replaced: the lower part holds
-/// eight more shop interiors, posters, window films and rows of goods.
+/// Seven levels of RGBA8. The drawn part holds signs, posters, eight more shop interiors,
+/// window films and rows of goods.
 pub const GPU_BYTES: u64 = {
     let (mut bytes, mut i) = (0, 0);
     while i < LEVELS {
@@ -53,7 +55,7 @@ pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
         .into_rgba8()
         .into_raw();
     for mip_level in 0..LEVELS {
-        let (width, height) = (WIDTH >> mip_level, HEIGHT >> mip_level);
+        let (width, height) = (WIDTH >> mip_level, DRAWN >> mip_level);
         if mip_level > 0 {
             pixels = halve(&pixels, width as usize * 2, &light);
         }
@@ -66,9 +68,48 @@ pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
     }
     t
 }
+#[cfg(not(target_arch = "wasm32"))]
+impl crate::Renderer {
+    pub fn publish_shop_prints<'a>(
+        &self,
+        prints: impl Iterator<Item = &'a sop_world::building_close::signs::Print>,
+        credit: sop_world::streaming::TemporaryGpu,
+        metadata: sop_world::streaming::TemporaryCpu,
+    ) {
+        let texture = &self
+            .native_display
+            .as_ref()
+            .expect("preflighted close materials")
+            .fronts;
+        for p in prints {
+            let mut bytes = p.pixels();
+            let slot = u32::from(p.slot()) - 6;
+            for mip_level in 0..LEVELS {
+                let (width, height) = (512 >> mip_level, 64 >> mip_level);
+                let (pixels, next) = bytes.split_at((width * height * 4) as usize);
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture,
+                        mip_level,
+                        origin: wgpu::Origin3d { x: slot % 4 * width, y: (DRAWN >> mip_level) + slot / 4 * height, z: 0 },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    pixels,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None },
+                    wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                );
+                bytes = next;
+            }
+            debug_assert!(bytes.is_empty());
+        }
+        self.queue.submit([]);
+        self.queue
+            .on_submitted_work_done(move || drop((credit, metadata)));
+    }
+}
 #[test]
 fn sheet_decodes_and_keeps_its_budget() {
     let sheet = image::load_from_memory(SHEET).unwrap();
-    assert_eq!((sheet.width(), sheet.height()), (WIDTH, HEIGHT));
-    assert_eq!(GPU_BYTES, 144 * 349_504);
+    assert_eq!((sheet.width(), sheet.height()), (WIDTH, DRAWN));
+    assert_eq!(GPU_BYTES, 174 * 349_504);
 }

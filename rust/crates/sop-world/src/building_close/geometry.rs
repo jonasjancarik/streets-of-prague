@@ -391,13 +391,14 @@ const WALL_PAINT: [u32; 8] = [
 ];
 
 pub fn prepare(source: Arc<Source>, key: Key) -> Result<Prepared> {
-    prepare_limited(source, key, PREPARATION_BYTES, &|| false)
+    prepare_limited(source, key, PREPARATION_BYTES, &|| false, &[])
 }
 pub(crate) fn prepare_limited(
     source: Arc<Source>,
     key: Key,
     limit: usize,
     cancelled: &impl Fn() -> bool,
+    prints: &[signs::Print],
 ) -> Result<Prepared> {
     ensure!(
         limit.saturating_sub(source.bytes) <= PREPARATION_BYTES
@@ -437,7 +438,7 @@ pub(crate) fn prepare_limited(
         * (0.8 + (((f[3] - style as f64) * 1024.).floor() % 32.) * 0.45 / 31.);
     let mut stalls=Vec::new();
     let mut displays = BTreeMap::<usize, (i32, i32)>::new();
-    let mut named = BTreeMap::<usize, (i32, i32, u32)>::new();
+    let mut named = BTreeMap::<usize, shopfront::Mapped>::new();
     if bay >= 1.8 {
         for &[u, stock, word] in &w.shops {
             let j = (f64::from(u) / bay).floor() as i32;
@@ -458,11 +459,11 @@ pub(crate) fn prepare_limited(
                 if tables().f_door.contains(&layer) && !tables().shopfronts.contains(&layer) {
                     continue;
                 }
-                let (trade,name)=shopfront::identity(word as i32);
+                let (trade,shop,name)=signs::resolve(prints,word as i32);
                 // Two corner shops in five put their fruit outside like a greengrocer.
-                if matches!(trade,2|32)||trade==16&&name%5<2{stalls.push((k as usize,trade));}
+                if matches!(trade,2|32)||trade==16&&shop%5<2{stalls.push((k as usize,trade));}
                 displays.insert(k as usize, (stock as i32, trade));
-                named.insert(k as usize, (stock as i32, trade, name));
+                named.insert(k as usize, shopfront::Mapped { stock: stock as i32, word: trade, shop, name });
                 break;
             }
         }
