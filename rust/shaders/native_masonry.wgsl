@@ -19,7 +19,7 @@ fn sill_runs(c:vec3<f32>,f:vec4<f32>,world:vec3<f32>,marks:f32,bay:f32,width:f32
 fn block_plaster(input:Output,f:vec4<f32>,width:f32)->vec3<f32>{
  let code=input.detail.x-200.;let finish=floor(code*.5+.001);let rain=clamp(code-finish*2.,0.,1.);
  let seed=modulo(floor(fract(f.w)*32768.),997.);
- let worn=masonry_hash12(vec2(look_of(f)*3.+composition(f)*17.,floor(input.color.r*63.)+floor(input.color.b*63.)*5.));
+ let worn=masonry_hash12(vec2(seed*1.37+3.,seed*.61+11.));
  var c=input.color.rgb*.79;
  // Old lime render dries in clouds a metre or two across.
  let cloud=fbm2(f.xy*vec2(.55,.42)+vec2(seed*.37,seed*.11))-.5;
