@@ -86,9 +86,22 @@ for (;;) {
 process.on('exit', () => rmSync(lock, { force: true }));
 rmSync(join(tickets, ticket), { force: true });
 
+// Cargo names a crate's artefacts by its path inside the workspace, which is the same in
+// every worktree, and then compares file times only. So a worktree whose files were older
+// than the last build linked another worktree's crates without a word. A codegen-units
+// number of its own (17, 18, …; the default is 16) gives each worktree its own artefacts
+// for our crates, while the dependencies stay shared.
+const shares = join(env.CARGO_TARGET_DIR, 'worktrees.json');
+mkdirSync(env.CARGO_TARGET_DIR, { recursive: true });
+const known = existsSync(shares) ? JSON.parse(readFileSync(shares, 'utf8')) : [];
+if (!known.includes(root)) writeFileSync(shares, JSON.stringify([...known, root], null, 1));
+const units = 17 + (known.includes(root) ? known.indexOf(root) : known.length);
+const ours = readdirSync(join(root, 'rust/crates')).filter((n) => existsSync(join(root, 'rust/crates', n, 'Cargo.toml')));
+const own = ours.flatMap((n) => ['--config', `profile.release.package.${n}.codegen-units=${units}`]);
+
 const args = action === 'build' ? ['build', '--release', '--locked', '-p', 'sop-native', '--bin', 'sop-native', ...rest] : rest;
 const began = Date.now();
-const { status } = spawnSync('cargo', [...args.slice(0, 1), '-j', process.env.SOP_JOBS ?? '5', ...args.slice(1)], { cwd: join(root, 'rust'), env, stdio: 'inherit' });
+const { status } = spawnSync('cargo', [...args.slice(0, 1), '-j', process.env.SOP_JOBS ?? '5', ...own, ...args.slice(1)], { cwd: join(root, 'rust'), env, stdio: 'inherit' });
 console.error(`cargo ${args[0]}: ${((Date.now() - began) / 1000).toFixed(0)} s, exit ${status}`);
 if (status === 0 && action === 'build') {
   mkdirSync(join(root, '.night'), { recursive: true });
