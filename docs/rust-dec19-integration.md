@@ -4,6 +4,73 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R65 distinguish parking waits from pedestrian waits
+
+Use node scripts/rust-parking-holds.mjs DIR ... with SOP_NATIVE_PARKING_TRACE=1,
+run.log and trace.json. Match interactive held frames to parking transitions
+in the same scene. Split frame intervals at placement transitions and
+isolate any simultaneous time. This measures gate occupancy. Other work
+can run concurrently. No inference from elapsed time between log writes.
+The separate startup span buffer was full on init64long so do not infer
+which specific tile the upgrading worker was decoding.
+
+R64 init64long step 3210 held for 3051 ms. Parking 63_66 generation 149
+waited 2902 ms for credit (pool_busy, upgrade running at the denial, one
+pending job and 5218128700 bytes CPU headroom). Its worker then took
+149 ms of held frames. No simultaneous people request. Of 49492 ms held
+over the interactive scene, people alone occupied 19220, parking credit
+10804, parking worker 3522, other parking 2798, both 168 and other 12979 ms
+(rounded independently). At step 2119 people occupied 2443 of 2468 ms.
+
+Same R64 binary, SOP_INITIAL_STREETS=1, fixed57.mjs replay of init64long.
+Exclude both fixed-input repeats. park65share with SOP_PARKING_DECODE=1
+first differed in car position at common sample 1434 and stopped after
+282 m. Zero parking beside decode events. park65solo without sharing
+ceased driving by 2790 and returned "batched source presentation lost
+ready support" after crowd update 2965. The last successful report
+had no camera or presentation error. Retain the failure for investigation.
+The old 40 m smoke assertion cannot qualify this route. road65.mjs uses
+feedback steering and requires more than 940 m displacement, northing
+above 3350 and the player still driving.
+
+park65road reached 961.55 m but the new assertion read end[1] on the
+car object instead of report.end[1]. Rechecking drive.json confirmed
+arrival. One job remained before settling. Keep the failed harness result.
+road65b.mjs corrected that assertion. high65.mjs added --graphics=high.
+Both completed the feedback drive and settled without failed, missing or
+pending tiles. Retain the same R64 binary, initial streets and decode
+sharing enabled in both, DX12 immediate scripted 1920x1080 with sound off.
+
+| Run | Metres | Steps | Drive s | All held s | People only s | Parking credit only s | Worst continuous hold s | CPU/GPU peak MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| park65finish Auto | 961.50 | 4242 | 96.861 | 62.414 | 30.995 | 9.668 | 4.470 | 3600/1241 |
+| park65high High | 957.79 | 4314 | 69.026 | 41.254 | 17.531 | 4.125 | 2.083 | 3629/1202 |
+
+Interactive interval p50/p95/p99/worst ms 13/70/97/424 vs 16/83/91/200.
+Parking beside decode logged 8 times on Auto and zero on High. Do not
+attribute the difference to sharing. At step 2837 two separate groups
+on Auto totaled 6443 ms of holds. Auto changed High to Low at frame 4063
+(step 2814). The next sampled resident count went from 49 collision-ready
+to 25. Also observed large drops near Auto transitions on nav63long,
+init64long and park65road. No sampled single drop of 8 or more on fixed
+High. One Auto drop also preceded the switch at step 1398. These are
+correlations. The traffic, input counts, memory demand and cache policies
+differ. Fixed High does not use Auto High expansion. Native Auto skips
+intervals with pending cache or optional source jobs at frame start but
+does not directly check held simulation. Check genuine game frames and
+required Scene jobs before changing its behavior. Keep pressure safeguards.
+
+R65 is a launcher comparison using the R64 executable and sibling R8/R11
+assets. Try-High.cmd selects the High trial. play.cmd is ordinary startup.
+Both share a fresh R65 profile. Copy the six SHA256SUMS entries to a
+separate test directory. launch65 restored the station and ran 59 s with
+audio but the test lost its port receipt on verbose log rotation. Verified
+the owning PID, captured receipt.json and requested shutdown (exit 0).
+Keep the harness error. launch65b with normal logging retained the port
+confirmation. Real-time resume passed with High, audio running and output
+online, ground ready, zero required missing, no presentation or device
+fault and exit 0. Both tests used separate copies of the original save.
+
 ## R64 keep the constructor streets for first placement
 
 Try-startup.cmd sets SOP_INITIAL_STREETS=1. Ordinary play.cmd leaves the
