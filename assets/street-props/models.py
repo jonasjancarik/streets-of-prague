@@ -340,52 +340,92 @@ def print_plane(m, far=False):
 
 def scooter(m, far=False, fallen=False):
     """A shared scooter of the invented operator Jede, on its stand or knocked over."""
-    body, dark, teal = 0xE8EAE6, 0x23272A, 0x17A398
-    lean = rot("x", 1.43) @ rot("y", 0.0) if fallen else rot("x", -0.13)
-    m.move((0, 0.075 if fallen else 0.012, 0), lean)
-    top, foot = (-0.47, 1.14), (-0.62, 0.2)  # the stem leans back towards the rider
+    body, dark, teal, rubber = 0xE4E6E1, 0x24282A, 0x12998C, 0x1B1C1D
+    lean = rot("x", 1.40) if fallen else rot("x", -0.10)
+    m.move((0, 0.085 if fallen else 0.008, 0), lean)
+    F, R, W = -0.60, 0.50, 0.125  # wheel centres and radius
     if far:
-        m.box((-0.5, 0.1, -0.08), (0.42, 0.17, 0.08), dark)
-        m.box((-0.62, 0.15, -0.03), (-0.55, 0.6, 0.03), teal)
-        m.box((-0.56, 0.6, -0.03), (-0.49, 1.14, 0.03), body)
-        m.box((-0.5, 1.11, -0.24), (-0.45, 1.16, 0.24), dark)
-        for x in (-0.66, 0.5):
-            m.box((x - 0.1, 0.0, -0.025), (x + 0.1, 0.2, 0.025), dark)
+        m.box((-0.42, 0.11, -0.085), (0.40, 0.19, 0.085), dark)
+        m.box((-0.60, 0.15, -0.035), (-0.52, 0.62, 0.035), teal)
+        m.box((-0.54, 0.6, -0.03), (-0.46, 1.17, 0.03), body)
+        m.box((-0.47, 1.16, -0.25), (-0.42, 1.2, 0.25), dark)
+        for x in (F, R):
+            m.box((x - 0.11, 0.0, -0.025), (x + 0.11, 0.23, 0.025), rubber)
         m.move()
         return
-    for x in (-0.66, 0.5):  # tyre, hub
-        for z0, z1, r, c in ((-0.024, 0.024, 0.112, 0x181A1B), (-0.032, 0.032, 0.062, 0x8E9494)):
-            at = m.at
-            m.at = (at[0] @ rot("x", math.pi / 2), at[1] + at[0] @ np.array((x, 0.112, 0)))
-            edge = 0.012 if r > 0.1 else 0.004
-            m.lathe([(0, z0), (r - edge, z0), (r, z0 + edge), (r, z1 - edge), (r - edge, z1), (0, z1)], c, 18, PLASTIC if r > 0.1 else METAL, 0.7 if r > 0.1 else 0.35, sharp=0.9)
-            m.at = at
-    m.box((-0.46, 0.105, -0.085), (0.36, 0.165, 0.085), dark, PLASTIC, 0.6, bevel=0.018)
-    m.box((-0.42, 0.166, -0.068), (0.32, 0.169, 0.068), 0x34393B, PLASTIC, 0.9)
-    m.box((-0.44, 0.118, 0.0855), (0.34, 0.15, 0.0875), teal)
-    m.box((-0.44, 0.118, -0.0875), (0.34, 0.15, -0.0855), teal)
-    m.tube([(0.3, 0.14, 0.05), (0.5, 0.112, 0.045)], 0.014, dark, 6, METAL, 0.5)
-    m.tube([(0.3, 0.14, -0.05), (0.5, 0.112, -0.045)], 0.014, dark, 6, METAL, 0.5)
-    fender = [(0.5 + 0.135 * math.cos(a), 0.112 + 0.135 * math.sin(a)) for a in (0.1, 0.6, 1.1, 1.6, 2.1, 2.5)]
-    for (x0, y0), (x1, y1) in zip(fender, fender[1:]):
-        q = [(x0, y0, 0.035), (x1, y1, 0.035), (x1, y1, -0.035), (x0, y0, -0.035)]
-        m.poly(q[::-1], dark, PLASTIC, 0.5)
-        m.poly(q, dark, PLASTIC, 0.5)
-    m.box((0.632, 0.13, -0.022), (0.642, 0.165, 0.022), 0xB3201B, LAMP, 0.5)
-    for z in (-0.036, 0.036):  # fork
-        m.tube([(-0.66, 0.112, z), (-0.625, 0.26, z)], 0.011, dark, 6, METAL, 0.5)
-    m.tube([(-0.44, 0.14, 0), (-0.58, 0.2, 0), (-0.635, 0.3, 0)], [0.045, 0.045, 0.034], dark, 8, PLASTIC, 0.6)
-    m.tube([(-0.625, 0.24, 0), (-0.565, 0.62, 0)], 0.032, teal, 12, PAINT, 0.35)
-    m.tube([(-0.565, 0.62, 0), (-0.482, 1.13, 0)], 0.026, body, 12, PAINT, 0.35)
-    m.box((-0.53, 0.86, -0.05), (-0.44, 1.02, 0.05), dark, PLASTIC, 0.5, bevel=0.012)
-    m.tube([(-0.47, 1.15, -0.23), (-0.49, 1.14, -0.1), (-0.49, 1.14, 0.1), (-0.47, 1.15, 0.23)], 0.013, dark, 8)
+    base = m.at
+    for x in (F, R):  # tyre with a tread, wheel disc and motor cap
+        m.at = (base[0] @ rot("x", math.pi / 2), base[1] + base[0] @ np.array((x, W, 0)))
+        m.lathe([(0.086, -0.022), (0.106, -0.026), (0.119, -0.018), (W, -0.007), (W, 0.007), (0.119, 0.018), (0.106, 0.026), (0.086, 0.022)], rubber, 22, PLASTIC, 0.82, sharp=1.2)
+        m.lathe([(0, -0.036), (0.034, -0.036), (0.040, -0.031), (0.046, -0.022), (0.078, -0.015), (0.087, -0.021), (0.087, 0.021), (0.078, 0.015), (0.046, 0.022), (0.040, 0.031), (0.034, 0.036), (0, 0.036)], [0x8E9494, 0x8E9494, dark, 0x5A6062, dark, dark, dark, 0x5A6062, dark, 0x8E9494, 0x8E9494], 22, METAL, 0.38)
+    m.at = base
+    # One casting runs from the tail through the deck and up the swan neck.
+    path = [((0.43, 0.150), 0.13, 0.045), ((0.415, 0.152), 0.155, 0.075), ((0.34, 0.150), 0.168, 0.092), ((0.0, 0.146), 0.170, 0.092), ((-0.31, 0.150), 0.166, 0.092), ((-0.385, 0.165), 0.135, 0.090), ((-0.445, 0.195), 0.100, 0.088), ((-0.495, 0.243), 0.078, 0.086), ((-0.532, 0.305), 0.070, 0.080), ((-0.552, 0.37), 0.066, 0.076)]
+    rings = []
+    for i, ((x, y), w, h) in enumerate(path):
+        (x0, y0), (x1, y1) = path[max(0, i - 1)][0], path[min(len(path) - 1, i + 1)][0]
+        t = np.array((x1 - x0, y1 - y0, 0)) / math.hypot(x1 - x0, y1 - y0)
+        rings.append(ring((x, y, 0), (0, 0, 1), (t[1], -t[0], 0), w, h, 20, 4.5))
+    m.loft(rings, lambda i, j: teal if 1 < i < 4 and j in (0, 9, 10, 19) else dark, PLASTIC, 0.5, 0.9)
+    m.box((-0.33, 0.190, -0.071), (0.385, 0.195, 0.071), rubber, PLASTIC, 0.92, bevel=0.002)
+    for k in range(9):
+        m.box((-0.31, 0.195, -0.060 + 0.015 * k - 0.0035), (0.365, 0.1965, -0.060 + 0.015 * k + 0.0035), 0x2C2E2F, PLASTIC, 0.95, skip="-x+x-y")
+    # Stem: head tube, painted lower length, pale upper length, all leaning back a little.
+    S = lambda y: (-0.600 + (y - 0.17) * 0.145, y, 0)
+    up = np.array((0.145, 1, 0)) / math.hypot(0.145, 1)
+    front = np.array((up[1], -up[0], 0))
+    section = lambda y, w, h: ring(S(y), (0, 0, 1), front, w, h, 14, 2.8)
+    m.loft([section(y, w, h) for y, w, h in ((0.268, 0.050, 0.052), (0.276, 0.058, 0.060), (0.41, 0.058, 0.060), (0.418, 0.050, 0.052))], dark, METAL, 0.45)
+    m.loft([section(y, 0.050, 0.066) for y in (0.40, 0.55, 0.74)], teal, PAINT, 0.35, caps=False)
+    m.loft([section(y, 0.0505, 0.0665) for y in (0.738, 0.748)], 0x101112, PLASTIC, 0.7, caps=False)
+    m.loft([section(y, 0.050, 0.066) for y in (0.746, 0.95, 1.13)], body, PAINT, 0.35, caps=False)
+    m.loft([section(y, w, h) for y, w, h in ((1.125, 0.056, 0.074), (1.14, 0.062, 0.084), (1.19, 0.064, 0.092), (1.205, 0.056, 0.082))], dark, PLASTIC, 0.45, 0.5)
+    for z in (-0.041, 0.041):  # fork
+        m.loft([ring((x, y, z), (0, 0, 1), (1, 0, 0), 0.016, w, 8, 2.6) for x, y, w in ((-0.587, 0.272, 0.046), (-0.592, 0.22, 0.036), (-0.600, 0.15, 0.034), (-0.600, 0.105, 0.036))][::-1], dark, METAL, 0.45)
+    m.loft([ring((-0.586, y, 0), (0, 0, 1), (1, 0, 0), 0.10, 0.052, 12, 4) for y in (0.262, 0.284)], dark, METAL, 0.45)
+    for cx, a0, a1, w in ((F, 0.55, 2.75, 0.062), (R, 0.15, 2.45, 0.066)):  # mudguards, curved both ways
+        rows = []
+        for k in range(10):
+            a = a0 + (a1 - a0) * k / 9
+            rows.append([(cx + (W + 0.017 - 0.012 * abs(q) ** 3) * math.cos(a), W + (W + 0.017 - 0.012 * abs(q) ** 3) * math.sin(a), q * w / 2) for q in (-1, -0.6, 0, 0.6, 1)])
+        m.grid(rows, dark, PLASTIC, 0.5, sharp=1.2, back=True)
+    m.loft([ring((R + x, y, 0), (0, 0, 1), (0, 1, 0), 0.052, 0.030, 10, 3) for x, y in ((0.150, 0.150), (0.139, 0.152))], 0xA51D18, LAMP, 0.6)
+    # Handlebar, grips, levers, bell, and the cables that loop into the stem.
+    m.tube([(-0.415, 1.178, -0.255), (-0.432, 1.190, -0.17), (-0.447, 1.193, -0.06), (-0.447, 1.193, 0.06), (-0.432, 1.190, 0.17), (-0.415, 1.178, 0.255)], 0.0125, dark, 10, METAL, 0.45)
     for s in (-1, 1):
-        m.tube([(-0.476, 1.147, s * 0.13), (-0.468, 1.151, s * 0.235)], 0.018, 0x141617, 8, PLASTIC, 0.8)
-        m.tube([(-0.5, 1.135, s * 0.11), (-0.535, 1.115, s * 0.2)], 0.006, 0x9AA0A0, 5)
-    m.box((-0.53, 1.13, -0.045), (-0.47, 1.17, 0.045), dark, PLASTIC, 0.3, bevel=0.01)
-    m.box((-0.548, 1.02, -0.022), (-0.528, 1.055, 0.022), 0xF2F6F5, LAMP, 0.4)
-    m.tube([(-0.51, 1.12, 0.04), (-0.58, 0.95, 0.05), (-0.62, 0.6, 0.045), (-0.63, 0.35, 0.03)], 0.004, 0x101112, 4)
-    m.tube([(-0.08, 0.105, 0.05), (0.02, 0.0, 0.17)], 0.009, 0x8E9494, 6)  # stand
+        a, b = np.array((-0.4295, 1.188, s * 0.158)), np.array((-0.4145, 1.1775, s * 0.262))
+        at = lambda t: a + (b - a) * t
+        m.tube([at(t) for t in (0, 0.03, 0.06, 0.12, 0.92, 0.95, 1)], [0.021, 0.022, 0.0175, 0.0165, 0.017, 0.0205, 0.019], rubber, 12, PLASTIC, 0.9)
+        m.tube([(-0.452, 1.186, s * 0.118), (-0.474, 1.176, s * 0.135), (-0.482, 1.166, s * 0.18), (-0.470, 1.157, s * 0.235)], [0.008, 0.007, 0.0055, 0.006], 0xA2A7A6, 7, METAL, 0.35)
+        m.box((-0.462, 1.176, s * 0.128 - 0.014), (-0.428, 1.205, s * 0.128 + 0.014), dark, PLASTIC, 0.5, bevel=0.005)
+        m.tube(smooth([(-0.476, 1.176, s * 0.125), (-0.530, 1.165, s * 0.095), (-0.548, 1.09, s * 0.055), (-0.522, 1.0, s * 0.032), (-0.486, 0.96, s * 0.022)], 3), 0.0032, 0x0E0F10, 5, PLASTIC, 0.7)
+    # Display, with a phone clamp above it, and the code to scan.
+    m.box((-0.468, 1.196, -0.040), (-0.418, 1.213, 0.040), dark, PLASTIC, 0.35, bevel=0.006)
+    m.box((-0.458, 1.2128, -0.030), (-0.428, 1.2134, 0.030), 0x0B1411, GLASS, 0.1)
+    for z in (-0.045, 0.045):
+        m.box((-0.462, 1.206, z - 0.006), (-0.424, 1.246, z + 0.006), dark, PLASTIC, 0.6, bevel=0.003)
+    lamp = [ring(np.array(S(1.05)) + front * -k, (0, 0, 1), up, w, h, 12, 3) for k, w, h in ((0.030, 0.036, 0.062), (0.040, 0.034, 0.060), (0.043, 0.026, 0.050))]
+    m.loft(lamp, lambda i, j: dark if i == 0 else 0xF4F8F6, LAMP, 0.55)
+    r = random.Random(5)
+    plate = lambda u, v, k: tuple(np.array(S(0.885)) + front * (0.0345 + k) + up * v + np.array((0, 0, -u)))
+    quad = lambda u, v, w, h, k, c: m.poly([plate(u, v, k), plate(u + w, v, k), plate(u + w, v + h, k), plate(u, v + h, k)], c, PAPER, 0.5)
+    quad(-0.021, -0.036, 0.042, 0.072, 0.0, 0xF4F4F0)
+    for i in range(8):
+        for j in range(8):
+            corner = (i < 3 and j < 3) or (i < 3 and j > 4) or (i > 4 and j > 4)
+            if corner and (i, j) not in ((1, 1), (1, 6), (6, 6)) or not corner and r.random() < 0.5:
+                quad(-0.018 + 0.0045 * i, -0.008 + 0.0045 * j, 0.0045, 0.0045, 0.0004, 0x111213)
+    for k in range(2):
+        quad(-0.016, -0.028 + 0.008 * k, 0.032 - 0.010 * k, 0.003, 0.0004, 0x55595A)
+    for s in (1, -1):  # the operator's name up the stem and along the deck
+        o = m.at
+        m.at = (o[0] @ rot("y", 0 if s > 0 else math.pi), o[1])
+        stem, near = m.at, 0.0256
+        m.at = (stem[0] @ rot("z", s * -math.atan(0.145) + math.pi / 2), stem[1] + stem[0] @ np.array((s * S(0.575)[0], 0.575, near)))
+        m.text("Jede", 0.062, (0, -0.017, 0), 0xF2F4F0, "bahnschrift.ttf")
+        m.at = o
+    for s in (-1, 1):  # twin legs of the stand
+        m.tube([(-0.10, 0.11, s * 0.045), (-0.055, 0.045, s * 0.085), (-0.045, 0.006, s * 0.108), (-0.02, 0.003, s * 0.112)], 0.0075, 0x8E9494, 7, METAL, 0.45)
     m.move()
 
 
@@ -473,14 +513,14 @@ def works(m, far=False):
             x, z = -1.3 + i * 0.112 + (j % 2) * 0.05, 0.42 + j * 0.112
             m.box((x, 0.03, z), (x + 0.1, 0.075 + r.uniform(0, 0.008), z + 0.1), r.choice(stones), STONE, 0.9, skip="-y")
     # A shovel left standing in the sand, a rubber mallet and a bucket.
-    m.tube([(-0.72, 0.36, -0.2), (-0.5, 1.28, -0.02)], 0.017, 0xB08A55, 8, WOOD, 0.7)
+    m.tube([(-0.72, 0.36, -0.2), (-0.5, 1.28, -0.02)], 0.017, 0xB08A55, 8, WOOD, 0.5)
     m.move((-0.72, 0.36, -0.2), rot("z", -0.23) @ rot("x", 0.19))
     m.box((-0.12, -0.2, -0.006), (0.12, 0.06, 0.006), 0x5B6063, METAL, 0.45, bevel=0.004)
     m.move((0.05, 0.034, 0.55))
     m.lathe([(0.115, 0), (0.15, 0.27), (0.158, 0.275), (0.15, 0.285), (0.14, 0.27), (0.108, 0.02), (0, 0.02)], 0x23282B, 18, PLASTIC, 0.6)
     m.move((-0.15, 0.06, 0.2), rot("y", 0.7))
     m.box((-0.03, 0, -0.06), (0.03, 0.055, 0.06), 0x15181A, PLASTIC, 0.8, bevel=0.008)
-    m.tube([(0, 0.028, 0.05), (0, 0.028, 0.36)], 0.013, 0xB08A55, 6, WOOD, 0.7)
+    m.tube([(0, 0.028, 0.05), (0, 0.028, 0.36)], 0.013, 0xB08A55, 6, WOOD, 0.2)
     m.move()
 
 
@@ -490,47 +530,86 @@ def cone(m, far=False):
 
 
 def skip(m, far=False):
-    """A builders' skip half full of plaster, brick and old boards."""
-    r, c = random.Random(3), 0xB7701E
-    A, B = [(-1.05, 0.12), (1.05, 0.12), (1.7, 1.12), (-1.7, 1.12)], 0.86
+    """A builders' skip: dented sheet steel in the hirer's colour, full of plaster, brick and boards."""
+    r, c = random.Random(3), 0xFFFFFF  # tinted by the shader, one of five firms
+    A, B, inner = [(-1.05, 0.12), (1.05, 0.12), (1.7, 1.12), (-1.7, 1.12)], 0.86, 0x6B5748
+    nx, ny = (1, 1) if far else (22, 7)
+    waves = [(r.uniform(2, 6), r.uniform(3, 7), r.uniform(0, 6)) for _ in range(5)]
+    dent = lambda u, v: 0 if far else 0.007 * sum(math.sin(a * u + b * v + e) for a, b, e in waves) - 0.045 * math.exp(-((u - 0.55) ** 2 + (v - 0.62) ** 2) * 22) - 0.03 * math.exp(-((u + 0.8) ** 2 + (v - 0.35) ** 2) * 16)
+    dirty = lambda i, j: -(0.58 + 0.3 * (1 - i / ny) ** 2 + (0.12 if i == ny - 1 else 0))
     for s in (-1, 1):
-        q = [(x, y, s * B) for x, y in A]
-        m.poly(q if s > 0 else q[::-1], c, param=0.6)
-        q = [(x * 0.985, y, s * (B - 0.02)) for x, y in A]
-        m.poly(q[::-1] if s > 0 else q, 0x7C5526, param=0.8)
-    for (x0, y0), (x1, y1) in ((A[1], A[2]), (A[3], A[0]), (A[0], A[1])):
-        q = [(x0, y0, B), (x0, y0, -B), (x1, y1, -B), (x1, y1, B)]
-        m.poly(q, c, param=0.6)
-        m.poly(q[::-1], 0x7C5526, param=0.8)
-    rim = [(-1.72, 1.12, B + 0.02), (1.72, 1.12, B + 0.02), (1.72, 1.12, -B - 0.02), (-1.72, 1.12, -B - 0.02)]
-    n = 6 if far else 16
-    h = [[0.72 + 0.3 * math.exp(-((i / n - 0.45) ** 2 + (j / n - 0.5) ** 2) * 7) + r.uniform(-0.05, 0.05) for j in range(n + 1)] for i in range(n + 1)]
-    P = lambda i, j: ((i / n * 2 - 1) * 1.45, h[i][j], (j / n * 2 - 1) * (B - 0.02))
-    for i in range(n):
-        for j in range(n):
-            m.poly([P(i, j), P(i, j + 1), P(i + 1, j + 1), P(i + 1, j)], r.choice([0x9C9082, 0x8A7F73, 0xA79C8D, 0x9A6A50]), STONE, 1.0)
+        rows = []
+        for i in range(ny + 1):
+            v = i / ny
+            half = 1.05 + 0.65 * v
+            rows.append([(s * u * half, 0.12 + v, s * (B + dent(u, v) * (0 < i < ny))) for u in (j / nx * 2 - 1 for j in range(nx + 1))])
+        m.grid(rows, c, RUSTY, dirty, sharp=1.0)
+        q = [(x * 0.985, y, s * (B - 0.075)) for x, y in A]
+        m.poly(q[::-1] if s > 0 else q, inner, RUSTY, 0.95)
+        n = 1 if far else 9
+        rows = [[(s * (1.05 + 0.65 * i / ny + 0.6 * dent(s * 0.7 + z, i / ny) * (0 < i < ny)), 0.12 + i / ny, -s * z * B) for z in (j / n * 2 - 1 for j in range(n + 1))] for i in range(ny + 1)]
+        m.grid(rows, c, RUSTY, dirty, sharp=1.0)
+        q = [(s * 0.98, 0.12, B), (s * 0.98, 0.12, -B), (s * 1.63, 1.12, -B), (s * 1.63, 1.12, B)]
+        m.poly(q if s > 0 else q[::-1], inner, RUSTY, 0.95)
+    n = 6 if far else 18
+    h = [[0.70 + 0.34 * math.exp(-((i / n - 0.45) ** 2 + (j / n - 0.5) ** 2) * 6) + r.uniform(-0.035, 0.035) for j in range(n + 1)] for i in range(n + 1)]
+    P = lambda i, j: ((i / n * 2 - 1) * 1.42, h[i][j], (j / n * 2 - 1) * (B - 0.075))
+    shade = [[r.choice([0x9C9488, 0x8A8278, 0xA79F93, 0x94806F]) for _ in range(n)] for _ in range(n)]
+    m.grid([[P(i, j) for j in range(n + 1)] for i in range(n + 1)], lambda i, j: shade[i][j], STONE, 1.0, sharp=0.5)
     if far:
         return
-    for a, b in zip(rim, rim[1:] + rim[:1]):
-        m.tube([a, b], 0.035, c, 6, PAINT, 0.6)
-    for x in (-0.7, 0.0, 0.7):
+    top = 1.12
+    loop = [(-1.72, top, B + 0.02), (1.72, top, B + 0.02), (1.72, top, -B - 0.02), (-1.72, top, -B - 0.02)]
+    for a, b in zip(loop, loop[1:] + loop[:1]):  # rolled rim, a box section worn to bare steel
+        d = np.subtract(b, a) / np.linalg.norm(np.subtract(b, a))
+        side = np.cross(d, (0, 1, 0))
+        m.loft([ring(np.asarray(a) - d * 0.03, side, (0, 1, 0), 0.075, 0.065, 12, 4), ring(np.asarray(b) + d * 0.03, side, (0, 1, 0), 0.075, 0.065, 12, 4)], c, RUSTY, -0.82, 0.9)
+    for x in (-0.95, -0.35, 0.35, 0.95):  # folded ribs, wide at the foot
         for s in (-1, 1):
-            m.box((x - 0.035, 0.14, s * B), (x + 0.035, 1.1, s * (B + 0.045)), c, param=0.6)
+            rows = [ring((x * (0.92 + 0.16 * v), 0.13 + 0.94 * v, s * (B + 0.02)), (s, 0, 0), (0, 0, s), 0.075, 0.075, 8, 6) for v in (0, 0.5, 1)]
+            m.loft([q[::-1] for q in rows], c, RUSTY, -0.66, 0.7)
     for s in (-1, 1):
-        for x in (-1.2, 1.2):  # lifting pins
-            m.tube([(x, 0.78, s * B), (x, 0.78, s * (B + 0.12))], 0.035, 0x4A4E50, 8)
-    for _ in range(42):
-        x, z = r.uniform(-1.25, 1.25), r.uniform(-0.7, 0.7)
-        i, j = int((x / 1.45 + 1) / 2 * n), int((z / (B - 0.02) + 1) / 2 * n)
-        m.move((x, h[i][j] + 0.02, z), rot("y", r.uniform(0, 6)) @ rot("x", r.uniform(-0.7, 0.7)) @ rot("z", r.uniform(-0.5, 0.5)))
-        if r.random() < 0.6:
-            m.box((-0.13, -0.035, -0.06), (0.13, 0.035, 0.06), r.choice([0x8E4A33, 0xA05B40, 0x7B4331, 0xB8AFA2]), STONE, 0.9)
+        for x in (-1.16, 1.16):  # lifting trunnions on a doubler plate
+            m.box((x - 0.11, 0.66, s * B - 0.012), (x + 0.11, 0.90, s * B + 0.016), c, RUSTY, -0.8, bevel=0.004)
+            base = m.at
+            m.at = (rot("x", s * math.pi / 2), np.array((x, 0.78, s * (B + 0.012))))
+            m.lathe([(0.052, 0), (0.052, 0.015), (0.036, 0.02), (0.036, 0.10), (0.058, 0.104), (0.058, 0.118), (0, 0.12)], [0x55504A, 0x55504A, 0x8A8680, 0x8A8680, 0x6A645C, 0x6A645C], 14, METAL, 0.45)
+            m.at = base
+        o = m.at
+        m.move((0, 0, 0), rot("y", 0 if s > 0 else math.pi))
+        m.text("ODVOZ SUTI", 0.15, (0, 0.70, B + 0.020), 0xE9E6DC)
+        m.text("KONTEJNERY VRBA", 0.075, (0, 0.585, B + 0.020), 0xE9E6DC)
+        for x in (-1.0, 1.0):  # reflective corner marks
+            m.at = (rot("y", 0 if s > 0 else math.pi), np.zeros(3))
+            for k in range(4):
+                e = x * 1.40 - 0.10 + 0.05 * k
+                m.poly([(e, 0.96, B + 0.017), (e + 0.05, 0.96, B + 0.017), (e + 0.085, 1.05, B + 0.017), (e + 0.035, 1.05, B + 0.017)], 0xB01A16 if k % 2 else 0xD9D9D4, PLASTIC, 0.4)
+        m.at = o
+    high = lambda x, z: h[max(0, min(n, round((x / 1.42 + 1) / 2 * n)))][max(0, min(n, round((z / (B - 0.075) + 1) / 2 * n)))]
+
+    def lump(k, colour):
+        """A broken piece of plaster or concrete."""
+        rows = [ring((0, y * k, 0), (0, 0, 1), (1, 0, 0), k * w * r.uniform(0.8, 1.2), k * w * r.uniform(1.1, 1.7), 7, 2.2) for y, w in ((-0.45, 0.8), (-0.3, 1.3), (0.15, 1.4), (0.4, 0.8))]
+        for q in rows:
+            for p in q:
+                p += np.array([r.uniform(-0.12, 0.12) * k for _ in range(3)])
+        m.loft(rows, colour, STONE, 0.95, 0.35)
+
+    for _ in range(58):
+        x, z = r.uniform(-1.25, 1.25), r.uniform(-0.70, 0.70)
+        m.move((x, high(x, z) + 0.02, z), rot("y", r.uniform(0, 6)) @ rot("x", r.uniform(-0.7, 0.7)) @ rot("z", r.uniform(-0.5, 0.5)))
+        if r.random() < 0.5:
+            cut = r.choice([0.125, 0.125, 0.07])
+            m.box((-cut, -0.033, -0.06), (cut, 0.033, 0.06), r.choice([0x8E4A33, 0xA05B40, 0x7B4331, 0xB09A8C]), STONE, 0.9, bevel=0.006)
         else:
-            k = r.uniform(0.06, 0.13)
-            m.box((-k, -k * 0.5, -k * 0.8), (k, k * 0.5, k * 0.8), 0xB9B0A2, STONE, 0.9)
-    for k in range(5):
-        m.move((-0.5 + 0.22 * k, 0.98 + 0.05 * k, -0.1 + 0.12 * k), rot("y", 0.2 * k - 0.3) @ rot("z", 0.18 + 0.07 * k))
-        m.box((-1.0, -0.013, -0.06), (0.9, 0.013, 0.06), r.choice([0x8A6A45, 0x6F563A, 0xB9B4A6]), WOOD, 0.8)
+            lump(r.uniform(0.09, 0.19), r.choice([0xB9B0A2, 0xA9A295, 0xC4BDB0, 0x8F8A82]))
+    for k in range(6):
+        m.move((-0.35 + 0.16 * k, 1.02 + 0.045 * k, -0.22 + 0.09 * k), rot("y", 0.09 * k - 0.24) @ rot("z", 0.20 + 0.06 * k))
+        m.box((-1.0 + 0.1 * (k % 3), -0.013, -0.06), (0.8, 0.013, 0.06), r.choice([0x9A7A52, 0x7F6546, 0xB9B4A6]), WOOD, 0.8, bevel=0.002)
+    m.move((0.75, 1.03, 0.30), rot("y", 0.7) @ rot("z", 0.35))  # a gutter end, a cement sack
+    m.tube([(-0.55, 0, 0), (0.45, 0.02, 0)], 0.055, 0x77756E, 12, METAL, 0.6, caps=False)
+    m.move((-0.78, 0.98, 0.22), rot("y", 0.5) @ rot("z", -0.2))
+    m.pillow((0.55, 0.15, 0.34), 0xB7A98D, n=8, seed=4, crease=0.012)
     m.move()
 
 
@@ -662,29 +741,53 @@ def toilet(m, far=False):
 
 def dumped(m, far=False):
     """Someone's old sofa, a shelf and boxes left beside the containers."""
-    r, cloth = random.Random(8), 0x7A5146
-    m.move((-0.35, 0, 0), rot("y", 0.12))
-    m.box((-0.85, 0.08, -0.4), (0.85, 0.36, 0.42), cloth, PAPER, 0.9, bevel=0 if far else 0.04)
-    m.box((-0.85, 0.3, -0.46), (0.85, 0.86, -0.22), cloth, PAPER, 0.9, bevel=0 if far else 0.06)
-    for s in (-1, 1):
-        m.box((s * 0.68, 0.08, -0.44), (s * 0.92, 0.6, 0.44), 0x6C463C, PAPER, 0.9, bevel=0 if far else 0.05)
-    if not far:
-        m.box((-0.66, 0.37, -0.2), (-0.02, 0.5, 0.41), 0x84594C, PAPER, 0.9, bevel=0.045)
-        m.move((0.42, 0.42, 0.16), rot("y", 0.5) @ rot("x", -0.55))  # one cushion pulled out
-        m.box((-0.32, -0.06, -0.3), (0.32, 0.07, 0.3), 0x84594C, PAPER, 0.9, bevel=0.045)
-        m.move((-0.35, 0, 0), rot("y", 0.12))
-        for x in (-0.75, 0.75):
-            for z in (-0.32, 0.34):
-                m.box((x - 0.025, 0, z - 0.025), (x + 0.025, 0.09, z + 0.025), 0x4A3526, WOOD, 0.7)
-    m.move((0.98, 0, 0.05), rot("y", -0.35) @ rot("z", -0.16))  # a chipboard shelf
-    for x0, y0, x1, y1 in ((-0.28, 0, -0.262, 1.5), (0.262, 0, 0.28, 1.5), (-0.28, 0.02, 0.28, 0.038), (-0.28, 0.5, 0.28, 0.518), (-0.28, 1.0, 0.28, 1.018), (-0.28, 1.482, 0.28, 1.5)):
-        m.box((x0, y0, -0.13), (x1, y1, 0.13), 0xB59A72, WOOD, 0.6)
-    m.box((-0.28, 0, -0.134), (0.28, 1.5, -0.13), 0x9C8560, PAPER, 0.8)
-    for x, y, z, a, k in ((0.45, 0, 0.62, 0.4, 0.2), (0.05, 0, 0.7, -0.2, 0.17), (0.4, 0.33, 0.6, 0.9, 0.15)):
+    r, cloth, worn = random.Random(8), 0x6E4A40, 0x7C574B
+    turn = rot("y", 0.12)
+    put = lambda x, y, z, t=np.eye(3): m.move(np.array((-0.35, 0, 0)) + turn @ np.array((x, y, z)), turn @ t)
+    if far:
+        put(0, 0, 0)
+        m.box((-0.85, 0.08, -0.4), (0.85, 0.44, 0.42), cloth, PAPER, 0.9)
+        m.box((-0.85, 0.3, -0.46), (0.85, 0.86, -0.22), cloth, PAPER, 0.9)
+        for s in (-1, 1):
+            m.box((s * 0.80 - 0.12, 0.08, -0.44), (s * 0.80 + 0.12, 0.6, 0.44), cloth, PAPER, 0.9)
+    else:
+        put(0, 0.23, 0)
+        m.box((-0.86, -0.13, -0.40), (0.86, 0.10, 0.40), cloth, PAPER, 0.9, bevel=0.02)
+        for x in (-0.36, 0.36):
+            put(x, 0.62, -0.30, rot("x", -0.14))
+            m.pillow((0.74, 0.62, 0.27), cloth, n=9, seed=3 + int(x > 0), square=4.5, crease=0.0035)
+        for s in (-1, 1):
+            put(s * 0.84, 0.36, -0.02)
+            m.pillow((0.24, 0.56, 0.90), cloth, n=9, seed=6 + s, square=5, crease=0.003)
+        put(-0.36, 0.42, 0.10)
+        m.pillow((0.70, 0.19, 0.66), worn, n=9, seed=11, slump=0.35)
+        put(0.44, 0.47, 0.26, rot("y", 0.5) @ rot("x", 0.62))  # one cushion pulled out
+        m.pillow((0.70, 0.18, 0.62), worn, n=9, seed=12, slump=0.2)
+        put(0, 0, 0)
+        for x in (-0.76, 0.76):
+            for z in (-0.32, 0.32):
+                m.tube([(x, 0.10, z), (x * 1.02, 0.0, z * 1.04)], [0.026, 0.017], 0x4A3526, 10, WOOD, 0.5)
+    m.move((1.02, 0, 0.05), rot("y", -0.35) @ rot("z", -0.16))  # a chipboard shelf, one board gone
+    for x0, y0, x1, y1 in ((-0.28, 0, -0.262, 1.5), (0.262, 0, 0.28, 1.5), (-0.262, 0.02, 0.262, 0.038), (-0.262, 0.5, 0.262, 0.518), (-0.262, 1.482, 0.262, 1.5)):
+        m.box((x0, y0, -0.13), (x1, y1, 0.13), 0xA58B66, WOOD, 0.5 if x1 - x0 < 0.1 else 0.8, bevel=0 if far else 0.0015)
+        if not far and x1 - x0 > 0.1:
+            m.box((x0, y0 + 0.002, 0.1301), (x1, y1 - 0.002, 0.1306), 0xC9B48C, PLASTIC, 0.5)  # peeling edge strip
+    m.box((-0.28, 0, -0.134), (0.28, 1.5, -0.13), 0x8C7758, PAPER, 0.8)
+    for x, y, z, a, k in ((0.45, 0, 0.62, 0.4, 0.2), (0.05, 0, 0.72, -0.2, 0.17), (0.4, 0.325, 0.6, 0.9, 0.15)):
         m.move((x, y, z), rot("y", a))
-        m.box((-k, 0, -k * 0.75), (k, k * 1.6, k * 0.75), r.choice([0xA98055, 0xB48A5E, 0x9C754D]), PAPER, 0.9)
-        if not far:
-            m.box((-k - 0.001, k * 1.6 - 0.001, -0.025), (k + 0.001, k * 1.6 + 0.002, 0.025), 0xC9B48C, PLASTIC, 0.4)
+        tone, H, D = r.choice([0xA58A68, 0xB0967A, 0x978061]), k * 1.6, k * 0.75
+        if far:
+            m.box((-k, 0, -D), (k, H, D), tone, PAPER, 0.9)
+            continue
+        sag = lambda q, t: q * (1 + 0.035 * math.sin(math.pi * t))
+        m.loft([[(x * sag(k, t), H * t, z * sag(D, t)) for x, z in ((-1, -1), (-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1))] for t in (0, 0.3, 0.6, 1)], tone, PAPER, 0.9, 0.6, caps=False)
+        m.poly([(-k * 0.97, H * 0.93, D * 0.97), (k * 0.97, H * 0.93, D * 0.97), (k * 0.97, H * 0.93, -D * 0.97), (-k * 0.97, H * 0.93, -D * 0.97)], 0x5E4630, PAPER, 0.9)
+        for s, t in ((1, 0.5), (-1, 0.9)):  # flaps standing open
+            q = [(-k, H, s * D), (k, H, s * D), (k * 0.99, H + D * 0.8 * math.sin(t), s * (D + D * 0.8 * math.cos(t))), (-k * 0.99, H + D * 0.8 * math.sin(t), s * (D + D * 0.8 * math.cos(t)))]
+            m.poly(q, tone, PAPER, 0.9)
+            m.poly(q[::-1], 0x8F6D48, PAPER, 0.9)
+        for s in (1, -1):
+            m.poly([(-0.025 * s, 0, s * (D * 1.036 + 0.002)), (0.025 * s, 0, s * (D * 1.036 + 0.002)), (0.025 * s, H * 0.6, s * (D * 1.036 + 0.002)), (-0.025 * s, H * 0.6, s * (D * 1.036 + 0.002))], 0xC2A878, PLASTIC, 0.35)
     m.move()
 
 

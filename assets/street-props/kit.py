@@ -22,6 +22,29 @@ def rot(axis, a):
     return np.array({"x": [[1, 0, 0], [0, c, -s], [0, s, c]], "y": [[c, 0, s], [0, 1, 0], [-s, 0, c]], "z": [[c, -s, 0], [s, c, 0], [0, 0, 1]]}[axis])
 
 
+def ring(centre, right, up, w, h, n=16, square=3.0):
+    """A closed loop round `centre`: an ellipse at square 2, a rounded box above it."""
+    centre, right, up = (np.asarray(v, float) for v in (centre, right, up))
+    out = []
+    for k in range(n):
+        c, s = math.cos(math.tau * (k + 0.5) / n), math.sin(math.tau * (k + 0.5) / n)
+        r = (abs(c) ** square + abs(s) ** square) ** (-1 / square)
+        out.append(centre + right * (w / 2 * r * c) + up * (h / 2 * r * s))
+    return out
+
+
+def smooth(points, steps=4):
+    """The points joined by a flowing curve that passes through each."""
+    P = [np.asarray(p, float) for p in points]
+    P = [2 * P[0] - P[1]] + P + [2 * P[-1] - P[-2]]
+    out = []
+    for a, b, c, d in zip(P, P[1:], P[2:], P[3:]):
+        for k in range(steps):
+            t = k / steps
+            out.append(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3))
+    return out + [P[-2]]
+
+
 class Mesh:
     def __init__(self):
         self.v = []  # rows of 11 floats, three to a triangle
@@ -156,6 +179,62 @@ class Mesh:
             q = [grid[0][k], grid[0][k + 1], grid[1][k + 1], grid[1][k]]
             uv = [p[2] for p in q] if mat is None else [(-mat, param)] * 4
             self.poly([p[0] for p in q], colour, normals=[p[1] for p in q], uv=uv)
+
+    def grid(self, rows, colour, mat=PAINT, param=0.5, wrap=False, sharp=0.7, back=False):
+        """A smooth surface through rows of points; bends over `sharp` radians stay hard.
+        It faces cross(along a row, from row to row). colour and param may be f(row, column)."""
+        P = np.asarray(rows, float)
+        a, b = P.shape[0] - 1, P.shape[1] - (0 if wrap else 1)
+        at = lambda i, j: P[i, j % P.shape[1]]
+        face = np.zeros((a, b, 3))
+        for i in range(a):
+            for j in range(b):
+                n = np.cross(at(i + 1, j + 1) - at(i, j), at(i + 1, j) - at(i, j + 1))
+                face[i, j] = n / max(1e-12, np.linalg.norm(n))
+
+        def normal(i, j, ci, cj):
+            total = np.zeros(3)
+            for x in (ci - 1, ci):
+                for y in (cj - 1, cj):
+                    if wrap:
+                        y %= b
+                    if 0 <= x < a and 0 <= y < b and np.dot(face[x, y], face[i, j]) > math.cos(sharp):
+                        total += face[x, y]
+            return total if np.linalg.norm(total) > 1e-9 else face[i, j]
+
+        for i in range(a):
+            for j in range(b):
+                c = colour(i, j) if callable(colour) else colour
+                v = param(i, j) if callable(param) else param
+                ids = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)]
+                pts, ns = [at(x, y) for x, y in ids], [normal(i, j, x, y) for x, y in ids]
+                self.poly(pts, c, mat, v, ns)
+                if back:
+                    self.poly(pts[::-1], c, mat, v, [-n for n in ns[::-1]])
+
+    def loft(self, rings, colour, mat=PAINT, param=0.5, sharp=0.7, caps=True):
+        """Skin over closed loops of equal length, each seen anticlockwise from the next."""
+        self.grid(rings, colour, mat, param, True, sharp)
+        if caps:
+            pick = lambda f, i: f(i, 0) if callable(f) else f
+            self.poly(rings[0][::-1], pick(colour, 0), mat, pick(param, 0))
+            self.poly(rings[-1], pick(colour, len(rings) - 2), mat, pick(param, len(rings) - 2))
+
+    def pillow(self, size, colour, mat=PAPER, param=0.9, n=10, square=5.0, slump=0.0, seed=1, crease=0.006):
+        """An upholstered cushion centred on the origin, full in the middle, with folds."""
+        w, h, d = size
+        r = random.Random(seed)
+        waves = [(r.uniform(3, 11), r.uniform(3, 11), r.uniform(0, 6)) for _ in range(4)]
+        rows = []
+        for i in range(n + 1):
+            t = -math.cos(math.pi * i / n)
+            k = max(1e-3, (1 - abs(t) ** square)) ** (1 / square)
+            loop = ring((0, t * h / 2, 0), (0, 0, 1), (1, 0, 0), d * k, w * k, 4 * n, square)
+            for q in loop:
+                q[1] -= slump * h * (1 - (2 * q[0] / w) ** 2) * (1 - (2 * q[2] / d) ** 2) * max(0, t)
+                q += crease * sum(math.sin(a * q[0] * 3 + b * q[2] * 3 + c + 4 * q[1]) for a, b, c in waves) * np.array((0.3, 1, 0.3))
+            rows.append(loop)
+        self.loft(rows, colour, mat, param, 1.0)
 
     def text(self, words, size, origin, colour=0x15161A, font="bahnschrift.ttf", align="CENTER"):
         """Flat lettering that faces +z, for the few words that have no place on a sheet."""

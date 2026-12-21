@@ -55,7 +55,10 @@ fn street_mirror(r:vec3<f32>,at:vec3<f32>,dark:f32)->vec3<f32>{
  return mix(mix(street,front,smoothstep(-.10,-.05,rise)),sky,smoothstep(roof-.03,roof+.03,rise));
 }
 /// Material 12 writes roughness .5 for sound paint and up to 1 where it rusts first.
-fn uv_rust(v:f32)->f32{return clamp(v*2.-1.,0.,1.);}
+/// A negative number takes the hirer's colour instead of the vertex's.
+fn uv_rust(v:f32)->f32{return clamp(abs(v)*2.-1.,0.,1.);}
+/// Grime for props. The shared wear climbs half a metre, which buries small things.
+fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f32>{return worn(c,vec3(p.x,p.y*2.1,p.z),n,fine,plastic);}
 @fragment fn fs_prop(i:PropOut)->@location(0) vec4<f32>{
  var n=normalize(i.normal);let v=normalize(camera.eye.xyz-i.world);
  let gn=normalize(view_normal(n));let derivatives=max(abs(dpdx(gn)),abs(dpdy(gn)));let gr=max(max(derivatives.x,derivatives.y),derivatives.z);
@@ -118,20 +121,23 @@ fn uv_rust(v:f32)->f32{return clamp(v*2.-1.,0.,1.);}
        }
     }
  }else{
-    let material=i32(round(-i.uv.x));let p=i.local;rough=i.uv.y;
+    let material=i32(round(-i.uv.x));let p=i.local;rough=abs(i.uv.y);
     if(material==1||material==2){
        metal=f32(material-1);
        c*=mix(vec3(1.),furniture_detail(powder_coat,p/.8,lx/.8,ly/.8),.8);
-       c=mix(c,worn(c,p,n,fine,false),.75*options.x);
+       c=mix(c,prop_worn(c,p,n,fine,false),.7*options.x);
     }else if(material==12){
        // Old outdoor paint: chalked, streaked by rain, rusting from its edges and joints.
        // A level face takes the pattern across it; rain only runs down upright ones.
        let level=abs(n.y)>.7;
+       let firms=array<vec3<f32>,5>(vec3(.60,.17,.015),vec3(.62,.36,.02),vec3(.035,.13,.30),vec3(.05,.19,.09),vec3(.30,.31,.30));
+       if(i.uv.y<0.){c*=firms[u32(i.edition.x)%5u];}
        let q=select(vec2(p.x+p.z*1.3+i.world.x*.17,p.y),p.xz+i.world.xz*.17,level);let run=q.x;
        let streak=select(wear_noise(vec2(run*19.,q.y*.9))*wear_noise(vec2(run*5.,q.y*.35)+3.1),.3*wear_noise(q*4.),level);
-       let bloom=.72*wear_noise(q*6.+i.world.xz*.07)+.28*wear_noise(q*27.);
+       let bend=vec2(wear_noise(q*9.+3.),wear_noise(q*9.+17.))-.5;let o=q+i.world.xz*.07;
+       let bloom=.55*wear_noise(o*3.7+bend*.7)+.29*wear_noise(o.yx*8.9+bend*1.3+5.)+.16*wear_noise(o*31.);
        c=mix(c,vec3(dot(c,vec3(.33))),.25)*(1.-.45*smoothstep(.22,.6,streak));
-       let rust=smoothstep(.60,.86,bloom+.32*uv_rust(i.uv.y)+.25*streak)*options.x;
+       let rust=smoothstep(.63,.76,bloom+.30*uv_rust(i.uv.y)+.22*streak)*options.x;
        c=mix(c,mix(vec3(.105,.045,.022),vec3(.050,.026,.017),wear_noise(q*60.)),rust);
        rough=.55+.35*rust;
     }else if(material==3){glass=1.;
@@ -139,11 +145,21 @@ fn uv_rust(v:f32)->f32{return clamp(v*2.-1.,0.,1.);}
        let grain=wear_noise(vec2(p.x+p.z*1.3,p.y)*40.);let patches=wear_noise(vec2(p.x+p.z,p.y)*2.7);
        c*=.78+.24*patches+.22*(grain-.5)*fine;c=mix(c,worn(c,p,n,fine,false),options.x);
     }else if(material==5){
-       c*=mix(vec3(1.),furniture_detail(scuffs,p/.9,lx/.9,ly/.9),.9);c=mix(c,worn(c,p,n,fine,true),.8*options.x);
+       c*=mix(vec3(1.),furniture_detail(scuffs,p/.9,lx/.9,ly/.9),.9);c=mix(c,prop_worn(c,p,n,fine,true),.65*options.x);
     }else if(material==6){glow=c*i.uv.y*dark;rough=.4;
     }else if(material==7){
-       let grain=wear_noise(vec2((p.x+p.z)*55.,p.y*4.))*.6+wear_noise(vec2((p.x+p.z)*4.,p.y*55.))*.4;
-       c*=.82+.36*grain*fine+.18*(1.-fine);rough=.8;
+       // Timber. The number gives the way of the grain: .8 along x, .5 upright, .2 along z.
+       let along=select(select(p.z,p.y,i.uv.y>.35),p.x,i.uv.y>.65);
+       let across=select(select(p.x+p.y*1.7,p.x+p.z*1.7,i.uv.y>.35),p.z+p.y*1.7,i.uv.y>.65);
+       let board=wear_noise(vec2(floor(across*4.4)*7.3,1.7)+i.world.xz*.013);
+       let wave=across+.012*wear_noise(vec2(along*2.1,across*9.+board*40.));
+       let rings=wear_noise(vec2(wave*46.,along*.7+board*30.));let fibre=wear_noise(vec2(across*230.,along*5.));
+       let knot=smoothstep(.86,.97,wear_noise(vec2(across*13.+board*17.,along*3.1)));
+       c*=(.74+.30*board)*(.80+.34*rings+.20*(fibre-.5)*fine);
+       c=mix(c,c*vec3(.42,.33,.26),knot*fine);
+       // Rained on for a season or two: silver, with grey-green in the damp.
+       let old=options.x*(.25+.45*wear_noise(vec2(along*.8,across*3.)+board*9.));
+       c=mix(c,vec3(dot(c,vec3(.33,.45,.22)))*vec3(1.02,1.,.95),old);rough=.85;
     }else if(material==8){
        let q=vec2(p.x+p.z*1.7,p.y);c*=.80+.30*wear_noise(q*9.)+.18*(wear_noise(q*45.)-.5)*fine;
     }else if(material==9){
