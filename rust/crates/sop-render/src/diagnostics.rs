@@ -124,6 +124,14 @@ pub struct DrawStats {
     /// Encoder finalization within submit_ms, before flushing poses or submitting.
     #[cfg(not(target_arch="wasm32"))]
     pub encoder_finish_ms: f64,
+    /// Disjoint CPU intervals within submit_ms. The remainder includes
+    /// queue completion callbacks and advancing the submitted pictures.
+    #[cfg(not(target_arch="wasm32"))]
+    pub car_probe_upload_ms: f64,
+    #[cfg(not(target_arch="wasm32"))]
+    pub pose_upload_ms: f64,
+    #[cfg(not(target_arch="wasm32"))]
+    pub queue_submit_ms: f64,
     pub upload_bytes: u64,
     pub upload_calls: u64,
     pub world_draws: u64,

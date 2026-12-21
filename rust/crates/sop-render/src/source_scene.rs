@@ -2974,12 +2974,18 @@ impl Renderer {
         stats.encode_ms = elapsed(start);
         let submit = self.profiling.then(Instant::now);
         #[cfg(not(target_arch="wasm32"))]
-        if let (Some(p),Some(a))=(&self.car_probe,&probe_advance){let(b,c)=p.upload(self,a);stats.upload_bytes+=b;stats.upload_calls+=c;}
+        if let (Some(p), Some(a)) = (&self.car_probe, &probe_advance) {
+            let (bytes, calls) = p.upload(self, a);
+            stats.car_probe_upload_ms = elapsed(submit);
+            stats.upload_bytes += bytes;
+            stats.upload_calls += calls;
+        }
         #[cfg(not(target_arch="wasm32"))]
         let submission = {
+            let finish = self.profiling.then(Instant::now);
             let commands = encoder.finish();
-            stats.encoder_finish_ms = elapsed(submit);
-            self.submit_with_source_people(poses, commands)?
+            stats.encoder_finish_ms = elapsed(finish);
+            self.submit_with_source_people(poses, [commands], &mut stats)?
         };
         #[cfg(target_arch="wasm32")]
         let submission=self.queue.submit([encoder.finish()]);
