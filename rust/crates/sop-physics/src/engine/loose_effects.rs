@@ -65,6 +65,22 @@ impl Effects {
         self.order.sort_unstable_by_key(|&i| serial(b, &props[i]));
         Ok(())
     }
+    /// Backend::detach assigns increasing serials. A midpoint release follows
+    /// every earlier one, without resampling which loose bodies began awake.
+    pub(super) fn append_release(
+        &mut self, b: &Backend, i: usize, p: &Prop, step: u64,
+    ) -> Result<(), Error> {
+        if self.sequence != Some(step) || !p.detached || serial(b, p) == 0 {
+            return Err(Error::ForeignSource);
+        }
+        if i >= CAP || self.order.len() >= CAP {
+            return Err(Error::Limit);
+        }
+        debug_assert!(!self.order.contains(&i));
+        self.awake[i] = !b.sleeping(p.body);
+        self.order.push(i);
+        Ok(())
+    }
     // A given receiver can be heard only once this tick, across all trams,
     // vehicles, the walker, its landing and other pieces. Bound by the roster.
     #[allow(clippy::too_many_arguments)]

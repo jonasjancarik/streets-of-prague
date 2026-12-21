@@ -7,6 +7,13 @@ use super::{
     *,
 };
 use rapier3d_f64::math::Vector;
+type Dynamic = (
+    Option<sop_core::city_identity::CityActorId>,
+    Body,
+    super::prop_impacts::Motion,
+    f64,
+    backend::FixingBounds,
+);
 /// The active Source driver state is frozen with the fixed-step controls.
 pub(super) fn impact_scale(car: &sop_core::driving::Car) -> f64 {
     car.impact_damage_scale()
@@ -1006,6 +1013,67 @@ impl Scene {
     pub fn run_r2_without_original(&mut self,epoch:u64,owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<Controls>)>,input:&Inputs,road:sop_core::vehicle::RoadConditions,ridden:&mut super::ridden::Inputs<'_>)->Result<Option<native_car::Step>,Error>{
         self.run_r2_frame(epoch,None,owned,input,road,ridden).map(|p|p.1)
     }
+    /// Run before each solve. A detached prop never competes a second time,
+    /// so its spin, fixing witness and knock all belong to one release.
+    fn release_r2_fixings(
+        &mut self,
+        dynamic: &[Option<Dynamic>],
+        mut midpoint: Option<&mut loose_effects::Effects>,
+    ) -> Result<(), Error> {
+        for (i, prop) in self.props.iter_mut().enumerate() {
+            if prop.detached {
+                continue;
+            }
+            let mut best = None;
+            let bounds = self.backend.fixing_bounds(prop.body)?;
+            for &(id, body, _, _, area) in dynamic.iter().flatten() {
+                if !area.overlaps(bounds) {
+                    continue;
+                }
+                let hit = match prop.source {
+                    PropSource::Sign(..) => super::sign_posts::standing_contact(&self.backend, body, prop)?,
+                    PropSource::Lamp(..) => super::lamp_posts::standing_contact(&self.backend, body, prop)?,
+                    PropSource::Pole(..) => super::wire_poles::standing_contact(&self.backend, body, prop)?,
+                    _ => self.backend.standing_contact(body, prop.body)
+                        .map_err(|_| Error::BackendAt("standing prop witness"))?,
+                };
+                let Some(hit) = hit else { continue };
+                let b = &self.backend.world.bodies[body.body];
+                let velocity = match prop.source {
+                    PropSource::Pole(..) | PropSource::Lamp(..) | PropSource::Sign(..) => b.linvel(),
+                    _ => b.velocity_at_point(Vector::from_array(hit.point)),
+                };
+                let speed = velocity.dot(Vector::from_array(hit.normal)).max(0.);
+                if speed > prop.tough() && best.as_ref().is_none_or(|(_, s, _, _)| speed > *s) {
+                    best = Some((id, speed, hit, body));
+                }
+            }
+            let Some((by, speed, hit, body)) = best else { continue };
+            let backend::Contact { point, normal } = hit;
+            match prop.source {
+                PropSource::Sign(..) => super::sign_posts::detach(&mut self.backend, prop, body, speed, normal)?,
+                PropSource::Lamp(..) => super::lamp_posts::detach(&mut self.backend, prop, body, speed, normal)?,
+                PropSource::Pole(..) => super::wire_poles::detach(&mut self.backend, prop, body, speed, normal)?,
+                _ => {
+                    self.backend.detach(prop.body);
+                    prop.detached = true;
+                }
+            }
+            self.backend.car_spin(prop, speed)?;
+            prop.heard_step = Some(self.steps + 1);
+            prop.pending_fixing = Some((speed, hit));
+            prop.pending_fixing_by = by;
+            if let Some(row) = prop.row {
+                self.knocks.push(Knock { row, speed, point, normal });
+            }
+            if let Some(loose) = midpoint.as_deref_mut() {
+                loose.append_release(&self.backend, i, prop, self.steps + 1)?;
+            }
+        }
+        super::benches::castor_grip(&mut self.backend, &self.props);
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_r2_frame(&mut self,epoch:u64,mut original:Option<(&mut Car,Option<Controls>)>,mut owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<Controls>)>,input:&Inputs,road:sop_core::vehicle::RoadConditions,ridden:&mut super::ridden::Inputs<'_>)->Result<(Option<native_car::Step>,Option<native_car::Step>),Error>{
         self.check_epoch(epoch)?;
@@ -1103,7 +1171,6 @@ impl Scene {
             if let(Some((car,_)),Some(body))=(original.as_mut(),chassis){self.shatter_shelters_body(car,None,body)?;}
             if let(Some((id,car,_)),Some(body))=(owned.as_mut(),peer){self.shatter_shelters_body(car,Some(*id),body)?;}
             for p in ridden.iter_mut().flatten(){let id=p.vehicle.id();let body=r.riders.bodies().find(|(actual,_)|*actual==id).ok_or(Error::ForeignSource)?.1;self.shatter_shelters_body(&mut p.vehicle.car,Some(id),body)?;}
-            type Dynamic=(Option<sop_core::city_identity::CityActorId>,Body,super::prop_impacts::Motion,f64,backend::FixingBounds);
             const {
                 assert!(size_of::<Option<Dynamic>>()+size_of::<super::fences::Blows>()<=128+size_of::<backend::FixingBounds>());
                 assert!(super::ridden::CAPACITY<=actors::CAPACITY);
@@ -1133,36 +1200,7 @@ impl Scene {
             for (id,body) in r.riders.bodies(){dynamic[n]=Some((Some(id),body,super::prop_impacts::Motion::sample(&self.backend,body)?,ridden.iter().flatten().find(|p|p.vehicle.id()==id).ok_or(Error::ForeignSource)?.vehicle.car.mass(),self.backend.fixing_bounds(body)?));n+=1;}
             dynamic[..n].sort_unstable_by_key(|v|v.as_ref().unwrap().0.map_or(0,|id|id.encoded()));
             self.knocks.clear();
-            for prop in &mut self.props {
-                if prop.detached {
-                    continue;
-                }
-                let mut best = None;
-                let bounds=self.backend.fixing_bounds(prop.body)?;
-                for (id, body, _, _, area) in dynamic[..n].iter().flatten() {
-                    if !area.overlaps(bounds){continue;}
-                    let (id,body)=(*id,*body);
-                    if let Some(hit) = if matches!(prop.source,PropSource::Sign(..)){super::sign_posts::standing_contact(&self.backend,body,prop)?}else if matches!(prop.source,PropSource::Lamp(..)){super::lamp_posts::standing_contact(&self.backend,body,prop)?}else if matches!(prop.source,PropSource::Pole(..)){super::wire_poles::standing_contact(&self.backend,body,prop)?}else{self.backend.standing_contact(body,prop.body).map_err(|_|Error::BackendAt("standing prop witness"))?}
-                    {
-                        let b = &self.backend.world.bodies[body.body];
-                        let speed=if matches!(prop.source,PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..)){b.linvel()}else{b.velocity_at_point(Vector::from_array(hit.point))}.dot(Vector::from_array(hit.normal)).max(0.);
-                        if speed>prop.tough()
-                            && best.as_ref().is_none_or(|(_, s, _, _)| speed > *s)
-                        {
-                            best = Some((id, speed, hit.point, hit.normal));
-                        }
-                    }
-                }
-                if let Some((by, speed, point, normal)) = best {
-                    if matches!(prop.source,PropSource::Sign(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::sign_posts::detach(&mut self.backend,prop,body,speed,normal)?;}else if matches!(prop.source,PropSource::Lamp(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::lamp_posts::detach(&mut self.backend,prop,body,speed,normal)?;}else if matches!(prop.source,PropSource::Pole(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::wire_poles::detach(&mut self.backend,prop,body,speed,normal)?;}else{self.backend.detach(prop.body);prop.detached=true;}
-                    self.backend.car_spin(prop,speed)?;
-                    prop.heard_step=Some(self.steps+1);
-                    prop.pending_fixing = Some((speed,backend::Contact{point,normal}));
-                    prop.pending_fixing_by = by;
-                    if let Some(row)=prop.row {self.knocks.push(Knock{row,speed,point,normal});}
-                }
-            }
-            super::benches::castor_grip(&mut self.backend,&self.props);
+            self.release_r2_fixings(&dynamic[..n], None)?;
             r.loose.begin(&self.backend,&self.props,self.steps+1)?;
             let foot=r.proxies.walking_body().map(|body| {
                 super::prop_impacts::Motion::sample(&self.backend,body)
@@ -1173,9 +1211,8 @@ impl Scene {
                 partial_solve = true;
                 self.backend.save_first_half(self.steps + 1, chassis.map(|b| b.body),
                     r.owned.as_ref().map(|v| (v.id, v.hatch.body())))?;
-                // Only the continuous wheel controllers run again, using
-                // the new rays and the same controls. Imports, prop launches,
-                // external impulses, RNG and gameplay receipts remain single.
+                // Refresh the wheel rays with the same controls. Imports,
+                // external input impulses and gameplay receipts remain single.
                 if let Some((car, ctl)) = original.as_ref() {
                     r.hatch.as_mut().unwrap().update_with_sources(
                         &mut self.backend, *ctl, tires.unwrap(), car, &self.chunks)?;
@@ -1186,6 +1223,13 @@ impl Scene {
                 }
                 r.riders.update_with_sources(&mut self.backend, ridden, road, &self.chunks)?;
                 r.contact_budget.admit_midpoint(&self.backend)?;
+                // The first half may have reached a standing fixing. Test it
+                // before the second solve can absorb the incoming velocity.
+                // Keep the original motion samples for full-tick receipts.
+                for row in dynamic[..n].iter_mut().flatten() {
+                    row.4 = self.backend.fixing_bounds(row.1)?;
+                }
+                self.release_r2_fixings(&dynamic[..n], Some(&mut r.loose))?;
             }
             self.backend.step_with_sources(&self.chunks);
             r.sweep.read(&self.backend,foot,&mut self.props,&props,&mut r.loose,self.steps+1)?;
