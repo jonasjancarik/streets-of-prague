@@ -32,6 +32,24 @@ impl<T> Cache<T> {
             owner: Arc::downgrade(&self.temporary_cpu),
         })
     }
+    /// Convert a just-admitted CPU-only miss into a private worker. Preserve
+    /// queue order, generation and in-flight accounting. A subsequent public
+    /// demand always receives a fresh ticket, never this worker's result.
+    pub fn detach_preparation(&mut self, ticket: Ticket) -> Option<Preparation> {
+        let row = self.entries.get(&ticket.tile)?;
+        if row.ticket != ticket
+            || row.readiness != super::Readiness::Loading
+            || !self.in_flight.contains(&ticket)
+            || !row.cpu_required() || row.gpu_requested()
+            || row.cpu_rejection.is_some() || row.payload.is_some()
+            || row.cpu_bytes != 0 || row.gpu_bytes != 0
+        {
+            return None;
+        }
+        self.entries.remove(&ticket.tile);
+        Some(Preparation { ticket, owner: Arc::downgrade(&self.temporary_cpu) })
+    }
+
     pub fn finish_preparation(&mut self, job: &Preparation) -> bool {
         job.owner.ptr_eq(&Arc::downgrade(&self.temporary_cpu)) && self.in_flight.remove(&job.ticket)
     }
@@ -40,6 +58,28 @@ impl<T> Cache<T> {
 mod tests {
     use super::*;
     use crate::streaming::{Budget, Demand, Readiness};
+    #[test]
+    fn ordered_private_job_cannot_publish_over_a_new_demand() {
+        let mut cache = Cache::<()>::new(Budget { jobs: 2, ..Default::default() }).unwrap();
+        let row = Demand { tile: TileId(64, 62), priority: 0, required: false, cpu_required: true, gpu_requested: false };
+        let other = Demand { tile: TileId(64, 63), gpu_requested: true, ..row };
+        cache.reconcile([other, row]).unwrap();
+        let pair = cache.requests();
+        assert_eq!(pair.len(), 2);
+        let job = cache.detach_preparation(pair[0]).unwrap();
+        assert_eq!(job.ticket().tile, row.tile);
+        assert!(cache.detach_preparation(pair[1]).is_none());
+        assert_eq!(cache.counts().pending_jobs, 2);
+        assert!(cache.resident(row.tile).is_none());
+        cache.reconcile([row, other]).unwrap();
+        assert!(cache.requests().is_empty());
+        assert!(cache.finish_preparation(&job));
+        let next = cache.requests()[0];
+        assert_ne!(next, pair[0]);
+        assert!(!cache.finish(pair[0], Ok(((), 1))));
+        assert!(cache.finish(next, Ok(((), 1))));
+        assert!(cache.finish(pair[1], Ok(((), 1))));
+    }
     #[test]
     fn private_slot_is_scoped_and_never_completes_an_intervening_demand() {
         let mut a = Cache::<()>::new(Budget {

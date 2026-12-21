@@ -1019,6 +1019,10 @@ impl NativeCrowd {
             return Err(e);
         }
         let result = self.refresh_inner(ground);
+        if result.is_ok() && self.steps%30==0 && tracing::enabled!(target:"sop_native::people_floors",tracing::Level::TRACE) {
+            let poses:Vec<_>=self.poses.iter().map(|p|(p.id.slot(),p.id.generation(),p.x.to_bits(),p.y.to_bits(),p.height.to_bits(),p.level,p.held)).collect();
+            tracing::trace!(target:"sop_native::people_floors",step=self.steps,?poses,"floor snapshot");
+        }
         if let Err(e) = result {
             self.fault = Some(e)
         }

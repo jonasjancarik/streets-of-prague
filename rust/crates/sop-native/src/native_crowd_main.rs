@@ -294,7 +294,7 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
         crowd.advance_scatter_search(&stream.navigation.walk,&world,&search,wardrobe,random,
             &mut|p|(p[0]-centre[0]).hypot(p[1]-centre[1])>radius,
             &mut|bounds,relocate|{
-                if relocate && search.ready_for(bounds){
+                if relocate && support_error.is_none() && search.ready_for(bounds){
                     if let Some(pins)=pins.as_deref_mut() && let Err(e)=pins.capture(&stream.cache,&stream.coverage,Some(bounds)){
                         support_error=Some(e);return false
                     }

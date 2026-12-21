@@ -231,8 +231,8 @@ impl NativeCrowd {
                         state.action=None; state.pass = None; state.initialized = true; state.needed = None;
                         state.passes = state.passes.checked_add(1).ok_or(NetworkError::Limit("Source scatter passes"))?;
                         self.prepared = false;
-                        self.prepare_frame(world)?;
-                        self.refresh(world)?;
+                        self.prepare_frame(search)?;
+                        self.refresh(search)?;
                         return Ok(true);
                     }
                 }
@@ -244,8 +244,8 @@ impl NativeCrowd {
         // waits for Source support. Publish the changed roster's lookup/held/
         // pose caches on that return too, not only on Action::Complete.
         if result.is_ok() && !self.prepared {
-            self.prepare_frame(world)?;
-            self.refresh(world)?;
+            self.prepare_frame(search)?;
+            self.refresh(search)?;
         }
         result
     }

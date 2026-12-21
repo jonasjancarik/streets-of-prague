@@ -5004,7 +5004,7 @@ impl App {
         let heavy_ready = self.options.rapier_r2 && self.heavy_roads.ready(&gpu.renderer, &stream.cache);
         let mut vehicle_ready = |need| native_crowd_main::vehicle_ready(mvp, cycle_ready, heavy_ready, need);
         if !city_resume&&let Some(crowd) = &mut self.city_crowd {
-            crowd.prepare_frame(&world)?;
+            if stream.private_search_active(){crowd.prepare_frame(&streaming::placement::Search(stream))?;}else{crowd.prepare_frame(&world)?;}
         }
         if !city_resume&&initialized {motion.advance_loose_guarded(&world,dt,base_bodies.game().paused).map_err(|e|anyhow::anyhow!("native loose movement: {e:?}"))?;}
         drop(subphase);
@@ -5600,26 +5600,37 @@ impl App {
                 field.pull_with_beyond(edge,|x,y|stream.built_up_busy(x,y))
             };
             let weighted=crowd.source_population_enabled();
-            crowd.update_owned_before_contacts(
-                &stream.navigation.walk,
-                if weighted {Some(&turn_density)} else {None},
-                &world,
-                &bodies,
-                traffic,
-                motion,
-                dt,
-                receipt.updated && initialized,
-                if bodies.game().view == View::Overhead {
-                    1.35
-                } else {
-                    1.
-                },
-                // Same pre-movement footView as gait, including muted play
-                // and held city continuations. Eye alone includes passengers.
-                self.audio_events.gait_active(),
-                &mut random,
-                &mut |x, y| !offscreen(x, y),
-            )?;
+            // Market, tour and contact work may invalidate the pre-traffic floor
+            // snapshot. Reacquire from the same crowd-only view inside update.
+            macro_rules! update_people {
+                ($ground:expr) => {
+                    crowd.update_owned_before_contacts(
+                        &stream.navigation.walk,
+                        if weighted {Some(&turn_density)} else {None},
+                        $ground,
+                        &bodies,
+                        traffic,
+                        motion,
+                        dt,
+                        receipt.updated && initialized,
+                        if bodies.game().view == View::Overhead {
+                            1.35
+                        } else {
+                            1.
+                        },
+                        // Same pre-movement footView as gait, including muted play
+                        // and held city continuations. Eye alone includes passengers.
+                        self.audio_events.gait_active(),
+                        &mut random,
+                        &mut |x, y| !offscreen(x, y),
+                    )?
+                };
+            }
+            if stream.private_search_active() {
+                update_people!(&streaming::placement::Search(stream));
+            } else {
+                update_people!(&world);
+            }
         }
         let subphase = crate::native_cpu_phase("city_contacts");
         if !fires_resume&&!population_resume&&initialized {
@@ -6047,7 +6058,7 @@ impl App {
                             self.sound.as_mut(),&mut self.person_crashes,&mut self.last_person_crash),
                 }
             }
-            crowd.refresh(&world)?;
+            if stream.private_search_active(){crowd.refresh(&streaming::placement::Search(stream))?;}else{crowd.refresh(&world)?;}
         }
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2 && initialized && receipt.updated && self.audio_events.loose_pending() {

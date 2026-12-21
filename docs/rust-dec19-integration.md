@@ -4,6 +4,125 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R49–53 ordered private pedestrian workers, 21 December
+
+SOP_PRIVATE_PLACEMENT remains opt-in. Test the same isolated station save
+at 1920×1080 with sound, Rapier, full services and fixed population time.
+Each run has its own profile. The interactive window ends on the first frame
+at or beyond physics step 240. Sum interval_ms on fixed_step_held frames.
+Memory columns use the maximum reported process peak working set, sampled
+process private bytes and GPU allocator allocated bytes in MiB through that
+frame. These are process and allocator measurements, not physical VRAM.
+Worker spans can overlap. Private spans include fetch while ordinary tile
+spans time the builder. Keep the end-to-end wait as the comparison.
+
+R49 preserved request order by detaching only newly admitted CPU-only
+misses after regular worker pairing, then publishing in ticket order.
+All 24 shared streaming unit tests passed (r49-world.log), including
+late completion after public re-request. The 64_62 / 64_63 and 64_61 /
+65_63 pairs and graph install order matched. Step 32 still yielded on
+a second request for a previously prepared region.
+
+R50 reused ready regions during subsequent relocations. The first
+remaining difference was the crowd update at step 32. Actor 1048
+was held only in the trial, dropping a random draw and changing the
+edge selected for slot 1032 at step 63. Keep the raw run.log records.
+The first 2600 choices matched in both trials, with 2656 total trial
+choices against 2646 control choices by step 240.
+
+R51 lets the native crowd sample private floors during frame preparation
+and pose refresh. Keep ordinary missing-tile holds, the nine support probes,
+level tracking, raw grid and neighbouring roof ownership. Private data
+cannot mark a tile renderable or supply a Rapier body. New actor admission
+still requires ordinary support.
+
+| Recording | Wall ms | Held ms | Frame p50 / p95 / p99 / max ms | >50 / >100 | Memory MiB |
+| --- | ---: | ---: | --- | --- | --- |
+| resume49off | 8915 | 4544 | 16.61 / 20.21 / 30.50 / 149.45 | 2 / 1 | 1442 / 2473 / 867 |
+| resume49on | 9367 | 4896 | 16.66 / 26.96 / 31.77 / 81.59 | 1 / 0 | 1460 / 2469 / 867 |
+| resume50off | 9067 | 4673 | 16.68 / 21.49 / 31.83 / 55.34 | 1 / 0 | 1437 / 2438 / 867 |
+| resume50on | 9305 | 4915 | 16.68 / 27.58 / 30.44 / 94.36 | 1 / 0 | 1452 / 2480 / 867 |
+| resume51on | 8830 | 4432 | 16.64 / 24.50 / 30.69 / 118.02 | 1 / 1 | 1462 / 2483 / 867 |
+| resume51off | 8963 | 4609 | 16.63 / 26.84 / 33.40 / 61.87 | 4 / 0 | 1451 / 2474 / 867 |
+| resume51boff | 8926 | 4544 | 16.65 / 21.45 / 31.18 / 43.24 | 0 / 0 | 1450 / 2471 / 867 |
+| resume51bon | 8843 | 4392 | 16.61 / 19.97 / 31.31 / 138.12 | 1 / 1 | 1450 / 2479 / 867 |
+| resume52off | 9027 | 4672 | 16.67 / 22.49 / 32.82 / 60.44 | 3 / 0 | 1457 / 2469 / 867 |
+| resume52on | 9516 | 4976 | 16.68 / 27.47 / 33.22 / 148.43 | 2 / 1 | 1446 / 2476 / 867 |
+
+R51 reduced held time in both orders but the internal controller could
+invalidate and reacquire a floor. Slot 1048 was still held at step 32.
+Both >100 ms intervals were at step zero. R52 routed the internal crowd
+update through the same view. The first changed hold moved to step 36
+and coincided with graph revision 45 versus 44. Tile 58_66 had a new
+public ticket (generation 61), later retired without a completed build.
+At step 60 nine sampled poses differed. Keep both rejected trials.
+
+R53 retains the paid floor while an ordinary row is only queued or
+loading. A full payload takes precedence on arrival. Hand off the
+navigation receipt only once the full graph owner exists. Cancellation,
+expiry, pressure and available slots still bound this private lifetime.
+
+| Recording | Wall ms | Held ms | Frame p50 / p95 / p99 / max ms | >50 / >100 | Memory MiB |
+| --- | ---: | ---: | --- | --- | --- |
+| resume53on | 8796 | 4422 | 16.64 / 25.58 / 33.62 / 59.11 | 4 / 0 | 1456 / 2470 / 867 |
+| resume53off | 8878 | 4511 | 16.65 / 25.74 / 30.85 / 43.41 | 0 / 0 | 1444 / 2472 / 867 |
+| resume53boff | 8939 | 4523 | 16.64 / 20.43 / 33.06 / 44.42 | 0 / 0 | 1445 / 2469 / 867 |
+| resume53bon | 8803 | 4401 | 16.67 / 22.27 / 31.48 / 139.93 | 1 / 1 | 1446 / 2478 / 867 |
+
+Both pairs matched 2646 scatter choices including edge, station and
+graph revision, 77106 exact random draw bit patterns, 241 crowd update
+records and eight snapshots of 330 poses each (slot, generation, x, y,
+height, level and held state, last refresh at each 30th step). Four
+private pages charged 17,831,622 bytes in each trial. Held time fell
+89 and 122 ms. Five intervals exceeded 50 ms across the two trials
+versus none in either control. No full-trip speedup claim.
+
+Keep r2-check/resume52.mjs, compare53.cjs, each named replay directory
+and r49 through r53 build logs. Exclude long53off and long53on from A/B
+timing because the label substring enabled the trial on both. Both built
+four private pages. Rerun with anchored suffix and verify build counts.
+
+Through step 960, expiry53off / expiry53on had zero / four private
+builds. Held time was 4760 / 4609 ms and wall time was 21587 / 21612 ms.
+Graph revision timing first differed at step 390. Even when ignoring
+revision, 299769 draws and the edge choices matched but a sampled pose
+for slot 1161 differed at step 780. The trial expired four graph owners
+after 12 s with room to spare. The control retained 45 residents versus
+41 in the trial. Reject a fixed expiry as a general solution.
+
+## R54 spare capacity after restore
+
+After the 12 s grace period private tiles can use only spare slots in
+the ordinary 49-tile reuse window and only with a full worker's CPU
+headroom and no rejected CPU requests. Pressure, cancellation and
+promotion continue to take precedence. A retained page cannot make a
+different constructor request ready. The table below covers 960 physics
+steps with the same station save, CPU diagnostics and 30-step snapshots.
+
+| Recording | Wall ms | Held ms | Frame p50 / p95 / p99 / max ms | >50 / >100 | Memory MiB |
+| --- | ---: | ---: | --- | --- | --- |
+| expiry54on | 21446 | 4599 | 16.63 / 20.21 / 31.11 / 43.16 | 0 / 0 | 1457 / 2470 / 867 |
+| expiry54off | 21625 | 4739 | 16.62 / 17.92 / 29.91 / 145.65 | 1 / 1 | 1438 / 2457 / 867 |
+| expiry54boff | 21527 | 4744 | 16.62 / 18.53 / 30.16 / 141.12 | 1 / 1 | 1448 / 2486 / 867 |
+| expiry54bon | 21434 | 4632 | 16.62 / 19.83 / 29.83 / 104.85 | 1 / 1 | 1439 / 2466 / 867 |
+
+Two pairs, trial first then control first. The four support pages cost
+17,831,622 retained bytes. Held time fell 140 and 112 ms, 2.7% on average.
+Wall time fell 179 and 93 ms. Frame p95 worsened in both pairs. Keep
+Try-pedestrians.cmd optional. Ordinary play.cmd leaves the trial off.
+
+With STEPS=960, compare53.cjs reported different graph revisions for
+actor updates starting at step 391 and 415 respectively. Two controls
+also differed at step 391. The first pair's revision on a scatter choice
+differed at step 528. Graph install trace order after the restore matched.
+compare53a.cjs removes only revision. All four runs then matched 2676
+choices, 299769 random draw bit patterns, 961 crowd update records and
+10560 sampled poses (32 snapshots). This does not verify every intermediate
+pose, a moving journey, a later full tile promotion, boarding, memory
+pressure during travel or a browser implementation. No default change.
+Evidence is in r2-check under the recording names above with the two
+comparators and resume53long.mjs. Use an explicit flag for each run.
+
 ## R48 private navigation ownership, 21 December
 
 Keep SOP_PRIVATE_PLACEMENT off. R46 remains the Windows preview. The

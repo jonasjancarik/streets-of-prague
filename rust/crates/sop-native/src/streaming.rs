@@ -1024,7 +1024,7 @@ impl Streaming {
     }
     fn constructor_source_pending(&self)->bool {
         (self.signs_requested||self.source.inner.dynamic_country().is_some())&&self.constructor_source_bounds().is_some_and(|b|self.coverage.source_support(b)
-            .is_ok_and(|mut tiles|tiles.any(|t|!self.placement.ready(t) && self.cache.resident(t).is_none_or(|r|r.payload.is_none()))))
+            .is_ok_and(|mut tiles|tiles.any(|t|(self.placement.target!=Some(b)||!self.placement.ready(t)) && self.cache.resident(t).is_none_or(|r|r.payload.is_none()))))
     }
     fn constructor_worker_budget(&self)->sop_world::tile_job::physics_budget::WorkerBudget {
         // Fresh requests below never apply a render-spacing override. Country
@@ -1172,9 +1172,7 @@ impl Streaming {
         let worker_budget=self.r1_worker_budget();
         let constructor_budget=self.constructor_worker_budget();
         let constructor_support=self.constructor_source_bounds();
-        if !cold && let Some(p)=physics && self.placement.target.is_some() {
-            self.dispatch_placement(p,runtime,proxy,external);
-        }
+
         let mut idle_worker=self.take_r1_worker();
         let worker_lent=self.r1_worker_lent();
         let optional_worker=self.worker_pool.optional_jobs()!=0;
@@ -1301,6 +1299,19 @@ impl Streaming {
         let mut previous:Option<tokio::task::JoinHandle<()>>=None;
         for (slot,ticket) in tickets.into_iter().enumerate() {
             let donor=private.get_mut(slot).and_then(Option::take);
+            if !cold && donor.is_none() && self.placement.target.is_some()
+                && self.placement.target==constructor_support
+                && let (Some(p),Some(bounds))=(physics,constructor_support)
+                && !p.capture_required(ticket.tile)
+                && !retry_permits.iter().flatten().any(|r|r.ticket()==ticket)
+                && let Some(funded)=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_,_)|*t==ticket))
+                && self.can_dispatch_private(ticket,funded.as_ref().unwrap().1.bytes())
+                && let Some(job)=self.cache.detach_preparation(ticket) {
+                let (_,loan,_)=funded.take().unwrap();
+                previous=Some(self.dispatch_placement(p,runtime,proxy,bounds,job,loan,previous.take()));
+                continue;
+            }
+            let coverage=&self.coverage;
             let capture=physics.is_some_and(|p|p.capture_required(ticket.tile));
             let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
             let worker_budget=if constructor&&!capture{constructor_budget}else{worker_budget};
@@ -1771,6 +1782,7 @@ impl Streaming {
             if let Some(ticket)=self.upgrades.render_pin()
                 && let Some(row)=demand.iter_mut().find(|d|d.tile==ticket.tile)
                 && self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==ticket){row.gpu_requested=true;row.cpu_required=true;}
+            self.placement.candidates=Default::default();
             if let Some(region)=self.rider_support {
                 if let SupportRegion::SourceCrowd(bounds)|SupportRegion::SourceConsumer(bounds)=region {
                     for tile in self.coverage.source_support(bounds)? {
@@ -1778,7 +1790,12 @@ impl Streaming {
                         // A shared page keeps its ordinary priority and publication.
                         if !demand.iter().any(|d| d.tile==tile)
                             && self.placement_candidate(tile,bounds,crate::native_traffic::population_point(game,options.player_air.map(|(_,air)|air.point)),load_target,physics.as_deref())
-                            && self.placement.queue(tile) {continue;}
+                            {
+                            if self.placement.slot(tile).is_some(){continue;}
+                            // Keep new requests in ordinary priority order until both
+                            // workers have their credits and publication positions.
+                            if let Some(c)=self.placement.candidates.iter_mut().find(|c|c.is_none()){*c=Some(tile);}
+                        }
                         if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.cpu_required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{ cpu_required: true, gpu_requested: false,tile,priority:0,required:false});}
                     }
                 }
@@ -2063,6 +2080,8 @@ impl Streaming {
             self.wires.reconcile(&self.cache)?;
             self.wire_revision = self.joined;
         }
+        #[cfg(feature="rapier-physics")]
+        self.refresh_private_pages(physics.as_deref());
         if let Some(ticket) = self.navigation.next_ticket() {
             let began = Instant::now();
             if let Some(source)=self.placement.nav(ticket){self.navigation.install_with_support(&self.cache,Some(source));}else{self.navigation.install_next(&self.cache);}

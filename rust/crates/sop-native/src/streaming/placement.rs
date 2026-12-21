@@ -1,5 +1,5 @@
 //! A remote relocation may inspect CPU-only ground without publishing a tile.
-//! Only the pending scatter cursor sees these copies. Each owns a cache loan.
+//! Only crowd relocation and floor tracking see these copies. Each owns a cache loan.
 use super::*;
 use sop_world::{
     streaming::{Preparation, TemporaryCpu},
@@ -24,7 +24,7 @@ struct Page {
     support: SupportWorld,
     _credit: TemporaryCpu,
 }
-struct Slot {
+pub(super) struct Slot {
     id: TileId,
     page: Option<Box<Page>>,
 }
@@ -32,6 +32,7 @@ struct Slot {
 pub(super) struct Trial {
     pub(super) target: Option<Bounds>,
     failed: bool,
+    pub(super) candidates: [Option<TileId>; 8],
     slots: [Option<Slot>; 8],
 }
 impl Trial {
@@ -39,7 +40,7 @@ impl Trial {
         let p = self.slot(ticket.tile)?.page.as_ref()?;
         Some((p.ticket, &p.streets, &p.support.world))
     }
-    fn slot(&self, id: TileId) -> Option<&Slot> {
+    pub(super) fn slot(&self, id: TileId) -> Option<&Slot> {
         self.slots.iter().flatten().find(|s| s.id == id)
     }
     pub(super) fn ready(&self, id: TileId) -> bool {
@@ -58,7 +59,7 @@ impl Trial {
 }
 impl Streaming {
     pub(crate) fn private_search_active(&self) -> bool {
-        self.placement.target.is_some()
+        !self.placement.failed
             && self
                 .placement
                 .slots
@@ -69,6 +70,7 @@ impl Streaming {
     pub(crate) fn set_private_target(&mut self, bounds: Option<Bounds>) {
         if bounds != self.placement.target {
             self.placement.target = bounds;
+            self.placement.candidates = Default::default();
             self.placement.failed = false;
             for slot in &mut self.placement.slots {
                 if slot.as_ref().is_some_and(|s| s.page.is_none()) {
@@ -87,93 +89,78 @@ impl Streaming {
         if self.placement.slots.iter().all(Option::is_none) {
             return;
         }
-        let mut room = self
-            .cache
-            .tile_limit()
-            .saturating_sub(self.cache.residents().count());
+        // Match ordinary paid support reuse. The restore grace period can
+        // borrow extra slots. Afterwards keep paid pages only in the spare
+        // part of the 49-tile working set with room for a full worker.
+        let residents = self.cache.residents().count();
+        let mut room = self.cache.tile_limit().saturating_sub(residents);
+        let spare = 49usize.saturating_sub(residents);
+        let worker_fits = self.cache.cpu_headroom()
+            >= sop_world::tile_job::physics_budget::WORKER_BYTES
+            && !self.cache.residents().any(|r| r.cpu_rejection.is_some());
+        let mut kept = 0;
         for slot in &mut self.placement.slots {
             let Some(s) = slot else { continue };
             if clear
                 || room == 0
                 || self.memory.pressure()
-                || self.cache.resident(s.id).is_some()
+                // Actor interest can create an empty public queue row for a
+                // single frame. Keep the paid floor until its replacement has
+                // actually joined, and transfer graph ownership without a gap.
+                || self.cache.resident(s.id).is_some_and(|r| s.page.is_none() ||
+                    (r.payload.is_some() && self.navigation.owns_world(r.ticket)))
                 || s.page
                     .as_ref()
-                    .is_some_and(|p| p.since.elapsed() > Duration::from_secs(12))
+                    .is_some_and(|p| p.since.elapsed() > Duration::from_secs(12) && (kept>=spare || !worker_fits))
             {
                 if let Some(page) = s.page.take() {
+                    tracing::debug!(target:"sop_native::scatter",ticket=?page.ticket,clear,room,
+                        public=?self.cache.resident(s.id).map(|r|r.readiness), "private retirement");
                     self.navigation.retire(page.ticket);
                 }
                 *slot = None;
                 self.last_demand = None;
             } else {
                 room -= 1;
+                kept += 1;
             }
         }
+    }
+    pub(super) fn can_dispatch_private(&self, ticket: Ticket, bytes: usize) -> bool {
+        !self.placement.failed
+            && self.placement.candidates.contains(&Some(ticket.tile))
+            && self.placement.slots.iter().any(Option::is_none)
+            && self.placement.slot(ticket.tile).is_none()
+            && self.cache.residents().count() + self.placement.slots.iter().flatten().count()
+                <= self.cache.tile_limit()
+            && !self.memory.pressure()
+            && self.parking_wire_priority().is_none()
+            && self.map_scope.is_some()
+            && self.sources.is_some()
+            && self.bin_catalogue.is_some()
+            && bytes >= WorkerBudget::SourceSupport.bytes()
     }
     pub(super) fn dispatch_placement(
         &mut self,
         physics: &crate::native_physics_main::State,
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
-        external: usize,
-    ) {
-        let Some(bounds) = self.placement.target else {
-            return;
-        };
-        if self.placement.failed
-            || !self.physics_jobs.is_empty()
-            || self.upgrades.active()
-            || self.r1_worker_lent()
-            || self.worker_pool.optional_jobs() != 0
-        {
-            return;
-        }
-        let Some(id) = self
-            .placement
-            .slots
-            .iter()
-            .flatten()
-            .find(|s| s.page.is_none())
-            .map(|s| s.id)
-        else {
-            return;
-        };
-        if self.cache.resident(id).is_some()
-            || self.memory.pressure()
-            || physics.capture_required(id)
-            || self.constructor_source_bounds() != Some(bounds)
-            || self.parking_wire_priority().is_some()
-        {
-            self.fallback_placement();
-            return;
-        }
-        let (Some(map), Some(sources), Some(catalogue)) = (
-            self.map_scope.clone(),
-            self.sources.clone(),
-            self.bin_catalogue.clone(),
-        ) else {
-            self.fallback_placement();
-            return;
-        };
-        let needed = WorkerBudget::SourceSupport.bytes();
-        let Some(mut loan) = self
-            .take_r1_worker()
-            .or_else(|| self.cache.reserve_temporary_cpu(needed))
-        else {
-            self.fallback_placement();
-            return;
-        };
-        if loan.shrink_to(needed).is_err() {
-            self.fallback_placement();
-            return;
-        }
-        let Some(job) = self.cache.claim_preparation(id, external) else {
-            drop(loan);
-            self.fallback_placement();
-            return;
-        };
+        bounds: Bounds,
+        job: Preparation,
+        mut loan: TemporaryCpu,
+        prior: Option<tokio::task::JoinHandle<()>>,
+    ) -> tokio::task::JoinHandle<()> {
         let ticket = job.ticket();
+        let id = ticket.tile;
+        let map = self.map_scope.clone().expect("checked placement map");
+        let sources = self.sources.clone().expect("checked placement sources");
+        let catalogue = self
+            .bin_catalogue
+            .clone()
+            .expect("checked placement catalogue");
+        loan.shrink_to(WorkerBudget::SourceSupport.bytes())
+            .expect("funded placement");
+        assert!(self.placement.queue(id));
         let cancel = Arc::new(AtomicBool::new(false));
         self.physics_jobs.insert(ticket, cancel.clone());
         let index = self.index.clone();
@@ -225,14 +212,17 @@ impl Streaming {
                 begin,
                 result.as_ref().ok().and_then(|s| s.0.retained_bytes().ok()),
             );
-            let _ = proxy.send_event(Event::PrivatePlacement(Box::new(Finished {
+            let done = Box::new(Finished {
                 job,
                 bounds,
                 result,
                 permit,
                 map,
-            })));
-        });
+            });
+            let _ = proxy.send_event(Event::PrivatePlacement(
+                worker_pool::in_ticket_order(done, prior).await,
+            ));
+        })
     }
     pub(crate) fn finish_placement(
         &mut self,
@@ -307,6 +297,24 @@ impl Streaming {
         }
         self.restore_r1_worker();
     }
+    #[cfg(feature = "rapier-physics")]
+    pub(super) fn refresh_private_pages(
+        &mut self,
+        physics: Option<&crate::native_physics_main::State>,
+    ) {
+        if self.private_search_active()
+            && self.placement.slots.iter().flatten().any(|slot| {
+                slot.page.as_ref().is_some_and(|page| {
+                    !physics.is_some_and(|p| {
+                        !p.capture_required(slot.id)
+                            && p.refresh_private_fences(slot.id, &page.support).is_ok()
+                    })
+                })
+            })
+        {
+            self.fallback_placement();
+        }
+    }
     pub(super) fn placement_candidate(
         &self,
         id: TileId,
@@ -332,7 +340,10 @@ impl Streaming {
             && self.signs_requested
             && self.mapped_fences_request == sop_world::mapped_fences::Request::Requested
             && self.source.inner.dynamic_country().is_none()
-            && self.cache.resident(id).is_none()
+            && self
+                .cache
+                .resident(id)
+                .is_none_or(|r| r.readiness == Readiness::Queued && r.cpu_rejection.is_none())
             && self.sources.as_ref().is_some_and(|s| {
                 s.landmark_entries(id)
                     .is_ok_and(|mut it| it.next().is_none())
@@ -349,34 +360,122 @@ pub(crate) struct Search<'a>(pub &'a Streaming);
 impl Search<'_> {
     fn private(&self, id: TileId) -> Option<&World> {
         let stream = self.0;
-        if stream.cache.resident(id).is_some() {
+        if stream
+            .cache
+            .resident(id)
+            .is_some_and(|r| r.payload.is_some())
+        {
             return None;
         }
         Some(&self.0.placement.slot(id)?.page.as_ref()?.support.world)
     }
+    fn page_at(&self, x: f64, y: f64) -> Option<&Page> {
+        let id = self.0.coverage.at([x, y])?;
+        if self
+            .0
+            .cache
+            .resident(id)
+            .is_some_and(|r| r.payload.is_some())
+        {
+            return None;
+        }
+        self.0.placement.slot(id)?.page.as_deref()
+    }
     pub fn ready_for(&self, bounds: Bounds) -> bool {
         let s = self.0;
-        s.placement.target == Some(bounds)
-            && s.coverage.source_support(bounds).is_ok_and(|mut ids| {
-                ids.all(|id| {
-                    self.private(id).is_some()
-                        || (s.cache.resident(id).is_some_and(|r| r.payload.is_some())
-                            && s.landmark_tile_ready(id))
-                })
-            })
+        // A later relocation may hit a page from a previous cursor without
+        // ever producing a new pending request. Yielding here splits a scatter
+        // pass and interleaves its random stream with unrelated simulation.
+        s.coverage.source_support(bounds).is_ok_and(|mut ids| {
+            let mut used = false;
+            ids.all(|id| {
+                if self.private(id).is_some() {
+                    used = true;
+                    true
+                } else {
+                    s.cache.resident(id).is_some_and(|r| r.payload.is_some())
+                        && s.landmark_tile_ready(id)
+                }
+            }) && used
+        })
     }
 }
-// Only NativeEnvironment's placement queries may consult private data.
-// All support tracking, pictures and body admission use the original Ground.
+// The crowd may track logical floors here. Never use this view to admit bodies,
+// standing collision, the player or visual tiles.
 impl Ground for Search<'_> {
     fn height(&self, x: f64, y: f64) -> f64 {
-        self.0.height(x, y)
+        self.page_at(x, y)
+            .map_or_else(|| self.0.height(x, y), |p| p.support.world.ground(x, y))
     }
     fn solid(&self, x: f64, y: f64) -> bool {
         self.0.solid(x, y)
     }
     fn ready(&self, x: f64, y: f64) -> bool {
-        self.0.ready(x, y)
+        self.page_at(x, y).is_some() || self.0.ready(x, y)
+    }
+    fn ready_region(&self, bounds: Bounds) -> bool {
+        self.0.ready_region(bounds)
+    }
+    fn revision(&self, x: f64, y: f64) -> u64 {
+        self.page_at(x, y)
+            .map_or_else(|| self.0.revision(x, y), |p| p.ticket.generation)
+    }
+    fn base_cell(&self, x: f64, y: f64) -> u8 {
+        let Some(p) = self.page_at(x, y) else {
+            return self.0.base_cell(x, y);
+        };
+        let w = &p.support.world;
+        w.placement_raw(x, y, self.0.street_furniture(p.ticket.tile, w, x, y))
+    }
+    fn has_levels(&self, x: f64, y: f64) -> bool {
+        self.page_at(x, y).map_or_else(
+            || self.0.has_levels(x, y),
+            |p| p.support.world.has_levels(x, y),
+        )
+    }
+    fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
+        if let Some(p) = self.page_at(x, y) {
+            p.support.world.each_level(x, y, visit)
+        } else {
+            self.0.each_level(x, y, visit)
+        }
+    }
+    fn raw_level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        self.page_at(x, y).map_or_else(
+            || self.0.raw_level_height(x, y, level),
+            |p| p.support.world.raw_level_height(x, y, level),
+        )
+    }
+    fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        if level == sop_core::support::ROOFTOP {
+            let Some(home) = self.0.coverage.at([x, y]) else {
+                return f64::NEG_INFINITY;
+            };
+            if !self.ready(x, y) {
+                return f64::NEG_INFINITY;
+            }
+            let mut top = f64::NEG_INFINITY;
+            for i in home.0.saturating_sub(1)..=home.0.saturating_add(1) {
+                for j in home.1.saturating_sub(1)..=home.1.saturating_add(1) {
+                    let id = TileId(i, j);
+                    if let Some(w) = self.private(id).or_else(|| {
+                        self.0
+                            .cache
+                            .resident(id)?
+                            .payload
+                            .as_ref()
+                            .map(|t| t.world.as_ref())
+                    }) {
+                        top = top.max(w.rooftop_owned(x, y));
+                    }
+                }
+            }
+            return top;
+        }
+        self.page_at(x, y).map_or_else(
+            || self.0.level_height(x, y, level),
+            |p| p.support.world.level_height(x, y, level),
+        )
     }
     fn placement_cell(&self, x: f64, y: f64) -> Option<u8> {
         let Some(id) = self.0.coverage.at([x, y]) else {
