@@ -425,11 +425,12 @@ impl Cohort {
             // Native follows actual main.ts Crowd -> Inspector -> CarPool.
             ensure!(people_slots.len() >= people.len(), "civilian selection capacity");
             for (p, slot) in people.iter().zip(people_slots.iter_mut()) {
-                let row = slot.get_or_insert(Slot { id:p.id, close:false, look:None });
+                let row = slot.get_or_insert(Slot::new(p.id));
                 if row.id != p.id {
-                    *row = Slot { id:p.id, close:false, look:None };
+                    *row = Slot::new(p.id);
                 }
                 row.close = false;
+                row.fallback = None;
                 if !on { continue; }
                 let distance =
                     (p.transform.origin[0] - eye[0]).hypot(p.transform.origin[1] + eye[2]);

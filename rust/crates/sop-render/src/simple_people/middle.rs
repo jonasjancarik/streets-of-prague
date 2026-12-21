@@ -35,8 +35,11 @@ struct Cone {
 }
 impl Cone {
     fn distance(&self, frame: &[[f32; 4]; 4]) -> Option<f64> {
-        let x = f64::from(frame[3][0]) - self.eye[0];
-        let z = f64::from(frame[3][2]) - self.eye[1];
+        self.distance_xz(frame[3][0], frame[3][2])
+    }
+    fn distance_xz(&self, x: f32, z: f32) -> Option<f64> {
+        let x = f64::from(x) - self.eye[0];
+        let z = f64::from(z) - self.eye[1];
         let d = x * x + z * z;
         let [fx, fz] = self.forward;
         let ahead = x * fx + z * fz;
@@ -72,6 +75,10 @@ impl Default for Selection {
     }
 }
 impl Selection {
+    /// Same f32 coordinates as the root matrix the offer would consume.
+    pub fn may_offer(&self, [east, north, _]: [f64; 3]) -> bool {
+        self.cone.is_some_and(|c| c.distance_xz(east as f32, -north as f32).is_some())
+    }
     pub const BYTES: usize = MAX * size_of::<Offer>();
     pub fn retained_bytes(&self) -> usize {
         self.rows.capacity() * size_of::<Offer>()

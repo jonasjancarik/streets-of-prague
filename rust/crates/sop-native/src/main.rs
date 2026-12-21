@@ -8071,8 +8071,10 @@ impl App {
                     .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
             },
         )?;
+        let shadows=self.sun_shadow_frame()?;
         Self::render_city_people(
             self.gpu.as_deref_mut(),
+            self.camera, &shadows,
             self.crowd_visuals.as_ref(),
             self.cycle_visuals.as_mut(),
             self.people_visuals.as_ref(),self.police.inspector.as_ref(),
@@ -8145,7 +8147,7 @@ impl App {
             let packet=self.street_vegetation_packet(packet)?;
             let packet=self.static_tram_packet(packet)?;let packet=self.water_packet(packet)?;
             let packet=self.weather_packet(packet,extent)?;
-            let packet=self.sun_shadow_packet(packet,extent)?;
+            let packet=shadows.apply(packet)?;
             // The Source canvas capture is the post-processed picture.
             let packet=self.post_packet_for(packet,extent,Some(target))?;
             let packet=self.mirror_packet_for(packet,extent,Some(target))?;
@@ -11619,6 +11621,8 @@ impl App {
     )]
     fn render_city_people(
         gpu: Option<&mut Gpu>,
+        camera: Option<sop_core::Camera>,
+        shadows: &native_sun_shadows::Frame,
         civilian: Option<&native_crowd_view::CivilianView>,
         cycles: Option<&mut native_cycle_view::CycleView>,
         people: Option<&native_people_view::PeopleView>,
@@ -11643,6 +11647,11 @@ impl App {
         anyhow::ensure!(cycles.is_some() || inspector.is_none_or(|i|i.id().is_none()),"actual inspector cohort unavailable");
         if let Some(view) = cycles {
             let mvp = mvp.context("cycle model absent")?;
+            let visibility=match camera {
+                Some(camera)=>shadows.visibility(gpu,camera)?,
+                None=>None,
+            };
+            view.prepare_civilians(&mvp.avatar,visibility.as_ref())?;
             let cycle = bodies.and_then(|b| b.cycle);
             let rider_life_size = bodies.is_some_and(|b| b.detailed_view);
             let mut cycle_packet = cycle.map(|c| c.cycle_instance_with_policy(street, rider_life_size, night)).transpose()?;
@@ -14378,6 +14387,7 @@ impl ApplicationHandler<Event> for App {
                 if let Some(m)=&mut measure {m.render();}
                 let mut picture_phase = self.profiler.clock();
                 let photo_life_size=self.render_life_size();
+                let mut shadows=native_sun_shadows::Frame::default();
                 if !self.manual_quality_pending(){
                 let dimensions = self
                     .gpu
@@ -14423,8 +14433,15 @@ impl ApplicationHandler<Event> for App {
                 sample.city_picture_ms = elapsed(picture_phase);
                 picture_phase = self.profiler.clock();
                 let _paint_people=stream_phase("paint_people");
+                if self.options.source_lighting {
+                    shadows=match self.sun_shadow_frame() {
+                        Ok(s)=>s,
+                        Err(error)=>{self.fail(event_loop,format!("sun shadow frame: {error:#}"));return;}
+                    };
+                }
                 if let Err(error) = Self::render_city_people(
                     self.gpu.as_deref_mut(),
+                    self.camera, &shadows,
                     self.crowd_visuals.as_ref(),
                     self.cycle_visuals.as_mut(),
                     self.people_visuals.as_ref(),self.police.inspector.as_ref(),
@@ -14478,7 +14495,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.options.clutter.unwrap_or(self.graphics_settings.inputs().clutter),self.render_models())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.sun_shadow_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
+                    match packet.and_then(|packet|self.cutaway_packet(packet)).map(|packet|packet.with_building_view(self.graphics_settings.ground(),self.graphics_settings.inputs().roofs,self.options.clutter.unwrap_or(self.graphics_settings.inputs().clutter),self.render_models())).and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.charles_arches_packet(packet)).and_then(|packet|self.charles_statues_packet(packet)).and_then(|packet|self.charles_stone_packet(packet)).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.road_signs_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.street_vegetation_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|shadows.apply(packet)).and_then(|packet|self.post_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.mirror_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)).and_then(|packet|self.river_packet(packet,self.gpu.as_ref().unwrap().render_extent()?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));

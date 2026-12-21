@@ -220,6 +220,17 @@ struct Slot {
     id: CityActorId,
     close: bool,
     look: Option<(SourceLook, AvatarLook)>,
+    #[cfg(not(target_arch="wasm32"))]
+    fallback: Option<simple_people::Coverage>,
+}
+impl Slot {
+    fn new(id: CityActorId) -> Self {
+        Self {
+            id, close: false, look: None,
+            #[cfg(not(target_arch="wasm32"))]
+            fallback: None,
+        }
+    }
 }
 #[derive(Clone, Copy)]
 struct Selected {
@@ -304,6 +315,10 @@ pub struct CycleView {
     frames: Vec<CycleInstance>,
     simple: Vec<simple_people::Instance>,
     #[cfg(not(target_arch="wasm32"))]
+    deferred: Option<usize>,
+    #[cfg(not(target_arch="wasm32"))]
+    shadow_only: usize,
+    #[cfg(not(target_arch="wasm32"))]
     pub(crate) middle:simple_people::middle::Selection,
     bags: Vec<ground_bags::Instance>,
     worn: Vec<ground_bags::Worn>,
@@ -356,7 +371,7 @@ impl CycleView {
         #[cfg(not(target_arch="wasm32"))]
         if let Some(n)=&mut self.natural{n.reset(&self.detailed.prepared)?;}
         #[cfg(not(target_arch="wasm32"))]
-        self.middle.reset();
+        {self.middle.reset(); self.deferred=None; self.shadow_only=0;}
         self.mounted.iter_mut().for_each(|p|*p=None);self.mounted_packets.clear();self.gameplay_elapsed=None;
         self.slot_indices.clear();self.free_slots.clear();self.free_slots.extend((0..self.cycle_limit).rev());self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.worn.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();self.player_picture=None;Ok(())
     }
@@ -487,6 +502,10 @@ impl CycleView {
             // Genuine NPC/ejected cohort plus one separately owned SELF slot.
             simple: Vec::with_capacity(cohort + 2),
             #[cfg(not(target_arch="wasm32"))]
+            deferred: None,
+            #[cfg(not(target_arch="wasm32"))]
+            shadow_only: 0,
+            #[cfg(not(target_arch="wasm32"))]
             middle:Default::default(),
             bags: Vec::with_capacity(128),
             worn:Vec::with_capacity(DETAILED_RIDERS),
@@ -531,17 +550,9 @@ impl CycleView {
             ensure!(self.slot_indices.len()<self.cycle_limit,"native cycle active memberships");
             self.slot_indices.insert(p.id,i);i
         };
-        let entry = self.slots[index].get_or_insert(Slot {
-            id: p.id,
-            close: false,
-            look: None,
-        });
+        let entry = self.slots[index].get_or_insert(Slot::new(p.id));
         if entry.id != p.id {
-            *entry = Slot {
-                id: p.id,
-                close: false,
-                look: None,
-            };
+            *entry = Slot::new(p.id);
         }
         let reach = input.car_reach * if entry.close { 1.15 } else { 1. };
         let distance = (p.x - input.camera.eye[0]).powi(2) + (p.y + input.camera.eye[2]).powi(2);
@@ -784,8 +795,12 @@ impl CycleView {
         );
         ensure!(dt.is_finite() && dt >= 0., "invalid native cycle visual dt");
         let input = self.input.context("plan actual cycle view before update")?;
+        #[cfg(not(target_arch="wasm32"))]
+        let mut exiting = false;
         let people = people.into_iter().filter_map(|mut p| {
-            if let Some((choice,_))=driver(&p) {
+            if let Some((choice,_seat))=driver(&p) {
+                #[cfg(not(target_arch="wasm32"))]
+                { exiting |= _seat.is_some(); }
                 p.appearance.choice=choice;
             }
             (self.include_ambient || !p.is_ambient()).then_some(p)
@@ -947,25 +962,44 @@ impl CycleView {
                 });
             }
         }
+        // A door can move the figure independently of its walking root. Keep
+        // the complete original stream while a seat placement is in flight.
+        #[cfg(not(target_arch="wasm32"))]
+        {
+            self.deferred=(self.include_ambient && self.natural.is_some()
+                && self.ready.basic() && !exiting).then_some(self.simple.len());
+            self.shadow_only=0;
+        }
+        #[cfg(not(target_arch="wasm32"))]
+        let mut pending_people=0;
         for n in 0..self.people.len() {
             let p = self.people[n];
-            let departing = driver(&p);
-            let seat = departing.and_then(|(_, seat)| seat);
             if !self.ready.basic() {
                 continue;
             }
-            let slot = self.people_slots[n].get_or_insert(Slot {
-                id: p.id,
-                close: false,
-                look: None,
-            });
+            let slot = self.people_slots[n].get_or_insert(Slot::new(p.id));
             if slot.id != p.id {
-                *slot = Slot {
-                    id: p.id,
-                    close: false,
-                    look: None,
-                };
+                *slot = Slot::new(p.id);
             }
+            #[cfg(not(target_arch="wasm32"))]
+            if self.deferred.is_some() && !slot.close {
+                // Preserve the full middle-distance selection, including its
+                // previous-frame cone and nearest-offer count. An accepted
+                // member never needs a second FigureKit action sample.
+                if input.street && input.avatar_budget >= 12
+                    && self.middle.may_offer(p.transform.origin) && !umbrella(&p)? {
+                    let look = source_look(&mut slot.look, p.appearance.look)?;
+                    if self.middle.offer(p.transform.render_matrix(),p.appearance.choice,
+                        p.appearance.person,p.animation,driver(&p).is_none().then_some(look)) {
+                        continue;
+                    }
+                }
+                slot.fallback=Some(simple_people::Coverage::Hidden);
+                pending_people += 1;
+                continue;
+            }
+            let departing = driver(&p);
+            let seat = departing.and_then(|(_, seat)| seat);
             let look = source_look(&mut slot.look, p.appearance.look)?;
             #[cfg(not(target_arch="wasm32"))]
             if let Some(n)=&mut self.natural{
@@ -1105,6 +1139,8 @@ impl CycleView {
         let natural_people=self.natural.as_ref().map_or(0,|n|n.people_selected());
         #[cfg(target_arch="wasm32")]
         let natural_people=0;
+        #[cfg(target_arch="wasm32")]
+        let pending_people=0;
         self.status = Status {
             frames: self.frames.len(),
             fitted: self
@@ -1112,7 +1148,7 @@ impl CycleView {
                 .iter()
                 .filter(|f| f.key.detail == Detail::Fitted)
                 .count(),
-            simple_riders: self.simple.len(),
+            simple_riders: self.simple.len()+pending_people,
             detailed_riders: usize::from(detailed)+self.mounted_packets.len()-natural_people,
             detailed_people:natural_people,
             #[cfg(not(target_arch="wasm32"))]
@@ -1163,6 +1199,50 @@ impl CycleView {
                 packet: &self.detailed.packet,
             })
     }
+    /// Re-evaluate the *accepted* roster for this picture, including captures,
+    /// turns and held simulation steps. No mutable city owner is consulted.
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn prepare_civilians(
+        &mut self, model: &Model, visibility: Option<&simple_people::Visibility>,
+    ) -> Result<()> {
+        self.prepare_civilians_by(model, |at| {
+            visibility.map_or(simple_people::Coverage::Visible, |view| view.classify(at))
+        })
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    fn prepare_civilians_by(
+        &mut self, model: &Model, mut classify: impl FnMut([f64; 3]) -> simple_people::Coverage,
+    ) -> Result<()> {
+        use simple_people::Coverage;
+        let Some(start)=self.deferred else {return Ok(());};
+        // A fresh simulation picture cleared the suffix. A repeated picture
+        // (including a capture) can keep its sampled poses if the new camera
+        // and shadow views still select exactly the same ordered rows.
+        let (mut changed, mut count, mut shadows)=(false, 0, 0);
+        for (p, slot) in self.people.iter().zip(&mut self.people_slots) {
+            let Some(slot)=slot.as_mut().filter(|s| s.fallback.is_some()) else {continue;};
+            let coverage=classify(p.transform.origin);
+            changed |= slot.fallback != Some(coverage);
+            slot.fallback=Some(coverage);
+            count += usize::from(coverage != Coverage::Hidden);
+            shadows += usize::from(coverage == Coverage::ShadowOnly);
+        }
+        if !changed && self.simple.len()==start+count && self.shadow_only==shadows {return Ok(());}
+        self.simple.truncate(start);
+        self.shadow_only=shadows;
+        for coverage in [Coverage::Visible, Coverage::ShadowOnly] {
+            if coverage==Coverage::ShadowOnly && shadows==0 {break;}
+            for (p, slot) in self.people.iter().zip(&mut self.people_slots) {
+                let Some(slot)=slot.as_mut().filter(|s| s.fallback==Some(coverage))
+                    else {continue;};
+                let look=source_look(&mut slot.look,p.appearance.look)?;
+                self.simple.push(crate::native_people_view::source_person(
+                    model,*p,look,self.figure_size as f32)?);
+            }
+        }
+        debug_assert!(self.simple.len()<=self.status.simple_riders);
+        Ok(())
+    }
     /// Writes only body/simple/bag banks. Main aggregates `instance()` with the
     /// walking CivilianView packet ONCE, never overwriting either cohort.
     pub fn render(&self, r: &mut Renderer, model: &Model) -> Result<()> {
@@ -1172,7 +1252,11 @@ impl CycleView {
             ensure!(self.frames.is_empty(), "cycle body GPU readiness lost");
         }
         if r.simple_people_ready() {
+            #[cfg(target_arch="wasm32")]
             r.update_simple_people(model, &self.simple)?;
+            #[cfg(not(target_arch="wasm32"))]
+            r.update_visible_simple_people(model, &self.simple,
+                self.simple.len()-self.shadow_only, self.status.simple_riders.max(self.simple.len()))?;
             #[cfg(not(target_arch="wasm32"))]
             r.update_street_crowd(&self.middle)?;
         } else {
@@ -1208,10 +1292,27 @@ impl CycleView {
         result
     }
     fn render_player_and_inspector(&mut self,r:&mut Renderer,model:&Model,cycle:Option<CycleInstance>,simple:Option<simple_people::Instance>,inspector:Option<simple_people::Instance>)->Result<()>{
+        #[cfg(not(target_arch="wasm32"))]
+        if self.deferred.is_some() {
+            for id in cycle.map(|p|p.id).into_iter().chain(inspector.map(|p|p.id)) {
+                ensure!(self.crowd_ids.binary_search(&id.encoded()).is_err(),
+                    "SELF or inspector duplicates a retained civilian");
+            }
+        }
         if let Some(i)=inspector{ensure!(self.simple.len()+usize::from(simple.is_some())<self.cohort_limit+2&&self.simple.iter().all(|p|p.id!=i.id)&&simple.is_none_or(|p|p.id!=i.id),"actual inspector aggregate identity/capacity");}
+        #[cfg(not(target_arch="wasm32"))]
+        let (tail, extra)=(self.simple.len()-self.shadow_only,usize::from(simple.is_some())+usize::from(inspector.is_some()));
         self.push_player(cycle, simple)?;
         if let Some(i)=inspector{self.simple.push(i);}
+        #[cfg(not(target_arch="wasm32"))]
+        if extra != 0 && self.shadow_only != 0 {self.simple[tail..].rotate_right(extra);}
+        #[cfg(not(target_arch="wasm32"))]
+        {self.status.simple_riders += extra;}
         let result = self.render(r, model);
+        #[cfg(not(target_arch="wasm32"))]
+        {self.status.simple_riders -= extra;}
+        #[cfg(not(target_arch="wasm32"))]
+        if extra != 0 && self.shadow_only != 0 {self.simple[tail..].rotate_left(extra);}
         if inspector.is_some(){self.simple.pop();}
         self.pop_player(cycle.is_some(), simple.is_some());
         result

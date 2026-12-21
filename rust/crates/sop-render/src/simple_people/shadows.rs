@@ -97,10 +97,11 @@ impl Proxy {
         p.set_bind_group(1, &people.bind, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-        p.draw_indexed(0..24, 0, 0..people.frame.status.visible as u32);
+        let casters = people.frame.packed.len() as u64;
+        p.draw_indexed(0..24, 0, 0..casters as u32);
         stats.actor_draws += 1;
         stats.simple_person_draws += 1;
-        stats.simple_person_instances += people.frame.status.visible as u64;
-        stats.triangles += 8 * people.frame.status.visible as u64;
+        stats.simple_person_instances += casters;
+        stats.triangles += 8 * casters;
     }
 }

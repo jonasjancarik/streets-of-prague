@@ -194,6 +194,12 @@ pub struct DrawStats {
     pub cycle_crank_instances: u64,
     pub simple_person_draws: u64,
     pub simple_person_instances: u64,
+    #[cfg(not(target_arch="wasm32"))]
+    pub figure_candidates: u64,
+    #[cfg(not(target_arch="wasm32"))]
+    pub figure_visible: u64,
+    #[cfg(not(target_arch="wasm32"))]
+    pub figure_packed: u64,
     pub ground_bag_draws: u64,
     pub ground_bag_instances: u64,
     pub carried_bag_draws: u64,
