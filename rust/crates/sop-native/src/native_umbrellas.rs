@@ -66,6 +66,12 @@ impl crate::App {
             &mut|id|{
                 if let Some(view)=&self.cycle_visuals&&let Some(revision)=crowd.contact_revision(id)&&let Some(hand)=view.natural_umbrella_hand(id,revision)?{return Ok(Some(hand));}
                 self.crowd_visuals.as_ref().map(|r|r.umbrella_hand(id)).transpose().map(Option::flatten)
+            },
+            &|row,id,revision| {
+                if crowd.driver_picture(id, revision).is_some_and(|(_, seat)| seat.is_some()) {
+                    return None;
+                }
+                self.cycle_visuals.as_ref()?.pedestrian_picture(row,id,revision)
             });
         state.error = result.as_ref().err().map(|e| format!("{e:#}"));
         result

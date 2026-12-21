@@ -308,6 +308,7 @@ fn light_body(
     transform: sop_core::presentation::Transform,
     mount: Option<sop_world::models::headlights::Mount>,
     fitted: bool,
+    picture: Option<sop_core::presentation::Transform>,
 ) -> Result<()> {
     use sop_core::play::Ground;
     let Some(w) = env.world([car.x, car.y]) else {
@@ -340,9 +341,10 @@ fn light_body(
         state.pending();
         return Ok(());
     }
-    state.push(crate::native_vehicle_lights::Body::from_car(
+    let body = crate::native_vehicle_lights::Body::from_car(
         key, car, mode, ground, below, transform, mount, fitted,
-    )?)?;
+    )?;
+    state.push(picture.map_or(body, |pose| body.at_picture(pose)))?;
     Ok(())
 }
 impl App {
@@ -384,6 +386,7 @@ impl App {
         }
         // Source lightOpt.streetView follows the lens even with Custom models from above.
         let street = self.render_detail();
+        let player_picture = self.player_picture_pose();
         let peers=self.street_lamps.peer_view(self.scene_epoch,self.source_cutaway_picture().cut_option());
         let Some(source) = self.street_lamp_source.as_ref() else {
             return Ok(());
@@ -477,6 +480,7 @@ impl App {
                                 b.frame.actors[1].transform,
                                 Some(mount),
                                 true,
+                                player_picture.filter(|_| self.player_vehicle.city_id().is_none()),
                             )?;
                         } else {
                             lights.pending()
@@ -507,6 +511,7 @@ impl App {
                             cycle.frame,
                             None,
                             false,
+                            None,
                         )?;
                     } else {
                         lights.pending()
@@ -521,7 +526,7 @@ impl App {
                     if let (Some(pose), Some((fitted, mount))) = (transform, city_picture(id, c, class)?) {
                         light_body(&env, lights, Key::City(id), c, &self.game.car_support,
                             if self.game.driving { Mode::Driven } else { Mode::Loose },
-                            pose, mount.or_else(|| models.headlamp_body(c.body_key())), fitted)?;
+                            pose, mount.or_else(|| models.headlamp_body(c.body_key())), fitted, player_picture)?;
                     } else {
                         lights.pending()
                     }
@@ -560,6 +565,7 @@ impl App {
                         p.transform,
                         overridden.or_else(|| models.headlamp_body(c.body_key())),
                         fitted,
+                        self.traffic_picture_motion.picture(p, traffic),
                     )?;
                 } else {
                     lights.pending()
@@ -591,6 +597,7 @@ impl App {
                     p.transform,
                     None,
                     false,
+                    self.cycle_visuals.as_ref().and_then(|view| view.cycle_picture(p.id)),
                 )?;
             }
         }
@@ -615,6 +622,7 @@ impl App {
                     chase.transform,
                     mount.or_else(||models.headlamp_body(c.body_key())),
                     fitted,
+                    None,
                 )?;
             }
         }
@@ -629,7 +637,7 @@ impl App {
                 }
                 light_body(&env, lights, Key::City(v.id()), c, &v.support,
                     if rig.driven() { Mode::Driven } else { Mode::Loose },
-                    rig.transform, Some(medical.assets().body.headlamp()), false)?;
+                    rig.transform, Some(medical.assets().body.headlamp()), false, None)?;
             }
         }
         if let Some(fire)=self.fire.owner.as_ref(){
@@ -637,7 +645,7 @@ impl App {
                 if !near(c)||!peers.vehicle(v){continue;}
                 if !gpu.renderer.fire_engine_light_picture(v.id())?{lights.pending();continue;}
                 light_body(&env,lights,Key::City(v.id()),c,&v.support,
-                    if rig.driven(){Mode::Driven}else{Mode::Loose},rig.transform,Some(fire.assets().body.headlamp()),false)?;
+                    if rig.driven(){Mode::Driven}else{Mode::Loose},rig.transform,Some(fire.assets().body.headlamp()),false,None)?;
             }
         }
         let on = self

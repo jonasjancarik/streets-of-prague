@@ -509,6 +509,21 @@ impl<G: Ground> Blocked for NativeBlocking<'_, G> {
         })
     }
 }
+/// Keep the accepted chase spring and its yaw. Move the lens by just the
+/// presented root offset and clear the final sight line at the new centre.
+pub(crate) fn picture_camera(mut camera: Camera, game: &Game, world: &impl Ground,
+    centre: [f64; 2], delta: [f64; 2]) -> Option<Camera> {
+    if !world.ready(centre[0], centre[1]) { return None; }
+    let covered = game.driving && chase_support(world, centre, &game.car_support, 0.).1;
+    let mut blocker = NativeBlocking { ground: world, covered, centre, probes: 0 };
+    for p in [&mut camera.eye, &mut camera.target] {
+        p[0] += delta[0];
+        p[2] -= delta[1];
+    }
+    clamp_eye(&mut camera, centre, &mut blocker).ok()?;
+    Some(camera)
+}
+
 fn clamp_eye(
     camera: &mut Camera,
     actor: [f64; 2],

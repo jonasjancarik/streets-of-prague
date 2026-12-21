@@ -150,6 +150,13 @@ impl Selection {
         });
         true
     }
+    /// Replace the root immediately after an accepted offer. The distance,
+    /// cone, budget and next pass's nearest list use the current fixed pose.
+    pub fn set_last_frame(&mut self, frame: [[f32; 4]; 4]) {
+        if let Some(row) = self.rows.last_mut() && frame.iter().flatten().all(|v| v.is_finite()) {
+            row.frame = frame;
+        }
+    }
     pub fn finish(&mut self, camera: Camera, dt: f64, street: bool, budget: u8, reach: f64) {
         if !self.enabled || !street || budget < 12 {
             self.cone = None;
@@ -185,6 +192,23 @@ impl Selection {
     pub fn visible(&self) -> usize {
         self.rows.len()
     }
+}
+#[test]
+fn display_motion_preserves_accepted_middle_distance_and_order() {
+    let mut selection = Selection::default();
+    selection.bind(true, 1.);
+    selection.finish(Camera {
+        eye: [0., 1., 0.], target: [5., 1., 0.], up: [0., 1., 0.],
+        fov: 60., near: 0.1,
+    }, 0., true, 24, 36.);
+    let frame = |x| glam::Mat4::from_translation(glam::vec3(x, 0., 0.)).to_cols_array_2d();
+    assert!(selection.offer(frame(4.), 0, 7, AnimationState::default(), None));
+    let accepted = selection.nearest;
+    selection.set_last_frame(frame(3.75));
+    assert_eq!(selection.nearest, accepted);
+    assert_eq!(selection.offers, 1);
+    assert_eq!(selection.rows[0].person, 7);
+    assert_eq!(selection.rows[0].frame, frame(3.75));
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

@@ -527,6 +527,7 @@ impl Cohort {
         umbrella: bool,
         random: &mut sop_core::random::SessionRandom,
         driver: Option<(usize,Option<sop_world::models::avatar::AvatarSeat>)>,
+        display: Option<sop_core::presentation::Transform>,
     ) -> Result<AvatarDrawPacket> {
         let donors=self.donors.clone();
         let prepared=donors.as_ref().and_then(|d|d.source(p.appearance.choice)).unwrap_or(prepared);
@@ -591,10 +592,17 @@ impl Cohort {
             None,
             &mut || AvatarIdleDraw::new(random.draw()).expect("independent M013 visual draw"),
         )?;
+        // The controller measures speed from its previous target even on
+        // repeated draws. Keep that target authoritative and move only the
+        // unseated civilian's final packet (including its phone and hand).
+        let root = display.filter(|_| driver.is_none_or(|(_, seat)| seat.is_none()))
+            .map_or_else(|| slot.controller.state().root, |pose| {
+                pose.render_matrix_f64() * glam::DMat4::from_quat(sop_world::models::avatar::avatar_front())
+            });
         let packet = AvatarDrawPacket::new(
             &prepared.source,
             slot.controller.evaluator(),
-            slot.controller.state().root * glam::DMat4::from_scale(glam::DVec3::splat(size)),
+            root * glam::DMat4::from_scale(glam::DVec3::splat(size)),
             prepared.wardrobe.wear(if driver.is_some(){-1}else{slot.outfit})?,
             &prepared.phone,
             slot.controller.state().phone_visible,
@@ -988,7 +996,7 @@ mod tests {
             let i = person.appearance.choice;
             let source = &models.sources[i].source;
             let packet = cohort.packet(
-                &p, sop_world::models::avatar::source_outfit, person, camera, 1. / 60., 1., true, &mut rng, None,
+                &p, sop_world::models::avatar::source_outfit, person, camera, 1. / 60., 1., true, &mut rng, None, None,
             ).unwrap();
             let hand = cohort.hand(&p, person.id, person.revision).unwrap().unwrap();
             let node = source.rig.nodes.iter().position(|n| n.name == "Bip01_L_Hand").unwrap();
@@ -1003,7 +1011,7 @@ mod tests {
                 };
                 let expected = exit.place(person.transform.render_matrix_f64(),models.sources[i].clips.seated_hips).unwrap();
                 let exiting = cohort.packet(
-                    &p, sop_world::models::avatar::source_outfit, person, camera, 1./60., 1., false, &mut rng, Some((i,Some(exit))),
+                    &p, sop_world::models::avatar::source_outfit, person, camera, 1./60., 1., false, &mut rng, Some((i,Some(exit))), None,
                 ).unwrap();
                 let root=glam::Mat4::from_cols_array_2d(&exiting.uniform().body.model);
                 assert!(root.w_axis.truncate().distance(expected.w_axis.truncate().as_vec3()) < 1e-5);
@@ -1069,6 +1077,7 @@ mod tests {
                 false,
                 &mut random,
                 None,
+                None,
             )
             .unwrap();
         let phase = cohort.slots[0].controller.state().phase;
@@ -1084,11 +1093,26 @@ mod tests {
                 false,
                 &mut random,
                 None,
+                None,
             )
             .unwrap();
         assert_eq!(dry.uniform().body.model, paused.uniform().body.model);
         assert_eq!(cohort.slots[0].controller.state().phase, phase);
         assert_eq!(random.draws(), draws);
+        let actual = cohort.slots[0].controller.state().root;
+        let grip = cohort.hand(&p, person.id, person.revision).unwrap().unwrap();
+        let mut sample = person.transform;
+        sample.origin[0] += 0.125;
+        let picture = cohort.packet(
+            &p, sop_world::models::avatar::source_outfit, person, camera, 0., 1., false,
+            &mut random, None, Some(sample),
+        ).unwrap();
+        assert_eq!(cohort.slots[0].controller.state().root, actual);
+        assert_eq!(cohort.slots[0].controller.state().phase, phase);
+        assert_eq!(random.draws(), draws);
+        assert_eq!(picture.uniform().body.model[3][0], sample.origin[0] as f32);
+        let moved = cohort.hand(&p, person.id, person.revision).unwrap().unwrap();
+        assert!((moved[0] - grip[0] - 0.125).abs() < 1e-6);
         cohort
             .packet(
                 &p,
@@ -1099,6 +1123,7 @@ mod tests {
                 1.,
                 true,
                 &mut random,
+                None,
                 None,
             )
             .unwrap();

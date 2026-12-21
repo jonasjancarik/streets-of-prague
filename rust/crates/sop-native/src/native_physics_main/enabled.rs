@@ -1893,6 +1893,14 @@ impl State {
             .with_render_poses(f)
             .map_err(|e| anyhow::anyhow!("R1 render pose: {e:?}"))
     }
+    pub(crate) fn motion_remainder(&self) -> Option<f64> {
+        self.clock.motion_remainder()
+    }
+    pub(crate) fn presentation_midpoint(&self, epoch: u64, step: u64,
+        id: Option<sop_core::city_identity::CityActorId>) -> Option<[[f64;4];4]> {
+        if self.before.is_some() || !self.ready() || self.r2_consumer_wait.is_some() { return None; }
+        self.scene.as_deref()?.r2_midpoint(epoch, step, id)
+    }
     pub fn realtime_remainder_ms(&self) -> f64 {
         self.clock.remainder_s() * 1000.
     }

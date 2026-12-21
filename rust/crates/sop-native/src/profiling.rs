@@ -90,6 +90,8 @@ pub struct Frame {
     /// Wall time still available to the fixed clock after admission.
     #[serde(skip_serializing_if="Option::is_none")]
     pub physics_remainder_ms: Option<f64>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(crate) motion: Option<crate::native_presentation_motion::Trace>,
     // A held post-solve city continuation may have advanced Rapier while
     // the same world step is still awaiting its remaining Source consumers.
     #[serde(skip_serializing_if="Option::is_none")]

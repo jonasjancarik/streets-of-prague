@@ -39,6 +39,9 @@ const FIRST_SEED: u64 = 104729;
 #[cfg(not(target_arch="wasm32"))]
 #[path="native_cycle_view/natural.rs"]
 mod natural;
+#[cfg(not(target_arch="wasm32"))]
+#[path="native_cycle_view/motion.rs"]
+mod motion;
 pub type RoleVisit<'a>=dyn FnMut(bool,&mut dyn FnMut(sop_core::presentation::avatar_claims::Offer))->Result<()>+'a;
 /// Borrowed scripted-observer metrics from the same natural_status producer.
 /// This view carries no owners, buffers, mutation or diagnostic allocation.
@@ -320,6 +323,8 @@ pub struct CycleView {
     shadow_only: usize,
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) middle:simple_people::middle::Selection,
+    #[cfg(not(target_arch="wasm32"))]
+    motion: motion::Motion,
     bags: Vec<ground_bags::Instance>,
     worn: Vec<ground_bags::Worn>,
     detailed: Detailed,
@@ -371,7 +376,7 @@ impl CycleView {
         #[cfg(not(target_arch="wasm32"))]
         if let Some(n)=&mut self.natural{n.reset(&self.detailed.prepared)?;}
         #[cfg(not(target_arch="wasm32"))]
-        {self.middle.reset(); self.deferred=None; self.shadow_only=0;}
+        {self.middle.reset(); self.deferred=None; self.shadow_only=0; self.motion.clear();}
         self.mounted.iter_mut().for_each(|p|*p=None);self.mounted_packets.clear();self.gameplay_elapsed=None;
         self.slot_indices.clear();self.free_slots.clear();self.free_slots.extend((0..self.cycle_limit).rev());self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.worn.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();self.player_picture=None;Ok(())
     }
@@ -409,7 +414,7 @@ impl CycleView {
     pub(crate) const fn source_population_fixed_bytes(cohort:usize)->usize{Self::population_bytes(cohort)+natural::Cohort::header_bytes()}
     pub const fn population_bytes(cohort: usize)->usize {
         #[cfg(not(target_arch="wasm32"))]
-        let middle=simple_people::middle::Selection::BYTES;
+        let middle=simple_people::middle::Selection::BYTES + motion::Motion::bytes(cohort - SIMPLE_RIDERS);
         #[cfg(target_arch="wasm32")]
         let middle=0;
         middle+size_of::<Self>() + MAX_CYCLES*size_of::<usize>() + 2048*(size_of::<(CityActorId,usize)>()+1)+32
@@ -507,6 +512,8 @@ impl CycleView {
             shadow_only: 0,
             #[cfg(not(target_arch="wasm32"))]
             middle:Default::default(),
+            #[cfg(not(target_arch="wasm32"))]
+            motion: motion::Motion::new(cohort - SIMPLE_RIDERS),
             bags: Vec::with_capacity(128),
             worn:Vec::with_capacity(DETAILED_RIDERS),
             mounted:(0..MAX_CYCLES).map(|_|None).collect(),
@@ -534,6 +541,38 @@ impl CycleView {
             cache_memory:None,
         })
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn motion_example(&self) -> Option<(u64, [f64; 2], [f64; 2])> {
+        use simple_people::Coverage;
+        let (row, (p, _)) = self.people.iter().zip(&self.people_slots).enumerate()
+            .filter(|(_, (p, slot))| !p.held && slot.as_ref().is_some_and(|s| {
+                s.id == p.id && (s.close || s.fallback == Some(Coverage::Visible))
+            }))
+            .min_by_key(|(_, (p, _))| p.id.encoded())?;
+        let [x, y, _] = p.transform.origin;
+        let [u, v, _] = self.motion.walker(row, p).unwrap_or(p.transform).origin;
+        Some((p.id.encoded(), [x, y], [u, v]))
+    }
+
+    /// Call immediately before planning this refresh, while both arrays still
+    /// hold the previous accepted picture's unmodified physical endpoints.
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn set_motion_sample(&mut self, sample: Option<(u32, u64, f64, u64)>) {
+        self.motion.begin(sample, self.input, &self.people, &self.poses);
+    }
+
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn pedestrian_picture(&self, row: usize, id: CityActorId, revision: sop_core::crowd::PoseRevision)
+        -> Option<sop_core::presentation::Transform> {
+        let p = self.people.get(row).filter(|p| p.id == id && p.revision == revision)?;
+        self.motion.walker(row, p)
+    }
+
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn cycle_picture(&self, id: CityActorId) -> Option<sop_core::presentation::Transform> {
+        self.motion.cycle_picture(id, &self.poses)
+    }
+
     /// Readonly SELF receipt (Source CarPool.matrixOf): the exact frame the
     /// last successful publication committed for this ID, only while that
     /// same renderer is current and its committed cycle ids still hold it.
@@ -873,14 +912,20 @@ impl CycleView {
             if !self.ready.basic() {
                 continue;
             }
-            let frame = p.transform.render_matrix_f64();
+            #[cfg(not(target_arch="wasm32"))]
+            let sampled = self.motion.cycle(n, &p);
+            #[cfg(not(target_arch="wasm32"))]
+            let picture = sampled.as_ref().unwrap_or(&p);
+            #[cfg(target_arch="wasm32")]
+            let picture = &p;
+            let frame = picture.transform.render_matrix_f64();
             let size = self.figure_size;
             let cranks = if selected.close && p.kind == Kind::Bike {
                 Some(
                     cycle::pedal_matrices(
                         frame,
-                        p.ride.map_or(0.25, |r| r.crank_phase()),
-                        size, if p.rider.is_some(){p.ride.map_or(0.,|r|r.foot_down)}else{0.},
+                        picture.ride.map_or(0.25, |r| r.crank_phase()),
+                        size, if p.rider.is_some(){picture.ride.map_or(0.,|r|r.foot_down)}else{0.},
                     )
                     .map_err(|e| anyhow::anyhow!("actual source crank: {e:?}"))?,
                 )
@@ -892,7 +937,7 @@ impl CycleView {
                 shared:p.share_system.and_then(|id|self.shared_systems.iter().position(|v|*v==Some(id)))
                     .map(|i|if i==0{sop_render::city_cycles::SharedBike::Slapeto}else{sop_render::city_cycles::SharedBike::Pedalek}),
                 stand:p.stand.filter(|_|selected.close && p.rider.is_none()),
-                wheels:p.wheels,
+                wheels:picture.wheels,
                 id: p.id,
                 key: selected.key,
                 frame: frame.as_mat4().to_cols_array_2d(),
@@ -909,9 +954,10 @@ impl CycleView {
             let Some(rider) = p.rider else {
                 continue;
             };
-            let ride = p
+            let current_ride = p
                 .ride
                 .context("native mounted rider lacks actual Core clock")?;
+            let ride = picture.ride.unwrap_or(current_ride);
             ensure!(ride.kind == p.kind, "native rider/body kind mismatch");
             let slot_index=*self.slot_indices.get(&p.id).context("native mounted full-ID index")?;
             let slot = self.slots[slot_index]
@@ -924,7 +970,7 @@ impl CycleView {
                 if state.as_ref().is_none_or(|m|m.id!=p.id||m.kind!=p.kind||Some(m.seed)!=rider.seed){
                     *state=Some(Mounted{id:p.id,seed:rider.seed.unwrap(),kind:p.kind,weights:Default::default()});
                 }
-                let state=state.as_mut().unwrap();state.weights.consume(ride.foot_down,dt)?;
+                let state=state.as_mut().unwrap();state.weights.consume(current_ride.foot_down,dt)?;
                 #[cfg(not(target_arch="wasm32"))]
                 let prepared=self.natural.as_ref().and_then(|n|n.donor_source((state.seed%14)as usize)).unwrap_or(&self.detailed.prepared);
                 #[cfg(target_arch="wasm32")]
@@ -991,6 +1037,9 @@ impl CycleView {
                     let look = source_look(&mut slot.look, p.appearance.look)?;
                     if self.middle.offer(p.transform.render_matrix(),p.appearance.choice,
                         p.appearance.person,p.animation,driver(&p).is_none().then_some(look)) {
+                        if let Some(sample) = self.motion.walker(n, &p) {
+                            self.middle.set_last_frame(sample.render_matrix());
+                        }
                         continue;
                     }
                 }
@@ -1002,18 +1051,24 @@ impl CycleView {
             let seat = departing.and_then(|(_, seat)| seat);
             let look = source_look(&mut slot.look, p.appearance.look)?;
             #[cfg(not(target_arch="wasm32"))]
+            let display = if seat.is_none() { self.motion.walker(n, &p) } else { None };
+            #[cfg(not(target_arch="wasm32"))]
             if let Some(n)=&mut self.natural{
                 // The final offer pass (including any controller-credit
                 // retry) recorded this exact row before packet extraction.
                 if slot.close {
-                    let packet=n.packet(&self.detailed.prepared,self.detailed.resolver,p,input.camera,dt,self.figure_size,umbrella(&p)?,&mut self.random,departing)?;
+                    let packet=n.packet(&self.detailed.prepared,self.detailed.resolver,p,input.camera,dt,self.figure_size,umbrella(&p)?,&mut self.random,departing,display)?;
                     ensure!(self.mounted_packets.len()<DETAILED_RIDERS,"same M013 natural/mounted packet bank");
                     self.mounted_packets.push((p.id,packet));
                 }else{
-                    let fallback=crate::native_people_view::source_person_at_door(model,p,look,self.figure_size as f32,seat)?;
+                    let mut fallback=crate::native_people_view::source_person_at_door(model,p,look,self.figure_size as f32,seat)?;
                     if seat.is_none() && input.street && input.avatar_budget>=12
                         && !umbrella(&p)? && self.middle.offer(fallback.frame,p.appearance.choice,p.appearance.person,
-                            p.animation,departing.is_none().then_some(look)) {continue;}
+                            p.animation,departing.is_none().then_some(look)) {
+                        if let Some(sample) = display { self.middle.set_last_frame(sample.render_matrix()); }
+                        continue;
+                    }
+                    if let Some(sample) = display { fallback.frame = sample.render_matrix(); }
                     ensure!(self.simple.len()<self.cohort_limit,"native same simple person fallback room");
                     self.simple.push(fallback);
                 }
@@ -1160,6 +1215,8 @@ impl CycleView {
             ejected_person: self.ejected_person,
             detailed_actor: self.instance().map(|p| p.id),
         };
+        #[cfg(not(target_arch="wasm32"))]
+        self.motion.published();
         Ok(())
     }
     /// Only actual consumed gameplay advances mounted presentation clocks.
@@ -1219,9 +1276,15 @@ impl CycleView {
         // (including a capture) can keep its sampled poses if the new camera
         // and shadow views still select exactly the same ordered rows.
         let (mut changed, mut count, mut shadows)=(false, 0, 0);
-        for (p, slot) in self.people.iter().zip(&mut self.people_slots) {
+        for (row, (p, slot)) in self.people.iter().zip(&mut self.people_slots).enumerate() {
             let Some(slot)=slot.as_mut().filter(|s| s.fallback.is_some()) else {continue;};
-            let coverage=classify(p.transform.origin);
+            let mut coverage=classify(p.transform.origin);
+            // Keep every original contributor. A sampled root crossing a
+            // frustum edge can also add a picture or shadow contribution.
+            if coverage != Coverage::Visible && let Some(sample) = self.motion.walker(row, p) {
+                let sampled = classify(sample.origin);
+                if sampled == Coverage::Visible || coverage == Coverage::Hidden { coverage = sampled; }
+            }
             changed |= slot.fallback != Some(coverage);
             slot.fallback=Some(coverage);
             count += usize::from(coverage != Coverage::Hidden);
@@ -1232,12 +1295,14 @@ impl CycleView {
         self.shadow_only=shadows;
         for coverage in [Coverage::Visible, Coverage::ShadowOnly] {
             if coverage==Coverage::ShadowOnly && shadows==0 {break;}
-            for (p, slot) in self.people.iter().zip(&mut self.people_slots) {
+            for (row, (p, slot)) in self.people.iter().zip(&mut self.people_slots).enumerate() {
                 let Some(slot)=slot.as_mut().filter(|s| s.fallback==Some(coverage))
                     else {continue;};
                 let look=source_look(&mut slot.look,p.appearance.look)?;
+                let mut picture = *p;
+                if let Some(sample) = self.motion.walker(row, p) { picture.transform = sample; }
                 self.simple.push(crate::native_people_view::source_person(
-                    model,*p,look,self.figure_size as f32)?);
+                    model,picture,look,self.figure_size as f32)?);
             }
         }
         debug_assert!(self.simple.len()<=self.status.simple_riders);
@@ -1395,7 +1460,7 @@ impl CycleView {
     /// owners. This is only this coordinator's bounded storage/controller.
     pub fn retained_bytes(&self) -> usize {
         #[cfg(not(target_arch="wasm32"))]
-        let middle=self.middle.retained_bytes();
+        let middle=self.middle.retained_bytes() + self.motion.retained_bytes();
         #[cfg(target_arch="wasm32")]
         let middle=0;
         middle+size_of::<Self>()

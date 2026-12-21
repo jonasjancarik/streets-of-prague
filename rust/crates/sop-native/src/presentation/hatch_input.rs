@@ -17,6 +17,15 @@ pub struct HatchInput {
     pub(super) external: Option<sop_core::driving::ExternalMotion>,
 }
 impl HatchInput {
+    #[cfg(windows)]
+    pub(crate) fn sample_wheels(&mut self, phase: [f64; 4], angles: [f64; 4], travel: [f64; 4], steer: f64) {
+        if let Some(e) = self.external.as_mut() {
+            e.wheel_rotation = phase;
+            e.wheel_steering = angles;
+            self.travel = travel;
+            self.steering = steer;
+        }
+    }
     pub fn with_source_paint(mut self, paint: Option<&str>) -> Result<Self> {
         self.source_paint = paint
             .map(|p| HatchAppearance::from_hex(p, self.lamps).map(|p| p.linear))

@@ -113,6 +113,8 @@ mod native_bridge;
 mod native_driver_impact;
 mod native_desktop;
 mod native_follow;
+mod native_presentation_motion;
+mod native_traffic_picture_motion;
 mod native_four_wheel_scene;
 mod native_bus_restore;
 mod native_startup_stock;
@@ -979,6 +981,7 @@ struct Cockpit {
     frame: native_vehicle_eye::Frame,
 }
 struct CityView<'a> {
+    motion: &'a mut native_traffic_picture_motion::History,
     peers: native_vehicle_lights::PeerView,
     held:bool,
     entry: Option<&'a mut native_traffic_take::Pending>,
@@ -1314,6 +1317,9 @@ struct App {
     /// Source CarPool.areaOf: each body's kind of area (reflections.ts).
     car_areas: native_car_environment_main::CarAreas,
     original_hatch_pose: Option<(u32, sop_core::presentation::Transform)>,
+    presentation_motion: native_presentation_motion::History,
+    motion_sample: Option<native_presentation_motion::Sample>,
+    traffic_picture_motion: native_traffic_picture_motion::History,
     city_ids: Option<sop_core::city_identity::CityIds>,
     near_traffic_source: Option<Arc<sop_world::models::near_traffic::PreparedNearTraffic>>,
     near_traffic_error: Option<String>,
@@ -7932,7 +7938,7 @@ impl App {
                 scratch.push(sop_render::near_city_cars::Instance {
                     id: p.id,
                     class: p.class,
-                    model: p.transform.render_matrix(),
+                    model: view.motion.model(p, traffic),
                     paint: p.paint,
                     lamps,
                     position: [p.x, p.y],
@@ -8074,6 +8080,7 @@ impl App {
             &mut self.traffic_driver_roles,
             CityView {
                 held:city_held, peers,
+                motion: &mut self.traffic_picture_motion,
                 entry:self.traffic_take.pending.as_deref_mut().filter(|_| self.game.boarding.entry_driver && !self.game.driving),
                 areas: &mut self.car_areas,
                 ground: ground.as_ref(),
@@ -10266,8 +10273,8 @@ impl App {
                 // (gentle / steady / device reduce-motion request).
                 let eye_motion = walking_eye && self.walking_motion();
                 self.eye_motion = Some(eye_motion);
-                let result = self.eye_camera.frame_with_clearance(
-                    sop_core::camera::EyeInput {
+                let mut visual_eye = self.eye_camera;
+                let eye_input = sop_core::camera::EyeInput {
                         x: w.x,
                         y: w.y,
                         heading: w.h,
@@ -10282,8 +10289,8 @@ impl App {
                         motion: eye_motion,
                         rise: motion[0],
                         sway: motion[1],
-                    },
-                    |x, y| {
+                    };
+                let probe = |x: f64, y: f64| {
                         if let Some(view)=&boat_view{return Ok(view.blocked([x,ferry_eye_height,-y]));}
                         if let Some(view)=&ferry_view{return Ok(view.blocked([x,ferry_eye_height,-y]));}
                         if world.ready(x, y) {
@@ -10296,14 +10303,22 @@ impl App {
                         } else {
                             Err("first-person camera probe tile is not ready")
                         }
-                    },
-                );
+                    };
+                let result = self.eye_camera.frame_with_clearance(eye_input, probe);
                 match result {
                     Ok(Some(mut frame)) => {
                         frame.camera.fov = native_desktop::seat_or_walking_fov(
                             walking_eye, self.audio_preferences.first_person().fov,
                         );
                         self.camera = Some(frame.camera);
+                        if let Some([x,y]) = self.presentation_motion.eye_point()
+                            && [x,y] != [w.x,w.y] && world.ready(x,y)
+                            && let Ok(Some(mut lens)) = visual_eye.frame_with_clearance(
+                                sop_core::camera::EyeInput { x,y,..eye_input }, probe)
+                        {
+                            lens.camera.fov = frame.camera.fov;
+                            self.presentation_motion.set_picture_camera(&mut self.camera, lens.camera);
+                        }
                     }
                     Ok(None) => self.eye_error = Some("invalid first-person camera inputs"),
                     Err(error) => self.eye_error = Some(error),
@@ -10325,6 +10340,11 @@ impl App {
         if self.game.view!=View::Overhead&&let Some(view)=self.ferries.camera_ground(&world,self.scene_epoch)&&let Some(camera)=self.camera{if let Some(camera)=view.clamp(camera){self.camera=Some(camera);}else{self.follow_error=Some(sop_core::follow_camera::Error::Unready);self.camera=previous_camera;return;}}
         if self.game.view!=View::Overhead&&let Some(view)=self.boats.camera_ground(&world,self.scene_epoch,&self.game)&&let Some(camera)=self.camera{if let Some(camera)=view.clamp(camera){self.camera=Some(camera);}else{self.follow_error=Some(sop_core::follow_camera::Error::Unready);self.camera=previous_camera;return;}}
         drop(extract_phase);
+        if let Some(camera) = self.camera.and_then(|c|
+            self.presentation_motion.camera(c, &self.game, &world, self.cockpit.is_some()))
+        {
+            self.presentation_motion.set_picture_camera(&mut self.camera, camera);
+        }
         let extract_phase = native_cpu_phase("extract_bodies");
         self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
         let Some(mvp) = &self.mvp else { return; };
@@ -10430,6 +10450,9 @@ impl App {
         };
         self.original_hatch_pose = (self.player_vehicle.original_present() && !held_start_preview)
             .then_some((self.scene_epoch, bodies.frame.actors[1].transform));
+        // Only the picture copy moves. The retained source above is exact.
+        let mut bodies = bodies;
+        self.presentation_motion.apply(&mut bodies);
         self.foreground_bodies = Some(bodies);
         let bag_life_size = bodies.detailed_view && mvp.detailed_avatar.is_some()
             && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.detailed_avatar_active());
@@ -10441,7 +10464,7 @@ impl App {
             }
         };
         if let Some(view)=&mut self.source_hatch {
-            let result=(||->Result<()>{view.picture((self.scene_epoch,self.progress.clock.night()),mvp.formed_hatch.as_ref().context("Source Hatch model")?,(&self.game,&self.player_vehicle),&self.city_motion.as_ref().context("Source Hatch Motion")?.0,&world,(&mut self.gpu.as_mut().context("Source Hatch GPU")?.renderer,&mut self.car_areas))})();
+            let result=(||->Result<()>{view.picture((self.scene_epoch,self.progress.clock.night()),mvp.formed_hatch.as_ref().context("Source Hatch model")?,(&self.game,&self.player_vehicle),self.presentation_motion.driving_pose(),&self.city_motion.as_ref().context("Source Hatch Motion")?.0,&world,(&mut self.gpu.as_mut().context("Source Hatch GPU")?.renderer,&mut self.car_areas))})();
             if let Err(e)=result{self.cycle_error=Some(format!("Source Hatch picture: {e:#}"));return;}
         }
         let render_detail=self.render_models();
@@ -11373,6 +11396,8 @@ impl App {
         let hud_phase = native_cpu_phase("hud_cycle_view");
         if let Err(error) = self.refresh_cycle_view(staged_picture) {
             self.cycle_error = Some(format!("{error:#}"));
+        } else {
+            self.prepare_traffic_picture_motion();
         }
         drop(hud_phase);
         drop(extract_phase);
@@ -11561,6 +11586,7 @@ impl App {
         }else{self.crowd_visuals.as_ref().is_some_and(|v|v.instance().is_some())};
         view.set_natural_foreground(foreground);
         view.middle.bind(gpu.renderer.street_crowd_ready() && self.metro_trip.trip.is_none(),f64::from(gpu.config.width)/f64::from(gpu.config.height.max(1)));
+        view.set_motion_sample(self.motion_sample.map(|s| (s.epoch, s.tick, s.alpha, s.generation)));
         view.plan_claims_with_life_size(
             bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())).filter(visible),
             native_cycle_view::Input {
@@ -12544,6 +12570,7 @@ impl App {
             Command::Input { input } => {
                 if valid_controls(&input) {
                     self.input = if self.photo.active(){Controls::default()}else{input};
+                    self.presentation_motion.note_input(self.input.throttle, self.input.steer);
                     if self.options.profile_population_time_ms.is_some() {
                         self.profile_drive = (self.game.driving && self.input_focused
                             && !self.game.paused && !self.photo.active())
@@ -13917,6 +13944,9 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                // Restore the simulation camera on every early return too.
+                // The visual offset never feeds steering, AI, streaming or a save.
+                let mut redraw = || {
                 if let Some((target,count,busy)) = self.replay_boundary() {
                     let since = self.replay_start.get_or_insert_with(Instant::now);
                     if since.elapsed() > Duration::from_secs(150) || count > target {
@@ -14381,6 +14411,8 @@ impl ApplicationHandler<Event> for App {
                 }
                 sample.simulation_ms = elapsed(sim_clock);
                 self.maybe_autosave();
+                #[cfg(feature="rapier-physics")]
+                self.admit_motion(now);
                 let extract_clock = self.profiler.clock();
                 if self.mvp.is_some() {
                     self.refresh(if self.options.scripted {
@@ -14478,6 +14510,7 @@ impl ApplicationHandler<Event> for App {
                     &mut self.traffic_driver_roles,
                     CityView {
                         held:city_held, peers,
+                        motion: &mut self.traffic_picture_motion,
                         entry:self.traffic_take.pending.as_deref_mut().filter(|_| self.game.boarding.entry_driver && !self.game.driving),
                         areas: &mut self.car_areas,
                         ground: ground.as_ref(),
@@ -14658,6 +14691,8 @@ impl ApplicationHandler<Event> for App {
                         }
                         if self.profiler.trace.enabled {
                             sample.pose_uploads_after_present = gpu.renderer.outstanding_pose_uploads();
+                            sample.motion = self.presentation_motion.trace(&self.game, self.camera,
+                                self.foreground_bodies.as_ref(), self.motion_sample, self.traffic_picture_motion.example(), self.cycle_visuals.as_ref());
                             sample.latest_queue_ack = gpu.auto_metrics.as_ref().and_then(|m| m.latest_ack());
                             sample.scene_epoch = self.scene_epoch;
                             #[cfg(feature="rapier-physics")]
@@ -14826,6 +14861,10 @@ impl ApplicationHandler<Event> for App {
                         event_loop.exit();
                     }
                 }
+                };
+                redraw();
+                self.presentation_motion.end_redraw(&mut self.camera);
+                self.motion_sample = None;
             }
             _ => {}
         }
@@ -15621,6 +15660,9 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         foreground_bodies: None,
         car_areas,
         original_hatch_pose: None,
+        presentation_motion: Default::default(),
+        motion_sample: None,
+        traffic_picture_motion: Default::default(),
         city_ids: None,
         near_traffic_source: None,
         near_traffic_error: None,

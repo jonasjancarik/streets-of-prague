@@ -94,6 +94,11 @@ impl FixedClock {
         self.dropped += steps as f64 * DT;
         self.discard();
     }
+    /// A hold invalidates the picture pair even when the fractional time
+    /// happens to be zero. Do not infer this from a profiling sample.
+    pub fn motion_remainder(&self) -> Option<f64> {
+        (!self.held).then_some(self.left)
+    }
     pub fn remainder_s(&self) -> f64 {
         self.left
     }
@@ -107,6 +112,21 @@ impl FixedClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accepted_motion_excludes_waits_and_denied_steps() -> Result<()> {
+        let mut clock = FixedClock::default();
+        assert_eq!(clock.realtime(DT, false)?, 1);
+        assert_eq!(clock.motion_remainder(), Some(0.));
+        clock.discard_planned(1);
+        assert_eq!(clock.motion_remainder(), None);
+        assert_eq!(clock.realtime(1., true)?, 0);
+        assert_eq!(clock.motion_remainder(), None);
+        assert_eq!(clock.realtime(1., false)?, 0);
+        assert_eq!(clock.motion_remainder(), Some(0.));
+        assert_eq!(clock.realtime(DT / 2., false)?, 0);
+        assert_eq!(clock.motion_remainder(), Some(DT / 2.));
+        Ok(())
+    }
     #[test]
     fn transit_scaling_keeps_one_fixed_world_and_unscaled_frame_consumers()->Result<()>{
         let mut clock=TransitClock::default();let mut expected=0.;let mut simulated=0.;
