@@ -82,8 +82,12 @@ fn household_pane(household:f32,at:vec2<f32>,size:vec2<f32>,way:vec3<f32>,sun_si
  let a=household_near(household,at,size,way,sun_side,pixel);if(away<=0.){return a;}
  let b=household_far(household,at,size,way,pixel);return Pane(mix(a.color,b.color,away),mix(a.cloth,b.cloth,away),a.open_air);
 }
+// Last step of near and far. Daylight crosses the glass on its way in and out and the
+// reveal shades it, so cloth gives back about half of what it would outside. The
+// room's own colours are already those seen through glass.
 fn household_above(p:Pane,way:vec3<f32>)->Pane{
- let dark=smoothstep(.45,.75,-way.y);return Pane(mix(p.color,vec3(.022,.032,.040),dark),p.cloth*(1.-dark),p.open_air);
+ let glass=select(mix(.85,.55,clamp(p.cloth,0.,1.)),1.,p.open_air>.5);
+ let dark=smoothstep(.45,.75,-way.y);return Pane(mix(p.color*glass,vec3(.022,.032,.040),dark),p.cloth*(1.-dark),p.open_air);
 }
 // The average of each kind: no pleats, lace, furniture or pots.
 fn household_far(household:f32,at:vec2<f32>,size:vec2<f32>,way:vec3<f32>,pixel:f32)->Pane{
