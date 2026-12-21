@@ -5,13 +5,11 @@ struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@l
 @vertex fn vs_prop(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) uv:vec2<f32>,@builtin(instance_index) index:u32)->PropOut{
  var o:PropOut;let m=models[index];let w=vec4((m*vec4(p,1.)).xyz,1.);
  o.edition=vec2(m[0].w,m[1].w);o.world=w.xyz;
- // Placed from the eye. Kilometres from the origin the plain product loses centimetres of
- // depth at ten metres, and the column showed through its own posters.
- var near=(m*vec4(p,0.)).xyz+(m[3].xyz-camera.eye.xyz);
+ var near=eye_offset(m,p,camera.eye.xyz);
  // Slots 9 and 70 lie on walls and shelters drawn elsewhere, whose own depth is off by about
  // a thousandth of the distance. Pulling them along the view line moves nothing on screen.
  if((uv.x>17.5&&uv.x<19.5)||uv.x>139.5){near*=.996;}
- o.clip=camera.view_projection*vec4(near,0.)+camera.view_projection*vec4(camera.eye.xyz,1.);o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
+ o.clip=eye_clip(camera.view_projection,near,camera.eye.xyz);o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
 }
 /// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers.
 fn print_cell(slot:i32,design:i32)->vec4<f32>{
@@ -87,11 +85,11 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
        paint=print_sample(slot,print_cell(slot,design),uv,ux,uy);
     }
     if(led){
-       c=vec3(.012);glow=paint*mix(.62,.8,dark);rough=.12;glass=1.;
+       c=vec3(.012);glow=paint*mix(.62,.55,dark);rough=.12;glass=1.;
     }else if(slot<10){
        // Tubes behind the paper: a little brighter by the lamps than in the corners.
        let tubes=.86+.14*cos((uv.y-.5)*18.85)*(1.-2.*abs(uv.x-.5));
-       c*=paint*.93;glow=paint*i.color*(.95*dark*tubes);rough=.1;glass=1.;
+       c*=paint*.93;glow=paint*i.color*(.55*dark*tubes);rough=.1;glass=1.;
        // The frame stands proud of the paper and shades its edges.
        let rim=min(min(uv.x,1.-uv.x)*1.2,min(uv.y*.7,(1.-uv.y)*1.75));c*=.55+.45*smoothstep(0.,.05,rim);
     }else if(slot<20){
@@ -169,7 +167,9 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
        let grain=prop_fbm(q*31.);let patches=prop_fbm(q*2.7);let grit=wear_noise(q*173.);
        c*=.74+.32*patches+(.42*(grain-.5)+.22*(grit-.5))*fine;c=mix(c,worn(c,p,n,fine,false),options.x);
     }else if(material==5){
-       c*=mix(vec3(1.),furniture_detail(scuffs,p/.9,lx/.9,ly/.9),.9);c=mix(c,prop_worn(c,p,n,fine,true),.65*options.x);
+       // Dirt shows on pale mouldings long before they look worn, so they take less of it.
+       let kept=1.-.62*smoothstep(.18,.55,c.g);
+       c*=mix(vec3(1.),furniture_detail(scuffs,p/.9,lx/.9,ly/.9),.9*kept);c=mix(c,prop_worn(c,p,n,fine,true),.65*kept*options.x);
     }else if(material==6){glow=c*i.uv.y*dark;rough=.4;
     }else if(material==7){
        // Timber. The number gives the way of the grain: .8 along x, .5 upright, .2 along z.
@@ -202,10 +202,15 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
        // Debris netting: the tubes show through, and close to, the weave is open.
        let nets=array<vec3<f32>,4>(vec3(.09,.26,.17),vec3(.62,.64,.62),vec3(.08,.17,.34),vec3(.11,.30,.20));
        let weave=abs(fract(p.xy*70.)-.5);
-       if(fine>.6&&max(weave.x,weave.y)<.27){discard;}
+       // A sewn hem runs round the sheet, with an eyelet every quarter metre.
+       let edge=min(1.25-abs(p.x),min(p.y,2.-p.y));let hem=edge<.042;
+       let along=select(p.x,p.y,1.25-abs(p.x)<min(p.y,2.-p.y));
+       let eyelet=length(vec2((fract(along*4.)-.5)*.25,edge-.021));
+       if(!hem&&fine>.6&&max(weave.x,weave.y)<.27){discard;}
        let tubes=min(min(abs(p.y-.5),abs(p.y-1.)),min(abs(p.y-1.95),abs(abs(p.x)-1.25)));
        c*=nets[u32(i.edition.x)%4u]*(.72+.28*smoothstep(.015,.06,tubes))*(.86+.28*wear_noise(vec2(p.x*1.7,p.y*1.1)+i.world.xz*.31));
        c=mix(c,vec3(.25,.23,.19),.35*wear_noise(i.world.xy*.9+i.world.z));
+       if(hem){c*=.80+.3*smoothstep(.0,.004,abs(edge-.036));c=mix(vec3(.05),c,smoothstep(.0065,.0085,eyelet));c=mix(c,vec3(.42,.43,.42),smoothstep(.0085,.0095,eyelet)*(1.-smoothstep(.0135,.0150,eyelet))*fine);}
     }else if(material==10){
        // Retroreflective board: alternate red and white fields.
        let red=step(.5,fract((p.x+p.z)*2.+.25));

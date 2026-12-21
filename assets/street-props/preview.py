@@ -14,11 +14,12 @@ from PIL import Image
 
 root = Path(__file__).resolve().parents[2]
 a = argparse.ArgumentParser()
-a.add_argument("out"), a.add_argument("models")
+a.add_argument("out"), a.add_argument("models", help="Name@x or Name@x:y:z, comma separated")
 a.add_argument("--night", action="store_true"), a.add_argument("--far", action="store_true")
 a.add_argument("--from", dest="eye", default="1.6,1.65,4.2"), a.add_argument("--at", default="")
 a.add_argument("--fov", type=float, default=45), a.add_argument("--turn", type=float, default=0), a.add_argument("--design", type=int, default=3)
 a.add_argument("--origin", default="-4150,0,-2500", help="where in the city, for the precision of its coordinates")
+a.add_argument("--draft", help="a folder written by build.py --draft, in place of the game's bank")
 o = a.parse_args()
 
 
@@ -42,15 +43,15 @@ read = lambda p: p.read_text(encoding="utf8")
 lamp = """fn source_lamp_light(w:vec3<f32>,n:vec3<f32>,roofs:bool)->vec3<f32>{
  let d=length((w.xz-vec2(%f,%f))/vec2(2.6,3.4));let own=max(1.-d*d,0.);
  return %f*(vec3(.16,.115,.07)+vec3(.34,.33,.31)*own*own);}""" % (*[float(v) for v in o.origin.split(",")][::2], float(o.night))
-code = "\n".join([lamp, "fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}", read(root / "rust/shaders/material_closure.wgsl"), read(root / "rust/shaders/light_models.wgsl"),
+code = "\n".join([lamp, "fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}", read(root / "rust/shaders/eye_relative.wgsl"), read(root / "rust/shaders/material_closure.wgsl"), read(root / "rust/shaders/light_models.wgsl"),
                   read(src / "furniture_bins/bins.wgsl"), read(src / "furniture_bins/props.wgsl"), "fn bins_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}"])
 device = wgpu.gpu.request_adapter_sync(power_preference="high-performance").request_device_sync()
 module = device.create_shader_module(code=code)
 
-rs = read(root / "rust/crates/sop-world/src/native_bins/street_props/models.rs")
+rs = read(Path(o.draft or root / "rust/crates/sop-world/src/native_bins/street_props") / "models.rs")
 names = re.search(r"ALL: \[Self; \d+\] = \[(.*?)\]", rs).group(1).replace("Self::", "").split(", ")
 ranges = [[[int(v) for v in m[:2]], [int(v) for v in m[2:]]] for m in re.findall(r"ranges: \[\[(\d+), (\d+)\], \[(\d+), (\d+)\]\]", rs)]
-bank = (root / "rust/assets/street-props.bin").read_bytes()
+bank = (Path(o.draft or root / "rust/assets") / "street-props.bin").read_bytes()
 
 ground = []
 for p in ((-30, -0.0, 12), (30, -0.0, 12), (30, -0.0, -30), (-30, -0.0, 12), (30, -0.0, -30), (-30, -0.0, -30)):
@@ -71,8 +72,8 @@ def pose(offset, turn, edition):
 for i, entry in enumerate(o.models.split(",")):
     name, _, at = entry.partition("@")
     start, count = ranges[names.index(name)][int(o.far)]
-    lift = 0.0
-    pose((float(at) if at else 2.0 * i, lift, 0), o.turn, o.design + 5 * i)
+    x, y, z = ([float(v) for v in at.split(":")] + [0, 0])[:3] if at else (2.0 * i, 0, 0)
+    pose((x, y, z), o.turn, o.design + 5 * i)
     draws.append((start, count))
 pose((0, 0, 0), 0, 0)
 draws.append((len(bank) // 44, 6))

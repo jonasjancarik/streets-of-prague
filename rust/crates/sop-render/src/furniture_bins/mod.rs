@@ -588,7 +588,8 @@ pub fn shader(profile: SourceProfile) -> String {
     let sun=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::sun_shadows::WGSL}else{"fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}"};
     let lamps=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::street_lamps::WGSL}else{"fn source_lamp_light(w:vec3<f32>,n:vec3<f32>,roofs:bool)->vec3<f32>{return vec3(0.);}"};
     format!(
-        "{sun}\n{lamps}\n{}\n{}\n{}\n{}\n{fog}",
+        "{sun}\n{lamps}\n{}\n{}\n{}\n{}\n{}\n{fog}",
+        crate::eye_relative::WGSL,
         crate::material_closure::WGSL,
         crate::light_models::WGSL,
         include_str!("bins.wgsl"),

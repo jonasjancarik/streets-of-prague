@@ -517,103 +517,245 @@ def scooter(m, far=False, fallen=False):
 
 
 def wheelie(m, far=False):
-    """A 240-litre household bin. TINT takes its colour from the instance."""
-    b, t, H = (0.225, 0.25), (0.285, 0.34), 0.99
-    corner = lambda k, x, z: [(-x, k, -z), (-x, k, z), (x, k, z), (x, k, -z)]
-    lo, hi = corner(0.05, *b), corner(H, *t)
-    for i in range(4):
-        j = (i + 1) % 4
-        m.poly([lo[i], lo[j], hi[j], hi[i]], 0xFFFFFF, TINT, 0.6)
-    m.poly(lo[::-1], 0x777777, TINT, 0.7)
-    m.box((-0.3, H - 0.055, -0.355), (0.3, H, 0.355), 0xE8E8E8, TINT, 0.6, bevel=0 if far else 0.012)
-    lid = [(-0.36, H + 0.045), (-0.2, H + 0.085), (0.1, H + 0.085), (0.32, H + 0.05), (0.385, H - 0.02)]
-    for (z0, y0), (z1, y1) in zip(lid, lid[1:]):
-        m.poly([(-0.305, y0, z0), (-0.305, y1, z1), (0.305, y1, z1), (0.305, y0, z0)], 0xFFFFFF, TINT, 0.5)
-    for s in (-1, 1):
-        q = [(s * 0.305, y, z) for z, y in lid] + [(s * 0.305, H - 0.01, -0.36)]
-        m.poly(q if s < 0 else q[::-1], 0xE0E0E0, TINT, 0.55)
+    """A 240-litre household bin: dark moulded body, and a lid whose colour says what goes in."""
+    body, H = 0x33373A, 1.0
     if far:
-        m.box((-0.27, 0, -0.34), (0.27, 0.2, -0.2), 0x17191A)
+        lo, hi = [[(x * a, y, z * b) for x, z in ((-1, -1), (-1, 1), (1, 1), (1, -1))] for y, a, b in ((0.03, 0.22, 0.25), (H, 0.29, 0.35))]
+        for i in range(4):
+            j = (i + 1) % 4
+            m.poly([lo[i], lo[j], hi[j], hi[i]], body, PLASTIC, 0.6)
+        m.box((-0.295, H - 0.02, -0.36), (0.295, H + 0.055, 0.37), 0xFFFFFF, TINT, 0.6)
+        m.box((-0.28, 0, -0.35), (0.28, 0.2, -0.2), 0x17191A)
         return
-    m.box((-0.25, 0.3, 0.262), (0.25, 0.33, 0.29), 0xDDDDDD, TINT, 0.6, bevel=0.008)
-    for x in (-0.13, 0.13):  # moulded ribs
-        m.poly([(x - 0.012, 0.36, 0.292), (x + 0.012, 0.36, 0.292), (x + 0.012, 0.9, 0.342), (x - 0.012, 0.9, 0.342)], 0xC8C8C8, TINT, 0.6)
-    m.tube([(-0.24, H + 0.0, -0.36), (-0.24, H + 0.03, -0.42), (0.24, H + 0.03, -0.42), (0.24, H + 0.0, -0.36)], 0.016, 0xD0D0D0, 7, TINT, 0.6)
-    m.tube([(-0.29, 0.1, -0.24), (0.29, 0.1, -0.24)], 0.012, 0x777B7B, 6)
+    loop = lambda y, w, d, z, n=32, k=6.5: ring((0, y, z), (0, 0, 1), (1, 0, 0), d, w, n, k)
+    # Set in at the back below 0.27, where the wheels go.
+    shape = [(0.030, 0.40, 0.40, 0.045), (0.042, 0.43, 0.43, 0.045), (0.235, 0.452, 0.452, 0.052), (0.285, 0.470, 0.585, -0.008), (0.300, 0.474, 0.592, -0.008), (0.62, 0.516, 0.638, -0.004), (0.925, 0.548, 0.682, 0.0), (0.935, 0.580, 0.716, 0.0), (0.985, 0.584, 0.720, 0.0), (H, 0.572, 0.708, 0.0)]
+    m.loft([loop(*q) for q in shape], body, PLASTIC, 0.56, 0.45)
+    front = lambda y: np.interp(y, [q[0] for q in shape], [q[3] + q[2] / 2 for q in shape])
+    side = lambda y: np.interp(y, [q[0] for q in shape], [q[1] / 2 for q in shape])
+    for x in (-0.155, 0.155):  # ribs drawn up the front, and one up each side
+        m.loft([ring((x, y, front(y) - 0.002), (0, 0, 1), (1, 0, 0), 0.016, w, 8, 4) for y, w in ((0.33, 0.010), (0.36, 0.022), (0.84, 0.022), (0.87, 0.010))], body, PLASTIC, 0.56, 0.9)
     for s in (-1, 1):
-        at = m.at
-        m.at = (rot("z", math.pi / 2), np.array((s * 0.272, 0.1, -0.24)))
-        m.lathe([(0, -0.026), (0.088, -0.026), (0.1, -0.016), (0.1, 0.016), (0.088, 0.026), (0, 0.026)], 0x17191A, 16, PLASTIC, 0.8, sharp=0.9)
+        for z in (-0.12, 0.13):
+            m.loft([ring((s * (side(y) - 0.002), y, z), (0, 0, 1), (1, 0, 0), w, 0.016, 8, 4) for y, w in ((0.36, 0.010), (0.39, 0.022), (0.87, 0.022), (0.90, 0.010))], body, PLASTIC, 0.56, 0.9)
+    # The comb bar the lorry lifts it by, held off the body on little webs.
+    m.loft([ring((x, 0.915, 0.386), (0, 1, 0), (0, 0, 1), h, t, 12, 5) for x, h, t in ((-0.225, 0.040, 0.010), (-0.217, 0.052, 0.016), (0.217, 0.052, 0.016), (0.225, 0.040, 0.010))], body, PLASTIC, 0.5, 0.6)
+    m.box((-0.215, 0.925, 0.335), (0.215, 0.938, 0.384), body, PLASTIC, 0.56)
+    for k in range(7):
+        x = -0.195 + 0.065 * k
+        m.poly([(x, 0.86, front(0.86)), (x, 0.90, 0.383), (x, 0.926, 0.383), (x, 0.926, front(0.92))], body, PLASTIC, 0.56)
+        m.poly([(x, 0.86, front(0.86)), (x, 0.90, 0.383), (x, 0.926, 0.383), (x, 0.926, front(0.92))][::-1], body, PLASTIC, 0.56)
+    # The lid: skirt, rolled edge, a groove, and a shallow dome that falls to the front.
+    fall = lambda q, k: np.array((q[0], q[1] - 0.030 * k * (q[2] / 0.36) - 0.006 * (abs(q[0]) / 0.29) ** 3, q[2]))
+    lid = [(H - 0.016, 1.0, 0), (H + 0.016, 1.0, 0.2), (H + 0.028, 0.975, 0.5), (H + 0.036, 0.90, 1), (H + 0.031, 0.875, 1), (H + 0.052, 0.80, 1), (H + 0.064, 0.50, 1), (H + 0.068, 0.006, 1)]
+    m.loft([[fall(q, k) for q in loop(y, 0.604 * w, 0.735 * w, 0.004)] for y, w, k in lid], 0xFFFFFF, TINT, 0.5, 0.5, caps=False)
+    m.loft([[p + np.array((0, -0.05 * (1 - (x / 0.13) ** 4) * 0.2, 0)) for p in ring((x, H - 0.008, 0.386), (0, 1, 0), (0, 0, 1), 0.016, 0.052, 10, 4)] for x in (-0.13, -0.115, -0.05, 0.05, 0.115, 0.13)], 0xFFFFFF, TINT, 0.5, 0.7)
+    # Hinges and the push bar behind.
+    for s in (-1, 1):
+        m.loft([ring((s * 0.20, y, z), (0, 0, 1), (1, 0, 0), d, 0.042, 10, 4) for y, z, d in ((0.88, -0.345, 0.02), (0.955, -0.385, 0.075), (0.985, -0.395, 0.075), (1.0, -0.395, 0.045))], body, PLASTIC, 0.56, 0.7)
+        m.tube([(s * 0.165, H - 0.005, -0.375), (s * 0.235, H - 0.005, -0.375)], 0.017, 0xF0F0F0, 10, TINT, 0.5)
+    m.tube([(-0.235, 0.970, -0.408), (0.235, 0.970, -0.408)], 0.0155, body, 12, PLASTIC, 0.45)
+    m.tube([(-0.275, 0.10, -0.232), (0.275, 0.10, -0.232)], 0.011, 0x777B7B, 8, RUSTY, 0.8)
+    at = m.at
+    for s in (-1, 1):
         m.at = at
-    m.poly([(-0.06, 0.70, 0.3315), (0.06, 0.70, 0.3315), (0.06, 0.77, 0.338), (-0.06, 0.77, 0.338)], 0xE9E6DC, PAPER, 0.7)
+        m.loft([ring((s * 0.17, y, -0.20), (0, 0, 1), (1, 0, 0), d, 0.03, 8, 5) for y, d in ((0.075, 0.09), (0.13, 0.11), (0.27, 0.17))], body, PLASTIC, 0.6, 0.7)
+        m.at = (rot("z", -s * math.pi / 2), np.array((s * 0.252, 0.10, -0.232)))
+        m.lathe([(0.0, -0.026), (0.075, -0.026), (0.092, -0.024), (0.100, -0.014), (0.100, 0.014), (0.092, 0.024), (0.078, 0.026), (0.074, 0.012), (0.034, 0.008), (0.028, 0.030), (0.012, 0.032), (0.0, 0.028)], [0x17181A] * 7 + [0x2A2D2F] * 4, 24, PLASTIC, 0.85, sharp=0.7)
+    m.at = at
+    # The hauliers' label, printed and half rubbed off, on the front.
+    z = lambda y: front(y) + 0.0015
+    m.poly([(-0.055, 0.70, z(0.70)), (0.055, 0.70, z(0.70)), (0.055, 0.785, z(0.785)), (-0.055, 0.785, z(0.785))], 0xD9D6CB, PAPER, 0.7)
+    r = random.Random(8)
+    x = -0.046
+    while x < 0.044:
+        w = r.choice((0.0014, 0.0022, 0.0036))
+        m.poly([(x, 0.712, z(0.712) + 0.0006), (x + w, 0.712, z(0.712) + 0.0006), (x + w, 0.742, z(0.742) + 0.0006), (x, 0.742, z(0.742) + 0.0006)], 0x1A1A1A, PAPER, 0.7)
+        x += w + r.choice((0.0016, 0.003))
+    m.poly([(-0.046, 0.755, z(0.755) + 0.0006), (0.030, 0.755, z(0.755) + 0.0006), (0.030, 0.772, z(0.772) + 0.0006), (-0.046, 0.772, z(0.772) + 0.0006)], 0x2E6B45, PAPER, 0.7)
 
 
-def barrier(m, x, z, turn, width=1.5, lamp=True, far=False):
-    """A roadworks fence: a striped board over a plain one on two rubber feet."""
+def barrier(m, x, z, turn, width=1.45, lamp=True, far=False, colour=0xB02A1C):
+    """A moulded plastic roadworks barrier: reflective board above, bars, toe board, rubber feet."""
     base, off = rot("y", turn), np.array((x, 0, z))
     m.at = (base, off)
-    w = width / 2
-    for y0, y1, mat, c in ((0.82, 1.07, STRIPE, 0xFFFFFF), (0.22, 0.34, STRIPE, 0xFFFFFF)):
-        m.box((-w, y0, -0.012), (w, y1, 0.012), c, mat, 0.6)
+    w = width / 2 - 0.012
     if far:
+        m.box((-w, 0.77, -0.02), (w, 0.99, 0.02), 0xFFFFFF, STRIPE, 0.6)
+        m.box((-w, 0.13, -0.02), (w, 0.32, 0.02), colour, PLASTIC, 0.7)
         return m.move()
-    for s in (-1, 1):
-        q = s * (w - 0.16)
-        m.box((q - 0.02, 0.05, -0.034), (q + 0.02, 1.02, -0.013), ZINC, METAL, 0.4)
-        m.box((q - 0.1, 0, -0.38), (q + 0.1, 0.075, 0.38), 0x1F2122, PLASTIC, 0.9, bevel=0.012)
-    if lamp:
-        q = w - 0.16
-        m.box((q - 0.055, 1.07, -0.045), (q + 0.055, 1.12, 0.045), 0x2A2D2E, PLASTIC, 0.6)
-        m.at = (base @ rot("x", math.pi / 2), base @ np.array((q, 1.21, 0)) + off)
-        m.lathe([(0, -0.04), (0.075, -0.035), (0.09, -0.02), (0.09, 0.02), (0.075, 0.035), (0, 0.04)], 0xFF9A1F, 14, LAMP, 0.7, sharp=0.9)
+    for s in (-1, 1):  # hollow end posts, waisted where the hooks sit
+        rows = [ring((s * (w - 0.024), y, 0), (0, 0, 1), (1, 0, 0), k, k, 12, 5) for y, k in ((0.05, 0.036), (0.10, 0.046), (0.70, 0.048), (0.73, 0.040), (0.76, 0.048), (0.985, 0.048), (1.0, 0.036))]
+        m.loft(rows, colour, PLASTIC, 0.62, 0.6)
+        m.box((s * w - 0.006, 0.60, -0.012), (s * w + 0.010, 0.66, 0.012), colour, PLASTIC, 0.62, bevel=0.003)
+    board = lambda y0, y1, t: m.loft([ring((q, (y0 + y1) / 2, 0), (0, 1, 0), (0, 0, 1), (y1 - y0) * k, t * k, 16, 9) for q, k in ((-w + 0.04, 0.97), (-w + 0.05, 1), (w - 0.05, 1), (w - 0.04, 0.97))], colour, PLASTIC, 0.62, 0.6)
+    board(0.755, 0.995, 0.042)
+    board(0.12, 0.31, 0.036)
+    board(0.66, 0.70, 0.034)
+    for s in (-1, 1):  # the foil, set in a shallow frame, its corners lifting
+        m.box((-w + 0.075, 0.785, s * 0.0205), (w - 0.075, 0.965, s * 0.0222), 0xFFFFFF, STRIPE, 0.6)
+    n = max(4, round((2 * w - 0.1) / 0.135))
+    for i in range(1, n):
+        q = -w + 0.024 + (2 * w - 0.048) * i / n
+        m.loft([ring((q, y, 0), (0, 0, 1), (1, 0, 0), 0.026, 0.034, 8, 3) for y in (0.30, 0.67)], colour, PLASTIC, 0.62, 0.9, caps=False)
+    for s in (-1, 1):  # feet pressed from old tyres: sloped ends, a socket, the grip hole
+        q = s * (w - 0.024)
+        m.loft([ring((q, y, 0), (0, 0, 1), (1, 0, 0), d, b, 16, 7) for y, d, b in ((0.0, 0.76, 0.215), (0.012, 0.78, 0.225), (0.055, 0.76, 0.215), (0.095, 0.40, 0.18), (0.103, 0.37, 0.165))], 0x1E1F1F, PLASTIC, 0.95, 0.5)
+        for e in (-1, 1):
+            m.box((q - 0.05, 0.0555, e * 0.27 - 0.022), (q + 0.05, 0.0795, e * 0.27 + 0.022), 0x0B0B0B, PLASTIC, 0.95)
+    if lamp:  # a battery lamp: yellow case, black clamp, ribbed amber lens on both sides
+        q = w - 0.024
+        m.box((q - 0.03, 0.985, -0.03), (q + 0.03, 1.03, 0.03), 0x1A1C1D, PLASTIC, 0.7, bevel=0.005)
+        m.loft([ring((q, y, 0), (0, 0, 1), (1, 0, 0), 0.075 * k, 0.17 * k, 16, 6) for y, k in ((1.025, 0.93), (1.035, 1), (1.13, 1), (1.14, 0.95))], 0xD79A12, PLASTIC, 0.5, 0.6)
+        m.at = (base @ rot("x", math.pi / 2), base @ np.array((q, 1.235, 0)) + off)
+        m.lathe([(0.0, -0.030), (0.099, -0.030), (0.105, -0.022), (0.105, 0.022), (0.099, 0.030), (0.0, 0.030)], 0xD79A12, 24, PLASTIC, 0.5)
+        for s in (-1, 1):
+            lens = [(0.090, 0.030), (0.088, 0.036), (0.066, 0.043), (0.064, 0.041), (0.042, 0.048), (0.040, 0.046), (0.018, 0.050), (0.0, 0.050)]
+            m.at = (base @ rot("x", s * math.pi / 2), base @ np.array((q, 1.235, 0)) + off)
+            m.lathe(lens, 0xE8820F, 24, LAMP, 0.7, sharp=0.9)
     m.move()
+
+
+def barrow(m):
+    """A builder's wheelbarrow with a little wet mortar left in it. The wheel points to +x."""
+    green, o = 0x35573A, m.at
+
+    def put(at, turn=np.eye(3)):
+        m.at = (o[0] @ turn, o[0] @ np.asarray(at, float) + o[1])
+
+    tray = [(0.300, 0.30, 0.46, 0.00), (0.315, 0.36, 0.53, 0.00), (0.45, 0.50, 0.72, 0.02), (0.575, 0.62, 0.90, 0.05)]
+    loop = lambda y, d, l, c, k=0: ring((c, y, 0), (0, 0, 1), (1, 0, 0), d - k, l - k, 28, 4.5)
+    m.loft([loop(*t) for t in tray], green, RUSTY, lambda i, j: (0.75, 0.7, 0.62, 0.9)[i], 0.8, caps=False)
+    m.poly(loop(*tray[0])[::-1], green, RUSTY, 0.8)
+    m.grid([[p for p in loop(*t, 0.006)[::-1]] for t in tray], 0x7E7A70, RUSTY, 0.8, True, 0.8)
+    m.tube(loop(0.577, 0.625, 0.905, 0.05), 0.009, green, 6, RUSTY, 0.9, closed=True)
+    m.grid([[((x * 2 - 1) * 0.29 * (1 - 0.1 * abs(z * 2 - 1)) + 0.01, 0.385 + 0.03 * math.sin(5 * x + 2) * math.sin(4 * z + 1) - 0.03 * x, (z * 2 - 1) * 0.20) for z in (j / 10 for j in range(11))] for x in (i / 12 for i in range(13))], 0x77746C, STONE, 1.0, sharp=1.4)
+    steel = 0x4A4F50
+    for s in (-1, 1):
+        m.tube(smooth([(-0.86, 0.60, s * 0.29), (-0.62, 0.55, s * 0.28), (-0.30, 0.31, s * 0.20), (0.22, 0.27, s * 0.15), (0.55, 0.195, s * 0.075)], 4), 0.016, steel, 8, RUSTY, 0.7)
+        m.tube([(-0.875, 0.603, s * 0.2905), (-0.745, 0.576, s * 0.2855)], 0.021, 0x141414, 10, PLASTIC, 0.85)
+        m.tube(smooth([(-0.32, 0.33, s * 0.205), (-0.37, 0.06, s * 0.235), (-0.34, 0.013, s * 0.235), (-0.20, 0.013, s * 0.225), (-0.15, 0.06, s * 0.22), (0.02, 0.28, s * 0.17)], 3), 0.013, steel, 8, RUSTY, 0.75)
+        m.tube([(0.36, 0.44, s * 0.17), (0.55, 0.195, s * 0.075)], 0.011, steel, 6, RUSTY, 0.7)
+    m.tube([(-0.35, 0.10, -0.23), (-0.35, 0.10, 0.23)], 0.010, steel, 6, RUSTY, 0.7)
+    put((0.55, 0.195, 0), rot("x", math.pi / 2))
+    m.lathe([(0.12, -0.036), (0.150, -0.045), (0.178, -0.040), (0.193, -0.022), (0.195, 0.0), (0.193, 0.022), (0.178, 0.040), (0.150, 0.045), (0.12, 0.036)], 0x1B1B1A, 28, PLASTIC, 0.92, sharp=0.9)
+    m.lathe([(0.0, -0.020), (0.03, -0.055), (0.035, -0.022), (0.105, -0.018), (0.122, -0.036), (0.122, 0.036), (0.105, 0.018), (0.035, 0.022), (0.03, 0.055), (0.0, 0.020)], 0xA2A5A2, 20, RUSTY, 0.8)
+    m.at = o
+
+
+def sett(m, r, size, colour, h=None, under=False):
+    """A split mosaic stone: sides taper downward, edges worn, no two alike."""
+    h = h or size
+    jitter = lambda: np.array((r.uniform(-0.05, 0.05), 0, r.uniform(-0.05, 0.05))) * size
+    a, b, turn = size * r.uniform(0.92, 1.06), size * r.uniform(0.92, 1.06), [jitter() for _ in range(4)]
+    rows = []
+    for y, k in ((-0.5, 0.80), (0.38, 1.0), (0.5, 0.88)):
+        q = ring((0, y * h, 0), (0, 0, 1), (1, 0, 0), a * k, b * k, 8, 7)
+        rows.append([p + turn[i // 2] for i, p in enumerate(q)])
+    m.loft(rows, colour, STONE, 0.9, 0.5, caps=False)
+    m.poly(rows[-1], colour, STONE, 0.9)
+    if under:
+        m.poly(rows[0][::-1], colour, STONE, 0.9)
 
 
 def works(m, far=False):
-    """A hole in the pavement: sand bed, heap of setts, tools, and a fence round it."""
+    """A mosaic pavement being relaid: sand bed and heap, lifted setts, tools, and a fence round it."""
     r = random.Random(5)
-    for x, z, a, w in ((0, 1.12, 0.03, 2.9), (0.05, -1.12, math.pi - 0.02, 2.9), (1.62, 0, math.pi / 2 + 0.05, 1.7), (-1.62, 0.04, -math.pi / 2, 1.7)):
-        barrier(m, x, z, a, w, lamp=abs(x) < 1, far=far)
-    sand = 0xA68A5F
-    n = 8 if far else 20
-    prof = [(0.72, 0.035), (0.62, 0.09), (0.42, 0.25), (0.2, 0.42), (0.0, 0.47)]
-    ring = lambda k, i: ((-0.78 + prof[i][0] * (1 + 0.12 * math.sin(3 * k * math.tau / n + i)) * math.cos(math.tau * k / n)), prof[i][1] * (1 + 0.1 * math.sin(2 * k * math.tau / n + 2 * i)), -0.22 - prof[i][0] * (0.9 + 0.1 * math.cos(5 * k * math.tau / n)) * math.sin(math.tau * k / n))
-    for i in range(len(prof) - 1):
-        for k in range(n):
-            m.poly([ring(k, i), ring(k + 1, i), ring(k + 1, i + 1), ring(k, i + 1)], sand, STONE, 1.0)
-    m.poly([(-1.4, 0.034, 0.85), (1.35, 0.034, 0.9), (1.4, 0.034, -0.9), (-1.45, 0.034, -0.85)], 0x8B7552, STONE, 1.0)
-    stones = [0x8D8F90, 0x6D7277, 0xA9A6A0, 0x595E63]
+    for x, z, a, w in ((-0.74, 1.12, 0.03, 1.45), (0.73, 1.10, -0.02, 1.45), (0.76, -1.12, math.pi - 0.02, 1.45), (-0.71, -1.10, math.pi + 0.03, 1.45), (1.60, -0.02, math.pi / 2 + 0.05, 1.8), (-1.60, 0.03, -math.pi / 2, 1.8)):
+        barrier(m, x, z, a, w, lamp=(x, z) in ((0.73, 1.10), (-0.71, -1.10)), far=far)
+    waves = [(r.uniform(3, 17), r.uniform(3, 17), r.uniform(0, 6), r.uniform(0.6, 1)) for _ in range(9)]
+    noise = lambda x, z: sum(k * math.sin(a * x + b * z + e) for a, b, e, k in waves) / 9
+
+    def pile(x, z, cx, cz, R, H, seed):
+        dx, dz = x - cx, (z - cz) * 1.08
+        a = math.atan2(dz, dx)
+        q = 1 - math.hypot(dx, dz) / (R * (1 + 0.09 * math.sin(3 * a + seed) + 0.05 * math.sin(7 * a + 2 * seed)))
+        return H * (math.log1p(math.exp(min(40, 13 * q))) / 13 - 0.03)
+
+    def height(x, z):
+        sand = pile(x, z, -0.72, -0.34, 0.62, 0.50, 1)
+        sand -= 0.10 * math.exp(-(((x + 0.42) / 0.16) ** 2 + ((z + 0.12) / 0.14) ** 2))  # where the shovel has bitten
+        stones = pile(x, z, 0.62, -0.42, 0.50, 0.30, 4)
+        return max(0.030 + 0.011 * noise(x, z), sand + 0.03 + 0.012 * noise(2 * x, 2 * z), stones + 0.02)
+
+    nx, nz = (10, 7) if far else (44, 30)
+    rows = []
+    for i in range(nx + 1):
+        row = []
+        for j in range(nz + 1):
+            u, v = i / nx * 2 - 1, j / nz * 2 - 1
+            edge = max(abs(u), abs(v))
+            k = 1 - 0.10 * (abs(u) ** 6) * (abs(v) ** 6) * 1.6
+            x, z = u * 1.36 * k + 0.035 * noise(3 * v, 5 * u) * edge, v * 0.90 * k + 0.045 * noise(4 * u, 3 * v) * edge
+            row.append((x, 0.001 if edge > 0.999 else height(x, z) * min(1, (1 - edge) * 9 + 0.25), z))
+        rows.append(row)
+
+    def tone(i, j):
+        x, y, z = rows[i][j]
+        damp = max(0, min(1, 0.55 + 0.45 * noise(0.8 * x, 1.0 * z) - 2.2 * max(0, y - 0.06)))
+        stones = pile(x, z, 0.62, -0.42, 0.50, 0.30, 4) > 0.03
+        dry, wet = (srgb(0x77756F), srgb(0x55524C)) if stones else (srgb(0xB49C73), srgb(0x7D6747))
+        return tuple(a + (b - a) * damp for a, b in zip(dry, wet))
+
+    m.grid(rows, tone, STONE, 1.0, sharp=1.4)
     if far:
-        m.box((0.3, 0.03, -0.6), (1.05, 0.28, 0.2), 0x83868A, STONE, 0.9)
         return
-    for _ in range(95):  # the heap of lifted setts
-        a, d = r.uniform(0, math.tau), abs(r.gauss(0, 0.3))
-        y = max(0.035, 0.36 * (1 - d / 0.62) + r.uniform(-0.03, 0.03))
-        if d > 0.75:
-            y = 0.035
-        s = r.uniform(0.045, 0.055)
-        m.move((0.66 + d * math.cos(a), y + s * 0.6, -0.25 + d * 0.9 * math.sin(a)), rot("y", r.uniform(0, 6)) @ rot("x", r.uniform(-0.6, 0.6)) @ rot("z", r.uniform(-0.6, 0.6)))
-        m.box((-s, -s, -s), (s, s, s), r.choice(stones), STONE, 0.9)
+    greys = [0xB9B4A8, 0xA9A59B, 0xC4BFB2, 0x9A978F, 0x74777A, 0x5C6064]
+    for k in range(170):  # the heap of lifted setts, and those that rolled off
+        a, d = r.uniform(0, math.tau), 0.50 * r.uniform(0, 1) ** 0.62 if k < 150 else r.uniform(0.50, 0.68)
+        x, z = 0.62 + d * math.cos(a), -0.42 + 0.92 * d * math.sin(a)
+        if abs(z) > 0.90 or x > 1.38:
+            continue
+        s = r.uniform(0.056, 0.074)
+        lean = 0.9 if k < 150 else 0.15
+        m.move((x, height(x, z) + s * (0.30 if k < 150 else 0.42), z), rot("y", r.uniform(0, 6)) @ rot("x", r.uniform(-lean, lean)) @ rot("z", r.uniform(-lean, lean)))
+        sett(m, r, s, r.choice(greys[:4]) if r.random() < 0.8 else r.choice(greys[4:]), under=True)
+    for j in range(8):  # what has been relaid, in rows that end raggedly against the string
+        for i in range(17 - r.randint(0, 3) - j // 2):
+            x, z = -1.27 + i * 0.0705 + (j % 2) * 0.03 + r.uniform(-0.003, 0.003), 0.82 - j * 0.0705 + r.uniform(-0.003, 0.003)
+            m.move((x, 0.028 + r.uniform(-0.002, 0.002), z), rot("y", r.uniform(-0.06, 0.06)) @ rot("x", r.uniform(-0.03, 0.03)) @ rot("z", r.uniform(-0.03, 0.03)))
+            dark = (i + j) % 9 == 4 or (i - j) % 9 == 4  # the net of dark stones usual in Prague
+            sett(m, r, 0.066, r.choice(greys[4:] if dark else greys[:4]), 0.055)
     m.move()
-    for i in range(9):  # a corner already relaid
-        for j in range(4):
-            x, z = -1.3 + i * 0.112 + (j % 2) * 0.05, 0.42 + j * 0.112
-            m.box((x, 0.03, z), (x + 0.1, 0.075 + r.uniform(0, 0.008), z + 0.1), r.choice(stones), STONE, 0.9, skip="-y")
-    # A shovel left standing in the sand, a rubber mallet and a bucket.
-    m.tube([(-0.72, 0.36, -0.2), (-0.5, 1.28, -0.02)], 0.017, 0xB08A55, 8, WOOD, 0.5)
-    m.move((-0.72, 0.36, -0.2), rot("z", -0.23) @ rot("x", 0.19))
-    m.box((-0.12, -0.2, -0.006), (0.12, 0.06, 0.006), 0x5B6063, METAL, 0.45, bevel=0.004)
-    m.move((0.05, 0.034, 0.55))
-    m.lathe([(0.115, 0), (0.15, 0.27), (0.158, 0.275), (0.15, 0.285), (0.14, 0.27), (0.108, 0.02), (0, 0.02)], 0x23282B, 18, PLASTIC, 0.6)
-    m.move((-0.15, 0.06, 0.2), rot("y", 0.7))
-    m.box((-0.03, 0, -0.06), (0.03, 0.055, 0.06), 0x15181A, PLASTIC, 0.8, bevel=0.008)
-    m.tube([(0, 0.028, 0.05), (0, 0.028, 0.36)], 0.013, 0xB08A55, 6, WOOD, 0.2)
+    for x in (-1.30, 0.10):  # the mason's string between two steel pins
+        m.tube([(x, 0.0, 0.235), (x + 0.01, 0.21, 0.23)], 0.006, 0x6D6A66, 8, RUSTY, 0.8)
+    m.tube([(-1.29, 0.10, 0.232), (-0.6, 0.096, 0.232), (0.105, 0.10, 0.232)], 0.0016, 0xD9E23A, 4, PLASTIC, 0.7)
+    # A shovel left standing in the sand: ash handle with a crook, dished blade with a rolled shoulder.
+    foot, lean = np.array((-0.80, 0.42, -0.30)), rot("z", -0.20) @ rot("x", 0.14)
+    m.move(foot, lean)
+    m.tube(smooth([(0, 0.10, 0.012), (0, 0.35, 0.03), (0, 0.8, 0.0), (0, 1.12, -0.01)], 5), [0.0175] * 14 + [0.019, 0.021], 0xA9834F, 10, WOOD, 0.5)
+    m.tube([(0, 0.02, 0.004), (0, 0.17, 0.018)], [0.022, 0.021], 0x54585A, 12, RUSTY, 0.7)
+    blade = [[((v * 2 - 1) * (0.115 + 0.006 * math.sin(u * 3)) * (1 if u < 0.7 else 1 - 0.9 * (u - 0.7) ** 1.6), 0.06 - 0.29 * u - 0.03 * (1 - (v * 2 - 1) ** 2) * (u > 0.9), 0.020 * (v * 2 - 1) ** 2 - 0.012 * math.sin(u * 2.4)) for v in (j / 8 for j in range(9))] for u in (i / 9 for i in range(10))]
+    m.grid([q[::-1] for q in blade], 0x74777A, RUSTY, lambda i, j: 0.6 + 0.03 * i, sharp=1.2, back=True)
+    m.move((0.66, 0.030, 0.40), rot("y", 2.92))
+    barrow(m)
+    m.move((-0.12, 0.030, -0.42))  # a mason's bucket, crusted inside, its bail fallen to one side
+    m.lathe([(0.0, 0.0), (0.108, 0.0), (0.113, 0.006), (0.146, 0.245), (0.152, 0.248), (0.154, 0.262), (0.158, 0.270), (0.154, 0.277), (0.147, 0.272), (0.141, 0.25), (0.120, 0.09), (0.0, 0.085)], [0x1D1F20] * 9 + [0x6E6B64] * 2, 28, PLASTIC, 0.75)
+    m.tube(smooth([(0.152, 0.262, 0.0), (0.135, 0.245, 0.09), (0.0, 0.215, 0.172), (-0.135, 0.245, 0.09), (-0.152, 0.262, 0.0)], 5), 0.0032, 0x8C8F8E, 6, METAL, 0.45)
+    m.move((-0.18, 0.066, 0.12), rot("y", 0.5))  # the paviour's hammer, laid down
+    m.loft([ring((0, 0, z), (1, 0, 0), (0, 1, 0), a, b, 12, 5) for z, a, b in ((-0.075, 0.030, 0.030), (-0.070, 0.036, 0.036), (-0.02, 0.036, 0.036), (0.02, 0.040, 0.030), (0.085, 0.052, 0.006))], 0x5A5E60, RUSTY, 0.7, 0.6)
+    m.tube([(0.015, 0, 0), (0.16, -0.008, 0), (0.33, -0.018, 0)], [0.012, 0.0145, 0.015], 0xA9834F, 10, WOOD, 0.8)
     m.move()
 
 
 def cone(m, far=False):
-    m.box((-0.19, 0, -0.19), (0.19, 0.035, 0.19), 0x1E2021, PLASTIC, 0.8, bevel=0 if far else 0.01)
-    m.lathe([(0.135, 0.035), (0.107, 0.17), (0.083, 0.28), (0.062, 0.38), (0.042, 0.47), (0.03, 0.52), (0.0, 0.52)], [0xE4491A, 0xF2F0EA, 0xE4491A, 0xF2F0EA, 0xE4491A, 0xC23B12], 6 if far else 20, PLASTIC, 0.5)
+    """A 50 cm road cone with two reflective sleeves, on a foot of pressed rubber."""
+    red, white = 0xD6401A, 0xE9E7E0
+    if far:
+        m.box((-0.19, 0, -0.19), (0.19, 0.035, 0.19), 0x1E2021, PLASTIC, 0.8)
+        m.lathe([(0.135, 0.035), (0.107, 0.17), (0.083, 0.28), (0.062, 0.38), (0.03, 0.52), (0.0, 0.52)], [red, white, red, white, red], 6, PLASTIC, 0.5)
+        return
+    m.loft([ring((0, y, 0), (0, 0, 1), (1, 0, 0), w, w, 24, 9) for y, w in ((0.0, 0.365), (0.006, 0.380), (0.024, 0.380), (0.034, 0.350))], 0x232425, PLASTIC, 0.9, 0.5)
+    for a in range(4):  # drain notches in the foot
+        c, s = math.cos(a * math.pi / 2), math.sin(a * math.pi / 2)
+        at = m.at
+        m.at = (rot("y", a * math.pi / 2), np.zeros(3))
+        m.box((-0.035, 0.0, 0.186), (0.035, 0.014, 0.1915), 0x0A0A0A, PLASTIC, 0.95)
+        m.at = at
+    k = lambda y: 0.138 - (y - 0.034) * 0.226
+    sleeve = lambda y0, y1: [(k(y0) + 0.0005, y0), (k(y0) + 0.0022, y0 + 0.001), (k(y1) + 0.0022, y1 - 0.001), (k(y1) + 0.0005, y1)]
+    prof = [(0.158, 0.034), (0.152, 0.044), (k(0.055), 0.058)] + sleeve(0.165, 0.265) + sleeve(0.345, 0.425) + [(k(0.50), 0.50), (0.0315, 0.512), (0.026, 0.514), (0.022, 0.505), (0.022, 0.40)]
+    m.lathe(prof, [red, red, red, white, white, white, red, white, white, white, red, red, red, 0x3A130A, 0x1A0A06], 32, PLASTIC, 0.45, sharp=0.6)
 
 
 def skip(m, far=False):
@@ -735,9 +877,46 @@ TUBE, PLANK = 0xA7ADAD, 0xA08560
 
 def post(m, x, z, y0, y1, far, colour=TUBE):
     if far:
-        m.box((x - 0.03, y0, z - 0.03), (x + 0.03, y1, z + 0.03), colour, METAL, 0.45, skip="-y+y")
-    else:
-        m.tube([(x, y0, z), (x, y1, z)], 0.025, colour, 7, METAL, 0.45, caps=False)
+        m.box((x - 0.024, y0, z - 0.024), (x + 0.024, y1, z + 0.024), colour, METAL, 0.45, skip="-y+y")
+    else:  # 48 mm galvanised tube; the lift above sits over a spigot, in a collar
+        r, o = m.at
+        m.at = (r, r @ np.array((x, y0, z)) + o)
+        m.lathe([(0.0242, 0.0), (0.0242, 0.004), (0.0280, 0.006), (0.0280, 0.052), (0.0242, 0.056), (0.0242, y1 - y0)], colour, 12, METAL, 0.46, sharp=0.6)
+        m.at = (r, o)
+
+
+def wedge(m, x, y, z):
+    """The housing a rail drops into, and the wedge hammered through it."""
+    m.box((x - 0.020, y - 0.034, z + 0.018), (x + 0.020, y + 0.034, z + 0.052), 0x8F9595, METAL, 0.5, bevel=0.005)
+    m.box((x - 0.004, y - 0.060, z + 0.030), (x + 0.004, y + 0.062, z + 0.044), 0x6F6A62, RUSTY, 0.85)
+
+
+def frame(m, x, a, b, y=1.93):
+    """What joins two posts: the U-shaped transom the decks hang on, and its corner plates."""
+    m.box((x - 0.022, y - 0.026, a), (x + 0.022, y + 0.022, b), 0x9DA3A3, METAL, 0.5, bevel=0.004)
+    for z, s in ((a, 1), (b, -1)):
+        for t in (-0.003, 0.003):
+            q = [(x + t, y - 0.026, z + s * 0.022), (x + t, y - 0.026, z + s * 0.17), (x + t, y - 0.075, z + s * 0.17), (x + t, y - 0.24, z + s * 0.060), (x + t, y - 0.24, z + s * 0.022)]
+            m.poly(q if (t > 0) != (s > 0) else q[::-1], 0x9DA3A3, METAL, 0.5)
+
+
+def deck(m, z0, z1, y=1.985):
+    """A framed deck: phenolic ply between aluminium rails, hooked over the transoms."""
+    alu = 0xB4B8B8
+    m.box((-1.20, y - 0.012, z0 + 0.024), (1.20, y, z1 - 0.024), 0x6B533B, WOOD, 0.8)
+    for z in (z0, z1 - 0.026):
+        m.box((-1.215, y - 0.062, z), (1.215, y + 0.003, z + 0.026), alu, METAL, 0.42, bevel=0.003)
+    for x in (-1.205, -0.42, 0.38, 1.175):
+        m.box((x, y - 0.052, z0 + 0.024), (x + 0.03, y - 0.012, z1 - 0.024), alu, METAL, 0.42, skip="+y")
+    for s in (-1, 1):
+        for z in (z0 + 0.045, z1 - 0.085):
+            q = [(s * 1.205, y - 0.030), (s * 1.270, y - 0.006), (s * 1.276, y - 0.040), (s * 1.268, y - 0.040), (s * 1.255, y - 0.014), (s * 1.205, y - 0.045)]
+            for k, face in ((z, -1), (z + 0.04, 1)):
+                p = [(u, v, k) for u, v in q]
+                m.poly(p if (s > 0) != (face > 0) else p[::-1], alu, METAL, 0.45)
+            for (u, v), (w, t) in zip(q[:3], q[1:3]):
+                p = [(u, v, z), (u, v, z + 0.04), (w, t, z + 0.04), (w, t, z)]
+                m.poly(p if s > 0 else p[::-1], alu, METAL, 0.45)
 
 
 def scaffold(m, braced, far=False):
@@ -746,66 +925,116 @@ def scaffold(m, braced, far=False):
     for x in (-1.25, 1.25):
         for z in (a, b):
             post(m, x, z, 0, 2.0, far)
-        if not far:
-            for y in (1.62, 1.92):
-                m.tube([(x, y, a), (x, y, b)], 0.02, TUBE, 5, METAL, 0.45, caps=False)
-    for y in (0.5, 1.0):
-        if far:
-            m.box((-1.25, y - 0.02, b - 0.02), (1.25, y + 0.02, b + 0.02), TUBE, METAL, 0.45, skip="-x+x")
-        else:
-            m.tube([(-1.25, y, b + 0.03), (1.25, y, b + 0.03)], 0.02, TUBE, 6, METAL, 0.45, caps=False)
-    m.box((-1.25, 0.0, b - 0.045), (1.25, 0.15, b - 0.015), PLANK, WOOD, 0.8, skip="" if far else "-y")
     if far:
-        m.box((-1.25, 1.95, a), (1.25, 2.0, b), PLANK, WOOD, 0.8)
-    else:
-        for k in range(3):  # the deck of three boards, with hooks over the frame
-            z = a + 0.02 + 0.235 * k
-            m.box((-1.24, 1.95, z), (1.24, 1.995, z + 0.225), [0xA08560, 0x957A56, 0xAB916C][k], WOOD, 0.8)
-    if braced and not far:
-        m.tube([(-1.22, 0.05, b + 0.05), (1.22, 1.95, b + 0.05)], 0.02, TUBE, 6, METAL, 0.45)
-        for x in (-0.18, 0.18):  # a ladder up to the next deck
-            m.box((0.55 + x - 0.018, 0.02, 0.7), (0.55 + x + 0.018, 2.1, 0.735), 0xC4C9C8, METAL, 0.4)
-        for k in range(7):
-            m.box((0.38, 0.18 + 0.28 * k, 0.705), (0.72, 0.21 + 0.28 * k, 0.73), 0xC4C9C8, METAL, 0.4)
+        for y in (0.5, 1.0):
+            m.box((-1.25, y - 0.02, b - 0.02), (1.25, y + 0.02, b + 0.02), TUBE, METAL, 0.45, skip="-x+x")
+        m.box((-1.25, 0.0, b - 0.045), (1.25, 0.15, b - 0.015), PLANK, WOOD, 0.8)
+        m.box((-1.25, 1.93, a), (1.25, 2.0, b), 0x6B533B, WOOD, 0.8)
+        return
+    for x in (-1.25, 1.25):
+        frame(m, x, a, b)
+        for y in (0.5, 1.0):
+            wedge(m, x, y, b)
+    for y in (0.5, 1.0):  # rails, their ends pressed flat to enter the housings
+        m.loft([ring((x, y, b + 0.036), (0, 1, 0), (0, 0, 1), h, w, 10, k) for x, h, w, k in ((-1.247, 0.052, 0.010, 4), (-1.18, 0.050, 0.012, 4), (-1.13, 0.038, 0.038, 2), (1.13, 0.038, 0.038, 2), (1.18, 0.050, 0.012, 4), (1.247, 0.052, 0.010, 4))], TUBE, METAL, 0.46, 0.8)
+    m.box((-1.205, 0.006, b - 0.050), (1.205, 0.150, b - 0.022), PLANK, WOOD, 0.8, bevel=0.004)
+    for s in (-1, 1):  # toe board: steel shoes over ends painted red
+        m.box((s * 1.10, 0.004, b - 0.0515), (s * 1.17, 0.152, b - 0.0205), 0xA8301F, WOOD, 0.8)
+        m.box((s * 1.17, 0.002, b - 0.054), (s * 1.232, 0.154, b - 0.018), 0x9DA3A3, METAL, 0.5, bevel=0.002)
+    deck(m, a + 0.030, a + 0.360)
+    deck(m, a + 0.372, a + 0.702)
+    if not braced:
+        return
+    m.tube([(-1.235, 0.12, b + 0.075), (1.235, 1.86, b + 0.075)], 0.0212, TUBE, 12, METAL, 0.46)
+    for x, y in ((-1.235, 0.12), (1.235, 1.86)):  # swivel couplers, rusty at the bolts
+        m.box((x - 0.034, y - 0.036, b + 0.020), (x + 0.034, y + 0.036, b + 0.094), 0x858A89, RUSTY, 0.72, bevel=0.012)
+        m.tube([(x + 0.02, y + 0.028, b + 0.088), (x + 0.02, y + 0.028, b + 0.125)], 0.007, 0x6F6A62, 6, RUSTY, 0.9)
+    foot, head = np.array((0.02, 0.0, 0)), np.array((0.62, 2.02, 0))
+    for z in (0.62, 0.92):  # an aluminium ladder up to the next deck
+        m.loft([ring(p + (0, 0, z), (0, 0, 1), (1, 0, 0), 0.024, 0.060, 10, 5) for p in (foot, head)], 0xC4C9C8, METAL, 0.38, 0.6)
+    for k in range(7):
+        p = foot + (head - foot) * (0.10 + 0.133 * k)
+        m.tube([p + (0, 0, 0.625), p + (0, 0, 0.915)], 0.0145, 0xC4C9C8, 10, METAL, 0.38, caps=False)
+    m.tube([(-1.25, 1.72, 0.0), (-1.25, 1.72, a + 0.05)], 0.021, TUBE, 10, METAL, 0.46)  # tied to the wall
+    m.box((-1.285, 1.685, a - 0.03), (-1.215, 1.755, a + 0.03), 0x858A89, RUSTY, 0.72, bevel=0.010)
 
 
 def scaffold_base(m, far=False):
     """The lowest lift: a boarded canopy that people walk under, 2.5 m to the first deck."""
     a, b, c = 0.36, 1.1, 1.72
+    r = random.Random(12)
     for x in (-1.25, 1.25):
-        for z, top in ((a, 2.5), (b, 2.5), (c, 2.95)):
-            post(m, x, z, 0, top, far)
-            if not far:
-                m.box((x - 0.15, 0, z - 0.11), (x + 0.15, 0.045, z + 0.11), PLANK, WOOD, 0.8)
-                m.box((x - 0.075, 0.045, z - 0.075), (x + 0.075, 0.053, z + 0.075), TUBE, METAL, 0.4)
-        for y0, y1, colour in ((0.3, 0.65, 0xC5281F), (0.65, 1.0, 0xF0EEE8), (1.0, 1.35, 0xC5281F), (1.35, 1.7, 0xF0EEE8)):
-            m.box((x - 0.038, y0, c - 0.038), (x + 0.038, y1, c + 0.038), colour, PLASTIC, 0.6, skip="-y+y" if y1 < 1.7 else "-y")
-        if not far:
-            for y in (2.1, 2.42):
-                m.tube([(x, y, a), (x, y, c)], 0.02, TUBE, 5, METAL, 0.45, caps=False)
-    # The canopy, tipped up over the pavement, and its fascia.
-    n = 1 if far else 6
-    lo, hi = np.array((0, 2.44, a)), np.array((0, 2.82, c + 0.16))
+        for z, top in ((a, 2.5), (b, 2.5), (c, 2.90)):
+            post(m, x, z, 0 if far else 0.26, top, far)
+            if far:
+                continue
+            # A sawn sole board, the jack's plate on it, its thread and its two-armed nut.
+            t = r.uniform(-0.12, 0.12)
+            m.at = (rot("y", t), np.array((x, 0, z)))
+            m.box((-0.17, 0, -0.115), (0.17, 0.045, 0.115), r.choice((0x8F7552, 0x7C684C, 0x9A8462)), WOOD, 0.8, bevel=0.004)
+            m.box((-0.075, 0.045, -0.075), (0.075, 0.052, 0.075), 0x8E9494, RUSTY, 0.72, bevel=0.002)
+            thread = [(0.0165 if i % 2 else 0.0190, 0.052 + 0.0085 * i) for i in range(20)]
+            m.lathe(thread + [(0.0165, 0.262)], 0x8A857C, 10, RUSTY, 0.8, sharp=0.2)
+            m.lathe([(0.018, 0.212), (0.031, 0.214), (0.031, 0.254), (0.027, 0.262)], 0x9DA3A3, 12, RUSTY, 0.72)
+            m.tube([(-0.105, 0.232, 0), (0.105, 0.232, 0)], 0.0095, 0x9DA3A3, 8, RUSTY, 0.75)
+            m.move()
+        red, white = 0xB5241C, 0xE6E3DB
+        if far:
+            for y0, y1, colour in ((0.3, 0.65, red), (0.65, 1.0, white), (1.0, 1.35, red), (1.35, 1.7, white)):
+                m.box((x - 0.038, y0, c - 0.038), (x + 0.038, y1, c + 0.038), colour, PLASTIC, 0.6)
+        else:  # split foam sleeves pushed over the outer posts
+            m.at = (np.eye(3), np.array((x, 0, c)))
+            for k in range(5):
+                y = 0.31 + 0.30 * k
+                m.lathe([(0.026, y), (0.040, y + 0.003), (0.046, y + 0.012), (0.046, y + 0.286), (0.040, y + 0.295), (0.026, y + 0.298)], white if k % 2 else red, 16, PLASTIC, 0.7, sharp=1.0)
+            m.move()
+            frame(m, x, a, b, 2.43)
+            m.tube([(x, 2.36, b - 0.02), (x, 2.62, c + 0.12)], 0.0212, TUBE, 10, METAL, 0.46)
+            for z, y in ((b, 2.375), (c, 2.565)):
+                m.box((x - 0.034, y - 0.036, z - 0.036), (x + 0.034, y + 0.036, z + 0.036), 0x858A89, RUSTY, 0.72, bevel=0.012)
+    # The canopy tips up over the pavement: boards on two bearers, and a fascia.
+    lo, hi = np.array((0, 2.52, a)), np.array((0, 2.80, c + 0.16))
+    if far:
+        m.poly([(-1.25, lo[1] + 0.03, lo[2]), (-1.25, hi[1] + 0.03, hi[2]), (1.25, hi[1] + 0.03, hi[2]), (1.25, lo[1] + 0.03, lo[2])], PLANK, WOOD, 0.8)
+        m.poly([(-1.25, lo[1], lo[2]), (1.25, lo[1], lo[2]), (1.25, hi[1], hi[2]), (-1.25, hi[1], hi[2])], PLANK, WOOD, 0.8)
+        m.box((-1.25, 2.72, c + 0.15), (1.25, 3.02, c + 0.18), 0x8A7150, WOOD, 0.8)
+        m.box((-1.25, 2.45, b - 0.02), (1.25, 2.5, b + 0.02), TUBE, METAL, 0.45)
+        return
+    angle = math.atan2(hi[1] - lo[1], hi[2] - lo[2])
+    n, long = 7, math.hypot(hi[1] - lo[1], hi[2] - lo[2])
+    greys = [0xA08560, 0x8B7657, 0xAC9370, 0x857660, 0x9A805C]
     for k in range(n):
-        p, q = lo + (hi - lo) * k / n, lo + (hi - lo) * (k + 0.96) / n
-        w = 1.25
-        top = [(-w, p[1] + 0.03, p[2]), (-w, q[1] + 0.03, q[2]), (w, q[1] + 0.03, q[2]), (w, p[1] + 0.03, p[2])]
-        colour = [0xA08560, 0x8F7552, 0xAC9370, 0x9A805C][k % 4]
-        m.poly(top, colour, WOOD, 0.8)
-        m.poly([(x, y - 0.03, z) for x, y, z in top][::-1], colour, WOOD, 0.8)
-    m.box((-1.25, 2.72, c + 0.15), (1.25, 3.02, c + 0.18), 0x8A7150, WOOD, 0.8)
-    m.box((-1.25, 2.45, b - 0.02), (1.25, 2.5, b + 0.02), TUBE, METAL, 0.45)
-    if not far:
-        m.move((0, 2.36, 1.0))  # a bulkhead lamp under the boards
-        m.box((-0.11, 0, -0.05), (0.11, 0.07, 0.05), 0x2A2D2E, PLASTIC, 0.6)
-        m.box((-0.09, -0.03, -0.035), (0.09, 0, 0.035), 0xFFE2B0, LAMP, 1.0)
-        m.move()
+        m.at = (rot("x", -angle) @ rot("y", r.uniform(-0.004, 0.004)), lo + (hi - lo) * ((k + 0.5) / n))
+        e = long / n / 2 - r.uniform(0.002, 0.006)
+        m.box((-1.25 + r.uniform(0, 0.012), 0.0, -e), (1.25 - r.uniform(0, 0.012), 0.030, e), r.choice(greys), WOOD, 0.8, bevel=0.003)
+    m.move()
+    for z in (0.66, 1.30, 1.70):
+        y = lo[1] + (hi[1] - lo[1]) * (z - a) / (hi[2] - a)
+        m.box((-1.25, y - 0.082, z - 0.04), (1.25, y - 0.002, z + 0.04), 0x8F7552, WOOD, 0.8, bevel=0.003)
+    for k in range(2):
+        m.box((-1.25 + r.uniform(0, 0.01), 2.70 + 0.165 * k, c + 0.170), (1.25 - r.uniform(0, 0.01), 2.86 + 0.165 * k, c + 0.195), greys[k * 2], WOOD, 0.8, bevel=0.003)
+    m.tube([(-1.25, 2.45, b), (1.25, 2.45, b)], 0.0212, TUBE, 10, METAL, 0.46, caps=False)
+    # A caged bulkhead lamp under the boards, and the flex that feeds it.
+    m.at = (np.eye(3), np.array((0.0, 2.545, 0.98)))
+    m.loft([ring((0, y, 0), (0, 0, 1), (1, 0, 0), 0.115 * k, 0.215 * k, 18, 3) for y, k in ((-0.028, 0.94), (-0.022, 1.0), (0.040, 1.0), (0.046, 0.95))], 0x2A2D2E, PLASTIC, 0.6, 0.6)
+    m.loft([ring((0, y, 0), (0, 0, 1), (1, 0, 0), 0.090 * k, 0.185 * k, 18, 2.6) for y, k in ((-0.060, 0.55), (-0.052, 0.82), (-0.028, 1.0))], 0xFFE2B0, LAMP, 1.0, 1.2)
+    for x in (-0.055, 0.0, 0.055):
+        m.tube(smooth([(x, -0.026, -0.052), (x, -0.066, -0.034), (x, -0.074, 0.0), (x, -0.066, 0.034), (x, -0.026, 0.052)], 2), 0.0028, 0x2A2D2E, 5, METAL, 0.5)
+    m.move()
+    m.tube(smooth([(0.10, 2.56, 0.98), (0.4, 2.545, 1.02), (0.8, 2.50, 1.07), (1.24, 2.485, 1.09)], 4), 0.0045, 0x141414, 6, PLASTIC, 0.7)
 
 
 def scaffold_net(m, far=False):
-    """Debris netting laced to one bay and lift, slack between the ties."""
-    n, k = (2, 2) if far else (10, 8)
-    z = lambda x, y: 1.17 + 0.05 * math.sin(math.pi * (x / 2.5 + 0.5)) * math.sin(math.pi * y / 2) + 0.018 * math.sin(x * 9 + 2.2 * y) * math.sin(math.pi * y / 2)
+    """Debris netting laced to one bay and lift: drawn in at the ties, slack between them."""
+    n, k = (2, 2) if far else (16, 12)
+
+    def z(x, y):
+        belly = math.sin(math.pi * (x / 2.5 + 0.5)) * math.sin(math.pi * y / 2)
+        # Creases run in from the ties every 50 cm up both posts, and along the lifts.
+        away = (1.25 - abs(x)) / 1.25
+        pull = math.cos(4 * math.pi * y) * math.exp(-5 * away) + 0.7 * math.cos(4 * math.pi * x) * math.exp(-5 * min(y, 2 - y))
+        return 1.185 + 0.060 * belly - 0.014 * pull + 0.012 * math.sin(7 * x + 5 * y) * belly
+
     P = lambda i, j: ((i / n - 0.5) * 2.5, j / k * 2.0)
     N = lambda x, y: (-(z(x + 0.01, y) - z(x - 0.01, y)) / 0.02, -(z(x, y + 0.01) - z(x, y - 0.01)) / 0.02, 1)
     for i in range(n):
@@ -813,6 +1042,11 @@ def scaffold_net(m, far=False):
             q = [P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)]
             m.poly([(x, y, z(x, y)) for x, y in q], 0xFFFFFF, NET, 0.9, normals=[N(x, y) for x, y in q])
             m.poly([(x, y, z(x, y) - 0.004) for x, y in q][::-1], 0x9A9A9A, NET, 0.9, normals=[tuple(-v for v in N(x, y)) for x, y in q][::-1])
+    if far:
+        return
+    for s in (-1, 1):  # cable ties round the post, tails out
+        for y in (0.25, 0.75, 1.25, 1.75):
+            m.tube([(s * 1.215, y, z(s * 1.215, y) + 0.004), (s * 1.232, y + 0.006, z(s * 1.232, y) + 0.012), (s * 1.249, y, z(s * 1.249, y) + 0.004)], 0.0024, 0xE4E4DE, 4, PLASTIC, 0.6)
 
 
 def banner(m, far=False):
@@ -826,34 +1060,68 @@ def wall_painting(m, far=False):
 
 
 def toilet(m, far=False):
-    """A builders' portable toilet, blue with a pale roof."""
-    blue, pale, w, H = 0x1F5E9C, 0xDDE3E2, 0.55, 2.12
-    m.box((-w - 0.03, 0.04, -w - 0.03), (w + 0.03, 0.16, w + 0.03), 0x2B3034, PLASTIC, 0.8)
-    m.box((-w, 0.16, -w), (w, H, w), blue, PLASTIC, 0.55, bevel=0 if far else 0.03)
-    roof = [(w + 0.02, H - 0.02), (w + 0.02, H + 0.05), (w - 0.14, H + 0.2)]
-    for (a, y0), (b, y1) in zip(roof, roof[1:]):
+    """A builders' portable toilet: corrugated blue panels between corner posts, a pale domed roof."""
+    blue, deep, pale, w, H = 0x1F5E9C, 0x184B80, 0xDDE3E2, 0.55, 2.12
+    if far:
+        m.box((-w - 0.03, 0.04, -w - 0.03), (w + 0.03, 0.16, w + 0.03), 0x2B3034, PLASTIC, 0.8)
+        m.box((-w, 0.16, -w), (w, H, w), blue, PLASTIC, 0.55)
         for k in range(4):
             m.move(turn=rot("y", math.pi / 2 * k))
-            m.poly([(-a, y0, a), (a, y0, a), (b, y1, b), (-b, y1, b)], pale, PLASTIC, 0.5)
-    m.move()
-    a, y = roof[-1]
-    m.poly([(-a, y, a), (a, y, a), (a, y, -a), (-a, y, -a)], pale, PLASTIC, 0.5)
-    if far:
+            m.poly([(-w, H, w), (w, H, w), (0.36, H + 0.17, 0.36), (-0.36, H + 0.17, 0.36)], pale, PLASTIC, 0.5)
+        m.move()
+        m.poly([(-0.36, H + 0.17, 0.36), (0.36, H + 0.17, 0.36), (0.36, H + 0.17, -0.36), (-0.36, H + 0.17, -0.36)], pale, PLASTIC, 0.5)
         m.box((-0.36, 0.2, w), (0.36, 2.0, w + 0.012), pale, PLASTIC, 0.5)
         return
-    for x in (-0.4, 0.4):
-        m.box((x - 0.035, 0.18, w), (x + 0.035, 2.06, w + 0.02), blue, PLASTIC, 0.5, bevel=0.006)
-    m.box((-0.36, 0.2, w + 0.001), (0.36, 2.02, w + 0.018), pale, PLASTIC, 0.5, bevel=0.006)
-    for y0, y1 in ((0.32, 0.88), (1.02, 1.72)):
-        m.box((-0.27, y0, w + 0.018), (0.27, y1, w + 0.026), 0xC9D0CF, PLASTIC, 0.6, bevel=0.004)
-    m.box((0.24, 1.0, w + 0.018), (0.33, 1.12, w + 0.04), 0x24282B, PLASTIC, 0.5, bevel=0.005)
-    m.box((0.262, 1.085, w + 0.04), (0.308, 1.105, w + 0.0415), 0x2F9B4C)
-    for s in (-1, 1):  # vents and ribs down the sides
-        for k in range(7):
-            m.box((s * w, 1.78 + 0.03 * k, -0.3), (s * (w + 0.008), 1.795 + 0.03 * k, 0.3), 0x12395F, PLASTIC, 0.7)
-        for z in (-0.3, 0, 0.3):
-            m.box((s * w, 0.25, z - 0.04), (s * (w + 0.015), 1.7, z + 0.04), 0x24679F, PLASTIC, 0.55, bevel=0.006)
-    m.tube([(0.4, H, -0.4), (0.4, H + 0.36, -0.4)], 0.045, 0x2B3034, 10, PLASTIC, 0.7)
+    loop = lambda y, k, sq=9, n=32: ring((0, y, 0), (0, 0, 1), (1, 0, 0), 2 * k, 2 * k, n, sq)
+    for s in (-1, 1):  # skids under a moulded floor pan
+        m.box((s * 0.42 - 0.05, 0.0, -0.60), (s * 0.42 + 0.05, 0.075, 0.60), 0x8F7552, WOOD, 0.2, bevel=0.006)
+    m.loft([loop(y, k) for y, k in ((0.075, 0.555), (0.085, 0.580), (0.165, 0.585), (0.180, 0.565))], 0x2B3034, PLASTIC, 0.8, 0.6)
+    for x in (-1, 1):
+        for z in (-1, 1):  # corner posts
+            m.loft([ring((x * (w - 0.035), y, z * (w - 0.035)), (0, 0, 1), (1, 0, 0), 0.085, 0.085, 12, 4) for y in (0.17, H)], deep, PLASTIC, 0.5, 0.9, caps=False)
+    wave = lambda u, n: math.tanh(2.4 * math.sin(math.tau * n * u))
+
+    def panel(x0, x1, y0, y1, z, folds, depth, colour, steps):
+        """A blow-moulded sheet: folds that die out into a flat margin."""
+        rows = []
+        for y in (y0, y0 + 0.05, y0 + 0.085, y1 - 0.085, y1 - 0.05, y1):
+            f = 0 if y in (y0, y0 + 0.05, y1 - 0.05, y1) else 1
+            rows.append([(x0 + (x1 - x0) * i / steps, y, z + f * depth * wave(i / steps, folds) * (0 < i < steps)) for i in range(steps + 1)])
+        m.grid(rows, colour, PLASTIC, 0.52, sharp=0.6)
+
+    for k in range(1, 4):  # three closed walls, each with a grille under the eaves
+        m.at = (rot("y", math.pi / 2 * k), np.zeros(3))
+        panel(-0.48, 0.48, 0.17, 1.76, w - 0.030, 7, 0.011, blue, 56)
+        m.box((-0.48, 1.76, w - 0.075), (0.48, H, w - 0.065), 0x0B1826, PLASTIC, 0.8)
+        for i in range(8):
+            y = 1.785 + 0.036 * i
+            m.poly([(-0.48, y, w - 0.022), (0.48, y, w - 0.022), (0.48, y + 0.030, w - 0.055), (-0.48, y + 0.030, w - 0.055)], blue, PLASTIC, 0.52)
+            m.poly([(-0.48, y - 0.004, w - 0.055), (0.48, y - 0.004, w - 0.055), (0.48, y, w - 0.022), (-0.48, y, w - 0.022)], blue, PLASTIC, 0.52)
+        m.box((-0.03, 1.76, w - 0.05), (0.03, H, w - 0.016), blue, PLASTIC, 0.52, bevel=0.004)
+    m.move()
+    # Door frame, and the leaf hung a little open of its frame all round.
+    for x0, x1, y0, y1 in ((-0.49, -0.395, 0.17, H), (0.395, 0.49, 0.17, H), (-0.40, 0.40, 2.035, H), (-0.40, 0.40, 0.17, 0.205)):
+        m.box((x0, y0, w - 0.075), (x1, y1, w - 0.012), deep, PLASTIC, 0.5, bevel=0.008)
+    m.box((-0.40, 0.20, w - 0.085), (0.40, 2.04, w - 0.07), 0x070B10, PLASTIC, 0.9)
+    m.loft([ring((0, 1.12, z), (1, 0, 0), (0, 1, 0), 0.775 * a, 1.815 * b, 24, 24) for z, a, b in ((w - 0.055, 1, 1), (w - 0.016, 1, 1), (w - 0.008, 0.985, 0.993))], pale, PLASTIC, 0.5, 0.5)
+    ys = [0.217, 0.25, 0.29, 0.325, 0.60, 0.905, 0.94, 0.98, 1.015, 1.40, 1.755, 1.79, 1.90, 2.018]
+    fold = lambda x, y: 0.0070 * (1 + wave((x + 0.305) / 0.52, 4)) if -0.306 < x < 0.216 and (0.32 < y < 0.91 or 1.01 < y < 1.76) else 0.0
+    xs = [-0.383] + [-0.305 + 0.52 * i / 36 for i in range(37)] + [0.27, 0.33, 0.383]
+    m.grid([[(x, y, w - 0.0075 + fold(x, y)) for x in xs] for y in ys], pale, PLASTIC, 0.5, sharp=0.6)
+    for y in (0.36, 1.12, 1.88):  # hinges
+        m.tube([(-0.402, y - 0.05, w + 0.002), (-0.402, y + 0.05, w + 0.002)], 0.013, 0x24282B, 10, PLASTIC, 0.6)
+        m.box((-0.400, y - 0.04, w - 0.012), (-0.345, y + 0.04, w - 0.002), 0x24282B, PLASTIC, 0.6, bevel=0.003)
+    m.loft([ring((0.295, 1.08, z), (1, 0, 0), (0, 1, 0), 0.105 * k, 0.215 * k, 20, 5) for z, k in ((w - 0.009, 1), (w + 0.014, 1), (w + 0.021, 0.93))], 0x24282B, PLASTIC, 0.5, 0.6)
+    m.box((0.262, 1.125, w + 0.021), (0.328, 1.152, w + 0.0225), 0x2F9B4C, PLASTIC, 0.4)
+    m.loft([ring((0.295, 1.045, z), (1, 0, 0), (0, 1, 0), 0.034 * k, 0.105 * k, 14, 3) for z, k in ((w + 0.020, 0.9), (w + 0.046, 1), (w + 0.054, 0.8))], 0x15181A, PLASTIC, 0.45, 0.8)
+    m.text("OBSAZENO  VOLNO", 0.013, (0.295, 1.160, w + 0.0216), 0xD9DDDC, mat=PLASTIC, param=0.5)
+    m.text("WC", 0.17, (-0.045, 1.845, w - 0.0072), blue, mat=PLASTIC, param=0.5)
+    # Roof: an eaves band, then a translucent dome with a moulded step, and the vent stack.
+    m.loft([loop(y, k) for y, k in ((H - 0.035, 0.560), (H - 0.030, 0.585), (H + 0.030, 0.588), (H + 0.045, 0.575), (H + 0.050, 0.535), (H + 0.095, 0.515), (H + 0.135, 0.455), (H + 0.165, 0.32), (H + 0.176, 0.16), (H + 0.178, 0.004))], pale, PLASTIC, 0.42, 0.55)
+    o = m.at
+    m.at = (np.eye(3), np.array((0.40, H + 0.05, -0.40)))
+    m.lathe([(0.062, 0.0), (0.060, 0.02), (0.045, 0.028), (0.045, 0.30), (0.050, 0.302), (0.050, 0.312), (0.030, 0.316), (0.030, 0.335), (0.068, 0.337), (0.064, 0.352), (0.0, 0.366)], 0x2B3034, 18, PLASTIC, 0.65)
+    m.at = o
 
 
 def dumped(m, far=False):
@@ -949,21 +1217,42 @@ def kegs(m, far=False):
 
 
 def charger(m, far=False):
-    """A kerbside charging post for electric cars, with its cable hung up."""
-    m.box((-0.2, 0, -0.14), (0.2, 0.06, 0.14), CONCRETE, STONE, 0.9)
-    m.box((-0.17, 0.06, -0.11), (0.17, 1.52, 0.11), 0xE4E7E5, PAINT, 0.4, bevel=0 if far else 0.02)
-    m.box((-0.171, 1.32, -0.111), (0.171, 1.44, 0.111), 0x1B8A6B, PAINT, 0.4)
+    """A kerbside charging post for electric cars: a moulded case, a glass face each side, one cable up."""
+    white = 0xE4E7E5
     if far:
+        m.box((-0.17, 0, -0.11), (0.17, 1.52, 0.11), white, PAINT, 0.4)
+        m.box((-0.13, 1.02, -0.112), (0.13, 1.44, 0.112), 0x0D1113, PAINT, 0.2)
         return
+    m.box((-0.24, 0, -0.17), (0.24, 0.045, 0.17), CONCRETE, STONE, 0.9, bevel=0.008)
+    loop = lambda y, a, b: ring((0, y, 0), (0, 0, 1), (1, 0, 0), b, a, 28, 5.5)
+    m.loft([loop(y, a, b) for y, a, b in ((0.045, 0.350, 0.230), (0.130, 0.350, 0.230), (0.134, 0.340, 0.220))], 0x3A3F42, PAINT, 0.55, 0.5, caps=False)
+    m.loft([loop(y, a, b) for y, a, b in ((0.134, 0.352, 0.232), (0.138, 0.356, 0.236), (0.962, 0.356, 0.236), (0.966, 0.352, 0.232))], white, PLASTIC, 0.36, 0.5, caps=False)
+    m.loft([loop(y, a, b) for y, a, b in ((0.966, 0.346, 0.226), (0.974, 0.346, 0.226))], 0x0C0D0E, PAINT, 0.6, 0.5, caps=False)
+    m.loft([loop(y, a, b) for y, a, b in ((0.974, 0.352, 0.232), (0.978, 0.356, 0.236), (1.50, 0.356, 0.236), (1.525, 0.340, 0.220), (1.533, 0.300, 0.180))], white, PLASTIC, 0.36, 0.5)
     for s in (0, math.pi):
         m.move(turn=rot("y", s))
-        m.box((-0.12, 1.06, 0.109), (0.12, 1.24, 0.113), 0x0D1113, GLASS, 0.1)
-        m.box((-0.08, 1.12, 0.1125), (0.05, 1.18, 0.1135), 0x5BE0B0, LAMP, 0.8)
-        m.box((-0.06, 0.8, 0.109), (0.06, 0.96, 0.135), 0x1D2123, PLASTIC, 0.6, bevel=0.01)
-        m.poly([(-0.05, 1.355, 0.1125), (0.0, 1.355, 0.1125), (0.055, 1.405, 0.1125), (0.0, 1.405, 0.1125)], 0xFFFFFF)
+        m.loft([ring((0, 1.245, z), (1, 0, 0), (0, 1, 0), 0.262 * k, 0.455 * k, 24, 8) for z, k in ((0.114, 1), (0.1205, 1), (0.1225, 0.99))], 0x0A0C0E, GLASS, 0.1, 0.5)
+        m.box((-0.085, 1.27, 0.1226), (0.085, 1.385, 0.1232), 0x6FD9C0, LAMP, 0.5)
+        m.text("VOLNÁ", 0.040, (0, 1.335, 0.1236), 0x0A1512, mat=PAPER)
+        m.text("22 kW  AC", 0.022, (0, 1.293, 0.1236), 0x0A1512, mat=PAPER)
+        for r0 in (0.018, 0.028, 0.038):  # where to hold the card
+            m.tube([(r0 * math.sin(t), 1.135 + r0 * math.cos(t), 0.1232) for t in (0.55 + 0.17 * i for i in range(13))], 0.0018, 0xC9D0CF, 4, PAPER, 0.5)
+        m.box((-0.128, 1.482, 0.1165), (0.128, 1.490, 0.1192), 0x39C98F, LAMP, 0.9)
+        m.at = (rot("y", s) @ rot("x", math.pi / 2), rot("y", s) @ np.array((0, 0.845, 0.112)))
+        m.lathe([(0.0, 0.004), (0.030, 0.004), (0.030, 0.016), (0.046, 0.022), (0.052, 0.014), (0.054, 0.0)][::-1], [0x24282B] * 4 + [0x060606], 24, PLASTIC, 0.5)
+        for k in range(12):
+            y = 0.24 + 0.022 * k
+            m.at = (rot("y", s), np.zeros(3))
+            if k < 8:
+                m.box((-0.10, y, 0.1172), (0.10, y + 0.008, 0.1186), 0x15181A, PLASTIC, 0.8)
+        m.move()
+    # The tethered cable: plug home in its holster, a loop hung over the hook, the slack to the foot.
+    m.at = (rot("x", 1.25), np.array((0, 0.862, 0.165)))
+    m.loft([ring((0, y, 0), (0, 0, 1), (1, 0, 0), a, b, 16, 2.6) for y, a, b in ((-0.052, 0.056, 0.060), (0.02, 0.058, 0.062), (0.06, 0.044, 0.050), (0.13, 0.036, 0.040), (0.17, 0.026, 0.028))], 0x1B1E20, PLASTIC, 0.5, 0.9)
     m.move()
-    loop = [(0.0, 0.88, 0.14), (0.02, 0.8, 0.2), (0.1, 0.5, 0.2), (0.2, 0.28, 0.15), (0.26, 0.35, 0.08), (0.24, 0.62, 0.05), (0.21, 0.86, 0.03), (0.175, 0.92, 0.02)]
-    m.tube(loop, 0.014, 0x17191A, 7, PLASTIC, 0.7)
+    path = smooth([(0, 0.92, 0.325), (0.02, 0.86, 0.392), (0.09, 0.62, 0.36), (0.17, 0.42, 0.24), (0.235, 0.40, 0.10), (0.245, 0.62, 0.02), (0.232, 0.93, -0.01), (0.205, 1.02, -0.02), (0.225, 0.90, -0.045), (0.27, 0.45, -0.05), (0.27, 0.17, -0.03), (0.215, 0.105, -0.01), (0.17, 0.10, 0.0)], 4)
+    m.tube(path, 0.0115, 0x1E4C8C, 10, PLASTIC, 0.55)
+    m.box((0.172, 0.985, -0.045), (0.235, 1.003, 0.010), 0x3A3F42, METAL, 0.5, bevel=0.004)
 
 
 def temporary_sign(m, far=False):
@@ -992,23 +1281,37 @@ def water_barrier(m, far=False):
     """Three plastic barriers filled with water, red and white by turns, one knocked askew."""
     for k, (x, z, a, c) in enumerate(((-1.03, 0.0, 0.02, 0xC4261D), (0.0, 0.03, -0.03, 0xE9E7E0), (1.02, -0.05, 0.13, 0xC4261D))):
         m.move((x, 0, z), rot("y", a))
-        prof = [(0.21, 0), (0.21, 0.13), (0.1, 0.3), (0.075, 0.74), (0.06, 0.78)]
-        for (d0, y0), (d1, y1) in zip(prof, prof[1:]):
-            for s in (-1, 1):
-                q = [(-0.5 * s, y0, d0 * s), (0.5 * s, y0, d0 * s), (0.5 * s, y1, d1 * s), (-0.5 * s, y1, d1 * s)]
-                m.poly(q, c, PLASTIC, 0.55)
-        for s in (-1, 1):
-            q = [(0.5 * s, y, -d * s) for d, y in prof[::-1]]
-            r = [(0.5 * s, y, d * s) for d, y in prof]
-            m.poly((r + q)[::-1], c, PLASTIC, 0.55)
-        m.poly([(-0.5, 0.78, 0.06), (0.5, 0.78, 0.06), (0.5, 0.78, -0.06), (-0.5, 0.78, -0.06)], c, PLASTIC, 0.55)
         if far:
+            prof = [(0.21, 0), (0.21, 0.13), (0.1, 0.3), (0.06, 0.78)]
+            for (d0, y0), (d1, y1) in zip(prof, prof[1:]):
+                for s in (-1, 1):
+                    m.poly([(-0.5 * s, y0, d0 * s), (0.5 * s, y0, d0 * s), (0.5 * s, y1, d1 * s), (-0.5 * s, y1, d1 * s)], c, PLASTIC, 0.55)
+            for s in (-1, 1):
+                q = [(0.5 * s, y, d * s) for d, y in prof] + [(0.5 * s, y, -d * s) for d, y in prof[::-1]]
+                m.poly(q[::-1], c, PLASTIC, 0.55)
+            m.poly([(-0.5, 0.78, 0.06), (0.5, 0.78, 0.06), (0.5, 0.78, -0.06), (-0.5, 0.78, -0.06)], c, PLASTIC, 0.55)
             continue
-        for s in (-1, 1):  # forklift slots and moulded panels
-            for px in (-0.25, 0.25):
-                m.box((px - 0.09, 0.0, s * 0.2115), (px + 0.09, 0.07, s * 0.205), 0x141414, PLASTIC, 0.9)
-                m.box((px - 0.18, 0.4, s * 0.093), (px + 0.18, 0.66, s * 0.082), c, PLASTIC, 0.6, bevel=0.004)
-        m.lathe([(0.045, 0.78), (0.045, 0.8), (0, 0.8)], 0x1A1A1A, 14, PLASTIC, 0.6)
+        # Blown in a mould: every edge is round, and the walls bow with the water in them.
+        shape = [(0.0, 0.395, 0.965), (0.012, 0.418, 0.988), (0.115, 0.424, 0.990), (0.150, 0.404, 0.986), (0.275, 0.236, 0.980), (0.310, 0.206, 0.978), (0.50, 0.190, 0.974), (0.70, 0.156, 0.972), (0.745, 0.148, 0.970), (0.772, 0.126, 0.955), (0.780, 0.092, 0.925)]
+        loop = lambda y, d, l: [p + np.array((0, 0, math.copysign(0.008 * (1 - (2 * p[0]) ** 2) * math.exp(-((y - 0.06) / 0.1) ** 2), p[2]))) for p in ring((0, y, 0), (0, 0, 1), (1, 0, 0), d, l, 44, 11)]
+        m.loft([loop(*q) for q in shape], c, PLASTIC, 0.5, 0.75)
+        for s in (-1, 1):
+            for px in (-0.25, 0.25):  # fork pockets, and stiffening panels pressed into each face
+                m.box((px - 0.09, 0.0, s * 0.2205), (px + 0.09, 0.075, s * 0.20), 0x0F0F0F, PLASTIC, 0.95)
+                slope = 0.013
+                y0, y1, d = 0.375, 0.655, lambda y: s * (np.interp(y, [q[0] for q in shape], [q[1] / 2 for q in shape]))
+                o = m.at
+                lean = math.atan2(abs(d(y0)) - abs(d(y1)), y1 - y0)
+                m.at = (o[0] @ rot("y", 0 if s > 0 else math.pi) @ rot("x", -lean), o[0] @ np.array((px, (y0 + y1) / 2, d((y0 + y1) / 2))) + o[1])
+                m.loft([ring((0, 0, q), (1, 0, 0), (0, 1, 0), 0.40 * f, 0.27 * g, 20, 7) for q, f, g in ((-0.004, 1, 1), (slope * 0.6, 0.975, 0.96), (slope, 0.93, 0.90))], c, PLASTIC, 0.5, 0.9)
+                m.at = o
+            m.loft([ring((s * 0.492, y, 0), (0, 0, 1), (1, 0, 0), 0.052, 0.046, 12, 3) for y in (0.20, 0.735)], c, PLASTIC, 0.5, 0.9)  # the tongue that locks to the next
+        o = m.at
+        m.at = (o[0], o[0] @ np.array((0.22, 0.778, 0)) + o[1])
+        m.lathe([(0.050, 0.0), (0.050, 0.010), (0.041, 0.013), (0.041, 0.026), (0.036, 0.030), (0.0, 0.030)], [c, c, 0x1A1A1A, 0x1A1A1A, 0x1A1A1A], 20, PLASTIC, 0.55)
+        m.at = (o[0] @ rot("x", math.pi / 2), o[0] @ np.array((-0.40, 0.055, 0.205)) + o[1])
+        m.lathe([(0.024, 0.0), (0.024, 0.016), (0.0, 0.016)], 0x1A1A1A, 14, PLASTIC, 0.55)  # drain plug
+        m.at = o
     m.move()
 
 
