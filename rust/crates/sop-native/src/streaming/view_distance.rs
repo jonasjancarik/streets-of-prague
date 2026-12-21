@@ -475,7 +475,7 @@ pub(super) fn page_gpu_bytes(
     anyhow::ensure!(tile.deferred_land.is_none(), "land mesh still pending");
     Ok(page_gpu_bytes_with_landmarks(tile,renderer,tile.world.landmarks.bounded_upload_gpu_bytes()?))
 }
-fn page_gpu_bytes_with_landmarks(tile:&sop_world::tile_job::PreparedTile,renderer:&Renderer,landmarks:usize)->usize{
+pub(super) fn page_gpu_bytes_with_landmarks(tile:&sop_world::tile_job::PreparedTile,renderer:&Renderer,landmarks:usize)->usize{
     tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
         + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()
         + tile
@@ -509,8 +509,18 @@ fn page_gpu_bytes_with_landmarks(tile:&sop_world::tile_job::PreparedTile,rendere
 /// Same page after the landmark uploader's real RGB/mip acknowledgements.
 /// Every non-landmark family keeps its existing conservative invoice.
 pub(super) fn page_retained_gpu_bytes(tile:&sop_world::tile_job::PreparedTile,renderer:&Renderer,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->usize{
-    let external=renderer.external_landmark_gpu_bytes(cache,&tile.world);
-    page_gpu_bytes_with_landmarks(tile,renderer,tile.world.landmarks.retained_gpu_bytes().checked_sub(external).expect("exact external landmark owner invoice"))
+    page_gpu_bytes_with_landmarks(tile, renderer, 0) + retained_landmarks(tile, renderer, cache)
+}
+
+pub(super) fn retained_landmarks(
+    tile: &sop_world::tile_job::PreparedTile,
+    renderer: &Renderer,
+    cache: &sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
+) -> usize {
+    let retained = tile.world.landmarks.retained_gpu_bytes();
+    if retained == 0 { return 0; }
+    retained.checked_sub(renderer.external_landmark_gpu_bytes(cache, &tile.world))
+        .expect("exact external landmark owner invoice")
 }
 /// An unchanged admitted bank already has ONE real current/external receipt.
 /// All new ground/clutter/other packets retain their full candidate invoice.
