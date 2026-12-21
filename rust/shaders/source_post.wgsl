@@ -1,7 +1,7 @@
 // Source src/webgpu/post.ts: the finished picture on High and Ultra.
 // Motion blur (linear HDR, from depth and the camera's travel) -> optional
-// ambient shading (Custom only: Three187 GTAONode at half size, denoised by
-// DenoiseNode wherever the colour is read) -> bloom (Three187 BloomNode at a
+// ambient shading (from Three187 GTAONode at half size, smoothed by a window over
+// its own 4x4 sample pattern where the colour is read) -> bloom (Three187 BloomNode at a
 // quarter of the picture) -> colour + glow -> source_render_output (grade.wgsl:
 // one tone curve/grade + one OETF) -> the darker corners on the ENCODED
 // picture. HUD/minimap draw afterwards in display space, so text never passes
@@ -73,7 +73,7 @@ fn post_outside(here: vec3<f32>, mid: vec4<f32>, dir: vec3<f32>, size: vec3<f32>
 // The scene colour after motion blur, at `at` (top-left uv) for a fragment at
 // pixel `coord` of whichever target is being drawn (Source evaluates this both
 // in bloom's quarter-size high pass and in the full-size output).
-fn post_colour(at: vec2<f32>, coord: vec2<f32>) -> vec4<f32> {
+fn post_moved(at: vec2<f32>, coord: vec2<f32>) -> vec4<f32> {
     var out = textureSampleLevel(scene, linear_clamp, at, 0.);
     let travel = post.travel.xyz;
     if (dot(travel, travel) > 1e-7) {
@@ -103,9 +103,22 @@ fn post_colour(at: vec2<f32>, coord: vec2<f32>) -> vec4<f32> {
             out = vec4(sum / f32(POST_TAPS), out.a);
         }
     }
-    // Source: colour.mul(vec4(vec3(clean.r.max(1e-4).pow(aoPower)), 1)), after
-    // the blur and before the glow reads it.
-    return vec4(out.rgb * post_ambient(at), out.a);
+    return out;
+}
+// Corners hold back light from the sky, not from the sun, lamps or lit windows: the
+// brighter the surface, the more of its light is direct and the less it darkens.
+// (Colour is scene light; the exposure stays near 1 at every hour.)
+fn post_shaded(c: vec4<f32>, open: f32) -> vec4<f32> {
+    let direct = smoothstep(0.25, 1.5, dot(c.rgb, POST_LUMA));
+    return vec4(c.rgb * mix(open, 1., direct * 0.7), c.a);
+}
+// What the glow reads.
+fn post_colour(at: vec2<f32>, coord: vec2<f32>) -> vec4<f32> {
+    return post_shaded(post_moved(at, coord), post_ambient_rough(at));
+}
+// The picture itself.
+fn post_picture(at: vec2<f32>, coord: vec2<f32>) -> vec4<f32> {
+    return post_shaded(post_moved(at, coord), post_ambient(at));
 }
 
 // Three BloomNode luminosityHighPass at the bloom's own (quarter) size.
@@ -119,6 +132,9 @@ fn post_colour(at: vec2<f32>, coord: vec2<f32>) -> vec4<f32> {
 #ifdef POST_PLAIN
 // Ambient shading off (Source default): nothing of it is compiled in.
 fn post_ambient(at: vec2<f32>) -> f32 {
+    return 1.;
+}
+fn post_ambient_rough(at: vec2<f32>) -> f32 {
     return 1.;
 }
 #endif
@@ -190,55 +206,52 @@ fn ao_normal(uv: vec2<f32>) -> vec3<f32> {
 @group(0) @binding(7) var ao_texture: texture_2d<f32>;
 @group(0) @binding(8) var denoise_noise: texture_2d<f32>;
 
-// Three DenoiseNode, evaluated wherever the colour is read (as Three does: at
-// the bloom's size in its high pass and at full size in the output). The GTAO
-// target is single-channel, so its "colour" is (ao, 0, 0) and its luminance
-// 0.2126 * ao.
+// The occlusion pass turns and shifts its samples in a 4x4 pattern, so a window four
+// texels wide cancels the grain; it slides with the pixel (the outer texels count in
+// part), or edges would climb in steps. Only texels on this pixel's own surface
+// count: one plane per pixel decides that, from depth alone.
 fn post_ambient(at: vec2<f32>) -> f32 {
     let depth = ao_depth(at);
+    if (depth >= 1.) { return 1.; }
+    let position = ao_view(at, depth);
     let normal = ao_normal(at);
-    let centre = textureSampleLevel(ao_texture, linear_clamp, at, 0.).r;
-    var clean = centre;
-    if (!(depth >= 1. || dot(normal, normal) == 0.)) {
-        let position = ao_view(at, depth);
-        let res = ambient.ao_size.xy;
-        // 64x64 nearest/repeat noise at (u, 1 - v) * resolution / 64; index 0 is its red.
-        let cell = vec2<i32>(floor(vec2(at.x, 1. - at.y) * res)) & vec2<i32>(63);
-        let n = textureLoad(denoise_noise, cell, 0).r;
-        let x = sin(n);
-        let y = cos(n);
-        let turn = mat2x2<f32>(vec2(x, -y), vec2(x, y));
-        var total = 1.;
-        var sum = centre;
-        for (var i = 0; i < 16; i++) {
-            let k = ambient.kernel[i];
-            let uv = at + (turn * (k.xy * (1. + k.z * (ambient.denoise.w - 1.)))) / res;
-            let texel = textureSampleLevel(ao_texture, linear_clamp, uv, 0.).r;
-            let d = ao_depth(uv);
-            let nn = ao_normal(uv);
-            let vp = ao_view(uv, d);
-            let normal_similarity = pow(max(dot(normal, nn), 0.), ambient.denoise.z);
-            let luma_similarity = max(1. - abs(0.2126 * texel - 0.2126 * centre) / ambient.denoise.x, 0.);
-            let depth_similarity = max(1. - abs(dot(position - vp, normal)) / ambient.denoise.y, 0.);
-            let w = luma_similarity * depth_similarity * normal_similarity;
-            sum += texel * w;
-            total += w;
-        }
-        if (total > 0.) {
-            clean = sum / total;
-        }
+    // Off the plane by a hand's breadth close up, more where a pixel covers more.
+    let near = 1. / (0.05 - 0.006 * position.z);
+    let res = ambient.ao_size.xy;
+    let last = vec2<i32>(res) - vec2<i32>(1);
+    let ratio = ambient.depth_size.xy * ambient.ao_size.zw;
+    let middle_ = at * res;
+    let from_ = vec2<i32>(floor(middle_ - 2.));
+    var sum = 0.;
+    var total = 0.;
+    for (var i = 0; i < 25; i++) {
+        let cell = from_ + vec2(i % 5, i / 5);
+        let part = clamp(2.5 - abs(vec2<f32>(cell) + 0.5 - middle_), vec2(0.), vec2(1.));
+        let texel = clamp(cell, vec2<i32>(0), last);
+        let middle = (vec2<f32>(texel) + 0.5) * ambient.ao_size.zw;
+        let there = ao_view(middle, ao_load(vec2<i32>((vec2<f32>(texel) + 0.5) * ratio)));
+        let w = part.x * part.y * (max(1. - abs(dot(there - position, normal)) * near, 0.) + 1e-4);
+        sum += textureLoad(ao_texture, texel, 0).r * w;
+        total += w;
     }
-    return pow(max(clean, 1e-4), ambient.gtao.w);
+    let clean = sum / total;
+    // Too far away to see where things touch: leave the haze alone.
+    let far = smoothstep(150., 400., -position.z);
+    return pow(max(mix(clean, 1., far), 1e-4), ambient.gtao.w);
+}
+// The glow reads the picture at a quarter of its size and blurs it: no filter needed.
+fn post_ambient_rough(at: vec2<f32>) -> f32 {
+    return pow(max(textureSampleLevel(ao_texture, linear_clamp, at, 0.).r, 1e-4), ambient.gtao.w);
 }
 #endif
 
 #ifdef POST_GTAO
 // Three GTAONode at Source's settings (radius 1.5, thickness 1.5, scale 1.6,
-// 12 samples: 3 directions x 4 steps), written to its single-channel target,
+// but 8 samples: 2 directions x 4 steps in a repeating 4x4 pattern), written to its single-channel target,
 // cleared white so the sky (background depth, discarded) is unshaded.
 @group(0) @binding(0) var scene_depth: POST_DEPTH_TYPE;
 @group(0) @binding(1) var<uniform> ambient: Ambient;
-const AO_DIRECTIONS: i32 = 3;
+const AO_DIRECTIONS: i32 = 2;
 const AO_STEPS: i32 = 4;
 
 // Three textureGather footprint at a resolution scale below 1: the nearest of
@@ -257,14 +270,6 @@ fn ao_valid(uv: vec2<f32>, centre: vec2<f32>, size: vec2<f32>) -> bool {
     let texel = floor(uv * size);
     return uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1.
         && (texel.x != centre.x || texel.y != centre.y);
-}
-// Three interleavedGradientNoise and rand (GLSL mod: x - y * floor(x / y)).
-fn ao_ign(p: vec2<f32>) -> f32 {
-    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-}
-fn ao_rand(uv: vec2<f32>) -> f32 {
-    let dt = dot(uv, vec2(12.9898, 78.233));
-    return fract(sin(dt - AO_PI * floor(dt / AO_PI)) * 43758.5453);
 }
 // One horizon update (Activision GTAO, Three's squared sphere falloff).
 fn ao_horizon(h: f32, uv: vec2<f32>, position: vec3<f32>, view_dir: vec3<f32>,
@@ -291,18 +296,14 @@ fn ao_horizon(h: f32, uv: vec2<f32>, position: vec3<f32>, view_dir: vec3<f32>,
     let radius = ambient.gtao.x;
     let view_dir = normalize(-position);
     let clip = ambient.proj * vec4(position, 1.);
-    // 5x5 nearest/repeat magic-square noise at (u, 1 - v) * resolution / 5.
-    let cell = vec2<i32>(floor(vec2(uv.x, 1. - uv.y) * ambient.ao_size.xy)) % vec2<i32>(5);
-    let random_vec = ambient.magic[cell.y * 5 + cell.x].xyz * 2. - 1.;
-    let tangent = normalize(vec3(random_vec.xy, 0.));
-    let bitangent = vec3(-tangent.y, tangent.x, 0.);
-    let kernel = mat3x3<f32>(tangent, bitangent, vec3(0., 0., 1.));
-    let jitter = ao_ign(p.xy + ambient.temporal.y)
-        + ao_rand((uv + ambient.temporal.x * 0.02) * 2. - 1.);
+    // Sixteen turns and four step offsets, each once in every 4x4 texels.
+    let cell = vec2<i32>(p.xy) & vec2<i32>(3);
+    let turn = (f32(((cell.x + cell.y) & 3) * 4 + cell.x) + 0.5) / 16.;
+    let jitter = (f32((cell.y - cell.x) & 3) + 0.5) / 4.;
     var ao = 0.;
     for (var i = 0; i < AO_DIRECTIONS; i++) {
-        let angle = f32(i) / f32(AO_DIRECTIONS) * AO_PI + ambient.temporal.x;
-        let sample_dir = kernel * vec3(cos(angle), sin(angle), 0.);
+        let angle = (f32(i) + turn) / f32(AO_DIRECTIONS) * AO_PI;
+        let sample_dir = vec3(cos(angle), sin(angle), 0.);
         let clip_dir = ambient.proj * vec4(sample_dir, 0.) * radius;
         let slice_bitangent = normalize(cross(sample_dir, view_dir));
         let slice_tangent = cross(slice_bitangent, view_dir);
@@ -315,7 +316,7 @@ fn ao_horizon(h: f32, uv: vec2<f32>, position: vec3<f32>, view_dir: vec3<f32>,
         let cos_horizon = dot(view_dir, cross(proj_n, slice_bitangent));
         var horizons = vec2(cos_horizon, -cos_horizon);
         for (var j = 0; j < AO_STEPS; j++) {
-            let t = (f32(j) + 1. + jitter) / f32(AO_STEPS);
+            let t = (f32(j) + jitter) / f32(AO_STEPS);
             let offset = clip_dir * (t * t);
             horizons.x = ao_horizon(horizons.x, ao_screen(clip + offset), position, view_dir, centre);
             horizons.y = ao_horizon(horizons.y, ao_screen(clip - offset), position, view_dir, centre);
@@ -339,7 +340,7 @@ struct Grade { control: vec4<f32>, shadow: vec4<f32>, light: vec4<f32> };
 
 @fragment fn fs_post(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let at = p.xy * post.extent.zw;
-    var c = post_colour(at, p.xy);
+    var c = post_picture(at, p.xy);
     if (post.bloom.z > 0.5) {
         c += textureSampleLevel(glow, linear_clamp, at, 0.);
     }
