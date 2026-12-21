@@ -2,7 +2,8 @@
 // split slate, fired clay. Colour and courses come from roof_tiles.wgsl and
 // native_roof_clutter.wgsl; this gives each its relief, its roughness and its shine.
 // Grain comes from the scans of wall_materials.wgsl. Joined between the two.
-struct Skin {tint:vec3<f32>,tilt:vec2<f32>,rough:f32,metal:f32};
+// tint colours the covering; bare is what shows where it has worn off, by its alpha.
+struct Skin {tint:vec3<f32>,tilt:vec2<f32>,rough:f32,metal:f32,bare:vec4<f32>};
 fn rk_across(n:vec3<f32>)->vec3<f32>{let d=lm_down(n);return vec3(-d.y,0.,-d.x);}
 // How far a sheet's colour is plain grey, so bare zinc and not paint.
 fn rk_grey(c:vec3<f32>)->f32{let hi=max(c.r,max(c.g,c.b));return 1.-smoothstep(.15,.42,(hi-min(c.r,min(c.g,c.b)))/max(hi,.001));}
@@ -15,7 +16,7 @@ fn rk_base(c:vec3<f32>,kind:f32)->vec3<f32>{
 fn rk_skin(kind:f32,base:vec3<f32>,wp:vec2<f32>,n:vec3<f32>)->Skin{
  let down=lm_down(n);let s=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down)/max(n.y,.3));
  let dx=dpdxCoarse(s);let dy=dpdyCoarse(s);let pixel=length(abs(dx)+abs(dy));let up=vec2(1.,-1.);
- var k=Skin(vec3(1.),vec2(0.),.8,0.);
+ var k=Skin(vec3(1.),vec2(0.),.8,0.,vec4(0.));
  if(kind<1.5){ // fired clay: sandy, a little porous
   let g=wall_scan(RENDER,s*up,dx*up,dy*up);k.tint=vec3(mix(1.,g.tone,.55));k.tilt=g.slope*vec2(.7,-.7);k.rough=.80;return k;
  }
@@ -40,19 +41,38 @@ fn rk_skin(kind:f32,base:vec3<f32>,wp:vec2<f32>,n:vec3<f32>)->Skin{
  // Thin metal bellies between its fixings.
  let belly=vec2((fract(at)-.5)*.09+(vnoise(vec2(pan*7.3+at*.8,s.y*.42))-.5)*.16,(vnoise(vec2(pan*3.7+5.,s.y*.6))-.5)*.13)*near;
  let off=(fract(at+.5)-.5)*.6;let rib=(1.-smoothstep(.008,.017+pixel*.4,abs(off)))*fine;let foot=(1.-smoothstep(.014,.055,abs(off)))*(1.-rib)*fine;
- let lap=fract(len)*2.4;let fold=(1.-smoothstep(.006,.014+pixel*.4,abs(lap-.02)))*fine*(1.-rib);
+ let lap=fract(len)*2.4;// Some joints are pressed flat and hardly show, others gape.
+ let gape=lm_hash12(vec2(sheet,pan)+vec2(57.));let fold=(1.-smoothstep(.004+.004*gape,.011+.006*gape+pixel*.4,abs(lap-.02)))*fine*(1.-rib)*mix(.12,1.,gape*gape);
  // White bloom and dust run down from the folds and lie along the seams.
- let run=vnoise(vec2(s.x*7.+sheet*3.1,s.y*.35))*.6+vnoise(vec2(s.x*23.,s.y*1.1))*.4;
+ // Streaks narrower than a pixel or two give way to their mean, or they would crawl.
+ let broad=1.-smoothstep(.025,.075,pixel);let thin=1.-smoothstep(.007,.024,pixel);
+ let run=.5+(vnoise(vec2(s.x*7.+sheet*3.1,s.y*.35))-.5)*.6*broad+(vnoise(vec2(s.x*23.,s.y*1.1))-.5)*.4*thin;
  let bloom=smoothstep(.45,.80,run+.25*(1.-smoothstep(0.,.9,lap))+foot*.25);
  let old=lm_hash12(floor(base.xy*255.)+vec2(7.));
  // Rust starts where water stands, at the folds and seams of an old roof, and runs down.
- let wet=max((1.-smoothstep(.0,.2+1.1*h.x,lap))*smoothstep(.45,.75,run)*step(.80,h.y),foot*smoothstep(.55,.8,run)*.8);
+ let wet=max((1.-smoothstep(.0,.2+1.1*h.x,lap))*smoothstep(.45,.75,run)*step(.80,h.y),foot*smoothstep(.55,.8,run)*.8)*grey;
  let rust=clamp(wet*(.35+g.last)*smoothstep(.35,.85,old)*1.2,0.,1.)*select(1.,0.,copper);
- k.tint=vec3(mix(1.,g.tone,.85))*(.93+.14*h.x)*mix(1.,select(1.05,.92,copper),bloom)*(1.-.28*foot)*(1.-.30*fold);
+ let paint=(1.-grey)*select(1.,0.,copper);
+ k.tint=vec3(mix(1.,g.tone,select(mix(.22,.50,grey),.12,copper)))*(.95+.10*h.x)*mix(1.,select(1.05,.92,copper),bloom)*(1.-.28*foot)*(1.-.30*fold);
  k.tint=mix(k.tint,vec3(.62,.36,.22)*mix(1.,.55,grey),rust*.75);
  k.tilt=belly+g.slope*vec2(.55,-.55)+vec2(sign(off)*rib*.9,fold*.8);
+ if(copper){
+  // Verdigris grows in long smooth runs, pale where rain spreads it, brown where it is thin.
+  let long_=.5+(vnoise(vec2(s.x*4.3+pan*5.1,s.y*.30))-.5)*.65*near+(vnoise(vec2(s.x*17.,s.y*.55+pan))-.5)*.35*thin;
+  k.tint*=mix(vec3(.86,.89,.86),vec3(1.10,1.09,1.08),smoothstep(.2,.8,long_));
+  k.bare=vec4(.115,.075,.050,smoothstep(.66,.95,1.-long_+foot*.30)*.5*broad);
+ }
+ if(paint>0.){
+  // Brushed paint: chalky on top, chipped to the zinc along seams and joints.
+  let edge=max(1.-smoothstep(.0,.085,abs(off)),(1.-smoothstep(.0,.13,lap))*gape);
+  let flake=vnoise(s*vec2(61.,47.))*.45+vnoise(s*vec2(19.,13.)+vec2(4.))*.55;
+  let chip=smoothstep(.66,.70,flake*.62+edge*(.10+.16*old+.16*h.y*h.y))*fine;
+  k.bare=vec4(vec3(.15,.16,.17)*g.tone,chip*paint);
+ }
  k.rough=mix(select(mix(.56,.50,grey),.70,copper)+(h.y-.5)*.14,.78,clamp(bloom*.7+rust,0.,1.));
- k.metal=grey*(1.-rust)*(1.-bloom*.45);return k;
+
+ // Dark sheet is patina or old paint through and through, and mirrors far less.
+ k.metal=max(grey*mix(.10,1.,smoothstep(.08,.34,dot(base,vec3(.299,.587,.114))))*(1.-rust)*(1.-bloom*.45),k.bare.a*paint*.35);return k;
 }
 // Light thrown back without going into the colour: the sun, and the sky as far as the
 // roughness lets it hold together. Grey zinc gives most. xyz to add, w what is left.
