@@ -4,6 +4,26 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R87 browser optional scenery trial (withdrawn)
+
+Chrome WebGPU on the December map, traffic and Rapier. The trial
+allowed optional camera pages to use the existing GeneratedWithin
+recipe with 4 MiB reserved for frame work and no Scene borrowing.
+Both 52_61 and 52_62 passed the tile hash, GPU home, collision and
+movement checks. A 300 MiB cap still refused the 368 MiB boot worker
+before tile loading. See dense-traffic87, dense-neighbor87 and dense-low87.
+
+Across 20 one-second samples the viewer requested up to nine pages
+but never showed more than one coarse page at a sample. Stale results
+rose from zero to three and two respectively. Peak sampled WASM linear
+memory rose from 509673472 to 567214080 bytes and from 525664256 to
+552927232. This differs from charged CPU bytes. Final CPU headroom on
+52_61 was 200593664 bytes against a 184549376 byte traffic ground job.
+The snapshots do not establish which request caused each retirement.
+Withdrew the trial. Preserve gameplay priority and trace the retiring
+owner before another scenery admission change. R81 remains the Chrome
+preview.
+
 ## R85–86 Wilsonova and retired CPU pages
 
 Two ordinary runs (standard85 and standard85b) turned back near

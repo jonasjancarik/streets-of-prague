@@ -11,6 +11,7 @@
 - [x] Measure live crowd cost and bound standing fence queries across native and browser. See R80–81.
 - [ ] Reproduce phase80on step 4045 with R81 vehicle diagnostics. Preserve collision requirements and diagnose the exact admission gate.
 - [x] Trace fence81on step 2300 and range83on ticket 212. Test selective capture retirement and isolated tree-query rejection in R84.
+- [ ] Trace browser camera page retirements at 52_61 and 52_62. R87 smaller optional loans increased memory without sustained scenery.
 - [x] R86 reclaim stale tile origins, test bounded turnover and drive Wilsonova with reuse.
 - [ ] Repeat lane86returns against controls and check traffic contacts and placement before considering default reuse.
 - [ ] Reproduce both selective fallbacks live. Check the repeated 295 m edge in local84on at steps 2332 and 2487 and ordinary later demand for 64_65. Verify actor parity and a single-step replay before enabling private support.
