@@ -76,6 +76,35 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>)->
  }else{c=grime(c,f,length(abs(dpdxCoarse(f.xy))+abs(dpdyCoarse(f.xy))))*mix(1.,.84,frame.parameters.x);}
  return c;
 }
+// What metal and slate give back besides their own colour: the open sky, blurred by
+// years of weather, and a broad glow round the mirrored sun. Bare zinc mirrors most;
+// paint, copper's green crust and slate only at a slant. Thin sheet buckles between
+// its seams, so every pan shows another piece of the sky. rgb is light to add, a the
+// part of the plain colour that stays.
+fn rc_sheen(world:vec3<f32>,n:vec3<f32>,base:vec3<f32>,kind:f32,sun_seen:f32)->vec4<f32>{
+ let wp=vec2(world.x,-world.z);let slate=kind<2.5;let copper=kind>3.5;
+ let hi=max(base.r,max(base.g,base.b));let grey=1.-smoothstep(.15,.40,(hi-min(base.r,min(base.g,base.b)))/max(hi,.001));
+ let straight_on=select(select(mix(.026,.32,grey),.045,copper),.04,slate);
+ let view=normalize(camera.eye.xyz-world);let down=lm_down(n);let side=vec3(-down.y,0.,-down.x);let fall=cross(side,n);
+ let part=select(vec2(.6,1.3),vec2(.3,.22),slate);let at=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down)/max(n.y,.3))/part;
+ let near=1.-smoothstep(part.x*.2,part.x*.7,lm_width(wp));let pan=floor(at.x);
+ var tilt=vec2((fract(at.x)-.5)*.10+(vnoise(vec2(pan*7.3+at.x*.8,at.y*.55))-.5)*.20,(vnoise(vec2(pan*3.7+5.,at.y*.8))-.5)*.16);
+ // The upstanding seam: one flank faces the light, the other keeps its shade.
+ let pixel=lm_width(wp);let off=(fract(at.x+.5)-.5)*part.x;let sharp=1.-smoothstep(.008,.035,pixel);
+ let rib=select(1.-smoothstep(.007,.016+pixel*.5,abs(off)),0.,slate)*sharp;tilt.x+=sign(off)*rib*1.1;
+ let foot=select(1.-smoothstep(.012,.050,abs(off)),0.,slate)*sharp*(1.-rib);
+ if(slate){let row=floor(at.y);let one=vec2(floor(at.x+step(1.,row-2.*floor(row/2.))*.5),row);tilt=(vec2(lm_hash12(one+vec2(2.)),lm_hash12(one+vec2(9.)))-.5)*.10;}
+ let m=normalize(n+(side*tilt.x+fall*tilt.y)*near);let r=reflect(-view,m);
+ let up=clamp(r.y,0.,1.);let sky=light.sky.rgb*.31831*mix(vec3(.74,.83,.95),vec3(1.50,1.46,1.38),(1.-up)*(1.-up));
+ let seen=mix(mirror_wall(r)*.45,sky,smoothstep(-.12,.22,r.y));
+ // Dust, rust and moss dull it in patches.
+ let clean=.55+.45*smoothstep(.30,.62,fbm2(wp*.31+vec2(17.)));
+ // A chalky or crusted face never turns into a mirror, however low you look along it.
+ let aslant=select(mix(.20,.72,grey),.26,copper||slate);
+ let share=mix(straight_on,aslant,mirror_fresnel(dot(view,m),0.))*clean*(1.-foot*.6);
+ let glow=pow(max(dot(r,light.sun.xyz),0.),select(22.,40.,slate))*sun_seen*max(dot(n,light.sun.xyz),0.);
+ return vec4((seen+light.radiance.rgb*(.75*glow))*share,(1.-straight_on*clean)*(1.-foot*.30)*(1.+rib*clamp(dot(m-n,light.sun.xyz),-.45,.45)));
+}
 // Native no-cache Source wall shell. Existing NativeWindow atlas/tables and
 // clock snapshot; no local time, texture owner or frame packet.
 @fragment fn fs_roof_clutter(input:Output)->@location(0) vec4<f32>{
@@ -98,7 +127,12 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>)->
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);
  let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
- let direct=vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*source_sun_visibility(input.world,nw)*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud)))*(diffuse*vec3(.3183098861837907));
+ let sun_seen=source_sun_visibility(input.world,nw)*(1.-light.cloud.z*smoothstep(.56,.66,cloud));
+ if n.y>.15&&input.facade.w>1.5&&input.facade.w<4.5&&roof_weather.value.y<.5{
+  let sheen=rc_sheen(input.world,n,input.color.rgb,input.facade.w,sun_seen);let bare=1.-smoothstep(.01,.25,roof_weather.value.x);
+  diffuse*=mix(1.,sheen.a,bare);glow+=sheen.rgb*bare*(input.sky*.7+.3);
+ }
+ let direct=vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*vec3(sun_seen))*(diffuse*vec3(.3183098861837907));
  let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);
  let rgba=max(vec4(direct+indirect+glow+diffuse*source_lamp_light(input.world,nw,n.y>.15),1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}

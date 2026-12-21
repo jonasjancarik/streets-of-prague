@@ -1562,6 +1562,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   mapped tree covers (a courtyard, a private garden) one is made up for it.
   Buildings get roof tiles laid down
   each face's slope, slate and gravel on flat roofs. It all stays sharp at any zoom.
+  In the native game sheet metal and slate also mirror a blurred sky, zinc strongly, old
+  paint and copper only at a slant, and thin sheet buckles a little between its raised
+  seams (`rc_sheen` in `rust/shaders/native_roof_clutter.wgsl`).
   Where a roof's faces meet and end is marked too: lighter ridge and hip tiles, valleys
   lined with metal and darker either side, a gutter along the eaves, verge trims, flashing
   under a wall, and a kerb with a coping round a flat roof. The edges are those of IPR's
