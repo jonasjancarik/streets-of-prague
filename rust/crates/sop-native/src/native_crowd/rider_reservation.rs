@@ -15,6 +15,23 @@ pub(crate) enum ActualReadiness {
     Support([[f64; 2]; 2]),
     Picture,
 }
+pub(crate) fn mounted_requests<'a>(
+    vehicles: impl Iterator<Item = (CityActorId, &'a Car)>,
+    owned: Option<CityActorId>,
+) -> impl Iterator<Item = Request> {
+    vehicles.filter_map(move |(id, car)| {
+        if Some(id) == owned {
+            return None;
+        }
+        Some(Request {
+            id,
+            rider: car.cycle_rider()?,
+            region: [[car.x, car.y]; 2],
+            bag: car.courier.is_some(),
+        })
+    })
+}
+
 impl NativeCrowd {
     /// Finish readiness, not birth, of an already-drawn ambient constructor.
     /// Its ambient vacancy remains charged by spare_ejections. The original
@@ -294,6 +311,41 @@ mod tests {
             false
         }
     }
+    #[test]
+    fn distant_wilsonova_rider_has_exact_credit_before_contacts() {
+        let fixture: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json")).unwrap();
+        let budget = GraphBudget::new(GraphLimits::default());
+        let ids = CityIds::new(&budget, 128).unwrap();
+        let mut graph = WalkGraph::with_budget(budget);
+        let _batch = graph.add_batch(
+            serde_json::from_value(fixture["cases"][0]["definition"]["edges"].clone()).unwrap(),
+        ).unwrap();
+        let mut crowd = NativeCrowd::new_with_capacity(&graph, ids.clone(), 1, 8).unwrap();
+        let leases: Vec<_> = (0..86).map(|_| ids.allocate().unwrap()).collect();
+        let id = leases[85].id();
+        assert_eq!((id.slot(), id.generation()), (85, 1));
+        let mut bike = Car::from_two_wheel(Kind::Bike, -2139.4861, 2922.2793, -3.63136).unwrap();
+        bike.seat_cycle(crowd::Look::SOURCE_SELF).unwrap();
+        let player = leases[0].id();
+        let car = Car::new(-1984.4178, 3309.8038, 0.);
+        let requests: Vec<_> = mounted_requests(
+            [(player, &bike), (leases[1].id(), &car), (id, &bike)].into_iter(),
+            Some(player),
+        ).map(Some).collect();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].unwrap().id, id);
+        let before = ids.available();
+        let (token, _) = crowd.reserve_r2_ejections(
+            (2, 3856), &graph, &Flat, &requests, &mut |_| panic!("no speculative ground"),
+        ).unwrap();
+        assert_eq!(ids.available(), before - 1);
+        crowd.preflight_r2_ejection(&token, id, &bike, &graph).unwrap();
+        assert!(crowd.preflight_r2_ejection(&token, player, &bike, &graph).is_err());
+        crowd.release_r2_ejections(token).unwrap();
+        assert_eq!(ids.available(), before);
+    }
+
     #[test]
     fn real_count_quota_refuses_foreign_owner_and_ninth_actor_without_issuing_ids() {
         let fixture: serde_json::Value =

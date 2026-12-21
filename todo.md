@@ -14,7 +14,9 @@
 - [ ] Trace browser camera page retirements at 52_61 and 52_62. R87 smaller optional loans increased memory without sustained scenery.
 - [x] R86 reclaim stale tile origins, test bounded turnover and drive Wilsonova with reuse.
 - [x] Repeat lane86returns, compare controls and check fixed-input placement through step 1062. R88–89.
-- [ ] Fix the missing slot 85 rider request at lane88reuse step 3856. Recheck a full drive before considering default reuse.
+- [x] Reserve distant mounted riders, test slot 85 and repeat both live Wilsonova drives. See R92.
+- [ ] Reproduce the actual lane88reuse collision and test dense rider and courier capacity under pressure.
+- [ ] Trace the first RNG difference at step 942 of the R93 controls. Check the direction of actor 1240 after step 2929 and retain failed distance receipts.
 - [x] Keep night lights through authenticated simulation waits and verify an in-wait capture, R90–91.
 - [ ] Reduce the underlying waits. light90fixed still spent 30.225 seconds in holds overlapping placement.
 - [ ] Reproduce both selective fallbacks live. Check the repeated 295 m edge in local84on at steps 2332 and 2487 and ordinary later demand for 64_65. Verify actor parity and a single-step replay before enabling private support.

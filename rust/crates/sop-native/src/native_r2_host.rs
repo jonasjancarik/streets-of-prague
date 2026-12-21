@@ -788,7 +788,6 @@ impl App {
             let Some(stream)=self.streaming.as_ref()else{hold!("actual_rider_graph");};
             let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_picture");};
             anyhow::ensure!(view.assets.owns(&mvp.avatar),"actual rider FigureKit owner");
-            let near=|x:f64,y:f64,v:f64|centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt()) || near_peer(x,y,v);
             let Some(gpu)=self.gpu.as_ref()else{hold!("actual_rider_picture");};
             if !crate::native_cycle_view::Ready::from_renderer(&gpu.renderer).basic()
                 ||!gpu.renderer.simple_people_owns(&mvp.avatar)
@@ -800,24 +799,13 @@ impl App {
             crowd.sync_graph(&stream.navigation.walk,stream.navigation.revision())?;
             let Some(contacts)=self.cycle_contacts.as_mut()else{hold!("actual_rider_effect_owner");};
             let stamp=(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?);
-            // The one finite roster can contact standing Source, and every actual
-            // loose owner can encounter its ordinary wall pass. Other logical
-            // Traffic riders need only the real conservative car/rail query risk.
-            let motion=self.city_motion.as_ref().map(|m|&m.0);
-            let traffic=self.city_traffic.as_ref();
-            // A tram can shunt a mounted Traffic actor outside the player
-            // roster. Fund the same rider and bag before the solve even if
-            // no other road vehicle reaches this section of track.
-            let rail_at=self.player_air.effects.as_ref().map_or(me,|c|c.me);
-            let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts::<false>(rail_at, |_| {}));
-            let requests=traffic.into_iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()),false)))
-                .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|a|(a.vehicle(),a.held(),true))))
-                .filter(|(v,held,loose)|v.car.cycle_rider().is_some()&&!held&&Some(v.id())!=owned_id&&(selected(v.id())||*loose||near(v.car.x,v.car.y,v.car.speed())
-                    ||rail.as_ref().is_some_and(|test|test(&v.car,v.support.height))
-                    ||original.into_iter().chain(owned.map(|(_,c,m)|(c,m))).any(|(c,m)|crate::native_physics::driver::contact_reachable(&v.car,v.support.height,c,Some(m[3][1])))
-                    ||traffic.into_iter().flat_map(|t|t.agents()).map(|a|a.vehicle()).chain(motion.into_iter().flat_map(|m|m.loose()).map(|a|a.vehicle()))
-                        .any(|other|other.id()!=v.id()&&crate::native_physics::driver::contact_reachable(&v.car,v.support.height,&other.car,other.support.height))))
-                .filter_map(|(v,_,_)|v.car.cycle_rider().map(|rider|crate::native_crowd::rider_reservation::Request{id:v.id(),rider,bag:v.car.courier.is_some(),region:[[v.car.x,v.car.y];2]}));
+            // Contacts can occur after traffic moves or a held actor resumes.
+            // Distance at preflight cannot exclude a later throw. Reserve the
+            // bounded mounted roster without constructing people or querying ground.
+            let traffic=self.city_traffic.iter().flat_map(|t|t.agents().iter().map(|a|a.vehicle()));
+            let loose=self.city_motion.iter().flat_map(|m|m.0.loose().iter().map(|a|a.vehicle()));
+            let requests=crate::native_crowd::rider_reservation::mounted_requests(
+                traffic.chain(loose).map(|v|(v.id(),&v.car)),owned_id);
             if let Err(reason)=contacts.reserve_external_iter(stamp,crowd,&stream.navigation.walk,&world,requests,&mut |bounds|ready_region(&world,bounds)){
                 self.physics.r2_consumer_wait(Some(match reason{
                     crate::native_motion_bridge::cycles::Error::Limit=>"actual_rider_capacity",

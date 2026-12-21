@@ -4,6 +4,54 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R92–93 mounted riders and Wilsonova replays
+
+lane88reuse failed inside the external cycle contact callback with a
+missing full ID. The last observed mounted rider was distant. The old
+host filtered by predicted proximity before solving. R92 reserves the
+existing bounded request list for all mounted Traffic and loose riders
+except the player's vehicle. It no longer scans peers for every rider.
+This does not create speculative actors, draw RNG or query ground.
+Actual falls still require matching IDs, appearance, bag, owner,
+capacity and the live support query. The 1024 request ceiling and bag
+and crowd limits still apply. Watch for capacity holds in dense cohorts.
+
+53 release tests passed (r92-tests.log). A new test uses slot 85,
+generation 1 and the logged coordinates, proves preflight succeeds,
+rejects the player and checks that cancellation restores capacity.
+The exact failed collision has not been reconstructed.
+
+| R92 live High | Metres | Drive s | Held s | People s | p99 ms | Peak CPU / GPU MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| light92reuse | 962.59 | 97.285 | 28.343 | 17.766 | 27.22 | 3629 / 1229 |
+| light92base | 959.67 | 98.027 | 31.375 | 20.106 | 26.78 | 3600 / 1215 |
+
+No observed rider wait, refusal or missing lamp input across 541
+crowd-wait samples. Both finished past step 3856 with no required pages
+missing. Reuse had 29 hits but the longest hold still took 3.082 s.
+At step 3043 the 762 m retry on 2687053835>4949262951>0 needed four
+missing tiles. Without fresh side measurements, the complete edge must
+be sampled at roughly 3 m intervals. The selected station alone cannot
+supply indoor and lateral clearance. An offline cache replay (sim93.cjs)
+on light92reuse found only two more potential hits for a doubled bank.
+Keep the bounded 384 MiB experiment opt-in. Six local R92 file hashes
+verified. Normal play.cmd uses the existing sibling banks.
+
+All three scripted R93 runs completed the same 4314 steps with the
+park65high input SHA256 48b00280e55927b02572241f5b73ce61d4212992a5e5041a59d723c344530964.
+All failed the original distance gate. tape93base and tape93reuse ended
+at the same car coordinates 860.61 m from the merge. At step 2929 actor
+1240 generation 2 had identical selected edge 21634088>10557452667>0,
+station and draws, with graph revisions 180 vs 181. The first sampled
+pose difference at 2940 was this person walking in opposite directions.
+The first crowd update difference was step 3508, the first different
+scatter choice 3580. tape93repeat, a second uncached run, ended at
+403.78 m. Already at step 942 the same actor list had a different draw
+stream (first extra value bits 4594547508086454587, revisions 61 vs 57).
+First pose difference at step 960, first scatter difference at 1407.
+No causal claim or replay speedup. Local logs and comparison scripts
+audit88.cjs, cursor93.cjs and pose93.cjs are retained.
+
 ## R90–91 night lighting across simulation holds
 
 The user observed streetlights going dark at stalls. Before each extraction
