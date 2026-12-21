@@ -86,9 +86,9 @@ async function look(place, hour, slot) {
   await slot.take();
   const child = spawn(bin, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
     RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
-  let log = '', s;
+  let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
-  const until = Date.now() + 300_000;
+  const until = Date.now() + 200_000;
   const running = () => {
     if (Date.now() > until) throw Error('timed out');
     if (child.exitCode !== null) throw Error(`the game ended with ${child.exitCode}`);
@@ -113,8 +113,12 @@ async function look(place, hour, slot) {
     while (!confirmsPort(log, port)) { running(); await delay(60); }
     for (;;) {
       s = await call({ op: 'status' });
-      if (s.ready && s.graphics.ready && s.ground_ready && s.physics.ready && s.physics.r2_ready && !s.streaming?.required_missing
-        && s.streaming?.fine_ready >= 9) break;
+      const usable = s.ready && s.graphics.ready && s.ground_ready && s.physics.ready && s.physics.r2_ready;
+      if (usable && !s.streaming?.required_missing && s.streaming?.fine_ready >= 9) break;
+      // A tile that failed never arrives: go on once nothing more has loaded for 12 s.
+      const now = JSON.stringify([s.streaming?.fine_ready, s.streaming?.coarse_ready, s.streaming?.collision_ready]);
+      if (now !== seen) { seen = now; quiet = Date.now(); }
+      if (usable && s.tile_errors?.length && Date.now() - quiet > 12_000) break;
       if (s.failure) throw Error(JSON.stringify(s.failure));
       await delay(150);
     }
