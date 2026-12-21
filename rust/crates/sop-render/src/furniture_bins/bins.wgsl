@@ -48,7 +48,7 @@ fn ggx(rough:f32,n:vec3<f32>,v:vec3<f32>,l:vec3<f32>)->vec3<f32>{let h=normalize
 fn view_normal(n:vec3<f32>)->vec3<f32>{let x=normalize(vec3(camera.view_projection[0][0],camera.view_projection[1][0],camera.view_projection[2][0]));let y=normalize(vec3(camera.view_projection[0][1],camera.view_projection[1][1],camera.view_projection[2][1]));return vec3(dot(x,n),dot(y,n),dot(normalize(cross(x,y)),n));}
 @fragment fn fs_bin(i:Out)->@location(0) vec4<f32>{
  var n=normalize(i.normal);let v=normalize(camera.eye.xyz-i.world);let gn=normalize(view_normal(n));let derivatives=max(abs(dpdx(gn)),abs(dpdy(gn)));let gr=max(max(derivatives.x,derivatives.y),derivatives.z);
- let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));let face_normal=normalize(cross(dpdx(i.world),dpdy(i.world)));let wn=face_normal*select(1.,-1.,dot(face_normal,camera.eye.xyz-i.world)<0.);
+ let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));let across=cross(dpdx(i.world),dpdy(i.world));let size=length(across);let face_normal=select(normalize(camera.eye.xyz-i.world),across/size,size>1e-18);let wn=face_normal*select(1.,-1.,dot(face_normal,camera.eye.xyz-i.world)<0.);
  let k=i.kind;
  let board=k==43.||k==20.||k==21.||k==24.||k==25.;
  let ink=(k==16.||k==17.||k==43.||(k>=20.&&k<=30.))&&(options.y>.5||board);
