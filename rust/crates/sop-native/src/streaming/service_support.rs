@@ -161,6 +161,45 @@ mod tests {
     }
 
     #[test]
+    fn wilsonova_medical_held_prefix_reaches_patient_before_release() {
+        let Some(root) = std::env::var_os("SOP_SURVEY_DATA") else { return };
+        let index = std::fs::read(std::path::PathBuf::from(root).join("index.json")).unwrap();
+        let map = sop_world::MapIndex::decode(&index).unwrap();
+        let coverage = sop_world::streaming::Coverage::new(&map);
+        // mixed100breuse, step 3095. Simulate immediate retirement of every
+        // unclaimed page between retries, including the ambulance's own tile.
+        let scopes = [
+            [[-2399., 2923.], [-2367., 2955.]],
+            [[-2439.84, 2938.], [-2382., 3806.67]],
+        ];
+        let patient = TileId(59, 67);
+        assert_eq!(coverage.at([-2438.84, 3805.67]), Some(patient));
+        for retain in [false, true] {
+            let mut active = Vec::new();
+            let mut reached = false;
+            for _ in 0..16 {
+                let mut pins = ServicePages::default();
+                let mut missing = None;
+                for bounds in scopes {
+                    let tiles = coverage.indexed_support(bounds, 128).unwrap();
+                    let (_, wait) = pins.check(None, tiles, |tile| active.contains(&tile)).unwrap();
+                    if wait.is_some() { missing = wait; break; }
+                }
+                let Some(next) = missing else {
+                    assert!(pins.held().contains(&patient));
+                    reached = true;
+                    break;
+                };
+                let mut demand = Vec::with_capacity(49);
+                if retain { request_pages(&mut demand, pins.held()); }
+                request_pages(&mut demand, &[next]);
+                active = demand.iter().filter(|d| d.required).map(|d| d.tile).collect();
+            }
+            assert_eq!(reached, retain);
+        }
+    }
+
+    #[test]
     fn held_sites_survive_each_others_render_retirement_until_precredit() {
         use sop_world::streaming::{Budget, Cache, Demand, Readiness};
         let sites = [TileId(51,60), TileId(52,60)];

@@ -5308,9 +5308,12 @@ impl App {
             });
             let mut frame=native_medical::Frame{retirement:Some(&retirement),environment:&env,navigation:&stream.navigation,coverage:&stream.coverage,traffic,motion,routes:police.medical_routes(),crowd,me:prefix.me,view_radius:prefix.radius,dt:prefix.dt,stamp:prefix.stamp,conditions:prefix.conditions,protected_ids:protected};
             self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Medical});
+            // Refresh from this prefix's real queries on every retry.
+            *stream.medical_pages.borrow_mut() = Some(Default::default());
             let complete=medical.update(&mut frame,&mut random,&base_bodies)?;
             for (key,impacts) in medical.take_impacts(){let native_motion::Key::City(id)=key else{anyhow::bail!("medical actual impact identity");};self.audio_events.crashes(impacts,id.encoded(),listener,self.sound.as_mut()).map_err(anyhow::Error::msg)?;}
             if !complete{#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_medical_source_prefix"));return Ok(());}
+            *stream.medical_pages.borrow_mut() = None;
             self.medical.credit=None;self.city_continuation=None;
         }
         if !tail_resume&&!cannon_resume&&initialized&&self.options.refuse {
@@ -6167,7 +6170,7 @@ impl App {
                     }
                     if let Some(crowd)=self.city_crowd.as_mut() && crowd.source_population_enabled(){
                         let field=self.source_crowd.field.as_ref().ok_or(sop_core::network::NetworkError::Invalid("actual Source Footfall absent"))?;
-                        if crowd.street_cycles.pass.is_none() && !native_crowd_main::scatter(crowd,stream,mvp,field,at,centre,radius,true,wardrobe,random).map_err(|e|{tracing::error!(%e,"Source scatter life");sop_core::network::NetworkError::Invalid("actual Source scatter life")})?{return Ok(false);}
+                        if crowd.street_cycles.pass.is_none() && !native_crowd_main::scatter(crowd,stream,mvp,field,at,centre,radius,true,wardrobe,random,bodies.medical.as_deref()).map_err(|e|{tracing::error!(%e,"Source scatter life");sop_core::network::NetworkError::Invalid("actual Source scatter life")})?{return Ok(false);}
                         let mut loose = [None;2];
                         for (slot,key) in bodies.keys().into_iter().enumerate() {
                             if let Some(key)=key {

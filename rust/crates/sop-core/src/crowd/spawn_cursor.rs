@@ -291,6 +291,35 @@ impl Crowd {
         random: &mut dyn FnMut() -> f64,
         ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
     ) -> Result<SpawnProgress, Error> {
+        self.advance_checked(c, env, wardrobe, random, ready, None)
+    }
+
+    /// Ambient maintenance uses the resident grid (missing cells are solid)
+    /// and the usual bounded neighbour, random-edge and station alternatives.
+    /// Reject the final point before committing either a birth or a move.
+    pub fn advance_ambient_cursor(
+        &mut self,
+        c: &mut SpawnAtCursor,
+        env: &dyn Environment,
+        wardrobe: Wardrobe,
+        random: &mut dyn FnMut() -> f64,
+        accept: &mut dyn FnMut(&Person) -> Result<bool, Error>,
+    ) -> Result<SpawnProgress, Error> {
+        if matches!(c.mode, Mode::Callback) {
+            return Err(Error::Invalid("physical callback cannot use ambient placement"));
+        }
+        self.advance_checked(c, env, wardrobe, random, &mut |_| true, Some(accept))
+    }
+
+    fn advance_checked(
+        &mut self,
+        c: &mut SpawnAtCursor,
+        env: &dyn Environment,
+        wardrobe: Wardrobe,
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
+        accept: Option<&mut dyn FnMut(&Person) -> Result<bool, Error>>,
+    ) -> Result<SpawnProgress, Error> {
         if self.fault.is_some()
             || c.clock != self.clock
             || c.serial != self.serial && !c.complete()
@@ -313,7 +342,7 @@ impl Crowd {
             .filter(|n| *n > 0)
             .ok_or(Error::Limit("source spawn cursor work"))?;
         let q = Queries::new(env, allowance);
-        let result = self.advance_spawn_cursor_inner(c, &q, wardrobe, random, ready);
+        let result = self.advance_spawn_cursor_inner(c, &q, wardrobe, random, ready, accept);
         self.last_work = allowance - q.left.get();
         c.work += self.last_work;
         if let Some(error) = q.fault.get() {
@@ -359,6 +388,7 @@ impl Crowd {
         wardrobe: Wardrobe,
         r: &mut dyn FnMut() -> f64,
         ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
+        mut accept: Option<&mut dyn FnMut(&Person) -> Result<bool, Error>>,
     ) -> Result<SpawnProgress, Error> {
         let mut sides = SideBounds::default();
         loop {
@@ -527,6 +557,11 @@ impl Crowd {
                         point = self.spot(q, p, 0.);
                     }
                     (p.x, p.y, p.heading) = point;
+                    if let Some(check) = accept.as_mut()
+                        && (q.blocked(p.x, p.y, 0.) || !check(p)?)
+                    {
+                        return Ok(SpawnProgress::Support([[p.x, p.y]; 2]));
+                    }
                     if let Some(error) = q.fault.get() {
                         return Err(error);
                     }

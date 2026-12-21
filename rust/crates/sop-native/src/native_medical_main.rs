@@ -211,7 +211,8 @@ impl<'a, 'b> native_medical::Environment for Environment<'a, 'b> {
         }
         let lo = [a[0].min(b[0]) - padding, a[1].min(b[1]) - padding];
         let hi = [a[0].max(b[0]) + padding, a[1].max(b[1]) + padding];
-        self.stream.service_scope([lo, hi], 128, &mut self.waits.borrow_mut().target)
+        self.stream.service_scope_with_pages([lo, hi], 128, &mut self.waits.borrow_mut().target,
+            self.stream.medical_pages.borrow_mut().as_mut())
     }
     fn navigation_scope(&self, at: [f64; 2], radius: f64) -> Result<bool, NetworkError> {
         let mut waits = self.waits.borrow_mut();

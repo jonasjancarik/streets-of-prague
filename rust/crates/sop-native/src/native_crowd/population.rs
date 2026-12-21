@@ -13,6 +13,7 @@ pub(super) struct State {
     pub needed: Option<[[f64; 2]; 2]>,
     pub wanted: usize,
     pub passes: u64,
+    deferred: u64,
     station_recovery_until: u64,
     topology: Option<Arc<crowd::PopulationTopology>>,
 }
@@ -20,7 +21,7 @@ struct Choice { cursor: SpawnAtCursor, relocate: bool }
 impl State {
     pub fn new(settings: Settings) -> Self {
         Self { settings, wardrobe:Default::default(), constructed: 0, initialized: false, pass: None, choice: None, action:None,
-            needed: None, wanted: 0, passes: 0, station_recovery_until: 0, topology: None }
+            needed: None, wanted: 0, passes: 0, deferred: 0, station_recovery_until: 0, topology: None }
     }
 }
 impl NativeCrowd {
@@ -68,7 +69,7 @@ impl NativeCrowd {
             "constructed":state.constructed, "passes":state.passes
         }))
     }
-    pub(crate) fn source_population_status(&self)->Option<serde_json::Value>{self.source_population.as_ref().map(|s|serde_json::json!({"constructor_room":s.settings.room(),"factor":s.settings.factor(),"constructed":s.constructed,"wanted":s.wanted,"initialized":s.initialized,"scatter_passes":s.passes,"scatter_pending":s.pass.is_some()||s.action.is_some()||s.choice.is_some(),"support_region":s.needed,"local_physics_limit":48,"logical_capacity":self.capacity,"namespace_capacity":self.ids.namespace_capacity()}))}
+    pub(crate) fn source_population_status(&self)->Option<serde_json::Value>{self.source_population.as_ref().map(|s|serde_json::json!({"constructor_room":s.settings.room(),"factor":s.settings.factor(),"constructed":s.constructed,"wanted":s.wanted,"initialized":s.initialized,"scatter_passes":s.passes,"ambient_deferred":s.deferred,"scatter_pending":s.pass.is_some()||s.action.is_some()||s.choice.is_some(),"support_region":s.needed,"local_physics_limit":48,"logical_capacity":self.capacity,"namespace_capacity":self.ids.namespace_capacity()}))}
     pub(crate) fn source_wardrobe(&self)->Wardrobe{self.source_population.as_ref().map_or(Default::default(),|s|s.wardrobe)}
     pub(crate) fn source_population_enabled(&self) -> bool { self.source_population.is_some() }
     pub(crate) fn source_scatter_active(&self)->bool { self.source_population.as_ref().is_some_and(|s|s.pass.is_some()||s.action.is_some()) }
@@ -174,12 +175,13 @@ impl NativeCrowd {
         support: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
         picture: &mut dyn FnMut(&Person) -> bool,
     ) -> Result<bool, NetworkError> {
-        self.advance_scatter_search(graph,world,world,wardrobe,random,offscreen,&mut|b,_|support(b),picture)
+        self.advance_scatter_search(graph,world,world,wardrobe,random,offscreen,&mut|b,_|support(b),picture,&|_|false)
     }
     pub(crate) fn advance_scatter_search(
         &mut self, graph:&WalkGraph,world:&impl Ground,search:&impl Ground,wardrobe:Wardrobe,
         random:&mut dyn FnMut()->f64,offscreen:&mut dyn FnMut([f64;2])->bool,
         support:&mut dyn FnMut([[f64;2];2],bool)->bool,picture:&mut dyn FnMut(&Person)->bool,
+        attending:&dyn Fn(CityActorId)->bool,
     )->Result<bool,NetworkError>{
         let Some(mut state) = self.source_population.take() else { return Ok(true); };
         let initial = state.topology.clone();
@@ -202,7 +204,7 @@ impl NativeCrowd {
                 let kept = self.mission.as_ref().and_then(|r| r.active);
                 if state.action.is_none() {
                     let mut next = |rng: &mut dyn FnMut() -> f64| {
-                        pass.next(&self.core, rng, offscreen, &|id| Some(id) == kept)
+                        pass.next(&self.core, rng, offscreen, &|id| Some(id) == kept || attending(id))
                     };
                     state.action = Some(if tracing::enabled!(target: "sop_native::people_choices", tracing::Level::TRACE) {
                         let mut draws = Vec::new();
@@ -269,7 +271,21 @@ impl NativeCrowd {
         if trace { tracing::trace!(target:"sop_native::placement",bounds=?state.needed,"retry begin"); }
         let fallback = choice.relocate
             && tracing::enabled!(target: "sop_native::people_fallback", tracing::Level::TRACE);
+        let ambient = state.pass.as_ref().is_some_and(Pass::ambient);
+        let mut accepted_floor = None;
         let mut advance = |rng: &mut dyn FnMut() -> f64| {
+            if ambient {
+                let coverage = self.source_coverage()?;
+                let relocate = choice.relocate;
+                return self.core.advance_ambient_cursor(&mut choice.cursor, &env, wardrobe, rng, &mut |p| {
+                    let Some(floor) = super::source_support(world, p, coverage.as_deref())? else {
+                        return Ok(false);
+                    };
+                    if !relocate && !picture(p) { return Ok(false); }
+                    accepted_floor = Some(floor);
+                    Ok(true)
+                });
+            }
             self.core.advance_spawn_at_cursor(&mut choice.cursor, &env, wardrobe, rng, ready)
         };
         let progress = if fallback || state.pass.is_some()
@@ -344,7 +360,8 @@ impl NativeCrowd {
             // Support yields before the cursor commits a move or a birth.
             // Keep the original actor, discard only this unfinished choice
             // and let a later maintenance pass try again. Never fake a floor.
-            if self.steps < state.station_recovery_until && state.pass.is_some() {
+            if ambient || self.steps < state.station_recovery_until && state.pass.is_some() {
+                state.deferred = state.deferred.saturating_add(1);
                 state.choice = None;
                 state.needed = None;
                 return Ok(true);
@@ -357,11 +374,11 @@ impl NativeCrowd {
             // The synchronous Source room constructs logical people without
             // sampling a floor. Scatter/live admission must reacquire it.
             let constructor=state.constructed<state.settings.constructor_count();
-            let floor=if constructor{None}else{super::source_support(world,p,coverage.as_deref())?};
+            let floor=if ambient { accepted_floor } else if constructor{None}else{super::source_support(world,p,coverage.as_deref())?};
             if !constructor && floor.is_none() && !coverage.as_ref().is_some_and(|c|c.at([p.x,p.y]).is_none()) {
                 state.needed=Some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);return Ok(false);
             }
-            let Some(id) = self.core.admit(&self.ids, picture)? else { return Ok(false); };
+            let Some(id) = self.core.admit(&self.ids, &mut |p| ambient || picture(p))? else { return Ok(false); };
             self.ambient_actors.push(id);
             let person = self.core.people_mut().last_mut().ok_or(NetworkError::Invalid("Source Crowd publication"))?;
             if person.id() != id { return Err(NetworkError::Invalid("Source Crowd actual publication order")); }
@@ -387,6 +404,59 @@ mod tests {
         fn height(&self, _: f64, _: f64) -> f64 { 0. }
         fn solid(&self, _: f64, _: f64) -> bool { false }
     }
+    #[test]
+    fn maintenance_defers_unloaded_moves_and_births_without_a_region_request() {
+        struct Absent;
+        impl Ground for Absent {
+            fn ready(&self, _:f64, _:f64) -> bool { false }
+            fn placement_cell(&self, _:f64, _:f64) -> Option<u8> { None }
+            fn height(&self, _:f64, _:f64) -> f64 { panic!("no invented floor") }
+            fn solid(&self, _:f64, _:f64) -> bool { true }
+        }
+        let mut graph = WalkGraph::default();
+        let _batch = graph.add_batch(serde_json::from_value(serde_json::json!([
+            {"id":"foot","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,-2],[100,-2]]}
+        ])).unwrap()).unwrap();
+        let settings = Settings::default();
+        let ids = CityIds::new_with_crowd_pool(graph.budget(),1024,settings.capacity()).unwrap();
+        let mut c = NativeCrowd::new_source(&graph,ids,8,settings).unwrap();
+        let edges = graph.edges();
+        c.set_source_constructor_topology(crowd::PopulationTopology::prepare(&graph,edges).unwrap()).unwrap();
+        assert!(c.construct_source_roster(&graph,&Floor,Wardrobe::default(),&mut||0.7,&mut |_|true,&mut |_|true).unwrap());
+        let sampler = || crowd::population::Sampler::new(&graph,edges,|e|Ok(e.path().length())).unwrap();
+        c.make_source_pass(&graph,1,sampler(),1,false,[0.,0.]).unwrap();
+        assert!(c.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut||0.7,&mut |_|true,&mut |_|true,&mut |_|true).unwrap());
+        let a = &c.core.people()[0];
+        let before = (a.id(), a.person().x, a.person().y);
+        c.make_source_pass(&graph,1,sampler(),2,true,[500.,0.]).unwrap();
+        let mut draws = 0;
+        assert!(c.advance_source_scatter(&graph,&Absent,Wardrobe::default(),&mut||{draws+=1;0.3},
+            &mut |_|true,&mut |_|panic!("ambient requested a tile"),&mut |_|panic!("unready birth")).unwrap());
+        assert!(draws > 0 && draws < 2000);
+        assert!(c.source_support_region().is_none() && !c.source_scatter_active());
+        assert_eq!(c.core.people().len(),1);
+        let a = &c.core.people()[0];
+        assert_eq!((a.id(), a.person().x, a.person().y), before);
+        assert!(c.core.pending().is_none());
+        assert_eq!(c.source_population.as_ref().unwrap().deferred,21);
+        c.make_source_pass(&graph,2,sampler(),2,true,[500.,0.]).unwrap();
+        assert!(c.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut||0.3,
+            &mut |_|true,&mut |_|panic!("whole edge wait"),&mut |_|true).unwrap());
+        assert_eq!(c.core.people().len(),2);
+        assert_eq!(c.core.people()[0].id(),before.0);
+        assert_ne!(c.core.people()[0].person().x,before.1);
+        // An ambulance can be responding even when its patient is far outside
+        // the view. Neither retire nor move that full ID during maintenance.
+        let point = c.core.people()[0].person().x;
+        c.make_source_pass(&graph,2,sampler(),1,true,[500.,0.]).unwrap();
+        assert!(c.advance_scatter_search(&graph,&Floor,&Floor,Wardrobe::default(),
+            &mut ||panic!("protected actor drew a placement"),&mut |_|true,
+            &mut |_,_|panic!("protected actor requested terrain"),&mut |_|true,&|id| id==before.0).unwrap());
+        assert_eq!(c.core.people().len(),1);
+        assert_eq!(c.core.people()[0].id(),before.0);
+        assert_eq!(c.core.people()[0].person().x,point);
+    }
+
     #[test]
     fn partial_source_scatter_publishes_full_id_caches_before_next_support_hold() {
         let mut graph=WalkGraph::default();

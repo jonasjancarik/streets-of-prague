@@ -106,6 +106,10 @@ impl Pass {
             else { Phase::Retire { next: crowd.people().len(), done: 0 } };
         Ok(Self { sampler, want, only_far, centre, phase, _memory: memory })
     }
+    /// Periodic offscreen maintenance can defer an unresolved choice.
+    /// Initial population, arrivals and physical callbacks remain strict.
+    pub fn ambient(&self) -> bool { self.only_far }
+
     /// Number of original positions already visited by this pass. A
     /// returned relocation can still be waiting for its chosen ground.
     pub fn relocation_prefix(&self) -> Option<usize> {

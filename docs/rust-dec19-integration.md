@@ -4,6 +4,39 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R101–102 resident ambient placement and ambulance holds
+
+Only far maintenance tries alternatives against the available grid. Unloaded
+cells are solid. A failed support or appearance check abandons the tentative
+choice until another pass. Existing actors keep their identities. Constructor
+placement, physical interactions and player support still require readiness.
+Availability can change RNG consumption, density and actor order. No replay
+equivalence claim. The earlier opt-in cache experiments are parked.
+
+In mixed100breuse the pending patient's slot 1232 generation 3 moved during
+maintenance just before the ambulance stalled. Protect dispatched and queued
+patients by full ID. During a held medical prefix keep already validated
+service pages required until the next retry rechecks them. Release on
+completion or cancellation. Keep mixed100breuse and the initial failed
+wrapper-size test in r102-tests.log. Streaming now pays for the page set.
+51 focused tests passed in r102b-tests.log. The additional service fixture
+uses the observed corridor through 59_67 under forced retirement.
+
+Wilsonova High, same December survey and seed, about 960 m. Seconds from
+drive start through the final driving step, grouping holds across consumers.
+
+| Run | Elapsed | Held | Longest | Placement | Collision | Parking | Police |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| light98base | 96.97 | 31.02 | 2.78 | 19.30 | 7.78 | 2.00 | 1.68 |
+| ambient101a | 77.25 | 12.23 | 2.76 | 0 | 8.17 | 3.77 | 0.01 |
+| ambient102a | 77.08 | 12.46 | 2.80 | 0 | 8.24 | 2.54 | 1.41 |
+| ambient102b | 75.61 | 11.61 | 1.20 | 0 | 7.14 | 2.38 | 1.78 |
+
+Both R102 drives exited cleanly. They deferred 14 and 19 choices and
+finished at 386/386 and 387/387. No missing lamp input samples. Neither
+dispatched an ambulance. Keep live incident replay open. The local play.cmd
+requires the sibling R8 and R11 assets, with a separate profile.
+
 ## R100 retired CPU preparation and unchanged simulation steps
 
 pair99reuse upgraded 64_65, 64_66 and 65_65 during/after the first

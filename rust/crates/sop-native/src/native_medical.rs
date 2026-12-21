@@ -264,6 +264,12 @@ impl State {
         }
         Ok(())
     }
+    // A dispatch owns the full patient ID until that call or rig retires.
+    // Moving the patient in ambient maintenance invalidates the response.
+    pub(crate) fn attending(&self, id: CityActorId) -> bool {
+        self.calls.iter().any(|c| c.patient.id == id)
+            || self.rigs.iter().any(|r| r.patient.id == id)
+    }
     pub fn rigs(&self) -> &[Rig] {
         &self.rigs
     }

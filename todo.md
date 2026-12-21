@@ -18,8 +18,10 @@
 - [ ] Reproduce the actual lane88reuse collision and test dense rider and courier capacity under pressure.
 - [x] Verify compact terrain lookups against all ordered lists on 11 tiles and recheck night lighting on Wilsonova. See R98.
 - [x] Trace light98base step 2393 and test ordered worker overlap on Wilsonova. R99 mixed settings remain opt-in.
-- [ ] Diagnose mixed100breuse step 3095 medical service stall on 59_67. Keep the failed deadline.
-- [x] Trace missing reuse for 64_65, 64_66 and 65_65 in pair99reuse, then check private-to-public reloads and actor parity on both mixed routes.
+- [x] Use available ground for far ambient placement. Zero placement waits on both R102 drives.
+- [ ] Replay a live medical dispatch with retirement pressure.
+- [x] Diagnose mixed100breuse step 3095 medical service stall on 59_67. Keep the failed deadline.
+- [x] Trace missing reuse for 64_65, 64_66 and 65_65 in pair99reuse. Further cache trials and parity checks parked at user request.
 - [ ] Identify the non-crowd caller behind the one-draw shift at steps 942–944 of the R93 controls. Check the direction of actor 1240 after step 2929 and retain failed distance receipts.
 - [x] Keep night lights through authenticated simulation waits and verify an in-wait capture, R90–91.
 - [ ] Reduce the underlying waits. light90fixed still spent 30.225 seconds in holds overlapping placement.
