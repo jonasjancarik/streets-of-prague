@@ -12,7 +12,11 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
-pub const WGSL: &str = include_str!("../../../shaders/native_windows.wgsl");
+pub const WGSL: &str = concat!(
+    include_str!("../../../shaders/street_mirror.wgsl"),
+    "\n",
+    include_str!("../../../shaders/native_windows.wgsl"),
+);
 pub fn sun_shader()->String{
     // Bit 1 disables look. Bit 2 selects the ordinary overhead atlas.
     // Room detail stays bit0, paint's actual bare season stays parameters.w.
