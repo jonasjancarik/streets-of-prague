@@ -3228,6 +3228,7 @@ name = "sop-native"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arrayvec",
  "clap",
  "gilrs",
  "glam 0.30.9",

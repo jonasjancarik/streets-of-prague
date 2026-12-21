@@ -1,5 +1,6 @@
 //! One paid standing-sign page/selected-prop coordinator on the existing cache.
 use anyhow::{Context, Result, ensure};
+use arrayvec::ArrayVec;
 #[cfg(feature = "rapier-physics")]
 use sop_world::traffic_signs::post::Part;
 use sop_world::{
@@ -220,22 +221,16 @@ impl State {
         if preview && !renderer.road_signs_actors_current(&[]) {
             runtime.block_on(renderer.prepare_road_sign_actors(&[]))?.publish();
         }
-        let mut tickets = [None; PAGES];
-        let mut len = 0;
+        let mut live = ArrayVec::<Ticket, PAGES>::new();
         for resident in cache.residents() {
             if let Some(tile) = &resident.payload
                 && tile.world.traffic_signs_requested
                 && resident.gpu_requested()
                 && standing_page(resident.readiness)
             {
-                ensure!(len < PAGES, "sign exact current Source page envelope");
-                tickets[len] = Some(resident.ticket);
-                len += 1;
+                live.try_push(resident.ticket).ok().context("sign exact current Source page envelope")?;
             }
         }
-        let mut live = Vec::new();
-        live.try_reserve_exact(PAGES)?;
-        live.extend(tickets[..len].iter().flatten().copied());
         let old_gpu = renderer.road_signs_gpu_bytes();
         renderer.retire_road_sign_pages(&live);
         self.pages.retain(|p| live.contains(&p.ticket));
@@ -266,7 +261,7 @@ impl State {
         // Optional standing art must not refill space ahead of the selected
         // physical transaction that is holding the sole next solve.
         if (!self.props_ready && !preview) || !self.overlap_ready {return Ok(false);}
-        for ticket in live {
+        for &ticket in &live {
             let tile = cache
                 .resident(ticket.tile)
                 .filter(|r| r.ticket == ticket)
@@ -426,10 +421,9 @@ impl State {
         let query = physics.sign_queries();
         if signals.is_some_and(|s|s.unresolved_contact(query)) {return Ok(false);}
         let interested = |p| query(p,true);
-        let mut wanted = Vec::new();
-        wanted.try_reserve_exact(CAP)?;
-        let mut additions = Vec::new();
-        additions.try_reserve_exact(CAP)?;
+        ensure!(self.kept.len() <= CAP, "retained sign actor capacity");
+        let mut wanted = ArrayVec::<Arc<Post>, CAP>::new();
+        let mut additions = ArrayVec::<Kept, CAP>::new();
         for k in &self.kept {
             let state = physics
                 .sign_post_state(epoch, &k.post)?
@@ -526,7 +520,7 @@ impl State {
                 } else {
                     wanted.push(post.clone());
                 }
-                additions.push(Kept { post, _cpu: charge });
+                additions.try_push(Kept { post, _cpu: charge }).ok().context("sign replacement capacity")?;
             }
         }
         if let Some(stops)=stops {
@@ -554,7 +548,7 @@ impl State {
                         ensure!(wanted[i].same_actor(&post),"stop post replacement changed live placement");
                         wanted[i]=post.clone();
                     } else {wanted.push(post.clone());}
-                    additions.push(Kept{post,_cpu:charge});
+                    additions.try_push(Kept { post, _cpu: charge }).ok().context("stop replacement capacity")?;
                     break;
                 }
                 Ok(())
@@ -585,15 +579,14 @@ impl State {
                         ensure!(wanted[i].same_actor(&post),"signal pole replacement changed placement");
                         wanted[i]=post.clone();
                     } else {wanted.push(post.clone());}
-                    additions.push(Kept{post,_cpu:charge});
+                    additions.try_push(Kept { post, _cpu: charge }).ok().context("signal replacement capacity")?;
                     break;
                 }
             }
         }
         // Signal and stop meshes remain in their own GPU banks.
         // Stop cases already own their meshes in the StopSign bank.
-        let mut road=Vec::new();
-        road.try_reserve_exact(wanted.len())?;
+        let mut road = ArrayVec::<Arc<Post>, CAP>::new();
         road.extend(wanted.iter().filter(|p|!p.is_stop() && p.signal_id().is_none()).cloned());
         ensure!(
             wanted.len() <= physics.sign_post_capacity(),
@@ -664,8 +657,7 @@ impl State {
         // Current meshes/art remain paid by self.gpu through the producer's
         // Queue ACK. Retained exact Post/atlas buffers need no new allocation.
         let Some(mut candidate) = actor_gpu(bytes, None) else {return Ok(false);};
-        let mut sources = Vec::new();
-        sources.try_reserve_exact(CAP)?;
+        let mut sources = ArrayVec::<_, CAP>::new();
         for p in &wanted {
             if let Some(tile) = cache
                 .resident(p.key().ticket.tile)
@@ -710,17 +702,20 @@ impl State {
             return Ok(false);
         }
         self.overlap_ready=actor_gpu(0, Some(future)).is_some();
-        self.kept
-            .retain(|k| wanted.iter().any(|p| Arc::ptr_eq(p, &k.post)));
-        self.kept.extend(additions);
-        self.kept.sort_by_key(|k| wanted.iter().position(|p| Arc::ptr_eq(p, &k.post)));
+        // Survivors were appended in their existing order. A stable roster
+        // requires neither a second membership scan nor a sort.
+        if !additions.is_empty() || self.kept.len() != wanted.len() {
+            self.kept.retain(|k| wanted.iter().any(|p| Arc::ptr_eq(p, &k.post)));
+            self.kept.extend(additions.drain(..));
+            self.kept.sort_by_key(|k| wanted.iter().position(|p| Arc::ptr_eq(p, &k.post)));
+        }
         self.update_poses(epoch, renderer, physics, street)?;
         Ok(true)
     }
     #[cfg(feature = "rapier-physics")]
     fn update_poses(&self, epoch: u64, renderer: &mut sop_render::Renderer, physics: &crate::native_physics_main::State, street: bool) -> Result<()> {
-        let mut poses = Vec::new();
-        poses.try_reserve_exact(CAP)?;
+        ensure!(self.kept.len() <= CAP, "published sign actor capacity");
+        let mut poses = ArrayVec::<sop_render::road_signs::PostPose, CAP>::new();
         for kept in &self.kept {
             let p = &kept.post;
             if p.is_stop() || p.signal_id().is_some(){continue;}

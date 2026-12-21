@@ -31,8 +31,9 @@ impl State {
         capacity: usize,
         visit_bounds: impl FnOnce(&mut dyn FnMut([f64; 4], f64)),
         retained: &[Arc<Lamp>],
-    ) -> Result<Vec<Arc<Lamp>>> {
-        let mut out = Vec::with_capacity(32);
+    ) -> Result<arrayvec::ArrayVec<Arc<Lamp>, 32>> {
+        let mut out = arrayvec::ArrayVec::<_, 32>::new();
+        let capacity = capacity.min(out.capacity());
         let mut work = 0;
         let mut error = None;
         visit_bounds(&mut |bounds, root| {

@@ -1,6 +1,7 @@
 //! Kind0 Source standing content and bounded same-Scene rigid ownership.
 //! No clock, source geometry duplication, birth-tile residency pin or mover.
 use anyhow::{Context as _, Result, ensure};
+use arrayvec::ArrayVec;
 use sop_core::Camera;
 use sop_render::{Renderer, furniture_benches::TileView};
 use sop_world::{
@@ -22,6 +23,14 @@ struct Kept {
     detached: bool,
     _charge: TemporaryCpu,
 }
+// Borrowed views end at publication. Keep the existing prepaid bounds and
+// limit their combined scratch size on the Windows event thread.
+type Poses<'a> = ArrayVec<sop_world::native_benches::RigidPose<'a>, ACTORS>;
+type Views<'a> = ArrayVec<TileView<'a>, TILES>;
+const _: () = assert!(size_of::<(
+    Poses<'static>, Views<'static>, ArrayVec<Source<'static>, TILES>,
+    ArrayVec<Arc<Bench>, ACTORS>, ArrayVec<Kept, ACTORS>,
+)>() <= 34 * 1024);
 #[derive(Default)]
 pub struct State {
     epoch: u64,
@@ -169,7 +178,7 @@ impl State {
         ensure!(self.kept.is_empty()&&self.published.is_empty(),"bench preview cannot replace admitted Source owners");
         ensure!(renderer.furniture_benches_ready(model),"bench preview model preparing");
         self.prepare_metadata(cache,renderer,model)?;
-        let mut views=Vec::new();views.try_reserve_exact(TILES)?;
+        let mut views=Views::new();
         for r in cache.residents().filter(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine)){
             let Some(tile)=&r.payload else{continue;};
             if let Some(receipt)=tile.benches.as_ref().map_err(|e|anyhow::anyhow!("standing bench Source: {e}"))?{
@@ -179,7 +188,7 @@ impl State {
         }
         // Renderer pins obey its existing retire_tile-before-payload retirement
         // protocol. Its current frame's own fixed storage is already prepaid.
-        renderer.prepare_bench_frame(model,camera,aspect,street,1.,views,&[])?.publish();
+        renderer.prepare_bench_frame(model,camera,aspect,street,1.,views.iter().copied(),&[])?.publish();
         self.error=None;self.preparation_cpu=None;
         Ok(())
     }
@@ -219,6 +228,7 @@ impl State {
         clippy::too_many_arguments,
         reason = "Same final camera, current owners and existing shared matrix prefix"
     )]
+    #[inline(never)]
     fn refresh_published_frame(
         &self,
         epoch: u64,
@@ -238,14 +248,16 @@ impl State {
             self._metadata.is_some() || (self.kept.is_empty() && self.published.is_empty()),
             "retained bench frame metadata owner"
         );
-        let mut rigid = Vec::with_capacity(self.kept.len());
+        ensure!(self.kept.len() <= ACTORS && self.published.len() <= TILES,
+            "retained bench frame capacity");
+        let mut rigid = Poses::new();
         for kept in &self.kept {
             let (matrix, detached) = physics
                 .bench_pose(epoch, &kept.source)?
                 .context("retained bench current Scene authority")?;
             rigid.push(kept.source.pose(matrix, detached)?);
         }
-        let mut views = Vec::with_capacity(self.published.len());
+        let mut views = Views::new();
         for &ticket in &self.published {
             // Normal tile retirement may have removed a standing page. Never
             // revive it from a stale receipt or replace it with a new ticket.
@@ -271,7 +283,7 @@ impl State {
             views.push(TileView { ticket, receipt });
         }
         renderer
-            .prepare_bench_frame(model, camera, aspect, street, 1., views, &rigid)?
+            .prepare_bench_frame(model, camera, aspect, street, 1., views.iter().copied(), &rigid)?
             .publish();
         Ok(())
     }
@@ -279,6 +291,7 @@ impl State {
         clippy::too_many_arguments,
         reason = "One real frame and its Source, Scene and draw owners"
     )]
+    #[inline(never)]
     fn advance(
         &mut self,
         epoch: u64,
@@ -306,7 +319,7 @@ impl State {
         #[cfg(feature="rapier-physics")]
         if let Some(scene)=physics.police_scene() { self.read_fixings(epoch,scene)?; }
         self.prepare_metadata(cache,renderer,model)?;
-        let mut sources = Vec::with_capacity(TILES);
+        let mut sources = ArrayVec::<_, TILES>::new();
         for ticket in physics.bench_tickets() {
             ensure!(sources.len() < TILES, "bench actual installed source bound");
             let tile = cache
@@ -336,7 +349,8 @@ impl State {
         }
         let capacity = physics.bench_capacity().min(ACTORS);
         let interested = physics.bench_queries();
-        let mut wanted = Vec::<Arc<Bench>>::with_capacity(ACTORS);
+        let mut wanted = ArrayVec::<Arc<Bench>, ACTORS>::new();
+        ensure!(self.kept.len() <= ACTORS, "retained bench actor capacity");
         for k in &mut self.kept {
             let pose = physics
                 .bench_pose(epoch, &k.source)?
@@ -385,7 +399,7 @@ impl State {
                 wanted.push(b);
             }
         }
-        let mut additions = Vec::with_capacity(ACTORS);
+        let mut additions = ArrayVec::<_, ACTORS>::new();
         for b in &wanted {
             if self.kept.iter().any(|k| Arc::ptr_eq(&k.source, b)) {
                 continue;
@@ -399,15 +413,14 @@ impl State {
         }
         // Current pose belongs to the single Scene. A never-admitted row uses
         // exactly its authenticated authored pose through the adjacent commit.
-        let mut rigid = Vec::with_capacity(ACTORS);
+        let mut rigid = Poses::new();
         for b in &wanted {
             let (m, detached) = physics
                 .bench_pose(epoch, b)?
                 .unwrap_or((b.model_matrix().to_cols_array_2d(), false));
             rigid.push(b.pose(m, detached)?);
         }
-        let mut views = Vec::with_capacity(TILES);
-        let mut published = Vec::with_capacity(TILES);
+        let mut views = Views::new();
         for r in cache
             .residents()
             .filter(|r| matches!(r.readiness, Readiness::Coarse | Readiness::Fine))
@@ -426,14 +439,13 @@ impl State {
                     ticket: r.ticket,
                     receipt,
                 });
-                published.push(r.ticket);
             }
         }
         let changed = physics.bench_transaction_needed(&sources, &wanted);
         self.cold_bytes=if changed{physics.bench_preparation_bytes(epoch,&sources,&wanted,model)?}else{0};
         let scratch=if changed{Some(self.reserve_cpu(cache,self.cold_bytes,"bench actual cold mesh/body shared CPU budget")?)}else{None};
         let frame =
-            renderer.prepare_bench_frame(model, camera, aspect, street, 1., views, &rigid)?;
+            renderer.prepare_bench_frame(model, camera, aspect, street, 1., views.iter().copied(), &rigid)?;
         // All fallible GPU/source preparation precedes physics. No await/frame
         // or simulation step can intervene between these infallible publishes.
         let admitted = physics.publish_benches(
@@ -450,12 +462,15 @@ impl State {
         if !admitted {
             anyhow::bail!("bench actual Scene/body preparation wait");
         }
-        self.kept
-            .retain(|k| wanted.iter().any(|b| Arc::ptr_eq(&k.source, b)));
-        self.kept.extend(additions);
-        if self.published != published {
+        if !additions.is_empty() || self.kept.len() != wanted.len() {
+            self.kept.retain(|k| wanted.iter().any(|b| Arc::ptr_eq(&k.source, b)));
+            self.kept.extend(additions.drain(..));
+        }
+        let published = views.iter().map(|view| view.ticket);
+        if !self.published.iter().copied().eq(published.clone()) {
             self.grid_revision = self.grid_revision.checked_add(1).context("bench publication revision")?;
-            self.published = published;
+            self.published.clear();
+            self.published.extend(published);
         }
         if changed {
             self.transactions = self

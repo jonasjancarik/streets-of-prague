@@ -1,12 +1,14 @@
 //! Complete local Source lamp post ownership, independent of birth rendering.
 use crate::native_lamp_post_source::{Lamp, Origin};
 use anyhow::{Context as _, Result, ensure};
+use arrayvec::ArrayVec;
 use sop_world::{
     streaming::{Cache, TemporaryCpu},
     tile_job::PreparedTile,
 };
 use std::{mem::size_of, sync::Arc};
 const CAP: usize = 32;
+const _: () = assert!(CAP == crate::native_physics::lamp_posts::CAPACITY);
 #[derive(Default)]
 pub struct State {
     epoch: u64,
@@ -92,8 +94,9 @@ impl State {
         physics: &crate::native_physics_main::State,
         renderer: &mut sop_render::Renderer,
     ) -> Result<()> {
-        let mut draws = Vec::with_capacity(CAP);
+        let mut draws = ArrayVec::<_, CAP>::new();
         if self.epoch == epoch {
+            ensure!(self.kept.len() <= CAP, "retained lamp post capacity");
             for kept in &self.kept {
                 let (detached, matrix, _) = physics
                     .lamp_post_state(epoch, kept)?
@@ -217,7 +220,8 @@ impl State {
                 wanted.push(offer.clone());
             }
         }
-        let mut current = Vec::with_capacity(CAP);
+        ensure!(wanted.len() <= CAP, "lamp post roster capacity");
+        let mut current = ArrayVec::<_, CAP>::new();
         // A standing post outside today's offer bounds can still be required
         // by a real resting/contact body. It is in `wanted` until that SAME
         // body can retire, so its current Source witness must be in the atomic
@@ -245,7 +249,7 @@ impl State {
                 descriptor: lamp,
             });
         }
-        let mut draws = Vec::with_capacity(CAP);
+        let mut draws = ArrayVec::<_, CAP>::new();
         for lamp in wanted.iter() {
             if let Some((true, matrix, _)) = physics.lamp_post_state(epoch, lamp)? {
                 draws.push(sop_render::street_lamps::Post {
@@ -269,6 +273,7 @@ impl State {
             )?,
             "lamp actual Scene/source support preparing"
         );
+        drop(current); // Release the borrowed descriptor views before ownership moves.
         std::mem::swap(&mut self.kept, wanted);
         wanted.clear();
         if changed {
