@@ -5,13 +5,16 @@
 //   node scripts/rust-worktree.mjs cargo check -p sop-render --release
 //   node scripts/rust-worktree.mjs cargo test -p sop-world --release rubbish
 //
-// There are two lanes, game builds and everything else, each with one shared target
-// folder, so dependencies are built once and a worktree's own crates keep their
-// artefacts beside the others'. A lane runs one cargo at a time, first come, first
-// served; a wait is the queue. Prefer --release for checks and tests: the dependencies
-// are already built that way.
+// There are two lanes, game builds and everything else. A lane runs one cargo at a time,
+// first come, first served; a wait is the queue. Prefer --release for checks and tests:
+// the dependencies are already built that way.
+//
+// Every worktree has its own target folder in each lane. They must not share one: cargo
+// gives our own crates the same hash in every worktree and compares only file times, so
+// it would link another branch's crate without a word. A new folder starts with hard
+// links to dependencies that are built already, so only our own crates are compiled.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -37,7 +40,7 @@ if (action !== 'build' && action !== 'cargo') { console.error('setup, build or c
 
 const lane = action === 'build' ? 'build' : 'checks';
 const portable = join(main, '.local-rust');
-const env = { ...process.env, CARGO_TARGET_DIR: process.env.SOP_NIGHT_TARGET ?? join(portable, lane === 'build' ? 'night-target' : 'night-target-checks') };
+const env = { ...process.env, CARGO_TARGET_DIR: process.env.SOP_NIGHT_TARGET ?? join(portable, 'night-targets', `${basename(root)}-${lane}`) };
 if (existsSync(join(portable, 'cargo/bin/cargo.exe'))) {
   const mingw = readdirSync(portable).find((n) => /^llvm-mingw-.*-ucrt-x86_64$/.test(n));
   const bin = join(portable, mingw, 'bin'), clang = join(bin, 'x86_64-w64-mingw32-clang.exe');
@@ -85,6 +88,20 @@ for (;;) {
 }
 process.on('exit', () => rmSync(lock, { force: true }));
 rmSync(join(tickets, ticket), { force: true });
+
+function seed(from, to) {
+  mkdirSync(to, { recursive: true });
+  for (const e of readdirSync(from, { withFileTypes: true })) {
+    const a = join(from, e.name), b = join(to, e.name);
+    if (e.isDirectory()) seed(a, b); else if (!existsSync(b)) linkSync(a, b);
+  }
+}
+const packages = join(env.CARGO_TARGET_DIR, 'release/build');
+if (!existsSync(packages)) for (const shared of ['night-target', 'night-target-checks']) {
+  const from = join(portable, shared, 'release/build');
+  // Ours never: sop-* crates belong to whichever worktree compiled them last.
+  if (existsSync(from)) for (const name of readdirSync(from)) if (!name.startsWith('sop')) seed(join(from, name), join(packages, name));
+}
 
 const args = action === 'build' ? ['build', '--release', '--locked', '-p', 'sop-native', '--bin', 'sop-native', ...rest] : rest;
 const began = Date.now();
