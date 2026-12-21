@@ -11605,18 +11605,19 @@ impl App {
             },
             native_cycle_view::Ready::from_renderer(&gpu.renderer), life_size,
         )?;
-        let mut claim = |id, car: &mut sop_core::driving::Car| {
-            view.commit_claim(id, car)
-                .map_err(|_| sop_core::network::NetworkError::Invalid("native cycle claim"))
-        };
-        traffic.visit_cycle_cars_mut(&mut claim)?;
-        motion
-            .visit_cycle_cars_mut(&mut claim)
-            .map_err(|e| anyhow::anyhow!("loose cycle claim: {e:?}"))?;
-        // Pre-claim poses already include the advanced rider clock. The
-        // visits above only write a seed for an actual pending claim. Keep
-        // both owner checks and finish even when no rider changed.
+        // Each visitor is a full scan. An empty claim list cannot seed a
+        // rider, but existing owner faults must still propagate in order.
         let claimed = view.claims().next().is_some();
+        if claimed || traffic.fault().is_some() || motion.fatal().is_some() {
+            let mut claim = |id, car: &mut sop_core::driving::Car| {
+                view.commit_claim(id, car)
+                    .map_err(|_| sop_core::network::NetworkError::Invalid("native cycle claim"))
+            };
+            traffic.visit_cycle_cars_mut(&mut claim)?;
+            motion
+                .visit_cycle_cars_mut(&mut claim)
+                .map_err(|e| anyhow::anyhow!("loose cycle claim: {e:?}"))?;
+        }
         view.finish_claims()?;
         if claimed {
             bridge
