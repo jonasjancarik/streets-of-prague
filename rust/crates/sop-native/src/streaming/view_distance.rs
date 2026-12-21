@@ -4,6 +4,24 @@ use sop_world::streaming::{Demand, StreetView, ViewTiles};
 mod recovery;
 pub(super) const PREFETCH_PRIORITY: u64 = 12_000;
 
+// A continuous camera can admit simulation while the outer scenery loads.
+// Keep the full first picture across mode changes, cuts and distance changes.
+// Compare directions across the +/-pi seam using the existing view margin.
+fn follows_view(a: Option<StreetView>, b: Option<StreetView>) -> bool {
+    a.zip(b).is_some_and(|(a, b)| {
+        a.origin == b.origin && a.tile == b.tile && a.distance == b.distance
+            && a.spread == b.spread && (a.heading - b.heading).cos() >= 0.35_f64.cos()
+            && (a.eye[0] - b.eye[0]).hypot(a.eye[1] - b.eye[1]) <= 8.
+    })
+}
+
+// Coverage returns the distance to the enclosing circle, conservatively
+// including every tile within half a tile of the eye. Actor coverage,
+// collision pins and all current/candidate render requests are independent.
+fn needs_view_image(live: bool, view: StreetView, distance: f64) -> bool {
+    !live || !(distance > view.tile * 0.5)
+}
+
 // CPU ground support can precede the first street upload. Check the exact
 // home generation, including an authenticated prior image during replacement.
 fn preview_home_drawn<T>(
@@ -202,6 +220,9 @@ impl Streaming {
         if self.view_distance.current != current || self.view_distance.candidate != candidate {
             let previous_current = self.view_distance.current;
             let previous_candidate = self.view_distance.candidate;
+            if current.is_some() && !follows_view(previous_current, current) {
+                self.ready = false;
+            }
             self.view_distance.current = current;
             self.view_distance.recovery.follow(current);
             self.view_distance.candidate = candidate;
@@ -381,16 +402,19 @@ impl Streaming {
         let Some(view) = self.view_distance.current else {
             return true;
         };
+        // Full readiness still owns loading, recovery and preview. In live
+        // motion a distant mesh is not a dependency of any physics step.
+        let live = self.ready && self.view_distance.first_picture.is_none()
+            && self.view_distance.candidate.is_none() && self.view_distance.error.is_none();
         let mut tiles = ViewTiles::default();
         self.coverage.street_view_tiles(view, &mut tiles).is_ok()
             && tiles.iter().any(|(_, id)| view.in_cone(id))
             && tiles
                 .iter()
                 .filter(|(_, id)| view.in_cone(*id))
-                .all(|(_, id)| {
-                    self.cache.resident(id).is_some_and(|r| {
-                        self.coarse_image_ready(r.ticket)
-                    })
+                .all(|(distance, id)| {
+                    !needs_view_image(live, view, distance)
+                        || self.cache.resident(id).is_some_and(|r| self.coarse_image_ready(r.ticket))
                 })
     }
     pub(crate) fn view_distance_status(&self) -> serde_json::Value {
@@ -500,6 +524,20 @@ pub(super) fn replacement_gpu_bytes(old:sop_world::streaming::Ticket,tile:&sop_w
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+
+    #[test]
+    fn only_a_continuous_live_camera_can_defer_an_outer_image() {
+        let v = StreetView::new([1., 2.], [-1., 0.], 60., 16./9., 400, 250., [0., 0.]).unwrap();
+        let other = |n| follows_view(Some(v), Some(n));
+        assert!(other(StreetView { heading: -v.heading, eye: [3., 2.], ..v }));
+        assert!(!follows_view(None, Some(v)));
+        assert!(!other(StreetView { eye: [12., 3.], ..v }));
+        assert!(!other(StreetView { distance: 500, ..v }));
+        assert!(!other(StreetView { heading: 0., ..v }));
+        assert!(needs_view_image(false, v, 399.));
+        assert!(needs_view_image(true, v, 125.));
+        assert!(!needs_view_image(true, v, 399.));
+    }
 
     #[test]
     fn preview_needs_the_home_image_on_this_device() {
