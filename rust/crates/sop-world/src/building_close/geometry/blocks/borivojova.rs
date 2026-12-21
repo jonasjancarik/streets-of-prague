@@ -82,6 +82,7 @@ fn corona(out: &mut Faces, y: f64, (x0, x1): (f64, f64), teeth: bool) -> f64 {
         true,
         STUCCO,
     );
+    out.flashing(y + 0.13, 0.158, x0 - 0.18, x1 + 0.18);
     y + 0.128
 }
 fn pediment(c: &Cell, out: &mut Faces, base: f64, room: f64, over: (f64, f64), round: bool) {
@@ -149,6 +150,7 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
         let p: Vec<V> = LEDGE.iter().map(|q| [y + q[0], q[1]]).collect();
         out.moulding(&p, 0., w, false, STUCCO);
     }
+    out.flashing(f.ground + 0.014, 0.205, 0., w);
     for t in &f.tops {
         cornice(out, *t, f.bay);
     }
@@ -167,11 +169,13 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
         }
     }
     ground::plinth(f, module, out, 0.52, 0.045, PLASTER);
+    let courses = ((f.ground - 0.84) / 0.42).round().max(2.) as usize;
     rustic(f, module, [0.56, f.ground - 0.28], courses, out, Finish::Smooth);
 }
 /// Architrave, frieze with brackets, and the corona under the gutter.
 fn cornice(out: &mut Faces, [a, b, top]: [f64; 3], bay: f64) {
     let y = |d: f64| top - d;
+    out.flashing(top - 0.012, 0.485, a, b);
     out.moulding(&[[y(0.86), 0.002], [y(0.84), 0.05], [y(0.79), 0.05], [y(0.77), 0.075], [y(0.73), 0.075], [y(0.72), 0.03], [y(0.34), 0.03]], a, b, false, STUCCO);
     out.moulding(
         &[

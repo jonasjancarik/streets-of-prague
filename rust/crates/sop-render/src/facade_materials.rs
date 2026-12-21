@@ -25,7 +25,7 @@ pub(crate) fn shader(slots: &[usize]) -> String {
         .find("@fragment fn fs_windows")
         .expect("source window fragment seam");
     code.truncate(at);
-    if slots.contains(&FINISH) { code.push_str(crate::native_stone::tags::SHADER); }
+    if slots.contains(&FINISH) || slots.contains(&PAINT) { code.push_str(crate::native_stone::tags::SHADER); }
     for slot in slots {
         code.push('\n');
         match *slot {

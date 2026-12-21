@@ -1,7 +1,13 @@
 //! One linear coverage atlas for all close street materials.
 use super::*;
 
-pub const SHADER: &str = include_str!("../../../../shaders/street_tags.wgsl");
+pub const SHADER: &str = concat!(
+    include_str!("../../../../shaders/street_tags.wgsl"),
+    "\n",
+    include_str!("../../../../shaders/native_relief.wgsl")
+);
+/// The boxes of the façade blocks, for native_relief.wgsl.
+pub const RELIEF_BYTES: u64 = sop_world::building_close::RELIEF_ENTRIES as u64 * 16;
 const SOURCE: &[u8] = include_bytes!("../../../../../public/street-tags.webp");
 pub const BYTES: u64 = {
     let mut n = 0;
@@ -26,13 +32,22 @@ pub(crate) fn layout(
     let [_, mut image, mut sampler, _] = material_layout_entries();
     image.binding = 14;
     sampler.binding = 15;
-    entries.extend([image, sampler]);
+    let mut relief = material_layout_entries()[0];
+    relief.binding = 16;
+    relief.ty = wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Uniform,
+        has_dynamic_offset: false,
+        min_binding_size: wgpu::BufferSize::new(RELIEF_BYTES),
+    };
+    relief.visibility = wgpu::ShaderStages::FRAGMENT;
+    entries.extend([image, sampler, relief]);
     entries
 }
 
 pub(crate) struct Tags {
     pub(super) texture: wgpu::Texture,
     view: wgpu::TextureView,
+    relief: wgpu::Buffer,
 }
 impl Tags {
     pub(super) fn decode(adapter: &wgpu::Adapter) -> Result<image::RgbaImage> {
@@ -52,7 +67,18 @@ impl Tags {
         let texture =
             crate::native_masonry::prepare_image(d, q, &pixels, pixels.width(), pixels.height());
         let view = texture.create_view(&Default::default());
-        Self { texture, view }
+        let relief = wgpu::util::DeviceExt::create_buffer_init(
+            d,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("façade block shade boxes"),
+                contents: bytemuck::cast_slice(sop_world::building_close::relief_table()),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
+        Self { texture, view, relief }
+    }
+    pub(crate) fn relief(&self) -> wgpu::BindGroupEntry<'_> {
+        wgpu::BindGroupEntry { binding: 16, resource: self.relief.as_entire_binding() }
     }
     pub(crate) fn image(&self) -> wgpu::BindGroupEntry<'_> {
         wgpu::BindGroupEntry {

@@ -10,7 +10,7 @@ use glam::DVec3;
 mod kit;
 mod balcony;
 mod displays;
-mod blocks;
+pub(super) mod blocks;
 
 /// Authored flight: render X/Z are map X/-Y; Y is absolute elevation.
 #[derive(Clone, Copy, Debug)]
@@ -223,7 +223,7 @@ impl Output {
                 } else {
                     finish.unwrap_or(p.z)
                 };
-                let (layer, value) = p.code.map_or((f64::from(layer), value), |c| (c[0], c[1]));
+                let (layer, value) = p.code.map_or((f64::from(layer), value), |c| blocks::relief::turn(kind, c, n).into());
                 self.fields[5].extend([
                     layer as f32,
                     if fascia || kind == 11 {
@@ -490,6 +490,7 @@ pub(crate) fn prepare_limited(
         let wall = blocks::Front::new(w, width, bay, bays, ground, storey, seed);
         if let Some(set) = set {
             front = blocks::front(set, &wall, &module_at);
+            blocks::relief::tag(&mut front, 0);
         }
         front.extend(blocks::fixtures(&wall, &module_at));
     }
@@ -601,21 +602,25 @@ pub(crate) fn prepare_limited(
                     let faces = cells
                         .entry((layer, row))
                         .or_insert_with(|| {
-                            if row > 0 {
-                                blocks::cell(set, layer, row, bay, h)
+                            let mut faces = if row > 0 {
+                                blocks::cell(set, layer, row, bay, h)?
                             } else {
-                                Some(blocks::ground::cell(&set.ground(), layer, bay, h))
-                            }
+                                blocks::ground::faces(&set.ground(), layer, bay, h).0
+                            };
+                            blocks::relief::tag(&mut faces, blocks::relief::list(set, style, layer, row, h));
+                            Some(faces)
                         });
                     if let Some(faces) = faces {
-                        let windows = if row > 0 {
+                        let mut windows = if row > 0 {
                             blocks::window(set, layer, row, j, bay, h, seed)
                         } else {
                             blocks::ground::window(&set.ground(), layer, j, bay, h, seed)
                         };
+                        blocks::relief::tag(&mut windows, blocks::relief::list(set, style, layer, row, h));
                         let extras = kit::bay(
-                            layer, j, row, bay, h, style, seed, false, false, None, -1,
-                            &[color(0); 2],
+                            // The sets have flower boxes of their own.
+                            layer, j, row, bay, h, if row == 1 { 2 } else { style }, seed, false,
+                            false, None, -1, &[color(0); 2],
                         )?;
                         let x = j as f64 * bay;
                         for (face, x) in faces

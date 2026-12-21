@@ -4,7 +4,7 @@
 struct Pane {color:vec3<f32>,cloth:f32,open_air:f32};
 fn pane_hash(n:f32,salt:f32)->f32{return fract(sin(n*12.9898+salt*78.233)*43758.5453);}
 fn behind_glass(input:Output,width:f32)->Pane{
- let household=floor(input.detail.w*.5+.001);let u=input.detail.x-300.;let v=clamp((input.detail.w-household*2.)/.98,0.,1.);
+ let household=floor(input.detail.w*.5+.001);let u=clamp(relief_modulo(input.detail.x,2.),0.,1.);let v=clamp((input.detail.w-household*2.)/.98,0.,1.);
  let n=normalize(input.geometry_normal);let eye=normalize(camera.eye.xyz-input.world);
  let along=vec3(n.z,0.,-n.x);let toward=max(dot(eye,n),.2);
  // A room is dark by day; its ceiling and the far wall show a little.
@@ -78,6 +78,7 @@ fn behind_glass(input:Output,width:f32)->Pane{
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
  let direct=(vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*source_sun_visibility(input.world,nw)*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud))))*(diffuse*vec3(.3183098861837907));
- let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);let rgba=max(vec4(direct+indirect+glow+diffuse*source_lamp_light(input.world,nw,true),1.),vec4(0.));
+ let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);var relief=vec2(1.);if(input.detail.x>=301.5){let cell=relief_cell(f);let n0=normalize(input.geometry_normal);relief=relief_light(u32(floor((input.detail.x-300.)*.5)),vec3(cell.xy,-100.),cell.z,sun_way(),atan2(n0.x,n0.z),length(abs(dx.xy)+abs(dy.xy)));}
+ let rgba=max(vec4(direct*relief.x+indirect*relief.y+glow+diffuse*source_lamp_light(input.world,nw,true),1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }

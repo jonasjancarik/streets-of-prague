@@ -11,9 +11,11 @@ pub const PAINT: i32 = 11;
 pub const IRON: i32 = 8;
 pub const GLASS: i32 = 16;
 
+/// The faces, and the boxes they shade the wall from.
 #[derive(Default)]
-pub struct Faces(pub Vec<Face>);
+pub struct Faces(pub Vec<Face>, pub Vec<relief::Caster>);
 
+type V2 = (f64, f64);
 /// (y, z) for a course, (outward, z) for a surround.
 pub type Profile<'a> = &'a [V];
 
@@ -54,6 +56,9 @@ impl Faces {
     }
     /// A block standing out from `back` to `front`; no back face.
     pub fn block(&mut self, [l, b, r, t]: [f64; 4], back: f64, front: f64, kind: i32) {
+        if kind == STUCCO && front - back > 0.02 {
+            self.cast_box([l, b, r, t], front);
+        }
         self.flat([l, b, r, t], front, kind, 1.);
         for (a, c, ao) in [
             ([l, b], [r, b], 0.66),
@@ -75,6 +80,9 @@ impl Faces {
     }
     /// A block with its front edges cut at 45 degrees, as rusticated stones have.
     pub fn stone(&mut self, [l, b, r, t]: [f64; 4], front: f64, cut: f64, kind: i32) {
+        if kind == STUCCO {
+            self.cast_box([l + cut * 0.5, b + cut * 0.5, r - cut * 0.5, t - cut * 0.5], front);
+        }
         let inner = [l + cut, b + cut, r - cut, t - cut];
         self.flat(inner, front, kind, 1.);
         let [x, y, u, v] = inner;
@@ -105,6 +113,9 @@ impl Faces {
     /// `returned` the ends turn back to the wall as far as the profile stands out.
     pub fn moulding(&mut self, p: Profile, x0: f64, x1: f64, returned: bool, kind: i32) {
         let k = if returned { 1. } else { 0. };
+        if kind == STUCCO {
+            self.cast_profile(p, [x0, x1], k, 0.);
+        }
         for i in 1..p.len() {
             let ([y, z], [h, d]) = (p[i - 1], p[i]);
             let ao = Self::slope(p[i - 1], p[i]);
@@ -136,10 +147,36 @@ impl Faces {
             }
         }
     }
+    /// The bent sheet that keeps rain off a ledge whose top edge is at `y`, `z`:
+    /// it falls away from the wall and turns down over the front in a drip.
+    pub fn flashing(&mut self, y: f64, z: f64, x0: f64, x1: f64) {
+        let from = self.0.len();
+        let (x0, x1, d) = (x0 - 0.008, x1 + 0.008, z + 0.014);
+        let line = [[y + 0.026, 0.001], [y + 0.004, d], [y - 0.018, d + 0.002], [y - 0.022, d - 0.006]];
+        for i in 1..line.len() {
+            let ([a, u], [b, v]) = (line[i - 1], line[i]);
+            self.quad([P::new(x0, b, v), P::new(x1, b, v), P::new(x1, a, u), P::new(x0, a, u)], PAINT, if i == 3 { 0.4 } else { 1. });
+        }
+        for (x, flip) in [(x0, false), (x1, true)] {
+            let mut p = [P::new(x, y - 0.018, 0.), P::new(x, y - 0.018, d), P::new(x, y + 0.004, d), P::new(x, y + 0.026, 0.)];
+            if flip {
+                p.reverse();
+            }
+            self.quad(p, PAINT, 0.85);
+        }
+        // Standing seams every couple of metres.
+        let n = ((x1 - x0) / 1.9).round() as usize;
+        for i in 1..n {
+            let x = x0 + (x1 - x0) * i as f64 / n as f64;
+            self.quad([P::new(x - 0.006, y - 0.019, d + 0.004), P::new(x + 0.006, y - 0.019, d + 0.004), P::new(x + 0.006, y + 0.010, d + 0.004), P::new(x - 0.006, y + 0.010, d + 0.004)], PAINT, 1.);
+        }
+        self.painted(from, color(0x59564f));
+    }
     /// A moulding following a line of (x, y) points from left to right, as the
     /// raking cornices of a pediment do. The profile's y is measured upright.
     pub fn raking(&mut self, p: Profile, line: &[V], returned: bool, kind: i32) {
         let n = line.len();
+        self.cast_raking(p, line);
         let at = |i: usize, q: V| {
             let mut a = line[i];
             if returned && (i == 0 || i == n - 1) {
@@ -180,6 +217,8 @@ impl Faces {
     /// mitred at the head, its feet standing at `foot`.
     pub fn architrave(&mut self, p: Profile, [l, b, r, t]: [f64; 4], foot: f64, kind: i32) {
         let _ = b;
+        let (wide, high) = p.iter().fold((0., 0.), |a: V2, q| (a.0.max(q[0]), a.1.max(q[1])));
+        self.cast_box([l - wide, foot, r + wide, t + wide], high);
         for i in 1..p.len() {
             let ([o, z], [q, d]) = (p[i - 1], p[i]);
             let ao = if d > z { 0.93 } else { 0.86 };
@@ -313,7 +352,7 @@ fn solids_face_the_street() {
     f.bar([0., 0., 1.], [0., 1., 1.], 0.01, IRON);
     f.bar([0., 0., 1.], [1., 0., 1.], 0.01, IRON);
     f.turned(0., 1., &[[0., 0.1], [1., 0.1]], 6, false, STUCCO);
-    f.moulding(&[[0., 0.], [0.1, 0.1], [0.2, 0.]], 0., 1., true, STUCCO);
+    f.moulding(&[[0., 0.02], [0.1, 0.1], [0.2, 0.02]], 0., 1., true, STUCCO);
     let n = |f: &Face| {
         let p = |i: usize| DVec3::new(f.points[i].x, f.points[i].y, f.points[i].z);
         ((p(1) - p(0)).cross(p(2) - p(0)).normalize(), (p(0) + p(2)) * 0.5)

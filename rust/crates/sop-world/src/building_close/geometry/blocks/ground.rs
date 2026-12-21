@@ -41,7 +41,12 @@ pub fn takes(layer: usize, h: f64) -> bool {
         // Without an opening it must be a wall, not a drawn passage or steps.
         && (!t.openings[layer].is_empty() || [23, 35, 47, 118, 129].contains(&layer))
 }
-pub fn cell(g: &Ground, layer: usize, bay: f64, h: f64) -> Vec<Face> {
+/// The biggest opening of a cell.
+pub fn largest(layer: usize, bay: f64, h: f64) -> Option<[f64; 4]> {
+    let area = |o: &[f64; 4]| (o[2] - o[0]) * (o[3] - o[1]);
+    holes(layer, bay, h).into_iter().max_by(|a, b| area(a).total_cmp(&area(b)))
+}
+pub fn faces(g: &Ground, layer: usize, bay: f64, h: f64) -> Faces {
     let mut out = Faces::default();
     let holes = holes(layer, bay, h);
     let mut xs = vec![0., bay];
@@ -78,7 +83,7 @@ pub fn cell(g: &Ground, layer: usize, bay: f64, h: f64) -> Vec<Face> {
             vent(&mut out, o);
         }
     }
-    out.0
+    out
 }
 fn opening(g: &Ground, out: &mut Faces, o: [f64; 4]) {
     let [l, b, r, t] = o;

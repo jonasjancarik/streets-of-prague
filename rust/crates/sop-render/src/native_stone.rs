@@ -12,7 +12,7 @@ use anyhow::{Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
 pub(crate) mod tags;
-pub const TAG_BYTES:u64=tags::BYTES;
+pub const TAG_BYTES:u64=tags::BYTES+tags::RELIEF_BYTES;
 pub const WGSL: &str = include_str!("../../../shaders/building_stone_gpu.wgsl");
 pub fn sun_shader()->String{
     let (a,b)=WGSL.split_once("// NATIVE_STREET_TAGS").expect("stone finish seam");
@@ -20,6 +20,11 @@ pub fn sun_shader()->String{
         if frame.parameters.y>.5 && (kind==3. || kind==4.) {
             wall=wall_tags(wall,f,input.world,tx,ty,0.);
         }";
+    // Blocks of the authored fronts shade each other finer than the sun map.
+    let relief="var relief=vec2(1.);if(input.detail.x>=999.5){let code=relief_code(input.detail.x-1000.);let cell=relief_cell(f);
+        relief=relief_light(u32(code.x+.5),vec3(cell.xy,input.detail.w),cell.z,sun_way(),code.y,width);}
+        let rgba=max(vec4(direct*relief.x+indirect*relief.y+";
+    let b=b.replacen("let rgba=max(vec4(direct+indirect+",relief,1);
     crate::sun_shadows::material_shader(&format!("{a}{paint}{b}\n{}",tags::SHADER))
 }
 pub const UNIFORM_BYTES: u64 = 352;
@@ -307,7 +312,7 @@ impl ReadyNativeStone {
             label: Some("retained native stone material"),
             layout: &material_layout,
             entries: &[
-                tags.image(), tags::binding(&tags::sampler(device,filtering)),
+                tags.image(), tags.relief(), tags::binding(&tags::sampler(device,filtering)),
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: frame.as_entire_binding(),

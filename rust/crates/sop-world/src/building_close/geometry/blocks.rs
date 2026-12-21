@@ -8,6 +8,7 @@
 use super::kit::Face;
 use super::*;
 pub mod joinery;
+pub mod relief;
 pub mod solid;
 mod balbinova;
 mod belehradska;
@@ -261,18 +262,21 @@ impl Cell {
 /// What every bay of a floor shares; the caller keeps it for the whole wall.
 pub fn cell(set: Set, layer: usize, row: usize, bay: f64, h: f64) -> Option<Vec<Face>> {
     let c = Cell::new(layer, row, bay, h)?;
+    Some(faces(set, &c).0)
+}
+fn faces(set: Set, c: &Cell) -> Faces {
     let mut out = Faces::default();
     match set {
-        Set::Borivojova78 => borivojova::cell(&c, &mut out),
-        Set::Moravska43 => moravska::cell(&c, &mut out),
-        Set::Belehradska83 => belehradska::cell(&c, &mut out),
-        Set::Zahrebska36(finish) => zahrebska::cell(&c, finish, &mut out),
-        Set::Veletrzni41 => veletrzni::cell(&c, &mut out),
-        Set::Nerudova7 => nerudova::cell(&c, &mut out),
-        Set::Nerudova9 => nerudova_stone::cell(&c, &mut out),
-        Set::Balbinova16(finish) => balbinova::cell(&c, finish, &mut out),
+        Set::Borivojova78 => borivojova::cell(c, &mut out),
+        Set::Moravska43 => moravska::cell(c, &mut out),
+        Set::Belehradska83 => belehradska::cell(c, &mut out),
+        Set::Zahrebska36(finish) => zahrebska::cell(c, finish, &mut out),
+        Set::Veletrzni41 => veletrzni::cell(c, &mut out),
+        Set::Nerudova7 => nerudova::cell(c, &mut out),
+        Set::Nerudova9 => nerudova_stone::cell(c, &mut out),
+        Set::Balbinova16(finish) => balbinova::cell(c, finish, &mut out),
     }
-    Some(out.0)
+    out
 }
 /// The window itself, which differs from flat to flat.
 pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, seed: f64) -> Vec<Face> {
@@ -292,9 +296,32 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
     let sash = if c.o[2] - c.o[0] > 1.6 { Sash::Broad } else { sash };
     let mut out = Faces::default();
     Window::pick(sash, seed, j, row).build(&mut out, c.o, set.plane());
+    // Some households grow geraniums, behind a rail that keeps the box in.
+    let at = (j + row * 41) as f64;
+    if row < 5 && c.layer != 62 && c.o[1] > 0.4 && pick(seed, at, 67.) < 0.10 {
+        let [l, b, r, _] = c.o;
+        let sill = if matches!(set, Set::Balbinova16(_)) { 0.02 } else { 0.035 };
+        out.0.extend(super::balcony::window_box(l, r, b, sill, pick(seed, at, 68.)));
+        for x in [l + 0.01, r - 0.01] {
+            out.bar([x, b + 0.10, -0.05], [x, b + 0.10, 0.155], 0.005, IRON);
+        }
+        out.bar([l, b + 0.10, 0.155], [r, b + 0.10, 0.155], 0.006, IRON);
+    }
     out.0
 }
 impl Set {
+    fn index(self) -> u8 {
+        match self {
+            Set::Borivojova78 => 0,
+            Set::Moravska43 => 1,
+            Set::Belehradska83 => 2,
+            Set::Veletrzni41 => 3,
+            Set::Zahrebska36(_) => 4,
+            Set::Nerudova7 => 5,
+            Set::Nerudova9 => 6,
+            Set::Balbinova16(_) => 7,
+        }
+    }
     pub fn ground(self) -> ground::Ground {
         let plain = ground::Ground {
             finish: Finish::Smooth,
@@ -439,6 +466,9 @@ pub const MAX_ROWS: usize = 7;
 /// Parts that run along the whole front: ledges, quoins, the cornice, and the
 /// stonework of a ground floor without shops. In wall metres.
 pub fn front(set: Set, f: &Front, module: &impl Fn(usize, usize) -> usize) -> Vec<Face> {
+    whole(set, f, module).0
+}
+fn whole(set: Set, f: &Front, module: &impl Fn(usize, usize) -> usize) -> Faces {
     let mut out = Faces::default();
     match set {
         Set::Borivojova78 => borivojova::front(f, module, &mut out),
@@ -450,7 +480,7 @@ pub fn front(set: Set, f: &Front, module: &impl Fn(usize, usize) -> usize) -> Ve
         Set::Nerudova9 => nerudova_stone::front(f, module, &mut out),
         Set::Balbinova16(_) => balbinova::front(f, module, &mut out),
     }
-    out.0
+    out
 }
 /// Rusticated courses over the ground floor, stopping at its openings.
 /// `course` gives a course's height and how deep its joints are cut.
@@ -494,6 +524,29 @@ fn quoins(out: &mut Faces, x: f64, left: bool, [from, to]: V, kind: i32) {
         out.stone([a + 0.006, y + 0.008, c - 0.006, y + h - 0.008], 0.036, 0.018, kind);
     }
 }
+/// A plain wall of the given width and height.
+fn sample([w, h]: V, shade: f32) -> Wall {
+    let corner = |x: f64, y: f64| InputVertex {
+        vertex: Vertex {
+            position: [x as f32, y as f32, 0.],
+            normal: [0., 0., 1.],
+            color: [shade; 3],
+            uv: [0.; 2],
+        },
+        facade: [x as f32, y as f32, 0., 0.],
+        sky: 1.,
+    };
+    Wall {
+        id: 0,
+        parents: Vec::new(),
+        input: [[0., 0.], [w, 0.], [w, h], [0., 0.], [w, h], [0., h]].map(|p| corner(p[0], p[1])).to_vec(),
+        links: Vec::new(),
+        bounds: [[0.; 3]; 2],
+        normal: [0., 0., 1.],
+        shops: Vec::new(),
+        plaques: Vec::new(),
+    }
+}
 /// Writes a sample front of every set as JSON, for `assets/facade-blocks/draw.py`
 /// to render without the game: `SOP_BLOCKS=out.json cargo test … -- --ignored`.
 #[test]
@@ -518,26 +571,7 @@ fn draw_sets() {
         let (bay, ground, storey) = (t.f_bay[style], t.f_ground[style], t.f_storey[style]);
         let (bays, rows) = (6usize, 4usize);
         let (w, h) = (bay * bays as f64, ground + storey * rows as f64 + 0.35);
-        let corner = |x: f64, y: f64| InputVertex {
-            vertex: Vertex {
-                position: [x as f32, y as f32, 0.],
-                normal: [0., 0., 1.],
-                color: [0.5; 3],
-                uv: [0.; 2],
-            },
-            facade: [x as f32, y as f32, 0., 0.],
-            sky: 1.,
-        };
-        let wall = Wall {
-            id: 0,
-            parents: Vec::new(),
-            input: [[0., 0.], [w, 0.], [w, h], [0., 0.], [w, h], [0., h]].map(|p| corner(p[0], p[1])).to_vec(),
-            links: Vec::new(),
-            bounds: [[0.; 3]; 2],
-            normal: [0., 0., 1.],
-            shops: Vec::new(),
-            plaques: Vec::new(),
-        };
+        let wall = sample([w, h], 0.5);
         let seed = 37.;
         let module = |j: usize, row: usize| super::super::module(facade, j, row, bays);
         let f = Front::new(&wall, w, bay, bays, ground, storey, seed);
@@ -558,7 +592,7 @@ fn draw_sets() {
                     add(cell(set, layer, row, bay, storey).unwrap_or_default(), x, y);
                     add(window(set, layer, row, j, bay, storey, seed), x, y);
                 } else if ground::takes(layer, ground) {
-                    add(ground::cell(&set.ground(), layer, bay, ground), x, 0.);
+                    add(ground::faces(&set.ground(), layer, bay, ground).0, x, 0.);
                     add(ground::window(&set.ground(), layer, j, bay, ground, seed), x, 0.);
                 } else {
                     add(door(layer, j, bay, ground, style, seed), x, 0.);
@@ -588,7 +622,7 @@ fn draw_sets() {
                 ])
             })
             .collect();
-        sets.push(serde_json::json!({"name": name, "width": w, "height": h, "faces": list}));
+        sets.push(serde_json::json!({"name": name, "width": w, "height": h, "ground": ground, "bay": bay, "faces": list}));
     }
     std::fs::write(path, serde_json::to_vec(&sets).unwrap()).unwrap();
 }

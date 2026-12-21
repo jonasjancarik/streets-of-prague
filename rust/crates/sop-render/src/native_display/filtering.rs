@@ -14,7 +14,7 @@ impl ReadyNativeDisplay {
             label: Some("staged display filtering"),
             layout: &layout,
             entries: &[
-                stone.tags.image(),
+                stone.tags.image(), stone.tags.relief(),
                 crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(d, q)),
                 a,
                 b,

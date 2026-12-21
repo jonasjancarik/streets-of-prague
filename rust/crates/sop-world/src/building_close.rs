@@ -362,6 +362,11 @@ impl Meter {
 }
 pub(crate) use geometry::prepare_limited;
 pub use geometry::{Prepared, Step, prepare};
+pub use geometry::blocks::relief::ENTRIES as RELIEF_ENTRIES;
+/// The boxes native_relief.wgsl follows sunlight through.
+pub fn relief_table() -> &'static [[u32; 4]] {
+    &geometry::blocks::relief::bank().values
+}
 // Logical work includes validation comparisons, every binary-search probe,
 // selected triangle/vertex visits and each actually reached ray/along stage.
 // This replaces repeated full-stream scans; it does not waive their work.

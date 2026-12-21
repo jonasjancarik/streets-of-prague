@@ -67,10 +67,20 @@ fn grime(base:vec3<f32>,f:vec4<f32>,width:f32)->vec3<f32>{
  if(f.y<.75){let edge=fbm2(vec2(f.x*1.1+seed,3.7))*.55+.16;let splash=(1.-smoothstep(edge*.35,edge,f.y))*fade(width,.1,.35);c=mix(c,c*vec3(.74,.71,.66),splash*.75)*mix(.6,1.,smoothstep(0.,.14,f.y));}
  if(width<.085){let mottle=(vnoise(vec2(f.x*.9,f.y*1.2)+vec2(seed))-.5)*.2*fade(width,.024,.08399999999999999);let grain=(vnoise(f.xy*47.)-.5)*.09*fade(width,.008,.027999999999999997);c=c*(1.+mottle+grain);}return c;
 }
+// Houses paint their ornament apart from the wall: cream, peach, near white, or
+// only a shade lighter. One choice for the whole building.
+fn trim_colour(stone:vec3<f32>,base:vec3<f32>,f:vec4<f32>)->vec3<f32>{
+ var q=fract(vec3(floor(base.r*255.),floor(base.g*255.)+floor(fract(fract(f.w)*32768.)*8.)*31.,floor(base.b*255.))*.1031);q=q+vec3(dot(q,q.yzx+vec3(33.33)));let t=fract((q.x+q.y)*q.z);
+ let light=dot(stone,vec3(.299,.587,.114));let level=clamp(light*1.5+.06,.12,.66);
+ if(t<.30){return mix(stone*1.1,vec3(1.10,1.0,.80)*level,.62);}
+ if(t<.52){return mix(stone*1.1,vec3(1.24,.96,.72)*level,.66);}
+ if(t<.76){return mix(stone*1.1,vec3(1.03,1.01,.95)*level*1.12,.72);}
+ return stone*1.16;
+}
 fn color_at(input:Output,f:vec4<f32>,width:f32)->vec4<f32>{
  let kind=floor(input.detail.z+.5);let base=input.color.rgb;var stone=base*.79;stone=mix(stone,vec3(dot(stone,vec3(.299,.587,.114))),select(.10,.30,kind==4.));
  let dressed=mix(stone,vec3(.67,.61,.50),(floor(fract(f.w)*2048.)-2.*floor(floor(fract(f.w)*2048.)/2.))*.24);
- var wall=stone;if(kind==3.){wall=dressed*1.1;}else if(kind==4.){wall=stone*.76;}
+ var wall=stone;if(kind==3.){wall=dressed*1.1;if(input.detail.x>=999.5){wall=trim_colour(stone,base,f);}}else if(kind==4.){wall=stone*.76;}
  if(frame.parameters.y>.5){wall=mix(wall,grime(wall,f,width),mix(.90,.40,smoothstep(.2,1.6,f.y)));}
  if(kind==3.&&f.y>4.){
   // Dust and soot lie on top of ledges and gather where the rain can't reach.
