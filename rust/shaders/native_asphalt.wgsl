@@ -42,8 +42,9 @@ fn asphalt_chip(p:vec2<f32>)->Chip{
   let g=vec2(f32(x),f32(y));let h=grime_hash(i+g);let r=g+h.xy*.9+vec2(.05)-f;let d=dot(r,r);
   if(d<a){b=a;rb=ra;a=d;ra=r;own=h;}else if(d<b){b=d;rb=r;}
  }}
- let apart=rb-ra;let far=max(length(apart),.001);
- return Chip((b-a)*.5/far,fract(own*vec3(31.7,47.1,17.3)),apart/far);
+ // Sizes are mixed, and binder and sand fill what is left between.
+ let apart=rb-ra;let far=max(length(apart),.001);let mix_=fract(own*vec3(31.7,47.1,17.3));
+ return Chip((b-a)*.5/far-.26*fract(own.x*77.3)*fract(own.y*61.9),mix_,apart/far);
 }
 fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool,dig:bool)->vec4<f32>{
  let p=vec2(input.world.x,-input.world.z);let pixel=length(fwidth(p));
@@ -62,13 +63,13 @@ fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool,dig:bool)->vec4<f32>{
  var stones=vec2(0.);var shown=0.;
  if(asphalt_frame.control.y>.5&&pixel<.012){
   // Traffic wears the binder off the top of the stones; a new mend still has it.
-  let bare=select(select(.75,.3,road_mend.z>1.5),1.,road_mend.z<.5)*(.35+.55*road_noise(p*.7+vec2(13.))+.45*road_noise(p*5.3));
+  let bare=select(select(.62,.3,road_mend.z>1.5),.78,road_mend.z<.5)*(.35+.55*road_noise(p*.7+vec2(13.))+.45*road_noise(p*5.3));
   let k=1.-smoothstep(.0008,.0115,pixel);let chip=asphalt_chip(p);let own=chip.own;
   // Some chips still lie under binder, and some have been torn out.
   let open=smoothstep(own.z-.12,own.z+.12,bare*.8);let lost=step(.965,own.y)*k;
   let top=smoothstep(.05,.14+pixel*30.,chip.inside)*open;shown=top*k*(1.-lost);
   let tone=.95+(own.x-.5)*.3+.55*smoothstep(.93,1.,own.x)-.22*(1.-smoothstep(0.,.1,own.x));
-  c*=mix(vec3(1.),mix(vec3(.8),tone*mix(vec3(1.05,1.,.95),vec3(.98,1.,1.02),own.y)*1.14,top),k);
+  c*=mix(vec3(1.),mix(vec3(.86),tone*mix(vec3(1.05,1.,.95),vec3(.98,1.,1.02),own.y)*1.14,top),k);
   c*=1.-lost*.5;
   stones=((own.yx-vec2(.5))*.4-chip.out*(1.-smoothstep(.04,.2,chip.inside))*.6)*k*mix(.3,1.,open)*(1.-2.*lost);
  }

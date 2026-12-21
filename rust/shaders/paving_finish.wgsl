@@ -2,6 +2,9 @@ fn land_detail(p:vec2<f32>,period:f32)->f32{return 1.-smoothstep(period*.2,perio
 fn land_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.,q.y-floor(q.y/2.)*2.)*.5;let c=floor(q);let f=fract(q);let e=min(f,vec2(1.)-f)*size;return vec2(min(e.x,e.y),road_hash(c));}
 // webgpu.ts slabAt, slabTilt, stoneSlabs and castConcrete. The colour
 // sees chipped edges while normals use the intact joint at the same station.
+// How the slab climbs along its two sides; taken from its shape, because a slope read
+// from neighbouring pixels breaks into dots where one slab ends.
+var<private> land_lean:vec2<f32>;
 fn land_pours(c:vec3<f32>,q:vec2<f32>,stone:bool)->vec4<f32>{
  let size=select(vec2(3.,2.4),vec2(.6,.4),stone);
  let row=floor(q.y/size.y);
@@ -17,10 +20,16 @@ fn land_pours(c:vec3<f32>,q:vec2<f32>,stone:bool)->vec4<f32>{
  let fade=1.-smoothstep(.006,.03,aa);
  let narrow=1.-smoothstep(.0022,.0045,aa);
  let slope=vec2(road_hash(vec2(id,1.3)),road_hash(vec2(id,2.9)))-vec2(.5);
- let tilt=dot(slope*select(.012,.024,stone),(f-vec2(.5))*size);
+ land_lean=slope*select(.012,.03,stone);
  let grain=(textureSample(asphalt_scan,asphalt_sampler,q*(select(1.4,3.1,stone)/4.)).r-.5)*mid;
  var k=c;
- var h=tilt;
+ // Worn arrises round over into the joint, and the joint itself lies flat.
+ let reach=select(.02,.012,stone);let side=select(vec2(0.,1.),vec2(1.,0.),e.x<e.y)*sign(f-vec2(.5));
+ let rounded=1.-smoothstep(.002,reach,chip);
+ land_lean=(land_lean-side*rounded*rounded*.8)*smoothstep(.0005,.004,edge);
+ let rub=(vec2(road_noise(q*83.),road_noise(q*83.+vec2(7.)))-vec2(.5))*.2*near;
+ land_lean=(land_lean+rub)*(1.-smoothstep(.006,.022,aa))*asphalt_frame.control.y*asphalt_frame.control.w;
+ var h=0.;
  if(stone){
    let joint=1.-smoothstep(.004-aa,.004+aa,chip);
    let arris=1.-smoothstep(.006,.02,chip)-joint;
@@ -34,7 +43,6 @@ fn land_pours(c:vec3<f32>,q:vec2<f32>,stone:bool)->vec4<f32>{
    k*=1.-verge*.1+arris*.08*fade;
    k*=mix(1.-(1.-smoothstep(.004,.015,chip))*.28,1.-joint*.55,fade);
    k=mix(c*.95,k,land_detail(q,.4))*(.93+.14*road_fbm(q*.15));
-   h-=(1.-smoothstep(.003,max(.012,aa*5.),edge))*narrow*.004;
  }else{
    let joint=1.-smoothstep(.005-aa,.005+aa,chip);
    let verge=1.-smoothstep(.01,.09,chip);
@@ -57,7 +65,7 @@ fn land_pours(c:vec3<f32>,q:vec2<f32>,stone:bool)->vec4<f32>{
    let b=land_blocks(q,size);
    let old=c*(.9+.12*road_fbm(q*.4))*mix(.8,1.,smoothstep(.01,.04,b.x)*d+1.-d);
    k=mix(old,k,d);
-   h-=((1.-smoothstep(.004,max(.016,aa*5.),edge))*.007+(1.-smoothstep(0.,.012,seam))*broken*.002)*narrow;
+   h-=(1.-smoothstep(0.,.012,seam))*broken*.002*narrow;
  }
  return vec4(k,h*(1.-smoothstep(.008,.05,aa))*asphalt_frame.control.y*asphalt_frame.control.w);
 }
