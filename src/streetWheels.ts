@@ -23,7 +23,7 @@ function wheel(rim: Rim) {
   };
   // Paint successive rings in the profile itself. The shoulder, bead and lip can
   // share vertices, with no overlapping shells or separate draw for a highlight.
-  const turn = (colour: string, profile: [number, number, string?][], n = rim === 'touring' ? 48 : rim === 'vane' ? 36 : 32) => {
+  const turn = (colour: string, profile: [number, number, string?][], n = rim === 'touring' ? 48 : 32) => {
     const g = new THREE.LatheGeometry(profile.map(([r, z]) => new THREE.Vector2(r, z)), n).rotateX(Math.PI / 2);
     part(g, colour);
     for (const [j, [, , shade]] of profile.entries()) {

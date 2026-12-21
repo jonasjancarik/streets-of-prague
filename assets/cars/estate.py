@@ -18,6 +18,7 @@ L, U, BONNET, ROOF = skins()
 LA, LB = L.size
 UA, UB = U.size
 DOOR_FOOT = 0.318  # where the doors end over the sill
+SILL = 0.294  # black below this, from wheel to wheel
 
 
 def ring(axle, r, start, end, turn=6.0):
@@ -97,10 +98,10 @@ HEAD_OUT, HEAD_TOP = 10, 22
 
 NOSE_CUT, TAIL_CUT = 34, 146  # degrees round the arch where the bumpers join
 BUMPER_FRONT = flow(join(HEAD[HEAD_OUT], L.find([("x", 1.930, .625), ("x", 1.850, .563), ring(AXLES[0], RIM, NOSE_CUT, NOSE_CUT + 1)[0]])), None, .035)
-BAND_WING = arch_band(AXLES[0], NOSE_CUT + .3, 180, (None, .234))
+BAND_WING = arch_band(AXLES[0], NOSE_CUT + .3, 180, (None, SILL + .002))
 BAND_BUMPER = arch_band(AXLES[0], 0, NOSE_CUT - .3, (.236, None))
 BUMPER_REAR = flow(join(TAIL[TAIL_OUT], L.find([("x", -2.010, .770), ("x", -1.890, .712), ("x", -1.750, .636), ring(AXLES[1], RIM, TAIL_CUT, TAIL_CUT + 1)[0]])), None, .035)
-BAND_QUARTER = arch_band(AXLES[1], 0, TAIL_CUT - .3, (.234, None))
+BAND_QUARTER = arch_band(AXLES[1], 0, TAIL_CUT - .3, (SILL + .002, None))
 BAND_RUMP = arch_band(AXLES[1], TAIL_CUT + .3, 180, (None, .243))
 GATE_LOW = line(L, [("y", .648, .745, -1), ("y", .636, .690, -1), ("y", .606, .648, -1), ("y", .545, .634, -1), ("y", .270, .632, -1), ("y", 0, .632, -1)])
 GATE_LOW[-1, 0] = 0
@@ -112,7 +113,7 @@ CHIN = line(L, [("x", AXLES[0] + ARCH, .232), ("x", 2.00, .238), ("x", 2.18, .24
 CHIN[-1, 0] = LA
 
 
-SKIRT = line(L, [("x", x, .232) for x in np.linspace(AXLES[0] - ARCH, AXLES[1] + ARCH, 14)])
+SKIRT = line(L, [("x", x, SILL) for x in np.linspace(AXLES[0] - ARCH, AXLES[1] + ARCH, 14)])
 
 
 def nose(z):
@@ -130,11 +131,11 @@ def half(spots, radius, end):
     return dense(rounded(p, [0, *np.broadcast_to(radius, len(p) - 2), 0], 4), 0.085, False)
 
 
-GRILLE = half([("y", 0, .488, 1), ("y", .365, .490, 1), ("y", .478, .590, 1), ("y", .500, .680, 1), ("y", 0, .692, 1)], (.03, .05, .022), 1)
+GRILLE = half([("y", 0, .588, 1), ("y", .425, .593, 1), ("y", .492, .624, 1), ("y", .502, .676, 1), ("y", 0, .686, 1)], (.04, .03, .015), 1)
 # One wide intake that turns up into a duct at each corner.
 MOUTH = half(
     [("y", 0, .268, 1), ("y", .660, .272, 1), ("y", .775, .292, 1), ("y", .818, .335, 1), ("y", .826, .452, 1), ("y", .780, .456, 1),
-     ("y", .700, .386, 1), ("y", .560, .358, 1), ("y", 0, .356, 1)],
+     ("y", .700, .412, 1), ("y", .560, .396, 1), ("y", 0, .394, 1)],
     (.03, .02, .02, .012, .012, .03, .05), 1,
 )
 PLATE_BOX = half([("y", 0, .672, -1), ("y", .286, .672, -1), ("y", .286, .812, -1), ("y", 0, .812, -1)], (.022, .022), -1)
@@ -176,7 +177,7 @@ def body_side(body, ends, doors, s):
     foot_front, foot_rear = np.array([DOOR_FRONT[-1]]), np.array([SILL_REAR[-1]])
     door1 = join(DOOR_FRONT, SILL_FRONT, DOOR_POST[::-1])
     door2 = join(DOOR_POST, SILL_REAR, DOOR_REAR[::-1])
-    sill_end = L.find([("x", 0.958, .232)])
+    sill_end = L.find([("x", 0.958, SILL)])
     front_low, rear_low = (
         SKIRT[(SKIRT[:, 0] > sill_end[0, 0]) & (SKIRT[:, 0] < BAND_WING[-1][-1, 0])],
         SKIRT[(SKIRT[:, 0] < sill_end[0, 0]) & (SKIRT[:, 0] > BAND_QUARTER[-1][0, 0])],
@@ -239,7 +240,10 @@ def body_side(body, ends, doors, s):
     for axle, lap in zip(AXLES, (0.46, 0.60)):
         k = 1 if axle > 0 else 1
         path = join(leg(axle, 1, False), line(L, ring(axle, ARCH, 0, 180)), leg(axle, -1))
-        high = L.point(path)[:, 2] > 0.2335
+        # Painted down to where the bumper or the sill turns black.
+        z, ahead = L.point(path)[:, 2], L.point(path)[:, 0] > axle
+        low_front, low_rear = (.234, SILL) if axle > 0 else (SILL, .241)
+        high = z > np.where(ahead, low_front, low_rear) + .0015
         first, last = np.flatnonzero(high)[[0, -1]]
         body_edge(b, path[first : last + 1])
         body_edge(b, path[: first + 1], "Trim")
@@ -252,6 +256,12 @@ def body_side(body, ends, doors, s):
         b.band("Trim", [wall, wall * 0.5 + inner * 0.5, inner], [-out] * 3, False)
         disc = inner[:, [0, 2]]
         b.sheet("Trim", disc, lambda q: np.c_[q[:, 0], np.full(len(q), lap), q[:, 1]], (0, 1, 0))
+
+    # A dark rubbing strip sits on the doors' lower line.
+    foot_line = lambda x: .352 + (.958 - x) * .022
+    for shop, x0, x1 in ((front, .955, POST + .004), (rear, POST - .006, -.815)):
+        strip = L.find([("x", x, foot_line(x)) for x in np.linspace(x0, x1, 7)])
+        shop.moulding("Trim", L, strip, 0.040, 0.006)
 
     # Door pulls: a dished cup with a body-coloured bar across it.
     for shop, cup in pulls.items():
@@ -373,33 +383,32 @@ def grille(m):
     depth = 0.075
     m.edge("LampHousing", L, GRILLE, depth, False, -0.01)
     m.panel("LampHousing", L, trim(L, GRILLE, 0.004), lift=-depth, every=2)
-    m.moulding("Chrome", L, GRILLE, 0.015, 0.009, 0.0)
-    low, high = L.find([("y", 0, .494, 1)])[0][1], L.find([("y", 0, .688, 1)])[0][1]
-    for k in range(12):
-        y = 0.0205 + 0.041 * k
-        a = L.along(1, y, np.linspace(low - .02, high + .02, 60), 1)
-        a = a[inside(trim(L, GRILLE, 0.003), a)]
-        if len(a) < 8:
-            continue
-        a = a[np.linspace(0, len(a) - 1, 5).round().astype(int)]
+    m.moulding("BlackGloss", L, GRILLE, 0.014, 0.007, 0.0)
+    inner = trim(L, GRILLE, 0.004)
+    for z in (.612, .637, .662):
+        a = L.find([("y", y, z + .004 * (1 - (y / .5) ** 2), 1) for y in np.linspace(0, .5, 41)])
+        a[0, 0] = LA
+        a = a[inside(inner, a) | (np.arange(41) == 0)][::4]
+        # Each blade is a slim wing: a bright leading edge over a dark, sloping face.
         p, n = L.point(a), L.normal(a)
-        side = np.array([0, 1.0, 0])
-        w = 0.0050
-        rows = [p - n * 0.055 - side * w * .5, p - n * 0.010 - side * w, p - n * 0.004, p - n * 0.010 + side * w, p - n * 0.055 + side * w * .5]
-        for part, mat in (((0, 1), "Trim"), ((1, 2, 3), "DarkChrome"), ((3, 4), "Trim")):
-            q = [rows[i] for i in part]
-            tilt = {(0, 1): [-1, -1], (1, 2, 3): [-.7, 0, .7], (3, 4): [1, 1]}[part]
-            m.band(mat, q, [n * (1 - abs(t)) * 1.0 + side * t for t in tilt], False)
+        up = np.array([0, 0, 1.0])
+        rows = [p - n * .050 - up * .003, p - n * .012 - up * .0075, p - n * .007 - up * .0045, p - n * .008 + up * .0015, p - n * .050 + up * .008]
+        flat = np.broadcast_to(up, p.shape)
+        m.band("Trim", rows[:2], [-flat, -flat], False)
+        m.band("DarkChrome", rows[1:4], [n * .7 - up * .7, n, n * .7 + up * .7], False)
+        m.band("Trim", rows[3:], [flat, flat], False)
+    for y in (.17, .34):
+        m.moulding("Trim", L, L.find([("y", y, z, 1) for z in (.595, .682)]), 0.008, 0.012, -0.050, False, True)
     # The lower intake: a dark mesh of bars, and a fog lamp in the duct at each corner.
     m.edge("Trim", L, MOUTH, 0.045, False, -0.006)
     m.panel("LampHousing", L, trim(L, MOUTH, 0.004), lift=-0.045, every=2)
     m.moulding("Trim", L, MOUTH, 0.014, 0.006, 0.0)
-    for z in (.290, .312, .334):
+    for z in (.292, .318, .344, .370):
         row = L.find([("y", y, z, 1) for y in np.linspace(0, .640, 11)])
         row[0, 0] = LA
-        m.moulding("Trim", L, row[::2], 0.007, 0.018, -0.032, False, True)
+        m.moulding("Trim", L, row[::3], 0.007, 0.018, -0.032, False, True)
     for y in np.linspace(.05, .60, 9):
-        m.moulding("Trim", L, L.find([("y", y, z, 1) for z in (.272, .350)]), 0.006, 0.012, -0.034, False, True)
+        m.moulding("Trim", L, L.find([("y", y, z, 1) for z in (.272, .388)]), 0.006, 0.012, -0.034, False, True)
     fog = [[("y", y, z, 1) for y in (.690, .740, .785)] for z in (.330, .352)]
     for spots in fog:
         m.moulding("Optic", L, L.find(spots), 0.013, 0.006, -0.026, False, True)
@@ -434,12 +443,12 @@ def glasshouse(body, doors, s):
         across(0, back, 0.875), column(back, 0, 0.875)[::-1],
     )
     b.panel("Paint", U, trim(U, paint))
-    b.panel("GlassSeal", U, trim(U, frame3), [panes[2]], lift=-0.0015)
+    b.panel("BlackGloss", U, trim(U, frame3), [panes[2]], lift=-0.0015)
     # A slim bright strip frames the band, a little inside the paint.
     crown = join(sweep[1:], across(latch[-1, 0], lead, top)[1:])
     b.moulding("Chrome", U, crown + (0, -0.004), 0.009, 0.0035, -0.0005, False, True)
-    front.panel("GlassSeal", U, trim(U, frame1), [panes[0]], lift=-0.0015)
-    rear.panel("GlassSeal", U, trim(U, frame2), [panes[1]], lift=-0.0015)
+    front.panel("BlackGloss", U, trim(U, frame1), [panes[0]], lift=-0.0015)
+    rear.panel("BlackGloss", U, trim(U, frame2), [panes[1]], lift=-0.0015)
     b.seam(U, latch)
     b.seam(U, join(across(latch[-1, 0], lead, top), column(lead, 0, top)[::-1]))
     b.seam(U, post)
@@ -504,14 +513,14 @@ def roof(body):
     for s in (0.0, 1.0):
         # Raised rails on three feet, over a black joint in the roof.
         k = ROOF.size[1] * (0.062 if s == 0 else 0.938)
-        path = np.c_[np.linspace(0.16, ROOF.size[0] - 0.20, 22), np.full(22, k)]
+        path = np.c_[np.linspace(0.16, ROOF.size[0] - 0.20, 13), np.full(13, k)]
         b.moulding("Trim", ROOF, np.c_[np.linspace(0.02, ROOF.size[0] - 0.02, 24), np.full(24, ROOF.size[1] * (0.030 if s == 0 else 0.970))], 0.010, 0.0015)
-        t = np.linspace(0, 1, 22)
+        t = np.linspace(0, 1, 13)
         lift = 0.020 * (np.clip(t / 0.06, 0, 1) * np.clip((1 - t) / 0.06, 0, 1)) ** 0.5 + 0.004
         p, n = ROOF.point(path, lift), ROOF.normal(path)
         across = np.array([0, 1.0, 0])
         rows, sides = [], []
-        for a in np.linspace(0, math.tau, 9):
+        for a in np.linspace(0, math.tau, 7):
             rows.append(p + n * 0.0085 * math.sin(a) + across * 0.0125 * math.cos(a))
             sides.append(n * math.sin(a) + across * math.cos(a))
         b.band("DarkChrome", rows, sides, False)
@@ -560,7 +569,7 @@ def underside(body):
 
 def fittings(body, ends):
     b, m = Shop(body), Shop(ends)
-    for k, z in ((1, .436), (-1, .742)):
+    for k, z in ((1, .496), (-1, .742)):
         # The plate stays flat for the registration's letters.
         q = L.point(L.find([("y", y, z + d, k) for y in (0, .15, .26) for d in (-.055, .055)]))
         x = np.abs(q[:, 0]).max() + 0.008 if k > 0 else np.abs(q[:, 0]).max() - 0.006
@@ -581,7 +590,7 @@ def fittings(body, ends):
         flat = dense(rounded(L.find([("y", y, z, -1) for y, z in ((.500, .352), (.690, .350), (.712, .384), (.500, .388))]), .006, 2), .04)
         shop.panel("RedLens", L, flat, lift=0.0012, every=2)
         shop.seam(L, flat, 0.004, -0.0006, closed=True)
-        for spots in ([("y", .290, .520, -1), ("y", .690, .515, -1)], [("y", .575, .452, 1), ("x", 2.20, .480)]):
+        for spots in ([("y", .290, .520, -1), ("y", .690, .515, -1)], [("y", .575, .500, 1), ("x", 2.20, .500)]):
             for c in L.find(spots):
                 t = np.linspace(0, math.tau, 12, endpoint=False)
                 shop.seam(L, c + 0.0115 * np.c_[np.cos(t), np.sin(t)], 0.0022, -0.0006, closed=True)
@@ -595,18 +604,12 @@ def fittings(body, ends):
     wiper = U.point(np.c_[np.linspace(0, .40, 7), np.linspace(.14, .17, 7) * UB], 0.007)
     b.tube("Trim", wiper * (1, -1, 1), 0.007, 6)
     b.tube("Trim", U.point(np.c_[np.linspace(0, .2, 3), np.linspace(.07, .155, 3) * UB], 0.016) * (1, -1, 1), 0.008, 6)
-    # An invented emblem: a plain ring round a chevron.
-    for k, z in ((1, .720), (-1, .855)):
-        c = L.find([("y", 0, z, k)])[0]
-        q, n = L.point(c[None], 0.006)[0], L.normal(c[None])[0] * (1, 0, 1)
-        up = np.cross(n, (0, 1.0, 0)) * -k * -1
-        up = up if up[2] > 0 else -up
-        t = np.linspace(0, math.tau, 28, endpoint=False)
-        spot = lambda r, d: q + n * d + np.outer(np.cos(t), (0, 1.0, 0)) * r + np.outer(np.sin(t), up) * r
-        flat = np.broadcast_to(n, (28, 3))
-        m.band("Chrome", [spot(.028, -.009), spot(.0275, .003), spot(.0265, .005), spot(.022, .005), spot(.021, .001)], [flat] * 5)
-        m.band("Trim", [spot(.0215, .001), spot(.0005, .002)], [flat, flat])
-        m.tube("Chrome", [q + n * .004 + np.array([0, y, 0]) + up * h for y, h in ((-.013, .008), (0, -.009), (.013, .008))], 0.003, 5)
+    # An invented emblem that says nothing: a blank satin bar with rounded ends.
+    for k, z in ((1, .716), (-1, .853)):
+        for s in (1, -1):
+            half_bar = L.find([("y", y, z, k) for y in (0, .018, .034)])
+            half_bar[0, 0] = LA if k > 0 else 0
+            Shop(ends, s).moulding("DarkChrome", L, half_bar, 0.017, 0.0055)
 
 
 def make():
