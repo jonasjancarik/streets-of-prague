@@ -19,7 +19,8 @@
 - [x] Verify compact terrain lookups against all ordered lists on 11 tiles and recheck night lighting on Wilsonova. See R98.
 - [x] Trace light98base step 2393 and test ordered worker overlap on Wilsonova. R99 mixed settings remain opt-in.
 - [x] Reuse collision inputs from startup street builds and repeat the drive in reverse build order. See R107.
-- [ ] Reduce remaining 59_65 and 60_66 rebuilds and shared worker contention. Recheck with constrained CPU memory and a diverted route.
+- [x] Predict queued collision capture for 60_66 and compare with a 3072 MiB CPU cap. See R108.
+- [ ] Address redundant cold captures, 59_65 and shared worker contention. Check a diverted route and constrained elapsed time.
 - [x] Skip unpublished tour starts on unavailable floors. Limit rail picture waits to riders and selected bodies.
 - [ ] Force device recovery and delayed uploads with and without riders.
 - [x] Verify R105 on Wilsonova and both December Chrome collision fixtures with low-memory refusal.

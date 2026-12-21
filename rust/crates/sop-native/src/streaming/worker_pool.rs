@@ -58,6 +58,35 @@ pub(crate) fn driving_source_radius(radius: f64, side: f64, driving: bool) -> f6
     }
 }
 
+/// Startup neighbours may sit diagonally across the next tile. In motion,
+/// extend the funded ring along the car's path by at most half a tile.
+/// This hint never changes physics readiness or the queue.
+pub(crate) fn journey_source(
+    player: [f64; 2],
+    centre: [f64; 2],
+    side: f64,
+    radius: f64,
+    startup: bool,
+    velocity: Option<[f64; 2]>,
+) -> bool {
+    if startup {
+        let diagonal = side * std::f64::consts::SQRT_2;
+        return near_source(player, centre, side, driving_source_radius(radius, diagonal, true));
+    }
+    let ring = driving_source_radius(radius, side, velocity.is_some());
+    if near_source(player, centre, side, ring) {
+        return true;
+    }
+    let Some([vx, vy]) = velocity else { return false };
+    let speed = vx.hypot(vy);
+    if !speed.is_finite() || speed <= 0. {
+        return false;
+    }
+    let dt = (0.5 * side.min(radius) / speed).min(8.);
+    let ahead = [player[0] + vx * dt, player[1] + vy * dt];
+    near_source(ahead, centre, side, ring)
+}
+
 /// Upgrade only full loans after normal one/two-job admission. Leave the
 /// publication and required-job reserves intact even with both jobs live.
 /// A short funded retry must keep its own measured recipe.
@@ -1111,6 +1140,21 @@ mod tests {
         assert_eq!(source_budget(true,false,false,true,false),WorkerBudget::Maximum);
         eprintln!("Continue actual Cache boundary: full={} ordinary={} missing_retained=[16728261,18206494] pool_metadata={}B",WorkerBudget::Generated.bytes(),recipe.bytes(),std::mem::size_of::<SourceWorkerPool>());
     }
+    #[test]
+    fn wilsonova_captures_funded_neighbours_and_bounds_prediction() {
+        let centre = |i: f64, j: f64| [(i + 0.5) * 250. - 17313.84, (j + 0.5) * 250. - 13069.33];
+        let start = |tile, cold| journey_source([-2255.53, 2457.85], tile, 250., 400., cold, None);
+        assert!(start(centre(59., 65.), true));
+        assert!(!start(centre(59., 65.), false));
+        assert!(!start(centre(59., 66.), true));
+        let moving = |v| journey_source([-2161.76, 2694.69], centre(60., 66.), 250., 400., false, Some(v));
+        assert!(moving([7.07, 15.375]));
+        for v in [[0., 0.], [0., 1.], [0., -20.], [20., 0.], [f64::NAN, 1.]] {
+            assert!(!moving(v));
+        }
+        assert!(!journey_source([0., 0.], [0., 1000.], 250., 400., false, Some([0., 500.])));
+    }
+
     #[test]
     fn driving_capture_covers_the_first_queued_ring_only() {
         let centre = [0., 0.];

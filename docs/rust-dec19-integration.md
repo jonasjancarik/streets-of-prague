@@ -4,6 +4,36 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R108 Windows driving preview
+
+Predict up to eight seconds of car travel, capped at half a tile. Keep
+collision input for already scheduled streets within the original ring
+or the projected one. The cold private neighbour trial uses a tile
+diagonal. Both paths use the existing funded loans and pressure checks.
+No new demand, readiness waiver or changed physics radius.
+
+Wilsonova High, about 960 m, matching controller with variable timing.
+Compare the three R107 runs below plus confirm107 with ahead108a/b and
+confirm108. Confirm ran R108 first. Median elapsed 66.60 to 65.49 s,
+held intervals 2.516 to 1.675 s, median worst step 724 to 389 ms.
+R108 worst steps 431/389/375 ms. Frame p99 28.05/28.74/27.33 ms,
+one frame 102.49 ms. First live step 57.78/38.20/38.47 s. Sampled
+city CPU peak 3136/3341/3242 MiB and GPU 1469/1470/1467 MiB.
+No missing lamp inputs or pedestrian holds. Reviewed overhead, cockpit
+and chase endpoints. All 99 focused tests passed.
+
+60_66 no longer needed a mandatory rebuild. 59_65 still did. In
+ahead108b the three additional cold captures (59_65, 62_59, 63_63)
+were built again immediately after handoff. Revisit that speculative
+cost separately. Worker contention remains.
+
+One High drive each at SOP_CITY_CPU_MIB=3072, R108 then R107. Both
+finished with 12 mandatory rebuilds. R108 vs R107 sampled city CPU
+2884 vs 2876 MiB, held 7.894 vs 10.466 s, longest 1.041 vs 1.256 s,
+elapsed 76.780 vs 75.915 s. No end-to-end win demonstrated at this
+cap. Charges do not measure process RSS. Local traces and results in
+docs/evidence/r108 and earlier controls in r107. Windows only.
+
 ## R107 Windows driving preview
 
 The first outer streets were already prepared privately for late parking.
