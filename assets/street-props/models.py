@@ -46,50 +46,120 @@ def sticker(m, slot, place, w=0.13, tilt=0.0):
     m.sheet(slot, *q, colour=0xE9E5DA)
 
 
-def citylight(m, far=False):
-    """A freestanding backlit case with a 1.18 x 1.75 m poster on either face."""
-    w, y0, y1, d = 0.69, 0.62, 2.66, 0.105
+BRONZE, BRONZE_LIGHT, SEAM = 0x35302B, 0x4A433C, 0x070707
+
+
+def louvres(m, x0, x1, y0, y1, z, n, colour):
+    """Tilted slats on both faces, thick enough to catch the light on their upper edge."""
+    pitch = (y1 - y0) / n
+    for s in (1, -1):
+        for k in range(n):
+            y = y0 + pitch * (k + 0.5)
+            q = [(y - pitch * 0.42, z), (y - pitch * 0.30, z + 0.004), (y + pitch * 0.34, z - 0.028), (y + pitch * 0.30, z - 0.034)]
+            for (a, b), (c, d) in zip(q, q[1:]):
+                f = [(x0, a, b * s), (x1, a, b * s), (x1, c, d * s), (x0, c, d * s)]
+                m.poly(f if s > 0 else f[::-1], colour, METAL, 0.42)
+
+
+def screw(m, x, y, z, s=1, r=0.007, colour=0x8A8D8C):
+    q = [(x + r * math.cos(math.tau * k / 8), y + r * math.sin(math.tau * k / 8), z + 0.0016 * s) for k in range(8)]
+    m.poly(q if s > 0 else q[::-1], colour, METAL, 0.3)
+    q = [(x - r * 0.75, y - 0.0012, z + 0.002 * s), (x + r * 0.75, y - 0.0012, z + 0.002 * s), (x + r * 0.75, y + 0.0012, z + 0.002 * s), (x - r * 0.75, y + 0.0012, z + 0.002 * s)]
+    m.poly(q if s > 0 else q[::-1], 0x1A1A1A)
+
+
+def light_case(m, x, y0, y1, d, far, slots=(0, 1), colour=None):
+    """A backlit case 1.32 m wide between y0 and y1, centred on x. The door is a sheet of glass
+    with a black printed border, hung in a frame; the poster is 26 mm behind it."""
+    colour = BRONZE if colour is None else colour
+    w, gx = 0.66, 0.625
+    px, p0 = 0.585, y0 + 0.075
+    p1 = p0 + 1.73
+    top = y1
     if far:
-        m.box((-w, y0, -d), (w, y1, d), CASE)
-        m.box((-0.44, 0, -0.07), (0.44, y0, 0.07), DARK)
+        m.box((x - w, y0, -d), (x + w, top, d), colour, METAL, 0.45)
     else:
-        m.box((-0.5, 0, -0.16), (0.5, 0.045, 0.16), DARK, METAL, 0.6, bevel=0.012)
-        m.box((-0.44, 0.045, -0.075), (0.44, y0, 0.075), DARK, param=0.45, bevel=0.02)
-        for x in (-0.3, 0.3):
-            for z in (0.0755, -0.079):
-                m.box((x - 0.012, 0.16, z), (x + 0.012, 0.5, z + 0.0035), 0x1C1E1E)
-        out = []  # the outline from the bottom right corner, anticlockwise
-        for sx, top, a0 in ((1, 0, -90), (1, 1, 0), (-1, 1, 90), (-1, 0, 180)):
-            q = 0.09 if top else 0.03
-            for k in range(6):
-                a = math.radians(a0 + 18 * k)
-                out.append((sx * (w - q) + q * math.cos(a), (y1 - q if top else y0 + q) + q * math.sin(a), math.cos(a), math.sin(a)))
-        n = len(out)
-        for i in range(n):
-            a, b = out[i], out[(i + 1) % n]
-            m.poly([(a[0], a[1], d), (a[0], a[1], -d), (b[0], b[1], -d), (b[0], b[1], d)], CASE, param=0.42, normals=[(a[2], a[3], 0)] * 2 + [(b[2], b[3], 0)] * 2)
-        gx, g0, g1 = 0.618, 0.735, 2.545
-        ring = [(gx, g0), (gx, g1), (-gx, g1), (-gx, g0)]
+        for a, b in ((-w, -w + 0.022), (w - 0.022, w)):  # frame: stiles, sill and head
+            m.box((x + a, y0, -d), (x + b, top, d), colour, METAL, 0.42, bevel=0.006)
+        m.box((x - w + 0.022, y0, -d), (x + w - 0.022, y0 + 0.026, d), colour, METAL, 0.42, bevel=0.005)
+        m.box((x - w + 0.022, top - 0.026, -d), (x + w - 0.022, top, d), colour, METAL, 0.42, bevel=0.005)
+        g0, g1 = y0 + 0.031, top - 0.031
         for s in (1, -1):
-            m.move(turn=rot("y", 0 if s > 0 else math.pi))
-            for i, hole in enumerate(ring):  # bezel, reveal, dark mask, lock
-                q = [(p[0], p[1], d) for p in out[6 * i:6 * i + 6]]
-                nxt, corner = out[(6 * i + 6) % n], ring[(i + 1) % 4]
-                m.poly([(*hole, d), *q], CASE, param=0.42)
-                m.poly([(*hole, d), q[-1], (nxt[0], nxt[1], d), (*corner, d)], CASE, param=0.42)
-                m.poly([(*hole, d), (*corner, d), (*corner, d - 0.012), (*hole, d - 0.012)], DARK)
-            z = d - 0.012
-            for x0, a0, x1, b1 in ((-gx, g0, gx, 0.765), (-gx, 2.515, gx, g1), (-gx, 0.765, -0.592, 2.515), (0.592, 0.765, gx, 2.515)):
-                m.poly([(x0, a0, z), (x1, a0, z), (x1, b1, z), (x0, b1, z)], 0x17191A, GLASS, 0.2)
-            m.box((-0.055, 0.665, d), (0.055, 0.7, d + 0.004), 0x23282A)
+            m.move((x, 0, 0), rot("y", 0 if s > 0 else math.pi))
+            z = d - 0.004
+            m.poly([(-w + 0.022, y0 + 0.026, z - 0.034), (w - 0.022, y0 + 0.026, z - 0.034), (w - 0.022, top - 0.026, z - 0.034), (-w + 0.022, top - 0.026, z - 0.034)], SEAM, PLASTIC, 0.9)
+            hole = [(px, p0), (px, p1), (-px, p1), (-px, p0)]
+            pane = [(gx + 0.008, g0), (gx + 0.008, g1), (-gx - 0.008, g1), (-gx - 0.008, g0)]
+            for k in range(4):
+                a, b, c, e = pane[k], pane[(k + 1) % 4], hole[(k + 1) % 4], hole[k]
+                m.poly([(*a, z), (*b, z), (*c, z), (*e, z)], 0x050506, GLASS, 0.06)
+                m.poly([(*b, z), (*a, z), (*a, z - 0.008), (*b, z - 0.008)], 0x2E3A36, GLASS, 0.15)  # the pane's own edge
+                m.poly([(*e, z), (*c, z), (*c, z - 0.026), (*e, z - 0.026)], 0x101112, PLASTIC, 0.6)
+            for px_ in (-0.4, 0.4):  # two locks in the sill, hinges under the head
+                screw(m, px_, y0 + 0.013, d, r=0.0085)
+                m.box((px_ - 0.045, top - 0.022, d - 0.002), (px_ + 0.045, top - 0.006, d + 0.004), BRONZE_LIGHT, METAL, 0.4, bevel=0.002)
         m.move()
-        sticker(m, 40, flat(0.1, 0.36, 0.0765), 0.14, 0.12)
-        sticker(m, 47, flat(-0.16, 0.27, 0.0765), 0.09, -0.3)
-        sticker(m, 44, flat(0.05, 0.4, -0.0765, -1), 0.13, -0.08)
-        scribble(m, 4, flat(-0.02, 0.33, -0.078, -1), 0.4, 0.17, 0xC9CCD0)
-    for i, s in enumerate((1, -1)):
-        z = (d - 0.012 if not far else d + 0.003) * s
-        m.sheet(i, (-0.592 * s, 0.765, z), (0.592 * s, 0.765, z), (0.592 * s, 2.515, z), (-0.592 * s, 2.515, z))
+    for i, s in zip(slots, (1, -1)):
+        z = (d - 0.029 if not far else d + 0.003) * s
+        m.sheet(i, (x - px * s, p0, z), (x + px * s, p0, z), (x + px * s, p1, z), (x - px * s, p1, z))
+
+
+def citylight(m, far=False):
+    """The city's free-standing panel: bronze uprights to the ground, a louvred head and a plinth."""
+    w, d, h = 0.70, 0.085, 2.72
+    if far:
+        m.box((-w, 0.08, -d), (w, 0.6, d), BRONZE, METAL, 0.5)
+        m.box((-w, 2.44, -d), (w, h, d), BRONZE, METAL, 0.5)
+        light_case(m, 0, 0.6, 2.44, d, True)
+        return
+    m.box((-0.74, 0, -0.14), (0.74, 0.012, 0.14), 0x3E3B37, RUSTY, 0.8, bevel=0.003)
+    for x in (-0.69, 0.69):  # uprights are half-round extrusions with a cap
+        m.move((x, 0, 0))
+        m.lathe([(0.0, 0.012), (0.052, 0.012), (0.052, h), (0.047, h + 0.008), (0, h + 0.012)], BRONZE, 14, METAL, 0.4)
+        m.box((-0.03, 0.012, -d - 0.018), (0.03, h - 0.004, d + 0.018), BRONZE, METAL, 0.4, bevel=0.012)
+        m.move()
+        for z in (-0.118, 0.118):
+            m.move((x, 0, z))
+            m.lathe([(0.014, 0.012), (0.014, 0.024), (0.008, 0.024), (0.008, 0.038), (0, 0.039)], 0x837D73, 6, RUSTY, 0.85, sharp=0.2)
+        m.move()
+    m.box((-0.64, 0.045, -0.062), (0.64, 0.58, 0.062), BRONZE, METAL, 0.5, bevel=0.008)
+    for s in (1, -1):  # service hatch with a seam, vents and four screws
+        m.move(turn=rot("y", 0 if s > 0 else math.pi))
+        m.box((-0.602, 0.082, 0.0622), (0.602, 0.548, 0.0626), SEAM)
+        m.box((-0.598, 0.086, 0.0622), (0.598, 0.544, 0.066), BRONZE, METAL, 0.5, bevel=0.0025)
+        for x in (-0.575, 0.575):
+            for y in (0.11, 0.52):
+                screw(m, x, y, 0.066)
+        for k in range(6):
+            m.box((-0.2, 0.14 + 0.02 * k, 0.0662), (0.2, 0.148 + 0.02 * k, 0.0668), SEAM, PLASTIC, 0.9)
+    m.move()
+    sticker(m, 40, flat(0.36, 0.33, 0.0678), 0.13, 0.12)
+    sticker(m, 47, flat(-0.42, 0.24, 0.0678), 0.085, -0.3)
+    sticker(m, 44, flat(0.31, 0.41, -0.0678, -1), 0.12, -0.08)
+    scribble(m, 4, flat(-0.28, 0.38, -0.069, -1), 0.44, 0.17, 0xB9BCC0)
+    light_case(m, 0, 0.6, 2.44, d, False)
+    m.box((-0.64, 2.44, -0.045), (0.64, h - 0.03, 0.045), SEAM, PLASTIC, 0.9)
+    louvres(m, -0.655, 0.655, 2.455, h - 0.03, d - 0.004, 6, BRONZE)
+    m.box((-0.66, h - 0.03, -d - 0.006), (0.66, h - 0.004, d + 0.006), BRONZE, METAL, 0.45, bevel=0.006)
+
+
+def lamp_panel(m, far=False):
+    """The panel bolted to a lamp post, which stands at the origin. It reaches out along +x."""
+    x, y0, y1, d = 0.86, 2.22, 4.08, 0.075
+    light_case(m, x, y0, y1, d, far)
+    if far:
+        for y in (y0 + 0.3, y1 - 0.3):
+            m.box((0, y - 0.03, -0.03), (0.22, y + 0.03, 0.03), BRONZE, METAL, 0.5)
+        return
+    for y in (y0 + 0.28, y1 - 0.28):
+        m.box((0.09, y - 0.035, -0.03), (0.21, y + 0.035, 0.03), BRONZE, METAL, 0.5, bevel=0.004)
+        m.move((0, y, 0))
+        m.lathe([(0.098, -0.03), (0.102, -0.027), (0.102, 0.027), (0.098, 0.03)], 0x8F9492, 20, METAL, 0.4)  # strap round the post
+        m.box((-0.13, -0.022, -0.012), (-0.095, 0.022, 0.012), 0x8F9492, METAL, 0.4, bevel=0.003)
+        m.move()
+        for z in (-0.031, 0.031):
+            screw(m, 0.15, y, z, 1 if z > 0 else -1, 0.009)
+    m.tube([(0.09, y0 + 0.5, 0.0), (0.13, y0 + 0.56, 0.03), (0.17, y0 + 0.5, 0.02), (0.2, y0 + 0.44, 0.0)], 0.009, 0x141414, 6, PLASTIC, 0.7)
 
 
 def digital(m, far=False):
@@ -115,14 +185,19 @@ def digital(m, far=False):
 
 def column(m, far=False):
     """The glazed advertising column of the 2000s: three curved bays, two posters in each."""
-    body, light = 0x6E716C, 0x85887F
+    body, light = BRONZE, BRONZE_LIGHT
     sides = 12 if far else 36
     if far:
         m.lathe([(0.66, 0), (0.66, 0.24), (0.61, 0.26), (0.61, 3.4), (0.67, 3.43), (0.67, 3.66), (0.4, 3.7), (0, 3.71)], body, sides)
     else:
-        m.lathe([(0.60, 0), (0.60, 0.035), (0.665, 0.05), (0.665, 0.2), (0.655, 0.225), (0.62, 0.235), (0.62, 3.40)], body, sides, param=0.42)
-        m.lathe([(0.62, 3.40), (0.662, 3.41), (0.672, 3.43), (0.672, 3.62), (0.655, 3.655), (0.55, 3.675), (0.3, 3.70), (0, 3.705)], light, sides, param=0.42)
-        m.lathe([(0.674, 3.515), (0.676, 3.52), (0.676, 3.535), (0.674, 3.54)], 0x33363A, sides)
+        m.lathe([(0.655, 0), (0.67, 0.012), (0.67, 0.205), (0.66, 0.222), (0.625, 0.228)], 0x77736C, sides, STONE, 0.75)
+        m.lathe([(0.612, 0.228), (0.612, 0.236), (0.62, 0.238), (0.62, 3.40)], [SEAM, body, body], sides, METAL, 0.42)
+        crown = [(0.62, 3.40), (0.66, 3.404), (0.668, 3.412), (0.668, 3.436)]
+        for k in range(5):  # louvred head
+            y = 3.436 + 0.036 * k
+            crown += [(0.632, y + 0.006), (0.664, y + 0.030), (0.667, y + 0.036)]
+        crown += [(0.674, 3.622), (0.674, 3.65), (0.66, 3.664), (0.5, 3.682), (0, 3.70)]
+        m.lathe(crown, body, sides, METAL, 0.42, sharp=0.35)
     half = math.radians(51.5)
     for bay in range(3):
         c = math.tau * bay / 3
@@ -261,7 +336,7 @@ def board(m, faces, lit, far=False, wall=False):
 
 def print_plane(m, far=False):
     """One portrait print of unit size, scaled by its instance to a shelter's light box."""
-    m.sheet(0, (-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0))
+    m.sheet(9, (-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0))
 
 
 def scooter(m, far=False, fallen=False):
@@ -670,9 +745,56 @@ def charger(m, far=False):
     m.tube(loop, 0.014, 0x17191A, 7, PLASTIC, 0.7)
 
 
+def temporary_sign(m, far=False):
+    """No stopping while the street is swept: a sign on a tube in a rubber foot, put out a week ahead."""
+    m.box((-0.42, 0, -0.2), (0.42, 0.11, 0.2), 0x2A2B2B, PLASTIC, 0.85, bevel=0 if far else 0.02)
+    m.move((0, 0, 0), rot("z", 0.018))
+    post(m, 0, 0, 0.1, 2.72, far, 0x9BA0A0)
+    y, z, n = 2.36, 0.034, 12 if far else 40
+    disc = lambda r, dz: [(r * math.sin(-math.tau * k / n), y + r * math.cos(math.tau * k / n), z + dz) for k in range(n)]
+    m.poly(disc(0.35, 0), 0xB3161E, PAINT, 0.35)
+    m.poly(disc(0.35, -0.004)[::-1], 0x9BA0A0, METAL, 0.5)
+    m.poly(disc(0.287, 0.002), 0x1D4E9E, PAINT, 0.35)
+    c, k = math.sqrt(0.5), 0.031
+    m.poly([(-0.285 * c - k * c, y + 0.285 * c - k * c, z + 0.004), (0.285 * c - k * c, y - 0.285 * c - k * c, z + 0.004), (0.285 * c + k * c, y - 0.285 * c + k * c, z + 0.004), (-0.285 * c + k * c, y + 0.285 * c + k * c, z + 0.004)], 0xB3161E, PAINT, 0.35)
+    m.box((-0.33, 1.62, 0.03), (0.33, 1.95, z), 0xF1F1EC, PAINT, 0.4)
+    if not far:
+        m.text("ČIŠTĚNÍ ULICE", 0.082, (0, 1.84, z + 0.002))
+        m.text("středa 7. 10.", 0.076, (0, 1.745, z + 0.002))
+        m.text("8–14 h", 0.076, (0, 1.65, z + 0.002))
+        for q in (1.7, 1.87, 2.2, 2.5):
+            m.box((-0.045, q - 0.015, -0.03), (0.045, q + 0.015, 0.03), 0x7E8484, METAL, 0.5)
+    m.move()
+
+
+def water_barrier(m, far=False):
+    """Three plastic barriers filled with water, red and white by turns, one knocked askew."""
+    for k, (x, z, a, c) in enumerate(((-1.03, 0.0, 0.02, 0xC4261D), (0.0, 0.03, -0.03, 0xE9E7E0), (1.02, -0.05, 0.13, 0xC4261D))):
+        m.move((x, 0, z), rot("y", a))
+        prof = [(0.21, 0), (0.21, 0.13), (0.1, 0.3), (0.075, 0.74), (0.06, 0.78)]
+        for (d0, y0), (d1, y1) in zip(prof, prof[1:]):
+            for s in (-1, 1):
+                q = [(-0.5 * s, y0, d0 * s), (0.5 * s, y0, d0 * s), (0.5 * s, y1, d1 * s), (-0.5 * s, y1, d1 * s)]
+                m.poly(q, c, PLASTIC, 0.55)
+        for s in (-1, 1):
+            q = [(0.5 * s, y, -d * s) for d, y in prof[::-1]]
+            r = [(0.5 * s, y, d * s) for d, y in prof]
+            m.poly((r + q)[::-1], c, PLASTIC, 0.55)
+        m.poly([(-0.5, 0.78, 0.06), (0.5, 0.78, 0.06), (0.5, 0.78, -0.06), (-0.5, 0.78, -0.06)], c, PLASTIC, 0.55)
+        if far:
+            continue
+        for s in (-1, 1):  # forklift slots and moulded panels
+            for px in (-0.25, 0.25):
+                m.box((px - 0.09, 0.0, s * 0.2115), (px + 0.09, 0.07, s * 0.205), 0x141414, PLASTIC, 0.9)
+                m.box((px - 0.18, 0.4, s * 0.093), (px + 0.18, 0.66, s * 0.082), c, PLASTIC, 0.6, bevel=0.004)
+        m.lathe([(0.045, 0.78), (0.045, 0.8), (0, 0.8)], 0x1A1A1A, 14, PLASTIC, 0.6)
+    m.move()
+
+
 # name, builder, how far away the full model is drawn, how far the plain one, occlusion
 REGISTRY = [
     ("Citylight", citylight, 45, 420, True),
+    ("LampPanel", lamp_panel, 45, 420, True),
     ("DigitalCitylight", digital, 45, 420, True),
     ("GlazedColumn", column, 45, 420, True),
     ("PastedColumn", lambda m, far=False: pasted(m, 11, True, far), 45, 420, True),
@@ -699,4 +821,6 @@ REGISTRY = [
     ("DumpedFurniture", dumped, 30, 180, True),
     ("Kegs", kegs, 25, 140, True),
     ("Charger", charger, 28, 160, True),
+    ("TemporarySign", temporary_sign, 30, 200, True),
+    ("WaterBarrier", water_barrier, 30, 240, True),
 ]

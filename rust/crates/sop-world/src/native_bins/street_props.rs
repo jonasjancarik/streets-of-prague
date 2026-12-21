@@ -189,23 +189,24 @@ enum Family {
     Scaffold,
     Charger,
     Kegs,
+    Cleaning,
 }
 impl Family {
     fn cell(self) -> f64 {
         match self {
             Self::Advertising | Self::Household => 62.5,
             Self::Scooters | Self::Kegs => 125.,
-            Self::Works | Self::Skip | Self::Scaffold | Self::Charger => 250.,
+            Self::Works | Self::Skip | Self::Scaffold | Self::Charger | Self::Cleaning => 250.,
         }
     }
     fn chance(self, s: &Station) -> f64 {
         let (centre, inner) = (s.far < 2600., s.far < 6000.);
         match self {
             Self::Advertising => match (centre, s.main) {
-                (true, true) => 0.62,
-                (true, false) => 0.25,
-                (false, true) => 0.38,
-                (false, false) => 0.04,
+                (true, true) => 0.34,
+                (true, false) => 0.12,
+                (false, true) => 0.2,
+                (false, false) => 0.02,
             },
             Self::Works => 0.14,
             Self::Scaffold => if inner { 0.16 } else { 0.05 },
@@ -213,6 +214,8 @@ impl Family {
             Self::Skip => 0.10,
             Self::Scooters if centre => 0.45,
             Self::Scooters => if inner { 0.22 } else { 0.05 },
+            Self::Cleaning if s.main => 0.,
+            Self::Cleaning => if inner { 0.3 } else { 0.12 },
             Self::Charger => if inner { 0.3 } else { 0.12 },
             Self::Kegs => if centre { 0.35 } else if inner { 0.14 } else { 0. },
             Self::Household if s.main => 0.,
@@ -228,6 +231,7 @@ impl Family {
             Self::Skip => 3.75,
             Self::Scooters => 3.25,
             Self::Household | Self::Charger => 2.5,
+            Self::Cleaning => 2.,
             Self::Kegs => 2.75,
             Self::Scaffold => 2.75,
         }
@@ -301,6 +305,10 @@ impl Placer<'_> {
                         self.put(Model::Cone, at, next() * TAU, 0.3, None);
                     }
                 }
+                let end = if next() < 0.5 { -4.2 } else { 4.2 };
+                if next() < 0.45 && [-1.1, 0., 1.1].into_iter().all(|k| self.fits(s.at(0.5, end + k), 0.42)) {
+                    self.put(Model::WaterBarrier, s.at(0.5, end), s.to_road() + next() * 0.1 - 0.05, 1.7, Some([1.54, 0.22]));
+                }
                 let at = s.at(0.85, 4. * if next() < 0.5 { -1. } else { 1. });
                 if next() < 0.5 && self.fits(at, 0.65) {
                     self.put(Model::Toilet, at, s.across() + TAU / 4. + next() * 0.1, 0.8, Some([0.58, 0.58]));
@@ -312,6 +320,13 @@ impl Placer<'_> {
                     return false;
                 }
                 self.put(Model::Skip, at, s.to_road() + next() * 0.08 - 0.04, 2., Some([1.7, 0.88]));
+            }
+            Family::Cleaning => {
+                let at = s.at(0.42, 0.);
+                if !self.fits(at, 0.25) {
+                    return false;
+                }
+                self.put(Model::TemporarySign, at, s.across() + next() * 0.3 - 0.15, 0.5, None);
             }
             Family::Charger => {
                 let at = s.at(0.5, 0.);
@@ -362,7 +377,8 @@ impl Placer<'_> {
     fn infer(&mut self, cancelled: &impl Fn() -> bool) -> Result<()> {
         let stations = stations(self.around, cancelled)?;
         let [x0, y0, x1, _] = self.around.world.tiles[0].metadata.r#box;
-        for family in [Family::Scaffold, Family::Works, Family::Skip, Family::Advertising, Family::Charger, Family::Scooters, Family::Kegs, Family::Household] {
+        self.lamp_panels(&stations);
+        for family in [Family::Scaffold, Family::Works, Family::Skip, Family::Advertising, Family::Charger, Family::Scooters, Family::Kegs, Family::Cleaning, Family::Household] {
             ensure!(!cancelled(), "street props cancelled");
             let size = family.cell();
             let across = ((x1 - x0) / size).ceil() as usize;
@@ -479,6 +495,30 @@ impl Placer<'_> {
     }
 }
 impl Placer<'_> {
+    /// Backlit panels strapped to lamp posts by the kerbs of main roads. They hang above
+    /// head height, over the pavement and square to the traffic.
+    fn lamp_panels(&mut self, stations: &[Station]) {
+        for l in self.around.lamps {
+            let [x, y] = l.map(f64::from);
+            let near = stations.iter().filter(|s| s.main && s.far < 9000.).find_map(|s| {
+                let (dx, dy) = (x - s.p[0], y - s.p[1]);
+                let (out, along) = (dx * s.n[0] + dy * s.n[1], dy * s.n[0] - dx * s.n[1]);
+                (along.abs() < 2.6 && (0.15..1.4).contains(&out) && s.room > out + 1.8).then_some(s)
+            });
+            let Some(s) = near else { continue };
+            if unit(x, y, 0x1a3) > if s.far < 5000. { 0.2 } else { 0.12 } || self.props.len() == LIMIT {
+                continue;
+            }
+            let over = [x + s.n[0] * 0.9, y + s.n[1] * 0.9];
+            let trees = self.around.trees.iter().any(|t| t.len() >= 2 && (t[0] - over[0]).hypot(t[1] - over[1]) < 1.6);
+            if trees || !self.around.clear(over[0], over[1]) || self.taken.iter().any(|t| (t[0] - x).hypot(t[1] - y) < 25.) {
+                continue;
+            }
+            let z = self.around.world.ground(x, y);
+            self.taken.push([over[0], over[1], 0.8]);
+            self.props.push(Prop { model: Model::LampPanel, design: design(x, y), matrix: matrix(x, y, z, s.across()) });
+        }
+    }
     /// Old furniture that someone left beside the recycling containers.
     fn dumped(&mut self) {
         let around = self.around;
@@ -584,7 +624,7 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
 /// landscapes from bit 16. Screens change by themselves.
 fn shown(p: &Prop, design: u16) -> u32 {
     let (portraits, wide) = match p.model {
-        Model::Citylight => (2, None),
+        Model::Citylight | Model::LampPanel => (2, None),
         Model::GlazedColumn => (6, None),
         Model::PastedColumn | Model::PastedColumnOld => (6, None),
         Model::Print => (1, None),
@@ -594,7 +634,8 @@ fn shown(p: &Prop, design: u16) -> u32 {
         Model::LitDoubleBillboard => (0, Some((15, 2))),
         _ => return 0,
     };
-    let design = u32::from(design);
+    // A shelter's print uses slot 9, which is 45 designs on.
+    let design = u32::from(design) + if p.model == Model::Print { 45 } else { 0 };
     let mut set = (0..portraits).fold(0, |set, slot| set | 1 << ((design + 5 * slot) % 13));
     if let Some((slot, faces)) = wide {
         set |= (0..faces).fold(0, |set, k| set | 1 << (16 + (design + slot + k) % 8));

@@ -157,6 +157,27 @@ class Mesh:
             uv = [p[2] for p in q] if mat is None else [(-mat, param)] * 4
             self.poly([p[0] for p in q], colour, normals=[p[1] for p in q], uv=uv)
 
+    def text(self, words, size, origin, colour=0x15161A, font="bahnschrift.ttf", align="CENTER"):
+        """Flat lettering that faces +z, for the few words that have no place on a sheet."""
+        import bpy
+        c = bpy.data.curves.new("t", "FONT")
+        c.body, c.size, c.align_x, c.resolution_u, c.fill_mode = words, size, align, 1, "FRONT"
+        path = "C:/Windows/Fonts/" + font
+        c.font = bpy.data.fonts.load(path, check_existing=True)
+        o = bpy.data.objects.new("t", c)
+        bpy.context.scene.collection.objects.link(o)
+        bpy.context.view_layer.update()
+        me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        me.calc_loop_triangles()
+        x, y, z = origin
+        for t in me.loop_triangles:
+            p = [me.vertices[i].co for i in t.vertices]
+            q = [(x + v.x, y + v.y, z) for v in p]
+            if (p[1] - p[0]).cross(p[2] - p[0]).z < 0:
+                q = q[::-1]
+            self.poly(q, colour, PAPER, 0.7)
+        bpy.data.objects.remove(o)
+
     def array(self):
         return np.array(self.v, dtype=np.float64).reshape(-1, 11)
 

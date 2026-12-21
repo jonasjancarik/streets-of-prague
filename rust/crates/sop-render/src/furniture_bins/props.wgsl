@@ -7,7 +7,10 @@ struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@l
  o.edition=vec2(m[0].w,m[1].w);o.world=w.xyz;
  // Placed from the eye. Kilometres from the origin the plain product loses centimetres of
  // depth at ten metres, and the column showed through its own posters.
- let near=(m*vec4(p,0.)).xyz+(m[3].xyz-camera.eye.xyz);
+ var near=(m*vec4(p,0.)).xyz+(m[3].xyz-camera.eye.xyz);
+ // Slots 9 and 70 lie on walls and shelters drawn elsewhere, whose own depth is off by about
+ // a thousandth of the distance. Pulling them along the view line moves nothing on screen.
+ if((uv.x>17.5&&uv.x<19.5)||uv.x>139.5){near*=.996;}
  o.clip=camera.view_projection*vec4(near,0.)+camera.view_projection*vec4(camera.eye.xyz,1.);o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
 }
 /// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers.
@@ -32,6 +35,22 @@ fn print_sample(slot:i32,cell:vec4<f32>,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)-
  let gx=dx*cell.zw/2048.;let gy=dy*cell.zw/2048.;
  if((slot>=10&&slot<20)||(slot>=40&&slot<50)){return textureSampleGrad(relief,atlas_sampler,at,gx,gy).rgb;}
  return textureSampleGrad(atlas,atlas_sampler,at,gx,gy).rgb;
+}
+/// What a pane shows of the other side of the street: sky over a stepped roof line, house
+/// fronts with their windows, and the ground.
+fn street_mirror(r:vec3<f32>,at:vec3<f32>,dark:f32)->vec3<f32>{
+ let turn=atan2(r.z,r.x+.00001)*3.1+(at.x+at.z)*.021;let rise=r.y/max(length(r.xz),.001);
+ let house=floor(turn);let tone=wear_noise(vec2(house*5.13,2.7));
+ let roof=.62+.6*wear_noise(vec2(house*3.71,house*1.37+8.1));
+ let sky=light.sky.xyz*mix(1.2,.85,smoothstep(0.,.9,r.y));
+ let bay=turn*6.;let floor_=rise*5.5+tone;
+ let sharp=1.-smoothstep(.12,.6,fwidth(bay)+fwidth(floor_));
+ let b=abs(fract(bay)-.5);let f=abs(fract(floor_)-.5);
+ let window=(1.-smoothstep(.20,.25,b))*(1.-smoothstep(.27,.32,f))*sharp;
+ let lamp=step(.70,wear_noise(vec2(floor(bay)*3.3,floor(floor_)*7.9)))*window*dark;
+ let front=light.ground.xyz*(.45+.6*tone)*(1.-.6*window)+vec3(.55,.36,.17)*lamp;
+ let street=light.ground.xyz*.32;
+ return mix(mix(street,front,smoothstep(-.10,-.05,rise)),sky,smoothstep(roof-.03,roof+.03,rise));
 }
 /// Material 12 writes roughness .5 for sound paint and up to 1 where it rusts first.
 fn uv_rust(v:f32)->f32{return clamp(v*2.-1.,0.,1.);}
@@ -138,15 +157,22 @@ fn uv_rust(v:f32)->f32{return clamp(v*2.-1.,0.,1.);}
        c=mix(c,worn(c,p,n,fine,true),.8*options.x);
     }
  }
+ if(glass>0.&&i.uv.x>-.5){
+    // Road film on the pane, heavier low down and combed by rain.
+    let film=options.x*(.05+.13*wear_noise(vec2(i.local.x*9.+i.local.z*7.,i.local.y*.8))*wear_noise(i.local.xy*1.7+i.world.xz*.1)+.20*smoothstep(.80,1.02,fract(i.uv.y)));
+    c=mix(c,vec3(.33,.31,.27),film);glow*=1.-.6*film;
+ }
  rough=min(max(rough,.045)+gr,1.);
  let nv=clamp(dot(n,v),0.,1.);let fab=textureSampleLevel(dfg,dfg_sampler,vec2(rough,nv),0.).rg;
  let cloud=base_cloud_lit(textureSampleLevel(clouds,cloud_sampler,base_cloud_uv(i.world.xz,light.cloud.xy,light.cloud.w),0.).r,light.cloud.z);
  let radiance=light.radiance.xyz*cloud*source_sun_visibility(i.world,n);
  let f0=vec3(.04);
  var color=source_direct_diffuse(n,v,light.sun.xyz,radiance,c,f0,1.)+source_direct_specular(n,light.sun.xyz,radiance,ggx(rough,n,v,light.sun.xyz),source_direct_compensation(fab,f0))+source_indirect_diffuse(base_hemi(n,light.sky.xyz,light.ground.xyz),c,source_single_scatter(fab,f0,1.),source_multi_scatter(fab,f0,1.));
- // The pane mirrors the sky above and the dim street below the horizon.
- let r=reflect(-v,n);
- let mirrored=mix(light.ground.xyz*.35,light.sky.xyz,smoothstep(-.05,.45,r.y+.12*(wear_noise(r.xz*6.+i.world.xz*.1)-.5)))*.318;
- color+=glass*mirrored*(.04+.96*pow(1.-nv,5.));
+ if(glass>0.){
+    // Two surfaces of glass, never quite flat.
+    let ripple=(vec2(wear_noise(i.local.xy*2.3+i.local.z),wear_noise(i.local.xy*2.1+9.4+i.local.z))-.5)*.02;
+    let r=reflect(-v,normalize(n+vec3(ripple.x,ripple.y,-ripple.x)));
+    color+=street_mirror(r,i.world,dark)*.318*(.075+.925*pow(1.-nv,5.));
+ }
  return bins_fog(vec4(color+glow,1.),i.depth);
 }

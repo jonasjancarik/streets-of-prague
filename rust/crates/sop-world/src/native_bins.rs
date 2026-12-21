@@ -706,15 +706,16 @@ mod tests {
     #[ignore="requires the complete Prague map; prints what stands where"]
     fn prague_street_props_stand_on_free_level_pavement() {
         use street_props::{MESHES, Model};
-        let files=Files(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let files=Files(std::env::var_os("SOP_ACTUAL_PRAHA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
         let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
         let c=Arc::new(Catalogue::from_map(index.clone(),ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
         let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
         let mut counts=[0;MESHES.len()];
         for id in [TileId(51,57),TileId(51,58),TileId(52,57),TileId(57,62),TileId(57,63),TileId(54,66),TileId(60,61),TileId(61,61),TileId(62,64),TileId(61,64),TileId(53,60),TileId(59,58),TileId(51,69),TileId(52,69)]{
-            let build=||ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+            let build=||{let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground();
+                ready(bytes.fetch_shell(&files,&index,crate::building_shell::Request::Requested));bytes
                 .with_standing_request(crate::standing_trees::Request::Requested)
-                .build_with_sources_and_coverage_and_bins(index.clone(),Some(source.clone()),&[],Some(c.clone()),||false).unwrap();
+                .build_with_sources_and_coverage_and_bins(index.clone(),Some(source.clone()),&[],Some(c.clone()),||false).unwrap()};
             let tile=build();
             let bins=tile.bins.as_ref().map_err(|e|format!("{id:?} {e}")).unwrap().as_ref().unwrap();
             let again=build();
@@ -726,7 +727,7 @@ mod tests {
                 assert!(p.matrix.iter().all(|v|v.is_finite()));
                 if matches!(p.model,Model::Print|Model::Billboard|Model::DoubleBillboard|Model::LitBillboard|Model::LitDoubleBillboard|Model::Scaffold|Model::ScaffoldBraced|Model::ScaffoldNet){continue;}
                 eprintln!("{:?} {:.6},{:.6} heading {:.0}",p.model,50.05965+y/111232.,14.4656+x/(111320.*50.05965f64.to_radians().cos()*1.0008),f64::from(p.matrix[2]).atan2(f64::from(-p.matrix[0])).to_degrees());
-                if matches!(p.model,Model::ScaffoldBase|Model::Banner|Model::GlazedColumn|Model::PastedColumn|Model::PastedColumnOld){continue;}
+                if matches!(p.model,Model::ScaffoldBase|Model::Banner|Model::Hoarding|Model::WallPainting|Model::LampPanel|Model::GlazedColumn|Model::PastedColumn|Model::PastedColumnOld){continue;}
                 assert_eq!(w.road_at(x,y),Some(false));
                 assert_eq!(w.placement_raw(x,y,0),0);
                 assert!((w.ground(x,y)-0.03-z).abs()<0.01);
