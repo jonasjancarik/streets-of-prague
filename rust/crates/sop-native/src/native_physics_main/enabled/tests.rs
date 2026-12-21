@@ -1157,6 +1157,17 @@ fn gpu_page_hold_keeps_initial_and_admitted_cpu_scene_until_actual_resume() {
 }
 #[test]
 fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
+    let (mut probe, _, _, _) = setup();
+    // One far approach attempt, one on joining the physical population.
+    assert_eq!(probe.approach_slot(1, 456_f64.powi(2), 250.), None);
+    assert_eq!(probe.approach_slot(1, 455_f64.powi(2), 250.), Some((0, false)));
+    probe.warm_attempts[0] = 1;
+    assert_eq!(probe.approach_slot(1, 331_f64.powi(2), 250.), None);
+    assert_eq!(probe.approach_slot(1, 330_f64.powi(2), 250.), Some((0, true)));
+    probe.warm_near |= 1;
+    assert_eq!(probe.approach_slot(1, 0., 250.), None);
+    assert_eq!(probe.approach_slot(2, 0., 250.), Some((1, true)));
+    drop(probe);
     let (mut state, mut cache, game, world) = setup();
     let r1 = state.map_scope.as_ref().unwrap().clone();
     state.reset();
@@ -1241,6 +1252,8 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
     assert!(state.plan_lookahead(&cache, player).is_none());
     assert!(cache.finish_preparation(&a));
+    state.trim_recipes(&cache, paid + 1, player);
+    assert_eq!(cache.counts().cpu_bytes, paid);
     assert!(cache.finish_preparation(&b));
     state.trim_recipes(&cache, cache.cpu_limit(), player);
     state.add_demand(ticket.tile).unwrap();

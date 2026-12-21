@@ -223,6 +223,7 @@ pub struct State {
     reusable: [Option<Box<Reusable>>; recipes::SLOTS],
     recipe_target: usize,
     warm_attempts: [u64; recipes::ATTEMPTS],
+    warm_near: u64,
     warmed: u64,
     reused: u64,
     pending: Option<Pending>,
@@ -738,6 +739,7 @@ impl State {
             reusable: Default::default(),
             recipe_target: 0,
             warm_attempts: [0; recipes::ATTEMPTS],
+            warm_near: 0,
             warmed: 0,
             reused: 0,
             pending: None,
@@ -1329,6 +1331,7 @@ impl State {
         if self.pending.as_ref().is_some_and(|p|p.finished.is_some()){self.pending=None;}
         self.reusable.fill_with(|| None);
         self.warm_attempts.fill(0);
+        self.warm_near = 0;
         self.warmed = 0;
         self.coverage = Some(scope.coverage().clone());
         self.map_scope = Some(scope);
@@ -1590,10 +1593,12 @@ impl State {
             } else {
                 let quote = cook_worker_quote(p, source)?;
                 if quote.1 > cap {
+                    tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, cap, bytes=quote.1, headroom=cache.cpu_headroom(), "collision quote blocked");
                     return Ok(None);
                 }
                 quote
             };
+            tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, hit=retained.is_some(), pin_bytes, headroom=cache.cpu_headroom(), "collision required");
             let pin=if retained.is_some() {
                 None
             } else if let Some(credit)=credit.filter(|c|cache.owns_temporary_cpu(c)&&c.bytes()>=pin_bytes){
@@ -1730,8 +1735,9 @@ impl State {
         }
     }
     pub fn retire(&mut self, ticket: Ticket) -> Result<()> {
-        if let Some(slot) = self.warm_attempts.iter_mut().find(|g| **g == ticket.generation) {
-            *slot = 0;
+        if let Some(i) = self.warm_attempts.iter().position(|g| *g == ticket.generation) {
+            self.warm_attempts[i] = 0;
+            self.warm_near &= !(1 << i);
         }
         for entry in &mut self.reusable {
             if entry.as_ref().is_some_and(|c| c.ticket == ticket) {

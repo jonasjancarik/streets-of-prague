@@ -1,14 +1,16 @@
 //! Retain only uninstalled, immutable collision recipes. Every hit goes
 //! through the ordinary source, Scene, shape and contact admission checks.
 use super::*;
+use sop_core::crowd::population::LIFE_RADIUS;
 use sop_world::{ground_work::Profile, tile_job::physics_budget::WORKER_BYTES};
 
 pub(super) const SLOTS: usize = 24;
 pub(super) const ATTEMPTS: usize = crate::native_physics::NATIVE_R2_SOURCE_CHUNKS;
 // The directory and counters fit inside the old three inline records.
 // Charge each new heap header separately, including Box bookkeeping.
+const _: () = assert!(ATTEMPTS <= u64::BITS as usize);
 const _: () = assert!(
-    size_of::<[Option<Box<Reusable>>; SLOTS]>() + (3 + ATTEMPTS) * size_of::<u64>()
+    size_of::<[Option<Box<Reusable>>; SLOTS]>() + (4 + ATTEMPTS) * size_of::<u64>()
         <= size_of::<[Option<Reusable>; 3]>()
 );
 
@@ -53,11 +55,10 @@ impl State {
                 *entry = None;
             }
         }
-        // Two paid city jobs already occupy both slots. Reserving a
-        // third worker against the soft target here repeatedly discarded
-        // the very shapes the next preflight needed. Keep the hard margin
-        // and the preset ceiling. New work still uses the stricter fits().
-        let occupied = cache.counts().pending_jobs == 2;
+        // An admitted city build already holds its construction loan. Keep
+        // paid shapes below the soft target and a whole worker free under
+        // the hard cap. A new job must still meet the stricter fits() test.
+        let occupied = cache.counts().pending_jobs != 0;
         let retention_target = if occupied {
             target.saturating_add(WORKER_BYTES).min(cache.cpu_limit())
         } else {
@@ -82,6 +83,7 @@ impl State {
                 a.0.cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)).then(b.2.cmp(&a.2))
             });
             for &(_, _, i) in &order[..count] {
+                tracing::debug!(target:"sop_native::residency", ticket=?self.reusable[i].as_ref().unwrap().ticket, target_bytes=target, headroom=cache.cpu_headroom(), "collision trim");
                 self.reusable[i] = None;
                 if fits(cache, retention_target, 0) {
                     break;
@@ -127,6 +129,7 @@ impl State {
             .iter()
             .position(Option::is_none)
             .unwrap_or(SLOTS - 1);
+        tracing::debug!(target:"sop_native::residency", ticket=?recipe.ticket, bytes=recipe.loan.bytes(), replaced=?self.reusable[end].as_ref().map(|r| r.ticket), "collision kept");
         self.reusable[..=end].rotate_right(1);
         self.reusable[0] = Some(Box::new(recipe));
     }
@@ -155,11 +158,21 @@ impl State {
         });
     }
 
-    // One idle worker, same queue and cancellation owner as a required cook.
-    // Resident tickets can gain a physics source or GPU interest out of order.
-    // Remember each attempted generation until retirement, including cancelled
-    // jobs. A full table skips optional work only. Generation zero is unused.
-    // A skipped or failed ticket is still cooked normally on demand.
+    // Do not fill the cache with the far side of the streaming ring.
+    // One speculative try in the half-tile approach band. If evicted or
+    // cancelled, it gets one more try on entering the simulated area.
+    // Holding still or leaving and re-entering never repeats a near cook.
+    pub(super) fn approach_slot(&self, generation: u64, distance2: f64, tile: f64) -> Option<(usize, bool)> {
+        if distance2 > (LIFE_RADIUS + tile * 0.5).powi(2) {
+            return None;
+        }
+        let near = distance2 <= LIFE_RADIUS * LIFE_RADIUS;
+        if let Some(i) = self.warm_attempts.iter().position(|g| *g == generation) {
+            return (near && self.warm_near & (1 << i) == 0).then_some((i, true));
+        }
+        Some((self.warm_attempts.iter().position(|g| *g == 0)?, near))
+    }
+
     pub fn plan_lookahead(&mut self, cache: &Cache<PreparedTile>, player: [f64; 2]) -> Option<Work> {
         if !self.native_full_city_cache49_selected()
             || !self.ready()
@@ -170,13 +183,11 @@ impl State {
         {
             return None;
         }
-        let slot = self.warm_attempts.iter().position(|g| *g == 0)?;
         let scene = self.scene.as_ref()?;
-        let (_, ticket, tile, source) = cache
+        let (_, ticket, tile, source, slot, near) = cache
             .residents()
             .filter_map(|r| {
-                if self.warm_attempts.contains(&r.ticket.generation)
-                    || !r.gpu_requested()
+                if !r.gpu_requested()
                     || self.required.iter().any(|d| d.tile == r.ticket.tile)
                     || self.reusable.iter().flatten().any(|v| v.ticket == r.ticket)
                 {
@@ -184,9 +195,11 @@ impl State {
                 }
                 let tile = r.payload.as_ref()?;
                 let src = tile.physics.as_ref().ok()?.as_ref()?;
+                let distance = distance_squared(player, tile.world.bounds);
+                let (slot, near) = self.approach_slot(r.ticket.generation, distance, tile.world.index.tile)?;
                 (src.capture_profile() == Profile::NativeFullCityCache49
                     && !scene.matches_source(r.ticket, src))
-                .then(|| (distance_squared(player, tile.world.bounds), r.ticket, tile, src))
+                .then_some((distance, r.ticket, tile, src, slot, near))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.generation.cmp(&b.1.generation)))?;
         let (conversion_bytes, bytes) = cook_worker_quote(tile, source).ok()?;
@@ -204,7 +217,11 @@ impl State {
             sequence: self.sequence,
             ticket,
         };
+        tracing::debug!(target:"sop_native::residency", ?ticket, bytes, ?player, headroom=cache.cpu_headroom(), "collision lookahead");
         self.warm_attempts[slot] = ticket.generation;
+        if near {
+            self.warm_near |= 1 << slot;
+        }
         self.pending = Some(Pending {
             lookahead: true,
             finished: None,

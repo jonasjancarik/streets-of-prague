@@ -1324,6 +1324,8 @@ impl Streaming {
             self.worker_pool.give_back(permit);
             return Ok(());
         };
+        tracing::debug!(target:"sop_native::residency", ticket=?old, physical=physical.is_some(), capture, scene,
+            world_only, ?budget, "tile replacement");
         let key = Key {
             spacing:self.ground_spacing,roof_clutter:self.roof_clutter,
             physical,
