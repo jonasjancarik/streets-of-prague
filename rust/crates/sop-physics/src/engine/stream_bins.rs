@@ -1,7 +1,8 @@
 //! Resident mapped bins retain their catalogue pose until a physical actor can
 //! reach them. Promote the same row before the solve, including current R2
-//! admissions which do not have a previous Rapier handle. Home rows remain
-//! authoritative for R1. A detached row is never handed back to the tile.
+//! admissions which do not have a previous Rapier handle. R1 retains its
+//! original Home row set. The native city hands those rows to the same
+//! reachability check as neighbouring bins before the first R2 solve. A detached row is never handed back to the tile.
 use super::{
     BASE_PROP_CAPACITY, DT, Error, Scene, Ticket, TileId, actors, bins, pins,
 };
@@ -39,6 +40,25 @@ impl Scene {
             .world
             .integration_parameters
             .prediction_distance();
+        // A vehicle sweep is immutable throughout this pass. Compute its
+        // exact validated AABB once, instead of once per bin per vehicle.
+        // This scratch is disjoint from the contact and furniture phases.
+        type Rows = [[f64; 4]; 256];
+        type Sweep = super::furniture_sweep::Sweep<4>;
+        const _: () = assert!(3 * (size_of::<Rows>() + size_of::<Sweep>())
+            <= super::driver::CONTACT_MEMBERSHIP_SCRATCH_BYTES);
+        let mut rows: Rows = [[0.; 4]; 256];
+        let mut sweep = Sweep::new();
+        let cars = || input.iter().filter(|s| matches!(s.key, actors::Key::Car(_)));
+        let mut count = 0;
+        for (i, s) in cars().take(rows.len()).enumerate() {
+            let a = s.query_aabb(prediction)?;
+            let bounds = [a.mins.x - extent, a.mins.z - extent,
+                          a.maxs.x + extent, a.maxs.z + extent];
+            rows[i] = bounds;
+            sweep.add(i, bounds);
+            count += 1;
+        }
         let interested = |x: f64, y: f64| -> Result<bool, Error> {
             let contains = |f: &pins::Footprint| {
                 let [a, b, c, d] = f.bounds;
@@ -62,18 +82,21 @@ impl Scene {
             {
                 return Ok(true);
             }
-            // Source contact-only car snapshots do not own a wheel footprint.
-            for s in input
-                .iter()
-                .filter(|s| matches!(s.key, actors::Key::Car(_)))
-            {
-                let a = s.query_aabb(prediction)?;
-                if x >= a.mins.x - extent
-                    && x <= a.maxs.x + extent
-                    && -y >= a.mins.z - extent
-                    && -y <= a.maxs.z + extent
-                {
-                    return Ok(true);
+            // The grid only reduces candidates. The original inclusive bounds
+            // and the unbounded tail of a large roster still decide contact.
+            if sweep.any(x, -y, &rows[..count], |b| {
+                x >= b[0] && -y >= b[1] && x <= b[2] && -y <= b[3]
+            }) {
+                return Ok(true);
+            }
+            if count == rows.len() {
+                for s in cars().skip(count) {
+                    let a = s.query_aabb(prediction)?;
+                    if x >= a.mins.x - extent && x <= a.maxs.x + extent
+                        && -y >= a.mins.z - extent && -y <= a.maxs.z + extent
+                    {
+                        return Ok(true);
+                    }
                 }
             }
             // Include loose bodies even while sleeping, with linear and
@@ -95,6 +118,7 @@ impl Scene {
             }
             Ok(false)
         };
+        let stream_home = self.memory_profile() == super::SceneMemoryProfile::NativeFullCityCache49;
         for p in &self.props {
             let Some(bin) = p.bin() else {
                 continue;
@@ -104,7 +128,7 @@ impl Scene {
                 .assets
                 .model_pose(centre, q)
                 .map_err(|_| Error::Backend)?[3];
-            if p.home == home
+            if (!stream_home && p.home == home)
                 || p.detached
                 || p.pending_fixing.is_some()
                 || interested(position[0], -position[2])?
@@ -124,7 +148,8 @@ impl Scene {
         let mut catalogue = self.catalogue.as_ref();
         for chunk in &self.chunks {
             let ticket = chunk.ticket;
-            if ticket.tile == home || !self.pins.requires(ticket.tile) {
+            let visit = if ticket.tile == home { stream_home } else { self.pins.requires(ticket.tile) };
+            if !visit {
                 continue;
             }
             let r = receipt(ticket).ok_or(Error::StaleTicket)?;

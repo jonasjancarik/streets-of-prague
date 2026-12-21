@@ -62,6 +62,30 @@ fn check_andel_neighbor(finish:bool) {
     assert_eq!(state.scene.as_ref().unwrap().status().props,expected.len());
     assert_eq!(state.scene.as_ref().unwrap().steps(),0);assert_eq!(game.elapsed,0.);
     eprintln!("actual Anděl final rows={rows:?}; same Home={home_ticket:?}; installed={:?}",state.scene.as_ref().unwrap().tickets().collect::<Vec<_>>());
+
+    // The full-city handoff keeps every authored instance visible in
+    // the catalogue. Only reachable rows keep a standing Rapier body.
+    let input = crate::native_physics::actors::Inputs::default();
+    let receipt = |ticket: Ticket| cache.resident(ticket.tile)
+        .filter(|r| r.ticket == ticket)?.payload.as_ref()?.bins.as_ref().ok()?.as_ref();
+    state.streamed_bins = true;
+    let scene = state.scene.as_deref_mut().unwrap();
+    let first = scene.poses()[0];
+    scene.set_r2_walker_support(None).unwrap();
+    scene.prepare_r2_support_original(None, None).unwrap();
+    scene.reconcile_bins(1, home, &input, receipt).unwrap();
+    assert!(scene.poses().is_empty());
+    state.synchronize(&cache).unwrap();
+    assert!(state.ready());
+    let scene = state.scene.as_deref_mut().unwrap();
+    assert!(scene.poses().is_empty(), "a support retry must not repopulate distant rows");
+    let [x, _, z, _] = first.model[3];
+    scene.set_r2_walker_support(Some(([x, -z], [0., 0.]))).unwrap();
+    scene.prepare_r2_support_original(None, None).unwrap();
+    scene.reconcile_bins(1, home, &input, receipt).unwrap();
+    let nearby = scene.poses().iter().find(|p| p.row == first.row).unwrap();
+    assert_eq!(nearby.model, first.model);
+    assert_eq!(scene.steps(), 0, "promotion precedes the contact step");
 }
 #[test]
 fn actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice(){

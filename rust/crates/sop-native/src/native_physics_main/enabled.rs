@@ -208,6 +208,7 @@ pub struct State {
     map_scope: Option<Arc<MapScope>>,
     home: Option<TileId>,
     home_rows: Vec<u32>,
+    streamed_bins: bool,
     // A genuine not-yet-admitted Home bin may straddle a neighboring Source
     // tile. Keep its missing support required across unrelated pin refreshes.
     bin_support: Option<TileId>,
@@ -518,6 +519,12 @@ impl State {
         scene.set_r2_ridden_footprints(ridden).map_err(|e|anyhow::anyhow!("R2 ridden support pins: {e:?}"))?;
         let home=self.home.context("R2 bin Home absent")?;
         let support=scene.prepare_r2_support_original(original,owned.map(|(_,c,m)|(c,m)));
+        // Once R2 has the actual current footprints, reconciliation below
+        // owns bin admission. A later support retry must not reinsert every
+        // distant fixed Home row and crowd out a nearby collider.
+        if support.is_ok() && cache.is_some() && scene.memory_profile() == crate::native_physics::SceneMemoryProfile::NativeFullCityCache49 {
+            self.streamed_bins = true;
+        }
         match support.and_then(|()|match cache{
             None=>Ok(()),
             Some(cache)=>scene.reconcile_bins(epoch,home,input,|ticket|{
@@ -719,6 +726,7 @@ impl State {
             map_scope: None,
             home: None,
             home_rows: Vec::new(),
+            streamed_bins: false,
             _charge: None,
             required: Vec::new(),
             nearby: None,
@@ -1250,12 +1258,18 @@ impl State {
             "R1 actual Home catalogue owner differs"
         );
         ensure!(
-            receipt.instances().len() <= 32,
+            self.r2_requested || receipt.instances().len() <= crate::native_physics::BASE_PROP_CAPACITY,
             "R1 actual Home eligible bin count exceeds32"
         );
+        // R1 owns its original full set. R2 can also start on a tile with
+        // more catalogue entries than physical slots. Its first pre-solve
+        // pass admits the complete reachable subset before time advances.
+        let oversized_home = receipt.instances().len() > crate::native_physics::BASE_PROP_CAPACITY;
         let mut home_rows = Vec::new();
-        home_rows.try_reserve_exact(receipt.instances().len())?;
-        home_rows.extend(receipt.instances().iter().map(|r| r.row));
+        if !oversized_home {
+            home_rows.try_reserve_exact(receipt.instances().len())?;
+            home_rows.extend(receipt.instances().iter().map(|r| r.row));
+        }
         // All actual consumers preflight before replacing the old CPU owner.
         // The global map/Coverage are shared and separately charged. The actual
         // Scene pin grid and body/chunk/host records fit the declared mode reservation.
@@ -1267,8 +1281,8 @@ impl State {
         ensure!(scope.scene_reservation_bytes()==scene_reservation(self.r2_requested),"Scene mode requires its actual prepaid cache reservation before allocation");
         let Some(charge)=scope.scene_credit(cache)? else{self.ready=false;return Ok(());};
         let assets = Arc::new(bins::Assets::prepare(model)?);
-        for &row in &home_rows {
-            bins::Seed::from_receipt(receipt.clone(), row, &assets)?;
+        for item in receipt.instances() {
+            bins::Seed::from_receipt(receipt.clone(), item.row, &assets)?;
         }
         let mut scene = cold_scene(
             epoch,
@@ -1315,6 +1329,7 @@ impl State {
         self.map_scope = Some(scope);
         self.home = Some(home);
         self.home_rows = home_rows;
+        self.streamed_bins = oversized_home;
         self.bin_support = None;
         self.landmark_required.fill(None);
         self.air_required.fill(None);
@@ -1447,7 +1462,7 @@ impl State {
             self.ready = false;
             anyhow::bail!("{e}");
         }
-        if let Some(tile) = cache
+        if !self.streamed_bins && let Some(tile) = cache
             .resident(self.home.context("R1 Home owner absent")?)
             .and_then(|r| r.payload.as_ref().map(|p| (r.ticket, p)))
         {
@@ -1498,7 +1513,7 @@ impl State {
             }
         }
         let poses = self.scene.as_deref().unwrap().poses();
-        let complete = self.home_rows.iter().all(|row| poses.iter().any(|p| p.row == *row));
+        let complete = self.streamed_bins || self.home_rows.iter().all(|row| poses.iter().any(|p| p.row == *row));
         if complete { self.bin_support = None; }
         self.ready = complete && self.sources_ready(cache);
         Ok(())
