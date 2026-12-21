@@ -75,6 +75,13 @@ pub(super) struct Page {
     #[cfg(not(target_arch="wasm32"))]
     pub(super) fallback_owner:Option<replacement::FallbackOwner>,
 }
+/// Unpublished GPU handles only. The caller must keep both CPU ownership
+/// and GPU submission credit until these handles are dropped.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct RetiredTile {
+    _page: Option<Page>,
+}
+
 pub(super) struct GpuChunk {
     primary_next:usize,
     storage: Storage,
@@ -432,7 +439,17 @@ impl Renderer {
         }
     }
     pub fn retire_tile(&mut self, ticket: Ticket) {
-        self.pages.remove(&ticket);
+        drop(self.remove_tile(ticket));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn detach_tile(&mut self, ticket: Ticket) -> RetiredTile {
+        let page = self.remove_tile(ticket);
+        // Fallback owners issue their own queue submissions on drop.
+        // Leave that ordering on the renderer thread.
+        RetiredTile { _page: page.filter(|p| p.fallback_owner.is_none()) }
+    }
+    fn remove_tile(&mut self, ticket: Ticket) -> Option<Page> {
+        let page = self.pages.remove(&ticket);
         self.retire_ground_relief(ticket);
         if let Some(benches)=&mut self.furniture_benches{benches.retire(ticket);}
         if let Some(kit)=&mut self.static_tram{kit.overlays.retain(|p|p.ticket!=ticket);}
@@ -442,6 +459,7 @@ impl Renderer {
         if let Some(wires) = &mut self.native_wires {
             wires.retire(ticket);
         }
+        page
     }
     /// Caller chooses chunks within a per-frame byte budget. Pipeline/bindings
     /// are shared with the resident baseline and never rebuilt for a tile.

@@ -192,7 +192,7 @@ mod pages;
 mod street_visibility;
 pub use pages::{OverheadHistory,PreparedTileReplacement,SOURCE_VIEW_PAGE_CPU_BYTES};
 #[cfg(not(target_arch="wasm32"))]
-pub use pages::{PageRetirement,PreparedTileFallback,TILE_FALLBACK_CPU_BYTES};
+pub use pages::{PageRetirement,RetiredTile,PreparedTileFallback,TILE_FALLBACK_CPU_BYTES};
 pub mod tunnel_materials;
 use capabilities::{Capabilities, Profile};
 use diagnostics::{DrawStats, GpuSample, GpuTimer, SourceGpuSample, SourceGpuTimingStatus};
