@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 mod capture;
+mod cells;
 mod constrain;
 mod source_sampler;
 /// Same existing cold TIN phase, shared by caller prepayment and count proof.
@@ -27,7 +28,7 @@ pub struct Tin {
     pub labels: Vec<u8>,
     pub kept: usize,
     pub lost: usize,
-    cells: BTreeMap<(i32, i32), Vec<usize>>,
+    cells: cells::Cells,
     step_cells: BTreeMap<(i32, i32), Vec<usize>>,
 }
 struct Reader<'a> {
@@ -392,43 +393,7 @@ impl File {
             drop(cdt);drop(bins);drop(sides);drop(queue);
             capture::lookup_after_release(self.xy.len(),released)?;
         }
-        let mut cells = BTreeMap::<_, Vec<_>>::new();
-        let mut refs = 0usize;
-        for (t, tri) in triangles.iter().enumerate() {
-            let p = tri.map(|v| self.xy[v as usize]);
-            let lo = [
-                p.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
-                p.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min),
-            ];
-            let hi = [
-                p.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
-                p.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
-            ];
-            let (x0, x1, y0, y1) = (
-                (lo[0] / 4.).floor() as i32,
-                (hi[0] / 4.).floor() as i32,
-                (lo[1] / 4.).floor() as i32,
-                (hi[1] / 4.).floor() as i32,
-            );
-            let count = (x1 as i64 - x0 as i64 + 1) * (y1 as i64 - y0 as i64 + 1);
-            ensure!(
-                count <= 1_000_000
-                    && refs.saturating_add(count as usize)
-                        <= if budget.is_some() {
-                            capture::CAPTURE_REFERENCES
-                        } else {
-                            8_000_000
-                        },
-                "TIN lookup exceeds cell budget"
-            );
-            capture::take(&mut budget, count as usize)?;
-            refs += count as usize;
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    cells.entry((x, y)).or_default().push(t);
-                }
-            }
-        }
+        let (cells, mut refs) = cells::Cells::build(&self.xy, &triangles, &mut budget)?;
         let mut step_cells = BTreeMap::<_, Vec<_>>::new();
         for (s, &[a, b, l, r]) in self.segs.iter().enumerate() {
             if l == r {
@@ -488,10 +453,8 @@ impl Tin {
             + self.file.segs.capacity() * 16
             + self.triangles.capacity() * 12
             + self.labels.capacity()
-            + self
-                .cells
-                .values()
-                .chain(self.step_cells.values())
+            + self.cells.bytes()
+            + self.step_cells.values()
                 .map(|v| v.capacity() * std::mem::size_of::<usize>() + 64)
                 .sum::<usize>()
     }
@@ -575,7 +538,7 @@ impl Tin {
         let mut candidates = BTreeSet::new();
         for y in lo[1]..=hi[1] {
             for x in lo[0]..=hi[0] {
-                candidates.extend(self.cells.get(&(x, y)).into_iter().flatten().copied());
+                candidates.extend(self.cells.get((x, y)).iter().map(|&t| t as usize));
             }
         }
         for t in candidates {
@@ -631,7 +594,8 @@ impl Tin {
         let mut best = None;
         let mut best_d = 0.5;
         let mut visit = |cell, project: bool| -> Option<(usize, [f64; 3])> {
-            for &t in self.cells.get(&cell).into_iter().flatten() {
+            for &t in self.cells.get(cell) {
+                let t = t as usize;
                 if want.is_some_and(|w| w != self.labels[t]) {
                     continue;
                 }

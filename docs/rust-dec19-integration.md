@@ -4,6 +4,66 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R94–98 shared terrain lookup and lighting regression check
+
+R94 replay diagnosis (rng94.cjs). At step 941 all three R93 runs started
+the crowd at draw 319624. At 942 the baseline and reuse started at
+319887, the repeat at 319886. Each consumed 262 crowd draws at 942.
+The offset lasted through 944. At 945 all three started at 320675.
+The first value differed because the streams shifted by one draw outside
+the crowd update. The caller remains unknown. Parking at 942 is a lead only.
+
+Seven December pages in order (61_66, 64_65, 64_66, 65_65, 65_66,
+59_61, 62_66) with R11 landmark and furniture inputs. Temporary timers
+in profile94–96 showed 2.321 s building the full world out of 3.540 s
+in one run, and 1.431 s for ground in a separate run. Timers removed.
+R97 stores ordered triangle indices in contiguous 4 m cells when the
+rectangle fits 16,384 cells and has at least one reference per cell on
+average. Other inputs use the ordered tree. Preserve edge ties, triangle
+order, step cells and reference caps. Check extreme area multiplication,
+bill construction passes and count retained array capacity. Only sparse
+trees pay the additional tree node allowance in the source sampler.
+
+Uninstrumented release examples with --queries-only --upgrade, three
+pairs in new/old, old/new, new/old order. Local old97[a-c] and new97[a-c].
+
+| Seven page totals | Previous median | New median |
+| --- | ---: | ---: |
+| Full build ms | 3352 | 3289 |
+| Placement ms | 892 | 853 |
+| Upgrade ms | 4325 | 4269 |
+| Full world retained bytes | 63942681 | 60478045 |
+| Placement retained bytes | 56902761 | 53438125 |
+
+All seven comparisons passed without fallback in each run. Historical
+capture topology fixture expects 2879/28 kept/lost for 52_61, but both
+1e453832f and R97 see 1317/0 (t97-old.log and t97-kit.log). Preserve
+the original assertion. t98-cells.log reused an old binary and ran zero
+tests. Exclude it from results.
+
+R98 real Chrome WASM traffic probes dense-traffic98 and dense-neighbor98
+each reached one coarse and one collision page with zero missing required
+pages. CPU charges 612009972 and 612277286 bytes, maximum sampled WASM
+memory 499384320 and 538181632 bytes respectively. dense-low98 passed
+the 300 MiB CPU / 128 MiB GPU refusal. Both browser launcher preflights
+and 29 file hashes passed. Distant traffic scenery remains incomplete.
+
+Rebuilt release tests (t98-rebuilt.log) passed both cases, including
+an independent comparison of every ordered triangle list and total
+reference count on the seven timing pages and four capture fixture pages,
+plus edge ties, empty buckets, negative coordinates and overflow.
+
+Windows light98base High, audio, 1080p, ordinary flags. Verified all five
+listed package hashes. Wilsonova 960.61 m in 96.969 s. From merge to
+brake 31.015 s held including 18.847 s in placement vs 31.375 and
+20.106 s in light92base. One run cannot establish a route speedup.
+Frame p95/p99 22.92/26.04 ms despite a 2780 ms simulation hold at step
+2393. Two consecutive retry windows there took 1446 and 1326 ms
+(59_60/60_60/58_61 then 60_61/61_61). All 1441 driving samples had
+lamp input and glows, including 246 crowd, 27 parking and 18 air waits.
+No failed or missing pages at finish. Keep R8 and R11 alongside both
+R98 previews. Run play.cmd for ordinary native play.
+
 ## R92–93 mounted riders and Wilsonova replays
 
 lane88reuse failed inside the external cycle contact callback with a
@@ -47,7 +107,7 @@ pose difference at 2940 was this person walking in opposite directions.
 The first crowd update difference was step 3508, the first different
 scatter choice 3580. tape93repeat, a second uncached run, ended at
 403.78 m. Already at step 942 the same actor list had a different draw
-stream (first extra value bits 4594547508086454587, revisions 61 vs 57).
+stream (one draw offset, equal crowd counts, revisions 61 vs 57).
 First pose difference at step 960, first scatter difference at 1407.
 No causal claim or replay speedup. Local logs and comparison scripts
 audit88.cjs, cursor93.cjs and pose93.cjs are retained.

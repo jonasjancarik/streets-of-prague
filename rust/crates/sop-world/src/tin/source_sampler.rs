@@ -228,7 +228,7 @@ impl SourceSampler {
             tin.retained_bytes()
                 + size_of::<Tin>()
                 + 32
-                + (tin.cells.len() + tin.step_cells.len()) * 960
+                + (tin.cells.map_nodes() + tin.step_cells.len()) * 960
                 + size_of::<Self>(),
         )?;
         ensure!(
@@ -301,7 +301,7 @@ impl SourceSampler {
             + self.tin.retained_bytes()
             + size_of::<Tin>()
             + 32
-            + (self.tin.cells.len() + self.tin.step_cells.len()) * 960
+            + (self.tin.cells.map_nodes() + self.tin.step_cells.len()) * 960
     }
     fn cell<'a>(&self, lists: &'a Lists, c: i64) -> &'a [u32] {
         if c < 0 || c as usize >= self.nc * self.nr {
