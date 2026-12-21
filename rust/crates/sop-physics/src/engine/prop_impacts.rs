@@ -159,19 +159,14 @@ pub(super) fn solved(
     am: Motion,
     bm: Motion,
 ) -> Result<Option<Solved>, Error> {
-    let Some(pair) = b
-        .world
-        .narrow_phase
-        .contact_pair(a.collider, other.collider)
-    else {
-        return Ok(None);
-    };
-    let first = pair.collider1 == a.collider;
-    let (mut total, mut largest, mut closing) = (0., 0., 0f64);
-    let (mut point, mut impulse, mut normal) = (Vector::ZERO, Vector::ZERO, Vector::ZERO);
-    let mut incoming=Vector::ZERO;
-    let mut other_incoming=Vector::ZERO;
-    for m in pair.solver_manifolds() {
+    let pair = b.world.narrow_phase.contact_pair(a.collider, other.collider);
+    if pair.is_none() && b.split.is_none() { return Ok(None); }
+    let first = pair.is_some_and(|p| p.collider1 == a.collider);
+    let super::backend::substeps::Totals {
+        mut total, mut largest, mut closing, mut point, mut impulse, mut normal,
+        mut incoming, mut other_incoming,
+    } = b.early_totals(a.collider, other.collider, am.components(), bm.components());
+    for m in pair.map_or(&[][..], |p| p.solver_manifolds()) {
         let n = m.data.normal * if first { 1. } else { -1. };
         let mut seen = super::backend::SolverPoints::default();
         let mut sum = 0.;

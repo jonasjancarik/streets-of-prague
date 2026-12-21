@@ -86,7 +86,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
     use std::mem::size_of;
     let bodies = limits.props + 1 + actors::PROXY_CAPACITY + 2;
     let colliders = limits.colliders + bodies;
-    size_of::<R2>() + foot_bin::Sweep::heap_bytes() + loose_effects::Effects::heap_bytes()
+    size_of::<R2>() + backend::substeps::reservation() + foot_bin::Sweep::heap_bytes() + loose_effects::Effects::heap_bytes()
         + size_of::<super::player_air::Hull>() + 2*size_of::<usize>()
         + Proxies::heap_capacity_bytes()
         + super::sparse_contacts::Budget::heap_capacity_bytes()
@@ -439,7 +439,7 @@ impl Scene {
             .chain(r.riders.bodies().map(|(id,body)|(Some(id),body)));
         r.contact_budget.prepare(&self.backend,&r.proxies,dynamic,epoch,self.steps+1)
     }
-    pub fn r2_prepared_car_pairs(&self)->Option<usize>{self.r2.as_ref().and_then(|r|r.contact_budget.counts()).map(|c|c.host)}
+    pub fn r2_prepared_car_pairs(&self)->Option<usize>{self.r2.as_ref().and_then(|r|r.contact_budget.host_quote(self.backend.split.is_some()))}
     fn validate_r2_contact_budget(&self,epoch:u64)->Result<(),Error>{
         let r=self.r2.as_ref().ok_or(Error::ForeignSource)?;
         let dynamic=r.hatch.iter().map(|h|(None,Body{body:h.body(),collider:h.collider()}))
@@ -610,122 +610,107 @@ impl Scene {
             .chain(step_handles.into_iter().flatten())
             .chain(self.benches.iter().flat_map(|b|b.handles()))
         {
-            let Some(pair) = self
-                .backend
-                .world
-                .narrow_phase
-                .contact_pair(collider, other)
-            else {
-                continue;
-            };
-            let first = pair.collider1 == collider;
-            for m in pair.solver_manifolds() {
-                let sign = if first { 1. } else { -1. };
-                let normal = m.data.normal * sign;
-                for sc in &m.data.solver_contacts {
-                    let i = (sc.contact_id[0] & 0x7fff_ffff) as usize;
-                    let Some(p) = m.points.get(i) else {
-                        self.fault = true;
-                        return Err(Error::Backend);
-                    };
-                    if p.data.impulse <= 0. {
-                        continue;
-                    }
-                    let (local, lever) = if first {
-                        (p.local_p1, p.data.solver_dp1)
+            for sample in self.backend.surface_hits(collider, other) {
+                let backend::substeps::Hit { normal, point, lever, impulse: lambda, face, .. } = sample?;
+                let speed = (velocity + omega.cross(lever)).dot(normal).max(0.);
+                // Report just the first loaded lateral contact per controlled
+                // chassis and solve. A cooked collider may combine several
+                // Source layers, so retain the actual triangle in map space.
+                if observe && normal.y.abs() <= 0.7 {
+                    observe = false;
+                    let owner = self.chunks.iter().find_map(|chunk| {
+                        let slot = chunk.colliders.iter().position(|h| *h == other)?;
+                        Some((chunk.ticket, slot))
+                    });
+                    let shape = &self.backend.world.colliders[other];
+                    let triangle = shape.shape().as_trimesh().and_then(|mesh| {
+                        let indices = mesh.indices().get(face as usize)?;
+                        Some(indices.map(|i| {
+                            let v = shape.position().transform_point(mesh.vertices()[i as usize]);
+                            [v.x, -v.z, v.y]
+                        }))
+                    });
+                    tracing::debug!(target: "sop_physics::wall_contact",
+                        epoch=self.epoch, step=self.steps, ?source, ?owner, ?other, face, ?triangle,
+                        doorstep=step_handles.contains(&Some(other)),
+                        trunk=trunk_handles.contains(&Some(other)),
+                        bench=self.benches.iter().flat_map(|b| b.handles()).any(|h| h == other),
+                        speed, impulse=lambda, ?point, ?normal, "first lateral solver contact");
+                }
+                let snap=if let Some(trunks) = self.trunks.as_mut() {
+                    trunks.contact(
+                        (self.epoch, self.steps),
+                        other,
+                        point.to_array(),
+                        normal.to_array(),
+                        (normal * lambda).to_array(),
+                        speed,
+                        (-velocity.z).atan2(velocity.x),source,
+                    )
+                }else{None};
+                if let Some((give,first))=snap {
+                    if first {car.damage+=give*2.*impact_scale(car);car.knock_dent(point.x,-point.z,speed*give,None).map_err(|_|Error::Invalid)?;}
+                    if give==0.{continue;}
+                }
+                let vertical = snap.is_none() && normal.y.abs() > 0.7;
+                let mut hit = motion::Impact {
+                    speed:snap.map_or(speed,|(give,_)|speed*give),
+                    kind: if snap.is_some(){motion::ImpactKind::Post}else if vertical {
+                        motion::ImpactKind::Car
                     } else {
-                        (p.local_p2, p.data.solver_dp2)
-                    };
-                    let point = self.backend.world.colliders[collider]
-                        .position()
-                        .transform_point(local);
-                    let speed = (velocity + omega.cross(lever)).dot(normal).max(0.);
-                    // Report just the first loaded lateral contact per controlled
-                    // chassis and solve. A cooked collider may combine several
-                    // Source layers, so retain the actual triangle in map space.
-                    if observe && normal.y.abs() <= 0.7 {
-                        observe = false;
-                        let owner = self.chunks.iter().find_map(|chunk| {
-                            let slot = chunk.colliders.iter().position(|h| *h == other)?;
-                            Some((chunk.ticket, slot))
+                        motion::ImpactKind::Wall
+                    },
+                    x: point.x,
+                    y: -point.z,
+                    mass: car.mass(),
+                };
+                let slot = if vertical { &mut landing } else { &mut wall };
+                if hit.speed > if vertical { 0.8 } else { 1.2 }
+                    && slot.is_none_or(|old| hit.speed > old.speed)
+                {
+                    if !vertical && self.backend.world.colliders[other].user_data == super::fences::TAG {
+                        let state = self.chunks.iter()
+                            .find(|c| c.fence_handle == Some(other))
+                            .and_then(|c| c.world.fence_sections.get())
+                            .ok_or(Error::ForeignSource)?;
+                        hit.kind = super::fences::standing_material(state, face as usize)?;
+                    }
+                    if car.two_wheel().is_some()
+                        && tracing::enabled!(target: "sop_physics::cycle_contact", tracing::Level::DEBUG)
+                    {
+                        let chunk = self.chunks.iter().find_map(|c| {
+                            let index = c.colliders.iter().position(|h| *h == other)?;
+                            Some((c.ticket.tile, index))
                         });
-                        let face = if first { m.subshape2 } else { m.subshape1 };
-                        let shape = &self.backend.world.colliders[other];
-                        let triangle = shape.shape().as_trimesh().and_then(|mesh| {
-                            let indices = mesh.indices().get(face as usize)?;
-                            Some(indices.map(|i| {
-                                let v = shape.position().transform_point(mesh.vertices()[i as usize]);
-                                [v.x, -v.z, v.y]
-                            }))
-                        });
-                        tracing::debug!(target: "sop_physics::wall_contact",
-                            epoch=self.epoch, step=self.steps, ?source, ?owner, ?other, face, ?triangle,
+                        tracing::debug!(target: "sop_physics::cycle_contact",
+                            epoch=self.epoch, step=self.steps, ?source, ?chunk,
                             doorstep=step_handles.contains(&Some(other)),
                             trunk=trunk_handles.contains(&Some(other)),
                             bench=self.benches.iter().flat_map(|b| b.handles()).any(|h| h == other),
-                            speed, impulse=p.data.impulse, ?point, ?normal, "first lateral solver contact");
+                            vertical, speed, impulse=lambda, ?point, ?normal,
+                            "cycle solver contact candidate");
                     }
-                    let snap=if let Some(trunks) = self.trunks.as_mut() {
-                        trunks.contact(
-                            (self.epoch, self.steps),
-                            other,
-                            point.to_array(),
-                            normal.to_array(),
-                            (normal * p.data.impulse).to_array(),
-                            speed,
-                            (-velocity.z).atan2(velocity.x),source,
-                        )
-                    }else{None};
-                    if let Some((give,first))=snap {
-                        if first {car.damage+=give*2.*impact_scale(car);car.knock_dent(point.x,-point.z,speed*give,None).map_err(|_|Error::Invalid)?;}
-                        if give==0.{continue;}
-                    }
-                    let vertical = snap.is_none() && normal.y.abs() > 0.7;
-                    let mut hit = motion::Impact {
-                        speed:snap.map_or(speed,|(give,_)|speed*give),
-                        kind: if snap.is_some(){motion::ImpactKind::Post}else if vertical {
-                            motion::ImpactKind::Car
-                        } else {
-                            motion::ImpactKind::Wall
-                        },
-                        x: point.x,
-                        y: -point.z,
-                        mass: car.mass(),
-                    };
-                    let slot = if vertical { &mut landing } else { &mut wall };
-                    if hit.speed > if vertical { 0.8 } else { 1.2 }
-                        && slot.is_none_or(|old| hit.speed > old.speed)
-                    {
-                        if !vertical && self.backend.world.colliders[other].user_data == super::fences::TAG {
-                            let state = self.chunks.iter()
-                                .find(|c| c.fence_handle == Some(other))
-                                .and_then(|c| c.world.fence_sections.get())
-                                .ok_or(Error::ForeignSource)?;
-                            let face = if first { m.subshape2 } else { m.subshape1 };
-                            hit.kind = super::fences::standing_material(state, face as usize)?;
-                        }
-                        if car.two_wheel().is_some()
-                            && tracing::enabled!(target: "sop_physics::cycle_contact", tracing::Level::DEBUG)
-                        {
-                            let chunk = self.chunks.iter().find_map(|c| {
-                                let index = c.colliders.iter().position(|h| *h == other)?;
-                                Some((c.ticket.tile, index))
-                            });
-                            tracing::debug!(target: "sop_physics::cycle_contact",
-                                epoch=self.epoch, step=self.steps, ?source, ?chunk,
-                                doorstep=step_handles.contains(&Some(other)),
-                                trunk=trunk_handles.contains(&Some(other)),
-                                bench=self.benches.iter().flat_map(|b| b.handles()).any(|h| h == other),
-                                vertical, speed, impulse=p.data.impulse, ?point, ?normal,
-                                "cycle solver contact candidate");
-                        }
-                        *slot = Some(hit);
-                    }
+                    *slot = Some(hit);
                 }
             }
         }
         Ok((wall,landing))
     }
+    /// Actual halfway pose for the last accepted R2 tick. This is presentation
+    /// data only. It cannot certify readiness, commit an effect or advance time.
+    pub fn r2_midpoint(&self, epoch: u64, step: u64,
+        id: Option<sop_core::city_identity::CityActorId>) -> Option<[[f64;4];4]>
+    {
+        if self.fault || self.epoch != epoch || self.steps != step { return None; }
+        let r = self.r2.as_ref()?;
+        if r.last_step != Some(step) { return None; }
+        let body = match id {
+            None => r.hatch.as_ref()?.body(),
+            Some(id) => r.owned.as_ref().filter(|v| v.id == id)?.hatch.body(),
+        };
+        self.backend.midpoint(step, id, body)
+    }
+
     pub fn r2_contacts_stamp(&self) -> Result<(u64, u64), Error> {
         let r = self.r2.as_ref().ok_or(Error::ForeignSource)?;
         Ok((self.epoch,r.last_step.ok_or(Error::ForeignSource)?))
@@ -810,6 +795,7 @@ impl Scene {
                 return Err(Error::Limit);
             }
             let hatch=original.map(|(car,matrix)|Hatch::insert_at_scene_step(&mut self.backend,car,matrix,self.steps)).transpose()?;
+            self.backend.split = backend::substeps::enabled().then(backend::substeps::Split::new);
             self.r2 = Some(Box::new(R2 {
                 visit:None,
                 hatch,
@@ -1028,6 +1014,7 @@ impl Scene {
         }
         self.validate_r2_contact_budget(epoch)?;
         let before_step = self.steps;
+        let mut partial_solve = false;
         let mut r = self.r2.take().ok_or(Error::ForeignSource)?;
         let result = (|| {
             if let Some((car,_))=original.as_ref()&&car.burnt==Some(true)&&!u32::try_from(epoch).is_ok_and(|epoch|car.source_burn_matches(epoch,sop_core::fire::Key::Original)){return Err(Error::ForeignSource);}
@@ -1095,6 +1082,9 @@ impl Scene {
             }
             for p in ridden.iter().flatten(){r.npc_prop_effects.preflight(&p.vehicle.car,semantic_props,bound*2.)?;}
             if ridden.iter().flatten().count()>super::npc_prop_impacts::ACTORS{return Err(Error::Limit);}
+            // The input and full-tick support leases are sealed once. Actor
+            // proxies use velocities, including the corrected flight yaw.
+            self.backend.begin_r2_tick();
             r.proxies.before(&mut self.backend, input)?;
             let before=original.as_ref().map(|(car,_)|[car.x,car.y]);
             let peer_before = owned.as_ref().map(|(_, c, _)| [c.x, c.y]);
@@ -1178,6 +1168,25 @@ impl Scene {
                 super::prop_impacts::Motion::sample(&self.backend,body)
                     .map(|motion|(body,motion,self.backend.world.bodies[body.body].translation()))
             }).transpose()?;
+            if self.backend.split.is_some() {
+                self.backend.step_with_sources(&self.chunks);
+                partial_solve = true;
+                self.backend.save_first_half(self.steps + 1, chassis.map(|b| b.body),
+                    r.owned.as_ref().map(|v| (v.id, v.hatch.body())))?;
+                // Only the continuous wheel controllers run again, using
+                // the new rays and the same controls. Imports, prop launches,
+                // external impulses, RNG and gameplay receipts remain single.
+                if let Some((car, ctl)) = original.as_ref() {
+                    r.hatch.as_mut().unwrap().update_with_sources(
+                        &mut self.backend, *ctl, tires.unwrap(), car, &self.chunks)?;
+                }
+                if let Some((_, car, ctl)) = owned.as_ref() {
+                    r.owned.as_mut().unwrap().hatch.update(
+                        &mut self.backend, *ctl, other_tires.unwrap(), car, &self.chunks)?;
+                }
+                r.riders.update_with_sources(&mut self.backend, ridden, road, &self.chunks)?;
+                r.contact_budget.admit_midpoint(&self.backend)?;
+            }
             self.backend.step_with_sources(&self.chunks);
             r.sweep.read(&self.backend,foot,&mut self.props,&props,&mut r.loose,self.steps+1)?;
             r.proxies.restore_frozen_sources(&mut self.backend)?;
@@ -1282,7 +1291,10 @@ impl Scene {
             r.prop_effects.finish();
             Ok((a, other))
         })();
-        if result.is_err() && self.steps != before_step {
+        // Outside a tick the public controller contract and cold scratch
+        // preparation always see the standard city timestep, even on failure.
+        if self.backend.split.is_some() { self.backend.world.integration_parameters.dt = DT; }
+        if result.is_err() && (partial_solve || self.steps != before_step) {
             self.fault = true;
         }
         self.r2 = Some(r);

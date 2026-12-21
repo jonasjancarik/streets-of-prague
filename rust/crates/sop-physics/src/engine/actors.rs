@@ -709,24 +709,18 @@ impl Proxies {
         let candidates=b.contact_candidates(collider);
         for slot in self.slots[..self.used_end].iter().flatten() {
             if !candidates.may_contain(slot.body.collider){continue;}
-            let Some(pair) = b
-                .world
-                .narrow_phase
-                .contact_pair(collider, slot.body.collider)
-            else {
-                continue;
-            };
-            let first = pair.collider1 == collider;
-            let mut impulse = Vector::ZERO;
-            let mut weighted_point = Vector::ZERO;
-            let mut weighted_velocity = Vector::ZERO;
-            let mut peer_velocity=Vector::ZERO;
-            let mut total = 0.;
-            let mut dominant = 0.;
-            let mut normal = Vector::ZERO;
-            let mut closing: f64 = 0.;
+            let pair = b.world.narrow_phase.contact_pair(collider, slot.body.collider);
+            if pair.is_none() && b.split.is_none() { continue; }
+            let first = pair.is_some_and(|p| p.collider1 == collider);
             let peer = &b.world.bodies[slot.body.body];
-            for manifold in pair.solver_manifolds() {
+            let incoming = if self.flight && slot.source.key == Key::Walker {
+                (Vector::from_array(slot.source.velocity), Vector::from_array(slot.source.angular_velocity))
+            } else { (peer.linvel(), peer.angvel()) };
+            let super::backend::substeps::Totals {
+                mut total, largest: mut dominant, mut closing, point: mut weighted_point,
+                mut impulse, mut normal, incoming: mut weighted_velocity, other_incoming: mut peer_velocity,
+            } = b.early_totals(collider, slot.body.collider, (before_velocity, before_omega), incoming);
+            for manifold in pair.map_or(&[][..], |p| p.solver_manifolds()) {
                 // Cuboid Hatch versus the preflighted primitive peer: no
                 // composite/subshape transforms or soft-surface materials.
                 let n = manifold.data.normal * if first { 1. } else { -1. };
@@ -753,11 +747,7 @@ impl Proxies {
                         .position()
                         .transform_point(local);
                     let hvel = before_velocity + before_omega.cross(dh);
-                    let pvel = if self.flight && slot.source.key==Key::Walker {
-                        // Flight keeps its solved velocity. Closing speed still
-                        // uses the incoming capsule, as for all other people.
-                        Vector::from_array(slot.source.velocity)+Vector::from_array(slot.source.angular_velocity).cross(dp)
-                    } else { peer.linvel() + peer.angvel().cross(dp) };
+                    let pvel = incoming.0 + incoming.1.cross(dp);
                     closing = closing.max((hvel - pvel).dot(n).max(0.));
                     weighted_point += point * lambda;
                     weighted_velocity += hvel * lambda;
@@ -956,7 +946,9 @@ mod tests {
             assert_eq!(primary.available(), 1024);
             input.clear();
             assert!(input.namespace.is_none());
-            assert!(std::mem::size_of::<Inputs>() <= 64);
+            // Match the R2 record invoice. The fixed driver settings live
+            // beside the original handle and counters, never in the actor bank.
+            assert!(std::mem::size_of::<Inputs>() <= 64 + std::mem::size_of::<sop_core::vehicle::DriverTune>());
             eprintln!("Refuse actual mixed primary union: Inputs={} heap={} unchangedActors={} proxies={} records={}",
                 std::mem::size_of::<Inputs>(), Inputs::heap_capacity_bytes(), CAPACITY, PROXY_CAPACITY,
                 super::super::Scene::r2_record_capacity_bytes(super::super::Limits::default()));

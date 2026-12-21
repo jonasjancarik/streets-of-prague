@@ -6,6 +6,7 @@ use rapier3d_f64::{
 };
 
 mod candidates;
+pub(super) mod substeps;
 pub(super) use candidates::{Bounds as FixingBounds,Candidates};
 
 pub(super) const DT: f64 = 1. / 60.;
@@ -33,6 +34,7 @@ pub(super) struct Backend {
     // Source Math.random for looseFurniture spin, independent of the
     // main.ts seeded stream (population, spill, debris, fire and missions).
     pub(super) spin_seed:u32,
+    pub(super) split: Option<Box<substeps::Split>>,
     solve_timing: bool,
     solve_count: u64,
     solve_ms: f64,
@@ -47,7 +49,7 @@ impl Backend {
     pub fn new() -> Self {
         let mut world = PhysicsWorld::new();
         world.integration_parameters.dt = DT;
-        Self { world,bicycle_shape:None,source_revision:0,spin_seed:0xa341_316c,solve_timing:false,solve_count:0,solve_ms:0. }
+        Self { world,bicycle_shape:None,source_revision:0,spin_seed:0xa341_316c,split:None,solve_timing:false,solve_count:0,solve_ms:0. }
     }
     pub(super) fn set_solve_timing(&mut self,enabled:bool){self.solve_timing=enabled;}
     pub(super) fn solve_timing(&self)->(bool,u64,f64){(self.solve_timing,self.solve_count,self.solve_ms)}

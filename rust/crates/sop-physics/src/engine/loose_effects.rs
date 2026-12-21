@@ -174,12 +174,18 @@ impl Effects {
     // order before consuming cooldowns or accumulating walking impulses.
     fn find_contacts(&mut self, b: &Backend, body: Body, props: &[Prop]) -> Result<(), Error> {
         self.contacts.clear();
-        for (pair, collider) in b.live_contacts(body.collider) {
-            let other = if pair.collider1 == body.collider {
-                pair.collider2
-            } else {
-                pair.collider1
-            };
+        let current = b.live_contacts(body.collider).map(|(pair, collider)| {
+            let other = if pair.collider1 == body.collider { pair.collider2 } else { pair.collider1 };
+            (other, collider)
+        });
+        let mut previous = None;
+        let early = b.early_contacts(body.collider).filter_map(|hit| {
+            if previous == Some(hit.other) { return None; }
+            previous = Some(hit.other);
+            if b.world.narrow_phase.contact_pair(body.collider, hit.other).is_some() { return None; }
+            Some((hit.other, b.world.colliders.get(hit.other)?))
+        });
+        for (other, collider) in current.chain(early) {
             let Some(parent) = collider.parent() else {
                 continue;
             };

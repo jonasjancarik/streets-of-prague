@@ -8,6 +8,16 @@ use sop_core::{
 };
 use sop_world::{AssetSource, tile_job::TileBytes};
 struct Files(std::path::PathBuf);
+impl Files {
+    fn ujezd() -> Self {
+        // Use the same complete sign bank and map survey as the native host tests.
+        Self(std::env::var_os("SOP_TEST_UJEZD_DATA").map(std::path::PathBuf::from).unwrap_or_else(|| {
+            std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public")
+            ).join("data/ujezd_now")
+        }))
+    }
+}
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
         Ok(std::fs::read(self.0.join(p))?)
@@ -59,9 +69,16 @@ fn real_home_moving_source_road_handoff_preserves_one_controller_and_retries(){
 }
 fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){real_home_four_wheel_pair_impl(class,variant,false);}
 fn real_home_four_wheel_pair_impl(class:FourWheelClass,variant:Option<&str>,import:bool){
-    let files = Files(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"),
-    );
+    real_home_pair_mode(class, variant, import, false);
+}
+
+#[test]
+fn rapier_substeps_real_home_pair_keeps_city_sequence_and_midpoint_ownership() {
+    real_home_pair_mode(FourWheelClass::Van, None, false, true);
+}
+
+fn real_home_pair_mode(class:FourWheelClass,variant:Option<&str>,import:bool,split:bool){
+    let files = Files::ujezd();
     let map = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &map, TileId(2, 1)))
@@ -192,6 +209,10 @@ fn real_home_four_wheel_pair_impl(class:FourWheelClass,variant:Option<&str>,impo
         }
         assert_eq!(scene.prepare_r2_trunks_pair(1,Some(&trees),&hatch,hm,&input,Some((&van.car,vm))).unwrap(),None);
         scene.prepare_r2(1, &hatch, hm, &input).unwrap();
+        if split && scene.steps() == 0 {
+            scene.backend.split = Some(backend::substeps::Split::new());
+            assert!(scene.r2_midpoint(1, 0, None).is_none());
+        }
         assert_eq!(scene.r2_next_sequence().unwrap(),scene.steps()+1,"the actual installed body now supplies the next solve sequence");
         assert!(!scene.cold_road_bodies_absent(1).unwrap(),"step zero cannot authorize replacement after actual body adoption");
         scene
@@ -286,6 +307,23 @@ fn real_home_four_wheel_pair_impl(class:FourWheelClass,variant:Option<&str>,impo
             )
             .unwrap();
         assert_eq!(scene.steps(), before + 1);
+        assert_eq!(scene.backend.world.integration_parameters.dt, DT);
+        if split {
+            let mid = scene.r2_midpoint(1, before+1, Some(id)).unwrap();
+            let original = scene.r2_midpoint(1, before+1, None).unwrap();
+            assert!(mid.iter().flatten().chain(original.iter().flatten()).all(|v|v.is_finite()));
+            assert_ne!(mid, original);
+            assert!(scene.r2_midpoint(2, before+1, Some(id)).is_none());
+            assert!(scene.r2_midpoint(1, before, Some(id)).is_none());
+            if before == 0 {
+                let end = scene.backend.world.bodies[handles.1].translation().z;
+                assert!(vm[3][2] > mid[3][2] && mid[3][2] > end);
+            }
+            assert!(scene.r2_contacts().filter(|c| c.already_solved && c.source.is_none()
+                && c.key == actors::Key::Car(Some(id))).count() <= 1);
+        } else if !backend::substeps::enabled() {
+            assert!(scene.r2_midpoint(1, before+1, None).is_none());
+        }
         assert_eq!(scene.r2_owned_id(), Some(id));
         assert!(ids.is_live(id));
         for c in [&hatch, &van.car] {
@@ -342,6 +380,7 @@ fn real_home_four_wheel_pair_impl(class:FourWheelClass,variant:Option<&str>,impo
     let storage=(hatch.x,hatch.y,hatch.external_motion);
     let steps=scene.steps();
     scene.retire_r2_car(1,None).unwrap();
+    assert!(scene.r2_midpoint(1, steps, None).is_none());
     assert!(scene.r2_body().is_none());
     assert!(!scene.backend.world.bodies.contains(original_handle));
     assert!(scene.retire_r2_car(1,None).is_err(),"Original retirement is once only");
@@ -391,9 +430,7 @@ fn real_home_bike_and_original_share_one_step_lease_and_two_actual_wheels(){owne
 #[test]
 fn real_home_moto_and_original_share_one_step_lease_and_two_actual_wheels(){owned_two_wheel_home(sop_core::two_wheel::Kind::Moto);}
 fn owned_two_wheel_home(kind:sop_core::two_wheel::Kind) {
-    let files = Files(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"),
-    );
+    let files = Files::ujezd();
     let map = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &map, TileId(2, 1)))
@@ -758,7 +795,7 @@ fn tram_shove_reads_back_loose_bicycle_in_the_same_step() {
     );
 }
 fn ridden_home_scene()->(Scene,sop_world::tile_job::PreparedTile,Ticket){
-    let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let files=Files::ujezd();
     let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile=ready(TileBytes::fetch(&files,&map,TileId(2,1))).unwrap().with_standing_request(sop_world::standing_trees::Request::Requested).build_r1(map.clone(),Some(context),None,||false).unwrap();
@@ -885,7 +922,10 @@ fn actual_sedan_mature_trunk_uses_same_world_scan_and_one_source_wall_notice(){s
 #[test]
 fn actual_sedan_landing_reaches_full_id_batch_once(){sedan_intrinsic_on_actual_world(true);}
 fn sedan_intrinsic_on_actual_world(drop:bool){
-    let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if drop{"../../../public/data/ujezd_now"}else{"../../../public/data/praha_now"}));
+    let files = if drop { Files::ujezd() } else {
+        Files(std::env::var_os("SOP_PRAGUE_DATA").map(std::path::PathBuf::from).unwrap_or_else(||
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")))
+    };
     let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let world_tile=if drop{TileId(2,1)}else{TileId(52,61)};
@@ -934,9 +974,7 @@ fn sedan_intrinsic_on_actual_world(drop:bool){
 #[test]
 fn actual_police_source_handoff_keeps_3d_motion_one_body_contacts_and_safe_return() {
     use sop_core::{network::DriveGraph, play::native_car, traffic::PoliceConstructor};
-    let files = Files(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"),
-    );
+    let files = Files::ujezd();
     let map = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &map, TileId(2, 1)))
@@ -1247,7 +1285,7 @@ fn actual_police_source_handoff_keeps_3d_motion_one_body_contacts_and_safe_retur
 
 #[test]
 fn actual_home_sealed_placement_keeps_pending_receipt_and_swept_peers(){
- let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+ let files=Files::ujezd();
  let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
  let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
  let tile=ready(TileBytes::fetch(&files,&map,TileId(2,1))).unwrap().build_r1(map.clone(),Some(context),None,||false).unwrap();
@@ -1387,8 +1425,7 @@ fn real_home_parked_handback(scene:&mut Scene,tile:&sop_world::tile_job::Prepare
 #[test]
 fn actual_parked_source_retirement_refresh_keeps_survivor_support(){
     use sop_core::traffic::ParkedCar;
-    let root=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
-    let files=Files(root.join("data/ujezd_now"));
+    let files=Files::ujezd();
     let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let old_id=TileId(2,1);let new_id=TileId(3,1);

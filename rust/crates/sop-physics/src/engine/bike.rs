@@ -280,6 +280,7 @@ impl Bike {
         source_tip: Option<i8>,
         chunks:&[super::Chunk],
     ) -> Result<(), Error> {
+        let dt = backend.world.integration_parameters.dt;
         if source_tip.is_some_and(|s| s != -1 && s != 1) {
             return Err(Error::Invalid);
         }
@@ -318,12 +319,12 @@ impl Bike {
             .atan()
             .min(((geometry.front - geometry.rear) * 9.81 * ride.lean.tan() / (speed * speed + 1.)).atan());
         let wanted = ctl.steer.clamp(-1., 1.) * max_steer;
-        self.steer += (wanted - self.steer) * (1. - (-ride.rate * tune.response * 3. * FIXED_DT).exp());
+        self.steer += (wanted - self.steer) * (1. - (-ride.rate * tune.response * 3. * dt).exp());
         let input = ctl.throttle.clamp(-1., 1.);
         // Source twoWheel.ts lever timing and RIDE limits at default tuning.
         // Rapier alone resolves the requested impulses at the two ray contacts.
         let braking = input < 0. && speed > 0.3;
-        let squeeze = (self.squeeze + if braking { FIXED_DT } else { -2. * FIXED_DT } / 0.3)
+        let squeeze = (self.squeeze + if braking { dt } else { -2. * dt } / 0.3)
             .clamp(0., 1.);
         let mu = ride.mu * tune.grip * tires.multiplier;
         let lateral = (speed * omega.y).abs() / 9.81;
@@ -343,7 +344,7 @@ impl Bike {
         // Source twoWheel.ts at stock tuning. A rider walks either machine
         // backwards. The speed gap limits the request, never the body velocity.
         let drive = if backing {
-            -((speed + 1.2) / FIXED_DT).clamp(0., 1.5)
+            -((speed + 1.2) / dt).clamp(0., 1.5)
         } else if bike {
             (250. * tune.accel * gas / (spec.mass * speed.abs().max(1.))).min(spec.accel).min(room)
         } else {
@@ -361,7 +362,7 @@ impl Bike {
         // Rapier ignores a wheel's brake when its engine force is nonzero.
         // Consume resistance once, first against forward thrust and then as
         // rolling friction on both wheels when coasting.
-        let opposed = drive.max(0.).min(resistance).min(speed.max(0.) / FIXED_DT);
+        let opposed = drive.max(0.).min(resistance).min(speed.max(0.) / dt);
         let engine = (drive - opposed) * spec.mass;
         let mut over = ctl.cap.map_or(0., |v| (speed - v).max(0.));
         if bike && riding {
@@ -382,8 +383,8 @@ impl Bike {
             steering: [self.steer, 0., 0., 0.],
             engine_force: [0., engine, 0., 0.],
             brake: [
-                (stopping * spec.mass * 0.6 + rolling * 0.5) * FIXED_DT,
-                ((stopping * 0.4 + back) * spec.mass + rolling * 0.5) * FIXED_DT,
+                (stopping * spec.mass * 0.6 + rolling * 0.5) * dt,
+                ((stopping * 0.4 + back) * spec.mass + rolling * 0.5) * dt,
                 0.,
                 0.,
             ],
@@ -392,10 +393,10 @@ impl Bike {
         let bounds=self.vehicle.source_ray_bounds(&backend.world);
         let hooks=super::bridge_opening::Hooks{chunks};
         self.vehicle
-            .update_before_step_filtered(&mut backend.world, FIXED_DT, &command,&|h,c|hooks.wheel(origin,bounds,h,c))
+            .update_before_step_filtered(&mut backend.world, dt, &command,&|h,c|hooks.wheel(origin,bounds,h,c))
             .map_err(|_| Error::Backend)?;
         self.pedaling = bike && riding && thrust > 0.02;
-        self.landing = None;
+        if !backend.second_half() { self.landing = None; }
         let wheels = self.vehicle.controller().wheels();
         self.squeeze = squeeze;
         self.skid = [
@@ -467,7 +468,7 @@ impl Bike {
             let torque = (inertia * (w * w * (self.roll_target - roll) - 2. * w * rate)
                 - gravity * roll.sin())
             .clamp(-2. * gravity, 2. * gravity);
-            self.roll_impulse = torque * FIXED_DT;
+            self.roll_impulse = torque * dt;
             backend.world.bodies[self.body()]
                 .apply_torque_impulse(f * self.roll_impulse, self.roll_impulse.abs() > 1e-8);
         }

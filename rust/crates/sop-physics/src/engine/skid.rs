@@ -1,6 +1,6 @@
 //! Source physical.rs sliding intensity evaluated from the accepted R2 rays.
 //! This is read-only presentation data. No second tire solve or body writes.
-use super::{Drive, FIXED_DT, Hatch, Vector};
+use super::{Drive, Hatch, Vector};
 use sop_core::damage::WheelDamage;
 
 pub(super) struct Inputs {
@@ -17,9 +17,9 @@ pub(super) struct Inputs {
     pub road: f64,
 }
 impl Hatch {
-    pub(super) fn sample_skid(&mut self, input: Inputs, damage: [WheelDamage; 4]) {
+    pub(super) fn sample_skid(&mut self, input: Inputs, damage: [WheelDamage; 4], dt: f64) {
         self.rear_lock +=
-            (f64::from(input.handbrake) - self.rear_lock) * (1. - (-14. * FIXED_DT).exp());
+            (f64::from(input.handbrake) - self.rear_lock) * (1. - (-14. * dt).exp());
         let tall = ((self.spec.height - 1.45) / 0.85).clamp(0., 1.);
         let front_share = match self.spec.drive {
             Drive::Fwd => 0.6,
@@ -75,7 +75,7 @@ impl Hatch {
                 + input.engine * driven * 0.5;
             let stop = resist
                 .min(0.97 * most)
-                .min(along.abs() * self.mass / 4. / FIXED_DT);
+                .min(along.abs() * self.mass / 4. / dt);
             let u = (drive - along.signum() * stop) / most;
             let shape = if front { 1.45 } else { 1.2 };
             let stiff = (std::f64::consts::PI / (2. * shape)).tan();

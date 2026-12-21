@@ -174,6 +174,15 @@ pub(super) fn prop_landing(backend:&Backend,prop:&Prop,motion:super::prop_impact
     let mut impulse = Vector::ZERO;
     let mut normal = Vector::ZERO;
     let mut speed = 0f64;
+    for hit in backend.early_contacts(prop.body.collider) {
+        if hit.normal.y >= -0.25 || backend.world.colliders.get(hit.other)
+            .is_none_or(|other| other.parent().is_some()) { continue; }
+        point += hit.point * hit.impulse;
+        total += hit.impulse;
+        impulse -= hit.normal * hit.impulse;
+        let closing = (v + w.cross(hit.lever)).dot(hit.normal).max(0.);
+        if closing > speed { speed = closing; normal = hit.normal; }
+    }
     for (pair, other) in backend.live_contacts(prop.body.collider) {
         let first = pair.collider1 == prop.body.collider;
         if other.parent().is_some() {

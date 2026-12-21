@@ -331,7 +331,8 @@ impl Scene {
             return None;
         }
         let world=&self.backend.world;
-        if !world.contact_pairs_with(body.collider).any(|p|p.solver_manifolds().iter().any(|m|
+        if self.backend.early_contacts(body.collider).next().is_none()
+            && !world.contact_pairs_with(body.collider).any(|p|p.solver_manifolds().iter().any(|m|
             m.points.iter().any(|p|p.data.impulse.is_finite() && p.data.impulse>0.))) {return None;}
         let rb=&world.bodies[body.body];
         (rb.is_dynamic()&&rb.translation().is_finite()&&rb.linvel().is_finite())

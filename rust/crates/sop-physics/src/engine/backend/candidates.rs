@@ -57,6 +57,9 @@ impl Backend {
             };
             bits |= Candidates::bit(other);
         }
+        for hit in self.early_contacts(collider) {
+            bits |= Candidates::bit(hit.other);
+        }
         Candidates(bits)
     }
 }

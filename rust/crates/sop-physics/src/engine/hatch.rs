@@ -372,6 +372,7 @@ impl Hatch {
         source:&Car,
         chunks:&[super::Chunk],
     ) -> Result<(), Error> {
+        let dt = backend.world.integration_parameters.dt;
         Self::validate_controls(controls)?;
         backend.world.colliders[self.collider()].user_data=super::bridge_opening::source_origin_tag(self.reference_up);
         let damage=super::wheel_damage::Cache::preview(self.wheel_damage,source)?;
@@ -415,18 +416,21 @@ impl Hatch {
         spec.vmax *= tune.vmax;
         let wb = self.axles.front - self.axles.rear;
         self.steer = sop_core::physical::steering_step(
-            spec, wb, [signed_forward, lateral], ctl.steer, self.steer, FIXED_DT,
+            spec, wb, [signed_forward, lateral], ctl.steer, self.steer, dt,
         );
         let input = ctl.throttle.clamp(-1., 1.);
         let direction = input.signum();
-        if input != 0. && direction != self.gear && abs < 0.25 && !ctl.handbrake {
-            self.reverse_wait += FIXED_DT;
-            if self.reverse_wait >= 0.2 {
-                self.gear = direction;
-                self.pedal = 0.;
+        // Gear selection is a city-tick decision, even with two wheel solves.
+        if !backend.second_half() {
+            if input != 0. && direction != self.gear && abs < 0.25 && !ctl.handbrake {
+                self.reverse_wait += FIXED_DT;
+                if self.reverse_wait >= 0.2 {
+                    self.gear = direction;
+                    self.pedal = 0.;
+                }
+            } else {
+                self.reverse_wait = 0.;
             }
-        } else {
-            self.reverse_wait = 0.;
         }
         let brake = if input != 0. && (direction != self.gear || input * speed < -0.25) {
             input.abs()
@@ -444,7 +448,7 @@ impl Hatch {
                 }
         };
         self.pedal +=
-            (gas - self.pedal) * (1. - (-(if gas != 0. { 9. } else { 22. }) * FIXED_DT).exp());
+            (gas - self.pedal) * (1. - (-(if gas != 0. { 9. } else { 22. }) * dt).exp());
         let reverse = self.gear < 0.;
         let max = if reverse {
             (spec.vmax * spec.reverse).min(10.)
@@ -499,20 +503,20 @@ impl Hatch {
                     } else {
                         0.
                     })
-                    * FIXED_DT
+                    * dt
             }),
         };
         let origin=self.source_reference(backend).to_array();
         let bounds=self.vehicle.source_ray_bounds(&backend.world);
         let hooks=super::bridge_opening::Hooks{chunks};
         self.vehicle
-            .update_before_step_filtered(&mut backend.world, FIXED_DT, &command,&|h,c|hooks.wheel(origin,bounds,h,c))
+            .update_before_step_filtered(&mut backend.world, dt, &command,&|h,c|hooks.wheel(origin,bounds,h,c))
             .map_err(|_| Error::Backend)?;
         super::wheel_damage::scrub(&mut self.vehicle,&mut backend.world,damage.wheels,self.mass,if self.spec.drive==Drive::Fwd{0.6}else if self.spec.drive==Drive::Rwd{0.51}else{0.55})?;
         self.sample_skid(skid::Inputs{velocity,omega,com,speed:abs,brake,handbrake:ctl.handbrake,
-            pull,braking,engine,driven_front:front,road:tires.multiplier},damage.wheels);
+            pull,braking,engine,driven_front:front,road:tires.multiplier},damage.wheels,dt);
         self.wheel_damage=Some(damage);
-        self.landing = None;
+        if !backend.second_half() { self.landing = None; }
         let wheels = self.vehicle.controller().wheels();
         let ground = wheels.iter().any(|w| w.raycast_info().is_in_contact);
         if !self.had_ground && ground {
