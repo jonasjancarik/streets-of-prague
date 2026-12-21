@@ -1437,6 +1437,9 @@ impl Streaming {
                     worker_pool::journey_source(player, centre, index.tile, radius,
                             cold_neighbor || opening_support || (startup && local_page),
                         (local && game.driving).then_some([game.car.vx, game.car.vy]))
+                    || cold_neighbor && worker_pool::departure_source(
+                        player, centre, index.tile, radius,
+                        if game.driving { game.car.h } else { game.walker.h })
                     // Placement requests precede the wider startup cohort.
                     // Keep the live view and cap speculative collision work
                     // at the smaller of the placement and accepted view radii.
@@ -1446,7 +1449,13 @@ impl Streaming {
                     if worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget()) {
                         return true;
                     }
-                    prepaid_capture = donor.is_none() && !constructor && external == 0
+                    // A separately paid projection cannot consume this tile's
+                    // capture allowance. Retain the single world, job-window
+                    // and follow-up worker guarantees under the small budget.
+                    let projection_only = external == 1
+                        && self.tram_rails.pending_jobs() + self.tram_bed.pending_jobs()
+                            + self.shades.pending_jobs() + self.water.pending_jobs() == 1;
+                    prepaid_capture = donor.is_none() && !constructor && (external == 0 || projection_only)
                         && reserved == 1 && retry_reserved == 0 && self.physics_jobs.is_empty()
                         && local_page
                         && worker_pool::prepaid_capture(&self.cache, permit, *budget);

@@ -87,6 +87,18 @@ pub(crate) fn journey_source(
     near_source(ahead, centre, side, ring)
 }
 
+/// Private parking neighbours can become live pages long before the player
+/// needs their colliders. Extend the existing ring only in the departure
+/// direction, without requesting another page or increasing the worker loan.
+pub(super) fn departure_source(
+    player: [f64; 2], centre: [f64; 2], side: f64, radius: f64, heading: f64,
+) -> bool {
+    let (sin, cos) = heading.sin_cos();
+    let lead = side.min(radius);
+    let next = [player[0] + cos * lead, player[1] + sin * lead];
+    journey_source(next, centre, side, radius, true, None)
+}
+
 /// Upgrade only full loans after normal one/two-job admission. Leave the
 /// publication and required-job reserves intact even with both jobs live.
 /// A short funded retry must keep its own measured recipe.
@@ -1258,6 +1270,13 @@ mod tests {
         assert!(start(centre(59., 65.), true));
         assert!(!start(centre(59., 65.), false));
         assert!(!start(centre(59., 66.), true));
+        // A reused parking donor needed a 1 s replacement at step 3540.
+        let ahead = |tile, heading| departure_source([-2253.31, 2457.33], tile, 250., 400., heading);
+        assert!(!start(centre(63., 64.), true));
+        assert!(ahead(centre(63., 64.), 1.36612));
+        assert!(!ahead(centre(63., 64.), 1.36612 + std::f64::consts::PI));
+        assert!(!ahead(centre(64., 64.), 1.36612));
+        assert!(!ahead(centre(63., 64.), f64::NAN));
         let moving = |v| journey_source([-2161.76, 2694.69], centre(60., 66.), 250., 400., false, Some(v));
         assert!(moving([7.07, 15.375]));
         for v in [[0., 0.], [0., 1.], [0., -20.], [20., 0.], [f64::NAN, 1.]] {
