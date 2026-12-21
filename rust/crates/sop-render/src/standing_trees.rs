@@ -1,5 +1,5 @@
 //! Retained actual Source standing tree pages; placement and NativeKnown cells
-//! are immutable World outputs. This does not install tree rigid bodies/shadows.
+//! are immutable World outputs. Physics remains with the World owner.
 crate::antialiasing::visit::fields!(Ready; pipeline,root_pipeline,soil_pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 pub mod assets;
@@ -9,7 +9,8 @@ mod car_outline;
 pub use car_outline::CarOutline;
 const FRAME_BYTES:usize=std::mem::size_of::<[f32;32]>();
 mod fine_leaves;
-pub const LOOK_CPU_BYTES:usize=std::mem::size_of::<(wgpu::Buffer,wgpu::Buffer,std::sync::Mutex<Option<(roots::Mesh,sop_world::streaming::TemporaryCpu)>>,std::sync::Mutex<[u32;2]>,[crate::antialiasing::Pipeline;2])>()+std::mem::size_of::<CarOutline>()+std::mem::size_of::<(std::sync::Arc<sop_world::models::standing_trees::wood::PreparedWood>,wgpu::Buffer,wgpu::Buffer)>()+fine_leaves::CPU_BYTES + std::mem::size_of::<(Input,Status,bool,std::sync::Mutex<[bool;2]>)>();
+pub const LOOK_CPU_BYTES:usize=std::mem::size_of::<(wgpu::Buffer,wgpu::Buffer,std::sync::Mutex<Option<(roots::Mesh,sop_world::streaming::TemporaryCpu)>>,std::sync::Mutex<[u32;2]>,[crate::antialiasing::Pipeline;2])>()+std::mem::size_of::<CarOutline>()+std::mem::size_of::<(std::sync::Arc<sop_world::models::standing_trees::wood::PreparedWood>,wgpu::Buffer,wgpu::Buffer)>()+fine_leaves::CPU_BYTES + std::mem::size_of::<(Input,Status,bool,std::sync::Mutex<[bool;2]>)>()
+    + visibility::CPU_BYTES;
 /// Complete immutable model, images and pose bank, unchanged by the leaf chip.
 use sop_world::street_vegetation::roots;
 pub const GPU_RETAINED_BYTES:u64=roots::BYTES as u64+assets::GPU_BYTES+900984+sop_world::models::standing_trees::wood::GPU_BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
@@ -62,6 +63,7 @@ pub(crate) struct Ready {
     uniform: wgpu::Buffer,
     _textures: [wgpu::Texture; 2],
     frame: frame::Frame,
+    blocks: visibility::Blocks,
     upload: std::sync::Mutex<[bool;2]>,
 }
 impl Ready {
@@ -88,20 +90,29 @@ impl Ready {
         stats: &mut crate::diagnostics::DrawStats,
         main: crate::source_scene::MainView<'_>,
     ) {
-        self.draw_mode_with(pass, stats, false, None, Some(main));
+        self.draw_mode_with(pass, stats, None, None, Some(main));
     }
     pub(crate) fn draw<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
-        self.draw_mode(pass,stats,false);
+        self.draw_mode_with(pass, stats, None, None, None);
     }
-    pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats){let before=stats.standing_tree_draws;self.draw_mode(pass,stats,true);stats.sun_shadow_vegetation_draws+=stats.standing_tree_draws-before;}
-    fn draw_mode<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,shadow:bool){self.draw_mode_with(pass,stats,shadow,None,None);}
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        stats: &mut crate::diagnostics::DrawStats,
+        projection: &[[f32; 4]; 4],
+    ) {
+        let before = stats.standing_tree_draws;
+        self.draw_mode_with(pass, stats, Some(projection), None, None);
+        stats.sun_shadow_vegetation_draws += stats.standing_tree_draws - before;
+    }
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) fn draw_probe<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,pipeline:&'a wgpu::RenderPipeline){self.draw_mode_with(pass,stats,false,Some(pipeline),None);}
-    fn draw_mode_with<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,shadow:bool,probe:Option<&'a wgpu::RenderPipeline>,main:Option<crate::source_scene::MainView<'_>>){
+    pub(crate) fn draw_probe<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,pipeline:&'a wgpu::RenderPipeline){self.draw_mode_with(pass,stats,None,Some(pipeline),None);}
+    fn draw_mode_with<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,sun:Option<&[[f32;4];4]>,probe:Option<&'a wgpu::RenderPipeline>,main:Option<crate::source_scene::MainView<'_>>){
+        let shadow = sun.is_some();
         if !shadow && probe.is_none() {
             let [solid,total]=*self.root_counts.lock().unwrap();
             if total>0 {
@@ -115,6 +126,7 @@ impl Ready {
                     stats.standing_tree_draws+=1;
                 }
                 stats.triangles+=u64::from(total/3);
+                stats.standing_tree_triangles += u64::from(total / 3);
             }
         }
         if self.frame.status.packed == 0 {
@@ -151,14 +163,26 @@ impl Ready {
                 pass.draw_indexed(first..first + count, 0, range);
                 stats.standing_tree_draws += 1;
             };
-            if let Some(view) = main && self.frame.status.detail && part.kind < 4 {
-                visibility::draw_ranges(&self.frame.packed, instances.clone(), part.bounds, view.matrix, |b| view.hidden(b), draw);
+            if let Some(matrix) = sun.or_else(|| main.map(|v| v.matrix))
+                && !matches!(part.kind, 4 | 5)
+            {
+                // Street sweep results are valid only in the main view.
+                // In particular a tree behind the eye can cast into view.
+                let sweep = main.filter(|_| self.frame.status.detail && part.kind < 4);
+                visibility::draw_ranges(
+                    &self.blocks, &self.frame.packed, instances.clone(), part.bounds, matrix,
+                    |b| sweep.is_some_and(|view| view.hidden(b)), draw,
+                );
             } else {
                 draw(instances.clone());
             }
             let omitted = u64::from(instances.end - instances.start) - submitted;
             stats.standing_tree_culled_pictures += omitted;
             stats.standing_tree_culled_triangles += u64::from(count) * omitted / 3;
+            stats.standing_tree_triangles += u64::from(count) * submitted / 3;
+            if shadow {
+                stats.sun_shadow_tree_instances += submitted;
+            }
             stats.triangles += u64::from(count) * submitted / 3;
         }
         stats.standing_tree_instances += self.frame.status.trees as u64;
@@ -464,6 +488,7 @@ impl crate::Renderer {
             uniform,
             _textures: [leaves, bark],
             frame: frame::Frame::new()?,
+            blocks: visibility::Blocks::new()?,
             upload: std::sync::Mutex::new([false;2]),
         });
         Ok(())
@@ -487,6 +512,9 @@ impl crate::Renderer {
                 return Err(e);
             }
         };
+        if changed {
+            ready.blocks.rebuild(&ready.frame.packed, &ready.source);
+        }
         let dirty=ready.upload.get_mut().unwrap();
         dirty[0]=true;dirty[1]|=changed;
         Ok(ready.frame.status)
@@ -542,7 +570,7 @@ impl crate::Renderer {
     pub fn standing_tree_bytes(&self) -> (usize, u64) {
         self.standing_trees.as_ref().map_or((0, 0), |r| {
             (
-                r.frame.cpu_bytes(),
+                r.frame.cpu_bytes() + visibility::CPU_BYTES,
                 r._textures.iter().map(crate::texture_resolution::rgba_texture_bytes).sum::<u64>()
                     + roots::BYTES as u64 + (r.source.vertices().len() * 108
                         + r.source.indices().len() * 4

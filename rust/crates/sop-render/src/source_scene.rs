@@ -3265,7 +3265,7 @@ impl Renderer {
   if packet.standing_signs&&let Some(signs)=&self.road_signs{signs.draw(&mut pass,&maps.camera_bind,&shared.shadow_bind,1,true,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if packet.charles_arches{self.charles_arches.as_ref().context("Charles sun caster owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let Some(trees)=&self.standing_trees{trees.draw_sun_shadow(&mut pass,&mut d);}
+  if let Some(trees)=&self.standing_trees{trees.draw_sun_shadow(&mut pass,&mut d,&input.caster.view_projection);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let (Some(cars),Some(pipeline))=(&self.city_cars,&source.shadow_traffic){cars.draw_secondary(&mut pass,pipeline,&mut d,input.uniform.matrix);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
@@ -3325,6 +3325,10 @@ impl Renderer {
   }
   {let mut counts=maps.counts.lock().unwrap();counts[0]=counts[0].saturating_add(1);counts[1]=d.sun_shadow_world_draws+d.sun_shadow_close_draws+d.sun_shadow_landmark_draws+d.world_draws;counts[2]=d.actor_draws;counts[3]=d.sun_shadow_vegetation_draws;counts[4]=d.umbrella_instances;}
   stats.sun_shadow_flat_equipment_draws = d.sun_shadow_flat_equipment_draws;
+  stats.sun_shadow_tree_instances = d.sun_shadow_tree_instances;
+  stats.sun_shadow_tree_triangles = d.standing_tree_triangles;
+  stats.sun_shadow_tree_culled_instances = d.standing_tree_culled_pictures;
+  stats.sun_shadow_tree_culled_triangles = d.standing_tree_culled_triangles;
   stats.sun_shadow_stream_reuses=d.sun_shadow_stream_reuses;
   stats.sun_shadow_passes=1;stats.sun_shadow_world_draws=d.sun_shadow_world_draws;stats.sun_shadow_close_draws=d.sun_shadow_close_draws;stats.sun_shadow_landmark_draws=d.sun_shadow_landmark_draws;stats.sun_shadow_actor_draws=d.actor_draws;stats.sun_shadow_vegetation_draws=d.sun_shadow_vegetation_draws;stats.sun_shadow_triangles=d.sun_shadow_triangles+d.triangles;
   Ok(())

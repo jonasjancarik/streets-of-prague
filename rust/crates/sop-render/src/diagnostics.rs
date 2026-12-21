@@ -100,6 +100,12 @@ pub struct DrawStats {
     pub hedge_leaf_draws:u64,
     pub land_use_base_draws:u64,
     pub standing_tree_draws:u64,
+    pub standing_tree_triangles: u64,
+    /// Only shadow-eligible instance rows, counted on actual map refreshes.
+    pub sun_shadow_tree_instances: u64,
+    pub sun_shadow_tree_triangles: u64,
+    pub sun_shadow_tree_culled_instances: u64,
+    pub sun_shadow_tree_culled_triangles: u64,
     pub standing_tree_instances:u64,
     pub standing_tree_pictures:u64,
     pub standing_tree_culled_pictures:u64,

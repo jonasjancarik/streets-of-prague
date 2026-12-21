@@ -1,17 +1,16 @@
-//! Conservative main-camera rejection for the base crown meshes in
-//! standing_trees.wgsl. All instance and geometry banks stay in Source order.
+//! Conservative tree rejection in each camera's own clip space.
+//! All instance and geometry banks stay in Source order.
 use super::frame::Packed;
 use std::ops::Range;
 
 type Bounds = [[f32; 3]; 2];
 
-/// Kinds 0..3 have no wind or flutter. Bare foliage can shrink to the
-/// centre, outlines only scale X/Z, and litter and trunk feet use the stem.
-/// The fitted base never drops below -stem, so this also bounds the maximum
-/// stretch below .2. Transform the whole box, including actual fallen poses.
+/// Bound the deformations in standing_trees.wgsl before applying the full
+/// matrix, including actual fallen poses. Keep the unproven fitted street
+/// wood and anchored sprays (4/5) in every view.
 fn crown(tree: &Packed, shape: Bounds) -> Option<Bounds> {
     let m = &tree.matrix;
-    if tree.kind[0] >= 4
+    if !matches!(tree.kind[0], 0..=3 | 6..=9)
         || !tree.color_year[3].is_finite()
         || !m.iter().all(|v| v.is_finite())
         || m[3] != 0.
@@ -35,17 +34,59 @@ fn crown(tree: &Packed, shape: Bounds) -> Option<Bounds> {
     // outline() linearly blends adjacent sectors. Pad for angle and
     // interpolation roundoff, then add half a metre in world space.
     let width = |i: usize| shape[0][i].abs().max(shape[1][i].abs()) * (scale * 1.001);
-    let lo = (0.2 - (0.2 - shape[0][1].min(0.)) * ((0.2 + stem) / 0.76).max(1.)).min(-stem - 0.01);
-    let hi = shape[1][1].max(0.2);
+    let (lo, hi, sway) = if tree.kind[0] < 4 {
+        // No wind. Bare foliage can shrink to the centre. The fitted base
+        // never drops below -stem, bounding the maximum stretch below .2.
+        let lo = (0.2 - (0.2 - shape[0][1].min(0.)) * ((0.2 + stem) / 0.76).max(1.))
+            .min(-stem - 0.01);
+        (lo, shape[1][1].max(0.2), 0.)
+    } else {
+        // Every canopy/shrub vertex has part.y < -1.5 (checked against the
+        // asset below). No stem fitting or droop. Bloom/leaf masks can
+        // collapse to the origin. Reach <= 3, |swing| <= 1.9, storm <= 1,
+        // so lean <= .1995 and |flutter| <= .025 even at peak wind.
+        (shape[0][1].min(0.) - 0.03, shape[1][1].max(0.) + 0.03, 0.21)
+    };
     let [x, y, z, at] = [0, 4, 8, 12].map(|i| glam::Vec3::new(m[i], m[i + 1], m[i + 2]));
     let centre = at + y * ((hi + lo) * 0.5);
-    let half = x.abs() * width(0)
-        + z.abs() * width(2)
+    let half = x.abs() * (width(0) + sway)
+        + z.abs() * (width(2) + sway)
         + y.abs() * ((hi - lo) * 0.5)
         + glam::Vec3::splat(0.5);
     let min = centre - half;
     let max = centre + half;
     (min.is_finite() && max.is_finite()).then_some([min.to_array(), max.to_array()])
+}
+
+// Skip whole groups of consecutive rows before walking individual instances.
+// One cache per accepted picture, independent of camera, clock and weather.
+const ROWS: usize = 32;
+const MAX_BLOCKS: usize = super::frame::MAX_PACKED.div_ceil(ROWS);
+pub(super) const CPU_BYTES: usize =
+    size_of::<Blocks>() + MAX_BLOCKS * size_of::<Option<Bounds>>();
+
+pub(super) struct Blocks(Vec<Option<Bounds>>);
+impl Blocks {
+    pub(super) fn new() -> anyhow::Result<Self> {
+        let mut blocks = Vec::new();
+        blocks.try_reserve_exact(MAX_BLOCKS)?;
+        Ok(Self(blocks))
+    }
+
+    pub(super) fn rebuild(&mut self, packed: &[Packed], source: &super::PreparedTrees) {
+        self.0.clear();
+        self.0.extend(packed.chunks(ROWS).map(|rows| {
+            let mut lo = glam::Vec3::splat(f32::INFINITY);
+            let mut hi = -lo;
+            for tree in rows {
+                let part = source.parts().get(tree.kind[0] as usize)?;
+                let [a, b] = crown(tree, part.bounds)?;
+                lo = lo.min(glam::Vec3::from_array(a));
+                hi = hi.max(glam::Vec3::from_array(b));
+            }
+            Some([lo.to_array(), hi.to_array()])
+        }));
+    }
 }
 
 // Avoid introducing a draw for every gap between neighbours. Short gaps
@@ -78,6 +119,7 @@ fn runs(range: Range<u32>, mut shown: impl FnMut(u32) -> bool, mut emit: impl Fn
 }
 
 pub(super) fn draw_ranges(
+    blocks: &Blocks,
     packed: &[Packed],
     range: Range<u32>,
     shape: Bounds,
@@ -86,9 +128,20 @@ pub(super) fn draw_ranges(
     emit: impl FnMut(Range<u32>),
 ) {
     let matrix = glam::Mat4::from_cols_array_2d(projection);
+    let mut previous = usize::MAX;
+    let mut outside = false;
     runs(
         range,
         |i| {
+            let block = i as usize / ROWS;
+            if block != previous {
+                previous = block;
+                outside = blocks.0[block]
+                    .is_some_and(|b| !sop_world::chunks::bounds_visible(b, matrix));
+            }
+            if outside {
+                return false;
+            }
             let Some(bounds) = crown(&packed[i as usize], shape) else {
                 return true;
             };
@@ -175,6 +228,82 @@ mod tests {
     }
 
     #[test]
+    fn canopy_and_shrub_bounds_cover_wind_bloom_and_fallen_poses() -> anyhow::Result<()> {
+        let source = PreparedTrees::prepare()?;
+        for part in &source.parts()[6..] {
+            let mut tree = Packed::zeroed();
+            let matrix = Mat4::from_scale_rotation_translation(
+                Vec3::new(4.5, 6., 3.),
+                Quat::from_rotation_z(1.38) * Quat::from_rotation_y(0.7),
+                Vec3::new(-4062., 20., -1436.),
+            );
+            tree.matrix = matrix.to_cols_array();
+            tree.kind[0] = part.kind as u32;
+            tree.outline = [[1.35; 4]; 2];
+            let [lo, hi] = crown(&tree, part.bounds).unwrap().map(Vec3::from_array);
+            for &index in &source.indices()[part.first as usize..(part.first + part.count) as usize] {
+                let v = &source.vertices()[index as usize];
+                assert!(v.part[1] < -1.5);
+                assert!(((1. - v.part[0]) * v.uv[1]).abs() <= 1.);
+                assert!((0..3).all(|k| v.position[k] >= part.bounds[0][k]
+                    && v.position[k] <= part.bounds[1][k]));
+                for scale in [0., 1., 1.35] {
+                    let p = if scale == 0. {
+                        Vec3::ZERO
+                    } else {
+                        Vec3::from_array(v.position) * Vec3::new(scale, 1., scale)
+                    };
+                    for x in [-0.1995, 0.1995] {
+                        for y in [-0.025, 0.025] {
+                            for z in [-0.1995, 0.1995] {
+                                let at = matrix.transform_point3(p + Vec3::new(x, y, z));
+                                assert!(at.cmpge(lo).all() && at.cmple(hi).all());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn low_sun_keeps_caster_behind_eye_and_tracks_replacement() -> anyhow::Result<()> {
+        let source = PreparedTrees::prepare()?;
+        let main = Mat4::perspective_rh(1., 1., 0.1, 200.);
+        let sun = Mat4::orthographic_rh(-10., 10., -10., 10., 0.5, 1400.)
+            * Mat4::look_at_rh(Vec3::new(0., 25., 500.), Vec3::ZERO, Vec3::Y);
+        let mut blocks = Blocks::new()?;
+        let mut trees = [Packed::zeroed(); ROWS * 2 + 1];
+        let shown = |blocks: &Blocks, trees: &[Packed], projection: Mat4| {
+            let mut ranges = Vec::new();
+            draw_ranges(
+                blocks,
+                trees,
+                0..trees.len() as u32,
+                source.parts()[8].bounds,
+                &projection.to_cols_array_2d(),
+                |_| false,
+                |r| ranges.push(r),
+            );
+            ranges
+        };
+        for tree in &mut trees {
+            tree.kind[0] = 8;
+            tree.matrix = Mat4::from_translation(Vec3::new(500., 4., 80.)).to_cols_array();
+        }
+        blocks.rebuild(&trees, &source);
+        assert!(shown(&blocks, &trees, sun).is_empty());
+        trees[ROWS].matrix[12] = 0.;
+        trees[ROWS * 2].matrix[12] = 11.; // Crown intersects the right edge.
+        blocks.rebuild(&trees, &source);
+        assert!(shown(&blocks, &trees, main).is_empty());
+        let i = ROWS as u32;
+        assert_eq!(shown(&blocks, &trees, sun), [i..i + 1, 2 * i..2 * i + 1]);
+        Ok(())
+    }
+
+    #[test]
     fn retain_unproven_pictures_and_edge_crossings() {
         let mut trees = [Packed::zeroed(); 5];
         for (i, p) in trees.iter_mut().enumerate() {
@@ -185,7 +314,9 @@ mod tests {
         trees[3].kind[0] = 4;
         let mut ranges = Vec::new();
         let bounds = [[-1.; 3], [1.; 3]];
+        let blocks = Blocks(vec![None]);
         draw_ranges(
+            &blocks,
             &trees,
             0..5,
             bounds,
@@ -196,6 +327,7 @@ mod tests {
         assert_eq!(ranges, [1..4]);
         ranges.clear();
         draw_ranges(
+            &blocks,
             &trees,
             0..5,
             bounds,
