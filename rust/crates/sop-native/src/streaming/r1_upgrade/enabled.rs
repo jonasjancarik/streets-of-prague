@@ -1036,7 +1036,7 @@ impl Streaming {
         let between_probes = self.scatter_pending && self.constructor_source_bounds()
             .is_some_and(|bounds| self.source_crowd_region_ready(bounds));
         let mut selected = None;
-        let mut selected_passage = false;
+        let mut selected_rank = None;
         let mut world_only = false;
         let mut cold_landmark = false;
         let mut landmark_only = false;
@@ -1110,11 +1110,9 @@ impl Streaming {
             // before a nearer optional model can occupy their worker credit.
             // Mandatory Scene and protected quality requests retain precedence.
             let passage = !required_phase && pending;
-            if selected.as_ref().is_none_or(|(old,_,_,_,_,_):&(Ticket,_,_,_,_,_)| {
-                if passage != selected_passage { passage }
-                else { distance(r.ticket.tile) < distance(old.tile) }
-            }) {
-                selected_passage = passage;
+            let rank = (needs_ir, passage, distance(r.ticket.tile));
+            if selected_rank.is_none_or(|old| source_priority::prefer_upgrade(rank, old)) {
+                selected_rank = Some(rank);
                 world_only = ground_only;
                 cold_landmark = landmark_needed && !p.world.landmarks.attempted;
                 landmark_only = source_priority::landmark_only(cold_landmark, scene, capture,

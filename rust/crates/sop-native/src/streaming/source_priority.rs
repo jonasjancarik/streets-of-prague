@@ -21,6 +21,18 @@ pub(crate) fn start_catalogue<T>(
     })
 }
 
+/// Compare only eligible replacements within a single scheduling phase.
+/// A missing Scene collision input blocks the next step. A nearer refresh
+/// can already have a valid installed collider. Preserve the passage and
+/// distance tie breaks, including resident order at equal distances.
+pub(crate) fn prefer_upgrade(candidate: (bool, bool, f64), current: (bool, bool, f64)) -> bool {
+    let (missing, passage, distance) = candidate;
+    let (old_missing, old_passage, old_distance) = current;
+    if missing != old_missing { return missing; }
+    if passage != old_passage { return passage; }
+    distance < old_distance
+}
+
 pub(crate) fn prepare_source(cpu_needed: bool, scene: bool, capture: bool) -> bool {
     !cpu_needed || !optional_source(scene, capture)
 }
@@ -116,6 +128,20 @@ pub(crate) fn shadow_victim<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_scene_input_precedes_nearby_refresh_in_both_orders() {
+        let missing = (true, false, 120_000.);
+        let refresh = (false, false, 800.);
+        let passage = (false, true, 250_000.);
+        assert!(prefer_upgrade(missing, refresh));
+        assert!(!prefer_upgrade(refresh, missing));
+        assert!(prefer_upgrade(passage, refresh));
+        assert!(!prefer_upgrade(refresh, passage));
+        assert!(prefer_upgrade((true, false, 90_000.), missing));
+        assert!(!prefer_upgrade(missing, missing));
+        assert!(!prefer_upgrade((false, true, 300_000.), passage));
+    }
 
     #[test]
     fn atomic_quality_yields_until_protected_cpu_page_arrives() {
