@@ -80,6 +80,8 @@ pub mod source_material_assets;
 mod gpu_ready;
 mod road_pose;
 mod portable_depth;
+#[cfg(windows)]
+mod city_finish;
 pub mod source_post;
 /// Keep backend and indirect-dispatch validation in every native profile.
 /// On DX12 shader debug data also forces FXC/DXC to skip optimization.
@@ -227,6 +229,8 @@ pub struct Renderer {
     portraits: Option<portraits_gpu::Gpu>,
     mission_portraits: Option<Box<mission_portraits_gpu::Gpu>>,
     start_poster: Option<Box<start_poster::Bank>>,
+    #[cfg(windows)]
+    city_finish: city_finish::Lane,
     profiling: bool,
     timer: Mutex<Option<GpuTimer>>,
     uploads: Mutex<(u64, u64)>,
@@ -681,6 +685,8 @@ impl Renderer {
             start_poster: None,
             navigation_route: None,
             navigation_indicators: None,
+            #[cfg(windows)]
+            city_finish: Default::default(),
             profiling: false,
             timer: Mutex::new(None),
             uploads: Mutex::new((0, 0)),

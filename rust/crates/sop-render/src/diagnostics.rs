@@ -131,6 +131,9 @@ pub struct DrawStats {
     #[cfg(not(target_arch="wasm32"))]
     pub pose_upload_ms: f64,
     #[cfg(not(target_arch="wasm32"))]
+    /// Overlaps later recording. Only the wait contributes to submit time.
+    pub city_finish_ms: f64,
+    pub city_wait_ms: f64,
     pub queue_submit_ms: f64,
     pub upload_bytes: u64,
     pub upload_calls: u64,

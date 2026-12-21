@@ -2104,6 +2104,20 @@ impl Renderer {
         let sun_start = self.profiling.then(Instant::now);
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         stats.sun_shadow_encode_ms = elapsed(sun_start);
+        // Keep the city and actors in one ordered submission. A small scene
+        // or a busy worker takes the original single-pass path.
+        #[cfg(windows)]
+        let mut city = if self.capabilities.backend == wgpu::Backend::Dx12
+            && self.pages.len() >= 8 && self.diagnostic_repeat == 1
+        {
+            self.city_finish.checkout()
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let split_city = city.is_some();
+        #[cfg(not(windows))]
+        let split_city = false;
         {
             let bg = packet.background;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2115,7 +2129,7 @@ impl Renderer {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &target.color,
                     depth_slice: None,
-                    resolve_target: target.resolve.as_ref(),
+                    resolve_target: if split_city { None } else { target.resolve.as_ref() },
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: bg[0],
@@ -2136,7 +2150,13 @@ impl Renderer {
                 }),
                 timestamp_writes: timer
                     .as_ref()
-                    .and_then(|t| slot.map(|i| t.writes(i, false))),
+                    .and_then(|t| slot.map(|i| {
+                        let mut writes = t.writes(i, false);
+                        if split_city {
+                            writes.end_of_pass_write_index = None;
+                        }
+                        writes
+                    })),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -2577,6 +2597,50 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            #[cfg(windows)]
+            if let Some(work) = &mut city {
+                // Both attachments were stored. Defer MSAA resolve and the
+                // closing timestamp until the actors have also been drawn.
+                drop(pass);
+                let next = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("Source actors and post-processing"),
+                });
+                work.start(std::mem::replace(&mut encoder, next), self.profiling)?;
+                pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Source actors over stored city"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &target.color,
+                        depth_slice: None,
+                        resolve_target: target.resolve.as_ref(),
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &target.depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: timer.as_ref().and_then(|t| slot.map(|i| {
+                        let mut writes = t.writes(i, false);
+                        writes.beginning_of_pass_write_index = None;
+                        writes
+                    })),
+                    ..Default::default()
+                });
+                pass.set_bind_group(0, &self.bind, &[]);
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+                pass.set_bind_group(3, if source.atmosphere_token.is_some() {
+                    &self.shared_atmosphere.as_ref().unwrap().bind
+                } else {
+                    self.shared_lighting.as_ref().unwrap().bind_group()
+                }, &[]);
+            }
             // Source UNDER is not on MIRROR_LAYER and casts no shadow.
             if packet.lighting.look()&&let Some(shade)=&self.car_shade{shade.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(wires) = &self.native_wires {
@@ -2985,7 +3049,15 @@ impl Renderer {
             let finish = self.profiling.then(Instant::now);
             let commands = encoder.finish();
             stats.encoder_finish_ms = elapsed(finish);
-            self.submit_with_source_people(poses, [commands], &mut stats)?
+            #[cfg(windows)]
+            let lists = city
+                .map(|w| w.receive(&mut stats, self.profiling))
+                .transpose()?
+                .into_iter()
+                .chain([commands]);
+            #[cfg(not(windows))]
+            let lists = [commands];
+            self.submit_with_source_people(poses, lists, &mut stats)?
         };
         #[cfg(target_arch="wasm32")]
         let submission=self.queue.submit([encoder.finish()]);
