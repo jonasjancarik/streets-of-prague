@@ -169,6 +169,29 @@ pub(super) struct History {
 }
 
 impl History {
+    fn begin_view(
+        &mut self,
+        sample: Option<Sample>,
+        owner: &Arc<()>,
+        budget: &GraphBudget,
+        eye: [f64; 2],
+        reach: f64,
+    ) {
+        // A body already drawn at the accepted endpoint must not jump
+        // back along its path when the camera crosses the motion radius
+        // on a later redraw of this same step. Keep visibility live.
+        let repeat = self.bank.as_ref().is_some_and(|b| {
+            Arc::ptr_eq(&b.owner, owner) && b.budget.same_owner(budget)
+        }) && self.sample.zip(sample).is_some_and(|(a, b)| {
+            a.tick == b.tick && a.epoch == b.epoch && a.generation == b.generation
+        });
+        self.begin(sample, owner, budget);
+        if !repeat {
+            self.eye = eye;
+            self.reach2 = reach * reach;
+        }
+    }
+
     fn begin(&mut self, sample: Option<Sample>, owner: &Arc<()>, budget: &GraphBudget) {
         self.example = None;
         if self
@@ -282,9 +305,13 @@ impl crate::App {
         #[cfg(not(feature = "rapier-physics"))]
         let taxi = self.taxi.agent(t).map(|a| a.vehicle().id());
         let h = &mut self.traffic_picture_motion;
-        h.begin(sample, t.police_owner(), stream.navigation.drive.budget());
-        h.eye = [camera.eye[0], -camera.eye[2]];
-        h.reach2 = reach * reach;
+        h.begin_view(
+            sample,
+            t.police_owner(),
+            stream.navigation.drive.budget(),
+            [camera.eye[0], -camera.eye[2]],
+            reach,
+        );
         h.excluded = [
             self.player_vehicle.city_id(),
             taxi,
@@ -377,6 +404,29 @@ mod tests {
         h.begin(Some(sample(9, 0.25)), &owner, &budget);
         assert_eq!(h.selected(&b, 0), b.transform.render_matrix());
         assert!(h.example().is_none());
+    }
+
+    #[test]
+    fn motion_range_does_not_change_between_draws_of_the_same_step() {
+        let budget = GraphBudget::new(GraphLimits::default());
+        let ids = CityIds::new(&budget, 1).unwrap();
+        let lease = ids.allocate().unwrap();
+        let mut h = History::default();
+        let owner = Arc::new(());
+        let a = car(lease.id(), 10., 0.);
+        let b = car(lease.id(), 11., 0.);
+        h.begin_view(Some(sample(5, 0.9)), &owner, &budget, [0., 7.], 10.5);
+        assert!(h.eligible(&a));
+        h.selected(&a, 0);
+        h.begin_view(Some(sample(6, 0.1)), &owner, &budget, [0., 7.], 10.5);
+        assert!(!h.eligible(&b));
+        h.begin_view(Some(sample(6, 0.6)), &owner, &budget, [1., 7.], 10.5);
+        assert!(!h.eligible(&b));
+        h.begin_view(Some(sample(7, 0.1)), &owner, &budget, [1., 7.], 10.5);
+        assert!(h.eligible(&b));
+        assert_eq!(h.selected(&b, 0), b.transform.render_matrix());
+        h.begin_view(Some(sample(7, 0.3)), &owner, &budget, [0., 7.], 10.5);
+        assert!(h.eligible(&b));
     }
 
     #[test]

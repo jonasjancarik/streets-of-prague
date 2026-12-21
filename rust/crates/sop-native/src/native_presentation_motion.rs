@@ -226,6 +226,7 @@ pub(crate) struct History {
     latest: Option<Endpoint>,
     shown: Option<Endpoint>,
     middle: Option<Transform>,
+    player_alpha: f64,
     original_camera: Option<Camera>,
     command: Option<(u64, Instant, [f64; 2])>,
 }
@@ -247,6 +248,7 @@ impl Default for History {
             latest: None,
             shown: None,
             middle: None,
+            player_alpha: 1.,
             original_camera: None,
             command: None,
         }
@@ -285,6 +287,7 @@ impl History {
             };
         }
         self.shown = self.previous.map(|a| blend(a, now, alpha, self.middle));
+        self.player_alpha = if self.shown.is_some() { alpha } else { 1. };
         Sample {
             epoch: now.epoch,
             tick: now.tick,
@@ -343,10 +346,15 @@ impl History {
         match s.view {
             View::Third | View::Eye if s.view == View::Third || (game.driving && !cockpit) => {
                 let delta = [s.point[0] - now.point[0], s.point[1] - now.point[1]];
-                if delta == [0.; 2] {
+                let yaw = if matches!(s.subject, Subject::Walking(_)) {
+                    turn(s.heading - now.heading)
+                } else {
+                    0.
+                };
+                if delta == [0.; 2] && yaw == 0. {
                     return None;
                 }
-                crate::native_follow::picture_camera(raw, game, world, s.point, delta)
+                crate::native_follow::picture_camera(raw, game, world, s.point, delta, yaw)
             }
             View::Eye if cockpit => {
                 // Preserve manual look and carry the entire eye rigidly with its cabin.
@@ -572,7 +580,7 @@ impl History {
             sample: sample.map(|s| {
                 [
                     s.generation as f64,
-                    s.alpha,
+                    self.player_alpha,
                     u8::from(self.middle.is_some()) as f64,
                 ]
             }),
@@ -672,6 +680,30 @@ mod tests {
         assert!(next.follows(&start));
         let half = blend(start, next, 0.5, None);
         assert!((half.heading.abs() - std::f64::consts::PI).abs() < 1e-12);
+        // Turning in place rotates the third-person eye even when XY
+        // does not change and the accepted heading passes through ±pi.
+        struct Roof;
+        impl sop_core::play::Ground for Roof {
+            fn ready(&self, _: f64, _: f64) -> bool { true }
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+            fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        }
+        let mut game = Game::default();
+        game.driving = false;
+        game.walker_support.level = Some(sop_core::support::ROOFTOP);
+        let mut h = History::default();
+        h.mode = Mode::Blend;
+        h.push(start, 0., None);
+        h.push(next, 0.5, None);
+        let raw = Camera {
+            eye: [3., 2., 0.], target: [0., 1., 0.], up: [0., 1., 0.], fov: 50., near: 0.1,
+        };
+        let camera = h.camera(raw, &game, &Roof, false).unwrap();
+        let delta = 3.10 - std::f64::consts::PI;
+        assert!((camera.eye[0] - 3. * delta.cos()).abs() < 1e-12);
+        assert!((camera.eye[2] + 3. * delta.sin()).abs() < 1e-12);
+        assert_eq!(camera.target, raw.target);
+        assert_eq!(camera.up, raw.up);
         assert!(!Endpoint { subject: Subject::Walking(Some(2)), ..next }.follows(&start));
         assert!(!Endpoint { tick: 4, ..next }.follows(&start));
         assert!(!Endpoint { heading: 1.5, ..next }.follows(&start));
