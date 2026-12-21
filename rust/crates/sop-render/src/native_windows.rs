@@ -15,6 +15,8 @@ use wgpu::util::DeviceExt;
 pub const WGSL: &str = concat!(
     include_str!("../../../shaders/street_mirror.wgsl"),
     "\n",
+    include_str!("../../../shaders/pane_mirror.wgsl"),
+    "\n",
     include_str!("../../../shaders/native_windows.wgsl"),
 );
 pub fn sun_shader()->String{
