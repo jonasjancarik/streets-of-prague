@@ -3,7 +3,7 @@
 //! Moravská 43 (red, small square panes) and Bořivojova 78 (brown, three
 //! panels). They hang in the opening of the older door cells, whose steps the
 //! physics uses.
-use super::joinery::{HALL, pane};
+use super::joinery::{ETCHED, HALL, pane};
 use super::*;
 
 const BRASS: i32 = 6;
@@ -67,7 +67,7 @@ pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -
         }
     } else {
         for (a, c) in [(l, mid - 0.02), (mid + 0.02, r)] {
-            glazed(&mut out, [a, spring + 0.05, c, t], z, 0.05, false);
+            glazed(&mut out, [a, spring + 0.05, c, t], z, 0.05, false, HALL);
         }
         out.block([mid - 0.02, spring, mid + 0.02, t], z - 0.03, z, PAINT);
     }
@@ -82,9 +82,10 @@ pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -
         PAINT,
     );
     let top = spring - 0.06;
+    let glass = if !small && pick(seed, 9., 81.) < 0.4 { ETCHED } else { HALL };
     for side in [-1., 1.] {
         let (a, c) = if side < 0. { (l, mid - 0.004) } else { (mid + 0.004, r) };
-        leaf(&mut out, [a, b + 0.01, c, top], z, small, wide);
+        leaf(&mut out, [a, b + 0.01, c, top], z, small, wide, glass);
     }
     // The strip that covers the joint, with its small capital.
     out.block([mid - 0.032, b + 0.02, mid + 0.032, top], z, z + 0.03, PAINT);
@@ -108,7 +109,7 @@ pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -
     out.0
 }
 /// A leaf: stiles and rails with panels sunk between them.
-fn leaf(out: &mut Faces, [l, b, r, t]: [f64; 4], z: f64, small: bool, wide: bool) {
+fn leaf(out: &mut Faces, [l, b, r, t]: [f64; 4], z: f64, small: bool, wide: bool, glass: f64) {
     let stile = 0.085;
     let (x0, x1) = (l + stile, r - stile);
     let h = t - b;
@@ -145,7 +146,8 @@ fn leaf(out: &mut Faces, [l, b, r, t]: [f64; 4], z: f64, small: bool, wide: bool
             let area = [*a, low, *c, high];
             let lit = if small { i > 0 } else { i == last && !wide };
             if lit {
-                glazed(out, area, z, 0.016, !small);
+                // Etched glass needs no grille in front of it.
+                glazed(out, area, z, 0.016, !small && glass == HALL, glass);
             } else {
                 raised(out, area, z);
             }
@@ -174,7 +176,7 @@ fn raised(out: &mut Faces, [l, b, r, t]: [f64; 4], z: f64) {
     out.flat([l + k, b + k, r - k, t - k], z + 0.002, PAINT, 1.);
 }
 /// A pane set in a panel, with an iron grille before it if asked.
-fn glazed(out: &mut Faces, [l, b, r, t]: [f64; 4], z: f64, rim: f64, grille: bool) {
+fn glazed(out: &mut Faces, [l, b, r, t]: [f64; 4], z: f64, rim: f64, grille: bool, glass: f64) {
     let at = [l + rim, b + rim, r - rim, t - rim];
     let [x, y, u, v] = at;
     for p in [
@@ -189,7 +191,7 @@ fn glazed(out: &mut Faces, [l, b, r, t]: [f64; 4], z: f64, rim: f64, grille: boo
     for (a, c, ao) in [([x, y], [u, y], 0.8), ([u, y], [u, v], 0.65), ([u, v], [x, v], 0.45), ([x, v], [x, y], 0.65)] {
         out.quad([P::new(a[0], a[1], z), P::new(c[0], c[1], z), P::new(c[0], c[1], w), P::new(a[0], a[1], w)], PAINT, ao);
     }
-    out.quad([(x, y), (u, y), (u, v), (x, v)].map(|(a, c)| pane(a, c, w, at, HALL)), GLASS, 0.85);
+    out.quad([(x, y), (u, y), (u, v), (x, v)].map(|(a, c)| pane(a, c, w, at, glass)), GLASS, 0.85);
     if grille {
         let mid = (x + u) * 0.5;
         let g = w + 0.014;

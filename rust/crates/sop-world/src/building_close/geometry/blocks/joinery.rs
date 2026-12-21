@@ -17,6 +17,8 @@ pub fn pane(x: f64, y: f64, z: f64, [l, b, r, t]: [f64; 4], household: f64) -> P
 const HOUSEHOLDS: f64 = 499.;
 /// Glass of a street door: a dark hall and no curtains.
 pub const HALL: f64 = 499.;
+/// The same behind etched glass.
+pub const ETCHED: f64 = 498.;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Sash {

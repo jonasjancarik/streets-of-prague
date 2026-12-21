@@ -1,7 +1,8 @@
 // What stands behind a window: room, cloth, blinds and pots. One choice for each
 // window of the city, drawn in full near by and in flat averages far off, so the
 // coarse wall and the close facade show the same flat. Needs vnoise and fade.
-// Numbers 1 to 497 are households; 0 is an open window, 499 a hall behind a door.
+// Numbers 1 to 497 are households; 0 is an open window, 499 a hall behind a door,
+// 498 the same behind etched glass.
 struct Pane {color:vec3<f32>,cloth:f32,open_air:f32};
 fn pane_hash(n:f32,salt:f32)->f32{return fract(sin(n*12.9898+salt*78.233)*43758.5453);}
 // The household of a window as Window::pick in joinery.rs counts it. house is
@@ -70,8 +71,35 @@ fn household_plant(p:vec2<f32>,id:f32,width:f32)->vec4<f32>{
  let clay=mix(mix(vec3(.33,.16,.09),vec3(.50,.49,.45),step(.45,pane_hash(id,27.))),vec3(.12,.15,.19),step(.82,pane_hash(id,27.)));
  c=mix(c,clay*(1.-.55*min(p.x*p.x/(girth*girth),1.))*select(1.,.72,abs(p.y-top+.016)<.003),pot);return vec4(c,max(leaf,pot));
 }
+// A household's net: how white it still is, how close its weave and how far it is
+// drawn. Near and far ask the same functions, so walking up changes nothing.
+fn household_linen(household:f32)->vec3<f32>{
+ let age=pane_hash(household,33.);
+ if(age<.34){return mix(vec3(.70,.71,.70),vec3(.62,.62,.59),age/.34);}
+ if(age<.62){return mix(vec3(.57,.54,.46),vec3(.50,.44,.33),(age-.34)/.28);}
+ if(age<.82){return mix(vec3(.46,.46,.44),vec3(.35,.35,.34),(age-.62)/.20);}
+ return mix(vec3(.60,.56,.52),vec3(.52,.56,.58),(age-.82)/.18);
+}
+fn household_weave(household:f32)->f32{return mix(.48,1.18,pane_hash(household,34.));}
+// How much of the net hangs at x: drawn across, parted in the middle, or pushed to
+// one side. y gives the parted halves a slight sweep.
+fn household_drawn(household:f32,at:vec2<f32>,soft:f32)->f32{
+ let way=pane_hash(household,35.);let much=pane_hash(household,36.);if(way<.46){return 1.;}
+ let sweep=(1.-at.y)*.025;
+ if(way<.72){let half_gap=mix(.05,.30,much)-sweep;return smoothstep(-soft,soft,abs(at.x-mix(.42,.58,pane_hash(household,37.)))-half_gap);}
+ let x=select(at.x,1.-at.x,pane_hash(household,38.)<.5);return 1.-smoothstep(-soft,soft,x-mix(.30,.82,much)-sweep);
+}
 fn household_dye(tone:f32)->vec3<f32>{
  if(tone>.86){return vec3(.34,.16,.13);}if(tone>.68){return vec3(.50,.48,.45);}if(tone>.52){return vec3(.40,.33,.23);}if(tone>.36){return vec3(.26,.30,.35);}if(tone>.18){return vec3(.30,.33,.27);}return vec3(.55,.50,.40);
+}
+// Acid-etched glass of a street door: a clear bevelled border and corner cuts, then a
+// milky field with a lozenge left clear, wavering with the pull of the sheet.
+fn household_etched(c:vec3<f32>,at:vec2<f32>,size:vec2<f32>,pixel:f32)->Pane{
+ let p=at*size;let e=min(p,size-p);let edge=min(e.x,e.y);let soft=.0008+pixel*.6;let corner=length(e);
+ let q=(p-size*.5)/vec2(min(size.x*.30,.14),min(size.y*.22,.24));let d=abs(q.x)+abs(q.y);
+ let field=smoothstep(.028,.028+soft,edge)*smoothstep(.062,.062+soft,corner);let lozenge=1.-smoothstep(1.,1.+soft*9.,d);let line=1.-smoothstep(.05,.05+soft*9.,abs(d-1.22));
+ let milk=clamp(field-lozenge*.85-line*.8,0.,1.)*(.90+.14*(vnoise(p*21.)-.5));
+ return Pane(mix(c,vec3(.27,.285,.27)*(.72+.35*at.y),milk*.86),milk,0.);
 }
 // at: the place in the opening, 0 to 1 across and up; size: the opening in metres;
 // way: unit line of sight into the room (along the wall, up, inward); sun_side: 1 when
@@ -92,12 +120,12 @@ fn household_above(p:Pane,way:vec3<f32>)->Pane{
 // The average of each kind: no pleats, lace, furniture or pots.
 fn household_far(household:f32,at:vec2<f32>,size:vec2<f32>,way:vec3<f32>,pixel:f32)->Pane{
  var c=vec3(.040,.035,.029)*(.8+.5*at.y);
- if(household<.5){return household_above(Pane(c*.8,0.,1.),way);}if(household>498.5){return household_above(Pane(c*.55,0.,0.),way);}
- let kind=pane_hash(household,1.);let tone=pane_hash(household,2.);let linen=mix(vec3(.50,.48,.42),vec3(.60,.60,.57),tone)*.80;
+ if(household<.5){return household_above(Pane(c*.8,0.,1.),way);}if(household>498.5){return household_above(Pane(c*.55,0.,0.),way);}if(household>497.5){return household_above(household_etched(c*.55,at,size,pixel),way);}
+ let kind=pane_hash(household,1.);let tone=pane_hash(household,2.);let linen=household_linen(household)*.80;let weave=household_weave(household);
  let hang=at+way.xy/max(way.z,.16)*.21/size;let soft=max(pixel/size.y,.006);var cloth=0.;
- if(kind<.36){cloth=(1.-smoothstep(-soft,soft,hang.y-select(1.05,.62,pane_hash(household,3.)<.22)))*.62;c=mix(c,linen,cloth);}
+ if(kind<.36){cloth=(1.-smoothstep(-soft,soft,hang.y-select(1.05,.62,pane_hash(household,3.)<.22)))*min(.62*weave,.86)*household_drawn(household,hang,soft);c=mix(c,linen,cloth);}
  else if(kind<.62){
-  if(tone<.7){cloth=.35;c=mix(c,linen,cloth);}
+  if(tone<.7){cloth=.35*weave;c=mix(c,linen,cloth);}
   let gap=mix(.13,.27,pane_hash(household,4.))*mix(.85,1.15,pane_hash(household,select(4.,5.,hang.x>.5)));
   let side=1.-smoothstep(-soft,soft,min(hang.x,1.-hang.x)-gap);c=mix(c,household_dye(tone)*.80,side*.97);cloth=max(cloth,side);
  }else if(kind<.74){cloth=smoothstep(-soft,soft,hang.y-mix(.30,.88,pane_hash(household,5.)));c=mix(c,mix(vec3(.56,.53,.45),vec3(.47,.41,.31),tone),cloth*.96);}
@@ -109,24 +137,25 @@ fn household_near(household:f32,at_:vec2<f32>,size:vec2<f32>,sight:vec3<f32>,sun
  var c=room_behind(pos,way,size,household);
  if(household<.5){return household_above(Pane(c*.8,0.,1.),sight);}
  if(household>498.5){return household_above(Pane(c*.55,0.,0.),sight);}
+ if(household>497.5){return household_above(household_etched(c*.55,at_,size,width),sight);}
  let kind=pane_hash(household,1.);let tone=pane_hash(household,2.);var cloth=0.;
  let soft=fade(width,.006,.03);
  // The inner casement of a box window stands a hand and a half behind the glass;
  // cloth hangs behind it, blinds and pots stand between the two.
  let hang=pos+shift*.21;let at=hang/size;
- let linen=mix(vec3(.50,.48,.42),vec3(.60,.60,.57),tone);
+ let linen=household_linen(household);let weave_=household_weave(household);
  if(kind<.36){
   // Net, the common case; a fifth hang only over the lower part, from a rod.
   let half_height=pane_hash(household,3.)<.22;let top=select(1.05,.62,half_height);
   let p=pleats(hang,mix(7.,11.,tone),at.y,household,soft,sun_side);
   let hem=.035+.008*sin(hang.x*70.);let lace=step(.5,vnoise(hang*vec2(95.,95.)+vec2(household)))*step(at.y,.14)*soft;
   let there=step(at.y,top)*step(hem*.6,at.y+.01);
-  cloth=there*clamp(mix(.44,.80,p.y)+.10*(1.-smoothstep(hem,hem+.012,at.y))-lace*.22,0.,.92);
+  cloth=there*household_drawn(household,at,.004+width*.5)*clamp(mix(.44,.80,p.y)*weave_+.10*(1.-smoothstep(hem,hem+.012,at.y))-lace*.22,0.,.92);
   c=mix(c,linen*p.x,cloth);
   if(half_height){let rod=1.-smoothstep(.006,.010,abs(at.y-top));c=mix(c,vec3(.30,.22,.10),rod);cloth=max(cloth,rod);}
  }else if(kind<.62){
   // Curtains at the sides, straight or tied back, mostly over a thin net.
-  if(tone<.7){let p=pleats(hang+vec2(3.1),9.,at.y,household+5.,soft,sun_side);let net=mix(.22,.48,p.y);c=mix(c,linen*p.x*.95,net);cloth=net;}
+  if(tone<.7){let p=pleats(hang+vec2(3.1),9.,at.y,household+5.,soft,sun_side);let net=mix(.22,.48,p.y)*weave_;c=mix(c,linen*p.x*.95,net);cloth=net;}
   let tied=pane_hash(household,19.)<.4;let edge=min(at.x,1.-at.x);let left=select(4.,5.,at.x>.5);
   var gap=mix(.13,.27,pane_hash(household,4.))*mix(.85,1.15,pane_hash(household,left));
   if(tied){let waist=abs(at.y-.36);gap=gap*mix(.42,1.45,smoothstep(0.,.62,waist))+.02;}
