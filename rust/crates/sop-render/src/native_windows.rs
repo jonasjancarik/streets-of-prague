@@ -159,14 +159,14 @@ pub(crate) struct ReadyNativeWindow {
     stone: Arc<()>,
     display: Arc<()>,
     samples: u32,
-    frame: wgpu::Buffer,
+    frame: crate::frame_uniform::FrameUniform<32>,
     material: wgpu::BindGroup,
     material_layout: wgpu::BindGroupLayout,
     pipeline: crate::antialiasing::Pipeline,
     shell_pipeline:crate::antialiasing::Pipeline,
     roof_pipeline:crate::antialiasing::Pipeline,
     roof_material:wgpu::BindGroup,
-    pub(crate) roof_weather:wgpu::Buffer,
+    pub(crate) roof_weather:crate::frame_uniform::FrameUniform<16>,
     _texture: wgpu::Texture,
     _tables: wgpu::Buffer,
 }
@@ -522,10 +522,10 @@ impl ReadyNativeWindow {
             stone: stone.token.clone(),
             display: display.token.clone(),
             samples: stone.sample_count(),
-            frame,
+            frame: frame.into(),
             material,
             material_layout,
-            pipeline,shell_pipeline,roof_pipeline,roof_material,roof_weather,
+            pipeline,shell_pipeline,roof_pipeline,roof_material,roof_weather: roof_weather.into(),
             _texture: atlas,
             _tables: tables,
         })
@@ -547,9 +547,9 @@ impl ReadyNativeWindow {
         );
         display.check(owner, shared, stone)
     }
-    pub(crate) fn upload(&self, queue: &wgpu::Queue, frame: &NativeWindowFrame) {
-        queue.write_buffer(&self.frame, 0, frame.uniform_bytes());
-        queue.write_buffer(&self.roof_weather,0,bytemuck::cast_slice(&frame.roof_weather));
+    pub(crate) fn upload(&self, queue: &wgpu::Queue, frame: &NativeWindowFrame, stats: &mut crate::diagnostics::DrawStats) {
+        self.frame.upload(queue, frame.uniform_bytes(), stats);
+        self.roof_weather.upload(queue, bytemuck::cast_slice(&frame.roof_weather), stats);
     }
     pub(crate) fn masonry_atlas(&self) -> wgpu::TextureView {
         self._texture.create_view(&wgpu::TextureViewDescriptor {

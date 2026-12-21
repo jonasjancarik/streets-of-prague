@@ -1968,7 +1968,7 @@ impl Renderer {
         stats.upload_bytes += std::mem::size_of_val(&camera) as u64;
         stats.upload_calls += 1;
         self.lighting_uniform(&packet.lighting)?;
-        if let Some(input)=packet.charles_stone{self.charles_stone.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=16;stats.upload_calls+=1;}
+        if let Some(input)=packet.charles_stone{self.charles_stone.as_ref().unwrap().upload(&self.queue,input,&mut stats);}
         if packet.charles_statues.0!=0{let f=packet.native_windows.as_ref().context("statue actual furniture cut frame")?;self.charles_statues.as_ref().unwrap().upload_cut(&self.queue,f.source_cut());stats.upload_bytes+=16;stats.upload_calls+=1;}
         if landmark_kit.is_some(){
             for model in self.pages.values().filter(|p|p.ready).flat_map(|p|&p.landmarks){
@@ -1978,18 +1978,18 @@ impl Renderer {
         if let Some(kit)=landmark_kit{kit.upload_frame(&self.queue,packet.native_windows.as_ref().unwrap());stats.upload_bytes+=16;stats.upload_calls+=1;}
 
         ensure!(asphalt.is_some()||!self.pages.values().filter(|p|p.ready).flat_map(|p|&p.chunks).any(|c|matches!(c.material,sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::HatchPaint|sop_world::MaterialFamily::TaperPaint|sop_world::MaterialFamily::CyclePaint|sop_world::MaterialFamily::ArrowPaint)),"paint/tactile require the actual shared ground material frame");
-        if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye,target.extent.height);stats.upload_bytes+=48;stats.upload_calls+=1;}
-        if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
-        if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input,packet.grade.exposure());stats.upload_bytes+=crate::mapped_water::FRAME_BYTES;stats.upload_calls+=1;}
+        if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye,target.extent.height,&mut stats);}
+        if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input,&mut stats);input.record_view(&mut stats);}
+        if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input,packet.grade.exposure(),&mut stats);}
         // The water's RIVER_MIRROR uniform (this request's retained frame, or
         // "off" once), and the river camera only when it draws: its own buffer.
         let mut river_upload=(0u64,0u64);
         if let Some(kit)=water{let u=river.map(|(_,_,request,_)|request.frame.uniform());let bytes=kit.river().upload(&self.queue,u.as_ref());river_upload.0+=bytes;river_upload.1+=u64::from(bytes>0);}
         if let Some((r,_,request,true))=river{river_upload.0+=r.upload(&self.queue,&request.frame);river_upload.1+=1;}
         stats.upload_bytes+=river_upload.0;stats.upload_calls+=river_upload.1;
-        if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
+        if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input,&mut stats);}
         if let Some(input)=packet.street_vegetation{self.upload_street_vegetation_frame(input)?;stats.upload_bytes+=48;stats.upload_calls+=1;}
-        if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input,packet.grade.exposure());stats.upload_bytes+=144;stats.upload_calls+=1;}
+        if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input,packet.grade.exposure(),&mut stats);}
         if let Some(input)=packet.precipitation.and_then(|p|p.volume){
             ensure!(target.local_mist_depth.is_some(),"mist sampled-depth target unavailable");
             let volume_upload=self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).context("mist depth capability absent")?.flush(self,input)?;
@@ -2028,19 +2028,13 @@ impl Renderer {
             stats.upload_calls += 1;
         }
         if let Some((kit, frame, token)) = stone {
-            kit.upload(&self.queue, &self.lighting_owner, token, frame)?;
-            stats.upload_bytes += crate::native_stone::FRAME_UPLOAD_BYTES;
-            stats.upload_calls += 2;
+            kit.upload_tracked(&self.queue, &self.lighting_owner, token, frame, &mut stats)?;
         }
         if let Some((kit, frame, _)) = display {
-            kit.upload(&self.queue, frame);
-            stats.upload_bytes += crate::native_display::FRAME_UPLOAD_BYTES;
-            stats.upload_calls += 1;
+            kit.upload(&self.queue, frame, &mut stats);
         }
         if let Some((kit, frame, _)) = windows {
-            kit.upload(&self.queue, frame);
-            stats.upload_bytes += crate::native_windows::FRAME_UPLOAD_BYTES;
-            stats.upload_calls += 2;
+            kit.upload(&self.queue, frame, &mut stats);
         }
         let mut encoder = self
             .device

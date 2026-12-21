@@ -121,7 +121,7 @@ pub(crate) struct Ready {
     pipeline: [crate::antialiasing::Pipeline; PIPELINES],
     pub(crate) bind: wgpu::BindGroup,
     pub(crate) layout: wgpu::BindGroupLayout,
-    uniform: wgpu::Buffer,
+    uniform: crate::frame_uniform::FrameUniform<48>,
     _textures: [wgpu::Texture; 2],
     pub(super) paint_setts: Option<wgpu::TextureView>,
 }
@@ -142,9 +142,9 @@ impl Ready {
         );
         Ok(())
     }
-    pub(crate) fn upload(&self, queue: &wgpu::Queue, input: Input, mut eye: [f32; 4], viewport_height:u32) {
+    pub(crate) fn upload(&self, queue: &wgpu::Queue, input: Input, mut eye: [f32; 4], viewport_height:u32, stats: &mut crate::diagnostics::DrawStats) {
         eye[3]=viewport_height as f32;
-        queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&input.bytes(eye)));
+        self.uniform.upload(queue, bytemuck::cast_slice(&input.bytes(eye)), stats);
     }
     pub(crate) fn bind_for<'a>(
         &'a self,
@@ -447,7 +447,7 @@ impl crate::Renderer {
             samples,
             pipeline,
             bind,layout,
-            uniform,
+            uniform: uniform.into(),
             _textures: [scan, grit],
             paint_setts: None,
         });

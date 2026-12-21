@@ -145,7 +145,7 @@ pub(crate) struct Ready {
     picture_base:crate::antialiasing::Pipeline,
     pipeline: crate::antialiasing::Pipeline,
     binds: Vec<wgpu::BindGroup>,
-    season: wgpu::Buffer,
+    season: crate::frame_uniform::FrameUniform<144>,
     _layers: Vec<wgpu::Buffer>,
     maps:[wgpu::TextureView;2],
 }
@@ -205,11 +205,11 @@ impl Ready {
         r.device_loss.check_owner(&r.lighting_owner)?;
         Ok(())
     }
-    pub(crate) fn upload(&self, q: &wgpu::Queue, mut input: Input, exposure:f32) {
+    pub(crate) fn upload(&self, q: &wgpu::Queue, mut input: Input, exposure:f32, stats: &mut crate::diagnostics::DrawStats) {
         // Reserved component of the flower season vector. soft.ts uses
         // the current grade exposure before blending ground shade.
         input.values[7][3]=exposure;
-        q.write_buffer(&self.season, 0, bytemuck::cast_slice(&input.values));
+        self.season.upload(q, bytemuck::cast_slice(&input.values), stats);
     }
     pub(crate) fn draw_step_walls<'a>(
         &'a self,
@@ -794,7 +794,7 @@ impl crate::Renderer {
             base,street_depth:[street_front,street_double],overhead_depth,walls:[behind,back,face,panel],road,reveal_base,picture_base,
             pipeline,
             binds,
-            season,
+            season: season.into(),
             _layers: layers,
             maps,
         });

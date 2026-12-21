@@ -109,7 +109,7 @@ pub(crate) struct ReadyNativeDisplay {
     shared: Arc<()>,
     stone: Arc<()>,
     samples: u32,
-    frame: wgpu::Buffer,
+    frame: crate::frame_uniform::FrameUniform<32>,
     material: wgpu::BindGroup,
     pipeline: crate::antialiasing::Pipeline,
     _textures: [wgpu::Texture; 2],
@@ -299,7 +299,7 @@ impl ReadyNativeDisplay {
             shared: shared.clone(),
             stone: stone.token.clone(),
             samples: stone.sample_count(),
-            frame,
+            frame: frame.into(),
             material,
             pipeline,
             _textures: [shops, strips],fronts,front_view,vinyl,
@@ -321,8 +321,8 @@ impl ReadyNativeDisplay {
         );
         stone.check(owner, shared)
     }
-    pub(crate) fn upload(&self, queue: &wgpu::Queue, frame: &NativeDisplayFrame) {
-        queue.write_buffer(&self.frame, 0, frame.uniform_bytes());
+    pub(crate) fn upload(&self, queue: &wgpu::Queue, frame: &NativeDisplayFrame, stats: &mut crate::diagnostics::DrawStats) {
+        self.frame.upload(queue, frame.uniform_bytes(), stats);
     }
     pub(crate) fn bind<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone) {
         self.bind_for_pass(pass,stone,None);

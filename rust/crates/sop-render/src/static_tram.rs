@@ -161,7 +161,7 @@ pub(crate) struct Ready {
     has_setts: bool,
     pavement: wgpu::BindGroup,
     pub(crate) layout: wgpu::BindGroupLayout,
-    cut: wgpu::Buffer,
+    cut: crate::frame_uniform::FrameUniform<32>,
     ground: Mask,
 }
 pub(crate) struct Mask {
@@ -240,8 +240,8 @@ impl Ready {
         r.device_loss.check_owner(&r.lighting_owner)?;
         Ok(())
     }
-    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input) {
-        q.write_buffer(&self.cut, 0, bytemuck::cast_slice(&[input.cut, input.held]));
+    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input, stats: &mut crate::diagnostics::DrawStats) {
+        self.cut.upload(q, bytemuck::cast_slice(&[input.cut, input.held]), stats);
     }
     fn draw_part<'a>(
         &'a self,
@@ -650,7 +650,7 @@ impl crate::Renderer {
             has_setts: asphalt.paint_setts.is_some(),
             pavement: pavement.bind.clone(),
             layout,
-            cut,
+            cut: cut.into(),
             ground,
         });
         Ok(())
