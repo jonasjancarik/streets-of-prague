@@ -88,6 +88,104 @@ fn frozen_selection_matches_the_scan_at_rounding_boundaries_and_work_limits() {
 }
 
 #[test]
+fn live_spots_match_snapshot_draws_work_neighbours_and_rejections() {
+    let mut graph = WalkGraph::default();
+    let _batch = graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"reverse","u":"a","v":"join","hw":"footway","width":4,"pts":[[0,0],[20,0]]},
+        {"id":"inside","u":"join","v":"sealed","hw":"footway","width":4,"pts":[[100,0],[120,0]]},
+        {"id":"second","u":"join","v":"c","hw":"footway","width":4,"pts":[[0,4],[20,4]]}
+    ])).unwrap()).unwrap();
+    let run = |live: bool| {
+        let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+        let ids = CityIds::new(graph.budget(), 1).unwrap();
+        let mut actor = None;
+        let mut history = Vec::new();
+        let mut batch = ScatterBatch::new(&graph);
+        // The near endpoint has two exits in insertion order. The sealed
+        // endpoint must draw length-weighted alternatives from the index.
+        for (station, accept, first) in [
+            (5., true, 0.125), (15., true, 0.5), (15., false, 0.125),
+            (15., true, 1. / 3.), (5., true, 0.875),
+        ] {
+            let spot = Spot { edge: graph.edges()[1].clone(), station };
+            let mut draws = Vec::new();
+            let mut random = || {
+                let v: f64 = if draws.is_empty() { first } else { 0.875 };
+                draws.push(v.to_bits());
+                v
+            };
+            let progress = if live {
+                crowd.place_ambient_spot(&graph, actor, spot, &Street, Wardrobe::default(),
+                    &mut random, &mut |_| Ok(accept))
+            } else {
+                let mut c = batch.begin(&crowd, actor, spot).unwrap();
+                crowd.advance_ambient_cursor(&mut c, &Street, Wardrobe::default(),
+                    &mut random, &mut |_| Ok(accept))
+            }.unwrap();
+            assert_eq!(progress == SpawnProgress::Ready, accept);
+            if actor.is_none() {
+                actor = crowd.admit(&ids, &mut |_| true).unwrap();
+            }
+            assert_eq!(Some(crowd.people()[0].id()), actor);
+            let p = crowd.people()[0].person();
+            if station == 5. {
+                assert!(Arc::ptr_eq(&p.edge, &graph.edges()[0]));
+                assert!(!p.forward);
+            } else {
+                assert!(!draws.is_empty());
+            }
+            history.push((progress, draws, crowd.last_work(), p.serial, p.appearance.clone(),
+                p.edge.serial(), p.forward, [p.station, p.x, p.y, p.heading].map(f64::to_bits)));
+        }
+        history
+    };
+    assert_eq!(run(true), run(false));
+}
+
+#[test]
+fn held_scatter_keeps_old_exit_while_live_spot_uses_replacement_without_a_snapshot() {
+    let mut graph = WalkGraph::default();
+    let inside = graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"inside","u":"a","v":"join","hw":"footway","width":4,"pts":[[100,0],[120,0]]}
+    ])).unwrap()).unwrap();
+    let add_exit = |graph: &mut WalkGraph, id: &str| {
+        graph.add_batch(serde_json::from_value(serde_json::json!([
+            {"id":id,"u":"join","v":id,"hw":"footway","width":4,"pts":[[0,0],[20,0]]}
+        ])).unwrap()).unwrap()
+    };
+    let old = add_exit(&mut graph, "old");
+    let mut crowd = Crowd::new(&graph, Limits::default()).unwrap();
+    let ids = CityIds::new(graph.budget(), 1).unwrap();
+    let spot = Spot { edge: inside.edges()[0].clone(), station: 15. };
+    let mut held = ScatterBatch::new(&graph).begin(&crowd, None, spot.clone()).unwrap();
+    let bounds = side_bounds(&old.edges()[0]);
+    let progress = crowd.advance_spawn_at_cursor(&mut held, &Street, Wardrobe::default(),
+        &mut || 0.25, &mut |b| b != bounds).unwrap();
+    assert_eq!(progress, SpawnProgress::Support(bounds));
+    assert_eq!(held.support_choice().unwrap().0, "adjacent");
+    graph.release(old).unwrap();
+    let new = add_exit(&mut graph, "new");
+    crowd.sync_graph(&graph).unwrap();
+    let progress = crowd.advance_spawn_at_cursor(&mut held, &Street, Wardrobe::default(),
+        &mut || panic!("held constructor rerolled"), &mut |_| true).unwrap();
+    assert_eq!(progress, SpawnProgress::Ready);
+    assert_eq!(crowd.pending().unwrap().edge.raw().id, "old");
+    let id = crowd.admit(&ids, &mut |_| true).unwrap().unwrap();
+
+    // Warm both surveys so the only storage at stake is a graph snapshot.
+    let q = Queries::new(&Street, 100_000);
+    assert!(crowd.indoor(&q, &spot.edge, true));
+    assert!(!crowd.indoor(&q, &new.edges()[0], true));
+    let budget = graph.budget();
+    let _blocker = budget.reserve_memory(budget.limits().bytes - budget.usage().bytes).unwrap();
+    assert!(matches!(ScatterBatch::new(&graph).begin(&crowd, Some(id), spot.clone()), Err(Error::Limit(_))));
+    let progress = crowd.place_ambient_spot(&graph, Some(id), spot, &Street, Wardrobe::default(),
+        &mut || panic!("exit requires no draws"), &mut |_| Ok(true)).unwrap();
+    assert_eq!(progress, SpawnProgress::Ready);
+    assert!(Arc::ptr_eq(&crowd.people()[0].person().edge, &new.edges()[0]));
+}
+
+#[test]
 fn repeated_side_bounds_recheck_admission_and_change_with_the_edge() {
     let mut graph = WalkGraph::default();
     let batch = graph.add_batch(serde_json::from_value(serde_json::json!([

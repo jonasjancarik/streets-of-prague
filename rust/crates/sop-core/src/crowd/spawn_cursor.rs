@@ -48,6 +48,12 @@ enum Mode {
     Add,
     Relocate(CityActorId),
 }
+enum Selection {
+    Snapshot,
+    Shared(Arc<PopulationTopology>),
+    // Used only by place_ambient_spot, whose cursor cannot escape its call.
+    Live,
+}
 impl SpawnAtCursor {
     /// Read only the choice already held by this cursor. In Adjacent the
     /// person still owns the rejected edge until the candidate is accepted.
@@ -130,7 +136,7 @@ impl<'a> ScatterBatch<'a> {
             && let Ok(i) = t.indexed.binary_search_by_key(&spot.edge.serial().0, |e| e.serial().0)
             && Arc::ptr_eq(&t.indexed[i], &spot.edge)
         {
-            return crowd.scatter_cursor(self.graph, actor, spot, Some(Arc::clone(t)));
+            return crowd.scatter_cursor(self.graph, actor, spot, Selection::Shared(Arc::clone(t)));
         }
         if self.topology.as_ref().is_none_or(|t| t.indexed.len() != crowd.indexed.len()
             || !t.indexed.iter().zip(&crowd.indexed).all(|(a, b)| Arc::ptr_eq(a, b))) {
@@ -139,7 +145,8 @@ impl<'a> ScatterBatch<'a> {
             }
             self.topology = Some(PopulationTopology::capture(self.graph, &crowd.indexed, None)?);
         }
-        crowd.scatter_cursor(self.graph, actor, spot, self.topology.clone())
+        let t = self.topology.as_ref().expect("checked scatter topology");
+        crowd.scatter_cursor(self.graph, actor, spot, Selection::Shared(Arc::clone(t)))
     }
 }
 impl Crowd {
@@ -167,23 +174,23 @@ impl Crowd {
     }
     pub fn begin_population_constructor_with_topology(&self, graph: &WalkGraph, topology: &Arc<PopulationTopology>) -> Result<SpawnAtCursor, Error> {
         if !topology.owns(graph) { return Err(Error::Invalid("Source World constructor owner")); }
-        let mut c = self.begin_cursor_shared(graph, [0.; 2], None, Mode::Add, Some(topology.clone()))?;
+        let mut c = self.begin_cursor_shared(graph, [0.; 2], None, Mode::Add, Selection::Shared(topology.clone()))?;
         c.phase = Phase::Anywhere;
         Ok(c)
     }
     /// Explicit-spot Crowd.add used by Source scatterPeople's birth loop.
     pub fn begin_population_add(&self, graph: &WalkGraph, spot: Spot) -> Result<SpawnAtCursor, Error> {
-        self.scatter_cursor(graph, None, spot, None)
+        self.scatter_cursor(graph, None, spot, Selection::Snapshot)
     }
     /// Scatter moves the same actor/Look/serial and does not run its constructor.
     pub fn begin_population_relocate(&self, graph: &WalkGraph, id: CityActorId, spot: Spot) -> Result<SpawnAtCursor, Error> {
-        self.scatter_cursor(graph, Some(id), spot, None)
+        self.scatter_cursor(graph, Some(id), spot, Selection::Snapshot)
     }
     fn scatter_cursor(&self, graph: &WalkGraph, actor: Option<CityActorId>, spot: Spot,
-        topology: Option<Arc<PopulationTopology>>) -> Result<SpawnAtCursor, Error> {
+        selection: Selection) -> Result<SpawnAtCursor, Error> {
         self.validate_population_spot(graph, &spot)?;
         let mode = actor.map_or(Mode::Add, Mode::Relocate);
-        let mut c = self.begin_cursor_shared(graph, [0.; 2], None, mode, topology)?;
+        let mut c = self.begin_cursor_shared(graph, [0.; 2], None, mode, selection)?;
         let Some(id) = actor else {
             c.spot = Some(spot);
             c.phase = Phase::Construct;
@@ -214,11 +221,11 @@ impl Crowd {
         rider: Option<crate::driving::cycle::RiderLook>,
         mode: Mode,
     ) -> Result<SpawnAtCursor, Error> {
-        self.begin_cursor_shared(graph, point, rider, mode, None)
+        self.begin_cursor_shared(graph, point, rider, mode, Selection::Snapshot)
     }
     fn begin_cursor_shared(&self, graph: &WalkGraph, point: [f64; 2],
         rider: Option<crate::driving::cycle::RiderLook>, mode: Mode,
-        topology: Option<Arc<PopulationTopology>>) -> Result<SpawnAtCursor, Error> {
+        selection: Selection) -> Result<SpawnAtCursor, Error> {
         if self.fault.is_some()
             || self.pending.is_some()
             || self.available() == 0 && !self.source_reuses() && !matches!(mode, Mode::Relocate(_))
@@ -231,7 +238,7 @@ impl Crowd {
         {
             return Err(Error::Invalid("actual spawn cursor phase/owner"));
         }
-        let (indexed, exits, bytes, memory) = if topology.is_some() {
+        let (indexed, exits, bytes, memory) = if !matches!(selection, Selection::Snapshot) {
             (Vec::new(), Vec::new(), 0, self.graph_budget.reserve_memory(0)?)
         } else {
         let links = self
@@ -265,7 +272,10 @@ impl Crowd {
         };
         Ok(SpawnAtCursor {
             request: ejection::SpawnAt { point, rider },
-            topology,
+            topology: match selection {
+                Selection::Shared(t) => Some(t),
+                Selection::Snapshot | Selection::Live => None,
+            },
             mode,
             phase: Phase::Nearest,
             spot: None,
@@ -291,7 +301,7 @@ impl Crowd {
         random: &mut dyn FnMut() -> f64,
         ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
     ) -> Result<SpawnProgress, Error> {
-        self.advance_checked(c, env, wardrobe, random, ready, None)
+        self.advance_checked(c, env, wardrobe, random, ready, None, None)
     }
 
     /// Ambient maintenance uses the resident grid (missing cells are solid)
@@ -308,9 +318,28 @@ impl Crowd {
         if matches!(c.mode, Mode::Callback) {
             return Err(Error::Invalid("physical callback cannot use ambient placement"));
         }
-        self.advance_checked(c, env, wardrobe, random, &mut |_| true, Some(accept))
+        self.advance_checked(c, env, wardrobe, random, &mut |_| true, Some(accept), None)
     }
 
+    /// One offscreen maintenance choice. Neither the walk graph nor the
+    /// crowd's weighted index can change during the call. A rejected final
+    /// point is discarded, never suspended. Resumable choices use snapshots.
+    #[allow(clippy::too_many_arguments)]
+    pub fn place_ambient_spot(
+        &mut self,
+        graph: &WalkGraph,
+        actor: Option<CityActorId>,
+        spot: Spot,
+        env: &dyn Environment,
+        wardrobe: Wardrobe,
+        random: &mut dyn FnMut() -> f64,
+        accept: &mut dyn FnMut(&Person) -> Result<bool, Error>,
+    ) -> Result<SpawnProgress, Error> {
+        let mut c = self.scatter_cursor(graph, actor, spot, Selection::Live)?;
+        self.advance_checked(&mut c, env, wardrobe, random, &mut |_| true, Some(accept), Some(graph))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn advance_checked(
         &mut self,
         c: &mut SpawnAtCursor,
@@ -319,6 +348,7 @@ impl Crowd {
         random: &mut dyn FnMut() -> f64,
         ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
         accept: Option<&mut dyn FnMut(&Person) -> Result<bool, Error>>,
+        live: Option<&WalkGraph>,
     ) -> Result<SpawnProgress, Error> {
         if self.fault.is_some()
             || c.clock != self.clock
@@ -342,7 +372,7 @@ impl Crowd {
             .filter(|n| *n > 0)
             .ok_or(Error::Limit("source spawn cursor work"))?;
         let q = Queries::new(env, allowance);
-        let result = self.advance_spawn_cursor_inner(c, &q, wardrobe, random, ready, accept);
+        let result = self.advance_spawn_cursor_inner(c, &q, wardrobe, random, ready, accept, live);
         self.last_work = allowance - q.left.get();
         c.work += self.last_work;
         if let Some(error) = q.fault.get() {
@@ -381,6 +411,7 @@ impl Crowd {
             && edge.path().length() > 20.
             && self.sides.get(&edge.serial().0).is_some_and(|m| m.fresh(self.clock))
     }
+    #[allow(clippy::too_many_arguments)]
     fn advance_spawn_cursor_inner(
         &mut self,
         c: &mut SpawnAtCursor,
@@ -389,8 +420,9 @@ impl Crowd {
         r: &mut dyn FnMut() -> f64,
         ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
         mut accept: Option<&mut dyn FnMut(&Person) -> Result<bool, Error>>,
+        live: Option<&WalkGraph>,
     ) -> Result<SpawnProgress, Error> {
-        let mut sides = SideBounds::default();
+        let mut sides = SideBounds { resident_only: live.is_some(), ..Default::default() };
         loop {
             match c.phase {
                 Phase::Nearest => {
@@ -463,8 +495,14 @@ impl Crowd {
                         Err(hold) => return Ok(hold),
                     };
                     if indoor {
-                        c.origin = c.indexed().iter()
-                            .position(|e| Arc::ptr_eq(e, &p.edge))
+                        c.origin = if live.is_some() {
+                            // sync_graph keeps serial order. An edge owned by
+                            // this graph can still be absent from this index.
+                            self.indexed.binary_search_by_key(&p.edge.serial().0, |e| e.serial().0)
+                                .ok().filter(|&i| Arc::ptr_eq(&self.indexed[i], &p.edge))
+                        } else {
+                            c.indexed().iter().position(|e| Arc::ptr_eq(e, &p.edge))
+                        }
                             .ok_or(Error::Invalid("spawn cursor selected edge"))?;
                         c.adjacent = 0;
                         c.phase = Phase::Adjacent;
@@ -475,7 +513,13 @@ impl Crowd {
                 Phase::Adjacent => {
                     let p = c.person.as_ref().unwrap();
                     let end = usize::from(p.station > p.edge.path().length() / 2.);
-                    if let Some((e, forward)) = c.exits()[c.origin][end].get(c.adjacent).cloned() {
+                    let exits = if let Some(graph) = live {
+                        let raw = p.edge.raw();
+                        graph.adjacent(if end == 0 { &raw.u } else { &raw.v })
+                    } else {
+                        &c.exits()[c.origin][end]
+                    };
+                    if let Some((e, forward)) = exits.get(c.adjacent).cloned() {
                         if !q.charge() {
                             return Err(Error::Limit("source spawn cursor adjacent work"));
                         }
@@ -524,7 +568,11 @@ impl Crowd {
                         c.phase = Phase::Position;
                         continue;
                     }
-                    let e = cursor_anywhere(c, q, r)
+                    let e = if live.is_some() {
+                        choose_edge(&self.indexed, Some((&self.reach, self.total_length)), q, r)
+                    } else {
+                        cursor_anywhere(c, q, r)
+                    }
                         .ok_or(Error::Invalid("source spawn cursor place edges"))?;
                     let p = c.person.as_mut().unwrap();
                     p.station = q.random(r) * e.path().length();
@@ -533,7 +581,9 @@ impl Crowd {
                 }
                 Phase::Position => {
                     let p = c.person.as_ref().unwrap();
-                    let missing = if self.local_retry(c, &p.edge) {
+                    let missing = if live.is_some() {
+                        None
+                    } else if self.local_retry(c, &p.edge) {
                         let bounds = retry_bounds(&p.edge, p.station);
                         (!ready(bounds)).then_some(bounds)
                     } else {
@@ -655,6 +705,7 @@ fn retry_bounds(edge: &WalkEdge, station: f64) -> [[f64; 2]; 2] {
 // again for readiness and pins. Nothing survives a yield or graph change.
 #[derive(Default)]
 struct SideBounds {
+    resident_only: bool,
     last: Option<(u64, [[f64; 2]; 2])>,
 }
 impl SideBounds {
@@ -663,6 +714,9 @@ impl SideBounds {
         edge: &WalkEdge,
         ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
     ) -> Option<[[f64; 2]; 2]> {
+        if self.resident_only {
+            return None;
+        }
         let serial = edge.serial().0;
         let bounds = match self.last {
             Some((key, bounds)) if key == serial => bounds,
@@ -703,19 +757,28 @@ fn cursor_anywhere(
     q: &Queries<'_>,
     r: &mut dyn FnMut() -> f64,
 ) -> Option<Arc<WalkEdge>> {
+    let lengths = c.topology.as_ref().map(|t| (t.reach.as_slice(), t.total_length));
+    choose_edge(c.indexed(), lengths, q, r)
+}
+fn choose_edge(
+    edges: &[Arc<WalkEdge>],
+    lengths: Option<(&[f64], f64)>,
+    q: &Queries<'_>,
+    r: &mut dyn FnMut() -> f64,
+) -> Option<Arc<WalkEdge>> {
     let draw = q.random(r);
-    let mut x = if let Some(t) = &c.topology {
-        let x = draw * t.total_length;
-        if let Some(i) = Crowd::unambiguous_edge(&t.reach, t.total_length, x, || true) {
+    let mut x = if let Some((reach, total_length)) = lengths {
+        let x = draw * total_length;
+        if let Some(i) = Crowd::unambiguous_edge(reach, total_length, x, || true) {
             // Preserve the work limit and receipt of the original subtraction
             // loop, including a refusal part way through a suspended choice.
-            return q.charge_many(i + 1).then(|| t.indexed[i].clone());
+            return q.charge_many(i + 1).then(|| edges[i].clone());
         }
         x
     } else {
-        draw * c.indexed().iter().map(|e| e.path().length()).sum::<f64>()
+        draw * edges.iter().map(|e| e.path().length()).sum::<f64>()
     };
-    for e in c.indexed() {
+    for e in edges {
         if !q.charge() {
             return None;
         }
@@ -724,7 +787,7 @@ fn cursor_anywhere(
             return Some(e.clone());
         }
     }
-    c.indexed().first().cloned()
+    edges.first().cloned()
 }
 
 #[cfg(test)]

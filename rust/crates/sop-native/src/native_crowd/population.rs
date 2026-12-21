@@ -18,6 +18,7 @@ pub(super) struct State {
     topology: Option<Arc<crowd::PopulationTopology>>,
 }
 struct Choice { cursor: SpawnAtCursor, relocate: bool }
+type LiveSpot<'a> = (&'a WalkGraph, Option<CityActorId>, crowd::Spot);
 impl State {
     pub fn new(settings: Settings) -> Self {
         Self { settings, wardrobe:Default::default(), constructed: 0, initialized: false, pass: None, choice: None, action:None,
@@ -145,7 +146,7 @@ impl NativeCrowd {
                     state.choice = Some(Choice { cursor: self.core.begin_population_constructor_with_topology(graph,
                         state.topology.as_ref().ok_or(NetworkError::Invalid("Source World constructor cohort absent"))?)?, relocate: false });
                 }
-                if !self.advance_population_choice(&mut state, world, world, wardrobe, random, support, picture)? {
+                if !self.advance_population_choice(&mut state, None, world, world, wardrobe, random, support, picture)? {
                     return Ok(false);
                 }
                 state.constructed += 1;
@@ -189,14 +190,20 @@ impl NativeCrowd {
             Some(initial) => crowd::ScatterBatch::initial(graph, initial),
             None => crowd::ScatterBatch::new(graph),
         };
+        // Offscreen maintenance either completes or discards its candidate
+        // in this call. The fallback-domain diagnostic explicitly needs the
+        // retained cohort, as do the initial and resumable scatter paths.
+        let borrow_live = initial.is_none() && state.pass.as_ref().is_some_and(Pass::ambient)
+            && !tracing::enabled!(target: "sop_native::people_fallback", tracing::Level::TRACE);
+        let mut live: Option<LiveSpot<'_>> = None;
         let result = (|| {
             loop {
-                if let Some(c)=&state.choice {
-                    let remote=c.relocate;
+                if let Some(remote) = state.choice.as_ref().map(|c| c.relocate)
+                    .or_else(|| live.as_ref().map(|(_, actor, _)| actor.is_some())) {
                     let done=if remote {
-                        self.advance_population_choice(&mut state,world,search,wardrobe,random,&mut|b|support(b,true),picture)?
+                        self.advance_population_choice(&mut state,live.take(),world,search,wardrobe,random,&mut|b|support(b,true),picture)?
                     }else{
-                        self.advance_population_choice(&mut state,world,world,wardrobe,random,&mut|b|support(b,false),picture)?
+                        self.advance_population_choice(&mut state,live.take(),world,world,wardrobe,random,&mut|b|support(b,false),picture)?
                     };
                     if !done{return Ok(false)}
                 }
@@ -233,6 +240,8 @@ impl NativeCrowd {
                 }
                 match state.action.as_ref().unwrap() {
                     Action::Retire(id) => { if !self.retire(*id) { return Err(NetworkError::Invalid("Source scatter retire full ID")); } }
+                    Action::Relocate(id, spot) if borrow_live => live = Some((graph, Some(*id), spot.clone())),
+                    Action::Add(spot) if borrow_live => live = Some((graph, None, spot.clone())),
                     Action::Relocate(id, spot) => state.choice = Some(Choice {
                         cursor: batch.begin(&self.core, Some(*id), spot.clone())?, relocate: true }),
                     Action::Add(spot) => state.choice = Some(Choice {
@@ -259,33 +268,42 @@ impl NativeCrowd {
         }
         result
     }
+    #[allow(clippy::too_many_arguments)]
     fn advance_population_choice(
-        &mut self, state: &mut State, world: &impl Ground, search:&impl Ground, wardrobe: Wardrobe,
+        &mut self, state: &mut State, live: Option<LiveSpot<'_>>, world: &impl Ground, search:&impl Ground, wardrobe: Wardrobe,
         random: &mut dyn FnMut() -> f64, ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
         picture: &mut dyn FnMut(&Person) -> bool,
     ) -> Result<bool, NetworkError> {
-        let choice = state.choice.as_mut().ok_or(NetworkError::Invalid("Source Crowd chosen cursor absent"))?;
+        let relocate = match &live {
+            Some((_, actor, _)) => actor.is_some(),
+            None => state.choice.as_ref().ok_or(NetworkError::Invalid("Source Crowd chosen cursor absent"))?.relocate,
+        };
         let env = NativeEnvironment { ground: search, traffic: None, velocities: None, foreground: None };
-        let trace = choice.relocate && state.needed.is_some()
+        let trace = relocate && state.needed.is_some()
             && tracing::enabled!(target:"sop_native::placement",tracing::Level::TRACE);
         if trace { tracing::trace!(target:"sop_native::placement",bounds=?state.needed,"retry begin"); }
-        let fallback = choice.relocate
+        let fallback = relocate
             && tracing::enabled!(target: "sop_native::people_fallback", tracing::Level::TRACE);
         let ambient = state.pass.as_ref().is_some_and(Pass::ambient);
         let mut accepted_floor = None;
-        let mut advance = |rng: &mut dyn FnMut() -> f64| {
+        let advance = |rng: &mut dyn FnMut() -> f64| {
             if ambient {
                 let coverage = self.source_coverage()?;
-                let relocate = choice.relocate;
-                return self.core.advance_ambient_cursor(&mut choice.cursor, &env, wardrobe, rng, &mut |p| {
+                let mut accept = |p: &Person| {
                     let Some(floor) = super::source_support(world, p, coverage.as_deref())? else {
                         return Ok(false);
                     };
                     if !relocate && !picture(p) { return Ok(false); }
                     accepted_floor = Some(floor);
                     Ok(true)
-                });
+                };
+                if let Some((graph, actor, spot)) = live {
+                    return self.core.place_ambient_spot(graph, actor, spot, &env, wardrobe, rng, &mut accept);
+                }
+                let choice = state.choice.as_mut().expect("checked retained ambient choice");
+                return self.core.advance_ambient_cursor(&mut choice.cursor, &env, wardrobe, rng, &mut accept);
             }
+            let choice = state.choice.as_mut().expect("checked resumable population choice");
             self.core.advance_spawn_at_cursor(&mut choice.cursor, &env, wardrobe, rng, ready)
         };
         let progress = if fallback || state.pass.is_some()
@@ -298,7 +316,8 @@ impl NativeCrowd {
                 value
             });
             if fallback && !draws.is_empty() {
-                if let Some((id, edges)) = choice.cursor.relocation_domain() {
+                if let Some(choice) = &state.choice
+                    && let Some((id, edges)) = choice.cursor.relocation_domain() {
                     // Only PlaceAnywhere consumes draws in a relocation, in
                     // (edge, station) pairs. Replay the reference subtraction
                     // on the held cohort without touching RNG or query state.
@@ -368,7 +387,7 @@ impl NativeCrowd {
             }
             state.needed = Some(bounds); return Ok(false);
         }
-        if !choice.relocate {
+        if !relocate {
             let p = self.core.pending().ok_or(NetworkError::Invalid("Source Crowd constructed person absent"))?;
             let coverage=self.source_coverage()?;
             // The synchronous Source room constructs logical people without
