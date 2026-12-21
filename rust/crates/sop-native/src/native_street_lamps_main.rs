@@ -2,7 +2,7 @@
 //! new simulation timer. Source posts use the same qualified placement.
 use crate::{
     App,
-    native_street_lamps::{self, Actor, Environment},
+    native_street_lamps::{Actor, Environment},
     navigation::Navigation,
 };
 use anyhow::{Context, Result};
@@ -80,46 +80,8 @@ impl Environment for Env<'_> {
             .context("lamp real neighbour/bridge pending")?
             .lamp_deck(p[0], p[1])
     }
-    fn facing(&self, p: [f64; 2], work: &mut u64) -> Result<Option<f64>> {
-        let Some(nav) = self.navigation else {
-            return Ok(None);
-        };
-        let mut best = 30.;
-        let mut angle = None;
-        // Exact Source strict segment distance, insertion order and tunnel skip.
-        // Scanning the bounded immutable graph only on gather is equivalent to
-        // its50m expanded-segment cell lookup; irrelevant cells cannot win.
-        for edge in nav.drive.edges() {
-            let raw = edge.raw();
-            if raw.tunnel {
-                continue;
-            }
-            for line in raw.pts.windows(2) {
-                native_street_lamps::charge(work)?;
-                let a = line[0];
-                let b = line[1];
-                if p[0] < a[0].min(b[0]) - 30.
-                    || p[0] > a[0].max(b[0]) + 30.
-                    || p[1] < a[1].min(b[1]) - 30.
-                    || p[1] > a[1].max(b[1]) + 30.
-                {
-                    continue;
-                }
-                let ex = b[0] - a[0];
-                let ey = b[1] - a[1];
-                let d = ex * ex + ey * ey;
-                let t = (((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / if d == 0. { 1. } else { d })
-                    .clamp(0., 1.);
-                let dx = a[0] + ex * t - p[0];
-                let dy = a[1] + ey * t - p[1];
-                let distance = dx.hypot(dy);
-                if distance < best {
-                    best = distance;
-                    angle = Some(dy.atan2(dx));
-                }
-            }
-        }
-        Ok(angle)
+    fn facing_roads(&self) -> Option<&sop_core::network::DriveGraph> {
+        self.navigation.map(|nav| &nav.drive)
     }
 }
 impl App {
@@ -397,11 +359,20 @@ impl App {
         #[cfg(feature="rapier-physics")]
         let held=held||self.r2_prefix.is_some_and(|p|p.epoch==self.scene_epoch);
         if held {self.refresh_held_spray_picture()?;return self.refresh_light_fx_picture();}
+        let light_base = crate::native_cpu_phase("light_base");
         self.upload_street_lamp_base()?;
         self.begin_light_fx_picture()?;
+        drop(light_base);
+        let light_gather = crate::native_cpu_phase("light_gather");
         self.update_vehicle_lights()?;
+        drop(light_gather);
+        let light_spray = crate::native_cpu_phase("light_spray");
         self.refresh_spray_picture()?;
+        drop(light_spray);
+        let light_shadow = crate::native_cpu_phase("light_shadow");
         self.update_lamp_shadows()?;
+        drop(light_shadow);
+        let _light_fx = crate::native_cpu_phase("light_fx");
         self.accept_light_fx_picture()
     }
     /// Late current-picture composition. View spring/static gather still runs
@@ -675,7 +646,7 @@ impl App {
             .dark;
         // End the physical-body borrows, then append dormant Source rows in
         // the SAME accepted shade traversal before any lamp-grid publication.
-        self.gather_car_shades()?;
+        {let _shades = crate::native_cpu_phase("light_shades"); self.gather_car_shades()?;}
         let source=self.street_lamp_source.as_ref().context("accepted lamp model owner")?;
         let lights=&mut self.street_lamps.vehicles;
         let env = Env {
@@ -718,7 +689,7 @@ impl App {
         }
         self.gpu.as_mut().context("accepted lamp device")?.renderer
             .append_vehicle_lights(&source.models, &lights.pools, &lights.glows)?;
-        self.update_tram_lights()
+        {let _tram = crate::native_cpu_phase("light_tram"); self.update_tram_lights()}
     }
 }
 
@@ -804,6 +775,7 @@ impl App {
 #[cfg(test)]
 mod reset_view_tests {
     use super::*;
+    use crate::native_street_lamps;
     use sop_world::{AssetSource,MapIndex,streaming::TileId,tile_job::TileBytes,tile_sources::TileSources};
     use std::{path::PathBuf,sync::Arc,future::Future,task::{Context as TaskContext,Poll,Waker}};
     struct Files(PathBuf);
