@@ -35,7 +35,7 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->vec3<f32>{
   let at=(fract(spot)-vec2(.5)-(vec2(luck*3.4,masonry_hash12(home+vec2(8.)))-vec2(.5))*.2)*vec2(2.9,2.2);
   let ragged=(vnoise(f.xy*2.6+vec2(seed))-.5)*.20+(vnoise(f.xy*13.)-.5)*.05;let e=max(abs(at.x)-reach.x,abs(at.y)-reach.y)+ragged;
   let patched=1.-smoothstep(-.012-width,.012+width,e);let rim=(1.-smoothstep(.006,.022+width,abs(e)))*fade(width,.01,.04);
-  c=mix(c,mix(c,vec3(luma(c))*vec3(1.06,1.02,.95),.62)*mix(.80,1.17,masonry_hash12(home.yx+vec2(seed,2.))),patched*.9)*(1.-rim*.13);
+  c=mix(c,mix(c,vec3(luma(c))*vec3(1.03,1.02,.97),.42)*mix(.80,1.17,masonry_hash12(home.yx+vec2(seed,2.))),patched*.9)*(1.-rim*.13);
  }
  let code_=relief_code(max(input.detail.w,0.));let list=u32(code_.x+.5);
  if(list>0u&&(u32(frame.parameters.z)&2u)==0u){
@@ -49,7 +49,7 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->vec3<f32>{
      let end=select(open.x-.11,open.z+.11,k==1);let much=masonry_hash12(which+vec2(f32(k)*5.,1.7));
      let x=cell.x-end+(vnoise(vec2(f.y*3.,which.x+f32(k)))-.5)*.05;let broad=mix(.018,.055,much)*(1.+d*.7);
      let run=exp(-x*x/(broad*broad))*exp(-d/mix(.35,1.3,much))*(.55+.45*vnoise(vec2(f.x*60.,f.y*2.)));
-     c=mix(c,c*vec3(.46,.43,.39),run*mix(.25,.95,much)*mix(.5,1.,worn)*fade(width,.05,.16));
+     c=mix(c,c*vec3(.46,.43,.39),run*mix(.25,.95,much)*mix(.5,1.,worn)*smoothstep(0.,.30,cell.y)*fade(width,.05,.16));
     }
    }
    // Settlement cracks leave the corners of openings at a slant.
