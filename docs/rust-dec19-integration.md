@@ -4,6 +4,74 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R82 and R83 driving handoff
+
+At fence81on step 2270 the Rapier demand gained 58_62 and 58_63.
+The first intersected a private page. The refresh path dropped all 17
+private pages at 07:05:48.385 UTC, including 61_66. That tile later
+took 860 ms in the full worker. Ten other recordings without a bulk
+clear show why a single repeat cannot verify this branch.
+
+R82 retires the captured page and its navigation ticket and returns
+the loan. The active physics demand still owns the public build. Other
+published pages must pass fence refresh. Missing physics or a fence
+failure still clears the trial. Queued work has its original publication
+checks. The regression test passes the 17 recorded tile IDs to the
+retirement loop with the two new capture IDs. Only 58_62 retires, and
+a second call has no effect. All 43 focused native release tests passed.
+
+capture82on (road79.mjs, live fixed High, all adaptive trial flags) did
+not hit a private capture. 962.79 m in 94.325 s. 8228 drive frames,
+p50/95/99 9.73/24.70/29.20 ms, worst 60.15 ms, three over 50, zero over
+100. Held 25.610 s, 13.284 s overlapping people. Worst hold 1.490 s.
+CPU/GPU peaks 3655/1214 MiB. No failed, pending or required missing
+pages at the end. No speedup can be attributed to selective retirement.
+
+At step 2241 tile 63_64 took 788 ms on the full path. The projected car
+box cleared it by 471 m although the player was only two tile indices
+away. R83 extends SOP_SWEPT_PEOPLE to the second ring using the same
+whole-tile distance from the camera, car and three-second prediction,
+the 40 m extra margin and existing consumer checks. First ring stays
+excluded. Both trials remain disabled in normal play.
+
+range83on completed 961.22 m in 106.229 s with 9697 drive frames,
+p50/95/99 7.66/24.54/28.77 ms, worst 48.90 ms. No second-ring
+candidate was logged. 63_64 was selected from three tiles away and
+retired after collision joined. Held 33.012 s including 20.451 s
+overlapping people, worst 2.024 s. Peak sampled CPU/GPU charges
+3655/1226 MiB. No failed, pending or required missing pages at end.
+
+## R84 private builder failure
+
+range83on ticket 212 on 66_64 could not answer a tree overhead-room
+query. A full worker completed ticket 213 but the private rejection
+also removed 16 unrelated paid pages. Later waits at steps 2890 and
+3138 overlap repeated jobs for 64_65, 65_65 and 65_66. These overlaps
+do not establish time saved. Keep the tree rejection evidence.
+
+R84 records the failed tile as public-only for this relocation,
+returns its unpublished reservation and makes the ordinary request
+eligible immediately. It never uses incomplete tree or furniture data.
+The list is bounded to eight candidate IDs, charged in Trial and reset
+with the target. Stale ownership, pressure, publication failure and
+invalid fence history retain the existing fallback. The focused test
+covers the rejected ID, unrelated queue entry, repeat and capacity.
+
+All 44 focused native release tests passed, including the capture IDs,
+second-ring prediction and blocked retry. R84 checksums verified.
+local84on completed 962.20 m in 106.310 s. Of 9745 drive frames, two
+exceeded 50 ms and none exceeded 100. p50/95/99 7.68/24.11/28.32 ms,
+worst 70.22. Held 33.678 s, 17.508 s overlapping people. Worst hold
+2.166 s at step 2478. 25 private pages and 11 retirements with public
+owners (50,436,805 bytes of private data). Peak sampled CPU/GPU charges
+3655/1224 MiB. No failed, pending or required missing pages at end.
+No private capture, second-ring hit or rejected private worker in this
+drive. The tests cover the decisions. Live fallback and actor parity
+are still open. Keep the switches off. Investigate the repeated 295 m
+edge at steps 2332 and 2487. Tile 64_65 consumed 36,407,979 bytes each
+on tickets 181, 209 and 221. The third dispatch was outside the
+constructor, so suppressing the first two is not automatically a win.
+
 ## R80 and R81 fence checks and live vehicle support
 
 phase80on enabled SOP_NATIVE_CPU_SPANS=1 on R79 and disabled per-person

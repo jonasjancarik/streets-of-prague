@@ -34,6 +34,9 @@ const MAX_SLOTS: usize = 24;
 pub(super) struct Trial {
     pub(super) target: Option<Bounds>,
     failed: bool,
+    // At most eight candidates per request. A rejected build must not
+    // intercept that request again before the ordinary worker can run.
+    public_only: [Option<TileId>; 8],
     pub(super) candidates: [Option<TileId>; 8],
     slots: [Option<Slot>; MAX_SLOTS],
 }
@@ -44,6 +47,20 @@ impl Trial {
     }
     pub(super) fn slot(&self, id: TileId) -> Option<&Slot> {
         self.slots.iter().flatten().find(|s| s.id == id)
+    }
+    fn reject_build(&mut self, id: TileId) -> bool {
+        let Some(slot) = self.slots.iter_mut().find(|s| {
+            s.as_ref().is_some_and(|s| s.id == id && s.page.is_none())
+        }) else { return false };
+        let Some(entry) = self.public_only.iter_mut().find(|e| e.is_none()) else {
+            return false;
+        };
+        *entry = Some(id);
+        *slot = None;
+        true
+    }
+    fn eligible(&self, id: TileId) -> bool {
+        !self.failed && !self.public_only.contains(&Some(id))
     }
     pub(super) fn ready(&self, id: TileId) -> bool {
         self.slot(id).is_some_and(|s| s.page.is_some())
@@ -103,6 +120,7 @@ impl Streaming {
             self.placement.target = bounds;
             self.placement.candidates = Default::default();
             self.placement.failed = false;
+            self.placement.public_only = Default::default();
             for slot in &mut self.placement.slots {
                 if slot.as_ref().is_some_and(|s| s.page.is_none()) {
                     *slot = None;
@@ -172,7 +190,7 @@ impl Streaming {
     }
 
     pub(super) fn can_dispatch_private(&self, ticket: Ticket, bytes: usize) -> bool {
-        !self.placement.failed
+        self.placement.eligible(ticket.tile)
             && self.placement.candidates.contains(&Some(ticket.tile))
             && self.private_slot_available()
             && self.placement.slot(ticket.tile).is_none()
@@ -290,17 +308,26 @@ impl Streaming {
             .remove(&ticket)
             .is_none_or(|c| c.load(Ordering::Acquire));
         let id = ticket.tile;
+        // Only a failed, unpublished build is local to this tile. The
+        // existing whole-trial fallback still covers stale ownership,
+        // pressure, fence refresh and publication failures.
+        let current = !cancelled
+            && self.placement.target == Some(bounds)
+            && self.placement.eligible(id)
+            && self.constructor_source_bounds() == Some(bounds)
+            && !self.memory.pressure()
+            && self.cache.resident(id).is_none()
+            && !physics.capture_required(id);
+        if current && let Err(error) = &result && self.placement.reject_build(id)
+        {
+            tracing::debug!(target:"sop_native::scatter",?ticket,%error,"private build routed to public");
+            self.last_demand = None;
+            drop(permit);
+            self.restore_r1_worker();
+            return;
+        }
         let publish = || -> Result<()> {
-            anyhow::ensure!(
-                !cancelled
-                    && self.placement.target == Some(bounds)
-                    && !self.placement.failed
-                    && self.constructor_source_bounds() == Some(bounds)
-                    && !self.memory.pressure()
-                    && self.cache.resident(id).is_none()
-                    && !physics.capture_required(id),
-                "private demand changed"
-            );
+            anyhow::ensure!(current, "private demand changed");
             let (support, streets) = result?;
             let nav_bytes = streets
                 .as_ref()
@@ -347,16 +374,35 @@ impl Streaming {
         &mut self,
         physics: Option<&crate::native_physics_main::State>,
     ) {
-        if self.private_search_active()
-            && self.placement.slots.iter().flatten().any(|slot| {
-                slot.page.as_ref().is_some_and(|page| {
-                    !physics.is_some_and(|p| {
-                        !p.capture_required(slot.id)
-                            && p.refresh_private_fences(slot.id, &page.support).is_ok()
-                    })
-                })
+        if !self.private_search_active() {
+            return;
+        }
+        let Some(physics) = physics else {
+            self.fallback_placement();
+            return;
+        };
+        // A newly required Rapier page cannot borrow crowd-only geometry.
+        // Release just that ownership and its loan. The ordinary demand
+        // already includes the capture. Unrelated pages still need fresh
+        // fence history before the next crowd step.
+        let retired = retire_captures(
+            &mut self.placement.slots,
+            |s| s.page.is_some() && physics.capture_required(s.id),
+            |s| {
+                let page = s.page.expect("published placement page");
+                tracing::debug!(target:"sop_native::scatter",ticket=?page.ticket,
+                    "private capture retirement");
+                self.navigation.retire(page.ticket);
+            },
+        );
+        if retired != 0 {
+            self.last_demand = None;
+        }
+        if self.placement.slots.iter().flatten().any(|slot| {
+            slot.page.as_ref().is_some_and(|page| {
+                physics.refresh_private_fences(slot.id, &page.support).is_err()
             })
-        {
+        }) {
             self.fallback_placement();
         }
     }
@@ -381,7 +427,7 @@ impl Streaming {
             return false;
         }
         self.placement.target == Some(bounds)
-            && !self.placement.failed
+            && self.placement.eligible(id)
             && self.scatter_pending
             && self.signs_requested
             && self.mapped_fences_request == sop_world::mapped_fences::Request::Requested
@@ -402,7 +448,7 @@ impl Streaming {
                 if !*SWEPT.get_or_init(|| std::env::var("SOP_SWEPT_PEOPLE").as_deref() == Ok("1"))
                     || self.view_distance.candidate.is_some() || self.view_distance.error.is_some()
                     || !self.coverage.at(player).is_some_and(|home|
-                        home.0.abs_diff(id.0).max(home.1.abs_diff(id.1)) == 3)
+                        matches!(home.0.abs_diff(id.0).max(home.1.abs_diff(id.1)), 2 | 3))
                 { return false; }
                 let Some(view) = self.view_distance.current else { return false };
                 let tile = self.index.tile;
@@ -613,6 +659,13 @@ fn driving_search_protects_the_whole_tile_view_and_prediction() {
     assert!(!allow([500., 0.], [0.; 2], [60., 0.], 400.));
     assert!(!allow([500., 0.], [0.; 2], [0.; 2], 600.));
     assert!(!allow([500., 0.], [f64::NAN, 0.], [0.; 2], 400.));
+    // Wilsonova 63_64. The car crossed into the next tile, but its
+    // projected path still clears this entire second-ring page.
+    let wilsonova = |eye, velocity| outside_drive_view(
+        [-1563.84, 2930.67], 250., [-2058.76, 2892.62], velocity, eye, 400.);
+    assert!(wilsonova([-2061., 2887.], [8.09, 14.94]));
+    assert!(!wilsonova([-2061., 2887.], [20., 14.94]));
+    assert!(!wilsonova([-2000., 2950.], [8.09, 14.94]));
     assert!(outside_drive_view([-1563.84, 2930.67], 250., [-2109.96, 2798.78],
         [8.11, 14.85], [-2113., 2793.], 400.));
 }
@@ -645,4 +698,66 @@ fn extra_support_slots_require_spare_credit_and_keep_a_hard_limit() {
     assert!(allow_slot(23, || true));
     assert!(!allow_slot(24, || panic!()));
     assert!(!allow_slot(usize::MAX, || panic!()));
+}
+
+#[cfg(feature = "rapier-physics")]
+fn retire_captures<T>(
+    slots: &mut [Option<T>],
+    required: impl Fn(&T) -> bool,
+    mut retire: impl FnMut(T),
+) -> usize {
+    let mut count = 0;
+    for slot in slots {
+        if let Some(owner) = slot.take_if(|s| required(s)) {
+            retire(owner);
+            count += 1;
+        }
+    }
+    count
+}
+
+#[cfg(all(test, feature = "rapier-physics"))]
+#[test]
+fn wilsonova_capture_retires_only_the_intersecting_owner() {
+    // fence81on step 2270. 58_63 is required but has no private page.
+    let pages = [
+        TileId(59, 58), TileId(61, 66), TileId(57, 62), TileId(64, 64),
+        TileId(59, 57), TileId(58, 62), TileId(59, 66), TileId(57, 65),
+        TileId(58, 60), TileId(57, 61), TileId(61, 60), TileId(57, 60),
+        TileId(57, 66), TileId(60, 57), TileId(58, 58), TileId(62, 66),
+        TileId(57, 63),
+    ];
+    let mut slots = [None; MAX_SLOTS];
+    for (dst, tile) in slots.iter_mut().zip(pages) {
+        *dst = Some(tile);
+    }
+    let required = |id: &TileId| matches!(*id, TileId(58, 62) | TileId(58, 63));
+    let mut retired = Vec::new();
+    assert_eq!(retire_captures(&mut slots, required, |id| retired.push(id)), 1);
+    assert_eq!(retired, [TileId(58, 62)]);
+    for (slot, tile) in slots.iter().zip(pages) {
+        assert_eq!(*slot, (!required(&tile)).then_some(tile));
+    }
+    assert_eq!(retire_captures(&mut slots, required, |_| panic!()), 0);
+    assert_eq!(retire_captures(&mut slots, |_| true, |id| retired.push(id)), 16);
+    assert!(slots.iter().all(Option::is_none));
+}
+
+#[test]
+fn rejected_tree_room_build_leaves_other_jobs_and_forces_public_retry() {
+    let bad = TileId(66, 64);
+    let sibling = TileId(65, 64);
+    let mut trial = Trial::default();
+    assert!(trial.queue(bad) && trial.queue(sibling));
+    assert!(!trial.reject_build(TileId(64, 65)));
+    assert!(trial.reject_build(bad));
+    assert!(trial.slot(bad).is_none() && !trial.eligible(bad));
+    assert!(trial.slot(sibling).is_some() && trial.eligible(sibling));
+    assert!(!trial.reject_build(bad));
+    for n in 0..7 {
+        let id = TileId(n, 65);
+        assert!(trial.queue(id) && trial.reject_build(id));
+    }
+    assert!(!trial.reject_build(sibling));
+    assert!(trial.slot(sibling).is_some());
 }
