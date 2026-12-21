@@ -3,7 +3,7 @@
 blender -b --factory-startup -P assets/cars/studio.py -- OUT KIND LOOKS VIEWS [glb=a.glb] [module]
 
 KIND names a packed street body; its wheels and cabin are always used, and its shell too unless
-glb= gives a new street GLB. LOOKS: paint, clay, zebra. "form" as the glb shows bare skins.
+glb= gives a new street GLB. LOOKS: paint, dirt, clay, zebra. "form" as the glb shows bare skins.
 """
 
 import math
@@ -21,6 +21,7 @@ from packets import geometry, packets
 argv = sys.argv[sys.argv.index("--") + 1 :]
 OUT, KIND, LOOKS, VIEWS = Path(argv[0]), argv[1], argv[2].split(","), argv[3].split(",")
 GLB = next((a[4:] for a in argv[4:] if a.startswith("glb=")), None)
+OPTIONS = dict(a.split("=", 1) for a in argv[4:] if "=" in a)
 PAINT = next((a[6:] for a in argv[4:] if a.startswith("paint=")), "#e8e6e1")
 TAG = next((a[4:] for a in argv[4:] if a.startswith("tag=")), "new" if GLB else "old")
 OUT.mkdir(parents=True, exist_ok=True)
@@ -51,11 +52,15 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 
 
+SKY = OPTIONS.get("sky")  # an equirectangular .hdr; preview only, never part of the game
+WHEELS = OPTIONS.get("wheels")  # wheels from src/streetWheels.ts, as the packets hold vertices
+
+
 def packed():
     body, raw, base = next(x for x in packets() if x[0]["class"] == KIND)
     v, idx, split = geometry(body, raw, base)
     if GLB:
-        keep = (v[idx[:, 0], 11] < 0) | (v[idx[:, 0], 11] == 13)
+        keep = ((v[idx[:, 0], 11] < 0) & (not WHEELS)) | (v[idx[:, 0], 11] == 13)
         split, idx = int(keep[:split].sum()), idx[keep]
     code = np.round((v[:, 12] % 1) * 16).astype(int)
     own = np.floor(v[:, 12]).astype(int) % 16
@@ -165,7 +170,55 @@ def bare():
     return out
 
 
+def rolled():
+    v = np.fromfile(WHEELS, "<f4").reshape(-1, 13)
+    mesh = bpy.data.meshes.new("packed")
+    mesh.from_pydata(np.c_[v[:, 0], -v[:, 2], v[:, 1]].tolist(), [], np.arange(len(v)).reshape(-1, 3).tolist())
+    mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
+    mesh.normals_split_custom_set_from_vertices(np.c_[v[:, 3], -v[:, 5], v[:, 4]].tolist())
+    c = mesh.attributes.new("tone", "FLOAT_COLOR", "POINT")
+    c.data.foreach_set("color", np.c_[v[:, 6:9], np.ones(len(v))].astype("f4").ravel())
+    bright = v[:, 6:9].max(1).reshape(-1, 3).max(1) > 0.12
+    mesh.materials.append(finish("Tyre", "tone"))
+    mesh.materials.append(finish("Chrome", "tone"))
+    mesh.polygons.foreach_set("material_index", bright.astype("i4"))
+    ob = bpy.data.objects.new("packed", mesh)
+    scene.collection.objects.link(ob)
+    return [ob]
+
+
+def dusty(m):
+    """Road film as the game lays it on: thickest at the sills and behind the wheels."""
+    nodes, links = m.node_tree.nodes, m.node_tree.links
+    b = nodes["Principled BSDF"]
+    where, cut, noise = nodes.new("ShaderNodeNewGeometry"), nodes.new("ShaderNodeSeparateXYZ"), nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value, noise.inputs["Detail"].default_value = 7, 9
+    links.new(where.outputs["Position"], cut.inputs[0])
+    links.new(where.outputs["Position"], noise.inputs["Vector"])
+    low = nodes.new("ShaderNodeMapRange")
+    for k, x in zip(("From Min", "From Max", "To Min", "To Max"), (0.95, 0.22, 0.05, 0.95)):
+        low.inputs[k].default_value = x
+    links.new(cut.outputs["Z"], low.inputs[0])
+    mask = nodes.new("ShaderNodeMath")
+    mask.operation = "MULTIPLY"
+    links.new(low.outputs[0], mask.inputs[0])
+    links.new(noise.outputs[0], mask.inputs[1])
+    mix = nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.inputs[6].default_value = b.inputs["Base Color"].default_value
+    mix.inputs[7].default_value = (0.20, 0.17, 0.13, 1)
+    links.new(mask.outputs[0], mix.inputs[0])
+    links.new(mix.outputs[2], b.inputs["Base Color"])
+    coat = nodes.new("ShaderNodeMapRange")
+    coat.inputs["To Min"].default_value, coat.inputs["To Max"].default_value = 0.9, 0.0
+    coat.inputs["From Max"].default_value = 0.6
+    links.new(mask.outputs[0], coat.inputs[0])
+    links.new(coat.outputs[0], b.inputs["Coat Weight"])
+
+
 car = packed()
+if WHEELS:
+    car += rolled()
 if GLB == "form":
     car += bare()
 elif GLB:
@@ -179,8 +232,6 @@ elif GLB:
             count[name] = count.get(name, 0) + sum(p.material_index == i for p in o.data.polygons)
             if name in ("Paint", "DoorPaint", "Window", "RearWindow", "LensCover"):
                 o.data.materials[i] = finish(name)
-            elif name in ("Lamp", "Tail"):
-                pass
     print("triangles", sum(count.values()), dict(sorted(count.items(), key=lambda x: -x[1])))
     car += new
 
@@ -205,8 +256,16 @@ for at, tone in ((0.02, (0.16, 0.14, 0.115, 1)), (0.30, (0.22, 0.19, 0.15, 1)), 
     e.new(at).color = tone
 links.new(ramp.outputs[0], nodes["Background"].inputs[0])
 nodes["Background"].inputs[1].default_value = 0.9
+if SKY:
+    photo, turn, seat = nodes.new("ShaderNodeTexEnvironment"), nodes.new("ShaderNodeMapping"), nodes.new("ShaderNodeTexCoord")
+    photo.image = bpy.data.images.load(str(Path(SKY).resolve()))
+    turn.inputs["Rotation"].default_value[2] = math.radians(float(OPTIONS.get("turn", 0)))
+    links.new(seat.outputs["Generated"], turn.inputs[0])
+    links.new(turn.outputs[0], photo.inputs[0])
+    links.new(photo.outputs[0], nodes["Background"].inputs[0])
+    nodes["Background"].inputs[1].default_value = float(OPTIONS.get("light", 1))
 sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
-sun.data.energy, sun.data.angle = 2.6, 0.03
+sun.data.energy, sun.data.angle = 0.0 if SKY else 2.6, 0.03
 sun.rotation_euler = (math.radians(48), math.radians(8), math.radians(-28))
 scene.collection.objects.link(sun)
 bpy.ops.mesh.primitive_plane_add(size=300)
@@ -221,7 +280,11 @@ scene.camera = cam
 
 for look in LOOKS:
     # Clay and stripes cover the shell only; the wheels keep their own finish.
-    cover = None if look == "paint" else plain(look)
+    cover = None if look in ("paint", "dirt") else plain(look)
+    if look == "dirt":
+        for m in {s.material for o in car for s in o.material_slots if s.material}:
+            if m.name.split(".")[0] in ("Paint", "DoorPaint"):
+                dusty(m)
     kept = {}
     if cover:
         for o in car if not GLB else [o for o in car if o.name.split(".")[0] != "packed"]:

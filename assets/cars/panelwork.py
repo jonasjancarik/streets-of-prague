@@ -70,7 +70,7 @@ def clamped(rows, v):
 class Skin3:
     """A surface f(s, t) with s and t in 0..1, walked in metres."""
 
-    def __init__(self, f, out, relief=None, turn=7.0, reach=(0.15, 0.10)):
+    def __init__(self, f, out, relief=None, turn=11.0, reach=(0.20, 0.14)):
         self.f, self.relief = f, relief
         s = np.linspace(0, 1, 801)
         t = np.linspace(0, 1, 401)
@@ -256,7 +256,7 @@ def trim(skin, loop, gap=0.002, soft=None):
     or along `soft`, a line where the same panel goes on as another piece."""
     loop = np.asarray(loop, float)
     far = np.linalg.norm(np.roll(loop, 1, 0) - loop, axis=1) > 2e-4
-    loop = dense(loop[far], 0.06)  # a long edge has to follow the skin, not cut across it
+    loop = dense(loop[far], 0.085)  # a long edge has to follow the skin, not cut across it
     out = inset(loop, gap)
     for k in (0, 1):
         for edge in (0, skin.size[k]):
