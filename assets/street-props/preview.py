@@ -52,6 +52,8 @@ rs = read(Path(o.draft or root / "rust/crates/sop-world/src/native_bins/street_p
 names = re.search(r"ALL: \[Self; \d+\] = \[(.*?)\]", rs).group(1).replace("Self::", "").split(", ")
 ranges = [[[int(v) for v in m[:2]], [int(v) for v in m[2:]]] for m in re.findall(r"ranges: \[\[(\d+), (\d+)\], \[(\d+), (\d+)\]\]", rs)]
 bank = (Path(o.draft or root / "rust/assets") / "street-props.bin").read_bytes()
+split = 44 * int(re.search(r"VERTICES: usize = (\d+)", rs).group(1))
+bank = np.frombuffer(bank[:split], "<f4").reshape(-1, 11)[np.frombuffer(bank[split:], "<u4")].tobytes()
 
 ground = []
 for p in ((-30, -0.0, 12), (30, -0.0, 12), (30, -0.0, -30), (-30, -0.0, 12), (30, -0.0, -30), (-30, -0.0, -30)):

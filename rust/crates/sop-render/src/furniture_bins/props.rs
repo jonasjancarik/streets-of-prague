@@ -5,10 +5,11 @@
 use super::*;
 use sop_world::{
     furniture_placement::Kind,
-    native_bins::street_props::{BYTES, MESHES, Model},
+    native_bins::street_props::{BYTES, MESHES, Model, VERTICES},
 };
 use wgpu::util::DeviceExt;
 
+/// Vertices, then the indices that the ranges in `MESHES` count.
 const SOURCE: &[u8; BYTES] = include_bytes!("../../../../assets/street-props.bin");
 /// Two 2048 px sheets, with their mips.
 pub(super) const TEXTURES: u64 = 2 * 22_369_620;
@@ -19,7 +20,7 @@ pub(super) fn replaces(kind: Kind) -> bool {
     matches!(kind, AdvertisingColumn | Billboard | DoubleBillboard | LitBillboard | LitDoubleBillboard | StreetProp)
 }
 pub(super) struct Bank {
-    vertices: wgpu::Buffer,
+    mesh: wgpu::Buffer,
     sheets: [wgpu::Texture; 2],
     bind: wgpu::BindGroup,
 }
@@ -42,12 +43,12 @@ impl Bank {
             upload(include_bytes!("../../../../assets/street-ads-b.webp"))?,
         ];
         let bind = street.bind_sheets(renderer, layout, sampler, &sheets[0], &sheets[1]);
-        let vertices = renderer.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let mesh = renderer.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("street props"),
             contents: SOURCE,
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
         });
-        Ok(Self { vertices, sheets, bind })
+        Ok(Self { mesh, sheets, bind })
     }
     pub(super) fn texture_bytes(&self) -> u64 {
         self.sheets.iter().map(crate::texture_resolution::rgba_texture_bytes).sum()
@@ -145,14 +146,16 @@ impl ReadyBins {
         }
         p.set_bind_group(1, &self.pose_bind, &[]);
         p.set_bind_group(2, &self.props_bank.bind, &[]);
-        p.set_vertex_buffer(0, self.props_bank.vertices.slice(..));
+        let split = VERTICES as u64 * 44;
+        p.set_vertex_buffer(0, self.props_bank.mesh.slice(..split));
+        p.set_index_buffer(self.props_bank.mesh.slice(split..), wgpu::IndexFormat::Uint32);
         let mut base = self.frame.props.first;
         for (mesh, counts) in MESHES.iter().zip(self.frame.props.counts) {
             for ([start, count], instances) in mesh.ranges.into_iter().zip(counts) {
                 if instances == 0 {
                     continue;
                 }
-                p.draw(start..start + count, base..base + instances);
+                p.draw_indexed(start..start + count, 0, base..base + instances);
                 base += instances;
                 stats.actor_draws += 1;
                 stats.furniture_bin_draws += 1;
@@ -168,6 +171,8 @@ mod tests {
     use super::*;
     #[test]
     fn every_model_is_finite_within_its_bounds_and_names_a_print_or_a_material() {
+        let (corners, order) = SOURCE.split_at(VERTICES * 44);
+        let order: Vec<usize> = order.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).collect();
         let mut at = 0;
         for mesh in &MESHES {
             assert!(mesh.near <= mesh.reach);
@@ -175,7 +180,8 @@ mod tests {
                 assert_eq!(start, at);
                 assert!(count > 0 && count % 3 == 0);
                 at += count;
-                for v in SOURCE[start as usize * 44..(start + count) as usize * 44].chunks_exact(44) {
+                for &i in &order[start as usize..(start + count) as usize] {
+                    let v = &corners[i * 44..(i + 1) * 44];
                     let f: Vec<f32> = v.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
                     assert!(f.iter().all(|v| v.is_finite()));
                     assert!((0..3).all(|k| (mesh.bounds[0][k]..=mesh.bounds[1][k]).contains(&f[k])));
@@ -186,6 +192,6 @@ mod tests {
                 }
             }
         }
-        assert_eq!(at as usize * 44, BYTES);
+        assert_eq!(at as usize, order.len());
     }
 }
