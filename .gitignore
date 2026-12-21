@@ -35,3 +35,9 @@ screenshots/
 .claude/worktrees/
 .codex-attachments/
 /rust/target-browser/
+
+# Links made in linked worktrees by scripts/rust-worktree.mjs, and the games built there.
+/docs/evidence
+/.codex-attachments
+/.local-rust
+/.night/

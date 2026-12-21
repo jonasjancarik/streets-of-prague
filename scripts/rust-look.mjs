@@ -1,0 +1,149 @@
+// Pictures of the native game at real places, for judging visual work.
+//
+//   node scripts/rust-look.mjs --out docs/evidence/night/cars --spots andel,siroka
+//   node scripts/rust-look.mjs --out DIR --at 50.0715,14.4045,243 --name corner --hours 13,21
+//
+// A place is latitude, longitude and compass heading, as Google Street View and
+// mapy.cz Panorama give them, so a reference picture and a game picture can share a
+// viewpoint. Named places are in scripts/rust-look-spots.json. The game loads once
+// per place and hour (about a minute each).
+//
+//   --views eye,third,overhead   which cameras (default all three)
+//   --hours 13        hour of day, may be 13.5; a comma list loads each
+//   --season 175      day of the year; 340 has the Christmas lights
+//   --weather clear   clear, cloudy, rain, snow, fog …
+//   --pitch -0.08     camera pitch in radians; --yaw 0 turns from the heading (degrees)
+//   --life            with traffic, buses, people and the services; --trams adds trams
+//                     (scripted runs stop at some places on a tram shade limit)
+//   --bin PATH        the game to run (default .night/ from rust-worktree.mjs, else the main checkout's)
+//   --assets PATH     the public folder (default this checkout's)
+//   --size 1600x1000
+//
+// Only one game runs at a time (scripts/game-lock.mjs); a wait there is the queue.
+process.env.SOP_MAX_GAMES ??= '1';
+import { spawn, execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { command } from './rust-control.mjs';
+import { confirmsPort } from './rust-portable-smoke.mjs';
+
+const { checkIn } = await import('./game-lock.mjs');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// Worktrees share the main checkout's prepared map and model banks.
+const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8' }).trim();
+const main = dirname(common);
+const { values: o } = parseArgs({ options: {
+  out: { type: 'string' }, spots: { type: 'string' }, at: { type: 'string' }, name: { type: 'string', default: 'spot' },
+  views: { type: 'string', default: 'eye,third,overhead' }, hours: { type: 'string', default: '13' },
+  season: { type: 'string', default: '175' }, weather: { type: 'string', default: 'clear' },
+  pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
+  bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
+  settle: { type: 'string', default: '90' },
+} });
+if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
+
+const named = JSON.parse(readFileSync(join(root, 'scripts/rust-look-spots.json'), 'utf8'));
+const places = o.at
+  ? [{ name: o.name, at: o.at.split(',').map(Number) }]
+  : (o.spots === 'all' ? Object.keys(named) : o.spots.split(',')).map((name) => {
+      if (!named[name]) throw Error(`no place "${name}"; there are ${Object.keys(named).join(', ')}`);
+      return { name, ...named[name] };
+    });
+const bank = join(main, '.codex-attachments/native-beta-1fc762a18d6a');
+const bin = resolve(o.bin ?? process.env.SOP_BINARY ?? (existsSync(join(root, '.night/sop-native.exe')) ? join(root, '.night/sop-native.exe') : join(main, 'rust/target/release/sop-native.exe')));
+const assets = resolve(o.assets ?? join(root, 'public'));
+const [width, height] = o.size.split('x');
+if (!existsSync(bin)) throw Error(`no game at ${bin}`);
+
+const freePort = () => new Promise((done) => {
+  const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); });
+});
+
+async function look(place, hour, slot) {
+  const label = o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name;
+  const out = resolve(o.out), save = join(out, `.save-${process.pid}-${label}`);
+  mkdirSync(save, { recursive: true });
+  const [lat, lon, heading = 0] = place.at;
+  // The game's clock counts seconds from Monday midnight; day 1 is a Tuesday.
+  writeFileSync(join(save, 'kv-736176653a6175746f.json'), JSON.stringify({
+    v: 2, area: 'praha', at: 1781604000000, lon, lat, heading, money: 10000, health: 100, heat: 0,
+    clock: 86400 + hour * 3600, season: Number(o.season), street: null, car: null, ticket: null,
+    weather: { fixed: true, kind: o.weather }, jobs: { done: {}, failed: 0, earned: 0 }, rep: {},
+  }));
+  const port = await freePort();
+  const life = ['--traffic', '--crowd', '--cycles', '--police', '--buses', '--refuse', '--ambulances', '--fire-brigade', '--stop-waiting',
+    '--bus-model-cache', join(bank, 'bus-service-v1.bin'), ...(o.trams ? ['--trams', '--tram-model-cache', join(bank, 'tram-services-v2.bin')] : []),
+    '--near-traffic-cache', join(bank, 'near-traffic-v1.bin'), '--departures', join(main, 'public/data/praha_now')];
+  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life ? life : []),
+    '--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250',
+    '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', join(bank, 'praha_now'), '--assets', assets,
+    '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', 'dx12', '--present', 'immediate'];
+  await slot.take();
+  const child = spawn(bin, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
+    RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
+  let log = '', s;
+  for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
+  const until = Date.now() + 300_000;
+  const running = () => {
+    if (Date.now() > until) throw Error('timed out');
+    if (child.exitCode !== null) throw Error(`the game ended with ${child.exitCode}`);
+  };
+  const call = async (v) => {
+    for (;;) {
+      running();
+      try { return await command(v, port); } catch (e) {
+        if (v.op !== 'status' || !/command timeout/.test(e.message)) throw e;
+        await delay(350);
+      }
+    }
+  };
+  const step = async (n) => {
+    while (n > 0) {
+      const reply = await call({ op: 'step', dt: 1 / 60, input: {}, count: n });
+      if (reply.batch?.completed) n -= reply.batch.completed; else await delay(150);
+    }
+    return call({ op: 'status' });
+  };
+  try {
+    while (!confirmsPort(log, port)) { running(); await delay(60); }
+    for (;;) {
+      s = await call({ op: 'status' });
+      if (s.ready && s.graphics.ready && s.ground_ready && s.physics.ready && s.physics.r2_ready && !s.streaming?.required_missing
+        && s.streaming?.fine_ready >= 9) break;
+      if (s.failure || s.tile_errors?.length) throw Error(JSON.stringify([s.failure, s.tile_errors]));
+      await delay(150);
+    }
+    s = await step(Number(o.settle));
+    for (const view of o.views.split(',')) {
+      await call({ op: 'view', view });
+      s = await step(12);
+      if (view !== 'overhead') {
+        const yaw = (Number(o.yaw) + (place.yaw ?? 0)) * Math.PI / 180;
+        await call({ op: 'orbit', yaw, pitch: Number(o.pitch ?? place.pitch ?? -0.06) });
+        s = await step(24);
+      }
+      await call({ op: 'capture', path: join(out, `${label}-${view}.png`) });
+    }
+    const w = s.game.walker;
+    console.log(`${label}: x ${w.x.toFixed(1)} y ${w.y.toFixed(1)}, ${o.views} in ${out}`);
+    await call({ op: 'shutdown' });
+    rmSync(save, { recursive: true, force: true });
+  } catch (e) {
+    console.error(`${label}: ${e.message}\n${log.slice(-1500)}`);
+    if (s) writeFileSync(join(out, `${label}-last.json`), JSON.stringify(s));
+    child.kill();
+    process.exitCode = 1;
+  } finally {
+    writeFileSync(join(out, `${label}.log`), log);
+    if (child.exitCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), delay(5000)]);
+    slot.rest?.();
+  }
+}
+
+const slot = await checkIn('game', `rust-look.mjs ${o.spots ?? o.name}`);
+for (const place of places) for (const hour of o.hours.split(',').map(Number)) await look(place, hour, slot);
+process.exit(process.exitCode ?? 0);
