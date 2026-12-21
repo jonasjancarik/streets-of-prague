@@ -7,7 +7,7 @@ fn rc_sheet(c:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,copper:f32,w:f32)->vec3<f32>{
  let down=lm_down(n);
  let across=vec2(-down.y,down.x);
  let a=dot(wp,across)/.6;
- let b=dot(wp,down)/2.4;
+ let b=dot(wp,down)/2.4+.5*(floor(a)-2.*floor(floor(a)*.5));
  let seam=fract(a);
  let pan=fract(sin(floor(a)*12.9898)*43758.5453);
  let sheet=fract(sin(floor(a)*78.233+floor(b)*37.719)*43758.5453);
@@ -76,35 +76,6 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>)->
  }else{c=grime(c,f,length(abs(dpdxCoarse(f.xy))+abs(dpdyCoarse(f.xy))))*mix(1.,.84,frame.parameters.x);}
  return c;
 }
-// What metal and slate give back besides their own colour: the open sky, blurred by
-// years of weather, and a broad glow round the mirrored sun. Bare zinc mirrors most;
-// paint, copper's green crust and slate only at a slant. Thin sheet buckles between
-// its seams, so every pan shows another piece of the sky. rgb is light to add, a the
-// part of the plain colour that stays.
-fn rc_sheen(world:vec3<f32>,n:vec3<f32>,base:vec3<f32>,kind:f32,sun_seen:f32)->vec4<f32>{
- let wp=vec2(world.x,-world.z);let slate=kind<2.5;let copper=kind>3.5;
- let hi=max(base.r,max(base.g,base.b));let grey=1.-smoothstep(.15,.40,(hi-min(base.r,min(base.g,base.b)))/max(hi,.001));
- let straight_on=select(select(mix(.026,.32,grey),.045,copper),.04,slate);
- let view=normalize(camera.eye.xyz-world);let down=lm_down(n);let side=vec3(-down.y,0.,-down.x);let fall=cross(side,n);
- let part=select(vec2(.6,1.3),vec2(.3,.22),slate);let at=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down)/max(n.y,.3))/part;
- let near=1.-smoothstep(part.x*.2,part.x*.7,lm_width(wp));let pan=floor(at.x);
- var tilt=vec2((fract(at.x)-.5)*.10+(vnoise(vec2(pan*7.3+at.x*.8,at.y*.55))-.5)*.20,(vnoise(vec2(pan*3.7+5.,at.y*.8))-.5)*.16);
- // The upstanding seam: one flank faces the light, the other keeps its shade.
- let pixel=lm_width(wp);let off=(fract(at.x+.5)-.5)*part.x;let sharp=1.-smoothstep(.008,.035,pixel);
- let rib=select(1.-smoothstep(.007,.016+pixel*.5,abs(off)),0.,slate)*sharp;tilt.x+=sign(off)*rib*1.1;
- let foot=select(1.-smoothstep(.012,.050,abs(off)),0.,slate)*sharp*(1.-rib);
- if(slate){let row=floor(at.y);let one=vec2(floor(at.x+step(1.,row-2.*floor(row/2.))*.5),row);tilt=(vec2(lm_hash12(one+vec2(2.)),lm_hash12(one+vec2(9.)))-.5)*.10;}
- let m=normalize(n+(side*tilt.x+fall*tilt.y)*near);let r=reflect(-view,m);
- let up=clamp(r.y,0.,1.);let sky=light.sky.rgb*.31831*mix(vec3(.74,.83,.95),vec3(1.50,1.46,1.38),(1.-up)*(1.-up));
- let seen=mix(mirror_wall(r)*.45,sky,smoothstep(-.12,.22,r.y));
- // Dust, rust and moss dull it in patches.
- let clean=.55+.45*smoothstep(.30,.62,fbm2(wp*.31+vec2(17.)));
- // A chalky or crusted face never turns into a mirror, however low you look along it.
- let aslant=select(mix(.20,.72,grey),.26,copper||slate);
- let share=mix(straight_on,aslant,mirror_fresnel(dot(view,m),0.))*clean*(1.-foot*.6);
- let glow=pow(max(dot(r,light.sun.xyz),0.),select(22.,40.,slate))*sun_seen*max(dot(n,light.sun.xyz),0.);
- return vec4((seen+light.radiance.rgb*(.75*glow))*share,(1.-straight_on*clean)*(1.-foot*.30)*(1.+rib*clamp(dot(m-n,light.sun.xyz),-.45,.45)));
-}
 // Native no-cache Source wall shell. Existing NativeWindow atlas/tables and
 // clock snapshot; no local time, texture owner or frame packet.
 @fragment fn fs_roof_clutter(input:Output)->@location(0) vec4<f32>{
@@ -114,24 +85,28 @@ fn rc_sheen(world:vec3<f32>,n:vec3<f32>,base:vec3<f32>,kind:f32,sun_seen:f32)->v
  // Never enter module_at with zero bays. Row masks and mapped frontages are
  // real producer exclusions, including bare plaster above a gable's last row.
  let modules=input.geometry_normal.y<=.15&&b>.5&&!(input.detail.w<0.&&f.y<storey(f).x);
- var diffuse=input.color.rgb;
+ // Close to, a covering has the relief and roughness of what it is made of.
+ let kind=input.facade.w;let covered=input.geometry_normal.y>.15&&kind>.5&&kind<4.5&&roof_weather.value.y<.5;
+ var diffuse=input.color.rgb;if(covered){diffuse=rk_base(diffuse,kind);}
  if(modules){diffuse=module_at(input,f,b,dx,dy,false);}
  diffuse=roof_clutter_colour(diffuse,input.world,normalize(input.geometry_normal),input.facade);
- let n=normalize(input.geometry_normal);let nv=normalize((transforms.view*vec4(transforms.relief_normal*n,0.)).xyz);
+ var n=normalize(input.geometry_normal);let bare=select(0.,1.-smoothstep(.01,.25,roof_weather.value.x),covered);var skin=Skin(vec3(1.),vec2(0.),.8,0.);
+ if(bare>0.){
+  skin=rk_skin(kind,input.color.rgb,vec2(input.world.x,-input.world.z),n);diffuse*=mix(vec3(1.),skin.tint,bare);
+  let across=rk_across(n);n=normalize(n+(across*skin.tilt.x+cross(across,n)*skin.tilt.y)*bare);
+ }
+ let nv=normalize((transforms.view*vec4(transforms.relief_normal*n,0.)).xyz);
  let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
  var glow=vec3(0.);if(modules){glow=window_glow(input,f,b,diffuse,nw,dwx,dwy,dx.x,dy.x);}
  if light.control.w>.005&&n.y>.15&&abs(input.facade.w-10.)<.5{let lit=step(hash_of(floor(input.world.x*.7),floor(input.world.z*.7)),light.control.w*.6);let glass=step(.1,min(min(input.facade.x,1.-input.facade.x),min(input.facade.y,1.-input.facade.y)));glow=mix(vec3(1.,.62,.3),vec3(1.,.8,.55),hash_of(floor(input.world.z),3.))*lit*glass*.45;}
  if light.control.w>.005&&n.y>.15&&n.y<.5&&input.facade.z>.1{let f0=input.facade;let cell=floor(f0.x/f0.z*max(1.,floor(f0.z/3.2+.5)));let lit=step(hash_of(cell+floor(f0.z*8.+.5)*.04625,7.),light.control.w);glow=mix(vec3(1.,.62,.3),vec3(1.,.8,.55),hash_of(7.,cell))*lit*rc_mansard(f0,0.)*.55;}
  // Source roof-window / sheet-metal glints are independent of ROOF_DETAIL.
- if n.y>.15{let m=input.facade.w;let glass=abs(m-10.)<.5;let metal=m>2.5&&m<4.5;if glass||metal{let to_eye=normalize(camera.eye.xyz-input.world);let down=normalize(vec2(n.x,-n.z)+vec2(0.,.0001));let wp=vec2(input.world.x,-input.world.z);let strip=floor(dot(wp,vec2(-down.y,down.x))/.6);let sheet=floor(dot(wp,down)/2.4);let pan=hash_of(strip,sheet*.37+strip*1.7)-.5;let turn=hash_of(sheet,strip+5.3)-.5;let lean=normalize(n+vec3(pan,0.,turn)*select(.09,.02,glass));let sun=normalize(transforms.sun_position.xyz-transforms.sun_target.xyz);let flash=pow(max(dot(reflect(-sun,lean),to_eye),0.),select(70.,220.,glass));let f0=input.facade;let cover=step(.1,min(min(f0.x,1.-f0.x),min(f0.y,1.-f0.y)));glow+=light.radiance.rgb*flash*select(.22,cover*1.6,glass);}}
+ if n.y>.15{let m=input.facade.w;let glass=abs(m-10.)<.5;let metal=m>2.5&&m<4.5;if glass||metal{let to_eye=normalize(camera.eye.xyz-input.world);let down=normalize(vec2(n.x,-n.z)+vec2(0.,.0001));let wp=vec2(input.world.x,-input.world.z);let strip=floor(dot(wp,vec2(-down.y,down.x))/.6);let sheet=floor(dot(wp,down)/2.4);let pan=hash_of(strip,sheet*.37+strip*1.7)-.5;let turn=hash_of(sheet,strip+5.3)-.5;let lean=normalize(n+vec3(pan,0.,turn)*select(.09,.02,glass));let sun=normalize(transforms.sun_position.xyz-transforms.sun_target.xyz);let flash=pow(max(dot(reflect(-sun,lean),to_eye),0.),select(70.,220.,glass));let f0=input.facade;let cover=step(.1,min(min(f0.x,1.-f0.x),min(f0.y,1.-f0.y)));glow+=light.radiance.rgb*flash*select(.22*(1.-bare),cover*1.6,glass);}}
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);
  let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
  let sun_seen=source_sun_visibility(input.world,nw)*(1.-light.cloud.z*smoothstep(.56,.66,cloud));
- if n.y>.15&&input.facade.w>1.5&&input.facade.w<4.5&&roof_weather.value.y<.5{
-  let sheen=rc_sheen(input.world,n,input.color.rgb,input.facade.w,sun_seen);let bare=1.-smoothstep(.01,.25,roof_weather.value.x);
-  diffuse*=mix(1.,sheen.a,bare);glow+=sheen.rgb*bare*(input.sky*.7+.3);
- }
+ if(bare>0.){let shine=rk_shine(input.world,n,skin,sun_seen);diffuse*=mix(1.,shine.w,bare);glow+=shine.xyz*bare*(input.sky*.7+.3);}
  let direct=vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*vec3(sun_seen))*(diffuse*vec3(.3183098861837907));
  let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);
  let rgba=max(vec4(direct+indirect+glow+diffuse*source_lamp_light(input.world,nw,n.y>.15),1.),vec4(0.));
