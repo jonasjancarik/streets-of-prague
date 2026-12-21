@@ -335,8 +335,9 @@ pub mod constants {
     pub const PANE: f32 = 0.14;
     /// The most any grazing panel returns.
     pub const GRAZE: f32 = 0.75;
-    /// Mip levels of softness: orange peel, not frosting.
-    pub const SOFT: f32 = 0.5;
+    /// Mip levels of softness at street level, as car.ts has it: a sharp street on
+    /// every panel makes smooth coachwork look crumpled.
+    pub const SOFT: f32 = 3.;
     pub const FLAKES: f32 = 0.75;
     pub const WET: f32 = 1.35;
     pub const DARKER: f32 = 0.85;
@@ -460,7 +461,7 @@ fn car_coat(c:vec3<f32>,n:vec3<f32>,v:vec3<f32>,lamp:vec3<f32>,area:f32)->vec3<f
  // Lacquer returns 4 %; a pane has two faces, and the blend takes part of it back.
  let reflect_share=mirror_fresnel(nv,select({LACQUER:?},{PANE:?},glazed));
  let share=min(reflect_share,{GRAZE:?})*mix(1.,{WET:?},wet*(1.-reflect_share));
- let mirrored=car_street_soft(reflect(-v,n),area,{SOFT:?})*share;
+ let mirrored=car_street_soft(reflect(-v,n),area,{SOFT:?}*car_environment.control.y)*share;
  // Metallic paint: flakes lie flat under the lacquer, so grey, silver and blue
  // bodies show sky above and street below in their own colour.
  let metal=car_metal(c);
