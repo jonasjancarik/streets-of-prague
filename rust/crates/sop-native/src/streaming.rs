@@ -1799,7 +1799,7 @@ impl Streaming {
         #[cfg(feature="rapier-physics")]
         if let Some(p) = physics.as_deref_mut() {
             let target = if self.required_source_cpu_wait() { 0 } else { self.memory.collision_cpu_target() };
-            p.trim_recipes(&self.cache, target, point);
+            p.trim_recipes(&self.cache, target, point, self.worker_pool.credit().map(|p| p.as_ref()));
         }
         self.restore_r1_worker();
         // Establish the mandatory claim before an optional R1 candidate can

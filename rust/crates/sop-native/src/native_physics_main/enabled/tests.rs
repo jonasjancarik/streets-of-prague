@@ -450,7 +450,7 @@ fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_wo
         .build_r1(world.index.clone(), None, None, || false)
         .unwrap();
     let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
-    let expected = cook_worker_bytes(&tile, source).unwrap();
+    let expected = state.cook_worker_quote(&tile, source).unwrap().bytes;
     assert!(expected < budget.bytes());
     let bytes = tile.cpu_budget_bytes;
     assert!(cache.finish(ticket, Ok((tile, bytes))));
@@ -525,7 +525,7 @@ fn sealed_cook_keeps_separate_construction_credit_until_publication() {
     assert!(state.plan(&cache, 2).unwrap().is_none());
     let tile = cache.resident(HOME).unwrap().payload.as_ref().unwrap();
     let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
-    let exact = cook_worker_bytes(tile, source).unwrap();
+    let exact = state.cook_worker_quote(tile, source).unwrap().bytes;
     assert!(state.plan_cook_with_cap(&cache, exact - 1, None, None).unwrap().is_none());
     assert_eq!(cache.counts().cpu_bytes, before);
     assert!(state.pending.is_none());
@@ -1242,7 +1242,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     }
     let before = cache.counts().cpu_bytes;
     let player = [game.car.x, game.car.y];
-    state.trim_recipes(&cache, before, player);
+    state.trim_recipes(&cache, before, player, None);
     assert!(state.plan_lookahead(&cache, player).is_none());
     // Test an actual upgrade from the historical 768 MiB budget. The
     // worker must fit *beside* the full mandatory lane and R2 reservation.
@@ -1250,12 +1250,21 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
         let p = r.payload.as_ref().unwrap();
         let src = p.physics.as_ref().unwrap().as_ref().unwrap();
         assert_eq!(src.capture_profile(), sop_world::ground_work::Profile::NativeFullCityCache49);
-        let pin = cook_worker_bytes(p, src).unwrap();
+        let quote = state.cook_worker_quote(p, src).unwrap();
+        let pin = quote.bytes;
+        assert!(quote.source_bytes >= src.retained_bytes());
+        assert!(quote.source_bytes < p.cpu_budget_bytes);
+        let old = CookLimits::for_source(src);
+        assert!(pin < p.cpu_budget_bytes + quote.conversion_bytes + old.reservation_bytes);
+        let cooked = Cooked::prepare_with_conversion(src, quote.limits, quote.conversion_bytes, || false).unwrap();
+        assert!(cooked.stats().construction_live_peak_bytes <= quote.limits.reservation_bytes);
+        assert!(cooked.stats().shape_reservation_bytes <= quote.limits.reservation_bytes);
+        drop(cooked);
         assert!(pin + sop_world::tile_job::physics_budget::WORKER_BYTES > cache.cpu_headroom(),
             "initial headroom {} vs recipe {pin}", cache.cpu_headroom());
     }
     cache.set_memory_limits(2 << 30, cache.gpu_capacity()).unwrap();
-    state.trim_recipes(&cache, cache.cpu_limit(), player);
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None);
     // Keep the older source resident for CPU use before requesting its picture.
     let older = cache.residents().filter(|r| r.ticket.tile != HOME)
         .map(|r| r.ticket).min_by_key(|t| t.generation).unwrap();
@@ -1270,13 +1279,13 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(!state.needs_cpu_preparation(&cache));
     assert!(state.plan_lookahead(&cache, player).is_none());
     let cancelled = idle.key.ticket;
-    state.trim_recipes(&cache, 0, player);
+    state.trim_recipes(&cache, 0, player, None);
     assert!(idle.cancel.load(Ordering::Acquire));
     assert!(!state.complete(&cache, idle.prepare()).unwrap());
     assert_eq!(cache.counts().cpu_bytes, before);
     assert_eq!(state.warmed, 0);
     assert!(cache.reconcile(interest(true)).unwrap().is_empty());
-    state.trim_recipes(&cache, cache.cpu_limit(), player);
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None);
     let idle = state.plan_lookahead(&cache, player).unwrap();
     let ticket = idle.key.ticket;
     assert_ne!(ticket, cancelled);
@@ -1288,22 +1297,35 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(!state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
     assert!(!state.demands().iter().any(|d| d.tile == ticket.tile));
     assert!(state.plan_lookahead(&cache, player).is_none());
+    // A held Source worker has its own ledger entry even between the
+    // request and dispatch, when pending_jobs is zero. Count its actual
+    // partial loan once. New speculation still needs a fresh allowance.
+    let full = sop_world::tile_job::physics_budget::WORKER_BYTES;
+    let steady = cache.counts().cpu_bytes;
+    let shared = cache.reserve_temporary_cpu(full / 2).unwrap();
+    assert_eq!(cache.counts().pending_jobs, 0);
+    state.trim_recipes(&cache, steady + full, player, Some(&shared));
+    assert_eq!(cache.counts().cpu_bytes, steady + full / 2);
+    assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
+    assert!(state.plan_lookahead(&cache, player).is_none());
+    drop(shared);
     // Two city jobs have consumed both slots, leaving the charged
     // recipe below target but no spare soft allowance for a third.
     let a = cache.claim_preparation(TileId(1, 0), 0).unwrap();
     let b = cache.claim_preparation(TileId(1, 2), 0).unwrap();
     let paid = cache.counts().cpu_bytes;
-    state.trim_recipes(&cache, paid + 1, player);
+    state.trim_recipes(&cache, paid + 1, player, None);
     assert_eq!(cache.counts().cpu_bytes, paid);
     assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
     assert!(!state.release_optional_recipes(&cache, player, paid + 1));
     assert_eq!(cache.counts().cpu_bytes, paid);
     assert!(state.plan_lookahead(&cache, player).is_none());
     assert!(cache.finish_preparation(&a));
-    state.trim_recipes(&cache, paid + 1, player);
+    state.trim_recipes(&cache, paid + 1, player, None);
     assert_eq!(cache.counts().cpu_bytes, paid);
-    assert!(cache.finish_preparation(&b));
-    state.trim_recipes(&cache, cache.cpu_limit(), player);
+    // The existing recipe already fits. Its hit must not evict itself
+    // simply because the city still holds a preparation slot and a copy
+    // of the same immutable shape overlaps the install briefly.
     state.add_demand(ticket.tile).unwrap();
     assert!(!state.release_optional_recipes(&cache, player, 1));
     assert!(!state.reinstall_missing_support(&cache).unwrap());
@@ -1315,9 +1337,12 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(state.support_unready && !state.ready(), "still requires full preflight");
     assert!(!state.reinstall_missing_support(&cache).unwrap());
     assert_eq!(state.reused, 1);
+    assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
+    assert!(cache.counts().cpu_bytes <= paid);
+    assert!(cache.finish_preparation(&b));
     assert!(state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
     assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
-    state.trim_recipes(&cache, 0, player);
+    state.trim_recipes(&cache, 0, player, None);
     assert!(state.reusable.iter().all(Option::is_none));
     assert_eq!(cache.counts().cpu_bytes, before);
     state.support_unready = false;
@@ -1332,14 +1357,14 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
 
     // The full-price cook keeps a paid copy, which becomes optional on
     // returning home. The other neighbour now needs that worker space.
-    state.trim_recipes(&cache, cache.cpu_limit(), player);
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None);
     let work = state.plan(&cache, 0).unwrap().unwrap();
     assert!(state.complete(&cache, work.prepare()).unwrap());
     assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
     state.refresh_demands(pose(&game, &world)).unwrap();
     state.add_demand(cancelled.tile).unwrap();
     let other = cache.resident(cancelled.tile).unwrap().payload.as_ref().unwrap();
-    let quote = cook_worker_bytes(other, other.physics.as_ref().unwrap().as_ref().unwrap()).unwrap();
+    let quote = state.cook_worker_quote(other, other.physics.as_ref().unwrap().as_ref().unwrap()).unwrap().bytes;
     let room = cache.cpu_headroom();
     let refresh = || quote - 1 + cache.cpu_headroom() - room;
     let work = state.plan_cook_with_cap(&cache, refresh(), None, Some((player, &refresh))).unwrap().unwrap();

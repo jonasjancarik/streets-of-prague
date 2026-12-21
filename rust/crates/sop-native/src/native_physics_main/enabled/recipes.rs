@@ -29,8 +29,30 @@ pub(super) fn retained_bytes(cooked: &Cooked) -> Option<usize> {
 // Even on a large machine, allow a full worker to enter without chasing
 // speculative loans. The active preset may be smaller than the hard limit.
 fn fits(cache: &Cache<PreparedTile>, target: usize, additional: usize) -> bool {
-    let used = cache.cpu_limit().saturating_sub(cache.cpu_headroom());
+    fits_after_return(cache, target, additional, 0)
+}
+
+fn fits_after_return(cache: &Cache<PreparedTile>, target: usize, additional: usize, refund: usize) -> bool {
+    let used = cache.cpu_limit().saturating_sub(cache.cpu_headroom()).saturating_sub(refund);
     used.saturating_add(additional).saturating_add(WORKER_BYTES) <= target.min(cache.cpu_limit())
+}
+
+// A paid city job or the existing shared R1 worker already occupies
+// part of the predicted worker allowance. Never charge the same loan
+// twice at the soft target. Still leave a whole worker under the hard
+// cap. New speculation must pass the stricter fits() test.
+fn retention_limit(
+    cache: &Cache<PreparedTile>,
+    target: usize,
+    shared: Option<&TemporaryCpu>,
+) -> usize {
+    if target == 0 { return 0; }
+    let paid = if cache.counts().pending_jobs != 0 {
+        WORKER_BYTES
+    } else {
+        shared.filter(|p| cache.owns_temporary_cpu(p)).map_or(0, |p| p.bytes().min(WORKER_BYTES))
+    };
+    target.saturating_add(paid).min(cache.cpu_limit())
 }
 
 // Rank the actual closest edge, even for a partial tile. The player's
@@ -84,7 +106,13 @@ impl State {
         false
     }
 
-    pub fn trim_recipes(&mut self, cache: &Cache<PreparedTile>, target: usize, player: [f64; 2]) {
+    pub fn trim_recipes(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        target: usize,
+        player: [f64; 2],
+        shared: Option<&TemporaryCpu>,
+    ) {
         self.recipe_target = target;
         for entry in &mut self.reusable {
             if let Some(old) = entry
@@ -97,21 +125,13 @@ impl State {
                 *entry = None;
             }
         }
-        // An admitted city build already holds its construction loan. Keep
-        // paid shapes below the soft target and a whole worker free under
-        // the hard cap. A new job must still meet the stricter fits() test.
-        let occupied = cache.counts().pending_jobs != 0;
-        let retention_target = if occupied {
-            target.saturating_add(WORKER_BYTES).min(cache.cpu_limit())
-        } else {
-            target
-        };
+        let retention_target = retention_limit(cache, target, shared);
         // A far street can have the newest ticket. Under pressure release
         // distant recipes first, keeping required and near support longest.
         // Only rank when another consumer actually needs space.
         if self.reusable.iter().any(Option::is_some) && !fits(cache, retention_target, 0) {
             for (_, _, i) in self.eviction_order(cache, player) {
-                tracing::debug!(target:"sop_native::residency", ticket=?self.reusable[i].as_ref().unwrap().ticket, target_bytes=target, headroom=cache.cpu_headroom(), "collision trim");
+                tracing::debug!(target:"sop_native::residency", ticket=?self.reusable[i].as_ref().unwrap().ticket, target_bytes=target, limit=retention_target, headroom=cache.cpu_headroom(), "collision trim");
                 self.reusable[i] = None;
                 if fits(cache, retention_target, 0) {
                     break;
@@ -170,7 +190,21 @@ impl State {
         let Some(bytes) = retained_bytes(cooked) else {
             return;
         };
-        if !fits(cache, self.recipe_target, bytes) {
+        // Charge the steady state after publishing, without counting both
+        // copies of a hit against the soft target. Only the private pin is
+        // refunded, after any credit transferred to the live Scene. The
+        // replacement must still fit beside the old one under the hard cap.
+        let refund = match &done._pin {
+            CookPin::Fresh { _permit: p } | CookPin::Retained { _permit: p }
+                if cache.owns_temporary_cpu(p) => p.bytes(),
+            _ => 0,
+        };
+        let shared = match &done._pin {
+            CookPin::SharedWorker { _permit: p } => Some(p.as_ref()),
+            _ => None,
+        };
+        let limit = retention_limit(cache, self.recipe_target, shared);
+        if !fits_after_return(cache, limit, bytes, refund) {
             return;
         }
         let Some(loan) = cache.reserve_temporary_cpu(bytes) else {
@@ -230,11 +264,10 @@ impl State {
                 .then_some((distance, r.ticket, tile, src, slot, near))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.generation.cmp(&b.1.generation)))?;
-        let (conversion_bytes, bytes) = cook_worker_quote(tile, source).ok()?;
+        let CookQuote { source_bytes, conversion_bytes, limits, bytes } = self.cook_worker_quote(tile, source).ok()?;
         if !fits(cache, self.recipe_target, bytes) {
             return None;
         }
-        let limits = CookLimits::for_source(source);
         let pin = cache.reserve_temporary_cpu(bytes)?;
         let charge = self._charge.clone()?;
         let scope = self.map_scope.clone()?;
@@ -255,7 +288,7 @@ impl State {
             finished: None,
             key,
             cancel: cancel.clone(),
-            source_bytes: tile.cpu_budget_bytes,
+            source_bytes,
             conversion_bytes,
             construction_bytes: limits.reservation_bytes,
             scene_reservation_bytes: charge.bytes(),
@@ -287,7 +320,6 @@ impl State {
             .ok()
             .and_then(Option::as_ref)
             .is_some_and(|src| Arc::ptr_eq(src, &done.source))
-            || !fits(cache, self.recipe_target, 0)
         {
             return;
         }
@@ -305,6 +337,9 @@ impl State {
             return;
         };
         if !cache.owns_temporary_cpu(&loan) || loan.shrink_to(bytes).is_err() {
+            return;
+        }
+        if !fits(cache, retention_limit(cache, self.recipe_target, None), 0) {
             return;
         }
         let Some(cooked) = cooked.into_cached(&done.source) else { return };

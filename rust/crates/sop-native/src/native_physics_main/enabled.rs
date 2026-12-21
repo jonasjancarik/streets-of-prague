@@ -28,28 +28,35 @@ const HOME: TileId = TileId(2, 1);
 #[cfg(test)]
 use super::SCENE_RESERVATION;
 use super::scene_reservation;
-fn cook_worker_bytes(
-    tile: &PreparedTile,
-    source: &sop_world::physics_source::Prepared,
-) -> Result<usize> {
-    Ok(cook_worker_quote(tile, source)?.1)
+struct CookQuote {
+    source_bytes: usize,
+    conversion_bytes: usize,
+    limits: CookLimits,
+    bytes: usize,
 }
-fn cook_worker_quote(
-    tile: &PreparedTile,
-    source: &sop_world::physics_source::Prepared,
-) -> Result<(usize, usize)> {
-    let conversion = Cooked::conversion_bytes(source)
-        .map_err(|e| anyhow::anyhow!("R1 converted input preflight: {e:?}"))?;
-    let bytes = tile
-        .cpu_budget_bytes
-        .checked_add(conversion)
-        .and_then(|n| n.checked_add(CookLimits::for_source(source).reservation_bytes))
-        .context("R1 source/conversion/construction pin overflow")?;
-    ensure!(
-        bytes <= sop_world::tile_job::physics_budget::WORKER_BYTES,
-        "R1 sealed cook staging exceeds shared worker envelope"
-    );
-    Ok((conversion, bytes))
+impl State {
+    fn cook_worker_quote(&self, tile: &PreparedTile, source: &sop_world::physics_source::Prepared)
+        -> Result<CookQuote> {
+        let conversion_bytes = Cooked::conversion_bytes(source)
+            .map_err(|e| anyhow::anyhow!("R1 converted input preflight: {e:?}"))?;
+        let (source_bytes, limits) = if self.r2_requested && source.capture_profile()
+            == sop_world::ground_work::Profile::NativeFullCityCache49
+        {
+            // No renderer chunks, parking, navigation or facade packets
+            // escape with a cook. Keep the actual World and IR paid even if
+            // the ticket is retired, cancelled or the whole scene is reset.
+            let scope = self.map_scope.as_ref().context("R1 resident cook scope absent")?;
+            (scope.resident_cook_pin(tile, source)?, CookLimits::for_resident_worker(source))
+        } else {
+            (tile.cpu_budget_bytes, CookLimits::for_source(source))
+        };
+        let bytes = source_bytes.checked_add(conversion_bytes)
+            .and_then(|n| n.checked_add(limits.reservation_bytes))
+            .context("R1 source/conversion/construction pin overflow")?;
+        ensure!(bytes <= sop_world::tile_job::physics_budget::WORKER_BYTES,
+            "R1 sealed cook staging exceeds shared worker envelope");
+        Ok(CookQuote { source_bytes, conversion_bytes, limits, bytes })
+    }
 }
 const fn record_budget(r2:bool)->usize{if r2{super::NATIVE_R2_RECORD_BYTES}else{crate::native_physics::OWNER_RECORD_BYTES}}
 fn shape_budget(r2:bool)->usize{scene_reservation(r2)-record_budget(r2)}
@@ -1159,7 +1166,7 @@ impl State {
             };
             source.check_world(&p.world.index, &p.world, r.ticket.tile, p.source_digest)?;
             if !scene.matches_source(r.ticket, source) {
-                bytes = bytes.max(cook_worker_bytes(p, source)?);
+                bytes = bytes.max(self.cook_worker_quote(p, source)?.bytes);
             }
         }
         Ok(bytes)
@@ -1605,22 +1612,22 @@ impl State {
             if retained.is_none() && !can_dispatch {
                 return Ok(None);
             }
-            let (conversion_bytes, pin_bytes) = if let Some(i) = retained {
-                (0, self.reusable[i].as_ref().unwrap().loan.bytes())
+            let (source_bytes, conversion_bytes, pin_bytes, limits) = if let Some(i) = retained {
+                (0, 0, self.reusable[i].as_ref().unwrap().loan.bytes(), CookLimits::default())
             } else {
-                let quote = cook_worker_quote(p, source)?;
-                if quote.1 > cap && let Some((point, refresh)) = companion
-                    && self.release_optional_recipes(cache, point, quote.1 - cap)
+                let quote = self.cook_worker_quote(p, source)?;
+                if quote.bytes > cap && let Some((point, refresh)) = companion
+                    && self.release_optional_recipes(cache, point, quote.bytes - cap)
                 {
                     cap = refresh();
                 }
-                if quote.1 > cap {
-                    tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, cap, bytes=quote.1, headroom=cache.cpu_headroom(), "collision quote blocked");
+                if quote.bytes > cap {
+                    tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, cap, bytes=quote.bytes, headroom=cache.cpu_headroom(), "collision quote blocked");
                     return Ok(None);
                 }
-                quote
+                (quote.source_bytes, quote.conversion_bytes, quote.bytes, quote.limits)
             };
-            tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, hit=retained.is_some(), pin_bytes, headroom=cache.cpu_headroom(), "collision required");
+            tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, hit=retained.is_some(), pin_bytes, source_bytes, conversion_bytes, tile_bytes=p.cpu_budget_bytes, headroom=cache.cpu_headroom(), "collision required");
             let pin=if retained.is_some() {
                 None
             } else if let Some(credit)=credit.filter(|c|cache.owns_temporary_cpu(c)&&c.bytes()>=pin_bytes){
@@ -1649,7 +1656,6 @@ impl State {
             // Cold construction is backed by the worker pin above. Actual
             // immutable retained capacities are checked at atomic Scene install;
             // remaining retained room is not a construction-scratch limit.
-            let source_bytes = if retained.is_some() { 0 } else { p.cpu_budget_bytes };
             self.pending = Some(Pending {
                 lookahead: false,
                 construction_bytes: pin_bytes - source_bytes - conversion_bytes,
@@ -1676,7 +1682,7 @@ impl State {
             return Ok(Some(Work {
                 key,
                 source: source.clone(),
-                limits: if self.scene.as_ref().unwrap().memory_profile()==crate::native_physics::SceneMemoryProfile::NativeFullCityCache49 {CookLimits::for_source(source)}else{CookLimits::default()},
+                limits,
                 conversion_bytes,
                 cancel,
                 _pin: pin.expect("cold dispatch holds a worker pin"),

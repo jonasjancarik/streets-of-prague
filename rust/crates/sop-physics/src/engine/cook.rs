@@ -147,6 +147,18 @@ fn plan_layers(source: &Prepared, sequential: bool, plans: &mut [LayerPlan; 64])
 
 impl CookLimits {
     pub fn for_source(source: &Prepared) -> Self {
+        Self::construction_limit(source, false)
+    }
+
+    /// A resident Windows worker holds its converted input separately.
+    /// Use the same ordered construction bound and all live checks, without
+    /// the generic staging floor or a second converted-input allocation.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn for_resident_worker(source: &Prepared) -> Self {
+        Self::construction_limit(source, true)
+    }
+
+    fn construction_limit(source: &Prepared, separate_conversion: bool) -> Self {
         let limits = Self::item_limits(source);
         #[cfg(not(target_arch="wasm32"))]
         if source.capture_profile() == sop_world::ground_work::Profile::NativeFullCityCache49 {
@@ -172,10 +184,15 @@ impl CookLimits {
                     (std::mem::size_of::<rapier3d_f64::prelude::Collider>() +
                      std::mem::size_of::<LayerPlan>() + std::mem::size_of::<usize>());
                 peak.max(retained).checked_add(header)?.checked_add(shelter.metadata)?
-                    .checked_add(shelter.construction)?.checked_add(Cooked::conversion_bytes(source).ok()?)
+                    .checked_add(shelter.construction)?.checked_add(if separate_conversion {
+                        0
+                    } else {
+                        Cooked::conversion_bytes(source).ok()?
+                    })
             };
             let max = sop_world::tile_job::physics_budget::WORKER_BYTES;
-            return Self { reservation_bytes: quote().unwrap_or(max).clamp(limits.reservation_bytes, max), ..limits };
+            let floor = if separate_conversion { 0 } else { limits.reservation_bytes };
+            return Self { reservation_bytes: quote().unwrap_or(max).clamp(floor, max), ..limits };
         }
         limits
     }
