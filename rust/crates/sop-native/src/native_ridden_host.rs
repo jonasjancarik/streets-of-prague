@@ -102,7 +102,28 @@ mod responder_returns {
     }
 }
 
-fn support_error(v:&CityVehicle,support:&mut Option<AdmissionSupport>)->&'static str{*support=AdmissionSupport::new(v).ok();"actual_ridden_vehicle_support"}
+fn support_error(
+    v: &CityVehicle,
+    support: &mut Option<AdmissionSupport>,
+    gate: &'static str,
+) -> &'static str {
+    *support = AdmissionSupport::new(v).ok();
+    // A tile queue can be empty while a particular vehicle still lacks
+    // support. Preserve the existing wait code and report the failed gate
+    // without logging every retry or asking the world for additional data.
+    thread_local! {
+        static LAST: std::cell::Cell<Option<std::time::Instant>> =
+            const { std::cell::Cell::new(None) };
+    }
+    LAST.with(|last| {
+        if last.get().is_some_and(|t| t.elapsed().as_secs() < 5) { return; }
+        last.set(Some(std::time::Instant::now()));
+        tracing::info!(gate, id=?v.id(), kind=?v.car.kind(), x=v.car.x, y=v.car.y,
+            level=?v.support.level, height=?v.support.height,
+            region=?support.as_ref().map(|p|p.region), "R2 vehicle support wait");
+    });
+    "actual_ridden_vehicle_support"
+}
 pub fn consumer_support(v:&CityVehicle,reason:&str,support:&mut Option<AdmissionSupport>)->anyhow::Result<()>{
     if matches!(reason,"actual_legacy_consumer_support"|"actual_legacy_consumer_swept_support"){
         *support=Some(AdmissionSupport::legacy_consumer(v).map_err(|e|anyhow::anyhow!("actual consumer support envelope: {e:?}"))?);
@@ -182,9 +203,9 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
         // A broad proximity request alone does not supersede the existing owner.
         return Ok(());
     }
-    if !crate::native_traffic::traffic_chassis_ready(world, car){return Err(support_error(v,support).into());}
-    if !crate::native_physics::driver::rider_level_supported(v,world){return Err(support_error(v,support).into());}
-    car_transform(car,&v.support,world).map_err(|_|support_error(v,support))?;
+    if !crate::native_traffic::traffic_chassis_ready(world, car){return Err(support_error(v,support,"chassis").into());}
+    if !crate::native_physics::driver::rider_level_supported(v,world){return Err(support_error(v,support,"rider_level").into());}
+    car_transform(car,&v.support,world).map_err(|_|support_error(v,support,"transform"))?;
     let police_limit=if cop{police.map_or(Ok(crate::native_physics::actors::contact_capacity::POLICE_CARS),|p|p.r2_car_admission_limit(id)).map_err(|_|"actual_police_primary_namespace")?}else{crate::native_physics::actors::contact_capacity::POLICE_CARS};
     if cop{counts[1]+=1;}else if medic{counts[2]+=1;}else if firefighter{counts[3]+=1;}else{counts[0]+=1;}
     if counts[0]>crate::native_physics::actors::contact_capacity::ROAD_PEERS||counts[1]>police_limit||counts[2]>crate::native_physics::actors::contact_capacity::MEDICAL_CARS||counts[3]>crate::native_physics::actors::contact_capacity::FIRE_CARS{return Err("actual_local_road_police_capacity".into());}

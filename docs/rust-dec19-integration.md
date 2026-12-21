@@ -4,6 +4,62 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R80 and R81 fence checks and live vehicle support
+
+phase80on enabled SOP_NATIVE_CPU_SPANS=1 on R79 and disabled per-person
+trace output. The 4045 crowd_step spans totaled 10.34 s. For updates
+3001–3500 the mean was 5.08 ms, p95 15.2 ms and worst 26.2 ms.
+CPU span logging adds overhead. Its three slow intervals are insufficient
+to explain every R79 outlier. The drive stopped near the destination at
+(-1985.89,3368.22) on step 4045. actual_ridden_vehicle_support persisted
+until the 90 s harness deadline despite zero missing pages and no pending
+jobs at the last sample. The process required termination after shutdown
+timed out. Keep phase80on/last.json, run.log and timeline.jsonl. No final
+trace was written. This evidence does not tell which vehicle failed.
+R81 adds finite_vehicle_support to diagnostic status beside the existing
+CPU-only field and reports chassis, rider_level or transform with the
+vehicle and requested region at most once per five seconds per thread.
+No change to the admission checks.
+
+Standing previously scanned every section even on distant pages. Keep
+the exact f32 endpoint extrema per bank (16 bytes in the existing
+size_of charge) and reject only beyond the most permissive hedge reach.
+Section order, exact distance, elevation and fall checks remain intact.
+Native private queries also reuse the slot in hand while retaining public
+owner priority. Shared release mapped_fences tests passed 13 with 2
+ignored Újezd data tests. The new comparison covers 4032 scalar cases
+including published falls and hedge margins plus an empty bank.
+
+R81 fixed High, same live adaptive settings and road79.mjs as road79bon.
+fence81on completed 960.18 m in 99.711 s. 9132 drive frames, p50/95/99
+7.81/24.01/27.75 ms and worst 116.81 ms. Two over 50 and one over 100
+versus 160 and 67 in road79bon. The worst followed 93.55 ms of stream
+installation. Advancing frames ending at steps 321–3960 spent 14.845 s
+in simulation versus 27.511 s in road79bon, both covering 3640 steps.
+The car took 3.633 s longer and held 30.806 s including 18.179 s overlapping
+people. Worst hold 2.137 s. No end-to-end win claimed. Zero failed,
+missing or pending pages at end. Peak sampled CPU/GPU charges 3655/1215 MiB.
+
+phase81on repeated the instrumented run, 959.27 m in 98.575 s. Across
+4276 crowd_step spans the mean fell from 2.55 to 1.06 ms. Updates
+3001–3500 averaged 1.34 ms, p95 3.04 ms and worst 4.35 ms. The two
+runs differ in support demand and completion. Neither R81 run repeated
+the vehicle timeout. Leave it open. The instrumented drive had one
+698.10 ms interval at frame 3218. Frame 3217 charged 684.76 ms to city
+picture but the paint_city span itself reported 143 microseconds and
+the next paint_people close appeared 685 ms later. Logging or scheduling
+delay is possible. Keep this outlier in the evidence. Instrumented runs
+use phase80.mjs and phases81.cjs. Keep adaptive retention opt-in.
+
+R81 WASM in Chrome 159.0.8154.110, dense-traffic81 and dense-neighbor81,
+each with traffic and Rapier. 52_61 reached frame 1289 with 1296 steps
+and ten static colliders. 52_62 reached frame 1287 with 1301 steps and
+eleven colliders. Both moved with zero failed pages. Sampled peaks
+CPU 757667550/757888886 B, GPU 536372954/536793446 B, WASM linear
+509673472/525664256 B. dense-low81 passed refusal before fetch at 300 MiB.
+Both local R81 Chrome launchers reached frame 32 with ten static colliders.
+Single resident traffic page per test. Contiguous coverage remains open.
+
 ## R79 live Wilsonova input
 
 Local R79 Windows preview with R8/R11 content. road79.mjs uses the game

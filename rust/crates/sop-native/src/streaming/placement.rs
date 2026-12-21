@@ -568,8 +568,9 @@ impl Ground for Search<'_> {
             return Ok(true);
         }
         for slot in self.0.placement.slots.iter().flatten() {
-            if let Some(w) = self.private(slot.id)
-                && w.crowd_fence(x, y, r, up, include)?
+            if let Some(page) = &slot.page
+                && !self.0.cache.resident(slot.id).is_some_and(|r| r.payload.is_some())
+                && page.support.world.crowd_fence(x, y, r, up, include)?
             {
                 return Ok(true);
             }
