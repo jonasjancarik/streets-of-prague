@@ -10,6 +10,7 @@ use glam::DVec3;
 mod kit;
 mod balcony;
 mod displays;
+mod blocks;
 
 /// Authored flight: render X/Z are map X/-Y; Y is absolute elevation.
 #[derive(Clone, Copy, Debug)]
@@ -222,6 +223,7 @@ impl Output {
                 } else {
                     finish.unwrap_or(p.z)
                 };
+                let (layer, value) = p.code.map_or((f64::from(layer), value), |c| (c[0], c[1]));
                 self.fields[5].extend([
                     layer as f32,
                     if fascia || kind == 11 {
@@ -303,6 +305,7 @@ fn clip(poly: &[P], a: V, b: V, sign: f64) -> Vec<P> {
                 z: last.z + (p.z - last.z) * t,
                 light: last.light + (p.light - last.light) * t,
                 word: last.word.zip(p.word).map(|(a, b)| a + (b - a) * t),
+                code: last.code.zip(p.code).map(|(a, b)| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]),
             });
         }
         if d >= 0. {
@@ -481,6 +484,16 @@ pub(crate) fn prepare_limited(
     let mut modeled = false;
     // Utility doors, mounted labels, and downpipes share the same Source masks.
     let auxiliaries = kit::wall(w, width, bay, bays, ground, storey, style, seed, &module_at)?;
+    let set = blocks::set_for(f[3]);
+    let mut front = Vec::new();
+    if style <= 2 {
+        let wall = blocks::Front::new(w, width, bay, bays, ground, storey, seed);
+        if let Some(set) = set {
+            front = blocks::front(set, &wall, &module_at);
+        }
+        front.extend(blocks::fixtures(&wall, &module_at));
+    }
+    let mut cells = BTreeMap::<(usize, usize), Option<Vec<kit::Face>>>::new();
     let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&module_at,&mut out.meter)?;
     for src in w.input.as_chunks::<3>().0 {
         ensure!(!cancelled(), "close Source triangle preparation cancelled");
@@ -511,6 +524,13 @@ pub(crate) fn prepare_limited(
                 face.finish,
                 bay,
             )?;
+        }
+        for face in &front {
+            out.meter.tick(1)?;
+            if !face.reaches([minx, miny, maxx, maxy]) {
+                continue;
+            }
+            out.emit(src, &face.points, face.layer, face.ao, face.kind, face.paint, face.finish, bay)?;
         }
         let band = |out: &mut Output, lo: f64, hi: f64| -> Result<()> {
             if hi > lo {
@@ -550,6 +570,8 @@ pub(crate) fn prepare_limited(
             12
         } else if interwar {
             8
+        } else if set.is_some() {
+            blocks::MAX_ROWS
         } else {
             3
         };
@@ -575,15 +597,38 @@ pub(crate) fn prepare_limited(
                 let fits = *eligibility
                     .entry((j, row))
                     .or_insert_with(|| fits(w, layer, j, bottom, h, bay));
+                if let Some(set) = set.filter(|_| fits && row > 0) {
+                    let faces = cells
+                        .entry((layer, row))
+                        .or_insert_with(|| blocks::cell(set, layer, row, bay, h));
+                    if let Some(faces) = faces {
+                        let windows = blocks::window(set, layer, row, j, bay, h, seed);
+                        let extras = kit::bay(
+                            layer, j, row, bay, h, style, seed, false, false, None, -1,
+                            &[color(0); 2],
+                        )?;
+                        let x = j as f64 * bay;
+                        for (face, x) in faces
+                            .iter()
+                            .chain(&windows)
+                            .map(|f| (f, x))
+                            .chain(extras.iter().map(|f| (f, 0.)))
+                        {
+                            out.meter.tick(1)?;
+                            let p = face.points.iter().map(|p| p.shifted(x, bottom)).collect::<Vec<_>>();
+                            if !kit::Face::spans(&p, [minx, miny, maxx, maxy]) {
+                                continue;
+                            }
+                            out.emit(src, &p, layer as i32, face.ao, face.kind, face.paint, face.finish, bay)?;
+                        }
+                        modeled = true;
+                        continue;
+                    }
+                }
                 if !fits || (row > 3 && layer != 113 && !cell::is_loggia(layer)) {
                     // Source keeps high loggias, but plain windows above row3
                     // and clipped cells use masonry/infill in the new families.
-                    // Retain the already-published older/house contract.
-                    let infill = if style == 2 || style == 3 {
-                        if fits { 0 } else { 10 }
-                    } else {
-                        16
-                    };
+                    let infill = if fits { 0 } else { 10 };
                     let lo = j as f64 * bay;
                     let hi = lo + bay;
                     let top = bottom + h;

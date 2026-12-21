@@ -72,6 +72,11 @@ fn color_at(input:Output,f:vec4<f32>,width:f32)->vec4<f32>{
  let dressed=mix(stone,vec3(.67,.61,.50),(floor(fract(f.w)*2048.)-2.*floor(floor(fract(f.w)*2048.)/2.))*.24);
  var wall=stone;if(kind==3.){wall=dressed*1.1;}else if(kind==4.){wall=stone*.76;}
  if(frame.parameters.y>.5){wall=mix(wall,grime(wall,f,width),mix(.90,.40,smoothstep(.2,1.6,f.y)));}
+ if(kind==3.&&f.y>4.){
+  // Dust and soot lie on top of ledges and gather where the rain can't reach.
+  let up=normalize(input.geometry_normal).y;
+  wall=wall*(1.-.34*smoothstep(.45,.95,up))*mix(vec3(1.),vec3(.80,.77,.73),smoothstep(.35,.95,-up));
+ }
  // NATIVE_STREET_TAGS
  wall=wall*((scan(f,input.detail).r-.5)*.52+1.);var contact=1.;if(kind==2.){contact=clamp(input.detail.w*1.25+1.,.60,1.);}
  wall=wall*(input.detail.y*contact*mix(1.,.84,frame.parameters.x));return vec4(wall,1.);

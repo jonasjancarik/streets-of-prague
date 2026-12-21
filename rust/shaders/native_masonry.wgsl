@@ -13,11 +13,47 @@ fn sill_runs(c:vec3<f32>,f:vec4<f32>,world:vec3<f32>,marks:f32,bay:f32,width:f32
  let run=smoothstep(.12,.6,marks*(vnoise(f.xy*vec2(26.,1.6)+vec2(seed))*.8+.6));
  return mix(c,c*vec3(.46,.43,.40),run*amount*.8*fade(width,.06,.21));
 }
+// Plaster of the authored façade blocks: detail x is 200 + twice the finish +
+// how much rain runs down here. Render ages by house: old coats are blotched,
+// patched and streaked, a new one is nearly clean.
+fn block_plaster(input:Output,f:vec4<f32>,width:f32)->vec3<f32>{
+ let code=input.detail.x-200.;let finish=floor(code*.5+.001);let rain=clamp(code-finish*2.,0.,1.);
+ let seed=modulo(floor(fract(f.w)*32768.),997.);
+ let worn=masonry_hash12(vec2(look_of(f)*3.+composition(f)*17.,floor(input.color.r*63.)+floor(input.color.b*63.)*5.));
+ var c=input.color.rgb*.79;
+ // Old lime render dries in clouds a metre or two across.
+ let cloud=fbm2(f.xy*vec2(.55,.42)+vec2(seed*.37,seed*.11))-.5;
+ c=c*(1.+cloud*mix(.10,.34,worn));
+ // Repairs never quite match the coat round them.
+ let field=floor(f.xy/vec2(2.3,1.7)+vec2(vnoise(vec2(f.y*.9,seed))*.35,vnoise(vec2(f.x*.8,seed+9.))*.3));
+ let mend=masonry_hash12(field+vec2(seed,seed*.7));
+ if(mend>1.-worn*.14){c=mix(c,vec3(luma(c))*vec3(1.05,1.03,.98),.55)*mix(.86,1.12,masonry_hash12(field.yx+vec2(seed)));}
+ if(finish==1.){
+  // Courses ruled into the render, 370 mm apart, their lower lip catching light.
+  let y=fract(f.y/.37)*.37;let line=1.-smoothstep(.005,.007+width*.8,abs(y-.012));
+  let lip=1.-smoothstep(.004,.006+width*.8,abs(y-.024));
+  c=c*(1.+fade(width,.02,.09)*(lip*.10-line*.42));
+ }
+ if(finish==2.){
+  // Ceramic tiles, 240 by 65 mm, in straight joints, each fired a little differently.
+  let size=vec2(.244,.069);let at=f.xy/size;let cell=floor(at);let e=(vec2(.5)-abs(fract(at)-.5))*size;
+  let joint=1.-smoothstep(.0025,.0035+width*.7,min(e.x,e.y));let tile=masonry_hash12(cell+vec2(seed))-.5;
+  c=c*(1.+fade(width,.03,.12)*tile*.26)*(1.-fade(width,.02,.07)*joint*.34);
+ }
+ if((u32(frame.parameters.z)&2u)==0u&&rain>.001){
+  // Rain washes a ledge clean in stripes and leaves soot between them.
+  let stripe=vnoise(vec2(f.x*13.+seed,f.y*.55))*.65+vnoise(vec2(f.x*37.+seed,f.y*.9))*.35;
+  let run=smoothstep(1.-rain*mix(.75,1.05,worn),1.25-rain*.5,stripe+.12)*fade(width,.08,.3);
+  c=mix(c,c*vec3(.55,.52,.48),run*mix(.35,.85,worn));
+ }
+ return c;
+}
 @fragment fn fs_masonry(input:Output)->@location(0) vec4<f32>{
  cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let info=input.detail;let layer=floor(info.x+.5);
  let dx=dpdxCoarse(f);let dy=-dpdyCoarse(f);let width=length(abs(dx.xy)+abs(dy.xy));
  var wall=module_at(input,f,b,dx,dy,true);let stone=input.color.rgb*.79;let bay=f.z/b;
- if(layer>=0.&&floor(f.w)!=3.){
+ if(info.x>=199.5){wall=block_plaster(input,f,width);
+ }else if(layer>=0.&&floor(f.w)!=3.){
   let mw=min(f_street_width(u32(layer)),bay);let raw_u=(fract(f.x/bay)-.5)*bay/mw+.5;
   let st=storey(f);let ground=f.y<st.x;let v=1.-fract(select((f.y-st.x)/st.y,clamp(f.y/st.x,0.,.999),ground));
   let mask=facade_mask(layer,raw_u,v);let local=mask.r*(1.-smoothstep(.47,.506,abs(raw_u-.5)));

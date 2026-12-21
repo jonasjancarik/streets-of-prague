@@ -1,0 +1,87 @@
+# Façade blocks and the houses they come from
+
+Close house fronts (within about 42 m) are built from sets of blocks modelled on
+particular Prague houses. This page says which houses, what was taken from each and
+where the game uses it. None of them is a landmark. The code is in
+`rust/crates/sop-world/src/building_close/geometry/blocks/`, one file per set.
+
+References were looked at in Google Street View and measured against storey heights
+and known part sizes. No photograph is in the game or the repository. Proportions are
+therefore good to a few centimetres, not surveyed.
+
+## How a set is chosen
+
+`blocks::set_for` reads the style, look and composition the map preparation gives each
+building. They are the same for all its walls, so a house takes every part from one set
+and never mixes periods. The windows stay where the distant wall drawing has them, and
+the type of hood follows that drawing, which keeps the change at 42 m quiet.
+
+| Set | Used for |
+| --- | --- |
+| Bořivojova 78 | tenements with the neo-Renaissance look, compositions 0, 1, 4 and 5 |
+| Moravská 43 and 45 | tenements with the neo-Renaissance look, compositions 2, 3, 6 and 7 |
+| Nerudova 7 | Baroque style with the Baroque look |
+| Balbínova 16 | functionalist style with the functionalist and interwar-flats looks; tiled for compositions 0, 3 and 6, plain render for the rest |
+
+What differs from window to window is drawn from the wall's seed: about one in eleven has a
+plain replacement frame, one in twenty stands open, and each has its own curtains,
+blind or plants. Bells, flue cowls, a cable or a lightning conductor
+(`blocks/fixtures.rs`) go on any older or functionalist front.
+
+## The houses
+
+### Bořivojova 78, Žižkov
+
+- čp. 742. 50.08326, 14.44980, heading 335. Street View of August 2025.
+- Rental house of about 1885, neo-Renaissance.
+- Taken: broad smooth window surround with a bead and a small head moulding; triangular
+  pediment, segmental pediment and straight hood, all on dentils; sill ledge along the
+  whole front that breaks forward under each window; smooth apron; render ruled into
+  courses of 37 cm; corner blocks; dentilled cornice over the ground floor; ground floor
+  in courses with cut edges; bracketed main cornice; window with an undivided light
+  over two leaves and a small capital on the middle post.
+- Simplified: the paired windows of the original are single here, because the wall
+  drawing has single ones; the granite-like blocks beside the entrance axis are plain
+  corner blocks at the ends of the front; the ornament in the pediments is one rosette.
+
+### Moravská 43 and 45, Vinohrady
+
+- čp. 1481 and its neighbour. 50.07444, 14.44735, heading 332 (no. 43) and 5 (no. 45).
+  Street View of May 2024.
+- A pair of rental houses of about 1902, late neo-Renaissance with Art Nouveau stucco.
+- Taken: banded first floor; balusters in the niche under the second-floor windows and
+  framed panels under others; straight hood on two scroll brackets over a leaf frieze;
+  low curved gable with a shell; keystone and thin ledge on the top floors; three-part
+  cornice over the ground floor; main cornice on dentils.
+- Simplified: no bay windows or balconies; the leaf frieze is rounded lumps in the
+  arrangement of the original, not its carving.
+
+### Nerudova 7, Malá Strana
+
+- čp. 255. 50.08856, 14.40049, heading 138. A visitor's panorama of July 2019 in Google Maps.
+- Burgher house, front of about 1730.
+- Taken: smooth frame with ears; dark trapezium field with a cartouche under the hood;
+  straight hood, and one arched like an eyebrow; dark cut-corner panel between brackets
+  below each sill; dark wings and a cartouche over the second-floor windows; ruled
+  strips at the edges; coved cornice; windows close to the face of the wall.
+- Simplified: the volute gable is left out; the dark fields are a darker shade of the
+  house's own colour.
+
+### Balbínova 16, Vinohrady
+
+- 50.07802, 14.43463, heading 298. Street View of September 2025.
+- Functionalist house of the early 1930s.
+- Taken: small ceramic tiles in straight joints; broad timber windows almost flush with
+  the wall, each unit two leaves under a transom; sheet-metal sills with dirt running off
+  their ends; flat slab for a cornice.
+- Simplified: the strips between windows of the original are as wide as the wall
+  drawing leaves them; the tile colour is the house's own.
+
+## Looked at, not yet modelled
+
+- Nerudova 9 (50.08856, 14.40049, heading 175): windows in pairs inside one stone frame.
+- Křižíkova 44, Karlín (50.09290, 14.45295, heading 340): dark render, relief panels.
+- Křižíkova 30 (50.09216, 14.44958, heading 340): low plain house, arched ground floor.
+- Bořivojova, opposite no. 88 (50.08291, 14.44834, heading 160): half-columns, vermiculated base.
+- Americká 23 and 25 (50.07306, 14.43769, heading 62): diamond rustication, brick above, bay window.
+- Londýnská 43 (50.07378, 14.43410, heading 73): white front with solid balconies.
