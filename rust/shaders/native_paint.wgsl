@@ -5,11 +5,11 @@ fn joiners_paint(base:vec3<f32>,input:Output,f:vec4<f32>,width:f32)->vec3<f32>{
  let list=u32(relief_code(input.detail.x-1000.).x+.5);let cell=relief_cell(f);let n=normalize(input.geometry_normal);
  let bay=f.z/bays(input.facade,f);let which=floor(f.x/bay)*7.+floor(f.y-cell.y)+fract(f.w)*97.;let age=hash_of(which,3.);
  var c=base*mix(1.04,.86,age);c=mix(c,vec3(luma(c))*vec3(1.02,1.,.94),age*.25);
- var low=1.-smoothstep(.05,.7,f.y);if(list>0u){let open=relief_opening(list,cell.z);low=max(low,1.-smoothstep(.02,.45,cell.y-open.y));}
+ var low=1.-smoothstep(.0,.45,f.y);if(list>0u){let open=relief_opening(list,cell.z);low=max(low,1.-smoothstep(.03,.26,cell.y-open.y));}
  let close=fade(width,.003,.010);
  if(close>0.){
   let hair=vnoise(vec2(f.x*420.,f.y*11.))*.6+vnoise(vec2(f.x*13.,f.y*420.))*.4-.5;c=c*(1.+hair*.13*close);
-  let flake=vnoise(f.xy*vec2(74.,41.)+vec2(which))*.62+vnoise(f.xy*vec2(210.,150.))*.38;let worn=mix(.90,.67,clamp(low*.75+age*.35,0.,1.));
+  let flake=vnoise(f.xy*vec2(74.,41.)+vec2(which))*.62+vnoise(f.xy*vec2(210.,150.))*.38;let worn=mix(1.02,.66,low*mix(.35,1.,age));
   let gone=smoothstep(worn,worn+.018,flake)*close;let lip=smoothstep(worn-.035,worn,flake)*(1.-gone)*close;
   let wood=mix(vec3(.22,.175,.125),vec3(.33,.30,.25),vnoise(vec2(f.x*300.,f.y*14.)));c=mix(c*(1.-lip*.22),wood,gone);
  }
