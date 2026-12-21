@@ -96,6 +96,29 @@ mod tests {
         }
     }
     #[test]
+    fn retained_rows_only_upload_changed_draws() {
+        let parts = PreparedParts::prepare().unwrap();
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 16).unwrap();
+        let leases: Vec<_> = (0..3).map(|_| ids.allocate().unwrap()).collect();
+        let key = Key { kind: Kind::Bike, detail: Detail::Fitted, courier: None };
+        let mut input: Vec<_> = leases.iter().map(|l| instance(l.id(), key)).collect();
+        let mut f = Frame::new(&parts);
+        f.prepare(&input).unwrap();
+        assert_eq!(f.changed[0].0, 0..3);
+        assert_eq!(f.changed[1].0, 0..12);
+        f.prepare(&input).unwrap();
+        assert!(f.changed.iter().all(|d| d.0.is_empty()));
+        input[1].paint[0] = 0.9;
+        f.prepare(&input).unwrap();
+        assert_eq!(f.changed[0].0, 1..2);
+        assert!(f.changed[1].0.is_empty());
+        f.prepare(&input[..1]).unwrap();
+        assert!(f.changed.iter().all(|d| d.0.is_empty()));
+        f.prepare(&input).unwrap();
+        assert_eq!(f.changed[0].0, 1..3);
+        assert_eq!(f.changed[1].0, 4..12);
+    }
+    #[test]
     fn all_actual_layouts_and_core_cranks_pack_without_double_scale() {
         let source = PreparedCycles::prepare().unwrap();
         let parts = PreparedParts::prepare().unwrap();
@@ -114,7 +137,12 @@ mod tests {
             assert_eq!(r[k], k as u32..k as u32 + 1);
             let expected = glam::DMat4::from_cols_array_2d(&i.frame.map(|c| c.map(f64::from)))
                 * glam::DMat4::from_scale(glam::DVec3::splat(1. / SOURCE_SCALE));
-            assert_eq!(f.packed[k].model, expected.as_mat4().to_cols_array_2d());
+            let mut expected = expected.as_mat4().to_cols_array_2d();
+            // The fitted motorbike shader decodes the plate from the spare w.
+            if i.key.kind == Kind::Moto && i.key.detail == Detail::Fitted {
+                expected[0][3] = i.registration as f32;
+            }
+            assert_eq!(f.packed[k].model, expected);
         }
         let original: Vec<_> = input.iter().filter_map(|i| i.cranks).flatten().collect();
         for (i, p) in f.cranks.iter().enumerate() {
@@ -313,7 +341,30 @@ pub struct Status {
     pub wheel_parts:usize,
     pub key_counts: [usize; BODY_KEYS],
 }
+// Compare against the last committed packet in the existing bank. Shorter
+// draws need no tail clear. Growing again always writes the new suffix.
+#[derive(Default)]
+struct ChangedRows(Range<usize>);
+
+impl ChangedRows {
+    fn store(&mut self, data: &mut Vec<Packed>, index: usize, row: Packed) {
+        if let Some(old) = data.get_mut(index) {
+            if bytemuck::bytes_of(old) == bytemuck::bytes_of(&row) { return; }
+            *old = row;
+        } else {
+            debug_assert_eq!(index, data.len());
+            data.push(row);
+        }
+        if self.0.is_empty() { self.0 = index..index + 1; }
+        else {
+            self.0.start = self.0.start.min(index);
+            self.0.end = self.0.end.max(index + 1);
+        }
+    }
+}
+
 struct Frame {
+    changed: [ChangedRows; 2],
     wheel_capacity:usize,
     crank_colours: [[f32; 4]; 4],
     ids: Vec<u64>,
@@ -347,6 +398,7 @@ impl Frame {
         let wheel_capacity=if ridden{RIDDEN_CAPACITY}else{1};
         let packed_capacity=if ridden{MAX_INSTANCES+2*RIDDEN_CAPACITY}else{PACKED_CAPACITY};
         Self {
+            changed: Default::default(),
             wheel_capacity,
             crank_colours: std::array::from_fn(|i| {
                 let c = parts.crank_colours()[i % 2];
@@ -426,7 +478,13 @@ impl Frame {
         self.next_plates.sort_unstable_by_key(|x|x.0);
         std::mem::swap(&mut self.plates,&mut self.next_plates);
         self.tagged.clear();
-        self.cranks.clear();
+        // All fallible validation precedes changes to retained GPU mirrors.
+        self.changed = Default::default();
+        let mut crank_count = 0;
+        let mut crank = |row| {
+            self.changed[1].store(&mut self.cranks, crank_count, row);
+            crank_count += 1;
+        };
         let mut status = Status {
             frames: instances.len(),
             ..Default::default()
@@ -470,7 +528,7 @@ impl Frame {
             status.fitted += usize::from(i.key.detail == Detail::Fitted);
             if let Some(matrices) = i.cranks {
                 for (matrix, paint) in matrices.into_iter().zip(self.crank_colours) {
-                    self.cranks.push(Packed {
+                    crank(Packed {
                         model: glam::Mat4::from_cols_array(&matrix).to_cols_array_2d(),
                         paint,
                     });
@@ -491,24 +549,32 @@ impl Frame {
                 let foot=DMat4::from_scale_rotation_translation(
                     dvec3(0.05,0.018,0.035)*size,DQuat::from_rotation_x(lean),dvec3(x-0.087,foot_y,foot_z)*size);
                 for (m,paint) in [strut,foot].into_iter().zip(self.crank_colours){
-                    self.cranks.push(Packed{model:(frame*m).as_mat4().to_cols_array_2d(),paint});
+                    crank(Packed{model:(frame*m).as_mat4().to_cols_array_2d(),paint});
                 }
             }
         }
-        status.crank_parts = self.cranks.len();
-        self.tagged.sort_unstable_by_key(|v| v.key);
-        self.packed.clear();
+        self.cranks.truncate(crank_count);
+        status.crank_parts = crank_count;
+
+        // Count once, then scatter in source order. The old implementation
+        // sorted the whole packet and scanned it once for each of 88 keys.
+        let mut cursors = [0usize; DRAW_KEYS];
+        for t in &self.tagged { cursors[t.key] += 1; }
+        let mut total = 0;
         let ranges = std::array::from_fn(|key| {
-            // Same genuine body pages as the prepared mesh bank, plus three
-            // split parts per admitted wheel page (including Parcel pages).
-            let start = self.packed.len() as u32;
-            for t in &self.tagged {
-                if t.key == key {
-                    self.packed.push(t.pose);
-                }
-            }
-            start..self.packed.len() as u32
+            let start = total;
+            total += cursors[key];
+            cursors[key] = start;
+            start as u32..total as u32
         });
+        let old = self.packed.len();
+        self.packed.resize(total, Packed { model: [[0.; 4]; 4], paint: [0.; 4] });
+        if old < total { self.changed[0].0 = old..total; }
+        for t in &self.tagged {
+            let cursor = &mut cursors[t.key];
+            self.changed[0].store(&mut self.packed, *cursor, t.pose);
+            *cursor += 1;
+        }
         Ok((status, ranges))
     }
     fn cpu_bytes(&self) -> usize {
@@ -1090,13 +1156,14 @@ impl Renderer {
         ensure!(bank.external_bike||instances.iter().all(|i|i.wheels.is_none()),"actual Bike wheel bank unavailable");
         ensure!(bank.ridden_wheels.is_some()||instances.iter().all(|i|i.wheels.is_none()||i.key.courier.is_none()),"actual courier Bike wheel bank unavailable");
         let (status, ranges) = bank.frame.prepare(instances)?;
-        for (buffer, data) in [
+        for ((buffer, data), dirty) in [
             (&bank.frames, bank.frame.packed.as_slice()),
             (&bank.cranks, bank.frame.cranks.as_slice()),
-        ] {
+        ].into_iter().zip(&bank.frame.changed) {
+            let data = &data[dirty.0.clone()];
             if !data.is_empty() {
-                self.queue
-                    .write_buffer(buffer, 0, bytemuck::cast_slice(data));
+                let offset = (dirty.0.start * POSE_BYTES) as u64;
+                self.queue.write_buffer(buffer, offset, bytemuck::cast_slice(data));
                 if self.profiling {
                     let mut u = self.uploads.lock().unwrap();
                     u.0 += (data.len() * 80) as u64;
