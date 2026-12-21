@@ -84,6 +84,8 @@ pub struct Tile {
 }
 #[derive(Default)]
 pub struct TileSurfaces {
+    /// Effective only in a private support build with no renderer or collector.
+    pub placement_queries: bool,
     pub survey: Option<crate::road_surfaces::Prepared<'static>>,
     pub source_metadata_digest:[u8;32],
     pub original_ipr_digest:Option<[u8;32]>,
@@ -383,6 +385,8 @@ impl World {
         passage_coverage:&[crate::native_wires::Coverage],
     ) -> Result<Self> {
         let captured = capture.is_some();
+        let placement_queries = surfaces.placement_queries && !captured
+            && render_parts.as_ref().is_some_and(|p| p.is_support_only());
         let source_ground=captured||ground_cancel.is_some();
         let markings_requested=surfaces.land_use_request==crate::land_use::Request::Requested;let marking_sources=surfaces.marking_sources;
         let source_cancel=ground_cancel.or_else(||capture.as_deref().and_then(crate::physics_source::Collector::cancellation));
@@ -729,7 +733,7 @@ impl World {
                 let physical_work=if spacing.is_some(){
                     let bytes=budget.phase_limit.checked_sub(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?).context("ground physical remaining worker")?;
                     let work=if let Some(c)=capture.as_deref_mut(){
-                        let ground=world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None{bytes},budget.ground_work,false)?;
+                        let ground=world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None{bytes},budget.ground_work,false,false)?;
                         physical_cuts=ground.wall_cuts;
                         physical_cuts.sort();
                         ground.work
@@ -747,7 +751,7 @@ impl World {
                     physics::GroundPicture::None { bytes: remaining }
                 } else if let Some(spacing)=spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
                 let physical=if spacing.is_some(){None}else{capture.as_deref_mut()};
-                let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,surfaces.render_ground_witness&&render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested())?;
+                let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,surfaces.render_ground_witness&&render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested(),placement_queries)?;
                 world.wall_cuts=std::mem::take(&mut ground.wall_cuts);
                 world.wall_cuts.sort();
                 world.render_ground=ground.witness.take();
@@ -1377,7 +1381,7 @@ impl World {
         }
         ensure!(utility_physics_before==capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)}),"utility decoration changed physical source receipt");
         if !perimeter {
-            world.add_steps(capture.as_deref_mut(),render_profile)?;
+            world.add_steps(capture.as_deref_mut(),render_profile,placement_queries)?;
             world.wall_cuts=Default::default();
             world.physical_wall_cuts=Default::default();
             if source_ground && pavement_budget.is_some() && world.tiles.len() == 1 {
@@ -1904,8 +1908,22 @@ impl World {
         &mut self,
         mut capture: Option<&mut crate::physics_source::Collector<'_>>,
         render_profile:crate::ground_work::Profile,
+        support_only: bool,
     ) -> Result<()> {
         let doors = self.door_lines();
+        let record = |edges: &[crate::steps::Edge], rails: &mut Vec<[[f64;3];2]>, cells: &mut [u8]| -> Result<()> {
+            for e in edges.iter().filter(|e|e.railing){
+                let at=|[x,y]:[f64;2],h|[x+0.1*e.nx,y+0.1*e.ny,h];
+                rails.try_reserve(1)?;
+                rails.push([at(e.a,e.ha),at(e.b,e.hb)]);
+            }
+            let geo = crate::raster::Geo::from_bounds(self.bounds);
+            crate::steps::stamp(edges, cells, self.width, self.height, |x, y| {
+                if self.source_ground { geo.south_pixel(self.height,x,y) }
+                else { [(x - self.bounds[0]) * 2., (y - self.bounds[1]) * 2.] }
+            })?;
+            Ok(())
+        };
         for tile in &self.tiles {
             let metadata = &tile.metadata;
             let water = metadata.areas.get("water").map_or(&[][..], Vec::as_slice);
@@ -1921,6 +1939,12 @@ impl World {
                 &crate::roads::crossers(tile),
                 &self.landings,
             )?;
+            // The deck masking below changes only the parapet flag.
+            // Occupancy and rail endpoints need the original landing edges.
+            if support_only {
+                record(&edges, &mut self.landing_rails, &mut self.cells)?;
+                continue;
+            }
             let capture_walls = capture.is_some();
             let mut source = |t| -> Result<()> {
                 if let Some(c) = capture.as_deref_mut() {
@@ -1977,17 +2001,8 @@ impl World {
                 }
                 Ok(())
             })?;
-            for e in edges.iter().filter(|e|e.railing){
-                let at=|[x,y]:[f64;2],h|[x+0.1*e.nx,y+0.1*e.ny,h];
-                self.landing_rails.try_reserve(1)?;
-                self.landing_rails.push([at(e.a,e.ha),at(e.b,e.hb)]);
-            }
             self.step_triangles += (walls.faces.vertices.len() + parapets.vertices.len()) / 3;
-            let geo = crate::raster::Geo::from_bounds(self.bounds);
-            crate::steps::stamp(&edges, &mut self.cells, self.width, self.height, |x, y| {
-                if self.source_ground { geo.south_pixel(self.height,x,y) }
-                else { [(x - self.bounds[0]) * 2., (y - self.bounds[1]) * 2.] }
-            })?;
+            record(&edges, &mut self.landing_rails, &mut self.cells)?;
             crate::render_roles::mark(&mut walls.faces,crate::render_roles::Role::StepWall)?;
             physics::append(&mut self.mesh, walls.faces, capture.is_some(),render_profile)?;
             physics::append(&mut self.mesh, parapets, capture.is_some(),render_profile)?;

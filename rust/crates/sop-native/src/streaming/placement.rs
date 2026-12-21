@@ -195,7 +195,7 @@ impl Streaming {
                     .await?;
                 let pins = (permit.clone(), map.clone());
                 let (out, _pins) = tokio::task::spawn_blocking(move || {
-                    let out = bytes.build_support_with_navigation(
+                    let out = bytes.build_placement_with_navigation(
                         index,
                         sources,
                         Some(catalogue),

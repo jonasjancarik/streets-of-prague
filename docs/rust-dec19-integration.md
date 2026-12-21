@@ -4,6 +4,92 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R67 private pedestrian geometry
+
+Try-placement.cmd enables initial streets, private placement and parking
+sharing. It explicitly disables collision-first ordering. Keep R8 and R11
+beside R67. Ordinary play.cmd leaves the trials off. All five SHA256SUMS
+entries verified. Use the same December station save in an isolated profile.
+
+New TileBytes::build_placement_with_navigation takes the existing private
+SourceSupport worker path. The semantic terrain sampler, road families,
+kerb inputs, landing edges, stamped steps, rail endpoints, signs, fences,
+furniture and navigation still run. With a private support owner, no
+collector, no picture and no witness, omit terrain triangulation and
+lattice wall cuts. Skip step wall and parapet faces for this private owner.
+The regular support API, full render and Rapier paths retain the previous
+geometry policy. No changes to memory limits or remote eligibility.
+A promoted page must still go through ordinary admission and construction.
+The Rust browser has not opted into the new private builder.
+
+The five pages from the last request at cook66control step 3322 were
+63_65, 64_65, 64_66, 65_65 and 65_66. Temporary instrumentation in
+r67-time.log measured 295 ms in ground preparation and 285 ms in a
+later stage including step walls, flood fill and bridges. Removed the
+instrumentation. Run the release sop-world placement_support example
+with MAP --landmarks PUBLIC --furniture [--queries-only] followed by the
+five IDs. In order, ordinary, private, private, ordinary. Same executable.
+File fetching and the independent full reference are outside support time.
+
+| Run | Support ms | Full reference ms |
+| --- | --- | --- |
+| r67-oldA | 1036.24 | 2409.47 |
+| r67-newA | 743.29 | 2417.32 |
+| r67-newB | 738.96 | 2411.03 |
+| r67-oldB | 1041.82 | 2422.75 |
+
+Mean 1039.03 to 741.13 ms, 28.7% lower. All five improved. The offline
+comparison deliberately exercises every page. The live path only takes
+remote CPU-only work outside the protected radius with no landmark or
+capture requirement. The entire five-tile request cannot be presumed
+eligible. No change in retained support bytes in this comparison.
+
+With --queries-only --upgrade --live, r67-live and r67-load matched
+187459 and 65449 recorded queries, 33 page comparisons each without
+fallback. The upgrade rebuild uses real collision inputs. With the new
+private step count and empty mesh assertions, r67-checked replayed the
+five pages plus 52_61 and 69_52. Seven passed, with 1801 fence sections
+and 1077 individual furniture removals across the set.
+
+The new ignored production-data test in cache_ground_source.rs passed
+with SOP_SOURCE_DATA=R8/public/data/praha_now and SOP_NATIVE_PUBLIC=R11/public.
+It injects cancellation on poll four, retries, checks navigation, the base
+digest and roof readiness, and compares placement_raw, cell_at and the
+bits of the ground height against ordinary support at each half-metre
+cell across all seven tiles. See r67-private.log.
+
+cook66.mjs with initial streets, private placement and parking sharing on,
+collision first off, same locked Auto DX12 test as R66. placement67old
+uses R64. placement67new stopped at 820.19 m with the car still occupied
+and speed near zero. Keep the failed arrival assertion and exclude that
+drive. placement67retry reached 959.57 m vs 959.13 m for the control.
+Dispatch through ready measured by run.log timestamps in times67.cjs.
+All five jobs paired by tile and retained size shortened, in total
+1025 to 698 ms. This includes queue time. No fallback or unmatched dispatch.
+The final two runs settled with zero failed, required missing or pending jobs.
+
+| Run | Steps | Drive s | All held s | Overlap with people s | Private / full builds | CPU / GPU peak MiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| placement67old | 4278 | 75.304 | 45.148 | 18.054 | 15 / 55 | 3655 / 1232 |
+| placement67retry | 4062 | 87.176 | 59.300 | 23.843 | 14 / 69 | 3600 / 1245 |
+
+Intervals p50/p95/p99/worst ms 14/83/108/170 vs 14/78/103/211.
+Different routes, physics steps and requests. No overall speedup.
+The trial's longest continuous hold was 7249 ms at step 3006 after
+High to Medium. Required 59_65 was missing. Seven newly observed
+upgrades refreshed installed tiles before it. No parking or pedestrian
+overlap. The control changed quality later. A follow-up should check
+combined priority with the actual eligibility of 59_65 and the cost
+of refreshing installed physics for visual changes. Keep both trials
+disabled by default.
+
+The existing actual_source_support_world_omits_only_unused_render_publication
+test still fails. Identical count mismatch on an isolated build of dc3bde726
+(r67-original.log) and R67 (r67-ordinary.log), full (52961,6030,84635,8416,8566)
+vs general support (0,6030,2209,5578,8566). The baseline archive needed
+the same compile-time src files and public map index. The test stops at
+its first assertion. No later assertion is credited. Keep it unchanged.
+
 ## R66 collision priority and Wilsonova comparisons
 
 Local package R66 is the trial binary from 79857d940. Its scheduler

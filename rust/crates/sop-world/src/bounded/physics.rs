@@ -450,6 +450,7 @@ fn coverage_prepared<'a>(
     }}else{Mask::source_triangles_profile(triangles,limits,cancel,bounds,profile)?};
     Ok((mask, scans))
 }
+#[derive(Default)]
 pub(super) struct Ground {
     pub wall_cuts:crate::terrain_cut::BaseCuts,
     pub witness:Option<crate::physics_source::render_ground::Witness>,
@@ -523,14 +524,18 @@ impl World {
                 .map_or(0., |k| k.drop_at(x, y).unwrap_or(f64::NAN))
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn source_ground_mode(&self,mut c:Option<&mut Collector<'_>>,k:&kerbs::Prepared,stairs:&[[[f64;3];3]],cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,picture:GroundPicture,profile:crate::ground_work::Profile,witness_enabled:bool)->Result<Ground>{
+    pub(super) fn source_ground_mode(&self,mut c:Option<&mut Collector<'_>>,k:&kerbs::Prepared,stairs:&[[[f64;3];3]],cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,picture:GroundPicture,profile:crate::ground_work::Profile,witness_enabled:bool,placement_queries:bool)->Result<Ground>{
         let work_limit=profile.limit();
         let cancelled = || cancel.is_some_and(|f| f());
         let quality=matches!(picture,GroundPicture::Quality{..});
         // Cover the complete pre-conform position stream alongside the kernel.
         // Both physical paths need the original lattice stations. Display
         // refinement collects its own positions below, never for contacts.
-        let lattice=!quality && cut.is_some();
+        // A private support World keeps the actual height samplers, roads,
+        // kerbs and occupancy. With no collector, picture or wall faces
+        // there is no consumer of triangulation or lattice wall cuts.
+        let queries_only = placement_queries && c.is_none() && matches!(picture, GroundPicture::None { .. }) && !witness_enabled;
+        let lattice=!queries_only && !quality && cut.is_some();
         let corners=if lattice {3*TRIANGLES}else if quality && self.water_has_labels(){131_072}else{0};
         let picture=picture.remaining(corners*16)?;
         if lattice && let Some(index)=cut.as_mut(){
@@ -572,6 +577,10 @@ impl World {
                 || ORDER[1..].contains(&name.as_str())),
             "R1 unimplemented road family"
         );
+        if queries_only {
+            ensure!(!cancelled(), "support ground cancelled");
+            return Ok(Ground::default());
+        }
         // Source builtGround without level grids draws A.bridge then R.bridge
         // on its actual draped ground. With levels, the lower layer excludes
         // both: the physical deck belongs to the separate declared slab.

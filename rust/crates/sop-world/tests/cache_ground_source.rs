@@ -47,6 +47,58 @@ fn ready<F: Future>(f: F) -> F::Output {
     }
 }
 #[test]
+#[ignore = "requires SOP_SOURCE_DATA and SOP_NATIVE_PUBLIC from the December Prague release"]
+fn private_placement_preserves_every_half_metre_cell_after_cancellation() -> Result<()> {
+    let files = Files(PathBuf::from(std::env::var("SOP_SOURCE_DATA")?));
+    let assets = Files(PathBuf::from(std::env::var("SOP_NATIVE_PUBLIC")?));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(TileSources::fetch(&files))?);
+    let mut skipped = 0;
+    for (i,j) in [(63,65),(64,65),(64,66),(65,65),(65,66),(52,61),(69,52)] {
+        let id = TileId(i,j);
+        let prepare = || -> Result<TileBytes> {
+            let mut input = ready(TileBytes::fetch(&files, &index, id))?
+                .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+                .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested);
+            ready(input.fetch_shell(&files, &index, sop_world::building_shell::Request::Requested));
+            ready(input.fetch_traffic_signs(&files, &index, &sources, Default::default(), &|| false))?;
+            ready(input.fetch_landmarks_with_neighbors(&assets, &files, &index, &sources, &[], &[]))?;
+            Ok(input)
+        };
+        let polls = std::cell::Cell::new(0);
+        let cancelled = prepare()?.build_placement_with_navigation(index.clone(), sources.clone(), None, || {
+            polls.set(polls.get() + 1);
+            polls.get() >= 4
+        });
+        assert!(polls.get() >= 4 && cancelled.is_err());
+        let ordinary = prepare()?.build_source_support_world(index.clone(), sources.clone(), || false)?;
+        let (private, navigation) = prepare()?.build_placement_with_navigation(
+            index.clone(), sources.clone(), None, || false,
+        )?;
+        assert!(navigation.is_ok(), "missing navigation for {id:?}");
+        assert_eq!(ordinary.source_digest, private.source_digest);
+        let (a,b) = (&ordinary.world, &private.world);
+        assert!(b.mesh.vertices.is_empty());
+        assert_eq!(b.step_triangles, 0);
+        skipped += a.step_triangles;
+        assert_eq!(a.source_roof_readiness(), b.source_roof_readiness());
+        assert_eq!(a.landmark_base_grid_digest(), b.landmark_base_grid_digest());
+        let [left,bottom,right,top] = index.tile_bounds(id).context("tile bounds")?;
+        for row in 0..((top-bottom)*2.).ceil() as usize {
+            for col in 0..((right-left)*2.).ceil() as usize {
+                let x = left + 0.5 * col as f64 + 0.25;
+                let y = bottom + 0.5 * row as f64 + 0.25;
+                assert_eq!(a.placement_raw(x,y,0), b.placement_raw(x,y,0), "{id:?} {x} {y}");
+                assert_eq!(a.cell_at(x,y,0,0.), b.cell_at(x,y,0,0.), "{id:?} {x} {y}");
+                assert_eq!(a.ground(x,y).to_bits(), b.ground(x,y).to_bits(), "{id:?} {x} {y}");
+            }
+        }
+    }
+    assert!(skipped > 0, "fixture did not exercise step walls");
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires SOP_SOURCE_DATA pointing at genuine Ujezd data; Root batches this coupled support case"]
 fn actual_source_support_world_omits_only_unused_render_publication() -> Result<()> {
     let files=Files(PathBuf::from(std::env::var("SOP_SOURCE_DATA")?));

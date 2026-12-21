@@ -42,6 +42,7 @@ pub struct TileBytes {
     landmarks:Option<crate::landmarks::Inputs>,
     source_ground_requested:bool,
     support_world_only:bool,
+    placement_queries:bool,
     optional_overlay:bool,
     defer_land:bool,
     #[cfg(not(target_arch="wasm32"))]
@@ -193,6 +194,15 @@ impl TileBytes {
         catalogue: Option<Arc<crate::native_bins::Catalogue>>, cancelled: impl Fn() -> bool,
     ) -> Result<SupportWorld> {
         self.build_support_with_navigation(index,sources,catalogue,cancelled).map(|p|p.0)
+    }
+    /// Private pedestrian queries consume the samplers and blockers but
+    /// never publish geometry. Rebuild normally before any other use.
+    pub fn build_placement_with_navigation(
+        mut self, index: Arc<MapIndex>, sources: Arc<crate::tile_sources::TileSources>,
+        catalogue: Option<Arc<crate::native_bins::Catalogue>>, cancelled: impl Fn() -> bool,
+    ) -> Result<(SupportWorld,Result<crate::navigation::Input,String>)> {
+        self.placement_queries = true;
+        self.build_support_with_navigation(index, sources, catalogue, cancelled)
     }
     /// Keep the already prepared street input when the host owns a graph receipt.
     pub fn build_support_with_navigation(
@@ -412,7 +422,7 @@ impl TileBytes {
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
             trial_digest: index.road_trial.as_ref().map(|p|p.identity()),
             preview_digest: index.bridge_preview.as_ref().map(|p|p.identity()),
-            support_world_only:false, optional_overlay:false, defer_land:false,
+            support_world_only:false, placement_queries:false, optional_overlay:false, defer_land:false,
             #[cfg(not(target_arch="wasm32"))]
             land_trial:false,
             worker_budget:physics_budget::WorkerBudget::Maximum,
@@ -1103,6 +1113,7 @@ impl TileBytes {
             survey,
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),original_ipr_digest,source_shelters_expected:shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0,
             ground_spacing:self.ground_spacing,
+            placement_queries:self.placement_queries,
             section_fences:self.mapped_fences_request==crate::mapped_fences::Request::Requested,
             render_ground_witness:self.static_tram_request==crate::static_tram::Request::Requested,
             roof_clutter:Some(self.roof_clutter),

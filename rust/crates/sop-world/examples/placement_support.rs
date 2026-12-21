@@ -1,6 +1,8 @@
 //! Compare placement and mutable overlays with a prepared map and i_j tile IDs.
 //! --landmarks PUBLIC --furniture --upgrade also rebuilds a full R1 packet
 //! under cache pressure. It never publishes an actual Rapier scene or GPU page.
+//! Insert --queries-only before --upgrade to exercise the private pedestrian
+//! builder. Leave it out to check ordinary support preparation.
 #[path = "placement_support/land_record.rs"]
 mod land_record;
 use anyhow::Result;
@@ -287,6 +289,7 @@ fn main() -> Result<()> {
     } else {
         None
     };
+    let queries_only = args.next_if(|a| a == "--queries-only").is_some();
     let upgrade = args.next_if(|a| a == "--upgrade").is_some();
     anyhow::ensure!(
         !upgrade || (!chunks && !land && catalogue.is_some() && assets.is_some()),
@@ -592,12 +595,13 @@ fn main() -> Result<()> {
         });
         let small = prepare(false)?;
         let start = Instant::now();
-        let b = match small.build_source_support_with_catalogue(
-            index.clone(),
-            sources.clone(),
-            catalogue.clone(),
-            || false,
-        ) {
+        let support = if queries_only {
+            small.build_placement_with_navigation(index.clone(), sources.clone(), catalogue.clone(), || false)
+                .map(|pair| pair.0)
+        } else {
+            small.build_source_support_with_catalogue(index.clone(), sources.clone(), catalogue.clone(), || false)
+        };
+        let b = match support {
             Ok(w) => w,
             Err(e) => {
                 fallback += 1;
@@ -631,6 +635,10 @@ fn main() -> Result<()> {
         );
         assert_eq!(a.world.level_grids_ready(), b.world.level_grids_ready());
         assert_eq!(a.source_digest, b.source_digest, "{key} source");
+        if queries_only {
+            assert_eq!(b.world.step_triangles, 0, "{key} private step geometry");
+            assert!(b.world.mesh.vertices.is_empty(), "{key} private display mesh");
+        }
         if let Some(catalogue) = &catalogue {
             let full = a.benches.as_ref().unwrap().as_ref().unwrap();
             let support = b.furniture.as_ref().unwrap();
