@@ -69,8 +69,9 @@ fn grime(base:vec3<f32>,f:vec4<f32>,width:f32)->vec3<f32>{
 }
 // Houses paint their ornament apart from the wall: cream, peach, near white, or
 // only a shade lighter. One choice for the whole building.
+fn trim_hash(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q=q+vec3(dot(q,q.yzx+vec3(33.33)));return fract((q.x+q.y)*q.z);}
 fn trim_colour(stone:vec3<f32>,base:vec3<f32>,f:vec4<f32>)->vec3<f32>{
- var q=fract(vec3(floor(base.r*255.),floor(base.g*255.)+floor(fract(fract(f.w)*32768.)*8.)*31.,floor(base.b*255.))*.1031);q=q+vec3(dot(q,q.yzx+vec3(33.33)));let t=fract((q.x+q.y)*q.z);
+ let t=trim_hash(vec2(f32(u32(fract(f.w)*32768.)),5.));
  let light=dot(stone,vec3(.299,.587,.114));let level=clamp(light*1.5+.06,.12,.66);
  if(t<.30){return mix(stone*1.1,vec3(1.10,1.0,.80)*level,.62);}
  if(t<.52){return mix(stone*1.1,vec3(1.24,.96,.72)*level,.66);}
@@ -86,6 +87,18 @@ fn color_at(input:Output,f:vec4<f32>,width:f32)->vec4<f32>{
   // Dust and soot lie on top of ledges and gather where the rain can't reach.
   let up=normalize(input.geometry_normal).y;
   wall=wall*(1.-.34*smoothstep(.45,.95,up))*mix(vec3(1.),vec3(.80,.77,.73),smoothstep(.35,.95,-up));
+ }
+ if(kind==3.&&input.detail.x>=999.5&&frame.parameters.y>.5){
+  // Run mouldings: sand in the skim, water let through at the joints between
+  // lengths, and soot in stripes below everything that sheds rain.
+  let house=f32(u32(fract(f.w)*32768.)%997u);let age=trim_hash(vec2(house*1.37+3.,house*.61+11.));let upright=1.-abs(normalize(input.geometry_normal).y);
+  let close=fade(width,.0035,.012);wall=wall*(1.+(vnoise(f.xy*240.)*.6+vnoise(f.xy*97.)*.4-.5)*.17*close);
+  let run=smoothstep(.58,.80,vnoise(vec2(f.x*11.+house,f.y*.8))*.7+vnoise(vec2(f.x*37.,f.y*1.7+house))*.3);
+  wall=mix(wall,wall*vec3(.60,.57,.53),run*upright*mix(.25,.75,age)*fade(width,.05,.18));
+  let length_=1.24;let k=floor(f.x/length_+house*.137);let away=abs(fract(f.x/length_+house*.137)-.5)*length_;let leak=trim_hash(vec2(k,house+floor(f.y*.33)));
+  let seam=smoothstep(length_*.5-.0022-width*.6,length_*.5-.0008,away)*fade(width,.004,.013);
+  let below=exp(-pow((length_*.5-away)/mix(.02,.09,leak),2.))*step(.55,leak);
+  wall=wall*(1.-seam*.38);wall=mix(wall,wall*vec3(.50,.47,.42),below*mix(.35,.85,age)*(.4+.6*upright)*fade(width,.05,.18));
  }
  // NATIVE_STREET_TAGS
  wall=wall*((scan(f,input.detail).r-.5)*.52+1.);var contact=1.;if(kind==2.){contact=clamp(input.detail.w*1.25+1.,.60,1.);}
