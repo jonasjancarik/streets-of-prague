@@ -59,7 +59,7 @@ pub(crate) fn driving_source_radius(radius: f64, side: f64, driving: bool) -> f6
 }
 
 /// Startup neighbours may sit diagonally across the next tile. In motion,
-/// extend the funded ring along the car's path by at most half a tile.
+/// extend the funded ring along the car's path by up to half a view radius.
 /// This hint never changes physics readiness or the queue.
 pub(crate) fn journey_source(
     player: [f64; 2],
@@ -82,7 +82,9 @@ pub(crate) fn journey_source(
     if !speed.is_finite() || speed <= 0. {
         return false;
     }
-    let dt = (0.5 * side.min(radius) / speed).min(8.);
+    // A bend can place the next visible street diagonally ahead. Include
+    // already scheduled neighbours, bounded by one tile and 12 s of travel.
+    let dt = (side.min(0.5 * radius) / speed).min(12.);
     let ahead = [player[0] + vx * dt, player[1] + vy * dt];
     near_source(ahead, centre, side, ring)
 }
@@ -1279,6 +1281,12 @@ mod tests {
         assert!(!ahead(centre(63., 64.), f64::NAN));
         let moving = |v| journey_source([-2161.76, 2694.69], centre(60., 66.), 250., 400., false, Some(v));
         assert!(moving([7.07, 15.375]));
+        // Eastbound Wilsonova bend. A half-tile prediction omitted a
+        // queued page, forcing a fresh city build when support reached it.
+        let bend = |v| journey_source([-2015.74, 2986.07], centre(63., 67.), 250., 400., false, Some(v));
+        assert!(bend([5.69, 16.]));
+        assert!(!bend([-5.69, -16.]));
+        assert!(!bend([0., 1.]));
         for v in [[0., 0.], [0., 1.], [0., -20.], [20., 0.], [f64::NAN, 1.]] {
             assert!(!moving(v));
         }
