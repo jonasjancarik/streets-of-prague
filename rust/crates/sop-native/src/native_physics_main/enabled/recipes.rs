@@ -112,6 +112,7 @@ impl State {
         target: usize,
         player: [f64; 2],
         shared: Option<&TemporaryCpu>,
+        allow_lookahead: bool,
     ) {
         self.recipe_target = target;
         for entry in &mut self.reusable {
@@ -139,7 +140,7 @@ impl State {
             }
         }
         if let Some(p) = self.pending.as_ref().filter(|p| p.lookahead)
-            && (target == 0
+            && (!allow_lookahead || target == 0
                 || self.required.iter().any(|d| {
                     d.tile != p.key.ticket.tile
                         && !self.scene.as_ref().is_some_and(|scene| {

@@ -599,6 +599,11 @@ impl Streaming {
                     ||!physics.continuation_source_current(scope,pending.key.replacement.old().tile)?
             }else{false};
             if !current||continuation_ineligible {
+                if pending.candidate.is_some() || !pending.cancel.load(Ordering::Acquire) {
+                    tracing::debug!(target:"sop_native::residency", ticket=?pending.key.replacement.old(),
+                        stale_capture, quality_wait, source_cpu, joined=pending.candidate.is_some(),
+                        continuation_ineligible, "tile replacement retired");
+                }
                 pending.cancel.store(true, Ordering::Release);
                 // Still-running workers retain their real shared slot/permit
                 // until completion. Only a PRIVATE, unpublished candidate is

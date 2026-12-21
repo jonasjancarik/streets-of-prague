@@ -139,7 +139,11 @@ impl Governor {
     }
     #[cfg(feature = "rapier-physics")]
     pub(super) fn collision_cpu_target(&self) -> usize {
-        self.collision_lookahead().map_or(0, |_| self.targets[0])
+        // GPU queue pressure and hysteresis pause speculation. They do
+        // not consume CPU bytes. A resident hit or a required cook can
+        // still use the accepted CPU target. Wait out any pending resize.
+        self.demand.filter(|d| self.pending.is_none() && d.view.is_finite() && d.view > 0.)
+            .map_or(0, |_| self.targets[0])
     }
     pub(super) fn below_targets(&self,counts:Counts,carve:usize)->bool {
         Self::charged(counts,carve).into_iter().zip(self.targets).all(|(held,target)|held<target)
@@ -317,6 +321,8 @@ mod tests {
         g.update_with(&mut profile, &mut cache, demand, at(250), no_probe);
         assert!(g.pressure());
         assert!(g.collision_lookahead().is_none());
+        #[cfg(feature = "rapier-physics")]
+        assert_eq!(g.collision_cpu_target(), cache.cpu_limit());
         plan.cpu = 1536 * mib;
         plan.gpu = 1024 * mib;
         g.update_with(&mut profile, &mut cache, demand, at(1000), |held| {
@@ -325,6 +331,8 @@ mod tests {
         });
         assert!(g.pending.is_some() && g.pressure());
         assert!(g.collision_lookahead().is_none());
+        #[cfg(feature = "rapier-physics")]
+        assert_eq!(g.collision_cpu_target(), 0);
         assert_eq!(cache.cpu_limit(), 2048 * mib);
         assert_eq!(cache.gpu_capacity(), 1152 * mib);
         drop(queued);
