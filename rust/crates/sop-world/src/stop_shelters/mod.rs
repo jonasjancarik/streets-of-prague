@@ -2,6 +2,7 @@
 //! ownership and a counted glass-only grid overlay. Glass intentionally has no
 //! draw, matching `stopShelters.ts`; fragments are cosmetic, never rigid props.
 mod source;
+mod fittings;
 mod runtime;
 pub use runtime::Runtime;
 pub mod chips;
@@ -395,7 +396,8 @@ impl Inputs {
             // authored roof and grid still exist; native's requested pictures
             // must instead have the real Source sky context below.
             if !picture { continue; }
-            let staging = parts.capacity() * size_of::<Part>() + parts.len() * 30 * (size_of::<Vertex>() + size_of::<[f32;4]>()
+            let parts = fittings::dress(shape, parts);
+            let staging = parts.capacity() * size_of::<Part>() + vertex_count(&parts) * (size_of::<Vertex>() + size_of::<[f32;4]>()
                 + size_of::<FacadeVertex>() + size_of::<f32>() + size_of::<u32>());
             ensure!(!cancelled() && live.checked_add(staging).is_some_and(|n|n<=available),
                 "shelter geometry preparation unavailable");
@@ -755,10 +757,16 @@ impl Descriptor {
         })
     }
 }
+fn vertex_count(parts: &[Part]) -> usize {
+    // Grounded boxes omit the buried face. Raised seats and the canopy
+    // also need their undersides when viewed from the platform.
+    parts.iter().map(|p| if p.lift > 0. { 36 } else { 30 }).sum()
+}
+
 fn emit(parts: Vec<Part>, base: f64, world: &World) -> Result<(Vec<Vertex>, Vec<[f32; 4]>)> {
     let (mut vertices, mut attrs) = (Vec::new(), Vec::new());
-    vertices.try_reserve_exact(parts.len() * 30)?;
-    attrs.try_reserve_exact(parts.len() * 30)?;
+    vertices.try_reserve_exact(vertex_count(&parts))?;
+    attrs.try_reserve_exact(vertex_count(&parts))?;
     let mut quad = |p: [[f64; 3]; 4], want: [f64; 3], rgb: [f64; 3], top: Option<[f32; 2]>| {
         for t in [[0, 1, 2], [0, 2, 3]] {
             let mut t = t;
@@ -823,6 +831,9 @@ fn emit(parts: Vec<Part>, base: f64, world: &World) -> Result<(Vec<Vertex>, Vec<
             quad([corners[i], corners[j], top[j], top[i]], n, p.side, None);
         }
         quad(top, [0., 0., 1.], p.rgb, Some([p.a as f32, p.b as f32]));
+        if p.lift > 0. {
+            quad(corners, [0., 0., -1.], p.side, None);
+        }
     }
     ensure!(
         vertices.len() == attrs.len()

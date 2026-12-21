@@ -97,6 +97,7 @@ function setUpAndroid(serial) {
 }
 
 const PLACES = {
+  ujezd: { start: '14.40463,50.08125', drive: false }, // curved rails and switches
   stand: { start: '14.4206,50.0873', drive: false },  // Old Town Square
   drive: { start: '14.4052,50.0808', drive: true },   // from Újezd (the game's start, with a car at the kerb), with lane assist
   woods: { start: '14.3965,50.0830', drive: false },  // Petřín: trees and slopes

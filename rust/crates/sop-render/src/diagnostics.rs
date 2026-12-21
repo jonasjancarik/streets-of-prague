@@ -9,6 +9,8 @@ use web_time::Instant;
 pub struct DrawStats {
     pub car_probe_passes:u64,pub car_probe_facade_draws:u64,pub car_probe_triangles:u64,
     pub ironwork_draws:u64,pub ironwork_instances:u64,
+    pub rubbish_draws:u64,pub rubbish_instances:u64,
+    pub fitting_draws:u64,pub fitting_instances:u64,
     pub zizkov_near:bool,pub zizkov_far_draws:u64,pub zizkov_light_draws:u64,
     pub castle_view_draws:u64,pub castle_light_draws:u64,
     pub car_shade_draws:u64,
@@ -160,6 +162,9 @@ pub struct DrawStats {
     pub street_sweep_ms: Option<f64>,
     pub world_hidden: u64,
     pub actor_draws: u64,
+    pub cafe_menus: u64,
+    pub cafe_cups: u64,
+    pub market_counters: u64,
     pub fire_particle_instances:u64,
     pub frontage_board_draws:u64,
     pub city_car_draws: u64,

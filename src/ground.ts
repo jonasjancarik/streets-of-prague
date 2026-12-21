@@ -1,4 +1,5 @@
 import { historicCore } from './facades.ts';
+import { smoothTramTrack } from './map/tramCurve.ts';
 import { crossingAt, type CrossingRecord } from './crossingInfo.ts';
 import { squareFlight } from './map/stairFit.ts';
 import { deckForks } from './map/deckFork.ts';
@@ -1184,7 +1185,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   // under it as well (the ramp up to Barrandov had both, its tracks along the ground
   // beneath it). With the map's `deckRails`, those stretches; on an older map, wherever a
   // bridge's outline is.
-  const trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts);
+  const trams = d.rails.filter((r) => r.kind === 'tram').map((r) => smoothTramTrack(r.pts));
   const deckTrams = (d.deckRails ?? []).filter((r) => indexOf.has(r.level));
   const tramParts = d.deckRails && splitTrams(trams, deckTrams, levels);
   const tramsDown = (tramParts ?? splitByLevel(trams,
@@ -1238,7 +1239,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     for (const r of deckTrams) {
       const k = indexOf.get(r.level)!;
       if (levels[k].deckSurface?.ballast?.length) tramsOn.set(k, tramParts.get(r.level) ?? []);
-      else tramsOn.set(k, [...(tramsOn.get(k) || []), r.pts]);
+      else tramsOn.set(k, [...(tramsOn.get(k) || []), smoothTramTrack(r.pts)]);
     }
   } else {
     tramsOn = splitByLevel(trams, (x, y) => {

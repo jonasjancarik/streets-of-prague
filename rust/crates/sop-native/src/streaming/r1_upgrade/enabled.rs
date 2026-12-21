@@ -1327,7 +1327,7 @@ impl Streaming {
                     let previous={let old_world=work.key.world.upgrade().context("landmark source World retired during input")?;
                         let overlap=sop_world::streaming::checked_bytes([bytes.landmark_input_bytes()?,old_world.landmarks.retained_bytes(),16*1024*1024,index.retained_bytes()?,context.retained_bytes(),64*1024])?;
                         ensure!(overlap<=work.permit.bytes(),"landmark IO/model pins exceed actual Source-worker credit");
-                        old_world.landmarks.replacements.clone()};
+                        old_world.landmarks.reusable_sites()};
                     bytes.fetch_landmarks_with_neighbors(&attempts.input(&super::super::landmarks::Capped(assets)),&attempts.input(&super::super::landmarks::DataCapped::new(&source,context).with_country(country.as_ref())),&index,context,&previous,&work.neighbors).await?;
                 }
                 if let Some(cache) = facades {

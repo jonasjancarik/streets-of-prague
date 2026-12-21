@@ -589,6 +589,42 @@ fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
     Ok(())
 }
 pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
+    street_finish(chassis_shader(profile)?)
+}
+/// Apply the same material pass to the dedicated player hatch and traffic.
+pub(crate) fn street_finish(mut s: String) -> Result<String> {
+    // Keep the original local tyre coordinates through roll, steer and dents.
+    // The fractional material tags are constant across each formed triangle.
+    crate::car_environment::output_field(&mut s, "@location(8) street:vec4<f32>")?;
+    replace(
+        &mut s,
+        "var out:Output;",
+        "var out:Output;out.street=vec4(position.xy,normal.x,round(fract(painted)*16.));",
+    )?;
+    replace(
+        &mut s,
+        "p=axle+bent+roll_wheel",
+        "if hinge.z>= -1. {out.street=vec4((position-axle)/axle.y,-1.);}\n  p=axle+bent+roll_wheel",
+    )?;
+    replace(
+        &mut s,
+        "var plate_color=vec3(1.);",
+        "var plate_color=vec3(1.);let surface=street_opaque(in);",
+    )?;
+    replace(
+        &mut s,
+        "in,front,plate_color,in.coat",
+        "surface,front,plate_color,surface.coat",
+    )?;
+    let glazing = "fn fs_glazing(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{";
+    replace(&mut s, glazing, &format!("{glazing}let glass=street_glazing(in);"))?;
+    replace(&mut s, "in,front,vec3(1.),1.", "in,front,glass.rgb,1.")?;
+    replace(&mut s, "select(.7,1.,in.lit< -1.5)", "glass.a")?;
+    s.push_str(include_str!("near/finish.wgsl"));
+    Ok(s)
+}
+/// The formed coupe has a separate fragment shader and its own material codes.
+pub(crate) fn chassis_shader(profile: Option<SourceProfile>) -> Result<String> {
     let mut s=shader_without_dents(profile)?;
     s.push_str(dents::WGSL);
     replace(&mut s,"var p=position;var n=normal;var out:Output;","var p=position;var n=normal;var out:Output;\n if hinge.z>=0. {n=dent_normal(p,n,instance);p+=dent_move(p,instance);}")?;
@@ -2121,7 +2157,11 @@ mod tests {
         assert_eq!(f.status.near, MAX_INSTANCES);
         assert_eq!(f.packed.len(), MAX_INSTANCES);
         assert_eq!(f.cpu_bytes(), bytes);
-        assert!(f.ranges.iter().all(|r| r.end - r.start == 128));
+        // The current twelve classes do not divide the pose bank evenly.
+        for (class, range) in CLASSES.iter().zip(&f.ranges) {
+            let expected = input.iter().filter(|car| car.class == *class).count();
+            assert_eq!(range.len(), expected, "near range for {class:?}");
+        }
         println!(
             "near pose stride={} bank={} CPUstage={} (staticgeometrychargedonce)",
             INSTANCE_BYTES,
@@ -2218,6 +2258,17 @@ mod tests {
             assert!(code.contains("var<storage,read> cars:array<Hatch>"));
             assert!(code.contains("let car=cars[instance]"));
             assert!(!code.contains("var<uniform> car:Hatch"));
+            for (entry, finish) in [
+                ("fs_opaque", "street_opaque"),
+                ("fs_glazing", "street_glazing"),
+            ] {
+                let fragment = module.entry_points.iter().find(|e| e.name == entry).unwrap();
+                assert!(fragment.function.body.iter().any(|statement| matches!(
+                    statement,
+                    wgpu::naga::Statement::Call { function, .. }
+                        if module.functions[*function].name.as_deref() == Some(finish)
+                )), "{entry} must shade the authored finish");
+            }
         }
         validate_limits(&wgpu::Limits::default()).unwrap();
         validate_dent_limits(&wgpu::Limits::default()).unwrap();

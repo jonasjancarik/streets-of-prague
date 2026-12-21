@@ -367,6 +367,8 @@ impl Model {
             });
             markers.push(HatchVertex { hinge: v.hinge, painted: v.painted });
         }
+        #[cfg(not(target_arch="wasm32"))]
+        super::near_traffic::shade_hatch(&mut vertices, &markers)?;
         let indices = bytes[INDEX..].as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
         let result = PreparedHatch {
             model: Model {

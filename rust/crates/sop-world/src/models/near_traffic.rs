@@ -2,6 +2,8 @@
 //! Base prepareStreetCar pages and authenticated requestStreetForm replacements.
 #[cfg(not(target_arch="wasm32"))]
 mod street;
+#[cfg(not(target_arch="wasm32"))]
+pub(super) use street::shade_hatch;
 use super::traffic::CLASSES;
 use crate::asset_hash::sha256;
 use anyhow::{Context, Result, ensure};
@@ -263,6 +265,13 @@ impl PreparedNearTraffic {
         ];
         let extras: &[&str] = match stage {
             "requestStreetForm-road"=> &["public/e0af0444/hatch-street.glb","public/e0af0444/suv-street.glb","public/e0af0444/van-street.glb","public/e0af0444/estate-street.glb","public/e0af0444/taxi-street.glb","public/e0af0444/pickup-street.glb"],
+            "requestStreetForm-extra" => &[
+                "src/cabinGeometry.ts",
+                "public/mini-street.glb",
+                "public/mpv-street.glb",
+                "public/smallvan-street.glb",
+                "public/classic-street.glb",
+            ],
             "requestStreetForm-patrol"=> &["public/e0af0444/police-street.glb","public/e0af0444/police_city-street.glb"],
             _=> &[],
         };

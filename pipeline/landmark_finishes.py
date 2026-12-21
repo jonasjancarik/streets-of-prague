@@ -33,6 +33,15 @@ def family(name, width):
         return METAL if name in {"steel_dark", "entry-metal"} else WOOD
     if name == "steel" and width == 127:
         return METAL
+    # Keep tile overlaps and the irregular opuka courses under the fine finish.
+    if name in {"round-ended-clay", "barrel-clay"} and width == 191:
+        return CLAY
+    if name == "opuka-stone" and width == 255:
+        return STONE
+    if name == "petrin-boards" and width == 191:
+        return WOOD
+    if name == "incised-limewash" and width == 191:
+        return PLASTER
     if width > 50:
         return 0
     return next(

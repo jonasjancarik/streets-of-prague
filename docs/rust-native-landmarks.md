@@ -1,5 +1,55 @@
 # Authored native landmarks
 
+## Petřín hilltop
+
+Tile `49_62` loads the lookout tower and four neighbouring landmarks.
+On the path at `-4963.4,2628`, look north for the Mirror Maze and turn
+south for St Lawrence. Walk west to `-5006.7,2668` and face south for the
+Chapel of the Holy Sepulchre. Its survey includes the lantern while the
+lower walls come from the separate building footprint. For the entrance
+to Calvary Chapel, face east from `-4970.25,2620.82` beside St Lawrence.
+
+| Landmark | Builder under `assets/city-landmarks/` | Surface to inspect |
+| --- | --- | --- |
+| Mirror Maze | `petrin_mirror_maze.py` | Painted boards under the gate shields |
+| St Lawrence | `petrin_st_lawrence.py` | Rounded clay tiles around the crossing |
+| Holy Sepulchre | `petrin_holy_sepulchre.py` | Grooves in limewash behind the arches |
+| Calvary Chapel | `petrin_calvary.py` | Sgraffito above the glazed double door |
+
+Run each builder with the pipeline Python environment. The synagogue and
+St Lawrence share `historic_roofs.py`. Each pattern has its own atlas key
+and uses the corresponding Rust finish. Check `pipeline/test_landmark_geometry.py`
+and the `petrin_` tests in `sop-world` with `landmark-assets`. Point
+`SOP_ACTUAL_PRAHA` at the matching Prague data directory. These tests check
+the replacement counts, coverage of textured triangles, roof heights and
+open footpaths. Keep the two buildings along the church's southern wall.
+Their shared wall triangles require a separate replacement boundary.
+
+For matched captures wait until `landmark_pages` reports a ready page
+for the tile with the expected current models. The walker can be ready
+before the GPU finishes replacing the generic buildings.
+
+## Old-New Synagogue in Josefov
+
+The native Prague map places Staronová synagoga on tile `55_65`. Start at
+`--at=-3343.15,3374.53` and look west from Červená for the brick gable,
+recessed windows and low aisles. The entire building uses one model at
+street level and overhead.
+
+Run `uv run --project pipeline python assets/city-landmarks/old_new_synagogue.py`
+from the repository root to regenerate `public/city-landmarks/old-new-synagogue.glb`
+and its entry in `rust/assets/landmark-sites-native.json`. This supplementary
+catalogue shares the Prague grid with `landmark-sites-e0af0444.json`. The latter
+remains reproducible from the pinned game. When the GLB changes, update its
+byte count and SHA-256 in `scripts/rust-windows-full-runtime-assets.json`.
+If the pane moves in the atlas, rebuild the native executable too. It embeds
+the pane bounds from the placement catalogue. The `old_new_synagogue` test
+in `sop-world` checks material coverage and the historic reflection strength.
+The full Native catalogue test in `scripts/rust-package-windows.test.mjs`
+checks both the file and its inclusion in each full-city launcher.
+
+## Earlier survey and custom models
+
 Current bounded native state: all eight authored overrides and eleven survey offers have connected complete Source producers. The final Okamura/Dancing material families have actual whole-packet/collision/CPU checks and await Root device/appearance acceptance. R36 Mala, Rudolfinum, Ludmila, Municipal House and Vysehrad walking/draw/recovery passed; the Museum mapped-fence approach and Vitus initial overhead failures remain preserved with bounded observer corrections prepared. Earlier bounded night acceptances remain; daylight, global density, browser and full-family device acceptance stay required/open.
 
 The first connected slice is the actual National Theatre (`divadlo`, Praha54_61), using the existing `public/national-theatre.glb`. Native loads the same authored mesh, original normals/UVs and embedded JPEG as `src/customLandmark.ts`, with its existing geographic origin, axis and elevation. There is no replacement art, survey roof recolouring, marker substitute, new clock or RNG. Existing asset/data credits remain in README. The portable `sop-world/landmark-assets` feature reuses the already pinned optional image decoder; Native enables it. Browser connection remains separate work.

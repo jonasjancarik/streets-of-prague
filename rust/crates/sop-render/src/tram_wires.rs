@@ -613,7 +613,7 @@ impl ReadyTramWires {
     pub(crate) fn set_festive(&mut self, queue:&wgpu::Queue, enabled:bool, windows:f32) -> bool {
         self.festive=enabled;
         let glow=(windows*3.).clamp(0.,1.);
-        if enabled && glow!=self.glow {
+        if glow!=self.glow {
             queue.write_buffer(&self.material, 32, bytemuck::bytes_of(&glow));
             self.glow=glow;
             true

@@ -1,5 +1,15 @@
 # To do
 
+## Rust Windows preview, 19 December 2026
+
+- [ ] Investigate stutters in the menu preview. At 23:36:52–57 Prague time,
+  22 frames took 4.66 s (4.72 FPS). Other dips reached 23.8 and 33.9 FPS.
+  Capture individual frame times alongside streaming, parked vehicle preparation,
+  graphics changes and GPU waits. The second parking batch coincided with the
+  worst dip, but the cause is unknown. Recheck the two rejected quality changes
+  at 23:37:51–53 (building and roof preparation incomplete). Local evidence is
+  `.codex-attachments/Win-R1226A-Menu/stutter-20261219-233515.log`.
+
 What is still open, checked against `main`, the branches and the local map on
 6 October 2026. Plans and their status are in [`plans/README.md`](plans/README.md);
 measurements are in [`docs/performance-log.md`](docs/performance-log.md).

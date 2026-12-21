@@ -2,7 +2,7 @@
   "format": "sop-terraces-v1",
   "three_revision": "187",
   "counts": [
-    8340,
+    12042,
     240,
     390
   ],
@@ -11,14 +11,18 @@
     36,
     36
   ],
-  "payload_bytes": 389640,
-  "payload_sha256": "ef6518dbab62bebb2d280e49dbc3f1a89186225bc90e656dfe8b7c5f9c533a6b",
+  "menu_end": 9882,
+  "payload_bytes": 552528,
+  "payload_sha256": "7bc39602c435a20b51ce91a858aa7bb772ff424ac231bb2ca27d708e27b06c28",
   "source_hashes": {
-    "src/furnitureModels.ts": "ea8c0dfb8856317fbe804ecbf94993f4f3186295e0179602663e4c2b985f1e33",
+    "scripts/rust-cafe-settings.mjs": "70443b874eed7693e2448893082fb7ab52b81f7c75c92442fc355bc18acd1d3a",
+    "src/furnitureParts.ts": "002da7deafdc713c616fb22f76cfac3c5166ff640d4c66089839212cb84e3ddb",
+    "src/parkFurniture.ts": "1314ceb52fb03e854bad33e05009f851eba8c13cc1acd1ad18aec8ed90678be3",
+    "src/furnitureModels.ts": "083c20ee82824064861f4e40ca54a8ebcadb637056d4bb178bb703a12b348318",
     "src/terraceFurniture.ts": "71c3a67b33c072f56f291a820fb95cdb59258d7433be4dd6a1e0f56706ad3599",
-    "src/terraces.ts": "89780c789e76cac119a2dbb46d9d709daaa75aa697e114e4ec7b3286083c9169"
+    "src/terraces.ts": "9c8a68f8bb6c257ba0464043c4cb8e4bf6d88d837919a927a403ca1edf8969d6"
   },
-  "generator_sha256": "bf632d06873b914784f8e3f926b618521d4525537a5ea3603b7502e563a87e6a",
+  "generator_sha256": "ee783eb87bfff13b113f3f4d484198c565edbb9871bfea1f73e957e05b9962f8",
   "atlas": {
     "file": "public/furniture-surfaces.webp",
     "encoded_bytes": 62696,
@@ -32,7 +36,7 @@
     "anisotropy": 4,
     "mipmaps": true
   },
-  "decoded_bytes": 390505,
-  "decoded_sha256": "e96aecf98d16c9d372a6b84868b6a07994b275f8a80bbd7f2970c406d8124266",
-  "encoded_bytes": 43704
+  "decoded_bytes": 553691,
+  "decoded_sha256": "25310e759eb4836c58fa38ddf716d10f4ef782d9eafdab456a8bd60ff0cdbf41",
+  "encoded_bytes": 67088
 }

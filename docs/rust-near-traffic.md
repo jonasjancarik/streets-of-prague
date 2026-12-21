@@ -1,5 +1,40 @@
 # Ordinary near traffic pages
 
+The native close-up models for the mini, MPV, small van and classic use the
+existing `public/*-street.glb` artwork. Rebuild just these four from the repository
+root with `node scripts/rust-generate-street-forms.mjs --extra`. The output is
+`rust/assets/street-extra-v1.bin.gz` and its source and payload hashes in
+`rust/assets/street-extra-v1.json`. The Rust loader checks the uncompressed
+size and digest in `sop-world/src/models/near_traffic/street.rs` before
+replacing the four bodies. The `street_forms` integration test checks the wheel
+mounts, door pivots and lamp locations against the geometry.
+
+## Fitted car materials
+
+The native renderer uses the fractional `painted` tags on the ten fitted road
+models and four patrol variants. The separate player hatch renderer shares the
+same finish and the hatch portion of the lighting map. Clear lamp covers reveal
+the projector and reflector cells underneath. Cabin glazing gets darker at grazing angles, with
+extra tint on tagged rear windows and fine heater lines on rear-facing panes.
+The opaque pass distinguishes polished trim,
+rubber seals and optics. Wheel coordinates come from the original mesh relative
+to its axle, so the shoulder grooves turn with the tyre. They fade out when the
+pixel footprint gets too large to resolve them.
+
+The Blender shell already carries its own cavity shading. Rebuild the contact
+shading for the separately fitted cabin and wheels after regenerating a form
+packet. From the repository root on Windows run
+`./scripts/rust.ps1 run --release -p sop-world --example street_traffic_occlusion`.
+This traces short rays against the existing opaque triangles, keeping stationary
+calipers separate from the spinning rims. Each record in
+`rust/assets/street-occlusion-v1.bin` contains the uncompressed input packet's
+SHA-256, a little-endian u32 count and one linear light byte per cabin or wheel
+vertex. The loader applies it once to the existing colors. This adds no mesh,
+texture or draw call. Overhead traffic and the separate formed sedan and coupe
+keep their own rendering paths.
+
+## Original close-up models
+
 The first near-traffic slice uses the source's actual intermediate close pages:
 `prepareStreetCar` calls `bodyGeometry(type, undefined, true)` before the denser
 formed body finishes loading. All eight ordinary classes retain their real

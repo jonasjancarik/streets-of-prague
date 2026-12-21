@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-pub const LINE_READ_LIMIT: usize = 1024 * 1024;
+pub const LINE_READ_LIMIT: usize = sop_world::tram_service::READ_LIMIT;
 pub struct Prepared {
     pub models: Arc<PreparedTrams>,
     pub service: Arc<PreparedService>,

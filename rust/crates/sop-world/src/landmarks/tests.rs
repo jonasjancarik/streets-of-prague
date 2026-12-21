@@ -216,6 +216,212 @@ fn actual_final_two_material_banks_publish_whole_source_geometry_and_context() {
         assert!(tile.physics.unwrap().is_some());
     }
 }
+struct SurfaceAreas {
+    area: [f64; 8],
+    patterned: [f64; 8],
+    glazing: f64,
+}
+
+fn native_site(
+    id: TileId,
+    name: &str,
+    houses: usize,
+    parents: usize,
+) -> anyhow::Result<(Arc<crate::bounded::World>, SurfaceAreas)> {
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files(
+        std::env::var_os("SOP_ACTUAL_PRAHA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| public.join("data/praha_now")),
+    );
+    let assets = Files(public);
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let mut tile = ready(TileBytes::fetch(&files, &index, id))?;
+    ready(tile.fetch_landmarks(&assets, &index, &sources, &[]))?;
+    // Match the native launcher's full-city terrain profile. Vyšehrad's
+    // dense survey exceeds the shared terrain render allocation.
+    #[cfg(not(target_arch = "wasm32"))]
+    let tile = tile.with_ground_work(crate::ground_work::Profile::NativeFullCityCache49);
+    let world = tile.build_r1(index, Some(sources), None, || false)?.world;
+    let bank = &world.landmarks;
+    assert!(bank.errors.is_empty(), "{:?}", bank.errors);
+    let mut matches = bank.replacements.iter().filter(|r| r.model.name.as_ref() == name);
+    let site = matches.next().expect("native landmark absent");
+    assert!(matches.next().is_none());
+    assert_eq!(site.parents.len(), parents, "unexpected survey coverage for {name}");
+    assert_eq!(site.houses.len(), houses);
+    assert_eq!(site.model.primitives.len(), 1);
+    assert!(site.model.atlases_ready());
+    // Test actual coverage so trim alone cannot pass for a finished wall or roof.
+    // The upper bits select the material and the lower bits carry glass strength.
+    let mut area = [0.0; 8];
+    let mut glazing = 0.0;
+    let mut patterned = [0.0; 8];
+    for tri in &site.model.triangles {
+        let [a, b, c] = tri.map(|i| glam::DVec3::from_array(site.model.positions[i as usize]));
+        let square_metres = (b - a).cross(c - a).length() * 0.5;
+        let tags = tri.map(|i| site.model.vertices[i as usize].finish[2] as u16);
+        assert_eq!(tags, [tags[0]; 3], "finish or glass seam inside triangle");
+        let family = usize::from(tags[0] >> 12);
+        area[family] += square_metres;
+        // A swatch mapped to a single point loses all stone or tile courses.
+        let [u, v, w] = tri.map(|i| glam::Vec2::from_array(site.model.vertices[i as usize].uv));
+        if (v - u).perp_dot(w - u).abs() > 1e-10 {
+            patterned[family] += square_metres;
+        }
+        if tags[0] & 0xfff != 0 {
+            assert_eq!(tags[0], 14, "historic panes must carry only the glass flag");
+            glazing += square_metres;
+        }
+    }
+    Ok((world, SurfaceAreas { area, patterned, glazing }))
+}
+
+#[test]
+fn nuselsky_most_keeps_valley_roads_open_and_pier_leaves_solid() -> anyhow::Result<()> {
+    use sop_core::play::Ground;
+    for (row, name, piers, road) in [
+        (54, "nuselsky-most-south", [515.85, 631.38], 602.0),
+        (55, "nuselsky-most-north", [746.48, 861.65], 757.4),
+    ] {
+        let (world, finishes) = native_site(TileId(59, row), name, 0, 0)?;
+        assert!(finishes.area[6] > 4000., "missing concrete box or piers");
+        assert!(finishes.area[5] > 250., "missing steel screens");
+        let centre = |y: f64| -2519.31 - (y - 680.67) * 0.0256;
+        for y in piers {
+            let x = centre(y);
+            // The native grid rasterizes the sides of each 1.2 m wall. A cell
+            // entirely inside the concrete need not intersect a triangle.
+            for dx in [-3.3, 3.3] {
+                for sign in [-1., 1.] {
+                    for face in [0.65, 1.85] {
+                        assert!(
+                            [-0.15, 0., 0.15].iter().any(|d|
+                                world.solid(x + dx, y + sign * (face + d))),
+                            "open pier face at {x},{y} {dx},{sign},{face}"
+                        );
+                    }
+                }
+            }
+            assert!(!world.solid(x, y), "blocked slot at {x},{y}");
+            let deck = world.raw_level_height(x + 5., y, 2);
+            assert!(deck.is_finite() && deck - world.ground(x + 5., y) > 30.);
+            assert_ne!(world.walker_cell_at(x + 5., y, 2, deck), 255);
+        }
+        for dx in -14..=14 {
+            assert!(!world.solid(centre(road) + f64::from(dx), road), "blocked road at {road}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn old_new_synagogue_shares_josefov_tile_and_keeps_cervena_open() -> anyhow::Result<()> {
+    use sop_core::play::Ground;
+    let (world, surfaces) = native_site(TileId(55, 65), "old-new-synagogue", 1, 72)?;
+    assert!(world.landmarks.replacements.iter().any(|r| r.model.name.as_ref() == "faculty-of-arts"));
+    assert!(surfaces.area[1] > 350.0, "missing lime plaster");
+    assert!(surfaces.area[3] > 300.0, "missing brick gables");
+    assert!(surfaces.patterned[7] > 650.0, "missing textured clay roofs");
+    assert!(surfaces.glazing > 5.0, "missing reflective panes");
+    // Sample the ridge and low north roof, then the open lane between the
+    // synagogue and the town hall to the south. Heights are above sea level.
+    let elevation = |x, y| world.index.reference() + world.rooftop_owned(x, y);
+    assert!((elevation(-3363., 3384.8) - 207.).abs() < 0.3);
+    assert!((elevation(-3363., 3393.) - 191.).abs() < 0.5);
+    assert!(!world.solid(-3363., 3372.));
+    Ok(())
+}
+
+#[test]
+fn petrin_calvary_retains_the_approach_and_glazed_portal() -> anyhow::Result<()> {
+    use sop_core::play::Ground;
+    let (world, surfaces) = native_site(TileId(49, 62), "petrin-calvary", 1, 26)?;
+    assert!(surfaces.patterned[7] > 60., "missing hipped clay roof");
+    assert!(surfaces.area[2] > 100., "missing entrance steps and side walls");
+    assert!(surfaces.area[5] > 18., "missing metal fittings");
+    assert!(surfaces.glazing > 3., "missing door glazing");
+    let elevation = |x, y| world.index.reference() + world.rooftop_owned(x, y);
+    assert!((elevation(-4952.55, 2621.1) - 335.31).abs() < 0.4);
+    assert!((elevation(-4949.73, 2621.27) - 339.60).abs() < 0.7);
+    assert!(!world.solid(-4960., 2621.));
+    Ok(())
+}
+
+#[test]
+fn petrin_holy_sepulchre_keeps_both_paths_clear() -> anyhow::Result<()> {
+    use sop_core::play::Ground;
+    // The survey only has the hexagonal lantern. The mapped chapel also
+    // owns a separate extrusion running north to the end of the footway.
+    let (world, surfaces) = native_site(TileId(49, 62), "petrin-holy-sepulchre", 1, 22)?;
+    assert!(surfaces.patterned[1] > 130., "missing incised plaster");
+    assert!(surfaces.area[2] > 100., "missing stone arcade");
+    assert!(surfaces.area[5] > 80., "missing metal cap");
+    let elevation = |x, y| world.index.reference() + world.rooftop_owned(x, y);
+    assert!((elevation(-5007.49, 2651.12) - 333.87).abs() < 0.4);
+    assert!((elevation(-5008., 2656.) - 328.43).abs() < 0.3);
+    for (x, y) in [(-5003.85, 2653.), (-5012.95, 2653.), (-5007.56, 2660.)] {
+        assert!(!world.solid(x, y), "blocked path at {x},{y}");
+    }
+    Ok(())
+}
+
+#[test]
+fn petrin_st_lawrence_preserves_the_path_and_both_belfries() -> anyhow::Result<()> {
+    use sop_core::play::Ground;
+    // Keep party walls shared with the two taller neighbours to the south.
+    let (world, surfaces) = native_site(TileId(49, 62), "petrin-st-lawrence", 1, 231)?;
+    for name in ["petrin-mirror-maze", "petrin-tower"] {
+        assert!(world.landmarks.replacements.iter().any(|r| r.model.name.as_ref() == name));
+    }
+    assert!(surfaces.area[1] > 1_200., "missing plaster");
+    assert!(surfaces.patterned[7] > 600., "missing clay tile courses");
+    assert!(surfaces.area[5] > 200., "missing copper caps");
+    assert!(surfaces.glazing > 40., "missing reflective panes");
+    let elevation = |x, y| world.index.reference() + world.rooftop_owned(x, y);
+    // Sample the shoulders of the three domes, clear of the finials.
+    for x in [-4979.24, -4968.34] {
+        assert!((elevation(x, 2612.71 + (x + 4974.) * 0.087) - 346.85).abs() < 0.6);
+    }
+    assert!((elevation(-4972.65, 2608.1) - 345.16).abs() < 0.5);
+    assert!(!world.solid(-4975., 2620.));
+    Ok(())
+}
+
+#[test]
+fn petrin_mirror_maze_replaces_the_gate_and_keeps_the_approach_open() -> anyhow::Result<()> {
+    use sop_core::play::Ground;
+    let (world, surfaces) = native_site(TileId(49, 62), "petrin-mirror-maze", 1, 102)?;
+    assert!(surfaces.patterned[4] > 460.0, "missing painted boards");
+    assert!(surfaces.area[5] > 180.0, "missing metal roofs");
+    assert!(surfaces.glazing > 45.0, "missing exhibition skylight");
+    let elevation = |x, y| world.index.reference() + world.rooftop_owned(x, y);
+    assert!((elevation(-4964.23, 2649.66) - 340.24).abs() < 1.4);
+    assert!((elevation(-4965., 2666.) - 330.4).abs() < 0.4);
+    assert!(!world.solid(-4964., 2645.));
+    Ok(())
+}
+
+#[test]
+fn st_martin_rotunda_has_tiled_cones_and_clear_vysehrad_paths() -> anyhow::Result<()> {
+    use sop_core::play::Ground;
+    // The survey projects the eaves to the ground. Using just the OSM
+    // wall radius leaves nine generic façade triangles on the west.
+    let (world, surfaces) = native_site(TileId(56, 54), "st-martin-rotunda", 1, 242)?;
+    assert!(surfaces.patterned[2] > 450.0, "missing opuka courses");
+    assert!(surfaces.patterned[7] > 105.0, "missing radial clay tiles");
+    assert!(surfaces.glazing > 2.5, "missing leaded glass");
+    // Sample the lantern, nave and eastern apse in Bpv, then the approaches.
+    let elevation = |x, y| world.index.reference() + world.rooftop_owned(x, y);
+    assert!((elevation(-3154., 446.5) - 246.21).abs() < 0.3);
+    assert!((elevation(-3156.6, 446.1) - 241.45).abs() < 0.3);
+    assert!((elevation(-3148., 447.6) - 238.03).abs() < 0.3);
+    assert!(!world.solid(-3152.75, 440.8));
+    assert!(!world.solid(-3145., 447.6));
+    Ok(())
+}
+
 #[test]
 fn actual_theatre_world_replaces_exact_ipr_roof_and_porch_with_complete_authored_ir() {
     use sop_core::play::Ground;
@@ -779,17 +985,43 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
 }
 
 #[test]
-fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget() {
+fn actual_tyn_whole_square_fits_with_eastern_source_grid_and_same_source_retarget() {
+    check_tyn_square(false);
+}
+
+#[test]
+fn actual_tyn_whole_native_square_and_same_source_retarget() {
+    check_tyn_square(true);
+}
+
+fn check_tyn_square(placed: bool) {
     use crate::{
         native_wires::Coverage,
         streaming::{Budget, Cache, Demand},
     };
     use sop_core::play::{Ground, foot_blocked};
     let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
-    let files = Files(public.join("data/praha_now"));
+    let files = Files(
+        std::env::var_os("SOP_ACTUAL_PRAHA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| public.join("data/praha_now")),
+    );
     let assets = Files(public);
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
-    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    // The original survey uses a donor patch. In the placed catalogue
+    // both tiles prepare their own collision from the pinned model.
+    let sources = Arc::new(if placed {
+        ready(crate::tile_sources::TileSources::fetch(&files)).unwrap()
+    } else {
+        let raw = ready(files.read("landmarks.json")).unwrap();
+        let mut survey = crate::tile_sources::TileSources::decode(Some(&raw)).unwrap();
+        let signs = ready(crate::tile_sources::TileSources::fetch(&files)).unwrap();
+        survey.road_signs = signs.road_signs;
+        survey.road_signs_known = signs.road_signs_known;
+        survey.paint_turns = signs.paint_turns;
+        survey.paint_turns_digest = signs.paint_turns_digest;
+        survey
+    });
     let catalogue = Arc::new(
         crate::native_bins::Catalogue::decode(
             index.clone(),
@@ -823,6 +1055,8 @@ fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget()
     assert!(cache.finish(ticket, Ok((donor, donor_bytes))));
     assert!(cache.coarse_ready(ticket, 0));
     let mut input = ready(TileBytes::fetch(&files, &index, TileId(56, 64))).unwrap();
+    #[cfg(not(target_arch = "wasm32"))]
+    { input = input.with_ground_work(crate::ground_work::Profile::NativeFullCityCache49); }
     ready(input.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
     ready(input.fetch_landmarks_with_neighbors(&assets, &files, &index, &sources, &[], &coverage))
         .unwrap();
@@ -839,8 +1073,12 @@ fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget()
             || false,
         )
         .unwrap();
-    assert!(home.world.landmarks.errors.is_empty());
+    assert!(home.world.landmarks.errors.is_empty(), "{:?}", home.world.landmarks.errors);
     assert_eq!(home.world.tiles.len(), 1);
+    if !placed {
+        assert!(home.cpu_budget_bytes <= crate::tile_job::physics_budget::RETAINED_BYTES);
+    }
+    // North 932 contributes neighbouring collision only. Its home is 56_65.
     assert_eq!(
         home.world
             .landmarks
@@ -848,9 +1086,24 @@ fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget()
             .iter()
             .map(|m| m.model.name.as_ref())
             .collect::<Vec<_>>(),
-        ["tyn", "radnice", "mikulas", "hus", "sloup"]
+        if placed { &[
+            "tyn", "radnice", "mikulas", "hus", "sloup", "north-934",
+            "east-kinsky", "east-stone-bell", "east-tyn-school", "east-white-unicorn",
+            "south-perimeter", "west-mikulasska",
+        ][..] } else {
+            &["tyn", "radnice", "mikulas", "hus", "sloup"][..]
+        }
     );
-    assert!(home.cpu_budget_bytes <= crate::tile_job::physics_budget::RETAINED_BYTES);
+    // Keep ordinary tile data within its historical target. The twelve
+    // decoded models share the same paid worker with the inputs and donor.
+    use crate::tile_job::physics_budget as budget;
+    let models: usize = home.world.landmarks.replacements.iter()
+        .map(|r| r.model.retained_bytes()).sum();
+    let ordinary = home.cpu_budget_bytes.checked_sub(models).unwrap();
+    assert!(ordinary <= budget::RETAINED_BYTES, "ordinary {ordinary}, models {models}");
+    let live = budget::INPUT_BYTES + home.cpu_budget_bytes + coverage[0].temporary_bytes();
+    assert!(live <= budget::CAPTURE_BYTES, "worker {live}");
+    eprintln!("Old Town Square ordinary {ordinary} models {models} live {live}");
     assert!(
         home.land_use.as_ref().unwrap().is_some()
             && home.mapped_fences.as_ref().unwrap().is_some()
@@ -860,21 +1113,18 @@ fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget()
     assert_eq!(tyn.parents.len(), 924);
     assert_eq!(tyn.partial_solids, [35]);
     assert_eq!(tyn.houses, [92]);
-    assert_eq!(tyn.neighbors.len(), 1);
-    let patch = &tyn.neighbors[0];
-    let donor = cache.resident(id).unwrap().payload.as_ref().unwrap();
-    assert!(patch.changed_cells() > 0 && patch.prepared_owner(&donor.world));
-    assert!(patch.current_source(ticket, donor.source_digest, &donor.world));
     // A later actual IR/source recapture transfers these SAME decoded assets;
-    // they stay in the worker total, never the48MiB terrain decoder category.
+    // they stay in the worker total, never the 48 MiB terrain decoder category.
     let mut again = ready(TileBytes::fetch(&files, &index, TileId(56, 64))).unwrap();
+    #[cfg(not(target_arch = "wasm32"))]
+    { again = again.with_ground_work(crate::ground_work::Profile::NativeFullCityCache49); }
     ready(again.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
     ready(again.fetch_landmarks_with_neighbors(
         &assets,
         &files,
         &index,
         &sources,
-        &home.world.landmarks.replacements,
+        &home.world.landmarks.reusable_sites(),
         &coverage,
     ))
     .unwrap();
@@ -893,14 +1143,40 @@ fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget()
         .unwrap();
     assert!(recaptured.world.landmarks.errors.is_empty());
     assert_eq!(recaptured.cpu_budget_bytes, home.cpu_budget_bytes);
-    assert!(
-        home.world
-            .landmarks
-            .replacements
-            .iter()
-            .zip(&recaptured.world.landmarks.replacements)
-            .all(|(a, b)| Arc::ptr_eq(&a.model, &b.model))
-    );
+    let first = &home.world.landmarks;
+    let second = &recaptured.world.landmarks;
+    assert_eq!(first.sites().count(), second.sites().count());
+    assert!(first.sites().zip(second.sites()).all(|(a, b)| Arc::ptr_eq(&a.model, &b.model)));
+    // The collector retains degenerate faces in the same index array.
+    // Compare every authored corner in order, including those faces once.
+    let ir = home.physics.as_ref().unwrap().as_ref().unwrap();
+    let mut layers = ir.layers().iter()
+        .filter(|l| l.provenance() == crate::physics_source::Provenance::Landmark);
+    let layer = layers.next().unwrap();
+    assert!(layers.next().is_none());
+    let [east, north, _] = layer.origin();
+    let mut recorded = layer.triangles().iter();
+    for site in &first.replacements {
+        for face in &site.model.triangles {
+            let expected = face.map(|i| {
+                let [x, y, z] = site.model.positions[i as usize];
+                [x - east, -z - north, y]
+            });
+            assert_eq!(recorded.next().unwrap().map(|i| layer.positions()[i as usize]), expected);
+        }
+    }
+    assert!(recorded.next().is_none());
+    if placed {
+        assert!(tyn.neighbors.is_empty());
+        assert_eq!(recaptured.world.landmarks.replacements.len(), 12);
+        assert!(home.world.landmarks.adjacent.iter().any(|r| r.model.name.as_ref() == "north-932"));
+        return;
+    }
+    assert_eq!(tyn.neighbors.len(), 1);
+    let patch = &tyn.neighbors[0];
+    let donor = cache.resident(id).unwrap().payload.as_ref().unwrap();
+    assert!(patch.changed_cells() > 0 && patch.prepared_owner(&donor.world));
+    assert!(patch.current_source(ticket, donor.source_digest, &donor.world));
     let mut false_digest = donor.source_digest;
     false_digest[0] ^= 1;
     assert!(!patch.current_source(ticket, false_digest, &donor.world));
@@ -996,15 +1272,6 @@ fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget()
     assert_eq!(returned.source_digest, digest);
     assert!(!patch.prepared_owner(&returned.world));
     assert!(patch.current_source(returned_ticket, returned.source_digest, &returned.world));
-    let ir = home.physics.as_ref().unwrap().as_ref().unwrap();
-    assert_eq!(
-        ir.layers()
-            .iter()
-            .filter(|l| l.provenance() == crate::physics_source::Provenance::Landmark)
-            .map(|l| l.triangles().len() + l.degenerate_triangles())
-            .sum::<usize>(),
-        68560
-    );
     eprintln!(
         "whole Tyn five-family CPU={} east changed={} other protected={} IR={:?}",
         home.cpu_budget_bytes,

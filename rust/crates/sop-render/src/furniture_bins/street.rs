@@ -2,7 +2,7 @@ use super::*;
 use sop_world::furniture_placement::models::{BOUNDS, BYTES, RANGES};
 use wgpu::util::DeviceExt;
 
-pub(super) const BUFFER: u64 = BYTES as u64 + 6 * 44;
+pub(super) const BUFFER: u64 = (BYTES + 6 * 44 + rubbish::BYTES + fittings::BYTES) as u64;
 pub(super) const TEXTURES: u64 = 5_592_404 + 2 * 1_398_100 + 11_184_812 + 5_592_404 + 2 * 1_398_100;
 pub(super) struct Bank {
     vertices: wgpu::Buffer,
@@ -36,7 +36,7 @@ impl Bank {
         sampler: &wgpu::Sampler,
     ) -> Result<Self> {
         let mut bytes = sop_world::furniture_placement::street_vertices()?;
-        bytes.try_reserve_exact(6 * 44)?;
+        bytes.try_reserve_exact(6 * 44 + rubbish::BYTES + fittings::BYTES)?;
         // PlaneGeometry(1,1) and printRect(0). The instance supplies the
         // surveyed shelter dimensions, side, heading and edition.
         for [u, v] in [[0f32, 1.], [0., 0.], [1., 1.], [0., 0.], [1., 0.], [1., 1.]] {
@@ -55,6 +55,9 @@ impl Bank {
             ];
             bytes.extend_from_slice(bytemuck::bytes_of(&point));
         }
+        rubbish::append(&mut bytes);
+        fittings::append(&mut bytes);
+        ensure!(bytes.len() as u64 == BUFFER, "street furniture bank size");
         let vertices = renderer
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -331,6 +334,27 @@ impl ReadyBins {
             stats.furniture_bin_draws += 1;
             stats.furniture_bin_instances += u64::from(s.shelter_prints);
             stats.triangles += u64::from(s.shelter_prints) * 2;
+        }
+        base += s.shelter_prints;
+        for ((start, count), instances) in rubbish::ranges().zip(s.rubbish_visible) {
+            if instances == 0 { continue; }
+            p.set_bind_group(2, &self.material_bind, &[]);
+            p.draw(start..start + count, base..base + instances);
+            base += instances;
+            stats.actor_draws += 1;
+            stats.rubbish_draws += 1;
+            stats.rubbish_instances += u64::from(instances);
+            stats.triangles += u64::from(count / 3) * u64::from(instances);
+        }
+        for ((start, count), instances) in fittings::ranges().into_iter().zip(s.fittings_visible) {
+            if instances == 0 { continue; }
+            p.set_bind_group(2, &self.material_bind, &[]);
+            p.draw(start..start + count, base..base + instances);
+            base += instances;
+            stats.actor_draws += 1;
+            stats.fitting_draws += 1;
+            stats.fitting_instances += u64::from(instances);
+            stats.triangles += u64::from(count / 3) * u64::from(instances);
         }
     }
 }

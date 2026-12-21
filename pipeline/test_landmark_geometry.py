@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from landmark_colours import parse_glb
-from landmark_finishes import METAL, STONE, WOOD, ambient, family
+from landmark_finishes import CLAY, METAL, PLASTER, STONE, WOOD, ambient, family
 from landmark_geometry import Building
 from PIL import Image
 
@@ -39,6 +39,17 @@ class LandmarkFinishes(unittest.TestCase):
         self.assertEqual(family("portal-stone", 47), STONE)
         self.assertEqual(family("oak", 143), WOOD)
         self.assertEqual(family("bronze", 47), METAL)
+        self.assertEqual(family("round-ended-clay", 191), CLAY)
+        self.assertEqual(family("barrel-clay", 191), CLAY)
+        self.assertEqual(family("opuka-stone", 255), STONE)
+        self.assertEqual(family("petrin-boards", 191), WOOD)
+        self.assertEqual(family("incised-limewash", 191), PLASTER)
+        self.assertEqual(family("limewash", 191), 0)
+        self.assertEqual(family("incised-limewash", 127), 0)
+        self.assertEqual(family("boards", 191), 0)
+        self.assertEqual(family("clay", 191), 0)
+        self.assertEqual(family("stone", 255), 0)
+        self.assertEqual(family("opuka-stone", 191), 0)
         for key, width in [
             ("entry-glass", 95),
             ("entrance-sign", 479),

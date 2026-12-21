@@ -37,6 +37,7 @@ from pyproj import Transformer
 from shapely.geometry import LineString, Point, box
 
 import di_tracks
+import tram_curves
 from osm_area import AREAS, OUT
 
 CACHE = Path(__file__).parent / ".cache" / "osm"
@@ -230,6 +231,13 @@ def main(area: str = "centrum") -> None:
     pw, ps, pe, pn = AREAS["praha"]
     xy = {k: tf.transform(lon, lat) for k, (lon, lat, *_) in nodes.items() if pw - MARGIN < lon < pe + MARGIN and ps - MARGIN < lat < pn + MARGIN}
     tracks = Tracks(ways, xy)
+    tree = tram_curves.survey(tf.target_crs.srs)
+    curves = {}
+    for tags, ids in ways.values():
+        if tags.get("railway") == "tram" and all(i in xy for i in ids):
+            for a, b, mid in zip(ids, ids[1:], tram_curves.spans([xy[i] for i in ids], tree)):
+                curves[a, b] = mid
+                curves[b, a] = mid[::-1]
     x0, y0 = tf.transform(w, s)
     x1, y1 = tf.transform(e, n)
 
@@ -269,7 +277,7 @@ def main(area: str = "centrum") -> None:
             if A[0] in used or B[0] in used:
                 continue
             used |= {A[0], B[0]}
-            line = loop(ref, A, B, ab, ba, xy, ways)
+            line = loop(ref, A, B, ab, ba, xy, ways, curves)
             if LineString(line["pts"]).intersects(box(x0, y0, x1, y1)):
                 lines.append(line)
                 turns = "".join(f", {'reverses' if u['at'] == u['to'] else 'skips across'} at {u['where']}" for u in line["turns"])
@@ -351,22 +359,24 @@ def stop_name(i, members, nodes, ways, xy):
     return name or near["name"][1], letter or near["letter"][1]
 
 
-def loop(ref, A, B, ab, ba, xy, ways):
+def loop(ref, A, B, ab, ba, xy, ways, curves):
     """One line variant as a closed loop: there, round the terminus, back and round."""
     (_, ta, a, sa), (_, tb, b, sb) = A, B
     seq = a + ab[0][1:] + b[1:] + ba[0][1:-1]
     starts = [0, len(a) - 1, len(a) + len(ab[0]) - 2, len(a) + len(ab[0]) + len(b) - 3]  # a, ab, b, ba
-    pts = [xy[k] for k in seq] + [xy[seq[0]]]
-    cum = [0.0]
-    for p, q in zip(pts, pts[1:]):
-        cum.append(cum[-1] + math.dist(p, q))
-    ls = LineString(pts).simplify(0.15)
-    scale = ls.length / cum[-1]  # simplifying makes it a hair shorter
-    at = lambda i: round(cum[i] * scale, 1)  # noqa: E731
+    pts = [xy[seq[0]]]
+    indices, cum = [0], [0.]
+    for u, v in zip(seq, seq[1:] + seq[:1]):
+        pts.extend(curves.get((u, v), ()))
+        pts.append(xy[v])
+        cum.append(cum[-1] + sum(math.dist(pts[i - 1], pts[i]) for i in range(indices[-1] + 1, len(pts))))
+        indices.append(len(pts) - 1)
+    ls = LineString(pts)
+    at = lambda i: round(cum[i], 1)  # noqa: E731
     # Stops: each direction's stop positions measured along that direction only, so a
     # stop isn't put on the opposite track a few metres away.
-    stops = {cum[starts[0]] + LineString([xy[k] for k in a]).project(Point(p)): (name, letter) for p, name, letter in sa}
-    stops |= {cum[starts[2]] + LineString([xy[k] for k in b]).project(Point(p)): (name, letter) for p, name, letter in sb}
+    stops = {cum[starts[0]] + LineString(pts[:indices[starts[1]] + 1]).project(Point(p)): (name, letter) for p, name, letter in sa}
+    stops |= {cum[starts[2]] + LineString(pts[indices[starts[2]]:indices[starts[3]] + 1]).project(Point(p)): (name, letter) for p, name, letter in sb}
     turns = []
     for j, (nodes, turn), where in ((1, ab, ta.get("to")), (3, ba, ta.get("from"))):
         if turn:
@@ -378,14 +388,14 @@ def loop(ref, A, B, ab, ba, xy, ways):
         "from": ta.get("from"), "to": ta.get("to"),
         "pts": [[round(x, 2), round(y, 2)] for x, y in ls.coords],
         "length": round(ls.length, 1),
-        "stops": [[round(v * scale, 1), name, *([letter] if letter else [])] for v, (name, letter) in sorted(stops.items())],
+        "stops": [[round(v, 1), name, *([letter] if letter else [])] for v, (name, letter) in sorted(stops.items())],
         "ends": [at(starts[1]), at(starts[3])],
         "turns": turns,
-        "speed": speed_profile(ls, seq, ways, xy, scale),
+        "speed": speed_profile(ls, seq, ways, cum),
     }
 
 
-def speed_profile(ls, seq, ways, xy, scale):
+def speed_profile(ls, seq, ways, cum):
     """[distance, km/h] where the limit changes: the track's maxspeed (50 where it's
     not mapped) and a comfortable speed round curves (about 1.2 m/s² sideways)."""
     maxspeed = {}
@@ -394,10 +404,7 @@ def speed_profile(ls, seq, ways, xy, scale):
         if v:
             for a, b in zip(nds, nds[1:]):
                 maxspeed[(a, b)] = maxspeed[(b, a)] = int(v.group())
-    along, s = [], 0.0
-    for a, b in zip(seq, seq[1:] + seq[:1]):
-        along.append((s * scale, maxspeed.get((a, b), 50)))
-        s += math.dist(xy[a], xy[b])
+    along = [(s, maxspeed.get((a, b), 50)) for s, a, b in zip(cum, seq, seq[1:] + seq[:1])]
     # Sampled every 4 m; the radius from the heading change over 12 m either side, and
     # each sample takes the lowest of its neighbours so a curve is slow all the way round.
     L, step, half = ls.length, 4.0, 12.0

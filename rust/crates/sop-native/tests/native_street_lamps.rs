@@ -533,7 +533,11 @@ async fn actual_generated_street_fill_connects_source_heads_to_existing_frame() 
         index.clone(),
     )
     .await?;
-    let inputs = Arc::new(sop_world::tile_sources::TileSources::fetch(&files).await?);
+    // This small map supplies the actual wall outlines for lamp placement,
+    // but its traffic signs have no production art bank.
+    let inputs = Arc::new(sop_world::tile_sources::TileSources::decode(
+        files.read_optional("landmarks.json").await?.as_deref(),
+    )?);
     let tile = TileBytes::fetch(&files, &index, TileId(1, 1))
         .await?
         .build_with_sources(index, Some(inputs))?;
@@ -583,6 +587,25 @@ async fn actual_generated_street_fill_connects_source_heads_to_existing_frame() 
     assert!(state.cable_state.status.ready > 0 && state.cable_state.status.segments >= 10);
     assert!(state.cables.iter().flatten().all(|v| v.is_finite()));
     assert!(state.cables.len() <= sop_render::street_lamps::MAX_CABLE_VERTICES);
+    // The existing street light remains the source of illumination, even
+    // though its round housing and its separate cable disappear on upload.
+    let cable = state.cable_state.samples().into_iter().flatten()
+        .find(|s| s.partner.is_none() && s.id >= native_generated_lamps::FIRST)
+        .expect("generated hanging lamp");
+    let [x,y] = cable.point;
+    let lens = [x+1.4, y, cable.ground + source.models.metadata().kinds[7].head - 0.4];
+    let before = (state.models.len(), state.pools.len(), state.cables.len());
+    state.prepare_with_size(&source, &Env(&tile.world), view, 1, owners, 1., true, 1.,
+        79200., sop_render::street_lamps::SIZE, 1, [lens].into_iter())?;
+    assert_eq!(state.status.suspended_replacements, 1);
+    assert_eq!((state.models.len()+1, state.pools.len(), state.cables.len()+20), before);
+    assert!(state.glows.iter().any(|g| g.at[..3] == [lens[0] as f32,lens[2] as f32,-lens[1] as f32]));
+    assert!(state.pools.iter().any(|p| p.at[..2] == [lens[0] as f32,-lens[1] as f32]));
+    // A tile retirement must restore the old fixture without a camera move.
+    state.prepare_with_size(&source, &Env(&tile.world), view, 1, owners, 2., true, 1.,
+        79200., sop_render::street_lamps::SIZE, 2, std::iter::empty())?;
+    assert_eq!(state.status.suspended_replacements, 0);
+    assert_eq!((state.models.len(), state.pools.len(), state.cables.len()), before);
     eprintln!(
         "Cable real street {} runtime-kit={}",
         serde_json::to_string(&state.cable_state.status)?,

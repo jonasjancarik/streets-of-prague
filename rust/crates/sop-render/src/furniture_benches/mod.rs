@@ -3,7 +3,7 @@ crate::antialiasing::visit::fields!(ReadyBenches; shared);
 use crate::{
     CameraUniform, Renderer,
     diagnostics::DrawStats,
-    furniture_bins::{MAX_INSTANCES, MAX_TILES, bench_materials::BenchMaterials},
+    furniture_bins::{MAX_INSTANCES, MAX_TILES, bench_materials::BenchMaterials, bollard},
 };
 use anyhow::{Context as _, Result, ensure};
 use sop_core::Camera;
@@ -16,7 +16,7 @@ use sop_world::{
 };
 use std::{mem::size_of, sync::Arc};
 use wgpu::util::DeviceExt;
-pub const OWNED_GPU_BYTES: u64 = GPU_BYTES;
+pub const OWNED_GPU_BYTES: u64 = GPU_BYTES + bollard::EXTRA_BYTES as u64;
 const MAX_CANDIDATES: usize = 65536;
 #[derive(Clone, Copy)]
 pub struct TileView<'a> {
@@ -162,7 +162,8 @@ impl ReadyBenches {
             stats.actor_draws+=1;
             stats.furniture_bench_draws+=1;
             stats.furniture_bench_instances+=u64::from(count);
-            stats.triangles+=u64::from(family.vertices(s.street)/3)*u64::from(count);
+            let stride = if s.street { 44 } else { 36 };
+            stats.triangles += vertices.size() / (3 * stride) * u64::from(count);
         }
     }
 }
@@ -261,12 +262,13 @@ impl Renderer {
         );
         let shared = self.bench_materials()?;
         let frame = Frame::new();
+        let bollard = bollard::street(model)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let vertices = [true,false].map(|street| ALL.map(|family| {
             self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Source solid furniture"),
-                contents: family.bytes(model,street),
+                contents: if street && family == Family::Bollard { &bollard } else { family.bytes(model,street) },
                 usage: wgpu::BufferUsages::VERTEX,
             })
         }));

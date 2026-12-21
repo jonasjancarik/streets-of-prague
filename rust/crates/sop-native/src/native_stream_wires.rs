@@ -361,6 +361,7 @@ pub struct State {
     rows: Vec<Row>,
     pending: Option<Pending>,
     serial: u64,
+    lamp_revision: u64,
 }
 impl State {
     pub fn new() -> Result<Self, Error> {
@@ -375,6 +376,7 @@ impl State {
             rows,
             pending: None,
             serial: 0,
+            lamp_revision: 0,
         })
     }
     pub fn pending_jobs(&self) -> usize {
@@ -483,14 +485,21 @@ impl State {
         count
     }
     pub fn gpu_reset(&mut self) {
+        self.lamp_revision = self.lamp_revision.wrapping_add(1);
         for r in &mut self.rows {
             r.uploaded = false;
         }
     }
     pub fn retire_render(&mut self, ticket: Ticket) {
-        for row in &mut self.rows { if row.home.value.ticket == ticket { row.uploaded = false; } }
+        for row in &mut self.rows {
+            if row.home.value.ticket == ticket && row.uploaded {
+                row.uploaded = false;
+                self.lamp_revision = self.lamp_revision.wrapping_add(1);
+            }
+        }
     }
     pub fn retire(&mut self, ticket: Ticket) {
+        self.retire_render(ticket);
         if let Some(p) = &self.pending
             && p.signature.contains(ticket)
         {
@@ -499,6 +508,7 @@ impl State {
         self.rows.retain(|r| r.home.value.ticket != ticket);
     }
     pub fn cancel_all(&mut self) {
+        self.lamp_revision = self.lamp_revision.wrapping_add(1);
         if let Some(p) = &self.pending {
             p.cancel.store(true, Ordering::Release);
         }
@@ -513,7 +523,11 @@ impl State {
         {
             p.cancel.store(true, Ordering::Release);
         }
+        let before = self.rows.len();
         self.rows.retain(|r| r.home.current(cache));
+        if self.rows.len() != before {
+            self.lamp_revision = self.lamp_revision.wrapping_add(1);
+        }
         for r in cache.residents() {
             let Some(p) = &r.payload else { continue };
             if self.rows.iter().any(|v| v.home.value.ticket == r.ticket) {
@@ -896,15 +910,31 @@ impl State {
             })
     }
     pub fn mark_uploaded(&mut self, cache: &Cache<PreparedTile>, ticket: Ticket) -> bool {
-        if self.receipt(cache, ticket).is_none() {
-            return false;
-        }
+        let Some(receipt) = self.receipt(cache, ticket) else { return false };
+        let has_lamps = !receipt.geometry.lamp_heads.is_empty();
         if let Some(r) = self.rows.iter_mut().find(|r| r.home.value.ticket == ticket) {
+            if !r.uploaded && has_lamps {
+                self.lamp_revision = self.lamp_revision.wrapping_add(1);
+            }
             r.uploaded = true;
             true
         } else {
             false
         }
+    }
+
+    pub fn lamp_revision(&self) -> u64 { self.lamp_revision }
+
+    /// Only published fixtures can replace the fallback streetlight. Never
+    /// suppress a lamp merely because its wire tile is queued for upload.
+    pub fn lamp_heads<'a>(&'a self, cache: &'a Cache<PreparedTile>) -> impl Iterator<Item=[f64;3]> + Clone + 'a {
+        self.rows.iter().filter(|r| r.uploaded).filter_map(move |r| {
+            let ticket = r.home.value.ticket;
+            let tile = cache.resident(ticket.tile)?;
+            if tile.ticket != ticket { return None; }
+            let receipt = r.ready.as_ref().or_else(|| tile.payload.as_ref()?.wires.as_ref().ok())?;
+            Some(receipt.geometry.lamp_heads.iter().copied())
+        }).flatten()
     }
 }
 impl Drop for State {

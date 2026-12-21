@@ -2071,6 +2071,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   deck follows the surveyed kerbs and preserves the lightwell in the median.
   Traffic uses the deck height on Wilsonova and the original ground down the ramps.
   The lining of the neighbouring tunnel ends where the ramp opens to the sky.
+- **Infrastructure landmarks.** On Nuselský most the map supplies the road,
+  level transitions, pavements, kerbs, lamps and low rails. Two authored
+  sections add the metro box, cantilevers, abutments, four split piers and
+  upper screens. See [Authoring a crossing](#authoring-a-crossing).
 - **Magistrála.** From the main station to the Liberecká end of V Holešovičkách,
   each direction follows its own smoothed height profile through junctions and over
   bridges. The profiles preserve the climb and the slope towards the kerbs.
@@ -2685,6 +2689,18 @@ record the measurements, merge decisions and pending landmark asset activation.
   tram stays on its drawn track and the lines still share their points at the switches.
   The network, switches, bridges and tunnels stay OSM's. Where the survey has no axis
   (about 2% of Prague's track nodes, mostly the newest lines), OSM's position is kept.
+  Between tram nodes, `tram_curves.py` follows the surveyed axis when a single
+  short stretch connects both ends. Otherwise it estimates the bend from the
+  neighbouring segments of the same OSM way. It keeps every original node and
+  simplifies each bend to 12 mm before rounding coordinates to centimetres.
+  The ground tiles and route builder use these same curves. Stops, speed limits
+  and reversals are measured along the resulting path. At tile load, the browser
+  and Rust renderers round the remaining interior corners with quadratic arcs
+  at every graphics setting. These add at most 4 cm of displacement and aim
+  for 1 mm chord error. They leave line endpoints and sharp reversals alone.
+  The extra samples live only in the tile geometry. Rebuild the ground
+  layer and `lines.json` together, then refresh native assets tied to the map
+  and timetable hashes.
   The railways and Petřín's funicular move the same way onto their own surveyed axes
   (a node only ever goes to an axis of its own kind): about three in four railway nodes
   in Prague, median 0.12 m, with the rest in yards and depots the survey leaves out,
@@ -2961,6 +2977,49 @@ from (geometry helpers, buildings with roofs on their straight skeletons, trees)
 The skeleton is the game's own code (`src/map/skeleton.ts`); `scripts/check-skeleton.mjs`
 tests it, and `scripts/roof-compare.mjs` measures every such roof in a sample of tiles so
 that two versions of the roof builder can be compared.
+
+### Authoring a crossing
+
+Start with [Nuselský most](../assets/infrastructure/nuselsky_most.py). This
+workflow fits architecture to an existing bridge level in the full Praha map.
+The map still owns the ride, pedestrian surfaces and routes through the valley.
+Fix a missing level or a rough approach in the map before fitting the model.
+
+1. Find the deck polygons, level and lower routes in the assembled tiles.
+   Record a cross section at every bend, grade change and tile boundary.
+   Each `Deck` row holds increasing distance along the bridge (station),
+   left X/Y, right X/Y and deck elevation in metres above sea level.
+   Use the map's projected metres. Sample the correct level without a
+   ground fallback. Nusle uses northing as station on its straight span.
+2. Make a builder under `assets/infrastructure/` and register it in
+   [build.py](../assets/infrastructure/build.py). Yield one named `Section`
+   per tile. Share the boundary row between neighbours. Use `deck.point`
+   for offsets from the middle or the edge. Keep thin fittings inside the
+   section. The exporter checks bounds and packs one atlas per section.
+3. Use `section.support` for each separate ground contact, with gaps for
+   paths and vehicles. The browser uses those rings for ground collision
+   when the mesh loads. Native rasterizes the actual mesh at standing height.
+   Building replacement polygons stay empty. Both engines read the same
+   [catalogue](../assets/infrastructure/placements.json) on the matching grid.
+4. Rebuild from the repository root and keep the sources, catalogue, GLBs
+   and Windows asset identities together. Recompile native after changing
+   the catalogue. The GLBs retain their fitted profiles for the offline check.
+
+```sh
+uv run --project pipeline python assets/infrastructure/build.py
+node scripts/check-infrastructure.mjs
+node scripts/scene.mjs run nuselsky-most --fresh
+cargo test --manifest-path rust/Cargo.toml -p sop-world --features landmark-assets --lib nuselsky_most
+```
+
+For native tests set `SOP_ACTUAL_PRAHA` to the Praha map that matches the
+compiled sign bank. The offline check accepts the map directory as its
+first argument and samples five lines across the deck at intervals of at most
+one metre and checks the lower road and footpath centrelines against the
+supports. Repeat after changing map builds. Add a scene like
+[nuselsky-most](../scenarios/nuselsky-most.ts) to drive both levels and
+check the open slots. Inspect each abutment and the tile join from below,
+then check the driving view and normal overhead zoom.
 
 ## Known issues
 

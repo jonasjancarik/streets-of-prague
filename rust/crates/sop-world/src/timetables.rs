@@ -18,7 +18,7 @@ impl Default for Limits {
         Self {
             bytes: 16 * 1024 * 1024,
             depth: 64,
-            nodes: 500_000,
+            nodes: 750_000, // Praha: ~172k tram points, three JSON nodes each, plus stops and speeds.
             lines: 512,
         }
     }

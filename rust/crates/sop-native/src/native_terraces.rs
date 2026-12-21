@@ -94,7 +94,7 @@ impl App {
             reach,
             &world,
         );
-        gpu.renderer.stage_terraces(self.terraces.tables())?;
+        gpu.renderer.stage_terraces(self.terraces.tables(), street)?;
         if let Some(stream)=&self.streaming{gpu.renderer.stage_stalls(&stream.markets.rows)?;}
         Ok(())
     }

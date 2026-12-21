@@ -287,15 +287,16 @@ fn scratch_bound(s: &tram_wires::Source) -> Result<usize, Error> {
         }
     }
     let wires = contacts
-        .saturating_mul(6)
-        .saturating_add(spans.saturating_mul(36))
+        .saturating_mul(12)
+        .saturating_add(spans.saturating_mul(tram_wires::MAX_SPAN_VERTICES))
         .min(tram_wires::MAX_WIRE_VERTICES);
     // At most ten contacts in a span strictly narrower than five metres.
     let poles = spans.saturating_mul(tram_wires::POLE_VERTICES + 12 * tram_wires::BRACE_VERTICES).min(tram_wires::MAX_POLE_VERTICES);
     // Vec growth allowance, source segment/placed scratch and cold prototypes.
     segments
         .checked_mul(64)
-        .and_then(|n| n.checked_add(spans.min(tram_wires::MAX_WIRE_VERTICES) * 32))
+        // Placed span points and at most one suspended lamp per span, including Vec growth.
+        .and_then(|n| n.checked_add(spans.min(tram_wires::MAX_WIRE_VERTICES) * (32 + 2 * size_of::<[f64; 3]>())))
         .and_then(|n| {
             n.checked_add(
                 wires * 24
@@ -485,7 +486,7 @@ pub(crate) fn prepare_with_limit(
         |x, y| heights.terrain(x, y),
         &cancelled,
         remaining / 2,
-        &nearby, &heights,
+        &nearby, &heights, true,
     );
     if cancelled() {
         return Err(Error::Cancelled);

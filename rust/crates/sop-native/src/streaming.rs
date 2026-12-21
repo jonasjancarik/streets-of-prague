@@ -2244,6 +2244,10 @@ impl Streaming {
         self.upgrades.forget_fallbacks();
     }
     pub(super) fn wires_pending(&self)->usize {self.wires.pending_jobs()}
+    pub(super) fn wire_lamp_revision(&self) -> u64 { self.wires.lamp_revision() }
+    pub(super) fn wire_lamp_heads(&self) -> impl Iterator<Item=[f64;3]> + Clone + '_ {
+        self.wires.lamp_heads(&self.cache)
+    }
     pub fn wire_status(&self) -> serde_json::Value {
         let status=serde_json::json!({"cpu":self.wires.status(), "backpressure":self.wire_backpressure,"parking_home":self.parking_wire_priority(),"actor_gpu_allowance":sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES,"actor_gpu_buffers":sop_render::tram_wires::ACTOR_GPU_BYTES,"actor_upload_limit":sop_render::tram_wires::ACTOR_UPLOAD_BYTES});
         #[cfg(feature="rapier-physics")] let status={let mut status=status;status["poles"]=self.wire_poles.status();status};

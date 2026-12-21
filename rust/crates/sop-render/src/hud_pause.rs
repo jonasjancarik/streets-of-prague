@@ -14,7 +14,7 @@ pub struct Panel {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind { Game, Display, Controls, Audio, More }
+enum Kind { Game, Display, Controls, Audio, More, Saves }
 
 const TABS: [Kind;5] = [Kind::Game, Kind::Display, Kind::Controls, Kind::Audio, Kind::More];
 
@@ -22,6 +22,7 @@ impl Panel {
     pub(super) fn game(self) -> bool { self.kind == Kind::Game }
     pub(super) fn button(self, row: usize) -> bool {
         match self.kind {
+            Kind::Saves => (2..12).contains(&row),
             Kind::Game => (4..=12).contains(&row),
             Kind::Display => (3..=11).contains(&row),
             Kind::Audio => (3..=10).contains(&row),
@@ -32,6 +33,7 @@ impl Panel {
         if w < 360 || h < 450 { return None; }
         let title = lines.first()?.as_ref();
         let kind = match (lines.len(), title) {
+            (14, s) if s.starts_with("SAVED GAMES") || s.starts_with("Uložené hry") => Kind::Saves,
             (16, "GAME PAUSED" | "Hra pozastavena") => Kind::Game,
             (14 | 19, "SOUND SETTINGS - GAME PAUSED" | "Nastavení zvuku - hra pozastavena") => Kind::Audio,
             (15, s) if s.starts_with("KEYBOARD CONTROLS - ") || s.starts_with("OVLÁDÁNÍ KLÁVESNICÍ - ") => Kind::Controls,
@@ -55,7 +57,7 @@ impl Panel {
             Kind::Display => title.split_once(" | ").map(|(_,page)| page),
             Kind::Controls => title.split_once(" - ").map(|(_,mode)| mode),
             Kind::More => Some(title),
-            Kind::Game | Kind::Audio => None,
+            Kind::Game | Kind::Audio | Kind::Saves => None,
         };
         (if self.cs { "Nastavení" } else { "Settings" }, context)
     }
@@ -64,12 +66,26 @@ impl Panel {
         [self.left+self.width-46., self.top+17., 26., 26.]
     }
     pub(super) fn close_hit(self, x:f64, y:f64) -> bool {
+        if self.kind==Kind::Saves {return false;}
         let [l,t,w,h]=self.close().map(f64::from);
         (l..l+w).contains(&x) && (t..t+h).contains(&y)
     }
     pub(super) fn row(self, i:usize)->[f64;4] {
         let left=self.left+25.;
         let right=self.left+self.width-20.;
+        if self.kind == Kind::Saves {
+            let step = (self.height - 166.) / 5.;
+            let (top,h) = match i {
+                0 => (12., 36.),
+                1 => (48., 24.),
+                2..=11 => {
+                    let half = (step - 6.) / 2.;
+                    (82. + ((i-2)/2) as f32 * step + (i%2) as f32 * half, half)
+                }
+                _ => (self.height - 72. + (i - 12) as f32 * 28., 28.),
+            };
+            return [left,self.top+top,right,self.top+top+h].map(f64::from);
+        }
         if i==0 {return [left,self.top+10.,right,self.top+42.].map(f64::from);}
         if matches!(self.kind,Kind::Controls|Kind::More) {
             let step=(self.height-106.)/14.;
@@ -100,6 +116,49 @@ impl Panel {
         };
         [self.left+25.,self.top+y,self.left+self.width-20.,self.top+y+h].map(f64::from)
     }
+    // Each save owns two semantic rows. Keep both halves clickable and
+    // preserve shortcut columns for confirmation, import and export.
+    fn paint_saves(self, p: &mut Painter<'_>, lines: &[impl AsRef<str>],
+        advances: &mut [[u8;MAX_COLUMNS];MAX_ROWS]) {
+        advances.fill([0;MAX_COLUMNS]);
+        let edge = [0.57758,0.01764,0.01229];
+        for (i,line) in lines.iter().enumerate() {
+            let s = line.as_ref();
+            if s.is_empty() { continue; }
+            let [x,t,r,b] = self.row(i).map(|v|v as f32);
+            let slot = self.button(i);
+            let selected = slot && lines[i & !1].as_ref().starts_with("- ");
+            let mut label = s;
+            let mut left = x;
+            if slot {
+                if i.is_multiple_of(2) && (selected || s.starts_with("  ")) {
+                    p.rect([x,t,r-x,2.*(b-t)],INK,if selected {1.} else {0.09});
+                    p.rect([x,t,4.,2.*(b-t)],if selected {edge} else {INK},if selected {1.} else {0.3});
+                }
+                label = s.strip_prefix("- ").unwrap_or(s).trim_start();
+                left += 12.;
+            }
+            if i==12 {p.rect([x,t-4.,r-x,1.],INK,0.25);}
+            let face = |size| if i==1 || (slot && i%2==1) {
+                Font::body(size,false)
+            } else { Font::chip(size) };
+            let target: f32 = match i {0=>29.,1|3|5|7|9|11=>14.,12|13=>16.,_=>20.};
+            let size = target.min((r-left-if slot {12.} else {0.})/face(1.).width(label).max(1.)).min(0.84*(b-t));
+            let ink = if selected {PAPER} else if i==12 {[0.96,0.17,0.12]}
+                else if i%2==1 && i<12 {[0.58,0.53,0.47]} else {INK};
+            let font = face(size);
+            p.text(label,font,left,(t+b)*0.5+size*0.35,ink);
+            if i>=12 {
+                let mut pen = 0_f32;
+                for (j,ch) in s.chars().enumerate() {
+                    let next = pen + font.advance(ch);
+                    advances[i][j]=(next.round()-pen.round()).max(1.) as u8;
+                    pen=next;
+                }
+            }
+        }
+    }
+
     // settings.ts uses five flex buttons. Distribute the space remaining
     // after measuring the translated labels, using the same boxes for hits.
     fn tabs(self) -> [(&'static str,Font,[f32;4]);5] {
@@ -126,6 +185,10 @@ impl Panel {
         p.rect([self.left+6.,self.top+6.,self.width,self.height],[0.;3],0.4);
         p.rect([self.left,self.top,self.width,self.height],PAPER,0.96);
         p.rect([self.left,self.top,5.,self.height],edge,1.);
+        if self.kind == Kind::Saves {
+            self.paint_saves(&mut p,lines,advances);
+            return;
+        }
         let [cx,cy,cw,_]=self.close();
         let close=Font::body(26.,false);
         p.text("×",close,cx+(cw-close.width("×"))*0.5,cy+22.,INK);
@@ -261,6 +324,7 @@ impl super::HudLayout {
             .map(|r|r.map(f64::from)))
     }
     pub fn settings_tab_at(&self,x:f64,y:f64)->Option<usize>{
+        if self.pause?.kind == Kind::Saves {return None;}
         self.pause?.tabs().into_iter().position(|(_,_,[l,t,w,h])|
             (f64::from(l)..f64::from(l+w)).contains(&x) && (f64::from(t)..f64::from(t+h)).contains(&y))
     }
@@ -490,5 +554,29 @@ fn pause_selection_tracks_published_pixels() {
         assert!(l.cell_at(x,y-1.).is_none());
         let [x,y,r,b]=l.span_rect(15,14,15).unwrap();
         assert_eq!(l.cell_at((x+r)/2.,(y+b)/2.),Some((15,14)));
+    }
+}
+
+#[test]
+fn saved_game_cards_keep_both_rows_and_footer_actions() {
+    let mut state = super::State::new();
+    let mut rows = vec![String::new();14];
+    rows[2] = "- 1 Jáchymova".into();
+    rows[3] = "  10 000 Kč".into();
+    rows[13] = "UP DOWN - ENTER LOAD - D DELETE - ESC BACK".into();
+    for title in ["SAVED GAMES | Winter", "Uložené hry"] {
+        rows[0] = title.into();
+        for (w,h) in [(360,450),(1280,800)] {
+            state.update(&rows,w,h).unwrap();
+            let layout = state.layout().unwrap();
+            assert_eq!(layout.pause.unwrap().kind,Kind::Saves);
+            for row in [2,3] {
+                let [l,t,r,b] = layout.row_rect(row).unwrap();
+                assert_eq!(layout.cell_at((l+r)*0.5,(t+b)*0.5).unwrap().0,row);
+            }
+            let [l,t,r,b] = layout.span_rect(13,23,24).unwrap();
+            assert_eq!(layout.cell_at((l+r)*0.5,(t+b)*0.5),Some((13,23)));
+            assert_eq!(layout.settings_tab_at(180.,75.),None);
+        }
     }
 }

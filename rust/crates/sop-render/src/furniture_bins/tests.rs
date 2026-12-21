@@ -13,6 +13,46 @@ fn camera() -> Camera {
 const BOUNDS: [[f32; 3]; 2] = [[-0.31, 0.02, -0.31], [0.31, 0.868, 0.31]];
 
 #[test]
+fn basket_fittings_obey_street_lod_and_exhaust_no_pose_storage() {
+    let cam = CameraUniform::new(camera(),1.5);
+    let mut frame = Frame::new();
+    frame.next.push(glam::Mat4::IDENTITY.to_cols_array_2d());
+    frame.next.push(glam::Mat4::from_translation(glam::Vec3::Z * -30.).to_cols_array_2d());
+    let mut status = Status::default();
+    frame.prepare_fittings(&cam, &mut status);
+    assert_eq!(status.fittings_visible, [0, 0]);
+    status.street = true;
+    frame.prepare_fittings(&cam, &mut status);
+    assert_eq!(status.fittings_visible, [1, 0]);
+    let retained = frame.bytes();
+    frame.paving.resize(paving::CAPACITY, [0.; 16]);
+    frame.prepare_fittings(&cam, &mut status);
+    assert_eq!(frame.bytes(), retained);
+    assert_eq!(status.fittings_visible, [1, 0]);
+}
+
+#[test]
+fn open_carton_back_wall_is_visible_from_inside_and_outside() {
+    let mut bytes = Vec::new();
+    rubbish::append(&mut bytes);
+    let mut ranges = rubbish::ranges();
+    let first = ranges.next().unwrap().0;
+    let (start, count) = ranges.next().unwrap();
+    let carton = &bytes[((start - first) * 44) as usize..][..(count * 44) as usize];
+    let mut faces = [0; 2];
+    for tri in carton.chunks_exact(3 * 44) {
+        let points = bytemuck::pod_read_unaligned::<[[f32; 11]; 3]>(tri);
+        if points.iter().all(|v| v[2] == -0.125) {
+            let [a, b, c] = points.map(|v| glam::Vec3::from_slice(&v));
+            let facing = (b - a).cross(c - a).z;
+            assert!(facing * points[0][5] > 0.);
+            faces[usize::from(facing > 0.)] += 1;
+        }
+    }
+    assert_eq!(faces, [2, 2]);
+}
+
+#[test]
 fn both_source_profiles_validate_unchanged_shared_camera_and_material_bindings() {
     for profile in [
         SourceProfile::BaseLightingNoPost,
@@ -63,7 +103,7 @@ fn both_source_profiles_validate_unchanged_shared_camera_and_material_bindings()
     }
     assert_eq!(size_of::<CameraUniform>(), 80);
     assert_eq!(size_of::<[[f32; 4]; 4]>(), 64);
-    assert_eq!(OWNED_GPU_BYTES, 37_178_208);
+    assert_eq!(OWNED_GPU_BYTES, 37_558_896);
     gpu::validate_limits(&wgpu::Limits::default()).unwrap();
     let low = wgpu::Limits {
         max_storage_buffer_binding_size: 65535,

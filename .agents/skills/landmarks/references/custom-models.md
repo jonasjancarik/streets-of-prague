@@ -24,6 +24,38 @@ build the gaps between balcony rails or belfry louvres into the mesh. Apply
 this to side walls, courtyard elevations, roofs and towers as well as the main
 entrance.
 
+Check the façade obliquely at pedestrian eye height. As you walk past a window,
+the near jamb should hide part of the glass. If the jamb, glass and shadow move
+together like a picture on the wall, cut the opening and set the glass back.
+
+## Materials and window reflections
+
+Use the shared finish shader for common surfaces. Give each substance a small
+base-colour swatch in the existing atlas. The shader adds detail at metre scale,
+so a broad wall and a narrow pier keep the same grain. Model returns, sills and
+overhangs so the exporter can bake contact shading from nearby faces. Leave
+directional shadows and metal highlights to the renderer.
+
+[The finish classifier](../../../../pipeline/landmark_finishes.py) matches the
+tile name or its final hyphenated suffix. Use 48 × 48 swatches like those in
+the city landmark builders. A colour alone cannot identify the material.
+
+| Surface | Example atlas key |
+| --- | --- |
+| Plaster | `butter-render` |
+| Coursed stone | `pink-stone` |
+| Cut stone or concrete | `window-sill` |
+| Brick | `straw-brick` |
+| Wood | `dark-wood` |
+| Metal | `blue-metal` |
+| Clay roofing | `red-tile` |
+
+Keep signs, photographs, painted details and glazing on dedicated tiles with
+distinct names. Most tiles with a stored UV width over 50 skip the shared
+finish, but some keys such as `oak` are exceptions. Check `family(key, atlas.tiles[key][2])`
+when unsure. A result of zero preserves the artwork with contact shading only.
+Split vertices at material seams so each triangle uses one finish.
+
 A material texture can cover a large surface. Tile stone grain, copper patina
 or clay tiles at their real-world scale so they stay sharp from the pavement.
 Photographed, procedural and generated materials are all suitable, including
@@ -33,9 +65,57 @@ these into an atlas, pad the regions to prevent colour bleed. Record photo
 sources and licences, or how a material was generated, in
 [the asset credits](../../../../assets/SOURCES.md).
 
-Check the façade obliquely at pedestrian eye height. As you walk past a window,
-the near jamb should hide part of the glass. If the jamb, glass and shadow move
-together like a picture on the wall, cut the opening and set the glass back.
+For reflective glazing, give the pane its own tile such as `pane0` or
+`entry-glass`. Use a separate key such as `oak-frame` for the surround.
+[The pane selector](../../../../pipeline/landmark_glass.py) treats `sash` as
+glass by default. Keep opaque lettering and posters off the pane tile so they
+stay legible as the camera moves.
+
+[The loader](../../../../src/landmarkGlass.ts) chooses reflections by GLB
+filename stem for the whole model. Historic glazing defaults to 0.14. Add
+predominantly modern glazing to `modern` for 0.56. Existing `glassUV` models
+keep full strength. Choose the surroundings in `streets` if the default
+`oldtown` panorama looks wrong, for example `river` for a waterfront façade.
+
+Rebuild the affected GLB after changing its atlas or geometry.
+[Building.save](../../../../pipeline/landmark_geometry.py) writes mesh
+`extras.finishView` for finishes and occlusion and node `extras.glassPanes`
+for reflective UV rectangles. Check that the expected panes are present before
+removing a legacy entry from `assets/landmark-glass.json`. Inspect the result
+from two angles in both renderers. Reflections should move across the glass,
+frames should stay solid and the grain should keep its scale at corners.
+
+### Patterned surfaces in the Rust port
+
+Use a swatch when the shared shader can supply all the surface detail. When
+a pattern identifies the building, keep its shape and colour variation in the
+atlas and let the shared finish add fine wear and shading. The Rust renderer
+can use both on the same triangles. Check the
+[Old-New Synagogue builder](../../../../assets/city-landmarks/old_new_synagogue.py)
+for a working example.
+
+1. Give the seamless pattern a dedicated key. The synagogue uses a padded
+   192 × 192 tile named `round-ended-clay` with 16 staggered rows. Set
+   `SCALE["round-ended-clay"] = (2.82, 2.86)` in metres and use
+   `Plane(mesh, pts).finish("round-ended-clay")` to map the slopes. Preserve
+   varying UVs, orient the overlaps downhill and inspect repeat boundaries.
+   Sampling just the centre of the tile loses the pattern.
+2. Check `family(key, atlas.tiles[key][2])`. The stored width is the image
+   width minus one. For a new patterned material, opt in its specific key and
+   stored width before the large-tile guard in `pipeline/landmark_finishes.py`.
+   Here `family("round-ended-clay", 191)` returns `CLAY` while
+   `family("clay", 191)` remains zero. Test both cases in
+   `pipeline/test_landmark_geometry.py`. Keep the default guard for artwork.
+   Reuse the existing shader family and keep contact shading in the finish byte.
+3. Regenerate the GLB and native site metadata. Repacking the atlas can move
+   glass UV bounds. Refresh the asset size and SHA-256 in
+   `scripts/rust-windows-full-runtime-assets.json` and rebuild the native game
+   with `landmark-assets` when embedded data changes.
+4. In `rust/crates/sop-world/src/landmarks/tests.rs`, measure the area of
+   triangles with both the expected family and nonzero UV area. Check seams
+   and pane flags. Compare matched Rust captures at eye height and normal
+   overhead zoom for doubled courses, gaps, aliasing and colour bleed.
+   Confirm the loaded model digest and check the landmark draw count.
 
 ## Build and placement
 
@@ -99,3 +179,16 @@ and shrinking the atlas from 4096² to 1024². To measure frame cost, use
 `scripts/bench.mjs --ab` with a switch that alternates the old and new models
 at the same camera after both have warmed up. Report the renderer, device and
 variation across runs. See the [performance skill](../../performance/SKILL.md).
+
+## Tunnel portals
+
+A model standing against the ground, not a building (Žižkovský tunel's north portal,
+`assets/zizkov-portal`), meets the tiles' coarse depth (`depthOnlyGround` in
+`src/tiles.ts`): the lattice without its steps, depth only, drawn before the landmarks
+in a tile with a tunnel. It slopes across a face, and the headwall behind the slope
+vanished as a triangle of sky from above and in third person (first person hides the
+coarse depth). The loader draws the front first (`splitTube`, `FRONT_FIRST`) and leaves
+the tube in the hill in the usual order, so the coarse depth still hides it from above.
+Such a model also needs the map to have its ground: `hasFace` keeps it off maps
+without the face it stands on. It has no footprint and no `solid`: the face's wall
+already stops you, and its doorway lets you through.

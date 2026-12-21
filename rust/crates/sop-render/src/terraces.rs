@@ -3,7 +3,9 @@
 use super::{Instance, Ready};
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
-use sop_world::terraces::{CLOSE, FRAME_BYTES, GEOMETRY_BYTES, MOST, Table};
+use sop_world::terraces::{
+    BARE_VERTICES, CLOSE, FRAME_BYTES, GEOMETRY_BYTES, MENU_VERTICES, MOST, SERVED_VERTICES, Table,
+};
 use std::sync::Mutex;
 use wgpu::BufferUsages as Usage;
 
@@ -36,8 +38,18 @@ struct Upload {
     previous: Vec<Table>,
     rows: Vec<Instance>,
     far: usize,
+    street: bool,
+    served: usize,
     dirty: bool,
 }
+// Use the fixed table position so walking past, changing LOD or reordering
+// a batch never moves a drink from one table to another.
+fn has_coffee([x, _, z, _]: [f32; 4]) -> bool {
+    let a = (x * 100.).round() as i32;
+    let b = (z * 100.).round() as i32;
+    (a.wrapping_mul(73_856_093) ^ b.wrapping_mul(19_349_663)) >= 0
+}
+
 impl Upload {
     fn new() -> Result<Self> {
         let mut previous = Vec::new();
@@ -51,11 +63,13 @@ impl Upload {
             previous,
             rows,
             far: 0,
+            street: false,
+            served: 0,
             dirty: false,
         })
     }
-    fn stage(&mut self, tables: &[Table]) -> Result<()> {
-        if tables == self.previous {
+    fn stage(&mut self, tables: &[Table], street: bool) -> Result<()> {
+        if tables == self.previous && street == self.street {
             return Ok(());
         }
         ensure!(
@@ -66,6 +80,8 @@ impl Upload {
                     .all(|t| t.pose.into_iter().all(f32::is_finite)),
             "Source terrace frame"
         );
+        self.street = street;
+        self.served = 0;
         self.previous_stalls.clear();
         self.ends=[0;12];
         self.previous.clear();
@@ -104,6 +120,13 @@ impl Upload {
                 matrix: self.rows[i].matrix,
                 colour: [1.; 4],
             });
+        }
+        // Mesh prefixes share the chair and parasol geometry. Only the
+        // close timber instances need grouping, leaving stall offsets intact.
+        if street {
+            let frames = &mut self.rows[tables.len()..];
+            frames.sort_unstable_by_key(|row| has_coffee(row.matrix[3]));
+            self.served = frames.iter().filter(|row| has_coffee(row.matrix[3])).count();
         }
         self.dirty = true;
         Ok(())
@@ -239,12 +262,12 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn stage_terraces(&self, tables: &[Table]) -> Result<()> {
+    pub fn stage_terraces(&self, tables: &[Table], street: bool) -> Result<()> {
         let Some(bank) = self.umbrellas.as_ref().and_then(|u| u.terraces.as_ref()) else {
             ensure!(tables.is_empty(), "terrace models unavailable");
             return Ok(());
         };
-        bank.upload.lock().unwrap().stage(tables)
+        bank.upload.lock().unwrap().stage(tables, street)
     }
     pub fn stage_stalls(&self, stalls:&[Stall])->Result<()> {
         let Some(bank)=self.umbrellas.as_ref().and_then(|u|u.terraces.as_ref()) else {
@@ -301,11 +324,18 @@ impl Ready {
             return;
         }
         let n = u.previous.len();
+        let end = 2 * n - u.far;
+        let clean = if u.street { MENU_VERTICES } else { BARE_VERTICES };
+        if !shadow && u.street {
+            stats.cafe_menus += (n - u.far) as u64;
+            stats.cafe_cups += (2 * u.served) as u64;
+        }
         pass.set_bind_group(1, &bank.bind, &[]);
         for (start, end, offset, vertices) in [
             (0, u.far, FRAME_BYTES + 240 * 36, 390),
             (u.far, n, FRAME_BYTES, 240),
-            (n, 2*n-u.far, 0, 8340),
+            (n, end - u.served, 0, clean),
+            (end - u.served, end, 0, SERVED_VERTICES),
         ] {
             if start == end {
                 continue;
@@ -336,13 +366,16 @@ impl Ready {
         pass.set_vertex_buffer(0,bank.stalls.slice(..));
         let mut start=2*n-u.far;
         let mut first=0;
-        for (vertices,end) in STALL_VERTICES.into_iter().zip(u.ends){
+        for (kind,(vertices,end)) in STALL_VERTICES.into_iter().zip(u.ends).enumerate(){
             if end>start {
                 let instances=if self.vertex_instances{
                     pass.set_vertex_buffer(1,bank.buffer.slice((80*start)as u64..(80*end)as u64));
                     0..(end-start)as u32
                 }else{start as u32..end as u32};
                 pass.draw(first..first+vertices,instances);
+                if !shadow && (4..8).contains(&kind) {
+                    stats.market_counters += (end - start) as u64;
+                }
                 stats.actor_draws+=1;
                 stats.triangles+=u64::from(vertices)/3*(end-start)as u64;
             }
@@ -368,18 +401,56 @@ mod tests {
                 ..table
             },
         ];
-        u.stage(&tables).unwrap();
+        u.stage(&tables, true).unwrap();
         assert_eq!((u.far, u.rows.len()), (1, 3));
         assert_eq!(u.rows[1].matrix[3], [1., 3., -2., 1.]);
         assert_eq!(u.rows[1].matrix, u.rows[2].matrix);
         assert!(u.rows[1].colour[0] < 0.5);
         assert_eq!(u.rows[2].colour, [1.; 4]);
         u.dirty = false;
-        u.stage(&tables).unwrap();
+        u.stage(&tables, true).unwrap();
         assert!(!u.dirty);
-        u.stage(&[]).unwrap();
+        u.stage(&[], true).unwrap();
         assert!(u.rows.is_empty());
     }
+    #[test]
+    fn cafe_settings_follow_positions_through_reordering_and_view_changes() {
+        let mut u = Upload::new().unwrap();
+        let mut tables = (0..CLOSE)
+            .map(|i| Table {
+                pose: [-3333. + i as f32 * 2.9, 3277., 10., 1.4],
+                colour: 0x7a2630,
+                close: true,
+            })
+            .collect::<Vec<_>>();
+        let served = |u: &Upload| {
+            let mut ids = u.rows[u.rows.len() - u.served..]
+                .iter()
+                .map(|r| r.matrix[3][0].to_bits())
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            ids
+        };
+        u.stage(&tables, true).unwrap();
+        assert!((1..CLOSE).contains(&u.served));
+        assert_eq!(u.rows.len(), 2 * CLOSE);
+        let before = served(&u);
+        tables.reverse();
+        u.stage(&tables, true).unwrap();
+        assert_eq!(served(&u), before);
+        u.stage(&tables, false).unwrap();
+        assert_eq!(u.served, 0);
+        assert!(!u.street);
+        u.stage(&tables, true).unwrap();
+        assert_eq!(served(&u), before);
+        for table in &mut tables {
+            table.close = false;
+        }
+        u.stage(&tables, true).unwrap();
+        assert_eq!(u.rows.len(), CLOSE);
+        assert_eq!(u.served, 0);
+    }
+
     #[test]
     fn source_timber_both_instance_paths() {
         for vertex in [false, true] {

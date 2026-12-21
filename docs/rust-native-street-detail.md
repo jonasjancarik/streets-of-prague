@@ -1,5 +1,75 @@
 # Native Source street detail
 
+## Saturday market counters
+
+During the market season, visit Náplavka on Saturday from 08:00 to 14:00.
+The produce stalls have enamel dial scales, the baker has paper bags and
+the flower stall has a watering can. The chalk prices are illustrative.
+These fittings share the original stall draws and appear only at street
+level. The overhead tents, shop displays and market collision cells stay
+the same.
+
+`node scripts/rust-generate-markets.mjs --check` verifies the offline
+Chrome bake. Omit `--check` to regenerate the bank. The four detailed
+stalls use `scripts/rust-market-counters.mjs`, which keeps their bounding
+boxes fixed and packs the cards under the stall titles. Update the mesh
+counts, byte length and digest in `sop-world/src/terraces.rs` after edits.
+
+## Café tables and stop shelters
+
+On summer terraces, approach a table on foot to see a folded menu, a small
+terracotta flowerpot and, on some tables, two coffees with saucers and
+teaspoons. The pot shares the menu's vertex range. The position of
+the parasol determines which tables have cups. The renderer groups the
+closest tables by setting and draws a different length of the same mesh
+for each group. It reuses the furniture atlas, shadow pass and limit of 24
+close tables. Overhead views retain the bare tables. Run
+`node scripts/rust-generate-terraces.mjs` to rebuild from the original
+chairs and canopy plus `scripts/rust-cafe-settings.mjs`. The generator
+checks the original geometry before writing the compressed payload.
+
+The shelter at Na Bělidle, Anděl, shows the slatted seat, steel feet,
+backrest and underside of the overhang. The fittings use each mapped
+shelter’s local axes and the original seat footprint. The roof projection,
+advertising surfaces, posts and breakable pane keep their old shapes.
+The extra faces share the existing shelter chunk.
+
+## Baskets, drinking fountains and bollards
+
+The timber baskets on Haštalská have curved red PRAHA plates, brass studs
+and slotted cigarette snuffers. The plates and snuffer follow the basket
+when it rolls. At U Obecního dvora, look for a blue push button and drain
+on the upper drinking fountain and a paw marker above the low dog bowl.
+The taps and water are decorative. These are original designs for the game.
+The map supplies the furniture locations.
+
+The tile worker checks that each bowl projects onto clear ground beneath
+the tap. It skips sites beside obstacles or steep drops. The renderer
+draws basket fittings within 24 m and fountain fittings within 34 m, using
+up to 48 extra poses from the existing buffer. In a native capture,
+`bins.gpu.frame.fittings_visible` lists the basket count first and the
+fountain count second. The cast ribs and brass collar on each bollard
+share the existing street mesh and draw call. All three fixtures keep
+their original collision shapes and overhead models.
+
+## Pavement rubbish
+
+With street detail enabled, look for tied sacks and open cartons beside recycling
+containers, and dropped cups, tickets and cigarette ends near bins and benches.
+At Haštalská, look inside the carton for two uncapped bottles and a folded
+newspaper. They share the carton mesh, placement and visibility checks.
+The tile worker samples the pavement around each item and tilts it to match the
+slope. The seed comes from the furniture's original position, so knocking a bin
+over leaves the litter in place. These pieces are decorative and have no collision.
+
+The furniture renderer shares its vertex buffer and draws up to 64 pieces per
+view. The largest pieces disappear beyond 42 m, cups and tickets beyond 18 m,
+and cigarette ends beyond 8 m. Overhead views and deep snow hide the whole set.
+See `sop-world/src/native_bins/rubbish.rs` for placement and
+`sop-render/src/furniture_bins/rubbish.rs` for the meshes.
+
+## Vegetation
+
 The existing Source atmosphere profile now connects `streetDetail` to all three
 street families: retained hedge skins/cards, photographed grass, and curled
 broadleaf litter. Base lawn/hedge geometry and every physics/support owner remain

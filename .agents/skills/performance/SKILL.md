@@ -1,9 +1,19 @@
 ---
 name: performance
-description: How to measure and speed up Streets of Prague (frame rate, GPU shading, main-thread CPU, tile loading) without fooling yourself. Use when working on performance, frame rate, shader cost, stutter or hitches, when adding anything drawn on every pixel (ground patterns, weather, lighting), or when adding per-frame or per-step work in the simulation.
+description: Measure and improve Streets of Prague performance in native Rust and browser TypeScript. Use for simulation freezes, frame pacing, repeated CPU work, tile loading, GPU uploads, shader cost, and changes that add per-frame, per-step or per-pixel work.
 ---
 
 # Performance in Streets of Prague
+
+## Native Rust and comparisons with TypeScript
+
+For Windows prerelease traces, native benchmarks and port comparisons, read
+[Native performance](references/native-performance.md). Separate time spent
+waiting for a simulation step from ordinary frame cost. Check the code in the
+worktree that produced the executable. The browser workflow below applies to
+the TypeScript game.
+
+## Browser background
 
 What was learned measuring and optimising the game (29 September–1 October 2026,
 M5 MacBook Air and Pixel 5). Read `docs/performance-log.md` for current
@@ -587,7 +597,7 @@ top. Use the methods, not the other projects' timings or renderer policies, as
 evidence for Streets of Prague. When something learnt here holds for any three.js
 WebGPU game, add it there too.
 
-## Before you commit
+## Before you commit browser changes
 
 Type check (`npm run typecheck`), check screenshots against the baseline, and put
 the `--vs`/`--ab` numbers and what was checked in the commit body. Update

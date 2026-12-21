@@ -89,6 +89,47 @@ fn aligned(a: P, b: P, x: f64, y: f64, track: &[P]) -> bool {
             && (dx * u + dy * v).abs() > 0.9 * hypot2(u, v) * hypot2(dx, dy)
     })
 }
+// Mirror src/map/tramCurve.ts. Only the rendered path is refined. Cut at
+// most half of either segment and preserve endpoints at switches and seams.
+fn smooth_track(line: &[P]) -> Result<Line> {
+    if line.len() < 3 {
+        return Ok(line.to_vec());
+    }
+    let mut out = vec![line[0]];
+    for triple in line.windows(3) {
+        ensure!(out.len() <= 131072 - 9, "tram curve sample bound");
+        let (a, b, c) = (triple[0], triple[1], triple[2]);
+        let (x, y) = (a[0] - b[0], a[1] - b[1]);
+        let (u, v) = (c[0] - b[0], c[1] - b[1]);
+        let (d, e) = (hypot2(x, y), hypot2(u, v));
+        if d.min(e) < 0.05 || x * u + y * v > -0.8 * d * e {
+            out.push(b);
+            continue;
+        }
+        let bend = hypot2(x / d + u / e, y / d + v / e);
+        let cut = (d.min(e) / 2.).min(0.16 / bend);
+        // Quadratic chord error falls as 1/n². Limit it to 1 mm and
+        // skip corners too tight for the inner rail to follow.
+        let n = (cut * bend / 0.004).sqrt().ceil() as usize;
+        if n <= 1 || cut < bend {
+            out.push(b);
+            continue;
+        }
+        for j in 0..=n {
+            let t = j as f64 / n as f64;
+            let l = cut * (1. - t).powi(2) / d;
+            let r = cut * t * t / e;
+            let p = [b[0] + x * l + u * r, b[1] + y * l + v * r];
+            let last = out.last().unwrap();
+            if j != 0 || hypot2(p[0] - last[0], p[1] - last[1]) > 0.001 {
+                out.push(p);
+            }
+        }
+    }
+    out.push(*line.last().unwrap());
+    Ok(out)
+}
+
 pub(crate) fn prepare(w: &World) -> Result<Parts> {
     let t = &w.tiles[0].metadata;
     let mut out = Parts {
@@ -123,7 +164,8 @@ pub(crate) fn prepare(w: &World) -> Result<Parts> {
         .filter(|r| r.kind == "tram" && r.pts.len() >= 2)
     {
         let mut pts = Vec::new();
-        for pair in r.pts.windows(2) {
+        let track = smooth_track(&r.pts)?;
+        for pair in track.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let n = (hypot2(b[0] - a[0], b[1] - a[1]) / 4.).ceil().max(1.) as usize;
             ensure!(n <= 32768, "tram sample count");
@@ -196,7 +238,7 @@ pub(crate) fn prepare(w: &World) -> Result<Parts> {
     }
     for (i, line) in decks {
         if bed(i).is_empty() {
-            out.decks[i].push(line.to_vec())
+            out.decks[i].push(smooth_track(line)?)
         }
     }
     for (i, v) in joins.iter().enumerate() {
@@ -218,6 +260,19 @@ pub(crate) fn prepare(w: &World) -> Result<Parts> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn curves_leave_endpoints_and_straights_intact() {
+        let line = [[0., 0.], [4., 0.], [8., 0.]];
+        assert_eq!(smooth_track(&line).unwrap(), line);
+        let bend = [[0., 0.], [4., 0.], [8., 1.]];
+        let pts = smooth_track(&bend).unwrap();
+        assert_eq!(pts.first(), bend.first());
+        assert_eq!(pts.last(), bend.last());
+        assert_eq!(pts.len(), 10);
+        assert!(pts.windows(2).all(|p| p[0][0] < p[1][0]));
+        assert!(!pts.contains(&bend[1]));
+    }
+
     #[test]
     fn surveyed_join_keeps_the_valley_and_explicit_side() {
         let p = Parts {

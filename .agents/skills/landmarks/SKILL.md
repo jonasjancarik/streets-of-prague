@@ -1,6 +1,6 @@
 ---
 name: landmarks
-description: Build and repair Streets of Prague landmarks, including custom architectural models and Blender bakes of IPR survey meshes. Use for new or replacement landmarks, placement and rendering defects such as missing walls or baked-in trees, or changes to pipeline/landmarks.py and pipeline/landmark_bake.py.
+description: Build and repair Streets of Prague landmarks, including custom architectural models and Blender bakes of IPR survey meshes. Use for new or replacement landmarks, custom materials and window reflections, placement and rendering defects such as missing walls or baked-in trees, or changes to pipeline/landmarks.py and pipeline/landmark_bake.py.
 ---
 
 # Streets of Prague landmarks
@@ -9,8 +9,13 @@ Each map area's `landmarks.json` identifies the tile that draws a landmark and t
 footprint where ordinary buildings give way. When the city model has the right
 shape, the survey bake below preserves photographed surface detail.
 
-For a custom replacement, or when the survey loses a distinctive roofline or
-fills in an open arcade, follow the [custom model workflow](references/custom-models.md).
+Follow the [custom model workflow](references/custom-models.md) when building
+or editing a custom landmark, including when a survey loses a distinctive
+roofline or fills in an open arcade. For surface work, see
+[materials and window reflections](references/custom-models.md#materials-and-window-reflections).
+In the Rust port, [preserve distinctive repeating patterns](references/custom-models.md#patterned-surfaces-in-the-rust-port)
+under the shared finish when the pattern defines the surface, as on the Old-New
+Synagogue roof. The usual 48 × 48 swatch size is a convention, not a renderer limit.
 For custom landmarks, model the architecture on every visible elevation. Reserve
 textures for materials and individual surface details. Avoid wrapping a photograph
 or generated image across a whole façade to supply its architecture.
@@ -166,8 +171,8 @@ the game to render (see the memory on benchmarking).
   it is a torn black shape. Don't ship that. IPR may carry the building as part of a
   neighbour (Obecní dům's model includes the Powder Tower): make the neighbour the
   landmark, and the widened footprint hides the OSM building too.
-  A raw mesh can still be good, though: House Okamura (Nad Tejnkou 9a, newer than IPR's
-  city model) has clean concrete cylinders in the mesh, so it ships as raw triangles.
+  House Okamura (Nad Tejnkou 9a) is newer than IPR's city model. Its raw survey
+  mesh preserves the roof layout and serves as the fallback for the custom brick villa.
   `ground_off` in `landmarks.py` drops the flat triangles within 1 m of the lowest point,
   which removes the ground spikes. Look at the sheet before deciding; don't assume.
 - **Blocky, wrongly coloured ground floor.** Where houses, arcades or crowds hide the

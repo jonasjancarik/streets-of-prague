@@ -34,6 +34,11 @@ pub struct Outcome {
 impl Outcome {
     // All participating tiles own their local IPR masks, height queries
     // and standing cells. Only the home uploads or emits Rapier faces.
+    /// Reuse every decoded model when the same tile is rebuilt. Adjacent
+    /// sites own collision here even though their GPU page lives elsewhere.
+    pub fn reusable_sites(&self) -> Vec<Arc<Replacement>> {
+        self.sites().cloned().collect()
+    }
     pub fn sites(&self)->impl Iterator<Item=&Arc<Replacement>> + Clone{self.replacements.iter().chain(&self.adjacent)}
     pub fn is_empty(&self)->bool{self.replacements.is_empty()&&self.adjacent.is_empty()}
     pub fn parents(&self) -> Vec<u32> {
@@ -58,15 +63,6 @@ impl Outcome {
             .flat_map(|p| p.iter())
             .map(Vec::len)
             .sum()
-    }
-    pub(crate) fn excludes_solid_cell(&self, tile: TileId, row: u32, point: [f64; 2]) -> bool {
-        self.sites()
-            .filter(|p| p.tile == tile && p.partial_solids.binary_search(&row).is_ok())
-            .any(|p| {
-                p.footprints
-                    .iter()
-                    .any(|poly| in_polygon(poly, point[0], point[1]))
-            })
     }
     pub fn excludes_house(&self, row: u32) -> bool {
         self.sites()

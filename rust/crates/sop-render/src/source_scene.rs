@@ -1023,7 +1023,7 @@ impl Renderer {
                     source_shaders::shader(f)
                 }?;
                 let source=if matches!(f,Family::World){source_shaders::station_glass(source,atmosphere.is_some())}else{source};
-                if matches!(f,Family::World) && self.city_cars.is_some(){crate::city_cars::impacts::shader(source)}else if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source).and_then(|s|crate::car_environment::hatch_family(&s,"car.paint.w"))}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
+                if matches!(f,Family::World) && self.city_cars.is_some(){crate::city_cars::impacts::shader(source)}else if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source, true)}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
             })
             .collect::<Result<Vec<_>>>()?;
         let chip_shader=crate::shelter_chips::shader(atmosphere.is_some())?;

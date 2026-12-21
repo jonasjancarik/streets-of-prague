@@ -374,13 +374,13 @@ mod tests {
         network::{GraphBudget, GraphLimits},
     };
     #[test]
-    #[ignore = "requires existing actual source near-traffic cache; CPU only"]
+    #[cfg(not(target_arch = "wasm32"))]
     fn actual_sedan_controlled_pose_seat_history_and_full_capacity_updates() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let cache =
-            std::fs::read(root.join(".codex-attachments/cache/near-traffic-v1.bin")).unwrap();
-        let cars = std::fs::read(root.join("public/cars.glb")).unwrap();
-        let source = PreparedNearTraffic::decode(&cache, &cars).unwrap();
+        let cars = std::fs::read(root.join("public/e0af0444/cars.glb")).unwrap();
+        let prepare = || PreparedNearTraffic::from_portable(&cars).unwrap()
+            .with_street_forms(&cars).unwrap();
+        let source = prepare();
         let seats = AvatarDriverSeats::prepare(
             &std::fs::read(root.join("public/car-drivers.glb")).unwrap(),
         )
@@ -550,7 +550,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(frame.status.candidates, MAX_INSTANCES);
-        let other_source = PreparedNearTraffic::decode(&cache, &cars).unwrap();
+        let other_source = prepare();
         assert!(
             visual
                 .prepare(&other_source, camera, 1.5, view, input)

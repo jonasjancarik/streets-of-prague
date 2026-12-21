@@ -87,12 +87,15 @@ impl TileSources {
         #[derive(Deserialize)]
         struct Sites<'a>{bbox:[f64;4],origin:[f64;2],tile:f64,#[serde(borrow)]placed:&'a serde_json::value::RawValue}
         let grid:Grid=serde_json::from_slice(raw)?;
-        let sites:Sites<'_>=serde_json::from_slice(crate::landmark_sites::DATA)?;
-        if grid.bbox_wgs84!=Some(sites.bbox)||grid.origin!=sites.origin||grid.tile!=sites.tile{return Ok(())}
-        let mut extra=Self::decode(Some(sites.placed.get().as_bytes()))?;
-        extra.solid.retain(|p|!self.solid.iter().any(|s|s.name==p.name));
-        for p in &mut extra.solid{p.placed=true;}
-        self.solid.append(&mut extra.solid);
+        for data in crate::landmark_sites::CATALOGUES {
+            let sites: Sites<'_> = serde_json::from_slice(data)?;
+            if grid.bbox_wgs84 != Some(sites.bbox) || grid.origin != sites.origin || grid.tile != sites.tile {
+                return Ok(());
+            }
+            let mut extra = Self::decode(Some(sites.placed.get().as_bytes()))?;
+            extra.solid.retain(|p| !self.solid.iter().any(|s| s.name == p.name));
+            self.solid.append(&mut extra.solid);
+        }
         for p in &mut self.solid{p.placed=crate::landmark_sites::model(&p.name).is_some();}
         // The memorial receipt authenticates the unchanged survey bytes alone.
         Ok(())

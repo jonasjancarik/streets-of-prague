@@ -11,7 +11,8 @@ fn camera() -> sop_core::Camera {
 #[test]
 fn source_phong_glass_shader_and_shared_pose_layout_validate_without_device() {
     assert_eq!(size_of::<crate::hatch::HatchPose>(), 144);
-    assert_eq!(OWNED_GPU_BYTES, 2317368);
+    // Pinned coupe vertices and indices, plus the weather uniform.
+    assert_eq!(OWNED_GPU_BYTES, 33_693 * 52 + 147_540 * 4 + 16);
     for profile in [
         SourceProfile::BaseLightingNoPost,
         SourceProfile::BaseLightingAtmosphereNoPost,
@@ -43,6 +44,7 @@ fn source_phong_glass_shader_and_shared_pose_layout_validate_without_device() {
         assert!(code.contains("let spec=select(.22*i.coat,.22,glass)"));
         assert!(code.contains("let shine=45."));
         assert!(code.contains("alpha=.7"));
+        assert!(!code.contains("street_glazing("));
         assert!(!code.contains("alpha=.085+grazing*.26"));
         assert!(
             !code.contains("normalize(roll.xy)")

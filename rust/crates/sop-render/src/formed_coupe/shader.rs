@@ -11,7 +11,7 @@ fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
 pub fn shader(profile: SourceProfile) -> Result<String> {
     // Reuse the actual common144B pose/wheel/door/plate path, without Sedan's
     // normalized phase, tyre flattening, Physical closure or gauge resources.
-    let mut s = near::shader(Some(profile))?;
+    let mut s = near::chassis_shader(Some(profile))?;
     replace(
         &mut s,
         "@group(2) @binding(1) var registration_sampler:sampler;",

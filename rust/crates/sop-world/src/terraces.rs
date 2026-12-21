@@ -225,7 +225,13 @@ impl Terraces {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub const FRAME_BYTES: usize = 8340 * 44;
+pub const BARE_VERTICES: u32 = 8340;
+#[cfg(not(target_arch = "wasm32"))]
+pub const MENU_VERTICES: u32 = 9882;
+#[cfg(not(target_arch = "wasm32"))]
+pub const SERVED_VERTICES: u32 = 12042;
+#[cfg(not(target_arch = "wasm32"))]
+pub const FRAME_BYTES: usize = SERVED_VERTICES as usize * 44;
 #[cfg(not(target_arch = "wasm32"))]
 pub const GEOMETRY_BYTES: usize = FRAME_BYTES + (240 + 390) * 36;
 
@@ -235,11 +241,11 @@ pub const GEOMETRY_BYTES: usize = FRAME_BYTES + (240 + 390) * 36;
 pub fn geometry() -> Result<Vec<u8>> {
     use std::io::Read;
     const RAW: &[u8] = include_bytes!("../../../assets/terraces-v1.bin.gz");
-    const SIZE: usize = 390505;
+    const SIZE: usize = 553691;
     const HASH: [u8; 32] = [
-        0xe9, 0x6a, 0xec, 0xf9, 0x8d, 0x16, 0xc9, 0xd3, 0x72, 0xa6, 0xb8, 0x48, 0x68, 0xb6, 0xa0,
-        0x79, 0x94, 0xb2, 0x75, 0xf8, 0xa8, 0x0b, 0xbd, 0x7f, 0x29, 0x70, 0xc4, 0x06, 0xd8, 0x12,
-        0x42, 0x66,
+        0x25, 0x31, 0x0e, 0x75, 0x9e, 0xb4, 0x83, 0x6c, 0x58, 0xfa, 0x38, 0xdd, 0xf7, 0x16,
+        0xd1, 0x0f, 0x4e, 0xf7, 0x82, 0xd9, 0xea, 0xfd, 0xab, 0x45, 0x6a, 0x8b, 0xd6, 0x0f,
+        0xf0, 0xcd, 0xbf, 0x41,
     ];
     let mut b = Vec::with_capacity(SIZE + 1);
     flate2::read::GzDecoder::new(RAW)
@@ -261,6 +267,27 @@ mod tests {
     use super::*;
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn settings_fit_the_table_and_leave_the_canopy_unchanged() {
+        let data = geometry().unwrap();
+        let metadata: serde_json::Value =
+            serde_json::from_str(include_str!("../../../assets/terraces-v1.json")).unwrap();
+        assert_eq!(metadata["menu_end"], MENU_VERTICES);
+        assert_eq!(metadata["counts"][0], SERVED_VERTICES);
+        for (start, end) in [(BARE_VERTICES, MENU_VERTICES), (MENU_VERTICES, SERVED_VERTICES)] {
+            let mut lowest = f32::INFINITY;
+            for v in data[start as usize * 44..end as usize * 44].chunks_exact(44) {
+                let read = |i: usize| f32::from_le_bytes(v[i..i + 4].try_into().unwrap());
+                let (x, y, z) = (read(0), read(4), read(8));
+                assert!((x - 0.48).abs() < 0.38 && z.abs() < 0.38);
+                assert!(y < 0.97);
+                lowest = lowest.min(y);
+            }
+            assert!((lowest - 0.765).abs() < 0.001);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn production_geometry_and_praha_rows() {
         let bytes = geometry().unwrap();
         assert_eq!(bytes.len(), GEOMETRY_BYTES);
@@ -279,6 +306,38 @@ mod tests {
             assert_eq!(city.places(), 1212);
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_pavement_stalls_use_counter_cards() {
+        let bank = market_geometry().unwrap();
+        let mut offset = 48 + 512 * 1024 * 4;
+        for (kind, count) in STALL_VERTICES.into_iter().enumerate() {
+            let end = offset + 44 * count as usize;
+            let mut cards = 0;
+            for row in bank[offset..end].chunks_exact(44) {
+                let v = std::array::from_fn::<_, 11, _>(|i| {
+                    f32::from_le_bytes(row[4 * i..4 * i + 4].try_into().unwrap())
+                });
+                assert!(v.iter().all(|f| f.is_finite()));
+                // Blank strip under the stall titles, above the shop atlas.
+                if v[9] < 0.87 && (0.4..0.5).contains(&v[10]) {
+                    assert!(v[0].abs() < 1.39 && (0.86..1.34).contains(&v[1]));
+                    assert!((0.26..0.99).contains(&v[2]));
+                    cards += 1;
+                }
+            }
+            // Three two-triangle cards, plus a 24-segment dial at the grocers.
+            let expected = match kind {
+                4 | 7 => 18 + 72,
+                5 | 6 => 18,
+                _ => 0,
+            };
+            assert_eq!(cards, expected, "stall {kind}");
+            offset = end;
+        }
+        assert_eq!(offset, bank.len());
+    }
+
     struct Street(f64, bool);
     impl Site for Street {
         fn loaded(&self, _: f64, _: f64) -> bool {
@@ -358,9 +417,9 @@ mod tests {
 }
 
 #[cfg(not(target_arch="wasm32"))]
-pub const MARKET_SIZE:usize=4_316_384;
+pub const MARKET_SIZE:usize=5_018_624;
 #[cfg(not(target_arch="wasm32"))]
-pub const STALL_VERTICES:[u32;12]=[456,456,456,456,4530,3414,7122,4530,6876,6876,7632,7632];
+pub const STALL_VERTICES:[u32;12]=[456,456,456,456,8886,7902,9186,9582,6876,6876,7632,7632];
 #[cfg(not(target_arch="wasm32"))]
 pub fn market_geometry()->Result<Vec<u8>> {
     use std::io::Read;
@@ -368,7 +427,7 @@ pub fn market_geometry()->Result<Vec<u8>> {
     b.try_reserve_exact(MARKET_SIZE+1)?;
     flate2::read::GzDecoder::new(&include_bytes!("../../../assets/market-stalls-v2.bin.gz")[..])
         .take((MARKET_SIZE+1) as u64).read_to_end(&mut b)?;
-    ensure!(b.len()==MARKET_SIZE && crate::asset_hash::sha256(&b)==[0xfd,0xd1,0x98,0x10,0x93,0x4e,0x28,0x59,0x60,0xe3,0x3d,0x04,0x4d,0x54,0x53,0x30,0x45,0x36,0x13,0xa5,0x4b,0xa3,0x61,0xb6,0xd5,0x50,0x65,0x0b,0x1e,0xa2,0xfc,0xe5],
+    ensure!(b.len()==MARKET_SIZE && crate::asset_hash::sha256(&b)==[0xa0,0xe9,0xbf,0xcb,0x47,0xc3,0x30,0xcc,0x38,0xef,0x92,0xd4,0x8c,0x65,0xfd,0x81,0x34,0xfc,0x6e,0x4c,0xe1,0x58,0x70,0x7f,0xfc,0xb6,0x41,0x0f,0xb9,0xc6,0x16,0x1c],
         "Source market cards and geometry");
     ensure!(STALL_VERTICES.iter().enumerate().all(|(i,n)|b[4*i..4*i+4]==n.to_le_bytes())
         && 48+512*1024*4+44*STALL_VERTICES.iter().sum::<u32>() as usize==MARKET_SIZE,"market mesh ranges");

@@ -29,8 +29,9 @@ fn ready<F: Future>(f: F) -> F::Output {
     }
 }
 fn receipt() -> Arc<Receipt> {
-    let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let files = Files(std::env::var_os("SOP_TEST_UJEZD_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let catalogue = Arc::new(
         Catalogue::decode(
@@ -180,13 +181,18 @@ fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_pa
     let retained = f.bytes();
     crate::city_cars::tests::ALLOCS.set(Some(0));
     for _ in 0..16 {
-        let (cam, status, options) = f
+        let (cam, mut status, options) = f
             .prepare_with_rigid(c, 1.5, true, 1., BOUNDS, [], |_| false, &[pose])
             .unwrap();
         assert_eq!(
             (status.candidates, status.visible, status.rigid_visible),
             (1, 1, 1)
         );
+        f.prepare_fittings(&cam, &mut status);
+        assert_eq!(status.fittings_visible, [1, 0]);
+        let mut fitted = tilted.to_cols_array().map(|n| n as f32);
+        fitted[3] = 49.;
+        assert_eq!(f.paving, [fitted]);
         f.publish(cam, status, options);
     }
     assert_eq!(crate::city_cars::tests::ALLOCS.take(), Some(0));
@@ -196,5 +202,5 @@ fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_pa
         world.upgrade().is_none(),
         "detached draw must not keep retired home World/IR alive"
     );
-    assert_eq!(OWNED_GPU_BYTES, 37_178_208);
+    assert_eq!(OWNED_GPU_BYTES, 37_558_896);
 }

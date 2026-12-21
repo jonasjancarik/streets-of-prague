@@ -3,6 +3,18 @@
 Sounds have their own list in [`public/audio/SOURCES.md`](../public/audio/SOURCES.md),
 and the map data its credits in the README.
 
+## Nuselský most
+
+The [infrastructure builder](infrastructure/nuselsky_most.py) uses the deck outline
+and heights in the Praha map and pier locations from [IPR Praha's 3D bridge
+survey](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model)
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The trapezoidal
+box and four leaves of each pier follow the [engineering description in
+Stavebnictví](https://www.casopisstavebnictvi.cz/clanky-nuselsky-most-v-praze-vyznamna-stavba-20.-stoleti.html).
+[Praha 2](https://encyklopedie.praha2.cz/stavba/686-nuselsky-most) describes the
+rail height. The abutments, bracket spacing, screen details and pier splay are
+approximations. The builder generates the concrete formwork and steel textures.
+
 ## Branický pivovar
 
 The malt house, old brewhouse, office and boiler chimney follow IPR Praha’s CityGML records 175295, 175119, 174885 and 175411 on sheet `BD3_Prah_7-4`. OpenStreetMap way 141250386 locates the stone wall on Údolní. Exterior photographs guided the gables, kiln cowl and timber bridge. The builder generates the masonry and joinery. The rear openings and office doors are approximate. [IPR Praha city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/way/141250386) · [Brewery exterior photographs](https://commons.wikimedia.org/wiki/Category:Bran%C3%ADk_Brewery)
@@ -94,6 +106,10 @@ The three models in `public/city-landmarks/` adapt exterior geometry from IPR Pr
 The tower’s cabins and simplified silhouettes of David Černý’s *Babies* follow exterior views of Mahlerovy sady. The exhibition palace represents both wings after its 2026 restoration. At the waterworks, the mullions, circular lights and brackets follow Antonín Engel’s south façade. The eleven simplified figures represent the Vltava and its tributaries. [Žižkov Television Tower](https://prague.eu/en/objevujte/prague-tv-tower-zizkov-television-tower/) · [Průmyslový palác, Výstaviště Praha](https://navystavisti.cz/areal/prumyslovy-palac/) · [Podolská vodárna, Prague City Tourism](https://prague.eu/cs/objevujte/muzeum-prazskeho-vodarenstvi/)
 
 Ambrožova 1565/8 uses IPR Praha’s CityGML sheet `BD3_Prah_5-1`, building `_85652` (CC BY 4.0). The supplied street photograph guided the stair windows, entrance and garden gate. Side window layouts are inferred. All surface textures are procedural.
+
+## Old-New Synagogue
+
+The native model in `public/city-landmarks/old-new-synagogue.glb` follows the plan and roof heights of [IPR Praha’s city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model), sheet `BD3_Prah_7-1`, building `_75255` ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The [north-west view](https://commons.wikimedia.org/wiki/File:Praha_Staronova_Synagoga.jpg), [east wall](https://commons.wikimedia.org/wiki/File:Old_New_Synagogue_Rear.jpg) and [south-east view](https://commons.wikimedia.org/wiki/File:Staronov%C3%A1_synagoga_-.JPG) guided the gables, openings, ladder and roof vents. The low door and window spacing are approximate. The shared landmark shader adds surface detail to 48 × 48 colour swatches for lime plaster, brick, clay, stone, wood and metal. The roof slopes use the same clay finish over a 192 × 192 procedural pattern of staggered, round-ended tiles repeating every 2.82 × 2.86 metres. The leaded glass has a separate procedurally drawn diamond lattice. Rebuild the model and native placement with `uv run --project pipeline python assets/city-landmarks/old_new_synagogue.py`.
 
 ## Střešovice tram depot
 
@@ -682,3 +698,57 @@ The entrance positions were checked against [U Nemocnice at VFN](https://www.goo
 The [Šrobárova pharmacy in August 2025](https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=50.07636,14.47578&heading=175&pitch=6&fov=100) informed the shopfront, sign and glass-block windows on IPR building 110548, east of the Vinohrady gate. The notices in the display cases are illustrative.
 
 Street-level photo references for the entrance models in `hospital_fronts.py` include [VFN](https://www.blesk.cz/galerie/radce-zdravi-a-zivotni-styl-zdravi/1346805/nemocnice-na-prazskem-karlaku-pomuze-s-poruchami-spanku-co-nabizi-moderni-spankova-laborator?foto=0), [Na Františku](https://www.novinky.cz/clanek/domaci-opozice-neprosadila-prevzeti-nemocnice-na-frantisku-40054861), [Motol](https://www.irozhlas.cz/zpravy-domov/nemocnice-motol-strelba_2004171131_jak), [Vinohrady](https://cnn.iprima.cz/kdo-nahradi-arenbergera-do-cela-vinohradske-nemocnice-se-mozna-vrati-jeji-exreditel-86511), [Bulovka](https://www.zdravotnickydenik.cz/2024/03/na-bulovce-kvuli-zamene-pacientek-potratila-zdrava-zena/), [Thomayerova](https://medium.seznam.cz/clanek/esmeralda-zlopocasna-genius-ceske-mediciny-josef-thomayer-vymyslel-vrchlickeho-obdivoval-kozinu-a-nikdy-se-neozenil-176731), [Na Homolce](https://www.seznamzpravy.cz/clanek/novym-reditelem-nemocnice-na-homolce-by-mel-byt-petr-poloucek-56128) and [ÚVN](https://uvn.cz/cs/areal-nemocnice). The [Motol footbridge view](https://domaci.hn.cz/c1-63268590-ministr-nemecek-odstartoval-centralni-nakup-materialu-u-statnich-nemocnic) informed the blue trim and window bands. The [AVERS photo of CH2](https://www.avers.cz/prostory-pro-vysetrovnu-petct-v-pavilonu-ch2.html) shows the white canopy, beige walls and orange direction panels at ÚVN. All materials and signs are drawn procedurally.
+
+## St Martin’s Rotunda, Vyšehrad
+
+The native model in `public/city-landmarks/st-martin-rotunda.glb` follows [IPR Praha’s city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model), sheet `BD3_Prah_7-2`, building `_123645`. The [2023 photo mesh](https://tiles.arcgis.com/tiles/SBTXIEUGWbqzUecw/arcgis/rest/services/praha2023_merged_WM/SceneServer/layers/0) guided the roof profiles and red barrel tile layout. Both are © IPR Praha, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The wall radii and orientation follow [way 560209917](https://www.openstreetmap.org/way/560209917), © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright).
+
+The [Prague 2 architectural record](https://encyklopedie.praha2.cz/stavba/681-rotunda-sv-martina) and the [Vyšehrad chapter’s account](https://bazilika.kkvys.cz/cs/areal-vysehradu/vysehradska-zastaveni/a/rotunda-sv-martina) informed the apse frieze, blocked west entrance, double arches of the lantern and south portal. The portal carving, window positions and ironwork are original approximations. The builder draws the irregular opuka courses, radial clay tiles and leaded glass procedurally. The inscription uses DM Sans Medium. Rebuild the model and its native placement with `uv run --project pipeline python assets/city-landmarks/st_martin_rotunda.py`.
+
+## Petřín Mirror Maze
+
+The Rust model in `assets/city-landmarks/petrin_mirror_maze.py` uses the
+footprint of OpenStreetMap way [25920526](https://www.openstreetmap.org/way/25920526)
+and the elevations and roof plan of IPR Praha’s 3D city model and aerial
+photomesh (CC BY 4.0, tile 49_62). The threshold follows the installed terrain.
+Reference views from [Regiontourist](https://www.regiontourist.cz/co-podniknout/zrcadlove-bludiste-petrin/)
+and [Turistická mapa](https://turistickamapa.cz/data_fotos/2020_28-4-175539-zrcadlove-bludiste-na-petrine.jpg)
+informed the arch, copper turrets and white corner trim. The shield designs
+are simplified procedural drawings. The builder generates the painted
+cladding and assigns the shared wood finish. Rear service openings are
+approximate where trees obscure the survey. Rebuild with
+`uv run --project pipeline python assets/city-landmarks/petrin_mirror_maze.py`.
+
+## St Lawrence on Petřín
+
+The Rust landmark follows [OpenStreetMap way 27581155](https://www.openstreetmap.org/way/27581155)
+and the IPR Praha 3D city model and aerial photomesh (CC BY 4.0, tile 49_62).
+Views from [Prague City Tourism](https://prague.eu/cs/objevujte/katedralni-chram-sv-vavrince/)
+guided the copper caps, belfries and entrance. The figures are stylised.
+Details where the south wall joins the adjacent buildings are approximate.
+The builder maps the same procedural clay tiles as the Old-New Synagogue
+around the dome and across the nave. Rebuild with
+`uv run --project pipeline python assets/city-landmarks/petrin_st_lawrence.py`.
+
+## Chapel of the Holy Sepulchre on Petřín
+
+The Rust model combines [OpenStreetMap way 159388513](https://www.openstreetmap.org/way/159388513)
+with the hexagonal lantern in the IPR Praha 3D city model (CC BY 4.0, tile
+49_62). The [architectural survey, section 6.20.3](https://theses.cz/id/l33dkr/16500-275204919.pdf#page=189)
+and [Prague City Tourism photographs](https://prague.eu/cs/objevujte/katedralni-chram-sv-vavrince/)
+informed the blind arcades, paired columns, entrance and finial. Reliefs are
+simplified original drawings and the lower roof height is estimated.
+Rebuild with
+`uv run --project pipeline python assets/city-landmarks/petrin_holy_sepulchre.py`.
+
+## Calvary Chapel on Petřín
+
+The Rust model follows [OpenStreetMap way 27581157](https://www.openstreetmap.org/way/27581157),
+the IPR Praha 3D city model and the 2023 photomesh (CC BY 4.0, tile 49_62).
+The [Atlas of Czech Architecture](https://archmap.cz/cs/objekt/76863)
+and [Prague restoration account](https://realitniportalpraha.cz/cs/Article/53)
+informed the pulpit, portal and gable. The two-tone Resurrection design is
+an original illustration inspired by the subject of the sgraffito.
+The step heights follow the game's terrain. The pulpit, bell and rear
+walls are approximations. Rebuild with
+`uv run --project pipeline python assets/city-landmarks/petrin_calvary.py`.

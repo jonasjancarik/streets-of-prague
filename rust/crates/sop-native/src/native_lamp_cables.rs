@@ -297,6 +297,8 @@ impl State {
         generated: Option<([[f64; 2]; 2], u32)>,
         ground: f64,
         head_height: f64,
+        replaced: bool,
+        mut partner_replaced: impl FnMut(Row, f64) -> Result<bool>,
         env: &impl Environment,
         vertices: &mut Vec<[f32; 3]>,
     ) -> Result<()> {
@@ -312,21 +314,32 @@ impl State {
                 CablePartner::Single => None,
             }
         };
+        if replaced && partner.is_none() {
+            return Ok(());
+        }
         let walls = generated.map(|g| g.0).or_else(|| self.walls(row.id));
         let Some(walls) = walls else {
             self.status.pending += 1;
             return Ok(());
         };
+        let head = (row.point, ground + head_height + 0.1);
         let other = if let Some(partner) = partner {
             let Some(z) = env.terrain(partner.point) else {
                 self.status.pending += 1;
                 return Ok(());
             };
-            (partner.point, z + head_height + 0.1)
+            if partner_replaced(partner, z + head_height)? {
+                None
+            } else {
+                Some((partner.point, z + head_height + 0.1))
+            }
         } else {
-            (row.point, ground + head_height + 0.1)
+            None
         };
-        let spans = if partner.is_some() { 3 } else { 2 };
+        // A shared cable still has to support the surviving circular head.
+        let Some(first) = (!replaced).then_some(head).or(other) else { return Ok(()) };
+        let paired = !replaced && other.is_some();
+        let spans = if paired { 3 } else { 2 };
         if vertices.len() + spans * 5 * 2 > VERTICES {
             self.status.clipped += 1;
             return Ok(());
@@ -337,14 +350,14 @@ impl State {
                 && walls.iter().flatten().all(|v| v.is_finite()),
             "cable finite actual support and walls"
         );
-        let head = ground + head_height + 0.1;
         let start = vertices.len();
-        span(vertices, (walls[0], ground + 7.4), (row.point, head));
-        if partner.is_some() {
-            span(vertices, (row.point, head), other);
+        let last = other.unwrap_or(first);
+        span(vertices, (walls[0], ground + 7.4), first);
+        if paired {
+            span(vertices, first, last);
             self.status.paired += 1;
         }
-        span(vertices, (walls[1], ground + 7.4), other);
+        span(vertices, (walls[1], ground + 7.4), last);
         self.status.ready += 1;
         self.status.segments = vertices.len() / 2;
         let distance =

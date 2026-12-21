@@ -32,6 +32,12 @@
         "old-town-tyn.glb",
         "mala-strana-nicholas.glb",
         "fantova.glb",
+        "city-landmarks/old-new-synagogue.glb",
+        "city-landmarks/st-martin-rotunda.glb",
+        "city-landmarks/petrin-mirror-maze.glb",
+        "city-landmarks/petrin-st-lawrence.glb",
+        "city-landmarks/petrin-holy-sepulchre.glb",
+        "city-landmarks/petrin-calvary.glb",
         "figures.glb",
         "cars.glb",
         "hatch-street.glb",
@@ -52,7 +58,9 @@
         "hedge-face.webp",
         "hedge-leaves.webp",
         "vltava-banks.webp",
-        "passage-finishes.webp"
+        "passage-finishes.webp",
+        "infrastructure/nuselsky-most-south.glb",
+        "infrastructure/nuselsky-most-north.glb"
       ]
     },
     "sky": {
@@ -832,6 +840,14 @@
       "bytes": 280236,
       "sha256": "ee47eab03d04da7f0288a55aa04f652d428dd17c39f3912eef3bb7ba36c2f8c1"
     },
+    "city-landmarks/old-new-synagogue.glb": {
+      "bytes": 382952,
+      "sha256": "0f07dbedb3f67a3ed1fac89d1e1731911248d93386e937d0309e7d44e2285e58"
+    },
+    "city-landmarks/st-martin-rotunda.glb": {
+      "bytes": 670092,
+      "sha256": "4b9909386ac29fe89fea5b768f95220c7d6d63f3470e810e13df31706f63b287"
+    },
     "city-landmarks/zizkov.glb": {
       "bytes": 475132,
       "sha256": "9698a7a6f7038f04ee9648038177656223a90027d4a9ea5bb85f4a46c817f6ff"
@@ -1291,6 +1307,30 @@
     "street-pigeon.glb": {
       "bytes": 85544,
       "sha256": "c8f0214bf0ed98de46277e0842c36bd7be7dfcf88d804bc6c17b35620ca8db01"
+    },
+    "city-landmarks/petrin-mirror-maze.glb": {
+      "bytes": 569992,
+      "sha256": "4d269b54c30a175975b329e0b8395bf1f974b8688aee9d92d9526900d4d8e9b5"
+    },
+    "city-landmarks/petrin-st-lawrence.glb": {
+      "bytes": 806092,
+      "sha256": "cd39567bbc19a483486b84c38eaaefb683e07510e2dc5f8c33c77506bd23c27d"
+    },
+    "city-landmarks/petrin-holy-sepulchre.glb": {
+      "bytes": 407836,
+      "sha256": "18bab2ac454e1e0fcb1469268d96eed69b3eb915b024338254e45bca06b3887d"
+    },
+    "city-landmarks/petrin-calvary.glb": {
+      "bytes": 214096,
+      "sha256": "f51f32d5c3b5f453fba8dd865900205c3dc4ffa139e480f6166f29005d7ad287"
+    },
+    "infrastructure/nuselsky-most-south.glb": {
+      "bytes": 544852,
+      "sha256": "da1fe338ac169758450e9be0bda61b219667a274c5fd2e80276b018ee68c23d4"
+    },
+    "infrastructure/nuselsky-most-north.glb": {
+      "bytes": 577880,
+      "sha256": "0daffa9d534bce64b20b27895950177788f2d179cf6d4b4122e387e89240e619"
     }
   }
 }

@@ -556,9 +556,7 @@ mod tests {
                 crate::source_shaders::shader(crate::source_shaders::Family::Hatch)
             }
             .unwrap();
-            let original = crate::hatch::original_body_shader(&family)
-                .and_then(|s| super::hatch_family(&s, "car.paint.w"))
-                .unwrap();
+            let original = crate::hatch::original_body_shader(&family, true).unwrap();
             reads_environment("original hatch", &original);
             // Lamp light enters the coat only where the profile has it.
             assert_eq!(

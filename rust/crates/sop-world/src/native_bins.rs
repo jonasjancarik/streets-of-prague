@@ -13,6 +13,8 @@ use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
 mod rigid;
 mod inference;
+pub mod fountains;
+pub mod rubbish;
 pub mod sites;
 pub use rigid::{MAX_RIGID_BINS, RigidPose, RigidSource};
 const MAX_JSON: usize = 16 * 1024 * 1024;
@@ -331,6 +333,8 @@ pub struct Receipt {
     inferred: Option<[usize;3]>,
     mapped: Vec<MappedInstance>,
     grates: Vec<[f32;16]>,
+    drinking_bowls: Vec<[f32;16]>,
+    rubbish: Vec<rubbish::Piece>,
     work: u64,
     staging_bytes: usize,
 }
@@ -360,6 +364,8 @@ impl Receipt {
     /// This describes placement, independent of GPU or physics admission.
     pub fn mapped(&self)->&[MappedInstance]{&self.mapped}
     pub fn grates(&self)->&[[f32;16]] {&self.grates}
+    pub fn drinking_bowls(&self) -> &[[f32; 16]] { &self.drinking_bowls }
+    pub fn rubbish(&self) -> &[rubbish::Piece] { &self.rubbish }
     pub fn work(&self) -> u64 {
         self.work
     }
@@ -369,6 +375,8 @@ impl Receipt {
     /// Owned bytes only; retained shared owners are reported separately.
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.instances.capacity() * size_of::<Instance>() + self.mapped.capacity()*size_of::<MappedInstance>()+self.grates.capacity()*64
+            + self.rubbish.capacity() * size_of::<rubbish::Piece>()
+            + self.drinking_bowls.capacity() * size_of::<[f32; 16]>()
     }
     pub fn pinned_world_bytes(&self) -> Result<usize> {
         self.world.retained_bytes()
@@ -449,7 +457,8 @@ pub(crate) fn prepare(
     let count=candidates().count();
     let plans=&world.planned_furniture;
     let plan_reserve=plans.len()*(size_of::<MappedInstance>()+size_of::<furniture::Spot>()+64)+crate::native_benches::standing_reservation(plans.len())+crate::native_benches::extra_bytes(plans.iter().map(|p|crate::native_benches::standing_extra(p.kind,p.size)).sum());
-    let reserve=json.len()*16+solid_bytes+plan_reserve+count*(size_of::<Row>()+16+size_of::<MappedInstance>()+size_of::<crate::native_benches::Instance>())
+    let reserve=json.len()*16+solid_bytes+plan_reserve+rubbish::MAX_BYTES+fountains::MAX_BYTES
+        + count*(size_of::<Row>()+16+size_of::<MappedInstance>()+size_of::<crate::native_benches::Instance>())
         +crate::native_benches::standing_reservation(count)
         +crate::native_benches::extra_bytes(candidates().map(|r|crate::native_benches::standing_extra(r.kind,r.size)).sum());
     ensure!(reserve<MAX_PREP,"mapped furniture preparation overlap");
@@ -579,11 +588,13 @@ pub(crate) fn prepare(
         }
         counts
     });
-    let bins=Receipt {
+    let drinking_bowls = fountains::prepare(&world, &out.spots, &out.matrices[Kind::DrinkingFountain as usize], &cancelled)?;
+    let mut bins=Receipt {
         world,catalogue,inferred,tile,source_digest,metadata_hash:sha256(json),instances,mapped,
-        grates,work:out.work,staging_bytes,
+        grates,work:out.work,staging_bytes,rubbish:Vec::new(),drinking_bowls,
     };
     let seats=crate::native_benches::stamp(&bins,[x0,y0,x1,y1],benches,&out.spots)?;
+    bins.rubbish=rubbish::prepare(&bins.world,&seats,&out.spots,&cancelled)?;
     ensure!(!cancelled(), "bench preparation cancelled");
     Ok((bins,seats))
 }
@@ -626,6 +637,54 @@ mod tests {
         assert_eq!(current.rows.len(),67673);
         assert_eq!(current.mapped_counts()[TicketMachine as usize],99);
         assert_eq!(current.mapped_counts()[TouchTicketMachine as usize],102);
+    }
+    #[test]
+    #[ignore="requires a complete Prague map and matching sign bank, optionally via SOP_ACTUAL_PRAHA"]
+    fn prague_pavement_detail_is_grounded_and_clear_of_furniture() {
+        let files = Files(std::env::var_os("SOP_ACTUAL_PRAHA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let catalogue = Arc::new(Catalogue::from_map(index.clone(), ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+        let source = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+        let mut counts = [0; 5];
+        let mut fountains = 0;
+        for id in [TileId(54,62),TileId(55,65),TileId(55,66),TileId(57,65),TileId(57,66)] {
+            let tile = ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+                .with_standing_request(crate::standing_trees::Request::Requested)
+                .build_with_sources_and_coverage_and_bins(index.clone(),Some(source.clone()),&[],Some(catalogue.clone()),||false).unwrap();
+            let bins = tile.bins.as_ref().unwrap().as_ref().unwrap();
+            let seats = tile.benches.as_ref().unwrap().as_ref().unwrap();
+            for m in bins.drinking_bowls() {
+                let post = bins.mapped().iter().find(|p| p.kind == furniture::Kind::DrinkingFountain && p.matrix == *m).unwrap();
+                let x = f64::from(m[12] + fountains::BOWL_X * m[0]);
+                let y = -f64::from(m[14] + fountains::BOWL_X * m[2]);
+                assert_eq!(tile.world.road_at(x, y), Some(false));
+                assert_eq!(tile.world.water_at(x, y), Some(false));
+                assert!((tile.world.ground(x, y) - post.spot[2]).abs() < 0.06);
+                eprintln!("{id:?} pítko {:?} angle {}°", post.spot, post.spot[3].to_degrees());
+                fountains += 1;
+            }
+            assert!(std::mem::size_of_val(bins.rubbish()) <= rubbish::MAX_BYTES);
+            for (i,p) in bins.rubbish().iter().enumerate() {
+                let [x,h,z] = [p.matrix[12],p.matrix[13],p.matrix[14]].map(f64::from);
+                let y = -z;
+                let w = &tile.world;
+                counts[p.item as usize] += 1;
+                eprintln!("{id:?} {:?} [{x:.3}, {y:.3}, {h:.3}]", p.item);
+                assert_eq!(w.road_at(x,y),Some(false));
+                assert_eq!(w.water_at(x,y),Some(false));
+                assert_eq!(seats.standing_cell(0,x,y,0,|_|false),0);
+                assert!((w.ground(x,y)+0.004-h).abs()<0.002);
+                for other in &bins.rubbish()[..i] {
+                    let distance=(x-f64::from(other.matrix[12])).hypot(z-f64::from(other.matrix[14]));
+                    assert!(distance+0.001>=p.item.radius()+other.item.radius());
+                }
+            }
+        }
+        assert!(counts.iter().all(|n| *n>0), "pavement details by type {counts:?}");
+        assert!(fountains > 0);
     }
     #[test]
     #[ignore="actual production sources and complete furniture worker"]

@@ -1,8 +1,12 @@
-//! Immutable e0af0444 placement tables. Geometry and texture bytes still
+//! Pinned Source placements and native additions. Geometry and texture bytes
 //! travel through the ordinary per-tile asset worker and residency receipts.
 use serde::Deserialize;
 use std::sync::LazyLock;
-pub(crate) const DATA: &[u8] = include_bytes!("../../../assets/landmark-sites-e0af0444.json");
+pub(crate) const CATALOGUES: [&[u8]; 3] = [
+    include_bytes!("../../../assets/landmark-sites-e0af0444.json"),
+    include_bytes!("../../../assets/landmark-sites-native.json"),
+    include_bytes!("../../../../assets/infrastructure/placements.json"),
+];
 #[derive(Deserialize)]
 pub(crate) struct Model<'a> {
     pub name: &'a str,
@@ -27,8 +31,24 @@ struct Models<'a> {
     #[serde(borrow)]
     models: Vec<Model<'a>>,
 }
-static MODELS: LazyLock<Models<'static>> =
-    LazyLock::new(|| serde_json::from_slice(DATA).expect("embedded Source landmark placements"));
+static MODELS: LazyLock<Models<'static>> = LazyLock::new(|| {
+    let [mut source, native, infrastructure] = CATALOGUES.map(|data| {
+        serde_json::from_slice::<Models>(data).expect("embedded landmark placements")
+    });
+    assert_eq!(
+        (source.bbox, source.origin, source.tile),
+        (native.bbox, native.origin, native.tile),
+        "landmark catalogues must share the Prague grid"
+    );
+    assert_eq!(
+        (source.bbox, source.origin, source.tile),
+        (infrastructure.bbox, infrastructure.origin, infrastructure.tile),
+        "infrastructure must share the Prague grid"
+    );
+    source.models.extend(native.models);
+    source.models.extend(infrastructure.models);
+    source
+});
 pub(crate) fn model(name: &str) -> Option<&'static Model<'static>> {
     MODELS.models.iter().find(|p| p.name == name)
 }

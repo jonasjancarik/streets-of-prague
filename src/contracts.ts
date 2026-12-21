@@ -40,6 +40,8 @@ export interface Landmark {
   tiles: string[];
   plain?: boolean;
   solid?: boolean;
+  // Ground collision under an elevated model, independent of building replacement.
+  supports?: Point2[][][];
   mapPassages?: boolean;
   // Only the drawn wall gives way. The full mapped line still blocks movement.
   cityWall?: Point2[];

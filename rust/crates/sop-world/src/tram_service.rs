@@ -11,7 +11,8 @@ pub const REFERENCE: &str = "15";
 /// Same opaque, Cache-authenticated exclusive preparation owner as the other
 /// Source transit catalogue; no second account or mutable service state.
 pub use crate::bus_service::Preparation;
-pub const READ_LIMIT:usize=1024*1024;
+// Curved track geometry shared with the rail ribbons takes ~3.4 MB for Praha.
+pub const READ_LIMIT: usize = 4 * 1024 * 1024;
 enum Storage{Graph(GraphMemory),Cache(crate::streaming::TemporaryCpu)}
 pub struct PreparedService {
     pub index: Arc<MapIndex>,
@@ -23,12 +24,11 @@ pub struct PreparedService {
     storage: Storage,
 }
 impl PreparedService {
-    /// Two separately funded sides of the existing1MiB/32x DOM bound, actual
-    /// map retention and all64 permitted typed route/Arc headers. This is a
-    /// cold reservation, not a new parser/output limit: the actual complete
-    /// DOM+construction sum below must fit or preparation refuses atomically.
+    /// Scale DOM storage with the input limit. Keep the existing 32 MiB
+    /// construction allowance for typed routes (about 10 MiB for Praha).
+    /// The actual joint invoice is checked before any route is cloned.
     pub fn source_worker_bound(index:&MapIndex)->Result<usize>{
-        (2*(READ_LIMIT*32+65536)).checked_add(index.retained_bytes()?).and_then(|n|n.checked_add(64*(size_of::<Line>()+4*size_of::<usize>()))).context("tram catalogue bounded cold invoice")
+        (READ_LIMIT*32+32*1024*1024+2*65536).checked_add(index.retained_bytes()?).and_then(|n|n.checked_add(64*(size_of::<Line>()+4*size_of::<usize>()))).context("tram catalogue bounded cold invoice")
     }
     pub fn preparation_bound(bytes:&[u8])->Result<usize>{
         ensure!(bytes.len()<=READ_LIMIT,"tram actual source byte bound");
@@ -114,7 +114,7 @@ impl PreparedService {
         order: &[usize],
     ) -> Result<Arc<Self>> {
         ensure!(!cancel(), "tram service cancelled");
-        ensure!(bytes.len() <= 1024 * 1024, "tram actual source byte bound");
+        ensure!(bytes.len() <= READ_LIMIT, "tram actual source byte bound");
         let map = budget.reserve_memory(
             index.retained_bytes()?
                 + size_of::<Self>()

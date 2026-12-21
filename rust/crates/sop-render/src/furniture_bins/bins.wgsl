@@ -56,8 +56,8 @@ fn view_normal(n:vec3<f32>)->vec3<f32>{let x=normalize(vec3(camera.view_projecti
  let uv=select(i.uv,i.uv*vec2(1.,.5),ink);
  let paint=textureSample(atlas,atlas_sampler,uv).rgb;
  let glow=textureSample(atlas,atlas_sampler,uv+vec2(0.,.5)).rgb*select(0.,.85*options.z,glowing);
- let plastic=k>=7.&&k<=12.;
- let solid=options.y>.5 && !ink && (k<20.||k>=35.) && k!=2.;
+ let plastic=(k>=7.&&k<=12.)||k==44.;
+ let solid=options.y>.5 && !ink && (k<20.||k>=35.) && k!=2. && k<=44.;
  let dx=dpdx(i.local);let dy=dpdy(i.local);
  let wx=dpdx(i.world);let wy=dpdy(i.world);
  let ux=dpdx(uv);let uy=dpdy(uv);
@@ -78,8 +78,17 @@ fn view_normal(n:vec3<f32>)->vec3<f32>{let x=normalize(vec3(camera.view_projecti
        if(d>0.){n=normalize((t*map_n.x+bit*map_n.y)*inverseSqrt(d)+n*map_n.z);}
     }
  }
- if(options.y>.5||board){c*=paint;if(solid){c=mix(c,worn(c,i.local,wn,fine,plastic),options.x);}}
- let rough=min(max(select(select(select(.92,select(select(.86,.58,plastic),.96,k==2.),options.y>.5),.8,ink||(k==31.&&options.y>.5)),.48,glowing),.045)+gr,1.);let nv=clamp(dot(n,v),0.,1.);let fab=textureSampleLevel(dfg,dfg_sampler,vec2(rough,nv),0.).rg;
+ if(options.y>.5||board){
+    c*=paint;
+    // Rubbish is below the knee. The full-height furniture grime would
+    // turn the whole bag brown and obscure the printing on paper.
+    if(k>=44.){
+       if(k<=45.){c*=mix(.38,1.,smoothstep(0.,.10,i.local.y));}
+    }else if(solid){c=mix(c,worn(c,i.local,wn,fine,plastic),options.x);}
+ }
+ let base_rough=select(select(select(.92,select(select(.86,.58,plastic),.96,k==2.),options.y>.5),.8,ink||(k==31.&&options.y>.5)),.48,glowing);
+ // Enamel plates, the snuffer and the drinking bowl share a satin finish.
+ let rough=min(max(select(base_rough,.39,k==49.||k==50.),.045)+gr,1.);let nv=clamp(dot(n,v),0.,1.);let fab=textureSampleLevel(dfg,dfg_sampler,vec2(rough,nv),0.).rg;
  let cloud=base_cloud_lit(textureSampleLevel(clouds,cloud_sampler,base_cloud_uv(i.world.xz,light.cloud.xy,light.cloud.w),0.).r,light.cloud.z);let radiance=light.radiance.xyz*cloud*source_sun_visibility(i.world,n);
  let f0=vec3(.04);let color=source_direct_diffuse(n,v,light.sun.xyz,radiance,c,f0,1.)+source_direct_specular(n,light.sun.xyz,radiance,ggx(rough,n,v,light.sun.xyz),source_direct_compensation(fab,f0))+source_indirect_diffuse(base_hemi(n,light.sky.xyz,light.ground.xyz),c,source_single_scatter(fab,f0,1.),source_multi_scatter(fab,f0,1.));
  return bins_fog(vec4(color+glow,1.),i.depth);

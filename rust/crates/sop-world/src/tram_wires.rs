@@ -11,6 +11,8 @@
 //!
 //! The module depends on no crate-internal items, so a test carrier can compile
 //! it by path before the crate exports it.
+mod fittings;
+pub(crate) use fittings::{MAX_SPAN_VERTICES, valid_span};
 use serde::Deserialize;
 use std::{ops::Range, sync::OnceLock};
 
@@ -433,7 +435,7 @@ pub struct Preparation {
 /// One tile's prepared wires: immutable, retained across GPU loss.
 #[derive(Debug, Default)]
 pub struct PreparedWires {
-    /// Flat ribbons facing up, THICK wide; non-indexed triangles in render space
+    /// Contact and suspension ribbons; non-indexed triangles in render space
     /// (east, height, -north). Source order: every contact wire, then the spans.
     /// Drawn unlit (MeshBasicMaterial WIRE_SRGB), both sides.
     pub wires: Vec<[f32; 3]>,
@@ -441,6 +443,8 @@ pub struct PreparedWires {
     /// xyz, wear_h]. Lambert POLE_SRGB with POLE_WEAR, front faces.
     pub poles: Vec<[f32; 7]>,
     pub standing: Vec<StandingPole>,
+    /// Centres of the opal lenses, in map coordinates (east, north, elevation).
+    pub lamp_heads: Vec<[f64; 3]>,
     /// Source festive fixtures. Endpoints in render coordinates, then a bulb flag.
     pub garlands: Vec<[f32;7]>,
     /// Render-space AABB of both streams; None when the tile has neither.
@@ -455,6 +459,7 @@ impl PreparedWires {
         std::mem::size_of::<Self>()
             + self.wires.capacity() * 12
             + self.poles.capacity() * 28
+            + self.lamp_heads.capacity() * size_of::<[f64; 3]>()
             + self.garlands.capacity() * 28
             + self.standing.capacity() * std::mem::size_of::<StandingPole>()
     }
@@ -824,22 +829,24 @@ impl<T: Fn(f64, f64) -> f64, G: Fn(f64, f64) -> f64, C: Fn() -> bool> Builder<'_
         }
         Ok(best)
     }
-    /// Source `line`: a flat ribbon facing up between two points.
-    fn line(&mut self, a: [f64; 3], b: [f64; 3]) -> Result<(), Error> {
+    /// Add a vertical face on the slimmer native cables so they still read
+    /// when sighted almost edge-on against a facade.
+    fn line(&mut self, a: [f64; 3], b: [f64; 3], width: f64) -> Result<(), Error> {
         let ([ax, ay, az], [bx, by, bz]) = (a, b);
         let l = hypot(bx - ax, by - ay);
         if l < 1e-3 {
             return Ok(());
         }
-        if self.out.wires.len() + 6 > MAX_WIRE_VERTICES {
+        let count = if width == THICK { 6 } else { 12 };
+        if self.out.wires.len() + count > MAX_WIRE_VERTICES {
             return Err(Error::Limit("wire vertices"));
         }
         self.out
             .wires
-            .try_reserve(6)
+            .try_reserve(count)
             .map_err(|_| Error::Allocation)?;
-        let ox = (-(by - ay) / l) * THICK / 2.;
-        let oy = ((bx - ax) / l) * THICK / 2.;
+        let ox = (-(by - ay) / l) * width / 2.;
+        let oy = ((bx - ax) / l) * width / 2.;
         let v = |x: f64, z: f64, y: f64| [x as f32, z as f32, y as f32];
         self.out.wires.extend([
             v(ax + ox, az, -(ay + oy)),
@@ -849,6 +856,12 @@ impl<T: Fn(f64, f64) -> f64, G: Fn(f64, f64) -> f64, C: Fn() -> bool> Builder<'_
             v(ax - ox, az, -(ay - oy)),
             v(bx - ox, bz, -(by - oy)),
         ]);
+        if count == 12 {
+            let r = width / 2.;
+            let (l,h) = (v(ax,az-r,-ay),v(ax,az+r,-ay));
+            let (j,k) = (v(bx,bz-r,-by),v(bx,bz+r,-by));
+            self.out.wires.extend([l,h,j,j,h,k]);
+        }
         Ok(())
     }
     fn reserve_poles(&mut self, n: usize) -> Result<(), Error> {
@@ -967,7 +980,7 @@ impl<T: Fn(f64, f64) -> f64, G: Fn(f64, f64) -> f64, C: Fn() -> bool> Builder<'_
         nx: f64,
         ny: f64,
         arm: &mut Option<Arm>,
-    ) -> Result<Option<[End; 2]>, Error> {
+    ) -> Result<Option<Span>, Error> {
         // The tracks this span crosses, as distances along the normal.
         let mut at=[0.;MAX_CONTACTS];
         let mut count=1;
@@ -1055,10 +1068,13 @@ impl<T: Fn(f64, f64) -> f64, G: Fn(f64, f64) -> f64, C: Fn() -> bool> Builder<'_
             }
         }
         Ok(match ends {
-            [Some(a), Some(b)] => Some([a, b]),
+            [Some(a), Some(b)] => Some(Span { ends:[a,b], at, count, origin:[px,py] }),
             _ => None,
         })
     }
+}
+struct Span {
+    ends: [End;2], at:[f64;MAX_CONTACTS], count:usize, origin: Point,
 }
 #[derive(Clone, Copy)]
 struct End {
@@ -1096,7 +1112,7 @@ pub fn prepare(
         source,
         |x, y| track_height(rails, decks, &terrain, x, y),
         &terrain,
-        cancelled,MAX_WORK,&[],decks,
+        cancelled,MAX_WORK,&[],decks,false,
     ).map(|p|p.0)
 }
 
@@ -1118,12 +1134,13 @@ pub fn prepare_with_work_limit(
     cancelled: impl Fn() -> bool,
     work_limit: u64,
 ) -> Result<(PreparedWires, Preparation), Error> {
-    prepare_surveyed(source,track,terrain,cancelled,work_limit,&[],&NoDecks)
+    prepare_surveyed(source,track,terrain,cancelled,work_limit,&[],&NoDecks,false)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_surveyed(
     source:&Source, track:impl Fn(f64,f64)->f64, terrain:impl Fn(f64,f64)->f64,
-    cancelled:impl Fn()->bool, work_limit:u64, nearby:&[Vec<Point>], decks:&impl Decks,
+    cancelled:impl Fn()->bool, work_limit:u64, nearby:&[Vec<Point>], decks:&impl Decks, fittings:bool,
 )->Result<(PreparedWires,Preparation),Error>{
     if work_limit > MAX_WORK {
         return Err(Error::Limit("host work"));
@@ -1164,7 +1181,7 @@ pub(crate) fn prepare_surveyed(
                 let y1 = ay + ((by - ay) * (k + 1.)) / n;
                 let (z0, z1) = (b.contact(x0, y0)?, b.contact(x1, y1)?);
                 let before = b.out.wires.len();
-                b.line([x0, y0, z0], [x1, y1, z1])?;
+                b.line([x0, y0, z0], [x1, y1, z1], if fittings { 0.029 } else { THICK })?;
                 b.out.counts.contact_segments += u32::from(b.out.wires.len() > before);
             }
         }
@@ -1216,11 +1233,12 @@ pub(crate) fn prepare_surveyed(
                         break;
                     }
                 }
-                let Some(ends) = ends else {
+                let Some(support) = ends else {
                     if let Some(support)=arm { b.build_arm(support)?; }
                     b.out.counts.spans_without_room += 1;
                     continue;
                 };
+                let ends = support.ends;
                 let held = b.out.standing.len();
                 for e in ends {
                     if e.pole {
@@ -1241,7 +1259,10 @@ pub(crate) fn prepare_surveyed(
                 };
                 let first = b.out.wires.len() as u32;
                 for k in 0..SPAN_SEGMENTS {
-                    b.line(pt(k), pt(k + 1))?;
+                    b.line(pt(k), pt(k + 1), if fittings { 0.017 } else { THICK })?;
+                }
+                if fittings {
+                    b.fittings(&support, [nx,ny])?;
                 }
                 let span = first..b.out.wires.len() as u32;
                 for s in &mut b.out.standing[held..] {

@@ -268,6 +268,8 @@ impl App {
                 .dark,
             self.progress.clock.t,
             gpu.renderer.shadow_map_sizes().context("lamp actual map owner")?[1],
+            self.streaming.as_ref().map_or(0, |s| s.wire_lamp_revision()),
+            self.streaming.iter().flat_map(|s| s.wire_lamp_heads()),
         )?;
         #[cfg(feature="rapier-physics")]
         if !held_start_preview && let Some(stream)=&mut self.streaming {

@@ -199,7 +199,7 @@ pub(crate) fn external_wheel_shader(input:&str)->Result<String>{
     Ok(s)
 }
 /// Original and its sun caster use the SAME bounded Source blow functions as near cars.
-pub(crate) fn original_body_shader(input:&str)->Result<String>{
+pub(crate) fn original_body_shader(input:&str, source_profile:bool)->Result<String>{
     let mut source=external_wheel_shader(input)?;
     let rows=crate::near_city_cars::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;","@group(1) @binding(4) var<uniform> original_dents:DentRows;").replace("dents_bank[instance].","original_dents.");
     source.push_str(&rows);
@@ -207,7 +207,11 @@ pub(crate) fn original_body_shader(input:&str)->Result<String>{
     ensure!(source.matches(start).count()==1,"Original Source dent vertex contract");
     source=source.replacen(start,&format!("{start}\n if hinge.z>=0. {{n=dent_normal(p,n,0u);p+=dent_move(p,0u);}}"),1);
     let wheel="p=axle+roll_wheel";ensure!(source.matches(wheel).count()==1,"Original Source dent wheel contract");
-    Ok(source.replacen(wheel,"n=dent_normal(axle,n,0u);let bent=dent_wheel(axle,0u);\n p=axle+bent+roll_wheel",1))
+    source=source.replacen(wheel,"n=dent_normal(axle,n,0u);let bent=dent_wheel(axle,0u);\n p=axle+bent+roll_wheel",1);
+    if source_profile {
+        source = crate::car_environment::hatch_family(&source, "car.paint.w")?;
+    }
+    crate::near_city_cars::street_finish(source)
 }
 impl HatchPose {
     pub fn validate(&self) -> Result<()> {
@@ -548,7 +552,7 @@ impl Renderer {
             "hatch GPU streams exceed device/preparation budget"
         );
         let chain = registration_chain(limits.max_texture_dimension_2d)?;
-        let shader_code=original_body_shader(include_str!("../../../shaders/hatch.wgsl"))?;
+        let shader_code=original_body_shader(include_str!("../../../shaders/hatch.wgsl"),false)?;
         let oom_scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = self
@@ -934,13 +938,14 @@ impl Renderer {
   assert_eq!(actual.values[0][2],0.2);assert_ne!(actual.values[0][0],actual.values[1][0]);
   assert!(ExternalWheels::from_readback([f64::NAN;4],[0.;4],[0.;4]).is_err());
   let mut shaders=vec![include_str!("../../../shaders/hatch.wgsl").to_owned(),crate::source_shaders::shader(crate::source_shaders::Family::Hatch).unwrap(),crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::Hatch).unwrap()];
-  for source in shaders.drain(..){
+  for (index,source) in shaders.drain(..).enumerate(){
    // These are the ACTUAL standalone and SourceScene/atmosphere production
    // assemblers, not a copied helper shader. Windows Root/QA uses CRLF.
    let lf=source.replace("\r\n","\n");
    let crlf=lf.replace("\n","\r\n");
-   let expected=original_body_shader(&lf).unwrap();
-   for input in [&source,&crlf]{let source=original_body_shader(input).unwrap();
+   let expected=original_body_shader(&lf,index!=0).unwrap();
+   assert!(expected.contains("street_glazing(in)") && expected.contains("street_opaque(in)"));
+   for input in [&source,&crlf]{let source=original_body_shader(input,index!=0).unwrap();
    assert_eq!(source,expected,"checkout newlines changed production wheel assembly");
    let module=wgpu::naga::front::wgsl::parse_str(&source).unwrap();
    wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap();

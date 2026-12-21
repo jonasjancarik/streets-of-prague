@@ -164,10 +164,18 @@ impl NeighborGrid {
                     && p[0] - 0.25 <= model.bounds[1][0]
                     && p[1] + 0.25 >= -model.bounds[1][2]
                     && p[1] - 0.25 <= -model.bounds[0][2];
-                ensure!(
-                    authored || alias.footprints.iter().any(|r| in_polygon(r, p[0], p[1])),
-                    "multi-tile landmark changed unrelated Source cell"
-                );
+                // A partially owned survey polygon is scan-converted using
+                // cell centres instead of Canvas coverage. At distant edges
+                // the two can disagree. Only the authenticated footprint
+                // and model envelope belong to this patch. Keep the donor's
+                // original cells everywhere else.
+                if !authored && !alias.footprints.iter().any(|r| in_polygon(r, p[0], p[1])) {
+                    ensure!(
+                        !alias.partial_solids.is_empty(),
+                        "multi-tile landmark changed unrelated Source cell"
+                    );
+                    continue;
+                }
                 cells.push(Cell {
                     index: index as u32,
                     blocked,

@@ -21,6 +21,10 @@
 | [039: Street detail in first person](039-street-detail-in-first-person.md) | Small objects at eye level from comparing first-person frames with street panoramas: kerbside furniture, wall attachments, paving, street life; phone boxes removed; tiers for each | PROPOSED |
 | [040: Knockable furniture, own physics](040-knockable-furniture-own-physics.md) | Bins, containers, benches, poster cases, glass bells, bike stands, parking machines and cabinets come loose when hit and tumble as rigid boxes in a small simulation of our own; sounds by material, bins and bells spill; pieces hit cars and each other, traffic and people go round them, kicked on foot | BUILT, merged (also signs, chalkboards, small trees, shrubs, bollards, post boxes, planters, shelter glass; lamps and signs fall as loose bodies; swinging lids open) |
 | [041: Knockable furniture with Rapier](041-knockable-furniture-rapier.md) | The same with the Rapier physics engine: a patch of static world built round moving pieces, cars as kinematic proxies, pieces that stack and hit each other | NOT NEEDED FOR NOW (040 was built instead) |
+| [042: Complete Rust port](042-rust-engine-port.md) | wgpu, native TPV first: Újezd MVP at Stage 2, native performance at Stage 3; Rapier physics foundation with driving migration later, Physical only; browser Wasm remains secondary with independent gates; [engine architecture](../docs/rust-engine-architecture.md) | PLAN UPDATED (1 December 2026); see the workspace for implementation progress |
+| [043 · Rust performance from pavement to skyline](043-rust-city-performance.md) | Frame stalls, pedestrian queries, offline city data, predictive streaming and visibility from street level to helicopter flight | IN PROGRESS (20 December 2026) · Browser strategy open |
+| [044 · Pedestrians during train journeys](044-train-pedestrians.md) | Avoid train stalls while gradually populating visible streets and upcoming stations | PROPOSAL (20 December 2026) |
+| [045 · Keep driving while background work finishes](045-rust-simulation-waits.md) | Windows simulation waits after the ambient pedestrian fix | QUEUED |
 
 ### Overnight status, 3 October 2026
 

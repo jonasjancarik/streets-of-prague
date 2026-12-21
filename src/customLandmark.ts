@@ -15,6 +15,7 @@ import manes from '../assets/manes/placement.json' with { type: 'json' };
 import pool from '../assets/podoli-pool/placement.json' with { type: 'json' };
 import smetanovo from '../assets/smetanovo/placement.json' with { type: 'json' };
 import semmering from '../assets/semmering-viaduct/placement.json' with { type: 'json' };
+import infrastructure from '../assets/infrastructure/placements.json' with { type: 'json' };
 import rudolfinum from '../assets/jana-palacha/rudolfinum.json' with { type: 'json' };
 import faculty from '../assets/jana-palacha/faculty.json' with { type: 'json' };
 import oldTownTower from '../assets/bridge-towers/east.json' with { type: 'json' };
@@ -57,6 +58,7 @@ const models = new Map([
 ]);
 
 const squareHouses = [...northFrontage, ...eastFrontage, ...southFrontage, ...westFrontage];
+for (const model of infrastructure.models) models.set(model.name, model);
 for (const site of squareHouses) models.set(site.name, { ...site, file: `old-town-square/${site.name}.glb` });
 
 // Žižkovský tunel's north portal at the end of Thámova (assets/zizkov-portal): the
@@ -200,6 +202,16 @@ export function libenEntranceGarden(tile: TileJSON, index: MapIndex): TileJSON {
 // holes when projecting their footprints into the active map's grid.
 export function withCastleLandmarks(survey: Landmark[], index: MapIndex): Landmark[] {
   const result = [...survey];
+  // Station heights, supports and section boundaries belong to one surveyed grid.
+  if (index.tile === infrastructure.tile && index.origin.every((v, i) => v === infrastructure.origin[i])
+    && index.bbox_wgs84.every((v, i) => v === infrastructure.bbox[i])) {
+    for (const site of infrastructure.placed) {
+      if (!survey.some(l => l.name === site.name)) {
+        const supports = site.supports.map(poly => poly.map(ring => ring.map(([x, y]): Point2 => [x, y])));
+        result.push({ ...site, supports });
+      }
+    }
+  }
   const [west, south, east, north] = index.bbox_wgs84;
   const [ox, oy] = index.origin, size = index.tile;
   const tileOf = ([px, py]: number[]) => [Math.floor((px + ox) / size), Math.floor((py + oy) / size)];

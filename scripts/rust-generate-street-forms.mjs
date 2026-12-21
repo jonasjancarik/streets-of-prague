@@ -1,11 +1,15 @@
 // Original car.ts requestStreetForm for Source near road and patrol replacements.
 // Run with node scripts/rust-generate-street-forms.mjs from the repository.
+// Add --extra to build only the four later civilian shells, leaving the
+// separately pinned road, foreground hatch and patrol inputs untouched.
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 import ts from 'typescript';
+import {sourcePath} from './source-public.mjs';
+import {fileURLToPath} from 'node:url';
 
 const root=new URL('../',import.meta.url),read=n=>readFileSync(new URL(n,root));
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -36,11 +40,15 @@ async function scene(bytes){
 const base=await scene(cars);
 const files=['src/car.ts','src/streetWheels.ts','src/passengerCabin.ts','src/registrationPlates.ts','src/sedanFinish.ts'];
 const report={};
-for(const [id,types] of [['road',['hatch','suv','van','estate','taxi','pickup']],['patrol',['police','police_city']],['distant',['police','police_city']]]){
-  const payloads=[],bodies=[],inputs=[...files],far=id==='distant',patrol=id!=='road';
+const extra=process.argv.includes('--extra');
+const catalogues=extra ? [['extra',['mini','mpv','smallvan','classic']]]
+  : [['road',['hatch','suv','van','estate','taxi','pickup']],['patrol',['police','police_city']],['distant',['police','police_city']]];
+if(extra)files.push('src/cabinGeometry.ts');
+for(const [id,types] of catalogues){
+  const payloads=[],bodies=[],inputs=[...files],far=id==='distant',patrol=far||id==='patrol';
   let offset=0;
   for(const type of types){
-    const path='public/e0af0444/'+type+'-street.glb',form=far?base:await scene(read(path));
+    const path='public/'+sourcePath(fileURLToPath(new URL('public/',root)),type+'-street.glb'),form=far?base:await scene(read(path));
     if(!far)inputs.push(path);
     const shell=form.getObjectByName(type),trim=form.getObjectByName(type+'_street_trim');
     assert(shell&&trim);
@@ -88,4 +96,5 @@ for(const [id,types] of [['road',['hatch','suv','van','estate','taxi','pickup']]
   report[id]={bytes:raw.length,sha256:hash(raw),sources:metadata.source_hashes};
   writeFileSync(new URL('rust/assets/street-'+id+'-v1.bin.gz',root),gzipSync(raw,{level:9}));
 }
-writeFileSync(new URL('rust/assets/street-forms-v1.json',root),JSON.stringify(report,null,2)+'\n');
+const reportName=extra?'street-extra-v1.json':'street-forms-v1.json';
+writeFileSync(new URL('rust/assets/'+reportName,root),JSON.stringify(report,null,2)+'\n');

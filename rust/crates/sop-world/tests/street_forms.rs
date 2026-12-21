@@ -1,5 +1,72 @@
 #![cfg(not(target_arch = "wasm32"))]
-use sop_world::models::{near_traffic::PreparedNearTraffic, police::PreparedPolice};
+use sop_core::vehicle::FourWheelClass;
+use sop_world::models::{
+    Model,
+    headlights::Mount,
+    near_traffic::{Body, PreparedNearTraffic, Surface},
+    police::PreparedPolice,
+    traffic::CLASSES,
+};
+
+fn door_pivots(body: &Body) -> [Option<[f32; 3]>; 4] {
+    std::array::from_fn(|i| {
+        let mut hinges = body
+            .vertices
+            .iter()
+            .map(|v| v.hinge)
+            .filter(|h| h[2] == (i + 1) as f32);
+        let first = hinges.next()?;
+        assert!(hinges.all(|h| h == first), "split door on {:?}", body.class);
+        Some(first)
+    })
+}
+
+fn check_finishes(body: &Body) {
+    let mut finishes = [false; 9];
+    let mut lenses = [false; 2];
+    for draw in &body.draws {
+        let indices = &body.indices[draw.indices.start as usize..draw.indices.end as usize];
+        for tri in indices.as_chunks::<3>().0 {
+            let [a, b, c] = tri.map(|i| body.vertices[i as usize]);
+            // The shader interpolates local wheel coordinates and the authored
+            // finish in one vector. A triangle must belong to one material.
+            assert_eq!(a.painted, b.painted);
+            assert_eq!(a.painted, c.painted);
+            let code = (a.painted.fract() * 16.) as usize;
+            if draw.surface == Surface::Glazing {
+                assert!(matches!(code, 4 | 7 | 8));
+                if code == 8 {
+                    lenses[usize::from(a.position[0] > 0.)] = true;
+                }
+            } else {
+                assert!(code < 7);
+                if a.hinge[2] < 0. {
+                    assert_eq!(a.hinge, b.hinge);
+                    assert_eq!(a.hinge, c.hinge);
+                }
+            }
+            finishes[code] = true;
+        }
+    }
+    // The estate, taxi, SUV and patrols have exposed rear cells.
+    let tail_cover = !matches!(
+        body.class,
+        FourWheelClass::Estate
+            | FourWheelClass::Taxi
+            | FourWheelClass::Suv
+            | FourWheelClass::Police
+    );
+    assert_eq!(
+        lenses,
+        [tail_cover, true],
+        "lens covers on {:?}",
+        body.class
+    );
+    for code in [1, 2, 4, 5, 8] {
+        assert!(finishes[code], "missing finish {code} on {:?}", body.class);
+    }
+}
+
 #[test]
 fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<()> {
     let cars = std::fs::read(
@@ -7,29 +74,82 @@ fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<(
     )?;
     let base = PreparedNearTraffic::from_portable(&cars)?;
     let id = base.identity();
+    let pivots = base.bodies().iter().map(door_pivots).collect::<Vec<_>>();
     let road = base.with_street_forms(&cars)?;
     assert!(!road.owns(&id));
-    for (i, n) in [28708,0,33422,31086,0,31879,31736,33410]
-        .into_iter()
-        .enumerate()
-    {
+    let counts = [
+        28708, 0, 33422, 31086, 0, 31879, 31736, 33410, 27194, 32208, 30027, 28833,
+    ];
+    assert_eq!(counts.len(), CLASSES.len());
+    assert_eq!(road.bytes(), 23_672_200);
+    assert!(road.retained_bytes() <= 24 * 1024 * 1024);
+    // Taking control of a parked hatch switches renderers, so the two
+    // loaders must agree about every baked colour and material marker.
+    let hatch = Model::prepare_formed_hatch(
+        &cars,
+        &std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../public/e0af0444/hatch-street.glb"),
+        )?,
+    )?;
+    let parked = road.get(FourWheelClass::Hatch).unwrap();
+    assert_eq!(hatch.model.vertices.len(), parked.vertices.len());
+    for (i, v) in parked.vertices.iter().enumerate() {
+        assert_eq!(hatch.model.vertices[i].color, v.color);
+        assert_eq!(hatch.markers[i].painted, v.painted);
+        assert_eq!(hatch.markers[i].hinge, v.hinge);
+    }
+    for (i, n) in counts.into_iter().enumerate() {
         assert_eq!(road.fitted(i).is_some(), n != 0);
         if n != 0 {
             assert_eq!(road.bodies()[i].vertices.len(), n);
+            check_finishes(&road.bodies()[i]);
+        }
+    }
+    for (i, body) in road.bodies().iter().enumerate().skip(8) {
+        assert_eq!(body.class, CLASSES[i]);
+        assert_eq!(body.draws[0].surface, Surface::Opaque);
+        assert_eq!(body.draws[1].surface, Surface::Glazing);
+        let vertices = &body.vertices;
+        // The small van's cargo doors are fixed. The rest have four hinged doors.
+        let doors = door_pivots(body);
+        assert_eq!(doors, pivots[i]);
+        let rear = body.class != FourWheelClass::Smallvan;
+        assert_eq!(doors.map(|p| p.is_some()), [true, true, rear, rear]);
+        for wheel in body.wheel_mounts.chunks_exact(4) {
+            let pivot = [wheel[0] as f32, wheel[2] as f32, -wheel[1] as f32];
+            assert!(vertices.iter().any(|v| v.hinge == pivot));
+        }
+        // The light pool must originate within the actual illuminated cluster.
+        // Car vertex tags distinguish the left and right lamp for crash damage.
+        let mount = road.fitted(i).unwrap();
+        for (tag, side) in [(2.3125, -1.), (4.3125, 1.)] {
+            let lens = [mount.forward, mount.height, side * mount.across];
+            assert!(vertices.iter().any(|v| {
+                v.painted == tag
+                    && v.position
+                        .iter()
+                        .zip(lens)
+                        .map(|(&x, y)| (f64::from(x) - y).powi(2))
+                        .sum::<f64>()
+                        < 0.04_f64.powi(2)
+            }));
         }
     }
     assert_eq!(road.fitted(6).unwrap().forward, 2.2110073566436768);
     let police = PreparedPolice::prepare(&cars)?.with_street_forms(&cars)?;
+    // Both patrol liveries use the same front wings and optics. The source
+    // GLBs export the same headlamp position, including on the ram variants.
+    let patrol_mount = Mount::fitted([2.261007308959961, 0.7037944793701172, 0.6851680278778076])?;
     for (i, n) in [35265, 35481, 35193, 35409].into_iter().enumerate() {
         assert_eq!(police.bodies()[i].vertices.len(), n);
-        assert!(police.fitted(i).is_some());
-        assert_eq!(police.fitted(i), police.fitted(i & 2));
+        assert_eq!(police.fitted(i), Some(patrol_mount));
+        check_finishes(&police.bodies()[i]);
     }
     assert_eq!(police.distant().len(), 4);
     for (i, n) in [3912, 4128, 4544, 4760].into_iter().enumerate() {
         assert_eq!(police.distant()[i].vertices.len(), n);
         assert_eq!(police.distant()[i].draws.len(), 1);
     }
-    assert_ne!(police.fitted(0), police.fitted(2));
     Ok(())
 }

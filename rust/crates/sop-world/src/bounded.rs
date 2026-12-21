@@ -857,7 +857,7 @@ impl World {
         // Rasterize source rings with holes using even-odd scan lines, like Grid in geo.ts.
         let geo = crate::raster::Geo::from_bounds(bounds);
         let south = if outlines.is_some() {geo.south_edge(height)} else {bounds[1]};
-        let mut landmark_cut_work=0usize;
+        let mut partial = crate::landmarks::PartialRaster::default();
         for (p,owner) in polys {
             let cut=owner.map_or(0,|(tile,row)|world.landmarks.partial_solid_work(tile,row));
             let mut y0 = f64::INFINITY;
@@ -894,7 +894,19 @@ impl World {
                     let end = (((pair[1] - bounds[0]) * 2. - 0.5).floor() as isize)
                         .min(width as isize - 1);
                     if end >= start as isize {
-                        if cut==0{world.cells[row * width + start..=row * width + end as usize].fill(1);}else{let(tile,solid)=owner.expect("typed partial solid owner");for col in start..=end as usize{landmark_cut_work=landmark_cut_work.checked_add(cut).context("landmark partial raster work overflow")?;ensure!(landmark_cut_work<=16_777_216,"landmark partial raster work bound");let x=bounds[0]+(col as f64+0.5)/2.;if !world.landmarks.excludes_solid_cell(tile,solid,[x,y]){world.cells[row*width+col]=1;}}}
+                        let cells = &mut world.cells[row * width + start..=row * width + end as usize];
+                        if cut == 0 {
+                            cells.fill(1);
+                        } else {
+                            partial.paint(
+                                &world.landmarks,
+                                owner.expect("typed partial solid owner"),
+                                bounds[0],
+                                y,
+                                start,
+                                cells,
+                            )?;
+                        }
                     }
                 }
             }

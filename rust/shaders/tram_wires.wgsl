@@ -21,6 +21,23 @@ struct PoleOut {@builtin(position) clip:vec4<f32>,@location(0) normal:vec3<f32>,
  var out:PoleOut;out.clip=camera.view_projection*vec4(position,1.);out.normal=normal;out.world=position;out.wear_h=wear_h;out.depth=out.clip.w;return out;
 }
 @fragment fn fs_pole(in:PoleOut)->@location(0) vec4<f32>{
+ // Negative wear heights identify the span lamp's painted shell, seam and diffuser.
+ if in.wear_h < -.5 {
+  let lens=in.wear_h < -2.5;
+  let base=select(vec3(.24,.255,.26),vec3(.034,.038,.042),in.wear_h < -1.5);
+  let normal=normalize(in.normal);
+  let view=camera.eye.xyz-in.world;
+  let near=1.-smoothstep(12.,32.,length(view));
+  let cloudy=wear_noise((in.world.xz+in.world.y*vec2(.4,.8))*13.);
+  let film=near*material.control.z*(cloudy-.5);
+  let rim=1.-clamp(dot(normal,normalize(view)),0.,1.);
+  let opal=vec3(.41,.405,.38)*(1.+film*.42)+vec3(.13,.15,.17)*rim*rim;
+  let paint=select(base*(1.+film*.28),opal,lens);
+  // The rolled edges receive less light from the recessed lamp than the centre.
+  let transmission=(.42+.58*max(-normal.y,0.))*(1.+film*.13);
+  let glow=select(vec3(0.),vec3(3.4,1.94,.57)*material.control.x*transmission,lens);
+  return wire_fog(vec4(wire_lambert(paint,normal,in.world)+glow,1.),in.depth);
+ }
  let c=pole_wear(material.pole.rgb,in.world,in.wear_h);
  return wire_fog(vec4(wire_lambert(c,normalize(in.normal),in.world),1.),in.depth);
 }

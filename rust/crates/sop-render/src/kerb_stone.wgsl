@@ -22,7 +22,13 @@ fn surface_kerb_wear(c:vec3<f32>,id:f32,fade:f32,lay:f32,k:f32)->vec3<f32>{
   let smear=smoothstep(.35,.7,road_noise(vec2(lay*2.2,k*55.)))*smoothstep(.02,.045,-k)*(1.-smoothstep(.08,.13,-k));
   return mix(stone,vec3(.03,.03,.032),scraped*smear*.8*fade);
  }
- return mix(stone,stone*vec3(.78,.74,.66),smoothstep(.25,.3,k)*fade);
+ // A course of small setts on the pavement side follows the kerb around bends.
+ let across=smoothstep(.22-ka,.22+ka,k);
+ let centre=floor(lay/.08);
+ let gap=abs(fract(lay/.08+.5)-.5)*.08;
+ let joint=1.-smoothstep(.002-ka,.002+ka,gap);
+ let course=stone*vec3(.37,.39,.42)*(.85+.3*road_hash(vec2(centre,3.)))*(1.-.52*joint);
+ return mix(stone,course,across*fade);
 }
 fn surface_kerb_colour(base:vec3<f32>,p:vec2<f32>,lay:f32,y:f32,k:f32)->vec3<f32>{
  let aa=max(.0015,fwidth(lay)*.62);let q=surface_kerb_q(p,lay);let edge=surface_kerb_edge(q);let joint=1.-smoothstep(.007-aa,.007+aa,edge);let arris=1.-smoothstep(.009,.022,edge)-joint;let id=surface_kerb_id(lay,q);let bed=road_noise(vec2(id,17.3))*.19+.89;let grain=textureSample(asphalt_scan,asphalt_sampler,(vec2(lay,y)+p)*3.1/4.).r-.5;let mineral=vec3(1.+grain*1.7,1.+grain*1.55,1.+grain*1.4);let fine=(vec2(lay,y)+p)*70.;let speck=1.-smoothstep(.7,.86,road_noise(fine))*.25+smoothstep(.74,.9,road_noise(fine+vec2(17.3)))*.14;let fade=1.-smoothstep(.025,.15,aa);let detailed=base*bed*mineral*speck*(1.+(arris*.12-joint*.48)*fade);

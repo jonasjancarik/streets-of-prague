@@ -1,4 +1,5 @@
 import { clearLawnKerb } from './map/lawnPavement.ts';
+import { smoothTramTrack } from './map/tramCurve.ts';
 import { railFootprint } from './map/railBed.ts';
 import { jointAprons } from './map/deckJoints.ts';
 import { vitkovTerrace } from './vitkovTerrace.ts';
@@ -1848,7 +1849,9 @@ export class TileWorld {
     const marks = this.landmarks ? (await this.landmarks).filter(l => l.tiles.includes(k)) : [];
     // A cold hospital release calls nearestWalkable before the first draw.
     // The base tiles still have a solid gate at Krč and no terrace at Motol.
-    if (marks.some(l => l.name === 'motol' || l.name === 'thomayerova')) {
+    // Load bridge supports with their tile so players cannot spawn inside a
+    // pier before the first landmark upgrade, or see a half-built span.
+    if (marks.some(l => l.supports?.length || l.name === 'motol' || l.name === 'thomayerova')) {
       await Promise.all(marks.map(l => this.loadLandmark(l)));
       return this.make(k, files, sliced, marks);
     }
@@ -2084,7 +2087,7 @@ export class TileWorld {
     if (ground && shade && t.deckRails?.length && tileLevels?.some(l => l.deckSurface?.ballast?.length)) {
       const levels = tileLevels.map(l => ({ ...l,
         height: withRamps(heightSampler(l.heights.hm, t.box, l.heights.n, l.heights.step), l.ramps, this.ref) }));
-      const tracks = t.rails.filter(r => r.kind === 'tram').map(r => r.pts);
+      const tracks = t.rails.filter(r => r.kind === 'tram').map(r => smoothTramTrack(r.pts));
       const decks = t.deckRails.filter(r => levels.some(l => l.level === r.level));
       ground.tramTips = tramTips(shade.sample, levels, splitTrams(tracks, decks, levels));
       shade.sample = withTramTips(shade.sample, ground.tramTips);
@@ -2164,7 +2167,8 @@ export class TileWorld {
     // monument that is no building on the map stands in the way like one.)
     const iprSolid = withIpr && t.solid ? t.solid : null;
     const outlines = [...t.buildings.filter((b) => grounded(b) && (!iprSolid || b.noIpr)).map((b) => ({ rings: b.rings })),
-      ...(iprSolid ?? []).map((rings) => ({ rings })), ...marks.filter((l) => l.solid).flatMap((l) => l.polygons.map((rings) => ({ rings })))];
+      ...(iprSolid ?? []).map((rings) => ({ rings })),
+      ...marks.flatMap(l => (l.supports ?? (l.solid ? l.polygons : [])).map(rings => ({ rings })))];
     if (iprSolid) {
       const strips = frontagePaving(iprSolid, t.roads, t.box);
       if (strips.length) t = { ...t, areas: { ...t.areas, square: [...(t.areas.square ?? []), ...strips] } };

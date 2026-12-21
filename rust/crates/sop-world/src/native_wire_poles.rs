@@ -71,7 +71,7 @@ impl Pole {
             .context("traction pole actual Source ordinal absent")?;
         let point = [row.x, row.y, row.z];
         let count=row.vertices.end.checked_sub(row.vertices.start).context("traction vertex order")? as usize;
-        let ordinary=count==VERTICES && row.span.end.checked_sub(row.span.start)==Some((tram_wires::SPAN_SEGMENTS*6) as u32);
+        let ordinary=count==VERTICES && tram_wires::valid_span(&row.span);
         let braced=row.span==(0..0) && (VERTICES+3*tram_wires::BRACE_VERTICES
             ..=VERTICES+12*tram_wires::BRACE_VERTICES).contains(&count)
             && (count-VERTICES).is_multiple_of(tram_wires::BRACE_VERTICES);

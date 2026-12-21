@@ -507,8 +507,17 @@ Add countryside generation and its join to the city, PMTiles/range access, eleva
 geographic transforms and the existing arbitrary-location mode where enabled.
 Any data preprocessing introduced must retain source attribution and versioning.
 
-**Native full-city cache budgets.** Sample available RAM at cache creation and
-refresh both ceilings when binding or recovering the active GPU. On Windows,
+**Native full-city cache budgets.** Use the existing Graphics menu and presets.
+Auto follows the accepted quality tier. Manual presets and Custom use the accepted
+view distance, texture resolution, detail, shadows and population settings to
+estimate the working set. Higher demand may use more available memory for visible
+assets, prefetch and retention. Keep the hardware safety ceilings independent of
+quality. In Custom, offer an optional streaming memory limit, defaulting to Auto.
+A manual limit may lower the cache target but cannot override available headroom.
+
+Sample available RAM at cache creation and refresh both ceilings when binding or
+recovering the active GPU. Reassess targets after accepted settings changes and
+on sustained memory pressure. On Windows,
 use the smaller of available physical RAM and remaining commit. Reserve at least
 2 GiB or one eighth of installed RAM, whichever is larger. Limit the remaining
 pool to one third of installed RAM.
@@ -521,12 +530,23 @@ pool to one third of installed RAM.
   256 MiB and one quarter of the local budget. Floor subtractions at zero.
 - If either probe is unavailable, cap CPU and GPU at 2,048 and 1,280 MiB
   respectively, retaining any tighter detected limits. Round down to whole MiB.
-  Each ceiling is at most 4 GiB on 64-bit targets and 2 GiB on 32-bit targets.
+  Keep the 2 GiB ceiling on 32-bit targets. On 64-bit targets allow measured
+  demand above 4 GiB once checked byte accounting, allocation and device limits,
+  queue retirement and recovery have been verified across that boundary.
 
-Record the inputs, ceilings and charged bytes. Verify shared, discrete, low-memory
-and unavailable-probe cases. Apply both limits together only if retained resources,
-fixed allocations and outstanding queue leases fit. Preserve geometry work limits,
-timeouts, cancellation and ownership checks.
+Treat per-tile allowances such as the 1 MiB tram geometry allowance as soft
+targets. Charge excess against unused global capacity before allocating it.
+Bound pathological inputs separately. Expensive projections may yield at a work
+slice boundary and resume with their progress and charges intact. Preserve
+timeouts, cancellation, ownership checks and complete geometry.
+
+Record the inputs, targets, ceilings and charged bytes. On refresh distinguish
+additional headroom from total capacity so current allocations count once.
+Under pressure defer optional work and evict unused resources first. Apply both
+limits together only when retained resources, fixed allocations and outstanding
+queue leases fit. Verify Auto, manual presets and Custom on shared, discrete,
+low-memory and unavailable-probe cases. Test large tiles, pressure and recovery.
+Compare matched routes for frame times, streaming stalls, reloads and peak memory.
 
 **Exit:** a long drive through new districts and repeated out-and-back routes has
 continuous ground, correct collision layers and bounded cache growth. Test teleport

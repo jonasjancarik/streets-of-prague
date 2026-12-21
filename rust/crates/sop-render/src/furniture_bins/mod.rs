@@ -13,8 +13,12 @@ use sop_world::{
     streaming::Ticket,
 };
 use std::{mem::size_of, sync::Arc};
+pub(crate) mod bollard;
+mod detail;
+mod fittings;
 mod gpu;
 mod paving;
+mod rubbish;
 mod street;
 pub(crate) mod bench_materials;
 #[cfg(test)]
@@ -42,6 +46,8 @@ pub struct Status {
     pub paving_visible:[usize;2],
     pub street_visible:usize,
     pub shelter_prints:u32,
+    pub rubbish_visible: [u32; 5],
+    pub fittings_visible: [u32; 2],
     street_rows:[[u32;22];2],
     pub fixed_candidates:[usize;3],
     pub fixed_visible:[usize;3],
@@ -485,7 +491,7 @@ impl Renderer {
         wear: f32,
         tiles: impl IntoIterator<Item = TileView<'a>>,
     ) -> Result<Status> {
-        self.update_furniture_bins_with_rigid(camera, aspect, street, wear, tiles, &[], [0.,0.])
+        self.update_furniture_bins_with_rigid(camera, aspect, street, wear, tiles, &[], [0.,0.], street)
     }
     #[allow(clippy::too_many_arguments)]
     pub fn update_furniture_bins_with_rigid<'a>(
@@ -497,6 +503,7 @@ impl Renderer {
         tiles: impl IntoIterator<Item = TileView<'a>>,
         rigid: &[RigidPose<'_>],
         [seconds,dark]:[f64;2],
+        pavement_detail: bool,
     ) -> Result<Status> {
         self.furniture_bins
             .as_ref()
@@ -504,7 +511,7 @@ impl Renderer {
             .check(self)?;
         let bank = self.furniture_bins.as_mut().unwrap();
         let pages = &self.pages;
-        let (camera, status, mut options) = bank.frame.prepare_with_rigid(
+        let (camera, mut status, mut options) = bank.frame.prepare_with_rigid(
             camera,
             aspect,
             street,
@@ -516,6 +523,10 @@ impl Renderer {
         )?;
         self.device_loss.check_owner(&self.lighting_owner)?;
         ensure!(seconds.is_finite() && dark.is_finite(),"street furniture lighting and time");
+        if street && pavement_detail {
+            bank.frame.prepare_rubbish(&camera, &mut status);
+        }
+        bank.frame.prepare_fittings(&camera, &mut status);
         options[2]=dark as f32;
         let clock_upload=if street && status.street_visible!=0{bank.street_bank.tick(&self.queue,((seconds/60.).floor().rem_euclid(720.)) as u32)}else{(0,0)};
         if !bank.frame.next.is_empty() {

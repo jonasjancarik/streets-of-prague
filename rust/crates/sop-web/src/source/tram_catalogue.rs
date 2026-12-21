@@ -26,7 +26,7 @@ impl State{
         let state=&mut self.tram_catalogue;
         if !state.requested||state.pending.is_some()||state.prepared.is_some()||state.error.is_some()||self.arrival.is_some()||self.arrival_request.is_some(){return Ok(None);}
         let epoch=self.physics.as_ref().map_or(0,|p|p.epoch);
-        // Same1MiB input/32x DOM bound plus a separate bounded construction
+        // Same 4 MiB input/32x DOM bound plus a separate bounded construction
         // side, map and typed route/Arc headers. World checks the ACTUAL joint
         // DOM+all-route invoice before any escaping owned route is allocated.
         let cold=PreparedService::source_worker_bound(&self.index)?;

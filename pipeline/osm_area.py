@@ -24,6 +24,7 @@ from shapely.ops import unary_union
 
 import barriers
 import di_tracks
+import tram_curves
 import dtm
 import lanes
 import pavements
@@ -373,7 +374,11 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
                 and all(_ground_level(col(row, key)) for key in ("layer", "level"))):
             rw = "rail"
         if rw in ("tram", "funicular", "rail") and isinstance(g, (LineString, MultiLineString)) and col(row, "tunnel") != "yes":
-            for ls in _lines(g.intersection(clip)):
+            track = g
+            if rw == "tram":
+                tree = tram_curves.survey(tf.target_crs.srs)
+                track = MultiLineString([tram_curves.smooth(part, tree) for part in _lines(g)])
+            for ls in _lines(track.intersection(clip)):
                 rails.append({"kind": rw, "pts": _coords(ls), **({"bridge": True} if on_bridge else {})})
             if on_bridge and not col(row, "highway"):
                 track_bridges.append(g)

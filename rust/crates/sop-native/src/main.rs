@@ -8645,6 +8645,8 @@ impl App {
         };
         let held_start_preview=self.held_start_preview();
         let sign_street=self.render_models();
+        let pavement_detail = self.render_detail() && self.graphics_settings.ground().street_detail
+            && self.metro_trip.trip.is_none() && self.progress.weather.conditions().cover < 0.48;
         let sign_walker=(!self.game.driving&&!self.game.boarding.active()&&!self.play_options().external_walker_motion).then_some([self.game.walker.x,self.game.walker.y]);
         #[cfg(feature="rapier-physics")]
         let pole_walker=(!self.game.driving&&!self.game.boarding.active()&&!self.play_options().external_walker_motion).then_some([self.game.walker.x,self.game.walker.y]);
@@ -8700,6 +8702,7 @@ impl App {
             tiles,
             rigid,
             [self.progress.clock.t,self.lighting_state.map_or_else(||f64::from(self.progress.clock.night()),|s|s.dark)],
+            pavement_detail,
         )).and_then(std::convert::identity);
         // This core result contains actual epoch/owner/render faults. The
         // surrounding signs/poles/benches aggregate also uses Err for loading

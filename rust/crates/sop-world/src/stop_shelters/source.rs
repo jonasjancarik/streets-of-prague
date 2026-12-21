@@ -177,7 +177,7 @@ pub(super) fn shape(b: &Building, lines: &[Line<'_>], marked: bool) -> Option<Sh
         back,
     })
 }
-fn rgb(hex: u32) -> [f64; 3] {
+pub(super) fn rgb(hex: u32) -> [f64; 3] {
     [16, 8, 0].map(|s| {
         let u = f64::from((hex >> s) & 255) / 255.;
         if u <= 0.04045 {

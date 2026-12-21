@@ -12,6 +12,8 @@ use anyhow::{Context, Result, ensure};
 use std::{mem::size_of, sync::Arc};
 mod inputs;
 mod neighbors;
+mod partial_raster;
+pub(crate) use partial_raster::PartialRaster;
 mod raster;
 mod render;
 pub use neighbors::NeighborGrid;

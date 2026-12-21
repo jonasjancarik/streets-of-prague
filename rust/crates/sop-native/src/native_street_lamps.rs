@@ -143,6 +143,7 @@ pub struct Status {
     pub parapet_ready: usize,
     pub parapet_pending: usize,
     pub suppressed_rows: usize,
+    pub suspended_replacements: usize,
 }
 pub struct State {
     pub generated: crate::native_generated_lamps::State,
@@ -156,7 +157,7 @@ pub struct State {
     placement_epoch:Option<u32>,
     placement_map:Weak<MapIndex>,
     pub view: Option<View>,
-    last: Option<(View, f64, u64, u64, bool)>,
+    last: Option<(View, f64, u64, u64, bool, u64)>,
     near: Vec<Row>,
     positions: Vec<Position>,
     rail_heights: Vec<(u32, Option<Option<f64>>)>,
@@ -234,6 +235,24 @@ fn model(row: Row) -> Option<u8> {
         8 => Some(6),
         _ => None,
     }
+}
+/// Match cable lights only. The street centreline and the tram span midpoint
+/// can differ by a couple of metres. Reject lights on another deck.
+fn replacement_head(
+    row: Row, height: f64, heads: impl Iterator<Item=[f64;3]>, work: &mut u64,
+) -> Result<Option<[f64;3]>> {
+    if row.kind != 7 { return Ok(None); }
+    let mut best = None;
+    let mut limit = 2.5 * 2.5;
+    for [x,y,z] in heads {
+        charge(work)?;
+        let d2 = (x-row.point[0]).powi(2) + (y-row.point[1]).powi(2);
+        if d2 < limit && (z-height).abs() <= 2. {
+            best = Some([x,y,z]);
+            limit = d2;
+        }
+    }
+    Ok(best)
 }
 fn matrix(p: Placed) -> Model {
     let (s, c) = p.angle.sin_cos();
@@ -593,7 +612,7 @@ impl State {
         on: f64,
         seconds: f64,
     ) -> Result<Input> {
-        self.prepare_with_size(source,env,view,revision,owners,now_ms,street,on,seconds,sop_render::street_lamps::SIZE)
+        self.prepare_with_size(source,env,view,revision,owners,now_ms,street,on,seconds,sop_render::street_lamps::SIZE,0,std::iter::empty())
     }
     #[allow(clippy::too_many_arguments,reason="Actual Source gather, frame and admitted map size")]
     pub fn prepare_with_size(
@@ -608,13 +627,16 @@ impl State {
         on: f64,
         seconds: f64,
         map_size:u32,
+        wire_revision: u64,
+        heads: impl Iterator<Item=[f64;3]> + Clone,
     ) -> Result<Input> {
         ensure!(
             now_ms.is_finite() && now_ms >= 0.,
             "lamp actual performance time"
         );
-        let gather = self.last.is_none_or(|(a, t, r, o, s)| {
+        let gather = self.last.is_none_or(|(a, t, r, o, s, w)| {
             r != revision
+                || w != wire_revision
                 || o != owners
                 || s != street
                 || (view.point[0] - a.point[0]).hypot(view.point[1] - a.point[1]) >= 25.
@@ -698,6 +720,7 @@ impl State {
             let mut work = 0;
             let mut pending = 0;
             let mut close = 0;
+            let mut replacements = 0;
             for row in &self.near {
                 charge(&mut work)?;
                 let mount = if row.kind==1 {env.wall_mount(row.point)} else {None};
@@ -771,6 +794,7 @@ impl State {
                 } else {
                     ground - below
                 };
+                let replacement = replacement_head(*row, ground+k.head, heads.clone(), &mut work)?;
                 self.cable_state.append(
                     &source.survey,
                     *row,
@@ -780,9 +804,30 @@ impl State {
                         .map(|l| (l.anchors, l.owner_count())),
                     ground,
                     k.head,
+                    replacement.is_some(),
+                    |other, z| Ok(replacement_head(other, z, heads.clone(), &mut work)?.is_some()),
                     env,
                     &mut self.cables,
                 )?;
+                if let Some([x,y,z]) = replacement {
+                    // The wire batch owns the housing, lens and cable. Keep the
+                    // existing pool, shadow and halo together at the new lens.
+                    let mut light = *row;
+                    light.point = [x,y];
+                    let floor = below + rise;
+                    self.placed.push(Placed {
+                        row: light, z: floor, angle: 0., known: false,
+                        high: ground - below > 4., scale: (z-floor)/k.head,
+                    });
+                    let c = colour(&source.models, light);
+                    ensure!(self.glows.len() < 8000, "lamp Source halo cap");
+                    self.glows.push(Glow {
+                        at: [x as f32,z as f32,-y as f32,2.24],
+                        colour: [c[0]*k.glow as f32,c[1]*k.glow as f32,c[2]*k.glow as f32,0.],
+                    });
+                    replacements += 1;
+                    continue;
+                }
                 let known = match mount {
                     Some([_,_,_,angle]) => Some(angle),
                     None => env.facing(row.point,&mut work)?,
@@ -887,6 +932,7 @@ impl State {
                 .count();
             self.status.pending = pending;
             self.status.models = self.models.len();
+            self.status.suspended_replacements = replacements;
             self.status.close = close;
             self.status.glows = self.glows.len();
             self.status.gathers = self
@@ -895,7 +941,7 @@ impl State {
                 .checked_add(1)
                 .context("lamp gather serial")?;
             self.status.work = work;
-            self.last = Some((view, now_ms, revision, owners, street));
+            self.last = Some((view, now_ms, revision, owners, street, wire_revision));
         }
         self.pools.clear();
         for p in &self.placed {

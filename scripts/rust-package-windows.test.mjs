@@ -163,7 +163,18 @@ test('full Native catalogue includes all admitted body portraits, roles and inst
   const source=readFileSync(join(repo,'rust/crates/sop-render/src/start_poster.rs'),'utf8');
   const posters=[...source.matchAll(/path: "((?:portraits|skylines)[/][^"]+[.]webp)"/g)].map(m=>m[1]);
   assert.equal(posters.length,26);
-  for(const file of [...posters,'street-pigeon.glb','rocketbox/crowd.bin.gz','rocketbox/crowd.webp']){
+  const nativeSites=JSON.parse(readFileSync(join(repo,'rust/assets/landmark-sites-native.json')));
+  const infrastructure=JSON.parse(readFileSync(join(repo,'assets/infrastructure/placements.json')));
+  nativeSites.models.push(...infrastructure.models);
+  nativeSites.placed.push(...infrastructure.placed);
+  const pinnedSites=JSON.parse(readFileSync(join(repo,'rust/assets/landmark-sites-e0af0444.json')));
+  const landmarks=nativeSites.models.map(model=>model.file);
+  const names=nativeSites.models.map(model=>model.name).sort();
+  assert.equal(new Set(names).size,names.length,'duplicate native landmark');
+  assert(!pinnedSites.models.some(model=>names.includes(model.name)),'native landmark shadows a pinned placement');
+  assert.deepEqual(nativeSites.placed.map(site=>site.name).sort(),names,'unpaired native landmark placement');
+  for(const file of landmarks)assert.deepEqual(full.assetIdentity[file],fileIdentity(join(repo,'public',file)),file);
+  for(const file of [...posters,...landmarks,'street-pigeon.glb','rocketbox/crowd.bin.gz','rocketbox/crowd.webp']){
     for(const launcher of full.launchers)assert(launcher.groups.some(g=>full.groups[g].files.includes(file)),file);
   }
   assert.equal(full.groups.missionDialog.files.length,10);
