@@ -9819,9 +9819,6 @@ impl App {
         self.presentation_frame_ready = false;
         let extract_phase = native_cpu_phase("extract_areas");
         match self.prepare_car_areas(){Ok(true)=>{},Ok(false)=>return,Err(error)=>{tracing::warn!(%error,"car area Source preparation held");return;}}
-        // A CPU view survives recovery; its prior-device base packet does not.
-        // Only the final successful static update may republish this input.
-        self.street_lamps.input = None;
         if self.recover_observed_device_loss(){return;}
         self.mission_portraits_frame();
         if self.cycle_take.active(){return;}
@@ -13634,6 +13631,9 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 self.adopt_start_poster(&mut gpu.renderer);
+                // The CPU lamp view survives device recovery. A new renderer
+                // has no matching GPU base until the first complete upload.
+                self.street_lamps.input = None;
                 self.gpu = Some(gpu);
                 self.prepare_metro_trip_gpu();
                 if let Err(error) = self.maybe_commit_menu_load() {

@@ -140,7 +140,15 @@ impl App {
         // Every authenticated Source continuation keeps the preceding complete
         // kit. Its Scene contacts are sealed: replacing the physical post
         // cohort here would create a readiness hold inside that same tail.
-        if self.light_picture_held()? { return Ok(()); }
+        if self.light_picture_held()? {
+            // The renderer still owns the preceding complete base and tails.
+            // Reuse only an accepted picture from this scene. Quality changes
+            // and device replacement invalidate input at their publication sites.
+            if self.street_lamps.peer_view(self.scene_epoch, None).view.is_none() {
+                self.street_lamps.input = None;
+            }
+            return Ok(());
+        }
         self.street_lamps.input = None;
         #[cfg(feature="rapier-physics")] if !held_start_preview {self.physics.hold_lamp_posts(self.options.stream&&self.options.source_atmosphere&&self.physics.lamp_posts_requested());}
         if !self.options.stream || !self.options.source_atmosphere {

@@ -4,6 +4,58 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R90–91 night lighting across simulation holds
+
+The user observed streetlights going dark at stalls. Before each extraction
+the native host cleared the frame input even though the simulation hold
+kept the last complete GPU light bank and skipped the next lamp upload.
+R90 invalidates on GPU adoption instead and keeps the accepted same-epoch
+view through authenticated holds. Quality invalidation and ordinary
+rebuilds still clear the input. No change to simulation readiness.
+
+Live High 1080p with sound, ordinary flags, isolated station restore.
+The probe samples Status and Input responses, not every rendered frame.
+
+| Driving samples missing lighting input | light90base | light90fixed |
+| --- | ---: | ---: |
+| Crowd placement | 416/416 | 0/399 |
+| Police air surface or picture | 19/19 | 0/11 |
+| Parking | 0/87 | 0/38 |
+| No consumer wait | 0/1137 | 0/1142 |
+
+32 vs 30 distinct crowd wait steps. Both drives completed. 962.26 m in
+105.582 s vs 959.78 m in 108.690 s. Held 37.760 vs 39.952 s with 25.550
+vs 30.225 s overlapping crowd waits. No stall reduction claimed. The
+separate shots91fixed night capture at step 435 retained 122 glows before
+and after capture in the same placement wait. Reviewed wait1.png, eye.png
+and overhead.png. The station service ramp still has rough terrain.
+
+r90-tests.log had 54 passes and seven asset failures. With R11 model
+assets r90-kit-tests.log had 59 passes. The two unchanged Újezd outage
+fixtures still fail at TileSources::fetch on missing production sign art.
+R90 play.cmd uses sibling assets and ordinary settings.
+
+## R88–89 Wilsonova controls and cyclist failure
+
+lane88base completed 962.65 m in 99.844 s, 32.272 s held, 19.536 s
+overlapping pedestrian waits. lane88reuse stopped at step 3856 after
+20 hits. The control client reported a timeout. The native process
+reported a fatal cycle ejection preflight failure for slot 85 generation 1
+with no matching rider request. The last client snapshot showed the
+mounted bike at (-2139.49, 2922.28), about 417 m from the car. This does
+not identify the exact contact or establish that reuse caused it.
+No performance score for this run. Both controls themselves first
+differ in crowd updates at step 407.
+
+tape89base, tape89reuse, tape89bbase replayed the same 1062 fixed steps
+on High with one interaction, reverse, merge, drive and braking. All
+boarded and reached the same endpoint 160.12 m from the merge.
+The reuse run hit after step 94 (24,188,771 charged bytes). Exact match
+across 2957 scatter choices, 1062 update records and 44 floor snapshots
+after removing only asynchronous revision from the logged fields.
+The local audit88.cjs checks the entire ordered record prefix. The
+fixed replay stops well before the fatal contact. Keep reuse off.
+
 ## R87 browser optional scenery trial (withdrawn)
 
 Chrome WebGPU on the December map, traffic and Rapier. The trial

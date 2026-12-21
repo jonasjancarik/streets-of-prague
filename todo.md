@@ -13,7 +13,10 @@
 - [x] Trace fence81on step 2300 and range83on ticket 212. Test selective capture retirement and isolated tree-query rejection in R84.
 - [ ] Trace browser camera page retirements at 52_61 and 52_62. R87 smaller optional loans increased memory without sustained scenery.
 - [x] R86 reclaim stale tile origins, test bounded turnover and drive Wilsonova with reuse.
-- [ ] Repeat lane86returns against controls and check traffic contacts and placement before considering default reuse.
+- [x] Repeat lane86returns, compare controls and check fixed-input placement through step 1062. R88–89.
+- [ ] Fix the missing slot 85 rider request at lane88reuse step 3856. Recheck a full drive before considering default reuse.
+- [x] Keep night lights through authenticated simulation waits and verify an in-wait capture, R90–91.
+- [ ] Reduce the underlying waits. light90fixed still spent 30.225 seconds in holds overlapping placement.
 - [ ] Reproduce both selective fallbacks live. Check the repeated 295 m edge in local84on at steps 2332 and 2487 and ordinary later demand for 64_65. Verify actor parity and a single-step replay before enabling private support.
 - [ ] Verify contiguous browser scenery around 52_61 with traffic and the reduced-budget police request for 52_62. Keep the 11/12 failed browser receipts.
 - [x] Replay 252,908 native queries through private placement and fresh R1 cache admission with pressure, cancellation and stale completions.
