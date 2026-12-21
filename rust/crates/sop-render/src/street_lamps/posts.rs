@@ -86,6 +86,9 @@ impl Posts {
         }
         let next = 1 - self.active;
         let f = &mut self.frames[next];
+        if rows.is_empty() && f.len == 0 {
+            return Ok(next);
+        }
         f.rows.fill(None);
         f.len = 0;
         for (part, range) in source.meshes().iter().zip(&mut f.ranges) {
@@ -110,6 +113,9 @@ impl Posts {
     }
     pub fn flush(&self, queue: &wgpu::Queue) -> Result<(u64, u64)> {
         let f = &self.frames[self.active];
+        if f.len == 0 {
+            return Ok((0, 0));
+        }
         let mut uploaded = f
             .uploaded
             .lock()

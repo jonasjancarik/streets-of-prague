@@ -94,6 +94,7 @@ pub struct Ready {
     pipelines: [crate::sun_shadows::Pipeline; 2],
     pages: Vec<Page>,
     actors: Vec<Actor>,
+    hidden_parts: bool,
     traffic: Option<Arc<Atlas>>,
     visible: bool,
     pending: Vec<Arc<Atlas>>,
@@ -272,6 +273,9 @@ impl Ready {
             }
         }
         for (i, a) in self.actors.iter().enumerate() {
+            if a.count == 0 {
+                continue;
+            }
             pass.set_bind_group(1, &a.atlas.bind, &[]);
             pass.set_vertex_buffer(0, a.buffer.slice(..));
             pass.draw(0..a.count, (i as u32 + 1)..(i as u32 + 2));
@@ -521,6 +525,7 @@ impl Renderer {
             pipelines: pipeline(samples),
             pages: Vec::with_capacity(PAGES),
             actors: Vec::with_capacity(ACTORS),
+            hidden_parts: false,
             traffic: None,
             visible: false,
             pending: Vec::with_capacity(ACTORS),
@@ -886,19 +891,38 @@ impl Renderer {
             r.actors.len() == posts.len(),
             "sign same selected body draw roster"
         );
-        let mut matrices = standing_models();
-        for p in &mut r.pages {
-            for m in p.meshes.iter_mut().flatten() {
-                m.hidden.clear();
-            }
-        }
-        for (i, (post, down, matrix)) in posts.iter().enumerate() {
+        let mut detached = false;
+        for (actor, (post, down, _)) in r.actors.iter_mut().zip(posts) {
             ensure!(
-                r.actors[i].source.ptr_eq(&Arc::downgrade(post)),
+                actor.source.as_ptr() == Arc::as_ptr(post),
                 "sign same actor draw key"
             );
+            if *down {
+                detached = true;
+            } else {
+                actor.count = 0;
+            }
+        }
+        // Pages start with no hidden ranges. A removed actor can still have
+        // hidden a part, so clear the previous masks even on a new roster.
+        let was_detached = r.hidden_parts;
+        if was_detached {
+            for p in &mut r.pages {
+                for m in p.meshes.iter_mut().flatten() {
+                    m.hidden.clear();
+                }
+            }
+        }
+        r.hidden_parts = detached;
+        if !detached && !was_detached {
+            // A new device starts with identities. Restore all slots once
+            // after the last detached actor, including on roster replacement.
+            r.visible = street;
+            return Ok(());
+        }
+        let mut matrices = standing_models();
+        for (i, (post, down, matrix)) in posts.iter().enumerate() {
             if !down {
-                r.actors[i].count = 0;
                 continue;
             }
             r.actors[i].count = u32::try_from(post.vertices().len())?;
