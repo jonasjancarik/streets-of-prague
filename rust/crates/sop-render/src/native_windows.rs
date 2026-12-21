@@ -12,12 +12,18 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
+// native_windows.wgsl stays first: its opening directive and the lamp block that
+// material_shader swaps must lead. Other wall materials cut the source at fs_windows.
 pub const WGSL: &str = concat!(
+    include_str!("../../../shaders/native_windows.wgsl"),
+    "\n",
     include_str!("../../../shaders/street_mirror.wgsl"),
     "\n",
     include_str!("../../../shaders/pane_mirror.wgsl"),
     "\n",
-    include_str!("../../../shaders/native_windows.wgsl"),
+    include_str!("../../../shaders/household.wgsl"),
+    "\n",
+    include_str!("../../../shaders/native_windows_fragment.wgsl"),
 );
 pub fn sun_shader()->String{
     // Bit 1 disables look. Bit 2 selects the ordinary overhead atlas.

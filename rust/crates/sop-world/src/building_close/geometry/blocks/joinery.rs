@@ -282,3 +282,19 @@ fn opened(out: &mut Faces, [l, b, r, t]: [f64; 4], opening: [f64; 4], plane: f64
         out.quad(q.map(|p| pane(p[0], p[1], p[2], opening, 0.)), GLASS, 0.7);
     }
 }
+#[cfg(test)]
+#[test]
+fn a_window_has_the_household_the_shaders_count() {
+    // household_of in rust/shaders/household.wgsl, in the same whole numbers.
+    let shader = |house: u32, bay: u32, row: u32| {
+        let n = (house % 997 * 97 + (bay + row * 41) * 53 + 64 * 181) % 997;
+        1 + ((n * (n + 71) + 241) % 997) * 497 / 997
+    };
+    for house in (0..32768u32).step_by(37) {
+        for (bay, row) in [(0, 0), (3, 1), (34, 0), (7, 9)] {
+            let seed = f64::from(house) % 997.;
+            let window = Window::pick(Sash::Casement, seed, bay as usize, row as usize);
+            assert_eq!(window.household, f64::from(shader(house, bay, row)), "{house} {bay} {row}");
+        }
+    }
+}
