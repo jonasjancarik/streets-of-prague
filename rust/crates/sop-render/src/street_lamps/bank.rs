@@ -897,6 +897,20 @@ impl Renderer {
         s.status.tram_pools=pools.len();s.status.tram_glows=glows.len();s.status.uploads+=(pools.len()*48+glows.len()*32)as u64;
         s.tram_frame=s.status.frame;Ok(())
     }
+    /// Backlit posters, columns and shelter prints of the furniture frame drawn last.
+    /// They stand still, so a frame's delay does not show. They take the room that is left.
+    pub fn append_prop_lights(&mut self, source: &Prepared) -> Result<()> {
+        let s = self.street_lamps.as_mut().context("prop light base")?;
+        ensure!(s.source.identity().same(&source.identity()) && s.tram_frame == s.status.frame, "prop light frame");
+        let lights = self.furniture_bins.as_ref().map_or(&[][..], |b| b.prop_lights());
+        let lights = &lights[..lights.len().min((MAX_POOLS - 1).saturating_sub(s.status.pools))];
+        if !lights.is_empty() {
+            self.queue.write_buffer(&s.pools, (s.status.pools * 48) as u64, bytemuck::cast_slice(lights));
+            s.status.pools += lights.len();
+            s.status.uploads += (lights.len() * 48) as u64;
+        }
+        Ok(())
+    }
     /// One actual watching helicopter's Source kind-4 pool, after the same
     /// frame's car/tram gathers. No kinematic car, light clock or physics body.
     pub fn append_police_searchlight(&mut self,source:&Prepared,spot:Option<crate::police_air::Spot>)->Result<()>{

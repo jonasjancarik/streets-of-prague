@@ -5,7 +5,7 @@
 use super::*;
 use sop_world::{
     furniture_placement::Kind,
-    native_bins::street_props::{BYTES, MESHES},
+    native_bins::street_props::{BYTES, MESHES, Model},
 };
 use wgpu::util::DeviceExt;
 
@@ -59,27 +59,56 @@ pub(super) struct Visible {
     first: u32,
     counts: [[u32; 2]; MESHES.len()],
     sorted: Vec<(u8, [f32; 16])>,
+    /// What the lit units throw on the pavement, the walls and whoever passes.
+    pub(super) lights: Vec<crate::street_lamps::Pool>,
+}
+/// At most this many lit units light their surroundings at once.
+const LIGHTS: usize = 96;
+/// Half the length across the poster and half the width along it, metres, and the strength.
+fn spill(model: usize) -> Option<[f32; 3]> {
+    use Model::*;
+    Some(match Model::ALL[model] {
+        Citylight | DigitalCitylight | Print => [3.4, 1.9, 0.34],
+        LampPanel => [3.6, 2.2, 0.16],
+        GlazedColumn => [3.6, 3.6, 0.36],
+        LitBillboard | LitDoubleBillboard => [6.5, 4.5, 0.22],
+        _ => return None,
+    })
 }
 impl Visible {
     pub(super) fn new() -> Self {
-        Self { sorted: Vec::with_capacity(paving::CAPACITY), ..Default::default() }
+        Self { sorted: Vec::with_capacity(paving::CAPACITY), lights: Vec::with_capacity(LIGHTS), ..Default::default() }
     }
     pub(super) fn bytes(&self) -> usize {
-        self.sorted.capacity() * size_of::<(u8, [f32; 16])>()
+        self.sorted.capacity() * size_of::<(u8, [f32; 16])>() + self.lights.capacity() * 48
     }
 }
 impl Frame {
-    pub(super) fn prepare_props(&mut self, camera: &CameraUniform, seconds: f64, status: &mut Status) {
+    pub(super) fn prepare_props(&mut self, camera: &CameraUniform, [seconds, dark]: [f64; 2], status: &mut Status) {
         let clip = glam::Mat4::from_cols_array_2d(&camera.view_projection);
         let eye = glam::Vec3::from_slice(&camera.eye);
         self.props.sorted.clear();
         self.props.counts = Default::default();
+        self.props.lights.clear();
         self.props.first = (MAX_INSTANCES + self.paving.len()) as u32;
         let room = paving::CAPACITY - self.paving.len();
         for pin in &self.next_pins {
             for p in pin.receipt.props() {
                 let mesh = &MESHES[p.model as usize];
                 let away = eye.distance(glam::Vec3::from_slice(&p.matrix[12..15]));
+                // Before the view test: a unit behind the camera still lights the ground ahead.
+                if dark > 0.02
+                    && away < 260.
+                    && self.props.lights.len() < LIGHTS
+                    && let Some([across, along, strength]) = spill(p.model as usize)
+                {
+                    let glow = strength * dark.min(1.) as f32;
+                    self.props.lights.push(crate::street_lamps::Pool {
+                        at: [p.matrix[12], p.matrix[14], p.matrix[13], 0.],
+                        shape: [p.matrix[8], p.matrix[10], across, along],
+                        colour: [glow, glow * 0.97, glow * 0.9, 0.],
+                    });
+                }
                 if (status.street && away > mesh.reach)
                     || self.props.sorted.len() >= room
                     || !crate::city_cars::visible(mesh.bounds, clip * glam::Mat4::from_cols_array(&p.matrix))
@@ -101,6 +130,9 @@ impl Frame {
     }
 }
 impl ReadyBins {
+    pub(crate) fn prop_lights(&self) -> &[crate::street_lamps::Pool] {
+        &self.frame.props.lights
+    }
     pub(super) fn draw_props<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats, shadow: bool) {
         if self.frame.status.props_visible == 0 {
             return;
@@ -148,7 +180,9 @@ mod tests {
                     assert!(f.iter().all(|v| v.is_finite()));
                     assert!((0..3).all(|k| (mesh.bounds[0][k]..=mesh.bounds[1][k]).contains(&f[k])));
                     assert!((f[3] * f[3] + f[4] * f[4] + f[5] * f[5] - 1.).abs() < 0.01);
-                    assert!((-12. ..140.).contains(&f[9]) && (0. ..=1.01).contains(&f[10]));
+                    // Below zero, old paint takes the hirer's colour.
+                    let least = if f[9] == -12. { -1.01 } else { 0. };
+                    assert!((-13. ..142.).contains(&f[9]) && (least..=1.01).contains(&f[10]));
                 }
             }
         }

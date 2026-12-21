@@ -38,7 +38,11 @@ while busy():
 
 src = root / "rust/crates/sop-render/src"
 read = lambda p: p.read_text(encoding="utf8")
-code = "\n".join(["fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}", read(root / "rust/shaders/material_closure.wgsl"), read(root / "rust/shaders/light_models.wgsl"),
+# In place of the lamp map: a street lamp's warm pool, and what the lit units throw.
+lamp = """fn source_lamp_light(w:vec3<f32>,n:vec3<f32>,roofs:bool)->vec3<f32>{
+ let d=length((w.xz-vec2(%f,%f))/vec2(2.6,3.4));let own=max(1.-d*d,0.);
+ return %f*(vec3(.16,.115,.07)+vec3(.34,.33,.31)*own*own);}""" % (*[float(v) for v in o.origin.split(",")][::2], float(o.night))
+code = "\n".join([lamp, "fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}", read(root / "rust/shaders/material_closure.wgsl"), read(root / "rust/shaders/light_models.wgsl"),
                   read(src / "furniture_bins/bins.wgsl"), read(src / "furniture_bins/props.wgsl"), "fn bins_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}"])
 device = wgpu.gpu.request_adapter_sync(power_preference="high-performance").request_device_sync()
 module = device.create_shader_module(code=code)

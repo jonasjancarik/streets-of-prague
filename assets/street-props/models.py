@@ -265,35 +265,101 @@ def pasted(m, seed, dome, far=False):
             a += r.uniform(0.72, 0.86)
 
 
+def vinyl(m, slot, s, W, H, z):
+    """A printed sheet laced into its frame. It pulls at every eyelet and never hangs quite flat."""
+    nx, ny, pitch = 36, 10, W * 2 / 9
+    r = random.Random(slot)
+    long = [(r.uniform(0.5, 1.6), r.uniform(-1.4, 1.4), r.uniform(0, 6), r.uniform(0.002, 0.0045)) for _ in range(4)]
+
+    def at(i, j):
+        x, y = (j / nx * 2 - 1) * W, (i / ny * 2 - 1) * H
+        edge = min(H - abs(y), W - abs(x))
+        pull = 0.007 * math.cos(math.tau * (x + W) / pitch) * math.exp(-(H - abs(y)) / 0.16) + 0.006 * math.cos(math.tau * (y + H) / 0.4) * math.exp(-(W - abs(x)) / 0.16)
+        wave = sum(k * math.sin(a * x * 3 + b * y * 3 + c) for a, b, c, k in long) * min(1, edge / 0.2)
+        return np.array((x * s, y, s * (z - pull + wave)))
+
+    P = [[at(i, j) for j in range(nx + 1)] for i in range(ny + 1)]
+    N = lambda i, j: np.cross(P[i][min(nx, j + 1)] - P[i][max(0, j - 1)], P[min(ny, i + 1)][j] - P[max(0, i - 1)][j])
+    for i in range(ny):
+        for j in range(nx):
+            ids = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)]
+            m.poly([P[a][b] for a, b in ids], 0xFFFFFF, normals=[N(a, b) for a, b in ids], uv=[(2 * slot + b / nx, 1 - a / ny) for a, b in ids])
+    for k in range(10):
+        for y in (-H, H):
+            lace(m, (-W + pitch * k) * s * 0.985, y, 0, 1, z * s, s)
+    for k in range(1, 6):
+        for x in (-W, W):
+            lace(m, x, -H + 0.4 * k, 1, 0, z * s, s)
+
+
+def lace(m, x, y, ax, ay, z, s):
+    """One eyelet with the cord that ties it to the frame."""
+    a, b = math.copysign(0.03, x) * ax, math.copysign(0.03, y) * ay
+    m.move((x - a, y - b, z + 0.004 * s), rot("x", math.pi / 2 * s))
+    m.lathe([(0.009, 0), (0.017, 0.002), (0.009, 0.004)], 0xA9ACA8, 8, METAL, 0.3)
+    m.move()
+    m.tube([(x - a, y - b, z + 0.004 * s), (x + a * 0.6, y + b * 0.6, z + 0.016 * s), (x + a * 1.9, y + b * 1.9, z + 0.008 * s)], 0.004, 0x24292A, 4, PLASTIC, 0.8, caps=False)
+
+
+def channel(m, a, b, w, t, out, colour, param=0.62):
+    """A rolled channel from a to b: a web and two flanges, open towards `out`."""
+    a, b, out = (np.asarray(v, float) for v in (a, b, out))
+    d = (b - a) / np.linalg.norm(b - a)
+    side = np.cross(d, out)
+    k = 0.007
+    outline = [(-w / 2, 0), (w / 2, 0), (w / 2, t), (w / 2 - k, t), (w / 2 - k, k), (-w / 2 + k, k), (-w / 2 + k, t), (-w / 2, t)]
+    rows = [[p + side * u + out * v for u, v in outline] for p in (a, b)]
+    m.grid(rows, colour, RUSTY, param, True, 0.3)
+
+
 def board(m, faces, lit, far=False, wall=False):
-    """A 5.1 x 2.4 m billboard on one stout post, or fixed flat to a wall."""
-    frame, W, H = 0x4B564E, 2.55, 1.2
+    """A 5.1 x 2.4 m billboard: vinyl laced into a steel frame on a post, or fixed to a wall."""
+    frame, W, H, E = 0x4B564E, 2.55, 1.2, 0.055
     y = 0.0 if wall else 3.98
-    back = 0.0 if wall else (0.2 if faces == 1 else -0.3)
-    front = 0.14 if wall else 0.3
+    back = 0.0 if wall else (0.16 if faces == 1 else -0.30)
+    front = 0.14 if wall else 0.30
+    slot = 15 if lit else 10
     m.move((0, y, 0))
     if far:
-        m.box((-W - 0.07, -H - 0.07, back), (W + 0.07, H + 0.07, front), frame, RUSTY, 0.6)
+        m.box((-W - 0.12, -H - 0.12, back), (W + 0.12, H + 0.12, front), frame, RUSTY, 0.6)
+        for i in range(faces):
+            s = 1 if i == 0 else -1
+            m.sheet(slot + i, (-W * s, -H, (front + 0.004) * s), (W * s, -H, (front + 0.004) * s), (W * s, H, (front + 0.004) * s), (-W * s, H, (front + 0.004) * s))
     else:
-        for x0, y0, x1, y1 in ((-W - 0.08, H, W + 0.08, H + 0.08), (-W - 0.08, -H - 0.08, W + 0.08, -H), (-W - 0.08, -H, -W, H), (W, -H, W + 0.08, H)):
-            m.box((x0, y0, back - (0.022 if faces == 2 else 0)), (x1, y1, front + 0.022), frame, RUSTY, 0.62, bevel=0.008)
-        for x in (-W, -W / 3, W / 3, W):  # bolted joints, where the rust starts
-            for q in (-H, H):
-                m.box((x - 0.07, q - 0.045 + math.copysign(0.04, q), front + 0.02), (x + 0.07, q + 0.045 + math.copysign(0.04, q), front + 0.027), frame, RUSTY, 0.85)
-                for e in (-0.04, 0.04):
-                    m.box((x + e - 0.012, q - 0.012 + math.copysign(0.04, q), front + 0.027), (x + e + 0.012, q + 0.012 + math.copysign(0.04, q), front + 0.036), 0x6B5140, RUSTY, 1.0)
-        if faces == 1 and not wall:  # sheet back, rails and ribs
-            m.poly([(W, -H, 0.25), (-W, -H, 0.25), (-W, H, 0.25), (W, H, 0.25)], 0x9A9C97, METAL, 0.6)
-            for k in range(1, 4):
-                q = -H + 0.6 * k
-                m.box((-W, q - 0.035, 0.17), (W, q + 0.035, 0.25), ZINC, METAL, 0.5)
-            for k in range(1, 5):
-                x = -W + W * 2 * k / 5
-                m.box((x - 0.012, -H, 0.24), (x + 0.012, H, 0.252), 0x868983, METAL, 0.6)
-    for i in range(faces):
-        s = 1 if i == 0 else -1
-        z = (front + (0.004 if far else 0)) * s
-        m.sheet((15 if lit else 10) + i, (-W * s, -H, z), (W * s, -H, z), (W * s, H, z), (-W * s, H, z))
+        o, lip = 0.12, front + 0.022
+        for x0, y0, x1, y1 in ((-W - o, H + E, W + o, H + o), (-W - o, -H - o, W + o, -H - E), (-W - o, -H - E, -W - E, H + E), (W + E, -H - E, W + o, H + E)):
+            m.box((x0, y0, back if faces == 1 else -lip), (x1, y1, lip), frame, RUSTY, 0.60, bevel=0.006)
+        for x in (-W, -W / 3, W / 3, W):  # bolted joint plates, where the rust starts
+            for q in (-H - 0.088, H + 0.088):
+                for s in (1, -1)[:faces]:
+                    m.box((x - 0.07, q - 0.030, min(lip * s, (lip + 0.006) * s)), (x + 0.07, q + 0.030, max(lip * s, (lip + 0.006) * s)), frame, RUSTY, 0.72, bevel=0.002)
+                    for e in (-0.045, 0.045):
+                        m.move((x + e, y + q, (lip + 0.006) * s), rot("x", math.pi / 2 * s))
+                        m.lathe([(0.013, 0), (0.013, 0.008), (0.007, 0.008), (0.007, 0.014), (0, 0.014)], 0x6B5140, 6, RUSTY, 0.85, sharp=0.2)
+                        m.move((0, y, 0))
+        for i in range(faces):
+            s = 1 if i == 0 else -1
+            z = (front - 0.045) * s
+            for k in range(3):  # the boards behind the sheet, seen round its edge
+                x0, x1 = -W - E + (W + E) * 2 * k / 3 + 0.002, -W - E + (W + E) * 2 * (k + 1) / 3 - 0.002
+                q = [(x0, -H - E, z), (x1, -H - E, z), (x1, H + E, z), (x0, H + E, z)]
+                m.poly(q if s > 0 else q[::-1], 0x6E6A60, METAL, 0.8)
+            keep = m.at
+            vinyl_at = len(m.v)
+            m.move()
+            vinyl(m, slot + i, s, W, H, front - 0.012)
+            for row in m.v[vinyl_at:]:
+                row[1] += y
+            m.at = keep
+        if faces == 1 and not wall:  # behind: corrugated sheet on rails, hung from channels
+            xs = np.linspace(-W - 0.05, W + 0.05, 61)
+            wave = lambda k: 0.205 if k % 4 in (0, 1) else 0.225
+            m.grid([[(-xs[k], q, wave(k)) for k in range(61)] for q in (-H - 0.05, H + 0.05)], 0x9A9C97, RUSTY, 0.56, sharp=0.2)
+            m.move((0, y, 0))
+            for q in (-0.85, 0.0, 0.85):
+                channel(m, (-W - 0.05, q, 0.20), (W + 0.05, q, 0.20), 0.08, 0.045, (0, 0, -1), ZINC, 0.55)
+            for x in (-1.9, -0.65, 0.65, 1.9):
+                channel(m, (x, -H - 0.1, 0.155), (x, H + 0.1, 0.155), 0.10, 0.05, (0, 0, -1), ZINC, 0.58)
     if lit:
         for i in range(faces):
             s = 1 if i == 0 else -1
@@ -301,20 +367,31 @@ def board(m, faces, lit, far=False, wall=False):
                 z = front * s
                 m.move((0, y, 0))
                 if not far:
-                    m.tube([(x, H + 0.05, z * 0.4), (x, H + 0.17, z * 0.7), (x, H + 0.2, z + 0.62 * s), (x, H + 0.15, z + 0.78 * s)], 0.016, 0x5D6260, 6)
-                m.move((x, y + H + 0.12, z + 0.86 * s), rot("x", 0.75 * s))
-                m.box((-0.17, -0.035, -0.09), (0.17, 0.035, 0.09), 0x303435, METAL, 0.45, bevel=0 if far else 0.01)
-                m.poly([(-0.15, -0.0365, -0.07), (0.15, -0.0365, -0.07), (0.15, -0.0365, 0.07), (-0.15, -0.0365, 0.07)], 0xFFF4DE, LAMP, 1.0)
+                    m.box((x - 0.05, H + 0.12, z * 0.5 - 0.04), (x + 0.05, H + 0.135, z * 0.5 + 0.04), 0x5D6260, METAL, 0.5, bevel=0.002)
+                    m.tube(smooth([(x, H + 0.13, z * 0.5), (x, H + 0.26, z * 0.7), (x, H + 0.29, z + 0.35 * s), (x, H + 0.24, z + 0.78 * s)], 4), 0.016, 0x5D6260, 8)
+                    m.tube(smooth([(x + 0.02, H + 0.13, z * 0.4), (x + 0.024, H + 0.24, z * 0.7), (x + 0.03, H + 0.25, z + 0.35 * s), (x + 0.02, H + 0.21, z + 0.76 * s)], 3), 0.0045, 0x141617, 5, PLASTIC, 0.7)
+                m.move((x, y + H + 0.20, z + 0.86 * s), rot("x", 0.75 * s))
+                if far:
+                    m.box((-0.17, -0.035, -0.09), (0.17, 0.035, 0.09), 0x303435, METAL, 0.45)
+                else:  # a cast floodlight: finned back, framed glass
+                    m.box((-0.17, -0.030, -0.095), (0.17, 0.012, 0.095), 0x3A3F40, METAL, 0.5, bevel=0.012)
+                    for k in range(9):
+                        m.box((-0.13 + 0.032 * k - 0.003, 0.012, -0.075), (-0.13 + 0.032 * k + 0.003, 0.042, 0.075), 0x3A3F40, METAL, 0.5, skip="-y")
+                    m.box((-0.172, -0.038, -0.097), (0.172, -0.030, 0.097), 0x2A2E2F, METAL, 0.4, bevel=0.003)
+                z0 = -0.0365 if far else -0.0386
+                m.poly([(-0.15, z0, -0.075), (0.15, z0, -0.075), (0.15, z0, 0.075), (-0.15, z0, 0.075)], 0xFFF4DE, LAMP, 1.0)
     m.move()
     if wall:
         return
-    top = y + (0.75 if faces == 1 else -H)
+    top = y + (0.95 if faces == 1 else -H - 0.12)
     if far:
         m.box((-0.15, 0, -0.15), (0.15, top, 0.15), STEEL, METAL, 0.6)
         return
     # A rolled tube on a bolted plate, stiffened by gussets, in a concrete foot.
-    m.lathe([(0.165, 0.1), (0.165, 0.45), (0.165, top), (0, top + 0.01)], [0x7E807A, STEEL, STEEL], 20, RUSTY, 0.6)
-    m.box((-0.29, 0.08, -0.29), (0.29, 0.105, 0.29), 0x7E807A, RUSTY, 0.85)
+    m.lathe([(0.165, 0.1), (0.165, 0.22), (0.165, 0.7), (0.165, top - 0.3), (0.165, top), (0, top + 0.01)], [0x7E807A, STEEL, STEEL, STEEL, STEEL], 24, RUSTY, 0.58)
+    m.lathe([(0.168, 0.105), (0.186, 0.108), (0.178, 0.122), (0.166, 0.128)], 0x6A5F54, 24, RUSTY, 0.8)  # the weld
+    m.lathe([(0.1655, 2.02), (0.168, 2.022), (0.168, 2.03), (0.1655, 2.032)], STEEL, 24, RUSTY, 0.62)
+    m.box((-0.29, 0.08, -0.29), (0.29, 0.105, 0.29), 0x7E807A, RUSTY, 0.74, bevel=0.003)
     for k, (a, h) in enumerate(((0.3, 1.52), (0.9, 1.34), (-0.5, 1.63), (2.9, 1.45), (3.6, 1.6))):
         m.patch(40 + k * 3 % 10, 0.168 + 0.001 * k, a, h, 0.12, 0.078, colour=0xE9E5DA, steps=4, tilt=0.25 * math.sin(k * 2.3))
     scribble(m, 31, round_(0.169, 0.1, 1.12), 0.26, 0.14)
@@ -322,15 +399,23 @@ def board(m, faces, lit, far=False, wall=False):
     for k in range(4):
         m.move(turn=rot("y", math.pi / 2 * k))
         for s in (-0.006, 0.006):
-            q = [(s, 0.105, 0.16), (s, 0.105, 0.27), (s, 0.3, 0.16)]
-            m.poly(q if s < 0 else q[::-1], 0x7E807A, RUSTY, 0.8)
-        m.box((0.2, 0.105, 0.2), (0.24, 0.135, 0.24), 0x6B5140, RUSTY, 1.0)
+            q = [(s, 0.105, 0.16), (s, 0.105, 0.27), (s, 0.13, 0.27), (s, 0.3, 0.175), (s, 0.3, 0.16)]
+            m.poly(q if s < 0 else q[::-1], 0x7E807A, RUSTY, 0.7)
+        q = [(-0.006, 0.13, 0.27), (0.006, 0.13, 0.27), (0.006, 0.3, 0.175), (-0.006, 0.3, 0.175)]
+        m.poly(q, 0x7E807A, RUSTY, 0.8)
+        m.move(rot("y", math.pi / 2 * k) @ np.array((0.225, 0.105, 0.225)))
+        m.lathe([(0.030, 0), (0.030, 0.004), (0.022, 0.004), (0.022, 0.024), (0.013, 0.024), (0.013, 0.05), (0, 0.052)], 0x6B5140, 6, RUSTY, 0.86, sharp=0.2)
     m.move()
     if faces == 1:
-        for h in (-0.62, 0.0, 0.62):  # brackets from the post to the rails
-            m.box((-0.26, y + h - 0.05, 0.1), (0.26, y + h + 0.05, 0.18), STEEL, METAL, 0.6)
+        for h in (-0.85, 0.0, 0.85):  # welded brackets from the post to the channels
+            m.box((-0.70, y + h - 0.05, 0.085), (0.70, y + h + 0.05, 0.106), STEEL, RUSTY, 0.6, bevel=0.003)
+        m.box((-0.17, y - 0.95, 0.0), (0.17, y + 0.95, 0.087), STEEL, RUSTY, 0.58, bevel=0.004)
+        for s in (-1, 1):  # braces from the post up to the outer channels
+            m.tube([(s * 0.13, y - 1.65, 0.02), (s * 1.86, y - 0.98, 0.10)], 0.03, STEEL, 10, RUSTY, 0.62)
     else:
-        m.box((-1.3, top - 0.16, -0.12), (1.3, top - 0.08, 0.12), STEEL, METAL, 0.6)
+        m.box((-1.9, top - 0.02, -0.12), (1.9, top + 0.13, 0.12), STEEL, RUSTY, 0.6, bevel=0.006)
+        for s in (-1, 1):
+            m.tube([(s * 0.13, top - 0.7, 0), (s * 1.5, top - 0.01, 0)], 0.035, STEEL, 10, RUSTY, 0.62)
 
 
 def print_plane(m, far=False):
@@ -425,8 +510,10 @@ def scooter(m, far=False, fallen=False):
         m.text("Jede", 0.062, (0, -0.017, 0), 0xF2F4F0, "bahnschrift.ttf")
         m.at = o
     for s in (-1, 1):  # twin legs of the stand
-        m.tube([(-0.10, 0.11, s * 0.045), (-0.055, 0.045, s * 0.085), (-0.045, 0.006, s * 0.108), (-0.02, 0.003, s * 0.112)], 0.0075, 0x8E9494, 7, METAL, 0.45)
+        leg = [(-0.10, 0.11, s * 0.045), (0.0, 0.088, s * 0.052), (0.06, 0.086, s * 0.055), (0.085, 0.088, s * 0.058)] if fallen else [(-0.10, 0.11, s * 0.045), (-0.055, 0.045, s * 0.085), (-0.045, 0.006, s * 0.108), (-0.02, 0.003, s * 0.112)]
+        m.tube(leg, 0.0075, 0x8E9494, 7, METAL, 0.45)
     m.move()
+    m.settle(lean @ np.array((-0.05, 0.30, 0)) + base[1])
 
 
 def wheelie(m, far=False):
@@ -533,10 +620,12 @@ def skip(m, far=False):
     """A builders' skip: dented sheet steel in the hirer's colour, full of plaster, brick and boards."""
     r, c = random.Random(3), 0xFFFFFF  # tinted by the shader, one of five firms
     A, B, inner = [(-1.05, 0.12), (1.05, 0.12), (1.7, 1.12), (-1.7, 1.12)], 0.86, 0x6B5748
-    nx, ny = (1, 1) if far else (22, 7)
+    nx, ny = (1, 1) if far else (30, 9)
     waves = [(r.uniform(2, 6), r.uniform(3, 7), r.uniform(0, 6)) for _ in range(5)]
     dent = lambda u, v: 0 if far else 0.007 * sum(math.sin(a * u + b * v + e) for a, b, e in waves) - 0.045 * math.exp(-((u - 0.55) ** 2 + (v - 0.62) ** 2) * 22) - 0.03 * math.exp(-((u + 0.8) ** 2 + (v - 0.35) ** 2) * 16)
-    dirty = lambda i, j: -(0.58 + 0.3 * (1 - i / ny) ** 2 + (0.12 if i == ny - 1 else 0))
+    # How readily the paint has gone: the floor line that drags, the rim that is struck, the ends.
+    near = lambda x, reach: math.exp(-((x / reach) ** 2))
+    dirty = lambda i, j: -(0.55 + 0.42 * max(near(i / ny, 0.13), 0.75 * near(1 - i / ny, 0.10), 0.7 * near(j / nx, 0.05), 0.7 * near(1 - j / nx, 0.05)))
     for s in (-1, 1):
         rows = []
         for i in range(ny + 1):
@@ -548,14 +637,15 @@ def skip(m, far=False):
         m.poly(q[::-1] if s > 0 else q, inner, RUSTY, 0.95)
         n = 1 if far else 9
         rows = [[(s * (1.05 + 0.65 * i / ny + 0.6 * dent(s * 0.7 + z, i / ny) * (0 < i < ny)), 0.12 + i / ny, -s * z * B) for z in (j / n * 2 - 1 for j in range(n + 1))] for i in range(ny + 1)]
-        m.grid(rows, c, RUSTY, dirty, sharp=1.0)
+        m.grid(rows, c, RUSTY, lambda i, j: dirty(i, j * nx / n), sharp=1.0)
         q = [(s * 0.98, 0.12, B), (s * 0.98, 0.12, -B), (s * 1.63, 1.12, -B), (s * 1.63, 1.12, B)]
         m.poly(q if s > 0 else q[::-1], inner, RUSTY, 0.95)
-    n = 6 if far else 18
-    h = [[0.70 + 0.34 * math.exp(-((i / n - 0.45) ** 2 + (j / n - 0.5) ** 2) * 6) + r.uniform(-0.035, 0.035) for j in range(n + 1)] for i in range(n + 1)]
+    n = 6 if far else 24
+    bumps = [(r.random(), r.random(), r.uniform(-0.05, 0.07), r.uniform(60, 260)) for _ in range(26)]
+    heap = lambda u, v: 0.70 + 0.32 * math.exp(-((u - 0.45) ** 2 + (v - 0.5) ** 2) * 6) + sum(k * math.exp(-((u - a) ** 2 * 4 + (v - b) ** 2) * w) for a, b, k, w in bumps)
+    h = [[heap(i / n, j / n) + (0 if far else r.uniform(-0.006, 0.006)) for j in range(n + 1)] for i in range(n + 1)]
     P = lambda i, j: ((i / n * 2 - 1) * 1.42, h[i][j], (j / n * 2 - 1) * (B - 0.075))
-    shade = [[r.choice([0x9C9488, 0x8A8278, 0xA79F93, 0x94806F]) for _ in range(n)] for _ in range(n)]
-    m.grid([[P(i, j) for j in range(n + 1)] for i in range(n + 1)], lambda i, j: shade[i][j], STONE, 1.0, sharp=0.5)
+    m.grid([[P(i, j) for j in range(n + 1)] for i in range(n + 1)], 0x9A9184, STONE, 1.0, sharp=1.4)
     if far:
         return
     top = 1.12
@@ -577,8 +667,8 @@ def skip(m, far=False):
             m.at = base
         o = m.at
         m.move((0, 0, 0), rot("y", 0 if s > 0 else math.pi))
-        m.text("ODVOZ SUTI", 0.15, (0, 0.70, B + 0.020), 0xE9E6DC)
-        m.text("KONTEJNERY VRBA", 0.075, (0, 0.585, B + 0.020), 0xE9E6DC)
+        m.text("ODVOZ SUTI", 0.15, (0, 0.70, B + 0.020), 0xE9E6DC, mat=RUSTY, param=0.58)
+        m.text("KONTEJNERY VRBA", 0.075, (0, 0.585, B + 0.020), 0xE9E6DC, mat=RUSTY, param=0.58)
         for x in (-1.0, 1.0):  # reflective corner marks
             m.at = (rot("y", 0 if s > 0 else math.pi), np.zeros(3))
             for k in range(4):
@@ -588,28 +678,55 @@ def skip(m, far=False):
     high = lambda x, z: h[max(0, min(n, round((x / 1.42 + 1) / 2 * n)))][max(0, min(n, round((z / (B - 0.075) + 1) / 2 * n)))]
 
     def lump(k, colour):
-        """A broken piece of plaster or concrete."""
-        rows = [ring((0, y * k, 0), (0, 0, 1), (1, 0, 0), k * w * r.uniform(0.8, 1.2), k * w * r.uniform(1.1, 1.7), 7, 2.2) for y, w in ((-0.45, 0.8), (-0.3, 1.3), (0.15, 1.4), (0.4, 0.8))]
-        for q in rows:
-            for p in q:
-                p += np.array([r.uniform(-0.12, 0.12) * k for _ in range(3)])
-        m.loft(rows, colour, STONE, 0.95, 0.35)
+        """A broken piece of plaster or concrete: worn round, with one flat old face."""
+        cut = r.uniform(0.15, 0.4)
+        rows = []
+        for y in (-0.5, -0.42, -0.15, 0.15, cut, cut + 0.02):
+            f = (1 - (abs(y) / 0.56) ** 2.5) ** 0.5
+            q = ring((0, y * k, 0), (0, 0, 1), (1, 0, 0), k * f * 1.3, k * f * 1.7, 8, 2.6)
+            for e in q:
+                e += np.array([r.uniform(-0.07, 0.07) * k for _ in range(3)])
+            rows.append(q)
+        m.loft(rows, colour, STONE, 0.95, 0.75)
 
-    for _ in range(58):
-        x, z = r.uniform(-1.25, 1.25), r.uniform(-0.70, 0.70)
-        m.move((x, high(x, z) + 0.02, z), rot("y", r.uniform(0, 6)) @ rot("x", r.uniform(-0.7, 0.7)) @ rot("z", r.uniform(-0.5, 0.5)))
-        if r.random() < 0.5:
-            cut = r.choice([0.125, 0.125, 0.07])
-            m.box((-cut, -0.033, -0.06), (cut, 0.033, 0.06), r.choice([0x8E4A33, 0xA05B40, 0x7B4331, 0xB09A8C]), STONE, 0.9, bevel=0.006)
+    def brick(colour):
+        """Half or all of a brick; the broken end is ragged, and old mortar sticks to one bed."""
+        long = r.choice([0.27, 0.27, 0.16, 0.12])
+        rows = [ring((0, 0, x * long / 2), (1, 0, 0), (0, 1, 0), 0.128 * f, 0.063 * f, 8, 14) for x, f in ((-1, 0.94), (-0.97, 1), (0.3, 1), (0.9, 0.99), (1, 0.72))]
+        if long < 0.2:
+            for q in rows[3:]:
+                for e in q:
+                    e += np.array((r.uniform(-0.012, 0.012), r.uniform(-0.008, 0.008), r.uniform(-0.03, 0.02)))
+        m.loft(rows, colour, STONE, 0.9, 0.6)
+        if r.random() < 0.6:
+            q = [ring((r.uniform(-0.01, 0.01), 0.031 + y, -0.1 * long), (0, 0, 1), (1, 0, 0), long * 0.6 * f, 0.10 * f, 9, 2.4) for y, f in ((0, 1.05), (0.006, 0.9), (0.010, 0.5))]
+            m.loft(q, 0xA8A196, STONE, 0.95, 0.9)
+
+    def lay(x, z, sink, tilt=0.6):
+        m.move((x, high(x, z) + sink, z), rot("y", r.uniform(0, 6)) @ rot("x", r.uniform(-tilt, tilt)) @ rot("z", r.uniform(-tilt, tilt)))
+
+    for _ in range(60):
+        x, z = r.uniform(-1.27, 1.27), r.uniform(-0.68, 0.68)
+        lay(x, z, 0.008)
+        if r.random() < 0.55:
+            brick(r.choice([0x8A4B36, 0x99583F, 0x76432F, 0xA4715A]))
         else:
-            lump(r.uniform(0.09, 0.19), r.choice([0xB9B0A2, 0xA9A295, 0xC4BDB0, 0x8F8A82]))
+            lump(r.uniform(0.08, 0.17), r.choice([0xB3AA9C, 0xA39C90, 0xBDB6A9, 0x8C877F]))
+    for _ in range(170):  # crumbs and chips between them, half buried
+        x, z = r.uniform(-1.3, 1.3), r.uniform(-0.72, 0.72)
+        lay(x, z, 0.0, 1.5)
+        k = r.uniform(0.012, 0.034)
+        base = ring((0, -0.3 * k, 0), (0, 0, 1), (1, 0, 0), k * r.uniform(1, 2), k * r.uniform(1, 2), 5, 2)
+        tip, tone = np.array((r.uniform(-0.3, 0.3) * k, 0.6 * k, r.uniform(-0.3, 0.3) * k)), r.choice([0xB0A89B, 0x9A9184, 0x8F5240, 0xC2BBAF])
+        for a, b in zip(base, base[1:] + base[:1]):
+            m.poly([a, b, tip], tone, STONE, 0.95)
     for k in range(6):
-        m.move((-0.35 + 0.16 * k, 1.02 + 0.045 * k, -0.22 + 0.09 * k), rot("y", 0.09 * k - 0.24) @ rot("z", 0.20 + 0.06 * k))
+        m.move((-0.45 + 0.17 * k, 1.03 + 0.03 * k, -0.30 + 0.12 * k), rot("y", r.uniform(-0.5, 0.35)) @ rot("z", 0.10 + 0.05 * k) @ rot("x", r.uniform(-0.7, 0.7)))
         m.box((-1.0 + 0.1 * (k % 3), -0.013, -0.06), (0.8, 0.013, 0.06), r.choice([0x9A7A52, 0x7F6546, 0xB9B4A6]), WOOD, 0.8, bevel=0.002)
     m.move((0.75, 1.03, 0.30), rot("y", 0.7) @ rot("z", 0.35))  # a gutter end, a cement sack
     m.tube([(-0.55, 0, 0), (0.45, 0.02, 0)], 0.055, 0x77756E, 12, METAL, 0.6, caps=False)
     m.move((-0.78, 0.98, 0.22), rot("y", 0.5) @ rot("z", -0.2))
-    m.pillow((0.55, 0.15, 0.34), 0xB7A98D, n=8, seed=4, crease=0.012)
+    m.cushion((0.55, 0.13, 0.36), 0xA79C86, 4, puff=0.35, n=40, piping=False, square=4, creases=11)
     m.move()
 
 
@@ -752,22 +869,24 @@ def dumped(m, far=False):
             m.box((s * 0.80 - 0.12, 0.08, -0.44), (s * 0.80 + 0.12, 0.6, 0.44), cloth, PAPER, 0.9)
     else:
         put(0, 0.23, 0)
-        m.box((-0.86, -0.13, -0.40), (0.86, 0.10, 0.40), cloth, PAPER, 0.9, bevel=0.02)
-        for x in (-0.36, 0.36):
-            put(x, 0.62, -0.30, rot("x", -0.14))
-            m.pillow((0.74, 0.62, 0.27), cloth, n=9, seed=3 + int(x > 0), square=4.5, crease=0.0035)
-        for s in (-1, 1):
-            put(s * 0.84, 0.36, -0.02)
-            m.pillow((0.24, 0.56, 0.90), cloth, n=9, seed=6 + s, square=5, crease=0.003)
-        put(-0.36, 0.42, 0.10)
-        m.pillow((0.70, 0.19, 0.66), worn, n=9, seed=11, slump=0.35)
-        put(0.44, 0.47, 0.26, rot("y", 0.5) @ rot("x", 0.62))  # one cushion pulled out
-        m.pillow((0.70, 0.18, 0.62), worn, n=9, seed=12, slump=0.2)
+        m.box((-0.74, -0.13, -0.40), (0.74, 0.09, 0.385), cloth, CLOTH, 0.5, bevel=0.012)
+        for x in (-0.25, 0.25):  # seams down the front rail
+            m.tube([(x, -0.125, 0.386), (x, 0.085, 0.386)], 0.003, 0x4A322B, 4, CLOTH, 0.5, caps=False)
+        for x in (-0.37, 0.37):
+            put(x, 0.60, -0.27, rot("x", math.pi / 2 - 0.16))
+            m.cushion((0.735, 0.21, 0.62), cloth, 3 + int(x > 0), puff=0.32, sag=0.10, creases=9)
+        for s in (-1, 1):  # arms, upholstered over a board
+            put(s * 0.845, 0.345, -0.005, rot("z", math.pi / 2))
+            m.cushion((0.53, 0.20, 0.84), cloth, 6 + s, puff=0.10, square=12, creases=3)
+        put(-0.37, 0.405, 0.055)
+        m.cushion((0.725, 0.165, 0.66), worn, 11, puff=0.22, sag=0.38, creases=10)
+        put(0.42, 0.46, 0.27, rot("y", 0.45) @ rot("x", 0.62))  # one cushion pulled out
+        m.cushion((0.725, 0.165, 0.66), worn, 12, puff=0.26, sag=0.12, creases=8)
         put(0, 0, 0)
         for x in (-0.76, 0.76):
             for z in (-0.32, 0.32):
                 m.tube([(x, 0.10, z), (x * 1.02, 0.0, z * 1.04)], [0.026, 0.017], 0x4A3526, 10, WOOD, 0.5)
-    m.move((1.02, 0, 0.05), rot("y", -0.35) @ rot("z", -0.16))  # a chipboard shelf, one board gone
+    m.move((0.96, 0.054, -0.02), rot("y", 0.10) @ rot("z", 0.195))  # a chipboard shelf against the arm, one board gone
     for x0, y0, x1, y1 in ((-0.28, 0, -0.262, 1.5), (0.262, 0, 0.28, 1.5), (-0.262, 0.02, 0.262, 0.038), (-0.262, 0.5, 0.262, 0.518), (-0.262, 1.482, 0.262, 1.5)):
         m.box((x0, y0, -0.13), (x1, y1, 0.13), 0xA58B66, WOOD, 0.5 if x1 - x0 < 0.1 else 0.8, bevel=0 if far else 0.0015)
         if not far and x1 - x0 > 0.1:
@@ -901,10 +1020,10 @@ REGISTRY = [
     ("GlazedColumn", column, 45, 420, True),
     ("PastedColumn", lambda m, far=False: pasted(m, 11, True, far), 45, 420, True),
     ("PastedColumnOld", lambda m, far=False: pasted(m, 29, False, far), 45, 420, True),
-    ("Billboard", lambda m, far=False: board(m, 1, False, far), 70, 900, True),
-    ("DoubleBillboard", lambda m, far=False: board(m, 2, False, far), 70, 900, True),
-    ("LitBillboard", lambda m, far=False: board(m, 1, True, far), 70, 900, True),
-    ("LitDoubleBillboard", lambda m, far=False: board(m, 2, True, far), 70, 900, True),
+    ("Billboard", lambda m, far=False: board(m, 1, False, far), 48, 900, True),
+    ("DoubleBillboard", lambda m, far=False: board(m, 2, False, far), 48, 900, True),
+    ("LitBillboard", lambda m, far=False: board(m, 1, True, far), 48, 900, True),
+    ("LitDoubleBillboard", lambda m, far=False: board(m, 2, True, far), 48, 900, True),
     ("Hoarding", lambda m, far=False: board(m, 1, True, far, True), 70, 900, False),
     ("Print", print_plane, 420, 420, False),
     ("Scooter", scooter, 28, 160, True),
@@ -912,7 +1031,7 @@ REGISTRY = [
     ("WheelieBin", wheelie, 30, 200, True),
     ("PavingWorks", works, 40, 260, True),
     ("Cone", cone, 25, 160, True),
-    ("Skip", skip, 40, 300, True),
+    ("Skip", skip, 26, 300, True),
     ("ScaffoldBase", scaffold_base, 45, 700, False),
     ("Scaffold", lambda m, far=False: scaffold(m, False, far), 40, 700, False),
     ("ScaffoldBraced", lambda m, far=False: scaffold(m, True, far), 40, 700, False),
@@ -920,7 +1039,7 @@ REGISTRY = [
     ("Banner", banner, 700, 700, False),
     ("WallPainting", wall_painting, 700, 700, False),
     ("Toilet", toilet, 35, 260, True),
-    ("DumpedFurniture", dumped, 30, 180, True),
+    ("DumpedFurniture", dumped, 20, 180, True),
     ("Kegs", kegs, 25, 140, True),
     ("Charger", charger, 28, 160, True),
     ("TemporarySign", temporary_sign, 30, 200, True),

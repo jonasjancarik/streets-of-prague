@@ -91,5 +91,6 @@ fn view_normal(n:vec3<f32>)->vec3<f32>{let x=normalize(vec3(camera.view_projecti
  let rough=min(max(select(base_rough,.39,k==49.||k==50.),.045)+gr,1.);let nv=clamp(dot(n,v),0.,1.);let fab=textureSampleLevel(dfg,dfg_sampler,vec2(rough,nv),0.).rg;
  let cloud=base_cloud_lit(textureSampleLevel(clouds,cloud_sampler,base_cloud_uv(i.world.xz,light.cloud.xy,light.cloud.w),0.).r,light.cloud.z);let radiance=light.radiance.xyz*cloud*source_sun_visibility(i.world,n);
  let f0=vec3(.04);let color=source_direct_diffuse(n,v,light.sun.xyz,radiance,c,f0,1.)+source_direct_specular(n,light.sun.xyz,radiance,ggx(rough,n,v,light.sun.xyz),source_direct_compensation(fab,f0))+source_indirect_diffuse(base_hemi(n,light.sky.xyz,light.ground.xyz),c,source_single_scatter(fab,f0,1.),source_multi_scatter(fab,f0,1.));
- return bins_fog(vec4(color+glow,1.),i.depth);
+ let lamplit=c*source_lamp_light(i.world,n,false);
+ return bins_fog(vec4(color+lamplit+glow,1.),i.depth);
 }

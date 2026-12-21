@@ -7,7 +7,7 @@ material's own number (see props.wgsl).
 import math, random
 import numpy as np
 
-PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT, RUSTY = range(1, 13)
+PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT, RUSTY, CLOTH = range(1, 14)
 
 
 def srgb(h):
@@ -28,8 +28,12 @@ def ring(centre, right, up, w, h, n=16, square=3.0):
     out = []
     for k in range(n):
         c, s = math.cos(math.tau * (k + 0.5) / n), math.sin(math.tau * (k + 0.5) / n)
-        r = (abs(c) ** square + abs(s) ** square) ** (-1 / square)
-        out.append(centre + right * (w / 2 * r * c) + up * (h / 2 * r * s))
+        if square >= 6:  # nearly a box: spend the points on its corners
+            c, s = (math.copysign(abs(q) ** (2 / square), q) for q in (c, s))
+        else:
+            r = (abs(c) ** square + abs(s) ** square) ** (-1 / square)
+            c, s = r * c, r * s
+        out.append(centre + right * (w / 2 * c) + up * (h / 2 * s))
     return out
 
 
@@ -182,7 +186,8 @@ class Mesh:
 
     def grid(self, rows, colour, mat=PAINT, param=0.5, wrap=False, sharp=0.7, back=False):
         """A smooth surface through rows of points; bends over `sharp` radians stay hard.
-        It faces cross(along a row, from row to row). colour and param may be f(row, column)."""
+        It faces cross(along a row, from row to row). colour may be f(row, column) of a cell,
+        param of a point."""
         P = np.asarray(rows, float)
         a, b = P.shape[0] - 1, P.shape[1] - (0 if wrap else 1)
         at = lambda i, j: P[i, j % P.shape[1]]
@@ -205,12 +210,12 @@ class Mesh:
         for i in range(a):
             for j in range(b):
                 c = colour(i, j) if callable(colour) else colour
-                v = param(i, j) if callable(param) else param
                 ids = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)]
+                uv = [(-mat, param(x, y) if callable(param) else param) for x, y in ids]
                 pts, ns = [at(x, y) for x, y in ids], [normal(i, j, x, y) for x, y in ids]
-                self.poly(pts, c, mat, v, ns)
+                self.poly(pts, c, normals=ns, uv=uv)
                 if back:
-                    self.poly(pts[::-1], c, mat, v, [-n for n in ns[::-1]])
+                    self.poly(pts[::-1], c, normals=[-n for n in ns[::-1]], uv=uv[::-1])
 
     def loft(self, rings, colour, mat=PAINT, param=0.5, sharp=0.7, caps=True):
         """Skin over closed loops of equal length, each seen anticlockwise from the next."""
@@ -220,23 +225,36 @@ class Mesh:
             self.poly(rings[0][::-1], pick(colour, 0), mat, pick(param, 0))
             self.poly(rings[-1], pick(colour, len(rings) - 2), mat, pick(param, len(rings) - 2))
 
-    def pillow(self, size, colour, mat=PAPER, param=0.9, n=10, square=5.0, slump=0.0, seed=1, crease=0.006):
-        """An upholstered cushion centred on the origin, full in the middle, with folds."""
+    def cushion(self, size, colour, seed=1, puff=0.25, sag=0.0, n=40, piping=True, square=9.0, creases=7):
+        """An upholstered cushion round the origin: side panel, welted seams, a full or sat-in top."""
         w, h, d = size
         r = random.Random(seed)
-        waves = [(r.uniform(3, 11), r.uniform(3, 11), r.uniform(0, 6)) for _ in range(4)]
-        rows = []
-        for i in range(n + 1):
-            t = -math.cos(math.pi * i / n)
-            k = max(1e-3, (1 - abs(t) ** square)) ** (1 / square)
-            loop = ring((0, t * h / 2, 0), (0, 0, 1), (1, 0, 0), d * k, w * k, 4 * n, square)
-            for q in loop:
-                q[1] -= slump * h * (1 - (2 * q[0] / w) ** 2) * (1 - (2 * q[2] / d) ** 2) * max(0, t)
-                q += crease * sum(math.sin(a * q[0] * 3 + b * q[2] * 3 + c + 4 * q[1]) for a, b, c in waves) * np.array((0.3, 1, 0.3))
-            rows.append(loop)
-        self.loft(rows, colour, mat, param, 1.0)
+        folds = [(r.uniform(0, math.tau), r.uniform(0.55, 0.9), r.uniform(0.005, 0.014), r.uniform(0.09, 0.16)) for _ in range(creases)]
+        seat = (r.uniform(-0.15, 0.15), r.uniform(-0.1, 0.2))
+        profile = [(0.0, -0.5), (0.7, -0.5), (0.96, -0.45), (1.0, -0.36), (1.0, 0.36), (0.96, 0.45), (0.86, 0.5), (0.72, 0.5), (0.54, 0.5), (0.32, 0.5), (0.0, 0.5)]
 
-    def text(self, words, size, origin, colour=0x15161A, font="bahnschrift.ttf", align="CENTER"):
+        def loop(k, f):
+            out = []
+            for q in ring((0, h * f, 0), (0, 0, 1), (1, 0, 0), max(k, 0.004) * d, max(k, 0.004) * w, n, square):
+                u, v = 2 * q[0] / w, 2 * q[2] / d
+                dome = max(0, 1 - u * u) ** 0.8 * max(0, 1 - v * v) ** 0.8
+                if f > 0.4:
+                    q[1] += h * (puff * dome - sag * math.exp(-((u - seat[0]) ** 2 + (v - seat[1]) ** 2) * 2.6))
+                    turn = math.atan2(v, u)
+                    for a, at, deep, wide in folds:
+                        away = abs((turn - a + math.pi) % math.tau - math.pi)
+                        q[1] -= deep * math.exp(-((away / wide) ** 2)) * math.exp(-(((k - at) / 0.22) ** 2))
+                elif f < -0.4:
+                    q[1] -= h * 0.4 * puff * dome
+                out.append(q)
+            return out
+
+        self.loft([loop(k, f) for k, f in profile], colour, CLOTH, 0.5, 0.9, caps=False)
+        if piping:
+            for f in (-0.40, 0.40):
+                self.tube(ring((0, h * f, 0), (0, 0, 1), (1, 0, 0), d * 0.999, w * 0.999, n, square), 0.0065, tuple(c * 0.8 for c in srgb(colour)), 4, CLOTH, 0.5, closed=True)
+
+    def text(self, words, size, origin, colour=0x15161A, font="bahnschrift.ttf", align="CENTER", mat=PAPER, param=0.7):
         """Flat lettering that faces +z, for the few words that have no place on a sheet."""
         import bpy
         c = bpy.data.curves.new("t", "FONT")
@@ -254,8 +272,48 @@ class Mesh:
             q = [(x + v.x, y + v.y, z) for v in p]
             if (p[1] - p[0]).cross(p[2] - p[0]).z < 0:
                 q = q[::-1]
-            self.poly(q, colour, PAPER, 0.7)
+            self.poly(q, colour, mat, param)
         bpy.data.objects.remove(o)
+
+    def settle(self, weight):
+        """Let the whole mesh come to rest on level ground, as it stands now, with its centre
+        of mass at `weight`. It turns onto the hull face under that point."""
+        import bmesh
+        pts = np.array([row[:3] for row in self.v])
+        weight = np.asarray(weight, float)
+        for _ in range(12):
+            bm = bmesh.new()
+            for q in np.unique(np.round(pts, 4), axis=0):
+                bm.verts.new(q)
+            bmesh.ops.convex_hull(bm, input=bm.verts)
+            under = None
+            for f in bm.faces:
+                n = np.array(f.normal)
+                a = np.array(f.verts[0].co)
+                if np.dot(n, a - weight) < 0:
+                    n = -n
+                if n[1] < -1e-3:
+                    drop = np.dot(n, a - weight) / -n[1]
+                    q = weight - np.array((0, drop, 0))
+                    c = [np.array(v.co) for v in f.verts]
+                    side = [np.dot(np.cross(c[(i + 1) % len(c)] - c[i], q - c[i]), n) for i in range(len(c))]
+                    if all(v >= -1e-9 for v in side) or all(v <= 1e-9 for v in side):
+                        under = n
+                        break
+            bm.free()
+            if under is None or under[1] < -0.999999:
+                break
+            axis = np.cross(under, (0, -1, 0))
+            angle = math.asin(min(1, np.linalg.norm(axis)))
+            k = axis / np.linalg.norm(axis)
+            K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+            R = np.eye(3) + math.sin(angle) * K + (1 - math.cos(angle)) * K @ K
+            pts, weight = pts @ R.T, R @ weight
+            for row in self.v:
+                row[:3], row[3:6] = R @ np.array(row[:3]), R @ np.array(row[3:6])
+        low = pts[:, 1].min()
+        for row in self.v:
+            row[1] -= low
 
     def array(self):
         return np.array(self.v, dtype=np.float64).reshape(-1, 11)

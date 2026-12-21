@@ -54,6 +54,12 @@ fn street_mirror(r:vec3<f32>,at:vec3<f32>,dark:f32)->vec3<f32>{
  let street=light.ground.xyz*.32;
  return mix(mix(street,front,smoothstep(-.10,-.05,rise)),sky,smoothstep(roof-.03,roof+.03,rise));
 }
+/// Four octaves, each turned, so that no lattice shows.
+fn prop_fbm(p:vec2<f32>)->f32{
+ var q=p;var sum=0.;var k=.5;
+ for(var o=0;o<4;o++){sum+=k*wear_noise(q);q=vec2(.80*q.x-.60*q.y,.60*q.x+.80*q.y)*2.13+17.3;k*=.5;}
+ return sum/.9375;
+}
 /// Material 12 writes roughness .5 for sound paint and up to 1 where it rusts first.
 /// A negative number takes the hirer's colour instead of the vertex's.
 fn uv_rust(v:f32)->f32{return clamp(abs(v)*2.-1.,0.,1.);}
@@ -89,7 +95,7 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
        // The frame stands proud of the paper and shades its edges.
        let rim=min(min(uv.x,1.-uv.x)*1.2,min(uv.y*.7,(1.-uv.y)*1.75));c*=.55+.45*smoothstep(0.,.05,rim);
     }else if(slot<20){
-       c*=paint*(1.-.10*wear_noise(uv*vec2(5.,3.)+f32(design)));rough=.75;
+       c*=paint*(1.-.10*wear_noise(uv*vec2(5.,3.)+f32(design)));rough=.46;
        if(slot>=15){
           let across=.62+.38*cos((fract(uv.x*3.)-.5)*5.);
           glow=paint*vec3(1.,.86,.64)*(dark*across*mix(.95,.22,smoothstep(0.,.95,uv.y)));
@@ -133,17 +139,35 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
        let firms=array<vec3<f32>,5>(vec3(.60,.17,.015),vec3(.62,.36,.02),vec3(.035,.13,.30),vec3(.05,.19,.09),vec3(.30,.31,.30));
        if(i.uv.y<0.){c*=firms[u32(i.edition.x)%5u];}
        let q=select(vec2(p.x+p.z*1.3+i.world.x*.17,p.y),p.xz+i.world.xz*.17,level);let run=q.x;
-       let streak=select(wear_noise(vec2(run*19.,q.y*.9))*wear_noise(vec2(run*5.,q.y*.35)+3.1),.3*wear_noise(q*4.),level);
-       let bend=vec2(wear_noise(q*9.+3.),wear_noise(q*9.+17.))-.5;let o=q+i.world.xz*.07;
-       let bloom=.55*wear_noise(o*3.7+bend*.7)+.29*wear_noise(o.yx*8.9+bend*1.3+5.)+.16*wear_noise(o*31.);
-       c=mix(c,vec3(dot(c,vec3(.33))),.25)*(1.-.45*smoothstep(.22,.6,streak));
-       let rust=smoothstep(.63,.76,bloom+.30*uv_rust(i.uv.y)+.22*streak)*options.x;
-       c=mix(c,mix(vec3(.105,.045,.022),vec3(.050,.026,.017),wear_noise(q*60.)),rust);
-       rough=.55+.35*rust;
+       let gone=uv_rust(i.uv.y);let tint=i.uv.y<0.;
+       let broad=prop_fbm(q*4.1+i.world.xz*.07);let crisp=prop_fbm(q*19.+7.);
+       let streak=select(prop_fbm(vec2(run*17.,q.y*.8))*wear_noise(vec2(run*5.,q.y*.35)+3.1),.3*wear_noise(q*4.),level);
+       // Sun and rain: the colour chalks and runs.
+       let chalk=.18+.30*wear_noise(q*1.3+11.);
+       c=mix(c,vec3(dot(c,vec3(.33)))*1.15+.02,chalk);
+       c*=.88+.24*(broad-.5)-.34*smoothstep(.25,.6,streak);
+       // Scratches down to primer and steel, longer where things are dragged and tipped.
+       let slant=vec2(q.x*.94+q.y*.34,q.y*.94-q.x*.34);let steep=vec2(q.x*.5+q.y*.87,q.y*.5-q.x*.87);
+       let s1=abs(wear_noise(vec2(slant.x*1.6,slant.y*58.))-.5);let s2=abs(wear_noise(vec2(steep.x*2.1,steep.y*71.)+5.)-.5);
+       let scored=select(0.,1.-smoothstep(.0,.026,min(s1,s2)),tint)*smoothstep(.60,.80,prop_fbm(q*2.7+31.)+.26*gone)*fine;
+       c=mix(c,vec3(.33,.31,.29),.75*scored*options.x);
+       // Rust starts at edges, seams and the floor line; its rim is crisp, with a stain around it.
+       let front=gone*1.05+(broad-.5)*1.15+(crisp-.5)*.55;
+       let rust=smoothstep(.62,.68,front)*options.x;let halo=smoothstep(.40,.64,front)*options.x;
+       c=mix(c,c*vec3(.62,.42,.30),.65*halo);
+       let flake=prop_fbm(q*47.);
+       c=mix(c,mix(vec3(.125,.052,.024),vec3(.042,.023,.016),smoothstep(.3,.7,flake)),rust);
+       rough=.50+.18*chalk+.32*rust;
+       if(tint){
+          // Splashes of mortar and plaster dust from the last site.
+          let splash=smoothstep(.70,.73,prop_fbm(q*7.3+53.))*smoothstep(.35,.75,wear_noise(q*1.1+2.));
+          c=mix(c,vec3(.40,.385,.35),.85*splash);rough=mix(rough,.95,splash);
+       }
     }else if(material==3){glass=1.;
     }else if(material==4){
-       let grain=wear_noise(vec2(p.x+p.z*1.3,p.y)*40.);let patches=wear_noise(vec2(p.x+p.z,p.y)*2.7);
-       c*=.78+.24*patches+.22*(grain-.5)*fine;c=mix(c,worn(c,p,n,fine,false),options.x);
+       let level=abs(n.y)>.7;let q=select(vec2(p.x+p.z*1.3,p.y),p.xz,level);
+       let grain=prop_fbm(q*31.);let patches=prop_fbm(q*2.7);let grit=wear_noise(q*173.);
+       c*=.74+.32*patches+(.42*(grain-.5)+.22*(grit-.5))*fine;c=mix(c,worn(c,p,n,fine,false),options.x);
     }else if(material==5){
        c*=mix(vec3(1.),furniture_detail(scuffs,p/.9,lx/.9,ly/.9),.9);c=mix(c,prop_worn(c,p,n,fine,true),.65*options.x);
     }else if(material==6){glow=c*i.uv.y*dark;rough=.4;
@@ -160,6 +184,18 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
        // Rained on for a season or two: silver, with grey-green in the damp.
        let old=options.x*(.25+.45*wear_noise(vec2(along*.8,across*3.)+board*9.));
        c=mix(c,vec3(dot(c,vec3(.33,.45,.22)))*vec3(1.02,1.,.95),old);rough=.85;
+    }else if(material==13){
+       // Upholstery: a plain weave with slubs, rubbed pale where people sat, and a tide mark
+       // where it has soaked up rain from the pavement.
+       let a=abs(n);let q=select(select(p.xy,p.zy,a.x>a.z),p.xz,a.y>.6);
+       let thread=.5+.5*sin(q.x*2300.)*sin(q.y*2300.);let weave=1.-smoothstep(.0006,.0025,length(abs(lx)+abs(ly)));
+       let slub=prop_fbm(vec2(q.x*160.,q.y*24.))+prop_fbm(vec2(q.x*24.,q.y*160.))-1.;
+       c*=1.+.34*(thread-.5)*weave+.30*slub*fine;
+       c=mix(c,vec3(dot(c,vec3(.33)))*1.35,.35*smoothstep(.45,.8,prop_fbm(q*3.1+i.world.xz*.1))*smoothstep(.2,.9,n.y));
+       let tide=p.y-.16-.13*prop_fbm(vec2((p.x+p.z)*3.7,1.3));
+       c*=mix(vec3(.50,.46,.42),vec3(1.),smoothstep(-.03,.012,tide));
+       c=mix(c,c*vec3(.70,.64,.55),(1.-smoothstep(.0,.035,abs(tide-.008)))*.7);
+       c*=.86+.28*prop_fbm(q*6.+4.);rough=.93;
     }else if(material==8){
        let q=vec2(p.x+p.z*1.7,p.y);c*=.80+.30*wear_noise(q*9.)+.18*(wear_noise(q*45.)-.5)*fine;
     }else if(material==9){
@@ -192,6 +228,7 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
  let radiance=light.radiance.xyz*cloud*source_sun_visibility(i.world,n);
  let f0=vec3(.04);
  var color=source_direct_diffuse(n,v,light.sun.xyz,radiance,c,f0,1.)+source_direct_specular(n,light.sun.xyz,radiance,ggx(rough,n,v,light.sun.xyz),source_direct_compensation(fab,f0))+source_indirect_diffuse(base_hemi(n,light.sky.xyz,light.ground.xyz),c,source_single_scatter(fab,f0,1.),source_multi_scatter(fab,f0,1.));
+ color+=c*source_lamp_light(i.world,n,false);
  // Paint and metal mirror the street too, blurred: sky above, the dim road below.
  if(glass==0.&&rough<.7){
     let r=reflect(-v,n);let around=mix(light.ground.xyz*.4,light.sky.xyz,smoothstep(-.25-rough*.5,.35+rough*.6,r.y))*.318;

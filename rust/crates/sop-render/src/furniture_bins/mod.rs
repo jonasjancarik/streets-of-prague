@@ -534,7 +534,7 @@ impl Renderer {
             bank.frame.prepare_rubbish(&camera, &mut status);
         }
         bank.frame.prepare_fittings(&camera, &mut status);
-        bank.frame.prepare_props(&camera, seconds, &mut status);
+        bank.frame.prepare_props(&camera, [seconds, dark], &mut status);
         options[2]=dark as f32;
         let clock_upload=if street && status.street_visible!=0{bank.street_bank.tick(&self.queue,((seconds/60.).floor().rem_euclid(720.)) as u32)}else{(0,0)};
         if !bank.frame.next.is_empty() {
@@ -586,8 +586,9 @@ pub fn shader(profile: SourceProfile) -> String {
         "fn bins_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}".into()
     };
     let sun=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::sun_shadows::WGSL}else{"fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}"};
+    let lamps=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::street_lamps::WGSL}else{"fn source_lamp_light(w:vec3<f32>,n:vec3<f32>,roofs:bool)->vec3<f32>{return vec3(0.);}"};
     format!(
-        "{sun}\n{}\n{}\n{}\n{}\n{fog}",
+        "{sun}\n{lamps}\n{}\n{}\n{}\n{}\n{fog}",
         crate::material_closure::WGSL,
         crate::light_models::WGSL,
         include_str!("bins.wgsl"),
