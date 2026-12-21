@@ -886,6 +886,14 @@ impl State {
     }
     pub fn bench_preparation_bytes(&self,epoch:u64,sources:&[sop_world::native_benches::LiveSource<'_>],wanted:&[Arc<sop_world::native_benches::Bench>],model:&sop_world::models::furniture_benches::PreparedBenches)->Result<usize>{self.scene.as_deref().context("bench actual Scene absent")?.bench_preparation_bytes(epoch,sources,wanted,model).map_err(|e|anyhow::anyhow!("bench current Source cold invoice: {e:?}"))}
     pub fn bench_transaction_needed(&self,sources:&[sop_world::native_benches::LiveSource<'_>],wanted:&[Arc<sop_world::native_benches::Bench>])->bool{self.scene.as_deref().is_some_and(|s|!s.bench_plan_current(sources,wanted))}
+    /// A newly installed collision source still needs its bench transaction.
+    /// A prior funding or renderer refusal waits for the normal final view.
+    pub fn needs_bench_publication(&self) -> bool {
+        self.r2_requested && self.benches_enabled && !self.benches_wait
+            && self.ready && !self.support_unready && !self.pole_wait
+            && !self.lamp_wait && !self.sign_wait
+            && self.scene.as_deref().is_some_and(|s| !s.benches_current())
+    }
     pub fn hold_benches(&mut self,wait:bool){self.benches_wait=wait;}
     pub fn enable_benches(&mut self,enabled:bool){self.benches_enabled=enabled;}
     pub fn bench_capacity(&self)->usize{self.scene.as_deref().map_or(0,Scene::bench_capacity)}

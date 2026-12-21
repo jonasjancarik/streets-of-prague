@@ -8759,16 +8759,25 @@ impl App {
 
         #[cfg(feature="rapier-physics")]
         if !held_start_preview && let Some(stream)=&mut self.streaming{let _pole_phase = native_cpu_phase("extract_wire_poles");let result=stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker);if source_error.is_none(){source_error=result.err();}}
-        if let (Some(stream),Some(source))=(&mut self.streaming,&self.bin_source){
-            let _bench_phase = native_cpu_phase("extract_benches");
-            self.physics.enable_benches(true);
-            let result=if held_start_preview {
-                stream.benches.preview(&stream.cache,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,sign_street)
-            }else{stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,sign_street,[self.game.walker.x,self.game.walker.y])};
-            if !held_start_preview {self.physics.hold_benches(result.is_err());}
-            stream.benches.error=result.as_ref().err().map(|e|format!("{e:#}"));if source_error.is_none(){source_error=result.err();}
-        }
+        let benches = self.update_bench_frame(camera, sign_street, held_start_preview);
+        if source_error.is_none() { source_error = benches.err(); }
         source_error.map_or(Ok(()),Err)
+    }
+    fn update_bench_frame(&mut self, camera: sop_core::Camera, street: bool, preview: bool) -> Result<()> {
+        let (Some(stream), Some(source), Some(gpu)) = (&mut self.streaming, &self.bin_source, &mut self.gpu)
+            else { return Ok(()) };
+        let _phase = native_cpu_phase("extract_benches");
+        let aspect = gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32;
+        self.physics.enable_benches(true);
+        let result = if preview {
+            stream.benches.preview(&stream.cache, &mut gpu.renderer, &source.benches, camera, aspect, street)
+        } else {
+            stream.benches.update(u64::from(self.scene_epoch), &stream.cache, &mut self.physics,
+                &mut gpu.renderer, &source.benches, camera, aspect, street, [self.game.walker.x, self.game.walker.y])
+        };
+        if !preview { self.physics.hold_benches(result.is_err()); }
+        stream.benches.error = result.as_ref().err().map(|e| format!("{e:#}"));
+        result
     }
     fn near_traffic_status(&self) -> serde_json::Value {
         serde_json::json!({"requested":self.options.near_traffic_cache.is_some(),"cache_error":self.near_traffic_error,
@@ -14300,6 +14309,17 @@ impl ApplicationHandler<Event> for App {
                     // Follow the checked same-Source publication before the next
                     // fixed prefix or semantic onDrop can inspect these homes.
                     if let Err(error)=self.parking.follow_published(stream){self.fail(event_loop,format!("parking published Source transfer: {error:#}"));return;}
+                }
+                // A just-installed page can complete its collision transaction
+                // against the last checked bin prefix before clock admission.
+                // Any mismatch keeps the normal hold and final-camera retry.
+                #[cfg(feature = "rapier-physics")]
+                if !self.options.scripted && self.physics.needs_bench_publication()
+                    && !self.fixed_frame_held() && !self.held_start_preview()
+                    && let Some(camera) = self.camera
+                    && self.gpu.as_ref().is_some_and(|g| g.renderer.furniture_bins_ready())
+                {
+                    let _ = self.update_bench_frame(camera, self.render_models(), false);
                 }
                 drop(world_phase);
                 let close_phase=stream_phase("stream_close");
