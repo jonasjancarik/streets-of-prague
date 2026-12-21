@@ -102,6 +102,7 @@ fn land_surface(i:Output,front:bool,id:u32)->vec4<f32>{if(id==1u){let result=roa
 fn road_mended(i:Output)->vec4<f32>{
     let p=vec2(i.world.x,-i.world.z);
     let tone=floor(i.lay/8.);
+    road_mend_way=ground_gradient(p,i.lay);
     let h=grime_hash(vec2(tone,tone*.37+3.));
     let pixel=length(fwidth(p));
     let edge=i.lay-tone*8.+(road_noise(p*9.)-.5)*.012;

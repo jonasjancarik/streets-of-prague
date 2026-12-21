@@ -21,6 +21,7 @@ type Point = [f64; 2];
 pub struct Cues {
     pub side: u32,
     pub texels: Vec<u8>,
+    pub weeds: Vec<super::weeds::Weed>,
 }
 /// A bin, stop, bench or tree and how strongly it marks the ground around it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,16 +175,20 @@ pub(super) fn prepare(world: &World, work: &mut Work<'_>) -> Result<Option<Cues>
     let road = |name: &str| t.roads.get(name).into_iter().flatten();
     let area = |name: &str| t.areas.get(name).into_iter().flatten();
     // The bits follow the rings in this order (physics_source::kerbs).
-    let mut ordinal = 0usize;
-    for ring in road("road").chain(road("sett")).chain(area("parking")).chain(road("trambed")).flatten() {
-        for i in 0..ring.len() {
-            let bits = world.gutter_edges.get(ordinal / 8).context("ground cue kerb bits")?;
-            if bits & (1 << (ordinal % 8)) != 0 {
-                f.segment(ring[i], ring[(i + 1) % ring.len()], 0, KERB, 127.)?;
+    let kerbs = |each: &mut dyn FnMut(Point, Point) -> Result<()>| -> Result<()> {
+        let mut ordinal = 0usize;
+        for ring in road("road").chain(road("sett")).chain(area("parking")).chain(road("trambed")).flatten() {
+            for i in 0..ring.len() {
+                let bits = world.gutter_edges.get(ordinal / 8).context("ground cue kerb bits")?;
+                if bits & (1 << (ordinal % 8)) != 0 {
+                    each(ring[i], ring[(i + 1) % ring.len()])?;
+                }
+                ordinal += 1;
             }
-            ordinal += 1;
         }
-    }
+        Ok(())
+    };
+    kerbs(&mut |a, b| f.segment(a, b, 0, KERB, 127.))?;
     let mut crossings = Vec::new();
     let mut carriageway = Vec::new();
     carriageway.try_reserve_exact(n * n)?;
@@ -233,11 +238,20 @@ pub(super) fn prepare(world: &World, work: &mut Work<'_>) -> Result<Option<Cues>
             }
         }
     }
+    let mut weeds = Vec::new();
+    let look = |p: Point| Cues::texel(f.corner, n, &f.texels, p);
+    kerbs(&mut |a, b| super::weeds::along(&mut weeds, a, b, false, |p| look(p).map(|t| t[0] >= 128)))?;
+    for ring in t.buildings.iter().filter(|b| b.minh < 1.).flat_map(|b| &b.rings) {
+        for i in 0..ring.len() {
+            super::weeds::along(&mut weeds, ring[i], ring[(i + 1) % ring.len()], true, |p| look(p).map(|t| t[1] > 0))?;
+        }
+    }
+    weeds.shrink_to_fit();
     let parked = t.sections.iter().flat_map(|s| s.bays.as_ref().unwrap_or(&s.polys)).chain(area("parking"));
     for p in parked {
         f.fill(p, &mut crossings, |_, texel| texel[2] = 225)?;
     }
-    Ok(Some(Cues { side: n as u32, texels: f.texels }))
+    Ok(Some(Cues { side: n as u32, texels: f.texels, weeds }))
 }
 /// Everything in the tile that people wait at, throw things near or walk round.
 fn marks(world: &World, bins: Option<&crate::native_bins::Receipt>, mut each: impl FnMut(Gather) -> Result<()>) -> Result<()> {
@@ -311,6 +325,11 @@ impl Cues {
             for g in rows {
                 let [x, y] = g.at.map(f64::from);
                 let r = f64::from(g.radius);
+                // Nothing grows where people keep treading.
+                if g.weight > 0. {
+                    f.work.take(self.weeds.len() as u64 / 4)?;
+                    self.weeds.retain(|w| (w.at[0] - g.at[0]).hypot(w.at[1] - g.at[1]) > g.radius * 0.7);
+                }
                 ensure!(x.is_finite() && y.is_finite() && (0. ..=20.).contains(&r), "ground cue mark");
                 f.visit([x - r, y - r], [x + r, y + r], |[u, v], texel| {
                     let near = 1. - (u - x).hypot(v - y) / r;
@@ -348,7 +367,7 @@ mod tests {
         f.fill(&square, &mut Vec::new(), |_, t| { t[0] = 0; inside += 1; })?;
         assert_eq!(inside, 6 * 4 - 2 * 2);
         assert_eq!((at(&f.texels, 2, 2, 0), at(&f.texels, 1, 2, 0), at(&f.texels, 4, 3, 0)), (0, 127, 127));
-        let mut c = Cues { side: n as u32, texels: f.texels };
+        let mut c = Cues { side: n as u32, texels: f.texels, weeds: Vec::new() };
         c.gather(box_, [(1., 105.25), (-1., 108.25)].into_iter().map(|(weight, x)| Gather { at: [x, -44.75], radius: 1., weight }), &|| false)?;
         assert_eq!((at(&c.texels, 10, 10, 2), at(&c.texels, 11, 10, 2), at(&c.texels, 16, 10, 2)), (255, 192, 1));
         assert_eq!(at(&c.texels, 13, 10, 2), PLAIN);

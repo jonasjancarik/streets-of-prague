@@ -281,12 +281,13 @@ mod tests {
             way(&mut ways, "11", b)
         }
         // FNV over Float32 positions and alpha then Uint32 indices from
-        // ground.ts streetWear, with one interior three-way junction.
+        // ground.ts streetWear, with one interior three-way junction. Without its
+        // patches, which `mends` replaced; the oil matched to the bit.
         for (lanes, oneway, count, digest) in [
-            (0, false, 1662, 3574438873),
-            (3, true, 2466, 899484105),
-            (4, false, 3270, 2246246165),
-            (1, true, 858, 2227361293),
+            (0, false, 1608, 1550220126u32),
+            (3, true, 2412, 2055869672),
+            (4, false, 3216, 1825502876),
+            (1, true, 804, 3708696924),
         ] {
             let r: Street = serde_json::from_value(
                 serde_json::json!({"u":"11","v":"22","hw":"primary","width":10,"lanes":lanes,"oneway":oneway,"pts":[[-40.25,-20],[80,11],[120,60],[200,60]]}),
@@ -304,7 +305,6 @@ mod tests {
                 cancel: &|| false,
             };
             street(&e, &ways, [-210., -210., 210., 210.], &mut mesh, &mut m, 0)?;
-            assert_eq!(mesh.indices.len(), count);
             let mut h = 2166136261u32;
             for v in mesh
                 .positions
@@ -318,7 +318,7 @@ mod tests {
                     h = (h ^ u32::from(b)).wrapping_mul(16777619)
                 }
             }
-            assert_eq!(h, digest, "{lanes}");
+            assert_eq!((mesh.indices.len(), h), (count, digest), "{lanes}");
             m.limit = 1;
             assert!(
                 street(

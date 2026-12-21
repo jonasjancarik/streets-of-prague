@@ -32,6 +32,19 @@ fn road_lamp_glints(world:vec3<f32>,normal:vec3<f32>,shine:f32,rough:f32)->vec3<
  }
  return glints*(lamp_frame.control.y*shine*9.*smoothstep(.2,.8,normal.y));
 }
+// Crushed stone in bitumen, angular chips of about a centimetre packed close: how
+// far inside its chip a point is, the chip's own numbers and the way out.
+struct Chip{inside:f32,own:vec3<f32>,out:vec2<f32>};
+fn asphalt_chip(p:vec2<f32>)->Chip{
+ let q=mat2x2<f32>(.83,.56,-.56,.83)*p*104.;let i=floor(q);let f=fract(q);
+ var a=8.;var b=8.;var ra=vec2(0.);var rb=vec2(0.);var own=vec3(0.);
+ for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
+  let g=vec2(f32(x),f32(y));let h=grime_hash(i+g);let r=g+h.xy*.9+vec2(.05)-f;let d=dot(r,r);
+  if(d<a){b=a;rb=ra;a=d;ra=r;own=h;}else if(d<b){b=d;rb=r;}
+ }}
+ let apart=rb-ra;let far=max(length(apart),.001);
+ return Chip((b-a)*.5/far,fract(own*vec3(31.7,47.1,17.3)),apart/far);
+}
 fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool,dig:bool)->vec4<f32>{
  let p=vec2(input.world.x,-input.world.z);let pixel=length(fwidth(p));
  let d=1.-smoothstep(.012,.042,pixel);let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
@@ -39,7 +52,27 @@ fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool,dig:bool)->vec4<f32>{
  c*=mix(1.,.9,smoothstep(.62,.66,road_fbm2(p*.07+vec2(3.))));
  let scan=textureSample(asphalt_scan,asphalt_sampler,p/4.);
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;
- if(asphalt_frame.control.y>.5){c*=1.+(scan.r-.5)*1.48;}else{
+ // Close up the same stones again, turned and finer, so the grain stays sharp
+ // and the four metres of the scan do not repeat.
+ var grain=scan.rgb;let close=(1.-smoothstep(.0025,.009,pixel))*asphalt_frame.control.y;
+ if(close>0.){
+  let m=mat2x2<f32>(.61,.79,-.79,.61);let g=textureSampleGrad(asphalt_scan,asphalt_sampler,m*p/1.31,m*dpdx(p)/1.31,m*dpdy(p)/1.31).rgb;
+  let back=transpose(m)*(g.gb-vec2(.5));grain=mix(grain,vec3(grain.r*.5+g.r*.5+(g.r-.5)*.35,(grain.gb-vec2(.5))*.7+back*1.1+vec2(.5)),close);
+ }
+ var stones=vec2(0.);var shown=0.;
+ if(asphalt_frame.control.y>.5&&pixel<.012){
+  // Traffic wears the binder off the top of the stones; a new mend still has it.
+  let bare=select(select(.75,.3,road_mend.z>1.5),1.,road_mend.z<.5)*(.35+.55*road_noise(p*.7+vec2(13.))+.45*road_noise(p*5.3));
+  let k=1.-smoothstep(.0008,.0115,pixel);let chip=asphalt_chip(p);let own=chip.own;
+  // Some chips still lie under binder, and some have been torn out.
+  let open=smoothstep(own.z-.12,own.z+.12,bare*.8);let lost=step(.965,own.y)*k;
+  let top=smoothstep(.05,.14+pixel*30.,chip.inside)*open;shown=top*k*(1.-lost);
+  let tone=.95+(own.x-.5)*.3+.55*smoothstep(.93,1.,own.x)-.22*(1.-smoothstep(0.,.1,own.x));
+  c*=mix(vec3(1.),mix(vec3(.8),tone*mix(vec3(1.05,1.,.95),vec3(.98,1.,1.02),own.y)*1.14,top),k);
+  c*=1.-lost*.5;
+  stones=((own.yx-vec2(.5))*.4-chip.out*(1.-smoothstep(.04,.2,chip.inside))*.6)*k*mix(.3,1.,open)*(1.-2.*lost);
+ }
+ if(asphalt_frame.control.y>.5){c*=1.+(grain.r-.5)*1.48;}else{
   if(d>0.){c+=vec3((road_noise(p*16.)-.5)*.07*d);}
  }
  let street=street_at(p);
@@ -48,11 +81,11 @@ fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool,dig:bool)->vec4<f32>{
  // Source groundColor: the tile's hill shading x broad (ground_relief), or the broad alone.
  c*=source_ground_relief(p);
  let w=select(asphalt_frame.weather,vec4(0.),sheltered);var wet=w.x;var shine=0.;if(w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}
- if(wet>.01){c*=mix(1.,.6,wet);let puddle=street_puddle(p,street,wet);var gloss=1.;if(asphalt_frame.control.y>.5){gloss=mix(scan.r*.9+.55,1.32+(scan.r-.5)*.45,wet*dg);}shine=(puddle*.4+(gloss+worn.shine*3.)*.1)*wet;c*=1.-puddle*.35;if(w.w>.01&&dr*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
+ var smoothed=worn.smooth_*.6;var rough=worn.rough-(.1*smoothstep(.52,.8,grain.r)*close+.2*shown)*(1.-worn.smooth_);if(wet>.01){c*=mix(1.,.6,ground_soak(wet,scan.r,dg*asphalt_frame.control.y));let puddle=street_puddle(p,street,wet);var gloss=1.;if(asphalt_frame.control.y>.5){gloss=mix(scan.r*.9+.55,1.32+(scan.r-.5)*.45,wet*dg);}shine=(puddle*.4+(gloss+worn.shine*3.)*.1)*wet;rough=mix(rough,mix(.5,.12,puddle),ground_soak(wet,scan.r,dg));smoothed=max(smoothed,puddle);c*=1.-puddle*.35;if(w.w>.01&&dr*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*w.z*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;}
- var n=n0;if(asphalt_frame.control.y>.5){let xy=(scan.gb-vec2(.5))*.48*(1.-asphalt_frame.weather.x*.65)*(1.-worn.smooth_*.7);n=normalize(n+vec3(xy.x,0.,-xy.y)*abs(n.y));}
+ var n=n0;if(asphalt_frame.control.y>.5){let xy=(grain.gb-vec2(.5))*.95*(1.-asphalt_frame.weather.x*.5)*(1.-smoothed);n=ground_tilt(normalize(n+vec3(xy.x,0.,-xy.y)*abs(n.y)),worn.slope*(1.-smoothed*.6)+stones*(1.-smoothed));}
  c=source_dig_colour(c,input.world,dig);
- var lit=source_ground_lit(c,n,input.world,shine)+road_lamp_glints(input.world,n,shine,.009);
+ var lit=ground_finish(c,n,input.world,rough,shine)+road_lamp_glints(input.world,n,shine,.009);
  // Source mirrorOf: the sky, under the wet-street mirror where drawn (source_mirror).
  let slant=1.-max(normalize(asphalt_frame.eye.xyz-input.world).y,0.);let s2=slant*slant;
  lit+=source_wet_mirror(input.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);

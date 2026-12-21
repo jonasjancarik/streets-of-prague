@@ -15,6 +15,7 @@ use crate::{AssetSource, MapIndex, bounded::World, building_shell::Shape, sky_vi
 use anyhow::{Context, Result, ensure};
 use std::{mem::size_of, sync::Arc};
 pub mod cues;
+pub mod weeds;
 pub mod math;
 #[cfg(test)]
 mod tests;
@@ -92,7 +93,7 @@ pub struct Prepared {
 impl Prepared {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.relief.retained_bytes() + self.sky.retained_bytes()
-            + self.cues.as_ref().map_or(0, |c| c.texels.capacity())
+            + self.cues.as_ref().map_or(0, |c| c.texels.capacity() + c.weeds.capacity() * size_of::<weeds::Weed>())
     }
     pub fn upload_bytes(&self) -> usize {
         self.relief.upload_bytes() + self.sky.upload_bytes() + self.cues.as_ref().map_or(0, |c| c.texels.len())

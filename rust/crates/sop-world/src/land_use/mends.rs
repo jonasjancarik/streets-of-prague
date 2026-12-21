@@ -35,10 +35,14 @@ pub(super) fn choose(r: &Street, start: Point, total: f64, width: f64, lanes: &[
     let quarter = rnd((start[0] / 420.).floor(), (start[1] / 420.).floor(), 9);
     let gap = match r.hw.as_str() {
         _ if cobbled => 95.,
-        "motorway" | "trunk" | "primary" => 70.,
-        "secondary" | "tertiary" => 44.,
-        _ => 30.,
-    } * (1.5 - quarter);
+        "motorway" | "trunk" => 70.,
+        "primary" | "secondary" | "tertiary" => 42.,
+        _ => 64.,
+    } * (1.6 - 1.1 * quarter);
+    // Resurfaced since the last dig.
+    if !cobbled && random(1) < 0.24 {
+        return Vec::new();
+    }
     let lane = width / lanes.len().max(1) as f64;
     let mut out = Vec::new();
     let mut s = 7. + random(2) * gap;
@@ -67,8 +71,8 @@ pub(super) fn choose(r: &Street, start: Point, total: f64, width: f64, lanes: &[
         if long >= 0.6 && wide >= 0.5 {
             out.push(Mend { from: s, long, side, wide, tone: 1. + (at(5) * 63.).floor() });
         }
-        // Squares come in small groups.
-        s += if kind >= 0.86 && at(6) < 0.6 { long + 0.8 + at(7) * 3. } else { long + gap * (0.35 + at(7) * 1.3) };
+        // One dig brings on others: mends come in groups with long quiet stretches.
+        s += long + if at(6) < 0.45 { 0.8 + at(7) * 5. } else { gap * (0.6 + at(7) * 1.8) };
         k += 1;
     }
     out
@@ -127,21 +131,42 @@ pub(super) fn spray(mesh: &mut g::Geometry, pts: &[Point], total: f64, width: f6
     }
     Ok(())
 }
+/// A place on the street's line, found by walking on from the last one.
+#[derive(Clone, Copy, Default)]
+struct Walk {
+    segment: usize,
+    passed: f64,
+}
+impl Walk {
+    fn to(&mut self, pts: &[Point], s: f64) -> Point {
+        loop {
+            let [a, b] = [pts[self.segment], pts[self.segment + 1]];
+            let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+            if self.segment + 2 < pts.len() && self.passed + l < s {
+                self.passed += l;
+                self.segment += 1;
+                continue;
+            }
+            let f = (s - self.passed) / l.max(1e-6);
+            return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+        }
+    }
+}
 /// Four lines of points along the street: both edges and the rim inside them.
 pub(super) fn lay(mesh: &mut g::Geometry, pts: &[Point], mend: Mend, m: &mut Meter<'_>, prior: usize) -> Result<()> {
     let pieces = (mend.long / 4.).ceil().max(1.) as usize;
     ensure!(pieces <= 64 && mend.wide > 2. * RIM && mend.long > 2. * RIM, "road mend size");
     let rows = pieces + 3;
     m.phase(prior + 2 * mesh.retained_bytes() + rows * (4 * 32 + 18 * 8))?;
-    m.work(rows as u64 * 24 + pts.len() as u64)?;
+    m.work(rows as u64 * 32 + 3 * pts.len() as u64)?;
     mesh.positions.try_reserve(rows * 4)?;
     mesh.indices.try_reserve(rows * 18)?;
     let extra = mesh.extra.get_or_insert_default();
     extra.try_reserve(rows * 4)?;
     let base = mesh.positions.len();
-    let mut segment = 0;
-    let mut passed = 0.;
-    let length = |i: usize| (pts[i + 1][0] - pts[i][0]).hypot(pts[i + 1][1] - pts[i][1]);
+    // The way it faces is taken over 4 m, so a sheet bends with the street.
+    let mut walks = [Walk::default(); 3];
+    let mut facing = None::<Point>;
     for j in 0..rows {
         let (along, deep) = match j {
             0 => (0., 0.),
@@ -149,19 +174,25 @@ pub(super) fn lay(mesh: &mut g::Geometry, pts: &[Point], mend: Mend, m: &mut Met
             _ => (RIM + (mend.long - 2. * RIM) * (j - 1) as f64 / pieces as f64, RIM),
         };
         let s = mend.from + along;
-        while segment + 2 < pts.len() && passed + length(segment) < s {
-            passed += length(segment);
-            segment += 1;
-        }
-        let l = length(segment).max(1e-6);
-        let [a, b] = [pts[segment], pts[segment + 1]];
+        let [a, c, b] = [(0, s - 2.), (1, s), (2, s + 2.)].map(|(i, s)| walks[i].to(pts, s));
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-6);
         let (dx, dy) = ((b[0] - a[0]) / l, (b[1] - a[1]) / l);
-        let f = s - passed;
         let half = mend.wide / 2.;
         for (o, edge) in [(half, 0.), (half - RIM, RIM), (RIM - half, RIM), (-half, 0.)] {
             let o = mend.side + o;
-            mesh.positions.push([a[0] + dx * f - dy * o, 0., -(a[1] + dy * f + dx * o)]);
+            mesh.positions.push([c[0] - dy * o, 0., -(c[1] + dx * o)]);
             extra.push(mend.tone * STEP + deep.min(edge));
+        }
+        // Too sharp a bend for its width would fold it over: leave the road whole.
+        let n = mesh.positions.len();
+        let turned = facing.replace([dx, dy]).is_some_and(|[x, y]| x * dx + y * dy < 0.5);
+        if turned || j > 0 && [n - 4, n - 1].into_iter().any(|i| {
+            let (p, q) = (mesh.positions[i - 4], mesh.positions[i]);
+            (q[0] - p[0]) * dx - (q[2] - p[2]) * dy <= 0.
+        }) {
+            mesh.positions.truncate(base);
+            extra.truncate(base);
+            return Ok(());
         }
     }
     for j in 0..rows - 1 {
@@ -201,9 +232,9 @@ mod tests {
             }
             seen += found.len();
         }
-        assert!((40 * 3..40 * 20).contains(&seen), "{seen}");
+        assert!((40 * 2..40 * 14).contains(&seen), "{seen}");
         let setts: usize = (0..40).map(|x| choose(&r, [f64::from(x) * 97., 12.], 300., 7., &lanes, true).len()).sum();
-        assert!(setts > 0 && setts * 2 < seen, "{setts} against {seen}");
+        assert!(setts > 0 && setts < seen, "{setts} against {seen}");
     }
     #[test]
     fn spray_is_rare_thin_and_faces_up() -> Result<()> {
@@ -228,7 +259,7 @@ mod tests {
         let mut mesh = g::Geometry { extra: Some(Vec::new()), ..Default::default() };
         let mut m = Meter { work_limit: crate::land_use::WORK, limit: 1 << 20, retained: 0, stats: Default::default(), cancel: &|| false };
         let mend = Mend { from: 6., long: 8., side: 1., wide: 1.2, tone: 5. };
-        lay(&mut mesh, &[[0., 0.], [10., 0.], [10., 10.]], mend, &mut m, 0)?;
+        lay(&mut mesh, &[[0., 0.], [10., 0.], [18., 6.]], mend, &mut m, 0)?;
         let extra = mesh.extra.unwrap();
         assert_eq!((mesh.positions.len(), extra.len(), mesh.indices.len()), (20, 20, 4 * 18));
         assert!(extra.iter().all(|v| (v / STEP).floor() == 5. && v % STEP <= RIM + 1e-9));
@@ -236,7 +267,7 @@ mod tests {
         // Left of a street running east is north, which is -z.
         assert_eq!(mesh.positions[0], [6., 0., -1.6]);
         let end = mesh.positions[16];
-        assert!((end[0] - 8.4).abs() < 1e-9 && (end[2] + 4.).abs() < 1e-9, "{end:?}");
+        assert!((end[0] - 12.24).abs() < 1e-9 && (end[2] + 3.68).abs() < 1e-9, "{end:?}");
         // Wound to face up, like the rest of the layer.
         for t in mesh.indices.chunks_exact(3) {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.positions[i]);
@@ -244,6 +275,11 @@ mod tests {
             assert!(up > 0., "{up}");
             assert!(t.iter().any(|i| extra[*i] % STEP > 0.), "a triangle without depth");
         }
+        // Round a hairpin it would fold, so there is none.
+        let mut mesh = g::Geometry { extra: Some(Vec::new()), ..Default::default() };
+        let wide = Mend { side: 0., wide: 6.8, ..mend };
+        lay(&mut mesh, &[[0., 0.], [10., 0.], [10., 1.], [0., 1.]], wide, &mut m, 0)?;
+        assert!(mesh.positions.is_empty() && mesh.indices.is_empty() && mesh.extra.unwrap().is_empty());
         Ok(())
     }
 }

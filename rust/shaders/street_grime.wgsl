@@ -6,7 +6,9 @@ fn street_at(p:vec2<f32>)->Street{
  let k=(c.r-.5)*6.4;
  return Street(abs(k),step(0.,k),c.g*2.5,clamp(c.b*2.-1.,0.,1.),clamp(1.-c.b*2.,0.,1.),c.a*2.5);
 }
-fn grime_hash(p:vec2<f32>)->vec3<f32>{
+fn grime_hash(p0:vec2<f32>)->vec3<f32>{
+ // Cell numbers grow far out in the city; wrapped, they keep their precision.
+ let p=p0-4096.*floor(p0/4096.);
  var q=fract(vec3(p.x,p.y,p.x)*vec3(.1031,.1030,.0973));
  q+=vec3(dot(q,q.yxz+vec3(33.33)));
  return fract((q.xxy+q.yzz)*q.zyx);
@@ -52,50 +54,95 @@ fn grime_grit(c:vec3<f32>,p:vec2<f32>,amount:f32,pixel:f32)->vec3<f32>{
  }
  return out;
 }
-// Distance to the nearest edge of an irregular crazing cell, in cells.
-fn grime_craze(p:vec2<f32>)->f32{
- let i=floor(p);let f=fract(p);var a=8.;var b=8.;
+// Distance to the nearest edge of an irregular crazing cell, in cells, and the
+// way it grows.
+fn grime_craze(p:vec2<f32>)->vec3<f32>{
+ let i=floor(p);let f=fract(p);var a=8.;var b=8.;var ra=vec2(0.);var rb=vec2(0.);
  for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
   let g=vec2(f32(x),f32(y));let r=g+grime_hash(i+g).xy*.86+vec2(.07)-f;let d=dot(r,r);
-  if(d<a){b=a;a=d;}else if(d<b){b=d;}
+  if(d<a){b=a;rb=ra;a=d;ra=r;}else if(d<b){b=d;rb=r;}
  }}
- return sqrt(b)-sqrt(a);
+ return vec3(sqrt(b)-sqrt(a),ra/max(sqrt(a),.001)-rb/max(sqrt(b),.001));
+}
+// Distance to the nearest plate edge in cells, even where several edges meet,
+// and the way towards it.
+fn grime_plates(p:vec2<f32>)->vec3<f32>{
+ let i=floor(p);let f=fract(p);var near=8.;var to=vec2(0.);var at=vec2(0.);
+ for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
+  let g=vec2(f32(x),f32(y));let r=g+grime_hash(i+g).xy*.86+vec2(.07)-f;let d=dot(r,r);
+  if(d<near){near=d;to=r;at=g;}
+ }}
+ var e=vec3(8.,0.,0.);
+ for(var y=-2;y<=2;y++){for(var x=-2;x<=2;x++){
+  let g=at+vec2(f32(x),f32(y));let r=g+grime_hash(i+g).xy*.86+vec2(.07)-f;let v=r-to;
+  if(dot(v,v)>.0001){let m=normalize(v);let d=dot(.5*(to+r),m);if(d<e.x){e=vec3(d,m);}}
+ }}
+ return e;
 }
 // Set by a mend before it shades as road: metres to the edge, seal, and
 // 1 once it is as old as the road, 2 while fresh.
 var<private> road_mend:vec3<f32>;
-struct Worn{colour:vec3<f32>,smooth_:f32,shine:f32};
+// The way in from that edge.
+var<private> road_mend_way:vec2<f32>;
+// `slope` is how the surface climbs along x and north; `rough` its gloss.
+struct Worn{colour:vec3<f32>,smooth_:f32,shine:f32,slope:vec2<f32>,rough:f32};
+// How a value given per pixel climbs along the ground.
+fn ground_gradient(p:vec2<f32>,f:f32)->vec2<f32>{
+ let a=dpdx(p);let b=dpdy(p);let u=dpdx(f);let v=dpdy(f);let det=a.x*b.y-a.y*b.x;
+ return vec2(u*b.y-v*a.y,v*a.x-u*b.x)/select(1e9,det,abs(det)>1e-12);
+}
+fn ground_tilt(n:vec3<f32>,slope:vec2<f32>)->vec3<f32>{return normalize(n+vec3(-slope.x,0.,slope.y)*abs(n.y));}
+// Water darkens the hollows first and leaves the high grains last.
+fn ground_soak(wet:f32,high:f32,near:f32)->f32{return mix(wet,smoothstep(high*.6,high*.6+.4,wet*1.2),near);}
+// Sun with a real lobe, lamps, and the sky at a low angle. From above the
+// plain light is enough.
+fn ground_finish(c:vec3<f32>,n:vec3<f32>,world:vec3<f32>,rough:f32,shine:f32)->vec3<f32>{
+ if(asphalt_frame.control.y<.5){return source_ground_lit(c,n,world,shine);}
+ let v=normalize(asphalt_frame.eye.xyz-world);let e=1.-clamp(dot(n,v),0.,1.);let e2=e*e;
+ let sky=source_atmosphere.horizon.rgb*source_ground_sky(world)*.55;
+ return surface_standard(c,n,world,rough,0.,shine)+sky*(.02+max(0.,.96-rough)*e2*e2*e);
+}
 fn grime_moss(c:vec3<f32>,amount:f32,p:vec2<f32>)->vec3<f32>{
  return mix(c,mix(vec3(.035,.042,.02),vec3(.085,.098,.04),road_noise(p*37.)),amount);
 }
 // Asphalt: wheel paths, cracks, sealed cracks, crazing, drips and the gutter.
 fn worn_asphalt(c0:vec3<f32>,p:vec2<f32>,s:Street,pixel:f32)->Worn{
- var c=c0;var flat_=0.;var shine=0.;
+ var c=c0;var flat_=0.;var shine=0.;var slope=vec2(0.);var rough=.9;
  // A fresh mend has not cracked yet.
- let age=smoothstep(.3,.7,road_noise(p*.019+vec2(17.)))*step(road_mend.z,1.5);
+ // Some stretches were resurfaced lately, and only a carriageway cracks.
+ let fresh=smoothstep(.52,.6,road_noise(p*.006+vec2(67.)));
+ let age=smoothstep(.3,.7,road_noise(p*.019+vec2(17.)))*(1.-fresh)*s.road*step(road_mend.z,1.5);
  let wheel=1.-smoothstep(.12,.5,abs(s.lane-.85));
- c*=1.+age*.1-wheel*(.06+.08*age);
- flat_=wheel*.45;
+ c*=1.+age*.1-fresh*s.road*.1-wheel*(.06+.08*age);
+ flat_=wheel*.45;rough-=wheel*.07;let near=1.-smoothstep(.006,.022,pixel);
  let seen=1.-smoothstep(.03,.12,pixel);
  let bend=vec2(road_noise(p*1.9),road_noise(p*1.9+vec2(37.)))-vec2(.5);
  if(seen>0.&&age>0.){
   // Long cracks follow the edges of big irregular plates and die out midway.
   let jink=vec2(road_noise(p*8.3+vec2(3.)),road_noise(p*8.3+vec2(29.)))-vec2(.5);
   let q=p+bend*.8+jink*.12;
-  let here=smoothstep(.36,.52,road_noise(p*.21+vec2(2.)))*(.35+.65*age)*seen*step(road_mend.z,1.5);
+  // They thin out towards their ends.
+  let here=smoothstep(.42,.68,road_noise(p*.16+vec2(2.)))*smoothstep(.05,.5,age);
   if(here>0.){
-   let d=grime_craze(q*.22)*2.7;
+   let plate=grime_plates(q*.22);let d=plate.x*4.5;
    let sealed=smoothstep(.55,.57,road_noise(p*.035+vec2(51.)));
-   let ragged=.002+.007*road_noise(p*5.);
-   let line=(1.-smoothstep(ragged,ragged+max(pixel,.004),d))*min(1.,.01/max(pixel,.006));
-   c*=1.-line*here*(1.-sealed)*.7;
-   let tar=(1.-smoothstep(.03,.036+pixel,d+jink.x*.025))*step(.35,here)*sealed*seen;
-   c=mix(c,vec3(.03,.03,.032),tar*.9);flat_=max(flat_,tar);shine=tar*.25;
+   let ragged=here*(.0025+.011*road_noise(p*5.)*road_noise(p*37.+vec2(8.))*2.);
+   let line=(1.-smoothstep(ragged,ragged+max(pixel,.004),d))*min(1.,2.*ragged/max(pixel,.003));
+   c*=1.-line*seen*(1.-sealed)*.85;
+   // The lips have crumbled and fall away into the crack.
+   slope-=plate.yz*(1.-smoothstep(ragged,ragged+.014,d))*(1.-sealed)*here*near*.9;
+   let wide=here*(.026+.02*jink.x);
+   let tar=(1.-smoothstep(wide-pixel*.5,wide+.003+pixel*.5,d))*min(1.,2.*wide/max(pixel,.004))*sealed*seen;
+   c=mix(c,vec3(.022,.022,.024)*(.8+.5*road_noise(p*21.)),tar*.94);flat_=max(flat_,tar);shine=tar*.25;
+   // Poured bitumen stands proud with a rounded shoulder.
+   rough=mix(rough,.34+.2*road_noise(p*9.),tar);
+   slope+=(plate.yz*smoothstep(wide*.35,wide,d)*.55+bend*.12)*tar*near;
   }
   // Loaded, tired asphalt breaks into plates along the wheel path.
   let tired=smoothstep(.56,.72,road_noise(p*.11+vec2(23.)))*age*(wheel*.8+.2);
   if(tired>.03&&pixel<.05){
-   let e=grime_craze((p+bend*.1)*6.);
+   let craze=grime_craze((p+bend*.1)*6.);let e=craze.x;
+   slope+=craze.yz*(1.-smoothstep(.02,.2,e))*tired*near*.45;
    c*=1.-(1.-smoothstep(.03,.07+pixel*6.,e))*tired*.55*(1.-smoothstep(.015,.05,pixel));
   }
  }
@@ -104,7 +151,12 @@ fn worn_asphalt(c0:vec3<f32>,p:vec2<f32>,s:Street,pixel:f32)->Worn{
   let e=road_mend.x;let brushed=step(.4,road_mend.y);
   let reach=.022+.03*road_mend.y+bend.x*.012;
   let band=(1.-smoothstep(reach-.004-pixel*.5,reach+pixel*.5,e))*brushed*min(1.,.05/max(pixel,.05));
-  c=mix(c,vec3(.026,.026,.028),band*.88);flat_=max(flat_,band);shine=max(shine,band*.2);
+  c=mix(c,vec3(.022,.022,.024)*(.8+.5*road_noise(p*21.)),band*.92);flat_=max(flat_,band);shine=max(shine,band*.2);
+  rough=mix(rough,.36+.2*road_noise(p*9.),band);
+  // New fill stands a little high; old fill has sunk under the wheels.
+  let level=select(-.5,.4,road_mend.z>1.5);
+  let inward=road_mend_way*near;
+  slope+=inward*(level*(1.-smoothstep(.004,.022,e))+brushed*.4*((1.-smoothstep(0.,.008,e))-smoothstep(reach*.6,reach,e)*band));
   c*=1.-(1.-smoothstep(.005,.012+pixel,e))*(1.-brushed)*.6*min(1.,.02/max(pixel,.02));
  }
  // Parked cars drip oil; the bay under them darkens with it.
@@ -114,7 +166,7 @@ fn worn_asphalt(c0:vec3<f32>,p:vec2<f32>,s:Street,pixel:f32)->Worn{
   if(pixel<.08){
    let gather=smoothstep(.45,.7,road_noise(p*.7+vec2(83.)));
    let drips=max(grime_spot(p,.62,.4*gather,.03,.13,pixel),grime_spot(p+bend*.02+vec2(3.7),.17,.5*gather,.006,.03,pixel));
-   c=mix(c,c*vec3(.42,.41,.43),drips*parked*(1.-smoothstep(.03,.08,pixel)));shine+=drips*parked*.1;
+   c=mix(c,c*vec3(.42,.41,.43),drips*parked*(1.-smoothstep(.03,.08,pixel)));shine+=drips*parked*.1;rough-=drips*parked*.3;
   }
  }
  // Under trees the road is stained and leaves collect.
@@ -128,7 +180,7 @@ fn worn_asphalt(c0:vec3<f32>,p:vec2<f32>,s:Street,pixel:f32)->Worn{
   let tufts=smoothstep(.5,.75,road_noise(p*13.)*.6+road_noise(p*.8+vec2(19.))*.55);
   c=grime_moss(c,(1.-smoothstep(.01,.07,s.kerb+bend.y*.09))*tufts*.85*seen,p);
  }else if(s.tree>.05){c=grime_leaves(c,p,s.tree*.05,pixel);}
- return Worn(c,flat_,shine);
+ return Worn(c,flat_,shine,slope,clamp(rough,.2,1.));
 }
 // Any pavement: damp at the wall, dust at the kerb, gum and drips where people wait.
 fn worn_pavement(c0:vec3<f32>,p:vec2<f32>,s:Street,joint:f32,pixel:f32)->vec3<f32>{
