@@ -4,6 +4,39 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R56 optional tile decode and live parking, 21 December
+
+The opt-in SOP_PARKING_DECODE=1 test lets live parking share a two-job
+window with an already running optional tile decode for another home.
+Require the exact current replacement, no capture, Scene or GPU publication,
+no cancellation, no other worker, enough CPU target and two workers of
+headroom. The recipe receives a separate loan. Normal priority, bootstrap
+and constructor gates remain. Leave this option disabled.
+
+Wilsonova, drive55e.mjs, R54 and R55 trials disabled. Same protocol as
+R55 with SOP_NATIVE_PARKING_TRACE=1. See trace55.cjs, driveAudit55.cjs,
+park55.cjs and the raw recording folders under r2-check.
+
+| Run | Drive ms | Steps | Held ms | People ms | Parking gate ms | Full accepts / unique | CPU / GPU MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| decode56on | 85525 | 4062 | 58349 | 26653 | 9846 | 78 / 54 | 3655 / 1246 |
+| decode56off | 83875 | 4302 | 55612 | 26532 | 11055 | 80 / 56 | 3629 / 1235 |
+
+Six independently funded overlaps. The parking gate total fell by 1209 ms
+but the full drive took 1650 ms longer. Both boarded and settled without
+missing or failed tiles. Choices diverged at step 1 before the first overlap.
+Displacement differed (959.72 vs 961.83 m) and the feedback steering loop
+ran a different number of steps. This cannot establish a causal gain.
+A repeated control also needs reproducible population initialization and
+a fixed input horizon before more worker timing comparisons.
+
+The first release test invocation lacked SOP_SURVEY_DATA. Preserve
+r56-worker.log (24 passes and a file-not-found failure). Pointing it at
+R8/public/data/praha_now passed all 25 streaming::worker_pool:: tests in
+r56-survey.log, including the unchanged December police restore and
+the new pressure, priority and replacement cancellation test. No browser
+or ordinary player defaults changed in R55 or R56.
+
 ## R55 Wilsonova driving and paid floor reuse
 
 Measured a moving journey from the station save through the bend on

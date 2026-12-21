@@ -410,6 +410,21 @@ impl Streaming {
                 tracing::debug!(target:"sop_native::road",?donor,?ticket,"parking used free slot");
             }
             result
+        } else if live && spare && physics_jobs == 0 && self.upgrades.worker_running()
+            && std::env::var_os("SOP_PARKING_DECODE").as_deref()==Some(std::ffi::OsStr::new("1"))
+            && let Some(other) = self.upgrades.optional_decode(&self.cache)
+            && ticket.tile != other.tile && self.source.inner.dynamic_country().is_none()
+            && self.optional_source_jobs() == 0 && self.wires.pending_jobs() == 0
+            && self.shades.pending_jobs() == 0 && self.tram_rails.pending_jobs() == 0
+            && self.tram_bed.pending_jobs() == 0 && self.water.pending_jobs() == 0
+            && self.navigation.pending_metadata_jobs() == 0 && !self.parking_should_yield()
+            && self.memory.companion_fits(self.cache.counts(), quote)
+        {
+            let result=self.worker_pool.reserve_parking_beside_decode(&self.cache,quote);
+            if result.is_ok() {
+                tracing::debug!(target:"sop_native::scatter",?ticket,?other,quote,"parking beside decode");
+            }
+            result
         } else {
             self.worker_pool.reserve_parking(&self.cache, quote)
         };

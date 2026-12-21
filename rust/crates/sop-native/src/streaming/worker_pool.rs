@@ -372,6 +372,19 @@ impl SourceWorkerPool {
         self.fund_parking(cache, bytes)
     }
 
+    /// Caller verifies the one in-flight ticket is an unrelated optional
+    /// decoder. Keep both reservations independent through cancellation.
+    pub(crate) fn reserve_parking_beside_decode<T>(
+        &mut self, cache: &Cache<T>, bytes: usize,
+    ) -> std::result::Result<Arc<TemporaryCpu>, &'static str> {
+        if self.bootstrap || !self.busy { return Err("decode_phase"); }
+        if cache.job_limit() < 2 || cache.counts().pending_jobs != 1 {
+            return Err("decode_slots");
+        }
+        if cache.cpu_headroom() < 2 * PHYSICS_BYTES { return Err("decode_headroom"); }
+        self.fund_parking(cache, bytes)
+    }
+
     /// The normal path waits for the single source lane. Startup parking
     /// remains a prerequisite of population construction during bootstrap.
     pub(crate) fn reserve_parking<T>(&mut self, cache: &Cache<T>, bytes: usize) -> std::result::Result<Arc<TemporaryCpu>, &'static str> {
@@ -541,6 +554,35 @@ mod tests {
         assert_eq!(pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,true).err(),Some("pending_jobs"));
         cache.reconcile([]).unwrap();
         assert!(pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,true).is_err());
+    }
+    #[test]
+    fn parking_beside_decode_respects_pressure_priority_and_cancellation() {
+        let mut pool = SourceWorkerPool::default();
+        pool.set_phase(false, false, true);
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 2, jobs: 2, cpu_bytes: 3 * PHYSICS_BYTES + 1, gpu_bytes: 1,
+        }).unwrap();
+        let tile = TileId(55, 59);
+        cache.reconcile([Demand { tile, priority: 0, required: false, cpu_required: true, gpu_requested: false }]).unwrap();
+        let ticket = cache.requests()[0];
+        assert!(cache.finish(ticket, Ok(((), 1))));
+        let decoder = cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
+        assert!(pool.reserve_parking_beside_decode(&cache, 1).is_err());
+        let job = cache.begin_replacement(ticket, 0).unwrap();
+        let pressure = cache.reserve_temporary_cpu(1).unwrap();
+        assert_eq!(pool.reserve_parking_beside_decode(&cache, 1).err(), Some("decode_headroom"));
+        drop(pressure);
+        pool.set_phase(true, false, true);
+        assert!(pool.reserve_parking_beside_decode(&cache, 1).is_err());
+        pool.set_phase(false, false, true);
+        let parking = pool.reserve_parking_beside_decode(&cache, PHYSICS_BYTES).unwrap();
+        assert!(pool.reserve_parking_beside_decode(&cache, 1).is_err());
+        assert!(cache.cancel_replacement(&job));
+        drop(decoder);
+        assert_eq!(cache.cpu_headroom(), 2 * PHYSICS_BYTES);
+        drop(parking);
+        assert_eq!(cache.cpu_headroom(), 3 * PHYSICS_BYTES);
+        assert_eq!(pool.optional_jobs(), 0);
     }
     #[test]
     fn live_parking_and_cpu_donor_remain_independently_funded_until_both_join() {

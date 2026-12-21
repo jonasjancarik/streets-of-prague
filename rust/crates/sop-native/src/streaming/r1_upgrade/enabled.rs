@@ -281,6 +281,14 @@ impl State {
         self.pending.as_ref().is_some_and(|p| p.candidate.is_some()
             && cache.replacement_current(&p.key.replacement))
     }
+    // Only the private decode phase has no shared publication or scene work.
+    pub(crate) fn optional_decode(&self, cache: &Cache<PreparedTile>) -> Option<Ticket> {
+        let p = self.pending.as_ref()?;
+        (p.candidate.is_none() && source_priority::optional_source(p.key.scene, p.key.capture)
+            && !p.scene_expected && !p.charged && p.gpu_owner.is_none() && p.uploaded == 0
+            && !p.cancel.load(Ordering::Acquire) && cache.replacement_current(&p.key.replacement))
+            .then(|| p.key.replacement.old())
+    }
     pub(crate) fn worker_running(&self) -> bool {
         self.pending.as_ref().is_some_and(|p|p.candidate.is_none())
     }
