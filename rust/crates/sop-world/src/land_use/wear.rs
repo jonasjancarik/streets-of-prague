@@ -274,6 +274,10 @@ fn repairs(e: &Edge<'_>, covers: &[crate::utility_covers::Mark], mesh: &mut g::G
         return Ok(());
     }
     let (offsets, num) = crate::ground_relief::cues::lane_offsets(width, lanes, r.oneway);
+    // A mend dug later has taken the old line with it.
+    if !r.oneway && lanes >= 2. && matches!(r.hw.as_str(), "primary" | "secondary" | "tertiary") && !crate::road_markings::paint::cobbled(r) {
+        mends::ghosts(mesh, &e.pts, total, m, prior)?;
+    }
     for mend in mends::choose(r, e.pts[0], total, width, &offsets[..num], crate::road_markings::paint::cobbled(r)) {
         mends::lay(mesh, &e.pts, mend, m, prior)?;
     }

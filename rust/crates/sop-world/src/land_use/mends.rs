@@ -179,6 +179,53 @@ pub(super) fn round_cover(cover: Point, pts: &[Point], total: f64, width: f64, c
 }
 /// Tones from here up are a surveyor's spray: orange, blue, yellow, white.
 pub const SPRAY: f64 = 64.;
+/// What is left of a line somewhere else in the road: worn pale, or painted out black.
+pub const GHOST: f64 = 68.;
+/// One stroke of paint, `half` as wide as it is to either side of its middle.
+fn stroke(mesh: &mut g::Geometry, pts: &[Point], [s, o]: Point, [along, across]: Point, half: f64, tone: f64) {
+    let mut left = s;
+    let mut i = 0;
+    let mut length = (pts[1][0] - pts[0][0]).hypot(pts[1][1] - pts[0][1]);
+    while i + 2 < pts.len() && left > length {
+        left -= length;
+        i += 1;
+        length = (pts[i + 1][0] - pts[i][0]).hypot(pts[i + 1][1] - pts[i][1]);
+    }
+    let l = length.max(1e-6);
+    let (dx, dy) = ((pts[i + 1][0] - pts[i][0]) / l, (pts[i + 1][1] - pts[i][1]) / l);
+    let at = |u: f64, v: f64| [pts[i][0] + dx * u - dy * v, 0., -(pts[i][1] + dy * u + dx * v)];
+    let n = along.hypot(across);
+    let (nu, nv) = (-across / n * half, along / n * half);
+    let base = mesh.positions.len();
+    mesh.positions.extend([
+        at(left + nu, o + nv),
+        at(left - nu, o - nv),
+        at(left + along - nu, o + across - nv),
+        at(left + along + nu, o + across + nv),
+    ]);
+    mesh.extra.get_or_insert_default().extend([tone * STEP + RIM; 4]);
+    mesh.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+}
+/// The middle line lay elsewhere before the street was marked anew. It still shows
+/// on some of the busier streets.
+pub(super) fn ghosts(mesh: &mut g::Geometry, pts: &[Point], total: f64, m: &mut Meter<'_>, prior: usize) -> Result<()> {
+    let key = pts[0].map(|v| (v * 2.).round());
+    let random = |k: usize| rnd(key[0], key[1], 1300 + k);
+    if random(0) > 0.3 || total < 30. {
+        return Ok(());
+    }
+    let tone = GHOST + f64::from(random(1) < 0.4);
+    let side = (if random(2) < 0.5 { 1. } else { -1. }) * (0.28 + random(3) * 0.45);
+    let from = 5. + random(4) * (total - 25.);
+    // Three metres of line and three of road, as the marks are laid today.
+    let dashes = (((total - 5. - from) / 6.) as usize).min(4 + (random(5) * 10.) as usize);
+    m.phase(prior + 2 * mesh.retained_bytes() + dashes * (4 * 32 + 6 * 8))?;
+    m.work(dashes as u64 * (12 + pts.len() as u64))?;
+    for k in 0..dashes {
+        stroke(mesh, pts, [from + k as f64 * 6., side], [3., 0.], 0.0625, tone);
+    }
+    Ok(())
+}
 /// Where a cable or pipe runs, sprayed on before somebody digs: dashes along
 /// it, an arrow head at each end. Few streets have one.
 pub(super) fn spray(mesh: &mut g::Geometry, pts: &[Point], total: f64, width: f64, m: &mut Meter<'_>, prior: usize) -> Result<()> {
@@ -193,32 +240,7 @@ pub(super) fn spray(mesh: &mut g::Geometry, pts: &[Point], total: f64, width: f6
     let dashes = 5 + (random(5) * 7.) as usize;
     m.phase(prior + 2 * mesh.retained_bytes() + (dashes + 4) * (4 * 32 + 6 * 8))?;
     m.work((dashes as u64 + 4) * (12 + pts.len() as u64))?;
-    let extra = mesh.extra.get_or_insert_default();
-    let mut dash = |s: f64, o: f64, along: f64, across: f64| {
-        let mut left = s;
-        let mut i = 0;
-        let mut length = (pts[1][0] - pts[0][0]).hypot(pts[1][1] - pts[0][1]);
-        while i + 2 < pts.len() && left > length {
-            left -= length;
-            i += 1;
-            length = (pts[i + 1][0] - pts[i][0]).hypot(pts[i + 1][1] - pts[i][1]);
-        }
-        let l = length.max(1e-6);
-        let (dx, dy) = ((pts[i + 1][0] - pts[i][0]) / l, (pts[i + 1][1] - pts[i][1]) / l);
-        let at = |u: f64, v: f64| [pts[i][0] + dx * u - dy * v, 0., -(pts[i][1] + dy * u + dx * v)];
-        // A stroke from one end to the other, 4 cm wide.
-        let n = along.hypot(across);
-        let (nu, nv) = (-across / n * 0.02, along / n * 0.02);
-        let base = mesh.positions.len();
-        mesh.positions.extend([
-            at(left + nu, o + nv),
-            at(left - nu, o - nv),
-            at(left + along - nu, o + across - nv),
-            at(left + along + nu, o + across + nv),
-        ]);
-        extra.extend([tone * STEP + RIM; 4]);
-        mesh.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
-    };
+    let mut dash = |s: f64, o: f64, along: f64, across: f64| stroke(mesh, pts, [s, o], [along, across], 0.02, tone);
     for k in 0..dashes {
         let wander = (random(20 + k) - 0.5) * 0.08;
         dash(from + k as f64 * 1.1, side + wander, 0.16 + 0.1 * random(40 + k), (random(60 + k) - 0.5) * 0.04);
@@ -382,6 +404,21 @@ mod tests {
             squares += 1;
         }
         assert!((15..50).contains(&squares), "{squares}");
+        Ok(())
+    }
+    #[test]
+    fn a_ghost_line_stays_beside_the_middle() -> Result<()> {
+        let mut streets = 0;
+        for x in 0..200 {
+            let mut mesh = g::Geometry { extra: Some(Vec::new()), ..Default::default() };
+            let mut m = Meter { work_limit: crate::land_use::WORK, limit: 1 << 20, retained: 0, stats: Default::default(), cancel: &|| false };
+            let x0 = f64::from(x) * 31.;
+            ghosts(&mut mesh, &[[x0, 0.], [x0 + 90., 0.]], 90., &mut m, 0)?;
+            streets += usize::from(!mesh.indices.is_empty());
+            assert!(mesh.positions.iter().all(|p| (0.2..0.8).contains(&p[2].abs()) && p[0] > x0 && p[0] < x0 + 90.));
+            assert!(mesh.extra.unwrap().iter().all(|v| (GHOST..GHOST + 2.).contains(&(v / STEP))));
+        }
+        assert!((25..100).contains(&streets), "{streets}");
         Ok(())
     }
     #[test]

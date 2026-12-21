@@ -107,6 +107,14 @@ fn road_mended(i:Output)->vec4<f32>{
     let h=grime_hash(vec2(tone,tone*.37+3.));
     let pixel=length(fwidth(p));
     let edge=i.lay-tone*8.+(road_noise(p*9.)-.5)*.012;
+    if(tone>=68.){
+        // An old line: crumbs of paint left in the hollows, or the black that hid it.
+        let black=tone>=69.;let crumbs=road_noise(p*61.)*.5+road_noise(p*17.)*.3+road_noise(p*2.1)*.4;
+        let c=select(vec3(.3,.295,.28),vec3(.03,.03,.032),black)*source_ground_relief(p);
+        let lit=ground_finish(c,vec3(0.,1.,0.),i.world,select(.85,.55,black),0.);
+        let left=mix(.42,smoothstep(select(.62,.42,black),select(.86,.7,black),crumbs),1.-smoothstep(.01,.05,pixel));
+        return vec4(source_apply_fog(vec4(lit,1.),i.view_depth).rgb,left*select(.75,.85,black)*min(1.,.1/max(pixel,.05)));
+    }
     if(tone>=64.){
         let inks=array<vec3<f32>,4>(vec3(.82,.17,.03),vec3(.03,.15,.55),vec3(.78,.55,.03),vec3(.72,.72,.7));
         let c=inks[u32(tone)&3u]*source_ground_relief(p);
