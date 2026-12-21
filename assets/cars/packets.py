@@ -13,6 +13,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 CLASSES = "hatch sedan suv van coupe estate taxi pickup mini mpv smallvan classic".split()
+OLD = ["hatch_old", "estate_old"]  # the second bodies in street-old-v1, in its order
 
 
 def packets(old=False):

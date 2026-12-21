@@ -5,8 +5,8 @@ use super::{CLASSES, NearTrafficVertex, PreparedNearTraffic, Surface, hash_text,
 use anyhow::{Context, Result, ensure};
 use std::io::Read;
 
-const SIZE: usize = 3472308;
-const DIGEST: &str = "d13f7f079c2a6a3fa86b5752af7d58140eaee18f779eb2dee433cd9a5d60a4ce";
+const SIZE: usize = 3771004;
+const DIGEST: &str = "c6551340100db58fe0f913269c9f60dc5f40a15c2b77799aeba5ca0033e52436";
 /// Numbered 1 to this; `painted` holds 16 times the number.
 pub const PARTS: u32 = 15;
 
@@ -49,8 +49,8 @@ fn read(data: &mut &[u8], vertices: &mut Vec<NearTrafficVertex>) -> Result<Vec<u
 }
 
 impl PreparedNearTraffic {
-    /// Add the kit to every road body, and the older hatch with its own. The formed sedan
-    /// and coupe draw only this part of their page here (see `Body::kit`).
+    /// Add the kit to every road body, and the older hatch and estate with their own. The
+    /// formed sedan and coupe draw only this part of their page here (see `Body::kit`).
     pub fn with_kit(mut self, cars: &[u8]) -> Result<Self> {
         let mut raw = Vec::new();
         raw.try_reserve_exact(SIZE + 1)?;
@@ -86,45 +86,49 @@ impl PreparedNearTraffic {
             body.indices.reserve_exact(m as usize);
             body.indices.splice(at as usize..at as usize, added);
         }
-        self.old_hatch(cars, &mut data)?;
+        for old in Self::older_forms(cars)? {
+            self.older(old, &mut data)?;
+        }
         ensure!(data.is_empty(), "car kit leftovers");
         // The ten fitted shells and the sedan and coupe base pages take 23,672,200 bytes
-        // (street.rs); the kit adds SIZE less its headers, the older hatch 1.5 MB.
+        // (street.rs); the kit adds SIZE less its headers, the two older shells 3.1 MB.
         ensure!(
-            self.retained_bytes() <= 28 * 1024 * 1024,
+            self.retained_bytes() <= 30 * 1024 * 1024,
             "road bodies with kit retained budget"
         );
         Ok(self)
     }
 
-    /// The hatch of about 2000 (assets/cars/vima_old.py) stands on the later one's wheels
-    /// and cabin, so only its shell joins the page.
-    fn old_hatch(&mut self, cars: &[u8], data: &mut &[u8]) -> Result<()> {
-        let old = Self::old_form(cars)?;
-        let body = &mut self.bodies[0];
+    /// The hatch and estate of about 2000 (assets/cars/vima_old.py, avanta_old.py) stand on
+    /// the later ones' wheels and cabin, so only their shells join the page.
+    fn older(&mut self, old: super::Body, data: &mut &[u8]) -> Result<()> {
+        let body = self
+            .bodies
+            .iter_mut()
+            .find(|b| b.class == old.class)
+            .context("older body class")?;
         ensure!(
-            old.class == body.class
+            body.old.is_none()
                 && old.wheel_mounts == body.wheel_mounts
                 && old.cabin_layout == body.cabin_layout,
-            "older hatch changes chassis"
+            "older body changes chassis"
         );
         let shared = |v: &NearTrafficVertex| v.hinge[2] < 0. || v.hinge[2] == 13.;
-        let kit_free = |v: &&NearTrafficVertex| v.painted < 16.;
         let mut parts = body
             .vertices
             .iter()
             .enumerate()
-            .filter(|(_, v)| kit_free(v) && shared(v))
+            .filter(|(_, v)| v.painted < 16. && shared(v))
             .map(|(i, v)| (i as u32, *v))
             .collect::<Vec<_>>()
             .into_iter();
         let mut place = Vec::with_capacity(old.vertices.len());
         for v in &old.vertices {
             if shared(v) {
-                let (at, same) = parts.next().context("older hatch wheels and cabin")?;
+                let (at, same) = parts.next().context("older body wheels and cabin")?;
                 ensure!(
                     same.position == v.position && same.hinge == v.hinge && same.painted == v.painted,
-                    "older hatch wheels and cabin"
+                    "older body wheels and cabin"
                 );
                 place.push(at);
             } else {
@@ -132,11 +136,12 @@ impl PreparedNearTraffic {
                 body.vertices.push(*v);
             }
         }
-        ensure!(parts.next().is_none(), "older hatch wheels and cabin");
+        ensure!(parts.next().is_none(), "older body wheels and cabin");
+        let place = &place;
         let group = |surface| {
-            let d = old.draws.iter().find(|d| d.surface == surface).context("older hatch surface")?;
+            let d = old.draws.iter().find(|d| d.surface == surface).context("older body surface")?;
             let indices = &old.indices[d.indices.start as usize..d.indices.end as usize];
-            Ok::<_, anyhow::Error>(indices.iter().map(|&i| place[i as usize]))
+            Ok::<_, anyhow::Error>(indices.iter().map(move |&i| place[i as usize]))
         };
         let start = body.indices.len() as u32;
         body.indices.extend(group(Surface::Opaque)?);

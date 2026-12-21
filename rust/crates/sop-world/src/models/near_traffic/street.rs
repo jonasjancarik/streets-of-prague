@@ -1,6 +1,7 @@
 //! Cold replacement of Source prepareStreetCar pages. Body identity changes as
 //! a unit with all geometry, glass, wheel layout, bounds and headlamp optics.
 use super::{CLASSES, FourWheelClass, MAX_RETAINED_BYTES, PreparedNearTraffic, hash_text, sha256};
+use crate::models::traffic::OLDER;
 use anyhow::{Context, Result, ensure};
 use std::io::Read;
 
@@ -76,8 +77,8 @@ fn part_light_only_affects_wheels_calipers_and_cabins() {
 }
 
 impl PreparedNearTraffic {
-    pub(super) fn old_form(cars: &[u8]) -> Result<super::Body> {
-        const SIZE: usize = 1961749;
+    pub(super) fn older_forms(cars: &[u8]) -> Result<Vec<super::Body>> {
+        const SIZE: usize = 4088993;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(SIZE + 1)?;
         flate2::read::GzDecoder::new(
@@ -86,21 +87,19 @@ impl PreparedNearTraffic {
         .take((SIZE + 1) as u64)
         .read_to_end(&mut bytes)?;
         ensure!(
-            bytes.len() == SIZE && sha256(&bytes) == hash_text("6d92707345da2bfd8945364f99f4a8cd4e852c50e2c6ad29337e4800e0abf0e7")?,
-            "older hatch identity"
+            bytes.len() == SIZE && sha256(&bytes) == hash_text("1197efbc6085089a3967acd4509a72ee4d4d94c8866843f298d3f3f7c61c9e93")?,
+            "older body identity"
         );
-        Self::decode_catalogue(
+        let forms = Self::decode_catalogue(
             &bytes,
             cars,
             b"SOPFORM1",
             "sop-street-forms-v1",
             "requestStreetForm-old",
-            &[FourWheelClass::Hatch],
+            &OLDER,
             None,
-        )?
-        .bodies
-        .pop()
-        .context("older hatch body")
+        )?;
+        Ok(forms.bodies)
     }
     pub fn with_street_forms(self, cars: &[u8]) -> Result<Self> {
         ensure!(

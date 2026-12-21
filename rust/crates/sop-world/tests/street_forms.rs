@@ -173,7 +173,10 @@ fn owner_kit_joins_every_road_body_between_metal_and_glass() {
         let (at, end) = (b.kit.start as usize, b.kit.end as usize);
         assert_eq!(a.indices[..at], b.indices[..at]);
         assert_eq!(a.indices[at..], b.indices[end..end + a.indices.len() - at]);
-        assert_eq!(b.old.is_some(), b.class == FourWheelClass::Hatch);
+        assert_eq!(
+            b.old.is_some(),
+            matches!(b.class, FourWheelClass::Hatch | FourWheelClass::Estate)
+        );
         for &i in &b.indices[at..end] {
             assert!(b.vertices[i as usize].painted >= 16.);
             assert!(i as usize >= a.vertices.len());

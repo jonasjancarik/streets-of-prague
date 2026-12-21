@@ -277,7 +277,7 @@ impl PreparedNearTraffic {
                 "public/smallvan-street.glb",
                 "public/classic-street.glb",
             ],
-            "requestStreetForm-old" => &["public/hatch_old-street.glb"],
+            "requestStreetForm-old" => &["public/hatch_old-street.glb", "public/estate_old-street.glb"],
             "requestStreetForm-patrol"=> &["public/e0af0444/police-street.glb","public/e0af0444/police_city-street.glb"],
             _=> &[],
         };

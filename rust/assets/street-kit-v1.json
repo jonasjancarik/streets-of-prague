@@ -1,10 +1,10 @@
 {
-  "bytes": 3472308,
-  "sha256": "d13f7f079c2a6a3fa86b5752af7d58140eaee18f779eb2dee433cd9a5d60a4ce",
+  "bytes": 3771004,
+  "sha256": "c6551340100db58fe0f913269c9f60dc5f40a15c2b77799aeba5ca0033e52436",
   "inputs": {
     "street-road": "8af483c1fd0ad2dbbdfc2534da5d42e7f5575dd031d19255955eeb5fb8d52019",
     "street-extra": "70abd6c03b44a438c51c3ee3ebfbabe30abf9fa7cf213f91186f75a27f28e2a9",
-    "street-old": "6d92707345da2bfd8945364f99f4a8cd4e852c50e2c6ad29337e4800e0abf0e7",
+    "street-old": "1197efbc6085089a3967acd4509a72ee4d4d94c8866843f298d3f3f7c61c9e93",
     "formed-sedan": "d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24",
     "formed-coupe": "c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64"
   },
@@ -442,6 +442,42 @@
           -0.88,
           0.0,
           1.35
+        ]
+      ]
+    },
+    "estate_old": {
+      "vertices": 4613,
+      "triangles": 4901,
+      "parts": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ],
+      "seats": [
+        [
+          0.35,
+          0.44,
+          0.5
+        ],
+        [
+          0.35,
+          -0.44,
+          0.5
+        ],
+        [
+          -0.69,
+          0.0,
+          1.42
         ]
       ]
     }

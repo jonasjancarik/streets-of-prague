@@ -2,14 +2,14 @@
 //! `assets/cars/far_bodies.mjs`, so a car keeps its shape when it changes model.
 //! Tags of 16 and up number the optional parts of `near_traffic/kit.rs` that still show.
 //! The closed underside of the original body stays (see `super::underside`).
-use super::{Body, CLASSES, TrafficVertex};
+use super::{Body, CLASSES, OLDER, TrafficVertex};
 use crate::asset_hash::sha256;
 use anyhow::{Context, Result, ensure};
 use sop_core::vehicle::FourWheelClass;
 use std::io::Read;
 
-const SIZE: usize = 800468;
-const DIGEST: &str = "f2741581c68b09d82d6c5a8915759d84723c7c5d6ac7724d1ad3775ad727f687";
+const SIZE: usize = 863754;
+const DIGEST: &str = "a576d8968cf7d48f4cf24290d5e872a9962024557f3d73f8ff1a88060c82292c";
 const VERTEX: usize = 14;
 const UNDERSIDE: (usize, usize) = (24, 36);
 
@@ -72,14 +72,16 @@ pub(super) fn install(bodies: &mut [Body]) -> Result<()> {
         body.vertices = vertices;
         body.indices = indices;
     }
-    // The hatch of about 2000 shares the later one's buffers and underside.
-    let hatch = &mut bodies[0];
-    let (vertices, indices) = shape(&mut data)?;
-    let (start, first) = (hatch.indices.len(), hatch.vertices.len() as u32);
-    hatch.vertices.extend(vertices);
-    hatch.indices.extend(indices.into_iter().map(|i| i + first));
-    hatch.indices.extend_from_within(start - UNDERSIDE.1..start);
-    hatch.old = start as u32..hatch.indices.len() as u32;
+    // The hatch and the estate of about 2000 share the later ones' buffers and undersides.
+    for class in OLDER {
+        let body = bodies.iter_mut().find(|b| b.class == class).context("older far body")?;
+        let (vertices, indices) = shape(&mut data)?;
+        let (start, first) = (body.indices.len(), body.vertices.len() as u32);
+        body.vertices.extend(vertices);
+        body.indices.extend(indices.into_iter().map(|i| i + first));
+        body.indices.extend_from_within(start - UNDERSIDE.1..start);
+        body.old = start as u32..body.indices.len() as u32;
+    }
     for body in bodies {
         body.vertices.shrink_to_fit();
         body.indices.shrink_to_fit();

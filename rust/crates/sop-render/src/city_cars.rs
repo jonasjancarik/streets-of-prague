@@ -440,7 +440,7 @@ impl Renderer {
                             contents: bytemuck::cast_slice(&b.indices),
                             usage: wgpu::BufferUsages::INDEX,
                         }),
-                    parts: [b.main(), b.old.clone()],
+                    parts: [b.main(), if b.old.is_empty() { b.main() } else { b.old.clone() }],
                 }
             })
             .collect();

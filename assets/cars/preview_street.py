@@ -3,7 +3,7 @@
 Reads the packed street bodies in rust/assets (street-road-v1, street-extra-v1, …), gives
 them a paint colour and the shader's finishes, and renders each class from eye height.
 
-blender -b --factory-startup -P assets/cars/preview_street.py -- OUT [class,class] [paint #rrggbb] [views] [far] [kit=1+9]
+blender -b --factory-startup -P assets/cars/preview_street.py -- OUT [class,class] [paint #rrggbb] [views] [far] [old] [kit=1+9]
 """
 
 import gzip
@@ -17,7 +17,7 @@ import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from packets import CLASSES, ROOT, geometry, packets
+from packets import CLASSES, OLD as OLDER, ROOT, geometry, packets
 
 argv = sys.argv[sys.argv.index("--") + 1 :]
 OUT = Path(argv[0])
@@ -25,7 +25,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 ONLY = argv[1].split(",") if len(argv) > 1 and argv[1] != "all" else None
 PAINT = argv[2] if len(argv) > 2 else "#8d9398"
 VIEWS = argv[3].split(",") if len(argv) > 3 else ["front", "side", "rear"]
-OLD = "old" in argv[4:]  # the older hatch
+OLD = "old" in argv[4:]  # the older hatch and estate
 FAR = "far" in argv[4:]
 KIT = next(([int(k) for k in a[4:].split("+")] for a in argv[4:] if a.startswith("kit=")), [])  # kit=1+2+9
 CAMERAS = {  # eye position and target, as shares of the car's length ahead and metres
@@ -50,7 +50,7 @@ def far():
     """The cut-down bodies for overhead and beyond the close range (far_bodies.mjs)."""
     raw = gzip.open(ROOT / "rust/assets/traffic-far-v1.bin.gz").read()
     at = 8
-    for kind in CLASSES:
+    for kind in [*CLASSES, *OLDER]:
         n, m = struct.unpack_from("<2I", raw, at)
         rows = np.frombuffer(raw, np.dtype([("p", "<i2", 3), ("n", "i1", 3), ("c", "u1", 3), ("t", "u1"), ("_", "u1")]), n, at + 8)
         index = np.frombuffer(raw, "<u2", m, at + 8 + n * 14)
@@ -60,13 +60,16 @@ def far():
         v[:, 6:9], v[:, 12] = (rows["c"] / 255) ** 2, rows["t"]
         body = {"class": kind, "vertex_count": n, "index_count": m, "vertex_offset": 0, "index_offset": n * 52}
         body |= {"groups": [{"count": m}], "bounds": [v[:, :3].min(0).tolist(), v[:, :3].max(0).tolist()]}
+        if OLD != kind.endswith("_old"):
+            continue
+        body["class"] = kind.removesuffix("_old")
         yield body, v.tobytes() + index.astype("<u4").tobytes(), 0
 
 
 def kits():
     """The optional parts kit.py fitted to each class."""
     raw, at, out = gzip.open(ROOT / "rust/assets/street-kit-v1.bin.gz").read(), 8, {}
-    for kind in CLASSES:
+    for kind in [*CLASSES, *OLDER]:
         n, m = struct.unpack_from("<2I", raw, at)
         v = np.frombuffer(raw, "<f4", n * 13, at + 8).reshape(n, 13)
         index = np.frombuffer(raw, "<u4", m, at + 8 + n * 52).reshape(-1, 3)
@@ -98,7 +101,7 @@ def load(body, raw, base):
         idx = idx[np.isin(np.floor(v[idx[:, 0], 12] / 16), [0, *KIT])]
         split = len(idx)
     elif KIT:
-        extra, more = kits()[body["class"]]
+        extra, more = kits()[body["class"] + ("_old" if OLD else "")]
         more = more[np.isin(np.floor(extra[more[:, 0], 12] / 16), KIT)] + len(v)
         v, idx, split = np.r_[v, extra], np.r_[more, idx], split + len(more)
     own = np.floor(v[:, 12]).astype(int) % 16

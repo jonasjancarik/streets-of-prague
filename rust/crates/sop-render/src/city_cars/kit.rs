@@ -20,7 +20,7 @@ pub const TRADE: u32 = 14;
 pub const COURIER: u32 = 15;
 /// Three bits above the parts: 0 leaves the shared wear alone, 1 is just washed, 7 filthy.
 const DIRT: u32 = 16;
-/// Above the dirt: this hatch is the older one (`Body::old` in both banks).
+/// Above the dirt: this hatch or estate is the older one (`Body::old` in both banks).
 pub const OLD: u32 = 19;
 pub(super) const FAR_OLD: f32 = 512.;
 
@@ -82,7 +82,7 @@ pub fn choose(class: Class, seed: u32, paint: [f32; 4]) -> u32 {
     add(COURIER, van && light && firm < 0.17);
     add(TRADE, van && light && (0.17..0.36).contains(&firm));
     let dirt = chance().powf(if old || van { 1.1 } else { 1.9 });
-    let first = class == Class::Hatch && old && chance() < 0.8;
+    let first = matches!(class, Class::Hatch | Class::Estate) && old && chance() < 0.8;
     kit | (1 + (dirt * 6.99) as u32) << DIRT | u32::from(first) << OLD
 }
 

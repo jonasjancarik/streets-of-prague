@@ -2,7 +2,7 @@
 // Run with node scripts/rust-generate-street-forms.mjs from the repository.
 // Add --extra to build only the four later civilian shells, leaving the
 // separately pinned road, foreground hatch and patrol inputs untouched. Add --old for
-// the second body some hatches wear (assets/cars/vima_old.py).
+// the second bodies some hatches and estates wear (vima_old.py, avanta_old.py).
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {readFileSync,writeFileSync} from 'node:fs';
@@ -42,7 +42,7 @@ const base=await scene(cars);
 const files=['src/car.ts','src/streetWheels.ts','src/passengerCabin.ts','src/registrationPlates.ts','src/sedanFinish.ts'];
 const report={};
 const extra=process.argv.includes('--extra'),old=process.argv.includes('--old');
-const catalogues=old ? [['old',['hatch']]] : extra ? [['extra',['mini','mpv','smallvan','classic']]]
+const catalogues=old ? [['old',['hatch','estate']]] : extra ? [['extra',['mini','mpv','smallvan','classic']]]
   : [['road',['hatch','suv','van','estate','taxi','pickup']],['patrol',['police','police_city']],['distant',['police','police_city']]];
 if(extra)files.push('src/cabinGeometry.ts');
 for(const [id,types] of catalogues){

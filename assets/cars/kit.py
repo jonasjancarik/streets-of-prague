@@ -25,7 +25,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from packets import CLASSES, ROOT, geometry, packets
+from packets import CLASSES, OLD, ROOT, geometry, packets
 
 # Part numbers, in step with city_cars/kit.rs.
 BARS, BOX, CAPS, STEEL, SCREEN, TICKET, CLUTTER, SHADE, TOWBAR, VISORS, OVAL, FLYER, CHILD, TRADE, COURIER = range(1, 16)
@@ -548,9 +548,9 @@ class Kit:
 bpy.ops.wm.read_factory_settings(use_empty=True)
 FONT = bpy.data.fonts.load(str(Path(bpy.utils.resource_path("LOCAL")) / "datafiles/fonts/Inter.woff2"))
 found = {body["class"]: (body, raw, base) for body, raw, base in packets()}
-found["hatch_old"] = next(packets(old=True))
+found |= {body["class"] + "_old": (body, raw, base) for body, raw, base in packets(old=True)}
 packed, report = [], {}
-for kind in [*CLASSES, "hatch_old"]:
+for kind in [*CLASSES, *OLD]:
     body, raw, base = found[kind]
     kit = Kit(body, raw, base)
     # Seats are x, z and width; the rear one is a bench across the car.

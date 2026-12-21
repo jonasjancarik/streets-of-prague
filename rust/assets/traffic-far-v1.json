@@ -1,12 +1,12 @@
 {
-  "bytes": 800468,
-  "sha256": "f2741581c68b09d82d6c5a8915759d84723c7c5d6ac7724d1ad3775ad727f687",
+  "bytes": 863754,
+  "sha256": "a576d8968cf7d48f4cf24290d5e872a9962024557f3d73f8ff1a88060c82292c",
   "inputs": {
     "street-road": "8af483c1fd0ad2dbbdfc2534da5d42e7f5575dd031d19255955eeb5fb8d52019",
     "street-extra": "70abd6c03b44a438c51c3ee3ebfbabe30abf9fa7cf213f91186f75a27f28e2a9",
     "formed-sedan": "d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24",
     "formed-coupe": "c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64",
-    "street-old": "6d92707345da2bfd8945364f99f4a8cd4e852c50e2c6ad29337e4800e0abf0e7"
+    "street-old": "1197efbc6085089a3967acd4509a72ee4d4d94c8866843f298d3f3f7c61c9e93"
   },
   "bodies": {
     "hatch": {
@@ -228,12 +228,12 @@
       "error": 0.0592
     },
     "hatch_old": {
-      "triangles": 3102,
-      "vertices": 2791,
-      "seen": 25716,
+      "triangles": 3103,
+      "vertices": 2803,
+      "seen": 25680,
       "parts": [
         1741,
-        212,
+        213,
         224,
         211,
         212
@@ -244,7 +244,26 @@
         120,
         122
       ],
-      "error": 0.053
+      "error": 0.052
+    },
+    "estate_old": {
+      "triangles": 3368,
+      "vertices": 3064,
+      "seen": 27788,
+      "parts": [
+        1748,
+        278,
+        279,
+        274,
+        278
+      ],
+      "kit": [
+        92,
+        175,
+        124,
+        120
+      ],
+      "error": 0.0599
     }
   }
 }

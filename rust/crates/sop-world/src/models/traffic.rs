@@ -3,6 +3,8 @@
 use super::{Transform, decoder, global_matrices, hatch_geometry::rgb, hierarchy_order};
 #[cfg(not(target_arch = "wasm32"))]
 mod far;
+/// The classes that have a second, older body, in the order of its packets.
+pub(super) const OLDER: [FourWheelClass; 2] = [FourWheelClass::Hatch, FourWheelClass::Estate];
 use anyhow::{Context, Result, ensure};
 use glam::{Mat3, Quat, Vec3};
 use sop_core::vehicle::FourWheelClass;

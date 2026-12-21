@@ -33,6 +33,46 @@ vertex. The loader applies it once to the existing colors. This adds no mesh,
 texture or draw call. Overhead traffic and the separate formed sedan and coupe
 keep their own rendering paths.
 
+## What makes one parked car differ from the next
+
+Each car gets a kit word when it is first seen, drawn from the same number as its
+registration (`sop-render/src/city_cars/kit.rs`), and keeps it for as long as the city
+keeps the car. It holds fifteen optional parts, how dirty the car is, and whether a hatch
+is the older body.
+
+- **Parts** are modelled onto the finished bodies by `assets/cars/kit.py`: roof bars, a
+  roof box (a ladder on vans), plastic wheel trims, bare steel wheels, old motorway stamps,
+  a parking ticket and blue-zone clock, dashboard clutter, a folded sun mat, tow bar, window
+  visors, a CZ oval, a flyer under the wiper, a child seat, and two van liveries. The firms
+  (SOJKA, Truhlářství U Dubu, Instalatér Kapka) are invented. The parts sit between a
+  body's metal and its glass and share its draw; the vertex shader folds away the ones a
+  car lacks. A moving car has no mat behind the screen and no flyer.
+- **Dirt** (`city_cars/dust.wgsl`) runs from just washed to filthy: road film on the
+  sills, wheel arches and tail, and dulled varnish.
+- **The older hatch** (`assets/cars/vima_old.py`) is a small upright car of about 2000 with
+  black bumpers. It has the later hatch's wheels, cabin, doors and handling, so the game
+  still sees one class. About a quarter of hatches wear it.
+- **Paint** shares are in `sop-core/src/traffic_catalog.rs`. One entry is one draw, so
+  repeats are weights. Changing the list does not change how many random numbers are used.
+
+`assets/cars/far_bodies.mjs` cuts all of these bodies down for the overhead view and for
+cars beyond the close range, with the larger parts and the lettering, so a car keeps its
+shape when it changes model. Its kit word travels above half its blue (`far_paint`).
+
+Rebuild in this order, then copy the sizes and SHA-256 sums from the `.json` files beside
+the packets into `near_traffic/kit.rs`, `near_traffic/street.rs` and `traffic/far.rs`:
+
+```
+blender -b --factory-startup --python-exit-code 1 -P assets/cars/vima_old.py
+node scripts/rust-generate-street-forms.mjs --old
+blender -b --factory-startup --python-exit-code 1 -P assets/cars/kit.py
+node assets/cars/far_bodies.mjs
+```
+
+`assets/cars/preview_street.py` renders any packed body without the game; its options are
+at the top of the file. `old` picks the older hatch, `far` the cut-down body and `kit=1+4`
+shows parts.
+
 ## Original close-up models
 
 The first near-traffic slice uses the source's actual intermediate close pages:

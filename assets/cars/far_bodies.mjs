@@ -15,7 +15,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { MeshoptSimplifier } from 'meshoptimizer';
 
 const root = new URL('../../', import.meta.url);
-const CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup', 'mini', 'mpv', 'smallvan', 'classic', 'hatch_old'];
+const CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup', 'mini', 'mpv', 'smallvan', 'classic', 'hatch_old', 'estate_old'];
 const INPUTS = ['street-road', 'street-extra', 'formed-sedan', 'formed-coupe', 'street-old'];
 const WHEEL = 120, BODY = 1750; // triangles for one wheel and for all the rest
 const WINDOW = [0.0129, 0.0212, 0.0296]; // #1e2830, linear
@@ -39,7 +39,7 @@ function bodies() {
       const at = 64 + json;
       const v = new Float32Array(raw.buffer.slice(raw.byteOffset + at + b.vertex_offset, raw.byteOffset + at + b.vertex_offset + b.vertex_count * 52));
       const i = new Uint32Array(raw.buffer.slice(raw.byteOffset + at + b.index_offset, raw.byteOffset + at + b.index_offset + b.index_count * 4));
-      all.set(name === 'street-old' ? 'hatch_old' : b.class, { v, i, glass: b.groups[0].count, lamp: b.headlamp });
+      all.set(b.class + (name === 'street-old' ? '_old' : ''), { v, i, glass: b.groups[0].count, lamp: b.headlamp });
     }
   }
   return all;
