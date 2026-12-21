@@ -24,7 +24,7 @@
 // and waits ten minutes between runs, so that the machine stays usable for others.
 // (Imports run before any statement, so the limit is itself the first import.)
 import 'data:text/javascript,process.env.SOP_MAX_GAMES="1"';
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createServer } from 'node:net';
@@ -67,7 +67,8 @@ const freePort = () => new Promise((done) => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); });
 });
 
-async function look(place, hour, slot) {
+async function look(place, hour, slot, again = false) {
+  let retry = false;
   const label = o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name;
   const out = resolve(o.out), save = join(out, `.save-${process.pid}-${label}`);
   mkdirSync(save, { recursive: true });
@@ -142,6 +143,14 @@ async function look(place, hour, slot) {
     console.log(`${label}: x ${w.x.toFixed(1)} y ${w.y.toFixed(1)}, ${o.views} in ${out}`);
     await call({ op: 'shutdown' });
   } catch (e) {
+    // The game sizes its memory from what is free as it starts, and gives up at once when
+    // that is short for a moment. Say how much there was, and try once more.
+    if (!again && /GPU envelope|HDR target/.test(log)) {
+      const free = spawnSync('nvidia-smi', ['--query-gpu=memory.used,memory.free', '--format=csv,noheader'], { encoding: 'utf8' }).stdout?.trim();
+      console.error(`${label}: too little graphics memory at the start (used, free: ${free}); trying once more in 20 s`);
+      retry = true;
+      return;
+    }
     console.error(`${label}: ${e.message}\n${log.slice(-1500)}`);
     if (s) writeFileSync(join(out, `${label}-last.json`), JSON.stringify(s));
     child.kill();
@@ -151,6 +160,7 @@ async function look(place, hour, slot) {
     if (child.exitCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), delay(5000)]);
     if (!process.exitCode) try { rmSync(save, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
     slot.rest?.();
+    if (retry) { await delay(20_000); await look(place, hour, slot, true); }
   }
 }
 
