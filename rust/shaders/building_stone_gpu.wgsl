@@ -81,7 +81,9 @@ fn trim_colour(stone:vec3<f32>,base:vec3<f32>,f:vec4<f32>)->vec3<f32>{
 fn color_at(input:Output,f:vec4<f32>,width:f32)->vec4<f32>{
  let kind=floor(input.detail.z+.5);let base=input.color.rgb;var stone=base*.79;stone=mix(stone,vec3(dot(stone,vec3(.299,.587,.114))),select(.10,.30,kind==4.));
  let dressed=mix(stone,vec3(.67,.61,.50),(floor(fract(f.w)*2048.)-2.*floor(floor(fract(f.w)*2048.)/2.))*.24);
- var wall=stone;if(kind==3.){wall=dressed*1.1;if(input.detail.x>=999.5){wall=trim_colour(stone,base,f);}}else if(kind==4.){wall=stone*.76;}
+ var wall=stone;if(kind==3.){wall=dressed*1.1;if(input.detail.x>=999.5){wall=trim_colour(stone,base,f);}}else if(kind==4.){wall=stone*.76;
+  // Steps of the authored blocks are worn granite, whatever the wall is painted.
+  if(input.detail.x>=999.5){let at=input.world.xz*1.0+vec2(input.world.y*.73,input.world.y*.41);let fine=fade(width,.002,.008);let fleck=vnoise(at*310.)*.6+vnoise(at*140.)*.4-.5;wall=vec3(.335,.325,.305)*(.86+.28*vnoise(at*1.9))*(1.+fleck*.62*fine);}}
  if(frame.parameters.y>.5){wall=mix(wall,grime(wall,f,width),mix(.90,.40,smoothstep(.2,1.6,f.y)));}
  if(kind==3.&&f.y>4.){
   // Dust and soot lie on top of ledges and gather where the rain can't reach.

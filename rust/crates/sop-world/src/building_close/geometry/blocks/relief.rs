@@ -165,6 +165,16 @@ fn build(set: Set, style: usize, look: usize, layer: usize, row: usize, h: f64) 
         }
     }
     let middle = bay * 0.5;
+    // What runs to the edge of the bay runs on past it: the next bay is dressed
+    // the same way, and its shade must not stop at the line between them.
+    for c in casters.iter_mut().filter(|c| c.grade == 0.) {
+        if c.x[0] < 0.03 {
+            c.x[0] = c.x[0].min(-2.);
+        }
+        if c.x[1] > bay - 0.03 {
+            c.x[1] = c.x[1].max(bay + 2.);
+        }
+    }
     for c in &mut casters {
         // The level edges of a sloping box are measured at the bay's middle.
         c.y = c.y.map(|y| y + c.grade * middle);

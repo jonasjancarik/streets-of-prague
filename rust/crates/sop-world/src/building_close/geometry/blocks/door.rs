@@ -7,6 +7,7 @@ use super::joinery::{ETCHED, HALL, pane};
 use super::*;
 
 const BRASS: i32 = 6;
+const STEEL: i32 = 15;
 /// Door paints: browns mostly, then ox-blood, green, grey.
 const PAINTS: [u32; 8] = [0x5b3622, 0x4a2c1c, 0x6d4327, 0x3f2a1e, 0x43221c, 0x2f4a3a, 0x4d5150, 0x2c3a4a];
 
@@ -98,7 +99,7 @@ pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -
     out.bar([mid + 0.072, y + 0.04, z + 0.055], [mid + 0.185, y + 0.04, z + 0.055], 0.010, BRASS);
     // A kick plate on each leaf, and a letter flap in the rail of one.
     for (a, c) in [(l + 0.05, mid - 0.05), (mid + 0.05, r - 0.05)] {
-        out.block([a, b + 0.035, c, b + 0.035 + 0.115], z, z + 0.004, BRASS);
+        out.block([a, b + 0.035, c, b + 0.035 + 0.115], z, z + 0.004, if pick(seed, 10., 81.) < 0.35 { BRASS } else { STEEL });
     }
     if !small {
         let (x, y) = ((mid + r) * 0.5, b + 0.01 + (top - b - 0.01) * if wide { 0.645 } else { 0.5475 });
