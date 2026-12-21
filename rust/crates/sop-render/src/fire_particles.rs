@@ -265,6 +265,14 @@ impl Renderer {
     }
     fn update_particle_rows(&mut self,input:&[Packet])->Result<()>{
         ensure!(input.len()<=CAPACITY,"Source puff actual capacity");
+        let p = self.fire_particles.as_mut().unwrap();
+        ensure!(p.sequence < u64::MAX, "fire puff sequence exhausted");
+        // Exact equality to the last validated, stably grouped stream
+        // also proves the finite kind domains and all draw ranges.
+        if bytemuck::cast_slice::<_, u8>(input) == bytemuck::cast_slice::<_, u8>(&p.rows) {
+            p.sequence += 1;
+            return Ok(());
+        }
         let mut counts=[0u32;5];
         let mut sorted=true;
         let mut last=0;
@@ -280,8 +288,6 @@ impl Renderer {
             sorted &= last<=kind;
             last=kind;
         }
-        let p = self.fire_particles.as_mut().unwrap();
-        ensure!(p.sequence < u64::MAX, "fire puff sequence exhausted");
         p.rows.clear();
         // The host already submits complete sprite lists in kind order.
         // Preserve the stable grouping contract for independent callers.
