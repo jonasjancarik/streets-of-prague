@@ -4,6 +4,35 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R85–86 Wilsonova and retired CPU pages
+
+Two ordinary runs (standard85 and standard85b) turned back near
+(-2080, 2852) with damage after 431 m. The lane85 driver shifts the
+target toward the road centre locally. No game steering was changed.
+All comparisons below use that adjusted driver with High and live audio.
+Times cover the merge through braking. People time overlaps holds.
+
+| Run | Distance m | Seconds | Held s | People s | p99 ms | Worst hold s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| lane85base | 962 | 99.601 | 33.097 | 17.747 | 26.90 | 1.816 |
+| lane85floors | 960 | 94.384 | 27.933 | 15.592 | 28.52 | 1.822 |
+| lane86returns | 962 | 85.078 | 20.503 | 9.744 | 26.80 | 1.245 |
+
+lane85returns stopped short at 659 m with 13 hits and a reversed
+heading. It failed the distance check and is excluded from timed finishes.
+R86 reclaims obsolete origin records after unfenced eviction or replacement
+when the table fills. Exact ticket identity remains mandatory. This is
+independent of the failed drive. No evidence that this short route filled
+the table. The turnover test spans twice the table capacity and holds a
+second live ticket throughout. All 45 focused native tests passed.
+
+R86 had 15 reuse hits, 0 frames above 50 ms, 3629 MiB peak reported CPU,
+1216 MiB GPU and no outstanding missing pages at finish. Frame times
+exclude real simulation holds. Different traffic and retry timing can
+change the result. Keep SOP_REUSE_PEOPLE_TILES opt-in until repeated
+controls and gameplay checks. Local Try-reuse.cmd selects High and this
+flag. The 12-slot, 45-second, same-cache cost and eviction checks remain.
+
 ## R82 and R83 driving handoff
 
 At fence81on step 2270 the Rapier demand gained 58_62 and 58_63.

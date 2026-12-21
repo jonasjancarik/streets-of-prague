@@ -1406,7 +1406,7 @@ impl Streaming {
                                 && self.cache.resident(ticket.tile).is_some_and(|r|
                                     r.cpu_required() && !r.gpu_requested());
                             if seed {
-                                self.returned.mark(ticket,ground_work);
+                                self.returned.mark(ticket,ground_work,&self.cache);
                             }
                             let reuse = self.returned.take(ticket,ground_work,&index,loan)
                                 .filter(|p| p.world.render_roof_clutter == roof_clutter);
@@ -1419,7 +1419,7 @@ impl Streaming {
                         return staged;
                     }
                     if staged.is_some() {
-                        self.returned.mark(ticket,ground_work);
+                        self.returned.mark(ticket,ground_work,&self.cache);
                         return staged;
                     }
                     if self.scatter_pending && constructor && !self.memory.pressure() {

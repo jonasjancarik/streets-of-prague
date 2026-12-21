@@ -64,7 +64,20 @@ pub(super) fn enabled() -> bool {
     })
 }
 impl Returns {
-    pub(super) fn mark(&mut self, ticket: Ticket, profile: Profile) {
+    pub(super) fn mark<T>(&mut self, ticket: Ticket, profile: Profile, cache: &Cache<T>) {
+        let live = |t: Ticket| cache.resident(t.tile).is_some_and(|r| r.ticket == t);
+        if !live(ticket) || self.origin.iter().flatten().any(|&(t, _)| t == ticket) {
+            return;
+        }
+        // Replacement and unfenced eviction can bypass retire. Reclaim stale
+        // origins before a long journey fills the table with obsolete tickets.
+        if self.origin.iter().all(Option::is_some) {
+            for slot in &mut self.origin {
+                if slot.is_some_and(|(t, _)| !live(t)) {
+                    *slot = None;
+                }
+            }
+        }
         if let Some(slot) = self.origin.iter_mut().find(|r| r.is_none()) {
             *slot = Some((ticket, profile));
         }
@@ -176,5 +189,43 @@ impl Returns {
         }
         tracing::debug!(target:"sop_native::scatter",?ticket,bytes=row.credit.bytes(),"reused tile preparation");
         Some(row.payload)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_world::streaming::Demand;
+
+    #[test]
+    fn unfenced_churn_preserves_live_origins_and_rejects_stale_tickets() {
+        let mut cache = Cache::new(Budget {
+            tiles: 2, jobs: 2, cpu_bytes: 100, gpu_bytes: 100,
+        }).unwrap();
+        let demand = |x| Demand {
+            tile: TileId(x, 0), priority: 1, required: false,
+            cpu_required: true, gpu_requested: false,
+        };
+        let mut returns = Returns::default();
+        cache.reconcile([demand(0)]).unwrap();
+        let fixed = cache.requests()[0];
+        returns.mark(fixed, Profile::Shared, &cache);
+        assert!(cache.finish(fixed, Ok(((), 10))));
+        for i in 0..(CPU_WORLDS * 2) {
+            let x = if i % 2 == 0 { 1 } else { 2 };
+            cache.reconcile([demand(0), demand(x)]).unwrap();
+            let next = cache.requests()[0];
+            for _ in 0..2 {
+                returns.mark(next, Profile::Shared, &cache);
+            }
+            assert!(cache.finish(next, Ok(((), 10))));
+            for t in [fixed, next] {
+                assert_eq!(returns.origin.iter().flatten().filter(|r| r.0 == t).count(), 1);
+            }
+            cache.reconcile([demand(0)]).unwrap();
+            let before = returns.origin;
+            returns.mark(next, Profile::Shared, &cache);
+            assert_eq!(returns.origin, before);
+        }
     }
 }
