@@ -4,6 +4,80 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R55 Wilsonova driving and paid floor reuse
+
+Measured a moving journey from the station save through the bend on
+Wilsonova. The driver entered the original car, reversed with steering,
+then followed the December drive polyline, braked beyond y=3360 and
+waited for the queue to settle. R54's private cache is **not recommended
+for general play**. The earlier stationary comparison did not predict
+the outcome of this route.
+
+Local records under r2-check. drive55e.mjs uses 1920×1080, DX12,
+scripted immediate presentation, 60 Hz simulation, muted as required
+by scripted mode, the same saved profile copied separately and the same
+test clock. It verifies the executable digest, checks the game lock,
+and sends controls in batches with a 12-step maximum. The held simulation,
+test commands and status serialization affect elapsed time. These numbers
+are specific to this scripted route. Do not compare FPS to interactive runs.
+
+trace55.cjs counts accepted reserved_tile_result events from the first
+interactive frame of epoch 2. Startup spans filled their 4096-row buffer
+early, so counts from startup spans alone are incomplete. Drive time is
+the pursuit loop through final braking. Held time sums the full epoch's
+interactive fixed_step_held frame intervals. People time intersects those
+intervals with outstanding people placement requests and can include other
+simultaneous work. Peak CPU and GPU are sampled streaming ledger charges,
+including external GPU bytes, in MiB. They do not measure total process
+memory or physical VRAM.
+
+| Recording | Drive ms | Held ms | People ms | People requests | Full accepts / unique | Private builds | CPU / GPU MiB |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| wilson55eoff | 91289 | 62349 | 32656 | 52 | 90 / 62 | 0 | 3512 / 1235 |
+| wilson55eon | 107681 | 71567 | 35147 | 53 | 93 / 59 | 19 | 3629 / 1259 |
+
+Both runs completed 4302 physics steps with zero failed, missing required
+or pending tiles after settling. Displacement was 961.83 and 961.08 m.
+First changed sampled pose at step 90, first different crowd update
+excluding revision at step 210, first changed edge at step 218. Five
+private tiles later had a newer accepted full ticket (64_61, 58_66,
+55_61, 55_60, 56_61). This confirms full admission, not collision or
+pose parity on each promotion. The longest interval group at step 2713
+totalled 10892 ms. The people request cleared after about 3.2 s, and
+frame counters later reported actual_source_tile_parking. Eleven tiles
+were omitted together with over 6 GB ledger headroom. Both runs had
+six quick re-requests of previously omitted CPU-only tiles within 15 s.
+
+Retain failed pilot receipts. wilson55on used an incompatible population
+clock, wilson55bon lacked required mute, wilson55con hit the test log
+bound after boarding and wilson55don moved only 0.66 m. drive55e streams
+diagnostics to a bounded file and uses the revised parking manoeuvre.
+
+R55 tests SOP_DRIVE_FLOORS=1 with private placement disabled. During a
+driving scatter it can reuse paid CPU-only collision rows when normal
+expansion is off, no mandatory consumer needs room, both targets have
+spare capacity and two worker loans fit. Limit to 49, no extra requests.
+
+| Recording | Drive ms | Held ms | People ms | People requests | Full accepts / unique | CPU / GPU MiB |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| floor55off | 92871 | 64067 | 31852 | 47 | 85 / 60 | 3629 / 1232 |
+| floor55on | 98198 | 70554 | 29587 | 45 | 82 / 63 | 3600 / 1239 |
+| floor55bon | 82075 | 54239 | 20817 | 32 | 60 / 51 | 3629 / 1237 |
+| floor55boff | 82608 | 54775 | 24294 | 35 | 60 / 45 | 3629 / 1241 |
+
+All settled with zero required or failed tiles. The first pair used 4302
+steps, the second 4014. The first trial added 88 rows across 35 passes,
+the second added zero across seven. No repeatable win. The first pair's
+choices already differed before driving, as did the R54 and R55 controls.
+Do not attribute the entire variance to the switch. Keep disabled.
+
+Reverse-order runs used SOP_NATIVE_PARKING_TRACE=1. park55.cjs measured
+10580 / 17771 ms in parking gates, including 5839 / 12389 ms in worker
+credit waits. Consecutive parking_credit_transition records for the same
+ticket attributed 4625 / 10560 ms to pool_busy. Neither trace hit its
+cap. Seven of eight pool_busy refusals in the first, eight of nine in
+the second, reported one active upgrade with no ordinary world job.
+
 ## R49–53 ordered private pedestrian workers, 21 December
 
 SOP_PRIVATE_PLACEMENT remains opt-in. Test the same isolated station save

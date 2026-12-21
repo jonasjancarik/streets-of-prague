@@ -10,6 +10,7 @@
 - [x] Verify private fence history after a Rapier break and a kicked container through staged scene replacement on 52_61. Restore falls on accepted native tile completion.
 - [ ] Preserve physics-owned fence falls and publication-dependent furniture across a live promotion.
 - [x] Preserve normal queue pairing and compare logical floor support on the station restore. R54 matched 10,560 sampled poses in both orders.
+- [x] Drive Wilsonova with both R54 settings and isolate parking gates. Both boarded. R54 private placement regressed the drive and changed poses. R55 failed to repeat. See integration report.
 - [ ] Keep R54 opt-in. Check higher frame p95, graph revision timing, moving route, boarding, and full promotion with memory pressure.
 - [ ] Verify native support-only promotion before using it on live pedestrian jobs. Keep native controls and traffic replay comparisons.
 

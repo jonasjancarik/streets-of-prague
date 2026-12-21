@@ -1959,6 +1959,18 @@ impl Streaming {
                         support_residency::reuse_support(
                             &self.cache, &mut demand, self.scatter_pending || restoring,
                         );
+                    } else if !needs_room && self.scatter_pending && game.driving
+                        && load_target.is_none() && self.constructor_source_bounds().is_some()
+                        && std::env::var_os("SOP_DRIVE_FLOORS").as_deref()==Some(std::ffi::OsStr::new("1"))
+                        && self.donor_room()
+                    {
+                        // A driving scatter can displace paid parking floors even
+                        // below both memory targets. Retain only collision rows,
+                        // with no new work and no borrowing beyond the usual 49.
+                        let before=demand.len();
+                        support_residency::reuse_support(&self.cache,&mut demand,false);
+                        tracing::debug!(target:"sop_native::scatter",before,after=demand.len(),
+                            headroom=self.cache.cpu_headroom(),"driving floor reuse");
                     } else if !needs_room && self.scatter_pending
                         && let Some(release) = self.memory.scatter_release(
                             self.cache.counts(), self.gpu_profile.bytes().saturating_sub(self.cache.gpu_capacity()),
