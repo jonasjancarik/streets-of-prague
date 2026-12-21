@@ -1382,17 +1382,26 @@ impl Streaming {
                     let staged=self.donors.take(ticket.tile,ground_work,&index,loan);
                     if !returned_donors::enabled() || self.source.inner.dynamic_country().is_some(){return staged}
                     if returned_donors::people() {
-                        // Same fixed survey and build settings for the lifetime of this
-                        // stream. Only mark an ordinary paid CPU-only placement job.
-                        // A hit still travels through normal completion and Scene gates.
-                        if staged.is_none() && self.scatter_pending && constructor
-                            && donor.is_none() && signs_requested && !self.memory.pressure()
-                            && physics.is_some_and(|p| p.requested())
-                            && self.cache.resident(ticket.tile).is_some_and(|r|
-                                r.cpu_required() && !r.gpu_requested() && r.cpu_rejection.is_none())
+                        // Only CPU-only placement jobs seed this cache. A later
+                        // ordinary request may consume the same complete preparation.
+                        // Captures, lookahead and retry permits were excluded above.
+                        if staged.is_none() && donor.is_none() && signs_requested
+                            && !self.memory.pressure() && physics.is_some_and(|p| p.requested())
+                            && self.cache.resident(ticket.tile).is_some_and(|r| r.cpu_rejection.is_none())
                         {
-                            self.returned.mark(ticket,ground_work);
-                            return self.returned.take(ticket,ground_work,&index,loan);
+                            let seed = self.scatter_pending && constructor
+                                && self.cache.resident(ticket.tile).is_some_and(|r|
+                                    r.cpu_required() && !r.gpu_requested());
+                            if seed {
+                                self.returned.mark(ticket,ground_work);
+                            }
+                            let reuse = self.returned.take(ticket,ground_work,&index,loan)
+                                .filter(|p| p.world.render_roof_clutter == roof_clutter);
+                            if reuse.is_some() && !seed {
+                                tracing::debug!(target:"sop_native::scatter", ?ticket, constructor,
+                                    "ordinary tile reuse");
+                            }
+                            return reuse;
                         }
                         return staged;
                     }

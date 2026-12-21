@@ -4,6 +4,60 @@ Local Windows preview based on the main changes through eea9ee1b1 plus the traff
 19 December 13:53:33 UTC Prague survey. Keep earlier data and profiles separate.
 This is a city preview. The release and qualification criteria still apply.
 
+## R60 pedestrian retry costs and reuse eligibility
+
+TypeScript people.ts place() retries a blocked indoor path using up
+to four length-weighted anywhere() draws from the loaded walk graph.
+Both implementations invalidate side measurements on reindex. Changing
+graph membership changes the length prefix selected by a draw. Keep
+the original order, side invalidation, and dynamic occupancy checks.
+
+Local first60.cjs compared lead57off and reuse59on. At step 2092 the
+same actor 1144 chose 12573659781>12573937056>0 with identical initial
+draws and station. Graph revisions were 115 and 113. The last accepted
+tile in the first recording was 61_59, in the second 60_59. The first
+changed sampled pose was at 2100. Actor 1030 at 2588 likewise selected
+2122011846>8415357404>0 at revisions 179 and 180 in the two R57 runs.
+These logs show timing differences. They cannot reconstruct the exact
+retry prefix. shadow60.cjs tested a segment rectangle approximation
+on the survey using the original 2 m margin. Of 179 retry waits across
+the four R57 and R59 recordings, only three lost every absent tile.
+This estimate does not establish that any individual query may be skipped.
+
+The second R59 request for 61_66 was outside the constructor cohort.
+In R60, only paid CPU-only placement jobs seed the trial but compatible
+ordinary jobs may consume them. Disallow altered tree occupancy and
+animation, shelter, sign and fence revisions, nondefault ground spacing,
+changed roof settings or failed producers. The pristine checks also
+protect the separate opt-in startup return experiment. Keep both off.
+
+drive60.mjs compares the first 120 completed updates and corresponding
+choices and sampled poses before replaying a matching tape. Otherwise
+it uses feedback steering. See score60.cjs, split60.cjs and trace55.cjs.
+Same protocol as R57. Zero failed, required missing or pending jobs
+after settling in each run. All four process exits were clean.
+
+| Run | Steps | Drive ms | Held ms | People ms | Hits | CPU / GPU MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| reuse60off | 4062 | 89174 | 60937 | 27826 | 0 | 3655 / 1233 |
+| reuse60on | 4062 | 82333 | 53225 | 23014 | 7 | 3600 / 1237 |
+| reuse60bon | 4014 | 78366 | 51743 | 23536 | 1 | 3600 / 1235 |
+| reuse60boff | 4302 | 88519 | 60126 | 31247 | 0 | 3629 / 1235 |
+
+First pair matched reuse59off inputs, SHA256
+417db1d994d7362f1166e2b33bca3f60d4c713a3522bb72e502c9ce4a5a40478.
+61_66 had five full workers in the control (4468 ms combined), two
+in the trial (1727 ms) and three reuse completions within a single
+millisecond each. All seven hits were accepted. The first hit followed
+crowd update 2244. Held intervals before tick 2244 already differed by
+4005 ms. Poses differed at 1890, choices at 2121, car position at 2226.
+Displacement was 959.72 and 973.50 m. The reverse-order runs had different
+initial populations and input durations. No ordinary reuse hit in either
+trial. Preserve the faster local worker evidence without claiming an
+end-to-end gain. Outstanding gates include ordinary reuse, mutable
+blocker replay, pressure, and capturing the selected retry graph
+membership and prefix without changing the order of the population.
+
 ## R58 and R59 retired pedestrian tile trial
 
 SOP_REUSE_PEOPLE_TILES=1 reuses the startup retirement ledger for

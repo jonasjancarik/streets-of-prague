@@ -20,10 +20,15 @@ pub(super) fn people() -> bool {
     })
 }
 
-// A payload can acquire fence falls while resident. Never transfer those
+// Mutable occupancy can change while a ticket is live. Never transfer those
 // writes or turn a failed optional producer into a successful cache hit.
 fn clean(p: &PreparedTile) -> bool {
-    p.world.fence_sections.get().is_none_or(|s| s.count() == 0)
+    p.world.traffic_sign_revision() == 0
+        && p.world.standing.as_ref().is_none_or(|s|
+            s.revision() == 0 && s.occupancy_revision() == 0)
+        && p.world.shelters.as_ref().is_none_or(|s| s.revision() == 0)
+        && p.world.fence_sections.get().is_none_or(|s| s.count() == 0)
+        && p.world.render_spacing.is_none()
         && p.shell.is_ok() && p.ground_relief.is_ok() && p.lamp_rails.is_ok()
         && p.land_use.is_ok() && p.mapped_fences.is_ok() && p.static_tram.is_ok()
         && p.facade_error.is_none() && p.navigation.is_ok() && p.parking.is_ok()
@@ -95,7 +100,7 @@ impl Returns {
             return;
         }
         let Some(payload) = row.payload else { return };
-        if (people() && !clean(&payload))
+        if !clean(&payload)
             || payload.deferred_land.is_some()
             || !matches!(&payload.physics, Ok(None))
             || payload.cpu_budget_bytes > row.cpu_bytes
@@ -160,7 +165,7 @@ impl Returns {
             .iter_mut()
             .find(|s| s.as_ref().is_some_and(|r| r.tile == ticket.tile))?
             .take()?;
-        if (people() && !clean(&row.payload))
+        if !clean(&row.payload)
             || row.profile != profile
             || row.at.elapsed() >= TTL
             || !loan.same_cache_as(&row.credit)
