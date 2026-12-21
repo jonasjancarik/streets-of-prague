@@ -1,10 +1,10 @@
 """Paint the advertising sheets for the native game.
 
-  uv run --with pillow --with numpy python assets/street-ads/build.py [--art DIR] [--preview DIR]
+  uv run --with pillow python assets/street-ads/build.py [--pictures DIR] [--preview DIR]
 
---art DIR takes fresh renders from art.py and repacks art.webp. The two sheets become
-rust/assets/street-ads-a.webp and -b.webp. Chrome does the typography, with the fonts of
-a Windows machine with Office.
+DIR holds the pictures drawn from prompts.py; a cell without one keeps what its sheet has
+now. Chrome sets the rest in type, with the fonts of a Windows machine with Office. Writes
+rust/assets/street-ads-a.webp and -b.webp.
 """
 import argparse, subprocess, sys, tempfile
 from pathlib import Path
@@ -15,26 +15,31 @@ root = here.parents[1]
 sys.path.insert(0, str(here))
 import sheets
 
+PORTRAITS = "p-pivo - p-ton p-bezinka - p-dubek p-racek p-sova p-chleb p-sklo p-pojistka p-beh p-trhy w-kava w-mydlo".split()
+LANDSCAPES = "l-pivo l-dubek l-ton l-byty l-pojistka l-stavebniny l-radio -".split()
 p = argparse.ArgumentParser()
-p.add_argument("--art")
+p.add_argument("--pictures")
 p.add_argument("--preview")
 p.add_argument("--chrome", default="C:/Program Files/Google/Chrome/Application/chrome.exe")
 o = p.parse_args()
-names = ["mug", "sofa", "bottle"]
-bank = here / "art.webp"
-if o.art:
-    sheet = Image.new("RGB", (768 * 3, 768))
-    for i, n in enumerate(names):
-        sheet.paste(Image.open(Path(o.art) / f"{n}.png").convert("RGB"), (768 * i, 0))
-    sheet.save(bank, quality=90, method=6)
+
+
+def fit(im, w, h, top=0.5):
+    """Scale to the cell's width or height and crop the overhang."""
+    k = max(w / im.width, h / im.height)
+    im = im.resize((max(w, round(im.width * k)), max(h, round(im.height * k))), Image.LANCZOS)
+    x, y = (im.width - w) // 2, round((im.height - h) * top)
+    return im.crop((x, y, x + w, y + h))
+
+
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     tmp = Path(tmp)
-    sheet = Image.open(bank)
-    for i, n in enumerate(names):
-        sheet.crop((768 * i, 0, 768 * i + 768, 768)).save(tmp / f"{n}.png")
     Image.open(root / "assets/furniture/poster-art.webp").convert("RGB").save(tmp / "art.png")
     fonts = (root / "trailer/media").as_uri()
-    for name, cells in (("a", sheets.portraits() + sheets.small()), ("b", sheets.landscapes() + sheets.stickers())):
+    for name, cells, pictures, rect in (
+        ("a", sheets.portraits() + sheets.small(), PORTRAITS, lambda i: (409 * (i % 5) + 1, 604 * (i // 5) + 1, 408, 603)),
+        ("b", sheets.landscapes() + sheets.stickers(), LANDSCAPES, lambda i: (1024 * (i % 2) + 1, 483 * (i // 2) + 1, 1022, 481)),
+    ):
         (tmp / f"{name}.html").write_text(sheets.page(cells, tmp.as_uri(), fonts), encoding="utf-8")
         shot = tmp / f"{name}.png"
         subprocess.run([o.chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1", "--allow-file-access-from-files",
@@ -42,7 +47,18 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             check=True, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         im = Image.open(shot).convert("RGB")
         assert im.size == (2048, 2048), im.size
-        im.save(root / f"rust/assets/street-ads-{name}.webp", quality=86, method=6)
+        sheet = root / f"rust/assets/street-ads-{name}.webp"
+        old = Image.open(sheet).convert("RGB") if sheet.exists() else None
+        for i, picture in enumerate(pictures):
+            if picture == "-":
+                continue
+            x, y, w, h = rect(i)
+            source = Path(o.pictures or ".") / f"{picture}.png"
+            if o.pictures and source.exists():
+                im.paste(fit(Image.open(source).convert("RGB"), w, h), (x, y))
+            elif old:
+                im.paste(old.crop((x, y, x + w, y + h)), (x, y))
+        im.save(sheet, quality=88, method=6)
         if o.preview:
             im.save(Path(o.preview) / f"ads-{name}.png")
-        print(name, (root / f"rust/assets/street-ads-{name}.webp").stat().st_size)
+        print(name, sheet.stat().st_size)

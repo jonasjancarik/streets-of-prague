@@ -9,7 +9,8 @@ struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@l
 /// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers.
 fn print_cell(slot:i32,design:i32)->vec4<f32>{
  if(slot<10||slot>=50){
-    let i=(design+7*(slot%10))%15;
+    // Thirteen posters, then two old wall paintings.
+    let i=select((design+5*(slot%10))%13,13+design%2,slot==70);
     return vec4(f32(409*(i%5))+2.,f32(604*(i/5))+2.,405.,600.);
  }
  if(slot<20){
@@ -61,6 +62,13 @@ fn print_sample(slot:i32,cell:vec4<f32>,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)-
           let across=.62+.38*cos((fract(uv.x*3.)-.5)*5.);
           glow=paint*vec3(1.,.86,.64)*(dark*across*mix(.95,.22,smoothstep(0.,.95,uv.y)));
        }
+    }else if(slot==70){
+       // Ninety years of weather: chalky, washed out down the wall and gone in patches.
+       let rain=wear_noise(vec2(i.world.x*1.3+i.world.z*1.7,i.world.y*.18));let gone=wear_noise(vec2(i.world.x+i.world.z*1.2,i.world.y)*.9+f32(design));
+       let grey=vec3(dot(paint,vec3(.3,.55,.15)));
+       c=mix(mix(grey,paint,.72),vec3(.46,.42,.34),clamp(.12+.5*smoothstep(.45,.85,gone)+.25*rain,0.,.85))*.86;rough=.95;
+       let edge=min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y));
+       if(edge<.05*wear_noise(uv*vec2(23.,31.)+f32(design))){discard;}
     }else{
        // Pasted paper cockles, yellows and catches the rain.
        let q=i.local.xy*vec2(1.,1.)+vec2(i.local.z*1.7,0.);
@@ -85,6 +93,14 @@ fn print_sample(slot:i32,cell:vec4<f32>,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)-
        c*=.82+.36*grain*fine+.18*(1.-fine);rough=.8;
     }else if(material==8){
        let q=vec2(p.x+p.z*1.7,p.y);c*=.80+.30*wear_noise(q*9.)+.18*(wear_noise(q*45.)-.5)*fine;
+    }else if(material==9){
+       // Debris netting: the tubes show through, and close to, the weave is open.
+       let nets=array<vec3<f32>,4>(vec3(.09,.26,.17),vec3(.62,.64,.62),vec3(.08,.17,.34),vec3(.11,.30,.20));
+       let weave=abs(fract(p.xy*70.)-.5);
+       if(fine>.6&&max(weave.x,weave.y)<.27){discard;}
+       let tubes=min(min(abs(p.y-.5),abs(p.y-1.)),min(abs(p.y-1.95),abs(abs(p.x)-1.25)));
+       c*=nets[u32(i.edition.x)%4u]*(.72+.28*smoothstep(.015,.06,tubes))*(.86+.28*wear_noise(vec2(p.x*1.7,p.y*1.1)+i.world.xz*.31));
+       c=mix(c,vec3(.25,.23,.19),.35*wear_noise(i.world.xy*.9+i.world.z));
     }else if(material==10){
        // Retroreflective board: alternate red and white fields.
        let red=step(.5,fract((p.x+p.z)*2.+.25));

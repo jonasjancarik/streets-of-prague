@@ -19,12 +19,11 @@ pub struct Prop {
     pub design: u16,
     pub matrix: [f32; 16],
 }
-const LIMIT: usize = 256;
+const LIMIT: usize = 512;
 pub(super) const SOLIDS: usize = 64;
 pub(super) const MAX_BYTES: usize = LIMIT * size_of::<Prop>() + SOLIDS * size_of::<Spot>();
 /// The Old Town Square, from which the districts are measured.
 const CENTRE: [f64; 2] = [-3220., 3080.];
-const CELL: f64 = 62.5;
 
 pub(super) fn matrix(x: f64, y: f64, z: f64, angle: f64) -> [f32; 16] {
     let (s, c) = angle.sin_cos();
@@ -46,6 +45,7 @@ pub(super) struct Around<'a> {
     pub spots: &'a [Spot],
     pub trees: &'a [Vec<f64>],
     pub lamps: &'a [[f32; 2]],
+    pub gables: &'a [Option<crate::building_shell::Gable>],
 }
 impl Around<'_> {
     fn clear(&self, x: f64, y: f64) -> bool {
@@ -186,13 +186,14 @@ enum Family {
     Skip,
     Scooters,
     Household,
+    Scaffold,
 }
 impl Family {
     fn cell(self) -> f64 {
         match self {
             Self::Advertising | Self::Household => 62.5,
             Self::Scooters => 125.,
-            Self::Works | Self::Skip => 250.,
+            Self::Works | Self::Skip | Self::Scaffold => 250.,
         }
     }
     fn chance(self, s: &Station) -> f64 {
@@ -205,6 +206,7 @@ impl Family {
                 (false, false) => 0.04,
             },
             Self::Works => 0.14,
+            Self::Scaffold => if inner { 0.16 } else { 0.05 },
             Self::Skip if s.main => 0.,
             Self::Skip => 0.10,
             Self::Scooters if centre => 0.45,
@@ -222,6 +224,7 @@ impl Family {
             Self::Skip => 3.75,
             Self::Scooters => 3.25,
             Self::Household => 2.5,
+            Self::Scaffold => 2.75,
         }
     }
 }
@@ -263,6 +266,7 @@ impl Placer<'_> {
         let mut random = Random::new(seed(px, py) ^ 0x7e11 ^ family as u32);
         let mut next = || random.next_unit();
         match family {
+            Family::Scaffold => return s.room < 5.9 && self.scaffold(s),
             Family::Advertising => {
                 let round = next() < if s.main { 0.27 } else { 0.42 };
                 if round && s.room < 4. {
@@ -334,7 +338,7 @@ impl Placer<'_> {
     fn infer(&mut self, cancelled: &impl Fn() -> bool) -> Result<()> {
         let stations = stations(self.around, cancelled)?;
         let [x0, y0, x1, _] = self.around.world.tiles[0].metadata.r#box;
-        for family in [Family::Works, Family::Skip, Family::Advertising, Family::Scooters, Family::Household] {
+        for family in [Family::Scaffold, Family::Works, Family::Skip, Family::Advertising, Family::Scooters, Family::Household] {
             ensure!(!cancelled(), "street props cancelled");
             let size = family.cell();
             let across = ((x1 - x0) / size).ceil() as usize;
@@ -357,6 +361,127 @@ impl Placer<'_> {
             }
         }
         Ok(())
+    }
+}
+/// Scaffolding on one street front of the tile, in bays of 2.5 m and lifts of 2 m over a
+/// boarded canopy that people walk under. Every number is measured from the wall line.
+impl Placer<'_> {
+    fn scaffold(&mut self, s: &Station) -> bool {
+        const BAY: f64 = 2.5;
+        let t = &self.around.world.tiles[0].metadata;
+        let [wx, wy] = s.at(s.room + 0.2, 0.);
+        let ring = |r: &[[f64; 2]]| {
+            (0..r.len()).find_map(|i| {
+                let (a, b) = (r[i], r[(i + 1) % r.len()]);
+                let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                let square = (((b[0] - a[0]) * s.n[0] + (b[1] - a[1]) * s.n[1]) / len.max(1e-6)).abs() < 0.12;
+                (len > 3. * BAY + 0.4 && square && away(&[a, b], wx, wy) < 0.7).then_some([a, b])
+            })
+        };
+        let surveyed = t.ipr.is_some();
+        let wall = t.solid.iter().filter(|_| surveyed).flatten().find_map(|r| ring(r)).or_else(|| {
+            t.buildings.iter().filter(|b| !b.part && (!surveyed || b.no_ipr)).flat_map(|b| &b.rings).find_map(|r| ring(r))
+        });
+        let Some([mut a, mut b]) = wall else { return false };
+        // Left to right as seen from the road.
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let mut u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        if u[0] * s.n[1] - u[1] * s.n[0] < 0. {
+            std::mem::swap(&mut a, &mut b);
+            u = u.map(|v| -v);
+        }
+        let out = [u[1], -u[0]];
+        let bays = ((len - 0.3) / BAY).floor().min(8.);
+        let from = (len - bays * BAY) / 2.;
+        let at = |along: f64, z: f64| [a[0] + u[0] * along + out[0] * z, a[1] + u[1] * along + out[1] * z];
+        let [mx, my] = at(len / 2., -1.5);
+        let Some(h) = t.buildings.iter().find_map(|b| {
+            let usable = !b.part && !b.church && !b.own && b.shelter.is_none() && crate::bounded::in_polygon(&b.rings, mx, my);
+            usable.then_some(b.h).flatten()
+        }) else {
+            return false;
+        };
+        if !(7. ..34.).contains(&h) {
+            return false;
+        }
+        let mut ground = [f64::INFINITY, f64::NEG_INFINITY];
+        for i in 0..=(bays as usize * 2) {
+            let along = from + i as f64 * BAY / 2.;
+            for z in [0.9, 1.75, 2.5] {
+                let [x, y] = at(along, z);
+                if !self.around.clear(x, y) || !self.around.free_of_pieces(x, y, 0.35) || self.taken.iter().any(|p| (p[0] - x).hypot(p[1] - y) < p[2] + 0.3) {
+                    return false;
+                }
+                let g = self.around.world.ground(x, y);
+                ground = [ground[0].min(g), ground[1].max(g)];
+            }
+        }
+        if ground[1] - ground[0] > 0.45 {
+            return false;
+        }
+        let lifts = ((h - 2.7) / 2.).ceil().max(1.) as usize;
+        let z0 = ground[0] - 0.03;
+        let angle = u[1].atan2(u[0]);
+        let site = design(a[0], a[1]);
+        let netted = site % 5 < 3;
+        if self.props.len() + bays as usize * (1 + lifts * if netted { 2 } else { 1 }) + 1 > LIMIT {
+            return false;
+        }
+        for i in 0..bays as usize {
+            let [x, y] = at(from + (i as f64 + 0.5) * BAY, 0.);
+            let mut add = |model, z| self.props.push(Prop { model, design: site, matrix: matrix(x, y, z, angle) });
+            add(Model::ScaffoldBase, z0);
+            for k in 0..lifts {
+                let z = z0 + 2.5 + 2. * k as f64;
+                add(if (i + k) % 4 == 1 { Model::ScaffoldBraced } else { Model::Scaffold }, z);
+                if netted {
+                    add(Model::ScaffoldNet, z);
+                }
+            }
+            self.taken.push([x + out[0], y + out[1], 2.]);
+        }
+        // Now and then the netting carries a sheet the width of the house.
+        let width = (bays * BAY - 0.8).min(13.);
+        let height = width / 2.125;
+        if netted && site % 2 == 0 && height + 2. < 2. * lifts as f64 {
+            let [x, y] = at(len / 2., 1.27);
+            let mut m = matrix(x, y, z0 + 2.5 + 2. * lifts as f64 - 1.2 - height / 2., angle);
+            for (i, v) in m.iter_mut().enumerate().take(8) {
+                *v *= if i < 4 { width } else { height } as f32;
+            }
+            self.props.push(Prop { model: Model::Banner, design: site, matrix: m });
+        }
+        true
+    }
+}
+impl Placer<'_> {
+    /// About half the bare gables carry something: an old painted advert, a hoarding, or
+    /// both sizes of nothing at all.
+    fn gable(&mut self, g: &crate::building_shell::Gable) {
+        let [x, y] = g.at;
+        let height = g.high - g.low;
+        let pick = unit(x, y, 0x6a81);
+        let centre = (x - CENTRE[0]).hypot(y - CENTRE[1]) < 6500.;
+        let (model, w, h, out) = if pick < 0.38 && centre && height > 5. {
+            // Painted straight on the plaster, as large as the wall allows.
+            let w = (g.width * 0.92).min(height * 0.92 / 1.5).min(7.5);
+            (Model::WallPainting, w, w * 1.5, 0.05)
+        } else if pick < 0.68 && g.width > 5.5 {
+            (Model::Hoarding, 5.26, 2.56, 0.03)
+        } else {
+            return;
+        };
+        let angle = g.normal[0].atan2(-g.normal[1]);
+        let z = if model == Model::Hoarding { g.low + (height * 0.45).max(h / 2. + 0.1).min(height - h / 2.) } else { g.high - 0.3 - h / 2. };
+        let mut m = matrix(x + g.normal[0] * out, y + g.normal[1] * out, z, angle);
+        if model == Model::WallPainting {
+            for (i, v) in m.iter_mut().enumerate().take(8) {
+                *v *= if i < 4 { w } else { h } as f32;
+            }
+        }
+        if self.props.len() < LIMIT {
+            self.props.push(Prop { model, design: design(x, y), matrix: m });
+        }
     }
 }
 fn column(x: f64, y: f64) -> Model {
@@ -408,6 +533,9 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
         }
     }
     if infer {
+        for g in a.gables.iter().flatten() {
+            out.gable(g);
+        }
         out.infer(cancelled)?;
     }
     Ok((out.props, out.solids))

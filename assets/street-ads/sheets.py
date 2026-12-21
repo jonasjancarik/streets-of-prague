@@ -1,8 +1,9 @@
 """The invented campaigns, as two HTML sheets that Chrome paints for build.py.
 
-Sheet A: 15 portrait citylight posters (408 x 603 in 409 x 604 cells, five to a row) and
-a strip of 12 small notices (160 x 226). Sheet B: 8 landscape billboards (1022 x 481,
-two to a row) and a strip of stickers. Every firm, event and place on them is made up.
+Sheet A: 13 portrait posters and 2 faded wall paintings (408 x 603 in 409 x 604 cells, five
+to a row) and a strip of 12 small notices (160 x 226). Sheet B: 8 landscape billboards
+(1022 x 481, two to a row) and a strip of stickers. Most large ones are generated pictures
+(prompts.py); this file sets the rest in type. Every firm, event and place on them is made up.
 """
 
 CSS = """
@@ -35,10 +36,6 @@ def art(i, x, y, s, extra="", h=None):
     return f'<div class="a" style="left:{x}px;top:{y}px;width:{s}px;height:{h or s}px;background-size:{3*s}px {2*s}px;background-position:{-(i%3)*s}px {-(i//3)*s}px;{extra}"></div>'
 
 
-def pic(name, x, y, s, extra=""):
-    return f'<img src="ART/{name}.png" style="left:{x}px;top:{y}px;width:{s}px;height:{s}px;{extra}">'
-
-
 def svg(w, h, body):
     return f'<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}">{body}</svg>'
 
@@ -49,89 +46,16 @@ COOP, BAHN, CORMO, TW, HEAVY = "'Cooper Black'", "Bahnschrift", "Cormo", "Impact
 W, H = 408, 603
 
 
-def bird(cx, cy, s, body, wing, bill="#f1e4c2"):
-    """A kingfisher on a reed, for the beer label."""
-    p = lambda *v: " ".join(f"{cx + a * s:.1f},{cy + b * s:.1f}" for a, b in v)
-    return (
-        f'<path d="M{p((-.1,-.5))} C{p((.35,-.62),(.55,-.2),(.42,.18))} C{p((.36,.42),(.1,.62),(-.12,.78))} L{p((-.02,.42))} C{p((-.42,.3),(-.44,-.3),(-.1,-.5))}Z" fill="{body}"/>'
-        f'<path d="M{p((.28,-.18))} C{p((.2,.2),(0,.42),(-.12,.78))} L{p((-.02,.42))} C{p((-.2,.2),(0,-.2),(.28,-.18))}Z" fill="{wing}"/>'
-        f'<path d="M{p((-.22,-.4))} L{p((-.95,-.22))} L{p((-.26,-.18))}Z" fill="{bill}"/>'
-        f'<circle cx="{cx-.06*s:.1f}" cy="{cy-.32*s:.1f}" r="{.045*s:.1f}" fill="#fff"/>'
-    )
-
-
 def portraits():
-    out = []
-    # 0 beer
-    out.append(("#0c2a22", pic("mug", -96, 72, 600) + '<div style="left:0;top:0;width:408px;height:250px;background:linear-gradient(#0b2c22 38%,#0b2c2200)"></div>'
-        + mid(20, 22, GILL, "#e2bb62", "PIVOVAR LEDŇÁK", "letter-spacing:7px")
-        + mid(46, 84, ROCK, "#fff3d6", "Jedna", "font-weight:700") + mid(134, 31, ROCK, "#e2bb62", "a jdeme. Možná.")
-        + '<div style="left:0;bottom:0;width:408px;height:88px;background:#c8342a"></div>'
-        + t(22, 527, 54, FRANK, "#fff3d6", "Jedenáctka") + t(24, 580, 13, GILL, "#ffe0b0", "NEFILTROVANÝ LEŽÁK Z POSÁZAVÍ", "letter-spacing:1.6px")
-        + svg(W, H, bird(352, 552, 32, "#1f8f96", "#0c4f63", "#ffe9b8") + '<path d="M322 582h62" stroke="#ffe9b8" stroke-width="2"/>')))
-    # 1 film club
-    out.append(("#191a1a", art(0, -52, -18, 470) + '<div style="left:0;bottom:0;width:408px;height:176px;background:#191a1a"></div>'
+    """The two set in type here; build.py lays the generated pictures over the rest."""
+    kino = (("#191a1a", art(0, -52, -18, 470) + '<div style="left:0;bottom:0;width:408px;height:176px;background:#191a1a"></div>'
         + t(22, 436, 15, BAHN, "#ff5340", "FILMOVÝ KLUB PRŮVAN", "letter-spacing:3px") + t(20, 456, 78, BEBAS, "#fff2ce", "Kino za tmy")
         + '<div style="left:22px;top:540px;width:364px;height:2px;background:#fff2ce"></div>'
         + t(22, 554, 21, BAHN, "#fff2ce", "Žižkov") + t(-22, 554, 21, BAHN, "#fff2ce", "každé úterý od 20 h")))
-    # 2 mobile operator
-    bubbles = '<path d="M-40 150a190 150 0 1 1 300 118l-26 62-54-38a190 150 0 0 1-220-142z" fill="#ff5a36"/><path d="M448 292a128 104 0 1 0-196 88l12 50 44-31a128 104 0 0 0 140-107z" fill="#ffd23f"/>'
-    out.append(("#2b1b6b", svg(W, H, bubbles) + t(26, 84, 92, COOP, "#fff", "Haló?") + t(226, 268, 42, COOP, "#2b1b6b", "Slyším!")
-        + t(24, 424, 27, GILL, "#fff", "Volání, zprávy i data", "font-weight:700") + t(24, 454, 27, GILL, "#fff", "bez počítání.", "font-weight:700")
-        + t(24, 506, 72, BEBAS, "#ffd23f", "399 Kč") + t(186, 524, 17, GILL, "#cfc5ff", "měsíčně") + t(186, 543, 17, GILL, "#cfc5ff", "a tečka")
-        + t(-22, 514, 56, COOP, "#fff", "tón") + '<div style="left:379px;top:506px;width:13px;height:13px;border-radius:9px;background:#ff5a36"></div>'))
-    # 3 lemonade
-    out.append(("#c6d83f", pic("bottle", -126, 34, 660, "filter:saturate(1.45) contrast(1.08)") + '<div style="left:0;top:0;width:408px;height:190px;background:linear-gradient(#d3dc78 45%,#d3dc7800)"></div>'
-        + mid(22, 84, COOP, "#17552b", "Bezinka") + mid(106, 24, GILL, "#17552b", "limonáda bez chyby", "font-weight:700")
-        + mid(408, 25, COOP, "#17552b", "Bezinka") 
-        + '<div style="left:0;bottom:0;width:408px;height:52px;background:#17552b"></div>' + mid(566, 17, GILL, "#eef7b8", "KVĚT, VODA, CITRON. NIC VÍC.", "letter-spacing:2.5px;font-weight:700")))
-    # 4 jazz
-    out.append(("#092e80", art(1, -60, 96, 520) + '<div style="left:0;top:0;width:408px;height:210px;background:linear-gradient(#0a2f86 60%,#0a2f8600)"></div>'
+    jazz = (("#092e80", art(1, -60, 96, 520) + '<div style="left:0;top:0;width:408px;height:210px;background:linear-gradient(#0a2f86 60%,#0a2f8600)"></div>'
         + t(22, 20, 118, BEBAS, "#ffcab0", "Jazz") + t(202, 34, 48, BEBAS, "#ff5638", "u řeky") + t(203, 86, 16, BAHN, "#ffcab0", "HUDBA NAŽIVO", "letter-spacing:3px")
         + '<div style="left:0;bottom:0;width:408px;height:74px;background:#ff4a2c"></div>' + t(22, 545, 40, BEBAS, "#0a2f86", "Karlín, u kotviště") + t(-22, 549, 34, BEBAS, "#fff1e2", "pá 19.30")))
-    # 5 furniture
-    out.append(("#d98a5f", pic("sofa", -160, 118, 740) + '<div style="left:0;top:0;width:408px;height:240px;background:linear-gradient(#e3996d 55%,#e3996d00)"></div>'
-        + t(24, 24, 60, GILL, "#fff6e8", "Lehněte si", "font-weight:700") + t(24, 84, 60, GILL, "#143f3c", "na to.", "font-weight:700")
-        + '<div style="left:264px;top:142px;width:122px;height:122px;border-radius:61px;background:#c5281f;transform:rotate(-10deg)"></div>'
-        + t(278, 170, 58, HEAVY, "#fff", "−40", "transform:rotate(-10deg)") + t(338, 226, 24, HEAVY, "#fff", "%", "transform:rotate(-10deg)")
-        + '<div style="left:0;bottom:0;width:408px;height:86px;background:#143f3c"></div>' + t(24, 530, 47, ROCK, "#fff6e8", "Dubek", "font-weight:700") + t(25, 577, 14, GILL, "#f0b48c", "NÁBYTEK, KTERÝ VYDRŽÍ I DĚTI", "letter-spacing:1px")
-        + t(-24, 542, 16, GILL, "#fff6e8", "Výprodej pohovek") + t(-24, 562, 16, GILL, "#fff6e8", "do konce měsíce")))
-    # 6 theatre
-    gull = '<circle cx="292" cy="196" r="96" fill="#e8422f"/><path d="M40 238 L186 176 L232 236 L300 150 L396 120 L300 262 L250 330 L214 318 L120 372 L176 290 Z" fill="#f7f3e8"/><path d="M186 176 L232 236 L176 290 L120 372 L214 318 L250 330 L232 236Z" fill="#c9cfd2"/><path d="M232 236 L300 150 L300 262 L250 330Z" fill="#e4e3da"/><path d="M40 238 L186 176 L176 290Z" fill="#fffdf5"/><path d="M40 238l-22 10 36 8z" fill="#f2b632"/>'
-    out.append(("#8fb3c0", svg(W, H, gull + '<path d="M0 404 Q102 388 204 404 T408 404 V603 H0Z" fill="#1d3a48"/><path d="M0 424 Q102 408 204 424 T408 424" stroke="#8fb3c0" stroke-width="2" fill="none"/>')
-        + t(24, 24, 17, GILL, "#1d3a48", "DIVADLO U PLYNÁRNY", "letter-spacing:4px;font-weight:700") + t(18, 428, 116, SERIF, "#f7f3e8", "Racek")
-        + t(26, 536, 23, CORMO, "#f7f3e8", "Anton Pavlovič Čechov") + t(26, 568, 15, GILL, "#f2b632", "PREMIÉRA 14. BŘEZNA", "letter-spacing:2px") + t(-24, 568, 15, GILL, "#f7f3e8", "Holešovice")))
-    # 7 museum night
-    win = "".join(f'<rect x="{x}" y="{y}" width="24" height="{h}" rx="{r}" fill="{c}"/>' for x, y, h, r, c in
-        [(56 + 45 * i, 392, 58, 12, ["#ffd76a", "#ffb03a", "#ffd76a", "#fff0b0", "#ff8c42", "#ffd76a", "#ffb03a"][i]) for i in range(7)] + [(56 + 45 * i, 326, 40, 3, ["#ffb03a", "#28306b", "#fff0b0", "#ffd76a", "#28306b", "#ffb03a", "#ffd76a"][i]) for i in range(7)])
-    owl = '<g transform="translate(204 188)"><path d="M-74 -78 L-44 -52 Q0 -66 44 -52 L74 -78 Q92 -20 74 34 Q50 92 0 96 Q-50 92 -74 34 Q-92 -20 -74 -78Z" fill="#f3e6c8"/><circle cx="-32" cy="-12" r="31" fill="#141a48"/><circle cx="32" cy="-12" r="31" fill="#141a48"/><circle cx="-32" cy="-12" r="19" fill="#ffd76a"/><circle cx="32" cy="-12" r="19" fill="#ffd76a"/><circle cx="-28" cy="-12" r="9" fill="#141a48"/><circle cx="28" cy="-12" r="9" fill="#141a48"/><path d="M-10 12h20l-10 20z" fill="#ff8c42"/>' + "".join(f'<path d="M{x} {y}q9 12 18 0" stroke="#b79a63" stroke-width="3" fill="none"/>' for y in (44, 60, 76) for x in range(-38 + (y - 44) // 3, 24 - (y - 44) // 3, 20)) + '</g>'
-    out.append(("#141a48", svg(W, H, '<circle cx="204" cy="190" r="150" fill="#28306b"/>' + owl + '<path d="M28 312 L204 268 L380 312Z" fill="#0b0f30"/><rect x="34" y="312" width="340" height="150" fill="#0b0f30"/>' + win + '<rect y="462" width="408" height="141" fill="#ff8c42"/>')
-        + mid(22, 17, GILL, "#ffd76a", "JEDNA NOC, TŘICET DOMŮ", "letter-spacing:4px") + mid(478, 53, BEBAS, "#141a48", "Noc otevřených muzeí") + mid(541, 23, GILL, "#141a48", "13. června, od setmění do jedné", "font-weight:700") + mid(570, 17, GILL, "#fff0d0", "vstup volný", "letter-spacing:2px;font-weight:700")))
-    # 8 bakery
-    out.append(("#bc2b15", art(3, -46, 116, 500) + '<div style="left:0;top:0;width:408px;height:170px;background:linear-gradient(#c02a14 70%,#c02a1400)"></div>' + t(22, 22, 86, CORMO, "#fff2c8", "Ještě teplé") + t(26, 122, 17, GILL, "#ffd79a", "PEKÁRNA ZA ROHEM", "letter-spacing:4px")
-        + '<div style="left:0;bottom:0;width:408px;height:58px;background:#fff2c8"></div>' + t(24, 559, 26, GILL, "#a3230f", "Rohlíky od šesti ráno", "font-weight:700") + t(-22, 556, 32, BEBAS, "#a3230f", "4,50 Kč")))
-    # 9 glass
-    out.append(("#7fd0d2", art(4, -56, 34, 520) + '<div style="left:0;bottom:0;width:408px;height:128px;background:#0e2f63"></div>' + t(24, 24, 15, GILL, "#0e2f63", "DŮM U ZLATÉ VRÁNY", "letter-spacing:4px;font-weight:700")
-        + t(22, 482, 62, SERIF, "#e9fbfa", "České sklo") + t(24, 552, 19, GILL, "#8fdadb", "Sto let broušení, foukání a střepů") + t(24, 577, 15, GILL, "#e9fbfa", "do 30. září, zavřeno v pondělí")))
-    # 10 insurance
-    rain = "".join(f'<path d="M{(i * 53) % 420} {(i * 97) % 300}l-9 30" stroke="#cfe3ee" stroke-width="3" stroke-linecap="round"/>' for i in range(44))
-    house = '<path d="M58 300 Q62 128 204 118 Q346 128 350 300 Q324 268 296 300 Q266 268 238 300 Q204 268 170 300 Q142 268 112 300 Q84 268 58 300Z" fill="#f7c531"/><path d="M204 118V96M204 292V452q0 26 -24 26t-24 -26" stroke="#173a5a" stroke-width="9" fill="none" stroke-linecap="round"/><path d="M204 118Q150 180 170 300M204 118Q258 180 238 300M204 118Q92 170 112 300M204 118Q316 170 296 300" stroke="#d79f12" stroke-width="3" fill="none"/><rect x="236" y="354" width="112" height="100" fill="#fff"/><path d="M226 358l66-56 66 56z" fill="#c8402e"/><rect x="278" y="402" width="28" height="52" fill="#173a5a"/><rect x="250" y="374" width="22" height="22" fill="#f7c531"/><rect x="314" y="374" width="22" height="22" fill="#f7c531"/><rect x="60" y="408" width="78" height="30" rx="9" fill="#2e7fb0"/><path d="M72 410l10 -20h34l12 20z" fill="#9fd0ea"/><circle cx="78" cy="440" r="11" fill="#173a5a"/><circle cx="122" cy="440" r="11" fill="#173a5a"/>'
-    out.append(("#5f9dbd", svg(W, H, rain + house + '<rect y="454" width="408" height="149" fill="#173a5a"/>' ) + t(24, 478, 50, FRANK, "#fff", "Klid. Je to pod střechou.", "transform-origin:0 0;transform:scaleX(.92)") + t(24, 548, 32, ROCK, "#f7c531", "Stříška", "font-weight:700") + t(-24, 556, 18, GILL, "#cfe3ee", "domácnost, auto, cesty")))
-    # 11 run
-    arches = "".join(f'<path d="M{-50 + 116 * i} 470 v-60 a48 48 0 0 1 96 0 v60z" fill="#0d6e74"/>' for i in range(5))
-    runner = lambda x, y, s, c: f'<g transform="translate({x} {y}) scale({s})" stroke="{c}" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none"><circle cx="16" cy="-92" r="11" fill="{c}" stroke="none"/><path d="M10 -70 L-4 -28 L24 -8 L10 28M-4 -28 L-20 4 L-52 2M8 -62 L36 -46 L54 -62M6 -62 L-22 -56 L-32 -30"/></g>'
-    out.append(("#ffe9c9", svg(W, H, '<circle cx="318" cy="150" r="66" fill="#ff6f3c"/><path d="M0 322H408V603H0Z" fill="#109199"/>' + arches + '<rect y="470" width="408" height="133" fill="#ff6f3c"/>' + runner(82, 292, 1.0, "#c22f4f") + runner(204, 292, 1.12, "#0b3d53") + runner(330, 292, .95, "#c22f4f") + '<path d="M0 316H408" stroke="#0b3d53" stroke-width="13"/>')
-        + t(22, 20, 92, BEBAS, "#0b3d53", "Běh") + t(22, 106, 50, BEBAS, "#c22f4f", "přes mosty") + t(20, 494, 78, BEBAS, "#ffe9c9", "10 km") + t(-20, 486, 21, GILL, "#0b3d53", "9. května v 9 hodin", "font-weight:700") + t(-22, 526, 19, GILL, "#ffe9c9", "start na Smíchově") + t(-22, 552, 19, GILL, "#ffe9c9", "cíl, kam doběhnete")))
-    # 12 market
-    out.append(("#eee4b7", art(2, -36, -22, 480) + '<div style="left:0;bottom:0;width:408px;height:158px;background:#24482b"></div>' + t(22, 458, 70, SERIF, "#f6edc6", "Trhy") + t(178, 484, 42, SERIF, "#f3c64a", "na náplavce")
-        + t(24, 542, 19, GILL, "#f6edc6", "Hrušky, sýry, ryby, květiny, koláče") + t(24, 570, 15, GILL, "#f3c64a", "KAŽDOU SOBOTU 8–14 HODIN", "letter-spacing:2.4px;font-weight:700")))
-    # 13 linocuts
-    out.append(("#efbd4d", art(5, -70, 84, 520) + '<div style="left:0;top:0;width:408px;height:106px;background:#173c60"></div><div style="left:0;bottom:0;width:408px;height:62px;background:#b92a1c"></div>'
-        + t(20, 10, 60, BEBAS, "#ffd97a", "Město na kolejích") + t(22, 72, 17, GILL, "#fff1cd", "Praha v linorytu, sto grafických listů") + t(22, 560, 28, BEBAS, "#fff1cd", "Galerie Vozovna, Střešovice") + t(-20, 564, 18, GILL, "#ffd97a", "st–ne 10–18")))
-    # 14 detective novel
-    fog = '<defs><radialGradient id="l"><stop offset="0" stop-color="#fffbe0"/><stop offset=".12" stop-color="#ffe88a"/><stop offset=".45" stop-color="#d8a02a" stop-opacity=".45"/><stop offset="1" stop-color="#d8a02a" stop-opacity="0"/></radialGradient><linearGradient id="n" x2="0" y2="1"><stop offset="0" stop-color="#0a1016"/><stop offset="1" stop-color="#28404a"/></linearGradient></defs><rect width="408" height="603" fill="url(#n)"/><path d="M120 200h168l16 210H104z" fill="#0c151b"/><rect x="134" y="222" width="140" height="84" rx="6" fill="#40565b"/><path d="M204 222v84" stroke="#0c151b" stroke-width="6"/><circle cx="204" cy="362" r="150" fill="url(#l)"/><circle cx="204" cy="362" r="19" fill="#fffdf0"/><path d="M150 603L186 410M258 603L222 410" stroke="#d9c98a" stroke-width="5" opacity=".7"/><g fill="#05080b"><path d="M196 603l6-116q-22-10-20-62 2-34 22-38-8-12 0-24-18-2-2-6l6-16h22l6 16q14 4-2 6 8 12 0 24 22 4 24 40 2 50-20 60l8 116h-16l-10-96-8 96z" transform="translate(96 0)"/></g>'
-    out.append(("#0a1016", svg(W, H, fog) + t(24, 22, 24, CORMO, "#e9dfb4", "Hedvika Šírová") + t(22, 54, 66, BEBAS, "#ffd75e", "Muž z poslední") + t(22, 116, 66, BEBAS, "#ffd75e", "tramvaje") + t(24, 566, 16, GILL, "#e9dfb4", "NOVÁ DETEKTIVKA") + t(24, 546, 14, GILL, "#9fb0a8", "Nakladatelství Kocour")))
-    return [cell(409 * (i % 5) + 1, 604 * (i // 5) + 1, W - 1, H - 1, bg, body) for i, (bg, body) in enumerate(out)]
+    return [cell(409 * i + 1, 1, W - 1, H - 1, bg, body) for i, (bg, body) in ((1, kino), (4, jazz))]
 
 
 def small():
@@ -154,20 +78,8 @@ def small():
 
 def landscapes():
     w, h = 1022, 481
-    L = [
-        ("#0c2a22", pic("mug", 470, -150, 780) + '<div style="left:430px;top:0;width:260px;height:481px;background:linear-gradient(90deg,#0c2a22 20%,#0c2a2200)"></div>' + t(48, 40, 27, GILL, "#e2bb62", "PIVOVAR LEDŇÁK", "letter-spacing:9px") + t(44, 84, 150, ROCK, "#fff3d6", "Jedna", "font-weight:700") + t(48, 238, 66, ROCK, "#e2bb62", "a jdeme. Možná.")
-            + '<div style="left:0;bottom:0;width:640px;height:112px;background:#c8342a"></div>' + t(48, 384, 94, FRANK, "#fff3d6", "Jedenáctka") + t(420, 396, 24, GILL, "#ffe0b0", "nefiltrovaný ležák") + t(420, 426, 24, GILL, "#ffe0b0", "z Posázaví")),
-        ("#d98a5f", pic("sofa", 300, -110, 800) + '<div style="left:300px;top:0;width:260px;height:481px;background:linear-gradient(90deg,#e09469,#e0946900)"></div><div style="left:0;top:0;width:300px;height:481px;background:#e09469"></div>' + t(46, 42, 112, GILL, "#fff6e8", "Lehněte si", "font-weight:700") + t(46, 154, 112, GILL, "#143f3c", "na to.", "font-weight:700")
-            + '<div style="left:806px;top:24px;width:190px;height:190px;border-radius:95px;background:#c5281f;transform:rotate(-9deg)"></div>' + t(820, 84, 76, HEAVY, "#fff", "−40<span style='position:static;font-size:42px'>%</span>", "transform:rotate(-9deg)") + '<div style="left:0;bottom:0;width:1022px;height:96px;background:#143f3c"></div>' + t(46, 394, 76, ROCK, "#fff6e8", "Dubek", "font-weight:700") + t(320, 402, 27, GILL, "#f0b48c", "Výprodej pohovek do konce měsíce") + t(320, 436, 23, GILL, "#fff6e8", "Štěrboholy, sjezd 2")),
-        ("#2b1b6b", svg(w, h, '<path d="M-60 190a330 230 0 1 1 540 180l-20 96-110-62a330 230 0 0 1-410-214z" fill="#ff5a36"/><path d="M1090 160a250 180 0 1 0-420 132l-14 88 96-46a250 180 0 0 0 338-174z" fill="#ffd23f"/>') + t(64, 96, 188, COOP, "#fff", "Haló?") + t(650, 90, 84, COOP, "#2b1b6b", "Slyším!") + t(520, 360, 108, BEBAS, "#ffd23f", "399 Kč") + t(406, 432, 26, GILL, "#fff", "měsíčně") + t(-34, 372, 84, COOP, "#fff", "tón.")),
-        ("#bfe0ea", svg(w, h, '<rect y="330" width="1022" height="151" fill="#2f7f9c"/><g fill="#f5efe2"><path d="M470 120h150v230H470zM640 70h170v280H640zM830 150h192v200H830z"/></g><g fill="#c4553a"><path d="M470 120h150v14H470zM640 70h170v14H640zM830 150h192v14H830z"/></g><g fill="#335866">' + "".join(f'<rect x="{x}" y="{y}" width="26" height="34"/>' for bx, by, nx, ny in ((488, 152, 3, 4), (658, 102, 4, 5), (852, 182, 4, 3)) for x in range(bx, bx + 40 * nx, 40) for y in range(by, by + 48 * ny, 48)) + '</g><g fill="#3f8a4d"><circle cx="634" cy="322" r="34"/><circle cx="824" cy="318" r="40"/><circle cx="450" cy="326" r="30"/></g><path d="M430 372q70-16 140 0t140 0 140 0 140 0 140 0" stroke="#8fd0e0" stroke-width="6" fill="none"/><path d="M470 410q70-16 140 0t140 0 140 0 140 0 140 0" stroke="#8fd0e0" stroke-width="5" fill="none" opacity=".6"/>') + t(44, 44, 40, GILL, "#c4553a", "Nové byty Rokytka", "font-weight:700") + t(42, 92, 94, SERIF, "#17394a", "Bydlete") + t(42, 184, 94, SERIF, "#17394a", "u vody.") + t(46, 372, 32, GILL, "#fff", "Od garsonky po rodinný byt", "font-weight:700") + t(46, 412, 27, GILL, "#dff3f7", "Vysočany, 6 minut na metro")),
-        ("#c6d83f", pic("bottle", 380, -160, 820, "filter:saturate(1.45) contrast(1.08)") + '<div style="left:380px;top:0;width:220px;height:481px;background:linear-gradient(90deg,#cfd877,#cfd87700)"></div><div style="left:0;top:0;width:380px;height:481px;background:#cfd877"></div>' + t(44, 70, 156, COOP, "#17552b", "Bezinka") + t(52, 238, 52, GILL, "#17552b", "limonáda bez chyby", "font-weight:700") + t(52, 390, 25, GILL, "#17552b", "KVĚT, VODA, CITRON. NIC VÍC.", "letter-spacing:4px;font-weight:700")),
-        ("#ffcf1a", svg(w, h, '<path d="M0 0h1022v481H0z" fill="#ffcf1a"/><path d="M700 481L880 0h142v481z" fill="#1c1c1c"/><g transform="translate(832 236) rotate(28)"><rect x="-17" y="-60" width="34" height="290" rx="12" fill="#b9793c"/><path d="M-96 -132h150q44 6 60 40l-26 4q-14-14-34-14v44H-96z" fill="#c9ced2"/><path d="M-96 -132h26v74h-26z" fill="#8f979c"/></g>') + t(40, 34, 146, HEAVY, "#1c1c1c", "Kladivo") + t(44, 180, 80, FRANK, "#c5281f", "Stavebniny, které mají") + t(44, 274, 36, GILL, "#1c1c1c", "cement, prkna, barvy i ten jeden šroub", "font-weight:700;transform-origin:0 0;transform:scaleX(.93)") + '<div style="left:0;bottom:0;width:690px;height:96px;background:#c5281f"></div>' + t(44, 402, 64, FRANK, "#fff", "Malešice, po–so 6–18 h")),
-        ("#151515", svg(w, h, "".join(f'<rect x="{18+i*20}" y="{240-v}" width="12" height="{2*v}" rx="6" fill="{["#ff3d57","#ff8a3d","#ffd23f","#3ddc97","#3da5ff"][i//10%5]}"/>' for i, v in enumerate([14+int(110*abs(__import__("math").sin(i*.37)*__import__("math").cos(i*.11+.6))) for i in range(50)]))) + '<div style="left:0;top:148px;width:1022px;height:186px;background:#151515d8"></div>' + t(44, 160, 150, BEBAS, "#fff", "Rádio Kostka") + t(-44, 172, 124, BEBAS, "#ffd23f", "107,3") + t(48, 34, 38, GILL, "#fff", "Vstávejte s někým, kdo už je vzhůru.", "font-weight:700") + t(48, 402, 33, GILL, "#bbb", "Ranní směna, všední dny 5.30–9.00")),
-        ("#efbd4d", art(5, 520, -20, 502) + '<div style="left:0;top:0;width:520px;height:481px;background:#173c60"></div>' + t(42, 52, 118, BEBAS, "#ffd97a", "Město") + t(42, 158, 118, BEBAS, "#ffd97a", "na kolejích") + t(46, 296, 34, GILL, "#fff1cd", "Praha v linorytu,") + t(46, 334, 34, GILL, "#fff1cd", "sto grafických listů") + t(46, 410, 26, GILL, "#ffd97a", "Galerie Vozovna, Střešovice, st–ne 10–18")),
-    ]
-    out = [cell(1024 * (i % 2) + 1, 483 * (i // 2) + 1, w, h, bg, body) for i, (bg, body) in enumerate(L)]
-    return out
+    bg, body = ("#efbd4d", art(5, 520, -20, 502) + '<div style="left:0;top:0;width:520px;height:481px;background:#173c60"></div>' + t(42, 52, 118, BEBAS, "#ffd97a", "Město") + t(42, 158, 118, BEBAS, "#ffd97a", "na kolejích") + t(46, 296, 34, GILL, "#fff1cd", "Praha v linorytu,") + t(46, 334, 34, GILL, "#fff1cd", "sto grafických listů") + t(46, 410, 26, GILL, "#ffd97a", "Galerie Vozovna, Střešovice, st–ne 10–18"))
+    return [cell(1025, 1450, w, h, bg, body)]
 
 
 def stickers():

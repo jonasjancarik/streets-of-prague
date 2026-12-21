@@ -401,6 +401,7 @@ pub(crate) fn prepare(
     sources: Option<&TileSources>,
     catalogue: Arc<Catalogue>,
     source_digest: [u8; 32],
+    gables: &[Option<crate::building_shell::Gable>],
     cancelled: impl Fn() -> bool,
 ) -> Result<(Receipt,crate::native_benches::Receipt)> {
     ensure!(!cancelled(), "bin preparation cancelled");
@@ -556,7 +557,7 @@ pub(crate) fn prepare(
             }
         }
     }
-    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps};
+    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps,gables};
     let (props,solids)=street_props::prepare(&around,complete,&cancelled)?;
     if !solids.is_empty(){
         let matrices=furniture::furniture_matrices(&solids,Default::default())?;
@@ -700,6 +701,42 @@ mod tests {
         }
         assert!(counts.iter().all(|n| *n>0), "pavement details by type {counts:?}");
         assert!(fountains > 0);
+    }
+    #[test]
+    #[ignore="requires the complete Prague map; prints what stands where"]
+    fn prague_street_props_stand_on_free_level_pavement() {
+        use street_props::{MESHES, Model};
+        let files=Files(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let c=Arc::new(Catalogue::from_map(index.clone(),ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+        let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+        let mut counts=[0;MESHES.len()];
+        for id in [TileId(51,57),TileId(51,58),TileId(52,57),TileId(57,62),TileId(57,63),TileId(54,66),TileId(60,61),TileId(61,61),TileId(62,64),TileId(61,64),TileId(53,60),TileId(59,58),TileId(51,69),TileId(52,69)]{
+            let build=||ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+                .with_standing_request(crate::standing_trees::Request::Requested)
+                .build_with_sources_and_coverage_and_bins(index.clone(),Some(source.clone()),&[],Some(c.clone()),||false).unwrap();
+            let tile=build();
+            let bins=tile.bins.as_ref().map_err(|e|format!("{id:?} {e}")).unwrap().as_ref().unwrap();
+            let again=build();
+            assert_eq!(bins.props(),again.bins.as_ref().unwrap().as_ref().unwrap().props(),"placement must not change between visits");
+            let w=&tile.world;
+            for p in bins.props(){
+                counts[p.model as usize]+=1;
+                let (x,z,y)=(f64::from(p.matrix[12]),f64::from(p.matrix[13]),-f64::from(p.matrix[14]));
+                assert!(p.matrix.iter().all(|v|v.is_finite()));
+                if matches!(p.model,Model::Print|Model::Billboard|Model::DoubleBillboard|Model::LitBillboard|Model::LitDoubleBillboard|Model::Scaffold|Model::ScaffoldBraced|Model::ScaffoldNet){continue;}
+                eprintln!("{:?} {:.6},{:.6} heading {:.0}",p.model,50.05965+y/111232.,14.4656+x/(111320.*50.05965f64.to_radians().cos()*1.0008),f64::from(p.matrix[2]).atan2(f64::from(-p.matrix[0])).to_degrees());
+                if matches!(p.model,Model::ScaffoldBase|Model::Banner|Model::GlazedColumn|Model::PastedColumn|Model::PastedColumnOld){continue;}
+                assert_eq!(w.road_at(x,y),Some(false));
+                assert_eq!(w.placement_raw(x,y,0),0);
+                assert!((w.ground(x,y)-0.03-z).abs()<0.01);
+            }
+            for p in bins.mapped().iter().filter(|p|p.kind==furniture::Kind::StreetProp){
+                assert!(bins.props().iter().any(|q|(q.matrix[12]-p.matrix[12]).abs()<0.01&&(q.matrix[14]-p.matrix[14]).abs()<0.01),"a solid needs its model");
+            }
+            eprintln!("{id:?}: {} props",bins.props().len());
+        }
+        for (m,n) in Model::ALL.iter().zip(counts){eprintln!("{m:?} {n}");}
     }
     #[test]
     #[ignore="actual production sources and complete furniture worker"]

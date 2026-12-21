@@ -132,6 +132,22 @@ paved square round it) gets a flat cast-iron grate round its foot (`treeGrates`)
 
 The traffic signs, including the one-way streets', are `docs/traffic-signs.md`.
 
+### Street props in the Rust game
+
+`sop-world/src/native_bins/street_props.rs` places citylights, advertising columns,
+roadworks, skips, shared scooters, household bins and scaffolding where the survey has
+none, and hangs painted adverts and hoardings on bare gables that the building shell
+reports. It walks the kerbs of a tile, measures the free pavement behind them, and lets
+each family pick one place in a cell of its own size; chances fall with the distance from
+the centre. Everything stays 9 m from the ends of a street, 5 m from crossings and clear of
+other furniture, lamps and trees. Larger pieces stand on the standing raster and in physics
+as `Kind::StreetProp`.
+
+`assets/street-props` builds the meshes (one bank, two levels of detail each) and
+`assets/street-ads` the two poster sheets. `sop-render/src/furniture_bins/props.rs` draws
+them with one draw per model and level. A vertex's `uv.x` of 0 or more names a print slot,
+below 0 a material (`props.wgsl`).
+
 Run `node scripts/check-furniture.mjs` for deterministic placement, seams, clearance,
 slopes and density. With Vite running, `node scripts/check-furniture-browser.mjs
 http://localhost:5203/` exercises real raster exclusions, land-worker transfer,

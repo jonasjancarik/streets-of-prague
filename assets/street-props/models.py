@@ -492,6 +492,126 @@ def banner(m, far=False):
     m.sheet(10, (-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0))
 
 
+def wall_painting(m, far=False):
+    """An old painted advert of unit size, laid on a gable."""
+    m.sheet(70, (-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0))
+
+
+def toilet(m, far=False):
+    """A builders' portable toilet, blue with a pale roof."""
+    blue, pale, w, H = 0x1F5E9C, 0xDDE3E2, 0.55, 2.12
+    m.box((-w - 0.03, 0.04, -w - 0.03), (w + 0.03, 0.16, w + 0.03), 0x2B3034, PLASTIC, 0.8)
+    m.box((-w, 0.16, -w), (w, H, w), blue, PLASTIC, 0.55, bevel=0 if far else 0.03)
+    roof = [(w + 0.02, H - 0.02), (w + 0.02, H + 0.05), (w - 0.14, H + 0.2)]
+    for (a, y0), (b, y1) in zip(roof, roof[1:]):
+        for k in range(4):
+            m.move(turn=rot("y", math.pi / 2 * k))
+            m.poly([(-a, y0, a), (a, y0, a), (b, y1, b), (-b, y1, b)], pale, PLASTIC, 0.5)
+    m.move()
+    a, y = roof[-1]
+    m.poly([(-a, y, a), (a, y, a), (a, y, -a), (-a, y, -a)], pale, PLASTIC, 0.5)
+    if far:
+        m.box((-0.36, 0.2, w), (0.36, 2.0, w + 0.012), pale, PLASTIC, 0.5)
+        return
+    for x in (-0.4, 0.4):
+        m.box((x - 0.035, 0.18, w), (x + 0.035, 2.06, w + 0.02), blue, PLASTIC, 0.5, bevel=0.006)
+    m.box((-0.36, 0.2, w + 0.001), (0.36, 2.02, w + 0.018), pale, PLASTIC, 0.5, bevel=0.006)
+    for y0, y1 in ((0.32, 0.88), (1.02, 1.72)):
+        m.box((-0.27, y0, w + 0.018), (0.27, y1, w + 0.026), 0xC9D0CF, PLASTIC, 0.6, bevel=0.004)
+    m.box((0.24, 1.0, w + 0.018), (0.33, 1.12, w + 0.04), 0x24282B, PLASTIC, 0.5, bevel=0.005)
+    m.box((0.262, 1.085, w + 0.04), (0.308, 1.105, w + 0.0415), 0x2F9B4C)
+    for s in (-1, 1):  # vents and ribs down the sides
+        for k in range(7):
+            m.box((s * w, 1.78 + 0.03 * k, -0.3), (s * (w + 0.008), 1.795 + 0.03 * k, 0.3), 0x12395F, PLASTIC, 0.7)
+        for z in (-0.3, 0, 0.3):
+            m.box((s * w, 0.25, z - 0.04), (s * (w + 0.015), 1.7, z + 0.04), 0x24679F, PLASTIC, 0.55, bevel=0.006)
+    m.tube([(0.4, H, -0.4), (0.4, H + 0.36, -0.4)], 0.045, 0x2B3034, 10, PLASTIC, 0.7)
+
+
+def dumped(m, far=False):
+    """Someone's old sofa, a shelf and boxes left beside the containers."""
+    r, cloth = random.Random(8), 0x7A5146
+    m.move((-0.35, 0, 0), rot("y", 0.12))
+    m.box((-0.85, 0.08, -0.4), (0.85, 0.36, 0.42), cloth, PAPER, 0.9, bevel=0 if far else 0.04)
+    m.box((-0.85, 0.3, -0.46), (0.85, 0.86, -0.22), cloth, PAPER, 0.9, bevel=0 if far else 0.06)
+    for s in (-1, 1):
+        m.box((s * 0.68, 0.08, -0.44), (s * 0.92, 0.6, 0.44), 0x6C463C, PAPER, 0.9, bevel=0 if far else 0.05)
+    if not far:
+        m.box((-0.66, 0.37, -0.2), (-0.02, 0.5, 0.41), 0x84594C, PAPER, 0.9, bevel=0.045)
+        m.move((0.42, 0.42, 0.16), rot("y", 0.5) @ rot("x", -0.55))  # one cushion pulled out
+        m.box((-0.32, -0.06, -0.3), (0.32, 0.07, 0.3), 0x84594C, PAPER, 0.9, bevel=0.045)
+        m.move((-0.35, 0, 0), rot("y", 0.12))
+        for x in (-0.75, 0.75):
+            for z in (-0.32, 0.34):
+                m.box((x - 0.025, 0, z - 0.025), (x + 0.025, 0.09, z + 0.025), 0x4A3526, WOOD, 0.7)
+    m.move((0.98, 0, 0.05), rot("y", -0.35) @ rot("z", -0.16))  # a chipboard shelf
+    for x0, y0, x1, y1 in ((-0.28, 0, -0.262, 1.5), (0.262, 0, 0.28, 1.5), (-0.28, 0.02, 0.28, 0.038), (-0.28, 0.5, 0.28, 0.518), (-0.28, 1.0, 0.28, 1.018), (-0.28, 1.482, 0.28, 1.5)):
+        m.box((x0, y0, -0.13), (x1, y1, 0.13), 0xB59A72, WOOD, 0.6)
+    m.box((-0.28, 0, -0.134), (0.28, 1.5, -0.13), 0x9C8560, PAPER, 0.8)
+    for x, y, z, a, k in ((0.45, 0, 0.62, 0.4, 0.2), (0.05, 0, 0.7, -0.2, 0.17), (0.4, 0.33, 0.6, 0.9, 0.15)):
+        m.move((x, y, z), rot("y", a))
+        m.box((-k, 0, -k * 0.75), (k, k * 1.6, k * 0.75), r.choice([0xA98055, 0xB48A5E, 0x9C754D]), PAPER, 0.9)
+        if not far:
+            m.box((-k - 0.001, k * 1.6 - 0.001, -0.025), (k + 0.001, k * 1.6 + 0.002, 0.025), 0xC9B48C, PLASTIC, 0.4)
+    m.move()
+
+
+def kegs(m, far=False):
+    """Empties outside a pub: steel kegs and a stack of plastic beer crates."""
+    r = random.Random(2)
+    n = 8 if far else 16
+    spots = [(-0.55, 0, 0.0), (-0.14, 0, 0.05), (-0.56, 0, 0.41), (-0.36, 0.585, 0.14)]
+    for x, y, z in spots:
+        m.move((x, y, z), rot("y", r.uniform(0, 6)))
+        body = [(0.17, 0.0), (0.19, 0.012), (0.19, 0.05), (0.172, 0.065), (0.19, 0.09), (0.193, 0.19), (0.198, 0.2), (0.193, 0.21), (0.193, 0.37), (0.198, 0.38), (0.193, 0.39), (0.19, 0.49), (0.172, 0.515), (0.19, 0.53), (0.19, 0.575), (0.18, 0.585), (0.172, 0.575), (0.165, 0.52), (0.03, 0.535), (0.03, 0.56), (0, 0.56)]
+        m.lathe(body if not far else [(0.19, 0), (0.193, 0.58), (0, 0.53)], 0xA9AEAE, n, METAL, 0.3, sharp=0.35)
+        if not far:
+            m.lathe([(0.1935, 0.24), (0.1935, 0.34)], 0x1C5B34, n, PAINT, 0.4)
+    for k in range(4):
+        m.move((0.4 + r.uniform(-0.01, 0.01), 0.27 * k, 0.05 + r.uniform(-0.012, 0.012)), rot("y", r.uniform(-0.05, 0.05)))
+        c = [0x1C6B3C, 0x1C6B3C, 0xA3231E, 0x1C6B3C][k]
+        if far:
+            m.box((-0.2, 0, -0.15), (0.2, 0.265, 0.15), c, PLASTIC, 0.6)
+            continue
+        m.box((-0.2, 0, -0.15), (0.2, 0.025, 0.15), c, PLASTIC, 0.6)
+        for s in (-1, 1):
+            for y0, y1 in ((0.02, 0.15), (0.225, 0.265)):
+                m.box((-0.2, y0, s * 0.15), (0.2, y1, s * 0.138), c, PLASTIC, 0.6)
+                m.box((s * 0.2, y0, -0.15), (s * 0.188, y1, 0.15), c, PLASTIC, 0.6)
+            for x in (-0.19, 0, 0.19):
+                m.box((x - 0.012, 0.15, s * 0.149), (x + 0.012, 0.225, s * 0.139), c, PLASTIC, 0.6)
+            m.box((s * 0.199, 0.15, -0.149), (s * 0.189, 0.225, -0.09), c, PLASTIC, 0.6)
+            m.box((s * 0.199, 0.15, 0.09), (s * 0.189, 0.225, 0.149), c, PLASTIC, 0.6)
+        if k == 3 or r.random() < 0.5:
+            for i in range(5):
+                for j in range(4):
+                    if k > 1 and r.random() < 0.6:
+                        x, z = -0.15 + 0.075 * i, -0.108 + 0.072 * j
+                        at = m.at
+                        m.at = (at[0], at[1] + at[0] @ np.array((x, 0.03, z)))
+                        m.lathe([(0.029, 0.1), (0.029, 0.14), (0.013, 0.2), (0, 0.235)], 0x3B2412, 6, GLASS, 0.15)
+                        m.at = at
+    m.move()
+
+
+def charger(m, far=False):
+    """A kerbside charging post for electric cars, with its cable hung up."""
+    m.box((-0.2, 0, -0.14), (0.2, 0.06, 0.14), CONCRETE, STONE, 0.9)
+    m.box((-0.17, 0.06, -0.11), (0.17, 1.52, 0.11), 0xE4E7E5, PAINT, 0.4, bevel=0 if far else 0.02)
+    m.box((-0.171, 1.32, -0.111), (0.171, 1.44, 0.111), 0x1B8A6B, PAINT, 0.4)
+    if far:
+        return
+    for s in (0, math.pi):
+        m.move(turn=rot("y", s))
+        m.box((-0.12, 1.06, 0.109), (0.12, 1.24, 0.113), 0x0D1113, GLASS, 0.1)
+        m.box((-0.08, 1.12, 0.1125), (0.05, 1.18, 0.1135), 0x5BE0B0, LAMP, 0.8)
+        m.box((-0.06, 0.8, 0.109), (0.06, 0.96, 0.135), 0x1D2123, PLASTIC, 0.6, bevel=0.01)
+        m.poly([(-0.05, 1.355, 0.1125), (0.0, 1.355, 0.1125), (0.055, 1.405, 0.1125), (0.0, 1.405, 0.1125)], 0xFFFFFF)
+    m.move()
+    loop = [(0.0, 0.88, 0.14), (0.02, 0.8, 0.2), (0.1, 0.5, 0.2), (0.2, 0.28, 0.15), (0.26, 0.35, 0.08), (0.24, 0.62, 0.05), (0.21, 0.86, 0.03), (0.175, 0.92, 0.02)]
+    m.tube(loop, 0.014, 0x17191A, 7, PLASTIC, 0.7)
+
+
 # name, builder, how far away the full model is drawn, how far the plain one, occlusion
 REGISTRY = [
     ("Citylight", citylight, 45, 420, True),
@@ -516,4 +636,9 @@ REGISTRY = [
     ("ScaffoldBraced", lambda m, far=False: scaffold(m, True, far), 40, 700, False),
     ("ScaffoldNet", scaffold_net, 45, 700, False),
     ("Banner", banner, 700, 700, False),
+    ("WallPainting", wall_painting, 700, 700, False),
+    ("Toilet", toilet, 35, 260, True),
+    ("DumpedFurniture", dumped, 30, 180, True),
+    ("Kegs", kegs, 25, 140, True),
+    ("Charger", charger, 28, 160, True),
 ]

@@ -90,7 +90,7 @@ impl Frame {
                 let mut m = p.matrix;
                 // The unused affine row carries the design and the screens' clock.
                 m[3] = f32::from(p.design);
-                m[7] = seconds.rem_euclid(9. * 15.) as f32;
+                m[7] = seconds.rem_euclid(9. * 13.) as f32;
                 self.props.counts[p.model as usize][plain] += 1;
                 self.props.sorted.push((p.model as u8 * 2 + plain as u8, m));
             }

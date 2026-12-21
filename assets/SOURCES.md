@@ -494,6 +494,14 @@ ImageGen illustrations in `furniture/poster-art.webp`. The Czech lettering, book
 spines, signs and night lighting are baked by `furniture/prints.py` into
 `public/street-prints.webp` and `public/street-print-light.webp`.
 
+The Rust game's advertising (`rust/assets/street-ads-a.webp` and `-b.webp`) is invented:
+no firm, event or place on it is real. Most pictures were generated for the game with the
+Codex CLI from the prompts in `street-ads/prompts.py`; `street-ads/sheets.py` sets the two
+posters, the notices and the stickers in type, and `street-ads/build.py` packs both sheets.
+The citylights, columns, billboards, scooters, household bins, roadworks, skips and
+scaffolding are original models in `street-props/`, drawn from ordinary Prague streets.
+Rebuild them with `blender -b --factory-startup -P assets/street-props/build.py`.
+
 ## Made from code
 
 - The street pigeon is an original Blender mesh with vertex-coloured plumage.

@@ -90,7 +90,7 @@ if "--preview" in opt:
     def rect(slot, base=3):
         """The same slot rules as props.wgsl: which sheet, and x, y, w, h on it."""
         if slot < 10 or slot >= 50:
-            i = (base + 7 * slot) % 15
+            i = 13 + base % 2 if slot == 70 else (base + 5 * (slot % 10)) % 13
             return 1, (409 * (i % 5) + 1, 604 * (i // 5) + 1, 408, 603)
         if slot < 20:
             i = (base + slot) % 8
