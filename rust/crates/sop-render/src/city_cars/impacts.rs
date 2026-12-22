@@ -173,7 +173,7 @@ fn dirty_rows_follow_the_packed_marker_across_shrinks_and_reuse() {
     let original = Tagged {
         class: 0,
         visible: true,
-        old: false,
+        part: 0,
         packed: Packed {
             model: [[0.; 4]; 4],
             paint: [1.; 4],

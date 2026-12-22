@@ -727,7 +727,7 @@ pub(crate) mod tests {
     #[test]
     fn small_on_screen_means_the_smaller_body_at_any_lens() {
         let mut f = Frame::new();
-        let mut part = |fov: f32, away: f32| {
+        let mut part = |fov, away| {
             let mut view = camera();
             (view.eye, view.fov) = ([0., 1., away], fov);
             let (_, _, r) = f.prepare(view, 1.5, &bounds(), [instance(CLASSES[2], 0.)]).unwrap();

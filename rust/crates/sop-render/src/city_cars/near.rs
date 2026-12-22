@@ -1128,8 +1128,8 @@ impl Renderer {
         if let Some(far) = &mut self.city_cars {
             far.frame.scratch.clear();
             far.frame.packed.clear();
-            far.frame.ranges = std::array::from_fn(|_| [0..0, 0..0]);
-            far.frame.shadow_ranges = std::array::from_fn(|_| [0..0, 0..0]);
+            far.frame.ranges = std::array::from_fn(|_| std::array::from_fn(|_| 0..0));
+            far.frame.shadow_ranges = std::array::from_fn(|_| std::array::from_fn(|_| 0..0));
             far.frame.camera = None;
             far.frame.status = super::Status::default();
         }

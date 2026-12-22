@@ -21,7 +21,7 @@ const WHEEL = 120, BODY = 1750; // triangles for one wheel and for all the rest
 // Rebuilt bodies (estate.py) keep their wheels, lamps, grille and mirrors out here as well.
 const FULLER = { estate: [420, 6400] };
 // Every class again, for cars about seventy pixels long and less.
-const SMALL = 620;
+const SMALL = 1000, SMALL_FULLER = 1400;
 const WINDOW = [0.0129, 0.0212, 0.0296]; // #1e2830, linear
 const PLATE = [0.62, 0.64, 0.61], LENS = [0.20, 0.23, 0.25], RED = [0.22, 0.012, 0.014];
 // Part, triangles and error: bars, box or ladder, wheel trims, steel wheels, both liveries.
@@ -285,7 +285,7 @@ for (const kind of CLASSES) {
     const r = flat[t], hue = cover && r[9] !== 1 && r[6] !== WINDOW[0] && (r[0] > 1.6 || r[0] < -1.7) && r[1] > .25;
     (hue ? face : skin).push(...flat.slice(t, t + 3));
   }
-  const least = [coarse(skin), ...solids, ...(face.length ? [simplify(face, 200, .03, false, .5)] : []), ...wheels.map(disc)];
+  const least = [coarse(skin, cover ? SMALL_FULLER : SMALL), ...solids, ...(face.length ? [simplify(face, 200, .03, false, .5)] : []), ...wheels.map(disc)];
   report[kind] = { full: write(packed, [...full, lights, ...kits.get(kind)]), small: write(small, [...least, cover ? thin(lights) : lights, ...kits.get(kind).map(thin)]),
     seen: (shell.length + wheels.flat().length) / 3, parts: [full, least].map((all) => all.map((p) => p.index.length / 3)), error: +full[0].reached.toFixed(4) };
   console.log(kind, JSON.stringify(report[kind]));
@@ -298,21 +298,31 @@ function plain(r) {
 }
 
 // Each pass welds what the last one brought together, and so gets further.
-function coarse(list) {
-  let part = simplify(list, 2 * SMALL, .05, .016, .3);
-  for (const error of [.08, .11, .14]) if (part.index.length / 3 > SMALL) part = simplify(Array.from(part.index, (k) => part.rows[k]), SMALL, error, .02, .2);
+// The weights of colour and normal stay high, or windows and highlights smear.
+function coarse(list, target) {
+  let part = simplify(list, 2 * target, .05, .016, .9);
+  for (const error of [.08, .11, .14]) if (part.index.length / 3 > target) part = simplify(Array.from(part.index, (k) => part.rows[k]), target, error, .02, .9);
   return part;
 }
 
 // Door mirrors and a taxi's sign stand clear of the body and are the first things a
 // simplifier drops, often on one side only. Take them out and put a plain solid in for each.
 function fittings(list, taxi) {
-  const wide = (side) => Math.max(...list.filter((r) => r[1] < .7 && r[2] * side > 0).map((r) => Math.abs(r[2])));
-  const walls = { 1: wide(1), [-1]: wide(-1) }, top = Math.max(...list.map((r) => r[1])), rest = [], out = { 1: [], [-1]: [], sign: [] };
+  const top = Math.max(...list.map((r) => r[1])), rest = [], out = { 1: [], [-1]: [], sign: [] };
+  // The tip of a mirror is the widest place of the car. The body's own width is measured
+  // away from it, shoulders included.
+  const near = (p, tip) => Math.abs(p[0] - tip[0]) < .24 && Math.abs(p[1] - tip[1]) < .17;
+  const tips = {}, walls = {};
+  for (const side of [1, -1]) {
+    const mine = list.filter((r) => r[2] * side > 0);
+    tips[side] = mine.filter((r) => r[1] > .78 && r[0] > 0).reduce((a, r) => (r[2] * side > a[2] * side ? r : a));
+    walls[side] = Math.max(...mine.filter((r) => !near(r, tips[side])).map((r) => Math.abs(r[2])));
+    assert(Math.abs(tips[side][2]) > walls[side] + .04, 'door mirror stands out');
+  }
   for (let t = 0; t < list.length; t += 3) {
-    const p = list.slice(t, t + 3), [x, y, z] = [0, 1, 2].map((k) => (p[0][k] + p[1][k] + p[2][k]) / 3), side = z > 0 ? 1 : -1;
-    const sign = taxi && y > top - .125 && Math.abs(z) < .35;
-    (sign ? out.sign : y > .78 && x > .2 && Math.abs(z) > walls[side] - .012 ? out[side] : rest).push(...p);
+    const p = list.slice(t, t + 3), mid = [0, 1, 2].map((k) => (p[0][k] + p[1][k] + p[2][k]) / 3), side = mid[2] > 0 ? 1 : -1;
+    const sign = taxi && mid[1] > top - .125 && Math.abs(mid[2]) < .35;
+    (sign ? out.sign : near(mid, tips[side]) && Math.abs(mid[2]) > walls[side] - .005 ? out[side] : rest).push(...p);
   }
   const solids = [1, -1].map((side) => {
     const p = out[side];
@@ -348,11 +358,20 @@ function frontwards(rows, k, n) {
   return up ? [k, k + 1, k + 2, k, k + 2, k + 3] : [k, k + 2, k + 1, k, k + 3, k + 2];
 }
 
-// A tyre and a rim, plain and round.
+// A tyre and a rim, plain and round. Its segments are by turns lighter and darker than the
+// real rim, as spokes and the gaps between them.
 function disc(list) {
   const lo = [0, 1, 2].map((k) => Math.min(...list.map((r) => r[k]))), hi = [0, 1, 2].map((k) => Math.max(...list.map((r) => r[k])));
   const side = Math.sign(lo[2] + hi[2]), radius = (hi[1] - lo[1]) / 2, x = (lo[0] + hi[0]) / 2, y = (lo[1] + hi[1]) / 2;
   const out = side > 0 ? hi[2] : lo[2], inside = side > 0 ? lo[2] : hi[2], n = 14, rows = [], index = [];
+  const tone = [0, 0, 0];
+  let area = 1e-9;
+  for (let t = 0; t < list.length; t += 3) {
+    const [a, b, c] = list.slice(t, t + 3), w = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+    if (Math.hypot((a[0] + b[0] + c[0]) / 3 - x, (a[1] + b[1] + c[1]) / 3 - y) > .68 * radius) continue;
+    area += w;
+    for (let k = 0; k < 3; k++) tone[k] += w * a[6 + k];
+  }
   const ring = (k, z, normal, tint) => { for (let i = 0; i < n; i++) {
     const a = 2 * Math.PI * i / n, c = Math.cos(a), s = Math.sin(a);
     rows.push([x + c * radius * k, y + s * radius * k, z, ...normal(c, s), ...tint, 0]);
@@ -360,11 +379,18 @@ function disc(list) {
   const RUBBER = [.012, .012, .013], face = () => [0, 0, side];
   ring(1, inside, (c, s) => [c, s, 0], RUBBER); ring(1, out - side * .015, (c, s) => [c, s, 0], RUBBER);
   ring(.98, out, face, RUBBER); ring(.72, out, face, RUBBER);
-  ring(.72, out - side * .004, face, [.17, .175, .18]); ring(.16, out - side * .03, face, [.10, .105, .11]);
   const quad = (a, b, c, d) => index.push(...(side > 0 ? [a, b, c, a, c, d] : [a, c, b, a, d, c]));
-  for (const [p, q] of [[0, 1], [2, 3], [4, 5]]) for (let i = 0; i < n; i++) {
+  for (const [p, q] of [[0, 1], [2, 3]]) for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     quad(p * n + i, p * n + j, q * n + j, q * n + i);
+  }
+  for (let i = 0; i < n; i++) {
+    const first = rows.length, tint = tone.map((c) => Math.min(1, c / area * (i % 2 ? .28 : 1.35)));
+    for (const [k, turn] of [[.72, i], [.72, i + 1], [.03, i + 1], [.03, i]]) {
+      const a = 2 * Math.PI * turn / n;
+      rows.push([x + Math.cos(a) * radius * k, y + Math.sin(a) * radius * k, out - side * (k > .5 ? .004 : .03), 0, 0, side, ...tint, 0]);
+    }
+    index.push(...frontwards(rows, first, [0, 0, side]));
   }
   return { rows, index };
 }

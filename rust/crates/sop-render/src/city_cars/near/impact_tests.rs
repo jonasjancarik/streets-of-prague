@@ -137,7 +137,7 @@ fn dx12_impact_materials_follow_the_live_blow_rows() {
             let mut scratch = [Tagged {
                 class: 0,
                 visible: true,
-                old: false,
+                part: 0,
                 packed: Packed {
                     model: [[0.; 4]; 4],
                     paint: [1.; 4],

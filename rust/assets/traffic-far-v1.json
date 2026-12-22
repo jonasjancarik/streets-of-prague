@@ -1,6 +1,6 @@
 {
-  "bytes": 1370220,
-  "sha256": "398840a4edab79db5e4db61408eddb05f1f9939934df19f84b936063a46116d7",
+  "bytes": 1485244,
+  "sha256": "4b03588e5531b5dbe47550fa9fc5869b972e220e1b08d57cdcc68ae0557bb61a",
   "inputs": {
     "street-road": "d78c8ea669776614e654b89bdced2ffa3cd4953bd38ec4c0dc97592223268bb6",
     "street-extra": "61ba158484e2fa3bb52763168dbc04a4a6dd0549f234bd4558dc96033386d7dd",
@@ -15,8 +15,8 @@
         "vertices": 2881
       },
       "small": {
-        "triangles": 1224,
-        "vertices": 1262
+        "triangles": 1600,
+        "vertices": 1696
       },
       "seen": 25922,
       "parts": [
@@ -28,7 +28,7 @@
           245
         ],
         [
-          620,
+          996,
           10,
           10,
           84,
@@ -45,8 +45,8 @@
         "vertices": 2990
       },
       "small": {
-        "triangles": 1223,
-        "vertices": 1283
+        "triangles": 1599,
+        "vertices": 1656
       },
       "seen": 33140,
       "parts": [
@@ -58,7 +58,7 @@
           211
         ],
         [
-          619,
+          995,
           10,
           10,
           84,
@@ -75,8 +75,8 @@
         "vertices": 3277
       },
       "small": {
-        "triangles": 1280,
-        "vertices": 1222
+        "triangles": 1602,
+        "vertices": 1676
       },
       "seen": 30663,
       "parts": [
@@ -88,7 +88,7 @@
           342
         ],
         [
-          676,
+          998,
           10,
           10,
           84,
@@ -105,8 +105,8 @@
         "vertices": 4111
       },
       "small": {
-        "triangles": 1370,
-        "vertices": 1326
+        "triangles": 1702,
+        "vertices": 1721
       },
       "seen": 29907,
       "parts": [
@@ -118,7 +118,7 @@
           281
         ],
         [
-          665,
+          997,
           10,
           10,
           84,
@@ -135,8 +135,8 @@
         "vertices": 2389
       },
       "small": {
-        "triangles": 983,
-        "vertices": 1027
+        "triangles": 1360,
+        "vertices": 1434
       },
       "seen": 31409,
       "parts": [
@@ -148,7 +148,7 @@
           244
         ],
         [
-          619,
+          996,
           10,
           10,
           84,
@@ -165,8 +165,8 @@
         "vertices": 9193
       },
       "small": {
-        "triangles": 2126,
-        "vertices": 1975
+        "triangles": 2548,
+        "vertices": 2442
       },
       "seen": 27621,
       "parts": [
@@ -178,7 +178,7 @@
           715
         ],
         [
-          978,
+          1400,
           10,
           10,
           392,
@@ -196,8 +196,8 @@
         "vertices": 2864
       },
       "small": {
-        "triangles": 1116,
-        "vertices": 1214
+        "triangles": 1494,
+        "vertices": 1634
       },
       "seen": 28715,
       "parts": [
@@ -209,7 +209,7 @@
           272
         ],
         [
-          620,
+          998,
           10,
           10,
           12,
@@ -227,8 +227,8 @@
         "vertices": 2974
       },
       "small": {
-        "triangles": 984,
-        "vertices": 1040
+        "triangles": 1362,
+        "vertices": 1480
       },
       "seen": 30613,
       "parts": [
@@ -240,7 +240,7 @@
           345
         ],
         [
-          620,
+          998,
           10,
           10,
           84,
@@ -257,8 +257,8 @@
         "vertices": 2836
       },
       "small": {
-        "triangles": 1220,
-        "vertices": 1227
+        "triangles": 1594,
+        "vertices": 1652
       },
       "seen": 24454,
       "parts": [
@@ -270,7 +270,7 @@
           243
         ],
         [
-          619,
+          993,
           10,
           10,
           84,
@@ -287,8 +287,8 @@
         "vertices": 3226
       },
       "small": {
-        "triangles": 1223,
-        "vertices": 1192
+        "triangles": 1601,
+        "vertices": 1678
       },
       "seen": 28736,
       "parts": [
@@ -300,7 +300,7 @@
           282
         ],
         [
-          620,
+          998,
           10,
           10,
           84,
@@ -317,8 +317,8 @@
         "vertices": 3685
       },
       "small": {
-        "triangles": 1313,
-        "vertices": 1361
+        "triangles": 1682,
+        "vertices": 1757
       },
       "seen": 27839,
       "parts": [
@@ -330,7 +330,7 @@
           264
         ],
         [
-          620,
+          989,
           10,
           10,
           84,
@@ -347,8 +347,8 @@
         "vertices": 2496
       },
       "small": {
-        "triangles": 1102,
-        "vertices": 1115
+        "triangles": 1481,
+        "vertices": 1523
       },
       "seen": 26110,
       "parts": [
@@ -360,7 +360,7 @@
           204
         ],
         [
-          619,
+          998,
           10,
           10,
           84,
@@ -377,8 +377,8 @@
         "vertices": 2906
       },
       "small": {
-        "triangles": 1224,
-        "vertices": 1284
+        "triangles": 1602,
+        "vertices": 1727
       },
       "seen": 25782,
       "parts": [
@@ -390,7 +390,7 @@
           243
         ],
         [
-          620,
+          998,
           10,
           10,
           84,
@@ -407,8 +407,8 @@
         "vertices": 3268
       },
       "small": {
-        "triangles": 1223,
-        "vertices": 1301
+        "triangles": 1599,
+        "vertices": 1734
       },
       "seen": 28846,
       "parts": [
@@ -420,7 +420,7 @@
           322
         ],
         [
-          620,
+          996,
           10,
           10,
           84,

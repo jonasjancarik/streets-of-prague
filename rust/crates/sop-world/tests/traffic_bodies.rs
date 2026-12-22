@@ -80,7 +80,7 @@ fn far_bodies_come_in_two_sizes_that_fill_the_same_space() {
             let [full, small] = [&body.parts[age], &body.parts[age + 2]];
             assert_eq!((full.len() % 3, small.len() % 3), (0, 0));
             let triangles = small.len() / 3;
-            assert!((500..2500).contains(&triangles) && 2 * small.len() < full.len(), "{:?}: {triangles}", body.class);
+            assert!((1000..2800).contains(&triangles) && 5 * small.len() < 3 * full.len(), "{:?}: {triangles}", body.class);
             for (a, b) in reach(full).into_iter().flatten().zip(reach(small).into_iter().flatten()) {
                 assert!((a - b).abs() < 0.08, "{:?} changes size: {a} to {b}", body.class);
             }
