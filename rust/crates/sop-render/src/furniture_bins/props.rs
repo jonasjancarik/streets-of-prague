@@ -52,9 +52,16 @@ pub(super) struct Visible {
     sorted: Vec<(u8, [f32; 16])>,
     /// What the lit units throw on the pavement, the walls and whoever passes.
     pub(super) lights: Vec<crate::street_lamps::Pool>,
+    /// Lit shop windows in reach: how far, which tile and which of its shops.
+    shops: Vec<(f32, u16, u16)>,
 }
 /// At most this many lit units light their surroundings at once.
 const LIGHTS: usize = 96;
+/// The nearest shop windows that do, and how far off, fading out over the last stretch.
+const SHOPS: usize = 160;
+const SHOP_REACH: f32 = 150.;
+/// Candidates for them; more than the densest tiles around the camera hold in reach.
+const SHOP_ROOM: usize = 1024;
 /// Half the length across the poster and half the width along it, metres, and the strength.
 fn spill(model: usize) -> Option<([f32; 3], [f32; 3])> {
     use Model::*;
@@ -76,11 +83,12 @@ impl Visible {
             first: 0,
             counts: [[0; 3]; MESHES.len()],
             sorted: Vec::with_capacity(paving::CAPACITY),
-            lights: Vec::with_capacity(LIGHTS),
+            lights: Vec::with_capacity(LIGHTS + SHOPS),
+            shops: Vec::with_capacity(SHOP_ROOM),
         }
     }
     pub(super) fn bytes(&self) -> usize {
-        self.sorted.capacity() * size_of::<(u8, [f32; 16])>() + self.lights.capacity() * 48
+        self.sorted.capacity() * size_of::<(u8, [f32; 16])>() + self.lights.capacity() * 48 + self.shops.capacity() * size_of::<(f32, u16, u16)>()
     }
 }
 impl Frame {
@@ -124,9 +132,47 @@ impl Frame {
                 self.props.sorted.push((p.model as u8 * 3 + level as u8, m));
             }
         }
+        self.shop_windows(eye, [seconds / 3600., dark]);
         self.props.sorted.sort_unstable_by_key(|p| p.0);
         self.paving.extend(self.props.sorted.iter().map(|p| p.1));
         status.props_visible = self.props.sorted.len() as u32;
+    }
+}
+impl Frame {
+    /// The open shops near the camera light the street in front of them.
+    fn shop_windows(&mut self, eye: glam::Vec3, [hour, dark]: [f64; 2]) {
+        self.props.shops.clear();
+        if dark <= 0.02 {
+            return;
+        }
+        let hour = hour.rem_euclid(24.);
+        for (tile, pin) in self.next_pins.iter().enumerate() {
+            for (i, s) in pin.receipt.shop_lights().iter().enumerate() {
+                let away = (eye.x - s.at[0]).hypot(eye.z - s.at[1]);
+                if away < SHOP_REACH && self.props.shops.len() < SHOP_ROOM && s.lit(hour) {
+                    self.props.shops.push((away, tile as u16, i as u16));
+                }
+            }
+        }
+        let shops = &mut self.props.shops;
+        if shops.len() > SHOPS {
+            shops.select_nth_unstable_by(SHOPS, |a, b| a.0.total_cmp(&b.0));
+            shops.truncate(SHOPS);
+        }
+        // The shadows keep a record for every light, so the order must not follow the distance.
+        shops.sort_unstable_by_key(|s| (s.1, s.2));
+        // With more shops than places the farthest fade before they would drop out.
+        let reach = if shops.len() == SHOPS { shops.iter().fold(0., |m: f32, s| m.max(s.0)) } else { SHOP_REACH };
+        for &(away, tile, i) in shops.iter() {
+            let s = &self.next_pins[tile as usize].receipt.shop_lights()[i as usize];
+            let glow = dark.min(1.) as f32 * ((reach - away) / (0.3 * reach)).clamp(0., 1.);
+            let [deep, wide] = sop_world::native_bins::street_props::ShopLight::REACH;
+            self.props.lights.push(crate::street_lamps::Pool {
+                at: [s.at[0], s.at[1], s.at[2], 0.],
+                shape: [s.out[0], s.out[1], deep, wide],
+                colour: [s.colour[0] * glow, s.colour[1] * glow, s.colour[2] * glow, 0.],
+            });
+        }
     }
 }
 impl ReadyBins {

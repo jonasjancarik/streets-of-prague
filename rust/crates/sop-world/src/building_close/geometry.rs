@@ -12,6 +12,7 @@ mod balcony;
 mod displays;
 mod shop_front;
 mod shopfront;
+pub(super) use shopfront::closing;
 pub(super) mod blocks;
 
 /// Authored flight: render X/Z are map X/-Y; Y is absolute elevation.
