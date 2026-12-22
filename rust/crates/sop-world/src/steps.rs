@@ -276,8 +276,20 @@ pub fn stamp(
     height: usize,
     px: impl Fn(f64, f64) -> [f64; 2],
 ) -> Result<()> {
+    stamp_with_placement(edges, cells, &mut [], width, height, px)
+}
+
+pub(crate) fn stamp_with_placement(
+    edges: &[Edge],
+    cells: &mut [u8],
+    placement: &mut [u64],
+    width: usize,
+    height: usize,
+    px: impl Fn(f64, f64) -> [f64; 2],
+) -> Result<()> {
     ensure!(
-        width.checked_mul(height) == Some(cells.len()),
+        width.checked_mul(height) == Some(cells.len())
+            && (placement.is_empty() || placement.len() == cells.len().div_ceil(64)),
         "invalid step collision raster"
     );
     for e in edges {
@@ -295,13 +307,38 @@ pub fn stamp(
                 let i = u.floor();
                 let j = v.floor();
                 if i >= 0. && j >= 0. && i < width as f64 && j < height as f64 {
-                    cells[j as usize * width + i as usize] = 255;
+                    let index = j as usize * width + i as usize;
+                    cells[index] = 255;
+                    // Fence and model contacts are separate. A step is a
+                    // genuine barrier in both grids, even over an old fence.
+                    if let Some(word) = placement.get_mut(index / 64) {
+                        *word |= 1 << (index % 64);
+                    }
                 }
             }
         }
     }
     Ok(())
 }
+#[test]
+fn steps_share_only_their_own_stamps_with_placement() {
+    let edge = Edge { a: [63., 0.], b: [65., 0.], nx: 0., ny: 1., ha: 1., hb: 1.,
+        drop: 1., wet: false, parapet: false, railing: false, first: true, last: true };
+    let mut cells = [0; 67];
+    cells[3] = 1;
+    cells[15] = 1;
+    cells[64] = 1;
+    let mut mask = [1 << 3, 0];
+    let mut reference = cells;
+    stamp(std::slice::from_ref(&edge), &mut reference, 67, 1, |x,y| [x,y]).unwrap();
+    stamp_with_placement(&[edge], &mut cells, &mut mask, 67, 1, |x,y| [x,y]).unwrap();
+    assert_eq!(cells, reference);
+    assert_eq!(mask, [(1 << 3) | (1 << 63), 3]);
+    for (i, &v) in cells.iter().enumerate() {
+        assert_eq!(mask[i / 64] >> (i % 64) & 1 != 0, i == 3 || v == 255);
+    }
+}
+
 fn quad(
     mesh: &mut Mesh,
     ps: [[f64; 3]; 4],

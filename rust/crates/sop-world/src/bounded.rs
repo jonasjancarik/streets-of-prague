@@ -1911,14 +1911,15 @@ impl World {
         support_only: bool,
     ) -> Result<()> {
         let doors = self.door_lines();
-        let record = |edges: &[crate::steps::Edge], rails: &mut Vec<[[f64;3];2]>, cells: &mut [u8]| -> Result<()> {
+        let record = |edges: &[crate::steps::Edge], rails: &mut Vec<[[f64;3];2]>,
+                      cells: &mut [u8], placement: &mut [u64]| -> Result<()> {
             for e in edges.iter().filter(|e|e.railing){
                 let at=|[x,y]:[f64;2],h|[x+0.1*e.nx,y+0.1*e.ny,h];
                 rails.try_reserve(1)?;
                 rails.push([at(e.a,e.ha),at(e.b,e.hb)]);
             }
             let geo = crate::raster::Geo::from_bounds(self.bounds);
-            crate::steps::stamp(edges, cells, self.width, self.height, |x, y| {
+            crate::steps::stamp_with_placement(edges, cells, placement, self.width, self.height, |x, y| {
                 if self.source_ground { geo.south_pixel(self.height,x,y) }
                 else { [(x - self.bounds[0]) * 2., (y - self.bounds[1]) * 2.] }
             })?;
@@ -1942,7 +1943,7 @@ impl World {
             // The deck masking below changes only the parapet flag.
             // Occupancy and rail endpoints need the original landing edges.
             if support_only {
-                record(&edges, &mut self.landing_rails, &mut self.cells)?;
+                record(&edges, &mut self.landing_rails, &mut self.cells, &mut self.placement)?;
                 continue;
             }
             let capture_walls = capture.is_some();
@@ -2002,7 +2003,7 @@ impl World {
                 Ok(())
             })?;
             self.step_triangles += (walls.faces.vertices.len() + parapets.vertices.len()) / 3;
-            record(&edges, &mut self.landing_rails, &mut self.cells)?;
+            record(&edges, &mut self.landing_rails, &mut self.cells, &mut self.placement)?;
             crate::render_roles::mark(&mut walls.faces,crate::render_roles::Role::StepWall)?;
             physics::append(&mut self.mesh, walls.faces, capture.is_some(),render_profile)?;
             physics::append(&mut self.mesh, parapets, capture.is_some(),render_profile)?;
@@ -2087,9 +2088,9 @@ impl World {
     /// playable support outside a current tile/collider footprint.
     pub(crate) fn parking_source_height(&self,x:f64,y:f64)->f64{self.capture_height(x,y)}
     pub(crate) fn placement_at(&self, index: usize) -> bool {
-        // Steps stamp 255 after both rasters. Model triangles and legacy
-        // fence strokes stamp 1 and belong only to the contact mask.
-        self.cells[index] == 255 || self.placement.get(index / 64)
+        // The compact grid includes step walls at construction time.
+        // Ordinary probes touch just one raster.
+        self.placement.get(index / 64)
             .map_or_else(|| self.cells[index] != 0, |word| word & (1 << (index % 64)) != 0)
     }
     fn placement_blocked(&self, x: f64, y: f64) -> bool {
