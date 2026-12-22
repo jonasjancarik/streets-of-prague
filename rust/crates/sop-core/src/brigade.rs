@@ -15,6 +15,8 @@ pub const NEXT: f64 = 60.;
 pub const GIVE_UP: f64 = 60.;
 pub const WRECKED: f64 = 90.;
 pub const LEVEL_APART: f64 = 3.;
+pub const CANNON_RANGE: f64 = crate::cannon::REACH - 1.;
+const DIRECT_APPROACH: f64 = 10.;
 pub const HOSE: f64 = 1.3;
 pub const SPRAY: f64 = 7.;
 pub const LONG_SPRAY: f64 = 26.;
@@ -99,7 +101,19 @@ pub struct Step {
     pub get_out: bool,
     pub next_target: Option<Target>,
 }
+/// The local footprint already covers cannon range. Beyond it only the
+/// direct approach at the very end of a route can query a line of sight.
+fn distant_sight(
+    path: &crate::network::Polyline, follower: Follower, point: Point, target: Point,
+) -> bool {
+    distance(point, target) >= CANNON_RANGE
+        && path.length() - follower.projection(path, point).s < DIRECT_APPROACH
+}
 impl Engine {
+    pub fn needs_distant_sight(&self, point: Point, target: Point) -> bool {
+        self.phase == Phase::Go && !self.wrecked && self.path.as_ref()
+            .is_some_and(|path| distant_sight(path.line(), self.follower, point, target))
+    }
     pub fn new(
         vehicle: CityActorId,
         target: Target,
@@ -189,8 +203,8 @@ impl Engine {
                 if self
                     .path
                     .as_ref()
-                    .is_some_and(|p| p.line().length() - self.follower.station < 10.)
-                    && gap >= crate::cannon::REACH - 1.
+                    .is_some_and(|p| p.line().length() - self.follower.station < DIRECT_APPROACH)
+                    && gap >= CANNON_RANGE
                     && roads.sees(car, target)?
                 {
                     self.path = None;
@@ -329,13 +343,27 @@ impl Engine {
         self.spraying = false;
         if self.phase != Phase::Leave
             && target.on_fire
-            && distance([car.x, car.y], target.point) < crate::cannon::REACH - 1.
+            && distance([car.x, car.y], target.point) < CANNON_RANGE
             && roads.sees(car, target)?
         {
             self.spraying = true;
             return Ok(Some((target.key, dt * crate::cannon::HOSE)));
         }
         Ok(None)
+    }
+}
+#[test]
+fn distant_fire_sight_follows_the_real_route_projection() {
+    // The full 100m segment touches the search window even at station zero.
+    let path = crate::network::Polyline::new(vec![[0.,0.], [100.,0.]]).unwrap();
+    let follower = Follower::default();
+    for (x, gap, needs) in [(0., 200., false), (90., 40., false),
+        (91., CANNON_RANGE - 0.1, false), (91., CANNON_RANGE, true), (99., 40., true)] {
+        let c = Driver { point: [x, 0.], heading: 0., forward_speed: 4. };
+        assert_eq!(distant_sight(&path, follower, c.point, [x + gap, 0.]), needs);
+        let mut live = follower;
+        police::along(c, &mut live, &path, &[], 25., 14.).unwrap();
+        assert_eq!(needs, path.length() - live.station < DIRECT_APPROACH && gap >= CANNON_RANGE);
     }
 }
 pub(crate) fn check_dt(dt: f64) -> Result<(), NetworkError> {

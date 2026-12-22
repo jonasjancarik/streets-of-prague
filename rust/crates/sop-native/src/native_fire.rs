@@ -56,6 +56,26 @@ pub(crate) trait Targets {
     ) -> Result<(), NetworkError>;
 }
 impl Rig {
+    /// Called both before the tick and after refreshing the target in it.
+    /// Crew exits, new targets and departure routes have separate gates.
+    pub(crate) fn policy_ready(
+        &self,
+        mut scope: impl FnMut(Point, Point, f64) -> Result<bool, NetworkError>,
+        mut navigation: impl FnMut(Point, f64) -> Result<bool, NetworkError>,
+    ) -> Result<bool, NetworkError> {
+        let p = [self.vehicle.car.x, self.vehicle.car.y];
+        if !scope(p, p, brigade::CANNON_RANGE.max(16.))? {
+            return Ok(false);
+        }
+        if self.policy.wrecked || self.policy.phase != Phase::Go {
+            return Ok(true);
+        }
+        if self.policy.needs_distant_sight(p, self.target.point)
+            && !scope(p, self.target.point, 1.)? {
+            return Ok(false);
+        }
+        Ok(navigation(p, 431.)? && navigation(self.target.point, 101.)?)
+    }
     pub(crate) fn driven(&self) -> bool {
         self.vehicle.car.service_driven(self.policy.wrecked)
     }

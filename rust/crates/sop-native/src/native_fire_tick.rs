@@ -132,12 +132,10 @@ impl State {
                         self.rigs[i].target = t;
                     }
                     let r = &self.rigs[i];
-                    let p = [r.vehicle.car.x, r.vehicle.car.y];
-                    if !f.environment.scope(p, p, 16.)?
-                        || !f.environment.scope(p, r.target.point, 1.)?
-                        || !f.environment.navigation_scope(p, 431.)?
-                        || !f.environment.navigation_scope(r.target.point, 101.)?
-                    {
+                    if !r.policy_ready(
+                        |a,b,pad| f.environment.scope(a,b,pad),
+                        |at,radius| f.environment.navigation_scope(at,radius),
+                    )? {
                         return self.wait("fire_actual_engine_policy_support");
                     }
                     self.rigs[i].policy.wrecked |= self.rigs[i].vehicle.car.damage
@@ -178,7 +176,7 @@ impl State {
                         self.stage = Stage::Motion(i);
                         continue;
                     }
-                    if !f.environment.signals_ready(){
+                    if self.rigs[i].policy.phase == Phase::Go && !f.environment.signals_ready() {
                         return self.wait("fire_actual_signal_gathering");
                     }
                     let own = self.own_targets()?;

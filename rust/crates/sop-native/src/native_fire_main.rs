@@ -503,11 +503,7 @@ impl App {
         );
         let mut ready = true;
         for r in owner.rigs() {
-            let p = [r.vehicle.car.x, r.vehicle.car.y];
-            ready &= scope(p, p, 16.)?
-                && scope(p, r.target.point, 1.)?
-                && env.navigation_scope(p, 431.)?
-                && env.navigation_scope(r.target.point, 101.)?;
+            ready &= r.policy_ready(&mut scope, |at,radius| env.navigation_scope(at,radius))?;
         }
         for m in owner.crew() {
             ready &= scope(m.policy.point, m.policy.point, 36.)?;
