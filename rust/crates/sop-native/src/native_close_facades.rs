@@ -539,8 +539,10 @@ impl State {
             // No modeled resources belong to these authenticated empty rows.
             // Retire them before admitting replacements at the fixed54-row cap.
             selection::retire_empty(&mut self.rows,|r|selection::EmptyRowState{current:r.current(cache),empty:r.source_none,cpu:r.cpu,visible:r.visible,summary:r.summary.is_some(),error:r.error.is_some()})?;
+            let select_phase = crate::native_cpu_phase("close_select");
             let views=cache.residents().filter_map(|r|{let p=r.payload.as_ref()?;let source=p.shell.as_ref().ok()?.as_ref()?.close.as_ref().ok()?;Some(selection::View{ticket:r.ticket,source,world:&p.world})});
             let (interests,total)=selection::collect(views,eye,active,quality.reach,quality.keep(),quality.walls,|ticket,wall|self.rows.iter().any(|r|r.visible&&r.key.ticket==ticket&&r.key.wall==wall&&r.current(cache)))?;
+            drop(select_phase);
             self.interest_total=total;
             for (_, ticket, wall, source, world) in interests {
                 if let Some(row) = self
@@ -824,8 +826,6 @@ impl State {
             {
                 continue;
             }
-            let expected =
-                renderer.close_upload_bytes(ticket, &source, &p.facade_chunks, &groups)?;
             let old = renderer.close_page_bytes(ticket);
             let changed = proposed.iter().zip(&groups).any(|(c,g)|
                 self.rows.iter().any(|r| r.key == c.primary.key && r.plate_mask != g.plate_mask)
@@ -841,6 +841,8 @@ impl State {
             if !changed {
                 continue;
             }
+            let expected =
+                renderer.close_upload_bytes(ticket, &source, &p.facade_chunks, &groups)?;
             let new_count = groups.iter().map(|g| g.plate_mask.count_ones() as usize).sum::<usize>();
             if self.live_plates.iter().filter(|(t,_)| *t!=ticket).count() + new_count > plates::LIMIT {
                 self.backpressure = Some("prior street plate page retirement");
