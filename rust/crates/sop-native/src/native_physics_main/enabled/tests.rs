@@ -1282,7 +1282,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     }
     let before = cache.counts().cpu_bytes;
     let player = [game.car.x, game.car.y];
-    state.trim_recipes(&cache, before, player, None, true);
+    state.trim_recipes(&cache, before, player, None, true, 0);
     assert!(state.plan_lookahead(&cache, player, None).is_none());
     // Test an actual upgrade from the historical 768 MiB budget. The
     // worker must fit *beside* the full mandatory lane and R2 reservation.
@@ -1304,7 +1304,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
             "initial headroom {} vs recipe {pin}", cache.cpu_headroom());
     }
     cache.set_memory_limits(2 << 30, cache.gpu_capacity()).unwrap();
-    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true);
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true, 0);
     // Keep the older source resident for CPU use before requesting its picture.
     let older = cache.residents().filter(|r| r.ticket.tile != HOME)
         .map(|r| r.ticket).min_by_key(|t| t.generation).unwrap();
@@ -1320,13 +1320,13 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(!state.needs_cpu_preparation(&cache));
     assert!(state.plan_lookahead(&cache, player, None).is_none());
     let cancelled = idle.key.ticket;
-    state.trim_recipes(&cache, cache.cpu_limit(), player, None, false);
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None, false, 0);
     assert!(idle.cancel.load(Ordering::Acquire));
     assert!(!state.complete(&cache, idle.prepare()).unwrap());
     assert_eq!(cache.counts().cpu_bytes, before);
     assert_eq!(state.warmed, 0);
     assert!(cache.reconcile(interest(true)).unwrap().is_empty());
-    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true);
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true, 0);
     let idle = state.plan_lookahead(&cache, player, None).unwrap();
     let ticket = idle.key.ticket;
     assert_ne!(ticket, cancelled);
@@ -1385,7 +1385,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let steady = cache.counts().cpu_bytes;
     let shared = cache.reserve_temporary_cpu(full / 2).unwrap();
     assert_eq!(cache.counts().pending_jobs, 0);
-    state.trim_recipes(&cache, steady + full, player, None, false);
+    state.trim_recipes(&cache, steady + full, player, None, false, 0);
     assert_eq!(cache.counts().cpu_bytes, steady + full / 2);
     assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
     assert!(state.plan_lookahead(&cache, player, None).is_none());
@@ -1395,14 +1395,14 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let a = cache.claim_preparation(TileId(1, 0), 0).unwrap();
     let b = cache.claim_preparation(TileId(1, 2), 0).unwrap();
     let paid = cache.counts().cpu_bytes;
-    state.trim_recipes(&cache, paid + 1, player, None, false);
+    state.trim_recipes(&cache, paid + 1, player, None, false, 0);
     assert_eq!(cache.counts().cpu_bytes, paid);
     assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
     assert!(!state.release_optional_recipes(&cache, player, paid + 1));
     assert_eq!(cache.counts().cpu_bytes, paid);
     assert!(state.plan_lookahead(&cache, player, None).is_none());
     assert!(cache.finish_preparation(&a));
-    state.trim_recipes(&cache, paid + 1, player, None, false);
+    state.trim_recipes(&cache, paid + 1, player, None, false, 0);
     assert_eq!(cache.counts().cpu_bytes, paid);
     // The existing recipe already fits. Its hit must not evict itself
     // simply because the city still holds a preparation slot and a copy
@@ -1423,7 +1423,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(cache.finish_preparation(&b));
     assert!(state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
     assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
-    state.trim_recipes(&cache, 0, player, None, false);
+    state.trim_recipes(&cache, 0, player, None, false, 0);
     assert!(state.reusable.iter().all(Option::is_none));
     assert_eq!(cache.counts().cpu_bytes, before);
     state.support_unready = false;
@@ -1438,7 +1438,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
 
     // The full-price cook keeps a paid copy, which becomes optional on
     // returning home. The other neighbour now needs that worker space.
-    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true);
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true, 0);
     let work = state.plan(&cache, 0).unwrap().unwrap();
     assert!(state.complete(&cache, work.prepare()).unwrap());
     assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
@@ -1453,7 +1453,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     state.add_demand(ticket.tile).unwrap();
     state.support_unready = true;
     state.ready = false;
-    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true);
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true, 0);
     assert!(other_job.cancel.load(Ordering::Acquire));
     assert!(state.reinstall_missing_support(&cache).unwrap());
     assert_eq!(state.reused, 2);

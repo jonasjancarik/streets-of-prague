@@ -45,6 +45,10 @@ fn fits_after_return(cache: &Cache<PreparedTile>, target: usize, additional: usi
 // Keep a full worker under the hard cap. A single paid city build instead
 // needs room for its retained result as it hands off the pin. New warmup
 // work always reserves the full soft margin in fits() above.
+fn covered_worker_limit(hard: usize, target: usize, bytes: usize) -> usize {
+    let scratch = bytes.min(WORKER_BYTES).saturating_sub(sop_world::tile_job::physics_budget::RETAINED_BYTES);
+    target.min(hard.saturating_sub(WORKER_BYTES - scratch))
+}
 fn retention_limit(cache: &Cache<PreparedTile>, target: usize, shared: Option<&TemporaryCpu>) -> usize {
     let hard = cache.cpu_limit();
     let steady = hard.saturating_sub(WORKER_BYTES);
@@ -56,8 +60,7 @@ fn retention_limit(cache: &Cache<PreparedTile>, target: usize, shared: Option<&T
         // The direct worker already occupies part of the hard reserve.
         // Leave its full retained output untouched. Only the remainder
         // offsets the spare worker, never the soft target or an actual loan.
-        let reusable = lane.bytes().min(WORKER_BYTES).saturating_sub(sop_world::tile_job::physics_budget::RETAINED_BYTES);
-        return target.min(hard.saturating_sub(WORKER_BYTES - reusable));
+        return covered_worker_limit(hard, target, lane.bytes());
     }
     if pending == 1 && cache.residents().any(|r| {
         r.readiness == sop_world::streaming::Readiness::Loading && r.cpu_rejection.is_none()
@@ -128,6 +131,7 @@ impl State {
         player: [f64; 2],
         shared: Option<&TemporaryCpu>,
         allow_lookahead: bool,
+        replacement_bytes: usize,
     ) {
         self.recipe_target = target;
         for entry in &mut self.reusable {
@@ -141,7 +145,16 @@ impl State {
                 *entry = None;
             }
         }
-        let retention_target = retention_limit(cache, target, shared);
+        let mut retention_target = retention_limit(cache, target, shared);
+        // The old entry remains Ready while its replacement owns the
+        // construction loan. Keep the retained output and the unpaid part
+        // of a full worker free. Never spend the overlap on a new cook.
+        if allow_lookahead && replacement_bytes != 0 && cache.counts().pending_jobs == 1
+            && !cache.residents().any(|r| r.cpu_rejection.is_some())
+        {
+            retention_target = retention_target.max(
+                covered_worker_limit(cache.cpu_limit(), target, replacement_bytes));
+        }
         // A far street can have the newest ticket. Under pressure release
         // distant recipes first, keeping required and near support longest.
         // Only rank when another consumer actually needs space.
@@ -515,6 +528,12 @@ fn collision_cook_already_paid_city_build_protects_publication_without_trimming_
 
     const MIB: usize = 1024 * 1024;
     let cap = 3072 * MIB;
+    let generated = sop_world::tile_job::physics_budget::WorkerBudget::Generated.bytes();
+    let covered = covered_worker_limit(cap, cap, generated);
+    assert_eq!(covered - generated, cap - WORKER_BYTES - RETAINED_BYTES);
+    assert!(cap - 268 * MIB <= covered && cap - 268 * MIB > cap - WORKER_BYTES);
+    assert_eq!(covered_worker_limit(cap, cap, 0), cap - WORKER_BYTES);
+    assert_eq!(covered_worker_limit(cap, 0, generated), 0);
     let mut cache = Cache::<PreparedTile>::new(Budget {
         tiles: 2, jobs: 2, cpu_bytes: cap, gpu_bytes: 1,
     }).unwrap();

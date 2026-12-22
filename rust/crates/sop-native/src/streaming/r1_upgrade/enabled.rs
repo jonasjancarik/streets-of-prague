@@ -329,6 +329,14 @@ impl State {
             && !p.cancel.load(Ordering::Acquire) && cache.replacement_current(&p.key.replacement))
             .then(|| p.key.replacement.old())
     }
+    /// Only the construction worker owns the entire original permit.
+    /// Once joined, the candidate can transfer bytes to the live Scene.
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn replacement_worker_bytes(&self, cache: &Cache<PreparedTile>) -> usize {
+        self.pending.as_ref().filter(|p| p.candidate.is_none()
+            && !p.cancel.load(Ordering::Acquire) && cache.replacement_current(&p.key.replacement))
+            .map_or(0, |p| p.budget.bytes())
+    }
     pub(crate) fn worker_running(&self) -> bool {
         self.pending.as_ref().is_some_and(|p|p.candidate.is_none())
     }

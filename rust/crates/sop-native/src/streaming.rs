@@ -1836,7 +1836,8 @@ impl Streaming {
             }
             let target = if self.required_source_cpu_wait() { 0 } else { self.memory.collision_cpu_target() };
             p.trim_recipes(&self.cache, target, point, self.worker_pool.credit().map(|p| p.as_ref()),
-                self.memory.collision_lookahead().is_some() || self.memory.checking_cpu());
+                self.memory.collision_lookahead().is_some() || self.memory.checking_cpu(),
+                self.upgrades.replacement_worker_bytes(&self.cache));
         }
         self.restore_r1_worker();
         // Establish the mandatory claim before an optional R1 candidate can
