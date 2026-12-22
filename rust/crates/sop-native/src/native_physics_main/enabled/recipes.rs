@@ -26,11 +26,19 @@ pub(super) fn retained_bytes(cooked: &Cooked) -> Option<usize> {
         .checked_add(size_of::<Reusable>() + SCENE_BOX_BYTES)
 }
 
-// Even on a large machine, allow a full worker to enter without chasing
-// speculative loans. The active preset may be smaller than the hard limit.
+// Keep a worker under both limits for distant and cold speculation.
 fn fits(cache: &Cache<PreparedTile>, target: usize, additional: usize) -> bool {
     target.min(cache.cpu_limit()).checked_sub(WORKER_BYTES)
         .is_some_and(|limit| fits_after_return(cache, limit, additional, 0))
+}
+
+// Near a live car or walker, the complete quote still fits the accepted
+// CPU target. The separate hard ceiling keeps a full worker free. On the
+// east drive 63_67 had room for the entire quote and over 4 GiB free
+// under the hard ceiling, yet the extra soft reserve barred its cook.
+fn fits_live(cache: &Cache<PreparedTile>, target: usize, bytes: usize) -> bool {
+    let limit = target.min(cache.cpu_limit().saturating_sub(WORKER_BYTES));
+    fits_after_return(cache, limit, bytes, 0)
 }
 
 fn fits_after_return(cache: &Cache<PreparedTile>, target: usize, additional: usize, refund: usize) -> bool {
@@ -410,14 +418,16 @@ impl State {
         } else {
             None
         };
-        let room = |bytes| if beside.is_some() {
-            let limit = self.recipe_target.min(cache.cpu_limit().saturating_sub(WORKER_BYTES));
-            fits_after_return(cache, limit, bytes, 0)
+        let scene = self.scene.as_ref();
+        let near_credit = scene.is_some() && self.recipe_unpressured
+            && cache.counts().pending_jobs == 0;
+        let room = |bytes, near| if beside.is_some() || (near && near_credit) {
+            fits_live(cache, self.recipe_target, bytes)
         } else {
             fits(cache, self.recipe_target, bytes)
         };
-        if !room(0) { return None; }
-        let scene = self.scene.as_ref();
+        let near_only = !room(0, false);
+        if near_only && !room(0, true) { return None; }
         let full = self.reusable.iter().all(Option::is_some);
         let (_, ticket, tile, source, slot, near) = cache
             .residents()
@@ -431,7 +441,7 @@ impl State {
                 let tile = r.payload.as_ref()?;
                 let src = tile.physics.as_ref().ok()?.as_ref()?;
                 let distance = distance_squared(player, tile.world.bounds);
-                if (full || scene.is_none()) && distance > LIFE_RADIUS * LIFE_RADIUS {
+                if (full || near_only || scene.is_none()) && distance > LIFE_RADIUS * LIFE_RADIUS {
                     return None;
                 }
                 // A service car can reach the forward edge before the player
@@ -448,7 +458,7 @@ impl State {
             self.distant_spare(cache, player, tile.world.index.tile)?;
         }
         let CookQuote { source_bytes, conversion_bytes, limits, bytes } = self.cook_worker_quote(tile, source).ok()?;
-        if !room(bytes) {
+        if !room(bytes, near) {
             return None;
         }
         let pin = cache.reserve_temporary_cpu(bytes)?;
@@ -464,7 +474,9 @@ impl State {
             sequence: self.sequence,
             ticket,
         };
-        tracing::debug!(target:"sop_native::residency", ?ticket, bytes, ?player, ?beside, cold=scene.is_none(), headroom=cache.cpu_headroom(), "collision lookahead");
+        tracing::debug!(target:"sop_native::residency", ?ticket, bytes, ?player, ?beside, near, target_bytes=self.recipe_target,
+            hard_reserve_only=beside.is_none() && !fits(cache, self.recipe_target, bytes),
+            cold=scene.is_none(), headroom=cache.cpu_headroom(), "collision lookahead");
         self.warm_attempts[slot] = ticket.generation;
         if near {
             self.warm_near |= 1 << slot;

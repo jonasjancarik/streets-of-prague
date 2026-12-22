@@ -1521,7 +1521,22 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert_eq!(state.warmed, 0);
     assert!(cache.reconcile(interest(true)).unwrap().is_empty());
     state.trim_recipes(&cache, cache.cpu_limit(), player, None, true, 0);
-    let idle = state.plan_lookahead(&cache, player, None, None).unwrap();
+    // The full quote fits under the soft target and a whole worker still
+    // fits under the hard cap. Only a genuinely near page may use that
+    // difference, even with an exact projected approach to the same point.
+    let near = cache.resident(older.tile).unwrap().payload.as_ref().unwrap();
+    let [x, y, _, _] = near.world.bounds;
+    let quote = state.cook_worker_quote(near, near.physics.as_ref().unwrap().as_ref().unwrap()).unwrap();
+    let initial = cache.counts().cpu_bytes;
+    state.recipe_target = initial + quote.bytes;
+    assert!(state.plan_lookahead(&cache, [100_000.,100_000.], Some([x,y]), None).is_none());
+    state.recipe_target -= 1;
+    assert!(state.plan_lookahead(&cache, [x, y], None, None).is_none());
+    state.recipe_target += 1;
+    let idle = state.plan_lookahead(&cache, [x, y], None, None).unwrap();
+    assert_eq!(cache.counts().cpu_bytes, state.recipe_target);
+    assert!(cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES);
+    state.recipe_target = cache.cpu_limit();
     let ticket = idle.key.ticket;
     assert_ne!(ticket, cancelled);
     assert_eq!(ticket, older);
