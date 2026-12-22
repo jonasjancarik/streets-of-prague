@@ -22,8 +22,8 @@ other operating systems, external distribution and cutover are outside this phas
 | --- | --- |
 | Milestone | B · ordinary frame pacing and simulation stalls, before further qualification |
 | Recommended | [R108](../.codex-attachments/r2-check/Streets-of-Prague-eea9ee1-R108/play.cmd) · 409548c5f |
-| Development | [R120 High](../.codex-attachments/r2-check/Streets-of-Prague-eea9ee1-R120/Play-1080p-High.cmd) · db1592b5 executable · five checksums verified |
-| Latest matched drives | Wilsonova 960 m, High, DX12 Immediate with light input. R113 control 118.1 FPS, p95 11.94 ms. R120 189.5 FPS, p95 8.71 ms. |
+| Development | [R121 High](../.codex-attachments/r2-check/Streets-of-Prague-eea9ee1-R121/Play-1080p-High.cmd) · 022e18da executable · five checksums verified |
+| Latest matched drives | Wilsonova 960 m, High, DX12 Immediate with light input. R113 control 118.1 FPS, p95 11.94 ms. R121 188.5 FPS, p95 8.57 ms. |
 | Main problems | Longer trips still wait for collision geometry. Measure worker contention, desktop cadence and one unexplained Old Town startup failure. |
 | Next | Keep p95 below 16.67 ms and verify the tail on live drives and on foot. |
 
@@ -404,6 +404,49 @@ walking. Focus matters because inactive windows hide those controls.
 The walk produced 152.4 distinct camera positions/s with 352 active
 pedestrians at the end. Separate stationary overhead views in both
 runs had one 38 ms interval around step 475.
+
+**B41** (eeaef8b40). Close buildings reject distant walls before the
+exact distance check and retain buffers for the same wall and plate mask.
+Over the instrumented drive, 50 updates shared 69.15 of 84.39 MiB.
+Updates above 1 ms fell from 43 to 5, the slowest from 11.3 to 1.5 ms.
+The phaseB41 trace also recorded a 1.04 s gap between CPU spans with
+a late host timer. The ordinary drive had no comparable frame. It did
+have a separate 339 ms simulation hold. A parked estate needed 59_65
+at step 3336 after the first job for that street was cancelled and the
+second lacked collision geometry. The overhead and eye-level images in
+`steady42` matched `steady37` exactly, including all 15 detailed fronts.
+
+**R121** (e42cd832c plus inherited changes, 022e18da). 185 targeted
+native release tests passed. 1e9e53784 kept the running CPU job for
+59_65 in an optional slot. The same parked estate used generation 69
+with a collision hit instead of blocking for a replacement. The 3 GiB
+city CPU drive also hit the bus recipe at step 2370. 030b5379d moved
+normal startup tile expiry off the game thread while keeping its CPU
+charges. Pressure still releases immediately. In overLid42 ten tiles
+took 33.8 ms to drop in the worker. Around steps 451–489 the worst
+frame fell from 35.46 to 13.12 ms with tracing and 37.77 to 13.81 ms
+without. The ordinary Lidická walk showed 160.6 camera poses/s. Between
+the third-person and eye checks a sedan still waited 75 ms for 54_59
+after a hit was discarded during an unrelated load.
+
+| Trace | FPS | p95 / p99 / worst ms | >16.67 / 33 ms | Pauses ≥50 ms | CPU / GPU ms | Peak RAM / GPU MiB |
+| --- | ---: | ---: | --- | --- | ---: | ---: |
+| liveB38, 960 m | 184.8 | 8.70 / 10.62 / 27.22 | 9 / 0 | none | 5.24 / 2.53 | 4,064 / 2,161 |
+| liveB41, 960 m | 189.6 | 8.48 / 10.39 / 25.15 | 6 / 0 | 1 × 339 ms | 5.10 / 2.53 | 4,052 / 2,161 |
+| liveB42, 961 m | 188.5 | 8.57 / 11.43 / 27.29 | 7 / 0 | none | 5.12 / 2.54 | 3,983 / 2,162 |
+| liveLow42, 959 m | 194.7 | 8.42 / 10.31 / 20.68 | 4 / 0 | none | 4.96 / 2.51 | 3,806 / 2,162 |
+| lidI42, 28.6 m | 160.8 | 10.46 / 13.30 / 19.34 | 3 / 0 | none | 6.01 / 2.06 | 3,958 / 2,049 |
+| eastB121, 1,324 m | 177.2 | 9.27 / 11.32 / 28.62 | 9 / 0 | 3, 183 ms total | 5.47 / 2.55 | 4,290 / 2,157 |
+| fixed121, 1,200 people | 119.1 | 13.08 / 14.03 / 30.64 | 2 / 0 | none | 8.23 / 1.99 | 4,083 / 2,295 |
+
+The longer drive had two collision waits and an ambulance departure
+wait of 58–63 ms. It ended unfocused like eastB34. The dense walk
+showed 118.9 camera positions/s. Every fixed121 checkpoint had
+1,200 pedestrians and zero missing required tiles. Before the measured
+walk, step 1 took 56 ms. With tracing, phaseB42 shared 81.9% of 87.45
+MiB over 52 building updates. The slowest frame was 59.58 ms in that
+diagnostic drive. Grass and leaf uploads took 97 ms of 1,047 ms spent
+on vegetation over 5,321 frames. Check empty grass cells first.
 
 A separate allocation trace of ticks 400–3840 includes Rust requests
 on the frame and renderer threads. Median requested bytes on repeated
