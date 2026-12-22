@@ -20,7 +20,8 @@ the type of hood follows that drawing, which keeps the change at 42 m quiet.
 | --- | --- |
 | Bořivojova 78 | tenements with the neo-Renaissance look, compositions 0, 1, 4 and 5 |
 | Moravská 43 and 45 | tenements with the neo-Renaissance look, compositions 2, 3, 6 and 7 |
-| Bělehradská, beside 83 | tenements with the early 20th-century look |
+| Bělehradská, beside 83 | tenements with the early 20th-century look, compositions 0, 1, 4 and 5 |
+| Křižíkova 44 | tenements with the early 20th-century look, compositions 2, 3, 6 and 7 |
 | Veletržní 41 | tenements with the Art Nouveau look |
 | Záhřebská 36 | tenements with the plain look; ruled bands for odd compositions, smooth render and a few hoods for even |
 | Nerudova 7 | Baroque style with the Baroque look |
@@ -184,6 +185,17 @@ The blocks have no middle distance level. They are used up to 42 m on every sett
   round the windows and the brown and grey plinths are the usual finish of such estates,
   not measured there. Its small square windows are left out, as the wall drawing has none.
 
+### Křižíkova 44, Karlín
+
+- 50.09290, 14.45295, heading 340. Street View of April 2026.
+- Tenement of about 1910, never repainted.
+- Taken: scraped grey render with windows cut plainly into it, a smooth border round each;
+  thin ledges at the sills, water marks far below their ends; deep frieze over the ground
+  floor; piers with a disc between two waisted panels under a cushioned cap; a wedge under
+  each ground-floor window; ledges stepping out at the eave.
+- Left out: the brick top floor, the leaded top lights and the green wire anchors.
+- Changed: the wall keeps the house's own colour.
+
 ### Kupeckého 6, Háje
 
 - 50.03132, 14.52620, heading 40, and from the other side 50.03200, 14.52700, heading 230.
@@ -198,7 +210,6 @@ The blocks have no middle distance level. They are used up to 42 m on every sett
 
 ## Looked at, not yet modelled
 
-- Křižíkova 44, Karlín (50.09290, 14.45295, heading 340): dark render, relief panels.
 - Křižíkova 30 (50.09216, 14.44958, heading 340): low plain house, arched ground floor.
 - Bořivojova, opposite no. 88 (50.08291, 14.44834, heading 160): half-columns, vermiculated base.
 - Americká 23 and 25 (50.07306, 14.43769, heading 62): diamond rustication, brick above, bay window.

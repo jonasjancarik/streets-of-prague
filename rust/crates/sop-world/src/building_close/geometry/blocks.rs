@@ -17,6 +17,7 @@ mod door;
 mod fixtures;
 pub mod ground;
 mod krcska;
+mod krizikova;
 mod kupeckeho;
 mod moravska;
 mod nerudova;
@@ -61,6 +62,7 @@ pub enum Set {
     Borivojova78,
     Moravska43,
     Belehradska83,
+    Krizikova44,
     Veletrzni41,
     /// With its ruled bands, or in smooth render.
     Zahrebska36(Finish),
@@ -110,7 +112,8 @@ pub fn set_for(facade: f64) -> Option<Set> {
         } else {
             Finish::Smooth
         })),
-        (0, 7) => Some(Set::Belehradska83),
+        (0, 7) if composition(facade) / 2 % 2 == 0 => Some(Set::Belehradska83),
+        (0, 7) => Some(Set::Krizikova44),
         (1, 1) => Some(Set::Nerudova7),
         (1, 9) => Some(Set::Nerudova9),
         (2, 2 | 13) => Some(Set::Balbinova16(if composition(facade) % 3 == 0 {
@@ -302,6 +305,7 @@ fn faces(set: Set, c: &Cell) -> Faces {
         Set::Borivojova78 => borivojova::cell(c, &mut out),
         Set::Moravska43 => moravska::cell(c, &mut out),
         Set::Belehradska83 => belehradska::cell(c, &mut out),
+        Set::Krizikova44 => krizikova::cell(c, &mut out),
         Set::Zahrebska36(finish) => zahrebska::cell(c, finish, &mut out),
         Set::Veletrzni41 => veletrzni::cell(c, &mut out),
         Set::Nerudova7 => nerudova::cell(c, &mut out),
@@ -322,7 +326,7 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
         Set::Borivojova78 => Sash::Divided,
         Set::Krcska40(_) if pick(seed, (j + row * 41) as f64, 61.) < 0.6 => Sash::Replaced,
         Set::Moravska43 | Set::Veletrzni41 | Set::Nerudova7 | Set::Krcska40(_) => Sash::Casement,
-        Set::Belehradska83 => Sash::Divided,
+        Set::Belehradska83 | Set::Krizikova44 => Sash::Divided,
         Set::Zahrebska36(Finish::Ruled) => Sash::Divided,
         Set::Zahrebska36(_) => Sash::Casement,
         Set::Nerudova9 => Sash::Barred,
@@ -359,6 +363,7 @@ impl Set {
             Set::Krcska40(_) => 8,
             Set::Kupeckeho6(Finish::Cast) => 9,
             Set::Kupeckeho6(_) => 10,
+            Set::Krizikova44 => 11,
         }
     }
     pub fn ground(self) -> ground::Ground {
@@ -379,7 +384,7 @@ impl Set {
                 barred: 0.3,
                 ..plain
             },
-            Set::Belehradska83 => ground::Ground {
+            Set::Belehradska83 | Set::Krizikova44 => ground::Ground {
                 finish: Finish::Rough,
                 sash: Sash::Divided,
                 plane: -0.15,
@@ -448,7 +453,7 @@ impl Set {
     fn walls(self) -> Finish {
         match self {
             Set::Borivojova78 => Finish::Ruled,
-            Set::Belehradska83 => Finish::Rough,
+            Set::Belehradska83 | Set::Krizikova44 => Finish::Rough,
             Set::Zahrebska36(finish) | Set::Balbinova16(finish) | Set::Krcska40(finish) | Set::Kupeckeho6(finish) => finish,
             _ => Finish::Smooth,
         }
@@ -457,7 +462,7 @@ impl Set {
     fn plane(self) -> f64 {
         match self {
             Set::Borivojova78 | Set::Moravska43 => -0.17,
-            Set::Belehradska83 | Set::Veletrzni41 | Set::Zahrebska36(_) => -0.15,
+            Set::Belehradska83 | Set::Krizikova44 | Set::Veletrzni41 | Set::Zahrebska36(_) => -0.15,
             // Malá Strana windows sit near the face of the wall.
             Set::Nerudova7 => -0.11,
             Set::Nerudova9 => -0.09,
@@ -606,6 +611,7 @@ fn whole(set: Set, f: &Front, module: &impl Fn(usize, usize) -> usize) -> Faces 
         Set::Borivojova78 => borivojova::front(f, module, &mut out),
         Set::Moravska43 => moravska::front(f, module, &mut out),
         Set::Belehradska83 => belehradska::front(f, module, &mut out),
+        Set::Krizikova44 => krizikova::front(f, module, &mut out),
         Set::Zahrebska36(finish) => zahrebska::front(f, module, finish, &mut out),
         Set::Veletrzni41 => veletrzni::front(f, module, &mut out),
         Set::Nerudova7 => nerudova::front(f, module, &mut out),
@@ -705,6 +711,7 @@ fn draw_sets() {
         ("krcska", 2, 12, 5),
         ("panel", 3, 3, 5),
         ("insulated", 3, 10, 5),
+        ("krizikova", 0, 7, 7),
     ]
     .into_iter()
     .enumerate()

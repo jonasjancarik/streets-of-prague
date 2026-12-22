@@ -70,7 +70,7 @@ fn relief_light(list:u32,at:vec3<f32>,h:f32,sun_world:vec3<f32>,azimuth:f32,widt
 // Sunlight thrown back by the pavement and the houses across the street, close up only:
 // further off the shared shading of whole walls takes over.
 fn street_bounce(n:vec3<f32>,away:f32)->vec3<f32>{
- return light.radiance.rgb*vec3(.120,.104,.084)*(max(sun_way().y,0.)*(1.-light.cloud.z*.5)*(.5-.5*n.y)*(1.-smoothstep(24.,40.,away)));
+ return light.radiance.rgb*vec3(.120,.104,.084)*(max(sun_way().y,0.)*(1.-light.cloud.z*.5)*(.5-.32*n.y)*(1.-smoothstep(24.,40.,away)));
 }
 // In the shade grain still shows: more sky reaches what leans up and out to one side.
 fn shade_grain(rough:vec3<f32>,flat_:vec3<f32>)->f32{
