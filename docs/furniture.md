@@ -154,6 +154,14 @@ the piece from three sides at its true size, then adds dust, sun and scuffs that
 piece to piece. `eye_relative.wgsl` works out depth from the eye, because a plain matrix
 loses centimetres 5 km from the middle of the map and thin parts would show through.
 
+`compress.py` then packs these sheets and three older furniture finishes into
+`rust/assets/furniture-sheets.bc`, a quarter of the memory; run it after `materials.py` or
+`street-ads/build.py`. Cards that can't read blocks, and the web, get the pictures at half
+size (`furniture_bins/sheets.rs`).
+
+Lit posters add their light to the lamp bank after the trams'. Anything new that lights the
+street needs a name in `PoolFamily`, so that the lamplight shadows walk its list as well.
+
 To look at a model without the game, run `uv run --with wgpu --with numpy --with pillow
 python assets/street-props/preview.py out.png Skip --night`. It uses the game's own shader.
 `build.py --draft DIR` writes the bank to a folder that `preview.py --draft DIR` reads.

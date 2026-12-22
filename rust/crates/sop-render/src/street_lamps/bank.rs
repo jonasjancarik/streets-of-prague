@@ -35,8 +35,46 @@ pub struct Status {
     pub vehicle_glows: usize,
     pub tram_pools: usize,
     pub tram_glows: usize,
+    pub prop_pools: usize,
     pub police_spots:usize,
     pub ultra_available:bool,pub ultra_active:bool,pub ultra_depth_passes:u64,pub ultra_atlas_width:u32,
+}
+/// Whose light pools the bank holds, in the order they are uploaded. The lamplight shadows
+/// give every pool a row of their own, so they walk `ALL` with one arm for each: a new kind of
+/// light needs a name here, and that does not compile until the shadows know it as well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoolFamily { Placed, Vehicles, Trams, Props, Police }
+impl PoolFamily {
+    pub const ALL: [Self; 5] = [Self::Placed, Self::Vehicles, Self::Trams, Self::Props, Self::Police];
+}
+impl Status {
+    /// Pools join the bank here and nowhere else.
+    fn add_pools(&mut self, family: PoolFamily, n: usize) {
+        self.pools += n;
+        match family {
+            PoolFamily::Placed => {}
+            PoolFamily::Vehicles => self.vehicle_pools += n,
+            PoolFamily::Trams => self.tram_pools += n,
+            PoolFamily::Props => self.prop_pools += n,
+            PoolFamily::Police => self.police_spots += n,
+        }
+    }
+    pub fn pools_of(&self, family: PoolFamily) -> usize {
+        match family {
+            PoolFamily::Placed => self.pools - self.vehicle_pools - self.tram_pools - self.prop_pools - self.police_spots,
+            PoolFamily::Vehicles => self.vehicle_pools,
+            PoolFamily::Trams => self.tram_pools,
+            PoolFamily::Props => self.prop_pools,
+            PoolFamily::Police => self.police_spots,
+        }
+    }
+    /// Whether the lamplight shadows walked the very lists that the bank holds.
+    pub fn same_pools(&self, walked: [usize; PoolFamily::ALL.len()]) -> Result<()> {
+        for (family, n) in PoolFamily::ALL.into_iter().zip(walked) {
+            ensure!(n == self.pools_of(family), "lamp shadows walked {n} light pools of {family:?}, the lamp bank holds {}", self.pools_of(family));
+        }
+        Ok(())
+    }
 }
 /// lamps.ts modelOf(ON_PARAPET, i): the one lamp model on RIVER_MODEL_LAYER.
 pub const PARAPET_MODEL: u8 = 6;
@@ -807,6 +845,7 @@ impl Renderer {
             vehicle_pools: 0,
             vehicle_glows: 0,
             tram_pools: 0,
+            prop_pools: 0,
             tram_glows: 0,
         };
         Ok(())
@@ -871,10 +910,9 @@ impl Renderer {
                 bytemuck::cast_slice(glows),
             );
         }
-        s.status.pools += pools.len();
+        s.status.add_pools(PoolFamily::Vehicles, pools.len());
         s.status.glows += glows.len();
         s.status.high += pools.iter().filter(|p| p.at[3] >= 2.).count();
-        s.status.vehicle_pools = pools.len();
         s.status.vehicle_glows = glows.len();
         s.status.uploads += (pools.len() * 48 + glows.len() * 32) as u64;
         s.vehicle_frame = s.status.frame;
@@ -895,8 +933,8 @@ impl Renderer {
         let s=self.street_lamps.as_mut().unwrap();
         if !pools.is_empty(){self.queue.write_buffer(&s.pools,(s.status.pools*48)as u64,bytemuck::cast_slice(pools));}
         if !glows.is_empty(){self.queue.write_buffer(&s.glows,(s.status.glows*32)as u64,bytemuck::cast_slice(glows));}
-        s.status.pools+=pools.len();s.status.glows+=glows.len();s.status.high+=pools.iter().filter(|p|p.at[3]>=2.).count();
-        s.status.tram_pools=pools.len();s.status.tram_glows=glows.len();s.status.uploads+=(pools.len()*48+glows.len()*32)as u64;
+        s.status.add_pools(PoolFamily::Trams,pools.len());s.status.glows+=glows.len();s.status.high+=pools.iter().filter(|p|p.at[3]>=2.).count();
+        s.status.tram_glows=glows.len();s.status.uploads+=(pools.len()*48+glows.len()*32)as u64;
         s.tram_frame=s.status.frame;Ok(())
     }
     /// Backlit posters, columns and shelter prints of the furniture frame drawn last.
@@ -911,7 +949,7 @@ impl Renderer {
         s.prop_pools.extend_from_slice(lights);
         if !lights.is_empty() {
             self.queue.write_buffer(&s.pools, (s.status.pools * 48) as u64, bytemuck::cast_slice(lights));
-            s.status.pools += lights.len();
+            s.status.add_pools(PoolFamily::Props, lights.len());
             s.status.uploads += (lights.len() * 48) as u64;
         }
         Ok(())
@@ -927,7 +965,7 @@ impl Renderer {
         let Some(spot)=spot else{return Ok(());};
         ensure!(spot.origin.into_iter().chain(spot.target).all(f64::is_finite)&&s.status.pools<MAX_POOLS,"actual police searchlight bounds/capacity");
         let pool=police_searchlight_pool(spot)?;
-        let s=self.street_lamps.as_mut().unwrap();self.queue.write_buffer(&s.pools,(s.status.pools*48)as u64,bytemuck::bytes_of(&pool));s.status.pools+=1;s.status.police_spots=1;s.status.uploads+=48;Ok(())
+        let s=self.street_lamps.as_mut().unwrap();self.queue.write_buffer(&s.pools,(s.status.pools*48)as u64,bytemuck::bytes_of(&pool));s.status.add_pools(PoolFamily::Police,1);s.status.uploads+=48;Ok(())
     }
     pub fn original_hatch_light_mount(
         &self,
@@ -1017,6 +1055,28 @@ fn pool_shader() -> String { format!("{}\n{}",include_str!("pools.wgsl"),include
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lamp_shadows_must_walk_every_list_that_the_bank_holds() {
+        use super::{PoolFamily, Status};
+        let mut bank = Status { pools: 3, ..Default::default() };
+        for (i, family) in PoolFamily::ALL.into_iter().enumerate().skip(1) {
+            bank.add_pools(family, i + 3);
+        }
+        let all = [3, 4, 5, 6, 7];
+        assert_eq!(PoolFamily::ALL.map(|f| bank.pools_of(f)), all);
+        assert_eq!(bank.pools, all.iter().sum::<usize>());
+        bank.same_pools(all).unwrap();
+        for i in 0..all.len() {
+            let mut walked = all;
+            walked[i] = 0;
+            assert!(bank.same_pools(walked).unwrap_err().to_string().contains(&format!("{:?}", PoolFamily::ALL[i])));
+        }
+        // The same number in all, from other lists.
+        assert!(bank.same_pools([3, 4, 6, 5, 7]).is_err());
+        // No light gets into the bank without its family.
+        let code: String = include_str!("bank.rs").split("mod tests {").next().unwrap().split_whitespace().collect();
+        assert_eq!(code.matches(".pools+=").count(), 1, "only add_pools may count pools");
+    }
     use wgpu::naga;
     #[test]
     fn posed_lamp_subtraction_clamps_before_wall_rolloff() {

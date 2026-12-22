@@ -20,6 +20,7 @@ mod gpu;
 mod paving;
 mod props;
 mod rubbish;
+mod sheets;
 mod street;
 pub(crate) mod bench_materials;
 #[cfg(test)]

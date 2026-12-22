@@ -67,9 +67,9 @@ fn prop_fbm(p:vec2<f32>)->f32{
 fn uv_rust(v:f32)->f32{return clamp(abs(v)*2.-1.,0.,1.);}
 /// Grime for props. The shared wear climbs half a metre, which buries small things.
 fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f32>{return worn(c,vec3(p.x,p.y*2.1,p.z),n,fine,plastic);}
-/// One scanned substance: colour against its mean, roughness, slope of the relief in the
-/// piece's own axes, and shade in the pores.
-struct Scan{tone:vec3<f32>,rough:f32,slope:vec3<f32>,pit:f32};
+/// One scanned substance: colour against its mean, roughness, and slope of the relief in the
+/// piece's own axes.
+struct Scan{tone:vec3<f32>,rough:f32,slope:vec3<f32>};
 struct ScanSide{a:vec4<f32>,b:vec4<f32>};
 fn scan_side(tile:i32,q:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->ScanSide{
  let sheet=vec2(2048.);let at=(vec2(f32(tile%4),f32(tile/4))*512.+32.+fract(q)*448.)/sheet;
@@ -81,11 +81,11 @@ fn scan_side(tile:i32,q:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->ScanSide{
 fn scan(tile:i32,p0:vec3<f32>,lx0:vec3<f32>,ly0:vec3<f32>,size:f32)->Scan{
  let p=p0/size;let lx=lx0/size;let ly=ly0/size;
  let a=abs(normalize(cross(lx,ly)));var w=a*a*a*a;w=max(w-.02,vec3(0.));w=w/max(1e-6,w.x+w.y+w.z);
- var tone=vec4(0.);var slope=vec3(0.);var pit=0.;let up=vec2(1.,-1.);
- if(w.x>0.){let s=scan_side(tile,p.zy*up,lx.zy*up,ly.zy*up);let g=1.-2.*s.b.xy;tone+=w.x*s.a;slope+=w.x*vec3(0.,g.y,g.x);pit+=w.x*s.b.z;}
- if(w.y>0.){let s=scan_side(tile,p.xz*up,lx.xz*up,ly.xz*up);let g=1.-2.*s.b.xy;tone+=w.y*s.a;slope+=w.y*vec3(g.x,0.,g.y);pit+=w.y*s.b.z;}
- if(w.z>0.){let s=scan_side(tile,p.xy*up,lx.xy*up,ly.xy*up);let g=1.-2.*s.b.xy;tone+=w.z*s.a;slope+=w.z*vec3(g.x,g.y,0.);pit+=w.z*s.b.z;}
- return Scan(tone.rgb*2.,tone.a,slope,pit);
+ var tone=vec4(0.);var slope=vec3(0.);let up=vec2(1.,-1.);
+ if(w.x>0.){let s=scan_side(tile,p.zy*up,lx.zy*up,ly.zy*up);let g=1.-2.*s.b.xy;tone+=w.x*s.a;slope+=w.x*vec3(0.,g.y,g.x);}
+ if(w.y>0.){let s=scan_side(tile,p.xz*up,lx.xz*up,ly.xz*up);let g=1.-2.*s.b.xy;tone+=w.y*s.a;slope+=w.y*vec3(g.x,0.,g.y);}
+ if(w.z>0.){let s=scan_side(tile,p.xy*up,lx.xy*up,ly.xy*up);let g=1.-2.*s.b.xy;tone+=w.z*s.a;slope+=w.z*vec3(g.x,g.y,0.);}
+ return Scan(tone.rgb*2.,tone.a,slope);
 }
 /// The normal over relief whose slope is given in the piece's own axes.
 fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32>,wy:vec3<f32>)->vec3<f32>{
@@ -220,7 +220,7 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
        let kinds=array<vec4<f32>,19>(vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(8.,.80,1.5,.95),vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(0.),
           vec4(6.,.50,.9,1.15),vec4(7.,.20,2.6,.80),vec4(8.,.23,3.0,1.1),vec4(10.,.30,1.4,1.),vec4(11.,.34,2.,1.));
        let kind=kinds[material];let s=scan(i32(kind.x),p,lx,ly,kind.y);
-       c*=mix(vec3(1.),s.tone,kind.w)*mix(1.,s.pit,.8);slope=s.slope*kind.z;rough=s.rough;
+       c*=mix(vec3(1.),s.tone,kind.w);slope=s.slope*kind.z;rough=s.rough;
        c*=.80+.40*prop_fbm(broad_q*2.7);
        if(material==17){
           // Card drinks from the pavement: a dark foot with a crisp tide mark.

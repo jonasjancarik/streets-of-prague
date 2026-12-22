@@ -13,7 +13,7 @@ use wgpu::util::DeviceExt;
 const SOURCE: &[u8; BYTES] = include_bytes!("../../../../assets/street-props.bin");
 pub(super) const STRIDE: u64 = 20;
 /// Two sheets of print and two of scanned surfaces, with their mips.
-pub(super) const TEXTURES: u64 = 4 * 22_369_620;
+pub(super) const TEXTURES: u64 = sheets::PROPS;
 pub(super) const BUFFER: u64 = BYTES as u64;
 /// Surveyed kinds that these models replace.
 pub(super) fn replaces(kind: Kind) -> bool {
@@ -32,19 +32,7 @@ impl Bank {
         sampler: &wgpu::Sampler,
         street: &street::Bank,
     ) -> Result<Self> {
-        let upload = |src: &[u8], srgb: bool| -> Result<wgpu::Texture> {
-            let pixels = image::load_from_memory_with_format(src, image::ImageFormat::WebP)?.into_rgba8();
-            ensure!(pixels.dimensions() == (2048, 2048), "street prop sheet");
-            Ok(renderer
-                .picture(pixels.as_raw(), [2048, 2048], srgb)?
-                .prepare_mips(if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm }))
-        };
-        let sheets = [
-            upload(include_bytes!("../../../../assets/street-ads-a.webp"), true)?,
-            upload(include_bytes!("../../../../assets/street-ads-b.webp"), true)?,
-            upload(include_bytes!("../../../../assets/street-materials-a.webp"), false)?,
-            upload(include_bytes!("../../../../assets/street-materials-b.webp"), false)?,
-        ];
+        let sheets = [sheets::upload(renderer, 0)?, sheets::upload(renderer, 1)?, sheets::upload(renderer, 2)?, sheets::upload(renderer, 3)?];
         let bind = street.bind_sheets(renderer, layout, sampler, [&sheets[0], &sheets[1], &sheets[2], &sheets[3]]);
         let mesh = renderer.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("street props"),
@@ -54,7 +42,7 @@ impl Bank {
         Ok(Self { mesh, sheets, bind })
     }
     pub(super) fn texture_bytes(&self) -> u64 {
-        self.sheets.iter().map(crate::texture_resolution::rgba_texture_bytes).sum()
+        self.sheets.iter().map(sheets::bytes).sum()
     }
 }
 /// What this frame draws: a run of poses for every model and level of detail.

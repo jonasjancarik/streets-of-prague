@@ -3,7 +3,7 @@ use sop_world::furniture_placement::models::{BOUNDS, BYTES, RANGES};
 use wgpu::util::DeviceExt;
 
 pub(super) const BUFFER: u64 = (BYTES + 6 * 44 + rubbish::BYTES + fittings::BYTES) as u64;
-pub(super) const TEXTURES: u64 = 5_592_404 + 2 * 1_398_100 + 11_184_812 + 5_592_404 + 2 * 1_398_100;
+pub(super) const TEXTURES: u64 = sheets::FINISHES + 11_184_812 + 5_592_404 + 2 * 1_398_100;
 pub(super) struct Bank {
     vertices: wgpu::Buffer,
     materials: Vec<(wgpu::Texture, wgpu::BindGroup)>,
@@ -68,17 +68,7 @@ impl Bank {
                 contents: &bytes,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             });
-        let upload=|src:&[u8],size:u32| -> Result<wgpu::Texture> {
-            let mut pixels=image::load_from_memory_with_format(src,image::ImageFormat::WebP)?.into_rgba8();
-            ensure!(pixels.dimensions()==(size,size),"furniture finish dimensions");
-            image::imageops::flip_vertical_in_place(&mut pixels);
-            Ok(renderer.picture(pixels.as_raw(),[size,size],true)?.prepare_mips(wgpu::TextureFormat::Rgba8Unorm))
-        };
-        let detail=[
-            upload(include_bytes!("../../../../../public/furniture-normal.webp"),1024)?,
-            upload(include_bytes!("../../../../../public/painted-steel.webp"),512)?,
-            upload(include_bytes!("../../../../../public/plastic-scuffs.webp"),512)?,
-        ];
+        let detail=[sheets::upload(renderer,4)?,sheets::upload(renderer,5)?,sheets::upload(renderer,6)?];
         let mut bank=Self{vertices,materials:Vec::with_capacity(4),minute:None,detail};
         for (size, source, light) in [
             (
@@ -124,7 +114,7 @@ impl Bank {
         self.materials
             .iter()
             .map(|(tex,_)|tex).chain(&self.detail)
-            .map(crate::texture_resolution::rgba_texture_bytes)
+            .map(sheets::bytes)
             .sum()
     }
     // streetClockHands.ts rewrites just the two final quads on each dial.
