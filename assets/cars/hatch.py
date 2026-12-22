@@ -56,10 +56,10 @@ NOSE_CUT, TAIL_CUT = 36, 146  # degrees round the arch where the bumpers join
 RIM = S.rim
 BUMPER_FRONT = flow(join(HEAD[HEAD_OUT], L.find([("x", 1.552, .604), ring(AXLES[0], RIM, NOSE_CUT, NOSE_CUT + 1)[0]])), None, .02)
 TUCK = .008  # how far the paint runs on behind the cladding
-BAND_WING = S.arch_band(AXLES[0], NOSE_CUT + .3, 180, (None, CLAD(AXLES[0] - RIM) - TUCK), (.345, .395))
+BAND_WING = S.arch_band(AXLES[0], NOSE_CUT + .3, 180, (None, CLAD(AXLES[0] - RIM) - TUCK))
 BAND_BUMPER = S.arch_band(AXLES[0], 0, NOSE_CUT - .3, (.228, None))
 BUMPER_REAR = flow(join(TAIL[TAIL_OUT], L.find([("x", -1.640, .690), ("x", -1.624, .608), ring(AXLES[1], RIM, TAIL_CUT, TAIL_CUT + 1)[0]])), None, .02)
-BAND_QUARTER = S.arch_band(AXLES[1], 0, TAIL_CUT - .3, (CLAD(AXLES[1] + RIM) - TUCK, None), (.422, .470))
+BAND_QUARTER = S.arch_band(AXLES[1], 0, TAIL_CUT - .3, (CLAD(AXLES[1] + RIM) - TUCK, None))
 SKID = 163  # degrees round the rear arch where the black lower bumper begins
 BAND_RUMP = S.arch_band(AXLES[1], TAIL_CUT + .3, SKID)
 BAND_SKID = S.arch_band(AXLES[1], SKID, 180, (None, .243))
@@ -396,7 +396,7 @@ def make():
     whole = np.array([(0, 0), (BONNET.size[0], 0), BONNET.size, (0, BONNET.size[1])])
     Shop(body).panel("Paint", BONNET, trim(BONNET, dense(whole, .05) * .9998 + .0001, .002))
     roof(body)
-    S.underside(body, [(-1.9, .262), (-1.62, .215), (-.90, .176), (.80, .176), (1.5, .196), (1.9, .204)], dip=.003)
+    S.underside(body, [(-1.9, .262), (-1.62, .215), (-.90, .176), (.80, .176), (1.5, .196), (1.9, .204)])
     fittings(body, ends)
     body.box("Seat", (-.157, 0, .352), (1.516, 1.44, .042))
     body.box("Seat", (-1.202, 0, .352), (.574, 1.12, .042))  # narrower between the rear wheels

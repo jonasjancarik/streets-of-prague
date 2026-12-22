@@ -198,30 +198,12 @@ class Shell:
         n = max(2, math.ceil(abs(end - start) / turn))
         return [("x", axle + r * math.cos(k), self.hub + r * math.sin(k)) for k in np.radians(np.linspace(start, end, n + 1))]
 
-    def arch_band(self, axle, start, end, ground=(None, None), ledge=()):
-        """Rings of (a, b) from one angle to another, straight down to `ground` below the hub.
-
-        `ledge`: the heights between which the side breaks. Each ring gets a point on the skin's
-        rows there, or the band would cut across the break and tear its reflections.
-        """
-        plain = np.radians(np.linspace(start, end, max(2, math.ceil(abs(end - start) / 6)) + 1))
-        rows, lines = [], []
-        if ledge:
-            foot = start if ground[0] is not None else end  # the end of the band that reaches down the side
-            edge = self.L.find([("x", axle + self.rim * (1 if foot < 90 else -1), z) for z in ledge])[:, 1]
-            lines = self.L.rows[(self.L.rows > edge[0]) & (self.L.rows < edge[1])]
-            lines = lines[np.unique(np.linspace(0, len(lines) - 1, 3).round().astype(int))]
+    def arch_band(self, axle, start, end, ground=(None, None)):
+        """Rings of (a, b) from one angle to another, straight down to `ground` below the hub."""
+        angles = np.radians(np.linspace(start, end, max(2, math.ceil(abs(end - start) / 6)) + 1))
+        rows = []
         for d in self.FLARE:
-            r, spots, angles = self.arch + d, [], plain.copy()
-            if len(lines):
-                fine = np.linspace(plain[0], plain[-1], 90)
-                b = self.L.find([("x", axle + r * math.cos(k), self.hub + r * math.sin(k)) for k in fine])[:, 1]
-                side = slice(None, 45) if foot == start else slice(45, None)
-                order = np.argsort(b[side])
-                spot = np.sort(np.interp(lines, b[side][order], fine[side][order]))
-                # The nearest run of points moves onto the break; the ends stay where they are.
-                i = int(np.clip(np.abs(plain - spot.mean()).argmin() - len(spot) // 2, 1, len(plain) - 1 - len(spot)))
-                angles[i : i + len(spot)] = spot
+            r, spots = self.arch + d, []
             if ground[0] is not None:
                 spots += [("x", axle + r * (1 if start < 90 else -1), z) for z in np.linspace(ground[0], self.hub, 4)[:-1]]
             spots += [("x", axle + r * math.cos(k), self.hub + r * math.sin(k)) for k in angles]
