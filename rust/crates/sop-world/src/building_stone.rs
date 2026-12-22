@@ -207,7 +207,7 @@ struct Key {
     source: u32,
 }
 const _: () = assert!(size_of::<Key>() == 16);
-fn words(input: FacadeInput<'_>, i: usize) -> [u32; 20] {
+fn corner_words(input: FacadeInput<'_>, i: usize) -> [u32; 20] {
     let (v, a) = streams(input, i);
     let mut words = [0; 20];
     words[..11].copy_from_slice(bytemuck::cast_slice::<Vertex, u32>(std::slice::from_ref(&v)));
@@ -215,7 +215,7 @@ fn words(input: FacadeInput<'_>, i: usize) -> [u32; 20] {
     words
 }
 fn order(input: FacadeInput<'_>, a: &Key, b: &Key) -> std::cmp::Ordering {
-    a.start.cmp(&b.start).then_with(|| words(input, a.source as usize).cmp(&words(input, b.source as usize)))
+    a.start.cmp(&b.start).then_with(|| corner_words(input, a.source as usize).cmp(&corner_words(input, b.source as usize)))
 }
 struct Work {
     used: usize,
@@ -414,7 +414,7 @@ fn prepare_from(
     for i in 0..n {
         work.add(1)?;
         if (2..=4).contains(&(input.detail[i * 4 + 2] as usize)) {
-            let words = words(input, i);
+            let words = corner_words(input, i);
             keys.push(Key {
                 start: u64::from(words[0]) << 32 | u64::from(words[1]),
                 ordinal: keys.len() as u32,
@@ -430,7 +430,7 @@ fn prepare_from(
     let mut previous = None;
     for key in keys {
         work.add(1)?;
-        let words = words(input, key.source as usize);
+        let words = corner_words(input, key.source as usize);
         if previous != Some(words) {
             let (v, a) = streams(input, key.source as usize);
             vertices.push(v);
