@@ -2,7 +2,7 @@
 //! drawn over the opaque street from the same facade streams.
 use super::*;
 
-pub(super) fn shader() -> String {
+pub(crate) fn shader() -> String {
     let stage = layers::arrayed(include_str!("../../../../shaders/native_display.wgsl"));
     // The whole stream of shop windows comes through again; all but the modelled ones shrink
     // to a point behind the eye.
