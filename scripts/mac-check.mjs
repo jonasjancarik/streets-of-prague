@@ -5,7 +5,8 @@
 // The commit goes straight to a clone on the Mac over SSH (host "macair"), never through
 // GitHub, and each worktree has its own tree and target folder there. Commit first: only
 // committed files are tested. Its results are for logic, geometry and shader validation;
-// the game, its speed and its pictures are judged on Windows.
+// the game, its speed and its pictures are judged on Windows. The Mac's wgpu has no OpenGL
+// part by itself, and the shader tests use its GLSL writer, hence the extra feature.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 if (args[0] !== 'cargo' || !args[1]) { console.error('usage: node scripts/mac-check.mjs cargo test …'); process.exit(2); }
+if (args.includes('sop-render')) args.splice(2, 0, '--features', 'wgpu/angle');
 const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' }).trim();
 const changed = git('status', '--porcelain', '--untracked-files=no');
 if (changed) { console.error(`commit these first, the Mac tests commits only:\n${changed}`); process.exit(2); }
