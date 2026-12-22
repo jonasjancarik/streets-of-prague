@@ -442,10 +442,11 @@ impl Set {
 pub(super) fn build(order: &Order) -> Option<Front> {
     let key = order.key;
     let free = order.span[1] - order.span[0] - 2. * SURROUND;
-    if free < 2.45 {
+    let trade = order.trade;
+    // One bay of a Vinohrady wall leaves 2.2 to 2.4 m.
+    if free < 2.2 {
         return None;
     }
-    let trade = order.trade;
     // The pharmacy's goods would look lost in a wider window.
     let mut wide = free.min(if trade == Trade::Pharmacy { 3.4 } else { 5.2 });
     // Too wide for one pane, too narrow for two.
@@ -653,7 +654,7 @@ mod tests {
     }
     #[test]
     fn a_front_fits_its_wall_and_its_budget() {
-        for (span, ceiling) in [(2.9, 3.45), (3.3, 3.45), (3.8, 3.8), (4.6, 3.7), (5.6, 4.1), (6.2, 4.1)] {
+        for (span, ceiling) in [(2.56, 4.1), (2.715, 4.095), (2.9, 3.45), (3.3, 3.45), (3.8, 3.8), (4.6, 3.7), (5.6, 4.1), (6.2, 4.1)] {
             for key in 0..12 {
                 let f = build(&order(span, ceiling, key)).unwrap_or_else(|| panic!("no front in {span} by {ceiling} m"));
                 assert!((8_000..13_000).contains(&f.tris.len()), "{} triangles", f.tris.len());
@@ -678,7 +679,7 @@ mod tests {
                 assert_eq!(rooms, 2);
             }
         }
-        assert!(build(&order(2.6, 4., 1)).is_none(), "too narrow");
+        assert!(build(&order(2.5, 4., 1)).is_none(), "too narrow");
         assert!(build(&order(4., 2.9, 1)).is_none(), "too low");
     }
     #[test]
@@ -693,7 +694,7 @@ mod tests {
     #[test]
     fn books_and_pharmacies_have_their_own_things() {
         for (trade, room, ware) in [(Trade::Books, BOOKS_ROOM, 21.), (Trade::Pharmacy, PHARMACY_ROOM, 22.)] {
-            for (span, ceiling) in [(2.9, 3.45), (3.8, 3.8), (4.6, 3.7), (5.6, 4.1)] {
+            for (span, ceiling) in [(2.56, 3.45), (2.9, 3.45), (3.8, 3.8), (4.6, 3.7), (5.6, 4.1)] {
                 for key in 0..12 {
                     let f = build(&Order { trade, until: 18, ..order(span, ceiling, key) }).unwrap();
                     assert!((3_500..13_000).contains(&f.tris.len()), "{} triangles", f.tris.len());
