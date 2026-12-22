@@ -16,7 +16,11 @@ fn crown_base(stem:f32,unit:f32)->f32{return max((stem+.52)*.17,2.2/max(unit,.1)
 fn fit(y:f32,stem:f32,unit:f32)->f32{return .2-(.2-y)*(.2-crown_base(stem,unit))/(.2+1.3);}
 @vertex fn vs_tree(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) tuft:vec3<f32>,@location(4) across:vec3<f32>,@location(5) along:vec3<f32>,@location(6) uv:vec2<f32>,@location(7) part:vec4<f32>,@location(8) anchor:vec3<f32>,@builtin(instance_index) index:u32)->Out{
  let tree=trees[index];let year=tree.color_year.w%4.;let own=fract(year);let changes=1.-step(.995,year)*step(year,1.5);let bare=clamp(frame.weather.x*1.6-own*.6,0.,1.)*changes;let stem=floor(tree.color_year.w/4.)/128.;let unit=length(tree.matrix[1].xyz);var p=position;let kind=tree.kind.x;var leafy=1.;
- if(part.y< -3.5){
+ if(part.y< -4.5){
+   // Stakes stand on the ground beside a young tree, at their true size, and leave with it.
+   let young=unit<2.7&&tree.matrix[1].y>unit*.97&&year<2.;let wide=vec3(length(tree.matrix[0].xyz),unit,length(tree.matrix[2].xyz));
+   p=select(vec3(0.,-stem,0.),position/wide-vec3(0.,stem,0.),young);
+ } else if(part.y< -3.5){
    // A bough crown: every card hangs on its bough, which each tree places for itself.
    let b=own_bough(tree.matrix[3].xz,tuft.x,anchor);let local=p-anchor;let turned=vec3(local.x*b.turn.x-local.z*b.turn.y,local.y,local.x*b.turn.y+local.z*b.turn.x);
    leafy=step(bare,part.z*.96+.02);let wood=part.x>.5;
@@ -61,7 +65,12 @@ fn over_car(world:vec3<f32>)->bool{
      c=year_color(leaf_green(c,species,i.part.z,i.part.w),i.state.y,changes,turn,i.state.z,1.)*leaf.r*1.6*mix(.34,1.16,smoothstep(.12,1.,i.part.w));
      let tilt=leaf.gb*2.-1.;n=normalize(n+(normalize(i.leaf_across)*tilt.x+normalize(i.leaf_along)*tilt.y)*.85);
    }else{c=vec3(.20,.17,.14)*leaf.r*1.5*mix(.6,1.1,i.part.w);}
- }else if(i.kind<2u&&i.tuft.z> -3.4&&i.tuft.z< -1.5&&i.part.y> -3.5){c=vec3(.165,.142,.118);}else if(i.part.y< -3.5){c=vec3(.105,.090,.074)*mix(1.,.5,i.part.z);}
+ }else if(i.kind<2u&&i.tuft.z> -3.4&&i.tuft.z< -1.5&&i.part.y> -3.5){c=vec3(.165,.142,.118);}else if(i.part.y< -4.5){
+   let grain=textureSample(bark,bark_sampler,i.uv);
+   c=select(mix(vec3(.20,.165,.13),vec3(.40,.32,.225),smoothstep(.2,.6,grain.a))*mix(.62,1.,smoothstep(.02,.5,i.uv.y)),vec3(.030,.032,.030),i.part.z>.5);
+   if(i.part.z<.5){n=bark_normal(n,i.world,i.uv,(grain.gb*2.-1.)*.35);}
+ }
+ else if(i.part.y< -3.5){c=vec3(.105,.090,.074)*mix(1.,.5,i.part.z);}
  else if(i.kind<4u){if(i.tuft.z< -3.5){let fallen=clamp(frame.season.x*2.-.8,0.,1.)*changes;twig=bare_twig(i.tuft,fallen,i.crown.xy,1.,i.crown.z);}else{twig=bare_twig(i.tuft,i.state.x,i.crown.xy,step(.5,normalize(camera.eye.xyz-i.world).y),i.crown.z);}if(twig<0.){discard;}c=year_color(c,i.state.y,changes,i.crown.w,i.state.z,i.tuft.z);if(i.tuft.z>=0.&&frame.weather.w<.5){c*=mix(1.,.58,1.-smoothstep(0.,.6,i.state.x));}c=mix(c,vec3(.23,.2,.18),twig);if(i.tuft.z>=0.){let rim=smoothstep(.72,.94,length(i.tuft.xy));c*=mix(1.,.5,rim);}n=select(-n,n,front);}
  else {if(i.part.x==2.){c=mix(vec3(.94,.88,.70),vec3(.91,.72,.78),i.state.y)*i.part.w;}
  else if(i.part.x>.5){

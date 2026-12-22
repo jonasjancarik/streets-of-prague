@@ -2,8 +2,8 @@ use anyhow::Result;
 #[test]
 fn canonical_source_tree_shapes_images_and_shader() -> Result<()> {
     let bank = sop_world::models::standing_trees::PreparedTrees::prepare()?;
-    assert_eq!(bank.vertices().len(), 13340);
-    assert_eq!(bank.indices().len(), 26418);
+    assert_eq!(bank.vertices().len(), 13481);
+    assert_eq!(bank.indices().len(), 26751);
     assert_eq!(bank.parts().len(), 10);
     assert!(bank.retained_bytes() < 1600 * 1024);
     let pixels = sop_render::standing_trees::assets::Prepared::decode()?;

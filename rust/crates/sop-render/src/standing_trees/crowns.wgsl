@@ -14,7 +14,7 @@ fn own_bough(place:vec2<f32>,b:f32,anchor:vec3<f32>)->Bough{
  let gone=step(1.5,b)*step(h.w,.06+.07*step(side,-.3));
  return Bough(vec3((anchor.x*c-anchor.z*s)*reach,anchor.y+(h.z-.5)*.24,(anchor.x*s+anchor.z*c)*reach),mix(.80,1.18,h.z)*(1.-gone),vec2(c,s));
 }
-fn leaf_card(i:Out)->bool{return i.part.x<.5&&(i.part.y< -3.5||(i.kind>=4u&&i.part.y< -.5&&i.part.y> -1.5));}
+fn leaf_card(i:Out)->bool{return i.part.x<.5&&i.part.y> -4.5&&(i.part.y< -3.5||(i.kind>=4u&&i.part.y< -.5&&i.part.y> -1.5));}
 fn leaf_picture(cell:u32,uv:vec2<f32>)->vec4<f32>{return textureSample(sprays,leaf_sampler,(vec2(f32(cell%4u),f32(cell/4u))+clamp(uv,vec2(.004),vec2(.996)))*vec2(.25,.5));}
 /// Leaves stay as dense in the distance as they are close by: the average of a small
 /// picture falls under the cut-off, so the cut-off's side gets help level by level.

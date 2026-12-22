@@ -12,6 +12,7 @@ A leaf card is four vertices, 27 numbers each, as `Vertex` in
 rust/crates/sop-world/src/models/standing_trees.rs. On cards
   part   x 0 leaves, 1 wood; y -4 a crown of boughs (kinds 0, 1, 6, 7), -1 the street tree's
          leaves (4, 5); z the card's own random number; w how much light reaches it
+  (part.y -5 marks a young tree's stakes, in metres: z 0 wood, 1 strap)
   tuft   x the bough's number (or -1), y the picture: 0 single leaves near by, 1 a whole
          branch; z -2, which older shader code takes as "not a tuft"
   anchor the bough's middle, or the twig a street tree's card hangs from
@@ -153,12 +154,62 @@ def bough_crown(seed, layout, spread=1.):
     return wood, first, more, fine
 
 
+def stakes(mesh):
+    """Three peeled stakes round a young tree, rails between their heads and a strap from
+    each to the trunk, as Prague's gardeners leave them for the first years. In metres from
+    the foot of the trunk; the shader folds them away on older trees. part.x stays under a
+    half, so that a car hits the trunk only."""
+    r = np.random.default_rng(5)
+
+    def pole(a, b, wa, wb, sides, kind, cap=False):
+        a, b = np.asarray(a, "f8"), np.asarray(b, "f8")
+        d = unit(b - a)
+        e = unit(np.cross(d, [.2, .1, 1.]))
+        f = np.cross(d, e)
+        shift, rows, tris = r.random(), [], []
+        row = lambda p, n, u, v: [*p, *n, 1, 1, 1, -1, 0, -2, *e, *d, u, v, .4, -5, kind, 1, 0, 0, 0]
+        for end, w, v in ((a, wa, 0), (b, wb, np.linalg.norm(b - a))):
+            for j in range(sides + 1):
+                q = j / sides * 2 * np.pi
+                n = e * np.cos(q) + f * np.sin(q)
+                rows.append(row(end + n * w, n, shift + j / sides * .22, v * .55))
+        for j in range(sides): tris += [(j, j + 1, j + sides + 2), (j, j + sides + 2, j + sides + 1)]
+        if cap:
+            m = len(rows)
+            rows += [row(b + (e * np.cos(j / sides * 2 * np.pi) + f * np.sin(j / sides * 2 * np.pi)) * wb, d, .5, .5) for j in range(sides)]
+            tris += [(m, m + j, m + j + 1) for j in range(1, sides - 1)]
+        mesh.add(rows, tris)
+
+    heads = []
+    for k in range(3):
+        q = .4 + k * 2 * np.pi / 3
+        out = np.array([np.cos(q), 0, np.sin(q)])
+        head = out * r.uniform(.36, .39) + UP * r.uniform(1.86, 1.98)
+        pole(out * .42 - UP * .10, head, .036, .033, 7, 0, True)
+        heads.append((out, head - UP * r.uniform(.09, .14)))
+    for k in range(3):
+        (o1, a), (o2, b) = heads[k], heads[(k + 1) % 3]
+        way = unit(b - a)
+        pole(a + (o1 + o2) * .03 - way * .07, b + (o1 + o2) * .03 + way * .07, .022, .022, 5, 0)
+    for out, head in heads:
+        # A webbing strap round the stake and the trunk, slack in the middle.
+        a, b = head - UP * .16 + out * .035, UP * (head[1] - .20) - out * .055
+        side = np.array([-out[2], 0, out[0]])
+        for s_ in (-1, 1):
+            rows = []
+            for t in (0, .5, 1):
+                p = a + (b - a) * t + side * s_ * .040 - UP * .02 * (t == .5)
+                rows += [[*(p + UP * y), *(side * s_), 1, 1, 1, -1, 0, -2, *out, *UP, t, y, .4, -5, 1, 1, 0, 0, 0] for y in (-.022, .022)]
+            mesh.add(rows, ((0, 1, 2), (1, 3, 2), (2, 3, 4), (3, 5, 4)))
+
+
 def street_leaves(old, mesh, v, tris, seed, sprays):
     """The tree you stand under: a whole branch of small leaves in place of every old spray,
     and single-leaf sprays among them, so that no leaf is larger than life."""
     r = np.random.default_rng(seed)
     wood = tris[v[tris[:, 0], 20] > .5]
     mesh.keep(v, wood)
+    if old["kind"] == 4: stakes(mesh)
     cards = tris[v[tris[:, 0], 20] < .5].reshape(-1, 6)
     for k, c in enumerate(cards):
         q = v[[c[0], c[1], c[2], c[5]]].astype("f8")
@@ -190,7 +241,8 @@ def write(name, magic, meta, meshes):
     vb, ib, parts, nv, ni = [], [], [], 0, 0
     for keys, mesh, simple in meshes:
         v, i = np.asarray(mesh.v, "<f4"), np.asarray(mesh.i, "<u4").ravel()
-        lo, hi = v[:, :3].min(0), v[:, :3].max(0)
+        own = v[v[:, 21] > -4.5, :3]  # the stakes are in metres
+        lo, hi = own.min(0), own.max(0)
         if keys["kind"] in (0, 1, 6, 7):
             lo, hi = lo * ROOM[0] - ROOM[1], hi * ROOM[0] + ROOM[1]
         parts.append(dict(**keys, first=ni, count=len(i), vertices=len(v), simple=None if simple is None else [ni, simple * 3], bounds=[lo.tolist(), hi.tolist()]))
