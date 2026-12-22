@@ -402,7 +402,7 @@ impl Work {
             // Only a live, uninstalled recipe is worth comparing. Do this
             // while both owners are paid and the worker has their geometry.
             #[cfg(feature = "rapier-physics")]
-            let checked = if self.check_recipe && !self.key.scene
+            let checked = if self.check_recipe
                 && let Some(old) = self.key.physical.as_ref().and_then(Weak::upgrade)
                 && let Ok(Some(new)) = &tile.physics
             {
@@ -1422,7 +1422,7 @@ impl Streaming {
         let cancel = Arc::new(AtomicBool::new(false));
         let work = Work {
             #[cfg(feature = "rapier-physics")]
-            check_recipe: !scene && key.physical.is_some() && physics.has_recipe(old),
+            check_recipe: key.physical.is_some() && physics.has_recipe(old),
             water: self.water.reserve_replacement(&self.cache, old),
             ground_work:physics.source_ground_work_profile(),
             neighbors:pins,
