@@ -90,7 +90,7 @@ impl PreparedNearTraffic {
             self.older(old, &mut data)?;
         }
         ensure!(data.is_empty(), "car kit leftovers");
-        // The ten fitted shells and the sedan and coupe base pages take 23,672,200 bytes
+        // The ten fitted shells and the sedan and coupe base pages take 24,024,520 bytes
         // (street.rs); the kit adds SIZE less its headers, the two older shells 3.1 MB.
         ensure!(
             self.retained_bytes() <= 30 * 1024 * 1024,
