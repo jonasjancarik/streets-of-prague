@@ -293,8 +293,9 @@ impl Ready {
         pass: &mut wgpu::RenderPass<'_>,
         stats: &mut DrawStats,
         shadow: bool,
+        matrix: &[[f32; 4]; 4],
     ) {
-        self.draw_festive(pass,stats,shadow);
+        self.draw_festive(pass, stats, shadow, matrix);
         let Some(bank) = &self.terraces else { return };
         let u = bank.upload.lock().unwrap();
         if u.dirty || u.rows.is_empty() {

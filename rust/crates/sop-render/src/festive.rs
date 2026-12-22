@@ -12,12 +12,59 @@ mod park;
 pub use lights::Anchor;
 const MAX: usize = 279;
 const POSES:usize=MAX+lights::BULBS;
-pub const CPU: usize = park::CPU + lights::CPU + GEOMETRY_BYTES + 40 * 1024 * 1024;
+pub const CPU: usize = park::CPU + lights::CPU + GEOMETRY_BYTES + 40 * 1024 * 1024
+    + (2 * GROUPS + 1) * size_of::<Extent>() + MAX * 4;
 pub const GPU: usize = park::GPU + GEOMETRY_BYTES + 26 * 1024 * 1024 + POSES * 80 + 12 * 44 + 16;
 pub type Locations = [[Option<[f32; 3]>; 13]; 4];
+// Each site has a tree and up to twelve huts. Preserve the material
+// order and original first instances when an anchor is outside the pass.
+const GROUPS: usize = 4 * 13;
+const CROWN: usize = GROUPS;
+#[derive(Clone, Copy)]
+struct Extent([[f32; 3]; 2]);
+impl Extent {
+    const EMPTY: Self = Self([[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]]);
+
+    fn include(&mut self, p: [f32; 3]) {
+        for (i, x) in p.into_iter().enumerate() {
+            self.0[0][i] = self.0[0][i].min(x);
+            self.0[1][i] = self.0[1][i].max(x);
+        }
+    }
+
+    fn translated(mut self, offset: [f32; 3]) -> Self {
+        for row in &mut self.0 {
+            for (p, x) in row.iter_mut().zip(offset) { *p += x; }
+        }
+        self
+    }
+
+    fn visible(self, matrix: glam::Mat4) -> bool {
+        let [lo, hi] = self.0;
+        // Include the complete 55 mm crown bulbs plus rounding margin.
+        lo[0] <= hi[0] && sop_world::chunks::bounds_visible(
+            [lo.map(|x| x - 0.125), hi.map(|x| x + 0.125)], matrix,
+        )
+    }
+}
+
+fn local_bounds(catalogue: &Catalogue, data: &[u8]) -> [Extent; GROUPS] {
+    let mut groups = [Extent::EMPTY; GROUPS];
+    for &[site, anchor, _, first, count] in &catalogue.ranges {
+        let extent = &mut groups[(site * 13 + anchor) as usize];
+        for v in data[first as usize * 44..][..count as usize * 44].chunks_exact(44) {
+            extent.include(std::array::from_fn(|i| {
+                f32::from_le_bytes(v[i * 4..i * 4 + 4].try_into().unwrap())
+            }));
+        }
+    }
+    groups
+}
+
 pub struct Assets {
     catalogue: Catalogue,
     data: Vec<u8>,
+    bounds: [Extent; GROUPS],
     images: Vec<image::RgbaImage>,
 }
 pub fn load() -> Result<Assets> {
@@ -56,6 +103,7 @@ pub fn load() -> Result<Assets> {
         images.push(rgba);
     }
     Ok(Assets {
+        bounds: local_bounds(&catalogue, &data),
         catalogue,
         data,
         images,
@@ -74,13 +122,15 @@ pub(super) struct Bank {
     season: wgpu::Buffer,
     materials: Vec<wgpu::BindGroup>,
     catalogue: Catalogue,
+    bounds: [Extent; GROUPS],
     upload: Mutex<Upload>,
 }
 struct Upload {
     beds:park::Beds,
     lights:lights::Lights,
     instances: Vec<Instance>,
-    draws: Vec<[u32; 3]>,
+    draws: Vec<[u32; 4]>,
+    bounds: [Extent; GROUPS + 1],
     last: Option<(Locations, f32, f32)>,
     dirty: bool,
     sent_season: Option<[f32; 4]>,
@@ -302,11 +352,13 @@ impl Renderer {
             season,
             materials,
             catalogue: assets.catalogue,
+            bounds: assets.bounds,
             upload: Mutex::new(Upload {
                 beds,
                 lights,
                 instances,
                 draws,
+                bounds: [Extent::EMPTY; GROUPS + 1],
                 last: None,
                 dirty: false,
                 sent_season: None,
@@ -334,6 +386,14 @@ impl Renderer {
         if u.last.as_ref().is_none_or(|(old,_,_)|old!=&at){self.stage_stove_pipes(&at,&bank.catalogue.flues);}
         u.instances.clear();
         u.draws.clear();
+        let mut bounds = bank.bounds;
+        u.lights.include_terrain(&mut bounds);
+        for (index, location) in at.iter().flatten().enumerate() {
+            u.bounds[index] = match *location {
+                Some([x, y, z]) => bounds[index].translated([x, z, -y]),
+                None => Extent::EMPTY,
+            };
+        }
         for kind in 0..=6 {
             if kind == 6 && dark <= 0. {
                 continue;
@@ -354,11 +414,17 @@ impl Renderer {
                     ],
                     colour: [kind as f32, 0., 0., 1.],
                 });
-                u.draws.push([kind, first, n]);
+                u.draws.push([kind, first, n, site * 13 + anchor]);
             }
         }
         let Upload{lights,instances,..}=&mut *u;
         lights.append(instances,&at,dark);
+        let mut crown = Extent::EMPTY;
+        for bulb in &u.instances[u.draws.len()..] {
+            let [x, y, z, _] = bulb.matrix[3];
+            crown.include([x, y, z]);
+        }
+        u.bounds[CROWN] = crown;
         u.dirty = true;
         u.last = Some((at, dark, snow));
         Ok(())
@@ -398,11 +464,17 @@ impl Ready {
         pass: &mut wgpu::RenderPass<'_>,
         stats: &mut DrawStats,
         shadow: bool,
+        matrix: &[[f32; 4]; 4],
     ) {
         if !shadow{self.draw_park_beds(pass,stats);}
         let Some(b) = &self.festive else { return };
         let u = b.upload.lock().unwrap();
         if u.dirty || u.instances.is_empty() {
+            return;
+        }
+        let clip = glam::Mat4::from_cols_array_2d(matrix);
+        let visible: [bool; GROUPS + 1] = std::array::from_fn(|i| u.bounds[i].visible(clip));
+        if !visible[..GROUPS].contains(&true) && (shadow || !visible[CROWN]) {
             return;
         }
         pass.set_bind_group(1, &b.poses, &[]);
@@ -411,10 +483,11 @@ impl Ready {
             pass.set_vertex_buffer(1, b.buffer.slice(..));
         }
         let mut prev = None;
-        for (i, &[kind, start, n]) in u.draws.iter().enumerate() {
+        for (i, &[kind, start, n, anchor]) in u.draws.iter().enumerate() {
             if shadow && kind >= 5 {
                 break;
             }
+            if !visible[anchor as usize] { continue; }
             if prev != Some(kind) {
                 pass.set_pipeline(if shadow {
                     &b.shadow
@@ -437,7 +510,7 @@ impl Ready {
             stats.actor_draws += 1;
             stats.triangles += u64::from(n / 3);
         }
-        if !shadow && u.instances.len()>u.draws.len() {
+        if !shadow && visible[CROWN] && u.instances.len()>u.draws.len() {
             pass.set_pipeline(&b.lit);
             pass.set_bind_group(2,&b.materials[0],&[]);
             pass.set_vertex_buffer(0,b.bulb.slice(..));
@@ -462,6 +535,28 @@ mod tests {
         assert!(!super::same_layout(Some(&old), &at, 0.2, true));
         at[2][0] = None;
         assert!(!super::same_layout(Some(&old), &at, 0.2, false));
+    }
+    #[test]
+    fn actual_market_extents_cover_every_anchor_and_use_the_active_pass() {
+        let (catalogue, data) = sop_world::festive::geometry().unwrap();
+        let groups = super::local_bounds(&catalogue, &data);
+        for &[site, anchor, _, first, count] in &catalogue.ranges {
+            let [lo, hi] = groups[(site * 13 + anchor) as usize].0;
+            for row in data[first as usize * 44..][..count as usize * 44].chunks_exact(44) {
+                for i in 0..3 {
+                    let x = f32::from_le_bytes(row[i * 4..i * 4 + 4].try_into().unwrap());
+                    assert!(lo[i] <= x && x <= hi[i]);
+                }
+            }
+        }
+        let eye = glam::Mat4::IDENTITY;
+        assert!(!super::Extent::EMPTY.visible(eye));
+        let mut bound = super::Extent::EMPTY;
+        bound.include([1.03, 0., 0.5]);
+        assert!(bound.visible(eye));
+        let other = bound.translated([10., 0., 0.]);
+        assert!(!other.visible(eye));
+        assert!(other.visible(glam::Mat4::from_translation(glam::vec3(-10., 0., 0.))));
     }
     #[test]
     fn validate_markets() {

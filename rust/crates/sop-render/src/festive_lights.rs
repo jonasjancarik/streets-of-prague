@@ -142,6 +142,15 @@ impl Lights {
         self.tickets = tickets;
         Ok(true)
     }
+    // The pools follow sampled ground. Include the current elevations
+    // as well as the static mesh before computing either pass's bounds.
+    pub(super) fn include_terrain(&self, groups: &mut [super::Extent; super::GROUPS]) {
+        for patch in &self.patches {
+            for v in &patch.vertices {
+                groups[patch.site * 13].include([v[0], v[1], v[2]]);
+            }
+        }
+    }
     pub fn flush(&mut self, queue: &wgpu::Queue, mesh: &wgpu::Buffer) -> (u64, u64) {
         let mut bytes = 0;
         let mut writes = 0;
