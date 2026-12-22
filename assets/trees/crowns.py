@@ -1,0 +1,222 @@
+"""Build the native game's broadleaf crowns: boughs with gaps between them, dressed with
+the leaf pictures of leaves.py. Needs numpy only.
+
+usage: uv run --with numpy python assets/trees/crowns.py
+
+It reads the older banks (rust/assets/standing-trees-v2, standing-tree-wood-v2), keeps their
+trunks, branches, shrubs and conifers as they are (the wood is what cars hit), and writes
+standing-trees-v3 and standing-tree-wood-v3 with new leaves. All in the crown's own frame:
+its middle at the origin, its radius 1, y up.
+
+A leaf card is four vertices, 27 numbers each, as `Vertex` in
+rust/crates/sop-world/src/models/standing_trees.rs. On cards
+  part   x 0 leaves, 1 wood; y -4 a crown of boughs (kinds 0, 1, 6, 7), -1 the street tree's
+         leaves (4, 5); z the card's own random number; w how much light reaches it
+  tuft   x the bough's number (or -1), y the picture: 0 single leaves near by, 1 a whole
+         branch; z -2, which older shader code takes as "not a tuft"
+  anchor the bough's middle, or the twig a street tree's card hangs from
+The shader turns, lifts, grows or drops each bough by the tree's own seed.
+"""
+import gzip, hashlib, json, struct
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+BANK = HERE.parent.parent / "rust/assets"
+UP = np.array([0., 1, 0])
+unit = lambda v: v / max(np.linalg.norm(v), 1e-9)
+# How far the shader may move a bough or lean the crown: bounds are widened by it.
+ROOM = 1.30, .16
+
+
+def load(name):
+    raw = gzip.decompress((BANK / name).read_bytes())
+    n = lambda at: struct.unpack_from("<I", raw, at)[0]
+    head = 64 + n(12)
+    meta = json.loads(raw[64:head])
+    v = np.frombuffer(raw, "<f4", meta["vertices"] * 27, head).reshape(-1, 27)
+    i = np.frombuffer(raw, "<u4", meta["indices"], head + meta["vertices"] * 108)
+    parts = []
+    for p in meta["parts"]:
+        take = lambda r: i[r[0]:r[0] + r[1]].reshape(-1, 3)
+        parts.append((p, take((p["first"], p["count"]))))
+    return raw[:8], meta, v, parts
+
+
+class Mesh:
+    def __init__(self):
+        self.v, self.i = [], []
+
+    def add(self, rows, tris):
+        n = len(self.v)
+        self.v += [np.asarray(r, "f8") for r in rows]
+        self.i += [[a + n for a in t] for t in tris]
+
+    def keep(self, v, tris):
+        """Triangles of an older mesh, unchanged."""
+        used, back = np.unique(tris, return_inverse=True)
+        self.add(v[used], back.reshape(-1, 3))
+
+    def card(self, root, grown, across, size, width, picture, light, normal, own, bough=-1, anchor=None, layer=-4, tone=1., foot=0., flip=False, bend=0.):
+        """light and normal are functions of a corner's place."""
+        face = unit(np.cross(across, grown))
+        if face @ normal(root + grown * size * .5) < 0: across, face = -across, -face
+        rows = []
+        for cx, cy in ((-1, 0), (1, 0), (1, 1), (-1, 1)):
+            p = root + grown * (cy - foot) * size + across * cx * width / 2 + face * bend * size * cx * (cy - .5)
+            u = (cx > 0) != flip
+            rows.append([*p, *unit(normal(p)), tone, tone, tone, bough, picture, -2, *(across * (-1 if flip else 1)), *grown, float(u), cy, 0, layer, own, light(p), *(root if anchor is None else anchor)])
+        self.add(rows, ((0, 1, 2), (0, 2, 3)))
+
+
+def bough_crown(seed, layout):
+    """The crown seen from above and from afar. Returns its meshes: wood and the first
+    leaves, further leaves, and the single-leaf sprays that dress it from above."""
+    r = np.random.default_rng(seed)
+    boughs = []
+    for count, out, high, size in layout:
+        turn = r.uniform(0, 7)
+        for k in range(count):
+            a = turn + (k + r.uniform(-.28, .28)) / count * 2 * np.pi
+            d = out * r.uniform(.84, 1.14)
+            boughs.append((np.array([np.cos(a) * d, high + r.uniform(-.08, .08), np.sin(a) * d]), size * r.uniform(.82, 1.18)))
+    wood, first, more, fine = Mesh(), Mesh(), Mesh(), Mesh()
+    for b, (at, size) in enumerate(boughs):
+        out = np.array([at[0], 0, at[2]])
+        axis = unit(UP + 1.1 * out + r.normal(0, .12, 3))  # the way this bough faces
+        e = unit(np.cross(axis, [.3, .1, 1.]))
+        f = np.cross(axis, e)
+        swell = np.array([1, .80, 1])
+        on = lambda th, ph, k=1.: at + swell * size * k * (axis * np.cos(th) + (e * np.cos(ph) + f * np.sin(ph)) * np.sin(th))
+        deep = np.clip(.45 + .55 * (np.hypot(at[0], at[2]) + max(at[1], 0) * 1.5), 0, 1)
+
+        def light(p):
+            """Bright on the bough's crest, dark where it meets its neighbours."""
+            crest = (p - at) @ axis / size
+            buried = min([1.] + [np.linalg.norm((p - q) / swell) / s for j, (q, s) in enumerate(boughs) if j != b and q[1] > at[1] - .1])
+            return float(np.clip((.52 + .50 * crest) * deep * (.45 + .55 * np.clip(buried, .2, 1)) + .10, .12, 1.05))
+
+        normal = lambda p: .72 * unit((p - at) / swell) + .38 * unit(p + [0, .45, 0]) + .10 * UP
+        tone = r.uniform(.88, 1.12)
+        for ring, (th, n, mesh) in enumerate(((.22, 2, first), (.92, 4, first), (1.45, 3, first), (.62, 3, more), (1.75, 3, more))):
+            t0 = r.uniform(0, 7)
+            for k in range(n):
+                ph = t0 + (k + r.uniform(-.25, .25)) / n * 2 * np.pi
+                th_ = th + r.uniform(-.16, .16)
+                half = r.uniform(.50, .66)
+                k_ = r.uniform(.88, 1.10)
+                a, c = on(th_ - half, ph, k_ * .92), on(th_ + half, ph + r.uniform(-.4, .4), k_ * 1.10)
+                grown = unit(c - a)
+                out_n = unit((on(th_, ph) - at))
+                across = unit(np.cross(out_n, grown) + r.normal(0, .22, 3))
+                across = unit(across - grown * (across @ grown))
+                length = np.linalg.norm(c - a)
+                mesh.card(a, grown, across, length, length * r.uniform(.92, 1.15), 1, light, normal, r.random(), b, at, tone=tone * r.uniform(.92, 1.08), flip=r.random() < .5, bend=r.uniform(-.14, .14))
+        # Single-leaf sprays that break the outline and catch the light, for the overhead view.
+        for k in range(4):
+            th_, ph = r.uniform(.5, 1.5), r.uniform(0, 7)
+            root = on(th_, ph, .92)
+            grown = unit(root - at + .5 * unit(out + 1e-6) + r.normal(0, .3, 3) + [0, .05, 0])
+            across = unit(np.cross(UP + r.normal(0, .3, 3), grown))
+            s = r.uniform(.17, .25)
+            fine.card(root, grown, across, s, s, 0, lambda p: light(p) * 1.06, normal, r.random(), b, at, tone=tone, flip=r.random() < .5)
+        # A limb from the leader to the bough, seen through the gaps and in winter.
+        base = np.array([0, min(at[1] - .25, -.12) - .2, 0])
+        side = unit(np.cross(at - base, UP + [.01, 0, .02]))
+        rim = [np.cos(q) * side + np.sin(q) * unit(np.cross(at - base, side)) for q in (0, 2.09, 4.19)]
+        rows = []
+        for end, w, z in ((base, .026, 0), (at, .010, 1)):
+            for j, n in enumerate(rim): rows.append([*(end + n * w), *n, 1, 1, 1, b, 0, -2, *side, *unit(at - base), j / 3, z * 2., 1, -4, z, .4, *at])
+        wood.add(rows, [t for j in range(3) for t in ((j, (j + 1) % 3, j + 3), ((j + 1) % 3, (j + 1) % 3 + 3, j + 3))])
+    return wood, first, more, fine
+
+
+def street_leaves(old, mesh, v, tris, seed, sprays):
+    """The tree you stand under: a whole branch of small leaves in place of every old spray,
+    and single-leaf sprays among them, so that no leaf is larger than life."""
+    r = np.random.default_rng(seed)
+    wood = tris[v[tris[:, 0], 20] > .5]
+    mesh.keep(v, wood)
+    cards = tris[v[tris[:, 0], 20] < .5].reshape(-1, 6)
+    for k, c in enumerate(cards):
+        q = v[[c[0], c[1], c[2], c[5]]].astype("f8")
+        root = q[0, 24:27]
+        low, high = q[:2, :3].mean(0), q[2:, :3].mean(0)
+        grown, size = unit(high - low), np.linalg.norm(high - low)
+        across = unit(q[1, :3] - q[0, :3])
+        deep = q[0, 23]
+        normal = lambda p: unit(np.array([p[0], (p[1] + .35) * .55, p[2]])) * .9 + .35 * unit(p - root) + .15 * UP
+        reach = lambda p: float(np.clip(deep * (.62 + .42 * np.linalg.norm(p - root) / size), .15, 1.05))
+        tone = r.uniform(.88, 1.12)
+        mesh.card(root, grown, across, size * 1.06, size * r.uniform(.98, 1.2), 1, reach, normal, q[0, 22], -1, root, -1, tone, .06, r.random() < .5, r.uniform(-.2, .2))
+        for _ in range(sprays if deep > .5 else 0):
+            at = root + grown * size * r.uniform(.35, .9) + across * size * r.uniform(-.38, .38)
+            way = unit(grown * .7 + unit(at) * .8 + r.normal(0, .35, 3) - UP * .22)
+            wide = unit(np.cross(way, r.normal(0, 1, 3)))
+            s = r.uniform(.17, .25)
+            mesh.card(at, way, wide, s, s, 0, lambda p: min(deep * 1.05, 1.05), normal, r.random(), -1, root, -1, tone * r.uniform(.94, 1.06), .05, r.random() < .5, r.uniform(-.2, .2))
+
+
+def write(name, magic, meta, meshes):
+    vb, ib, parts, nv, ni = [], [], [], 0, 0
+    for keys, mesh, simple in meshes:
+        v, i = np.asarray(mesh.v, "<f4"), np.asarray(mesh.i, "<u4").ravel()
+        lo, hi = v[:, :3].min(0), v[:, :3].max(0)
+        if keys["kind"] in (0, 1, 6, 7):
+            lo, hi = lo * ROOM[0] - ROOM[1], hi * ROOM[0] + ROOM[1]
+        parts.append(dict(**keys, first=ni, count=len(i), vertices=len(v), simple=None if simple is None else [ni, simple * 3], bounds=[lo.tolist(), hi.tolist()]))
+        vb.append(v.tobytes()); ib.append((i + nv).astype("<u4").tobytes())
+        nv += len(v); ni += len(i)
+    assert np.isfinite(np.frombuffer(b"".join(vb), "<f4")).all()
+    meta = dict(format=meta["format"], three=meta["three"], sources=meta["sources"], generator="assets/trees/crowns.py", vertex_stride=108, vertices=nv, indices=ni, parts=parts)
+    text = json.dumps(meta, separators=(",", ":")).encode()
+    payload = b"".join(vb + ib)
+    head = bytearray(64)
+    head[:8] = magic
+    struct.pack_into("<IIII", head, 8, 1, len(text), nv, ni)
+    head[32:] = hashlib.sha256(text + payload).digest()
+    raw = bytes(head) + text + payload
+    out = bytearray(gzip.compress(raw, 9, mtime=0))
+    (BANK / f"{name}.bin.gz").write_bytes(out)
+    (BANK / f"{name}.json").write_text(json.dumps(dict(meta, raw_bytes=len(raw), raw_sha256=hashlib.sha256(raw).hexdigest(), encoded_bytes=len(out)), indent=2) + "\n", newline="\n")
+    print(name, "raw", len(raw), "json", len(text), "encoded", len(out), "vertices", nv, "indices", ni, "gpu", len(payload), hashlib.sha256(raw).hexdigest())
+    for p in parts: print("  kind", p["kind"], p.get("detail", ""), p["count"] // 3, "triangles", p["simple"] and p["simple"][1] // 3)
+
+
+def main():
+    magic, meta, v, parts = load("standing-trees-v2.bin.gz")
+    # (boughs in the layer, distance from the trunk, height, size), from the top down
+    small = [(1, .10, .30, .34), (4, .44, .13, .33), (6, .74, -.14, .29), (3, .50, -.38, .28)]
+    large = [(2, .16, .36, .26), (5, .42, .22, .27), (8, .70, .02, .25), (7, .90, -.22, .21), (4, .55, -.40, .24)]
+    crowns = bough_crown(71, small), bough_crown(72, large)
+    meshes = []
+    for p, tris in parts:
+        kind, mesh, simple = p["kind"], Mesh(), None
+        if kind < 2:
+            trunk = tris[v[tris[:, 0], 11] < -1.5]
+            wood, first, more, _ = crowns[kind]
+            mesh.keep(v, trunk)
+            for m in (wood, first): mesh.add(m.v, m.i)
+            simple = len(mesh.i)
+            mesh.add(more.v, more.i)
+        elif kind in (4, 5): street_leaves(p, mesh, v, tris, 90 + kind, 1)
+        elif kind in (6, 7):
+            fine = crowns[kind - 6][3]
+            mesh.add(fine.v, fine.i)
+        else:
+            mesh.keep(v, tris)
+            simple = p["simple"] and p["simple"][1] // 3
+        meshes.append((dict(kind=kind), mesh, simple))
+    write("standing-trees-v3", magic, meta, meshes)
+    magic, meta, v, parts = load("standing-tree-wood-v2.bin.gz")
+    meshes = []
+    for p, tris in parts:
+        mesh = Mesh()
+        street_leaves(p, mesh, v, tris, 90 + p["kind"], int(p["detail"] > .6))
+        meshes.append((dict(detail=p["detail"], kind=p["kind"]), mesh, None))
+    write("standing-tree-wood-v3", magic, meta, meshes)
+
+
+if __name__ == "__main__":
+    main()

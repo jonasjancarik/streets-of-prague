@@ -29,9 +29,9 @@ pub fn shader() -> Result<String> {
     let prefix_at = s
         .find("struct Camera")
         .context("standing shared light prefix")?;
-    let actual=fine_leaves::shader(include_str!("../../../shaders/standing_trees.wgsl"))?;
+    let actual=fine_leaves::shader(concat!(include_str!("../../../shaders/standing_trees.wgsl"),"\n",include_str!("standing_trees/crowns.wgsl")))?;
     let at=actual.find("@fragment fn fs_tree(").context("actual Source tree fragment")?;let end=actual[at..].find(" c*=1.-frame.weather.y").context("actual Source leaf alpha closure")?+at;
-    let alpha=actual[at..end].replace("||i.part.y< -1.5","").replace("@fragment fn fs_tree(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>","@fragment fn fs_tree_shadow(i:Out,@builtin(front_facing) front:bool)").replace("if(frame.cut.w>0.&&i.world.y>frame.cut.y&&distance(i.world.xz,frame.cut.xz)<frame.cut.w){discard;}","");
+    let alpha=actual[at..end].replace("||i.part.y< -1.5","").replace("*card_facing(i)","").replace("@fragment fn fs_tree(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>","@fragment fn fs_tree_shadow(i:Out,@builtin(front_facing) front:bool)").replace("if(frame.cut.w>0.&&i.world.y>frame.cut.y&&distance(i.world.xz,frame.cut.xz)<frame.cut.w){discard;}","");
     Ok(format!(
         "{}\n{}\n{alpha}}}",
         &s[..prefix_at],
