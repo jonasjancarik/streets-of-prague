@@ -10,7 +10,7 @@ struct Files {
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> Result<Vec<u8>> {
         let data = self.data.join(p);
-        Ok(std::fs::read(if data.exists() { data } else { self.public.join(p) })?)
+        std::fs::read(if data.exists() { data } else { self.public.join(p) }).with_context(|| format!("no file {p}"))
     }
     async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
         if self.data.join(p).exists() || self.public.join(p).exists() { self.read(p).await.map(Some) } else { Ok(None) }
@@ -55,7 +55,7 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
             let f = wall.input[0].facade;
             let style = f[3].floor() as usize;
             let head = format!("{tx}_{ty}/{} style {style} look {} width {:.0} set {}", wall.id, ((f[3].fract() * 32768.) as usize) % 16, f[2] % 1024., geometry::authored(f64::from(f[3])));
-            match ready(prepare_complete(source.clone(), key, &tile.world, &files, &|| false)) {
+            match ready(prepare_complete(source.clone(), key.clone(), &tile.world, &files, &|| false)) {
                 Ok(c) => {
                     let face = c.primary.facade.complete();
                     let ground = tables().f_ground[style] as f32;
@@ -69,6 +69,11 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
                     rows.push((c.peak_bytes, format!("{:.1} MB {:?} {head}: {} vertices, floors {floors:?}, kinds {kinds:?}", c.peak_bytes as f64 / 1048576., c.primary.cut, face.positions().len())));
                 }
                 Err(e) if e.downcast_ref::<SourceNone>().is_some() => {}
+                // The street artwork is generated on each machine and may not be here.
+                Err(e) if format!("{e:#}").contains("no file") => match prepare(source.clone(), key) {
+                    Ok(p) => rows.push((p.peak_bytes, format!("{:.1} MB {:?} {head}, without its signs ({e:#}): {} vertices", p.peak_bytes as f64 / 1048576., p.cut, p.facade.complete().positions().len()))),
+                    Err(e) => rows.push((usize::MAX, format!("FAILED {head}: {e:#}"))),
+                },
                 Err(e) => rows.push((usize::MAX, format!("FAILED {head}: {e:#}"))),
             }
         }
