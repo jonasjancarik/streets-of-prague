@@ -34,16 +34,16 @@ fn grime_spot(p:vec2<f32>,cell:f32,share:f32,small:f32,large:f32,pixel:f32)->f32
 // Dry leaves lying singly: colour, and how much of the pixel they cover.
 fn grime_leaves(c:vec3<f32>,p:vec2<f32>,share:f32,pixel:f32)->vec3<f32>{
  let cell=.1;let q=p/cell;let i=floor(q);let h=grime_hash(i+vec2(71.,13.));
- if(h.x>=share||pixel>.03){return c;}
+ if(h.x>=share||pixel>.1){return c;}
  let more=fract(h*vec3(17.3,29.7,41.9));
  let a=more.x*6.2832;let off=(fract(q)-vec2(.5)-(h.yz-vec2(.5))*.4)*cell;
  let v=vec2(off.x*cos(a)+off.y*sin(a),off.y*cos(a)-off.x*sin(a));
  let long=.022+.014*more.y;let width=long*.55*(1.-v.x*v.x/(long*long))*(1.+.25*sin(v.x*260.));
- let edge=max(pixel*.6,.0015);
- let cover=(1.-smoothstep(width-edge,width+edge,abs(v.y)))*step(abs(v.x),long);
+ let edge=clamp(pixel*.6,.0015,.012);
+ let cover=(1.-smoothstep(width-edge,width+edge,abs(v.y)))*step(abs(v.x),long)*min(1.,.03/pixel);
  var leaf=mix(vec3(.2,.115,.045),vec3(.42,.27,.07),more.z);
  leaf*=1.-.35*(1.-smoothstep(.0008,.0008+edge,abs(v.y)));
- return mix(c,leaf,cover*(1.-smoothstep(.012,.03,pixel)));
+ return mix(c,leaf,cover*(1.-smoothstep(.04,.1,pixel)));
 }
 // Sand, broken glass and gravel dust lying loose.
 fn grime_grit(c:vec3<f32>,p:vec2<f32>,amount:f32,pixel:f32)->vec3<f32>{
