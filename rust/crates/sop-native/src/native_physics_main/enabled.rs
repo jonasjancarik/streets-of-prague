@@ -1720,8 +1720,15 @@ impl State {
             tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, hit=retained.is_some(),
                 pin_bytes, source_bytes, conversion_bytes, tile_bytes=p.cpu_budget_bytes,
                 recipes=self.reusable.iter().flatten().count(), attempts=self.warm_attempts.iter().filter(|g| **g!=0).count(),
-                requested=r.gpu_requested(), target=self.recipe_target,
-                headroom=cache.cpu_headroom(), "collision required");
+                requested=r.gpu_requested(), target_bytes=self.recipe_target,
+                home=self.home==Some(r.ticket.tile), lamp=self.lamp_required.contains(&Some(r.ticket.tile)),
+                step=self.step_required.contains(&Some(r.ticket.tile)), bin=self.bin_support==Some(r.ticket.tile),
+                landmark=self.landmark_required.contains(&Some(r.ticket.tile)), police=self.police_required.contains(&Some(r.ticket.tile)),
+                air=self.air_required.contains(&Some(r.ticket.tile)),
+                actor=?self.scene.as_ref().and_then(|scene|scene.support_vehicles(r.ticket.tile).next()),
+                scene=self.scene.as_ref().is_some_and(|scene|scene.support_demands().any(|d|d.tile==r.ticket.tile)),
+                hatch=self.nearby.as_ref().is_some_and(|n|n.entries().iter().any(|(_,t)|*t==r.ticket.tile)),
+                city_jobs=cache.counts().pending_jobs, headroom=cache.cpu_headroom(), "collision required");
             let pin=if retained.is_some() {
                 None
             } else if let Some(credit)=credit.filter(|c|cache.owns_temporary_cpu(c)&&c.bytes()>=pin_bytes){
