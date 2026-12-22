@@ -488,8 +488,7 @@ class Shell:
         for axle, lap in zip(self.axles, self.LAPS):
             x0, x1 = axle - self.arch - dip, axle + self.arch + dip
             before, after = [q for q in out if q[0] < x0], [q for q in out if q[0] > x1]
-            y0 = before[-1][1]
-            out = before + [(x0, y0), (x0, lap), (x1, lap), (x1, y0)] + after
+            out = before + [(x0, before[-1][1]), (x0, lap), (x1, lap), (x1, after[0][1])] + after
         loop = np.array(out)
         loop = dense(np.concatenate([loop, loop[1:-1][::-1] * (1, -1)]), 0.2)
         xs, zs = zip(*heights)

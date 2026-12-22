@@ -398,7 +398,8 @@ def make():
     roof(body)
     S.underside(body, [(-1.9, .262), (-1.62, .215), (-.90, .176), (.80, .176), (1.5, .196), (1.9, .204)])
     fittings(body, ends)
-    body.box("Seat", (-.444, 0, .352), (2.09, 1.44, .042))
+    body.box("Seat", (-.157, 0, .352), (1.516, 1.44, .042))
+    body.box("Seat", (-1.202, 0, .352), (.574, 1.12, .042))  # narrower between the rear wheels
     body.box("DoorTrim", (-1.40, 0, .860), (.48, 1.36, .030))
     for x in (.655, -1.625):
         body.box("Seat", (x, 0, .600), (.043, 1.40, .50))
