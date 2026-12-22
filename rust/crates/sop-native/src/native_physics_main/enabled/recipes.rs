@@ -73,6 +73,16 @@ fn retention_limit(cache: &Cache<PreparedTile>, target: usize, shared: Option<&T
 
 use crate::streaming::transient_load;
 
+// A hit temporarily leaves the directory for installation. Treat the
+// return like an existing entry in trim_recipes. The simultaneous copy
+// must fit above the hard worker margin and cannot grow the steady loan.
+fn return_paid_hit(
+    cache: &Cache<PreparedTile>, target: usize, unpressured: bool, bytes: usize, refund: usize,
+) -> bool {
+    bytes <= refund && cache.cpu_headroom().saturating_sub(bytes) >= WORKER_BYTES
+        && transient_load(cache, target, unpressured)
+}
+
 // Rank the actual closest edge, even for a partial tile. The player's
 // position only orders optional work. Required support is always authoritative.
 fn distance_squared([x, y]: [f64; 2], [x0, y0, x1, y1]: [f64; 4]) -> f64 {
@@ -134,6 +144,7 @@ impl State {
         replacement_bytes: usize,
     ) {
         self.recipe_target = target;
+        self.recipe_unpressured = allow_lookahead;
         for entry in &mut self.reusable {
             if let Some(old) = entry
                 && (target == 0
@@ -307,7 +318,10 @@ impl State {
             _ => idle,
         };
         let limit = retention_limit(cache, self.recipe_target, shared);
-        if !fits_after_return(cache, limit, bytes, refund) {
+        let fits = fits_after_return(cache, limit, bytes, refund);
+        let returning = !fits && matches!(done._pin, CookPin::Retained { .. })
+            && return_paid_hit(cache, self.recipe_target, self.recipe_unpressured, bytes, refund);
+        if !fits && !returning {
             tracing::debug!(target:"sop_native::residency", ticket=?done.key.ticket,
                 bytes, refund, limit, lane=shared.map_or(0, |p| p.bytes()), cap=cache.cpu_limit(), headroom=cache.cpu_headroom(),
                 reason="retention", "collision discarded");
@@ -322,6 +336,10 @@ impl State {
         let Some(recipe) = cooked.copy_prepared().and_then(|c| c.into_cached(&done.source)) else {
             return;
         };
+        if returning {
+            tracing::debug!(target:"sop_native::residency", ticket=?done.key.ticket,
+                bytes, refund, limit, "collision hit returned during temporary load");
+        }
         self.retain_recipe(Reusable {
             ticket: done.key.ticket,
             cooked: recipe,
@@ -552,7 +570,11 @@ fn collision_cook_tolerates_only_transient_soft_pressure_from_a_live_load() {
     }]).unwrap();
     let load = cache.reserve_temporary_cpu(cap - 4598 * MIB).unwrap();
     assert!(!transient_load(&cache, target, true));
+    assert!(!return_paid_hit(&cache, target, true, 28 * MIB, 28 * MIB));
     let ticket = cache.requests()[0];
+    assert!(return_paid_hit(&cache, target, true, 28 * MIB, 28 * MIB));
+    assert!(!return_paid_hit(&cache, target, true, 28 * MIB + 1, 28 * MIB));
+    assert!(!return_paid_hit(&cache, target, false, 28 * MIB, 28 * MIB));
     assert!(transient_load(&cache, target, true));
     assert!(!fits(&cache, target, 0));
     assert!(!fits_after_return(&cache, retention_limit(&cache, target, None), 1, 0));
@@ -565,6 +587,10 @@ fn collision_cook_tolerates_only_transient_soft_pressure_from_a_live_load() {
     assert!(transient_load(&cache, target, true));
     assert!(!fits(&cache, target, 0));
     drop(extra);
+    let overlap = cache.reserve_temporary_cpu(cache.cpu_headroom() - WORKER_BYTES).unwrap();
+    assert!(transient_load(&cache, cap - WORKER_BYTES, true));
+    assert!(!return_paid_hit(&cache, cap - WORKER_BYTES, true, 1, 1));
+    drop(overlap);
     let other = cache.reserve_temporary_cpu(cache.cpu_headroom() - WORKER_BYTES + 1).unwrap();
     assert!(!transient_load(&cache, cap - WORKER_BYTES, true));
     drop(other);
