@@ -7095,12 +7095,12 @@ impl App {
             "vulkan" => descriptor.backends = wgpu::Backends::VULKAN,
             _ => {}
         }
-        // FIFO still paces Present at the configured queue depth. On DX12
-        // the additional pre-acquire wait stalled every other frame on
-        // Lidická. Keep the waitable path available for driver comparisons.
+        // Native FIFO overlaps the DXGI frame-latency wait with the
+        // next redraw on its acquisition thread. Keep the explicit
+        // driver comparison opt-out and the other presentation modes.
         let dx_wait = immediate || mailbox || matches!(
             wgpu::Dx12UseFrameLatencyWaitableObject::from_env(),
-            Some(wgpu::Dx12UseFrameLatencyWaitableObject::Wait)
+            None | Some(wgpu::Dx12UseFrameLatencyWaitableObject::Wait)
         );
         if !dx_wait {
             descriptor.backend_options.dx12.latency_waitable_object =
