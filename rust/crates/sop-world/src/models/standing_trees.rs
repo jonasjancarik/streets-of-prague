@@ -8,7 +8,7 @@ const ENCODED: &[u8] = include_bytes!("../../../../assets/standing-trees-v3.bin.
 pub const RAW_BYTES: usize = 1621094;
 /// Vertices and indices, as uploaded.
 pub const GPU_BYTES: usize = 1618392;
-const HASH: &str = "3a67a81af3fce30c2ff5dde8356f4315c4eb979d3d31844f9b96a20c8181ace4";
+const HASH: &str = "6720fed729d342a75ff529d3386e55954c40d03e8e6561cbf409ab45d0c4ab97";
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {

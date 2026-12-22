@@ -243,10 +243,10 @@ def collars(mesh, v, tris):
         e = unit(np.cross(d, UP + [.01, 0, .02])); f = np.cross(e, d)  # f is the limb's upper side
         length = np.linalg.norm(b - a)
         rows, n = [], 7
-        for s, k in ((-4.5 * r0, .20), (-.4 * r0, 1.10), (max(out, r0) + r0 * .3, 1.30), (min(max(out, r0) + r0 * 3.6, length * .95), .97)):
+        for s, k in ((-4.5 * r0, .22), (-.4 * r0, 1.10), (max(out, r0) + r0 * .3, 1.30), (min(max(out, r0) + r0 * 3.6, length * .95), .97)):
             radius = (r0 + (r1 - r0) * np.clip(s / length, 0, 1)) * k
             # It starts as a rib that rises out of the trunk, so the limb's own cut end is covered.
-            at = a + d * s if s > -r0 else np.array([middle[0], a[1] + s * 1.3, middle[2]])
+            at = a + d * s if s > -r0 else a + unit(d + 1.6 * UP) * s
             for j in range(n + 1):
                 t = j / n * 2 * np.pi
                 m = e * np.cos(t) + f * np.sin(t)
