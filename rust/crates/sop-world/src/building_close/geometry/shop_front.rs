@@ -443,8 +443,8 @@ pub(super) fn build(order: &Order) -> Option<Front> {
     let key = order.key;
     let free = order.span[1] - order.span[0] - 2. * SURROUND;
     let trade = order.trade;
-    // One bay of a Vinohrady wall leaves 2.2 to 2.4 m. Books and medicines need more.
-    if free < if trade == Trade::Noodles { 2.2 } else { 2.45 } {
+    // One bay of a Vinohrady wall leaves 2.2 to 2.4 m.
+    if free < 2.2 {
         return None;
     }
     // The pharmacy's goods would look lost in a wider window.
@@ -694,7 +694,7 @@ mod tests {
     #[test]
     fn books_and_pharmacies_have_their_own_things() {
         for (trade, room, ware) in [(Trade::Books, BOOKS_ROOM, 21.), (Trade::Pharmacy, PHARMACY_ROOM, 22.)] {
-            for (span, ceiling) in [(2.9, 3.45), (3.8, 3.8), (4.6, 3.7), (5.6, 4.1)] {
+            for (span, ceiling) in [(2.56, 3.45), (2.9, 3.45), (3.8, 3.8), (4.6, 3.7), (5.6, 4.1)] {
                 for key in 0..12 {
                     let f = build(&Order { trade, until: 18, ..order(span, ceiling, key) }).unwrap();
                     assert!((3_500..13_000).contains(&f.tris.len()), "{} triangles", f.tris.len());
