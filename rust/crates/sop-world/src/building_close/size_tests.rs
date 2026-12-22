@@ -13,7 +13,8 @@ impl AssetSource for Files {
         std::fs::read(if data.exists() { data } else { self.public.join(p) }).with_context(|| format!("no file {p}"))
     }
     async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
-        if self.data.join(p).exists() || self.public.join(p).exists() { self.read(p).await.map(Some) } else { Ok(None) }
+        // Traffic signs come from a bank of their own and stand on no wall.
+        if p != "traffic-signs.json" && self.data.join(p).exists() || p != "traffic-signs.json" && self.public.join(p).exists() { self.read(p).await.map(Some) } else { Ok(None) }
     }
 }
 fn ready<F: std::future::Future>(f: F) -> F::Output {
