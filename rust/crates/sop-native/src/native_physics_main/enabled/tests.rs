@@ -1337,11 +1337,12 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(!state.cooking_ahead());
     let installed = cache.resident(HOME).unwrap().ticket;
     assert!(!state.independent_support_cook(&cache, installed));
-    state.support_unready = true;
+    state.required.push(interest(true).into_iter().find(|r| r.tile == ticket.tile).unwrap());
+    assert!(!state.support_unready);
     assert!(state.independent_support_cook(&cache, installed));
     assert!(!state.independent_support_cook(&cache, Ticket { generation: installed.generation + 1, ..installed }));
     assert!(!state.independent_support_cook(&cache, ticket), "a cached recipe is not installed");
-    state.support_unready = false;
+    state.required.pop();
     // A replacement may have a new cook even when its geometry could
     // not be proved identical. Until publication a cancellation must
     // refund only that copy, leaving the installed and cached owners alone.

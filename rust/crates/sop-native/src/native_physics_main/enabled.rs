@@ -1501,7 +1501,9 @@ impl State {
     /// unmet vehicle support request. The direct planner skips that exact
     /// ticket, so the two cooks can never target the same resident.
     pub(crate) fn independent_support_cook(&self, cache: &Cache<PreparedTile>, old: Ticket) -> bool {
-        if !self.r2_requested || !self.support_unready || self.pending.is_some() || self.error.is_some() {
+        // Refreshing the live anchor clears support_unready before worker
+        // admission. The current unmet demand survives that pose refresh.
+        if !self.r2_requested || self.pending.is_some() || self.error.is_some() || self.sources_ready(cache) {
             return false;
         }
         let Some(scene) = self.scene.as_deref() else { return false };
