@@ -59,10 +59,13 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
         .collect();
     for [tx, ty] in tiles {
         let id = TileId(tx as _, ty as _);
-        let tile = ready(crate::tile_job::TileBytes::fetch(&files, &index, id))?.with_source_ground().build_with_sources(index.clone(), Some(sources.clone()))?;
-        let input = ready(building_shell::Inputs::fetch(&files, &index, id))?;
-        let raw = crate::unpack(&ready(files.read(&format!("tiles/{tx}_{ty}.ipr.bin.gz")))?)?;
-        let shell = building_shell::prepare(&tile.world, &input, &raw, &[])?;
+        let mut bytes = ready(crate::tile_job::TileBytes::fetch(&files, &index, id))?;
+        ready(bytes.fetch_shell(&files, &index, building_shell::Request::Requested));
+        let tile = bytes
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::Generated)
+            .build_r1(index.clone(), Some(sources.clone()), None, || false)?;
+        let shell = tile.shell.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().context("no building shell")?;
         let source = shell.close.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
         let eye = [x, tile.world.ground(x, y) + 1.75, -y];
         for wall in &source.walls {
