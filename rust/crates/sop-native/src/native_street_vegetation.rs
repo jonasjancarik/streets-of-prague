@@ -421,6 +421,7 @@ impl State {
                         .context("litter zero GPU owner")?;
                     pending.cpu.shrink_to(data.retained_bytes())?;
                     let transfer = gpu.prepare_transfer(&mut candidate, bytes)?;
+                    let _upload = crate::native_cpu_phase("upload_litter");
                     if let Err(e) = runtime.block_on(renderer.upload_street_litter(data)) {
                         self.error = Some(format!("{e:#}"));
                         return Ok(());
@@ -510,6 +511,7 @@ impl State {
                         .context("grass zero GPU owner")?;
                     pending.cpu.shrink_to(data.retained_bytes())?;
                     let transfer = gpu.prepare_transfer(&mut candidate, bytes)?;
+                    let _upload = crate::native_cpu_phase("upload_grass");
                     if let Err(e) = runtime.block_on(renderer.upload_street_grass(data)) {
                         self.error = Some(format!("{e:#}"));
                         return Ok(());
