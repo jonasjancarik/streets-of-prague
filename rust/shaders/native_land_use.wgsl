@@ -139,13 +139,13 @@ fn kerb_row(i:Output)->vec4<f32>{
     let p=vec2(i.world.x,-i.world.z);let code=i.lay-1024.;
     let way=floor(code*.5);let across=clamp(code-way*2.-.5,0.,.9999)*2.;let row=floor(across);
     let a=way*3.14159265/90.;let axes=vec2(cos(a),-sin(a));
-    let foot=abs(dpdx(p))+abs(dpdy(p));
+    let foot=mat2x2<f32>(dpdx(p),dpdy(p));
     var o=i;o.color=vec3(.254,.231,.195);let c=o.color*.85;
     let stone=setts_stone(vec2(p.x*axes.x-p.y*axes.y,(across-row-.5)*.12),way*2.+row+977.,.12,.145);
     let bed=setts_bed(c,Laid(stone,vec2(1.,0.)),p,.25,foot);
     let lit=setts_lit(o,vec3(0.,1.,0.),true,p,axes,bed.colour,bed,street_at(p),0.);
     // From above two courses are thinner than a pixel and only tint the edge.
-    return vec4(lit.rgb,1.-.65*smoothstep(.1,.3,length(foot)));
+    return vec4(lit.rgb,1.-.65*smoothstep(.07,.2,min(length(foot[0]),length(foot[1]))));
 }
 @fragment fn fs_land(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
     if land_layer.properties.x==255. {

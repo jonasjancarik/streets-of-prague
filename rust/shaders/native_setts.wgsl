@@ -49,14 +49,21 @@ fn setts_arcs(q:vec2<f32>)->Laid{
 // Colour, slope and gloss of granite setts bedded in sand. Everything smaller than
 // a pixel goes over into the mean it has from afar.
 struct Bed{colour:vec3<f32>,slope:vec2<f32>,rough:f32,joint:f32,high:f32};
-fn setts_bed(base:vec3<f32>,g:Laid,p:vec2<f32>,trodden:f32,foot:vec2<f32>)->Bed{
- let pixel=length(foot);
- let s=g.stone;let own=s.own;let seen=1.-smoothstep(.03,.12,pixel);let near=(1.-smoothstep(.003,.012,pixel))*asphalt_frame.control.y*asphalt_frame.control.w;
+fn setts_bed(base:vec3<f32>,g:Laid,p:vec2<f32>,trodden:f32,foot:mat2x2<f32>)->Bed{
+ // At walking height a pixel is long along the view and narrow across it. What shows
+ // from there is decided by its narrow side, and from above both sides are the same.
+ let one=length(foot[0]);let two=length(foot[1]);let pixel=length(vec2(one,two));
+ let s=g.stone;let own=s.own;let seen=(1.-smoothstep(.025,.085,min(one,two)))*(1.-smoothstep(.1,.42,max(one,two)));let near=(1.-smoothstep(.003,.012,pixel))*asphalt_frame.control.y*asphalt_frame.control.w;
  let more=fract(own*vec3(37.1,53.7,91.3));
+ // The pixel's width across the nearest edge.
+ let world_out=vec2(s.out.x*g.turn.x-s.out.y*g.turn.y,s.out.x*g.turn.y+s.out.y*g.turn.x);
+ let across=max(abs(dot(foot[0],world_out))+abs(dot(foot[1],world_out)),.0024);let far=max(smoothstep(.035,.14,across),smoothstep(.028,.055,min(one,two)));
+ // A pixel across two stones takes the mean of both.
+ let whole=smoothstep(-.004,max(across*.5,.004),s.inside)*(1.-far*.7);
  // Bluish and warm grey granite, now and then a rusty or a black one.
  var tint=mix(vec3(.93,.985,1.07),vec3(1.07,1.,.92),smoothstep(.35,.65,more.x));
  tint=mix(tint,vec3(1.17,.96,.8),step(.93,more.y));
- var stone=base*tint*mix(.72,1.22,own.x)*mix(1.,.52,step(.955,more.z));
+ var stone=base*mix(vec3(.95,.935,.93),tint*mix(.72,1.22,own.x)*mix(1.,.52,step(.955,more.z)),whole);
  // Places are kept to about half a millimetre far out in the city, so nothing is finer.
  var grain=.5;var rub=vec2(0.);
  if(near>0.){
@@ -72,21 +79,20 @@ fn setts_bed(base:vec3<f32>,g:Laid,p:vec2<f32>,trodden:f32,foot:vec2<f32>)->Bed{
   }
  }
  stone*=mix(1.,.86+.28*road_noise(p*21.+own.xy*50.),seen);
- // Joints blur by the width a pixel has across them, so the ones along the view last.
- let world_out=vec2(s.out.x*g.turn.x-s.out.y*g.turn.y,s.out.x*g.turn.y+s.out.y*g.turn.x);
- let edge=max(dot(foot,abs(world_out))*.6,.0012);let far=smoothstep(.0016,.0245,mix(edge,pixel*.6,.65));
  // Tops are worn pale and smooth, shoulders stay rough and hold the dirt.
- let shoulder=mix(1.-smoothstep(.002,.021,s.inside),.3,far);
+ let shoulder=mix(1.-smoothstep(.002-across*.5,.021+across*.5,s.inside),.3,far);
  stone*=mix(vec3(1.03),vec3(.7,.67,.61),shoulder*.75);
  // A few stones are gone and the hole has silted up.
  let gone=step(own.z*.5+more.x*.5,.035);
- let joint=mix(max(gone,1.-smoothstep(-edge,edge,s.inside)),.2,far);
+ // The share of the pixel's width that lies in the joint, some 14 mm of sand.
+ let sandy=max(.014,-2.*s.inside);let filled=clamp((min(s.inside+across*.5,0.)-max(s.inside-across*.5,-sandy))/across,0.,1.);
+ let joint=mix(max(gone*whole,filled),.22,far);
  let sand=vec3(.112,.096,.074)*(.7+.6*road_noise(p*47.))*(1.+((grain-.5)*.4+(road_noise(p*290.)-.5)*.75)*near)*mix(1.,.62,(1.-smoothstep(-.006,0.,s.inside))*(1.-gone));
  let c=mix(base*.76,mix(stone,sand,joint),seen);
  // Each stone is a flat cushion set at its own angle.
  let fall=s.out*(shoulder*shoulder*1.15+.05)+s.at*1.1;
  let lean=(vec2(own.y,own.z)-vec2(.5))*mix(.17,.1,trodden);
- var slope=(lean*(1.-far*.6)-fall*(1.-far))*(1.-joint)+rub*mix(.2,.7,joint)*near;
+ var slope=(lean*whole-fall*(1.-smoothstep(.008,.06,across)))*(1.-joint)+rub*mix(.2,.7,joint)*near;
  slope=vec2(slope.x*g.turn.x-slope.y*g.turn.y,slope.x*g.turn.y+slope.y*g.turn.x);
  let rough=mix(mix(.74,.5,trodden)+.2*shoulder+.12*far+(grain-.5)*.2*near,.97,joint);
  return Bed(c,slope*seen,mix(.82,rough,seen),joint*seen,mix(.5,mix(.55+.3*own.x-.3*shoulder,.05,joint),seen));
@@ -98,8 +104,8 @@ fn setts_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  var c=input.color*.85;var bed=Bed(c,vec2(0.),.8,0.,.5);
  let street=street_at(p);let trodden=1.-smoothstep(.15,.6,abs(street.lane-.85));
  // From high above the stones run together and only their mean is left.
- let foot=abs(dpdx(p))+abs(dpdy(p));
- if(length(foot)<.2){if(bowed){bed=setts_bed(c,setts_arcs(q),p,trodden,foot);}else{bed=setts_bed(c,setts_courses(q),p,trodden,foot);}c=bed.colour;}else{c*=.76;}
+ let foot=mat2x2<f32>(dpdx(p),dpdy(p));let one=length(foot[0]);let two=length(foot[1]);
+ if(max(one,two)<.42&&min(one,two)<.085){if(bowed){bed=setts_bed(c,setts_arcs(q),p,trodden,foot);}else{bed=setts_bed(c,setts_courses(q),p,trodden,foot);}c=bed.colour;}else{c*=.76;}
  return setts_lit(input,n0,dig,p,axes,c,bed,street,trodden);
 }
 // Dirt, weather and light on a bed of setts, wherever it lies.
