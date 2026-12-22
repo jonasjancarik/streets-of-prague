@@ -24,7 +24,7 @@ const BOUNDS: [[[f32; 3]; 2]; 5] = [
 ];
 impl Status {
     pub(super) fn has_fixed_furniture(&self) -> bool {
-        self.street_visible!=0 || self.paving_visible != [0; 2] || self.fixed_visible != [0; 3]
+        self.street_visible!=0 || self.props_visible != 0 || self.paving_visible != [0; 2] || self.fixed_visible != [0; 3]
     }
 }
 const STREET: usize = (72 + 1122) * 44;
@@ -79,7 +79,7 @@ impl Frame {
             };
             for pin in &self.next_pins {
                 if kind != Kind::TreeGrate {
-                    for p in pin.receipt.mapped().iter().filter(|p| p.kind == kind) {
+                    for p in pin.receipt.mapped().iter().filter(|p| p.kind == kind && !props::replaces(kind)) {
                         add(p.matrix)?;
                     }
                 } else {

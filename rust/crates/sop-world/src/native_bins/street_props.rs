@@ -1,0 +1,660 @@
+//! Street furniture with its own mesh bank (assets/street-props): citylights, advertising
+//! columns, billboards, shelter posters, shared scooters, household bins, roadworks and
+//! skips. The surveyed ones keep their places. OpenStreetMap has few of the others, so
+//! more are inferred from the kerb, the free pavement and the kind of street.
+use crate::{
+    bounded::World,
+    furniture_placement::{Kind, Spot},
+    tree_instances::{Random, lattice_seed},
+};
+use anyhow::{Result, ensure};
+use std::f64::consts::TAU;
+mod models;
+pub use models::{BYTES, MESHES, Mesh, Model, VERTICES};
+
+/// One drawn piece. `design` picks its prints. The matrix is affine and may be scaled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Prop {
+    pub model: Model,
+    pub design: u16,
+    pub matrix: [f32; 16],
+}
+const LIMIT: usize = 512;
+pub(super) const SOLIDS: usize = 64;
+pub(super) const MAX_BYTES: usize = LIMIT * size_of::<Prop>() + SOLIDS * size_of::<Spot>();
+/// The Old Town Square, from which the districts are measured.
+const CENTRE: [f64; 2] = [-3220., 3080.];
+
+pub(super) fn matrix(x: f64, y: f64, z: f64, angle: f64) -> [f32; 16] {
+    let (s, c) = angle.sin_cos();
+    [c, 0., -s, 0., 0., 1., 0., 0., s, 0., c, 0., x, z, -y, 1.].map(|v| v as f32)
+}
+fn seed(x: f64, y: f64) -> u32 {
+    lattice_seed((x * 10.).round() as i32, (y * 10.).round() as i32, 0x51a7)
+}
+fn unit(x: f64, y: f64, salt: u32) -> f64 {
+    Random::new(seed(x, y) ^ salt).next_unit()
+}
+fn design(x: f64, y: f64) -> u16 {
+    (seed(x, y).wrapping_mul(0x9e37_79b1) >> 20) as u16
+}
+
+/// Everything already standing, for spacing.
+pub(super) struct Around<'a> {
+    pub world: &'a World,
+    pub spots: &'a [Spot],
+    pub trees: &'a [Vec<f64>],
+    pub lamps: &'a [[f32; 2]],
+    pub gables: &'a [Option<crate::building_shell::Gable>],
+}
+impl Around<'_> {
+    fn clear(&self, x: f64, y: f64) -> bool {
+        self.world.road_at(x, y) == Some(false)
+            && self.world.placement_raw(x, y, 0) == 0
+            && self.world.water_at(x, y) == Some(false)
+            && self.world.positive_deck_at(x, y) == Some(false)
+            && !self.world.pavement_fences_blocked(x, y, 0.2)
+    }
+    fn free_of_pieces(&self, x: f64, y: f64, r: f64) -> bool {
+        let near = |u: f64, v: f64, pad: f64| (u - x).hypot(v - y) < r + pad;
+        !self.spots.iter().any(|p| {
+            let [u, v] = p.size.unwrap_or_else(|| p.kind.size());
+            near(p.x, p.y, if p.kind.flat() { 0. } else { u.hypot(v) + 0.5 })
+        }) && !self.lamps.iter().any(|p| near(p[0].into(), p[1].into(), 0.45))
+            && !self.trees.iter().any(|p| p.len() >= 2 && near(p[0], p[1], 0.7))
+            && !self.world.shelters.as_ref().is_some_and(|s| {
+                s.lightboxes().any(|b| near(b[0].into(), b[1].into(), 5.))
+            })
+    }
+}
+
+/// Distance from the point to a line.
+fn away(line: &[[f64; 2]], x: f64, y: f64) -> f64 {
+    line.windows(2).fold(f64::INFINITY, |best, p| {
+        let (dx, dy) = (p[1][0] - p[0][0], p[1][1] - p[0][1]);
+        let t = (((x - p[0][0]) * dx + (y - p[0][1]) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0., 1.);
+        best.min((p[0][0] + t * dx - x).hypot(p[0][1] + t * dy - y))
+    })
+}
+
+/// A place on a kerb with the pavement behind it. `n` points from the road to the walls.
+struct Station {
+    p: [f64; 2],
+    n: [f64; 2],
+    /// Free pavement from the kerb to the first obstacle, up to 6 m.
+    room: f64,
+    main: bool,
+    far: f64,
+}
+impl Station {
+    fn at(&self, out: f64, along: f64) -> [f64; 2] {
+        let ([x, y], [u, v]) = (self.p, self.n);
+        [x + u * out - v * along, y + v * out + u * along]
+    }
+    /// Facing along the pavement, or with the front to the road.
+    fn across(&self) -> f64 {
+        self.n[1].atan2(self.n[0])
+    }
+    fn to_road(&self) -> f64 {
+        (-self.n[0]).atan2(self.n[1])
+    }
+}
+fn stations(a: &Around, cancelled: &impl Fn() -> bool) -> Result<Vec<Station>> {
+    let t = &a.world.tiles[0].metadata;
+    let [x0, y0, x1, y1] = t.r#box;
+    let mut out = Vec::new();
+    for street in &t.drive {
+        let main = match street.hw.as_str() {
+            "primary" | "secondary" | "tertiary" => true,
+            "residential" | "living_street" | "unclassified" | "pedestrian" => false,
+            _ => continue,
+        };
+        if street.bridge || street.tunnel || street.level.unwrap_or(0) != 0 || street.pts.len() < 2 {
+            continue;
+        }
+        let length: f64 = street.pts.windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])).sum();
+        let mut along = 0.;
+        for p in street.pts.windows(2) {
+            ensure!(!cancelled(), "street props cancelled");
+            let (dx, dy) = (p[1][0] - p[0][0], p[1][1] - p[0][1]);
+            let len = dx.hypot(dy);
+            if len < 0.5 {
+                continue;
+            }
+            let (tx, ty) = (dx / len, dy / len);
+            let steps = (len / 5.).ceil() as usize;
+            for k in 0..steps {
+                let s = (k as f64 + 0.5) / steps as f64 * len;
+                let (px, py) = (p[0][0] + tx * s, p[0][1] + ty * s);
+                // Keep the sight lines at corners, and the piece within its own tile.
+                if (along + s).min(length - along - s) < 9.
+                    || px < x0 + 3.
+                    || px >= x1 - 3.
+                    || py < y0 + 3.
+                    || py >= y1 - 3.
+                {
+                    continue;
+                }
+                for side in [-1., 1.] {
+                    let n = [-ty * side, tx * side];
+                    let mut d = 0.;
+                    let mut road = false;
+                    let kerb = loop {
+                        match a.world.road_at(px + n[0] * d, py + n[1] * d) {
+                            Some(true) => road = true,
+                            Some(false) if road => break Some(d),
+                            Some(false) if d < 1.5 => {}
+                            _ => break None,
+                        }
+                        d += 0.25;
+                        if d > 14. {
+                            break None;
+                        }
+                    };
+                    let Some(kerb) = kerb else { continue };
+                    let mut station = Station {
+                        p: [px + n[0] * kerb, py + n[1] * kerb],
+                        n,
+                        room: 0.25,
+                        main,
+                        far: (px - CENTRE[0]).hypot(py - CENTRE[1]),
+                    };
+                    while station.room < 6. {
+                        let [x, y] = station.at(station.room, 0.);
+                        if !a.clear(x, y) {
+                            break;
+                        }
+                        station.room += 0.25;
+                    }
+                    if station.room >= 2. {
+                        out.push(station);
+                    }
+                }
+            }
+            along += len;
+        }
+    }
+    Ok(out)
+}
+
+/// What the survey is missing. Each family looks at the tile in cells of its own size: a
+/// cell draws once whether it wants a piece, then its stations compete by hash.
+#[derive(Clone, Copy, PartialEq)]
+enum Family {
+    Advertising,
+    Works,
+    Skip,
+    Scooters,
+    Household,
+    Scaffold,
+    Charger,
+    Kegs,
+    Cleaning,
+}
+impl Family {
+    fn cell(self) -> f64 {
+        match self {
+            Self::Advertising | Self::Household => 62.5,
+            Self::Scooters | Self::Kegs => 125.,
+            Self::Works | Self::Skip | Self::Scaffold | Self::Charger | Self::Cleaning => 250.,
+        }
+    }
+    fn chance(self, s: &Station) -> f64 {
+        let (centre, inner) = (s.far < 2600., s.far < 6000.);
+        match self {
+            Self::Advertising => match (centre, s.main) {
+                (true, true) => 0.34,
+                (true, false) => 0.12,
+                (false, true) => 0.2,
+                (false, false) => 0.02,
+            },
+            Self::Works => 0.14,
+            Self::Scaffold => if inner { 0.16 } else { 0.05 },
+            Self::Skip if s.main => 0.,
+            Self::Skip => 0.10,
+            Self::Scooters if centre => 0.45,
+            Self::Scooters => if inner { 0.22 } else { 0.05 },
+            Self::Cleaning if s.main => 0.,
+            Self::Cleaning => if inner { 0.3 } else { 0.12 },
+            Self::Charger => if inner { 0.3 } else { 0.12 },
+            Self::Kegs => if centre { 0.35 } else if inner { 0.14 } else { 0. },
+            Self::Household if s.main => 0.,
+            Self::Household if centre => 0.12,
+            Self::Household => 0.30,
+        }
+    }
+    /// Pavement this needs, leaving people at least a metre and a half to pass.
+    fn room(self) -> f64 {
+        match self {
+            Self::Advertising => 3.6,
+            Self::Works => 4.5,
+            Self::Skip => 3.75,
+            Self::Scooters => 3.25,
+            Self::Household | Self::Charger => 2.5,
+            Self::Cleaning => 2.,
+            Self::Kegs => 2.75,
+            Self::Scaffold => 2.75,
+        }
+    }
+}
+
+struct Placer<'a> {
+    around: &'a Around<'a>,
+    taken: Vec<[f64; 3]>,
+    props: Vec<Prop>,
+    solids: Vec<Spot>,
+}
+impl Placer<'_> {
+    /// Level pavement, clear of the road, walls, water, crossings and other pieces.
+    fn fits(&self, [x, y]: [f64; 2], r: f64) -> bool {
+        let (a, t) = (self.around, &self.around.world.tiles[0].metadata);
+        let ground = a.world.ground(x, y);
+        (0..8).all(|i| {
+            let (s, c) = (f64::from(i) * TAU / 8.).sin_cos();
+            let (u, v) = (x + c * r, y + s * r);
+            a.clear(u, v) && (a.world.ground(u, v) - ground).abs() < 0.05 + 0.06 * r
+        }) && a.clear(x, y)
+            && a.free_of_pieces(x, y, r)
+            && !self.taken.iter().any(|p| (p[0] - x).hypot(p[1] - y) < p[2] + r)
+            && !t.crossings.iter().any(|l| away(l, x, y) < 5.)
+            && !t.walk.iter().any(|w| w.hw == "steps" && away(&w.pts, x, y) < 3.)
+    }
+    fn put(&mut self, model: Model, [x, y]: [f64; 2], angle: f64, r: f64, solid: Option<[f64; 2]>) {
+        if self.props.len() == LIMIT || solid.is_some() && self.solids.len() == SOLIDS {
+            return;
+        }
+        let z = self.around.world.ground(x, y);
+        self.taken.push([x, y, r]);
+        self.props.push(Prop { model, design: design(x, y), matrix: matrix(x, y, z - 0.03, angle) });
+        if let Some(size) = solid {
+            self.solids.push(Spot { kind: Kind::StreetProp, x, y, z, angle, size: Some(size), slope: None });
+        }
+    }
+    fn place(&mut self, family: Family, s: &Station) -> bool {
+        let [px, py] = s.p;
+        let mut random = Random::new(seed(px, py) ^ 0x7e11 ^ family as u32);
+        let mut next = || random.next_unit();
+        match family {
+            Family::Scaffold => return s.room < 5.9 && self.scaffold(s),
+            Family::Advertising => {
+                let round = next() < if s.main { 0.27 } else { 0.42 };
+                if round && s.room < 4. {
+                    return false;
+                }
+                let (r, out) = if round { (0.66, 1.12) } else { (0.72, 1.22) };
+                let at = s.at(out, 0.);
+                if !self.fits(at, r + 0.1) {
+                    return false;
+                }
+                if round {
+                    self.put(column(at[0], at[1]), at, next() * TAU, r + 1.2, Some([0.62, 0.62]));
+                } else {
+                    let model = if s.main && s.far < 5000. && next() < 0.24 { Model::DigitalCitylight } else { Model::Citylight };
+                    self.put(model, at, s.across(), r + 1.2, Some([0.69, 0.11]));
+                }
+            }
+            Family::Works => {
+                let at = s.at(1.75, 0.);
+                if !self.fits(at, 1.7) {
+                    return false;
+                }
+                self.put(Model::PavingWorks, at, s.to_road() + next() * 0.1 - 0.05, 2.1, Some([1.72, 1.2]));
+                for side in [-1., 1.] {
+                    let at = s.at(0.5 + next(), side * (2.45 + next()));
+                    if next() < 0.7 && self.fits(at, 0.3) {
+                        self.put(Model::Cone, at, next() * TAU, 0.3, None);
+                    }
+                }
+                let end = if next() < 0.5 { -4.2 } else { 4.2 };
+                if next() < 0.45 && [-1.1, 0., 1.1].into_iter().all(|k| self.fits(s.at(0.5, end + k), 0.42)) {
+                    self.put(Model::WaterBarrier, s.at(0.5, end), s.to_road() + next() * 0.1 - 0.05, 1.7, Some([1.54, 0.22]));
+                }
+                let at = s.at(0.85, 4. * if next() < 0.5 { -1. } else { 1. });
+                if next() < 0.5 && self.fits(at, 0.65) {
+                    self.put(Model::Toilet, at, s.across() + TAU / 4. + next() * 0.1, 0.8, Some([0.58, 0.58]));
+                }
+            }
+            Family::Skip => {
+                let at = s.at(1.2, 0.);
+                if ![-1.3, 0., 1.3].into_iter().all(|k| self.fits(s.at(1.2, k), 0.95)) {
+                    return false;
+                }
+                self.put(Model::Skip, at, s.to_road() + next() * 0.08 - 0.04, 2., Some([1.7, 0.88]));
+            }
+            Family::Cleaning => {
+                let at = s.at(0.42, 0.);
+                if !self.fits(at, 0.25) {
+                    return false;
+                }
+                self.put(Model::TemporarySign, at, s.across() + next() * 0.3 - 0.15, 0.5, None);
+            }
+            Family::Charger => {
+                let at = s.at(0.5, 0.);
+                if !self.fits(at, 0.3) {
+                    return false;
+                }
+                self.put(Model::Charger, at, s.to_road(), 1., Some([0.2, 0.14]));
+            }
+            Family::Kegs => {
+                // Set down at the kerb for the dray, so never in front of a door.
+                let at = s.at(0.62, 0.);
+                if !self.fits(at, 0.55) {
+                    return false;
+                }
+                self.put(Model::Kegs, at, s.to_road() + next() * 0.3 - 0.15, 0.9, None);
+            }
+            Family::Scooters => {
+                let count = 2 + (next() * 4.) as usize;
+                let mut placed = 0;
+                for k in 0..count {
+                    let at = s.at(0.95 + next() * 0.12, 0.58 * k as f64);
+                    let flip = if next() < 0.12 { TAU / 2. } else { 0. };
+                    let turn = s.across() + flip + next() * 0.3 - 0.15;
+                    let down = next() < 0.09;
+                    if self.fits(at, 0.27) {
+                        self.put(if down { Model::FallenScooter } else { Model::Scooter }, at, turn, 0.28, None);
+                        placed += 1;
+                    }
+                }
+                return placed > 0;
+            }
+            Family::Household => {
+                let count = 1 + (next() * 3.4) as usize;
+                let mut placed = 0;
+                for k in 0..count {
+                    let at = s.at(0.62 + next() * 0.12, 0.72 * k as f64 + next() * 0.06);
+                    let turn = s.to_road() + next() * 0.24 - 0.12;
+                    if self.fits(at, 0.33) {
+                        self.put(Model::WheelieBin, at, turn, 0.34, Some([0.3, 0.36]));
+                        placed += 1;
+                    }
+                }
+                return placed > 0;
+            }
+        }
+        true
+    }
+    fn infer(&mut self, cancelled: &impl Fn() -> bool) -> Result<()> {
+        let stations = stations(self.around, cancelled)?;
+        let [x0, y0, x1, _] = self.around.world.tiles[0].metadata.r#box;
+        self.lamp_panels(&stations);
+        for family in [Family::Scaffold, Family::Works, Family::Skip, Family::Advertising, Family::Charger, Family::Scooters, Family::Kegs, Family::Cleaning, Family::Household] {
+            ensure!(!cancelled(), "street props cancelled");
+            let size = family.cell();
+            let across = ((x1 - x0) / size).ceil() as usize;
+            let mut order: Vec<_> = stations
+                .iter()
+                .filter(|s| s.room >= family.room())
+                .filter_map(|s| {
+                    let cell = |v: f64, lo: f64| (((v - lo) / size).max(0.) as usize).min(across - 1);
+                    let (i, j) = (cell(s.p[0], x0), cell(s.p[1], y0));
+                    let wants = unit(x0 + i as f64 * size, y0 + j as f64 * size, 0x9f1 ^ (family as u32) << 9);
+                    (wants < family.chance(s)).then(|| (j * across + i, unit(s.p[0], s.p[1], 0x33d ^ family as u32), s))
+                })
+                .collect();
+            order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let mut done = usize::MAX;
+            for (cell, _, s) in order {
+                if cell != done && self.place(family, s) {
+                    done = cell;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+/// Scaffolding on one street front of the tile, in bays of 2.5 m and lifts of 2 m over a
+/// boarded canopy that people walk under. Every number is measured from the wall line.
+impl Placer<'_> {
+    fn scaffold(&mut self, s: &Station) -> bool {
+        const BAY: f64 = 2.5;
+        let t = &self.around.world.tiles[0].metadata;
+        let [wx, wy] = s.at(s.room + 0.2, 0.);
+        let ring = |r: &[[f64; 2]]| {
+            (0..r.len()).find_map(|i| {
+                let (a, b) = (r[i], r[(i + 1) % r.len()]);
+                let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                let square = (((b[0] - a[0]) * s.n[0] + (b[1] - a[1]) * s.n[1]) / len.max(1e-6)).abs() < 0.12;
+                (len > 3. * BAY + 0.4 && square && away(&[a, b], wx, wy) < 0.7).then_some([a, b])
+            })
+        };
+        let surveyed = t.ipr.is_some();
+        let wall = t.solid.iter().filter(|_| surveyed).flatten().find_map(|r| ring(r)).or_else(|| {
+            t.buildings.iter().filter(|b| !b.part && (!surveyed || b.no_ipr)).flat_map(|b| &b.rings).find_map(|r| ring(r))
+        });
+        let Some([mut a, mut b]) = wall else { return false };
+        // Left to right as seen from the road.
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let mut u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        if u[0] * s.n[1] - u[1] * s.n[0] < 0. {
+            std::mem::swap(&mut a, &mut b);
+            u = u.map(|v| -v);
+        }
+        let out = [u[1], -u[0]];
+        let bays = ((len - 0.3) / BAY).floor().min(8.);
+        let from = (len - bays * BAY) / 2.;
+        let at = |along: f64, z: f64| [a[0] + u[0] * along + out[0] * z, a[1] + u[1] * along + out[1] * z];
+        let [mx, my] = at(len / 2., -1.5);
+        let Some(h) = t.buildings.iter().find_map(|b| {
+            let usable = !b.part && !b.church && !b.own && b.shelter.is_none() && crate::bounded::in_polygon(&b.rings, mx, my);
+            usable.then_some(b.h).flatten()
+        }) else {
+            return false;
+        };
+        if !(7. ..34.).contains(&h) {
+            return false;
+        }
+        let mut ground = [f64::INFINITY, f64::NEG_INFINITY];
+        for i in 0..=(bays as usize * 2) {
+            let along = from + i as f64 * BAY / 2.;
+            for z in [0.9, 1.75, 2.5] {
+                let [x, y] = at(along, z);
+                if !self.around.clear(x, y) || !self.around.free_of_pieces(x, y, 0.35) || self.taken.iter().any(|p| (p[0] - x).hypot(p[1] - y) < p[2] + 0.3) {
+                    return false;
+                }
+                let g = self.around.world.ground(x, y);
+                ground = [ground[0].min(g), ground[1].max(g)];
+            }
+        }
+        if ground[1] - ground[0] > 0.45 {
+            return false;
+        }
+        let lifts = ((h - 2.7) / 2.).ceil().max(1.) as usize;
+        let z0 = ground[0] - 0.03;
+        let angle = u[1].atan2(u[0]);
+        let site = design(a[0], a[1]);
+        let netted = site % 5 < 3;
+        if self.props.len() + bays as usize * (1 + lifts * if netted { 2 } else { 1 }) + 1 > LIMIT {
+            return false;
+        }
+        for i in 0..bays as usize {
+            let [x, y] = at(from + (i as f64 + 0.5) * BAY, 0.);
+            let mut add = |model, z| self.props.push(Prop { model, design: site, matrix: matrix(x, y, z, angle) });
+            add(Model::ScaffoldBase, z0);
+            for k in 0..lifts {
+                let z = z0 + 2.5 + 2. * k as f64;
+                add(if (i + k) % 4 == 1 { Model::ScaffoldBraced } else { Model::Scaffold }, z);
+                if netted {
+                    add(Model::ScaffoldNet, z);
+                }
+            }
+            self.taken.push([x + out[0], y + out[1], 2.]);
+        }
+        // Now and then the netting carries a sheet the width of the house.
+        let width = (bays * BAY - 0.8).min(13.);
+        let height = width / 2.125;
+        if netted && site % 2 == 0 && height + 2. < 2. * lifts as f64 {
+            let [x, y] = at(len / 2., 1.27);
+            let mut m = matrix(x, y, z0 + 2.5 + 2. * lifts as f64 - 1.2 - height / 2., angle);
+            for (i, v) in m.iter_mut().enumerate().take(8) {
+                *v *= if i < 4 { width } else { height } as f32;
+            }
+            self.props.push(Prop { model: Model::Banner, design: site, matrix: m });
+        }
+        true
+    }
+}
+impl Placer<'_> {
+    /// Backlit panels strapped to lamp posts by the kerbs of main roads. They hang above
+    /// head height, over the pavement and square to the traffic.
+    fn lamp_panels(&mut self, stations: &[Station]) {
+        for l in self.around.lamps {
+            let [x, y] = l.map(f64::from);
+            let near = stations.iter().filter(|s| s.main && s.far < 9000.).find_map(|s| {
+                let (dx, dy) = (x - s.p[0], y - s.p[1]);
+                let (out, along) = (dx * s.n[0] + dy * s.n[1], dy * s.n[0] - dx * s.n[1]);
+                (along.abs() < 2.6 && (0.15..1.4).contains(&out) && s.room > out + 1.8).then_some(s)
+            });
+            let Some(s) = near else { continue };
+            if unit(x, y, 0x1a3) > if s.far < 5000. { 0.2 } else { 0.12 } || self.props.len() == LIMIT {
+                continue;
+            }
+            let over = [x + s.n[0] * 0.9, y + s.n[1] * 0.9];
+            let trees = self.around.trees.iter().any(|t| t.len() >= 2 && (t[0] - over[0]).hypot(t[1] - over[1]) < 1.6);
+            if trees || !self.around.clear(over[0], over[1]) || self.taken.iter().any(|t| (t[0] - x).hypot(t[1] - y) < 25.) {
+                continue;
+            }
+            let z = self.around.world.ground(x, y);
+            self.taken.push([over[0], over[1], 0.8]);
+            self.props.push(Prop { model: Model::LampPanel, design: design(x, y), matrix: matrix(x, y, z, s.across()) });
+        }
+    }
+    /// Old furniture that someone left beside the recycling containers.
+    fn dumped(&mut self) {
+        let around = self.around;
+        for p in around.spots.iter().filter(|p| p.kind == Kind::Paper && unit(p.x, p.y, 0xd0) < 0.22) {
+            let turn = unit(p.x, p.y, 0xd1) * TAU;
+            for k in 0..12 {
+                let (s, c) = (turn + f64::from(k) * TAU / 12.).sin_cos();
+                let at = [p.x + c * 2.7, p.y + s * 2.7];
+                if self.fits(at, 0.95) {
+                    self.put(Model::DumpedFurniture, at, p.angle, 1.2, None);
+                    break;
+                }
+            }
+        }
+    }
+    /// Two bare gables in three carry an old painted advert or a hoarding.
+    fn gable(&mut self, g: &crate::building_shell::Gable) {
+        let [x, y] = g.at;
+        let height = g.high - g.low;
+        let pick = unit(x, y, 0x6a81);
+        let centre = (x - CENTRE[0]).hypot(y - CENTRE[1]) < 6500.;
+        let (model, w, h, out) = if pick < 0.38 && centre && height > 5. {
+            // Painted straight on the plaster, as large as the wall allows.
+            let w = (g.width * 0.92).min(height * 0.92 / 1.5).min(7.5);
+            (Model::WallPainting, w, w * 1.5, 0.05)
+        } else if pick < 0.68 && g.width > 5.5 {
+            (Model::Hoarding, 5.26, 2.56, 0.03)
+        } else {
+            return;
+        };
+        let angle = g.normal[0].atan2(-g.normal[1]);
+        let z = if model == Model::Hoarding { g.low + (height * 0.45).max(h / 2. + 0.1).min(height - h / 2.) } else { g.high - 0.3 - h / 2. };
+        let mut m = matrix(x + g.normal[0] * out, y + g.normal[1] * out, z, angle);
+        if model == Model::WallPainting {
+            for (i, v) in m.iter_mut().enumerate().take(8) {
+                *v *= if i < 4 { w } else { h } as f32;
+            }
+        }
+        if self.props.len() < LIMIT {
+            self.props.push(Prop { model, design: design(x, y), matrix: m });
+        }
+    }
+}
+fn column(x: f64, y: f64) -> Model {
+    let far = (x - CENTRE[0]).hypot(y - CENTRE[1]);
+    let u = unit(x, y, 0xc01);
+    if u < if far < 2600. { 0.6 } else { 0.25 } {
+        Model::GlazedColumn
+    } else if u < 0.8 {
+        Model::PastedColumn
+    } else {
+        Model::PastedColumnOld
+    }
+}
+
+/// The surveyed pieces, and with `infer` the ones the survey is missing. Only those bring
+/// solids of their own.
+pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) -> Result<(Vec<Prop>, Vec<Spot>)> {
+    let mut out = Placer { around: a, taken: Vec::new(), props: Vec::new(), solids: Vec::new() };
+    out.props.try_reserve_exact(LIMIT)?;
+    out.solids.try_reserve_exact(SOLIDS)?;
+    let mut add = |model, design, matrix: [f32; 16]| {
+        if out.props.len() < LIMIT {
+            out.props.push(Prop { model, design, matrix });
+        }
+    };
+    for p in a.spots {
+        let model = match p.kind {
+            Kind::AdvertisingColumn => column(p.x, p.y),
+            Kind::Billboard => Model::Billboard,
+            Kind::DoubleBillboard => Model::DoubleBillboard,
+            Kind::LitBillboard => Model::LitBillboard,
+            Kind::LitDoubleBillboard => Model::LitDoubleBillboard,
+            _ => continue,
+        };
+        add(model, design(p.x, p.y), matrix(p.x, p.y, p.z - 0.02, p.angle));
+    }
+    if let Some(shelters) = &a.world.shelters {
+        for [x, y, base, c, s, w, d] in shelters.lightboxes().map(|b| b.map(f64::from)) {
+            let width = w - 0.09;
+            let height = (width * 1.5).min(1.95);
+            for sign in [-1., 1.] {
+                let offset = sign * (d * 0.5 + 0.004);
+                let m = [
+                    -s * width * sign, 0., -c * width * sign, 0., 0., height, 0., 0., c * sign, 0., -s * sign, 0.,
+                    x + c * offset, base + 1.4, -y - s * offset, 1.,
+                ];
+                add(Model::Print, design(x, y) + u16::from(sign < 0.) * 4, m.map(|v| v as f32));
+            }
+        }
+    }
+    if infer {
+        for g in a.gables.iter().flatten() {
+            out.gable(g);
+        }
+        out.dumped();
+        out.infer(cancelled)?;
+    }
+    vary(&mut out.props);
+    Ok((out.props, out.solids))
+}
+/// The posters on a piece, as `print_cell` in props.wgsl picks them: portraits from bit 0,
+/// landscapes from bit 16. Screens change by themselves.
+fn shown(p: &Prop, design: u16) -> u32 {
+    let (portraits, wide) = match p.model {
+        Model::Citylight | Model::LampPanel => (2, None),
+        Model::GlazedColumn => (6, None),
+        Model::PastedColumn | Model::PastedColumnOld => (6, None),
+        Model::Print => (1, None),
+        Model::Billboard => (0, Some((10, 1))),
+        Model::DoubleBillboard => (0, Some((10, 2))),
+        Model::LitBillboard | Model::Hoarding => (0, Some((15, 1))),
+        Model::LitDoubleBillboard => (0, Some((15, 2))),
+        _ => return 0,
+    };
+    // A shelter's print uses slot 9, which is 45 designs on.
+    let design = u32::from(design) + if p.model == Model::Print { 45 } else { 0 };
+    let mut set = (0..portraits).fold(0, |set, slot| set | 1 << ((design + 5 * slot) % 13));
+    if let Some((slot, faces)) = wide {
+        set |= (0..faces).fold(0, |set, k| set | 1 << (16 + (design + slot + k) % 8));
+    }
+    set
+}
+/// Neighbours within sight show different campaigns wherever the set allows it.
+fn vary(props: &mut [Prop]) {
+    for i in 0..props.len() {
+        if shown(&props[i], 0) == 0 {
+            continue;
+        }
+        let at = |p: &Prop| [p.matrix[12], p.matrix[14]];
+        let [x, z] = at(&props[i]);
+        let first = props[i].design % 1024;
+        let best = (0..104u16).min_by_key(|&k| {
+            let mine = shown(&props[i], first + k);
+            props[..i].iter().filter(|p| (at(p)[0] - x).hypot(at(p)[1] - z) < 70.).map(|p| (shown(p, p.design) & mine).count_ones()).sum::<u32>()
+        });
+        props[i].design = first + best.unwrap_or(0);
+    }
+}

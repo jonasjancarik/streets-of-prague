@@ -208,6 +208,7 @@ impl Renderer {
             .device
             .create_sampler(&crate::formed_sedan::textures::sampler(true));
         let street_bank=street::Bank::upload(self,&material_layout,&sampler)?;
+        let props_bank=props::Bank::upload(self,&material_layout,&sampler,&street_bank)?;
         let material_bind=street_bank.bind(self,&material_layout,&sampler,&texture);
         let layout = self
             .device
@@ -231,22 +232,24 @@ impl Renderer {
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
             const OVERVIEW: [wgpu::VertexAttribute; 3] =
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
+            const PROP: [wgpu::VertexAttribute; 4] =
+                wgpu::vertex_attr_array![0=>Snorm16x4,1=>Snorm8x4,2=>Unorm8x4,3=>Snorm16x2];
             crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("retained source bin LOD"),
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {
                         module: &module,
-                        entry_point: Some(if i == 0 { "vs_street" } else { "vs_overview" }),
+                        entry_point: Some(["vs_street", "vs_overview", "vs_prop"][i]),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: if i == 0 { 44 } else { 36 },
+                            array_stride: [44, 36, props::STRIDE][i],
                             step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: if i == 0 { &STREET } else { &OVERVIEW },
+                            attributes: [&STREET[..], &OVERVIEW, &PROP][i],
                         })],
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
-                        entry_point: Some("fs_bin"),
+                        entry_point: Some(if i == 2 { "fs_prop" } else { "fs_bin" }),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: SCENE_FORMAT,
@@ -318,6 +321,7 @@ impl Renderer {
             vertices,
             paving,
             street_bank,
+            props_bank,
             poses,
             options,
             pose_bind,
@@ -328,7 +332,7 @@ impl Renderer {
             frame: Frame::new(),
         };
         ensure!(
-            ready.retained_gpu_bytes() == OWNED_GPU_BYTES-street::TEXTURES+ready.street_bank.texture_bytes()-textures::GPU_BYTES+crate::texture_resolution::rgba_texture_bytes(&ready._texture),
+            ready.retained_gpu_bytes() == OWNED_GPU_BYTES-street::TEXTURES+ready.street_bank.texture_bytes()-props::TEXTURES+ready.props_bank.texture_bytes()-textures::GPU_BYTES+crate::texture_resolution::rgba_texture_bytes(&ready._texture),
             "bin exact logical GPU bytes"
         );
         ready.check(self)?;

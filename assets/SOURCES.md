@@ -503,6 +503,24 @@ ImageGen illustrations in `furniture/poster-art.webp`. The Czech lettering, book
 spines, signs and night lighting are baked by `furniture/prints.py` into
 `public/street-prints.webp` and `public/street-print-light.webp`.
 
+The Rust game's advertising (`rust/assets/street-ads-a.webp` and `-b.webp`) is invented:
+no firm, event or place on it is real. Most pictures were generated for the game with the
+Codex CLI from the prompts in `street-ads/prompts.py`; `street-ads/sheets.py` sets the two
+posters, the notices and the stickers in type, and `street-ads/build.py` packs both sheets.
+The citylights, columns, billboards, scooters, household bins, roadworks, skips and
+scaffolding are original models in `street-props/`, drawn from ordinary Prague streets.
+Rebuild them with `blender -b --factory-startup -P assets/street-props/build.py`.
+Their surfaces (`rust/assets/street-materials-a.webp` and `-b.webp`) are packed by
+`street-props/materials.py` from CC0 scans. From ambientCG: [Metal038](https://ambientcg.com/a/Metal038),
+[Plastic018B](https://ambientcg.com/a/Plastic018B), [Rubber001](https://ambientcg.com/a/Rubber001),
+[Granite002A](https://ambientcg.com/a/Granite002A), [Fabric030](https://ambientcg.com/a/Fabric030),
+[Cardboard002](https://ambientcg.com/a/Cardboard002), [Chipboard007](https://ambientcg.com/a/Chipboard007),
+[Metal009](https://ambientcg.com/a/Metal009) and [Metal007](https://ambientcg.com/a/Metal007).
+From Poly Haven: [plywood](https://polyhaven.com/a/plywood), [rust](https://polyhaven.com/a/rust_coarse_01),
+[sand](https://polyhaven.com/a/dense_sand) and
+[concrete](https://polyhaven.com/a/brushed_concrete). Painted steel is the game's own
+`public/painted-steel.webp`.
+
 ## Made from code
 
 - The street pigeon is an original Blender mesh with vertex-coloured plumage.

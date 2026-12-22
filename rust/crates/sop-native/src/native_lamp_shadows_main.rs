@@ -206,34 +206,32 @@ impl App {
             }
         }
         state.finish_blocks();
-        let mut static_count=0;
-        for (row,_,pool) in self.street_lamps.pool_sources(&source.models)?{state.pool(pool,state.lamp(row.id))?;static_count+=1;}
-        ensure!(static_count==self.street_lamps.pools.len(),"Source whole placed/static pool order");
-        for (i,pool) in self.street_lamps.vehicles.pools.iter().enumerate(){
-            let owner=self.street_lamps.vehicles.pool_owner(i)?;
-            state.pool(pool,state.owner(Key::Vehicle(owner)))?;
-        }
-        for pool in &self.street_lamps.trams.pools {
-            state.pool(pool, None)?;
-        }
         let render = gpu
             .renderer
             .street_lamp_status()
             .context("Source lamp shadow current light bank")?;
-        if render.police_spots > 0 {
-            let spot = self
-                .police
-                .air_spot
-                .context("Source lamp shadow actual helicopter spot")?;
-            state.pool(
-                &sop_render::street_lamps::police_searchlight_pool(spot)?,
-                None,
-            )?;
+        // Every list of the lamp bank, in the bank's order.
+        use sop_render::street_lamps::PoolFamily;
+        let mut walked=[0;PoolFamily::ALL.len()];
+        for (family,walked) in PoolFamily::ALL.into_iter().zip(&mut walked) {
+            let before=state.picks.len();
+            match family {
+                PoolFamily::Placed => for (row,_,pool) in self.street_lamps.pool_sources(&source.models)?{state.pool(pool,state.lamp(row.id))?;},
+                PoolFamily::Vehicles => for (i,pool) in self.street_lamps.vehicles.pools.iter().enumerate(){
+                    let owner=self.street_lamps.vehicles.pool_owner(i)?;
+                    state.pool(pool,state.owner(Key::Vehicle(owner)))?;
+                },
+                PoolFamily::Trams => for pool in &self.street_lamps.trams.pools {state.pool(pool,None)?;},
+                PoolFamily::Props => for pool in gpu.renderer.prop_light_pools() {state.pool(pool,None)?;},
+                PoolFamily::Police => if render.police_spots>0 {
+                    let spot=self.police.air_spot.context("Source lamp shadow actual helicopter spot")?;
+                    state.pool(&sop_render::street_lamps::police_searchlight_pool(spot)?,None)?;
+                },
+            }
+            *walked=state.picks.len()-before;
         }
-        ensure!(
-            state.picks.len() == render.pools,
-            "Source lamp shadow whole current pool order"
-        );
+        ensure!(walked[0]==self.street_lamps.pools.len(),"Source whole placed/static pool order");
+        render.same_pools(walked)?;
         if state.pending > 0 {
             return Ok(());
         }
