@@ -20,6 +20,7 @@
   "bistro-sun": { "at": [50.076349, 14.450629, 327], "note": "1.5 m from a noodle bar facing south" },
   "bistro-shade": { "at": [50.070266, 14.404299, 137], "note": "1.5 m from a noodle bar facing north" },
   "corner": { "at": [50.07618, 14.43472, 337], "note": "Vinohrady, a tenement with a rounded corner" },
+  "terrace": { "at": [50.070875, 14.404853, 337], "note": "café tables and lit shops; best at 22 h" },
   "books-sun": { "at": [50.070842, 14.434005, 314], "note": "Fantasya, a mapped bookshop facing south, closes 18" },
   "books-2": { "at": [50.082159, 14.41481, 327], "note": "Kavka, a mapped bookshop facing south, closes 18" },
   "pharmacy-sun": { "at": [50.077047, 14.443147, 329], "note": "U Zlatého lva, a mapped pharmacy facing south, closes 18" },

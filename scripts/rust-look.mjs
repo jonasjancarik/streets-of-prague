@@ -9,7 +9,8 @@
 // per place and hour (about a minute each).
 //
 //   --views eye,third,overhead   which cameras (default all three)
-//   --hours 13        hour of day, may be 13.5; a comma list loads each
+//   --hours 13        hour of day, may be 13.5; a comma list loads each. --spots a,b@22 gives b
+//                     its own hour, so that day and night fit into one run
 //   --season 175      day of the year; 340 has the Christmas lights
 //   --weather clear   clear, cloudy, rain, snow, fog …
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
@@ -58,9 +59,10 @@ if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a
 const named = JSON.parse(readFileSync(join(root, 'scripts/rust-look-spots.json'), 'utf8'));
 const places = o.at
   ? [{ name: o.name, at: o.at.split(',').map(Number) }]
-  : (o.spots === 'all' ? Object.keys(named) : o.spots.split(',')).map((name) => {
+  : (o.spots === 'all' ? Object.keys(named) : o.spots.split(',')).map((asked) => {
+      const [name, hour] = asked.split('@');
       if (!named[name]) throw Error(`no place "${name}"; there are ${Object.keys(named).join(', ')}`);
-      return { name, ...named[name] };
+      return { name, ...named[name], hour };
     });
 const bank = join(main, '.codex-attachments/native-beta-1fc762a18d6a');
 const bin = resolve(o.bin ?? process.env.SOP_BINARY ?? (existsSync(join(root, '.night/sop-native.exe')) ? join(root, '.night/sop-native.exe') : join(main, 'rust/target/release/sop-native.exe')));
@@ -68,6 +70,7 @@ const assets = resolve(o.assets ?? join(root, 'public'));
 const [width, height] = o.size.split('x');
 if (!existsSync(bin)) throw Error(`no game at ${bin}`);
 
+const hoursAt = (place) => (place.hour ?? o.hours).split(',').map(Number);
 const freePort = () => new Promise((done) => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); });
 });
@@ -84,7 +87,7 @@ const sets = (o.sets ?? '').split(',').map((set) => {
 
 async function look(place, hour, slot, set, again = false) {
   let retry = false;
-  const label = (o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name) + (set.name && `-${set.name}`);
+  const label = (place.hour || o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name) + (set.name && `-${set.name}`);
   const out = resolve(o.out), save = join(out, `.save-${process.pid}-${label}`);
   mkdirSync(save, { recursive: true });
   const [lat, lon, heading = 0] = place.at;
@@ -243,7 +246,7 @@ async function enoughMemory() {
   }
 }
 
-const loads = places.length * o.hours.split(',').length * sets.length;
+const loads = places.reduce((n, place) => n + hoursAt(place).length, 0) * sets.length;
 if (loads > 4) throw Error(`${loads} loads in one run; at most 4`);
 const where = /[\\/]worktrees[\\/]/.test(root) ? basename(root) : 'the main checkout';
 if (entries().some((e) => e.where === where && e.what?.startsWith('rust-look'))) throw Error(`${where} already has a run queued; add the places to that one or wait`);
@@ -252,6 +255,6 @@ const pause = existsSync(last) ? statSync(last).mtimeMs + 600_000 - Date.now() :
 if (pause > 0) { console.error(`last run was recent; waiting ${Math.ceil(pause / 1000)} s`); await delay(pause); }
 process.on('exit', () => writeFileSync(last, ''));
 const slot = await checkIn('game', `rust-look.mjs ${o.spots ?? o.name}`);
-for (const place of places) for (const hour of o.hours.split(',').map(Number)) for (const set of sets) { await enoughMemory(); await quietOver(); await look(place, hour, slot, set); }
+for (const place of places) for (const hour of hoursAt(place)) for (const set of sets) { await enoughMemory(); await quietOver(); await look(place, hour, slot, set); }
 // 3: every picture was taken, but at least one lacks its detailed house fronts.
 process.exit(process.exitCode ?? (incomplete ? 3 : 0));
