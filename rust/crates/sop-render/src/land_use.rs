@@ -1,5 +1,5 @@
 //! Retained Source ordered land surfaces; immutable tile buffers live in Page.
-crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, road, reveal_base, picture_base, pipeline, wear; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, road, reveal_base, picture_base, pipeline, asphalt, wear; owner,samples=>{owner.samples=samples;});
 mod filtering;
 mod walls;
 pub(crate) use walls::sandstone;
@@ -144,6 +144,8 @@ pub(crate) struct Ready {
     reveal_base:crate::antialiasing::Pipeline,
     picture_base:crate::antialiasing::Pipeline,
     pipeline: crate::antialiasing::Pipeline,
+    /// Pattern 1 laid over the base, such as courtyards.
+    asphalt: crate::antialiasing::Pipeline,
     /// Pattern 255: soft shade, kerb rows and old paint, then mends and cellar lights.
     wear:[crate::antialiasing::Pipeline;2],
     binds: Vec<wgpu::BindGroup>,
@@ -156,7 +158,7 @@ pub(crate) struct Ready {
 /// both tables reserve exact capacity before construction. Driver metadata is
 /// opaque backend memory, not represented by these literal handle sizes.
 pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_paint.wgsl").len();
-pub const DEPTH_COORDINATOR_CPU_BYTES:usize=18*std::mem::size_of::<crate::antialiasing::Pipeline>();
+pub const DEPTH_COORDINATOR_CPU_BYTES:usize=20*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<crate::antialiasing::Pipeline>());
 pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
@@ -347,7 +349,7 @@ impl Ready {
             }
             p.set_bind_group(1, &self.binds[layer + 1], &[]);
             let worn=SPECS[layer].pattern==WORN;
-            if !worn {p.set_pipeline(&self.pipeline);}
+            if !worn {p.set_pipeline(if SPECS[layer].pattern==ASPHALT {&self.asphalt} else {&self.pipeline});}
             for page in pages.values().filter(|p| p.renderable()) {
                 let start = page.land.partition_point(|c| (c.layer as usize) < layer);
                 for c in page.land[start..]
@@ -395,6 +397,7 @@ impl Ready {
         }
     }
 }
+const ASPHALT:u32=1;
 const WORN:u32=255;
 /// Where the two wear shaders take turns: the index each run ends at, the first run
 /// (possibly empty) being `fs_wear`'s, the next `fs_wear_mend`'s, and so on.
@@ -729,7 +732,7 @@ impl crate::Renderer {
         // Front, double, picture overlay, reveal and live overlay retain
         // their exact vertex layouts, depth bias and draw order.
         // The slowest to compile come first, so the last lane does not start on one.
-        let ([pipeline, wear, mend, road, front, double, picture_base, reveal_base, street_front, street_double, overhead_depth, behind, back, face, panel], workers) =
+        let ([pipeline, wear, mend, road, front, double, picture_base, reveal_base, street_front, street_double, overhead_depth, behind, back, face, panel, asphalt], workers) =
             street_variants::prepare(self, |slot| match slot {
                 0 => build(false,false, true, false, false, None, None),
                 1 => build(false,false, true, false, false, None, Some("fs_wear")),
@@ -745,7 +748,8 @@ impl crate::Renderer {
                 11 => build(false,true,true,false,true,Some(Wall::Behind), None),
                 12 => build(false,true,false,false,true,Some(Wall::Back), None),
                 13 => build(false,true,false,false,false,Some(Wall::Face), None),
-                _ => build(false,true,true,false,false,Some(Wall::Panel), None),
+                14 => build(false,true,true,false,false,Some(Wall::Panel), None),
+                _ => build(false,false, true, false, false, None, Some("fs_base")),
             }, street_variants::pop);
         let base = [front, double];
         let submission = self.queue.submit([encoder.finish()]);
@@ -770,6 +774,7 @@ impl crate::Renderer {
             samples,
             base,street_depth:[street_front,street_double],overhead_depth,walls:[behind,back,face,panel],road,reveal_base,picture_base,
             pipeline,
+            asphalt,
             wear:[wear,mend],
             binds,
             season,
@@ -866,12 +871,12 @@ impl crate::Renderer {
 }
 #[cfg(test)]
 mod entry_tests {
-    use sop_world::land_use::{BASE,ROAD_FINISHES,SPECS,Vertex};
+    use sop_world::land_use::{BASE,ROAD_FINISHES,Vertex};
     #[test]
-    fn each_layer_has_a_shader_entry_that_knows_its_pattern() {
-        assert_eq!(BASE.pattern,1);
-        assert!(SPECS.iter().chain(&ROAD_FINISHES).all(|s|s.pattern!=1));
-        assert!(ROAD_FINISHES.iter().all(|s|!matches!(s.pattern,4|9|255)));
+    fn road_finishes_keep_to_the_patterns_their_entry_knows() {
+        assert_eq!(BASE.pattern,super::ASPHALT);
+        // Road finishes are drawn by `fs_land_cut`, which knows no poured ground.
+        assert!(ROAD_FINISHES.iter().all(|s|!matches!(s.pattern,super::ASPHALT|4|9|super::WORN)));
     }
     #[test]
     fn wear_shaders_take_turns_in_the_order_laid() {

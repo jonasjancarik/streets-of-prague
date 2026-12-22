@@ -221,7 +221,7 @@ fn wear_hidden(i:Output,front:bool)->bool{
 }
 @fragment fn fs_land(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return land_surface(i,front,u32(land_layer.properties.x));}
 @fragment fn fs_land_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=land_ground(i,front,u32(land_layer.properties.x));if(source_cut_hidden(i.world)){discard;}return c;}
-// The base is road all over (pattern 1), and no other layer is.
+// Asphalt (pattern 1): the base, and the courtyards laid over it.
 fn base_road(i:Output,front:bool)->vec4<f32>{return road_surface(i,normalize(select(-i.normal,i.normal,front)),false,true);}
 @fragment fn fs_base(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return base_road(i,front);}
 @fragment fn fs_base_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=base_road(i,front);if(source_cut_hidden(i.world)){discard;}return c;}
