@@ -517,6 +517,7 @@ impl ReadyNativeStone {
 }
 /// Ready geometry belongs to the same tile ticket as its ordinary chunks.
 /// Host chooses upload ordering and makes the whole page visible atomically.
+#[derive(Clone)]
 pub struct GpuStoneChunk {
     pub family: sop_world::facade_route::FacadeFamily,
     pub vertices: wgpu::Buffer,

@@ -2,9 +2,9 @@
 use crate::{Renderer, native_stone::GpuStoneChunk};
 use anyhow::{Context as _, Result, ensure};
 use sop_world::{
-    building_close::{Source, masked_indices},
+    building_close::{Complete, Source, masked_indices},
     facade_route::{FacadeChunk, FacadeFamily},
-    streaming::Ticket,
+    streaming::{Cache, TemporaryCpu, Ticket},
 };
 use std::sync::{Arc, Weak};
 /// Complete selected Source Max walls plus the unchanged physical held-flight envelope.
@@ -12,12 +12,36 @@ pub const HELD_FLIGHT_GROUPS:usize=sop_world::building_close::MAX_DOORSTEP_FLIGH
 pub const MAX_GROUPS:usize=sop_world::building_close::MAX_SOURCE_WALLS+HELD_FLIGHT_GROUPS;
 pub struct Group<'a> {
     pub wall: u32,
-    pub replace_wall: bool,
-    pub chunks: &'a [FacadeChunk],
-    pub plates: &'a [sop_world::building_close::labels::StreetOffer],
+    owner: Option<&'a Arc<Complete>>,
+    chunks: &'a [FacadeChunk],
+    plates: &'a [sop_world::building_close::labels::StreetOffer],
     pub plate_mask: u8,
 }
 impl<'a> Group<'a> {
+    pub fn from_wall(wall: &'a Arc<Complete>, plate_mask: u8) -> Self {
+        Self {
+            wall: wall.primary.key.wall,
+            owner: Some(wall),
+            chunks: &wall.chunks,
+            plates: &wall.labels.streets,
+            plate_mask,
+        }
+    }
+
+    pub fn held_stair(wall: u32, chunk: &'a FacadeChunk) -> Self {
+        Self {
+            wall,
+            owner: None,
+            chunks: std::slice::from_ref(chunk),
+            plates: &[],
+            plate_mask: 0,
+        }
+    }
+
+    pub fn plates(&self) -> &'a [sop_world::building_close::labels::StreetOffer] {
+        self.plates
+    }
+
     fn visible(&self) -> impl Iterator<Item=&'a FacadeChunk> + '_ {
         self.chunks.iter().enumerate().filter_map(|(i, chunk)| {
             let hidden = self.plates.iter().enumerate().any(|(slot, plate)| {
@@ -27,7 +51,40 @@ impl<'a> Group<'a> {
         })
     }
 }
+// Page-local ranges include the filtered plates. Keep only a weak identity:
+// a new wall on the same street can use different geometry or shop textures.
+// A Weak keeps the allocation address unique even after its data has gone.
+struct WallRange<T> {
+    owner: Weak<T>,
+    plate_mask: u8,
+    parts: std::ops::Range<usize>,
+}
+impl<T> WallRange<T> {
+    fn matches(&self, owner: &Arc<T>, plate_mask: u8) -> bool {
+        self.plate_mask == plate_mask && self.owner.as_ptr() == Arc::as_ptr(owner)
+    }
+}
+struct Ranges {
+    walls: Vec<WallRange<Complete>>,
+    _charge: TemporaryCpu,
+}
+impl Ranges {
+    fn reserve<T>(cache: &Cache<T>, count: usize) -> Option<Self> {
+        if count == 0 { return None; }
+        // Cover the Arc header and inline value even if its last strong owner
+        // retires before the GPU page. Reuse is optional under pressure.
+        let bytes = size_of::<Self>() + count * (size_of::<WallRange<Complete>>()
+            + size_of::<Complete>() + 2 * size_of::<usize>());
+        let charge = cache.reserve_temporary_cpu(bytes)?;
+        let mut walls = Vec::new();
+        walls.try_reserve_exact(count).ok()?;
+        Some(Self { walls, _charge: charge })
+    }
+}
 pub(crate) struct Page {
+    // Immutable until the complete page is replaced.
+    bytes: u64,
+    ranges: Option<Ranges>,
     _signs:Option<sop_world::building_close::signs::PagePins>,
     pub parts: Vec<GpuStoneChunk>,
     original_indices: Vec<(usize, wgpu::Buffer)>,
@@ -35,12 +92,7 @@ pub(crate) struct Page {
 }
 impl Page {
     pub(crate) fn bytes(&self) -> u64 {
-        self.parts.iter().map(GpuStoneChunk::bytes).sum::<u64>()
-            + self
-                .original_indices
-                .iter()
-                .map(|(_, b)| b.size())
-                .sum::<u64>()
+        self.bytes
     }
 }
 /// Exclusive renderer borrow preserves every preflight until the adjacent
@@ -52,6 +104,8 @@ pub struct Prepared<'a> {
     source: Weak<Source>,
     parts: Vec<GpuStoneChunk>,
     indices: Vec<(usize, wgpu::Buffer)>,
+    ranges: Option<Ranges>,
+    reused: usize,
     new_bytes: usize,
     old_bytes: usize,
     board_bank:Option<crate::frontage_boards::Prepared>,
@@ -61,6 +115,9 @@ impl Prepared<'_> {
     pub fn with_frontage_boards(mut self,bank:Option<crate::frontage_boards::Prepared>)->Self {self.board_bank=bank;self}
     pub fn bytes(&self) -> usize {
         self.new_bytes
+    }
+    pub fn reused_bytes(&self) -> usize {
+        self.reused
     }
     pub fn replaces_bytes(&self) -> usize {
         self.old_bytes
@@ -81,7 +138,14 @@ impl Prepared<'_> {
                 originals.push((i, old));
             }
         }
+        debug_assert_eq!(
+            self.parts.iter().map(GpuStoneChunk::bytes).sum::<u64>()
+                + originals.iter().map(|(_, buffer)| buffer.size()).sum::<u64>(),
+            self.new_bytes as u64
+        );
         page.close = Some(Page {
+            bytes: self.new_bytes as u64,
+            ranges: self.ranges,
             _signs:self.signs,
             parts: self.parts,
             original_indices: originals,
@@ -135,29 +199,19 @@ impl Renderer {
                 "close Source allocation changed"
             );
         }
-        let shell = page
-            .stone
-            .iter()
-            .filter(|c| matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding))
-            .collect::<Vec<_>>();
-        let base_shell = base
-            .iter()
-            .filter(|c| matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding))
-            .collect::<Vec<_>>();
-        ensure!(
-            shell.len() == base_shell.len() && !shell.is_empty(),
-            "close current Source shell count changed"
-        );
-        for (a, b) in shell.iter().zip(&base_shell) {
+        let is_shell = |family| matches!(family, FacadeFamily::Shell | FacadeFamily::OsmBuilding);
+        let mut shell = page.stone.iter().filter(|c| is_shell(c.family));
+        let mut indices = 0;
+        for chunk in base.iter().filter(|c| is_shell(c.family)) {
+            let gpu = shell.next().context("close current Source shell missing")?;
             ensure!(
-                a.count as usize == b.geometry.indices.len() && a.bounds == b.geometry.bounds,
+                gpu.count as usize == chunk.geometry.indices.len()
+                    && gpu.bounds == chunk.geometry.bounds,
                 "close current Source shell layout changed"
             );
+            indices += chunk.geometry.indices.len() * 4;
         }
-        let indices = base_shell
-            .iter()
-            .map(|c| c.geometry.indices.len() * 4)
-            .sum::<usize>();
+        ensure!(indices != 0 && shell.next().is_none(), "close current Source shell count changed");
         let fine = groups
             .iter()
             .flat_map(Group::visible)
@@ -165,8 +219,9 @@ impl Renderer {
             .sum::<usize>();
         indices.checked_add(fine).context("close GPU byte overflow")
     }
-    pub fn prepare_close_page<'a>(
+    pub fn prepare_close_page<'a, T>(
         &'a mut self,
+        cache: &Cache<T>,
         ticket: Ticket,
         source: &Arc<Source>,
         base: &[FacadeChunk],
@@ -176,7 +231,7 @@ impl Renderer {
         self.poll_device_loss()?;
         let walls = groups
             .iter()
-            .filter(|g| g.replace_wall)
+            .filter(|g| g.owner.is_some())
             .map(|g| g.wall)
             .collect::<Vec<_>>();
         let masks = masked_indices(source, base, &walls)?;
@@ -202,25 +257,36 @@ impl Renderer {
         }
         let mut parts = Vec::new();
         parts.try_reserve_exact(groups.iter().map(|g| g.chunks.len()).sum())?;
+        let mut ranges = Ranges::reserve(cache, walls.len());
+        let mut reused = 0;
         for group in groups {
-            for c in group.visible() {
-                ensure!(
-                    !matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding),
-                    "close primary needs complete typed families"
-                );
-                let g = &c.geometry;
-                let mut part = GpuStoneChunk::upload(
-                    &self.device,
-                    &g.vertices,
-                    &g.attributes,
-                    &g.indices,
-                    g.bounds,
-                    g.visibility,
-                )?;
-                part.family = c.family;
-                parts.push(part);
+            if let Some(owner) = group.owner {
+                let start = parts.len();
+                let previous = page.close.as_ref().and_then(|p| {
+                    let range = p.ranges.as_ref()?.walls.iter()
+                        .find(|r| r.matches(owner, group.plate_mask))?;
+                    p.parts.get(range.parts.clone())
+                });
+                if let Some(existing) = previous {
+                    for chunk in existing {
+                        reused += chunk.bytes() as usize;
+                        parts.push(chunk.clone());
+                    }
+                } else {
+                    upload_group(&self.device, group, &mut parts)?;
+                }
+                if let Some(ranges) = ranges.as_mut() {
+                    ranges.walls.push(WallRange {
+                        owner: Arc::downgrade(owner),
+                        plate_mask: group.plate_mask,
+                        parts: start..parts.len(),
+                    });
+                }
+            } else {
+                upload_group(&self.device, group, &mut parts)?;
             }
         }
+        ensure!(reused <= old_bytes, "close retained wall overlap");
         self.poll_device_loss()?;
         ensure!(
             parts.iter().map(GpuStoneChunk::bytes).sum::<u64>()
@@ -234,9 +300,50 @@ impl Renderer {
             source: Arc::downgrade(source),
             parts,
             indices,
+            ranges,
+            reused,
             new_bytes: bytes,
             old_bytes,
             signs:None,board_bank:None,
         })
     }
+}
+
+fn upload_group(device: &wgpu::Device, group: &Group<'_>, parts: &mut Vec<GpuStoneChunk>) -> Result<()> {
+    for c in group.visible() {
+        ensure!(
+            !matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding),
+            "close primary needs complete typed families"
+        );
+        let g = &c.geometry;
+        let mut part = GpuStoneChunk::upload(
+            device,
+            &g.vertices,
+            &g.attributes,
+            &g.indices,
+            g.bounds,
+            g.visibility,
+        )?;
+        part.family = c.family;
+        parts.push(part);
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_parts_require_same_live_allocation_and_plate_filter() {
+    let wall = Arc::new(73);
+    let mut same = wall.clone();
+    let range = WallRange {
+        owner: Arc::downgrade(&wall),
+        plate_mask: 3,
+        parts: 2..6,
+    };
+    assert!(range.matches(&same, 3));
+    assert!(!range.matches(&same, 7));
+    assert!(!range.matches(&Arc::new(73), 3));
+    drop(wall);
+    *Arc::make_mut(&mut same) = 73;
+    assert!(!range.matches(&same, 3));
+    assert!(range.owner.upgrade().is_none());
 }

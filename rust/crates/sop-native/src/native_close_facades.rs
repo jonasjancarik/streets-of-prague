@@ -798,26 +798,17 @@ impl State {
                 .collect::<Vec<_>>();
             let mut groups = proposed
                 .iter()
-                .map(|c| Group {
-                    wall: c.primary.key.wall,
-                    replace_wall: true,
-                    chunks: &c.chunks,
-                    plates: &c.labels.streets,
-                    plate_mask: if ready {
-                        corners.mask(ticket,c.primary.key.wall,&self.live_plates)
+                .map(|c| {
+                    let mask = if ready {
+                        corners.mask(ticket, c.primary.key.wall, &self.live_plates)
                     } else {
-                        self.rows.iter().find(|r|r.key == c.primary.key).map_or(0,|r|r.plate_mask)
-                    },
+                        self.rows.iter().find(|r| r.key == c.primary.key).map_or(0, |r| r.plate_mask)
+                    };
+                    Group::from_wall(c, mask)
                 })
                 .collect::<Vec<_>>();
             for k in &held {
-                groups.push(Group {
-                    wall: k.flight.key().wall,
-                    replace_wall: false,
-                    chunks: std::slice::from_ref(&k.draw),
-                    plates: &[],
-                    plate_mask: 0,
-                });
+                groups.push(Group::held_stair(k.flight.key().wall, &k.draw));
             }
             if cache
                 .resident(ticket.tile)
@@ -882,7 +873,9 @@ impl State {
                 self.backpressure = Some("shared board replacement budget");
                 continue;
             };
+            let parts_phase = crate::native_cpu_phase("close_parts");
             let prepared = match renderer.prepare_close_page(
+                cache,
                 ticket,
                 &source,
                 &cache
@@ -901,6 +894,7 @@ impl State {
                     continue;
                 }
             };
+            drop(parts_phase);
             let mut additions = Vec::new();
             for f in &flights {
                 if self.kept.iter().any(|k| Arc::ptr_eq(&k.flight, f)) {
@@ -937,16 +931,24 @@ impl State {
                 self.backpressure = Some("actual independent physics source/support readiness");
                 continue;
             }
-            ensure!(cache.add_fine_gpu_from_claim(ticket,expected,&mut claim),
+            // The original charge for shared immutable buffers stays on the
+            // ticket. Transfer only fresh bytes and fence only the retired ones.
+            let shared = prepared.reused_bytes();
+            ensure!(cache.add_fine_gpu_from_claim(ticket,expected - shared,&mut claim),
                 "close page lost its reserved generation");
+            let publish_phase = crate::native_cpu_phase("close_publish");
             prepared.publish();
             if let Some((upload,meta))=staging{renderer.publish_shop_prints(proposed.iter().flat_map(|c|c.signs.iter()),upload,meta);}
             if let Some(fence) = retirement {
-                fence.retire(renderer,cache,ticket,old)?;
+                fence.retire(renderer,cache,ticket,old - shared)?;
             }
+            if publish_phase.is_some() {
+                tracing::info!(?ticket, expected, old, shared, groups = groups.len(), "close page uploads");
+            }
+            drop(publish_phase);
             self.live_plates.retain(|(t,_)| *t != ticket);
             for g in &groups {
-                for (i,p) in g.plates.iter().enumerate() {
+                for (i,p) in g.plates().iter().enumerate() {
                     if g.plate_mask & (1 << i) != 0 {
                         self.live_plates.push((ticket,p.key.clone()));
                     }
