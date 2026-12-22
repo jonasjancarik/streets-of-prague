@@ -2282,7 +2282,11 @@ impl Streaming {
                 for &ticket in &retired.tickets {
                     self.uploads.remove(&ticket);
                     self.wires.retire(ticket);
-                    reclaim.attach(ticket, self.detach_page_images(ticket, renderer));
+                    #[cfg(feature="rapier-physics")]
+                    let recipe = physics.as_deref_mut().and_then(|p| p.detach_recipe(ticket));
+                    #[cfg(not(feature="rapier-physics"))]
+                    let recipe = None;
+                    reclaim.attach(ticket, self.detach_page_images(ticket, renderer), recipe);
                 }
                 reclaim.submit(renderer, runtime, retired.fence, &mut self.reclaim_job);
                 drop(retire_gpu);

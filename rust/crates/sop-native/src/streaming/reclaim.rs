@@ -12,6 +12,7 @@ struct Item<T> {
     ticket: Ticket,
     // Both sets of resources drop before the ledger permit.
     page: Option<sop_render::RetiredTile>,
+    _recipe: Option<Box<dyn Send>>,
     _payload: T,
     _cpu: TemporaryCpu,
 }
@@ -40,12 +41,13 @@ impl<T: Send + 'static> Batch<T> {
             if self.items.try_reserve_exact(count).is_err() { return; }
             self._storage = Some(credit);
         }
-        self.items.push(Item { ticket: row.ticket, page: None, _payload: payload, _cpu: cpu });
+        self.items.push(Item { ticket: row.ticket, page: None, _recipe: None, _payload: payload, _cpu: cpu });
     }
 
-    pub(super) fn attach(&mut self, ticket: Ticket, page: sop_render::RetiredTile) {
+    pub(super) fn attach(&mut self, ticket: Ticket, page: sop_render::RetiredTile, recipe: Option<Box<dyn Send>>) {
         if let Some(item) = self.items.iter_mut().find(|item| item.ticket == ticket) {
             item.page = Some(page);
+            item._recipe = recipe;
         }
     }
 

@@ -1498,6 +1498,27 @@ fn paid_recipe_releases_the_world_and_rejects_reloaded_sources() {
     assert!(recipe.restore(new_source).is_none());
 }
 #[test]
+fn paid_recipe_detaches_the_exact_ticket_and_refunds_on_disposal() {
+    let (mut state, cache, game, world) = setup();
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    let done = state.plan(&cache, 0).unwrap().unwrap().prepare();
+    let ticket = done.key.ticket;
+    let cooked = done.result.as_ref().unwrap().copy_prepared().unwrap();
+    let bytes = recipes::retained_bytes(&cooked).unwrap();
+    let before = cache.counts().cpu_bytes;
+    state.reusable[0] = Some(Box::new(Reusable {
+        ticket, cooked: cooked.into_cached(&done.source).unwrap(),
+        loan: cache.reserve_temporary_cpu(bytes).unwrap(),
+    }));
+    assert!(state.detach_recipe(Ticket { generation: ticket.generation + 1, ..ticket }).is_none());
+    let owner = state.detach_recipe(ticket).unwrap();
+    assert!(!state.has_recipe(ticket));
+    assert!(state.detach_recipe(ticket).is_none());
+    assert_eq!(cache.counts().cpu_bytes, before + bytes);
+    std::thread::spawn(move || drop(owner)).join().unwrap();
+    assert_eq!(cache.counts().cpu_bytes, before);
+}
+#[test]
 fn paid_recipe_reinstalls_while_workers_are_busy_without_a_second_permit() {
     let (mut state, cache, game, world) = setup();
     state.refresh_demands(pose(&game, &world)).unwrap();

@@ -1854,6 +1854,13 @@ impl State {
             self.warm_near &= !(1 << i);
         }
     }
+    /// Move the existing box, including its loan, to the world disposal
+    /// task. No live Scene object or handle crosses the thread boundary.
+    pub(crate) fn detach_recipe(&mut self, ticket: Ticket) -> Option<Box<dyn Send>> {
+        let slot = self.reusable.iter_mut()
+            .find(|entry| entry.as_ref().is_some_and(|r| r.ticket == ticket))?;
+        Some(slot.take()?)
+    }
     pub fn retire(&mut self, ticket: Ticket) -> Result<()> {
         self.clear_approach(ticket);
         for entry in &mut self.reusable {
