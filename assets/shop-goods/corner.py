@@ -65,7 +65,7 @@ for i in range(3):
     r = random.Random(i + 40)
     ph = [r.random() * 6.3 for _ in range(4)]
     s = Shape()
-    s.lathe([(0, 0.0), (0.017, 0.004), (0.0275, 0.018), (0.0280, 0.034), (0.0180, 0.050), (0, 0.055)], 9, earth, disc=False,
+    s.lathe([(0, 0.0), (0.017, 0.004), (0.0275, 0.018), (0.0280, 0.034), (0.0180, 0.050), (0, 0.055)], 13, earth, disc=False,
             squash=lambda x, y, z: (x * 1.42 * (1 + 0.09 * math.sin(z * 90 + ph[0])) + 0.004 * math.sin(z * 70 + ph[1]), y * (1 + 0.10 * math.sin(z * 80 + ph[2]))))
     F.prop(f"potato-{i}", s, 80, 10)
 
@@ -333,5 +333,5 @@ for x, y, z, kind, turn in ((-0.105, 0.290, 0, "goulash", 8), (-0.028, 0.300, 0,
     g.add(f"can-{kind}", x, y, z * (H - 0.0008), turn=90 + turn, tint=rng.uniform(0.93, 1.03))
 g.add("tea", -0.030, 0.405, 0, turn=5)
 
-F.rounds = ("orange", "apple", "tomato")
+F.rounds = ("orange", "apple", "tomato", "potato")
 F.build()

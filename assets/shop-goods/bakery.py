@@ -316,8 +316,8 @@ g.add("basket", bx, by, turn=-5, tint=0.94)
 g.add("liner", bx, by, turn=-5)
 pile(g, ["houska"], [(bx + dx, by + dy, z, t) for dx, dy, z, t in ((-0.085, -0.03, 0.042, 60), (-0.01, -0.055, 0.042, 5), (0.08, -0.03, 0.043, -50), (-0.06, 0.045, 0.043, 10), (0.045, 0.045, 0.043, -20),
                                                                  (-0.045, -0.008, 0.078, 80), (0.040, -0.004, 0.080, 25))])
-g.add("card-houska", bx - 0.010, by + 0.155, 0, turn=-5)
-pile(g, ["kolac-poppy", "kolac-curd"], [(0.265, 0.410, 0.0, 0, (0, 0)), (0.385, 0.395, 0.0, 90, (0, 0)), (0.325, 0.385, 0.0225, 30, (3, 4))])
+g.add("card-houska", 0.212, 0.462, 0, turn=-6)
+pile(g, ["kolac-poppy", "kolac-curd"], [(0.322, 0.408, 0.0, 0, (0, 0)), (0.434, 0.396, 0.0, 90, (0, 0)), (0.380, 0.384, 0.0225, 30, (3, 4))])
 
 g = F.group("bakery-extra", "To fill a wide sill: loaves, a pile of rolls, a stack of koláče", ["bakery", "deli"], 0.50, 0.47)
 pile(g, ["loaf-round"], [(-0.120, 0.150, 0.0, 130, (0, 0))])

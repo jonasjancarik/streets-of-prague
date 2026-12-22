@@ -490,6 +490,13 @@ class Family:
         self.groups[name] = g
         return g
 
+    def join(self, name, label, trades, width, parts):
+        """Groups side by side as one, for a wide sill. parts: (group, its x)."""
+        g = self.group(name, label, trades, width, max(self.groups[p].depth for p, _ in parts))
+        for part, x in parts:
+            g.items += [(prop, Matrix.Translation((x, 0, 0)) @ m, tint, far) for prop, m, tint, far in self.groups[part].items]
+        return g
+
     def pack(self):
         solid = []
         for o in self.props.values():
