@@ -107,9 +107,9 @@ def body_side(body, ends, doors, s):
     )
     gate = join(GATE_LOW[::-1], TAIL[TAIL_LOW::-1], TAIL[: TAIL_TOP - 1 : -1], GATE_HIGH, (0, LB), STRIP[::-1], PLATE_BOX[::-1])
 
-    pulls = {front: S.cup(-.275, .797), rear: S.cup(-1.020, .822)}
+    pulls = {front: S.cup(-.275, .788), rear: S.cup(-1.020, .812)}
     # The skin bends round a finger cup as well, so give it a ring of its own points.
-    L.extra = np.concatenate([*(c.mean(0) + (c - c.mean(0)) * k for c in pulls.values() for k in (1.10, 1.32))])
+    L.extra = np.concatenate([*(c.mean(0) + (c - c.mean(0)) * k for c in pulls.values() for k in (1.08, 1.22))])
     S.panel(b, "Paint", wing, soft=BAND_WING[-1])
     for shop, rows in ((b, BAND_WING), (m, BAND_BUMPER), (b, BAND_QUARTER), (m, BAND_RUMP)):
         S.bands(shop, rows)
@@ -186,12 +186,11 @@ def taillamp(m):
 
 def lattice(m, loop, depth, pitch, slope, mat="Trim"):
     """A mesh of crossing ribs inside a mouth, clipped by its outline."""
-    inner = trim(L, loop, .004)
+    inner = trim(L, loop, .001)
     whole = np.concatenate([inner, (inner * (-1, 1) + (2 * LA, 0))[::-1]])
     q = L.point(inner)
     y1, z0, z1 = q[:, 1].max(), q[:, 2].min(), q[:, 2].max()
-    n = 9
-    zs = np.linspace(z0, z1, n)
+    zs = np.linspace(z0, z1, 49)  # fine steps, so that every rib runs right to the rim
     lines, spots = [], []
     for way in (1, -1):
         for start in np.arange(-y1 * 2, y1 * 2, pitch):
@@ -206,8 +205,9 @@ def lattice(m, loop, depth, pitch, slope, mat="Trim"):
         p = L.find([("y", max(0, y), z, 1) for y, z in zip(ys[keep], zs[keep])])
         ok = inside(whole, p + (1e-5, 0)) | (np.abs(p[:, 0] - LA) < 1e-4)
         run = np.flatnonzero(ok)
-        if len(run) > 1:
-            m.moulding(mat, L, p[run[0] : run[-1] + 1][:: 2 if len(run) > 4 else 1] if len(run) % 2 else p[run[0] : run[-1] + 1], .006, .012, -depth, False, True)
+        if len(run) > 3:
+            picks = np.linspace(run[0], run[-1], 2 + len(run) // 14).round().astype(int)
+            m.moulding(mat, L, p[picks], .006, .012, -depth, False, True)
 
 
 def face(m):
@@ -230,7 +230,8 @@ def face(m):
     S.recess(m, DUCT, .036, "Trim", "LampHousing")
     m.moulding("Trim", L, DUCT, .010, .004, 0, True, True)
     S.projector(m, L.find([("y", .742, .338, 1)])[0], .022, .032, 14, soft=.8)
-    m.moulding("DarkChrome", L, L.find([("y", y, z, 1) for y, z in ((.768, .372), (.774, .43), (.776, .49))]), .006, .008, -.014, False, True)
+    fin = L.find([("y", y, z, 1) for y, z in ((.756, .372), (.766, .43), (.772, .485))])
+    m.moulding("BlackGloss", L, fin, .014, .016, -.026, False, True)
 
 
 def glasshouse(body, doors, s):
@@ -270,7 +271,7 @@ def glasshouse(body, doors, s):
     for shop, pane, name in ((front, panes[0], "Window"), (rear, panes[1], "RearWindow"), (rear, panes[2], "RearWindow")):
         S.pane(shop, pane, name)
     # A satin black strip under the glass, cut at each door.
-    for shop, x0, x1 in ((front, .655, POST + .003), (rear, POST - .003, -1.045)):
+    for shop, x0, x1 in ((front, .655, POST + .003), (rear, POST - .003, -1.012)):
         foot_line = np.concatenate([U.along(0, x, .010 * UB) for x in np.linspace(x0, x1, 9)])
         shop.moulding("Trim", U, foot_line, .015, .0045, .001)
     S.screen(b, screen, UA, .040, .885, "Window", .036)
