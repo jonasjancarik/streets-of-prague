@@ -6,9 +6,9 @@
 
 Things stand at x metres along the front, on the sill or the pavement at y = 0. The street
 light is that of furniture and street props (June, 13 h and 22 h, with no cast shadows). In a
-window it is that of the shopfront kit: sky through the glass and the shop's lamps. --plain
-leaves out the normal map and all mirroring, which is what a bare copy of the furniture's
-lighting gives; without it goods.wgsl is used as it stands. Tone curve as in the game's day.
+window the game's own rust/shaders/shop_goods.wgsl is used on what the shopfront kit gives it:
+pictures at half size and one brightness a corner, so tints are lost. --plain leaves out the
+relief, and on the pavement the mirroring too. Tone curve as in the game's day.
 """
 import argparse
 import json
@@ -28,6 +28,7 @@ a.add_argument("--plain", action="store_true"), a.add_argument("--level", defaul
 a.add_argument("--from", dest="eye", default="0.25,0.90,0.62"), a.add_argument("--at", default="0,0.12,0.22")
 a.add_argument("--fov", type=float, default=50), a.add_argument("--turn", type=float, default=0)
 a.add_argument("--show", default="all", choices=("all", "base", "normal", "rough", "metal"))
+a.add_argument("--shaders", type=Path, default=root / "rust/shaders", help="where shop_light.wgsl is, if not here yet")
 o = a.parse_args()
 
 
@@ -109,39 +110,47 @@ else:
 first = draws[0][1]
 draws = [(np.concatenate(room), first, False, True)] + sorted(draws, key=lambda d: d[2])
 
-shaders = root / "rust/shaders"
-code = "\n".join([(shaders / "material_closure.wgsl").read_text(encoding="utf8"), (shaders / "light_models.wgsl").read_text(encoding="utf8"),
-                  (Path(__file__).parent / "goods.wgsl").read_text(encoding="utf8"), """
-struct Look{view_projection:mat4x4<f32>,eye:vec4<f32>,how:vec4<f32>};
-@group(0) @binding(0) var<uniform> look:Look;
-@group(0) @binding(1) var<uniform> light:GoodsLight;
+shaders, inside = root / "rust/shaders", o.where == "window"
+game = (shaders / "native_display.wgsl").read_text(encoding="utf8")
+LIGHT, CAMERA = (game[game.index(f"struct {k} {{"):].split("};")[0] + "};" for k in ("Light", "Camera"))
+parts = [shaders / "material_closure.wgsl", shaders / "light_models.wgsl", Path(__file__).parent / "goods.wgsl"]
+parts += [o.shaders / "shop_light.wgsl", shaders / "shop_goods.wgsl"] if inside else []
+code = "\n".join(["diagnostic(off, derivative_uniformity);", LIGHT, CAMERA, *(p.read_text(encoding="utf8") for p in parts), """
+@group(0) @binding(0) var<uniform> camera:Camera;
+@group(0) @binding(1) var<uniform> light:Light;
 @group(0) @binding(2) var dfg:texture_2d<f32>;
 @group(0) @binding(3) var smooth_sampler:sampler;
+@group(0) @binding(4) var<uniform> how:vec4<f32>;
+@group(0) @binding(5) var dfg_sampler:sampler;
 @group(1) @binding(0) var base_map:texture_2d<f32>;
 @group(1) @binding(1) var orm_map:texture_2d<f32>;
 @group(1) @binding(2) var normal_map:texture_2d<f32>;
 struct Out{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) n:vec3<f32>,@location(2) t:vec4<f32>,@location(3) uv:vec2<f32>,@location(4) c:vec4<f32>,@location(5) @interpolate(flat) flat_:u32};
 @vertex fn vs(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) t:vec4<f32>,@location(3) uv:vec2<f32>,@location(4) c:vec4<f32>,@builtin(instance_index) i:u32)->Out{
- return Out(look.view_projection*vec4(p,1.),p,n,t,uv,c,i);
+ return Out(camera.view_projection*vec4(p,1.),p,n,t,uv,c,i);
 }
 fn surface_of(i:Out)->Goods{
  var g:Goods;let base=textureSample(base_map,smooth_sampler,i.uv).rgb;let orm=textureSample(orm_map,smooth_sampler,i.uv).rgb;let bump=textureSample(normal_map,smooth_sampler,i.uv).xyz*2.-1.;
- let n=normalize(i.n);g.n=n;g.gn=n;g.v=normalize(look.eye.xyz-i.world);
- g.base=base*i.c.rgb;g.ao=orm.r;g.rough=orm.g;g.metal=orm.b;
+ let n=normalize(i.n);g.n=n;g.gn=n;g.v=normalize(camera.eye.xyz-i.world);
+ g.base=base*i.c.rgb;g.ao=orm.r;if(INSIDE){g.base=base;g.ao=dot(i.c.rgb,vec3(1./3.));}
+ g.rough=orm.g;g.metal=orm.b;
  if(i.flat_==1u){g.base=i.c.rgb;g.ao=1.;g.rough=.75;g.metal=0.;return g;}
- if(look.how.y<.5){g.n=goods_normal(n,i.t,bump);}
+ if(how.y<.5){g.n=goods_normal(n,i.t,bump);}
+if(INSIDE){return g;}
  let d=max(fwidth(n.x),max(fwidth(n.y),fwidth(n.z)));g.rough=min(g.rough+d*.5,1.);
  return g;
 }
 @fragment fn fs(i:Out)->@location(0) vec4<f32>{
  let g=surface_of(i);let nv=clamp(dot(g.n,g.v),0.,1.);let fab=textureSampleLevel(dfg,smooth_sampler,vec2(g.rough,nv),0.).rg;
- if(look.how.z==1.){return vec4(g.base,1.);}if(look.how.z==2.){return vec4(g.n*.5+.5,1.);}if(look.how.z==3.){return vec4(vec3(g.rough),1.);}if(look.how.z==4.){return vec4(vec3(g.metal),1.);}
- return vec4(goods_shade(g,light,fab,i.world.x,look.how.x>.5,look.how.y>.5),1.);
+ if(how.z==1.){return vec4(g.base,1.);}if(how.z==2.){return vec4(g.n*.5+.5,1.);}if(how.z==3.){return vec4(vec3(g.rough),1.);}if(how.z==4.){return vec4(vec3(g.metal),1.);}
+ return vec4(OPAQUE,1.);
 }
 @fragment fn fs_glass(i:Out)->@location(0) vec4<f32>{
- if(look.how.z>0.){discard;}
- return goods_glass(i.c,normalize(i.n),normalize(look.eye.xyz-i.world),light,i.world.x,look.how.x>.5,look.how.y>.5);
-}"""])
+ if(how.z>0.){discard;}
+ return CLEAR;
+}""".replace("INSIDE", str(inside).lower())
+    .replace("OPAQUE", "goods_lit(g.base,g.rough,g.metal,g.ao,g.n,GoodsAt(i.world,g.gn,vec3(0.,0.,1.),i.world.x,1.))" if inside else "pavement_lit(g,fab,how.y>.5)")
+    .replace("CLEAR", "goods_clear(i.c,GoodsAt(i.world,normalize(i.n),vec3(0.,0.,1.),i.world.x,1.))" if inside else "pavement_clear(i.c,normalize(i.n),normalize(camera.eye.xyz-i.world),how.y>.5)")])
 
 device = wgpu.gpu.request_adapter_sync(power_preference="high-performance").request_device_sync()
 module = device.create_shader_module(code=code)
@@ -156,12 +165,13 @@ view = np.array([[*r, -r @ eye], [*u, -u @ eye], [*-f, f @ eye], [0, 0, 0, 1]])
 near, far, t = 0.05, 100.0, 1 / math.tan(math.radians(o.fov) / 2)
 proj = np.array([[t * H / W, 0, 0, 0], [0, t, 0, 0], [0, 0, far / (near - far), near * far / (near - far)], [0, 0, -1, 0]])
 how = [float(o.where == "window"), float(o.plain), ("all", "base", "normal", "rough", "metal").index(o.show), 0]
-look = np.concatenate([(proj @ view).T.ravel(), eye, [1], how]).astype("<f4")
+look = np.concatenate([(proj @ view).T.ravel(), eye, [1]]).astype("<f4")
+how = np.array(how, "<f4")
 if o.night:
     sun, radiance, sky, low, exposure = (-0.308, 0.766, 0.564), (0.0496, 0.0689, 0.124), (0.071, 0.0843, 0.192), (0.0228, 0.0166, 0.0297), 1.032
 else:
     sun, radiance, sky, low, exposure = (0.45, 0.72, 0.53), (3.9, 2.996, 2.056), (0.677, 0.815, 1.193), (0.311, 0.258, 0.162), 0.842
-light = np.array([*sun, 0, *radiance, 0, *sky, 0, *low, 0, float(o.night), 1, 0, 0], "<f4")
+light = np.array([*sun, 0, *radiance, 0, *sky, 0, *low, 0, *[0] * 12, 0, 0, float(o.night), 0], "<f4")  # as Light in native_display.wgsl
 
 
 def texture(pixels, fmt, mips=True):
@@ -186,17 +196,20 @@ a004 = np.minimum(q[0] ** 2, 2 ** (-9.28 * nv)) * q[0] + q[1]
 dfg = np.stack([-1.04 * a004 + q[2], 1.04 * a004 + q[3], 0 * nv, 0 * nv + 1], -1)
 dfg = texture((np.clip(dfg, 0, 1) * 255).astype("u1"), "rgba8unorm", False)
 smooth = device.create_sampler(mag_filter="linear", min_filter="linear", mipmap_filter="linear", address_mode_u="repeat", address_mode_v="repeat", max_anisotropy=8)
+clamped = device.create_sampler(mag_filter="linear", min_filter="linear")
 stage = wgpu.ShaderStage.VERTEX | wgpu.ShaderStage.FRAGMENT
 own = device.create_bind_group_layout(entries=[
     {"binding": 0, "visibility": stage, "buffer": {"type": "uniform"}}, {"binding": 1, "visibility": stage, "buffer": {"type": "uniform"}},
-    {"binding": 2, "visibility": stage, "texture": {}}, {"binding": 3, "visibility": stage, "sampler": {}}])
+    {"binding": 2, "visibility": stage, "texture": {}}, {"binding": 3, "visibility": stage, "sampler": {}},
+    {"binding": 4, "visibility": stage, "buffer": {"type": "uniform"}}, {"binding": 5, "visibility": stage, "sampler": {}}])
 maps = device.create_bind_group_layout(entries=[{"binding": k, "visibility": stage, "texture": {}} for k in range(3)])
 layout = device.create_pipeline_layout(bind_group_layouts=[own, maps])
 shared = device.create_bind_group(layout=own, entries=[{"binding": 0, "resource": {"buffer": buf(look, "UNIFORM")}}, {"binding": 1, "resource": {"buffer": buf(light, "UNIFORM")}},
-                                                       {"binding": 2, "resource": dfg}, {"binding": 3, "resource": smooth}])
+                                                       {"binding": 2, "resource": dfg}, {"binding": 3, "resource": smooth},
+                                                       {"binding": 4, "resource": {"buffer": buf(how, "UNIFORM")}}, {"binding": 5, "resource": clamped}])
 sets = {}
 for family in {d[1] for d in draws}:
-    pics = [texture(np.asarray(Image.open(root / f"public/shop-goods/{family}{end}.webp").convert("RGBA")), fmt)
+    pics = [texture(np.asarray(Image.open(root / f"public/shop-goods/{family}{end}.webp").convert("RGBA").resize((1024, 1024) if inside else (2048, 2048), Image.LANCZOS)), fmt)
             for end, fmt in (("", "rgba8unorm-srgb"), ("-orm", "rgba8unorm"), ("-normal", "rgba8unorm"))]
     sets[family] = device.create_bind_group(layout=maps, entries=[{"binding": k, "resource": v} for k, v in enumerate(pics)])
 blend = {"color": {"src_factor": "one", "dst_factor": "one-minus-src-alpha", "operation": "add"}, "alpha": {"src_factor": "one", "dst_factor": "one-minus-src-alpha", "operation": "add"}}

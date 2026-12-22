@@ -25,9 +25,12 @@ second pictures a group through a window from 0.5 and 1.5 m; its opening comment
 other views, including evening light and the far version.
 
 `game_preview.py` pictures finished goods with the game's light instead of Blender's, in a few
-seconds and without the game. `goods.wgsl` beside it is the shading it uses, written so that
-the shop goods pipeline can take it. Judge colours there: windows are much dimmer and warmer
-in the game than in the Blender pictures.
+seconds and without the game. Judge colours there: windows are much dimmer and warmer in the
+game than in the Blender pictures. Goods behind the glass use `rust/shaders/shop_goods.wgsl`,
+the same file the shopfronts use; pavement pieces use `assets/shop-goods/goods.wgsl`.
+
+The shopfronts keep one brightness per corner and drop its colour, so a prop that comes in
+several colours needs a picture for each.
 
 New packaging or surface pictures go in `assets/shop-goods/art-prompts.json`, are drawn with
 `scripts/generate-art.mjs` and shrunk by `art.py`. Invent the brands, and check every Czech
