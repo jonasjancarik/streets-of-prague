@@ -114,8 +114,9 @@ fn street_wheel(i:Output,shaped:Output,pixel:f32,dirt:f32)->Output {
     let close=1.-smoothstep(.0012,.004,pixel);
     let rings=1.+.16*close*sin(r*210.)*smoothstep(.80,.83,r)*(1.-smoothstep(.90,.93,r));
     let stain=(.10+.075*dirt)*(.35+.65*source_car_wear_noise(vec2(turn*3.,r*14.)))*smoothstep(.76,.97,r);
-    let blocks=dot(s.color,vec3(1.))/max(dot(i.color,vec3(1.)),.0001);
-    s.color=mix(i.color,vec3(.066,.060,.051),clamp(stain,0.,.6));
+    // On the outline of the tyre its colour is carried past the edge, to nothing or below.
+    let blocks=clamp(dot(s.color,vec3(1.))/max(dot(i.color,vec3(1.)),.0001),0.,2.);
+    s.color=mix(max(i.color,vec3(0.)),vec3(.066,.060,.051),clamp(stain,0.,.6));
     s.color=mix(s.color,vec3(.040,.039,.037),.75*tread)*blocks*rings;
     s.coat=0.;street_f0=vec3(.034);street_rough=mix(.90,.70,tread);
     return s;
