@@ -364,7 +364,9 @@ mod tests {
         assert!(code.starts_with(prefix));
         for i in ALL {
             let single = shader(&[i]);
-            assert!(code.contains(single.strip_prefix(prefix).unwrap()));
+            // The scans and tags come once, before all three fragments.
+            let own = single.strip_prefix(prefix).unwrap().strip_prefix(crate::native_stone::tags::SHADER).unwrap();
+            assert!(code.contains(own));
             assert_eq!(
                 module
                     .entry_points
