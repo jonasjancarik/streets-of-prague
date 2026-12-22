@@ -5,10 +5,10 @@ use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
 const ENCODED: &[u8] = include_bytes!("../../../../assets/standing-trees-v3.bin.gz");
-pub const RAW_BYTES: usize = 1548942;
+pub const RAW_BYTES: usize = 1548943;
 /// Vertices and indices, as uploaded.
 pub const GPU_BYTES: usize = 1546392;
-const HASH: &str = "796bbb9268dd5d9b2293fff0eca3d015b257c49a34d71ec785cf4ea2cd36a701";
+const HASH: &str = "8b43749a02fc2f6e892d1f0f006f23c74317339ff0d0fdd01e67075821eb5893";
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {

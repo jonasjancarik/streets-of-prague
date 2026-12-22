@@ -19,8 +19,13 @@ fn leaf_picture(cell:u32,uv:vec2<f32>)->vec4<f32>{return textureSample(sprays,le
 /// Leaves stay as dense in the distance as they are close by: the average of a small
 /// picture falls under the cut-off, so the cut-off's side gets help level by level.
 fn leaf_cover(a:f32,uv:vec2<f32>)->f32{let lod=max(log2(max(length(dpdx(uv)),length(dpdy(uv)))*512.),0.);return a*(1.+lod*.20);}
-/// A card seen edge on is a line no tree has. It thins out before that.
-fn card_facing(i:Out)->f32{let face=normalize(cross(dpdx(i.world),dpdy(i.world)));return smoothstep(.10,.48,abs(dot(face,normalize(camera.eye.xyz-i.world))));}
+/// A card seen edge on is a line no tree has. It loses its leaves one by one before that,
+/// all over at once: its two triangles aren't quite in one plane, so ask the card, not them.
+fn card_facing(i:Out)->f32{
+ let face=normalize(cross(i.leaf_across,i.leaf_along));
+ let seen=smoothstep(.06,.42,abs(dot(face,normalize(camera.eye.xyz-i.world))));
+ return step(small_leaves(i.uv*15.).y,seen+.001);
+}
 fn species_cell(species:u32,branch:bool)->u32{
  if(branch){return select(4u,5u,species>=1u&&species<=3u);}
  return array<u32,5>(0u,1u,1u,2u,3u)[min(species,4u)];

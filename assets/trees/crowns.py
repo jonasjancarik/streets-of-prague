@@ -70,7 +70,14 @@ class Mesh:
         self.add(rows, ((0, 1, 2), (0, 2, 3)))
 
 
-def bough_crown(seed, layout):
+def width(rows):
+    """How far the leaves reach on average round the trunk."""
+    p = np.asarray(rows)[:, [0, 2]]
+    a, d = np.arctan2(p[:, 1], p[:, 0]), np.hypot(*p.T)
+    return np.mean([d[np.abs((a - t + np.pi) % (2 * np.pi) - np.pi) < .26].max() for t in np.arange(24) * np.pi / 12])
+
+
+def bough_crown(seed, layout, spread=1.):
     """The crown seen from above and from afar. Returns its meshes: wood and the first
     leaves, further leaves, and the single-leaf sprays that dress it from above."""
     r = np.random.default_rng(seed)
@@ -79,8 +86,8 @@ def bough_crown(seed, layout):
         turn = r.uniform(0, 7)
         for k in range(count):
             a = turn + (k + r.uniform(-.28, .28)) / count * 2 * np.pi
-            d = out * r.uniform(.84, 1.14)
-            boughs.append((np.array([np.cos(a) * d, high + r.uniform(-.08, .08), np.sin(a) * d]), size * r.uniform(.82, 1.18)))
+            d = out * r.uniform(.84, 1.14) * spread
+            boughs.append((np.array([np.cos(a) * d, high + r.uniform(-.08, .08), np.sin(a) * d]), size * r.uniform(.82, 1.18) * spread))
     wood, first, more, fine = Mesh(), Mesh(), Mesh(), Mesh()
     for b, (at, size) in enumerate(boughs):
         out = np.array([at[0], 0, at[2]])
@@ -102,20 +109,31 @@ def bough_crown(seed, layout):
 
         normal = lambda p: .72 * unit((p - at) / swell) + .38 * unit(p + [0, .45, 0]) + .10 * UP
         tone = r.uniform(.88, 1.12)
-        for ring, (th, n, mesh) in enumerate(((.22, 2, first), (.92, 4, first), (1.45, 3, first), (1.78, 3, first), (.62, 3, more))):
+
+        def lay(mesh, a, c, facing, roll):
+            """One branch from a to c, facing roughly one way, turned about itself."""
+            grown, length = unit(c - a), np.linalg.norm(c - a)
+            across = unit(np.cross(facing, grown))
+            q = r.uniform(-roll, roll)
+            across = unit(across * np.cos(q) + np.cross(grown, across) * np.sin(q))
+            mesh.card(a, grown, across, length, length * r.uniform(.86, 1.10), 1, light, normal, r.random(), b, at, tone=tone * r.uniform(.90, 1.10), flip=r.random() < .5, bend=r.uniform(-.16, .16))
+
+        # A few branches lie over the bough like shingles, their tips lifted off it.
+        for th, n in ((.28, 2), (.98, 3)):
             t0 = r.uniform(0, 7)
             for k in range(n):
                 ph = t0 + (k + r.uniform(-.25, .25)) / n * 2 * np.pi
-                th_ = th + r.uniform(-.16, .16)
-                half = r.uniform(.42, .70)
-                k_ = r.uniform(.80, 1.16)
-                a, c = on(th_ - half, ph, k_ * .92), on(th_ + half, ph + r.uniform(-.4, .4), k_ * 1.10)
-                grown = unit(c - a)
-                out_n = unit((on(th_, ph) - at))
-                across = unit(np.cross(out_n, grown) + r.normal(0, .22, 3))
-                across = unit(across - grown * (across @ grown))
-                length = np.linalg.norm(c - a)
-                mesh.card(a, grown, across, length, length * r.uniform(.92, 1.15), 1, light, normal, r.random(), b, at, tone=tone * r.uniform(.92, 1.08), flip=r.random() < .5, bend=r.uniform(-.14, .14))
+                th_, half = th + r.uniform(-.16, .16), r.uniform(.36, .52)
+                a, c = on(th_ - half, ph, .74), on(th_ + half, ph + r.uniform(-.5, .5), r.uniform(1.06, 1.26))
+                lay(first, a, c, unit(on(th_, ph) - at), .45)
+        # The others grow out of its middle every way, so that from the side their leafy ends
+        # make the outline and the sky shows between them. All but the last three are also
+        # there in the distance.
+        for k in range(10):
+            th_, ph = np.arccos(np.clip(.86 - 1.42 * (k * 3 % 10 + r.uniform(.2, .8)) / 10, -1, 1)), k * 2.4 + r.uniform(-.4, .4)
+            c = on(th_, ph, r.uniform(.98, 1.24))
+            a = at + (c - at) * r.uniform(.10, .28) + r.normal(0, .10, 3) * size
+            lay(first if k < 7 else more, a, c, unit(UP + .5 * unit(c - at) + r.normal(0, .25, 3)), .85)
         # Single-leaf sprays that break the outline and catch the light, for the overhead view.
         for k in range(5):
             th_, ph = r.uniform(.5, 1.5), r.uniform(0, 7)
@@ -199,7 +217,18 @@ def main():
     # (boughs in the layer, distance from the trunk, height, size), from the top down
     small = [(1, .10, .26, .42), (4, .42, .10, .42), (6, .70, -.15, .36), (3, .46, -.36, .36)]
     large = [(2, .16, .30, .34), (5, .40, .17, .35), (8, .66, .0, .32), (7, .84, -.22, .27), (4, .52, -.38, .32)]
-    crowns = bough_crown(71, small), bough_crown(72, large)
+    crowns = []
+    for kind, seed, layout in ((0, 71, small), (1, 72, large)):
+        # As wide as the crowns they replace: the radius is surveyed.
+        old = np.concatenate([v[np.unique(t)] for q, t in parts if q["kind"] in (kind, kind + 6)])
+        old = width(old[(old[:, 11] > -1.5)])
+        spread = 1.
+        for _ in range(6):
+            made = bough_crown(seed, layout, spread)
+            new = width([row for m in made[1:] for row in m.v])
+            spread *= old / new
+        print(f"kind {kind}: reach {old:.3f} before, {new:.3f} now, spread {spread:.3f}")
+        crowns.append(made)
     meshes = []
     for p, tris in parts:
         kind, mesh, simple = p["kind"], Mesh(), None
