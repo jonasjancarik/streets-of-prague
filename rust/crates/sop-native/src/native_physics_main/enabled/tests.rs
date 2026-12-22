@@ -65,9 +65,16 @@ fn actual_andel_upgrade_rebuilds_the_same_poles_and_rejects_stale_ground() {
     assert!(state.upgrade_ground(&cache, old, 0).is_none());
     let room = WORKER_BYTES - WorkerBudget::Generated.bytes();
     let size = cache.resident(neighbor).unwrap().payload.as_ref().unwrap().ground_world_pin_bytes();
+    let strong = |cache: &Cache<sop_world::tile_job::PreparedTile>| {
+        Arc::strong_count(&cache.resident(neighbor).unwrap().payload.as_ref().unwrap().world)
+    };
+    let initial = strong(&cache);
     let (ground, witness) = state.upgrade_ground(&cache, old, room)
         .unwrap_or_else(|| panic!("wire ground {size} bytes, spare {room}"));
-    assert!(free - cache.cpu_headroom() >= size);
+    let descriptor = free - cache.cpu_headroom();
+    assert!(descriptor > 0 && descriptor < size);
+    assert_eq!(strong(&cache), initial);
+    assert!(state.upgrade_ground(&cache, old, descriptor - 1).is_none());
     let mut tile = prepare(home, Some(ground));
     assert_eq!(cache.cpu_headroom(), free);
     witness.check(&cache, &mut tile);
@@ -82,6 +89,8 @@ fn actual_andel_upgrade_rebuilds_the_same_poles_and_rejects_stale_ground() {
     assert_eq!(next.geometry.garlands, previous.geometry.garlands);
     let without = tile.cpu_budget_bytes - next.retained_bytes();
 
+    assert_eq!(strong(&cache), initial);
+    let (late, _) = state.upgrade_ground(&cache, old, descriptor).unwrap();
     // A donor retirement after the join only invalidates the wire packet.
     cache.reconcile([demand(home)]).unwrap();
     witness.check(&cache, &mut tile);
@@ -89,6 +98,10 @@ fn actual_andel_upgrade_rebuilds_the_same_poles_and_rejects_stale_ground() {
     assert_eq!(tile.wires.as_ref().err(), cache.resident(home).unwrap().payload.as_ref().unwrap().wires.as_ref().err());
     assert!(tile.physics.as_ref().unwrap().is_some());
     assert!(state.upgrade_ground(&cache, old, room).is_none());
+    // If retirement precedes the wire phase, no stale pin can escape.
+    let expired = prepare(home, Some(late));
+    assert!(matches!(expired.wires, Err(sop_world::native_wires::Error::UnreadyCoverage(_))));
+    assert!(expired.physics.as_ref().unwrap().is_some());
 }
 
 fn check_andel_neighbor(finish:bool) {

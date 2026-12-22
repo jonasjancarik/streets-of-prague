@@ -1494,6 +1494,8 @@ impl Streaming {
             let room = WORKER_BYTES.saturating_sub(budget.bytes())
                 .min(free.saturating_sub(WORKER_BYTES))
                 .min(self.memory.collision_cpu_target().saturating_sub(used));
+            // Reserve the weak descriptor only. The worker must still
+            // pay for the entire pin inside the final wire phase.
             self.wires.upgrade_ground(&self.cache, old, room).unzip()
         } else { (None, None) };
         #[cfg(not(feature = "rapier-physics"))]

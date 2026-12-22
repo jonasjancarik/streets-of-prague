@@ -60,7 +60,7 @@ impl From<TileBytes> for WireInputs {
 /// a neighboring ground. Terrain and Rapier source capture use only
 /// their independently validated inputs.
 pub struct WireGround {
-    pin: crate::native_wires::Coverage,
+    source: crate::native_wires::DeferredGround,
     missing: [f64; 2],
     _credit: crate::streaming::TemporaryCpu,
 }
@@ -73,11 +73,14 @@ impl WireGround {
     ) -> Option<Box<Self>> {
         let row = cache.resident(id)?;
         let tile = row.payload.as_ref().filter(|p| p.world.source_ground)?;
-        let bytes = tile.ground_world_pin_bytes().checked_add(size_of::<Self>())?;
+        // Until pole construction only the descriptor and a Weak are
+        // live. Account for the Arc allocation even if its owner retires.
+        let bytes = size_of::<Self>() + size_of::<World>() + 2 * size_of::<usize>();
         if bytes > available { return None; }
         let credit = cache.reserve_temporary_cpu(bytes)?;
-        let pin = crate::native_wires::Coverage::from_prepared_ground(row.ticket, tile).ok()?;
-        Some(Box::new(Self { pin, missing, _credit: credit }))
+        let source = crate::native_wires::Coverage::from_prepared_ground(row.ticket, tile)
+            .ok()?.defer();
+        Some(Box::new(Self { source, missing, _credit: credit }))
     }
 }
 
@@ -1746,7 +1749,13 @@ impl TileBytes {
         // tracks or collision. Build once, in the space actually left.
         let (wires, cpu_budget_bytes) = if let Some(d) = donor {
             let live = checked_bytes([cpu_budget_bytes, reverse_pin_bytes])?;
-            match prepare_wires(std::slice::from_ref(&d.pin), live) {
+            // The complete ground owner is charged only here, before
+            // upgrading its Weak. prepare_with_limit includes that pin
+            // alongside every allocation. Drop it before cooking the IR.
+            let prepared = d.source.pin(wire_limit.saturating_sub(live))
+                .ok_or(crate::native_wires::Error::UnreadyCoverage(d.missing))
+                .and_then(|pin| prepare_wires(std::slice::from_ref(&pin), live));
+            match prepared {
                 Ok(w) if w.retained_bytes() <= wire_limit.saturating_sub(cpu_budget_bytes) => {
                     let bytes = cpu_budget_bytes + w.retained_bytes();
                     (Ok(Arc::new(w)), bytes)

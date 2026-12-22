@@ -35,7 +35,31 @@ pub struct Coverage {
     provenance: Provenance,
     bytes: usize,
 }
+/// Keep a receipt for a later phase without extending the World's
+/// lifetime across decoding, terrain construction and collision capture.
+pub(crate) struct DeferredGround {
+    world: std::sync::Weak<World>,
+    provenance: Provenance,
+    bytes: usize,
+}
+impl DeferredGround {
+    pub(crate) fn pin(&self, available: usize) -> Option<Coverage> {
+        if self.bytes > available { return None; }
+        Some(Coverage {
+            world: self.world.upgrade()?,
+            provenance: self.provenance,
+            bytes: self.bytes,
+        })
+    }
+}
 impl Coverage {
+    pub(crate) fn defer(self) -> DeferredGround {
+        DeferredGround {
+            world: Arc::downgrade(&self.world),
+            provenance: self.provenance,
+            bytes: self.bytes,
+        }
+    }
     /// Same actual world/ticket owner, with the existing precise ground-world
     /// pin charge. No normal chunks or sealed IR are retained by this Arc.
     pub fn from_prepared_ground(
