@@ -345,7 +345,7 @@ impl Model {
         let mut bytes = vec![0; END];
         flate2::read::GzDecoder::new(&include_bytes!("../../../../assets/street-road-v1.bin.gz")[..])
             .read_exact(&mut bytes)?;
-        ensure!(sha256(&bytes) == digest(b"768259660531001c2c2708449bae79579e68e4b9d00de79f70f7fc944dffdb4f"),
+        ensure!(sha256(&bytes) == digest(b"f4f5a3a838837c843fd18cb1e0e717c2087b40c977e0f533b3c387ec5db4b8e0"),
             "formed hatch Source bank identity");
         let base_json = json_root(base)?;
         let chassis = extras(&base_json, "hatch")?;

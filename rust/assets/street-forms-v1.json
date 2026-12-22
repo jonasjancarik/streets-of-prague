@@ -1,7 +1,7 @@
 {
   "road": {
-    "bytes": 13828081,
-    "sha256": "cb8e3a512227f9feb26711d44c2a5d6364a40760e78798881a733e37ff8697ee",
+    "bytes": 13818949,
+    "sha256": "bd38f7c7a3b263b587ccb65f634190a2abb122e5a03eba21fbe21fdbfe6d17d8",
     "sources": {
       "src/car.ts": "628d8bb52d8aabba4d35abd4da5cbb1535dfc8a6496be0e5c23f587e2ee472a7",
       "src/streetWheels.ts": "41b462e4c88449b6ccc14a4aaa46602a2977c8b90d4c743e18e778e43c38f220",
@@ -9,7 +9,7 @@
       "src/registrationPlates.ts": "77c9964491940bb02f9b4b3230ba205c82f68ed87e77fab302df2adcd12232b7",
       "src/sedanFinish.ts": "d56e78feea59d0b21a7a6d85ca4e29401a698fda67010dc62b675640c69fd21f",
       "public/e0af0444/hatch-street.glb": "afaff709c384e73d312018f92b6aee9272ff7cd39f4fa41e65f35921f685ca1f",
-      "public/e0af0444/suv-street.glb": "14f089e8227decd8b696e6dfa41153855b1089d4d360d59f88668dc8c4b10ddb",
+      "public/e0af0444/suv-street.glb": "ad22c434bc4123c45c06a6f2b36998b8cbebf5666a0886f022937dd068b5ad4b",
       "public/e0af0444/van-street.glb": "98a39f2b3b5a2a512038e1c55f274f0e5c2c52419d6f96fceb3b023e13cbc3c0",
       "public/e0af0444/estate-street.glb": "ff5c2c203bb434b97673a3a8f4c5ab58ae31afe0c411fda020137b868aa294e7",
       "public/e0af0444/taxi-street.glb": "42dadffff3f9d4dacc3fb96040c2adcb197a32dcbdd05980e93f98d314fd60a2",

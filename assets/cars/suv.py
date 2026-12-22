@@ -212,7 +212,7 @@ def face(m):
         m.moulding("Trim", L, bar, .012, .014, -.030, False, True)
     S.recess(m, FOG, .034, "Trim", "LampHousing")
     for y, z in ((.712, .440), (.742, .510)):
-        S.projector(m, L.find([("y", y, z, 1)])[0], .024, .030, 10, soft=.8)
+        S.projector(m, L.find([("y", y, z, 1)])[0], .024, .030, 8, soft=1.0)
     for k, end, low, high in ((1, LA, .296, .340), (-1, 0, .352, .420)):
         plate = S.half([("y", 0, low, k), ("y", .360, low, k), ("y", .400, high, k), ("y", 0, high, k)], (.012, .016), k)
         m.panel("DarkChrome", L, trim(L, plate, .001), lift=.007)
@@ -312,8 +312,8 @@ def fittings(body, ends):
         band = S.half([("y", 0, .922, -1), ("y", .640, .920, -1), ("y", .640, .958, -1), ("y", 0, .960, -1)], (.004, .004), -1)
         shop.panel("BlackGloss", L, trim(L, band, .001), lift=.0045)
         shop.edge("BlackGloss", L, band, .006, False, start=.0045)
-        light = L.find([("y", y, .941 - .002 * y, -1) for y in np.linspace(0, .634, 8)])
-        light[0, 0] = 0
+        # Each side's half stops short of the middle, as each lamp can break by itself.
+        light = L.find([("y", y, .941 - .002 * y, -1) for y in np.linspace(.010, .634, 8)])
         shop.moulding("Tail", L, light, .008, .004, .0045)
         flat = dense(rounded(L.find([("y", y, z, -1) for y, z in ((.560, .462), (.740, .466), (.748, .494), (.566, .490))]), .006, 2), .04)
         shop.panel("BlackGloss", L, inset(flat, -.008), lift=.0008, every=2)
@@ -331,7 +331,6 @@ def fittings(body, ends):
     b.tube("Trim", U.point(np.c_[np.linspace(0, .34, 7), np.linspace(.135, .175, 7) * UB], .007) * (1, -1, 1), .0068, 6)
     b.tube("Trim", U.point(np.c_[np.linspace(0, .18, 3), np.linspace(.075, .155, 3) * UB], .016) * (1, -1, 1), .0085, 6)
     b.tube("Metal", [(1.0, .10, .238), (-.70, .12, .230), (-1.12, .28, .250), (-1.60, .30, .285), (-1.90, .50, .290), (-2.16, .52, .300)], .026, 6)
-    body.ellipsoid("Metal", (-1.98, -.02, .290), (.13, .34, .055), 10, 4)
 
 
 def make():

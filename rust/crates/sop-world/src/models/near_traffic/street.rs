@@ -10,7 +10,7 @@ enum Forms {
     Extra,
     Patrol,
 }
-const ROAD_DIGEST: &str = "cb8e3a512227f9feb26711d44c2a5d6364a40760e78798881a733e37ff8697ee";
+const ROAD_DIGEST: &str = "bd38f7c7a3b263b587ccb65f634190a2abb122e5a03eba21fbe21fdbfe6d17d8";
 
 // Blender already shaded the shell. These per-vertex factors belong only to
 // the procedural cabin and wheel meshes assembled after export. Match by
@@ -158,7 +158,7 @@ impl PreparedNearTraffic {
             ),
             Forms::Road => (
                 include_bytes!("../../../../../assets/street-road-v1.bin.gz"),
-                13828081,
+                13818949,
                 ROAD_DIGEST,
                 "requestStreetForm-road",
                 &[0, 2, 3, 5, 6, 7],
