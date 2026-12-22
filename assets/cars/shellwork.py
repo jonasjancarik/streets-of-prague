@@ -11,7 +11,7 @@ import math
 
 import numpy as np
 
-from panelwork import Shop, Skin3, clamped, dense, flow, inset, loop_net, round_curve, rounded, spline, step, trim
+from panelwork import Shop, Skin3, clamped, dense, flow, inset, loop_net, mesh2, round_curve, rounded, spline, step, trim
 
 UP = np.array([0, 0, 1.0])
 
@@ -56,10 +56,36 @@ def lower_skin(plan, rows):
     return loop_surface(loop_net(net))
 
 
-def upper_skin(foot, head, bows=((0, 0), (0.16, 0.010), (0.36, 0.019), (0.58, 0.021), (0.78, 0.015), (0.92, 0.004), (0.985, -0.004)), rail=(0.014, 0.012, 0.040, 0.0225)):
+def seated(foot, low, root):
+    """Set the glasshouse on the body's top edge and give the way the body runs up to it.
+
+    `root`: (column, weight) keys, how far each column takes up the body's slope; columns past
+    the last key stand on the scuttle and are left alone.
+    """
+    foot, way, weight = foot.copy(), np.zeros((len(foot), 3)), np.zeros(len(foot))
+    s = np.linspace(0, 1, 4001)
+    edge, below = low(s, np.ones(4001)), low(s, np.full(4001, 0.994))
+    last = int(root[-1][0])
+    for i in range(last + 1):
+        k = 0 if i == 0 else np.argmin(((edge - foot[i]) ** 2).sum(1))
+        foot[i] = edge[k]
+        way[i] = unit(edge[k] - below[k])
+    weight[: last + 1] = np.interp(np.arange(last + 1), *zip(*root))
+    return foot, way, weight
+
+
+def upper_skin(foot, head, bows=((0, 0), (0.16, 0.010), (0.36, 0.019), (0.58, 0.021), (0.78, 0.015), (0.92, 0.004), (0.985, -0.004)), rail=(0.014, 0.012, 0.040, 0.0225), way=None, weight=None):
     """The glasshouse, turned over the cant rail into the roof."""
     out = np.c_[outward(foot), np.zeros(len(foot))]
     rows = [foot + (head - foot) * t + out * bow for t, bow in bows]
+    if way is not None:
+        # Where a painted pillar grows out of the body, the first rows leave along the body's slope.
+        tall = np.linalg.norm(head - foot, axis=1)
+        starts = []
+        for t, share in ((0.05, 1.0), (0.11, 0.72)):
+            plain = foot + (head - foot) * t + out * 0.010 * t / 0.16
+            starts.append(plain + (foot + way * (tall * t)[:, None] - plain) * weight[:, None] * share)
+        rows[1:1] = starts
     rows += [head - out * rail[0] + (0, 0, rail[1]), head - out * rail[2] + (0, 0, rail[3])]
     net = np.stack(rows)
     net[:, 0, 1] = net[:, -1, 1] = 0
@@ -135,11 +161,13 @@ class Shell:
     FLARE = (0, 0.012, 0.0235, 0.030, 0.0365, 0.044, 0.056)
     LAPS = (0.44, 0.57)  # how far in the wheel wells reach, front and rear
 
-    def __init__(self, plan, rows, foot, head, axles, hub, arch, bonnet, roof, lip=0.005):
+    def __init__(self, plan, rows, foot, head, axles, hub, arch, bonnet, roof, lip=0.005, root=None):
         self.axles, self.hub, self.arch, self.lip = axles, hub, arch, lip
         self.rim = arch + self.FLARE[-1]
         self.n, self.m = len(plan), len(foot)
-        self.low, self.up = lower_skin(plan, rows), upper_skin(foot, head)
+        self.low = lower_skin(plan, rows)
+        foot, way, weight = seated(foot, self.low, root) if root else (foot, None, None)
+        self.up = upper_skin(foot, head, way=way, weight=weight)
         away = lambda p: (p[0] * 0.3, p[1], 0.05)
         self.L, self.U = Skin3(self.low, away, self.flare), Skin3(self.up, away)
         self.BONNET = Skin3(bonnet_skin(self.low, self.n, *bonnet), (0, 0, 1))
@@ -201,7 +229,42 @@ class Shell:
     # ---- parts of the metal
     def panel(self, shop, mat, loop, holes=(), soft=None, skin=None, lift=0.0):
         skin = skin or self.L
-        shop.panel(mat, skin, trim(skin, loop, 0.0024, soft), holes, lift)
+        shop.panel(mat, skin, self.stitched(skin, trim(skin, loop, 0.0024, soft), soft), holes, lift)
+
+    def stitched(self, skin, loop, soft=None, near=0.007):
+        """Add a point wherever an outline crosses a row of the skin, so creases run on across a shut line.
+
+        Not along `soft`, where the next piece has exactly these points and an extra one would open a crack.
+        """
+        on = np.zeros(len(loop), bool)
+        if soft is not None and len(soft):
+            on = ((loop[:, None] - np.asarray(soft)[None]) ** 2).sum(2).min(1) < 1e-10
+        out = []
+        for p, q, a, b in zip(loop, np.roll(loop, -1, 0), on, np.roll(on, -1)):
+            out.append(p)
+            if abs(q[1] - p[1]) < 1e-6 or (a and b):
+                continue
+            k = np.sort((skin.rows - p[1]) / (q[1] - p[1]))
+            size = np.linalg.norm(q - p)
+            for t in k[(k * size > near) & ((1 - k) * size > near)]:
+                out.append(p + (q - p) * t)
+        return np.array(out)
+
+    def cut_at(self, line, level):
+        """Split a shut line that runs downwards where it passes a height: (above, below)."""
+        line = np.asarray(line, float)
+        p = self.L.surface(line)
+        drop = p[:, 2] - level(p[:, 0])
+        k = int(np.flatnonzero(drop <= 0)[0])
+        w = drop[k - 1] / (drop[k - 1] - drop[k])
+        spot = line[k - 1] + (line[k] - line[k - 1]) * w
+        return join(line[:k], spot), join(spot, line[k:])
+
+    def clad(self, shop, loop, lift=0.0045):
+        """A piece of plastic cladding that stands proud of the metal, with a wall all round."""
+        loop = trim(self.L, loop, 0.003)
+        shop.panel("Trim", self.L, loop, lift=lift)
+        shop.edge("Trim", self.L, loop, lift + 0.004, start=lift)
 
     def bands(self, shop, rows, mat="Paint"):
         shop.band(mat, [self.L.point(q) for q in rows], [self.L.normal(q) for q in rows], False)
@@ -254,10 +317,10 @@ class Shell:
         shop.band("Paint", [L.point(r, -d) for r, d in zip(rims, (0, 0.006, 0.017, 0.021))], [n] * 4)
         shop.panel("Paint", L, rims[-1], lift=-0.021)
         shop.edge("DoorSeam", L, cup, 0.003)
-        t = np.linspace(-1, 1, 13)
+        t = np.sin(np.linspace(-1, 1, 17) * math.pi / 2)
         bar = c + np.c_[t * wide * 1.17, 0.004 + tilt * t]
-        swell = np.sin(np.pi * np.linspace(0.02, 0.98, 13))
-        lift = 0.021 * np.sin(np.pi * np.linspace(0.03, 0.97, 13)) ** 0.42
+        swell = np.maximum(np.cos(np.linspace(-1, 1, 17) * math.pi / 2), 1e-4)
+        lift = 0.0165 * swell**0.5 - 0.003  # both ends sink into the door
         p, n = L.point(bar), L.normal(bar)
         w = np.maximum(0.25, swell**0.3)[:, None]
         rows, sides = [], []
@@ -322,8 +385,22 @@ class Shell:
         shop.band("Lamp", [slot(1), slot(0.02)], [flat, flat])
 
     def cover(self, shop, loop, mat="LensCover"):
-        shop.panel(mat, self.L, trim(self.L, loop, 0.0015), lift=-0.001)
-        shop.seam(self.L, loop, 0.006, 0.004, "GlassSeal", True)
+        """A clear moulding that swells out of its opening, rounded over at the rim."""
+        L, edge = self.L, trim(self.L, loop, 0.0015)
+        at, tri = mesh2(edge, (), L.cols[::2], L.rows[::2], 0.35, inset(edge, 0.008)[::2])
+        a, b = edge, np.roll(edge, -1, 0) - edge
+        k = np.clip(((at[:, None] - a) * b).sum(2) / (b * b).sum(1), 0, 1)
+        gap = at[:, None] - (a + b * k[:, :, None])
+        far = np.linalg.norm(gap, axis=2)
+        near = far.min(1)
+        away = gap[np.arange(len(at)), far.argmin(1)] / np.maximum(near, 1e-6)[:, None]
+        rise, slope = 0.0045 * (1 - np.exp(-near / 0.007)), (0.64 * np.exp(-near / 0.007))[:, None]
+        e = 2e-3
+        u = unit(L.point(at + (e, 0)) - L.point(at - (e, 0)))
+        v = unit(L.point(at + (0, e)) - L.point(at - (0, e)))
+        n = unit(L.normal(at) - (u * away[:, :1] + v * away[:, 1:]) * slope)
+        shop.add(mat, L.point(at, rise - 0.001), n, tri)
+        shop.seam(L, loop, 0.006, 0.004, "GlassSeal", True)
 
     def sensor(self, shop, spots):
         for c in self.L.find(spots):
