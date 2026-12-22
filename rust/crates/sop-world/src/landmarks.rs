@@ -31,6 +31,19 @@ pub fn source_demands<'a>(
     tile_limit: usize,
     supported: impl Fn(&LandmarkEntry) -> Result<bool>,
 ) -> Result<()> {
+    let mut add = source_demand_writer(demand, tile_limit);
+    for entry in entries.filter(|e| e.shared()) {
+        add(entry, supported(entry)?)?;
+    }
+    Ok(())
+}
+
+/// Prepare the sorted base once. Accept support results in manifest order
+/// even when physics checks several bounds in one pass over the bodies.
+pub fn source_demand_writer(
+    demand: &mut Vec<crate::streaming::Demand>,
+    tile_limit: usize,
+) -> impl FnMut(&LandmarkEntry, bool) -> Result<()> + '_ {
     demand.sort_unstable_by_key(|row| row.tile);
     demand.dedup_by(|next, kept| {
         if next.tile != kept.tile { return false; }
@@ -41,12 +54,19 @@ pub fn source_demands<'a>(
         true
     });
     // Donors added below never recursively create another family's interest.
-    let base = demand.iter().map(|d| d.tile).collect::<std::collections::BTreeSet<_>>();
-    for entry in entries.filter(|e|e.shared()) {
-        let support = supported(entry)?;
-        let viewed = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.gpu_requested || d.required));
-        let cpu = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.cpu_required || d.required));
-        if !cpu && !viewed && !support { continue; }
+    // Only the suffix is appended below. Updates to existing rows are
+    // visible to later families, exactly as with the original base set.
+    let base = demand.len();
+    move |entry, support| {
+        let (mut viewed, mut cpu) = (false, false);
+        for tile in &entry.tiles {
+            if let Ok(i) = demand[..base].binary_search_by_key(tile, |row| row.tile) {
+                let d = &demand[i];
+                viewed |= d.gpu_requested || d.required;
+                cpu |= d.cpu_required || d.required;
+            }
+        }
+        if !cpu && !viewed && !support { return Ok(()); }
         // An optional camera request is not a committed image. In FullCity
         // the protected render pass joins visible families and ranks the
         // speculative ring after all CPU and independent image owners.
@@ -73,8 +93,8 @@ pub fn source_demands<'a>(
                 });
             }
         }
+        Ok(())
     }
-    Ok(())
 }
 // Name, home, donor. The manifest lists each pair in tile order, which
 // puts Ludmila's donor first. Keep the query filter and identity check tied.

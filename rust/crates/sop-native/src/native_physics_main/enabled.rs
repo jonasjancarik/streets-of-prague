@@ -883,9 +883,10 @@ impl State {
         let Some(scene)=&self.scene else{return Ok(true);};
         scene.can_retire_step(epoch,flight,walker).map_err(|e|anyhow::anyhow!("actual doorway support lifetime: {e:?}"))
     }
-    pub fn landmark_supported(&self,map:&Arc<MapIndex>,bounds:[[f64;3];2],walker:Option<[f64;2]>)->Result<bool>{
-        let Some(scene)=self.scene.as_deref().filter(|_|self.requested)else{return Ok(false);};
-        scene.landmark_supported(self.epoch,map,bounds,walker).map_err(|e|anyhow::anyhow!("actual landmark static-source support: {e:?}"))
+    pub fn mark_landmark_support(&self, map: &Arc<MapIndex>, queries: &mut [([[f64; 3]; 2], bool)]) -> Result<()> {
+        let Some(scene) = self.scene.as_deref().filter(|_| self.requested) else { return Ok(()) };
+        scene.mark_landmark_support(self.epoch, map, queries)
+            .map_err(|e| anyhow::anyhow!("actual landmark static-source support: {e:?}"))
     }
     pub fn plan_landmark_sources(&mut self,map:&Arc<MapIndex>,tiles:&[TileId])->Result<()> {
         ensure!(tiles.len()<=sop_world::landmarks::COUPLED_HOMES,"complete authored home source bank");

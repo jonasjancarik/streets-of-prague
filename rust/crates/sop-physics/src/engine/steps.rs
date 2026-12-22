@@ -262,6 +262,10 @@ impl Scene {
             std::array::from_fn(|i| bounds[0][i] - 1.),
             std::array::from_fn(|i| bounds[1][i] + 1.),
         ];
+        self.any_body_sweep(|swept| overlap(expanded, swept))
+    }
+
+    fn any_body_sweep(&self, mut hit: impl FnMut([[f64; 3]; 2]) -> bool) -> Result<bool, Error> {
         for (_, body) in self
             .backend
             .world
@@ -289,7 +293,7 @@ impl Scene {
                     std::array::from_fn(|i| lo[i].min(lo[i] + velocity[i] * DT) - turn),
                     std::array::from_fn(|i| hi[i].max(hi[i] + velocity[i] * DT) + turn),
                 ];
-                if overlap(expanded, swept) {
+                if hit(swept) {
                     return Ok(true);
                 }
             }
@@ -324,6 +328,44 @@ impl Scene {
         if !bounds.iter().flatten().all(|v|v.is_finite())||(0..3).any(|i|bounds[0][i]>bounds[1][i]){return Err(Error::Invalid);}
         self.step_supported(bounds,walker)
     }
+    /// One immutable Scene query for all the shared homes in a batch.
+    /// The caller checks the walker separately. Consume the scratch bounds
+    /// in place so the same one-metre expansion is rounded exactly once.
+    pub fn mark_landmark_support(
+        &self,
+        epoch: u64,
+        map: &Arc<MapIndex>,
+        queries: &mut [([[f64; 3]; 2], bool)],
+    ) -> Result<(), Error> {
+        self.check_epoch(epoch)?;
+        if !Arc::ptr_eq(map, &self.map) { return Err(Error::ForeignMap); }
+        for (bounds, supported) in queries.iter_mut() {
+            if !bounds.iter().flatten().all(|v| v.is_finite())
+                || (0..3).any(|i| bounds[0][i] > bounds[1][i])
+            {
+                return Err(Error::Invalid);
+            }
+            *supported = false;
+            for i in 0..3 {
+                bounds[0][i] -= 1.;
+                bounds[1][i] += 1.;
+            }
+        }
+        let mut missing = queries.len();
+        if missing > 0 {
+            self.any_body_sweep(|swept| {
+                for (bounds, supported) in queries.iter_mut() {
+                    if !*supported && overlap(*bounds, swept) {
+                        *supported = true;
+                        missing -= 1;
+                    }
+                }
+                missing == 0
+            })?;
+        }
+        Ok(())
+    }
+
     /// Full cluster validates/cooks before any installed shape is removed or
     /// exposed. Visual generation does not replace an unchanged Source flight.
     pub fn prepare_steps(
@@ -652,6 +694,23 @@ mod tests {
         let body = scene.r2_body().unwrap().body;
         scene.backend.world.bodies[body].sleep();
         assert!(!scene.can_retire_step(1, &f2[0], None).unwrap());
+        // Shared landmark checks include sleeping bodies and must agree
+        // with the independent per-flight check even across batch edges.
+        let around = |dx: f64| [
+            [point[0] + dx, -1000., -point[1] - 1.],
+            [point[0] + dx + 1., 1000., -point[1] + 1.],
+        ];
+        let original = [around(0.), around(400.), around(-1.), around(-400.)];
+        let mut rows = original.map(|b| (b, true));
+        let map = &tile.world.index;
+        scene.mark_landmark_support(1, map, &mut rows).unwrap();
+        assert_eq!(rows.map(|(_, hit)| hit), [true, false, true, false]);
+        for (bounds, (_, answer)) in original.into_iter().zip(rows) {
+            assert_eq!(answer, scene.landmark_supported(1, map, bounds, None).unwrap());
+        }
+        assert!(scene.mark_landmark_support(2, map, &mut rows).is_err());
+        rows[0].0[1][0] = f64::NAN;
+        assert!(scene.mark_landmark_support(1, map, &mut rows).is_err());
         assert!(matches!(
             scene.prepare_steps(1, &[], None),
             Err(Error::Pinned(_))

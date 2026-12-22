@@ -139,12 +139,7 @@ impl Streaming {
         }
         BaseCell::Unchanged
     }
-    fn landmark_supports(
-        &self,
-        entry: &sop_world::tile_sources::LandmarkEntry,
-        physics: Option<&crate::native_physics_main::State>,
-        walker: Option<[f64; 2]>,
-    ) -> Result<bool> {
+    fn landmark_bounds(&self, entry: &sop_world::tile_sources::LandmarkEntry) -> Result<[[f64; 3]; 2]> {
         let home = entry.home.context("actual landmark Source home")?;
         let model = self
             .cache
@@ -173,18 +168,47 @@ impl Streaming {
             },
             |m| m.model.bounds,
         );
-        if !bounds[0][0].is_finite(){return Ok(false)}
-        let walker_support = walker.is_some_and(|p| {
-            p[0] >= bounds[0][0] - 0.5
-                && p[0] <= bounds[1][0] + 0.5
-                && -p[1] >= bounds[0][2] - 0.5
-                && -p[1] <= bounds[1][2] + 0.5
-        });
-        Ok(walker_support
-            || physics.map_or(Ok(false), |p| {
-                p.landmark_supported(&self.index, bounds, walker)
-            })?)
+        Ok(bounds)
     }
+
+    fn visit_landmarks(
+        &self,
+        physics: Option<&crate::native_physics_main::State>,
+        walker: Option<[f64; 2]>,
+        mut visit: impl FnMut(&sop_world::tile_sources::LandmarkEntry, bool) -> Result<()>,
+    ) -> Result<()> {
+        let Some(sources) = self.sources.as_ref() else { return Ok(()) };
+        let mut entries = sources.all_landmark_entries()?.filter(|entry| entry.shared());
+        // Keep only this read's scratch. A replacement can change the
+        // physical bounds between admission and the camera demand pass.
+        loop {
+            let mut rows = arrayvec::ArrayVec::<_, 16>::new();
+            let mut queries = arrayvec::ArrayVec::<_, 16>::new();
+            for entry in entries.by_ref().take(rows.capacity()) {
+                let b = self.landmark_bounds(entry)?;
+                let valid = b[0][0].is_finite();
+                let person = valid && walker.is_some_and(|[x, y]| {
+                    x >= b[0][0] - 0.5 && x <= b[1][0] + 0.5
+                        && -y >= b[0][2] - 0.5 && -y <= b[1][2] + 0.5
+                });
+                let query = (valid && !person && physics.is_some()).then(|| {
+                    let i = queries.len();
+                    queries.push((b, false));
+                    i
+                });
+                rows.push((entry, person, query));
+            }
+            if rows.is_empty() { return Ok(()); }
+            if !queries.is_empty() && let Some(p) = physics {
+                ensure!(walker.is_none_or(|v| v.into_iter().all(f64::is_finite)), "invalid landmark walker");
+                p.mark_landmark_support(&self.index, &mut queries)?;
+            }
+            for (entry, person, query) in rows {
+                visit(entry, person || query.is_some_and(|i| queries[i].1))?;
+            }
+        }
+    }
+
     pub(super) fn refresh_landmark_physics(
         &self,
         physics: &mut crate::native_physics_main::State,
@@ -192,31 +216,28 @@ impl Streaming {
     ) -> Result<()> {
         let mut homes = [TileId(0, 0); sop_world::landmarks::COUPLED_HOMES];
         let mut count = 0;
-        if let Some(sources) = self.sources.as_ref() {
-            for entry in sources
-                .all_landmark_entries()?
-                .filter(|e|e.shared())
-            {
-                if self.landmark_supports(entry, Some(physics), walker)? {
-                    let home = entry.home.context("authored actual home")?;
-                    if homes[..count].contains(&home){continue}
+        self.visit_landmarks(Some(physics), walker, |entry, supported| {
+            if supported {
+                let home = entry.home.context("authored actual home")?;
+                if !homes[..count].contains(&home) {
                     ensure!(count < homes.len(), "all admitted authored source homes");
                     homes[count] = home;
                     count += 1;
                 }
             }
-        }
+            Ok(())
+        })?;
         physics.plan_landmark_sources(&self.index, &homes[..count])
     }
+
     pub(super) fn add_landmark_source_demands(
         &self,
         demand: &mut Vec<Demand>,
         physics: Option<&crate::native_physics_main::State>,
         walker: Option<[f64; 2]>,
     ) -> Result<()> {
-        let Some(sources) = self.sources.as_ref() else {
-            return Ok(());
-        };
-        sop_world::landmarks::source_demands(sources.all_landmark_entries()?, demand, self.cache.tile_limit(), |entry| self.landmark_supports(entry, physics, walker))
+        if self.sources.is_none() { return Ok(()); }
+        let add = sop_world::landmarks::source_demand_writer(demand, self.cache.tile_limit());
+        self.visit_landmarks(physics, walker, add)
     }
 }
