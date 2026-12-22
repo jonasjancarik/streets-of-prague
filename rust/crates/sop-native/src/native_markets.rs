@@ -26,6 +26,7 @@ pub struct Markets {
     tents: Vec<Tent>,
     next: f64,
     mask: u8,
+    winter_tickets: Option<[Option<Ticket>; 4]>,
     pub rows: Vec<Stall>,
     pub bodies: Vec<Obstacle>,
     pub locations: sop_render::umbrellas::festive::Locations,
@@ -51,6 +52,7 @@ impl Markets {
             festive: sop_world::festive::sites(map)?,
             tents: Vec::new(),
             mask: 0,
+            winter_tickets: None,
             next: 0.,
             rows: Vec::new(),
             bodies: Vec::new(),
@@ -138,9 +140,26 @@ impl Markets {
     pub fn active(&self) -> bool {
         !self.cells.is_empty()
     }
-    fn winter(&mut self, stream: &Streaming, date: f64) {
+    // The four surveyed sites and offsets never move. Their ground,
+    // collision stamps and heights belong to the exact resident worlds.
+    // Leave Saturday tent placement on its own refresh and retry cadence.
+    fn reuse_winter(&mut self, active: bool, refresh: bool,
+        mut loaded: impl FnMut([f64; 2]) -> Option<Ticket>) -> bool {
+        if self.mask != 0 || refresh {
+            self.winter_tickets = None;
+            return false;
+        }
+        let mut tickets = [None; 4];
+        if active {
+            for site in &self.festive {
+                tickets[site.index] = loaded(site.centre);
+            }
+        }
+        self.winter_tickets.replace(tickets) == Some(tickets)
+    }
+    fn winter(&mut self, stream: &Streaming, active: bool) {
         self.locations = Default::default();
-        if !sop_core::season::Season::at(date).is_some_and(|s| s.festive > 0.5) {
+        if !active {
             return;
         }
         for site in &self.festive {
@@ -226,10 +245,18 @@ impl Markets {
             self.mask = mask;
             self.next = 0.5;
         }
+        // Shop display rows are appended independently every frame.
         self.rows.clear();
+        let festive = sop_core::season::Season::at(date).is_some_and(|s| s.festive > 0.5);
+        if self.reuse_winter(festive, refresh, |at| {
+            let r = stream.cache.resident(stream.coverage.at(at)?)?;
+            r.payload.as_ref().map(|_| r.ticket)
+        }) {
+            return;
+        }
         self.bodies.clear();
         self.cells.clear();
-        self.winter(stream, date);
+        self.winter(stream, festive);
         if !refresh && mask == 0 {
             return;
         }
@@ -319,6 +346,28 @@ impl Tent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn winter_stamps_follow_the_published_ticket_and_calendar() {
+        let mut market = Markets::default();
+        market.festive.push(sop_world::festive::Site {
+            index: 3, centre: [4., 7.], height: 12., stalls: vec![],
+        });
+        let old = Ticket { tile: sop_world::streaming::TileId(60, 63), generation: 1 };
+        let next = Ticket { generation: 2, ..old };
+        assert!(!market.reuse_winter(true, false, |_| None));
+        assert!(market.reuse_winter(true, false, |_| None));
+        assert!(!market.reuse_winter(true, false, |_| Some(old)));
+        assert!(market.reuse_winter(true, false, |_| Some(old)));
+        assert!(!market.reuse_winter(true, false, |_| Some(next)));
+        assert!(!market.reuse_winter(false, false, |_| unreachable!()));
+        assert!(market.reuse_winter(false, false, |_| unreachable!()));
+        market.mask = 1;
+        assert!(!market.reuse_winter(true, false, |_| unreachable!()));
+        market.mask = 0;
+        assert!(!market.reuse_winter(true, true, |_| unreachable!()));
+        assert!(!market.reuse_winter(true, false, |_| Some(old)));
+        assert!(!market.reuse_winter(true, false, |_| None));
+    }
     #[test]
     fn saturday_market_boundaries() {
         assert!(!open(31., 5., 8., 30.));

@@ -318,11 +318,18 @@ impl State {
         if let Some(scene)=&self.scene{scene.refresh_fence_page(self.epoch,bank).map_err(|e|anyhow::anyhow!("Source fence reload {e:?}"))?;}
         Ok(())
     }
-    pub fn sync_markets(&mut self,epoch:u64,stalls:&mut Vec<sop_world::festive::Obstacle>)->Result<()> {
+    pub fn sync_markets(&mut self,epoch:u64,stalls:&[sop_world::festive::Obstacle])->Result<()> {
         if let Some(scene)=self.scene.as_deref_mut(){
             if scene.r2_pending_contacts(){return Ok(());}
-            stalls.retain(|p|scene.tickets().any(|t|t==p.ticket));
-            scene.sync_markets(epoch,stalls).map_err(|e|anyhow::anyhow!("market collision: {e:?}"))?;
+            // The visual stamp can outlive a physical ticket. Keep the
+            // complete set for the next install, even across a held step.
+            let mut active = arrayvec::ArrayVec::<_, 100>::new();
+            for p in stalls {
+                if scene.tickets().any(|t| t == p.ticket) {
+                    active.try_push(*p).map_err(|_| anyhow::anyhow!("market obstacle capacity"))?;
+                }
+            }
+            scene.sync_markets(epoch,&active).map_err(|e|anyhow::anyhow!("market collision: {e:?}"))?;
         }
         Ok(())
     }

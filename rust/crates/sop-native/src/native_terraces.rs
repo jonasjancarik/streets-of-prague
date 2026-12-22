@@ -70,7 +70,7 @@ impl App {
             stream.close.shop_displays(stream,open,&mut rows);
             stream.markets.rows=rows;
             #[cfg(feature="rapier-physics")]
-            self.physics.sync_markets(u64::from(self.scene_epoch),&mut stream.markets.bodies)?;
+            self.physics.sync_markets(u64::from(self.scene_epoch),&stream.markets.bodies)?;
             if self.terraces.places()==0{return gpu.renderer.stage_stalls(&stream.markets.rows);}
         }
         if self.terraces.places() == 0 {
