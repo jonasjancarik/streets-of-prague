@@ -122,7 +122,7 @@ impl ReadyNativeMasonry {
             label: Some("source masonry shared textures and raw mask"),
             layout: &material_layout,
             entries: &[
-                stone.tags.image(),crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(device,filtering)),
+                stone.tags.image(), stone.tags.relief(),crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(device,filtering)),
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: windows.material_frame_binding(),

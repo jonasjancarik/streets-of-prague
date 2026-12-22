@@ -341,6 +341,16 @@ impl Kit {
     }
 }
 
+/// Flower boxes standing on a sill, as many as its width takes.
+pub(super) fn window_box(l: f64, r: f64, y: f64, z: f64, v: f64) -> Vec<Face> {
+    let mut kit = Kit(Vec::new());
+    let n = ((r - l) / 0.80).floor().max(1.) as usize;
+    for i in 0..n {
+        let x = (l + r) * 0.5 + (i as f64 - (n - 1) as f64 * 0.5) * 0.80;
+        kit.planter(x, y, z, (v + i as f64 * 0.013) % 1.);
+    }
+    kit.0
+}
 pub(super) fn furniture(
     layer: usize,
     j: usize,

@@ -21,6 +21,7 @@ mod tests {
     use super::*;
     #[test]
     fn timing_is_optional_and_does_not_enable_fast_paths() {
+        const BC: wgpu::Features = wgpu::Features::TEXTURE_COMPRESSION_BC;
         let mut c = Capabilities {
             profile: Profile::NativeTimed,
             backend: wgpu::Backend::Vulkan,
@@ -36,10 +37,24 @@ mod tests {
         c.available_features = wgpu::Features::empty();
         assert!(c.enabled_features().is_empty());
         c.available_features = wgpu::Features::all();
-        for p in [Profile::Native, Profile::Portable, Profile::PortableSource, Profile::PortableSourceRoad] {
+        assert_eq!(
+            c.enabled_features(),
+            BC | wgpu::Features::TIMESTAMP_QUERY
+                | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+                | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES
+        );
+        // Block compression is a way to store textures, not a way to draw.
+        c.profile = Profile::Native;
+        assert_eq!(c.enabled_features(), BC);
+        for p in [Profile::Portable, Profile::PortableSource, Profile::PortableSourceRoad] {
             c.profile = p;
             assert!(c.enabled_features().is_empty());
         }
+        c.available_features = wgpu::Features::all() - BC;
+        c.profile = Profile::Native;
+        assert!(c.enabled_features().is_empty());
+        c.available_features = wgpu::Features::empty();
+        assert!(c.enabled_features().is_empty());
     }
     #[test]
     fn source_road_requests_exact_existing_storage_without_changing_plain_source(){
@@ -120,10 +135,14 @@ impl Capabilities {
         Ok(d)
     }
     pub fn enabled_features(&self) -> wgpu::Features {
-        if self.profile == Profile::NativeTimed {
-            self.available_features & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES)
-        } else {
-            wgpu::Features::empty()
+        // Compressed textures only change how much memory an image takes. Cards without
+        // them, and every portable profile, read an uncompressed copy instead.
+        let stored = wgpu::Features::TEXTURE_COMPRESSION_BC;
+        let timed = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES;
+        self.available_features & match self.profile {
+            Profile::Native => stored,
+            Profile::NativeTimed => stored | timed,
+            Profile::Portable | Profile::PortableSource | Profile::PortableSourceRoad => wgpu::Features::empty(),
         }
     }
 }

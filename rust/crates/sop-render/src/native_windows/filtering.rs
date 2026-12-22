@@ -42,7 +42,7 @@ impl ReadyNativeWindow {
             entries: &{
                 let mut all = entries().to_vec();
                 all.extend([
-                    stone.tags.image(),
+                    stone.tags.image(), stone.tags.relief(),
                     crate::native_stone::tags::binding(&tag_sampler),
                 ]);
                 all
