@@ -412,7 +412,12 @@ impl State {
         if let Some(error) = self.fault {
             return Err(error);
         }
+        let previous = self.hold;
         let result = self.advance(frame, random, bodies);
+        if let Some(reason) = self.hold && previous != self.hold {
+            tracing::debug!(target:"sop_native::residency", stamp=frame.stamp, reason,
+                rigs=self.rigs.len(), crew=self.crew.len(), "medical support wait");
+        }
         if let Err(error) = result {
             self.fault = Some(error);
         }

@@ -2296,7 +2296,10 @@ impl Streaming {
                     self.navigation.retire(ticket);
                 }
             } else { drop(demand); }
+            let private = phase("retire_private");
             self.prune_private(false);
+            drop(private);
+            let images = phase("retire_images");
             // Queue ownership, not CPU support retirement, releases render credit.
             let mut retire_render = [None; 49];
             for (slot, row) in retire_render.iter_mut().zip(self.cache.residents().filter(|r| !r.gpu_requested() && r.gpu_bytes != 0 && render_union.as_ref().is_some_and(|(u,_,_)|!u.slice().contains(&r.ticket.tile)))) {
@@ -2313,6 +2316,8 @@ impl Streaming {
                 self.forget_page_images(ticket,renderer);
                 retire_after_submission(renderer, gpu, cpu);
             }
+            drop(images);
+            let _receivers = phase("retire_receivers");
             if let Some((_,ground,_))=&render_union
                 &&self.overlay_ground.accept(&self.cache,ground){
                 // Eligibility may change without replacing World/Ticket: a
