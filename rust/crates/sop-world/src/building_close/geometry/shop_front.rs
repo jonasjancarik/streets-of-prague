@@ -446,7 +446,6 @@ pub(super) fn build(order: &Order) -> Option<Front> {
         ("print:dog", "dog", chance(66) < 0.5),
         ("print:no-icecream", "no-icecream", chance(67) < 0.4),
         ("print:pull", "pull", chance(68) < 0.6),
-        ("print:poster", "Polední menu", wide > 3. && chance(69) < 0.8),
         ("print:job", "Nabídka práce", wide > 3. && chance(70) < 0.35),
     ] {
         if there {

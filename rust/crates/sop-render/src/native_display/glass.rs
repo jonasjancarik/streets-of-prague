@@ -22,6 +22,17 @@ pub(super) fn shader() -> String {
     .join("\n");
     crate::sun_shadows::material_shader(&source)
 }
+#[test]
+fn glass_shader_validates() {
+    use wgpu::naga::{front::wgsl, valid};
+    let module = wgsl::parse_str(&shader()).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&shader())));
+    valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty()).validate(&module).unwrap();
+    let images = module.global_variables.iter().filter(|(_, v)| {
+        matches!(module.types[v.ty].inner, wgpu::naga::TypeInner::Image { .. })
+    });
+    // As many as the shop windows' own shader declares.
+    assert!(images.count() <= 17);
+}
 pub(super) fn layout(device: &wgpu::Device, mut entries: Vec<wgpu::BindGroupLayoutEntry>) -> wgpu::BindGroupLayout {
     layers::entry(&mut entries);
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
