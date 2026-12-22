@@ -1,5 +1,5 @@
 //! Installed immutable standing pictures + separately named NativeKnown trunks.
-use crate::{App, assets::Assets};
+use crate::App;
 use anyhow::{Context, Result, ensure};
 use sop_render::standing_trees::assets::Prepared;
 use sop_world::models::standing_trees::PreparedTrees;
@@ -29,7 +29,6 @@ pub async fn prepare(
     pixels: &mut Option<Arc<Prepared>>,
     wood: &Wood,
     streets: &mut crate::native_materials::Streets,
-    location: &str,
     samples: u32,
 ) -> Result<()> {
     if source.is_none() {
@@ -41,7 +40,7 @@ pub async fn prepare(
     if pixels.is_none() {
         *pixels = Some(match streets.pixels.take() {
             Some(result) => result?,
-            None => crate::native_materials::pixels(&Assets::new(location)?, None).await?,
+            None => crate::native_materials::pixels(None).await?,
         });
     }
     renderer

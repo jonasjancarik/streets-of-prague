@@ -1,0 +1,59 @@
+// Broadleaf crowns and bark. Leaf cards come from assets/trees/crowns.py and their
+// pictures from assets/trees/leaves.py: red light, green and blue tilt, alpha the leaf.
+// Out.tuft carries (species, picture) on them. Species: 0 lime, 1 maple, 2 plane,
+// 3 horse chestnut, 4 small oval leaves.
+struct Bough{at:vec3<f32>,size:f32,turn:vec2<f32>};
+/// Each tree grows its own crown from the shared one: every bough reaches further or less
+/// far, higher or lower, and a few are missing. One side is always fuller than the other.
+fn own_bough(place:vec2<f32>,b:f32,anchor:vec3<f32>)->Bough{
+ let seed=floor(place*8.);
+ let h=vec4(hash12(seed+vec2(b*7.3,b*1.7)),hash12(seed.yx+vec2(b*3.1,11.)),hash12(seed+vec2(29.,b*5.9)),hash12(seed+vec2(b*2.3,61.)));
+ let full=hash12(seed+vec2(3.,5.))*TAU;let side=cos(atan2(anchor.z,anchor.x)-full);
+ let a=(h.x-.5)*.62;let c=cos(a);let s=sin(a);
+ let reach=mix(.80,1.16,h.y)+side*.12;
+ let gone=step(1.5,b)*step(h.w,.06+.07*step(side,-.3));
+ return Bough(vec3((anchor.x*c-anchor.z*s)*reach,anchor.y+(h.z-.5)*.24,(anchor.x*s+anchor.z*c)*reach),mix(.80,1.18,h.z)*(1.-gone),vec2(c,s));
+}
+fn leaf_card(i:Out)->bool{return i.part.x<.5&&i.part.y> -4.5&&(i.part.y< -3.5||(i.kind>=4u&&i.part.y< -.5&&i.part.y> -1.5));}
+fn leaf_picture(cell:u32,uv:vec2<f32>)->vec4<f32>{return textureSample(sprays,leaf_sampler,(vec2(f32(cell%4u),f32(cell/4u))+clamp(uv,vec2(.004),vec2(.996)))*vec2(.25,.5));}
+/// Leaves stay as dense in the distance as they are close by: the average of a small
+/// picture falls under the cut-off, so the cut-off's side gets help level by level.
+fn leaf_cover(a:f32,uv:vec2<f32>)->f32{let lod=max(log2(max(length(dpdx(uv)),length(dpdy(uv)))*512.),0.);return a*(1.+lod*.20);}
+/// A card seen edge on is a line no tree has. It loses its leaves one by one before that,
+/// all over at once: its two triangles aren't quite in one plane, so ask the card, not them.
+fn card_facing(i:Out)->f32{
+ let face=normalize(cross(i.leaf_across,i.leaf_along));
+ let seen=smoothstep(.06,.42,abs(dot(face,normalize(camera.eye.xyz-i.world))));
+ return step(small_leaves(i.uv*15.).y,seen+.001);
+}
+fn species_cell(species:u32,branch:bool)->u32{
+ if(branch){return select(4u,5u,species>=1u&&species<=3u);}
+ return array<u32,5>(0u,1u,1u,2u,3u)[min(species,4u)];
+}
+fn species_green(species:u32)->vec3<f32>{
+ return array<vec3<f32>,5>(vec3(1.,1.,1.35),vec3(.82,.92,1.35),vec3(1.10,1.04,1.50),vec3(.80,.88,1.15),vec3(.93,.98,1.55))[min(species,4u)];
+}
+fn leaf_green(tree:vec3<f32>,species:u32,own:f32,shade:f32)->vec3<f32>{
+ let grey=dot(tree,vec3(.3,.59,.11));let c=mix(vec3(grey),tree,.80)*species_green(species)*.66;
+ // Young shoots at the surface are yellower, old leaves inside bluer and duller.
+ let hue=clamp(own*.8+(shade-.6)*.5,0.,1.);
+ return c*mix(vec3(.80,.90,1.08),vec3(1.10,1.06,.86),hue);
+}
+/// The wood's own frame, from how the picture runs over it.
+fn bark_normal(n:vec3<f32>,world:vec3<f32>,uv:vec2<f32>,tilt:vec2<f32>)->vec3<f32>{
+ let a=dpdx(world);let b=dpdy(world);let u=dpdx(uv);let v=dpdy(uv);
+ let across=cross(b,n)*u.x+cross(n,a)*v.x;let along=cross(b,n)*u.y+cross(n,a)*v.y;
+ let k=max(max(dot(across,across),dot(along,along)),1e-12);
+ return normalize(n+(across*tilt.x+along*tilt.y)/sqrt(k));
+}
+fn bark_colour(species:u32,grain:vec4<f32>,at:vec2<f32>)->vec3<f32>{
+ let furrow=mix(vec3(.035,.028,.022),vec3(.31,.275,.23),smoothstep(.10,.66,grain.r));
+ if(species==2u){
+   // A plane sheds its bark in plates: olive grey, then ochre, then cream where it is fresh.
+   let cell=small_leaves(at*vec2(5.,3.2)+(grain.a-.4)*1.6);
+   let plate=mix(mix(vec3(.20,.195,.135),vec3(.33,.285,.175),step(.45,cell.y)),vec3(.52,.49,.36),step(.78,cell.y));
+   return plate*(.45+1.2*grain.a)*mix(.62,1.,smoothstep(.0,.10,cell.x));
+ }
+ let flat_bark=vec3(.225,.20,.17)*(.25+1.7*grain.a);
+ return mix(furrow,flat_bark,array<f32,5>(0.,.45,1.,.60,.35)[min(species,4u)])*array<vec3<f32>,5>(vec3(1.),vec3(1.04,1.,.95),vec3(1.),vec3(1.05,.96,.88),vec3(.92))[min(species,4u)];
+}

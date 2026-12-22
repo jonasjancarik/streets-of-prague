@@ -1,0 +1,98 @@
+{
+  "format": "SourceStandingTreeWood1",
+  "three": "187",
+  "sources": {
+    "src/map/geo.ts": "cd379fc59867c197b97840e931850f0a5fe09df3cace73ea71bdb92af5602031",
+    "src/map/broadleaf.ts": "638ba8e8daf3bac326ff0b89a0cea322838ff7d6664ad74f856972d424ff0323",
+    "src/map/streetTree.ts": "e0ac1d1ce2790539f8b4c79b531d0cf37a69ce44c639f1b6048ca16c8bae8b62"
+  },
+  "generator": "assets/trees/crowns.py",
+  "vertex_stride": 108,
+  "vertices": 9124,
+  "indices": 18960,
+  "parts": [
+    {
+      "detail": 0.5,
+      "kind": 4,
+      "first": 0,
+      "count": 2856,
+      "vertices": 1183,
+      "simple": null,
+      "bounds": [
+        [
+          -1.3040765523910522,
+          -2.3036625385284424,
+          -1.1103852987289429
+        ],
+        [
+          1.1775248050689697,
+          1.0378999710083008,
+          1.2848998308181763
+        ]
+      ]
+    },
+    {
+      "detail": 0.5,
+      "kind": 5,
+      "first": 2856,
+      "count": 3441,
+      "vertices": 1434,
+      "simple": null,
+      "bounds": [
+        [
+          -1.280124306678772,
+          -2.306422710418701,
+          -1.3272042274475098
+        ],
+        [
+          1.277398705482483,
+          1.0237663984298706,
+          1.1397007703781128
+        ]
+      ]
+    },
+    {
+      "detail": 0.75,
+      "kind": 4,
+      "first": 6297,
+      "count": 5535,
+      "vertices": 2814,
+      "simple": null,
+      "bounds": [
+        [
+          -1.3078421354293823,
+          -2.303985357284546,
+          -1.1447722911834717
+        ],
+        [
+          1.1485681533813477,
+          1.0712302923202515,
+          1.318098545074463
+        ]
+      ]
+    },
+    {
+      "detail": 0.75,
+      "kind": 5,
+      "first": 11832,
+      "count": 7128,
+      "vertices": 3693,
+      "simple": null,
+      "bounds": [
+        [
+          -1.2381466627120972,
+          -2.306422710418701,
+          -1.25541353225708
+        ],
+        [
+          1.3523443937301636,
+          1.032557487487793,
+          1.1401363611221313
+        ]
+      ]
+    }
+  ],
+  "raw_bytes": 1062561,
+  "raw_sha256": "18f422fe6a0ae1b053b4bcde9a4647a5d14b3f7c1c37a5fde8867d09bfac3c34",
+  "encoded_bytes": 337396
+}

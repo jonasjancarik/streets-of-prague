@@ -1,22 +1,21 @@
-//! Authenticated Source sRGB leaf/twig/needle atlas and bark; TextureLoader flipY.
+//! The native leaf atlas and bark, written by assets/trees/leaves.py: red light, green and
+//! blue the surface's tilt, alpha the leaf (on bark, a plane tree's smooth bark). Rows are
+//! turned so that v runs up, as in the older pictures.
 use anyhow::{Result, ensure};
 use image::{ColorType, ImageDecoder, codecs::webp::WebPDecoder};
 use std::io::Cursor;
-pub const GPU_BYTES: u64 = 5_592_404;
+pub const GPU_BYTES: u64 = 12_582_912;
+/// Width and height of the two pictures.
+pub const LEAVES: [u32; 2] = [2048, 1024];
+pub const BARK: [u32; 2] = [512, 512];
+const LEAF_FILE: &[u8] = include_bytes!("../../../../assets/tree-leaves.webp");
+const BARK_FILE: &[u8] = include_bytes!("../../../../assets/tree-bark.webp");
 pub struct Prepared {
     pub leaves: Vec<u8>,
     pub bark: Vec<u8>,
 }
-fn decode(raw: &[u8], size: (u32, u32), hash: &str, bytes: usize) -> Result<Vec<u8>> {
-    ensure!(
-        raw.len() == bytes
-            && crate::canonical_hash::sha256(raw)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-                == hash,
-        "standing canonical image length/SHA"
-    );
+fn decode(raw: &[u8], size: [u32; 2]) -> Result<Vec<u8>> {
+    let size = (size[0], size[1]);
     let d = WebPDecoder::new(Cursor::new(raw))?;
     ensure!(
         !d.has_animation()
@@ -41,20 +40,11 @@ fn decode(raw: &[u8], size: (u32, u32), hash: &str, bytes: usize) -> Result<Vec<
     Ok(result)
 }
 impl Prepared {
-    pub fn decode(leaves: &[u8], bark: &[u8]) -> Result<Self> {
-        let leaves = decode(
-            leaves,
-            (1536, 512),
-            "25c31b704bd847e1c5beaa9ad5509e0fdb884892159aeba6a31213958d718e84",
-            370190,
-        )?;
-        let bark = decode(
-            bark,
-            (512, 512),
-            "c9f90abc22992040e8648b4a9e8c47aaf76074b808f6a07a43cb42482399e8ed",
-            113642,
-        )?;
-        Ok(Self { leaves, bark })
+    pub fn decode() -> Result<Self> {
+        Ok(Self {
+            leaves: decode(LEAF_FILE, LEAVES)?,
+            bark: decode(BARK_FILE, BARK)?,
+        })
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.leaves.capacity() + self.bark.capacity()
