@@ -388,6 +388,70 @@ fn actual_mapped_stairs_and_surveyed_coverage()->Result<()>{
  Ok(())
 }
 
+/// Heights of the overhead depth sheet, and of the bare lattice it starts from, at a point.
+fn depth_sheet(tile:&crate::tile_job::PreparedTile,x:f64,y:f64)->[f64;2]{
+    let bank=tile.land_use.as_ref().unwrap().as_ref().unwrap();
+    let grid=&tile.world.tiles[0].grid;
+    let corner=tile.world.tiles[0].metadata.r#box;
+    bank.parts.iter().filter(|p|p.layer==crate::land_use::TUNNEL_DEPTH).find_map(|part|{
+        if x<f64::from(part.bounds[0][0])-0.01||x>f64::from(part.bounds[1][0])+0.01||-y<f64::from(part.bounds[0][2])-0.01||-y>f64::from(part.bounds[1][2])+0.01{return None;}
+        part.indices.as_chunks::<3>().0.iter().find_map(|t|{
+            let [a,b,c]=t.map(|i|part.vertices[i as usize].position.map(f64::from));
+            let (u,v,w)=([b[0]-a[0],b[2]-a[2]],[c[0]-a[0],c[2]-a[2]],[x-a[0],-y-a[2]]);
+            let d=u[0]*v[1]-u[1]*v[0];
+            let (s,t)=((w[0]*v[1]-w[1]*v[0])/d,(u[0]*w[1]-u[1]*w[0])/d);
+            let at=|h:[f64;3]|h[0]+s*(h[1]-h[0])+t*(h[2]-h[0]);
+            (s>=-1e-6&&t>=-1e-6&&s+t<=1.000001).then(||[
+                at([a[1],b[1],c[1]]),
+                at([a,b,c].map(|p|grid.sample(p[0]-corner[0],-p[2]-corner[1])-0.3)),
+            ])
+        })
+    }).unwrap()
+}
+
+#[test]
+#[ignore="actual ground and tunnels under the overhead depth sheet"]
+fn the_overhead_depth_sheet_hides_tunnels_and_not_the_paving()->Result<()>{
+    let files=Files(PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").unwrap()));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let catalogue=Arc::new(crate::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json"))?,&ready(files.read("lamps.bin.gz"))?)?);
+    let build=|i,j|ready(TileBytes::fetch(&files,&index,crate::streaming::TileId(i,j)))?
+        .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+        .with_land_use_request(crate::land_use::Request::Requested)
+        .build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false);
+    // Andel. The first three were dark in the picture of 22 December, the other three were paved.
+    let tile=build(51,57)?;
+    for [x,y] in [[-4381.74,1336.11],[-4380.5,1331.15],[-4390.42,1331.15],[-4384.53,1337.35],[-4394.64,1340.45],[-4391.66,1330.53]] {
+        let ([sheet,lattice],ground)=(depth_sheet(&tile,x,y),tile.world.ground(x,y));
+        eprintln!("{x} {y} ground {ground:.3}: sheet above it by {:.3}, on the bare lattice by {:.3}",sheet-ground,lattice-ground);
+        assert!(sheet<ground,"the sheet hides the paving at {x} {y}");
+    }
+    // The north mouth of the Letna tunnel and the one through the Vysehrad rock.
+    for (i,j) in [(56,69),(55,53)] {
+        let tile=build(i,j)?;
+        let world=&tile.world;
+        let [x0,y0,x1,y1]=world.tiles[0].metadata.r#box;
+        let (mut hidden,mut open,mut shown,mut worst)=(0,0,0,0_f64);
+        for (l,s) in world.levels.iter().zip(&world.tiles[0].metadata.structures).filter(|(_,s)|s.level<0) {
+            for k in 0..250*250 {
+                let (x,y)=(x0+0.5+f64::from(k%250),y0+0.5+f64::from(k/250));
+                if x>=x1||y>=y1||!l.mask.at(x,y){continue;}
+                // The least height any bore has inside; a wider one is up to 1.65 m higher.
+                let crown=world.level_floor(l,s,x,y)+3.3;
+                let [sheet,lattice]=depth_sheet(&tile,x,y);
+                if lattice<=crown {open+=1;continue;}
+                hidden+=1;
+                if sheet<=crown {shown+=1;worst=worst.max(crown-sheet);}
+            }
+        }
+        eprintln!("{i}_{j} tube hidden before at {hidden} m2, open at {open} m2, newly shown {shown} m2, by up to {worst:.2} m");
+        assert!(hidden>0&&open>0,"no tunnel mouth in {i}_{j}");
+        assert_eq!(shown,0,"the tube shows from above in {i}_{j}");
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore="actual Prague crossing geometry on captured tiles"]
 fn actual_source_zebra_building_visibility()->Result<()>{

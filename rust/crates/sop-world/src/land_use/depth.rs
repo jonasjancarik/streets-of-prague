@@ -3,6 +3,22 @@
 use super::*;
 
 const SIDE: usize = 64;
+/// A sample that lowers nothing.
+const CLEAR: f64 = 1e6;
+
+fn beside_tunnel(world: &World, x: f64, y: f64) -> bool {
+    let near = |mask: &crate::levels::Mask| {
+        mask.at(x, y)
+            || [[8., 0.], [-8., 0.], [0., 8.], [0., -8.]]
+                .iter()
+                .any(|d| mask.at(x + d[0], y + d[1]))
+    };
+    world
+        .levels
+        .iter()
+        .zip(&world.tiles[0].metadata.structures)
+        .any(|(l, s)| s.level < 0 && near(&l.mask))
+}
 
 fn lower(
     grid: &crate::HeightGrid,
@@ -88,7 +104,24 @@ pub(super) fn prepare(world: &World, out: &mut Prepared, meter: &mut Meter<'_>) 
         crate::bounded::physics::depth_boxes(world, meter.limit.saturating_sub(live))?;
     meter.work(work)?;
     meter.phase(live + boxes.capacity() * 32 + n * n * 5)?;
-    let low = lower(grid, [x, y], &boxes, |x, y| world.ground(x, y), meter)?;
+    let whole = [t.metadata.r#box];
+    let low = if world.tin.is_some() {
+        // The surveyed ground leaves the lattice anywhere, not only at the graded roads.
+        // Where it dips further than the sheet's 0.3 m, the sheet hid the paving drawn after
+        // it and the picture's background showed. Beside a tunnel the sheet keeps its height,
+        // or the tube would show through the ground above it.
+        let sample = |x: f64, y: f64| {
+            let graded = boxes.iter().any(|b| x > b[0] && x < b[2] && y > b[1] && y < b[3]);
+            if !graded && beside_tunnel(world, x, y) {
+                CLEAR
+            } else {
+                world.ground(x, y)
+            }
+        };
+        lower(grid, [x, y], &whole, sample, meter)?
+    } else {
+        lower(grid, [x, y], &boxes, |x, y| world.ground(x, y), meter)?
+    };
     drop(boxes);
     let count = (n - 1).div_ceil(SIDE).pow(2);
     ensure!(out.parts.len() + count <= MAX_PARTS, "land depth parts");
