@@ -510,7 +510,7 @@ pub(super) fn prepare(
                             continue;
                         }
                         let axis = [f.n[2] / h, 0., -f.n[0] / h];
-                        out.fittings.push(Fitting { kind: fittings::GUTTER, at, axis, tint: rgb(0x6d6f70), half: [half, 0.1], roof: fittings::slope(0., h / f.n[1]), seed: hash(house[0] * 97., house[1] * 89., 72.), parts: 0, wear: 0. });
+                        out.fittings.push(Fitting { kind: fittings::GUTTER, at, axis, tint: rgb(0x6d6f70), half: [half, 0.1], roof: fittings::slope(0., h / f.n[1]), seed: hash(house[0] * 97., house[1] * 89., 72.), parts: u32::from(k == 0) << 1 | u32::from(k + 1 == count as usize) << 2, wear: 0. });
                         out.stats.gutters += 1;
                     }
                 }

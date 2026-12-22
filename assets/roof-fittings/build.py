@@ -485,18 +485,21 @@ def gutter(near):
             q = [(*x, *spot(t, r)) for t, xs in ((t0, (x0, x1)), (t1, (x1, x0))) for x in xs]
             pts = [((a, o), (0, y), (0, z)) for a, o, y, z in q]
             out = lambda t: (0, sign * math.sin(t), sign * math.cos(t))
-            m.poly(pts, mat, out((t0 + t1) / 2), ao, [out(t0), out(t0), out(t1), out(t1)])
+            shade = lambda t: ao if ao else 0.55 + 0.42 * math.sin(t)
+            m.poly(pts, mat, out((t0 + t1) / 2), [shade(t0)] * 2 + [shade(t1)] * 2, [out(t0), out(t0), out(t1), out(t1)])
 
     strip(A(-1), A(1), R, 1, SHEET, 0.8)
-    strip(A(-1), A(1), R - 0.003, -1, SHEET, 0.5)
+    strip(A(-1), A(1), R - 0.003, -1, SHEET, None)
     # The sheet under the last tiles that leads the water in.
     m.poly([(A(-1), A(1, 0.012), A(0, -0.10)), (A(1), A(1, 0.012), A(0, -0.10)), (A(1), A(0, -0.012), A(0, 0.03)), (A(-1), A(0, -0.012), A(0, 0.03))], SHEET, (0, 1, 0.4))
     if near:
-        # The rolled front edge, the stopped ends and a strap every 85 cm.
+        # The rolled front edge, the stopped ends of the run (1 and 2) and a strap every 85 cm.
         bead(m, cy + 0.002, cz + R, 0.008)
         for e in (-1, 1):
+            m.part = 1 if e < 0 else 2
             m.poly([(A(e), A(0, y), A(0, z)) for y, z in (spot(t, R) for t in arc)], SHEET, (e, 0, 0), 0.8)
             m.poly([(A(e, -0.002 * e), A(0, y), A(0, z)) for y, z in (spot(t, R) for t in arc)], SHEET, (-e, 0, 0), 0.6)
+        m.part = 0
         for k in range(7):
             a = -0.96 + 1.92 * k / 6
             strip(A(a, -0.014), A(a, 0.014), R + 0.005, 1, IRON, 0.8)

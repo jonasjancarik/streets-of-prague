@@ -33,8 +33,8 @@ fn rc_weather(c0:vec3<f32>,base:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,more:f32)->ve
  // Moss: dark cushions, ragged and longer down the slope, hardly any where the sun gets to them.
  let crumb=mix(.5,vnoise(wp*13.+vec2(seed*23.)),rc_detail(wp,.12));let tuft=mix(.5,vnoise(s*vec2(5.3,3.1)+vec2(seed*31.)),d);
  let clump=fbm2(s*vec2(.55,.30)+vec2(seed*40.))*.50+vnoise(s*vec2(1.7,.9)+vec2(seed*17.))*.20+tuft*.17+crumb*.13;
- let limit=mix(.70,.49,smoothstep(.15,.85,north))-.07*more+.06*(1.-age);let moss=smoothstep(limit,limit+.075,clump)*mix(1.,.25,flat);
- let cushion=mix(vec3(.030,.036,.022),vec3(.078,.086,.056),crumb*.7+tuft*.3);var c=mix(c0*mix(vec3(1.),vec3(.80,.84,.80),smoothstep(limit-.10,limit+.02,clump)*(1.-flat)),cushion,moss*.80);
+ let limit=mix(.71,.56,smoothstep(.15,.85,north))-.05*more+.05*(1.-age)+.10*step(base.r,base.g);let moss=smoothstep(limit,limit+.075,clump)*mix(1.,.25,flat);
+ let cushion=mix(vec3(.022,.030,.018),vec3(.056,.070,.043),crumb*.7+tuft*.3);var c=mix(c0*mix(vec3(1.),vec3(.80,.84,.80),smoothstep(limit-.10,limit+.02,clump)*(1.-flat)),cushion,moss*.80);
  let streak=smoothstep(.5,.85,vnoise(vec2(s.x*2.2+seed*50.,s.y*.1)));c*=1.-streak*.22*age*(1.-flat)*d;return c*(1.-.1*flat*age*smoothstep(.5,.8,fbm2(wp*.12+vec2(seed*9.))));}
 // Source shading.ts roof finishes. Same facade.w material/grain encoding as
 // tileWorker.roofs/roofDetails, shared by IPR and genuine OSM bodies.

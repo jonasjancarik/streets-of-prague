@@ -89,7 +89,7 @@ for x in (-7, 0, 7):
     sites[5].append([*on(x, 8.6), 1, 0, 0, .1, .1, .1, 3.4, .1, 0, 0, SLOPE, SLOPE, .4, 0, 5, 0, 1])
 
 for x in (-9.3, -3.1, 3.1, 9.3):
-    sites[6].append([*(base + (x, RIDGE - SLOPE * DEEP, DEEP)), 1, 0, 0, .1, .1, .1, 3.1, .1, 0, 0, SLOPE, SLOPE, .4, 0, 6, 0, 1])
+    sites[6].append([*(base + (x, RIDGE - SLOPE * DEEP, DEEP)), 1, 0, 0, .1, .1, .1, 3.1, .1, 0, 0, SLOPE, SLOPE, .4, 2 * (x < -9) + 4 * (x > 9), 6, 0, 1])
 sites[7].append([*(base + (2.4, RIDGE + 1.2, -.1)), .8, 0, -.6, .5, .5, .5, .55, .1, 0, 0, 0, 0, .3, 2, 7, 0, 1])
 sites[7].append([*(base + (-4.45, RIDGE + 1.1, .1)), .9, 0, .436, .5, .5, .5, .62, .1, 0, 0, 0, 0, .7, 6, 7, 0, 1])
 
@@ -177,7 +177,7 @@ views = {
     "head": ((0.4, R + 2.8, 2.6), (1.7, R + 1.2, .2), 42), "window": ((-1.6, R - 1.2, 5.4), (-2.6, R - 2.2, 2.4), 45),
     "dormer": ((-5.4, R - 2.6, 9.4), (-7.1, R - 3.7, 4.4), 45), "street": ((1, 1.7, 30), (0, R - 2, 0), 30),
     "over": ((0, 96, .01), (0, 6, 0), 11, (0, 0, -1)), "game": ((0, 96, .01), (0, 6, 0), 38, (0, 0, -1)),
-    "eaves": ((-1.2, R - SLOPE * DEEP + .7, DEEP + 1.9), (0.4, R - SLOPE * DEEP, DEEP), 45), "under": ((-1.5, R - SLOPE * DEEP - 3, DEEP + 3), (0.4, R - SLOPE * DEEP, DEEP), 30),
+    "eaves": ((-1.2, R - SLOPE * DEEP + .7, DEEP + 1.9), (0.4, R - SLOPE * DEEP, DEEP), 45), "joint": ((-.5, R - SLOPE * DEEP + .45, DEEP + .7), (0.1, R - SLOPE * DEEP, DEEP), 45), "under": ((-1.5, R - SLOPE * DEEP - 3, DEEP + 3), (0.4, R - SLOPE * DEEP, DEEP), 30),
     "aerial": ((-2.2, R + 1.9, 4.2), (-4.4, R + 2.2, 0), 42),
     "end": ((9.5, R + 1.2, 4.6), (7.2, R - .3, 1.2), 45),
 }
