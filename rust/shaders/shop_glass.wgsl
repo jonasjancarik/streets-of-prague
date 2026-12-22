@@ -54,7 +54,7 @@ fn room_depth_fine(layer:i32,at:vec2<f32>,level:i32)->f32{
 /// something in front it does not.
 fn room_meet(book:i32,start:vec2<f32>,run:vec2<f32>,before:f32,after:f32,depth:f32,level:i32)->vec3<f32>{
  var a=before;var b=after;var gone=after-depth;var near=depth;
- for(var j=0;j<6;j++){
+ let turns=6-min(level,2);for(var j=0;j<turns;j++){
   let m=(a+b)*.5;let e=room_depth_fine(book,room_place(start+run*m,m),level);
   if(m>=e){b=m;gone=m-e;near=e;}else{a=m;}
  }
@@ -71,26 +71,29 @@ fn room_seen(layer:i32,shell:i32,start:vec2<f32>,ray:vec3<f32>,lod:f32)->vec4<f3
  // and the edge comes out in stairs.
  let steps=i32(clamp(12.+slant*220.,12.,170.)/exp2(f32(level)));
  let far=ROOM_DEEP/(ROOM_EYE.y+ROOM_DEEP);var last=0.;var hit=ROOM_DEEP;var chosen=shell;
- // The nearer edge a ray has slipped past, in the picture and in the bare room. Two plain numbers:
- // Direct3D's compiler gives up on a loop that writes a vector's component by index.
- var slipped=-1.;var bare=-1.;
+ // The nearer edge a ray has slipped past, in the picture and in the bare room, and how far the
+ // bare room has been looked at. One search a stride at most, whichever of the two needs it:
+ // Direct3D's compiler writes the search out in full wherever it stands, and gives up on a loop
+ // that writes a vector's component by index.
+ var slipped=-1.;var bare=-1.;var from=0.;
  for(var i=1;i<=steps&&hit==ROOM_DEEP;i++){
   // Even steps across the picture: closer together near the window, where things move most.
   let s=f32(i)/f32(steps)*far;let t=ROOM_EYE.y*s/(1.-s);let to=room_place(start+run*t,t);
-  let d=room_step(layer,to,level);
-  if(t<d){slipped=-1.;}
-  else if(slipped<0.){
-   let m=room_meet(layer,start,run,last,t,d,level);
-   if(m.y<.075){hit=m.x;chosen=layer;}else{slipped=m.z;}
-  }
-  if(slipped>=0.&&hit==ROOM_DEEP){
+  let d=room_step(layer,to,level);let first=slipped<0.;
+  var book=-1;var depth=d;var before=last;
+  if(first){if(t>=d){book=layer;}}
+  else if(t<d){slipped=-1.;}
+  else{
    let e=room_step(shell,to,level);
-   if(t<e){bare=-1.;}
+   if(t<e){bare=-1.;from=t;}
    else if(bare>=0.){if(e>bare+.18){hit=t;}}
-   else{
-    let m=room_meet(shell,start,run,last,t,e,level);
-    if(m.y<.075){hit=m.x;}else{bare=m.z;}
-   }
+   else{book=shell;depth=e;before=from;}
+  }
+  if(book>=0){
+   let m=room_meet(book,start,run,before,t,depth,level);
+   if(m.y<.075){hit=m.x;chosen=book;}
+   else if(first){slipped=m.z;from=last;}
+   else{bare=m.z;}
   }
   last=t;
  }
@@ -135,9 +138,10 @@ fn shop_pane(input:Output,f:vec4<f32>)->Pane{
  let share=clamp(mirror_fresnel(dot(view,n),.15),0.,1.);
  let grey=vec3(.42,.40,.37);
  let sun=light.radiance.rgb*(max(dot(n,normalize(transforms.sun_position.xyz-transforms.sun_target.xyz)),0.)*source_sun_visibility(input.world,n));
- let lit=(sun+(light.sky.rgb+light.ground.rgb)*.5*input.sky)*.3183*.75+source_lamp_light(input.world,n,true)*.6+vec3(1.,.74,.45)*(.20*open*light.control.z);
+ let night=source_lamp_light(input.world,n,true);
+ let lit=(sun+(light.sky.rgb+light.ground.rgb)*.5*input.sky)*.3183*.75+night*.6+vec3(1.,.74,.45)*(.20*open*light.control.z);
  // A street lamp has no place of its own here, so it lends the pane a broad glint.
- let glint=source_lamp_light(input.world,n,true)*(share*.8);
+ let glint=night*(share*.8);
  return Pane((mirror*mix(.6,1.,input.sky)+glint)*(1.-film)+grey*lit*film,1.-(1.-share)*(1.-film)*.93);
 }
 @fragment fn fs_shop_glass(input:Output)->@location(0) vec4<f32>{

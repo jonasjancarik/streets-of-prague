@@ -129,16 +129,17 @@ fn shop_kit(input:Output,f:vec4<f32>)->vec4<f32>{
   let a=max(k.rough*k.rough,.02);let nh=max(dot(n,half),0.);let d=a*a/(3.14159*pow(nh*nh*(a*a-1.)+1.,2.));
   shine=lamps[0]*(min(d,12.)*.045*ao)*mix(vec3(1.),albedo*4.,k.metal);keep=1.-k.metal*.7;
  }else{
+  let night=source_lamp_light(input.world,n,true);
   let direct=max(dot(n,direction),0.)*clamp(dot(n0,direction)*8.,0.,1.)*sun*.3183;
   // Cloth passes on some of the light that falls on its other side.
   let through=k.through*max(-dot(n0,direction),0.)*light.radiance.rgb*.3183*select(0.,1.,id==11);
-  lit=(direct+through)+(hemi*.3183*(input.sky*.7+.3)+source_lamp_light(input.world,n,true))*ao;
+  lit=(direct+through)+(hemi*.3183*(input.sky*.7+.3)+night)*ao;
   // Lamplight from its own window on the awning's underside, the sill and the reveal.
   if(id<=11||id==20){
    let near=smoothstep(3.3,2.2,y)*smoothstep(-.1,.5,y);let faces=select(.10,.62,id==11||n0.y<-.5);
    lit+=shop_tint()*(faces*near*open*light.control.z*.42*ao);
   }
-  let g=facade_gloss(input,f,albedo,n,k.metal,k.rough,sun,ao*(input.sky*.7+.3));
+  let g=facade_gloss(input,f,albedo,n,k.metal,k.rough,sun,night,ao*(input.sky*.7+.3));
   keep=g.diffuse;
   // Worn metal mirrors a blur of the whole street, houses and all, not the bare blue sky.
   let grey=dot(g.light,vec3(.3,.59,.11));shine=mix(g.light,vec3(1.03,1.,.95)*grey,k.metal*.7);

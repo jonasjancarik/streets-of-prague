@@ -168,6 +168,16 @@ fn build(
     });
 }
 
+/// For a machine that can't run FXC: `-- --ignored --exact` this one `--nocapture`.
+#[test]
+#[ignore = "prints every shader in full"]
+fn print_the_assembled_shaders() {
+    for (name, source) in sources() {
+        let source = source.unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        println!("//==== {name}\n{}", crate::shadow_quality::declare(source.into(), false).unwrap());
+    }
+}
+
 #[test]
 #[ignore = "requires a Windows DX12 GPU and FXC"]
 fn fxc_compiles_the_assembled_shaders() {
@@ -208,8 +218,11 @@ fn fxc_compiles_the_assembled_shaders() {
         pairs.extend(stage(ShaderStage::Vertex).filter(|v| !paired.contains(&v.name)).map(|v| (v, None)));
         for (v, f) in pairs {
             let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
+            let started = std::time::Instant::now();
             build(d, &code, &m, v, f);
-            match ready(scope.pop()) {
+            let failed = ready(scope.pop());
+            eprintln!("  {:6.1} s {} {}", started.elapsed().as_secs_f32(), v.name, f.map_or("", |f| &f.name));
+            match failed {
                 Some(e) => refused.push(format!("{name} {} {}: {e}", v.name, f.map_or("", |f| &f.name))),
                 None => built += 1,
             }
