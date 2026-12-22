@@ -421,10 +421,14 @@ const WALL_PAINT: [u32; 8] = [
 ];
 
 pub fn prepare(source: Arc<Source>, key: Key) -> Result<Prepared> {
+    prepare_fitting(source, key, PREPARATION_BYTES, &|| false)
+}
+/// The richest form of a front that fits into `limit`.
+pub(crate) fn prepare_fitting(source: Arc<Source>, key: Key, limit: usize, cancelled: &impl Fn() -> bool) -> Result<Prepared> {
     let mut cut = Cut::Full;
     loop {
-        match prepare_limited(source.clone(), key.clone(), PREPARATION_BYTES, &|| false, &[], cut) {
-            Err(e) => cut = cut.after(&e).ok_or(e)?,
+        match prepare_limited(source.clone(), key.clone(), limit, cancelled, &[], cut) {
+            Err(e) if !cancelled() => cut = cut.after(&e).ok_or(e)?,
             done => return done,
         }
     }

@@ -183,6 +183,11 @@ impl PreparedFacade {
     pub fn complete(&self) -> &CompleteFacade {
         &self.complete
     }
+    /// Empties this packet to build a larger one from it.
+    pub(crate) fn take_fields(&mut self) -> [Vec<f32>; 12] {
+        self.stone = StoneSubset { vertices: Vec::new(), attributes: Vec::new(), indices: Vec::new() };
+        std::mem::replace(&mut self.complete.fields, std::array::from_fn(|_| Vec::new()))
+    }
     pub fn stone(&self) -> &StoneSubset {
         &self.stone
     }
@@ -193,13 +198,25 @@ impl PreparedFacade {
         self.accounting
     }
 }
+/// Equal corners share a vertex. A key holds the start of a corner's words, which
+/// tells most apart, and reads the rest from the packet when it doesn't.
 #[derive(Clone, Copy)]
 struct Key {
-    words: [u32; 20],
+    start: u64,
     ordinal: u32,
     source: u32,
 }
-const _: () = assert!(size_of::<Key>() == 88);
+const _: () = assert!(size_of::<Key>() == 16);
+fn words(input: FacadeInput<'_>, i: usize) -> [u32; 20] {
+    let (v, a) = streams(input, i);
+    let mut words = [0; 20];
+    words[..11].copy_from_slice(bytemuck::cast_slice::<Vertex, u32>(std::slice::from_ref(&v)));
+    words[11..].copy_from_slice(bytemuck::cast_slice::<FacadeVertex, u32>(std::slice::from_ref(&a)));
+    words
+}
+fn order(input: FacadeInput<'_>, a: &Key, b: &Key) -> std::cmp::Ordering {
+    a.start.cmp(&b.start).then_with(|| words(input, a.source as usize).cmp(&words(input, b.source as usize)))
+}
 struct Work {
     used: usize,
     cap: usize,
@@ -219,7 +236,7 @@ fn reserved<T>(n: usize) -> Result<Vec<T>> {
     v.try_reserve_exact(n)?;
     Ok(v)
 }
-fn sift(keys: &mut [Key], mut root: usize, end: usize, w: &mut Work) -> Result<()> {
+fn sift(input: FacadeInput<'_>, keys: &mut [Key], mut root: usize, end: usize, w: &mut Work) -> Result<()> {
     loop {
         let child = root * 2 + 1;
         if child >= end {
@@ -229,24 +246,24 @@ fn sift(keys: &mut [Key], mut root: usize, end: usize, w: &mut Work) -> Result<(
         w.add(1)?;
         if child + 1 < end {
             w.add(1)?;
-            if keys[child].words < keys[child + 1].words {
+            if order(input, &keys[child], &keys[child + 1]).is_lt() {
                 next += 1;
             }
         }
-        if keys[root].words >= keys[next].words {
+        if order(input, &keys[root], &keys[next]).is_ge() {
             return Ok(());
         }
         keys.swap(root, next);
         root = next;
     }
 }
-fn sort(keys: &mut [Key], w: &mut Work) -> Result<()> {
+fn sort(input: FacadeInput<'_>, keys: &mut [Key], w: &mut Work) -> Result<()> {
     for i in (0..keys.len() / 2).rev() {
-        sift(keys, i, keys.len(), w)?;
+        sift(input, keys, i, keys.len(), w)?;
     }
     for end in (1..keys.len()).rev() {
         keys.swap(0, end);
-        sift(keys, 0, end, w)?;
+        sift(input, keys, 0, end, w)?;
     }
     Ok(())
 }
@@ -280,6 +297,33 @@ pub fn prepare(
     identity: SourceIdentity,
     limits: Limits,
 ) -> Result<PreparedFacade> {
+    prepare_from(input, None, identity, limits)
+}
+/// The same for fields nobody else needs, which are kept instead of copied.
+pub(crate) fn prepare_owned(
+    fields: [Vec<f32>; 12],
+    identity: SourceIdentity,
+    limits: Limits,
+) -> Result<PreparedFacade> {
+    let exact = fields.iter().all(|f| f.capacity() == f.len());
+    ensure!(exact, "facade fields without spare room");
+    let mut done = {
+        let [position, normal, color, facade, sky, detail, foot_shade, steps, plate_mounts, plaque_mounts, door_plates, boards] =
+            &fields;
+        let input = FacadeInput {
+            position, normal, color, facade, sky, detail, foot_shade, steps, plate_mounts, plaque_mounts, door_plates, boards,
+        };
+        prepare_from(input, Some(()), identity, limits)?
+    };
+    done.complete.fields = fields;
+    Ok(done)
+}
+fn prepare_from(
+    input: FacadeInput<'_>,
+    owned: Option<()>,
+    identity: SourceIdentity,
+    limits: Limits,
+) -> Result<PreparedFacade> {
     let n = input.position.len() / 3;
     ensure!(
         input.position.len().is_multiple_of(9)
@@ -302,9 +346,10 @@ pub fn prepare(
     let borrowed = words
         .checked_mul(4)
         .ok_or_else(|| anyhow::anyhow!("facade size overflow"))?;
+    let copies = if owned.is_some() { 1 } else { 2 };
     // Before scanning any auxiliary input or allocating: cap input itself.
     ensure!(
-        borrowed <= limits.peak_bytes / 2,
+        borrowed <= limits.peak_bytes / copies,
         "facade input byte budget"
     );
     let mut work = Work {
@@ -356,10 +401,10 @@ pub fn prepare(
     let metadata =
         size_of::<PreparedFacade>() + 2 * size_of::<usize>() + size_of::<SourceIdentity>();
     let peak = borrowed
-        .checked_mul(2)
+        .checked_mul(copies)
         .and_then(|s| {
             stone_n
-                .checked_mul(88 + 4 + 44 + 36 + 4)
+                .checked_mul(size_of::<Key>() + 44 + 36 + 4)
                 .and_then(|v| s.checked_add(v))
         })
         .and_then(|s| s.checked_add(metadata))
@@ -369,22 +414,15 @@ pub fn prepare(
     for i in 0..n {
         work.add(1)?;
         if (2..=4).contains(&(input.detail[i * 4 + 2] as usize)) {
-            let (v, a) = streams(input, i);
-            let mut words = [0; 20];
-            words[..11].copy_from_slice(bytemuck::cast_slice::<Vertex, u32>(std::slice::from_ref(
-                &v,
-            )));
-            words[11..].copy_from_slice(bytemuck::cast_slice::<FacadeVertex, u32>(
-                std::slice::from_ref(&a),
-            ));
+            let words = words(input, i);
             keys.push(Key {
-                words,
+                start: u64::from(words[0]) << 32 | u64::from(words[1]),
                 ordinal: keys.len() as u32,
                 source: i as u32,
             });
         }
     }
-    sort(&mut keys, &mut work)?;
+    sort(input, &mut keys, &mut work)?;
     let mut vertices = reserved(stone_n)?;
     let mut attributes = reserved(stone_n)?;
     let mut indices = reserved(stone_n)?;
@@ -392,16 +430,17 @@ pub fn prepare(
     let mut previous = None;
     for key in keys {
         work.add(1)?;
-        if previous != Some(key.words) {
+        let words = words(input, key.source as usize);
+        if previous != Some(words) {
             let (v, a) = streams(input, key.source as usize);
             vertices.push(v);
             attributes.push(a);
-            previous = Some(key.words);
+            previous = Some(words);
         }
         indices[key.ordinal as usize] = (vertices.len() - 1) as u32;
     }
     let mut copied: [Vec<f32>; 12] = std::array::from_fn(|_| Vec::new());
-    for (out, field) in copied.iter_mut().zip(fields) {
+    for (out, field) in copied.iter_mut().zip(fields).filter(|_| owned.is_none()) {
         work.add(field.len())?;
         *out = reserved(field.len())?;
         out.extend_from_slice(field);

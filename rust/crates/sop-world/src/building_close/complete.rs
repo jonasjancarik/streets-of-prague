@@ -139,33 +139,24 @@ async fn prepare_with(source:Arc<Source>,key:Key,world:&Arc<World>,assets:&impl 
                 + draw.vertices.len() <= VERTICES,
             "complete Source plus labels vertex cap"
         );
-        let original = primary.facade.complete().input();
-        let fields = [
-            original.position,
-            original.normal,
-            original.color,
-            original.facade,
-            original.sky,
-            original.detail,
-            original.foot_shade,
-            original.steps,
-            original.plate_mounts,
-            original.plaque_mounts,
-            original.door_plates,
-            original.boards,
-        ];
-        let mut output: [Vec<f32>; 12] = std::array::from_fn(|i| {
-            Vec::with_capacity(
-                fields[i].len()
-                    + if i < 6 {
-                        draw.vertices.len() * [3, 3, 3, 4, 1, 4][i]
-                    } else {
-                        0
-                    },
-            )
-        });
-        for (i, f) in fields.into_iter().enumerate() {
-            output[i].extend_from_slice(f);
+        // The first packet gives way to the second, field by field, so a big wall
+        // never stands in memory twice.
+        let extra = primary.retained_aux_bytes()
+            + input.bytes
+            + primary.source.bytes
+            + draw.vertices.capacity() * size_of::<label_art::PaintVertex>();
+        let mut output = primary.facade.take_fields();
+        let size = |i: usize, f: &Vec<f32>| f.len() + if i < 6 { draw.vertices.len() * [3, 3, 3, 4, 1, 4][i] } else { 0 };
+        let grown = output.iter().enumerate().map(|(i, f)| size(i, f) * 4).sum::<usize>();
+        let most = output.iter().map(|f| f.len() * 4).max().unwrap_or(0);
+        ensure!(grown + most + extra <= limit, "close complete packet growth");
+        peak = peak.max(grown + most + extra);
+        for (i, field) in output.iter_mut().enumerate() {
+            let add = size(i, field) - field.len();
+            let mut grown = Vec::new();
+            grown.try_reserve_exact(field.len() + add)?;
+            grown.extend_from_slice(field);
+            *field = grown;
         }
         let facade = wall.input[0].facade;
         for v in &draw.vertices {
@@ -176,40 +167,8 @@ async fn prepare_with(source:Arc<Source>,key:Key,world:&Arc<World>,assets:&impl 
             output[4].push(wall.input[0].sky);
             output[5].extend([0., 1., 11., 0.]);
         }
-        let extra = primary.facade.accounting().retained_bytes
-            + primary.retained_aux_bytes()
-            + input.bytes
-            + primary.source.bytes
-            + draw.vertices.capacity() * size_of::<label_art::PaintVertex>();
-        let [
-            position,
-            normal,
-            color,
-            facade,
-            sky,
-            detail,
-            foot_shade,
-            steps,
-            plate_mounts,
-            plaque_mounts,
-            door_plates,
-            boards,
-        ] = &output;
-        let built = building_stone::prepare(
-            FacadeInput {
-                position,
-                normal,
-                color,
-                facade,
-                sky,
-                detail,
-                foot_shade,
-                steps,
-                plate_mounts,
-                plaque_mounts,
-                door_plates,
-                boards,
-            },
+        let built = building_stone::prepare_owned(
+            output,
             primary.facade.identity(),
             Limits {
                 vertices: VERTICES,

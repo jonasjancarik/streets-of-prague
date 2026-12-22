@@ -66,7 +66,13 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
                         floors[if f[1] < ground { 0 } else { (((f[1] - ground) / storey) as usize + 1).min(8) }] += 1;
                         *kinds.entry(d[2] as i32).or_default() += 1;
                     }
-                    rows.push((c.peak_bytes, format!("{:.1} MB {:?} {head}: {} vertices, floors {floors:?}, kinds {kinds:?}", c.peak_bytes as f64 / 1048576., c.primary.cut, face.positions().len())));
+                    let mut glass = std::collections::BTreeSet::new();
+                    for (f, d) in face.facades().iter().zip(face.details()) {
+                        if f[1] < ground && f[1] > 0.5 && matches!(d[2] as i32, 1 | 5 | 7 | 13 | 15 | 16) {
+                            glass.insert((d[2] as i32, (d[3] * 10.) as i32));
+                        }
+                    }
+                    rows.push((c.peak_bytes, format!("{:.1} MB {:?} {head}: {} vertices, floors {floors:?}, kinds {kinds:?} ground glass {glass:?}", c.peak_bytes as f64 / 1048576., c.primary.cut, face.positions().len())));
                 }
                 Err(e) if e.downcast_ref::<SourceNone>().is_some() => {}
                 // The street artwork is generated on each machine and may not be here.
@@ -87,4 +93,46 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
     }
     ensure!(failed == 0, "{failed} fronts do not fit");
     Ok(())
+}
+/// A front too rich for its memory gets lighter step by step, and is never refused.
+#[test]
+fn a_very_long_wall_always_fits() {
+    let index = Arc::new(crate::MapIndex::decode(include_bytes!("../../../../tests/fixtures/ujezd/index.json")).unwrap());
+    // Old plain and rich tenements, and a panel block.
+    for (style, look, floors) in [(0, 0, 7), (0, 7, 5), (1, 1, 5), (2, 2, 7), (3, 0, 12)] {
+        let facade = style as f32 + ((512 * 5 + look) as f32 + 0.7) / 32768.;
+        let bay = tables().f_bay[style] as f32;
+        for bays in [6., 34.] {
+            let (w, h) = (bay * bays, (tables().f_ground[style] + tables().f_storey[style] * floors as f64) as f32);
+            let corner = |x: f32, y: f32| InputVertex {
+                vertex: Vertex { position: [x, y, 0.], normal: [0., 0., 1.], color: [0.5; 3], uv: [0.; 2] },
+                facade: [x, y, w + floors as f32 * 1024., facade],
+                sky: 1.,
+            };
+            let input = [[0., 0.], [w, 0.], [w, h], [0., 0.], [w, h], [0., h]].map(|p| corner(p[0], p[1])).to_vec();
+            let wall = Wall {
+                id: 7,
+                parents: vec![0, 1],
+                input,
+                links: Vec::new(),
+                bounds: [[0., 0., 0.], [w, h, 0.]],
+                normal: [0., 0., 1.],
+                shops: Vec::new(),
+                plaques: Vec::new(),
+            };
+            let tile = TileId(0, 0);
+            let source = Arc::new(Source::new(&index, tile, [7; 32], vec![wall]).unwrap());
+            let key = Key { ticket: Ticket { tile, generation: 1 }, wall: 7, generation: 1, digest: [7; 32] };
+            let mut cuts = Vec::new();
+            let full = geometry::prepare_fitting(source.clone(), key.clone(), PREPARATION_BYTES, &|| false).unwrap();
+            for limit in [64, 32, 20] {
+                let p = geometry::prepare_fitting(source.clone(), key.clone(), limit * 1024 * 1024, &|| false)
+                    .unwrap_or_else(|e| panic!("style {style}, {bays} bays, {limit} MB: {e:#}"));
+                assert!(p.peak_bytes <= limit * 1024 * 1024);
+                cuts.push(p.cut);
+            }
+            assert!(cuts.is_sorted(), "less memory never gives more detail");
+            println!("LONG style {style} look {look}, {bays} bays, {floors} floors: {:.1} MB in full, {cuts:?}", full.peak_bytes as f64 / 1048576.);
+        }
+    }
 }

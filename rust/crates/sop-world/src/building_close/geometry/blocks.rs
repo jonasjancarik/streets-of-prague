@@ -287,7 +287,7 @@ pub fn cell(set: Set, layer: usize, row: usize, bay: f64, h: f64) -> Option<Vec<
     Some(faces(set, &c).0)
 }
 fn faces(set: Set, c: &Cell) -> Faces {
-    let mut out = Faces::default();
+    let mut out = Faces::from_row(c.row, c.h);
     match set {
         Set::Borivojova78 => borivojova::cell(c, &mut out),
         Set::Moravska43 => moravska::cell(c, &mut out),
@@ -318,7 +318,7 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
         Set::Balbinova16(_) => Sash::Broad,
     };
     let sash = if c.o[2] - c.o[0] > 1.6 { Sash::Broad } else { sash };
-    let mut out = Faces::default();
+    let mut out = Faces::from_row(row, h);
     Window::pick(sash, seed, j, row).build(&mut out, c.o, set.plane());
     // Some households grow geraniums, behind a rail that keeps the box in.
     let at = (j + row * 41) as f64;
