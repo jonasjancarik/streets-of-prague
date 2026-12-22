@@ -498,7 +498,7 @@ class Shell:
         xs, zs = zip(*heights)
         Shop(body).sheet("Trim", loop, lambda q: np.c_[q, np.interp(q[:, 0], xs, zs)], (0, 0, -1), step=0.4)
 
-    def mirror(self, door, s, at, size=(0.092, 0.118, 0.066), foot=(0.075, -0.115, -0.070), sweep=0.20, power=0.72):
+    def mirror(self, door, s, at, size=(0.092, 0.118, 0.066), foot=(0.075, -0.115, -0.070), sweep=0.20, power=0.72, mat="Paint"):
         """A door mirror: painted shell over a black base, on a foot at the corner of the window.
 
         `at` is the middle of the shell, `size` its half depth, half width and half height,
@@ -517,8 +517,8 @@ class Shell:
             sides.append(unit(np.c_[np.full(25, 0.15 + max(0, x) ** 2 * 1.6), np.cos(t), np.sin(t)]))
         shop = Shop(door, s)
         cut = 13
-        for mat, part in (("Paint", slice(0, cut)), ("Trim", slice(cut - 1, 25))):
-            shop.band(mat, [r[part] for r in rows], [n[part] for n in sides], False)
+        for coat, part in ((mat, slice(0, cut)), ("Trim", slice(cut - 1, 25))):
+            shop.band(coat, [r[part] for r in rows], [n[part] for n in sides], False)
         rim = rows[-1]
         middle = rim.mean(0)
         inner = middle + (rim - middle) * 0.93 + (0.004, 0, 0)

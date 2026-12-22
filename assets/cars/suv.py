@@ -13,7 +13,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coachwork import Skin, finish, steps
 from panelwork import Shop, dense, flow, inset, rounded, trim
-from shellwork import UP, join, lamp_map, superellipse
+from shellwork import join, lamp_map, superellipse
 from suv_form import ARCH, AXLES, BONNET_CORNER, COWL_CORNER, HINGE, HUB, LATCH, POST, shell
 
 S = shell()
