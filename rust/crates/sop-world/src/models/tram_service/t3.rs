@@ -99,7 +99,7 @@ mod tests {
         let counts: [usize; PARTS] = std::array::from_fn(|i| u32::from_le_bytes(raw[8 + 4 * i..12 + 4 * i].try_into().unwrap()) as usize);
         let rows: Vec<[f32; 15]> = raw[64..].as_chunks::<60>().0.iter()
             .map(|r| std::array::from_fn(|i| f32::from_le_bytes(r[i * 4..i * 4 + 4].try_into().unwrap()))).collect();
-        const OLD_T3: usize = 92_496;
+        const OLD_T3: usize = 85_776;
         let vertices = super::super::VERTICES - OLD_T3 + VERTICES;
         assert!(vertices * 60 + 31_641_376 + 1_357_824 <= 64 * 1024 * 1024, "{vertices}");
         let (compact, body) = rows.split_at(counts[0]);
