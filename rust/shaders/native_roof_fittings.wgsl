@@ -45,12 +45,12 @@ fn rf_brick(p:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>,pixel:f32,tint:vec3<f32>,seed:
  let e=vec2((min(f.x,1.-f.x))*long_,(min(f.y,1.-f.y))*.075)+wander;let edge=min(e.x,e.y)-.0052;
  let joint=1.-smoothstep(-.0012-pixel*.5,.0022+pixel*.5,edge);
  let burnt=smoothstep(.80,.97,h.x);let pale=smoothstep(.82,.95,h.y);
- var c=tint*mix(.72,1.28,h.z)*mix(vec3(1.),vec3(1.10,.95,.86),h.y-.5);
+ let clay=mix(vec3(dot(tint,vec3(.33))),tint,.84)*.92;var c=clay*mix(.72,1.28,h.z)*mix(vec3(1.),vec3(1.10,.95,.86),h.y-.5);
  c=mix(c,c*vec3(.50,.47,.52),burnt*.85);c=mix(c,vec3(.36,.24,.16),pale*.4);c*=mix(1.,g.tone,.75);
  // Salts bloom white across some faces.
  c=mix(c,vec3(.42,.39,.35),smoothstep(.60,.86,vnoise(p*vec2(5.,8.)+vec2(seed*31.)))*.30);
  let deep=smoothstep(.70,.95,rf_hash(one+vec2(77.),seed));let lime=vec3(.40,.37,.32)*mortar_scan.tone*mix(1.,.42,deep);
- let mean=mix(tint*.93,vec3(.34,.31,.27),.22);
+ let mean=mix(clay*.95,vec3(.34,.31,.27),.22);
  var o=Finish(mix(mean,mix(c,lime,joint),near),g.slope*.8*(1.-joint)*fine,.86,0.,1.-.35*joint*deep*near);
  let toward=vec2(select(1.,-1.,f.x<.5)*step(e.x,e.y),select(1.,-1.,f.y<.5)*step(e.y,e.x));
  o.tilt+=toward*(1.-smoothstep(.0,.007,abs(edge)))*mix(.35,.7,deep)*fine+(h.xy-.5)*.05*near;
@@ -66,7 +66,7 @@ fn rf_render(p:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>,pixel:f32,tint:vec3<f32>,seed
  c=mix(c,vec3(dot(c,vec3(.33)))*vec3(1.04,1.,.94)*.86,mend*.8);
  var o=Finish(c,g.slope*mix(1.1,.5,mend)*fine,.88,0.,1.);
  let loss=vnoise(p*2.3+vec2(seed*71.,9.))*.62+vnoise(p*8.7+vec2(4.,seed*33.))*.27+vnoise(p*29.)*.11;
- let limit=mix(.80,.50,wear);let bare=smoothstep(limit,limit+.012+pixel,loss);
+ let limit=mix(.80,.57,wear);let bare=smoothstep(limit,limit+.012+pixel,loss);
  if(bare>0.){
   let b=rf_brick(p,dx,dy,pixel,vec3(.235,.085,.050),seed+.37);let lip=smoothstep(limit,limit+.012,loss)*(1.-smoothstep(limit+.012,limit+.05,loss));
   o.base=mix(o.base,b.base*mix(1.,.55,lip*near),bare);o.tilt=mix(o.tilt,b.tilt,bare);o.rough=.9;
@@ -139,7 +139,7 @@ fn rf_glass(p:vec3<f32>,eye:vec3<f32>,half_:vec2<f32>,upright:bool,seed:f32,nigh
  else if(kind<4.5){o=Finish(vec3(.012,.011,.010),vec2(0.),.96,0.,1.);}
  else if(kind<5.5){
   // Zinc or lead, dressed by hand: dents, a pale bloom, a lap every metre.
-  o=rf_metal(s,dx,dy,pixel,mix(vec3(.20,.215,.23),vec3(.155,.092,.070),step(.72,fract(seed*4.3))),seed,.32,.55);let lap=abs(fract(s.x+.5*seed)-.5);
+  o=rf_metal(s,dx,dy,pixel,mix(vec3(.165,.178,.19),vec3(.125,.074,.056),step(.72,fract(seed*4.3))),seed,.30,.16);o.rough=max(o.rough,.62);let lap=abs(fract(s.x+.5*seed)-.5);
   o.base*=1.-.35*(1.-smoothstep(.003,.008+pixel,lap));
  }else if(kind<6.5){
   let along=vec2(p.x,p.z+p.y);let g=wall_scan(OAK,along.yx,dx.yx,dy.yx);
@@ -153,8 +153,8 @@ fn rf_glass(p:vec3<f32>,eye:vec3<f32>,half_:vec2<f32>,upright:bool,seed:f32,nigh
  }else if(kind<11.5){o=Finish(vec3(.018,.019,.020),vec2(0.),.75,0.,1.);}
  else{
   // Painted or bare sheet: brick red, dark brown, or left to go grey.
-  let pick=fract(seed*8.9);let paint=select(select(vec3(.23,.245,.26),vec3(.20,.058,.036),pick>.45),vec3(.085,.055,.042),pick>.80);
-  o=rf_metal(s,dx,dy,pixel,paint,seed,.45,select(.10,.6,pick<=.45));
+  let pick=fract(seed*8.9);let paint=select(select(vec3(.18,.192,.205),vec3(.155,.050,.033),pick>.45),vec3(.085,.055,.042),pick>.80);
+  o=rf_metal(s,dx,dy,pixel,paint,seed,.45,select(.08,.22,pick<=.45));
  }
  o.ao*=ao;
  var n=ng;if(!glass||true){let across=normalize(cross(select(vec3(0.,1.,0.),vec3(0.,0.,-1.),level),ng)+vec3(1e-6,0.,0.));n=normalize(ng-across*o.tilt.x-cross(ng,across)*o.tilt.y);}
@@ -170,7 +170,7 @@ fn rf_glass(p:vec3<f32>,eye:vec3<f32>,half_:vec2<f32>,upright:bool,seed:f32,nigh
   let to_eye=normalize(camera.eye.xyz-input.world);let r=reflect(-to_eye,n);let nv2=clamp(dot(n,to_eye),.02,1.);
   // Two panes: twice the mirror of one.
   let share=.085+.86*pow(1.-nv2,5.);
-  let puff=smoothstep(.45,.75,fbm2(r.xz/max(r.y,.15)*.55+vec2(seed*3.)))*(1.-light.cloud.z*.4)*smoothstep(.0,.3,r.y);
+  let puff=smoothstep(.35,.85,fbm2(r.xz/max(r.y,.35)*.30+vec2(seed*3.)))*(1.-light.cloud.z*.4)*smoothstep(.0,.3,r.y);
   let above=light.sky.rgb*.31831*mix(1.55,.85,clamp(r.y,0.,1.))+light.radiance.rgb*.055*puff;
   let seen=mix(mirror_wall(r)*.45,above,smoothstep(-.05,.20,r.y));
   let sun=light.sun.xyz;let flash=pow(max(dot(r,sun),0.),900.)*16.*sun_seen;

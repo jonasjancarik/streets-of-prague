@@ -82,7 +82,7 @@ for x, v, w, h, seed, parts in ((-3.6, 3.2, .39, .59, .2, ()), (-2.2, 3.2, .39, 
     sites[1].append([*on(x, v), 1, 0, 0, *(srgb("4b4844") if seed < .7 else srgb("6d6f70")), w, h, *n, 0, seed, sum(1 << p for p in parts), 1, 0, 1])
 for x, seed in ((-7.2, .2), (6.0, .6), (9.4, .93)):
     sites[2].append([*on(x, 5.6), 1, 0, 0, *srgb("d6cfbf"), .625, .5, 0, 0, SLOPE, SLOPE, seed, 0, 2, .2, 1])
-sites[3].append([*(base + (2.9, RIDGE + .2, 0.15)), .8, 0, -.6, .6, .6, .57, .3, .3, 0, 0, 0, 0, .3, 0, 3, 0, 1])
+sites[3].append([*(base + (2.9, RIDGE + .2, 0.15)), .8, 0, -.6, .5, .5, .48, .3, .3, 0, 0, 0, 0, .3, 0, 3, 0, 1])
 sites[4].append([*(base + (-3.2, RIDGE, 0)), 1, 0, 0, .2, .2, .2, 1.1, .17, 0, 0, SLOPE, SLOPE, .4, 0, 4, 0, 1])
 for x in (-7, 0, 7):
     sites[5].append([*on(x, 8.6), 1, 0, 0, .1, .1, .1, 3.4, .1, 0, 0, SLOPE, SLOPE, .4, 0, 5, 0, 1])

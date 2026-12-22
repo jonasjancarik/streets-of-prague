@@ -274,7 +274,7 @@ def window(near):
     # The apron below, soft sheet pressed into the hollows of the tiles.
     n = 12 if near else 1
     P = lambda t, z, h: (A(t, t * 0.10), A(0, h), A(1, z))
-    wave = lambda k: 0.030 + (0.009 if k % 2 else -0.004) * (near and 1)
+    wave = lambda k: 0.030 + 0.0035 * math.sin(k * 2.2) * (near and 1)
     for k in range(n):
         t0, t1 = -1 + 2 * k / n, -1 + 2 * (k + 1) / n
         m.poly([P(t0, 0.03, 0.040), P(t1, 0.03, 0.040), P(t1, 0.24, wave(k + 1)), P(t0, 0.24, wave(k))], FLASHING, (0, 1, 0), [0.7, 0.7, 1, 1])
@@ -363,7 +363,7 @@ def dish(near):
                 q = [(r0 * math.cos(a), 1.08 * r0 * math.sin(a), bowl(r0) - 0.008 * back) for a in t] + [(r1 * math.cos(a), 1.08 * r1 * math.sin(a), bowl(r1) - 0.008 * back) for a in t[::-1]]
                 q = q[1:] if k == 0 else q
                 want = np.array(turn(0, 0, -1 if back else 1)) - np.array(turn(0, 0, 0))
-                m.poly([P(v) for v in q], PAINT, want, 0.8 if back else 1)
+                m.poly([P(v) for v in q], FRAME, want, 0.8 if back else 1)
     m.bar((0, -0.25, 0), (0, 0.72, 0), 0.021, STEEL, sides=8 if near else 4)
     m.bar(turn(0, 0, 0), (0, 0.62, 0), 0.03, STEEL)
     if near:

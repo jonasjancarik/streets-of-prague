@@ -3,7 +3,6 @@
 //! roof_fittings, made by assets/roof-fittings/build.py); native_roof_fittings.wgsl reads
 //! the instance. The plain blocks of the city model stay underneath and cast the shadows.
 use super::*;
-pub(in crate::building_shell) const KINDS: usize = 6;
 pub(super) const CHIMNEY: usize = 0;
 pub(super) const WINDOW: usize = 1;
 pub(super) const DORMER: usize = 2;
