@@ -2362,11 +2362,14 @@ impl Streaming {
                     .map(|span| (span, worker_pool::companion_cook(&self.cache, target, other)));
                 // The in-flight build keeps its independent loan. Only lend
                 // the spare slot when the complete cook quote fits beside it.
-                let beside_city = game.driving && load_target.is_none()
+                // The same vehicle support can stop the city while the
+                // player is walking. Keep both independent reservations
+                // and the ordinary job ceiling in either camera mode.
+                let beside_city = load_target.is_none()
                     && self.constructor_source_bounds().is_none() && !self.scatter_pending
                     && !self.upgrades.active() && !self.r1_worker_lent()
                     && self.physics_jobs.len() == 1;
-                let beside_optional = game.driving && load_target.is_none()
+                let beside_optional = load_target.is_none()
                     && self.physics_jobs.is_empty() && !self.upgrades.active()
                     && !self.scatter_pending && self.constructor_source_bounds().is_none()
                     && self.worker_pool.optional_jobs() == 1;
