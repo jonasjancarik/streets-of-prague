@@ -248,8 +248,16 @@ fn emission(input:Output,f:vec4<f32>,b:f32,frontage:f32,n:vec3<f32>,film:Film,cl
  let behind=stock*(1.-film.cover)+vec3(dot(stock,vec3(.3,.59,.11)))*film.frost*.55*smoothstep(.01,.09,light.control.w);
  return (behind*(1.-fresnel)+reflection+sky)*(1.-closed);
 }
+/// Modelled shopfronts: their glass and rooms are drawn later by shop_glass.wgsl. What mirrors
+/// the street without that pass sees the room as a plain wall in the shop's light.
+fn shop_stand_in(input:Output)->vec4<f32>{
+ if(input.detail.x<2999.5){discard;}
+ let open=shop_open(floor(fract(input.detail.x+.002)*100.));let high=smoothstep(.2,2.6,input.color.y);
+ let rgb=vec3(.26,.17,.08)*mix(.7,1.3,high)*(open*mix(.25,1.,light.control.z))+(light.sky.rgb+light.ground.rgb)*.03;
+ return vec4(max(rgb,vec3(0.)),1.);
+}
 @fragment fn fs_display(input:Output)->@location(0) vec4<f32>{
- cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);
+ cut(input.world);if(input.detail.x>1999.5){return shop_stand_in(input);}let f=facade_at(input.facade);let b=bays(input.facade,f);
  // Whole numbers only survive interpolation once rounded.
  let frontage=floor(input.detail.w+.5);let closed=closed_shop(f,b,floor(frontage/64.),width_at(f));
  let film=window_film(f,f.z/b,frontage);

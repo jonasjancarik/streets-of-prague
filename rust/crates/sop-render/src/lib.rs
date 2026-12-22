@@ -148,6 +148,7 @@ mod facade_tables;
 pub mod grade;
 pub mod masonry_mask;
 pub mod shop_signs;
+mod block_textures;
 pub mod native_display;
 pub mod native_masonry;
 mod facade_materials;

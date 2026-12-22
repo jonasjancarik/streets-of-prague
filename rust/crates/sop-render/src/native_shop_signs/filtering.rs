@@ -14,7 +14,8 @@ impl ReadyNativeShopSigns {
         let mask = self._texture.create_view(&Default::default());
         let mask_sampler = d.create_sampler(&q.sampler(mask_sampler()));
         let layout = self.pipeline.get_bind_group_layout(1);
-        let [a, b, c, e, f, g, h, i] = base.entries(windows.material_frame_binding());
+        let [a, b, c, e, mut f, g, h, i] = base.entries(windows.material_frame_binding());
+        f.resource = wgpu::BindingResource::TextureView(&display.layer_view);
         d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("staged facade filtering"),
             layout: &layout,

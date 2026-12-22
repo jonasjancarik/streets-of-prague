@@ -130,6 +130,7 @@ impl Prepared {
             + crate::native_stone::TAG_BYTES
             + crate::shop_signs::GPU_BYTES
             + crate::native_display::FRONT_BYTES
+            + crate::native_display::LAYER_BYTES
             + crate::display_textures::GPU_TEXTURE_BYTES
             + crate::native_display::FRAME_UPLOAD_BYTES
             + crate::facade_atlas::GPU_BYTES
