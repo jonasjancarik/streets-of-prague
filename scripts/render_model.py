@@ -1,6 +1,7 @@
 """Blender side of scripts/render-model.mjs: a bit of Prague street around some models."""
 import math, sys
 from pathlib import Path
+import bmesh
 import bpy
 from mathutils import Vector
 
@@ -46,6 +47,18 @@ for path in files:
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=str(Path(path).resolve()))
     new = [o for o in bpy.data.objects if o not in before]
+    # A street car's own ends are in its trim; the plain ones left on its body are never
+    # drawn (src/car.ts), so hide them here too. Its wheels are added by the game.
+    if any("_street_trim" in o.name for o in new):
+        for o in new:
+            if o.type == "MESH" and "_street_trim" not in o.name:
+                stale = {i for i, m in enumerate(o.data.materials)
+                         if m and m.name.split(".")[0] in ("Lamp", "Tail", "Plate", "Bumper")}
+                mesh = bmesh.new()
+                mesh.from_mesh(o.data)
+                bmesh.ops.delete(mesh, geom=[f for f in mesh.faces if f.material_index in stale], context="FACES")
+                mesh.to_mesh(o.data)
+                mesh.free()
     bpy.context.view_layer.update()
     points = [o.matrix_world @ Vector(c) for o in new if o.type == "MESH" for c in o.bound_box]
     low = Vector(map(min, zip(*points)))

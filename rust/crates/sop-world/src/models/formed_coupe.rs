@@ -416,6 +416,8 @@ impl PreparedFormedCoupe {
             wheel_mounts: p.wheel_mounts,
             cabin_layout: p.cabin_layout.clone(),
             bounds,
+            kit: 0..0,
+            old: None,
         };
         let result = Self {
             body,

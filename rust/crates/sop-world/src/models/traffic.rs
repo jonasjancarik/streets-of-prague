@@ -1,6 +1,10 @@
 //! Shared static bodies for ordinary source traffic. The source variants share
 //! geometry; paint is an instance input. Close foreground cars remain separate.
 use super::{Transform, decoder, global_matrices, hatch_geometry::rgb, hierarchy_order};
+#[cfg(not(target_arch = "wasm32"))]
+mod far;
+/// The classes that have a second, older body, in the order of its packets.
+pub(super) const OLDER: [FourWheelClass; 2] = [FourWheelClass::Hatch, FourWheelClass::Estate];
 use anyhow::{Context, Result, ensure};
 use glam::{Mat3, Quat, Vec3};
 use sop_core::vehicle::FourWheelClass;
@@ -65,6 +69,10 @@ pub struct Body {
     pub vertices: Vec<TrafficVertex>,
     pub indices: Vec<u32>,
     pub bounds: [[f32; 3]; 2],
+    /// The indices of the ordinary body and of the older one some cars of the class wear, then
+    /// of both again with fewer triangles for the end of the street. A class without an older
+    /// body repeats its ordinary one.
+    pub parts: [std::ops::Range<u32>; 4],
 }
 impl Body {
     pub fn retained_bytes(&self) -> usize {
@@ -169,6 +177,7 @@ impl PreparedTrafficBodies {
                 vertices: Vec::new(),
                 indices: Vec::new(),
                 bounds: [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]],
+                parts: [0..0, 0..0, 0..0, 0..0],
             };
             let mut vertex_count = 0usize;
             let mut index_count = 0usize;
@@ -297,6 +306,8 @@ impl PreparedTrafficBodies {
             }
             bodies.push(body);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        far::install(&mut bodies)?;
         let mut headlights = [None; HEADLIGHT_KEYS.len()];
         // TYPES.coupe is the one ordinary explicit Spec mount not overwritten
         // by loadCars (there is no coupe_street_trim in cars.glb).
