@@ -22,6 +22,8 @@
   "corner": { "at": [50.07618, 14.43472, 337], "note": "Vinohrady, a tenement with a rounded corner" },
   "terrace": { "at": [50.070875, 14.404853, 337], "note": "café tables and lit shops; best at 22 h" },
   "grove": { "at": [50.102918, 14.567614, 220], "note": "A stand of trees the survey lists five times" },
+  "ginkgos": { "at": [50.07099, 14.40472, 335], "pitch": -0.12, "note": "Nádražní, the paved island with ginkgos in square grates" },
+  "pits": { "at": [50.072191, 14.436363, 167], "pitch": -0.2, "note": "A row of street trees whose planting holes the survey outlines" },
   "books-sun": { "at": [50.070842, 14.434005, 314], "note": "Fantasya, a mapped bookshop facing south, closes 18" },
   "books-2": { "at": [50.082159, 14.41481, 327], "note": "Kavka, a mapped bookshop facing south, closes 18" },
   "pharmacy-sun": { "at": [50.077047, 14.443147, 329], "note": "U Zlatého lva, a mapped pharmacy facing south, closes 18" },

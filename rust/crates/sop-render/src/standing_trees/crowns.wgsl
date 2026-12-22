@@ -1,11 +1,15 @@
 // Broadleaf crowns and bark. Leaf cards come from assets/trees/crowns.py and their
 // pictures from assets/trees/leaves.py: red light, green and blue tilt, alpha the leaf.
 // Out.tuft carries (species, picture) on them. Species: 0 lime, 1 maple, 2 plane,
-// 3 horse chestnut, 4 small oval leaves.
+// 3 horse chestnut, 4 small oval leaves, 5 ginkgo.
 struct Bough{at:vec3<f32>,size:f32,turn:vec2<f32>};
+/// A ginkgo's crown is a loose spire: how wide it is at a height from 0, its lowest boughs, to 1.
+fn spire(up:f32)->f32{return mix(1.14,.24,pow(clamp(up,0.,1.),1.25));}
+fn upswept(a:vec3<f32>)->vec3<f32>{let up=(a.y+.42)/.70;let wide=spire(up);return vec3(a.x*wide,a.y+(up-.45)*.22,a.z*wide);}
 /// Each tree grows its own crown from the shared one: every bough reaches further or less
 /// far, higher or lower, and a few are missing. One side is always fuller than the other.
-fn own_bough(place:vec2<f32>,b:f32,anchor:vec3<f32>)->Bough{
+fn own_bough(place:vec2<f32>,b:f32,mean:vec3<f32>,species:u32)->Bough{
+ let anchor=select(mean,upswept(mean),species==5u);
  let seed=floor(place*8.);
  let h=vec4(hash12(seed+vec2(b*7.3,b*1.7)),hash12(seed.yx+vec2(b*3.1,11.)),hash12(seed+vec2(29.,b*5.9)),hash12(seed+vec2(b*2.3,61.)));
  let full=hash12(seed+vec2(3.,5.))*TAU;let side=cos(atan2(anchor.z,anchor.x)-full);
@@ -14,7 +18,7 @@ fn own_bough(place:vec2<f32>,b:f32,anchor:vec3<f32>)->Bough{
  let away=max(length(anchor.xz),.001);let wanted=away*(mix(.80,1.16,h.y)+side*.12);
  let reach=min(wanted,.52+.24*(1.-exp(-max(wanted-.52,0.)/.24)))/away;
  let gone=step(1.5,b)*step(h.w,.06+.07*step(side,-.3));
- return Bough(vec3((anchor.x*c-anchor.z*s)*reach,anchor.y+(h.z-.5)*.24,(anchor.x*s+anchor.z*c)*reach),mix(.80,1.18,h.z)*(1.-gone),vec2(c,s));
+ return Bough(vec3((anchor.x*c-anchor.z*s)*reach,anchor.y+(h.z-.5)*select(.24,.10,species==5u),(anchor.x*s+anchor.z*c)*reach),mix(.80,1.18,h.z)*(1.-gone)*select(1.,mix(1.,.66,clamp(anchor.y*1.6+.5,0.,1.)),species==5u),vec2(c,s));
 }
 fn leaf_card(i:Out)->bool{return i.part.x<.45&&i.part.y> -4.5&&(i.part.y< -3.5||(i.kind>=4u&&i.part.y< -.5&&i.part.y> -1.5));}
 fn leaf_picture(cell:u32,uv:vec2<f32>)->vec4<f32>{return textureSample(sprays,leaf_sampler,(vec2(f32(cell%4u),f32(cell/4u))+clamp(uv,vec2(.004),vec2(.996)))*vec2(.25,.5));}
@@ -30,10 +34,10 @@ fn card_facing(i:Out)->f32{
 }
 fn species_cell(species:u32,branch:bool)->u32{
  if(branch){return select(4u,5u,species>=1u&&species<=3u);}
- return array<u32,5>(0u,1u,1u,2u,3u)[min(species,4u)];
+ return array<u32,6>(0u,1u,1u,2u,3u,3u)[min(species,5u)];
 }
 fn species_green(species:u32)->vec3<f32>{
- return array<vec3<f32>,5>(vec3(1.,1.,1.35),vec3(.82,.92,1.35),vec3(1.10,1.04,1.50),vec3(.80,.88,1.15),vec3(.93,.98,1.55))[min(species,4u)];
+ return array<vec3<f32>,6>(vec3(1.,1.,1.35),vec3(.82,.92,1.35),vec3(1.10,1.04,1.50),vec3(.80,.88,1.15),vec3(.93,.98,1.55),vec3(1.02,1.10,1.30))[min(species,5u)];
 }
 fn leaf_green(tree:vec3<f32>,species:u32,own:f32,shade:f32)->vec3<f32>{
  let grey=dot(tree,vec3(.3,.59,.11));let c=mix(vec3(grey),tree,.80)*species_green(species)*.66;
@@ -57,5 +61,5 @@ fn bark_colour(species:u32,grain:vec4<f32>,at:vec2<f32>)->vec3<f32>{
    return plate*(.45+1.2*grain.a)*mix(.62,1.,smoothstep(.0,.10,cell.x));
  }
  let flat_bark=vec3(.225,.20,.17)*(.25+1.7*grain.a);
- return mix(furrow,flat_bark,array<f32,5>(0.,.45,1.,.60,.35)[min(species,4u)])*array<vec3<f32>,5>(vec3(1.),vec3(1.04,1.,.95),vec3(1.),vec3(1.05,.96,.88),vec3(.92))[min(species,4u)];
+ return mix(furrow,flat_bark,array<f32,6>(0.,.45,1.,.60,.35,.30)[min(species,5u)])*array<vec3<f32>,6>(vec3(1.),vec3(1.04,1.,.95),vec3(1.),vec3(1.05,.96,.88),vec3(.92),vec3(1.12,1.10,1.06))[min(species,5u)];
 }

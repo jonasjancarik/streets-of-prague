@@ -368,6 +368,15 @@ impl Receipt {
     /// This describes placement, independent of GPU or physics admission.
     pub fn mapped(&self)->&[MappedInstance]{&self.mapped}
     pub fn grates(&self)->&[[f32;16]] {&self.grates}
+    /// Whether a tree grate covers this point: nothing grows through the iron.
+    pub fn grate_at(&self,x:f64,y:f64)->bool {
+        self.grates.iter().any(|m|{
+            let [dx,dz]=[x as f32-m[12],-y as f32-m[14]];
+            // Along each side, in units of the side's length: the casting is 1.2 of them wide.
+            let side=|a:f32,b:f32|(dx*a+dz*b).abs()/(a*a+b*b);
+            side(m[0],m[2])<0.62&&side(m[8],m[10])<0.62
+        })
+    }
     pub fn drinking_bowls(&self) -> &[[f32; 16]] { &self.drinking_bowls }
     pub fn rubbish(&self) -> &[rubbish::Piece] { &self.rubbish }
     pub fn props(&self) -> &[street_props::Prop] { &self.props }
@@ -538,8 +547,9 @@ pub(crate) fn prepare(
             ..Default::default()
         },
     )?;
+    let pavement=raw.roads.0.iter().find(|(k,_)|k=="pavement").map_or(&[][..],|(_,v)|v);
     let (grates,grate_bytes,grate_work)=furniture::prepare_grates(
-        &raw.trees,raw.r#box,&meta.areas,&roads,&mut height,furniture::Limits{
+        &raw.trees,raw.r#box,&meta.areas,&roads,pavement,&mut height,furniture::Limits{
             bytes:MAX_PREP-reserve-out.preparation_bytes(),
             work:furniture::Limits::default().work-out.work(),
             spots:crate::standing_trees::MAX_TREES,
@@ -707,6 +717,44 @@ mod tests {
         }
         assert!(counts.iter().all(|n| *n>0), "pavement details by type {counts:?}");
         assert!(fountains > 0);
+    }
+    #[test]
+    #[ignore="requires the complete Prague map"]
+    fn prague_grates_lie_on_the_paving() {
+        let files=Files(std::env::var_os("SOP_ACTUAL_PRAHA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let c=Arc::new(Catalogue::from_map(index.clone(),ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+        let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+        for id in [TileId(51,57),TileId(60,57)] {
+            let tile=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+                .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+                .with_ground_spacing(crate::ground_quality::Spacing{fine:2.,flat:8.}).unwrap()
+                .with_standing_request(crate::standing_trees::Request::Requested)
+                .build_with_sources_and_coverage_and_bins(index.clone(),Some(source.clone()),&[],Some(c.clone()),||false).unwrap();
+            let bins=tile.bins.as_ref().unwrap().as_ref().unwrap();
+            let drawn=|x:f32,z:f32|{
+                let mut found=Vec::new();
+                for c in tile.chunks.iter(){for t in c.indices.chunks_exact(3){
+                    let [a,b,d]=[0,1,2].map(|k|c.vertices[t[k] as usize].position);
+                    let area=(b[0]-a[0])*(d[2]-a[2])-(d[0]-a[0])*(b[2]-a[2]);
+                    if area.abs()<1e-6{continue;}
+                    let u=((x-a[0])*(d[2]-a[2])-(d[0]-a[0])*(z-a[2]))/area;let v=((b[0]-a[0])*(z-a[2])-(x-a[0])*(b[2]-a[2]))/area;
+                    if u>=0.&&v>=0.&&u+v<=1.{found.push((a[1]+u*(b[1]-a[1])+v*(d[1]-a[1]),format!("{:?}/{:?}",c.role,c.material)));}
+                }}
+                found.sort_by(|a,b|a.0.total_cmp(&b.0));found.reverse();found.truncate(4);found
+            };
+            let near=if id.0==51{[-4362.,1275.]}else{[-2089.,1386.]};
+            for m in bins.grates(){
+                let (x,y)=(f64::from(m[12]),-f64::from(m[14]));
+                if (x-near[0]).hypot(y-near[1])>14.{continue;}
+                assert!(bins.grate_at(x,y));
+                let own=|x:f64,y:f64|(x-f64::from(m[12])).hypot(y+f64::from(m[14]))<1.4;
+                assert!(bins.grates().iter().filter(|o|own(f64::from(o[12]),-f64::from(o[14]))).count()>1||!bins.grate_at(x+1.3,y));
+                let paving=drawn(m[12],m[14]);
+                assert!(paving.iter().any(|(h,_)|(m[13]+0.04-h).abs()<0.04),"{x:.1},{y:.1} grate {:.3} paving {paving:?}",m[13]+0.04);
+            }
+            eprintln!("{id:?} {} grates",bins.grates().len());
+        }
     }
     #[test]
     #[ignore="requires the complete Prague map; prints what stands where"]

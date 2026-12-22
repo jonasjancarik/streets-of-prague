@@ -96,6 +96,10 @@ for side in (-1, 1):
         tall = r.uniform(1, 1.35)
         h, deep = radius * r.uniform(1.6, 2.2) * tall, r.uniform(.85, 1.15) * tall
         h = max(h, 3.4)
+        if o.species == 5:  # (a ginkgo's own measures, tree_instances/placement.rs)
+            radius = 1.8 + (radius - 2) * .39
+            deep = 3.1 * .42 / .75
+            h = 3.1 * radius - .75 * deep * radius
         t = r.uniform(0, np.pi)
         sx, sy, sz = radius * r.uniform(.9, 1.1), radius * deep, radius * r.uniform(.9, 1.1)
         m = [math.cos(t) * sx, 0, -math.sin(t) * sx, 0, 0, sy, 0, 0, math.sin(t) * sz, 0, math.cos(t) * sz, 0, *(BASE + [x, h, z]), 1]

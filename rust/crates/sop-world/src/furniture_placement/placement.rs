@@ -348,6 +348,58 @@ impl<'a> Polys<'a> {
         })
     }
     fn contains(&self, x: f64, y: f64, b: &mut Budget) -> Result<bool, Error> {
+        Ok(self.containing(x, y, b)?.is_some())
+    }
+    /// The nearest edge within `reach` metres: how far it is and which way it runs.
+    fn nearest(&self, x: f64, y: f64, reach: f64, b: &mut Budget) -> Result<Option<(f64, f64)>, Error> {
+        let mut best = None;
+        let mut within = reach;
+        for (poly, box_) in self.polygons.iter().zip(&self.boxes) {
+            b.take(1)?;
+            if x < box_[0] - within || x > box_[2] + within || y < box_[1] - within || y > box_[3] + within {
+                continue;
+            }
+            for ring in poly.iter() {
+                b.take(ring.len())?;
+                for (p, q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                    let [dx, dy] = [q[0] - p[0], q[1] - p[1]];
+                    let long = dx * dx + dy * dy;
+                    if long < 1e-12 {
+                        continue;
+                    }
+                    let t = clamp01(((x - p[0]) * dx + (y - p[1]) * dy) / long);
+                    let gap = hypot2(p[0] + t * dx - x, p[1] + t * dy - y);
+                    if gap < within {
+                        within = gap;
+                        best = Some((gap, dy.atan2(dx)));
+                    }
+                }
+            }
+        }
+        Ok(best)
+    }
+    /// Every edge that comes within `reach` metres of a point.
+    fn edges(&self, x: f64, y: f64, reach: f64, b: &mut Budget) -> Result<Vec<[[f64; 2]; 2]>, Error> {
+        let mut out = Vec::new();
+        for (poly, box_) in self.polygons.iter().zip(&self.boxes) {
+            b.take(1)?;
+            if x < box_[0] - reach || x > box_[2] + reach || y < box_[1] - reach || y > box_[3] + reach {
+                continue;
+            }
+            for ring in poly.iter() {
+                b.take(ring.len())?;
+                for (p, q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                    let edge = [[p[0], p[1]], [q[0], q[1]]];
+                    let foot = closest(edge, [x, y]);
+                    if hypot2(foot[0] - x, foot[1] - y) < reach {
+                        out.push(edge);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+    fn containing(&self, x: f64, y: f64, b: &mut Budget) -> Result<Option<&'a Polygon>, Error> {
         for (poly, box_) in self.polygons.iter().zip(&self.boxes) {
             b.take(1)?;
             if !(x >= box_[0] && x <= box_[2] && y >= box_[1] && y <= box_[3]) {
@@ -366,10 +418,10 @@ impl<'a> Polys<'a> {
                 }
             }
             if !hole {
-                return Ok(true);
+                return Ok(Some(poly));
             }
         }
-        Ok(false)
+        Ok(None)
     }
 }
 #[derive(Clone, Copy)]
@@ -772,18 +824,142 @@ const GREEN: &[&str] = &[
 ];
 struct Paving<'a>{
     areas:&'a BTreeMap<String,Vec<Polygon>>,
+    pavement:&'a [Polygon],
     bounds:[f64;4],
     trees:&'a [Vec<f64>],
 }
 impl<'a> From<&Input<'a>> for Paving<'a>{
-    fn from(i:&Input<'a>)->Self {Self{areas:i.source.areas,bounds:i.box_,trees:i.surveyed_trees}}
+    fn from(i:&Input<'a>)->Self {
+        let pavement=i.source.roads.iter().find(|(n,_)|n=="pavement").map_or(&[][..],|(_,p)|p);
+        Self{areas:i.source.areas,pavement,bounds:i.box_,trees:i.surveyed_trees}
+    }
 }
 
-/// Only surveyed trees in paved ground have grates. Use the same Source
-/// nearest-road search and gentler slope samples as the complete worker.
+/// The survey outlines the hole a street tree stands in as a scrap of green of its own,
+/// mostly one to three metres across. Anything larger (m²) is a bed or a lawn.
+const PIT:f64=12.;
+/// How far from a carriageway (m) a tree on ground the map leaves unnamed is a street tree.
+const STREET:f64=7.;
+fn is_pit(key:&str,p:&Polygon)->bool {
+    key=="dtm_green" && p.first().is_some_and(|ring|{
+        let twice:f64=ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a,b)|(a[0]-ring[0][0])*(b[1]-ring[0][1])-(b[0]-ring[0][0])*(a[1]-ring[0][1])).sum();
+        twice.abs()*0.5<=PIT
+    })
+}
+/// A kerb stone's width behind the edge of the carriageway, with a joint (m).
+const KERB:f64=0.32;
+fn closest([p,q]:[[f64;2];2],[x,y]:[f64;2])->[f64;2]{
+    let [dx,dy]=[q[0]-p[0],q[1]-p[1]];
+    let long=dx*dx+dy*dy;
+    let t=if long<1e-12 {0.} else {clamp01(((x-p[0])*dx+(y-p[1])*dy)/long)};
+    [p[0]+t*dx,p[1]+t*dy]
+}
+/// A grate: its middle, its angle and half its width.
+#[derive(Clone,Copy)]
+struct Grate{x:f64,y:f64,angle:f64,half:f64}
+/// Which trees stand in paving, and how a grate lies round the foot of one.
+struct Paved<'a,'r>{green:Polys<'a>,pits:Polys<'a>,paved:Polys<'a>,road:&'r Polys<'a>}
+impl<'a,'r> Paved<'a,'r>{
+    fn new(areas:&'a BTreeMap<String,Vec<Polygon>>,pavement:&'a [Polygon],road:&'r Polys<'a>,b:&mut Budget)->Result<Self,Error>{
+        let of=|keys:&'static [&'static str]|keys.iter().flat_map(|k|areas.get(*k).into_iter().flatten().map(move |p|(*k,p)));
+        Ok(Self{
+            green:Polys::new(of(GREEN).filter(|(k,p)|!is_pit(k,p)).map(|(_,p)|p),b)?,
+            pits:Polys::new(of(&["dtm_green"]).filter(|(k,p)|is_pit(k,p)).map(|(_,p)|p),b)?,
+            paved:Polys::new(of(&["square","square_setts","square_asphalt"]).map(|(_,p)|p).chain(pavement),b)?,
+            road,
+        })
+    }
+    /// The grate's angle and half its width; None for a tree that doesn't stand in paving.
+    fn size(&self,x:f64,y:f64,b:&mut Budget)->Result<Option<(f64,f64)>,Error>{
+        if self.green.contains(x,y,b)? {return Ok(None);}
+        let pit=self.pits.containing(x,y,b)?;
+        let kerb=self.road.nearest(x,y,STREET,b)?;
+        if pit.is_none() && kerb.is_none() && !self.road.contains(x,y,b)? && !self.paved.contains(x,y,b)? {
+            return Ok(None);
+        }
+        let mut half=0.6f64;
+        let mut along=kerb.map(|(_,angle)|angle);
+        if let Some(pit)=pit {
+            // Square to the hole itself, and as wide, as far as castings go.
+            let ring=&pit[0];
+            let (mut longest,mut twice)=(0.,0.);
+            for (p,q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let d=[q[0]-p[0],q[1]-p[1]];
+                twice+=(p[0]-x)*(q[1]-y)-(q[0]-x)*(p[1]-y);
+                if hypot2(d[0],d[1])>longest {longest=hypot2(d[0],d[1]);along=Some(d[1].atan2(d[0]));}
+            }
+            half=((twice.abs()*0.5).sqrt()*0.5).clamp(0.6,0.8);
+        }
+        let quarter=std::f64::consts::FRAC_PI_2;
+        let angle=along.unwrap_or(0.).rem_euclid(quarter);
+        Ok(Some((if quarter-angle<1e-9 {0.} else {angle},half)))
+    }
+    /// The grate round a tree, clear of the kerb stones: beside a kerb it moves off a little
+    /// from the trunk, or is smaller. None where not even the smallest has room.
+    fn grate(&self,x:f64,y:f64,b:&mut Budget)->Result<Option<Grate>,Error>{
+        let Some((angle,widest))=self.size(x,y,b)? else {return Ok(None);};
+        let edges=self.road.edges(x,y,widest*std::f64::consts::SQRT_2+KERB+0.3,b)?;
+        if edges.is_empty() {return Ok(Some(Grate{x,y,angle,half:widest}));}
+        let away=edges.iter().map(|e|closest(*e,[x,y])).map(|f|[x-f[0],y-f[1]]).min_by(|a,b|hypot2(a[0],a[1]).total_cmp(&hypot2(b[0],b[1]))).unwrap();
+        let gap=hypot2(away[0],away[1]);
+        let on_road=self.road.contains(x,y,b)?;
+        let (s,c)=angle.sin_cos();
+        let mut half=widest;
+        loop {
+            let [mut cx,mut cy]=[x,y];
+            for _ in 0..6 {
+                // The point of its edge that is furthest onto the stones, and the way back.
+                let mut worst=(0.005,[0.,0.]);
+                for [u,v] in [[-1.,-1.],[0.,-1.],[1.,-1.],[1.,0.],[1.,1.],[0.,1.],[-1.,1.],[-1.,0.]] {
+                    let p=[cx+(u*c-v*s)*half,cy+(u*s+v*c)*half];
+                    let inside=self.road.contains(p[0],p[1],b)?;
+                    b.take(edges.len())?;
+                    if on_road {
+                        // In the carriageway itself nothing but its edge is in the way.
+                        if !inside {worst=(f64::INFINITY,[0.,0.]);}
+                    } else if inside {
+                        let past=(x-p[0])*away[0]/gap+(y-p[1])*away[1]/gap-gap+KERB;
+                        if past>worst.0 {worst=(past,[away[0]/gap,away[1]/gap]);}
+                    } else {
+                        for e in &edges {
+                            let f=closest(*e,p);
+                            let d=hypot2(p[0]-f[0],p[1]-f[1]);
+                            if d>1e-6 && KERB-d>worst.0 {worst=(KERB-d,[(p[0]-f[0])/d,(p[1]-f[1])/d]);}
+                        }
+                    }
+                }
+                if worst.1==[0.,0.] && worst.0.is_finite() {return Ok(Some(Grate{x:cx,y:cy,angle,half}));}
+                cx+=worst.1[0]*worst.0.min(1.);
+                cy+=worst.1[1]*worst.0.min(1.);
+                if !worst.0.is_finite() || hypot2(cx-x,cy-y)>0.3 {break;}
+            }
+            half-=0.06;
+            if half<0.42 {return Ok(None);}
+        }
+    }
+}
+
+/// The numbers of the trees the map calls conifers that stand in paving.
+pub(crate) fn paved_conifers(
+    trees:&[Vec<f64>],areas:&BTreeMap<String,Vec<Polygon>>,roads:&[(String,Vec<Polygon>)],limits:Limits,
+)->Result<(Vec<usize>,u64),Error>{
+    let mut b=Budget::new(limits)?;
+    let mut found=Vec::new();
+    if !trees.iter().any(|t|t.get(2)==Some(&1.)) {return Ok((found,b.work));}
+    validate_trees(trees,&mut b)?;
+    let of=|name:&str|roads.iter().find(|(n,_)|n==name).map_or(&[][..],|(_,p)|p.as_slice());
+    let road=Polys::new(["road","sett","dirt"].into_iter().flat_map(of),&mut b)?;
+    let paved=Paved::new(areas,of("pavement"),&road,&mut b)?;
+    for (i,t) in trees.iter().enumerate() {
+        if t.get(2)==Some(&1.) && paved.size(t[0],t[1],&mut b)?.is_some() {found.push(i);}
+    }
+    Ok((found,b.work))
+}
+
+/// Surveyed trees in paved ground have a grate each, on the slope of the ground round it.
 pub(crate) fn prepare_grates(
     trees:&[Vec<f64>], bounds:[f64;4], areas:&BTreeMap<String,Vec<Polygon>>,
-    roads:&[Polygon], height:&mut impl Height,limits:Limits,
+    roads:&[Polygon], pavement:&[Polygon], height:&mut impl Height,limits:Limits,
 )->Result<(Vec<[f32;16]>,usize,u64),Error>{
     if trees.is_empty(){return Ok((Vec::new(),0,0));}
     let mut b=Budget::new(limits)?;
@@ -791,63 +967,42 @@ pub(crate) fn prepare_grates(
     validate_trees(trees,&mut b)?;
     let mut count=Count::default();
     count.polys(roads,&mut b)?;
+    count.polys(pavement,&mut b)?;
     for key in GREEN.iter().copied().chain(["square","square_setts","square_asphalt"]) {
         if let Some(p)=areas.get(key){count.polys(p,&mut b)?;}
     }
     let road=Polys::new(roads.iter(),&mut b)?;
     let mut spots=Vec::new();
-    grates(Paving{trees,bounds,areas},&road,height,&mut b,&mut spots)?;
+    grates(Paving{trees,bounds,areas,pavement},&road,height,&mut b,&mut spots)?;
     let mut matrices=pack(&spots,&mut b)?;
     let output=std::mem::take(&mut matrices[Kind::TreeGrate as usize]);
     if output.iter().flatten().any(|v|!v.is_finite()){return Err(Error::Invalid);}
     Ok((output,b.bytes,b.work))
 }
 
-fn grates(
-    input: Paving<'_>,
-    on_road: &Polys<'_>,
+fn grates<'a>(
+    input: Paving<'a>,
+    on_road: &Polys<'a>,
     height: &mut impl Height,
     b: &mut Budget,
     out: &mut Vec<Spot>,
 ) -> Result<(), Error> {
-    let areas = input.areas;
-    let green = Polys::new(
-        GREEN
-            .iter()
-            .flat_map(|k| areas.get(*k).into_iter().flatten()),
-        b,
-    )?;
-    let square = Polys::new(
-        ["square", "square_setts", "square_asphalt"]
-            .into_iter()
-            .flat_map(|k| areas.get(k).into_iter().flatten()),
-        b,
-    )?;
+    let paved = Paved::new(input.areas, input.pavement, on_road, b)?;
     let box_ = input.bounds;
     for tree in input.trees {
         b.take(1)?;
         let x = tree[0];
         let y = tree[1];
-        if x < box_[0]
-            || x >= box_[2]
-            || y < box_[1]
-            || y >= box_[3]
-            || green.contains(x, y, b)?
-            || on_road.contains(x, y, b)?
-        {
+        if x < box_[0] || x >= box_[2] || y < box_[1] || y >= box_[3] {
             continue;
         }
-        let mut angle = None;
-        'road: for r in [1.5, 3., 4.5, 6.] {
-            for k in 0..8 {
-                let a = k as f64 * std::f64::consts::PI / 4.;
-                if on_road.contains(x + a.cos() * r, y + a.sin() * r, b)? {
-                    angle = Some(a);
-                    break 'road;
-                }
-            }
-        }
-        if angle.is_none() && !square.contains(x, y, b)? {
+        let Some(Grate { x, y, angle, half }) = paved.grate(x, y, b)? else {
+            continue;
+        };
+        // Two trees close together share one.
+        b.take(out.len())?;
+        if out.iter().any(|o: &Spot| o.kind == Kind::TreeGrate
+            && hypot2(o.x - x, o.y - y) < 0.95 * (half + o.size.map_or(0.6, |s| s[0]))) {
             continue;
         }
         let z = sample(height, x, y, b)?;
@@ -869,8 +1024,8 @@ fn grates(
                 x,
                 y,
                 z,
-                angle: angle.unwrap_or(0.),
-                size: None, slope: Some(slope),
+                angle,
+                size: (half != 0.6).then_some([half; 2]), slope: Some(slope),
             },
             b.limits.spots,
         )?;
@@ -1162,6 +1317,54 @@ mod source_components {
         matrices: Vec<Vec<u32>>,
     }
     #[test]
+    fn a_tree_in_paving_has_a_grate_along_its_hole_or_kerb_and_is_no_spruce() {
+        let square=|x:f64,y:f64,w:f64,d:f64,a:f64|{
+            let (s,c)=a.sin_cos();
+            vec![[[-w,-d],[w,-d],[w,d],[-w,d]].map(|[u,v]|[x+(u*c-v*s)*0.5,y+(u*s+v*c)*0.5]).to_vec()]
+        };
+        // A street along x with its kerb at y 0; a hole turned by 20 degrees, a hole on a
+        // square, a flower bed too large to be a hole, and a lawn.
+        let turn=20f64.to_radians();
+        let areas:BTreeMap<_,_>=[
+            ("dtm_green".to_owned(),vec![square(10.,2.,2.,1.6,turn),square(80.,60.,1.,1.,0.),square(30.,3.,8.,3.,0.)]),
+            ("square_setts".to_owned(),vec![square(80.,60.,20.,20.,0.)]),
+            ("lawn".to_owned(),vec![square(50.,4.,10.,6.,0.)]),
+        ].into();
+        let road=vec![vec![vec![[0.,-8.],[100.,-8.],[100.,0.],[0.,0.]]]];
+        let pavement=vec![square(20.,30.,10.,4.,0.)];
+        let trees:Vec<Vec<f64>>=[[10.,2.],[80.,60.],[30.,3.],[50.,4.],[65.,0.8],[70.,3.],[20.,30.],[20.,50.]]
+            .iter().map(|p|vec![p[0],p[1],1.]).collect();
+        let (matrices,..)=prepare_grates(&trees,[0.,0.,100.,100.],&areas,&road,&pavement,&mut |_:f64,_:f64|Ok(1.),Limits::default()).unwrap();
+        let got:Vec<_>=matrices.iter().map(|m|(m[12],-m[14],m[0].hypot(m[2])*0.6,(-m[2]).atan2(m[0]))).collect();
+        let near=|a:f32,b:f64|(f64::from(a)-b).abs()<1e-4;
+        for (g,e) in got.iter().zip([(10.,2.,0.8,turn),(80.,60.,0.6,0.),(65.,0.92,0.6,0.),(70.,3.,0.6,0.),(20.,30.,0.6,0.)]) {
+            assert!(near(g.0,e.0)&&near(g.1,e.1)&&near(g.2,e.2)&&near(g.3,e.3),"{g:?} {e:?}");
+        }
+        assert_eq!(got.len(),5);
+        // No room between the trunk and the stones: no grate rather than one on the kerb.
+        let tight=prepare_grates(&[vec![65.,0.3]],[0.,0.,100.,100.],&areas,&road,&pavement,&mut |_:f64,_:f64|Ok(1.),Limits::default()).unwrap().0;
+        assert!(tight.is_empty());
+        // Whatever the hole's angle and the distance, the corners stay behind the kerb stone.
+        for k in 0..60 {
+            let (a,gap)=(f64::from(k)*0.11,0.45+f64::from(k%12)*0.1);
+            let hole=[("dtm_green".to_owned(),vec![square(40.,gap,1.8,1.6,a)])].into();
+            let got=prepare_grates(&[vec![40.,gap]],[0.,0.,100.,100.],&hole,&road,&pavement,&mut |_:f64,_:f64|Ok(1.),Limits::default()).unwrap().0;
+            for m in &got {
+                let low=0.6*(m[2].abs()+m[10].abs());
+                assert!(-m[14]-low>0.31,"{a} {gap} {m:?}");
+                assert!((m[12]-40.).hypot(-m[14]-gap as f32)<0.301);
+            }
+            assert!(gap<0.7||got.len()==1,"{a} {gap}");
+        }
+        // A pair of trees shares one grate.
+        let pair=prepare_grates(&[vec![40.,5.],vec![40.8,5.]],[0.,0.,100.,100.],&BTreeMap::new(),&road,&pavement,&mut |_:f64,_:f64|Ok(1.),Limits::default()).unwrap().0;
+        assert_eq!(pair.len(),1);
+        let roads=[("road".to_owned(),road),("pavement".to_owned(),pavement)];
+        assert_eq!(paved_conifers(&trees,&areas,&roads,Limits::default()).unwrap().0,[0,1,4,5,6]);
+        let broadleaf:Vec<_>=trees.iter().map(|t|t[..2].to_vec()).collect();
+        assert!(paved_conifers(&broadleaf,&areas,&roads,Limits::default()).unwrap().0.is_empty());
+    }
+    #[test]
     fn actual_worker_strict_replacement_and_source_geometric_path_ties() {
         let bytes = crate::unpack(include_bytes!(
             "../../../../tests/fixtures/furniture.json.gz"
@@ -1260,10 +1463,10 @@ mod source_components {
             assert_eq!(spots.len(), c.spots.len());
             for (a, e) in spots.iter().zip(&c.spots) {
                 assert_eq!(a.kind as u8, e.kind);
-                assert_eq!(
-                    [a.x, a.y, a.angle].map(f64::to_bits),
-                    [e.x, e.y, e.angle].map(f64::to_bits)
-                );
+                assert_eq!([a.x, a.y], [e.x, e.y]);
+                // The grate is square, and lies along the kerb here: a quarter turn is no turn.
+                let turns = (a.angle - e.angle) / std::f64::consts::FRAC_PI_2;
+                assert!((turns - turns.round()).abs() < 1e-9, "{}: {} {}", c.name, a.angle, e.angle);
                 let z = e.z.value();
                 assert!(if z.is_nan() {
                     a.z.is_nan()
@@ -1276,6 +1479,9 @@ mod source_components {
                     "{}",
                     c.name
                 );
+            }
+            for (a, e) in spots.iter_mut().zip(&c.spots) {
+                a.angle = e.angle;
             }
             let matrices = pack(&spots, &mut budget).unwrap();
             for (a, e) in matrices.iter().zip(&c.matrices) {

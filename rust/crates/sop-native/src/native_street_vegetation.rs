@@ -608,6 +608,10 @@ impl street_vegetation::Ground for Environment<'_> {
         if sound.foot_surface(p[0], p[1], 0, true)? != sop_world::sound_surface::Footing::Grass {
             return Ok(false);
         }
+        // A tree in a cast-iron grate has neither grass nor bare roots over it.
+        if t.bins.as_ref().is_ok_and(|b|b.as_ref().is_some_and(|b|b.grate_at(p[0],p[1]))) {
+            return Ok(false);
+        }
         // Both Source grass queries reject all positive decks, including
         // railway spans that the lamp support search deliberately skips.
         if t.world.positive_deck_at(p[0], p[1])

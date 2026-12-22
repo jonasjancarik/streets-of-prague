@@ -200,7 +200,7 @@ pub(super) fn compose(
             h=0.37*deep*radius;
         } else if let Some(measured) = measured {
             deep = deep
-                .max(measured * if kind == CONIFER { 0.35 } else { 0.27 } / (above * radius))
+                .max(measured * if kind == CONIFER { 0.35 } else if tree.ginkgo { 0.42 } else { 0.27 } / (above * radius))
                 .min(1.8);
             h = (measured - above * deep * radius).max(0.5 * radius);
         }
@@ -249,7 +249,7 @@ pub(super) fn compose(
             colour = photo_tint(colour, photo);
         }
         let mut own = Random::new(lattice_seed_year(x, y));
-        let year = if tree.flowering {2.+own.next_unit()*0.98} else if tree.birch { 1.75 } else if kind == CONIFER || tree.evergreen || own.next_unit() < [0., 0., 0., 0.4][kind as usize] {
+        let year = if tree.flowering {2.+own.next_unit()*0.98} else if tree.birch { 1.75 } else if tree.ginkgo { super::GINKGO_YEAR } else if kind == CONIFER || tree.evergreen || own.next_unit() < [0., 0., 0., 0.4][kind as usize] {
             1.
         } else {
             (if kind == 2 { 2. } else { 0. }) + own.next_unit() * 0.98

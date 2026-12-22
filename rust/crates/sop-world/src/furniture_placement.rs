@@ -2,7 +2,7 @@
 //! and native world/readiness admission remain explicit caller responsibilities.
 pub use crate::{bounded::Polygon, raster::Geo};
 mod placement;
-pub(crate) use placement::prepare_grates;
+pub(crate) use placement::{paved_conifers, prepare_grates};
 mod zones;
 pub use placement::{
     Height, Input, Line, Passage, Source, Walk, Zones, prepare_enabled, prepare_mapped_only,

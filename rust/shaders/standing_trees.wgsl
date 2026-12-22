@@ -12,6 +12,9 @@ struct Tree{matrix:mat4x4<f32>,color_year:vec4<f32>,outline_a:vec4<f32>,outline_
 const TAU:f32=6.2832;
 struct Out{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) tuft:vec3<f32>,@location(4) uv:vec2<f32>,@location(5) part:vec4<f32>,@location(6) crown:vec4<f32>,@location(7) state:vec4<f32>,@location(8) depth:f32,@location(9) @interpolate(flat) kind:u32};
 fn outline(p:vec3<f32>,a:vec4<f32>,b:vec4<f32>)->f32{let t=atan2(-p.z,p.x)/(3.141592654/4.);var s=0.;for(var k=0;k<8;k++){let d=t-f32(k)+4.;let w=max(0.,1.-abs(d-floor(d/8.)*8.-4.));s+=w*select(a[u32(k)%4u],b[u32(k)%4u],k>=4);}return s;}
+// How far (m) a trunk goes into the ground. In street views the ground hides only what is
+// over 0.3 m under it (vs_street_depth), so a deeper foot shows in front of the paving.
+const BURIED:f32=.04;
 fn crown_base(stem:f32,unit:f32)->f32{return max((stem+.52)*.17,2.2/max(unit,.1))-stem;}
 fn fit(y:f32,stem:f32,unit:f32)->f32{return .2-(.2-y)*(.2-crown_base(stem,unit))/(.2+1.3);}
 @vertex fn vs_tree(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) tuft:vec3<f32>,@location(4) across:vec3<f32>,@location(5) along:vec3<f32>,@location(6) uv:vec2<f32>,@location(7) part:vec4<f32>,@location(8) anchor:vec3<f32>,@builtin(instance_index) index:u32)->Out{
@@ -19,10 +22,10 @@ fn fit(y:f32,stem:f32,unit:f32)->f32{return .2-(.2-y)*(.2-crown_base(stem,unit))
  if(part.y< -4.5){
    // Stakes stand on the ground beside a young tree, at their true size, and leave with it.
    let young=unit<2.7&&tree.matrix[1].y>unit*.97&&year<2.;let wide=vec3(length(tree.matrix[0].xyz),unit,length(tree.matrix[2].xyz));
-   p=select(vec3(0.,-stem,0.),position/wide-vec3(0.,stem,0.),young);
+   p=select(vec3(0.,-stem,0.),vec3(position.x,max(position.y,-BURIED),position.z)/wide-vec3(0.,stem,0.),young);
  } else if(part.y< -3.5){
    // A bough crown: every card hangs on its bough, which each tree places for itself.
-   let b=own_bough(tree.matrix[3].xz,tuft.x,anchor);let local=p-anchor;let turned=vec3(local.x*b.turn.x-local.z*b.turn.y,local.y,local.x*b.turn.y+local.z*b.turn.x);
+   let b=own_bough(tree.matrix[3].xz,tuft.x,anchor,tree.kind.y);let local=p-anchor;let turned=vec3(local.x*b.turn.x-local.z*b.turn.y,local.y,local.x*b.turn.y+local.z*b.turn.x);
    leafy=step(bare,part.z*.96+.02);let wood=part.x>.45;
    let root=select(b.at,mix(vec3(0.,p.y,0.),b.at,part.z),wood);
    var size=select(b.size,step(.01,b.size),wood);if(kind>=4u){size*=leafy;}
@@ -34,7 +37,7 @@ fn fit(y:f32,stem:f32,unit:f32)->f32{return .2-(.2-y)*(.2-crown_base(stem,unit))
    out+=root.xz*(wide-1.);p=vec3(out.x+frame.sway.z*lean,y+offset.y,out.y+frame.sway.w*lean);
    if(size==0.||b.size==0.){p=vec3(0.,-.2,0.);}
  } else if(kind<4u){let litter=tuft.z< -3.5;let fallen=clamp(frame.season.x*2.-.8,0.,1.)*changes;var shrink=1.;if(tuft.z<0.&&tuft.z> -1.5){shrink=1.-bare*.85;}p*=shrink;let scale=outline(position,tree.outline_a,tree.outline_b)*select(1.,step(.01,fallen),litter);p.x*=scale;p.z*=scale;if(litter){p.y=.02-stem;}else if(tuft.z< -2.5){p.y= -stem-.01;}else if(stem>.3&&p.y<.2){p.y=.2-(.2-p.y)*max((.2-crown_base(stem,unit))/(.2+.56),1.);}}
- else {leafy=step(bare,part.z*.96+.02);if(part.x==2.){p*=step(2.,year)*step(part.z,frame.season.y);}else if(part.y> -2.5&&part.y< -1.5){p*=leafy;}let is_tree=part.y> -1.5;let is_spray=is_tree&&part.x<.45;let root=select(p,anchor,is_spray);let wide=mix(1.,outline(root,tree.outline_a,tree.outline_b),smoothstep(.15,.5,length(root.xz)));let rise=select(1.,(.2-crown_base(stem,unit))/(.2+1.3),root.y<.2);let cy=select(root.y,fit(root.y,stem,unit),root.y<.2)+(p.y-root.y)*clamp(rise,.6,1.1);var y=select(p.y,cy,is_tree);if(part.y>=0.){y=mix(-stem-select(.01,.09,part.y==0.),fit(-1.3,stem,unit),part.y);}let at=tree.matrix[3].xz;let gust=frame.sway.x*.9-dot(at,frame.sway.zw)*.11;let swing=sin(gust)+sin(gust*2.3)*.5+.4;let reach=min(length(root.xz),6.)*select(.5,1.,is_tree);let lean=swing*reach*frame.sway.y*.035;let free=uv.y-select(0.,.08,is_spray);let flutter=sin(frame.sway.x*3.7+part.z*53.)*frame.sway.y*.025*(1.-part.x)*step(.3,reach)*free;let droop=select(0.,reach*reach*.23+select(0.,free*.46,is_spray),year==1.75&&is_tree);p=vec3(p.x*wide+frame.sway.z*lean,y+flutter-droop,p.z*wide+frame.sway.w*lean);}
+ else {leafy=step(bare,part.z*.96+.02);if(part.x==2.){p*=step(2.,year)*step(part.z,frame.season.y);}else if(part.y> -2.5&&part.y< -1.5){p*=leafy;}let is_tree=part.y> -1.5;let is_spray=is_tree&&part.x<.45;var root=select(p,anchor,is_spray);if(is_tree&&tree.kind.y==5u){let thin=spire((root.y+.75)/1.6);p=vec3(p.x+root.x*(thin-1.),p.y,p.z+root.z*(thin-1.));root=vec3(root.x*thin,root.y,root.z*thin);}let wide=mix(1.,outline(root,tree.outline_a,tree.outline_b),smoothstep(.15,.5,length(root.xz)));let rise=select(1.,(.2-crown_base(stem,unit))/(.2+1.3),root.y<.2);let cy=select(root.y,fit(root.y,stem,unit),root.y<.2)+(p.y-root.y)*clamp(rise,.6,1.1);var y=select(p.y,cy,is_tree);if(part.y>=0.){y=mix(-stem-min(select(.01,.09,part.y==0.),BURIED/unit),fit(-1.3,stem,unit),part.y);}let at=tree.matrix[3].xz;let gust=frame.sway.x*.9-dot(at,frame.sway.zw)*.11;let swing=sin(gust)+sin(gust*2.3)*.5+.4;let reach=min(length(root.xz),6.)*select(.5,1.,is_tree);let lean=swing*reach*frame.sway.y*.035;let free=uv.y-select(0.,.08,is_spray);let flutter=sin(frame.sway.x*3.7+part.z*53.)*frame.sway.y*.025*(1.-part.x)*step(.3,reach)*free;let droop=select(0.,reach*reach*.23+select(0.,free*.46,is_spray),year==1.75&&is_tree);p=vec3(p.x*wide+frame.sway.z*lean,y+flutter-droop,p.z*wide+frame.sway.w*lean);}
  var o:Out;let w=tree.matrix*vec4(p,1.);o.world=w.xyz;o.clip=camera.view_projection*w;o.depth=o.clip.w;o.normal=normalize(tree.matrix[0].xyz*normal.x/max(dot(tree.matrix[0].xyz,tree.matrix[0].xyz),.000001)+tree.matrix[1].xyz*normal.y/max(dot(tree.matrix[1].xyz,tree.matrix[1].xyz),.000001)+tree.matrix[2].xyz*normal.z/max(dot(tree.matrix[2].xyz,tree.matrix[2].xyz),.000001));o.color=color*tree.color_year.rgb;o.tuft=select(tuft,vec3(f32(tree.kind.y),tuft.y,tuft.z),kind==4u||kind==5u||part.y< -3.5);o.uv=uv;o.part=part;o.kind=kind;o.crown=vec4(position.xz,length(tree.matrix[0].xyz),clamp(frame.season.x*1.7-clamp(own+(tuft.z-.5)*.3,0.,1.)*.7,0.,1.)*changes);o.state=vec4(bare,own,year,leafy);return o;
 }
 fn hash12(p:vec2<f32>)->f32{let q=fract(vec3(p.x,p.y,p.x)*.1031);let k=q+dot(q,q.yzx+vec3(33.33));return fract((k.x+k.y)*k.z);}
@@ -77,7 +80,7 @@ fn over_car(world:vec3<f32>)->bool{
  else if(i.part.x>.45){
    let birch=i.state.z==1.75;
    let bark_uv=vec2(i.uv.x,select(i.uv.y,i.world.y*1.1,i.uv.y<0.));
-   let species=u32(i.tuft.x+.5);let seen=textureSample(bark,bark_sampler,select(bark_uv*vec2(1.,.8),bark_uv.yx*vec2(1.6,.35),birch));let grain=bark_colour(select(species,0u,birch||i.kind>5u),seen,vec2(i.uv.x,bark_uv.y));if(!birch&&i.kind<6u){n=bark_normal(n,i.world,bark_uv,(seen.gb*2.-1.)*array<f32,5>(1.5,1.,.35,.8,1.)[min(species,4u)]*smoothstep(.2,.8,i.part.w));}
+   let species=u32(i.tuft.x+.5);let seen=textureSample(bark,bark_sampler,select(bark_uv*vec2(1.,.8),bark_uv.yx*vec2(1.6,.35),birch));let grain=bark_colour(select(species,0u,birch||i.kind>5u),seen,vec2(i.uv.x,bark_uv.y));if(!birch&&i.kind<6u){n=bark_normal(n,i.world,bark_uv,(seen.gb*2.-1.)*array<f32,6>(1.5,1.,.35,.8,1.,1.2)[min(species,5u)]*smoothstep(.2,.8,i.part.w));}
    let wood=vec3(.12,.092,.075);
    c=mix(wood,grain,smoothstep(.15,1.,i.part.w));
    if(birch){

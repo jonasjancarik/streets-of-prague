@@ -8,6 +8,7 @@ const MAPLE: u32 = 1;
 const PLANE: u32 = 2;
 const CHESTNUT: u32 = 3;
 const SMALL: u32 = 4;
+const GINKGO: u32 = 5;
 
 fn hash(x: i32, y: i32, salt: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ salt;
@@ -16,10 +17,13 @@ fn hash(x: i32, y: i32, salt: u32) -> f32 {
     (h ^ (h >> 15)) as f32 / u32::MAX as f32
 }
 
-/// `at` is the tree's place, `year` its packed calendar number (1.75 birch, 2 and up in
-/// flower, `big` a crown of five metres or more.
+/// `at` is the tree's place, `year` its packed calendar number (1.75 birch, 1.6875
+/// ginkgo, 2 and up in flower, `big` a crown of five metres or more.
 pub(super) fn at([x, z]: [f32; 2], year: f32, big: bool) -> u32 {
     let year = year.rem_euclid(4.);
+    if year == sop_world::tree_instances::GINKGO_YEAR as f32 {
+        return GINKGO;
+    }
     if year >= 1.5 {
         return SMALL;
     }
@@ -69,6 +73,7 @@ mod tests {
         assert!(seen.iter().all(|&n| n > 400), "{seen:?}");
         assert!(changes < 12_000 / 3, "{changes} changes along 12,000 trees");
         assert!((0..500).all(|k| super::at([k as f32 * 31., 5.], 1.75, true) == 4));
+        assert!((0..500).all(|k| super::at([k as f32 * 31., 5.], 1.6875 + 4. * 77., k % 2 == 0) == 5));
         assert!((0..500).all(|k| super::at([k as f32 * 31., 5.], 0.1, true) != 4));
     }
 }

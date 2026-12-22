@@ -19,7 +19,9 @@ part of a distant crown, and the coarsest wood bank for a near tree.
 - `assets/trees/preview.py` pictures a street with the real shader, without the game.
 - Species (lime, maple, plane, horse chestnut, small-leaved) are inferred, one kind to a
   neighbourhood of about 110 m with one tree in ten replaced (`standing_trees/species.rs`).
-  The map tells only birches, conifers and flowering trees apart.
+  The map tells only birches, conifers and flowering trees apart. A mapped conifer in paving
+  is a ginkgo: about 400 in the city, at least three times as tall as wide, with a crown that
+  narrows upwards (`spire` in `crowns.wgsl`) and turns yellow in autumn.
 - From above, map tiles outside the picture are skipped, then single trees.
 
 ## Dense contact-reader repair, 3 December

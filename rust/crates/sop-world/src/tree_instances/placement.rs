@@ -20,6 +20,7 @@ pub(super) struct Tree {
     pub neighbor: bool,
     pub flowering:bool,
     pub birch: bool,
+    pub ginkgo: bool,
     pub evergreen: bool,
     pub measured: Option<f64>,
     pub photo: Option<[f64; 3]>,
@@ -36,6 +37,7 @@ impl Tree {
             neighbor: false,
             flowering:false,
             birch: false,
+            ginkgo: false,
             evergreen: false,
             measured: None,
             photo: None,
@@ -896,6 +898,14 @@ pub(super) fn place(input: &Input<'_>, land:Option<&crate::tree_land::Input>, en
             tree = Tree::new(x, y, 3. + ctx.random.next_unit() * 2.5, 1);
         }
         tree.birch=k==Some(4.);
+        if k==Some(super::GINKGO) {
+            // Upright, open crowns: the surface models read most of them as a low, wide bush.
+            tree.ginkgo=true;
+            tree.radius=tree.radius.clamp(1.8,3.4);
+            tree.measured=Some(tree.measured.unwrap_or(0.).max(tree.radius*3.1));
+            tree.outline=None;
+            tree.photo=None;
+        }
         tree.evergreen=k==Some(3.);
         ctx.push(tree)?;
         ctx.real

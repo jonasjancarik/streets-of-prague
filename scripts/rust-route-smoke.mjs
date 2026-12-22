@@ -307,7 +307,7 @@ function readBinReference() {
     survey:'public/data/ujezd_now/lamps.bin.gz', tile:'public/data/ujezd_now/tiles/2_1.json',
     heights:'public/data/ujezd_now/tiles/2_1.height.bin.gz',
     fixed:'rust/assets/furniture-fixed-v1.bin', fixedMeta:'rust/assets/furniture-fixed-v1.json',
-    paving:'rust/assets/furniture-paving-v1.bin', pavingMeta:'rust/assets/furniture-paving-v1.json',
+    paving:'rust/assets/furniture-paving-v2.bin', pavingMeta:'rust/assets/furniture-paving-v2.json',
     geometry:'rust/assets/furniture-bins-v1.bin.gz', metadata:'rust/assets/furniture-bins-v1.json',
     atlas:'public/furniture-surfaces.webp', observer:'scripts/rust-route-smoke.mjs',
   };

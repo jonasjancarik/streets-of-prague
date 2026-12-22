@@ -129,6 +129,13 @@ Without the file a map has only the inferred furniture.
 
 A surveyed tree standing in paving (no mapped green under it, and a road within 7 m or a
 paved square round it) gets a flat cast-iron grate round its foot (`treeGrates`), tilted to the pavement's slope.
+The native game goes further (`Paved` in `furniture_placement/placement.rs`): a scrap of
+surveyed green up to 12 m² is the hole a street tree stands in, not a lawn, and trees in a
+mapped pavement or in the carriageway's edge count too, about 21,000 in all. The grate lies square
+to the hole or the kerb, is up to 1.6 m wide as the hole is, and stops at the kerb. Its
+model, rings of slots in a square frame, is `assets/furniture/grate.py`. Beside a kerb it
+stays behind the stone: it moves up to 30 cm off the trunk or is smaller, and a tree with no
+room even for that has none. No grass or bare roots grow over it.
 
 The traffic signs, including the one-way streets', are `docs/traffic-signs.md`.
 

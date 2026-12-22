@@ -5,6 +5,10 @@ use serde::Deserialize;
 mod compose;
 mod placement;
 use placement::{Budget, Tree};
+/// The kind of a ginkgo in a list of mapped trees (standing_trees.rs finds them), and its
+/// packed calendar number: it sheds like the others, clear yellow and all at once.
+pub(crate) const GINKGO: f64 = 5.;
+pub const GINKGO_YEAR: f64 = 1.6875;
 
 pub struct Input<'a> {
     pub raster: &'a Raster<'a>,

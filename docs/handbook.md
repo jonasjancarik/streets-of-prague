@@ -1869,6 +1869,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   trunks beside it show the same sideways shift. On Národní it skips five known
   misplaced OSM nodes and uses IPR's surveyed trunks between the parking bays. IPR says which are
   conifers and which fruit trees, and so does OSM sometimes (`leaf_type`, `genus`).
+  The city counts ginkgos as conifers and gives no species, so the native game draws a
+  conifer that stands in paving as a ginkgo (`paved_conifers` in
+  `rust/crates/sop-world/src/furniture_placement/placement.rs`), as along Nádražní at Anděl.
   Conifers are their own shape (`pineGeometry` in `src/map/vegetation.ts`, evergreen in
   winter), fruit trees are small. The woods, parks and gardens are filled up with made-up
   trees, 30% of them conifers in woods, but not next to a surveyed one; young woods (see

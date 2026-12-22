@@ -514,16 +514,21 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
         d.bounds == world.bounds && d.trees.len() <= MAX_TREES && d.shrubs.len() <= MAX_TREES,
         "standing source/world identity"
     );
+    // Nobody plants spruces in a pavement. What the city lists there as a conifer is a ginkgo,
+    // which botany puts beside them (as along Nádražní at Anděl).
+    let (ginkgos,sorting)=crate::furniture_placement::paved_conifers(&d.trees,&d.areas,&d.roads.0,Default::default())
+        .map_err(|e|anyhow::anyhow!("standing trees in paving: {e}"))?;
+    for i in ginkgos {d.trees[i][2]=tree_instances::GINKGO;}
     world.landmarks.planting(&world.index,d.bounds,&mut d.trees,&mut d.shrubs);
     ensure!(d.trees.len()<=MAX_TREES && d.shrubs.len()<=MAX_TREES,"landmark planting credit");
     world.fit_trees(&mut d.trees)?;
     if crate::rokytka::active(&world.tiles[0].metadata){crate::rokytka::trim(&mut d.trees)}
     // vegetation.ts trims only merged, low, over-wide survey crowns.
     // Keep the measured height, outline and the mapped trunk unchanged.
-    let mut trimming=0u64;
+    let mut trimming=sorting;
     for tree in &mut d.trees {
         let [x,y,k,top,radius,..]=tree.as_mut_slice() else {continue};
-        if matches!(*k,1. | 2. | 3.) || *top>40. || *radius<=0. {continue;}
+        if matches!(*k,1. | 2. | 3. | tree_instances::GINKGO) || *top>40. || *radius<=0. {continue;}
         let mut r=radius.clamp(1.5,9.);
         if r<=*top || r<=3. {continue;}
         for edge in &world.tiles[0].metadata.drive {

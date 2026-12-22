@@ -5,7 +5,8 @@ use super::*;
 use sop_world::furniture_placement::Kind;
 use wgpu::util::DeviceExt;
 
-const SOURCE: &[u8; 55128] = include_bytes!("../../../../assets/furniture-paving-v1.bin");
+/// The paving stone and the tree grate (assets/furniture/grate.py).
+const SOURCE: &[u8; 195576] = include_bytes!("../../../../assets/furniture-paving-v2.bin");
 const FIXED: &[u8; 216120] = include_bytes!("../../../../assets/furniture-fixed-v1.bin");
 const FIXED_STREET: usize = (366 + 3204 + 1224) * 44;
 const KINDS: [Kind; 5] = [
@@ -27,11 +28,15 @@ impl Status {
         self.street_visible!=0 || self.props_visible != 0 || self.paving_visible != [0; 2] || self.fixed_visible != [0; 3]
     }
 }
-const STREET: usize = (72 + 1122) * 44;
+const STREET: usize = (72 + 4314) * 44;
 pub(super) const CAPACITY: usize = 4096;
+/// Tree grates are drawn as far as they can be made out, from above and on foot (m), and
+/// leave half the room to the rest of the street.
+const GRATE_REACH: [f32; 2] = [300., 110.];
+const GRATES: usize = CAPACITY / 2;
 pub(super) const POSE_BYTES: u64 = ((MAX_INSTANCES + CAPACITY) * 64) as u64;
 pub(super) const GPU_BYTES: u64 = (SOURCE.len() + FIXED.len()) as u64;
-const COUNTS: [[u32; 5]; 2] = [[72, 1122, 366, 3204, 1224], [36, 36, 36, 72, 36]];
+const COUNTS: [[u32; 5]; 2] = [[72, 4314, 366, 3204, 1224], [36, 36, 36, 72, 36]];
 pub(super) fn upload(device: &wgpu::Device) -> [wgpu::Buffer; 4] {
     [
         &SOURCE[..STREET],
@@ -61,6 +66,11 @@ impl Frame {
                     status.fixed_candidates[i - 2] += 1;
                 }
                 if !crate::city_cars::visible(bounds, clip * m) {
+                    return Ok(());
+                }
+                if kind == Kind::TreeGrate
+                    && ((clip * m.w_axis).w > GRATE_REACH[usize::from(status.street)] || status.paving_visible[1] >= GRATES)
+                {
                     return Ok(());
                 }
                 ensure!(
@@ -142,7 +152,7 @@ mod tests {
         for (source, json, street, range) in [
             (
                 &SOURCE[..],
-                include_str!("../../../../assets/furniture-paving-v1.json"),
+                include_str!("../../../../assets/furniture-paving-v2.json"),
                 STREET,
                 0..2,
             ),
