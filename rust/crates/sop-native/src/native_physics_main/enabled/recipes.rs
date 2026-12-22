@@ -216,9 +216,15 @@ impl State {
         };
         let limit = retention_limit(cache, self.recipe_target, shared);
         if !fits_after_return(cache, limit, bytes, refund) {
+            tracing::debug!(target:"sop_native::residency", ticket=?done.key.ticket,
+                bytes, refund, limit, cap=cache.cpu_limit(), headroom=cache.cpu_headroom(),
+                reason="retention", "collision discarded");
             return;
         }
         let Some(loan) = cache.reserve_temporary_cpu(bytes) else {
+            tracing::debug!(target:"sop_native::residency", ticket=?done.key.ticket,
+                bytes, refund, limit, cap=cache.cpu_limit(), headroom=cache.cpu_headroom(),
+                reason="overlap", "collision discarded");
             return;
         };
         let Some(recipe) = cooked.copy_prepared().and_then(|c| c.into_cached(&done.source)) else {
