@@ -1359,6 +1359,11 @@ mod tests {
         assert!(!start(centre(63., 64.), true));
         assert!(ahead(centre(63., 64.), 1.36612));
         assert!(!ahead(centre(63., 64.), 1.36612 + std::f64::consts::PI));
+        // A constructor retained (59,66) as ground first. An active
+        // motorcycle reached its edge after the player left the station.
+        assert!(ahead(centre(59., 66.), 1.36612));
+        assert!(!ahead(centre(59., 66.), 1.36612 + std::f64::consts::PI));
+        assert!(!ahead(centre(58., 66.), 1.36612));
         assert!(!ahead(centre(64., 64.), 1.36612));
         assert!(!ahead(centre(63., 64.), f64::NAN));
         let moving = |v| journey_source([-2161.76, 2694.69], centre(60., 66.), 250., 400., false, Some(v));

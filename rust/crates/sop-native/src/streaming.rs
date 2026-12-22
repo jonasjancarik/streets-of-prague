@@ -1458,7 +1458,10 @@ impl Streaming {
                     worker_pool::journey_source(player, centre, index.tile, radius,
                             cold_neighbor || opening_support || (startup && local_page),
                         (local && game.driving).then_some([game.car.vx, game.car.vy]))
-                    || cold_neighbor && worker_pool::departure_source(
+                    // Opening support can become an actor's road much later,
+                    // just like parking donors. Use the same narrow departure
+                    // projection only on an already scheduled constructor.
+                    || (cold_neighbor || opening_support) && worker_pool::departure_source(
                         player, centre, index.tile, radius,
                         if game.driving { game.car.h } else { game.walker.h })
                     // Placement requests precede the wider startup cohort.
