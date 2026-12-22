@@ -1605,11 +1605,11 @@ impl State {
     pub fn plan_cook_with_cap(&mut self, cache: &Cache<PreparedTile>, mut cap: usize,
         credit: Option<&Arc<TemporaryCpu>>, companion: Option<([f64; 2], &dyn Fn() -> usize)>,
     ) -> Result<Option<Work>> {
-        let can_dispatch = cap != 0
+        let can_dispatch = cap != 0 && self.pending.is_none()
             && !credit.is_some_and(|c|cache.owns_temporary_cpu(c)&&Arc::strong_count(c)>1);
         if !self.requested
             || self.scene.is_none()
-            || self.pending.is_some()
+            || self.pending.as_ref().is_some_and(|p| !p.lookahead)
             || self.error.is_some()
             || (!can_dispatch && self.reusable.iter().all(Option::is_none))
         {
@@ -1685,12 +1685,30 @@ impl State {
                 sequence: self.sequence,
                 ticket: r.ticket,
             };
-            let cancel = Arc::new(AtomicBool::new(false));
             self.scene
                 .as_mut()
                 .unwrap()
                 .expect(self.epoch, r.ticket)
                 .map_err(|e| anyhow::anyhow!("R1 ticket: {e:?}"))?;
+            if let Some(i) = retained {
+                let ready = *self.reusable[i].take().unwrap();
+                let pin = CookPin::Retained { _permit: ready.loan };
+                let done = Finished {
+                    key, source: source.clone(),
+                    result: Ok(ready.cooked.restore(source).context("R1 resident recipe source changed")?),
+                    _pin: pin,
+                    _scene_charge: self._charge.as_ref().unwrap().clone(),
+                    _map_scope: self.map_scope.as_ref().unwrap().clone(),
+                };
+                // The exact resident and source were checked above. A hit
+                // needs no job or cancellation flag. Leave any unrelated
+                // speculative cook in its own slot until its completion.
+                if self.install_checked_cook(cache, done, None)? {
+                    self.synchronize(cache)?;
+                }
+                return Ok(None);
+            }
+            let cancel = Arc::new(AtomicBool::new(false));
             // Cold construction is backed by the worker pin above. Actual
             // immutable retained capacities are checked at atomic Scene install;
             // remaining retained room is not a construction-scratch limit.
@@ -1704,19 +1722,6 @@ impl State {
                 conversion_bytes,
                 scene_reservation_bytes:self._charge.as_ref().unwrap().bytes(),
             });
-            if let Some(i) = retained {
-                let ready = *self.reusable[i].take().unwrap();
-                let pin = CookPin::Retained { _permit: ready.loan };
-                let done = Finished {
-                    key, source: source.clone(),
-                    result: Ok(ready.cooked.restore(source).context("R1 resident recipe source changed")?),
-                    _pin: pin,
-                    _scene_charge: self._charge.as_ref().unwrap().clone(),
-                    _map_scope: self.map_scope.as_ref().unwrap().clone(),
-                };
-                self.complete(cache, done)?;
-                return Ok(None);
-            }
             return Ok(Some(Work {
                 key,
                 source: source.clone(),
@@ -1734,7 +1739,7 @@ impl State {
         let accepted=self.finish_cook(cache,done)?;
         if accepted{self.synchronize(cache)?;}Ok(accepted)
     }
-    fn finish_cook(&mut self,cache:&Cache<PreparedTile>,mut done:Finished)->Result<bool>{
+    fn finish_cook(&mut self,cache:&Cache<PreparedTile>,done:Finished)->Result<bool>{
         if self.pending.as_ref().is_none_or(|p|p.key!=done.key){drop(done);self.reclaim_scene_credit()?;return Ok(false);}
         if self.pending.as_ref().unwrap().lookahead {
             let pending = self.pending.take().unwrap();
@@ -1757,6 +1762,16 @@ impl State {
             }
             drop(done);self.reclaim_scene_credit()?;return Ok(false);
         }
+        let worker = self.pending.take();
+        self.install_checked_cook(cache, done, worker)
+    }
+
+    fn install_checked_cook(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        mut done: Finished,
+        worker: Option<Pending>,
+    ) -> Result<bool> {
         let result=done.result.as_ref().map_err(|e|anyhow::anyhow!("{e}"))
             .and_then(|c|self.scene.as_deref().unwrap().resident_shape_supplement(self.epoch,done.key.ticket,c,cache,self._charge.as_deref().unwrap())
                 .map_err(|e|anyhow::anyhow!("R1 resident install {:?}: {e:?}; live={:?}; candidate={:?}",done.key.ticket,self.scene.as_deref().unwrap().status(),c.stats())));
@@ -1768,13 +1783,18 @@ impl State {
                 } else {
                     tracing::debug!(target:"sop_native::residency", ticket=?done.key.ticket,
                         bytes, headroom=cache.cpu_headroom(), "collision shape credit");
-                    self.pending.as_mut().unwrap().finished=Some(done);self.ready=false;return Ok(false);
+                    // Only a shared worker pin can require asynchronous
+                    // handoff. A retained hit owns its permit exclusively.
+                    let mut worker = worker.context("R1 shared shape handoff without a worker")?;
+                    worker.finished = Some(done);
+                    self.pending = Some(worker);
+                    self.ready = false;
+                    return Ok(false);
                 }
             }
-            Err(e)=>{self.pending=None;ensure!(self.failed.len()<64,"R1 failed receipt cap");self.failed.push(done.key.ticket);self.error=Some(format!("{e:#}"));self.ready=false;return Err(e);}
+            Err(e)=>{ensure!(self.failed.len()<64,"R1 failed receipt cap");self.failed.push(done.key.ticket);self.error=Some(format!("{e:#}"));self.ready=false;return Err(e);}
         };
         self.keep_recipe(cache, &done);
-        self.pending=None;
         self.scene.as_deref_mut().unwrap().prepare_install_resident_funded(self.epoch,done.key.ticket,done.result.unwrap(),cache,self._charge.as_deref().unwrap(),credit)
             .map_err(|e|anyhow::anyhow!("R1 paid resident install {:?}: {e:?}",done.key.ticket))?.publish();
         if matches!(done._pin, CookPin::Retained { .. }) {

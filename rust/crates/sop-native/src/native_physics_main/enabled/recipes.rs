@@ -172,7 +172,7 @@ impl State {
     /// source and rebuild all actor queries before admitting the step.
     pub fn reinstall_missing_support(&mut self, cache: &Cache<PreparedTile>) -> Result<bool> {
         if !self.r2_requested || !self.support_unready || self.before.is_none()
-            || self.pending.is_some() || self.error.is_some()
+            || self.pending.as_ref().is_some_and(|p| !p.lookahead) || self.error.is_some()
         {
             return Ok(false);
         }

@@ -1392,6 +1392,30 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(state.complete(&cache, work.prepare()).unwrap());
     assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
     state.refresh_demands(pose(&game, &world)).unwrap();
+    // Wilsonova 506. The required tile is warm, but another tile is
+    // still cooking. Reinstall without stealing or losing that job,
+    // then acknowledge its cancellation and recheck all support.
+    state.retire_unused().unwrap();
+    state.synchronize(&cache).unwrap();
+    let other_job = state.plan_lookahead(&cache, player).unwrap();
+    assert_eq!(other_job.key.ticket, cancelled);
+    state.add_demand(ticket.tile).unwrap();
+    state.support_unready = true;
+    state.ready = false;
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true);
+    assert!(other_job.cancel.load(Ordering::Acquire));
+    assert!(state.reinstall_missing_support(&cache).unwrap());
+    assert_eq!(state.reused, 2);
+    assert!(!state.ready());
+    assert!(state.pending.as_ref().is_some_and(|p| p.key == other_job.key && p.lookahead));
+    assert_eq!(state.pending_jobs(), 1);
+    assert!(!state.complete(&cache, other_job.prepare()).unwrap());
+    assert_eq!(state.pending_jobs(), 0);
+    assert!(state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
+    assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
+    state.support_unready = false;
+    state.synchronize(&cache).unwrap();
+    state.refresh_demands(pose(&game, &world)).unwrap();
     state.add_demand(cancelled.tile).unwrap();
     let other = cache.resident(cancelled.tile).unwrap().payload.as_ref().unwrap();
     let quote = state.cook_worker_quote(other, other.physics.as_ref().unwrap().as_ref().unwrap()).unwrap().bytes;
