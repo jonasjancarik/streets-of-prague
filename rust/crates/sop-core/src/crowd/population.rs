@@ -153,8 +153,14 @@ impl Pass {
                     };
                     *next += 1;
                     let p = a.person();
-                    if p.kept || kept(a.id()) || (self.only_far || p.state == State::Hold)
-                        && (p.x - self.centre[0]).hypot(p.y - self.centre[1]) < LIFE_RADIUS {
+                    // Relocation puts a person back on their feet. A casualty
+                    // is still awaiting care between a wreck and the next
+                    // ambulance scan, even if neither a call nor a rig owns it.
+                    if p.kept
+                        || (self.only_far || p.state == State::Hold)
+                            && (p.x - self.centre[0]).hypot(p.y - self.centre[1]) < LIFE_RADIUS
+                        || self.only_far && crate::ambulance::PatientTarget::needs_call(p, self.centre)
+                        || kept(a.id()) {
                         continue;
                     }
                     let at = if self.only_far {
