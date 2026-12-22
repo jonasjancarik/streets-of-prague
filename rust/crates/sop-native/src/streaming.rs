@@ -1313,6 +1313,18 @@ impl Streaming {
                     tracing::debug!(target:"sop_native::road",?prior,?ticket,"parking reserved companion slot");
                     return false;
                 }
+                // Background ground and prefetch tickets can both request
+                // eventual GPU data. When driving in the live scene leave
+                // one worker for collision unless a render page needs it.
+                // Keep the normal order for arrival, capture and paid retries.
+                if !cold && game.driving && destination.is_none() && !self.scatter_pending
+                    && !scatter_handoff && constructor_support.is_none()
+                    && physics.is_some_and(|p| p.has_scene())
+                    && [*prior, ticket].into_iter().all(|t| cache.resident(t.tile)
+                        .is_some_and(|r| !r.required()) && !self.required_gpu.protected(t))
+                {
+                    return false;
+                }
                 let Some(permit)=worker_pool::reserve_companion(cache,first,*budget,worker_budget) else {
                     pairable=false;
                     return false;
@@ -1474,6 +1486,10 @@ impl Streaming {
                 });
             tracing::debug!(target:"sop_native::residency", ?ticket, capture, warm, cold, startup,
                 local_page, constructor, opening_support, prepaid_capture, captured_donor, external, reserved, retry_reserved,
+                live_drive=driving, active=game.driving, protected=self.required_gpu.protected(ticket),
+                visual=self.cache.resident(ticket.tile).is_some_and(|r| r.gpu_requested()),
+                needed=self.cache.resident(ticket.tile).is_some_and(|r| r.required()),
+                cpu=self.cache.resident(ticket.tile).is_some_and(|r| r.cpu_required()),
                 headroom=self.cache.cpu_headroom(), budget=?worker_budget, "tile recipe");
             let worker_budget=prepared.as_ref().map_or(worker_budget,|(_,_,budget)|*budget);
             let permit=prepared.map(|(_,permit,_)|Arc::new(permit));
