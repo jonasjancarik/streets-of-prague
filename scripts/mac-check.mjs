@@ -31,8 +31,10 @@ export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH" GIT_LFS_SKIP_SMUDGE=1
 cd ~/${clone}; mkdir -p trees targets locks
 if [ -d trees/${name} ]; then git -C trees/${name} checkout -q -f --detach ${head}
 else git worktree add -q --detach trees/${name} ${head}; fi
-# The first build of a tree starts from another's dependencies; copies cost no space on APFS.
-if [ ! -d targets/${name} ] && [ -d targets/seed ]; then cp -c -R targets/seed targets/${name}; fi
+# The map isn't in git. shared/ holds a copy of the Windows machine's, for all trees.
+mkdir -p trees/${name}/public trees/${name}/.codex-attachments
+[ -e trees/${name}/public/data ] || ln -s ~/${clone}/shared/public/data trees/${name}/public/data
+for d in shared/.codex-attachments/*; do [ -e "trees/${name}/.codex-attachments/$(basename "$d")" ] || ln -s ~/${clone}/$d trees/${name}/.codex-attachments/; done
 export CARGO_TARGET_DIR="$HOME/${clone}/targets/${name}"
 
 cd trees/${name}/rust
