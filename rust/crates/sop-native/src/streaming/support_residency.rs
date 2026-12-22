@@ -139,10 +139,12 @@ pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>, scatt
             true
         });
     }
-    // At transfer, preserve a dispatched CPU ticket across successive probes.
-    // A published page can also keep its CPU identity while its render bytes
-    // retire through the normal queue fence. Both need the wider spare margin.
-    let transfer = scatter && cache.cpu_headroom() >= 2 * WORKER_BYTES;
+    // An opening support query can end one frame before the next
+    // constructor asks for the same floor. Loading already has a worker.
+    // Keep that ticket in a spare slot until publication, even between
+    // scatters. Only a scatter may retain an omitted image this way.
+    let spare = cache.cpu_headroom() >= 2 * WORKER_BYTES;
+    let transfer = scatter && spare;
     // Prefer support used in this interval to older idle rows.
     for idle in [false, true] {
         for r in cache.residents() {
@@ -151,7 +153,7 @@ pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>, scatt
             }
             let reusable = match r.readiness {
                 Readiness::Collision => r.payload.is_some() && r.gpu_bytes == 0 && !r.gpu_requested(),
-                Readiness::Loading => transfer && !r.gpu_requested() && r.gpu_bytes == 0,
+                Readiness::Loading => spare && !r.gpu_requested() && r.gpu_bytes == 0,
                 Readiness::Fine | Readiness::Coarse => transfer && r.payload.is_some(),
                 _ => false,
             };
@@ -285,6 +287,33 @@ mod tests {
         }
         assert!(cache.finish(old, Ok(((), 32))));
         assert!(cache.reconcile([scatter_cpu(old.tile)]).unwrap().iter().all(|t| *t != old));
+        assert_eq!(cache.resident(old.tile).unwrap().ticket, old);
+        assert!(cache.requests().is_empty());
+    }
+
+    #[test]
+    fn opening_keeps_only_dispatched_cpu_work_in_spare_slots() {
+        let (mut cache, old) = dispatched_scatter();
+        let omitted = |cache: &Cache<()>| {
+            let mut rows = Vec::with_capacity(2);
+            reuse_support(cache, &mut rows, false);
+            rows
+        };
+        assert!(omitted(&cache).is_empty());
+        cache.set_memory_limits(2 * WORKER_BYTES, 128).unwrap();
+        let queued = scatter_cpu(TileId(62, 62));
+        cache.reconcile([scatter_cpu(old.tile), queued]).unwrap();
+        for _ in 0..2 {
+            let rows = omitted(&cache);
+            assert_eq!(rows.len(), 1);
+            let d = rows[0];
+            assert_eq!(d.tile, old.tile);
+            assert!(!d.required && !d.cpu_required && !d.gpu_requested);
+            cache.reconcile(rows).unwrap();
+            assert!(cache.requests().is_empty());
+        }
+        assert!(cache.finish(old, Ok(((), 32))));
+        cache.reconcile([scatter_cpu(old.tile)]).unwrap();
         assert_eq!(cache.resident(old.tile).unwrap().ticket, old);
         assert!(cache.requests().is_empty());
     }
