@@ -301,8 +301,17 @@ impl State {
         needed&&self.joined_optional_candidate()
     }
     #[cfg(feature="rapier-physics")]
-    pub(crate) fn companion_cook_span(&self, physics:&Physics)->Option<&'static str> {
+    pub(crate) fn companion_cook_span(&self, physics:&Physics, cache:&Cache<PreparedTile>) -> Option<&'static str> {
         let p = self.pending.as_ref()?;
+        // A worker building the replacement has yet to change any Scene
+        // expectation. Allow a different street to finish a held vehicle
+        // step while the old geometry still serves all its current actors.
+        if p.key.scene && p.candidate.is_none() && !p.scene_expected
+            && !p.cancel.load(Ordering::Acquire) && cache.replacement_current(&p.key.replacement)
+            && physics.independent_support_cook(cache, p.key.replacement.old())
+        {
+            return Some("r1_cook_beside_live_replacement");
+        }
         companion_span(p.key.scene, p.key.capture, p.scene_expected,
             physics.capture_required(p.key.replacement.old().tile))
     }
@@ -990,7 +999,15 @@ impl Streaming {
                 candidate.gpu_bytes,
                 &mut candidate._permit,
             )?;
-            let (_, backing) = cache.staging();
+            let (view, backing) = cache.staging();
+            #[cfg(feature = "rapier-physics")]
+            let staged = if candidate.checked.is_none() {
+                candidate.cooked.as_ref().and_then(|cooked| {
+                    physics.stage_changed_recipe(view, old, &candidate.tile, cooked)
+                })
+            } else { None };
+            #[cfg(not(feature = "rapier-physics"))]
+            let _ = view;
             let scene = physics::install(
                 physics,
                 pending.key.epoch,
@@ -1017,7 +1034,7 @@ impl Streaming {
                 }
             } else { cache.publish(candidate.tile); }
             #[cfg(feature = "rapier-physics")]
-            physics.refresh_recipe(&self.cache, old, next, candidate.checked);
+            physics.refresh_recipe(&self.cache, old, next, candidate.checked, staged);
             for ticket in &mut self.constructor_tickets {
                 if *ticket == Some(old) { *ticket = Some(next); }
             }

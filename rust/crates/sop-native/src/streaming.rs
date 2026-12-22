@@ -2358,7 +2358,7 @@ impl Streaming {
                 let available = other < self.cache.job_limit().min(2) && !self.r1_worker_lent()
                     && self.worker_pool.optional_jobs() == 0 && self.physics_jobs.is_empty();
                 let target = self.memory.collision_cpu_target();
-                let beside_visual = self.upgrades.companion_cook_span(p).filter(|_| available)
+                let beside_visual = self.upgrades.companion_cook_span(p, &self.cache).filter(|_| available)
                     .map(|span| (span, worker_pool::companion_cook(&self.cache, target, other)));
                 // The in-flight build keeps its independent loan. Only lend
                 // the spare slot when the complete cook quote fits beside it.

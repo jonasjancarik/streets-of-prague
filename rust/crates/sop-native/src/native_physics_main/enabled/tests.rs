@@ -1249,7 +1249,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert_eq!(probe.approach_slot(2, 0., 250., 0.), Some((1, true)));
     let old = Ticket { tile: HOME, generation: 1 };
     let next = Ticket { tile: HOME, generation: 2 };
-    probe.refresh_recipe(&cache, old, next, None);
+    probe.refresh_recipe(&cache, old, next, None, None);
     assert_eq!(probe.warm_near, 0);
     assert_eq!(probe.approach_slot(2, 0., 250., 0.), Some((0, true)));
     drop(cache);
@@ -1335,6 +1335,35 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(!state.complete(&cache, idle.prepare()).unwrap());
     assert_eq!(state.warmed, 1);
     assert!(!state.cooking_ahead());
+    let installed = cache.resident(HOME).unwrap().ticket;
+    assert!(!state.independent_support_cook(&cache, installed));
+    state.support_unready = true;
+    assert!(state.independent_support_cook(&cache, installed));
+    assert!(!state.independent_support_cook(&cache, Ticket { generation: installed.generation + 1, ..installed }));
+    assert!(!state.independent_support_cook(&cache, ticket), "a cached recipe is not installed");
+    state.support_unready = false;
+    // A replacement may have a new cook even when its geometry could
+    // not be proved identical. Until publication a cancellation must
+    // refund only that copy, leaving the installed and cached owners alone.
+    {
+        let tile = cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
+        let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+        let quote = state.cook_worker_quote(tile, source).unwrap();
+        let cooked = Cooked::prepare_with_conversion(source, quote.limits, quote.conversion_bytes, || false).unwrap();
+        let prior = cache.counts().cpu_bytes;
+        let staged = state.stage_changed_recipe(&cache, ticket, tile, &cooked).unwrap();
+        assert_eq!(cache.counts().cpu_bytes, prior + staged.1.bytes());
+        assert!(staged.0.matches(source));
+        assert!(state.has_recipe(ticket));
+        drop(staged);
+        assert_eq!(cache.counts().cpu_bytes, prior);
+        let limit = state.recipe_target;
+        state.recipe_target = 0;
+        assert!(state.stage_changed_recipe(&cache, ticket, tile, &cooked).is_none());
+        state.recipe_target = limit;
+        assert_eq!(cache.counts().cpu_bytes, prior);
+        assert!(state.has_recipe(ticket));
+    }
     // The full-directory victim must be outside the approach band and
     // unneeded by every current physical owner, even at a distant point.
     let far = [100_000., 100_000.];

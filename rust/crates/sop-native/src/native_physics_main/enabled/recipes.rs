@@ -194,6 +194,31 @@ impl State {
         self.reusable.iter().flatten().any(|r| r.ticket == ticket)
     }
 
+    /// A changed street can already have a freshly cooked candidate for
+    /// the live Scene. Save only its immutable inputs, before installation.
+    /// Replace an existing slot only. Publication still owns the old recipe
+    /// and its full charge until the new ticket is accepted.
+    pub(crate) fn stage_changed_recipe(
+        &self,
+        cache: &Cache<PreparedTile>,
+        old: Ticket,
+        tile: &PreparedTile,
+        cooked: &Cooked,
+    ) -> Option<(crate::native_physics::CachedCook, TemporaryCpu)> {
+        if !self.r2_requested { return None; }
+        let source = tile.physics.as_ref().ok()?.as_ref()?;
+        if source.capture_profile() != Profile::NativeFullCityCache49 { return None; }
+        let prior = self.reusable.iter().flatten().find(|r| r.ticket == old)?;
+        if !cache.owns_temporary_cpu(&prior.loan) { return None; }
+        let bytes = retained_bytes(cooked)?;
+        let limit = retention_limit(cache, self.recipe_target, None);
+        if !fits_after_return(cache, limit, bytes, prior.loan.bytes()) { return None; }
+        // The entire overlap must also fit now, including the reserved
+        // replacement, the old Scene and the new shapes.
+        let loan = cache.reserve_temporary_cpu(bytes)?;
+        Some((cooked.copy_prepared()?.into_cached(source)?, loan))
+    }
+
     /// Keep a private, already paid recipe across one checked publication.
     /// No Scene expectation, shape loan, actor or demand is transferred.
     pub fn refresh_recipe(
@@ -202,16 +227,24 @@ impl State {
         old: Ticket,
         next: Ticket,
         checked: Option<crate::native_physics::UnchangedCook>,
+        staged: Option<(crate::native_physics::CachedCook, TemporaryCpu)>,
     ) {
         // A replacement bypasses ordinary retirement. Release the old
         // attempt bit even when the new page has different collision data.
         if old.tile != next.tile || old == next { return; }
         self.clear_approach(old);
-        if let Some(checked) = checked
-            && let Some(src) = cache.resident(next.tile)
-                .filter(|r| r.ticket == next)
-                .and_then(|r| r.payload.as_ref()?.physics.as_ref().ok()?.as_ref())
-            && let Some(r) = self.reusable.iter_mut().flatten().find(|r| r.ticket == old)
+        let Some(src) = cache.resident(next.tile)
+            .filter(|r| r.ticket == next)
+            .and_then(|r| r.payload.as_ref()?.physics.as_ref().ok()?.as_ref())
+        else { return };
+        let Some(r) = self.reusable.iter_mut().flatten().find(|r| r.ticket == old)
+        else { return };
+        if let Some((cooked, loan)) = staged {
+            if cache.owns_temporary_cpu(&loan) && cooked.matches(src) {
+                **r = Reusable { ticket: next, cooked, loan };
+                tracing::debug!(target:"sop_native::residency", ?old, ?next, "collision replacement kept");
+            }
+        } else if let Some(checked) = checked
             && cache.owns_temporary_cpu(&r.loan)
             && r.cooked.accept_replacement(checked, src)
         {

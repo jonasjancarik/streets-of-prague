@@ -1497,6 +1497,20 @@ impl State {
     pub fn pending_jobs(&self) -> usize {
         usize::from(self.pending.is_some())
     }
+    /// Only a still-installed source may share the worker pair with an
+    /// unmet vehicle support request. The direct planner skips that exact
+    /// ticket, so the two cooks can never target the same resident.
+    pub(crate) fn independent_support_cook(&self, cache: &Cache<PreparedTile>, old: Ticket) -> bool {
+        if !self.r2_requested || !self.support_unready || self.pending.is_some() || self.error.is_some() {
+            return false;
+        }
+        let Some(scene) = self.scene.as_deref() else { return false };
+        cache.resident(old.tile)
+            .filter(|r| r.ticket == old)
+            .and_then(|r| r.payload.as_ref()?.physics.as_ref().ok()?.as_ref())
+            .is_some_and(|source| scene.matches_source(old, source))
+    }
+
     // Only a live, unmet collision demand should hold back installed scenery.
     pub(crate) fn missing_required_source(&self, cache: &Cache<PreparedTile>) -> bool {
         self.r2_requested && self.scene.as_deref().is_some_and(|s| s.steps() > 0)
