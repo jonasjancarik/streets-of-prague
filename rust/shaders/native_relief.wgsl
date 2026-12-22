@@ -42,7 +42,8 @@ fn relief_light(list:u32,at:vec3<f32>,h:f32,sun_world:vec3<f32>,azimuth:f32,widt
   let e=p.xy+a*(depth.x-p.z);
   lit=relief_edge(min(e.x-open.x,open.z-e.x),blur)*relief_edge(min(e.y-open.y,open.w-e.y),blur);
   let deep=-p.z+depth.x;let gap=max(min(min(p.x-open.x,open.z-p.x),open.w-p.y),0.);
-  sky=mix(.42,1.,smoothstep(0.,deep*1.5,gap+.012));
+  // Its sides face the open air at the front and get less of it further in.
+  let out_=clamp((p.z-depth.y)/max(depth.x-depth.y,.01),0.,1.);sky=mix(mix(.50,.74,out_),1.,smoothstep(0.,deep*1.5,gap+.012));
  }
  for(var i=0u;i<count;i++){
   let v=relief_bank.values[start+i];let q=relief_pair(v.w);let reach=q.x-p.z;
@@ -65,6 +66,15 @@ fn relief_light(list:u32,at:vec3<f32>,h:f32,sun_world:vec3<f32>,azimuth:f32,widt
   lit=lit*(1.-relief_edge(cy,soft)*relief_edge(cx,soft));
  }
  return mix(vec2(1.),vec2(lit,sky),near)*vec2(front,1.);
+}
+// Sunlight thrown back by the pavement and the houses across the street, close up only:
+// further off the shared shading of whole walls takes over.
+fn street_bounce(n:vec3<f32>,away:f32)->vec3<f32>{
+ return light.radiance.rgb*vec3(.120,.104,.084)*(max(sun_way().y,0.)*(1.-light.cloud.z*.5)*(.5-.32*n.y)*(1.-smoothstep(24.,40.,away)));
+}
+// In the shade grain still shows: more sky reaches what leans up and out to one side.
+fn shade_grain(rough:vec3<f32>,flat_:vec3<f32>)->f32{
+ let d=rough-flat_;return clamp(1.+d.y*.95+dot(d,vec3(flat_.z,0.,-flat_.x))*.40,.55,1.4);
 }
 // Lists and wall directions as geometry.rs packs them.
 fn relief_code(v:f32)->vec2<f32>{let a=floor(v/512.);return vec2(v-a*512.,a/1024.*6.283185307179586);}

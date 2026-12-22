@@ -46,7 +46,6 @@ impl Bank {
     }
 }
 /// What this frame draws: a run of poses for every model and level of detail.
-#[derive(Default)]
 pub(super) struct Visible {
     first: u32,
     counts: [[u32; 3]; MESHES.len()],
@@ -57,19 +56,28 @@ pub(super) struct Visible {
 /// At most this many lit units light their surroundings at once.
 const LIGHTS: usize = 96;
 /// Half the length across the poster and half the width along it, metres, and the strength.
-fn spill(model: usize) -> Option<[f32; 3]> {
+fn spill(model: usize) -> Option<([f32; 3], [f32; 3])> {
     use Model::*;
-    Some(match Model::ALL[model] {
+    const TUBES: [f32; 3] = [1., 0.97, 0.9];
+    let pool = match Model::ALL[model] {
+        // The battery lamps on the barriers.
+        PavingWorks => return Some(([2.0, 1.7, 0.07], [1., 0.5, 0.1])),
         Citylight | DigitalCitylight | Print => [3.4, 1.9, 0.34],
         LampPanel => [3.6, 2.2, 0.16],
         GlazedColumn => [3.6, 3.6, 0.36],
         LitBillboard | LitDoubleBillboard => [6.5, 4.5, 0.22],
         _ => return None,
-    })
+    };
+    Some((pool, TUBES))
 }
 impl Visible {
     pub(super) fn new() -> Self {
-        Self { sorted: Vec::with_capacity(paving::CAPACITY), lights: Vec::with_capacity(LIGHTS), ..Default::default() }
+        Self {
+            first: 0,
+            counts: [[0; 3]; MESHES.len()],
+            sorted: Vec::with_capacity(paving::CAPACITY),
+            lights: Vec::with_capacity(LIGHTS),
+        }
     }
     pub(super) fn bytes(&self) -> usize {
         self.sorted.capacity() * size_of::<(u8, [f32; 16])>() + self.lights.capacity() * 48
@@ -80,7 +88,7 @@ impl Frame {
         let clip = glam::Mat4::from_cols_array_2d(&camera.view_projection);
         let eye = glam::Vec3::from_slice(&camera.eye);
         self.props.sorted.clear();
-        self.props.counts = Default::default();
+        self.props.counts = [[0; 3]; MESHES.len()];
         self.props.lights.clear();
         self.props.first = (MAX_INSTANCES + self.paving.len()) as u32;
         let room = paving::CAPACITY - self.paving.len();
@@ -92,13 +100,13 @@ impl Frame {
                 if dark > 0.02
                     && away < 260.
                     && self.props.lights.len() < LIGHTS
-                    && let Some([across, along, strength]) = spill(p.model as usize)
+                    && let Some(([across, along, strength], tint)) = spill(p.model as usize)
                 {
                     let glow = strength * dark.min(1.) as f32;
                     self.props.lights.push(crate::street_lamps::Pool {
                         at: [p.matrix[12], p.matrix[14], p.matrix[13], 0.],
                         shape: [p.matrix[8], p.matrix[10], across, along],
-                        colour: [glow, glow * 0.97, glow * 0.9, 0.],
+                        colour: [glow * tint[0], glow * tint[1], glow * tint[2], 0.],
                     });
                 }
                 if (status.street && away > mesh.reach)
@@ -180,7 +188,7 @@ mod tests {
                     let up = |k: usize| f32::from(v[8 + k] as i8) / 127.;
                     assert!((up(0) * up(0) + up(1) * up(1) + up(2) * up(2) - 1.).abs() < 0.03);
                     // A print's slot, or a material. Below zero, old paint takes the hirer's colour.
-                    assert!(v[15] <= 70 || (129..=128 + 20).contains(&v[15]));
+                    assert!(v[15] <= 71 || (129..=128 + 20).contains(&v[15]));
                     assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || v[15] == 128 + 12));
                 }
             }

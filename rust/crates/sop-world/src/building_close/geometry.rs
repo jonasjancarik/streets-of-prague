@@ -10,6 +10,7 @@ use glam::DVec3;
 mod kit;
 mod balcony;
 mod displays;
+mod shop_front;
 mod shopfront;
 pub(super) mod blocks;
 
@@ -533,9 +534,10 @@ pub(crate) fn prepare_limited(
     let row = shopfront::Row { wall: w, width, bay, bays, ground, style, interwar, seed, busy: &auxiliaries.busy };
     let fronts = shopfront::plan(&row, &named, &module_at, &mut out.meter)?;
     let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&fronts.doors,&module_at,&mut out.meter)?;
+    out.fronts(w, &fronts.whole)?;
     let set = blocks::set_for(f[3]);
     let mut front = Vec::new();
-    if style <= 2 && cut < Cut::Drawn {
+    if (style <= 2 || set.is_some()) && cut < Cut::Drawn {
         let wall = blocks::Front::new(w, width, bay, bays, ground, storey, seed);
         if let Some(set) = set {
             front = blocks::front(set, &wall, &module_at);
@@ -544,7 +546,7 @@ pub(crate) fn prepare_limited(
                 front.extend(blocks::damp(set, style, &wall, &module_at, auxiliaries.pipe));
             }
         }
-        if cut == Cut::Full {
+        if cut == Cut::Full && style <= 2 {
             front.extend(blocks::fixtures(&wall, &module_at));
         }
     }
@@ -800,11 +802,11 @@ pub(crate) fn prepare_limited(
                 for tri in &shapes[&shape_key].tris {
                     out.meter.tick(1)?;
                     let mut p = tri.p.map(|p| p.shifted(j as f64 * bay, bottom));
-                    if set.is_some() && !shop && row == 0 {
-                        let Some(kept) = blocks::keep(tri.kind, tri.flight.is_some(), p, shade) else { continue };
+                    if let Some(set) = set.filter(|_| !shop && row == 0) {
+                        let Some(kept) = blocks::keep(set, tri.kind, tri.flight.is_some(), p, shade) else { continue };
                         p = kept;
-                    } else if set.is_some() && !shop && tri.kind == 0 && p.iter().all(|p| p.z > -0.02) {
-                        p = p.map(blocks::render);
+                    } else if let Some(set) = set.filter(|_| !shop && tri.kind == 0 && p.iter().all(|p| p.z > -0.02)) {
+                        p = p.map(|p| blocks::render(set, p));
                     }
                     if p.iter().all(|p| p.x > maxx)
                         || p.iter().all(|p| p.x < minx)
@@ -844,7 +846,8 @@ pub(crate) fn prepare_limited(
                     out.emit(src, &p, if layer==113{41}else{layer as i32}, tri.ao, kind, paint, value, bay)?;
                     out.flight_tag = None;
                 }
-                if row == 0 && set.is_some() {
+                // Panel blocks keep the glazed metal doors of their older cells.
+                if row == 0 && set.is_some() && style != 3 {
                     let mut leaves = blocks::door(layer, j, bay, h, style, seed);
                     blocks::relief::tag(&mut leaves, shade);
                     for face in leaves {

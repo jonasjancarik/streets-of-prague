@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn an_eyebrow_takes_its_roof_and_loses_its_creases() {
         // Eight slivers from one apex, two of them marked flat, beside a big slope.
-        let at = |x: f64, y: f64, z: f64| Vertex { position: [x as f32, y as f32, z as f32], color: [0.5, 0.2, 0.1], uv: [0.; 2], normal: [0., 1., 0.] };
+        let at = |x: f64, y: f64, z: f64| Vertex { position: [x as f32, y as f32, z as f32], color: [0.5, 0.2, 0.1], ..bytemuck::Zeroable::zeroed() };
         let rim = |i: usize| {
             let x = -1. + 0.25 * i as f64;
             at(x, 10. - x * x * 0.6, 2.2)

@@ -6,7 +6,9 @@ SCANS holds one folder per scan (assets/SOURCES.md names them), OUT gets
 street-materials-a.webp: colour as a ratio to the scan's own mean, half being 1, darker in
 the joints and pores, with roughness in alpha, and street-materials-b.webp: the normal's x
 and y. compress.py makes the game's copy of both. Each tile is 448 px with 32 px of its own repeat around it,
-so that mip levels don't bleed. TILES is the order that `scan` in props.wgsl counts.
+so that mip levels don't bleed. TILES is the order that `scan` in props.wgsl counts. The
+last two places hold the chalked menus of the pavement boards, squared up, as the root of
+their colour (`menu` in props.wgsl).
 """
 import sys
 from pathlib import Path
@@ -76,6 +78,11 @@ for at, (name, folder, relief, colour, bump, middle) in enumerate(TILES):
     for sheet, tile in zip(sheets, (a, b)):
         sheet[y:y + 512, x:x + 512] = np.pad(tile, ((PAD, PAD), (PAD, PAD), (0, 0)), "wrap")
     print(f"{at:2} {name:9} colour spread {c.std():.3f}, roughness {r.min():.2f} to {r.max():.2f}, relief {np.abs(n[..., :2]).mean():.3f}")
+for at, name in enumerate(("menu-pub", "menu-cafe")):
+    art = Image.open(Path(__file__).parent / "art" / f"{name}.webp").convert("RGB").resize((S + 48, S + 48), Image.LANCZOS)
+    c = np.sqrt(srgb(np.asarray(art, "f4") / 255))
+    x = 1024 + 512 * at
+    sheets[0][1536:, x:x + 512] = np.pad(np.dstack([c, np.full(c.shape[:2], 0.9, "f4")]), ((8, 8), (8, 8), (0, 0)), "edge")
 for sheet, name in zip(sheets, "ab"):
     out = Path(sys.argv[2], f"street-materials-{name}.webp")
     Image.fromarray((sheet * 255 + 0.5).astype("u1"), "RGBA").save(out, quality=88, alpha_quality=88, exact=True, method=6)

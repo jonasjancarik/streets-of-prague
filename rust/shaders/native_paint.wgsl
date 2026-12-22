@@ -1,6 +1,6 @@
 // Actual Source streetWallColor shopPaint11/canvas12; shared actual BARE.
 // Joinery of the authored blocks. Detail w is 0 for oil paint and 5 for varnish, plus a
-// quarter where the grain runs level, and 9 for sheet metal. The paint is brushed along the grain, grey with dust
+// quarter where the grain runs level, 9 for sheet metal and 13 for plastic windows. The paint is brushed along the grain, grey with dust
 // in its corners, and flakes to bare wood first where water stands above the sill.
 struct Joinery {color:vec3<f32>,slope:vec2<f32>,rough:f32};
 fn joinery_at(base:vec3<f32>,input:Output,f:vec4<f32>)->Joinery{
@@ -12,7 +12,10 @@ fn joinery_at(base:vec3<f32>,input:Output,f:vec4<f32>)->Joinery{
  let leaf=floor(f.x*2.6);p=p+vec2(hash_of(which,leaf),hash_of(leaf,which+5.))*3.;
  var low=1.-smoothstep(.0,.45,f.y);if(list>0u){let open=relief_opening(list,cell.z);low=max(low,1.-smoothstep(.03,.26,cell.y-open.y));}
  let close=fade(width,.008,.03);var c=base;var slope=vec2(0.);var rough=mix(.38,.68,age);
- if(input.detail.w>8.5){
+ if(input.detail.w>12.5){
+  // Plastic keeps its colour: only a film of dirt, thicker low down, and a dull sheen.
+  let film=vnoise(p*vec2(21.,3.))*.6+vnoise(p*vec2(5.,1.3))*.4;c=base*mix(1.02,.90,age);c=c*(1.-close*film*mix(.03,.16,low));rough=mix(.34,.55,film);
+ }else if(input.detail.w>8.5){
   // Zinc and painted sheet on the ledges: dull spangles, water stains, a little rust.
   c=base;rough=.62;if(close>0.){let q=block_point(f.xy,z,n,code.y);let s=wall_scan(METAL,q,dx,dy);let run=vnoise(vec2(f.x*23.+which,z*9.+f.y*9.))*.6+vnoise(vec2(f.x*71.,z*17.))*.4;
    c=mix(c,c*mix(.62,1.25,run)*mix(1.,s.tone,.9),close);c=mix(c,vec3(.17,.075,.035)*s.tone,smoothstep(.80,1.,s.last)*.55*step(.5,age)*close);slope=s.slope*close;rough=mix(.45,.8,run);}
@@ -49,7 +52,8 @@ fn joinery_at(base:vec3<f32>,input:Output,f:vec4<f32>)->Joinery{
  let hemi=mix(light.ground.rgb,light.sky.rgb,nb.y*.5+.5);let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
  let direct=vec3(clamp(select(dot(nv,direction),dot(nb,sun_way()),input.detail.x>=999.5&&kind==11.),0.,1.))*(light.radiance.rgb*source_sun_visibility(input.world,nw)*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud)))*(wall*vec3(.3183098861837907));
- let indirect=(hemi*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);var relief=vec2(1.);if(input.detail.x>=999.5){let code=relief_code(input.detail.x-1000.);let cell=relief_cell(f);let dx=dpdxCoarse(f);let dy=dpdyCoarse(f);relief=relief_light(u32(code.x+.5),vec3(cell.xy,-100.),cell.z,sun_way(),code.y,length(abs(dx.xy)+abs(dy.xy)));}
+ var fill=hemi;if(input.detail.x>=999.5&&kind==11.){fill=hemi+street_bounce(nb,-input.view_position.z);}
+ let indirect=(fill*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);var relief=vec2(1.);if(input.detail.x>=999.5){let code=relief_code(input.detail.x-1000.);let cell=relief_cell(f);let dx=dpdxCoarse(f);let dy=dpdyCoarse(f);relief=relief_light(u32(code.x+.5),vec3(cell.xy,-100.),cell.z,sun_way(),code.y,length(abs(dx.xy)+abs(dy.xy)));}
  let rgba=max(vec4(direct*gloss*relief.x+(indirect+sheen)*relief.y+wall*source_lamp_light(input.world,nw,true),1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }

@@ -2154,9 +2154,9 @@ impl Renderer {
                 stats.background_draws += 1;
             }
             let world_start = self.profiling.then(Instant::now);
-            let mut station_panes=Vec::new();
+            let mut station_panes=Vec::new();let mut shop_glass=Vec::new();
             for _ in 0..self.diagnostic_repeat {
-                station_panes.clear();
+                station_panes.clear();shop_glass.clear();
                 // customLandmark.FRONT_FIRST precedes the coarse ground cover.
                 // The tube and its overhead-only cap stay in the normal pass.
                 if let Some(kit)=landmark_kit {
@@ -2472,6 +2472,7 @@ impl Renderer {
                             }
                             facade_state = Some(state);
                         }
+                        if typed && chunk.family == sop_world::facade_route::FacadeFamily::Display {shop_glass.push(chunk);}
                         chunk.draw(&mut pass, typed);
                         stats.world_draws += 1;
                         if is_board {stats.frontage_board_draws+=1;}
@@ -2704,6 +2705,18 @@ impl Renderer {
             }
             // Source transparent renderOrder -20/-19/-18: after opaque, before glazing.
             if let Some(castle)=&self.castle_horizon{pass.set_bind_group(0,&self.bind,&[]);castle.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);}
+            if let (false,Some((kit,_,stone)))=(shop_glass.is_empty(),display){
+                pass.set_bind_group(0,&self.bind,&[]);
+                pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);
+                kit.bind_glass(&mut pass,stone);
+                for chunk in shop_glass{
+                    chunk.draw(&mut pass,true);
+                    stats.world_draws+=1;
+                    stats.triangles+=u64::from(chunk.count)/3;
+                }
+                pass.set_bind_group(1,&source.empty,&[]);
+                pass.set_bind_group(2,&source.empty,&[]);
+            }
             if !station_panes.is_empty(){
                 pass.set_pipeline(&source.station_glass);
                 pass.set_bind_group(0,&self.bind,&[]);

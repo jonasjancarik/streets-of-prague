@@ -17,6 +17,8 @@ pub const GLASS: i32 = 16;
 /// paint, and grain that runs level, as in every rail.
 const VARNISH: f64 = 5.;
 const LEVEL: f64 = 0.25;
+/// Windows of white plastic, which neither flake nor show grain.
+const PLASTIC: f64 = 13.;
 /// The same place for painted or bare sheet metal.
 const SHEET: f64 = 9.;
 fn runs_level(points: &[P]) -> bool {
@@ -114,6 +116,12 @@ impl Faces {
             if f.kind == PAINT {
                 f.finish = f.finish.map(|v| v + VARNISH);
             }
+        }
+    }
+    /// The same into plastic.
+    pub fn plastic(&mut self, from: usize) {
+        for f in self.0[from..].iter_mut().filter(|f| f.kind == PAINT) {
+            f.finish = f.finish.map(|v| v + PLASTIC);
         }
     }
     /// A flat rectangle parallel to the wall.
@@ -366,7 +374,7 @@ impl Faces {
                     P::new(a[0], a[1], back),
                 ],
                 REVEAL,
-                0.8,
+                0.95,
             );
         }
     }

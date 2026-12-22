@@ -1,5 +1,5 @@
 // Print Source's seven levels offline. No browser or platform fonts required at runtime.
-// The native game now draws invented names from rust/assets/shop-art-v1 and no longer reads these.
+// Shops named on the map are lettered from these; invented names come from rust/assets/shop-art-v1.
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {join,dirname} from 'node:path';
