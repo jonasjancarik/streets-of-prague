@@ -475,6 +475,21 @@ impl State {
                     self.cells.len() < grass::CELLS,
                     "complete Source grass forget-circle capacity"
                 );
+                // Match a completed empty cell. The normal source revision
+                // drops empty findings, and every cell has its own seed.
+                let centre = key.centre();
+                let half = grass::CELL * 0.5;
+                // Coverage selects owners independently of rounded asset boxes.
+                if stream.coverage.at(centre.map(|v| v - half)) == stream.coverage.at(centre.map(|v| v + half))
+                    && let Ok(Some(tile)) = ground.tile(centre)
+                    && let Ok(sound) = &tile.sound
+                    && !sound.may_have_grass(centre, half)
+                {
+                    let _empty = crate::native_cpu_phase("empty_grass");
+                    let gpu = stream.cache.reserve_temporary_gpu(0).context("empty grass owner")?;
+                    self.cells.push(Cell { key, data: None, _cpu: None, gpu, uploaded: true });
+                    return Ok(());
+                }
                 if let Some(cpu) = stream.reserve_street_detail_cpu(grass::Builder::bytes()) {
                     self.grass = Some(GrassJob {
                         key,

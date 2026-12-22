@@ -622,6 +622,32 @@ impl PreparedTile {
         self.check(x, y)?;
         self.passage(x, y, &mut 0)
     }
+    /// A grass card must start in a grass region. Paths, hard surfaces
+    /// and caps can only remove candidates. Inspect at most four bins,
+    /// keeping the full sampler at tile edges or for an uncertain query.
+    pub fn may_have_grass(&self, [x, y]: [f64; 2], half_width: f64) -> bool {
+        let [x0, y0, x1, y1] = [x - half_width, y - half_width, x + half_width, y + half_width];
+        if !(0.0..=CELL * 0.5).contains(&half_width)
+            || self.check(x0, y0).is_err() || self.check(x1, y1).is_err()
+        {
+            return true;
+        }
+        for i in cell(x0)..=cell(x1) {
+            for j in cell(y0)..=cell(y1) {
+                if let Some(bin) = self.foot.bins.bins.get(&(i, j)) {
+                    for &index in bin {
+                        let r = &self.foot.regions[index];
+                        let [a, b, c, d] = r.bounds;
+                        if r.sound == Footing::Grass && a <= x1 && b <= y1 && c >= x0 && d >= y0 {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// Caller owns actual layer/support admission; this does not select a level.
     pub fn foot_surface(&self, x: f64, y: f64, level: i32, support_ready: bool) -> Result<Footing> {
         self.check(x, y)?;
@@ -848,6 +874,24 @@ impl PassageCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grass_patch_rejection_preserves_edges_and_ambiguous_tiles() {
+        let raw = br#"{"box":[-48,-48,48,48],"areas":{"lawn":[[[[-17,-17],[-16,-17],[-16,-16],[-17,-16]]]]},"roads":{},"buildings":[]}"#;
+        let tile = PreparedTile::prepare(SoundTile::decode(raw).unwrap(), EffectiveSource {
+            bridge_preview: Override::CheckedNotAffected,
+            hus_memorial: Override::CheckedNotAffected,
+        }).unwrap();
+        assert_eq!(tile.foot_surface(-16.5, -16.5, 0, true).unwrap(), Footing::Grass);
+        // Straddles both 16 m grid boundaries. Inclusive contact must
+        // still run the sampler even if there is no interior overlap.
+        assert!(tile.may_have_grass([-14., -14.], 3.));
+        assert!(tile.may_have_grass([-13., -13.], 3.));
+        assert!(!tile.may_have_grass([-12.9, -13.], 3.));
+        assert!(!tile.may_have_grass([6., 6.], 3.));
+        assert!(tile.may_have_grass([45., 6.], 3.));
+        assert!(tile.may_have_grass([f64::NAN, 6.], 3.));
+        assert!(tile.may_have_grass([6., 6.], CELL));
+    }
     #[test]
     fn large_footing_keeps_closing_edges_vertices_holes_and_query_budget() {
         let mut layer = Regions::default();

@@ -1,4 +1,47 @@
 use super::*;
+#[test]
+fn empty_grass_cells_match_the_full_sampler_across_city_streets() -> Result<()> {
+    use crate::sound_surface::{EffectiveSource, Footing, Override, PreparedTile, SoundTile};
+    struct FloorOnly(PreparedTile);
+    impl Ground for FloorOnly {
+        fn grass(&mut self, [x, y]: [f64; 2]) -> Result<bool> {
+            Ok(self.0.foot_surface(x, y, 0, true)? == Footing::Grass)
+        }
+        fn open(&mut self, _: [f64; 2]) -> Result<bool> { Ok(true) }
+        fn height(&mut self, _: [f64; 2]) -> Result<Option<f64>> { Ok(Some(0.)) }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now/tiles");
+    let mut skipped = 0;
+    let mut planted = 0;
+    for i in [51, 52, 53, 58, 59, 60] {
+        for j in 59..=61 {
+            let raw = SoundTile::decode(&std::fs::read(dir.join(format!("{i}_{j}.json")))?)?;
+            let [x, y, _, _] = raw.r#box;
+            let mut floor = FloorOnly(PreparedTile::prepare(raw, EffectiveSource {
+                bridge_preview: Override::CheckedNotAffected,
+                hus_memorial: Override::CheckedNotAffected,
+            })?);
+            let grass::Cell(a, b) = grass::Cell::at([x, y])?;
+            for u in (2..39).step_by(5) {
+                for v in (2..39).step_by(5) {
+                    let key = grass::Cell(a + u, b + v);
+                    let mut builder = grass::Builder::new(key)?;
+                    while !builder.step(&mut floor, grass::CARDS)? {}
+                    let cards = builder.finish()?.cards.len();
+                    if !floor.0.may_have_grass(key.centre(), grass::CELL * 0.5) {
+                        assert_eq!(cards, 0, "tile {i},{j}, {key:?}");
+                        skipped += 1;
+                    }
+                    planted += usize::from(cards > 0);
+                }
+            }
+        }
+    }
+    eprintln!("grass: skipped {skipped} empty cells, kept {planted} planted cells");
+    assert!(skipped > 0 && planted > 0);
+    Ok(())
+}
+
 struct Floor {
     missing: bool,
     first: Option<[f64; 2]>,
