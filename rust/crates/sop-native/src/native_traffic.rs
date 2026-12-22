@@ -4,7 +4,7 @@
 //! furniture explicitly; it is not a receipt for the full source world population.
 //! Supply the host-wide 1024-slot CityIds clone; this owner never creates an
 //! allocator. A pending body/world candidate blocks its batch without rerolling.
-//! Existing cars can move, but population timers freeze until that batch resumes.
+//! The refill timer waits for that batch. Windows city maintenance continues independently.
 //! A resumed batch queries newly supplied ordered receipts for later candidates;
 //! this native readiness interruption does not claim global source RNG parity.
 //! Fatal errors can follow partial core movement and latch: stop the host's
@@ -3012,6 +3012,51 @@ mod presentation_tests {
         assert_eq!((traffic.wanted,life.get(),queries.get()),(10,2,2));
         for _ in 0..2 {assert!(poll(&mut traffic));}
         assert_eq!((traffic.wanted,life.get(),queries.get()),(40,3,3));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn bus_metadata_wait_keeps_live_maintenance_and_the_same_refill() {
+        let graph = DriveGraph::default();
+        let ids = CityIds::new(graph.budget(), 1024).unwrap();
+        let mut traffic = NativeTraffic::new(&graph, ids, Default::default()).unwrap();
+        traffic.batch = Some(Batch { kind: BatchKind::Refill, remaining: 10, selection: None });
+        traffic.bus_refill_pending = true;
+        traffic.spawn_t = 0.25;
+        let world = GroundProbe::default();
+        let game = Game::default();
+        let mut frame = Frame {
+            game: &game, dt: 1. / 60., clock: 0.,
+            density: Density { graphics: 1., country: 1., quiet: false },
+            edges: Candidates::City(&mut || panic!("ordinary draw while a bus is pending"), &mut || Ok(Some(1.)), None),
+            offscreen: &mut |_, _| true, profile: Profile::NativeKnownActors,
+        };
+        let polls = Cell::new(0);
+        let mut bus = |_: &mut Traffic, _: &mut dyn FnMut() -> f64, _: &mut dyn FnMut(f64, f64) -> bool,
+                       _: usize, phase: Option<(&CityLife, [f64; 2])>| {
+            assert!(phase.is_none(), "second dispatch would replace a pending route");
+            polls.set(polls.get() + 1);
+            Ok(if polls.get() <= 120 { BusRefill::Pending } else { BusRefill::Complete(None) })
+        };
+        let mut callback: Option<&mut BusRefillFn<'_>> = Some(&mut bus);
+        let mut random = || panic!("unexpected redraw of a pending selection");
+        let mut times = Vec::new();
+        for step in 1..=120 {
+            traffic.steps = step;
+            assert!(traffic.advance_population_polling(
+                &graph, &world, &mut frame, &mut random, &mut Readiness::Legacy(&mut |_| true),
+                &mut Receipt::default(), &mut |life, _, _| { times.push(life.sequence()); Ok(true) },
+                &mut callback, &mut |_| panic!("no vehicles"), &mut None,
+            ).unwrap());
+        }
+        assert_eq!(times.len(), 4);
+        assert!(times.windows(2).all(|pair| (30..=31).contains(&(pair[1] - pair[0]))));
+        assert_eq!(polls.get(), 120);
+        assert_eq!(traffic.batch.as_ref().unwrap().remaining, 10);
+        assert_eq!((traffic.spawn_t, traffic.refill_rounds), (0.25, 0));
+        assert!(traffic.run_bus_refill(&world, &mut frame, &mut random, &mut Receipt::default(), &mut callback).unwrap());
+        assert!(!traffic.bus_refill_pending);
+        assert_eq!(traffic.batch.as_ref().unwrap().remaining, 10);
     }
 
     #[test]
