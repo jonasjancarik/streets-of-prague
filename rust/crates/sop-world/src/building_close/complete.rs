@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     AssetSource,
     bounded::World,
-    building_stone::{self, FacadeInput, Limits},
+    building_stone::{self, Limits},
     facade_route::{self, FacadeChunk},
 };
 pub struct Complete {

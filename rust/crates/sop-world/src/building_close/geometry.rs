@@ -475,7 +475,7 @@ pub(crate) fn prepare_limited(
         tables().f_bay[style]
     };
     let bays = (width / pitch + 0.5).floor() as usize;
-    ensure!(bays > 0 && bays <= 35, "Source bays");
+    ensure!(bays > 0 && bays <= 320, "Source bays");
     let bay = width / bays as f64;
     let seed = ((f[3] - style as f64) * 32768.).floor() % 997.;
     let ground = tables().f_ground[style];
@@ -950,36 +950,24 @@ pub(crate) fn prepare_limited(
     ] {
         out.sidecar(field, &words)?;
     }
-    let [
-        position,
-        normal,
-        color,
-        facade,
-        sky,
-        detail,
-        foot_shade,
-        steps,
-        plate_mounts,
-        plaque_mounts,
-        door_plates,
-        boards,
-    ] = &out.fields;
-    let input = FacadeInput {
-        position,
-        normal,
-        color,
-        facade,
-        sky,
-        detail,
-        foot_shade,
-        steps,
-        plate_mounts,
-        plaque_mounts,
-        door_plates,
-        boards,
-    };
-    let built = building_stone::prepare(
-        input,
+    let steps = out.fields[7]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|authored| Step {
+            authored: *authored,
+        })
+        .collect();
+    // Packed one at a time: the room the fields grew into already counts twice.
+    for field in &mut out.fields {
+        let mut exact = Vec::new();
+        exact.try_reserve_exact(field.len())?;
+        exact.extend_from_slice(field);
+        *field = exact;
+    }
+    let grown = out.meter.output_bytes * 2;
+    let built = building_stone::prepare_owned(
+        std::mem::replace(&mut out.fields, std::array::from_fn(|_| Vec::new())),
         SourceIdentity {
             key: (u64::from(key.ticket.tile.0 as u32) << 32) | u64::from(key.wall),
             generation: key.generation,
@@ -990,24 +978,11 @@ pub(crate) fn prepare_limited(
             ..Limits::default()
         },
     )?;
-    let steps = steps
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|authored| Step {
-            authored: *authored,
-        })
-        .collect();
     let extras = shop_mounts.capacity()*size_of::<displays::ShopMount>() + out.board_faces.capacity() * size_of::<BoardFace>()
         + out.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
         + out.flight_draws.capacity() * size_of::<([Vertex; 3], [FacadeVertex; 3])>()
-        + out.flight_feet.capacity() * size_of::<(u32, [f64; 8])>()
-        + out
-            .fields
-            .iter()
-            .map(|f| (f.capacity() - f.len()) * 4)
-            .sum::<usize>();
-    let peak_bytes = built.accounting().peak_bytes + out.meter.scratch + extras;
+        + out.flight_feet.capacity() * size_of::<(u32, [f64; 8])>();
+    let peak_bytes = built.accounting().peak_bytes.max(grown) + out.meter.scratch + extras;
     ensure!(
         peak_bytes <= limit,
         "close actual complete allocation overlap"

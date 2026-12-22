@@ -102,7 +102,7 @@ fn a_very_long_wall_always_fits() {
     for (style, look, floors) in [(0, 0, 7), (0, 7, 5), (1, 1, 5), (2, 2, 7), (3, 0, 12)] {
         let facade = style as f32 + ((512 * 5 + look) as f32 + 0.7) / 32768.;
         let bay = tables().f_bay[style] as f32;
-        for bays in [6., 34.] {
+        for bays in [6., 34., 100.] {
             let (w, h) = (bay * bays, (tables().f_ground[style] + tables().f_storey[style] * floors as f64) as f32);
             let corner = |x: f32, y: f32| InputVertex {
                 vertex: Vertex { position: [x, y, 0.], normal: [0., 0., 1.], color: [0.5; 3], uv: [0.; 2] },
@@ -125,7 +125,7 @@ fn a_very_long_wall_always_fits() {
             let key = Key { ticket: Ticket { tile, generation: 1 }, wall: 7, generation: 1, digest: [7; 32] };
             let mut cuts = Vec::new();
             let full = geometry::prepare_fitting(source.clone(), key.clone(), PREPARATION_BYTES, &|| false).unwrap();
-            for limit in [64, 32, 20] {
+            for limit in if bays < 40. { [64, 32, 20] } else { [64; 3] } {
                 let p = geometry::prepare_fitting(source.clone(), key.clone(), limit * 1024 * 1024, &|| false)
                     .unwrap_or_else(|e| panic!("style {style}, {bays} bays, {limit} MB: {e:#}"));
                 assert!(p.peak_bytes <= limit * 1024 * 1024);
