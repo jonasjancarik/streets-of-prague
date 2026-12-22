@@ -26,7 +26,9 @@ fn relief_opening(list:u32,h:f32)->vec4<f32>{
 }
 // x: sunlight that arrives; y: sky light that does.
 fn relief_light(list:u32,at:vec3<f32>,h:f32,sun_world:vec3<f32>,azimuth:f32,width:f32)->vec2<f32>{
- let near=1.-smoothstep(.026,.048,width);if(list==0u||near<=0.){return vec2(1.);}
+ let near=1.-smoothstep(.026,.048,width);
+ // With the sun behind the wall its grain catches no light either.
+ let front=smoothstep(-.005,.035,dot(sun_world,vec3(sin(azimuth),0.,cos(azimuth))));if(list==0u||near<=0.){return vec2(front,1.);}
  let head=relief_bank.values[list-1u];let start=head.x&4095u;let count=(head.x>>12u)&15u;let dh=h-f32(head.x>>16u)/65535.*8.;
  let side=relief_pair(head.y);let part=vec2(f32(head.z&65535u),f32(head.z>>16u))/65535.;let depth=relief_pair(head.w);
  let n=vec3(sin(azimuth),0.,cos(azimuth));let along=vec3(n.z,0.,-n.x);
@@ -62,7 +64,7 @@ fn relief_light(list:u32,at:vec3<f32>,h:f32,sun_world:vec3<f32>,azimuth:f32,widt
   let soft=blur+reach*.006;
   lit=lit*(1.-relief_edge(cy,soft)*relief_edge(cx,soft));
  }
- return mix(vec2(1.),vec2(lit,sky),near);
+ return mix(vec2(1.),vec2(lit,sky),near)*vec2(front,1.);
 }
 // Lists and wall directions as geometry.rs packs them.
 fn relief_code(v:f32)->vec2<f32>{let a=floor(v/512.);return vec2(v-a*512.,a/1024.*6.283185307179586);}

@@ -26,7 +26,7 @@ pub fn cell(c: &Cell, finish: Finish, out: &mut Faces) {
         PAINT,
         0.5,
     );
-    out.painted(from, color(0x80827e));
+    out.sheet(from, color(0x80827e));
     // The water runs off the two ends of the sill.
     c.under(out, finish, [l, r, b - 0.047, 0.55], 0.42, 0.9);
     for x in [l - 0.02, r + 0.02] {

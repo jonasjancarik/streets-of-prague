@@ -80,7 +80,7 @@ pub fn render(p: P) -> P {
 pub fn keep(kind: i32, flight: bool, p: [P; 3], list: usize) -> Option<[P; 3]> {
     match kind {
         PLASTER if p.iter().all(|p| p.z > -0.02) => Some(p.map(|p| relief::shaded(render(p), list))),
-        STONE if flight => Some(p.map(|mut q| {
+        _ if flight => Some(p.map(|mut q| {
             q.code = Some([1000., q.z]);
             q
         })),
@@ -728,7 +728,7 @@ fn draw_sets() {
                     let old = old.tris.iter().filter_map(|t| Some((t, keep(t.kind, t.flight.is_some(), t.p, shade)?))).map(|(t, p)| Face {
                         points: p.to_vec(),
                         layer: 0,
-                        kind: t.kind,
+                        kind: if t.flight.is_some() { STONE } else { t.kind },
                         ao: t.ao,
                         paint: None,
                         finish: None,

@@ -13,7 +13,7 @@ pub fn cell(c: &Cell, finish: Finish, out: &mut Faces) {
     let from = out.0.len();
     let y = b - 0.02;
     out.moulding(&[[y - 0.034, 0.012], [y - 0.034, 0.062], [y, 0.064], [y + 0.02, 0.]], l - 0.035, r + 0.035, true, PAINT);
-    out.painted(from, color(0x7f8380));
+    out.sheet(from, color(0x7f8380));
     c.under(out, finish, [l, r, y - 0.034, 0.5], 0.4, 0.92);
     for x in [l - 0.02, r + 0.02] {
         c.under(out, finish, [x - 0.06, x + 0.06, y - 0.034, 0.9], 0.9, 0.93);
@@ -33,7 +33,8 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
     let from = out.0.len();
     ground::plinth(f, module, out, 0.62, 0.028, STUCCO);
     // Plinths of these estates are painted a dark red, brown or grey.
-    out.painted(from, color([0x74453a, 0x5d4a40, 0x63625e][(pick(f.seed, 5., 91.) * 3.) as usize % 3]));
+    let paint = color([0x74453a, 0x5d4a40, 0x63625e][(pick(f.seed, 5., 91.) * 3.) as usize % 3]);
+    out.0[from..].iter_mut().for_each(|f| f.paint = Some(paint));
     for [a, b, top] in f.tops.iter().copied() {
         // A smooth band, then the boards of the eave with their fascia.
         out.moulding(

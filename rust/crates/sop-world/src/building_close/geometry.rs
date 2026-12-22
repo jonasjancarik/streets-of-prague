@@ -760,6 +760,8 @@ pub(crate) fn prepare_limited(
                     let pane = tri.kind == -1;
                     let kind = if pane {
                         1
+                    } else if set.is_some() && tri.flight.is_some() {
+                        4 // Granite.
                     } else if (tri.kind == 13 && !sign) || matches!(tri.kind, -4..=-2) {
                         11
                     } else {

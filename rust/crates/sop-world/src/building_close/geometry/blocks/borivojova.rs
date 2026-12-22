@@ -33,7 +33,7 @@ pub fn cell(c: &Cell, out: &mut Faces) {
         0.9,
     );
     let sheet = out.0.len() - 1;
-    out.painted(sheet, color(0x59564f));
+    out.sheet(sheet, color(0x59564f));
     // The same sheet goes on over the ledge and drips clear of it.
     out.flashing(b - 0.016, 0.109, x0 + 0.02, x1 - 0.02);
     out.reveal(&[[l, b], [r, b], [r, t], [l, t]], 0.028, -0.17);

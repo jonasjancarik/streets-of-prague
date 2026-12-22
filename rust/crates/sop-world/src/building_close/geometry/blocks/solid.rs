@@ -57,6 +57,13 @@ impl Faces {
             }
         }
     }
+    /// The same for folded sheet metal.
+    pub fn sheet(&mut self, from: usize, paint: [f64; 3]) {
+        self.painted(from, paint);
+        for f in self.0[from..].iter_mut().filter(|f| f.kind == PAINT) {
+            f.points.iter_mut().for_each(|p| p.code = Some([1000., SHEET]));
+        }
+    }
     /// Turns the paint of the faces from `from` on into varnish.
     pub fn varnished(&mut self, from: usize) {
         for f in &mut self.0[from..] {
@@ -211,10 +218,7 @@ impl Faces {
             let x = x0 + (x1 - x0) * i as f64 / n as f64;
             self.quad([P::new(x - 0.006, y - 0.019, d + 0.004), P::new(x + 0.006, y - 0.019, d + 0.004), P::new(x + 0.006, y + 0.010, d + 0.004), P::new(x - 0.006, y + 0.010, d + 0.004)], PAINT, 1.);
         }
-        self.painted(from, color(0x6e6a62));
-        for f in &mut self.0[from..] {
-            f.points.iter_mut().for_each(|p| p.code = Some([1000., SHEET]));
-        }
+        self.sheet(from, color(0x6e6a62));
     }
     /// A moulding following a line of (x, y) points from left to right, as the
     /// raking cornices of a pediment do. The profile's y is measured upright.

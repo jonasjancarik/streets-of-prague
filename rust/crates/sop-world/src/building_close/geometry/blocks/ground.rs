@@ -109,7 +109,7 @@ fn opening(g: &Ground, out: &mut Faces, o: [f64; 4]) {
     } else {
         let from = out.0.len();
         out.moulding(&[[b - 0.035, 0.002], [b - 0.034, 0.05], [b - 0.004, 0.052], [b + 0.004, 0.002]], l - 0.03, r + 0.03, true, PAINT);
-        out.painted(from, color(0x7c7f7c));
+        out.sheet(from, color(0x7c7f7c));
     }
 }
 /// A cellar opening: a dark recess behind a cast grille.
