@@ -15,6 +15,9 @@
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
 //   --life            with traffic, buses, people and the services; --trams adds trams
 //                     (scripted runs stop at some places on a tram shade limit)
+//   --ao 1            ambient shading for this run: off, 1, 2 or 3 (default as set)
+//   --sets before=PATH,after,shade=@1   the same views from several games in one run: a name,
+//                     the game's path (default --bin) and @ its ambient shading; each is a load
 //   --bin PATH        the game to run (default .night/ from rust-worktree.mjs, else the main checkout's)
 //   --assets PATH     the public folder (default this checkout's)
 //   --size 1600x1000
@@ -46,7 +49,7 @@ const { values: o } = parseArgs({ options: {
   season: { type: 'string', default: '175' }, weather: { type: 'string', default: 'clear' },
   pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
-  settle: { type: 'string', default: '330' },
+  settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
 
@@ -67,9 +70,18 @@ const freePort = () => new Promise((done) => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); });
 });
 
-async function look(place, hour, slot, again = false) {
+// Each set is one game to load: its name in the file names, its program and its shading.
+const sets = (o.sets ?? '').split(',').map((set) => {
+  const [name, how = ''] = set.split('=');
+  const [path, ao = o.ao] = how.split('@');
+  const game = path ? resolve(path) : bin;
+  if (!existsSync(game)) throw Error(`no game at ${game}`);
+  return { name, game, ao };
+});
+
+async function look(place, hour, slot, set, again = false) {
   let retry = false;
-  const label = o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name;
+  const label = (o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name) + (set.name && `-${set.name}`);
   const out = resolve(o.out), save = join(out, `.save-${process.pid}-${label}`);
   mkdirSync(save, { recursive: true });
   const [lat, lon, heading = 0] = place.at;
@@ -83,16 +95,16 @@ async function look(place, hour, slot, again = false) {
   const life = ['--traffic', '--crowd', '--cycles', '--police', '--buses', '--refuse', '--ambulances', '--fire-brigade', '--stop-waiting',
     '--bus-model-cache', join(bank, 'bus-service-v1.bin'), ...(o.trams ? ['--trams', '--tram-model-cache', join(bank, 'tram-services-v2.bin')] : []),
     '--near-traffic-cache', join(bank, 'near-traffic-v1.bin'), '--departures', join(main, 'public/data/praha_now')];
-  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life ? life : []),
+  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life ? life : []), ...(set.ao ? ['--ao', set.ao] : []),
     '--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250',
     '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', join(bank, 'praha_now'), '--assets', assets,
     '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', 'dx12', '--present', 'immediate'];
   await slot.take();
-  const child = spawn(bin, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
+  const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
     RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
   let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
-  const until = Date.now() + 200_000;
+  const until = Date.now() + 260_000;
   const running = () => {
     if (Date.now() > until) throw Error('timed out');
     if (child.exitCode !== null) throw Error(`the game ended with ${child.exitCode}`);
@@ -113,14 +125,36 @@ async function look(place, hour, slot, again = false) {
     }
     return call({ op: 'status' });
   };
-  // The detailed house and shop fronts near the player are prepared one wall at a time
-  // and can trail well behind the rest of the street, so let them all appear.
-  const fronts = async () => {
-    const end = Date.now() + 60_000;
-    const left = () => (s.close_facades?.rows ?? []).filter((r) => r.wanted && !r.visible && !r.source_none && !r.error).length;
-    while (left() && Date.now() < end) { s = await step(20); await delay(250); }
-    if (left()) console.log(`${label}: ${left()} detailed fronts still missing (${s.close_facades.backpressure ?? 'no reason given'})`);
+  // Detailed house fronts are prepared after the ground, a few at a time, and until then
+  // the flat far wall is drawn. They also wait for their contact shade, which only gets a
+  // turn once no map tile is loading. Wait for all of them, until neither the fronts nor
+  // the map have moved for 20 s, or two minutes in all.
+  const fronts = async (label) => {
+    let last = '', since = Date.now();
+    const start = since, steps = [];
+    const wanted = (c) => Math.min(c.high_walls ?? 0, c.considered_interest);
+    for (;;) {
+      const c = s.close_facades, t = s.streaming, now = Date.now();
+      if (!c || (!c.pending_jobs && c.visible_walls >= wanted(c))) break;
+      const seen = JSON.stringify([c.visible_walls, c.rows?.filter((r) => r.cpu || r.visible).length, t?.fine_ready, t?.coarse_ready, t?.collision_ready]);
+      if (seen !== last) {
+        last = seen; since = now;
+        steps.push(`${Math.round((now - start) / 1000)} s: ${c.visible_walls} fronts, ${t?.fine_ready} of ${t?.wanted} tiles`);
+      }
+      if (now - since > 20_000 || now - start > 120_000) break;
+      s = await step(6);
+      await delay(100);
+    }
+    const c = s.close_facades;
+    if (!c) return 'none';
+    if (c.visible_walls < wanted(c)) {
+      incomplete = true;
+      console.error(`${label}: INCOMPLETE, flat walls where detailed fronts belong; do not judge or compare this picture.`
+        + ` Waiting for: ${c.backpressure ?? 'nothing named'}. ${steps.slice(-12).join('; ')}`);
+    }
+    return `${c.visible_walls} of ${wanted(c)} after ${Math.round((Date.now() - start) / 1000)} s`;
   };
+  const shown = [];
   try {
     while (!confirmsPort(log, port)) { running(); await delay(60); }
     for (;;) {
@@ -143,13 +177,13 @@ async function look(place, hour, slot, again = false) {
         const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
         await call({ op: 'orbit', yaw, pitch: Number(o.pitch ?? place.pitch ?? -0.06) });
         s = await step(24);
-        await fronts();
+        shown.push(`${view} ${await fronts(`${label}-${view}`)}`);
       }
       await call({ op: 'capture', path: join(out, `${label}-${view}.png`) });
     }
     const w = s.game.walker;
     if (s.tile_errors?.length) console.log(`${label}: tile errors ${JSON.stringify(s.tile_errors).slice(0, 400)}`);
-    console.log(`${label}: x ${w.x.toFixed(1)} y ${w.y.toFixed(1)}, ${o.views} in ${out}`);
+    console.log(`${label}: x ${w.x.toFixed(1)} y ${w.y.toFixed(1)}, ${o.views} in ${out}; detailed fronts drawn: ${shown.join(', ') || 'not asked for'}`);
     await call({ op: 'shutdown' });
   } catch (e) {
     // The game sizes its memory from what is free as it starts, and gives up at once when
@@ -169,11 +203,43 @@ async function look(place, hour, slot, again = false) {
     if (child.exitCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), delay(5000)]);
     if (!process.exitCode) try { rmSync(save, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
     slot.rest?.();
-    if (retry) { await delay(20_000); await look(place, hour, slot, true); }
+    if (retry) { await delay(20_000); await look(place, hour, slot, set, true); }
   }
 }
 
-const loads = places.length * o.hours.split(',').length;
+let incomplete = false;
+// Quiet times agreed with others on this machine: [{ from, until }] in milliseconds.
+async function quietOver() {
+  const file = join(homedir(), '.cache/streets-of-prague/quiet.json');
+  for (let said = false; ; await delay(3000)) {
+    let times = [];
+    try { times = JSON.parse(readFileSync(file, 'utf8')); } catch {}
+    const now = times.find((q) => Date.now() > q.from - 90_000 && Date.now() < q.until);
+    if (!now) return;
+    if (!said) { said = true; console.error(`quiet time until ${new Date(now.until).toTimeString().slice(0, 5)}`); }
+  }
+}
+// The game keeps an eighth of the machine's memory free and gives up as it starts when what
+// is left can't hold the map, which happens while several builds run. Wait for enough before
+// a load, with no turn taken, so that nobody queues behind it.
+const NEEDED = Number(process.env.SOP_LOOK_MEMORY_GB || 9);
+async function enoughMemory() {
+  if (process.platform !== 'win32') return;
+  const start = Date.now();
+  for (let good = 0, said = false; good < 3;) {
+    // The smaller of free memory and what Windows can still promise, as the game reads it.
+    const text = spawnSync('powershell', ['-NoProfile', '-Command',
+      '$o=Get-CimInstance Win32_OperatingSystem; [math]::Min($o.FreePhysicalMemory,$o.FreeVirtualMemory)'], { encoding: 'utf8' }).stdout;
+    const free = Number(text) / 1024 ** 2;
+    if (!(free > 0)) return;
+    good = free >= NEEDED ? good + 1 : 0;
+    if (!good && !said) { said = true; console.error(`${free.toFixed(1)} GB of memory free, waiting for ${NEEDED}…`); }
+    if (Date.now() - start > 45 * 60_000) { console.error(`still only ${free.toFixed(1)} GB free after 45 minutes; trying anyway`); return; }
+    if (good < 3) await delay(good ? 3000 : 10_000);
+  }
+}
+
+const loads = places.length * o.hours.split(',').length * sets.length;
 if (loads > 4) throw Error(`${loads} loads in one run; at most 4`);
 const where = /[\\/]worktrees[\\/]/.test(root) ? basename(root) : 'the main checkout';
 if (entries().some((e) => e.where === where && e.what?.startsWith('rust-look'))) throw Error(`${where} already has a run queued; add the places to that one or wait`);
@@ -182,5 +248,6 @@ const pause = existsSync(last) ? statSync(last).mtimeMs + 600_000 - Date.now() :
 if (pause > 0) { console.error(`last run was recent; waiting ${Math.ceil(pause / 1000)} s`); await delay(pause); }
 process.on('exit', () => writeFileSync(last, ''));
 const slot = await checkIn('game', `rust-look.mjs ${o.spots ?? o.name}`);
-for (const place of places) for (const hour of o.hours.split(',').map(Number)) await look(place, hour, slot);
-process.exit(process.exitCode ?? 0);
+for (const place of places) for (const hour of o.hours.split(',').map(Number)) for (const set of sets) { await enoughMemory(); await quietOver(); await look(place, hour, slot, set); }
+// 3: every picture was taken, but at least one lacks its detailed house fronts.
+process.exit(process.exitCode ?? (incomplete ? 3 : 0));
