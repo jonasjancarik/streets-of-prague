@@ -890,9 +890,9 @@ pub(crate) fn sun_caster(source:String)->Result<String>{
     let at=source.find("@vertex fn vs_body(").context("avatar body vertex stage")?;
     let end=at+source[at..].find("@vertex fn vs_phone(").context("avatar phone vertex stage")?;
     let body=source[at..end].replacen("vs_body(","vs_body_sun(",1);
-    let plain="return Output(camera.view_projection*world,";
+    let plain="let clip=camera.view_projection*world;";
     ensure!(body.matches(plain).count()==1,"avatar body clip position");
-    let body=body.replace(plain,"return Output(sun_legs(camera.view_projection*world,world.y-pose.body.model[3].y),");
+    let body=body.replace(plain,"let clip=sun_legs(camera.view_projection*world,world.y-pose.body.model[3].y);");
     let legs=LEGS.replace("LIFT",&format!("{:?}",crate::sun_shadows::LIFT)).replace("BIAS",&format!("{:?}",crate::sun_shadows::BIAS));
     Ok(format!("{source}\n{legs}\n{body}"))
 }
