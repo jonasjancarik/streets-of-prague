@@ -2971,11 +2971,33 @@ impl Streaming {
         proxy: &EventLoopProxy<Event>,
         posts_only: bool,
     ) -> Result<()> {
-        // Fine work starts after the existing coarse queue drains, sharing its
-        // two-worker limit. New coarse demand can still use the remaining slot.
-        if self.water.pending_jobs()!=0 || self.wires.pending_jobs() != 0 || self.cache.counts().pending_jobs != 0 {
+        if self.water.pending_jobs()!=0 || self.wires.pending_jobs() != 0 {
             return Ok(());
         }
+        let pending = self.cache.counts().pending_jobs;
+        // A missing physical post holds the entire next step. Its receipt
+        // pins only current residents, so a still Loading street cannot be
+        // an input. Use the same paid second slot as a required shape cook.
+        // Leave parking and optional wire work behind the coarse queue.
+        #[cfg(feature="rapier-physics")]
+        let peer = if pending == 0 {
+            None
+        } else {
+            if !posts_only || self.memory.pressure() || self.upgrades.active()
+                || self.r1_worker_lent() || self.physics_jobs.len() != 1
+                || self.source.inner.dynamic_country().is_some()
+            {
+                return Ok(());
+            }
+            let Some((ticket, cancel)) = self.physics_jobs.iter().next() else { return Ok(()); };
+            if cancel.load(std::sync::atomic::Ordering::Acquire) { return Ok(()); }
+            let cap = worker_pool::city_companion(&self.cache, *ticket,
+                self.memory.collision_cpu_target(), pending);
+            if cap == 0 { return Ok(()); }
+            Some((*ticket, cap))
+        };
+        #[cfg(not(feature="rapier-physics"))]
+        if pending != 0 { return Ok(()); }
         #[cfg(feature="rapier-physics")]
         let post = self.wires.plan_for_posts(&self.cache,self.wire_poles.source_wait())?;
         #[cfg(not(feature="rapier-physics"))]
@@ -2991,10 +3013,14 @@ impl Streaming {
             return Ok(());
         };
         #[cfg(feature="rapier-physics")]
-        let plan={let mut plan=plan;
-            if self.source.inner.dynamic_country().is_none()&&self.cache.cpu_headroom()<plan.temporary_bytes(){
-                plan.fit_required_post(&self.cache,self.wire_poles.source_wait(),self.cache.cpu_headroom())?;
-            }plan
+        let plan = {
+            let mut plan = plan;
+            let available = peer.map_or_else(|| self.cache.cpu_headroom(), |(_, cap)| cap);
+            if self.source.inner.dynamic_country().is_none() && available < plan.temporary_bytes() {
+                plan.fit_required_post(&self.cache,self.wire_poles.source_wait(),available)?;
+            }
+            if peer.is_some() && plan.temporary_bytes() > available { return Ok(()); }
+            plan
         };
         let plan=if self.source.inner.dynamic_country().is_some(){plan.with_country_working()?}else{plan};
         let Some(permit) = self.cache.reserve_temporary_cpu(plan.temporary_bytes()) else {
@@ -3002,6 +3028,11 @@ impl Streaming {
             self.wire_backpressure = Some("shared CPU budget");
             return Ok(());
         };
+        #[cfg(feature="rapier-physics")]
+        if posts_only {
+            tracing::debug!(target:"sop_native::residency", ticket=?plan.ticket(), ?peer,
+                bytes=plan.temporary_bytes(), "physical wire preparation");
+        }
         let work = self.wires.start(&self.cache, plan, permit)?;
         self.wire_backpressure = None;
         let key = work.completion_key();
