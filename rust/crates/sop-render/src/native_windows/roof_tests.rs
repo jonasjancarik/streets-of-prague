@@ -45,7 +45,7 @@ fn roof_coverings_take_their_grain_from_the_scans() {
         .map(|b| b.binding)
         .collect();
     assert!(bound.contains(&14) && bound.contains(&15) && bound.iter().all(|b| *b < 16));
-    for (what, n) in [("rk_skin(kind,", 1), ("rk_shine(", 2), ("fn wall_scan(", 1)] {
+    for (what, n) in [("rk_skin(kind,", 1), ("rk_shine(", 3), ("fn wall_scan(", 1)] {
         assert_eq!(code.matches(what).count(), n, "{what}");
     }
 }

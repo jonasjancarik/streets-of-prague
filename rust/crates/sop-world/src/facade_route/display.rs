@@ -60,7 +60,7 @@ pub(super) fn partition_range(
         FacadeFamily::Finish => matches!(kind, 7. | 10. | 14. | 16.),
         FacadeFamily::ShopSign => kind == 13.,
         FacadeFamily::Metal => kind == 6. || kind == 8. || kind == 15.,
-        FacadeFamily::Stone | FacadeFamily::Shell |FacadeFamily::Shelter|FacadeFamily::RoofClutter|FacadeFamily::OsmBuilding|FacadeFamily::FlatEquipment|FacadeFamily::RoofSurface=> false,
+        FacadeFamily::Stone | FacadeFamily::Shell |FacadeFamily::Shelter|FacadeFamily::RoofClutter|FacadeFamily::OsmBuilding|FacadeFamily::FlatEquipment|FacadeFamily::RoofSurface|FacadeFamily::RoofFitting(_)=> false,
     };
     let n = source.positions().len() / 3;
     ensure!(n <= building_stone::MAX_PRIMARY_VERTICES / 3, "display source triangle cap");

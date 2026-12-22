@@ -14,6 +14,7 @@ pub(crate) fn camera_layout_entries()->[wgpu::BindGroupLayoutEntry;1]{
 pub mod pipeline_builds;
 use crate::pipeline_builds::PipelineBuild as _;
 pub mod render_resolution;
+mod roof_fittings;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod source_capture;
 use anyhow::{Context, Result};
@@ -1715,6 +1716,9 @@ impl Renderer {
                         }
                         if !chunk.visible(camera_matrix) {
                             stats.world_culled += 1;
+                            continue;
+                        }
+                        if matches!(chunk.family, sop_world::facade_route::FacadeFamily::RoofFitting(_)) {
                             continue;
                         }
                         chunk.draw(&mut pass, false);

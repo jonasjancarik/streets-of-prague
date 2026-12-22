@@ -37,6 +37,8 @@ pub enum FacadeFamily {
     RoofSurface,
     /// Unconditional IPR equipment has no coarse wall parent to mask.
     FlatEquipment,
+    /// Instances of one shared roof shape (its number), not triangles of their own.
+    RoofFitting(u8),
 }
 /// Both streams and the FlatLit fallback travel under one tile ticket.
 pub struct FacadeChunk {
