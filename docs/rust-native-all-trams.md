@@ -134,7 +134,7 @@ builds it (shape helpers in `t3_kit.mjs`) and writes `rust/assets/tram-t3-v1.bin
 bank is read. The bank file itself doesn't change, so older builds still take it. Both cars of
 a set share one copy of the vertices.
 
-- Near: 48,580 triangles a car, with glass 342 (before: 12,426 and 286). Far, which is also
+- Near: 48,600 triangles a car, with glass 342 (before: 12,426 and 286). Far, which is also
   what the overhead view shows: 1,984 (before: 2,674).
 - Taken over unchanged: doorways and their folding, the driver, boards, line labels, fleet
   numbers, footprint and the points where it sits on the track. The numbers now stand on both

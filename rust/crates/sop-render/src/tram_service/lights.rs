@@ -100,9 +100,9 @@ mod tests {
         assert_eq!((source.metadata.labels.len(),source.images.len(),MAX_INSTANCES),(37,184,442*32));
         let storage=quote(&source,crate::road_pose::Mode::Storage)?;
         let portable=quote(&source,crate::road_pose::Mode::UintTexture)?;
-        assert_eq!((storage.resident_gpu,portable.resident_gpu),(64_605_580,64_607_628));
+        assert_eq!((storage.resident_gpu,portable.resident_gpu),(65_727_340,65_729_388));
         assert_eq!((storage.recurring_gpu,portable.recurring_gpu),(1_357_824,1_357_824));
-        assert_eq!((storage.upload_gpu,portable.upload_gpu),(63_247_756,63_247_756));
+        assert_eq!((storage.upload_gpu,portable.upload_gpu),(64_369_516,64_369_516));
         assert!(storage.cpu_bytes>=size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()));
         assert_eq!(storage.cpu_bytes,portable.cpu_bytes);
         let layout=pose_layout_entries(crate::road_pose::Mode::UintTexture);

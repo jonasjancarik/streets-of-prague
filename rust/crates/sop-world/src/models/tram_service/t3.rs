@@ -7,10 +7,10 @@ use anyhow::{Context, Result, ensure};
 use std::io::Read;
 
 const PACKED: &[u8] = include_bytes!("../../../../../assets/tram-t3-v1.bin.gz");
-const SHA: &str = "616987e5d809691971fe1752a704bca006976d2d285ab9522caf6496f6dc7717";
+const SHA: &str = "8b6967c56a3caa7cc2e91f8c97e22a52a1807fd0c5c75826019aeb1d28d66e21";
 /// Far model, near body, glass, front, side and rear boards, numbers: vertices of each.
 const PARTS: usize = 7;
-pub const VERTICES: usize = 153540;
+pub const VERTICES: usize = 153600;
 const BYTES: usize = 64 + VERTICES * 60;
 const T3: usize = 1;
 

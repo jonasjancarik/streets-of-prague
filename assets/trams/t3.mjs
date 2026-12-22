@@ -110,6 +110,9 @@ function wall(m, glass, f, sz, a, b, windows) {
     opening(m, glass, f, [cursor, right, 1.66, 2.52], [p + .02, q - .02, 1.685, 2.495], .085, CREAM, { divide: 2.235 });
     cursor = right;
   }
+  if (!windows.length) { // the plain post between an end door and the nose
+    m.style('paint', CREAM); panel(m, f, [a, b], [1.66, 1.95, 2.24, 2.52]); m.style('inside', LINING, .33); panel(m, within(f), [-b, -a], [1.66, 2.1, 2.52], -.052);
+  }
   m.style('paint', CREAM); panel(m, f, [a, b], HEAD);
   ribbon(m, f, [a, b], [[1.553, 0], [1.557, .008], [1.571, .010], [1.577, .006], [1.579, 0]]);
   ribbon(m, f, [a, b], [[.764, 0], [.768, .009], [.786, .010], [.791, 0]]);
@@ -501,6 +504,10 @@ function boards() {
 }
 
 const { body, glass } = near(), compact = far(), b = boards();
+// Hands, shoes and spray leave the door leaves duller than the wall beside them.
+for (const row of body.rows) if (row[13] === MAT.paint && Math.hypot(row[9], row[10], row[11]) > 0) {
+  const t = Math.max(0, Math.min(1, (row[1] - .34) / 1.15)); [.60, .54, .46].forEach((q, k) => { row[6 + k] *= mix(q, .93, t); });
+}
 shade([body]); shade([compact], { cell: .07, rays: 32 });
 // The forehead curves inside one cell of that grid and would darken itself in blots.
 for (const m of [body, compact]) for (const row of m.rows) if (row[13] === MAT.paint && row[1] > 2.55) row[14] = Math.max(row[14], .8);

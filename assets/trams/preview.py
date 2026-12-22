@@ -1,7 +1,7 @@
 """Picture a tram with the game's own tram shader and models, without the game.
 
   uv run --with wgpu --with numpy --with pillow python assets/trams/preview.py OUT.png front,side,roof \
-      [--kind T3] [--old] [--far] [--night] [--open 0.6] [--bank .codex-attachments/cache/tram-services-v2.bin]
+      [--kind T3] [--old] [--far] [--night] [--open 0.6] [--bank .codex-attachments/native-beta-1fc762a18d6a/tram-services-v2.bin]
 
 Views are named below, or --from=x,y,z --at=x,y,z --fov 45 in the tram's own metres
 (x forward, y up, z to the door side). --old shows the model in the shared bank, which is
@@ -26,7 +26,7 @@ a.add_argument("--kind", default="T3"), a.add_argument("--open", type=float, def
 for flag in ("old", "far", "night"):
     a.add_argument("--" + flag, action="store_true")
 a.add_argument("--from", dest="eye"), a.add_argument("--at"), a.add_argument("--fov", type=float, default=45)
-a.add_argument("--bank", default=str(root.parents[2] / ".codex-attachments/cache/tram-services-v2.bin"))
+a.add_argument("--bank", default=str(root.parents[2] / ".codex-attachments/native-beta-1fc762a18d6a/tram-services-v2.bin"))
 a.add_argument("--origin", default="-4150,0,-2500", help="where in the city, for the precision of its coordinates")
 o = a.parse_args()
 while any(json.loads(p.read_text()).get("kind") == "bench" and json.loads(p.read_text()).get("status") == "running" for p in (Path.home() / ".cache/streets-of-prague/running").glob("*.json")):

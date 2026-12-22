@@ -21,10 +21,12 @@ fn transport_face(world:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
 }
 fn transport_glass(c:vec3<f32>)->bool{return dot(c,vec3(.3,.59,.11))<.04&&c.b>c.r*1.2;}
 
-@fragment fn fs_tram(i:TramOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{var n=normalize(tram_turn(i.forward,i.local_n));if !front{n=-n;}let v=normalize(camera.eye.xyz-i.world);var c=i.c;var alpha=1.;let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));var finish=select(0u,u32(round(i.uv.x)),i.surface<2u);let own=finish>0u;if !own&&i.surface<2u&&!transport_glass(i.c){finish=tram_guess(i.c,i.local,i.local_n,i.glow);}let relief=tram_relief(finish,i.local,i.local_n);let bump=tram_bump(i.local,normalize(i.local_n),dpdx(i.local),dpdy(i.local),dpdx(relief),dpdy(relief));let frame_normal=transport_face(i.world,n);if finish>0u{return source_apply_fog(vec4(tram_finished(i,finish,own,normalize(tram_turn(i.forward,bump)),v,fine),1.),i.depth);}let worn=tram_wear(c,i.local,frame_normal,fine,select(.9,.6,i.surface==1u),select(.75,.55,i.surface==1u));if (i.surface==0u||i.surface==1u)&&!transport_glass(i.c){c=worn;}if i.surface==3u||i.surface==6u{let tex=tram_label(i.uv,i.caption,i.surface);return source_apply_fog(tex,i.depth);}if i.surface==4u{let tex=tram_label(i.uv,i.caption,i.surface);if tex.a<.33{discard;}c*=tex.rgb;}if i.surface==5u{c*=vec3(.7304607,.7083758,.6375969);}let illumination=vehicle_light(c,n,i.world,i.surface!=2u&&i.surface!=4u,i.surface<2u);var lit=illumination.diffuse;if i.surface==1u||i.surface==2u{let spec=select(vec3(.0295568,.0331048,.0295568),vec3(.462077,.5647115,.5840784),i.surface==2u);lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,spec,select(27.,110.,i.surface==2u),illumination.direct);}if i.surface==1u{lit+=i.c*(i.glow*lamp_frame.control.y+max(0.,i.glow-1.5)*.12);}if i.surface==0u&&dot(i.c,vec3(.3,.59,.11))<.03&&i.c.b>i.c.r{lit+=tram_mirror(n,v,.6,i.world)*mirror_fresnel(clamp(dot(n,v),0.,1.),.07);lit+=vec3(1.,.88,.7)*.5*lamp_frame.control.y;}if i.surface==2u{let graze=pow(clamp(1.-abs(dot(n,v)),0.,1.),2.);alpha=.23+.43*graze;lit+=car_street_soft(reflect(-v,n),1.,0.)*(.74+1.1*graze);}return source_apply_fog(vec4(lit,alpha),i.depth);}
+@fragment fn fs_tram(i:TramOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{var n=normalize(tram_turn(i.forward,i.local_n));if !front{n=-n;}let v=normalize(camera.eye.xyz-i.world);var c=i.c;var alpha=1.;let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));var finish=select(0u,u32(round(i.uv.x)),i.surface<2u);let own=finish>0u;if !own&&i.surface<2u&&!transport_glass(i.c){finish=tram_guess(i.c,i.local,i.local_n,i.glow);}let relief=tram_relief(finish,i.local,i.local_n);let bump=tram_bump(i.local,normalize(i.local_n),dpdx(i.local),dpdy(i.local),dpdx(relief),dpdy(relief));let frame_normal=transport_face(i.world,n);if finish>0u{return source_apply_fog(vec4(tram_finished(i,finish,own,normalize(tram_turn(i.forward,bump)),v,fine),1.),i.depth);}let worn=tram_wear(c,i.local,frame_normal,fine,select(.9,.6,i.surface==1u),select(.75,.55,i.surface==1u));if (i.surface==0u||i.surface==1u)&&!transport_glass(i.c){c=worn;}if i.surface==3u||i.surface==6u{let tex=tram_label(i.uv,i.caption,i.surface);return source_apply_fog(tex,i.depth);}if i.surface==4u{let tex=tram_label(i.uv,i.caption,i.surface);if tex.a<.33{discard;}c*=tex.rgb;}if i.surface==5u{c*=vec3(.7304607,.7083758,.6375969);}let illumination=vehicle_light(c,n,i.world,i.surface!=2u&&i.surface!=4u,i.surface<2u);var lit=illumination.diffuse;if i.surface==1u||i.surface==2u{let spec=select(vec3(.0295568,.0331048,.0295568),vec3(.462077,.5647115,.5840784),i.surface==2u);lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,spec,select(27.,110.,i.surface==2u),illumination.direct);}if i.surface==1u{lit+=i.c*(i.glow*lamp_frame.control.y+max(0.,i.glow-1.5)*.12);}if i.surface==0u&&dot(i.c,vec3(.3,.59,.11))<.03&&i.c.b>i.c.r{lit+=tram_mirror(n,v,.6,i.world)*mirror_fresnel(clamp(dot(n,v),0.,1.),.07);lit+=vec3(1.,.88,.7)*.5*lamp_frame.control.y;}if i.surface==2u{let graze=pow(clamp(1.-abs(dot(n,v)),0.,1.),2.);let film=tram_film(i.local,fine);alpha=mix(.36,.25,lamp_frame.control.y)+.40*graze+.5*film;lit+=illumination.diffuse/max(c,vec3(.02))*vec3(.36,.34,.30)*film;lit+=car_street_soft(reflect(-v,n),1.,0.)*(.74+1.1*graze);}return source_apply_fog(vec4(lit,alpha),i.depth);}
 
 // A section turns about the vertical, then pitches; its forward axis gives the rest.
 fn tram_turn(x:vec3<f32>,n:vec3<f32>)->vec3<f32>{let z=normalize(vec3(-x.z,0.,x.x));return x*n.x+cross(z,x)*n.y+z*n.z;}
+// Dust on the panes: streaks that ran down, thickest at the foot of the glass.
+fn tram_film(p:vec3<f32>,fine:f32)->f32{let along=p.x+p.z*1.3;let run=tram_noise(vec2(along*21.,p.y*.8));let cloud=tram_noise(vec2(along*1.7,p.y*2.3));return (.05+.09*cloud+.10*smoothstep(.55,.9,run)*fine)*mix(1.,.45,smoothstep(1.7,2.3,p.y));}
 fn tram_mirror(n:vec3<f32>,v:vec3<f32>,soft:f32,at:vec3<f32>)->vec3<f32>{return car_street_soft(reflect(-v,n),1.,soft);}
 
 // ---- The native T3R.P: a substance in uv.x and the sky each vertex sees in uv.y (assets/trams/t3.mjs). ----
@@ -58,7 +60,7 @@ fn tram_bump(p:vec3<f32>,n:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hx:f32,hy:f32)->v
 fn tram_guess(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,glow:f32)->u32{
  let high=max(c.r,max(c.g,c.b));let chroma=(high-min(c.r,min(c.g,c.b)))/max(high,.001);
  if glow>1.{return 10u;}if glow>0.{return 9u;}
- if p.y<.62&&high<.2{return 5u;}
+ if p.y<.62&&high<.2{return select(6u,5u,c.r>c.b*1.4);}
  if chroma>.6&&c.g>c.b*4.&&p.y>3.1{return 7u;}
  if n.y>.85&&p.y>2.9&&chroma<.2&&high<.5{return 2u;}
  if high<.05{return select(6u,1u,p.y>1.&&p.y<3.1);}
@@ -86,8 +88,8 @@ fn tram_skin(kind:u32,c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,open:f32,own
    let streak=under*smoothstep(.52,.88,run*.7+thin*.3)*(1.-roof);
    s.c=mix(s.c,s.c*vec3(.42,.40,.37),streak*.75);
    // Soot settled on the shoulders of the roof, washed clean in places.
-   let settled=smoothstep(.25,.95,n.y)*(.28+.42*smoothstep(.3,.75,mix(broad,mid,.5)));
-   s.c=mix(s.c,vec3(.17,.155,.13),settled);s.gloss=1.-.6*settled-.5*streak;
+   var settled=smoothstep(.25,.95,n.y)*(.28+.42*smoothstep(.3,.75,mix(broad,mid,.5)));
+   settled*=select(.4,1.,own);s.c=mix(s.c,vec3(.17,.155,.13),settled);s.gloss=1.-.6*settled-.5*streak;
    // Dirt keeps to the corners the brushes of the wash don't reach.
    soil=max(soil,(1.-smoothstep(.25,.62,open))*.45*(.5+grain));
   }
@@ -124,7 +126,7 @@ fn tram_skin(kind:u32,c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,open:f32,own
  if kind!=9u&&kind!=10u{
   s.c=mix(s.c,vec3(.115,.060,.031),clamp(thrown*(.25+.65*mid)*select(.35,1.,p.y<.8),0.,.75));soil=max(soil,thrown*.35);
  }
- soil=clamp(soil,0.,.9);s.c=mix(s.c,soil_colour*(.75+.5*grain),soil);s.gloss*=1.-.85*soil;s.shine=mix(s.shine,18.,soil);s.f0=mix(s.f0,vec3(.03),soil);
+ soil=clamp(soil*select(.65,1.,own),0.,.9);s.c=mix(s.c,soil_colour*(.75+.5*grain),soil);s.gloss*=1.-.85*soil;s.shine=mix(s.shine,18.,soil);s.f0=mix(s.f0,vec3(.03),soil);
  return s;
 }
 fn tram_finished(i:TramOutput,kind:u32,own:bool,n0:vec3<f32>,v:vec3<f32>,fine:f32)->vec3<f32>{
