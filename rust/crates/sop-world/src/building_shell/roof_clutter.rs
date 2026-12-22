@@ -60,6 +60,7 @@ pub struct Stats {
     pub walkways: usize,
     pub dishes: usize,
     pub guards: usize,
+    pub gutters: usize,
     /// Instances of the shared shapes, in the last `fitting_chunks` chunks.
     pub fittings: usize,
     pub fitting_chunks: usize,
@@ -535,6 +536,44 @@ pub(super) fn prepare(
                 // Preserve the Source chimney hash by passing it separately below.
                 out.aerial_keyed(mx, y - 0.2, mz, x, z)?;
                 ensure!(out.stats.aerials == before + 1, "roof aerial complete");
+            }
+        }
+    }
+    for f in &list {
+        // Gutters under the eaves, but not where another roof goes on below. One house has
+        // one sheet, picked by the colour of its roof.
+        if f.hi - f.lo < 2.5 || f.top - f.bottom < 1.5 || out.work > 12_000_000 {
+            continue;
+        }
+        let h = f.n[0].hypot(f.n[2]);
+        let house = vertices[f.first * 3].color.map(f64::from);
+        let steps = ((f.hi - f.lo - 0.1).floor() as usize).min(400);
+        let mut from = None;
+        for i in 0..=steps + 1 {
+            let s = f.lo + 0.05 + i as f64;
+            let eave = i <= steps && f.on(vertices, s, f.bottom + 0.05, &mut out)?;
+            match (eave, from) {
+                (true, None) => from = Some(s),
+                (false, Some(a)) => {
+                    from = None;
+                    let b = if i > steps { f.hi } else { s - 1. };
+                    let count = ((b - a) / 6.).ceil();
+                    if b - a < 1.9 {
+                        continue;
+                    }
+                    let half = (b - a) / count * 0.5;
+                    for k in 0..count as usize {
+                        let at = f.at(a + (k as f64 * 2. + 1.) * half, f.bottom);
+                        let (x, z) = (at[0] + f.n[0] / h * 0.3, at[2] + f.n[2] / h * 0.3);
+                        if roof_at(&list, vertices, x, z, at[1], f.n, &mut out)?.is_some() {
+                            continue;
+                        }
+                        let axis = [f.n[2] / h, 0., -f.n[0] / h];
+                        out.fittings.push(Fitting { kind: fittings::GUTTER, at, axis, tint: rgb(0x6d6f70), half: [half, 0.1], roof: fittings::slope(0., h / f.n[1]), seed: hash(house[0] * 97., house[1] * 89., 72.), parts: 0, wear: 0. });
+                        out.stats.gutters += 1;
+                    }
+                }
+                _ => {}
             }
         }
     }

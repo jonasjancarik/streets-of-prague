@@ -14,9 +14,10 @@ pub const BYTES: u64 = BANK.len() as u64;
 const _: () = assert!(BANK.len() == (VERTICES * STRIDE + INDICES * 2).next_multiple_of(4));
 
 /// Metres to where the plain shape takes over, and to where nothing is drawn over the
-/// city model's own block, for chimneys, windows, dormers, dishes, walkways and guards.
+/// city model's own block, for chimneys, windows, dormers, dishes, walkways and guards and
+/// gutters. The overhead view, some 60 m above the roofs, has the plain shapes.
 const REACH: [[f32; 2]; RANGES.len()] =
-    [[110., 600.], [110., 400.], [110., 600.], [70., 250.], [90., 300.], [90., 220.]];
+    [[50., 600.], [50., 400.], [50., 600.], [45., 250.], [50., 300.], [45., 220.], [40., 260.]];
 
 pub struct Shapes {
     vertices: wgpu::Buffer,
@@ -136,7 +137,7 @@ mod tests {
         let bounds = [[0., 0., 0.], [128., 30., 128.]];
         let at = |y| level(0, [64., y, 64., 1.], bounds);
         assert_eq!(at(20.), Some(RANGES[0][0]));
-        assert_eq!(at(100.), Some(RANGES[0][0]));
+        assert_eq!(at(70.), Some(RANGES[0][0]));
         assert_eq!(at(300.), Some(RANGES[0][1]));
         assert_eq!(at(900.), None);
         assert_eq!(level(99, [0.; 4], bounds), None);

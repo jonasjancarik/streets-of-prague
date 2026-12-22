@@ -162,7 +162,7 @@ fn actual_source_shell_keeps_complete_parent_area_and_fine_exclusion_transaction
     );
     assert!(made.stats.roof_clutter.aerials>0&&made.stats.roof_clutter.pots>0&&made.stats.roof_clutter.dormers>0&&made.stats.roof_clutter.slope_chimneys>0);
     assert_eq!(made.roof_chunks.iter().map(|c|c.indices.len()/3).sum::<usize>(),made.stats.roof_clutter.triangles+made.stats.roof_clutter.flat_triangles+made.stats.roof_clutter.fittings);
-    let s=&made.stats.roof_clutter;assert!(s.windows>0&&s.walkways>0&&s.guards>0&&s.dishes>0&&s.fittings<1500,"shared roof shapes {}",serde_json::to_string(s).unwrap());
+    let s=&made.stats.roof_clutter;assert!(s.windows>0&&s.walkways>0&&s.guards>0&&s.gutters>0&&s.dishes>0&&s.fittings<2500,"shared roof shapes {}",serde_json::to_string(s).unwrap());
     eprintln!("2_1 roof clutter {}",serde_json::to_string(s).unwrap());
     assert!(made.stats.preparation_bound<=crate::facade_route::MAX_PREPARATION_BYTES);
     let mesh = source();

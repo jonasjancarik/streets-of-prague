@@ -1,5 +1,5 @@
 """The shared shapes that stand on Prague's roofs: chimneys, roof windows, dormers, dishes,
-sweeps' walkways. One mesh each, near and far, that the shader fits to every size.
+sweeps' walkways, snow guards, gutters. One mesh each, near and far, that the shader fits to every size.
 
   uv run --with numpy python assets/roof-fittings/build.py
 
@@ -397,7 +397,7 @@ def guard(near):
     from the origin; the roof falls to z."""
     m = Mesh((3.0, 0.1), 0.8)
     for y in (0.055, 0.115, 0.175) if near else (0.06, 0.165):
-        m.bar((0, y, 0.0), (0, y, 0.0), 0.008 if near else 0.013, IRON, ((-1, 0, 0), (1, 0, 0))) if False else rail(m, y, 0.008 if near else 0.014)
+        rail(m, y, 0.008 if near else 0.014)
     n = 9 if near else 3
     for k in range(n):
         a = -0.97 + 1.94 * k / (n - 1)
@@ -407,13 +407,52 @@ def guard(near):
     return m
 
 
+def gutter(near):
+    """A half-round sheet gutter hung under the eaves. The origin is the roof's lower edge at
+    its middle; it reaches half.x either way, and the roof falls to z."""
+    m = Mesh((3.0, 0.1), 0.8)
+    R, cy, cz = 0.075, -0.045, 0.055
+    n = 8 if near else 4
+    arc = [math.pi * (1 + k / n) for k in range(n + 1)]
+    spot = lambda t, r: (cy + r * math.sin(t), cz + r * math.cos(t))
+
+    def strip(x0, x1, r, sign, mat, ao):
+        for t0, t1 in zip(arc, arc[1:]):
+            q = [(*x, *spot(t, r)) for t, xs in ((t0, (x0, x1)), (t1, (x1, x0))) for x in xs]
+            pts = [((a, o), (0, y), (0, z)) for a, o, y, z in q]
+            out = lambda t: (0, sign * math.sin(t), sign * math.cos(t))
+            m.poly(pts, mat, out((t0 + t1) / 2), ao, [out(t0), out(t0), out(t1), out(t1)])
+
+    strip(A(-1), A(1), R, 1, SHEET, 0.8)
+    strip(A(-1), A(1), R - 0.003, -1, SHEET, 0.5)
+    # The sheet under the last tiles that leads the water in.
+    m.poly([(A(-1), A(1, 0.012), A(0, -0.10)), (A(1), A(1, 0.012), A(0, -0.10)), (A(1), A(0, -0.012), A(0, 0.03)), (A(-1), A(0, -0.012), A(0, 0.03))], SHEET, (0, 1, 0.4))
+    if near:
+        # The rolled front edge, the stopped ends and a strap every 85 cm.
+        bead(m, cy + 0.002, cz + R, 0.008)
+        for e in (-1, 1):
+            m.poly([(A(e), A(0, y), A(0, z)) for y, z in (spot(t, R) for t in arc)], SHEET, (e, 0, 0), 0.8)
+            m.poly([(A(e, -0.002 * e), A(0, y), A(0, z)) for y, z in (spot(t, R) for t in arc)], SHEET, (-e, 0, 0), 0.6)
+        for k in range(7):
+            a = -0.96 + 1.92 * k / 6
+            strip(A(a, -0.014), A(a, 0.014), R + 0.005, 1, IRON, 0.8)
+    return m
+
+
+def bead(m, y, z, h):
+    for k in range(4):
+        t0, t1 = math.pi / 2 * (k - 0.5), math.pi / 2 * (k + 0.5)
+        p = lambda t: (A(0, y + h * math.sin(t)), A(0, z + h * math.cos(t)))
+        m.poly([(A(-1), *p(t0)), (A(1), *p(t0)), (A(1), *p(t1)), (A(-1), *p(t1))], SHEET, (0, math.sin((t0 + t1) / 2), math.cos((t0 + t1) / 2)))
+
+
 def rail(m, y, h):
     for (y0, z0), (y1, z1), want in (((h, -h), (h, h), (0, 1, 0)), ((h, h), (-h, h), (0, 0, 1)), ((-h, h), (-h, -h), (0, -1, 0)), ((-h, -h), (h, -h), (0, 0, -1))):
         m.poly([(A(-1), A(0, y + y0), A(0, z0)), (A(1), A(0, y + y0), A(0, z0)), (A(1), A(0, y + y1), A(0, z1)), (A(-1), A(0, y + y1), A(0, z1))], IRON, want)
 
 
 def build():
-    kinds = (("CHIMNEY", chimney), ("WINDOW", window), ("DORMER", dormer), ("DISH", dish), ("WALKWAY", walkway), ("GUARD", guard))
+    kinds = (("CHIMNEY", chimney), ("WINDOW", window), ("DORMER", dormer), ("DISH", dish), ("WALKWAY", walkway), ("GUARD", guard), ("GUTTER", gutter))
     v, i, table = [], [], []
     for name, make in kinds:
         row = []
