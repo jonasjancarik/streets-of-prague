@@ -172,7 +172,8 @@ async function look(place, hour, slot, set, again = false) {
       await delay(150);
     }
     s = await step(Number(o.settle));
-    for (const view of o.views.split(',').sort((a) => (a === 'overhead' ? -1 : 1))) {
+    // From above last: the river arrives after the ground, and until then its bed is drawn.
+    for (const view of o.views.split(',').sort((a, b) => (a === 'overhead') - (b === 'overhead'))) {
       await call({ op: 'view', view });
       s = await step(view === 'overhead' ? 90 : 12);
       if (view !== 'overhead') {
