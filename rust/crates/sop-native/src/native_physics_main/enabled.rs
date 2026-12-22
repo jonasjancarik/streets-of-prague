@@ -160,6 +160,28 @@ enum CookPin {
     Fresh { _permit:TemporaryCpu },
     SharedWorker { _permit:Arc<TemporaryCpu> },
 }
+impl CookPin {
+    // At join the immutable shape is already inside the construction
+    // reservation. Transfer its exact overlap to the scene and keep the
+    // source, conversion and remainder paid until publication returns.
+    fn shape_credit(&mut self, cache: &Cache<PreparedTile>, bytes: usize) -> Result<Option<TemporaryCpu>> {
+        let permit = match self {
+            Self::Fresh { _permit } | Self::Retained { _permit } => _permit,
+            Self::SharedWorker { _permit } => {
+                if !cache.owns_temporary_cpu(_permit) { anyhow::bail!("R1 foreign worker credit"); }
+                let Some(exclusive) = Arc::get_mut(_permit) else {
+                    // Preserve a reusable pool loan when the scene can
+                    // already afford its supplement independently.
+                    return Ok(cache.reserve_temporary_cpu(bytes));
+                };
+                exclusive
+            }
+        };
+        let mut credit = cache.reserve_temporary_cpu(0).context("R1 resident shape ledger")?;
+        permit.move_bytes_to(&mut credit, bytes)?;
+        Ok(Some(credit))
+    }
+}
 pub struct Work {
     key: Key,
     source: Arc<sop_world::physics_source::Prepared>,
@@ -1442,6 +1464,15 @@ impl State {
     pub fn demands(&self) -> &[Demand] {
         &self.required
     }
+    // The worker has joined. No new dispatch or unrelated request may
+    // reclaim this credit while publication waits for the same bytes.
+    pub(crate) fn deferred_worker(&self) -> Option<&Arc<TemporaryCpu>> {
+        let done = self.pending.as_ref()?.finished.as_ref()?;
+        match &done._pin {
+            CookPin::SharedWorker { _permit } => Some(_permit),
+            _ => None,
+        }
+    }
     pub fn pending_jobs(&self) -> usize {
         usize::from(self.pending.is_some())
     }
@@ -1725,18 +1756,11 @@ impl State {
         let credit=match result{
             Ok(0)=>None,
             Ok(bytes) => {
-                if let CookPin::Retained { _permit: loan } = &mut done._pin {
-                    // This is the very same immutable shape. Transfer any
-                    // supplement, without a second reservation or a deferred
-                    // reference to the borrowed World. The complete candidate
-                    // remains paid through the normal install checks.
-                    let mut credit = cache.reserve_temporary_cpu(0)
-                        .context("R1 resident recipe credit ledger")?;
-                    loan.move_bytes_to(&mut credit, bytes)?;
-                    Some(credit)
-                } else if let Some(credit) = cache.reserve_temporary_cpu(bytes) {
+                if let Some(credit) = done._pin.shape_credit(cache, bytes)? {
                     Some(credit)
                 } else {
+                    tracing::debug!(target:"sop_native::residency", ticket=?done.key.ticket,
+                        bytes, headroom=cache.cpu_headroom(), "collision shape credit");
                     self.pending.as_mut().unwrap().finished=Some(done);self.ready=false;return Ok(false);
                 }
             }

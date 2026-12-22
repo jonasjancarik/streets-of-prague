@@ -598,6 +598,36 @@ fn full_cache_waits_for_cancelled_scene_credit_without_double_lending(){
 }
 
 #[test]
+fn joined_shape_moves_credit_without_waiting_for_more_ram() {
+    for shared in [false, true] {
+        let (mut state, cache, game, world) = setup();
+        state.refresh_demands(pose(&game, &world)).unwrap();
+        let pool = shared.then(|| Arc::new(cache.reserve_temporary_cpu(
+            sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap()));
+        let mut done = state.plan_with_worker_credit(&cache, 0, pool.as_ref()).unwrap().unwrap().prepare();
+        let bytes = done.result.as_ref().unwrap().stats().shape_reservation_bytes;
+        assert!(bytes > 0);
+        let pressure = cache.reserve_temporary_cpu(cache.cpu_headroom()).unwrap();
+        if let Some(worker) = pool {
+            assert!(done._pin.shape_credit(&cache, bytes).unwrap().is_none());
+            state.pending.as_mut().unwrap().finished = Some(done);
+            assert!(Arc::ptr_eq(state.deferred_worker().unwrap(), &worker));
+            drop(worker);
+            done = state.pending.as_mut().unwrap().finished.take().unwrap();
+        }
+        let credit = done._pin.shape_credit(&cache, bytes).unwrap().unwrap();
+        assert_eq!(credit.bytes(), bytes);
+        assert!(cache.owns_temporary_cpu(&credit));
+        assert_eq!(cache.cpu_headroom(), 0);
+        assert!(state.complete(&cache, done).unwrap());
+        let after = cache.cpu_headroom();
+        drop(credit);
+        assert_eq!(cache.cpu_headroom(), after + bytes);
+        drop(pressure);
+    }
+}
+
+#[test]
 fn sealed_source_recook_uses_existing_worker_credit_when_cache_is_full(){
     let(mut state,cache,game,world)=setup();
     state.refresh_demands(pose(&game,&world)).unwrap();

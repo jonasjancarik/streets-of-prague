@@ -430,6 +430,16 @@ impl SourceWorkerPool {
     pub(crate) fn credit(&self) -> Option<&Arc<TemporaryCpu>> {
         self.idle.as_ref()
     }
+    /// A completed cook can need its own reservation to publish. Drop
+    /// only the pool's handle, never the joining owner's paid credit.
+    #[cfg(feature = "rapier-physics")]
+    pub(super) fn yield_to_finished(&mut self, loan: &Arc<TemporaryCpu>) {
+        if self.idle.as_ref().is_some_and(|p| Arc::ptr_eq(p, loan))
+            && Arc::strong_count(loan) == 2 && Arc::weak_count(loan) == 0
+        {
+            self.idle = None;
+        }
+    }
     pub(crate) fn take(&mut self) -> Option<TemporaryCpu> {
         match Arc::try_unwrap(self.idle.take()?) {
             Ok(permit) => Some(permit),
@@ -559,6 +569,29 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    fn only_a_joined_worker_can_take_over_its_pool_loan() {
+        let cache = Cache::<()>::new(Budget { tiles: 2, jobs: 2, cpu_bytes: 4096, gpu_bytes: 1 }).unwrap();
+        let mut pool = SourceWorkerPool::default();
+        pool.set_phase(true, false, false);
+        pool.give_back(cache.reserve_temporary_cpu(4096).unwrap());
+        let other = Arc::new(cache.reserve_temporary_cpu(0).unwrap());
+        let mut joined = pool.credit().unwrap().clone();
+        pool.yield_to_finished(&other);
+        assert!(pool.lent());
+        let busy = joined.clone();
+        pool.yield_to_finished(&joined);
+        assert!(pool.lent());
+        drop(busy);
+        pool.yield_to_finished(&joined);
+        assert!(pool.credit().is_none());
+        assert_eq!(Arc::get_mut(&mut joined).unwrap().bytes(), 4096);
+        assert_eq!(cache.cpu_headroom(), 0);
+        drop(joined);
+        assert_eq!(cache.cpu_headroom(), 4096);
+    }
+
     #[cfg(feature="rapier-physics")]
     #[test]
     fn direct_cook_requires_a_live_city_job_and_spare_capacity() {
