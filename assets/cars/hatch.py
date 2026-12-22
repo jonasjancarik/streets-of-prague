@@ -53,7 +53,7 @@ HEAD_OUT, HEAD_TOP = 9, 22
 
 NOSE_CUT, TAIL_CUT = 36, 146  # degrees round the arch where the bumpers join
 RIM = S.rim
-BUMPER_FRONT = flow(join(HEAD[HEAD_OUT], L.find([("x", 1.600, .610), ("x", 1.535, .560), ring(AXLES[0], RIM, NOSE_CUT, NOSE_CUT + 1)[0]])), None, .035)
+BUMPER_FRONT = flow(join(HEAD[HEAD_OUT], L.find([("x", 1.580, .632), ("x", 1.533, .586), ring(AXLES[0], RIM, NOSE_CUT, NOSE_CUT + 1)[0]])), None, .035)
 BAND_WING = S.arch_band(AXLES[0], NOSE_CUT + .3, 180, (None, SILL + .002))
 BAND_BUMPER = S.arch_band(AXLES[0], 0, NOSE_CUT - .3, (.228, None))
 BUMPER_REAR = flow(join(TAIL[TAIL_OUT], L.find([("x", -1.640, .735), ("x", -1.630, .670), ("x", -1.628, .600), ring(AXLES[1], RIM, TAIL_CUT, TAIL_CUT + 1)[0]])), None, .035)
@@ -243,7 +243,7 @@ def glasshouse(body, doors, s):
     post = S.lean(POST, 0, top)
     latch = S.lean(LATCH, .215, top, .06)
     frame1 = join(column(lead, 0, top), across(lead, post[-1, 0], top)[1:], post[::-1])
-    frame2 = join(post, across(post[-1, 0], latch[-1, 0], top)[1:], latch[::-1])
+
     # The window band kicks up behind the rear seats, inside a painted door frame.
     band2 = rounded(join(at(POST - .001, .012), at(POST - .001, top - .022), at(-.955, top - .022), at(-1.075, .62), at(-1.150, .300), at(-1.060, .012)), [0, 0, .035, .10, .045, .10])
     band1 = trim(U, frame1, .0)
@@ -260,9 +260,10 @@ def glasshouse(body, doors, s):
     )
     b.panel("Paint", U, trim(U, paint))
     front.panel("BlackGloss", U, trim(U, band1), [panes[0]], lift=-.0015)
-    rear.panel("Paint", U, trim(U, frame2), [dense(band2, .085)])
+    around = join(at(POST, top), across(post[-1, 0], latch[-1, 0], top)[1:], latch[::-1], at(POST, 0), band2[:1], band2[:1:-1], band2[1:2])
+    rear.panel("Paint", U, trim(U, around))
     rear.panel("BlackGloss", U, trim(U, band2, .0015), panes[1:], lift=-.0015)
-    rear.seam(U, dense(band2, .06), .006, .003, "GlassSeal", True)
+    rear.seam(U, dense(band2[1:], .06, False), .006, .003, "GlassSeal")
     b.seam(U, latch)
     b.seam(U, join(across(latch[-1, 0], lead, top), column(lead, 0, top)[::-1]))
     b.seam(U, post)
@@ -274,7 +275,7 @@ def glasshouse(body, doors, s):
         shop.moulding("Trim", U, foot_line, .015, .0045, .001)
     S.screen(b, screen, UA, .040, .885, "Window", .036)
     # Gloss blades stand beside the tailgate glass and carry the roof spoiler's ends.
-    S.screen(b, back - .075, 0, .060, .860, "RearWindow", .040, .07)
+    S.screen(b, back - .075, 0, .036, .860, "RearWindow", .040, .07)
     blade = join((back, 0), column(back, 0, .875), across(back, 0, .875)[1:], (0, .860 * UB), across(0, back - .075, .860), column(back - .075, 0, .860)[::-1])
     b.panel("BlackGloss", U, trim(U, blade, .0015), lift=-.001)
     b.seam(U, column(back, 0, .875))
