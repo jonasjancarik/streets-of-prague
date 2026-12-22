@@ -268,8 +268,19 @@ impl App {
             return Ok(false);
         };
         if !self.physics.ready() {
-            self.physics.discard_wall_debt();
-            return Ok(false);
+            // The first swept query in a retained R2 prefix can install a
+            // cooked neighbour after frame admission. Complete its bench
+            // transaction without waiting for another redraw. Recheck all
+            // support, since that transaction may also change rigid pins.
+            #[cfg(feature = "rapier-physics")]
+            if self.publish_pending_benches() {
+                let stream = self.streaming.as_ref().context("R2 bench support owner absent")?;
+                self.physics.synchronize_anchor(matrix, &stream.cache)?;
+            }
+            if !self.physics.ready() {
+                self.physics.discard_wall_debt();
+                return Ok(false);
+            }
         }
         let (Some(mvp), Some(stream), Some(assets), Some(gpu)) =
             (&self.mvp, &self.streaming, &self.bin_source, &self.gpu)

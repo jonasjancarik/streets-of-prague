@@ -8780,6 +8780,21 @@ impl App {
         if source_error.is_none() { source_error = benches.err(); }
         source_error.map_or(Ok(()),Err)
     }
+    // A just-installed page can complete its collision transaction against
+    // the last checked bin prefix. Funding, owner and camera failures keep
+    // the normal hold and final-camera retry.
+    #[cfg(feature = "rapier-physics")]
+    fn publish_pending_benches(&mut self) -> bool {
+        if !self.options.scripted && self.physics.needs_bench_publication()
+            && !self.fixed_frame_held() && !self.held_start_preview()
+            && let Some(camera) = self.camera
+            && self.gpu.as_ref().is_some_and(|g| g.renderer.furniture_bins_ready())
+        {
+            return self.update_bench_frame(camera, self.render_models(), false).is_ok()
+                && self.physics.ready();
+        }
+        false
+    }
     fn update_bench_frame(&mut self, camera: sop_core::Camera, street: bool, preview: bool) -> Result<()> {
         let (Some(stream), Some(source), Some(gpu)) = (&mut self.streaming, &self.bin_source, &mut self.gpu)
             else { return Ok(()) };
@@ -14354,17 +14369,8 @@ impl ApplicationHandler<Event> for App {
                     // fixed prefix or semantic onDrop can inspect these homes.
                     if let Err(error)=self.parking.follow_published(stream){self.fail(event_loop,format!("parking published Source transfer: {error:#}"));return;}
                 }
-                // A just-installed page can complete its collision transaction
-                // against the last checked bin prefix before clock admission.
-                // Any mismatch keeps the normal hold and final-camera retry.
                 #[cfg(feature = "rapier-physics")]
-                if !self.options.scripted && self.physics.needs_bench_publication()
-                    && !self.fixed_frame_held() && !self.held_start_preview()
-                    && let Some(camera) = self.camera
-                    && self.gpu.as_ref().is_some_and(|g| g.renderer.furniture_bins_ready())
-                {
-                    let _ = self.update_bench_frame(camera, self.render_models(), false);
-                }
+                self.publish_pending_benches();
                 drop(world_phase);
                 let close_phase=stream_phase("stream_close");
                 let close_eye=self.camera.map(|c|self.model_eye(c));
