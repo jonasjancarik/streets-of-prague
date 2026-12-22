@@ -190,6 +190,11 @@ noise = np.frombuffer((root / "rust/crates/sop-render/assets/noise-r8.bin").read
 cloud = np.frombuffer((root / "rust/crates/sop-render/assets/cloud-r8.bin").read_bytes(), "u1").reshape(256, 256, 1).repeat(4, 2)
 TEX = {"shops": texture(grid).create_view(dimension="2d-array"), "shop_art": texture([sheet]).create_view(), "strips": texture([pic(root / "public/reflections.webp")]).create_view(), "plaster": texture([pic(root / "public/street-plaster.webp")], "rgba8unorm").create_view(),
        "source_noise": texture([noise], "rgba8unorm", False).create_view(), "clouds": texture([cloud], "rgba8unorm").create_view()}
+# How much a rough surface mirrors, by roughness across and facing down: Lazarov's fit.
+rough, facing = np.meshgrid((np.arange(64) + .5) / 64, (np.arange(64) + .5) / 64)
+q = [rough * m + c for m, c in ((-1, 1), (-.0275, .0425), (-.572, 1.04), (.022, -.04))]
+a004 = np.minimum(q[0] ** 2, 2 ** (-9.28 * facing)) * q[0] + q[1]
+TEX["dfg"] = texture([(np.clip(np.dstack([-1.04 * a004 + q[2], 1.04 * a004 + q[3], rough * 0, rough * 0 + 1]), 0, 1) * 255 + .5).astype("u1")], "rgba8unorm", False).create_view()
 blank = texture([np.zeros((4, 4, 4), "u1") + 128], "rgba8unorm", False)
 smooth = device.create_sampler(mag_filter="linear", min_filter="linear", mipmap_filter="linear", address_mode_u="repeat", address_mode_v="repeat", max_anisotropy=4)
 clamp = device.create_sampler(mag_filter="linear", min_filter="linear", mipmap_filter="linear", max_anisotropy=4)
