@@ -329,6 +329,14 @@ impl State {
             && !p.cancel.load(Ordering::Acquire) && cache.replacement_current(&p.key.replacement))
             .then(|| p.key.replacement.old())
     }
+    // The old ticket stays resident while this private decode owns one
+    // slot. The other may prepare an unrelated, already resident street.
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn lookahead_peer(&self) -> Option<&Replacement> {
+        let p = self.pending.as_ref()?;
+        (!p.key.scene && !p.scene_expected && p.candidate.is_none()
+            && !p.cancel.load(Ordering::Acquire)).then_some(&p.key.replacement)
+    }
     /// Keep counting a paid replacement through its private upload.
     /// After join use the actual remaining loan only for a bounded tile
     /// with no Scene handoff. A cooked shape can keep its own credit.

@@ -2583,7 +2583,14 @@ impl Streaming {
         // yet. Do not send another speculative cook ahead of that claim.
         // Required cooks above still run even when parking is waiting.
         #[cfg(feature="rapier-physics")]
-        if idle && continuation.is_none() && self.required_gpu.complete
+        let peer = self.upgrades.lookahead_peer().filter(|_| {
+            external == 0 && load_target.is_none() && !self.scatter_pending
+                && self.constructor_source_bounds().is_none() && !self.r1_worker_lent()
+                && self.physics_jobs.is_empty() && self.navigation.pending_metadata_jobs() == 0
+                && !self.required_source_cpu_wait() && self.required_gpu.base_complete
+        });
+        #[cfg(feature="rapier-physics")]
+        if (idle && self.required_gpu.complete || peer.is_some()) && continuation.is_none()
             && self.parking_wire_priority().is_none()
             && self.optional_source_jobs() == 0
             && self.wires.pending_jobs() + self.shades.pending_jobs() + self.tram_rails.pending_jobs()
@@ -2593,7 +2600,7 @@ impl Streaming {
             && let Some(work) = p.plan_lookahead(&self.cache, point,
                 worker_pool::journey_point(point, self.index.tile, radius,
                     (game.driving && !options.car_absent && options.player_air.is_none()
-                        && load_target.is_none()).then_some([game.car.vx, game.car.vy])))
+                        && load_target.is_none()).then_some([game.car.vx, game.car.vy])), peer)
         {
             crate::native_physics_io::start_cook(work,runtime,proxy);
         }

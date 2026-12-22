@@ -339,21 +339,39 @@ impl State {
 
     pub fn plan_lookahead(
         &mut self, cache: &Cache<PreparedTile>, player: [f64; 2], ahead: Option<[f64; 2]>,
+        peer: Option<&sop_world::streaming::Replacement>,
     ) -> Option<Work> {
-        if !self.native_full_city_cache49_selected()
-            || !self.ready()
-            || self.pending.is_some()
-            || self.error.is_some()
-            || !fits(cache, self.recipe_target, 0)
+        if !self.native_full_city_cache49_selected() || !self.ready()
+            || self.pending.is_some() || self.error.is_some()
         {
             return None;
         }
+        // The replacement already paid its full permit. Stay below the
+        // soft goal and keep a complete worker under the hard ceiling.
+        // Never cook its old street or make room by evicting data.
+        let beside = if let Some(key) = peer {
+            if cache.job_limit() < 2 || cache.counts().pending_jobs != 1
+                || !cache.replacement_current(key)
+            {
+                return None;
+            }
+            Some(key.old())
+        } else {
+            None
+        };
+        let room = |bytes| if beside.is_some() {
+            let limit = self.recipe_target.min(cache.cpu_limit().saturating_sub(WORKER_BYTES));
+            fits_after_return(cache, limit, bytes, 0)
+        } else {
+            fits(cache, self.recipe_target, bytes)
+        };
+        if !room(0) { return None; }
         let scene = self.scene.as_ref()?;
         let full = self.reusable.iter().all(Option::is_some);
         let (_, ticket, tile, source, slot, near) = cache
             .residents()
             .filter_map(|r| {
-                if !r.gpu_requested()
+                if !r.gpu_requested() || beside == Some(r.ticket)
                     || self.required.iter().any(|d| d.tile == r.ticket.tile)
                     || self.reusable.iter().flatten().any(|v| v.ticket == r.ticket)
                 {
@@ -379,7 +397,7 @@ impl State {
             self.distant_spare(cache, player, tile.world.index.tile)?;
         }
         let CookQuote { source_bytes, conversion_bytes, limits, bytes } = self.cook_worker_quote(tile, source).ok()?;
-        if !fits(cache, self.recipe_target, bytes) {
+        if !room(bytes) {
             return None;
         }
         let pin = cache.reserve_temporary_cpu(bytes)?;
@@ -392,7 +410,7 @@ impl State {
             sequence: self.sequence,
             ticket,
         };
-        tracing::debug!(target:"sop_native::residency", ?ticket, bytes, ?player, headroom=cache.cpu_headroom(), "collision lookahead");
+        tracing::debug!(target:"sop_native::residency", ?ticket, bytes, ?player, ?beside, headroom=cache.cpu_headroom(), "collision lookahead");
         self.warm_attempts[slot] = ticket.generation;
         if near {
             self.warm_near |= 1 << slot;

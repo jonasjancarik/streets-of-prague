@@ -1283,7 +1283,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let before = cache.counts().cpu_bytes;
     let player = [game.car.x, game.car.y];
     state.trim_recipes(&cache, before, player, None, true, 0);
-    assert!(state.plan_lookahead(&cache, player, None).is_none());
+    assert!(state.plan_lookahead(&cache, player, None, None).is_none());
     // Test an actual upgrade from the historical 768 MiB budget. The
     // worker must fit *beside* the full mandatory lane and R2 reservation.
     for r in cache.residents().filter(|r| r.ticket.tile != HOME) {
@@ -1313,12 +1313,29 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
         gpu_requested: show || tile != older.tile,
     });
     assert!(cache.reconcile(interest(false)).unwrap().is_empty());
-    let idle = state.plan_lookahead(&cache, player, None).expect("spare worker and complete native source");
+    // A second running job or stale receipt cannot open the lane.
+    let peer = cache.begin_replacement(older, 0).unwrap();
+    let occupied = cache.claim_preparation(TileId(1, 0), 0).unwrap();
+    assert!(state.plan_lookahead(&cache, player, None, Some(&peer)).is_none());
+    assert!(cache.finish_preparation(&occupied));
+    assert!(cache.cancel_replacement(&peer));
+    assert!(state.plan_lookahead(&cache, player, None, Some(&peer)).is_none());
+    let peer = cache.begin_replacement(older, 0).unwrap();
+    let loan = cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap();
+    state.recipe_target = cache.counts().cpu_bytes;
+    assert!(state.plan_lookahead(&cache, player, None, Some(&peer)).is_none());
+    state.recipe_target += sop_world::tile_job::physics_budget::WORKER_BYTES;
+    let idle = state.plan_lookahead(&cache, player, None, Some(&peer))
+        .expect("spare worker and complete native source beside replacement");
+    assert_ne!(idle.key.ticket, older);
+    assert!(cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES);
+    assert!(cache.cancel_replacement(&peer));
+    drop(loan);
     assert!(idle.key.ticket.generation > older.generation);
     assert!(state.cooking_ahead());
     assert!(cache.counts().cpu_bytes > before);
     assert!(!state.needs_cpu_preparation(&cache));
-    assert!(state.plan_lookahead(&cache, player, None).is_none());
+    assert!(state.plan_lookahead(&cache, player, None, None).is_none());
     let cancelled = idle.key.ticket;
     state.trim_recipes(&cache, cache.cpu_limit(), player, None, false, 0);
     assert!(idle.cancel.load(Ordering::Acquire));
@@ -1327,7 +1344,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert_eq!(state.warmed, 0);
     assert!(cache.reconcile(interest(true)).unwrap().is_empty());
     state.trim_recipes(&cache, cache.cpu_limit(), player, None, true, 0);
-    let idle = state.plan_lookahead(&cache, player, None).unwrap();
+    let idle = state.plan_lookahead(&cache, player, None, None).unwrap();
     let ticket = idle.key.ticket;
     assert_ne!(ticket, cancelled);
     assert_eq!(ticket, older);
@@ -1377,7 +1394,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(cache.counts().cpu_bytes < charged && cache.counts().cpu_bytes > before);
     assert!(!state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
     assert!(!state.demands().iter().any(|d| d.tile == ticket.tile));
-    assert!(state.plan_lookahead(&cache, player, None).is_none());
+    assert!(state.plan_lookahead(&cache, player, None, None).is_none());
     // A held Source worker has its own ledger entry even between the
     // request and dispatch, when pending_jobs is zero. Count its actual
     // partial loan once in the target. New work still needs a fresh allowance.
@@ -1388,7 +1405,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     state.trim_recipes(&cache, steady + full, player, None, false, 0);
     assert_eq!(cache.counts().cpu_bytes, steady + full / 2);
     assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
-    assert!(state.plan_lookahead(&cache, player, None).is_none());
+    assert!(state.plan_lookahead(&cache, player, None, None).is_none());
     drop(shared);
     // Two city jobs have consumed both slots, leaving the charged
     // recipe below target but no spare soft allowance for a third.
@@ -1400,7 +1417,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
     assert!(!state.release_optional_recipes(&cache, player, paid + 1));
     assert_eq!(cache.counts().cpu_bytes, paid);
-    assert!(state.plan_lookahead(&cache, player, None).is_none());
+    assert!(state.plan_lookahead(&cache, player, None, None).is_none());
     assert!(cache.finish_preparation(&a));
     state.trim_recipes(&cache, paid + 1, player, None, false, 0);
     assert_eq!(cache.counts().cpu_bytes, paid);
@@ -1448,7 +1465,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     // then acknowledge its cancellation and recheck all support.
     state.retire_unused().unwrap();
     state.synchronize(&cache).unwrap();
-    let other_job = state.plan_lookahead(&cache, player, None).unwrap();
+    let other_job = state.plan_lookahead(&cache, player, None, None).unwrap();
     assert_eq!(other_job.key.ticket, cancelled);
     state.add_demand(ticket.tile).unwrap();
     state.support_unready = true;
