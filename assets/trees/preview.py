@@ -6,7 +6,8 @@
 
 Real sun and sky of a June day at 13 h, with a sun shadow map; the street, the wall and the tonemap are
 approximations. --street uses the near models as on foot; without it, the overhead ones.
---time prints the pass's median GPU time and its triangles.
+--time prints the pass's median GPU time and its triangles. --forest fills the picture
+with crowns. --reach measures, on 60 trees seen straight from above, how far the leaves come.
 """
 import argparse, gzip, json, math, re, struct
 from pathlib import Path
@@ -19,7 +20,7 @@ a = argparse.ArgumentParser()
 a.add_argument("out"), a.add_argument("--from", dest="eye", default="0,95,40"), a.add_argument("--at", default="0,3,0")
 a.add_argument("--fov", type=float, default=45), a.add_argument("--street", action="store_true"), a.add_argument("--far", action="store_true")
 a.add_argument("--species", type=int, default=-1), a.add_argument("--bare", type=float, default=0), a.add_argument("--turn", type=float, default=0)
-a.add_argument("--before"), a.add_argument("--time", action="store_true"), a.add_argument("--wood", type=float, default=1), a.add_argument("--size", default="1600x1000")
+a.add_argument("--forest", action="store_true"), a.add_argument("--reach", action="store_true"), a.add_argument("--before"), a.add_argument("--time", action="store_true"), a.add_argument("--wood", type=float, default=1), a.add_argument("--size", default="1600x1000")
 o = a.parse_args()
 src = root / "rust/crates/sop-render/src"
 read = lambda p: Path(p).read_text(encoding="utf8").replace("\r\n", "\n")
@@ -100,6 +101,16 @@ for side in (-1, 1):
         year = r.random() * .98 + 4 * round(h / (radius * deep) * 128)
         species = o.species if o.species >= 0 else (0 if side < 0 else 1 + k // 3)
         rows.append((int(radius >= 5), [*m, *colour, year, *r.uniform(.82, 1.12, 8)], species))
+if o.forest or o.reach:
+    made, rows = rows, []
+    for k in range(17 * 12 if o.forest else 60):
+        q = made[k % len(made)] if o.forest else (k % 2, *made[k % len(made)][1:])
+        v = list(q[1])
+        across, gap = (17, 7.6) if o.forest else (10, 16.)
+        t, size = r.uniform(0, np.pi), r.uniform(3.4, 6.2) if o.forest else 5.
+        v[:16] = [math.cos(t) * size, 0, -math.sin(t) * size, 0, 0, size * 1.1, 0, 0, math.sin(t) * size, 0, math.cos(t) * size, 0, BASE[0] + (k % across - (across - 1) / 2) * gap, 9., BASE[2] + (k // across - (12 if o.forest else 6) / 2 + .5) * gap, 1]
+        if o.reach: v[20:] = [1.] * 8
+        rows.append((q[0], v, q[2]))
 packs, draws, triangles = [], [], 0
 for kind in ((4, 5) if o.street and not o.far else (0, 1) if o.street else (0, 1, 6, 7)):
     mine = [q for q in rows if q[0] == kind % 2]
@@ -110,7 +121,7 @@ for kind in ((4, 5) if o.street and not o.far else (0, 1) if o.street else (0, 1
     triangles += c // 3 * len(mine)
     packs += [np.array(q[1], "<f4").tobytes() + struct.pack("<4I", kind, q[2], 0, 0) for q in mine]
 
-W, H = map(int, o.size.split("x"))
+W, H = (1600, 960) if o.reach else map(int, o.size.split("x"))
 vec = lambda s: np.array([float(k) for k in s.split(",")])
 def look(eye, at, up=(0, 1, 0)):
     f = (at - eye) / np.linalg.norm(at - eye)
@@ -118,7 +129,8 @@ def look(eye, at, up=(0, 1, 0)):
     u = np.cross(s, f)
     return np.array([[*s, -s @ eye], [*u, -u @ eye], [*-f, f @ eye], [0, 0, 0, 1]])
 eye = BASE + vec(o.eye)
-near, far, t = .1, 2000., 1 / math.tan(math.radians(o.fov) / 2)
+if o.reach: eye, o.at, o.fov = BASE + [0, 3009., .01], "0,9,0", 2 * math.degrees(math.atan(48 / 3000))
+near, far, t = 100. if o.reach else .1, 5000., 1 / math.tan(math.radians(o.fov) / 2)
 proj = np.array([[t * H / W, 0, 0, 0], [0, t, 0, 0], [0, 0, far / (near - far), near * far / (near - far)], [0, 0, -1, 0]])
 camera = np.array([*(proj @ look(eye, BASE + vec(o.at))).T.ravel(), *eye, 1], "<f4")
 sun = np.array([.45, .72, .53]); sun /= np.linalg.norm(sun)
@@ -199,7 +211,7 @@ def render(q=None):
         depth_stencil_attachment={"view": depth.create_view(), "depth_clear_value": 1, "depth_load_op": "clear", "depth_store_op": "store"}, **stamp)
     p.set_bind_group(0, eyes)
     for k, g in bound.items(): p.set_bind_group(k, g)
-    p.set_pipeline(floor); p.draw(12)
+    if not o.reach: p.set_pipeline(floor); p.draw(12)
     p.set_pipeline(trees); crowns(p)
     p.end()
     return e
@@ -219,6 +231,21 @@ if o.time:
 device.queue.submit([render().finish()])
 raw = np.frombuffer(device.queue.read_texture({"texture": flat}, {"bytes_per_row": W * 8}, (W, H, 1)), "<f2").reshape(H, W, 4)[..., :3].astype("f4")
 print(int((~np.isfinite(raw).all(-1)).sum()), "invalid pixels")
+if o.reach:
+    # The camera is far up, so that a pixel is the same length everywhere: 160 x 96 m.
+    shade = np.abs(raw - np.array([.42, .58, .85])).sum(-1) > .02
+    k = W / 160.
+    yy, xx = np.mgrid[:H, :W]
+    out = []
+    for q in rows:
+        cx, cy = W / 2 + (q[1][12] - BASE[0]) * k, H / 2 + (q[1][14] - BASE[2]) * k
+        d = np.hypot(xx - cx, yy - cy) / k / 5.
+        mine = shade & (d < 1.6)
+        ang = np.arctan2(yy - cy, xx - cx)
+        far = [d[mine & (np.abs((ang - a + np.pi) % (2 * np.pi) - np.pi) < .13)].max(initial=0) for a in np.arange(24) * np.pi / 12]
+        out.append((np.mean(far), np.max(far), math.sqrt(mine.sum() / math.pi) / k / 5.))
+    out = np.array(out)
+    for kind in (0, 1): print("kind", kind, "mean reach %.3f, furthest %.3f (worst tree %.3f), radius of equal area %.3f" % (*out[kind::2].mean(0)[:2], out[kind::2, 1].max(), out[kind::2, 2].mean()))
 x = np.nan_to_num(raw) * .842
 x = np.clip((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0, 1)
 Image.fromarray((255 * np.where(x <= .0031308, x * 12.92, 1.055 * x ** (1 / 2.4) - .055)).astype("u1")).save(o.out)
