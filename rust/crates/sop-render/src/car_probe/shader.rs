@@ -62,6 +62,13 @@ pub(crate) fn installed<'a>(source: Cow<'a, str>) -> Result<Cow<'a, str>> {
         push(end, end, ",i.world")?;
         calls += 1;
     }
+    // The painted parts of a tram mirror the street through one softer lookup.
+    const COACH: &str = "car_street_soft(reflect(-v,n),1.,soft)";
+    if let Some(at) = source.find(COACH) {
+        ensure!(source.matches(COACH).count() == 1, "tram paint probe consumer");
+        let end = at + COACH.len() - 1;
+        push(end, end, ",at")?;
+    }
     ensure!(
         calls > 0,
         "Source car probe has no actual material consumer"

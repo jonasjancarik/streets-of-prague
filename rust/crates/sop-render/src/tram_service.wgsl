@@ -2,8 +2,8 @@ struct TramPose{model:mat4x4<f32>,control:vec4<f32>,text:vec4<f32>};
 @group(1) @binding(0) var<storage,read> tram_poses:array<TramPose>;
 @group(1) @binding(1) var tram_labels:texture_2d_array<f32>;
 @group(1) @binding(2) var tram_sampler:sampler;
-struct TramOutput{@builtin(position)clip:vec4<f32>,@location(0)n:vec3<f32>,@location(1)c:vec3<f32>,@location(2)world:vec3<f32>,@location(3)depth:f32,@location(4)uv:vec2<f32>,@location(5)glow:f32,@location(6)@interpolate(flat)surface:u32,@location(7)@interpolate(flat)caption:u32,@location(8)local:vec3<f32>,@location(9)local_n:vec3<f32>};
-@vertex fn vs_tram(@location(0)p:vec3<f32>,@location(1)n:vec3<f32>,@location(2)c:vec3<f32>,@location(3)opening:vec3<f32>,@location(4)glow:f32,@location(5)uv0:vec2<f32>,@builtin(instance_index)i:u32)->TramOutput{let pose=tram_poses[i];let world=pose.model*vec4(p+opening*pose.control.x,1.);var o:TramOutput;o.clip=camera.view_projection*world;o.world=world.xyz;o.n=(pose.model*vec4(n,0.)).xyz;o.c=c;o.depth=o.clip.w;o.glow=glow;o.surface=u32(pose.control.y);o.caption=u32(pose.control.z);o.uv=uv0;o.local=p;o.local_n=n;if o.surface==4u{let num=u32(pose.text.x);let slot=u32(glow);var digit=0u;if slot==0u{digit=num/1000u;}else if slot==1u{digit=(num/100u)%10u;}else if slot==2u{digit=(num/10u)%10u;}else{digit=num%10u;}o.uv.x=(f32(digit)+uv0.x)/10.;}return o;}
+struct TramOutput{@builtin(position)clip:vec4<f32>,@location(0)@interpolate(flat)forward:vec3<f32>,@location(1)c:vec3<f32>,@location(2)world:vec3<f32>,@location(3)depth:f32,@location(4)uv:vec2<f32>,@location(5)glow:f32,@location(6)@interpolate(flat)surface:u32,@location(7)@interpolate(flat)caption:u32,@location(8)local:vec3<f32>,@location(9)local_n:vec3<f32>};
+@vertex fn vs_tram(@location(0)p:vec3<f32>,@location(1)n:vec3<f32>,@location(2)c:vec3<f32>,@location(3)opening:vec3<f32>,@location(4)glow:f32,@location(5)uv0:vec2<f32>,@builtin(instance_index)i:u32)->TramOutput{let pose=tram_poses[i];let world=pose.model*vec4(p+opening*pose.control.x,1.);var o:TramOutput;o.clip=camera.view_projection*world;o.world=world.xyz;o.forward=pose.model[0].xyz;o.c=c;o.depth=o.clip.w;o.glow=glow;o.surface=u32(pose.control.y);o.caption=u32(pose.control.z);o.uv=uv0;o.local=p;o.local_n=n;if o.surface==4u{let num=u32(pose.text.x);let slot=u32(glow);var digit=0u;if slot==0u{digit=num/1000u;}else if slot==1u{digit=(num/100u)%10u;}else if slot==2u{digit=(num/10u)%10u;}else{digit=num%10u;}o.uv.x=(f32(digit)+uv0.x)/10.;}return o;}
 fn tram_label(uv:vec2<f32>,layer:u32,surface:u32)->vec4<f32>{var size=vec2(448.,72.);if surface==4u{size=vec2(400.,64.);}if surface==6u{size=vec2(128.,64.);}let coord=(vec2(uv.x,1.-uv.y)*(size-1.)+.5)/vec2(448.,72.);return textureSample(tram_labels,tram_sampler,coord,i32(layer));}
 // wear.ts VEHICLE_WEAR, with tramStreet's lower foot/grime on fitted enamel.
 fn tram_hash(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
@@ -21,4 +21,115 @@ fn transport_face(world:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
 }
 fn transport_glass(c:vec3<f32>)->bool{return dot(c,vec3(.3,.59,.11))<.04&&c.b>c.r*1.2;}
 
-@fragment fn fs_tram(i:TramOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{var n=normalize(i.n);if !front{n=-n;}let v=normalize(camera.eye.xyz-i.world);var c=i.c;var alpha=1.;let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));let frame_normal=transport_face(i.world,n);let worn=tram_wear(c,i.local,frame_normal,fine,select(.9,.6,i.surface==1u),select(.75,.55,i.surface==1u));if (i.surface==0u||i.surface==1u)&&!transport_glass(i.c){c=worn;}if i.surface==3u||i.surface==6u{let tex=tram_label(i.uv,i.caption,i.surface);return source_apply_fog(tex,i.depth);}if i.surface==4u{let tex=tram_label(i.uv,i.caption,i.surface);if tex.a<.33{discard;}c*=tex.rgb;}if i.surface==5u{c*=vec3(.7304607,.7083758,.6375969);}let illumination=vehicle_light(c,n,i.world,i.surface!=2u&&i.surface!=4u,i.surface<2u);var lit=illumination.diffuse;if i.surface==1u||i.surface==2u{let spec=select(vec3(.0295568,.0331048,.0295568),vec3(.462077,.5647115,.5840784),i.surface==2u);lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,spec,select(27.,110.,i.surface==2u),illumination.direct);}if i.surface==1u{lit+=i.c*(i.glow*lamp_frame.control.y+max(0.,i.glow-1.5)*.12);}if i.surface==0u&&dot(i.c,vec3(.3,.59,.11))<.03&&i.c.b>i.c.r{lit+=vec3(1.,.88,.7)*.5*lamp_frame.control.y;}if i.surface==2u{let graze=pow(clamp(1.-abs(dot(n,v)),0.,1.),2.);alpha=.23+.43*graze;lit+=car_street_soft(reflect(-v,n),1.,0.)*(.74+1.1*graze);}return source_apply_fog(vec4(lit,alpha),i.depth);}
+@fragment fn fs_tram(i:TramOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{var n=normalize(tram_turn(i.forward,i.local_n));if !front{n=-n;}let v=normalize(camera.eye.xyz-i.world);var c=i.c;var alpha=1.;let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));let finish=select(0u,u32(round(i.uv.x)),i.surface<2u);let relief=tram_relief(finish,i.local,i.local_n);let bump=tram_bump(i.local,normalize(i.local_n),dpdx(i.local),dpdy(i.local),dpdx(relief),dpdy(relief));let frame_normal=transport_face(i.world,n);if finish>0u{return source_apply_fog(vec4(tram_finished(i,finish,normalize(tram_turn(i.forward,bump)),v,fine),1.),i.depth);}let worn=tram_wear(c,i.local,frame_normal,fine,select(.9,.6,i.surface==1u),select(.75,.55,i.surface==1u));if (i.surface==0u||i.surface==1u)&&!transport_glass(i.c){c=worn;}if i.surface==3u||i.surface==6u{let tex=tram_label(i.uv,i.caption,i.surface);return source_apply_fog(tex,i.depth);}if i.surface==4u{let tex=tram_label(i.uv,i.caption,i.surface);if tex.a<.33{discard;}c*=tex.rgb;}if i.surface==5u{c*=vec3(.7304607,.7083758,.6375969);}let illumination=vehicle_light(c,n,i.world,i.surface!=2u&&i.surface!=4u,i.surface<2u);var lit=illumination.diffuse;if i.surface==1u||i.surface==2u{let spec=select(vec3(.0295568,.0331048,.0295568),vec3(.462077,.5647115,.5840784),i.surface==2u);lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,spec,select(27.,110.,i.surface==2u),illumination.direct);}if i.surface==1u{lit+=i.c*(i.glow*lamp_frame.control.y+max(0.,i.glow-1.5)*.12);}if i.surface==0u&&dot(i.c,vec3(.3,.59,.11))<.03&&i.c.b>i.c.r{lit+=tram_mirror(n,v,.6,i.world)*mirror_fresnel(clamp(dot(n,v),0.,1.),.07);lit+=vec3(1.,.88,.7)*.5*lamp_frame.control.y;}if i.surface==2u{let graze=pow(clamp(1.-abs(dot(n,v)),0.,1.),2.);alpha=.23+.43*graze;lit+=car_street_soft(reflect(-v,n),1.,0.)*(.74+1.1*graze);}return source_apply_fog(vec4(lit,alpha),i.depth);}
+
+// A section turns about the vertical, then pitches; its forward axis gives the rest.
+fn tram_turn(x:vec3<f32>,n:vec3<f32>)->vec3<f32>{let z=normalize(vec3(-x.z,0.,x.x));return x*n.x+cross(z,x)*n.y+z*n.z;}
+fn tram_mirror(n:vec3<f32>,v:vec3<f32>,soft:f32,at:vec3<f32>)->vec3<f32>{return car_street_soft(reflect(-v,n),1.,soft);}
+
+// ---- The native T3R.P: a substance in uv.x and the sky each vertex sees in uv.y (assets/trams/t3.mjs). ----
+// Height off the surface in metres. It is laid out in the car's own metres, so it holds
+// still far from the map's origin.
+fn tram_flat(p:vec3<f32>,n:vec3<f32>)->vec2<f32>{return select(vec2(p.x*.83+p.z*1.07,p.y),p.xz,abs(n.y)>.72);}
+fn tram_relief(kind:u32,p:vec3<f32>,n:vec3<f32>)->f32{
+ let q=tram_flat(p,n);
+ switch kind{
+  // Pressed panels are never quite flat, and brushed enamel has a fine orange peel.
+  case 1u{return tram_noise(q*vec2(1.9,2.6)+11.)*.0021+tram_noise(q*5.3+3.)*.00035+tram_noise(q*190.)*.000022;}
+  // Rubbery roof paint, rolled on thick, over sheets welded every 1.45 m.
+  case 2u{let weld=abs(fract(p.x/1.45+.31)-.5)*1.45;return tram_noise(q*150.)*.00033+tram_noise(q*31.)*.0004+tram_noise(q*2.3)*.0025+.0022*(1.-smoothstep(.004,.013,weld));}
+  case 3u{return tram_noise(q*320.)*.00007+tram_noise(q*24.)*.0003;}
+  case 4u{return tram_noise(q*vec2(40.,600.))*.00003;}
+  case 5u{return tram_noise(q*85.)*.0009+tram_noise(q*230.)*.0004;}
+  case 6u,7u{return tram_noise(q*210.)*.00004+tram_noise(q*16.)*.0003;}
+  case 9u{return tram_noise(q*260.)*.00006;}
+  case 12u{return tram_noise(q*vec2(500.,60.))*.00006;}
+  default{return 0.;}
+ }
+}
+fn tram_bump(p:vec3<f32>,n:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hx:f32,hy:f32)->vec3<f32>{
+ let a=cross(dy,n);let b=cross(n,dx);let area=dot(dx,a);
+ // Past one pixel of a grain the slope is only noise: let it go.
+ let near=1.-smoothstep(.006,.03,length(dx)+length(dy));
+ let slope=(hx*a+hy*b)*sign(area)/max(abs(area),1e-12);
+ let steep=length(slope);return normalize(n-slope*(min(steep,.35)/max(steep,1e-6))*mix(.25,1.,near));
+}
+struct TramSkin{c:vec3<f32>,f0:vec3<f32>,shine:f32,soft:f32,gloss:f32};
+fn tram_skin(kind:u32,c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,open:f32)->TramSkin{
+ let q=tram_flat(p,n);let broad=tram_noise(q*1.3+4.1);let mid=tram_noise(q*5.1+9.7);let grain=mix(.5,tram_noise(q*47.),fine);
+ var s=TramSkin(c0,vec3(.045),260.,1.6,1.);
+ var soil=0.;var soil_colour=vec3(.150,.122,.088);
+ // Where wheels and blocks throw rust: both bogies, strongest at the lip.
+ let bogie=min(abs(p.x-3.4),abs(p.x+3.4));let thrown=exp(-bogie*bogie*.45)*(1.-smoothstep(.35,1.15,p.y+(broad-.5)*.5));
+ let roof=smoothstep(.55,.9,n.y);
+ switch kind{
+  case 1u{
+   // Old enamel: bleached a little where the sun stands on it, unevenly polished.
+   let luma=dot(c0,vec3(.3,.59,.11));s.c=mix(c0,vec3(luma)*vec3(1.04,1.,.95),.05+.07*broad*smoothstep(.0,.5,n.y+.35))*(.93+.14*mix(broad,mid,.4));
+   s.shine=mix(420.,120.,mid);s.soft=1.1+1.3*mid;
+   // Spray off the road: heavy on the skirt, thinning out by the belt.
+   let edge=(tram_noise(vec2(q.x*2.7,1.7))-.5)*.34+(tram_noise(vec2(q.x*13.,p.y*3.))-.5)*.12;
+   soil=(1.-smoothstep(.36,1.22,p.y-edge))*(.42+.38*mid)*(1.-roof);
+   // Rain brings the roof's black down in runs from the gutter and under the sills.
+   let run=tram_noise(vec2(q.x*17.,p.y*.55+q.x*.4));let thin=tram_noise(vec2(q.x*61.,p.y*.9));
+   let under=smoothstep(1.9,2.72,p.y)*(1.-smoothstep(2.72,2.75,p.y))*.75+smoothstep(1.02,1.60,p.y)*(1.-smoothstep(1.60,1.64,p.y))*.5;
+   let streak=under*smoothstep(.52,.88,run*.7+thin*.3)*(1.-roof);
+   s.c=mix(s.c,s.c*vec3(.42,.40,.37),streak*.75);
+   // Soot settled on the shoulders of the roof, washed clean in places.
+   let settled=smoothstep(.25,.95,n.y)*(.28+.42*smoothstep(.3,.75,mix(broad,mid,.5)));
+   s.c=mix(s.c,vec3(.17,.155,.13),settled);s.gloss=1.-.6*settled-.5*streak;
+   // Dirt keeps to the corners the brushes of the wash don't reach.
+   soil=max(soil,(1.-smoothstep(.25,.62,open))*.45*(.5+grain));
+  }
+  case 2u{
+   s.c=c0*(.72+.5*mix(broad,mid,.45))*(.9+.2*grain);s.f0=vec3(.035);s.shine=34.;s.soft=3.6;s.gloss=.55;
+   // Tide marks where water stood, and pale dust left behind it.
+   let pool=mix(broad,mid,.35);let ring=1.-smoothstep(.0,.035,abs(pool-.56));
+   s.c=mix(s.c,vec3(.23,.215,.19),.34*smoothstep(.5,.78,pool)+.16*ring);
+   // Carbon and copper off the strips, blown back along the roof from the pantograph.
+   let back=p.x-3.15;let trail=select(exp(-back*back*2.2),exp(back*.52),back<0.)*exp(-p.z*p.z*4.5);
+   let blown=tram_noise(vec2(p.x*1.1,p.z*15.))*.6+tram_noise(vec2(p.x*3.7,p.z*41.))*.4;
+   s.c=mix(s.c,vec3(.018,.0175,.0175),clamp(trail*(.35+.85*blown),0.,.85));s.gloss*=1.-.7*trail;
+   // Boot-worn paint, down to grey primer in flecks.
+   let worn=smoothstep(.80,.88,mix(mid,tram_noise(q*23.),.55))*fine;s.c=mix(s.c,vec3(.30,.30,.29),worn*.55);
+  }
+  case 3u{s.c=mix(c0,vec3(.085,.080,.072),.25+.35*mid);s.f0=vec3(.035);s.shine=24.;s.soft=3.8;s.gloss=.5;soil=.45*(1.-smoothstep(.4,1.0,p.y));}
+  case 4u{s.c=c0*(.55+.35*grain);s.f0=c0*.75;s.shine=95.;s.soft=2.6;let rust=smoothstep(.60,.80,mix(mid,grain,.35))*.5;s.c=mix(s.c,vec3(.13,.055,.022),rust);s.gloss=1.-rust;}
+  case 5u{
+   let rust=smoothstep(.28,.72,mix(mid,grain,.45));s.c=mix(c0*.8,vec3(.125,.058,.026),rust*.75)*(.7+.6*broad);
+   s.f0=vec3(.05);s.shine=16.;s.soft=4.;s.gloss=.35;soil=.35+.3*mid;soil_colour=vec3(.105,.070,.044);
+  }
+  case 6u{s.c=c0*(.86+.28*mid);s.shine=46.;s.soft=3.;s.gloss=.7;soil=max(.4*(1.-smoothstep(.35,.95,p.y)),.38*roof*(.4+.6*broad));soil_colour=mix(vec3(.150,.122,.088),vec3(.20,.185,.16),roof);}
+  case 7u{
+   // Pantograph yellow, chipped to primer and greasy round the joints.
+   let chip=smoothstep(.80,.86,mix(grain,mid,.45));s.c=mix(c0*(.80+.30*mid),vec3(.12,.075,.045),chip*.8);s.shine=70.;s.soft=2.6;s.gloss=.8;
+   s.c=mix(s.c,vec3(.05,.043,.035),.35*smoothstep(.45,.85,broad)+.35*roof);
+  }
+  case 8u{s.c=c0*.35;s.f0=c0*.72;s.shine=190.;s.soft=1.6+1.2*mid;soil=.18*mid;}
+  case 9u{s.c=c0*(.88+.24*mid);s.shine=30.;s.soft=3.5;s.gloss=.35;}
+  case 10u{s.f0=vec3(.06);s.shine=600.;s.soft=.6;}
+  case 11u{s.c=c0*(.8+.3*mid);s.f0=vec3(.06);s.shine=320.;s.soft=1.2;s.c=mix(s.c,vec3(.05,.045,.04),.45*roof);}
+  default{s.c=c0*(.8+.4*grain);s.f0=vec3(.07);s.shine=40.;s.soft=3.;s.gloss=.6;}
+ }
+ if kind!=9u&&kind!=10u{
+  s.c=mix(s.c,vec3(.115,.060,.031),clamp(thrown*(.25+.65*mid)*select(.35,1.,p.y<.8),0.,.75));soil=max(soil,thrown*.35);
+ }
+ soil=clamp(soil,0.,.9);s.c=mix(s.c,soil_colour*(.75+.5*grain),soil);s.gloss*=1.-.85*soil;s.shine=mix(s.shine,18.,soil);s.f0=mix(s.f0,vec3(.03),soil);
+ return s;
+}
+fn tram_finished(i:TramOutput,kind:u32,n0:vec3<f32>,v:vec3<f32>,fine:f32)->vec3<f32>{
+ let n=normalize(n0+v*max(0.,.02-dot(n0,v)));let open=clamp(i.uv.y,0.,1.);
+ var s=tram_skin(kind,i.c,i.local,normalize(i.local_n),fine,open);
+ if light.sun.w>.5{s=TramSkin(i.c,vec3(.04),60.,3.,.5);}
+ let inside=kind==9u;
+ if !inside{s.c=car_weather(s.c,n);}
+ let wet=car_environment.control.z*select(1.,0.,inside);s.gloss=mix(s.gloss,1.,wet*.6);s.soft=mix(s.soft,min(s.soft,1.2),wet);s.shine=mix(s.shine,max(s.shine,200.),wet);
+ let light_in=vehicle_light(s.c,n,i.world,true,true);
+ // The vertex shade is for skylight; the sun has its own shadows.
+ var lit=light_in.diffuse-s.c*base_hemi(n,light.sky.xyz,light.ground.xyz)*(.318309886*(1.-open));
+ let seen=smoothstep(.15,.75,open)*s.gloss;
+ lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,s.f0*s.gloss,s.shine,light_in.direct);
+ let nv=clamp(dot(n,v),0.,1.);let edge=pow(1.-nv,5.);
+ lit+=tram_mirror(n,v,s.soft,i.world)*(s.f0+(vec3(max(.7-s.soft*.13,.08))-s.f0)*edge)*seen;
+ return lit+i.c*(i.glow*lamp_frame.control.y+max(0.,i.glow-1.5)*.12);
+}
