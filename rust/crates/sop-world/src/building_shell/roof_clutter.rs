@@ -1,6 +1,8 @@
 //! Source map/roofClutter.ts, cold decoration only; no roof/support/rigid authority.
 mod ipr;
 pub(super) mod fittings;
+pub(super) mod spots;
+use spots::{GAP, Spot};
 use fittings::Fitting;
 pub(super) struct RoofWall { pub nx:f64,pub nz:f64,pub a:[f64;2],pub t:[f64;2],pub from:f64,pub length:f64,pub top:f64,pub bays:usize }
 use crate::{Vertex,  building_stone::FacadeVertex, facade_route::StoneChunk};
@@ -389,6 +391,8 @@ pub(super) fn prepare(
         }
     }
     grid(&list, vertices, &mut out)?;
+    let (mut spots, _) = spots::standing(vertices, codes, hidden);
+    out.charge(n + spots.len() * spots.len())?;
     let mut at = 0;
     while at + 1 < order.len() {
         // A roof window: (a, b, c) and (a, c, d), a and b its lower corners.
@@ -482,7 +486,8 @@ pub(super) fn prepare(
                         free = free && roof_at(&list, vertices, x + ax * a + across[0] * c, z + az * a + across[2] * c, ridge_y, across, &mut out)?.is_some();
                     }
                 }
-                if free {
+                let plank = Spot { at: [x + ax * mid, y, z + az * mid], axis: [ax, az], half: [1.1, 0.25] };
+                if free && !spots.iter().any(|o| o.touches(&plank, 0.02)) {
                     let at = [x + ax * mid + across[0] * roof[1], top + roof[0], z + az * mid + across[2] * roof[1]];
                     out.fittings.push(Fitting { kind: fittings::WALKWAY, at, axis: [ax, 0., az], tint: own, half: [1.1, 0.17], roof: [0., 0., roof[2], roof[3]], seed: r(31.), parts: 0, wear: 0. });
                     out.stats.walkways += 1;
@@ -493,9 +498,13 @@ pub(super) fn prepare(
                 let turn = (r(34.) - 0.5) * 0.5 + 0.12;
                 let look = [turn.sin(), 0., turn.cos()];
                 let (u, v) = (look[0] * ax + look[2] * az, look[0] * across[0] + look[2] * across[2]);
+                // Not where the aerial's mast stands.
+                let beside = r(0.) < 0.38 && u.abs() > v.abs() && u > 0.;
                 let off = if u.abs() > v.abs() { [u.signum() * (half[0] + 0.12), 0.] } else { [0., v.signum() * (half[1] + 0.12)] };
+                if !beside {
                 out.fittings.push(Fitting { kind: fittings::DISH, at: [x + ax * off[0] + across[0] * off[1], top - 0.72 - 0.15 * r(35.), z + az * off[0] + across[2] * off[1]], axis: [look[2], 0., -look[0]], tint: own, half: [0.3; 2], roof: [0.; 4], seed: r(36.), parts: 0, wear: 0. });
                 out.stats.dishes += 1;
+                }
             }
             if r(0.) < 0.38 {
                 // Aerials look east to the Žižkov tower; half the masts still carry the old VHF one.
@@ -560,8 +569,10 @@ pub(super) fn prepare(
             let s = f.lo + 1.5 + r(2.) * (length - 3.);
             let u = f.top - 0.9 - r(3.) * 0.8;
             let q = f.at(s, u);
+            let spot = Spot { at: q, axis: [f.e[0], f.e[2]], half: [0.55, 0.36] };
             if f.on(vertices, s, u, &mut out)?
                 && f.on(vertices, s, u - 0.5, &mut out)?
+                && !spots.iter().any(|o| o.touches(&spot, GAP))
                 && !blocked(f, q, 1.1, &taken, &mut out)?
             {
                 let top = f.top_y + 0.5 + r(4.) * 0.5;
@@ -598,6 +609,7 @@ pub(super) fn prepare(
                 out.fittings.push(Fitting { kind: fittings::CHIMNEY, at: [q[0], top, q[2]], axis: f.e, tint: if bare { fittings::brick(r(51.)) } else { rgb([0xd6d2c8, 0xcbc8c0, 0xc3c1bb][(r(6.) * 3.).floor() as usize]) }, half: [a, 0.3], roof: fittings::slope(q[1] - top, fall), seed: r(52.), parts, wear: r(53.).powf(1.6) });
                 out.stats.pots += topped;
                 note(&mut taken, [q[0], top, q[2]]);
+                spots.push(spot);
                 out.stats.slope_chimneys += 1;
             }
         }
@@ -610,7 +622,8 @@ pub(super) fn prepare(
             for i in 0..count.min(40) {
                 let s = f.lo + 0.35 + (i as f64 + 0.5) * run;
                 let q = f.at(s, u);
-                let mut clear = !blocked(f, q, 0.6, &taken, &mut out)?;
+                let strip = Spot { at: q, axis: [f.e[0], f.e[2]], half: [reach, 0.15] };
+                let mut clear = !blocked(f, q, 0.6, &taken, &mut out)? && !spots.iter().any(|o| o.touches(&strip, 0.1));
                 for t in [-1., -0.5, 0., 0.5, 1.] {
                     clear = clear && f.on(vertices, s + t * reach, u, &mut out)? && f.on(vertices, s + t * reach, u - 0.4, &mut out)?;
                 }
@@ -679,7 +692,8 @@ pub(super) fn prepare(
                 continue;
             }
             let m = f.at(s, u0 + run / ny * 0.4);
-            if blocked(f, m, 1.5, &taken, &mut out)? {
+            let spot = Spot { at: m, axis: [f.e[0], f.e[2]], half: [0.7, run * 0.5 + 0.1] };
+            if blocked(f, m, 1.5, &taken, &mut out)? || spots.iter().any(|o| o.touches(&spot, GAP)) {
                 continue;
             }
             let a0 = f.at(s - w, u0);
@@ -714,6 +728,7 @@ pub(super) fn prepare(
                 5.,
             )?;
             note(&mut taken, [m[0], m[1] + 1., m[2]]);
+            spots.push(spot);
             out.fittings.push(Fitting { kind: fittings::DORMER, at: f.at(s, u0), axis: [nz / h, 0., -nx / h], tint: scale(plaster, 0.86 + 0.2 * r(9.)), half: [0.625, 0.5], roof: fittings::slope(0., h / ny), seed: hash(m[0], m[2], 44.), parts: 0, wear: 0.2 });
             out.stats.dormers += 1;
             if out.stats.sample.is_none() {
