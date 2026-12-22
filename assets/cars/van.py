@@ -12,7 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coachwork import Skin, finish
 from panelwork import Shop, dense, flow, inset, rounded, trim
-from shellwork import join, lamp_map, superellipse
+from shellwork import join, lamp_map, superellipse, unit
 from van_form import ARCH, AXLES, COWL_CORNER, HINGE, HUB, POST, SLIDE, shell
 
 S = shell()
@@ -81,12 +81,12 @@ MOUTH = S.half([("y", 0, .392, 1), ("y", .480, .394, 1), ("y", .560, .430, 1), (
 FOG = dense(rounded(L.find([("y", .680, .430, 1), ("y", .800, .436, 1), ("y", .800, .540, 1), ("y", .680, .535, 1)]), .018), .06)
 
 
-def pressed(shop, skin, loop, depth=.010):
+def pressed(shop, skin, loop, depth=.015):
     """A shallow panel pressed into sheet metal; returns the hole to leave in the sheet round it."""
-    floor = inset(loop, .012)
+    floor = inset(loop, .017)
     p = [skin.point(loop), skin.point((loop + floor) / 2, -depth * .5), skin.point(floor, -depth)]
-    n = skin.normal(loop)
-    shop.band("Paint", p, [n] * 3)
+    n, inward = skin.normal(loop), unit(skin.point(floor) - skin.point(loop))
+    shop.band("Paint", p, [unit(n + inward * .25), unit(n + inward * .95), unit(n + inward * .25)])
     shop.panel("Paint", skin, floor, lift=-depth)
     return loop
 
@@ -189,7 +189,7 @@ def face(m):
     bar[0, 0] = LA
     m.moulding("DarkChrome", L, bar, .007, .003, -.013)
     m.edge("Trim", L, MOUTH, .050, False, -.006)
-    m.panel("LampHousing", L, trim(L, MOUTH, .004), lift=-.050, every=3)
+    m.panel("LampHousing", L, trim(L, MOUTH, .004), lift=-.050)
     for z in (.428, .463):
         bar = L.find([("y", v, z, 1) for v in np.linspace(0, .535, 6)])
         bar[0, 0] = LA
@@ -256,17 +256,21 @@ def roof(body):
 def fittings(body, ends):
     b = Shop(body)
     S.plate(ends, 1, .5635)
-    S.plate(ends, -1, .4300)
-    b.seam(L, L.find([("y", 0, z, -1) for z in (.606, .72, .86, 1.03, 1.11, 1.17, 1.236)]))
-    b.seam(U, np.c_[np.zeros(9), np.linspace(0, GATE_TOP, 9) * UB])
+    S.plate(ends, -1, .5000, .006)
+    # A rubber strip seals the joint between the two rear doors.
+    middle = L.find([("y", 0, z, -1) for z in (.606, .72, .86, 1.03, 1.11, 1.17, 1.236)])
+    middle[:, 0] = 0
+    b.moulding("GlassSeal", L, middle, .020, .004)
+    b.moulding("GlassSeal", U, np.c_[np.zeros(9), np.linspace(0, GATE_TOP, 9) * UB], .020, .004)
     for s in (1, -1):
         shop = Shop(ends, s)
         flat = dense(rounded(L.find([("y", y, z, -1) for y, z in ((.700, .485), (.850, .487), (.852, .530), (.700, .528))]), .006, 2), .06)
         shop.panel("RedLens", L, flat, lift=.0030, every=2)
         shop.edge("RedLens", L, flat, .004, start=.0030)
         S.sensor(shop, [("y", .300, .545, -1), ("y", .620, .550, -1)])
-        # A deep step in the top of the rear bumper.
-        shop.mesh.box("Trim", (-2.572, s * .42, .600), (.050, .74, .010))
+        # A ribbed step in the top of the rear bumper.
+        for x in (-2.578, -2.566, -2.554):
+            shop.mesh.box("Trim", (x, s * .30, .6015), (.0055, .50, .006))
         stop = np.c_[np.linspace(0, .16, 3), np.full(3, .972 * UB)]
         shop.panel("RedLens", U, join(stop + (0, .010), stop[::-1] - (0, .010)), lift=.004)
         for u0, u1 in ([(13.7, 12.2)] if s > 0 else [(12.9, 11.8)]):
