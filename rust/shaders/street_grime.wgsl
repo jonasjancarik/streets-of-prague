@@ -138,7 +138,7 @@ fn worn_asphalt(c0:vec3<f32>,p:vec2<f32>,s:Street,pixel:f32)->Worn{
   let jink=vec2(road_noise(p*8.3+vec2(3.)),road_noise(p*8.3+vec2(29.)))-vec2(.5);
   let q=p+bend*.8+jink*.12;
   // They thin out towards their ends.
-  let here=smoothstep(.42,.68,road_noise(p*.16+vec2(2.)))*smoothstep(.05,.5,age);
+  let here=smoothstep(.54,.76,road_noise(p*.16+vec2(2.)))*smoothstep(.05,.5,age);
   if(here>0.){
    let plate=grime_plates(q*.22);let d=plate.x*4.5;
    let sealed=smoothstep(.55,.57,road_noise(p*.035+vec2(51.)));
@@ -154,12 +154,17 @@ fn worn_asphalt(c0:vec3<f32>,p:vec2<f32>,s:Street,pixel:f32)->Worn{
    rough=mix(rough,.34+.2*road_noise(p*9.),tar);
    slope+=(plate.yz*smoothstep(wide*.35,wide,d)*.55+bend*.12)*tar*near;
   }
-  // Loaded, tired asphalt breaks into plates along the wheel path.
-  let tired=smoothstep(.56,.72,road_noise(p*.11+vec2(23.)))*age*(wheel*.8+.2);
+  // Fatigue: hairlines a few centimetres apart, in patches of a metre or two under the
+  // wheels and round old mends, on a few stretches of street only.
+  let weak=smoothstep(.62,.7,road_noise(p*.013+vec2(23.)))*age;
+  let beside=step(.5,road_mend.z)*(1.-smoothstep(.02,.12,road_mend.x));
+  let tired=smoothstep(.78,.9,road_noise(p*.4+vec2(23.))+(road_noise(p*3.1+vec2(5.))-.5)*.22)*weak*max(wheel,beside);
   if(tired>.03&&pixel<.05){
-   let craze=grime_craze((p+bend*.1)*6.);let e=craze.x;
-   slope+=craze.yz*(1.-smoothstep(.02,.2,e))*tired*near*.45;
-   c*=1.-(1.-smoothstep(.03,.07+pixel*6.,e))*tired*.55*(1.-smoothstep(.015,.05,pixel));
+   let craze=grime_craze((q+jink*.05)*15.);let e=craze.x;let fine=1.-smoothstep(.0025,.012,pixel);
+   // Some of the hairlines are closed, and none is as dark as an open crack.
+   let open=tired*smoothstep(.25,.7,road_noise(p*19.+vec2(7.)))*(.4+.6*road_noise(p*61.));
+   slope+=craze.yz*(1.-smoothstep(.01,.12,e))*open*fine*.22;
+   c*=1.-(1.-smoothstep(.015,.045+pixel*15.,e))*open*.72*fine-tired*.07;
   }
  }
  if(road_mend.z>.5){

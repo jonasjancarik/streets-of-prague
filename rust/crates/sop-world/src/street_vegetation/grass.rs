@@ -188,10 +188,10 @@ impl Builder {
             for i in 0..cards {
                 let random = |k: usize| random((2 + i * 9 + k) as f64);
                 let (sin, cos) = ((i as f64 + random(0)) / cards as f64 * std::f64::consts::PI).sin_cos();
-                let wide = (0.07 + 0.11 * size) * (0.75 + 0.5 * random(1));
-                let tall = (0.045 + 0.2 * size) * (0.6 + 0.7 * random(2));
+                let wide = (0.05 + 0.08 * size) * (0.75 + 0.5 * random(1));
+                let tall = (0.018 + 0.085 * size) * (0.6 + 0.7 * random(2));
                 let (dx, dy) = (cos * wide / 2., sin * wide / 2.);
-                let lean = (0.1 + 0.6 * random(3)) * tall;
+                let lean = (0.3 + 0.9 * random(3)) * tall;
                 let stray = (random(4) - 0.5) * 0.7 * tall;
                 let (tx, ty) = (ax * lean - ay * stray, ay * lean + ax * stray);
                 let u = random(5) as f32;
@@ -208,7 +208,8 @@ impl Builder {
                         ]
                     }),
                     us: [u, u + (wide / 0.55) as f32],
-                    blade: [(tone * 0.7 + 0.3 * random(6)) as f32, (0.12 + 0.45 * random(7)) as f32, tall as f32],
+                    // Two more than any lawn's tone: street_vegetation.wgsl colours weeds by it.
+                    blade: [(2. + tone * 0.7 + 0.3 * random(6)) as f32, (0.12 + 0.45 * random(7)) as f32, tall as f32],
                     lie: [0.; 2],
                     root: 0.08,
                 });
