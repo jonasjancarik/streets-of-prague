@@ -128,6 +128,10 @@ pub fn shader() -> Result<String> {
     // Shared World reserves4/5 for the genuine far-car wear attributes.
     // Land laying is its own scalar; keep all existing field meanings intact.
     s.insert_str(end, "@location(6) lay:f32,");
+    // Surfaces and their depth sheets come from different pipelines and must round alike.
+    let clip = "@builtin(position) clip";
+    let at = start + s[start..end].find(clip).context("land clip position")?;
+    if !s[start..at].trim_end().ends_with("@invariant") { s.insert_str(at, "@invariant "); }
     s.push_str(include_str!("../../../shaders/paving_finish.wgsl"));
     let setts = include_str!("../../../shaders/native_setts.wgsl");
     s.push_str(&setts[..setts.find("@fragment").context("land sett stones")?]);
@@ -793,6 +797,8 @@ impl crate::Renderer {
                 _=>"vs_land",
             }};
             let fragment=match wall {
+                // The sheet has the wall's colour, for the cracks between its faces.
+                Some(Wall::Behind)=>"fs_step_wall",
                 Some(Wall::Back)=>"fs_wall_back",
                 Some(Wall::Panel)=>"fs_wall_panel",
                 Some(Wall::Face)=>"fs_step_wall",
@@ -827,7 +833,7 @@ impl crate::Renderer {
                             } else {
                                 Some(wgpu::BlendState::ALPHA_BLENDING)
                             },
-                            write_mask: if depth {wgpu::ColorWrites::empty()}else{wgpu::ColorWrites::ALL},
+                            write_mask: if depth&&!matches!(wall,Some(Wall::Behind)) {wgpu::ColorWrites::empty()}else{wgpu::ColorWrites::ALL},
                         })],
                     }),
                     primitive: wgpu::PrimitiveState {
@@ -836,7 +842,9 @@ impl crate::Renderer {
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(depth),
+                        // Freestanding stone walls have no sheet: without their own
+                        // depth whatever is drawn later behind them shows through.
+                        depth_write_enabled: Some(depth||matches!(wall,Some(Wall::Panel))),
                         depth_compare: Some(wgpu::CompareFunction::LessEqual),
                         stencil: Default::default(),
                         bias: if base || picture || depth {
@@ -1009,6 +1017,30 @@ impl crate::Renderer {
 #[cfg(test)]
 mod entry_tests {
     use sop_world::land_use::{BASE,ROAD_FINISHES,Vertex};
+    #[test]
+    fn wall_sheets_stay_behind_their_walls_far_from_the_origin() {
+        use glam::{DMat4,DVec3,Mat4,Vec3};
+        // The retaining wall at Cerny Most, where the sheet used to cut holes.
+        let eye=DVec3::new(7759.059294555144,75.25784274050721,-5198.163684512346);
+        let target=DVec3::new(7759.40069924688,75.19787873402777,-5199.101686193788);
+        let view:Mat4=(DMat4::perspective_rh(55f64.to_radians(),1.6,0.2,6000.)*DMat4::look_at_rh(eye,target,DVec3::Y)).as_mat4();
+        let normal=Vec3::new(-0.68,0.,0.7332);
+        let depth=|c:glam::Vec4|f64::from(c.z/c.w);
+        let (mut moved,mut sheet)=(f64::MAX,f64::MAX);
+        for i in 0..400 {
+            let along=f64::from(i)*0.05;
+            let p=DVec3::new(7768.23+along*0.7345,73.5+f64::from(i%9)*0.4,-5221.06+along*0.6786).as_vec3();
+            let offset=normal*-0.05;
+            let surface=view*p.extend(1.);
+            moved=moved.min(depth(view*(p+offset).extend(1.))-depth(surface));
+            sheet=sheet.min(depth(surface+view*offset.extend(0.))-depth(surface));
+        }
+        assert!(moved<0.,"moving the sheet in world space is good enough now: {moved:e}");
+        assert!(sheet>5e-6,"{sheet:e}");
+        let shader=super::shader().unwrap();
+        assert!(shader.contains("@invariant @builtin(position) clip"));
+        assert_eq!(shader.matches("o.clip=sheet_clip(position,offset);").count(),2);
+    }
     #[test]
     fn road_finishes_keep_to_the_patterns_their_entry_knows() {
         assert_eq!(BASE.pattern,super::ASPHALT);

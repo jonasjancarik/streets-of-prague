@@ -15,6 +15,7 @@
   "nadymac": { "at": [50.02709, 14.603, 20], "note": "Small gardens with steps, map tile 108_37" },
   "chodov": { "at": [50.03139, 14.491, 307], "note": "Passage through the Chodov shopping centre, map tile 76_39" },
   "vitezne": { "at": [50.10118, 14.39621, 60], "note": "Vítězné náměstí, large paved areas, map tile 49_70" },
+  "vitezne-rails": { "at": [50.10043, 14.39484, 0], "note": "tram tracks beside the pavement edge at Vítězné náměstí, map tile 49_70, where the rail shade once failed" },
   "vystaviste": { "at": [50.11378, 14.43561, 310], "note": "Large asphalt square in Holešovice, map tile 60_76" },
   "nusle": { "at": [50.0634, 14.4349, 180], "note": "Nusle tenements, parked cars" },
   "pankrac": { "at": [50.0512, 14.4385, 200], "note": "Pankrác, offices and a wide road" },

@@ -229,10 +229,17 @@ fn base_road(i:Output,front:bool)->vec4<f32>{return road_surface(i,normalize(sel
 
 // surface.ts GROUND_DEPTH reuses the fully refined ground. The overhead
 // lattice is already lowered by tiles.ts depthOnlyGround in the worker.
+// A depth sheet a few centimetres behind a surface has to take the same rounding
+// as that surface. Eight kilometres from the city's origin a position moved in
+// world space rounds by more than the gap, and the sheet then cuts holes.
+fn sheet_clip(surface:vec3<f32>,offset:vec3<f32>)->vec4<f32>{
+    return camera.view_projection*vec4(surface,1.)+camera.view_projection*vec4(offset,0.);
+}
 @vertex fn vs_street_depth(@location(0) position:vec3<f32>)->Output {
     var o:Output;
-    o.world=position-vec3(0.,0.3,0.);
-    o.clip=camera.view_projection*vec4(o.world,1.);
+    let offset=vec3(0.,-0.3,0.);
+    o.world=position+offset;
+    o.clip=sheet_clip(position,offset);
     o.view_depth=o.clip.w;
     return o;
 }
@@ -269,12 +276,13 @@ fn base_road(i:Output,front:bool)->vec4<f32>{return road_surface(i,normalize(sel
     let bottom=uv.x<0.;
     let u=select(uv.x,-1.-uv.x,bottom);
     o.wear_local=vec3(u,1.-uv.y,0.);
-    o.world=position-normal*(0.05*f32(behind));
-    if bottom && behind!=0u {o.world.y-=.35;}
+    var offset=normal*(-0.05*f32(behind));
+    if bottom && behind!=0u {offset.y-=.35;}
+    o.world=position+offset;
     o.normal=normal;
     o.color=colour;
     o.lay=0.;
-    o.clip=camera.view_projection*vec4(o.world,1.);
+    o.clip=sheet_clip(position,offset);
     o.view_depth=o.clip.w;
     return o;
 }

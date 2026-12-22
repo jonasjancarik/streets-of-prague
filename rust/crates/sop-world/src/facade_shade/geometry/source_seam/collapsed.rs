@@ -748,6 +748,8 @@ fn independently_clipped_endpoint_requires_one_parameter_for_all_axes() {
 // BOTH remaining edges are subsegments of live triangles. Authenticate
 // those XYZ segments independently, with opposite interiors. Only the
 // exact recorded triangle may contribute to the coverage certificate.
+// One of the two may be the edge of a pavement, exactly one full street
+// step above the carriageway. The carriageway's own plane then wins.
 fn flank(face: Face, apex: usize, end: usize, live: Face) -> Option<[f64;2]> {
     let a = face[apex];
     let b = face[end];
@@ -768,6 +770,34 @@ fn flank(face: Face, apex: usize, end: usize, live: Face) -> Option<[f64;2]> {
         let h=u.max(v).min(1.);
         (l<h).then_some([l,h])
     })
+}
+
+fn lowered(face: Face) -> Face {
+    face.map(|[x,y,z]|[x,y-crate::kerb_height::KERB_HEIGHT,z])
+}
+
+#[cfg(test)]
+#[test]
+fn sliver_beside_a_pavement_needs_the_exact_street_step() {
+    // The carriageway of Vitezne namesti, map tile 49_70.
+    let near = [-5062.3817398942065, 38.18886727829421, -4547.969978716891];
+    let far = [-5062.382058089932, 38.18885940616877, -4547.9699748245885];
+    let tip = [-5063.062387978102, 38.17418049973578, -4553.719859685894];
+    let face = [near, tip, far];
+    assert!(collapsed_xz(face));
+    let road = [near, [-5063.062363364233, 38.1741812541997, -4553.720249292596], tip];
+    let pavement = [
+        [-5062.498946430437, 38.30632449219204, -4548.923325412576],
+        [-5062.494965648493, 38.30642329463447, -4548.924225803397],
+        [-5062.831003326129, 38.29917289197874, -4551.764286175665],
+    ];
+    assert_eq!(flank(face, 1, 0, road), Some([0., 1.]));
+    let [lo, hi] = flank(face, 1, 2, lowered(pavement)).unwrap();
+    assert!(lo > 0.3 && hi < 0.9 && lo < hi);
+    assert!(flank(face, 1, 2, pavement).is_none());
+    let mut off = pavement;
+    off[1][1] += 1e-6;
+    assert!(flank(face, 1, 2, lowered(off)).is_none());
 }
 
 pub(in super::super) fn draped_slivers(
@@ -802,20 +832,28 @@ pub(in super::super) fn draped_slivers(
             let mut planes=[None;2];
             for (j,u) in candidates.iter().enumerate(){
                 meter.tick(4)?;
+                // Pavement and carriageway faces share one road drape layer.
                 if index.road_drape(u)!=Some(key){continue;}
                 meter.tick(192)?;
                 let Some(live)=index.source(u)? else {continue;};
-                for (k,slot) in planes.iter_mut().enumerate(){
-                    if let Some(span)=flank(face,apex,(apex+k+1)%3,live)
-                        && slot.as_ref().is_none_or(|(_,old): &(usize,[f64;2])|span[1]-span[0]>old[1]-old[0]) {
-                        *slot=Some((j,span));
+                for step in [false,true] {
+                    if step {meter.tick(192)?;}
+                    let live=if step {lowered(live)} else {live};
+                    for (k,slot) in planes.iter_mut().enumerate(){
+                        if let Some(span)=flank(face,apex,(apex+k+1)%3,live)
+                            && slot.as_ref().is_none_or(|(_,old,was): &(usize,[f64;2],bool)|
+                                if step==*was {span[1]-span[0]>old[1]-old[0]} else {*was}) {
+                            *slot=Some((j,span,step));
+                        }
                     }
                 }
             }
-            let [Some((a,u)),Some((b,v))]=planes else {continue;};
+            let [Some((mut a,u,raised)),Some((b,v,other_raised))]=planes else {continue;};
+            if raised && other_raised {continue;}
+            if raised {a=b;}
             let lo=u[0].max(v[0]);
             let hi=u[1].min(v[1]);
-            if a==b || lo>=hi {continue;}
+            if planes[0].map(|p|p.0)==planes[1].map(|p|p.0) || lo>=hi {continue;}
             if lo>0. || hi<1. {
                 meter.tick(32)?;
                 let origin=face[apex];
