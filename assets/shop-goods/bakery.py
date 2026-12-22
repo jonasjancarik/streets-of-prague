@@ -125,7 +125,7 @@ for name, picture in (("plum", "tex-crumb-kolac.webp"), ("poppy", "tex-kolac-pop
     bun(s, 0.108, 0.106, [(0, 0.0175), (0.45, 0.0170), (0.72, 0.0165), (0.82, 0.0235), (1.0, 0.0120), (0.93, 0.0)],
         crust(f"kolac-{name}", picture, 0.004, (0.55, 0.32), weight=1.4), 18,
         lambda x, y, z, a, k: (x * (1 + 0.012 * math.sin(a * 3)), y, z * (1 + 0.05 * math.sin(a * 2 + 2))))
-    F.prop(f"kolac-{name}", s, 60, 16)
+    F.prop(f"kolac-{name}", s, 60, 24)
 
 m = Mat("caramel")
 p = m.picture("tex-choux.webp")
@@ -186,7 +186,7 @@ s.lathe([(0.112, 0.0), (0.126, 0.040), (0.140, 0.095)], 26, wicker, disc=False, 
 s.lathe([(0.137, 0.095), (0.120, 0.030)], 20, wicker, disc=False, squash=oval)
 for k in range(2):
     s.tube([(0.1385 * 1.22 * math.cos(t), 0.1385 * 0.86 * math.sin(t), 0.098 + 0.0050 * math.sin(t * 8 + k * math.pi)) for t in (2 * math.pi * j / 26 for j in range(26))], 0.0055, 4, wicker, closed=True)
-F.prop("basket", s, 50, 40)
+F.prop("basket", s, 50, 100)
 linen = cloth("linen", (0.62, 0.56, 0.45), (0.36, 0.31, 0.23), threads=1000, weight=0.6,
               stripe=(lambda m: m.math("LESS_THAN", m.math("ABSOLUTE", m.math("SUBTRACT", m.xyz(m.coord(kind="UV"))[1], 0.90)), 0.030), (0.30, 0.045, 0.040)))
 s = Shape()
@@ -205,7 +205,7 @@ def liner(u, v):
 
 
 s.grid(liner, 30, 5, linen, (0.95, 0.26), closed=True, flip=True)
-F.prop("liner", s, 70, 40)
+F.prop("liner", s, 70, 60)
 
 china = glaze("china", (0.70, 0.69, 0.64), rim=(0.60, 0.57, 0.50), rough=0.12, weight=0.7)
 s = Shape()
@@ -233,7 +233,7 @@ with s.at(0.012, 0, 0.268, rot=(0, 10, 0)):
     for a in range(6):
         t = a * 1.05
         s.grid(lambda u, v: (0.003 * math.cos(t) + 0.016 * v * math.cos(t) + (u - 0.5) * 0.0011 * (1 - v), 0.016 * v * math.sin(t), 0.018 + 0.006 * a + 0.075 * v), 1, 1, wheat, (0.002, 0.07))
-F.prop("wheat", s, 50, 10)
+F.prop("wheat", s, 50, 26)
 
 NAMES = ["loaf", "sour", "rohlik", "kaiserka", "houska", "plum", "poppy", "curd", "vetrnik"]
 m = Mat("cards")
@@ -273,7 +273,7 @@ for i in range(10):
     r = 0.026 * math.sqrt(i / 10)
     # Ears nod outwards; the lean is about the jug's mouth.
     g.add("wheat", 0.055 + r * 0.5 * math.cos(a), 0.105 - r * 0.5 * math.sin(a), 0.030 + rng.uniform(-0.012, 0.020), turn=rng.uniform(-30, 30),
-          tilt=(lean * math.sin(a), lean * math.cos(a)), scale=rng.uniform(0.92, 1.10), tint=rng.uniform(0.85, 1.12), far=i % 2 == 0)
+          tilt=(lean * math.sin(a), lean * math.cos(a)), scale=rng.uniform(0.92, 1.10), tint=rng.uniform(0.85, 1.12), far=i % 3 == 0)
 bx, by = 0.300, 0.165
 g.add("basket", bx, by, turn=4)
 g.add("liner", bx, by, turn=4)
@@ -318,5 +318,12 @@ pile(g, ["houska"], [(bx + dx, by + dy, z, t) for dx, dy, z, t in ((-0.085, -0.0
                                                                  (-0.045, -0.008, 0.078, 80), (0.040, -0.004, 0.080, 25))])
 g.add("card-houska", bx - 0.010, by + 0.155, 0, turn=-5)
 pile(g, ["kolac-poppy", "kolac-curd"], [(0.265, 0.410, 0.0, 0, (0, 0)), (0.385, 0.395, 0.0, 90, (0, 0)), (0.325, 0.385, 0.0225, 30, (3, 4))])
+
+g = F.group("bakery-extra", "To fill a wide sill: loaves, a pile of rolls, a stack of koláče", ["bakery", "deli"], 0.50, 0.47)
+pile(g, ["loaf-round"], [(-0.120, 0.150, 0.0, 130, (0, 0))])
+pile(g, ["loaf-long"], [(0.125, 0.125, 0.0, 8, (0, 0)), (0.105, 0.150, 0.086, 24, (-3, 4))])
+g.add("board", 0.040, 0.350, turn=5, tint=0.9)
+pile(g, ["houska", "kaiserka"], [(-0.070, 0.310, 0.020, 15), (0.035, 0.300, 0.020, 60), (0.145, 0.310, 0.020, -20), (-0.030, 0.395, 0.020, 80), (0.080, 0.400, 0.020, 5), (0.000, 0.350, 0.058, 35), (0.095, 0.355, 0.058, -40)], (-3, 3))
+g.add("card-houska", -0.185, 0.395, 0, turn=8)
 
 F.build()

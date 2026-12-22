@@ -93,7 +93,7 @@ tableware.crumpled_napkin(F)
 
 tea = drink("tea", (0.66, 0.50, 0.13), (0.42, 0.27, 0.035))
 s = Shape()
-s.lathe([(0.0285, 0.007), (0.0325, 0.072), (0, 0.072)], 20, tea, disc=False)
+s.lathe([(0.0301, 0.007), (0.0339, 0.072), (0, 0.0716)], 20, tea, disc=False)
 s.lathe([(0.0290, 0.0), (0.0305, 0.006)], 20, lip, disc=False)
 s.lathe([(0.0305, 0.006), (0.0375, 0.1245)], 20, clear, disc=False)
 s.lathe([(0.0375, 0.1245), (0.0368, 0.1262), (0.0355, 0.1250)], 20, lip, disc=False)

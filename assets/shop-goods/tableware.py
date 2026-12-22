@@ -162,7 +162,7 @@ def sauces(F):
     fish = plain("fish-sauce", (0.52, 0.17, 0.025), 0.08, vary=0.1, scale=20, weight=0.6)
     for name, liquid, level, picture, cap in (("vinegar", vinegar, 0.086, "label-vinegar.webp", black_cap), ("fish", fish, 0.133, "label-fish.webp", red_cap)):
         s = Shape()
-        s.lathe([(0.0240, 0.003), (0.0260, 0.006), (0.0260, level), (0, level)], 12, liquid, disc=False)
+        s.lathe([(0.0255, 0.003), (0.0277, 0.006), (0.0277, level), (0, level)], 12, liquid, disc=False)
         bottle(s, tall, 12, clear, (0.0148, 0.236, 0.258), cap)
         s.label(0.0282, 0.045, 0.105, 165, paper(f"paper-{name}", picture), body=12, proud=0.0005)
         F.prop(f"bottle-{name}", s, 42, 24)

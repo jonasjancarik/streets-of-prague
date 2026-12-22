@@ -24,6 +24,11 @@ The first takes about a minute (`-- --quick` gives a rough bake for checking sha
 second pictures a group through a window from 0.5 and 1.5 m; its opening comment lists the
 other views, including evening light and the far version.
 
+`game_preview.py` pictures finished goods with the game's light instead of Blender's, in a few
+seconds and without the game. `goods.wgsl` beside it is the shading it uses, written so that
+the shop goods pipeline can take it. Judge colours there: windows are much dimmer and warmer
+in the game than in the Blender pictures.
+
 New packaging or surface pictures go in `assets/shop-goods/art-prompts.json`, are drawn with
 `scripts/generate-art.mjs` and shrunk by `art.py`. Invent the brands, and check every Czech
 word in the result by eye.
