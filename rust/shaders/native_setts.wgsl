@@ -106,7 +106,7 @@ fn setts_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  let street=street_at(p);let trodden=1.-smoothstep(.15,.6,abs(street.lane-.85));
  // From high above the stones run together and only their mean is left.
  let foot=mat2x2<f32>(dpdx(p),dpdy(p));let one=length(foot[0]);let two=length(foot[1]);
- if(max(one,two)<.42&&min(one,two)<.085){if(bowed){bed=setts_bed(c,setts_arcs(q),p,trodden,foot);}else{bed=setts_bed(c,setts_courses(q),p,trodden,foot);}c=bed.colour;}else{c*=.76;}
+ if(max(one,two)<.42&&min(one,two)<.085){var laid:Laid;if(bowed){laid=setts_arcs(q);}else{laid=setts_courses(q);}bed=setts_bed(c,laid,p,trodden,foot);c=bed.colour;}else{c*=.76;}
  // Sun on the tops outshines the joints from afar; the paving keeps the tone it always had from above.
  c*=mix(1.,1.36,smoothstep(.012,.03,min(one,two)));
  return setts_lit(input,n0,dig,p,axes,c,bed,street,trodden);

@@ -85,7 +85,15 @@ fn land_pattern(id:u32,c0:vec3<f32>,p:vec2<f32>,q:vec2<f32>)->vec3<f32>{var c=c0
     }
     return m*(.95+.1*road_fbm(q*.25));
 }if(id==8u){return land_dirt(c,p);}if(id==25u){return land_flower(c,p);}if(id==11u){let d=land_detail(p,.05);var g=c;if(d>0.){let s=land_stones(p*22.);g=c*(.84+.3*s.y)*mix(.7,1.,smoothstep(.02,.1,s.x));g=mix(g,c*vec3(1.18,1.16,1.12),step(.94,road_hash(floor(p*7.)))*.5);}c=mix(c*(.93+.1*road_noise(p*4.)),g,d);return c*(.9+.16*road_fbm(p*.35))*mix(1.,.93,smoothstep(.6,.7,road_fbm(vec2(p.x*.05,p.y*.8)+vec2(5.))));}if(id==12u){c*=land_season.field.rgb;let cell=floor(p/90.);let a=road_hash(cell)*3.1416;let t=road_hash(cell+vec2(3.7));let row=fract(dot(p,vec2(cos(a),sin(a)))/1.6);c*=mix(vec3(.95,1.02,.9),vec3(1.07,1.,.88),t);c*=1.-.1*smoothstep(.35,.5,abs(row-.5))*land_detail(p,1.2);c*=.9+.2*road_fbm(p*.03);let fine=land_detail(p,.15);if(fine>0.){c+=vec3((road_noise(p*6.)-.5)*.04*fine);}return c;}if(id==9u){let b=land_blocks(q,vec2(3.,2.4));c*= (.9+.12*road_fbm(q*.4))*mix(.8,1.,smoothstep(.01,.04,b.x)*land_detail(q,1.)+1.-land_detail(q,1.));}if(id==4u){let d=land_detail(q,.4);var s=c*.95;if(d>0.){let b=land_blocks(q,vec2(.6,.4));s=mix(s,mix(c*.72,c*(.9+.15*b.y),smoothstep(.004,.015,b.x)),d);}c=s*(.93+.14*road_fbm(q*.15));}return c;}
-fn land_surface(i:Output,front:bool,id:u32)->vec4<f32>{if(id==1u){let result=road_surface(i,normalize(select(-i.normal,i.normal,front)),false,true);return result;}let p=vec2(i.world.x,-i.world.z);let q=vec2(cos(i.lay)*p.x+sin(i.lay)*p.y,-sin(i.lay)*p.x+cos(i.lay)*p.y);
+// The entries below are compiled one by one. Direct3D's compiler takes far longer over
+// one entry with two of these surfaces than over two entries with one each, so an entry
+// holds only what its layers show; land_use.rs chooses between them.
+// Ground laid with a pattern: the road finishes, which are never poured (4 and 9).
+fn land_ground(i:Output,front:bool,id:u32)->vec4<f32>{
+ let p=vec2(i.world.x,-i.world.z);let q=vec2(cos(i.lay)*p.x+sin(i.lay)*p.y,-sin(i.lay)*p.x+cos(i.lay)*p.y);
+ return land_finish(i,land_pattern(id,i.color,p,q),select(-i.normal,i.normal,front),p,id);
+}
+fn land_surface(i:Output,front:bool,id:u32)->vec4<f32>{let p=vec2(i.world.x,-i.world.z);let q=vec2(cos(i.lay)*p.x+sin(i.lay)*p.y,-sin(i.lay)*p.x+cos(i.lay)*p.y);
  var normal=select(-i.normal,i.normal,front);
  var c:vec3<f32>;
  if((id==4u||id==9u)&&asphalt_frame.control.y*asphalt_frame.control.w>.5){
@@ -96,6 +104,10 @@ fn land_surface(i:Output,front:bool,id:u32)->vec4<f32>{if(id==1u){let result=roa
  }else{
    c=land_pattern(id,i.color,p,q);
  }
+ return land_finish(i,c,normal,p,id);
+}
+fn land_finish(i:Output,c0:vec3<f32>,normal:vec3<f32>,p:vec2<f32>,id:u32)->vec4<f32>{
+ var c=c0;
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(id==3u||id==4u||id==9u){c*=(1.-grit.x*.22)*(1.-grit.y*.12*land_detail(p,.6));}if(id==3u||id==4u||id==9u){c=worn_pavement(c,p,street_at(p),land_joint,length(fwidth(p)));}c*=source_ground_relief(p);let w=asphalt_frame.weather;let paved=id<=4u||id==9u||id>=22u;let road=id==1u||id==2u;var wet=w.x;var shine=0.;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}let soaked=ground_soak(wet,1.4-land_rough,land_detail(p,.12)*f32(id==4u||id==9u));if(wet>.01){c*=mix(1.,select(.78,.6,paved),soaked);if(paved){let puddle=street_puddle(p,street_at(p),wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;let d=land_detail(p,.12)*puddle;if(w.w>.01&&d>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*d;}}}if(w.y>.01){let lie=select(select(1.,.15+.85*w.z,paved),w.z,road);let n=road_fbm2(p*.3+vec2(9.));let cover=smoothstep(n*.6,n*.6+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}c=source_dig_colour(c,i.world,true);var lit:vec3<f32>;if(id==3u||id==4u||id==9u){lit=ground_finish(c,normalize(normal),i.world,mix(land_rough,mix(.42,.14,smoothstep(.1,.45,shine))+.3*land_joint,soaked),shine);}else{lit=source_ground_lit(c,normalize(normal),i.world,shine);}let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),land_layer.colour_alpha.a),i.view_depth);}
 
 // A mend is asphalt of its own age (sop-world land_use/mends.rs): the lay holds
@@ -107,21 +119,6 @@ fn road_mended(i:Output)->vec4<f32>{
     let h=grime_hash(vec2(tone,tone*.37+3.));
     let pixel=length(fwidth(p));
     let edge=i.lay-tone*8.+(road_noise(p*9.)-.5)*.012;
-    if(tone>=68.){
-        // An old line: crumbs of paint left in the hollows, or the black that hid it.
-        let black=tone>=69.;let crumbs=road_noise(p*61.)*.5+road_noise(p*17.)*.3+road_noise(p*2.1)*.4;
-        let c=select(vec3(.3,.295,.28),vec3(.03,.03,.032),black)*source_ground_relief(p);
-        let lit=ground_finish(c,vec3(0.,1.,0.),i.world,select(.85,.55,black),0.);
-        let left=mix(.42,smoothstep(select(.62,.42,black),select(.86,.7,black),crumbs),1.-smoothstep(.01,.05,pixel));
-        return vec4(source_apply_fog(vec4(lit,1.),i.view_depth).rgb,left*select(.75,.85,black)*min(1.,.1/max(pixel,.05)));
-    }
-    if(tone>=64.){
-        let inks=array<vec3<f32>,4>(vec3(.82,.17,.03),vec3(.03,.15,.55),vec3(.78,.55,.03),vec3(.72,.72,.7));
-        let c=inks[u32(tone)&3u]*source_ground_relief(p);
-        let dust=smoothstep(.3,.62,road_noise(p*61.)*.6+road_noise(p*17.)*.4);
-        let lit=source_ground_lit(c,vec3(0.,1.,0.),i.world,0.);
-        return vec4(source_apply_fog(vec4(lit,1.),i.view_depth).rgb,dust*.75*min(1.,.03/max(pixel,.01)));
-    }
     road_mend=vec3(edge,h.y,select(1.,2.,h.x<.55));
     // Fresh asphalt is nearly black, then it bleaches past the road around it.
     let shade=select(mix(.82,1.32,h.z),mix(.4,.66,h.z),h.x<.55);
@@ -132,6 +129,25 @@ fn road_mended(i:Output)->vec4<f32>{
     // The kerb and the pavement behind it stay whole.
     let inside=smoothstep(-.04,.04,(ground_cue(p).r-.5)*6.4-.1);
     return vec4(c.rgb,smoothstep(0.,max(pixel,.004),edge)*inside);
+}
+// An old line or a utility's spray (tones from 64 up).
+fn road_marked(i:Output)->vec4<f32>{
+    let p=vec2(i.world.x,-i.world.z);
+    let tone=floor(i.lay/8.);
+    let pixel=length(fwidth(p));
+    if(tone>=68.){
+        // An old line: crumbs of paint left in the hollows, or the black that hid it.
+        let black=tone>=69.;let crumbs=road_noise(p*61.)*.5+road_noise(p*17.)*.3+road_noise(p*2.1)*.4;
+        let c=select(vec3(.3,.295,.28),vec3(.03,.03,.032),black)*source_ground_relief(p);
+        let lit=ground_finish(c,vec3(0.,1.,0.),i.world,select(.85,.55,black),0.);
+        let left=mix(.42,smoothstep(select(.62,.42,black),select(.86,.7,black),crumbs),1.-smoothstep(.01,.05,pixel));
+        return vec4(source_apply_fog(vec4(lit,1.),i.view_depth).rgb,left*select(.75,.85,black)*min(1.,.1/max(pixel,.05)));
+    }
+    let inks=array<vec3<f32>,4>(vec3(.82,.17,.03),vec3(.03,.15,.55),vec3(.78,.55,.03),vec3(.72,.72,.7));
+    let c=inks[u32(tone)&3u]*source_ground_relief(p);
+    let dust=smoothstep(.3,.62,road_noise(p*61.)*.6+road_noise(p*17.)*.4);
+    let lit=source_ground_lit(c,vec3(0.,1.,0.),i.world,0.);
+    return vec4(source_apply_fog(vec4(lit,1.),i.view_depth).rgb,dust*.75*min(1.,.03/max(pixel,.01)));
 }
 // Two courses of setts along the kerb (sop-world land_use/kerb_row.rs). The lay holds
 // their direction in steps of two degrees and how far across them this point lies.
@@ -184,22 +200,32 @@ fn cellar_light(i:Output)->vec4<f32>{
     let lit=ground_finish(c,normalize(vec3(tilt.x*-1.,1.,tilt.y)),i.world,rough,wet*.12*max(solid,frame));
     return vec4(source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth).rgb,mix(1.,.8,smoothstep(.03,.1,pixel)));
 }
-@fragment fn fs_land(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
-    if land_layer.properties.x==255. {
-        // webgpu/soft.ts. Linearized display colour (.08,.07,.06),
-        // squared interpolated alpha, no weather lighting or fog.
-        let dig=source_dig();
-        if !front || source_cut_hidden(i.world) || distance(i.world.xz,dig.xy)<dig.z {discard;}
-        if i.lay>=2000. {return cellar_light(i);}
-        if i.lay>=1000. {return kerb_row(i);}
-        if i.lay>=8. {return road_mended(i);}
-        let colour=vec3(.0071944093,.0059810596,.0048963101)/max(abs(land_season.bed.w),.001);
-        return vec4(colour,i.lay*i.lay*land_layer.colour_alpha.a);
-    }
-    return land_surface(i,front,u32(land_layer.properties.x));
+fn wear_hidden(i:Output,front:bool)->bool{
+    let dig=source_dig();
+    return !front || source_cut_hidden(i.world) || distance(i.world.xz,dig.xy)<dig.z;
 }
-@fragment fn fs_land_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=land_surface(i,front,u32(land_layer.properties.x));if(source_cut_hidden(i.world)){discard;}return c;}
-@fragment fn fs_land_reveal(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=land_surface(i,front,u32(land_layer.properties.x));if(!source_cut_hidden(i.world)){discard;}return c;}
+// Pattern 255. Mends and cellar lights have an entry of their own (`fs_wear_mend`).
+@fragment fn fs_wear(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+    if wear_hidden(i,front) {discard;}
+    if i.lay>=1000. {return kerb_row(i);}
+    if i.lay>=8. {return road_marked(i);}
+    // webgpu/soft.ts. Linearized display colour (.08,.07,.06),
+    // squared interpolated alpha, no weather lighting or fog.
+    let colour=vec3(.0071944093,.0059810596,.0048963101)/max(abs(land_season.bed.w),.001);
+    return vec4(colour,i.lay*i.lay*land_layer.colour_alpha.a);
+}
+@fragment fn fs_wear_mend(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+    if wear_hidden(i,front) {discard;}
+    if i.lay>=2000. {return cellar_light(i);}
+    return road_mended(i);
+}
+@fragment fn fs_land(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return land_surface(i,front,u32(land_layer.properties.x));}
+@fragment fn fs_land_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=land_ground(i,front,u32(land_layer.properties.x));if(source_cut_hidden(i.world)){discard;}return c;}
+// The base is road all over (pattern 1), and no other layer is.
+fn base_road(i:Output,front:bool)->vec4<f32>{return road_surface(i,normalize(select(-i.normal,i.normal,front)),false,true);}
+@fragment fn fs_base(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return base_road(i,front);}
+@fragment fn fs_base_cut(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=base_road(i,front);if(source_cut_hidden(i.world)){discard;}return c;}
+@fragment fn fs_base_reveal(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=base_road(i,front);if(!source_cut_hidden(i.world)){discard;}return c;}
 
 // surface.ts GROUND_DEPTH reuses the fully refined ground. The overhead
 // lattice is already lowered by tiles.ts depthOnlyGround in the worker.

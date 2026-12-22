@@ -1,5 +1,5 @@
 //! Retained Source ordered land surfaces; immutable tile buffers live in Page.
-crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, road, reveal_base, picture_base, pipeline; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, road, reveal_base, picture_base, pipeline, wear; owner,samples=>{owner.samples=samples;});
 mod filtering;
 mod walls;
 pub(crate) use walls::sandstone;
@@ -144,6 +144,8 @@ pub(crate) struct Ready {
     reveal_base:crate::antialiasing::Pipeline,
     picture_base:crate::antialiasing::Pipeline,
     pipeline: crate::antialiasing::Pipeline,
+    /// Pattern 255: soft shade, kerb rows and old paint, then mends and cellar lights.
+    wear:[crate::antialiasing::Pipeline;2],
     binds: Vec<wgpu::BindGroup>,
     season: wgpu::Buffer,
     _layers: Vec<wgpu::Buffer>,
@@ -154,7 +156,7 @@ pub(crate) struct Ready {
 /// both tables reserve exact capacity before construction. Driver metadata is
 /// opaque backend memory, not represented by these literal handle sizes.
 pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_paint.wgsl").len();
-pub const DEPTH_COORDINATOR_CPU_BYTES:usize=14*std::mem::size_of::<crate::antialiasing::Pipeline>();
+pub const DEPTH_COORDINATOR_CPU_BYTES:usize=18*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<crate::antialiasing::Pipeline>());
 pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
@@ -344,6 +346,8 @@ impl Ready {
                 p.set_pipeline(&self.pipeline);
             }
             p.set_bind_group(1, &self.binds[layer + 1], &[]);
+            let worn=SPECS[layer].pattern==WORN;
+            if !worn {p.set_pipeline(&self.pipeline);}
             for page in pages.values().filter(|p| p.renderable()) {
                 let start = page.land.partition_point(|c| (c.layer as usize) < layer);
                 for c in page.land[start..]
@@ -359,7 +363,19 @@ impl Ready {
                     }
                     p.set_vertex_buffer(0, c.vertices.slice(..));
                     p.set_index_buffer(c.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    p.draw_indexed(0..c.count, 0, 0..1);
+                    if worn {
+                        // Marks blend in the order they were laid, so the two shaders take turns.
+                        let mut from=0;
+                        for (turn,&end) in c.turns.iter().enumerate() {
+                            if end>from {
+                                p.set_pipeline(&self.wear[turn%2]);
+                                p.draw_indexed(from..end,0,0..1);
+                            }
+                            from=end;
+                        }
+                    } else {
+                        p.draw_indexed(0..c.count, 0, 0..1);
+                    }
                     if sop_world::land_use::SPECS[layer].name.starts_with("pitch"){stats.court_surface_draws+=1;stats.court_surface_triangles+=u64::from(c.count)/3;}
                     #[cfg(not(target_arch="wasm32"))]
                     if layer==sop_world::land_use::FUNICULAR{
@@ -379,10 +395,27 @@ impl Ready {
         }
     }
 }
+const WORN:u32=255;
+/// Where the two wear shaders take turns: the index each run ends at, the first run
+/// (possibly empty) being `fs_wear`'s, the next `fs_wear_mend`'s, and so on.
+fn turns(vertices:&[sop_world::land_use::Vertex],indices:&[u32])->Box<[u32]>{
+    let mut ends=Vec::new();
+    let mut mend=false;
+    for (k,triangle) in indices.chunks_exact(3).enumerate() {
+        let lay=vertices[triangle[0] as usize].lay;
+        if ((8. ..512.).contains(&lay) || lay>=2000.)!=mend {
+            ends.push(3*k as u32);
+            mend=!mend;
+        }
+    }
+    ends.push(indices.len() as u32);
+    ends.into()
+}
 pub(crate) struct GpuPart {
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
     pub count: u32,
+    turns: Box<[u32]>,
     pub layer: u16,
     pub bounds: [[f32; 3]; 2],
     pub visibility: sop_world::Visibility,
@@ -619,7 +652,7 @@ impl crate::Renderer {
         let compact = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
         let road_attrs=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
         let general = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-        let build = |road:bool,base: bool, double: bool, picture: bool, depth:bool, wall:Option<Wall>| {
+        let build = |road:bool,base: bool, double: bool, picture: bool, depth:bool, wall:Option<Wall>,wear:Option<&'static str>| {
             let vertex=if road{"vs_land_road"}else{match (wall,base,depth){
                 (Some(Wall::Panel),_,_)=>"vs_wall_panel",
                 (Some(_),_,_)=>"vs_step_wall",
@@ -632,9 +665,11 @@ impl crate::Renderer {
                 Some(Wall::Panel)=>"fs_wall_panel",
                 Some(Wall::Face)=>"fs_step_wall",
                 _ if depth=>"fs_ground_depth",
-                _ if base && picture=>"fs_land_reveal",
-                _ if base || road=>"fs_land_cut",
-                _=>"fs_land",
+                _ if base && picture=>"fs_base_reveal",
+                _ if base=>"fs_base_cut",
+                _ if picture=>"fs_base",
+                _ if road=>"fs_land_cut",
+                _=>wear.unwrap_or("fs_land"),
             };
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source land base/ordered overlay"),
@@ -693,21 +728,24 @@ impl crate::Renderer {
         use crate::antialiasing::street_variants;
         // Front, double, picture overlay, reveal and live overlay retain
         // their exact vertex layouts, depth bias and draw order.
-        let ([front, double, picture_base, reveal_base, pipeline, street_front, street_double, overhead_depth, behind, back, face, panel, road], workers) =
+        // The slowest to compile come first, so the last lane does not start on one.
+        let ([pipeline, wear, mend, road, front, double, picture_base, reveal_base, street_front, street_double, overhead_depth, behind, back, face, panel], workers) =
             street_variants::prepare(self, |slot| match slot {
-                0 => build(false,true, false, false, false, None),
-                1 => build(false,true, true, false, false, None),
-                2 => build(false,false, true, true, false, None),
-                3 => build(false,true, true, true, false, None),
-                4 => build(false,false, true, false, false, None),
-                5 => build(false,true, false, false, true, None),
-                6 => build(false,true, true, false, true, None),
-                7 => build(false,false, true, false, true, None),
-                8 => build(false,true,true,false,true,Some(Wall::Behind)),
-                9 => build(false,true,false,false,true,Some(Wall::Back)),
-                10 => build(false,true,false,false,false,Some(Wall::Face)),
-                11 => build(false,true,true,false,false,Some(Wall::Panel)),
-                _ => build(true,false,true,false,false,None),
+                0 => build(false,false, true, false, false, None, None),
+                1 => build(false,false, true, false, false, None, Some("fs_wear")),
+                2 => build(false,false, true, false, false, None, Some("fs_wear_mend")),
+                3 => build(true,false,true,false,false,None, None),
+                4 => build(false,true, false, false, false, None, None),
+                5 => build(false,true, true, false, false, None, None),
+                6 => build(false,false, true, true, false, None, None),
+                7 => build(false,true, true, true, false, None, None),
+                8 => build(false,true, false, false, true, None, None),
+                9 => build(false,true, true, false, true, None, None),
+                10 => build(false,false, true, false, true, None, None),
+                11 => build(false,true,true,false,true,Some(Wall::Behind), None),
+                12 => build(false,true,false,false,true,Some(Wall::Back), None),
+                13 => build(false,true,false,false,false,Some(Wall::Face), None),
+                _ => build(false,true,true,false,false,Some(Wall::Panel), None),
             }, street_variants::pop);
         let base = [front, double];
         let submission = self.queue.submit([encoder.finish()]);
@@ -732,6 +770,7 @@ impl crate::Renderer {
             samples,
             base,street_depth:[street_front,street_double],overhead_depth,walls:[behind,back,face,panel],road,reveal_base,picture_base,
             pipeline,
+            wear:[wear,mend],
             binds,
             season,
             _layers: layers,
@@ -817,10 +856,32 @@ impl crate::Renderer {
             vertices,
             indices,
             count: c.indices.len() as u32,
+            turns: if sop_world::land_use::SPECS.get(usize::from(c.layer)).is_some_and(|s|s.pattern==WORN) {turns(&c.vertices,&c.indices)} else {Default::default()},
             layer: c.layer,
             bounds: c.bounds,
             visibility: c.visibility,
         });
         Ok(())
+    }
+}
+#[cfg(test)]
+mod entry_tests {
+    use sop_world::land_use::{BASE,ROAD_FINISHES,SPECS,Vertex};
+    #[test]
+    fn each_layer_has_a_shader_entry_that_knows_its_pattern() {
+        assert_eq!(BASE.pattern,1);
+        assert!(SPECS.iter().chain(&ROAD_FINISHES).all(|s|s.pattern!=1));
+        assert!(ROAD_FINISHES.iter().all(|s|!matches!(s.pattern,4|9|255)));
+    }
+    #[test]
+    fn wear_shaders_take_turns_in_the_order_laid() {
+        let triangles=|lays:&[f32]| {
+            let vertices:Vec<_>=lays.iter().flat_map(|&lay|[Vertex{position:[0.;3],lay};3]).collect();
+            super::turns(&vertices,&(0..vertices.len() as u32).collect::<Vec<_>>())
+        };
+        // Kerb row, shade, two mends, spray, cellar light.
+        assert_eq!(*triangles(&[1100.5,0.4,8.,511.,512.12,2050.5]),[6,12,15,18]);
+        assert_eq!(*triangles(&[16.1]),[0,3]);
+        assert_eq!(*triangles(&[0.2]),[3]);
     }
 }
