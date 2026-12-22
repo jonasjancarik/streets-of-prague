@@ -370,6 +370,45 @@ fn beta_dense_pavements_are_laid() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 #[ignore = "requires SOP_TEST_PRAHA_DATA pointing to the production survey"]
+fn beta_awkward_tiles_build() {
+    let files = Disk(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").unwrap()));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    for id in [
+        // Over 8,192 triangles of paved surface.
+        TileId(100, 73), TileId(101, 73), TileId(55, 42),
+        // A sliver beside steps, whose outline does not close.
+        TileId(108, 37),
+        // Lane paint that starts before the floor of its tunnel.
+        TileId(61, 67),
+        // A long motorway bridge, and the passages of Chodov's shopping centre.
+        TileId(49, 19), TileId(76, 39),
+    ] {
+        let mut input = bytes(&files, &index, id)
+            .with_source_ground()
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_ground_relief_request(crate::ground_relief::Request::Requested);
+        ready(input.fetch_ground_relief(&files, &index));
+        let packet = input.build_r1(index.clone(), Some(sources.clone()), None, || false)
+            .unwrap_or_else(|e| panic!("{id:?} {e:#}"));
+        assert!(packet.physics.as_ref().unwrap().is_some(), "{id:?}");
+    }
+    // Large squares whose paving was left out.
+    for id in [TileId(24, 65), TileId(47, 54), TileId(49, 70), TileId(49, 71), TileId(60, 76), TileId(76, 72), TileId(79, 55)] {
+        let mut input = bytes(&files, &index, id)
+            .with_source_ground()
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_ground_relief_request(crate::ground_relief::Request::Requested);
+        ready(input.fetch_ground_relief(&files, &index));
+        let packet = input.build_r1(index.clone(), Some(sources.clone()), None, || false).unwrap();
+        let paved = packet.world.paved.as_ref().unwrap();
+        assert!(paved.error.is_none(), "{id:?} {paved:?}");
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "requires SOP_TEST_PRAHA_DATA pointing to the production survey"]
 fn beta_retaining_walls_keep_physical_stations_across_detail_changes() {
     let files = Disk(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").unwrap()));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());

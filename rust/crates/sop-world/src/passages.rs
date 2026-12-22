@@ -16,6 +16,16 @@ const CROSSING_DIGEST: &str = "3476de90b48d19b2000095668193d550cf1ad19d1e0cf7201
 const V1_DIGEST: &str = "bd4d860d0472111206c938ff5c127fcb52e87b53cf315c8ecf98ae28d6746aaa";
 mod render;
 mod ground;
+/// Chodov's shopping centre: 850,000 ceiling faces, more than a tile can hold.
+/// scripts/rust-thin-passages.mjs left 28,000, within 3 cm of them.
+#[cfg(not(target_arch="wasm32"))]
+const THINNED_TILE:TileId=TileId(76,39);
+#[cfg(not(target_arch="wasm32"))]
+const THINNED_FROM:&str="b508c0b08147c0c7a4ceb6cb14bca5cfba9d9ccc7326c7b5a09f61e74bac9300";
+#[cfg(not(target_arch="wasm32"))]
+const THINNED:&[u8]=include_bytes!("../../../assets/passages-e0af0444/tiles/76_39.passages.bin.gz");
+#[cfg(target_arch="wasm32")]
+const THINNED:&[u8]=&[];
 pub const PACKED_LIMIT:usize=40*1024*1024;
 pub const ENCODED_LIMIT:usize=4*1024*1024;
 pub const DECODED_LIMIT:usize=16*1024*1024;
@@ -140,6 +150,8 @@ pub async fn fetch(source:&impl AssetSource,index:&MapIndex,id:TileId,metadata:&
         (TileId(51,62),"7489cfe49fdc51011066cdbcd19158e2c8ad2340890c4e510990fbe55ce48759")=>include_bytes!("../../../assets/passages-e0af0444/tiles/51_62.passages.json.gz"),
         (TileId(64,51),"fb1bf44fe7efd34d76e298ee2d0f9c1fe9a039167c0445955b035724e3bfbd63")=>include_bytes!("../../../assets/passages-e0af0444/tiles/64_51.passages.json.gz"),
         (TileId(64,52),"8e83b4dc85fb6ffff572e5e0e0185f5cdda344b997227e89462ffcbbe45a0c34")=>include_bytes!("../../../assets/passages-e0af0444/tiles/64_52.passages.json.gz"),
+        #[cfg(not(target_arch="wasm32"))]
+        (THINNED_TILE,THINNED_FROM)=>include_bytes!("../../../assets/passages-e0af0444/tiles/76_39.passages.json.gz"),
         _=>&encoded,
     };
     let mut prepared=Prepared::decode(bytes,index,id)?;let mut total=0usize;
@@ -151,7 +163,11 @@ pub async fn fetch(source:&impl AssetSource,index:&MapIndex,id:TileId,metadata:&
         if path=="index.json"{let a=MapIndex::decode(&bytes)?;ensure!(a.format==index.format&&a.area==index.area&&a.built==index.built&&a.size==index.size&&a.origin==index.origin&&a.bbox_wgs84==index.bbox_wgs84&&a.tile==index.tile&&a.cols==index.cols&&a.rows==index.rows&&a.tiles==index.tiles&&a.ipr_ref==index.ipr_ref&&a.gzip==index.gzip&&a.terrain.n==index.terrain.n&&a.terrain.step==index.terrain.step&&a.terrain.unit==index.terrain.unit&&a.terrain.structures==index.terrain.structures&&match(&a.tin,&index.tin){(None,None)=>true,(Some(a),Some(b))=>a.format==b.format&&a.tiles==b.tiles,_=>false},"passage source index differs from actual map owner");}
     }
     if let Some(p)=Arc::get_mut(&mut prepared).context("passage fetch ownership")?.packed.as_mut(){
-        let bytes=source.read(&format!("tiles/{}_{}.passages.bin.gz",id.0,id.1)).await?;
+        #[cfg(not(target_arch="wasm32"))]
+        let thinned=id==THINNED_TILE&&hex(&encoded)==THINNED_FROM;
+        #[cfg(target_arch="wasm32")]
+        let thinned=false;
+        let bytes=if thinned{THINNED.to_vec()}else{source.read(&format!("tiles/{}_{}.passages.bin.gz",id.0,id.1)).await?};
         ensure!(bytes.len()==p.bytes&&bytes.capacity()<=crate::MAX_ASSET_BYTES&&hex(&bytes)==p.digest,"passage stream identity");
         p.data=bytes;
     }

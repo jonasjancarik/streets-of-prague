@@ -2290,6 +2290,8 @@ impl World {
             }else{
                 crate::bridges::slab_finished(polys,tile.r#box,&l.mask,height,terrain,stone.contains(&s.level),s.deck_surface.as_ref(),None,finish.as_ref(),self.deck_ends.get(i))?
             };
+            // Long bridges fill most of the append budget, spare capacity included.
+            mesh.vertices.try_reserve_exact(geometry.vertices.len())?;
             mesh.append(geometry);
         }
         Ok(mesh)

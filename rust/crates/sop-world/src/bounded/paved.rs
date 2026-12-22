@@ -2,7 +2,7 @@
 use super::*;
 pub(crate) mod index;
 use crate::pavement_laying::{PreparationBudget, sum_bytes};
-const OUTPUT: usize = 4 * 1024 * 1024;
+const OUTPUT: usize = 8 * 1024 * 1024;
 const SCRATCH: usize = 12 * 1024 * 1024;
 const WORK: u64 = 20_000_000;
 /// Source ground.layers ordering, including later currently-unrendered families.
@@ -90,6 +90,10 @@ pub struct Receipt {
     pub square_laying: Option<crate::pavement_laying::Receipt>,
 }
 const PASS_WORK: u64 = 100_000_000;
+/// Large squares on the PC, whose passes have the profile's limit each.
+const DETAIL_WORK: u64 = 60_000_000;
+/// Ground faces under one square, and the pieces it cuts them into.
+const FACES: usize = 32_768;
 fn remaining_work(parent_work:Option<u64>)->u64{WORK.min(PASS_WORK.saturating_sub(parent_work.unwrap_or(0)))}
 
 #[derive(Clone, Copy)]
@@ -102,8 +106,11 @@ pub(super) struct Parent {
 }
 impl Parent {
     fn allowance(self, profile: crate::ground_work::Profile) -> Result<u64> {
-        if profile == crate::ground_work::Profile::Shared || self.physical == 0 {
+        if profile == crate::ground_work::Profile::Shared {
             return Ok(remaining_work(Some(self.clip)));
+        }
+        if self.physical == 0 {
+            return Ok(DETAIL_WORK.min(profile.limit().saturating_sub(self.clip.saturating_add(self.metadata))));
         }
         // Explicit spacing builds the solid IR first, then drops its cut
         // index. Only the second pass emits the mesh consumed by paving.
@@ -244,12 +251,12 @@ impl World {
                 && b.ground_work != crate::ground_work::Profile::Shared
                 && self.display_spacing().is_some()
             {
-                ensure!(p.physical <= PASS_WORK, "paved physical pass work");
+                ensure!(p.physical <= b.ground_work.limit(), "paved physical pass work");
                 let cap = b.ground_work.aggregate(true, p.physical != 0);
                 let total = p.clip.checked_add(p.metadata).context("paved parent overflow")?;
                 let remaining = cap.checked_sub(total).context("paved parent work")?;
                 receipt.stats.detail_work = p.clip.checked_sub(p.mask).context("paved detail passes")?;
-                remaining_work(Some(p.mask)).min(remaining)
+                DETAIL_WORK.min(b.ground_work.limit().saturating_sub(p.mask)).min(remaining)
             } else {
                 parent.map_or(Ok(WORK), |p| p.allowance(b.ground_work))?
             };
@@ -312,7 +319,7 @@ impl World {
                                 ensure!(!cancel(), "paved cancelled");
                                 let xy = face.map(|v| [f64::from(v.position[0]), -f64::from(v.position[2])]);
                                 if authored.intersects_ground_face(xy)? {
-                                    ensure!(nearby.len() < 16384, "paved candidate limit");
+                                    ensure!(nearby.len() < FACES, "paved candidate limit");
                                     nearby.try_reserve(1)?;
                                     nearby.push(id as u32);
                                 }
@@ -337,7 +344,7 @@ impl World {
                         }
                         let mut input = Vec::new();
                         let mut emit = |t| {
-                            ensure!(input.len() < 16384, "paved intersection triangles");
+                            ensure!(input.len() < FACES, "paved intersection triangles");
                             physics::push(&mut input, t)
                         };
                         // A dense square can fill the intersection budget with
@@ -536,7 +543,8 @@ mod tests {
         let p = Parent { clip:132_367_225, mask:60_000_000, physical:61_000_000, metadata:1_000_000 };
         assert_eq!(p.allowance(Shared)?, 0);
         assert_eq!(p.allowance(Native)?, WORK);
-        assert_eq!(Parent{physical:0,..p}.allowance(Native)?, 0);
+        assert_eq!(Parent{physical:0,..p}.allowance(Native)?, DETAIL_WORK);
+        assert_eq!(Parent{clip:199_500_000,physical:0,..p}.allowance(Native)?, 0);
         assert_eq!(Parent{clip:160_000_000,..p}.allowance(Native)?, 1_000_000);
         assert_eq!(Parent{metadata:66_632_775,..p}.allowance(Native)?, 1_000_000);
         assert!(Parent{physical:100_000_001,..p}.allowance(Native).is_err());

@@ -31,6 +31,9 @@ pub(crate) fn with_unbounded_planes<T>(build: impl FnOnce() -> T) -> T {
 /// Measured whole Source-ground cold phase; ordinary Mask defaults stay100M.
 /// Actual60_63 requires128,293,969 operations without changing its8MiB mask.
 pub(crate) const SOURCE_GROUND_WORK:u64=crate::ground_work::Profile::Shared.limit();
+/// Most triangles one mask covers. A dense tile's paved surfaces need just over
+/// 9,000. The masks' own 8 MiB still holds them all.
+pub(crate) const FOOTPRINTS:usize=16_384;
 #[derive(Clone, Copy)]
 /// Hard preparation caps. Vertex counts apply to each replacement mesh; bytes
 /// and work are shared across all replacements made with this mask.
@@ -188,7 +191,7 @@ impl Mask {
         ensure!(
             limits.input_vertices <= 1_048_576
                 && limits.output_vertices <= 1_048_576
-                && limits.footprints <= 8192
+                && limits.footprints <= FOOTPRINTS
                 && limits.bytes <= 128 * 1024 * 1024
                 && limits.work <= profile.limit(),
             "stair ground admitted limits"

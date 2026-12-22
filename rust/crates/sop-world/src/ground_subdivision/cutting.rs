@@ -456,7 +456,16 @@ fn triangle<P: CutSource>(
             }
             continue;
         }
-        let joined = arrangement::outline_in(&cells, winding, b).map_err(widen)?;
+        let joined = match arrangement::outline_in(&cells, winding, b) {
+            Ok(v) => v,
+            // Rounded to 1e-7 m, a sliver between the cells
+            // leaves an outline that never closes. They still cover the ground.
+            Err(Error::Invalid) => {
+                out.emit_cells(&cells, side, winding, b)?;
+                continue;
+            }
+            Err(e) => return Err(widen(e)),
+        };
         let before = b.bytes;
         // Every per-label join remains alive until its triangulated result has
         // been copied; label-local helpers retire before the next label.

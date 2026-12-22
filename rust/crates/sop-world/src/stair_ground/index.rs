@@ -5,9 +5,10 @@ use anyhow::{Result, ensure};
 use std::cmp::Ordering;
 
 const LEAF: usize = 8;
-const ORDER_WORDS:usize=8192/64;
+const ORDER_WORDS:usize=super::FOOTPRINTS/64;
+const GROUPS:usize=ORDER_WORDS/64;
 /// One paid cold Source batch temporary, not an index or retained cache.
-pub(super) struct SourceOrder{words:Vec<u64>,active:[u64;2],pub work:u64,measure:bool}
+pub(super) struct SourceOrder{words:Vec<u64>,active:[u64;GROUPS],pub work:u64,measure:bool}
 impl SourceOrder{
     pub const BYTES:usize=std::mem::size_of::<Self>()+ORDER_WORDS*8;
     pub fn new(b:&mut Budget,measure:bool)->Result<Self>{
@@ -15,7 +16,7 @@ impl SourceOrder{
         let result=(||{
             checked(b.add(Self::BYTES))?;
             checked(b.take(ORDER_WORDS+2))?;
-            let mut out=Self{words:Vec::new(),active:[0;2],work:0,measure};
+            let mut out=Self{words:Vec::new(),active:[0;GROUPS],work:0,measure};
             out.words.try_reserve_exact(ORDER_WORDS)?;
             ensure!(out.words.capacity()==ORDER_WORDS,"Source order actual scratch capacity");
             out.words.resize(ORDER_WORDS,0);Ok(out)
@@ -42,7 +43,7 @@ impl SourceOrder{
                 self.words[word]|=bit;self.active[word/64]|=1u64<<(word%64);
             }
             ids.clear();
-            for(group,slot)in self.active.iter_mut().enumerate(){
+            for(group,slot)in self.active.iter_mut().enumerate().take(max.div_ceil(4096).max(2)){
                 checked(b.take(2))?;let mut active=std::mem::take(slot);
                 while active!=0{
                     checked(b.take(5))?;let word_id=group*64+active.trailing_zeros() as usize;
@@ -175,7 +176,7 @@ impl Index {
         out.build(footprints, 0..footprints.len(), max * 2 - 1, b)?;
         Ok(out)
     }
-    // At most 4096 footprints, median split: recursion <=13 frames, regardless
+    // At most 16384 footprints, median split: recursion <=15 frames, regardless
     // of geometry extent or overlapping/degenerate bounding boxes.
     fn build(
         &mut self,
@@ -393,22 +394,22 @@ mod source_order_tests{
         let mut order=SourceOrder::new(&mut b,true)?;
         assert_eq!(b.bytes,SourceOrder::BYTES);
         assert_eq!(b.bytes,std::mem::size_of_val(&order)+order.words.capacity()*8);
-        for count in [0,1,16,17,64,8192,23]{
-            // Odd multiplication permutes the actual8192-ID domain, including
+        for count in [0,1,16,17,64,8192,16384,23]{
+            // Odd multiplication permutes the actual16384-ID domain, including
             // sparse high IDs and repeated reuse of every scratch word.
-            let mut actual=(0..count).map(|i|(i*4051+8191)%8192).rev().collect::<Vec<_>>();
+            let mut actual=(0..count).map(|i|(i*4051+16383)%16384).rev().collect::<Vec<_>>();
             let mut expected=actual.clone();let mut reference=budget(8*1024*1024,10_000_000);
             sort(&mut expected,|a,c|a.cmp(&c),&mut reference)?;
-            order.restore(&mut actual,8192,&mut b)?;
+            order.restore(&mut actual,16384,&mut b)?;
             assert_eq!(actual,expected,"exact same ascending private IDs as legacy heapsort");
             assert!(order.words.iter().all(|w|*w==0));
-            assert_eq!(order.active,[0;2]);
+            assert_eq!(order.active,[0;GROUPS]);
         }
         order.retire(&mut b);assert_eq!(b.bytes,0);Ok(())
     }
     #[test]
     fn source_order_refusals_and_cancellation_keep_scratch_paid_until_drop()->Result<()>{
-        for(mut b,expected_work)in[(budget(SourceOrder::BYTES-1,10_000),0),(budget(SourceOrder::BYTES,127),130)]{
+        for(mut b,expected_work)in[(budget(SourceOrder::BYTES-1,10_000),0),(budget(SourceOrder::BYTES,127),ORDER_WORDS as u64+2)]{
             assert!(SourceOrder::new(&mut b,true).is_err());assert_eq!(b.bytes,0);assert_eq!(b.work,expected_work);
         }
         for bad in [vec![8192;17],vec![3;17]]{
@@ -416,7 +417,7 @@ mod source_order_tests{
             assert!(order.restore(&mut ids,8192,&mut b).is_err());assert_eq!(b.bytes,SourceOrder::BYTES);
             order.retire(&mut b);assert_eq!(b.bytes,0);
         }
-        let mut b=budget(8*1024*1024,135);let mut order=SourceOrder::new(&mut b,true)?;
+        let mut b=budget(8*1024*1024,ORDER_WORDS as u64+7);let mut order=SourceOrder::new(&mut b,true)?;
         let mut ids=(0..17).rev().collect::<Vec<_>>();let before=ids.clone();
         assert!(order.restore(&mut ids,8192,&mut b).is_err());assert_eq!(ids,before);
         assert_eq!(b.bytes,SourceOrder::BYTES);order.retire(&mut b);assert_eq!(b.bytes,0);

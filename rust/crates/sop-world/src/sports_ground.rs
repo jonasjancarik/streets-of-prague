@@ -104,9 +104,18 @@ struct Source<'a> {
     level:Option<usize>,
 }
 impl Source<'_> {
+    /// None off a level, and where the road runs past the end of its floor: a
+    /// line starts at the mouth of a tunnel, a little before the tunnel does.
+    /// That part lies on the ground, as the ends of bridges do.
+    fn on_level(&self,x:f64,y:f64)->Result<Option<f64>>{
+        let Some(level)=self.level else{return Ok(None)};
+        let h=self.world.declared_level_sample(level,x,y).context("paint declared level absent")?;
+        let lift=if self.world.tiles[0].metadata.structures[level].kind==crate::levels::Kind::Tunnel{0.05}else{0.};
+        Ok(h.is_finite().then_some(h+lift))
+    }
     fn height(&self, x: f64, y: f64, s: Side) -> Result<f64> {
         ensure!(!(self.cancel)(), "sports cancelled");
-        if let Some(level)=self.level{let h=self.world.declared_level_sample(level,x,y).context("paint declared level absent")?+if self.world.tiles[0].metadata.structures[level].kind==crate::levels::Kind::Tunnel{0.05}else{0.};ensure!(h.is_finite(),"paint actual level height unavailable");return Ok(h);}
+        if let Some(h)=self.on_level(x,y)?{return Ok(h);}
         let h = self.world.tram_ground(
             x,
             y,
@@ -125,10 +134,11 @@ impl g::BendSource for Source<'_> {
         Ok(self.sides.as_ref().map_or(0, |s| s.at(x, y)))
     }
     fn heights(&mut self, x: f64, y: f64, s: Side) -> Result<[f64; 3]> {
+        if let Some(h)=self.on_level(x,y)?{return Ok([h,0.,0.]);}
         Ok([
             self.height(x, y, s)?,
-            if self.level.is_some(){0.}else{self.world.tram_depth(x, y, true)},
-            if self.level.is_some(){0.}else{self.world.tram_depth(x, y, false)},
+            self.world.tram_depth(x, y, true),
+            self.world.tram_depth(x, y, false),
         ])
     }
 }
@@ -150,7 +160,7 @@ impl g::DrapeSource for Source<'_> {
         Source::height(self, x, y, s)
     }
     fn depth(&mut self, x: f64, y: f64) -> Result<f64> {
-        Ok(if self.level.is_some(){0.}else{self.world.tram_depth(x, y, self.street)})
+        Ok(if self.on_level(x,y)?.is_some(){0.}else{self.world.tram_depth(x, y, self.street)})
     }
 }
 fn kernel<T, E: std::fmt::Debug>(r: std::result::Result<T, g::Error<E>>) -> Result<T> {

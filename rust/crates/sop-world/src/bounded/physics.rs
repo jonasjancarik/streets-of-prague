@@ -421,7 +421,7 @@ fn coverage_prepared<'a>(
             continue;
         }
         polygon(p, &mut |t| {
-            ensure!(triangles.len() < 8192, "R1 coverage footprint limit");
+            ensure!(triangles.len() < crate::stair_ground::FOOTPRINTS, "R1 coverage footprint limit");
             push(&mut triangles, t.map(|p| [p[0], p[1], 0.]))
         })?;
     }
@@ -434,13 +434,13 @@ fn coverage_prepared<'a>(
             ensure!(!cancel.is_some_and(|f| f()), "R1 coverage cancelled");
             let cached = extra_bounds.map(|b| b[group * GROUP + i]);
             if !relevant(&mut t.into_iter().map(|p| [p[0], p[1]]), cached)? { continue; }
-            ensure!(triangles.len() < 8192, "R1 coverage footprint limit");
+            ensure!(triangles.len() < crate::stair_ground::FOOTPRINTS, "R1 coverage footprint limit");
             push(&mut triangles, t)?;
         }
     }
     let limits=Limits {
             bytes: 8 * 1024 * 1024,
-            footprints:8192,
+            footprints:crate::stair_ground::FOOTPRINTS,
             work: work - scans,
             ..Limits::default()
         };
