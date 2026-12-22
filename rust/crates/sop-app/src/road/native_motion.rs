@@ -482,7 +482,7 @@ impl NativeMotion {
             car_cursor:None,standing_cursor:None,tram_cursor:None,
             external_contacts:vec![None;32],
             external_scratch:vec![None;32],
-            external_falls:vec![None;32],
+            external_falls: Vec::with_capacity(32),
             last_external:None,contact_reconciled:None,
             loose,
             indices,
@@ -689,7 +689,10 @@ impl NativeMotion {
 
     pub fn prepare_external_capacity(&mut self)->Result<(),Error>{
         if self.has_external_contacts(){return Err(Error::Sequence);}
-        if self.external_falls.len()<contact_capacity::CARS{self.external_falls.try_reserve_exact(contact_capacity::CARS-self.external_falls.len()).map_err(|_|Error::Limit)?;self.external_falls.resize(contact_capacity::CARS,None);}
+        if self.external_falls.capacity() < contact_capacity::CARS {
+            self.external_falls.try_reserve_exact(contact_capacity::CARS - self.external_falls.len())
+                .map_err(|_| Error::Limit)?;
+        }
         if self.external_contacts.capacity()<EXTERNAL_CONTACT_CAPACITY{self.external_contacts.try_reserve_exact(EXTERNAL_CONTACT_CAPACITY-self.external_contacts.len()).map_err(|_|Error::Limit)?;}
         if self.external_contacts.capacity()>EXTERNAL_CONTACT_CAPACITY{return Err(Error::Limit);}
         if self.external_scratch.capacity()<EXTERNAL_CONTACT_CAPACITY{self.external_scratch.try_reserve_exact(EXTERNAL_CONTACT_CAPACITY-self.external_scratch.len()).map_err(|_|Error::Limit)?;}
@@ -760,7 +763,21 @@ impl NativeMotion {
 
     pub fn queue_external_falls(&mut self,owner:u64,sequence:u64,falls:impl Iterator<Item=(CityActorId,[f64;2])>)->Result<(),Error>{
         if self.last_external!=Some((owner,sequence))||self.external_falls.iter().any(Option::is_some){return Err(Error::Sequence);}
-        let mut next=vec![None;self.external_falls.len()];for (n,(id,v))in falls.enumerate(){if n==next.len()||!v.into_iter().all(f64::is_finite)||next[..n].iter().flatten().any(|(i,_)|*i==id){return Err(Error::Limit);}next[n]=Some((id,v));}self.external_falls=next;Ok(())
+        // Only a live event needs a cursor slot. Retirement can leave holes
+        // in a partially consumed batch, so clear only after the check above.
+        let batch = &mut self.external_falls;
+        batch.clear();
+        let limit = if batch.capacity() >= contact_capacity::CARS { contact_capacity::CARS } else { 32 };
+        for (id, velocity) in falls {
+            if batch.len() >= limit || !velocity.into_iter().all(f64::is_finite)
+                || batch.iter().flatten().any(|(prior, _)| *prior == id)
+            {
+                batch.clear();
+                return Err(Error::Limit);
+            }
+            batch.push(Some((id, velocity)));
+        }
+        Ok(())
     }
     pub fn events(&self) -> &[ContactEvent] {
         &self.events
