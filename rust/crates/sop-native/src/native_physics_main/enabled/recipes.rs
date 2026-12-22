@@ -29,30 +29,40 @@ pub(super) fn retained_bytes(cooked: &Cooked) -> Option<usize> {
 // Even on a large machine, allow a full worker to enter without chasing
 // speculative loans. The active preset may be smaller than the hard limit.
 fn fits(cache: &Cache<PreparedTile>, target: usize, additional: usize) -> bool {
-    fits_after_return(cache, target, additional, 0)
+    target.min(cache.cpu_limit()).checked_sub(WORKER_BYTES)
+        .is_some_and(|limit| fits_after_return(cache, limit, additional, 0))
 }
 
 fn fits_after_return(cache: &Cache<PreparedTile>, target: usize, additional: usize, refund: usize) -> bool {
     let used = cache.cpu_limit().saturating_sub(cache.cpu_headroom()).saturating_sub(refund);
-    used.saturating_add(additional).saturating_add(WORKER_BYTES) <= target.min(cache.cpu_limit())
+    used.saturating_add(additional) <= target.min(cache.cpu_limit())
 }
 
-// A paid city job or the existing shared R1 worker already occupies
-// part of the predicted worker allowance. Never charge the same loan
-// twice at the soft target. Still leave a whole worker under the hard
-// cap. New speculation must pass the stricter fits() test.
+// Maximum steady charge for keeping already cooked geometry. A live
+// city build has its own pin. On join it hands off that pin, or needs
+// the ordinary retained page allowance. Reserving another entire worker
+// during the build discards nearby shapes before they can be used.
+// Private replacements keep their original full publication margin.
+// New speculation always uses the stricter fits() test.
 fn retention_limit(
     cache: &Cache<PreparedTile>,
     target: usize,
     shared: Option<&TemporaryCpu>,
 ) -> usize {
     if target == 0 { return 0; }
-    let paid = if cache.counts().pending_jobs != 0 {
+    let pending = cache.counts().pending_jobs;
+    if pending == 1 && cache.residents().any(|r| {
+        r.readiness == sop_world::streaming::Readiness::Loading && r.cpu_rejection.is_none()
+    }) {
+        let reserve = sop_world::tile_job::physics_budget::RETAINED_BYTES;
+        return target.min(cache.cpu_limit().saturating_sub(reserve));
+    }
+    let paid = if pending != 0 {
         WORKER_BYTES
     } else {
         shared.filter(|p| cache.owns_temporary_cpu(p)).map_or(0, |p| p.bytes().min(WORKER_BYTES))
     };
-    target.saturating_add(paid).min(cache.cpu_limit())
+    target.saturating_add(paid).min(cache.cpu_limit()).saturating_sub(WORKER_BYTES)
 }
 
 // Rank the actual closest edge, even for a partial tile. The player's
@@ -130,11 +140,11 @@ impl State {
         // A far street can have the newest ticket. Under pressure release
         // distant recipes first, keeping required and near support longest.
         // Only rank when another consumer actually needs space.
-        if self.reusable.iter().any(Option::is_some) && !fits(cache, retention_target, 0) {
+        if self.reusable.iter().any(Option::is_some) && !fits_after_return(cache, retention_target, 0, 0) {
             for (_, _, i) in self.eviction_order(cache, player) {
                 tracing::debug!(target:"sop_native::residency", ticket=?self.reusable[i].as_ref().unwrap().ticket, target_bytes=target, limit=retention_target, headroom=cache.cpu_headroom(), "collision trim");
                 self.reusable[i] = None;
-                if fits(cache, retention_target, 0) {
+                if fits_after_return(cache, retention_target, 0, 0) {
                     break;
                 }
             }
@@ -340,7 +350,7 @@ impl State {
         if !cache.owns_temporary_cpu(&loan) || loan.shrink_to(bytes).is_err() {
             return;
         }
-        if !fits(cache, retention_limit(cache, self.recipe_target, None), 0) {
+        if !fits_after_return(cache, retention_limit(cache, self.recipe_target, None), 0, 0) {
             return;
         }
         let Some(cooked) = cooked.into_cached(&done.source) else { return };
@@ -351,4 +361,39 @@ impl State {
         });
         self.warmed = self.warmed.saturating_add(1);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn collision_cook_already_paid_city_build_protects_publication_without_trimming_a_second_worker() {
+    use sop_world::streaming::Budget;
+    use sop_world::tile_job::physics_budget::RETAINED_BYTES;
+
+    const MIB: usize = 1024 * 1024;
+    let cap = 3072 * MIB;
+    let mut cache = Cache::<PreparedTile>::new(Budget {
+        tiles: 2, jobs: 2, cpu_bytes: cap, gpu_bytes: 1,
+    }).unwrap();
+    let tile = TileId(64, 63);
+    cache.reconcile([Demand {
+        tile, priority: 0, cpu_required: false, required: false, gpu_requested: true,
+    }]).unwrap();
+    let ticket = cache.requests()[0];
+    // liveLow18 had ten paid recipes removed with 204 MiB free while
+    // this loading ticket occupied one of the two job slots.
+    let used = cap - 204 * MIB;
+    let load = cache.reserve_temporary_cpu(used).unwrap();
+    let room = retention_limit(&cache, cap, None);
+    assert_eq!(room, cap - RETAINED_BYTES);
+    assert!(fits_after_return(&cache, room, 0, 0));
+    assert!(!fits(&cache, cap, 1));
+    assert!(!fits_after_return(&cache, retention_limit(&cache, used - 1, None), 0, 0));
+    assert_eq!(retention_limit(&cache, 0, None), 0);
+    let extra = cache.reserve_temporary_cpu(room - used + 1).unwrap();
+    assert!(!fits_after_return(&cache, room, 0, 0));
+    drop(extra);
+    assert!(cache.finish(ticket, Err(anyhow::anyhow!("cancelled load"))));
+    assert_eq!(retention_limit(&cache, cap, None), cap - WORKER_BYTES);
+    drop(load);
+    assert_eq!(cache.cpu_headroom(), cap);
 }
