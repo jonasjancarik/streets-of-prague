@@ -275,11 +275,12 @@ impl Street {
     pub(in super::super) fn finish(
         &self,
         available: usize,
+        limit: u64,
         work: &mut u64,
         cancel: Option<&dyn Fn() -> bool>,
         mut out: impl FnMut(bool, [[f64; 3]; 3], usize) -> Result<()>,
     ) -> Result<()> {
-        let limit = super::SOURCE_GROUND_WORK
+        let limit = limit
             .checked_sub(*work)
             .context("street batch work")?;
         *work += emit(
@@ -368,7 +369,7 @@ mod tests {
             4096,
         )?;
         let mut out = Vec::new();
-        street.finish(4096, &mut 0, None, |sett, t, held| {
+        street.finish(4096, super::super::SOURCE_GROUND_WORK, &mut 0, None, |sett, t, held| {
             assert!(held > 0);
             out.push((sett, t));
             Ok(())

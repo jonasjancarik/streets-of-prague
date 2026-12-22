@@ -137,6 +137,7 @@ pub(super) fn drape(
         work: meter.left().min(100_000_000),
         ..Default::default()
     };
+    let triangles = mesh.indices.len() / 3;
     let a = crate::mapped_water::drape(
         mesh,
         world,
@@ -145,7 +146,10 @@ pub(super) fn drape(
         layer == super::STREET_WEAR,
         limits,
         meter.cancel,
-    )?;
+    ).with_context(|| format!(
+        "land layer {layer}, {triangles} triangles, prior {}, land work {}, remaining {}, bytes {}",
+        meter.stats.prior_work, meter.stats.work, limits.work, limits.bytes
+    ))?;
     meter.phase(prior + a.peak_bytes)?;
     meter.work(a.work)?;
     publish(a, out, meter, layer, prior - out.heap_bytes())

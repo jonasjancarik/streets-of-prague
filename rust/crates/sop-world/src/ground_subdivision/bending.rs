@@ -142,7 +142,8 @@ impl<'a, P: BendSource> Bender<'a, P> {
             }
         }
         if self.said.len * 2 >= self.said.entries.len() {
-            self.said.grow(b)?;
+            // Keyed by edge, and a mesh has about three times as many edges as points.
+            self.said.grow(b.limits.indices, b)?;
         }
         let at = self.said.slot(key, b)?;
         self.said.entries[at] = Entry {

@@ -468,7 +468,10 @@ impl Ground{
                 ensure!(self.road_parts.len()<9,"Source road family part count");
                 let grow=(self.road_parts.len()+1).checked_mul(std::mem::size_of::<Mesh>()).context("Source road family header growth")?;
                 let held=crate::streaming::checked_bytes([self.road_parts_bytes(),crate::pavement_laying::mesh_bytes(&self.road),crate::pavement_laying::mesh_bytes(&self.terrain),crate::pavement_laying::mesh_bytes(&self.kerb),grow])?;
-                ensure!(held<=RENDER_APPEND_BYTES,"Source road family raw64MiB growth");let _=picture.remaining(fixed.checked_add(held).and_then(|n|n.checked_add(extra)).context("Source road family whole growth")?)?;
+                if !matches!(picture, GroundPicture::Quality { .. }) {
+                    ensure!(held <= RENDER_APPEND_BYTES, "Source road family raw64MiB growth");
+                }
+                let _ = picture.remaining(fixed.checked_add(held).and_then(|n|n.checked_add(extra)).context("Source road family whole growth")?)?;
                 self.road_parts.try_reserve_exact(1)?;
                 self.road_parts.push(std::mem::take(&mut self.road));
     }
@@ -703,8 +706,8 @@ impl World {
         };
         if matches!(picture,GroundPicture::Quality{..}) {
             let b=self.bounds;
-            terrain_picture.surface(self,[[b[0],b[1]],[b[2],b[1]],[b[0],b[3]]],0.,cut,cancel,&mut render_work,&mut terrain_source)?;
-            terrain_picture.surface(self,[[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]],0.,cut,cancel,&mut render_work,&mut terrain_source)?;
+            terrain_picture.surface(self,[[b[0],b[1]],[b[2],b[1]],[b[0],b[3]]],0.,cut,cancel,work_limit,&mut render_work,&mut terrain_source)?;
+            terrain_picture.surface(self,[[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]],0.,cut,cancel,work_limit,&mut render_work,&mut terrain_source)?;
         } else if let Some(tin)=&self.tin {
             tin.terrain_source(self.index.reference(),self.underpass.as_deref(),&mut terrain_source)?;
         } else {self.lattice_source(cut,&mut terrain_source)?;}
@@ -731,7 +734,7 @@ impl World {
         work += scans + terrain_mask.work();
         drop(terrain_mask);
         drop(input);
-        terrain_picture.kernel_budget(profile,witness.bytes(),0)?.finish_attributed(self,&seeds,&mut grade_cache,None,None,Some(&mut out.wall_cuts),cancel,&mut render_work,&mut|mut t,_,held|{lower(&mut t)?;terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel)})?;
+        terrain_picture.kernel_budget(profile,witness.bytes(),0)?.finish_attributed(self,&seeds,&mut grade_cache,None,None,Some(&mut out.wall_cuts),cancel,work_limit,&mut render_work,&mut|mut t,_,held|{lower(&mut t)?;terrain_picture.render_witness(profile,&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true,Kind::Terrain,&mut witness,terrain_picture.bytes(),held,cancel)})?;
         drop(seeds);
         let mut street=ground_render::Street::default();
         // Keep the existing bank mask partition on quays. It supplies
@@ -752,8 +755,7 @@ impl World {
             let others=crate::streaming::checked_bytes([fixed,raw,street.bytes()])?;
             let _=picture.remaining(others.checked_add(witness.bytes()).context("road witness actual phase")?)?;
             let road_phase=picture.remaining(others)?;
-            let road_picture=road_phase;
-            let road_picture=if native{road_picture.capped(RENDER_APPEND_BYTES.checked_sub(raw).context("Source road family raw64MiB siblings")?)}else{road_picture};
+            let road_picture = road_phase.component(profile, raw)?;
             let raw_road=crate::pavement_laying::mesh_bytes(&out.road);
             let surface_picture=road_picture.remaining(raw_road)?.capped(road_phase.bytes().checked_sub(raw_road.checked_add(witness.bytes()).context("road witness seed siblings")?).context("road witness seed phase")?);
             let mut input = Vec::new();
@@ -767,7 +769,7 @@ impl World {
                     if super::cross(t[0],t[1],t[2]) < 0. { t.swap(1,2); }
                     return push(&mut input, t.map(|[x,y]| [x,y,0.]));
                 }
-                surface_picture.surface(self,t,0.,cut,cancel,&mut render_work,&mut |mut t| {
+                surface_picture.surface(self,t,0.,cut,cancel,work_limit,&mut render_work,&mut |mut t| {
                     ensure!(!cancelled(), "R1 road capture cancelled");
                     if !quality && matches!(*name, "parking" | "sett" | "road" | "trambed" | "bed_sett" | "bed_grass" | "bed_gravel" | "bed_asphalt") {
                         for p in &mut t {
@@ -824,21 +826,21 @@ impl World {
             let mask_work=mask.work();drop(mask);drop(input);
             if joined {
                 road_phase.kernel_budget(profile,witness.bytes(),raw_road)?
-                    .finish_attributed(self,&seeds,&mut grade_cache,None,Some((&mut street,*name=="sett")),None,cancel,&mut render_work,&mut|_,_,_|anyhow::bail!("unexpected street batch emission"))?;
+                    .finish_attributed(self,&seeds,&mut grade_cache,None,Some((&mut street,*name=="sett")),None,cancel,work_limit,&mut render_work,&mut|_,_,_|anyhow::bail!("unexpected street batch emission"))?;
                 work+=scans+mask_work;
                 if ordered.get(i+1).is_some_and(|(next,_)|matches!(*next,"sett"|"road")){continue;}
                 drop(seeds);
                 let mut family=None;
                 let mut phase=picture.remaining(fixed+raw+street.bytes())?;
-                let mut display=if native{phase.capped(RENDER_APPEND_BYTES-raw)}else{phase};
+                let mut display = phase.component(profile, raw)?;
                 let free=phase.bytes().checked_sub(witness.bytes()+crate::pavement_laying::mesh_bytes(&out.road)).context("street seam workspace")?;
-                street.finish(free,&mut render_work,cancel,|sett,mut t,scratch|{
+                street.finish(free,work_limit,&mut render_work,cancel,|sett,mut t,scratch|{
                     if family!=Some(sett){
                         if native&&family.is_some(){
                             out.split_road(picture,fixed,witness.bytes()+street.bytes()+scratch)?;
                             let raw=crate::pavement_laying::mesh_bytes(&out.terrain)+crate::pavement_laying::mesh_bytes(&out.kerb)+out.road_parts_bytes();
                             phase=picture.remaining(fixed+raw+street.bytes())?;
-                            display=phase.capped(RENDER_APPEND_BYTES.checked_sub(raw).context("street display siblings")?);
+                            display = phase.component(profile, raw)?;
                         }
                         family=Some(sett);
                         let first=out.road.vertices.len();
@@ -854,7 +856,7 @@ impl World {
                 street=ground_render::Street::default();
                 continue;
             }
-            road_phase.kernel_budget(profile,witness.bytes(),raw_road)?.finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|mut t,held|{
+            road_phase.kernel_budget(profile,witness.bytes(),raw_road)?.finish(self,&seeds,&mut grade_cache,cancel,work_limit,&mut render_work,&mut|mut t,held|{
                 if matches!(*name,"parking"|"sett"|"road"|"trambed"|"bed_sett"|"bed_grass"|"bed_gravel"|"bed_asphalt"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}} else { lower(&mut t)?; }
                 road_picture.render_witness(profile,&mut out.road,t,color,true,Kind::Road,&mut witness,road_phase.bytes(),held,cancel)
             })?;
@@ -867,8 +869,7 @@ impl World {
         if let Some(c)=c.as_deref_mut(){c.complete(Kind::Road)?;}
         let kerb_raw=crate::streaming::checked_bytes([crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.road),out.road_parts_bytes()])?;
         let kerb_phase=picture.remaining(crate::streaming::checked_bytes([fixed,kerb_raw])?)?;
-        let kerb_picture=kerb_phase;
-        let kerb_picture=if profile!=crate::ground_work::Profile::Shared{kerb_picture.capped(RENDER_APPEND_BYTES.checked_sub(kerb_raw).context("Source kerb raw64MiB siblings")?)}else{kerb_picture};
+        let kerb_picture = kerb_phase.component(profile, kerb_raw)?;
         let raw_kerb=crate::pavement_laying::mesh_bytes(&out.kerb);
         let surface_picture=kerb_picture.remaining(raw_kerb)?.capped(kerb_phase.bytes().checked_sub(raw_kerb.checked_add(witness.bytes()).context("kerb witness seed siblings")?).context("kerb witness seed phase")?);
         let (mut stair_mask, scans) = coverage_prepared(std::iter::empty(),stairs,None,cancel,work_limit-work,None,profile)?;
@@ -901,7 +902,7 @@ impl World {
         }else{
         let mut input = Vec::new();let mut origins=Vec::new();
         for (origin,&t) in tops.iter().enumerate() {
-            surface_picture.surface(self,t.map(|p| [p[0], p[1]]),0.,cut,cancel,&mut render_work,&mut |t| {
+            surface_picture.surface(self,t.map(|p| [p[0], p[1]]),0.,cut,cancel,work_limit,&mut render_work,&mut |t| {
                 push(&mut input, t)?;
                 if coordinates{kerb_render::origin_push(&mut origins,origin)?;}
                 Ok(())
@@ -920,7 +921,7 @@ impl World {
         })?;
         work += scans + stair_mask.work();drop(stair_mask);drop(input);
         witness.set_feature(0); // Discrete quality lineage is not inferred from refined geometry.
-        kerb_phase.kernel_budget(profile,witness.bytes(),raw_kerb)?.finish_with_extra(self,&seeds,&mut grade_cache,&|ordinal,p|{let origin=usize::from(seed_origins[ordinal]);kerb_render::along(tops[origin],top_coordinates[origin],p)},cancel,&mut render_work,&mut|t,uv,held|{kerb_picture.render_witness(profile,&mut out.kerb,t,granite,true,Kind::Kerb,&mut witness,kerb_phase.bytes(),held,cancel)?;for(v,u)in out.kerb.vertices.iter_mut().rev().take(3).zip(uv.into_iter().rev()){ensure!((u as f32).is_finite(),"kerb final Source coordinate");v.uv=[u as f32,0.];}Ok(())})?;drop(seeds);drop(seed_origins);
+        kerb_phase.kernel_budget(profile,witness.bytes(),raw_kerb)?.finish_with_extra(self,&seeds,&mut grade_cache,&|ordinal,p|{let origin=usize::from(seed_origins[ordinal]);kerb_render::along(tops[origin],top_coordinates[origin],p)},cancel,work_limit,&mut render_work,&mut|t,uv,held|{kerb_picture.render_witness(profile,&mut out.kerb,t,granite,true,Kind::Kerb,&mut witness,kerb_phase.bytes(),held,cancel)?;for(v,u)in out.kerb.vertices.iter_mut().rev().take(3).zip(uv.into_iter().rev()){ensure!((u as f32).is_finite(),"kerb final Source coordinate");v.uv=[u as f32,0.];}Ok(())})?;drop(seeds);drop(seed_origins);
         ensure!(work <= work_limit, "R1 aggregate ground work");
         // Authored two-sided vertical faces are retained, not welded or moved.
         k.faces_with_feature(
@@ -946,6 +947,9 @@ impl World {
         )?;
         }
         if let Some(c)=c{c.complete(Kind::Kerb)?;}
+        if work_diagnostics && quality {
+            eprintln!("Source ground display raw={kerb_raw} kerb={} road_parts={} available={}", crate::pavement_laying::mesh_bytes(&out.kerb),out.road_parts.len(),picture.bytes()-fixed);
+        }
         out.mask_work=work;out.refine_work=render_work;
         if !out.kerb.vertices.is_empty(){out.kerb.materials.try_reserve_exact(1)?;out.kerb.materials.push(crate::MaterialRange{vertices:0..out.kerb.vertices.len(),family:crate::MaterialFamily::KerbStone});}
         let mut witness_work=witness.work();

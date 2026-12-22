@@ -302,11 +302,11 @@ pub(crate) fn drape(
         g::prepare_refined_render(mesh, settings, &mut source, limits)
     } else {
         g::prepare_refined(mesh, settings, &mut source, limits)
-    })?;
+    }).context("subdivision")?;
     let (p, sides) = if !afloat {
         if let Some(s) = &source.sides {
             let outlines = s.outlines().map(|(_, p)| p.clone()).collect();
-            let cut = kernel(g::prepare_cut(p, outlines, &mut source, limits))?;
+            let cut = kernel(g::prepare_cut(p, outlines, &mut source, limits)).context("terrace cuts")?;
             (cut.prepared, Some(cut.sides))
         } else {
             (p, None)
@@ -314,8 +314,8 @@ pub(crate) fn drape(
     } else {
         (p, None)
     };
-    let p = kernel(g::conform(p, sides, d.r#box, 2., limits))?;
-    let mut arrays=kernel(g::pack_draped(p, afloat, &mut source, limits))?;
+    let p = kernel(g::conform(p, sides, d.r#box, 2., limits)).context("edge conformity")?;
+    let mut arrays = kernel(g::pack_draped(p, afloat, &mut source, limits)).context("drape output")?;
     arrays.work+=box_work;
     // The ordered grouping table is freed before refinement starts.
     let groups=if worker_recipe && !afloat {d.magistrala.len()*size_of::<(i64,[f64;4])>()}else{0};

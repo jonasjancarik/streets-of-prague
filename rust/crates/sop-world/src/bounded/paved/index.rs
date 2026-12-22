@@ -11,7 +11,8 @@ struct Node {
 }
 
 pub(crate) struct Index<'a> {
-    ground: &'a Mesh,
+    ground: &'a [crate::Vertex],
+    face_bounds: Vec<[f32; 4]>,
     work_limit: u64,
     linear: bool,
     ids: Vec<u32>,
@@ -19,6 +20,7 @@ pub(crate) struct Index<'a> {
     nodes: Vec<Node>,
 }
 impl<'a> Index<'a> {
+    #[cfg(test)]
     pub(crate) fn prepare(ground:&'a Mesh,work:&mut u64,work_limit:u64,cancel:&dyn Fn()->bool)->Result<Self>{
         Self::prepare_for_queries(ground,work,work_limit,cancel,false)
     }
@@ -30,34 +32,7 @@ impl<'a> Index<'a> {
         linear: bool,
     ) -> Result<Self> {
         let n = ground.vertices.len() / 3;
-        // The linear scan borrows the mesh. It allocates no IDs, centres or
-        // nodes, but every triangle still spends validation and query work.
-        ensure!(n <= if linear { u32::MAX as usize } else { 262144 / 3 }, "paved ground count");
-        let node_cap = n
-            .div_ceil(8)
-            .checked_mul(2)
-            .context("paved node bound")?
-            .max(1);
-        ensure!(
-            linear || n * (size_of::<u32>() + size_of::<[f32; 2]>())
-                + node_cap * size_of::<Node>()
-                + size_of::<Self>()
-                <= 2 * 1024 * 1024,
-            "paved ground index byte limit"
-        );
-        let mut out = Self {
-            ground,
-            work_limit,
-            linear,
-            ids: Vec::new(),
-            centres: Vec::new(),
-            nodes: Vec::new(),
-        };
-        if !linear{
-            out.ids.try_reserve_exact(n)?;
-            out.centres.try_reserve_exact(n)?;
-            out.nodes.try_reserve_exact(node_cap)?;
-        }
+        let mut out = Self::allocate(&ground.vertices, n, work_limit, linear, false)?;
         for (i, t) in ground.vertices.as_chunks::<3>().0.iter().enumerate() {
             ensure!(!cancel(), "paved cancelled");
             *work += 24;
@@ -78,6 +53,82 @@ impl<'a> Index<'a> {
         }
         Ok(out)
     }
+    fn allocate(
+        ground: &'a [crate::Vertex], n: usize, work_limit: u64, linear: bool, indexed: bool,
+    ) -> Result<Self> {
+        let box_bytes = if indexed { size_of::<[f32; 4]>() } else { 0 };
+        // The linear scan borrows the mesh. It allocates no IDs, centres or
+        // nodes, but every triangle still spends validation and query work.
+        ensure!(n <= if linear { u32::MAX as usize } else { 262144 / 3 }, "paved ground count");
+        let node_cap = n
+            .div_ceil(8)
+            .checked_mul(2)
+            .context("paved node bound")?
+            .max(1);
+        ensure!(
+            linear || n * (size_of::<u32>() + size_of::<[f32; 2]>() + box_bytes)
+                + node_cap * size_of::<Node>()
+                + size_of::<Self>()
+                <= 2 * 1024 * 1024,
+            "paved ground index byte limit"
+        );
+        let mut out = Self {
+            ground,
+            face_bounds: Vec::new(),
+            work_limit,
+            linear,
+            ids: Vec::new(),
+            centres: Vec::new(),
+            nodes: Vec::new(),
+        };
+        if indexed {
+            out.face_bounds.try_reserve_exact(n)?;
+        }
+        if !linear {
+            out.ids.try_reserve_exact(n)?;
+            out.centres.try_reserve_exact(n)?;
+            out.nodes.try_reserve_exact(node_cap)?;
+        }
+        Ok(out)
+    }
+
+    /// The ground chunks already own the validated display vertices. Keep
+    /// only triangle bounds and the original face numbers for land overlays.
+    pub(crate) fn from_chunk(
+        chunk: &crate::chunks::Chunk, work: &mut u64, limit: u64, cancel: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        let (faces, tail) = chunk.indices.as_chunks::<3>();
+        ensure!(tail.is_empty() && faces.len() <= crate::chunks::MAX_CHUNK_TRIANGLES,
+            "land ground chunk bound");
+        let mut out = Self::allocate(&[], faces.len(), limit, false, true)?;
+        for (i, face) in faces.iter().enumerate() {
+            ensure!(!cancel(), "paved cancelled");
+            *work = work.checked_add(36).context("land index work overflow")?;
+            ensure!(*work < limit, "land index work limit");
+            let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+            let mut centre = [0.; 2];
+            for &id in face {
+                let v = chunk.vertices.get(id as usize).context("land actual ground index")?;
+                ensure!(v.position.iter().all(|p| p.is_finite()) && v.normal == [0., 1., 0.],
+                    "land actual ground coordinates/normal");
+                let [x, _, z] = v.position;
+                centre[0] += x;
+                centre[1] += z;
+                bounds = [bounds[0].min(x), bounds[1].min(-z),
+                    bounds[2].max(x), bounds[3].max(-z)];
+            }
+            out.ids.push(i as u32);
+            out.centres.push([centre[0] / 3., -centre[1] / 3.]);
+            out.face_bounds.push(bounds);
+        }
+        if !faces.is_empty() {
+            out.build(0, faces.len(), work, cancel)?;
+        }
+        // Only the partitioner needs the centres.
+        out.centres = Vec::new();
+        Ok(out)
+    }
+
     fn bounds(&self, start: usize, len: usize) -> [f32; 4] {
         let mut b = [
             f32::INFINITY,
@@ -85,8 +136,15 @@ impl<'a> Index<'a> {
             f32::NEG_INFINITY,
             f32::NEG_INFINITY,
         ];
+        if !self.face_bounds.is_empty() {
+            for &id in &self.ids[start..start + len] {
+                let a = self.face_bounds[id as usize];
+                b = [b[0].min(a[0]), b[1].min(a[1]), b[2].max(a[2]), b[3].max(a[3])];
+            }
+            return b;
+        }
         for &id in &self.ids[start..start + len] {
-            for v in &self.ground.vertices[id as usize * 3..id as usize * 3 + 3] {
+            for v in &self.ground[id as usize * 3..id as usize * 3 + 3] {
                 let p = [v.position[0], -v.position[2]];
                 b = [
                     b[0].min(p[0]),
@@ -107,7 +165,7 @@ impl<'a> Index<'a> {
     ) -> Result<u32> {
         ensure!(!cancel(), "paved cancelled");
         *work = work
-            .checked_add(len as u64 * 12)
+            .checked_add(len as u64 * if self.face_bounds.is_empty() { 12 } else { 4 })
             .context("paved work overflow")?;
         ensure!(*work < self.work_limit, "paved index work limit");
         let bounds = self.bounds(start, len);
@@ -164,7 +222,7 @@ impl<'a> Index<'a> {
             // A few real polygons may not amortize a full ground BVH.
             // The complete ground was validated above; retain original IDs,
             // inclusive bounds, candidate/work limits and cancellation here.
-            for(i,t)in self.ground.vertices.as_chunks::<3>().0.iter().enumerate(){
+            for(i,t)in self.ground.as_chunks::<3>().0.iter().enumerate(){
                 ensure!(!cancel(),"paved cancelled");
                 *work=work.checked_add(12).context("paved linear query work overflow")?;
                 ensure!(*work<self.work_limit,"paved query work limit");
@@ -201,7 +259,21 @@ impl<'a> Index<'a> {
                 let n = node.len as usize;
                 if result.len() + n > 16384 { return Ok(false); }
                 result.try_reserve(n)?;
-                result.extend_from_slice(&self.ids[node.start as usize..node.start as usize + n]);
+                let ids = &self.ids[node.start as usize..node.start as usize + n];
+                if self.face_bounds.is_empty() {
+                    result.extend_from_slice(ids);
+                } else {
+                    // Same inclusive bounds as the node and linear scan.
+                    // Exclude only disjoint faces before materializing f64 triangles.
+                    *work += 4 * n as u64;
+                    for &id in ids {
+                        let a = self.face_bounds[id as usize];
+                        if !(f64::from(a[2]) + 1e-7 < b[0] || f64::from(a[3]) + 1e-7 < b[1]
+                            || f64::from(a[0]) - 1e-7 > b[2] || f64::from(a[1]) - 1e-7 > b[3]) {
+                            result.push(id);
+                        }
+                    }
+                }
                 *work += n as u64;
             } else {
                 ensure!(len + 2 <= stack.len(), "paved query stack limit");
@@ -220,6 +292,7 @@ impl<'a> Index<'a> {
     pub(crate) fn bytes(&self) -> usize {
         self.ids.capacity() * size_of::<u32>()
             + self.centres.capacity() * size_of::<[f32; 2]>()
+            + self.face_bounds.capacity() * size_of::<[f32; 4]>()
             + self.nodes.capacity() * size_of::<Node>()
             + size_of::<Self>()
     }
@@ -229,6 +302,34 @@ impl<'a> Index<'a> {
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn indexed_ground_keeps_the_linear_hits_in_source_order() -> Result<()> {
+        let mut plain = Mesh::default();
+        for i in 0..96 {
+            let x = (i * 17 % 31) as f32 - 15.;
+            plain.triangle([[x,0.,0.],[x+1.,0.,0.],[x,0.,-1.]],[1.;3]);
+        }
+        for v in &mut plain.vertices { v.normal = [0., 1., 0.]; }
+        let mut chunk = crate::chunks::Chunk {
+            vertices: plain.vertices.iter().rev().copied().collect(),
+            indices: (0..plain.vertices.len() as u32).rev().collect(),
+            bounds: [[0.; 3]; 2], double_sided: false, visibility: Default::default(),
+            material: Default::default(), role: crate::render_roles::Role::GroundBase,
+        };
+        let idx = Index::from_chunk(&chunk, &mut 0, WORK, &|| false)?;
+        let linear = Index::prepare_for_queries(&plain, &mut 0, WORK, &|| false, true)?;
+        for b in [[-2., 0., 5., 1.], [1., 1., 1., 2.], [90.; 4], [-16., -2., 17., 3.]] {
+            let (mut got, mut want) = (Vec::new(), Vec::new());
+            idx.query(b, &mut got, &mut 0, &|| false)?;
+            linear.query(b, &mut want, &mut 0, &|| false)?;
+            assert_eq!(got, want);
+        }
+        assert!(Index::from_chunk(&chunk, &mut 0, 35, &|| false).is_err());
+        assert!(Index::from_chunk(&chunk, &mut 0, WORK, &|| true).is_err());
+        chunk.indices[0] = u32::MAX;
+        assert!(Index::from_chunk(&chunk, &mut 0, WORK, &|| false).is_err());
+        Ok(())
+    }
     #[test]
     fn dense_linear_scan_spends_work_without_index_storage() -> Result<()> {
         let mut mesh = Mesh::default();

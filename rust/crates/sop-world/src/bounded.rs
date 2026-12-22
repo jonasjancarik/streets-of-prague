@@ -749,7 +749,20 @@ impl World {
                 let support_only = render_parts.as_ref().is_some_and(|p| p.is_support_only());
                 let picture=if support_only && capture.is_none() {
                     physics::GroundPicture::None { bytes: remaining }
-                } else if let Some(spacing)=spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
+                } else if let Some(spacing) = spacing {
+                    // The refinement kernel enforces its own byte limit in
+                    // seed() and finish(). Native also retains completed
+                    // display layers and a tram witness beside the kernel.
+                    // Pay those from the actual remainder of this worker.
+                    let bytes = if budget.ground_work == crate::ground_work::Profile::Shared {
+                        remaining.min(crate::ground_subdivision::Limits::default().bytes)
+                    } else {
+                        remaining
+                    };
+                    physics::GroundPicture::Quality { spacing, bytes }
+                } else {
+                    physics::GroundPicture::Default { bytes: remaining }
+                };
                 let physical=if spacing.is_some(){None}else{capture.as_deref_mut()};
                 let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,surfaces.render_ground_witness&&render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested(),placement_queries)?;
                 world.wall_cuts=std::mem::take(&mut ground.wall_cuts);

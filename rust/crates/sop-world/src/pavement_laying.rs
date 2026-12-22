@@ -30,7 +30,9 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            corners: 262144,
+            // As many as the ground kernel can put out for one layer. Mala Strana's
+            // pavement alone has 450,000; the bytes below still bound the scratch.
+            corners: 786_432,
             bytes: SCRATCH_BYTES,
             work: 10_000_000,
         }

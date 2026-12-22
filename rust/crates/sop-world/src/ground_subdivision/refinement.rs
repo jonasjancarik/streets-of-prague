@@ -202,7 +202,8 @@ impl<P: RefinementSource> Refinement<'_, P> {
             }
         }
         if self.decisions.len * 2 >= self.decisions.entries.len() {
-            self.decisions.grow(b)?;
+            // Keyed by edge, and a mesh has about three times as many edges as points.
+            self.decisions.grow(b.limits.indices, b)?;
         }
         let at = self.decisions.slot(key, b)?;
         self.decisions.entries[at] = Entry {

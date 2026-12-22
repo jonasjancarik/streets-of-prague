@@ -387,6 +387,7 @@ fn mesh_bytes(m: &Mesh) -> usize {
 // Only surfaces requiring connected-component laying need whole-layer
 // topology. Other layers pack complete triangles as soon as a batch fills.
 const BATCH_CORNERS:usize=8*3*crate::chunks::MAX_CHUNK_TRIANGLES;
+const LAID_CORNERS:usize=262_144;
 fn append(out:&mut Mesh,t:[[f64;3];3],policy:crate::Visibility,meter:&mut Meter<'_>,live:usize)->Result<()> {
     let first=out.vertices.len();
     let extend=out.visibility.last().is_some_and(|r|r.policy==policy && r.vertices.end==first);
@@ -396,7 +397,7 @@ fn append(out:&mut Mesh,t:[[f64;3];3],policy:crate::Visibility,meter:&mut Meter<
         out.visibility.try_reserve_exact(n-out.visibility.len())?;
     }
     if out.vertices.capacity()<first+3 {
-        let n=(out.vertices.capacity().max(64)*2).min(BATCH_CORNERS.max(pavement_laying::Limits::default().corners));
+        let n=(out.vertices.capacity().max(64)*2).min(BATCH_CORNERS.max(LAID_CORNERS));
         ensure!(n>=first+3,"land connected laying topology exceeds corner budget");
         meter.phase(live+mesh_bytes(out)+n*size_of::<GeneralVertex>())?;
         out.vertices.try_reserve_exact(n-first)?;
@@ -447,59 +448,26 @@ pub fn prepare(
         },
         cancel,
     };
-    let mut meshes = Vec::<Mesh>::new();
-    let mut policies = Vec::new();
-    let mut copies = 0;
-    let n = chunks
-        .iter()
-        .filter(|c| c.role == crate::render_roles::Role::GroundBase)
-        .count();
+    // The chunk and all its vertices are already paid for by the caller.
+    // A compact index avoids expanding them into a second full display mesh.
+    let ground = chunks.iter().filter(|c| c.role == crate::render_roles::Role::GroundBase);
+    let n = ground.clone().count();
     ensure!(n > 0 && n <= 256, "land actual ground cohort");
-    meshes.try_reserve_exact(n)?;
-    policies.try_reserve_exact(n)?;
-    for c in chunks
-        .iter()
-        .filter(|c| c.role == crate::render_roles::Role::GroundBase)
-    {
-        ensure!(
-            c.indices.len() / 3 <= crate::chunks::MAX_CHUNK_TRIANGLES,
-            "land ground chunk bound"
-        );
-        meter.phase(copies + c.indices.len() * size_of::<GeneralVertex>() + 1024 * 1024)?;
-        let mut mesh = Mesh::default();
-        mesh.vertices.try_reserve_exact(c.indices.len())?;
-        for &i in &c.indices {
-            let v = *c
-                .vertices
-                .get(i as usize)
-                .context("land actual ground index")?;
-            ensure!(
-                v.position.iter().all(|p| p.is_finite()) && v.normal == [0., 1., 0.],
-                "land actual ground coordinates/normal"
-            );
-            mesh.vertices.push(v);
-        }
-        copies += mesh_bytes(&mesh);
-        meshes.push(mesh);
-        policies.push(c.visibility);
-    }
-    let mut indices = Vec::new();
-    indices.try_reserve_exact(n)?;
-    let mut index_bytes = 0;
-    for mesh in &meshes {
+    let mut pages = Vec::new();
+    let stride = size_of::<(&Chunk, crate::bounded::paved::index::Index<'_>)>();
+    meter.phase(n * stride)?;
+    pages.try_reserve_exact(n)?;
+    let mut fixed = pages.capacity() * stride;
+    for chunk in ground {
         let mut work = 0;
-        meter.phase(copies + index_bytes + 2 * 1024 * 1024)?;
-        let idx =
-            crate::bounded::paved::index::Index::prepare(mesh, &mut work, meter.left(), cancel)?;
+        meter.phase(fixed + 2 * 1024 * 1024)?;
+        let idx = crate::bounded::paved::index::Index::from_chunk(
+            chunk, &mut work, meter.left(), cancel,
+        )?;
         meter.work(work)?;
-        index_bytes += idx.bytes();
-        indices.push(idx);
+        fixed += idx.bytes() - std::mem::size_of_val(&idx);
+        pages.push((chunk, idx));
     }
-    let fixed = copies
-        + index_bytes
-        + meshes.capacity() * size_of::<Mesh>()
-        + policies.capacity() * size_of::<crate::Visibility>()
-        + indices.capacity() * size_of::<crate::bounded::paved::index::Index<'_>>();
     let tile = &world.tiles[0].metadata;
     validate_cover(&tile.areas, &mut meter)?;
     let mut prepared = Prepared {
@@ -518,7 +486,8 @@ pub fn prepare(
         meter.work(polys.len() as u64)?;
         meter.stats.authored_polygons += polys.len();
         let mut output = Mesh::default();
-        for (ordinal, ((ground, index), &policy)) in meshes.iter().zip(&indices).zip(&policies).enumerate() {
+        for (ordinal, (ground, index)) in pages.iter().enumerate() {
+            let policy = ground.visibility;
             let mut nearby = Vec::new();
             for p in polys {
                 ensure!(
@@ -552,16 +521,10 @@ pub fn prepare(
                 let mut candidates = Vec::new();
                 candidates.try_reserve_exact(nearby.len())?;
                 for &id in &nearby {
-                    let t: &[GeneralVertex; 3] = ground.vertices
-                        [id as usize * 3..id as usize * 3 + 3]
-                        .try_into()
-                        .unwrap();
-                    candidates.push(t.map(|v| {
-                        [
-                            f64::from(v.position[0]),
-                            -f64::from(v.position[2]),
-                            f64::from(v.position[1]),
-                        ]
+                    let face = ground.indices.as_chunks::<3>().0[id as usize];
+                    candidates.push(face.map(|i| {
+                        let [x, y, z] = ground.vertices[i as usize].position;
+                        [f64::from(x), -f64::from(z), f64::from(y)]
                     }));
                 }
                 let active=scratch+candidates.capacity()*size_of::<[[f64;3];3]>();
@@ -609,9 +572,7 @@ pub fn prepare(
         meter.work(stats.work)?;
         meter.phase(stats.preparation_peak)?;
     }
-    drop(indices);
-    drop(meshes);
-    drop(policies);
+    drop(pages);
     #[cfg(not(target_arch="wasm32"))]
     {
         wood::prepare(world,&mut prepared,&mut meter)?;
