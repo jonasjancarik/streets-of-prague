@@ -374,7 +374,7 @@ impl Faces {
                     P::new(a[0], a[1], back),
                 ],
                 REVEAL,
-                0.8,
+                0.95,
             );
         }
     }

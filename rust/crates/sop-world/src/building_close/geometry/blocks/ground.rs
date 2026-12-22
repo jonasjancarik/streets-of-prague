@@ -93,7 +93,14 @@ pub fn faces(g: &Ground, layer: usize, bay: f64, h: f64) -> Faces {
 fn opening(g: &Ground, out: &mut Faces, o: [f64; 4]) {
     let [l, b, r, t] = o;
     let front = g.frame.first().map_or(0., |p| p[1]);
-    out.reveal(&[[l, b], [r, b], [r, t], [l, t]], front, g.plane);
+    if g.frame.is_empty() {
+        // Rusticated blocks begin a little in front of the wall and end at the opening:
+        // the reveal laps over that seam, a hair inside them.
+        let (e, z) = (0.0005, 0.006);
+        out.reveal(&[[l + e, b], [r - e, b], [r - e, t - e], [l + e, t - e]], z, g.plane);
+    } else {
+        out.reveal(&[[l, b], [r, b], [r, t], [l, t]], front, g.plane);
+    }
     let edge = g.frame.last().map_or(0., |p| p[0]);
     if g.stone {
         if !g.frame.is_empty() {

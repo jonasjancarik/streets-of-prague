@@ -52,7 +52,8 @@ fn joinery_at(base:vec3<f32>,input:Output,f:vec4<f32>)->Joinery{
  let hemi=mix(light.ground.rgb,light.sky.rgb,nb.y*.5+.5);let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
  let direct=vec3(clamp(select(dot(nv,direction),dot(nb,sun_way()),input.detail.x>=999.5&&kind==11.),0.,1.))*(light.radiance.rgb*source_sun_visibility(input.world,nw)*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud)))*(wall*vec3(.3183098861837907));
- let indirect=(hemi*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);var relief=vec2(1.);if(input.detail.x>=999.5){let code=relief_code(input.detail.x-1000.);let cell=relief_cell(f);let dx=dpdxCoarse(f);let dy=dpdyCoarse(f);relief=relief_light(u32(code.x+.5),vec3(cell.xy,-100.),cell.z,sun_way(),code.y,length(abs(dx.xy)+abs(dy.xy)));}
+ var fill=hemi;if(input.detail.x>=999.5&&kind==11.){fill=hemi+street_bounce(nb,-input.view_position.z);}
+ let indirect=(fill*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);var relief=vec2(1.);if(input.detail.x>=999.5){let code=relief_code(input.detail.x-1000.);let cell=relief_cell(f);let dx=dpdxCoarse(f);let dy=dpdyCoarse(f);relief=relief_light(u32(code.x+.5),vec3(cell.xy,-100.),cell.z,sun_way(),code.y,length(abs(dx.xy)+abs(dy.xy)));}
  let rgba=max(vec4(direct*gloss*relief.x+(indirect+sheen)*relief.y+wall*source_lamp_light(input.world,nw,true),1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }

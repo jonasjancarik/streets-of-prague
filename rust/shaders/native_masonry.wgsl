@@ -45,10 +45,10 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
  // The sun has bleached the coat on the south and west sides.
  let facing=normalize(input.geometry_normal);let sunny=smoothstep(.1,.95,facing.z*.85-facing.x*.5);
  c=mix(c,(c*.55+vec3(luma(c))*.45)*1.14,sunny*mix(.25,.75,worn));
- // About one repair to a house: a trowelled, roughly square patch, a little proud
- // of the wall and smoother, and the coat round it stained by the old leak.
- let plot=vec2(9.5,7.5);let spot=f.xy/plot+vec2(seed*.31,seed*.17);let home=floor(spot);let luck=masonry_hash12(home+vec2(seed,seed*.7));var patched=0.;var rough=0.;
- if(luck<.12+worn*.28&&!modern){
+ // About one repair to a house, above the banded ground floor: a roughly square mend, flush
+ // with the wall, ruled like it, a shade off and smoother, in a faint stain of the old leak.
+ let plot=vec2(9.5,7.5);let spot=f.xy/plot+vec2(seed*.31,seed*.17);let home=floor(spot);let luck=masonry_hash12(home+vec2(seed,seed*.7));var patched=0.;
+ if(luck<.12+worn*.28&&finish<=1.&&f.y>storey(f).x){
   let a=masonry_hash12(home.yx+vec2(seed));let b=masonry_hash12(home+vec2(3.,seed));let reach=vec2(mix(.30,.95,a*a+.1),mix(.22,.70,b));
   let turn=(masonry_hash12(home+vec2(11.,seed))-.5)*.10;var at=(fract(spot)-vec2(.5)-(vec2(a,b)-vec2(.5))*.55)*plot;at=vec2(at.x+at.y*turn,at.y-at.x*turn);
   // Edges run in strokes of the trowel: nearly straight, then a step.
@@ -56,19 +56,17 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
   let box=abs(at)-reach+stroke*.17+vec2((vnoise(f.xy*9.)-.5)*.018);let e=length(max(box,vec2(0.)))+min(max(box.x,box.y),0.);
   let soft=.006+width*.8;patched=1.-smoothstep(-soft,soft,e);let raw=b<.35;
   let sweep=vnoise(vec2(at.x*3.+at.y*1.7,at.y*9.-at.x*5.)+vec2(seed))-.5;
-  let near_shade=c*mix(.92,1.10,a);let filler=mix(c,vec3(luma(c))*vec3(1.10,1.07,1.),.55)*1.04;
+  let near_shade=c*mix(.95,1.05,a);let filler=mix(c,vec3(luma(c))*vec3(1.07,1.04,.98),.26)*1.015;
   c=c*(1.-.10*exp(-max(e,0.)/.30)*(1.-patched)*(.4+.9*vnoise(f.xy*3.)));
-  c=mix(c,select(near_shade,filler,raw)*(1.+sweep*.10),patched);grit=1.-.72*patched;rough=patched*step(.4,a);
-  let lip=(1.-smoothstep(0.,.007+width,abs(e+.004)))*fade(width,.004,.015);
-  if(box.y>box.x){slope.y=slope.y-side.y*lip*.9;}else{slope.x=slope.x+side.x*lip*.9;}
+  c=mix(c,select(near_shade,filler,raw)*(1.+sweep*.06),patched);grit=1.-.5*patched;
  }
  // Courses ruled into the render, 370 mm apart: a groove, not a stroke.
  var joint=vec3(1.,0.,0.);
  if(finish==1.){
-  joint=ruled_joint(f.xy,seed);let deep=.011;let nick=joint.z*smoothstep(deep+.020*joint.z+.004,deep*.6,joint.x)*step(0.,joint.x);let seen=fade(width,.012,.06)*(1.-rough);let edge=.0018+width*.6;
+  joint=ruled_joint(f.xy,seed);let deep=.011;let nick=joint.z*smoothstep(deep+.020*joint.z+.004,deep*.6,joint.x)*step(0.,joint.x);let seen=fade(width,.012,.06);let edge=.0018+width*.6;
   let inside=smoothstep(-edge,edge,joint.x)*(1.-smoothstep(deep-edge,deep+edge,joint.x));
   let upper=smoothstep(deep*.45-edge,deep*.8,joint.x)*inside;let lower=(1.-smoothstep(deep*.12,deep*.42+edge,joint.x))*inside;
-  c=c*(1.-inside*seen*mix(.20,.46,upper));c=mix(c,mix(c,vec3(luma(c))*vec3(1.12,1.07,.98),.5)*(.90+.2*vnoise(f.xy*140.)),nick*(1.-inside)*seen);slope.y=slope.y+(upper*1.3-lower*1.7+nick*(1.-inside)*.75)*fade(width,.0035,.011)*(1.-rough);
+  c=c*(1.-inside*seen*mix(.20,.46,upper));c=mix(c,mix(c,vec3(luma(c))*vec3(1.12,1.07,.98),.5)*(.90+.2*vnoise(f.xy*140.)),nick*(1.-inside)*seen);slope.y=slope.y+(upper*1.3-lower*1.7+nick*(1.-inside)*.75)*fade(width,.0035,.011);
   // Edges worn bright just below, and dust held just above.
   let brow=smoothstep(-.012-edge,-.002,joint.x)*(1.-smoothstep(-.002,.001,joint.x));c=c*(1.+brow*seen*.09);
   let held=(1.-smoothstep(deep,deep+.05,joint.x))*step(deep,joint.x)*vnoise(vec2(f.x*5.+seed,joint.y));c=c*(1.-held*seen*.16*worn);
@@ -233,7 +231,8 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
  let direct=vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*source_sun_visibility(input.world,nw)*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud)))*(wall*vec3(.3183098861837907));
- let indirect=(hemi*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);var shine=vec3(1.);if(width<.05){shine=shine+dull_shine(nw,input.world,rough,wall)*fade(width,.02,.05);}
+ var fill=hemi;if(info.x>=199.5){fill=hemi*shade_grain(nw,n)+street_bounce(nw,-input.view_position.z);}
+ let indirect=(fill*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);var shine=vec3(1.);if(width<.05){shine=shine+dull_shine(nw,input.world,rough,wall)*fade(width,.02,.05);}
  let rgba=max(vec4(direct*shine*relief.x+indirect*relief.y+wall*source_lamp_light(input.world,nw,true),1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }
