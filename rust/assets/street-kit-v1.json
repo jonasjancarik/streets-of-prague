@@ -1,24 +1,23 @@
 {
-  "bytes": 3735284,
-  "sha256": "d7119cd7873cbb92a0a2da5c233f4693c784de6190321b1547b974a85770c8bb",
+  "bytes": 3726356,
+  "sha256": "1e607cc2c3f1d60777ea94da47b29aef2aa2fefc01c2e828d100bc796f521cb8",
   "inputs": {
-    "street-road": "d78c8ea669776614e654b89bdced2ffa3cd4953bd38ec4c0dc97592223268bb6",
+    "street-road": "8846bbf8a863d17a715ad679e63f7078860283715184ae31193dcdaed852635b",
     "street-extra": "61ba158484e2fa3bb52763168dbc04a4a6dd0549f234bd4558dc96033386d7dd",
-    "street-old": "e93472c6212d91bb5d20b389dee8702b252f57faace358412911efd28f31f84a",
+    "street-old": "101b25e1cee04226b9fdfbb7501d9907c2e54bbf55b4d946a0a2e1aa0e0bb1e3",
     "formed-sedan": "d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24",
     "formed-coupe": "c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64"
   },
   "bodies": {
     "hatch": {
-      "vertices": 4497,
-      "triangles": 4780,
+      "vertices": 4341,
+      "triangles": 4712,
       "parts": [
         1,
         2,
         3,
         4,
         5,
-        6,
         7,
         8,
         9,

@@ -5,8 +5,8 @@ use super::{CLASSES, NearTrafficVertex, PreparedNearTraffic, Surface, hash_text,
 use anyhow::{Context, Result, ensure};
 use std::io::Read;
 
-const SIZE: usize = 3735284;
-const DIGEST: &str = "d7119cd7873cbb92a0a2da5c233f4693c784de6190321b1547b974a85770c8bb";
+const SIZE: usize = 3726356;
+const DIGEST: &str = "1e607cc2c3f1d60777ea94da47b29aef2aa2fefc01c2e828d100bc796f521cb8";
 /// Numbered 1 to this; `painted` holds 16 times the number.
 pub const PARTS: u32 = 15;
 
@@ -90,7 +90,7 @@ impl PreparedNearTraffic {
             self.older(old, &mut data)?;
         }
         ensure!(data.is_empty(), "car kit leftovers");
-        // The ten fitted shells and the sedan and coupe base pages take 24,024,520 bytes
+        // The ten fitted shells and the sedan and coupe base pages take 24,364,844 bytes
         // (street.rs); the kit adds SIZE less its headers, the two older shells 3.1 MB.
         ensure!(
             self.retained_bytes() <= 30 * 1024 * 1024,

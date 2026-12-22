@@ -19,7 +19,7 @@ const CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pic
 const INPUTS = ['street-road', 'street-extra', 'formed-sedan', 'formed-coupe', 'street-old'];
 const WHEEL = 120, BODY = 1750; // triangles for one wheel and for all the rest
 // Rebuilt bodies (estate.py) keep their wheels, lamps, grille and mirrors out here as well.
-const FULLER = { estate: [420, 6400] };
+const FULLER = { estate: [420, 6400], hatch: [420, 6400] };
 // Every class again, for cars about seventy pixels long and less.
 const SMALL = 1000, SMALL_FULLER = 1400;
 const WINDOW = [0.0129, 0.0212, 0.0296]; // #1e2830, linear

@@ -9,8 +9,8 @@ use anyhow::{Context, Result, ensure};
 use sop_core::vehicle::FourWheelClass;
 use std::io::Read;
 
-const SIZE: usize = 1485244;
-const DIGEST: &str = "4b03588e5531b5dbe47550fa9fc5869b972e220e1b08d57cdcc68ae0557bb61a";
+const SIZE: usize = 1632402;
+const DIGEST: &str = "87cd6113d69fb1ebb9b6932db3ef0e6ccf038d419ad8a220f3b0cbd63bbf81cd";
 const VERTEX: usize = 14;
 const UNDERSIDE: (usize, usize) = (24, 36);
 

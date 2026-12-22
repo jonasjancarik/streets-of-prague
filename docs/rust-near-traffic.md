@@ -131,14 +131,14 @@ Stay under 47,000 triangles close up. Check a form in `preview_street.py` first.
 ## Room left in the close-up bank, and a smaller vertex
 
 `near_traffic/kit.rs` holds the close-up bodies to 30 MiB (31,457,280 bytes) in memory. With
-the new estate they take 30,929,432: ten fitted bodies 21.76 million, the sedan's and coupe's
-base pages 2.27, the kit 3.74 and the two older shells 3.17. A new body costs 52 bytes a
-vertex and 4 an index. At about 45,000 triangles each, the next hatch, SUV and van just fit.
+the new estate and hatch they take 31,274,556: ten fitted bodies 22.10 million, the sedan's and coupe's
+base pages 2.27, the kit 3.73 and the two older shells 3.18. A new body costs 52 bytes a
+vertex and 4 an index. At about 45,000 triangles each, the next SUV and van just fit.
 If they don't, thin the kit first: that changes assets only.
 
 Follow-up, not started: `NearTrafficVertex` is 13 floats, 52 bytes. Positions and hinges in 16
 bits, an octahedral normal, an 8-bit colour and one tag word would fit in 24. For the bank's
-413,000 vertices that saves about 11.5 million bytes. It touches:
+418,000 vertices that saves about 11.7 million bytes. It touches:
 
 - the loaders `near_traffic.rs`, `near_traffic/kit.rs`, `near_traffic/street.rs`, `hatch.rs`,
   `formed_sedan.rs` and `formed_coupe.rs` in `sop-world/src/models`;

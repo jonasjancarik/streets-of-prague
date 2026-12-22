@@ -339,13 +339,13 @@ impl Model {
         use std::io::Read;
         ensure!(sha256(base) == digest(b"5d39b730f7bb7c61008d1d69f02ad2c9d9c32a43e915c1891e43a8827a8f9461"),
             "pinned hatch requires matching chassis");
-        const START: usize = 5831;
-        const INDEX: usize = START + 1506544;
-        const END: usize = INDEX + 127146 * 4;
+        const START: usize = 5827;
+        const INDEX: usize = START + 1815476;
+        const END: usize = INDEX + 134994 * 4;
         let mut bytes = vec![0; END];
         flate2::read::GzDecoder::new(&include_bytes!("../../../../assets/street-road-v1.bin.gz")[..])
             .read_exact(&mut bytes)?;
-        ensure!(sha256(&bytes) == digest(b"d2b029b28b02cb474f83b80626ec92b4df51d3bb13b312eb61a96ff026f5c82f"),
+        ensure!(sha256(&bytes) == digest(b"5a6b581c20611f50ad4014305a8b96e4f9875a24962dc7f9ac2ae61e571a192e"),
             "formed hatch Source bank identity");
         let base_json = json_root(base)?;
         let chassis = extras(&base_json, "hatch")?;
@@ -356,8 +356,8 @@ impl Model {
                 .find(|n| n["name"] == name).context("hatch door")?;
             *pivot = serde_json::from_value(door["translation"].clone())?;
         }
-        let mut vertices = Vec::with_capacity(28972);
-        let mut markers = Vec::with_capacity(28972);
+        let mut vertices = Vec::with_capacity(34913);
+        let mut markers = Vec::with_capacity(34913);
         for raw in bytes[START..INDEX].as_chunks::<52>().0 {
             let v: NearTrafficVertex = bytemuck::pod_read_unaligned(raw);
             let joint = if (1.0..=4.0).contains(&v.hinge[2]) { v.hinge[2] as u32 } else { 0 };
@@ -379,8 +379,8 @@ impl Model {
             },
             markers,
             draws: vec![
-                HatchDraw { indices: 0..120066, surface: HatchSurface::Opaque },
-                HatchDraw { indices: 120066..127146, surface: HatchSurface::Glazing },
+                HatchDraw { indices: 0..131022, surface: HatchSurface::Opaque },
+                HatchDraw { indices: 131022..134994, surface: HatchSurface::Glazing },
             ],
             fittings: HatchFittings {
                 pivots,
@@ -394,8 +394,8 @@ impl Model {
         Ok(result)
     }
     pub fn prepare_formed_hatch(base_glb: &[u8], formed_glb: &[u8]) -> Result<PreparedHatch> {
-        if formed_glb.len() == 348_212 && crate::asset_hash::sha256(formed_glb)
-            == crate::asset_hash::digest(b"2a7dfdb1173aa9d7ccabd08b655ed39d215bd7b2d53f146cc18a77c0554c92c8") {
+        if formed_glb.len() == 383_024 && crate::asset_hash::sha256(formed_glb)
+            == crate::asset_hash::digest(b"afaff709c384e73d312018f92b6aee9272ff7cd39f4fa41e65f35921f685ca1f") {
             return Self::pinned_hatch(base_glb, formed_glb);
         }
         let base = decoder::load(base_glb)?;

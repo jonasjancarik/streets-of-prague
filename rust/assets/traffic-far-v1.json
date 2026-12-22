@@ -1,43 +1,44 @@
 {
-  "bytes": 1485244,
-  "sha256": "4b03588e5531b5dbe47550fa9fc5869b972e220e1b08d57cdcc68ae0557bb61a",
+  "bytes": 1632402,
+  "sha256": "87cd6113d69fb1ebb9b6932db3ef0e6ccf038d419ad8a220f3b0cbd63bbf81cd",
   "inputs": {
-    "street-road": "d78c8ea669776614e654b89bdced2ffa3cd4953bd38ec4c0dc97592223268bb6",
+    "street-road": "8846bbf8a863d17a715ad679e63f7078860283715184ae31193dcdaed852635b",
     "street-extra": "61ba158484e2fa3bb52763168dbc04a4a6dd0549f234bd4558dc96033386d7dd",
     "formed-sedan": "d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24",
     "formed-coupe": "c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64",
-    "street-old": "e93472c6212d91bb5d20b389dee8702b252f57faace358412911efd28f31f84a"
+    "street-old": "101b25e1cee04226b9fdfbb7501d9907c2e54bbf55b4d946a0a2e1aa0e0bb1e3"
   },
   "bodies": {
     "hatch": {
       "full": {
-        "triangles": 3238,
-        "vertices": 2881
+        "triangles": 9781,
+        "vertices": 9275
       },
       "small": {
-        "triangles": 1600,
-        "vertices": 1696
+        "triangles": 2397,
+        "vertices": 2260
       },
-      "seen": 25922,
+      "seen": 24238,
       "parts": [
         [
-          1740,
-          248,
-          250,
-          245,
-          245
+          6392,
+          651,
+          664,
+          645,
+          663
         ],
         [
-          996,
+          1397,
           10,
           10,
+          228,
           84,
           84,
           84,
           84
         ]
       ],
-      "error": 0.0485
+      "error": 0.0068
     },
     "sedan": {
       "full": {
@@ -373,24 +374,24 @@
     },
     "hatch_old": {
       "full": {
-        "triangles": 3254,
-        "vertices": 2906
+        "triangles": 3640,
+        "vertices": 3152
       },
       "small": {
-        "triangles": 1602,
-        "vertices": 1727
+        "triangles": 1600,
+        "vertices": 1724
       },
-      "seen": 25782,
+      "seen": 26787,
       "parts": [
         [
           1742,
-          251,
-          260,
-          248,
-          243
+          353,
+          337,
+          344,
+          352
         ],
         [
-          998,
+          996,
           10,
           10,
           84,
