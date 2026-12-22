@@ -17,7 +17,9 @@
 //                     (scripted runs stop at some places on a tram shade limit)
 //   --ao 1            ambient shading for this run: off, 1, 2 or 3 (default as set)
 //   --sets before=PATH,after,shade=@1   the same views from several games in one run: a name,
-//                     the game's path (default --bin) and @ its ambient shading; each is a load
+//                     the game's path (default --bin) and @ its ambient shading; each is a load.
+//                     A folder `public` beside a game is used for that game alone, so an older
+//                     build can keep the models it was built for
 //   --bin PATH        the game to run (default .night/ from rust-worktree.mjs, else the main checkout's)
 //   --assets PATH     the public folder (default this checkout's)
 //   --size 1600x1000
@@ -76,7 +78,8 @@ const sets = (o.sets ?? '').split(',').map((set) => {
   const [path, ao = o.ao] = how.split('@');
   const game = path ? resolve(path) : bin;
   if (!existsSync(game)) throw Error(`no game at ${game}`);
-  return { name, game, ao };
+  const own = path && join(dirname(game), 'public');
+  return { name, game, ao, assets: own && existsSync(own) ? own : assets };
 });
 
 async function look(place, hour, slot, set, again = false) {
@@ -97,7 +100,7 @@ async function look(place, hour, slot, set, again = false) {
     '--near-traffic-cache', join(bank, 'near-traffic-v1.bin'), '--departures', join(main, 'public/data/praha_now')];
   const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life ? life : []), ...(set.ao ? ['--ao', set.ao] : []),
     '--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250',
-    '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', join(bank, 'praha_now'), '--assets', assets,
+    '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', join(bank, 'praha_now'), '--assets', set.assets,
     '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', 'dx12', '--present', 'immediate'];
   await slot.take();
   const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
