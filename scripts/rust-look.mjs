@@ -21,7 +21,7 @@
 //   --sets before=PATH,after,shade=@1   the same views from several games in one run: a name,
 //                     the game's path (default --bin) and @ its ambient shading; each is a load.
 //                     A folder `public` beside a game is used for that game alone, so an older
-//                     build can keep the models it was built for
+//                     build can keep the models it was built for; so is a map folder `praha_now`
 //   --bin PATH        the game to run (default .night/ from rust-worktree.mjs, else the main checkout's)
 //   --assets PATH     the public folder (default this checkout's)
 //   --size 1600x1000
@@ -63,7 +63,7 @@ const places = o.at
   : (o.spots === 'all' ? Object.keys(named) : o.spots.split(',')).map((asked) => {
       const [name, own = ''] = asked.split('@'), [hour, trams] = own.split('+');
       if (!named[name]) throw Error(`no place "${name}"; there are ${Object.keys(named).join(', ')}`);
-      return { name, ...named[name], hour, trams: trams === 'trams' };
+      return { name, ...named[name], hour: hour || undefined, trams: trams === 'trams' };
     });
 const bank = join(main, '.codex-attachments/native-beta-1fc762a18d6a');
 const bin = resolve(o.bin ?? process.env.SOP_BINARY ?? (existsSync(join(root, '.night/sop-native.exe')) ? join(root, '.night/sop-native.exe') : join(main, 'rust/target/release/sop-native.exe')));
@@ -82,8 +82,8 @@ const sets = (o.sets ?? '').split(',').map((set) => {
   const [path, ao = o.ao] = how.split('@');
   const game = path ? resolve(path) : bin;
   if (!existsSync(game)) throw Error(`no game at ${game}`);
-  const own = path && join(dirname(game), 'public');
-  return { name, game, ao, assets: own && existsSync(own) ? own : assets };
+  const beside = (folder, usual) => path && existsSync(join(dirname(game), folder)) ? join(dirname(game), folder) : usual;
+  return { name, game, ao, assets: beside('public', assets), data: beside('praha_now', join(bank, 'praha_now')) };
 });
 
 async function look(place, hour, slot, set, again = false) {
@@ -104,7 +104,7 @@ async function look(place, hour, slot, set, again = false) {
     '--near-traffic-cache', join(bank, 'near-traffic-v1.bin'), '--departures', join(main, 'public/data/praha_now')];
   const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life || place.trams ? life : []), ...(set.ao ? ['--ao', set.ao] : []),
     '--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250',
-    '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', join(bank, 'praha_now'), '--assets', set.assets,
+    '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', set.data, '--assets', set.assets,
     '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', 'dx12', '--present', 'immediate'];
   await slot.take();
   const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
