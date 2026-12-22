@@ -2,7 +2,7 @@
 // per pixel by read_stone; the shared stone shader then takes it as colour and as relief.
 var<private> stone_scan:Scan;var<private> stone_warm:vec3<f32>;var<private> stone_turn:f32;var<private> blocks_near:f32;
 fn read_stone(input:Output,f:vec4<f32>,width:f32){
- stone_scan=Scan(1.,vec2(0.),.9);stone_warm=vec3(.335,.325,.305);blocks_near=0.;stone_turn=0.;
+ stone_scan=Scan(1.,vec2(0.),.9);stone_warm=vec3(.275,.265,.248);blocks_near=0.;stone_turn=0.;
  let code=relief_code(max(input.detail.x-1000.,0.));let n=normalize(input.geometry_normal);let kind=floor(input.detail.z+.5);
  let house=f32(u32(fract(f.w)*32768.));let p=block_point(f.xy,input.detail.w,n,code.y)+vec2(fract(house*.137),fract(house*.311))*5.;
  let dx=dpdxCoarse(p);let dy=dpdyCoarse(p);if(input.detail.x<999.5){return;}

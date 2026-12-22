@@ -186,8 +186,10 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
   // thrown, and a smooth skim over the repairs.
   let finish=floor((info.x-200.)*.5+.001);let k=fade(width,.022,.07);let ground=f.y<storey(f).x;
   if(k>0.&&finish!=2.&&finish!=4.){
-   let house=f32(u32(fract(f.w)*32768.)%997u);var s=Scan(1.,vec2(0.),.9);let skim=smoothstep(.45,.75,coat.grit);
-   if(skim>0.){if(finish==3.||ground){s=wall_scan_broad(RENDER,f.xy,dx.xy,dy.xy,house);if(finish!=3.){s.slope=s.slope*.62;s.tone=mix(1.,s.tone,.8);}}else{s=wall_scan_broad(LIME,f.xy,dx.xy,dy.xy,house);}}
+   // Most town fronts were floated smooth; the trowel shows on old and neglected ones,
+   // and everywhere in the Lesser Town.
+   let house=f32(u32(fract(f.w)*32768.)%997u);let worn=max(mix(.30,.85,pow(masonry_hash12(vec2(house*1.37+3.,house*.61+11.)),1.6)),select(0.,.8,floor(f.w)==1.));var s=Scan(1.,vec2(0.),.9);let skim=smoothstep(.45,.75,coat.grit);
+   if(skim>0.){if(finish==3.||ground){s=wall_scan_broad(RENDER,f.xy,dx.xy,dy.xy,house);if(finish!=3.){s.slope=s.slope*.62*worn;s.tone=mix(1.,s.tone,.8);}}else{s=wall_scan_broad(LIME,f.xy,dx.xy,dy.xy,house);s.slope=s.slope*worn;}}
    if(skim<1.){let q=wall_scan(STUCCO,f.xy+vec2(house),dx.xy,dy.xy);s=Scan(mix(q.tone,s.tone,skim),mix(q.slope,s.slope,skim),mix(q.last,s.last,skim));}
    coat.slope=coat.slope+s.slope*k;wall=wall*mix(1.,s.tone,k);rough=mix(rough,s.last,k);
   }
