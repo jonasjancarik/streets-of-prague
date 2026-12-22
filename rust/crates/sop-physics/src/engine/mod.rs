@@ -1080,6 +1080,19 @@ impl Scene {
         }
         Ok(())
     }
+    fn footprint_hits(&self, tile: TileId, f: &pins::Footprint) -> bool {
+        let [x, y, u, v] = f.bounds;
+        let Some(a) = self.pins.at([x, y]) else { return false };
+        let Some(b) = self.pins.at([u, v]) else { return false };
+        (a.0..=b.0).contains(&tile.0) && (a.1..=b.1).contains(&tile.1)
+    }
+    /// Diagnostic view of the actual swept vehicle bounds used by the last query.
+    pub fn support_vehicles(&self, tile: TileId)
+        -> impl Iterator<Item = sop_core::city_identity::CityActorId> + '_
+    {
+        self.r2_ridden_footprints.iter().flatten().filter_map(move |(id, f)|
+            self.footprint_hits(tile, f).then_some(*id))
+    }
     /// Overlapping physical owners of the current Source demand. Diagnostics
     /// only, never used to release or synthesize a collision page.
     pub fn support_owner_tiles(&self, owner: &str) -> Vec<TileId> {
@@ -1087,14 +1100,9 @@ impl Scene {
             return self.doorsteps.iter().flat_map(|s| s.demands()).map(|d| d.tile).collect();
         }
         self.pins.demands().filter_map(|d| {
-            let hits = |f: &pins::Footprint| {
-                let [x, y, u, v] = f.bounds;
-                let Some(a) = self.pins.at([x, y]) else { return false };
-                let Some(b) = self.pins.at([u, v]) else { return false };
-                (a.0..=b.0).contains(&d.tile.0) && (a.1..=b.1).contains(&d.tile.1)
-            };
+            let hits = |f: &pins::Footprint| self.footprint_hits(d.tile, f);
             let owns = match owner {
-                "vehicle" => self.r2_ridden_footprints.iter().flatten().any(|(_, f)| hits(f)),
+                "vehicle" => self.support_vehicles(d.tile).next().is_some(),
                 "rail_or_air" => self.r2_rail_footprints.iter().flatten().any(hits),
                 "tree" => self.trunks.iter().flat_map(|t| t.pins(&self.map)).any(|f| hits(&f)),
                 "walker" => self.r2_walker_support.as_ref().is_some_and(hits),

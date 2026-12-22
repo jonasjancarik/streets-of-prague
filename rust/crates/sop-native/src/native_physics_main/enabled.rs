@@ -574,7 +574,17 @@ impl State {
             }),
         }){
             Ok(())=>{},
-            Err(crate::native_physics::Error::Support(_))=>{
+            Err(crate::native_physics::Error::Support(tile))=>{
+                if tracing::enabled!(target:"sop_native::residency", tracing::Level::DEBUG) {
+                    for id in scene.support_vehicles(tile) {
+                        if let Some(p) = ridden.iter().flatten().find(|p| p.vehicle.id() == id) {
+                            let car = &p.vehicle.car;
+                            tracing::debug!(target:"sop_native::residency", ?tile, ?id,
+                                tick=scene.steps(), body=car.body_key(), x=car.x, y=car.y,
+                                vx=car.vx, vy=car.vy, intent=?p.intent, "vehicle support wait");
+                        }
+                    }
+                }
                 self.refresh_demands(anchor)?;
                 // Return the input buffer and cancel external contact staging
                 // before installing anything. The host can retry this exact
