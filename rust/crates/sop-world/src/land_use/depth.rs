@@ -3,21 +3,31 @@
 use super::*;
 
 const SIDE: usize = 64;
-/// A sample that lowers nothing.
-const CLEAR: f64 = 1e6;
-
-fn beside_tunnel(world: &World, x: f64, y: f64) -> bool {
-    let near = |mask: &crate::levels::Mask| {
-        mask.at(x, y)
-            || [[8., 0.], [-8., 0.], [0., 8.], [0., -8.]]
-                .iter()
-                .any(|d| mask.at(x + d[0], y + d[1]))
-    };
-    world
-        .levels
-        .iter()
-        .zip(&world.tiles[0].metadata.structures)
-        .any(|(l, s)| s.level < 0 && near(&l.mask))
+/// The lattice points whose squares touch a tunnel or lie within two metres of one.
+fn over_tunnels(world: &World, meter: &mut Meter<'_>) -> Result<Vec<bool>> {
+    let t = &world.tiles[0];
+    let grid = &t.grid;
+    let (n, [x0, y0, x1, y1]) = (grid.n, t.metadata.r#box);
+    let mut kept = Vec::new();
+    kept.try_reserve_exact(n * n)?;
+    kept.resize(n * n, false);
+    let [w, h] = [x1 - x0, y1 - y0].map(|v| (v * 2.).ceil().max(0.) as usize);
+    ensure!(w.max(h) <= 4096, "tunnel mask samples");
+    for (level, _) in world.levels.iter().zip(&t.metadata.structures).filter(|(_, s)| s.level < 0) {
+        ensure!(!(meter.cancel)(), "depth cancelled");
+        meter.work((w * h) as u64)?;
+        for k in 0..w * h {
+            let [x, y] = [(k % w) as f64 * 0.5 + 0.25, (k / w) as f64 * 0.5 + 0.25];
+            if !level.mask.at(x0 + x, y0 + y) {
+                continue;
+            }
+            let square = |v: f64| ((v / grid.step).floor().max(0.) as usize).min(n - 2);
+            for j in square(y - 2.)..=square(y + 2.) + 1 {
+                kept[j * n + square(x - 2.)..=j * n + square(x + 2.) + 1].fill(true);
+            }
+        }
+    }
+    Ok(kept)
 }
 
 fn lower(
@@ -119,25 +129,21 @@ pub(super) fn prepare(world: &World, out: &mut Prepared, meter: &mut Meter<'_>) 
     let (boxes, work) =
         crate::bounded::physics::depth_boxes(world, meter.limit.saturating_sub(live))?;
     meter.work(work)?;
-    meter.phase(live + boxes.capacity() * 32 + n * n * 5)?;
-    let whole = [t.metadata.r#box];
-    let low = if world.tin.is_some() {
+    meter.phase(live + boxes.capacity() * 32 + n * n * 10)?;
+    let mut low = lower(grid, [x, y], &boxes, |x, y| world.ground(x, y), meter)?;
+    if world.tin.is_some() {
         // The surveyed ground leaves the lattice anywhere, not only at the graded roads.
         // Where it dips further than the sheet's 0.3 m, the sheet hid the paving drawn after
-        // it and the picture's background showed. Beside a tunnel the sheet keeps its height,
+        // it and the picture's background showed. Over a tunnel the sheet keeps its height,
         // or the tube would show through the ground above it.
-        let sample = |x: f64, y: f64| {
-            let graded = boxes.iter().any(|b| x > b[0] && x < b[2] && y > b[1] && y < b[3]);
-            if !graded && beside_tunnel(world, x, y) {
-                CLEAR
-            } else {
-                world.ground(x, y)
+        let kept = over_tunnels(world, meter)?;
+        let all = lower(grid, [x, y], &[t.metadata.r#box], |x, y| world.ground(x, y), meter)?;
+        for ((low, all), kept) in low.iter_mut().zip(all).zip(kept) {
+            if !kept {
+                *low = low.min(all);
             }
-        };
-        lower(grid, [x, y], &whole, sample, meter)?
-    } else {
-        lower(grid, [x, y], &boxes, |x, y| world.ground(x, y), meter)?
-    };
+        }
+    }
     drop(boxes);
     let count = (n - 1).div_ceil(SIDE).pow(2);
     ensure!(out.parts.len() + count <= MAX_PARTS, "land depth parts");
