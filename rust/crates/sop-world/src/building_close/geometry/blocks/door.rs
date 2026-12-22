@@ -117,7 +117,7 @@ pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -
         let [x0, x1] = [i, i + 1].map(|i| l + (r - l) * i as f64 / steps as f64);
         let (y0, y1) = (hollow(i), hollow(i + 1));
         out.quad([P::new(x0, y0, 0.), P::new(x1, y1, 0.), P::new(x1, y1 + 0.004, back), P::new(x0, y0 + 0.004, back)], STONE, 0.62);
-        out.quad([P::new(x0, b - 0.03, 0.012), P::new(x1, b - 0.03, 0.012), P::new(x1, y1 - 0.008, 0.012), P::new(x0, y0 - 0.008, 0.012)], STONE, 0.9);
+        out.quad([P::new(x0, b - 0.07, 0.012), P::new(x1, b - 0.07, 0.012), P::new(x1, y1 - 0.008, 0.012), P::new(x0, y0 - 0.008, 0.012)], STONE, 0.9);
         out.quad([P::new(x0, y0 - 0.008, 0.012), P::new(x1, y1 - 0.008, 0.012), P::new(x1, y1, 0.), P::new(x0, y0, 0.)], STONE, 0.95);
     }
     for p in out.0[from..].iter_mut().flat_map(|f| &mut f.points) {

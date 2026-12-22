@@ -58,7 +58,7 @@ pub fn boxes(out: &mut Faces, [l, r]: V, y: f64, z: f64, v: f64, fine: bool) {
     }
 }
 fn plants(out: &mut Faces, at: DVec3, half: f64, trails: bool, bloom: [u32; 3], fine: bool, dice: &mut Dice) {
-    let (leaves, size) = if fine { (72, 0.030) } else { (22, 0.056) };
+    let (leaves, size) = if fine { (100, 0.032) } else { (22, 0.056) };
     let lumps = [dice.roll(), dice.roll(), dice.roll()].map(|k| k * 6.28);
     let high = |x: f64| 0.115 + 0.035 * (x * 9. + lumps[0]).sin() + 0.022 * (x * 21. + lumps[1]).sin();
     for i in 0..leaves {
@@ -103,6 +103,10 @@ fn plants(out: &mut Faces, at: DVec3, half: f64, trails: bool, bloom: [u32; 3], 
         }
         // A head: florets over the upper and outer part of a ball.
         let radius = 0.034 + dice.roll() * 0.014;
+        // Dark stalks fill the ball, so that no daylight shows between the florets.
+        for n in [DVec3::new(0., 0.3, 1.), DVec3::new(0., 1., 0.35)] {
+            disc(out, c, n, radius * 0.92, 0., 8, 0., 0x5a1a20, 0.6);
+        }
         let florets = if fine { 15 } else { 5 };
         for k in 0..florets {
             let up = 1. - 1.35 * (k as f64 + 0.5) / florets as f64;
@@ -112,7 +116,7 @@ fn plants(out: &mut Faces, at: DVec3, half: f64, trails: bool, bloom: [u32; 3], 
             if n.z < -0.55 {
                 continue;
             }
-            let r = radius * if fine { 0.42 } else { 0.85 };
+            let r = radius * if fine { 0.56 } else { 0.95 };
             disc(out, c + n * radius, n, r, r * 0.25, 5, a, bloom[(dice.roll() * 3.) as usize], if up < 0. { 0.75 } else { 1. });
         }
     }
