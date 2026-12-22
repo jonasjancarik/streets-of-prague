@@ -12,9 +12,46 @@ struct Request {
     chip: u8,
     epoch: u32,
 }
+// Between two street pictures there may be many accepted Rapier steps.
+// Witness each short movement instead of inferring a cut from render cadence.
+#[derive(Clone, Copy, PartialEq)]
+struct Drive {
+    epoch: u32,
+    owner: u64,
+    car: u64,
+    view: sop_core::play::View,
+    tick: u64,
+    point: [f64; 2],
+}
+
+impl Drive {
+    fn follows(self, old: Self) -> bool {
+        self == old || (self.epoch == old.epoch && self.owner == old.owner && self.car == old.car
+            && self.view == old.view
+            && old.tick.checked_add(1) == Some(self.tick)
+            && (self.point[0] - old.point[0]).hypot(self.point[1] - old.point[1]) <= 2.)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     request: Option<Request>,
+    drive: Option<(Drive, [f64; 2])>,
+}
+
+#[test]
+fn street_drive_requires_contiguous_steps_by_the_same_vehicle() {
+    use sop_core::play::View;
+    let a = Drive { epoch: 2, owner: 9, car: 7, view: View::Third, tick: 23, point: [0., 0.] };
+    let b = Drive { tick: 24, point: [0.2, 0.3], ..a };
+    assert!(a.follows(a) && b.follows(a));
+    assert!(!Drive { tick: 25, ..b }.follows(a));
+    assert!(!Drive { point: [11., 0.], ..b }.follows(a));
+    assert!(!Drive { point: b.point, ..a }.follows(a));
+    assert!(!Drive { owner: 10, ..b }.follows(a));
+    assert!(!Drive { car: 8, ..b }.follows(a));
+    assert!(!Drive { view: View::Eye, ..b }.follows(a));
+    assert!(!Drive { epoch: 3, ..b }.follows(a));
 }
 pub(crate) const CPU_BYTES: usize = std::mem::size_of::<State>()
     + 2 * std::mem::size_of::<Option<StreetView>>()
@@ -168,6 +205,31 @@ impl App {
         }
         None // Source write occurs only at actual complete cone publication.
     }
+    fn street_drive(&self) -> Option<Drive> {
+        if !self.game.driving || self.game.boarding.active() || self.photo.active()
+            || self.crash_camera.pending_cut() || self.crash_camera.angle().is_some()
+            || self.police.active() || self.recovery.pending.is_some()
+        {
+            return None;
+        }
+        let car = &self.game.car;
+        Some(Drive {
+            epoch: self.scene_epoch,
+            owner: car.external_motion?.owner,
+            car: self.car_key(),
+            view: self.game.view,
+            tick: self.physics.scripted_sequence()?,
+            point: [car.x, car.y],
+        })
+    }
+
+    pub(super) fn track_street_drive(&mut self) {
+        if let Some((old, start)) = self.view_distance.drive {
+            self.view_distance.drive = self.street_drive()
+                .filter(|now| now.follows(old)).map(|now| (now, start));
+        }
+    }
+
     pub(super) fn sync_view_distance(&mut self) {
         if self.view_distance.request.is_some_and(|r| {
             r.epoch != self.scene_epoch
@@ -187,11 +249,21 @@ impl App {
                 if self.view_distance.pending() && candidate.is_none() {
                     self.view_distance.request = None;
                 }
+                let changed = self.streaming.as_ref().is_some_and(|s| s.source_parking_views()[0] != current);
+                let mut travel = None;
+                if changed {
+                    let now = current.and_then(|_| self.street_drive());
+                    if let Some((last, start)) = self.view_distance.drive && Some(last) == now {
+                        travel = Some([last.point[0] - start[0], last.point[1] - start[1]]);
+                    }
+                    self.view_distance.drive = now.map(|d| (d, d.point));
+                }
                 if let Some(stream) = &mut self.streaming {
-                    stream.set_view_distance(current, candidate);
+                    stream.set_view_distance(current, candidate, travel);
                 }
             }
             (Err(error), _) | (_, Err(error)) => {
+                self.view_distance.drive = None;
                 self.graphics_settings.refuse(Row::StreetDistance, &error);
                 self.view_distance.request = None;
             }

@@ -7,11 +7,14 @@ pub(super) const PREFETCH_PRIORITY: u64 = 12_000;
 // A continuous camera can admit simulation while the outer scenery loads.
 // Keep the full first picture across mode changes, cuts and distance changes.
 // Compare directions across the +/-pi seam using the existing view margin.
-fn follows_view(a: Option<StreetView>, b: Option<StreetView>) -> bool {
+fn follows_view(a: Option<StreetView>, b: Option<StreetView>, travel: Option<[f64; 2]>) -> bool {
     a.zip(b).is_some_and(|(a, b)| {
+        let (dx, dy) = (b.eye[0] - a.eye[0], b.eye[1] - a.eye[1]);
+        let distance = dx.hypot(dy);
         a.origin == b.origin && a.tile == b.tile && a.distance == b.distance
             && a.spread == b.spread && (a.heading - b.heading).cos() >= 0.35_f64.cos()
-            && (a.eye[0] - b.eye[0]).hypot(a.eye[1] - b.eye[1]) <= 8.
+            && (distance <= 8. || distance <= b.tile * 0.5
+                && travel.is_some_and(|[x, y]| (dx - x).hypot(dy - y) <= 2.))
     })
 }
 
@@ -216,11 +219,12 @@ impl Streaming {
         &mut self,
         current: Option<StreetView>,
         candidate: Option<StreetView>,
+        travel: Option<[f64; 2]>,
     ) {
         if self.view_distance.current != current || self.view_distance.candidate != candidate {
             let previous_current = self.view_distance.current;
             let previous_candidate = self.view_distance.candidate;
-            if current.is_some() && !follows_view(previous_current, current) {
+            if current.is_some() && !follows_view(previous_current, current, travel) {
                 self.ready = false;
             }
             self.view_distance.current = current;
@@ -538,9 +542,13 @@ mod preview_tests {
     #[test]
     fn only_a_continuous_live_camera_can_defer_an_outer_image() {
         let v = StreetView::new([1., 2.], [-1., 0.], 60., 16./9., 400, 250., [0., 0.]).unwrap();
-        let other = |n| follows_view(Some(v), Some(n));
+        let other = |n| follows_view(Some(v), Some(n), None);
         assert!(other(StreetView { heading: -v.heading, eye: [3., 2.], ..v }));
-        assert!(!follows_view(None, Some(v)));
+        assert!(!follows_view(None, Some(v), None));
+        let next = StreetView { eye: [12., 3.], ..v };
+        assert!(follows_view(Some(v), Some(next), Some([11., 1.])));
+        assert!(!follows_view(Some(v), Some(next), Some([-11., 1.])));
+        assert!(!follows_view(Some(v), Some(StreetView { heading: 0., ..next }), Some([11., 1.])));
         assert!(!other(StreetView { eye: [12., 3.], ..v }));
         assert!(!other(StreetView { distance: 500, ..v }));
         assert!(!other(StreetView { heading: 0., ..v }));

@@ -4133,6 +4133,7 @@ impl App {
             i.finish_fare_frame(completed, p.wanted.stars());
         }
         if completed && !self.retained_r2_frame() {
+            self.track_street_drive();
             self.finish_frame_input();
             self.street_touch.release_frame();
             if let Some(key)=self.exit_after_frame.take()
