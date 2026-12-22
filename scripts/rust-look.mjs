@@ -208,6 +208,17 @@ async function look(place, hour, slot, set, again = false) {
 }
 
 let incomplete = false;
+// Quiet times agreed with others on this machine: [{ from, until }] in milliseconds.
+async function quietOver() {
+  const file = join(homedir(), '.cache/streets-of-prague/quiet.json');
+  for (let said = false; ; await delay(3000)) {
+    let times = [];
+    try { times = JSON.parse(readFileSync(file, 'utf8')); } catch {}
+    const now = times.find((q) => Date.now() > q.from - 90_000 && Date.now() < q.until);
+    if (!now) return;
+    if (!said) { said = true; console.error(`quiet time until ${new Date(now.until).toTimeString().slice(0, 5)}`); }
+  }
+}
 // The game keeps an eighth of the machine's memory free and gives up as it starts when what
 // is left can't hold the map, which happens while several builds run. Wait for enough before
 // a load, with no turn taken, so that nobody queues behind it.
@@ -237,6 +248,6 @@ const pause = existsSync(last) ? statSync(last).mtimeMs + 600_000 - Date.now() :
 if (pause > 0) { console.error(`last run was recent; waiting ${Math.ceil(pause / 1000)} s`); await delay(pause); }
 process.on('exit', () => writeFileSync(last, ''));
 const slot = await checkIn('game', `rust-look.mjs ${o.spots ?? o.name}`);
-for (const place of places) for (const hour of o.hours.split(',').map(Number)) for (const set of sets) { await enoughMemory(); await look(place, hour, slot, set); }
+for (const place of places) for (const hour of o.hours.split(',').map(Number)) for (const set of sets) { await enoughMemory(); await quietOver(); await look(place, hour, slot, set); }
 // 3: every picture was taken, but at least one lacks its detailed house fronts.
 process.exit(process.exitCode ?? (incomplete ? 3 : 0));
