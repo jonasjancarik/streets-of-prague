@@ -1,11 +1,14 @@
-//! Immutable canonical Source constructors. No placements or GPU state.
+//! Tree meshes: the original trunks, branches, shrubs and conifers, and the native game's own
+//! crowns (assets/trees/crowns.py). No placements or GPU state.
 pub mod wood;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
-const ENCODED: &[u8] = include_bytes!("../../../../assets/standing-trees-v2.bin.gz");
-pub const RAW_BYTES: usize = 903641;
-const HASH: &str = "ffe67a47fed32d8c0c0b3e0a18197a96e0895ebde37fffb4e172bcf2dc9cc960";
+const ENCODED: &[u8] = include_bytes!("../../../../assets/standing-trees-v3.bin.gz");
+pub const RAW_BYTES: usize = 1548942;
+/// Vertices and indices, as uploaded.
+pub const GPU_BYTES: usize = 1546392;
+const HASH: &str = "796bbb9268dd5d9b2293fff0eca3d015b257c49a34d71ec785cf4ea2cd36a701";
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -63,7 +66,7 @@ impl PreparedTrees {
         ensure!(&raw[..8] == b"SOPTREE1", "standing cache format");
         let n = |at| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
         ensure!(
-            n(8) == 1 && n(12) <= 65536 && n(16) == 7602 && n(20) == 19992,
+            n(8) == 1 && n(12) <= 65536 && n(16) == 13340 && n(20) == 26418,
             "standing cache counts"
         );
         let head = 64 + n(12);
@@ -141,5 +144,34 @@ impl PreparedTrees {
             + self.vertices.capacity() * 108
             + self.indices.capacity() * 4
             + 2 * size_of::<usize>()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Trunks and branches are what cars hit: new leaves must not move them. The hash is
+    /// that of the original bank, standing-trees-v2.
+    #[test]
+    fn new_leaves_keep_the_original_wood() -> anyhow::Result<()> {
+        let bank = super::PreparedTrees::prepare()?;
+        assert_eq!(
+            bank.vertices().len() * 108 + bank.indices().len() * 4,
+            super::GPU_BYTES
+        );
+        let mut wood = Vec::new();
+        for part in &bank.parts()[4..6] {
+            let first = part.first as usize;
+            for t in bank.indices()[first..first + part.count as usize].as_chunks::<3>().0 {
+                if bank.vertices()[t[0] as usize].part[0] > 0.5 {
+                    for &i in t {
+                        wood.extend_from_slice(bytemuck::cast_slice(&bank.vertices()[i as usize].position));
+                    }
+                }
+            }
+        }
+        assert_eq!(wood.len() / 36, 2488);
+        let hash: String = crate::asset_hash::sha256(&wood).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hash, "3dc240c7a630d60681ae516ac554d0227cb9fcc80210e38f89bfd66880cac0ab");
+        Ok(())
     }
 }

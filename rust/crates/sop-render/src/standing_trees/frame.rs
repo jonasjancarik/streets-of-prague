@@ -60,10 +60,13 @@ struct Tile {
     revision:u64,
     selected: [f64;2],
 }
+pub(super) type Chunk = (usize, std::ops::Range<u32>, Option<[[f32; 3]; 2]>);
 pub(super) struct Frame {
     tiles: Vec<Tile>,
     pub packed: Vec<Packed>,
     pub ranges: [std::ops::Range<u32>; 10],
+    /// Each map tile's rows within a part, and the box round them once the model is known.
+    pub chunks: Vec<Chunk>,
     pub status: Status,
     last_direction: [f64; 2],
     last_detail: bool,
@@ -82,6 +85,7 @@ impl Frame {
             tiles,
             packed,
             ranges: std::array::from_fn(|_| 0..0),
+            chunks: Vec::with_capacity(MAX_TILES * 10),
             status: Status::default(),
             last_direction: [0.; 2],
             last_detail: false,
@@ -97,6 +101,7 @@ impl Frame {
             + self.tiles.len() * (size_of::<sop_world::bounded::World>() + 2 * size_of::<usize>())
             + self.tiles.iter().map(|t| t.mask.capacity()).sum::<usize>()
             + self.packed.capacity() * size_of::<Packed>()
+            + self.chunks.capacity() * size_of::<Chunk>()
     }
     /// A live edit reuses only the exact accepted Source picture. Unknown,
     /// revised or retired contributors refuse before changing retained rows.
@@ -348,6 +353,7 @@ impl Frame {
         let complete = packed_count(status.trees, status.kinds[3], input.detail, input.canopy)?;
         ensure!(complete <= MAX_PACKED, "standing complete visible instance capacity");
         self.packed.clear();
+        self.chunks.clear();
         for part in 0..10 {
             let start = self.packed.len();
             visit(&mut |world| {
@@ -365,6 +371,7 @@ impl Frame {
                     .unwrap();
                 let s = &data.instances;
                 let broad = s.count() - s.big - s.shrubs - s.conifers;
+                let before = self.packed.len() as u32;
                 for (i, _m) in s.matrices.iter().enumerate() {
                     let group = if i < broad {
                         0
@@ -395,8 +402,10 @@ impl Frame {
                         ));
                         return;
                     }
+                    let matrix = data.matrix(i).expect("same admitted Source instance");
+                    let species = if group < 2 { species::at([matrix[12], matrix[14]], s.yearly[i], group == 1) } else { 0 };
                     self.packed.push(Packed {
-                        matrix: data.matrix(i).expect("same admitted Source instance"),
+                        matrix,
                         color_year: [
                             s.colours[i][0],
                             s.colours[i][1],
@@ -407,13 +416,17 @@ impl Frame {
                             s.outlines[i][..4].try_into().unwrap(),
                             s.outlines[i][4..].try_into().unwrap(),
                         ],
-                        kind: [part as u32, 0, 0, 0],
+                        kind: [part as u32, species, 0, 0],
                     });
                     if part < 4 {
                         status.far += 1;
                     } else {
                         status.near += 1;
                     }
+                }
+                let after = self.packed.len() as u32;
+                if after > before {
+                    self.chunks.push((part, before..after, None));
                 }
             });
             self.ranges[part] = start as u32..self.packed.len() as u32;

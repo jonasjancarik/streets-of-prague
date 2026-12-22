@@ -20,19 +20,19 @@ fn leaf_picture(cell:u32,uv:vec2<f32>)->vec4<f32>{return textureSample(sprays,le
 /// picture falls under the cut-off, so the cut-off's side gets help level by level.
 fn leaf_cover(a:f32,uv:vec2<f32>)->f32{let lod=max(log2(max(length(dpdx(uv)),length(dpdy(uv)))*512.),0.);return a*(1.+lod*.20);}
 /// A card seen edge on is a line no tree has. It thins out before that.
-fn card_facing(i:Out)->f32{let face=normalize(cross(dpdx(i.world),dpdy(i.world)));return smoothstep(.05,.32,abs(dot(face,normalize(camera.eye.xyz-i.world))));}
+fn card_facing(i:Out)->f32{let face=normalize(cross(dpdx(i.world),dpdy(i.world)));return smoothstep(.10,.48,abs(dot(face,normalize(camera.eye.xyz-i.world))));}
 fn species_cell(species:u32,branch:bool)->u32{
  if(branch){return select(4u,5u,species>=1u&&species<=3u);}
  return array<u32,5>(0u,1u,1u,2u,3u)[min(species,4u)];
 }
 fn species_green(species:u32)->vec3<f32>{
- return array<vec3<f32>,5>(vec3(1.04,1.,.92),vec3(.86,.92,.92),vec3(1.12,1.04,1.10),vec3(.84,.90,.78),vec3(.98,.98,1.02))[min(species,4u)];
+ return array<vec3<f32>,5>(vec3(1.,1.,1.35),vec3(.82,.92,1.35),vec3(1.10,1.04,1.50),vec3(.80,.88,1.15),vec3(.93,.98,1.55))[min(species,4u)];
 }
 fn leaf_green(tree:vec3<f32>,species:u32,own:f32,shade:f32)->vec3<f32>{
  let grey=dot(tree,vec3(.3,.59,.11));let c=mix(vec3(grey),tree,.80)*species_green(species)*.66;
  // Young shoots at the surface are yellower, old leaves inside bluer and duller.
  let hue=clamp(own*.8+(shade-.6)*.5,0.,1.);
- return c*mix(vec3(.80,.90,1.10),vec3(1.20,1.08,.78),hue);
+ return c*mix(vec3(.80,.90,1.08),vec3(1.10,1.06,.86),hue);
 }
 /// The wood's own frame, from how the picture runs over it.
 fn bark_normal(n:vec3<f32>,world:vec3<f32>,uv:vec2<f32>,tilt:vec2<f32>)->vec3<f32>{
@@ -42,7 +42,7 @@ fn bark_normal(n:vec3<f32>,world:vec3<f32>,uv:vec2<f32>,tilt:vec2<f32>)->vec3<f3
  return normalize(n+(across*tilt.x+along*tilt.y)/sqrt(k));
 }
 fn bark_colour(species:u32,grain:vec4<f32>,at:vec2<f32>)->vec3<f32>{
- let furrow=mix(vec3(.035,.028,.022),vec3(.235,.205,.165),smoothstep(.10,.66,grain.r));
+ let furrow=mix(vec3(.035,.028,.022),vec3(.31,.275,.23),smoothstep(.10,.66,grain.r));
  if(species==2u){
    // A plane sheds its bark in plates: olive grey, then ochre, then cream where it is fresh.
    let cell=small_leaves(at*vec2(5.,3.2)+(grain.a-.4)*1.6);

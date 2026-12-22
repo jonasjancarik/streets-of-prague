@@ -11,7 +11,8 @@ type Bounds = [[f32; 3]; 2];
 /// stretch below .2. Transform the whole box, including actual fallen poses.
 fn crown(tree: &Packed, shape: Bounds) -> Option<Bounds> {
     let m = &tree.matrix;
-    if tree.kind[0] >= 4
+    // The overhead leaf sprays, 6 and 7, sit inside bounds widened for their sway.
+    if !matches!(tree.kind[0], 0..4 | 6 | 7)
         || !tree.color_year[3].is_finite()
         || !m.iter().all(|v| v.is_finite())
         || m[3] != 0.
@@ -75,6 +76,18 @@ fn runs(range: Range<u32>, mut shown: impl FnMut(u32) -> bool, mut emit: impl Fn
     if let Some(start) = first {
         emit(start..end);
     }
+}
+
+/// A box round every crown of one map tile, for pictures whose own bounds are known.
+pub(super) fn around(packed: &[Packed], shape: Bounds) -> Option<Bounds> {
+    packed.iter().try_fold([[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]], |mut all, tree| {
+        let own = crown(tree, shape)?;
+        for k in 0..3 {
+            all[0][k] = all[0][k].min(own[0][k]);
+            all[1][k] = all[1][k].max(own[1][k]);
+        }
+        Some(all)
+    })
 }
 
 pub(super) fn draw_ranges(

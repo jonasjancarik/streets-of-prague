@@ -87,8 +87,11 @@ def bough_crown(seed, layout):
         axis = unit(UP + 1.1 * out + r.normal(0, .12, 3))  # the way this bough faces
         e = unit(np.cross(axis, [.3, .1, 1.]))
         f = np.cross(axis, e)
-        swell = np.array([1, .80, 1])
-        on = lambda th, ph, k=1.: at + swell * size * k * (axis * np.cos(th) + (e * np.cos(ph) + f * np.sin(ph)) * np.sin(th))
+        swell = np.array([1, .74, 1])
+        # No bough is a ball: it is longer one way, and its surface goes in and out.
+        long, wave = r.uniform(0, 7), r.uniform(0, 7, 2)
+        lump = lambda th, ph: 1 + .20 * np.cos(2 * (ph - long)) * np.sin(th) + .15 * np.sin(3 * ph + wave[0]) * np.sin(th) + .10 * np.sin(2.5 * th + wave[1])
+        on = lambda th, ph, k=1.: at + swell * size * k * lump(th, ph) * (axis * np.cos(th) + (e * np.cos(ph) + f * np.sin(ph)) * np.sin(th))
         deep = np.clip(.45 + .55 * (np.hypot(at[0], at[2]) + max(at[1], 0) * 1.5), 0, 1)
 
         def light(p):
@@ -99,13 +102,13 @@ def bough_crown(seed, layout):
 
         normal = lambda p: .72 * unit((p - at) / swell) + .38 * unit(p + [0, .45, 0]) + .10 * UP
         tone = r.uniform(.88, 1.12)
-        for ring, (th, n, mesh) in enumerate(((.22, 2, first), (.92, 4, first), (1.45, 3, first), (.62, 3, more), (1.75, 3, more))):
+        for ring, (th, n, mesh) in enumerate(((.22, 2, first), (.92, 4, first), (1.45, 3, first), (1.78, 3, first), (.62, 3, more))):
             t0 = r.uniform(0, 7)
             for k in range(n):
                 ph = t0 + (k + r.uniform(-.25, .25)) / n * 2 * np.pi
                 th_ = th + r.uniform(-.16, .16)
-                half = r.uniform(.50, .66)
-                k_ = r.uniform(.88, 1.10)
+                half = r.uniform(.42, .70)
+                k_ = r.uniform(.80, 1.16)
                 a, c = on(th_ - half, ph, k_ * .92), on(th_ + half, ph + r.uniform(-.4, .4), k_ * 1.10)
                 grown = unit(c - a)
                 out_n = unit((on(th_, ph) - at))
@@ -114,19 +117,19 @@ def bough_crown(seed, layout):
                 length = np.linalg.norm(c - a)
                 mesh.card(a, grown, across, length, length * r.uniform(.92, 1.15), 1, light, normal, r.random(), b, at, tone=tone * r.uniform(.92, 1.08), flip=r.random() < .5, bend=r.uniform(-.14, .14))
         # Single-leaf sprays that break the outline and catch the light, for the overhead view.
-        for k in range(4):
+        for k in range(5):
             th_, ph = r.uniform(.5, 1.5), r.uniform(0, 7)
             root = on(th_, ph, .92)
             grown = unit(root - at + .5 * unit(out + 1e-6) + r.normal(0, .3, 3) + [0, .05, 0])
             across = unit(np.cross(UP + r.normal(0, .3, 3), grown))
-            s = r.uniform(.17, .25)
+            s = r.uniform(.17, .29)
             fine.card(root, grown, across, s, s, 0, lambda p: light(p) * 1.06, normal, r.random(), b, at, tone=tone, flip=r.random() < .5)
         # A limb from the leader to the bough, seen through the gaps and in winter.
-        base = np.array([0, min(at[1] - .25, -.12) - .2, 0])
+        base = np.array([0, np.clip(at[1] - .38, -.50, .0), 0])
         side = unit(np.cross(at - base, UP + [.01, 0, .02]))
         rim = [np.cos(q) * side + np.sin(q) * unit(np.cross(at - base, side)) for q in (0, 2.09, 4.19)]
         rows = []
-        for end, w, z in ((base, .026, 0), (at, .010, 1)):
+        for end, w, z in ((base, .015, 0), (at + (base - at) * .22, .005, 1)):
             for j, n in enumerate(rim): rows.append([*(end + n * w), *n, 1, 1, 1, b, 0, -2, *side, *unit(at - base), j / 3, z * 2., 1, -4, z, .4, *at])
         wood.add(rows, [t for j in range(3) for t in ((j, (j + 1) % 3, j + 3), ((j + 1) % 3, (j + 1) % 3 + 3, j + 3))])
     return wood, first, more, fine
@@ -149,12 +152,19 @@ def street_leaves(old, mesh, v, tris, seed, sprays):
         normal = lambda p: unit(np.array([p[0], (p[1] + .35) * .55, p[2]])) * .9 + .35 * unit(p - root) + .15 * UP
         reach = lambda p: float(np.clip(deep * (.62 + .42 * np.linalg.norm(p - root) / size), .15, 1.05))
         tone = r.uniform(.88, 1.12)
-        mesh.card(root, grown, across, size * 1.06, size * r.uniform(.98, 1.2), 1, reach, normal, q[0, 22], -1, root, -1, tone, .06, r.random() < .5, r.uniform(-.2, .2))
-        for _ in range(sprays if deep > .5 else 0):
-            at = root + grown * size * r.uniform(.35, .9) + across * size * r.uniform(-.38, .38)
-            way = unit(grown * .7 + unit(at) * .8 + r.normal(0, .35, 3) - UP * .22)
+        # Two or three lesser branches fork from where the old spray hung, each facing its own way.
+        whole = 3 if sprays else 1
+        for j in range(whole):
+            way = unit(grown + (.55 * r.normal(0, 1, 3) if j else 0))
+            wide = unit(np.cross(way, np.cross(across, way) + .55 * r.normal(0, 1, 3)))
+            s = size * (r.uniform(.60, .82) if whole > 1 else 1.06)
+            at = root + grown * size * (0, .28, .16)[j] + across * size * (0, .16, -.16)[j]
+            mesh.card(at, way, wide, s, s * r.uniform(.95, 1.15), 1, reach, normal, r.random() if j else q[0, 22], -1, root, -1, tone * r.uniform(.94, 1.06), .04, r.random() < .5, r.uniform(-.25, .25))
+        for _ in range(sprays if deep > .4 else 0):
+            at = root + grown * size * r.uniform(.45, .95) + across * size * r.uniform(-.38, .38)
+            way = unit(grown * .7 + unit(at) * .8 + r.normal(0, .35, 3) - UP * .25)
             wide = unit(np.cross(way, r.normal(0, 1, 3)))
-            s = r.uniform(.17, .25)
+            s = r.uniform(.15, .22)
             mesh.card(at, way, wide, s, s, 0, lambda p: min(deep * 1.05, 1.05), normal, r.random(), -1, root, -1, tone * r.uniform(.94, 1.06), .05, r.random() < .5, r.uniform(-.2, .2))
 
 
@@ -187,8 +197,8 @@ def write(name, magic, meta, meshes):
 def main():
     magic, meta, v, parts = load("standing-trees-v2.bin.gz")
     # (boughs in the layer, distance from the trunk, height, size), from the top down
-    small = [(1, .10, .30, .34), (4, .44, .13, .33), (6, .74, -.14, .29), (3, .50, -.38, .28)]
-    large = [(2, .16, .36, .26), (5, .42, .22, .27), (8, .70, .02, .25), (7, .90, -.22, .21), (4, .55, -.40, .24)]
+    small = [(1, .10, .26, .42), (4, .42, .10, .42), (6, .70, -.15, .36), (3, .46, -.36, .36)]
+    large = [(2, .16, .30, .34), (5, .40, .17, .35), (8, .66, .0, .32), (7, .84, -.22, .27), (4, .52, -.38, .32)]
     crowns = bough_crown(71, small), bough_crown(72, large)
     meshes = []
     for p, tris in parts:

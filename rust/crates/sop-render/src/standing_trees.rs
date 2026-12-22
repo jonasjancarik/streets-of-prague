@@ -6,18 +6,20 @@ pub mod assets;
 mod frame;
 mod visibility;
 mod car_outline;
+mod species;
 pub use car_outline::CarOutline;
 const FRAME_BYTES:usize=std::mem::size_of::<[f32;32]>();
 mod fine_leaves;
 pub const LOOK_CPU_BYTES:usize=std::mem::size_of::<(wgpu::Buffer,wgpu::Buffer,std::sync::Mutex<Option<(roots::Mesh,sop_world::streaming::TemporaryCpu)>>,std::sync::Mutex<[u32;2]>,[crate::antialiasing::Pipeline;2])>()+std::mem::size_of::<CarOutline>()+std::mem::size_of::<(std::sync::Arc<sop_world::models::standing_trees::wood::PreparedWood>,wgpu::Buffer,wgpu::Buffer)>()+fine_leaves::CPU_BYTES + std::mem::size_of::<(Input,Status,bool,std::sync::Mutex<[bool;2]>)>();
 /// Complete immutable model, images and pose bank, unchanged by the leaf chip.
 use sop_world::street_vegetation::roots;
-pub const GPU_RETAINED_BYTES:u64=roots::BYTES as u64+assets::GPU_BYTES+900984+sop_world::models::standing_trees::wood::GPU_BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
-/// Cold image+geometry Queue staging (5,502,868B), including the temporary
+pub const GPU_RETAINED_BYTES:u64=roots::BYTES as u64+assets::GPU_BYTES+sop_world::models::standing_trees::GPU_BYTES as u64+sop_world::models::standing_trees::wood::GPU_BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
+/// Cold image+geometry Queue staging (about 12 MB), including the temporary
 /// 32B mip uniforms, is smaller than the bounded once-per-render pose upload.
 pub const GPU_QUEUE_BYTES:u64=roots::BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
 pub const GPU_ALLOWANCE_BYTES:u64=GPU_RETAINED_BYTES+GPU_QUEUE_BYTES;
-const RETAINED_LIMIT: u64 = 24 * 1024 * 1024;
+// 24 MiB until the leaf atlas grew from 4.2 to 11.2 MB and the leaves by 1.1 MB.
+const RETAINED_LIMIT: u64 = 34 * 1024 * 1024;
 const _:()=assert!(GPU_RETAINED_BYTES<=RETAINED_LIMIT&&GPU_ALLOWANCE_BYTES<512*1024*1024);
 use anyhow::{Context, Result, ensure};
 pub use frame::{Input, Status};
@@ -153,6 +155,14 @@ impl Ready {
             };
             if let Some(view) = main && self.frame.status.detail && part.kind < 4 {
                 visibility::draw_ranges(&self.frame.packed, instances.clone(), part.bounds, view.matrix, |b| view.hidden(b), draw);
+            } else if let Some(view) = main && !self.frame.status.detail && matches!(part.kind, 0 | 1 | 6 | 7) {
+                // From above, whole map tiles fall outside the picture first, then
+                // single crowns of those that cross its edge.
+                for (kind, range, bounds) in &self.frame.chunks {
+                    if *kind == part.kind && bounds.is_none_or(|b| sop_world::chunks::bounds_visible(b, glam::Mat4::from_cols_array_2d(view.matrix))) {
+                        visibility::draw_ranges(&self.frame.packed, range.clone(), part.bounds, view.matrix, |_| false, &mut draw);
+                    }
+                }
             } else {
                 draw(instances.clone());
             }
@@ -192,7 +202,7 @@ impl crate::Renderer {
                 && l.max_vertex_attributes >= 9
                 && l.max_vertex_buffer_array_stride >= 108
                 && l.max_inter_stage_shader_variables >= 13
-                && l.max_texture_dimension_2d >= 1536
+                && l.max_texture_dimension_2d >= assets::LEAVES[0]
                 && l.max_storage_buffers_per_shader_stage >= 1
                 && l.max_storage_buffer_binding_size
                     >= (frame::MAX_PACKED * size_of::<frame::Packed>()) as u64
@@ -216,8 +226,8 @@ impl crate::Renderer {
         ensure!(bytes == GPU_RETAINED_BYTES && bytes <= RETAINED_LIMIT, "standing retained GPU cap/invoice");
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        let leaves_picture=self.picture(&pixels.leaves,[1536,512],true)?;
-        let bark_picture=self.picture(&pixels.bark,[512,512],true)?;
+        let leaves_picture=self.picture(&pixels.leaves,assets::LEAVES,true)?;
+        let bark_picture=self.picture(&pixels.bark,assets::BARK,true)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let leaves = leaves_picture.prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb);
@@ -487,6 +497,11 @@ impl crate::Renderer {
                 return Err(e);
             }
         };
+        if changed {
+            for (kind, range, bounds) in &mut ready.frame.chunks {
+                *bounds = visibility::around(&ready.frame.packed[range.start as usize..range.end as usize], ready.source.parts()[*kind].bounds);
+            }
+        }
         let dirty=ready.upload.get_mut().unwrap();
         dirty[0]=true;dirty[1]|=changed;
         Ok(ready.frame.status)
