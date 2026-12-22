@@ -1315,6 +1315,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(cache.reconcile(interest(false)).unwrap().is_empty());
     let idle = state.plan_lookahead(&cache, player, None).expect("spare worker and complete native source");
     assert!(idle.key.ticket.generation > older.generation);
+    assert!(state.cooking_ahead());
     assert!(cache.counts().cpu_bytes > before);
     assert!(!state.needs_cpu_preparation(&cache));
     assert!(state.plan_lookahead(&cache, player, None).is_none());
@@ -1333,6 +1334,16 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let charged = cache.counts().cpu_bytes;
     assert!(!state.complete(&cache, idle.prepare()).unwrap());
     assert_eq!(state.warmed, 1);
+    assert!(!state.cooking_ahead());
+    // The full-directory victim must be outside the approach band and
+    // unneeded by every current physical owner, even at a distant point.
+    let far = [100_000., 100_000.];
+    let side = index.tile;
+    assert_eq!(state.distant_spare(&cache, player, side), None);
+    assert_eq!(state.distant_spare(&cache, far, side), Some(0));
+    state.required.push(interest(true).into_iter().find(|r| r.tile == ticket.tile).unwrap());
+    assert_eq!(state.distant_spare(&cache, far, side), None);
+    state.required.pop();
     assert!(cache.counts().cpu_bytes < charged && cache.counts().cpu_bytes > before);
     assert!(!state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
     assert!(!state.demands().iter().any(|d| d.tile == ticket.tile));
@@ -1417,7 +1428,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(state.reinstall_missing_support(&cache).unwrap());
     assert_eq!(state.reused, 2);
     assert!(!state.ready());
-    assert!(state.pending.as_ref().is_some_and(|p| p.key == other_job.key && p.lookahead));
+    assert!(state.pending.as_ref().is_some_and(|p| p.key == other_job.key && p.lookahead.is_some()));
     assert_eq!(state.pending_jobs(), 1);
     assert!(!state.complete(&cache, other_job.prepare()).unwrap());
     assert_eq!(state.pending_jobs(), 0);

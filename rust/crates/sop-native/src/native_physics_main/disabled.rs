@@ -103,6 +103,7 @@ impl State {
     pub fn demands(&self) -> &[Demand] {
         &[]
     }
+    pub fn cooking_ahead(&self) -> bool { false }
     pub fn pending_jobs(&self) -> usize {
         0
     }

@@ -1461,7 +1461,12 @@ impl Streaming {
                     let projection_only = external == 1
                         && self.tram_rails.pending_jobs() + self.tram_bed.pending_jobs()
                             + self.shades.pending_jobs() + self.water.pending_jobs() == 1;
-                    prepaid_capture = donor.is_none() && !constructor && (external == 0 || projection_only)
+                    // A running collision lookahead owns its entire quote.
+                    // A single funded city job beside it can still retain
+                    // its own collision input on join, exactly as with shade.
+                    let paid_shape = external == 1 && physics.is_some_and(|p| p.cooking_ahead());
+                    prepaid_capture = donor.is_none() && !constructor
+                        && (external == 0 || projection_only || paid_shape)
                         && reserved == 1 && retry_reserved == 0 && self.physics_jobs.is_empty()
                         && local_page
                         && worker_pool::prepaid_capture(&self.cache, permit, *budget);

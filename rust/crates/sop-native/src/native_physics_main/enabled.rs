@@ -145,7 +145,7 @@ mod recipes;
 
 struct Pending {
     // Lookahead owns a worker and a pin, never a Scene expectation.
-    lookahead: bool,
+    lookahead: Option<[f64; 2]>,
     // One finished cook retains its existing pin while exact shape credit waits.
     finished:Option<Finished>,
     key: Key,
@@ -1246,7 +1246,7 @@ impl State {
         self.requested
             && self.scene.is_some()
             && self.error.is_none()
-            && (self.pending.as_ref().is_some_and(|p| !p.lookahead) || !self.sources_ready(cache))
+            && (self.pending.as_ref().is_some_and(|p| p.lookahead.is_none()) || !self.sources_ready(cache))
     }
     pub fn reset(&mut self) {
         // A cancelled worker still occupies a real shared job slot until its
@@ -1491,6 +1491,9 @@ impl State {
             _ => None,
         }
     }
+    pub fn cooking_ahead(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.lookahead.is_some())
+    }
     pub fn pending_jobs(&self) -> usize {
         usize::from(self.pending.is_some())
     }
@@ -1620,7 +1623,7 @@ impl State {
             && !credit.is_some_and(|c|cache.owns_temporary_cpu(c)&&Arc::strong_count(c)>1);
         if !self.requested
             || self.scene.is_none()
-            || self.pending.as_ref().is_some_and(|p| !p.lookahead)
+            || self.pending.as_ref().is_some_and(|p| p.lookahead.is_none())
             || self.error.is_some()
             || (!can_dispatch && self.reusable.iter().all(Option::is_none))
         {
@@ -1676,7 +1679,11 @@ impl State {
                 }
                 (quote.source_bytes, quote.conversion_bytes, quote.bytes, quote.limits)
             };
-            tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, hit=retained.is_some(), pin_bytes, source_bytes, conversion_bytes, tile_bytes=p.cpu_budget_bytes, headroom=cache.cpu_headroom(), "collision required");
+            tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, hit=retained.is_some(),
+                pin_bytes, source_bytes, conversion_bytes, tile_bytes=p.cpu_budget_bytes,
+                recipes=self.reusable.iter().flatten().count(), attempts=self.warm_attempts.iter().filter(|g| **g!=0).count(),
+                requested=r.gpu_requested(), target=self.recipe_target,
+                headroom=cache.cpu_headroom(), "collision required");
             let pin=if retained.is_some() {
                 None
             } else if let Some(credit)=credit.filter(|c|cache.owns_temporary_cpu(c)&&c.bytes()>=pin_bytes){
@@ -1724,7 +1731,7 @@ impl State {
             // immutable retained capacities are checked at atomic Scene install;
             // remaining retained room is not a construction-scratch limit.
             self.pending = Some(Pending {
-                lookahead: false,
+                lookahead: None,
                 construction_bytes: pin_bytes - source_bytes - conversion_bytes,
                 finished:None,
                 key,
@@ -1752,10 +1759,10 @@ impl State {
     }
     fn finish_cook(&mut self,cache:&Cache<PreparedTile>,done:Finished)->Result<bool>{
         if self.pending.as_ref().is_none_or(|p|p.key!=done.key){drop(done);self.reclaim_scene_credit()?;return Ok(false);}
-        if self.pending.as_ref().unwrap().lookahead {
+        if let Some(player) = self.pending.as_ref().unwrap().lookahead {
             let pending = self.pending.take().unwrap();
             if done.key.epoch == self.epoch && !pending.cancel.load(Ordering::Acquire) {
-                self.finish_lookahead(cache, done);
+                self.finish_lookahead(cache, done, player);
             } else {
                 drop(done);
             }

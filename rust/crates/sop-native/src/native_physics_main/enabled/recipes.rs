@@ -169,7 +169,7 @@ impl State {
                 }
             }
         }
-        if let Some(p) = self.pending.as_ref().filter(|p| p.lookahead)
+        if let Some(p) = self.pending.as_ref().filter(|p| p.lookahead.is_some())
             && (!allow_lookahead || target == 0
                 || self.required.iter().any(|d| {
                     d.tile != p.key.ticket.tile
@@ -192,7 +192,7 @@ impl State {
     /// source and rebuild all actor queries before admitting the step.
     pub fn reinstall_missing_support(&mut self, cache: &Cache<PreparedTile>) -> Result<bool> {
         if !self.r2_requested || !self.support_unready || self.before.is_none()
-            || self.pending.as_ref().is_some_and(|p| !p.lookahead) || self.error.is_some()
+            || self.pending.as_ref().is_some_and(|p| p.lookahead.is_none()) || self.error.is_some()
         {
             return Ok(false);
         }
@@ -310,12 +310,12 @@ impl State {
             || !self.ready()
             || self.pending.is_some()
             || self.error.is_some()
-            || self.reusable.iter().all(Option::is_some)
             || !fits(cache, self.recipe_target, 0)
         {
             return None;
         }
         let scene = self.scene.as_ref()?;
+        let full = self.reusable.iter().all(Option::is_some);
         let (_, ticket, tile, source, slot, near) = cache
             .residents()
             .filter_map(|r| {
@@ -328,6 +328,9 @@ impl State {
                 let tile = r.payload.as_ref()?;
                 let src = tile.physics.as_ref().ok()?.as_ref()?;
                 let distance = distance_squared(player, tile.world.bounds);
+                if full && distance > LIFE_RADIUS * LIFE_RADIUS {
+                    return None;
+                }
                 // A service car can reach the forward edge before the player
                 // reaches the half-tile band. Only the actual player position
                 // can spend the second, near attempt.
@@ -338,6 +341,9 @@ impl State {
                 .then_some((closest, r.ticket, tile, src, slot, near))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.generation.cmp(&b.1.generation)))?;
+        if full {
+            self.distant_spare(cache, player, tile.world.index.tile)?;
+        }
         let CookQuote { source_bytes, conversion_bytes, limits, bytes } = self.cook_worker_quote(tile, source).ok()?;
         if !fits(cache, self.recipe_target, bytes) {
             return None;
@@ -358,7 +364,7 @@ impl State {
             self.warm_near |= 1 << slot;
         }
         self.pending = Some(Pending {
-            lookahead: true,
+            lookahead: Some(player),
             finished: None,
             key,
             cancel: cancel.clone(),
@@ -379,7 +385,15 @@ impl State {
         })
     }
 
-    pub(super) fn finish_lookahead(&mut self, cache: &Cache<PreparedTile>, done: Finished) {
+    // When the directory fills during a long drive, an old optional page
+    // beyond the entire approach band should not prevent preparing a page
+    // inside the live population. Never evict to finance speculative work.
+    pub(super) fn distant_spare(&self, cache: &Cache<PreparedTile>, player: [f64; 2], side: f64) -> Option<usize> {
+        let (required, distance, index) = self.eviction_order(cache, player).next()?;
+        (!required && distance > (LIFE_RADIUS + side * 0.5).powi(2)).then_some(index)
+    }
+
+    pub(super) fn finish_lookahead(&mut self, cache: &Cache<PreparedTile>, done: Finished, player: [f64; 2]) {
         let ticket = done.key.ticket;
         let Some(tile) = cache
             .resident(ticket.tile)
@@ -417,6 +431,13 @@ impl State {
             return;
         }
         let Some(cooked) = cooked.into_cached(&done.source) else { return };
+        // Choose again after the worker finishes. Another support query can
+        // change ownership or consume a retained hit while this job runs.
+        if self.reusable.iter().all(Option::is_some) {
+            if distance_squared(player, tile.world.bounds) > LIFE_RADIUS * LIFE_RADIUS { return; }
+            let Some(i) = self.distant_spare(cache, player, tile.world.index.tile) else { return };
+            self.reusable[i..].rotate_left(1);
+        }
         self.retain_recipe(Reusable {
             ticket,
             cooked,
