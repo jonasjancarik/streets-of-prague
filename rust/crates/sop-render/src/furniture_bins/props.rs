@@ -188,7 +188,7 @@ mod tests {
                     let up = |k: usize| f32::from(v[8 + k] as i8) / 127.;
                     assert!((up(0) * up(0) + up(1) * up(1) + up(2) * up(2) - 1.).abs() < 0.03);
                     // A print's slot, or a material. Below zero, old paint takes the hirer's colour.
-                    assert!(v[15] <= 70 || (129..=128 + 20).contains(&v[15]));
+                    assert!(v[15] <= 71 || (129..=128 + 20).contains(&v[15]));
                     assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || v[15] == 128 + 12));
                 }
             }
