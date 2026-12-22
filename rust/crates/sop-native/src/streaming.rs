@@ -1808,7 +1808,7 @@ impl Streaming {
                 self.worker_pool.yield_to_finished(worker);
             }
             let target = if self.required_source_cpu_wait() { 0 } else { self.memory.collision_cpu_target() };
-            p.trim_recipes(&self.cache, target, point, self.worker_pool.credit().map(|p| p.as_ref()),
+            p.trim_recipes(&self.cache, target, point,
                 self.memory.collision_lookahead().is_some());
         }
         self.restore_r1_worker();

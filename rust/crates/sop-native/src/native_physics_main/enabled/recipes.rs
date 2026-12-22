@@ -38,31 +38,26 @@ fn fits_after_return(cache: &Cache<PreparedTile>, target: usize, additional: usi
     used.saturating_add(additional) <= target.min(cache.cpu_limit())
 }
 
-// Maximum steady charge for keeping already cooked geometry. A live
-// city build has its own pin. On join it hands off that pin, or needs
-// the ordinary retained page allowance. Reserving another entire worker
-// during the build discards nearby shapes before they can be used.
-// Private replacements keep their original full publication margin.
-// New speculation always uses the stricter fits() test.
-fn retention_limit(
-    cache: &Cache<PreparedTile>,
-    target: usize,
-    shared: Option<&TemporaryCpu>,
-) -> usize {
-    if target == 0 { return 0; }
-    let pending = cache.counts().pending_jobs;
-    if pending == 1 && cache.residents().any(|r| {
+// A paid recipe only has to fit the accepted CPU target, including all
+// live jobs. Reserving another worker *under that target* even when the
+// hard cap has several GiB free threw away eight streets in one frame
+// and started cooking three of them again 20 ms later on the east drive.
+// Keep a full worker under the hard cap. A single paid city build instead
+// needs room for its retained result as it hands off the pin. New warmup
+// work always reserves the full soft margin in fits() above.
+fn retention_limit(cache: &Cache<PreparedTile>, target: usize) -> usize {
+    let hard = cache.cpu_limit();
+    let steady = hard.saturating_sub(WORKER_BYTES);
+    if target <= steady {
+        return target;
+    }
+    if cache.counts().pending_jobs == 1 && cache.residents().any(|r| {
         r.readiness == sop_world::streaming::Readiness::Loading && r.cpu_rejection.is_none()
     }) {
         let reserve = sop_world::tile_job::physics_budget::RETAINED_BYTES;
-        return target.min(cache.cpu_limit().saturating_sub(reserve));
+        return target.min(hard.saturating_sub(reserve));
     }
-    let paid = if pending != 0 {
-        WORKER_BYTES
-    } else {
-        shared.filter(|p| cache.owns_temporary_cpu(p)).map_or(0, |p| p.bytes().min(WORKER_BYTES))
-    };
-    target.saturating_add(paid).min(cache.cpu_limit()).saturating_sub(WORKER_BYTES)
+    steady
 }
 
 // Rank the actual closest edge, even for a partial tile. The player's
@@ -121,7 +116,6 @@ impl State {
         cache: &Cache<PreparedTile>,
         target: usize,
         player: [f64; 2],
-        shared: Option<&TemporaryCpu>,
         allow_lookahead: bool,
     ) {
         self.recipe_target = target;
@@ -136,7 +130,7 @@ impl State {
                 *entry = None;
             }
         }
-        let retention_target = retention_limit(cache, target, shared);
+        let retention_target = retention_limit(cache, target);
         // A far street can have the newest ticket. Under pressure release
         // distant recipes first, keeping required and near support longest.
         // Only rank when another consumer actually needs space.
@@ -210,11 +204,7 @@ impl State {
                 if cache.owns_temporary_cpu(p) => p.bytes(),
             _ => 0,
         };
-        let shared = match &done._pin {
-            CookPin::SharedWorker { _permit: p } => Some(p.as_ref()),
-            _ => None,
-        };
-        let limit = retention_limit(cache, self.recipe_target, shared);
+        let limit = retention_limit(cache, self.recipe_target);
         if !fits_after_return(cache, limit, bytes, refund) {
             tracing::debug!(target:"sop_native::residency", ticket=?done.key.ticket,
                 bytes, refund, limit, cap=cache.cpu_limit(), headroom=cache.cpu_headroom(),
@@ -356,7 +346,7 @@ impl State {
         if !cache.owns_temporary_cpu(&loan) || loan.shrink_to(bytes).is_err() {
             return;
         }
-        if !fits_after_return(cache, retention_limit(cache, self.recipe_target, None), 0, 0) {
+        if !fits_after_return(cache, retention_limit(cache, self.recipe_target), 0, 0) {
             return;
         }
         let Some(cooked) = cooked.into_cached(&done.source) else { return };
@@ -389,17 +379,29 @@ fn collision_cook_already_paid_city_build_protects_publication_without_trimming_
     // this loading ticket occupied one of the two job slots.
     let used = cap - 204 * MIB;
     let load = cache.reserve_temporary_cpu(used).unwrap();
-    let room = retention_limit(&cache, cap, None);
+    let room = retention_limit(&cache, cap);
     assert_eq!(room, cap - RETAINED_BYTES);
     assert!(fits_after_return(&cache, room, 0, 0));
     assert!(!fits(&cache, cap, 1));
-    assert!(!fits_after_return(&cache, retention_limit(&cache, used - 1, None), 0, 0));
-    assert_eq!(retention_limit(&cache, 0, None), 0);
+    assert!(!fits_after_return(&cache, retention_limit(&cache, used - 1), 0, 0));
+    assert_eq!(retention_limit(&cache, 0), 0);
     let extra = cache.reserve_temporary_cpu(room - used + 1).unwrap();
     assert!(!fits_after_return(&cache, room, 0, 0));
     drop(extra);
     assert!(cache.finish(ticket, Err(anyhow::anyhow!("cancelled load"))));
-    assert_eq!(retention_limit(&cache, cap, None), cap - WORKER_BYTES);
+    assert_eq!(retention_limit(&cache, cap), cap - WORKER_BYTES);
     drop(load);
+    assert_eq!(cache.cpu_headroom(), cap);
+
+    // All the existing memory fits the target, but adding a full new
+    // worker to the same target would not. Keep the paid copy only.
+    let target = cap - WORKER_BYTES - MIB;
+    let used = target - 40 * MIB;
+    let paid = cache.reserve_temporary_cpu(used).unwrap();
+    assert!(fits_after_return(&cache, retention_limit(&cache, target), 0, 0));
+    assert!(!fits(&cache, target, 1));
+    assert!(!fits_after_return(&cache, retention_limit(&cache, used - 1), 0, 0));
+    assert!(cache.cpu_headroom() >= WORKER_BYTES);
+    drop(paid);
     assert_eq!(cache.cpu_headroom(), cap);
 }
