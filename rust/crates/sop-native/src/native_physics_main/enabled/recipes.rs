@@ -68,6 +68,20 @@ fn retention_limit(cache: &Cache<PreparedTile>, target: usize, shared: Option<&T
     steady
 }
 
+// A loading worker can cross the soft target between governor samples.
+// Only wait to *evict* existing recipes. Publication, a pressure sample,
+// or any real admission shortfall ends the grace. Keep a complete worker
+// free at the hard cap. No request or allocation gets these bytes.
+fn transient_load(cache: &Cache<PreparedTile>, target: usize, unpressured: bool) -> bool {
+    let free = cache.cpu_headroom();
+    let scratch = WORKER_BYTES - sop_world::tile_job::physics_budget::RETAINED_BYTES;
+    unpressured && target != 0 && free >= WORKER_BYTES
+        && cache.cpu_limit().saturating_sub(free).saturating_sub(target) <= scratch
+        && cache.residents().any(|r| {
+            r.readiness == sop_world::streaming::Readiness::Loading && r.cpu_rejection.is_none()
+        })
+}
+
 // Rank the actual closest edge, even for a partial tile. The player's
 // position only orders optional work. Required support is always authoritative.
 fn distance_squared([x, y]: [f64; 2], [x0, y0, x1, y1]: [f64; 4]) -> f64 {
@@ -143,7 +157,10 @@ impl State {
         // A far street can have the newest ticket. Under pressure release
         // distant recipes first, keeping required and near support longest.
         // Only rank when another consumer actually needs space.
-        if self.reusable.iter().any(Option::is_some) && !fits_after_return(cache, retention_target, 0, 0) {
+        if self.reusable.iter().any(Option::is_some)
+            && !fits_after_return(cache, retention_target, 0, 0)
+            && !transient_load(cache, target, allow_lookahead)
+        {
             for (_, _, i) in self.eviction_order(cache, player) {
                 tracing::debug!(target:"sop_native::residency", ticket=?self.reusable[i].as_ref().unwrap().ticket, target_bytes=target, limit=retention_target, headroom=cache.cpu_headroom(), "collision trim");
                 self.reusable[i] = None;
@@ -371,6 +388,39 @@ impl State {
         });
         self.warmed = self.warmed.saturating_add(1);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn collision_cook_tolerates_only_transient_soft_pressure_from_a_live_load() {
+    use sop_world::streaming::Budget;
+    const MIB: usize = 1024 * 1024;
+    let cap = 8069 * MIB;
+    let target = 3392 * MIB;
+    let mut cache = Cache::<PreparedTile>::new(Budget {
+        tiles: 2, jobs: 2, cpu_bytes: cap, gpu_bytes: 1,
+    }).unwrap();
+    // Four recipes were dropped with 4598 MiB free, including (60,67)
+    // needed 275 ms later. The in-flight world returned its spare first.
+    cache.reconcile([Demand {
+        tile: TileId(64, 68), priority: 0, cpu_required: false, required: false, gpu_requested: true,
+    }]).unwrap();
+    let load = cache.reserve_temporary_cpu(cap - 4598 * MIB).unwrap();
+    assert!(!transient_load(&cache, target, true));
+    let ticket = cache.requests()[0];
+    assert!(transient_load(&cache, target, true));
+    assert!(!fits(&cache, target, 0));
+    assert!(!fits_after_return(&cache, retention_limit(&cache, target, None), 1, 0));
+    assert!(!transient_load(&cache, target, false));
+    assert!(!transient_load(&cache, 0, true));
+    assert!(!transient_load(&cache, target - WORKER_BYTES, true));
+    let other = cache.reserve_temporary_cpu(cache.cpu_headroom() - WORKER_BYTES + 1).unwrap();
+    assert!(!transient_load(&cache, cap - WORKER_BYTES, true));
+    drop(other);
+    assert!(cache.finish(ticket, Err(anyhow::anyhow!("cancelled load"))));
+    assert!(!transient_load(&cache, target, true));
+    drop(load);
+    assert_eq!(cache.cpu_headroom(), cap);
 }
 
 #[cfg(test)]
