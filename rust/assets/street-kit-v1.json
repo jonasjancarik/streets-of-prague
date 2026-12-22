@@ -1,10 +1,10 @@
 {
-  "bytes": 3746420,
-  "sha256": "841458fd0c9b0fb29564fc731bc6d21f8296a0cac491933efc582a63422cae0c",
+  "bytes": 3735284,
+  "sha256": "d7119cd7873cbb92a0a2da5c233f4693c784de6190321b1547b974a85770c8bb",
   "inputs": {
-    "street-road": "8af483c1fd0ad2dbbdfc2534da5d42e7f5575dd031d19255955eeb5fb8d52019",
-    "street-extra": "70abd6c03b44a438c51c3ee3ebfbabe30abf9fa7cf213f91186f75a27f28e2a9",
-    "street-old": "1197efbc6085089a3967acd4509a72ee4d4d94c8866843f298d3f3f7c61c9e93",
+    "street-road": "d78c8ea669776614e654b89bdced2ffa3cd4953bd38ec4c0dc97592223268bb6",
+    "street-extra": "61ba158484e2fa3bb52763168dbc04a4a6dd0549f234bd4558dc96033386d7dd",
+    "street-old": "e93472c6212d91bb5d20b389dee8702b252f57faace358412911efd28f31f84a",
     "formed-sedan": "d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24",
     "formed-coupe": "c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64"
   },
@@ -171,16 +171,14 @@
       ]
     },
     "estate": {
-      "vertices": 4485,
-      "triangles": 4784,
+      "vertices": 4293,
+      "triangles": 4688,
       "parts": [
         1,
         2,
         3,
         4,
         5,
-        6,
-        7,
         8,
         9,
         10,

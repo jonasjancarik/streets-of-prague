@@ -1,14 +1,14 @@
 {
   "extra": {
-    "bytes": 8204887,
-    "sha256": "70abd6c03b44a438c51c3ee3ebfbabe30abf9fa7cf213f91186f75a27f28e2a9",
+    "bytes": 8284375,
+    "sha256": "61ba158484e2fa3bb52763168dbc04a4a6dd0549f234bd4558dc96033386d7dd",
     "sources": {
-      "src/car.ts": "65713fc0ad6cb8303a081208e7165ed0e21465859df4482bd6e3739f8e80d001",
-      "src/streetWheels.ts": "ecd64939ef926d589f06b94e802d35187a0bbe198e6dd43a7bc083d6154082dc",
+      "src/car.ts": "628d8bb52d8aabba4d35abd4da5cbb1535dfc8a6496be0e5c23f587e2ee472a7",
+      "src/streetWheels.ts": "cfb669c5389b4a8166c47d504aa19493289289920c34701a6188a112e0a0f005",
       "src/passengerCabin.ts": "10ce40a1c4850dfe9efcbbed29de2260b2024bddd260436caac9f8ae35d4ded6",
       "src/registrationPlates.ts": "77c9964491940bb02f9b4b3230ba205c82f68ed87e77fab302df2adcd12232b7",
-      "src/sedanFinish.ts": "ac17933b1b4c88900d16e696ba9c2ea229923c29a8a128c3a2d081be43147db6",
-      "src/cabinGeometry.ts": "10d825bd41236baf3c1eafe1059b7a047c111b85f947aed683f4b0b309a62310",
+      "src/sedanFinish.ts": "d56e78feea59d0b21a7a6d85ca4e29401a698fda67010dc62b675640c69fd21f",
+      "src/cabinGeometry.ts": "b929f93f1787f867fad822760db35064fe8f6803dfada5381782223d36231246",
       "public/mini-street.glb": "858c7d957b374cae93a4fcc7a74c0abbf23c7ec19474a4cba7d0899cdd98ce1c",
       "public/mpv-street.glb": "517b63b03801aaa4064f8f09b2a72cbde6f980f33b50ee870e5c6a5ea923517f",
       "public/smallvan-street.glb": "96ab78bef59f0824bec40be3c2c79fdf89c7ffb70db3c4fbe47d23edc105da38",

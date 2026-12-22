@@ -108,7 +108,7 @@ impl PreparedHatch {
                 "nonfinite formed hatch marker"
             );
             ensure!(
-                matches!(m.painted.fract(), 0. | 0.0625 | 0.125 | 0.25 | 0.3125 | 0.4375 | 0.5) && (0.0..16.).contains(&m.painted),
+                matches!(m.painted.fract(), 0. | 0.0625 | 0.125 | 0.1875 | 0.25 | 0.3125 | 0.4375 | 0.5) && (0.0..16.).contains(&m.painted),
                 "invalid formed hatch paint/lamp tag"
             );
             let joint = if (1.0..=4.0).contains(&m.hinge[2]) {
@@ -339,13 +339,13 @@ impl Model {
         use std::io::Read;
         ensure!(sha256(base) == digest(b"5d39b730f7bb7c61008d1d69f02ad2c9d9c32a43e915c1891e43a8827a8f9461"),
             "pinned hatch requires matching chassis");
-        const START: usize = 5832;
-        const INDEX: usize = START + 1492816;
-        const END: usize = INDEX + 125610 * 4;
+        const START: usize = 5831;
+        const INDEX: usize = START + 1506544;
+        const END: usize = INDEX + 127146 * 4;
         let mut bytes = vec![0; END];
         flate2::read::GzDecoder::new(&include_bytes!("../../../../assets/street-road-v1.bin.gz")[..])
             .read_exact(&mut bytes)?;
-        ensure!(sha256(&bytes) == digest(b"382800a20c1d278095d551e60a883199e7ba57ae7f663633a61bbf609c838696"),
+        ensure!(sha256(&bytes) == digest(b"d2b029b28b02cb474f83b80626ec92b4df51d3bb13b312eb61a96ff026f5c82f"),
             "formed hatch Source bank identity");
         let base_json = json_root(base)?;
         let chassis = extras(&base_json, "hatch")?;
@@ -356,8 +356,8 @@ impl Model {
                 .find(|n| n["name"] == name).context("hatch door")?;
             *pivot = serde_json::from_value(door["translation"].clone())?;
         }
-        let mut vertices = Vec::with_capacity(28708);
-        let mut markers = Vec::with_capacity(28708);
+        let mut vertices = Vec::with_capacity(28972);
+        let mut markers = Vec::with_capacity(28972);
         for raw in bytes[START..INDEX].as_chunks::<52>().0 {
             let v: NearTrafficVertex = bytemuck::pod_read_unaligned(raw);
             let joint = if (1.0..=4.0).contains(&v.hinge[2]) { v.hinge[2] as u32 } else { 0 };
@@ -379,8 +379,8 @@ impl Model {
             },
             markers,
             draws: vec![
-                HatchDraw { indices: 0..118530, surface: HatchSurface::Opaque },
-                HatchDraw { indices: 118530..125610, surface: HatchSurface::Glazing },
+                HatchDraw { indices: 0..120066, surface: HatchSurface::Opaque },
+                HatchDraw { indices: 120066..127146, surface: HatchSurface::Glazing },
             ],
             fittings: HatchFittings {
                 pivots,

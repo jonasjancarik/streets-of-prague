@@ -1,31 +1,31 @@
 {
-  "bytes": 1204014,
-  "sha256": "d3a5d87186558df34966d22b7923775ed4cad4de6a1a61d5204962fb6a20314c",
+  "bytes": 1370220,
+  "sha256": "398840a4edab79db5e4db61408eddb05f1f9939934df19f84b936063a46116d7",
   "inputs": {
-    "street-road": "8af483c1fd0ad2dbbdfc2534da5d42e7f5575dd031d19255955eeb5fb8d52019",
-    "street-extra": "70abd6c03b44a438c51c3ee3ebfbabe30abf9fa7cf213f91186f75a27f28e2a9",
+    "street-road": "d78c8ea669776614e654b89bdced2ffa3cd4953bd38ec4c0dc97592223268bb6",
+    "street-extra": "61ba158484e2fa3bb52763168dbc04a4a6dd0549f234bd4558dc96033386d7dd",
     "formed-sedan": "d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24",
     "formed-coupe": "c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64",
-    "street-old": "1197efbc6085089a3967acd4509a72ee4d4d94c8866843f298d3f3f7c61c9e93"
+    "street-old": "e93472c6212d91bb5d20b389dee8702b252f57faace358412911efd28f31f84a"
   },
   "bodies": {
     "hatch": {
       "full": {
-        "triangles": 3092,
-        "vertices": 2771
+        "triangles": 3238,
+        "vertices": 2881
       },
       "small": {
         "triangles": 1224,
         "vertices": 1262
       },
-      "seen": 25707,
+      "seen": 25922,
       "parts": [
         [
           1740,
-          207,
-          214,
-          211,
-          210
+          248,
+          250,
+          245,
+          245
         ],
         [
           620,
@@ -71,21 +71,21 @@
     },
     "suv": {
       "full": {
-        "triangles": 3463,
-        "vertices": 3134
+        "triangles": 3710,
+        "vertices": 3277
       },
       "small": {
         "triangles": 1280,
         "vertices": 1222
       },
-      "seen": 30360,
+      "seen": 30663,
       "parts": [
         [
           1826,
-          270,
-          281,
-          285,
-          268
+          332,
+          333,
+          344,
+          342
         ],
         [
           676,
@@ -101,21 +101,21 @@
     },
     "van": {
       "full": {
-        "triangles": 4404,
-        "vertices": 4027
+        "triangles": 4541,
+        "vertices": 4111
       },
       "small": {
         "triangles": 1370,
         "vertices": 1326
       },
-      "seen": 29642,
+      "seen": 29907,
       "parts": [
         [
-          1977,
-          250,
-          256,
-          258,
-          242
+          1979,
+          289,
+          282,
+          289,
+          281
         ],
         [
           665,
@@ -161,51 +161,52 @@
     },
     "estate": {
       "full": {
-        "triangles": 3441,
-        "vertices": 3063
+        "triangles": 9977,
+        "vertices": 9193
       },
       "small": {
-        "triangles": 1223,
-        "vertices": 1262
+        "triangles": 2126,
+        "vertices": 1975
       },
-      "seen": 28973,
+      "seen": 27621,
       "parts": [
         [
-          1814,
-          271,
-          282,
-          275,
-          280
+          6380,
+          671,
+          726,
+          742,
+          715
         ],
         [
-          619,
+          978,
           10,
           10,
+          392,
           84,
           84,
           84,
           84
         ]
       ],
-      "error": 0.0596
+      "error": 0.0082
     },
     "taxi": {
       "full": {
-        "triangles": 3007,
-        "vertices": 2781
+        "triangles": 3131,
+        "vertices": 2864
       },
       "small": {
         "triangles": 1116,
         "vertices": 1214
       },
-      "seen": 28461,
+      "seen": 28715,
       "parts": [
         [
           1785,
-          225,
-          233,
-          242,
-          243
+          267,
+          258,
+          270,
+          272
         ],
         [
           620,
@@ -222,21 +223,21 @@
     },
     "pickup": {
       "full": {
-        "triangles": 3289,
-        "vertices": 2917
+        "triangles": 3400,
+        "vertices": 2974
       },
       "small": {
         "triangles": 984,
         "vertices": 1040
       },
-      "seen": 30210,
+      "seen": 30613,
       "parts": [
         [
           2033,
-          308,
-          320,
-          301,
-          319
+          337,
+          339,
+          338,
+          345
         ],
         [
           620,
@@ -252,21 +253,21 @@
     },
     "mini": {
       "full": {
-        "triangles": 3112,
-        "vertices": 2759
+        "triangles": 3204,
+        "vertices": 2836
       },
       "small": {
         "triangles": 1220,
         "vertices": 1227
       },
-      "seen": 24259,
+      "seen": 24454,
       "parts": [
         [
           1743,
-          205,
-          229,
-          209,
-          216
+          235,
+          245,
+          228,
+          243
         ],
         [
           619,
@@ -282,21 +283,21 @@
     },
     "mpv": {
       "full": {
-        "triangles": 3410,
-        "vertices": 3101
+        "triangles": 3599,
+        "vertices": 3226
       },
       "small": {
         "triangles": 1223,
         "vertices": 1192
       },
-      "seen": 28484,
+      "seen": 28736,
       "parts": [
         [
           1926,
-          238,
-          232,
-          239,
-          233
+          282,
+          276,
+          291,
+          282
         ],
         [
           620,
@@ -312,21 +313,21 @@
     },
     "smallvan": {
       "full": {
-        "triangles": 3920,
-        "vertices": 3595
+        "triangles": 4041,
+        "vertices": 3685
       },
       "small": {
         "triangles": 1313,
         "vertices": 1361
       },
-      "seen": 27627,
+      "seen": 27839,
       "parts": [
         [
           1746,
-          212,
-          236,
-          218,
-          237
+          246,
+          267,
+          247,
+          264
         ],
         [
           620,
@@ -342,21 +343,21 @@
     },
     "classic": {
       "full": {
-        "triangles": 2673,
-        "vertices": 2415
+        "triangles": 2776,
+        "vertices": 2496
       },
       "small": {
         "triangles": 1102,
         "vertices": 1115
       },
-      "seen": 25963,
+      "seen": 26110,
       "parts": [
         [
           1748,
-          165,
-          173,
-          169,
-          171
+          185,
+          200,
+          192,
+          204
         ],
         [
           619,
@@ -372,21 +373,21 @@
     },
     "hatch_old": {
       "full": {
-        "triangles": 3112,
-        "vertices": 2803
+        "triangles": 3254,
+        "vertices": 2906
       },
       "small": {
         "triangles": 1224,
         "vertices": 1284
       },
-      "seen": 25562,
+      "seen": 25782,
       "parts": [
         [
           1742,
-          213,
-          224,
-          211,
-          212
+          251,
+          260,
+          248,
+          243
         ],
         [
           620,
@@ -402,24 +403,24 @@
     },
     "estate_old": {
       "full": {
-        "triangles": 3375,
-        "vertices": 3075
+        "triangles": 3584,
+        "vertices": 3268
       },
       "small": {
         "triangles": 1223,
         "vertices": 1301
       },
-      "seen": 27676,
+      "seen": 28846,
       "parts": [
         [
-          1747,
-          278,
-          279,
-          274,
-          278
+          1749,
+          318,
+          335,
+          338,
+          322
         ],
         [
-          619,
+          620,
           10,
           10,
           84,

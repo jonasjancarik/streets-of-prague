@@ -78,10 +78,10 @@ fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<(
     let road = base.with_street_forms(&cars)?;
     assert!(!road.owns(&id));
     let counts = [
-        28708, 0, 33422, 31086, 0, 31879, 31736, 33410, 27194, 32208, 30027, 28833,
+        28972, 0, 33686, 31350, 0, 35287, 32000, 33674, 27458, 32472, 30291, 29097,
     ];
     assert_eq!(counts.len(), CLASSES.len());
-    assert_eq!(road.bytes(), 23_672_200);
+    assert_eq!(road.bytes(), 24_024_520);
     assert!(road.retained_bytes() <= 24 * 1024 * 1024);
     // Taking control of a parked hatch switches renderers, so the two
     // loaders must agree about every baked colour and material marker.
