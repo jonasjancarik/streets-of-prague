@@ -15,6 +15,7 @@ pub(super) fn shader() -> String {
         include_str!("../../../../shaders/street_mirror.wgsl"),
         include_str!("../../../../shaders/pane_mirror.wgsl"),
         include_str!("../../../../shaders/shop_light.wgsl"),
+        include_str!("../../../../shaders/shop_goods.wgsl"),
         include_str!("../../../../shaders/shop_glass.wgsl"),
         crate::native_stone::tags::SHADER,
     ]

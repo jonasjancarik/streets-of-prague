@@ -127,11 +127,6 @@ fn shop_kit(input:Output,f:vec4<f32>)->vec4<f32>{
   let view=normalize(camera.eye.xyz-input.world);let half=normalize(view+normalize(lamps[1]+vec3(0.,.001,0.)));
   let a=max(k.rough*k.rough,.02);let nh=max(dot(n,half),0.);let d=a*a/(3.14159*pow(nh*nh*(a*a-1.)+1.,2.));
   shine=lamps[0]*(min(d,12.)*.045*ao)*mix(vec3(1.),albedo*4.,k.metal);keep=1.-k.metal*.7;
-  if(id==19){
-   let nv=clamp(dot(n,view),0.,1.);let base=mix(vec3(.04),albedo,k.metal);
-   let edge=base+(max(vec3(1.-k.rough),base)-base)*pow(1.-nv,5.);keep=1.-k.metal;
-   shine+=edge*shop_around(reflect(-view,n),out,k.rough,open)*(ao*mix(1.,.45,k.rough));
-  }
  }else{
   let direct=max(dot(n,direction),0.)*clamp(dot(n0,direction)*8.,0.,1.)*sun*.3183;
   // Cloth passes on some of the light that falls on its other side.
@@ -147,7 +142,9 @@ fn shop_kit(input:Output,f:vec4<f32>)->vec4<f32>{
   // Worn metal mirrors a blur of the whole street, houses and all, not the bare blue sky.
   let grey=dot(g.light,vec3(.3,.59,.11));shine=mix(g.light,vec3(1.03,1.,.95)*grey,k.metal*.7);
  }
- let rgba=max(vec4(albedo*lit*keep+shine+glow,1.),vec4(0.));
+ var rgb=albedo*lit*keep+shine+glow;
+ if(id==19){rgb=goods_lit(k.colour,k.rough,k.metal,ao,n,GoodsAt(input.world,n0,out,f.x,open));}
+ let rgba=max(vec4(rgb,1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}
  return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }

@@ -130,19 +130,8 @@ fn shop_pane(input:Output,f:vec4<f32>)->Pane{
  var out:vec4<f32>;
  if(input.detail.x>=2999.5){out=vec4(shop_inside(input),1.);}
  else if(input.detail.x>=2039.5){ // Jars, bottles and the soft shadow under them.
-  let lamps=shop_open(floor(fract(input.detail.x+.002)*100.))*mix(.3,1.,light.control.z);
-  let lit=(light.sky.rgb+light.ground.rgb)*.11+vec3(1.,.74,.45)*(.5*lamps);
-  out=vec4(input.color.rgb*lit,1.)*input.detail.y;
-  if(max(input.color.r,max(input.color.g,input.color.b))>.004){ // The black shadow mirrors nothing.
-   // The wall is thicker seen edge on, and it mirrors the street in front and the lamps above.
-   let n=normalize(input.geometry_normal);let view=normalize(camera.eye.xyz-input.world);let nv=clamp(dot(n,view),0.,1.);
-   let edge=.04+.96*pow(1.-nv,5.);let cover=clamp(input.detail.y+(1.-input.detail.y)*pow(1.-nv,3.)*.45,0.,1.);
-   let r=reflect(-view,n);let turn=input.detail.w-20.;let front=smoothstep(-.12,.38,dot(r,vec3(sin(turn),0.,cos(turn))));
-   let street=mix(light.ground.rgb*.45,light.sky.rgb*.9,smoothstep(-.15,.35,r.y))*.3183;
-   let around=mix(vec3(1.,.74,.45)*(lamps*mix(.10,.55,smoothstep(-.12,.12,r.y))),street,front*.85);
-   let spark=vec3(1.,.8,.55)*(pow(max(dot(n,normalize(view+vec3(0.,.98,0.))),0.),420.)*2.2*lamps);
-   out=vec4(input.color.rgb*lit*cover+around*(edge*1.6+.02)+spark,clamp(cover+edge*.5,0.,1.));
-  }
+  let turn=input.detail.w-20.;let shop=floor(fract(input.detail.x+.002)*100.);
+  out=goods_clear(vec4(input.color.rgb,input.detail.y),GoodsAt(input.world,normalize(input.geometry_normal),vec3(sin(turn),0.,cos(turn)),f.x,shop_open(shop)));
  }else{let p=shop_pane(input,f);out=vec4(p.rgb,p.cover);}
  out=max(out,vec4(0.));
  if(atmosphere.fog_control.z<.5){return out;}
