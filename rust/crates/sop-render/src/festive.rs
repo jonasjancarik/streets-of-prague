@@ -13,7 +13,7 @@ pub use lights::Anchor;
 const MAX: usize = 279;
 const POSES:usize=MAX+lights::BULBS;
 pub const CPU: usize = park::CPU + lights::CPU + GEOMETRY_BYTES + 40 * 1024 * 1024;
-pub const GPU: usize = park::GPU + GEOMETRY_BYTES + 26 * 1024 * 1024 + POSES * 80 + 12 * 44;
+pub const GPU: usize = park::GPU + GEOMETRY_BYTES + 26 * 1024 * 1024 + POSES * 80 + 12 * 44 + 16;
 pub type Locations = [[Option<[f32; 3]>; 13]; 4];
 pub struct Assets {
     catalogue: Catalogue,
@@ -71,6 +71,7 @@ pub(super) struct Bank {
     mesh: wgpu::Buffer,
     buffer: wgpu::Buffer,
     poses: wgpu::BindGroup,
+    season: wgpu::Buffer,
     materials: Vec<wgpu::BindGroup>,
     catalogue: Catalogue,
     upload: Mutex<Upload>,
@@ -82,6 +83,13 @@ struct Upload {
     draws: Vec<[u32; 3]>,
     last: Option<(Locations, f32, f32)>,
     dirty: bool,
+    sent_season: Option<[f32; 4]>,
+}
+
+fn same_layout(old: Option<&(Locations, f32, f32)>, at: &Locations, dark: f32, moved: bool) -> bool {
+    // At daylight the glow draws and crown bulbs disappear. Other changes
+    // in the light or snow leave the instance list and its order intact.
+    !moved && old.is_some_and(|(prior, d, _)| (*d > 0.) == (dark > 0.) && prior == at)
 }
 fn shader(vertex: bool) -> Result<String> {
     let s = super::terraces::timber_shader(vertex)?;
@@ -154,6 +162,12 @@ impl Renderer {
             },
             count: None,
         };
+        let season = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Market light and snow"),
+            size: 16,
+            usage: Usage::UNIFORM | Usage::COPY_DST,
+            mapped_at_creation: false,
+        });
         let atlas = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -167,6 +181,16 @@ impl Renderer {
                         count: None,
                     },
                     texture(2),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(16),
+                        },
+                        count: None,
+                    },
                 ],
             });
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -215,6 +239,10 @@ impl Renderer {
                         wgpu::BindGroupEntry {
                             binding: 2,
                             resource: wgpu::BindingResource::TextureView(&views[n]),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: season.as_entire_binding(),
                         },
                     ],
                 })
@@ -271,6 +299,7 @@ impl Renderer {
             bulb: bulb?,
             buffer,
             poses,
+            season,
             materials,
             catalogue: assets.catalogue,
             upload: Mutex::new(Upload {
@@ -280,6 +309,7 @@ impl Renderer {
                 draws,
                 last: None,
                 dirty: false,
+                sent_season: None,
             }),
         });
         Ok(())
@@ -294,7 +324,11 @@ impl Renderer {
         };
         let dark = (night * 3.).min(1.);
         let mut u = bank.upload.lock().unwrap();
-        if !u.lights.stage(anchors)? && u.last == Some((at, dark, snow)) {
+        let moved = u.lights.stage(anchors)?;
+        if same_layout(u.last.as_ref(), &at, dark, moved) {
+            let (_, prior_dark, prior_snow) = u.last.as_mut().unwrap();
+            *prior_dark = dark;
+            *prior_snow = snow;
             return Ok(());
         }
         if u.last.as_ref().is_none_or(|(old,_,_)|old!=&at){self.stage_stove_pipes(&at,&bank.catalogue.flues);}
@@ -318,7 +352,7 @@ impl Renderer {
                         [0., 0., 1., 0.],
                         [x, z, -y, 1.],
                     ],
-                    colour: [kind as f32, dark, snow, 1.],
+                    colour: [kind as f32, 0., 0., 1.],
                 });
                 u.draws.push([kind, first, n]);
             }
@@ -334,7 +368,17 @@ impl Renderer {
             return (0, 0);
         };
         let mut u = b.upload.lock().unwrap();
-        let (park_bytes,park_writes)=u.beds.flush(&self.queue,&b.buffer);
+        let (mut park_bytes, mut park_writes) = u.beds.flush(&self.queue, &b.buffer);
+        if !u.instances.is_empty() {
+            let &(_, dark, snow) = u.last.as_ref().expect("staged market poses");
+            let season = [dark, snow, 0., 0.];
+            if u.sent_season != Some(season) {
+                self.queue.write_buffer(&b.season, 0, bytemuck::bytes_of(&season));
+                u.sent_season = Some(season);
+                park_bytes += 16;
+                park_writes += 1;
+            }
+        }
         if !u.dirty {
             return (park_bytes,park_writes);
         }
@@ -405,6 +449,20 @@ impl Ready {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dusk_and_snow_reuse_positions_but_daylight_and_anchor_changes_rebuild() {
+        let mut at = super::Locations::default();
+        at[2][0] = Some([123., 20., -8.]);
+        let old = (at, 0.2, 0.);
+        assert!(super::same_layout(Some(&old), &at, 0.201, false));
+        assert!(super::same_layout(Some(&(at, 0.2, 1.)), &at, 0.2, false));
+        assert!(!super::same_layout(None, &at, 0.2, false));
+        assert!(!super::same_layout(Some(&old), &at, 0., false));
+        assert!(!super::same_layout(Some(&(at, 0., 1.)), &at, 0.2, false));
+        assert!(!super::same_layout(Some(&old), &at, 0.2, true));
+        at[2][0] = None;
+        assert!(!super::same_layout(Some(&old), &at, 0.2, false));
+    }
     #[test]
     fn validate_markets() {
         for vertex in [true, false] {
