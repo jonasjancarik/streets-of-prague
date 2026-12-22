@@ -141,4 +141,5 @@ for i in range(2):
 g.add("ring", 0.395, 0.405)
 g.add("slate", 0.335, 0.155, turn=-9)
 
+F.rounds = ("bowl", "cup", "tier")
 F.build()

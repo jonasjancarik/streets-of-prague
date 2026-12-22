@@ -14,7 +14,7 @@ rng = random.Random(7)
 # ------------------------------------------------------------ baked things
 
 
-def crust(name, picture, relief=0.004, rough=(0.62, 0.45), val=0.86, hue=0.519, sat=1.0, weight=1.2, underside=(0.27, 0.15, 0.065)):
+def crust(name, picture, relief=0.004, rough=(0.62, 0.45), val=0.86, hue=0.519, sat=1.0, weight=1.2, underside=(0.37, 0.215, 0.10)):
     """A picture from above on a modelled loaf; the lighter it is the higher it stands."""
     m = Mat(name)
     p = m.picture(picture)
@@ -106,15 +106,15 @@ with s.at(rot=(90, 0, 0)):
 s.art = [[(0.5 + x / 0.158, z / 0.098) for x, z in a] if len(a) > 4 else [(0.4, 0.3)] * len(a) for a in s.art]
 F.prop("slice", s, 40, 12)
 
-kaiser = crust("kaiserka", "tex-kaiserka.webp", 0.006, (0.5, 0.36))
+kaiser = crust("kaiserka", "tex-kaiserka.webp", 0.006, (0.68, 0.54))
 s = Shape()
 bun(s, 0.098, 0.096, dome(0.047, 0.78, n=3), kaiser, 16, lambda x, y, z, a, k: (x * (1 + 0.03 * math.cos(5 * a)), y * (1 + 0.03 * math.cos(5 * a)), z))
 F.prop("kaiserka", s, 60, 14)
-plait = crust("houska", "tex-houska.webp", 0.007, (0.42, 0.30))
+plait = crust("houska", "tex-houska.webp", 0.007, (0.62, 0.48))
 s = Shape()
 bun(s, 0.128, 0.082, dome(0.046, 0.78, n=3), plait, 16, lambda x, y, z, a, k: (x * (1 + 0.03 * math.cos(6 * a)), y * (1 + 0.05 * math.cos(6 * a)), z))
 F.prop("houska", s, 60, 14)
-roll = crust("rohlik", "tex-rohlik.webp", 0.005, (0.48, 0.36), weight=1.3, hue=0.506, val=0.95)
+roll = crust("rohlik", "tex-rohlik.webp", 0.005, (0.66, 0.52), weight=1.3, hue=0.506, val=0.95)
 for name, bend in (("a", 0.006), ("b", -0.010)):
     s = Shape()
     bun(s, 0.175, 0.043, dome(0.037, 0.75, n=3), roll, 18, lambda x, y, z, a, k: (x, y * (1 + 0.05 * math.sin(x * 9)) + bend * 40 * (x * x - 0.4), z * (1 + 0.05 * math.sin(x * 8 + 1))))
@@ -123,7 +123,7 @@ for name, bend in (("a", 0.006), ("b", -0.010)):
 for name, picture in (("plum", "tex-crumb-kolac.webp"), ("poppy", "tex-kolac-poppy.webp"), ("curd", "tex-kolac-curd.webp")):
     s = Shape()
     bun(s, 0.108, 0.106, [(0, 0.0175), (0.45, 0.0170), (0.72, 0.0165), (0.82, 0.0235), (1.0, 0.0120), (0.93, 0.0)],
-        crust(f"kolac-{name}", picture, 0.004, (0.55, 0.32), weight=1.4), 18,
+        crust(f"kolac-{name}", picture, 0.004, (0.64, 0.46), weight=1.4), 18,
         lambda x, y, z, a, k: (x * (1 + 0.012 * math.sin(a * 3)), y, z * (1 + 0.05 * math.sin(a * 2 + 2))))
     F.prop(f"kolac-{name}", s, 60, 24)
 
@@ -326,4 +326,5 @@ g.add("board", 0.040, 0.350, turn=5, tint=0.9)
 pile(g, ["houska", "kaiserka"], [(-0.070, 0.310, 0.020, 15), (0.035, 0.300, 0.020, 60), (0.145, 0.310, 0.020, -20), (-0.030, 0.395, 0.020, 80), (0.080, 0.400, 0.020, 5), (0.000, 0.350, 0.058, 35), (0.095, 0.355, 0.058, -40)], (-3, 3))
 g.add("card-houska", -0.185, 0.395, 0, turn=8)
 
+F.rounds = ("kaiserka", "houska", "rohlik", "liner", "cake-stand", "vetrnik")
 F.build()

@@ -466,6 +466,7 @@ class Family:
     def __init__(self, name, size=2048, seed=1):
         self.name, self.size = name, size
         self.props, self.far, self.groups = {}, {}, {}
+        self.rounds = ()  # beginnings of the names of props that must stay round in the middle version
         self.random = random.Random(seed)
         bpy.ops.wm.read_factory_settings(use_empty=True)
         MATS.clear()
@@ -642,6 +643,8 @@ class Group:
             if level == 1:  # halfway between the two in ratio
                 full = sum(len(q.vertices) - 2 for q in self.family.props[prop].data.polygons)
                 keep = max(8, 1.15 * math.sqrt(full * keep)) if keep else full
+                # The shopfronts show this level from 1.5 m, where round things must stay round.
+                keep = max(keep, 0.62 * full) if prop.startswith(tuple(self.family.rounds)) else keep
             if prop not in cache:
                 cache[prop] = corners(self.family.props[prop], keep)
             p, n, t, uv, mats = cache[prop]
@@ -731,6 +734,15 @@ def corners(o, keep):
     p = np.array([me.vertices[l.vertex_index].co[:] for l in me.loops])
     n = np.array([l.normal[:] for l in me.loops])
     t = np.array([(*l.tangent, l.bitangent_sign) for l in me.loops])
+    if keep < 1:
+        # Thinning folds sheets onto themselves, and their normals cancel out: use the face's own.
+        side = np.cross(p[1::3] - p[::3], p[2::3] - p[::3])
+        long = np.linalg.norm(side, axis=1, keepdims=True)
+        side = np.repeat(np.where(long > 1e-12, side / np.maximum(long, 1e-12), (0.0, 0.0, 1.0)), 3, 0)
+        off = (np.sum(n * side, 1) < 0.1) | (np.linalg.norm(n, axis=1) < 0.9)
+        n[off] = side[off]
+    lost = np.linalg.norm(t[:, :3], axis=1) < 0.5
+    t[lost, :3] = [Vector(v).orthogonal().normalized() for v in n[lost]] if lost.any() else t[lost, :3]
     uv = np.empty(count * 2)
     me.uv_layers["UVMap"].data.foreach_get("uv", uv)
     mats = [None] * count
@@ -763,7 +775,8 @@ def occlusion(things, points, normals, floor, reach=0.25):
                         # The sill sends some light back up.
                         open_ += 0.45 + 0.55 * down / reach
                         continue
-                open_ += 1 if hit is None else 0.75 * (hit / reach) ** 1.2
+                # What stands close by is lit too and passes some of it on.
+                open_ += 1 if hit is None else 0.24 + 0.56 * hit / reach
             seen[key] = open_ / len(RAYS)
         out[k] = seen[key]
     return out

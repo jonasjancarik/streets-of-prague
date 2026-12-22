@@ -333,4 +333,5 @@ for x, y, z, kind, turn in ((-0.105, 0.290, 0, "goulash", 8), (-0.028, 0.300, 0,
     g.add(f"can-{kind}", x, y, z * (H - 0.0008), turn=90 + turn, tint=rng.uniform(0.93, 1.03))
 g.add("tea", -0.030, 0.405, 0, turn=5)
 
+F.rounds = ("orange", "apple", "tomato")
 F.build()
