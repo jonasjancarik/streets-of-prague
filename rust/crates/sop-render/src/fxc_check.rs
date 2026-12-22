@@ -11,7 +11,6 @@ fn sources() -> Vec<(&'static str, Result<String>)> {
         ("pavement", crate::native_pavement::shader()),
         ("setts", crate::native_setts::shader()),
         ("land use", crate::land_use::shader()),
-        ("kerbs and wet ground", crate::surface_sheen::shader()),
         ("tram track", crate::static_tram::shader(false)),
         ("tram track in paving", crate::static_tram::shader(true)),
         ("street plants", crate::street_vegetation::shader()),
