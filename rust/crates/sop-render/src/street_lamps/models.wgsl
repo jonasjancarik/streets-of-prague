@@ -13,7 +13,9 @@ fn vertex(p:vec3<f32>,n:vec3<f32>,c:vec3<f32>,uv:vec2<f32>,i:u32)->Out{let m=mod
 @group(1) @binding(2) var zinc_map:texture_2d<f32>;
 @group(1) @binding(3) var zinc_sampler:sampler;
 fn zinc(p:vec3<f32>)->vec3<f32>{
- let n=abs(normalize(cross(dpdx(p),dpdy(p))));
+ // Edge on, the derivatives can be parallel and give no direction at all.
+ let facing=cross(dpdx(p),dpdy(p));let size=length(facing);
+ let n=select(vec3(0.,1.,0.),abs(facing)/size,size>1e-18);
  let a=n*n*n*n;
  let w=a/(a.x+a.y+a.z);
  let q=p/.7;
