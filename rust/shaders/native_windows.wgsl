@@ -255,7 +255,9 @@ fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx
   g=lamp*lit*glass*.55*seen;
  }
  if(bn.y<.15&&f.z>.1&&b>.5){
-  // The glass is flat: bn carries the plaster's grain, which would scatter the picture.
-  g=g+pane_mirror(input.world,f.y,normalize(input.geometry_normal),vec2(cell.x+seed_of(f)*53.,cell.y),fract(f.x/f.z*b),length(dwx)+length(dwy))*glass*mix(.45,1.,input.sky);
+  // The glass is flat, without the plaster's grain that bn carries.
+  let pane=normalize(input.geometry_normal);let side=vec3(pane.z,0.,-pane.x);
+  let run=f.x*select(1.,-1.,dot(side,dwx)*dfx+dot(side,dwy)*dfy<0.)+seed_of(f)*1500.;
+  g=g+pane_mirror(input.world,f.y,pane,vec2(cell.x+seed_of(f)*53.,cell.y),fract(f.x/f.z*b),run,length(dwx)+length(dwy))*glass*mix(.45,1.,input.sky);
  }return g;
 }
