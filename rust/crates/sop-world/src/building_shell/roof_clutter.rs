@@ -664,21 +664,21 @@ pub(super) fn prepare(
                 under = shared;
             }
         }
-        let mut spots = Vec::new();
+        let mut middles = Vec::new();
         if let Some((w, along, s0)) = selected {
             let step = if w.bays > 4 { 2 } else { 1 };
             let first = usize::from(w.bays > 4 && r(8.) < 0.5);
             for k in (first..w.bays).step_by(step) {
-                spots.push(s0 + along * (k as f64 + 0.5) * w.length / w.bays as f64);
+                middles.push(s0 + along * (k as f64 + 0.5) * w.length / w.bays as f64);
             }
         } else {
             let k = (length / 5.8).floor().max(1.) as usize;
             for i in 0..k {
-                spots.push(f.lo + (i as f64 + 0.5) * length / k as f64);
+                middles.push(f.lo + (i as f64 + 0.5) * length / k as f64);
             }
         }
         let back = [-nx / h, 0., -nz / h];
-        for s in spots {
+        for s in middles {
             let w = 0.625;
             if s - w < f.lo + 0.4 || s + w > f.hi - 0.4 {
                 continue;
