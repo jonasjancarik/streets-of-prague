@@ -202,30 +202,32 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
   wall=wall_tags(wall,f,input.world,dx.xy,dy.xy,0.);
  }
  var at_wall=info;var relief=vec2(1.);if(info.x>=199.5){at_wall.w=0.;let code=relief_code(max(info.w,0.));let cell=relief_cell(f);let n0=normalize(input.geometry_normal);relief=relief_light(u32(code.x+.5),vec3(cell.xy,(code.x-floor(code.x+.002))*.125),cell.z,sun_way(),atan2(n0.x,n0.z),width);}
- var sample=vec4(.5);var rough=.95;
- if(info.x>=199.5){
-  // The coat itself: lime upstairs, coarser render on the ground floor and where it was
-  // thrown, and a smooth skim over the repairs.
-  let finish=floor((info.x-200.)*.5+.001);let k=fade(width,.022,.07);let ground=f.y<storey(f).x;
-  if(k>0.&&finish!=2.&&finish!=4.){
+ // The coat itself, read once for every kind of wall, so that the compiler unfolds it once.
+ // Modelled fronts: lime upstairs, coarser render on the ground floor and where it was thrown,
+ // and a smooth skim over the repairs. Houses without a set of their own: insulation render on
+ // panel blocks, coarse render on family houses and ground floors, lime above, all a little flatter.
+ let modelled=info.x>=199.5;var sample=vec4(.5);if(!modelled){sample=scan(f,at_wall);}
+ var rough=.95;let k=fade(width,.022,.07);let finish=floor((info.x-200.)*.5+.001);
+ if(k>0.&&(!modelled||(finish!=2.&&finish!=4.))){
+  let house=f32(u32(fract(f.w)*32768.)%997u);let style=floor(f.w);
+  let coarse=f.y<storey(f).x||select(style>=3.,finish>=3.,modelled);
+  let skim=select(1.,smoothstep(.45,.75,coat.grit),modelled);
+  let fine=select(1.,select(select(1.35,1.9,finish==3.),3.1,finish>=5.),modelled&&coarse);
+  var s=Scan(1.,vec2(0.),.9);
+  if(skim>0.){s=wall_scan_broad(select(LIME,RENDER,coarse),f.xy*fine,dx.xy*fine,dy.xy*fine,house);}
+  if(modelled){
    // Most town fronts were floated smooth; the trowel shows on old and neglected ones,
    // and everywhere in the Lesser Town.
-   let house=f32(u32(fract(f.w)*32768.)%997u);let worn=max(mix(.30,.85,pow(masonry_hash12(vec2(house*1.37+3.,house*.61+11.)),1.6)),select(0.,.8,floor(f.w)==1.));var s=Scan(1.,vec2(0.),.9);let skim=smoothstep(.45,.75,coat.grit);
-   if(skim>0.){if(finish>=3.||ground){let fine=select(select(1.35,1.9,finish==3.),3.1,finish>=5.);s=wall_scan_broad(RENDER,f.xy*fine,dx.xy*fine,dy.xy*fine,house);if(finish==3.){s.slope=s.slope*.72;}else if(finish>=5.){s.slope=s.slope*.42;s.tone=mix(1.,s.tone,.6);}else{s.slope=s.slope*.62*worn;s.tone=mix(1.,s.tone,.8);}}else{s=wall_scan_broad(LIME,f.xy,dx.xy,dy.xy,house);s.slope=s.slope*worn;}}
+   let worn=max(mix(.30,.85,pow(masonry_hash12(vec2(house*1.37+3.,house*.61+11.)),1.6)),select(0.,.8,style==1.));
+   if(!coarse){s.slope=s.slope*worn;}
+   else if(finish==3.){s.slope=s.slope*.72;}
+   else if(finish>=5.){s.slope=s.slope*.42;s.tone=mix(1.,s.tone,.6);}
+   else{s.slope=s.slope*.62*worn;s.tone=mix(1.,s.tone,.8);}
    if(skim<1.){let q=wall_scan(STUCCO,f.xy+vec2(house),dx.xy,dy.xy);s=Scan(mix(q.tone,s.tone,skim),mix(q.slope,s.slope,skim),mix(q.last,s.last,skim));}
-   coat.slope=coat.slope+s.slope*k;wall=wall*mix(1.,s.tone,k);rough=mix(rough,s.last,k);
-  }
- }else{
-  sample=scan(f,at_wall);
-  // Houses without a set of their own: insulation render on panel blocks, coarse render on
-  // family houses and ground floors, lime above, all a little flatter than a modelled front.
-  let k=fade(width,.022,.07);let style=floor(f.w);
-  if(k>0.){
-   let house=f32(u32(fract(f.w)*32768.)%997u);let coarse=style>=3.||f.y<storey(f).x;
-   let s=wall_scan_broad(select(LIME,RENDER,coarse),f.xy,dx.xy,dy.xy,house);let deep=select(select(.7,.5,coarse),.32,style==3.);
-   coat.slope=coat.slope+s.slope*k*deep;wall=wall*mix(1.,s.tone,k*.75);rough=mix(rough,s.last,k);
-  }
- }wall=wall*((sample.r-.5)*.52+1.);wall=wall*(info.y*mix(1.,.84,frame.parameters.x));
+  }else{s.slope=s.slope*select(select(.7,.5,coarse),.32,style==3.);}
+  coat.slope=coat.slope+s.slope*k;wall=wall*mix(1.,s.tone,k*select(.75,1.,modelled));rough=mix(rough,s.last,k);
+ }
+ wall=wall*((sample.r-.5)*.52+1.);wall=wall*(info.y*mix(1.,.84,frame.parameters.x));
  let n=normalize(input.geometry_normal);let slope=(sample.gb-vec2(.5))*.41+coat.slope;let tangent=vec3(n.z,0.,-n.x);
  let perturbed=normalize((n+tangent*slope.x)+cross(tangent,n)*slope.y);let nv=normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;

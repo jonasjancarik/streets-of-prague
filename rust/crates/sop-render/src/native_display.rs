@@ -242,7 +242,10 @@ impl ReadyNativeDisplay {
         },stone.shadow_quality());
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
-        let pipeline = crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
+        // The opaque shop windows and their glass are two long shaders: compile them side by side.
+        let ([pipeline,glass],workers) = crate::antialiasing::street_variants::prepare_on(adapter,device,|slot|if slot==1 {
+            glass::pipeline(device, [camera, &glass_layout, &stone.transform_layout, shared_layout], stone)
+        } else { crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source display HDR/depth32"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -290,8 +293,7 @@ impl ReadyNativeDisplay {
             },
             multiview_mask: None,
             cache: None,
-        });
-        let glass = glass::pipeline(device, [camera, &glass_layout, &stone.transform_layout, shared_layout], stone);
+        })},crate::antialiasing::street_variants::pop);
         let glass_material = glass::material(device, &glass_layout, stone, filtering, [&vinyl_view, &front_view, &layer_view, &strip_view], frame.as_entire_binding());
         let submission = queue.submit([]);
         let validation = validation.pop();
@@ -299,6 +301,7 @@ impl ReadyNativeDisplay {
         crate::gpu_ready::wait(device, queue, submission, loss, owner, Duration::from_secs(30), "bounded native_display resource preparation").await?;
         let validation = validation.await;
         let oom = oom.await;
+        for worker in workers {worker.await?;}
         loss.poll_and_check(device, owner)?;
         ensure!(
             validation.is_none() && oom.is_none(),

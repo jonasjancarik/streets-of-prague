@@ -106,9 +106,10 @@ fn household_etched(c:vec3<f32>,at:vec2<f32>,size:vec2<f32>,pixel:f32)->Pane{
 // the sun stands on the +along side, else -1; pixel: metres of wall in a pixel.
 // From above a pane is dark glass, so the overhead view stays as it was.
 fn household_pane(household:f32,at:vec2<f32>,size:vec2<f32>,way:vec3<f32>,sun_side:f32,pixel:f32)->Pane{
- let away=smoothstep(.030,.042,pixel);if(away>=1.){return household_far(household,at,size,way,pixel);}
- let a=household_near(household,at,size,way,sun_side,pixel);if(away<=0.){return a;}
- let b=household_far(household,at,size,way,pixel);return Pane(mix(a.color,b.color,away),mix(a.cloth,b.cloth,away),a.open_air);
+ // One call of each: the compiler unfolds every call in full.
+ let away=smoothstep(.030,.042,pixel);var b=Pane(vec3(0.),0.,0.);if(away>0.){b=household_far(household,at,size,way,pixel);}
+ if(away>=1.){return b;}let a=household_near(household,at,size,way,sun_side,pixel);if(away<=0.){return a;}
+ return Pane(mix(a.color,b.color,away),mix(a.cloth,b.cloth,away),a.open_air);
 }
 // Last step of near and far. Daylight crosses the glass on its way in and out and the
 // reveal shades it, so cloth gives back about half of what it would outside. The
