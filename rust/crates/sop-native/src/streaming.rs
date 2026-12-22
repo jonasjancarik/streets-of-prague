@@ -2406,8 +2406,18 @@ impl Streaming {
         if external == 0 && continuation.is_none() && !self.memory.pressure()
             && self.required_gpu.complete && !self.actor_gpu_waiting()
             && self.parking_wire_priority().is_none() && !self.upgrades.active()
-            && self.physics_jobs.is_empty() && !self.worker_pool.priority()
+            && !self.worker_pool.priority()
             && let Some(ticket) = self.close.shade_waiting
+            && (self.physics_jobs.is_empty() || (
+                self.physics_jobs.len() == 1
+                && self.cache.counts().pending_jobs == 1
+                && self.physics_jobs.iter().all(|(loading, cancel)| {
+                    !cancel.load(std::sync::atomic::Ordering::Acquire)
+                        && self.cache.resident(loading.tile).is_some_and(|r|
+                            r.ticket == *loading && r.ticket != ticket
+                                && !r.required() && !r.cpu_required() && r.cpu_rejection.is_none())
+                })
+            ))
             && self.cache.resident(ticket.tile).is_some_and(|r| r.ticket == ticket && r.gpu_requested())
             && self.cache.residents().all(|r| !(r.required() || r.cpu_required()) || r.payload.is_some())
         {
