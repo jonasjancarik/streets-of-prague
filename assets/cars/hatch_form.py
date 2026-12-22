@@ -69,7 +69,7 @@ def bonnet_crown(s, q):
     # Sharp along the crest, falling into a broad hollow beside the wing.
     u = np.clip((0.80 - a) / 0.17, 0, None)
     fold = np.where(u < 0.94, u**2, 1 - 0.1164 * np.exp(-np.maximum(u - 0.94, 0) / 0.0619))
-    return hump * (0.018 * (1 - a**2.8) + 0.030 * fold)
+    return hump * (0.012 * (1 - a**2.8) + 0.044 * fold)
 
 
 def roof_crown(s, q):
