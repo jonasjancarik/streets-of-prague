@@ -414,7 +414,7 @@ impl PreparedNearTraffic {
                 ensure!(
                     v[6..9].iter().all(|x| (0.0..=1.).contains(x))
                         && if stage.starts_with("requestStreetForm-") {
-                            matches!(v[12], 0. | 0.125 | 0.25 | 0.3125 | 0.4375 | 0.5 |
+                            matches!(v[12], 0. | 0.125 | 0.1875 | 0.25 | 0.3125 | 0.4375 | 0.5 |
                                 1.0625 | 2.3125 | 4.3125 | 6.3125 | 8.3125)
                         } else {
                             matches!(v[12], 0. | 1. | 2. | 4. | 6. | 8.)
