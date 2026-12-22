@@ -138,7 +138,7 @@ fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<(
     // Both patrol liveries use the same front wings and optics. The source
     // GLBs export the same headlamp position, including on the ram variants.
     let patrol_mount = Mount::fitted([2.261007308959961, 0.7037944793701172, 0.6851680278778076])?;
-    for (i, n) in [35265, 35481, 35193, 35409].into_iter().enumerate() {
+    for (i, n) in [35529, 35745, 35457, 35673].into_iter().enumerate() {
         assert_eq!(police.bodies()[i].vertices.len(), n);
         assert_eq!(police.fitted(i), Some(patrol_mount));
         check_finishes(&police.bodies()[i]);
