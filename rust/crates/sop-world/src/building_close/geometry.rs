@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use crate::building_stone::{
-    self, FacadeInput, FacadeVertex, Limits, PreparedFacade, SourceIdentity,
+    self, FacadeVertex, Limits, PreparedFacade, SourceIdentity,
 };
 use glam::DVec3;
 mod kit;
@@ -63,7 +63,34 @@ fn andel_doorstep_uses_source_sidecar_at_the_pavement_edge() {
     assert!(step.contains(-4475.286517902917 + 0.3, 1274.5195668755948));
     assert!(!Step { authored: [0.; 8] }.contains(0., 0.));
 }
+/// What a front leaves out so that a very long or very rich wall still fits its
+/// memory: each step also leaves out what the ones before it do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Cut {
+    Full,
+    /// Without the stains of downpipes and the small things fixed to the wall.
+    Bare,
+    /// The older, lighter cells above the ground floor.
+    Light,
+    /// The upper floors only drawn, as from far off.
+    Drawn,
+}
+impl Cut {
+    pub fn next(self) -> Option<Self> {
+        match self {
+            Cut::Full => Some(Cut::Bare),
+            Cut::Bare => Some(Cut::Light),
+            Cut::Light => Some(Cut::Drawn),
+            Cut::Drawn => None,
+        }
+    }
+    /// The lighter form to try after this error, if the wall's size can be to blame.
+    pub fn after(self, error: &anyhow::Error) -> Option<Self> {
+        if error.is::<SourceNone>() { None } else { self.next() }
+    }
+}
 pub struct Prepared {
+    pub cut: Cut,
     pub shop_mounts:Vec<displays::ShopMount>,
     pub key: Key,
     pub source: Arc<Source>,
@@ -394,7 +421,17 @@ const WALL_PAINT: [u32; 8] = [
 ];
 
 pub fn prepare(source: Arc<Source>, key: Key) -> Result<Prepared> {
-    prepare_limited(source, key, PREPARATION_BYTES, &|| false, &[])
+    prepare_fitting(source, key, PREPARATION_BYTES, &|| false)
+}
+/// The richest form of a front that fits into `limit`.
+pub(crate) fn prepare_fitting(source: Arc<Source>, key: Key, limit: usize, cancelled: &impl Fn() -> bool) -> Result<Prepared> {
+    let mut cut = Cut::Full;
+    loop {
+        match prepare_limited(source.clone(), key.clone(), limit, cancelled, &[], cut) {
+            Err(e) if !cancelled() => cut = cut.after(&e).ok_or(e)?,
+            done => return done,
+        }
+    }
 }
 /// Whether a façade number stands for a house with its own set of blocks.
 pub(super) fn authored(facade: f64) -> bool {
@@ -406,6 +443,7 @@ pub(crate) fn prepare_limited(
     limit: usize,
     cancelled: &impl Fn() -> bool,
     prints: &[signs::Print],
+    cut: Cut,
 ) -> Result<Prepared> {
     ensure!(
         limit.saturating_sub(source.bytes) <= PREPARATION_BYTES
@@ -437,7 +475,7 @@ pub(crate) fn prepare_limited(
         tables().f_bay[style]
     };
     let bays = (width / pitch + 0.5).floor() as usize;
-    ensure!(bays > 0 && bays <= 35, "Source bays");
+    ensure!(bays > 0 && bays <= 320, "Source bays");
     let bay = width / bays as f64;
     let seed = ((f[3] - style as f64) * 32768.).floor() % 997.;
     let ground = tables().f_ground[style];
@@ -497,14 +535,18 @@ pub(crate) fn prepare_limited(
     let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&fronts.doors,&module_at,&mut out.meter)?;
     let set = blocks::set_for(f[3]);
     let mut front = Vec::new();
-    if style <= 2 {
+    if style <= 2 && cut < Cut::Drawn {
         let wall = blocks::Front::new(w, width, bay, bays, ground, storey, seed);
         if let Some(set) = set {
             front = blocks::front(set, &wall, &module_at);
             blocks::relief::tag(&mut front, 0);
-            front.extend(blocks::damp(set, style, &wall, &module_at, auxiliaries.pipe));
+            if cut == Cut::Full {
+                front.extend(blocks::damp(set, style, &wall, &module_at, auxiliaries.pipe));
+            }
         }
-        front.extend(blocks::fixtures(&wall, &module_at));
+        if cut == Cut::Full {
+            front.extend(blocks::fixtures(&wall, &module_at));
+        }
     }
     let mut cells = BTreeMap::<(usize, usize), Option<Vec<kit::Face>>>::new();
     for src in w.input.as_chunks::<3>().0 {
@@ -620,7 +662,7 @@ pub(crate) fn prepare_limited(
                 let fits = *eligibility
                     .entry((j, row))
                     .or_insert_with(|| fits(w, layer, j, bottom, h, bay));
-                if let Some(set) = set.filter(|_| fits && (row > 0 || blocks::ground::takes(layer, h))) {
+                if let Some(set) = set.filter(|_| fits && if row > 0 { cut < Cut::Light } else { blocks::ground::takes(layer, h) }) {
                     let faces = cells
                         .entry((layer, row))
                         .or_insert_with(|| {
@@ -662,7 +704,7 @@ pub(crate) fn prepare_limited(
                         continue;
                     }
                 }
-                if !fits || (row > 3 && layer != 113 && !cell::is_loggia(layer)) {
+                if !fits || (row > 0 && cut == Cut::Drawn) || (row > 3 && layer != 113 && !cell::is_loggia(layer)) {
                     // Source keeps high loggias, but plain windows above row3
                     // and clipped cells use masonry/infill in the new families.
                     let infill = if fits { 0 } else { 10 };
@@ -908,36 +950,24 @@ pub(crate) fn prepare_limited(
     ] {
         out.sidecar(field, &words)?;
     }
-    let [
-        position,
-        normal,
-        color,
-        facade,
-        sky,
-        detail,
-        foot_shade,
-        steps,
-        plate_mounts,
-        plaque_mounts,
-        door_plates,
-        boards,
-    ] = &out.fields;
-    let input = FacadeInput {
-        position,
-        normal,
-        color,
-        facade,
-        sky,
-        detail,
-        foot_shade,
-        steps,
-        plate_mounts,
-        plaque_mounts,
-        door_plates,
-        boards,
-    };
-    let built = building_stone::prepare(
-        input,
+    let steps = out.fields[7]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|authored| Step {
+            authored: *authored,
+        })
+        .collect();
+    // Packed one at a time: the room the fields grew into already counts twice.
+    for field in &mut out.fields {
+        let mut exact = Vec::new();
+        exact.try_reserve_exact(field.len())?;
+        exact.extend_from_slice(field);
+        *field = exact;
+    }
+    let grown = out.meter.output_bytes * 2;
+    let built = building_stone::prepare_owned(
+        std::mem::replace(&mut out.fields, std::array::from_fn(|_| Vec::new())),
         SourceIdentity {
             key: (u64::from(key.ticket.tile.0 as u32) << 32) | u64::from(key.wall),
             generation: key.generation,
@@ -948,30 +978,18 @@ pub(crate) fn prepare_limited(
             ..Limits::default()
         },
     )?;
-    let steps = steps
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|authored| Step {
-            authored: *authored,
-        })
-        .collect();
     let extras = shop_mounts.capacity()*size_of::<displays::ShopMount>() + out.board_faces.capacity() * size_of::<BoardFace>()
         + out.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
         + out.flight_draws.capacity() * size_of::<([Vertex; 3], [FacadeVertex; 3])>()
-        + out.flight_feet.capacity() * size_of::<(u32, [f64; 8])>()
-        + out
-            .fields
-            .iter()
-            .map(|f| (f.capacity() - f.len()) * 4)
-            .sum::<usize>();
-    let peak_bytes = built.accounting().peak_bytes + out.meter.scratch + extras;
+        + out.flight_feet.capacity() * size_of::<(u32, [f64; 8])>();
+    let peak_bytes = built.accounting().peak_bytes.max(grown) + out.meter.scratch + extras;
     ensure!(
         peak_bytes <= limit,
         "close actual complete allocation overlap"
     );
     let work = out.meter.work + built.accounting().work;
     Ok(Prepared {
+        cut,
         key,
         source,
         facade: built,
