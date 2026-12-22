@@ -14,10 +14,10 @@ pub const BYTES: u64 = BANK.len() as u64;
 const _: () = assert!(BANK.len() == (VERTICES * STRIDE + INDICES * 2).next_multiple_of(4));
 
 /// Metres to where the plain shape takes over, and to where nothing is drawn over the
-/// city model's own block, for chimneys, windows, dormers, dishes, walkways and guards and
-/// gutters. The overhead view, some 60 m above the roofs, has the plain shapes.
+/// city model's own block, for chimneys, windows, dormers, dishes, walkways and guards,
+/// gutters and aerials. The overhead view, some 60 m above the roofs, has the plain shapes.
 const REACH: [[f32; 2]; RANGES.len()] =
-    [[50., 600.], [50., 400.], [50., 600.], [45., 250.], [50., 300.], [45., 220.], [40., 260.]];
+    [[50., 600.], [50., 400.], [50., 600.], [45., 250.], [50., 300.], [45., 220.], [40., 260.], [40., 350.]];
 
 pub struct Shapes {
     vertices: wgpu::Buffer,

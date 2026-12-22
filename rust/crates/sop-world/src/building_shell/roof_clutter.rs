@@ -165,66 +165,6 @@ impl Out<'_> {
         }
         Ok(())
     }
-    fn bar(&mut self, p: V, q: V, half: f64, col: V) -> Result<()> {
-        let dx = q[0] - p[0];
-        let dz = q[2] - p[2];
-        let l = dx.hypot(dz);
-        let l = if l == 0. { 1. } else { l };
-        let sx = -dz / l * half;
-        let sz = dx / l * half;
-        let ring = |v: V| {
-            [
-                [v[0], v[1] + half, v[2]],
-                [v[0] + sx, v[1], v[2] + sz],
-                [v[0], v[1] - half, v[2]],
-                [v[0] - sx, v[1], v[2] - sz],
-            ]
-        };
-        let a = ring(p);
-        let b = ring(q);
-        for i in 0..4 {
-            let j = (i + 1) % 4;
-            self.quad(
-                a[i],
-                b[i],
-                b[j],
-                a[j],
-                sub(add(a[i], a[j]), scale(p, 2.)),
-                col,
-                3.,
-            )?;
-        }
-        Ok(())
-    }
-    fn aerial_keyed(&mut self, x: f64, y: f64, z: f64, key_x: f64, key_z: f64) -> Result<()> {
-        let r = |k| hash(key_x, key_z, k);
-        let mast = 1.3 + r(1.) * 1.1;
-        let heading = 1.25 + (r(2.) - 0.5) * 0.5;
-        let (dx, dz) = (heading.cos(), -heading.sin());
-        let metal = rgb(0x77787a);
-        self.block(x, z, dx, dz, 0.025, 0.025, y - 0.3, y + mast, metal, None)?;
-        let l = 0.9 + r(3.) * 0.5;
-        let top = y + mast - 0.08;
-        self.bar(
-            [x - dx * l * 0.35, top, z - dz * l * 0.35],
-            [x + dx * l * 0.65, top, z + dz * l * 0.65],
-            0.022,
-            metal,
-        )?;
-        for i in 0..5 {
-            let s = -0.3 + i as f64 * 0.22;
-            let half = (0.4 - i as f64 * 0.045) * (0.9 + r(3.) * 0.2);
-            let (cx, cz) = (x + dx * l * s, z + dz * l * s);
-            self.bar(
-                [cx + dz * half, top, cz - dx * half],
-                [cx - dz * half, top, cz + dx * half],
-                0.016,
-                metal,
-            )?;
-        }
-        self.stats.aerials += 1;
-        Ok(())
-    }
 }
 struct Face {
     tris: Vec<usize>,
@@ -499,7 +439,10 @@ pub(super) fn prepare(
             let red = own[0] > own[1] * 1.8;
             let bare = red || r(20.) < 0.24;
             let height = -(roof[0] - roof[3] * (half[1] - roof[1]).abs());
-            let (parts, topped) = fittings::stack_parts(half[0], height, bare, &r);
+            let (mut parts, topped) = fittings::stack_parts(half[0], height, bare, &r);
+            if height > 0.7 && r(37.) < 0.4 {
+                parts |= 1 << 18;
+            }
             out.fittings.push(Fitting { kind: fittings::CHIMNEY, at: [x, top, z], axis: [ax, 0., az], tint: if bare { fittings::brick(r(27.)) } else { own }, half, roof, seed: r(28.), parts, wear: r(21.).powf(1.6) });
             out.stats.pots += topped;
             if let (Some(_), Some(_)) = (side[0], side[1]) && r(26.) < 0.34 {
@@ -529,13 +472,11 @@ pub(super) fn prepare(
                 out.stats.dishes += 1;
             }
             if r(0.) < 0.38 {
-                // Aerial randomness is keyed to the chimney, not its offset mast.
-                let before = out.stats.aerials;
-                let mx = x + ax * (len / 2. + 0.075);
-                let mz = z + az * (len / 2. + 0.075);
-                // Preserve the Source chimney hash by passing it separately below.
-                out.aerial_keyed(mx, y - 0.2, mz, x, z)?;
-                ensure!(out.stats.aerials == before + 1, "roof aerial complete");
+                // Aerials look east to the Žižkov tower; half the masts still carry the old VHF one.
+                let heading = 1.25 + (r(2.) - 0.5) * 0.5;
+                let at = [x + ax * (len / 2. + 0.075), y - 0.2 - 0.5 * r(1.), z + az * (len / 2. + 0.075)];
+                out.fittings.push(Fitting { kind: fittings::AERIAL, at, axis: [heading.cos(), 0., -heading.sin()], tint: own, half: [0.45 + r(3.) * 0.25, 0.1], roof: [0.; 4], seed: r(38.), parts: if r(39.) < 0.5 { 2 } else { 6 }, wear: 0. });
+                out.stats.aerials += 1;
             }
         }
     }

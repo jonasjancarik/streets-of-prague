@@ -250,6 +250,63 @@ def chimney(near):
         for sx in (-1, 1):
             for sz in (-1, 1):
                 m.box((A(sx, sx * (b + 0.006) - 0.022), A(sx, sx * (b + 0.006) + 0.022)), (A(0, -0.78), A(0, -0.27)), (A(sz, sz * (b + 0.006) - 0.022), A(sz, sz * (b + 0.006) + 0.022)), IRON)
+    # 18: a lightning rod in two eyes, and its wire down to the roof.
+    m.part = 18
+    X, Z = b + 0.05, 0.10
+    side = lambda y0, y1, h, a0=0, a1=0, n=4: m.bar((X, y0, Z), (X, y1, Z), h, IRON, ((1, a0, 0), (1, a1, 0)), n)
+    if near:
+        side(-0.62, 0.95, 0.009, n=5), side(0.95, 1.35, 0.005), side(0.05, -0.62, 0.004, 1, 0, 3)
+        for y in (-0.56, -0.30):
+            m.bar((b - 0.01, y, Z), (X, y, Z), 0.007, IRON, ((1, 0, 0), (1, 0, 0)))
+    else:
+        side(-0.62, 1.35, 0.011, n=3)
+    return m
+
+
+def aerial(near):
+    """A television aerial on a tube clamped to the stack. The origin is on the mast near the
+    stack's head, x where it looks; half.x is half the boom of the upper one."""
+    m = Mesh((0.55, 0.1), 0)
+    top = 1.9
+    m.bar((0, -0.75, 0), (0, top, 0), 0.019 if near else 0.021, STEEL, sides=8 if near else 3)
+
+    def boom(y, start, end, h):
+        for k in range(4):
+            t = [math.pi / 2 * (k + e) for e in (-0.5, 0.5)]
+            p = [(A(0, y + h * math.sin(u)), A(0, h * math.cos(u))) for u in t]
+            m.poly([(A(start), *p[0]), (A(end), *p[0]), (A(end), *p[1]), (A(start), *p[1])], STEEL, (0, math.sin(sum(t) / 2), math.cos(sum(t) / 2)))
+
+    def yagi(y, start, end, sizes, h):
+        rod = (lambda a, b, r, f, n=4: m.bar(a, b, r, STEEL, f, n)) if near else (lambda a, b, r, f, n=3: m.bar(a, b, r * 1.35, STEEL, f, 3))
+        boom(y, start, end, h)
+        for k, w in enumerate(sizes):
+            a = start + (end - start) * (0.03 + 0.94 * k / (len(sizes) - 1))
+            rod((0, y + h, -w), (0, y + h, w), 0.0045 if near else 0.007, ((a, 0, 0), (a, 0, 0)))
+    # 1: the common one for UHF, a mesh reflector behind and a looped dipole.
+    m.part = 1
+    yagi(top - 0.09, -0.62, 1.35, [0.16] * 2 + [0.15, 0.145, 0.14, 0.135, 0.13, 0.125, 0.12, 0.115] if near else [0.16, 0.15, 0.135, 0.12], 0.011)
+    for s in (-1, 1):
+        for k in range(4 if near else 2):
+            d = 0.05 + (0.055 if near else 0.12) * k
+            m.bar((-d * 0.55, top - 0.09 + s * d, -0.21), (-d * 0.55, top - 0.09 + s * d, 0.21), 0.0045 if near else 0.007, STEEL, ((-0.62, 0, 0), (-0.62, 0, 0)), 4 if near else 3)
+    if near:
+        m.box((A(-0.42, -0.03), A(-0.42, 0.03)), (A(0, top - 0.085), A(0, top - 0.04)), (A(0, -0.03), A(0, 0.03)), RUBBER)
+        for s in (-1, 1):
+            m.bar((0, top - 0.055, s * 0.03), (0, top - 0.055, s * 0.15), 0.005, STEEL, ((-0.42, 0, 0), (-0.42, 0, 0)))
+            m.bar((0, top - 0.02, s * 0.0), (0, top - 0.02, s * 0.15), 0.005, STEEL, ((-0.42, 0, 0), (-0.42, 0, 0)))
+            m.bar((0, top - 0.055, s * 0.15), (0, top - 0.02, s * 0.15), 0.005, STEEL, ((-0.42, 0, 0), (-0.42, 0, 0)))
+    # 2: the old one for VHF below it, with elements as wide as a man's reach.
+    m.part = 2
+    yagi(top - 0.62, -0.95, 0.95, [0.84, 0.74, 0.70, 0.66] if near else [0.84, 0.72, 0.66], 0.012)
+    m.part = 0
+    if near:
+        # Clamps, the amplifier's box and the cable down the tube.
+        for y in (-0.62, -0.22):
+            m.box((A(0, -0.034), A(0, 0.034)), (A(0, y), A(0, y + 0.03)), (A(0, -0.034), A(0, 0.034)), IRON)
+        for y in (top - 0.11, top - 0.64):
+            m.box((A(0, -0.03), A(0, 0.03)), (A(0, y), A(0, y + 0.045)), (A(0, -0.026), A(0, 0.026)), STEEL)
+        m.box((A(0, 0.018), A(0, 0.06)), (A(0, 0.82), A(0, 0.93)), (A(0, -0.04), A(0, 0.04)), RUBBER)
+        m.bar((0.012, -0.72, 0.021), (0.012, top - 0.12, 0.021), 0.0045, RUBBER, sides=3)
     return m
 
 
@@ -452,7 +509,7 @@ def rail(m, y, h):
 
 
 def build():
-    kinds = (("CHIMNEY", chimney), ("WINDOW", window), ("DORMER", dormer), ("DISH", dish), ("WALKWAY", walkway), ("GUARD", guard), ("GUTTER", gutter))
+    kinds = (("CHIMNEY", chimney), ("WINDOW", window), ("DORMER", dormer), ("DISH", dish), ("WALKWAY", walkway), ("GUARD", guard), ("GUTTER", gutter), ("AERIAL", aerial))
     v, i, table = [], [], []
     for name, make in kinds:
         row = []
