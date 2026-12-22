@@ -10,5 +10,7 @@
   "nusle": { "at": [50.0634, 14.4349, 180], "note": "Nusle tenements, parked cars" },
   "pankrac": { "at": [50.0512, 14.4385, 200], "note": "Pankrác, offices and a wide road" },
   "haje": { "at": [50.0312, 14.5262, 90], "note": "Háje, panel housing estate" },
-  "dejvice": { "at": [50.1003, 14.3957, 250], "note": "Dejvice, interwar blocks" }
+  "dejvice": { "at": [50.1003, 14.3957, 250], "note": "Dejvice, interwar blocks" },
+  "milady": { "at": [50.09997, 14.42585, 50], "note": "Milady Horákové, a row of eleven mapped shops" },
+  "celetna": { "at": [50.08716, 14.42461, 45], "note": "Celetná, old town shops deep in stone" }
 }

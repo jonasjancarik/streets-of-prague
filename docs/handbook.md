@@ -612,7 +612,9 @@ that have closed for the night mostly have their roller shutters down: ribbed gr
 steel over the window (`shutter` in `src/streetFacadeGL.ts`, `shopShutter` in
 `src/webgpu/buildings.ts`). About half the mapped cafés, bakeries, restaurants and pubs put a
 chalkboard with their word out on the pavement (`chalkboard`), and a third of the shops
-have a red alarm box high on the wall (`alarmBox`).
+have a red alarm box high on the wall (`alarmBox`). The native game instead builds whole
+shopfronts near the camera, each with a door and an invented name
+(`rust/crates/sop-world/src/building_close/geometry/shopfront.rs`).
 Arched timber portals sit further back, with a meeting stile, a stone landing
 and enough steps to reach the threshold from the pavement.
 
