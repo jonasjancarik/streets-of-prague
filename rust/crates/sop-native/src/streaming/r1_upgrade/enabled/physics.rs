@@ -2,9 +2,11 @@
 //! regular path has no cooked object, Scene token or fabricated physics owner.
 use super::*;
 #[cfg(feature = "rapier-physics")]
-pub(super) use crate::native_physics::Cooked;
+pub(super) use crate::native_physics::{Cooked, UnchangedCook};
 #[cfg(not(feature = "rapier-physics"))]
 pub(super) enum Cooked {}
+#[cfg(not(feature = "rapier-physics"))]
+pub(super) enum UnchangedCook {}
 pub(super) fn epoch(p: &Physics, regular: u64) -> u64 {
     #[cfg(feature = "rapier-physics")]
     if p.requested() {

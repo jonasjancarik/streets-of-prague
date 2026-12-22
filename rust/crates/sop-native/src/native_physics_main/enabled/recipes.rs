@@ -202,6 +202,32 @@ impl State {
         Ok(self.reused != prior && self.sources_ready(cache))
     }
 
+    pub fn has_recipe(&self, ticket: Ticket) -> bool {
+        self.reusable.iter().flatten().any(|r| r.ticket == ticket)
+    }
+
+    /// Keep a private, already paid recipe across one checked publication.
+    /// No Scene expectation, shape loan, actor or demand is transferred.
+    pub fn refresh_recipe(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        old: Ticket,
+        next: Ticket,
+        checked: crate::native_physics::UnchangedCook,
+    ) {
+        if old.tile == next.tile && old != next
+            && let Some(src) = cache.resident(next.tile)
+                .filter(|r| r.ticket == next)
+                .and_then(|r| r.payload.as_ref()?.physics.as_ref().ok()?.as_ref())
+            && let Some(r) = self.reusable.iter_mut().flatten().find(|r| r.ticket == old)
+            && cache.owns_temporary_cpu(&r.loan)
+            && r.cooked.accept_replacement(checked, src)
+        {
+            r.ticket = next;
+            tracing::debug!(target:"sop_native::residency", ?old, ?next, "collision refreshed");
+        }
+    }
+
     fn retain_recipe(&mut self, recipe: Reusable) {
         let end = self
             .reusable

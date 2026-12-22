@@ -3,6 +3,7 @@ mod physics;
 mod render_fallback;
 type WorkerFloors = arrayvec::ArrayVec<(Ticket, usize), CPU_WORLDS>;
 pub(crate) const UPGRADE_CPU_BYTES:usize=render_fallback::CPU_BYTES
+    +std::mem::size_of::<Option<physics::UnchangedCook>>()
     +std::mem::size_of::<WorkerFloors>()
     +std::mem::size_of::<[Option<PublishedOpening>;8]>()+std::mem::size_of::<usize>();
 use physics::Cooked;
@@ -75,6 +76,7 @@ fn required_cpu_packet<T>(cache:&Cache<T>,protected:impl Fn(Ticket)->bool)->bool
         &&(r.required()||r.cpu_required()||protected(r.ticket)))
 }
 struct Candidate {
+    checked: Option<physics::UnchangedCook>,
     water: Option<crate::native_water_jobs::Replacement>,
     tile: PreparedTile,
     cooked: Option<Cooked>,
@@ -336,6 +338,8 @@ impl Drop for State {
     }
 }
 struct Work {
+    #[cfg(feature = "rapier-physics")]
+    check_recipe: bool,
     water: Option<TemporaryCpu>,
     ground_work:sop_world::ground_work::Profile,
     neighbors:Vec<sop_world::native_wires::Coverage>,
@@ -345,7 +349,9 @@ struct Work {
     permit: TemporaryCpu,
     map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
-type PreparedUpgrade = (PreparedTile, Option<Cooked>, Option<crate::native_water_jobs::Replacement>);
+type PreparedUpgrade = (
+    PreparedTile, Option<Cooked>, Option<crate::native_water_jobs::Replacement>, Option<physics::UnchangedCook>,
+);
 pub(crate) struct Finished {
     key: Key,
     result: Result<PreparedUpgrade>,
@@ -393,7 +399,21 @@ impl Work {
             if self.key.world.upgrade().is_some_and(|w|w.render_roof_clutter!=self.key.roof_clutter){ensure!(tile.shell.as_ref().is_ok_and(|s|s.as_ref().is_some_and(|s|s.stats.unprepared_roof_parents==0)),"Source roof quality has another unprepared exact-parent owner; retaining previous page");}
             ensure!(tile.world.render_roof_clutter==self.key.roof_clutter,"roof visual descriptor lost before publication");
             ensure!(tile.world.render_spacing==self.key.spacing,"ground render descriptor lost before publication");
-            if self.key.world.upgrade().is_some_and(|w|w.render_spacing!=self.key.spacing||w.render_roof_clutter!=self.key.roof_clutter) && let Some(old)=self.key.physical.as_ref().and_then(Weak::upgrade){
+            // Only a live, uninstalled recipe is worth comparing. Do this
+            // while both owners are paid and the worker has their geometry.
+            #[cfg(feature = "rapier-physics")]
+            let checked = if self.check_recipe && !self.key.scene
+                && let Some(old) = self.key.physical.as_ref().and_then(Weak::upgrade)
+                && let Ok(Some(new)) = &tile.physics
+            {
+                let proof = crate::native_physics::CachedCook::check_replacement(&old, new);
+                tracing::debug!(target:"sop_native::residency", ticket=?self.key.replacement.old(),
+                    same=proof.is_some(), "collision replacement checked");
+                proof
+            } else { None };
+            #[cfg(not(feature = "rapier-physics"))]
+            let checked: Option<physics::UnchangedCook> = None;
+            if checked.is_none() && self.key.world.upgrade().is_some_and(|w|w.render_spacing!=self.key.spacing||w.render_roof_clutter!=self.key.roof_clutter) && let Some(old)=self.key.physical.as_ref().and_then(Weak::upgrade){
                 let new=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("existing physical source lost")?;
                 if let Some((reason, kind)) = old.geometry_difference(new) {
                     anyhow::bail!("render-only request changed exact authoritative Source geometry: {reason} {kind:?}");
@@ -425,7 +445,7 @@ impl Work {
             let water = self.water.map(|permit| {
                 crate::native_water_jobs::Replacement::prepare(&tile, permit, &self.cancel)
             }).transpose()?;
-            Ok((tile, cooked, water))
+            Ok((tile, cooked, water, checked))
         })();
         Finished {
             key: self.key,
@@ -996,6 +1016,10 @@ impl Streaming {
                     self.returned.replaced(&self.cache, old, payload, credit);
                 }
             } else { cache.publish(candidate.tile); }
+            #[cfg(feature = "rapier-physics")]
+            if let Some(checked) = candidate.checked {
+                physics.refresh_recipe(&self.cache, old, next, checked);
+            }
             for ticket in &mut self.constructor_tickets {
                 if *ticket == Some(old) { *ticket = Some(next); }
             }
@@ -1399,6 +1423,8 @@ impl Streaming {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let work = Work {
+            #[cfg(feature = "rapier-physics")]
+            check_recipe: !scene && key.physical.is_some() && physics.has_recipe(old),
             water: self.water.reserve_replacement(&self.cache, old),
             ground_work:physics.source_ground_work_profile(),
             neighbors:pins,
@@ -1508,7 +1534,7 @@ impl Streaming {
             return Ok(());
         }
         match done.result {
-            Ok((tile, cooked, water)) => {
+            Ok((tile, cooked, water, checked)) => {
                 let mut permit = done
                     .permit
                     .context("R1 successful upgrade lost its reservation")?;
@@ -1528,6 +1554,7 @@ impl Streaming {
                 let gpu_bytes = tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
                     + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()+tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes());
                 self.upgrades.pending.as_mut().unwrap().candidate = Some(Candidate {
+                    checked,
                     water,
                     tile,
                     cooked,

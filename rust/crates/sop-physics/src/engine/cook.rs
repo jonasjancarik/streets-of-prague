@@ -225,6 +225,54 @@ pub struct CookStats {
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl super::CachedCook {
+    /// Background check for visual replacements of a paid native street.
+    /// The digest alone does not cover neighbouring passages. Compare the
+    /// complete ordered Source layers including f64 bits, maps and coverage.
+    pub fn check_replacement(
+        old: &std::sync::Arc<Prepared>,
+        next: &std::sync::Arc<Prepared>,
+    ) -> Option<super::UnchangedCook> {
+        use sop_world::physics_source::Provenance;
+        if old.capture_profile() != sop_world::ground_work::Profile::NativeFullCityCache49
+            || old.capture_profile() != next.capture_profile()
+            || old.world().shelters.is_some() != next.world().shelters.is_some()
+            || [old, next].iter().any(|s| s.world().shelters.as_ref().is_some_and(|p| !p.panes().is_empty()))
+        {
+            // Breakable panes have separate geometry and runtime ownership.
+            return None;
+        }
+        next.check_world(next.index(), next.world(), next.tile(), next.source_digest()).ok()?;
+        super::shelters::invoice(next.world()).ok()?;
+        if next.retained_bytes() > CookLimits::for_source(next).source_bytes || !old.same_geometry(next) {
+            return None;
+        }
+        // The only non-layer input for a mapped fence is its section count
+        // check. Recheck it against the new World just as a cold cook does.
+        for layer in next.layers().iter().filter(|l| l.role() == Role::Solid && l.provenance() == Provenance::MappedFence) {
+            let fences = next.world().fence_sections.get()?;
+            if fences.sections().iter().map(|s| s.collision_faces()).sum::<usize>() != layer.triangles().len() {
+                return None;
+            }
+        }
+        Some(super::UnchangedCook {
+            old: std::sync::Arc::downgrade(old),
+            next: std::sync::Arc::downgrade(next),
+        })
+    }
+
+    /// Consume the proof only for the old receipt and the newly published
+    /// owner it checked. Normal ticket, install and contact checks still run.
+    pub fn accept_replacement(&mut self, checked: super::UnchangedCook, next: &std::sync::Arc<Prepared>) -> bool {
+        if !self.source.ptr_eq(&checked.old) || checked.next.as_ptr() != std::sync::Arc::as_ptr(next)
+            || !self.panes.is_empty() || self.tile != next.tile() || self.digest != next.source_digest()
+        {
+            return false;
+        }
+        self.stats.source_owned_bytes = next.retained_bytes();
+        self.source = checked.next;
+        true
+    }
+
     pub fn matches(&self, source: &std::sync::Arc<Prepared>) -> bool {
         std::ptr::eq(self.source.as_ptr(), std::sync::Arc::as_ptr(source))
     }

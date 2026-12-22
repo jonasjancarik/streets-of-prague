@@ -135,8 +135,16 @@ pub struct Cooked {
     shape_bytes: usize,
     stats: CookStats,
 }
-/// Uninstalled immutable shapes. A retained recipe must neither keep an
-/// evicted World alive nor be usable with a replacement's source.
+/// A worker checked every cook input for these two exact allocations.
+/// No World or actor is retained. The receipt is consumed on publication.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct UnchangedCook {
+    old: std::sync::Weak<sop_world::physics_source::Prepared>,
+    next: std::sync::Weak<sop_world::physics_source::Prepared>,
+}
+
+/// Uninstalled immutable shapes. Restore requires the exact source owner.
+/// A different owner needs its own worker proof even on the same tile.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct CachedCook {
     source: std::sync::Weak<sop_world::physics_source::Prepared>,
