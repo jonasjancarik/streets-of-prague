@@ -12983,6 +12983,18 @@ impl ApplicationHandler<Event> for App {
         tracing::info!("suspended: surface released");
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
+        // A worker result or control message can occupy the interval
+        // between two redraw samples without appearing in either one.
+        let _event = native_cpu_phase(match &event {
+            Event::Command(..) => "event_control",
+            Event::PhysicsCook(..) => "event_cook",
+            Event::PhysicsUpgrade(..) => "event_upgrade",
+            Event::StreamPhysicsTile(..) | Event::StreamTile(..) => "event_street",
+            Event::CloseFacade(..) | Event::StreamFootShade(..) => "event_facade",
+            Event::ParkingPlacement(..) | Event::ParkingReady(..) => "event_parking",
+            Event::NavigationMetadata(..) => "event_navigation",
+            _ => "event_other",
+        });
         self.latch_scripted_product_error();
         self.recover_observed_device_loss();
         let Some(event)=self.defer_auto_map(event)else{return;};
@@ -14827,6 +14839,7 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
                 if self.counter.elapsed() >= Duration::from_secs(1) {
+                    let _title = native_cpu_phase("frame_counters");
                     let fps = self.counter_frames as f64 / self.counter.elapsed().as_secs_f64();
                     window.set_title(&format!(
                         "Streets of Prague | {} | {:.0} km/h | {:.0} fps | {} triangles",
@@ -14912,6 +14925,7 @@ impl ApplicationHandler<Event> for App {
         self.release_look();
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let _wait = native_cpu_phase("event_poll");
         #[cfg(windows)]
         self.uia_settings(event_loop);
         self.statistics.retry_pending(&self.runtime);

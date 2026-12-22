@@ -68,7 +68,24 @@ impl<T: Send + 'static> Batch<T> {
             worker
         });
         *task = Some(runtime.spawn_blocking(move || {
-            drop(self);
+            // Keep the normal drop order and all credit through the last
+            // use. A long release can also delay a different thread.
+            if crate::native_cpu_spans_enabled() {
+                let _all = crate::native_cpu_phase("release_worker");
+                let mut batch = self;
+                for item in batch.items.drain(..) {
+                    let image = crate::native_cpu_phase("release_worker_images");
+                    drop(item.page);
+                    drop(image);
+                    let recipe = crate::native_cpu_phase("release_worker_recipe");
+                    drop(item._recipe);
+                    drop(recipe);
+                    let _tile = crate::native_cpu_phase("release_worker_tile");
+                    drop(item._payload);
+                }
+            } else {
+                drop(self);
+            }
             drop(worker);
         }));
     }
