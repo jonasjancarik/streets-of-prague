@@ -201,8 +201,8 @@ def face(m):
         m.moulding("BlackGloss", L, blade, .017, .020, -.042, False, True)
     # Short upright fins in four rows, each set half a step from the one above.
     for row, (low, high, y) in enumerate(((.658, .690, .350), (.710, .750, .400), (.770, .810, .440), (.830, .862, .466))):
-        for v in np.arange(.030 + .030 * (row % 2), y, .060):
-            m.moulding("DarkChrome", L, L.find([("y", v, z, 1) for z in (low, high)]), .010, .006, -.030)
+        for v in np.arange(.040 + .040 * (row % 2), y, .080):
+            m.moulding("DarkChrome", L, L.find([("y", v, z, 1) for z in (low, high)]), .011, .008, -.032, False, True)
     # The intake below, and a satin skid plate under it.
     m.edge("Trim", L, MOUTH, .050, False, -.006)
     m.panel("LampHousing", L, trim(L, MOUTH, .004), lift=-.050, every=3)
