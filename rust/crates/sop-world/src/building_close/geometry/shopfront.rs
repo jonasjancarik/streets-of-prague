@@ -558,7 +558,8 @@ fn name_board(b: &mut Build, n: &Name, x: f64, ceiling: f64, until: u32) {
     for side in [1., -1.] {
         // Along the lettering and up it, as seen by somebody facing this side.
         let place = |a: f64, h: f64, u: f64, v: f64| {
-            let (y, z) = if upright { (cy + a, cz + side * h) } else { (cy + h, cz + side * a) };
+            // Upright lettering reads upwards, so its top is on the left.
+            let (y, z) = if upright { (cy + a, cz - side * h) } else { (cy + h, cz + side * a) };
             let mut p = P::new(x + side * 0.0235, y, z);
             p.uv = Some([u, v]);
             p
