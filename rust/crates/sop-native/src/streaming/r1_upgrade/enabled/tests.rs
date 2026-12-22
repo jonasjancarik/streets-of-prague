@@ -101,7 +101,8 @@ fn joined_tile(
 fn native_six_tile_tram_support_preserves_joined_capture_and_real_pressure() {
     use crate::native_physics as r2;
     use sop_world::models::furniture_bins::PreparedBins;
-    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let files=Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
@@ -163,7 +164,8 @@ fn native_six_tile_tram_support_preserves_joined_capture_and_real_pressure() {
 #[test]
 fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     use sop_world::tile_job::physics_budget::WorkerBudget;
-    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let files=Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
@@ -247,7 +249,8 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
 #[test]
 fn selected_old_render_descriptor_does_not_block_its_actual_paid_capture_recipe(){
     use sop_world::tile_job::physics_budget::WorkerBudget;
-    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let files=Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
@@ -313,7 +316,8 @@ pub(super) fn ready<F: Future>(f: F) -> F::Output {
 fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale_drop() {
     for &capture in if cfg!(feature="rapier-physics"){&[false,true][..]}else{&[false][..]} {
     let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        Files(std::env::var_os("SOP_TEST_UJEZD_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let id = TileId(2, 2);
