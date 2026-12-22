@@ -19,7 +19,7 @@ import shop_kit  # noqa: E402
 root = Path(__file__).resolve().parents[2]
 a = argparse.ArgumentParser()
 a.add_argument("out"), a.add_argument("views", nargs="*"), a.add_argument("--state", action="append"), a.add_argument("--hour", type=float)
-a.add_argument("--room", default="a"), a.add_argument("--w", type=float, default=3.4), a.add_argument("--closed", action="store_true"), a.add_argument("--gaps", action="store_true", help="show the background in magenta"), a.add_argument("--shade", action="store_true")
+a.add_argument("--room", default="a"), a.add_argument("--shop", default="noodles", choices=("noodles", "books", "pharmacy")), a.add_argument("--w", type=float, default=3.4), a.add_argument("--closed", action="store_true"), a.add_argument("--gaps", action="store_true", help="show the background in magenta"), a.add_argument("--shade", action="store_true")
 a.add_argument("--turn", type=float, default=0, help="degrees the street is turned against the sun")
 o = a.parse_args()
 VIEWS = {"near": ((1.05, 1.62, 1.75), (1.95, 1.42, -.1), 62), "mid": ((-1.4, 1.65, 4.8), (1.75, 1.95, 0), 56), "far": ((-7.5, 1.7, 13.0), (1.7, 2.9, 0), 40), "door": ((.95, 1.45, 1.15), (.62, 1.15, -.1), 52),
@@ -88,10 +88,13 @@ def put(pts, ids, inside, colour, aos, uvs=None, nors=None, out=None, kind=13):
             continue
         n /= np.linalg.norm(n)
         for j in t:
-            corner(solid if out is None else out, pts[j], nors[j] if nors else n, (*uvs[j], aos[j] if ids == 2019 else -1) if uvs else colour[j] if out is ware else colour, ids, 1 if ids == 2019 else aos[j], kind, inside)
+            corner(solid if out is None else out, pts[j], nors[j] if nors else n, (*uvs[j], aos[j] if ids in (2019, 2021, 2022) else -1) if uvs else colour[j] if out is ware else colour, ids, 1 if ids in (2019, 2021, 2022) else aos[j], kind, inside)
 
 
-ROOMS = {"a": 12, "b": 13, "c": 14}
+ROOMS = {"a": 12, "b": 13, "c": 14, "books": 19, "pharmacy": 23}
+PAINT = {"noodles": 0x1d3a2c, "books": 0x4a1a1c, "pharmacy": 0x7f8f7e}[o.shop]
+SIGN = {"noodles": "ASIJSKÉ BISTRO NEFRIT", "books": "Knihy U Kalamáře", "pharmacy": "LÉKÁRNA NA KOPCI"}[o.shop]
+NOTES = {"hours": "hours-pub", "job": "Nabídka práce"} if o.shop == "noodles" else {"hours": "hours-shop", "poster": {"books": "poster-divadlo", "pharmacy": "poster-lekarna"}[o.shop]}
 def part(name_):
     for (m, id_, colour, inside), c in parts[name_]:
         pts, aos, uvs, nors = [q[0] for q in c], [q[1] for q in c], [q[2] for q in c], [q[3] for q in c]
@@ -102,28 +105,60 @@ def part(name_):
         if id_ == 1:
             span = np.ptp([p[1] for p in pts]), max(np.ptp([p[0] for p in pts]), np.ptp([p[2] for p in pts]))
             id_ = 20 if span[0] > span[1] else 1
-        if id_ == 19:
-            put(pts, 2019, True, None, aos, uvs, nors)
+        if id_ in (19, 21, 22):
+            put(pts, 2000 + id_, True, None, aos, uvs, nors)
         elif uvs[0]:
-            r = art["ASIJSKÉ BISTRO NEFRIT" if m == "sign" else {"hours": "hours-pub", "poster": "Polední menu", "job": "Nabídka práce"}.get(name_[6:], name_[6:])]
+            r = art[SIGN if m == "sign" else NOTES.get(name_[6:], name_[6:])]
             put(pts, 2000 + id_, bool(inside), None, aos, [((r[0] + 1 + u * (r[2] - 2)) / 2048, (r[1] + 1 + (1 - v) * (r[3] - 2)) / 5568) for u, v in uvs])
         else:
             put(pts, 2000 + id_, bool(inside), lin({"plaster": 0xc4ab7c, "stone": 0x8b8984}.get(m, colour if colour >= 0 else 0x808080)), aos, None, nors if nors[0] else None)
 
 
+if o.shop != "noodles":
+    for i, m in enumerate(mats):
+        cloth = {"cloth": 0x5a2022, "cloth2": 0x5a2022, "hem": 0x5a2022, "cloth-under": 0x5a2022, "cloth2-under": 0x5a2022, "paint": PAINT}
+        if m[0] in cloth:
+            mats[i] = (*m[:2], cloth[m[0]], m[3])
+    parts = {n: [((c[0], c[1], next(x[2] for x in mats if x[0] == c[0]), c[3]), f) for c, f in v] for n, v in parts.items()}
 for n in ("opening", "joinery2" if o.w > 4 else "joinery", "door", "step", "display", "awning-wide" if o.w > 4 else "awning-narrow" if o.w < 2.8 else "awning", "sign", "neon", "beads", "shutter", *(k for k in parts if k.startswith("print:"))):
+    if n[:6] == "print:" and (n[6:] == "poster") == (o.shop == "noodles") or o.shop != "noodles" and n in ("neon", "beads", "print:wifi", "print:job") or o.shop == "pharmacy" and n.startswith("awning"):
+        continue
     part(n)
 k = shop_kit.Kit()
 shop_kit.stallriser(k, size)
 for pts, m, _, _ in k.faces:
-    c = {"tile0": 0x123f33, "tile1": 0x174a3a, "tile2": 0x0f3a30, "tile3": 0x1c5241, "tile-odd": 0x34644a, "grout": 0x8b877b, "paint": 0x1d3a2c, "stone": 0x8b8984}[m]
+    if o.shop != "noodles" and m not in ("paint", "stone"):
+        continue
+    c = {"tile0": 0x123f33, "tile1": 0x174a3a, "tile2": 0x0f3a30, "tile3": 0x1c5241, "tile-odd": 0x34644a, "grout": 0x8b877b, "paint": PAINT, "stone": 0x8b8984}[m]
     put(pts, 2000 + (2 if m.startswith("tile") else {"grout": 3, "paint": 20, "stone": 3}[m]), False, lin(c), [1 if m != "grout" else .5] * len(pts))
-part("goods:noodles")
-for (m, *_), c in parts["goods-glass:noodles"]:
+def panels(l, b, r, t, z):
+    """The timber base, as shop_front.rs has it."""
+    quad = lambda x0, y0, x1, y1, z: [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+    tile = lambda q, id_, ao: put(q, 2000 + id_, False, lin(PAINT), [ao] * 4)
+    foot, head, stile = b + .075, t - .055, .060
+    tile(quad(l, b, r, foot, z), 1, .9), tile(quad(l, head, r, t, z), 1, .8)
+    count = max(1, round((r - l) / .62)); step = (r - l - stile) / count
+    for i in range(count + 1):
+        tile(quad(l + i * step, foot, l + i * step + stile, head, z), 20, .9)
+    for i in range(count):
+        x = l + i * step + stile
+        rings = [quad(x + d, foot + d, x + step - stile - d, head - d, z + e) for d, e in ((0, 0), (.012, -.016), (.030, -.016), (.055, -.004))]
+        for k in range(3):
+            for s_ in range(4):
+                e = (s_ + 1) % 4
+                tile([rings[k][s_], rings[k][e], rings[k + 1][e], rings[k + 1][s_]], 20 if s_ % 2 else 1, (.6, .65, .85)[k])
+        tile(rings[3], 1, .95)
+
+
+if o.shop != "noodles":
+    panels(1.05, .115, size.W, size.S - .050, -.143)
+WARE = {"noodles": "noodles", "books": "books-wide" if o.w > 3.1 else "books-new", "pharmacy": "pharmacy-remedies"}[o.shop]
+part("goods:" + WARE)
+for (m, *_), c in parts["goods-glass:" + WARE]:
     put([q[0] for q in c], 2040, True, [q[3] for q in c], [q[1] for q in c], None, None, ware, 9)
 room = [(0.02, size.F - .05, shop_kit.Z_ROOM), (size.W - .02, size.F - .05, shop_kit.Z_ROOM), (size.W - .02, size.T - .04, shop_kit.Z_ROOM), (.02, size.T - .04, shop_kit.Z_ROOM)]
 back = []
-put(room, 1000 + ROOMS[o.room] + 2000, False, None, [1] * 4, [(p[0] + 2.625 - 2.325, p[1]) for p in room], None, back, 9)
+put(room, 1000 + ROOMS[o.room if o.shop == "noodles" else o.shop] + 2000, False, None, [1] * 4, [(p[0] + 2.625 - 2.325, p[1]) for p in room], None, back, 9)
 clear = back + ware + clear
 W, T = size.W, size.T
 E = .172      # the plinth stops at the granite feet of the surround, as round_wall has it
@@ -187,7 +222,7 @@ def texture(layers, fmt="rgba8unorm-srgb", mips=True):
 
 
 grid = np.asarray(Image.open(root / "rust/assets/shop-layers-v1.webp").convert("RGBA"))
-grid = [grid[i // 4 * 1024:i // 4 * 1024 + 1024, i % 4 * 1024:i % 4 * 1024 + 1024] for i in range(20)]
+grid = [grid[i // 4 * 1024:i // 4 * 1024 + 1024, i % 4 * 1024:i % 4 * 1024 + 1024] for i in range(len(grid) // 256)]
 sheet = np.zeros((5568, 2048, 4), "u1")
 sheet[:4608] = np.asarray(Image.open(root / "rust/assets/shop-art-v1.webp").convert("RGBA"))
 pic = lambda p: np.asarray(Image.open(p).convert("RGBA"))
@@ -284,7 +319,7 @@ for state in o.state or [str(root / "docs/evidence/night/shops/a2/milady-13h-eye
         raw = np.frombuffer(device.queue.read_texture({"texture": flat}, {"bytes_per_row": W_ * 8}, (W_, H_, 1)), "<f2").reshape(H_, W_, 4)[..., :3].astype("f4")
         x = np.nan_to_num(raw) * s["exposure"]
         x = np.clip((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0, 1)
-        path = out / f"game-{view}-{hour:g}h{'-closed' if o.closed else ''}{'-shade' if o.shade else ''}{'-gaps' if o.gaps else ''}.png"
+        path = out / f"{"game" if o.shop == "noodles" else o.shop}-{view}-{hour:g}h{'-closed' if o.closed else ''}{'-shade' if o.shade else ''}{'-gaps' if o.gaps else ''}.png"
         Image.fromarray((255 * np.where(x <= .0031308, x * 12.92, 1.055 * x ** (1 / 2.4) - .055)).astype("u1")).save(path)
         # One such pixel is enough: the glow spreads it over the whole frame.
         bad = ~np.isfinite(raw) | (np.abs(raw) > 1000)

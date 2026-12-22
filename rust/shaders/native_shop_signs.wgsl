@@ -40,8 +40,9 @@
  let sun=light.radiance.rgb*source_sun_visibility(input.world,nw)*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud));
  let direct=vec3(clamp(dot(nv,direction),0.,1.))*sun*(wall*vec3(.3183098861837907));
  // Acrylic, and paper seen through the pane, mirror the street; glazed tiles a little less.
+ let night=source_lamp_light(input.world,nw,true);
  var gloss=Gloss(1.,vec3(0.));
- if(art){gloss=facade_gloss(input,f,wall,normalize(mix(n,nw,.4)),0.,select(.14,.30,tile>.5),sun,input.detail.y*(input.sky*.7+.3));}
- let indirect=(hemi*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);let rgba=max(vec4((direct+indirect+wall*source_lamp_light(input.world,nw,true))*gloss.diffuse+gloss.light+signage,1.),vec4(0.));
+ if(art){gloss=facade_gloss(input,f,wall,normalize(mix(n,nw,.4)),0.,select(.14,.30,tile>.5),sun,night,input.detail.y*(input.sky*.7+.3));}
+ let indirect=(hemi*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);let rgba=max(vec4((direct+indirect+wall*night)*gloss.diffuse+gloss.light+signage,1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }

@@ -102,7 +102,7 @@ mod fronts;
 pub use fronts::GPU_BYTES as FRONT_BYTES;
 pub(crate) mod layers;
 pub use layers::GPU_BYTES as LAYER_BYTES;
-mod glass;
+pub(crate) mod glass;
 pub(crate) struct ReadyNativeDisplay {
     fronts:wgpu::Texture,
     pub(crate) vinyl:wgpu::Texture,

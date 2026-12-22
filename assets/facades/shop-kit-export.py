@@ -3,7 +3,7 @@
   blender -b -P assets/facades/shop-kit-export.py [-- GOODS.glb#GROUP ...]
 
 The window goods come from public/shop-goods, one group at a time: bistro.glb#bistro-noodles
-becomes the parts goods:noodles and goods-glass:noodles.
+becomes the parts goods:noodles and goods-glass:noodles, books.glb#books-wide goods:books-wide.
 
 Every corner is a straight sum of the shopfront's measures (width, height, sill ...), so the
 game can set a part to any size without stretching its sections. Shade in the corners is
@@ -175,18 +175,23 @@ def goods(path, group):
 
 for given in sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else ():
     path, group = given.rsplit("#", 1)
-    called = group.split("-", 1)[1]
+    family = group.split("-", 1)[0]
+    bistro = family == "bistro"
+    called = group.split("-", 1)[1] if bistro else group
+    # The bistro's bowls begin by the door; the others stand in the middle of their window.
+    aside = 0.16 if bistro else 0.51
     for kind, faces in zip(("goods", "goods-glass"), goods(path, group)):
         blob = kind + ":" + called
         blob = struct.pack("<B", len(blob)) + blob.encode() + struct.pack("<I", len(faces))
-        if kind not in mats:
-            mats.append(kind)
-            LOOK[kind] = (19 if kind == "goods" else 40, None, 1)
+        mat = kind if bistro or kind == "goods-glass" else f"goods-{family}"
+        if mat not in mats:
+            mats.append(mat)
+            LOOK[mat] = ({"goods": 19, "goods-books": 21, "goods-pharmacy": 22, "goods-glass": 40}[mat], None, 1)
         for corners in faces:
-            blob += struct.pack("<BBB", mats.index(kind), 3, 3)
+            blob += struct.pack("<BBB", mats.index(mat), 3, 3)
             for (x, y, z), n, (u, v), c in corners:
                 # In the middle of the display, on its board.
-                blob += struct.pack("<21f", x + 0.16, 0.5, 0, 0, 0, 0, 0, y + 0.057, 0, 0, 1, 0, 0, 0, z - 0.765, 0, 0, 0, 0, 0, 0)
+                blob += struct.pack("<21f", x + aside, 0.5, 0, 0, 0, 0, 0, y + 0.057, 0, 0, 1, 0, 0, 0, z - 0.765, 0, 0, 0, 0, 0, 0)
                 level = c[3] if kind == "goods-glass" else sum(c[:3]) / 3
                 blob += struct.pack("<B2f3f", min(255, round(255 * level)), u, 1 - v, *(c[:3] if kind == "goods-glass" else n))
         blobs.append(blob)

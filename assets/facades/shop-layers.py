@@ -84,13 +84,23 @@ def crackle(cells=34, seed=5):
 mark = lambda n: scan(n, "Opacity", "L")
 grey3 = lambda a: np.dstack([srgb(a)] * 3)
 L += [np.dstack([grey3(mark("Fingerprints007")), mark("SurfaceImperfections011")]), np.dstack([grey3(crackle()), mark("SurfaceImperfections014")])]
-base = Image.open(goods / "bistro.webp").convert("RGB").resize((S, S), Image.LANCZOS)
-orm = np.asarray(Image.open(goods / "bistro-orm.webp").convert("RGB").resize((S, S), Image.LANCZOS)).astype("f4") / 255
-nor = np.asarray(Image.open(goods / "bistro-normal.webp").convert("RGB").resize((S, S), Image.LANCZOS)).astype("f4") / 255
-L += [np.dstack([np.asarray(base).astype("f4") / 255, orm[..., 1]]), slope(nor, orm[..., 2])]
+
+
+def ware(family):
+    base, orm, nor = (np.asarray(Image.open(goods / f"{family}{q}.webp").convert("RGB").resize((S, S), Image.LANCZOS)).astype("f4") / 255 for q in ("", "-orm", "-normal"))
+    return [np.dstack([base, orm[..., 1]]), slope(nor, orm[..., 2])]
+
+
+L += ware("bistro")
 for who in ("a", "b", "c", "empty", "shell"):
     L.append(np.asarray(Image.open(rooms / f"room-{who}.png").convert("RGBA")).astype("f4") / 255)
-grid = np.zeros((SIDE * 5, SIDE * 4, 4), "u1")
+# Then four for each other trade: its goods, its room, and that room with nobody in it.
+for family in ("books", "pharmacy"):
+    L += ware(family)
+    for q in ("", "-shell"):
+        L.append(np.asarray(Image.open(root / f"assets/shop-goods/rooms/room-{family}{q}.webp").convert("RGBA")).astype("f4") / 255)
+assert all(a.shape == (S, S, 4) for a in L)
+grid = np.zeros((SIDE * -(-len(L) // 4), SIDE * 4, 4), "u1")
 for i, a in enumerate(L):
     grid[i // 4 * S:i // 4 * S + S, i % 4 * S:i % 4 * S + S] = (np.clip(a, 0, 1) * 255 + 0.5).astype("u1")
 print(len(L), "layers")

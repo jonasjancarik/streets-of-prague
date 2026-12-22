@@ -4,7 +4,7 @@
 use std::io::Cursor;
 
 const SIDE: u32 = 1024;
-const LAYERS: u32 = 17;
+const LAYERS: u32 = 25;
 /// As many as leave whole blocks.
 const LEVELS: u32 = 9;
 const ACROSS: usize = 4;
@@ -46,7 +46,7 @@ pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
             pixels.extend_from_slice(&sheet.as_raw()[at..at + side * 4]);
         }
         // The layers with relief have half of it in green and other things beside it.
-        let weight = if matches!(layer, 1 | 3 | 5 | 7 | 11) { [0.35, 1., 0.35] } else { [1.; 3] };
+        let weight = if matches!(layer, 1 | 3 | 5 | 7 | 11 | 18 | 22) { [0.35, 1., 0.35] } else { [1.; 3] };
         for level in 0..LEVELS {
             let size = SIDE >> level;
             if level > 0 {
@@ -100,5 +100,5 @@ fn layers_decode_and_keep_their_budget() {
     let rows = LAYERS.div_ceil(ACROSS as u32);
     assert_eq!((sheet.width(), sheet.height()), (SIDE * ACROSS as u32, SIDE * rows));
     let half: u64 = (1..LEVELS).map(|i| u64::from(SIDE >> i).pow(2) * 4 * u64::from(LAYERS)).sum();
-    assert!(half <= GPU_BYTES && GPU_BYTES < 24 * 1024 * 1024);
+    assert!(half <= GPU_BYTES && GPU_BYTES < 36 * 1024 * 1024);
 }

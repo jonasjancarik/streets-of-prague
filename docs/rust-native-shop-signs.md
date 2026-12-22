@@ -9,6 +9,12 @@ Vietnamese name (`assets/facades/shop-cuisine.mjs` picks them) and to invented A
 Five colour schemes and three sets of guests are dealt out by the shop's key, and neighbours
 never get the same guests.
 
+Bookshops and pharmacies on the map get the same kind of front with their own goods, room and
+notice (`shop_front::Trade`): a panelled timber base in dark red or oak for books, in grey-green
+or cream for the pharmacy, which has no awning. Each trade adds four layers, 11.2 MB. Check them
+with `shop-preview.py OUT --shop books`, and new shaders with `scripts/rust-fxc-check.mjs`, since
+Direct3D's compiler refuses some that naga accepts.
+
 | Step | File | Makes |
 | --- | --- | --- |
 | Shape | `assets/facades/shop_kit.py`, `shop_life.py` | the parts, by width, height and step |
@@ -28,10 +34,10 @@ buffers; the room is one flat rectangle, and the shader follows the line of sigh
 baked picture and its depth. The first pass leaves a plain warm wall there, which is what
 mirrors see. After closing time the lamps and neon go off and the room without people shows.
 
-The surfaces, goods and rooms are 17 layers of one texture array, which took over the binding of
+The surfaces, goods and rooms are 25 layers of one texture array, which took over the binding of
 the old stock drawings, so no family binds more pictures than before. They are packed as BC3 at
 1024 pixels when they load (`block_textures.rs`), or kept plain at 512 where the card has no
-block compression: 23.8 MB at most (`native_display::LAYER_BYTES`).
+block compression: 35.0 MB at most (`native_display::LAYER_BYTES`).
 
 ## Whole shopfronts and the shop art sheet, 21 December 2026
 

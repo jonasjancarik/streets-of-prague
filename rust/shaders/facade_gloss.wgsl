@@ -11,7 +11,7 @@ fn gloss_env(input:Output,f:vec4<f32>,ray:vec3<f32>,rough:f32)->vec3<f32>{
  return (sky+low)*input.sky+street.rgb*street.a*(1.-smoothstep(.42,.77,ray.y))*smoothstep(-.35,.05,ray.y)*(1.-light.control.w*.8);
 }
 struct Gloss {diffuse:f32,light:vec3<f32>};
-fn facade_gloss(input:Output,f:vec4<f32>,albedo:vec3<f32>,n:vec3<f32>,metal:f32,rough:f32,sun:vec3<f32>,occlusion:f32)->Gloss{
+fn facade_gloss(input:Output,f:vec4<f32>,albedo:vec3<f32>,n:vec3<f32>,metal:f32,rough:f32,sun:vec3<f32>,lamps:vec3<f32>,occlusion:f32)->Gloss{
  let view=normalize(camera.eye.xyz-input.world);let nv=max(dot(n,view),.02);
  let base=mix(vec3(.045),albedo,metal);
  let fresnel=base+(max(vec3(1.-rough),base)-base)*pow(1.-nv,5.);
@@ -25,6 +25,6 @@ fn facade_gloss(input:Output,f:vec4<f32>,albedo:vec3<f32>,n:vec3<f32>,metal:f32,
  let k=a*.5;let g=.25/((nl*(1.-k)+k)*(nv*(1.-k)+k));
  shine+=sun*nl*min(d*g,24.)*(base+(vec3(1.)-base)*pow(1.-max(dot(half,view),0.),5.))*occlusion;
  // Street lamps have no single direction here, so they only lend a broad sheen.
- shine+=source_lamp_light(input.world,n,true)*fresnel*(1.-rough)*.8;
+ shine+=lamps*fresnel*(1.-rough)*.8;
  return Gloss((1.-metal)*(1.-max(fresnel.r,max(fresnel.g,fresnel.b))*.5),shine);
 }

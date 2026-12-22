@@ -93,6 +93,8 @@ pub fn native_device_flags(debug_shaders: bool) -> wgpu::InstanceFlags {
 }
 #[cfg(test)]
 mod test_device;
+#[cfg(test)]
+mod fxc_check;
 pub mod source_mirror;
 pub mod source_river_mirror;
 pub mod source_streaks;
