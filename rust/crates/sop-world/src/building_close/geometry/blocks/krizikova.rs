@@ -5,6 +5,17 @@
 use super::*;
 
 const BODY: f64 = 0.045;
+/// Where the piers begin, above the cellar windows.
+const FOOT: f64 = 1.0;
+/// The ground floor was cast in the grey of the walls: turns its stucco into their coat.
+fn grey(out: &mut Faces, from: usize) {
+    for f in out.0[from..].iter_mut().filter(|f| f.kind == STUCCO) {
+        f.kind = PLASTER;
+        for p in &mut f.points {
+            *p = plaster(*p, Finish::Smooth, 0., 0.93);
+        }
+    }
+}
 
 pub fn cell(c: &Cell, out: &mut Faces) {
     let [l, b, r, t] = c.o;
@@ -12,6 +23,7 @@ pub fn cell(c: &Cell, out: &mut Faces) {
     out.reveal(&[[l, b], [r, b], [r, t], [l, t]], 0.005, -0.15);
     // The scraped coat stops at a smooth border round the window.
     out.architrave(&[[0., 0.005], [0.075, 0.005], [0.08, 0.001]], c.o, b - 0.01, STUCCO);
+    let ledge = out.0.len();
     let (x0, x1) = ((l - 0.46).max(0.), (r + 0.46).min(c.bay));
     out.moulding(
         &[[b - 0.15, 0.002], [b - 0.14, 0.026], [b - 0.075, 0.03], [b - 0.065, 0.075], [b - 0.05, 0.092], [b - 0.012, 0.092], [b + 0.004, 0.012]],
@@ -20,6 +32,7 @@ pub fn cell(c: &Cell, out: &mut Faces) {
         x0 > 0. && x1 < c.bay,
         STUCCO,
     );
+    grey(out, ledge);
     out.flashing(b - 0.010, 0.104, l - 0.05, r + 0.05);
     c.under(out, Finish::Rough, [l - 0.05, r + 0.05, b - 0.15, 0.8], 0.8, 0.86);
     // Rain that finds the ends of the sheet runs far down the grey coat.
@@ -71,11 +84,11 @@ fn pier(out: &mut Faces, [a, d]: V, [low, high]: V) {
         return;
     }
     let half = (wide * 0.5 - 0.10).min(0.36);
-    let radius = (half * 0.92).min(tall * 0.17);
+    let radius = (half * 0.95).min(tall * 0.20);
     let y = low + tall * 0.5;
     out.rosette(
         [mid, y],
-        &[[radius, BODY], [radius - 0.012, BODY + 0.034], [radius - 0.05, BODY + 0.038], [radius - 0.062, BODY + 0.026], [0., BODY + 0.028]],
+        &[[radius, BODY], [radius - 0.012, BODY + 0.056], [radius - 0.05, BODY + 0.062], [radius - 0.066, BODY + 0.040], [0., BODY + 0.043]],
         28,
         1.,
         STUCCO,
@@ -89,11 +102,12 @@ fn pier(out: &mut Faces, [a, d]: V, [low, high]: V) {
         if s < 0. {
             o.reverse();
         }
-        plaque(out, &o, BODY, BODY + 0.024);
+        plaque(out, &o, BODY, BODY + 0.043);
     }
 }
 pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces) {
     let (w, y) = (f.width, f.ground);
+    let from = out.0.len();
     // The frieze between shops and flats: a plain band under a heavy ledge.
     out.moulding(
         &[
@@ -106,7 +120,7 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
         STUCCO,
     );
     // Piers reach across the joints of the bays.
-    let (low, high) = (0.60, y - 0.56);
+    let (low, high) = (FOOT, y - 0.56);
     let mut spans = Vec::<V>::new();
     for j in 0..f.bays {
         for [a, c] in ground::between(f, module, j, [low, high], |door| if door { [0.10, 0., 0.] } else { [0.07, 0.10, 0.] }) {
@@ -117,7 +131,7 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
         }
     }
     for [a, c] in spans {
-        let n = ((c - a) / 1.15).round().max(1.);
+        let n = ((c - a) / 1.45).round().max(1.);
         let step = (c - a) / n;
         if step < 0.20 {
             continue;
@@ -134,11 +148,11 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
             continue;
         }
         let Some(o) = ground::largest(layer, f.bay, f.ground) else { continue };
-        if o[3] - o[1] < 0.75 || o[1] < 1.0 {
+        if o[3] - o[1] < 0.75 || o[1] < FOOT + 0.45 {
             continue;
         }
         let x = j as f64 * f.bay;
-        let (mid, b, t) = (x + (o[0] + o[2]) * 0.5, 0.68, o[1] - 0.16);
+        let (mid, b, t) = (x + (o[0] + o[2]) * 0.5, FOOT + 0.03, o[1] - 0.14);
         plaque(out, &[[mid - 0.13, b], [mid + 0.13, b], [mid + 0.20, t], [mid - 0.20, t]], 0.002, 0.05);
         for s in [-1., 1.] {
             let edge = (o[2] - o[0]) * 0.5 - 0.02;
@@ -151,6 +165,7 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
             }
         }
     }
+    grey(out, from);
     for [a, b, top] in f.tops.iter().copied() {
         let y = |d: f64| top - d;
         // Thin ledges stepping out under the eave.
@@ -165,5 +180,5 @@ pub fn front(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Faces
             STUCCO,
         );
     }
-    ground::plinth(f, module, out, 0.56, 0.06, PLASTER);
+    ground::plinth(f, module, out, 0.97, 0.06, PLASTER);
 }

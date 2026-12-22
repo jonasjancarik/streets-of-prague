@@ -351,6 +351,10 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
     out.0
 }
 impl Set {
+    /// How far the ground floor stands out beside its doors.
+    pub fn proud(self) -> f64 {
+        if self == Set::Krizikova44 { 0.088 } else { 0.03 }
+    }
     fn index(self) -> u8 {
         match self {
             Set::Borivojova78 => 0,
@@ -732,7 +736,7 @@ fn draw_sets() {
         let f = Front::new(&wall, w, bay, bays, ground, storey, seed);
         let mut faces = front(set, &f, &module);
         relief::tag(&mut faces, 0);
-        faces.extend(fixtures(&f, &module));
+        faces.extend(fixtures(&f, &module, set.proud()));
         let aux = super::kit::wall(&wall, w, bay, bays, ground, storey, style, seed, &module).unwrap();
         faces.extend(damp(set, style, &f, &module, aux.pipe));
         faces.extend(aux.faces);

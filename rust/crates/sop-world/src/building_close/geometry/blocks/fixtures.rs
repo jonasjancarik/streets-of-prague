@@ -5,7 +5,8 @@ use super::*;
 
 const METAL: i32 = 15;
 
-pub fn fixtures(f: &Front, module: &impl Fn(usize, usize) -> usize) -> Vec<Face> {
+/// `proud` is how far the dressed wall stands before the measured one beside a door.
+pub fn fixtures(f: &Front, module: &impl Fn(usize, usize) -> usize, proud: f64) -> Vec<Face> {
     let mut out = Faces::default();
     let t = tables();
     let opening = |layer: usize, j: usize, h: f64| {
@@ -22,7 +23,7 @@ pub fn fixtures(f: &Front, module: &impl Fn(usize, usize) -> usize) -> Vec<Face>
         }
         let Some([l, b, r, top]) = opening(layer, j, f.ground) else { continue };
         if super::ground::is_door(b / f.ground, top / f.ground) && r - l < 2.2 {
-            bells(&mut out, [r + 0.34, b + 1.22], (pick(f.seed, j as f64, 71.) * 4.).floor() as usize + 3);
+            bells(&mut out, [r + 0.34, b + 1.22, proud], (pick(f.seed, j as f64, 71.) * 4.).floor() as usize + 3);
         }
     }
     for row in 1..=f.rows() {
@@ -65,15 +66,15 @@ pub fn fixtures(f: &Front, module: &impl Fn(usize, usize) -> usize) -> Vec<Face>
     out.0
 }
 /// A plate of bells, two to a row, under a speaker.
-fn bells(out: &mut Faces, [x, y]: V, rows: usize) {
+fn bells(out: &mut Faces, [x, y, z]: [f64; 3], rows: usize) {
     let h = 0.115 + rows as f64 * 0.032;
-    out.block([x - 0.062, y, x + 0.062, y + h], 0.03, 0.062, METAL);
-    out.block([x - 0.035, y + h - 0.075, x + 0.035, y + h - 0.025], 0.062, 0.064, IRON);
+    out.block([x - 0.062, y, x + 0.062, y + h], z, z + 0.032, METAL);
+    out.block([x - 0.035, y + h - 0.075, x + 0.035, y + h - 0.025], z + 0.032, z + 0.034, IRON);
     for i in 0..rows {
         let v = y + 0.022 + i as f64 * 0.032;
         for (a, c) in [(x - 0.050, x - 0.012), (x + 0.012, x + 0.050)] {
             let from = out.0.len();
-            out.block([a, v, c, v + 0.020], 0.062, 0.066, PAINT);
+            out.block([a, v, c, v + 0.020], z + 0.032, z + 0.036, PAINT);
             out.painted(from, color(0xe8e6de));
         }
     }
