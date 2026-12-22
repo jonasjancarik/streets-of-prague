@@ -17,6 +17,7 @@ mod door;
 mod fixtures;
 pub mod ground;
 mod krcska;
+mod flowers;
 mod krizikova;
 mod kupeckeho;
 mod moravska;
@@ -341,7 +342,7 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
     if row < 5 && c.layer != 62 && c.o[1] > 0.4 && pick(seed, at, 67.) < 0.10 {
         let [l, b, r, _] = c.o;
         let sill = if matches!(set, Set::Balbinova16(_)) { 0.02 } else { 0.035 };
-        out.0.extend(super::balcony::window_box(l, r, b, sill, pick(seed, at, 68.)));
+        flowers::boxes(&mut out, [l + 0.02, r - 0.02], b, sill, pick(seed, at, 68.), row <= 2);
         for x in [l + 0.01, r - 0.01] {
             out.bar([x, b + 0.10, -0.05], [x, b + 0.10, 0.155], 0.005, IRON);
         }
