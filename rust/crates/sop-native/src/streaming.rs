@@ -7,6 +7,8 @@ mod photo;
 pub(crate) use passenger_ahead::PassengerAhead;
 mod ground_spacing;
 mod gpu_profile;
+#[cfg(feature = "rapier-physics")]
+pub(crate) use gpu_profile::transient_load;
 pub(crate) mod view_distance;
 mod required_gpu;
 mod overlay_ground;
@@ -1830,7 +1832,7 @@ impl Streaming {
             }
             let target = if self.required_source_cpu_wait() { 0 } else { self.memory.collision_cpu_target() };
             p.trim_recipes(&self.cache, target, point, self.worker_pool.credit().map(|p| p.as_ref()),
-                self.memory.collision_lookahead().is_some());
+                self.memory.collision_lookahead().is_some() || self.memory.checking_cpu());
         }
         self.restore_r1_worker();
         // Establish the mandatory claim before an optional R1 candidate can
@@ -2064,7 +2066,7 @@ impl Streaming {
             let parking = self.parking_wire_priority();
             let parking_pressure = parking.is_some_and(|ticket|
                 self.parking_recipe_blocked || self.parking_wire_receipt(ticket).is_none());
-            let cpu_blocked = self.memory.pressure() || (parking.is_some() && self.parking_recipe_blocked)
+            let cpu_blocked = self.memory.release_pressure() || (parking.is_some() && self.parking_recipe_blocked)
                 || self.required_source_cpu_wait() || self.benches.preparation_cpu_bytes().is_some()
                 || self.poles_cpu_wait();
             let needs_room=cpu_blocked||self.actor_gpu_waiting()||parking_pressure||!density_ready;

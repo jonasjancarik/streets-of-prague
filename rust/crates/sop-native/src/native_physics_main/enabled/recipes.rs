@@ -68,19 +68,7 @@ fn retention_limit(cache: &Cache<PreparedTile>, target: usize, shared: Option<&T
     steady
 }
 
-// A loading worker can cross the soft target between governor samples.
-// Only wait to *evict* existing recipes. Publication, a pressure sample,
-// or any real admission shortfall ends the grace. Keep a complete worker
-// free at the hard cap. No request or allocation gets these bytes.
-fn transient_load(cache: &Cache<PreparedTile>, target: usize, unpressured: bool) -> bool {
-    let free = cache.cpu_headroom();
-    let scratch = WORKER_BYTES - sop_world::tile_job::physics_budget::RETAINED_BYTES;
-    unpressured && target != 0 && free >= WORKER_BYTES
-        && cache.cpu_limit().saturating_sub(free).saturating_sub(target) <= scratch
-        && cache.residents().any(|r| {
-            r.readiness == sop_world::streaming::Readiness::Loading && r.cpu_rejection.is_none()
-        })
-}
+use crate::streaming::transient_load;
 
 // Rank the actual closest edge, even for a partial tile. The player's
 // position only orders optional work. Required support is always authoritative.

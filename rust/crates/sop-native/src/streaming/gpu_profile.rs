@@ -105,11 +105,25 @@ impl Demand {
         [target(cpu, plan.cpu), target(gpu, plan.gpu)]
     }
 }
+// A tile in flight can briefly cross the soft target. This affects
+// eviction timing only. Keep the full worker margin under the hard cap.
+pub(crate) fn transient_load<T>(cache: &Cache<T>, target: usize, unpressured: bool) -> bool {
+    use sop_world::tile_job::physics_budget::WORKER_BYTES;
+    let free = cache.cpu_headroom();
+    let scratch = WORKER_BYTES - sop_world::tile_job::physics_budget::RETAINED_BYTES;
+    unpressured && target != 0 && free >= WORKER_BYTES
+        && cache.cpu_limit().saturating_sub(free).saturating_sub(target) <= scratch
+        && cache.residents().any(|r| {
+            r.readiness == sop_world::streaming::Readiness::Loading && r.cpu_rejection.is_none()
+        })
+}
+
 #[derive(Default, serde::Serialize)]
 pub(super) struct Governor {
     demand: Option<Demand>,
     targets: [usize; 2],
     pressure: bool,
+    checking_cpu: bool,
     refresh_requested: bool,
     pending: Option<memory::Plan>,
     #[serde(skip)]
@@ -162,6 +176,11 @@ impl Governor {
     pub(super) fn pressure(&self) -> bool {
         self.pressure
     }
+    pub(super) fn release_pressure(&self) -> bool {
+        self.pressure && !self.checking_cpu
+    }
+    #[cfg(feature = "rapier-physics")]
+    pub(super) fn checking_cpu(&self) -> bool { self.checking_cpu }
     // The first worker is already charged, including when it borrowed the
     // idle permit. A second simultaneous decode must not itself trigger the
     // pressure pass that retires its own projection receivers.
@@ -258,7 +277,19 @@ impl Governor {
         self.targets = demand.targets(self.pending.unwrap_or(*plan));
         // Hysteresis prevents a just-retired optional page from being
         // immediately reloaded. Required pages always use normal admission.
-        let margin = if self.pressure { 128 << 20 } else { 0 };
+        // Stop speculation immediately. Before discarding paid CPU worlds
+        // and collision recipes, give one active load a single local sample
+        // (250 ms) to return its scratch. Never delay a resize, a GPU shortfall,
+        // a real admission failure or a second high sample.
+        let margin = if self.release_pressure() { 128 << 20 } else { 0 };
+        self.checking_cpu = !self.pressure && !changed && self.pending.is_none()
+            && held[0] >= self.targets[0] && held[1] < self.targets[1]
+            && transient_load(cache, self.targets[0], true)
+            && !cache.residents().any(|r| r.cpu_rejection.is_some());
+        if self.checking_cpu {
+            tracing::debug!(target:"sop_native::residency", held=held[0], target=self.targets[0],
+                "checking tile scratch before eviction");
+        }
         self.pressure = self.pending.is_some()
             || held
                 .iter()
@@ -314,6 +345,46 @@ mod tests {
         g.pressure = false;
         g.pending = Some(memory::Plan::fallback());
         assert!(!g.auto_expansion());
+    }
+
+    #[test]
+    fn active_load_gets_one_sample_before_evicting_paid_worlds() {
+        use sop_world::streaming::{Demand as TileDemand, TileId};
+        let mib = 1usize << 20;
+        let mut plan = memory::Plan::fallback();
+        plan.cpu = 6000 * mib;
+        plan.gpu = 5000 * mib;
+        let mut profile = Profile::FullCity(plan);
+        let mut cache = Cache::<()>::new(Budget {
+            cpu_bytes: plan.cpu, gpu_bytes: plan.gpu, ..Default::default()
+        }).unwrap();
+        let d = Demand::accepted(Choice::High, &Tier::High.settings(), false, 0);
+        let mut g = Governor::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let no_probe = |_| panic!("unexpected hardware sample");
+        g.update_with(&mut profile, &mut cache, d, start, no_probe);
+        let tile = TileId(59, 69);
+        cache.reconcile([TileDemand { tile, priority: 1, cpu_required: true,
+            required: false, gpu_requested: false }]).unwrap();
+        let ticket = cache.requests()[0];
+        let base = cache.reserve_temporary_cpu(g.targets[0] - 100 * mib).unwrap();
+        let scratch = cache.reserve_temporary_cpu(349 * mib).unwrap();
+        let full = cache.counts().cpu_bytes;
+        g.update_with(&mut profile, &mut cache, d, at(250), no_probe);
+        assert!(g.pressure() && !g.release_pressure());
+        assert!(g.collision_lookahead().is_none() && !g.companion_fits(cache.counts(), 1));
+        assert_eq!(cache.counts().cpu_bytes, full);
+        drop(scratch);
+        g.update_with(&mut profile, &mut cache, d, at(500), no_probe);
+        assert!(!g.pressure());
+        let again = cache.reserve_temporary_cpu(349 * mib).unwrap();
+        g.update_with(&mut profile, &mut cache, d, at(750), no_probe);
+        assert!(g.pressure() && !g.release_pressure());
+        g.update_with(&mut profile, &mut cache, d, at(1000), |_| plan);
+        assert!(g.release_pressure());
+        drop((base, again));
+        assert!(cache.finish(ticket, Ok(((), 1))));
     }
 
     #[test]
