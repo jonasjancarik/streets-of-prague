@@ -49,6 +49,17 @@ fn room_depth_fine(layer:i32,at:vec2<f32>,level:i32)->f32{
  let all=max(dot(sa,one)+dot(sb,one)+dot(sc,one)+dot(sd,one),1e-5);
  return (1.-(dot(a,sa)+dot(b,sb)+dot(c,sc)+dot(d,sd))/all)*ROOM_DEEP;
 }
+/// Closes in on where a ray enters what the picture shows between two strides: the distance, the
+/// gap left there, and the depth of the thing. On a surface the gap closes; past the edge of
+/// something in front it does not.
+fn room_meet(book:i32,start:vec2<f32>,run:vec2<f32>,before:f32,after:f32,depth:f32,level:i32)->vec3<f32>{
+ var a=before;var b=after;var gone=after-depth;var near=depth;
+ for(var j=0;j<6;j++){
+  let m=(a+b)*.5;let e=room_depth_fine(book,room_place(start+run*m,m),level);
+  if(m>=e){b=m;gone=m-e;near=e;}else{a=m;}
+ }
+ return vec3(b,gone,near);
+}
 /// Follows the line of sight through the baked picture to the first thing it meets. A ray that
 /// slips behind a person or a table goes on through the picture of the room without them.
 const ROOM_SHELL:i32=16;
@@ -58,24 +69,26 @@ fn room_seen(layer:i32,start:vec2<f32>,ray:vec3<f32>,lod:f32)->vec4<f32>{
  // and the edge comes out in stairs.
  let steps=i32(clamp(12.+slant*220.,12.,170.)/exp2(f32(level)));
  let far=ROOM_DEEP/(ROOM_EYE.y+ROOM_DEEP);var last=0.;var hit=ROOM_DEEP;var chosen=ROOM_SHELL;
- // The nearer edge a ray has slipped past, in the picture and in the bare room.
- var past=vec2(-1.);
+ // The nearer edge a ray has slipped past, in the picture and in the bare room. Two plain numbers:
+ // Direct3D's compiler gives up on a loop that writes a vector's component by index.
+ var slipped=-1.;var bare=-1.;
  for(var i=1;i<=steps&&hit==ROOM_DEEP;i++){
   // Even steps across the picture: closer together near the window, where things move most.
   let s=f32(i)/f32(steps)*far;let t=ROOM_EYE.y*s/(1.-s);let to=room_place(start+run*t,t);
-  for(var k=0;k<2;k++){
-   if(k==1&&past.x<0.){break;}
-   let book=select(layer,ROOM_SHELL,k==1);let d=room_step(book,to,level);
-   if(t<d){past[k]=-1.;continue;}
-   if(past[k]>=0.){if(k==1&&d>past.y+.18){hit=t;break;}continue;}
-   var a=last;var b=t;var gone=t-d;var near=d;
-   for(var j=0;j<6;j++){
-    let m=(a+b)*.5;let e=room_depth_fine(book,room_place(start+run*m,m),level);
-    if(m>=e){b=m;gone=m-e;near=e;}else{a=m;}
+  let d=room_step(layer,to,level);
+  if(t<d){slipped=-1.;}
+  else if(slipped<0.){
+   let m=room_meet(layer,start,run,last,t,d,level);
+   if(m.y<.075){hit=m.x;chosen=layer;}else{slipped=m.z;}
+  }
+  if(slipped>=0.&&hit==ROOM_DEEP){
+   let e=room_step(ROOM_SHELL,to,level);
+   if(t<e){bare=-1.;}
+   else if(bare>=0.){if(e>bare+.18){hit=t;}}
+   else{
+    let m=room_meet(ROOM_SHELL,start,run,last,t,e,level);
+    if(m.y<.075){hit=m.x;}else{bare=m.z;}
    }
-   // On a surface the gap closes; past the edge of something in front it does not.
-   if(gone<.075){hit=b;chosen=book;break;}
-   past[k]=near;
   }
   last=t;
  }

@@ -23,7 +23,8 @@ a.add_argument("--room", default="a"), a.add_argument("--w", type=float, default
 a.add_argument("--turn", type=float, default=0, help="degrees the street is turned against the sun")
 o = a.parse_args()
 VIEWS = {"near": ((1.05, 1.62, 1.75), (1.95, 1.42, -.1), 62), "mid": ((-1.4, 1.65, 4.8), (1.75, 1.95, 0), 56), "far": ((-7.5, 1.7, 13.0), (1.7, 2.9, 0), 40), "door": ((.95, 1.45, 1.15), (.62, 1.15, -.1), 52),
-         "sign": ((.4, 2.2, 2.2), (1.9, 3.15, 0), 55), "foot": ((1.55, .75, .95), (1.9, .42, 0), 55), "right": ((6.2, 1.65, 3.6), (2.9, 1.6, 0), 55), "face": ((1.7, 1.6, 1.5), (1.7, 1.5, 0), 62)}
+         "sign": ((.4, 2.2, 2.2), (1.9, 3.15, 0), 55), "foot": ((1.55, .75, .95), (1.9, .42, 0), 55), "right": ((6.2, 1.65, 3.6), (2.9, 1.6, 0), 55), "face": ((1.7, 1.6, 1.5), (1.7, 1.5, 0), 62),
+         "third": ((-2.2, 3.1, 6.4), (1.75, 1.6, 0), 55), "along": ((-1.2, 1.62, .22), (3.4, 1.5, .02), 70), "top": ((1.7, 46, 30), (1.7, 0, 0), 30)}
 
 
 def busy():
@@ -160,7 +161,11 @@ glass = arrayed(lamped(read("native_display"))) + read("shop_prints") + read("st
 if "wall_tags(" in win:
     signs += "fn wall_tags(c:vec3<f32>,f:vec4<f32>,w:vec3<f32>,dx:vec2<f32>,dy:vec2<f32>,k:f32)->vec3<f32>{return c;}"
 
-device = wgpu.gpu.request_adapter_sync(power_preference="high-performance").request_device_sync(required_features=["float32-filterable"])
+# The game draws through Direct3D 12, whose compiler refuses loops that Vulkan takes.
+adapter = next((a for a in wgpu.gpu.enumerate_adapters_sync() if a.info["backend_type"] == "D3D12" and "Basic" not in a.info["device"]), None)
+adapter = adapter or wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+print("drawn by", adapter.info["backend_type"], adapter.info["device"])
+device = adapter.request_device_sync(required_features=["float32-filterable"])
 
 
 def texture(layers, fmt="rgba8unorm-srgb", mips=True):
@@ -234,6 +239,7 @@ buf = lambda d: device.create_buffer_with_data(data=np.asarray(d, "<f4").tobytes
 v4 = lambda v, w=0.0: [*v[:3], w]
 H_, W_ = 1000, 1600
 out = Path(o.out); out.mkdir(parents=True, exist_ok=True)
+worst = 0
 for state in o.state or [str(root / "docs/evidence/night/shops/a2/milady-13h-eye.json"), str(root / "docs/evidence/night/shops/a2/milady-21h-eye.json")]:
     d = json.loads(Path(state).read_text(encoding="utf8"))["shared_lighting"]
     s, dome = d["source"], d["atmosphere"]["state"]["dome"]
@@ -280,4 +286,9 @@ for state in o.state or [str(root / "docs/evidence/night/shops/a2/milady-13h-eye
         x = np.clip((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0, 1)
         path = out / f"game-{view}-{hour:g}h{'-closed' if o.closed else ''}{'-shade' if o.shade else ''}{'-gaps' if o.gaps else ''}.png"
         Image.fromarray((255 * np.where(x <= .0031308, x * 12.92, 1.055 * x ** (1 / 2.4) - .055)).astype("u1")).save(path)
-        print(path, int((~np.isfinite(raw)).sum()), "invalid")
+        # One such pixel is enough: the glow spreads it over the whole frame.
+        bad = ~np.isfinite(raw) | (np.abs(raw) > 1000)
+        worst += int(bad.sum())
+        print(path, int(bad.sum()), "invalid, brightest", round(float(raw[np.isfinite(raw)].max()), 2), "darkest", round(float(raw[np.isfinite(raw)].min()), 4), *([f"first at {np.argwhere(bad)[0].tolist()}"] if bad.any() else []))
+if worst:
+    raise SystemExit(f"{worst} values that aren't finite or are above 1000")
