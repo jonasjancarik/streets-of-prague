@@ -168,7 +168,8 @@ mod tests {
                     assert_eq!(p.model, i.model.map(|c| c.map(|v| v as f32)));
                     assert_eq!(frame.surfaces[draw], i.surface);
                     assert_eq!(p.control[1], i.surface as u32 as f32);
-                    assert_eq!(p.text[0], ((if kind == 1 { 7100 } else { 9100 }) + i.id % 800) as f32);
+                    let number = k.sections[i.part].fleet_series.map_or(0, |[first, last]| first + i.id % (last - first + 1));
+                    assert_eq!(p.text[0], number as f32);
                     end += 1;
                 }
                 assert_eq!(*range, first as u32..end as u32);
