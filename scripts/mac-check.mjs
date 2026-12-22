@@ -44,9 +44,10 @@ caffeinate -i ${args.map(quote).join(' ')}
 status=$?
 echo "mac: ${args[1]} of ${head.slice(0, 9)} took $(( $(date +%s) - start )) s, exit $status" >&2
 exit $status`;
+// Two places for everybody; the third is for tests of the combined branch before it lands.
 const wait = `
 mkdir -p ~/${clone}/locks; cd ~/${clone}
 export JOB=${quote(job)}
-exec lockf -k locks/${name} sh -c 'while :; do for s in 1 2; do lockf -k -t 0 locks/slot$s sh -c "touch locks/ran-$$; eval \\"\\$JOB\\""; r=$?; [ -e locks/ran-$$ ] && { rm -f locks/ran-$$; exit $r; }; done; sleep 2; done'`;
+exec lockf -k locks/${name} sh -c 'while :; do for s in ${process.env.SOP_MAC_LANDING ? 3 : '1 2'}; do lockf -k -t 0 locks/slot$s sh -c "touch locks/ran-$$; eval \\"\\$JOB\\""; r=$?; [ -e locks/ran-$$ ] && { rm -f locks/ran-$$; exit $r; }; done; sleep 2; done'`;
 const { status } = spawnSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=30', 'macair', 'sh', '-s'], { input: wait, stdio: ['pipe', 'inherit', 'inherit'] });
 process.exit(status ?? 1);

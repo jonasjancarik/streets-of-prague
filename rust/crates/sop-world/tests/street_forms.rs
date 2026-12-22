@@ -48,10 +48,10 @@ fn check_finishes(body: &Body) {
             finishes[code] = true;
         }
     }
-    // The taxi, SUV and patrols have exposed rear cells.
+    // The taxi and patrols have exposed rear cells.
     let tail_cover = !matches!(
         body.class,
-        FourWheelClass::Taxi | FourWheelClass::Suv | FourWheelClass::Police
+        FourWheelClass::Taxi | FourWheelClass::Police
     );
     assert_eq!(
         lenses,
@@ -75,7 +75,7 @@ fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<(
     let road = base.with_street_forms(&cars)?;
     assert!(!road.owns(&id));
     let counts = [
-        34913, 0, 33686, 31350, 0, 35287, 32000, 33674, 27458, 32472, 30291, 29097,
+        34913, 0, 34749, 31350, 0, 35287, 32000, 33674, 27458, 32472, 30291, 29097,
     ];
     assert_eq!(counts.len(), CLASSES.len());
     assert_eq!(road.bytes(), 24_364_844);

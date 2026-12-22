@@ -1,5 +1,7 @@
 //! Source map/roofClutter.ts, cold decoration only; no roof/support/rigid authority.
 mod ipr;
+pub(super) mod fittings;
+use fittings::Fitting;
 pub(super) struct RoofWall { pub nx:f64,pub nz:f64,pub a:[f64;2],pub t:[f64;2],pub from:f64,pub length:f64,pub top:f64,pub bays:usize }
 use crate::{Vertex,  building_stone::FacadeVertex, facade_route::StoneChunk};
 use anyhow::{Context, Result, ensure};
@@ -54,6 +56,13 @@ pub struct Stats {
     pub pots: usize,
     pub slope_chimneys: usize,
     pub dormers: usize,
+    pub windows: usize,
+    pub walkways: usize,
+    pub dishes: usize,
+    pub guards: usize,
+    /// Instances of the shared shapes, in the last `fitting_chunks` chunks.
+    pub fittings: usize,
+    pub fitting_chunks: usize,
     pub triangles: usize,
     pub retained_bytes: usize,
     pub preparation_bytes: usize,
@@ -65,6 +74,7 @@ struct Out<'a> {
     cancel:&'a dyn Fn()->bool,
     vertices: Vec<Vertex>,
     attrs: Vec<[f32; 4]>,
+    fittings: Vec<Fitting>,
     limit: usize,
     base: usize,
     work: u64,
@@ -256,6 +266,22 @@ impl Face {
         Ok(false)
     }
 }
+/// The pitched roof at a point: its height there and how it rises along `across`.
+fn roof_at(list: &[Face], vertices: &[Vertex], x: f64, z: f64, near: f64, across: V, out: &mut Out<'_>) -> Result<Option<[f64; 2]>> {
+    for f in list {
+        out.charge(1)?;
+        let y = (f.d - f.n[0] * x - f.n[2] * z) / f.n[1];
+        if (y - near).abs() > 3. {
+            continue;
+        }
+        let p = [x, y, z];
+        let (s, u) = (dot(p, f.e), dot(p, f.u));
+        if s >= f.lo && s <= f.hi && u >= f.bottom && u <= f.top && f.on(vertices, s, u, out)? {
+            return Ok(Some([y, -dot(f.n, across) / f.n[1]]));
+        }
+    }
+    Ok(None)
+}
 fn note(taken: &mut HashMap<(i64, i64), Vec<V>>, p: V) {
     taken
         .entry(((p[0] / 2.).floor() as i64, (p[2] / 2.).floor() as i64))
@@ -316,6 +342,7 @@ pub(super) fn prepare(
         cancel,
         vertices: Vec::new(),
         attrs: Vec::new(),
+        fittings: Vec::new(),
         limit: available,
         base,
         work: 0,
@@ -396,6 +423,38 @@ pub(super) fn prepare(
         }
     }
     let mut at = 0;
+    while at + 1 < order.len() {
+        // A roof window: (a, b, c) and (a, c, d), a and b its lower corners.
+        let (t, next) = (order[at], order[at + 1]);
+        if material(t) != 10 || material(next) != 10 || next != t + 1 {
+            at += 1;
+            continue;
+        }
+        at += 2;
+        out.charge(4)?;
+        let p = |t: usize, k: usize| vertices[t * 3 + k].position.map(f64::from);
+        let (a, b, c, d) = (p(t, 0), p(t, 1), p(t, 2), p(next, 2));
+        let (e, up) = (sub(b, a), sub(d, a));
+        let (w, h) = (len(e), len(up));
+        let mut n = cross(e, up);
+        let area = len(n);
+        if p(next, 0) != a || p(next, 1) != c || w < 0.3 || h < 0.3 || w > 3.5 || h > 3.5 || area < 0.9 * w * h {
+            continue;
+        }
+        n = scale(n, if n[1] < 0. { -1. } else { 1. } / area);
+        // The shape's z points down the slope.
+        let mut axis = scale(e, 1. / w);
+        if dot(cross(axis, n), up) > 0. {
+            axis = scale(axis, -1.);
+        }
+        let mid = scale(add(a, c), 0.5);
+        let r = |k| hash(mid[0], mid[2], k);
+        let parts = if w > 1.35 { 1 << 3 } else if r(40.) < 0.16 { 1 << 2 } else if r(41.) < 0.16 { 1 << 1 } else { 0 };
+        let tint = rgb([0x4b4844, 0x4b4844, 0x57534d, 0x6d6f70, 0x5a4334][(r(42.) * 5.).floor().min(4.) as usize]);
+        out.fittings.push(Fitting { kind: fittings::WINDOW, at: sub(mid, scale(n, 0.05)), axis, tint, half: [w * 0.5, h * 0.5], roof: [n[0], n[1], n[2], 0.], seed: r(43.), parts, wear: 0. });
+        out.stats.windows += 1;
+    }
+    let mut at = 0;
     while at < order.len() {
         if material(order[at]) != 11 {
             at += 1;
@@ -421,42 +480,58 @@ pub(super) fn prepare(
             let ax = (b[0] - a[0]) / len;
             let az = (b[2] - a[2]) / len;
             let r = |j| hash(x, z, j);
-            let pots = if r(4.) < 0.25 {
-                0
-            } else if len > 0.9 {
-                2
-            } else {
-                1
-            };
-            for j in 0..pots {
-                let s = if pots == 1 {
-                    0.
-                } else {
-                    (j as f64 - 0.5) * len * 0.5
-                };
-                out.block(
-                    x + ax * s,
-                    z + az * s,
-                    ax,
-                    az,
-                    0.09,
-                    0.09,
-                    y,
-                    y + 0.28 + r(5. + j as f64) * 0.2,
-                    if r(7.) < 0.6 {
-                        rgb(0x9a5a41)
-                    } else {
-                        rgb(0x77787a)
-                    },
-                    Some(rgb(0x464340)),
-                )?;
-                out.stats.pots += 1;
+            // The city model's own block: 6 cm of cap all round, 8 cm high; the ridge 1.5 m
+            // above its foot. The shared chimney is drawn round it.
+            let half = [l * 0.5 - 0.06, (c[0] - b[0]).hypot(c[2] - b[2]) * 0.5 - 0.06];
+            let top = y - 0.08;
+            let across = [-az, 0., ax];
+            let foot = (k..k + 8).flat_map(|i| vertices[order[i] * 3..order[i] * 3 + 3].iter()).map(|v| f64::from(v.position[1])).fold(f64::INFINITY, f64::min);
+            let ridge_y = foot + 1.5;
+            let mut side = [None; 2];
+            for (i, s) in [-1., 1.].into_iter().enumerate() {
+                let o = s * (half[1] + 0.25);
+                side[i] = roof_at(&list, vertices, x + across[0] * o, z + across[2] * o, ridge_y - 0.5, across, &mut out)?.map(|[h, rise]| [h - rise * o - top, rise]);
+            }
+            // Without a pitched roof beside it, the sheet lies hidden below.
+            let roof = fittings::ridge(side[0], side[1]).unwrap_or([ridge_y - top - 1., 0., 0.4, 0.4]);
+            let own = vertices[order[k] * 3].color.map(f64::from);
+            let red = own[0] > own[1] * 1.8;
+            let bare = red || r(20.) < 0.24;
+            let height = -(roof[0] - roof[3] * (half[1] - roof[1]).abs());
+            let (parts, topped) = fittings::stack_parts(half[0], height, bare, &r);
+            out.fittings.push(Fitting { kind: fittings::CHIMNEY, at: [x, top, z], axis: [ax, 0., az], tint: if bare { fittings::brick(r(27.)) } else { own }, half, roof, seed: r(28.), parts, wear: r(21.).powf(1.6) });
+            out.stats.pots += topped;
+            if let (Some(_), Some(_)) = (side[0], side[1]) && r(26.) < 0.34 {
+                // The sweep's plank runs from the stack along the ridge, where there is one.
+                let way = if r(29.) < 0.5 { 1. } else { -1. };
+                let mid = way * (half[0] + 1.26);
+                let mut free = true;
+                for o in [0.5, 2.45] {
+                    for s in [-0.45, 0.45] {
+                        let (a, c) = (way * (half[0] + o), roof[1] + s);
+                        free = free && roof_at(&list, vertices, x + ax * a + across[0] * c, z + az * a + across[2] * c, ridge_y, across, &mut out)?.is_some();
+                    }
+                }
+                if free {
+                    let at = [x + ax * mid + across[0] * roof[1], top + roof[0], z + az * mid + across[2] * roof[1]];
+                    out.fittings.push(Fitting { kind: fittings::WALKWAY, at, axis: [ax, 0., az], tint: own, half: [1.1, 0.17], roof: [0., 0., roof[2], roof[3]], seed: r(31.), parts: 0, wear: 0. });
+                    out.stats.walkways += 1;
+                }
+            }
+            if height > 0.9 && r(33.) < 0.16 {
+                // Dishes look south to the satellites; the stack is behind them.
+                let turn = (r(34.) - 0.5) * 0.5 + 0.12;
+                let look = [turn.sin(), 0., turn.cos()];
+                let (u, v) = (look[0] * ax + look[2] * az, look[0] * across[0] + look[2] * across[2]);
+                let off = if u.abs() > v.abs() { [u.signum() * (half[0] + 0.12), 0.] } else { [0., v.signum() * (half[1] + 0.12)] };
+                out.fittings.push(Fitting { kind: fittings::DISH, at: [x + ax * off[0] + across[0] * off[1], top - 0.72 - 0.15 * r(35.), z + az * off[0] + across[2] * off[1]], axis: [look[2], 0., -look[0]], tint: own, half: [0.3; 2], roof: [0.; 4], seed: r(36.), parts: 0, wear: 0. });
+                out.stats.dishes += 1;
             }
             if r(0.) < 0.38 {
                 // Aerial randomness is keyed to the chimney, not its offset mast.
                 let before = out.stats.aerials;
-                let mx = x + ax * (len / 2. + 0.03);
-                let mz = z + az * (len / 2. + 0.03);
+                let mx = x + ax * (len / 2. + 0.075);
+                let mz = z + az * (len / 2. + 0.075);
                 // Preserve the Source chimney hash by passing it separately below.
                 out.aerial_keyed(mx, y - 0.2, mz, x, z)?;
                 ensure!(out.stats.aerials == before + 1, "roof aerial complete");
@@ -509,20 +584,36 @@ pub(super) fn prepare(
                     rgb(0x96938d),
                     Some(rgb(0x464340)),
                 )?;
-                out.block(
-                    q[0],
-                    q[2],
-                    f.e[0],
-                    f.e[2],
-                    0.09,
-                    0.09,
-                    top + 0.08,
-                    top + 0.4,
-                    rgb(0x9a5a41),
-                    Some(rgb(0x464340)),
-                )?;
+                // z = axis x up; `fall` is how the roof drops that way.
+                let across = [-f.e[2], 0., f.e[0]];
+                let fall = dot(f.n, across) / ny;
+                let bare = r(50.) < 0.35;
+                let (parts, topped) = fittings::stack_parts(a, top - q[1], bare, &|k| r(k + 60.));
+                out.fittings.push(Fitting { kind: fittings::CHIMNEY, at: [q[0], top, q[2]], axis: f.e, tint: if bare { fittings::brick(r(51.)) } else { rgb([0xd6d2c8, 0xcbc8c0, 0xc3c1bb][(r(6.) * 3.).floor() as usize]) }, half: [a, 0.3], roof: fittings::slope(q[1] - top, fall), seed: r(52.), parts, wear: r(53.).powf(1.6) });
+                out.stats.pots += topped;
                 note(&mut taken, [q[0], top, q[2]]);
                 out.stats.slope_chimneys += 1;
+            }
+        }
+        // A snow guard above the eaves, in lengths of up to six metres.
+        if slope > 3.5 && r(70.) < 0.34 && matches!(material(f.first), 1..=4) {
+            let u = f.bottom + 0.6;
+            let count = (length / 6.).ceil().max(1.) as usize;
+            let run = (length - 0.7) / count as f64;
+            let reach = run * 0.5 - 0.05;
+            for i in 0..count.min(40) {
+                let s = f.lo + 0.35 + (i as f64 + 0.5) * run;
+                let q = f.at(s, u);
+                let mut clear = !blocked(f, q, 0.6, &taken, &mut out)?;
+                for t in [-1., -0.5, 0., 0.5, 1.] {
+                    clear = clear && f.on(vertices, s + t * reach, u, &mut out)? && f.on(vertices, s + t * reach, u - 0.4, &mut out)?;
+                }
+                if clear {
+                    // x runs so that z, which is x cross up, points down the slope.
+                    let axis = [nz / h, 0., -nx / h];
+                    out.fittings.push(Fitting { kind: fittings::GUARD, at: q, axis, tint: rgb(0x3a3b3d), half: [reach, 0.1], roof: fittings::slope(0., h / ny), seed: r(71.), parts: 0, wear: 0. });
+                    out.stats.guards += 1;
+                }
             }
         }
         if r(7.) >= 0.4 || ny > 0.86 {
@@ -617,6 +708,7 @@ pub(super) fn prepare(
                 5.,
             )?;
             note(&mut taken, [m[0], m[1] + 1., m[2]]);
+            out.fittings.push(Fitting { kind: fittings::DORMER, at: f.at(s, u0), axis: [nz / h, 0., -nx / h], tint: scale(plaster, 0.86 + 0.2 * r(9.)), half: [0.625, 0.5], roof: fittings::slope(0., h / ny), seed: hash(m[0], m[2], 44.), parts: 0, wear: 0.2 });
             out.stats.dormers += 1;
             if out.stats.sample.is_none() {
                 out.stats.sample = Some(g.map(|n| n as f32));
@@ -671,6 +763,12 @@ pub(super) fn prepare(
         if from==0&&to==flat_end{out.stats.flat_chunks+=1;}
     }
     }
+    // At most a few instances for every twenty input triangles: well within the 2048
+    // bytes each of them has set aside.
+    let fitted = fittings::chunks(&out.fittings);
+    out.stats.fittings = out.fittings.len();
+    out.stats.fitting_chunks = fitted.len();
+    chunks.extend(fitted);
     out.stats.triangles = (out.vertices.len()-flat_end) / 3;
     out.stats.work = out.work;
     out.stats.preparation_bytes = peak;

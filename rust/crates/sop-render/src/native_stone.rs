@@ -30,7 +30,9 @@ pub fn sun_shader()->String{
     let relief="var relief=vec2(1.);if(input.detail.x>=999.5){let code=relief_code(input.detail.x-1000.);let cell=relief_cell(f);
         relief=relief_light(u32(code.x+.5),vec3(cell.xy,input.detail.w),cell.z,sun_way(),code.y,width);}
         var shine=vec3(1.);if(blocks_near>0.){shine=shine+dull_shine(nw,input.world,stone_scan.last,diffuse.rgb)*blocks_near;}
-        let rgba=max(vec4(direct*shine*relief.x+indirect*relief.y+";
+        var fill=indirect;if(input.detail.x>=999.5){
+            fill=indirect*shade_grain(nw,normalize(input.geometry_normal))+street_bounce(nw,-input.view_position.z)*(diffuse.rgb*(.3183098861837907*(input.sky*.7+.3)));}
+        let rgba=max(vec4(direct*shine*relief.x+fill*relief.y+";
     let b=b.replacen("let rgba=max(vec4(direct+indirect+",relief,1);
     let (b,rest)=b.split_once("let diffuse=color_at(input,f,width);let nv=relief_view(input,f);").expect("stone surface seam");
     let b=format!("{b}read_stone(input,f,width);let diffuse=color_at(input,f,width);let nv=block_view(input,f);{rest}");

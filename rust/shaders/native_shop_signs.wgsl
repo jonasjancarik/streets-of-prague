@@ -2,7 +2,7 @@
 @group(1) @binding(11) var sign_mask:texture_2d<f32>;
 @group(1) @binding(12) var sign_sampler:sampler;
 @fragment fn fs_shop_signs(input:Output)->@location(0) vec4<f32>{
- cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let bay=f.z/b;
+ cut(input.world);let f=facade_at(input.facade);if(input.detail.x>1999.5){return shop_kit(input,f);}let b=bays(input.facade,f);let bay=f.z/b;
  let u=clamp((.5-fract(f.x/bay))*1.55+.5,.004,.996);
  let word=modulo(floor(input.detail.w),64.);
  let v=(37.-word+fract(input.detail.w))/38.;
