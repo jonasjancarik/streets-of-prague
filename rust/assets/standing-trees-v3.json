@@ -9,8 +9,8 @@
   },
   "generator": "assets/trees/crowns.py",
   "vertex_stride": 108,
-  "vertices": 13481,
-  "indices": 26751,
+  "vertices": 13929,
+  "indices": 28515,
   "parts": [
     {
       "kind": 0,
@@ -107,8 +107,8 @@
     {
       "kind": 4,
       "first": 5472,
-      "count": 6720,
-      "vertices": 3055,
+      "count": 7476,
+      "vertices": 3247,
       "simple": null,
       "shadow": null,
       "bounds": [
@@ -126,9 +126,9 @@
     },
     {
       "kind": 5,
-      "first": 12192,
-      "count": 8571,
-      "vertices": 3990,
+      "first": 12948,
+      "count": 9579,
+      "vertices": 4246,
       "simple": null,
       "shadow": null,
       "bounds": [
@@ -146,7 +146,7 @@
     },
     {
       "kind": 6,
-      "first": 20763,
+      "first": 22527,
       "count": 420,
       "vertices": 280,
       "simple": null,
@@ -166,7 +166,7 @@
     },
     {
       "kind": 7,
-      "first": 21183,
+      "first": 22947,
       "count": 780,
       "vertices": 520,
       "simple": null,
@@ -186,7 +186,7 @@
     },
     {
       "kind": 8,
-      "first": 21963,
+      "first": 23727,
       "count": 3810,
       "vertices": 2030,
       "simple": null,
@@ -206,7 +206,7 @@
     },
     {
       "kind": 9,
-      "first": 25773,
+      "first": 27537,
       "count": 978,
       "vertices": 519,
       "simple": null,
@@ -225,7 +225,7 @@
       ]
     }
   ],
-  "raw_bytes": 1565654,
-  "raw_sha256": "af7a4e44ff27cd62e08f25e308afda85c2c3022bf9ebe199b690c76b7bf6c37a",
-  "encoded_bytes": 486603
+  "raw_bytes": 1621094,
+  "raw_sha256": "3a67a81af3fce30c2ff5dde8356f4315c4eb979d3d31844f9b96a20c8181ace4",
+  "encoded_bytes": 497786
 }

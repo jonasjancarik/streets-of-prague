@@ -203,6 +203,57 @@ def stakes(mesh):
             mesh.add(rows, ((0, 1, 2), (1, 3, 2), (2, 3, 4), (3, 5, 4)))
 
 
+def tubes(v, tris):
+    """The limbs of an old tree, thickest part first: each a list of rings (middle, radius)."""
+    ids, back = np.unique(tris, return_inverse=True)
+    group = np.arange(len(ids))
+    back = back.reshape(-1, 3)
+    while True:
+        low = group[back].min(1)
+        new = group.copy()
+        for k in range(3): np.minimum.at(new, back[:, k], low)
+        if (new == group).all(): break
+        group = new
+    out = []
+    for g in np.unique(group):
+        q = v[ids[group == g]].astype("f8")
+        if (q[:, 21] != -1).any(): continue
+        turns = [q[q[:, 19] == t, :3] for t in np.unique(q[:, 19])]
+        rings = [(t.mean(0) if len(t) < 3 else t[:-1].mean(0), np.linalg.norm(t - t[:-1].mean(0), axis=1).mean()) for t in turns if len(t) > 3]
+        if len(rings) > 1: out.append(rings)
+    return out
+
+
+def collars(mesh, v, tris):
+    """Where a main limb leaves the trunk the wood swells into it. part.x is .48: bark to the
+    shader, but not wood that a car can hit."""
+    limbs = tubes(v, tris)
+    trunk = v[np.unique(tris[(v[tris, 21] == -1).all(1) & (np.hypot(v[tris[:, 0], 0], v[tris[:, 0], 2]) < .2)])]
+    for rings in limbs:
+        (a, r0), (b, r1) = rings[:2]
+        if r0 < .019: continue
+        d = unit(b - a)
+        # How thick the trunk is there says where the limb comes out of it.
+        near = trunk[np.abs(trunk[:, 1] - a[1]) < .12, :3]
+        middle = np.array([near[:, 0].mean(), a[1], near[:, 2].mean()]) if len(near) > 5 else a
+        wide = np.median(np.hypot(near[:, 0] - middle[0], near[:, 2] - middle[2])) if len(near) > 5 else r0
+        wide = min(max(wide, r0), r0 * 2.6)
+        slant = max(np.hypot(d[0], d[2]), .45)
+        out = wide / slant
+        e = unit(np.cross(d, UP + [.01, 0, .02])); f = np.cross(e, d)  # f is the limb's upper side
+        length = np.linalg.norm(b - a)
+        rows, n = [], 7
+        for s, k in ((-4.5 * r0, .20), (-.4 * r0, 1.10), (max(out, r0) + r0 * .3, 1.30), (min(max(out, r0) + r0 * 3.6, length * .95), .97)):
+            radius = (r0 + (r1 - r0) * np.clip(s / length, 0, 1)) * k
+            # It starts as a rib that rises out of the trunk, so the limb's own cut end is covered.
+            at = a + d * s if s > -r0 else np.array([middle[0], a[1] + s * 1.3, middle[2]])
+            for j in range(n + 1):
+                t = j / n * 2 * np.pi
+                m = e * np.cos(t) + f * np.sin(t)
+                rows.append([*(at + m * radius), *unit(m + d * .2 * (s > 0) - d * .3 * (s < 0)), 1, 1, 1, 0, 0, 0, *e, *d, j / n, 2 + s * 8, .48, -1, 0, .7, 0, 0, 0])
+        mesh.add(rows, [t for i in range(3) for j in range(n) for t in ((i * 8 + j, i * 8 + j + 1, i * 8 + j + 9), (i * 8 + j, i * 8 + j + 9, i * 8 + j + 8))])
+
+
 def street_leaves(old, mesh, v, tris, seed, sprays):
     """The tree you stand under: a whole branch of small leaves in place of every old spray,
     and single-leaf sprays among them, so that no leaf is larger than life."""
@@ -210,6 +261,7 @@ def street_leaves(old, mesh, v, tris, seed, sprays):
     wood = tris[v[tris[:, 0], 20] > .5]
     mesh.keep(v, wood)
     if old["kind"] == 4: stakes(mesh)
+    if sprays: collars(mesh, v, wood)
     cards = tris[v[tris[:, 0], 20] < .5].reshape(-1, 6)
     for k, c in enumerate(cards):
         q = v[[c[0], c[1], c[2], c[5]]].astype("f8")

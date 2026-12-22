@@ -8,8 +8,8 @@
   },
   "generator": "assets/trees/crowns.py",
   "vertex_stride": 108,
-  "vertices": 9124,
-  "indices": 18960,
+  "vertices": 9572,
+  "indices": 20724,
   "parts": [
     {
       "detail": 0.5,
@@ -57,8 +57,8 @@
       "detail": 0.75,
       "kind": 4,
       "first": 6297,
-      "count": 5535,
-      "vertices": 2814,
+      "count": 6291,
+      "vertices": 3006,
       "simple": null,
       "shadow": null,
       "bounds": [
@@ -77,9 +77,9 @@
     {
       "detail": 0.75,
       "kind": 5,
-      "first": 11832,
-      "count": 7128,
-      "vertices": 3693,
+      "first": 12588,
+      "count": 8136,
+      "vertices": 3949,
       "simple": null,
       "shadow": null,
       "bounds": [
@@ -96,7 +96,7 @@
       ]
     }
   ],
-  "raw_bytes": 1062618,
-  "raw_sha256": "ec2e1946fc3ca9ad2d1222fec98a0e654f5cb6395082301efda76bdc720b39c0",
-  "encoded_bytes": 337466
+  "raw_bytes": 1118058,
+  "raw_sha256": "efd617a4db63b48cbf404f1036eb4ae7a8042b1cb4f6babd40b7e01c518772ce",
+  "encoded_bytes": 348948
 }

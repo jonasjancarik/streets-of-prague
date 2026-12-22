@@ -5,8 +5,8 @@ use serde::Deserialize;
 use std::{io::Read, mem::size_of};
 
 const ENCODED: &[u8] = include_bytes!("../../../../../assets/standing-tree-wood-v3.bin.gz");
-pub const RAW_BYTES: usize = 1062618;
-pub const GPU_BYTES: usize = 1061232;
+pub const RAW_BYTES: usize = 1118058;
+pub const GPU_BYTES: usize = 1116672;
 pub const ENCODED_BYTES: usize = ENCODED.len();
 // Pinned flate2 1.1.5/miniz_oxide 0.8.9 has one boxed InflateState (32 KiB
 // dictionary plus bounded Huffman tables). No gzip optional header is present.
@@ -49,7 +49,7 @@ pub struct PreparedWood {
 impl PreparedWood {
     pub fn prepare() -> Result<Self> {
         ensure!(
-            ENCODED_BYTES == 337466 && ENCODED[..4] == [31, 139, 8, 0],
+            ENCODED_BYTES == 348948 && ENCODED[..4] == [31, 139, 8, 0],
             "Source wood gzip origin/header"
         );
         let mut raw = Vec::new();
@@ -61,13 +61,13 @@ impl PreparedWood {
             raw.len() == RAW_BYTES
                 && crate::asset_hash::sha256(&raw)
                     == [
-                        0xec,0x2e,0x19,0x46,0xfc,0x3c,0xa9,0xad,0x2d,0x12,0x22,0xfe,0xc9,0x8a,0x0e,0x65,0x4f,0x5c,0xb6,0x39,0x50,0x82,0x30,0x1e,0xfd,0xa7,0x6b,0xdc,0x72,0x0b,0x39,0xc0],
+                        0xef,0xd6,0x17,0xa4,0xdb,0x63,0xb4,0x8c,0xbf,0x40,0x4f,0x10,0x36,0xeb,0x4a,0xe7,0xa8,0x04,0x2b,0x1c,0xb4,0xf6,0xba,0xbd,0x40,0xb7,0xe0,0x1c,0x51,0x87,0x72,0xce],
             "Source wood complete SHA/size"
         );
         ensure!(&raw[..8] == b"SOPTWD01", "Source wood format");
         let n = |at| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
         ensure!(
-            n(8) == 1 && n(12) == 1322 && n(16) == 9124 && n(20) == 18960,
+            n(8) == 1 && n(12) == 1322 && n(16) == 9572 && n(20) == 20724,
             "Source wood counts"
         );
         let head = 64 + n(12);
@@ -171,13 +171,13 @@ mod tests {
         let wood = super::PreparedWood::prepare()?;
         assert_eq!(
             (old.vertices().len(), old.indices().len(), old.parts().len()),
-            (13481, 26751, 10)
+            (13929, 28515, 10)
         );
         assert_eq!(
             wood.vertices().len() * 108 + wood.indices().len() * 4,
             super::GPU_BYTES
         );
-        for (detail, counts) in [(0.5, [2856, 3441]), (0.75, [5535, 7128])] {
+        for (detail, counts) in [(0.5, [2856, 3441]), (0.75, [6291, 8136])] {
             for (kind, count) in (4..=5).zip(counts) {
                 assert_eq!(wood.part(detail, kind).unwrap().count, count);
             }

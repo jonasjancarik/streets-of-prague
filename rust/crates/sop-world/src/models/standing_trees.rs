@@ -5,10 +5,10 @@ use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
 const ENCODED: &[u8] = include_bytes!("../../../../assets/standing-trees-v3.bin.gz");
-pub const RAW_BYTES: usize = 1565654;
+pub const RAW_BYTES: usize = 1621094;
 /// Vertices and indices, as uploaded.
-pub const GPU_BYTES: usize = 1562952;
-const HASH: &str = "af7a4e44ff27cd62e08f25e308afda85c2c3022bf9ebe199b690c76b7bf6c37a";
+pub const GPU_BYTES: usize = 1618392;
+const HASH: &str = "3a67a81af3fce30c2ff5dde8356f4315c4eb979d3d31844f9b96a20c8181ace4";
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -68,7 +68,7 @@ impl PreparedTrees {
         ensure!(&raw[..8] == b"SOPTREE1", "standing cache format");
         let n = |at| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
         ensure!(
-            n(8) == 1 && n(12) <= 65536 && n(16) == 13481 && n(20) == 26751,
+            n(8) == 1 && n(12) <= 65536 && n(16) == 13929 && n(20) == 28515,
             "standing cache counts"
         );
         let head = 64 + n(12);

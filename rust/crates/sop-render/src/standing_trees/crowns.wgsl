@@ -16,7 +16,7 @@ fn own_bough(place:vec2<f32>,b:f32,anchor:vec3<f32>)->Bough{
  let gone=step(1.5,b)*step(h.w,.06+.07*step(side,-.3));
  return Bough(vec3((anchor.x*c-anchor.z*s)*reach,anchor.y+(h.z-.5)*.24,(anchor.x*s+anchor.z*c)*reach),mix(.80,1.18,h.z)*(1.-gone),vec2(c,s));
 }
-fn leaf_card(i:Out)->bool{return i.part.x<.5&&i.part.y> -4.5&&(i.part.y< -3.5||(i.kind>=4u&&i.part.y< -.5&&i.part.y> -1.5));}
+fn leaf_card(i:Out)->bool{return i.part.x<.45&&i.part.y> -4.5&&(i.part.y< -3.5||(i.kind>=4u&&i.part.y< -.5&&i.part.y> -1.5));}
 fn leaf_picture(cell:u32,uv:vec2<f32>)->vec4<f32>{return textureSample(sprays,leaf_sampler,(vec2(f32(cell%4u),f32(cell/4u))+clamp(uv,vec2(.004),vec2(.996)))*vec2(.25,.5));}
 /// Leaves stay as dense in the distance as they are close by: the average of a small
 /// picture falls under the cut-off, so the cut-off's side gets help level by level.
@@ -25,7 +25,7 @@ fn leaf_cover(a:f32,uv:vec2<f32>)->f32{let lod=max(log2(max(length(dpdx(uv)),len
 /// all over at once: its two triangles aren't quite in one plane, so ask the card, not them.
 fn card_facing(i:Out)->f32{
  let face=normalize(cross(i.leaf_across,i.leaf_along));
- let seen=smoothstep(.16,.56,abs(dot(face,normalize(camera.eye.xyz-i.world))));
+ let seen=smoothstep(.26,.52,abs(dot(face,normalize(camera.eye.xyz-i.world))));
  return step(small_leaves(i.uv*15.).y,seen+.001);
 }
 fn species_cell(species:u32,branch:bool)->u32{
