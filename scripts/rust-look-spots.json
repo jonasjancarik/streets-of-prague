@@ -10,5 +10,7 @@
   "nusle": { "at": [50.0634, 14.4349, 180], "note": "Nusle tenements, parked cars" },
   "pankrac": { "at": [50.0512, 14.4385, 200], "note": "Pankrác, offices and a wide road" },
   "haje": { "at": [50.0312, 14.5262, 90], "note": "Háje, panel housing estate" },
-  "dejvice": { "at": [50.1003, 14.3957, 250], "note": "Dejvice, interwar blocks" }
+  "dejvice": { "at": [50.1003, 14.3957, 250], "note": "Dejvice, interwar blocks" },
+  "josefov": { "at": [50.08976, 14.4184, 93], "note": "Josefov, setts laid in arcs" },
+  "nabrezi": { "at": [50.08, 14.4138, 175], "note": "Embankment with trams, mosaic pavement and trees" }
 }
