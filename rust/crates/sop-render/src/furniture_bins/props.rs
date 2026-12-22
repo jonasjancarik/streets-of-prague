@@ -59,7 +59,7 @@ pub(super) struct Visible {
 const LIGHTS: usize = 96;
 /// The nearest shop windows that do, and how far off, fading out over the last stretch.
 const SHOPS: usize = 160;
-const SHOP_REACH: f32 = 180.;
+const SHOP_REACH: f32 = 150.;
 /// Candidates for them; more than the densest tiles around the camera hold in reach.
 const SHOP_ROOM: usize = 1024;
 /// Half the length across the poster and half the width along it, metres, and the strength.
