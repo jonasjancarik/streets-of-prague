@@ -19,7 +19,7 @@ const CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pic
 const INPUTS = ['street-road', 'street-extra', 'formed-sedan', 'formed-coupe', 'street-old'];
 const WHEEL = 120, BODY = 1750; // triangles for one wheel and for all the rest
 // Rebuilt bodies (estate.py) keep their wheels, lamps, grille and mirrors out here as well.
-const FULLER = { estate: [420, 6400], hatch: [420, 6400], suv: [420, 6400, 1330] }; // wheel, body and, where the lamps and black parts need the room, a leaner small body
+const FULLER = { estate: [420, 6400], hatch: [420, 6400], suv: [420, 6400, 1330], van: [420, 6400, 1330] }; // wheel, body and, where the lamps and black parts need the room, a leaner small body
 // Every class again, for cars about seventy pixels long and less.
 const SMALL = 1000, SMALL_FULLER = 1400;
 const WINDOW = [0.0129, 0.0212, 0.0296]; // #1e2830, linear
@@ -139,7 +139,7 @@ function simplify(triangles, target, error, join, care = 1) {
   const attr = new Float32Array(rows.flatMap((r) => [...r.slice(3, 6), ...r.slice(6, 9).map((c) => Math.sqrt(c)), r[9]]));
   let kept = index;
   // Small loose fittings go first, then edges collapse until the budget or the error ends it.
-  const [out, reached] = MeshoptSimplifier.simplifyWithAttributes(kept, pos, 3, attr, 7, [.35, .35, .35, 1.6, 1.6, 1.6, 2].map((w) => w * care), null, target * 3, error, ['Prune', 'Permissive', 'ErrorAbsolute']);
+  const [out, reached] = MeshoptSimplifier.simplifyWithAttributes(kept, pos, 3, attr, 7, [.35, .35, .35, 1.6, 1.6, 1.6, 2].map((w) => w * care), null, Math.min(target * 3, kept.length), error, ['Prune', 'Permissive', 'ErrorAbsolute']);
   kept = out;
   return { rows, index: kept, reached };
 }

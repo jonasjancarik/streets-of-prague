@@ -4,10 +4,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-type Rim = 'steel' | 'truck' | 'classic' | 'city' | 'alloy' | 'split' | 'stout' | 'touring' | 'cab' | 'family' | 'vane' | 'swirl';
+type Rim = 'steel' | 'works' | 'truck' | 'classic' | 'city' | 'alloy' | 'split' | 'stout' | 'touring' | 'cab' | 'family' | 'vane' | 'swirl';
 const templates = new Map<Rim | 'coupe', THREE.BufferGeometry>();
 const rimByModel: Partial<Record<string, Rim>> = {
-  van: 'steel', smallvan: 'steel', pickup: 'truck', classic: 'classic', mini: 'city',
+  van: 'works', smallvan: 'steel', pickup: 'truck', classic: 'classic', mini: 'city',
   hatch: 'swirl', estate: 'vane', suv: 'stout', police: 'split', 'sport-sedan': 'touring', coupe: 'touring',
   taxi: 'cab', mpv: 'family', police_city: 'steel',
 };
@@ -37,7 +37,7 @@ function wheel(rim: Rim) {
     [.982, -.126, '#101112'], [1, -.11], [1, .11], [.982, .126, '#101112'], [1, .146],
     [.995, .275], [.954, .395, '#202325'], [.862, .476], [.841, .487, '#343738'], [.818, .482],
     [.719, .469, '#202326'], [.692, .461, '#0f1213'], [.645, .394, '#171819']]);
-  const steel = rim === 'steel' || rim === 'truck' || rim === 'classic';
+  const steel = rim === 'steel' || rim === 'works' || rim === 'truck' || rim === 'classic';
   const recess = rim === 'classic' ? .105 : 0;
   // Close rings keep the bright edge from running into the dark sides.
   // A single rolled rim, from the dark inside of the barrel to the turned face.
@@ -103,8 +103,18 @@ function wheel(rim: Rim) {
         pos.setZ(j, (period ? .18 : .24) + .12 * ((r - .46) / .23) ** 2);
       }
       g.computeVertexNormals();
-      part(g.rotateZ(i * 2 * delta), period ? '#b8b8b3' : truck ? '#b7bdbe' : '#737b7d');
+      part(g.rotateZ(i * 2 * delta), period ? '#b8b8b3' : truck ? '#b7bdbe' : rim === 'works' ? '#868c8d' : '#737b7d');
+      if (rim === 'works') {
+        // Brake dust and road dirt gather towards the rim of a wheel nobody washes.
+        const shade = g.attributes.color;
+        for (let j = 0; j < pos.count; j++) {
+          const k = THREE.MathUtils.smoothstep(Math.hypot(pos.getX(j), pos.getY(j)), .36, .63);
+          shade.setXYZ(j, shade.getX(j) * (1 - .52 * k), shade.getY(j) * (1 - .59 * k), shade.getZ(j) * (1 - .67 * k));
+        }
+      }
     }
+    // A black plastic cap over the middle of the hub.
+    if (rim === 'works') turn('#17191a', [[.118, .383], [.114, .412], [.098, .432], [.060, .441], [.001, .443]], 20);
     if (period) {
       turn('#a8a8a4', [[.301,.21], [.347,.268], [.329,.305], [.308,.317]], 24);
       turn('#4b4d4d', [[.314,.306], [.306,.354], [.283,.39], [.207,.403], [.013,.414]], 24);

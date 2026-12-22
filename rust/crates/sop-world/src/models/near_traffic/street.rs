@@ -10,7 +10,7 @@ enum Forms {
     Extra,
     Patrol,
 }
-const ROAD_DIGEST: &str = "bd38f7c7a3b263b587ccb65f634190a2abb122e5a03eba21fbe21fdbfe6d17d8";
+const ROAD_DIGEST: &str = "1764ebde622a4378ec1d8dfd6a7ebce5d7751b5cd8544c2a71def71fe658cd46";
 
 // Blender already shaded the shell. These per-vertex factors belong only to
 // the procedural cabin and wheel meshes assembled after export. Match by
@@ -87,7 +87,7 @@ impl PreparedNearTraffic {
         .take((SIZE + 1) as u64)
         .read_to_end(&mut bytes)?;
         ensure!(
-            bytes.len() == SIZE && sha256(&bytes) == hash_text("bc24cdab8711aebfb09c8dfc159ed237f1f3e4b47c0ffc23e7f1f0d1703540d9")?,
+            bytes.len() == SIZE && sha256(&bytes) == hash_text("aad3c715b9bde30c1e7996de63be6c48ffe0928262bab25641cb8cb31cb636fb")?,
             "older body identity"
         );
         let forms = Self::decode_catalogue(
@@ -131,7 +131,7 @@ impl PreparedNearTraffic {
             bytes.len() == SIZE
                 && sha256(&bytes)
                     == hash_text(
-                        "decf035d552c76946d633c9dc9fa2c6237d8b54350c20d5c6b74b28d0e85556d"
+                        "7406bac75b1f54558247cc5c02e287f058643e937f723195c10f428dcb66bf45"
                     )?,
             "distant patrol identity"
         );
@@ -152,13 +152,13 @@ impl PreparedNearTraffic {
             Forms::Patrol => (
                 include_bytes!("../../../../../assets/street-patrol-v1.bin.gz"),
                 9839271,
-                "7c55ad7e87a34c7fc03c1bb5b7c247befff2ea0d0f71ee97bd072f9457f6c478",
+                "d7e0ebcb715b8a988471b0c3c981c2fef2c62bab6e8ba5b5ba7d5abb6220a09f",
                 "requestStreetForm-patrol",
                 &[0, 1, 2, 3],
             ),
             Forms::Road => (
                 include_bytes!("../../../../../assets/street-road-v1.bin.gz"),
-                13818949,
+                13670344,
                 ROAD_DIGEST,
                 "requestStreetForm-road",
                 &[0, 2, 3, 5, 6, 7],

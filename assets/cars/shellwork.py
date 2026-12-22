@@ -413,10 +413,10 @@ class Shell:
             t = np.linspace(0, math.tau, 12, endpoint=False)
             shop.seam(self.L, c + 0.0115 * np.c_[np.cos(t), np.sin(t)], 0.0022, -0.0006, closed=True)
 
-    def plate(self, ends, k, z):
+    def plate(self, ends, k, z, proud=None):
         """The plate stays flat for the registration's letters."""
         q = self.L.point(self.L.find([("y", y, z + d, k) for y in (0, 0.15, 0.26) for d in (-0.055, 0.055)]))
-        x = np.abs(q[:, 0]).max() + (0.008 if k > 0 else -0.006)
+        x = np.abs(q[:, 0]).max() + ((0.008 if k > 0 else -0.006) if proud is None else proud)
         ends.box("Trim", (k * (x - 0.013), 0, z), (0.018, 0.530, 0.120))
         ends.patch("Plate", 1, 1, lambda u, v: (k * x, (u - 0.5) * 0.514, z + 0.108 * (v - 0.5)), (k, 0, 0))
         ends.patch("EUBlue", 1, 1, lambda u, v: (k * (x + 0.001), -k * (0.219 + 0.036 * u), z + 0.104 * (v - 0.5)), (k, 0, 0))
@@ -514,7 +514,8 @@ class Shell:
             y, z = soft(np.cos(t)) * k, soft(np.sin(t)) * k
             thin = 1 - 0.20 * (y + 1) / 2  # tapers towards its tip
             rows.append(c + np.c_[deep * x - sweep * wide * y, wide * y, high * z * thin + 0.05 * wide * y])
-            sides.append(unit(np.c_[np.full(25, 0.15 + max(0, x) ** 2 * 1.6), np.cos(t), np.sin(t)]))
+            ahead = max(0, x) ** 2 * 1.6 if mat == "Paint" else max(0, x) ** 8 * 24  # plastic shows the pole of the shell more than paint does
+            sides.append(unit(np.c_[np.full(25, 0.15 + ahead), np.cos(t), np.sin(t)]))
         shop = Shop(door, s)
         cut = 13
         for coat, part in ((mat, slice(0, cut)), ("Trim", slice(cut - 1, 25))):

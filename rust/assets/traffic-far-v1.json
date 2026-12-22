@@ -1,12 +1,12 @@
 {
-  "bytes": 1781512,
-  "sha256": "672022832f041061de0005d591cffa440158485d25b81db4c3538f028b277695",
+  "bytes": 1903884,
+  "sha256": "fb90b02419835f5a2e9c4e238eea67ea4b29d7ed6d097cd18d29a0037fe30160",
   "inputs": {
-    "street-road": "bd38f7c7a3b263b587ccb65f634190a2abb122e5a03eba21fbe21fdbfe6d17d8",
+    "street-road": "1764ebde622a4378ec1d8dfd6a7ebce5d7751b5cd8544c2a71def71fe658cd46",
     "street-extra": "44ae962245ea8bb4203bbc1b34620d56d1d17fe135c77fb63cbdd9631eb79a6f",
     "formed-sedan": "d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24",
     "formed-coupe": "c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64",
-    "street-old": "bc24cdab8711aebfb09c8dfc159ed237f1f3e4b47c0ffc23e7f1f0d1703540d9"
+    "street-old": "aad3c715b9bde30c1e7996de63be6c48ffe0928262bab25641cb8cb31cb636fb"
   },
   "bodies": {
     "hatch": {
@@ -103,33 +103,34 @@
     },
     "van": {
       "full": {
-        "triangles": 4541,
-        "vertices": 4111
+        "triangles": 10282,
+        "vertices": 8918
       },
       "small": {
-        "triangles": 1702,
-        "vertices": 1721
+        "triangles": 2739,
+        "vertices": 2750
       },
-      "seen": 29907,
+      "seen": 24516,
       "parts": [
         [
-          1979,
-          289,
-          282,
-          289,
-          281
+          6400,
+          563,
+          565,
+          566,
+          554
         ],
         [
-          997,
+          1326,
           10,
           10,
+          634,
           84,
           84,
           84,
           84
         ]
       ],
-      "error": 0.0593
+      "error": 0.0074
     },
     "coupe": {
       "full": {

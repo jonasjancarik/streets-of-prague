@@ -12,7 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coachwork import Skin, finish
 from panelwork import Shop, dense, flow, inset, rounded, trim
-from shellwork import join, lamp_map, superellipse
+from shellwork import join, lamp_map, superellipse, unit
 from van_form import ARCH, AXLES, COWL_CORNER, HINGE, HUB, POST, SLIDE, shell
 
 S = shell()
@@ -54,9 +54,9 @@ TAIL = L.find([
 TAIL = join(flow(TAIL[:8], 2)[:-1], flow(TAIL[7:], 2))
 # Headlamp: a large, upright lamp that sweeps back into the wing.
 HEAD = L.find([
-    ("y", .610, .775, 1), ("y", .680, .768, 1), ("y", .745, .766, 1), ("y", .800, .770, 1),
-    ("x", 2.297, .780), ("x", 2.248, .794), ("x", 2.205, .816), ("x", 2.165, .862),
-    ("x", 2.182, .925), ("x", 2.218, .946), ("x", 2.258, .950), ("x", 2.302, .947), ("y", .780, .940, 1), ("y", .700, .932, 1), ("y", .625, .922, 1),
+    ("y", .572, .722, 1), ("y", .650, .716, 1), ("y", .730, .714, 1), ("y", .800, .718, 1),
+    ("x", 2.288, .729), ("x", 2.226, .746), ("x", 2.166, .776), ("x", 2.112, .836),
+    ("x", 2.130, .930), ("x", 2.180, .963), ("x", 2.234, .969), ("x", 2.292, .966), ("y", .780, .958, 1), ("y", .690, .949, 1), ("y", .590, .936, 1),
 ])
 HEAD = join(flow(HEAD[:8], 2)[:-1], flow(HEAD[7:], 2))
 
@@ -76,17 +76,17 @@ GATE_SIDE = join(BLACK_IN[-1], line([("y", GATE, z, -1) for z in (.70, .86, 1.03
 GATE_UP = U.find([("y", y, z, -1) for y, z in ((.842, 1.30), (.826, 1.50), (.806, 1.72), (.782, 1.94), (.757, 2.10))])
 GATE_UP = join((U.along(1, GATE, 0.0, -1)[0][0], 0), GATE_UP, (GATE_UP[-1, 0], GATE_TOP * UB))
 
-GRILLE = S.half([("y", 0, .710, 1), ("y", .500, .714, 1), ("y", .568, .775, 1), ("y", .570, .905, 1), ("y", 0, .915, 1)], (.030, .020, .020), 1)
+GRILLE = S.half([("y", 0, .710, 1), ("y", .465, .714, 1), ("y", .530, .775, 1), ("y", .538, .905, 1), ("y", 0, .915, 1)], (.030, .020, .020), 1)
 MOUTH = S.half([("y", 0, .392, 1), ("y", .480, .394, 1), ("y", .560, .430, 1), ("y", .560, .492, 1), ("y", 0, .498, 1)], (.014, .018, .014), 1)
 FOG = dense(rounded(L.find([("y", .680, .430, 1), ("y", .800, .436, 1), ("y", .800, .540, 1), ("y", .680, .535, 1)]), .018), .06)
 
 
-def pressed(shop, skin, loop, depth=.010):
+def pressed(shop, skin, loop, depth=.015):
     """A shallow panel pressed into sheet metal; returns the hole to leave in the sheet round it."""
-    floor = inset(loop, .012)
+    floor = inset(loop, .017)
     p = [skin.point(loop), skin.point((loop + floor) / 2, -depth * .5), skin.point(floor, -depth)]
-    n = skin.normal(loop)
-    shop.band("Paint", p, [n] * 3)
+    n, inward = skin.normal(loop), unit(skin.point(floor) - skin.point(loop))
+    shop.band("Paint", p, [unit(n + inward * .25), unit(n + inward * .95), unit(n + inward * .25)])
     shop.panel("Paint", skin, floor, lift=-depth)
     return loop
 
@@ -158,9 +158,9 @@ def headlamp(m):
     # Two round lamps over a light bar along the foot.
     S.ribbon(m, "Lamp", at, [.05, .28, .55, .80], [.13, .12, .13, .24], -.012, .011)
     S.ribbon(m, "BlackGloss", at, [.08, .40, .78], [.30, .30, .36], -.026, .007, .012)
-    for p, size in ((.20, .046), (.46, .040)):
+    for p, size in ((.19, .056), (.49, .050)):
         S.projector(m, at(p, .60)[0], size, .050, 16, soft=.9)
-    S.ribbon(m, "Indicator", at, [.68, .76, .86], [.60, .60, .60], -.020, .046)
+    S.ribbon(m, "Indicator", at, [.68, .76, .86], [.60, .60, .60], -.020, .062)
     S.cover(m, loop)
     return L.point(at(.33, .55), .004)[0]
 
@@ -181,15 +181,15 @@ def face(m):
     m.edge("Trim", L, GRILLE, .055, False, -.006)
     m.panel("LampHousing", L, trim(L, GRILLE, .004), lift=-.055)
     m.moulding("Trim", L, GRILLE, .020, .009, 0, False, True)
-    for z, y in ((.756, .545), (.812, .558), (.868, .558)):
+    for z, y in ((.756, .500), (.812, .520), (.868, .524)):
         bar = L.find([("y", v, z, 1) for v in np.linspace(0, y, 6)])
         bar[0, 0] = LA
         m.moulding("Trim", L, bar, .026, .022, -.036, False, True)
-    bar = L.find([("y", v, .8135, 1) for v in np.linspace(0, .556, 6)])
+    bar = L.find([("y", v, .8135, 1) for v in np.linspace(0, .518, 6)])
     bar[0, 0] = LA
     m.moulding("DarkChrome", L, bar, .007, .003, -.013)
     m.edge("Trim", L, MOUTH, .050, False, -.006)
-    m.panel("LampHousing", L, trim(L, MOUTH, .004), lift=-.050, every=3)
+    m.panel("LampHousing", L, trim(L, MOUTH, .004), lift=-.050)
     for z in (.428, .463):
         bar = L.find([("y", v, z, 1) for v in np.linspace(0, .535, 6)])
         bar[0, 0] = LA
@@ -256,17 +256,21 @@ def roof(body):
 def fittings(body, ends):
     b = Shop(body)
     S.plate(ends, 1, .5635)
-    S.plate(ends, -1, .4300)
-    b.seam(L, L.find([("y", 0, z, -1) for z in (.606, .72, .86, 1.03, 1.11, 1.17, 1.236)]))
-    b.seam(U, np.c_[np.zeros(9), np.linspace(0, GATE_TOP, 9) * UB])
+    S.plate(ends, -1, .5000, .006)
+    # A rubber strip seals the joint between the two rear doors.
+    middle = L.find([("y", 0, z, -1) for z in (.606, .72, .86, 1.03, 1.11, 1.17, 1.236)])
+    middle[:, 0] = 0
+    b.moulding("GlassSeal", L, middle, .020, .004)
+    b.moulding("GlassSeal", U, np.c_[np.zeros(9), np.linspace(0, GATE_TOP, 9) * UB], .020, .004)
     for s in (1, -1):
         shop = Shop(ends, s)
         flat = dense(rounded(L.find([("y", y, z, -1) for y, z in ((.700, .485), (.850, .487), (.852, .530), (.700, .528))]), .006, 2), .06)
         shop.panel("RedLens", L, flat, lift=.0030, every=2)
         shop.edge("RedLens", L, flat, .004, start=.0030)
         S.sensor(shop, [("y", .300, .545, -1), ("y", .620, .550, -1)])
-        # A deep step in the top of the rear bumper.
-        shop.mesh.box("Trim", (-2.572, s * .42, .600), (.050, .74, .010))
+        # A ribbed step in the top of the rear bumper.
+        for x in (-2.578, -2.566, -2.554):
+            shop.mesh.box("Trim", (x, s * .30, .6015), (.0055, .50, .006))
         stop = np.c_[np.linspace(0, .16, 3), np.full(3, .972 * UB)]
         shop.panel("RedLens", U, join(stop + (0, .010), stop[::-1] - (0, .010)), lift=.004)
         for u0, u1 in ([(13.7, 12.2)] if s > 0 else [(12.9, 11.8)]):
@@ -301,6 +305,7 @@ def make():
     body.box("Seat", (.540, 0, 1.975), (.760, 1.560, .020))
     body.box("Seat", (1.500, 0, .820), (.044, 1.240, .72))
     root = finish("van", body, ends, doors, [float(v) for v in mount], [(HINGE, .9949216)])
+    root["cabHeader"] = [0.88, 2.015]  # visors and mirror hang from the headlining, not the load box roof
     root["undertray"] = True  # it has a floor of its own, so the packer adds none
     return root
 
