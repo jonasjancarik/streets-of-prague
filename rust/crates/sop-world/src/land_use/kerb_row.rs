@@ -12,7 +12,7 @@ pub(super) const WIDE: f64 = 0.24;
 pub(super) const CODE: f64 = 1024.;
 const TURN: f64 = std::f64::consts::PI / 90.;
 /// Staroměstské náměstí, in the map's metres.
-const OLD_TOWN: Point = [-3259., 3069.];
+pub(super) const OLD_TOWN: Point = [-3259., 3069.];
 
 /// Nearly every old street has the row, few on the outskirts do. It comes and goes
 /// by whole blocks of streets.

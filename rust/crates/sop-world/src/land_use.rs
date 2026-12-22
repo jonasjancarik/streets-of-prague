@@ -18,6 +18,8 @@ mod wear;
 mod mends;
 #[cfg(not(target_arch="wasm32"))]
 mod kerb_row;
+#[cfg(not(target_arch="wasm32"))]
+mod cellar;
 use std::{
     collections::{BTreeMap, HashMap},
     mem::size_of,

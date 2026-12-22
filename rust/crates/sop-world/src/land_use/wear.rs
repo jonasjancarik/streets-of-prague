@@ -1,6 +1,6 @@
 //! Source ground.ts streetWear and joint gutter shading. All randomness
 //! is positional, independent of the gameplay generator and traffic state.
-use super::{Meter, Prepared, STREET_WEAR, World, kerb_row, mends, shade};
+use super::{Meter, Prepared, STREET_WEAR, World, cellar, kerb_row, mends, shade};
 use crate::{
     ground_subdivision as g,
     roads::{self, Street},
@@ -95,6 +95,7 @@ pub(super) fn prepare(w: &World, out: &mut Prepared, m: &mut Meter<'_>) -> Resul
         }
     }
     flush(&mut mesh, w, out, m, 4096)?;
+    cellars(w, &mut mesh, out, m)?;
     let count = t
         .drive
         .iter()
@@ -130,6 +131,27 @@ pub(super) fn prepare(w: &World, out: &mut Prepared, m: &mut Meter<'_>) -> Resul
         repairs(e, &t.utility, &mut mesh, m, scratch + out.heap_bytes())?;
     }
     flush(&mut mesh, w, out, m, scratch)
+}
+fn cellars(w: &World, mesh: &mut g::Geometry, out: &mut Prepared, m: &mut Meter<'_>) -> Result<()> {
+    let t = &w.tiles[0].metadata;
+    let mut pavements = Vec::new();
+    let sources = ["pavement", "pavement_asphalt"].map(|k| t.roads.get(k));
+    pavements.try_reserve_exact(sources.iter().flatten().map(|v| v.len()).sum())?;
+    pavements.extend(sources.into_iter().flatten().flatten());
+    let points = pavements.iter().flat_map(|p| p.iter()).map(Vec::len).sum::<usize>() as u64;
+    for house in t.buildings.iter().filter(|b| cellar::has(b)) {
+        if mesh.positions.len() > 4096 {
+            flush(mesh, w, out, m, 4096)?;
+        }
+        let ring = &house.rings[0];
+        // A light every three metres at the closest, tested in three places.
+        let most = ring.len() + ((0..ring.len()).map(|i| (ring[i], ring[(i + 1) % ring.len()])).map(|(a, b)| hypot2(b[0] - a[0], b[1] - a[1])).sum::<f64>() / 3.) as usize;
+        m.phase(out.heap_bytes() + 2 * mesh.retained_bytes() + most * (cellar::VERTICES * 32 + cellar::INDICES * 8) + pavements.capacity() * 8 + 4096)?;
+        m.work(most as u64 * (3 * points + 64))?;
+        reserve(mesh, most * cellar::VERTICES, most * cellar::INDICES)?;
+        cellar::lay(mesh, house, &pavements)?;
+    }
+    flush(mesh, w, out, m, 4096)
 }
 fn ends(e: &Street) -> Result<(&str, &str)> {
     Ok((

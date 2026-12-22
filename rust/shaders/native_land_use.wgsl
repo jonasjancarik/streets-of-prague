@@ -147,12 +147,50 @@ fn kerb_row(i:Output)->vec4<f32>{
     // From above two courses are thinner than a pixel and only tint the edge.
     return vec4(lit.rgb,1.-.65*smoothstep(.07,.2,min(length(foot[0]),length(foot[1]))));
 }
+// A cellar light at the foot of a house (sop-world land_use/cellar.rs): bars, a pierced
+// plate or glass prisms in an iron frame, over a shaft full of leaves and dust.
+fn cellar_light(i:Output)->vec4<f32>{
+    let p=vec2(i.world.x,-i.world.z);let code=i.lay-2048.;let kind=floor(code/512.);let rest=code-kind*512.;
+    let way=floor(rest*.5);let across=clamp(rest-way*2.-.5,0.,1.);
+    let a=way*3.14159265/90.;let dir=vec2(cos(a),sin(a));let s=dot(p,dir);
+    let foot=mat2x2<f32>(dpdx(p),dpdy(p));let along=max(abs(dot(foot[0],dir))+abs(dot(foot[1],dir)),.0008);
+    let level=max(fwidth(across),.004);let pixel=length(vec2(length(foot[0]),length(foot[1])));
+    // How much iron or glass a pixel holds, and the slope of its rounded edge along the wall.
+    let pitch=select(select(.031,.045,kind>.5),.092,kind>1.5);let half_=select(select(.0062,.0135,kind>.5),.038,kind>1.5);
+    let cell=(fract(s/pitch)-.5)*pitch;let row=(fract(across*select(5.,3.,kind>1.5))-.5)*select(.066,.11,kind>1.5);
+    var inner=half_-abs(cell);var lean=clamp(-cell/half_,-1.,1.);
+    if(kind>.5&&kind<1.5){inner=length(vec2(cell,row))-.0105;lean=0.;}
+    if(kind>1.5){inner=min(inner,.047-abs(row));}
+    let mean=select(select(.4,.83,kind>.5),.72,kind>1.5);
+    let solid=mix(clamp(inner/along+.5,0.,1.),mean,smoothstep(.5,1.4,along/pitch));
+    let frame=max(1.-smoothstep(.07-level,.07+level,across),smoothstep(.93-level,.93+level,across));
+    let sunny=source_ground_relief(p);let near=1.-smoothstep(.003,.012,pixel);
+    let patchy=road_noise(p*7.);let fine=road_noise(p*83.);
+    // Soles keep the iron bright in the middle, rust and dirt sit by the wall.
+    let worn=smoothstep(.4,.95,patchy*.35+across*.4+road_noise(p*31.)*.25)*mix(1.,.45+.8*fine,near);
+    let rust=mix(vec3(.05,.04,.034),vec3(.115,.058,.03),smoothstep(.4,.8,road_noise(p*19.)*.7+patchy*.3));
+    let iron=mix(rust,vec3(.13,.128,.122),worn*.65);
+    let sludge=road_noise(p*37.+vec2(5.));let shaft=mix(vec3(.004),vec3(.03,.021,.012),smoothstep(.6,.85,sludge)*.6);
+    var c=mix(shaft,iron,solid);var rough=mix(.95,mix(.82,.42,worn),solid);
+    if(kind>1.5){
+        // Old glass: green in its depth, scratched white, now and then patched with mortar.
+        let id=road_hash(vec2(floor(s/pitch),floor(across*3.)+way));let scratch=smoothstep(.3,.9,road_noise(p*210.)*.35+fine*.3+patchy*.35);
+        let glass=select(mix(vec3(.022,.04,.034),vec3(.19,.21,.19),scratch*.55),vec3(.23,.22,.2),id<.09);
+        c=mix(iron*.8,glass,solid*(1.-frame));rough=mix(.8,select(mix(.34,.62,scratch),.9,id<.09),solid*(1.-frame));
+    }else{c=mix(c,iron,frame);rough=mix(rough,mix(.82,.42,worn),frame);}
+    c*=sunny*mix(.62,1.,smoothstep(0.,.5,across));
+    let wet=asphalt_frame.weather.x;c*=mix(1.,.7,wet);rough=mix(rough,min(rough,.25),wet*max(solid,frame)*.8);
+    let tilt=dir*lean*lean*lean*select(.8,.12,kind>1.5)*near*(1.-frame)*solid*asphalt_frame.control.y;
+    let lit=ground_finish(c,normalize(vec3(tilt.x*-1.,1.,tilt.y)),i.world,rough,wet*.12*max(solid,frame));
+    return vec4(source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth).rgb,mix(1.,.8,smoothstep(.03,.1,pixel)));
+}
 @fragment fn fs_land(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
     if land_layer.properties.x==255. {
         // webgpu/soft.ts. Linearized display colour (.08,.07,.06),
         // squared interpolated alpha, no weather lighting or fog.
         let dig=source_dig();
         if !front || source_cut_hidden(i.world) || distance(i.world.xz,dig.xy)<dig.z {discard;}
+        if i.lay>=2000. {return cellar_light(i);}
         if i.lay>=1000. {return kerb_row(i);}
         if i.lay>=8. {return road_mended(i);}
         let colour=vec3(.0071944093,.0059810596,.0048963101)/max(abs(land_season.bed.w),.001);
