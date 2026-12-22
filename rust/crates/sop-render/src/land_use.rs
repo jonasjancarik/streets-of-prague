@@ -338,6 +338,10 @@ impl Ready {
             range
         }else{0..EARLY_LAYERS};
         p.set_pipeline(&self.pipeline);
+        #[cfg(windows)]
+        let present = pages.values().filter(|p| p.renderable()).fold(0u64, |mask, page| {
+            mask | page.land_index.as_ref().map_or(u64::MAX, |index| index.present)
+        });
         for layer in sop_world::land_use::source_layers().map(|(i,_)|i)
             .chain(EARLY_LAYERS..SPECS.len()).filter(|i|layers.contains(i)) {
             #[cfg(not(target_arch="wasm32"))]
@@ -362,13 +366,12 @@ impl Ready {
                 }
                 p.set_pipeline(&self.pipeline);
             }
+            // The court-line draw above is independent of the square layer.
+            #[cfg(windows)]
+            if present & (1u64 << layer) == 0 { continue; }
             let mut bound = None;
             for page in pages.values().filter(|p| p.renderable()) {
-                let start = page.land.partition_point(|c| (c.layer as usize) < layer);
-                let mut parts = page.land[start..]
-                    .iter()
-                    .take_while(|c| c.layer as usize == layer)
-                    .peekable();
+                let mut parts = page.land_layer(layer).iter().peekable();
                 while let Some((first, last)) = visible_run(
                     &mut parts,
                     |c| c.shown(main, view, stats),
@@ -396,6 +399,65 @@ impl Ready {
         }
     }
 }
+// Land parts are immutable and sorted before publication. Keep the
+// original court order and leave tunnel depth in its separate pass.
+#[cfg(windows)]
+pub(super) struct LayerIndex {
+    starts: [u16; sop_world::land_use::SPECS.len() + 1],
+    present: u64,
+}
+
+#[cfg(windows)]
+impl LayerIndex {
+    pub(super) fn new(layers: impl Iterator<Item = u16>) -> Option<Self> {
+        const N: usize = sop_world::land_use::SPECS.len();
+        const { assert!(N <= 64); }
+        let mut starts = [0u16; N + 1];
+        let mut present = 0u64;
+        let mut next = 0usize;
+        let mut count = 0u16;
+        for layer in layers {
+            if layer == sop_world::land_use::TUNNEL_DEPTH { break; }
+            let i = usize::from(layer);
+            if i >= N || next > i + 1 { return None; }
+            present |= 1u64 << i;
+            starts[next..i + 1].fill(count);
+            next = i + 1;
+            count = count.checked_add(1)?;
+        }
+        starts[next..].fill(count);
+        Some(Self { starts, present })
+    }
+}
+
+impl crate::pages::Page {
+    fn land_layer(&self, layer: usize) -> &[GpuPart] {
+        #[cfg(windows)]
+        if let Some(index) = &self.land_index {
+            return &self.land[index.starts[layer] as usize..index.starts[layer + 1] as usize];
+        }
+        let start = self.land.partition_point(|c| (c.layer as usize) < layer);
+        let rest = &self.land[start..];
+        &rest[..rest.partition_point(|c| (c.layer as usize) == layer)]
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn land_layer_index_matches_sorted_runs_and_excludes_tunnel_depth() {
+    use sop_world::land_use::{SPECS, TUNNEL_DEPTH};
+    let last = (SPECS.len() - 1) as u16;
+    for layers in [&[][..], &[TUNNEL_DEPTH], &[0, 0, 2, 4, 4, last, TUNNEL_DEPTH], &[last, last]] {
+        let index = LayerIndex::new(layers.iter().copied()).unwrap();
+        for i in 0..SPECS.len() {
+            let from = layers.partition_point(|&v| usize::from(v) < i);
+            let to = layers.partition_point(|&v| usize::from(v) <= i);
+            assert_eq!(usize::from(index.starts[i])..usize::from(index.starts[i + 1]), from..to);
+            assert_eq!(index.present & (1u64 << i) != 0, from < to);
+        }
+    }
+}
+
 // A layer is already in draw order. A skipped part breaks a range and
 // stays out of the index stream, including between two visible neighbours.
 fn visible_run<'a, T: 'a>(
@@ -807,17 +869,7 @@ impl crate::Renderer {
         ticket: sop_world::streaming::Ticket,
         bank: Option<&sop_world::land_use::Prepared>,
     ) -> Result<()> {
-        let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
-            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-            #[cfg(not(target_arch="wasm32"))] primary_bounds:None,
-            primary_heads: [0;4], chunks: Vec::new(),
-            stone:Vec::new(), close:None,
-            land: Vec::new(),
-            land_expected: None,
-            land_source: false,
-            fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-        });
+        let page = self.pages.entry(ticket).or_default();
         ensure!(!page.ready, "land expectation on committed page");
         let n = bank.map_or(0, |p| p.parts.len());
         ensure!(

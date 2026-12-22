@@ -65,6 +65,8 @@ pub(super) struct Page {
     pub(super) render_enabled:Option<bool>,
     pub water_chunks:Option<std::sync::Weak<Vec<Chunk>>>,
     pub land:Vec<crate::land_use::GpuPart>,
+    #[cfg(windows)]
+    pub(super) land_index: Option<crate::land_use::LayerIndex>,
     pub land_expected:Option<usize>,
     pub land_source:bool,
     pub fences:Vec<crate::mapped_fences::GpuPart>,
@@ -147,6 +149,10 @@ impl Page {
         #[cfg(not(target_arch="wasm32"))]
         {
             self.primary_bounds = primary_bounds::union(self.chunks.iter().map(|c| c.bounds));
+        }
+        #[cfg(windows)]
+        {
+            self.land_index = crate::land_use::LayerIndex::new(self.land.iter().map(|p| p.layer));
         }
         self.ready=true;
     }
@@ -527,13 +533,7 @@ impl Renderer {
         let vertices = crate::buffer_upload::create(&self.device,"spatial world vertices",bytemuck::cast_slice(&chunk.vertices),wgpu::BufferUsages::VERTEX)?;
         let indices = crate::buffer_upload::create(&self.device,"spatial world indices",bytemuck::cast_slice(&chunk.indices),wgpu::BufferUsages::INDEX)?;
         if poll { self.poll_device_loss()?; } else { self.device_loss.check_owner(&self.lighting_owner)?; }
-        let page = self.pages.entry(ticket).or_insert(Page {
-            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              #[cfg(not(target_arch="wasm32"))] primary_bounds:None,
-              primary_heads: [0;4], chunks: Vec::new(),
-            stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-        });
+        let page = self.pages.entry(ticket).or_default();
         page.chunks.push(GpuChunk {primary_next:0,
             storage: Storage::Separate(vertices,indices),
             count: chunk.indices.len() as u32,
@@ -653,13 +653,7 @@ impl Renderer {
         let bytes = ready.bytes();
         self.pages
             .entry(ticket)
-            .or_insert(Page {
-                #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              #[cfg(not(target_arch="wasm32"))] primary_bounds:None,
-              primary_heads: [0;4], chunks: Vec::new(),
-                stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-            })
+            .or_default()
             .stone
             .push(ready);
         if self.profiling {
@@ -694,13 +688,7 @@ impl Renderer {
         stone_chunks: usize,
     ) -> anyhow::Result<()> {
         if normal_chunks == 0 && stone_chunks == 0 {
-            self.pages.entry(ticket).or_insert(Page {
-                #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              #[cfg(not(target_arch="wasm32"))] primary_bounds:None,
-              primary_heads: [0;4], chunks: Vec::new(),
-                stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-            });
+            self.pages.entry(ticket).or_default();
         }
         // A requested Source relief/sky view is part of the same page.
         self.ground_relief_commit_gate(ticket)?;
@@ -726,13 +714,7 @@ mod tests {
     use super::*;
     #[test]
     fn missing_either_primary_stream_cannot_commit_page() {
-        let mut p = Page {
-            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              #[cfg(not(target_arch="wasm32"))] primary_bounds:None,
-              primary_heads: [0;4], chunks: Vec::new(),
-            stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-        };
+        let mut p = Page::default();
         assert!(p.commit(1, 0).is_err());
         assert!(!p.ready);
         assert!(p.commit(0, 1).is_err());
