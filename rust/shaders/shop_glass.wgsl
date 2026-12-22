@@ -75,7 +75,7 @@ fn room_seen(layer:i32,shell:i32,start:vec2<f32>,ray:vec3<f32>,lod:f32)->vec4<f3
  // bare room has been looked at. One search a stride at most, whichever of the two needs it:
  // Direct3D's compiler writes the search out in full wherever it stands, and gives up on a loop
  // that writes a vector's component by index.
- var slipped=-1.;var bare=-1.;var from=0.;
+ var slipped=-1.;var bare=-1.;var seen_to=0.;
  for(var i=1;i<=steps&&hit==ROOM_DEEP;i++){
   // Even steps across the picture: closer together near the window, where things move most.
   let s=f32(i)/f32(steps)*far;let t=ROOM_EYE.y*s/(1.-s);let to=room_place(start+run*t,t);
@@ -85,14 +85,14 @@ fn room_seen(layer:i32,shell:i32,start:vec2<f32>,ray:vec3<f32>,lod:f32)->vec4<f3
   else if(t<d){slipped=-1.;}
   else{
    let e=room_step(shell,to,level);
-   if(t<e){bare=-1.;from=t;}
+   if(t<e){bare=-1.;seen_to=t;}
    else if(bare>=0.){if(e>bare+.18){hit=t;}}
-   else{book=shell;depth=e;before=from;}
+   else{book=shell;depth=e;before=seen_to;}
   }
   if(book>=0){
    let m=room_meet(book,start,run,before,t,depth,level);
    if(m.y<.075){hit=m.x;chosen=book;}
-   else if(first){slipped=m.z;from=last;}
+   else if(first){slipped=m.z;seen_to=last;}
    else{bare=m.z;}
   }
   last=t;
