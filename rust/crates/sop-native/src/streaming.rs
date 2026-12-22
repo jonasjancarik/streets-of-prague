@@ -1669,11 +1669,11 @@ impl Streaming {
                 let event=match (permit,retry_permit){
                     (Some(worker),Some(retained))=>Event::StreamPhysicsTile(retry_download,Box::new(crate::native_physics_io::TileFinished::new_dual_with_scope(ticket,result,worker,retained,map_scope,retry_scope.expect("dual retry scope")))),
                     (Some(permit),None)=>{
-                        let done=Box::new(if prepaid_capture {
-                            crate::native_physics_io::TileFinished::joined_capture(ticket,result,permit,map_scope)
-                        } else {
-                            crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope)
-                        });
+                        // Both the generation job and optional capture have
+                        // joined. Transfer the retained result once, including
+                        // a visual-only page, before admitting another job.
+                        let done=Box::new(crate::native_physics_io::TileFinished::joined_build(
+                            ticket, result, permit, map_scope));
                         // Keep both the payload and its loan through ordered enqueue,
                         // even when a later fetch fails or finishes first.
                         Event::StreamPhysicsTile(retry_download,worker_pool::in_ticket_order(done,prior).await)

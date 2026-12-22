@@ -109,14 +109,13 @@ impl TileFinished {
     /// Only after the builder has joined, its scratch and inputs are gone,
     /// and the host has exclusive ownership of the actual worker loan. The
     /// charged payload continues to travel with its ticket until admission.
-    pub(super) fn joined_capture(
+    pub(super) fn joined_build(
         ticket: Ticket,
         result: Result<PreparedTile, String>,
         mut loan: TemporaryCpu,
         map_scope: Option<Arc<native_physics_main::MapScope>>,
     ) -> Self {
         if let Ok(p) = &result
-            && p.physics.as_ref().is_ok_and(Option::is_some)
             && loan.shrink_to(p.cpu_budget_bytes).is_ok()
         {
             return Self { ticket, result, permit: PublicationPermit::Joined(loan),
@@ -151,7 +150,7 @@ impl TileFinished {
             // Destroy the actual stale payload while both reservations remain.
             drop(self.result);drop(self.permit);return(self.ticket,false);
         }
-        // Worker/input envelopes keep their original conservative overlap.
+        // Unjoined worker/input envelopes keep their conservative overlap.
         // A measured retained retry instead transfers its authenticated charge;
         // both retain payload/metadata scope through stale/refused destruction.
         let result=self.result.map(|p|{let bytes=p.cpu_budget_bytes;(p,bytes)});

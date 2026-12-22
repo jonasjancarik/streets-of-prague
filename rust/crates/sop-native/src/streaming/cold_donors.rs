@@ -464,7 +464,7 @@ mod tests {
             gpu_requested: true, cpu_required: false }]).unwrap();
         let ticket = cache.requests()[0];
         let pressure = cache.reserve_temporary_cpu(cache.cpu_headroom()).unwrap();
-        let done = crate::native_physics_io::TileFinished::joined_capture(
+        let done = crate::native_physics_io::TileFinished::joined_build(
             ticket, Ok(staged), loan, None,
         );
         assert_eq!(done.publish(&mut cache), (ticket, true));
@@ -479,6 +479,33 @@ mod tests {
         }
         assert!(capture.upgrade().is_none());
         assert_eq!(cache.counts().cpu_bytes, 0);
+    }
+
+    #[test]
+    fn joined_visual_tile_keeps_its_paid_output_when_the_cache_is_full() {
+        let (files, index) = city();
+        let id = TileId(52, 55);
+        let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+        let tile = ready(TileBytes::fetch(&files, &index, id)).unwrap()
+            .build_with_sources(index, Some(sources)).unwrap();
+        assert!(tile.physics.as_ref().is_ok_and(Option::is_none));
+        let digest = tile.source_digest;
+        let bytes = tile.cpu_budget_bytes;
+        let mut cache = Cache::<PreparedTile>::new(Budget::default()).unwrap();
+        cache.reconcile([Demand { tile: id, priority: 0, required: true,
+            cpu_required: false, gpu_requested: true }]).unwrap();
+        let ticket = cache.requests()[0];
+        let worker = cache.reserve_temporary_cpu(bytes + 1024).unwrap();
+        let pressure = cache.reserve_temporary_cpu(cache.cpu_headroom()).unwrap();
+        let done = crate::native_physics_io::TileFinished::joined_build(ticket, Ok(tile), worker, None);
+        assert_eq!(cache.cpu_headroom(), 1024);
+        assert_eq!(done.publish(&mut cache), (ticket, true));
+        let held = cache.resident(id).unwrap();
+        assert_eq!(held.payload.as_ref().unwrap().source_digest, digest);
+        assert!(held.cpu_rejection.is_none());
+        assert_eq!(cache.cpu_headroom(), 1024);
+        drop(pressure);
+        assert_eq!(cache.counts().cpu_bytes, bytes);
     }
 
     #[test]
