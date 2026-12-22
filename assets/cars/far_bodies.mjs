@@ -19,8 +19,8 @@ const CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pic
 const INPUTS = ['street-road', 'street-extra', 'formed-sedan', 'formed-coupe', 'street-old'];
 const WHEEL = 120, BODY = 1750; // triangles for one wheel and for all the rest
 // Rebuilt bodies (estate.py) keep their wheels, lamps, grille and mirrors out here as well.
-const FULLER = { estate: [420, 6400] };
-// Every class again, for cars about seventy pixels long and less.
+const FULLER = {};
+// Every class again, for cars about sixty pixels long and less.
 const SMALL = 620;
 const WINDOW = [0.0129, 0.0212, 0.0296]; // #1e2830, linear
 const PLATE = [0.62, 0.64, 0.61], LENS = [0.20, 0.23, 0.25], RED = [0.22, 0.012, 0.014];
@@ -280,12 +280,12 @@ for (const kind of CLASSES) {
   const full = [simplify(shell, body, body > BODY ? .02 : .06, true), ...wheels.map((w) => simplify(w, tyre, body > BODY ? .02 : .05))];
   const lights = cover ? guides(lit, cover) : lamps(lit);
   // Lamps and grille of a rebuilt body thin out by themselves, or the paint swallows them.
-  const [face, skin] = [[], []], flat = shell.map(plain);
+  const { rest: flat, solids } = fittings(shell.map(plain), kind === 'taxi'), [face, skin] = [[], []];
   for (let t = 0; t < flat.length; t += 3) {
     const r = flat[t], hue = cover && r[9] !== 1 && r[6] !== WINDOW[0] && (r[0] > 1.6 || r[0] < -1.7) && r[1] > .25;
     (hue ? face : skin).push(...flat.slice(t, t + 3));
   }
-  const least = [coarse(skin), ...(face.length ? [simplify(face, 200, .03, false, .5)] : []), ...wheels.map(disc)];
+  const least = [coarse(skin), ...solids, ...(face.length ? [simplify(face, 200, .03, false, .5)] : []), ...wheels.map(disc)];
   report[kind] = { full: write(packed, [...full, lights, ...kits.get(kind)]), small: write(small, [...least, cover ? thin(lights) : lights, ...kits.get(kind).map(thin)]),
     seen: (shell.length + wheels.flat().length) / 3, parts: [full, least].map((all) => all.map((p) => p.index.length / 3)), error: +full[0].reached.toFixed(4) };
   console.log(kind, JSON.stringify(report[kind]));
@@ -302,6 +302,50 @@ function coarse(list) {
   let part = simplify(list, 2 * SMALL, .05, .016, .3);
   for (const error of [.08, .11, .14]) if (part.index.length / 3 > SMALL) part = simplify(Array.from(part.index, (k) => part.rows[k]), SMALL, error, .02, .2);
   return part;
+}
+
+// Door mirrors and a taxi's sign stand clear of the body and are the first things a
+// simplifier drops, often on one side only. Take them out and put a plain solid in for each.
+function fittings(list, taxi) {
+  const wide = (side) => Math.max(...list.filter((r) => r[1] < .7 && r[2] * side > 0).map((r) => Math.abs(r[2])));
+  const walls = { 1: wide(1), [-1]: wide(-1) }, top = Math.max(...list.map((r) => r[1])), rest = [], out = { 1: [], [-1]: [], sign: [] };
+  for (let t = 0; t < list.length; t += 3) {
+    const p = list.slice(t, t + 3), [x, y, z] = [0, 1, 2].map((k) => (p[0][k] + p[1][k] + p[2][k]) / 3), side = z > 0 ? 1 : -1;
+    const sign = taxi && y > top - .125 && Math.abs(z) < .35;
+    (sign ? out.sign : y > .78 && x > .2 && Math.abs(z) > walls[side] - .012 ? out[side] : rest).push(...p);
+  }
+  const solids = [1, -1].map((side) => {
+    const p = out[side];
+    assert(p.length > 9, 'door mirror');
+    const paint = p.filter((r) => r[9] === 1).length * 3 > p.length;
+    return solid(p, { inner: walls[side] - .07, side, tint: paint ? [1, 1, 1] : [.014, .015, .016], tag: +paint, back: WINDOW, nose: .62 });
+  });
+  if (taxi) solids.push(solid(out.sign, { tint: [.80, .78, .70], tag: 0, nose: .9 }));
+  return { rest, solids };
+}
+
+// A box round some triangles, narrowed towards its front by `nose`.
+function solid(list, { inner, side, tint, tag, back, nose }) {
+  const lo = [0, 1, 2].map((k) => Math.min(...list.map((r) => r[k]))), hi = [0, 1, 2].map((k) => Math.max(...list.map((r) => r[k])));
+  if (side > 0) lo[2] = inner; else if (side) hi[2] = -inner;
+  const mid = [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2), rows = [], index = [];
+  const at = (x, y, z) => [x ? hi[0] : lo[0], ...[[y, 1], [z, 2]].map(([h, k]) => mid[k] + ((h ? hi : lo)[k] - mid[k]) * (x ? nose : 1))];
+  for (const [n, corners] of [[[-1, 0, 0], [[0, 0, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1]]], [[1, 0, 0], [[1, 0, 0], [1, 0, 1], [1, 1, 1], [1, 1, 0]]],
+    [[0, 1, 0], [[0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1]]], [[0, -1, 0], [[0, 0, 0], [0, 0, 1], [1, 0, 1], [1, 0, 0]]],
+    [[0, 0, 1], [[0, 0, 1], [0, 1, 1], [1, 1, 1], [1, 0, 1]]], [[0, 0, -1], [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]]]) {
+    if (side && n[2] === -side) continue;
+    const first = rows.length, pane = back && n[0] < 0;
+    for (const c of corners) rows.push([...at(...c), ...n, ...(pane ? back : tint), pane ? 0 : tag]);
+    index.push(...frontwards(rows, first, n));
+  }
+  return { rows, index };
+}
+
+// Two triangles of a quad, turned so that their front faces along n.
+function frontwards(rows, k, n) {
+  const e = [0, 1, 2].map((c) => rows[k + 1][c] - rows[k][c]), f = [0, 1, 2].map((c) => rows[k + 2][c] - rows[k][c]);
+  const up = (e[1] * f[2] - e[2] * f[1]) * n[0] + (e[2] * f[0] - e[0] * f[2]) * n[1] + (e[0] * f[1] - e[1] * f[0]) * n[2] > 0;
+  return up ? [k, k + 1, k + 2, k, k + 2, k + 3] : [k, k + 2, k + 1, k, k + 3, k + 2];
 }
 
 // A tyre and a rim, plain and round.

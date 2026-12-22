@@ -35,7 +35,7 @@ const _: () = assert!(size_of::<Packed>() == INSTANCE_BYTES);
 struct Tagged {
     class: usize,
     visible:bool,
-    old:bool,
+    part:u8,
     packed: Packed,
 }
 #[derive(Clone, Copy, Default, Debug, serde::Serialize)]
@@ -47,8 +47,12 @@ pub struct Status {
 }
 /// Additional bounded offscreen-tag padding and eight depth-only ranges.
 pub(crate) const SHADOW_CPU_BYTES:usize=MAX_INSTANCES*(size_of::<Tagged>()-size_of::<usize>()-size_of::<Packed>())+size_of::<Runs>();
-/// Rows of each class that wear its ordinary and its older body.
-type Runs = [[Range<u32>; 2]; CLASSES.len()];
+/// Rows of each class that wear each of its `traffic::Body::parts`.
+type Runs = [[Range<u32>; PARTS]; CLASSES.len()];
+const PARTS: usize = 4;
+/// Metres of car to half the height of the view, beyond which it wears its smaller body:
+/// 4.6 m are then about 75 of 1080 lines.
+const SMALL: f32 = 34.;
 struct Staged {
     camera: CameraUniform,
     status: Status,
@@ -120,8 +124,8 @@ impl Frame {
         Self {
             scratch: Vec::with_capacity(MAX_INSTANCES),
             packed: Vec::with_capacity(MAX_INSTANCES),
-            ranges: std::array::from_fn(|_| [0..0, 0..0]),
-            shadow_ranges:std::array::from_fn(|_|[0..0, 0..0]),
+            ranges: std::array::from_fn(|_| std::array::from_fn(|_| 0..0)),
+            shadow_ranges:std::array::from_fn(|_|std::array::from_fn(|_| 0..0)),
             camera: None,
             status: Status::default(),
         }
@@ -152,8 +156,10 @@ impl Frame {
             vp.is_finite() && vp.determinant().is_finite() && vp.determinant() != 0.,
             "city car camera"
         );
+        // Half the view's height at one metre, whichever way the camera points.
+        let tall = glam::Vec3::from(vp.row(1).truncate()).length();
         self.scratch.clear();
-        let mut totals = [[[0u32; 2]; 2]; CLASSES.len()];
+        let mut totals = [[[0u32; PARTS]; 2]; CLASSES.len()];
         let mut status = Status::default();
         for i in instances {
             ensure!(
@@ -181,21 +187,23 @@ impl Frame {
                 self.scratch.len() < self.scratch.capacity(),
                 "city car visible instance budget"
             );
+            // The size on screen, so that a long lens and a camera high above count alike.
+            let part = usize::from(old) + 2 * usize::from(clip.w_axis.w > SMALL * tall);
             self.scratch.push(Tagged {
-                class,visible,old,
+                class,visible,part:part as u8,
                 packed: Packed {
                     model: i.model,
                     paint: i.paint,
                 },
             });
-            totals[class][usize::from(!visible)][usize::from(old)]+=1;
+            totals[class][usize::from(!visible)][part]+=1;
             status.class_counts[class] += usize::from(visible);
         }
         status.visible = status.class_counts.iter().sum();
         let mut offset = 0u32;
         // For each class the visible rows, then those that only cast shadows; within both,
-        // the ordinary body and then the older one.
-        let mut shadow = std::array::from_fn(|_|[0..0,0..0]);
+        // the body's parts in their own order.
+        let mut shadow = std::array::from_fn(|_|std::array::from_fn(|_| 0..0));
         let ranges = std::array::from_fn(|class| {
             let [seen, hidden] = totals[class].map(|n| n.map(|n| {
                 let start = offset;
@@ -218,7 +226,7 @@ impl Frame {
         let mut first = self.packed.len();
         let mut end = 0;
         for row in &self.scratch {
-            let index = &mut next[usize::from(!row.visible)][row.class][usize::from(row.old)];
+            let index = &mut next[usize::from(!row.visible)][row.class][usize::from(row.part)];
             let slot = *index as usize;
             *index += 1;
             // GPU buffers retain the accepted prefix across shorter draws.
@@ -284,8 +292,7 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
 struct Body {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    /// Indices of the ordinary and the older body.
-    parts: [Range<u32>; 2],
+    parts: [Range<u32>; PARTS],
 }
 pub(crate) struct CityCars {
     pub(crate) impacts:impacts::Bank,
@@ -356,7 +363,7 @@ impl CityCars {
             pass.set_vertex_buffer(0, b.vertices.slice(..));
             pass.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
             for (k, part) in b.parts.iter().enumerate() {
-                // Without an older body the two runs meet, and one draw covers both.
+                // Where the two runs meet, one draw covers both.
                 let runs = if seen[k].end == hidden[k].start {
                     [seen[k].start..hidden[k].end, 0..0]
                 } else {
@@ -440,7 +447,7 @@ impl Renderer {
                             contents: bytemuck::cast_slice(&b.indices),
                             usage: wgpu::BufferUsages::INDEX,
                         }),
-                    parts: [b.main(), if b.old.is_empty() { b.main() } else { b.old.clone() }],
+                    parts: b.parts.clone(),
                 }
             })
             .collect();
@@ -713,9 +720,20 @@ pub(crate) mod tests {
         assert_eq!(f.packed[3].model[3][0], 1.);
         assert_eq!(c.view_projection, camera().matrix(1.5));
     }
-    fn all(rows: &[Range<u32>; 2]) -> Range<u32> {
-        assert_eq!(rows[0].end, rows[1].start);
-        rows[0].start..rows[1].end
+    fn all(rows: &[Range<u32>; PARTS]) -> Range<u32> {
+        assert!(rows.windows(2).all(|pair| pair[0].end == pair[1].start));
+        rows[0].start..rows[PARTS - 1].end
+    }
+    #[test]
+    fn small_on_screen_means_the_smaller_body_at_any_lens() {
+        let mut f = Frame::new();
+        let mut part = |fov: f32, away: f32| {
+            let mut view = camera();
+            (view.eye, view.fov) = ([0., 1., away], fov);
+            let (_, _, r) = f.prepare(view, 1.5, &bounds(), [instance(CLASSES[2], 0.)]).unwrap();
+            r[2].iter().position(|rows| !rows.is_empty()).unwrap()
+        };
+        assert_eq!([part(60., 50.), part(60., 85.), part(20., 85.), part(20., 260.)], [0, 2, 0, 2]);
     }
     #[test]
     fn older_bodies_are_one_run_of_their_class_on_screen_and_off() {
@@ -736,9 +754,9 @@ pub(crate) mod tests {
         ];
         let (_, s, r) = f.prepare(camera(), 1.5, &bounds(), rows).unwrap();
         assert_eq!((s.visible, s.culled), (4, 2));
-        assert_eq!(r[0], [0..1, 1..3]);
-        assert_eq!(f.shadow_ranges[0], [3..4, 4..5]);
-        assert_eq!(r[1], [5..6, 6..6]);
+        assert_eq!(r[0], [0..1, 1..3, 3..3, 3..3]);
+        assert_eq!(f.shadow_ranges[0], [3..4, 4..5, 5..5, 5..5]);
+        assert_eq!(r[1], [5..6, 6..6, 6..6, 6..6]);
         let x: Vec<_> = f.packed.iter().map(|p| p.model[3][0]).collect();
         assert_eq!(x, [1., 0., 0.5, 100000., 100000., 0.]);
     }

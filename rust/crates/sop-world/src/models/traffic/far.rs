@@ -1,5 +1,6 @@
 //! Distant and overhead bodies cut down from the close street models by
-//! `assets/cars/far_bodies.mjs`, so a car keeps its shape when it changes model.
+//! `assets/cars/far_bodies.mjs`, so a car keeps its shape when it changes model. Each comes
+//! twice, the second time for cars about seventy pixels long and less.
 //! Tags of 16 and up number the optional parts of `near_traffic/kit.rs` that still show.
 //! The closed underside of the original body stays (see `super::underside`).
 use super::{Body, CLASSES, OLDER, TrafficVertex};
@@ -8,8 +9,8 @@ use anyhow::{Context, Result, ensure};
 use sop_core::vehicle::FourWheelClass;
 use std::io::Read;
 
-const SIZE: usize = 864030;
-const DIGEST: &str = "b08fd26191849e6b58181f5314672e4c1cb0a155566a60711e026f29638c1d28";
+const SIZE: usize = 1204014;
+const DIGEST: &str = "d3a5d87186558df34966d22b7923775ed4cad4de6a1a61d5204962fb6a20314c";
 const VERTEX: usize = 14;
 const UNDERSIDE: (usize, usize) = (24, 36);
 
@@ -60,27 +61,35 @@ pub(super) fn install(bodies: &mut [Body]) -> Result<()> {
     .read_to_end(&mut raw)?;
     let hex: String = sha256(&raw).iter().map(|b| format!("{b:02x}")).collect();
     ensure!(raw.len() == SIZE && hex == DIGEST, "far car body identity");
-    let mut data = raw.strip_prefix(b"SOPFAR01").context("far car body format")?;
-    for (body, class) in bodies.iter_mut().zip(CLASSES) {
-        ensure!(body.class == class, "far car body order");
-        let (mut vertices, mut indices) = shape(&mut data)?;
-        let (under, under_indices) = if class == FourWheelClass::Coupe { (0, 0) } else { UNDERSIDE };
-        let (old, old_indices) = (body.vertices.len() - under, body.indices.len() - under_indices);
-        let n = vertices.len() as u32;
-        vertices.extend_from_slice(&body.vertices[old..]);
-        indices.extend(body.indices[old_indices..].iter().map(|i| i - old as u32 + n));
-        body.vertices = vertices;
-        body.indices = indices;
+    let mut data = raw.strip_prefix(b"SOPFAR02").context("far car body format")?;
+    let mut under = Vec::new();
+    for body in bodies.iter_mut() {
+        let (n, m) = if body.class == FourWheelClass::Coupe { (0, 0) } else { UNDERSIDE };
+        let (first, start) = (body.vertices.len() - n, body.indices.len() - m);
+        let indices: Vec<_> = body.indices[start..].iter().map(|i| i - first as u32).collect();
+        under.push((body.vertices.split_off(first), indices));
+        body.vertices.clear();
+        body.indices.clear();
     }
-    // The hatch and the estate of about 2000 share the later ones' buffers and undersides.
-    for class in OLDER {
-        let body = bodies.iter_mut().find(|b| b.class == class).context("older far body")?;
-        let (vertices, indices) = shape(&mut data)?;
-        let (start, first) = (body.indices.len(), body.vertices.len() as u32);
-        body.vertices.extend(vertices);
-        body.indices.extend(indices.into_iter().map(|i| i + first));
-        body.indices.extend_from_within(start - UNDERSIDE.1..start);
-        body.old = start as u32..body.indices.len() as u32;
+    // Every class close up, the hatch and the estate of about 2000, and all of them again
+    // for the end of the street. They share the buffers of their class.
+    for level in 0..2 {
+        for (class, older) in CLASSES.into_iter().map(|c| (c, 0)).chain(OLDER.into_iter().map(|c| (c, 1))) {
+            let slot = CLASSES.iter().position(|c| *c == class).context("far car class")?;
+            let body = &mut bodies[slot];
+            ensure!(body.class == class, "far car body order");
+            let start = body.indices.len() as u32;
+            for (vertices, indices) in [shape(&mut data)?, under[slot].clone()] {
+                let first = body.vertices.len() as u32;
+                body.vertices.extend(vertices);
+                body.indices.extend(indices.into_iter().map(|i| i + first));
+            }
+            let part = start..body.indices.len() as u32;
+            if older == 0 {
+                body.parts[2 * level + 1] = part.clone();
+            }
+            body.parts[2 * level + older] = part;
+        }
     }
     for body in bodies {
         body.vertices.shrink_to_fit();

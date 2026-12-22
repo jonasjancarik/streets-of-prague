@@ -77,6 +77,12 @@ node assets/cars/far_bodies.mjs
 at the top of the file. `old` picks the older bodies, `far` the cut-down body and `kit=1+4`
 shows parts.
 
+Each far body comes in two sizes. The smaller one (about 1,200 triangles, with real wheels,
+mirrors and lamps) takes over when the car is about 75 pixels long at 1080p. `SMALL` in
+`sop-render/src/city_cars.rs` sets that from distance and lens together, so binoculars and
+the overhead camera switch at the same size on screen. The packet keeps both, and the older
+two bodies, as runs of one index buffer; a size costs a draw only when some car needs it.
+
 ## Building another modern car
 
 The estate (`assets/cars/estate.py`, `estate_form.py`) is the pattern for the next ones.
