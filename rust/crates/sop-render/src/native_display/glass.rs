@@ -59,6 +59,7 @@ pub(super) fn material(
     let tags = crate::native_stone::tags::sampler(device, filtering);
     let mut entries = vec![
         stone.tags.image(),
+        stone.tags.relief(),
         crate::native_stone::tags::binding(&tags),
         wgpu::BindGroupEntry { binding: 0, resource: frame },
     ];

@@ -503,6 +503,24 @@ ImageGen illustrations in `furniture/poster-art.webp`. The Czech lettering, book
 spines, signs and night lighting are baked by `furniture/prints.py` into
 `public/street-prints.webp` and `public/street-print-light.webp`.
 
+The Rust game's advertising (`rust/assets/street-ads-a.webp` and `-b.webp`) is invented:
+no firm, event or place on it is real. Most pictures were generated for the game with the
+Codex CLI from the prompts in `street-ads/prompts.py`; `street-ads/sheets.py` sets the two
+posters, the notices and the stickers in type, and `street-ads/build.py` packs both sheets.
+The citylights, columns, billboards, scooters, household bins, roadworks, skips and
+scaffolding are original models in `street-props/`, drawn from ordinary Prague streets.
+Rebuild them with `blender -b --factory-startup -P assets/street-props/build.py`.
+Their surfaces (`rust/assets/street-materials-a.webp` and `-b.webp`) are packed by
+`street-props/materials.py` from CC0 scans. From ambientCG: [Metal038](https://ambientcg.com/a/Metal038),
+[Plastic018B](https://ambientcg.com/a/Plastic018B), [Rubber001](https://ambientcg.com/a/Rubber001),
+[Granite002A](https://ambientcg.com/a/Granite002A), [Fabric030](https://ambientcg.com/a/Fabric030),
+[Cardboard002](https://ambientcg.com/a/Cardboard002), [Chipboard007](https://ambientcg.com/a/Chipboard007),
+[Metal009](https://ambientcg.com/a/Metal009) and [Metal007](https://ambientcg.com/a/Metal007).
+From Poly Haven: [plywood](https://polyhaven.com/a/plywood), [rust](https://polyhaven.com/a/rust_coarse_01),
+[sand](https://polyhaven.com/a/dense_sand) and
+[concrete](https://polyhaven.com/a/brushed_concrete). Painted steel is the game's own
+`public/painted-steel.webp`.
+
 ## Made from code
 
 - The street pigeon is an original Blender mesh with vertex-coloured plumage.
@@ -610,6 +628,10 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
   `facades/plaster.py` takes the 1K diffuse and OpenGL normal JPEGs. It preserves the
   fine grain while the building supplies the colour. The opening profiles and the
   local ornament masks come from the game's existing façade sheets (`facades/openings.py`).
+- **Close wall materials** (`rust/assets/wall-materials.bc7`, and `.webp` at half size for the web and older cards): made by `wall-materials/pack.py` from 1K scans, all CC0, turned to brightness, relief and roughness. The building supplies the colour.
+  - From Poly Haven: [Painted Plaster Wall](https://polyhaven.com/a/painted_plaster_wall) by Amal Kumar, [White Stucco 02](https://polyhaven.com/a/white_stucco_02) by Dimitrios Savva, [Sandstone Cracks](https://polyhaven.com/a/sandstone_cracks) by Rob Tuytel, [Wood Peeling Paint Weathered](https://polyhaven.com/a/wood_peeling_paint_weathered) by Rob Tuytel and Dimitrios Savva, and [Oak Veneer 01](https://polyhaven.com/a/oak_veneer_01) by Jenelle van Heerden.
+  - From ambientCG: [Plaster003](https://ambientcg.com/view?id=Plaster003), [Plaster005](https://ambientcg.com/view?id=Plaster005), [Granite002A](https://ambientcg.com/view?id=Granite002A), [Metal038](https://ambientcg.com/view?id=Metal038) and [PaintedMetal009](https://ambientcg.com/view?id=PaintedMetal009).
+  - The chisel strokes on the sandstone are drawn by the script. The first two layers hold the graffiti sheet.
 
 - **People close up in first person** (`public/rocketbox/`): 14 avatars from the
   [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) library (MIT,

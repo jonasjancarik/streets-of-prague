@@ -189,7 +189,7 @@ impl ReadyNativeDisplay {
             label: Some("source display prepared textures"),
             layout: &material_layout,
             entries: &[
-                stone.tags.image(),crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(device,filtering)),
+                stone.tags.image(), stone.tags.relief(),crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(device,filtering)),
                 wgpu::BindGroupEntry {
                     binding:11,resource:wgpu::BindingResource::TextureView(&vinyl_view)},
                 wgpu::BindGroupEntry{binding: 13,resource:wgpu::BindingResource::TextureView(&front_view)},

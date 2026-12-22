@@ -12,6 +12,7 @@ mod balcony;
 mod displays;
 mod shop_front;
 mod shopfront;
+pub(super) mod blocks;
 
 /// Authored flight: render X/Z are map X/-Y; Y is absolute elevation.
 #[derive(Clone, Copy, Debug)]
@@ -225,6 +226,7 @@ impl Output {
                 } else {
                     finish.unwrap_or(p.z)
                 };
+                let (layer, value) = p.code.map_or((f64::from(layer), value), |c| blocks::relief::turn(kind, c, n).into());
                 self.fields[5].extend([
                     layer as f32,
                     if fascia || kind == 11 {
@@ -307,6 +309,7 @@ fn clip(poly: &[P], a: V, b: V, sign: f64) -> Vec<P> {
                 light: last.light + (p.light - last.light) * t,
                 word: last.word.zip(p.word).map(|(a, b)| a + (b - a) * t),
                 uv: last.uv.zip(p.uv).map(|(a, b)| [0, 1].map(|k| a[k] + (b[k] - a[k]) * t)),
+                code: last.code.zip(p.code).map(|(a, b)| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]),
             });
         }
         if d >= 0. {
@@ -393,6 +396,10 @@ const WALL_PAINT: [u32; 8] = [
 
 pub fn prepare(source: Arc<Source>, key: Key) -> Result<Prepared> {
     prepare_limited(source, key, PREPARATION_BYTES, &|| false, &[])
+}
+/// Whether a façade number stands for a house with its own set of blocks.
+pub(super) fn authored(facade: f64) -> bool {
+    blocks::set_for(facade).is_some()
 }
 pub(crate) fn prepare_limited(
     source: Arc<Source>,
@@ -490,6 +497,18 @@ pub(crate) fn prepare_limited(
     let fronts = shopfront::plan(&row, &named, &module_at, &mut out.meter)?;
     let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&fronts.doors,&module_at,&mut out.meter)?;
     out.fronts(w, &fronts.whole)?;
+    let set = blocks::set_for(f[3]);
+    let mut front = Vec::new();
+    if style <= 2 {
+        let wall = blocks::Front::new(w, width, bay, bays, ground, storey, seed);
+        if let Some(set) = set {
+            front = blocks::front(set, &wall, &module_at);
+            blocks::relief::tag(&mut front, 0);
+            front.extend(blocks::damp(set, style, &wall, &module_at, auxiliaries.pipe));
+        }
+        front.extend(blocks::fixtures(&wall, &module_at));
+    }
+    let mut cells = BTreeMap::<(usize, usize), Option<Vec<kit::Face>>>::new();
     for src in w.input.as_chunks::<3>().0 {
         ensure!(!cancelled(), "close Source triangle preparation cancelled");
         let minx = src
@@ -526,6 +545,13 @@ pub(crate) fn prepare_limited(
                 out.emit(src, &face.points, 0, face.ao, face.kind, face.paint, face.finish, bay)?;
             }
             out.board_tag = None;
+        }
+        for face in &front {
+            out.meter.tick(1)?;
+            if !face.reaches([minx, miny, maxx, maxy]) {
+                continue;
+            }
+            out.emit(src, &face.points, face.layer, face.ao, face.kind, face.paint, face.finish, bay)?;
         }
         let band = |out: &mut Output, lo: f64, hi: f64| -> Result<()> {
             if hi > lo {
@@ -565,6 +591,8 @@ pub(crate) fn prepare_limited(
             12
         } else if interwar {
             8
+        } else if set.is_some() {
+            blocks::MAX_ROWS
         } else {
             3
         };
@@ -594,15 +622,52 @@ pub(crate) fn prepare_limited(
                 let fits = *eligibility
                     .entry((j, row))
                     .or_insert_with(|| fits(w, layer, j, bottom, h, bay));
+                if let Some(set) = set.filter(|_| fits && (row > 0 || blocks::ground::takes(layer, h))) {
+                    let faces = cells
+                        .entry((layer, row))
+                        .or_insert_with(|| {
+                            let mut faces = if row > 0 {
+                                blocks::cell(set, layer, row, bay, h)?
+                            } else {
+                                blocks::ground::faces(&set.ground(), layer, bay, h).0
+                            };
+                            blocks::relief::tag(&mut faces, blocks::relief::list(set, style, layer, row, h));
+                            Some(faces)
+                        });
+                    if let Some(faces) = faces {
+                        let mut windows = if row > 0 {
+                            blocks::window(set, layer, row, j, bay, h, seed)
+                        } else {
+                            blocks::ground::window(&set.ground(), layer, j, bay, h, seed)
+                        };
+                        blocks::relief::tag(&mut windows, blocks::relief::list(set, style, layer, row, h));
+                        let extras = kit::bay(
+                            // The sets have flower boxes of their own.
+                            layer, j, row, bay, h, if row == 1 { 2 } else { style }, seed, false,
+                            false, None, -1, &[color(0); 2],
+                        )?;
+                        let x = j as f64 * bay;
+                        for (face, x) in faces
+                            .iter()
+                            .chain(&windows)
+                            .map(|f| (f, x))
+                            .chain(extras.iter().map(|f| (f, 0.)))
+                        {
+                            out.meter.tick(1)?;
+                            let p = face.points.iter().map(|p| p.shifted(x, bottom)).collect::<Vec<_>>();
+                            if !kit::Face::spans(&p, [minx, miny, maxx, maxy]) {
+                                continue;
+                            }
+                            out.emit(src, &p, layer as i32, face.ao, face.kind, face.paint, face.finish, bay)?;
+                        }
+                        modeled = true;
+                        continue;
+                    }
+                }
                 if !fits || (row > 3 && layer != 113 && !cell::is_loggia(layer)) {
                     // Source keeps high loggias, but plain windows above row3
                     // and clipped cells use masonry/infill in the new families.
-                    // Retain the already-published older/house contract.
-                    let infill = if style == 2 || style == 3 {
-                        if fits { 0 } else { 10 }
-                    } else {
-                        16
-                    };
+                    let infill = if fits { 0 } else { 10 };
                     let lo = j as f64 * bay;
                     let hi = lo + bay;
                     let top = bottom + h;
@@ -691,9 +756,16 @@ pub(crate) fn prepare_limited(
                     );
                     e.insert(shape);
                 }
+                let shade = set.filter(|_| !shop && row == 0).map_or(0, |set| blocks::relief::list(set, style, layer, row, h));
                 for tri in &shapes[&shape_key].tris {
                     out.meter.tick(1)?;
-                    let p = tri.p.map(|p| p.shifted(j as f64 * bay, bottom));
+                    let mut p = tri.p.map(|p| p.shifted(j as f64 * bay, bottom));
+                    if set.is_some() && !shop && row == 0 {
+                        let Some(kept) = blocks::keep(tri.kind, tri.flight.is_some(), p, shade) else { continue };
+                        p = kept;
+                    } else if set.is_some() && !shop && tri.kind == 0 && p.iter().all(|p| p.z > -0.02) {
+                        p = p.map(blocks::render);
+                    }
                     if p.iter().all(|p| p.x > maxx)
                         || p.iter().all(|p| p.x < minx)
                         || p.iter().all(|p| p.y > maxy)
@@ -704,6 +776,8 @@ pub(crate) fn prepare_limited(
                     let pane = tri.kind == -1;
                     let kind = if pane {
                         1
+                    } else if set.is_some() && tri.flight.is_some() {
+                        4 // Granite.
                     } else if (tri.kind == 13 && !sign) || matches!(tri.kind, -4..=-2) {
                         11
                     } else {
@@ -729,6 +803,17 @@ pub(crate) fn prepare_limited(
                     out.flight_tag = tri.flight.map(|i| ((j as u32) << 16) | i as u32);
                     out.emit(src, &p, if layer==113{41}else{layer as i32}, tri.ao, kind, paint, value, bay)?;
                     out.flight_tag = None;
+                }
+                if row == 0 && set.is_some() {
+                    let mut leaves = blocks::door(layer, j, bay, h, style, seed);
+                    blocks::relief::tag(&mut leaves, shade);
+                    for face in leaves {
+                        out.meter.tick(1)?;
+                        let p = face.points.iter().map(|p| p.shifted(j as f64 * bay, bottom)).collect::<Vec<_>>();
+                        if kit::Face::spans(&p, [minx, miny, maxx, maxy]) {
+                            out.emit(src, &p, layer as i32, face.ao, face.kind, face.paint, face.finish, bay)?;
+                        }
+                    }
                 }
                 if (1..=4).contains(&row)&&(cell::is_loggia(layer)||layer==113){
                     // The local seed is a pure function of row and bay, so a

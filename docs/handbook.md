@@ -1393,7 +1393,9 @@ The metro ride uses its overhead cutaway camera.
   laid like shingles over every broadleaf crown's tufts, which keep its shape, shade and
   shadow underneath, and over shrubs and conifers; a spray whose leaves have fallen is not
   drawn. The free camera uses the street models once tilted more than 35°. The hole that opens the floors above you in a
-  passage is off, windows mirror the sky by how flat you look along the wall, and what
+  passage is off, windows mirror the sky by how flat you look along the wall (the native game
+  adds the houses opposite, their roofline and clouds, over curtains and blinds that
+  differ by household: `rust/shaders/pane_mirror.wgsl` and `household.wgsl`), and what
   stands beside a lamp takes no more than a ceiling of its light (`WALL_MOST`). Seen at a
   slant the river is a mirror of that sky (`skyAt`, with a darker band for the far bank),
   and wet ground mirrors the sky low over the far end of the street. Under Testing: pause, one frame at a time, slow
@@ -1562,6 +1564,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   mapped tree covers (a courtyard, a private garden) one is made up for it.
   Buildings get roof tiles laid down
   each face's slope, slate and gravel on flat roofs. It all stays sharp at any zoom.
+  In the native game each covering has its own relief, roughness and wear, with its grain
+  taken from the façades' scans: bare zinc and painted sheet with raised seams and chipped
+  paint, copper with verdigris, split slate, fired clay (`rust/shaders/roof_skin.wgsl`,
+  used by `native_roof_clutter.wgsl`). Fine streaks fade out before they are narrower than
+  a pixel, so roofs don't shimmer from above.
   Where a roof's faces meet and end is marked too: lighter ridge and hip tiles, valleys
   lined with metal and darker either side, a gutter along the eaves, verge trims, flashing
   under a wall, and a kerb with a coping round a flat roof. The edges are those of IPR's
@@ -2572,7 +2579,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   full-size truck: a bonnet at chest height, a tall grille, a shallow band of glass and a
   recessed, ribbed load bed. At street level the paint and glass mirror the street more
   faintly and out of focus than from above (`CAR_REFLECT.street` in `src/car.ts`): a
-  sharp, bright street on every panel made smooth bodies look crumpled. The bonnet's profile and the van's waist come from `build.py`, so a
+  sharp, bright street on every panel made smooth bodies look crumpled. In the native game a thin lacquer
+  mirrors the sky, clouds and houses over the paint's own colour, so dark and coloured
+  roofs keep their colour from above; the glass is told from paint by the mesh, not by
+  how it looks after dust (`rust/shaders/street_mirror.wgsl`). The bonnet's profile and the van's waist come from `build.py`, so a
   change there needs both files rebuilt.
   The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes

@@ -155,8 +155,8 @@ def arrayed(s):
 def lamped(s):
     i, j = s.index("fn source_lamp_from"), s.index("\n\n", s.index("fn source_lamp_light"))
     return s[:i] + LAMP + s[j:]
-win = lamped(read("native_windows"))
-signs = arrayed(win[:win.index("@fragment fn fs_windows")]) + read("facade_gloss") + read("shop_light") + read("shop_goods") + read("shop_kit") + read("native_shop_signs") + read("shop_prints") + SHADE + SUN
+win = lamped(read("native_windows")) + read("street_mirror") + read("pane_mirror") + read("household")
+signs = arrayed(win.split("@fragment fn fs_windows")[0]) + read("facade_gloss") + read("shop_light") + read("shop_goods") + read("shop_kit") + read("native_shop_signs") + read("shop_prints") + SHADE + SUN
 glass = arrayed(lamped(read("native_display"))) + read("shop_prints") + read("street_mirror") + read("pane_mirror") + read("shop_light") + read("shop_goods") + read("shop_glass") + SHADE + SUN + "fn wall_tags(c:vec3<f32>,f:vec4<f32>,w:vec3<f32>,dx:vec2<f32>,dy:vec2<f32>,k:f32)->vec3<f32>{return c;}"
 if "wall_tags(" in win:
     signs += "fn wall_tags(c:vec3<f32>,f:vec4<f32>,w:vec3<f32>,dx:vec2<f32>,dy:vec2<f32>,k:f32)->vec3<f32>{return c;}"

@@ -14,5 +14,6 @@
   "milady": { "at": [50.09997, 14.42585, 50], "note": "Milady Horákové, a row of eleven mapped shops" },
   "celetna": { "at": [50.08716, 14.42461, 45], "note": "Celetná, old town shops deep in stone" },
   "bistro-sun": { "at": [50.076349, 14.450629, 327], "note": "1.5 m from a noodle bar facing south" },
-  "bistro-shade": { "at": [50.070266, 14.404299, 137], "note": "1.5 m from a noodle bar facing north" }
+  "bistro-shade": { "at": [50.070266, 14.404299, 137], "note": "1.5 m from a noodle bar facing north" },
+  "corner": { "at": [50.07618, 14.43472, 337], "note": "Vinohrady, a tenement with a rounded corner" }
 }

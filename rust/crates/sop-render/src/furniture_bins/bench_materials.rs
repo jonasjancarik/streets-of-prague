@@ -106,7 +106,7 @@ impl Renderer {
             scene: b.scene.clone(),
             renderer: b.renderer.clone(),
             generation: b.generation,
-            pipelines: b.pipelines.clone(),
+            pipelines: [b.pipelines[0].clone(), b.pipelines[1].clone()],
             pose_bind: b.pose_bind.clone(),
             material_bind: b.material_bind.clone(),
             print_bind:b.street_bank.prints().clone(),

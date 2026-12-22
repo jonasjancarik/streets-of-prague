@@ -58,6 +58,7 @@ pub use native_formed_coupe::Status as FormedCoupeStatus;
 pub use hud::{DepartureBadges,JobTone,RideGuide,Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
+pub mod eye_relative;
 pub mod material_closure;
 pub mod shared_atmosphere;
 pub mod street_lamps;

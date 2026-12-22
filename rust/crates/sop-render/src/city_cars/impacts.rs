@@ -316,7 +316,7 @@ fn far_surface(vertex:Output,front:bool)->vec3<f32>{{
  let c=source_world_color(in);
  let cloud=source_cloud(in.world){visibility};
  let diffuse=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud,1.);
- let highlight=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud);
+ let highlight=car_highlight(c,n,v,1.,cloud);
  let lamps={lamp};
  let reflected=car_coat(c,n,v,lamps,f32(in.car_area));
  return diffuse+highlight+c*{diffuse_lamp}+reflected+in.color*max(in.lamp,0.)*1.6;

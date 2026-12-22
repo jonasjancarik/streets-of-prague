@@ -46,9 +46,9 @@ round a downpipe or a meter door, or the wall is too short, the older bay remain
 
 Fascias, hanging signs, posters, notices, window film and tiles come from one 2048 x 4608
 sheet, `rust/assets/shop-art-v1.webp` with its list in the `.json`. Regenerate it with
-`node assets/facades/shop-art.mjs`. All names and brands on it are invented. Shops from
-the map show their own name instead, from the prints of `scripts/rust-generate-shop-fronts.mjs`,
-made up as a lightbox, painted board, cut letters or neon to suit the front. Alpha is the cut-out up to one half
+`node assets/facades/shop-art.mjs`. All names and brands on it are invented. Shops the map
+names show that name instead, written into one of 58 slots below the drawn part of the
+sheet. Alpha is the cut-out up to one half
 and the glow after dark above it. Its middle holds eight more shop interiors (a pub, a
 restaurant, a tobacconist and so on), numbers 20 to 27 after the twenty of
 `shop-displays.webp`, and the foot eight rows of goods, cut out, that stand on a podium
