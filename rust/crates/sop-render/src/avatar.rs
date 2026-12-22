@@ -880,7 +880,7 @@ impl Renderer{
     }
 }
 
-/// A walker's shadow began half a metre from the feet: a lookup on the ground skips
+/// A walker's shadow began a quarter of a metre from the feet: a ground lookup skips
 /// everything lower than about 0.9 m. The sun map therefore draws the legs raised and
 /// brought nearer the sun by what the lookup skips. A seventh is left out so that the
 /// shoes don't shade themselves, and nothing changes from 1.1 m above the feet.
