@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { Mesh, cross, mix, plus, rgb, rounded, shade, steps, sub, surround, sweep, unit } from './t3_kit.mjs';
+import { MAT, Mesh, cross, mix, plus, rgb, rounded, shade, steps, sub, surround, sweep, unit } from './t3_kit.mjs';
 
 const CREAM = '#e8dcbd', RED = '#c2181d', ROOF = '#484b4d', YELLOW = '#d8a01f', RUBBER = '#1b1c1c', STEEL = '#8b8d8a',
   IRON = '#3d3632', DARK = '#26282a', TRIM = '#b9bcb8', LINING = '#c9c2ac', FLOOR = '#5d605c', RAIL = '#d3a033';
@@ -64,12 +64,12 @@ function panel(m, f, us, ys, d = 0) { m.grid((i, j) => f.at(us[i], ys[j], d), us
 function ribbon(m, f, us, profile) { m.grid((i, j) => f.at(us[i], ...profile[j]), us.length - 1, profile.length - 1); }
 function seam(m, f, u, ys, w = .005) { m.grid((i, j) => f.at(u + (i - 1) * w, ys[j], i === 1 ? -.009 : 0), 2, ys.length - 1); }
 
-const GASKET = [[.031, .001], [.028, .010], [.020, .015], [.010, .013], [.003, .004], [0, -.012]];
+const GASKET = [[.031, .001], [.028, .010], [.020, .015], [.010, .013], [-.001, .005], [-.004, -.012]];
 function opening(m, glass, f, cell, hole, r, paint, { corner = 5, along = 1, divide, back = true, gasket = GASKET, post } = {}) {
   const loop = rounded(...hole, r, corner, along);
   if (paint) { m.style('paint', paint); surround(m, f.at, cell, loop, f.normal); }
   m.style('rubber', RUBBER); sweep(m, f.at, loop, gasket);
-  m.style('rubber', '#2b2c2b'); sweep(m, f.at, loop, [[0, -.012], [0, -.052]]);
+  m.style('rubber', '#2b2c2b'); sweep(m, f.at, loop, [[-.004, -.012], [-.004, -.052]]);
   const us = steps(hole[0] - .01, hole[1] + .01, along), ys = steps(hole[2] - .01, hole[3] + .01, 2);
   glass.style('paint', '#43545b'); panel(glass, f, us, ys, -.017);
   if (divide) {
@@ -190,7 +190,7 @@ function nose(m, glass, s) {
   m.style('paint', CREAM); panel(m, f, all, [2.575, 2.63, 2.69, 2.76]);
   // Destination box: a dark rounded housing let into the forehead.
   const box = rounded(-.80, .80, 2.592, 2.858, .055, 4, 14);
-  m.style('satin', '#141516'); m.grid((i, j) => f.at(steps(-.80, .80, 14)[i], steps(2.592, 2.858, 4)[j], .016), 14, 4);
+  m.style('satin', '#141516'); m.grid((i, j) => f.at(steps(-.80, .80, 14)[i], steps(2.592, 2.858, 4)[j], .010), 14, 4);
   m.style('rubber', RUBBER); sweep(m, f.at, box, [[.026, -.004], [.022, .018], [.012, .024], [0, .024], [-.004, .014]]);
   for (const q of [-1, 1]) { const us = q > 0 ? steps(.83, ARC, 13) : steps(-ARC, -.83, 13); m.style('paint', CREAM); m.grid((i, j) => f.at(us[i], GUTTER[j][0], GUTTER[j][1] * Math.min(1, .03 + (Math.abs(us[i]) - .83) / .16)), us.length - 1, GUTTER.length - 1); }
   // Rubber bumper on its steel bar, right round the front.
@@ -222,7 +222,7 @@ function coupler(m, s, f) {
   m.style('rubber', RUBBER);
   for (const z of [-.30, -.24, .27]) m.tube(steps(0, 1, 7).map(t => [s * mix(6.66, 7.24, t), .60 - .17 * Math.sin(Math.PI * t) + .06 * t, mix(z * 1.5, z * .35, t)]), .017, 6);
   // Lifeguard before the first wheels, and towing eyes.
-  m.style('iron', '#4b4540'); m.box([s * 6.12, .165, 0], [.03, .10, 1.90], .008); for (const z of [-.72, .72]) m.box([s * 6.08, .36, z], [.05, .36, .06], .008);
+  m.style('iron', '#4b4540'); m.box([s * 5.72, .165, 0], [.03, .10, 1.62], .008); for (const z of [-.72, .72]) m.box([s * 5.68, .36, z], [.05, .36, .06], .008);
   for (const z of [-.50, .50]) m.lathe([s * 6.76, .60, z - .015], [0, 0, 1], [[0, .026], [0, .055], [.03, .055], [.03, .026], [0, .026]], 10);
 }
 function lamps(m, s, f) {
@@ -376,7 +376,11 @@ function saloon(m, glass) {
   m.style('inside', FLOOR, .27);
   const xs = [-6.3, -6, -3, 0, 3, 6, 6.3]; m.grid((i, j) => [xs[i], FLOOR_Y, [.81, -1.19][j]], 6, 1);
   for (const [a, b] of [[-6.2, -5.9], [-4.6, -.65], [.65, 4.3], [5.6, 6.2]]) m.grid((i, j) => [[a, b][i], FLOOR_Y + .002, [1.20, .60][j]], 1, 1);
-  const cap = (w, y, colour, glow, n) => { m.style('inside', colour, glow); m.grid((i, j) => [mix(-6.55, 6.55, i / 8), y + .05 * (1 - (j / n * 2 - 1) ** 2), mix(-w, w, j / n)], 8, n); };
+  // The ceiling narrows with the noses.
+  const cap = (w, y, colour, glow, n) => {
+    const x = [-6.55, -6.45, -6.3, -6.1, -5.9, 0, 5.9, 6.1, 6.3, 6.45, 6.55], wide = x.map(v => w * Math.max(0, 1 - (Math.max(0, Math.abs(v) - 5.9) / .70) ** E) ** (1 / E));
+    m.style('inside', colour, glow); m.grid((i, j) => [x[i], y + .05 * (1 - (j / n * 2 - 1) ** 2), mix(-wide[i], wide[i], j / n)], 10, n);
+  };
   cap(1.10, 2.70, '#d6d1c0', .43, 6);
   for (const s of [-1, 1]) {
     m.style('lens', '#f4e3bd', 1.2); m.box([0, 2.715, s * .50], [11.6, .03, .11], .012); m.style('trim', '#8d8f88', .2); m.box([0, 2.728, s * .50], [11.7, .018, .15], 0);
@@ -478,17 +482,18 @@ function far() {
 }
 
 // ---- Boards and fleet numbers: the bank's own pictures, new places. ----
-function sheet(rows, at, n, colour, slot = 0) {
-  const c = rgb(colour);
-  const P = Array.from({ length: 2 * (n + 1) }, (_, k) => { const u = (k >> 1) / n, v = k & 1; return { p: at(u, v), uv: [u, v] }; });
-  for (let i = 0; i < n; i++) for (const q of [[0, 2, 3], [0, 3, 1]]) { const t = q.map(k => P[i * 2 + k]), f = unit(cross(sub(t[1].p, t[0].p), sub(t[2].p, t[0].p))); for (const v of t) rows.push([...v.p, ...f, ...c, 0, 0, 0, slot, ...v.uv]); }
+function sheet(rows, at, n, colour, slot = 0, tall = 1) {
+  const c = rgb(colour), P = (i, j) => ({ p: at(i / n, j / tall), uv: [i / n, j / tall] });
+  for (let i = 0; i < n; i++) for (let j = 0; j < tall; j++) for (const t of [[P(i, j), P(i + 1, j), P(i + 1, j + 1)], [P(i, j), P(i + 1, j + 1), P(i, j + 1)]]) {
+    const f = unit(cross(sub(t[1].p, t[0].p), sub(t[2].p, t[0].p))); for (const v of t) rows.push([...v.p, ...f, ...c, 0, 0, 0, slot, ...v.uv]);
+  }
 }
 function boards() {
-  const make = s => { const f = end(s), rows = []; sheet(rows, (u, v) => f.at((u - .5) * 1.46, 2.725 + (v - .5) * .228, .019), 12, '#ffffff'); return rows; };
+  const make = s => { const f = end(s), rows = []; sheet(rows, (u, v) => f.at((u - .5) * 1.46, 2.725 + (v - .5) * .228, .0205), 14, '#ffffff', 0, 4); return rows; };
   const f = side(1), sideways = []; sheet(sideways, (u, v) => [3.35 + (u - .5) * 1.08, 2.315 + (v - .5) * .19, W(2.3) - .075], 1, '#ffffff');
   const numbers = [], n = end(1), l = side(-1), GOLD = '#eab63c';
   for (let k = 0; k < 4; k++) {
-    sheet(numbers, (u, v) => n.at((k + u - 2) * .118, 1.20 + (v - .5) * .185, .004), 1, GOLD, k);
+    sheet(numbers, (u, v) => n.at((k + u - 2) * .118, 1.20 + (v - .5) * .185, .005), 2, GOLD, k, 2);
     sheet(numbers, (u, v) => f.at(3.72 + (k + u) * .072, 1.42 + (v - .5) * .113, .003), 1, GOLD, k);
     sheet(numbers, (u, v) => l.at(-5.45 + (k + u) * .072, 1.42 + (v - .5) * .113, .003), 1, GOLD, k);
   }
@@ -497,6 +502,8 @@ function boards() {
 
 const { body, glass } = near(), compact = far(), b = boards();
 shade([body]); shade([compact], { cell: .07, rays: 32 });
+// The forehead curves inside one cell of that grid and would darken itself in blots.
+for (const m of [body, compact]) for (const row of m.rows) if (row[13] === MAT.paint && row[1] > 2.55) row[14] = Math.max(row[14], .8);
 for (const r of glass.rows) r[14] = 1;
 const lamp = end(1).at(-uAt(.72), 1.20, .03);
 const draws = { compact: compact.rows, body: body.rows, glass: glass.rows, front: b.front, side: b.sideways, numbers: b.numbers, back: b.back };

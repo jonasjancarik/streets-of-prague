@@ -58,7 +58,7 @@ fn vehicle_light(c:vec3<f32>,n:vec3<f32>,w:vec3<f32>,receiver:bool,lamp_lit:bool
  return VehicleLight(base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),direct,1.)+c*lamps,lamps,direct);}
 """ % tuple(str(float(v) + d) for v, d in zip(o.origin.split(",")[::2], (9.0, 5.0))),
     "var<private> car_pane:bool=false;var<private> car_soil:f32=0.;", read(root / "rust/shaders/material_closure.wgsl"),
-    read(root / "rust/shaders/light_models.wgsl"), mirror, read(src / "tram_service.wgsl"),
+    read(root / "rust/shaders/light_models.wgsl"), read(root / "rust/shaders/eye_relative.wgsl"), mirror, read(src / "tram_service.wgsl"),
     "@fragment fn fs_ground(i:TramOutput)->@location(0) vec4<f32>{let g=tram_noise(i.local.xz*9.)*.3+tram_noise(i.local.xz*1.1)*.4;return vec4(vehicle_light(vec3(.115,.112,.105)*(.65+g),vec3(0.,1.,0.),i.world,true,true).diffuse,1.);}"])
 
 device = wgpu.gpu.request_adapter_sync(power_preference="high-performance").request_device_sync(required_limits={"max-inter-stage-shader-variables": 16})
