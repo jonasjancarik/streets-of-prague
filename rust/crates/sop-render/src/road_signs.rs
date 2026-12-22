@@ -222,7 +222,7 @@ impl Ready {
     pub fn current(&self, ticket: Ticket, source: &Arc<Prepared>) -> bool {
         self.pages
             .iter()
-            .any(|p| p.ticket == ticket && p.source.ptr_eq(&Arc::downgrade(source)))
+            .any(|p| p.ticket == ticket && std::ptr::eq(p.source.as_ptr(), Arc::as_ptr(source)))
     }
     pub fn actor_current(&self, posts: &[Arc<Post>]) -> bool {
         self.actors.len() == posts.len()
@@ -599,10 +599,22 @@ impl Renderer {
         }
         Ok(bytes)
     }
-    pub fn retire_road_sign_pages(&mut self, wanted: &[Ticket]) {
-        if let Some(r) = &mut self.road_signs {
-            r.pages.retain(|p| wanted.contains(&p.ticket));
+    pub fn road_signs_allocated(&self) -> bool {
+        self.road_signs.is_some()
+    }
+
+    /// Count shared atlas ownership only when a page actually leaves.
+    /// The caller fences exactly the decrease, even if an actor or a
+    /// second page still owns some of the departing textures.
+    pub fn retire_road_sign_pages(&mut self, wanted: &[Ticket]) -> Option<u64> {
+        let r = self.road_signs.as_mut()?;
+        if r.pages.iter().all(|p| wanted.contains(&p.ticket)) {
+            return None;
         }
+        let before = r.gpu_bytes();
+        r.pages.retain(|p| wanted.contains(&p.ticket));
+        let current = r.gpu_bytes();
+        (current < before).then_some(current)
     }
     pub fn road_signs_status(&self) -> Option<Status> {
         self.road_signs.as_ref().map(|r| Status {

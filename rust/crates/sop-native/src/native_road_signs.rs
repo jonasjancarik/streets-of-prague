@@ -208,7 +208,7 @@ impl State {
             #[cfg(feature = "rapier-physics")]
             self.kept.try_reserve_exact(CAP)?;
         }
-        if renderer.road_signs_status().is_none() {
+        if !renderer.road_signs_allocated() {
             let _cold = Self::cpu(cache, 2 * 1024 * 1024)?;
             let Some(mut candidate) = actor_gpu(FRAME_GPU, None) else {return Ok(false);};
             runtime.block_on(renderer.prepare_road_signs())?;
@@ -231,11 +231,9 @@ impl State {
                 live.try_push(resident.ticket).ok().context("sign exact current Source page envelope")?;
             }
         }
-        let old_gpu = renderer.road_signs_gpu_bytes();
-        renderer.retire_road_sign_pages(&live);
+        let retired = renderer.retire_road_sign_pages(&live);
         self.pages.retain(|p| live.contains(&p.ticket));
-        let current = renderer.road_signs_gpu_bytes();
-        if current < old_gpu {
+        if let Some(current) = retired {
             // Shared atlases still held by another page or actor remain in
             // current. Only the exact difference can follow the old draws.
             if let Some(cpu) = cache.reserve_temporary_cpu(crate::streaming::RENDER_RETIRE_CPU_BYTES) {
