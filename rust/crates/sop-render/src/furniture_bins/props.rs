@@ -46,7 +46,6 @@ impl Bank {
     }
 }
 /// What this frame draws: a run of poses for every model and level of detail.
-#[derive(Default)]
 pub(super) struct Visible {
     first: u32,
     counts: [[u32; 3]; MESHES.len()],
@@ -73,7 +72,12 @@ fn spill(model: usize) -> Option<([f32; 3], [f32; 3])> {
 }
 impl Visible {
     pub(super) fn new() -> Self {
-        Self { sorted: Vec::with_capacity(paving::CAPACITY), lights: Vec::with_capacity(LIGHTS), ..Default::default() }
+        Self {
+            first: 0,
+            counts: [[0; 3]; MESHES.len()],
+            sorted: Vec::with_capacity(paving::CAPACITY),
+            lights: Vec::with_capacity(LIGHTS),
+        }
     }
     pub(super) fn bytes(&self) -> usize {
         self.sorted.capacity() * size_of::<(u8, [f32; 16])>() + self.lights.capacity() * 48
@@ -84,7 +88,7 @@ impl Frame {
         let clip = glam::Mat4::from_cols_array_2d(&camera.view_projection);
         let eye = glam::Vec3::from_slice(&camera.eye);
         self.props.sorted.clear();
-        self.props.counts = Default::default();
+        self.props.counts = [[0; 3]; MESHES.len()];
         self.props.lights.clear();
         self.props.first = (MAX_INSTANCES + self.paving.len()) as u32;
         let room = paving::CAPACITY - self.paving.len();
