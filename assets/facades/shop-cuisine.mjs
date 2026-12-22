@@ -1,6 +1,6 @@
 // Which shops on the map cook Vietnamese food, going by their name: the map's kind of kitchen
 // did not survive into the game's list. Writes the shops' print numbers for shop_front.rs.
-//   node assets/facades/shop-cuisine.mjs MAP_DIR/native-frontage-art/shops-e0af0444.json
+//   node assets/facades/shop-cuisine.mjs MAP_DIR/shops.json
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 

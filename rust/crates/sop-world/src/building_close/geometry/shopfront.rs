@@ -1043,6 +1043,8 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         let fit = ART
             .iter()
             .filter(|a| a.set == set && (a.words.contains(&unit.word) || a.words.contains(&-2) && kind != Kind::Stone))
+            // A pharmacy never sells out or closes down.
+            .filter(|a| !(is(&["LÉKÁRNA"]) && ["poster-sleva", "poster-vyprodej"].contains(&a.name.as_str())))
             .collect::<Vec<_>>();
         (!fit.is_empty()).then(|| choose(&fit, key, salt))
     };
@@ -1316,6 +1318,9 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         let a = choose(&blades, key, 39);
         let size = 0.44 + 0.1 * chance(key, 44);
         let x = if low_side { l - 0.02 } else { r + 0.02 };
+        // A pharmacy's cross hangs clear of its name.
+        let beside = if low_side { l - 0.32 } else { r + 0.32 };
+        let x = if is(&["LÉKÁRNA"]) && on_wall(row.wall, beside, 2.5) { beside } else { x };
         let y = (low + sign_h * 0.5 - size * 0.5).clamp(2.35, (ceiling - size).max(2.35));
         let (z0, z1) = (0.24, 0.24 + size);
         let [u, v, w, h] = a.rect;
