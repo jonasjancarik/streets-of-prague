@@ -236,6 +236,9 @@ pub(crate) struct Environment<'a, 'b> {
     pub signals: Option<&'a native_signal_placement::State>,
     pub clock: f64,
     pub waits: &'a RefCell<Waits>,
+    /// Only a brigade tick uses CPU scopes. Player interactions and
+    /// presentation effects retain the normal playable tile requirement.
+    pub ground: Option<&'a RefCell<crate::streaming::ServicePages>>,
     pub population: usize,
 }
 fn scope_bounds(a: [f64;2], b: [f64;2], padding: f64) -> Result<[[f64;2];2], NetworkError> {
@@ -283,7 +286,11 @@ impl<'a, 'b> native_fire::Environment for Environment<'a, 'b> {
         }))
     }
     fn scope(&self, a: [f64; 2], b: [f64; 2], padding: f64) -> Result<bool, NetworkError> {
-        self.stream.service_scope(scope_bounds(a,b,padding)?, 128, &mut self.waits.borrow_mut().target)
+        let bounds = scope_bounds(a,b,padding)?;
+        if let Some(pages) = self.ground {
+            return pages.borrow_mut().brigade_scope(self.stream, bounds);
+        }
+        self.stream.service_scope(bounds, 128, &mut self.waits.borrow_mut().target)
     }
     fn navigation_scope(&self, at: [f64; 2], radius: f64) -> Result<bool, NetworkError> {
         let mut waits = self.waits.borrow_mut();
@@ -479,7 +486,9 @@ impl App {
             f64::from(size.width.max(1)) / f64::from(size.height.max(1)),
         )?;
         let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
+        let ground = RefCell::default();
         let env = Environment {
+            ground: Some(&ground),
             world: &world,
             stream,
             renderer: Some(&gpu.renderer),
@@ -495,12 +504,9 @@ impl App {
         if !env.pictures_ready(assets, owner.crew().len())? {
             return Ok(false);
         }
-        // Every scope must be playable in the same pass. Preserve only
-        // pages already checked, leaving the next missing site in waits.
-        let mut pages = crate::streaming::ServicePages::default();
-        let mut scope = |a,b,padding| stream.service_scope_with_pages(
-            scope_bounds(a,b,padding)?, 128, &mut self.fire.waits.borrow_mut().target, Some(&mut pages),
-        );
+        // Keep checked ground and each first missing site until the live
+        // engines and crew have support in a single pass.
+        let mut scope = |a,b,pad| env.scope(a,b,pad);
         let mut ready = true;
         for r in owner.rigs() {
             ready &= r.policy_ready(&mut scope, |at,radius| env.navigation_scope(at,radius))?;
@@ -508,6 +514,7 @@ impl App {
         for m in owner.crew() {
             ready &= scope(m.policy.point, m.policy.point, 36.)?;
         }
+        let mut pages = ground.into_inner();
         if ready { pages.release_claim(); }
         self.fire.precredit_pages = pages;
         Ok(ready)

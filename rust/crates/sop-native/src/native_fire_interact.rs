@@ -85,6 +85,7 @@ impl App {
         )?;
         let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
         let env = Environment {
+            ground: None,
             world: &world,
             stream,
             renderer: Some(&gpu.renderer),

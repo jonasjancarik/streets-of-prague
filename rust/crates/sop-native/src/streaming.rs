@@ -3119,6 +3119,16 @@ fn merge_demand_role(old:&mut sop_world::streaming::Demand,needed:sop_world::str
     old.required|=needed.required;old.cpu_required|=needed.cpu_required;
     old.gpu_requested|=needed.gpu_requested;old.priority=old.priority.min(needed.priority);
 }
+fn ground_interest(demand: &mut Vec<sop_world::streaming::Demand>, tile: TileId, priority: u64, required: bool) {
+    if let Some(row) = demand.iter_mut().find(|row| row.tile == tile) {
+        row.priority = row.priority.min(priority);
+        row.cpu_required |= required;
+    } else {
+        demand.push(sop_world::streaming::Demand {
+            tile, priority, cpu_required: required, gpu_requested: false, required: false,
+        });
+    }
+}
 #[cfg(test)]
 fn actor_demands(
     coverage: &Coverage,
@@ -3207,7 +3217,9 @@ fn actor_demands_with_current_support(
             });
         }
     }
-    if let Some(pages) = precredit_pages { service_support::request_pages(&mut demand, pages.held()); }
+    if let Some(pages) = precredit_pages {
+        for &tile in pages.held() { ground_interest(&mut demand, tile, 0, true); }
+    }
     if let Some(target)=support_target {
         let tile=coverage.at(target).ok_or_else(||anyhow::anyhow!("police sight demand outside map"))?;
         demand.push(sop_world::streaming::Demand{ cpu_required: false, gpu_requested: true,tile,priority:0,required:true});
@@ -3251,8 +3263,7 @@ fn actor_demands_with_current_support(
                         // Actual Scene/constructor/chosen-support/render pins
                         // are added independently by their existing owners.
                         let required=tier==1500&&!population_support_consumed&&retain_current(tile);
-                        if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.priority=row.priority.min(tier);row.cpu_required|=required;}
-                        else{demand.push(sop_world::streaming::Demand{ cpu_required: required, gpu_requested: false,tile,priority:tier,required:false});}
+                        ground_interest(&mut demand, tile, tier, required);
                     }
                 }
             }
