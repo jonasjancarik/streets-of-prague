@@ -73,6 +73,7 @@ pub(crate) struct Ready {
     status: Status,
     vehicle_frame: u64,
     tram_frame: u64,
+    prop_pools: Vec<Pool>,
     samples: u32,
 }
 fn shader() -> Result<String> {
@@ -659,6 +660,7 @@ impl Renderer {
             status: Status::default(),
             vehicle_frame: 0,
             tram_frame: 0,
+            prop_pools: Vec::new(),
             samples,
         });
         Ok(())
@@ -899,17 +901,23 @@ impl Renderer {
     }
     /// Backlit posters, columns and shelter prints of the furniture frame drawn last.
     /// They stand still, so a frame's delay does not show. They take the room that is left.
+    /// The lamplight shadows count every pool, so they read this frame's list back.
     pub fn append_prop_lights(&mut self, source: &Prepared) -> Result<()> {
         let s = self.street_lamps.as_mut().context("prop light base")?;
         ensure!(s.source.identity().same(&source.identity()) && s.tram_frame == s.status.frame, "prop light frame");
         let lights = self.furniture_bins.as_ref().map_or(&[][..], |b| b.prop_lights());
         let lights = &lights[..lights.len().min((MAX_POOLS - 1).saturating_sub(s.status.pools))];
+        s.prop_pools.clear();
+        s.prop_pools.extend_from_slice(lights);
         if !lights.is_empty() {
             self.queue.write_buffer(&s.pools, (s.status.pools * 48) as u64, bytemuck::cast_slice(lights));
             s.status.pools += lights.len();
             s.status.uploads += (lights.len() * 48) as u64;
         }
         Ok(())
+    }
+    pub fn prop_light_pools(&self) -> &[Pool] {
+        self.street_lamps.as_ref().map_or(&[], |s| &s.prop_pools)
     }
     /// One actual watching helicopter's Source kind-4 pool, after the same
     /// frame's car/tram gathers. No kinematic car, light clock or physics body.

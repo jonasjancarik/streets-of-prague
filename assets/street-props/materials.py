@@ -1,4 +1,4 @@
-"""Pack the scanned surfaces of the street props into two sheets of twelve tiles.
+"""Pack the scanned surfaces of the street props into two sheets of 4 by 4 tiles.
 
   uv run --with numpy --with pillow python -I assets/street-props/materials.py SCANS OUT
 
@@ -28,6 +28,8 @@ TILES = [
     ("cloth", "Fabric030", None, 1.0, 1.0, 0.92),
     ("card", "Cardboard002", None, 1.0, 1.0, 0.85),
     ("chips", "Chipboard007", None, 1.0, 1.0, 0.85),
+    ("steel", "Metal009", None, 1.6, 1.0, 0.45),
+    ("scratches", "Metal007", None, 0.35, 1.0, 0.45),
 ]
 S, PAD = 448, 32
 srgb = lambda c: np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
@@ -52,7 +54,7 @@ def lowpass(a, sigma):
     return np.stack([np.fft.ifft2(np.fft.fft2(a[..., i]) * k).real for i in range(a.shape[2])], 2)
 
 
-sheets = [np.zeros((3 * 512, 2048, 4), "f4") for _ in range(2)]
+sheets = [np.full((2048, 2048, 4), 0.5, "f4") for _ in range(2)]
 for at, (name, folder, relief, colour, bump, middle) in enumerate(TILES):
     c = srgb(read(folder, "Color"))
     # Broad stains would show the repeat, so most of them go.

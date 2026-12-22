@@ -712,7 +712,9 @@ mod tests {
         let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
         let mut counts=[0;MESHES.len()];
         for id in [TileId(51,57),TileId(51,58),TileId(52,57),TileId(57,62),TileId(57,63),TileId(54,66),TileId(60,61),TileId(61,61),TileId(62,64),TileId(61,64),TileId(53,60),TileId(59,58),TileId(51,69),TileId(52,69)]{
-            let build=||{let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground();
+            let build=||{let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+                    // As the native game does: the browser's smaller limit refuses dense tiles.
+                    .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49);
                 ready(bytes.fetch_shell(&files,&index,crate::building_shell::Request::Requested));bytes
                 .with_standing_request(crate::standing_trees::Request::Requested)
                 .build_with_sources_and_coverage_and_bins(index.clone(),Some(source.clone()),&[],Some(c.clone()),||false).unwrap()};

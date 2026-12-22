@@ -72,7 +72,7 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
 struct Scan{tone:vec3<f32>,rough:f32,slope:vec3<f32>,pit:f32};
 struct ScanSide{a:vec4<f32>,b:vec4<f32>};
 fn scan_side(tile:i32,q:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->ScanSide{
- let sheet=vec2(2048.,1536.);let at=(vec2(f32(tile%4),f32(tile/4))*512.+32.+fract(q)*448.)/sheet;
+ let sheet=vec2(2048.);let at=(vec2(f32(tile%4),f32(tile/4))*512.+32.+fract(q)*448.)/sheet;
  // No wider than the border round each tile.
  let k=448./sheet*min(1.,.055/max(1e-6,max(length(dx),length(dy))));
  var o:ScanSide;o.a=textureSampleGrad(powder_coat,finish_sampler,at,dx*k,dy*k);o.b=textureSampleGrad(scuffs,finish_sampler,at,dx*k,dy*k);return o;
@@ -167,6 +167,15 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
           let bloom=smoothstep(.45,.8,prop_fbm(broad_q*3.1))*options.x;c=mix(c,vec3(.36,.37,.37),.45*bloom);rough=mix(rough,.8,.7*bloom);metal=1.-.6*bloom;
        }
        c=mix(c,prop_worn(c,p,n,fine,false),.6*options.x);
+    }else if(material==20){
+       // Stainless sheet, brushed round the barrel, then scratched and dulled by handling.
+       metal=1.;let brushed=scan(12,p,lx,ly,.30);let marks=scan(13,p+i.world.xzx*.03,lx,ly,.38);
+       c*=mix(vec3(1.),brushed.tone,.9)*mix(vec3(1.),marks.tone,.8);slope=brushed.slope*1.5+marks.slope*2.;
+       let handled=options.x*smoothstep(.35,.70,prop_fbm(broad_q*6.));
+       rough=clamp(rough+(brushed.rough-.45)*.7+(marks.rough-.45)*1.1+.16*handled,.18,.92);
+       // Dried beer and cellar dirt in the hollows and at the foot.
+       let stain=options.x*(.55*smoothstep(.52,.80,prop_fbm(vec2(broad_q.x*11.,broad_q.y*3.)))+.35*(1.-smoothstep(0.,.10,p.y)));
+       c=mix(c,vec3(.10,.088,.070),.6*stain);rough=mix(rough,.85,.7*stain);metal=1.-.75*stain;
     }else if(material==12){
        // Old outdoor paint: chalked, streaked by rain, rusting from its edges and joints.
        // A level face takes the pattern across it; rain only runs down upright ones.
@@ -200,8 +209,10 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
        }
        if(tint){
           // Splashes of mortar and plaster dust from the last site.
-          let splash=smoothstep(.70,.73,prop_fbm(q*7.3+53.))*smoothstep(.35,.75,wear_noise(q*1.1+2.));
-          c=mix(c,vec3(.40,.385,.35),.85*splash);rough=mix(rough,.95,splash);
+          // They run down the side in thin films; the rim is rubbed clean of them.
+          let film=smoothstep(.62,.84,prop_fbm(vec2(q.x*15.,q.y*3.6)+53.))*smoothstep(.45,.8,wear_noise(q*1.1+2.));
+          let splash=select(film,0.,level)*(1.-smoothstep(.80,1.02,p.y));
+          c=mix(c,vec3(.27,.255,.225),.55*splash);rough=mix(rough,.95,splash);
        }
     }else if(material==3){glass=1.;
     }else if(material==4||(material>=14&&material<=18)){

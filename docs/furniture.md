@@ -145,8 +145,8 @@ as `Kind::StreetProp`.
 
 `assets/street-props/build.py` builds the meshes in Blender: one indexed bank of 20-byte
 vertices, with a full, a middle and a plain level for each model (small ones have no middle).
-`assets/street-ads` builds the two poster sheets, and `materials.py` packs twelve CC0 scans
-(coated steel, zinc, plastic, rubber, timber, rust, sand, granite, concrete, cloth, card,
+`assets/street-ads` builds the two poster sheets, and `materials.py` packs the CC0 scans
+(coated steel, zinc, brushed steel, plastic, rubber, timber, rust, sand, granite, concrete, cloth, card,
 chipboard) into two more: colour and roughness, relief and shade.
 `sop-render/src/furniture_bins/props.rs` draws the bank with one draw per model and level.
 A vertex carries a print's slot or a material; `props.wgsl` lays that material's scan over

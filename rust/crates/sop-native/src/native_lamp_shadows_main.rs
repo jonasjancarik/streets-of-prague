@@ -216,6 +216,9 @@ impl App {
         for pool in &self.street_lamps.trams.pools {
             state.pool(pool, None)?;
         }
+        for pool in gpu.renderer.prop_light_pools() {
+            state.pool(pool, None)?;
+        }
         let render = gpu
             .renderer
             .street_lamp_status()

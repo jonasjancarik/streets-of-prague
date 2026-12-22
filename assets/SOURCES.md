@@ -505,7 +505,8 @@ Their surfaces (`rust/assets/street-materials-a.webp` and `-b.webp`) are packed 
 `street-props/materials.py` from CC0 scans. From ambientCG: [Metal038](https://ambientcg.com/a/Metal038),
 [Plastic018B](https://ambientcg.com/a/Plastic018B), [Rubber001](https://ambientcg.com/a/Rubber001),
 [Granite002A](https://ambientcg.com/a/Granite002A), [Fabric030](https://ambientcg.com/a/Fabric030),
-[Cardboard002](https://ambientcg.com/a/Cardboard002) and [Chipboard007](https://ambientcg.com/a/Chipboard007).
+[Cardboard002](https://ambientcg.com/a/Cardboard002), [Chipboard007](https://ambientcg.com/a/Chipboard007),
+[Metal009](https://ambientcg.com/a/Metal009) and [Metal007](https://ambientcg.com/a/Metal007).
 From Poly Haven: [plywood](https://polyhaven.com/a/plywood), [rust](https://polyhaven.com/a/rust_coarse_01),
 [sand](https://polyhaven.com/a/dense_sand) and
 [concrete](https://polyhaven.com/a/brushed_concrete). Painted steel is the game's own

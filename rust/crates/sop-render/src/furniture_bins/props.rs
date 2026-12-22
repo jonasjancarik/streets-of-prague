@@ -13,7 +13,7 @@ use wgpu::util::DeviceExt;
 const SOURCE: &[u8; BYTES] = include_bytes!("../../../../assets/street-props.bin");
 pub(super) const STRIDE: u64 = 20;
 /// Two sheets of print and two of scanned surfaces, with their mips.
-pub(super) const TEXTURES: u64 = 2 * 22_369_620 + 2 * 16_777_212;
+pub(super) const TEXTURES: u64 = 4 * 22_369_620;
 pub(super) const BUFFER: u64 = BYTES as u64;
 /// Surveyed kinds that these models replace.
 pub(super) fn replaces(kind: Kind) -> bool {
@@ -32,18 +32,18 @@ impl Bank {
         sampler: &wgpu::Sampler,
         street: &street::Bank,
     ) -> Result<Self> {
-        let upload = |src: &[u8], high: u32, srgb: bool| -> Result<wgpu::Texture> {
+        let upload = |src: &[u8], srgb: bool| -> Result<wgpu::Texture> {
             let pixels = image::load_from_memory_with_format(src, image::ImageFormat::WebP)?.into_rgba8();
-            ensure!(pixels.dimensions() == (2048, high), "street prop sheet");
+            ensure!(pixels.dimensions() == (2048, 2048), "street prop sheet");
             Ok(renderer
-                .picture(pixels.as_raw(), [2048, high], srgb)?
+                .picture(pixels.as_raw(), [2048, 2048], srgb)?
                 .prepare_mips(if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm }))
         };
         let sheets = [
-            upload(include_bytes!("../../../../assets/street-ads-a.webp"), 2048, true)?,
-            upload(include_bytes!("../../../../assets/street-ads-b.webp"), 2048, true)?,
-            upload(include_bytes!("../../../../assets/street-materials-a.webp"), 1536, false)?,
-            upload(include_bytes!("../../../../assets/street-materials-b.webp"), 1536, false)?,
+            upload(include_bytes!("../../../../assets/street-ads-a.webp"), true)?,
+            upload(include_bytes!("../../../../assets/street-ads-b.webp"), true)?,
+            upload(include_bytes!("../../../../assets/street-materials-a.webp"), false)?,
+            upload(include_bytes!("../../../../assets/street-materials-b.webp"), false)?,
         ];
         let bind = street.bind_sheets(renderer, layout, sampler, [&sheets[0], &sheets[1], &sheets[2], &sheets[3]]);
         let mesh = renderer.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -192,7 +192,7 @@ mod tests {
                     let up = |k: usize| f32::from(v[8 + k] as i8) / 127.;
                     assert!((up(0) * up(0) + up(1) * up(1) + up(2) * up(2) - 1.).abs() < 0.03);
                     // A print's slot, or a material. Below zero, old paint takes the hirer's colour.
-                    assert!(v[15] <= 70 || (129..=128 + 19).contains(&v[15]));
+                    assert!(v[15] <= 70 || (129..=128 + 20).contains(&v[15]));
                     assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || v[15] == 128 + 12));
                 }
             }

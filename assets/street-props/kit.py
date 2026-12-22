@@ -10,7 +10,7 @@ sides, edges lose their bevels and lettering goes.
 import math, random
 import numpy as np
 
-PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT, RUSTY, CLOTH, SAND, GRANITE, CERAMIC, CARD, BOARD, RUBBER = range(1, 20)
+PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT, RUSTY, CLOTH, SAND, GRANITE, CERAMIC, CARD, BOARD, RUBBER, BRUSHED = range(1, 21)
 detail = 1.0
 
 
@@ -264,13 +264,15 @@ class Mesh:
             for f in (-0.40, 0.40):
                 self.tube(ring((0, h * f, 0), (0, 0, 1), (1, 0, 0), d * 0.999, w * 0.999, n, square), 0.0065, tuple(c * 0.8 for c in srgb(colour)), 4, CLOTH, 0.5, closed=True)
 
-    def text(self, words, size, origin, colour=0x15161A, font="bahnschrift.ttf", align="CENTER", mat=PAPER, param=0.7):
-        """Flat lettering that faces +z, for the few words that have no place on a sheet."""
+    def text(self, words, size, origin, colour=0x15161A, font="bahnschrift.ttf", align="CENTER", mat=PAPER, param=0.7, raised=0.0):
+        """Lettering that faces +z, for the few words that have no place on a sheet; `raised`
+        moulds it that far out of the surface."""
         if detail < 1:
             return
         import bpy
         c = bpy.data.curves.new("t", "FONT")
         c.body, c.size, c.align_x, c.resolution_u, c.fill_mode = words, size, align, 1, "FRONT"
+        c.extrude = raised / 2
         path = "C:/Windows/Fonts/" + font
         c.font = bpy.data.fonts.load(path, check_existing=True)
         o = bpy.data.objects.new("t", c)
@@ -281,8 +283,8 @@ class Mesh:
         x, y, z = origin
         for t in me.loop_triangles:
             p = [me.vertices[i].co for i in t.vertices]
-            q = [(x + v.x, y + v.y, z) for v in p]
-            if (p[1] - p[0]).cross(p[2] - p[0]).z < 0:
+            q = [(x + v.x, y + v.y, z + v.z + raised / 2) for v in p]
+            if not raised and (p[1] - p[0]).cross(p[2] - p[0]).z < 0:
                 q = q[::-1]
             self.poly(q, colour, mat, param)
         bpy.data.objects.remove(o)

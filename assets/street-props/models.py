@@ -826,15 +826,15 @@ def skip(m, far=False):
         for i in range(ny + 1):
             v = i / ny
             half = 1.05 + 0.65 * v
-            rows.append([(s * u * half, 0.12 + v, s * (B + dent(u, v) * (0 < i < ny))) for u in (j / nx * 2 - 1 for j in range(nx + 1))])
+            rows.append([(s * u * half, 0.12 + v, s * (B + dent(u, v) * (0 < i < ny) * min(1, 6 * (1 - abs(u))))) for u in (j / nx * 2 - 1 for j in range(nx + 1))])
         m.grid(rows, c, RUSTY, dirty, sharp=1.0)
-        q = [(x * 0.985, y, s * (B - 0.075)) for x, y in A]
+        q = [(x * 0.992, y, s * (B - (0.012 if y > 1 else 0.075))) for x, y in A]  # up under the rim
         m.poly(q[::-1] if s > 0 else q, inner, RUSTY, 0.95)
         n = 1 if far else 9 if kit.detail == 1 else 3
-        rows = [[(s * (1.05 + 0.65 * i / ny + 0.6 * dent(s * 0.7 + z, i / ny) * (0 < i < ny)), 0.12 + i / ny, -s * z * B) for z in (j / n * 2 - 1 for j in range(n + 1))] for i in range(ny + 1)]
+        rows = [[(s * (1.05 + 0.65 * i / ny + 0.6 * dent(s * 0.7 + z, i / ny) * (0 < i < ny) * min(1, 3 * (1 - abs(z)))), 0.12 + i / ny, -s * z * B) for z in (j / n * 2 - 1 for j in range(n + 1))] for i in range(ny + 1)]
         m.grid(rows, c, RUSTY, lambda i, j: dirty(i, j * nx / n), sharp=1.0)
-        q = [(s * 0.98, 0.12, B), (s * 0.98, 0.12, -B), (s * 1.63, 1.12, -B), (s * 1.63, 1.12, B)]
-        m.poly(q if s > 0 else q[::-1], inner, RUSTY, 0.95)
+        q = [(s * 0.98, 0.12, B), (s * 0.98, 0.12, -B), (s * 1.688, 1.12, -B), (s * 1.688, 1.12, B)]
+        m.poly(q[::-1] if s > 0 else q, inner, RUSTY, 0.95)
     n = 6 if far else 24 if kit.detail == 1 else 12
     bumps = [(r.random(), r.random(), r.uniform(-0.05, 0.07), r.uniform(60, 260)) for _ in range(26)]
     heap = lambda u, v: 0.70 + 0.32 * math.exp(-((u - 0.45) ** 2 + (v - 0.5) ** 2) * 6) + sum(k * math.exp(-((u - a) ** 2 * 4 + (v - b) ** 2) * w) for a, b, k, w in bumps)
@@ -1297,41 +1297,108 @@ def dumped(m, far=False):
     m.move()
 
 
+def keg(m, seed):
+    """A 50 litre keg: 395 mm across, 532 high, spun from sheet, with two rolling hoops and
+    hand holes in the top ring. It has been dropped, rolled and stacked for years."""
+    r, n = random.Random(seed), 28 if kit.detail == 1 else 12
+    knocks = [(r.uniform(0, math.tau), r.uniform(0.07, 0.46), r.uniform(0.018, 0.05), r.uniform(0.004, 0.013)) for _ in range(10)]
+
+    def at(t, radius, y, give=1.0):
+        dent = sum(d * math.exp(-(((math.remainder(t - a, math.tau) * 0.19) ** 2 + (y - h) ** 2) / w ** 2)) for a, h, w, d in knocks)
+        q = radius - dent * give
+        return np.array((q * math.cos(t), y, -q * math.sin(t)))
+
+    angles = [math.tau * j / n for j in range(n)]
+    wall = lambda profile, colour, param, mat=BRUSHED, give=1.0, sharp=0.5: m.grid([[at(t, q, y, give) for t in angles] for q, y in profile], colour, mat, param, wrap=True, sharp=sharp)
+    steel, dull = 0xA9ABAA, 0x86888A
+    wall([(0.170, 0.0), (0.186, 0.0), (0.188, 0.044), (0.183, 0.050)], dull, 0.62, give=0.3)  # foot ring
+    wall([(0.183, 0.050), (0.176, 0.056), (0.183, 0.075), (0.1905, 0.095), (0.1905, 0.166)], steel, 0.36)
+    for y in (0.180, 0.342):  # rolling hoops, dulled by the cellar floor
+        wall([(0.1905, y - 0.014), (0.1970, y - 0.004), (0.1970, y + 0.004), (0.1905, y + 0.014)], dull, 0.60, give=0.4, sharp=0.9)
+    levels = [0.194, 0.24, 0.262, 0.285, 0.328]
+    wall([(0.1905, y) for y in levels[:2]], steel, 0.36)
+    wall([(0.1909, y) for y in levels[1:4]], 0x1C5B34, 0.45, mat=PAINT)  # the brewery's colour
+    wall([(0.1905, y) for y in levels[3:]], steel, 0.36)
+    wall([(0.1905, 0.356), (0.1905, 0.41), (0.186, 0.436), (0.176, 0.452), (0.182, 0.460)], steel, 0.36)
+    # The top ring, with a hand hole on either side.
+    hole = lambda j: j % (n // 2) < max(2, n // 9)
+    for low, high in ((0.460, 0.474), (0.474, 0.504), (0.504, 0.527)):
+        for j in range(n):
+            t, u = angles[j], math.tau * (j + 1) / n
+            if low == 0.474 and hole(j):
+                for y, up in ((low, 1), (high, -1)):  # the sheet's edge, turned over
+                    q = [at(t, 0.188, y, 0.3), at(u, 0.188, y, 0.3), at(u, 0.182, y, 0.3), at(t, 0.182, y, 0.3)]
+                    m.poly(q if up > 0 else q[::-1], dull, BRUSHED, 0.6)
+                continue
+            for radius, out in ((0.188, 1), (0.182, -1)):
+                q = [at(t, radius, low, 0.3), at(u, radius, low, 0.3), at(u, radius, high, 0.3), at(t, radius, high, 0.3)]
+                normals = [np.array((out * math.cos(k), 0, -out * math.sin(k))) for k in (t, u, u, t)]
+                m.poly(q if out > 0 else q[::-1], dull, BRUSHED, 0.58, normals=normals if out > 0 else normals[::-1])
+    wall([(0.188, 0.527), (0.185, 0.532), (0.182, 0.527)], dull, 0.5, give=0.3, sharp=1.2)
+    wall([(0.182, 0.462), (0.165, 0.474), (0.10, 0.491), (0.034, 0.496)], steel, 0.45, give=0.0)
+    m.lathe([(0.034, 0.496), (0.034, 0.510), (0.028, 0.514), (0.026, 0.508), (0.012, 0.506), (0.010, 0.512), (0, 0.513)], dull, 12, BRUSHED, 0.4)
+
+
+def crate(m, colour, full, seed):
+    """A crate for twenty half-litre bottles, 400 by 300 by 270 mm, moulded in one piece."""
+    r = random.Random(seed)
+    pale = tuple(0.62 * a + 0.38 * b for a, b in zip(srgb(colour), srgb(0xB9BDB4)))
+    X, Z, H = 0.200, 0.150, 0.270
+    m.box((-X + 0.006, 0, -Z + 0.006), (X - 0.006, 0.022, Z - 0.006), colour, PLASTIC, 0.6)
+    for turn, w, d in ((0, X, Z), (1, Z, X), (2, X, Z), (3, Z, X)):
+        base, off = m.at
+        spin = rot("y", turn * math.pi / 2)
+        m.at = (base @ spin, off)
+        long = turn % 2 == 0
+        m.box((-w + 0.012, 0.016, d - 0.014), (w - 0.012, 0.150, d - 0.004), colour, PLASTIC, 0.6)
+        m.box((-w + 0.012, 0.138, d - 0.013), (w - 0.012, 0.150, d), colour, PLASTIC, 0.6, bevel=0.003)
+        m.box((-w + 0.012, 0.010, d - 0.013), (w - 0.012, 0.026, d), colour, PLASTIC, 0.6, bevel=0.003)
+        m.box((-w + 0.010, 0.226, d - 0.015), (w - 0.010, H, d), colour, PLASTIC, 0.6, bevel=0.004)
+        # Edges have rubbed pale on tarmac and other crates.
+        for y in (H - 0.002, 0.0115):
+            m.tube([(-w + 0.016, y, d - 0.0022), (w - 0.016, y, d - 0.0022)], 0.0032, pale, 6, PLASTIC, 0.85, caps=False)
+        for x in ((-0.075, 0.075) if long else (0.072, -0.072)):  # window posts; the ends leave a hand hole
+            m.box((x - 0.008, 0.146, d - 0.012), (x + 0.008, 0.230, d - 0.002), colour, PLASTIC, 0.6)
+        for x in ((-0.165, -0.150, 0.150, 0.165) if long else (-0.118, -0.104, 0.104, 0.118)):  # stiffening ribs
+            m.box((x - 0.002, 0.026, d - 0.005), (x + 0.002, 0.138, d - 0.0005), colour, PLASTIC, 0.6)
+        m.text("LEDŇÁK" if long else "0,5 l", 0.066 if long else 0.040, (0, 0.056 if long else 0.066, d - 0.0042), pale, mat=PLASTIC, param=0.75, raised=0.0028)
+        m.at = (base @ spin, off + base @ spin @ np.array((w - 0.018, 0, d - 0.018)))  # rounded corner post
+        arc = [(0.018 * math.sin(k), 0.018 * math.cos(k)) for k in (i * math.pi / 6 for i in range(4))]
+        section = [(-0.010, 0.018)] + arc + [(0.018, -0.010), (0.008, -0.010), (-0.010, 0.008)]
+        m.loft([[(x, y, z) for x, z in section] for y in (0.004, H - 0.003)], colour, PLASTIC, 0.6)
+        m.at = (base, off)
+    if kit.detail < 1:
+        return
+    for i in range(1, 5):  # the partitions between bottles
+        m.box((-X + 0.08 * i - 0.0015, 0.02, -Z + 0.01), (-X + 0.08 * i + 0.0015, 0.12, Z - 0.01), colour, PLASTIC, 0.6)
+    for j in range(1, 4):
+        m.box((-X + 0.01, 0.02, -Z + 0.075 * j - 0.0015), (X - 0.01, 0.12, -Z + 0.075 * j + 0.0015), colour, PLASTIC, 0.6)
+    for i in range(5):
+        for j in range(4):
+            if r.random() > full:
+                continue
+            base, off = m.at
+            m.at = (base, off + base @ np.array((-0.16 + 0.08 * i, 0.022, -0.1125 + 0.075 * j)))
+            m.lathe([(0.0325, 0.10), (0.0325, 0.150), (0.029, 0.168), (0.0165, 0.200), (0.0140, 0.232), (0.010, 0.237), (0.009, 0.20)], 0x3B2412, 8, GLASS, 0.12)
+            m.at = (base, off)
+
+
 def kegs(m, far=False):
     """Empties outside a pub: steel kegs and a stack of plastic beer crates."""
     r = random.Random(2)
-    n = 8 if far else 16
-    spots = [(-0.55, 0, 0.0), (-0.14, 0, 0.05), (-0.56, 0, 0.41), (-0.36, 0.585, 0.14)]
-    for x, y, z in spots:
+    for k, (x, y, z) in enumerate([(-0.55, 0, 0.0), (-0.14, 0, 0.05), (-0.56, 0, 0.41), (-0.36, 0.532, 0.14)]):
         m.move((x, y, z), rot("y", r.uniform(0, 6)))
-        body = [(0.17, 0.0), (0.19, 0.012), (0.19, 0.05), (0.172, 0.065), (0.19, 0.09), (0.193, 0.19), (0.198, 0.2), (0.193, 0.21), (0.193, 0.37), (0.198, 0.38), (0.193, 0.39), (0.19, 0.49), (0.172, 0.515), (0.19, 0.53), (0.19, 0.575), (0.18, 0.585), (0.172, 0.575), (0.165, 0.52), (0.03, 0.535), (0.03, 0.56), (0, 0.56)]
-        m.lathe(body if not far else [(0.19, 0), (0.193, 0.58), (0, 0.53)], 0xA9AEAE, n, METAL, 0.3, sharp=0.35)
-        if not far:
-            m.lathe([(0.1935, 0.24), (0.1935, 0.34)], 0x1C5B34, n, PAINT, 0.4)
+        if far:
+            m.lathe([(0.186, 0), (0.191, 0.525), (0, 0.49)], 0xA9ABAA, 8, BRUSHED, 0.4, sharp=0.35)
+        else:
+            keg(m, 30 + k)
     for k in range(4):
-        m.move((0.4 + r.uniform(-0.01, 0.01), 0.27 * k, 0.05 + r.uniform(-0.012, 0.012)), rot("y", r.uniform(-0.05, 0.05)))
-        c = [0x1C6B3C, 0x1C6B3C, 0xA3231E, 0x1C6B3C][k]
+        m.move((0.4 + r.uniform(-0.01, 0.01), 0.263 * k, 0.05 + r.uniform(-0.012, 0.012)), rot("y", r.uniform(-0.05, 0.05)))
+        c = [0x1C6B3C, 0x226F3E, 0xA3231E, 0x1C6B3C][k]
         if far:
             m.box((-0.2, 0, -0.15), (0.2, 0.265, 0.15), c, PLASTIC, 0.6)
-            continue
-        m.box((-0.2, 0, -0.15), (0.2, 0.025, 0.15), c, PLASTIC, 0.6)
-        for s in (-1, 1):
-            for y0, y1 in ((0.02, 0.15), (0.225, 0.265)):
-                m.box((-0.2, y0, s * 0.15), (0.2, y1, s * 0.138), c, PLASTIC, 0.6)
-                m.box((s * 0.2, y0, -0.15), (s * 0.188, y1, 0.15), c, PLASTIC, 0.6)
-            for x in (-0.19, 0, 0.19):
-                m.box((x - 0.012, 0.15, s * 0.149), (x + 0.012, 0.225, s * 0.139), c, PLASTIC, 0.6)
-            m.box((s * 0.199, 0.15, -0.149), (s * 0.189, 0.225, -0.09), c, PLASTIC, 0.6)
-            m.box((s * 0.199, 0.15, 0.09), (s * 0.189, 0.225, 0.149), c, PLASTIC, 0.6)
-        if k == 3 or r.random() < 0.5:
-            for i in range(5):
-                for j in range(4):
-                    if k > 1 and r.random() < 0.6:
-                        x, z = -0.15 + 0.075 * i, -0.108 + 0.072 * j
-                        at = m.at
-                        m.at = (at[0], at[1] + at[0] @ np.array((x, 0.03, z)))
-                        m.lathe([(0.029, 0.1), (0.029, 0.14), (0.013, 0.2), (0, 0.235)], 0x3B2412, 6, GLASS, 0.15)
-                        m.at = at
+        else:
+            crate(m, c, (0, 0, 0.3, 0.75)[k], 40 + k)
     m.move()
 
 
@@ -1389,7 +1456,7 @@ def temporary_sign(m, far=False):
     m.box((-0.33, 1.62, 0.03), (0.33, 1.95, z), 0xF1F1EC, PAINT, 0.4)
     if not far:
         m.text("ČIŠTĚNÍ ULICE", 0.082, (0, 1.84, z + 0.002))
-        m.text("středa 7. 10.", 0.076, (0, 1.745, z + 0.002))
+        m.text("ve středu", 0.076, (0, 1.745, z + 0.002))
         m.text("8–14 h", 0.076, (0, 1.65, z + 0.002))
         for q in (1.7, 1.87, 2.2, 2.5):
             m.box((-0.045, q - 0.015, -0.03), (0.045, q + 0.015, 0.03), 0x7E8484, METAL, 0.5)
@@ -1462,7 +1529,7 @@ REGISTRY = [
     ("WallPainting", wall_painting, 700, 700, False),
     ("Toilet", toilet, 24, 260, True),
     ("DumpedFurniture", dumped, 16, 180, True),
-    ("Kegs", kegs, 25, 140, True),
+    ("Kegs", kegs, 14, 140, True),
     ("Charger", charger, 18, 160, True),
     ("TemporarySign", temporary_sign, 30, 200, True),
     ("WaterBarrier", water_barrier, 20, 240, True),
