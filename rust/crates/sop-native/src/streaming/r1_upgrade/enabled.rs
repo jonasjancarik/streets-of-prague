@@ -4,6 +4,9 @@ mod render_fallback;
 type WorkerFloors = arrayvec::ArrayVec<(Ticket, usize), CPU_WORLDS>;
 pub(crate) const UPGRADE_CPU_BYTES:usize=render_fallback::CPU_BYTES
     +std::mem::size_of::<Option<physics::UnchangedCook>>()
+    // The optional pole witness can outlive the donor's last strong owner.
+    +std::mem::size_of::<Option<crate::native_stream_wires::UpgradeGround>>()
+    +std::mem::size_of::<World>() + 2 * std::mem::size_of::<usize>()
     +std::mem::size_of::<WorkerFloors>()
     +std::mem::size_of::<[Option<PublishedOpening>;8]>()+std::mem::size_of::<usize>();
 use physics::Cooked;
@@ -98,6 +101,7 @@ fn joined_credit<T>(cache:&Cache<T>,permit:&mut TemporaryCpu,bytes:usize,spare:&
     Ok(Some(credit))
 }
 struct Pending {
+    wire_source: Option<crate::native_stream_wires::UpgradeGround>,
     key: Key,
     cancel: Arc<AtomicBool>,
     candidate: Option<Candidate>,
@@ -732,6 +736,9 @@ impl Streaming {
                     .and_then(|q|q.bytes).is_some_and(|quote|self.required_gpu.claim.as_ref().is_some_and(|c|c.bytes()>=quote)));
             let within_eligible=atomic_ready&&pending.key.capture&&pending.key.scene&&self.required_within_eligible(physics,renderer,Some(old.tile))?;
             let candidate = pending.candidate.as_mut().unwrap();
+            if let Some(source) = &pending.wire_source {
+                source.check(&self.cache, &mut candidate.tile);
+            }
             let (needed,mut spare) = {
                 let mut token = self.cache.prepare_reserved_replacement(
                     &pending.key.replacement,
@@ -1473,7 +1480,29 @@ impl Streaming {
             permit,
             map_scope:self.map_scope.clone(),
         };
+        // The replacement already prepares poles. Supply the one missing
+        // neighbor in that pass instead of starting a second 256 MiB worker
+        // after installing the new street. No extra ground requests.
+        #[cfg(feature = "rapier-physics")]
+        let (wire_ground, wire_source) = if capture && scene && work.neighbors.is_empty()
+            && budget == WorkerBudget::Generated && self.source.inner.dynamic_country().is_none()
+            && !self.memory.pressure()
+        {
+            use sop_world::tile_job::physics_budget::WORKER_BYTES;
+            let free = self.cache.cpu_headroom();
+            let used = self.cache.cpu_limit().saturating_sub(free);
+            let room = WORKER_BYTES.saturating_sub(budget.bytes())
+                .min(free.saturating_sub(WORKER_BYTES))
+                .min(self.memory.collision_cpu_target().saturating_sub(used));
+            self.wires.upgrade_ground(&self.cache, old, room).unzip()
+        } else { (None, None) };
+        #[cfg(not(feature = "rapier-physics"))]
+        let (wire_ground, wire_source) = (None, None);
+        if wire_source.is_some() {
+            tracing::debug!(target:"sop_native::residency", ticket=?old, "wire ground upgrade");
+        }
         self.upgrades.pending = Some(Pending {
+            wire_source,
             key,
             cancel,
             candidate: None,
@@ -1527,7 +1556,7 @@ impl Streaming {
                     let key = work.key.clone();
                     let map_scope=work.map_scope.clone();
                     match tokio::task::spawn_blocking(move || {
-                        work.prepare(bytes, index, sources, catalogue)
+                        work.prepare(bytes.with_wire_ground(wire_ground), index, sources, catalogue)
                     })
                     .await
                     {

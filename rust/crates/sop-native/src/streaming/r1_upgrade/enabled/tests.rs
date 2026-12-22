@@ -430,7 +430,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert!(!Key{world_only:true,..key.clone()}.current(7,&cache),
         "a late draw cannot inherit a ground-only replacement");
     let cancel=Arc::new(AtomicBool::new(false));
-    let pending=Pending{key:key.clone(),cancel:cancel.clone(),candidate:None,gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,retirement_cpu:None,budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
+    let pending=Pending{wire_source:None,key:key.clone(),cancel:cancel.clone(),candidate:None,gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,retirement_cpu:None,budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
     assert!(pending.current(7,&cache,None,true,true));
     assert!(!pending.current(7,&cache,Some(sop_world::ground_quality::Spacing{fine:4.,flat:8.}),true,true),"a different render request cannot publish an old same-ticket acknowledgement");
     assert!(!pending.current(7,&cache,None,false,true),"a different roof-clutter target cannot publish an old same-ticket acknowledgement");
@@ -487,7 +487,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     // this candidate for GPU publication must retain every byte and replacement
     // exclusion, without pretending that its joined CPU task is still running.
     let mut retained=State::default();
-    retained.pending=Some(Pending{key:key.clone(),cancel:Arc::new(AtomicBool::new(false)),candidate:None,
+    retained.pending=Some(Pending{wire_source:None,key:key.clone(),cancel:Arc::new(AtomicBool::new(false)),candidate:None,
         gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,retirement_cpu:None,
         budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum});
     assert!(retained.active()&&retained.worker_running());

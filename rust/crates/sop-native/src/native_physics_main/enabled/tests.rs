@@ -23,6 +23,74 @@ impl Files {
 fn actual_andel_bin_neighbor_support_holds_cooked_home_and_rows() {check_andel_neighbor(false);}
 #[test]
 fn actual_andel_bin_neighbor_source_completes_same_rows_after_real_cook() {check_andel_neighbor(true);}
+#[test]
+fn actual_andel_upgrade_rebuilds_the_same_poles_and_rejects_stale_ground() {
+    use sop_world::tile_job::{WireInputs, physics_budget::{WorkerBudget, WORKER_BYTES}};
+    let public = std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let files = Files(public.join("data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(Catalogue::decode(index.clone(),
+        &ready(files.read("street-furniture.json")).unwrap(), &ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let home = TileId(51, 57);
+    let neighbor = TileId(51, 58);
+    let prepare = |id, ground| {
+        let mut bytes = ready(TileBytes::fetch(&files, &index, id)).unwrap();
+        ready(bytes.fetch_shell(&files, &index, sop_world::building_shell::Request::Requested));
+        bytes.with_worker_budget(WorkerBudget::Generated).with_wire_ground(ground)
+            .build_r1(index.clone(), Some(sources.clone()), Some(catalogue.clone()), || false).unwrap()
+    };
+    let mut cache = Cache::new(Budget { tiles: 2, jobs: 2, cpu_bytes: 3 * WORKER_BYTES, gpu_bytes: 4096 }).unwrap();
+    let demand = |tile| Demand { tile, priority: 1, cpu_required: true, required: false, gpu_requested: false };
+    cache.reconcile([demand(home), demand(neighbor)]).unwrap();
+    for ticket in cache.requests() {
+        let p = prepare(ticket.tile, None);
+        let bytes = p.cpu_budget_bytes;
+        assert!(cache.finish(ticket, Ok((p, bytes))));
+    }
+    let old = cache.resident(home).unwrap().ticket;
+    let mut state = crate::native_stream_wires::State::new().unwrap();
+    state.reconcile(&cache).unwrap();
+    let plan = state.plan_for_posts(&cache, &[Some(old)]).unwrap().unwrap();
+    let permit = cache.reserve_temporary_cpu(plan.temporary_bytes()).unwrap();
+    let work = state.start(&cache, plan, permit).unwrap();
+    let inputs = ready(WireInputs::fetch(&files, work.home())).unwrap();
+    let mut result = state.complete(&cache, work.prepare(inputs));
+    result.release_reservation();
+    assert!(cache.add_fine_cpu_bytes(old, result.bytes()));
+    state.publish(&cache, result).unwrap();
+
+    let free = cache.cpu_headroom();
+    assert!(state.upgrade_ground(&cache, old, 0).is_none());
+    let room = WORKER_BYTES - WorkerBudget::Generated.bytes();
+    let size = cache.resident(neighbor).unwrap().payload.as_ref().unwrap().ground_world_pin_bytes();
+    let (ground, witness) = state.upgrade_ground(&cache, old, room)
+        .unwrap_or_else(|| panic!("wire ground {size} bytes, spare {room}"));
+    assert!(free - cache.cpu_headroom() >= size);
+    let mut tile = prepare(home, Some(ground));
+    assert_eq!(cache.cpu_headroom(), free);
+    witness.check(&cache, &mut tile);
+    let previous = state.receipt(&cache, old).unwrap();
+    let next = tile.wires.as_ref().unwrap();
+    assert!(next.owns_world(&tile.world));
+    assert_eq!(next.neighbors(), previous.neighbors());
+    assert!(!next.geometry.standing.is_empty());
+    assert_eq!(next.geometry.standing, previous.geometry.standing);
+    assert_eq!(next.geometry.poles, previous.geometry.poles);
+    assert_eq!(next.geometry.wires, previous.geometry.wires);
+    assert_eq!(next.geometry.garlands, previous.geometry.garlands);
+    let without = tile.cpu_budget_bytes - next.retained_bytes();
+
+    // A donor retirement after the join only invalidates the wire packet.
+    cache.reconcile([demand(home)]).unwrap();
+    witness.check(&cache, &mut tile);
+    assert_eq!(tile.cpu_budget_bytes, without);
+    assert_eq!(tile.wires.as_ref().err(), cache.resident(home).unwrap().payload.as_ref().unwrap().wires.as_ref().err());
+    assert!(tile.physics.as_ref().unwrap().is_some());
+    assert!(state.upgrade_ground(&cache, old, room).is_none());
+}
+
 fn check_andel_neighbor(finish:bool) {
     let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
     let files=Files(public.join("data/praha_now"));
