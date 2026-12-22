@@ -14309,6 +14309,7 @@ impl ApplicationHandler<Event> for App {
                             precipitation_origin,
                             photo_target,
                             precredit_pages:Some(&self.fire.precredit_pages),
+                            ambulances:self.medical.owner.as_deref().map_or(&[], |m| m.rigs()),
                             support_target:self.player_air.demand().or(self.police.sight_target).or_else(||self.police.owner.as_ref().and_then(|p|p.response_demand())).or_else(||self.police.owner.as_ref().and_then(|p|p.air()).and_then(|a|a.demand())).or_else(||self.refuse.target()).or_else(||self.medical.source_target()).or_else(||self.fire.source_target()),
                             activity_target: self.missions.as_ref().and_then(|m|m.demand()),
                             load_target: self

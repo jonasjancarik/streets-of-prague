@@ -16,7 +16,19 @@ fn choose(
     (needed.is_none(), pending.or(needed))
 }
 
-/// Pages that have already passed a playable check in this precredit pass.
+// An active response can keep using streets after the camera leaves
+// the patient. Preserve existing CPU footprints inside the 300 m dispatch
+// radius. This never requests a missing world or a render page.
+pub(super) fn near_patient(bounds: [f64;4], rigs: &[crate::native_medical::Rig]) -> bool {
+    let [x0, y0, x1, y1] = bounds;
+    rigs.iter().any(|r| {
+        let [x, y] = r.patient.point;
+        r.patient.hurt && !r.policy.wrecked &&
+            (x0 - x).max(x - x1).max(0.).hypot((y0 - y).max(y - y1).max(0.)) <= 300.
+    })
+}
+
+/// Tiles that have already passed the service's check in this pass.
 /// Rebuilt from live rig and crew scopes, never from their navigation radius.
 #[derive(Default)]
 pub(crate) struct ServicePages(super::required_gpu::Tiles, bool);
@@ -36,18 +48,18 @@ impl ServicePages {
         -> Result<bool, NetworkError> {
         let tiles = stream.coverage.indexed_support(bounds, 128)
             .map_err(|_| NetworkError::Limit("fire source envelope"))?;
-        self.brigade_tiles(tiles, |tile| {
+        self.ground_tiles(tiles, |tile| {
             stream.cache.resident(tile).is_some_and(|r| r.payload.is_some())
                 && stream.landmark_tile_ready(tile)
         })
     }
 
-    fn brigade_tiles(&mut self, tiles: impl Iterator<Item = TileId>,
+    fn ground_tiles(&mut self, tiles: impl Iterator<Item = TileId>,
         ready: impl Fn(TileId) -> bool) -> Result<bool, NetworkError> {
         // Keep the first missing tile in this same bounded CPU set. Sending it
         // via a player interaction target would require a render upload too.
         for tile in tiles {
-            self.0.add(tile).map_err(|_| NetworkError::Limit("fire source tile union"))?;
+            self.0.add(tile).map_err(|_| NetworkError::Limit("service ground tile union"))?;
             if !ready(tile) { return Ok(false); }
         }
         Ok(true)
@@ -145,7 +157,7 @@ mod tests {
     fn brigade_retries_the_missing_ground_without_requesting_an_image() {
         let [rig, missing, next] = [TileId(61, 64), TileId(61, 63), TileId(61, 62)];
         let mut pages = ServicePages::default();
-        assert!(!pages.brigade_tiles([rig, missing, next].into_iter(), |t| t == rig).unwrap());
+        assert!(!pages.ground_tiles([rig, missing, next].into_iter(), |t| t == rig).unwrap());
         assert_eq!(pages.held(), &[rig, missing]);
         let mut demand = Vec::new();
         request_pages(&mut demand, &[rig]);
@@ -155,7 +167,7 @@ mod tests {
         assert_eq!(demand.len(), 2);
         assert!(demand[0].required && demand[0].cpu_required && demand[0].gpu_requested);
         assert!(demand[1].cpu_required && !demand[1].gpu_requested && !demand[1].required);
-        assert!(pages.brigade_tiles([rig, missing, next].into_iter(), |_| true).unwrap());
+        assert!(pages.ground_tiles([rig, missing, next].into_iter(), |_| true).unwrap());
         assert_eq!(pages.held(), &[rig, missing, next]);
         pages.release_claim();
         assert!(pages.held().is_empty());
