@@ -529,14 +529,14 @@ impl State {
                     if let Some(p) = f.crowd.medical_patient(self.rigs[i].patient.id) {
                         self.rigs[i].patient = p;
                     }
-                    if !environment::policy_ready(f, &self.rigs[i])? {
+                    if !self.rigs[i].policy_ready(f.environment, false)? {
                         return self.wait("medical_policy_source");
                     }
                     let observation = self.observation(i)?;
                     let r = &self.rigs[i];
                     let wrecked = r.policy.wrecked || r.vehicle.car.damage > ambulance::WRECK_DAMAGE
                         || r.vehicle.car.rollover().is_some() || r.vehicle.car.overturned();
-                    if !wrecked&&!f.environment.signals_ready(){
+                    if !wrecked && r.policy.phase == Phase::Go && !f.environment.signals_ready() {
                         return self.wait("medical_actual_signal_gathering");
                     }
                     let may_leave = match r.policy.phase {

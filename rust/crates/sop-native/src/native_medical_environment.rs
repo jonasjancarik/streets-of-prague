@@ -65,19 +65,25 @@ impl<E: Environment> FootEnvironment for Feet<'_, E> {
         self.environment.offscreen(point)
     }
 }
-pub(super) fn policy_ready<E: Environment>(
-    f: &Frame<'_, E>,
-    r: &Rig,
-) -> Result<bool, NetworkError> {
-    let c = &r.vehicle.car;
-    let at = [c.x, c.y];
-    // Both possible route endpoint sets are certified without consuming any
-    // random draw. Full authored wayOut candidate extents are additionally
-    // certified at the actual departure boundary. World sees() stays strict.
-    Ok(f.environment.navigation_scope(at, 430.)?
-        && f.environment.navigation_scope(r.patient.point, 100.)?
-        && f.environment.scope(at, r.patient.point, 1.)?
-        && f.environment.scope(at, at, 16.)?)
+impl Rig {
+    pub(crate) fn policy_ready(
+        &self, env: &impl Environment, advance: bool,
+    ) -> Result<bool, NetworkError> {
+        let at = [self.vehicle.car.x, self.vehicle.car.y];
+        if !env.scope(at, at, 16.)? {
+            return Ok(false);
+        }
+        // Work and departure do not replan to the patient. The actual way
+        // out, crew movement, transfer and vehicle motion have separate gates.
+        if self.policy.wrecked || self.policy.phase != Phase::Go {
+            return Ok(true);
+        }
+        let margin = if advance { 1. } else { 0. };
+        Ok((!self.policy.needs_patient_sight(at, self.patient.point)
+                || env.scope(at, self.patient.point, 1.)?)
+            && env.navigation_scope(at, 430. + margin)?
+            && env.navigation_scope(self.patient.point, 100. + margin)?)
+    }
 }
 pub(super) struct Roads<'a, E, R> {
     pub environment: &'a E,

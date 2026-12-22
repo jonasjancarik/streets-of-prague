@@ -16,6 +16,20 @@ pub const PATIENT_REACH: f64 = 900.;
 pub const CALL_GIVE_UP: f64 = 60.;
 pub const WRECK_DAMAGE: f64 = 80.;
 
+#[test]
+fn patient_sight_requires_both_the_last_ten_metres_and_a_distant_patient() {
+    // The full segment is eligible for projection even from station zero.
+    let path = crate::network::Polyline::new(vec![[0., 0.], [100., 0.]]).unwrap();
+    for (x, gap, expected) in [(0., 80., false), (90., 40., false), (91., 18., false), (91., 18.1, true)] {
+        let c = Driver { point: [x, 0.], heading: 0., forward_speed: 4. };
+        let mut f = Follower::default();
+        let s = f.projection(&path, c.point).s;
+        assert_eq!(needs_sight(path.length() - s, gap), expected);
+        police::along(c, &mut f, &path, &[], 26., 14.).unwrap();
+        assert_eq!(s, f.station);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
@@ -127,7 +141,19 @@ pub struct RigStep {
     pub dismiss_crew: bool,
     pub back_bearers: bool,
 }
+fn needs_sight(remaining: f64, gap: f64) -> bool {
+    remaining < 10. && gap > 18.
+}
+
 impl Rig {
+    /// Match the projection along() will accept before it considers a direct approach.
+    pub fn needs_patient_sight(&self, point: Point, target: Point) -> bool {
+        self.phase == Phase::Go && !self.wrecked && self.path.as_ref().is_some_and(|p| {
+            let path = p.line();
+            needs_sight(path.length() - self.follower.projection(path, point).s, distance(point, target))
+        })
+    }
+
     pub fn new(
         vehicle: CityActorId,
         patient: PatientTarget,
@@ -231,8 +257,7 @@ impl Rig {
                 if self
                     .path
                     .as_ref()
-                    .is_some_and(|p| p.line().length() - self.follower.station < 10.)
-                    && gap > 18.
+                    .is_some_and(|p| needs_sight(p.line().length() - self.follower.station, gap))
                     && roads.sees(body.point, patient.point)?
                 {
                     self.path = None;

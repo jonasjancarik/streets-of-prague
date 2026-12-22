@@ -393,11 +393,7 @@ impl App {
         }
         let mut ready = true;
         for r in owner.rigs() {
-            let p = [r.vehicle.car.x, r.vehicle.car.y];
-            ready &= env.scope(p, p, 16.)?
-                && env.scope(p, r.patient.point, 1.)?
-                && env.navigation_scope(p, 431.)?
-                && env.navigation_scope(r.patient.point, 101.)?;
+            ready &= r.policy_ready(&env, true)?;
         }
         for m in owner.crew() {
             ready &= env.scope(m.policy.point, m.policy.point, 36.)?;
