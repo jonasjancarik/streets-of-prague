@@ -293,8 +293,21 @@ impl Inputs {
         })
     }
 }
+/// Bare party wall standing clear above the house next door, for painted adverts and
+/// hoardings. `normal` points away from the wall, in map axes; heights are absolute.
+#[derive(Clone, Copy, Debug)]
+pub struct Gable {
+    pub at: [f64; 2],
+    pub normal: [f64; 2],
+    pub width: f64,
+    pub low: f64,
+    pub high: f64,
+}
 #[derive(Clone, Copy, Default, serde::Serialize)]
 pub struct Stats {
+    /// The largest few on the tile.
+    #[serde(skip)]
+    pub gables: [Option<Gable>; 4],
     pub roof_clutter:roof_clutter::Stats,
     pub raw_triangles: usize,
     pub groups: usize,
@@ -440,6 +453,7 @@ impl Receipt {
                 let mut source=crate::building_close::Source::new_funded(index,a.tile,digest,a.walls,work,inventory)?;inventory_work=source.context_work-work;source.context_inputs=context_inputs;Ok(Arc::new(source))
             },(Err(a),Err(b))=>Err(format!("IPR: {a}; OSM: {b}")),(Err(e),_)|(_,Err(e))=>Err(e),
         };
+        if self.stats.gables[0].is_none(){self.stats.gables=other.stats.gables;}
         self.stats.raw_triangles+=other.stats.raw_triangles;self.stats.groups+=other.stats.groups;self.stats.party_groups+=other.stats.party_groups;self.stats.mapped_groups+=other.stats.mapped_groups;self.stats.eligible_triangles+=other.stats.eligible_triangles;self.stats.output_triangles+=other.stats.output_triangles;self.stats.excluded_parents+=other.stats.excluded_parents;self.stats.unprepared_roof_parents+=other.stats.unprepared_roof_parents;self.stats.passage_roof_parents+=other.stats.passage_roof_parents;self.stats.passage_roof_triangles+=other.stats.passage_roof_triangles;self.stats.bytes+=other.stats.bytes;self.stats.context_bytes+=other.stats.context_bytes;self.stats.work=self.stats.work.checked_add(other.stats.work).context("whole building Shell work")?;self.stats.preparation_bound=self.stats.preparation_bound.max(other.stats.preparation_bound);self.stats.worker_phase_bound=self.stats.worker_phase_bound.max(other.stats.worker_phase_bound);charge(&mut self.stats.work,inventory_work as u64)?;
         self.stats.bytes=self.stats.bytes.checked_sub(old_close_bytes).and_then(|b|b.checked_add(self.close.as_ref().map_or(0,|s|s.bytes))).context("final joined close invoice")?;
         self.source_digest=digest;Ok(self)

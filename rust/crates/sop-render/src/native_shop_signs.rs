@@ -23,7 +23,7 @@ pub fn shader() -> String {
     format!(
         "{}\n{}",
         &source[..at],
-        concat!(include_str!("../../../shaders/native_shop_signs.wgsl"),include_str!("../../../shaders/shop_prints.wgsl"))
+        concat!(include_str!("../../../shaders/facade_gloss.wgsl"),include_str!("../../../shaders/native_shop_signs.wgsl"),include_str!("../../../shaders/shop_prints.wgsl"))
     )
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {

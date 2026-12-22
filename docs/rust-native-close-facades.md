@@ -18,6 +18,22 @@ missing district file produces no plate, as Source does; an unresolved offer is
 not an artwork requirement. Ambiguous duplicate corner keys keep the whole
 affected group coarse pending the larger Source pair/selection policy.
 
+## Codes and bindings of the authored blocks
+
+Houses with a set of [façade blocks](facade-blocks.md) mark their vertices in the detail
+attribute: x, y (light), z (kind), w.
+
+| Kind | x | w |
+| --- | --- | --- |
+| 0 wall | 200 + 2 × finish + share of run-off | relief list + 8 × metres out of the wall |
+| 2, 3, 4 reveal, stucco, stone | 1000 + relief list + 512 × direction of the wall | distance out of the wall |
+| 11 joinery | the same | 0 paint, 5 varnish, 9 sheet metal; + 0.25 where the grain is level |
+| 16 glass | 300 + 2 × relief list + place across | 2 × household + place up |
+
+The direction is in 1,024ths of a turn. Group 1 of every close wall material has the array
+of graffiti and scanned substances at binding 14 (`native_stone/tags.rs`), a repeating
+sampler at 15, and the relief lists at 16.
+
 ## Production and ownership
 
 Shell preparation retains an optional immutable close context with exact original

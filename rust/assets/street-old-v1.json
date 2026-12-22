@@ -1,0 +1,15 @@
+{
+  "old": {
+    "bytes": 4260225,
+    "sha256": "101b25e1cee04226b9fdfbb7501d9907c2e54bbf55b4d946a0a2e1aa0e0bb1e3",
+    "sources": {
+      "src/car.ts": "628d8bb52d8aabba4d35abd4da5cbb1535dfc8a6496be0e5c23f587e2ee472a7",
+      "src/streetWheels.ts": "eadcd1a36de7b1c904144ed28a630e16ae84e40c8c5ae6485d6104499cff935b",
+      "src/passengerCabin.ts": "10ce40a1c4850dfe9efcbbed29de2260b2024bddd260436caac9f8ae35d4ded6",
+      "src/registrationPlates.ts": "77c9964491940bb02f9b4b3230ba205c82f68ed87e77fab302df2adcd12232b7",
+      "src/sedanFinish.ts": "d56e78feea59d0b21a7a6d85ca4e29401a698fda67010dc62b675640c69fd21f",
+      "public/hatch_old-street.glb": "2e30036c193ff8971a2de14ffee7e7c7edf453d49b8db1b79a19a9a3a7702dd9",
+      "public/estate_old-street.glb": "17dcf72a0c224e3b888eee31ebd083bcf2ca5712c50aea70cd74b15027293e74"
+    }
+  }
+}

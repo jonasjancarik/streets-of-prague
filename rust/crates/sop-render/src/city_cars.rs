@@ -11,6 +11,7 @@ pub const MAX_INSTANCES: usize = 1024;
 pub mod fleet;
 pub mod near;
 pub mod capacity;
+pub mod kit;
 pub(crate) mod impacts;
 pub const FAR_IMPACT_BYTES:usize=impacts::bytes(MAX_INSTANCES);
 pub const MAX_CANDIDATES: usize = 16384;
@@ -34,6 +35,7 @@ const _: () = assert!(size_of::<Packed>() == INSTANCE_BYTES);
 struct Tagged {
     class: usize,
     visible:bool,
+    part:u8,
     packed: Packed,
 }
 #[derive(Clone, Copy, Default, Debug, serde::Serialize)]
@@ -44,18 +46,24 @@ pub struct Status {
     pub class_counts: [usize; CLASSES.len()],
 }
 /// Additional bounded offscreen-tag padding and eight depth-only ranges.
-pub(crate) const SHADOW_CPU_BYTES:usize=MAX_INSTANCES*(size_of::<Tagged>()-size_of::<usize>()-size_of::<Packed>())+size_of::<[Range<u32>; CLASSES.len()]>();
+pub(crate) const SHADOW_CPU_BYTES:usize=MAX_INSTANCES*(size_of::<Tagged>()-size_of::<usize>()-size_of::<Packed>())+size_of::<Runs>();
+/// Rows of each class that wear each of its `traffic::Body::parts`.
+type Runs = [[Range<u32>; PARTS]; CLASSES.len()];
+const PARTS: usize = 4;
+/// Metres of car to half the height of the view, beyond which it wears its smaller body:
+/// 4.6 m are then about 75 of 1080 lines.
+const SMALL: f32 = 34.;
 struct Staged {
     camera: CameraUniform,
     status: Status,
-    ranges: [Range<u32>; CLASSES.len()],
-    shadow: [Range<u32>; CLASSES.len()],
+    ranges: Runs,
+    shadow: Runs,
 }
 struct Frame {
     scratch: Vec<Tagged>,
     packed: Vec<Packed>,
-    ranges: [Range<u32>; CLASSES.len()],
-    shadow_ranges:[Range<u32>; CLASSES.len()],
+    ranges: Runs,
+    shadow_ranges:Runs,
     camera: Option<CameraUniform>,
     status: Status,
 }
@@ -116,8 +124,8 @@ impl Frame {
         Self {
             scratch: Vec::with_capacity(MAX_INSTANCES),
             packed: Vec::with_capacity(MAX_INSTANCES),
-            ranges: std::array::from_fn(|_| 0..0),
-            shadow_ranges:std::array::from_fn(|_|0..0),
+            ranges: std::array::from_fn(|_| std::array::from_fn(|_| 0..0)),
+            shadow_ranges:std::array::from_fn(|_|std::array::from_fn(|_| 0..0)),
             camera: None,
             status: Status::default(),
         }
@@ -129,7 +137,7 @@ impl Frame {
         aspect: f32,
         bounds: &[[[f32; 3]; 2]; CLASSES.len()],
         instances: impl IntoIterator<Item = Instance>,
-    ) -> Result<(CameraUniform, Status, [Range<u32>; CLASSES.len()])> {
+    ) -> Result<(CameraUniform, Status, Runs)> {
         let staged = self.stage(camera,aspect,bounds,instances)?;
         self.pack(&staged);
         Ok((staged.camera,staged.status,staged.ranges))
@@ -148,8 +156,10 @@ impl Frame {
             vp.is_finite() && vp.determinant().is_finite() && vp.determinant() != 0.,
             "city car camera"
         );
+        // Half the view's height at one metre, whichever way the camera points.
+        let tall = glam::Vec3::from(vp.row(1).truncate()).length();
         self.scratch.clear();
-        let mut totals = [0u32; CLASSES.len()];
+        let mut totals = [[[0u32; PARTS]; 2]; CLASSES.len()];
         let mut status = Status::default();
         for i in instances {
             ensure!(
@@ -161,9 +171,13 @@ impl Frame {
             // Keep the near input's paint validation strict. Far traffic
             // can additionally carry an integer lamp word, never a row index.
             let mut plain = i;
+            let mut old = false;
             let tag = i.paint[3];
             if (2048. ..4096.).contains(&tag) && tag.fract() == 0. {
                 plain.paint[3] = 1.;
+                plain.paint[2] = kit::far_colour(i.paint[2]);
+                ensure!((0. ..2. * kit::FAR_OLD).contains(&i.paint[2]), "city car kit word");
+                old = i.paint[2] >= kit::FAR_OLD;
             }
             let model = validate_instance(plain)?;
             let clip = vp * model;
@@ -173,24 +187,31 @@ impl Frame {
                 self.scratch.len() < self.scratch.capacity(),
                 "city car visible instance budget"
             );
+            // The size on screen, so that a long lens and a camera high above count alike.
+            let part = usize::from(old) + 2 * usize::from(clip.w_axis.w > SMALL * tall);
             self.scratch.push(Tagged {
-                class,visible,
+                class,visible,part:part as u8,
                 packed: Packed {
                     model: i.model,
                     paint: i.paint,
                 },
             });
-            totals[class]+=1;
+            totals[class][usize::from(!visible)][part]+=1;
             status.class_counts[class] += usize::from(visible);
         }
         status.visible = status.class_counts.iter().sum();
         let mut offset = 0u32;
-        let mut shadow = std::array::from_fn(|_|0..0);
+        // For each class the visible rows, then those that only cast shadows; within both,
+        // the body's parts in their own order.
+        let mut shadow = std::array::from_fn(|_|std::array::from_fn(|_| 0..0));
         let ranges = std::array::from_fn(|class| {
-            let start = offset;
-            offset += totals[class];
-            shadow[class] = start..offset;
-            start..start + status.class_counts[class] as u32
+            let [seen, hidden] = totals[class].map(|n| n.map(|n| {
+                let start = offset;
+                offset += n;
+                start..offset
+            }));
+            shadow[class] = hidden;
+            seen
         });
         ensure!(self.packed.capacity() >= self.scratch.len(), "city car packing capacity");
         Ok(Staged { camera, status, ranges, shadow })
@@ -199,13 +220,13 @@ impl Frame {
     // Only after every bank succeeds. Counting offsets keep the original
     // order within each colour and shadow-only range in one stable pass.
     fn pack(&mut self, staged: &Staged) -> Range<usize> {
-        let mut next = staged.ranges.each_ref().map(|r| [r.start,r.end]);
+        let mut next = [&staged.ranges, &staged.shadow].map(|runs| runs.each_ref().map(|r| r.each_ref().map(|r| r.start)));
         let old = self.packed.len();
         self.packed.resize(self.scratch.len(), Packed { model:[[0.;4];4], paint:[0.;4] });
         let mut first = self.packed.len();
         let mut end = 0;
         for row in &self.scratch {
-            let index = &mut next[row.class][usize::from(!row.visible)];
+            let index = &mut next[usize::from(!row.visible)][row.class][usize::from(row.part)];
             let slot = *index as usize;
             *index += 1;
             // GPU buffers retain the accepted prefix across shorter draws.
@@ -271,7 +292,7 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
 struct Body {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    count: u32,
+    parts: [Range<u32>; PARTS],
 }
 pub(crate) struct CityCars {
     pub(crate) impacts:impacts::Bank,
@@ -310,16 +331,17 @@ impl CityCars {
         pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(1, self.instances.slice(..));
         for (i, b) in self.bodies.iter().enumerate() {
-            let range = self.frame.ranges[i].clone();
-            if range.is_empty() {
-                continue;
+            for (range, part) in self.frame.ranges[i].iter().zip(&b.parts) {
+                if range.is_empty() {
+                    continue;
+                }
+                pass.set_vertex_buffer(0, b.vertices.slice(..));
+                pass.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
+                stats.city_car_draws += 1;
+                stats.city_car_instances += u64::from(range.end - range.start);
+                stats.triangles += part.len() as u64 / 3 * u64::from(range.end - range.start);
+                pass.draw_indexed(part.clone(), 0, range.clone());
             }
-            pass.set_vertex_buffer(0, b.vertices.slice(..));
-            pass.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
-            stats.city_car_draws += 1;
-            stats.city_car_instances += u64::from(range.end - range.start);
-            stats.triangles += u64::from(b.count / 3) * u64::from(range.end - range.start);
-            pass.draw_indexed(0..b.count, 0, range);
         }
     }
     pub(crate) fn draw_secondary<'a>(
@@ -334,19 +356,29 @@ impl CityCars {
         pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(1, self.instances.slice(..));
         for (i, b) in self.bodies.iter().enumerate() {
-            let range = self.frame.shadow_ranges[i].clone();
-            if range.is_empty() {
+            let (seen, hidden) = (&self.frame.ranges[i], &self.frame.shadow_ranges[i]);
+            if seen.iter().chain(hidden).all(Range::is_empty) {
                 continue;
             }
             pass.set_vertex_buffer(0, b.vertices.slice(..));
             pass.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
-            caster_runs(&self.frame.packed, range, self.bounds[i], light, |run| {
-                let n = u64::from(run.end - run.start);
-                stats.city_car_draws += 1;
-                stats.city_car_instances += n;
-                stats.triangles += u64::from(b.count / 3) * n;
-                pass.draw_indexed(0..b.count, 0, run);
-            });
+            for (k, part) in b.parts.iter().enumerate() {
+                // Where the two runs meet, one draw covers both.
+                let runs = if seen[k].end == hidden[k].start {
+                    [seen[k].start..hidden[k].end, 0..0]
+                } else {
+                    [seen[k].clone(), hidden[k].clone()]
+                };
+                for rows in runs {
+                    caster_runs(&self.frame.packed, rows, self.bounds[i], light, |run| {
+                        let n = u64::from(run.end - run.start);
+                        stats.city_car_draws += 1;
+                        stats.city_car_instances += n;
+                        stats.triangles += part.len() as u64 / 3 * n;
+                        pass.draw_indexed(part.clone(), 0, run);
+                    });
+                }
+            }
         }
     }
 }
@@ -376,7 +408,8 @@ impl Renderer {
                 bytemuck::cast_slice::<_, f32>(&b.vertices)
                     .iter()
                     .all(|v| v.is_finite())
-                    && b.vertices.iter().all(|v| matches!(v.painted, 0. | 1. | 2. | 4. | 6. | 8.)),
+                    && b.vertices.iter().all(|v| matches!(v.painted, 0. | 1. | 2. | 4. | 6. | 8.)
+                        || (v.painted % 16. == 0. && v.painted <= 96.)),
                 "traffic body attributes"
             );
             for n in [b.vertices.len() * 40, b.indices.len() * 4] {
@@ -414,7 +447,7 @@ impl Renderer {
                             contents: bytemuck::cast_slice(&b.indices),
                             usage: wgpu::BufferUsages::INDEX,
                         }),
-                    count: b.indices.len() as u32,
+                    parts: b.parts.clone(),
                 }
             })
             .collect();
@@ -675,17 +708,57 @@ pub(crate) mod tests {
             )
             .unwrap();
         assert_eq!((s.candidates, s.visible, s.culled), (4, 3, 1));
-        assert_eq!(r[0], 0..1);
+        assert_eq!(all(&r[0]), 0..1);
         // Offscreen source bodies remain available to the independent shadow
         // pass, so colour ranges skip their retained slots within each class.
-        assert_eq!(r[1], 1..1);
-        assert_eq!(f.shadow_ranges[1], 1..2);
+        assert_eq!(all(&r[1]), 1..1);
+        assert_eq!(all(&f.shadow_ranges[1]), 1..2);
         assert_eq!(f.packed[1].model[3][0], 100000.);
-        assert_eq!(r[7], 2..4);
-        assert_eq!(f.shadow_ranges[7], 2..4);
+        assert_eq!(all(&r[7]), 2..4);
+        assert_eq!(all(&f.shadow_ranges[7]), 4..4);
         assert_eq!(f.packed.len(), 4);
         assert_eq!(f.packed[3].model[3][0], 1.);
         assert_eq!(c.view_projection, camera().matrix(1.5));
+    }
+    fn all(rows: &[Range<u32>; PARTS]) -> Range<u32> {
+        assert!(rows.windows(2).all(|pair| pair[0].end == pair[1].start));
+        rows[0].start..rows[PARTS - 1].end
+    }
+    #[test]
+    fn small_on_screen_means_the_smaller_body_at_any_lens() {
+        let mut f = Frame::new();
+        let mut part = |fov, away| {
+            let mut view = camera();
+            (view.eye, view.fov) = ([0., 1., away], fov);
+            let (_, _, r) = f.prepare(view, 1.5, &bounds(), [instance(CLASSES[2], 0.)]).unwrap();
+            r[2].iter().position(|rows| !rows.is_empty()).unwrap()
+        };
+        assert_eq!([part(60., 50.), part(60., 85.), part(20., 85.), part(20., 260.)], [0, 2, 0, 2]);
+    }
+    #[test]
+    fn older_bodies_are_one_run_of_their_class_on_screen_and_off() {
+        let mut f = Frame::new();
+        let row = |x, old| {
+            let mut i = instance(CLASSES[0], x);
+            i.paint[2] = 0.25 + if old { kit::FAR_OLD } else { 0. };
+            i.paint[3] = 2048.;
+            i
+        };
+        let rows = [
+            row(100000., true),
+            row(0., true),
+            row(1., false),
+            row(100000., false),
+            row(0.5, true),
+            instance(CLASSES[1], 0.),
+        ];
+        let (_, s, r) = f.prepare(camera(), 1.5, &bounds(), rows).unwrap();
+        assert_eq!((s.visible, s.culled), (4, 2));
+        assert_eq!(r[0], [0..1, 1..3, 3..3, 3..3]);
+        assert_eq!(f.shadow_ranges[0], [3..4, 4..5, 5..5, 5..5]);
+        assert_eq!(r[1], [5..6, 6..6, 6..6, 6..6]);
+        let x: Vec<_> = f.packed.iter().map(|p| p.model[3][0]).collect();
+        assert_eq!(x, [1., 0., 0.5, 100000., 100000., 0.]);
     }
     #[test]
     fn directional_culling_preserves_offscreen_casters_and_touching_bounds() {
@@ -763,12 +836,12 @@ pub(crate) mod tests {
             .is_err()
         );
         assert_eq!(f.status.visible, 1);
-        assert_eq!(f.ranges[0], 0..1);
+        assert_eq!(all(&f.ranges[0]), 0..1);
         assert_eq!(bytemuck::cast_slice::<Packed, u8>(&f.packed), bytes);
         assert_eq!(f.cpu_bytes(), cap);
         let (_, empty, r) = f.prepare(camera(), 1.5, &bounds(), []).unwrap();
         assert_eq!(empty.visible, 0);
-        assert!(r.iter().all(Range::is_empty));
+        assert!(r.iter().flatten().all(Range::is_empty));
         assert!(f.packed.is_empty());
     }
     #[test]
@@ -792,7 +865,7 @@ pub(crate) mod tests {
         let (_,status,ranges)=frame.prepare(camera(),1.5,&bounds(),CLASSES.into_iter().chain(dedicated).filter(|class|class.ordinary()).map(|class|instance(class,0.))).unwrap();
         assert_eq!(status.candidates,CLASSES.len());
         assert_eq!(status.class_counts,[1; CLASSES.len()]);
-        assert!(ranges.iter().all(|range|range.len()==1));
+        assert!(ranges.iter().all(|range|all(range).len()==1));
         assert!(CLASSES.into_iter().all(|class|class.ordinary()&&!class.heavy_road()));
     }
     #[test]

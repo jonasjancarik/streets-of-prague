@@ -27,6 +27,30 @@ fn pitched_roofs_and_landmarks_use_the_same_source_sun() {
 }
 
 #[test]
+fn roof_coverings_take_their_grain_from_the_scans() {
+    let code = super::roof_shader().unwrap();
+    let module = wgpu::naga::front::wgsl::parse_str(&code)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+    wgpu::naga::valid::Validator::new(
+        wgpu::naga::valid::ValidationFlags::all(),
+        wgpu::naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap();
+    let bound: Vec<_> = module
+        .global_variables
+        .iter()
+        .filter_map(|(_, v)| v.binding.as_ref())
+        .filter(|b| b.group == 1)
+        .map(|b| b.binding)
+        .collect();
+    assert!(bound.contains(&14) && bound.contains(&15) && bound.iter().all(|b| *b < 16));
+    for (what, n) in [("rk_skin(kind,", 1), ("rk_shine(", 2), ("fn wall_scan(", 1)] {
+        assert_eq!(code.matches(what).count(), n, "{what}");
+    }
+}
+
+#[test]
 #[ignore = "requires a Windows DX12 GPU and FXC"]
 fn dx12_roof_edges_match_source_near_and_averaged_light() {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();

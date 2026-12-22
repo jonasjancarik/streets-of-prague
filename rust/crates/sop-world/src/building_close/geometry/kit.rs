@@ -8,9 +8,22 @@ pub(super) struct Face {
     pub paint: Option<[f64; 3]>,
     pub finish: Option<f64>,
 }
+impl Face {
+    pub fn spans(points: &[P], [l, b, r, t]: [f64; 4]) -> bool {
+        points.iter().any(|p| p.x >= l)
+            && points.iter().any(|p| p.x <= r)
+            && points.iter().any(|p| p.y >= b)
+            && points.iter().any(|p| p.y <= t)
+    }
+    pub fn reaches(&self, area: [f64; 4]) -> bool {
+        Self::spans(&self.points, area)
+    }
+}
 pub(super) struct WallKit {
     pub pipe:f64,
     pub faces: Vec<Face>,
+    /// Stretches of the ground floor these things take up.
+    pub busy: Vec<[f64; 2]>,
     pub plates: Vec<f32>,
     pub plaques: Vec<f32>,
     pub doors: Vec<f32>,
@@ -271,6 +284,7 @@ pub(super) fn wall(
     let mut out = WallKit {
         pipe:-1.,
         faces: Vec::new(),
+        busy: Vec::new(),
         plates: Vec::new(),
         plaques: Vec::new(),
         doors: Vec::new(),
@@ -327,7 +341,7 @@ pub(super) fn wall(
             {
                 continue;
             }
-            pipe = u;out.pipe=u;
+            pipe = u;out.pipe=u;out.busy.push([u - 0.1, u + 0.1]);
             tube(
                 &mut out.faces,
                 u,
@@ -460,6 +474,7 @@ pub(super) fn wall(
         };
         out.doors.extend(at.to_array().map(|n| n as f32));
         if u < l && clear(beside - 0.40, beside, 0.64, 1.12) {
+            out.busy.push([beside - 0.4, beside]);
             out.faces.extend(utility(
                 beside - 0.4,
                 beside,
@@ -467,8 +482,10 @@ pub(super) fn wall(
             ));
         }
         plated.push([u - wide * 0.5, u + wide * 0.5]);
+        out.busy.push([u - wide * 0.5, u + wide * 0.5]);
     }
     let mut taken = Vec::<[f64; 4]>::new();
+    let busy = &mut out.busy;
     let mut mount = |u: f64, h: f64, hw: f64, hh: f64, into: &mut Vec<f32>| {
         let l = u - hw;
         let r = u + hw;
@@ -516,6 +533,7 @@ pub(super) fn wall(
         if let Some(at) = world_at(w, u, h) {
             into.extend(at.to_array().map(|n| n as f32));
             taken.push([l, r, b, t]);
+            busy.push([l, r]);
             return true;
         }
         false
@@ -818,6 +836,7 @@ pub(super) fn foot(
     ground: f64,
     style: usize,
     module: &impl Fn(usize, usize) -> usize,
+    fronts: &super::shopfront::Fronts,
 ) -> Result<()> {
     let p = src.map(|v| [f64::from(v.facade[0]), f64::from(v.facade[1])]);
     let low = p.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
@@ -871,9 +890,27 @@ pub(super) fn foot(
     }
     let lo = ends[0].min(ends[1]);
     let hi = ends[0].max(ends[1]);
+    // Window light on the pavement shares this stream above one half: three
+    // bands for how late the shop stays lit, read by native_foot_shade.wgsl.
+    for &([l, r], late) in &fronts.lights {
+        let (l, r) = (l.max(lo), r.min(hi));
+        if r - l < 0.4 {
+            continue;
+        }
+        let dark = 0.52 + 0.16 * f32::from(late);
+        let (a, z) = (at(l), at(r));
+        let along = (z - a).normalize() * 0.7;
+        let (c, d) = (z + outward * 2.4, a + outward * 2.4);
+        for (p, glow) in [
+            (a, 0.14), (z, 0.14), (c, 0.), (a, 0.14), (c, 0.), (d, 0.),
+            (a, 0.14), (d, 0.), (d - along, 0.), (z, 0.14), (c + along, 0.), (c, 0.),
+        ] {
+            out.sidecar(6, &[p.x as f32, (p.y + 0.03) as f32, p.z as f32, dark + glow])?;
+        }
+    }
     for j in ((lo / bay).floor().max(0.) as usize)..bays.min((hi / bay).ceil().max(0.) as usize) {
         let layer = module(j, 0);
-        if !fits(w, layer, j, 0., ground, bay) {
+        if fronts.covers(j) || !fits(w, layer, j, 0., ground, bay) {
             continue;
         }
         let mw = bay.min(tables().f_street_width[layer]);

@@ -27,7 +27,7 @@ fn fire_spin(p:vec3<f32>,r:vec2<f32>,steer:f32)->vec3<f32>{let q=vec3(r.x*p.x-r.
  let hit=impact_finish(base,i.wear_local,i.impact,true);
  let colour=source_car_wear(car_weather(select(hit.rgb,base,i.lit< -.5),n),i.wear_local,i.world,i.wear_original,n,1.);let v=normalize(camera.eye.xyz-i.world);let illumination=vehicle_light(colour,n,i.world,true,true);
  let finish=select(i.coat,1.,i.glass==1u);let mirrored=finish*car_coat(colour,n,v,illumination.lamps,f32(i.area));
- var lighted=illumination.diffuse+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(select(.22,.07,i.service==1u&&i.glass==0u)),45.,illumination.direct)+i.c*max(i.lit,0.)*1.6+mirrored;
+ var lighted=illumination.diffuse+car_highlight(colour,n,v,select(1.,.32,i.service==1u&&i.glass==0u),illumination.direct)+i.c*max(i.lit,0.)*1.6+mirrored;
  return source_apply_fog(vec4(lighted,select(1.,impact_alpha(.48,hit.a),i.glass==1u)),i.depth);
 }
 // Actual beacons.ts ambulance recipe and original six real LED centres.
