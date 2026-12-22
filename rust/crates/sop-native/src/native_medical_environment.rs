@@ -66,11 +66,17 @@ impl<E: Environment> FootEnvironment for Feet<'_, E> {
     }
 }
 impl Rig {
+    pub(crate) const SUPPORT: f64 = 16.;
+    pub(crate) fn support_bounds(x: f64, y: f64) -> [[f64; 2]; 2] {
+        let r = Self::SUPPORT;
+        [[x - r, y - r], [x + r, y + r]]
+    }
+
     pub(crate) fn policy_ready(
         &self, env: &impl Environment, advance: bool,
     ) -> Result<bool, NetworkError> {
         let at = [self.vehicle.car.x, self.vehicle.car.y];
-        if !env.scope(at, at, 16.)? {
+        if !env.scope(at, at, Self::SUPPORT)? {
             return Ok(false);
         }
         // Work and departure do not replan to the patient. The actual way
