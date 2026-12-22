@@ -1,6 +1,6 @@
 // Actual Source streetWallColor shopPaint11/canvas12; shared actual BARE.
 // Joinery of the authored blocks. Detail w is 0 for oil paint and 5 for varnish, plus a
-// quarter where the grain runs level, and 9 for sheet metal. The paint is brushed along the grain, grey with dust
+// quarter where the grain runs level, 9 for sheet metal and 13 for plastic windows. The paint is brushed along the grain, grey with dust
 // in its corners, and flakes to bare wood first where water stands above the sill.
 struct Joinery {color:vec3<f32>,slope:vec2<f32>,rough:f32};
 fn joinery_at(base:vec3<f32>,input:Output,f:vec4<f32>)->Joinery{
@@ -12,7 +12,10 @@ fn joinery_at(base:vec3<f32>,input:Output,f:vec4<f32>)->Joinery{
  let leaf=floor(f.x*2.6);p=p+vec2(hash_of(which,leaf),hash_of(leaf,which+5.))*3.;
  var low=1.-smoothstep(.0,.45,f.y);if(list>0u){let open=relief_opening(list,cell.z);low=max(low,1.-smoothstep(.03,.26,cell.y-open.y));}
  let close=fade(width,.008,.03);var c=base;var slope=vec2(0.);var rough=mix(.38,.68,age);
- if(input.detail.w>8.5){
+ if(input.detail.w>12.5){
+  // Plastic keeps its colour: only a film of dirt, thicker low down, and a dull sheen.
+  let film=vnoise(p*vec2(21.,3.))*.6+vnoise(p*vec2(5.,1.3))*.4;c=base*mix(1.02,.90,age);c=c*(1.-close*film*mix(.03,.16,low));rough=mix(.34,.55,film);
+ }else if(input.detail.w>8.5){
   // Zinc and painted sheet on the ledges: dull spangles, water stains, a little rust.
   c=base;rough=.62;if(close>0.){let q=block_point(f.xy,z,n,code.y);let s=wall_scan(METAL,q,dx,dy);let run=vnoise(vec2(f.x*23.+which,z*9.+f.y*9.))*.6+vnoise(vec2(f.x*71.,z*17.))*.4;
    c=mix(c,c*mix(.62,1.25,run)*mix(1.,s.tone,.9),close);c=mix(c,vec3(.17,.075,.035)*s.tone,smoothstep(.80,1.,s.last)*.55*step(.5,age)*close);slope=s.slope*close;rough=mix(.45,.8,run);}

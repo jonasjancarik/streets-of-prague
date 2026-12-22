@@ -132,7 +132,7 @@ pub fn window(g: &Ground, layer: usize, j: usize, bay: f64, h: f64, seed: f64) -
     let mut out = Faces::default();
     for o in holes(layer, bay, h) {
         if o[3] - o[1] > 0.75 {
-            let sash = if g.sash != Sash::Broad && o[2] - o[0] > 1.6 { Sash::Broad } else { g.sash };
+            let sash = if matches!(g.sash, Sash::Wide(..)) { Sash::wide(layer) } else { g.sash.fit(o[2] - o[0]) };
             Window::pick(sash, seed, j, 0).shut().build(&mut out, o, g.plane);
             if pick(seed, j as f64, 66.) < g.barred {
                 if g.lattice {

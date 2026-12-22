@@ -27,6 +27,7 @@ the type of hood follows that drawing, which keeps the change at 42 m quiet.
 | Nerudova 9 | Baroque style with the burgher look |
 | Balbínova 16 | functionalist style with the functionalist and interwar-flats looks; tiled for compositions 0, 3 and 6, plain render for the rest |
 | U Krčské vodárny 40 | functionalist style with the postwar look; smooth for compositions 0 and 4, scraped render for the rest |
+| Kupeckého 6 | panel blocks; gravel panels with open joints for the panel look, insulated and painted for the renovated look |
 
 What differs from window to window is drawn from the wall's seed: about one in eleven has a
 plain replacement frame, one in twenty stands open, and each has its own curtains,
@@ -65,9 +66,12 @@ and the sizes in metres, `assets/wall-materials/pack.py` makes the array, and
 | --- | --- |
 | Upper walls | lime plaster with trowel marks |
 | Ground floor, plinth, thrown render | coarse cement render |
+| Panels | washed gravel, each pebble drawn, on the relief of the render |
+| Coat over insulation | the same render, finer and even |
 | Repairs, mouldings, surrounds, reveals | painted stucco |
 | Stone window frames (Nerudova) | chiselled sandstone, on some houses granite |
 | Steps | granite |
+| Replaced windows | white plastic, neither grain nor flakes |
 | Window frames, painted doors | oil paint on wood, flaking first above the sill |
 | Varnished doors | oak, bleached where rain reaches it |
 | Sills and flashings | zinc or painted sheet |
@@ -179,6 +183,18 @@ The blocks have no middle distance level. They are used up to 42 m on every sett
 - Changed: the original has been smoothed over; the scraped render, the trowelled border
   round the windows and the brown and grey plinths are the usual finish of such estates,
   not measured there. Its small square windows are left out, as the wall drawing has none.
+
+### Kupeckého 6, Háje
+
+- 50.03132, 14.52620, heading 40, and from the other side 50.03200, 14.52700, heading 230.
+  Street View of September 2025 and June 2024.
+- Block of flats of the 1970s, put together from concrete panels, insulated since.
+- Taken: insulated front with deep plain reveals, wide plastic windows of one big and one
+  small leaf, sills with end caps, pale grey strips between the windows of a floor.
+- Changed: the bands under the windows take the house's own colour, not the yellow to
+  orange run of the original. The form as built (washed gravel panels, open joints with
+  mastic) is the usual finish of such estates, not seen on this house.
+- Simplified: doors and the windows of the staircase stay the older cells.
 
 ## Looked at, not yet modelled
 
