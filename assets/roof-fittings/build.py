@@ -250,6 +250,13 @@ def chimney(near):
         for sx in (-1, 1):
             for sz in (-1, 1):
                 m.box((A(sx, sx * (b + 0.006) - 0.022), A(sx, sx * (b + 0.006) + 0.022)), (A(0, -0.78), A(0, -0.27)), (A(sz, sz * (b + 0.006) - 0.022), A(sz, sz * (b + 0.006) + 0.022)), IRON)
+    # 19: a flat slab on short legs over the flues, against the rain.
+    m.part = 19
+    y0 = TOP + 0.15
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            m.box((A(sx, -sx * 0.02 - 0.045), A(sx, -sx * 0.02 + 0.045)), (A(0, TOP - 0.01), A(0, y0)), (A(sz, -sz * 0.02 - 0.045), A(sz, -sz * 0.02 + 0.045)), MASONRY, "yY", 0.7)
+    m.box((A(-1, -0.085), A(1, 0.085)), (A(0, y0), A(0, y0 + 0.055)), (A(-1, -0.085), A(1, 0.085)), SLAB, under=0.3)
     # 18: a lightning rod in two eyes, and its wire down to the roof.
     m.part = 18
     X, Z = b + 0.05, 0.10

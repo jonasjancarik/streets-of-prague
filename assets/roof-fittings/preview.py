@@ -73,6 +73,7 @@ def stack(x, z, half, top, tint, seed, parts, wear=0.35):
     sites[0].append([*at, 1, 0, 0, *tint, *half, -top, -z, SLOPE, SLOPE, seed, sum(1 << p for p in parts), 0, wear, 1])
 stack(-5.2, 0.1, (0.62, 0.38), 1.35, BRICK, .31, (1, 4, 7, 9, 16, 18))
 stack(-1.6, -0.2, (0.42, 0.33), 1.15, OCHRE, .62, (2, 3, 10, 16), .55)
+stack(11.2, 0.0, (0.5, 0.33), 1.3, OCHRE, .22, (2, 3, 18, 19), .1)
 stack(1.7, 0.25, (0.60, 0.40), 1.5, OCHRE, .13, (1, 4, 17), .95)
 stack(5.0, 0.0, (0.35, 0.30), 1.0, GREY, .87, (2, 3, 15), .2)
 stack(8.2, 1.7, (0.33, 0.3), 1.0, BRICK, .47, (1, 3, 5, 6), .2)
