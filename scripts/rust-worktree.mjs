@@ -62,7 +62,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 // may take the lock.
 const tickets = join(dirname(lock), `${lane}-queue`);
 mkdirSync(tickets, { recursive: true });
-const ticket = `${String(Date.now()).padStart(15, '0')}-${process.pid}`;
+// SOP_BUILD_FIRST=1 goes ahead of the others: for the one build that everybody waits for.
+const ticket = `${String(process.env.SOP_BUILD_FIRST ? 1 : Date.now()).padStart(15, '0')}-${process.pid}`;
 writeFileSync(join(tickets, ticket), basename(root));
 process.on('exit', () => rmSync(join(tickets, ticket), { force: true }));
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(130));
