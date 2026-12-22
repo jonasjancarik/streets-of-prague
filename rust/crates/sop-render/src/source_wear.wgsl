@@ -2,6 +2,8 @@
 // Whether the surface is a window, from the mesh's own colour: no paint, dust or
 // snow has touched it yet. Glass is 0x1e2830 and its like in every vehicle.
 var<private> car_pane:bool=false;
+// How much of the paint dirt and dust hide: they are dull and never metallic.
+var<private> car_soil:f32=0.;
 fn source_car_wear_hash(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q+=vec3(dot(q,q.yzx+vec3(33.33)));return fract((q.x+q.y)*q.z);}
 fn source_car_wear_noise(p:vec2<f32>)->f32{let i=floor(p);let t=p-i;let u=t*t*(t*(-2.)+vec2(3.));return mix(mix(source_car_wear_hash(i),source_car_wear_hash(i+vec2(1.,0.)),u.x),mix(source_car_wear_hash(i+vec2(0.,1.)),source_car_wear_hash(i+vec2(1.)),u.x),u.y);}
 fn source_car_wear(c0:vec3<f32>,p:vec3<f32>,world:vec3<f32>,original:vec3<f32>,fallback_normal:vec3<f32>,amount:f32)->vec3<f32>{
@@ -22,6 +24,7 @@ fn source_car_wear(c0:vec3<f32>,p:vec3<f32>,world:vec3<f32>,original:vec3<f32>,f
  c=mix(c,vec3(.15,.125,.09),g*.68*(m*.6+.7));
  let d=smoothstep(.6,.92,n.y)*smoothstep(.3,.8,mix(.55,source_car_wear_noise(p.xz*1.9+vec2(5.3)),fine));
  c=mix(c,vec3(.27,.24,.195),d*.1);
+ car_soil=select(clamp(g*.68*(m*.6+.7)+d*.1,0.,1.)*amount*select(1.,0.,light.sun.w>.5),0.,car_pane);
  let glass=dot(original,vec3(.3,.59,.11))<.04&&original.z>original.x*1.2;
  return select(mix(c0,c,amount*select(1.,0.,light.sun.w>.5)),c0,glass);
 }
