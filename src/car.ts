@@ -659,7 +659,7 @@ function doorsOf(type: string) {
 // type, each part a material named after it. Paint takes the car's colour; the rest:
 const PART: Record<string, string> = {
   SimpleMirrorPaint: '#ffffff', SimpleMirrorTrim: '#1f2022', SimpleMirrorGlass: '#1e2830', SimpleWiper: '#1f2022',
-  DoorPaint: '#ffffff', DoorTrim: '#282d2e', DoorMirror: '#273a46', DoorSeam: '#303637', DoorBright: '#a0a6a5', GlassSeal: '#24292b',
+  DoorPaint: '#ffffff', DoorTrim: '#282d2e', DoorMirror: '#273a46', DoorSeam: '#15191a', BlackGloss: '#0b0d0f', DoorBright: '#a0a6a5', GlassSeal: '#24292b',
   Window: '#263844', WindowInside: '#1e2830', SimpleSeat: '#3a393b', WindowBacking: '#3a393b',
   DoorBacking: '#3a393b', RearBacking: '#3a393b', PanelGap: '#48505a', Bumper: '#1f2022', RubStrip: '#313638', LensBed: '#697478', Optic: '#c2cccf',
   DarkChrome: '#666e71', Chrome: '#aeb5b7', RedLens: '#91232d', Indicator: '#dfa154', EUBlue: '#24528a',

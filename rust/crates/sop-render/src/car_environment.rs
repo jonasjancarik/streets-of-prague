@@ -467,6 +467,14 @@ mod tests {
             );
         }
         assert!(source.contains("car_coat("), "{name}: carCoat");
+        #[cfg(not(target_arch="wasm32"))]
+        {
+            let active = crate::car_probe::installed_shader(source.into()).unwrap();
+            for (at, _) in active.match_indices("car_coat(").filter(|(at, _)| !active[..*at].ends_with("fn ")) {
+                let call = active[at..].split(';').next().unwrap();
+                assert!(call.contains(",in.world)") || call.contains(",i.world)"), "{name}: probe skipped {call}");
+            }
+        }
         if matches!(name,"near"|"coupe"|"original hatch") {
             assert!(source.contains("@invariant @builtin(position) clip:"),"{name}: preserve composed door depth on GPU");
             assert!(source.contains("out.clip=(camera.view_projection*car.model)*vec4(p,1.);"),"{name}: stable authored projection");

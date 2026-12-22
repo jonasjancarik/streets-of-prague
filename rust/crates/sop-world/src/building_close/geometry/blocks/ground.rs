@@ -93,7 +93,14 @@ pub fn faces(g: &Ground, layer: usize, bay: f64, h: f64) -> Faces {
 fn opening(g: &Ground, out: &mut Faces, o: [f64; 4]) {
     let [l, b, r, t] = o;
     let front = g.frame.first().map_or(0., |p| p[1]);
-    out.reveal(&[[l, b], [r, b], [r, t], [l, t]], front, g.plane);
+    if g.frame.is_empty() {
+        // Rusticated blocks begin a little in front of the wall and end at the opening:
+        // the reveal laps over that seam, a hair inside them.
+        let (e, z) = (0.0005, 0.006);
+        out.reveal(&[[l + e, b], [r - e, b], [r - e, t - e], [l + e, t - e]], z, g.plane);
+    } else {
+        out.reveal(&[[l, b], [r, b], [r, t], [l, t]], front, g.plane);
+    }
     let edge = g.frame.last().map_or(0., |p| p[0]);
     if g.stone {
         if !g.frame.is_empty() {
@@ -132,7 +139,7 @@ pub fn window(g: &Ground, layer: usize, j: usize, bay: f64, h: f64, seed: f64) -
     let mut out = Faces::default();
     for o in holes(layer, bay, h) {
         if o[3] - o[1] > 0.75 {
-            let sash = if g.sash != Sash::Broad && o[2] - o[0] > 1.6 { Sash::Broad } else { g.sash };
+            let sash = if matches!(g.sash, Sash::Wide(..)) { Sash::wide(layer) } else { g.sash.fit(o[2] - o[0]) };
             Window::pick(sash, seed, j, 0).shut().build(&mut out, o, g.plane);
             if pick(seed, j as f64, 66.) < g.barred {
                 if g.lattice {

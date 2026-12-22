@@ -17,10 +17,12 @@ FINISHES.update(
         "GlassSeal": "#24292b",
         "RubStrip": "#313638",
         "DoorTrim": "#282d2e",
-        "DoorSeam": "#303637",
+        "DoorSeam": "#15191a",
+        "BlackGloss": "#0b0d0f",
         "Seat": "#3a393b",
         "Chrome": "#aeb5b7",
         "DarkChrome": "#666e71",
+        "Metal": "#70757b",
         "LampHousing": "#222323",
         "Optic": "#c2cccf",
         "Indicator": "#dfa154",
@@ -554,7 +556,7 @@ def rear_optic(m, sample, s, cells, columns=15):
     )
 
 
-def finish(name, body, ends, doors, mount, pivots):
+def finish(name, body, ends, doors, mount, pivots, broad=("Paint",)):
     root = body.build(name)
     trim = ends.build(name + "_street_trim")
     trim["headlamp"] = mount
@@ -574,7 +576,7 @@ def finish(name, body, ends, doors, mount, pivots):
         painted = {
             i
             for face in mesh.polygons
-            if mesh.materials[face.material_index].name == "Paint"
+            if mesh.materials[face.material_index].name in broad
             for i in face.vertices
         }
         for i in painted:

@@ -1131,7 +1131,7 @@ impl TileBytes {
                 chunks.iter().map(|c|c.retained_bytes()).sum(), extra])
         };
         let mut relief_field=None;
-        let ground_relief=(||->Result<Option<Arc<crate::ground_relief::Prepared>>>{
+        let mut ground_relief=(||->Result<Option<Arc<crate::ground_relief::Prepared>>>{
             if self.ground_relief_request!=crate::ground_relief::Request::Requested{return Ok(None);}
             let inputs=match &self.relief_inputs {Some(Ok(i))=>i,Some(Err(e))=>anyhow::bail!("ground relief inputs: {e}"),None=>anyhow::bail!("ground relief requested without fetched inputs")};
             ensure!(inputs.tile()==self.id,"ground relief inputs belong to another tile");
@@ -1330,6 +1330,11 @@ impl TileBytes {
         world.traffic_signs_requested=self.signs.is_some();
         let world = Arc::new(world);
         let gables=shell.as_ref().ok().and_then(|s|s.as_deref()).map_or([None;4],|s|s.stats.gables);
+        let mut fronts=Vec::new();
+        if let Some(Ok(s))=shell.as_ref().ok().and_then(|s|s.as_deref()).map(|s|s.close.as_ref()){
+            fronts.try_reserve_exact(crate::native_bins::street_props::FRONTS)?;
+            fronts.extend(s.walls.iter().flat_map(|w|w.frontages()).filter(crate::native_bins::street_props::serves).take(crate::native_bins::street_props::FRONTS));
+        }
         let bin_catalogue = catalogue.clone();
         ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,
             capture.as_ref().ok().and_then(Option::as_ref).map_or(0, |c| c.observed_stats().retained_bytes),
@@ -1343,6 +1348,7 @@ impl TileBytes {
                 c,
                 source_digest,
                 &gables,
+                &fronts,
                 &cancelled,
             )
             .map(|(bins,seats)| (Ok(Some(Arc::new(bins))),Ok(Some(Arc::new(seats)))))
@@ -1535,6 +1541,9 @@ impl TileBytes {
             self.id,cpu_budget_bytes,world.retained_bytes()?,chunks.iter().map(crate::chunks::Chunk::retained_bytes).sum::<usize>(),
             facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(crate::facade_route::FacadeChunk::retained_bytes).sum::<usize>(),
             physics.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.retained_bytes()),metadata_budget,world.mesh.vertices.capacity());}
+        if let Ok(Some(p))=&mut ground_relief&&let Some(p)=Arc::get_mut(p) {
+            p.gather(&world,bins.as_ref().ok().and_then(|b|b.as_deref()),&cancelled)?;
+        }
         Ok(PreparedTile {
             chimney_smoke,
             close:Arc::new(Vec::new()),

@@ -402,6 +402,7 @@ pub(crate) fn prepare(
     catalogue: Arc<Catalogue>,
     source_digest: [u8; 32],
     gables: &[Option<crate::building_shell::Gable>],
+    fronts: &[crate::building_close::Frontage],
     cancelled: impl Fn() -> bool,
 ) -> Result<(Receipt,crate::native_benches::Receipt)> {
     ensure!(!cancelled(), "bin preparation cancelled");
@@ -557,7 +558,7 @@ pub(crate) fn prepare(
             }
         }
     }
-    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps,gables};
+    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps,gables,fronts};
     let (props,solids)=street_props::prepare(&around,complete,&cancelled)?;
     if !solids.is_empty(){
         let matrices=furniture::furniture_matrices(&solids,Default::default())?;
@@ -664,7 +665,7 @@ mod tests {
         let catalogue = Arc::new(Catalogue::from_map(index.clone(), ready(files.read("street-furniture.json")).unwrap(),
             &ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
         let source = Arc::new(ready(TileSources::fetch(&files)).unwrap());
-        let mut counts = [0; 5];
+        let mut counts = [0; rubbish::Item::COUNT];
         let mut fountains = 0;
         for id in [TileId(54,62),TileId(55,65),TileId(55,66),TileId(57,65),TileId(57,66)] {
             let tile = ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
@@ -856,6 +857,7 @@ mod tests {
                 Arc::clone(&c),
                 p.source_digest,
                 &[],
+                &[],
                 || true
             )
             .is_err()
@@ -867,6 +869,7 @@ mod tests {
                 None,
                 Arc::clone(&c),
                 p.source_digest,
+                &[],
                 &[],
                 || false
             )
@@ -881,6 +884,7 @@ mod tests {
                 Some(&source),
                 foreign,
                 p.source_digest,
+                &[],
                 &[],
                 || false
             )

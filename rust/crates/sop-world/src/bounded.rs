@@ -164,7 +164,7 @@ pub struct World {
     height: usize,
     perimeter: bool,
     terrain_samplers: Vec<crate::terrain::Sampler>,
-    tin: Option<crate::tin::Tin>,
+    pub(crate) tin: Option<crate::tin::Tin>,
     pub(crate) levels: Vec<crate::levels::Level>,
     pub(crate) landings: Vec<crate::path_bridges::Landing>,
     pub(crate) tram_parts:crate::tram_parts::Parts,

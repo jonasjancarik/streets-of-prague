@@ -143,7 +143,7 @@ pub fn prepare(
     digest: [u8; 32],
     cancelled: impl Fn() -> bool,
 ) -> Result<Receipt> {
-    Ok(crate::native_bins::prepare(world,json,sources,catalogue,digest,&[],cancelled)?.1)
+    Ok(crate::native_bins::prepare(world,json,sources,catalogue,digest,&[],&[],cancelled)?.1)
 }
 pub(super) fn standing_extra(kind:crate::furniture_placement::Kind, size:Option<[f64;2]>)->usize {
     if kind.flat(){return 0;}
@@ -604,6 +604,7 @@ mod tests {
                     Some(&context),
                     catalogue.clone(),
                     p.source_digest,
+                    &[],
                     &[],
                     || false,
                 )

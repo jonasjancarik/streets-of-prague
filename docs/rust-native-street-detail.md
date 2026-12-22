@@ -52,21 +52,39 @@ fountain count second. The cast ribs and brass collar on each bollard
 share the existing street mesh and draw call. All three fixtures keep
 their original collision shapes and overhead models.
 
+## Dirt and wear on the ground
+
+`sop-world/src/ground_relief/cues.rs` bakes one RGBA texel per half metre for each tile: distance to the kerb (and which side), distance to a house wall, people or parked cars against trees, and distance to a lane centre. It takes 1 MB per tile. The renderer keeps all tiles in one read-only storage buffer, because the ground shaders already use the sixteen images a stage may have. Tram, river, GL and browser shaders go without it and get plain ground.
+
+`rust/shaders/street_grime.wgsl` turns the cues into marks, shared by asphalt, setts, mosaic, slabs and road paint:
+
+- asphalt has darker, smoother wheel paths, a few single cracks (some filled with bitumen), rare patches of hairline net cracking under the wheels, and oil under parked cars
+- grit, leaves and moss gather at the kerb; damp and moss follow the foot of a wall; gum and spills lie where people wait
+- puddles prefer the gutter and the wheel paths
+- paint wears off where wheels cross it
+- pieces of mosaic are relaid in another tone, or filled with asphalt.
+
+Weeds are real tufts: `ground_relief/weeds.rs` lists places in the joint between kerb and gutter and at the foot of house walls, and the grass near the player plants them, low and dusty, with two added to their tone so that the shader can tell them from lawn.
+
+Each mark fades out before it gets smaller than a pixel. From above only the broad tone, the mends and the wheel paths remain.
+
+Mends are geometry: `land_use/mends.rs` lays trenches, relaid lanes, pothole squares and a surveyor's spray marks in the street wear layer. Half of the trenches have an arm to a house, crossings are often cut askew and some squares are L-shaped. The one spare value of its vertices holds a tone and the distance to the sawn edge. About half of the mapped manholes on asphalt, fewer on setts, sit in the square cut when their frame was reset. On about a third of the busier two-way streets the dashes of an earlier middle line still show beside the present one, worn pale or blacked out.
+
+The close castings (`street_ironwork/ironwork.wgsl`) are polished where the pattern stands proud, with rust and soil in the hollows. Each cover has its own age from its position, and a gully shows a dark shaft under its bars.
+
+Kerbs (`kerb_stone.wgsl`) are drawn stone by stone: uneven lengths, own tone, split faces, bush-hammered tops, broken arrises, tyre rubber and soil in the joints. Beyond about 3 km from the centre more and more stretches are cast concrete. Slabs, concrete, kerbs, fresh and old asphalt each have their own dry roughness and take up water differently. In front of the kerb many asphalt streets have two courses of setts (`land_use/kerb_row.rs`), in most blocks near Staroměstské náměstí and few on the outskirts. They lie in the street wear layer, whose one spare value then holds their direction and the place across them. Kerbs of tram islands use the same stones, without the broken arrises.
+
+Cellar lights (`land_use/cellar.rs`) lie in the pavement at the foot of about half of the older houses in the inner city: iron bars, a pierced plate or glass prisms, one kind to a house, only where the map has a pavement. They are also part of the street wear layer. They do not know where the doors are, so some may lie in front of one.
+
+Up close each surface is worked out stone by stone in its shader: asphalt has rounded chips of three sizes sunk in bitumen, setts are hewn cushions of speckled granite, each at its own tilt, and mosaic is split cubes in wandering rows, some replaced and a few missing. Slope and gloss come from the same shapes, so low sun and rain pick them out. Joints fade into their mean by the width a pixel has across them, which keeps the distance quiet. That width is measured across each joint, not over the whole pixel: at walking height a pixel is ten times as long as it is wide, so courses and arcs still read at 20 m. Judge changes against the same view rendered at four times the size and scaled down, not by how little moves between frames. Low ground quality leaves out the crystals, hewn outlines and small dirt.
+
+About half of the streets with setts have them in arcs, chosen by the laying angle of the street (`native_setts.wgsl`). The others have straight courses across the road.
+
 ## Pavement rubbish
 
-With street detail enabled, look for tied sacks and open cartons beside recycling
-containers, and dropped cups, tickets and cigarette ends near bins and benches.
-At Haštalská, look inside the carton for two uncapped bottles and a folded
-newspaper. They share the carton mesh, placement and visibility checks.
-The tile worker samples the pavement around each item and tilts it to match the
-slope. The seed comes from the furniture's original position, so knocking a bin
-over leaves the litter in place. These pieces are decorative and have no collision.
+Things people drop lie where they would drop them: cups, cans, napkins, cigarette ends and now and then a pizza box around bins; bottles beside glass containers; tickets and leaflets where people wait for a tram; tied bags near dog-bag posts. A sack or an open carton stands by some paper and plastic containers; at Haštalská, look inside the carton for two uncapped bottles and a folded newspaper. The tile worker tilts each piece to the slope. Knocking a bin over leaves the litter in place. The pieces are decorative and have no collision.
 
-The furniture renderer shares its vertex buffer and draws up to 64 pieces per
-view. The largest pieces disappear beyond 42 m, cups and tickets beyond 18 m,
-and cigarette ends beyond 8 m. Overhead views and deep snow hide the whole set.
-See `sop-world/src/native_bins/rubbish.rs` for placement and
-`sop-render/src/furniture_bins/rubbish.rs` for the meshes.
+A tile has at most 192 of them and a view draws at most 112. Sacks and cartons disappear beyond 42 metres, small pieces beyond 8 to 18. Overhead views and deep snow hide the whole set. See `sop-world/src/native_bins/rubbish.rs` for placement and `sop-render/src/furniture_bins/rubbish.rs` for the meshes.
 
 ## Vegetation
 

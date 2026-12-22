@@ -17,6 +17,8 @@ pub const GLASS: i32 = 16;
 /// paint, and grain that runs level, as in every rail.
 const VARNISH: f64 = 5.;
 const LEVEL: f64 = 0.25;
+/// Windows of white plastic, which neither flake nor show grain.
+const PLASTIC: f64 = 13.;
 /// The same place for painted or bare sheet metal.
 const SHEET: f64 = 9.;
 fn runs_level(points: &[P]) -> bool {
@@ -29,13 +31,57 @@ fn runs_level(points: &[P]) -> bool {
 
 /// The faces, and the boxes they shade the wall from.
 #[derive(Default)]
-pub struct Faces(pub Vec<Face>, pub Vec<relief::Caster>);
+///
+/// The third is how high above the pavement y begins. Nobody comes closer to the
+/// upper floors than the pavement, so mouldings there lose the points that would
+/// move them by less than a pixel.
+pub struct Faces(pub Vec<Face>, pub Vec<relief::Caster>, pub f64);
 
 type V2 = (f64, f64);
 /// (y, z) for a course, (outward, z) for a surround.
 pub type Profile<'a> = &'a [V];
 
+/// The points of a line that lie further than `slack` from the simpler one.
+fn thinned(p: Profile, slack: f64) -> Vec<V> {
+    if slack <= 0. || p.len() < 3 {
+        return p.to_vec();
+    }
+    let (a, b) = (p[0], p[p.len() - 1]);
+    let (d, e) = (b[0] - a[0], b[1] - a[1]);
+    let long = d.hypot(e);
+    let off = |q: &V| {
+        let (u, v) = (q[0] - a[0], q[1] - a[1]);
+        if long < 1e-9 { u.hypot(v) } else { (u * e - v * d).abs() / long }
+    };
+    let (i, far) = (1..p.len() - 1).map(|i| (i, off(&p[i]))).fold((0, 0.), |m, v| if v.1 > m.1 { v } else { m });
+    if far <= slack {
+        return vec![a, b];
+    }
+    let mut line = thinned(&p[..=i], slack);
+    line.pop();
+    line.extend(thinned(&p[i..], slack));
+    line
+}
+/// How many sides keep a round shape within `slack` of its circle.
+fn sided(sides: usize, radius: f64, slack: f64) -> usize {
+    if slack <= 0. || radius <= 0. {
+        return sides;
+    }
+    let turn = (1. - slack / radius).max(0.5).acos();
+    let need = ((std::f64::consts::PI / turn / 2.).ceil() * 2.) as usize;
+    need.max(6).min(sides)
+}
+
 impl Faces {
+    /// For a cell of an upper floor, whose y begins at that floor.
+    pub fn from_row(row: usize, storey: f64) -> Self {
+        Self(Vec::new(), Vec::new(), if row == 0 { 0. } else { 3.8 + (row - 1) as f64 * storey })
+    }
+    /// Half a pixel for somebody across the pavement from a part at `y`.
+    fn slack(&self, y: f64) -> f64 {
+        let up = self.2 + y - 5.;
+        if up <= 0. { 0. } else { 0.0006 * (up + 3.3).hypot(3.) }
+    }
     pub fn push(&mut self, points: Vec<P>, kind: i32, ao: f64) {
         self.0.push(Face {
             points,
@@ -70,6 +116,12 @@ impl Faces {
             if f.kind == PAINT {
                 f.finish = f.finish.map(|v| v + VARNISH);
             }
+        }
+    }
+    /// The same into plastic.
+    pub fn plastic(&mut self, from: usize) {
+        for f in self.0[from..].iter_mut().filter(|f| f.kind == PAINT) {
+            f.finish = f.finish.map(|v| v + PLASTIC);
         }
     }
     /// A flat rectangle parallel to the wall.
@@ -112,6 +164,9 @@ impl Faces {
     /// An upright or level bar of joinery with its long front edges taken off.
     pub fn post(&mut self, [l, b, r, t]: [f64; 4], back: f64, front: f64, cut: f64) {
         let c = cut.min((r - l).min(t - b) * 0.3);
+        if self.slack(b) > c * 0.5 {
+            return self.block([l, b, r, t], back, front, PAINT);
+        }
         self.flat([l + c, b + c, r - c, t - c], front, PAINT, 1.);
         let o = [[l, b], [r, b], [r, t], [l, t]];
         let i = [[l + c, b + c], [r - c, b + c], [r - c, t - c], [l + c, t - c]];
@@ -164,6 +219,7 @@ impl Faces {
         if kind == STUCCO {
             self.cast_profile(p, [x0, x1], k, 0.);
         }
+        let p = &thinned(p, self.slack(p[0][0]));
         for i in 1..p.len() {
             let ([y, z], [h, d]) = (p[i - 1], p[i]);
             let ao = Self::slope(p[i - 1], p[i]);
@@ -223,8 +279,10 @@ impl Faces {
     /// A moulding following a line of (x, y) points from left to right, as the
     /// raking cornices of a pediment do. The profile's y is measured upright.
     pub fn raking(&mut self, p: Profile, line: &[V], returned: bool, kind: i32) {
-        let n = line.len();
         self.cast_raking(p, line);
+        let slack = self.slack(line[0][1]);
+        let (p, line) = (&thinned(p, slack), &thinned(line, slack));
+        let n = line.len();
         let at = |i: usize, q: V| {
             let mut a = line[i];
             if returned && (i == 0 || i == n - 1) {
@@ -267,6 +325,7 @@ impl Faces {
         let _ = b;
         let (wide, high) = p.iter().fold((0., 0.), |a: V2, q| (a.0.max(q[0]), a.1.max(q[1])));
         self.cast_box([l - wide, foot, r + wide, t + wide], high);
+        let p = &thinned(p, self.slack(foot));
         for i in 1..p.len() {
             let ([o, z], [q, d]) = (p[i - 1], p[i]);
             let ao = if d > z { 0.93 } else { 0.86 };
@@ -315,7 +374,7 @@ impl Faces {
                     P::new(a[0], a[1], back),
                 ],
                 REVEAL,
-                0.8,
+                0.95,
             );
         }
     }
@@ -341,6 +400,9 @@ impl Faces {
     /// A round shape on an upright axis standing `out` from the wall; `front` for
     /// one against the wall, whose back is never seen.
     pub fn turned(&mut self, x: f64, out: f64, profile: &[V], sides: usize, front: bool, kind: i32) {
+        let slack = self.slack(profile[0][0]);
+        let sides = sided(sides, profile.iter().fold(0., |a, q| a.max(q[1])), slack);
+        let profile = &thinned(profile, slack);
         for i in 1..profile.len() {
             let ([y, r], [h, q]) = (profile[i - 1], profile[i]);
             for k in 0..sides {
@@ -361,6 +423,9 @@ impl Faces {
     }
     /// A disc or dome on the wall: rings of (radius, z) from the rim in.
     pub fn rosette(&mut self, [x, y]: V, rings: &[V], sides: usize, squash: f64, kind: i32) {
+        let slack = self.slack(y);
+        let sides = sided(sides, rings.iter().fold(0., |a, q| a.max(q[0])), slack);
+        let rings = &thinned(rings, slack);
         let at = |k: usize, r: f64, z: f64| {
             let a = k as f64 * std::f64::consts::TAU / sides as f64;
             P::new(x + r * a.cos(), y + r * a.sin() * squash, z)

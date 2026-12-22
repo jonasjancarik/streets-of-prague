@@ -1,6 +1,7 @@
 //! Cold replacement of Source prepareStreetCar pages. Body identity changes as
 //! a unit with all geometry, glass, wheel layout, bounds and headlamp optics.
 use super::{CLASSES, FourWheelClass, MAX_RETAINED_BYTES, PreparedNearTraffic, hash_text, sha256};
+use crate::models::traffic::OLDER;
 use anyhow::{Context, Result, ensure};
 use std::io::Read;
 
@@ -9,7 +10,7 @@ enum Forms {
     Extra,
     Patrol,
 }
-const ROAD_DIGEST: &str = "8af483c1fd0ad2dbbdfc2534da5d42e7f5575dd031d19255955eeb5fb8d52019";
+const ROAD_DIGEST: &str = "cb8e3a512227f9feb26711d44c2a5d6364a40760e78798881a733e37ff8697ee";
 
 // Blender already shaded the shell. These per-vertex factors belong only to
 // the procedural cabin and wheel meshes assembled after export. Match by
@@ -57,7 +58,7 @@ pub(in crate::models) fn shade_hatch(
             .zip(markers)
             .map(|(v, m)| (m.hinge[2], &mut v.color)),
         light
-            .get(..8834)
+            .get(..10090)
             .context("short foreground hatch shading")?,
     )
 }
@@ -76,6 +77,30 @@ fn part_light_only_affects_wheels_calipers_and_cabins() {
 }
 
 impl PreparedNearTraffic {
+    pub(super) fn older_forms(cars: &[u8]) -> Result<Vec<super::Body>> {
+        const SIZE: usize = 4260225;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(SIZE + 1)?;
+        flate2::read::GzDecoder::new(
+            &include_bytes!("../../../../../assets/street-old-v1.bin.gz")[..],
+        )
+        .take((SIZE + 1) as u64)
+        .read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() == SIZE && sha256(&bytes) == hash_text("bc24cdab8711aebfb09c8dfc159ed237f1f3e4b47c0ffc23e7f1f0d1703540d9")?,
+            "older body identity"
+        );
+        let forms = Self::decode_catalogue(
+            &bytes,
+            cars,
+            b"SOPFORM1",
+            "sop-street-forms-v1",
+            "requestStreetForm-old",
+            &OLDER,
+            None,
+        )?;
+        Ok(forms.bodies)
+    }
     pub fn with_street_forms(self, cars: &[u8]) -> Result<Self> {
         ensure!(
             self.provenance.source_stage == "source-street-wheels-pre-formed",
@@ -106,7 +131,7 @@ impl PreparedNearTraffic {
             bytes.len() == SIZE
                 && sha256(&bytes)
                     == hash_text(
-                        "e3708b44e159d258d647f0311dace1259fb4af2a0ef1ac75191f010aebe57f9a"
+                        "decf035d552c76946d633c9dc9fa2c6237d8b54350c20d5c6b74b28d0e85556d"
                     )?,
             "distant patrol identity"
         );
@@ -126,22 +151,22 @@ impl PreparedNearTraffic {
         {
             Forms::Patrol => (
                 include_bytes!("../../../../../assets/street-patrol-v1.bin.gz"),
-                9759783,
-                "05d03efd07059b65bd133f68b502210930ecd937031cc5d451facbb823788122",
+                9839271,
+                "7c55ad7e87a34c7fc03c1bb5b7c247befff2ea0d0f71ee97bd072f9457f6c478",
                 "requestStreetForm-patrol",
                 &[0, 1, 2, 3],
             ),
             Forms::Road => (
                 include_bytes!("../../../../../assets/street-road-v1.bin.gz"),
-                13210292,
+                13828081,
                 ROAD_DIGEST,
                 "requestStreetForm-road",
                 &[0, 2, 3, 5, 6, 7],
             ),
             Forms::Extra => (
                 include_bytes!("../../../../../assets/street-extra-v1.bin.gz"),
-                8204887,
-                "70abd6c03b44a438c51c3ee3ebfbabe30abf9fa7cf213f91186f75a27f28e2a9",
+                8284375,
+                "44ae962245ea8bb4203bbc1b34620d56d1d17fe135c77fb63cbdd9631eb79a6f",
                 "requestStreetForm-extra",
                 &[8, 9, 10, 11],
             ),

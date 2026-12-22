@@ -1,0 +1,437 @@
+{
+  "bytes": 1783040,
+  "sha256": "a35222dd6929f8b15db4d47b172d85f3a6a9f481e66573a2d2c4be60c2023450",
+  "inputs": {
+    "street-road": "cb8e3a512227f9feb26711d44c2a5d6364a40760e78798881a733e37ff8697ee",
+    "street-extra": "44ae962245ea8bb4203bbc1b34620d56d1d17fe135c77fb63cbdd9631eb79a6f",
+    "formed-sedan": "d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24",
+    "formed-coupe": "c34ed6b575d59dcb4bfe5700289c86ebeead66acb4edb66b53cb69a8126b8b64",
+    "street-old": "bc24cdab8711aebfb09c8dfc159ed237f1f3e4b47c0ffc23e7f1f0d1703540d9"
+  },
+  "bodies": {
+    "hatch": {
+      "full": {
+        "triangles": 9781,
+        "vertices": 9275
+      },
+      "small": {
+        "triangles": 2397,
+        "vertices": 2260
+      },
+      "seen": 24238,
+      "parts": [
+        [
+          6392,
+          651,
+          664,
+          645,
+          663
+        ],
+        [
+          1397,
+          10,
+          10,
+          228,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0068
+    },
+    "sedan": {
+      "full": {
+        "triangles": 3306,
+        "vertices": 2990
+      },
+      "small": {
+        "triangles": 1599,
+        "vertices": 1656
+      },
+      "seen": 33140,
+      "parts": [
+        [
+          1958,
+          199,
+          200,
+          221,
+          211
+        ],
+        [
+          995,
+          10,
+          10,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0595
+    },
+    "suv": {
+      "full": {
+        "triangles": 10783,
+        "vertices": 9473
+      },
+      "small": {
+        "triangles": 2798,
+        "vertices": 2696
+      },
+      "seen": 26088,
+      "parts": [
+        [
+          6391,
+          896,
+          886,
+          890,
+          902
+        ],
+        [
+          1399,
+          10,
+          10,
+          628,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.008
+    },
+    "van": {
+      "full": {
+        "triangles": 4541,
+        "vertices": 4111
+      },
+      "small": {
+        "triangles": 1702,
+        "vertices": 1721
+      },
+      "seen": 29907,
+      "parts": [
+        [
+          1979,
+          289,
+          282,
+          289,
+          281
+        ],
+        [
+          997,
+          10,
+          10,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0593
+    },
+    "coupe": {
+      "full": {
+        "triangles": 2801,
+        "vertices": 2389
+      },
+      "small": {
+        "triangles": 1360,
+        "vertices": 1434
+      },
+      "seen": 31409,
+      "parts": [
+        [
+          1750,
+          273,
+          276,
+          250,
+          244
+        ],
+        [
+          996,
+          10,
+          10,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.046
+    },
+    "estate": {
+      "full": {
+        "triangles": 9977,
+        "vertices": 9193
+      },
+      "small": {
+        "triangles": 2548,
+        "vertices": 2442
+      },
+      "seen": 27621,
+      "parts": [
+        [
+          6380,
+          671,
+          726,
+          742,
+          715
+        ],
+        [
+          1400,
+          10,
+          10,
+          392,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0082
+    },
+    "taxi": {
+      "full": {
+        "triangles": 3131,
+        "vertices": 2864
+      },
+      "small": {
+        "triangles": 1494,
+        "vertices": 1634
+      },
+      "seen": 28715,
+      "parts": [
+        [
+          1785,
+          267,
+          258,
+          270,
+          272
+        ],
+        [
+          998,
+          10,
+          10,
+          12,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0596
+    },
+    "pickup": {
+      "full": {
+        "triangles": 3400,
+        "vertices": 2974
+      },
+      "small": {
+        "triangles": 1362,
+        "vertices": 1480
+      },
+      "seen": 30613,
+      "parts": [
+        [
+          2033,
+          337,
+          339,
+          338,
+          345
+        ],
+        [
+          998,
+          10,
+          10,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0597
+    },
+    "mini": {
+      "full": {
+        "triangles": 3204,
+        "vertices": 2836
+      },
+      "small": {
+        "triangles": 1594,
+        "vertices": 1652
+      },
+      "seen": 24454,
+      "parts": [
+        [
+          1743,
+          235,
+          245,
+          228,
+          243
+        ],
+        [
+          993,
+          10,
+          10,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0422
+    },
+    "mpv": {
+      "full": {
+        "triangles": 3599,
+        "vertices": 3226
+      },
+      "small": {
+        "triangles": 1601,
+        "vertices": 1678
+      },
+      "seen": 28736,
+      "parts": [
+        [
+          1926,
+          282,
+          276,
+          291,
+          282
+        ],
+        [
+          998,
+          10,
+          10,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0594
+    },
+    "smallvan": {
+      "full": {
+        "triangles": 4041,
+        "vertices": 3685
+      },
+      "small": {
+        "triangles": 1682,
+        "vertices": 1757
+      },
+      "seen": 27839,
+      "parts": [
+        [
+          1746,
+          246,
+          267,
+          247,
+          264
+        ],
+        [
+          989,
+          10,
+          10,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0597
+    },
+    "classic": {
+      "full": {
+        "triangles": 2776,
+        "vertices": 2496
+      },
+      "small": {
+        "triangles": 1481,
+        "vertices": 1523
+      },
+      "seen": 26110,
+      "parts": [
+        [
+          1748,
+          185,
+          200,
+          192,
+          204
+        ],
+        [
+          998,
+          10,
+          10,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0592
+    },
+    "hatch_old": {
+      "full": {
+        "triangles": 3640,
+        "vertices": 3152
+      },
+      "small": {
+        "triangles": 1600,
+        "vertices": 1724
+      },
+      "seen": 26787,
+      "parts": [
+        [
+          1742,
+          353,
+          337,
+          344,
+          352
+        ],
+        [
+          996,
+          10,
+          10,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0509
+    },
+    "estate_old": {
+      "full": {
+        "triangles": 3584,
+        "vertices": 3268
+      },
+      "small": {
+        "triangles": 1599,
+        "vertices": 1734
+      },
+      "seen": 28846,
+      "parts": [
+        [
+          1749,
+          318,
+          335,
+          338,
+          322
+        ],
+        [
+          996,
+          10,
+          10,
+          84,
+          84,
+          84,
+          84
+        ]
+      ],
+      "error": 0.0599
+    }
+  }
+}

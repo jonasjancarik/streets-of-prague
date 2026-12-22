@@ -110,10 +110,8 @@ pub const DRIVER_HEADER_CPU_BYTES:usize=2*std::mem::size_of::<std::sync::atomic:
 
 fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
     let [relief_uniform, relief_maps, relief_sampler] = crate::ground_relief::layout_entries();
-    d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("Source ground wet mirror + relief/sky view (group 2)"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
+    let mut entries = vec![
+        wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
@@ -123,7 +121,7 @@ fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
                 count: None,
             },
-            wgpu::BindGroupLayoutEntry {
+        wgpu::BindGroupLayoutEntry {
                 binding: 1,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Texture {
@@ -133,7 +131,7 @@ fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
                 count: None,
             },
-            wgpu::BindGroupLayoutEntry {
+        wgpu::BindGroupLayoutEntry {
                 binding: 2,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
@@ -142,23 +140,25 @@ fn ground_layout(d: &wgpu::Device) -> wgpu::BindGroupLayout {
             relief_uniform,
             relief_maps,
             relief_sampler,
-        ],
+    ];
+    entries.extend(crate::ground_relief::cue_layout_entry(d));
+    d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("Source ground wet mirror + relief/sky view (group 2)"),
+        entries: &entries,
     })
 }
 fn ground_bind(d: &wgpu::Device, g: &GroundMirror, relief: &crate::ground_relief::Atlas, uniform: &wgpu::Buffer, view: &wgpu::TextureView, label: &str) -> wgpu::BindGroup {
     let [a, b, c] = relief.entries();
-    d.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some(label),
-        layout: &g.layout,
-        entries: &[
+    let mut entries = vec![
             wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(view) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&g.sampler) },
             a,
             b,
             c,
-        ],
-    })
+    ];
+    entries.extend(relief.cue_entry());
+    d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout: &g.layout, entries: &entries })
 }
 
 impl ReadyMirror {
@@ -315,21 +315,20 @@ impl Renderer {
             &[0; OFF_TEXTURE_BYTES as usize],
         );
         let [ra, rb, rc] = relief.entries();
-        let off = d.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Source ground mirror off"),
-            layout: &layout,
-            entries: &[
+        let view = off_texture.create_view(&Default::default());
+        let mut entries = vec![
                 wgpu::BindGroupEntry { binding: 0, resource: off_uniform.as_entire_binding() },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&off_texture.create_view(&Default::default())),
+                    resource: wgpu::BindingResource::TextureView(&view),
                 },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
                 ra,
                 rb,
                 rc,
-            ],
-        });
+        ];
+        entries.extend(relief.cue_entry());
+        let off = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("Source ground mirror off"), layout: &layout, entries: &entries });
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;

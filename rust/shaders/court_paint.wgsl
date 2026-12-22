@@ -33,9 +33,14 @@ fn paint_vertex(position:vec3<f32>,normal:vec3<f32>,colour:vec3<f32>,offset:vec2
 // Defer edge discard until after all derivative-dependent lighting and texture reads.
 fn paint_colour(i:Output)->vec4<f32>{
  let section=road_noise(vec2(i.world.x,-i.world.z)/140.);
- let age=.04+.19*smoothstep(.34,.40,section)+.35*smoothstep(.6,.66,section)+.42*smoothstep(.765,.825,section);
+ var age=.08+.22*smoothstep(.34,.40,section)+.33*smoothstep(.6,.66,section)+.37*smoothstep(.765,.825,section);
  var coverage=1.;
- let p=vec2(i.world.x,-i.world.z);let pixel=length(fwidth(p));let near=1.-smoothstep(.008,.028,pixel);let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
+ let p=vec2(i.world.x,-i.world.z);
+ // Tyres scrub the paint off in their paths; dirt dulls it along the kerb.
+ let street=street_at(p);
+ let wheel=(1.-smoothstep(.2,.62,abs(street.lane-.85)))*street.road;
+ age=clamp(age+wheel*.24,0.,1.);
+let pixel=length(fwidth(p));let near=1.-smoothstep(.008,.028,pixel);let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
  var c=i.color*vec3(.93,.92,.88)*(.88+.14*road_fbm(p*.35));
  let wear=smoothstep(.5,.8,road_fbm(p*1.1+vec2(13.))*.7+road_noise(p*4.3)*.3);
  let flaky=smoothstep(.45,.7,road_fbm(p*2.3+vec2(5.)));
@@ -79,6 +84,25 @@ fn paint_colour(i:Output)->vec4<f32>{
      c=mix(c,vec3(.33,.33,.32),thin*.6*age);
    }
  }
+ var scrubbed=0.;
+ if(wheel>.02&&asphalt_frame.control.y*asphalt_frame.control.w>.5){
+   // What is left between the bare stones of the surface.
+   let bare=road_noise(p*21.+vec2(47.))*.55+road_noise(p*5.3+vec2(29.))*.45;
+   let seen=1.-smoothstep(.01,.035,pixel);
+   scrubbed=smoothstep(.55-.4*wheel*age,1.-.3*wheel*age,bare)*.95;
+   let gaps=mix(.5,road_noise(p*61.+vec2(23.)),1.-smoothstep(.006,.016,pixel));
+   let gone=mix(scrubbed,smoothstep(.62-scrubbed*.5,.72-scrubbed*.5,gaps)*step(.02,scrubbed),1.-smoothstep(.006,.016,pixel));
+   c=mix(c,vec3(.15,.15,.153),mix(wheel*age*.4,gone*.92*smoothstep(.0028,.005,pixel),seen));
+ }
+ if(asphalt_frame.control.y*asphalt_frame.control.w>.5&&pixel<.006&&laid<.5){
+   // Paint goes from the top of the stones first and stays in the hollows.
+   let stone=asphalt_chip(p);let k=1.-smoothstep(.002,.006,pixel);
+   let worn=max(age*(.08+.4*wear),scrubbed);
+   if(k>.4){coverage*=1.-step(stone.own.z,worn)*step(.12,stone.inside+.3*step(.6,scrubbed));}
+   c*=1.-(1.-smoothstep(0.,.3,stone.inside))*.1*k;
+   c*=1.+(stone.own.x-.5)*.14*k;
+ }
+ c*=1.-.22*street.road*(1.-smoothstep(.05,.7,street.kerb));
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;
  let grit2=textureSample(asphalt_grit,asphalt_noise_sampler,(p+vec2(41.))/512.).rg;
  let before_grit=c;
@@ -88,9 +112,10 @@ fn paint_colour(i:Output)->vec4<f32>{
 fn decorated_ground(i:Output,c0:vec3<f32>,front:bool)->vec4<f32>{
  var c=c0;let p=vec2(i.world.x,-i.world.z);let pixel=length(fwidth(p));let dr=1.-smoothstep(.024,.084,pixel);
  c*=source_ground_relief(p);let w=asphalt_frame.weather;var wet=w.x;var shine=0.;if(w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}
- if(wet>.01){c*=mix(1.,.6,wet);let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;if(w.w>.01){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
+ if(wet>.01){c*=mix(1.,.6,wet);let puddle=street_puddle(p,street_at(p),wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;if(w.w>.01){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*(.15+.85*w.z)*1.15);let snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));c=mix(c,mix(snow*vec3(.72,.7,.68),snow,w.z*w.z),cover);shine*=1.-cover;}
- let normal=normalize(select(-i.normal,i.normal,front));c=source_dig_colour(c,i.world,true);var lit=source_ground_lit(c,normal,i.world,shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
+ let grain=(vec2(road_noise(p*83.),road_noise(p*83.+vec2(7.)))-vec2(.5))*.22*(1.-smoothstep(.003,.012,pixel))*asphalt_frame.control.y*(1.-.6*wet);
+ let normal=ground_tilt(normalize(select(-i.normal,i.normal,front)),grain);c=source_dig_colour(c,i.world,true);var lit=ground_finish(c,normal,i.world,mix(.6,.26,wet),shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
 @fragment fn fs_court(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let coat=paint_colour(i);let lit=decorated_ground(i,coat.rgb,front);if(coat.a<.5){discard;}return lit;}
 // Source laying angle is a genuine per-piece attribute. It has a dedicated

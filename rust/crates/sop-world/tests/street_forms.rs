@@ -48,13 +48,10 @@ fn check_finishes(body: &Body) {
             finishes[code] = true;
         }
     }
-    // The estate, taxi, SUV and patrols have exposed rear cells.
+    // The taxi and patrols have exposed rear cells.
     let tail_cover = !matches!(
         body.class,
-        FourWheelClass::Estate
-            | FourWheelClass::Taxi
-            | FourWheelClass::Suv
-            | FourWheelClass::Police
+        FourWheelClass::Taxi | FourWheelClass::Police
     );
     assert_eq!(
         lenses,
@@ -78,10 +75,10 @@ fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<(
     let road = base.with_street_forms(&cars)?;
     assert!(!road.owns(&id));
     let counts = [
-        28708, 0, 33422, 31086, 0, 31879, 31736, 33410, 27194, 32208, 30027, 28833,
+        34913, 0, 34749, 31350, 0, 35287, 32000, 33674, 27458, 32472, 30291, 29097,
     ];
     assert_eq!(counts.len(), CLASSES.len());
-    assert_eq!(road.bytes(), 23_672_200);
+    assert_eq!(road.bytes(), 24_364_844);
     assert!(road.retained_bytes() <= 24 * 1024 * 1024);
     // Taking control of a parked hatch switches renderers, so the two
     // loaders must agree about every baked colour and material marker.
@@ -141,7 +138,7 @@ fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<(
     // Both patrol liveries use the same front wings and optics. The source
     // GLBs export the same headlamp position, including on the ram variants.
     let patrol_mount = Mount::fitted([2.261007308959961, 0.7037944793701172, 0.6851680278778076])?;
-    for (i, n) in [35265, 35481, 35193, 35409].into_iter().enumerate() {
+    for (i, n) in [35529, 35745, 35457, 35673].into_iter().enumerate() {
         assert_eq!(police.bodies()[i].vertices.len(), n);
         assert_eq!(police.fitted(i), Some(patrol_mount));
         check_finishes(&police.bodies()[i]);
@@ -152,4 +149,54 @@ fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<(
         assert_eq!(police.distant()[i].draws.len(), 1);
     }
     Ok(())
+}
+
+/// The things owners add follow each body's metal, and nothing else about it moves.
+#[test]
+fn owner_kit_joins_every_road_body_between_metal_and_glass() {
+    let cars = include_bytes!("../../../../public/e0af0444/cars.glb");
+    let load = || {
+        PreparedNearTraffic::from_portable(cars)
+            .unwrap()
+            .with_street_forms(cars)
+            .unwrap()
+    };
+    let plain = load();
+    let fitted = load().with_kit(cars).unwrap();
+    for (a, b) in plain.bodies().iter().zip(fitted.bodies()) {
+        let bytes = bytemuck::cast_slice::<_, u8>;
+        assert!(bytes(&a.vertices) == bytes(&b.vertices[..a.vertices.len()]));
+        assert!(!b.kit.is_empty() && b.kit.len().is_multiple_of(3));
+        let (at, end) = (b.kit.start as usize, b.kit.end as usize);
+        assert_eq!(a.indices[..at], b.indices[..at]);
+        assert_eq!(a.indices[at..], b.indices[end..end + a.indices.len() - at]);
+        assert_eq!(
+            b.old.is_some(),
+            matches!(b.class, FourWheelClass::Hatch | FourWheelClass::Estate)
+        );
+        for &i in &b.indices[at..end] {
+            assert!(b.vertices[i as usize].painted >= 16.);
+            assert!(i as usize >= a.vertices.len());
+        }
+        for d in &b.draws {
+            assert!(d.surface != Surface::Glazing || d.indices.start >= b.kit.end);
+        }
+        if let Some([metal, glass]) = &b.old {
+            assert_eq!((metal.end, glass.end as usize), (glass.start, b.indices.len()));
+            let used = &b.indices[metal.start as usize..];
+            assert!(used.iter().all(|&i| (i as usize) < b.vertices.len()));
+            // It borrows the later hatch's wheels and cabin and brings its own doors.
+            let tags = |own: bool| {
+                let mut tags = [false; 14];
+                for &i in used {
+                    let v = b.vertices[i as usize];
+                    if (i as usize >= a.vertices.len()) == own && v.painted < 16. && v.hinge[2] >= 0. {
+                        tags[v.hinge[2] as usize] = true;
+                    }
+                }
+                tags
+            };
+            assert!(tags(true)[..5].iter().all(|&t| t) && !tags(true)[13] && tags(false)[13]);
+        }
+    }
 }

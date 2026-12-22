@@ -14,11 +14,11 @@ export function passengerCabin(type: string, layout: number[], cabHeader?: [numb
   const insert = van ? '#51565a' : '#555858';
   const trim = '#343735', plastic = '#505350', chrome = '#959995';
 
-  function finish(g: THREE.BufferGeometry, marker: number) {
+  function finish(g: THREE.BufferGeometry, marker: number, substance: number) {
     const n = g.attributes.position.count, hinge = new Float32Array(n * 3);
     for (let i = 2; i < hinge.length; i += 3) hinge[i] = marker;
     g.setAttribute('hinge', new THREE.BufferAttribute(hinge, 3));
-    g.setAttribute('painted', new THREE.BufferAttribute(new Float32Array(n), 1));
+    g.setAttribute('painted', new THREE.BufferAttribute(new Float32Array(n).fill(substance / 16), 1));
     parts.push(g);
   }
   function add(colour: string, geometry: THREE.BufferGeometry, x: number, y: number, z: number) {
@@ -28,7 +28,8 @@ export function passengerCabin(type: string, layout: number[], cabHeader?: [numb
     const c = new THREE.Color(colour), rgb = new Float32Array(g.attributes.position.count * 3);
     for (let i = 0; i < rgb.length; i += 3) rgb.set([c.r, c.g, c.b], i);
     g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
-    finish(g, LINING);
+    // Cloth, bright metal or moulded plastic, by the codes in sedanFinish.ts.
+    finish(g, LINING, colour === fabric || colour === insert ? 3 : colour === chrome || colour === '#899396' ? 2 : 4);
   }
   function cushion(colour: string, x: number, y: number, z: number,
     length: number, height: number, width: number, radius: number, recline = 0) {
