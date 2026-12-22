@@ -1158,3 +1158,33 @@ fn slow_offer_requires_explicit_activation() {
     assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::ManualQuality(Choice::Auto)));
     assert_eq!(p.page(),Page::Main);
 }
+
+#[test]
+fn graphics_buttons_open_levels_surfaces_and_show_the_pending_choice() {
+    let mut panel = Panel::default();
+    graphics_page(&mut panel);
+    let mut s = Snapshot {
+        supports: Supports { manual_quality: true, materials: true, antialiasing: true, ..NATIVE },
+        ..snap()
+    };
+    select(&mut panel, Row::Levels);
+    assert_eq!(panel.input(Key::Activate, s), Action::Consumed);
+    assert_eq!(panel.selected(), Row::ManualQuality);
+    s.supports.manual_quality = false;
+    assert!(panel.rows(s)[MESSAGE_ROW].contains("RESUME PLAY"));
+    assert_eq!(panel.input(Key::Activate, s), Action::Consumed);
+    s.supports.manual_quality = true;
+    s.graphics.ground_preparing = true;
+    s.graphics.applying = Some(Choice::Medium);
+    assert_eq!(panel.rows(s)[FIRST_ROW], format!(" - {:<28} Medium", "Applying"));
+    assert_eq!(panel.input(Key::Right, s), Action::Consumed);
+    assert!(panel.back());
+    s.graphics.ground_preparing = false;
+    s.graphics.applying = None;
+    select(&mut panel, Row::Antialiasing);
+    s.graphics.samples = Some(0);
+    assert_eq!(panel.input(Key::Activate, s), Action::Edit(Edit::Samples(4)));
+    select(&mut panel, Row::Surfaces);
+    assert_eq!(panel.input(Key::Activate, s), Action::Consumed);
+    assert_eq!(panel.page(), Page::Materials);
+}

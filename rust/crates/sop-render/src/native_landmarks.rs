@@ -517,30 +517,7 @@ impl crate::Renderer {
                 .context("landmark complete pipeline absent")?
                 .check(self)?;
         }
-        let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
-            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-            landmarks: Vec::new(),
-            landmark_expected: None,
-            landmark_world: None,
-            chimney:None,
-            close: None,
-            trams: Vec::new(),
-            tram_masks: Vec::new(),
-            tram_expected: None,
-            tram_source: false,
-            tram_identity: None,
-            primary_heads: [0;4], chunks: Vec::new(),
-            stone: Vec::new(),
-            ready: false,render_enabled:None,
-            water_chunks: None,
-            land: Vec::new(),
-            land_expected: None,
-            land_source: false,
-            fences: Vec::new(),
-            fence_expected: None,
-            fence_source: false,
-            fence_identity: None,
-        });
+        let page = self.pages.entry(ticket).or_default();
         let weak = Arc::downgrade(world);
         ensure!(
             !page.ready

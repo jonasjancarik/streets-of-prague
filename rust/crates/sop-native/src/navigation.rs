@@ -401,6 +401,53 @@ impl Navigation {
             self.pending.push_back(ticket);
         }
     }
+    // An R1 upgrade changes the World ticket even when the street input
+    // is identical. Preserve the existing graph positions and edge identities
+    // only after the new World is published and authenticated.
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn replace_world(&mut self, old: Ticket, next: Ticket, cache: &Cache<PreparedTile>) {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *ENABLED.get_or_init(|| std::env::var_os("SOP_KEEP_NAVIGATION").as_deref()
+            == Some(std::ffi::OsStr::new("1")))
+            && self.transfer_world(old, next, cache)
+        {
+            tracing::debug!(target:"sop_native::scatter", ?old, ?next, "navigation retained");
+            return;
+        }
+        self.retire(old);
+        self.queue(next);
+    }
+    #[cfg(any(feature="rapier-physics",test))]
+    fn transfer_world(&mut self, old: Ticket, next: Ticket, cache: &Cache<PreparedTile>) -> bool {
+        if old.tile != next.tile || next.generation <= old.generation
+            || self.city_hold.stamp.is_some() || !self.owns_world(old)
+            || self.receipts.contains_key(&next) || self.queued.contains(&next)
+            || self.errors.contains_key(&next)
+        {
+            return false;
+        }
+        let Some(p) = cache.resident(next.tile).filter(|r| r.ticket == next)
+            .and_then(|r| r.payload.as_ref()) else { return false };
+        let Some(receipt) = self.tiles.get(&old.tile) else { return false };
+        if !Arc::ptr_eq(&receipt.index, &p.world.index)
+            || receipt.built_up != p.world.built_up.iter().find(|r| r.tile() == next.tile).copied()
+        {
+            return false;
+        }
+        let Ok(input) = &p.navigation else { return false };
+        let Ok(_staging) = self.budget.reserve_memory(metadata::FINGERPRINT_STAGING) else {
+            return false;
+        };
+        if metadata::fingerprint(input).ok() != Some(receipt.fingerprint) {
+            return false;
+        }
+        self.receipts.remove(&old);
+        self.receipts.insert(next, next.tile);
+        // Keep invalidating measurements of the replaced World and its
+        // mutable blockers. Only the graph batches survive publication.
+        self.changed();
+        true
+    }
     pub fn retire(&mut self, ticket: Ticket) {
         self.errors.remove(&ticket);
         if self.queued.remove(&ticket) {
@@ -442,6 +489,29 @@ impl Navigation {
             self.retired_revision=self.revision;
         }
     }
+    // Emit only newly assigned serials. Shared edges and later releases
+    // retain their original identities. No history is kept by the game.
+    fn add_tile_input(
+        &mut self,
+        home: TileId,
+        input: sop_world::navigation::Input,
+    ) -> anyhow::Result<(DriveBatch, WalkBatch)> {
+        let start = self.walk.edges().len();
+        let batches = self.add_input(input)?;
+        if tracing::enabled!(target: "sop_native::walk_domain", tracing::Level::TRACE) {
+            for group in self.walk.edges()[start..].chunks(64) {
+                let first = group[0].serial().0;
+                let rows = group.iter().map(|edge| {
+                    (edge.serial().0, &edge.raw().id, edge.path().length())
+                }).collect::<Vec<_>>();
+                if let Ok(data) = serde_json::to_string(&rows) {
+                    tracing::trace!(target: "sop_native::walk_domain",
+                        i=home.0, j=home.1, first, %data, "walk additions");
+                }
+            }
+        }
+        Ok(batches)
+    }
     fn add_input(
         &mut self,
         input: sop_world::navigation::Input,
@@ -456,23 +526,24 @@ impl Navigation {
         }
     }
     pub fn install_next(&mut self, cache: &Cache<PreparedTile>) {
+        self.install_with_support(cache,None);
+    }
+    pub fn install_with_support(&mut self,cache:&Cache<PreparedTile>,support:Option<(Ticket,&Result<sop_world::navigation::Input,String>,&sop_world::bounded::World)>) {
         if self.city_hold.stamp.is_some(){return;}
         let Some(ticket) = self.pending.pop_front() else {
             return;
         };
         self.queued.remove(&ticket);
-        let Some(tile) = cache
-            .resident(ticket.tile)
-            .filter(|r| r.ticket == ticket)
-            .and_then(|r| r.payload.as_ref())
-        else {
+        let Some((navigation,world)) = cache.resident(ticket.tile)
+            .filter(|r| r.ticket == ticket).and_then(|r| r.payload.as_ref())
+            .map(|t|(&t.navigation,t.world.as_ref()))
+            .or_else(||support.filter(|s|s.0==ticket).map(|(_,n,w)|(n,w))) else {
             return;
         };
         // A metadata worker can temporarily reserve the same graph memory.
         // Preserve the queued World request rather than parking a false data
         // error solely because this cold fingerprint staging is busy.
-        let staging = tile
-            .navigation
+        let staging = navigation
             .as_ref()
             .ok()
             .map_or(Some(metadata::FINGERPRINT_STAGING), |i| {
@@ -489,8 +560,7 @@ impl Navigation {
             return;
         };
         let result = (|| -> anyhow::Result<()> {
-            let input = tile
-                .navigation
+            let input = navigation
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
             let fingerprint = metadata::fingerprint(input)?;
@@ -501,18 +571,18 @@ impl Navigation {
                 );
                 if r.metadata {
                     anyhow::ensure!(
-                        Arc::ptr_eq(&r.index, &tile.world.index),
+                        Arc::ptr_eq(&r.index, &world.index),
                         "foreign metadata map owner"
                     );
                 }
-                anyhow::ensure!(r.built_up==tile.world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),"World/metadata built-up source mismatch");
+                anyhow::ensure!(r.built_up==world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),"World/metadata built-up source mismatch");
                 r.worlds = r
                     .worlds
                     .checked_add(1)
                     .ok_or_else(|| anyhow::anyhow!("World navigation ownership overflow"))?;
                 r.metadata |= self.metadata.wants(ticket.tile);
             } else {
-                let batches = self.add_input(sop_world::navigation::Input {
+                let batches = self.add_tile_input(ticket.tile, sop_world::navigation::Input {
                     drive: input.drive.clone(),
                     walk: input.walk.clone(),
                 })?;
@@ -520,10 +590,10 @@ impl Navigation {
                     ticket.tile,
                     TileReceipt {
                         name_bounds: TileReceipt::name_bounds(&batches),
-                        built_up:tile.world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),
+                        built_up:world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),
                         batches,
                         fingerprint,
-                        index: tile.world.index.clone(),
+                        index: world.index.clone(),
                         worlds: 1,
                         metadata: self.metadata.wants(ticket.tile),
                     },
@@ -651,7 +721,7 @@ pub(crate) mod tests {
         streaming::{Budget, Demand, TileId},
     };
     use std::sync::Arc;
-    fn payload(id: TileId, bad_walk: bool) -> PreparedTile {
+    pub(crate) fn payload(id: TileId, bad_walk: bool) -> PreparedTile {
         let index=Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"test","size":[20,10],"origin":[0,0],"tile":10,"cols":2,"rows":1,"tiles":[[0,0,0],[1,0,0]],"terrain":{"n":2,"step":10}}"#).unwrap());
         let x = id.0 as f64 * 10.;
         let metadata_bytes = serde_json::json!({"i":id.0,"j":id.1,"box":[x,0.,x+10.,10.]})
@@ -683,7 +753,7 @@ pub(crate) mod tests {
             close:Arc::new(Vec::new()),
             shell: Ok(None),
             shell_requested: false,ground_relief: Ok(None),
-            land_use:Ok(None),mapped_fences:Ok(None),static_tram:Ok(None),lamp_rails:Ok(None),chimney_smoke:None,
+            deferred_land:None,land_use:Ok(None),mapped_fences:Ok(None),static_tram:Ok(None),lamp_rails:Ok(None),chimney_smoke:None,
             world_pin,
             bins: Ok(None),
             benches:Ok(None),
@@ -1056,6 +1126,46 @@ pub(crate) mod tests {
             required: true,
         }
     }
+    #[test]
+    fn replacement_preserves_exact_navigation_only() {
+        for mode in ["same", "changed", "foreign", "held"] {
+            let mut cache = cache();
+            cache.reconcile([demand(0)]).unwrap();
+            let old = cache.requests()[0];
+            assert!(cache.finish(old, Ok((payload(old.tile, false), 1))));
+            let mut nav = Navigation::default();
+            nav.queue(old);
+            nav.install_next(&cache);
+            let edge = nav.walk.edges()[0].clone();
+            let revision = nav.revision();
+            let mut saved = None;
+            let retired = cache.reconcile_fenced_with_retirement([], &[], 8, |_, row| {
+                saved = row.payload;
+            }).unwrap();
+            drop(retired);
+            cache.reconcile([demand(0)]).unwrap();
+            let next = cache.requests()[0];
+            let mut p = saved.unwrap();
+            if mode == "changed" { p.navigation.as_mut().unwrap().walk[0].id = "changed".into(); }
+            if mode == "foreign" { p = payload(next.tile, false); }
+            if mode == "held" { nav.hold_city((1, 2)).unwrap(); }
+            assert!(!nav.transfer_world(old, next, &cache));
+            assert!(cache.finish(next, Ok((p, 1))));
+            let same = mode == "same";
+            assert_eq!(nav.transfer_world(old, next, &cache), same);
+            assert_eq!(nav.owns_world(next), same);
+            assert_eq!(nav.owns_world(old), !same);
+            assert_eq!(nav.revision(), revision + u64::from(same));
+            assert!(Arc::ptr_eq(&edge, &nav.walk.edges()[0]));
+            assert!(!nav.transfer_world(old, next, &cache));
+            if mode == "held" { nav.cancel_city(); }
+            nav.retire(old);
+            assert_eq!(nav.walk.edges().len(), usize::from(same));
+            nav.retire(next);
+            assert!(nav.walk.edges().is_empty());
+        }
+    }
+
     #[test]
     fn cpu_tile_generations_keep_receipts_across_device_reset_and_charge_retired_edges() {
         let mut cache = cache();

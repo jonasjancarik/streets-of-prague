@@ -67,6 +67,7 @@ pub struct Status {
 }
 struct Frame {
     data: GpuData,
+    changed: bool,
     scratch: Vec<Tagged>,
     camera: crate::CameraUniform,
     wear: f32,
@@ -77,6 +78,7 @@ impl Frame {
     fn new() -> Self {
         Self {
             data: bytemuck::Zeroable::zeroed(),
+            changed: false,
             scratch: Vec::with_capacity(MAX_VISIBLE),
             camera: bytemuck::Zeroable::zeroed(),
             wear: 1.,
@@ -191,10 +193,19 @@ impl Frame {
         }
         self.scratch
             .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth).then(a.order.cmp(&b.order)));
-        self.data.projection = projection.to_cols_array_2d();
-        self.data.view = v.as_mat4().to_cols_array_2d();
-        for (i, p) in self.scratch.iter().enumerate() {
-            self.data.poses[i] = p.pose;
+        let projection = projection.to_cols_array_2d();
+        let view = v.as_mat4().to_cols_array_2d();
+        self.changed = status.visible > self.status.visible
+            || bytemuck::bytes_of(&self.data.projection) != bytemuck::bytes_of(&projection)
+            || bytemuck::bytes_of(&self.data.view) != bytemuck::bytes_of(&view)
+            || self.scratch.iter().zip(&self.data.poses)
+                .any(|(new, old)| bytemuck::bytes_of(&new.pose) != bytemuck::bytes_of(old));
+        if self.changed {
+            self.data.projection = projection;
+            self.data.view = view;
+            for (i, p) in self.scratch.iter().enumerate() {
+                self.data.poses[i] = p.pose;
+            }
         }
         Ok((status, absolute))
     }
@@ -784,7 +795,7 @@ impl Renderer {
             dark,
             instances,
         )?;
-        if status.visible > 0 {
+        if status.visible > 0 && bank.frame.changed {
             let bytes = bank.frame.data.upload(status.visible);
             self.queue.write_buffer(&bank.poses, 0, bytes);
             if self.profiling {
@@ -923,10 +934,11 @@ mod tests {
         let mut loaded = [None; 8];
         loaded[0] = Some(2);
         crate::city_cars::tests::ALLOCS.set(Some(0));
-        for _ in 0..32 {
+        for i in 0..32 {
             let (s, c) = f
                 .prepare(&source, &loaded, camera, 1.5, true, 1., 0.4, &[input])
                 .unwrap();
+            assert_eq!(f.changed, i == 0);
             f.status = s;
             f.camera = c;
         }
@@ -943,6 +955,7 @@ mod tests {
         let (s, _) = f
             .prepare(&source, &[None; 8], camera, 1.5, true, 1., 0., &[input])
             .unwrap();
+        assert!(f.changed, "unloading a printed sign changes the GPU pose");
         assert_eq!(s.pending_detail, 1);
         assert!(f.data.poses[0].printed < 6);
         let near = Instance { shaft_fade: 0.94, ..input };

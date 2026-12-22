@@ -4,6 +4,7 @@ import './offline-city.mjs';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {gunzipSync} from 'node:zlib';
+const {stairPortals}=await import('../src/map/stairPortal.ts');
 const {TIN_FORMAT,decodeTin,buildTin,tinSampler}=await import('../src/tin.ts');
 const {decodeHeights,pointLabels,terraceAt,flatTerraces,stepLineIndex,lineReach,heightSampler,decodeLevels}=await import('../src/terrain.ts');
 const {steepGround,repairWallGaps,bankGrid,fitTerrain,portalRoads}=await import('../src/terrain-banks.ts');
@@ -21,9 +22,9 @@ export function terrainPrinter(dir,index){
     const b=gz?gunzipSync(bytes):bytes;
     return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);
   };
-  return key=>{
+  return (key,update)=>{
     if(!active.has(key)) return;
-    const t=JSON.parse(readFileSync(join(dir,'tiles',key+'.json'),'utf8'));
+    let t=JSON.parse(readFileSync(join(dir,'tiles',key+'.json'),'utf8'));
     const {n,step,unit}=index.terrain;
     const bytes=buffer(key,'height');
     const lattice=heightSampler(decodeHeights(bytes,n,ref,unit),t.box,n,step,pointLabels(bytes,n),
@@ -36,6 +37,12 @@ export function terrainPrinter(dir,index){
     const {sample}=tinSampler(mesh,ref,lattice);
     const heights=mesh.height.slice();
     repairWallGaps(mesh,t,sample,ref);
+    // tiles.ts fits the landing before terrain banks and deck joints.
+    if (update) {
+      const result=stairPortals(t,mesh,levels,sample,ref);
+      t=result.tile;
+      if (result.portals.length) update(t.structures,result.portals);
+    }
     const grid=bankGrid(mesh);
     const fit=fitTerrain(mesh,t,sample,ref,grid,levels,lattice);
     const repairs=[],grids=[],decks=[],trees=[];

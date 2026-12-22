@@ -2,6 +2,8 @@
 //! Static geometry stays resident; only a compact skeleton palette changes per frame.
 pub mod boats;
 // Deployed beta-1fc762a18d6a. Keep all earlier bank and index pairs intact.
+const DEC19_INDEX: [u8;32] = crate::asset_hash::digest(b"0e376a0c2d5b423c4cfd1daa77f8d04eebf9453732e680e4ddde3eda83d445d6");
+const DEC19_RIVER: [u8;32] = crate::asset_hash::digest(b"6f16aa5b4bf3c8db4db4978696334ca41963340b35abc6674647640df0135a18");
 const BETA_INDEX: [u8;32] = crate::asset_hash::digest(b"7d60dff161b39a136dba0c2b55658bc5074439a69efb1267304ac9752829baa6");
 use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Quat, Vec3};

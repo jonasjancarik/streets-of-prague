@@ -23,6 +23,10 @@ pub(crate) mod role;
 #[cfg(not(target_arch="wasm32"))]
 mod shadows;
 #[cfg(not(target_arch="wasm32"))]
+mod visibility;
+#[cfg(not(target_arch="wasm32"))]
+pub use visibility::{Coverage, Visibility};
+#[cfg(not(target_arch="wasm32"))]
 pub const SHADOW_CPU_BYTES:usize=2*size_of::<Option<shadows::Proxy>>()
     +size_of::<sop_world::models::figure_parts::ShadowShape>()
     +size_of::<(wgpu::ShaderModule,wgpu::PipelineLayout)>()
@@ -64,22 +68,35 @@ pub(crate) struct Packed {
     hair: [f32; 4],
 }
 const _: () = assert!(size_of::<Packed>() == INSTANCE_BYTES);
-/// Same FigureKit payload for a role's already-paid mixed pose bank. Validation
-/// is shared with the ordinary stream; there is no second animation evaluator.
-#[cfg(not(target_arch="wasm32"))]
-pub(crate) fn pack(i:&Instance,rows:u32)->Result<Packed>{
+/// Validate without building a disposable instance. The regular and mixed
+/// banks must both keep their last drawable payload on any refusal.
+pub(crate) fn validate(i:&Instance,rows:u32)->Result<()>{
     let m=crate::city_cycles::affine(i.frame)?;
     for a in 0..3{for b in a..3{ensure!((m.col(a).truncate().dot(m.col(b).truncate())-if a==b{1.}else{0.}).abs()<0.001,"simple person requires original rigid frame");}}
     ensure!(i.figure_size.is_finite()&&i.figure_size>0.&&i.figure_size<=1.35,"invalid source figure size");
     ensure!(i.sample.rows.iter().all(|r|*r<rows)&&i.sample.mix[3]==1.&&i.sample.mix[..3].iter().all(|v|v.is_finite()&&(0.0..=1.).contains(v)),"invalid source simple VAT sample");
-    i.look.validate()?;
+    i.look.validate()
+}
+pub(crate) fn pack_validated(i:&Instance)->Packed {
     let c=&i.look.colors;let rgba=|n,w|[c[n],c[n+1],c[n+2],w];
-    Ok(Packed{model:(glam::DMat4::from_cols_array_2d(&i.frame.map(|c|c.map(f64::from)))*glam::DMat4::from_scale(glam::DVec3::splat(sop_world::models::cycles::SOURCE_SCALE))).as_mat4().to_cols_array_2d(),sample:i.sample,skin:rgba(6,i.figure_size),shirt:rgba(0,f32::from(i.look.sleeves)),trousers:rgba(3,0.),hair:rgba(9,0.)})
+    // Right-multiplying a rigid transform by a uniform scale changes only
+    // the basis. Keep the original f64 multiplication and f32 rounding.
+    let mut model=i.frame;
+    for axis in &mut model[..3] {
+        for v in axis {
+            *v=(f64::from(*v)*sop_world::models::cycles::SOURCE_SCALE) as f32;
+        }
+    }
+    Packed{model,sample:i.sample,skin:rgba(6,i.figure_size),shirt:rgba(0,f32::from(i.look.sleeves)),trousers:rgba(3,0.),hair:rgba(9,0.)}
 }
 #[derive(Clone, Copy, Default, Debug, serde::Serialize)]
 pub struct Status {
     pub visible: usize,
     pub capacity: usize,
+    #[cfg(not(target_arch="wasm32"))]
+    pub candidates: usize,
+    #[cfg(not(target_arch="wasm32"))]
+    pub packed: usize,
 }
 struct Frame {
     _memory: Option<sop_core::network::GraphMemory>,
@@ -87,6 +104,8 @@ struct Frame {
     packed: Vec<Packed>,
     rows: u32,
     status: Status,
+    #[cfg(not(target_arch="wasm32"))]
+    changed: bool,
 }
 impl Frame {
     #[cfg(test)]
@@ -97,6 +116,8 @@ impl Frame {
             ids: Vec::with_capacity(capacity),
             packed: Vec::with_capacity(capacity),
             rows,
+            #[cfg(not(target_arch="wasm32"))]
+            changed: false,
             status: Status {
                 capacity,
                 ..Default::default()
@@ -108,62 +129,55 @@ impl Frame {
             instances.len() <= self.status.capacity,
             "simple person instance capacity"
         );
-        self.ids.clear();
-        for i in instances {
-            let m = crate::city_cycles::affine(i.frame)?;
-            for a in 0..3 {
-                for b in a..3 {
-                    ensure!(
-                        (m.col(a).truncate().dot(m.col(b).truncate())
-                            - if a == b { 1. } else { 0. })
-                        .abs()
-                            < 0.001,
-                        "simple person requires original rigid frame"
-                    );
+        let mut same_ids = self.ids.len() == instances.len();
+        for (index, i) in instances.iter().enumerate() {
+            validate(i, self.rows)?;
+            same_ids = same_ids && self.ids[index] == i.id.encoded();
+        }
+        // Keep the accepted order in the existing scratch space. An exact
+        // match inherits its previous uniqueness check, even on a camera turn.
+        if !same_ids {
+            self.ids.clear();
+            self.ids.extend(instances.iter().map(|i| i.id.encoded()));
+            self.ids.sort_unstable();
+            if self.ids.windows(2).any(|p| p[0] == p[1]) {
+                self.ids.clear();
+                anyhow::bail!("duplicate simple person identity");
+            }
+            for (id, row) in self.ids.iter_mut().zip(instances) {
+                *id = row.id.encoded();
+            }
+        }
+        // All fallible validation is complete before the previous payload changes.
+        #[cfg(not(target_arch="wasm32"))]
+        {
+            self.changed = instances.len() > self.packed.len();
+            self.packed.truncate(instances.len());
+            for (index, i) in instances.iter().enumerate() {
+                let row = pack_validated(i);
+                if let Some(old) = self.packed.get_mut(index) {
+                    if !self.changed && bytemuck::bytes_of(old) == bytemuck::bytes_of(&row) {
+                        continue;
+                    }
+                    self.changed = true;
+                    *old = row;
+                } else {
+                    self.packed.push(row);
                 }
             }
-            ensure!(
-                i.figure_size.is_finite() && i.figure_size > 0. && i.figure_size <= 1.35,
-                "invalid source figure size"
-            );
-            ensure!(
-                i.sample.rows.iter().all(|r| *r < self.rows)
-                    && i.sample.mix[3] == 1.
-                    && i.sample.mix[..3]
-                        .iter()
-                        .all(|v| v.is_finite() && (0.0..=1.).contains(v)),
-                "invalid source simple VAT sample"
-            );
-            i.look.validate()?;
-            self.ids.push(i.id.encoded());
         }
-        self.ids.sort_unstable();
-        ensure!(
-            self.ids.windows(2).all(|p| p[0] != p[1]),
-            "duplicate simple person identity"
-        );
-        // All fallible validation is complete before the previous payload changes.
-        self.packed.clear();
-        for i in instances {
-            let colors = &i.look.colors;
-            let rgba = |offset, w| [colors[offset], colors[offset + 1], colors[offset + 2], w];
-            self.packed.push(Packed {
-                model: (glam::DMat4::from_cols_array_2d(&i.frame.map(|c| c.map(f64::from)))
-                    * glam::DMat4::from_scale(glam::DVec3::splat(
-                        sop_world::models::cycles::SOURCE_SCALE,
-                    )))
-                .as_mat4()
-                .to_cols_array_2d(),
-                sample: i.sample,
-                skin: rgba(6, i.figure_size),
-                shirt: rgba(0, f32::from(i.look.sleeves)),
-                trousers: rgba(3, 0.),
-                hair: rgba(9, 0.),
-            });
+        #[cfg(target_arch="wasm32")]
+        {
+            self.packed.clear();
+            self.packed.extend(instances.iter().map(pack_validated));
         }
         Ok(Status {
             capacity: self.status.capacity,
             visible: instances.len(),
+            #[cfg(not(target_arch="wasm32"))]
+            candidates: instances.len(),
+            #[cfg(not(target_arch="wasm32"))]
+            packed: instances.len(),
         })
     }
     fn cpu_bytes(&self) -> usize {
@@ -254,7 +268,12 @@ struct Scene {
     samples: u32,
 }
 #[cfg(not(target_arch="wasm32"))]
-struct SourceQueue{dirty:std::sync::atomic::AtomicBool,pending:Arc<std::sync::atomic::AtomicU8>}
+struct SourceQueue{
+    dirty:std::sync::atomic::AtomicBool,
+    // Other pose banks share this queue fence and can invalidate it alone.
+    simple_dirty:std::sync::atomic::AtomicBool,
+    pending:Arc<std::sync::atomic::AtomicU8>
+}
 #[cfg(not(target_arch="wasm32"))]
 pub const SOURCE_QUEUE_CPU_BYTES:usize=6*std::mem::size_of::<Box<dyn FnOnce()+Send>>()+std::mem::size_of::<Option<SourceQueue>>()+(std::mem::size_of::<std::sync::atomic::AtomicU8>()+2*std::mem::size_of::<usize>()).next_multiple_of(std::mem::align_of::<usize>());
 // Exactly one resident staging allowance belongs to this bank. A second
@@ -328,6 +347,8 @@ mod staging_tests {
     }
 }
 pub struct ReadySimplePeople {
+    #[cfg(not(target_arch="wasm32"))]
+    radius: f32,
     #[cfg(not(target_arch="wasm32"))]
     middle:Option<middle::Bank>,
     #[cfg(not(target_arch="wasm32"))]
@@ -420,6 +441,12 @@ impl ReadySimplePeople {
     ) {
         #[cfg(not(target_arch="wasm32"))]
         if source && let Some(bank)=&self.middle {bank.draw(p,stats,false);}
+        #[cfg(not(target_arch="wasm32"))]
+        {
+            stats.figure_candidates += self.frame.status.candidates as u64;
+            stats.figure_visible += self.frame.status.visible as u64;
+            stats.figure_packed += self.frame.packed.len() as u64;
+        }
         if self.frame.status.visible == 0 {
             return;
         }
@@ -449,7 +476,8 @@ impl ReadySimplePeople {
     ) {
         #[cfg(not(target_arch="wasm32"))]
         if source && let Some(bank)=&self.middle {bank.draw(p,stats,true);}
-        if self.frame.status.visible == 0 {
+        let casters = self.frame.packed.len();
+        if casters == 0 {
             return;
         }
         #[cfg(not(target_arch="wasm32"))]
@@ -467,11 +495,11 @@ impl ReadySimplePeople {
         }
         p.set_vertex_buffer(0, self.parts.slice(..));
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        p.draw_indexed(0..self.count, 0, 0..self.frame.status.visible as u32);
+        p.draw_indexed(0..self.count, 0, 0..casters as u32);
         stats.actor_draws += 1;
         stats.simple_person_draws += 1;
-        stats.simple_person_instances += self.frame.status.visible as u64;
-        stats.triangles += u64::from(self.count) * self.frame.status.visible as u64 / 3;
+        stats.simple_person_instances += casters as u64;
+        stats.triangles += u64::from(self.count) * casters as u64 / 3;
     }
 }
 fn pipeline(
@@ -759,9 +787,11 @@ impl Renderer {
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let ready = ReadySimplePeople {
             #[cfg(not(target_arch="wasm32"))]
+            radius: visibility::radius(&atlas.positions, shadow_shape.as_ref()),
+            #[cfg(not(target_arch="wasm32"))]
             middle:None,
             #[cfg(not(target_arch="wasm32"))]
-            source_queue:scene.as_ref().map(|_|SourceQueue{dirty:std::sync::atomic::AtomicBool::new(false),pending:Arc::new(std::sync::atomic::AtomicU8::new(0))}),
+            source_queue:scene.as_ref().map(|_|SourceQueue{dirty:std::sync::atomic::AtomicBool::new(false),simple_dirty:std::sync::atomic::AtomicBool::new(false),pending:Arc::new(std::sync::atomic::AtomicU8::new(0))}),
             #[cfg(not(target_arch="wasm32"))]
             shadow,
             owner: model.identity(),
@@ -794,6 +824,13 @@ impl Renderer {
         Ok(())
     }
     pub fn update_simple_people(&mut self, model: &Model, instances: &[Instance]) -> Result<()> {
+        self.update_visible_simple_people(model, instances, instances.len(), instances.len())
+    }
+    /// The main view consumes a prefix. Both shadow passes see the complete
+    /// packed stream, including actors whose bodies are outside that view.
+    pub fn update_visible_simple_people(
+        &mut self, model: &Model, instances: &[Instance], visible: usize, candidates: usize,
+    ) -> Result<()> {
         let bank = self
             .simple_people
             .as_ref()
@@ -801,11 +838,23 @@ impl Renderer {
         bank.check(self)?;
         ensure!(bank.owns(model), "simple update model owner mismatch");
         let bank = self.simple_people.as_mut().unwrap();
+        ensure!(visible <= instances.len() && instances.len() <= candidates
+            && candidates <= bank.frame.status.capacity, "simple picture visibility range");
         let status = bank.frame.prepare(instances)?;
+        #[cfg(not(target_arch="wasm32"))]
+        let status = Status { visible, candidates, ..status };
         #[cfg(not(target_arch="wasm32"))]
         if let Some(middle)=&mut bank.middle{middle.clear();}
         #[cfg(not(target_arch="wasm32"))]
-        if let Some(source)=&bank.source_queue{source.dirty.store(true,std::sync::atomic::Ordering::Release);bank.frame.status=status;return Ok(());}
+        if let Some(source)=&bank.source_queue{
+            use std::sync::atomic::Ordering;
+            if bank.frame.changed {
+                source.simple_dirty.store(true, Ordering::Release);
+            }
+            source.dirty.store(true, Ordering::Release);
+            bank.frame.status=status;
+            return Ok(());
+        }
         if !bank.frame.packed.is_empty() {
             let bytes = bytemuck::cast_slice(&bank.frame.packed);
             self.queue.write_buffer(&bank.instances, 0, bytes);
@@ -884,27 +933,37 @@ impl Renderer {
     pub fn source_simple_residency_bytes(&self)->Option<(usize,usize)>{self.simple_people.as_ref().filter(|b|b.scene.is_some()).map(|b|((b.parts.size()+b.instances.size()+b.middle_bytes().0+b.middle_bytes().1)as usize,b.queue_bytes() as usize))}
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn submit_with_source_people(
-        &self, reservation: Option<PoseLoan>, command: wgpu::CommandBuffer,
+        &self, reservation: Option<PoseLoan>,
+        commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+        stats: &mut crate::diagnostics::DrawStats,
     ) -> Result<wgpu::SubmissionIndex> {
         use std::sync::atomic::Ordering;
-        let Some(bank)=self.simple_people.as_ref().filter(|b|b.scene.is_some())else{return Ok(self.queue.submit([command]));};
+        let submit = || {
+            let start = self.profiling.then(std::time::Instant::now);
+            let submitted = self.queue.submit(commands);
+            if let Some(start) = start { stats.queue_submit_ms = start.elapsed().as_secs_f64() * 1000.; }
+            submitted
+        };
+        let Some(bank)=self.simple_people.as_ref().filter(|b|b.scene.is_some())else{return Ok(submit());};
         let source=bank.source_queue.as_ref().expect("Source queue owner");
-        if !source.dirty.load(Ordering::Acquire){return Ok(self.queue.submit([command]));}
+        if !source.dirty.load(Ordering::Acquire){return Ok(submit());}
         let paid = reservation.as_ref().is_some_and(|loan|
             loan.cpu.bytes() >= SOURCE_QUEUE_CPU_BYTES
                 && self.source_pose_bytes().is_some_and(|bytes| loan.gpu.bytes() >= bytes));
         let slot = staging_slot(source.pending.load(Ordering::Acquire), paid)
             .context("Source simple people prior Queue write is pending")?;
+        let poses = self.profiling.then(std::time::Instant::now);
         let mut wrote=self.flush_source_civilian_pose()?;wrote|=self.flush_source_foreground_pose()?;
         wrote |= self.flush_source_police_bodies();
         wrote |= self.flush_source_officers();
         wrote |= self.flush_source_aircraft();
         if let Some(middle)=&bank.middle{wrote |= middle.flush(self);}
-        if !bank.frame.packed.is_empty(){
+        if source.simple_dirty.swap(false,Ordering::AcqRel) && !bank.frame.packed.is_empty(){
             let bytes=bytemuck::cast_slice(&bank.frame.packed);self.queue.write_buffer(&bank.instances,0,bytes);wrote=true;
             if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=bytes.len() as u64;u.1+=1;}
         }
         source.dirty.store(false,Ordering::Release);
+        if let Some(start) = poses { stats.pose_upload_ms = start.elapsed().as_secs_f64() * 1000.; }
         // Queue writes precede the command buffer in the same submission.
         // Retire each staging credit only after that submission completes.
         // A draw refused before encoding reaches here has made no pose writes.
@@ -912,7 +971,7 @@ impl Renderer {
             let pending = source.pending.clone();
             let prior = pending.fetch_or(slot, Ordering::AcqRel);
             debug_assert_eq!(prior & slot, 0);
-            let submitted = self.queue.submit([command]);
+            let submitted = submit();
             if slot == EXTRA {
                 let loan = reservation.expect("second pose write must have a staging loan");
                 self.queue.on_submitted_work_done(move || {
@@ -924,7 +983,7 @@ impl Renderer {
             }
             Ok(submitted)
         } else {
-            Ok(self.queue.submit([command]))
+            Ok(submit())
         }
     }
     pub fn simple_people_ready(&self) -> bool {
@@ -979,7 +1038,7 @@ impl Renderer {
     }
     pub(crate) fn check_simple_people_source(&self) -> Result<()> {
         if let Some(b) = &self.simple_people
-            && b.frame.status.visible > 0
+            && !b.frame.packed.is_empty()
         {
             b.check(self)?;
             ensure!(b.source.is_some(), "simple source profile not prepared");
@@ -1058,6 +1117,38 @@ mod tests {
             parts.parts().len() * 4 + MAX_INSTANCES * INSTANCE_BYTES,
             165_864
         );
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    #[test]
+    fn unchanged_prefix_and_changed_animation_keep_exact_upload_state() {
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 2).unwrap();
+        let leases = [ids.allocate().unwrap(), ids.allocate().unwrap()];
+        let mut rows = [instance(leases[1].id()), instance(leases[0].id())];
+        let mut f = Frame::new(4);
+        f.prepare(&rows).unwrap();
+        assert!(f.changed);
+        f.prepare(&rows).unwrap();
+        assert!(!f.changed);
+        f.prepare(&rows[..1]).unwrap();
+        assert!(!f.changed);
+        f.prepare(&rows).unwrap();
+        assert!(f.changed);
+        rows[1].sample.mix[0] = 0.8;
+        f.prepare(&rows).unwrap();
+        assert!(f.changed);
+        rows[0].frame[3][0] += 1.;
+        f.prepare(&rows).unwrap();
+        assert!(f.changed);
+        // A failed duplicate validation cannot become a trusted order.
+        for _ in 0..2 {
+            assert!(f.prepare(&[rows[0], rows[0]]).is_err());
+        }
+        f.prepare(&rows).unwrap();
+        assert!(!f.changed);
+        f.prepare(&[]).unwrap();
+        assert!(!f.changed);
+        f.prepare(&rows).unwrap();
+        assert!(f.changed);
     }
     #[test]
     fn repeated_full_frames_do_not_allocate_and_invalid_packets_preserve_last_payload() {

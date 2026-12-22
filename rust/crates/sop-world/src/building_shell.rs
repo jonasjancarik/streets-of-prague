@@ -514,10 +514,11 @@ pub(crate) fn prepare_limited_with_sky(
     available: usize,
     sky: Option<&crate::sky_view::Field>,
 ) -> Result<Prepared> {
-    prepare_limited_with_sky_cancelled(world,input,raw,excluded,available,sky,&||false)
+    prepare_limited_with_sky_cancelled(world,input,raw,excluded,available,sky,false,&||false)
 }
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_limited_with_sky_cancelled(
-    world:&World,input:&Inputs,raw:&[u8],excluded:&[u32],available:usize,sky:Option<&crate::sky_view::Field>,cancel:&dyn Fn()->bool,
+    world:&World,input:&Inputs,raw:&[u8],excluded:&[u32],available:usize,sky:Option<&crate::sky_view::Field>,support_only:bool,cancel:&dyn Fn()->bool,
 )->Result<Prepared>{
     ensure!(
         input.owner.ptr_eq(&Arc::downgrade(&world.index)),
@@ -546,7 +547,7 @@ pub(crate) fn prepare_limited_with_sky_cancelled(
         ..Default::default()
     };
     let (faces, attrs, parents, mapped,specs,roof_chunks,roof_stats) =
-        placement::place_with_cancel(world, input, raw, mesh.vertices, &mut stats,None,sky,cancel)?;
+        placement::place_with_cancel(world, input, raw, mesh.vertices, &mut stats,None,sky,support_only,cancel)?;
     finish_parts(world,input,(faces,attrs,parents,mapped,specs,roof_chunks,roof_stats),stats,crate::asset_hash::sha256(raw),excluded,sky,false)
 }
 #[allow(clippy::too_many_arguments,reason="One Source placement packet and its actual same-worker finishing context")]

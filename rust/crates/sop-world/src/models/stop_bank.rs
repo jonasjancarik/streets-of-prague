@@ -51,6 +51,11 @@ struct Source {
     path: String,
     sha256: String,
 }
+pub fn tram_catalog(bus: [u8;32]) -> [u8;32] {
+    if bus == crate::asset_hash::digest(b"7f464d4e4e5759b05939b164c61cbe36de03661f4d64032a21629e5924e6392d") {
+        crate::asset_hash::digest(b"a7c1c569654baad9d119376e04a91651e0a08d99347a21369aba08b9d0ce5dbd")
+    } else { TRAM_CATALOG }
+}
 pub const TRAM_SIGNS: usize = 620;
 pub const TRAM_CATALOG: [u8;32] = [122,3,205,72,42,15,32,244,55,61,178,4,203,41,113,76,176,146,215,74,77,31,29,52,250,181,72,180,232,114,39,244];
 #[derive(Deserialize)]
@@ -134,6 +139,7 @@ impl Bank {
         let current = m.generator_sha256 == "16d06cbd4b7d1a10641e0985d865826ec467e1989ca4caa8e7f0a4556a480b00" || m.generator_sha256 == "9bcca9d1f49982930acf70636f50646a9cf864700c73c0a9efc63e51b5a5b0b0";
         let count = match m.catalog_sha256.as_str() {
             crate::bus_service::SOURCE_SHA if current || m.generator_sha256 == hex(descriptor::GENERATOR_HASH) => 3102,
+            crate::bus_service::DEC19_SHA if m.generator_sha256 == "0cfbb986265f5cd82e3d47d92e93916c312efc771f1ed9a97c827f125dba1c44" => 3127,
             crate::bus_service::PID_SHA if current => 3099,
             _ => anyhow::bail!("unrecognized stop bank feed/exporter pair"),
         };
@@ -143,7 +149,11 @@ impl Bank {
             "stop bank source feed/geometry/exporter"
         );
         let names = ["src/stopSign.ts", "src/wear.ts", "src/webgpu/wear.ts"];
-        let hashes = PreparedStopSigns::source_hashes();
+        let mut hashes = PreparedStopSigns::source_hashes();
+        let december = m.catalog_sha256 == crate::bus_service::DEC19_SHA;
+        if december {
+            hashes[1] = crate::asset_hash::digest(b"97750cd8dc2ea7afd25940066af2089af3b373dc5e7d4f28b7ff4e5a1bf03b6d");
+        }
         ensure!(
             m.sources.len() == 3
                 && m.sources
@@ -155,8 +165,13 @@ impl Bank {
         // The extra suffix comes from the real TS TramStops constructor
         // (including directional route lists), never a synthetic bus route.
         if let Some(t) = &m.tram {
-            ensure!(hex(sha256(bytes)) == "951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888"
-                && t.first == count && t.catalog_sha256 == hex(TRAM_CATALOG)
+            let manifest = if december {
+                "662561d2a1ac1e42aeb9c65ca81161108e9c03c78eb287808d75f506ac0917dc"
+            } else {
+                "951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888"
+            };
+            ensure!(hex(sha256(bytes)) == manifest
+                && t.first == count && t.catalog_sha256 == hex(tram_catalog(expected.catalog_sha256))
                 && m.images.get(t.icon).is_some_and(|i|i.role == TextureRole::BusIcon)
                 && m.images.get(t.distant).is_some_and(|i|i.role == TextureRole::BusDistant),
                 "complete Source tram sign manifest and shared images");

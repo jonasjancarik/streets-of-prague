@@ -361,12 +361,14 @@ impl NativeTraffic {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn advance_population_polling(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:&mut impl FnMut(&CityLife,&mut dyn FnMut()->f64,&mut NativeTraffic)->Result<bool,NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>,on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>,before_life:&mut Option<&mut BeforeLifeFn<'_>>)->Result<bool,NetworkError>{
         let player = frame.actor();
-        // A resource/readiness-interrupted batch resumes its remaining attempts.
-        // Population timers freeze while interrupted; real admitted cars still move.
-        if self.batch.is_some() {
-            if self.bus_refill_pending&&!self.run_bus_refill(world,frame,random,receipt,on_bus_refill)?{return Ok(true);}
-            self.continue_batch(graph, world, frame, random, ready, receipt)?;
-        } else {
+        // main.ts runs the half-second city pass independently of ordinary
+        // vehicle replenishment. Keep an interrupted refill in its own slot:
+        // a bus waiting on remote road receipts must not stop pedestrians,
+        // bikes or the retirement checks for already admitted vehicles.
+        // Initial placement still owns the original uninterrupted sequence.
+        let refilling = cfg!(windows) && self.batch.as_ref()
+            .is_some_and(|b| matches!(b.kind, BatchKind::Refill));
+        if self.batch.is_none() || refilling {
             if !self.population_life&&!self.population_before_life {self.life_t -= frame.dt;}
             if self.life_t < 0. || self.population_life||self.population_before_life {
                 if !self.population_life {
@@ -380,7 +382,9 @@ impl NativeTraffic {
                 } else { 1. };
                 let life=CityLife{sequence:self.steps,clock:frame.clock};
                 #[cfg(not(target_arch="wasm32"))]
-                if let Some(callback) = on_bus_refill.as_deref_mut() {
+                // The scheduled dispatcher shares the pending bus owner.
+                // Finish that exact selection before making another one.
+                if !self.bus_refill_pending && let Some(callback) = on_bus_refill.as_deref_mut() {
                     let [x, y] = player;
                     let mut avoid = |px, py| {
                         (frame.offscreen)(px, py)
@@ -460,6 +464,13 @@ impl NativeTraffic {
                 if !on_city_life(&life,random,self)? {return Ok(false);}
                 self.population_life=false;
             }
+        }
+        if self.batch.is_some() {
+            if self.bus_refill_pending && !self.run_bus_refill(world, frame, random, receipt, on_bus_refill)? {
+                return Ok(true);
+            }
+            self.continue_batch(graph, world, frame, random, ready, receipt)?;
+        } else {
             self.spawn_t -= frame.dt;
             self.wanted = self.target(frame.clock, Density {
                 country: frame.density.country * self.country_share, ..frame.density

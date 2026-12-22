@@ -428,3 +428,101 @@ pub fn sum_bytes(parts: impl IntoIterator<Item = usize>) -> Result<usize, Error>
         .into_iter()
         .try_fold(0usize, |sum, n| sum.checked_add(n).ok_or(Error::Limit))
 }
+
+// Setts carry the direction of their unbroken joints, in 0..PI. A half turn more, which
+// lays every stone the same way, says that they lie in arcs and not in straight courses
+// (`setts_surface` in native_setts.wgsl). A paved piece has one bond, told by its own
+// laying angle, however often the street under it bends.
+fn bond(piece:f32, joints:f32)->f32 {
+    use std::f32::consts::PI;
+    // `road_hash` of native_asphalt.wgsl.
+    let [x,y]=[(piece*40.).round_ties_even(),7.].map(|v:f32|{let v=v*0.1031;v-v.floor()});
+    let d=x*(y+33.33)+y*(x+33.33)+x*(x+33.33);
+    let hash=(x+d+y+d)*(x+d);
+    let joints=joints.rem_euclid(PI);
+    let joints=if joints>3.14 {0.} else {joints};
+    if hash-hash.floor()>0.45 {joints+PI} else {joints}
+}
+// Squares and islands have no street to lie across: their courses run across the piece.
+pub(crate) fn across_pieces(mesh:&mut Mesh) {
+    for range in &mesh.materials {
+        if range.family!=MaterialFamily::AreaSetts {continue;}
+        for v in &mut mesh.vertices[range.vertices.clone()] {
+            v.uv[0]=bond(v.uv[0],v.uv[0]+std::f32::consts::FRAC_PI_2);
+        }
+    }
+}
+
+// src/laying.ts layAlongStreets. Native road meshes have private triangle
+// corners, so adjacent runs can change angle without copying shared vertices.
+pub(crate) fn across_streets(mesh:&mut Mesh, tile:&crate::TileMetadata, cancel:&dyn Fn()->bool) -> anyhow::Result<()> {
+    let segments=tile.drive.iter().filter(|s|!s.bridge&&!s.tunnel).map(|s|s.pts.as_slice())
+        .chain(tile.rails.iter().flatten().filter(|s|s.kind=="tram").map(|s|s.pts.as_slice()));
+    let mut runs=Vec::new();
+    runs.try_reserve_exact(4096)?;
+    let mut work=0;
+    for line in segments {
+        let mut i=0;
+        while i+1<line.len() {
+            if cancel(){anyhow::bail!("street laying cancelled");}
+            let [x,y]=line[i];
+            let mut j=i+1;
+            while j+1<line.len() {
+                let [a,b]=line[j+1];
+                let len=(a-x).hypot(b-y);
+                work+=j-i;
+                if work>100_000 || len<1e-6 || line[i+1..=j].iter().any(|[u,v]|((u-x)*(b-y)-(v-y)*(a-x)).abs()>0.35*len){break;}
+                j+=1;
+            }
+            i=j;
+            let [a,b]=line[j];
+            let len=(a-x).hypot(b-y);
+            if len<0.5 {continue;}
+            let angle=(((b-y).atan2(a-x).to_degrees().rem_euclid(180.).round()+90.)%180.).to_radians() as f32;
+            runs.push((x,y,(a-x)/len,(b-y)/len,len,angle));
+            if runs.len()==4096 {break;}
+        }
+        if runs.len()==4096 {break;}
+    }
+    for range in &mesh.materials {
+        if range.family!=MaterialFamily::Setts {continue;}
+        for tri in mesh.vertices[range.vertices.clone()].chunks_exact_mut(3) {
+            if cancel(){anyhow::bail!("street laying cancelled");}
+            let x=tri.iter().map(|v|v.position[0] as f64).sum::<f64>()/3.;
+            let y=tri.iter().map(|v|-v.position[2] as f64).sum::<f64>()/3.;
+            let mut angle=tri[0].uv[0]+std::f32::consts::FRAC_PI_2;
+            let mut best=18.*18.;
+            work+=runs.len();
+            if work<=10_000_000 {
+                for &(a,b,u,v,len,turn) in &runs {
+                    let s=((x-a)*u+(y-b)*v).clamp(0.,len);
+                    let d=(x-a-u*s).powi(2)+(y-b-v*s).powi(2);
+                    if d<best {best=d; angle=turn;}
+                }
+            }
+            let angle=bond(tri[0].uv[0],angle);
+            for p in tri {p.uv[0]=angle;}
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn a_paved_piece_keeps_one_bond_whichever_way_its_street_bends() {
+    use std::f32::consts::PI;
+    let mut arcs = 0;
+    for degree in 0..180 {
+        let piece = (degree as f32).to_radians();
+        let bowed = bond(piece, 0.) >= PI;
+        arcs += usize::from(bowed);
+        for turn in [0f32, 1., 44., 90., 135., 179., 200., 269.] {
+            let lay = bond(piece, turn.to_radians());
+            // native_setts.wgsl tells the bond by this limit.
+            assert_eq!(lay > 3.141, bowed);
+            let off = (lay - turn.to_radians()).rem_euclid(PI);
+            assert!(off.min(PI - off) < 1e-3, "{piece} {turn} {lay}");
+        }
+    }
+    assert!((60..140).contains(&arcs), "{arcs}");
+}

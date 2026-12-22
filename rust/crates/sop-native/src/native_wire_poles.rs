@@ -1,6 +1,7 @@
 //! Same Source poles, one Rapier authority and independent charged current-pose
 //! draws. Standing content remains complete outside this local contact bank.
 use anyhow::{Context as _, Result, ensure};
+use arrayvec::ArrayVec;
 use sop_world::{
     native_wire_poles::{LiveSource, Pole},
     streaming::{Cache, TemporaryCpu},
@@ -8,6 +9,8 @@ use sop_world::{
 };
 use std::{mem::size_of, sync::Arc};
 const ACTORS: usize = 32;
+const SOURCES: usize = 128;
+const _: () = assert!(ACTORS == crate::native_physics::wire_poles::CAPACITY);
 // Only installed Scene tickets can enter source_wait, one per chunk.
 // The CPU wire recipe cache independently admits more homes.
 const POST_TICKETS: usize = crate::native_physics::NATIVE_R2_SOURCE_CHUNKS;
@@ -87,7 +90,8 @@ impl State {
         if !renderer.native_wires_ready() {
             return Ok(());
         }
-        let mut views = Vec::with_capacity(ACTORS);
+        ensure!(self.kept.len() <= ACTORS, "retained Source post capacity");
+        let mut views = ArrayVec::<_, ACTORS>::new();
         for k in &self.kept {
             let (detached, delta, _) = physics
                 .wire_pole_state(epoch, &k.source)?
@@ -149,11 +153,11 @@ impl State {
                         + 4 * size_of::<Arc<Pole>>()
                         + 4 * size_of::<sop_render::tram_wires::PoleView<'static>>()
                         + 512)
-                + 128 * size_of::<LiveSource<'static>>();
+                + SOURCES * size_of::<LiveSource<'static>>();
             self.metadata = Some(self.reserve(cache, bytes)?);
             self.kept.try_reserve_exact(ACTORS)?;
         }
-        let mut sources = Vec::with_capacity(128);
+        let mut sources = ArrayVec::<_, SOURCES>::new();
         for ticket in physics.bench_tickets() {
             let tile = cache
                 .resident(ticket.tile)
@@ -174,7 +178,7 @@ impl State {
             // prepaid actor bank draws a standing pole while its optional
             // static page is absent, using the same authored vertices.
             ensure!(
-                sources.len() < 128
+                sources.len() < SOURCES
                     && receipt.owns_world(&tile.world)
                     && receipt.source_digest == tile.source_digest,
                 "Source post real current receipt/owner"
@@ -190,8 +194,9 @@ impl State {
             "Source post authenticated neighbor-height preparation pending"
         );
         let interested = physics.post_queries();
-        let mut wanted: Vec<Arc<Pole>> = Vec::with_capacity(ACTORS);
-        let mut additions = Vec::with_capacity(ACTORS);
+        let mut wanted = ArrayVec::<Arc<Pole>, ACTORS>::new();
+        let mut additions = ArrayVec::<_, ACTORS>::new();
+        ensure!(self.kept.len() <= ACTORS, "retained Source post capacity");
         for k in &self.kept {
             let state = physics
                 .wire_pole_state(epoch, &k.source)?
@@ -246,10 +251,10 @@ impl State {
                     );
                     wanted.push(pole.clone());
                 }
-                additions.push(Kept {
+                additions.try_push(Kept {
                     source: pole,
                     charge,
-                });
+                }).ok().context("Source post replacement capacity")?;
             }
         }
         ensure!(
@@ -262,7 +267,7 @@ impl State {
         } else {
             None
         };
-        let mut views = Vec::with_capacity(ACTORS);
+        let mut views = ArrayVec::<_, ACTORS>::new();
         for pole in &wanted {
             let (detached, delta, _) = physics.wire_pole_state(epoch, pole)?.unwrap_or((
                 false,
@@ -289,9 +294,10 @@ impl State {
             )?,
             "Source post actual Scene/support preparation wait"
         );
-        self.kept
-            .retain(|k| wanted.iter().any(|p| Arc::ptr_eq(p, &k.source)));
-        self.kept.extend(additions);
+        if !additions.is_empty() || self.kept.len() != wanted.len() {
+            self.kept.retain(|k| wanted.iter().any(|p| Arc::ptr_eq(p, &k.source)));
+            self.kept.extend(additions.drain(..));
+        }
         if changed {
             self.transactions = self
                 .transactions

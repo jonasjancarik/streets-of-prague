@@ -45,7 +45,7 @@ impl Default for Budget {
         }
     }
 }
-/// Pinned0.36.1/substep.rs detects contacts before the sole velocity solve.
+/// Pinned0.36.1/substep.rs detects contacts before each velocity solve.
 /// max_ccd_substeps=1 means CCD only clamps motion with an IMMUTABLE NarrowPhase;
 /// it cannot append a later solver manifold. Never change CCD to satisfy a budget.
 fn config(b: &Backend) -> Result<(), Error> {
@@ -283,6 +283,47 @@ impl Budget {
         }
         Ok(())
     }
+    /// One external receipt slot per possible car pair, up to the existing
+    /// sparse bank. The first solver can redirect a body toward any neighbour.
+    /// The native consumer must certify spare slots before the first impulse.
+    pub fn host_quote(&self, split: bool) -> Option<usize> {
+        let c = self.counts?;
+        if !split { return Some(c.host); }
+        let proxies = self.bounds[c.dynamic..].iter()
+            .filter(|v| matches!(v.key, Key::Car(Some(_)))).count();
+        let all = c.dynamic * c.dynamic.saturating_sub(1) / 2 + c.dynamic * proxies;
+        Some(all.min(actors::contact_capacity::HOST_CAR_PAIRS))
+    }
+
+    /// The midpoint cannot be inferred from initial velocities in a pile-up.
+    /// Reuse the preallocated proof and add only genuine new candidate pairs
+    /// before the second narrow phase. Preserve all first-solve reservations.
+    pub fn admit_midpoint(&mut self, b: &Backend) -> Result<(), Error> {
+        config(b)?;
+        let host = self.host_quote(true).ok_or(Error::ForeignSource)?;
+        let counts = self.counts.as_mut().ok_or(Error::ForeignSource)?;
+        for v in &mut self.bounds {
+            let c = b.world.colliders.get(v.collider).ok_or(Error::ForeignSource)?;
+            let body = c.parent().ok_or(Error::ForeignSource)?;
+            v.aabb = collider_aabb(b, Body { body, collider: v.collider }, None, true)?;
+        }
+        for (i, a) in self.bounds.iter().take(counts.dynamic).enumerate() {
+            for (j, other) in self.bounds.iter().enumerate().skip(i + 1) {
+                if !a.aabb.intersects(&other.aabb) { continue; }
+                let pair = [i as u16, j as u16];
+                if self.allowed.contains(&pair) { continue; }
+                let car = usize::from(matches!(other.key, Key::Car(Some(_))));
+                if counts.solver >= actors::contact_capacity::SOLVER_PAIRS || counts.host + car > host {
+                    return Err(Error::BackendAt("Rapier midpoint contact capacity"));
+                }
+                self.allowed.push(pair);
+                counts.solver += 1;
+                counts.host += car;
+            }
+        }
+        Ok(())
+    }
+
     pub fn contains(&self, source: Option<CityActorId>, key: Key) -> bool {
         let a = self.bounds.iter().position(|v| v.key == Key::Car(source));
         let other = self.bounds.iter().position(|v| v.key == key);
@@ -298,6 +339,43 @@ mod tests {
         city_identity::CityIds,
         network::{GraphBudget, GraphLimits},
     };
+    #[test]
+    fn rapier_substeps_admit_contact_started_after_first_solve() {
+        let graph=GraphBudget::new(GraphLimits::default());
+        let ids=CityIds::new(&graph,1).unwrap();
+        let lease = ids.allocate().unwrap();
+        let mut b=Backend::new();
+        b.world.gravity = Vector::ZERO;
+        b.split = Some(super::super::backend::substeps::Split::new());
+        let (body,collider) = b.world.insert(
+            RigidBodyBuilder::dynamic().linvel(Vector::X*24.),
+            ColliderBuilder::cuboid(0.5,0.5,0.5).mass(1000.));
+        let mut input=actors::Inputs::default();
+        let key = Key::Car(Some(lease.id()));
+        input.push(actors::Snapshot {
+            key, primitive:actors::Primitive::Box{half:[0.5;3],offset:[0.;3]},
+            matrix:glam::DMat4::from_translation(glam::DVec3::new(1.1,0.,0.)).to_cols_array_2d(),
+            velocity:[0.;3],angular_velocity:[0.;3],mass:1000.,
+        }).unwrap();
+        let mut proxies=Proxies::default();
+        proxies.prepare(&mut b,&input).unwrap();
+        let mut proof=Budget::default();
+        assert!(proof.prepare(&b, &proxies, [(None,Body{body,collider})].into_iter(),1,1).unwrap());
+        assert_eq!(proof.host_quote(false),Some(0));
+        assert_eq!(proof.host_quote(true),Some(1));
+        assert!(!proof.contains(None,key));
+        b.begin_r2_tick();
+        proxies.before(&mut b,&input).unwrap();
+        b.step();
+        b.save_first_half(1,Some(body),None).unwrap();
+        proof.admit_midpoint(&b).unwrap();
+        assert!(proof.contains(None,key));
+        b.step();
+        proxies.after(&b,collider,Vector::X*24.,Vector::ZERO).unwrap();
+        assert_eq!(proxies.contacts().count(),1);
+        assert!(proxies.contacts().all(|c|c.key==key && c.impulse[0]>0.));
+    }
+
     #[test]
     fn actual_air_car_query_product_shares_sparse_budget_and_refuses_before_solve(){
         let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,1024).unwrap();let leases=(0..1024).map(|_|ids.allocate().unwrap()).collect::<Vec<_>>();

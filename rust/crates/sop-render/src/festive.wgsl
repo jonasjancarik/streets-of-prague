@@ -1,4 +1,5 @@
 @group(2) @binding(2)var bump_map:texture_2d<f32>;
+@group(2) @binding(3) var<uniform> market_season:vec4<f32>;
 fn fir_noise(p:vec2<f32>)->f32{
  let cell=floor(p);let f=p-cell;let wrapped=cell-floor(cell/256.)*256.;
  return textureSampleLevel(source_noise,cloud_sampler,(wrapped+f*f*(3.-2.*f)+.5)/256.,0.).r;
@@ -8,7 +9,7 @@ fn fir_noise(p:vec2<f32>)->f32{
  if i.season.x==1. && alpha<.32 {discard;}
 }
 @fragment fn fs_umbrella(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
- let kind=i.season.x;let dark=i.season.y;let snow=i.season.z;
+ let kind=i.season.x;let dark=market_season.x;let snow=market_season.y;
  let texel=textureSample(timber,grain,i.uv);
  let bump=textureSample(bump_map,grain,i.uv).xyz*2.-1.;
  let px=dpdx(i.world);let py=dpdy(i.world);let u=dpdx(i.uv);let v=dpdy(i.uv);

@@ -127,6 +127,8 @@ impl App {
         {status["held_source_prefix"]=self.r2_prefix.is_some_and(|p|p.epoch==self.scene_epoch).into();
         status["person_floor"]=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch)
             .and_then(|p|p.person_floor.map(|(id,point)|serde_json::json!({"epoch":p.epoch,"id":id,"point":point,"bounds":crate::native_crowd::support_bounds(point)}))).into();
+        status["finite_vehicle_support"]=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch)
+            .and_then(|p|p.support.filter(|s|!s.cpu_only()).map(|s|serde_json::json!({"epoch":p.epoch,"id":s.id,"region":s.region}))).into();
         status["source_consumer_support"]=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support.filter(|s|s.cpu_only()).map(|s|serde_json::json!({"epoch":p.epoch,"id":s.id,"region":s.region,"cpu_only":true}))).into();}
         status["io"]=self.streaming.as_ref().map(|s|s.physics_io_status()).into();
         #[cfg(feature="rapier-physics")]
@@ -266,8 +268,19 @@ impl App {
             return Ok(false);
         };
         if !self.physics.ready() {
-            self.physics.discard_wall_debt();
-            return Ok(false);
+            // The first swept query in a retained R2 prefix can install a
+            // cooked neighbour after frame admission. Complete its bench
+            // transaction without waiting for another redraw. Recheck all
+            // support, since that transaction may also change rigid pins.
+            #[cfg(feature = "rapier-physics")]
+            if self.publish_pending_benches() {
+                let stream = self.streaming.as_ref().context("R2 bench support owner absent")?;
+                self.physics.synchronize_anchor(matrix, &stream.cache)?;
+            }
+            if !self.physics.ready() {
+                self.physics.discard_wall_debt();
+                return Ok(false);
+            }
         }
         let (Some(mvp), Some(stream), Some(assets), Some(gpu)) =
             (&self.mvp, &self.streaming, &self.bin_source, &self.gpu)

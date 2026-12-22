@@ -17,6 +17,8 @@ pub use shots::{GunDifficulty, Shot, ShotFrame, CarShotFrame, car_shot, shot, sh
 pub mod air;
 pub mod roadblock;
 pub use routes::{Look, Lookout, Nearby, Network, Search, Way};
+/// The street and foot searches at both ends of a police or emergency route.
+pub const ROUTE_ENDPOINT_RADIUS: f64 = 40.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Livery {
@@ -457,6 +459,12 @@ pub struct Follower {
     pub stuck: f64,
     pub reverse: f64,
 }
+impl Follower {
+    /// Query the very same whole segments for readiness and for driving.
+    pub(crate) fn projection(&self, path: &Polyline, point: Point) -> crate::network::Projection {
+        crate::network::project(path, point[0], point[1], self.station - 10., self.station + 40.)
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Driver {
     pub point: Point,
@@ -503,13 +511,7 @@ pub fn along(
     {
         return Err(NetworkError::Limit("police actual route"));
     }
-    let q = crate::network::project(
-        path,
-        c.point[0],
-        c.point[1],
-        p.station - 10.,
-        p.station + 40.,
-    );
+    let q = p.projection(path, c.point);
     p.station = q.s;
     if q.d > 12. {
         p.replan = p.replan.min(0.3);

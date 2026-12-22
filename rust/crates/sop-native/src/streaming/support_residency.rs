@@ -5,7 +5,7 @@ use sop_world::{
 };
 
 /// Keep already paid, still wanted CPU worlds when the largest worker fits
-/// alongside every current charge. While parking alone holds the worker lane,
+/// alongside every current charge. With the worker lane already funded,
 /// a second cook cannot start. A missing required payload still takes priority,
 /// as does a refused reservation for the in-flight job's measured remainder.
 /// Do not start new optional tile loads here.
@@ -16,9 +16,9 @@ pub(super) fn retain<T>(
     demand: &mut Vec<Demand>,
     pinned: Option<TileId>,
     needs_room: bool,
-    parking_only: bool,
+    funded_lane: bool,
 ) {
-    let occupied = parking_only
+    let occupied = funded_lane
         && demand
             .iter()
             .filter(|d| d.required || d.cpu_required)
@@ -83,6 +83,12 @@ const IDLE:u64=u64::MAX-1;
 /// their image intent. The caller runs ordinary queue-fenced GPU retirement
 /// immediately after reconciliation. No extra tickets or new fetches.
 pub(super) fn retain_expansion<T>(cache:&Cache<T>,demand:&mut Vec<Demand>)->usize{
+    retain_matching(cache, demand, |_| true)
+}
+
+pub(super) fn retain_matching<T>(
+    cache: &Cache<T>, demand: &mut Vec<Demand>, keep: impl Fn(&T) -> bool,
+) -> usize {
     let limit=demand.capacity().min(cache.tile_limit()).min(49);
     let mut spare=WORKER_BYTES;
     let mut kept=0;
@@ -94,6 +100,7 @@ pub(super) fn retain_expansion<T>(cache:&Cache<T>,demand:&mut Vec<Demand>)->usiz
             || !matches!(r.readiness,Readiness::Collision|Readiness::Coarse|Readiness::Fine)
             || (r.gpu_bytes==0 && r.readiness!=Readiness::Collision)
             || demand.iter().any(|d|d.tile==r.ticket.tile){continue;}
+        if !r.payload.as_ref().is_some_and(&keep) { continue; }
         let Some(left)=spare.checked_sub(r.cpu_bytes) else{continue};
         spare=left;
         demand.push(Demand{tile:r.ticket.tile,priority:IDLE,required:false,cpu_required:false,gpu_requested:false});

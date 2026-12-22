@@ -187,6 +187,30 @@ impl App {
         }
         Ok(())
     }
+    // A paused or scripted frame may be captured before the next redraw.
+    // Re-admit only the accepted settings once all new device owners exist.
+    // Do not drain timings, change tiers or start a pending transaction here.
+    pub(crate) fn admit_ready_auto_policy(&mut self) -> bool {
+        if self.audio_preferences.graphics().choice != Choice::Auto {
+            return false;
+        }
+        if self.graphics_settings.automatic.admitted == Some((self.scene_epoch, self.generation)) {
+            return true;
+        }
+        if self.exit_requested || self.cold_startup.is_some() || self.manual_quality_pending()
+            || self.auto_quality_pending() || self.graphics_settings.automatic.resize
+            || !self.auto_quality_available()
+        {
+            return false;
+        }
+        let inputs = *self.graphics_settings.inputs();
+        if self.audio_preferences.publish_auto_session(inputs, self.image_quality.half()).is_err() {
+            return false;
+        }
+        self.admit_auto_policy(inputs.tier);
+        true
+    }
+
     pub(crate) fn poll_auto_quality(&mut self){
         if self.graphics_settings.automatic.hint_visible && self.settings_panel.is_open() {
             if self.graphics_settings.automatic.level && self.gpu.as_ref().is_some_and(|g|!g.software_graphics)
@@ -315,12 +339,7 @@ impl App {
             }
             return;
         }
-        if self.graphics_settings.automatic.admitted!=Some((self.scene_epoch,self.generation)){
-            if !self.auto_quality_available(){return;}
-            let inputs=*self.graphics_settings.inputs();
-            if self.audio_preferences.publish_auto_session(inputs,self.image_quality.half()).is_err(){return;}
-            self.admit_auto_policy(inputs.tier);
-        }
+        if !self.admit_ready_auto_policy() { return; }
         let mut state=std::mem::take(&mut self.graphics_settings.automatic);
         if let(Some(metrics),Some(policy))=(self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()),state.policy.as_mut()){
             let ratio=self.gpu.as_ref().map_or(1.,|g|g.device_ratio);let fixed=self.options.dpr;let origin=state.origin;

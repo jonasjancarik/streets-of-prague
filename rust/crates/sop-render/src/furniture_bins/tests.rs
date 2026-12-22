@@ -32,6 +32,27 @@ fn basket_fittings_obey_street_lod_and_exhaust_no_pose_storage() {
 }
 
 #[test]
+fn a_camera_standing_still_keeps_the_rows_before_the_adverts() {
+    let mut frame = Frame::new();
+    for still in [false, true, true] {
+        let (cam, mut status, options) = frame
+            .prepare_with_rigid(camera(), 1.5, true, 1., BOUNDS, [], |_| true, &[])
+            .unwrap();
+        assert_eq!(frame.reused, still);
+        if !still {
+            // Five mapped rows and a basket near enough for its fittings.
+            frame.paving.resize(5, [0.; 16]);
+            frame.next.push(glam::Mat4::IDENTITY.to_cols_array_2d());
+        }
+        frame.prepare_extras(&cam, [0., 1.], true, &mut status);
+        assert_eq!(status.fittings_visible, [1, 0]);
+        assert_eq!(frame.props.first as usize, MAX_INSTANCES + 6);
+        assert_eq!((frame.kept(), frame.paving.len()), if still { (6, 0) } else { (0, 6) });
+        frame.publish(cam, status, options);
+    }
+}
+
+#[test]
 fn open_carton_back_wall_is_visible_from_inside_and_outside() {
     let mut bytes = Vec::new();
     rubbish::append(&mut bytes);

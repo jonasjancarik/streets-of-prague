@@ -46,7 +46,7 @@ const LIMITS = {
   // Surveyed Praha alone contains 64,849 files. The 165 public files,
   // 45 licences and 529 existing notice files already exceed 65,536
   // together. Include directories and the bounded notices allowance.
-  files: 81920,
+  files: 98304,
   depth: 8,
   fileBytes: 512 * 1024 * 1024,
   totalBytes: 4 * 1024 * 1024 * 1024,
@@ -157,7 +157,7 @@ function countryInputs(opts, repo, out, selectedProfile) {
 
 /** Complete v2 stop range provenance/association and compressed-image integrity.
  * Native additionally rederives each descriptor from Routes and decodes RGBA. */
-const COMBINED_STOP_METADATA = '951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888';
+const COMBINED_STOP_METADATA = '662561d2a1ac1e42aeb9c65ca81161108e9c03c78eb287808d75f506ac0917dc';
 // The older, bus-only bank remains readable for previews. A full Praha
 // launch needs the tram descriptor tail too, even with no visible stops.
 export function requireFullStopMetadata(digest) {
@@ -170,12 +170,12 @@ export function stopBankIdentity(raw, readRange, catalog, index) {
   if(!combined&&identity!=='7ad11ceaef6cf4ca139bc53e5c10f8575cb7e9375a8ef85356c2dab3cbd7fbcf')fail('stop bank canonical complete Source metadata identity');
   const m=JSON.parse(raw);
   const geometry='11f8ce1735645d99313f35874e02e614b1c9ec514b2607bb0f0ac72973c06c82';
-  const generator='ef111eee5a8ad9f4e069346f31177230732e598f1212429eb9c8cc1fe08aafc0';
-  const sources=['fc3fd144ad47b23c2eaabedb6e0fc1c1ca8db50be3f3244f50d745734775ef96','2b8c46c8983cb94b38d49f1fcaf12e88fa4579c9afd9f3b3587a585ed206c1b3','d2f2ea72c1340fe50b203ab53fc1406b5b51e1e1431d16052e50f4746cac487c'];
+  const generator='0cfbb986265f5cd82e3d47d92e93916c312efc771f1ed9a97c827f125dba1c44';
+  const sources=['fc3fd144ad47b23c2eaabedb6e0fc1c1ca8db50be3f3244f50d745734775ef96','97750cd8dc2ea7afd25940066af2089af3b373dc5e7d4f28b7ff4e5a1bf03b6d','d2f2ea72c1340fe50b203ab53fc1406b5b51e1e1431d16052e50f4746cac487c'];
   if(index?.area!=='praha'||m.version!==2||m.map!=='praha_now'||m.three!=='187'||m.images_file!=='stop-images-v2.bin'||m.geometry_sha256!==geometry||m.generator_sha256!==generator)fail('stop bank actual map/Source version');
-  if(!Buffer.isBuffer(catalog)||sha256(catalog)!=='9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9'||m.catalog_sha256!==sha256(catalog))fail('stop bank original Praha catalogue');
+  if(!Buffer.isBuffer(catalog)||sha256(catalog)!=='7f464d4e4e5759b05939b164c61cbe36de03661f4d64032a21629e5924e6392d'||m.catalog_sha256!==sha256(catalog))fail('stop bank original Praha catalogue');
   if(!Array.isArray(m.sources)||m.sources.length!==3||m.sources.some((s,i)=>s.path!==['src/stopSign.ts','src/wear.ts','src/webgpu/wear.ts'][i]||s.sha256!==sources[i]))fail('stop bank Source provenance');
-  if(!Array.isArray(m.signs)||m.signs.length!==(combined?3722:3102)||!Array.isArray(m.images)||m.images.length<4||m.images.length>6220||!Number.isSafeInteger(m.images_bytes)||m.images_bytes<1||m.images_bytes>256<<20)fail('stop bank complete range count');
+  if(!Array.isArray(m.signs)||m.signs.length!==(combined?3747:3127)||!Array.isArray(m.images)||m.images.length<4||m.images.length>6220||!Number.isSafeInteger(m.images_bytes)||m.images_bytes<1||m.images_bytes>256<<20)fail('stop bank complete range count');
   let at=0;
   for(const image of m.images){
     const dims={bus_icon:[64,64],bus_distant:[320,1024],label:[256,48],print:[320,1024]}[image.role];
@@ -187,8 +187,8 @@ export function stopBankIdentity(raw, readRange, catalog, index) {
   if(at!==m.images_bytes)fail('stop bank exact image coverage');
   for(const [key,s]of m.signs.entries())if(s.key!==key||!hex64(s.descriptor_sha256)||m.images[s.print]?.role!=='print'||m.images[s.label]?.role!=='label')fail('stop bank ordered descriptor/image association');
   if(m.images[m.icon]?.role!=='bus_icon'||m.images[m.distant]?.role!=='bus_distant')fail('stop bank shared images');
-  if(combined&&(m.tram?.first!==3102||m.tram.catalog_sha256!=='7a03cd482a0f20f4373db204cb29714cb092d74a4d1f1d34fab548b4e87227f4'||
-    m.tram.generator_sha256!=='16d06cbd4b7d1a10641e0985d865826ec467e1989ca4caa8e7f0a4556a480b00'||
+  if(combined&&(m.tram?.first!==3127||m.tram.catalog_sha256!=='a7c1c569654baad9d119376e04a91651e0a08d99347a21369aba08b9d0ce5dbd'||
+    m.tram.generator_sha256!=='0cfbb986265f5cd82e3d47d92e93916c312efc771f1ed9a97c827f125dba1c44'||
     m.images[m.tram.icon]?.role!=='bus_icon'||m.images[m.tram.distant]?.role!=='bus_distant'))fail('stop bank tram Source identity');
   return {...(combined?{tramSigns:620,tramCatalogSha256:m.tram.catalog_sha256}:{}),metadata:{bytes:raw.length,sha256:identity},imagesBytes:m.images_bytes,signs:m.signs.length,images:m.images.length,catalogSha256:m.catalog_sha256,
     semantics:'Native still rederives Source descriptors and decodes/authenticates admitted RGBA; packaging checks ordered complete records and every compressed range.'};
@@ -721,27 +721,27 @@ export function tramServiceIdentity(b,lines,tram,drivers){
  * Whole-file authentication establishes bank identity; Native still decodes the
  * schedule semantics. No caption re-render, timetable rewrite or map filtering. */
 export function busServiceIdentity(bytes,index,raw,drivers,readShard) {
-  const canonical='84b7ef0730b6d057e590f09a733bb0276fd336f11499762e2a6ad8101c0fac41';
-  const source='9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9';
+  const canonical='93f6852c9413e2e707d4100f8edf1d68424ac7bb07c76e41d954869229ca3c76';
+  const source='7f464d4e4e5759b05939b164c61cbe36de03661f4d64032a21629e5924e6392d';
   if(!Buffer.isBuffer(bytes)||bytes.length<64||bytes.length>16*1024*1024||sha256(bytes)!==canonical)fail('bus canonical complete bank identity');
   const ml=bytes.readUInt32LE(12),pl=bytes.readUInt32LE(16);
   if(bytes.subarray(0,8).toString()!=='SOPBUS01'||bytes.readUInt32LE(8)!==1||bytes.readUInt32LE(20)!==2||ml>2*1024*1024||64+ml+pl!==bytes.length||sha256(bytes.subarray(64))!==bytes.subarray(32,64).toString('hex'))fail('bus complete bank dimensions/authentication');
   const m=JSON.parse(bytes.subarray(64,64+ml));
   if(index?.area!=='praha'||!Buffer.isBuffer(raw)||raw.length>2*1024*1024||sha256(raw)!==source||m.captions.lines_sha256!==source)fail('bus actual Praha catalogue identity');
   if(!Buffer.isBuffer(drivers)||drivers.length>1024*1024||sha256(drivers)!==m.drivers_sha256)fail('bus actual commercial driver identity');
-  if(m.format!=='sop-bus-service-v1'||sha256(bytes.subarray(64+ml))!==m.payload_sha256||m.captions.routes.length!==602||m.captions.records.length!==1844||m.captions.raw_bytes!==214085632)fail('bus complete Source model/caption layout');
+  if(m.format!=='sop-bus-service-v1'||sha256(bytes.subarray(64+ml))!==m.payload_sha256||m.captions.routes.length!==698||m.captions.records.length!==1834||m.captions.raw_bytes!==212946944)fail('bus complete Source model/caption layout');
   const catalog=JSON.parse(raw),ids=[...new Set(Array.isArray(catalog.timetables)?catalog.timetables:[])];
   if(ids.length>64||ids.some(i=>!Number.isInteger(i)||i<0||i>=64))fail('bus declared timetable shard list');
   const shards=ids.map(id=>{const file='bus-timetable-'+id+'.json',b=readShard(file);if(!Buffer.isBuffer(b)||b.length>4*1024*1024)fail('bus required timetable shard '+file);try{JSON.parse(b);}catch{fail('bus invalid timetable JSON '+file);}return{file,bytes:b.length,sha256:sha256(b)};});
-  return{bytes:bytes.length,sha256:canonical,format:m.format,models:2,routes:602,caption_records:1844,source_sha256:source,drivers_sha256:m.drivers_sha256,shards,timetable_semantics:'Native decode and ordinary runtime acceptance remain separate'};
+  return{bytes:bytes.length,sha256:canonical,format:m.format,models:2,routes:698,caption_records:1834,source_sha256:source,drivers_sha256:m.drivers_sha256,shards,timetable_semantics:'Native decode and ordinary runtime acceptance remain separate'};
 }
 
 /** Exact canonical banks consumed by the native standing-transit readers. */
 export function standingTransitIdentity(kind, bytes, source) {
   const ferry = kind === 'ferry-service';
   if (!ferry && kind !== 'funicular-service') fail('unknown standing transit kind');
-  const expected = ferry ? '6d3347999606a3cc3befafe74a00745ec3aafd7f400922690b4471f5a0d2d6c1' : '13e354c706307386c2b7e36dfb100a282903766f8d6273d0cdab440d8c39ff7d';
-  const input = ferry ? 'c4951dd7033010b82508fb69d063e35d45351cc16c1b2fac65e734a69c2f413f' : '72930072310bf5abf64e0d103c6220e07510b0f34168966f73287c5b1153a1be';
+  const expected = ferry ? 'd7c0638682efb1cef9133baf8082fda9701bd1bd91eae92b411934bcdedd551d' : 'be734c4be9c13237c723e99fbf5e4c95449e7b1e3d081266f5970d94d44c9c73';
+  const input = ferry ? '6f16aa5b4bf3c8db4db4978696334ca41963340b35abc6674647640df0135a18' : '0e376a0c2d5b423c4cfd1daa77f8d04eebf9453732e680e4ddde3eda83d445d6';
   if (!Buffer.isBuffer(bytes) || bytes.length < 64 || bytes.length > 4*1024*1024 || sha256(bytes) !== expected) fail(kind+' canonical complete bank identity');
   if (!Buffer.isBuffer(source) || sha256(source) !== input) fail(kind+' actual '+(ferry?'river':'index')+' identity');
   const offset = ferry ? 64 : 12;
@@ -753,7 +753,7 @@ export function standingTransitIdentity(kind, bytes, source) {
 }
 /** Complete canonical boat packet plus the actual shared river/map/crew inputs. */
 export function boatServiceIdentity(bytes,index,river,crew) {
-  const expected='2b849620c2f2ad64bf2d102df5e682885f7045017e49330a5f63584aac9dbd8f';
+  const expected='213c6e9f68e188a19bc83448445135d6597dcd1e12215e5dc1fe4d95f197e2f5';
   if(!Buffer.isBuffer(bytes)||bytes.length<64||bytes.length>4*1024*1024||sha256(bytes)!==expected)fail('boat canonical complete bank identity');
   const size=bytes.readUInt32LE(12),payload=bytes.readUInt32LE(16),count=bytes.readUInt32LE(20);
   if(bytes.subarray(0,8).toString()!=='SOPBOAT1'||bytes.readUInt32LE(8)!==1||size>256*1024||64+size+payload!==bytes.length||sha256(bytes.subarray(64))!==bytes.subarray(32,64).toString('hex'))fail('boat bank dimensions/authentication');
@@ -808,7 +808,7 @@ export function sourcePathAudit(bytes) {
 
 // ---------------------------------------------------------------- PE imports
 
-const SYSTEM_DLLS = new Set(`kernel32 kernelbase ntdll user32 gdi32 gdiplus advapi32 ole32 oleaut32
+const SYSTEM_DLLS = new Set(`kernel32 kernelbase ntdll uiautomationcore user32 gdi32 gdiplus advapi32 ole32 oleaut32
   shell32 shlwapi shcore ws2_32 mswsock bcrypt bcryptprimitives crypt32 secur32 sspicli ncrypt userenv
   winmm imm32 uxtheme dwmapi comctl32 comdlg32 setupapi cfgmgr32 propsys d3d12 d3d11 dxgi d3dcompiler_47
   opengl32 dcomp dwrite d2d1 avrt ksuser mmdevapi hid powrprof version winhttp wininet iphlpapi dnsapi

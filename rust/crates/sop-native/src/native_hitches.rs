@@ -172,6 +172,25 @@ impl Statistics {
         device: u64,
         metrics: Option<&Metrics>,
     ) -> Option<Measure> {
+        // Keep the raw wall interval in the local log, even above the two-second
+        // statistics cutoff. Match the PREVIOUS submission only. A missing
+        // queue callback is unknown, never a zero or an inferred GPU stall.
+        if ready && !paused && dt > 0.100 {
+            let previous = self.local.hitches.previous;
+            let queue_ms = previous.and_then(|parts| parts.submission)
+                .filter(|&(id, _, _)| id == device)
+                .and_then(|(_, epoch, frame)| metrics?.ack(epoch, frame));
+            tracing::warn!(
+                interval_ms = dt * 1000.,
+                previous_work_ms = previous.map(|p| p.work),
+                stream_install_ms = previous.map(|p| p.tiles),
+                draw_present_ms = previous.map(|p| p.drawing),
+                pipeline_built = previous.map(|p| p.built),
+                tiles_joined = previous.map(|p| p.joined),
+                queue_ack_ms = queue_ms,
+                "slow gameplay frame"
+            );
+        }
         let begin = |h: &mut Hitches, active: bool| {
             if active {
                 h.begin(now, dt * 1000., device, metrics);

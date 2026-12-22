@@ -7,6 +7,7 @@ use super::{
 };
 use rapier3d_f64::{
     math::{Pose, Rotation, Vector},
+    parry::bounding_volume::{Aabb, BoundingVolume},
     prelude::*,
 };
 use sop_core::city_identity::CityActorId;
@@ -73,6 +74,11 @@ pub enum Primitive {
     Cylinder { radius:f64, half_height:f64, offset:f64 },
 }
 impl Primitive {
+    fn valid_capsule(radius: f64, half_segment: f64, offset: f64) -> bool {
+        radius.is_finite() && radius > 0. && radius <= 1.
+            && (0. ..=3.).contains(&half_segment)
+            && offset.is_finite() && offset.abs() <= 4.
+    }
     /// The same canonical chassis for owned snapshots and proposed-body queries.
     /// Creating its shape never claims an actor key or a movement authority.
     pub fn car_chassis(car:&sop_core::driving::Car)->Self{
@@ -88,11 +94,56 @@ pub struct Snapshot {
     pub angular_velocity: [f64; 3],
     pub mass: f64,
 }
+/// An upright-axis civilian has yaw only, no angular velocity or scale.
+/// Keep these narrower inputs until a physical proxy is actually needed.
+pub struct PersonQuery {
+    pub id: CityActorId,
+    pub primitive: Primitive,
+    pub position: [f64; 3],
+    pub heading: f64,
+    pub velocity: [f64; 3],
+}
+impl PersonQuery {
+    pub(super) fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            key: Key::Person(self.id),
+            primitive: self.primitive,
+            matrix: glam::DMat4::from_rotation_translation(
+                glam::DQuat::from_rotation_y(self.heading),
+                glam::DVec3::from_array(self.position),
+            ).to_cols_array_2d(),
+            velocity: self.velocity,
+            angular_velocity: [0.; 3],
+            mass: 0.,
+        }
+    }
+    /// Yaw leaves both endpoints of a vertical capsule unchanged. Use the
+    /// same endpoints, skin and velocity expansion as Snapshot::query_aabb.
+    /// A fallen person's box needs the full orientation-dependent path.
+    pub(super) fn capsule_bounds(&self, prediction: f64) -> Result<Option<Aabb>, Error> {
+        let Primitive::Capsule { radius, half_segment, offset } = self.primitive else {
+            return Ok(None);
+        };
+        if !Primitive::valid_capsule(radius, half_segment, offset)
+            || !self.heading.is_finite()
+            || !self.position.into_iter().chain(self.velocity).all(f64::is_finite)
+            || !prediction.is_finite() || prediction < 0.
+        {
+            return Err(Error::Invalid);
+        }
+        let [x, y, z] = self.position;
+        let mut bounds = Aabb::new(
+            Vector::new(x, y + (offset - half_segment), z) - Vector::splat(radius),
+            Vector::new(x, y + (offset + half_segment), z) + Vector::splat(radius),
+        );
+        bounds.loosen(prediction / 2. + super::DT * glam::DVec3::from_array(self.velocity).length());
+        Ok(Some(bounds))
+    }
+}
 impl Snapshot {
     /// Exact rigid primitive extent, without allocating a SharedShape. This is
     /// also the Source civilian query extent before local collider admission.
-    pub(super) fn query_aabb(&self, prediction: f64) -> Result<rapier3d_f64::parry::bounding_volume::Aabb, Error> {
-        use rapier3d_f64::parry::bounding_volume::{Aabb, BoundingVolume};
+    pub(super) fn query_aabb(&self, prediction: f64) -> Result<Aabb, Error> {
         self.validate()?;
         if !prediction.is_finite() || prediction < 0. { return Err(Error::Invalid); }
         let m = glam::DMat4::from_cols_array_2d(&self.matrix);
@@ -168,15 +219,7 @@ impl Snapshot {
                 radius,
                 half_segment,
                 offset,
-            } => {
-                radius.is_finite()
-                    && radius > 0.
-                    && radius <= 1.
-                    && half_segment.is_finite()
-                    && (0. ..=3.).contains(&half_segment)
-                    && offset.is_finite()
-                    && offset.abs() <= 4.
-            }
+            } => Primitive::valid_capsule(radius, half_segment, offset),
             Primitive::Cylinder{radius,half_height,offset}=>
                 matches!(self.key,Key::PlayerAir(_))&&radius==1.3&&half_height==1.5&&offset==1.5,
         };
@@ -666,24 +709,18 @@ impl Proxies {
         let candidates=b.contact_candidates(collider);
         for slot in self.slots[..self.used_end].iter().flatten() {
             if !candidates.may_contain(slot.body.collider){continue;}
-            let Some(pair) = b
-                .world
-                .narrow_phase
-                .contact_pair(collider, slot.body.collider)
-            else {
-                continue;
-            };
-            let first = pair.collider1 == collider;
-            let mut impulse = Vector::ZERO;
-            let mut weighted_point = Vector::ZERO;
-            let mut weighted_velocity = Vector::ZERO;
-            let mut peer_velocity=Vector::ZERO;
-            let mut total = 0.;
-            let mut dominant = 0.;
-            let mut normal = Vector::ZERO;
-            let mut closing: f64 = 0.;
+            let pair = b.world.narrow_phase.contact_pair(collider, slot.body.collider);
+            if pair.is_none() && b.split.is_none() { continue; }
+            let first = pair.is_some_and(|p| p.collider1 == collider);
             let peer = &b.world.bodies[slot.body.body];
-            for manifold in pair.solver_manifolds() {
+            let incoming = if self.flight && slot.source.key == Key::Walker {
+                (Vector::from_array(slot.source.velocity), Vector::from_array(slot.source.angular_velocity))
+            } else { (peer.linvel(), peer.angvel()) };
+            let super::backend::substeps::Totals {
+                mut total, largest: mut dominant, mut closing, point: mut weighted_point,
+                mut impulse, mut normal, incoming: mut weighted_velocity, other_incoming: mut peer_velocity,
+            } = b.early_totals(collider, slot.body.collider, (before_velocity, before_omega), incoming);
+            for manifold in pair.map_or(&[][..], |p| p.solver_manifolds()) {
                 // Cuboid Hatch versus the preflighted primitive peer: no
                 // composite/subshape transforms or soft-surface materials.
                 let n = manifold.data.normal * if first { 1. } else { -1. };
@@ -710,11 +747,7 @@ impl Proxies {
                         .position()
                         .transform_point(local);
                     let hvel = before_velocity + before_omega.cross(dh);
-                    let pvel = if self.flight && slot.source.key==Key::Walker {
-                        // Flight keeps its solved velocity. Closing speed still
-                        // uses the incoming capsule, as for all other people.
-                        Vector::from_array(slot.source.velocity)+Vector::from_array(slot.source.angular_velocity).cross(dp)
-                    } else { peer.linvel() + peer.angvel().cross(dp) };
+                    let pvel = incoming.0 + incoming.1.cross(dp);
                     closing = closing.max((hvel - pvel).dot(n).max(0.));
                     weighted_point += point * lambda;
                     weighted_velocity += hvel * lambda;
@@ -913,7 +946,9 @@ mod tests {
             assert_eq!(primary.available(), 1024);
             input.clear();
             assert!(input.namespace.is_none());
-            assert!(std::mem::size_of::<Inputs>() <= 64);
+            // Match the R2 record invoice. The fixed driver settings live
+            // beside the original handle and counters, never in the actor bank.
+            assert!(std::mem::size_of::<Inputs>() <= 64 + std::mem::size_of::<sop_core::vehicle::DriverTune>());
             eprintln!("Refuse actual mixed primary union: Inputs={} heap={} unchangedActors={} proxies={} records={}",
                 std::mem::size_of::<Inputs>(), Inputs::heap_capacity_bytes(), CAPACITY, PROXY_CAPACITY,
                 super::super::Scene::r2_record_capacity_bytes(super::super::Limits::default()));

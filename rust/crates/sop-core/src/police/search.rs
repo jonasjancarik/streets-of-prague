@@ -256,7 +256,7 @@ impl Network {
                             best = Some((at.at, Some(n), 45.));
                         }
                     }
-                    for link in &at.links {
+                    for link in self.adjacent(at) {
                         self.charge(1)?;
                         let edge = &self.edges[link.edge];
                         if edge.foot() {
@@ -266,11 +266,11 @@ impl Network {
                             return Err(NetworkError::Invalid("retired police search edge"));
                         }
                         let next = d + edge.line().length();
-                        if next > far || costs.get(link.to.as_ref()).is_some_and(|old| next >= *old)
+                        let key = edge.target(link.back);
+                        if next > far || costs.get(key).is_some_and(|old| next >= *old)
                         {
                             continue;
                         }
-                        let key = link.to.as_ref();
                         if !costs.contains_key(key) { scratch.borrow_node(costs.len(), key)?; }
                         costs.insert(key, next);
                         heap.push(next, key, &mut scratch)?;

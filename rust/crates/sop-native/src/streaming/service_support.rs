@@ -16,7 +16,19 @@ fn choose(
     (needed.is_none(), pending.or(needed))
 }
 
-/// Pages that have already passed a playable check in this precredit pass.
+// An active response can keep using streets after the camera leaves
+// the patient. Preserve existing CPU footprints inside the 300 m dispatch
+// radius. This never requests a missing world or a render page.
+pub(super) fn near_patient(bounds: [f64;4], rigs: &[crate::native_medical::Rig]) -> bool {
+    let [x0, y0, x1, y1] = bounds;
+    rigs.iter().any(|r| {
+        let [x, y] = r.patient.point;
+        r.patient.hurt && !r.policy.wrecked &&
+            (x0 - x).max(x - x1).max(0.).hypot((y0 - y).max(y - y1).max(0.)) <= 300.
+    })
+}
+
+/// Tiles that have already passed the service's check in this pass.
 /// Rebuilt from live rig and crew scopes, never from their navigation radius.
 #[derive(Default)]
 pub(crate) struct ServicePages(super::required_gpu::Tiles, bool);
@@ -29,6 +41,29 @@ impl ServicePages {
     pub(crate) fn release_claim(&mut self) { self.1 = true; }
     pub(crate) fn held(&self) -> &[TileId] { if self.1 { &[] } else { self.slice() } }
     pub(crate) fn warm(&self) -> &[TileId] { if self.1 { self.slice() } else { &[] } }
+
+    // The dispatch candidate is offscreen. The engine needs real CPU
+    // terrain and landmark overlays, even where no image has been drawn.
+    pub(crate) fn brigade_scope(&mut self, stream: &Streaming, bounds: [[f64;2];2])
+        -> Result<bool, NetworkError> {
+        let tiles = stream.coverage.indexed_support(bounds, 128)
+            .map_err(|_| NetworkError::Limit("fire source envelope"))?;
+        self.ground_tiles(tiles, |tile| {
+            stream.cache.resident(tile).is_some_and(|r| r.payload.is_some())
+                && stream.landmark_tile_ready(tile)
+        })
+    }
+
+    fn ground_tiles(&mut self, tiles: impl Iterator<Item = TileId>,
+        ready: impl Fn(TileId) -> bool) -> Result<bool, NetworkError> {
+        // Keep the first missing tile in this same bounded CPU set. Sending it
+        // via a player interaction target would require a render upload too.
+        for tile in tiles {
+            self.0.add(tile).map_err(|_| NetworkError::Limit("service ground tile union"))?;
+            if !ready(tile) { return Ok(false); }
+        }
+        Ok(true)
+    }
 
     pub(super) fn retain_paid(
         &self, demand: &mut Vec<sop_world::streaming::Demand>, playable: impl Fn(TileId) -> bool,
@@ -118,6 +153,26 @@ impl Streaming {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn brigade_retries_the_missing_ground_without_requesting_an_image() {
+        let [rig, missing, next] = [TileId(61, 64), TileId(61, 63), TileId(61, 62)];
+        let mut pages = ServicePages::default();
+        assert!(!pages.ground_tiles([rig, missing, next].into_iter(), |t| t == rig).unwrap());
+        assert_eq!(pages.held(), &[rig, missing]);
+        let mut demand = Vec::new();
+        request_pages(&mut demand, &[rig]);
+        for &tile in pages.held() {
+            super::super::ground_interest(&mut demand, tile, 0, true);
+        }
+        assert_eq!(demand.len(), 2);
+        assert!(demand[0].required && demand[0].cpu_required && demand[0].gpu_requested);
+        assert!(demand[1].cpu_required && !demand[1].gpu_requested && !demand[1].required);
+        assert!(pages.ground_tiles([rig, missing, next].into_iter(), |_| true).unwrap());
+        assert_eq!(pages.held(), &[rig, missing, next]);
+        pages.release_claim();
+        assert!(pages.held().is_empty());
+    }
+
     use super::*;
     #[test]
     fn paid_sites_after_precredit_are_optional_and_never_resurrected() {
@@ -158,6 +213,45 @@ mod tests {
         pages.retain_paid(&mut next, |id| cache.playable(id));
         assert!(!next[0].gpu_requested);
         drop(fence);
+    }
+
+    #[test]
+    fn wilsonova_medical_held_prefix_reaches_patient_before_release() {
+        let Some(root) = std::env::var_os("SOP_SURVEY_DATA") else { return };
+        let index = std::fs::read(std::path::PathBuf::from(root).join("index.json")).unwrap();
+        let map = sop_world::MapIndex::decode(&index).unwrap();
+        let coverage = sop_world::streaming::Coverage::new(&map);
+        // mixed100breuse, step 3095. Simulate immediate retirement of every
+        // unclaimed page between retries, including the ambulance's own tile.
+        let scopes = [
+            [[-2399., 2923.], [-2367., 2955.]],
+            [[-2439.84, 2938.], [-2382., 3806.67]],
+        ];
+        let patient = TileId(59, 67);
+        assert_eq!(coverage.at([-2438.84, 3805.67]), Some(patient));
+        for retain in [false, true] {
+            let mut active = Vec::new();
+            let mut reached = false;
+            for _ in 0..16 {
+                let mut pins = ServicePages::default();
+                let mut missing = None;
+                for bounds in scopes {
+                    let tiles = coverage.indexed_support(bounds, 128).unwrap();
+                    let (_, wait) = pins.check(None, tiles, |tile| active.contains(&tile)).unwrap();
+                    if wait.is_some() { missing = wait; break; }
+                }
+                let Some(next) = missing else {
+                    assert!(pins.held().contains(&patient));
+                    reached = true;
+                    break;
+                };
+                let mut demand = Vec::with_capacity(49);
+                if retain { request_pages(&mut demand, pins.held()); }
+                request_pages(&mut demand, &[next]);
+                active = demand.iter().filter(|d| d.required).map(|d| d.tile).collect();
+            }
+            assert_eq!(reached, retain);
+        }
     }
 
     #[test]

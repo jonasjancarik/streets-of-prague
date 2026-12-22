@@ -24,7 +24,7 @@ export async function beginSavedRoad(page,out,record,kind){
  const saved=JSON.parse(await page.evaluate(async raw=>{await __rust.importSource(raw);return __rust.exportSource(1700000000101);},JSON.stringify(derived)));
  const restored=record('saved-'+kind+'-candidate-published',await page.evaluate(()=>__rust.step(1)));
  const o=owner(restored,kind);assert(restored.game.driving&&o.return_reserved&&o.controlled,'saved road body did not receive linear controlled/return ownership');
- assert((restored.saved_road_gpu_ready||restored.saved_van_gpu_ready)&&(restored.saved_road||restored.saved_van)?.catalogue===8,'actual complete near/far bank not ready');
+ assert((restored.saved_road_gpu_ready||restored.saved_van_gpu_ready)&&(restored.saved_road||restored.saved_van)?.catalogue===12,'actual complete near/far bank not ready');
  assert.equal(saved.car.type,kind);assert.equal(saved.car.variant,bus?null:derived.car.variant);assert.equal(saved.car.paint,bus?SOURCE_BUS_PAINT:kind==='taxi'?TAXI_PAINT:derived.car.paint);if(kind==='sedan')assert.equal(saved.car.ram,false);else assert(!Object.hasOwn(saved.car,'ram'));
  if(bus){
   const b=restored.saved_road.bus,r=restored.source_materials.bus;

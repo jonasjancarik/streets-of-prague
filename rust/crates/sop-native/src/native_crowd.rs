@@ -136,14 +136,22 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
         let traffic = self.traffic.ok_or(NetworkError::Invalid(
             "crowd cars queried before traffic snapshot",
         ))?;
-        traffic.frozen_walk_obstacles([x, y], r, &mut |body, circle| {
+        traffic.frozen_walk_obstacles([x, y], r, &mut |body, circle, parked| {
             let [vx, vy] = match body {
                 None => [circle.vx,circle.vy],
                 Some(BodyKey::Foreground) => self
                     .foreground
                     .ok_or(NetworkError::Invalid("crowd retired original snapshot"))?,
                 Some(BodyKey::City(id)) => {
-                    if let Some(v)=self.velocities.and_then(|values|values.get(&id)){[v.vx,v.vy]}else{traffic.parked_velocity(id)?.ok_or(NetworkError::Invalid("missing live crowd car reference"))?}
+                    // A promotion since the snapshot wins. Otherwise the
+                    // parked circle already authenticated its full-ID row.
+                    if let Some(v) = self.velocities.and_then(|values| values.get(&id)) {
+                        [v.vx, v.vy]
+                    } else if let Some(velocity) = parked {
+                        velocity
+                    } else {
+                        traffic.parked_velocity(id)?.ok_or(NetworkError::Invalid("missing live crowd car reference"))?
+                    }
                 }
             };
             visit(crowd::Obstruction {
@@ -208,14 +216,17 @@ pub struct NativeCrowd {
     poses: Vec<Pose>,
     next: Vec<Pose>,
     people: Vec<PersonObstacle>,
+    people_dirty: bool,
     velocities: std::collections::HashMap<CityActorId,Velocity>,
     threats: Vec<Threat>,
     held: Vec<bool>,
-    held_generations: Vec<u32>,
     indices: Vec<u32>,
-    // Simulation swap-removes. The published picture keeps encounter order
-    // and can omit unsupported actors. Never use a simulation row for it.
+    indexed_len: usize,
+    // A complete refresh publishes in simulation order. Retirement preserves
+    // picture order but swap-removes from Core. Missing support can omit rows.
+    // Use the independent index in either of those cases.
     pose_indices: Vec<u32>,
+    picture_in_order: bool,
     fault: Option<NetworkError>,
     steps: u64,
     last_traffic: Option<u64>,
@@ -313,7 +324,7 @@ impl NativeCrowd {
             + ambient * std::mem::size_of::<CityActorId>()
             + 2048 * (std::mem::size_of::<(CityActorId,Velocity)>()+1)+32
             + 1025 * std::mem::size_of::<Threat>()
-            + ids.address_end() * 3 * std::mem::size_of::<u32>();
+            + ids.address_end() * 2 * std::mem::size_of::<u32>();
         #[cfg(feature="rapier-physics")]
         let records=records+1024*std::mem::size_of::<Option<rider_reservation::Request>>();
         let tram_memory = graph.budget().reserve_memory(records)?;
@@ -345,12 +356,14 @@ impl NativeCrowd {
             poses: Vec::with_capacity(capacity),
             next: Vec::with_capacity(capacity),
             people: Vec::with_capacity(capacity),
+            people_dirty: false,
             velocities,
             threats: Vec::with_capacity(1025),
             held: vec![false; capacity],
-            held_generations: vec![0; indices.len()],
             indices,
+            indexed_len: 0,
             pose_indices,
+            picture_in_order: true,
             fault: None,
             steps: 0,
             last_traffic: None,
@@ -458,12 +471,17 @@ impl NativeCrowd {
         self.held[last] = false;
         self.ambient_actors.retain(|p| *p != id);
         for entry in &mut self.shared_people{if entry.is_some_and(|(key,_)|key==id){*entry=None;}}
-        for entry in &mut self.shared_people{if entry.is_some_and(|(key,_)|key==id){*entry=None;}}
+        // Core swap-removes, the published picture preserves encounter order.
+        self.indices[id.slot() as usize] = u32::MAX;
+        if let Some(moved) = self.core.people().get(i) {
+            self.indices[moved.id().slot() as usize] = i as u32;
+        }
+        self.indexed_len = self.indexed_len.min(last);
         self.poses.retain(|p| p.id != id);
         self.index_picture();
         self.next.clear();
-        self.rebuild_people();
-        self.rebuild_indices();
+        self.people_dirty = true;
+        self.sync_indices();
         self.prepared = false;
         true
     }
@@ -478,7 +496,12 @@ impl NativeCrowd {
     pub fn poses(&self) -> &[Pose] {
         &self.poses
     }
-    pub fn pre_traffic(&self) -> &[PersonObstacle] {
+    /// Full-city Traffic gathers kerb-aware obstacles after Cannon. Only a
+    /// consumer that did not gather needs the default road-walker snapshot.
+    pub fn pre_traffic(&mut self) -> &[PersonObstacle] {
+        if self.people_dirty {
+            self.rebuild_people_where(|p| p.state != crowd::State::Walk || p.edge.side() == 0.);
+        }
         &self.people
     }
     /// Individual terrain holds affect the SAME upcoming Traffic snapshot.
@@ -492,17 +515,18 @@ impl NativeCrowd {
         }
         let result = (|| {
             let coverage=self.source_coverage()?;
+            let mut floors = FloorPass::new(ground, coverage.as_deref());
             self.held.fill(false);
             for (i, a) in self.core.people_mut().iter_mut().enumerate() {
-                if let Some(s) = source_support(ground, a.person(), coverage.as_deref())? {
+                if let Some(s) = floors.sample(a.person())? {
                     *a.support_mut() = s
                 } else {
                     self.held[i] = true;
                     if coverage.as_ref().is_some_and(|c|c.at([a.person().x,a.person().y]).is_none()) { a.support_mut().height=None;a.support_mut().level=None; }
                 }
             }
-            self.rebuild_indices();
-            self.rebuild_people();
+            self.sync_indices();
+            self.people_dirty = true;
             self.prepared = true;
             Ok(())
         })();
@@ -534,7 +558,6 @@ impl NativeCrowd {
             + self.threats.capacity() * std::mem::size_of::<Threat>()
             + self.ambient_actors.capacity() * std::mem::size_of::<CityActorId>()
             + self.held.capacity() * std::mem::size_of::<bool>()
-            + self.held_generations.capacity() * std::mem::size_of::<u32>()
             + self.driver_picture_bytes()
             + (self.indices.capacity() + self.pose_indices.capacity()) * std::mem::size_of::<u32>()
     }
@@ -860,28 +883,48 @@ impl NativeCrowd {
                 foreground: host.map_or_else(|| Some([game.car.vx, game.car.vy]), |h| h.original),
             };
             let player = walking_player(game, eye_gait_active);
-            // Freeze terrain holds for both the controller and door clock.
-            // CityIds starts at generation one and retires before overflow.
-            self.held_generations.fill(0);
-            for (p, held) in self.core.people().iter().zip(&self.held) {
-                if *held {
-                    self.held_generations[p.id().slot() as usize] = p.id().generation();
-                }
+            // Both the controller and door clock borrow the same frozen
+            // holds. No admission or retirement can run inside this update.
+            let held = &self.held;
+            let indices = &self.indices;
+            let mut update = |rng: &mut dyn FnMut() -> f64,
+                              ready: &mut dyn FnMut(&crowd::Civilian) -> bool| {
+                self.core.update_with_tours(
+                    graph,
+                    host.and_then(|h|h.turn_pull),
+                    &env,
+                    dt,
+                    &self.threats,
+                    player,
+                    figure_size,
+                    rng,
+                    ready,
+                    seen,
+                    self.tours.as_deref_mut(),
+                )
+            };
+            let mut ready = |p: &crowd::Civilian| !held[indices[p.id().slot() as usize] as usize];
+            if tracing::enabled!(target: "sop_native::people_choices", tracing::Level::TRACE) {
+                // Core calls ready once before each actor. Offsets into the actual
+                // draw stream separate held actors from different branch lengths.
+                let offset = std::cell::Cell::new(0usize);
+                let mut actors = Vec::new();
+                let mut draws = Vec::new();
+                update(&mut || {
+                    let value = random();
+                    draws.push(value.to_bits());
+                    offset.set(draws.len());
+                    value
+                }, &mut |p| {
+                    let admitted = ready(p);
+                    actors.push((p.id().slot(), p.id().generation(), admitted, offset.get()));
+                    admitted
+                })?;
+                tracing::trace!(target: "sop_native::people_choices", step=self.steps,
+                    revision=?self.revision, ?actors, ?draws, "crowd update");
+            } else {
+                update(random, &mut ready)?;
             }
-            let held = &self.held_generations;
-            self.core.update_with_tours(
-                graph,
-                host.and_then(|h|h.turn_pull),
-                &env,
-                dt,
-                &self.threats,
-                player,
-                figure_size,
-                random,
-                &mut |p| held[p.id().slot() as usize] != p.id().generation(),
-                seen,
-                self.tours.as_deref_mut(),
-            )?;
             self.advance_driver_pictures(dt);
             if !defer_pose {
                 self.refresh(ground)?;
@@ -893,7 +936,7 @@ impl NativeCrowd {
             self.last_traffic = Some(sequence);
             Ok(Receipt {
                 updated: true,
-                held: self.held.iter().filter(|v| **v).count(),
+                held: self.held[..self.core.people().len()].iter().filter(|v| **v).count(),
                 work: self.core.last_work(),
             })
         })();
@@ -914,20 +957,39 @@ impl NativeCrowd {
             return Err(NetworkError::Invalid("crowd live velocity"));
         }
         if self.velocities.len()==1024{return Err(NetworkError::Limit("crowd active car memberships"));}
-        if self.velocities.contains_key(&id){return Err(NetworkError::Invalid("duplicate live crowd car owner"));}
-        self.velocities.insert(id,Velocity { vx, vy });
+        let std::collections::hash_map::Entry::Vacant(slot) = self.velocities.entry(id) else {
+            return Err(NetworkError::Invalid("duplicate live crowd car owner"));
+        };
+        slot.insert(Velocity { vx, vy });
         Ok(())
     }
     /// Genuine Core serial, never render slot/City identity used as umbrella seed.
     pub(crate) fn umbrella_serial(&self,id:CityActorId)->Option<u64>{self.contact_person(id).map(|(p,_)|p.serial)}
     pub(crate) fn umbrella_capacity(&self)->usize{self.capacity}
     pub(crate) fn contact_revision(&self,id:CityActorId)->Option<crowd::PoseRevision>{let i=*self.indices.get(id.slot() as usize)? as usize;self.core.people().get(i).filter(|p|p.id()==id).map(|p|p.pose_revision())}
-    pub(crate) fn contact_people(&self) -> impl Iterator<Item = (CityActorId, &Person, bool)> {
+    pub(crate) fn contact_people(&self) -> impl ExactSizeIterator<Item = (CityActorId, &Person, bool)> {
         self.core
             .people()
             .iter()
             .enumerate()
             .map(|(i, a)| (a.id(), a.person(), self.held[i]))
+    }
+    /// Contact effects change motion, never roster membership. Validate the
+    /// live row against the full identity index before the first effect.
+    pub(crate) fn contact_row(&self, row: usize) -> Option<(CityActorId, &Person, bool)> {
+        let actor = self.core.people().get(row)?;
+        let id = actor.id();
+        if *self.indices.get(id.slot() as usize)? as usize != row {
+            return None;
+        }
+        Some((id, actor.person(), self.held[row]))
+    }
+    /// External owners must not claim any generation of an occupied slot.
+    pub(crate) fn owns_contact_slot(&self, slot: u32) -> bool {
+        let people = self.core.people();
+        self.indices.get(slot as usize).and_then(|&i| people.get(i as usize))
+            .is_some_and(|a| a.id().slot() == slot)
+            || people[self.indexed_len..].iter().any(|a| a.id().slot() == slot)
     }
     /// Retry the one pre-solve query without replaying a movement, a
     /// spawn choice or the wider roster. Resolve the generation again.
@@ -940,7 +1002,7 @@ impl NativeCrowd {
         let row = self.indices[id.slot() as usize] as usize;
         *self.core.people_mut()[row].support_mut() = floor;
         self.held[row] = false;
-        self.rebuild_people();
+        self.people_dirty = true;
         Ok(true)
     }
     pub(crate) fn contact_person(&self, id: CityActorId) -> Option<(&Person, bool)> {
@@ -959,17 +1021,26 @@ impl NativeCrowd {
         Ok(())
     }
     fn index_picture(&mut self) {
+        self.picture_in_order = false;
         // Vacant entries need no clearing. Every lookup checks the full
         // generation against the current published slice before use.
         for (row, pose) in self.poses.iter().enumerate() {
             self.pose_indices[pose.id.slot() as usize] = row as u32;
         }
     }
-    fn rebuild_indices(&mut self) {
-        self.indices.fill(u32::MAX);
-        for (i, person) in self.core.people().iter().enumerate() {
+    fn pose_row(&self, id: CityActorId) -> usize {
+        let rows = if self.picture_in_order { &self.indices } else { &self.pose_indices };
+        rows[id.slot() as usize] as usize
+    }
+    fn sync_indices(&mut self) {
+        // Admission appends or repurposes an existing lease in place. Only
+        // retire() can move another row, and it repairs that slot directly.
+        let people = self.core.people();
+        for (i, person) in people.iter().enumerate().skip(self.indexed_len) {
             self.indices[person.id().slot() as usize] = i as u32;
         }
+        self.indexed_len = people.len();
+        debug_assert!(people.iter().enumerate().all(|(i, a)| self.indices[a.id().slot() as usize] as usize == i));
         self.retain_driver_pictures();
     }
     pub(crate) fn leap_contact(
@@ -994,6 +1065,10 @@ impl NativeCrowd {
             return Err(e);
         }
         let result = self.refresh_inner(ground);
+        if result.is_ok() && self.steps%30==0 && tracing::enabled!(target:"sop_native::people_floors",tracing::Level::TRACE) {
+            let poses:Vec<_>=self.poses.iter().map(|p|(p.id.slot(),p.id.generation(),p.x.to_bits(),p.y.to_bits(),p.height.to_bits(),p.level,p.held)).collect();
+            tracing::trace!(target:"sop_native::people_floors",step=self.steps,?poses,"floor snapshot");
+        }
         if let Err(e) = result {
             self.fault = Some(e)
         }
@@ -1001,12 +1076,14 @@ impl NativeCrowd {
     }
     fn refresh_inner(&mut self, ground: &impl Ground) -> Result<(), NetworkError> {
         let coverage=self.source_coverage()?;
+        let mut floors = FloorPass::new(ground, coverage.as_deref());
         self.next.clear();
+        let old_rows = if self.picture_in_order { &self.indices } else { &self.pose_indices };
         for (i, a) in self.core.people_mut().iter_mut().enumerate() {
             let sampled = if self.held[i] {
                 None
             } else {
-                source_support(ground, a.person(), coverage.as_deref())?
+                floors.sample(a.person())?
             };
             if let Some(s) = sampled {
                 *a.support_mut() = s
@@ -1017,7 +1094,7 @@ impl NativeCrowd {
             let p = a.person();
             let pose = if self.held[i] {
                 let id = a.id();
-                let old = self.poses.get(self.pose_indices[id.slot() as usize] as usize)
+                let old = self.poses.get(old_rows[id.slot() as usize] as usize)
                     .filter(|p| p.id == id);
                 if coverage.is_some() && (p.support.height.is_none() || coverage.as_ref().unwrap().at([p.x,p.y]).is_none() || old.is_none_or(|o|o.x!=p.x||o.y!=p.y)) { continue; }
                 let mut pose = *old.ok_or(NetworkError::Invalid("held crowd pose unavailable"))?;
@@ -1056,16 +1133,17 @@ impl NativeCrowd {
             self.next.push(pose);
         }
         std::mem::swap(&mut self.poses, &mut self.next);
-        self.index_picture();
-        self.rebuild_indices();
-        self.rebuild_people();
+        self.sync_indices();
+        self.picture_in_order = self.poses.len() == self.core.people().len();
+        if !self.picture_in_order {
+            self.index_picture();
+        }
+        self.people_dirty = true;
         Ok(())
-    }
-    fn rebuild_people(&mut self) {
-        self.rebuild_people_where(|p| p.state != crowd::State::Walk || p.edge.side() == 0.);
     }
     fn rebuild_people_where(&mut self, include: impl Fn(&Person) -> bool) {
         self.people.clear();
+        self.people_dirty = false;
         for (i, actor) in self.core.people().iter().enumerate() {
             let p = actor.person();
             if self.source_coverage.is_some() && p.support.height.is_none() { continue; }
@@ -1093,6 +1171,9 @@ fn support(ground: &impl Ground, p: &Person) -> Result<Option<Support>, NetworkE
 }
 fn source_support(ground: &impl Ground, p: &Person, coverage:Option<&sop_world::streaming::Coverage>) -> Result<Option<Support>, NetworkError> {
     if !source_support_ready(ground,[p.x,p.y],coverage) {return Ok(None);}
+    track_floor(ground, p, coverage.is_some())
+}
+fn track_floor(ground: &impl Ground, p: &Person, source: bool) -> Result<Option<Support>, NetworkError> {
     let mut support = p.support.clone();
     let raw = p.edge.raw();
     support.edge = Some(EdgeHint {
@@ -1102,12 +1183,52 @@ fn source_support(ground: &impl Ground, p: &Person, coverage:Option<&sop_world::
     });
     support.track(ground, p.x, p.y);
     if support.height.is_none_or(|h| !h.is_finite()) {
-        return if coverage.is_some(){Ok(None)}else{Err(NetworkError::Invalid("native crowd support height"))};
+        return if source {Ok(None)}else{Err(NetworkError::Invalid("native crowd support height"))};
     }
     Ok(Some(support))
 }
 pub(crate) fn support_bounds([x,y]:[f64;2])->[[f64;2];2] {
     [[x - 8., y - 8.], [x + 8., y + 8.]]
+}
+/// Share a positive owner-coverage proof between nearby walkers, only during
+/// this immutable roster traversal. Do not retain pages or reuse actor heights.
+/// A failed large box proves nothing about an individual footprint.
+struct FloorPass<'a, G> {
+    ground: &'a G,
+    coverage: Option<&'a sop_world::streaming::Coverage>,
+    areas: [Option<([i32; 2], bool)>; 64],
+}
+impl<'a, G: Ground> FloorPass<'a, G> {
+    fn new(ground: &'a G, coverage: Option<&'a sop_world::streaming::Coverage>) -> Self {
+        Self { ground, coverage, areas: [None; 64] }
+    }
+    fn area_ready(&mut self, point: [f64; 2]) -> bool {
+        // These are exact binary subdivisions inside the native query range.
+        // A collision replaces the old proof, never aliases its key.
+        if !point.into_iter().all(|v| v.abs() <= 600_000.) {
+            return false;
+        }
+        const WIDTH: f64 = 128.;
+        let key = point.map(|v| (v / WIDTH).floor() as i32);
+        let slot = (key[0] as usize & 7) + 8 * (key[1] as usize & 7);
+        if let Some((old, ready)) = self.areas[slot] && old == key {
+            return ready;
+        }
+        let lo = key.map(|v| f64::from(v) * WIDTH);
+        let hi = lo.map(|v| v + WIDTH);
+        let ready = self.ground.ready_region([support_bounds(lo)[0], support_bounds(hi)[1]]);
+        self.areas[slot] = Some((key, ready));
+        ready
+    }
+    fn sample(&mut self, p: &Person) -> Result<Option<Support>, NetworkError> {
+        if let Some(coverage) = self.coverage && self.area_ready([p.x, p.y]) {
+            if coverage.at([p.x, p.y]).is_none() {
+                return Ok(None);
+            }
+            return track_floor(self.ground, p, true);
+        }
+        source_support(self.ground, p, self.coverage)
+    }
 }
 fn source_support_ready(ground:&impl Ground,point:[f64;2],coverage:Option<&sop_world::streaming::Coverage>)->bool {
     if coverage.is_some_and(|c|c.at(point).is_none()) { return false; }
@@ -1145,6 +1266,20 @@ mod road_tests {
     use super::*;
     #[test]
     fn passenger_motion_keeps_identity_after_an_earlier_walker_retires() {
+        let check_contacts = |c: &NativeCrowd| {
+            // Compare the row path to the previous copied-ID pass even when
+            // encounter order and presentation order no longer match.
+            let ids: Vec<_> = c.contact_people().map(|(id, _, _)| id).collect();
+            for (row, &id) in ids.iter().enumerate() {
+                let (expected, held) = c.contact_person(id).unwrap();
+                let (live, actual, current_hold) = c.contact_row(row).unwrap();
+                assert_eq!((live, current_hold), (id, held));
+                assert!(std::ptr::eq(expected, actual));
+                assert!(c.owns_contact_slot(id.slot()));
+            }
+            assert!(c.contact_row(ids.len()).is_none());
+            assert!(!c.owns_contact_slot(u32::MAX));
+        };
         struct Floor;
         impl Ground for Floor {
             fn height(&self, _: f64, _: f64) -> f64 { 0. }
@@ -1168,7 +1303,14 @@ mod road_tests {
         let id = c.spawn_mission(&token, &graph, &Floor, point, Wardrobe::default(),
             &mut || 0.7, &mut |_| true, 100_000).unwrap().unwrap();
         let other = c.poses()[1];
-        assert!(c.retire(c.poses()[0].id));
+        let old = c.poses()[0].id;
+        assert!(c.picture_in_order);
+        check_contacts(&c);
+        assert!(c.retire(old));
+        check_contacts(&c);
+        assert!(!c.owns_contact_slot(old.slot()));
+        assert!(!c.picture_in_order);
+        assert!(c.contact_person(old).is_none());
         assert_eq!(c.core.people()[0].id(), id);
         assert_eq!(c.poses()[0].id, other.id);
         c.approach_mission(&token, [140., 1.]).unwrap();
@@ -1178,10 +1320,18 @@ mod road_tests {
         c.depart_mission(&token, [1., -1.]).unwrap();
         assert_eq!(c.mission_person(&token).unwrap().unwrap().time, 2.5);
         c.refresh(&Floor).unwrap();
+        assert!(c.picture_in_order);
         assert_eq!(c.poses()[0].id, id);
         c.retire_mission(&token).unwrap();
         assert_eq!(c.poses().len(), 1);
         assert_eq!(c.poses()[0].id, other.id);
+        assert!(c.prepare_first(&graph, &Floor, point, Wardrobe::default(), &mut || 0.4).unwrap());
+        let replacement = c.admit(&Floor, &mut |_| true).unwrap().unwrap();
+        assert!(c.contact_person(old).is_none());
+        assert!(c.contact_person(id).is_none());
+        assert!(!c.contact_person(replacement).unwrap().1);
+        check_contacts(&c);
+        assert_eq!(c.poses()[c.pose_row(replacement)].id, replacement);
     }
     #[test]
     fn hidden_eye_passengers_do_not_claim_shoulder_room() {
@@ -1250,6 +1400,45 @@ mod road_tests {
         assert!(!source_support_ready(&missing,[-362.,-430.],Some(&coverage)),"indexed missing perimeter must hold");
         let missing=Availability{coverage:&coverage,missing:Some(TileId(0,0))};
         assert!(!source_support_ready(&missing,edge,Some(&coverage)),"indexed missing centre must hold");
+    }
+    #[test]
+    #[cfg(feature="rapier-physics")]
+    fn crowd_parked_velocity_follows_promotion_then_frozen_retirement() {
+        use crate::native_traffic::parked_queries::Builder;
+        use sop_world::{MapIndex, streaming::{Budget, Cache}};
+        use std::{collections::HashMap, sync::Arc};
+        let graph = sop_core::network::DriveGraph::default();
+        let ids = CityIds::new_with_parked_pool(graph.budget(), 1024, 1, 1).unwrap();
+        let pool = ids.parked_pool().unwrap();
+        let lease = pool.allocate().unwrap();
+        let id = lease.id();
+        let map = Arc::new(MapIndex::decode(br#"{"format":2,"area":"contacts","built":"primitive","size":[250,250],"origin":[0,0],"tile":250,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap());
+        let cache = Cache::<()>::new(Budget { tiles: 1, jobs: 1, cpu_bytes: 4 * 1024 * 1024, gpu_bytes: 1 }).unwrap();
+        let mut car = Car::new(0., 0., 0.);
+        car.vx = 0.1;
+        car.vy = -0.2;
+        let count = Builder::circle_count(&car).unwrap();
+        let mut support = Support::default();
+        support.height = Some(8.);
+        let mut builder = Builder::reserve(&cache, 1, count).unwrap();
+        builder.push_stopped_at(0, id, &car, &support).unwrap();
+        let bank = builder.finish(&map, 1, &pool).unwrap();
+        let mut traffic = NativeTraffic::new(&graph, ids, Default::default()).unwrap();
+        traffic.install_parked_sources(&cache, &map, 1, std::iter::once(bank.clone())).unwrap();
+        let live = HashMap::from([(id, Velocity { vx: 4., vy: 2. })]);
+        let sample = |traffic: &NativeTraffic, promoted: bool| {
+            let env = NativeEnvironment { ground: &Field(Some(false)), traffic: Some(traffic),
+                velocities: promoted.then_some(&live), foreground: None };
+            let mut rows = Vec::new();
+            env.obstacles(0., 0., 5., &mut |o| rows.push((o.height, [o.vx, o.vy]))).unwrap();
+            rows
+        };
+        let scalar = traffic.parked_velocity(id).unwrap().unwrap();
+        assert_eq!(sample(&traffic, false), vec![(Some(8.), scalar); count]);
+        bank.invalidate(id).unwrap();
+        assert_eq!(sample(&traffic, true), vec![(Some(8.), [4., 2.]); count]);
+        traffic.install_parked_sources(&cache, &map, 1, std::iter::once(bank)).unwrap();
+        assert!(sample(&traffic, true).is_empty());
     }
     #[test]
     #[cfg(feature="rapier-physics")]

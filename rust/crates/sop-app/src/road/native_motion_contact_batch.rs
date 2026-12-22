@@ -99,7 +99,17 @@ fn rejected_stamp_invalid_prefix_and_pending_fall_cannot_replace_sealed_batch(){
     assert_eq!(motion.queue_car_contacts_iter(3,9,[Some(good),Some(good)].into_iter()),Err(Error::Invalid));
     assert!(motion.external_scratch.is_empty()&&motion.last_external.is_none());
     motion.queue_car_contacts_iter(3,9,std::iter::empty()).unwrap();
+    let base = motion.external_falls.as_ptr();
+    motion.queue_external_falls(3, 9, std::iter::empty()).unwrap();
+    assert!(motion.external_falls.is_empty());
+    assert_eq!(motion.queue_external_falls(3, 9, [(id, [1., 2.]); 2].into_iter()), Err(Error::Limit));
+    assert!(!motion.has_external_contacts());
+    assert_eq!(motion.queue_external_falls(3, 9, [(id, [f64::NAN, 1.])].into_iter()), Err(Error::Limit));
+    assert!(motion.external_falls.is_empty());
     motion.queue_external_falls(3,9,std::iter::once((id,[1.,2.]))).unwrap();
+    assert_eq!(motion.external_falls.len(), 1);
+    assert_eq!(motion.external_falls.as_ptr(), base);
+    assert_eq!(motion.queue_external_falls(3, 9, std::iter::empty()), Err(Error::Sequence));
     assert_eq!(motion.queue_car_contacts_iter(3,10,std::iter::empty()),Err(Error::Sequence));
     assert_eq!(motion.last_external,Some((3,9)));assert_eq!(motion.external_falls[0],Some((id,[1.,2.])));
     drop(lease);motion.retire_external_body(Key::City(id));assert!(!motion.has_external_contacts());

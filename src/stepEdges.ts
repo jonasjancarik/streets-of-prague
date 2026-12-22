@@ -1,3 +1,4 @@
+import { throughStairOpening, type StairPortal } from './map/stairPortal.ts';
 // The tops of the steps in the ground (quay walls, retaining walls: terrain.ts): where
 // a step is high enough to fall off, its edge stops cars and people like a wall, and
 // has a parapet along it. Open where a street, a path or stairs really crosses the
@@ -10,6 +11,7 @@ import type { Portal } from './terrain-banks.ts';
 import type { Terrace } from './terrain.ts';
 
 export const EDGE_DROP = 0.8; // m: a lower step is one you drive or walk down
+export const BOUNDARY_PROBE = .001; // m to each side of a surveyed outline
 const PIECE = 1; // m: an edge is judged piece by piece
 const PARAPET_WATER = 2.5; // m above the water: a lower quay has no parapet (the water stops you)
 const SQUARE = 0.35; // sine of the angle to the edge: a way running along it doesn't cross it
@@ -47,11 +49,11 @@ export function stepSides(steps: Terrace[] | null | undefined, mapWater: Polygon
   // supply the wall. Where the polygons overlap, the second edge
   // is hidden inside the first terrace and sees no change of side.
   const boundary = (own: number, x: number, y: number, nx: number, ny: number) => {
-    const left = at(x + nx * .001, y + ny * .001), right = at(x - nx * .001, y - ny * .001);
+    const left = at(x + nx * BOUNDARY_PROBE, y + ny * BOUNDARY_PROBE), right = at(x - nx * BOUNDARY_PROBE, y - ny * BOUNDARY_PROBE);
     if (left === right) return;
     if ((left === own || right === own) && Math.max(left, right) !== own) {
       const other = terraces.findIndex(t => t.label === Math.max(left, right));
-      const d = left === own ? .001 : -.001;
+      const d = left === own ? BOUNDARY_PROBE : -BOUNDARY_PROBE;
       if (other < 0 || !on[other](x + nx * d, y + ny * d)) return;
     }
     return { left, right };
@@ -90,7 +92,7 @@ export function shortenInto(pts: Point2[], ends: Point2[], cut: number): Point2[
 // `box`: the tile, whose border the clipped outlines run along; `ways`: what may cross;
 // `crossed`: told of each crossing and the way's direction there (for the checks).
 export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygons, height: HeightAt, [x0, y0, x1, y1]: Bounds, ways: Crosser[],
-  crossed: ((way: Crosser, x: number, y: number, drop: number, dx: number, dy: number) => void) | null = null): StepEdge[] {
+  crossed: ((way: Crosser, x: number, y: number, drop: number, dx: number, dy: number) => void) | null = null, stairs?: StairPortal[]): StepEdge[] {
   const sides = stepSides(steps, mapWater);
   if (!sides) return [];
   const cut = (a: Point2, b: Point2) => ([[0, x0], [0, x1], [1, y0], [1, y1]] as [0 | 1, number][]).some(([k, v]) => Math.abs(a[k] - v) < 0.05 && Math.abs(b[k] - v) < 0.05);
@@ -139,6 +141,11 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
             if (transverse && across < l.half+.5 && (along >= 0 || l.approach)) open = true;
             if (!transverse || along >= 0 || l.approach) railing = true;
           }
+          // A staggered wall can drop from the garden to the foot of a
+          // stair in one segment. Its parapet would hang across the door.
+          // Keep the guard and collision on the high, level wall above.
+          if (!wet && stairs?.some(s => throughStairOpening(s, ...p, Math.max(pl, pr)) ||
+            throughStairOpening(s, ...r, Math.max(rl, rr)))) continue;
           if (open) continue;
           found.push({ a: p, b: r, nx: nx * up, ny: ny * up, ha: Math.max(pl, pr), hb: Math.max(rl, rr), drop: Math.abs(drop), wet, parapet: !wet || Math.abs(drop) >= PARAPET_WATER, ...(railing ? {railing} : {}), first: false, last: false });
         }

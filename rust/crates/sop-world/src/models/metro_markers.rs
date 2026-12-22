@@ -11,6 +11,10 @@ mod descriptor {
 mod rail_descriptor {
     include!("rail_markers_descriptor.rs");
 }
+mod december_rail {
+    include!("rail_dec19_descriptor.rs");
+    pub const CACHE: &[u8] = include_bytes!("../../../../assets/rail-markers-dec19.bin");
+}
 const RAIL_CACHE: &[u8] = include_bytes!("../../../../assets/rail-markers-v1.bin");
 const CACHE: &[u8] = include_bytes!("../../../../assets/metro-markers-v1.bin");
 pub const GENERIC_PRINTS: usize = 6;
@@ -193,7 +197,9 @@ fn picture(
 impl PreparedMetroMarkers {
     pub fn canonical(catalogue: &Catalogue) -> Result<Self> {
         let (cache, cache_digest, print_digest, generics, icon_count) =
-            if catalogue.print_hash() == rail_descriptor::PRINT_SHA256 {
+            if catalogue.print_hash() == december_rail::PRINT_SHA256 {
+                (december_rail::CACHE, december_rail::CACHE_SHA256, december_rail::PRINT_SHA256, 18, 4)
+            } else if catalogue.print_hash() == rail_descriptor::PRINT_SHA256 {
                 (RAIL_CACHE, rail_descriptor::CACHE_SHA256, rail_descriptor::PRINT_SHA256, 18, 4)
             } else {
                 (CACHE, descriptor::CACHE_SHA256, descriptor::PRINT_SHA256, GENERIC_PRINTS, 3)

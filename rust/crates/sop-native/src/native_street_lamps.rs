@@ -12,6 +12,8 @@ use std::{
     mem::size_of,
     sync::{Arc, Weak},
 };
+#[path = "native_street_lamps/facing.rs"]
+mod facing;
 #[cfg(feature="rapier-physics")]
 #[path="native_street_lamps/posts.rs"]
 mod posts;
@@ -123,7 +125,16 @@ pub trait Environment {
         anyhow::bail!("lamp support survey unavailable")
     }
     fn wall_mount(&self,_p:[f64;2])->Option<[f64;4]> { None }
-    fn facing(&self, p: [f64; 2], work: &mut u64) -> Result<Option<f64>>;
+    /// Only the live navigation owner can batch the exact road queries.
+    fn facing_roads(&self) -> Option<&sop_core::network::DriveGraph> {
+        None
+    }
+    fn facing(&self, p: [f64; 2], work: &mut u64) -> Result<Option<f64>> {
+        match self.facing_roads() {
+            Some(graph) => facing::single(graph, p, work),
+            None => Ok(None),
+        }
+    }
 }
 #[derive(Clone, Copy, Default, serde::Serialize)]
 pub struct Status {
@@ -184,7 +195,10 @@ fn reserve<T>(n: usize) -> Result<Vec<T>> {
     Ok(v)
 }
 pub fn charge(work: &mut u64) -> Result<()> {
-    *work = work.checked_add(1).context("lamp work overflow")?;
+    charge_many(work, 1)
+}
+fn charge_many(work: &mut u64, count: u64) -> Result<()> {
+    *work = work.checked_add(count).context("lamp work overflow")?;
     ensure!(*work <= MAX_WORK, "lamp gather work limit");
     Ok(())
 }
@@ -721,7 +735,8 @@ impl State {
             let mut pending = 0;
             let mut close = 0;
             let mut replacements = 0;
-            for row in &self.near {
+            let mut facings = env.facing_roads().map(|g| facing::Batch::new(g, &self.near));
+            for (ordinal, row) in self.near.iter().enumerate() {
                 charge(&mut work)?;
                 let mount = if row.kind==1 {env.wall_mount(row.point)} else {None};
                 let row = &Row {point:mount.map_or(row.point,|[x,y,_,_]|[x,y]),..*row};
@@ -828,9 +843,10 @@ impl State {
                     replacements += 1;
                     continue;
                 }
-                let known = match mount {
-                    Some([_,_,_,angle]) => Some(angle),
-                    None => env.facing(row.point,&mut work)?,
+                let known = match (mount, &mut facings) {
+                    (Some([_, _, _, angle]), _) => Some(angle),
+                    (None, Some(batch)) => batch.angle(ordinal, &mut work)?,
+                    (None, None) => env.facing(row.point, &mut work)?,
                 };
                 let scale = if k.pole && deck.is_none() && reach==0 && k.head>=3. && k.raise==0. {
                     match env.deck(row.point) {

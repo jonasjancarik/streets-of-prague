@@ -61,6 +61,18 @@ pub struct Body {
     fitted: bool,
 }
 impl Body {
+    /// Keep ownership, support, activation and braking on the real vehicle.
+    /// Translate the accepted lamp mounts with its displayed planar pose.
+    pub(crate) fn at_picture(mut self, picture: Transform) -> Self {
+        let [x, y, _] = picture.origin;
+        let [fx, fy, _] = picture.axes[0];
+        if [x, y, fx, fy].into_iter().all(f64::is_finite) && fx * fx + fy * fy > 1e-10 {
+            self.point = [x, y];
+            self.heading = fy.atan2(fx);
+        }
+        self
+    }
+
     fn mount(&self)->Option<Mount>{self.has_mount.then(||Mount{forward:self.mount[0],across:self.mount[1],height:self.mount[2],glow:self.mount[3],street_reach:self.has_reach.then_some(self.mount[4])})}
     /// Actual caller-owned Car/support/model packet only. Source lights use its
     /// planar x/y/h and real ground, not a guessed 3D spotlight on a solver proxy.
@@ -761,6 +773,24 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn sampled_lamp_mount_keeps_ground_identity_and_braking() {
+        let mut car = Car::new(10., 20., 0.);
+        car.braking = true;
+        let original = body(&car, None, Mode::Driven, false);
+        let pose = Transform {
+            origin: [10.125, 19.75, 12.5],
+            axes: [[0.,1.,0.],[-1.,0.,0.],[0.,0.,1.]],
+        };
+        let shown = original.at_picture(pose);
+        assert_eq!(shown.point, [10.125, 19.75]);
+        assert_eq!(shown.heading, std::f64::consts::FRAC_PI_2);
+        assert_eq!((shown.key, shown.ground, shown.below, shown.braking), (Key::Original, 12., 5., true));
+        assert_eq!([car.x, car.y], original.point);
+        let upright = Transform { axes: [[0.,0.,1.],[0.,1.,0.],[-1.,0.,0.]], ..pose };
+        assert_eq!(original.at_picture(upright).point, original.point);
+    }
+
     #[test]
     fn production_bus_pages_supply_their_own_beam_and_glow_mounts() {
         use sop_core::vehicle::{self, FourWheelClass::*};

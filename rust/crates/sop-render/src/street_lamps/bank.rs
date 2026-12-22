@@ -811,6 +811,7 @@ impl Renderer {
             first += n;
         }
         let mut bytes = 0;
+        let mut calls = 0;
         for (buffer, data) in [
             (&s.models, bytemuck::cast_slice(models)),
             (&s.pools, bytemuck::cast_slice(pools)),
@@ -820,6 +821,7 @@ impl Renderer {
             if !data.is_empty() && (geometry_changed || std::ptr::eq(buffer, &s.pools)) {
                 self.queue.write_buffer(buffer, 0, data);
                 bytes += data.len() as u64;
+                calls += 1;
             }
         }
         s.banners.update(&self.queue,banners,gather);
@@ -848,6 +850,7 @@ impl Renderer {
             prop_pools: 0,
             tram_glows: 0,
         };
+        self.record_upload(bytes, calls);
         Ok(())
     }
     /// Read-only admission for the late tail. A recreated bank has no base
@@ -916,6 +919,8 @@ impl Renderer {
         s.status.vehicle_glows = glows.len();
         s.status.uploads += (pools.len() * 48 + glows.len() * 32) as u64;
         s.vehicle_frame = s.status.frame;
+        self.record_upload((pools.len() * 48 + glows.len() * 32) as u64,
+            u64::from(!pools.is_empty()) + u64::from(!glows.is_empty()));
         Ok(())
     }
     /// Source tram tail of the same accepted frame, strictly after CoreCar pools.
@@ -935,7 +940,10 @@ impl Renderer {
         if !glows.is_empty(){self.queue.write_buffer(&s.glows,(s.status.glows*32)as u64,bytemuck::cast_slice(glows));}
         s.status.add_pools(PoolFamily::Trams,pools.len());s.status.glows+=glows.len();s.status.high+=pools.iter().filter(|p|p.at[3]>=2.).count();
         s.status.tram_glows=glows.len();s.status.uploads+=(pools.len()*48+glows.len()*32)as u64;
-        s.tram_frame=s.status.frame;Ok(())
+        s.tram_frame=s.status.frame;
+        self.record_upload((pools.len() * 48 + glows.len() * 32) as u64,
+            u64::from(!pools.is_empty()) + u64::from(!glows.is_empty()));
+        Ok(())
     }
     /// Backlit posters, columns and shelter prints of the furniture frame drawn last.
     /// They stand still, so a frame's delay does not show. They take the room that is left.
@@ -965,7 +973,9 @@ impl Renderer {
         let Some(spot)=spot else{return Ok(());};
         ensure!(spot.origin.into_iter().chain(spot.target).all(f64::is_finite)&&s.status.pools<MAX_POOLS,"actual police searchlight bounds/capacity");
         let pool=police_searchlight_pool(spot)?;
-        let s=self.street_lamps.as_mut().unwrap();self.queue.write_buffer(&s.pools,(s.status.pools*48)as u64,bytemuck::bytes_of(&pool));s.status.add_pools(PoolFamily::Police,1);s.status.uploads+=48;Ok(())
+        let s=self.street_lamps.as_mut().unwrap();self.queue.write_buffer(&s.pools,(s.status.pools*48)as u64,bytemuck::bytes_of(&pool));s.status.add_pools(PoolFamily::Police,1);s.status.uploads+=48;
+        self.record_upload(48, 1);
+        Ok(())
     }
     pub fn original_hatch_light_mount(
         &self,

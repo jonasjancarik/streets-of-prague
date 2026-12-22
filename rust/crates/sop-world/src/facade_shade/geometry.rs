@@ -536,6 +536,37 @@ fn split(
     }
     Ok((yes, no))
 }
+// A triangle clip and a height comparison can add four corners before
+// the next queue boundary. Keep room by splitting the convex fan along
+// an existing diagonal. Reuse its exact coordinates and interpolation
+// weights, retaining the winner and the order of the original triangles.
+fn push_fragment(out: &mut Vec<Cell>, c: Cell, meter: &mut Meter<'_>) -> Result<()> {
+    if c.len <= MAX_POINTS - 4 {
+        return push(out, c);
+    }
+    meter.tick(4 * c.len as u64)?;
+    if c.area().abs() <= AREA_EPS {
+        return Ok(());
+    }
+    let mid = c.len / 2;
+    let mut left = c;
+    left.len = mid + 1;
+    let mut right = Cell::empty(c.winner);
+    right.points[0] = c.points[0];
+    right.len = 1 + c.len - mid;
+    right.points[1..right.len].copy_from_slice(&c.points[mid..c.len]);
+    // Never discard a small fan that was part of an admitted polygon.
+    if left.area().abs() <= AREA_EPS || right.area().abs() <= AREA_EPS {
+        return push(out, c);
+    }
+    if out.len() > MAX_CELLS - 2 {
+        return Err(capacity_limit("overlay cells"));
+    }
+    out.push(left);
+    out.push(right);
+    Ok(())
+}
+
 fn push(out: &mut Vec<Cell>, c: Cell) -> Result<()> {
     if c.len < 3 || c.area().abs() <= AREA_EPS {
         return Ok(());
@@ -600,20 +631,20 @@ fn raster_finite_coverage(
         next.clear();
         for &cell in current.iter() {
             meter.tick(1)?;
-            if cell.winner.is_some() { push(next, cell)?; continue; }
+            if cell.winner.is_some() { push_fragment(next, cell, meter)?; continue; }
             let checkpoint=next.len();
             let mut inside = cell;
             for i in 0..3 {
                 if inside.len < 3 { break; }
                 let (yes,no) = split(inside, t.points[i], t.points[(i+1)%3], sign, meter)?;
-                push(next,no)?; inside=yes;
+                push_fragment(next, no, meter)?; inside=yes;
             }
             if inside.len < 3 {
                 meter.tick((next.len()-checkpoint) as u64)?;
                 next.truncate(checkpoint);
-                push(next,cell)?;
+                push_fragment(next, cell, meter)?;
             } else {
-                inside.winner=Some(ci); push(next,inside)?;
+                inside.winner=Some(ci); push_fragment(next, inside, meter)?;
             }
         }
         std::mem::swap(current,next);
@@ -989,7 +1020,7 @@ fn overlay_footprint(
                 }
             }
             if unchanged {
-                push(next, cell)?;
+                push_fragment(next, cell, meter)?;
                 continue;
             }
             clipped = Some(overlap);
@@ -999,7 +1030,7 @@ fn overlay_footprint(
         // source footprint again. Publish them in the original split order.
         let mut inside = if let Some(overlap) = clipped {
             for &no in &outside[..outside_count] {
-                push(next, no)?;
+                push_fragment(next, no, meter)?;
             }
             overlap
         } else {
@@ -1010,14 +1041,14 @@ fn overlay_footprint(
                     break;
                 }
                 let (yes, no) = split(inside, footprint[i], footprint[(i + 1) % 3], sign, meter)?;
-                push(next, no)?;
+                push_fragment(next, no, meter)?;
                 inside = yes;
             }
             // Extended lines of a disjoint receiver do not cut a footprint.
             if covered_only && cell.winner.is_none() && inside.len < 3 {
                 meter.tick((next.len()-checkpoint) as u64)?;
                 next.truncate(checkpoint);
-                push(next,cell)?;
+                push_fragment(next, cell, meter)?;
                 continue;
             }
             inside
@@ -1081,8 +1112,8 @@ fn overlay_footprint(
                         below.push(r)?;
                     }
                 }
-                push(next, above)?;
-                push(next, below)?;
+                push_fragment(next, above, meter)?;
+                push_fragment(next, below, meter)?;
                 crossings += 1;
                 continue;
             }
@@ -1092,7 +1123,7 @@ fn overlay_footprint(
         } else {
             inside.winner = Some(ci)
         }
-        push(next, inside)?;
+        push_fragment(next, inside, meter)?;
     }
     std::mem::swap(current, next);
     #[cfg(test)]
@@ -2407,6 +2438,26 @@ pub(super) fn retention_fixture(vertices: Vec<Vertex>, indices: Vec<u32>) -> Pre
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn large_convex_fragments_preserve_fan_and_charge_capacity() {
+        let mut meter = Meter { limits: Limits::default(), work: 0, bytes: 0, cancelled: &|| false };
+        let mut c = Cell::empty(Some(7));
+        for i in 0..MAX_POINTS {
+            let t = i as f64 * std::f64::consts::TAU / MAX_POINTS as f64;
+            c.push([t.cos(), t.sin(), 0.5 + 0.1 * t.cos()]).unwrap();
+        }
+        let mut out = Vec::with_capacity(MAX_CELLS);
+        push_fragment(&mut out, c, &mut meter).unwrap();
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|v| v.winner == c.winner && v.len <= MAX_POINTS - 4));
+        let fan = |v: &Cell| (1..v.len-1).map(|i|
+            [v.points[0], v.points[i], v.points[i+1]]).collect::<Vec<_>>();
+        assert_eq!(out.iter().flat_map(fan).collect::<Vec<_>>(), fan(&c));
+        assert!(meter.work > 0);
+        out.resize(MAX_CELLS - 1, Cell::empty(None));
+        assert!(push_fragment(&mut out, c, &mut meter).is_err());
+        assert_eq!(out.len(), MAX_CELLS - 1);
+    }
     fn compact_fixture(vertices: Vec<Vertex>, indices: Vec<u32>) -> Prepared {
         Prepared {
             vertices,

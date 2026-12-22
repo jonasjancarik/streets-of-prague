@@ -33,8 +33,16 @@ fn ready<F: Future>(f: F) -> F::Output {
 }
 #[test]
 fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
+    ujezd_lamp150(false);
+}
+#[test]
+fn rapier_substeps_lamp_midpoint_detaches_once_on_the_same_body() {
+    ujezd_lamp150(true);
+}
+fn ujezd_lamp150(midpoint: bool) {
     let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        Files(std::env::var_os("SOP_TEST_UJEZD_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let mut cache = Cache::new(Budget {
@@ -286,6 +294,12 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
     let p = [row.point[0], row.point[1], ground];
     let mut car = sop_core::driving::Car::new(p[0] + 3., p[1], std::f64::consts::PI);
     car.vx = -14.;
+    if midpoint {
+        // The bumper starts outside the standing witness margin, but reaches
+        // the real post during solve one, before the next 60 Hz city tick.
+        let gap = -car.vx * super::super::DT * 0.25;
+        car.x = p[0] + car.dimensions().length * 0.5 + crate::native_lamp_post_source::RADIUS + gap;
+    }
     let mut support = sop_core::support::Support::default();
     let inputs = actors::Inputs::default();
     let mut fixing = None;
@@ -296,6 +310,11 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
             .render_matrix_f64()
             .to_cols_array_2d();
         scene.prepare_r2(1, &car, m, &inputs).unwrap();
+        if midpoint {
+            scene.backend.split = Some(super::super::backend::substeps::Split::new());
+            assert!(standing_contact(&scene.backend, scene.r2_body().unwrap(), &scene.props[0])
+                .unwrap().is_none(), "must not already qualify before the first half");
+        }
         scene
             .run_r2(
                 1,
@@ -317,6 +336,14 @@ fn actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement() {
         }
         scene.take_r2_prop_impacts(1).unwrap();
         scene.acknowledge_r2(1).unwrap();
+        if midpoint {
+            assert_eq!(scene.steps(), 1);
+            assert!(scene.r2_midpoint(1, 1, None).unwrap()[3][0] < m[3][0]);
+            assert!(fixing.is_some(), "the second solve must not arrest the car on a missed fixing");
+            assert!(scene.props[0].pending_fixing.is_none());
+            assert_eq!(scene.props[0].heard_step, Some(1));
+            assert!(scene.r2.as_ref().unwrap().loose.release_order().eq([0]));
+        }
         if fixing.is_some() {
             break;
         }

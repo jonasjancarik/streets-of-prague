@@ -114,7 +114,7 @@ impl NativeCrowd {
             foreground: None,
         };
         let mut needed: Option<[[f64; 2]; 2]> = None;
-        let result = self.tours.as_mut().unwrap().update(
+        let mut run = |tours: &mut Tours, needed: &mut Option<[[f64; 2]; 2]>| tours.update(
             &mut self.core,
             graph,
             &env,
@@ -137,7 +137,7 @@ impl NativeCrowd {
                 if floor.is_none() {
                     let margin = 8.;
                     let bounds = [[p.x - margin, p.y - margin], [p.x + margin, p.y + margin]];
-                    needed = Some(match needed {
+                    *needed = Some(match *needed {
                         None => bounds,
                         Some(old) => [
                             [old[0][0].min(bounds[0][0]), old[0][1].min(bounds[0][1])],
@@ -148,6 +148,12 @@ impl NativeCrowd {
                 Ok(floor)
             },
         );
+        let tours = self.tours.as_mut().unwrap();
+        let mut result = run(tours, &mut needed);
+        if matches!(result, Ok(Progress::Support)) && tours.skip_unavailable_start() {
+            needed = None;
+            result = run(tours, &mut needed);
+        }
         if !snapshot.current(map, cache, joined)? {
             return Err(NetworkError::Invalid(
                 "Source Tours geometry changed during pure preparation",

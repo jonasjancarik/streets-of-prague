@@ -67,7 +67,7 @@ impl Post {
         let source = if (key as usize) < bank.bus_count() {
             bank.catalog
         } else {
-            crate::models::stop_bank::TRAM_CATALOG
+            crate::models::stop_bank::tram_catalog(bank.catalog)
         };
         let identity = Key {
             ticket,

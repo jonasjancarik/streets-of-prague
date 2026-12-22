@@ -47,7 +47,7 @@ impl Bank {
 }
 /// What this frame draws: a run of poses for every model and level of detail.
 pub(super) struct Visible {
-    first: u32,
+    pub(super) first: u32,
     counts: [[u32; 3]; MESHES.len()],
     sorted: Vec<(u8, [f32; 16])>,
     /// What the lit units throw on the pavement, the walls and whoever passes.
@@ -80,7 +80,7 @@ fn spill(model: usize) -> Option<([f32; 3], [f32; 3])> {
 impl Visible {
     pub(super) fn new() -> Self {
         Self {
-            first: 0,
+            first: MAX_INSTANCES as u32,
             counts: [[0; 3]; MESHES.len()],
             sorted: Vec::with_capacity(paving::CAPACITY),
             lights: Vec::with_capacity(LIGHTS + SHOPS),
@@ -98,8 +98,9 @@ impl Frame {
         self.props.sorted.clear();
         self.props.counts = [[0; 3]; MESHES.len()];
         self.props.lights.clear();
-        self.props.first = (MAX_INSTANCES + self.paving.len()) as u32;
-        let room = paving::CAPACITY - self.paving.len();
+        let before = self.kept() + self.paving.len();
+        self.props.first = (MAX_INSTANCES + before) as u32;
+        let room = paving::CAPACITY - before;
         for pin in &self.next_pins {
             for p in pin.receipt.props() {
                 let mesh = &MESHES[p.model as usize];

@@ -219,10 +219,10 @@ fn straight_track_spans_poles_walls_roads_and_tile_edge() {
         assert_eq!(s.vertices.len(),POLE_VERTICES+3*BRACE_VERTICES);
     }
     let nearby=[vec![[50.,-3.],[150.,-3.]]];
-    let (parallel,_)=prepare_surveyed(&home,flat,flat,||false,MAX_WORK,&nearby,&NoDecks).unwrap();
+    let (parallel,_)=prepare_surveyed(&home,flat,flat,||false,MAX_WORK,&nearby,&NoDecks,false).unwrap();
     assert_eq!(parallel.wires,arms.wires);
     assert_eq!(parallel.standing[0].vertices.len(),POLE_VERTICES+4*BRACE_VERTICES);
-    let (under,_)=prepare_surveyed(&home,flat,flat,||false,MAX_WORK,&[],&TestDecks(vec![(1,206.)])).unwrap();
+    let (under,_)=prepare_surveyed(&home,flat,flat,||false,MAX_WORK,&[],&TestDecks(vec![(1,206.)]),false).unwrap();
     assert_eq!(under.wires[0][1],204.7_f32);
     assert!(under.standing.iter().all(|s|s.x>=100.));
 

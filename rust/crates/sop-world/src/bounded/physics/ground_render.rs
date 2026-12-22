@@ -78,6 +78,24 @@ fn dense_ground_kernel_pays_live_mesh_and_witness_before_emission() {
     assert!(phase.kernel_budget(Shared,0,0).is_err());
 }
 
+#[cfg(all(test,not(target_arch="wasm32")))]
+#[test]
+fn native_growth_uses_remaining_bytes_without_weakening_shared() {
+    use crate::ground_work::Profile::{NativeFullCityCache49 as Native,Shared};
+    let triangle=[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]];
+    let mut witness=crate::physics_source::render_ground::Builder::new(0,Provenance::TerrainTin,false);
+    let mut mesh=Mesh::default();
+    let kernel=1234;
+    let bytes=crate::pavement_laying::mesh_bytes(&mesh)+3*std::mem::size_of::<crate::Vertex>();
+    let phase=GroundPicture::Default{bytes};
+    let mut emit=|profile,limit|phase.render_witness(profile,&mut mesh,triangle,[1.;3],true,Kind::Terrain,&mut witness,limit,kernel,None);
+    assert!(emit(Shared,kernel+bytes).is_err());
+    assert!(emit(Native,kernel+bytes-1).is_err());
+    emit(Native,kernel+bytes).unwrap();
+    assert_eq!(mesh.vertices.len(),3);
+    assert_eq!(mesh.vertices.capacity(),3);
+}
+
 impl GroundPicture {
     // Paid siblings have already been deducted from the worker phase. The
     // kernel coexists with the live mesh, not a second full display family.
@@ -94,19 +112,29 @@ impl GroundPicture {
         if matches!(self,Self::None{..}){return Ok(());}
         let stride=std::mem::size_of::<crate::Vertex>();
         let target=16*1024*1024/stride;
-        let needed=mesh.vertices.len()+3;
+        let needed=mesh.vertices.len().checked_add(3).context("ground corner overflow")?;
         let old=mesh.vertices.capacity();
-        // Keep ordinary allocations unchanged. Dense native terrain can
-        // borrow in 4 MiB increments within the existing raw and worker bounds.
-        let cap=if needed<=target||profile==crate::ground_work::Profile::Shared{target}else{raw_vertex_limit(profile)};
+        let shared=profile==crate::ground_work::Profile::Shared;
+        // The display array is moved, not appended. Native still pays the
+        // old array during growth and the completed mesh stays below 64 MiB.
+        let cap=if shared {target} else {RENDER_APPEND_BYTES/stride};
         ensure!(needed<=cap,"R1 render output budget {kind:?} {needed}/{cap}");
-        let next=if old>=needed{0}else if needed<=target{(old.max(64)*2).min(target).max(needed)}else{(old+4*1024*1024/stride).min(cap).max(needed)};
-        let output=crate::streaming::checked_bytes([crate::pavement_laying::mesh_bytes(mesh),next*stride])?;
+        let preferred=if old>=needed{0}else if needed<=target{(old.max(64)*2).min(target).max(needed)}else{(old+4*1024*1024/stride).min(cap).max(needed)};
+        let held=crate::pavement_laying::mesh_bytes(mesh);
+        // Keep Shared's original growth request. Native reserves the required
+        // triangle first so optional spare capacity cannot crowd out witness
+        // growth. The witness checks both old and new storage during its resize.
+        let minimum=if shared || preferred==0 {preferred} else {needed};
+        let output=crate::streaming::checked_bytes([held,minimum*stride])?;
         ensure!(output<=self.bytes(),"ground render old+growth phase limit");
         let raw=crate::streaming::checked_bytes([kernel,output])?;
         let available=phase.checked_sub(raw).context("render ground witness actual callback overlap")?;
         witness.triangle(kind,t,available,cancel)?;
-        ensure!(raw.checked_add(witness.bytes()).is_some_and(|n|n<=phase),"render ground witness callback phase");
+        ensure!(witness.bytes()<=available,"render ground witness callback phase");
+        let next=if preferred==minimum {preferred} else {
+            let free=(phase-kernel-witness.bytes()).min(self.bytes())-held;
+            preferred.min(free/stride)
+        };
         if next!=0{
             let mut v=Vec::new();
             v.try_reserve_exact(next)?;

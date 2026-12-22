@@ -272,6 +272,7 @@ impl<'a> BodyContext<'a> {
                 city_four_wheel: Some(ControlledFourWheel {
                     dents:sop_render::near_city_cars::dents::Dents::from_car(c),
                     external:c.external_motion,
+                    accepted_phase: None,
                     id,
                     class: c.four_wheel().unwrap().class,
                     transform: active,
@@ -468,6 +469,7 @@ pub enum ControlledRole {
 }
 #[derive(Clone, Copy)]
 pub struct ControlledFourWheel {
+    pub accepted_phase: Option<f64>,
     pub dents:sop_render::near_city_cars::dents::Dents,
     pub external:Option<sop_core::driving::ExternalMotion>,
     pub id: CityActorId,

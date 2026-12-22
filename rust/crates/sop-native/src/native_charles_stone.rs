@@ -52,16 +52,7 @@ impl App {
             if self.charles_stone.pending.is_some() || now < self.charles_stone.retry {
                 return Ok(());
             }
-            let wanted = stream
-                .cache
-                .residents()
-                .filter_map(|r| r.payload.as_ref())
-                .any(|p| {
-                    p.chunks
-                        .iter()
-                        .any(|c| c.material == sop_world::MaterialFamily::CharlesStone)
-                });
-            if !wanted {
+            if !stream.needs_charles_stone() {
                 return Ok(());
             }
             let Some(credit) = stream

@@ -202,7 +202,86 @@ mod tests {
     }
 }
 
+// A menu load can outlive the old scene by several seconds. Keep these
+// redraws out of simulation, frame counters and gameplay timing.
+pub(super) struct DestinationPage {
+    start: Instant,
+    next: Instant,
+    last: Instant,
+    longest: Duration,
+    paints: u32,
+}
+
+impl DestinationPage {
+    pub(super) fn finish(self) {
+        if self.paints > 0 {
+            tracing::info!(
+                elapsed_ms = self.start.elapsed().as_millis() as u64,
+                paints = self.paints,
+                max_gap_ms = self.longest.max(self.last.elapsed()).as_millis() as u64,
+                "destination page finished"
+            );
+        }
+    }
+}
+
 impl App {
+    pub(super) fn present_destination(&mut self, now: Instant) -> Result<()> {
+        let (Some(gpu), Some(stream)) = (&mut self.gpu, &self.streaming) else {
+            return Ok(());
+        };
+        let page = self.destination_page.get_or_insert_with(|| DestinationPage {
+            start: now,
+            next: now + Duration::from_millis(150),
+            last: now,
+            longest: Duration::ZERO,
+            paints: 0,
+        });
+        if now < page.next {
+            return Ok(());
+        }
+        page.next = now + Duration::from_millis(100);
+        let Some(frame) = gpu.surface.acquire_loading()? else {
+            return Ok(());
+        };
+        let Some(mut hud) = gpu.renderer.take_loading_hud() else {
+            return Ok(());
+        };
+        let tiles = self.startup_stock.as_ref().map(|s| s.wanted()).unwrap_or_default();
+        let ready = tiles.iter().filter(|&&id| {
+            stream.cache.resident(id).is_some_and(|r| r.payload.is_some())
+        }).count();
+        let total = tiles.len();
+        let stage = if ready < total { Stage::Streets } else { Stage::Setup };
+        let lang = self.pause_menu.status().language;
+        let cs = lang == Lang::Cs;
+        let seconds = (now - page.start).as_secs_f32();
+        let map = if cs { "MAPA" } else { "MAP" };
+        let rows = [
+            "STREETS OF PRAGUE".into(),
+            String::new(),
+            label(stage, lang).to_uppercase(),
+            String::new(),
+            if total > 0 {
+                format!("{map} {ready}/{total}   {seconds:.1} S")
+            } else {
+                format!("{seconds:.1} S")
+            },
+        ];
+        let share = ready as f32 / total.max(1) as f32;
+        hud.present(frame, &rows, None, cs, share);
+        gpu.renderer.return_loading_hud(hud);
+        gpu.surface.presented()?;
+        let at = Instant::now();
+        page.longest = page.longest.max(at - page.last);
+        page.last = at;
+        page.paints += 1;
+        if page.paints == 1 {
+            tracing::info!(ready, total, "destination page presented");
+        }
+        Ok(())
+    }
+
     pub(super) fn loading_rows(&mut self, stage: Option<Stage>) -> Option<([String; 5], f32)> {
         let load = self.loading_page.as_mut()?;
         let w = self.window.as_ref()?;

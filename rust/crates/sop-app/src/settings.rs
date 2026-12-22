@@ -72,7 +72,7 @@ pub enum Row {
     // Graphics page, Source Display order.
     /// Source 'Graphics' (Auto/Ultra/.../Custom).
     Quality,
-    ManualQuality, StreamingMemory, StreetModels, QualityBack,
+    Levels, Surfaces, ManualQuality, StreamingMemory, StreetModels, QualityBack,
     /// Custom 'Glow round bright lights'.
     Glow,
     /// Custom 'AO (shade in corners and under cars)'.
@@ -109,13 +109,16 @@ const TOUCH_STATS_ORDER:[Row;9]={
     while i<TOUCH_ORDER.len(){rows[i]=TOUCH_ORDER[i];i+=1;}
     rows
 };
-pub const GRAPHICS_ORDER: [Row; 6] = [
+pub const GRAPHICS_ORDER: [Row; 9] = [
     Row::Quality,
     Row::Glow,
     Row::Ambient,
     Row::WetStreets,
     Row::Water,
     Row::MotionBlur,
+    Row::Levels,
+    Row::Surfaces,
+    Row::Antialiasing,
 ];
 const SHADOW_ORDER:[Row;8]=[Row::SunSize,Row::ShadowEdges,Row::SunUpdates,Row::LampLevel,Row::LampSize,Row::PeopleShadows,Row::CarProbe,Row::ShadowBack];
 const MODEL_LABELS:[&str;6]=["Lowest","Low","Medium","High","Ultra","Furthest (demanding)"];
@@ -276,6 +279,7 @@ pub struct Graphics {
     pub choice: Choice,
     pub shadows:Shadows,
     pub materials:Materials,
+    pub applying:Option<Choice>,
     pub ground_preparing:bool,
     pub filtering:Option<u8>,
     pub sharpness:Option<u8>,
@@ -323,6 +327,7 @@ impl Default for Graphics {
             choice: Choice::Auto,
             shadows:Default::default(),
             materials:Default::default(),
+            applying:None,
             ground_preparing:false,
             filtering:Some(2),
             streaming_memory:None,street_distance:None,street_distance_ready:false,street_models:None,
@@ -611,8 +616,8 @@ impl Panel {
                 self.cache = None;
                 Action::Consumed
             }
-            Row::Quality if step<0&&s.supports.manual_quality=>{self.page=Page::Quality;self.selected=0;self.cache=None;Action::Consumed},
-            Row::Quality if (step>0&&(s.supports.materials||s.supports.sharpness||s.supports.textures||population_owner(s)))||(step==0&&!s.supports.shadows&&(s.supports.sharpness||s.supports.textures||population_owner(s)))=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
+            Row::Levels | Row::Quality if row==Row::Levels || (step<0&&s.supports.manual_quality)=>{self.page=Page::Quality;self.selected=0;self.cache=None;Action::Consumed},
+            Row::Surfaces | Row::Quality if row==Row::Surfaces||(step>0&&(s.supports.materials||s.supports.sharpness||s.supports.textures||population_owner(s)))||(step==0&&!s.supports.shadows&&(s.supports.sharpness||s.supports.textures||population_owner(s)))=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
             Row::Quality if step==0&&s.supports.shadows=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
             Row::MaterialLook=>on_off(g.materials.look,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Look(on))),
             Row::Above=>on_off(g.materials.above,-step).map_or(Action::Consumed,|on|Action::Edit(Edit::Above(on))),
@@ -837,6 +842,10 @@ fn cell(row: Row, s: Snapshot, touch: Option<bool>, statistics: Option<bool>) ->
         ),
         Row::KeepLevel=>("Keep these settings","ENTER"),
         Row::SwitchAuto=>("Switch to Auto","ENTER"),
+        Row::Quality if s.supports.shadows => ("Shadows","ENTER"),
+        Row::Surfaces => ("Surfaces","ENTER"),
+        Row::ManualQuality | Row::Levels if g.applying.is_some() => ("Applying",preset_label(g.applying.unwrap(),g.auto_tier)),
+        Row::Levels => ("Graphics level",choice_label(g)),
         Row::Graphics | Row::Quality | Row::ManualQuality => ("Graphics", choice_label(g)),
         Row::MaterialLook=>("Grime, leaves and weathering",on(g.materials.look)),
         Row::CloseRelief=>("Relief up close",on(g.materials.close_relief)),
@@ -921,6 +930,8 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::MotionBlur => s.supports.motion_blur,
         Row::Water=>s.supports.water,
         Row::StreetModels=>s.graphics.street_models.is_some()&&s.supports.manual_quality&&!s.graphics.ground_preparing,
+        Row::Levels=>s.supports.manual_quality || s.graphics.streaming_memory.is_some(),
+        Row::Surfaces=>s.supports.materials||s.supports.sharpness||s.supports.textures||population_owner(s),
         Row::ManualQuality=>s.supports.manual_quality&&!s.graphics.ground_preparing,
         Row::StreamingMemory=>s.graphics.choice==Choice::Custom&&s.graphics.streaming_memory.is_some()&&!s.graphics.ground_preparing,
         Row::QualityBack=>true,
@@ -975,13 +986,18 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::Tunnels if s.supports.tunnels=>"HOW MUCH OF A TUNNEL YOU SEE FROM ABOVE",
         Row::Tunnels=>"NOT AVAILABLE IN THIS GAME YET",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
+        Row::Levels|Row::Surfaces if !editable(selected,s)=>"NOT AVAILABLE IN THIS GAME YET",
+        Row::Levels=>"ENTER OPENS GRAPHICS LEVELS",
+        Row::Surfaces=>"ENTER OPENS SURFACE CONTROLS",
+        Row::Quality if g.streaming_memory.is_some() && s.supports.shadows=>"ENTER SHADOWS - CHOOSE GRAPHICS LEVEL BELOW",
         Row::Quality if s.supports.manual_quality=>"LEFT LEVELS - ENTER SHADOWS - RIGHT SURFACES",
         Row::ManualQuality|Row::StreetModels if g.ground_preparing=>"PREPARING LEVEL - PREVIOUS PICTURE KEPT",
+        Row::ManualQuality if !s.supports.manual_quality=>"SCENE BUSY - RESUME PLAY BRIEFLY THEN TRY AGAIN",
         Row::ManualQuality if g.refused==Some(Row::Quality)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::StreetModels if g.refused==Some(selected)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::StreetModels=>custom,
         Row::ManualQuality if s.supports.automatic_quality=>"AUTO USES ACTUAL FRAMES - TEXTURES NEXT START",
-        Row::ManualQuality=>"MANUAL LEVELS - TEXTURES NEXT START - AUTO PENDING",
+        Row::ManualQuality=>"LEFT OR RIGHT TO CHANGE - ENTER TO CYCLE",
         Row::StreamingMemory if g.choice!=Choice::Custom=>"SELECT CUSTOM TO LIMIT STREAMING MEMORY",
         Row::StreamingMemory=>"CACHE TARGET PER RAM AND VRAM POOL - HARDWARE LIMITS APPLY",
         Row::QualityBack=>"ENTER RETURNS TO GRAPHICS",
@@ -1008,7 +1024,8 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::PeopleShadows if !s.supports.people_shadows=>waiting,
         Row::PeopleShadows=>"STREET VIEWS ALWAYS USE THEIR OWN SHAPE",
         Row::Antialiasing if g.refused==Some(Row::Antialiasing)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
-        Row::Antialiasing if !s.supports.antialiasing=>waiting,
+        Row::Antialiasing if !s.supports.antialiasing && g.streaming_memory.is_some()=>"SCENE BUSY - RESUME PLAY BRIEFLY THEN TRY AGAIN",
+        Row::Antialiasing if !s.supports.antialiasing=>"NOT AVAILABLE IN THIS GAME YET",
         Row::Antialiasing=>custom,
         Row::TextureResolution if g.refused==Some(Row::TextureResolution)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::TextureResolution if !s.supports.textures=>waiting,
@@ -1072,7 +1089,7 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "DISPLAY - GRAPHICS LEVELS"=>"OBRAZ - ÚROVNĚ GRAFIKY",
         "LEFT LEVELS - ENTER SHADOWS - RIGHT SURFACES"=>"VLEVO ÚROVNĚ - ENTER STÍNY - VPRAVO POVRCHY",
         "PREPARING LEVEL - PREVIOUS PICTURE KEPT"=>"PŘIPRAVUJI ÚROVEŇ - PŮVODNÍ OBRAZ ZŮSTÁVÁ",
-        "MANUAL LEVELS - TEXTURES NEXT START - AUTO PENDING"=>"RUČNÍ ÚROVNĚ - TEXTURY PŘÍŠTĚ - AUTO ZATÍM NENÍ",
+        "LEFT OR RIGHT TO CHANGE - ENTER TO CYCLE"=>"VLEVO ČI VPRAVO ZMĚNIT - ENTER PROCHÁZET",
         // Source settings.ts labels, exactly as cs.ts translates them.
         "People in the streets"=>"Lidé v ulicích",
         "Moving cars"=>"Jedoucí auta",
@@ -1119,6 +1136,14 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Physical" => "Fyzikální",
         "Crash slow motion" => "Zpomalení při nehodě",
         "Graphics" => "Grafika",
+        "Graphics level"=>"Úroveň grafiky",
+        "Applying"=>"Nastavuji",
+        "ENTER SHADOWS - CHOOSE GRAPHICS LEVEL BELOW"=>"ENTER STÍNY - ÚROVEŇ GRAFIKY VYBERTE NÍŽE",
+        "SCENE BUSY - RESUME PLAY BRIEFLY THEN TRY AGAIN"=>"SCÉNA SE NAČÍTÁ - CHVÍLI HRAJTE A ZKUSTE TO ZNOVU",
+        "Surfaces"=>"Povrchy",
+        "Shadows"=>"Stíny",
+        "ENTER OPENS GRAPHICS LEVELS"=>"ENTER OTEVŘE ÚROVNĚ GRAFIKY",
+        "ENTER OPENS SURFACE CONTROLS"=>"ENTER OTEVŘE NASTAVENÍ POVRCHŮ",
         "Roofs, trees and lights"=>"Střechy, stromy a světla",
         "Leaves on tree crowns"=>"Listí v korunách stromů",
         "Light beams and glints"=>"Kužely světla a odlesky",

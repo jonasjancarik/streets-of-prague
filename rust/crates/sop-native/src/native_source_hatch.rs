@@ -76,6 +76,7 @@ impl State {
         (epoch, night): (u32, bool),
         model: &PreparedHatch,
         (game, player): (&Game, &NativePlayerVehicle),
+        picture: Option<(Transform, crate::native_presentation_motion::Wheels)>,
         motion: &NativeMotion,
         ground: &impl Ground,
         (renderer, areas): (&mut Renderer, &mut crate::native_car_environment::CarAreas),
@@ -111,9 +112,15 @@ impl State {
                 .context("held Source Hatch requires its actual retained Motion pose")?,
             Err(e) => anyhow::bail!("Source Hatch actual pose: {e:?}"),
         };
+        let sample = picture.filter(|_| driven && car.external_motion.is_some());
         let wheels = if let Some(e) = car.external_motion {
-            self.motion
-                .external([car.x, car.y], car.steer, e.wheel_rotation[0])?
+            let accepted = self.motion.external([car.x, car.y], car.steer, e.wheel_rotation[0])?;
+            if let Some((pose, w)) = sample {
+                // Preserve the actual roll and registration history for a
+                // handoff to a distance-driven vehicle on the next step.
+                let mut display = self.motion;
+                display.external([pose.origin[0], pose.origin[1]], w.steer, w.phase[0])?
+            } else { accepted }
         } else {
             self.motion
                 .update([car.x, car.y], car.h, car.steer, car.travel)?
@@ -132,7 +139,7 @@ impl State {
         // Source CarPool.areaOf: this body's kind of area rides in paint.w.
         let lamps = areas.pack(self.id.encoded(), [car.x, car.y], lamps, ground)?;
         let pose = HatchPose::new(
-            transform.render_matrix(),
+            sample.map_or(transform, |(t, _)| t).render_matrix(),
             HatchAppearance::from_hex(paint, lamps)?,
             car.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),
             wheels,
@@ -140,11 +147,14 @@ impl State {
         let external = car
             .external_motion
             .map(|e| {
+                let (phase, travel, steering) = sample.map_or(
+                    (e.wheel_rotation, car.travel, e.wheel_steering),
+                    |(_, w)| (w.phase, w.travel, w.steering),
+                );
                 ExternalWheels::from_readback(
-                    e.wheel_rotation
-                        .map(|r| r - self.motion.external_offset().unwrap_or(0.)),
-                    car.travel,
-                    e.wheel_steering,
+                    phase.map(|r| r - self.motion.external_offset().unwrap_or(0.)),
+                    travel,
+                    steering,
                 )
             })
             .transpose()?;

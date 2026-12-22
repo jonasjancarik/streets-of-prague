@@ -64,6 +64,11 @@ impl Outcome {
             .map(Vec::len)
             .sum()
     }
+    pub(crate) fn partial_footprints(&self, tile: TileId, row: u32) -> impl Iterator<Item=&Polygon> + Clone {
+        self.sites()
+            .filter(move |p| p.tile == tile && p.partial_solids.binary_search(&row).is_ok())
+            .flat_map(|p| p.footprints.iter())
+    }
     pub fn excludes_house(&self, row: u32) -> bool {
         self.sites()
             .any(|p| p.houses.binary_search(&row).is_ok())

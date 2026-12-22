@@ -62,13 +62,10 @@ impl State{
         let staged=self.source_storage.as_mut().unwrap().staged_patrol.take().ok_or(NetworkError::Invalid("Police actual staged patrol absent"))?;
         let vehicle=staged.vehicle();
         match frame.environment.source_birth(&vehicle.car,&vehicle.support,Some(vehicle.id()),(frame.epoch,frame.stamp),BirthPeers{traffic,motion,bodies:&*frame.bodies,police:&self.cars,staged:&[]})?{
-            BirthReady::Missing(point)=>{
-                self.response_demand=Some(point);
-                self.source_storage.as_mut().unwrap().staged_patrol=Some(staged);
-                self.hold=Some(NetworkError::Invalid("Police actual sealed birth geometry pending"));
-                Ok(())
-            },
-            BirthReady::Blocked=>{
+            BirthReady::Missing(_) | BirthReady::Blocked => {
+                // A patrol has no gameplay owner yet. Unknown geometry is
+                // occupied for this offer. Do not retain a sealed-frame lease
+                // across solves or request distant collision on its behalf.
                 // Occupied solved geometry cannot clear while this exact
                 // Source phase is frozen. Cancel only this unpublished owner;
                 // the existing two-second patrol timer retries naturally.

@@ -76,6 +76,9 @@ impl State {
         renderer: &Renderer,
         sheltered: &mut impl FnMut(f64, f64, f64) -> bool,
         hand: &mut impl FnMut(sop_core::city_identity::CityActorId) -> Result<Option<[f64; 3]>>,
+        #[cfg(not(target_arch="wasm32"))]
+        picture: &impl Fn(usize, sop_core::city_identity::CityActorId, sop_core::crowd::PoseRevision)
+            -> Option<sop_core::presentation::Transform>,
     ) -> Result<()> {
         ensure!(
             crowd.umbrella_capacity() <= self.capacity,
@@ -101,15 +104,23 @@ impl State {
                 continue;
             }
             let serial = guide_serial.unwrap_or(ordinary_serial);
-            let at = p.transform.origin;
+            // Weather eligibility is a simulation query. Only move the
+            // accepted visual, using the same actor root as its body and hand.
+            #[cfg(not(target_arch="wasm32"))]
+            let (at, heading) = picture(self.ids.len() - 1, p.id, p.revision)
+                .map_or((p.transform.origin, p.h), |pose| {
+                    (pose.origin, pose.axes[0][1].atan2(pose.axes[0][0]))
+                });
+            #[cfg(target_arch="wasm32")]
+            let (at, heading) = (p.transform.origin, p.h);
             let actual_hand = hand(p.id)?;
             let matrix = if let Some(hand) = actual_hand {
-                source::gripped(serial, hand, p.h)?
+                source::gripped(serial, hand, heading)?
             } else {
                 source::standing(
                     serial,
                     [at[0], at[2], -at[1]],
-                    p.h,
+                    heading,
                     p.animation.phase,
                     (p.pace / 1.2).min(1.),
                     if life_size { 1. } else { 1.35 },

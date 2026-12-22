@@ -75,6 +75,7 @@ pub mod shared_lighting;
 pub mod sky_admission;
 pub mod sky_composition;
 pub mod sky_textures;
+mod frame_uniform;
 pub mod source_scene;
 pub mod source_host;
 pub mod source_viewpoint;
@@ -82,6 +83,8 @@ pub mod source_material_assets;
 mod gpu_ready;
 mod road_pose;
 mod portable_depth;
+#[cfg(windows)]
+mod city_finish;
 pub mod source_post;
 /// Keep backend and indirect-dispatch validation in every native profile.
 /// On DX12 shader debug data also forces FXC/DXC to skip optimization.
@@ -197,7 +200,7 @@ mod pages;
 mod street_visibility;
 pub use pages::{OverheadHistory,PreparedTileReplacement,SOURCE_VIEW_PAGE_CPU_BYTES};
 #[cfg(not(target_arch="wasm32"))]
-pub use pages::{PageRetirement,PreparedTileFallback,TILE_FALLBACK_CPU_BYTES};
+pub use pages::{PageRetirement,RetiredTile,PreparedTileFallback,TILE_FALLBACK_CPU_BYTES};
 pub mod tunnel_materials;
 use capabilities::{Capabilities, Profile};
 use diagnostics::{DrawStats, GpuSample, GpuTimer, SourceGpuSample, SourceGpuTimingStatus};
@@ -232,6 +235,8 @@ pub struct Renderer {
     portraits: Option<portraits_gpu::Gpu>,
     mission_portraits: Option<Box<mission_portraits_gpu::Gpu>>,
     start_poster: Option<Box<start_poster::Bank>>,
+    #[cfg(windows)]
+    city_finish: city_finish::Lane,
     profiling: bool,
     timer: Mutex<Option<GpuTimer>>,
     uploads: Mutex<(u64, u64)>,
@@ -421,6 +426,14 @@ fn world_pipeline(
     })
 }
 impl Renderer {
+    fn record_upload(&self, bytes: u64, calls: u64) {
+        if self.profiling && calls != 0 {
+            let mut uploads = self.uploads.lock().unwrap();
+            uploads.0 += bytes;
+            uploads.1 += calls;
+        }
+    }
+
     // Setup only compiles pipelines. The loading page continues drawing
     // with this renderer's kit until the worker reclaims it for play.
     pub(crate) fn has_scene_hud(&self) -> bool {
@@ -686,6 +699,8 @@ impl Renderer {
             start_poster: None,
             navigation_route: None,
             navigation_indicators: None,
+            #[cfg(windows)]
+            city_finish: Default::default(),
             profiling: false,
             timer: Mutex::new(None),
             uploads: Mutex::new((0, 0)),
@@ -1649,7 +1664,7 @@ impl Renderer {
                 }
                 let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
                 #[cfg(not(target_arch="wasm32"))]
-                let mut bound_geometry = None;
+                let mut batch = crate::pages::PrimaryBatch::default();
                 for page in self.pages.values().filter(|p|p.renderable()) {
                     for chunk in &page.chunks {
                         stats.world_chunks += 1;
@@ -1666,6 +1681,8 @@ impl Renderer {
                         }
                         let state = (chunk.material, chunk.double_sided);
                         if state != material_state {
+                            #[cfg(not(target_arch="wasm32"))]
+                            batch.flush(&mut pass);
                             if matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::HatchPaint|sop_world::MaterialFamily::TaperPaint|sop_world::MaterialFamily::CyclePaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::Dirt|sop_world::MaterialFamily::PathMosaic|sop_world::MaterialFamily::BedLawn|sop_world::MaterialFamily::TramBallast|sop_world::MaterialFamily::LegacyBridge|sop_world::MaterialFamily::AreaFlatLit) {
                                 let pipeline = if chunk.double_sided {
                                     self.double_sided_pipeline
@@ -1689,9 +1706,7 @@ impl Renderer {
                         }
                         #[cfg(not(target_arch="wasm32"))]
                         {
-                            stats.world_stream_reuses += u64::from(
-                                chunk.draw_primary(&mut pass, &mut bound_geometry, 0),
-                            );
+                            batch.draw(&mut pass, chunk, 0, &mut stats);
                         }
                         #[cfg(target_arch="wasm32")]
                         {
@@ -1699,7 +1714,8 @@ impl Renderer {
                             pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
                             pass.draw_indexed(0..chunk.count, 0, 0..1);
                         }
-                        stats.world_draws += 1;
+                        #[cfg(target_arch="wasm32")]
+                        { stats.world_draws += 1; }
                         if chunk.role==sop_world::render_roles::Role::GroundUtility{stats.utility_draws+=1;stats.utility_triangles+=u64::from(chunk.count)/3;}
                         if chunk.role==sop_world::render_roles::Role::GroundCourtPaint{stats.court_paint_draws+=1;stats.court_paint_triangles+=u64::from(chunk.count)/3;}
                         if chunk.role==sop_world::render_roles::Role::GroundRoadPaint{stats.zebra_draws+=1;stats.zebra_triangles+=u64::from(chunk.count)/3;}
@@ -1707,6 +1723,8 @@ impl Renderer {
                         stats.triangles += chunk.count as u64 / 3;
                     }
                 }
+                #[cfg(not(target_arch="wasm32"))]
+                batch.flush(&mut pass);
                 pass.set_pipeline(&self.pipeline);
                 for (chunk,is_board) in self.pages.values().filter(|p|p.renderable()).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).map(|c|(c,false)).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|(&p.chunk,true)))) {
                         stats.world_chunks += 1;

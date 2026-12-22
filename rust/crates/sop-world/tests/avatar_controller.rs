@@ -5,6 +5,7 @@ fn civilian_mode_keeps_source_smoothing_without_player_gaze_footing_or_stride_ya
         AvatarSource::decode(AvatarChoice::new(0).unwrap(), &data("female-adult-01.glb")).unwrap();
     let clips = AvatarClips::prepare(&source, &data("clips.bin"), &data("actions.bin")).unwrap();
     let mut controller = AvatarController::new_civilian(&source, &clips, 1, 0).unwrap();
+    let mut reference = clips.evaluator(&source).unwrap();
     let retained = controller.retained_bytes();
     let mut input = AvatarVisualInput {
         target: DMat4::IDENTITY,
@@ -44,6 +45,14 @@ fn civilian_mode_keeps_source_smoothing_without_player_gaze_footing_or_stride_ya
         assert!((state.speed - expected).abs() < 1e-12);
         assert_eq!(state.stride_yaw, 0.);
         assert_eq!(state.stride_sign, 1.);
+        reference.sample(&source, &clips, controller.samples()).unwrap();
+        let frozen = AvatarVisualInput { dt: 0., camera_forward: [0., 0., -1.], ..input };
+        for _ in 0..3 {
+            controller.update(&source, &clips, frozen, None).unwrap();
+            reference.sample(&source, &clips, controller.samples()).unwrap();
+            assert_eq!(controller.evaluator().palette(), reference.palette());
+            assert_eq!(controller.evaluator().globals(), reference.globals());
+        }
     }
     assert_eq!(retained, controller.retained_bytes());
     controller.release(&source).unwrap();

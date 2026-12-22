@@ -27,10 +27,18 @@ impl Family{
         // The authenticated original GLB's JSON, decoder fallback, bridge copy,
         // complete prepared body and texture decode coexist under this one loan.
         let expanded=if request==Request::Sedan{5_850_967}else{2_326_883};
-        let recipe=cars.capacity()+body.capacity()+weave.as_ref().map_or(0,Vec::capacity)+expanded
-            +16*1024*1024+16*1024*1024+(json_bytes(&cars)?+json_bytes(&body)?)*16
-            +1024*1024+sop_render::formed_sedan::textures::CANONICAL_DECODE_REGRESSION_BYTES+2*1024*1024;
-        ensure!(recipe<=cold.bytes(),"formed actual whole cold recipe exceeds prepaid child: {recipe}");
+        let recipe = sop_world::streaming::checked_bytes([
+            cars.capacity(), body.capacity(), weave.as_ref().map_or(0, Vec::capacity),
+            expanded, 32 * 1024 * 1024, (json_bytes(&cars)? + json_bytes(&body)?) * 16,
+            3 * 1024 * 1024, sop_render::formed_sedan::textures::CANONICAL_DECODE_REGRESSION_BYTES,
+        ])?;
+        // Fetch credit covers the raw files. The decoded peak depends on the
+        // actual GLB headers and capacities. Pay any difference on this same
+        // cache before decoding and keep it through the retained handoff.
+        let _extra = if recipe > cold.bytes() {
+            Some(cache.reserve_temporary_cpu(recipe - cold.bytes())
+                .with_context(|| format!("formed decode peak {recipe} exceeds remaining city budget"))?)
+        } else { None };
         let source=if request==Request::Sedan{Source::Sedan(Arc::new(PreparedFormedSedan::from_portable(&cars,&body,weave.as_deref().context("actual upholstery")?)?))}
             else{Source::Coupe(Arc::new(PreparedFormedCoupe::from_portable(&cars,&body)?))};
         let bytes=match &source{Source::Sedan(s)=>s.retained_bytes(),Source::Coupe(s)=>s.retained_bytes()};

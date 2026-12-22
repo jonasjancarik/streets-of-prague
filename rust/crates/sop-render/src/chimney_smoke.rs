@@ -358,7 +358,9 @@ impl Renderer {
             (0. ..=1.).contains(&amount) && (0. ..=1.).contains(&storm),
             "chimney real cold/cover/storm"
         );
-        let aspect = view.extent[0] as f32 / view.extent[1] as f32;
+        // Match the final camera even when the internal render target is
+        // rounded to whole pixels at a different scale from the viewport.
+        let aspect = view.aspect;
         let (_, matrix) = view.camera.matrices(aspect);
         let frame = Frame {
             view: matrix.as_mat4().to_cols_array_2d(),

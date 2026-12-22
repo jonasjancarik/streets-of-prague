@@ -59,10 +59,49 @@ fn actual_andel_ordinary_driver_clears_two_short_connectors() {
     city_runs(&[("suv", 0., false), ("hatch", 0., false), ("suv", 1., false)], None, None, true);
 }
 
+#[test]
+fn wilsonova_rider_straddles_two_named_bridge_decks() {
+    use sop_core::{driving::Car, support::Support, traffic::CityVehicle};
+    let files = Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(61, 64)))
+        .unwrap().build_r1(index, Some(context), None, || false).unwrap();
+    let world = tile.world.as_ref();
+    // Centre recorded at step 3078, heading from the departing lane.
+    let (x, y, h) = (-1980.1596523818364, 3150.640518321971, 1.5175279426184876_f64);
+    let z = 23.54447327929143;
+    let kind = sop_core::two_wheel::Kind::Bike;
+    let front = sop_world::models::cycles::wheel_geometry(kind).front;
+    let (fx, fy) = (x + h.cos() * front, y + h.sin() * front);
+    assert!((world.raw_level_height(x, y, 1) - z).abs() < 1e-6);
+    assert!(!world.raw_level_height(fx, fy, 1).is_finite());
+    assert!((world.raw_level_height(fx, fy, 0) - z).abs() > 0.25);
+    assert!((world.raw_level_height(fx, fy, 2) - z).abs() < 0.025);
+    let graph = DriveGraph::default();
+    let ids = CityIds::new(graph.budget(), 1).unwrap();
+    let mut support = Support::default();
+    support.level = Some(1);
+    support.height = Some(z);
+    let car = Car::from_two_wheel(kind, x, y, h).unwrap();
+    let mut v = CityVehicle::from_restored_cycle(graph.budget(), &ids, car, support, "#123456").unwrap();
+    v.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();
+    for angle in [h, h - std::f64::consts::PI] {
+        v.car.h = angle;
+        assert!(driver::rider_level_supported(&v, world));
+        let p = sop_core::presentation::car_transform(&v.car, &v.support, world).unwrap();
+        assert!((p.origin[2] - z).abs() < 0.25);
+    }
+    v.support.height = Some(z + 0.26);
+    assert!(!driver::rider_level_supported(&v, world));
+}
+
 fn city_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::taxi::Firm>,
     turn: Option<(&str, f64)>, andel: bool) {
     let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let (id, path, entry) = if andel {
         (TileId(51, 58), "tiles/51_58.json", "317872847>9108397269>0")

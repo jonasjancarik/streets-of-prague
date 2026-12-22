@@ -2,6 +2,178 @@
 
 ## Rust Windows preview, 19 December 2026
 
+- [x] Port main's standing-obstacle lane merge. See R44 controller measurements.
+- [x] Pass the unchanged police restore worker case on December 19 and verify R44 native ground through step 60.
+- [x] Load December 19 tile 52_61 in real Rust Chrome with Rapier, traffic and support-only terrain. Check low CPU refusal.
+- [x] Verify 52_62 directly as the Rust Chrome traffic home with collision and measured CPU/GPU charges. See dense-neighbor78b.
+- [x] Test swept driving support, pose hints and adaptive page capacity on Wilsonova. R78 reduced holds but took longer. Keep all three off by default.
+- [x] Drive Wilsonova with real-time physics and audio without scripted batches. See R79 including the failed adaptive drive.
+- [x] Measure live crowd cost and bound standing fence queries across native and browser. See R80–81.
+- [ ] Reproduce phase80on step 4045 with R81 vehicle diagnostics. Preserve collision requirements and diagnose the exact admission gate.
+- [x] Trace fence81on step 2300 and range83on ticket 212. Test selective capture retirement and isolated tree-query rejection in R84.
+- [ ] Trace browser camera page retirements at 52_61 and 52_62. R87 smaller optional loans increased memory without sustained scenery.
+- [x] R86 reclaim stale tile origins, test bounded turnover and drive Wilsonova with reuse.
+- [x] Repeat lane86returns, compare controls and check fixed-input placement through step 1062. R88–89.
+- [x] Reserve distant mounted riders, test slot 85 and repeat both live Wilsonova drives. See R92.
+- [ ] Reproduce the actual lane88reuse collision and test dense rider and courier capacity under pressure.
+- [x] Verify compact terrain lookups against all ordered lists on 11 tiles and recheck night lighting on Wilsonova. See R98.
+- [x] Trace light98base step 2393 and test ordered worker overlap on Wilsonova. R99 mixed settings remain opt-in.
+- [x] Reuse collision inputs from startup street builds and repeat the drive in reverse build order. See R107.
+- [x] Predict queued collision capture for 60_66 and compare with a 3072 MiB CPU cap. See R108.
+- [x] Test startup retention through 59_65, 3072 MiB CPU and the turn to Pobřežní. R109 experimental, mixed results.
+- [x] Measure direct cook overlap, optional pair deferral and steady CPU costs on both routes. R110 experimental.
+- [ ] Separate optional deferral from direct cook admission. Address low-memory waits and 63_67 on turns.
+- [x] Skip unpublished tour starts on unavailable floors. Limit rail picture waits to riders and selected bodies.
+- [ ] Force device recovery and delayed uploads with and without riders.
+- [x] Verify R105 on Wilsonova and both December Chrome collision fixtures with low-memory refusal.
+- [x] Trace Scene demand to active vehicle footprints and isolate sealed patrol birth holds.
+- [ ] Reduce held time on one-star drives without losing vehicle ground or imminent contacts.
+- [x] Let new parked cars arrive without holding the road. Compare park103a/b.
+- [ ] Force a parked-space conflict and ticket replacement while the worker runs.
+- [x] Use available ground for far ambient placement. Zero placement waits on both R102 drives.
+- [ ] Replay a live medical dispatch with retirement pressure.
+- [x] Diagnose mixed100breuse step 3095 medical service stall on 59_67. Keep the failed deadline.
+- [x] Trace missing reuse for 64_65, 64_66 and 65_65 in pair99reuse. Further cache trials and parity checks parked at user request.
+- [ ] Identify the non-crowd caller behind the one-draw shift at steps 942–944 of the R93 controls. Check the direction of actor 1240 after step 2929 and retain failed distance receipts.
+- [x] Keep night lights through authenticated simulation waits and verify an in-wait capture, R90–91.
+- [x] Remove ambient placement waits on Wilsonova. R105 had zero in both repeats.
+- [ ] Reproduce both selective fallbacks live. Check the repeated 295 m edge in local84on at steps 2332 and 2487 and ordinary later demand for 64_65. Verify actor parity and a single-step replay before enabling private support.
+- [ ] Verify contiguous browser scenery around 52_61 with traffic and the reduced-budget police request for 52_62. Keep the 11/12 failed browser receipts.
+- [x] Replay 252,908 native queries through private placement and fresh R1 cache admission with pressure, cancellation and stale completions.
+- [x] Verify private fence history after a Rapier break and a kicked container through staged scene replacement on 52_61. Restore falls on accepted native tile completion.
+- [ ] Preserve physics-owned fence falls and publication-dependent furniture across a live promotion.
+- [x] Preserve normal queue pairing and compare logical floor support on the station restore. R54 matched 10,560 sampled poses in both orders.
+- [x] Drive Wilsonova with both R54 settings and isolate parking gates. Both boarded. R54 private placement regressed the drive and changed poses. R55 failed to repeat. See integration report.
+- [x] Replay 4302 Wilsonova steps with identical controls and 425 matched car samples. See R57.
+- [x] Measure retired tile reuse on 61_66 and adjacent retries. R59 saved 11 builds with no demonstrated journey gain. Keep it disabled.
+- [x] Repair 59_56 rail geometry and check the December offline fixture, R2 step 60 and native GPU upload.
+- [x] Compare R57/R59 initial choices and revisions and measure R60 on Wilsonova. The first paired run reused 61_66 three times.
+- [x] Reconstruct retry graph membership, serial order and prefix. R63 kept 60_59 in place across an upgrade.
+- [x] Match initial choices and poses on three station starts and a full Wilsonova drive in R64.
+- [x] Separate the step 3210 parking hold from people and repeat Wilsonova on Auto and fixed High. See R65.
+- [x] Trace Auto retirements and Scene upgrades on Wilsonova. R66 collision priority remains opt-in after two slower trial drives.
+- [x] R67 removed unused triangulation from private placement. Five pages from 2687053835>4949262951>0 improved 28.7% offline. End-to-end waits remain.
+- [x] Trace 59_65 at placement67retry step 3006 and test richer roof reuse. See R68. Keep reuse opt-in.
+- [x] Trial deferring quality-only work for installed Rapier sources while required collision or live parking waits. See R69 through R72. Keep both switches opt-in.
+- [x] Fit native HDR targets to budget at 1440p, check 4x High and automatic Medium through the station drive. See R74.
+- [ ] Check live resize and manual AA switching with a scaled target. Verify feedback capture.
+- [ ] Check the retaining sides and complete tunnel traversal at Wilsonova before considering the R75 service ramp experiment. See ts75smooth5 and pilot75on.
+- [ ] Reproduce roof68first step 3000 with Low and check pressure, donors, manual rollback and recovery.
+- [ ] Preserve ordinary support triangle count failure on dc3bde726. Investigate park65solo presentation failure and distant step 1 streets. Keep R60 and R62 through R64 opt-in. Verify ordinary reuse, mutable blockers, pressure and browser rail coverage.
+- [ ] Reconcile the R63 Prague geometry counts and Ujezd production sign catalogue against matched fixtures. Keep existing assertions. R56 parking overlap reduced its own gate time but lost end to end.
+- [ ] Keep R54 opt-in. Check higher frame p95, graph revision timing, moving route, boarding, and full promotion with memory pressure.
+- [ ] Verify native support-only promotion before using it on live pedestrian jobs. Keep native controls and traffic replay comparisons.
+
+- R43 checked the dense police tile in native gameplay. Keep parking experiments off pending repeatable reductions in total holds. See docs/rust-dec19-integration.md.
+
+- [x] Measure driving cache retention on Na Louži. R42 avoided two repeated
+  builds in both trials. Keep opt-in pending consistent actor replay.
+- [ ] Investigate parking credit waits behind two active tile workers,
+  including the 65_50 and 67_50 pair. Keep the job and CPU limits.
+- [ ] Compare direction changes, late starts and distant placement outcomes
+  on the same actor order before broadening startup retention.
+- [ ] Plan 043 driving. R41 matched zero of 16 dispatched tiles on Na Louži.
+  Measure outer view overlap, actual reorder count and required ground gaps
+  before enabling road prediction. Keep flight diversion and pressure gates.
+
+- [x] Restore police and transit at both December starts. The old rail sign
+  bank rejected the new route order and R45. Verified movement, manual save,
+  autosave and normal exit. See docs/rust-dec19-integration.md.
+- [x] Log slow gameplay frames and simulation progress in the Windows preview.
+  A controlled 220 ms delay produced a 221.3 ms entry. Compare the simulation
+  clock and consumer_wait with frame intervals when investigating a freeze.
+- [x] R3 shows tile progress when loading a distant save. See the two
+  Wilsonova trials in docs/rust-dec19-integration.md.
+- [x] Measure early collision preparation at Wilsonova. R4 warmed the four
+  placement tiles and avoided the second 60_61 IPR fetch. Total load time
+  remains variable. See docs/rust-dec19-integration.md for all six trials.
+- [x] Reuse CPU street data during destination population. R5 had zero
+  repeat tile builds before scene 2 in three Wilsonova loads. Compared
+  step 60 with R4 and matched R3 scripted movement. See the R5 report.
+- [x] R6 prepares independent destination models on the funded collision
+  build. The second 60_62 geometry fetch disappeared in all three trials.
+- [x] Integrated eea9ee1b1 and batched connected paint centre checks.
+- [x] Make graphics levels, surfaces and MSAA directly clickable in the
+  pause menu. Retain the arrow shortcuts. See the R7 checks.
+- [ ] Reduce the time to apply a preset and profile foliage aliasing
+  separately from physical MSAA sample counts.
+- [x] Repair the Pod Sychrovem II bank and wall on the December survey
+  for both previews. See R8 in docs/rust-dec19-integration.md. Repeat
+  the cross-section test before applying the repair to any future survey.
+- [x] Record held placement phase, edge, bounds, graph ownership and
+  draw counts in R9. Compare step 60 and step 90. No reliable live win.
+- [x] Compare exact chunk indexing and packed shadow bindings in R10.
+  Meshes and test depth matched. Wilsonova loads got slower across
+  different workloads. Retain the R8 recommendation.
+- [x] Skip empty land intersections and pack terrain edges in R12. Four
+  matched Wilsonova resumes averaged 2.994 vs 2.902 seconds of crowd wait.
+- [x] Pair the next pedestrian choice with the second Svatý Prokop tile
+  in R13 via a one-turn handoff. Wilsonova crowd wait fell 13%. Compare
+  the frame p95 regression in docs/rust-dec19-integration.md.
+- [x] Identify the CPU ground overlay requesting 62_59 at priority 1900.
+- [x] Trace 58_64 at priority 2008 to the optional camera ring.
+- [ ] Test the first 330 ms
+  delay separately, retaining the current capture and parking guarantees.
+- [x] Replay 51 recorded relocation paths against R11 tile-local support
+  with verified landmark assets, including 62_59 and 71_55.
+- [x] Compare the ordered support fence banks and publish 104 off-tile
+  falls in disposable Worlds. See the pedestrian support fence replay.
+- [x] Fit 56_64 within the original SourceSupport loan. All 50 tiles
+  passed. Separately replayed all seven Wilsonova tiles from resume13a.
+- [x] Run the native furniture catalogue in both support and full builds.
+  Compare 5,810 individual detachment cases in the 50-tile replay.
+- [x] Replay 187,459 live queries across 119 productive retries.
+- [x] Reject R18 diagonal pruning after the pose and RNG mismatch.
+- [ ] Identify the first divergent draw when navigation membership changes.
+- [x] Compare R20 land meshes against 50 controls, including retention.
+- [ ] Investigate the 126 ms step-zero frame in resume20b and compare working sets
+  on the train route before claiming a frame-time improvement.
+- [ ] Verify published furniture tickets, market occupancy and stale rows
+  against live pedestrian queries before enabling lightweight support.
+- [ ] Check live doorways, obstacles and indexed cross-home fences. Resolve
+  the separate 51_64 survey input budget failure.
+  Keep full fallback and enforce the existing work and memory limits.
+- [ ] Plan 043 first stage. Profile pedestrian-only tiles at Wilsonova,
+  validate roof, barrier and actor queries against full builds, then
+  measure safe promotion under the existing memory budget.
+- [ ] Plan 043 later stages. Evaluate offline city data, journey streaming,
+  visibility and steady frame costs in order with matched route replays.
+- [x] Replay the S9 and C transfer at matched ticks. See R21 for the 65
+  tile replay and the rejected eviction trial.
+- [x] R22 tested optional remote land deferral on 50 tiles and one rail pair.
+- [x] Integrate the three Plan 043 specialist patches and verify 45 focused tests.
+- [x] R23 compared three clear Ukrajinská cameras against direct chunk checks.
+- [ ] Repeat street and flight checks. Investigate street CPU regression.
+- [x] R24 verified fallback edge order can diverge even on identical draws.
+- [ ] R23 slot 1099 extra retry remains intermittent. R25 queue ordering rejected.
+- [x] R26 measured separately charged CPU reuse across four transfers.
+- [x] R27–R29 profiled ground work and rejected two changes on 50 tiles.
+- [x] R30 verified the seam filter on all 50 land and render chunk digests.
+- [x] R31 measured bounded worker handoff on four completed train routes.
+- [ ] Investigate R31 tick 342 differences, 3927-edge graph and missed fare click.
+- [x] R32 reconstructed 61 weighted choices across four held graph captures.
+- [x] R33 compared preloaded path records against fresh polylines. Keep fresh construction.
+- [x] R34–R35 validated indexed land replay on 50 survey and 44 transfer tiles.
+- [x] R36 scoped the local land bank, budgeted reads and verified live fallback.
+- [ ] R36 first hold improved, route did not. Resolve roster differences, verify pressure and cancellation, and investigate repeated builds.
+- [x] R37 compared 34 verified land records with ordinary builds, including funded collision lookahead. Keep 59_61 excluded pending tunnel-depth diagnosis.
+- [x] R40 skipped mass ambient relocation on train and metro exit. Verified both arrivals and walking. Defer transfer optimization and continue non-rail Plan 043 work.
+- [x] R38 confirmed the 384 MiB parking reservation at handoff. Keep the smaller-loan trial disabled. Defer deeper transfer work.
+- [ ] Reproduce short37on's transient pressure with residency logging. Trace 69 to 34 to 49 wanted rows and preserve required support within budget. Check stable publication against Source order.
+- [ ] Keep R26 disabled pending exact replay, pressure and cancellation checks.
+- [ ] Exercise live land promotion and repeat complete routes before enabling.
+- [ ] Isolate the first pose and draw difference between unchanged R20
+  train controls after the hold clears at 78,290 draws.
+- [ ] Replay the train transfer with per-query support costs and placement
+  equivalence checks. Keep this separate from the Wilsonova save timings.
+- [ ] Investigate the cycle pose error after diagnostic relocation.
+  See .codex-attachments/r2-check/zebra6b/run.log and check-zebra2.mjs.
+- [ ] Check repeated model reads by adjacent tiles and the missing
+  city-landmarks/jindrisska-vez.glb in the local preview inventory.
+- [ ] Shorten the wait for movement after loading Wilsonova. Compare
+  simulation_s against consumer_wait for parking, crowd placement and
+  r1_source_or_bin. Rendering keeps running during these waits. Measure
+  time to playable movement separately from map preparation.
 - [ ] Investigate stutters in the menu preview. At 23:36:52–57 Prague time,
   22 frames took 4.66 s (4.72 FPS). Other dips reached 23.8 and 33.9 FPS.
   Capture individual frame times alongside streaming, parked vehicle preparation,

@@ -105,17 +105,35 @@ impl Demand {
         [target(cpu, plan.cpu), target(gpu, plan.gpu)]
     }
 }
+// A tile in flight can briefly cross the soft target. This affects
+// eviction timing only. Keep the full worker margin under the hard cap.
+pub(crate) fn transient_load<T>(cache: &Cache<T>, target: usize, unpressured: bool) -> bool {
+    use sop_world::tile_job::physics_budget::WORKER_BYTES;
+    let free = cache.cpu_headroom();
+    // The full temporary loan counts until publication, even for an
+    // in-place replacement whose old image is still Ready. Pause new
+    // speculation, then check the actual retained size on join. This
+    // never grants credit or removes the spare worker under the hard cap.
+    unpressured && target != 0 && free >= WORKER_BYTES
+        && cache.cpu_limit().saturating_sub(free).saturating_sub(target) <= WORKER_BYTES
+        && cache.counts().pending_jobs != 0
+        && !cache.residents().any(|r| r.cpu_rejection.is_some())
+}
+
 #[derive(Default, serde::Serialize)]
 pub(super) struct Governor {
     demand: Option<Demand>,
     targets: [usize; 2],
     pressure: bool,
+    checking_cpu: bool,
     refresh_requested: bool,
     pending: Option<memory::Plan>,
     #[serde(skip)]
     sampled: Option<Instant>,
     #[serde(skip)]
     measured: Option<Instant>,
+    #[serde(skip)]
+    pub(super) cold_adapter: Option<wgpu::Adapter>,
 }
 impl Governor {
     pub(super) fn charged(c: Counts, carve: usize) -> [usize; 2] {
@@ -139,7 +157,11 @@ impl Governor {
     }
     #[cfg(feature = "rapier-physics")]
     pub(super) fn collision_cpu_target(&self) -> usize {
-        self.collision_lookahead().map_or(0, |_| self.targets[0])
+        // GPU queue pressure and hysteresis pause speculation. They do
+        // not consume CPU bytes. A resident hit or a required cook can
+        // still use the accepted CPU target. Wait out any pending resize.
+        self.demand.filter(|d| self.pending.is_none() && d.view.is_finite() && d.view > 0.)
+            .map_or(0, |_| self.targets[0])
     }
     pub(super) fn below_targets(&self,counts:Counts,carve:usize)->bool {
         Self::charged(counts,carve).into_iter().zip(self.targets).all(|(held,target)|held<target)
@@ -156,6 +178,20 @@ impl Governor {
     pub(super) fn pressure(&self) -> bool {
         self.pressure
     }
+    // The collision pass may already have returned the missing bytes.
+    // Keep speculation paused through the usual hysteresis without
+    // evicting whole worlds merely to pay the same shortage twice.
+    pub(super) fn needs_world_room<T>(&self, cache: &Cache<T>, carve: usize) -> bool {
+        self.release_pressure() && (self.pending.is_some()
+            || !self.below_targets(cache.counts(), carve)
+            || cache.cpu_headroom() < sop_world::tile_job::physics_budget::WORKER_BYTES
+            || cache.residents().any(|r| r.cpu_rejection.is_some()))
+    }
+    pub(super) fn release_pressure(&self) -> bool {
+        self.pressure && !self.checking_cpu
+    }
+    #[cfg(feature = "rapier-physics")]
+    pub(super) fn checking_cpu(&self) -> bool { self.checking_cpu }
     // The first worker is already charged, including when it borrowed the
     // idle permit. A second simultaneous decode must not itself trigger the
     // pressure pass that retires its own projection receivers.
@@ -163,6 +199,27 @@ impl Governor {
         !self.pressure && self.pending.is_none()
             && counts.cpu_bytes.saturating_add(extra) < self.targets[0]
     }
+    /// A device admitted at ColdAdapter can have workers, images and
+    /// active CPU owners before Ready. Re-sample it like a live device:
+    /// keep both ledgers unchanged until a reduced pair of limits fits.
+    pub(super) fn publish_cold<T>(
+        &mut self,
+        profile: &mut Profile,
+        cache: &mut Cache<T>,
+        next: Profile,
+        now: Instant,
+    ) -> bool {
+        let (Some(demand), Profile::FullCity(plan)) = (self.demand, next) else {
+            return false;
+        };
+        self.pending = Some(plan);
+        self.sampled = Some(now);
+        self.measured = None;
+        self.refresh_requested = false;
+        self.update_with(profile, cache, demand, now, |_| plan);
+        true
+    }
+
     pub(super) fn update<T>(
         &mut self,
         profile: &mut Profile,
@@ -200,14 +257,12 @@ impl Governor {
         // A queue callback or worker can change the ledger between OS
         // samples. Check local charges independently, including retirement
         // while a smaller pair of ceilings is pending.
-        if !due && self.demand == Some(demand)
-            && self.measured.is_some_and(|then| {
-                now.saturating_duration_since(then) < Duration::from_millis(250)
-            })
-        {
-            return;
-        }
-        self.measured = Some(now);
+        let early = self.demand == Some(demand) && self.measured.is_some_and(|then| {
+            now.saturating_duration_since(then) < Duration::from_millis(250)
+        });
+        if !due && early { return; }
+        let previous = self.targets;
+        let limits = (cache.cpu_limit(), cache.gpu_capacity());
         let carve = plan
             .gpu
             .checked_sub(cache.gpu_capacity())
@@ -231,7 +286,30 @@ impl Governor {
         self.targets = demand.targets(self.pending.unwrap_or(*plan));
         // Hysteresis prevents a just-retired optional page from being
         // immediately reloaded. Required pages always use normal admission.
-        let margin = if self.pressure { 128 << 20 } else { 0 };
+        // Stop speculation immediately. Before discarding paid CPU worlds
+        // and collision recipes, give one active load a single local sample
+        // (250 ms) to return its scratch. Never delay a resize, a GPU shortfall,
+        // a real admission failure or a second high sample.
+        // Pressure shortens the OS probe interval. A probe due on the
+        // next redraw must still apply a resize or a GPU shortfall now,
+        // but is not a second local sample of the same paid tile load.
+        if early && self.checking_cpu && self.pending.is_none()
+            && cache.cpu_limit() >= limits.0 && cache.gpu_capacity() >= limits.1
+            && self.targets[0] >= previous[0] && self.targets[1] >= previous[1]
+            && held[0] >= self.targets[0] && held[1] < self.targets[1]
+            && transient_load(cache, self.targets[0], true)
+        {
+            return;
+        }
+        self.measured = Some(now);
+        let margin = if self.release_pressure() { 128 << 20 } else { 0 };
+        self.checking_cpu = !self.pressure && !changed && self.pending.is_none()
+            && held[0] >= self.targets[0] && held[1] < self.targets[1]
+            && transient_load(cache, self.targets[0], true);
+        if self.checking_cpu {
+            tracing::debug!(target:"sop_native::residency", held=held[0], target=self.targets[0],
+                "checking tile scratch before eviction");
+        }
         self.pressure = self.pending.is_some()
             || held
                 .iter()
@@ -241,6 +319,28 @@ impl Governor {
 }
 
 impl Profile {
+    /// Map and actor setup can take seconds before GPU creation even
+    /// starts. Sample the shared pool again at that boundary. Only CPU
+    /// owners are live. Never credit uncreated images against RAM.
+    pub(super) fn before_renderer<T>(&mut self, cache: &mut Cache<T>) {
+        self.before_renderer_with(cache, |held| memory::Plan::sample(None, held));
+    }
+
+    fn before_renderer_with<T>(
+        &mut self,
+        cache: &mut Cache<T>,
+        sample: impl FnOnce([u64; 2]) -> memory::Plan,
+    ) {
+        let Self::FullCity(old) = self else { return };
+        let next = sample([cache.counts().cpu_bytes as u64, 0]);
+        let Some(carve) = old.gpu.checked_sub(cache.gpu_capacity()) else { return };
+        if next.cpu >= old.cpu && next.gpu >= old.gpu
+            && cache.set_memory_limits(next.cpu, next.gpu - carve).is_ok()
+        {
+            *old = next;
+        }
+    }
+
     pub(super) fn rebind(adapter: &wgpu::Adapter, held: [usize; 2]) -> Self {
         Self::FullCity(memory::Plan::sample(Some(adapter), held.map(|n| n as u64)))
     }
@@ -265,6 +365,83 @@ mod tests {
         g.pressure = false;
         g.pending = Some(memory::Plan::fallback());
         assert!(!g.auto_expansion());
+    }
+
+    #[test]
+    fn active_load_gets_one_sample_before_evicting_paid_worlds() {
+        use sop_world::streaming::{Demand as TileDemand, TileId};
+        let mib = 1usize << 20;
+        let mut plan = memory::Plan::fallback();
+        plan.cpu = 6000 * mib;
+        plan.gpu = 5000 * mib;
+        let mut profile = Profile::FullCity(plan);
+        let mut cache = Cache::<()>::new(Budget {
+            cpu_bytes: plan.cpu, gpu_bytes: plan.gpu, ..Default::default()
+        }).unwrap();
+        let d = Demand::accepted(Choice::High, &Tier::High.settings(), false, 0);
+        let mut g = Governor::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let no_probe = |_| panic!("unexpected hardware sample");
+        g.update_with(&mut profile, &mut cache, d, start, no_probe);
+        let tile = TileId(59, 69);
+        cache.reconcile([TileDemand { tile, priority: 1, cpu_required: true,
+            required: false, gpu_requested: false }]).unwrap();
+        let ticket = cache.requests()[0];
+        let base = cache.reserve_temporary_cpu(g.targets[0] - 100 * mib).unwrap();
+        let scratch = cache.reserve_temporary_cpu(349 * mib).unwrap();
+        let full = cache.counts().cpu_bytes;
+        g.update_with(&mut profile, &mut cache, d, at(250), no_probe);
+        assert!(g.pressure() && !g.release_pressure());
+        assert!(g.collision_lookahead().is_none() && !g.companion_fits(cache.counts(), 1));
+        assert_eq!(cache.counts().cpu_bytes, full);
+        drop(scratch);
+        g.update_with(&mut profile, &mut cache, d, at(500), no_probe);
+        assert!(!g.pressure());
+        let again = cache.reserve_temporary_cpu(349 * mib).unwrap();
+        g.update_with(&mut profile, &mut cache, d, at(750), no_probe);
+        assert!(g.pressure() && !g.release_pressure());
+        g.update_with(&mut profile, &mut cache, d, at(1000), |_| plan);
+        assert!(g.release_pressure());
+        assert!(g.needs_world_room(&cache, 0));
+        drop(again);
+        // The soft shortage can be repaid during the same frame.
+        // Keep the 128 MiB hysteresis for new work only.
+        assert!(!g.needs_world_room(&cache, 0));
+        g.update_with(&mut profile, &mut cache, d, at(1250), no_probe);
+        assert!(g.release_pressure() && !g.needs_world_room(&cache, 0));
+        drop(base);
+        g.update_with(&mut profile, &mut cache, d, at(1500), no_probe);
+        assert!(!g.pressure());
+
+        // On the eastbound drive, a new OS probe followed the first
+        // pressure measurement after just 11 ms. It may not pay the
+        // same 41 MiB excess with a four-recipe trim AND 17 worlds.
+        let small = cache.reserve_temporary_cpu(g.targets[0] + 41 * mib).unwrap();
+        g.update_with(&mut profile, &mut cache, d, at(2300), no_probe);
+        assert!(g.pressure() && !g.release_pressure());
+        let mut probed = false;
+        g.update_with(&mut profile, &mut cache, d, at(2311), |_| { probed = true; plan });
+        assert!(probed && g.pressure() && !g.release_pressure());
+        g.update_with(&mut profile, &mut cache, d, at(2549), no_probe);
+        assert!(g.pressure() && !g.release_pressure());
+        g.update_with(&mut profile, &mut cache, d, at(2550), no_probe);
+        assert!(g.needs_world_room(&cache, 0));
+        drop(small);
+        g.update_with(&mut profile, &mut cache, d, at(2800), no_probe);
+        assert!(!g.pressure());
+
+        // A smaller CPU limit on the next OS probe takes effect at once.
+        let small = cache.reserve_temporary_cpu(g.targets[0] + 41 * mib).unwrap();
+        g.update_with(&mut profile, &mut cache, d, at(3600), no_probe);
+        assert!(g.pressure() && !g.release_pressure());
+        let mut smaller = plan;
+        smaller.cpu -= 100 * mib;
+        g.update_with(&mut profile, &mut cache, d, at(3611), |_| smaller);
+        assert_eq!(cache.cpu_limit(), smaller.cpu);
+        assert!(g.needs_world_room(&cache, 0));
+        drop(small);
+        assert!(cache.finish(ticket, Ok(((), 1))));
     }
 
     #[test]
@@ -296,6 +473,63 @@ mod tests {
         assert!(!g.companion_fits(cache.counts(), 368*mib));
     }
     #[test]
+    fn before_renderer_rechecks_only_paid_cpu_and_preserves_the_fixed_carve() {
+        let mib = 1usize << 20;
+        let mut plan = memory::Plan::fallback();
+        plan.cpu = 777 * mib;
+        plan.gpu = 518 * mib;
+        let mut profile = Profile::FullCity(plan);
+        let mut cache = Cache::<()>::new(Budget {
+            cpu_bytes: plan.cpu,
+            gpu_bytes: plan.gpu - 128 * mib,
+            ..Default::default()
+        }).unwrap();
+        let held = cache.reserve_temporary_cpu(767 * mib).unwrap();
+        let unbuilt = cache.reserve_temporary_gpu(160 * mib).unwrap();
+        assert!(cache.reserve_temporary_cpu(32 * mib).is_none());
+        profile.before_renderer_with(&mut cache, |paid| {
+            assert_eq!(paid, [(767 * mib) as u64, 0]);
+            memory::Plan::fallback()
+        });
+        assert!(cache.reserve_temporary_cpu(32 * mib).is_some());
+        assert_eq!(profile.bytes() - cache.gpu_capacity(), 128 * mib);
+        assert!(cache.owns_temporary_cpu(&held) && cache.owns_temporary_gpu(&unbuilt));
+    }
+
+    #[test]
+    fn cold_publication_defers_a_smaller_sample_until_the_worker_returns() {
+        let mib = 1usize << 20;
+        let mut plan = memory::Plan::fallback();
+        let mut profile = Profile::FullCity(plan);
+        let mut cache = Cache::<()>::new(Budget {
+            cpu_bytes: plan.cpu,
+            gpu_bytes: plan.gpu - 128 * mib,
+            ..Default::default()
+        }).unwrap();
+        let start = Instant::now();
+        let mut g = Governor::default();
+        let no_probe = |_| panic!("unexpected hardware sample");
+        let demand = Demand::accepted(Choice::High, &Tier::High.settings(), false, 0);
+        let next = start + Duration::from_millis(8);
+        assert!(!g.publish_cold(&mut profile, &mut cache, Profile::FullCity(plan), start));
+        g.update_with(&mut profile, &mut cache, demand, start, no_probe);
+        let loan = cache.reserve_temporary_cpu(1792 * mib).unwrap();
+        let image = cache.reserve_temporary_gpu(160 * mib).unwrap();
+        plan.cpu = 1536 * mib;
+        plan.gpu = 1024 * mib;
+        assert!(g.publish_cold(&mut profile, &mut cache, Profile::FullCity(plan), next));
+        assert!(g.pressure() && g.pending.is_some() && g.collision_lookahead().is_none());
+        assert_eq!((cache.cpu_limit(), cache.gpu_capacity()), (2048 * mib, 1152 * mib));
+        assert!(cache.owns_temporary_cpu(&loan) && cache.owns_temporary_gpu(&image));
+        assert!(cache.reserve_temporary_cpu(257 * mib).is_none());
+        drop(loan);
+        g.update_with(&mut profile, &mut cache, demand, next + Duration::from_millis(250), no_probe);
+        assert_eq!((cache.cpu_limit(), cache.gpu_capacity()), (plan.cpu, plan.gpu - 128 * mib));
+        assert!(cache.owns_temporary_gpu(&image));
+        assert!(g.pending.is_none() && !g.pressure());
+    }
+
+    #[test]
     fn local_pressure_and_queue_retirement_between_hardware_samples() {
         let mib = 1usize << 20;
         let mut plan = memory::Plan::fallback();
@@ -317,6 +551,8 @@ mod tests {
         g.update_with(&mut profile, &mut cache, demand, at(250), no_probe);
         assert!(g.pressure());
         assert!(g.collision_lookahead().is_none());
+        #[cfg(feature = "rapier-physics")]
+        assert_eq!(g.collision_cpu_target(), cache.cpu_limit());
         plan.cpu = 1536 * mib;
         plan.gpu = 1024 * mib;
         g.update_with(&mut profile, &mut cache, demand, at(1000), |held| {
@@ -325,6 +561,8 @@ mod tests {
         });
         assert!(g.pending.is_some() && g.pressure());
         assert!(g.collision_lookahead().is_none());
+        #[cfg(feature = "rapier-physics")]
+        assert_eq!(g.collision_cpu_target(), 0);
         assert_eq!(cache.cpu_limit(), 2048 * mib);
         assert_eq!(cache.gpu_capacity(), 1152 * mib);
         drop(queued);

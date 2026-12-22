@@ -107,7 +107,7 @@ pub(crate) struct Ready {
     samples: u32,
     pipelines: Vec<crate::sun_shadows::Pipeline>,
     binds: Vec<wgpu::BindGroup>,
-    frame: wgpu::Buffer,
+    frame: crate::frame_uniform::FrameUniform<48>,
     _textures: Vec<wgpu::Texture>,
     _materials: Vec<wgpu::Buffer>,
     texture_bytes: u64,
@@ -127,8 +127,8 @@ impl Ready {
         r.device_loss.check_owner(&r.lighting_owner)?;
         Ok(())
     }
-    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input) {
-        q.write_buffer(&self.frame, 0, bytemuck::cast_slice(&input.values));
+    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input, stats: &mut crate::diagnostics::DrawStats) {
+        self.frame.upload(q, bytemuck::cast_slice(&input.values), stats);
     }
     pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,pages:&'a std::collections::BTreeMap<Ticket,crate::pages::Page>,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
        for part in pages.values().filter(|p|p.ready&&p.fence_source).flat_map(|p|&p.fences){if !matches!(part.kind,1|3|4)||!part.visible(matrix){continue;}pass.set_pipeline(self.pipelines[SLOT[part.kind]].depth_ref());pass.set_bind_group(1,&self.binds[part.kind],&[]);pass.set_vertex_buffer(0,part.vertices.slice(..));pass.draw(0..part.count,0..part.instances);stats.world_draws+=1;stats.triangles+=u64::from(part.count)/3;}
@@ -537,7 +537,7 @@ impl crate::Renderer {
             samples,
             pipelines,
             binds,
-            frame,
+            frame: frame.into(),
             _textures: textures,
             _materials: materials,
             texture_bytes,
@@ -550,19 +550,7 @@ impl crate::Renderer {
         bank: Option<&Prepared>,
     ) -> Result<()> {
         let bank = bank.filter(|_| self.mapped_fences.is_some());
-        let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
-            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-            primary_heads: [0;4], chunks: Vec::new(),
-            stone:Vec::new(), close:None,
-            land: Vec::new(),
-            land_expected: None,
-            land_source: false,
-            fences: Vec::new(),
-            fence_expected: None,
-            fence_source: false,
-            fence_identity: None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-        });
+        let page = self.pages.entry(ticket).or_default();
         ensure!(!page.ready, "fence expectation on committed page");
         let n = bank.map_or(0, Prepared::upload_parts);
         ensure!(

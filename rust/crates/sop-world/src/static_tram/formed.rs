@@ -100,6 +100,7 @@ pub(super) fn append(
         Kind::RailHead,
     ]
     .map(|kind| begin(kind, order + kind as i32 - Kind::Tie as i32));
+    let height = crate::stations::grade(world);
     let streets = &world.tiles[0].metadata.drive;
     for line in lines {
         let mut next = SPACING / 2.;
@@ -111,8 +112,8 @@ pub(super) fn append(
                 continue;
             }
             let (dx, dy) = ((u - x) / len, (v - y) / len);
-            let h = world.deck_terrain(x, y);
-            let grade = (world.deck_terrain(u, v) - h) / len;
+            let h = height(x,y);
+            let grade = (height(u,v) - h) / len;
             ensure!((h + grade).is_finite(), "formed rail height");
             let at = |s: f64, t: f64, z: f64| {
                 [x + dx * s - dy * t, h + grade * s + z, -y - dy * s - dx * t]

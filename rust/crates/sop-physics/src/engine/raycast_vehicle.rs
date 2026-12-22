@@ -46,7 +46,7 @@ pub(super) fn support_collider(_: ColliderHandle, collider: &rapier3d_f64::geome
     !collider.is_sensor() && !person_proxy(collider.user_data)
         && (collider.user_data >> 64) as u64 != SOURCE_ROOT_PROXY_TAG
 }
-/// The only accepted controller timestep. The world's `integration_parameters.dt`
+/// The standard public controller timestep. The world's `integration_parameters.dt`
 /// must equal it as well, so the controller impulses match the caller's step.
 pub const FIXED_DT: f64 = 1.0 / 60.0;
 /// Chassis-local up axis index (Y).
@@ -299,9 +299,9 @@ impl VehicleCommand {
 }
 
 fn validate_dt(world: &PhysicsWorld, dt: f64) -> Result<(), VehicleError> {
-    if !dt.is_finite() || (dt - FIXED_DT).abs() > DT_TOLERANCE {
+    if !dt.is_finite() || ((dt - FIXED_DT).abs() > DT_TOLERANCE && dt != FIXED_DT * 0.5) {
         return Err(VehicleError::InvalidCommand(
-            "dt must be the fixed 1/60 s step",
+            "invalid fixed Rapier timestep",
         ));
     }
     if !world.integration_parameters.dt.is_finite()
@@ -520,6 +520,10 @@ impl RaycastVehicle {
         dt: f64,
         command: &VehicleCommand,
     ) -> Result<(), VehicleError> {
+        // Only the private R2 path can request a half-step.
+        if (dt - FIXED_DT).abs() > DT_TOLERANCE {
+            return Err(VehicleError::InvalidCommand("dt must be the fixed 1/60 s step"));
+        }
         self.update_before_step_filtered(world,dt,command,&support_collider)
     }
     /// Same four/two ray segments Rapier is about to cast, in map x/north.

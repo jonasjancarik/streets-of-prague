@@ -456,26 +456,36 @@ impl Line {
         calls: Vec<[f64; 2]>,
         budget: &GraphBudget,
     ) -> Result<Arc<Self>, NetworkError> {
+        let bytes = Self::timed_storage_bytes(&reference, &destination, &path, &stops, &calls)?;
+        let memory = budget.reserve_memory(bytes)?;
+        Ok(Arc::new(Self { reference, destination, path, stops, calls,
+            budget: budget.clone(), storage: LineStorage::Graph(memory) }))
+    }
+    pub fn timed_storage_bytes(reference: &String, destination: &String, path: &Polyline,
+        stops: &Vec<Halt>, calls: &Vec<[f64; 2]>) -> Result<usize, NetworkError> {
         if !calls.is_empty() && (calls.len() != stops.len()
             || calls.iter().any(|[a, d]| !a.is_finite() || !d.is_finite() || a > d)
             || calls.windows(2).any(|w| w[0][1] > w[1][0]))
         {
             return Err(NetworkError::Invalid("bus schedule calls"));
         }
-        let bytes = Self::storage_bytes(&reference, &destination, &path, &stops)?
+        Self::storage_bytes(reference, destination, path, stops)?
             .checked_add(calls.capacity() * size_of::<[f64; 2]>())
-            .ok_or(NetworkError::Limit("bus schedule storage"))?;
-        let memory = budget.reserve_memory(bytes)?;
-        Ok(Arc::new(Self { reference, destination, path, stops, calls,
-            budget: budget.clone(), storage: LineStorage::Graph(memory) }))
+            .ok_or(NetworkError::Limit("bus schedule storage"))
     }
+
     /// World authenticates its map/feed and splits an exclusive SAME-Cache
     /// lease before calling. Every Arc/Run retains this actual non-Clone debit;
     /// a unit Arc or uncharged claimed byte count cannot fund a Source Line.
     pub fn prepare_source(reference:String,destination:String,path:Polyline,stops:Vec<Halt>,budget:&GraphBudget,credit:crate::cpu_lease::CpuLease,sha:[u8;32])->Result<Arc<Self>,NetworkError>{
-        let bytes=Self::storage_bytes(&reference,&destination,&path,&stops)?;
+        Self::prepare_source_timed(reference,destination,path,stops,Vec::new(),budget,credit,sha)
+    }
+    #[allow(clippy::too_many_arguments, reason="Source route, timed calls and exclusive cache credit")]
+    pub fn prepare_source_timed(reference:String,destination:String,path:Polyline,stops:Vec<Halt>,
+        calls:Vec<[f64;2]>,budget:&GraphBudget,credit:crate::cpu_lease::CpuLease,sha:[u8;32])->Result<Arc<Self>,NetworkError>{
+        let bytes=Self::timed_storage_bytes(&reference,&destination,&path,&stops,&calls)?;
         if credit.bytes()!=bytes{return Err(NetworkError::Limit("Source Line exact owned CPU credit"));}
-        Ok(Arc::new(Self{reference,destination,path,stops,calls:Vec::new(),budget:budget.clone(),storage:LineStorage::Source{credit,sha}}))
+        Ok(Arc::new(Self{reference,destination,path,stops,calls,budget:budget.clone(),storage:LineStorage::Source{credit,sha}}))
     }
     /// Actual capacities are needed: these inputs are already constructed under
     /// the authenticated cold phase and must remain paid before Arc escape.

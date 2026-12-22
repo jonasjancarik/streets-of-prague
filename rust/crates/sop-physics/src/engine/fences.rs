@@ -219,7 +219,10 @@ pub(super) fn standing_material(state: &Standing, mut face: usize) -> Result<Imp
         }
         let count = section.collision_faces();
         if face < count {
-            return section.source_kind().map(impact_kind).map_err(|_| Error::ForeignSource);
+            return section
+                .source_kind()
+                .map(impact_kind)
+                .map_err(|_| Error::ForeignSource);
         }
         face -= count;
     }
@@ -318,6 +321,70 @@ fn candidates(
 impl Scene {
     pub fn fallen_sections(&self) -> usize {
         self.fence_history.0.len()
+    }
+
+    /// Refresh a private placement copy before querying it. This never
+    /// installs a collider or grants a render ticket. The caller still owns
+    /// the cache generation check and must refresh again after a solve.
+    pub fn refresh_placement_fences(
+        &self,
+        epoch: u64,
+        tile: TileId,
+        support: &sop_world::tile_job::SupportWorld,
+    ) -> Result<(), Error> {
+        self.check_epoch(epoch)?;
+        let world = &support.world;
+        let [home] = world.tiles.as_slice() else {
+            return Err(Error::ForeignSource);
+        };
+        if !std::sync::Arc::ptr_eq(&self.map, &world.index)
+            || TileId(home.metadata.i, home.metadata.j) != tile
+        {
+            return Err(Error::ForeignSource);
+        }
+        let state = world.fence_sections.get().ok_or(Error::ForeignSource)?;
+        if let Some(chunk) = self.chunks.iter().find(|c| c.ticket.tile == tile) {
+            let live = chunk
+                .world
+                .fence_sections
+                .get()
+                .ok_or(Error::ForeignSource)?;
+            if chunk.digest != support.source_digest
+                || std::sync::Arc::ptr_eq(live, state)
+                || live.sections().len() != state.sections().len()
+                || live.sections().iter().zip(state.sections()).any(|(a, b)| {
+                    a.endpoints.map(f32::to_bits) != b.endpoints.map(f32::to_bits)
+                        || a.ground.to_bits() != b.ground.to_bits()
+                        || a.height.to_bits() != b.height.to_bits()
+                        || a.kind != b.kind
+                        || a.first != b.first
+                })
+            {
+                return Err(Error::ForeignSource);
+            }
+        }
+        let rows = &self.fence_history.0;
+        let start = rows.partition_point(|k| k.0 < tile);
+        let end = rows.partition_point(|k| k.0 <= tile);
+        // Check the whole subset first. Equal counts can describe different
+        // falls after a scene change. A foreign copy must stay untouched.
+        let mut matched = 0;
+        for &(_, ordinal) in &rows[start..end] {
+            let i = usize::from(ordinal);
+            if i >= state.sections().len() {
+                return Err(Error::ForeignSource);
+            }
+            matched += usize::from(state.fall(i).is_some());
+        }
+        if matched != state.count() {
+            return Err(Error::ForeignSource);
+        }
+        for &(_, ordinal) in &rows[start..end] {
+            state
+                .publish(usize::from(ordinal), Fall::Positive)
+                .map_err(|_| Error::ForeignSource)?;
+        }
+        Ok(())
     }
 
     /// Non-physical resident pages can be streamed back before the next R1

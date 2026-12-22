@@ -170,10 +170,31 @@ impl Donors {
             self.clear();
         }
     }
+    // The first shared neighbours have the highest reuse probability.
+    // Return only as many completed loans as the shortfall needs. A
+    // transient reserve must not discard every already-captured street.
+    fn trim_for_workers<T>(&mut self, cache: &Cache<T>) -> usize {
+        let start = cache.cpu_headroom();
+        for row in self.staged.iter_mut().rev() {
+            if cache.cpu_headroom() >= 2 * WORKER_BYTES { break; }
+            *row = None;
+        }
+        // Do not refill the just-released slots in this startup.
+        self.wanted.fill(None);
+        if self.staged.iter().all(Option::is_none) { self.clear(); }
+        cache.cpu_headroom().saturating_sub(start)
+    }
+
     pub(super) fn clear(&mut self) {
         if self.active {
             *self = Self::default();
         }
+    }
+    pub(super) fn captured(&self, id: TileId) -> bool {
+        self.active && self.staged.iter().flatten().any(|row| {
+            row.job.ticket().tile == id && row.result.as_ref()
+                .is_ok_and(|tile| tile.physics.as_ref().is_ok_and(Option::is_some))
+        })
     }
     pub(super) fn take(
         &mut self,
@@ -200,6 +221,13 @@ impl Donors {
     }
 }
 impl Streaming {
+    pub(super) fn trim_cold_support(&mut self) {
+        if self.donors.active && self.cache.cpu_headroom() < 2 * WORKER_BYTES {
+            let released = self.donors.trim_for_workers(&self.cache);
+            self.source.trace.span("cold_support_release", Instant::now(), Some(released));
+        }
+    }
+
     pub(super) fn donor_room(&self) -> bool {
         self.memory.collision_lookahead().is_some()
             && self.cache.cpu_headroom() >= 2 * WORKER_BYTES
@@ -212,15 +240,39 @@ impl Streaming {
             && !self.cache.residents().any(|r| r.cpu_rejection.is_some())
     }
 
-    pub(crate) fn handoff_donors(&mut self, now: Instant) {
+    pub(crate) fn handoff_donors(&mut self, now: Instant, game: &sop_core::play::Game) {
         if self.donors.active {
-            self.donors.handoff(now, self.donor_room(), self.memory.auto_expansion());
+            self.trim_cold_support();
+            let room = self.donor_room();
+            let auto = self.memory.auto_expansion();
+            // The first trim brings the sum below WORKER_BYTES. Live handoff
+            // never appends more entries, so the trial runs at most once.
+            static DRIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if room && auto && game.driving && !self.scatter_pending && self.load_now_target.is_none()
+                && *DRIVE.get_or_init(|| std::env::var_os("SOP_DRIVE_DONORS").as_deref() == Some(std::ffi::OsStr::new("1")))
+                && self.donors.handoff.is_some_and(|start|
+                    (8..45).contains(&now.saturating_duration_since(start).as_secs()))
+                && self.donors.staged.iter().flatten().map(|r| r.worker.bytes()).sum::<usize>() > WORKER_BYTES
+            {
+                let p = [game.car.x, game.car.y];
+                if let Some(q) = drive_retention::project(p, [game.car.vx, game.car.vy], self.index.tile)
+                    && let (Some(a), Some(b)) = (self.coverage.at(p), self.coverage.at(q))
+                    && a != b
+                {
+                    drive_retention::prefer(&mut self.donors.staged, [a.0,a.1], [b.0,b.1], |row| {
+                        let id = row.as_ref()?.job.ticket().tile;
+                        Some([id.0,id.1])
+                    });
+                    tracing::debug!(target:"sop_native::road",from=?a,to=?b,"driving startup cache trim");
+                }
+            }
+            self.donors.handoff(now, room, auto);
         }
     }
 
-    pub(super) fn check_live_donors(&mut self, now: Instant) {
+    pub(super) fn check_live_donors(&mut self, now: Instant, game: &sop_core::play::Game) {
         if self.donors.handoff.is_some() {
-            self.handoff_donors(now);
+            self.handoff_donors(now, game);
         }
     }
 
@@ -373,6 +425,87 @@ mod tests {
                 assert!(plan(p, seed, radius, CPU_WORLDS).starts_with(&base));
             }
         }
+    }
+
+    #[test]
+    fn captured_neighbor_keeps_real_collision_without_publishing_a_private_ticket() {
+        let Some(root) = std::env::var_os("SOP_SURVEY_DATA") else { return };
+        let files = Files(PathBuf::from(root));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let id = TileId(61, 64);
+        let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+        let bins = Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+        let work = Profile::NativeFullCityCache49;
+        let tile = ready(TileBytes::fetch(&files, &index, id)).unwrap()
+            .with_ground_work(work)
+            .build_r1(index.clone(), Some(sources), Some(bins), || false).unwrap();
+        let bytes = tile.cpu_budget_bytes;
+        let capture = Arc::downgrade(tile.physics.as_ref().unwrap().as_ref().unwrap());
+        let mut cache = Cache::<PreparedTile>::new(Budget::default()).unwrap();
+        let job = cache.claim_preparation(id, 0).unwrap();
+        assert!(cache.finish_preparation(&job));
+        let worker = cache.reserve_temporary_cpu(bytes + size_of::<Finished>()).unwrap();
+        let mut donors = Donors::default();
+        donors.staged[0] = Some(Box::new(Finished { job, result: Ok(tile), worker, map: None, work }));
+        donors.active = true;
+        assert!(donors.captured(id));
+        assert!(!donors.captured(TileId(id.0 + 1, id.1)));
+        let loan = cache.reserve_temporary_cpu(bytes).unwrap();
+        let staged = donors.take(id, work, &index, &loan).unwrap();
+        assert!(!donors.captured(id));
+        assert!(Arc::ptr_eq(staged.physics.as_ref().unwrap().as_ref().unwrap(), &capture.upgrade().unwrap()));
+        assert!(cache.resident(id).is_none());
+        assert_eq!(cache.counts().cpu_bytes, bytes);
+        // A joined worker charges this output once. There is deliberately
+        // no room to reserve a second copy of this exact World and source.
+        cache.reconcile([Demand { tile: id, priority: 0, required: false,
+            gpu_requested: true, cpu_required: false }]).unwrap();
+        let ticket = cache.requests()[0];
+        let pressure = cache.reserve_temporary_cpu(cache.cpu_headroom()).unwrap();
+        let done = crate::native_physics_io::TileFinished::joined_build(
+            ticket, Ok(staged), loan, None,
+        );
+        assert_eq!(done.publish(&mut cache), (ticket, true));
+        let current = cache.resident(id).unwrap().payload.as_ref().unwrap();
+        assert!(Arc::ptr_eq(current.physics.as_ref().unwrap().as_ref().unwrap(), &capture.upgrade().unwrap()));
+        assert_eq!(cache.cpu_headroom(), 0);
+        drop(pressure);
+        assert_eq!(cache.counts().cpu_bytes, bytes);
+        cache.reconcile([]).unwrap();
+        if cache.resident(id).is_some() {
+            assert!(cache.retire_optional_for_replacement(ticket));
+        }
+        assert!(capture.upgrade().is_none());
+        assert_eq!(cache.counts().cpu_bytes, 0);
+    }
+
+    #[test]
+    fn joined_visual_tile_keeps_its_paid_output_when_the_cache_is_full() {
+        let (files, index) = city();
+        let id = TileId(52, 55);
+        let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+        let tile = ready(TileBytes::fetch(&files, &index, id)).unwrap()
+            .build_with_sources(index, Some(sources)).unwrap();
+        assert!(tile.physics.as_ref().is_ok_and(Option::is_none));
+        let digest = tile.source_digest;
+        let bytes = tile.cpu_budget_bytes;
+        let mut cache = Cache::<PreparedTile>::new(Budget::default()).unwrap();
+        cache.reconcile([Demand { tile: id, priority: 0, required: true,
+            cpu_required: false, gpu_requested: true }]).unwrap();
+        let ticket = cache.requests()[0];
+        let worker = cache.reserve_temporary_cpu(bytes + 1024).unwrap();
+        let pressure = cache.reserve_temporary_cpu(cache.cpu_headroom()).unwrap();
+        let done = crate::native_physics_io::TileFinished::joined_build(ticket, Ok(tile), worker, None);
+        assert_eq!(cache.cpu_headroom(), 1024);
+        assert_eq!(done.publish(&mut cache), (ticket, true));
+        let held = cache.resident(id).unwrap();
+        assert_eq!(held.payload.as_ref().unwrap().source_digest, digest);
+        assert!(held.cpu_rejection.is_none());
+        assert_eq!(cache.cpu_headroom(), 1024);
+        drop(pressure);
+        assert_eq!(cache.counts().cpu_bytes, bytes);
     }
 
     #[test]

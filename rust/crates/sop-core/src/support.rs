@@ -105,6 +105,60 @@ mod cold_cell_tests{
         }
     }
     #[test]
+    fn tracked_ground_reads_only_local_masks_and_preserves_layer_order() {
+        use std::cell::Cell;
+        #[derive(Default)]
+        struct Tile {
+            samples: Cell<usize>,
+            blockers: Cell<usize>,
+            scans: Cell<usize>,
+        }
+        impl Ground for Tile {
+            fn height(&self, _: f64, _: f64) -> f64 {
+                self.samples.set(self.samples.get() + 1);
+                0.
+            }
+            fn solid(&self, _: f64, _: f64) -> bool {
+                self.blockers.set(self.blockers.get() + 1);
+                true
+            }
+            fn has_levels(&self, _: f64, _: f64) -> bool { true }
+            fn each_level(&self, x: f64, _: f64, visit: &mut dyn FnMut(i32, f64)) {
+                self.scans.set(self.scans.get() + 1);
+                match x as i32 {
+                    1 => { visit(3, 10.); visit(2, 6.); }
+                    2 => { visit(-1, -1.); visit(1, 1.); }
+                    3 => visit(-2, -4.),
+                    _ => {}
+                }
+            }
+            fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+                match (x as i32, level) {
+                    (_, 0) => self.height(x, y),
+                    (1, 3) => 10., (1, 2) => 6.,
+                    (2, -1) => -1., (2, 1) => 1.,
+                    (3, -2) => -4.,
+                    _ => f64::NAN,
+                }
+            }
+        }
+        let tile = Tile::default();
+        // Same tile, outside all masks, above a wall, portal tie, and tunnel only.
+        for (x, level, height, samples, blockers) in [
+            (0., 0, 0., 1, 0), (1., 2, 6., 1, 1), (2., -1, -1., 1, 0), (3., 0, 0., 2, 0),
+        ] {
+            let mut s = Support { level: Some(0), height: Some(0.), ..Default::default() };
+            assert_eq!(s.track(&tile, x, 0.), level);
+            assert_eq!(s.height, Some(height));
+            assert_eq!((tile.samples.take(), tile.blockers.take(), tile.scans.take()), (samples, blockers, 1));
+        }
+        let mut s = Support { level: Some(2), height: Some(6.), ..Default::default() };
+        assert_eq!(s.track(&tile, 1., 0.), 2);
+        assert_eq!((tile.samples.take(), tile.scans.take()), (0, 0));
+        assert_eq!(s.track(&tile, 0., 0.), 0);
+        assert_eq!(s.height, Some(0.));
+    }
+    #[test]
     fn cold_global_cell_opens_only_actual_positive_bridge_and_keeps_raw_cells(){
         for(level,height,ready,want)in[(None,0.,true,Some(255)),(Some(-1),4.,true,Some(255)),(Some(ROOFTOP),4.,true,Some(255)),(Some(1),4.,true,Some(0)),(Some(1),f64::NAN,true,None),(Some(1),4.,false,None)]{
             let w=World{ready,level,height};assert_eq!(untracked_cell(&w,0.,0.),want);assert_eq!(w.base_cell(0.,0.),255);assert_eq!(w.cell_at(0.,0.,0,0.),255);
@@ -373,21 +427,52 @@ impl Support {
                 level = Some(found);
             }
             self.level = level;
+        } else if self.level == Some(0) {
+            // has_levels is tile-wide. Only a mask at this exact point needs
+            // a terrain comparison, and only a positive mask can lift us out
+            // of a wall. Most walkers only need the final surface sample.
+            let mut terrain = None;
+            let mut reach = None;
+            let mut reach_d = CLIMB;
+            let mut bridge = None;
+            world.each_level(x, y, &mut |l, h| {
+                if l == 0 {
+                    return;
+                }
+                let g = *terrain.get_or_insert_with(|| world.terrain_height(x, y));
+                let d = (h - self.height.unwrap_or(g)).abs().min((h - g).abs());
+                if d < reach_d {
+                    reach = Some(l);
+                    reach_d = d;
+                }
+                if l > 0 && bridge.is_none_or(|old| l < old) {
+                    bridge = Some(l);
+                }
+            });
+            if let Some(l) = reach {
+                self.level = Some(l);
+            } else if let Some(l) = bridge && world.base_cell(x, y) == 255 {
+                self.level = Some(l);
+            }
         } else {
+            let level = self.level.unwrap();
+            let here = world.level_height(x, y, level);
+            let z = self.height.unwrap_or_else(|| world.terrain_height(x, y));
+            // Only a missing or discontinuous deck can trigger a handoff.
+            if !(here.is_nan() || (here - z).abs() > 2. * CLIMB) {
+                self.height = Some(if here.is_finite() { here } else { world.terrain_height(x, y) });
+                return level;
+            }
             let g = world.terrain_height(x, y);
-            let z = self.height.unwrap_or(g);
-            let here = world.level_height(x, y, self.level.unwrap());
             let mut reach = None;
             let mut reach_d = CLIMB;
             let mut near = 0;
             let mut near_d = f64::INFINITY;
-            let level = self.level.unwrap();
             let mut consider = |l: i32, h: f64| {
                 let d = (h - z).abs();
-                let at = if level == 0 { d.min((h - g).abs()) } else { d };
-                if at < reach_d && l != 0 {
+                if d < reach_d && l != 0 {
                     reach = Some(l);
-                    reach_d = at;
+                    reach_d = d;
                 }
                 if d < near_d {
                     near = l;
@@ -396,17 +481,7 @@ impl Support {
             };
             consider(0, g);
             world.each_level(x, y, &mut consider);
-            if level == 0 {
-                if let Some(reach) = reach {
-                    self.level = Some(reach);
-                } else if world.base_cell(x, y) == 255
-                    && let Some((l, _)) = lowest_bridge(world, x, y)
-                {
-                    self.level = Some(l);
-                }
-            } else if here.is_nan() || (here - z).abs() > 2. * CLIMB {
-                self.level = Some(reach.unwrap_or(if (g - z).abs() < CLIMB { 0 } else { near }));
-            }
+            self.level = Some(reach.unwrap_or(if (g - z).abs() < CLIMB { 0 } else { near }));
         }
         let level = self.level.unwrap_or(0);
         self.height = Some(surface(world, x, y, level));

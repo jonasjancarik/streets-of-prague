@@ -563,7 +563,7 @@ impl State {
     pub(crate) fn tram_sites(&self, owner: Option<&native_tram_service::State>)->Result<&[TramSign]>{
         let Some(t)=owner else {return Ok(&[])};
         if !self.tram_owner.ptr_eq(&std::sync::Arc::downgrade(&t.prepared)){return Ok(&[]);}
-        ensure!(t.prepared.source_sha256 == sop_world::models::stop_bank::TRAM_CATALOG
+        ensure!([sop_world::models::stop_bank::TRAM_CATALOG, sop_world::asset_hash::digest(b"a7c1c569654baad9d119376e04a91651e0a08d99347a21369aba08b9d0ce5dbd")].contains(&t.prepared.source_sha256)
             && self.tram_signs.len()==sop_world::models::stop_bank::TRAM_SIGNS, "tram sign catalogue identity");
         Ok(&self.tram_signs)
     }

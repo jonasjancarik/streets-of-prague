@@ -179,8 +179,8 @@ pub struct ReadyNativeStone {
     owner: Arc<()>,
     shared: Arc<()>,
     loss: DeviceLossState,
-    transforms: wgpu::Buffer,
-    frame: wgpu::Buffer,
+    transforms: crate::frame_uniform::FrameUniform<160>,
+    frame: crate::frame_uniform::FrameUniform<32>,
     material: wgpu::BindGroup,
     transform: wgpu::BindGroup,
     pipeline: crate::antialiasing::Pipeline,
@@ -466,8 +466,8 @@ impl ReadyNativeStone {
             owner: owner.clone(),
             shared: shared_token.clone(),
             loss: loss.clone(),
-            transforms,
-            frame,
+            transforms: transforms.into(),
+            frame: frame.into(),
             material,
             transform,
             pipeline,
@@ -498,9 +498,19 @@ impl ReadyNativeStone {
         shared: &Arc<()>,
         frame: &NativeStoneFrame,
     ) -> Result<()> {
+        self.upload_tracked(queue, owner, shared, frame, &mut Default::default())
+    }
+    pub(crate) fn upload_tracked(
+        &self,
+        queue: &wgpu::Queue,
+        owner: &Arc<()>,
+        shared: &Arc<()>,
+        frame: &NativeStoneFrame,
+        stats: &mut crate::diagnostics::DrawStats,
+    ) -> Result<()> {
         self.check(owner, shared)?;
-        queue.write_buffer(&self.transforms, 0, frame.transforms.hot_bytes());
-        queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame.material));
+        self.transforms.upload(queue, frame.transforms.hot_bytes(), stats);
+        self.frame.upload(queue, bytemuck::bytes_of(&frame.material), stats);
         Ok(())
     }
     /// Camera0 and installed atmosphere3 remain bound by the enclosing HDR pass.

@@ -94,6 +94,42 @@ fn joined_tile(
     else{bytes.build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false).unwrap()}
 }
 
+#[cfg(feature = "rapier-physics")]
+#[test]
+fn collision_cook_visual_replacement_requires_exact_old_and_new_sources() {
+    use crate::native_physics::CachedCook;
+    use sop_world::tile_job::physics_budget::{WorkerBudget, WORKER_BYTES};
+    let files = Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),
+        &ready(files.read("street-furniture.json")).unwrap(), &ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let build = |id| joined_tile(&files, &index, &sources, &catalogue, id, WorkerBudget::Generated.bytes(), true);
+    let id = TileId(60, 63);
+    let a = build(id);
+    let b = build(id);
+    let old = a.physics.as_ref().unwrap().as_ref().unwrap();
+    let next = b.physics.as_ref().unwrap().as_ref().unwrap();
+    assert!(!Arc::ptr_eq(old, next) && !Arc::ptr_eq(old.world(), next.world()));
+    let other = build(TileId(53, 57));
+    let foreign = other.physics.as_ref().unwrap().as_ref().unwrap();
+    assert!(CachedCook::check_replacement(old, foreign).is_none());
+    let cooked = physics::cook(&a, true, &AtomicBool::new(false), WORKER_BYTES, 0).unwrap().unwrap();
+    let bytes = cooked.owned_bytes_without_world().unwrap();
+    let mut recipe = cooked.into_cached(old).unwrap();
+    assert!(!recipe.matches(next));
+    assert!(!recipe.accept_replacement(CachedCook::check_replacement(next, old).unwrap(), old));
+    assert!(!recipe.accept_replacement(CachedCook::check_replacement(old, next).unwrap(), old));
+    assert!(recipe.matches(old));
+    let checked = CachedCook::check_replacement(old, next).unwrap();
+    let old_world = Arc::downgrade(&a.world);
+    drop(a);
+    assert!(old_world.upgrade().is_none());
+    assert!(recipe.accept_replacement(checked, next));
+    assert_eq!(recipe.restore(next).unwrap().owned_bytes_without_world().unwrap(), bytes);
+}
+
 // Keep the shared geometry receipts independent. The native worker also
 // captures terrain topology, receives its own temporary loan and cooks with
 // source-specific limits before handing retained shapes to the live scene.
@@ -101,7 +137,8 @@ fn joined_tile(
 fn native_six_tile_tram_support_preserves_joined_capture_and_real_pressure() {
     use crate::native_physics as r2;
     use sop_world::models::furniture_bins::PreparedBins;
-    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let files=Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
@@ -163,7 +200,8 @@ fn native_six_tile_tram_support_preserves_joined_capture_and_real_pressure() {
 #[test]
 fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     use sop_world::tile_job::physics_budget::WorkerBudget;
-    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let files=Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
@@ -247,7 +285,8 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
 #[test]
 fn selected_old_render_descriptor_does_not_block_its_actual_paid_capture_recipe(){
     use sop_world::tile_job::physics_budget::WorkerBudget;
-    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let files=Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
@@ -313,7 +352,8 @@ pub(super) fn ready<F: Future>(f: F) -> F::Output {
 fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale_drop() {
     for &capture in if cfg!(feature="rapier-physics"){&[false,true][..]}else{&[false][..]} {
     let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        Files(std::env::var_os("SOP_TEST_UJEZD_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let id = TileId(2, 2);
@@ -404,7 +444,10 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     let scope=capture.then(||crate::native_physics_main::MapScope::prepare(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue,&cache).unwrap());
     // MapScope owns both its map-data loan and the separate real Scene credit.
     let shared_bytes=scope.as_ref().map_or(0,|s|s.bytes()+crate::native_physics_main::SCENE_RESERVATION);
-    let work = Work { water: None,
+    let work = Work {
+            #[cfg(feature = "rapier-physics")]
+            check_recipe: false,
+            water: None,
         ground_work:Default::default(),
         neighbors:Vec::new(),
         budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum,
@@ -419,7 +462,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         Some(sources),
         None,
     );
-    let (candidate, cooked, _) = finished.result.unwrap();
+    let (candidate, cooked, _, checked) = finished.result.unwrap();
     assert_eq!(candidate.physics.as_ref().unwrap().is_some(),capture);
     assert_eq!(cooked.is_some(),capture);
     assert!(candidate.world.source_ground);
@@ -459,7 +502,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert_eq!(cache.counts().pending_jobs,before.pending_jobs);
     // Exercise a separate uncancelled completion with the same old owner.
     retained.pending.as_mut().unwrap().cancel=Arc::new(AtomicBool::new(false));
-    retained.pending.as_mut().unwrap().candidate=Some(Candidate{tile:candidate,cooked,water:None,
+    retained.pending.as_mut().unwrap().candidate=Some(Candidate{tile:candidate,cooked,water:None,checked,
         _permit:finished.permit.unwrap(),gpu_bytes:0,_map_scope:finished.map_scope,shape_credit:None});
     assert!(retained.active()&&!retained.worker_running());
     retained.interrupt_optional_decode(true);
@@ -596,13 +639,16 @@ fn retained_prague_pairs_publish_in_both_roles_without_a_draw_or_scene() -> Resu
             chunks: Arc::downgrade(&home.chunks), index: Arc::downgrade(&index),
         };
         let budget = WorkerBudget::for_ground_donors(&pins)?;
-        let work = Work { water: None, ground_work: profile, neighbors: pins, budget, key: key.clone(),
+        let work = Work {
+            #[cfg(feature = "rapier-physics")]
+            check_recipe: false,
+            water: None, ground_work: profile, neighbors: pins, budget, key: key.clone(),
             cancel: Arc::new(AtomicBool::new(false)), map_scope: None,
             permit: cache.reserve_temporary_cpu(budget.bytes()).unwrap() };
         cache.reconcile(demand(false))?;
         assert!(key.current(2, &cache));
         let done = work.prepare(fetch(id)?, index.clone(), Some(sources.clone()), None);
-        let (tile, cooked, _) = done.result.map_err(anyhow::Error::msg)?;
+        let (tile, cooked, _, _) = done.result.map_err(anyhow::Error::msg)?;
         assert!(cooked.is_none() && matches!(tile.physics, Ok(None)));
         assert!(tile.world.passages.prepared.is_some() && !unfinished_opening(&tile));
         assert!(!tile.world.landmarks.attempted);
@@ -618,6 +664,28 @@ fn retained_prague_pairs_publish_in_both_roles_without_a_draw_or_scene() -> Resu
     cache.reconcile([])?;
     assert_eq!(cache.counts().cpu_bytes, 0);
     Ok(())
+}
+
+#[test]
+fn measured_worker_retries_only_the_same_owner_under_the_normal_ceiling() {
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    let mut s = State::default();
+    let old = Ticket { tile: TileId(60, 62), generation: 1 };
+    let next = Ticket { generation: 2, ..old };
+    let full = WorkerBudget::Generated.bytes();
+    let paid = 187_112_409;
+    let required = 213 * 1024 * 1024;
+    assert!(!s.retry_worker(old, paid, paid));
+    assert!(!s.retry_worker(old, paid, full + 1));
+    assert!(s.worker_floors.is_empty());
+    assert!(s.retry_worker(old, paid, required));
+    assert!(s.failed.is_empty());
+    assert_eq!(s.worker_floors.as_slice(), &[(old, required)]);
+    assert!(!s.worker_floors.iter().any(|r| r.0 == next));
+    assert!(!s.retry_worker(old, paid, required + 1));
+    assert!(s.retry_worker(old, required, required + 1));
+    assert_eq!(s.worker_floors.as_slice(), &[(old, full)]);
+    assert!(!s.retry_worker(old, full, full + 1));
 }
 
 #[test]

@@ -264,6 +264,12 @@ impl State {
         }
         Ok(())
     }
+    // A dispatch owns the full patient ID until that call or rig retires.
+    // Moving the patient in ambient maintenance invalidates the response.
+    pub(crate) fn attending(&self, id: CityActorId) -> bool {
+        self.calls.iter().any(|c| c.patient.id == id)
+            || self.rigs.iter().any(|r| r.patient.id == id)
+    }
     pub fn rigs(&self) -> &[Rig] {
         &self.rigs
     }
@@ -406,7 +412,12 @@ impl State {
         if let Some(error) = self.fault {
             return Err(error);
         }
+        let previous = self.hold;
         let result = self.advance(frame, random, bodies);
+        if let Some(reason) = self.hold && previous != self.hold {
+            tracing::debug!(target:"sop_native::residency", stamp=frame.stamp, reason,
+                rigs=self.rigs.len(), crew=self.crew.len(), "medical support wait");
+        }
         if let Err(error) = result {
             self.fault = Some(error);
         }
@@ -523,14 +534,14 @@ impl State {
                     if let Some(p) = f.crowd.medical_patient(self.rigs[i].patient.id) {
                         self.rigs[i].patient = p;
                     }
-                    if !environment::policy_ready(f, &self.rigs[i])? {
+                    if !self.rigs[i].policy_ready(f.environment, false)? {
                         return self.wait("medical_policy_source");
                     }
                     let observation = self.observation(i)?;
                     let r = &self.rigs[i];
                     let wrecked = r.policy.wrecked || r.vehicle.car.damage > ambulance::WRECK_DAMAGE
                         || r.vehicle.car.rollover().is_some() || r.vehicle.car.overturned();
-                    if !wrecked&&!f.environment.signals_ready(){
+                    if !wrecked && r.policy.phase == Phase::Go && !f.environment.signals_ready() {
                         return self.wait("medical_actual_signal_gathering");
                     }
                     let may_leave = match r.policy.phase {

@@ -232,7 +232,7 @@ impl Plan {
 #[cfg(test)]
 #[path="native_r2_driver/membership_tests.rs"]mod membership_tests;
 
-/// Source bridge/ramp tracking can put one wheel on the adjoining base road.
+/// Bridge/ramp tracking can put a wheel on the base road or the next deck.
 /// Complete Source cooking and the sole controller casts still own geometry.
 /// Missing layers and distant lower roads never become invented support.
 pub fn rider_level_supported(v:&CityVehicle,world:&impl sop_core::play::Ground)->bool {
@@ -252,7 +252,24 @@ pub fn rider_level_supported(v:&CityVehicle,world:&impl sop_core::play::Ground)-
             if along==0. && (raw-height).abs()>0.25{return false;}
         }else{
             let base=world.level_height(x,y,0);
-            if !base.is_finite()||(base-height).abs()>0.25{return false;}
+            if !base.is_finite() { return false; }
+            if (base - height).abs() <= 0.25 { continue; }
+            // Wilsonova 61_64 changes from deck 1 to 2 within a wheelbase.
+            // Import only the surface the vehicle actually samples and
+            // only with a real, masked road at that height. Terrain, roofs
+            // and interpolated holes are not evidence of another deck.
+            if along == 0. || !declared || level <= 0 || level == sop_core::support::ROOFTOP { return false; }
+            let fit = v.support.sample(world, x, y);
+            if !fit.is_finite() || (fit - height).abs() > 0.25 { return false; }
+            let mut joined = false;
+            world.each_level(x, y, &mut |other, z| {
+                if other > 0 && other != level && other != sop_core::support::ROOFTOP && z == fit
+                    && world.raw_level_height(x, y, other) == fit
+                {
+                    joined = true;
+                }
+            });
+            if !joined { return false; }
         }
     }
     declared

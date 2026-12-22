@@ -11,6 +11,7 @@
 //!
 //! The module depends on no crate-internal items, so a test carrier can compile
 //! it by path before the crate exports it.
+#[path = "tram_wires/fittings.rs"]
 mod fittings;
 pub(crate) use fittings::{MAX_SPAN_VERTICES, valid_span};
 use serde::Deserialize;

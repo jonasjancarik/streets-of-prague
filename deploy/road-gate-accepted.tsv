@@ -1,0 +1,12 @@
+2026-12-11T01:00:02Z	beta v0.14.0-163-g2690ee16	Road ribbons (PR #15) on the beta for testing: against the live map 934 car-street places over a limit instead of 1,367, waves and twists halved; 407 places new or worse, steps over 1 m 8 to 11, listed in todo.md
+2026-12-11T12:46:31Z	beta v0.14.0-167-g629629d9	Road-ribbon fix 629629d9: against the beta map (tfix19) 15 places worse, 335 better, places over a hard limit 934 to 859 on car streets; still more places than the live 2026-12-03 map in its new kinds, as on the last beta
+2026-12-11T16:33:08Z	beta v0.14.0-168-gd3cd0c45	Same road map as beta-6632cd10e394 (629629d9) with the paid-parking zones put back: the build worktree had no praha_parking.json since tfix17, so the road-model maps had no zones
+2026-12-11T18:14:49Z	beta v0.14.0-172-g0dcab6bc	Road-ribbon map (629629d9) with the parking zones, ground cover, young woods and tree canopy its assembly had dropped put back (tfix21): roads as on beta-a332d8447235
+2026-12-11T18:51:11Z	beta v0.14.0-174-g8035eb5e	Same map as beta-54efbe14f6aa (road ribbons with all layers); game at main 8035eb5e with the cafe-terrace parking fix
+2026-12-11T19:48:45Z	beta v0.14.0-178-gb70aca49	Same map as beta-54efbe14f6aa (road ribbons with all layers); game at the latest main
+2026-12-17T16:23:26Z	beta v0.14.0-452-g097d7791	Full praha rebuild 17 Dec (tram beds, road model, deck ends): roads as on beta-63503263946d (18 vs 15 car-street places); the road fit held back the Statenická tiles, 3 spots there
+2026-12-17T17:49:56Z	beta v0.14.0-455-g2ef8f71b	Same map as beta-b183d2df7478 (17 Dec praha rebuild); game with missing files' 404s no longer cached
+2026-12-17T20:35:21Z	beta v0.14.0-460-gcca8d3d7	Praha IPR layer rebuilt for facade collision (2ef8f71b); roads as on beta-b183d2df7478; the same 3 Statenická spots the road fit held back, accepted for the 17 Dec rebuild
+2026-12-17T22:47:55Z	beta v0.14.0-467-g870939ce	Same 17 Dec praha map plus crossings.json (crossings' OSM tags, no road change); the same 3 Statenická spots the road fit held back, accepted for the 17 Dec rebuild
+2026-12-19T08:15:52Z	beta v0.14.0-479-g48b2fa06	Same 17 Dec praha map; street setts laid across the street (code only, no road change); the same 3 Statenická spots the road fit held back, accepted for the 17 Dec rebuild
+2026-12-19T21:35:18Z	beta v0.14.0-506-gb81dccdf	Full praha rebuild 19 Dec with #23 and #24: 4 earlier blocking spots gone; the same 3 Statenická spots the road fit held back, unchanged since the 17 Dec rebuild

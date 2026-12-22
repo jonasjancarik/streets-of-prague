@@ -399,7 +399,13 @@ impl ForegroundPoses {
                     .as_ref()
                     .context("active formed model absent")?;
                 let state = self.hatch.as_mut().context("formed motion owner absent")?;
-                let wheels = if let Some(external)=input.external{state.motion.external(input.position,input.steering,external.wheel_rotation[0])?}else{state.motion.update(
+                let wheels = if let Some(external) = input.external {
+                    let display = state.motion.external(input.position, input.steering, external.wheel_rotation[0])?;
+                    if let Some(accepted) = input.accepted_phase {
+                        state.motion.retain_external_phase(accepted)?;
+                    }
+                    display
+                } else {state.motion.update(
                     input.position,
                     input.heading,
                     input.steering,

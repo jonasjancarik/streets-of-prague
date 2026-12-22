@@ -211,7 +211,7 @@ impl Riders {
                 .flatten()
                 .find(|p| p.vehicle.id() == r.id)
                 .ok_or(Error::ForeignSource)?;
-            r.bike.commit_import(backend,&mut p.vehicle.car)?;
+            if !backend.second_half() { r.bike.commit_import(backend,&mut p.vehicle.car)?; }
             let ctl = controls(&p.vehicle.car, p.intent)?;
             let tires = r.bike.tire_targets(&p.vehicle.car,road, ctl.is_some())?;
             r.bike.update(

@@ -12,9 +12,46 @@ struct Request {
     chip: u8,
     epoch: u32,
 }
+// Between two street pictures there may be many accepted Rapier steps.
+// Witness each short movement instead of inferring a cut from render cadence.
+#[derive(Clone, Copy, PartialEq)]
+struct Drive {
+    epoch: u32,
+    owner: u64,
+    car: u64,
+    view: sop_core::play::View,
+    tick: u64,
+    point: [f64; 2],
+}
+
+impl Drive {
+    fn follows(self, old: Self) -> bool {
+        self == old || (self.epoch == old.epoch && self.owner == old.owner && self.car == old.car
+            && self.view == old.view
+            && old.tick.checked_add(1) == Some(self.tick)
+            && (self.point[0] - old.point[0]).hypot(self.point[1] - old.point[1]) <= 2.)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     request: Option<Request>,
+    drive: Option<(Drive, [f64; 2])>,
+}
+
+#[test]
+fn street_drive_requires_contiguous_steps_by_the_same_vehicle() {
+    use sop_core::play::View;
+    let a = Drive { epoch: 2, owner: 9, car: 7, view: View::Third, tick: 23, point: [0., 0.] };
+    let b = Drive { tick: 24, point: [0.2, 0.3], ..a };
+    assert!(a.follows(a) && b.follows(a));
+    assert!(!Drive { tick: 25, ..b }.follows(a));
+    assert!(!Drive { point: [11., 0.], ..b }.follows(a));
+    assert!(!Drive { point: b.point, ..a }.follows(a));
+    assert!(!Drive { owner: 10, ..b }.follows(a));
+    assert!(!Drive { car: 8, ..b }.follows(a));
+    assert!(!Drive { view: View::Eye, ..b }.follows(a));
+    assert!(!Drive { epoch: 3, ..b }.follows(a));
 }
 pub(crate) const CPU_BYTES: usize = std::mem::size_of::<State>()
     + 2 * std::mem::size_of::<Option<StreetView>>()
@@ -31,21 +68,23 @@ fn overhead_draws_ahead_only_on_zoom_out_and_keeps_real_load_radius() {
     let mut zoom = State::default();
     let actor = [3., 7.];
     let dt = 1. / 60.;
+    let base = sop_core::camera::WALK_CAMERA_HEIGHT;
+    let first = base + (4. * base - base) * (dt * 1.6);
     let radius = |height: f64| height * 19_f64.to_radians().tan() * 1.0_f64.hypot(1.5) + 15.;
     zoom.advance_scene(1, Subject::Foot, actor, [0.; 2], dt, |_,_| Some(1.)).unwrap();
     zoom.pad(4.).unwrap();
     zoom.advance_scene(1, Subject::Foot, actor, [0.; 2], dt, |_,_| Some(1.)).unwrap();
-    assert_eq!(zoom.height(), 108.);
-    assert_eq!(zoom.offscreen_radius(38., 1.5).unwrap(), radius(108.));
-    assert_eq!(zoom.draw_radius(38., 1.5).unwrap(), radius(400.));
+    assert_eq!(zoom.height(), first);
+    assert_eq!(zoom.offscreen_radius(38., 1.5).unwrap(), radius(first));
+    assert_eq!(zoom.draw_radius(38., 1.5).unwrap(), radius(4. * base));
     zoom.pad(0.25).unwrap();
     assert!(zoom.advance_scene(1, Subject::Foot, actor, [0.; 2], dt, |_,_| None).is_err());
-    assert_eq!(zoom.draw_radius(38., 1.5).unwrap(), radius(400.));
+    assert_eq!(zoom.draw_radius(38., 1.5).unwrap(), radius(4. * base));
     zoom.advance_scene(1, Subject::Foot, actor, [0.; 2], dt, |_,_| Some(1.)).unwrap();
-    assert!(zoom.height() > 100.);
+    assert!(zoom.height() > base);
     assert_eq!(zoom.draw_radius(38., 1.5), zoom.offscreen_radius(38., 1.5));
     zoom.detach();
-    assert_eq!(zoom.draw_radius(38., 1.5).unwrap(), radius(100.));
+    assert_eq!(zoom.draw_radius(38., 1.5).unwrap(), radius(base));
 }
 impl App {
     pub(super) fn source_overhead_load(&self)->Result<Option<([f64;2],f64)>>{
@@ -72,6 +111,9 @@ impl App {
         }))
     }
     pub(crate) fn street_view_descriptor(&self, distance: f64) -> Result<Option<StreetView>> {
+        self.street_view_at(distance, None)
+    }
+    fn street_view_at(&self, distance: f64, arrival: Option<sop_app::recovery::HospitalTarget>) -> Result<Option<StreetView>> {
         if !self.options.stream
             || !self.options.source_atmosphere
             || self.game.view == sop_core::play::View::Overhead
@@ -88,14 +130,20 @@ impl App {
         let index = stream.index();
         // Source takes direction and lens from the street camera, but centres
         // world.update on camPos, including while following a moving vehicle.
-        let centre=self.overhead_zoom.viewpoint(self.scene_epoch)
-            .map_or([camera.eye[0], -camera.eye[2]], |(point,_)|point);
+        let (centre, direction) = if let Some(target) = arrival {
+            // The held camera can still be a kilometre away. Stream towards
+            // the actual exit while the 300 m placement search runs. Drawing
+            // and final admission still use the real settled camera.
+            let aim = target.exit_heading() + self.game.orbit_yaw;
+            (target.local, [aim.cos(), aim.sin()])
+        } else {
+            let centre = self.overhead_zoom.viewpoint(self.scene_epoch)
+                .map_or([camera.eye[0], -camera.eye[2]], |(point, _)| point);
+            (centre, [camera.target[0] - camera.eye[0], camera.eye[2] - camera.target[2]])
+        };
         Ok(Some(StreetView::new(
             centre,
-            [
-                camera.target[0] - camera.eye[0],
-                camera.eye[2] - camera.target[2],
-            ],
+            direction,
             camera.fov,
             f64::from(gpu.config.width.max(1)) / f64::from(gpu.config.height.max(1)),
             VIEW_DISTANCE_CHIPS[usize::from(chip)],
@@ -157,6 +205,31 @@ impl App {
         }
         None // Source write occurs only at actual complete cone publication.
     }
+    fn street_drive(&self) -> Option<Drive> {
+        if !self.game.driving || self.game.boarding.active() || self.photo.active()
+            || self.crash_camera.pending_cut() || self.crash_camera.angle().is_some()
+            || self.police.active() || self.recovery.pending.is_some()
+        {
+            return None;
+        }
+        let car = &self.game.car;
+        Some(Drive {
+            epoch: self.scene_epoch,
+            owner: car.external_motion?.owner,
+            car: self.car_key(),
+            view: self.game.view,
+            tick: self.physics.scripted_sequence()?,
+            point: [car.x, car.y],
+        })
+    }
+
+    pub(super) fn track_street_drive(&mut self) {
+        if let Some((old, start)) = self.view_distance.drive {
+            self.view_distance.drive = self.street_drive()
+                .filter(|now| now.follows(old)).map(|now| (now, start));
+        }
+    }
+
     pub(super) fn sync_view_distance(&mut self) {
         if self.view_distance.request.is_some_and(|r| {
             r.epoch != self.scene_epoch
@@ -165,7 +238,8 @@ impl App {
         }) {
             self.view_distance.request = None;
         }
-        let current = self.street_view_descriptor(self.graphics_settings.inputs().view);
+        let arrival = self.recovery.pending.filter(|_| self.hospital.arrival.is_some());
+        let current = self.street_view_at(self.graphics_settings.inputs().view, arrival);
         let candidate = self.manual_quality_target().or(self.auto_quality_target()).or(self.view_distance.request.map(|r|r.inputs))
             .map(|r| self.street_view_descriptor(r.view))
             .transpose();
@@ -175,11 +249,21 @@ impl App {
                 if self.view_distance.pending() && candidate.is_none() {
                     self.view_distance.request = None;
                 }
+                let changed = self.streaming.as_ref().is_some_and(|s| s.source_parking_views()[0] != current);
+                let mut travel = None;
+                if changed {
+                    let now = current.and_then(|_| self.street_drive());
+                    if let Some((last, start)) = self.view_distance.drive && Some(last) == now {
+                        travel = Some([last.point[0] - start[0], last.point[1] - start[1]]);
+                    }
+                    self.view_distance.drive = now.map(|d| (d, d.point));
+                }
                 if let Some(stream) = &mut self.streaming {
-                    stream.set_view_distance(current, candidate);
+                    stream.set_view_distance(current, candidate, travel);
                 }
             }
             (Err(error), _) | (_, Err(error)) => {
+                self.view_distance.drive = None;
                 self.graphics_settings.refuse(Row::StreetDistance, &error);
                 self.view_distance.request = None;
             }

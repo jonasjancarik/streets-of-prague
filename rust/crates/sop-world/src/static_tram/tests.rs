@@ -644,6 +644,12 @@ fn actual_praha_inspector_cut() {
     exercise_praha_projection(&[false], Some(TileId(53,69)), true, true);
 }
 
+#[test]
+#[ignore = "December 19 survey and native reuse58on/last.json required"]
+fn december_station_east_rail_overlay() {
+    exercise_praha_projection(&[false], Some(TileId(59, 56)), true, true);
+}
+
 fn actual_praha_source_seam_profiles(
     profiles: &[bool],
     only_home: Option<TileId>,
@@ -1073,7 +1079,14 @@ fn exercise_praha_projection(
                 assert_eq!(bank.parts[0].kind, Kind::Rail);
                 assert_eq!(bank.parts[0].indices.len(), if divadlo { 6417 } else { 2880 });
             }
-            let kinds: &[Kind] = if rail_only { &[Kind::Rail] } else { &[Kind::Rail, Kind::Trambed] };
+            let station_east = canonical && sliced && home == TileId(59,56);
+            if station_east {
+                let bank = tiles[&home].static_tram.as_ref().unwrap().as_ref().unwrap();
+                assert!(!bank.parts.iter().any(|p| p.kind == Kind::Trambed));
+                assert_eq!(bank.parts.iter().filter(|p| p.kind == Kind::Rail)
+                    .map(|p| p.indices.len()).sum::<usize>(), 724 * 3);
+            }
+            let kinds: &[Kind] = if rail_only || station_east { &[Kind::Rail] } else { &[Kind::Rail, Kind::Trambed] };
             for &kind in kinds {
                 let needed =
                     facade_shade::needed_tram_tiles(&tiles[&home], kind, Limits::default())

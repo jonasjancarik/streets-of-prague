@@ -16,11 +16,9 @@ use winit::event_loop::EventLoopProxy;
 fn input_limit(path: &str) -> usize {
     use sop_world::{passages, tile_job::physics_budget};
     match path {
-        "traffic-signs.json" => sop_world::sign_placement::raw::ReaderLimits::default().raw_bytes,
         p if p.starts_with("tiles/") && p.ends_with(".passages.bin.gz") => passages::PACKED_LIMIT,
         p if p.starts_with("tiles/") && p.ends_with(".passages.json.gz") => passages::ENCODED_LIMIT,
-        p if p.starts_with("tiles/") && p.ends_with(".json") => physics_budget::METADATA,
-        _ => physics_budget::READ_BYTES,
+        _ => physics_budget::source_input_limit(path),
     }
 }
 
@@ -101,8 +99,31 @@ pub struct TileFinished {
     map_scope:Option<Arc<native_physics_main::MapScope>>,
     retry_scope:Option<Arc<TemporaryCpu>>,
 }
-enum PublicationPermit {Worker(TemporaryCpu),Retained(sop_world::streaming::RetainedPermit),Dual{worker:TemporaryCpu,retained:sop_world::streaming::RetainedPermit}}
+enum PublicationPermit {
+    Worker(TemporaryCpu),
+    Joined(TemporaryCpu),
+    Retained(sop_world::streaming::RetainedPermit),
+    Dual { worker: TemporaryCpu, retained: sop_world::streaming::RetainedPermit },
+}
 impl TileFinished {
+    /// Only after the builder has joined, its scratch and inputs are gone,
+    /// and the host has exclusive ownership of the actual worker loan. The
+    /// charged payload continues to travel with its ticket until admission.
+    pub(super) fn joined_build(
+        ticket: Ticket,
+        result: Result<PreparedTile, String>,
+        mut loan: TemporaryCpu,
+        map_scope: Option<Arc<native_physics_main::MapScope>>,
+    ) -> Self {
+        if let Ok(p) = &result
+            && loan.shrink_to(p.cpu_budget_bytes).is_ok()
+        {
+            return Self { ticket, result, permit: PublicationPermit::Joined(loan),
+                map_scope, retry_scope: None };
+        }
+        Self::new_with_scope(ticket, result, loan, map_scope)
+    }
+
     pub fn new_dual_with_scope(ticket:Ticket,result:Result<PreparedTile,String>,worker:TemporaryCpu,retained:sop_world::streaming::RetainedPermit,map_scope:Option<Arc<native_physics_main::MapScope>>,scope:Arc<TemporaryCpu>)->Self{
         Self{ticket,result,permit:PublicationPermit::Dual{worker,retained},map_scope,retry_scope:Some(scope)}
     }
@@ -129,12 +150,13 @@ impl TileFinished {
             // Destroy the actual stale payload while both reservations remain.
             drop(self.result);drop(self.permit);return(self.ticket,false);
         }
-        // Worker/input envelopes keep their original conservative overlap.
+        // Unjoined worker/input envelopes keep their conservative overlap.
         // A measured retained retry instead transfers its authenticated charge;
         // both retain payload/metadata scope through stale/refused destruction.
         let result=self.result.map(|p|{let bytes=p.cpu_budget_bytes;(p,bytes)});
         let accepted=match self.permit{
             PublicationPermit::Worker(permit)=>publish_with_permit(cache,self.ticket,result,permit),
+            PublicationPermit::Joined(permit)=>cache.finish_prepared(self.ticket,result.map_err(anyhow::Error::msg),permit),
             PublicationPermit::Retained(permit)=>cache.finish_reserved(self.ticket,result.map_err(anyhow::Error::msg),permit),
             PublicationPermit::Dual{worker,retained}=>publish_with_dual_permits(cache,self.ticket,result,worker,retained),
         };

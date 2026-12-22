@@ -503,6 +503,7 @@ impl App {
             && !stream.service_scope([[point[0]-65.,point[1]-65.],[point[0]+65.,point[1]+65.]],128,&mut self.police.sight_target)? {
             return Ok(false);
         }
+        if !police.strict_sight_required() { return Ok(true); }
         self.police.sight_target =
             police.sight_support(traffic, &world, &stream.coverage, point, crowd)?;
         #[cfg(feature = "rapier-physics")]
@@ -1056,7 +1057,12 @@ impl App {
         status["full_source_credits"]=self.gpu.as_ref().map(|g|serde_json::json!({"cars_officers":g.police_credit.as_ref().map(|c|c.bytes()),"air":g.police_air_credit.as_ref().map(|c|c.bytes()),"air_candidate":g.police_air_failed_credit.as_ref().map(|c|c.bytes())})).into();
         status["full_source_officers"]=self.gpu.as_ref().and_then(|g|g.renderer.source_police_people_status()).map(|s|serde_json::to_value(s).expect("typed Police picture status")).into();
         status["developer_pistol"]=serde_json::json!({"enabled":self.options.developer_pistol,"armed":self.pistol.armed});
-        if let Some(missing)=status["runtime"]["missing"].as_array_mut(){
+        // During scene replacement there may be no police owner yet.
+        // Mutable indexing would turn a null runtime into a partial object.
+        if let Some(missing) = status.get_mut("runtime")
+            .and_then(|runtime| runtime.get_mut("missing"))
+            .and_then(serde_json::Value::as_array_mut)
+        {
             missing.retain(|v|v!="developer_pistol_compatibility");
         }
         status["take_support"]=self.police.take_support.into();

@@ -475,7 +475,7 @@ impl NativeCrowd {
         let i = self.indices[id.slot() as usize] as usize;
         let actor = self.core.people().get(i).filter(|a| a.id() == id)
             .ok_or(NetworkError::Invalid("passenger motion identity"))?;
-        let row = self.pose_indices[id.slot() as usize] as usize;
+        let row = self.pose_row(id);
         let pose = self.poses.get_mut(row).filter(|p| p.id == id)
             .ok_or(NetworkError::Invalid("passenger motion pose"))?;
         if !pose.held {
@@ -483,7 +483,7 @@ impl NativeCrowd {
             pose.state = actor.person().state;
         }
         self.prepared = false;
-        self.rebuild_people();
+        self.people_dirty = true;
         Ok(())
     }
     pub(crate) fn release_waiting_mission(&mut self, t: &MissionToken) -> Result<(), NetworkError> {

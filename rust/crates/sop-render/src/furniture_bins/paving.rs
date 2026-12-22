@@ -53,13 +53,13 @@ pub(super) fn upload(device: &wgpu::Device) -> [wgpu::Buffer; 4] {
     })
 }
 impl Frame {
-    pub(super) fn prepare_paving(&mut self, clip: glam::Mat4, status: &mut Status) -> Result<()> {
+    pub(super) fn prepare_paving(&mut self, clip: glam::Mat4, status: &mut Status, accepted: bool) -> Result<()> {
         self.paving.clear();
         // Preserve Source row order within each kind. Transform the complete local bounds with the
         // actual sheared matrix so kerbs cannot cull the high edge of a grate.
         for (i, (kind, bounds)) in KINDS.into_iter().zip(BOUNDS).enumerate() {
             let mut add = |matrix: [f32; 16]| -> Result<()> {
-                let m = crate::city_cycles::affine(bytemuck::cast(matrix))?;
+                let m = fixed_transform(matrix, accepted)?;
                 if i < 2 {
                     status.paving_candidates[i] += 1;
                 } else {
@@ -89,7 +89,8 @@ impl Frame {
             };
             for pin in &self.next_pins {
                 if kind != Kind::TreeGrate {
-                    for p in pin.receipt.mapped().iter().filter(|p| p.kind == kind && !props::replaces(kind)) {
+                    if !pin.has(kind as u32) || props::replaces(kind) { continue; }
+                    for p in pin.receipt.mapped().iter().filter(|p| p.kind == kind) {
                         add(p.matrix)?;
                     }
                 } else {

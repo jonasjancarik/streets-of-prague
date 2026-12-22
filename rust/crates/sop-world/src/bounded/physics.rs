@@ -450,6 +450,7 @@ fn coverage_prepared<'a>(
     }}else{Mask::source_triangles_profile(triangles,limits,cancel,bounds,profile)?};
     Ok((mask, scans))
 }
+#[derive(Default)]
 pub(super) struct Ground {
     pub wall_cuts:crate::terrain_cut::BaseCuts,
     pub witness:Option<crate::physics_source::render_ground::Witness>,
@@ -523,14 +524,18 @@ impl World {
                 .map_or(0., |k| k.drop_at(x, y).unwrap_or(f64::NAN))
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn source_ground_mode(&self,mut c:Option<&mut Collector<'_>>,k:&kerbs::Prepared,stairs:&[[[f64;3];3]],cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,picture:GroundPicture,profile:crate::ground_work::Profile,witness_enabled:bool)->Result<Ground>{
+    pub(super) fn source_ground_mode(&self,mut c:Option<&mut Collector<'_>>,k:&kerbs::Prepared,stairs:&[[[f64;3];3]],cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,picture:GroundPicture,profile:crate::ground_work::Profile,witness_enabled:bool,placement_queries:bool)->Result<Ground>{
         let work_limit=profile.limit();
         let cancelled = || cancel.is_some_and(|f| f());
         let quality=matches!(picture,GroundPicture::Quality{..});
         // Cover the complete pre-conform position stream alongside the kernel.
         // Both physical paths need the original lattice stations. Display
         // refinement collects its own positions below, never for contacts.
-        let lattice=!quality && cut.is_some();
+        // A private support World keeps the actual height samplers, roads,
+        // kerbs and occupancy. With no collector, picture or wall faces
+        // there is no consumer of triangulation or lattice wall cuts.
+        let queries_only = placement_queries && c.is_none() && matches!(picture, GroundPicture::None { .. }) && !witness_enabled;
+        let lattice=!queries_only && !quality && cut.is_some();
         let corners=if lattice {3*TRIANGLES}else if quality && self.water_has_labels(){131_072}else{0};
         let picture=picture.remaining(corners*16)?;
         if lattice && let Some(index)=cut.as_mut(){
@@ -572,6 +577,10 @@ impl World {
                 || ORDER[1..].contains(&name.as_str())),
             "R1 unimplemented road family"
         );
+        if queries_only {
+            ensure!(!cancelled(), "support ground cancelled");
+            return Ok(Ground::default());
+        }
         // Source builtGround without level grids draws A.bridge then R.bridge
         // on its actual draped ground. With levels, the lower layer excludes
         // both: the physical deck belongs to the separate declared slab.
@@ -796,11 +805,11 @@ impl World {
             .with_context(|| format!("R1 {name} coverage {i}; prior work={work}"))?;
             let prepare_work=mask.work();
             let color = match *name {
-                "road"|"bed_asphalt" => [98,98,100].map(crate::linear),
-                "sett"|"bed_sett" => [138,132,122].map(crate::linear),
+                "road"|"bed_asphalt" => [122,121,122].map(crate::linear),
+                "sett"|"bed_sett" => [128,123,118].map(crate::linear),
                 "pavement" => [0.43,0.42,0.39],
                 "pavement_asphalt" => [146,144,140].map(crate::linear),
-                "parking"=>[106,105,104].map(crate::linear),
+                "parking"=>[128,127,125].map(crate::linear),
                 "bridge"=>[109,108,106].map(crate::linear),
                 _ => crate::land_use::road_finish(name).map_or([0.30, 0.29, 0.26],|(_,color)|color),
             };
@@ -837,7 +846,7 @@ impl World {
                         out.road.materials.push(crate::MaterialRange{vertices:first..first,family:if sett{crate::MaterialFamily::Setts}else{crate::MaterialFamily::Asphalt}});
                     }
                     for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}
-                    let color=if sett{[138,132,122]}else{[98,98,100]}.map(crate::linear);
+                    let color=if sett{[128,123,118]}else{[122,121,122]}.map(crate::linear);
                     display.render_witness(profile,&mut out.road,t,color,true,Kind::Road,&mut witness,phase.bytes(),scratch,cancel)?;
                     out.road.materials.last_mut().context("street range")?.vertices.end=out.road.vertices.len();
                     Ok(())

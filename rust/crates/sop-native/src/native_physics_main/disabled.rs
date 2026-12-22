@@ -50,7 +50,9 @@ impl State {
     pub fn plan_board_sources(&mut self,_epoch:u64,_boards:&[Arc<sop_world::building_close::Board>])->Result<()>{Ok(())}
     pub fn retain_boards(&mut self,_epoch:u64,boards:&[Arc<sop_world::building_close::Board>],_walker:Option<[f64;2]>)->Result<bool>{Ok(boards.is_empty())}
     pub fn can_retire_step(&self,_epoch:u64,_flight:&sop_world::building_close::Flight,_walker:Option<[f64;2]>)->Result<bool>{super::validate_request(self.requested)?;Ok(true)}
-    pub fn landmark_supported(&self,_map:&Arc<sop_world::MapIndex>,_bounds:[[f64;3];2],_walker:Option<[f64;2]>)->Result<bool>{super::validate_request(self.requested)?;Ok(false)}
+    pub fn mark_landmark_support(&self, _map: &Arc<sop_world::MapIndex>, _queries: &mut [([[f64; 3]; 2], bool)]) -> Result<()> {
+        super::validate_request(self.requested)
+    }
     pub fn plan_landmark_sources(&mut self,_map:&Arc<sop_world::MapIndex>,_tiles:&[sop_world::streaming::TileId])->Result<()>{super::validate_request(self.requested)}
     pub fn prepare_close(&mut self,_epoch:u64,_flights:&[Arc<sop_world::building_close::Flight>],boards:&[Arc<sop_world::building_close::Board>],_cache:&Cache<PreparedTile>,_walker:Option<[f64;2]>)->Result<bool>{super::validate_request(self.requested)?;Ok(boards.is_empty())}
     pub fn hold_benches(&mut self,_wait:bool){}
@@ -70,6 +72,7 @@ impl State {
     pub fn kick_boards(&mut self,_epoch:u64,_walker:&sop_core::player::Walker,_level:i32,_active:bool)->Result<()>{Ok(())}
     pub fn with_board_knocks(&mut self,_epoch:u64,_consume:impl FnMut(u64,&sop_world::building_close::Board,f64,f64,[f64;3],Option<sop_core::city_identity::CityActorId>)->Result<()>)->Result<()>{Ok(())}
     pub fn step_keys(&self)->impl Iterator<Item=(Ticket,u32,u32,[u8;32])>+'_ {std::iter::empty()}
+    pub(crate) fn missing_required_source(&self, _: &Cache<PreparedTile>) -> bool { false }
     pub fn capture_required(&self, _tile: sop_world::streaming::TileId) -> bool {
         false
     }
@@ -100,6 +103,7 @@ impl State {
     pub fn demands(&self) -> &[Demand] {
         &[]
     }
+    pub fn cooking_ahead(&self) -> bool { false }
     pub fn pending_jobs(&self) -> usize {
         0
     }

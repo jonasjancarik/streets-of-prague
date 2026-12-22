@@ -106,6 +106,18 @@ impl MapScope {
     pub fn shell_reuse(&self)->Option<&sop_world::building_shell::Reuse>{
         self.shell.as_ref().map(|(reuse,_)|reuse)
     }
+    /// Work and Finished each carry this very same scope. The World pin
+    /// already covers decoded metadata, shelters and both Arc counters.
+    /// Only subtract the index after verifying the exact immutable owners.
+    #[cfg(feature = "rapier-physics")]
+    pub(super) fn resident_cook_pin(&self, tile: &PreparedTile,
+        source: &sop_world::physics_source::Prepared) -> Result<usize> {
+        source.check_world(&self.index, &tile.world, source.tile(), tile.source_digest)?;
+        tile.ground_world_pin_bytes().checked_sub(self.index_bytes)
+            .and_then(|bytes| bytes.checked_add(source.retained_bytes()))
+            .and_then(|bytes| bytes.checked_add(2 * size_of::<usize>()))
+            .context("R1 resident World and collision input pin overflow")
+    }
     pub fn index(&self) -> &Arc<MapIndex> {
         &self.index
     }

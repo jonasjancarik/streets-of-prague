@@ -235,17 +235,16 @@ impl Prepared {
         self.heap_bytes() + self.page_cpu_bytes()
     }
 }
-pub fn prepare(
+fn survey(
     world: &Arc<World>,
-    digest: [u8; 32],
     budget: Budget,
+    sections_only: bool,
     cancel: &dyn Fn() -> bool,
-) -> Result<Prepared> {
+) -> Result<(geometry::Geometry, usize)> {
     ensure!(!cancel(), "mapped fences cancelled");
     ensure!(world.tiles.len() == 1, "mapped fence source World owner");
     let phase = budget.preparation_bytes.min(PREPARATION_BYTES);
     let metadata = &world.tiles[0].metadata;
-    let tile = TileId(metadata.i, metadata.j);
     let rows = &metadata.fences;
     ensure!(rows.len() <= 4096, "mapped fence line cap");
     // These are already owned by the exact completed World, not a second JSON
@@ -275,8 +274,41 @@ pub fn prepare(
             sections: MAX_SECTIONS,
             work: WORK,
         },
+        sections_only,
         cancel,
     )?;
+    Ok((g, bytes))
+}
+
+/// A placement World never uploads a fence or hedge. Keep the same section
+/// ordinals, cancellation, work and vertex checks as the drawing path.
+pub(crate) fn prepare_standing(
+    world: &Arc<World>,
+    budget: Budget,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Arc<Standing>> {
+    let (g, bytes) = survey(world, budget, true, cancel)?;
+    ensure!(g.parts.iter().all(Vec::is_empty), "support emitted fence vertices");
+    ensure!(g.heap_bytes().checked_add(g.sections.len() * size_of::<u16>())
+        .and_then(|n| n.checked_add(size_of::<Standing>() + 2 * size_of::<usize>()))
+        .is_some_and(|n| n <= bytes), "standing fence admission");
+    let standing = Arc::new(Standing::new(g.sections)?);
+    ensure!(standing.bytes() <= bytes && g.stats.peak_bytes <= bytes, "standing fence budget");
+    ensure!(!cancel(), "mapped fences cancelled");
+    Ok(standing)
+}
+
+pub fn prepare(
+    world: &Arc<World>,
+    digest: [u8; 32],
+    budget: Budget,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Prepared> {
+    let (g, bytes) = survey(world, budget, false, cancel)?;
+    let phase = budget.preparation_bytes.min(PREPARATION_BYTES);
+    let metadata = &world.tiles[0].metadata;
+    let tile = TileId(metadata.i, metadata.j);
+    let rows = &metadata.fences;
     let vertices = std::array::from_fn(|i| g.parts[i].len());
     let gs = g.stats;
     let base = g.heap_bytes() - g.sections.capacity()*size_of::<Section>();

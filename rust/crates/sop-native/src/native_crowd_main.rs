@@ -262,15 +262,15 @@ fn accepted_region(stream:&Streaming,world:&GroundView<'_>,pins:&mut Option<&mut
 }
 fn credit_wait(error:&anyhow::Error)->bool {error.chain().any(|e|matches!(e.downcast_ref::<sop_core::network::NetworkError>(),Some(sop_core::network::NetworkError::Limit("retained graph budget"))))}
 #[allow(clippy::too_many_arguments)]
-pub(super) fn scatter(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp,field:&native_footfall::Prepared,at:[f64;2],centre:[f64;2],radius:f64,only_far:bool,wardrobe:sop_core::crowd::Wardrobe,random:&mut dyn FnMut()->f64)->Result<bool>{
-    match scatter_inner(crowd,stream,mvp,field,at,centre,radius,only_far,wardrobe,random,None){Err(e) if credit_wait(&e)=>Ok(false),other=>other}
+pub(super) fn scatter(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp,field:&native_footfall::Prepared,at:[f64;2],centre:[f64;2],radius:f64,only_far:bool,wardrobe:sop_core::crowd::Wardrobe,random:&mut dyn FnMut()->f64,medical:Option<&crate::native_medical::State>)->Result<bool>{
+    match scatter_inner(crowd,stream,mvp,field,at,centre,radius,only_far,wardrobe,random,None,medical){Err(e) if credit_wait(&e)=>Ok(false),other=>other}
 }
 /// Prepare actual Source tile-near weights in their authored occurrence order.
 /// Missing metadata and worker credit remain readiness, never an empty sampler.
 #[allow(clippy::too_many_arguments)]
 fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp,
     field:&native_footfall::Prepared,at:[f64;2],centre:[f64;2],radius:f64,only_far:bool,
-    wardrobe:sop_core::crowd::Wardrobe,random:&mut dyn FnMut()->f64,mut pins:Option<&mut support::SupportPins>)->Result<bool> {
+    wardrobe:sop_core::crowd::Wardrobe,random:&mut dyn FnMut()->f64,mut pins:Option<&mut support::SupportPins>,medical:Option<&crate::native_medical::State>)->Result<bool> {
     let Some(settings)=crowd.source_population_settings()else{return Ok(true);};
     let world=GroundView::new(&mvp.world,Some(stream));
     if !crowd.source_scatter_active(){
@@ -281,17 +281,41 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
         };
         let reach = if only_far { 330_f64.min(radius+90.) } else { 330.*0.6 };
         let (sampler, want) = match scope.scatter(field, at, reach, settings)? {
-            Scatter::Waiting(_) => return Ok(false),
+            Scatter::Waiting(_) => return Ok(only_far),
             Scatter::Empty => { crowd.source_empty_scatter(&world)?; return Ok(true); }
             Scatter::Ready(sampler, want) => (sampler, want),
         };
         crowd.make_source_pass(&stream.navigation.walk,stream.navigation.revision(),sampler,want,only_far,at)?;
     }
+    if only_far {
+        // Live maintenance is synchronous on the resident world. Never ask
+        // the private worker or pin an offscreen edge for a future frame.
+        return Ok(crowd.advance_scatter_search(&stream.navigation.walk,&world,&world,
+            wardrobe, random, &mut |p| (p[0]-centre[0]).hypot(p[1]-centre[1])>radius,
+            &mut |_,_|false, &mut |p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff),
+            &|id|medical.is_some_and(|m|m.attending(id)))?);
+    }
     let mut support_error=None;
     if let Some(pins)=pins.as_deref_mut(){pins.begin_scatter();}
-    let ready=crowd.advance_source_scatter(&stream.navigation.walk,&world,wardrobe,random,
+    let ready=if stream.private_search_active(){
+        let search=crate::streaming::placement::Search(stream);
+        crowd.advance_scatter_search(&stream.navigation.walk,&world,&search,wardrobe,random,
+            &mut|p|(p[0]-centre[0]).hypot(p[1]-centre[1])>radius,
+            &mut|bounds,relocate|{
+                if relocate && support_error.is_none() && search.ready_for(bounds){
+                    if let Some(pins)=pins.as_deref_mut() && let Err(e)=pins.capture(&stream.cache,&stream.coverage,Some(bounds)){
+                        support_error=Some(e);return false
+                    }
+                    tracing::debug!(target:"sop_native::scatter",?bounds,"private search");
+                    return true
+                }
+                accepted_region(stream,&world,&mut pins,&mut support_error,bounds)
+            },&mut|p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff),&|_|false)?
+    }else{
+    crowd.advance_source_scatter(&stream.navigation.walk,&world,wardrobe,random,
         &mut|p|(p[0]-centre[0]).hypot(p[1]-centre[1])>radius,
-        &mut|bounds|accepted_region(stream,&world,&mut pins,&mut support_error,bounds),&mut|p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?;
+        &mut|bounds|accepted_region(stream,&world,&mut pins,&mut support_error,bounds),&mut|p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?
+    };
     if let Some(error)=support_error{return Err(error);}
     if let Some(pins)=pins {
         pins.finish_scatter_batch(&stream.cache,&stream.coverage,crowd.scatter_support_positions())?;
@@ -353,7 +377,7 @@ fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::N
         if !traffic.initial_complete(){return Ok(false);}
     }
     if !crowd.source_population_ready()
-        && !scatter_inner(crowd,stream,mvp,field,at,centre,radius,false,wardrobe,&mut||random.draw(),pins.as_deref_mut())? {
+        && !scatter_inner(crowd,stream,mvp,field,at,centre,radius,false,wardrobe,&mut||random.draw(),pins.as_deref_mut(),None)? {
         return Ok(false);
     }
     let mut support_error=None;

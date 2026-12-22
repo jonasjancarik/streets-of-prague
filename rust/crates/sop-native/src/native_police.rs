@@ -70,6 +70,81 @@ struct AirPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,gu
 struct CarPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty,conditions:RoadConditions,index:usize,prepared:bool,target_height:f64,shot:Option<(CityActorId,police::Shot)>}
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum EarlyStage{Patrol,Wanted,Enlist,Send,Spawn,Trim}
+#[derive(Clone, Copy)]
+struct Dispatch {
+    seconds: f64,
+    // At most one placement batch can yield to streaming. An outstanding
+    // response then regains the usual mandatory support path.
+    deferred: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StreetSearch {
+    RetryLater,
+    PreferReady,
+    Wait,
+}
+type UnreadyChaser = (sop_core::traffic::PoliceConstructor, Option<Point>);
+impl StreetSearch {
+    fn stop_on_missing(self, first: &mut Option<UnreadyChaser>, proposal: UnreadyChaser) -> bool {
+        if self != Self::RetryLater { first.get_or_insert(proposal); }
+        self == Self::Wait
+    }
+}
+impl Dispatch {
+    fn new(seconds: f64) -> Self {
+        Self { seconds, deferred: false }
+    }
+    fn due(&mut self, dt: f64) -> bool {
+        self.seconds -= dt;
+        if self.seconds >= 0. {
+            return false;
+        }
+        self.seconds = 1.5;
+        true
+    }
+
+    fn search(self, retained: bool) -> StreetSearch {
+        if retained { StreetSearch::Wait }
+        else if self.deferred { StreetSearch::PreferReady }
+        else { StreetSearch::RetryLater }
+    }
+}
+#[test]
+fn chaser_retry_retains_only_the_first_unready_constructor() {
+    let graph = sop_core::network::DriveGraph::default();
+    let proposal = |x| {
+        let placed = sop_core::police::roadblock::Placed { point: [x, 3.], heading: 0. };
+        let car = sop_core::traffic::PoliceConstructor::at_roadblock(&graph, placed, &mut || 0.2).unwrap();
+        (car, Some([x, 4.]))
+    };
+    let mut first = None;
+    assert!(!StreetSearch::RetryLater.stop_on_missing(&mut first, proposal(1.)));
+    assert!(first.is_none());
+    for x in 2..=30 {
+        assert!(!StreetSearch::PreferReady.stop_on_missing(&mut first, proposal(x as f64)));
+    }
+    let pending = first.take().unwrap();
+    assert_eq!(pending.0.car().x, 2.);
+    assert_eq!(pending.1, Some([2., 4.]));
+    assert!(StreetSearch::Wait.stop_on_missing(&mut first, pending));
+    assert_eq!(first.unwrap().0.car().x, 2.);
+}
+#[test]
+fn chaser_placement_retries_once_without_restarting_an_existing_dispatch() {
+    let mut timer = Dispatch::new(0.01);
+    assert!(!timer.due(0.01));
+    assert!(timer.due(1. / 60.));
+    assert_eq!(timer.search(false), StreetSearch::RetryLater);
+    assert_eq!(timer.search(true), StreetSearch::Wait);
+    timer.deferred = true;
+    assert_eq!(timer.seconds, 1.5);
+    for _ in 0..48 {
+        assert!(!timer.due(1. / 32.));
+    }
+    assert!(timer.due(1. / 60.));
+    assert_eq!(timer.search(false), StreetSearch::PreferReady);
+    assert_eq!(timer.search(true), StreetSearch::Wait);
+}
 struct EarlyPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,guns:police::GunDifficulty,conditions:RoadConditions,stage:EarlyStage,policy:Option<police::Step>,chasing:usize,want:usize}
 struct OfficerPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty,index:usize,target_key:Option<native_motion::Key>,shot:Option<(CityActorId,police::Shot)>}
 #[derive(Clone,Copy)]
@@ -258,7 +333,7 @@ pub struct State {
     pending: Option<SpawnCandidate>,
     pending_chaser: Option<(sop_core::traffic::PoliceConstructor, usize)>,
     spawn_t: f64,
-    send_t: Option<f64>,
+    send_t: Option<Dispatch>,
     search: police::Search,
     ordinal: u64,
     last_stamp: Option<u64>,
@@ -279,6 +354,21 @@ fn sample(random: &mut impl FnMut() -> f64) -> Result<f64, NetworkError> {
     } else {
         Err(NetworkError::Invalid("police shared random"))
     }
+}
+// Missing navigation uses the existing no-route steering path and replan
+// timer. Keep limits, invalid owners, ground and contact failures strict.
+fn optional_way<T>(result: Result<Option<T>, NetworkError>) -> Result<Option<T>, NetworkError> {
+    match result {
+        Err(NetworkError::Invalid("police street receipts unavailable" | "police path receipts unavailable")) => Ok(None),
+        other => other,
+    }
+}
+#[test]
+fn unavailable_route_can_retry_without_swallowing_contact_or_budget_errors() {
+    assert_eq!(optional_way::<u8>(Err(NetworkError::Invalid("police path receipts unavailable"))).unwrap(), None);
+    assert_eq!(optional_way(Ok(Some(7))).unwrap(), Some(7));
+    assert!(optional_way::<u8>(Err(NetworkError::Invalid("PIT collision support unavailable"))).is_err());
+    assert!(optional_way::<u8>(Err(NetworkError::Limit("police path"))).is_err());
 }
 fn unavailable(error: NetworkError) -> bool {
     matches!(
@@ -462,6 +552,9 @@ impl State {
             status["missing"].as_array_mut().unwrap().retain(|v|v!="four_plus_star_response"&&v!="car_shooting");
         }
         status["response_setup"]=serde_json::json!({"pending":self.response_credit.is_some(),"wait":self.response_wait,"demand":self.response_demand,"block_in":self.block_t,"cutoff_in":self.cut_t,"block":self.block.as_ref().map(|b|serde_json::json!({"key":b.key(),"spot":b.spot,"elapsed":b.elapsed,"cars":b.ids().collect::<Vec<_>>()}))});
+        if let Some(timer) = self.send_t.filter(|s| s.deferred) {
+            status["response_setup"]["placement_retry_s"] = timer.seconds.into();
+        }
         status["tracers"]=serde_json::json!({"active":self.tracers.len(),"pictures":self.tracers.pictures().collect::<Vec<_>>()});
         status["officer_callback"]=self.officer_credit.as_ref().map(|p|serde_json::json!({"epoch":p.epoch,"stamp":p.stamp,"index":p.index,"target_car":p.target_key.map(|k|format!("{k:?}")),"shot":p.shot.map(|(person,shot)|serde_json::json!({"person":person,"shot":shot}))})).unwrap_or(serde_json::Value::Null);
         #[cfg(feature="rapier-physics")]
@@ -1064,8 +1157,8 @@ impl State {
                     .edges(frame.navigation, frame.coverage, frame.target.point, 320.)
                 {
                     Ok(edges) => edges,
-                    Err(error) if unavailable(error) => {
-                        self.hold = Some(error);
+                    Err(NetworkError::Invalid("police candidate receipts unavailable")) => {
+                        self.spawn_t = 2.;
                         return Ok(());
                     }
                     Err(error) => return Err(error),
@@ -1095,18 +1188,11 @@ impl State {
             self.response_demand = None;
             return Ok(());
         }
-        let mut verified=[None;32];
-        if let Some(point)=sight_support(frame.environment.world(),frame.coverage,[p.x,p.y],frame.target.point,&mut verified)?{
-            // Retain the exact already selected constructor, never re-roll a
-            // patrol because its future sight corridor is still preparing.
-            self.pending=Some(candidate);
-            if self.full_source(){self.response_demand=Some(point);}
-            self.hold=Some(NetworkError::Invalid("police sight support unavailable"));
-            return Ok(());
-        }
+        // No vehicle or lease yet. Retry ordinary patrol selection on its
+        // existing timer when this offscreen street has not loaded.
         if !frame.environment.world().ready(p.x, p.y) {
-            self.pending = Some(candidate);
-            self.hold = Some(NetworkError::Invalid("police patrol support unavailable"));
+            self.hold = None;
+            self.response_demand = None;
             return Ok(());
         }
         if self.full_source(){
@@ -1142,6 +1228,10 @@ impl State {
             SpawnOutcome::Empty => {}
         }
         Ok(())
+    }
+    pub(crate) fn strict_sight_required(&self) -> bool {
+        self.arresting || self.wanted.stars() > 0 || !self.cars.is_empty()
+            || !self.officers.is_empty() || self.air_pending()
     }
     /// Read-only certificate for the next ordinary sight phase. The bounded
     /// finite mover/other-contact/witness envelope covers BOTH
@@ -1259,7 +1349,7 @@ impl State {
             if prefix.epoch!=frame.epoch||prefix.stamp!=frame.stamp||prefix.dt!=frame.dt||prefix.target.point!=frame.target.point||prefix.target.velocity!=frame.target.velocity{return Err(NetworkError::Invalid("police air retained prefix owner"));}
             let policy=prefix.policy;frame.guns=prefix.guns;return self.finish_air_and_officers(&mut frame,traffic,motion,pictures,policy,random,on_busted);
         }
-        if let Some(point)=self.sight_support(traffic, frame.environment.world(), frame.coverage, frame.target.point, frame.crowd)? {
+        if self.strict_sight_required() && let Some(point)=self.sight_support(traffic, frame.environment.world(), frame.coverage, frame.target.point, frame.crowd)? {
             if self.full_source(){self.response_demand=Some(point);}
             self.hold=Some(NetworkError::Invalid("police sight support unavailable"));
             return Ok(());
@@ -1394,20 +1484,19 @@ impl State {
         if early.stage==EarlyStage::Send{
         if chasing < want {
             match self.send_t {
-                None => self.send_t = Some(response.send * (1. + sample(random)?)),
-                Some(t) => {
-                    let t = t - frame.dt;
-                    if t < 0. {
-                        self.send_t = Some(1.5);
+                None => self.send_t = Some(Dispatch::new(response.send * (1. + sample(random)?))),
+                Some(mut timer) => {
+                    if timer.due(frame.dt) {
+                        self.send_t = Some(timer);
                         if full{early.stage=EarlyStage::Spawn;}else{
                         if self.spawn_chaser(frame,traffic,motion,pictures,policy.goal.point,random)? {
                             self.send_t = None
                         } else if self.hold.is_some() {
-                            self.send_t = Some(-1.);
+                            self.send_t = Some(Dispatch::new(-1.));
                         }
                         }
                     } else {
-                        self.send_t = Some(t)
+                        self.send_t = Some(timer)
                     }
                 }
             }
@@ -1685,6 +1774,25 @@ impl State {
     pub(crate) fn air_mut(&mut self)->Option<&mut air::State>{self.air.as_deref_mut()}
     fn early_credit(&self)->Option<&EarlyPrefix>{self.source_storage.as_ref().and_then(|s|s.early_prefix.as_ref())}
     fn car_credit(&self)->Option<&CarPrefix>{self.source_storage.as_ref().and_then(|s|s.car_prefix.as_ref())}
+    pub(crate) fn pending_operation(&self) -> &'static str {
+        if let Some(p) = self.early_credit() {
+            return match p.stage {
+                EarlyStage::Patrol => "actual_police_patrol",
+                EarlyStage::Wanted => "actual_police_wanted",
+                EarlyStage::Enlist => "actual_police_enlist",
+                EarlyStage::Send => "actual_police_send",
+                EarlyStage::Spawn => "actual_police_spawn",
+                EarlyStage::Trim => "actual_police_trim",
+            };
+        }
+        if let Some(p) = self.car_credit() {
+            return if p.shot.is_some() { "actual_police_car_shot" } else { "actual_police_car" };
+        }
+        if let Some(p) = &self.officer_credit {
+            return if p.shot.is_some() { "actual_police_officer_shot" } else { "actual_police_officer" };
+        }
+        if self.response_credit.is_some() { "actual_police_response" } else { "actual_police_air" }
+    }
     pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()||self.response_credit.is_some()||self.officer_credit.is_some()||self.car_credit().is_some()||self.early_credit().is_some()}
     pub(crate) fn air_credit_matches(&self,epoch:u32,dt:f64)->bool{self.air_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.response_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.officer_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.car_credit().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.early_credit().is_some_and(|p|p.epoch==epoch&&p.dt==dt)}
     pub(crate) fn air_frame_target(&self)->Option<Target>{self.response_credit.as_ref().map(|p|p.target).or_else(||self.air_credit.as_ref().map(|p|p.target)).or_else(||self.officer_credit.as_ref().map(|p|p.target)).or_else(||self.car_credit().map(|p|p.target)).or_else(||self.early_credit().map(|p|p.target))}
@@ -1712,8 +1820,20 @@ impl State {
             }
             Err(error) => return Err(error),
         };
+        // Search all 30 streets before stalling a pursuit. The first batch
+        // can yield to the normal 1.5 s timer. On the next batch retain the
+        // first unready proposal while looking for an already supported one.
+        // No actor, physical owner, crew or event exists until adoption.
+        let search = if cfg!(all(feature = "rapier-physics", not(target_arch = "wasm32")))
+            && self.full_source() && self.hold.is_none()
+        {
+            self.send_t.map_or(StreetSearch::Wait, |t| t.search(self.pending_chaser.is_some()))
+        } else {
+            StreetSearch::Wait
+        };
+        let mut fallback = None;
         let mut remaining = self.pending_chaser.as_ref().map_or(30, |(_, n)| *n);
-        while remaining > 0 || self.pending_chaser.is_some() {
+        'street: while remaining > 0 || self.pending_chaser.is_some() {
             let candidate = if let Some((candidate, _)) = self.pending_chaser.take() {
                 candidate
             } else {
@@ -1731,48 +1851,60 @@ impl State {
                 if !(140. ..=300.).contains(&d) || !frame.environment.offscreen([p.x, p.y]) {
                     continue;
                 }
-                sop_core::traffic::PoliceConstructor::on_source_edge(
-                    &frame.navigation.drive,
-                    e,
-                    station,
-                    random,
-                )?
+                match sop_core::traffic::PoliceConstructor::on_source_edge(
+                    &frame.navigation.drive, e, station, random,
+                ) {
+                    Ok(candidate) => candidate,
+                    // A second proposal must fit alongside the first one.
+                    Err(NetworkError::Limit("retained graph budget")) if fallback.is_some() => break,
+                    Err(error) => return Err(error),
+                }
             };
-            // Source .some short-circuits in the actual 12(+8) sample order.
-            // Unknown support retains this exact constructor and its one paint
-            // draw, rather than consuming another selection on the next step.
-            let mut blocked = false;
+            // Check the actual samples in Source order. An unloaded cell
+            // never qualifies as free space. A retained choice must retry
+            // that exact site and may not advance the timer or the RNG.
+            let mut missing_ground = false;
             for [x, y] in candidate.car().world_samples() {
                 if frame.environment.world().outside_coverage(x, y) {
-                    blocked = true;
-                    break;
+                    continue 'street;
                 }
                 if !frame.environment.world().ready(x, y) {
-                    self.pending_chaser = Some((candidate, remaining));
-                    self.hold = Some(NetworkError::Invalid(
-                        "police spawn collision support unavailable",
-                    ));
-                    return Ok(false);
-                }
-                if frame.environment.world().grid_at(x, y) != 0 {
-                    blocked = true;
+                    missing_ground = true;
                     break;
                 }
+                if frame.environment.world().grid_at(x, y) != 0 {
+                    continue 'street;
+                }
             }
-            if blocked {
+            let mut support = Support::default();
+            let mut missing_peer = None;
+            if !missing_ground {
+                support.track(frame.environment.world(), candidate.car().x, candidate.car().y);
+                if self.full_source() {
+                    let peers = BirthPeers { traffic, motion, bodies: &*frame.bodies, police: &self.cars, staged: &[] };
+                    match frame.environment.source_birth(candidate.car(), &support, None, (frame.epoch,frame.stamp), peers)? {
+                        BirthReady::Missing(point) => missing_peer = Some(point),
+                        BirthReady::Blocked if search == StreetSearch::PreferReady => continue,
+                        BirthReady::Blocked => {
+                            self.hold = None;
+                            self.response_demand = None;
+                            return Ok(false);
+                        }
+                        BirthReady::Ready => {}
+                    }
+                }
+            }
+            if missing_ground || missing_peer.is_some() {
+                if search == StreetSearch::RetryLater {
+                    self.send_t.as_mut().unwrap().deferred = true;
+                }
+                if search.stop_on_missing(&mut fallback, (candidate, missing_peer)) { break; }
                 continue;
             }
-            let p = [candidate.car().x, candidate.car().y];
-            let mut support = Support::default();
-            support.track(frame.environment.world(), p[0], p[1]);
-            let physical_birth=if self.full_source(){
-                match frame.environment.source_birth(candidate.car(),&support,None,(frame.epoch,frame.stamp),BirthPeers{traffic,motion,bodies:&*frame.bodies,police:&self.cars,staged:&[]})?{
-                    BirthReady::Missing(point)=>{self.response_demand=Some(point);self.pending_chaser=Some((candidate,remaining));self.hold=Some(NetworkError::Invalid("Police actual sealed birth geometry pending"));return Ok(false);},
-                    BirthReady::Blocked=>{drop(candidate);self.hold=None;self.response_demand=None;return Ok(false);},
-                    BirthReady::Ready=>{},
-                }
+            drop(fallback);
+            let physical_birth = if self.full_source() {
                 Some(frame.environment.birth_frame((frame.epoch,frame.stamp))?.marker())
-            }else{None};
+            } else { None };
             let mut vehicle = candidate.adopt(&frame.navigation.drive, &self.ids, support)?;
             if sample(random)? < police::response(self.wanted.stars())?.ram {
                 vehicle
@@ -1784,6 +1916,15 @@ impl State {
             self.enlist(vehicle, frame.environment.world())?;
             if self.full_source(){let c=self.cars.last_mut().unwrap();c.source_birth=physical_birth;c.held=true;}
             return Ok(true);
+        }
+        if let Some((candidate, missing_peer)) = fallback {
+            self.pending_chaser = Some((candidate, remaining));
+            self.hold = Some(NetworkError::Invalid(if let Some(p) = missing_peer {
+                self.response_demand = Some(p);
+                "Police actual sealed birth geometry pending"
+            } else {
+                "police spawn collision support unavailable"
+            }));
         }
         Ok(false)
     }
@@ -2403,7 +2544,7 @@ fn chase_controls<E: Environment, H: HostBodies>(
         && goal.in_car
         && dist < 40.
         && level
-        && clear(frame.environment.world(), point, goal.point)?
+        && sight::visible(frame.environment.world(), point, goal.point)?
     {
         let t = 0.8f64.min(dist / 25.);
         let mut aim=police::Aim{point:[goal.point[0]+goal.velocity[0]*t,goal.point[1]+goal.velocity[1]*t],speed:12f64.max(goal.speed+6.)};
@@ -2443,7 +2584,7 @@ fn chase_controls<E: Environment, H: HostBodies>(
                 routes.roadside(frame.navigation, frame.coverage,
                     [goal.point[0]+vx*k,goal.point[1]+vy*k], goal.level)?
             };
-            chase.path = routes.route(
+            chase.path = optional_way(routes.route(
                 frame.navigation,
                 frame.coverage,
                 point,
@@ -2456,7 +2597,7 @@ fn chase_controls<E: Environment, H: HostBodies>(
                         .ok_or(NetworkError::Invalid("police actual car level"))?,
                     goal.level,
                 ],
-            )?;
+            ))?;
             chase.follower.station = 0.;
             chase.follower.replan = 1.2 + sample(random)? * 0.8;
         }
@@ -2561,7 +2702,7 @@ impl<E: Environment> Eyes<'_, E> {
         } else {
             reach
         };
-        Ok(d < far && clear(self.environment.world(), point, at)?)
+        Ok(d < far && sight::visible(self.environment.world(), point, at)?)
     }
 }
 impl<E: Environment> police::Observations for Eyes<'_, E> {
@@ -2619,7 +2760,7 @@ impl<E: Environment> police::Observations for Eyes<'_, E> {
         // drivers. The existing report delay gives them time to recover.
         for (_, p, _) in self.crowd.contact_people() {
             if distance([p.x, p.y], at) < radius
-                && (hear || clear(self.environment.world(), [p.x, p.y], at)?)
+                && (hear || sight::visible(self.environment.world(), [p.x, p.y], at)?)
             {
                 count += 1;
                 if count == 9 {
@@ -2635,7 +2776,7 @@ impl<E: Environment> police::Observations for Eyes<'_, E> {
             .filter(|v| v.police_body_key().is_none())
         {
             let p = [v.car.x, v.car.y];
-            if distance(p, at) < radius && (hear || clear(self.environment.world(), p, at)?) {
+            if distance(p, at) < radius && (hear || sight::visible(self.environment.world(), p, at)?) {
                 count += 1;
                 if count == 9 {
                     return Ok(count);
@@ -2823,13 +2964,14 @@ mod arrival_retirement_tests {
             let old=ids.allocate().unwrap();let stale=old.id();drop(old);
             assert!(state.r2_car_admission_limit(stale).is_err());
             let mut support=None;
-            let plan=crate::native_ridden_host::Plan::prepare(Some(&traffic),Some(&motion),Some(&state),None,None,cars.iter().copied(),None,[[0.,0.]],[None;2],&Pavement,&mut support,|_|Ok(false)).unwrap();
+            let mut plan = crate::native_ridden_host::Plan::default();
+            plan.prepare(Some(&traffic),Some(&motion),Some(&state),None,None,cars.iter().copied(),None,[[0.,0.]],[None;2],&Pavement,&mut support,|_|Ok(false)).unwrap();
             assert_eq!(plan.ids().collect::<Vec<_>>(),cars,"the complete actual17-car Source insertion order must reach the finite plan");
             assert!(support.is_none());
             // With no primary and no retained lease, a prop sweep alone
             // must select its actual owner and preserve the controller.
             let first = &state.cars[0].vehicle.car;
-            let plan = crate::native_ridden_host::Plan::prepare(
+            plan.prepare(
                 Some(&traffic), Some(&motion), Some(&state), None, None,
                 std::iter::empty(), None, [], [None; 2], &Pavement, &mut support,
                 |probe| Ok(std::ptr::eq(probe.car(), first)),

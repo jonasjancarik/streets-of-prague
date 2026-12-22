@@ -19,6 +19,18 @@ use sop_core::{
 // (stage, ticket if applicable, work serial, last host wait, last cohort wait)
 type ParkingObservation = (&'static str, Option<sop_world::streaming::Ticket>, Option<u64>, Option<&'static str>, Option<&'static str>);
 
+fn rail_picture_required(before: usize, after: usize, riding: bool) -> bool {
+    riding || before != after
+}
+
+#[test]
+fn rail_picture_required_for_any_selected_body_or_passenger() {
+    assert!(!rail_picture_required(12, 12, false));
+    assert!(rail_picture_required(12, 9, false));
+    assert!(rail_picture_required(12, 12, true));
+    assert!(rail_picture_required(12, 9, true));
+}
+
 fn parking_trace_enabled() -> bool {
     static ENABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLE.get_or_init(|| std::env::var("SOP_NATIVE_PARKING_TRACE").as_deref() == Ok("1"))
@@ -199,6 +211,14 @@ impl App {
         Ok(true)
     }
     pub(super) fn prepare_r2_tick(&mut self) -> Result<bool> {
+        // Keep both accepted and in-progress rosters paid across retries.
+        // An early hold must not publish the partly assembled candidate.
+        let mut candidate = self.r2_ridden_scratch.take().unwrap_or_default();
+        let result = self.prepare_r2_candidate(&mut candidate);
+        self.r2_ridden_scratch = Some(candidate);
+        result
+    }
+    fn prepare_r2_candidate(&mut self, ridden_plan: &mut crate::native_ridden_host::Plan) -> Result<bool> {
         let _cpu_phase = crate::native_cpu_phase("r2_prepare");
         let subphase = crate::native_cpu_phase("r2_prefix");
         if self.game.driving && self.game.car_support.level.is_some_and(|l|l>0)
@@ -381,9 +401,9 @@ impl App {
         // the whole preflight/Source prefix finishes, not merely this guard.
         if let Some(prefix)=self.r2_prefix.as_mut()&&prefix.support.is_some_and(|p|!p.cpu_only()){prefix.support=None;}
         let mut admission_support=self.r2_prefix.and_then(|p|p.support).filter(|p|p.cpu_only());
-        let ridden_plan=crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids().chain(handback_id),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support,self.physics.parked_prop_queries(u64::from(self.scene_epoch)));
-        let mut ridden_plan = match ridden_plan {
-            Ok(p) => p,
+        let admission = ridden_plan.prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids().chain(handback_id),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support,self.physics.parked_prop_queries(u64::from(self.scene_epoch)));
+        match admission {
+            Ok(()) => {},
             Err(crate::native_ridden_host::AdmissionError::Fault(error)) => return Err(error),
             Err(crate::native_ridden_host::AdmissionError::Hold(reason)) => {
                 if let Some(prefix) = self.r2_prefix.as_mut() { prefix.support = admission_support; }
@@ -569,7 +589,7 @@ impl App {
                 })
         } else { None };
         let epoch = u64::from(self.scene_epoch);
-        self.physics.begin_r2_person_queries(epoch,&ridden_plan,original.is_some(),owned_id)?;
+        self.physics.begin_r2_person_queries(epoch,ridden_plan,original.is_some(),owned_id)?;
         if let Some((car,matrix))=original { self.physics.r2_person_query_cold_car(epoch,None,car,Some(matrix[3][1]))?; }
         if let Some((id,car,matrix))=owned { self.physics.r2_person_query_cold_car(epoch,Some(id),car,Some(matrix[3][1]))?; }
         for v in peers() {
@@ -591,9 +611,9 @@ impl App {
             else{road_peers+=1;}
         }
         ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS&&police_peers<=police_limit&&medical_peers<=crate::native_physics::actors::contact_capacity::MEDICAL_CARS&&fire_peers<=crate::native_physics::actors::contact_capacity::FIRE_CARS,"R2 local road/police/medical/fire peer envelope: road={road_peers}, police={police_peers}, medical={medical_peers}, fire={fire_peers}");
-        if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),&ridden_plan,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
-        if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,&ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
-        if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,&ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
+        if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),ridden_plan,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
+        if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
+        if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
         if let Some(refuse)=self.refuse.owner.as_deref_mut()&&let Some(reason)=refuse.append_r2(&mut input,&self.physics,epoch,&near,&world)?{hold!(reason);}
         let _r2_people=crate::native_cpu_phase("r2_people");
         if let Some((id,point))=self.r2_prefix.and_then(|p|p.person_floor) {
@@ -622,13 +642,14 @@ impl App {
                     if self.physics.r2_person_unknown_relevant(epoch,id,[p.x,p.y],radius)? {person_floor!(id,p);}
                     continue;
                 };
-                let candidate=Snapshot {
-                    key:ActorKey::Person(id),
+                let query = crate::native_physics::actors::PersonQuery {
+                    id,
                     primitive:people.primitive(p.state==sop_core::crowd::State::Down,p.animation),
-                    matrix:glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(p.heading),glam::DVec3::new(p.x,height+p.z,-p.y)).to_cols_array_2d(),
-                    velocity:[p.vx,0.,-p.vy],angular_velocity:[0.;3],mass:0.,
+                    position: [p.x, height + p.z, -p.y],
+                    heading: p.heading,
+                    velocity: [p.vx, 0., -p.vy],
                 };
-                if !self.physics.r2_person_proxy_relevant(epoch,&candidate)? {continue;}
+                let Some(candidate) = self.physics.r2_civilian_proxy(epoch, &query)? else { continue; };
                 if held {person_floor!(id,p);}
                 civilian_proxies+=1;
                 if civilian_proxies>query_limit {hold!("actual_local_crowd_query_capacity");}
@@ -643,14 +664,24 @@ impl App {
             admitted.map_err(|e|anyhow::anyhow!("R2 walker capacity: {e:?}"))?;
         }
         if self.options.funiculars {
-            if self.gpu.as_ref().is_none_or(|g|self.funicular.prepared.as_ref().is_none_or(|p|!g.renderer.funicular_ready(p))){hold!("actual_funicular_picture_owner");}
+            // The CPU roster determines proximity, including riders and both
+            // endpoints. Keep device recovery and every selected hazard strict.
+            let before = input.remaining();
             if let Some(reason)=self.funicular.prepare_physics(self.progress.clock.t,&world,&near,&mut input)?{hold!(reason);}
+            if self.gpu.as_ref().is_none_or(|g| self.funicular.prepared.as_ref().is_none_or(|p|
+                (rail_picture_required(before, input.remaining(), self.funicular.active())) && !g.renderer.funicular_ready(p))) {
+                hold!("actual_funicular_picture_owner");
+            }
         }
         if self.options.trams{
             let Some(trams)=self.tram_service.owner.as_mut()else{hold!("actual_tram_runtime_owner");};
-            if self.gpu.as_ref().is_none_or(|g|g.renderer.trams_admission(&trams.models).is_err()){hold!("actual_tram_picture_owner");}
+            let before = input.remaining();
             let rail_near=|x:f64,y:f64,v:f64|near(x,y,v)||self.physics.r2_prop_centres().any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
             if let Some(reason)=trams.prepare_physics(self.progress.clock.t,&world,&rail_near,&mut input,ridden_plan.len())?{hold!(reason);}
+            if self.gpu.as_ref().is_none_or(|g| (rail_picture_required(before, input.remaining(), trams.active()))
+                && g.renderer.trams_admission(&trams.models).is_err()) {
+                hold!("actual_tram_picture_owner");
+            }
         }
         drop(_r2_people);
         drop(subphase);
@@ -754,7 +785,7 @@ impl App {
             }};
             Some((id,&v.car,matrix))
         }else{None};
-        let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),&world)?;
+        let prepared=crate::native_ridden_host::prepared(ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),&world)?;
         let walker=if let Some(s)=self.player_air.flight_body(){
             Some(([s.matrix[3][0],-s.matrix[3][2]],[s.velocity[0],-s.velocity[2]]))
         }else{(!self.game.driving&&!self.player_air.active()).then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]))};
@@ -788,7 +819,6 @@ impl App {
             let Some(stream)=self.streaming.as_ref()else{hold!("actual_rider_graph");};
             let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_picture");};
             anyhow::ensure!(view.assets.owns(&mvp.avatar),"actual rider FigureKit owner");
-            let near=|x:f64,y:f64,v:f64|centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt()) || near_peer(x,y,v);
             let Some(gpu)=self.gpu.as_ref()else{hold!("actual_rider_picture");};
             if !crate::native_cycle_view::Ready::from_renderer(&gpu.renderer).basic()
                 ||!gpu.renderer.simple_people_owns(&mvp.avatar)
@@ -800,24 +830,13 @@ impl App {
             crowd.sync_graph(&stream.navigation.walk,stream.navigation.revision())?;
             let Some(contacts)=self.cycle_contacts.as_mut()else{hold!("actual_rider_effect_owner");};
             let stamp=(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?);
-            // The one finite roster can contact standing Source, and every actual
-            // loose owner can encounter its ordinary wall pass. Other logical
-            // Traffic riders need only the real conservative car/rail query risk.
-            let motion=self.city_motion.as_ref().map(|m|&m.0);
-            let traffic=self.city_traffic.as_ref();
-            // A tram can shunt a mounted Traffic actor outside the player
-            // roster. Fund the same rider and bag before the solve even if
-            // no other road vehicle reaches this section of track.
-            let rail_at=self.player_air.effects.as_ref().map_or(me,|c|c.me);
-            let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts::<false>(rail_at, |_| {}));
-            let requests=traffic.into_iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()),false)))
-                .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|a|(a.vehicle(),a.held(),true))))
-                .filter(|(v,held,loose)|v.car.cycle_rider().is_some()&&!held&&Some(v.id())!=owned_id&&(selected(v.id())||*loose||near(v.car.x,v.car.y,v.car.speed())
-                    ||rail.as_ref().is_some_and(|test|test(&v.car,v.support.height))
-                    ||original.into_iter().chain(owned.map(|(_,c,m)|(c,m))).any(|(c,m)|crate::native_physics::driver::contact_reachable(&v.car,v.support.height,c,Some(m[3][1])))
-                    ||traffic.into_iter().flat_map(|t|t.agents()).map(|a|a.vehicle()).chain(motion.into_iter().flat_map(|m|m.loose()).map(|a|a.vehicle()))
-                        .any(|other|other.id()!=v.id()&&crate::native_physics::driver::contact_reachable(&v.car,v.support.height,&other.car,other.support.height))))
-                .filter_map(|(v,_,_)|v.car.cycle_rider().map(|rider|crate::native_crowd::rider_reservation::Request{id:v.id(),rider,bag:v.car.courier.is_some(),region:[[v.car.x,v.car.y];2]}));
+            // Contacts can occur after traffic moves or a held actor resumes.
+            // Distance at preflight cannot exclude a later throw. Reserve the
+            // bounded mounted roster without constructing people or querying ground.
+            let traffic=self.city_traffic.iter().flat_map(|t|t.agents().iter().map(|a|a.vehicle()));
+            let loose=self.city_motion.iter().flat_map(|m|m.0.loose().iter().map(|a|a.vehicle()));
+            let requests=crate::native_crowd::rider_reservation::mounted_requests(
+                traffic.chain(loose).map(|v|(v.id(),&v.car)),owned_id);
             if let Err(reason)=contacts.reserve_external_iter(stamp,crowd,&stream.navigation.walk,&world,requests,&mut |bounds|ready_region(&world,bounds)){
                 self.physics.r2_consumer_wait(Some(match reason{
                     crate::native_motion_bridge::cycles::Error::Limit=>"actual_rider_capacity",
@@ -852,7 +871,7 @@ impl App {
             )?;
         }
         drop(selected);
-        self.r2_ridden_plan=ridden_plan;
+        std::mem::swap(&mut self.r2_ridden_plan, ridden_plan);
         self.r2_input = Some(input);
         Ok(true)
     }

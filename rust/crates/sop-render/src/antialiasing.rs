@@ -109,8 +109,11 @@ mod tests {
             }
             let donors=reserved::<crate::city_avatars::ReadyCityAvatars>(crate::city_avatars::DONORS-1);
             assert_eq!(donors,crate::city_avatars::DONOR_HEAP_PIPELINE_SLOTS);
-            assert_eq!(HEAP_PIPELINE_SLOTS,reserved::<crate::sun_shadows::Pipeline>(5)+reserved::<Pipeline>(8)+donors);
-            assert_eq!(HEAP_PIPELINE_SLOTS,104,"13 surface +13*7 real donor owner slots");
+            // Native tram surfaces include EndCurtain and PathBorder.
+            assert_eq!(crate::mapped_fences::PIPELINE_COUNT, 5);
+            assert_eq!(crate::static_tram::PIPELINE_COUNT, 10);
+            assert_eq!(HEAP_PIPELINE_SLOTS,reserved::<crate::sun_shadows::Pipeline>(5)+reserved::<Pipeline>(10)+donors);
+            assert_eq!(HEAP_PIPELINE_SLOTS,106,"15 surface +13*7 real donor owner slots");
             // The complete installed Renderer no longer embeds every recipe's
             // descriptor arrays in its constructor or async-return value.
             assert!(std::mem::size_of::<Pipeline>() <= 4 * std::mem::size_of::<usize>());

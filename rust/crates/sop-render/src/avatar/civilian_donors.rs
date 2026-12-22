@@ -1,6 +1,7 @@
 //! Fourteen immutable authentic donors over one accepted 48-record pose bank.
 //! The caller pays complete current/candidate/initial-upload ownership first.
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const DONORS: usize = 14;
 pub const CIVILIAN_ROOM: usize = 48;
@@ -283,11 +284,9 @@ impl Renderer {
             root.donors.len() == DONORS - 1 && root.owns(&sources[9].source),
             "actual complete donor bank owner"
         );
-        for donor in &root.donors {
-            ensure!(
-                donor.owns(&sources[usize::from(donor_choice(donor, sources)?)].source),
-                "same immutable donor resource"
-            );
+        let mut choices = [0u8; DONORS - 1];
+        for (choice, donor) in choices.iter_mut().zip(&root.donors) {
+            *choice = donor_choice(donor, sources)?;
         }
         // Every owner/count refusal precedes mutation of accepted CPU/GPU data.
         let staged = self.has_source_people_queue();
@@ -299,20 +298,22 @@ impl Renderer {
             counts,
             starts,
             phones,
+            changed,
         } = ranges;
         root.first_instance = starts[9];
         root.draw_instances = Some(counts[9]);
         root.draw_phones = Some(phones[9]);
-        for donor in &mut root.donors {
-            let choice = usize::from(donor_choice(donor, sources).expect("validated model owner"));
+        for (donor, choice) in root.donors.iter_mut().zip(choices) {
+            let choice = usize::from(choice);
             donor.first_instance = starts[choice];
             donor.draw_instances = Some(counts[choice]);
             donor.frame.status.visible = counts[choice] as usize;
             donor.frame.status.phones = phones[choice];
         }
+        if !needs_upload(&root.pose_dirty, staged, changed) {
+            return Ok(());
+        }
         if staged {
-            root.pose_dirty
-                .store(true, std::sync::atomic::Ordering::Release);
             self.mark_source_people_dirty();
             return Ok(());
         }
@@ -329,6 +330,19 @@ impl Renderer {
     }
 }
 
+// A redraw or capture may replace a staged picture before its submission.
+// Equal CPU rows only mean the GPU is current once that write has flushed.
+fn needs_upload(pending: &AtomicBool, staged: bool, changed: bool) -> bool {
+    if staged {
+        if changed {
+            pending.store(true, Ordering::Release);
+        }
+        pending.load(Ordering::Acquire)
+    } else {
+        pending.swap(false, Ordering::AcqRel) || changed
+    }
+}
+
 fn donor_choice(donor: &ReadyCityAvatars, sources: &[Arc<PreparedAvatar>; DONORS]) -> Result<u8> {
     sources
         .iter()
@@ -341,9 +355,11 @@ struct DonorRanges {
     counts: [u32; DONORS],
     starts: [u32; DONORS],
     phones: [usize; DONORS],
+    changed: bool,
 }
 pub const DONOR_UPDATE_CPU_BYTES: usize =
-    size_of::<DonorRanges>() + size_of::<[DonorInstance<'static>; CIVILIAN_ROOM]>();
+    size_of::<DonorRanges>() + size_of::<[DonorInstance<'static>; CIVILIAN_ROOM]>()
+        + size_of::<[u8; DONORS - 1]>();
 impl Frame {
     fn prepare_donors<'a>(
         &mut self,
@@ -358,6 +374,7 @@ impl Frame {
             counts: [0; DONORS],
             starts: [0; DONORS],
             phones: [0; DONORS],
+            changed: input.len() > self.packed.len(),
         };
         for (at, row) in input.iter().enumerate() {
             let donor = usize::from(row.donor);
@@ -376,16 +393,31 @@ impl Frame {
         }
         // Stable input order is retained within each actual mesh's contiguous
         // range. All three Vecs were prepaid once at48; no recurring allocation.
-        self.clear();
+        self.ids.clear();
+        self.packed.truncate(input.len());
+        self.simple = (0, 0);
+        self.status = Status { capacity: CIVILIAN_ROOM, ..Default::default() };
         let mut offset = 0;
         for donor in 0..DONORS {
             ranges.starts[donor] = offset;
             for row in input.iter().filter(|row| usize::from(row.donor) == donor) {
-                self.packed.push(Packed {
-                    pose: *row.packet.uniform(),
-                    control: [u32::from(row.packet.phone_visible()), 0, 0, 0],
-                });
+                let i = self.ids.len();
                 self.ids.push(row.id.encoded());
+                let control = [u32::from(row.packet.phone_visible()), 0, 0, 0];
+                // Compare exact active bytes including bones, outfit, model and
+                // phone mask. Identities and draw ranges still update when a
+                // replacement happens to use an identical GPU pose.
+                if let Some(old) = self.packed.get_mut(i) {
+                    if !ranges.changed && old.control == control
+                        && bytemuck::bytes_of(&old.pose) == bytemuck::bytes_of(row.packet.uniform()) {
+                        continue;
+                    }
+                    ranges.changed = true;
+                    old.control = control;
+                    old.pose = *row.packet.uniform();
+                } else {
+                    self.packed.push(Packed { pose: *row.packet.uniform(), control });
+                }
             }
             offset += ranges.counts[donor];
         }
@@ -401,6 +433,20 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unchanged_donor_redraw_preserves_pending_write_until_flush() {
+        let pending = AtomicBool::new(false);
+        assert!(!needs_upload(&pending, true, false));
+        assert!(needs_upload(&pending, true, true));
+        assert!(needs_upload(&pending, true, false));
+        assert!(pending.swap(false, Ordering::AcqRel));
+        assert!(!needs_upload(&pending, true, false));
+        assert!(needs_upload(&pending, true, true));
+        // A direct picture following a staged one owns the outstanding write.
+        assert!(needs_upload(&pending, false, false));
+        assert!(!needs_upload(&pending, false, false));
+        assert!(needs_upload(&pending, false, true));
+    }
     #[test]
     fn actual_two_donors_share_one_paid_frame_stable_ranges_and_refuse_atomically() {
         use sop_world::models::avatar::{AvatarAppearance, AvatarChoice};
@@ -462,6 +508,7 @@ mod tests {
             frame.identity_scratch.capacity(),
         );
         let ranges = frame.prepare_donors(&input, lookup).unwrap();
+        assert!(ranges.changed);
         assert_eq!(
             (
                 ranges.starts[0],
@@ -504,8 +551,24 @@ mod tests {
         assert_eq!(frame.ids, accepted);
         assert_eq!(bytemuck::cast_slice::<Packed, u8>(&frame.packed), packed);
         for _ in 0..8 {
-            frame.prepare_donors(&input, lookup).unwrap();
+            assert!(!frame.prepare_donors(&input, lookup).unwrap().changed);
         }
+        let swapped = [input[2], input[1], input[0]];
+        assert!(!frame.prepare_donors(&swapped, lookup).unwrap().changed);
+        assert_eq!(frame.ids[1], input[2].id.encoded());
+        let different = AvatarDrawPacket::new(
+            &b.source, b.civilian_controller(1, 0).unwrap().evaluator(),
+            glam::DMat4::from_translation(glam::DVec3::X),
+            b.dye, &b.phone, true,
+        ).unwrap();
+        let moved = [input[0], input[1], DonorInstance { packet: &different, ..input[2] }];
+        assert!(frame.prepare_donors(&moved, lookup).unwrap().changed);
+        assert!(!frame.prepare_donors(&moved[..2], lookup).unwrap().changed);
+        assert_eq!(frame.status.visible, 2);
+        assert!(frame.prepare_donors(&moved, lookup).unwrap().changed);
+        assert!(!frame.prepare_donors(&[], lookup).unwrap().changed);
+        assert_eq!(frame.status.visible, 0);
+        assert!(frame.prepare_donors(&input, lookup).unwrap().changed);
         assert_eq!(
             capacities,
             (

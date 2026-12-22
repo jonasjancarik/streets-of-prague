@@ -59,6 +59,33 @@ pub struct Status {
 struct Pin {
     ticket: Ticket,
     receipt: Arc<Receipt>,
+    kinds: u64,
+}
+impl Pin {
+    // Mapped rows are in Source order, including across billboard editions.
+    // Most kinds are absent on most tiles. Skip their scans entirely.
+    fn new(tile: TileView<'_>, previous: Option<&Self>) -> Self {
+        const _: () = assert!(sop_world::furniture_placement::KINDS <= 64);
+        let kinds = match previous {
+            Some(pin) if Arc::ptr_eq(tile.receipt, &pin.receipt) => pin.kinds,
+            _ => tile.receipt.mapped().iter().fold(0u64, |set, row| set | (1 << row.kind as u32)),
+        };
+        Self { ticket: tile.ticket, receipt: Arc::clone(tile.receipt), kinds }
+    }
+
+    fn has(&self, kind: u32) -> bool {
+        self.kinds & (1u64 << kind) != 0
+    }
+}
+
+// These transforms were checked on the accepted immutable receipt. Camera
+// movement still requires projecting and clipping their full sheared bounds.
+fn fixed_transform(matrix: [f32; 16], accepted: bool) -> Result<glam::Mat4> {
+    if accepted {
+        Ok(glam::Mat4::from_cols_array(&matrix))
+    } else {
+        crate::city_cycles::affine(bytemuck::cast(matrix))
+    }
 }
 struct Frame {
     pins: Vec<Pin>,
@@ -72,6 +99,9 @@ struct Frame {
     status: Status,
     camera: Option<CameraUniform>,
     options: Option<[f32; 4]>,
+    /// The last frame's rows still stand; see `prepare_extras`.
+    reused: bool,
+    litter: bool,
 }
 impl Frame {
     fn new() -> Self {
@@ -87,6 +117,8 @@ impl Frame {
             status: Status::default(),
             camera: None,
             options: None,
+            reused: false,
+            litter: false,
         }
     }
     fn clear(&mut self) {
@@ -236,10 +268,12 @@ impl Frame {
         self.next_pins.clear();
         self.ids.clear();
         self.next_catalogue = None;
+        self.reused = false;
         let mut status = Status {
             street,
             ..Default::default()
         };
+        let mut receipts = [None; MAX_TILES];
         for t in tiles {
             ensure!(self.next_pins.len() < MAX_TILES, "bin tile view cap");
             ensure!(
@@ -261,31 +295,56 @@ impl Frame {
             {
                 ensure!(Arc::ptr_eq(old, c), "bin foreign map/catalogue owner");
             }
-            for i in t.receipt.instances() {
+            receipts[status.tiles] = Some(t.receipt);
+            self.next_pins.push(Pin::new(t, self.pins.get(status.tiles)));
+            status.tiles += 1;
+        }
+        let options = [wear, f32::from(street), 0., 0.];
+        // Only published receipts can certify immutable rows. A different
+        // rigid override set still requires the complete bin ID and pose checks.
+        let same_tiles = self.camera.is_some()
+            && self.pins.len() == self.next_pins.len()
+            && self.pins.iter().zip(&self.next_pins).all(|(a, b)| {
+                a.ticket == b.ticket && Arc::ptr_eq(&a.receipt, &b.receipt)
+            });
+        let static_bins = same_tiles && rigid.is_empty() && self.status.rigid_candidates == 0;
+        if static_bins
+            && self.status.street == street
+            && self.camera.as_ref().is_some_and(|c| bytemuck::bytes_of(c) == bytemuck::bytes_of(&camera))
+        {
+            self.paving.clear();
+            self.reused = true;
+            return Ok((camera, self.status, options));
+        }
+        for receipt in receipts[..status.tiles].iter().flatten().copied() {
+            for i in receipt.instances() {
                 if let Some(p) = rigid.iter().find(|p| p.source().row() == i.row) {
                     ensure!(
-                        p.source().home() == t.receipt.tile()
-                            && p.source().source_digest() == t.receipt.source_digest(),
+                        p.source().home() == receipt.tile()
+                            && p.source().source_digest() == receipt.source_digest(),
                         "rigid bin changed home source"
                     );
                     continue;
                 }
-                self.push(i.row, bytemuck::cast(i.matrix), bounds, clip, &mut status)?;
+                let model = bytemuck::cast(i.matrix);
+                if static_bins {
+                    let transform = glam::Mat4::from_cols_array(&i.matrix);
+                    self.push_visible(i.row, model, transform, bounds, clip, &mut status)?;
+                } else {
+                    self.push(i.row, model, bounds, clip, &mut status)?;
+                }
             }
-            self.next_pins.push(Pin {
-                ticket: t.ticket,
-                receipt: Arc::clone(t.receipt),
-            });
-            status.tiles += 1;
         }
         for &p in rigid {
             self.push_rigid(p, bounds, clip, &mut status)?;
         }
-        self.ids.sort_unstable();
-        ensure!(
-            self.ids.windows(2).all(|p| p[0] != p[1]),
-            "duplicate source bin row"
-        );
+        if !static_bins {
+            self.ids.sort_unstable();
+            ensure!(
+                self.ids.windows(2).all(|p| p[0] != p[1]),
+                "duplicate source bin row"
+            );
+        }
         if self.catalogue.is_none() {
             self.next_catalogue = self
                 .next_pins
@@ -294,9 +353,25 @@ impl Frame {
                 .or_else(|| rigid.first().map(|p| p.source().catalogue()))
                 .cloned();
         }
-        self.prepare_paving(clip,&mut status)?;
-        self.prepare_street(clip,&mut status)?;
-        Ok((camera, status, [wear, f32::from(street), 0., 0.]))
+        self.prepare_paving(clip, &mut status, same_tiles)?;
+        self.prepare_street(clip, &mut status, same_tiles)?;
+        Ok((camera, status, options))
+    }
+    /// Rows of the pavement bank that this frame leaves as the last one wrote them.
+    fn kept(&self) -> usize {
+        if self.reused { self.props.first as usize - MAX_INSTANCES } else { 0 }
+    }
+    /// Litter, fittings and lit adverts follow the mapped rows in the same bank. A camera
+    /// standing still keeps all but the adverts, whose screens and light go on changing.
+    fn prepare_extras(&mut self, camera: &CameraUniform, clock: [f64; 2], litter: bool, status: &mut Status) {
+        if !self.reused {
+            if status.street && litter {
+                self.prepare_rubbish(camera, status);
+            }
+            self.prepare_fittings(camera, status);
+            self.litter = litter;
+        }
+        self.prepare_props(camera, clock, status);
     }
     fn publish(&mut self, camera: CameraUniform, status: Status, options: [f32; 4]) {
         std::mem::swap(&mut self.pins, &mut self.next_pins);
@@ -519,6 +594,10 @@ impl Renderer {
             .check(self)?;
         let bank = self.furniture_bins.as_mut().unwrap();
         let pages = &self.pages;
+        // Litter comes and goes with the setting, even while the camera stands still.
+        if bank.frame.litter != pavement_detail {
+            bank.frame.camera = None;
+        }
         let (camera, mut status, mut options) = bank.frame.prepare_with_rigid(
             camera,
             aspect,
@@ -531,19 +610,18 @@ impl Renderer {
         )?;
         self.device_loss.check_owner(&self.lighting_owner)?;
         ensure!(seconds.is_finite() && dark.is_finite(),"street furniture lighting and time");
-        if street && pavement_detail {
-            bank.frame.prepare_rubbish(&camera, &mut status);
-        }
-        bank.frame.prepare_fittings(&camera, &mut status);
-        bank.frame.prepare_props(&camera, [seconds, dark], &mut status);
+        bank.frame.prepare_extras(&camera, [seconds, dark], pavement_detail, &mut status);
         options[2]=dark as f32;
         let clock_upload=if street && status.street_visible!=0{bank.street_bank.tick(&self.queue,((seconds/60.).floor().rem_euclid(720.)) as u32)}else{(0,0)};
         if !bank.frame.next.is_empty() {
+            if let Some(benches) = &mut self.furniture_benches {
+                benches.bin_prefix_written(bank.frame.next.len());
+            }
             self.queue
                 .write_buffer(&bank.poses, 0, bytemuck::cast_slice(&bank.frame.next));
         }
         if !bank.frame.paving.is_empty(){
-            self.queue.write_buffer(&bank.poses,(MAX_INSTANCES*64) as u64,bytemuck::cast_slice(&bank.frame.paving));
+            self.queue.write_buffer(&bank.poses,((MAX_INSTANCES+bank.frame.kept())*64) as u64,bytemuck::cast_slice(&bank.frame.paving));
         }
         let dirty = bank.frame.options != Some(options);
         if dirty {

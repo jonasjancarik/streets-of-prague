@@ -6,6 +6,11 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 pub(crate) mod depth;
+#[cfg(not(target_arch="wasm32"))]
+#[doc(hidden)]
+pub mod record;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) mod trial;
 /// Last in the upload stream, consumed by the overhead depth pass only.
 pub const TUNNEL_DEPTH:u16=u16::MAX;
 #[cfg(not(target_arch="wasm32"))]
@@ -197,7 +202,7 @@ impl Part {
         self.vertices.capacity() * 16 + self.indices.capacity() * 4
     }
 }
-#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Stats {
     pub authored_polygons: usize,
     pub triangles: usize,
@@ -408,13 +413,14 @@ fn append(out:&mut Mesh,t:[[f64;3];3],policy:crate::Visibility,meter:&mut Meter<
     }else{
         out.visibility.push(crate::VisibilityRange{vertices:first..first+3,policy});
     }
-    out.triangle(
-        t.map(|p| sop_core::render_position(p[0], p[1], p[2])),
-        [1.; 3],
-    );
-    for v in out.vertices.iter_mut().rev().take(3) {
-        v.normal = [0., 1., 0.];
-    }
+    // Land is always shaded facing up. Avoid computing and then
+    // discarding a normalized cross product for every clipped triangle.
+    out.vertices.extend(t.map(|p| GeneralVertex {
+        position: sop_core::render_position(p[0], p[1], p[2]),
+        normal: [0., 1., 0.],
+        color: [1.; 3],
+        uv: [0.; 2],
+    }));
     Ok(())
 }
 // All changes are to unpublished owned output. Any error drops the whole family.
@@ -518,7 +524,7 @@ pub fn prepare(
         meter.work(polys.len() as u64)?;
         meter.stats.authored_polygons += polys.len();
         let mut output = Mesh::default();
-        for ((ground, index), &policy) in meshes.iter().zip(&indices).zip(&policies) {
+        for (ordinal, ((ground, index), &policy)) in meshes.iter().zip(&indices).zip(&policies).enumerate() {
             let mut nearby = Vec::new();
             for p in polys {
                 ensure!(
@@ -529,6 +535,16 @@ pub fn prepare(
                     fixed + prepared.heap_bytes() + mesh_bytes(&output) + 12 * 1024 * 1024,
                 )?;
                 let b = bounds(p.iter().flatten().copied());
+                let mut work = 0;
+                index.query(b, &mut nearby, &mut work, cancel)?;
+                meter.work(work)?;
+                // Validate every polygon on the first ground chunk, even
+                // outside the tile. On subsequent chunks the same polygon
+                // cannot emit triangles without a ground candidate. Keep
+                // the original chunk/polygon order for every intersection.
+                if ordinal != 0 && nearby.is_empty() {
+                    continue;
+                }
                 let (mut authored, scans) = crate::bounded::physics::coverage(
                     std::iter::once(p),
                     &[],
@@ -537,9 +553,6 @@ pub fn prepare(
                     Some(b),
                 ).with_context(||format!("land {} coverage, remaining work {}",spec.name,meter.left()))?;
                 meter.work(scans)?;
-                let mut work = 0;
-                index.query(b, &mut nearby, &mut work, cancel)?;
-                meter.work(work)?;
                 let scratch=fixed+nearby.capacity()*size_of::<u32>()+9*1024*1024;
                 meter.phase(scratch+prepared.heap_bytes()+mesh_bytes(&output)+nearby.len()*size_of::<[[f64;3];3]>())?;
                 let mut candidates = Vec::new();
@@ -754,11 +767,8 @@ fn compact(
                         p.position[2].to_bits(),
                         p.uv[0].to_bits(),
                     ];
-                    let id = if let Some(&id) = lookup.get(&key) {
-                        id
-                    } else {
+                    let id = *lookup.entry(key).or_insert_with(|| {
                         let id = vertices.len() as u32;
-                        lookup.insert(key, id);
                         vertices.push(Vertex {
                             position: p.position,
                             lay: p.uv[0],
@@ -768,7 +778,7 @@ fn compact(
                             bounds[1][a] = bounds[1][a].max(p.position[a]);
                         }
                         id
-                    };
+                    });
                     indices.push(id);
                 }
             }

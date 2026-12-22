@@ -315,6 +315,11 @@ impl App {
                     gpu.renderer
                         .refuse_people_ready(i, &w.source, sop_core::refuse::FIGURES)
                 });
+            // A live service on this renderer already paid for its immutable assets.
+            // Recheck the retained byte invoice on installation or recovery only.
+            if ready && self.refuse.compact && self.refuse.owner.is_some() {
+                return Ok(());
+            }
             if !ready
                 && !self
                     .refuse

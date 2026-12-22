@@ -41,10 +41,11 @@ impl Input {
         self.sample_with_grade(look, GradeTune::SOURCE)
     }
     pub fn sample_with_grade(self, look: bool, grade: GradeTune) -> Result<(SourceLightingSnapshot, LightingUniform)> {
-        let state = crate::lighting::source_lighting(
+        let (state, _) = crate::lighting::source_light_parts(
             self.lighting(look),
             LightTune::SOURCE,
             grade,
+            self.weather.rain.max(self.weather.storm),
         )?;
         Ok((state, LightingUniform::from_snapshot(&state)?.with_look(look)))
     }

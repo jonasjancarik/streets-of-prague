@@ -102,17 +102,41 @@ pub struct DrawStats {
     pub hedge_leaf_draws:u64,
     pub land_use_base_draws:u64,
     pub standing_tree_draws:u64,
+    pub standing_tree_triangles: u64,
+    /// Only shadow-eligible instance rows, counted on actual map refreshes.
+    pub sun_shadow_tree_instances: u64,
+    pub sun_shadow_tree_triangles: u64,
+    pub sun_shadow_tree_culled_instances: u64,
+    pub sun_shadow_tree_culled_triangles: u64,
     pub standing_tree_instances:u64,
     pub standing_tree_pictures:u64,
     pub standing_tree_culled_pictures:u64,
     pub standing_tree_culled_triangles:u64,
     pub world_encode_ms: f64,
     pub world_stream_reuses: u64,
+    #[cfg(not(target_arch="wasm32"))]
+    pub world_draws_merged: u64,
+    pub sun_shadow_stream_reuses: u64,
+    pub sun_shadow_encode_ms: f64,
     pub actors_encode_ms: f64,
     pub hud_encode_ms: f64,
     pub total_cpu_ms: f64,
     pub encode_ms: f64,
     pub submit_ms: f64,
+    /// Encoder finalization within submit_ms, before flushing poses or submitting.
+    #[cfg(not(target_arch="wasm32"))]
+    pub encoder_finish_ms: f64,
+    /// Disjoint CPU intervals within submit_ms. The remainder includes
+    /// queue completion callbacks and advancing the submitted pictures.
+    #[cfg(not(target_arch="wasm32"))]
+    pub car_probe_upload_ms: f64,
+    #[cfg(not(target_arch="wasm32"))]
+    pub pose_upload_ms: f64,
+    #[cfg(not(target_arch="wasm32"))]
+    /// Overlaps later recording. Only the wait contributes to submit time.
+    pub city_finish_ms: f64,
+    pub city_wait_ms: f64,
+    pub queue_submit_ms: f64,
     pub upload_bytes: u64,
     pub upload_calls: u64,
     pub world_draws: u64,
@@ -157,6 +181,7 @@ pub struct DrawStats {
     pub world_atlas_fallback_draws: u64,
     pub world_chunks: u64,
     pub world_culled: u64,
+    pub world_chunk_tests_saved: u64,
     pub street_occluded: u64,
     pub street_occluded_triangles: u64,
     pub street_sweep_ms: Option<f64>,
@@ -185,6 +210,12 @@ pub struct DrawStats {
     pub cycle_crank_instances: u64,
     pub simple_person_draws: u64,
     pub simple_person_instances: u64,
+    #[cfg(not(target_arch="wasm32"))]
+    pub figure_candidates: u64,
+    #[cfg(not(target_arch="wasm32"))]
+    pub figure_visible: u64,
+    #[cfg(not(target_arch="wasm32"))]
+    pub figure_packed: u64,
     pub ground_bag_draws: u64,
     pub ground_bag_instances: u64,
     pub carried_bag_draws: u64,

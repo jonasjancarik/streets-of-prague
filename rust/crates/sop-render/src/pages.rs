@@ -2,8 +2,12 @@
 use crate::Renderer;
 use anyhow::Context;
 use sop_world::{chunks::Chunk, streaming::Ticket};
+#[cfg(not(target_arch="wasm32"))]
+mod primary_bounds;
 mod storage;
 use storage::Storage;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use storage::PrimaryBatch;
 mod replacement;
 mod view_history;
 pub use view_history::OverheadHistory;
@@ -51,6 +55,10 @@ pub(super) struct Page {
     // One-based links leave the physical upload order and every external
     // chunk ordinal intact. Zero terminates a phase (including empty pages).
     pub(super) primary_heads:[usize;4],
+    #[cfg(windows)]
+    land_heads: [usize; 4],
+    #[cfg(not(target_arch="wasm32"))]
+    pub(super) primary_bounds: Option<[[f32; 3]; 2]>,
     pub chunks: Vec<GpuChunk>,
     pub stone: Vec<crate::native_stone::GpuStoneChunk>,
     pub ready: bool,
@@ -59,6 +67,8 @@ pub(super) struct Page {
     pub(super) render_enabled:Option<bool>,
     pub water_chunks:Option<std::sync::Weak<Vec<Chunk>>>,
     pub land:Vec<crate::land_use::GpuPart>,
+    #[cfg(windows)]
+    pub(super) land_index: Option<crate::land_use::LayerIndex>,
     pub land_expected:Option<usize>,
     pub land_source:bool,
     pub fences:Vec<crate::mapped_fences::GpuPart>,
@@ -69,8 +79,17 @@ pub(super) struct Page {
     #[cfg(not(target_arch="wasm32"))]
     pub(super) fallback_owner:Option<replacement::FallbackOwner>,
 }
+/// Unpublished GPU handles only. The caller must keep both CPU ownership
+/// and GPU submission credit until these handles are dropped.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct RetiredTile {
+    _page: Option<Page>,
+}
+
 pub(super) struct GpuChunk {
     primary_next:usize,
+    #[cfg(windows)]
+    land_next: usize,
     storage: Storage,
     pub count: u32,
     pub double_sided: bool,
@@ -98,13 +117,52 @@ impl GpuChunk {
     }
 }
 impl Page {
+    #[cfg(windows)]
+    fn land_slot(role: sop_world::render_roles::Role) -> Option<usize> {
+        use sop_world::render_roles::Role;
+        match role {
+            Role::GroundBase => Some(0),
+            Role::StepWall => Some(1),
+            Role::StonePanel => Some(2),
+            Role::GroundCourtPaint => Some(3),
+            _ => None,
+        }
+    }
+
+    /// Keep the original indices for water clipping and draw merging.
+    /// Each pass still tests its own shifted bounds and current camera.
+    pub(super) fn role_chunks(&self, role: sop_world::render_roles::Role)
+        -> impl Iterator<Item = (usize, &GpuChunk)>
+    {
+        #[cfg(windows)]
+        let mut next = Self::land_slot(role).map(|i| self.land_heads[i]);
+        let mut all = self.chunks.iter().enumerate();
+        std::iter::from_fn(move || {
+            #[cfg(windows)]
+            if let Some(head) = &mut next {
+                let i = head.checked_sub(1)?;
+                let chunk = &self.chunks[i];
+                *head = chunk.land_next;
+                return Some((i, chunk));
+            }
+            all.find(|(_, c)| c.role == role)
+        })
+    }
+
     /// Build stable Source draw chains once, after all prefixes have landed.
     /// No sorting, allocations or duplicated draw scans on the frame path.
     pub(super) fn publish(&mut self){
         use sop_world::{MaterialFamily as M,render_roles::Role as R};
+        #[cfg(windows)]
+        self.land_heads.fill(0);
         let mut heads=[0usize;10];
         let mut tails=[0usize;10];
         for (i,c) in self.chunks.iter_mut().enumerate().rev(){
+            #[cfg(windows)]
+            if let Some(k) = Self::land_slot(c.role) {
+                c.land_next = self.land_heads[k];
+                self.land_heads[k] = i + 1;
+            }
             let slot=match (c.material,c.role){
                 (M::TramBallast,_)=>1,
                 (_,R::RoadParkingPaint)=>2,
@@ -131,6 +189,14 @@ impl Page {
             }
             self.primary_heads[phase]=first;
         }
+        #[cfg(not(target_arch="wasm32"))]
+        {
+            self.primary_bounds = primary_bounds::union(self.chunks.iter().map(|c| c.bounds));
+        }
+        #[cfg(windows)]
+        {
+            self.land_index = crate::land_use::LayerIndex::new(self.land.iter().map(|p| p.layer));
+        }
         self.ready=true;
     }
     pub(super) fn primary_chunks(&self,phase:Option<usize>)->impl Iterator<Item=&GpuChunk>{
@@ -144,11 +210,28 @@ impl Page {
 
     pub(crate) fn renderable(&self)->bool{self.ready&&self.render_enabled.unwrap_or(true)}
     pub(crate) fn empty()->Self{Self::default()}
-    pub(crate) fn draw_sun_shadow<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],view:(bool,bool),stats:&mut crate::diagnostics::DrawStats){
+    pub(crate) fn draw_sun_shadow<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],view:(bool,bool),roof_clutter:bool,stats:&mut crate::diagnostics::DrawStats){
  // Secondary caster visibility is independent of the primary street cone.
  if !self.ready{return;}
- for c in &self.chunks {if matches!(c.role,sop_world::render_roles::Role::Transmission|sop_world::render_roles::Role::StepWall|sop_world::render_roles::Role::StationGlass|sop_world::render_roles::Role::GroundBase|sop_world::render_roles::Role::GroundOverlay|sop_world::render_roles::Role::GroundUtility|sop_world::render_roles::Role::GroundCourtPaint|sop_world::render_roles::Role::GroundRoadPaint|sop_world::render_roles::Role::GroundTactile|sop_world::render_roles::Role::RoadLanePaint|sop_world::render_roles::Role::RoadParkingPaint|sop_world::render_roles::Role::RoadArrowPaint)||!c.visible(matrix){continue;}p.set_pipeline(kit.world(c.double_sided));p.set_vertex_buffer(0,c.vertices());p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_world_draws+=1;stats.sun_shadow_triangles+=u64::from(c.count)/3;}
- for c in self.stone.iter().chain(self.close.iter().flat_map(|p|&p.parts)){if matches!(c.family,sop_world::facade_route::FacadeFamily::RoofFitting(_))||!c.visible(matrix){continue;}p.set_pipeline(kit.stone(false));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_close_draws+=1;stats.sun_shadow_flat_equipment_draws+=u64::from(c.family==sop_world::facade_route::FacadeFamily::FlatEquipment);stats.sun_shadow_triangles+=u64::from(c.count)/3;}
+ // Bindings are local to the uninterrupted world caster loop. The
+ // close/stone and landmark draws below use their own vertex streams.
+ #[cfg(not(target_arch="wasm32"))]
+ let mut bound_geometry = None;
+ for c in &self.chunks {
+    if matches!(c.role,sop_world::render_roles::Role::Transmission|sop_world::render_roles::Role::StepWall|sop_world::render_roles::Role::StationGlass|sop_world::render_roles::Role::GroundBase|sop_world::render_roles::Role::GroundOverlay|sop_world::render_roles::Role::GroundUtility|sop_world::render_roles::Role::GroundCourtPaint|sop_world::render_roles::Role::GroundRoadPaint|sop_world::render_roles::Role::GroundTactile|sop_world::render_roles::Role::RoadLanePaint|sop_world::render_roles::Role::RoadParkingPaint|sop_world::render_roles::Role::RoadArrowPaint)||!c.visible(matrix){continue;}
+    p.set_pipeline(kit.world(c.double_sided));
+    stats.sun_shadow_world_draws+=1;
+    stats.sun_shadow_triangles+=u64::from(c.count)/3;
+    #[cfg(not(target_arch="wasm32"))]
+    if kit.reuse_world_streams {
+        stats.sun_shadow_stream_reuses += u64::from(c.draw_primary(p, &mut bound_geometry, 0));
+        continue;
+    }
+    p.set_vertex_buffer(0,c.vertices());
+    p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+    p.draw_indexed(0..c.count,0,0..1);
+ }
+ for c in self.stone.iter().chain(self.close.iter().flat_map(|p|&p.parts)){if matches!(c.family,sop_world::facade_route::FacadeFamily::RoofFitting(_))||!show_roof_family(c.family,roof_clutter)||!c.visible(matrix){continue;}p.set_pipeline(kit.stone(false));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_close_draws+=1;stats.sun_shadow_flat_equipment_draws+=u64::from(c.family==sop_world::facade_route::FacadeFamily::FlatEquipment);stats.sun_shadow_triangles+=u64::from(c.count)/3;}
  for model in &self.landmarks{model.draw_sun_shadow(p,kit,matrix,view,stats);}
  }
  pub fn bytes(&self) -> u64 {
@@ -405,7 +488,17 @@ impl Renderer {
         }
     }
     pub fn retire_tile(&mut self, ticket: Ticket) {
-        self.pages.remove(&ticket);
+        drop(self.remove_tile(ticket));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn detach_tile(&mut self, ticket: Ticket) -> RetiredTile {
+        let page = self.remove_tile(ticket);
+        // Fallback owners issue their own queue submissions on drop.
+        // Leave that ordering on the renderer thread.
+        RetiredTile { _page: page.filter(|p| p.fallback_owner.is_none()) }
+    }
+    fn remove_tile(&mut self, ticket: Ticket) -> Option<Page> {
+        let page = self.pages.remove(&ticket);
         self.retire_ground_relief(ticket);
         if let Some(benches)=&mut self.furniture_benches{benches.retire(ticket);}
         if let Some(kit)=&mut self.static_tram{kit.overlays.retain(|p|p.ticket!=ticket);}
@@ -415,6 +508,7 @@ impl Renderer {
         if let Some(wires) = &mut self.native_wires {
             wires.retire(ticket);
         }
+        page
     }
     /// Caller chooses chunks within a per-frame byte budget. Pipeline/bindings
     /// are shared with the resident baseline and never rebuilt for a tile.
@@ -482,13 +576,8 @@ impl Renderer {
         let vertices = crate::buffer_upload::create(&self.device,"spatial world vertices",bytemuck::cast_slice(&chunk.vertices),wgpu::BufferUsages::VERTEX)?;
         let indices = crate::buffer_upload::create(&self.device,"spatial world indices",bytemuck::cast_slice(&chunk.indices),wgpu::BufferUsages::INDEX)?;
         if poll { self.poll_device_loss()?; } else { self.device_loss.check_owner(&self.lighting_owner)?; }
-        let page = self.pages.entry(ticket).or_insert(Page {
-            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              primary_heads: [0;4], chunks: Vec::new(),
-            stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-        });
-        page.chunks.push(GpuChunk {primary_next:0,
+        let page = self.pages.entry(ticket).or_default();
+        page.chunks.push(GpuChunk {#[cfg(windows)] land_next:0,primary_next:0,
             storage: Storage::Separate(vertices,indices),
             count: chunk.indices.len() as u32,
             bounds: chunk.bounds,
@@ -528,7 +617,7 @@ impl Renderer {
         let sizes=streams.map(|s|s.len());let n=prefix::count(&sizes,offset,limit)?;
         if offset==0{
             let page=self.pages.entry(ticket).or_default();anyhow::ensure!(page.chunks.len()==ordinal,"normal prefix Source ordinal");
-            page.chunks.push(GpuChunk {primary_next:0,storage:Storage::Separate(crate::buffer_upload::empty(&self.device,"spatial world vertices",sizes[0],wgpu::BufferUsages::VERTEX)?,crate::buffer_upload::empty(&self.device,"spatial world indices",sizes[1],wgpu::BufferUsages::INDEX)?),count:chunk.indices.len() as u32,bounds:chunk.bounds,double_sided:chunk.double_sided,visibility:chunk.visibility,material:chunk.material,role:chunk.role,written:0});
+            page.chunks.push(GpuChunk {#[cfg(windows)] land_next:0,primary_next:0,storage:Storage::Separate(crate::buffer_upload::empty(&self.device,"spatial world vertices",sizes[0],wgpu::BufferUsages::VERTEX)?,crate::buffer_upload::empty(&self.device,"spatial world indices",sizes[1],wgpu::BufferUsages::INDEX)?),count:chunk.indices.len() as u32,bounds:chunk.bounds,double_sided:chunk.double_sided,visibility:chunk.visibility,material:chunk.material,role:chunk.role,written:0});
         }
         let c=self.pages.get_mut(&ticket).and_then(|p|p.chunks.get_mut(ordinal)).context("normal prefix exact page/chunk")?;
         anyhow::ensure!(c.written==offset&&c.sizes()==sizes&&c.material==chunk.material&&c.role==chunk.role&&c.count==chunk.indices.len() as u32&&c.bounds==chunk.bounds&&c.double_sided==chunk.double_sided&&c.visibility==chunk.visibility,"normal prefix immutable source mismatch");
@@ -607,12 +696,7 @@ impl Renderer {
         let bytes = ready.bytes();
         self.pages
             .entry(ticket)
-            .or_insert(Page {
-                #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              primary_heads: [0;4], chunks: Vec::new(),
-                stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-            })
+            .or_default()
             .stone
             .push(ready);
         if self.profiling {
@@ -647,12 +731,7 @@ impl Renderer {
         stone_chunks: usize,
     ) -> anyhow::Result<()> {
         if normal_chunks == 0 && stone_chunks == 0 {
-            self.pages.entry(ticket).or_insert(Page {
-                #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              primary_heads: [0;4], chunks: Vec::new(),
-                stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-            });
+            self.pages.entry(ticket).or_default();
         }
         // A requested Source relief/sky view is part of the same page.
         self.ground_relief_commit_gate(ticket)?;
@@ -678,12 +757,7 @@ mod tests {
     use super::*;
     #[test]
     fn missing_either_primary_stream_cannot_commit_page() {
-        let mut p = Page {
-            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              primary_heads: [0;4], chunks: Vec::new(),
-            stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-        };
+        let mut p = Page::default();
         assert!(p.commit(1, 0).is_err());
         assert!(!p.ready);
         assert!(p.commit(0, 1).is_err());
@@ -772,4 +846,21 @@ fn check_facade_style(chunk:&sop_world::facade_route::StoneChunk,family:sop_worl
             anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail==[-1.,1.,1.,0.]&&a.facade[2]==0.&&(a.facade[3]==0.||(a.facade[3]==5.&&a.facade[0]==0.))&&a.sky.is_finite()),"shelter actual Source BLANK/roof attributes");
         }
     Ok(())
+}
+
+// A retained high-detail page must agree across the camera, mirrors and sun.
+pub(crate) fn show_roof_family(family: sop_world::facade_route::FacadeFamily, clutter: bool) -> bool {
+    use sop_world::facade_route::FacadeFamily::*;
+    clutter || !matches!(family, RoofClutter | RoofFitting(_))
+}
+
+#[test]
+fn disabling_roof_clutter_preserves_flat_equipment_and_roofs() {
+    use sop_world::facade_route::FacadeFamily::*;
+    assert!(!show_roof_family(RoofClutter, false));
+    assert!(show_roof_family(RoofClutter, true));
+    assert!(!show_roof_family(RoofFitting(0), false));
+    for family in [FlatEquipment, RoofSurface, OsmBuilding, Shell] {
+        assert!(show_roof_family(family, false));
+    }
 }

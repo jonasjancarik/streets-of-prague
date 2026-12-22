@@ -162,14 +162,16 @@ pub fn decode_river(bytes: &[u8]) -> Result<Data> {
 }
 impl Prepared {
     pub fn decode(bytes: &[u8], river: &[u8], budget: &GraphBudget) -> Result<Arc<Self>> {
+        let december = sha256(bytes) == crate::asset_hash::digest(b"d7c0638682efb1cef9133baf8082fda9701bd1bd91eae92b411934bcdedd551d");
+        let expected_river = if december {super::DEC19_RIVER} else {descriptor::RIVER_SHA};
         ensure!(
             (64..=CACHE_LIMIT).contains(&bytes.len())
                 && bytes.get(..8) == Some(b"SOPFER01")
-                && [descriptor::BANK_SHA,crate::asset_hash::digest(b"8d98b9ae3785ee617073e0a7096dc08ec5554d37bae4fe42f6b4473ab42f84a1")].contains(&sha256(bytes)),
+                && (december || [descriptor::BANK_SHA,crate::asset_hash::digest(b"8d98b9ae3785ee617073e0a7096dc08ec5554d37bae4fe42f6b4473ab42f84a1")].contains(&sha256(bytes))),
             "canonical actual Source ferry bank"
         );
         ensure!(
-            river.len() <= sop_core::river::MAX_BYTES && sha256(river) == descriptor::RIVER_SHA,
+            river.len() <= sop_core::river::MAX_BYTES && sha256(river) == expected_river,
             "same actual river data"
         );
         let ml = word(bytes, 12)?;
@@ -192,7 +194,7 @@ impl Prepared {
         ensure!(
             metadata.format == "sop-ferry-service-v1"
                 && metadata.models.len() == count
-                && metadata.river_sha256 == hex(descriptor::RIVER_SHA)
+                && metadata.river_sha256 == hex(expected_river)
                 && metadata.payload_sha256 == hex(sha256(payload)),
             "ferry Source metadata identity"
         );

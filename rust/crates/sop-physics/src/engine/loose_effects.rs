@@ -65,6 +65,22 @@ impl Effects {
         self.order.sort_unstable_by_key(|&i| serial(b, &props[i]));
         Ok(())
     }
+    /// Backend::detach assigns increasing serials. A midpoint release follows
+    /// every earlier one, without resampling which loose bodies began awake.
+    pub(super) fn append_release(
+        &mut self, b: &Backend, i: usize, p: &Prop, step: u64,
+    ) -> Result<(), Error> {
+        if self.sequence != Some(step) || !p.detached || serial(b, p) == 0 {
+            return Err(Error::ForeignSource);
+        }
+        if i >= CAP || self.order.len() >= CAP {
+            return Err(Error::Limit);
+        }
+        debug_assert!(!self.order.contains(&i));
+        self.awake[i] = !b.sleeping(p.body);
+        self.order.push(i);
+        Ok(())
+    }
     // A given receiver can be heard only once this tick, across all trams,
     // vehicles, the walker, its landing and other pieces. Bound by the roster.
     #[allow(clippy::too_many_arguments)]
@@ -174,12 +190,18 @@ impl Effects {
     // order before consuming cooldowns or accumulating walking impulses.
     fn find_contacts(&mut self, b: &Backend, body: Body, props: &[Prop]) -> Result<(), Error> {
         self.contacts.clear();
-        for (pair, collider) in b.live_contacts(body.collider) {
-            let other = if pair.collider1 == body.collider {
-                pair.collider2
-            } else {
-                pair.collider1
-            };
+        let current = b.live_contacts(body.collider).map(|(pair, collider)| {
+            let other = if pair.collider1 == body.collider { pair.collider2 } else { pair.collider1 };
+            (other, collider)
+        });
+        let mut previous = None;
+        let early = b.early_contacts(body.collider).filter_map(|hit| {
+            if previous == Some(hit.other) { return None; }
+            previous = Some(hit.other);
+            if b.world.narrow_phase.contact_pair(body.collider, hit.other).is_some() { return None; }
+            Some((hit.other, b.world.colliders.get(hit.other)?))
+        });
+        for (other, collider) in current.chain(early) {
             let Some(parent) = collider.parent() else {
                 continue;
             };

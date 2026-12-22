@@ -31,6 +31,7 @@ pub struct State {
     scope: Arc<()>,
     pending: Option<Arc<AtomicBool>>,
     cpu: Option<TemporaryCpu>,
+    cpu_compact: bool,
     gpu_attempt: Option<sop_render::RendererOwner>,
     pub error: Option<String>,
     pub gpu_error: Option<String>,
@@ -65,6 +66,7 @@ impl Default for State {
             scope: Arc::new(()),
             pending: None,
             cpu: None,
+            cpu_compact: false,
             gpu_attempt: None,
             error: None,
             gpu_error: None,
@@ -441,6 +443,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|o| o.current(&gpu.renderer))
         {
+            self.ferries.cpu_compact = false;
             self.ferries.gpu_attempt = Some(gpu.renderer.owner_stamp());
             let renderer = &gpu.renderer;
             let runtime = &self.runtime;
@@ -466,20 +469,23 @@ impl App {
             }
         }
         if self.ferries.gpu_error.is_none() && gpu.renderer.ferry_service_ready(prepared) {
-            let retained = prepared.retained_bytes()
-                + std::mem::size_of::<State>()
-                + 32
-                + self.ferries.instances.capacity()
-                    * std::mem::size_of::<sop_render::ferry_service::Instance>()
-                + self
-                    .ferries
-                    .rows
-                    .iter()
-                    .map(String::capacity)
-                    .sum::<usize>()
-                + gpu.renderer.retained_ferry_cpu_bytes();
-            if let Some(cpu) = self.ferries.cpu.as_mut() {
-                cpu.shrink_to(retained)?;
+            if !self.ferries.cpu_compact {
+                let retained = prepared.retained_bytes()
+                    + std::mem::size_of::<State>()
+                    + 32
+                    + self.ferries.instances.capacity()
+                        * std::mem::size_of::<sop_render::ferry_service::Instance>()
+                    + self
+                        .ferries
+                        .rows
+                        .iter()
+                        .map(String::capacity)
+                        .sum::<usize>()
+                    + gpu.renderer.retained_ferry_cpu_bytes();
+                if let Some(cpu) = self.ferries.cpu.as_mut() {
+                    cpu.shrink_to(retained)?;
+                    self.ferries.cpu_compact = true;
+                }
             }
             if !self.ferries.initialized {
                 let world = GroundView::new(
@@ -537,6 +543,7 @@ impl App {
                 self.ferries.owner = Some(owner);
                 self.ferries.prepared = Some(prepared);
                 self.ferries.cpu = Some(cpu);
+                self.ferries.cpu_compact = false;
                 self.ferries.hold = None;
             }
             Err(Failure::Budget(detail)) => {

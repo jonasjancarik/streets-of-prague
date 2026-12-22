@@ -210,7 +210,7 @@ impl Crowd {
         if self
             .sides
             .get(&e.serial().0)
-            .is_some_and(|m| self.clock - m.at < 60. || !now && self.budget <= 0)
+            .is_some_and(|m| m.fresh(self.clock) || !now && self.budget <= 0)
         {
             return true;
         }
@@ -351,7 +351,7 @@ impl Crowd {
         }
         self.sides
             .get(&e.serial().0)
-            .is_some_and(|m| m.inside > 0.3)
+            .is_some_and(Sides::indoor)
     }
     pub(super) fn lane(&mut self, q: &Queries<'_>, p: &mut Person, s: f64) -> f64 {
         let e = p.edge.clone();
@@ -447,6 +447,29 @@ impl Crowd {
     /// gap between the two sums is at most edges*u*(x+3*total); a draw within
     /// the (much wider) slack below of either neighbouring boundary repeats
     /// Source's own scan, so the choice stays bit-identical, ties included.
+    pub(super) fn unambiguous_edge(
+        reach: &[f64],
+        total_length: f64,
+        x: f64,
+        mut probe: impl FnMut() -> bool,
+    ) -> Option<usize> {
+        let n = reach.len();
+        if x.is_finite() && total_length.is_finite() {
+            let (mut lo, mut hi) = (0, n);
+            while lo < hi {
+                if !probe() {
+                    return None;
+                }
+                let mid = (lo + hi) / 2;
+                if reach[mid] > x { hi = mid } else { lo = mid + 1 }
+            }
+            let slack = (n as f64 + 2.) * 8. * f64::EPSILON * (x.abs() + 4. * total_length);
+            if lo < n && x + slack < reach[lo] && (lo == 0 || reach[lo - 1] + slack < x) {
+                return Some(lo);
+            }
+        }
+        None
+    }
     pub(super) fn anywhere(
         &self,
         q: &Queries<'_>,
@@ -460,23 +483,8 @@ impl Crowd {
         if !q.charge() {
             return None;
         }
-        if x.is_finite() && self.total_length.is_finite() {
-            let (mut lo, mut hi) = (0, n);
-            while lo < hi {
-                if !q.charge() {
-                    return None;
-                }
-                let mid = (lo + hi) / 2;
-                if self.reach[mid] > x { hi = mid } else { lo = mid + 1 }
-            }
-            let slack =
-                (n as f64 + 2.) * 8. * f64::EPSILON * (x.abs() + 4. * self.total_length);
-            if lo < n
-                && x + slack < self.reach[lo]
-                && (lo == 0 || self.reach[lo - 1] + slack < x)
-            {
-                return Some(self.indexed[lo].clone());
-            }
+        if let Some(i) = Self::unambiguous_edge(&self.reach, self.total_length, x, || q.charge()) {
+            return Some(self.indexed[i].clone());
         }
         for e in &self.indexed {
             if !q.charge() {

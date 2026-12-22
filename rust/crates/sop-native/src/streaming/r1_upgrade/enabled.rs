@@ -1,7 +1,10 @@
 use super::super::*;
 mod physics;
 mod render_fallback;
+type WorkerFloors = arrayvec::ArrayVec<(Ticket, usize), CPU_WORLDS>;
 pub(crate) const UPGRADE_CPU_BYTES:usize=render_fallback::CPU_BYTES
+    +std::mem::size_of::<Option<physics::UnchangedCook>>()
+    +std::mem::size_of::<WorkerFloors>()
     +std::mem::size_of::<[Option<PublishedOpening>;8]>()+std::mem::size_of::<usize>();
 use physics::Cooked;
 use crate::native_physics_main::State as Physics;
@@ -73,6 +76,7 @@ fn required_cpu_packet<T>(cache:&Cache<T>,protected:impl Fn(Ticket)->bool)->bool
         &&(r.required()||r.cpu_required()||protected(r.ticket)))
 }
 struct Candidate {
+    checked: Option<physics::UnchangedCook>,
     water: Option<crate::native_water_jobs::Replacement>,
     tile: PreparedTile,
     cooked: Option<Cooked>,
@@ -170,6 +174,7 @@ pub(crate) struct State {
     retired: Vec<Ticket>,
     wait: Option<&'static str>,
     required_credit_wait: Option<Ticket>,
+    worker_floors: WorkerFloors,
 }
 // Capture retains collision IR for later use. Only scene tickets cook it
 // here. As at publication, recheck the live footprint after demand changes.
@@ -208,6 +213,32 @@ impl State {
             cache.resident(ticket.tile).is_some_and(|r|
                 r.ticket==ticket&&r.required()&&r.payload.is_some()))
     }
+    // The full worker still has its ordinary hard limit. Only a measured
+    // shortfall on an unaliased, metered Scene can request more headroom.
+    // If a later phase needs more space again, allow just the full recipe.
+    fn retry_worker(&mut self, old: Ticket, paid: usize, required: usize) -> bool {
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let full = WorkerBudget::Generated.bytes();
+        if required <= paid || required > full {
+            return false;
+        }
+        let floor = if let Some((_, floor)) = self.worker_floors.iter_mut().find(|r| r.0 == old) {
+            if paid < *floor {
+                return false;
+            }
+            *floor = full;
+            full
+        } else {
+            if self.worker_floors.try_push((old, required)).is_err() {
+                return false;
+            }
+            required
+        };
+        tracing::info!(target:"sop_native::r1", ?old, paid, floor, "metered Scene requires a larger worker");
+        self.wait = Some("measured_worker_retry");
+        true
+    }
+
     fn fail(&mut self, epoch: u64, old: Ticket, spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,mut error: String) -> Result<()> {
         // One refusal per current CPU owner. A visual failure must keep
         // the authoritative page alive even outside the old 3x3 core.
@@ -270,8 +301,17 @@ impl State {
         needed&&self.joined_optional_candidate()
     }
     #[cfg(feature="rapier-physics")]
-    pub(crate) fn companion_cook_span(&self, physics:&Physics)->Option<&'static str> {
+    pub(crate) fn companion_cook_span(&self, physics:&Physics, cache:&Cache<PreparedTile>) -> Option<&'static str> {
         let p = self.pending.as_ref()?;
+        // A worker building the replacement has yet to change any Scene
+        // expectation. Allow a different street to finish a held vehicle
+        // step while the old geometry still serves all its current actors.
+        if p.key.scene && p.candidate.is_none() && !p.scene_expected
+            && !p.cancel.load(Ordering::Acquire) && cache.replacement_current(&p.key.replacement)
+            && physics.independent_support_cook(cache, p.key.replacement.old())
+        {
+            return Some("r1_cook_beside_live_replacement");
+        }
         companion_span(p.key.scene, p.key.capture, p.scene_expected,
             physics.capture_required(p.key.replacement.old().tile))
     }
@@ -280,6 +320,38 @@ impl State {
     pub(crate) fn awaiting_publication(&self, cache: &Cache<PreparedTile>) -> bool {
         self.pending.as_ref().is_some_and(|p| p.candidate.is_some()
             && cache.replacement_current(&p.key.replacement))
+    }
+    // Only the private decode phase has no shared publication or scene work.
+    pub(crate) fn optional_decode(&self, cache: &Cache<PreparedTile>) -> Option<Ticket> {
+        let p = self.pending.as_ref()?;
+        (p.candidate.is_none() && source_priority::optional_source(p.key.scene, p.key.capture)
+            && !p.scene_expected && !p.charged && p.gpu_owner.is_none() && p.uploaded == 0
+            && !p.cancel.load(Ordering::Acquire) && cache.replacement_current(&p.key.replacement))
+            .then(|| p.key.replacement.old())
+    }
+    // The old ticket stays resident while this private decode owns one
+    // slot. The other may prepare an unrelated, already resident street.
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn lookahead_peer(&self) -> Option<&Replacement> {
+        let p = self.pending.as_ref()?;
+        (!p.key.scene && !p.scene_expected && p.candidate.is_none()
+            && !p.cancel.load(Ordering::Acquire)).then_some(&p.key.replacement)
+    }
+    /// Keep counting a paid replacement through its private upload.
+    /// After join use the actual remaining loan only for a bounded tile
+    /// with no Scene handoff. A cooked shape can keep its own credit.
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn replacement_worker_bytes(&self, cache: &Cache<PreparedTile>) -> usize {
+        let Some(p) = self.pending.as_ref().filter(|p| !p.cancel.load(Ordering::Acquire)
+            && cache.replacement_current(&p.key.replacement)) else { return 0; };
+        let Some(c) = p.candidate.as_ref() else { return p.budget.bytes(); };
+        if !p.key.scene && !p.scene_expected && c.cooked.is_none()
+            && c.shape_credit.is_none() && cache.owns_temporary_cpu(&c._permit)
+            && c.tile.cpu_budget_bytes <= sop_world::tile_job::physics_budget::RETAINED_BYTES
+        {
+            return c._permit.bytes().min(p.budget.bytes());
+        }
+        0
     }
     pub(crate) fn worker_running(&self) -> bool {
         self.pending.as_ref().is_some_and(|p|p.candidate.is_none())
@@ -299,6 +371,8 @@ impl Drop for State {
     }
 }
 struct Work {
+    #[cfg(feature = "rapier-physics")]
+    check_recipe: bool,
     water: Option<TemporaryCpu>,
     ground_work:sop_world::ground_work::Profile,
     neighbors:Vec<sop_world::native_wires::Coverage>,
@@ -308,10 +382,12 @@ struct Work {
     permit: TemporaryCpu,
     map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
-type PreparedUpgrade = (PreparedTile, Option<Cooked>, Option<crate::native_water_jobs::Replacement>);
+type PreparedUpgrade = (
+    PreparedTile, Option<Cooked>, Option<crate::native_water_jobs::Replacement>, Option<physics::UnchangedCook>,
+);
 pub(crate) struct Finished {
     key: Key,
-    result: Result<PreparedUpgrade, String>,
+    result: Result<PreparedUpgrade>,
     permit: Option<TemporaryCpu>,
     map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
@@ -319,7 +395,7 @@ impl Work {
     fn failed(self, error: String) -> Finished {
         Finished {
             key: self.key,
-            result: Err(error),
+            result: Err(anyhow::Error::msg(error)),
             permit: Some(self.permit),
             map_scope:self.map_scope,
         }
@@ -356,7 +432,21 @@ impl Work {
             if self.key.world.upgrade().is_some_and(|w|w.render_roof_clutter!=self.key.roof_clutter){ensure!(tile.shell.as_ref().is_ok_and(|s|s.as_ref().is_some_and(|s|s.stats.unprepared_roof_parents==0)),"Source roof quality has another unprepared exact-parent owner; retaining previous page");}
             ensure!(tile.world.render_roof_clutter==self.key.roof_clutter,"roof visual descriptor lost before publication");
             ensure!(tile.world.render_spacing==self.key.spacing,"ground render descriptor lost before publication");
-            if self.key.world.upgrade().is_some_and(|w|w.render_spacing!=self.key.spacing||w.render_roof_clutter!=self.key.roof_clutter) && let Some(old)=self.key.physical.as_ref().and_then(Weak::upgrade){
+            // Only a live, uninstalled recipe is worth comparing. Do this
+            // while both owners are paid and the worker has their geometry.
+            #[cfg(feature = "rapier-physics")]
+            let checked = if self.check_recipe
+                && let Some(old) = self.key.physical.as_ref().and_then(Weak::upgrade)
+                && let Ok(Some(new)) = &tile.physics
+            {
+                let proof = crate::native_physics::CachedCook::check_replacement(&old, new);
+                tracing::debug!(target:"sop_native::residency", ticket=?self.key.replacement.old(),
+                    same=proof.is_some(), "collision replacement checked");
+                proof
+            } else { None };
+            #[cfg(not(feature = "rapier-physics"))]
+            let checked: Option<physics::UnchangedCook> = None;
+            if checked.is_none() && self.key.world.upgrade().is_some_and(|w|w.render_spacing!=self.key.spacing||w.render_roof_clutter!=self.key.roof_clutter) && let Some(old)=self.key.physical.as_ref().and_then(Weak::upgrade){
                 let new=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("existing physical source lost")?;
                 if let Some((reason, kind)) = old.geometry_difference(new) {
                     anyhow::bail!("render-only request changed exact authoritative Source geometry: {reason} {kind:?}");
@@ -388,9 +478,8 @@ impl Work {
             let water = self.water.map(|permit| {
                 crate::native_water_jobs::Replacement::prepare(&tile, permit, &self.cancel)
             }).transpose()?;
-            Ok((tile, cooked, water))
-        })()
-        .map_err(|e| format!("{e:#}"));
+            Ok((tile, cooked, water, checked))
+        })();
         Finished {
             key: self.key,
             result,
@@ -533,6 +622,7 @@ impl Streaming {
             self.upgrades.opening_cursor=0;
             self.upgrades.required_credit_wait=None;
             self.upgrades.failed.clear();
+            self.upgrades.worker_floors.clear();
             self.upgrades.error = None;
         }
         // A joined cosmetic replacement may not retain the sole Source lane
@@ -585,12 +675,17 @@ impl Streaming {
             let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,self.roof_clutter,
                 pending.key.scene==physics.capture_required(pending.key.replacement.old().tile)
                     && !(pending.key.world_only && self.required_gpu.protected(pending.key.replacement.old()))
-                    && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required()||r.payload.as_ref().is_some_and(|p|p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter||unfinished_opening(p)))));
+                    && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required()||r.payload.as_ref().is_some_and(|p|p.world.render_spacing!=self.ground_spacing||!crate::streaming::ground_spacing::roof_matches(p.world.render_roof_clutter, self.roof_clutter)||unfinished_opening(p)))));
             let continuation_ineligible=if let Some(scope)=continuation{
                 !pending.key.scene||!physics.capture_required(pending.key.replacement.old().tile)
                     ||!physics.continuation_source_current(scope,pending.key.replacement.old().tile)?
             }else{false};
             if !current||continuation_ineligible {
+                if pending.candidate.is_some() || !pending.cancel.load(Ordering::Acquire) {
+                    tracing::debug!(target:"sop_native::residency", ticket=?pending.key.replacement.old(),
+                        stale_capture, quality_wait, source_cpu, joined=pending.candidate.is_some(),
+                        continuation_ineligible, "tile replacement retired");
+                }
                 pending.cancel.store(true, Ordering::Release);
                 // Still-running workers retain their real shared slot/permit
                 // until completion. Only a PRIVATE, unpublished candidate is
@@ -809,7 +904,19 @@ impl Streaming {
                     pending.uploaded+=n;
                     continue;
                 }
-                let bytes = if at<land_end{land.unwrap().parts[at-normal-typed].gpu_bytes()}else if at<fence_end{fences.unwrap().upload_part(at-land_end)?.bytes()}else if at<tram_end{tram.unwrap().upload_part_bytes(at-fence_end)?}else{candidate.tile.world.landmarks.replacements[at-tram_end].model.gpu_bytes()};
+                if at >= fence_end {
+                    let n = renderer.upload_static_tram_batch(next, tram.unwrap(), &candidate.tile.world, at - fence_end, bytes_left)?;
+                    if n == 0 { return Ok(true); }
+                    pending.uploaded += n;
+                    continue;
+                }
+                if at < land_end {
+                    let n = renderer.upload_land_use_batch(next, land.unwrap(), at - normal - typed, bytes_left)?;
+                    if n == 0 { return Ok(true); }
+                    pending.uploaded += n;
+                    continue;
+                }
+                let bytes = fences.unwrap().upload_part(at - land_end)?.bytes();
                 ensure!(
                     bytes <= 4 * 1024 * 1024,
                     "R1 primary upload exceeds frame bound"
@@ -817,7 +924,7 @@ impl Streaming {
                 if bytes > *bytes_left {
                     return Ok(true);
                 }
-                if at<land_end{renderer.upload_land_use_part(next,land.unwrap(),at-normal-typed)?;}else if at<fence_end{renderer.upload_mapped_fence_part(next,fences.unwrap(),at-land_end)?;}else if at<tram_end{renderer.upload_static_tram_part(next,tram.unwrap(),&candidate.tile.world,at-fence_end)?;}else{unreachable!("bounded landmark handled before regular parts");}
+                renderer.upload_mapped_fence_part(next, fences.unwrap(), at - land_end)?;
                 pending.uploaded += 1;
                 *bytes_left = bytes_left.saturating_sub(bytes);
             }
@@ -872,7 +979,7 @@ impl Streaming {
             );
             self.before_foot_shade_source_replace(&stamp, Some(renderer))?;
             self.wires.retire(old);
-            self.navigation.retire(old);
+            // Navigation transfers only after the replacement is visible.
             self.uploads.remove(&old);
             let mut candidate = pending.candidate.take().unwrap();
             // Transfer runtime state at this synchronous publication boundary,
@@ -899,6 +1006,16 @@ impl Streaming {
             if let Some(actual)=handoff {
                 ensure!(candidate._permit.bytes().checked_sub(candidate.tile.cpu_budget_bytes)==Some(actual.bytes())&&self.cache.owns_temporary_cpu(&candidate._permit),"R1 same-cache post-publication worker handoff changed");
             }
+            // A CPU-only upgrade used to destroy the clean placement input.
+            // Reuse is optional and cannot take credit reserved for the Scene.
+            let keep_header = if !render && !pending.key.scene && !pending.key.capture
+                && returned_donors::people() && !self.memory.pressure() && self.donor_room()
+            {
+                self.returned.replacement_header(&self.cache, old).filter(|header| {
+                    let bytes = self.cache.resident(old.tile).unwrap().cpu_bytes.saturating_add(*header);
+                    self.memory.companion_fits(self.cache.counts(), bytes)
+                })
+            } else { None };
             let page = if render{Some(renderer.prepare_tile_replacement(old, next, normal, typed)?)}else{None};
             let mut cache = self.cache.prepare_reserved_replacement(
                 &pending.key.replacement,
@@ -906,7 +1023,15 @@ impl Streaming {
                 candidate.gpu_bytes,
                 &mut candidate._permit,
             )?;
-            let (_, backing) = cache.staging();
+            let (view, backing) = cache.staging();
+            #[cfg(feature = "rapier-physics")]
+            let staged = if candidate.checked.is_none() {
+                candidate.cooked.as_ref().and_then(|cooked| {
+                    physics.stage_changed_recipe(view, old, &candidate.tile, cooked)
+                })
+            } else { None };
+            #[cfg(not(feature = "rapier-physics"))]
+            let _ = view;
             let scene = physics::install(
                 physics,
                 pending.key.epoch,
@@ -924,7 +1049,16 @@ impl Streaming {
                 let retired=cache.publish_retiring_gpu(candidate.tile);
                 let cpu=pending.retirement_cpu.take().expect("charged replacement retirement CPU prepaid");
                 retire_after_submission(renderer,retired,cpu);
-            }else{cache.publish(candidate.tile);}
+            } else if let Some(header) = keep_header {
+                let saved = cache.publish_saving_cpu(candidate.tile, header,
+                    2 * sop_world::tile_job::physics_budget::WORKER_BYTES);
+                if let Some((payload, credit)) = saved {
+                    tracing::debug!(target:"sop_native::scatter", ?old, ?next, "placement upgrade handoff");
+                    self.returned.replaced(&self.cache, old, payload, credit);
+                }
+            } else { cache.publish(candidate.tile); }
+            #[cfg(feature = "rapier-physics")]
+            physics.refresh_recipe(&self.cache, old, next, candidate.checked, staged);
             for ticket in &mut self.constructor_tickets {
                 if *ticket == Some(old) { *ticket = Some(next); }
             }
@@ -937,7 +1071,7 @@ impl Streaming {
             if render {
                 refreshed_water = candidate.water.take().map(|bank| (next, bank));
             }
-            self.navigation.queue(next);
+            self.navigation.replace_world(old, next, &self.cache);
             self.geometry_changed();
             self.upgrades.published += 1;
             if opening {
@@ -1011,6 +1145,8 @@ impl Streaming {
         // A direct capture owns the same single cook lane until its actual
         // completion is published, including cancellation.
         if !self.physics_jobs.is_empty(){return Ok(());}
+        self.upgrades.worker_floors.retain(|(old, _)|
+            self.cache.resident(old.tile).is_some_and(|r| r.ticket == *old));
         self.upgrades
             .failed
             .retain(|(epoch, ticket, spacing,clutter)| *epoch == physics::epoch(physics,self.source_epoch)
@@ -1028,7 +1164,25 @@ impl Streaming {
         let between_probes = self.scatter_pending && self.constructor_source_bounds()
             .is_some_and(|bounds| self.source_crowd_region_ready(bounds));
         let mut selected = None;
-        let mut selected_passage = false;
+        // Keep the historical ordering until matched drives show a journey gain.
+        static PRIORITIZE_MISSING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let prioritize_missing = *PRIORITIZE_MISSING.get_or_init(||
+            std::env::var_os("SOP_COLLISION_FIRST").as_deref() == Some(std::ffi::OsStr::new("1")));
+        static WAIT_FOR_SCENE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let gap = scene_cpu && continuation.is_none()
+            && *WAIT_FOR_SCENE.get_or_init(||
+                std::env::var("SOP_WAIT_FOR_SCENE").as_deref() == Ok("1"))
+            && physics.missing_required_source(&self.cache);
+        // Several planning passes may precede the next parking poll.
+        // Keep yielding until that decision, grant or owner change.
+        static PARKING_RETRY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let home = self.parking_wire_priority();
+        let parking = source_priority::parking_retry_current(&mut self.parking_retry, home)
+            && continuation.is_none()
+            && home.is_some_and(|ticket| self.parking_wire_receipt(ticket).is_some())
+            && *PARKING_RETRY.get_or_init(||
+                std::env::var("SOP_PARKING_RETRY").as_deref() == Ok("1"));
+        let mut selected_rank = None;
         let mut world_only = false;
         let mut cold_landmark = false;
         let mut landmark_only = false;
@@ -1060,7 +1214,7 @@ impl Streaming {
             // their distant detail must not spend the next chosen query's worker
             // credit or evict its neighbors during a held scene replacement.
             // Actual body support and required chosen/donor pages still qualify.
-            let quality_needed=p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter;
+            let quality_needed=p.world.render_spacing!=self.ground_spacing||!crate::streaming::ground_spacing::roof_matches(p.world.render_roof_clutter, self.roof_clutter);
             // A capture uses a physics worker, never a plain SourceGround
             // claim. Only a quality change or a pending passage with donors
             // can make its non-Scene replacement mandatory on a protected page.
@@ -1090,6 +1244,17 @@ impl Streaming {
             let usable=matches!(r.readiness,Readiness::Coarse|Readiness::Fine)
                 ||r.readiness==Readiness::Collision&&!r.gpu_requested()&&r.gpu_bytes==0;
             if !usable||!(quality_needed||needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket,self.ground_spacing,self.roof_clutter)){continue;}
+            // Keep pending passages, ground donors and landmark changes eligible.
+            // Never interrupt a running worker or relax a publication gate.
+            if source_priority::defer_installed_quality(
+                (gap || parking) && scene, quality_needed,
+                pending || landmark_needed || (ground_needed && !p.world.source_ground),
+                || physics.bench_source_current(r.ticket, p),
+            ) {
+                tracing::debug!(target: "sop_native::scatter", ticket=?r.ticket,
+                    gap, parking, "deferred installed quality");
+                continue;
+            }
             let landmark_coupled=!ground_only&&renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
             // Even a single-tile landmark must retain the old page's
             // passage support. A donor-only page can still supply its
@@ -1102,11 +1267,9 @@ impl Streaming {
             // before a nearer optional model can occupy their worker credit.
             // Mandatory Scene and protected quality requests retain precedence.
             let passage = !required_phase && pending;
-            if selected.as_ref().is_none_or(|(old,_,_,_,_,_):&(Ticket,_,_,_,_,_)| {
-                if passage != selected_passage { passage }
-                else { distance(r.ticket.tile) < distance(old.tile) }
-            }) {
-                selected_passage = passage;
+            let rank = (prioritize_missing && needs_ir, passage, distance(r.ticket.tile));
+            if selected_rank.is_none_or(|old| source_priority::prefer_upgrade(rank, old)) {
+                selected_rank = Some(rank);
                 world_only = ground_only;
                 cold_landmark = landmark_needed && !p.world.landmarks.attempted;
                 landmark_only = source_priority::landmark_only(cold_landmark, scene, capture,
@@ -1152,7 +1315,24 @@ impl Streaming {
         // Every replacement pays its later ACK record before reserving a new
         // worker. Otherwise a bounded fresh worker can consume that last byte.
         let mut retirement_cpu=self.cache.reserve_temporary_cpu(RETIRE_CPU);
-        if within_eligible {
+        let floor = if within_eligible && base_budget == WorkerBudget::Generated {
+            self.upgrades.worker_floors.iter().find(|r| r.0 == old).map_or(0, |r| r.1)
+        } else { 0 };
+        if floor > 0 {
+            // Pay at least the measured phase. A short idle permit is
+            // exclusively ours here, so it can be returned before reserving
+            // the new one. Do not spend retirement or resident credit.
+            if permit.as_ref().is_some_and(|p| p.bytes() < floor) {
+                drop(permit.take());
+            }
+            let bytes = permit.as_ref().map_or_else(
+                || self.cache.cpu_headroom().clamp(floor, base_budget.bytes()),
+                |p| p.bytes().min(base_budget.bytes()),
+            );
+            if bytes < base_budget.bytes() {
+                budget = WorkerBudget::generated_within(bytes)?;
+            }
+        } else if within_eligible {
             if let Some(actual)=permit.as_ref().and_then(|p|worker_pool::required_worker_budget(budget,p.bytes())){budget=actual;}
             else if permit.is_none()
                 &&let Some((fresh,actual))=worker_pool::reserve_available_worker(&self.cache,budget,&mut permit){
@@ -1166,7 +1346,7 @@ impl Streaming {
         if retirement_cpu.is_none()
             &&let Some(worker)=permit.as_mut()
             &&let Some(bytes)=worker.bytes().checked_sub(RETIRE_CPU)
-            &&(within_eligible||bytes>=base_budget.bytes())
+            &&bytes>=floor&&(within_eligible||bytes>=base_budget.bytes())
             &&let Some(actual)=worker_pool::required_worker_budget(base_budget,bytes){
             // This record escapes until the real Queue ACK. Transfer its
             // invoice from the same exclusive paid worker. Refined/cached/
@@ -1260,6 +1440,8 @@ impl Streaming {
             self.worker_pool.give_back(permit);
             return Ok(());
         };
+        tracing::debug!(target:"sop_native::residency", ticket=?old, physical=physical.is_some(), capture, scene,
+            world_only, ?budget, "tile replacement");
         let key = Key {
             spacing:self.ground_spacing,roof_clutter:self.roof_clutter,
             physical,
@@ -1280,6 +1462,8 @@ impl Streaming {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let work = Work {
+            #[cfg(feature = "rapier-physics")]
+            check_recipe: key.physical.is_some() && physics.has_recipe(old),
             water: self.water.reserve_replacement(&self.cache, old),
             ground_work:physics.source_ground_work_profile(),
             neighbors:pins,
@@ -1350,7 +1534,7 @@ impl Streaming {
                         Ok(done) => done,
                         Err(e) => Finished {
                             key,
-                            result: Err(format!("R1 upgrade worker: {e}")),
+                            result: Err(anyhow::anyhow!("R1 upgrade worker: {e}")),
                             permit: None,
                             map_scope,
                         },
@@ -1389,7 +1573,7 @@ impl Streaming {
             return Ok(());
         }
         match done.result {
-            Ok((tile, cooked, water)) => {
+            Ok((tile, cooked, water, checked)) => {
                 let mut permit = done
                     .permit
                     .context("R1 successful upgrade lost its reservation")?;
@@ -1409,6 +1593,7 @@ impl Streaming {
                 let gpu_bytes = tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
                     + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()+tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes());
                 self.upgrades.pending.as_mut().unwrap().candidate = Some(Candidate {
+                    checked,
                     water,
                     tile,
                     cooked,
@@ -1421,10 +1606,19 @@ impl Streaming {
             }
             Err(error) => {
                 self.cache.cancel_replacement(&done.key.replacement);
-                if let Some(mut pending)=self.upgrades.pending.take(){self.cancel_upgrade_scene(physics,&mut pending)?;}
-                self.upgrades
-                    .fail(done.key.epoch, done.key.replacement.old(),done.key.spacing,done.key.roof_clutter,error)?;
-                self.upgrades.pending = None;
+                let old = done.key.replacement.old();
+                if let Some(mut pending) = self.upgrades.pending.take() {
+                    self.cancel_upgrade_scene(physics, &mut pending)?;
+                    if done.key.scene && done.key.capture && done.key.neighbors.is_empty()
+                        && let sop_world::tile_job::physics_budget::WorkerBudget::GeneratedWithin { bytes } = pending.budget
+                        && let Some(short) = error.downcast_ref::<sop_world::tile_job::WorkerShortfall>()
+                        && self.upgrades.retry_worker(old, bytes, short.required)
+                    {
+                        return Ok(());
+                    }
+                }
+                self.upgrades.fail(done.key.epoch, old, done.key.spacing,
+                    done.key.roof_clutter, format!("{error:#}"))?;
             }
         }
         Ok(())

@@ -14,7 +14,9 @@ struct Choice {
 struct Best {
     constructor: AmbulanceConstructor,
     path: Way,
-    time: f64,
+    // None keeps the first street awaiting ground as a fallback. Only a
+    // fully checked street can enter the four-candidate time comparison.
+    time: Option<f64>,
 }
 pub(super) struct Pending {
     patient: PatientTarget,
@@ -27,6 +29,16 @@ pub(super) struct Pending {
     choice: Option<Choice>,
     best: Option<Best>,
 }
+fn street_clear<E: Environment>(f: &Frame<'_, E>, candidate: &AmbulanceConstructor) -> Result<bool, NetworkError> {
+    let mut feet = environment::Feet { environment: f.environment, traffic: f.traffic };
+    for p in candidate.car().world_samples() {
+        if feet.cell_blocked(p)? || feet.body_at(p, 1.2, None)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 impl State {
     pub(super) fn dispatch_call<E: Environment>(
         &mut self,
@@ -136,22 +148,27 @@ impl State {
                 pending.choice = None;
                 continue;
             }
+            // tiles.ts treats an unloaded sample as blocked. Look for an
+            // available street in the same 30 draws before requesting a page
+            // for one optional site. Keep the original constructor, route and
+            // patient if all other streets are unavailable or obstructed.
+            if !f.environment.world().ready_region(Rig::support_bounds(q.x, q.y)) {
+                tracing::debug!(target: "sop_native::residency", attempt=pending.attempts,
+                    x=q.x, y=q.y, "dispatch street awaiting ground");
+                let cold = pending.choice.take().unwrap();
+                if pending.best.is_none() {
+                    pending.best = Some(Best {
+                        constructor: cold.constructor.unwrap(),
+                        path: cold.path.unwrap(),
+                        time: None,
+                    });
+                }
+                continue;
+            }
             if !f.environment.scope([q.x, q.y], [q.x, q.y], 8.)? {
                 return Ok(false);
             }
-            let constructor = choice.constructor.as_ref().unwrap();
-            let mut feet = environment::Feet {
-                environment: f.environment,
-                traffic: f.traffic,
-            };
-            let mut blocked = false;
-            for p in constructor.car().world_samples() {
-                if feet.cell_blocked(p)? || feet.body_at(p, 1.2, None)? {
-                    blocked = true;
-                    break;
-                }
-            }
-            if blocked {
+            if !street_clear(f, choice.constructor.as_ref().unwrap())? {
                 pending.choice = None;
                 continue;
             }
@@ -162,17 +179,18 @@ impl State {
                 + foot / 5.
                 + (distance(pending.stop, pending.patient.point) - 14.).max(0.) / 3.5;
             pending.found += 1;
-            if pending.best.as_ref().is_none_or(|b| time < b.time) {
+            if pending.best.as_ref().and_then(|b| b.time).is_none_or(|old| time < old) {
                 pending.best = Some(Best {
                     constructor: choice.constructor.unwrap(),
                     path,
-                    time,
+                    time: Some(time),
                 });
             }
             if pending
                 .best
                 .as_ref()
-                .is_some_and(|b| b.time < choice.distance / 14. * 1.3)
+                .and_then(|b| b.time)
+                .is_some_and(|time| time < choice.distance / 14. * 1.3)
             {
                 break;
             }
@@ -180,9 +198,16 @@ impl State {
         let pending = self.dispatch.as_ref().unwrap();
         if let Some(best) = &pending.best {
             let c = best.constructor.car();
-            if !f.environment.scope([c.x, c.y], [c.x, c.y], 8.)? {
+            if !f.environment.scope([c.x, c.y], [c.x, c.y], Rig::SUPPORT)? {
                 return Ok(false);
             }
+            if best.time.is_none() && !street_clear(f, &best.constructor)? {
+                self.dispatch = None;
+                self.failed_dispatch();
+                return Ok(true);
+            }
+            tracing::debug!(target: "sop_native::residency", attempts=pending.attempts,
+                found=pending.found, fallback=best.time.is_none(), x=c.x, y=c.y, "dispatch street selected");
             // Capacity is withheld before issuing the genuine car identity and
             // reserves source crew obligations across all owners, not4*2global.
             if self.ids.available() < f.protected_ids + 3 {

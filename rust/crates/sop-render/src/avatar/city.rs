@@ -128,6 +128,10 @@ impl Frame {
         }
         self.identity_scratch.sort_unstable_by_key(|id|*id as u32);
         ensure!(self.identity_scratch.windows(2).all(|p|p[0]as u32!=p[1]as u32),"duplicate city avatar identity/generation slot");
+        self.pack_validated(instances, count);
+        Ok(())
+    }
+    fn pack_validated<'a>(&mut self, instances:impl Iterator<Item=Instance<'a>>, count:usize) {
         self.packed.clear();
         #[cfg(not(target_arch="wasm32"))]
         {self.simple=(0,0);}
@@ -148,7 +152,6 @@ impl Frame {
             self.ids.push(instance.id.encoded());
         }
         self.status = status;
-        Ok(())
     }
     // The full-pose draw count is intentionally separate from the
     // simplified batch. Observers need the union in publication order.
@@ -188,7 +191,7 @@ impl Frame {
         let (offset,bytes)=mixed_extent(self.status.capacity,count,simple_count)?;
         self.identity_scratch.clear();
         for i in full.clone(){ensure!(i.packet.owns(source),"role detailed donor changed");self.identity_scratch.push(i.id.encoded());}
-        for p in simple.clone(){crate::simple_people::pack(&p,rows)?;self.identity_scratch.push(p.id.encoded());}
+        for p in simple.clone(){crate::simple_people::validate(&p,rows)?;self.identity_scratch.push(p.id.encoded());}
         self.identity_scratch.sort_unstable_by_key(|id|*id as u32);
         ensure!(self.identity_scratch.windows(2).all(|p|p[0]as u32!=p[1]as u32),"duplicate full/simple role identity");
         Ok((count,simple_count,offset,bytes))
@@ -197,11 +200,11 @@ impl Frame {
     fn mixed<'a>(&mut self,source:&AvatarSource,full:impl Iterator<Item=Instance<'a>>+Clone,simple:impl Iterator<Item=crate::simple_people::Instance>+Clone,rows:u32)->Result<()>{
         let(count,simple_count,offset,bytes)=self.validate_mixed(source,full.clone(),simple.clone(),rows)?;
         // Every refusal above leaves the accepted drawable payload unchanged.
-        self.prepare_counted(source,full,count)?;
+        self.pack_validated(full,count);
         if simple_count==0{return Ok(());}
         self.packed.resize(bytes.div_ceil(PACKED_POSE_BYTES),bytemuck::Zeroable::zeroed());
         let payload=bytemuck::cast_slice_mut::<Packed,u8>(&mut self.packed);
-        for (i,p)in simple.enumerate(){let packed=crate::simple_people::pack(&p,rows).expect("validated immutable role row");let at=offset+i*crate::simple_people::INSTANCE_BYTES;payload[at..at+crate::simple_people::INSTANCE_BYTES].copy_from_slice(bytemuck::bytes_of(&packed));self.ids.push(p.id.encoded());}
+        for (i,p)in simple.enumerate(){let packed=crate::simple_people::pack_validated(&p);let at=offset+i*crate::simple_people::INSTANCE_BYTES;payload[at..at+crate::simple_people::INSTANCE_BYTES].copy_from_slice(bytemuck::bytes_of(&packed));self.ids.push(p.id.encoded());}
         self.simple=(offset,simple_count);Ok(())
     }
 }
@@ -1596,7 +1599,7 @@ mod tests {
             for _ in 0..64{frame.mixed(&p.source,instances[..2].iter().copied(),simple.into_iter(),1).unwrap();}
             assert_eq!(crate::city_cars::tests::ALLOCS.replace(None),Some(0));assert_eq!(frame.cpu_bytes(),cap);
             let(offset,used)=mixed_extent(8,2,6).unwrap();assert_eq!(frame.simple,(offset,6));assert_eq!(frame.payload().len(),used);assert_eq!(frame.status.visible,2);assert_eq!(frame.ids.len(),8);
-            for(i,input)in simple.iter().enumerate(){let packed=crate::simple_people::pack(input,1).unwrap();assert_eq!(&frame.payload()[offset+i*160..offset+(i+1)*160],bytemuck::bytes_of(&packed));}
+            for(i,input)in simple.iter().enumerate(){let packed=crate::simple_people::pack_validated(input);assert_eq!(&frame.payload()[offset+i*160..offset+(i+1)*160],bytemuck::bytes_of(&packed));}
             let accepted=frame.payload().to_vec();let mut duplicate=simple;duplicate[0].id=instances[0].id;
             assert!(frame.mixed(&p.source,instances[..2].iter().copied(),duplicate.into_iter(),1).is_err());assert_eq!(frame.payload(),accepted);
             for capacity in [1,2,8,16,48,1024]{for full in 0..=capacity{let simple=capacity-full;let(offset,used)=mixed_extent(capacity,full,simple).unwrap();assert!(used<=capacity*PACKED_POSE_BYTES);if simple>0{assert!(offset.is_multiple_of(160));assert!(offset-full*PACKED_POSE_BYTES<160);assert_eq!(used,offset+160*simple);}}}

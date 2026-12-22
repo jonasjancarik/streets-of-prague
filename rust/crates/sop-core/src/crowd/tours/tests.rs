@@ -602,6 +602,27 @@ fn exact_source_stops_share_routes_funding_and_current_layout() {
 }
 
 #[test]
+fn skip_unavailable_start_finishes_the_same_tick_without_new_draws_or_actors() {
+    let (graph, _batch, mut crowd, ids, mut tours) = setup();
+    let before = graph.budget().usage().bytes;
+    let available = ids.available();
+    tours.spawn_at = -1.;
+    let mut draws = 0;
+    let progress = tours.update(&mut crowd, &graph, &Clear, input(1),
+        &mut || start_rng(&mut draws), &mut |_, _| true, &mut |_| Ok(None)).unwrap();
+    assert_eq!(progress, Progress::Support);
+    let time = tours.clock;
+    assert!(tours.skip_unavailable_start());
+    assert!(!tours.skip_unavailable_start());
+    assert_eq!(tours.update(&mut crowd, &graph, &Clear, input(1),
+        &mut || panic!("duplicate spawn"), &mut |_, _| true, &mut |_| Ok(None)).unwrap(), Progress::Ready);
+    assert_eq!(tours.clock, time);
+    assert_eq!(tours.started, 0);
+    assert_eq!(ids.available(), available);
+    assert_eq!(graph.budget().usage().bytes, before);
+}
+
+#[test]
 fn selected_start_cancellation_releases_all_staging_without_actors_or_reused_keys() {
     let (graph, _batch, mut crowd, ids, mut tours) = setup();
     let before = graph.budget().usage().bytes;

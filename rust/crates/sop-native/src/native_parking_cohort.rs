@@ -16,6 +16,61 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+fn filter_late_cars(
+    output: &mut sop_world::parking_inputs::producer::Output,
+    occupied: &impl Fn(&dyn Fn([f64; 2]) -> bool) -> bool,
+) {
+    output.cars.cars.retain(|p| {
+        let c = &p.car;
+        !occupied(&|point| overlaps([c.x, c.y], c.dimensions().length, point))
+    });
+    let cars = &output.cars.cars;
+    output.counts.accepted = cars.len();
+    output.counts.four_wheel = cars.iter().filter(|p| p.car.four_wheel().is_some()).count();
+    output.counts.moto = cars.iter().filter(|p| p.car.two_wheel().is_some()).count();
+    output.counts.pavement = cars.iter().filter(|p| p.pavement.is_some()).count();
+}
+
+#[test]
+fn late_worker_skips_new_conflicts_before_ids_without_reordering_or_rerolling() {
+    use sop_world::parking_inputs::{placement::{Parked, Prepared}, producer::{Counts, Output}};
+    let mut output = Output {
+        cars: Prepared {
+            cars: [10., 20., 30.].into_iter().map(|x| Parked {
+                car: sop_core::driving::Car::new(x, 0., 0.),
+                paint: "white", ground: 0., pose: None, pavement: None,
+            }).collect(),
+            wanted: 3., zoned: 0, draws: 12,
+        },
+        counts: Counts {
+            offers: 3, lot_offers: 0, accepted: 3, four_wheel: 3, moto: 0,
+            pavement: 0, draws: 12, prepared_bytes: 4096, shared_graph_bytes: 0,
+        },
+    };
+    filter_late_cars(&mut output, &|near| near([20., 50.]));
+    assert_eq!(output.counts.accepted, 3);
+    filter_late_cars(&mut output, &|near| near([20., 1.]));
+    assert_eq!(output.cars.cars.iter().map(|p| p.car.x).collect::<Vec<_>>(), [10., 30.]);
+    assert_eq!((output.counts.accepted, output.counts.four_wheel), (2, 2));
+    filter_late_cars(&mut output, &|near| near([10., 0.]));
+    assert_eq!(output.counts.accepted, 1);
+    assert_eq!(output.cars.cars[0].car.x, 30.);
+    assert_eq!((output.counts.draws, output.counts.prepared_bytes), (12, 4096));
+}
+
+fn overlaps(center: [f64; 2], length: f64, anchor: [f64; 2]) -> bool {
+    let radius = length * 0.5 + 3.;
+    (center[0] - anchor[0]).powi(2) + (center[1] - anchor[1]).powi(2) < radius * radius
+}
+
+#[test]
+fn late_parking_rechecks_an_occupied_space_and_preserves_boundary() {
+    let space = [12., -14.];
+    assert!(!overlaps(space, 4., [15., -10.]));
+    assert!(overlaps(space, 4., [15., -11.]));
+    assert!(overlaps(space, 4., space));
+}
+
 const HOMES: usize = crate::native_physics_main::SOURCE_CHUNKS;
 struct Pending {
     key: Key,
@@ -435,6 +490,11 @@ impl Cohort {
     }
     /// Actual completed recipes, not offers, a historical district estimate,
     /// or a count inferred from the old primary/finite actor ceiling.
+    pub fn skip_occupied(&mut self, occupied: impl Fn(&dyn Fn([f64; 2]) -> bool) -> bool) {
+        for recipe in self.recipes.iter_mut().flatten() {
+            filter_late_cars(&mut recipe.output, &occupied);
+        }
+    }
     pub fn census(&self, index: &Arc<MapIndex>, cache: &Cache<PreparedTile>) -> Result<Census> {
         ensure!(
             self.ready() && self.map.ptr_eq(&Arc::downgrade(index)),

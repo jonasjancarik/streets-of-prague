@@ -26,6 +26,7 @@ pub struct Markets {
     tents: Vec<Tent>,
     next: f64,
     mask: u8,
+    winter_tickets: Option<[Option<Ticket>; 4]>,
     pub rows: Vec<Stall>,
     pub bodies: Vec<Obstacle>,
     pub locations: sop_render::umbrellas::festive::Locations,
@@ -51,6 +52,7 @@ impl Markets {
             festive: sop_world::festive::sites(map)?,
             tents: Vec::new(),
             mask: 0,
+            winter_tickets: None,
             next: 0.,
             rows: Vec::new(),
             bodies: Vec::new(),
@@ -138,9 +140,26 @@ impl Markets {
     pub fn active(&self) -> bool {
         !self.cells.is_empty()
     }
-    fn winter(&mut self, stream: &Streaming, date: f64) {
+    // The four surveyed sites and offsets never move. Their ground,
+    // collision stamps and heights belong to the exact resident worlds.
+    // Leave Saturday tent placement on its own refresh and retry cadence.
+    fn reuse_winter(&mut self, active: bool, refresh: bool,
+        mut loaded: impl FnMut([f64; 2]) -> Option<Ticket>) -> bool {
+        if self.mask != 0 || refresh {
+            self.winter_tickets = None;
+            return false;
+        }
+        let mut tickets = [None; 4];
+        if active {
+            for site in &self.festive {
+                tickets[site.index] = loaded(site.centre);
+            }
+        }
+        self.winter_tickets.replace(tickets) == Some(tickets)
+    }
+    fn winter(&mut self, stream: &Streaming, active: bool) {
         self.locations = Default::default();
-        if !sop_core::season::Season::at(date).is_some_and(|s| s.festive > 0.5) {
+        if !active {
             return;
         }
         for site in &self.festive {
@@ -206,9 +225,24 @@ impl Markets {
         self.cells.sort_unstable();
         self.cells.dedup();
     }
-    pub fn occupied(&self, ticket: Ticket, index: Option<usize>) -> bool {
-        !self.cells.is_empty()
-            && index.is_some_and(|i| self.cells.binary_search(&(ticket, i)).is_ok())
+    // Most crowd probes are on another tile. Reject those before converting
+    // coordinates or searching through thousands of market samples.
+    #[inline]
+    pub fn occupied(&self, ticket: Ticket, locate: impl FnOnce() -> Option<usize>) -> bool {
+        let (Some(&first), Some(&last)) = (self.cells.first(), self.cells.last()) else {
+            return false;
+        };
+        if ticket < first.0 || ticket > last.0
+            || self.winter_tickets.as_ref().is_some_and(|sites| !sites.contains(&Some(ticket))) {
+            return false;
+        }
+        let Some(i) = locate() else { return false };
+        if first.0 == last.0 {
+            return i >= first.1 && i <= last.1
+                && self.cells.binary_search_by_key(&i, |row| row.1).is_ok();
+        }
+        (ticket, i) >= first && (ticket, i) <= last
+            && self.cells.binary_search(&(ticket, i)).is_ok()
     }
     pub fn update(
         &mut self,
@@ -226,10 +260,18 @@ impl Markets {
             self.mask = mask;
             self.next = 0.5;
         }
+        // Shop display rows are appended independently every frame.
         self.rows.clear();
+        let festive = sop_core::season::Season::at(date).is_some_and(|s| s.festive > 0.5);
+        if self.reuse_winter(festive, refresh, |at| {
+            let r = stream.cache.resident(stream.coverage.at(at)?)?;
+            r.payload.as_ref().map(|_| r.ticket)
+        }) {
+            return;
+        }
         self.bodies.clear();
         self.cells.clear();
-        self.winter(stream, date);
+        self.winter(stream, festive);
         if !refresh && mask == 0 {
             return;
         }
@@ -319,6 +361,52 @@ impl Tent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn winter_stamps_follow_the_published_ticket_and_calendar() {
+        let mut market = Markets::default();
+        market.festive.push(sop_world::festive::Site {
+            index: 3, centre: [4., 7.], height: 12., stalls: vec![],
+        });
+        let old = Ticket { tile: sop_world::streaming::TileId(60, 63), generation: 1 };
+        let next = Ticket { generation: 2, ..old };
+        assert!(!market.reuse_winter(true, false, |_| None));
+        assert!(market.reuse_winter(true, false, |_| None));
+        assert!(!market.reuse_winter(true, false, |_| Some(old)));
+        assert!(market.reuse_winter(true, false, |_| Some(old)));
+        assert!(!market.reuse_winter(true, false, |_| Some(next)));
+        assert!(!market.reuse_winter(false, false, |_| unreachable!()));
+        assert!(market.reuse_winter(false, false, |_| unreachable!()));
+        market.mask = 1;
+        assert!(!market.reuse_winter(true, false, |_| unreachable!()));
+        market.mask = 0;
+        assert!(!market.reuse_winter(true, true, |_| unreachable!()));
+        assert!(!market.reuse_winter(true, false, |_| Some(old)));
+        assert!(!market.reuse_winter(true, false, |_| None));
+    }
+    #[test]
+    fn occupancy_skips_other_worlds_and_keeps_exact_cells() {
+        let mut m = Markets::default();
+        let tile = |x| Ticket { tile: sop_world::streaming::TileId(x, 63), generation: 1 };
+        assert!(!m.occupied(tile(59), || panic!("empty market")));
+        m.cells.extend([(tile(59), 4), (tile(59), 12)]);
+        assert!(!m.occupied(Ticket { generation: 2, ..tile(59) }, || panic!("old ticket")));
+        for i in 0..15 {
+            assert_eq!(m.occupied(tile(59), || Some(i)), i == 4 || i == 12);
+        }
+        m.cells.push((tile(61), 1));
+        m.winter_tickets = Some([None, Some(tile(61)), Some(tile(59)), None]);
+        assert!(!m.occupied(tile(60), || panic!("no site")));
+        assert!(m.occupied(tile(61), || Some(1)));
+        assert!(!m.occupied(tile(59), || None));
+        m.winter_tickets = None;
+        m.cells.insert(2, (tile(60), 7));
+        for x in 58..63 {
+            for i in 0..15 {
+                assert_eq!(m.occupied(tile(x), || Some(i)), m.cells.contains(&(tile(x), i)));
+            }
+        }
+    }
+
     #[test]
     fn saturday_market_boundaries() {
         assert!(!open(31., 5., 8., 30.));

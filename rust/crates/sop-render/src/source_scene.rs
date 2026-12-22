@@ -123,6 +123,7 @@ pub struct SourceFramePacket {
     atmosphere: Option<AtmosphericFrame>,
     native_stone: Option<crate::native_stone::NativeStoneFrame>,
     native_display: Option<crate::native_display::NativeDisplayFrame>,
+    roof_clutter_visible: bool,
     native_windows: Option<crate::native_windows::NativeWindowFrame>,
     native_masonry: bool,
     native_metals: bool,
@@ -227,6 +228,7 @@ impl SourceFramePacket {
             atmosphere: None,
             native_stone: None,
             native_display: None,
+            roof_clutter_visible: true,
             native_windows: None,
             native_masonry: false,
             native_metals: false,
@@ -426,7 +428,7 @@ impl SourceFramePacket {
     }
     /// Same accepted Source roof controls; the existing16B roof weather owner
     /// is shared by raw IPR, OSM, optional clutter and SurveyRoof landmarks.
-    pub fn with_native_roof_quality(mut self,detail:bool,clutter:bool)->Self{if let Some(w)=&mut self.native_windows{w.set_roof_quality(detail,clutter);}self}
+    pub fn with_native_roof_quality(mut self,detail:bool,clutter:bool)->Self{self.roof_clutter_visible=clutter;if let Some(w)=&mut self.native_windows{w.set_roof_quality(detail,clutter);}self}
     /// Street models include the optional close overhead view. Keep the
     /// material flags together on initial, live and captured frames.
     pub fn with_building_view(self,ground:sop_world::ground_quality::Controls,roofs:bool,clutter:bool,models:bool)->Self{
@@ -1963,8 +1965,10 @@ impl Renderer {
         let slot = timer.as_mut().and_then(|t| t.acquire_source());
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
+        stats.upload_bytes += std::mem::size_of_val(&camera) as u64;
+        stats.upload_calls += 1;
         self.lighting_uniform(&packet.lighting)?;
-        if let Some(input)=packet.charles_stone{self.charles_stone.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=16;stats.upload_calls+=1;}
+        if let Some(input)=packet.charles_stone{self.charles_stone.as_ref().unwrap().upload(&self.queue,input,&mut stats);}
         if packet.charles_statues.0!=0{let f=packet.native_windows.as_ref().context("statue actual furniture cut frame")?;self.charles_statues.as_ref().unwrap().upload_cut(&self.queue,f.source_cut());stats.upload_bytes+=16;stats.upload_calls+=1;}
         if landmark_kit.is_some(){
             for model in self.pages.values().filter(|p|p.ready).flat_map(|p|&p.landmarks){
@@ -1974,40 +1978,42 @@ impl Renderer {
         if let Some(kit)=landmark_kit{kit.upload_frame(&self.queue,packet.native_windows.as_ref().unwrap());stats.upload_bytes+=16;stats.upload_calls+=1;}
 
         ensure!(asphalt.is_some()||!self.pages.values().filter(|p|p.ready).flat_map(|p|&p.chunks).any(|c|matches!(c.material,sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::HatchPaint|sop_world::MaterialFamily::TaperPaint|sop_world::MaterialFamily::CyclePaint|sop_world::MaterialFamily::ArrowPaint)),"paint/tactile require the actual shared ground material frame");
-        if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye,target.extent.height);stats.upload_bytes+=48;stats.upload_calls+=1;}
-        if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
-        if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input,packet.grade.exposure());stats.upload_bytes+=crate::mapped_water::FRAME_BYTES;stats.upload_calls+=1;}
+        if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye,target.extent.height,&mut stats);}
+        if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input,&mut stats);input.record_view(&mut stats);}
+        if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input,packet.grade.exposure(),&mut stats);}
         // The water's RIVER_MIRROR uniform (this request's retained frame, or
         // "off" once), and the river camera only when it draws: its own buffer.
         let mut river_upload=(0u64,0u64);
         if let Some(kit)=water{let u=river.map(|(_,_,request,_)|request.frame.uniform());let bytes=kit.river().upload(&self.queue,u.as_ref());river_upload.0+=bytes;river_upload.1+=u64::from(bytes>0);}
         if let Some((r,_,request,true))=river{river_upload.0+=r.upload(&self.queue,&request.frame);river_upload.1+=1;}
         stats.upload_bytes+=river_upload.0;stats.upload_calls+=river_upload.1;
-        if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
+        if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input,&mut stats);}
         if let Some(input)=packet.street_vegetation{self.upload_street_vegetation_frame(input)?;stats.upload_bytes+=48;stats.upload_calls+=1;}
-        if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input,packet.grade.exposure());stats.upload_bytes+=144;stats.upload_calls+=1;}
-        let mut volume_upload=(0u64,0u64);
+        if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input,packet.grade.exposure(),&mut stats);}
         if let Some(input)=packet.precipitation.and_then(|p|p.volume){
             ensure!(target.local_mist_depth.is_some(),"mist sampled-depth target unavailable");
-            volume_upload=self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).context("mist depth capability absent")?.flush(self,input)?;
+            let volume_upload=self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).context("mist depth capability absent")?.flush(self,input)?;
+            stats.upload_bytes += volume_upload.0;
+            stats.upload_calls += volume_upload.1;
         }
         if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=crate::precipitation::FRAME_UPLOAD_BYTES;stats.upload_calls+=2;}
         let castle_upload=self.flush_castle_horizon()?;stats.upload_bytes+=castle_upload.0;stats.upload_calls+=castle_upload.1;
         let ironwork_upload=self.flush_street_ironwork(&camera)?;stats.upload_bytes+=ironwork_upload.0;stats.upload_calls+=ironwork_upload.1;
         self.queue
             .write_buffer(&source.grade, 0, packet.grade.bytes());
+        stats.upload_bytes += packet.grade.bytes().len() as u64;
+        stats.upload_calls += 1;
         if let Some((p, _, frame)) = post {
             stats.upload_bytes += p.upload(&self.queue, frame);
-            stats.upload_calls += 1;
+            stats.upload_calls += 1 + u64::from(frame.ambient.is_some());
         }
         // The reflected camera has its own buffer: the scene camera written
         // above is never rewritten between the mirror and the scene passes.
-        let mut mirror_family_upload = (0u64, 0u64);
         if let Some((m, _, frame, ground)) = mirror {
             stats.upload_bytes += m.upload(&self.queue, frame) + self.upload_ground_mirror(&ground);
             stats.upload_calls += 2;
             if let Some(u) = &mirror_families {
-                mirror_family_upload = m.upload_families(&self.queue, u);
+                let mirror_family_upload = m.upload_families(&self.queue, u);
                 stats.upload_bytes += mirror_family_upload.0;
                 stats.upload_calls += mirror_family_upload.1;
             }
@@ -2018,15 +2024,17 @@ impl Renderer {
                 0,
                 atmospheric.uniform.bytes(),
             );
+            stats.upload_bytes += atmospheric.uniform.bytes().len() as u64;
+            stats.upload_calls += 1;
         }
         if let Some((kit, frame, token)) = stone {
-            kit.upload(&self.queue, &self.lighting_owner, token, frame)?;
+            kit.upload_tracked(&self.queue, &self.lighting_owner, token, frame, &mut stats)?;
         }
         if let Some((kit, frame, _)) = display {
-            kit.upload(&self.queue, frame);
+            kit.upload(&self.queue, frame, &mut stats);
         }
         if let Some((kit, frame, _)) = windows {
-            kit.upload(&self.queue, frame);
+            kit.upload(&self.queue, frame, &mut stats);
         }
         let mut encoder = self
             .device
@@ -2099,7 +2107,23 @@ impl Renderer {
         if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
             t.source_marker(i, &mut encoder, crate::diagnostics::SourceMarker::Sun);
         }
+        let sun_start = self.profiling.then(Instant::now);
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
+        stats.sun_shadow_encode_ms = elapsed(sun_start);
+        // Keep the city and actors in one ordered submission. A small scene
+        // or a busy worker takes the original single-pass path.
+        #[cfg(windows)]
+        let mut city = if self.capabilities.backend == wgpu::Backend::Dx12
+            && self.pages.len() >= 8 && self.diagnostic_repeat == 1
+        {
+            self.city_finish.checkout()
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let split_city = city.is_some();
+        #[cfg(not(windows))]
+        let split_city = false;
         {
             let bg = packet.background;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2111,7 +2135,7 @@ impl Renderer {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &target.color,
                     depth_slice: None,
-                    resolve_target: target.resolve.as_ref(),
+                    resolve_target: if split_city { None } else { target.resolve.as_ref() },
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: bg[0],
@@ -2132,7 +2156,13 @@ impl Renderer {
                 }),
                 timestamp_writes: timer
                     .as_ref()
-                    .and_then(|t| slot.map(|i| t.writes(i, false))),
+                    .and_then(|t| slot.map(|i| {
+                        let mut writes = t.writes(i, false);
+                        if split_city {
+                            writes.end_of_pass_write_index = None;
+                        }
+                        writes
+                    })),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -2187,27 +2217,40 @@ impl Renderer {
                         for (ticket,page) in self.pages.iter().filter(|(_,p)|p.renderable()&&p.land_source) {
                             let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
                             kit.bind_street_depth(&mut pass,page);
-                            for (id,c) in page.chunks.iter().enumerate() {
-                                if c.role!=sop_world::render_roles::Role::GroundBase || !c.visibility.visible(self.world_view.0,self.world_view.1){continue;}
+                            #[cfg(not(target_arch="wasm32"))]
+                            let mut depth_batch = crate::pages::PrimaryBatch::default();
+                            for (id,c) in page.role_chunks(sop_world::render_roles::Role::GroundBase) {
+                                if !c.visibility.visible(self.world_view.0,self.world_view.1){continue;}
                                 let mut bounds=c.bounds;
                                 for p in &mut bounds{p[1]-=0.3;}
                                 if !c.visible_at(bounds,camera.view_projection){continue;}
                                 #[cfg(not(target_arch="wasm32"))]
                                 if main_view.hidden(bounds){continue;}
                                 if let Some(pair)=pair {pair.draw_outside(&mut pass,id,c,&mut stats);}else{
-                                    pass.set_vertex_buffer(0,c.vertices());
-                                    pass.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
-                                    pass.draw_indexed(0..c.count,0,0..1);
-                                    stats.world_draws+=1;
+                                    #[cfg(not(target_arch="wasm32"))]
+                                    depth_batch.draw(&mut pass, c, 0, &mut stats);
+                                    #[cfg(target_arch="wasm32")]
+                                    {
+                                        pass.set_vertex_buffer(0,c.vertices());
+                                        pass.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+                                        pass.draw_indexed(0..c.count,0,0..1);
+                                        stats.world_draws+=1;
+                                    }
                                     stats.triangles+=u64::from(c.count)/3;
                                 }
                             }
+                            #[cfg(not(target_arch="wasm32"))]
+                            depth_batch.flush(&mut pass);
                         }
                     }
                     kit.draw_step_walls(&mut pass,&self.pages,main_view,self.world_view,&mut stats,Wall::Back);
+                #[cfg(not(target_arch="wasm32"))]
+                let mut base_batch = crate::pages::PrimaryBatch::default();
+                #[cfg(not(target_arch="wasm32"))]
+                let mut base_state = None;
                     for (ticket,page) in self.pages.iter().filter(|(_,p)| p.renderable() && p.land_source) {
                         let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
-                        for (chunk_id,chunk) in page.chunks.iter().enumerate().filter(|(_,c)| c.role == sop_world::render_roles::Role::GroundBase) {
+                        for (chunk_id,chunk) in page.role_chunks(sop_world::render_roles::Role::GroundBase) {
                             stats.world_chunks += 1;
                         if matches!(chunk.material,sop_world::MaterialFamily::Passage(_))&&!self.world_view.0{stats.world_hidden+=1;continue;}
                             if !chunk.visibility.visible(self.world_view.0, self.world_view.1) {
@@ -2225,17 +2268,44 @@ impl Renderer {
                                 continue;
                             }
                             let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
+                            #[cfg(not(target_arch="wasm32"))]
+                        if base_state != Some(double) {
+                            base_batch.flush(&mut pass);
                             kit.bind_base(&mut pass, double);
+                            base_state = Some(double);
+                        }
+                        #[cfg(target_arch="wasm32")]
+                        kit.bind_base(&mut pass, double);
                             if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
-                            if let Some(pair)=pair {pair.draw_outside(&mut pass,chunk_id,chunk,&mut stats);}else{
-                            pass.set_vertex_buffer(0, chunk.vertices());
-                            pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
-                            pass.draw_indexed(0..chunk.count, 0, 0..1);
+                            if let Some(pair) = pair {
+                            // Water trims use their own local indices and vertex origin.
+                            #[cfg(not(target_arch="wasm32"))]
+                            {
+                                base_batch.flush(&mut pass);
+                                base_batch = Default::default();
+                            }
+                            pair.draw_outside(&mut pass, chunk_id, chunk, &mut stats);
+                        } else {
+                            #[cfg(not(target_arch="wasm32"))]
+                            base_batch.draw(&mut pass, chunk, 0, &mut stats);
+                            #[cfg(target_arch="wasm32")]
+                            {
+                                pass.set_vertex_buffer(0, chunk.vertices());
+                                pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
+                                pass.draw_indexed(0..chunk.count, 0, 0..1);
+                            }
                             stats.land_use_base_draws += 1;
-                            stats.world_draws += 1;
+                            #[cfg(target_arch="wasm32")]
+                            { stats.world_draws += 1; }
                             stats.triangles += u64::from(chunk.count) / 3;
                             }
                             if packet.atmospheric().is_some_and(|a|a.uniform.cutaway().cut[3]>0.){
+                                #[cfg(not(target_arch="wasm32"))]
+                                {
+                                    base_batch.flush(&mut pass);
+                                    base_batch = Default::default();
+                                    base_state = None;
+                                }
                                 kit.bind_reveal_base(&mut pass);
                                 if let Some(pair)=pair{pair.draw_outside(&mut pass,chunk_id,chunk,&mut stats);}else{
                                     pass.set_vertex_buffer(0,chunk.vertices());pass.set_index_buffer(chunk.indices(),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..chunk.count,0,0..1);
@@ -2244,6 +2314,8 @@ impl Renderer {
                             }
                         }
                     }
+                    #[cfg(not(target_arch="wasm32"))]
+                    base_batch.flush(&mut pass);
                     if let (Some(w),Some(input))=(water,packet.mapped_water){w.draw_ground_colour(&mut pass,&self.pages,camera.view_projection,input,kit,&mut stats);}
                     kit.draw(&mut pass, &self.pages, main_view, self.world_view, &mut stats,crate::land_use::Stage::Early(asphalt.context("land requires asphalt")?.0));
                     if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),(ground_bind.context("water ground mirror")?,mirror.is_some()),&mut stats);}
@@ -2290,8 +2362,13 @@ impl Renderer {
                 let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
                 let mut first_instance = 0u32;
                 #[cfg(not(target_arch="wasm32"))]
-                let mut bound_geometry = None;
+                let mut batch = crate::pages::PrimaryBatch::default();
                 for page in self.pages.values().filter(|p|p.renderable()) {
+                    #[cfg(not(target_arch="wasm32"))]
+                    let outside = (!split || page.primary_heads[phase] != 0)
+                        && page.primary_outside(camera.view_projection);
+                    #[cfg(target_arch="wasm32")]
+                    let outside = false;
                     for chunk in page.primary_chunks(split.then_some(phase)) {
                         use sop_world::render_roles::Role;
                         if fences.is_some()&&page.fence_source&&chunk.role==sop_world::render_roles::Role::MappedFence{continue;}
@@ -2302,6 +2379,12 @@ impl Renderer {
                             .visible(self.world_view.0, self.world_view.1)
                         {
                             stats.world_hidden += 1;
+                            continue;
+                        }
+                        // Keep role filtering and visibility accounting in draw order.
+                        if outside {
+                            stats.world_chunk_tests_saved += 1;
+                            stats.world_culled += 1;
                             continue;
                         }
                         if !chunk.visible(camera.view_projection) {
@@ -2321,6 +2404,8 @@ impl Renderer {
                         let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
                         let state = (chunk.material, double);
                         if state != material_state {
+                            #[cfg(not(target_arch="wasm32"))]
+                            batch.flush(&mut pass);
                             first_instance = 0;
                             let road_finish=land_use.zip(crate::land_use::road_slot(chunk.material));
                             if let Some((kit,slot))=road_finish{kit.bind_road(&mut pass,slot);}
@@ -2349,8 +2434,7 @@ impl Renderer {
                         }
                         #[cfg(not(target_arch="wasm32"))]
                         {
-                            stats.world_stream_reuses += u64::from(chunk.draw_primary(
-                                &mut pass, &mut bound_geometry, first_instance));
+                            batch.draw(&mut pass, chunk, first_instance, &mut stats);
                         }
                         #[cfg(target_arch="wasm32")]
                         {
@@ -2358,7 +2442,8 @@ impl Renderer {
                             pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
                             pass.draw_indexed(0..chunk.count, 0, first_instance..first_instance+1);
                         }
-                        stats.world_draws += 1;
+                        #[cfg(target_arch="wasm32")]
+                        { stats.world_draws += 1; }
                         if chunk.material==sop_world::MaterialFamily::KerbStone{if asphalt.is_some(){stats.surface_standard_draws+=1;stats.kerb_stone_draws+=1;stats.kerb_stone_triangles+=u64::from(chunk.count)/3;}else{stats.kerb_stone_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::GraniteTread{if asphalt.is_some(){stats.surface_standard_draws+=1;stats.granite_tread_draws+=1;stats.granite_tread_triangles+=u64::from(chunk.count)/3;}else{stats.granite_tread_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::CharlesStone{if packet.charles_stone.is_some_and(|i|i.street){stats.charles_stone_draws+=1;stats.charles_stone_triangles+=u64::from(chunk.count/3);}else{stats.charles_stone_fallback_draws+=1;}}
@@ -2379,12 +2464,14 @@ impl Renderer {
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
+                #[cfg(not(target_arch="wasm32"))]
+                batch.flush(&mut pass);
                 }
                 pass.set_bind_group(2, &source.empty, &[]);
                 let mut facade_state = None;
                 for (chunk,is_board) in self.pages.values().filter(|p|p.renderable()).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).map(|c|(c,false)).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|(&p.chunk,true)))) {
                         stats.world_chunks += 1;
-                        if !chunk
+                        if !crate::pages::show_roof_family(chunk.family, packet.roof_clutter_visible) || !chunk
                             .visibility
                             .visible(self.world_view.0, self.world_view.1)
                         {
@@ -2534,6 +2621,50 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            #[cfg(windows)]
+            if let Some(work) = &mut city {
+                // Both attachments were stored. Defer MSAA resolve and the
+                // closing timestamp until the actors have also been drawn.
+                drop(pass);
+                let next = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("Source actors and post-processing"),
+                });
+                work.start(std::mem::replace(&mut encoder, next), self.profiling)?;
+                pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Source actors over stored city"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &target.color,
+                        depth_slice: None,
+                        resolve_target: target.resolve.as_ref(),
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &target.depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: timer.as_ref().and_then(|t| slot.map(|i| {
+                        let mut writes = t.writes(i, false);
+                        writes.beginning_of_pass_write_index = None;
+                        writes
+                    })),
+                    ..Default::default()
+                });
+                pass.set_bind_group(0, &self.bind, &[]);
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+                pass.set_bind_group(3, if source.atmosphere_token.is_some() {
+                    &self.shared_atmosphere.as_ref().unwrap().bind
+                } else {
+                    self.shared_lighting.as_ref().unwrap().bind_group()
+                }, &[]);
+            }
             // Source UNDER is not on MIRROR_LAYER and casts no shadow.
             if packet.lighting.look()&&let Some(shade)=&self.car_shade{shade.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(wires) = &self.native_wires {
@@ -2566,7 +2697,7 @@ impl Renderer {
             stats.world_encode_ms = elapsed(world_start);
             let actor_start = self.profiling.then(Instant::now);
             if let (Some(t),Some(i))=(timer.as_ref(),slot) { t.weather_marker(i,&mut pass,0); }
-            if let Some(p)=&self.umbrellas{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);p.draw(&mut pass,&mut stats,false);#[cfg(not(target_arch="wasm32"))] {p.draw_terraces(&mut pass,&mut stats,false);pass.set_bind_group(2,&source.empty,&[]);}}
+            if let Some(p)=&self.umbrellas{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);p.draw(&mut pass,&mut stats,false);#[cfg(not(target_arch="wasm32"))] {p.draw_terraces(&mut pass,&mut stats,false,&camera.view_projection);pass.set_bind_group(2,&source.empty,&[]);}}
             if let (Some(t),Some(i))=(timer.as_ref(),slot) { t.weather_marker(i,&mut pass,1); }
             pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
             if let Some(markers) = &self.metro_markers {
@@ -2943,9 +3074,27 @@ impl Renderer {
         stats.encode_ms = elapsed(start);
         let submit = self.profiling.then(Instant::now);
         #[cfg(not(target_arch="wasm32"))]
-        if let (Some(p),Some(a))=(&self.car_probe,&probe_advance){let(b,c)=p.upload(self,a);stats.upload_bytes+=b;stats.upload_calls+=c;}
+        if let (Some(p), Some(a)) = (&self.car_probe, &probe_advance) {
+            let (bytes, calls) = p.upload(self, a);
+            stats.car_probe_upload_ms = elapsed(submit);
+            stats.upload_bytes += bytes;
+            stats.upload_calls += calls;
+        }
         #[cfg(not(target_arch="wasm32"))]
-        let submission=self.submit_with_source_people(poses,encoder.finish())?;
+        let submission = {
+            let finish = self.profiling.then(Instant::now);
+            let commands = encoder.finish();
+            stats.encoder_finish_ms = elapsed(finish);
+            #[cfg(windows)]
+            let lists = city
+                .map(|w| w.receive(&mut stats, self.profiling))
+                .transpose()?
+                .into_iter()
+                .chain([commands]);
+            #[cfg(not(windows))]
+            let lists = [commands];
+            self.submit_with_source_people(poses, lists, &mut stats)?
+        };
         #[cfg(target_arch="wasm32")]
         let submission=self.queue.submit([encoder.finish()]);
         if let Some(m)=&self.source_mirror{m.submitted_drivers(mirror_driver_instances);}
@@ -2967,48 +3116,10 @@ impl Renderer {
         }
         if self.profiling {
             let mut uploads = self.uploads.lock().unwrap();
-            stats.upload_bytes = uploads.0
-                + if windows.is_some() {
-                    crate::native_windows::FRAME_UPLOAD_BYTES
-                } else {
-                    0
-                }
-                + if display.is_some() {
-                    crate::native_display::FRAME_UPLOAD_BYTES
-                } else {
-                    0
-                }
-                + if stone.is_some() {
-                    crate::native_stone::FRAME_UPLOAD_BYTES
-                } else {
-                    0
-                }
-                + volume_upload.0 + if packet.precipitation.is_some(){crate::precipitation::FRAME_UPLOAD_BYTES}else{0}
-                + if post.is_some(){crate::source_post::UNIFORM_BYTES}else{0}
-                + if post.is_some_and(|(_,_,f)|f.ambient.is_some()){crate::source_post::AMBIENT_FRAME_BYTES}else{0}
-                + if mirror.is_some(){crate::source_mirror::CAMERA_BYTES+crate::source_mirror::GROUND_UNIFORM_BYTES}else{0}
-                + mirror_family_upload.0
-                + river_upload.0
-                + if packet.atmospheric().is_some(){32}else{0}
-                + 128
-                + if packet.atmospheric().is_some() {
-                    304
-                } else {
-                    0
-                };
-            stats.upload_calls = uploads.1
-                + u64::from(windows.is_some())
-                + u64::from(display.is_some())
-                + volume_upload.1 + 2*u64::from(packet.precipitation.is_some())
-                + u64::from(post.is_some())
-                + u64::from(post.is_some_and(|(_,_,f)|f.ambient.is_some()))
-                + 2*u64::from(mirror.is_some())
-                + mirror_family_upload.1
-                + river_upload.1
-                + u64::from(packet.atmospheric().is_some())
-                + 2
-                + u64::from(packet.atmospheric().is_some())
-                + if stone.is_some() { 2 } else { 0 };
+            // Preserve the writes counted while preparing and encoding this frame.
+            // Other producers (including pose delivery) use the shared ledger.
+            stats.upload_bytes += uploads.0;
+            stats.upload_calls += uploads.1;
             *uploads = (0, 0);
         }
         stats.total_cpu_ms = elapsed(start);
@@ -3138,7 +3249,7 @@ impl Renderer {
   // the top of the screen) still shows in the puddles.
   let mut facade_state=None;
   for chunk in self.pages.values().filter(|p|p.ready).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|&p.chunk))){
-   if !chunk.visibility.visible(self.world_view.0,self.world_view.1){continue;}
+   if !crate::pages::show_roof_family(chunk.family, packet.roof_clutter_visible) || !chunk.visibility.visible(self.world_view.0,self.world_view.1){continue;}
    if !chunk.visible(vp){culled+=1;continue;}
    use sop_world::facade_route::FacadeFamily as F;
    // Reflections show the city model's own chimneys.
@@ -3277,12 +3388,12 @@ impl Renderer {
   let source=self.source_scene.as_ref().context("sun shadow Source scene")?;let view=maps.texture.create_view(&Default::default());let mut d=DrawStats::default();
   {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source High sun/moon current casters"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});
   pass.set_bind_group(0,&maps.camera_bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&shared.shadow_bind,&[]);
-  for page in self.pages.values(){page.draw_sun_shadow(&mut pass,&maps.static_kit,input.uniform.matrix,(self.ground_picture_street,self.world_view.1),&mut d);}
+  for page in self.pages.values(){page.draw_sun_shadow(&mut pass,&maps.static_kit,input.uniform.matrix,(self.ground_picture_street,self.world_view.1),packet.roof_clutter_visible,&mut d);}
   if packet.charles_statues.0!=0{self.charles_statues.as_ref().context("Charles statues sun owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,packet.charles_statues.0,packet.charles_statues.1,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if packet.standing_signs&&let Some(signs)=&self.road_signs{signs.draw(&mut pass,&maps.camera_bind,&shared.shadow_bind,1,true,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if packet.charles_arches{self.charles_arches.as_ref().context("Charles sun caster owner")?.draw_sun_shadow(&mut pass,&shared.shadow_bind,input.uniform.matrix,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let Some(trees)=&self.standing_trees{trees.draw_sun_shadow(&mut pass,&mut d);}
+  if let Some(trees)=&self.standing_trees{trees.draw_sun_shadow(&mut pass,&mut d,&input.caster.view_projection);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let (Some(cars),Some(pipeline))=(&self.city_cars,&source.shadow_traffic){cars.draw_secondary(&mut pass,pipeline,&mut d,input.uniform.matrix);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
@@ -3300,7 +3411,7 @@ impl Renderer {
   if self.original_hatch_visible{if source.actors==SourceActors::PortableCanonical{let a=&self.actors[1];pass.set_pipeline(&source.shadow_actor);pass.set_bind_group(1,&a.bind,&[]);pass.set_vertex_buffer(0,a.vertices.slice(..));pass.set_index_buffer(a.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..a.count,0,0..1);d.actor_draws+=1;d.triangles+=u64::from(a.count)/3;}else{let h=self.hatch.as_ref().context("Source formed Hatch caster absent")?;for glass in [false,true]{h.draw_with(&mut pass,glass,&mut d,source.shadow_hatch.as_ref().context("Source formed Hatch shadow pipeline absent")?);}}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.city_avatars{p.draw_sun_shadow(&mut pass,&mut d,true,false);}
-  if let Some(p)=&self.umbrellas{pass.set_bind_group(2,&source.empty,&[]);p.draw(&mut pass,&mut d,true);#[cfg(not(target_arch="wasm32"))] {p.draw_terraces(&mut pass,&mut d,true);pass.set_bind_group(2,&source.empty,&[]);}}
+  if let Some(p)=&self.umbrellas{pass.set_bind_group(2,&source.empty,&[]);p.draw(&mut pass,&mut d,true);#[cfg(not(target_arch="wasm32"))] {p.draw_terraces(&mut pass,&mut d,true,&input.caster.view_projection);pass.set_bind_group(2,&source.empty,&[]);}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   for p in self.police_people.iter().chain(&self.fire_people).chain(&self.medical_people).chain(&self.refuse_people).flatten(){p.draw_sun_shadow(&mut pass,&mut d,true,input.people_simple);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
@@ -3342,6 +3453,11 @@ impl Renderer {
   }
   {let mut counts=maps.counts.lock().unwrap();counts[0]=counts[0].saturating_add(1);counts[1]=d.sun_shadow_world_draws+d.sun_shadow_close_draws+d.sun_shadow_landmark_draws+d.world_draws;counts[2]=d.actor_draws;counts[3]=d.sun_shadow_vegetation_draws;counts[4]=d.umbrella_instances;}
   stats.sun_shadow_flat_equipment_draws = d.sun_shadow_flat_equipment_draws;
+  stats.sun_shadow_tree_instances = d.sun_shadow_tree_instances;
+  stats.sun_shadow_tree_triangles = d.standing_tree_triangles;
+  stats.sun_shadow_tree_culled_instances = d.standing_tree_culled_pictures;
+  stats.sun_shadow_tree_culled_triangles = d.standing_tree_culled_triangles;
+  stats.sun_shadow_stream_reuses=d.sun_shadow_stream_reuses;
   stats.sun_shadow_passes=1;stats.sun_shadow_world_draws=d.sun_shadow_world_draws;stats.sun_shadow_close_draws=d.sun_shadow_close_draws;stats.sun_shadow_landmark_draws=d.sun_shadow_landmark_draws;stats.sun_shadow_actor_draws=d.actor_draws;stats.sun_shadow_vegetation_draws=d.sun_shadow_vegetation_draws;stats.sun_shadow_triangles=d.sun_shadow_triangles+d.triangles;
   Ok(())
  }

@@ -28,10 +28,7 @@ pub(in crate::traffic) fn ahead(route: &Route, len: f64) -> Vec<Item> {
         } else {
             here
         };
-        let item = Item {
-            edge: e.clone(),
-            at,
-        };
+        let item = || Item { edge: e.clone(), at };
         if e.meets() {
             if let Some(last) = edges.last()
                 && run >= 150.
@@ -41,13 +38,13 @@ pub(in crate::traffic) fn ahead(route: &Route, len: f64) -> Vec<Item> {
                 break;
             }
             edges.append(&mut pending);
-            edges.push(item);
+            edges.push(item());
             run += e.path().length() - from.max(0.);
         } else if !edges.is_empty() {
             if l.end().min(e.path().length()) - from.max(0.) >= len + 4. {
                 break;
             }
-            pending.push(item);
+            pending.push(item());
         }
     }
     edges

@@ -290,12 +290,13 @@ pub fn source_lighting(
     light: LightTune,
     grade: GradeTune,
 ) -> Result<SourceLightingSnapshot> {
-    Ok(source_light_parts(input, light, grade)?.0)
+    Ok(source_light_parts(input, light, grade, 0.)?.0)
 }
 pub(crate) fn source_light_parts(
     input: SourceLightingInput,
     light: LightTune,
     grade: GradeTune,
+    rainy: f64,
 ) -> Result<(SourceLightingSnapshot, [f64; 3])> {
     let w = input.weather;
     ensure!(
@@ -361,7 +362,8 @@ pub(crate) fn source_light_parts(
     );
     sky_i *= 1. + (0.15 * w.cloud + 0.5 * closed) * (1. - night);
     ground = mix(ground, color(0xb9bec6), w.cover * 0.5 * (1. - night * 0.6));
-    exposure *= 1. + 0.12 * w.cloud;
+    let adapt = 0.6 * (1. - night) * (1. - 0.5 * rainy);
+    exposure *= 1. + (0.12 + adapt) * w.cloud;
     if w.flash > 0. {
         sky = mix(sky, color(0xdfe6ff), w.flash.min(1.));
         sky_i += w.flash * 5.;

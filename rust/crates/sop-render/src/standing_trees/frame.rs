@@ -514,6 +514,7 @@ mod tests {
         }
         let source = PreparedTrees::prepare()?;
         let mut frame = Frame::new()?;
+        let mut blocks = visibility::Blocks::new()?;
         let eye = [-4062.713431542033,17.839548645717247,-1436.0128720002058];
         let mut dir = [-7.516064048295, -1.375, 1.126401891834];
         for turn in 0..4 {
@@ -527,6 +528,7 @@ mod tests {
                 bare:0., wet:1., snow:0., storm:0., time:0., cut:None,
             };
             frame.prepare(input, &mut |v| pages.iter().for_each(v))?;
+            blocks.rebuild(&frame.packed, &source);
             assert_eq!(frame.status.trees, 2001);
             let matrix = input.camera.matrix(input.aspect);
             let mut submitted = 0;
@@ -541,8 +543,8 @@ mod tests {
                     draws+=1;
                     submitted+=triangles*r.len() as u32;
                 };
-                if p.kind<4 {
-                    visibility::draw_ranges(&frame.packed, range.clone(), p.bounds, &matrix, |_|false, draw);
+                if !matches!(p.kind, 4 | 5) {
+                    visibility::draw_ranges(&blocks, &frame.packed, range.clone(), p.bounds, &matrix, |_|false, draw);
                 } else { draw(range.clone()); }
             }
             eprintln!("Lidicka turn {turn} trees={} parts={:?} triangles={total}->{submitted} draws={draws}",frame.status.trees,frame.status.parts);

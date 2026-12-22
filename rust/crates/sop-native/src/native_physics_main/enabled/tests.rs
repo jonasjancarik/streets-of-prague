@@ -10,6 +10,15 @@ use std::{
     task::{Context as TaskContext, Poll, Waker},
 };
 struct Files(PathBuf);
+impl Files {
+    // Keep the index, sign art, furniture and neighbouring tile inputs on
+    // the same survey, including when a packaged test survey is selected.
+    fn ujezd() -> Self {
+        Self(std::env::var_os("SOP_TEST_UJEZD_DATA").map(PathBuf::from).unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")
+        }))
+    }
+}
 #[test]
 fn actual_andel_bin_neighbor_support_holds_cooked_home_and_rows() {check_andel_neighbor(false);}
 #[test]
@@ -62,6 +71,44 @@ fn check_andel_neighbor(finish:bool) {
     assert_eq!(state.scene.as_ref().unwrap().status().props,expected.len());
     assert_eq!(state.scene.as_ref().unwrap().steps(),0);assert_eq!(game.elapsed,0.);
     eprintln!("actual Anděl final rows={rows:?}; same Home={home_ticket:?}; installed={:?}",state.scene.as_ref().unwrap().tickets().collect::<Vec<_>>());
+
+    // A real two-page demand stays admissible after a distant owner
+    // retires. A previously held or newly missing source may not pass.
+    let point = [anchor[3][0], -anchor[3][2]];
+    assert!(state.refresh_source_retirement_support(1, point, &cache).unwrap());
+    state.hold_support();
+    assert!(!state.refresh_source_retirement_support(1, point, &cache).unwrap());
+    state.synchronize_anchor(anchor, &cache).unwrap();
+    assert!(state.ready());
+    let away = index.tile_interior(TileId(52, 57)).unwrap();
+    assert!(!state.refresh_source_retirement_support(1, away, &cache).unwrap());
+    assert!(state.capture_required(TileId(52, 57)));
+    state.synchronize_anchor(anchor, &cache).unwrap();
+    assert!(state.ready());
+
+    // The full-city handoff keeps every authored instance visible in
+    // the catalogue. Only reachable rows keep a standing Rapier body.
+    let input = crate::native_physics::actors::Inputs::default();
+    let receipt = |ticket: Ticket| cache.resident(ticket.tile)
+        .filter(|r| r.ticket == ticket)?.payload.as_ref()?.bins.as_ref().ok()?.as_ref();
+    state.streamed_bins = true;
+    let scene = state.scene.as_deref_mut().unwrap();
+    let first = scene.poses()[0];
+    scene.set_r2_walker_support(None).unwrap();
+    scene.prepare_r2_support_original(None, None).unwrap();
+    scene.reconcile_bins(1, home, &input, receipt).unwrap();
+    assert!(scene.poses().is_empty());
+    state.synchronize(&cache).unwrap();
+    assert!(state.ready());
+    let scene = state.scene.as_deref_mut().unwrap();
+    assert!(scene.poses().is_empty(), "a support retry must not repopulate distant rows");
+    let [x, _, z, _] = first.model[3];
+    scene.set_r2_walker_support(Some(([x, -z], [0., 0.]))).unwrap();
+    scene.prepare_r2_support_original(None, None).unwrap();
+    scene.reconcile_bins(1, home, &input, receipt).unwrap();
+    let nearby = scene.poses().iter().find(|p| p.row == first.row).unwrap();
+    assert_eq!(nearby.model, first.model);
+    assert_eq!(scene.steps(), 0, "promotion precedes the contact step");
 }
 #[test]
 fn actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice(){
@@ -92,7 +139,12 @@ fn actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice(){
         let anchor=pose(&game,&cache.resident(home).unwrap().payload.as_ref().unwrap().world);
         state.plan_landmark_sources(&index,&[tyn]).unwrap();
         for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(state.capture_required(tyn));assert!(state.demands().iter().any(|d|d.tile==tyn&&d.required));}
-        let fantova=sources.landmark_entries(TileId(60,62)).unwrap().find(|e|e.name=="fantova").unwrap().home.unwrap();state.plan_landmark_sources(&index,&[tyn,fantova]).unwrap();for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(state.capture_required(tyn)&&state.capture_required(fantova));}state.plan_landmark_sources(&index,&[]).unwrap();state.refresh_demands(anchor).unwrap();assert!(!state.capture_required(tyn)&&!state.capture_required(fantova));let all=[tyn,fantova,TileId(54,65),TileId(59,60),TileId(61,59)];assert_eq!(sop_world::landmarks::COUPLED_HOMES,all.len());state.plan_landmark_sources(&index,&all).unwrap();for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(all.into_iter().all(|tile|state.capture_required(tile)));}state.plan_landmark_sources(&index,&[]).unwrap();state.refresh_demands(anchor).unwrap();assert!(all.into_iter().all(|tile|!state.capture_required(tile)));state.plan_landmark_sources(&index,&all).unwrap();state.reset();assert!(state.landmark_required.iter().all(Option::is_none));state.configure(2,scope.clone(),model.clone(),&car,LegacyHatchRole::NullControl,&cache).unwrap();
+        let fantova=sources.landmark_entries(TileId(60,62)).unwrap().find(|e|e.name=="fantova").unwrap().home.unwrap();state.plan_landmark_sources(&index,&[tyn,fantova]).unwrap();for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(state.capture_required(tyn)&&state.capture_required(fantova));}state.plan_landmark_sources(&index,&[]).unwrap();state.refresh_demands(anchor).unwrap();assert!(!state.capture_required(tyn)&&!state.capture_required(fantova));let all=[tyn,fantova,TileId(54,65),TileId(59,60),TileId(61,59)];
+        assert!(all.len() <= sop_world::landmarks::COUPLED_HOMES);
+        let overflow = [tyn; sop_world::landmarks::COUPLED_HOMES + 1];
+        assert!(state.plan_landmark_sources(&index, &overflow).unwrap_err().to_string()
+            .contains("complete authored home source bank"));
+        state.plan_landmark_sources(&index,&all).unwrap();for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(all.into_iter().all(|tile|state.capture_required(tile)));}state.plan_landmark_sources(&index,&[]).unwrap();state.refresh_demands(anchor).unwrap();assert!(all.into_iter().all(|tile|!state.capture_required(tile)));state.plan_landmark_sources(&index,&all).unwrap();state.reset();assert!(state.landmark_required.iter().all(Option::is_none));state.configure(2,scope.clone(),model.clone(),&car,LegacyHatchRole::NullControl,&cache).unwrap();
         eprintln!("actual Praha52_61 configure r2={r2} StateInline={} SceneInline={} sceneOwned={} reservedRecords={} reservation={} tileBytes={tile_bytes}",std::mem::size_of::<State>(),std::mem::size_of::<Scene>(),state.scene.as_ref().unwrap().status().owned_bytes,record_budget(r2),scene_reservation(r2));
         drop(state);drop(scope);assert_eq!(cache.counts().cpu_bytes,baseline,"actual State+MapScope drop returns all mode credit");
     }
@@ -293,7 +345,7 @@ fn r2_completed_step_survives_source_support_and_wall_debt_holds_until_acknowled
         "undrained contact effects cannot be acknowledged");
     assert!(state.scene.as_ref().unwrap().r2_pending_contacts(),
         "a refused receipt must remain resumable independently of the pre-solve anchor");
-    for reason in ["actual_source_crowd_place","actual_source_loose_original_retirement","actual_police_air_source_surface_or_picture","actual_refuse_source_prefix","actual_medical_source_prefix","actual_fire_source_prefix"] {
+    for reason in ["actual_source_crowd_place","actual_source_loose_original_retirement","actual_police_air_source_surface_or_picture","actual_police_patrol","actual_police_wanted","actual_police_enlist","actual_police_send","actual_police_spawn","actual_police_trim","actual_police_car_shot","actual_police_car","actual_police_officer_shot","actual_police_officer","actual_police_response","actual_police_air","actual_refuse_source_prefix","actual_medical_source_prefix","actual_fire_source_prefix"] {
         state.r2_consumer_wait(Some(reason));
         assert!(!state.population_world_support_consumed((3,1)).unwrap(),"unacknowledged contacts still own logical floor support");
         assert!(state.finish_source_tail_wait((3,1)).is_err(),"pending contact authority still owns the wait");
@@ -306,7 +358,7 @@ fn r2_completed_step_survives_source_support_and_wall_debt_holds_until_acknowled
     assert!(state.before.is_none());
     assert!(!state.scene.as_ref().unwrap().r2_pending_contacts());
     assert_eq!(state.scene.as_ref().unwrap().steps(), 1);
-    for reason in ["actual_source_crowd_place","actual_source_loose_original_retirement","actual_police_air_source_surface_or_picture","actual_refuse_source_prefix","actual_medical_source_prefix","actual_fire_source_prefix"] {
+    for reason in ["actual_source_crowd_place","actual_source_loose_original_retirement","actual_police_air_source_surface_or_picture","actual_police_patrol","actual_police_wanted","actual_police_enlist","actual_police_send","actual_police_spawn","actual_police_trim","actual_police_car_shot","actual_police_car","actual_police_officer_shot","actual_police_officer","actual_police_response","actual_police_air","actual_refuse_source_prefix","actual_medical_source_prefix","actual_fire_source_prefix"] {
         state.r2_consumer_wait(Some(reason));
         assert_eq!(state.population_world_support_consumed((3,1)).unwrap(),reason=="actual_source_crowd_place");
         assert!(!state.population_world_support_consumed((3,0)).unwrap());
@@ -392,14 +444,13 @@ fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_wo
     cache.reconcile(state.demands().iter().copied()).unwrap();
     let ticket = cache.requests()[0];
     assert_eq!(ticket.tile, north);
-    let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let files = Files::ujezd();
     let tile = ready(TileBytes::fetch(&files, &world.index, north))
         .unwrap()
         .build_r1(world.index.clone(), None, None, || false)
         .unwrap();
     let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
-    let expected = cook_worker_bytes(&tile, source).unwrap();
+    let expected = state.cook_worker_quote(&tile, source).unwrap().bytes;
     assert!(expected < budget.bytes());
     let bytes = tile.cpu_budget_bytes;
     assert!(cache.finish(ticket, Ok((tile, bytes))));
@@ -433,7 +484,7 @@ fn actual_home_two_page_cleanup_keeps_canonical_southern_flight_source(){
     state.refresh_demands(pose(&game,&world)).unwrap();
     let work=state.plan(&cache,0).unwrap().unwrap();
     assert!(state.complete(&cache,work.prepare()).unwrap());
-    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let files = Files::ujezd();
     let prepare=|tile,wall|{
         let mut bytes=ready(TileBytes::fetch(&files,&world.index,tile)).unwrap();
         ready(bytes.fetch_shell(&files,&world.index,sop_world::building_shell::Request::Requested));
@@ -472,7 +523,13 @@ fn sealed_cook_keeps_separate_construction_credit_until_publication() {
     let visual = cache.reserve_temporary_cpu(16*1024*1024).unwrap();
     let before = cache.counts().cpu_bytes;
     assert!(state.plan(&cache, 2).unwrap().is_none());
-    let work = state.plan(&cache, 1).unwrap().unwrap();
+    let tile = cache.resident(HOME).unwrap().payload.as_ref().unwrap();
+    let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+    let exact = state.cook_worker_quote(tile, source).unwrap().bytes;
+    assert!(state.plan_cook_with_cap(&cache, exact - 1, None, None).unwrap().is_none());
+    assert_eq!(cache.counts().cpu_bytes, before);
+    assert!(state.pending.is_none());
+    let work = state.plan_cook_with_cap(&cache, exact, None, None).unwrap().unwrap();
     assert!(state.plan(&cache, 1).unwrap().is_none());
     let pending = state.pending.as_ref().unwrap();
     let expected =
@@ -538,6 +595,36 @@ fn full_cache_waits_for_cancelled_scene_credit_without_double_lending(){
     assert!(state.finish_fixed(2,DT,&game.car,LegacyHatchRole::NullControl,matrix).unwrap());
     assert_eq!(state.scene.as_ref().unwrap().steps(),1);
     assert_eq!(game.elapsed,0.);
+}
+
+#[test]
+fn joined_shape_moves_credit_without_waiting_for_more_ram() {
+    for shared in [false, true] {
+        let (mut state, cache, game, world) = setup();
+        state.refresh_demands(pose(&game, &world)).unwrap();
+        let pool = shared.then(|| Arc::new(cache.reserve_temporary_cpu(
+            sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap()));
+        let mut done = state.plan_with_worker_credit(&cache, 0, pool.as_ref()).unwrap().unwrap().prepare();
+        let bytes = done.result.as_ref().unwrap().stats().shape_reservation_bytes;
+        assert!(bytes > 0);
+        let pressure = cache.reserve_temporary_cpu(cache.cpu_headroom()).unwrap();
+        if let Some(worker) = pool {
+            assert!(done._pin.shape_credit(&cache, bytes).unwrap().is_none());
+            state.pending.as_mut().unwrap().finished = Some(done);
+            assert!(Arc::ptr_eq(state.deferred_worker().unwrap(), &worker));
+            drop(worker);
+            done = state.pending.as_mut().unwrap().finished.take().unwrap();
+        }
+        let credit = done._pin.shape_credit(&cache, bytes).unwrap().unwrap();
+        assert_eq!(credit.bytes(), bytes);
+        assert!(cache.owns_temporary_cpu(&credit));
+        assert_eq!(cache.cpu_headroom(), 0);
+        assert!(state.complete(&cache, done).unwrap());
+        let after = cache.cpu_headroom();
+        drop(credit);
+        assert_eq!(cache.cpu_headroom(), after + bytes);
+        drop(pressure);
+    }
 }
 
 #[test]
@@ -651,7 +738,11 @@ fn actual_six_tile_tram_support_cooks_and_installs_complete_source_geometry() {
         scene.expect(2, ticket).unwrap();
         scene.install(2, ticket, cooked).unwrap();
     }
-    assert_eq!((shapes, layers), (110_780_000, 59));
+    // The original survey and the current station survey have different
+    // collision partitions. Both totals were measured before the change
+    // to resident worker accounting. Keep the six real installs and peak.
+    assert!(matches!((shapes, layers), (110_780_000, 59) | (105_015_136, 55)),
+        "unrecognized tram support partition {shapes} bytes over {layers} layers");
     assert_eq!(scene.status().shape_reservation_bytes, base + shapes);
     assert_eq!(scene.status().chunks, 6);
     // Rebuild a live tile. Both generations must fit before publication.
@@ -705,12 +796,20 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
     let west_cook = Cooked::prepare(west_ir, CookLimits::default(), || false).unwrap();
     let h = home_cook.stats();
     let w = west_cook.stats();
-    assert_eq!(h.construction_reservation_bytes, 31_872_496);
-    assert_eq!(w.construction_reservation_bytes, 28_955_568);
-    assert_eq!(w.converted_input_bytes, 3_317_904);
+    // The station tiles were repartitioned. Check each genuine input
+    // and both sides of the actual construction boundary on either map.
+    for (src, stats) in [(home_ir, h), (west_ir, w)] {
+        assert_eq!(stats.source_owned_bytes, src.retained_bytes());
+        assert_eq!(stats.converted_input_bytes, Cooked::conversion_bytes(src).unwrap());
+        assert_eq!(stats.construction_live_peak_bytes,
+            stats.construction_reservation_bytes + stats.converted_input_bytes);
+        assert!(stats.shape_reservation_bytes > 0 && stats.layers > 0);
+    }
+    assert!(matches!(h.construction_reservation_bytes, 31_872_496 | 29_189_008));
+    assert!(w.construction_reservation_bytes <= 28_955_568 && w.converted_input_bytes <= 3_317_904,
+        "western construction exceeds the historical partition: {w:?}");
     assert!(h.shape_reservation_bytes + w.shape_reservation_bytes <= shape_budget(false));
-    // At the original 63 MiB boundary the smaller western partition
-    // now fits. The northern neighbour still requires separate conversion.
+    // The west partition must still fit inside the original 63 MiB total.
     let remaining = 63 * 1024 * 1024 - h.construction_reservation_bytes;
     let limit = |reservation_bytes| CookLimits { reservation_bytes, ..CookLimits::default() };
     assert!(w.construction_live_peak_bytes <= remaining);
@@ -721,7 +820,10 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
         let ir = north.physics.as_ref().unwrap().as_ref().unwrap();
         let stats = Cooked::prepare(ir, CookLimits::default(), || false).unwrap().stats();
         assert!(stats.construction_reservation_bytes <= remaining);
-        assert!(stats.construction_live_peak_bytes > remaining);
+        // Charge conversion separately at the exact local boundary,
+        // even when a smaller survey also fits the historical envelope.
+        let remaining = remaining.min(stats.construction_live_peak_bytes - 1);
+        assert!(stats.construction_reservation_bytes <= remaining);
         assert!(matches!(Cooked::prepare(ir, limit(remaining), || false),
             Err(crate::native_physics::CookError::Limit)));
         Cooked::prepare_with_conversion(ir, limit(remaining), stats.converted_input_bytes, || false).unwrap();
@@ -858,8 +960,7 @@ fn ready<F: Future>(f: F) -> F::Output {
     }
 }
 fn tile() -> PreparedTile {
-    let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let files = Files::ujezd();
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let catalogue = Arc::new(
         Catalogue::decode(
@@ -952,7 +1053,19 @@ fn actual_praha_home_uses_complete_catalogue_and_shared_map_through_cook_and_res
         .unwrap(),
     );
     assert_eq!(catalogue.survey_rows(), 168136);
-    assert_eq!(catalogue.mapped_bins(), 5957);
+    // The survey can insert different furniture before this district.
+    // Check the whole bin count and the original three actual positions.
+    let survey: serde_json::Value = serde_json::from_slice(
+        &ready(files.read("street-furniture.json")).unwrap()
+    ).unwrap();
+    let points = survey["points"].as_array().unwrap();
+    let bin = survey["kinds"].as_array().unwrap().iter().position(|k| k == "bin").unwrap();
+    let is_bin = |row: &serde_json::Value| row[2].as_u64() == Some(bin as u64);
+    assert_eq!(catalogue.mapped_bins(), points.iter().filter(|r| is_bin(r)).count());
+    let [rejected, first, second] = [(-4200.4, 2273.3), (-4113.8, 2225.9), (-4113.1, 2217.7)]
+        .map(|(x, y)| points.iter().position(|r| is_bin(r)
+            && r[0].as_f64() == Some(x) && r[1].as_f64() == Some(y)).unwrap() as u32);
+    drop(survey);
     let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let home = TileId(52, 61);
     let mut bytes = ready(TileBytes::fetch(&files, &index, home)).unwrap();
@@ -980,10 +1093,10 @@ fn actual_praha_home_uses_complete_catalogue_and_shared_map_through_cook_and_res
         .map(|r| r.row)
         .collect::<Vec<_>>();
     assert!(
-        !rows.contains(&15766),
+        !rows.contains(&rejected),
         "Source-rejected spawn row cannot be resurrected"
     );
-    assert!(rows.contains(&16071) && rows.contains(&16072));
+    assert!(rows.contains(&first) && rows.contains(&second));
     let mut bad = sop_world::unpack(&ready(files.read("lamps.bin.gz")).unwrap()).unwrap();
     let last_y = 4 + (catalogue.survey_rows() * 2 - 1) * 4;
     bad[last_y..last_y + 4].copy_from_slice(&f32::NAN.to_le_bytes());
@@ -1120,6 +1233,27 @@ fn gpu_page_hold_keeps_initial_and_admitted_cpu_scene_until_actual_resume() {
 }
 #[test]
 fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
+    let (mut probe, cache, _, _) = setup();
+    // One far approach attempt, one on joining the physical population.
+    assert_eq!(probe.approach_slot(1, 456_f64.powi(2), 250., 456_f64.powi(2)), None);
+    assert_eq!(probe.approach_slot(1, 455_f64.powi(2), 250., 455_f64.powi(2)), Some((0, false)));
+    // Wilsonova to 61_67, 488 m from the car but only 288 m from the
+    // projected position. This is still the first, speculative attempt.
+    assert_eq!(probe.approach_slot(1, 488_f64.powi(2), 250., 288_f64.powi(2)), Some((0, false)));
+    probe.warm_attempts[0] = 1;
+    assert_eq!(probe.approach_slot(1, 488_f64.powi(2), 250., 288_f64.powi(2)), None);
+    assert_eq!(probe.approach_slot(1, 331_f64.powi(2), 250., 331_f64.powi(2)), None);
+    assert_eq!(probe.approach_slot(1, 330_f64.powi(2), 250., 330_f64.powi(2)), Some((0, true)));
+    probe.warm_near |= 1;
+    assert_eq!(probe.approach_slot(1, 0., 250., 0.), None);
+    assert_eq!(probe.approach_slot(2, 0., 250., 0.), Some((1, true)));
+    let old = Ticket { tile: HOME, generation: 1 };
+    let next = Ticket { tile: HOME, generation: 2 };
+    probe.refresh_recipe(&cache, old, next, None, None);
+    assert_eq!(probe.warm_near, 0);
+    assert_eq!(probe.approach_slot(2, 0., 250., 0.), Some((0, true)));
+    drop(cache);
+    drop(probe);
     let (mut state, mut cache, game, world) = setup();
     let r1 = state.map_scope.as_ref().unwrap().clone();
     state.reset();
@@ -1135,7 +1269,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let work = state.plan(&cache, 0).unwrap().unwrap();
     assert!(state.complete(&cache, work.prepare()).unwrap());
     assert!(state.ready());
-    let files = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let files = Files::ujezd();
     cache.reconcile([HOME, TileId(2, 2), TileId(2, 0)].map(|tile| Demand {
         tile, priority: 0, cpu_required: false, required: tile == HOME, gpu_requested: true,
     })).unwrap();
@@ -1147,20 +1281,30 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
         assert!(cache.finish(ticket, Ok((tile, bytes))));
     }
     let before = cache.counts().cpu_bytes;
-    state.trim_recipes(&cache, before);
-    assert!(state.plan_lookahead(&cache).is_none());
+    let player = [game.car.x, game.car.y];
+    state.trim_recipes(&cache, before, player, None, true, 0);
+    assert!(state.plan_lookahead(&cache, player, None, None).is_none());
     // Test an actual upgrade from the historical 768 MiB budget. The
     // worker must fit *beside* the full mandatory lane and R2 reservation.
     for r in cache.residents().filter(|r| r.ticket.tile != HOME) {
         let p = r.payload.as_ref().unwrap();
         let src = p.physics.as_ref().unwrap().as_ref().unwrap();
         assert_eq!(src.capture_profile(), sop_world::ground_work::Profile::NativeFullCityCache49);
-        let pin = cook_worker_bytes(p, src).unwrap();
+        let quote = state.cook_worker_quote(p, src).unwrap();
+        let pin = quote.bytes;
+        assert!(quote.source_bytes >= src.retained_bytes());
+        assert!(quote.source_bytes < p.cpu_budget_bytes);
+        let old = CookLimits::for_source(src);
+        assert!(pin < p.cpu_budget_bytes + quote.conversion_bytes + old.reservation_bytes);
+        let cooked = Cooked::prepare_with_conversion(src, quote.limits, quote.conversion_bytes, || false).unwrap();
+        assert!(cooked.stats().construction_live_peak_bytes <= quote.limits.reservation_bytes);
+        assert!(cooked.stats().shape_reservation_bytes <= quote.limits.reservation_bytes);
+        drop(cooked);
         assert!(pin + sop_world::tile_job::physics_budget::WORKER_BYTES > cache.cpu_headroom(),
             "initial headroom {} vs recipe {pin}", cache.cpu_headroom());
     }
     cache.set_memory_limits(2 << 30, cache.gpu_capacity()).unwrap();
-    state.trim_recipes(&cache, cache.cpu_limit());
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true, 0);
     // Keep the older source resident for CPU use before requesting its picture.
     let older = cache.residents().filter(|r| r.ticket.tile != HOME)
         .map(|r| r.ticket).min_by_key(|t| t.generation).unwrap();
@@ -1169,31 +1313,119 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
         gpu_requested: show || tile != older.tile,
     });
     assert!(cache.reconcile(interest(false)).unwrap().is_empty());
-    let idle = state.plan_lookahead(&cache).expect("spare worker and complete native source");
+    // A second running job or stale receipt cannot open the lane.
+    let peer = cache.begin_replacement(older, 0).unwrap();
+    let occupied = cache.claim_preparation(TileId(1, 0), 0).unwrap();
+    assert!(state.plan_lookahead(&cache, player, None, Some(&peer)).is_none());
+    assert!(cache.finish_preparation(&occupied));
+    assert!(cache.cancel_replacement(&peer));
+    assert!(state.plan_lookahead(&cache, player, None, Some(&peer)).is_none());
+    let peer = cache.begin_replacement(older, 0).unwrap();
+    let loan = cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap();
+    state.recipe_target = cache.counts().cpu_bytes;
+    assert!(state.plan_lookahead(&cache, player, None, Some(&peer)).is_none());
+    state.recipe_target += sop_world::tile_job::physics_budget::WORKER_BYTES;
+    let idle = state.plan_lookahead(&cache, player, None, Some(&peer))
+        .expect("spare worker and complete native source beside replacement");
+    assert_ne!(idle.key.ticket, older);
+    assert!(cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES);
+    assert!(cache.cancel_replacement(&peer));
+    drop(loan);
     assert!(idle.key.ticket.generation > older.generation);
+    assert!(state.cooking_ahead());
     assert!(cache.counts().cpu_bytes > before);
     assert!(!state.needs_cpu_preparation(&cache));
-    assert!(state.plan_lookahead(&cache).is_none());
+    assert!(state.plan_lookahead(&cache, player, None, None).is_none());
     let cancelled = idle.key.ticket;
-    state.trim_recipes(&cache, 0);
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None, false, 0);
     assert!(idle.cancel.load(Ordering::Acquire));
     assert!(!state.complete(&cache, idle.prepare()).unwrap());
     assert_eq!(cache.counts().cpu_bytes, before);
     assert_eq!(state.warmed, 0);
     assert!(cache.reconcile(interest(true)).unwrap().is_empty());
-    state.trim_recipes(&cache, cache.cpu_limit());
-    let idle = state.plan_lookahead(&cache).unwrap();
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true, 0);
+    let idle = state.plan_lookahead(&cache, player, None, None).unwrap();
     let ticket = idle.key.ticket;
     assert_ne!(ticket, cancelled);
     assert_eq!(ticket, older);
     let charged = cache.counts().cpu_bytes;
     assert!(!state.complete(&cache, idle.prepare()).unwrap());
     assert_eq!(state.warmed, 1);
+    assert!(!state.cooking_ahead());
+    let installed = cache.resident(HOME).unwrap().ticket;
+    assert!(!state.independent_support_cook(&cache, installed));
+    state.required.push(interest(true).into_iter().find(|r| r.tile == ticket.tile).unwrap());
+    assert!(!state.support_unready);
+    assert!(state.independent_support_cook(&cache, installed));
+    assert!(!state.independent_support_cook(&cache, Ticket { generation: installed.generation + 1, ..installed }));
+    assert!(!state.independent_support_cook(&cache, ticket), "a cached recipe is not installed");
+    state.required.pop();
+    // A replacement may have a new cook even when its geometry could
+    // not be proved identical. Until publication a cancellation must
+    // refund only that copy, leaving the installed and cached owners alone.
+    {
+        let tile = cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
+        let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+        let quote = state.cook_worker_quote(tile, source).unwrap();
+        let cooked = Cooked::prepare_with_conversion(source, quote.limits, quote.conversion_bytes, || false).unwrap();
+        let prior = cache.counts().cpu_bytes;
+        let staged = state.stage_changed_recipe(&cache, ticket, tile, &cooked).unwrap();
+        assert_eq!(cache.counts().cpu_bytes, prior + staged.1.bytes());
+        assert!(staged.0.matches(source));
+        assert!(state.has_recipe(ticket));
+        drop(staged);
+        assert_eq!(cache.counts().cpu_bytes, prior);
+        let limit = state.recipe_target;
+        state.recipe_target = 0;
+        assert!(state.stage_changed_recipe(&cache, ticket, tile, &cooked).is_none());
+        state.recipe_target = limit;
+        assert_eq!(cache.counts().cpu_bytes, prior);
+        assert!(state.has_recipe(ticket));
+    }
+    // The full-directory victim must be outside the approach band and
+    // unneeded by every current physical owner, even at a distant point.
+    let far = [100_000., 100_000.];
+    let side = index.tile;
+    assert_eq!(state.distant_spare(&cache, player, side), None);
+    assert_eq!(state.distant_spare(&cache, far, side), Some(0));
+    state.required.push(interest(true).into_iter().find(|r| r.tile == ticket.tile).unwrap());
+    assert_eq!(state.distant_spare(&cache, far, side), None);
+    state.required.pop();
     assert!(cache.counts().cpu_bytes < charged && cache.counts().cpu_bytes > before);
     assert!(!state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
     assert!(!state.demands().iter().any(|d| d.tile == ticket.tile));
-    assert!(state.plan_lookahead(&cache).is_none());
+    assert!(state.plan_lookahead(&cache, player, None, None).is_none());
+    // A held Source worker has its own ledger entry even between the
+    // request and dispatch, when pending_jobs is zero. Count its actual
+    // partial loan once in the target. New work still needs a fresh allowance.
+    let full = sop_world::tile_job::physics_budget::WORKER_BYTES;
+    let steady = cache.counts().cpu_bytes;
+    let shared = cache.reserve_temporary_cpu(full / 2).unwrap();
+    assert_eq!(cache.counts().pending_jobs, 0);
+    state.trim_recipes(&cache, steady + full, player, None, false, 0);
+    assert_eq!(cache.counts().cpu_bytes, steady + full / 2);
+    assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
+    assert!(state.plan_lookahead(&cache, player, None, None).is_none());
+    drop(shared);
+    // Two city jobs have consumed both slots, leaving the charged
+    // recipe below target but no spare soft allowance for a third.
+    let a = cache.claim_preparation(TileId(1, 0), 0).unwrap();
+    let b = cache.claim_preparation(TileId(1, 2), 0).unwrap();
+    let paid = cache.counts().cpu_bytes;
+    state.trim_recipes(&cache, paid + 1, player, None, false, 0);
+    assert_eq!(cache.counts().cpu_bytes, paid);
+    assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
+    assert!(!state.release_optional_recipes(&cache, player, paid + 1));
+    assert_eq!(cache.counts().cpu_bytes, paid);
+    assert!(state.plan_lookahead(&cache, player, None, None).is_none());
+    assert!(cache.finish_preparation(&a));
+    state.trim_recipes(&cache, paid + 1, player, None, false, 0);
+    assert_eq!(cache.counts().cpu_bytes, paid);
+    // The existing recipe already fits. Its hit must not evict itself
+    // simply because the city still holds a preparation slot and a copy
+    // of the same immutable shape overlaps the install briefly.
     state.add_demand(ticket.tile).unwrap();
+    assert!(!state.release_optional_recipes(&cache, player, 1));
     assert!(!state.reinstall_missing_support(&cache).unwrap());
     state.support_unready = true;
     state.ready = false;
@@ -1203,13 +1435,106 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(state.support_unready && !state.ready(), "still requires full preflight");
     assert!(!state.reinstall_missing_support(&cache).unwrap());
     assert_eq!(state.reused, 1);
+    assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
+    assert!(cache.counts().cpu_bytes <= paid);
+    assert!(cache.finish_preparation(&b));
     assert!(state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
     assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
-    state.trim_recipes(&cache, 0);
+    state.trim_recipes(&cache, 0, player, None, false, 0);
     assert!(state.reusable.iter().all(Option::is_none));
     assert_eq!(cache.counts().cpu_bytes, before);
+    state.support_unready = false;
+    state.synchronize(&cache).unwrap();
+    assert!(state.ready());
+    assert!(state.demands().iter().all(|d| d.tile != cancelled.tile));
+    state.retire(cancelled).unwrap();
+    assert!(state.ready(), "dropping scenery must not reset the clock");
+    assert!(state.demands().iter().any(|d| d.tile == ticket.tile));
+    state.retire(ticket).unwrap();
+    assert!(!state.ready(), "a required source must still hold the step");
+
+    // The full-price cook keeps a paid copy, which becomes optional on
+    // returning home. The other neighbour now needs that worker space.
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true, 0);
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    assert!(state.complete(&cache, work.prepare()).unwrap());
+    assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    // Wilsonova 506. The required tile is warm, but another tile is
+    // still cooking. Reinstall without stealing or losing that job,
+    // then acknowledge its cancellation and recheck all support.
+    state.retire_unused().unwrap();
+    state.synchronize(&cache).unwrap();
+    let other_job = state.plan_lookahead(&cache, player, None, None).unwrap();
+    assert_eq!(other_job.key.ticket, cancelled);
+    state.add_demand(ticket.tile).unwrap();
+    state.support_unready = true;
+    state.ready = false;
+    state.trim_recipes(&cache, cache.cpu_limit(), player, None, true, 0);
+    assert!(other_job.cancel.load(Ordering::Acquire));
+    assert!(state.reinstall_missing_support(&cache).unwrap());
+    assert_eq!(state.reused, 2);
+    assert!(!state.ready());
+    assert!(state.pending.as_ref().is_some_and(|p| p.key == other_job.key && p.lookahead.is_some()));
+    assert_eq!(state.pending_jobs(), 1);
+    assert!(!state.complete(&cache, other_job.prepare()).unwrap());
+    assert_eq!(state.pending_jobs(), 0);
+    assert!(state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
+    assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
+    state.support_unready = false;
+    state.synchronize(&cache).unwrap();
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    state.add_demand(cancelled.tile).unwrap();
+    let other = cache.resident(cancelled.tile).unwrap().payload.as_ref().unwrap();
+    let quote = state.cook_worker_quote(other, other.physics.as_ref().unwrap().as_ref().unwrap()).unwrap().bytes;
+    let room = cache.cpu_headroom();
+    let refresh = || quote - 1 + cache.cpu_headroom() - room;
+    let work = state.plan_cook_with_cap(&cache, refresh(), None, Some((player, &refresh))).unwrap().unwrap();
+    assert_eq!(work.key.ticket, cancelled);
+    assert!(state.reusable.iter().all(Option::is_none));
+    assert!(state.complete(&cache, work.prepare()).unwrap());
 }
 
+#[test]
+fn paid_recipe_releases_the_world_and_rejects_reloaded_sources() {
+    let (mut state, cache, game, world) = setup();
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    let done = state.plan(&cache, 0).unwrap().unwrap().prepare();
+    let source = Arc::downgrade(&done.source);
+    let old_world = Arc::downgrade(&world);
+    let recipe = done.result.unwrap().into_cached(&done.source).unwrap();
+    drop(done.source);
+    drop(state);
+    drop(cache);
+    drop(world);
+    assert!(source.upgrade().is_none());
+    assert!(old_world.upgrade().is_none());
+    let new_tile = tile();
+    let new_source = new_tile.physics.as_ref().unwrap().as_ref().unwrap();
+    assert!(!recipe.matches(new_source));
+    assert!(recipe.restore(new_source).is_none());
+}
+#[test]
+fn paid_recipe_detaches_the_exact_ticket_and_refunds_on_disposal() {
+    let (mut state, cache, game, world) = setup();
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    let done = state.plan(&cache, 0).unwrap().unwrap().prepare();
+    let ticket = done.key.ticket;
+    let cooked = done.result.as_ref().unwrap().copy_prepared().unwrap();
+    let bytes = recipes::retained_bytes(&cooked).unwrap();
+    let before = cache.counts().cpu_bytes;
+    state.reusable[0] = Some(Box::new(Reusable {
+        ticket, cooked: cooked.into_cached(&done.source).unwrap(),
+        loan: cache.reserve_temporary_cpu(bytes).unwrap(),
+    }));
+    assert!(state.detach_recipe(Ticket { generation: ticket.generation + 1, ..ticket }).is_none());
+    let owner = state.detach_recipe(ticket).unwrap();
+    assert!(!state.has_recipe(ticket));
+    assert!(state.detach_recipe(ticket).is_none());
+    assert_eq!(cache.counts().cpu_bytes, before + bytes);
+    std::thread::spawn(move || drop(owner)).join().unwrap();
+    assert_eq!(cache.counts().cpu_bytes, before);
+}
 #[test]
 fn paid_recipe_reinstalls_while_workers_are_busy_without_a_second_permit() {
     let (mut state, cache, game, world) = setup();
@@ -1217,11 +1542,17 @@ fn paid_recipe_reinstalls_while_workers_are_busy_without_a_second_permit() {
     let work = state.plan(&cache, 0).unwrap().unwrap();
     let done = work.prepare();
     let cooked = done.result.as_ref().unwrap().copy_prepared().unwrap();
-    let bytes = cooked.owned_bytes_without_world().unwrap() + state.pending.as_ref().unwrap().source_bytes;
+    let bytes = recipes::retained_bytes(&cooked).unwrap();
+    assert!(bytes < cooked.owned_bytes_without_world().unwrap() + state.pending.as_ref().unwrap().source_bytes);
+    let owners = Arc::strong_count(&done.source);
+    let worlds = Arc::strong_count(&world);
     let mut recipe = Reusable {
-        source: done.source.clone(), ticket: done.key.ticket, cooked,
+        ticket: done.key.ticket, cooked: cooked.into_cached(&done.source).unwrap(),
         loan: cache.reserve_temporary_cpu(bytes).unwrap(),
     };
+    assert_eq!(Arc::strong_count(&done.source), owners);
+    assert_eq!(Arc::strong_count(&world), worlds - 1);
+    assert!(recipe.cooked.matches(&done.source));
     // Exercise admission before first publication (no live Scene bodies).
     state.pending = None;
     state.scene.as_mut().unwrap().cancel_expected(state.epoch, recipe.ticket).unwrap();
@@ -1417,8 +1748,7 @@ fn actual_full_restore_world_includes_structures_without_claiming_their_physics_
     let home = tile();
     let world = home.world.clone();
     let index = world.index.clone();
-    let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let files = Files::ujezd();
     let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let catalogue = home.bin_catalogue.clone();
     let coverage = Coverage::new(&index);

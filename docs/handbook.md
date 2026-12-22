@@ -312,8 +312,8 @@ Add `&bridgesurfaces` to preview the surveyed railway and ramp repairs from
 the matching `bridge-surfaces.json`.
 [Husitská and U Bulhara](road-surface-findings.md#the-railway-at-husitská-and-the-ramps-at-u-bulhara).
 
-Add `&stationtracks` to preview the mapped rail lines, ballast, sleepers and
-platforms at Praha hlavní nádraží and its approaches. This loads the bridge
+Train platforms appear by default in Prague. Add `&stationtracks` to preview the
+alternative track coverage at Praha hlavní nádraží and its approaches. This loads the bridge
 preview to keep the tracks on the right level. After building
 `bridge-surfaces.json` for the current map, generate the station file with
 `python pipeline/station_tracks.py public/data/praha_now pipeline/.cache/osm/praha.osm.pbf`
@@ -677,6 +677,12 @@ The box lorry, articulated lorry and dustcart keep their cargo bodies and have
 glazed cabs with seats, instruments and mirrors. Bicycles and motorbikes gain rims,
 spokes and chain drives. Shared bikes keep their operator's paint and couriers
 keep their delivery boxes.
+
+Ordinary cars come in the colours of Prague's streets (`PAINT` in `src/car.ts`): about a
+quarter grey, a fifth white, a sixth black and as many silver, then blue and red, from
+Czech and European sales figures for 2025 weighted toward the older colours of the cars
+actually parked. City cars, small vans, the old saloon and the lorries keep their own
+palettes.
 
 From the bank you can see into the cruise boat's saloon and the ferry's wheelhouse.
 The sightseeing boats have flared bows, rounded sterns and a Czech ensign. Close to
@@ -1514,8 +1520,65 @@ record the measurements, merge decisions and pending landmark asset activation.
   warm. Squares use their own OSM `surface` tag where one exists. Otherwise, a clear
   majority of mapped pedestrian and service ways crossing the square can supply its
   surface; Old Town Square takes the setts mapped on the ways through it. At street level on WebGPU the setts use a 2.5 m scan, including the worn stone faces and recessed joints.
+  On High and Ultra, street level also gives the slabs, concrete and asphalt a closer finish
+  (`stoneSlabs`, `castConcrete` and `pAsphalt` in `src/webgpu.ts`). Each granite slab has
+  its own shade, the grain of quartz and mica, sand in the joints and paler worn edges, and
+  has settled a little its own way. Concrete pours differ slightly in their mix and show the
+  aggregate, pores and broom lines, with water marks, the odd hairline crack and moss in
+  the chipped sawn joints. Asphalt has darker dug-up patches, sawn in as rectangles
+  turned their own way on each stretch of street and sealed with a bitumen band, and it
+  cracks into blocks a couple of metres across (`cellBorder`), some cracks sealed. The joints and slab edges are lit as relief. From above and on
+  Medium and lower the ground keeps its simpler patterns.
+  Walls without windows (party walls and the like) get the same treatment close by
+  (`bareWall` and `bareWallNormal` in `src/webgpu/buildings.ts`): the plaster scan's grain in
+  their colour and in the light, greyer mended patches in rough rectangles, and near the foot
+  the odd place where the plaster has come away and the brick shows. Rain streaks on all
+  walls are narrow and run a few metres down from where the water spilled.
+  Granite kerbs (`kerbWear`) know how far each point is from their street edge (`kerbAt`,
+  built in `kerbStones` in `src/ground.ts`): the edge is rounded, with a small nick
+  roughly every 50 m on average. The face grows grimier towards the gutter and carries tyre marks. Sand
+  lies in the joint behind. Lawns seen from the street run drier and lusher in broad
+  swathes and are a little less vivid than from above.
+  Road paint seen from the street (`pPaint`) lets the asphalt's pits show through as grey
+  dots, carries a dull film of traffic dirt in broad drifts and long dark tyre smears, and
+  the edges of lines and bars are worn back a little and chipped here and there where the paint is
+  older (read from the strip's `hold` attribute).
+  Paint on setts lies on the stones and not in the joints: `groundLayers` gives each paint
+  vertex the laying of the setts under it plus `PAINT_ON_SETTS` (0 off setts), and the
+  shader draws the setts' joints and humps through the paint as the setts themselves are
+  drawn (the scan in street view, else plain blocks). Where setts lie over setts (a
+  square's over the street's) the laying is the top one's, the one seen, and a stripe or
+  arrow takes one laying throughout (`paintLaying`). It wears stone by stone (WebGPU only):
+  the scan's alpha gives each stone its own number and marks the joints
+  (`scripts/setts-stone-ids.py`, rerun if the scan is replaced), and by that number and the
+  crossing's repaint age a stone keeps most of its paint, loses it in flakes from its top,
+  or is bare; the joints stay dark, in the paint and, in street view, in the setts round
+  it. From high above, where no stone shows, an old crossing on setts is simply greyer.
+  The setts themselves are a plain granite grey (`COLORS.sett`, a touch warm so that it
+  comes out neutral under an overcast sky), a little under half as bright as the paint's
+  white, as in a photograph of a worn crossing in December 2026.
+  Tram rails from the street (`railProfile`): only the running head is bright and polished
+  (and glossier than before); the keeper lip is rusty, the groove holds grime, rust and sand,
+  and a strip of black bitumen seals the rail in each side, rust-stained in places.
+  After dark shop signs light up (`SHOP_LIGHTS`, set in `sky.ts` with the lamps): the
+  lettering on fascias and projecting boards glows warm white till half past eleven (a
+  pharmacy's green), and bars, pubs, cafés, restaurants and exchange offices have neon in
+  their trade's colour, a bright tube with a wide glow, till half past two. The chalkboards
+  on the pavement stay unlit. (`streetGlassLight` in `src/webgpu/buildings.ts`; the trades
+  and colours are `NEON_WORDS` and `SIGN_COLOURS`. The street facade's fragment stage is at
+  WebGPU's limit of 12 uniform buffers, so the styles are shader constants.)
   Setts, mosaic, slabs and concrete are laid along the edges of what they cover, not along
-  the map's north (`src/laying.ts`): each joined piece of the surface takes one direction from
+  the map's north (`src/laying.ts`). On mosaic paths and pavements, rows follow nearby
+  straight edges at least five metres long, preferring a kerb running alongside.
+  Setts on the carriageway and in tram beds are laid square to the street
+  (`layAlongStreets`), as in Prague: the rows, the unbroken joints, run across the
+  carriageway and the stones are staggered along it. Each triangle takes the direction of the nearest street or tram
+  centre line within 18 m, a curve taken in straight runs that stay within 35 cm of it,
+  so the rows turn at a few seams and meet at a seam where streets join. A carriageway
+  joined to its side streets is one piece, and one direction for all of it came out
+  skewed to every street in it.
+  At bends, adjacent triangles can have different directions with separate texture
+  coordinates so the stones keep their shape. Elsewhere each joined piece takes one direction from
   its outline (its long sides weigh most; a square grid fits both arms of an L round a block
   corner), leaving out where the tile's edge cut it. Where pieces meet at an angle their
   joints meet at a seam. A surface merged across a junction of streets at other than right
@@ -1600,7 +1663,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   The carriageway itself is worn (`streetWear`, in the gutter's own mesh): a dark stripe of
   oil down each lane, heavier where cars wait before a junction, and now and then a patch of
   newer asphalt laid along the street. Lanes, widths and junctions are the map's; which spot
-  has a patch is made up, the same each time. Surveyed pavements are Prague's mosaic in one of
+  has a patch is made up, the same each time. Tram rails let into the street have a dark smear
+  of grime either side, darkest at the steel and gone some 30 cm out, blotchy along the rail
+  (`railGrime`). The asphalt is the light, worn grey of Prague's older streets rather than
+  fresh black. Surveyed pavements are Prague's mosaic in one of
   three layouts, by stretches of some 44 m (`pavementStones` in `src/webgpu/mosaic.ts`):
   scattered stones, a chessboard on the diagonal, or a diagonal lattice of dark lines; which
   stretch has which is not surveyed. At street level the WebGPU view uses six-centimetre
@@ -1715,7 +1781,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   mist and the ground's wetness or snow cover, even while the simulation is paused.
   The P key and the ordinary settings retain the gradual transition.
   Clouds hide the sun and fade the shadows, and the sky's light turns grey by day and
-  orange from the city at night (`src/sky.ts`). Rain falls as streaks and snow as
+  orange from the city at night (`src/sky.ts`). Cloudy is a dry overcast day, the sky
+  clouded right over and a pale grey, nearly white towards the horizon, while rain clouds
+  stay a darker grey. By day the exposure opens up under cloud as the eye adapts, so an
+  overcast street is light and soft rather than a sunny one turned down; less in rain,
+  and not at night (`OVERCAST_ADAPT_TUNE`). It was matched against photographs of Újezd
+  and Anděl from an overcast December afternoon. Rain falls as streaks and snow as
   flakes in a box round the view that stays put in the world, so you move through
   them; mist lies in drifting banks in the streets (a stack of sheets up to 7.5 m, so
   the roofs stand out of it) with clear air between them. The developer panel's
@@ -2724,6 +2795,30 @@ record the measurements, merge decisions and pending landmark asset activation.
   in Prague, median 0.12 m, with the rest in yards and depots the survey leaves out,
   and the funicular by up to 0.5 m. Hlavní nádraží's tracks (`station_tracks.py`) move
   with them. `uv run di_tracks.py` reports how far each kind moved.
+- **Railway tracks** (OSM's `railway=rail`, out of tunnels) are drawn on the ground as
+  a ballast bed with sleepers and two rails at standard gauge (`railwayLayers` in
+  `src/ground.ts`). Each pair of steel heads shares a cross-section at bends and
+  stands 16 cm above the centre of the bed. The 75 mm heads have 1,435 mm
+  between their inner faces. Following [Semmering](https://github.com/filipnavara/semmering-demo/blob/main/turnouts.js),
+  `src/map/railway.ts` distinguishes a diverging pair from a diamond by outgoing
+  directions, shares one long sleeper until the branches separate and adds
+  check rails opposite the crossing. The pipeline assigns bridge stretches to `bridgeTracks` with
+  `structures.OnLevels`, using their alignment with the bridge's ways. A railway tunnel's
+  track is in `bridgeTracks` too, on its tunnel level (below 0), and drawn on the tunnel's
+  floor (`tunnelLayers`); the tiles' `rails` have no track in tunnels. A railway
+  crossing beneath a road bridge or footbridge stays on the ground. The renderer uses
+  these assignments and the surveyed bridge-track overlays. Older maps without either
+  keep the tracks on the ground until their ground layer is rebuilt.
+  Where the ground under a track falls more than 1.2 m below the grade the railway
+  runs at (3.5 %, from the ground within 60 m either way), the track is on a bridge the
+  map doesn't have (the terrain model is bare earth, and OSM often maps the street under
+  it as the tunnel: Sulická under the tracks by Praha-Krč), and it's drawn there at that
+  grade on a concrete deck of its own (`carriedRails`, `liftedRailway`), as the trains
+  ride it. It is only drawn: nothing walks or drives on it.
+  Snow lies on the ballast and the sleepers but never on the rails (their own pattern,
+  `railHead`, in both renderers' `weathered`): the trains keep them clear.
+  The sleepers are geometry: a busy tile (3 km of track round Karlín) gains about 16,000
+  triangles, under 4 % of its ground.
 - **Overhead wires** (`src/wires.ts`) are built with each tile over its tram tracks: a
   contact wire 5.6 m above every track, where the pantographs reach, and every 30 m or so
   a span wire across the tracks, anchored to a building front when one is within 11 m
@@ -3173,6 +3268,177 @@ used only in experiments. A build uses it only when the command asks for it
 `pipeline/.cache` doesn't change what the same commands build, and a build that asks
 for it stops if it's missing. `terrainOptions` in the map's `index.json` says whether
 it was used.
+
+### Train platforms and sheds
+
+Run `cd pipeline && uv run rail_platforms.py` with osmium installed, the Prague
+extract in `.cache/osm/praha.osm.pbf` and the matching assembled map in
+`public/data/praha_now`. This refreshes `src/map/railPlatforms.json` without
+rewriting the map. Regenerate it when the station footprints or track axes change.
+It uses the Prague grid and ships with the game so existing maps can use it.
+
+The generator uses surface train platform polygons from OpenStreetMap, preserves
+holes, leaves space for trains along the assembled track axes and clips the original
+edges separately from the paving. It matches mapped buffer stops to degree-one
+track ends. The 55 cm boarding height above the rail, support spacing, seats and
+vault sections are modelled approximations. The twin vaults at Hlavní nádraží
+and the other replacement canopies use the mapped building footprints. Roof
+supports and seats need a clear patch of platform. The pedestrian floor and the
+rendered paving use the same local grade filter. The generator matches canopy
+footprints to the separate collision polygons so the space under a roof stays
+walkable. Keep adjacent station buildings and enclosed rooms in the collision map.
+
+The two turntables at the Vršovice depot (50.061005, 14.460173 and 50.060757,
+14.459991) use the mapped pit outlines. Each bridge sits in a fixed position
+aligned with opposing approach tracks. The rectangular transfer table at
+Masarykovo nádraží is excluded from this model.
+
+Run `node --test scripts/test-station-railway.mjs scripts/check-ground-areas.mjs scripts/test-rail-mouths.mjs`
+for geometry checks. Check the station approaches with
+`node scripts/check-rails.mjs praha --near 50.082,14.436,420 --heads --strict`.
+Omit `--near` and its coordinates to walk the entire map. With `--heads --strict`,
+any missing support at a railway centre or either head fails the check. The
+existing 40 cm outline tolerance applies. Use `--save` for the ground height
+difference and end flag. `--against` compares height breaks and joins to an
+earlier report and still checks every probe for support.
+
+At skew joints the approach runs until both outer head edges fit the deck.
+Internal seams continue into the next tile. Where a straight approach grazes
+the rim for several metres, the deck and approach can move their shared vertex
+up to 60 cm inboard. The steel and sleepers ease out the slab surface lift at
+the joint. Exposed tunnel fragments shorter than a sleeper spacing use the
+approach track when the ground is at floor height.
+Review tile 60_62 beneath the vaults, 60_61 for the south switchwork, 52_52
+for Smíchov and 42_50 for the curved side platform at Jinonice.
+
+### Railway tunnel profiles
+
+Railway portals and their inner linings use the same arch profile for bores
+4–12 m wide. The sides rise 3.2 m before the curve begins. The crown rises
+another half bore width, up to 5.1 m where cover permits. The dimensions
+approximate the Semmering demo's section. Narrow gaps and wide galleries
+keep the shallow profile. At a portal the nearest tunnel way determines
+the opening, since a pedestrian passage can share a level with a railway.
+
+At Hlavní nádraží the three bores share one headwall under Vinohradská.
+`src/map/vinohradyCutting.ts` fits the wall and yard in local Prague metres
+across four terrain tiles. Its track heights interpolate the three tunnel
+floors. Recheck the alignment if the map origin or rail geometry changes.
+
+For walled road approaches such as Letenský tunel, the terrain fit checks
+the bore grade against the open road 10 and 16 m back. Run the
+`tunnel-cutting` scene to drive through the transition at 35 km/h.
+
+Run `node --test scripts/check-tunnel-interior.mjs scripts/check-ground-areas.mjs`
+to check the crown, ground cover, seams and a mixed railway and pedestrian site.
+Inspect the east end of Vítkov and the north end of the Vinohrady tunnels from
+track height.
+
+### Railway grades and terminal stops
+
+The map-wide fit uses the existing terrain meshes. After a Prague map build,
+or after changing the local rail assignment, regenerate the profile and then
+check the fitted result in a fresh process.
+
+```sh
+node scripts/check-rails.mjs praha --rail-only --write-grades src/map/railGrades.json
+node scripts/check-rails.mjs praha --rail-only --heads --strict
+node --test scripts/test-rail-grades.mjs scripts/test-station-railway.mjs
+```
+
+The first command reports the **unfitted** network. The second reads the same
+overlay as the game. It requires the map build stamp, tile size and origin
+to match. Omit `--rail-only` to include trams. The solver joins endpoints,
+leaves crossings separate and relaxes heights within 90 samples of a step.
+A carried span can descend to the terrain. Deck, tunnel and ground heights
+are lower bounds. The fit addresses local steps and preserves sustained
+inclines, so a clear step report does not certify realistic gradients.
+
+The generator also records stopblocks facing into clear degree-one sidings
+at their fitted elevation. The full map axes distinguish real ends from
+tile boundaries and switches. The platform extract supplies mapped buffer
+stops, turntables and traversers. Refresh it before fitting a changed layout.
+The game merges the two stop lists and retains mapped stops if the grade
+overlay is unavailable.
+
+### Targeted railway metadata updates
+
+<!-- read_when: refreshing trains.json or bridgeTracks from an existing map, or deciding whether a railway change needs terrain regeneration -->
+
+A change confined to `trains.json` and the tiles' `bridgeTracks` can use the existing
+map and terrain cache. `bridgeTracks` assigns railway stretches to bridge levels.
+`structures.OnLevels.rails` works out those assignments from the track's alignment
+with the bridge's ways. Start by identifying the fields the change affects. Changes
+to heights, bridge levels, street graphs or the inputs used by `tin_record.own`
+require the corresponding producer stages in the staged rebuild sequence below.
+
+Use a checkout containing the pipeline change and stage a separate copy of the map.
+On macOS, an APFS clone makes this quick and shares the existing file data:
+
+```bash
+rail_stage="$(mktemp -d /tmp/sop-rail-map.XXXXXX)"
+cp -cR public/data/praha_now "$rail_stage/praha_now"
+```
+
+On other filesystems, use an ordinary independent copy. Keep the staging folder
+outside the checkout's `public/` directory, where a map's many files can stall the
+development server's watcher.
+
+1. Load the source map's `index.json` and the matching cached
+   `pipeline/.cache/layers/praha/terrain.json`. The cache supplies `ways` with their
+   bridge levels. Compare each candidate tile's actual level IDs, kinds and outlines
+   with the cache. A matching `wayLevels` boolean flag only confirms feature support.
+   An edited outline can be retained when its level IDs
+   and supporting ways still agree. Use the tile's current outline for the assignment.
+2. Visit railway tiles with bridge structures and calculate their assignments with
+   the existing implementation. For each tile, the essential calls are:
+
+   ```python
+   on = structures.OnLevels(terrain["ways"], {})
+   on.tiles[key] = tile["structures"]
+   tracks = on.rails(key, tile["rails"], kind="rail")
+   before = tin_record.own(tile, None)
+   tile["bridgeTracks"] = tracks
+   assert tin_record.own(tile, None) == before
+   ```
+
+   Reuse one `OnLevels` instance across tiles. Keep the stretches below level 0: they
+   are the railway tunnels' tracks, from the terrain's `tracks` (`layers.tunnel_tracks`),
+   which `OnLevels.rails` doesn't give. Treat missing `bridgeTracks` as an
+   empty list when deciding which tiles to write. Write changed assignments atomically
+   in the staged copy. Verify that every other tile field matches the source and
+   that the terrain mesh input digest is equal before and after the edit. The copy's
+   height and mesh payloads can then be reused. If these checks fail, rebuild the
+   affected producer stage.
+3. Generate `trains.json` with `uv run --with osmium build_trains.py praha` from an
+   isolated checkout's `pipeline/` directory, with its own writable cache and
+   `public/data` pointing at the staging folder. A previously built
+   train file can be reused when its source inputs and local coordinate projection
+   still match. Inspect the builder's missing-station and disconnected-track reports
+   and record the coverage that was actually produced.
+4. Give the staged `index.json` a fresh UTC `built` stamp and record the pipeline
+   commit. Update the `built` stamp of sidecars such as `road-fit.json` when it
+   matches the old index stamp and their geometry-dependent inputs remain valid.
+   Record the source index hash,
+   changed tile keys, input versions and validation results in a build manifest.
+5. Check the staged data and use the scene-testing workflow to run the real game:
+
+   ```bash
+   node scripts/check-data-format.mjs "$rail_stage"
+   node scripts/scene.mjs run train-ride --fresh --map "$rail_stage"
+   ```
+
+   `--map` takes the parent folder containing `praha_now/`. For a normal browser
+   preview, point the isolated checkout's `public/data` at that folder and verify
+   the `built` stamp through its HTTP map index. Inspect the railway at normal
+   overhead zoom and pedestrian eye height. Put the test subject on the deck for
+   those views so the player's under-bridge cutaway leaves the tracks visible.
+
+The 2 December 2026 S-train update changed 129 of 14,595 tiles, adding about 140 KB
+of bridge metadata, plus a 34 KB train file. The cached train inputs served 14
+stations and left Zlíchov unconnected. Those counts describe that build; recalculate
+the affected tiles and coverage for each update. Publication uses a fresh map version
+through the [deployment workflow](#deploying).
 
 ### The steps
 

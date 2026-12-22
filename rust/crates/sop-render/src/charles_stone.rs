@@ -19,7 +19,7 @@ pub struct Ready {
     shared: Arc<()>,
     samples: u32,
     texture: wgpu::Texture,
-    cut: wgpu::Buffer,
+    cut: crate::frame_uniform::FrameUniform<16>,
     bind: wgpu::BindGroup,
     setts_bind: wgpu::BindGroup,
     setts_pipeline: [crate::antialiasing::Pipeline; 2],
@@ -90,8 +90,8 @@ impl Ready {
         p.set_pipeline(&self.setts_pipeline[usize::from(top)]);
         p.set_bind_group(1, &self.setts_bind, &[]);
     }
-    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input) {
-        q.write_buffer(&self.cut, 0, bytemuck::cast_slice(&input.cut));
+    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input, stats: &mut crate::diagnostics::DrawStats) {
+        self.cut.upload(q, bytemuck::cast_slice(&input.cut), stats);
     }
     pub fn gpu_bytes(&self) -> u64 {
         (0..self.texture.mip_level_count())
@@ -272,7 +272,7 @@ impl Renderer {
                 shared: shared.token.clone(),
                 samples: scene.sample_count(),
                 texture,
-                cut,
+                cut: cut.into(),
                 bind,
                 setts_bind: setts.bind.clone(),
                 setts_pipeline,

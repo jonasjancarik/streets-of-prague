@@ -27,6 +27,7 @@ pub struct State {
     scope: Arc<()>,
     map: Weak<MapIndex>,
     pending: Option<Arc<AtomicBool>>,
+    cpu_compact: bool,
     gpu_attempt: Option<sop_render::RendererOwner>,
     pub error: Option<String>,
     pub gpu_error: Option<String>,
@@ -55,6 +56,7 @@ impl Default for State {
             map: Weak::new(),
             pending: None,
             cpu: None,
+            cpu_compact: false,
             gpu_attempt: None,
             error: None,
             gpu_error: None,
@@ -94,6 +96,7 @@ impl State {
         {
             return None;
         }
+        self.cpu_compact = false;
         self.gpu_attempt = Some(renderer.owner_stamp());
         Some(p.clone())
     }
@@ -462,7 +465,7 @@ impl App {
         let Some(p) = &self.boats.prepared else {
             return Ok(());
         };
-        if self.boats.gpu_error.is_none() && gpu.renderer.river_boats_ready(p) {
+        if !self.boats.cpu_compact && self.boats.gpu_error.is_none() && gpu.renderer.river_boats_ready(p) {
             let retained = p.retained_bytes()
                 + std::mem::size_of::<State>()
                 + 32
@@ -472,6 +475,7 @@ impl App {
                 + gpu.renderer.retained_boat_cpu_bytes();
             if let Some(cpu) = &mut self.boats.cpu {
                 cpu.shrink_to(retained)?;
+                self.boats.cpu_compact = true;
             }
         }
         Ok(())
@@ -506,6 +510,7 @@ impl App {
                 self.boats.owner = Some(owner);
                 self.boats.prepared = Some(p);
                 self.boats.cpu = Some(cpu);
+                self.boats.cpu_compact = false;
                 self.boats.hold = None;
             }
             Err(Failure::Budget(detail)) => {

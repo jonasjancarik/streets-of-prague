@@ -201,7 +201,7 @@ pub(crate) struct Ready {
     depth: [crate::antialiasing::Pipeline; 2],
     asphalt: wgpu::BindGroup,
     layout: wgpu::BindGroupLayout,
-    frame: wgpu::Buffer,
+    frame: crate::frame_uniform::FrameUniform<80>,
     _atlas: wgpu::Texture,
     view: wgpu::TextureView,
     sampler: wgpu::Sampler,
@@ -230,9 +230,9 @@ impl Ready {
         r.device_loss.check_owner(&r.lighting_owner)?;
         Ok(())
     }
-    pub(crate) fn upload(&self, q: &wgpu::Queue, mut input: Input, exposure: f32) {
+    pub(crate) fn upload(&self, q: &wgpu::Queue, mut input: Input, exposure: f32, stats: &mut crate::diagnostics::DrawStats) {
         input.values[4][1] = exposure;
-        q.write_buffer(&self.frame, 0, bytemuck::cast_slice(&input.values));
+        self.frame.upload(q, bytemuck::cast_slice(&input.values), stats);
         self.quality_queued.store(if input.water_enabled(){2}else{1},std::sync::atomic::Ordering::Relaxed);
     }
     #[allow(clippy::too_many_arguments, reason="Borrow the same target-specific wet mirror as the adjacent ground draws")]
@@ -586,7 +586,7 @@ impl crate::Renderer {
             depth,
             asphalt: asphalt_bind,
             layout,
-            frame,
+            frame: frame.into(),
             _atlas: atlas,
             view,
             sampler,

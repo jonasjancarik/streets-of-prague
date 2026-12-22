@@ -124,7 +124,7 @@ impl Owner {
 #[derive(Debug)]
 struct Edge {
     owner: Owner,
-    mid: Option<Polyline>,
+    mid: Option<Arc<Polyline>>,
     pavement: bool,
     pavement_complete: bool,
     order: u64,
@@ -135,6 +135,10 @@ impl Edge {
             Owner::Drive(_) => self.mid.as_ref().unwrap(),
             Owner::Walk(e) => e.path(),
         }
+    }
+    fn target(&self, back: bool) -> &str {
+        let raw = self.owner.raw();
+        if back { &raw.u } else { &raw.v }
     }
     fn foot(&self) -> bool {
         matches!(self.owner, Owner::Walk(_))
@@ -153,12 +157,13 @@ impl Edge {
 struct Link {
     edge: usize,
     back: bool,
-    to: Arc<str>,
+    next: u32,
 }
 #[derive(Debug)]
 struct Node {
     at: Point,
-    links: Vec<Link>,
+    first: u32,
+    last: u32,
 }
 #[derive(Clone, Copy, Debug)]
 struct Hit {
@@ -189,6 +194,7 @@ pub struct Network {
     edges: Vec<Edge>,
     index: HashMap<Key, usize>,
     nodes: HashMap<Arc<str>, Node>,
+    links: Vec<Link>,
     maximum_node_len:usize,
     bytes: usize,
     next_order: u64,
@@ -283,6 +289,7 @@ impl Network {
             edges: Vec::with_capacity(count),
             index: HashMap::with_capacity(count),
             nodes: HashMap::with_capacity(count.saturating_mul(2)),
+            links: Vec::with_capacity(count * 2),
             maximum_node_len:0,
             bytes,
             next_order: previous.map_or(0, |p| p.next_order),
@@ -298,16 +305,21 @@ impl Network {
             let old =
                 previous.and_then(|p| p.index.get(&Key::Drive(e.serial())).map(|i| &p.edges[*i]));
             let order = result.order(old)?;
-            result.add(
-                Edge {
-                    owner: Owner::Drive(e.clone()),
-                    mid: Some(Polyline::new(e.raw().pts.clone())?),
-                    pavement: false,
-                    pavement_complete: true,
-                    order,
-                },
-                previous,
-            );
+            // The pavement queries below need only the centre lines and
+            // Drive serials. Wait for learned order before building junctions.
+            let mid = match old {
+                Some(Edge { owner: Owner::Drive(prior), mid: Some(line), .. })
+                    if Arc::ptr_eq(e, prior) => Arc::clone(line),
+                _ => Arc::new(Polyline::new(e.raw().pts.clone())?),
+            };
+            result.index.insert(Key::Drive(e.serial()), result.edges.len());
+            result.edges.push(Edge {
+                owner: Owner::Drive(e.clone()),
+                mid: Some(mid),
+                pavement: false,
+                pavement_complete: true,
+                order,
+            });
         }
         for e in walk.edges().iter().filter(|e| drivable(e.raw())) {
             let old =
@@ -323,21 +335,18 @@ impl Network {
                 return Err(NetworkError::Invalid("retired police path"));
             }
             let order = result.order(old)?;
-            result.add(
-                Edge {
-                    owner: Owner::Walk(e.clone()),
-                    mid: None,
-                    pavement,
-                    pavement_complete,
-                    order,
-                },
-                previous,
-            );
+            result.edges.push(Edge {
+                owner: Owner::Walk(e.clone()),
+                mid: None,
+                pavement,
+                pavement_complete,
+                order,
+            });
         }
         // Orders are unique by construction across BOTH graphs. In-place
         // unstable sorting needs no second Edge Vec or sort allocation.
         result.edges.sort_unstable_by_key(|e|e.order);
-        result.nodes.clear();result.index.clear();
+        // connect writes the final index, including any moved Drive edges.
         for i in 0..result.edges.len(){result.connect(i,previous);}
         if result.allocated_bytes()>bytes{return Err(NetworkError::Limit("actual police network invoice"));}
         Ok(result)
@@ -392,18 +401,17 @@ impl Network {
             let mut bytes=std::mem::size_of::<Self>().checked_add(count.checked_mul(std::mem::size_of::<Edge>())?)?
                 .checked_add(table_bytes::<(Key,usize)>(count)?)?
                 .checked_add(table_bytes::<(Arc<str>,Node)>(nodes)?)?
-                // Vec<Link> starts at four and doubles: <=4 slots per link,
-                // even when all endpoints are distinct single-link nodes.
-                .checked_add(nodes.checked_mul(4*std::mem::size_of::<Link>())?)?;
+                // Exactly two directed links per edge, stored together.
+                .checked_add(nodes.checked_mul(std::mem::size_of::<Link>())?)?;
             for e in drive.edges().iter().map(|e|e.raw()).chain(walk.edges().iter().filter(|e|drivable(e.raw())).map(|e|e.raw())){
-                bytes=bytes.checked_add(arc_name_bytes(e.u.len())?.checked_add(arc_name_bytes(e.v.len())?)?.checked_mul(2)?)?;
+                bytes=bytes.checked_add(arc_name_bytes(e.u.len())?.checked_add(arc_name_bytes(e.v.len())?)?)?;
             }
             for e in drive.edges(){
-                // Exact cloned raw points plus both geometric Vecs, including
-                // one old capacity while either Vec reallocates during build.
-                let points=e.raw().pts.len();let grown=points.checked_next_power_of_two()?.max(4);
-                bytes=bytes.checked_add(points.checked_mul(std::mem::size_of::<Point>())?)?
-                    .checked_add(grown.checked_mul(3*std::mem::size_of::<f64>())?)?;
+                // Charge the complete centre line in each immutable snapshot,
+                // even when an unchanged Drive edge reuses its previous Arc.
+                let points = e.raw().pts.len();
+                bytes = bytes.checked_add(std::mem::size_of::<Polyline>() + 2 * std::mem::size_of::<usize>())?
+                    .checked_add(points.checked_mul(std::mem::size_of::<Point>() + 2 * std::mem::size_of::<f64>())?)?;
             }
             Some(bytes)
         })().ok_or(NetworkError::Limit("police network bytes"))?;
@@ -413,47 +421,48 @@ impl Network {
         std::mem::size_of::<Self>()+self.edges.capacity()*std::mem::size_of::<Edge>()
             +table_bytes::<(Key,usize)>(self.index.capacity()).unwrap_or(usize::MAX/4)
             +table_bytes::<(Arc<str>,Node)>(self.nodes.capacity()).unwrap_or(usize::MAX/4)
-            +self.nodes.iter().map(|(key,node)|arc_name_bytes(key.len()).unwrap()+node.links.capacity()*std::mem::size_of::<Link>()
-                +node.links.iter().map(|link|arc_name_bytes(link.to.len()).unwrap()).sum::<usize>()).sum::<usize>()
-            +self.edges.iter().filter_map(|edge|edge.mid.as_ref()).map(|line|line.retained_bytes()-std::mem::size_of::<Polyline>()).sum::<usize>()
+            + self.links.capacity() * std::mem::size_of::<Link>()
+            + self.nodes.keys().map(|key| arc_name_bytes(key.len()).unwrap()).sum::<usize>()
+            + self.edges.iter().filter_map(|edge| edge.mid.as_ref())
+                .map(|line| line.retained_bytes() + 2 * std::mem::size_of::<usize>()).sum::<usize>()
     }
-    fn add(&mut self, edge: Edge, previous: Option<&Self>) {
-        let i=self.edges.len();self.edges.push(edge);self.connect(i,previous);
+
+    fn adjacent(&self, node: &Node) -> impl Iterator<Item = &Link> {
+        std::iter::successors(self.links.get(node.first as usize), |link| {
+            self.links.get(link.next as usize)
+        })
     }
-    fn connect(&mut self,i:usize,previous:Option<&Self>){
-        let edge=&self.edges[i];
-        for (from, to, back, p) in [
-            (
-                &edge.owner.raw().u,
-                &edge.owner.raw().v,
-                false,
-                edge.owner.raw().pts[0],
-            ),
-            (
-                &edge.owner.raw().v,
-                &edge.owner.raw().u,
-                true,
-                *edge.owner.raw().pts.last().unwrap(),
-            ),
+
+    fn connect(&mut self, i: usize, previous: Option<&Self>) {
+        // Append in learned order, including both directions of a self-loop.
+        // At most 2 * NETWORK_EDGE_LIMIT links fit well below this sentinel.
+        const END: u32 = u32::MAX;
+        let edge = &self.edges[i];
+        let raw = edge.owner.raw();
+        let learned = previous.is_none_or(|old| edge.order > old.next_order);
+        self.maximum_node_len = self.maximum_node_len.max(raw.u.len()).max(raw.v.len());
+        for (from, back, p) in [
+            (raw.u.as_str(), false, raw.pts[0]),
+            (raw.v.as_str(), true, *raw.pts.last().unwrap()),
         ] {
-            self.maximum_node_len=self.maximum_node_len.max(from.len()).max(to.len());
-            let node = self
-                .nodes
-                .entry(Arc::from(from.as_str()))
-                .or_insert_with(|| Node {
-                    at: previous
-                        .and_then(|old| old.nodes.get(from.as_str()))
-                        .map_or(p, |n| n.at),
-                    links: Vec::new(),
-                });
-            if previous.is_none_or(|old| !old.index.contains_key(&edge.owner.key())) {
+            let at = self.links.len() as u32;
+            let node = if let Some(node) = self.nodes.get_mut(from) {
+                node
+            } else {
+                let (name, point) = match previous.and_then(|old| old.nodes.get_key_value(from)) {
+                    Some((key, prior)) => (Arc::clone(key), prior.at),
+                    None => (Arc::from(from), p),
+                };
+                self.nodes.entry(name).or_insert(Node { at: point, first: at, last: END })
+            };
+            if learned {
                 node.at = p;
             }
-            node.links.push(Link {
-                edge: i,
-                back,
-                to: Arc::from(to.as_str()),
-            });
+            if node.last != END {
+                self.links[node.last as usize].next = at;
+            }
+            self.links.push(Link { edge: i, back, next: END });
+            node.last = at;
         }
         self.index.insert(edge.owner.key(), i);
     }
@@ -734,8 +743,8 @@ impl Network {
         levels: Option<[i32; 2]>,
         near: &mut impl Nearby,
     ) -> Result<Option<Way>, NetworkError> {
-        let a = self.nearest(from, 40., foot, levels.map(|v| v[0]), near)?;
-        let b = self.nearest(to, 40., foot, levels.map(|v| v[1]), near)?;
+        let a = self.nearest(from, super::ROUTE_ENDPOINT_RADIUS, foot, levels.map(|v| v[0]), near)?;
+        let b = self.nearest(to, super::ROUTE_ENDPOINT_RADIUS, foot, levels.map(|v| v[1]), near)?;
         let (Some(a), Some(b)) = (a, b) else {
             return Ok(None);
         };
@@ -796,7 +805,7 @@ impl Network {
                     end = Some(n);
                     break;
                 }
-                for link in &node.links {
+                for link in self.adjacent(node) {
                     self.charge(1)?;
                     let edge = &self.edges[link.edge];
                     if edge.foot() && !foot {
@@ -810,10 +819,10 @@ impl Network {
                         if self.pavement(e, near)? { 10. } else { 3. }
                     } else { unreachable!() };
                     let cost = gn + edge.line().length() * weight;
-                    if states.get(link.to.as_ref()).is_some_and(|s| cost >= s.cost) {
+                    let key = edge.target(link.back);
+                    if states.get(key).is_some_and(|s| cost >= s.cost) {
                         continue;
                     }
-                    let key = link.to.as_ref();
                     if !states.contains_key(key) { scratch.borrow_node(states.len(), key)?; }
                     states.insert(
                         key,

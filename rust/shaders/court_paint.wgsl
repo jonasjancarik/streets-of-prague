@@ -28,7 +28,7 @@ fn paint_vertex(position:vec3<f32>,normal:vec3<f32>,colour:vec3<f32>,offset:vec2
 @vertex fn vs_hatch(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.32);}
 @vertex fn vs_taper(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.30);}
 @vertex fn vs_cycle(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.078);}
-@group(1) @binding(5) var paint_stone:texture_2d<f32>;
+var<private> paint_slope:vec2<f32>=vec2(0.);
 // Source pPaint uses the original metre offsets, even on strips widened for distance.
 // Defer edge discard until after all derivative-dependent lighting and texture reads.
 fn paint_colour(i:Output)->vec4<f32>{
@@ -40,28 +40,52 @@ fn paint_colour(i:Output)->vec4<f32>{
  let street=street_at(p);
  let wheel=(1.-smoothstep(.2,.62,abs(street.lane-.85)))*street.road;
  age=clamp(age+wheel*.24,0.,1.);
-let pixel=length(fwidth(p));let near=1.-smoothstep(.008,.028,pixel);let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
+let foot=mat2x2<f32>(dpdx(p),dpdy(p));let pixel=length(fwidth(p));let near=1.-smoothstep(.008,.028,pixel);let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
  var c=i.color*vec3(.93,.92,.88)*(.88+.14*road_fbm(p*.35));
+ let sheet0=c;
  let wear=smoothstep(.5,.8,road_fbm(p*1.1+vec2(13.))*.7+road_noise(p*4.3)*.3);
  let flaky=smoothstep(.45,.7,road_fbm(p*2.3+vec2(5.)));
  let chips=smoothstep(.55,.7,road_noise(p*34.))*flaky*near;
  let specks=smoothstep(.86,.95,road_noise(p*61.+vec2(7.)))*near;
  c=mix(c,vec3(.3,.3,.29),clamp(wear*.72+chips*.7,0.,.85));c*=1.-specks*.35;
  c=mix(i.color,c,age);
+ let sheet=mix(i.color,sheet0,age);
+ let bare=vec3(.216,.198,.181);
+ let gone=age*.7+.1;
  let laid=step(9.,i.paint_hold.w);
  let turn=i.paint_hold.w-10.;
  let axes=vec2(cos(turn),-sin(turn));
  let stones_uv=vec2(p.x*axes.x-p.y*axes.y,p.x*axes.y+p.y*axes.x);
  let joints=vec3(.11,.105,.1);
  if(asphalt_frame.control.y>.5){
-   let stones=textureSample(paint_stone,asphalt_sampler,stones_uv/2.5).r;
-   c*=1.+(stones-.5)*.9*laid;
-   c=mix(c,joints,(1.-smoothstep(.33,.43,stones))*.9*laid);
+  if(laid>.5){
+   // The paint lies on the setts drawn under it: it holds longest on some of them,
+   // flakes off in pieces, and is gone from the joints. Where it is gone the paving
+   // itself shows, so nothing is painted there. Far off only the mean is left.
+   let one=length(foot[0]);let two=length(foot[1]);
+   let seen=(1.-smoothstep(.012,.03,min(one,two)))*(1.-smoothstep(.06,.25,max(one,two)));
+   c=mix(bare*.76,sheet,clamp(1.11-gone,0.,1.)*.88);
+   if(seen>0.){
+    let bed=setts_laid(stones_uv,turn);let stone=bed.stone;
+    let keep=smoothstep(gone-.45,gone+.45,fract(stone.own.x*17.3+stone.own.z));
+    let flakes=road_noise(stones_uv*17.)*.6+road_noise(stones_uv*48.+vec2(3.))*.3+road_noise(stones_uv*130.+vec2(9.))*.1;
+    let shoulder=1.-smoothstep(.002,.021,stone.inside);
+    if(seen>.5){coverage=step(flakes,keep*1.25+shoulder*.2+.05)*step(.001,stone.inside);}
+    c=mix(c,sheet*(.9+.16*stone.own.x)*mix(1.,.8,shoulder),smoothstep(0.,.5,seen));
+    let level=1.-smoothstep(.03,.12,max(one,two));
+    var slope=((vec2(stone.own.y,stone.own.z)-vec2(.5))*.13-stone.at*1.1)*level-stone.out*(shoulder*shoulder*.9+.05);
+    slope=vec2(slope.x*bed.turn.x-slope.y*bed.turn.y,slope.x*bed.turn.y+slope.y*bed.turn.x)*seen;
+    paint_slope=vec2(slope.x*axes.x+slope.y*axes.y,slope.y*axes.x-slope.x*axes.y);
+   }
+  }
  }else{
    let row=floor(stones_uv.y/.14);
    let f=fract(stones_uv/vec2(.17,.14)+vec2(fract(row*.5),0.));
    let e=min(f,vec2(1.)-f)*vec2(.17,.14);
    let d=1.-smoothstep(.034,.119,pixel);
+   let own=road_hash(floor(stones_uv/vec2(.17,.14)+vec2(fract(row*.5),0.)));
+   let left=mix(1.-gone*.8,smoothstep(gone-.3,gone+.3,own),d);
+   c=mix(c,mix(bare*.9,sheet,left),laid);
    c=mix(c,joints,(1.-smoothstep(.004,.02,min(e.x,e.y)))*.9*d*laid);
  }
  if(asphalt_frame.control.y*asphalt_frame.control.w>.5){
@@ -79,7 +103,7 @@ let pixel=length(fwidth(p));let near=1.-smoothstep(.008,.028,pixel);let dg=1.-sm
      let chip=smoothstep(.58,.66,road_noise(p*16.+vec2(11.)));
      let fleck=smoothstep(.55,.62,road_noise(p*47.+vec2(3.)));
      let eaten=(local_wear*.008+chip*(local_wear*.045+.01)+fleck*.01)*mid*age;
-     coverage=step(eaten,edge);
+     coverage*=step(eaten,edge);
      let thin=(1.-smoothstep(eaten,eaten+.04,edge))*mid;
      c=mix(c,vec3(.33,.33,.32),thin*.6*age);
    }
@@ -115,7 +139,10 @@ fn decorated_ground(i:Output,c0:vec3<f32>,front:bool)->vec4<f32>{
  if(wet>.01){c*=mix(1.,.6,wet);let puddle=street_puddle(p,street_at(p),wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;if(w.w>.01){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*(.15+.85*w.z)*1.15);let snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));c=mix(c,mix(snow*vec3(.72,.7,.68),snow,w.z*w.z),cover);shine*=1.-cover;}
  let grain=(vec2(road_noise(p*83.),road_noise(p*83.+vec2(7.)))-vec2(.5))*.22*(1.-smoothstep(.003,.012,pixel))*asphalt_frame.control.y*(1.-.6*wet);
- let normal=ground_tilt(normalize(select(-i.normal,i.normal,front)),grain);c=source_dig_colour(c,i.world,true);var lit=ground_finish(c,normal,i.world,mix(.6,.26,wet),shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
+ var normal=normalize(select(-i.normal,i.normal,front));
+ // Paint on setts keeps the tilt of the stones under it.
+ normal=ground_tilt(normal,paint_slope);
+ normal=ground_tilt(normal,grain);c=source_dig_colour(c,i.world,true);var lit=ground_finish(c,normal,i.world,mix(.6,.26,wet),shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
 @fragment fn fs_court(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let coat=paint_colour(i);let lit=decorated_ground(i,coat.rgb,front);if(coat.a<.5){discard;}return lit;}
 // Source laying angle is a genuine per-piece attribute. It has a dedicated

@@ -211,7 +211,8 @@ impl<'a, 'b> native_medical::Environment for Environment<'a, 'b> {
         }
         let lo = [a[0].min(b[0]) - padding, a[1].min(b[1]) - padding];
         let hi = [a[0].max(b[0]) + padding, a[1].max(b[1]) + padding];
-        self.stream.service_scope([lo, hi], 128, &mut self.waits.borrow_mut().target)
+        self.stream.service_scope_with_pages([lo, hi], 128, &mut self.waits.borrow_mut().target,
+            self.stream.medical_pages.borrow_mut().as_mut())
     }
     fn navigation_scope(&self, at: [f64; 2], radius: f64) -> Result<bool, NetworkError> {
         let mut waits = self.waits.borrow_mut();
@@ -392,11 +393,7 @@ impl App {
         }
         let mut ready = true;
         for r in owner.rigs() {
-            let p = [r.vehicle.car.x, r.vehicle.car.y];
-            ready &= env.scope(p, p, 16.)?
-                && env.scope(p, r.patient.point, 1.)?
-                && env.navigation_scope(p, 431.)?
-                && env.navigation_scope(r.patient.point, 101.)?;
+            ready &= r.policy_ready(&env, true)?;
         }
         for m in owner.crew() {
             ready &= env.scope(m.policy.point, m.policy.point, 36.)?;
@@ -476,6 +473,11 @@ impl App {
                     gpu.renderer
                         .medical_people_ready(member, &assets.medics[member].source, 1024)
                 });
+            // A live service on this renderer already paid for its immutable assets.
+            // Recheck the retained byte invoice on installation or recovery only.
+            if ready && self.medical.compact && self.medical.owner.is_some() {
+                return Ok(());
+            }
             if !ready
                 && !self
                     .medical

@@ -3,12 +3,12 @@ use anyhow::{Result, ensure};
 use image::{ColorType, ImageDecoder, codecs::webp::WebPDecoder};
 use std::{io::Cursor, mem::size_of};
 pub const WIDTH: u32 = 1024;
-pub const ENCODED: usize = 413190;
+pub const ENCODED: usize = 337744;
 pub const BASE_BYTES: usize = 1024 * 1024 * 4;
 pub const GPU_BYTES: u64 = 5_592_404;
 pub const SHA256: [u8; 32] = [
-    0xae, 0x76, 0xdb, 0xf4, 0x0a, 0x13, 0x18, 0x4e, 0xe7, 0xbd, 0xe2, 0xc5, 0x6c, 0x9d, 0x5c, 0x14,
-    0x22, 0xed, 0xc6, 0x3d, 0xae, 0xb9, 0xf6, 0x15, 0xf9, 0xef, 0x7c, 0x5f, 0x2f, 0xac, 0x53, 0x2d,
+    0xab, 0x6b, 0x4b, 0x18, 0x7a, 0xa9, 0x77, 0x77, 0xa5, 0x8e, 0x89, 0x11, 0x9c, 0x66, 0x4f, 0xa6,
+    0x20, 0xaa, 0xfe, 0x62, 0xfb, 0xeb, 0x43, 0x2c, 0xc3, 0xa4, 0x8a, 0xe8, 0x38, 0x97, 0x64, 0x07,
 ];
 pub struct Prepared {
     pixels: Vec<u8>,
@@ -23,17 +23,18 @@ impl Prepared {
         ensure!(
             !d.has_animation()
                 && d.dimensions() == (WIDTH, WIDTH)
-                && d.color_type() == ColorType::Rgb8,
-            "setts RGB profile"
+                && d.color_type() == ColorType::Rgba8,
+            "setts RGBA profile"
         );
-        let mut rgb = vec![0; WIDTH as usize * WIDTH as usize * 3];
-        d.read_image(&mut rgb)?;
-        let mut pixels = Vec::new();
-        pixels.try_reserve_exact(BASE_BYTES)?;
-        for row in rgb.as_chunks::<3072>().0.iter().rev() {
-            for p in row.as_chunks::<3>().0 {
-                pixels.extend_from_slice(&[p[0], p[1], p[2], 255]);
-            }
+        // Alpha encodes the stone identity and recessed joints.
+        let mut pixels = vec![0; BASE_BYTES];
+        d.read_image(&mut pixels)?;
+        let (top, bottom) = pixels.split_at_mut(BASE_BYTES / 2);
+        for (a, b) in top
+            .chunks_exact_mut(WIDTH as usize * 4)
+            .zip(bottom.rchunks_exact_mut(WIDTH as usize * 4))
+        {
+            a.swap_with_slice(b);
         }
         Ok(Self { pixels })
     }

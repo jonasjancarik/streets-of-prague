@@ -73,6 +73,9 @@ pub(super) struct Geometry {
     pub sections: Vec<Section>,
     pub stats: Stats,
     limit: Limits,
+    // Preserve each section's original per-material vertex offset even when
+    // the consumer wants only standing sections.
+    offsets: Option<[usize; 5]>,
 }
 impl Geometry {
     pub fn heap_bytes(&self) -> usize {
@@ -133,6 +136,11 @@ impl Geometry {
             "mapped fences vertex limit"
         );
         let live = self.heap_bytes();
+        if let Some(offsets) = &mut self.offsets {
+            offsets[kind as usize] += 1;
+            self.stats.vertices += 1;
+            return Ok(());
+        }
         let dest = &mut self.parts[kind as usize];
         let peak = Self::reserve(
             dest,
@@ -179,7 +187,9 @@ impl Geometry {
             ground: ((za + zb) / 2.) as f32,
             height: h as f32,
             kind: kind as u32,
-            first: self.parts[kind as usize].len().try_into()?,
+            first: self.offsets.as_ref().map_or_else(
+                || self.parts[kind as usize].len(), |offsets| offsets[kind as usize],
+            ).try_into()?,
         });
         self.stats.sections += 1;
         Ok(())
@@ -263,12 +273,14 @@ pub(super) fn build(
     rows: &[Row],
     world:&crate::bounded::World,
     limit: Limits,
+    sections_only: bool,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Geometry> {
     let mut out = Geometry {
         parts: std::array::from_fn(|_| Vec::new()),
         sections: Vec::new(),
         stats: Stats::default(),
+        offsets: sections_only.then_some([0; 5]),
         limit,
     };
     let round: [f64; 9] = std::array::from_fn(|k| {
@@ -477,4 +489,42 @@ pub(super) fn build(
         railings::build(&mut out,Kind::Railing,[x,y],[u,v],z,h,1.05,1.,0.,cancel)?;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod support_tests {
+    use super::*;
+
+    fn geometry(support: bool, bytes: usize) -> Geometry {
+        Geometry {
+            parts: std::array::from_fn(|_| Vec::new()),
+            offsets: support.then_some([0; 5]),
+            sections: Vec::new(),
+            stats: Stats::default(),
+            limit: Limits { bytes, vertices: 10, sections: 10, work: 20 },
+        }
+    }
+
+    #[test]
+    fn support_keeps_offsets_and_limits_without_allocating_draw_parts() -> Result<()> {
+        let mut full = geometry(false, 4096);
+        let mut support = geometry(true, 10 * size_of::<Section>());
+        for g in [&mut full, &mut support] {
+            for kind in KINDS.into_iter().chain(KINDS) {
+                g.section(kind, [0., 0.], [1., 1.], 2., 3., 1.)?;
+                g.emit(kind, [0.; 3], [0.; 3], [0.; 2], &|| false)?;
+            }
+            assert!(g.emit(Kind::Fence, [0.; 3], [0.; 3], [0.; 2], &|| false).is_err());
+        }
+        assert_eq!(bytemuck::cast_slice::<Section, u8>(&full.sections),
+            bytemuck::cast_slice::<Section, u8>(&support.sections));
+        assert_eq!(support.sections[5].first, 1);
+        assert!(support.parts.iter().all(|part| part.capacity() == 0));
+        assert_eq!(support.stats.work, full.stats.work);
+        let mut short = geometry(true, 10 * size_of::<Section>() - 1);
+        assert!(short.section(Kind::Fence, [0., 0.], [1., 1.], 2., 3., 1.).is_err());
+        assert!(short.emit(Kind::Fence, [0.; 3], [0.; 3], [0.; 2], &|| true).is_err());
+        assert_eq!(short.stats.vertices, 0);
+        Ok(())
+    }
 }

@@ -26,7 +26,7 @@ use sop_render::{
 };
 use sop_world::{
     AssetSource,
-    models::{near_traffic::PreparedNearTraffic, traffic::PreparedTrafficBodies},
+    models::{near_traffic::PreparedNearTraffic, traffic::{CLASSES, PreparedTrafficBodies}},
     streaming::{Cache, TemporaryCpu},
     tile_job::PreparedTile,
 };
@@ -89,7 +89,7 @@ impl Assets {
             .clone()
             .context("saved Van actual shared overview catalogue absent")?;
         ensure!(
-            near.bodies().len() == 8 && far.bodies().len() == 8,
+            near.bodies().len() == CLASSES.len() && far.bodies().len() == CLASSES.len(),
             "complete ordinary Source catalogue"
         );
         let gpu = near.bytes()
@@ -183,7 +183,7 @@ impl Assets {
         r.city_cars_ready() && r.near_city_cars_owns(&self.near)&&self.formed.iter().flatten().all(|f|f.ready(r))&&self.bus.as_ref().is_none_or(|b|b.ready(r))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu,"request":format!("{:?}",self.request),"catalogue":8,"near_geometry":self.near.bytes(),"far_shared":true,"registration_shared":true,"formed":if self.request==Request::Traffic{Some(serde_json::json!({"retained_cpu":self.formed.iter().flatten().map(|f|f.cpu_bytes()).sum::<usize>(),"families":self.formed.iter().flatten().map(|f|f.status()).collect::<Vec<_>>()}))}else{self.formed.iter().flatten().next().map(|f|f.status())},"bus":self.bus.as_ref().map(|b|b.status())})
+        serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu,"request":format!("{:?}",self.request),"catalogue":self.near.bodies().len(),"near_geometry":self.near.bytes(),"far_shared":true,"registration_shared":true,"formed":if self.request==Request::Traffic{Some(serde_json::json!({"retained_cpu":self.formed.iter().flatten().map(|f|f.cpu_bytes()).sum::<usize>(),"families":self.formed.iter().flatten().map(|f|f.status()).collect::<Vec<_>>()}))}else{self.formed.iter().flatten().next().map(|f|f.status())},"bus":self.bus.as_ref().map(|b|b.status())})
     }
 }
 

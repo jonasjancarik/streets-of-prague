@@ -57,6 +57,7 @@ fn matrix(v: &sop_core::traffic::CityVehicle, world: &impl Ground) -> [[f64; 4];
 fn drain(scene: &mut Scene) {
     {
         let _batch = scene.take_r2_prop_impacts(1).unwrap();
+        let _npc = scene.take_r2_npc_prop_impacts(1).unwrap();
     }
     scene.acknowledge_r2(1).unwrap();
 }

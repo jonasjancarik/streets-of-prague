@@ -102,8 +102,23 @@ impl Queries {
     }
     pub fn relevant(&self,b:&Backend,s:&actors::Snapshot,previous:Option<ColliderHandle>,epoch:u64,sequence:u64)->Result<bool,Error>{
         self.check(epoch,sequence)?;let bounds=s.query_aabb(b.world.integration_parameters.prediction_distance())?;
+        Ok(self.intersects(b, bounds, previous))
+    }
+    pub fn civilian(&self, b: &Backend, p: &actors::PersonQuery, previous: Option<ColliderHandle>,
+        epoch: u64, sequence: u64) -> Result<Option<actors::Snapshot>, Error>
+    {
+        self.check(epoch, sequence)?;
+        let prediction = b.world.integration_parameters.prediction_distance();
+        if let Some(bounds) = p.capsule_bounds(prediction)? {
+            return Ok(self.intersects(b, bounds, previous).then(|| p.snapshot()));
+        }
+        let snapshot = p.snapshot();
+        let bounds = snapshot.query_aabb(prediction)?;
+        Ok(self.intersects(b, bounds, previous).then_some(snapshot))
+    }
+    fn intersects(&self, b: &Backend, bounds: Aabb, previous: Option<ColliderHandle>) -> bool {
         let key=bucket(bounds.mins.x,bounds.mins.z,bounds.maxs.x,bounds.maxs.z);
-        Ok(self.any(key,previous,|q|q.bounds.intersects(&bounds)||q.collider.zip(previous).is_some_and(|(a,p)|b.world.narrow_phase.contact_pair(a,p).is_some())))
+        self.any(key,previous,|q|q.bounds.intersects(&bounds)||q.collider.zip(previous).is_some_and(|(a,p)|b.world.narrow_phase.contact_pair(a,p).is_some()))
     }
 }
 
@@ -112,6 +127,54 @@ mod tests {
     use super::*;
     use actors::{Key,Primitive,Snapshot};
     use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits}};
+    #[test]
+    fn civilian_preflight_matches_full_rigid_query_at_cell_edges_and_in_motion() {
+        let budget = GraphBudget::new(GraphLimits::default());
+        let ids = CityIds::new(&budget, 4).unwrap();
+        let lease = ids.allocate().unwrap();
+        let mut backend = Backend::new();
+        let props: Vec<_> = (-8..8).map(|i| backend.insert_prop(
+            [0.5, 1., 0.5], [f64::from(i) * 16., 1., 0.], [0., 0., 0., 1.], 8.,
+        )).collect();
+        let mut queries = Queries::new(super::super::BASE_PROP_CAPACITY).unwrap();
+        queries.begin(&backend, std::iter::empty(), props.iter().copied(), 1, 1).unwrap();
+        let prediction = backend.world.integration_parameters.prediction_distance();
+        let capsule = Primitive::Capsule { radius: 0.3, half_segment: 0.5, offset: 0.8 };
+        let fallen = Primitive::Box { half: [0.8, 0.3, 0.25], offset: [0.2, 0.3, 0.] };
+        let mut person = actors::PersonQuery {
+            id: lease.id(), primitive: capsule, position: [0.; 3], heading: 0., velocity: [0.; 3],
+        };
+        for primitive in [capsule, fallen] {
+            person.primitive = primitive;
+            for i in -160..=160 {
+                person.position = [f64::from(i) / 8., 0.012, -0.5];
+                person.heading = f64::from(i) * 0.37;
+                person.velocity = [8., 0., -3.4];
+                let full = person.snapshot();
+                let fast = person.capsule_bounds(prediction).unwrap();
+                assert_eq!(fast.is_some(), primitive == capsule);
+                if let Some(bounds) = fast {
+                    let original = full.query_aabb(prediction).unwrap();
+                    assert_eq!(bounds.mins, original.mins);
+                    assert_eq!(bounds.maxs, original.maxs);
+                }
+                let selected = queries.civilian(&backend, &person, None, 1, 1).unwrap();
+                assert_eq!(selected.is_some(), queries.relevant(&backend, &full, None, 1, 1).unwrap());
+                if let Some(snapshot) = selected {
+                    assert_eq!(snapshot.key, full.key);
+                    assert_eq!(snapshot.matrix, full.matrix);
+                    assert_eq!(snapshot.velocity, full.velocity);
+                }
+            }
+        }
+        person.primitive = capsule;
+        assert!(matches!(queries.civilian(&backend, &person, None, 1, 2), Err(Error::ForeignSource)));
+        person.heading = f64::NAN;
+        assert!(matches!(queries.civilian(&backend, &person, None, 1, 1), Err(Error::Invalid)));
+        person.heading = 0.;
+        person.primitive = Primitive::Capsule { radius: 0.3, half_segment: 4., offset: 0.8 };
+        assert!(matches!(queries.civilian(&backend, &person, None, 1, 1), Err(Error::Invalid)));
+    }
     #[test]
     fn frozen_car_chains_keep_generation_aliases_and_clear_on_next_step() {
         let budget=GraphBudget::new(GraphLimits::default());

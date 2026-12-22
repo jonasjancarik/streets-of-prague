@@ -35,8 +35,11 @@ struct Cone {
 }
 impl Cone {
     fn distance(&self, frame: &[[f32; 4]; 4]) -> Option<f64> {
-        let x = f64::from(frame[3][0]) - self.eye[0];
-        let z = f64::from(frame[3][2]) - self.eye[1];
+        self.distance_xz(frame[3][0], frame[3][2])
+    }
+    fn distance_xz(&self, x: f32, z: f32) -> Option<f64> {
+        let x = f64::from(x) - self.eye[0];
+        let z = f64::from(z) - self.eye[1];
         let d = x * x + z * z;
         let [fx, fz] = self.forward;
         let ahead = x * fx + z * fz;
@@ -72,6 +75,10 @@ impl Default for Selection {
     }
 }
 impl Selection {
+    /// Same f32 coordinates as the root matrix the offer would consume.
+    pub fn may_offer(&self, [east, north, _]: [f64; 3]) -> bool {
+        self.cone.is_some_and(|c| c.distance_xz(east as f32, -north as f32).is_some())
+    }
     pub const BYTES: usize = MAX * size_of::<Offer>();
     pub fn retained_bytes(&self) -> usize {
         self.rows.capacity() * size_of::<Offer>()
@@ -143,6 +150,13 @@ impl Selection {
         });
         true
     }
+    /// Replace the root immediately after an accepted offer. The distance,
+    /// cone, budget and next pass's nearest list use the current fixed pose.
+    pub fn set_last_frame(&mut self, frame: [[f32; 4]; 4]) {
+        if let Some(row) = self.rows.last_mut() && frame.iter().flatten().all(|v| v.is_finite()) {
+            row.frame = frame;
+        }
+    }
     pub fn finish(&mut self, camera: Camera, dt: f64, street: bool, budget: u8, reach: f64) {
         if !self.enabled || !street || budget < 12 {
             self.cone = None;
@@ -178,6 +192,23 @@ impl Selection {
     pub fn visible(&self) -> usize {
         self.rows.len()
     }
+}
+#[test]
+fn display_motion_preserves_accepted_middle_distance_and_order() {
+    let mut selection = Selection::default();
+    selection.bind(true, 1.);
+    selection.finish(Camera {
+        eye: [0., 1., 0.], target: [5., 1., 0.], up: [0., 1., 0.],
+        fov: 60., near: 0.1,
+    }, 0., true, 24, 36.);
+    let frame = |x| glam::Mat4::from_translation(glam::vec3(x, 0., 0.)).to_cols_array_2d();
+    assert!(selection.offer(frame(4.), 0, 7, AnimationState::default(), None));
+    let accepted = selection.nearest;
+    selection.set_last_frame(frame(3.75));
+    assert_eq!(selection.nearest, accepted);
+    assert_eq!(selection.offers, 1);
+    assert_eq!(selection.rows[0].person, 7);
+    assert_eq!(selection.rows[0].frame, frame(3.75));
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

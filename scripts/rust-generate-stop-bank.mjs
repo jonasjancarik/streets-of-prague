@@ -17,9 +17,11 @@ const input=JSON.parse(inputBytes);assert(input.version===2&&input.map==='praha_
 const tram=input.mode==='tram';
 if(tram){
  assert(process.argv[3],'provide a fresh tram bank output directory');
- assert.equal(hash(inputBytes),'aa00dd45bdd66dc0a4059eb8d22d173ac3c202b58edbd39fa06945ca93049ad4');
+ if(input.catalog_sha256==='a7c1c569654baad9d119376e04a91651e0a08d99347a21369aba08b9d0ce5dbd') assert.equal(hash(inputBytes),'e278299145de0c6e197deaf02194492741cf5bc871a10891c19025c094d76f73');
+ else assert.equal(hash(inputBytes),'aa00dd45bdd66dc0a4059eb8d22d173ac3c202b58edbd39fa06945ca93049ad4');
 }else assert(input.mode===undefined || input.mode==='bus');
-const profiles=tram?new Map([['7a03cd482a0f20f4373db204cb29714cb092d74a4d1f1d34fab548b4e87227f4',620]]):new Map([
+const profiles=tram?new Map([['a7c1c569654baad9d119376e04a91651e0a08d99347a21369aba08b9d0ce5dbd',620],['7a03cd482a0f20f4373db204cb29714cb092d74a4d1f1d34fab548b4e87227f4',620]]):new Map([
+ ['7f464d4e4e5759b05939b164c61cbe36de03661f4d64032a21629e5924e6392d',3127],
  ['9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9',3102],
  ['bbe39c8eb813340cff831931e6bec3de3b76f88f9f1d6408133640680f9ea8c4',3099],
 ]);

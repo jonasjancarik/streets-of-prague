@@ -2,7 +2,7 @@
 //! new simulation timer. Source posts use the same qualified placement.
 use crate::{
     App,
-    native_street_lamps::{self, Actor, Environment},
+    native_street_lamps::{Actor, Environment},
     navigation::Navigation,
 };
 use anyhow::{Context, Result};
@@ -80,46 +80,8 @@ impl Environment for Env<'_> {
             .context("lamp real neighbour/bridge pending")?
             .lamp_deck(p[0], p[1])
     }
-    fn facing(&self, p: [f64; 2], work: &mut u64) -> Result<Option<f64>> {
-        let Some(nav) = self.navigation else {
-            return Ok(None);
-        };
-        let mut best = 30.;
-        let mut angle = None;
-        // Exact Source strict segment distance, insertion order and tunnel skip.
-        // Scanning the bounded immutable graph only on gather is equivalent to
-        // its50m expanded-segment cell lookup; irrelevant cells cannot win.
-        for edge in nav.drive.edges() {
-            let raw = edge.raw();
-            if raw.tunnel {
-                continue;
-            }
-            for line in raw.pts.windows(2) {
-                native_street_lamps::charge(work)?;
-                let a = line[0];
-                let b = line[1];
-                if p[0] < a[0].min(b[0]) - 30.
-                    || p[0] > a[0].max(b[0]) + 30.
-                    || p[1] < a[1].min(b[1]) - 30.
-                    || p[1] > a[1].max(b[1]) + 30.
-                {
-                    continue;
-                }
-                let ex = b[0] - a[0];
-                let ey = b[1] - a[1];
-                let d = ex * ex + ey * ey;
-                let t = (((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / if d == 0. { 1. } else { d })
-                    .clamp(0., 1.);
-                let dx = a[0] + ex * t - p[0];
-                let dy = a[1] + ey * t - p[1];
-                let distance = dx.hypot(dy);
-                if distance < best {
-                    best = distance;
-                    angle = Some(dy.atan2(dx));
-                }
-            }
-        }
-        Ok(angle)
+    fn facing_roads(&self) -> Option<&sop_core::network::DriveGraph> {
+        self.navigation.map(|nav| &nav.drive)
     }
 }
 impl App {
@@ -140,7 +102,15 @@ impl App {
         // Every authenticated Source continuation keeps the preceding complete
         // kit. Its Scene contacts are sealed: replacing the physical post
         // cohort here would create a readiness hold inside that same tail.
-        if self.light_picture_held()? { return Ok(()); }
+        if self.light_picture_held()? {
+            // The renderer still owns the preceding complete base and tails.
+            // Reuse only an accepted picture from this scene. Quality changes
+            // and device replacement invalidate input at their publication sites.
+            if self.street_lamps.peer_view(self.scene_epoch, None).view.is_none() {
+                self.street_lamps.input = None;
+            }
+            return Ok(());
+        }
         self.street_lamps.input = None;
         #[cfg(feature="rapier-physics")] if !held_start_preview {self.physics.hold_lamp_posts(self.options.stream&&self.options.source_atmosphere&&self.physics.lamp_posts_requested());}
         if !self.options.stream || !self.options.source_atmosphere {
@@ -340,6 +310,7 @@ fn light_body(
     transform: sop_core::presentation::Transform,
     mount: Option<sop_world::models::headlights::Mount>,
     fitted: bool,
+    picture: Option<sop_core::presentation::Transform>,
 ) -> Result<()> {
     use sop_core::play::Ground;
     let Some(w) = env.world([car.x, car.y]) else {
@@ -372,9 +343,10 @@ fn light_body(
         state.pending();
         return Ok(());
     }
-    state.push(crate::native_vehicle_lights::Body::from_car(
+    let body = crate::native_vehicle_lights::Body::from_car(
         key, car, mode, ground, below, transform, mount, fitted,
-    )?)?;
+    )?;
+    state.push(picture.map_or(body, |pose| body.at_picture(pose)))?;
     Ok(())
 }
 impl App {
@@ -391,11 +363,20 @@ impl App {
         #[cfg(feature="rapier-physics")]
         let held=held||self.r2_prefix.is_some_and(|p|p.epoch==self.scene_epoch);
         if held {self.refresh_held_spray_picture()?;return self.refresh_light_fx_picture();}
+        let light_base = crate::native_cpu_phase("light_base");
         self.upload_street_lamp_base()?;
         self.begin_light_fx_picture()?;
+        drop(light_base);
+        let light_gather = crate::native_cpu_phase("light_gather");
         self.update_vehicle_lights()?;
+        drop(light_gather);
+        let light_spray = crate::native_cpu_phase("light_spray");
         self.refresh_spray_picture()?;
+        drop(light_spray);
+        let light_shadow = crate::native_cpu_phase("light_shadow");
         self.update_lamp_shadows()?;
+        drop(light_shadow);
+        let _light_fx = crate::native_cpu_phase("light_fx");
         self.accept_light_fx_picture()
     }
     /// Late current-picture composition. View spring/static gather still runs
@@ -407,6 +388,7 @@ impl App {
         }
         // Source lightOpt.streetView follows the lens even with Custom models from above.
         let street = self.render_detail();
+        let player_picture = self.player_picture_pose();
         let peers=self.street_lamps.peer_view(self.scene_epoch,self.source_cutaway_picture().cut_option());
         let Some(source) = self.street_lamp_source.as_ref() else {
             return Ok(());
@@ -500,6 +482,7 @@ impl App {
                                 b.frame.actors[1].transform,
                                 Some(mount),
                                 true,
+                                player_picture.filter(|_| self.player_vehicle.city_id().is_none()),
                             )?;
                         } else {
                             lights.pending()
@@ -530,6 +513,7 @@ impl App {
                             cycle.frame,
                             None,
                             false,
+                            None,
                         )?;
                     } else {
                         lights.pending()
@@ -544,7 +528,7 @@ impl App {
                     if let (Some(pose), Some((fitted, mount))) = (transform, city_picture(id, c, class)?) {
                         light_body(&env, lights, Key::City(id), c, &self.game.car_support,
                             if self.game.driving { Mode::Driven } else { Mode::Loose },
-                            pose, mount.or_else(|| models.headlamp_body(c.body_key())), fitted)?;
+                            pose, mount.or_else(|| models.headlamp_body(c.body_key())), fitted, player_picture)?;
                     } else {
                         lights.pending()
                     }
@@ -583,6 +567,7 @@ impl App {
                         p.transform,
                         overridden.or_else(|| models.headlamp_body(c.body_key())),
                         fitted,
+                        self.traffic_picture_motion.picture(p, traffic),
                     )?;
                 } else {
                     lights.pending()
@@ -614,6 +599,7 @@ impl App {
                     p.transform,
                     None,
                     false,
+                    self.cycle_visuals.as_ref().and_then(|view| view.cycle_picture(p.id)),
                 )?;
             }
         }
@@ -638,6 +624,7 @@ impl App {
                     chase.transform,
                     mount.or_else(||models.headlamp_body(c.body_key())),
                     fitted,
+                    None,
                 )?;
             }
         }
@@ -652,7 +639,7 @@ impl App {
                 }
                 light_body(&env, lights, Key::City(v.id()), c, &v.support,
                     if rig.driven() { Mode::Driven } else { Mode::Loose },
-                    rig.transform, Some(medical.assets().body.headlamp()), false)?;
+                    rig.transform, Some(medical.assets().body.headlamp()), false, None)?;
             }
         }
         if let Some(fire)=self.fire.owner.as_ref(){
@@ -660,7 +647,7 @@ impl App {
                 if !near(c)||!peers.vehicle(v){continue;}
                 if !gpu.renderer.fire_engine_light_picture(v.id())?{lights.pending();continue;}
                 light_body(&env,lights,Key::City(v.id()),c,&v.support,
-                    if rig.driven(){Mode::Driven}else{Mode::Loose},rig.transform,Some(fire.assets().body.headlamp()),false)?;
+                    if rig.driven(){Mode::Driven}else{Mode::Loose},rig.transform,Some(fire.assets().body.headlamp()),false,None)?;
             }
         }
         let on = self
@@ -669,7 +656,7 @@ impl App {
             .dark;
         // End the physical-body borrows, then append dormant Source rows in
         // the SAME accepted shade traversal before any lamp-grid publication.
-        self.gather_car_shades()?;
+        {let _shades = crate::native_cpu_phase("light_shades"); self.gather_car_shades()?;}
         let source=self.street_lamp_source.as_ref().context("accepted lamp model owner")?;
         let lights=&mut self.street_lamps.vehicles;
         let env = Env {
@@ -712,7 +699,7 @@ impl App {
         }
         self.gpu.as_mut().context("accepted lamp device")?.renderer
             .append_vehicle_lights(&source.models, &lights.pools, &lights.glows)?;
-        self.update_tram_lights()
+        {let _tram = crate::native_cpu_phase("light_tram"); self.update_tram_lights()}
     }
 }
 
@@ -799,6 +786,7 @@ impl App {
 #[cfg(test)]
 mod reset_view_tests {
     use super::*;
+    use crate::native_street_lamps;
     use sop_world::{AssetSource,MapIndex,streaming::TileId,tile_job::TileBytes,tile_sources::TileSources};
     use std::{path::PathBuf,sync::Arc,future::Future,task::{Context as TaskContext,Poll,Waker}};
     struct Files(PathBuf);

@@ -65,6 +65,37 @@ fn interior(
     between(p) && between(q) && key(end) != key(a) && key(end) != key(b)
 }
 
+fn packed_open_edges(g: &g::Geometry, open: &mut Vec<u32>, available: usize) -> bool {
+    const BITS: usize = 21;
+    const COUNT: usize = 1 << BITS;
+    let n = g.indices.len();
+    // open is already paid. Drop keys before any other scratch is needed.
+    if n < 128
+        || n > COUNT
+        || g.positions.len() > COUNT
+        || n * size_of::<u64>() + size_of::<Vec<u64>>() > available
+    {
+        return false;
+    }
+    let mut keys = Vec::<u64>::new();
+    if keys.try_reserve_exact(n).is_err() || keys.capacity() != n {
+        return false;
+    }
+    for e in 0..n as u32 {
+        let [a, b] = edge(g, e);
+        let pair = ((a.min(b) as u64) << BITS) | a.max(b) as u64;
+        keys.push((pair << BITS) | u64::from(e));
+    }
+    keys.sort_unstable();
+    for (i, &v) in keys.iter().enumerate() {
+        let pair = v >> BITS;
+        if (i == 0 || keys[i - 1] >> BITS != pair) && (i + 1 == n || keys[i + 1] >> BITS != pair) {
+            open.push((v & (COUNT as u64 - 1)) as u32);
+        }
+    }
+    true
+}
+
 pub(super) fn emit(
     g: &g::Geometry,
     sides: Option<&[u8]>,
@@ -83,21 +114,28 @@ pub(super) fn emit(
     budget.spend(sort_cost(n))?;
     let mut open = Vec::new();
     budget.reserve(&mut open, n)?;
-    open.extend(0..u32::try_from(n)?);
-    let key = |e: u32| {
-        let [a, b] = edge(g, e);
-        [a.min(b), a.max(b)]
-    };
-    open.sort_unstable_by_key(|&e| key(e));
-    let mut len = 0;
-    for i in 0..n {
-        let k = key(open[i]);
-        if (i == 0 || key(open[i - 1]) != k) && (i + 1 == n || key(open[i + 1]) != k) {
-            open[len] = open[i];
-            len += 1;
+    // Each undirected edge is identified by its two endpoint indices.
+    // Sort compact keys when both the key and temporary array fit. Equal
+    // endpoints are discarded as a group. Open edges are always restored
+    // to input order below, independent of ties in either sorting path.
+    if !packed_open_edges(g, &mut open, budget.bytes) {
+        open.extend(0..u32::try_from(n)?);
+        let key = |e: u32| {
+            let [a, b] = edge(g, e);
+            [a.min(b), a.max(b)]
+        };
+        open.sort_unstable_by_key(|&e| key(e));
+        let mut len = 0;
+        for i in 0..n {
+            let k = key(open[i]);
+            if (i == 0 || key(open[i - 1]) != k) && (i + 1 == n || key(open[i + 1]) != k) {
+                open[len] = open[i];
+                len += 1;
+            }
         }
+        open.truncate(len);
     }
-    open.truncate(len);
+    let len = open.len();
     budget.spend(sort_cost(len) + sort_cost(2 * len))?;
     open.sort_unstable();
     let mut ends = Vec::new();
@@ -123,8 +161,17 @@ pub(super) fn emit(
             let lo = ends.partition_point(|&v| x(v) < a[0].min(b[0]) - 1e-8);
             let hi = ends.partition_point(|&v| x(v) <= a[0].max(b[0]) + 1e-8);
             budget.spend(2 * (1 + ends.len().max(1).ilog2() as usize) + hi - lo)?;
+            // The projected point must be inside ab and within 1e-8 m
+            // of the line. Leave extra room for world-coordinate roundoff.
+            // Charge the complete x interval above, even for distant ends.
+            let z_min = a[2].min(b[2]) - 1e-6;
+            let z_max = a[2].max(b[2]) + 1e-6;
             for &v in &ends[lo..hi] {
                 let p = vertex(v);
+                let z = g.positions[p][2];
+                if z < z_min || z > z_max {
+                    continue;
+                }
                 if interior(g, sides, ab, edge(g, v / 2), p) {
                     if cut.len() == cut.capacity() {
                         budget.reserve(cut, cut.len().max(2) * 2)?;
@@ -268,6 +315,41 @@ mod tests {
     }
 
     #[test]
+    fn packed_keys_match_scalar_boundary_with_duplicate_and_reversed_edges() {
+        let mut positions = Vec::new();
+        let mut indices = Vec::new();
+        for i in 0..64 {
+            let at = positions.len();
+            let x = i as f64;
+            positions.extend([[x, 0., 0.], [x, 0., 1.], [x + 1., 0., 0.]]);
+            indices.extend([at, at + 1, at + 2]);
+            if i % 2 == 0 {
+                indices.extend([at + 2, at + 1, at]);
+            }
+            if i % 3 == 0 {
+                indices.extend([at, at + 1, at + 2]);
+            }
+        }
+        let g = mesh(positions, indices);
+        let mut open = Vec::with_capacity(g.indices.len());
+        let bytes = g.indices.len() * size_of::<u64>() + size_of::<Vec<u64>>();
+        assert!(!packed_open_edges(&g, &mut open, bytes - 1));
+        assert!(open.is_empty());
+        assert!(packed_open_edges(&g, &mut open, bytes));
+        open.sort_unstable();
+        let key = |e| {
+            let [a, b] = edge(&g, e);
+            (a.min(b), a.max(b))
+        };
+        let all = 0..g.indices.len() as u32;
+        let expected = all.clone().filter(|&e| {
+            all.clone().filter(|&other| key(e) == key(other)).count() == 1
+        }).collect::<Vec<_>>();
+        assert!(!expected.is_empty());
+        assert_eq!(open, expected);
+    }
+
+    #[test]
     fn production_sett_clipping_and_street_material_boundary() -> Result<()> {
         let a = [-4131.069898501615, 13.162088780299712, -2377.84746498032];
         let b = [-4128.83, 13.286685025893462, -2383.85];
@@ -295,6 +377,37 @@ mod tests {
         assert!(out[0].0 && out[1].0 && !out[2].0);
         for (_, t) in out {
             assert!(t.contains(&[c[0], -c[2], c[1]]));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn horizontal_seam_keeps_sub_tolerance_offsets_with_distant_endpoints() -> Result<()> {
+        let g = mesh(
+            vec![
+                [0., 0., 0.],
+                [6., 0., 0.],
+                [0., 0., 6.],
+                [2., 0., -5e-9],
+                [4., 0., -5e-9],
+                [3., 0., -1.],
+                [1., 0., -100.],
+                [5., 0., -100.],
+                [3., 0., -101.],
+            ],
+            vec![0, 1, 2, 4, 3, 5, 7, 6, 8],
+        );
+        let mut first = Vec::new();
+        emit(&g, None, 4096, 4096, None, |i, t, _| {
+            if i == 0 {
+                first.push(t);
+            }
+            Ok(())
+        })?;
+        assert_eq!(first.len(), 3);
+        assert!(first.iter().flatten().all(|&id| id <= 4));
+        for id in [3, 4] {
+            assert!(first.iter().flatten().any(|&v| v == id));
         }
         Ok(())
     }

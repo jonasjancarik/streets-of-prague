@@ -8,6 +8,8 @@ use sop_world::{
 use std::sync::Arc;
 mod overlay;
 mod projection;
+#[cfg(not(target_arch = "wasm32"))]
+mod ground;
 pub use overlay::Upload;
 
 // Source tram finishes and certified projection seams emit double-sided
@@ -147,7 +149,7 @@ pub fn shader(pavement: bool) -> Result<String> {
     ground_flag(s)
 }
 fn ground_flag(mut source:String)->Result<String>{let at=source.find("struct Output").context("tram actual World output")?;let end=at+source[at..].find("};").context("tram output end")?;source.insert_str(end,"@location(7) @interpolate(flat) source_ground:u32,");Ok(source)}
-pub fn charles_setts_shader()->Result<String>{let s=crate::native_setts::shader()?.replace(crate::ground_relief::CUES,crate::ground_relief::PLAIN_CUES);let body=include_str!("../../../shaders/static_tram.wgsl").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");let prefix=&body[..body.find("fn tram_profile").context("Charles existing deck vertex seam")?];ground_flag(format!("{s}\n{prefix}\n@fragment fn fs_charles_setts(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{var o=i;o.color=tram_linear(vec3(128.,123.,112.)/255.);o.lay=atan2(-.259,.966);let c=setts_surface(o,tram_normal(i.world,front),false);tram_keep(i.world);return c;}}"))}
+pub fn charles_setts_shader()->Result<String>{let s=crate::native_setts::shader()?.replace(crate::ground_relief::CUES,crate::ground_relief::PLAIN_CUES);let body=include_str!("../../../shaders/static_tram.wgsl").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");let prefix=&body[..body.find("fn tram_profile").context("Charles existing deck vertex seam")?];ground_flag(format!("{s}\n{prefix}\n@fragment fn fs_charles_setts(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{var o=i;o.color=tram_linear(vec3(128.,123.,112.)/255.);o.lay=atan2(.966,.259)+3.14159265;let c=setts_surface(o,tram_normal(i.world,front),false);tram_keep(i.world);return c;}}"))}
 #[derive(Clone,Copy)]
 pub(crate) struct View<'a>{pub main:crate::source_scene::MainView<'a>,pub street:bool,pub stone:Option<&'a crate::charles_stone::Ready>,pub atmosphere:&'a crate::shared_atmosphere::ReadyAtmosphere}
 pub(crate) struct Ready {
@@ -161,7 +163,7 @@ pub(crate) struct Ready {
     has_setts: bool,
     pavement: wgpu::BindGroup,
     pub(crate) layout: wgpu::BindGroupLayout,
-    cut: wgpu::Buffer,
+    cut: crate::frame_uniform::FrameUniform<32>,
     ground: Mask,
 }
 pub(crate) struct Mask {
@@ -175,6 +177,8 @@ pub(crate) struct GpuPart {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_format: wgpu::IndexFormat,
+    // Nonzero only for continuations of a packed ground railway run.
+    first_index: u32,
     hold: Option<wgpu::Buffer>,
     top_only: bool,
     count: u32,
@@ -185,10 +189,23 @@ pub(crate) struct GpuPart {
 }
 impl GpuPart {
     pub(crate) fn bytes(&self) -> u64 {
+        // The entire run belongs to this page. Charge both buffers once,
+        // including the original per-part index padding at the end.
+        if self.first_index != 0 {
+            return 0;
+        }
         self.vertices.size() + self.indices.size() + self.hold.as_ref().map_or(0, |h| h.size())
     }
-    fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
-        bounds_visible(self.bounds,matrix)
+    fn shown(&self, view: View<'_>, stats: &mut crate::diagnostics::DrawStats) -> bool {
+        if !bounds_visible(self.bounds, *view.main.matrix) {
+            return false;
+        }
+        // Held paint grows with depth in vs_deck_paint, past the raw bounds.
+        if self.kind != Kind::Paint && view.main.hidden(self.bounds) {
+            stats.omitted_street_part(u64::from(self.count) / 3);
+            return false;
+        }
+        true
     }
 }
 fn bounds_visible(bounds: [[f32;3];2], matrix: [[f32;4];4]) -> bool {
@@ -225,38 +242,59 @@ impl Ready {
         r.device_loss.check_owner(&r.lighting_owner)?;
         Ok(())
     }
-    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input) {
-        q.write_buffer(&self.cut, 0, bytemuck::cast_slice(&[input.cut, input.held]));
+    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input, stats: &mut crate::diagnostics::DrawStats) {
+        self.cut.upload(q, bytemuck::cast_slice(&[input.cut, input.held]), stats);
     }
     fn draw_part<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
-        part: &'a GpuPart,
+        parts: &mut &'a [GpuPart],
         mask: &'a Mask,
+        bound: &mut Option<(usize, bool, &'a Mask)>,
         view:View<'a>,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
-        if !part.visible(*view.main.matrix) {
+        let Some((part, tail)) = parts.split_first() else { return };
+        *parts = tail;
+        if !part.shown(view, stats) {
             return;
         }
-        // Held paint grows with depth in vs_deck_paint, past the raw bounds.
-        if part.kind!=Kind::Paint && view.main.hidden(part.bounds) {
-            stats.omitted_street_part(u64::from(part.count)/3);
-            return;
+        // Each shared index buffer contains just one ordered ground material.
+        // Test the original bounds individually. A hidden interval must split
+        // the draw even when the next visible rail uses the same streams.
+        let mut end = part.first_index + part.count;
+        while let Some((next, tail)) = parts.split_first()
+            && next.first_index != 0 && next.first_index == end
+            && next.indices == part.indices
+        {
+            *parts = tail;
+            if !next.shown(view, stats) {
+                break;
+            }
+            end += next.count;
         }
-        let shared=if part.kind==Kind::DeckMosaic{view.atmosphere.tram_bind.as_ref().unwrap_or(&view.atmosphere.bind)}else{&view.atmosphere.bind};
-        if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,shared,&[]);}
-        p.set_pipeline(&self.pipeline[slot(part.kind, part.top_only)]);
-        p.set_bind_group(
-            1,
-            if part.kind == Kind::DeckMosaic {
-                &self.pavement
-            } else {
-                &self.asphalt
-            },
-            &[],
-        );
-        p.set_bind_group(2, &mask.bind, &[]);
+        // Adjacent parts often use the same textures and ground mask. Projected
+        // overlays invalidate this state. The stone pass restores it in place.
+        let mosaic = part.kind == Kind::DeckMosaic;
+        let pipeline = slot(part.kind, part.top_only);
+        let shared = if mosaic {
+            view.atmosphere.tram_bind.as_ref().unwrap_or(&view.atmosphere.bind)
+        } else {
+            &view.atmosphere.bind
+        };
+        if bound.is_none_or(|(previous, _, _)| previous != pipeline) {
+            p.set_pipeline(&self.pipeline[pipeline]);
+        }
+        if bound.is_none_or(|(_, previous, _)| previous != mosaic) {
+            if view.atmosphere.tram_bind.is_some() {
+                p.set_bind_group(3, shared, &[]);
+            }
+            p.set_bind_group(1, if mosaic { &self.pavement } else { &self.asphalt }, &[]);
+        }
+        if bound.is_none_or(|(_, _, previous)| !std::ptr::eq(previous, mask)) {
+            p.set_bind_group(2, &mask.bind, &[]);
+        }
+        *bound = Some((pipeline, mosaic, mask));
         p.set_vertex_buffer(0, part.vertices.slice(..));
         if let Some(hold) = &part.hold {
             p.set_vertex_buffer(1, hold.slice(..));
@@ -265,16 +303,16 @@ impl Ready {
         let first=instance(part.kind,part.level)+if part.kind==Kind::Paint && !self.has_setts {2}else{0};
         let selected=if view.street&&view.stone.is_some(){part.charles_setts}else{0};
         if selected>0{if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,&view.atmosphere.bind,&[]);}view.stone.unwrap().bind_setts(p,part.top_only);p.draw_indexed(0..selected,0,first..first+1);stats.charles_setts_draws+=1;stats.charles_setts_triangles+=u64::from(selected/3);p.set_pipeline(&self.pipeline[slot(part.kind,part.top_only)]);p.set_bind_group(1,if part.kind==Kind::DeckMosaic{&self.pavement}else{&self.asphalt},&[]);if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,shared,&[]);}}
-        if selected<part.count{p.draw_indexed(selected..part.count, 0, first..first+1);}
+        if selected<part.count{p.draw_indexed(part.first_index+selected..end, 0, first..first+1);}
         stats.static_tram_draws += 1+u64::from(selected>0&&selected<part.count);
         stats.static_tram_paint_draws += u64::from(part.kind == Kind::Paint);
         stats.static_tram_double_draws += u64::from(!part.top_only);
         stats.static_tram_top_only_draws += u64::from(part.top_only);
         stats.static_tram_rail_draws += u64::from(matches!(part.kind,Kind::Rail|Kind::SurveyRail));
         stats.surface_standard_draws += u64::from(matches!(part.kind, Kind::Rail | Kind::SurveyRail | Kind::DeckKerb));
-        stats.static_tram_indices += u64::from(part.count);
+        stats.static_tram_indices += u64::from(end - part.first_index);
         stats.static_tram_deck_draws += u64::from(part.level != 0);
-        stats.triangles += u64::from(part.count) / 3;
+        stats.triangles += u64::from(end - part.first_index) / 3;
     }
 
     pub(crate) fn draw<'a>(
@@ -284,6 +322,7 @@ impl Ready {
         view:View<'a>,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
+        let mut bound = None;
         // Each tile owns its cold-sorted Source layers and actual tile masks.
         for (ticket, page) in pages.iter().filter(|(_, p)| p.renderable() && p.tram_source) {
             // Source trambed, street rails, then the actual declared deck layers.
@@ -296,19 +335,22 @@ impl Ready {
                         p.set_bind_group(1,&self.asphalt,&[]);
                         if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,&view.atmosphere.bind,&[]);}
                         projected.draw(&self.projection,p,kind,stats);
+                        bound = None;
                     }
-                    for part in &o.parts {
-                        self.draw_part(p, part, &self.ground, view, stats);
+                    let mut parts = o.parts.as_slice();
+                    while !parts.is_empty() {
+                        self.draw_part(p, &mut parts, &self.ground, &mut bound, view, stats);
                     }
                 }
             }
-            for part in &page.trams {
+            let mut parts = page.trams.as_slice();
+            while let Some(part) = parts.first() {
                 let mask = if part.level==0{&self.ground}else{page
                     .tram_masks
                     .iter()
                     .find(|m| m.level == part.level)
                     .expect("sealed actual tram deck mask")};
-                self.draw_part(p, part, mask, view, stats);
+                self.draw_part(p, &mut parts, mask, &mut bound, view, stats);
             }
         }
         // The next family expects the full ordinary G3; never leak this private
@@ -610,7 +652,7 @@ impl crate::Renderer {
             has_setts: asphalt.paint_setts.is_some(),
             pavement: pavement.bind.clone(),
             layout,
-            cut,
+            cut: cut.into(),
             ground,
         });
         Ok(())
@@ -626,24 +668,7 @@ impl crate::Renderer {
                 .context("tram requested picture kit absent")?
                 .check(self)?;
         }
-        let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
-            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-            primary_heads: [0;4], chunks: Vec::new(),
-            stone:Vec::new(), close:None,
-            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-            land: Vec::new(),
-            land_expected: None,
-            land_source: false,
-            fences: Vec::new(),
-            fence_expected: None,
-            fence_source: false,
-            fence_identity: None,
-            trams: Vec::new(),
-            tram_masks: Vec::new(),
-            tram_expected: None,
-            tram_source: false,
-            tram_identity: None,
-        });
+        let page = self.pages.entry(ticket).or_default();
         ensure!(!page.ready, "tram expectation on committed page");
         let n = bank.map_or(0, Prepared::upload_parts);
         let identity = bank.map(Prepared::identity);
@@ -678,13 +703,13 @@ impl crate::Renderer {
         );
         Ok(())
     }
-    pub fn upload_static_tram_part(
-        &mut self,
+    fn check_tram_upload(
+        &self,
         ticket: Ticket,
         bank: &Prepared,
         world: &Arc<sop_world::bounded::World>,
         at: usize,
-    ) -> Result<()> {
+    ) -> Result<&Ready> {
         let ready = self
             .static_tram
             .as_ref()
@@ -704,6 +729,18 @@ impl crate::Renderer {
                 && bank.tile == ticket.tile,
             "tram upload order/source"
         );
+        Ok(ready)
+    }
+
+    pub fn upload_static_tram_part(
+        &mut self,
+        ticket: Ticket,
+        bank: &Prepared,
+        world: &Arc<sop_world::bounded::World>,
+        at: usize,
+    ) -> Result<()> {
+        let ready = self.check_tram_upload(ticket, bank, world, at)?;
+        let page = &self.pages[&ticket];
         let part = bank.upload_part(at)?;
         ensure!(if part.kind.railway() {part.top_only && part.level!=0} else {SIDES.contains(&part.top_only)}, "invalid Source deck sidedness or level");
         ensure!(part.charles_setts<=part.indices.len()&&part.charles_setts.is_multiple_of(3)&&(part.charles_setts==0||part.kind==Kind::DeckAsphalt),"Charles genuine deck index prefix");
@@ -778,6 +815,7 @@ impl crate::Renderer {
             vertices,
             indices,
             index_format: wgpu::IndexFormat::Uint16,
+            first_index: 0,
             count: u32::try_from(part.indices.len())?,
             charles_setts:u32::try_from(part.charles_setts)?,
             bounds: part.bounds,

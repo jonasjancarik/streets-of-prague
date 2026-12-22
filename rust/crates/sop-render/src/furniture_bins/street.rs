@@ -184,11 +184,12 @@ fn seed(m: &[f32; 16], scale: f64) -> u32 {
     round(m[12]).wrapping_mul(73856093) ^ round(-m[14]).wrapping_mul(19349663)
 }
 impl Frame {
-    pub(super) fn prepare_street(&mut self, clip: glam::Mat4, status: &mut Status) -> Result<()> {
+    pub(super) fn prepare_street(&mut self, clip: glam::Mat4, status: &mut Status, accepted: bool) -> Result<()> {
         for (slot, [kind, ..]) in RANGES.into_iter().enumerate() {
             if matches!(kind, 20 | 21 | 24 | 25) { continue; } // props.rs
             let bounds = BOUNDS[kind as usize - 20].map(|p| p.map(|v| v as f32));
             for pin in &self.next_pins {
+                if !pin.has(kind) { continue; }
                 let items = pin
                     .receipt
                     .mapped()
@@ -196,7 +197,7 @@ impl Frame {
                     .filter(|p| p.kind as u32 == kind);
                 for p in items {
                     let mut m = p.matrix;
-                    let transform = crate::city_cycles::affine(bytemuck::cast(m))?;
+                    let transform = fixed_transform(m, accepted)?;
                     if !crate::city_cars::visible(bounds, clip * transform) {
                         continue;
                     }

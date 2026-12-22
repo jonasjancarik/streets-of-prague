@@ -314,3 +314,162 @@ fn actual_hedges_contact_on_both_sides_and_two_breaks_keep_source_indices() {
         assert_eq!(reloaded.fall(i).is_some(), removed.contains(&i));
     }
 }
+
+#[test]
+#[ignore = "December 19 Praha with SOP_SURVEY_DATA"]
+fn placement_replays_actual_break_across_retirement_and_promotion() -> anyhow::Result<()> {
+    let files = Files(PathBuf::from(std::env::var("SOP_SURVEY_DATA")?));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(TileSources::fetch(&files))?);
+    let tile = TileId(52, 61);
+    let input = || -> anyhow::Result<TileBytes> {
+        let mut bytes = ready(TileBytes::fetch(&files, &index, tile))?
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .with_source_ground()
+            .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested);
+        ready(bytes.fetch_shell(
+            &files,
+            &index,
+            sop_world::building_shell::Request::Requested,
+        ));
+        ready(bytes.fetch_traffic_signs(&files, &index, &sources, Default::default(), &|| false))?;
+        Ok(bytes)
+    };
+    let build = || -> anyhow::Result<_> {
+        let p = input()?.build_r1(index.clone(), Some(sources.clone()), None, || false)?;
+        let c = Cooked::prepare(
+            p.physics.as_ref().unwrap().as_ref().unwrap(),
+            CookLimits::default(),
+            || false,
+        )
+        .unwrap();
+        Ok((p, c))
+    };
+    let private = || input()?.build_source_support_world(index.clone(), sources.clone(), || false);
+    let (page, cooked) = build()?;
+    let bank = page.world.fence_sections.get().unwrap();
+    let bins = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let mut scene = Scene::new(1, index.clone(), bins, Limits::default()).unwrap();
+    let ticket = Ticket {
+        tile,
+        generation: 1,
+    };
+    scene.expect(1, ticket).unwrap();
+    scene.install(1, ticket, cooked).unwrap();
+    let faces = |s: &Scene| {
+        s.backend.world.colliders[s.chunks[0].fence_handle.unwrap()]
+            .shape()
+            .as_trimesh()
+            .unwrap()
+            .indices()
+            .len()
+    };
+    let before = faces(&scene);
+    let mut support = private()?;
+    scene.refresh_placement_fences(1, tile, &support).unwrap();
+    let state = support.world.fence_sections.get().unwrap();
+    assert_eq!(state.count(), 0);
+    let (i, s) = bank
+        .sections()
+        .iter()
+        .enumerate()
+        .find(|(_, s)| {
+            let [a, b, c, d] = s.endpoints;
+            (c - a).hypot(d - b) > 1.
+                && s.height > 0.7
+                && matches!(
+                    s.source_kind(),
+                    Ok(Kind::Fence | Kind::Railing | Kind::Chain)
+                )
+        })
+        .expect("walk-blocking section");
+    let [a, b, c, d] = s.endpoints.map(f64::from);
+    let (x, y) = ((a + c) * 0.5, (b + d) * 0.5);
+    let n = Vector::new(d - b, 0., c - a).normalize();
+    let origin = Vector::new(x, s.ground as f64 + 0.45, -y) - n * 0.25;
+    assert!(state.blocks(x, y, 0.1, 0.));
+    let world = &mut scene.backend.world;
+    let rb = world.bodies.insert(
+        RigidBodyBuilder::dynamic()
+            .translation(origin)
+            .linvel(n * 9.)
+            .build(),
+    );
+    let h = world.insert_collider(ColliderBuilder::ball(0.18).mass(1100.).build(), Some(rb));
+    let mut car = Car::new(origin.x, -origin.z, (-n.z).atan2(n.x));
+    assert!(
+        scene
+            .break_fences(
+                &mut car,
+                Body {
+                    body: rb,
+                    collider: h
+                }
+            )
+            .unwrap()
+            .hit
+            .is_some()
+    );
+    assert!(bank.fall(i).is_some());
+    support.source_digest[0] ^= 1;
+    assert!(scene.refresh_placement_fences(1, tile, &support).is_err());
+    support.source_digest[0] ^= 1;
+    let after = faces(&scene);
+    assert!(after < before);
+    assert!(!bank.blocks(x, y, 0.1, 0.));
+    assert!(scene.refresh_placement_fences(2, tile, &support).is_err());
+    assert!(
+        scene
+            .refresh_placement_fences(1, TileId(52, 62), &support)
+            .is_err()
+    );
+    assert_eq!(state.count(), 0);
+    scene.refresh_placement_fences(1, tile, &support).unwrap();
+    scene.refresh_placement_fences(1, tile, &support).unwrap();
+    assert_eq!(state.count(), bank.count());
+    assert!(!state.blocks(x, y, 0.1, 0.));
+    assert_eq!(faces(&scene), after);
+    let stale = private()?;
+    let old = stale.world.fence_sections.get().unwrap();
+    let other = (0..old.sections().len())
+        .find(|&j| bank.fall(j).is_none())
+        .unwrap();
+    old.publish(other, Fall::Positive)?;
+    assert_eq!(old.count(), bank.count());
+    assert!(scene.refresh_placement_fences(1, tile, &stale).is_err());
+    assert_eq!(old.fall(i), None);
+    scene.retire(1, ticket).unwrap();
+    let reloaded = private()?;
+    scene.refresh_placement_fences(1, tile, &reloaded).unwrap();
+    assert!(
+        !reloaded
+            .world
+            .fence_sections
+            .get()
+            .unwrap()
+            .blocks(x, y, 0.1, 0.)
+    );
+    assert!(scene.chunks.is_empty());
+    let (next, cooked) = build()?;
+    let t = Ticket {
+        tile,
+        generation: 2,
+    };
+    scene.expect(1, t).unwrap();
+    scene.install(1, t, cooked).unwrap();
+    assert_eq!(faces(&scene), after);
+    let new = next.world.fence_sections.get().unwrap();
+    assert_eq!(new.fall(i), Some(Fall::Positive));
+    assert!(!new.blocks(x, y, 0.1, 0.));
+    assert_eq!(new.count(), state.count());
+    eprintln!(
+        "52_61 section={i} faces={before}->{after} restored={}",
+        new.count()
+    );
+    Ok(())
+}

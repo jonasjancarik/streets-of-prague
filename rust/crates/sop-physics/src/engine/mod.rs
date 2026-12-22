@@ -135,6 +135,26 @@ pub struct Cooked {
     shape_bytes: usize,
     stats: CookStats,
 }
+/// A worker checked every cook input for these two exact allocations.
+/// No World or actor is retained. The receipt is consumed on publication.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct UnchangedCook {
+    old: std::sync::Weak<sop_world::physics_source::Prepared>,
+    next: std::sync::Weak<sop_world::physics_source::Prepared>,
+}
+
+/// Uninstalled immutable shapes. Restore requires the exact source owner.
+/// A different owner needs its own worker proof even on the same tile.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct CachedCook {
+    source: std::sync::Weak<sop_world::physics_source::Prepared>,
+    panes: Vec<shelters::Cold>,
+    digest: [u8; 32],
+    tile: TileId,
+    colliders: Vec<rapier3d_f64::prelude::Collider>,
+    shape_bytes: usize,
+    stats: CookStats,
+}
 /// Exclusive checked publication. No simulation or other Scene mutation can
 /// invalidate map/ticket/shape preflight before this token is published.
 pub struct PreparedInstall<'a> {
@@ -1060,6 +1080,37 @@ impl Scene {
         }
         Ok(())
     }
+    fn footprint_hits(&self, tile: TileId, f: &pins::Footprint) -> bool {
+        let [x, y, u, v] = f.bounds;
+        let Some(a) = self.pins.at([x, y]) else { return false };
+        let Some(b) = self.pins.at([u, v]) else { return false };
+        (a.0..=b.0).contains(&tile.0) && (a.1..=b.1).contains(&tile.1)
+    }
+    /// Diagnostic view of the actual swept vehicle bounds used by the last query.
+    pub fn support_vehicles(&self, tile: TileId)
+        -> impl Iterator<Item = sop_core::city_identity::CityActorId> + '_
+    {
+        self.r2_ridden_footprints.iter().flatten().filter_map(move |(id, f)|
+            self.footprint_hits(tile, f).then_some(*id))
+    }
+    /// Overlapping physical owners of the current Source demand. Diagnostics
+    /// only, never used to release or synthesize a collision page.
+    pub fn support_owner_tiles(&self, owner: &str) -> Vec<TileId> {
+        if owner == "doorstep" {
+            return self.doorsteps.iter().flat_map(|s| s.demands()).map(|d| d.tile).collect();
+        }
+        self.pins.demands().filter_map(|d| {
+            let hits = |f: &pins::Footprint| self.footprint_hits(d.tile, f);
+            let owns = match owner {
+                "vehicle" => self.support_vehicles(d.tile).next().is_some(),
+                "rail_or_air" => self.r2_rail_footprints.iter().flatten().any(hits),
+                "tree" => self.trunks.iter().flat_map(|t| t.pins(&self.map)).any(|f| hits(&f)),
+                "walker" => self.r2_walker_support.as_ref().is_some_and(hits),
+                _ => false,
+            };
+            owns.then_some(d.tile)
+        }).collect()
+    }
     pub fn support_demands(&self) -> impl Iterator<Item = Demand> + '_ {
         self.pins.demands().chain(self.doorsteps.iter().flat_map(|s|s.demands()))
     }
@@ -1275,6 +1326,33 @@ mod tests {
             .unwrap(),
         );
         Scene::new(1, index, assets, Limits::default()).unwrap()
+    }
+    #[test]
+    fn shared_landmark_support_includes_sleeping_and_swept_colliders() {
+        use rapier3d_f64::prelude::{ColliderBuilder, RigidBodyBuilder, Vector};
+        let mut scene = scene();
+        let body = scene.backend.world.insert(
+            RigidBodyBuilder::dynamic().translation(Vector::new(10., 2., -10.)),
+            ColliderBuilder::ball(0.5).mass(1.),
+        ).0;
+        scene.backend.world.bodies[body].sleep();
+        let bounds = [10., 11.75, 8.5, 14.].map(|x| [[x, 1., -11.], [x + 0.1, 3., -9.]]);
+        let map = scene.map.clone();
+        let check = |scene: &Scene, expected: [bool; 4]| {
+            let mut rows = bounds.map(|b| (b, true));
+            scene.mark_landmark_support(1, &map, &mut rows).unwrap();
+            assert_eq!(rows.map(|(_, hit)| hit), expected);
+            for (bounds, (_, answer)) in bounds.into_iter().zip(rows) {
+                assert_eq!(answer, scene.landmark_supported(1, &map, bounds, None).unwrap());
+            }
+        };
+        check(&scene, [true, false, true, false]);
+        scene.backend.world.bodies[body].set_linvel(Vector::new(60., 0., 0.), true);
+        check(&scene, [true, true, true, false]);
+        let mut rows = bounds.map(|b| (b, false));
+        assert!(scene.mark_landmark_support(2, &map, &mut rows).is_err());
+        rows[0].0[1][0] = f64::NAN;
+        assert!(scene.mark_landmark_support(1, &map, &mut rows).is_err());
     }
     #[test]
     fn epochs_tickets_and_admitted_step_have_one_owner() {

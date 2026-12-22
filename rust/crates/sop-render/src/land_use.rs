@@ -2,6 +2,8 @@
 crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, road, reveal_base, picture_base, pipeline, asphalt, wear; owner,samples=>{owner.samples=samples;});
 mod filtering;
 mod walls;
+#[cfg(not(target_arch = "wasm32"))]
+mod packing;
 pub(crate) use walls::sandstone;
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
@@ -149,7 +151,7 @@ pub(crate) struct Ready {
     /// Pattern 255: soft shade, kerb rows and old paint, then mends and cellar lights.
     wear:[crate::antialiasing::Pipeline;2],
     binds: Vec<wgpu::BindGroup>,
-    season: wgpu::Buffer,
+    season: crate::frame_uniform::FrameUniform<144>,
     _layers: Vec<wgpu::Buffer>,
     maps:[wgpu::TextureView;2],
 }
@@ -209,11 +211,11 @@ impl Ready {
         r.device_loss.check_owner(&r.lighting_owner)?;
         Ok(())
     }
-    pub(crate) fn upload(&self, q: &wgpu::Queue, mut input: Input, exposure:f32) {
+    pub(crate) fn upload(&self, q: &wgpu::Queue, mut input: Input, exposure:f32, stats: &mut crate::diagnostics::DrawStats) {
         // Reserved component of the flower season vector. soft.ts uses
         // the current grade exposure before blending ground shade.
         input.values[7][3]=exposure;
-        q.write_buffer(&self.season, 0, bytemuck::cast_slice(&input.values));
+        self.season.upload(q, bytemuck::cast_slice(&input.values), stats);
     }
     pub(crate) fn draw_step_walls<'a>(
         &'a self,
@@ -229,9 +231,11 @@ impl Ready {
         let depth=matches!(phase,Wall::Behind);
         use sop_world::render_roles::Role;
         let role=if matches!(phase,Wall::Panel){Role::StonePanel}else{Role::StepWall};
+        #[cfg(not(target_arch="wasm32"))]
+        let mut batch = crate::pages::PrimaryBatch::default();
         for page in pages.values().filter(|p|p.renderable()&&p.land_source){
-            for c in &page.chunks {
-                if c.role!=role || !c.visibility.visible(view.0,view.1){continue;}
+            for (_, c) in page.role_chunks(role) {
+                if !c.visibility.visible(view.0,view.1){continue;}
                 let mut bounds=c.bounds;
                 let behind=u32::from(depth&&page.land.last().is_none_or(|p|p.layer!=sop_world::land_use::TUNNEL_DEPTH));
                 if behind!=0 {
@@ -239,13 +243,20 @@ impl Ready {
                     for axis in [0,2]{bounds[0][axis]-=0.05;bounds[1][axis]+=0.05;}
                 }
                 if !c.visible_at(bounds,*main.matrix)||main.hidden(bounds){continue;}
-                pass.set_vertex_buffer(0,c.vertices());
-                pass.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..c.count,0,behind..behind+1);
-                stats.world_draws+=1;
+                #[cfg(not(target_arch="wasm32"))]
+                batch.draw(pass, c, behind, stats);
+                #[cfg(target_arch="wasm32")]
+                {
+                    pass.set_vertex_buffer(0,c.vertices());
+                    pass.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..c.count,0,behind..behind+1);
+                    stats.world_draws+=1;
+                }
                 stats.triangles+=u64::from(c.count)/3;
             }
         }
+        #[cfg(not(target_arch="wasm32"))]
+        batch.flush(pass);
     }
     pub(crate) fn bind_street_depth<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,page:&crate::pages::Page){
         let tunnel=page.land.last().is_some_and(|part|part.layer==sop_world::land_use::TUNNEL_DEPTH);
@@ -254,13 +265,14 @@ impl Ready {
     }
     pub(crate) fn draw_overhead_depth<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,pages:&'a std::collections::BTreeMap<sop_world::streaming::Ticket,crate::pages::Page>,camera:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
         p.set_pipeline(&self.overhead_depth);
-        p.set_bind_group(1,&self.binds[0],&[]);
+        let mut bound = None;
         for page in pages.values().filter(|page|page.renderable()&&page.land_source) {
+            // Tunnel depth has the opposite part order. Share bindings but
+            // draw the original ranges individually, in reverse as before.
             for part in page.land.iter().rev().take_while(|part|part.layer==sop_world::land_use::TUNNEL_DEPTH) {
                 if !part.visible(camera){continue;}
-                p.set_vertex_buffer(0,part.vertices.slice(..));
-                p.set_index_buffer(part.indices.slice(..),wgpu::IndexFormat::Uint32);
-                p.draw_indexed(0..part.count,0,0..1);
+                part.bind(p, &self.binds[0], &mut bound);
+                p.draw_indexed(part.first_index..part.end(),0,0..1);
                 stats.world_draws+=1;
                 stats.triangles+=u64::from(part.count)/3;
             }
@@ -274,17 +286,26 @@ impl Ready {
         main:crate::source_scene::MainView<'_>,view:(bool,bool),stats:&mut crate::diagnostics::DrawStats,
     ){
         self.bind_road(p,BRIDGE_SHADOW);
+        #[cfg(not(target_arch="wasm32"))]
+        let mut batch = crate::pages::PrimaryBatch::default();
         for c in pages.values().filter(|page|page.renderable()).flat_map(|page|page.primary_chunks(Some(2))) {
             if !c.visibility.visible(view.0,view.1){continue;}
             let mut bounds=c.bounds;
             for corner in &mut bounds {corner[0]+=3.;corner[2]+=3.5;}
             if !c.visible_at(bounds,*main.matrix)||main.hidden(bounds){continue;}
-            p.set_vertex_buffer(0,c.vertices());
-            p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
-            p.draw_indexed(0..c.count,0,0..1);
-            stats.world_draws+=1;
+            #[cfg(not(target_arch="wasm32"))]
+            batch.draw(p, c, 0, stats);
+            #[cfg(target_arch="wasm32")]
+            {
+                p.set_vertex_buffer(0,c.vertices());
+                p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
+                p.draw_indexed(0..c.count,0,0..1);
+                stats.world_draws+=1;
+            }
             stats.triangles+=u64::from(c.count)/3;
         }
+        #[cfg(not(target_arch="wasm32"))]
+        batch.flush(p);
     }
     pub(crate) fn bind_road<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,slot:usize){
         p.set_pipeline(&self.road);
@@ -323,6 +344,10 @@ impl Ready {
             range
         }else{0..EARLY_LAYERS};
         p.set_pipeline(&self.pipeline);
+        #[cfg(windows)]
+        let present = pages.values().filter(|p| p.renderable()).fold(0u64, |mask, page| {
+            mask | page.land_index.as_ref().map_or(u64::MAX, |index| index.present)
+        });
         for layer in sop_world::land_use::source_layers().map(|(i,_)|i)
             .chain(EARLY_LAYERS..SPECS.len()).filter(|i|layers.contains(i)) {
             #[cfg(not(target_arch="wasm32"))]
@@ -330,9 +355,8 @@ impl Ready {
             // ground.ts places court lines above pitch and below the squares.
             if let Stage::Early(kit)=stage && SPECS[layer].name=="square" {
                 for page in pages.values().filter(|page|page.renderable()&&page.land_source) {
-                    for c in &page.chunks {
-                        if c.role!=sop_world::render_roles::Role::GroundCourtPaint ||
-                            !c.visibility.visible(view.0,view.1) || !c.visible(*main.matrix) || main.hidden(c.bounds){continue;}
+                    for (_, c) in page.role_chunks(sop_world::render_roles::Role::GroundCourtPaint) {
+                        if !c.visibility.visible(view.0,view.1) || !c.visible(*main.matrix) || main.hidden(c.bounds){continue;}
                         let first=kit.bind_for(p,c.double_sided,c.material);
                         p.set_vertex_buffer(0,c.vertices());
                         p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);
@@ -347,51 +371,49 @@ impl Ready {
                 }
                 p.set_pipeline(&self.pipeline);
             }
-            p.set_bind_group(1, &self.binds[layer + 1], &[]);
+            // The court-line draw above is independent of the square layer.
+            #[cfg(windows)]
+            if present & (1u64 << layer) == 0 { continue; }
             let worn=SPECS[layer].pattern==WORN;
             if !worn {p.set_pipeline(if SPECS[layer].pattern==ASPHALT {&self.asphalt} else {&self.pipeline});}
+            let mut bound = None;
             for page in pages.values().filter(|p| p.renderable()) {
-                let start = page.land.partition_point(|c| (c.layer as usize) < layer);
-                for c in page.land[start..]
-                    .iter()
-                    .take_while(|c| c.layer as usize == layer)
-                {
-                    if !c.visibility.visible(view.0, view.1) || !c.visible(*main.matrix) {
-                        continue;
-                    }
-                    if main.hidden(c.bounds){
-                        stats.omitted_street_part(u64::from(c.count)/3);
-                        continue;
-                    }
-                    p.set_vertex_buffer(0, c.vertices.slice(..));
-                    p.set_index_buffer(c.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let mut parts = page.land_layer(layer).iter().peekable();
+                while let Some((first, last)) = visible_run(
+                    &mut parts,
+                    |c| c.shown(main, view, stats),
+                    // Worn ground changes shader within a part, so its parts stay apart.
+                    |a, b| !worn && a.end() == b.first_index && a.indices == b.indices,
+                ) {
+                    first.bind(p, &self.binds[layer + 1], &mut bound);
                     if worn {
                         // Marks blend in the order they were laid, so the two shaders take turns.
                         let mut from=0;
-                        for (turn,&end) in c.turns.iter().enumerate() {
+                        for (turn,&end) in first.turns.iter().enumerate() {
                             if end>from {
                                 p.set_pipeline(&self.wear[turn%2]);
-                                p.draw_indexed(from..end,0,0..1);
+                                p.draw_indexed(first.first_index+from..first.first_index+end,0,0..1);
                             }
                             from=end;
                         }
                     } else {
-                        p.draw_indexed(0..c.count, 0, 0..1);
+                        p.draw_indexed(first.first_index..last.end(), 0, 0..1);
                     }
-                    if sop_world::land_use::SPECS[layer].name.starts_with("pitch"){stats.court_surface_draws+=1;stats.court_surface_triangles+=u64::from(c.count)/3;}
+                    let triangles = u64::from(last.end() - first.first_index) / 3;
+                    if SPECS[layer].name.starts_with("pitch"){stats.court_surface_draws+=1;stats.court_surface_triangles+=triangles;}
                     #[cfg(not(target_arch="wasm32"))]
                     if layer==sop_world::land_use::FUNICULAR{
                         stats.funicular_bed_draws+=1;
-                        stats.funicular_bed_triangles+=u64::from(c.count)/3;
+                        stats.funicular_bed_triangles+=triangles;
                     }else if layer==sop_world::land_use::STREET_WEAR{
                         stats.street_wear_draws+=1;
-                        stats.street_wear_triangles+=u64::from(c.count)/3;
+                        stats.street_wear_triangles+=triangles;
                     }else if layer==sop_world::land_use::WALL_SHADE{
                         stats.wall_shade_draws+=1;
-                        stats.wall_shade_triangles+=u64::from(c.count)/3;
+                        stats.wall_shade_triangles+=triangles;
                     }
                     stats.land_use_draws += 1;
-                    stats.triangles += u64::from(c.count) / 3;
+                    stats.triangles += triangles;
                 }
             }
         }
@@ -414,10 +436,92 @@ fn turns(vertices:&[sop_world::land_use::Vertex],indices:&[u32])->Box<[u32]>{
     ends.push(indices.len() as u32);
     ends.into()
 }
+fn part_turns(c:&sop_world::land_use::Part)->Box<[u32]>{
+    if sop_world::land_use::SPECS.get(usize::from(c.layer)).is_some_and(|s|s.pattern==WORN) {turns(&c.vertices,&c.indices)} else {Default::default()}
+}
+// Land parts are immutable and sorted before publication. Keep the
+// original court order and leave tunnel depth in its separate pass.
+#[cfg(windows)]
+pub(super) struct LayerIndex {
+    starts: [u16; sop_world::land_use::SPECS.len() + 1],
+    present: u64,
+}
+
+#[cfg(windows)]
+impl LayerIndex {
+    pub(super) fn new(layers: impl Iterator<Item = u16>) -> Option<Self> {
+        const N: usize = sop_world::land_use::SPECS.len();
+        const { assert!(N <= 64); }
+        let mut starts = [0u16; N + 1];
+        let mut present = 0u64;
+        let mut next = 0usize;
+        let mut count = 0u16;
+        for layer in layers {
+            if layer == sop_world::land_use::TUNNEL_DEPTH { break; }
+            let i = usize::from(layer);
+            if i >= N || next > i + 1 { return None; }
+            present |= 1u64 << i;
+            starts[next..i + 1].fill(count);
+            next = i + 1;
+            count = count.checked_add(1)?;
+        }
+        starts[next..].fill(count);
+        Some(Self { starts, present })
+    }
+}
+
+impl crate::pages::Page {
+    fn land_layer(&self, layer: usize) -> &[GpuPart] {
+        #[cfg(windows)]
+        if let Some(index) = &self.land_index {
+            return &self.land[index.starts[layer] as usize..index.starts[layer + 1] as usize];
+        }
+        let start = self.land.partition_point(|c| (c.layer as usize) < layer);
+        let rest = &self.land[start..];
+        &rest[..rest.partition_point(|c| (c.layer as usize) == layer)]
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn land_layer_index_matches_sorted_runs_and_excludes_tunnel_depth() {
+    use sop_world::land_use::{SPECS, TUNNEL_DEPTH};
+    let last = (SPECS.len() - 1) as u16;
+    for layers in [&[][..], &[TUNNEL_DEPTH], &[0, 0, 2, 4, 4, last, TUNNEL_DEPTH], &[last, last]] {
+        let index = LayerIndex::new(layers.iter().copied()).unwrap();
+        for i in 0..SPECS.len() {
+            let from = layers.partition_point(|&v| usize::from(v) < i);
+            let to = layers.partition_point(|&v| usize::from(v) <= i);
+            assert_eq!(usize::from(index.starts[i])..usize::from(index.starts[i + 1]), from..to);
+            assert_eq!(index.present & (1u64 << i) != 0, from < to);
+        }
+    }
+}
+
+// A layer is already in draw order. A skipped part breaks a range and
+// stays out of the index stream, including between two visible neighbours.
+fn visible_run<'a, T: 'a>(
+    parts: &mut std::iter::Peekable<impl Iterator<Item = &'a T>>,
+    mut shown: impl FnMut(&T) -> bool,
+    adjacent: impl Fn(&T, &T) -> bool,
+) -> Option<(&'a T, &'a T)> {
+    let first = parts.find(|part| shown(part))?;
+    let mut last = first;
+    while let Some(next) = parts.next_if(|next| adjacent(last, next)) {
+        if !shown(next) {
+            break;
+        }
+        last = next;
+    }
+    Some((first, last))
+}
+
 pub(crate) struct GpuPart {
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
+    first_index: u32,
     pub count: u32,
+    /// See `turns`, counted from `first_index`. Empty where one shader draws it all.
     turns: Box<[u32]>,
     pub layer: u16,
     pub bounds: [[f32; 3]; 2],
@@ -425,19 +529,44 @@ pub(crate) struct GpuPart {
 }
 impl GpuPart {
     pub fn bytes(&self) -> u64 {
-        self.vertices.size() + self.indices.size()
+        // Runs never cross pages. Charge both buffers once at their first row.
+        if self.first_index == 0 { self.vertices.size() + self.indices.size() } else { 0 }
+    }
+    fn end(&self) -> u32 {
+        self.first_index + self.count
+    }
+    fn bind<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        layer: &'a wgpu::BindGroup,
+        bound: &mut Option<&'a wgpu::Buffer>,
+    ) {
+        if bound.is_none() {
+            pass.set_bind_group(1, layer, &[]);
+        }
+        if *bound != Some(&self.indices) {
+            pass.set_vertex_buffer(0, self.vertices.slice(..));
+            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+            *bound = Some(&self.indices);
+        }
+    }
+    fn shown(
+        &self,
+        main: crate::source_scene::MainView<'_>,
+        view: (bool, bool),
+        stats: &mut crate::diagnostics::DrawStats,
+    ) -> bool {
+        if !self.visibility.visible(view.0, view.1) || !self.visible(*main.matrix) {
+            return false;
+        }
+        if main.hidden(self.bounds) {
+            stats.omitted_street_part(u64::from(self.count) / 3);
+            return false;
+        }
+        true
     }
     fn visible(&self, m: [[f32; 4]; 4]) -> bool {
-        sop_world::chunks::Chunk {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            bounds: self.bounds,
-            double_sided: true,
-            visibility: self.visibility,
-            material: Default::default(),
-            role: Default::default(),
-        }
-        .visible(m)
+        sop_world::chunks::bounds_visible(self.bounds, glam::Mat4::from_cols_array_2d(&m))
     }
 }
 impl crate::Renderer {
@@ -777,7 +906,7 @@ impl crate::Renderer {
             asphalt,
             wear:[wear,mend],
             binds,
-            season,
+            season: season.into(),
             _layers: layers,
             maps,
         });
@@ -790,28 +919,22 @@ impl crate::Renderer {
         ticket: sop_world::streaming::Ticket,
         bank: Option<&sop_world::land_use::Prepared>,
     ) -> Result<()> {
-        let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
-            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-            primary_heads: [0;4], chunks: Vec::new(),
-            stone:Vec::new(), close:None,
-            land: Vec::new(),
-            land_expected: None,
-            land_source: false,
-            fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-        });
+        let page = self.pages.entry(ticket).or_default();
         ensure!(!page.ready, "land expectation on committed page");
         let n = bank.map_or(0, |p| p.parts.len());
         ensure!(
             page.land_expected.is_none_or(|old| old == n),
             "land page source changed"
         );
+        if page.land.capacity() < n {
+            page.land.try_reserve_exact(n - page.land.len())?;
+        }
         page.land_expected = Some(n);
         page.land_source = bank.is_some();
         Ok(())
     }
-    pub fn upload_land_use_part(
-        &mut self,
+    fn check_land_upload(
+        &self,
         ticket: sop_world::streaming::Ticket,
         bank: &sop_world::land_use::Prepared,
         at: usize,
@@ -831,7 +954,9 @@ impl crate::Renderer {
             bank.tile == ticket.tile && bank.world.upgrade().is_some(),
             "land actual World retired/foreign"
         );
-        let c = bank.parts.get(at).context("land part")?;
+        Ok(())
+    }
+    fn validate_land_part(c: &sop_world::land_use::Part) -> Result<()> {
         ensure!(
             ((c.layer as usize) < sop_world::land_use::SPECS.len() || c.layer==sop_world::land_use::TUNNEL_DEPTH && c.visibility.above_only)
                 && c.vertices.iter().all(|v| v
@@ -842,6 +967,17 @@ impl crate::Renderer {
                 && c.indices.iter().all(|&i| (i as usize) < c.vertices.len()),
             "land immutable geometry"
         );
+        Ok(())
+    }
+    pub fn upload_land_use_part(
+        &mut self,
+        ticket: sop_world::streaming::Ticket,
+        bank: &sop_world::land_use::Prepared,
+        at: usize,
+    ) -> Result<()> {
+        self.check_land_upload(ticket, bank, at)?;
+        let c = bank.parts.get(at).context("land part")?;
+        Self::validate_land_part(c)?;
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let vertices = crate::buffer_upload::create(
@@ -860,8 +996,9 @@ impl crate::Renderer {
         self.pages.get_mut(&ticket).unwrap().land.push(GpuPart {
             vertices,
             indices,
+            first_index: 0,
             count: c.indices.len() as u32,
-            turns: if sop_world::land_use::SPECS.get(usize::from(c.layer)).is_some_and(|s|s.pattern==WORN) {turns(&c.vertices,&c.indices)} else {Default::default()},
+            turns: part_turns(c),
             layer: c.layer,
             bounds: c.bounds,
             visibility: c.visibility,

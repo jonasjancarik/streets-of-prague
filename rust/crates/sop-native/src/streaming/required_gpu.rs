@@ -18,6 +18,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn geometry_charge_tracks_the_exact_ticket_and_active_materials() {
+        let t = Ticket { tile: TileId(56, 64), generation: 46 };
+        let mut state = State::new();
+        let slot = &mut state.costs[0];
+        let active = [true; 3];
+        let next = Ticket { generation: 47, ..t };
+        assert_eq!(PageCost::get(slot, t, active, || 31), 31);
+        assert_eq!(PageCost::get(slot, t, active, || unreachable!()), 31);
+        assert_eq!(PageCost::get(slot, t, [true, false, true], || 17), 17);
+        assert_eq!(PageCost::get(slot, next, [true, false, true], || 19), 19);
+        assert_eq!(PageCost::get(slot, Ticket { tile: TileId(57, 64), ..next }, active, || 21), 21);
+        state.reset();
+        assert!(state.costs.iter().all(Option::is_none));
+    }
+
+    #[test]
     fn published_base_does_not_throttle_the_paid_required_landmark_replacement() {
         let old = Ticket { tile: TileId(56, 64), generation: 46 };
         let next = Ticket { generation: 134, ..old };
@@ -129,8 +145,35 @@ impl Tiles {
         &self.rows[..self.len]
     }
 }
+// A resident ticket's completed geometry is immutable. Replacements
+// always get a new ticket. Material readiness may change independently.
+// Keep the external landmark receipt and fine-bank checks live.
+#[derive(Clone, Copy)]
+struct PageCost {
+    ticket: Ticket,
+    families: [bool; 3],
+    bytes: usize,
+}
+
+impl PageCost {
+    fn get(
+        slot: &mut Option<Self>,
+        ticket: Ticket,
+        families: [bool; 3],
+        measure: impl FnOnce() -> usize,
+    ) -> usize {
+        if let Some(old) = slot && old.ticket == ticket && old.families == families {
+            return old.bytes;
+        }
+        let bytes = measure();
+        *slot = Some(Self { ticket, families, bytes });
+        bytes
+    }
+}
+
 pub(super) struct State {
     pub tiles: Tiles,
+    costs: [Option<PageCost>; 49],
     pub claim: Option<TemporaryGpu>,
     pub known_total: Option<usize>,
     pub outstanding: usize,
@@ -146,6 +189,7 @@ impl State {
     pub fn new() -> Self {
         Self {
             tiles: Default::default(),
+            costs: [None; 49],
             claim: None,
             known_total: None,
             outstanding: 0,
@@ -169,6 +213,7 @@ impl State {
         self.scene_cpu_pending=false;
         self.candidate=None;
         self.tiles = Default::default();
+        self.costs.fill(None);
     }
     // The old published page can be ready while a mandatory replacement
     // still owns a charged upload. Ignore optional upgrades and stale pins.
@@ -222,7 +267,7 @@ impl Streaming {
             |ticket| union.protected(ticket),
             |p| !p.world.passages.pending_ground_neighbors().is_empty()
                 || p.world.render_spacing != self.ground_spacing
-                || p.world.render_roof_clutter != self.roof_clutter,
+                || !crate::streaming::ground_spacing::roof_matches(p.world.render_roof_clutter, self.roof_clutter),
         )
     }
 
@@ -435,7 +480,7 @@ impl Streaming {
                 row.gpu_requested |= tiles.contains(tile);
                 row.cpu_required |= ground.cpu.contains(tile);
             } else {
-                demand.push(Demand {
+                tracing::trace!(target:"sop_native::interest",?tile,"overlay");demand.push(Demand {
                     tile,
                     priority: 1900,
                     required: false,
@@ -475,7 +520,12 @@ impl Streaming {
             }
         };
         let (mut total, mut needed, mut unknown, mut complete) = (0usize, 0usize, 0usize, true);
-        for &id in tiles.slice() {
+        let families = [
+            renderer.mapped_fences_ready(),
+            renderer.static_tram_ready(),
+            renderer.chimney_smoke_ready(),
+        ];
+        for (index, &id) in tiles.slice().iter().enumerate() {
             let Some(r) = self.cache.resident(id) else {
                 unknown += 1;
                 complete = false;
@@ -486,6 +536,11 @@ impl Streaming {
                 complete = false;
                 continue;
             };
+            if tile.deferred_land.is_some() {
+                unknown += 1;
+                complete = false;
+                continue;
+            }
             if let Some(old)=self.upgrades.fallback_ticket(&self.cache,r.ticket){
                 // The old Page has its own real payload/device/loans. This is
                 // CURRENT coarse coverage, never the new fine image or credit
@@ -495,7 +550,13 @@ impl Streaming {
                     continue;
                 }
             }
-            let bytes = if matches!(r.readiness,Readiness::Coarse|Readiness::Fine){view_distance::page_retained_gpu_bytes(tile,renderer,&self.cache)}else{view_distance::page_gpu_bytes(tile, renderer)?};
+            let bytes = if matches!(r.readiness, Readiness::Coarse | Readiness::Fine) {
+                PageCost::get(&mut self.required_gpu.costs[index], r.ticket, families, || {
+                    view_distance::page_gpu_bytes_with_landmarks(tile, renderer, 0)
+                }) + view_distance::retained_landmarks(tile, renderer, &self.cache)
+            } else {
+                view_distance::page_gpu_bytes(tile, renderer)?
+            };
             total = total
                 .checked_add(bytes.max(r.gpu_bytes))
                 .context("complete render union byte overflow")?;

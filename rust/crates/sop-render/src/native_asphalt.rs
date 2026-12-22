@@ -76,7 +76,7 @@ pub fn shader() -> Result<String> {
     // (ground_relief: bindings 20..22), and the ground's own lighting with
     // Source's LAMP_MIRROR term and the sky view's ambient factor.
     Ok(format!(
-        "{}\n{}{}{}{}{}{}{}{}",
+        "{}\n{}{}{}{}{}{}{}{}{}",
         &s[..at],
         crate::source_mirror::GROUND_PLAIN,
         crate::ground_relief::WGSL,
@@ -84,6 +84,7 @@ pub fn shader() -> Result<String> {
         crate::source_mirror::ground_light(&s[..at])?,
         crate::surface_sheen::shader()?,
         include_str!("../../../shaders/street_grime.wgsl"),
+        include_str!("../../../shaders/setts_layout.wgsl"),
         include_str!("../../../shaders/native_asphalt.wgsl"),
         include_str!("../../../shaders/court_paint.wgsl")
     ))
@@ -123,7 +124,7 @@ pub(crate) struct Ready {
     pipeline: [crate::antialiasing::Pipeline; PIPELINES],
     pub(crate) bind: wgpu::BindGroup,
     pub(crate) layout: wgpu::BindGroupLayout,
-    uniform: wgpu::Buffer,
+    uniform: crate::frame_uniform::FrameUniform<48>,
     _textures: [wgpu::Texture; 2],
     pub(super) paint_setts: Option<wgpu::TextureView>,
 }
@@ -144,9 +145,9 @@ impl Ready {
         );
         Ok(())
     }
-    pub(crate) fn upload(&self, queue: &wgpu::Queue, input: Input, mut eye: [f32; 4], viewport_height:u32) {
+    pub(crate) fn upload(&self, queue: &wgpu::Queue, input: Input, mut eye: [f32; 4], viewport_height:u32, stats: &mut crate::diagnostics::DrawStats) {
         eye[3]=viewport_height as f32;
-        queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&input.bytes(eye)));
+        self.uniform.upload(queue, bytemuck::cast_slice(&input.bytes(eye)), stats);
     }
     pub(crate) fn bind_for<'a>(
         &'a self,
@@ -449,7 +450,7 @@ impl crate::Renderer {
             samples,
             pipeline,
             bind,layout,
-            uniform,
+            uniform: uniform.into(),
             _textures: [scan, grit],
             paint_setts: None,
         });

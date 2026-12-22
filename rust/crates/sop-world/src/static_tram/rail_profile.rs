@@ -112,8 +112,9 @@ impl Profile {
         }
         all.push(*line.last().unwrap());
         let last = all.len() - 1;
+        let height=crate::stations::grade(world);
         for &[x, y] in &all[first..] {
-            z.push(world.deck_terrain(x, y))
+            z.push(height(x, y))
         }
         if let Some(r) = after {
             for &[x, y, h] in r.pts.iter().skip(1) {

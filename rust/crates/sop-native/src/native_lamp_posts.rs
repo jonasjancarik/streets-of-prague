@@ -1,21 +1,20 @@
 //! Complete local Source lamp post ownership, independent of birth rendering.
 use crate::native_lamp_post_source::{Lamp, Origin};
 use anyhow::{Context as _, Result, ensure};
+use arrayvec::ArrayVec;
 use sop_world::{
     streaming::{Cache, TemporaryCpu},
     tile_job::PreparedTile,
 };
 use std::{mem::size_of, sync::Arc};
 const CAP: usize = 32;
-struct Kept {
-    source: Arc<Lamp>,
-    charge: TemporaryCpu,
-}
+const _: () = assert!(CAP == crate::native_physics::lamp_posts::CAPACITY);
 #[derive(Default)]
 pub struct State {
     epoch: u64,
-    kept: Vec<Kept>,
-    metadata: Option<TemporaryCpu>,
+    kept: Vec<Arc<Lamp>>,
+    spare: Vec<Arc<Lamp>>,
+    credit: Option<TemporaryCpu>,
     preparation_cpu: Option<usize>,
     pub error: Option<String>,
     transactions: u64,
@@ -27,21 +26,26 @@ impl State {
     fn metadata_bytes() -> usize {
         size_of::<Self>()
             + CAP
-                * (4 * size_of::<Kept>()
+                * (4 * size_of::<Arc<Lamp>>()
                     + 4 * size_of::<Arc<Lamp>>()
                     + 4 * size_of::<sop_render::street_lamps::Post>()
                     // Full wanted-source witness (not merely new offers),
                     // plus the existing per-slot construction allowance.
                     + 512)
     }
-    fn cold_bytes(physics: &crate::native_physics_main::State) -> usize {
-        CAP * (Lamp::reservation_bytes() + 256 + size_of::<Arc<Lamp>>())
-            + physics.lamp_post_construction_bytes()
+    // The full transaction has a fixed upper bound. Pay it once with
+    // the scene, including retained + replacement descriptors and physics
+    // scratch. A tile worker must never consume the last 194 KiB between
+    // two identical post checks and stall the next Rapier step.
+    fn transaction_bytes(construction: usize) -> usize {
+        Self::metadata_bytes()
+            + 2 * CAP * (Lamp::reservation_bytes() + size_of::<Arc<Lamp>>())
+            + CAP * (Lamp::reservation_bytes() + 256 + size_of::<Arc<Lamp>>())
+            + construction
     }
-    fn whole_family_bytes(runtime:usize,construction:usize)->usize{
-        runtime+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES
-            +Self::metadata_bytes()+2*CAP*(Lamp::reservation_bytes()+size_of::<Kept>())
-            +CAP*(Lamp::reservation_bytes()+256+size_of::<Arc<Lamp>>())+construction
+    fn whole_family_bytes(runtime: usize, construction: usize) -> usize {
+        runtime + sop_render::street_lamps::POST_CPU_BYTES + sop_render::street_lamps::BANNER_CPU_BYTES
+            + Self::transaction_bytes(construction)
     }
     pub fn waiting_source(&self) -> bool {
         self.source_wait
@@ -70,10 +74,10 @@ impl State {
         let mut n = 0;
         for kept in &self.kept {
             if physics
-                .lamp_post_state(epoch, &kept.source)?
+                .lamp_post_state(epoch, kept)?
                 .is_some_and(|s| s.0)
             {
-                out[n] = Some(kept.source.key().origin);
+                out[n] = Some(kept.key().origin);
                 n += 1;
             }
         }
@@ -81,7 +85,7 @@ impl State {
         Ok(out)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"error":self.error,"whole_cpu_bytes":self.whole_cpu_bytes,"whole_cpu_limit":8*1024*1024,"transactions":self.transactions,"same_prop_pool":CAP,"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actor_bytes":self.kept.iter().map(|k|k.charge.bytes()).sum::<usize>(),"preparation_cpu_bytes":self.preparation_cpu,"source_wait":self.source_wait,"actors":self.kept.iter().map(|k|k.source.key()).collect::<Vec<_>>()})
+        serde_json::json!({"error":self.error,"whole_cpu_bytes":self.whole_cpu_bytes,"whole_cpu_limit":8*1024*1024,"transactions":self.transactions,"same_prop_pool":CAP,"metadata_bytes":self.credit.as_ref().map_or(0,|_|Self::metadata_bytes()),"transaction_credit_bytes":self.credit.as_ref().map_or(0,TemporaryCpu::bytes),"actor_bytes":self.kept.iter().map(|k|k.retained_bytes()+size_of::<Arc<Lamp>>()).sum::<usize>(),"preparation_cpu_bytes":self.preparation_cpu,"source_wait":self.source_wait,"actors":self.kept.iter().map(|k|k.key()).collect::<Vec<_>>()})
     }
     pub fn refresh(
         &self,
@@ -90,16 +94,17 @@ impl State {
         physics: &crate::native_physics_main::State,
         renderer: &mut sop_render::Renderer,
     ) -> Result<()> {
-        let mut draws = Vec::with_capacity(CAP);
+        let mut draws = ArrayVec::<_, CAP>::new();
         if self.epoch == epoch {
+            ensure!(self.kept.len() <= CAP, "retained lamp post capacity");
             for kept in &self.kept {
                 let (detached, matrix, _) = physics
-                    .lamp_post_state(epoch, &kept.source)?
+                    .lamp_post_state(epoch, kept)?
                     .context("retained actual lamp body")?;
                 if detached {
                     draws.push(sop_render::street_lamps::Post {
-                        key: kept.source.key().recipe,
-                        model: kept.source.model(),
+                        key: kept.key().recipe,
+                        model: kept.model(),
                         matrix,
                     });
                 }
@@ -133,7 +138,8 @@ impl State {
         if !physics.post_sources_initialized(epoch)? { return Ok(()); }
         if self.epoch != epoch {
             self.kept.clear();
-            self.metadata = None;
+            self.spare.clear();
+            self.credit = None;
             self.epoch = epoch;
             self.source_revision = None;
         }
@@ -145,28 +151,32 @@ impl State {
             whole <= 8 * 1024 * 1024,
             "complete lamp runtime/current/candidate/cold family limit"
         );
-        if self.metadata.is_none() {
-            self.metadata = Some(self.reserve(cache, Self::metadata_bytes())?);
+        if self.credit.is_none() {
+            let bytes = Self::transaction_bytes(physics.lamp_post_construction_bytes());
+            self.credit = Some(self.reserve(cache, bytes)?);
             self.kept.try_reserve_exact(CAP)?;
+            self.spare.try_reserve_exact(CAP)?;
         }
-        let retained: Vec<_> = self.kept.iter().map(|k| k.source.clone()).collect();
-        let cold = self.reserve(cache, Self::cold_bytes(physics))?;
+        let credit = self.credit.as_ref().context("paid lamp post transaction")?;
+        ensure!(cache.owns_temporary_cpu(credit), "foreign lamp post credit");
         physics.plan_lamp_post_sources(epoch)?;
-        let mut wanted = Vec::<Arc<Lamp>>::with_capacity(CAP);
+        // Build separately. Even an aborted attempt cannot change the prior cohort.
+        self.spare.clear();
+        let wanted = &mut self.spare;
         let mut refresh = [None; CAP];
         for kept in &self.kept {
             let state = physics
-                .lamp_post_state(epoch, &kept.source)?
+                .lamp_post_state(epoch, kept)?
                 .context("retained lamp actual authority absent")?;
             if state.0
-                || physics.lamp_post_interested(kept.source.root())
-                || !physics.can_retire_lamp_post(epoch, &kept.source, walker)?
+                || physics.lamp_post_interested(kept.root())
+                || !physics.can_retire_lamp_post(epoch, kept, walker)?
             {
-                let ticket = kept.source.key().ticket;
+                let ticket = kept.key().ticket;
                 if !state.0 && !cache.resident(ticket.tile).is_some_and(|r| r.ticket == ticket) {
-                    refresh[wanted.len()] = Some(kept.source.root());
+                    refresh[wanted.len()] = Some(kept.root());
                 }
-                wanted.push(kept.source.clone());
+                wanted.push(kept.clone());
             }
         }
         let offers = match lamps.post_offers(
@@ -184,7 +194,7 @@ impl State {
                 }
             },
             if self.source_revision == Some(lamps.post_revision()) {
-                &retained
+                &self.kept
             } else {
                 &[]
             },
@@ -210,23 +220,14 @@ impl State {
                 wanted.push(offer.clone());
             }
         }
-        let mut additions = Vec::with_capacity(CAP);
-        for lamp in &wanted {
-            if self.kept.iter().any(|k| Arc::ptr_eq(&k.source, lamp)) {
-                continue;
-            }
-            additions.push(Kept {
-                source: lamp.clone(),
-                charge: self.reserve(cache, lamp.retained_bytes() + size_of::<Kept>())?,
-            });
-        }
-        let mut current = Vec::with_capacity(CAP);
+        ensure!(wanted.len() <= CAP, "lamp post roster capacity");
+        let mut current = ArrayVec::<_, CAP>::new();
         // A standing post outside today's offer bounds can still be required
         // by a real resting/contact body. It is in `wanted` until that SAME
         // body can retire, so its current Source witness must be in the atomic
         // transaction too. The offer scan alone is not the ownership cohort.
-        for lamp in &wanted {
-            let unchanged_detached = self.kept.iter().any(|k| Arc::ptr_eq(&k.source, lamp))
+        for lamp in wanted.iter() {
+            let unchanged_detached = self.kept.iter().any(|k| Arc::ptr_eq(k, lamp))
                 && physics.lamp_post_state(epoch, lamp)?.is_some_and(|s| s.0);
             if unchanged_detached {
                 // Scene authenticates this exact retained descriptor/body; a
@@ -248,8 +249,8 @@ impl State {
                 descriptor: lamp,
             });
         }
-        let mut draws = Vec::with_capacity(CAP);
-        for lamp in &wanted {
+        let mut draws = ArrayVec::<_, CAP>::new();
+        for lamp in wanted.iter() {
             if let Some((true, matrix, _)) = physics.lamp_post_state(epoch, lamp)? {
                 draws.push(sop_render::street_lamps::Post {
                     key: lamp.key().recipe,
@@ -258,23 +259,23 @@ impl State {
                 });
             }
         }
-        let changed = physics.lamp_post_transaction_needed(&wanted);
+        let changed = physics.lamp_post_transaction_needed(wanted);
         let frame = renderer.prepare_street_lamp_posts(&source.models, &draws)?;
         ensure!(
             physics.publish_lamp_posts(
                 epoch,
                 &current,
-                &wanted,
+                wanted,
                 walker,
                 cache,
-                Some(&cold),
+                Some(credit),
                 || frame.publish()
             )?,
             "lamp actual Scene/source support preparing"
         );
-        self.kept
-            .retain(|k| wanted.iter().any(|p| Arc::ptr_eq(&k.source, p)));
-        self.kept.extend(additions);
+        drop(current); // Release the borrowed descriptor views before ownership moves.
+        std::mem::swap(&mut self.kept, wanted);
+        wanted.clear();
         if changed {
             self.transactions = self
                 .transactions

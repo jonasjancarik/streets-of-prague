@@ -26,7 +26,7 @@ pub struct ReplacementCommit<'a, T> {
 }
 /// Candidate storage is already covered by this cache's live worker permit.
 /// Publication transfers its retained charge and destroys the old payload
-/// before the remainder of that permit can be released by the caller.
+/// before releasing the worker, unless a separate CPU loan takes ownership.
 pub struct ReservedReplacementCommit<'a, T> {
     commit: ReplacementCommit<'a, T>,
     permit: &'a mut TemporaryCpu,
@@ -349,15 +349,35 @@ impl<T> ReservedReplacementCommit<'_, T> {
         self.permit.shrink_to(self.permit.bytes()-candidate_bytes).expect("preflighted collision CPU transfer");
         (old,cpu,TemporaryGpu{used:gpu_used,bytes:gpu_bytes})
     }
+    /// Optional CPU-only handoff. Prepay the entire old owner and its
+    /// container on the same ledger. A failed loan never vetoes publication.
+    /// GPU retirement must still use the separate queue-fenced path.
+    pub fn publish_saving_cpu(
+        self,
+        payload: T,
+        header: usize,
+        protected: usize,
+    ) -> Option<(T, TemporaryCpu)> {
+        let cache = &*self.commit.cache;
+        let row = &cache.entries[&self.commit.key.old.tile];
+        assert_eq!(row.gpu_bytes, 0, "old GPU requires queue retirement");
+        let loan = row.cpu_bytes.checked_add(header)
+            .and_then(|bytes| cache.reserve_background_cpu(bytes, protected));
+        let old = self.exchange(payload);
+        loan.map(|credit| (old, credit))
+    }
     pub fn publish(self, payload: T) {
+        drop(self.exchange(payload));
+    }
+    fn exchange(self, payload: T) -> T {
         let bytes = self.commit.cpu_bytes;
         // Establish the resident charge before removing its permit coverage.
         // Both operations are inside this exclusive, infallible publication;
         // no budget admission can observe the brief conservative overlap.
         let old = self.commit.publish(payload);
         self.permit.shrink_to(self.permit.bytes()-bytes).expect("preflighted replacement CPU transfer");
-        // The remainder still covers OLD until its destructor has completed.
-        drop(old);
+        // The remainder still covers OLD until it is dropped or separately paid.
+        old
     }
 }
 impl<T> ReplacementCommit<'_, T> {
@@ -409,6 +429,44 @@ mod tests {
         assert!(cache.coarse_ready(ticket, 12));
         (cache, ticket)
     }
+    #[test]
+    fn old_cpu_handoff_is_optional_and_releases_every_loan() {
+        for (limit, header, saved) in [(128, 4, true), (127, 4, false), (128, usize::MAX, false)] {
+            let mut cache = Cache::new(Budget {tiles:1, jobs:1, cpu_bytes:limit, gpu_bytes:1}).unwrap();
+            let tile = TileId(64, 65);
+            let demand = Demand { tile, priority:0, required:false, cpu_required:true, gpu_requested:false };
+            for _ in 0..3 {
+                cache.reconcile([demand]).unwrap();
+                let first = cache.requests()[0];
+                assert!(cache.finish(first, Ok(("old", 20))));
+                let stale = cache.begin_replacement(first, 0).unwrap();
+                assert!(cache.cancel_replacement(&stale));
+                let mut worker = cache.reserve_temporary_cpu(64).unwrap();
+                assert!(cache.prepare_reserved_replacement(&stale, 24, 0, &mut worker).is_err());
+                let key = cache.begin_replacement(first, 0).unwrap();
+                let result = cache.prepare_reserved_replacement(&key, 24, 0, &mut worker).unwrap()
+                    .publish_saving_cpu("next", header, 20);
+                assert_eq!(result.is_some(), saved);
+                let current = cache.resident(tile).unwrap();
+                assert_eq!(current.ticket, key.next());
+                assert_eq!(current.payload, Some("next"));
+                assert_eq!(current.readiness, Readiness::Collision);
+                if let Some((old, loan)) = &result {
+                    assert_eq!(*old, "old");
+                    assert!(cache.owns_temporary_cpu(loan));
+                    assert_eq!(loan.bytes(), 24);
+                }
+                assert_eq!(worker.bytes(), 40);
+                drop(worker);
+                assert_eq!(cache.counts().cpu_bytes, if saved {48} else {24});
+                drop(result);
+                cache.reconcile([]).unwrap();
+                assert_eq!(cache.cpu_headroom(), limit);
+                assert_eq!(cache.counts().pending_jobs, 0);
+            }
+        }
+    }
+
     #[test]
     fn cancelled_uploaded_candidate_frees_source_lane_and_keeps_current_ack_loans(){
         let tile=TileId(2,2);let required=TileId(3,2);

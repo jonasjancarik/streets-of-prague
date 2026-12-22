@@ -37,6 +37,6 @@ impl Streaming {
  pub(super) fn add_shadow_demands(&self,demand:&mut Vec<sop_world::streaming::Demand>){
   let state=self.shadow_interest.lock().unwrap();let Some(s)=state.as_ref().filter(|s|s.map.ptr_eq(&Arc::downgrade(&self.index)))else{return;};
   self.visit_shadow_tiles(s.interest,|tile,available|{if !available{return;}
-    if let Some(row)=demand.iter_mut().find(|d|d.tile==tile){row.gpu_requested=true;}else{demand.push(sop_world::streaming::Demand{ cpu_required: false, gpu_requested: true,tile,priority:1900,required:false});}});
+    if let Some(row)=demand.iter_mut().find(|d|d.tile==tile){row.gpu_requested=true;}else{tracing::trace!(target:"sop_native::interest",?tile,"shadow");demand.push(sop_world::streaming::Demand{ cpu_required: false, gpu_requested: true,tile,priority:1900,required:false});}});
  }
 }

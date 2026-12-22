@@ -31,7 +31,7 @@ impl Network{
    }
    distance+=rest;let node=if back{&raw.u}else{&raw.v};let heading=if back{line.at(0.).ang+std::f64::consts::PI}else{line.at(length).ang};
    let Some(node)=self.nodes.get(node.as_str())else{break;};let twin=match &edge.owner{Owner::Drive(e)=>e.twin(),_=>None};let mut best=None;let mut least=0.8;
-   for link in &node.links{let next=&self.edges[link.edge];if next.foot()||link.edge==street||matches!(next.owner.key(),Key::Drive(id)if Some(id)==twin){continue;}self.charge(next.line().pts().len())?;
+   for link in self.adjacent(node){let next=&self.edges[link.edge];if next.foot()||link.edge==street||matches!(next.owner.key(),Key::Drive(id)if Some(id)==twin){continue;}self.charge(next.line().pts().len())?;
     let length=next.line().length();let angle=if link.back{next.line().at(length-8_f64.min(length)).ang+std::f64::consts::PI}else{next.line().at(8_f64.min(length)).ang};let turn=turn_of(heading,angle).abs();if turn<least{least=turn;best=Some(link);}
    }
    let Some(best)=best else{break;};street=best.edge;back=best.back;station=if back{self.edges[street].line().length()}else{0.};

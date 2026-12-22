@@ -147,6 +147,18 @@ fn plan_layers(source: &Prepared, sequential: bool, plans: &mut [LayerPlan; 64])
 
 impl CookLimits {
     pub fn for_source(source: &Prepared) -> Self {
+        Self::construction_limit(source, false)
+    }
+
+    /// A resident Windows worker holds its converted input separately.
+    /// Use the same ordered construction bound and all live checks, without
+    /// the generic staging floor or a second converted-input allocation.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn for_resident_worker(source: &Prepared) -> Self {
+        Self::construction_limit(source, true)
+    }
+
+    fn construction_limit(source: &Prepared, separate_conversion: bool) -> Self {
         let limits = Self::item_limits(source);
         #[cfg(not(target_arch="wasm32"))]
         if source.capture_profile() == sop_world::ground_work::Profile::NativeFullCityCache49 {
@@ -172,10 +184,15 @@ impl CookLimits {
                     (std::mem::size_of::<rapier3d_f64::prelude::Collider>() +
                      std::mem::size_of::<LayerPlan>() + std::mem::size_of::<usize>());
                 peak.max(retained).checked_add(header)?.checked_add(shelter.metadata)?
-                    .checked_add(shelter.construction)?.checked_add(Cooked::conversion_bytes(source).ok()?)
+                    .checked_add(shelter.construction)?.checked_add(if separate_conversion {
+                        0
+                    } else {
+                        Cooked::conversion_bytes(source).ok()?
+                    })
             };
             let max = sop_world::tile_job::physics_budget::WORKER_BYTES;
-            return Self { reservation_bytes: quote().unwrap_or(max).clamp(limits.reservation_bytes, max), ..limits };
+            let floor = if separate_conversion { 0 } else { limits.reservation_bytes };
+            return Self { reservation_bytes: quote().unwrap_or(max).clamp(floor, max), ..limits };
         }
         limits
     }
@@ -206,7 +223,90 @@ pub struct CookStats {
     pub converted_input_bytes: usize,
     pub shape_reservation_bytes: usize,
 }
+#[cfg(not(target_arch = "wasm32"))]
+impl super::CachedCook {
+    /// Background check for visual replacements of a paid native street.
+    /// The digest alone does not cover neighbouring passages. Compare the
+    /// complete ordered Source layers including f64 bits, maps and coverage.
+    pub fn check_replacement(
+        old: &std::sync::Arc<Prepared>,
+        next: &std::sync::Arc<Prepared>,
+    ) -> Option<super::UnchangedCook> {
+        use sop_world::physics_source::Provenance;
+        if old.capture_profile() != sop_world::ground_work::Profile::NativeFullCityCache49
+            || old.capture_profile() != next.capture_profile()
+            || old.world().shelters.is_some() != next.world().shelters.is_some()
+            || [old, next].iter().any(|s| s.world().shelters.as_ref().is_some_and(|p| !p.panes().is_empty()))
+        {
+            // Breakable panes have separate geometry and runtime ownership.
+            return None;
+        }
+        next.check_world(next.index(), next.world(), next.tile(), next.source_digest()).ok()?;
+        super::shelters::invoice(next.world()).ok()?;
+        if next.retained_bytes() > CookLimits::for_source(next).source_bytes || !old.same_geometry(next) {
+            return None;
+        }
+        // The only non-layer input for a mapped fence is its section count
+        // check. Recheck it against the new World just as a cold cook does.
+        for layer in next.layers().iter().filter(|l| l.role() == Role::Solid && l.provenance() == Provenance::MappedFence) {
+            let fences = next.world().fence_sections.get()?;
+            if fences.sections().iter().map(|s| s.collision_faces()).sum::<usize>() != layer.triangles().len() {
+                return None;
+            }
+        }
+        Some(super::UnchangedCook {
+            old: std::sync::Arc::downgrade(old),
+            next: std::sync::Arc::downgrade(next),
+        })
+    }
+
+    /// Consume the proof only for the old receipt and the newly published
+    /// owner it checked. Normal ticket, install and contact checks still run.
+    pub fn accept_replacement(&mut self, checked: super::UnchangedCook, next: &std::sync::Arc<Prepared>) -> bool {
+        if !self.source.ptr_eq(&checked.old) || checked.next.as_ptr() != std::sync::Arc::as_ptr(next)
+            || !self.panes.is_empty() || self.tile != next.tile() || self.digest != next.source_digest()
+        {
+            return false;
+        }
+        self.stats.source_owned_bytes = next.retained_bytes();
+        self.source = checked.next;
+        true
+    }
+
+    pub fn matches(&self, source: &std::sync::Arc<Prepared>) -> bool {
+        std::ptr::eq(self.source.as_ptr(), std::sync::Arc::as_ptr(source))
+    }
+
+    /// The caller borrows the same resident source through synchronous
+    /// installation. The Scene still verifies World, digest, ticket and epoch.
+    pub fn restore(self, source: &std::sync::Arc<Prepared>) -> Option<Cooked> {
+        self.matches(source).then(|| Cooked {
+            world: source.world().clone(),
+            panes: self.panes,
+            digest: self.digest,
+            tile: self.tile,
+            colliders: self.colliders,
+            shape_bytes: self.shape_bytes,
+            stats: self.stats,
+        })
+    }
+}
+
 impl Cooked {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn into_cached(self, source: &std::sync::Arc<Prepared>) -> Option<super::CachedCook> {
+        source.check_world(&self.world.index, &self.world, self.tile, self.digest).ok()?;
+        Some(super::CachedCook {
+            source: std::sync::Arc::downgrade(source),
+            panes: self.panes,
+            digest: self.digest,
+            tile: self.tile,
+            colliders: self.colliders,
+            shape_bytes: self.shape_bytes,
+            stats: self.stats,
+        })
+    }
+
     /// Actual converted arrays, before their ownership is consumed by Parry.
     /// Sealed-source workers reserve this overlap beside the escaping tile pin.
     pub fn conversion_bytes(source: &Prepared) -> Result<usize, CookError> {
