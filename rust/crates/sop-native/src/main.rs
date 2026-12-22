@@ -3136,7 +3136,7 @@ impl App {
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();self.street_touch.reset_vehicle();self.steer_guide=Default::default();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);if self.ticket_notice.arrival.is_some(){self.ticket_notice=Default::default();}}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
-        self.physics.reset();
+        self.physics.reset_for_session(startup);
         if held.is_some() && let Some(stream)=&mut self.streaming {
             stream.retire_held_prop_owners(u64::from(epoch),&self.physics)?;
         }

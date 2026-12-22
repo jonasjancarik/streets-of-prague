@@ -1216,9 +1216,11 @@ impl Streaming {
             || self.cache.counts().pending_jobs!=0
             || physics.pending_jobs()!=0 || self.optional_source_jobs()!=0 {return Ok(());}
         if !self.memory.below_targets(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()){return Ok(());}
-        // World arrivals have priority. Only reuse the otherwise empty
-        // job window after the full cold ring has stopped asking for tiles.
-        if !self.donors.more() && !self.cache.residents().any(|r| r.readiness == Readiness::Queued) {
+        // Finish the player's requested streets first. Cook their nearby
+        // collision sources before speculative support for more distant
+        // streets uses the remaining CPU target. The optional donors can
+        // still fill idle time once the local sources are ready.
+        if !self.cache.residents().any(|r| r.readiness == Readiness::Queued) {
             #[cfg(feature="rapier-physics")]
             if !self.r1_worker_lent() && !self.upgrades.active()
                 && let Some(scope) = &self.map_scope
@@ -1226,8 +1228,11 @@ impl Streaming {
                     crate::native_traffic::population_point(game, None), scope, self.memory.collision_cpu_target())
             {
                 crate::native_physics_io::start_cook(work, runtime, proxy);
+                return Ok(());
             }
-            return Ok(());
+            if !self.donors.more() {
+                return Ok(());
+            }
         }
         self.worker_pool.set_phase(false,true,false);
         self.restore_r1_worker();

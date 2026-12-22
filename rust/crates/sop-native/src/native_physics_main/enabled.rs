@@ -1249,6 +1249,9 @@ impl State {
             && (self.pending.as_ref().is_some_and(|p| p.lookahead.is_none()) || !self.sources_ready(cache))
     }
     pub fn reset(&mut self) {
+        self.reset_for_session(false);
+    }
+    pub fn reset_for_session(&mut self, startup: bool) {
         // A cancelled worker still occupies a real shared job slot until its
         // completion is acknowledged, even across a logical scene reset.
         let mut pending = self.pending.take();
@@ -1259,6 +1262,16 @@ impl State {
         let mut next = Self::new(self.requested);
         next.r2_requested=self.r2_requested;
         next.pending = pending;
+        // The initial save is installed after graphics setup. At that
+        // point only immutable collision geometry can exist, with no
+        // bodies, contacts or old Scene. configure_at still checks the
+        // exact map owner, and each use rechecks the ticket and Source.
+        if startup && self.epoch == 0 && self.scene.is_none() && self.map_scope.is_some() {
+            next.map_scope = self.map_scope.take();
+            std::mem::swap(&mut next.reusable, &mut self.reusable);
+            next.recipe_target = self.recipe_target;
+            next.warmed = self.warmed;
+        }
         *self = next;
     }
     pub fn configure(

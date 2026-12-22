@@ -1273,6 +1273,11 @@ fn idle_recipes_can_finish_before_scene_configuration_without_borrowing_it() {
     let last = state.plan_initial_recipe(&cache, point, &scope, limit).unwrap();
     assert_ne!(last.key.ticket, ticket);
 
+    // The host commits its startup save before configuring the Scene.
+    // That reset used to throw out all the finished geometry.
+    state.reset_for_session(true);
+    assert_eq!(state.warmed, 1);
+    assert!(last.cancel.load(Ordering::Acquire));
     // Finishing GPU setup is never conditional on the optional worker.
     let credit = Arc::as_ptr(&scope.scene_credit(&cache).unwrap().unwrap());
     state.configure(3, scope.clone(), Arc::new(PreparedBins::prepare().unwrap()),
@@ -1285,7 +1290,7 @@ fn idle_recipes_can_finish_before_scene_configuration_without_borrowing_it() {
     let retained = state.reusable.iter().flatten().next().unwrap();
     assert_eq!(retained.ticket, ticket);
     assert!(cache.owns_temporary_cpu(&retained.loan));
-    state.reset();
+    state.reset_for_session(true); // A live Scene always loses its recipes.
     assert!(state.reusable.iter().all(Option::is_none));
     assert_eq!(cache.counts().cpu_bytes, before);
 }
