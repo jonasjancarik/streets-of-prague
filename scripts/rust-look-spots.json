@@ -12,5 +12,6 @@
   "haje": { "at": [50.0312, 14.5262, 90], "note": "Háje, panel housing estate" },
   "dejvice": { "at": [50.1003, 14.3957, 250], "note": "Dejvice, interwar blocks" },
   "josefov": { "at": [50.08976, 14.4184, 93], "note": "Josefov, setts laid in arcs" },
+  "manesova": { "at": [50.07745, 14.44115, 95], "note": "Vinohrady tenements, asphalt and mosaic pavement" },
   "nabrezi": { "at": [50.08, 14.4138, 175], "note": "Embankment with trams, mosaic pavement and trees" }
 }
