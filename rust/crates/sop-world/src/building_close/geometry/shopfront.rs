@@ -412,7 +412,7 @@ fn stock_of(word: i32) -> i32 {
     }
 }
 /// The hour each trade puts its lights out; past midnight counts on from 24.
-fn closing(word: i32, key: u32) -> u32 {
+pub(in crate::building_close) fn closing(word: i32, key: u32) -> u32 {
     let r = chance(key, 40);
     if word_is(word, &["PIVNICE", "BAR"]) {
         if r < 0.2 { ALWAYS } else { 26 }

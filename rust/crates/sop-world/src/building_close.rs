@@ -86,6 +86,8 @@ pub struct Frontage {
     pub at: [f64; 2],
     pub normal: [f64; 2],
     pub word: u8,
+    /// When the window goes dark, as the shopfront itself has it; past midnight counts on.
+    pub closes: u8,
 }
 pub struct Wall {
     pub id: u32,
@@ -116,7 +118,7 @@ impl Wall {
             let ((a, from), run) = (first?, run?);
             let (code, along) = (code as i32, f64::from(u) - from);
             let word = if code < 64 { code } else { code % 64 };
-            (0..63).contains(&word).then(|| Frontage { at: [a[0] + run[0] * along, a[1] + run[1] * along], normal, word: word as u8 })
+            (0..63).contains(&word).then(|| Frontage { at: [a[0] + run[0] * along, a[1] + run[1] * along], normal, word: word as u8, closes: geometry::closing(word, code as u32 / 64) as u8 })
         })
     }
     pub fn bytes(&self) -> usize {

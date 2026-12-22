@@ -1333,7 +1333,7 @@ impl TileBytes {
         let mut fronts=Vec::new();
         if let Some(Ok(s))=shell.as_ref().ok().and_then(|s|s.as_deref()).map(|s|s.close.as_ref()){
             fronts.try_reserve_exact(crate::native_bins::street_props::FRONTS)?;
-            fronts.extend(s.walls.iter().flat_map(|w|w.frontages()).filter(crate::native_bins::street_props::serves).take(crate::native_bins::street_props::FRONTS));
+            fronts.extend(s.walls.iter().flat_map(|w|w.frontages()).take(crate::native_bins::street_props::FRONTS));
         }
         let bin_catalogue = catalogue.clone();
         ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,

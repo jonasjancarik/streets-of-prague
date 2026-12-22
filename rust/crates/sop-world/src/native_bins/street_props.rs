@@ -22,10 +22,10 @@ pub struct Prop {
 }
 const LIMIT: usize = 512;
 pub(super) const SOLIDS: usize = 64;
-/// Cafés and pubs looked at on one tile.
-pub(crate) const FRONTS: usize = 96;
+/// Mapped shops looked at on one tile.
+pub(crate) const FRONTS: usize = 384;
 pub(super) const MAX_BYTES: usize =
-    LIMIT * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * size_of::<Frontage>();
+    LIMIT * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
 /// Fast food and bistros: fewer tables, no beer and no board.
 const SNACKS: u8 = 8;
 /// Coffee and cakes: café, ice cream, confectioner's.
@@ -36,7 +36,7 @@ fn coffee(word: u8) -> bool {
 fn beer(word: u8) -> bool {
     matches!(word, 5..=7)
 }
-pub(crate) fn serves(f: &Frontage) -> bool {
+fn serves(f: &Frontage) -> bool {
     coffee(f.word) || beer(f.word) || f.word == SNACKS
 }
 /// The Old Town Square, from which the districts are measured.
@@ -54,6 +54,54 @@ fn unit(x: f64, y: f64, salt: u32) -> f64 {
 }
 fn design(x: f64, y: f64) -> u16 {
     (seed(x, y).wrapping_mul(0x9e37_79b1) >> 20) as u16
+}
+
+/// Light from a shop's window on the pavement, the walls beside it and whoever passes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShopLight {
+    /// The middle of the pool on the ground: map x, minus map y, height.
+    pub at: [f32; 3],
+    /// Away from the wall, on the same axes.
+    pub out: [f32; 2],
+    /// Linear colour with its strength in it.
+    pub colour: [f32; 3],
+    /// The hour it goes out; past midnight counts on from 24.
+    pub closes: u8,
+}
+impl ShopLight {
+    /// Half the depth of the pool and half its width along the wall, metres.
+    pub const REACH: [f32; 2] = [2.7, 2.3];
+    pub fn lit(&self, hour: f64) -> bool {
+        (if hour < 6. { hour + 24. } else { hour }) < f64::from(self.closes)
+    }
+}
+/// One light for each mapped shop, in its trade's colour. Doors a step apart share one.
+pub(super) fn shop_lights(a: &Around) -> Result<Vec<ShopLight>> {
+    let mut out: Vec<ShopLight> = Vec::new();
+    out.try_reserve_exact(a.fronts.len())?;
+    for f in a.fronts {
+        let [x, y] = [f.at[0] + f.normal[0] * 1.1, f.at[1] + f.normal[1] * 1.1];
+        let (px, pz) = (x as f32, -y as f32);
+        if a.world.placement_raw(x, y, 0) != 0 || out.iter().any(|s| (s.at[0] - px).hypot(s.at[1] - pz) < 2.6) {
+            continue;
+        }
+        // Tungsten and candles, cold tubes, or the usual warm white.
+        let tint: [f32; 3] = match f.word {
+            6 | 7 => [1., 0.58, 0.28],
+            1 | 4 | 5 | 9 | 22 | 24 => [1., 0.72, 0.42],
+            8 | 10 | 11 | 16 | 30 | 34 => [0.86, 0.96, 1.],
+            _ => [1., 0.86, 0.66],
+        };
+        let strength = 0.20 + 0.14 * unit(x, y, 0x5b09) as f32;
+        out.push(ShopLight {
+            at: [px, pz, a.world.ground(x, y) as f32],
+            out: [f.normal[0] as f32, -f.normal[1] as f32],
+            colour: tint.map(|c| c * strength),
+            closes: f.closes,
+        });
+    }
+    out.shrink_to_fit();
+    Ok(out)
 }
 
 /// Everything already standing, for spacing.
@@ -397,7 +445,7 @@ impl Placer<'_> {
         let stations = stations(self.around, cancelled)?;
         let [x0, y0, x1, _] = self.around.world.tiles[0].metadata.r#box;
         self.lamp_panels(&stations);
-        for f in self.around.fronts {
+        for f in self.around.fronts.iter().filter(|f| serves(f)) {
             ensure!(!cancelled(), "street props cancelled");
             self.terrace(f);
         }
@@ -757,4 +805,11 @@ fn vary(props: &mut [Prop]) {
         });
         props[i].design = first + best.unwrap_or(0);
     }
+}
+#[test]
+fn shop_windows_keep_their_hours_past_midnight() {
+    let shop = |closes| ShopLight { at: [0.; 3], out: [1., 0.], colour: [1.; 3], closes };
+    assert!(shop(19).lit(18.9) && !shop(19).lit(19.) && !shop(19).lit(2.));
+    assert!(shop(26).lit(23.5) && shop(26).lit(1.9) && !shop(26).lit(2.));
+    assert!(shop(31).lit(5.9), "a window that stays lit until morning");
 }
