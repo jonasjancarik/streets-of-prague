@@ -1,5 +1,6 @@
 //! Source streetGrass/streetLitter cosmetic geometry. No mover, floor, gameplay
 //! random source or renderer. The host supplies only genuine ready observations.
+use crate::ground_relief::weeds::Weed;
 use anyhow::Result;
 pub mod grass;
 pub mod litter;
@@ -10,6 +11,10 @@ pub trait Ground {
     fn grass(&mut self, point: [f64; 2]) -> Result<bool>;
     fn open(&mut self, point: [f64; 2]) -> Result<bool>;
     fn height(&mut self, point: [f64; 2]) -> Result<Option<f64>>;
+    /// Weeds in the paving of this cell.
+    fn weeds(&mut self, _cell: grass::Cell, _out: &mut Vec<Weed>) -> Result<()> {
+        Ok(())
+    }
 }
 #[derive(Debug)]
 pub struct Pending(pub &'static str);

@@ -7,7 +7,7 @@ export function sedanFinish(name: string) {
   if (name === 'RearWindow') return SEDAN_FINISH.rearGlass;
   if (name === 'LensCover') return SEDAN_FINISH.cover;
   if (name === 'Paint' || name === 'DoorPaint') return SEDAN_FINISH.paint;
-  if (['Polished', 'Nickel', 'BrakeSteel', 'MirrorGlass', 'Chrome', 'DarkChrome', 'DoorBright', 'DoorMirror'].includes(name)) return SEDAN_FINISH.metal;
+  if (['Polished', 'Nickel', 'BrakeSteel', 'MirrorGlass', 'Chrome', 'DarkChrome', 'DoorBright', 'DoorMirror', 'BlackGloss'].includes(name)) return SEDAN_FINISH.metal;
   if (['Cloth', 'Upholstery', 'Carpet', 'Stitch'].includes(name)) return SEDAN_FINISH.fabric;
   if (['LensRed', 'Ruby', 'Reflector', 'Lamp', 'Tail', 'AmberCell', 'RedLens', 'Optic', 'ProjectorGlass', 'Indicator'].includes(name)) return SEDAN_FINISH.optic;
   if (name === 'GaugeFace' || name === 'DisplayFace') return SEDAN_FINISH.dash;

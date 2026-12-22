@@ -3,12 +3,47 @@
 @group(1) @binding(6) var pavement_relief:texture_2d<f32>;
 @group(1) @binding(7) var pavement_far_sampler:sampler;
 fn pavement_layout(p:vec2<f32>,s:vec4<f32>)->f32{let pick=road_hash(floor(p/44.+vec2(.37,.71))+vec2(9.1));return select(select(s.b,s.g,pick<.78),s.r,pick<.45);}
+// Cubes split by hand, four to seven centimetres long in rows of about six: how much
+// of this pixel is joint, how near the broken edge, the way out, the cube's own
+// numbers, the middle of its place, which gives it one colour, and how much of the
+// pixel it fills.
+struct Cube{joint:f32,shoulder:f32,out:vec2<f32>,at:vec2<f32>,own:vec3<f32>,middle:vec2<f32>,whole:f32};
+fn pavement_cube(q:vec2<f32>,foot:mat2x2<f32>)->Cube{
+ let row=floor(q.y/.06);let x=q.x/.06;let k=floor(x);
+ let cut=vec3(k,k+1.,k+2.)+(vec3(grime_grain(vec2(k,row)),grime_grain(vec2(k+1.,row)),grime_grain(vec2(k+2.,row)))-vec3(.5))*.42;
+ var n=k;var a=cut.x;var b=cut.y;
+ if(x<cut.x){n=k-1.;b=cut.x;a=n+(grime_grain(vec2(n,row))-.5)*.42;}else if(x>=cut.y){n=k+1.;a=cut.y;b=cut.z;}
+ let own=grime_hash(vec2(n,row)+vec2(5.,17.));let turn=(own.x-.5)*.13;
+ let middle=vec2((a+b)*.5,row+.5)*.06;
+ var at=q-middle;at=vec2(at.x-at.y*turn,at.y+at.x*turn);
+ var w=at;if(asphalt_frame.control.w>.5){w+=(vec2(road_noise(q*53.),road_noise(q*53.+vec2(19.)))-vec2(.5))*.0058;}
+ let half_=vec2((b-a)*.03,.03)-vec2(.0016)-vec2(.0034)*fract(own.yz*vec2(13.7,9.1))*vec2(1.,.8);let r=.008;
+ let e=abs(w)-half_+vec2(r);let m=max(e,vec2(0.));let far=length(m);let inside=r-far-min(max(e.x,e.y),0.);
+ let out=select(select(vec2(0.,1.),vec2(1.,0.),e.x>e.y),m/max(far,.0001),far>0.)*sign(w);
+ // Filtered by the pixel's width across this very joint, as the setts are: at walking
+ // height the joints along the view stay sharp for much longer than those across it.
+ let across=max(abs(dot(foot[0],out))+abs(dot(foot[1],out)),.0012);
+ let blur=max(smoothstep(.02,.08,across),smoothstep(.016,.032,min(length(foot[0]),length(foot[1]))));
+ let sandy=max(.0066,-2.*inside);let filled=clamp((min(inside+across*.5,0.)-max(inside-across*.5,-sandy))/across,0.,1.);
+ let whole=smoothstep(-.002,max(across*.5,.002),inside)*(1.-blur*.7);
+ // Now and then one is out and the bed shows.
+ let gone=step(.996,own.z);
+ return Cube(mix(max(gone*whole,filled),.16,blur),mix(1.-smoothstep(.0005-across*.5,.009+across*.5,inside),.3,blur),out*(1.-smoothstep(.004,.03,across)),at*(1.-blur),own,middle,whole);
+}
 fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  let p=vec2(input.world.x,-input.world.z);let pixel=length(fwidth(p));let dg=1.-smoothstep(.12,.42,pixel);let dr=1.-smoothstep(.024,.084,pixel);
- let axes=vec2(cos(input.lay),-sin(input.lay));let q=vec2(p.x*axes.x-p.y*axes.y,p.x*axes.y+p.y*axes.x);
- var factor=vec3(1.);var relief=vec4(0.);
- if(asphalt_frame.control.y>.5){let sample=textureSample(asphalt_scan,asphalt_sampler,q/1.92);relief=textureSample(pavement_relief,asphalt_sampler,q/1.92);let warm=relief.b-.5;factor=(vec3(.23,.025,-.19)*warm+vec3(1.))*(pavement_layout(q,sample)*1.6);}
+ let axes=vec2(cos(input.lay),-sin(input.lay));let q0=vec2(p.x*axes.x-p.y*axes.y,p.x*axes.y+p.y*axes.x);
+ // Rows are laid by eye and wander a little.
+ let q=q0+(vec2(road_noise(q0*1.7),road_noise(q0*1.7+vec2(23.)))-vec2(.5))*.034+(vec2(road_noise(q0*7.1),road_noise(q0*7.1+vec2(31.)))-vec2(.5))*.012;
+ let foot=mat2x2<f32>(dpdx(q),dpdy(q));let cube=pavement_cube(q,foot);
+ var factor=vec3(1.);
+ if(asphalt_frame.control.y>.5){let whole=mix(cube.middle,q,smoothstep(.02,.05,pixel));let sample=textureSampleGrad(asphalt_scan,asphalt_sampler,whole/1.92,dpdx(q)/1.92,dpdy(q)/1.92);let warm=(cube.own.y-.5)*.5;factor=(vec3(.23,.025,-.19)*warm+vec3(1.))*(pavement_layout(q,sample)*1.6);}
  else{factor=vec3(pavement_layout(q,textureSample(pavement_far,pavement_far_sampler,q/2.))*1.25);}
+ let mend=mosaic_repair(q);
+ if(mend.x>.5&&asphalt_frame.control.y>.5){
+  let plain=textureSampleLevel(asphalt_scan,asphalt_sampler,q/1.92,0.).r;
+  factor=mix(vec3(.98,.99,1.02),vec3(1.05,1.,.93),mend.y)*(.86+.3*mend.y)*vec3(mix(.92,plain*1.6,.5*dg));
+ }
  // Straight double borders on a subset of the 44 m stretches.
  if(road_hash(floor(q/44.+vec2(.37,.71))+vec2(9.1))>.80){
   let cell=fract(q/1.92);
@@ -19,20 +54,41 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
   let stone=dot(factor,vec3(.25,.55,.2));
   factor=vec3(.88+.27*(stone-.8))*mix(.69,1.-.56*band,dg);
  }
- var c=vec3(.6866853124288864,.5972017883558645,.46778379610254284)*factor*(road_fbm(q*.25)*.1+.95);
+ var c=vec3(.64,.572,.465)*factor*(road_fbm(q*.25)*.1+.95);
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(asphalt_frame.control.z>.5){c*=(1.-grit.x*.22)*(1.-grit.y*.12*dg);}
+ let street=street_at(p);
+ // Every cube is cut from another piece of marble and set by hand.
+ let one=length(foot[0]);let two=length(foot[1]);
+ let fine=(1.-smoothstep(.015,.05,min(one,two)))*(1.-smoothstep(.07,.28,max(one,two)))*asphalt_frame.control.y;
+ let close=(1.-smoothstep(.0015,.008,pixel))*asphalt_frame.control.y;
+ let joint=cube.joint*fine;
+ if(mend.x<1.5){
+  let own=cube.own;let vein=road_noise(q*47.+own.xy*31.);let grain=road_noise(vec2(q.x*.8-q.y*.6,q.x*.6+q.y*.8)*211.);
+  let stone=mix(vec3(.99,.995,.99),mix(vec3(1.05,1.,.93),vec3(.93,.99,1.05),own.y)*(.88+.26*own.x-.16*step(.94,own.z)),cube.whole)*mix(1.,.74,cube.shoulder)*(1.+((vein-.5)*.24+(grain-.5)*.16)*close);
+  let sand=vec3(.2,.174,.135)*(.7+.6*grain)*mix(1.,.7,cube.shoulder*(1.-cube.joint));
+  // One in a hundred was replaced with whatever stone was at hand.
+  let other=mix(c,vec3(.36,.31,.265)*(.75+.5*own.x),step(.985,own.y)*cube.whole);
+  c=mix(c*.9,mix(other*stone,sand,cube.joint),fine);
+ }
+ if(mend.x>1.5){c=worn_asphalt(vec3(.13,.13,.132)*(.8+.4*road_noise(p*31.)),p,Street(9.,0.,9.,0.,0.,9.),pixel).colour*(1.-.45*(1.-smoothstep(.02,.05,mend.z)));}
+ c=worn_pavement(c,p,street,joint,pixel);
  c*=source_ground_relief(p);
  let w=asphalt_frame.weather;var wet=w.x;var shine=0.;if(w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}
- if(wet>.01){c*=mix(1.,.6,wet);let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);
+ if(wet>.01){c*=mix(1.,.6,wet);let puddle=street_puddle(p,street,wet);
  // Sloping joints scatter light, polished faces carry the reflection.
- let face=1.-smoothstep(.045,.29,length(relief.rg-vec2(.5)));
- let polish=road_hash(floor(q/.06)+vec2(5.,17.));
+ let face=1.-max(joint,cube.shoulder*.7);
+ let polish=cube.own.z;
  let gloss=mix(1.,.32+face*(.52+1.12*polish),dr*asphalt_frame.control.y);
  shine=(puddle*.4+gloss*.1)*wet;c*=1.-puddle*.35;if(w.w>.01&&dr*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*(.15+.85*w.z)*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;}
- var n=n0;if(asphalt_frame.control.y>.5){let v=(relief.rg-vec2(.5))*1.6;let xy=vec2(v.x*axes.x+v.y*axes.y,v.y*axes.x-v.x*axes.y);n=normalize(n+vec3(xy.x,0.,-xy.y)*abs(n.y));}
+ var rough=mix(.72,mix(.48+.2*cube.own.z+.25*cube.shoulder,.96,joint),fine);if(wet>.01){rough=mix(rough,.26+.3*joint,ground_soak(wet,1.-joint,fine));}
+ var n=n0;if(asphalt_frame.control.y>.5&&mend.x<1.5){
+  let bump=(vec2(road_noise(q*61.),road_noise(q*61.+vec2(9.)))-vec2(.5))*close;
+  let v=(((cube.own.zx-vec2(.5))*.13-cube.out*cube.shoulder*cube.shoulder*.9-cube.at*.9)*(1.-cube.joint)+bump*mix(.16,.5,cube.joint))*fine;
+  n=ground_tilt(n,vec2(v.x*axes.x+v.y*axes.y,v.y*axes.x-v.x*axes.y));
+ }
  c=source_dig_colour(c,input.world,dig);
- var lit=source_ground_lit(c,n,input.world,shine)+road_lamp_glints(input.world,n,shine,.018);
+ var lit=ground_finish(c,n,input.world,rough,shine)+road_lamp_glints(input.world,n,shine,.018);
  // Source mirrorOf: the sky, under the wet-street mirror where drawn (source_mirror).
  let slant=1.-max(normalize(asphalt_frame.eye.xyz-input.world).y,0.);let s2=slant*slant;
  let reflected=input.world+vec3(n.x,0.,n.z)*(.19*dr*wet);

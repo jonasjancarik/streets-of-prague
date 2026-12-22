@@ -29,6 +29,8 @@ pub struct ControlledMotion {
     class: FourWheelClass,
     motion: Option<HatchMotion>,
     near: bool,
+    /// Chosen when the car is first seen (`History::kit`).
+    kit: Option<u32>,
 }
 pub struct DrivenInstance {
     pub(super) owner: ModelIdentity,
@@ -53,6 +55,7 @@ impl ControlledMotion {
             class,
             motion: None,
             near: false,
+            kit: None,
         })
     }
     pub fn id(&self) -> CityActorId {
@@ -331,6 +334,7 @@ impl Renderer {
                 class: h.class,
                 motion: h.motion,
                 near: h.near,
+                kit: h.kit,
             }))
     }
 }
@@ -345,6 +349,7 @@ impl Frame {
             class: motion.class,
             near: motion.near,
             motion: motion.motion,
+            kit: motion.kit,
         };
         match self.history.binary_search_by_key(&motion.id.slot(), |h| h.id.slot()) {
             Ok(at) => {

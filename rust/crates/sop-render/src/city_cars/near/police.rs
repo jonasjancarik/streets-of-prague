@@ -531,6 +531,8 @@ impl Renderer {
                     .iter()
                     .find(|d| d.surface == Surface::Glazing)
                     .map_or(0..0,|d|d.indices.clone()),
+                kit: 0..0,
+                old: None,
             })
             .collect();
         let lamps = beacon_layout.as_ref().unwrap_or(&pose_layout);

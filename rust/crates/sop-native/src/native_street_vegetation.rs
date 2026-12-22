@@ -680,6 +680,29 @@ impl street_vegetation::Ground for Environment<'_> {
         ensure!(h.is_finite(), "vegetation actual finite height");
         Ok(Some(h))
     }
+    fn weeds(&mut self, cell: grass::Cell, out: &mut Vec<sop_world::ground_relief::weeds::Weed>) -> Result<()> {
+        let [x, y] = cell.centre();
+        let h = grass::CELL / 2. - 1e-6;
+        // A cell can lie across a tile seam; each tile lists its own.
+        let mut seen = [None; 4];
+        for (k, p) in [[x - h, y - h], [x + h, y - h], [x - h, y + h], [x + h, y + h]].into_iter().enumerate() {
+            let Some(id) = self.stream.coverage.at(p) else { continue };
+            if seen.contains(&Some(id)) {
+                continue;
+            }
+            seen[k] = Some(id);
+            let Some(cues) = self.tile(p)?.and_then(|t| t.ground_relief.as_ref().ok()?.as_ref()?.cues.as_ref()) else {
+                continue;
+            };
+            for w in &cues.weeds {
+                if grass::Cell::at(w.at.map(f64::from))? == cell {
+                    out.try_reserve(1)?;
+                    out.push(*w);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 pub async fn prepare(
     renderer: &mut sop_render::Renderer,

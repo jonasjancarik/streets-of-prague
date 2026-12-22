@@ -2,10 +2,10 @@ use sop_core::vehicle::FourWheelClass;
 use sop_world::models::traffic::{CLASSES, PreparedTrafficBodies};
 
 #[test]
-fn shipped_cars_prepare_all_eight_distinct_shared_ordinary_bodies() {
+fn shipped_cars_prepare_every_distinct_shared_ordinary_bodies() {
     let bodies =
-        PreparedTrafficBodies::decode(include_bytes!("../../../../public/cars.glb")).unwrap();
-    assert_eq!(bodies.bodies().len(), 8);
+        PreparedTrafficBodies::decode(include_bytes!("../../../../public/e0af0444/cars.glb")).unwrap();
+    assert_eq!(bodies.bodies().len(), CLASSES.len());
     assert!(bodies.retained_bytes() < 8 * 1024 * 1024);
     assert!(bodies.get(FourWheelClass::Police).is_none());
     let mut shapes = std::collections::BTreeSet::new();
@@ -51,7 +51,39 @@ fn shipped_cars_prepare_all_eight_distinct_shared_ordinary_bodies() {
     }
     assert_eq!(
         shapes.len(),
-        8,
+        CLASSES.len(),
         "different source classes were replaced by a shared hatch shape"
     );
+}
+
+#[test]
+fn far_bodies_come_in_two_sizes_that_fill_the_same_space() {
+    let bodies =
+        PreparedTrafficBodies::decode(include_bytes!("../../../../public/e0af0444/cars.glb")).unwrap();
+    for body in bodies.bodies() {
+        let reach = |part: &std::ops::Range<u32>| {
+            let mut ends = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+            for &i in &body.indices[part.start as usize..part.end as usize] {
+                let v = &body.vertices[i as usize];
+                // The optional parts, such as a roof box, are not on every car.
+                if v.painted >= 16. {
+                    continue;
+                }
+                for a in 0..3 {
+                    ends[0][a] = ends[0][a].min(v.position[a]);
+                    ends[1][a] = ends[1][a].max(v.position[a]);
+                }
+            }
+            ends
+        };
+        for age in 0..2 {
+            let [full, small] = [&body.parts[age], &body.parts[age + 2]];
+            assert_eq!((full.len() % 3, small.len() % 3), (0, 0));
+            let triangles = small.len() / 3;
+            assert!((1000..2800).contains(&triangles) && 5 * small.len() < 3 * full.len(), "{:?}: {triangles}", body.class);
+            for (a, b) in reach(full).into_iter().flatten().zip(reach(small).into_iter().flatten()) {
+                assert!((a - b).abs() < 0.08, "{:?} changes size: {a} to {b}", body.class);
+            }
+        }
+    }
 }
