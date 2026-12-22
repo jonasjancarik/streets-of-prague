@@ -1,8 +1,8 @@
 {
-  "bytes": 3724796,
-  "sha256": "af413e761999ed3ab38ac364609f9bd4758b5fbf4d008de568a79e0ba24373f5",
+  "bytes": 3724376,
+  "sha256": "543af5aa8d5c653b51144a757f2fc76bc032d9b090d89c79eb02aa0d9cc3fee8",
   "inputs": {
-    "street-road": "bd38f7c7a3b263b587ccb65f634190a2abb122e5a03eba21fbe21fdbfe6d17d8",
+    "street-road": "a44611254b8f386068592639d4a9363f83236e80b5937a54e7d9348b4171c834",
     "street-extra": "44ae962245ea8bb4203bbc1b34620d56d1d17fe135c77fb63cbdd9631eb79a6f",
     "street-old": "bc24cdab8711aebfb09c8dfc159ed237f1f3e4b47c0ffc23e7f1f0d1703540d9",
     "formed-sedan": "d47a9eb0c62fe3631fb9e66471263a8ea5260c0c0871bc31ef7407bdd4b44c24",
@@ -109,8 +109,8 @@
       ]
     },
     "van": {
-      "vertices": 6829,
-      "triangles": 7142,
+      "vertices": 6823,
+      "triangles": 7133,
       "parts": [
         1,
         2,
