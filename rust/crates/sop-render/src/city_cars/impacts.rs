@@ -320,7 +320,7 @@ fn far_surface(vertex:Output,front:bool)->vec3<f32>{{
  let highlight=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud);
  let lamps={lamp};
  in.car_area=in.car_area%16u; // the dirt above it is spent in c
- let reflected=car_coat(c,n,v,lamps,f32(in.car_area));
+ let reflected=far_coat(in.wear_original)*car_coat(c,n,v,lamps,f32(in.car_area));
  return diffuse+highlight+c*{diffuse_lamp}+reflected+in.color*max(in.lamp,0.)*1.6;
 }}
 "#));
@@ -329,6 +329,9 @@ fn far_surface(vertex:Output,front:bool)->vec3<f32>{{
         "normalize(i.normal),1.);return worn;",
         "normalize(i.normal),car_worn(i.car_area/16u));return car_dust(worn,i.wear_local,i.wear_original,normalize(i.normal),i.car_area/16u);",
     )?;
+    // The near bank's rule for black trim and tyres, from the mesh's own colour: only
+    // paint, glass and bright metal are lacquered.
+    source.push_str("\nfn far_coat(c:vec3<f32>)->f32{let b=dot(c,vec3(.3,.59,.11));return select(mix(.08,1.,smoothstep(.035,.17,b)),1.,b<.04&&c.b>c.r*1.25);}\n");
     source.push_str(super::kit::DUST);
     source.push_str(&crate::car_environment::frame::wgsl());
     source.push_str(&blow_shader()?);

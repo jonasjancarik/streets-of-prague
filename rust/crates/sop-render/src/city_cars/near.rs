@@ -643,7 +643,18 @@ pub(crate) fn street_finish(mut s: String) -> Result<String> {
     replace(&mut s, glazing, &format!("{glazing}let glass=street_glazing(in);"))?;
     replace(&mut s, "in,front,vec3(1.),1.", "in,front,glass.rgb,1.")?;
     replace(&mut s, "select(.7,1.,in.lit< -1.5)", "glass.a")?;
-    s.push_str(include_str!("near/finish.wgsl"));
+    let finish = include_str!("near/finish.wgsl");
+    if !s.contains("wear_local=position;") {
+        s.push_str(finish);
+        return Ok(s);
+    }
+    // Lit profiles know the unmoved local position, so each substance can have its
+    // own grain, wear and roughness. `along` turns local relief into the world.
+    crate::car_environment::output_field(&mut s, "@location(9) @interpolate(flat) along:vec2<f32>")?;
+    replace(&mut s, "out.wear_original=color;", "out.wear_original=color;out.along=normalize(car.model[0].xz);")?;
+    replace(&mut s, "+coat*car_coat(", "+street_sheen(n,v,cloud)+coat*car_coat(")?;
+    s.push_str(&finish.replace("fn street_opaque(", "fn street_shape("));
+    s.push_str(include_str!("near/materials.wgsl"));
     Ok(s)
 }
 /// The formed coupe has a separate fragment shader and its own material codes.

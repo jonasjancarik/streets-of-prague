@@ -83,6 +83,25 @@ mirrors and lamps) takes over when the car is about 75 pixels long at 1080p. `SM
 the overhead camera switch at the same size on screen. The packet keeps both, and the older
 two bodies, as runs of one index buffer; a size costs a draw only when some car needs it.
 
+## What the car's surfaces are made of
+
+`city_cars/near/materials.wgsl` gives each finish code its own roughness, relief and wear,
+at real scale in metres on the unmoved body. It binds no textures.
+
+| Code | Substance | Treatment |
+| --- | --- | --- |
+| 1 | Lacquer | Mirror with faint orange peel; flakes only in silvers, greys and blues |
+| 2 | Brightwork, black gloss | Mirror; the dark mouldings a little softer |
+| 3 | Seat cloth | No mirror, 3 mm weave, heathered yarn, fuzzy rim |
+| 4 | Plastic or rubber | Leather grain and uneven sun fading; seals are plain, dull rubber |
+| −1 | Wheels | Satin alloy under brake dust, worn tread, dull sidewall with dried road water |
+
+Rough surfaces drop the lacquer's mirror (`coat`) for a broad lobe, `street_sheen`. Seals
+share code 4 with plastic: they are authored a cooler black, and the blue to red ratio
+tells them apart because baked shading scales both alike. Cabins get codes from
+`src/cabinGeometry.ts`. Black parts take less of the brown road film, which used to turn
+them to mud. All relief fades out before a grain gets smaller than a pixel.
+
 ## Building another modern car
 
 The estate (`assets/cars/estate.py`, `estate_form.py`) is the pattern for the next ones.
