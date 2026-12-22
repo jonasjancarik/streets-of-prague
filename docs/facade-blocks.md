@@ -45,7 +45,8 @@ The parts below are shared by all sets.
   under a glazed one, one tall pane, four rows, panels only, planks on iron straps (Malá
   Strana), or wide panes one above another (between the wars). Two in five are varnished, the rest
   painted, mostly brown, then dark green and grey. Handles are bronze, iron or steel. The
-  glass is clear, small-paned, behind a grille, or etched. The steps stay those of the older door cell, because walking and physics use them.
+  glass is clear, small-paned, behind a grille, or etched. The steps stay those of the older door cell, because walking and physics use them;
+  the granite threshold over them is only drawn.
 - Rooms (`rust/shaders/household.wgsl`): one household number per window chooses its
   curtains, blind, plant, lamp and furniture. `Window::pick` in Rust and `household_of` in
   the shader must agree; a test checks the Rust side of the formula.
@@ -55,6 +56,12 @@ The parts below are shared by all sets.
   of boxes standing for its mouldings. The shader follows the sun through them and fades
   the result out with distance. The table has room for 4,000 entries of 16 bytes and is
   the same for every house.
+- Light in the shade (`street_bounce` and `shade_grain` in `native_relief.wgsl`): sunlight
+  thrown back by the street, gone at 40 m, and a little more sky on grain that leans up.
+- Geraniums (`blocks/flowers.rs`): one window in ten below the fifth floor has a box. Leaves
+  and florets are single faces up to the second floor, larger and fewer above.
+- Beside a shopfront the courses of a banded ground floor end against a plain strip
+  (`margins` in `blocks.rs`).
 
 ## Materials
 
