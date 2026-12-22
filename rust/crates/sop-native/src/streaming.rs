@@ -241,6 +241,7 @@ pub struct Streaming {
     bin_catalogue_error: Option<String>,
     _bin_catalogue_charge: Option<sop_world::streaming::TemporaryCpu>,
     joined: u64,
+    charles_stone_needed: Option<bool>,
     wires: crate::native_stream_wires::State,
     wire_revision: u64,
     pub(super) shades: crate::native_foot_shade::State,
@@ -688,7 +689,18 @@ impl Streaming {
     pub fn joined(&self) -> u64 {
         self.joined
     }
+    // Slab materials are immutable for a published street. Reconsider
+    // them on CPU publication, replacement or eviction. Device readiness
+    // and failed funding can still retry independently of this answer.
+    pub(super) fn needs_charles_stone(&mut self) -> bool {
+        *self.charles_stone_needed.get_or_insert_with(|| {
+            self.cache.residents().filter_map(|r| r.payload.as_ref()).any(|p| {
+                p.chunks.iter().any(|c| c.material == sop_world::MaterialFamily::CharlesStone)
+            })
+        })
+    }
     pub fn geometry_changed(&mut self) {
+        self.charles_stone_needed = None;
         self.built_up.changed();
         self.joined = self
             .joined
@@ -1024,6 +1036,7 @@ impl Streaming {
             bin_catalogue_error,
             _bin_catalogue_charge: bin_catalogue_charge,
             joined: 1,
+            charles_stone_needed: None,
             wires,
             wire_revision: 1,
             shades:crate::native_foot_shade::State::new()?,close:Default::default(),markets,benches:Default::default(),
