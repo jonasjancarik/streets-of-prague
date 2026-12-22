@@ -22,9 +22,9 @@ other operating systems, external distribution and cutover are outside this phas
 | --- | --- |
 | Milestone | B · ordinary frame pacing and simulation stalls, before further qualification |
 | Recommended | [R108](../.codex-attachments/r2-check/Streets-of-Prague-eea9ee1-R108/play.cmd) · 409548c5f |
-| Development | [R116 High](../.codex-attachments/r2-check/Streets-of-Prague-eea9ee1-R116/Play-1080p-High.cmd) · e299a037 executable · five checksums verified |
-| Latest matched drives | Wilsonova 960 m, High, DX12 Immediate with light input. R113 control 118.1 FPS, p95 11.94 ms. R116 174.8 FPS, p95 9.27 ms. |
-| Main problems | The 1.32 km extension completed but support for 63_67 held for 508 ms. Check VSync cadence, constrained worker contention and repeated uploads. |
+| Development | [R120 High](../.codex-attachments/r2-check/Streets-of-Prague-eea9ee1-R120/Play-1080p-High.cmd) · db1592b5 executable · five checksums verified |
+| Latest matched drives | Wilsonova 960 m, High, DX12 Immediate with light input. R113 control 118.1 FPS, p95 11.94 ms. R120 189.5 FPS, p95 8.71 ms. |
+| Main problems | Longer trips still wait for collision geometry. Measure worker contention, desktop cadence and one unexplained Old Town startup failure. |
 | Next | Keep p95 below 16.67 ms and verify the tail on live drives and on foot. |
 
 ## Verified inheritance and limits
@@ -135,6 +135,242 @@ at 1,124 m. Exclude that trial. The packaged repeat `east116i` used the
 inner lane after the standard route. It reached 1,323 m but waited 508 ms
 at step 7021 to replace a street first built at step 2572 without collision.
 
+R117 on the same station save, 22 Dec. Keep vehicle physics at 60 Hz
+and automatically interpolate continuous poses above 60 FPS. Compare
+with the light-feedback R113 control in the table above.
+
+| R117 | liveB18 | liveLow18, 3 GiB |
+| --- | ---: | ---: |
+| FPS | 181.2 | 184.0 |
+| Frame p95 / p99 / worst, ms | 8.86 / 10.51 / 26.34 | 8.59 / 10.23 / 28.05 |
+| Frames >16.67 / 33 / 50 ms | 9 / 0 / 0 | 3 / 0 / 0 |
+| Same step ≥50 ms, count / total / worst | 2 / 130 ms / 68 ms | 7 / 858 ms / 449 ms |
+| CPU redraw / GPU, ms | 5.37 / 2.59 | 5.31 / 2.56 |
+| Peak working set / allocated GPU, MiB | 3,986 / 2,161 | 3,817 / 2,160 |
+
+At step 1554 the driver waited on (58,63) then (59,63). A paid
+street worker already held one slot. Holding back a second full worker
+left 41 MiB available for a 57 MiB collision job. The regular drive
+also rebuilt (61,63) after consuming the paid copy 12 s earlier.
+
+The R117 extended exit (eastB18, 1,324 m) ran at 165.9 FPS, p95 9.54,
+p99 11.20, worst 27.89 ms. The two pauses over 50 ms totalled 152 ms
+with an 82 ms maximum, down from 12 totalling 1.21 s on R116. Both
+needed collision geometry that had been prepared and discarded earlier.
+
+The 60 Hz FIFO run (autoF18, 961 m) delivered 59.95 FPS, p95 18.95,
+p99 19.91, worst 41.57 ms. It had one 116 ms pause, one frame over
+33 ms and no frame over 50 ms. Automatic interpolation stayed off.
+The GPU averaged 3.22 ms. Check intermittent CPU waits during surface
+preparation separately from presentation and the interactive controls.
+
+The next trial (2e712c66e, B20) kept paid collision geometry, reused
+lighting data and scheduled the contact shade of prepared walls before
+optional map upgrades. At Vinohradská 15/15 fronts appeared in 3.68 s
+vs 10.42 s on R117 (fronts20). Overhead captures match. Eye captures
+used different ticks, so compare those again after both loads settle.
+
+The first three drives ran during unrelated CPU activity. Host CPU
+medians were 48–54% vs 31–33% for R117. Both normal and extended drives
+had zero same-step pauses ≥50 ms, but recorded 10 and 19 frame intervals
+over 33 ms. The 3 GiB drive had four pauses totalling 329 ms. Keep these
+trials separate. At 30% host use the 3 GiB repeat (liveLow20b) ran at
+191.7 FPS, p95 8.52, p99 10.79, worst 40.76 ms, 2 frames over 33 ms.
+No simulation pause reached 50 ms, peak working set 3,854 MiB. Mean
+redraw 5.04 ms, GPU 2.48 ms, upload 215 KiB per advance vs 474 on R117.
+
+The Wilsonova patient recovered after 9 s of treatment (medB20). Both
+crew returned. No repeat of the dispatch freeze. A later one-star police
+dispatch held tick 3128 for 1.16 s while rebuilding tile (59,61).
+
+B21 (1b70fc270, private 99908c69) kept the same High settings. Host CPU
+medians were 34% on the regular drive, 38% at 3 GiB and 32% on the exit.
+
+| Trace | FPS | p95 / p99 / worst ms | Frames >33 ms | Pauses ≥50 ms | Peak MiB |
+| --- | ---: | ---: | ---: | --- | ---: |
+| liveB21 | 184.2 | 8.78 / 10.59 / 39.88 | 2 | 107 ms | 4,081 |
+| liveLow21 | 175.2 | 9.10 / 11.84 / 34.78 | 1 | 71 + 55 ms | 3,828 |
+| eastB21 | 168.6 | 9.53 / 11.44 / 44.84 | 4 | 85 ms | 4,202 |
+| oneIT21, 1,200 people | 150.9 | 11.00 / 11.72 / 33.40 | 1 | none | 4,006 |
+
+No interval over 50 ms. Advancing uploads on Wilsonova fell from 482
+to 212 KiB vs R117. A visual replacement of (60,63) preceded a cold
+collision request at step 506. At 1,324 m the exit drive had dropped
+(60,67) just 275 ms before needing it. The early bench transaction
+still left one-frame holds. Check the actual refusal before keeping it.
+
+The medB21 patient recovered and both crew returned. The test failed
+its live maintenance check. A traffic refill waited for bus road data
+while steps continued. Crowd redistribution stalled at pass 62 for
+about 13 simulation seconds. Repeat the unchanged check after separating
+the half-second city timer from optional vehicle replenishment.
+
+B22–23 (9a259927a, private 1578caef) carried collision shapes across
+verified identical tile replacements. Projecting the existing cook order
+along the car velocity prepared (61,67) in time on both long drives.
+Using the last published camera for bench updates eliminated the short
+bench waits in all four drives below. The 100 focused native checks passed.
+
+| Trace | FPS | p95 / p99 / worst ms | Frames >33 ms | Pauses ≥50 ms | Peak MiB |
+| --- | ---: | ---: | ---: | --- | ---: |
+| liveB23 | 189.1 | 8.59 / 10.09 / 29.68 | 0 | none | 4,160 |
+| liveLow23, 3 GiB | 199.0 | 8.26 / 10.29 / 20.86 | 0 | none | 3,893 |
+| eastB23 | 176.9 | 9.02 / 10.56 / 35.85 | 1 | 5 totalling 746 ms | 4,302 |
+| eastB23b | 178.0 | 9.04 / 10.72 / 28.23 | 0 | 2 totalling 149 ms | 4,222 |
+| oneIT18b, R117 Old Town | 127.4 | 12.33 / 13.17 / 31.71 | 0 | none | 4,021 |
+| oneIT23c, Old Town | 138.5 | 11.91 / 12.73 / 28.14 | 0 | none | 3,990 |
+
+Back-to-back 1,200-person walks. Uploads per advancing frame fell from
+802 to 306 KiB. An earlier launch (oneIT23) exited with 0xc0000374 at
+startup. No dump found. Both following candidate launches completed.
+The longest driving pause (491 ms) involved (58,66), over 700 m away.
+
+The unchanged medB22 and medB23 checks passed with active population
+maintenance beyond 440 m and both medics back after 9 s of treatment.
+The earlier 15 s dispatch freeze did not recur. Two concurrent offscreen
+city loads still delayed required collision work by up to 1.14 s (medB23).
+
+B24–25 (00779aeba, private e3fbcdc5) identified the exact vehicle behind
+each physics wait. An approaching bus and a parked car waited 694 ms for
+(62,65) with 3 GiB. Keep a worker available during background loading,
+refresh collision scheduling on replacement and reuse an outlying spare
+only after a nearer cook succeeds. Required car and player contacts stay
+protected. The 100 focused native checks passed on both builds.
+
+| Drive | FPS | p95 / p99 / worst ms | Frames >33 ms | Pauses ≥50 ms | Peak MiB |
+| --- | ---: | ---: | ---: | --- | ---: |
+| liveLow24, 3 GiB | 186.6 | 8.64 / 10.90 / 25.03 | 0 | 3 totalling 813 ms | 3,859 |
+| liveLow25, 3 GiB | 201.2 | 8.14 / 9.65 / 23.74 | 0 | none | 3,877 |
+| liveB25, adaptive | 194.0 | 8.43 / 9.99 / 22.63 | 0 | none | 4,133 |
+| eastB24, 1,324 m | 180.3 | 8.74 / 10.29 / 24.39 | 0 | 2 totalling 125 ms | 4,252 |
+| eastB25, 1,324 m | 175.4 | 9.12 / 10.64 / 26.61 | 0 | none | 4,177 |
+
+All driving queries hit on B25. Tile (63,67) finished about 880 ms before the
+long drive needed it. Tile (62,65) finished early on liveLow25 but the bus
+did not need it in that run. Recheck the longer route for frame cost.
+The R117 and B24 fixed-time overviews and street views matched byte for
+byte in four 1080p High summer and winter comparisons (steady24).
+
+B26–28 (b0be46bd9 plus working diagnostics and medical readiness,
+cd19bf0b). Active scene replacements check exact collision equivalence.
+Stamp step walls into placement during construction. Reject market probes
+outside the loaded site tickets. A CPU-only scratch spike can stop
+speculation for one local sample before eviction. Hard ceilings still
+apply. The focused run passed 132 native, two world and seven core checks.
+
+| Trace | FPS | p95 / p99 / worst ms | Frames >16.67 / 33 ms | Pauses ≥50 ms | Peak MiB |
+| --- | ---: | ---: | ---: | --- | ---: |
+| liveB28 | 183.3 | 8.67 / 10.15 / 24.21 | 3 / 0 | none | 4,049 |
+| liveLow28, 3 GiB | 185.6 | 8.70 / 10.60 / 24.47 | 3 / 0 | none | 3,868 |
+| eastB27 | 187.7 | 8.69 / 10.39 / 39.93 | 12 / 2 | 87 ms | 4,216 |
+| eastB28 | 178.4 | 8.98 / 10.63 / 26.80 | 11 / 0 | none | 4,230 |
+| oneIT27, 1,200 people | 130.0 | 12.47 / 13.30 / 29.34 | 2 / 0 | none | 4,028 |
+| oneIT28, 1,200 people | 134.5 | 12.32 / 12.81 / 26.71 | 1 / 0 | none | 4,036 |
+
+Wilsonova CPU/GPU averaged 5.31/2.53 ms. Uploads averaged 206/158 KiB
+on advancing/same-step frames. Old Town retained all 1,200 people and
+submitted continuous camera motion. On eastB27 a pressure sample during
+a loading job evicted 13 collision cooks. The (62,67) sedan needed one
+35 s later. On eastB28 it hit, but the new sample guard did not trigger.
+Another upgrade evicted 16 at once later. Retest the sustained case.
+
+On medB24 and medB25 a second ambulance dispatch cost 2.63–3.11 s.
+Like TypeScript, prefer a supported street from the original 30 tries.
+Keep the first cold route for strict fallback. Hold a reachable casualty
+through a gap between responses (medB26b lost care at 62.65 simulated
+seconds), and reuse paid ground within the 300 m response district.
+The patients recovered on both B27 runs and four B28 runs.
+Accelerated 5 Hz inspection still blocked for 510–770 ms at a far
+image transition in three B28 runs. In dualB28c the nearby wait was 42 ms. Separate these wall times from live pacing.
+
+R118 High retest (cd19bf0b). The 1,324 m repeat (eastB28b) reached
+168.4 FPS, 9.50 / 11.19 / 35.49 ms, one frame over 33 ms and no
+50 ms repeat, 4,303 MiB. On the full status sampler (gpuB28, ~1,000
+polls), 76.8 → 122.2 FPS, p95 25.08 → 20.07, p99 29.79 → 22.58,
+worst 54.33 → 32.89 ms, 35 → 0 pauses. With a 3 GiB city budget
+(limitedB28, CPU diagnostics) 86.4 → 133.0 FPS, p95 23.33 → 18.80,
+p99 28.19 → 21.28, worst 49.86 → 54.56 ms, 38 → 0 pauses.
+That drive took 67.7 s for 961 m. Keep these full-poll results separate.
+
+B29–30 (bdb796882). At 5 Hz the accepted car travelled 10.1 m
+between views. The 8 m camera cut rule then waited 606 ms for an image
+374 m away (medB29). Check each accepted step of the same car and
+compare the camera shift with that displacement. Keep the 8 m rule
+for unverified motion. The patient recovered in medB30 and the far wait
+disappeared. One extended attempt to break the car for a fire test instead
+triggered a legitimate arrest. Earlier a crew sprayed water (dualB28b),
+but a repeat retired without spraying (dualB28c). Investigate separately.
+
+eastB29 hit a 487 ms motorcycle hold on (59,66), prepared as ground at
+initial placement. Extend the existing funded departure check to those
+constructors. Keep the hard cap. At 112.9 s a 325 MiB temporary overshoot
+discarded 13 paid collision sets. Recheck a full in-flight loan, including
+pending replacements, for the same single sample. 146 focused native tests
+passed. A wider filter found 30 canonical physics failures also failing on
+the R113 control. Some fixture paths and errors differ.
+
+B31 (ed898f83f, b94fa4058) indexes immutable land layers at publication
+and combines finite checks. The four steady24 / steady31 captures
+matched byte for byte, summer and winter, overhead and eye level.
+The median of 393,216 bounds checks fell from 9.95 to 9.38 ns each.
+Renderer CPU averaged 2.25 → 2.20 ms on liveB28 / liveB31, ticks
+400–3840. B31 ran 960 m at 186.5 FPS, 8.53 / 10.14 / 34.01 ms,
+one interval over 33 ms and no simulation repeat of 50 ms. At tick
+2379 the city encoder took 13.8 ms during a 5.17 MiB upload.
+
+B33 (3a3fb8cb1) keeps the 40 m departure endpoint search and checks
+each new street once. At the Anděl incident, 243 road choices needed
+15 metadata checks instead of 3,857. In dualB33 the patient stayed
+protected at 447 m, recovered after nine seconds of care and both medics
+returned. After a fire-engine replacement all three firefighters reached
+the original wreck and applied water. The 3 GiB drive liveLow33 hit
+traffic at 655 m. Exclude it from full runs. It lost a paid collision
+for (61,64) 737 ms before use and froze for 95 ms at tick 1655.
+
+**R119** (068799b43 plus the inherited fixes, d2121152). 150 focused
+checks passed. The governor keeps a single 250 ms sample for tile
+scratch even across a new hardware reading. Paid collision copies
+survive a bounded street replacement through its private upload.
+High 1080p, DX12 Immediate, real Rapier, light input and GPU queries.
+
+| Trace | FPS | p95 / p99 / worst ms | >16.67 / 33 ms | Pauses ≥50 ms | CPU / GPU ms | Peak RAM / GPU MiB |
+| --- | ---: | ---: | ---: | --- | ---: | ---: |
+| liveB34, 960 m | 185.4 | 8.70 / 10.19 / 26.45 | 5 / 0 | none | 5.27 / 2.55 | 4,175 / 2,161 |
+| liveLow34, 960 m, 3 GiB | 189.9 | 8.57 / 10.44 / 20.45 | 6 / 0 | none | 5.14 / 2.55 | 3,855 / 2,162 |
+| eastB34, 1,324 m | 183.5 | 8.87 / 10.29 / 27.83 | 7 / 0 | 57 ms at 1848 | 5.33 / 2.55 | 4,227 / 2,157 |
+| oneIT34, 1,200 people, walk | 136.1 | 12.08 / 12.85 / 28.33 | 1 / 0 | none | 7.21 / 1.48 | 3,997 / 2,295 |
+
+The 3 GiB sedan found (61,64) ready. Before the Old Town walk there
+were 151 ms at entry and 72 ms at step 403. The walk itself showed
+136 distinct camera positions/s. In liveB34 ticks 400–3840 each sun
+refresh averaged 425 tree instances submitted and 9,589 rejected.
+The first Lidická walk did not move. The packaged repeat (lidDef34b)
+covered 28.6 m at 60.06 FPS synchronized, p95/p99/worst 17.78/20.63/
+33.43 ms. The longest repeated step at entry fell from 417 to 89 ms.
+An 81 ms overhead interval still needs attribution.
+
+**R120** (43774f42b plus inherited changes, db1592b5). 150 native and
+43 renderer checks passed. Same settings and maps as R119 above.
+
+| Trace | FPS | p95 / p99 / worst ms | >16.67 / 33 ms | Pauses ≥50 ms | CPU / GPU ms | Peak RAM / GPU MiB |
+| --- | ---: | ---: | --- | --- | ---: | ---: |
+| liveB36b, 961 m | 189.5 | 8.71 / 10.78 / 25.05 | 4 / 0 | none | 5.15 / 2.56 | 4,081 / 2,161 |
+| oneIT36, 1,200 people, walk | 127.7 | 12.62 / 13.50 / 28.13 | 2 / 0 | none | 7.68 / 1.49 | 4,033 / 2,295 |
+
+At Old Town the replacement for (54,65) was cooked 2.15 s before use.
+The 72 ms stop at step 403 disappeared. The first step still held for
+152 ms. The full 28.6 m walk showed 127.6 distinct camera positions/s.
+Walking was slower in this sample, mostly in simulation. The first
+drive attempt stopped before boarding and is excluded. On ticks 400–3840
+the mean encoding time went from 0.894 to 0.828 ms. The driving p99
+rose by 0.59 ms. Recheck both tails before attributing a gain.
+
+A separate allocation trace of ticks 400–3840 includes Rust requests
+on the frame and renderer threads. Median requested bytes on repeated
+steps fell from 1.24 to 0.81 MB, on advancing frames from 1.78 to
+1.22 MB. Advancing p95 request count fell from 2,359 to 905. Do not
+rank frame times from the instrumented runs (alloc113s / alloc18).
+
 The old upload counter dropped some individual writes during aggregation.
 Only compare its recorded subset within R113–R116. Shadow and main
 views cull independently. During the drive, about 290 figures were candidates
@@ -161,67 +397,173 @@ step 348 in Old Town with all 32 bin slots full. Swept collision admission
 kept the scene running with 1,200 pedestrians. Nearby, loose and contacted
 bins retain physical authority. All standing catalogue rows remain visible.
 
-1. [ ] Reuse unchanged presentation rows and uploads. Invalidate for motion,
+**Experiment status, 22 December.** A check records an implemented and
+measured optimization. Remaining coverage and tradeoffs are noted below.
+
+1. [x] Reuse unchanged presentation rows and uploads. Invalidate for motion,
    interpolation, camera, transfers, scene, tile, lighting and device changes.
-2. [ ] Test pedestrian visibility before pose and instance preparation. Check
+   40315e3d5, fee255df6, 0e0e2aa34 and 033c60a08 reuse ground fits,
+   furniture, exact skeleton samples and material writes. Repeated-step
+   extraction dropped from 66,654 to 5,740 median Rust bytes (alloc113s /
+   alloc18). An accepted tick alone cannot key an interpolated picture.
+2. [x] Test pedestrian visibility before pose and instance preparation. Check
    all views, shadow casters, boarding, umbrellas and sudden camera turns.
-3. [ ] Reuse stable crowd identities, support samples and obstacles. Check
+   6eec24998 packs about 80 of 290 candidates on the drive. The eye,
+   sun and lamp tests keep uncertain bounds. Edge, turn, low-sun and
+   passenger identity checks passed. The ordinary walk covers three views.
+   Rain and boarding together still need a targeted visual check.
+3. [x] Reuse stable crowd identities, support samples and obstacles. Check
    bridges, removal, moving blockers, held actors and replacement.
-4. [ ] Count tree casters and measure GPU shadow passes where supported. Cull
+   a9de24f13, fbfd59d9d, 104c58eba and 6d6ae8faf share identity, ground
+   and obstacle work within its valid lifetime. Bridge masks, passenger
+   retirement, driver holds and tile-grid tests passed. Moving blockers
+   stay live. The full crowd step averaged 0.63 ms on the phaseB33 drive.
+4. [x] Count tree casters and measure GPU shadow passes where supported. Cull
    conservatively for the sun view including offscreen and low-sun shadows.
-5. [ ] Validate and pack each row once. Preserve identity checks, failure
+   053e3af85 and dc60ec33c cut sun work and merge contiguous visible
+   ranges. GPU sun refresh cost 1.05 → 0.29 ms on gpu046a / gpuB10.
+   Wind, falling trees, bloom, offscreen and low-sun checks passed.
+   Historical survey count mismatches remain separate from culling.
+5. [x] Validate and pack each row once. Preserve identity checks, failure
    atomicity, peak accounting and the previous valid picture.
+   04d5e2060, 11ac81cb6, b4feb610a and 2801f5531 reuse ordered cycle
+   ranges, rosters and scratch. Reordering, unchanged uploads and invalid
+   packets passed in b046-renderer17b. Advancing-frame allocation count
+   p95 fell from 2,359 to 905 across the combined changes.
 6. [ ] Refresh costly service resources on real input or readiness changes.
    Include quality changes, worker results, new scenes and device recovery.
+   **Measured, with further work on lighting.** 47c43109a caches service
+   assets and transport charges. 81ebc5f77, b35e5d349 and cf92d500c key
+   market, furniture and tree light work to real changes. In matched
+   phaseB33 / phaseB35 driving, 9533f9b18 reduced bridge stone demand
+   checks from 37.9 to 0.6 µs per redraw. Readiness still drives actual
+   uploads. Responders and transport averaged 16 and 7 µs. Vehicle
+   lighting averaged 373 µs and vegetation 188 µs including new work.
 7. [ ] Amortize repeated visibility tests conservatively. Reconsider hidden
    geometry promptly. Check turns, jumps, elevation and replacement.
+   **Measured, pending full scene comparisons.** dc60ec33c, ed898f83f and
+   b94fa4058 share contiguous ranges, SIMD clip checks and a land index.
+   Other clip variants lost in the bounds benchmark. 7cd5b7b9a indexes
+   ordered ground draws by role. ec9eddd25 reuses crown bounds in the
+   camera and sun passes within 1 MiB. Direct vs cached range and DX12
+   role-order checks passed. B35 Vinohradská pixels differed only in
+   focus-dependent controls. Both versions stopped at (52,66) on the
+   alternate map. Check the packaged R8/R11 banks independently.
 8. [x] Separate probe and pose uploads, command recording, encoder finish
    and queue time. Sample the optimized DX12 build against locked wgpu 30.0.2.
    Compare serial and parallel passes in one ordered submission, including
    CPU contention, GPU time and p95/p99 in the full city. Evaluate batching,
    bundles, indirect draws and the likely gameplay gain of direct DX12 before
    considering any backend change.
-9. [ ] Prioritize motion above 60 FPS. Count repeated camera, player and
+9. [x] Prioritize motion above 60 FPS. Count repeated camera, player and
    nearby actor poses per present. Compare accepted-snapshot interpolation
    with the fixed-step baseline, including input delay, identity changes,
    holds, cuts, teleports and resets. Keep simulation state authoritative.
-10. [ ] Test two 120 Hz Rapier substeps per 60 Hz city tick with and without
+10. [x] Test two 120 Hz Rapier substeps per 60 Hz city tick with and without
     interpolation. Check force and input timing, suspension, contacts, events
     and delivery of intermediate poses. Compare pacing and headroom on the
     same High 1080p drives, walks and dense scenes before changing defaults.
 
-**Motion at high frame rates.** On the same station drive, the 60 Hz
-control (`oneD13`) submitted 161 FPS but only 60 distinct moving player
-positions per second. Close to 17 m/s, 63% barely moved the chase camera,
-then the car advanced 28 cm. Blending two accepted poses (`oneID13`)
-delivered 156 position changes per second at 158 FPS, with p95 9.61 ms
-in both. The median time from API steering change to a submitted half
-response rose from 12.35 to 17.31 ms over 199 samples per run. These are
-game submissions. The Windows desktop reports 59 Hz, so they cannot
-establish panel scanout or input-to-photon latency. Sampling immediately
-after simulation (oneID14) reduced average cruise distance error from
-4.68 to 1.07 cm per frame, with 16.57 ms median half response.
+**Motion at high frame rates.** Keep 60 Hz with automatic interpolation.
+R118 mode comparison on the same station departure, 4 GiB city limit.
+Intervals include steering input commands. Motion covers ticks 400–3840.
+No continuous repeat of a simulation step reached 50 ms in these drives.
 
-On the shared driving segment before the bridge, the five D13 modes
-showed 60, 160, 59, 118 and 155 distinct positions/s respectively for
-60 Hz, interpolated 60, two 120 Hz solves showing only the final pose,
-showing the real midpoint, and blending both. Simulation CPU per advancing
-frame rose from 3.19 to 3.53 ms with two solves. Keep 120 experimental.
-At the bridge the 120 Hz sedan stopped across the lane in several runs
-while the 60 Hz peer continued north. Do not rank failed full routes.
-Under changing host pressure a separate camera-image wait lasted 36 s
+| Trace | FPS | p95 / p99 / worst ms | >33 ms | Shown poses/s | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| autoD28, Immediate | 178.6 | 8.91 / 11.37 / 26.88 | 0 | 178.0 | 4,099 |
+| mailD28, Mailbox | 118.3 | 12.63 / 13.74 / 40.29 | 1 | 118.4 | 4,044 |
+| autoF28, FIFO | 59.95 | 18.92 / 19.71 / 47.89 | 2 | 59.9 | 4,082 |
+| waitF28, FIFO Wait | 59.95 | 17.51 / 17.95 / 38.32 | 1 | 59.8 | 4,199 |
+| blendF28, Wait forced interpolation | 59.95 | 17.51 / 17.94 / 36.66 | 1 | 59.9 | 4,060 |
+
+Keep automatic interpolation. In 283–285 API steering changes on FIFO
+Wait, the median time to submit 95% of the first physical steering
+change rose from 16.4 to 32.9 ms with forced blending. In Old Town
+(townF28 / townW28), walking p95 18.28 → 17.56, p99 19.47 → 18.02,
+worst 36.20 → 35.38 ms. One FIFO overhead gap lasted 187 ms, with 10
+unpresented redraws and a queue acknowledgement over 200 ms. On Lidická (lidF28 / lidW28), the same 1,200-person run gave
+walk p95 18.06 → 17.81 and p99 21.33 → 20.10 ms, worst 27.91 → 31.00.
+All three stationary views remained at 59.8–60.1 FPS. In both runs
+tick 562 froze for 400–417 ms while a traffic car needed a collision
+cook on (53,56). One slot was free, but only a driving player could
+use it beside a running city job. B32–33 let the same claim use the
+spare worker on foot, including beside an independent live replacement.
+With the DX12 wait enabled by default, the first Lidická hold fell from
+498 to 64 ms and Old Town entry from 934 to 167 ms (lidDef32/33 and
+townDef32/33). The Old Town walk kept 1,200 people at 60.06 FPS,
+p95/p99/worst 17.60/17.90/33.69 ms. Lidická still froze for 417 ms at
+tick 733 when both workers were busy outside the required view.
+
+R117, same 961 m drive, full city, High, DX12 Immediate, 4 GiB city limit.
+Full-route intervals include input commands. Motion and CPU simulation use
+ticks 400–3840. These are submissions. The 59 Hz desktop cannot establish
+panel cadence or input-to-photon timing.
+
+| Rapier and presentation | FPS | p95 / p99 / worst, ms | Poses / s | Repeats | CPU per advance, ms | GPU, ms | Stops ≥50 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 60 raw (oneD18) | 179.2 | 9.04 / 11.00 / 36.85 | 59.6 | 66.9% | 3.10 | 2.62 | 1 |
+| 60 interpolated (oneID18a) | 186.7 | 8.64 / 10.47 / 35.34 | 184.8 | 1.3% | 3.00 | 2.53 | 2 |
+| 120 final (twoD18) | 183.9 | 9.13 / 10.92 / 38.39 | 59.8 | 67.5% | 3.40 | 2.52 | 0 |
+| 120 midpoint (halfD18) | 170.0 | 9.62 / 12.12 / 27.47 | 114.5 | 32.6% | 3.65 | 2.56 | 0 |
+| 120 interpolated (twoID18) | 160.2 | 10.23 / 12.29 / 37.33 | 157.3 | 1.8% | 3.95 | 2.58 | 2 |
+
+At 17 m/s, 60 Hz interpolation reduced mean stride error from 9.61 to
+1.06 cm. Over 212 / 204 steering changes the median first response was
+12.3 / 11.8 ms, half response 12.3 / 16.2 ms and 95% response 12.3 /
+27.0 ms. Midpoint alone reached half response in 12.7 ms and left nearby
+actors at 60 Hz. Both interpolated runs removed repeats for the sampled
+moving pedestrians and traffic within 60 m. Traffic and services vary.
+The 120 Hz combined run waited 107 ms on fire coverage. Even before
+that wait, CPU per advance averaged 3.90 vs 2.95 ms (ticks 400–2160).
+
+The split uses two 1/120 s solves per city step with the same controls,
+one force duration, one-shot impulses, intermediate breakage, both halves
+of contacts and a generation-checked vehicle midpoint. Suspension and
+lateral impulse behavior vary with step length. Keep it experimental.
+Earlier split drives sometimes encountered a stopped sedan on the bridge.
+Under changing host pressure, a separate camera-image wait lasted 36 s
 near (-2125, 2774) and an unfunded collision job waited 26 s near departure.
 
-With the same 4 GiB cap in `oneD15` / `oneID15`, the station drive ran
-at 139.6 / 139.4 FPS. The middle of the drive showed 57 / 137 different
-player poses per second. Cruise distance error fell from 10.2 to 1.3 cm
-per submission. First steering response took 11.6 / 11.0 ms median, half
-response 11.6 / 15.4 ms. Among moving samples with continuous identity
-within 60 m, the blended picture repeated no positions in 1,240 walker
-and 3,031 traffic frames. The unblended run also waited 1.4 s at tick
-2402 for two world jobs and a 33 ms collision rebuild of (59,64). It
-had prepared and discarded that street twice. Treat this as a separate
-streaming problem when comparing the two modes.
+R117, same station save, 28.3–28.5 m walk, 4 GiB city limit. All four
+walks had one frame over 16.67 ms, none over 33 ms and no ≥50 ms stop.
+GPU 1.98–2.02 ms, peak working set 3,855–3,938 MiB. Mean stride error
+fell from 1.84 to 0.17 cm with 60 Hz interpolation. The extra physics
+step alone still leaves the walking camera at the city tick rate.
+
+| Station | FPS | p95 / p99 / worst, ms | Camera / s | Repeats | CPU simulation per advance, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 60 (oneS18) | 217.4 | 7.82 / 8.62 / 19.31 | 59.7 | 72.6% | 3.19 |
+| 60 interpolated | 219.6 | 7.75 / 8.56 / 18.36 | 218.4 | 0.6% | 3.18 |
+| 120 (twoS18) | 218.3 | 8.00 / 8.59 / 18.81 | 59.8 | 72.6% | 3.37 |
+| 120 interpolated | 218.9 | 7.77 / 8.46 / 20.16 | 218.8 | 0% | 3.29 |
+
+Wilsonova (twoD16) stopped at step 3078 until the 90 s timeout. A bike
+was on deck 1 in (61,64). At the outgoing lane heading a wheel crosses
+onto deck 2 about 2 cm lower. Terrain was roughly 9 m below. Check
+the surface used for the pose within the existing 25 cm tolerance. Both travel
+directions pass against the actual tile, and missing support still fails.
+A separate 25 s wait (twoID16, 1655) followed a resident cook with only
+18 MiB spare. Track joined shape credit independently of frame pacing.
+
+R117, Old Town, 1,200 people, 28.5 m, same 60 Hz city tick. Each walk
+had no ≥50 ms stop and no frame over 33 ms. Camera counts are distinct
+submitted positions per second. Physics alone leaves on-foot motion
+at 60 Hz. The second solve cost 0.23–0.43 ms per advancing redraw.
+
+| Walk | FPS | p95 / p99 / worst, ms | Camera / s | Repeats | CPU simulation per advance, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 60 (oneT18) | 158.5 | 10.61 / 11.44 / 24.91 | 59.7 | 62.5% | 4.91 |
+| 60 interpolated | 156.2 | 10.72 / 11.66 / 18.97 | 156.4 | 0% | 4.90 |
+| 120 (twoT18) | 165.5 | 10.63 / 11.51 / 23.90 | 60.0 | 63.9% | 5.14 |
+| 120 interpolated | 144.3 | 11.21 / 12.46 / 17.67 | 144.4 | 0% | 5.33 |
+
+The automatic 4 GiB drive (autoD18) reached 179.3 FPS with no ≥50 ms
+stops. At steps 400–3840 it submitted 178.4 distinct poses/s. The
+steering picture first responded after 12.3 ms median, reached half
+after 16.2 ms and 95% after 26.7 ms. For three walking and three
+traffic identities sampled within 60 m, repeats went from 63% and
+67% in the accepted poses to zero in the interpolation.
 
 **DX12 decision, 21 Dec.** Keep wgpu. On the RTX 5060 Ti the release build
 on Wilsonova spent 1.42 ms in finish, 0.04 ms uploading poses, 0 in probe
