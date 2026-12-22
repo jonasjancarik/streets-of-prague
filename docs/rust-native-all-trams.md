@@ -155,3 +155,30 @@ the game's shader without starting the game:
 ```
 uv run --with wgpu --with numpy --with pillow python assets/trams/preview.py OUT.jpg front,side,roof,over [--old] [--night] [--wet 1] [--snow 1]
 ```
+
+### Next: the Škoda 15T the same way
+
+It is the most frequent type and still has the bank's model, with the new finishes and glass.
+
+1. Measure the present one first. Read `.codex-attachments/native-beta-1fc762a18d6a/tram-services-v2.bin`,
+   the bank `scripts/rust-look.mjs` uses; `.codex-attachments/cache/` holds an outdated one with
+   another size. `preview.py` shows how to read it. Its `kinds[0].sections[].layout` gives doors,
+   windows, bogies, eaves and joints for the three sections (10.75, 9.3 and 10.75 m).
+2. Write `assets/trams/t15.mjs` with the helpers in `t3_kit.mjs`. `side`, `end` and `opening` in
+   `t3.mjs` are the pattern: change the half-width and nose curves, not the method. The front
+   wall leans back, so the side wall's front edge moves with height.
+3. Keep from the old model: the leaves' slide (0.62 m apart and 0.07 m out), the driver's place,
+   the boards, the number, the headlamp anchor (z positive; the game mirrors it), the articulation
+   gaps, and the joint bogies under the ends of the first two sections. The seats, poles and cab may
+   be copied from the bank's triangles as substance 9.
+4. Memory is the limit: 64 MiB for all trams, of which 978,324 bytes (16,305 vertices) are free.
+   Together with what the old 15T gives back that is about 34,000 triangles for all three sections,
+   near and far. For more, simplify the T3 or share parts.
+5. The overhead view draws only the far model, so give its roof the most care: equipment boxes,
+   the single-arm pantograph, joints and gutters.
+6. `t3.rs` handles two cars that share one model. The 15T needs one set of parts per section;
+   make `install` take a list of parts instead of copying the file.
+7. Look at `front,nose,side,door,bogie,roof,panto,rear,over` by day and night, `--far` and
+   `--open 1`. Decals that flicker mean a surface is a few millimetres too low.
+8. Update the byte counts in `tram_service/lights.rs`, then run its ignored test with
+   `SOP_TRAM_LIGHT_CACHE` set to that bank. It is the only test that loads the whole bank.
