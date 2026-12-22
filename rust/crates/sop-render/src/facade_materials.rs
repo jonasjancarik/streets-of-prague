@@ -25,7 +25,7 @@ pub(crate) fn shader(slots: &[usize]) -> String {
         .find("@fragment fn fs_windows")
         .expect("source window fragment seam");
     code.truncate(at);
-    if slots.contains(&FINISH) { code.push_str(crate::native_stone::tags::SHADER); }
+    code.push_str(crate::native_stone::tags::SHADER);
     for slot in slots {
         code.push('\n');
         match *slot {
@@ -364,7 +364,9 @@ mod tests {
         assert!(code.starts_with(prefix));
         for i in ALL {
             let single = shader(&[i]);
-            assert!(code.contains(single.strip_prefix(prefix).unwrap()));
+            // The scans and tags come once, before all three fragments.
+            let own = single.strip_prefix(prefix).unwrap().strip_prefix(crate::native_stone::tags::SHADER).unwrap();
+            assert!(code.contains(own));
             assert_eq!(
                 module
                     .entry_points

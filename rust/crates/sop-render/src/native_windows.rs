@@ -243,7 +243,7 @@ impl ReadyNativeWindow {
             label: Some("source window prepared textures"),
             layout: &material_layout,
             entries: &[
-                stone.tags.image(),crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(device,filtering)),
+                stone.tags.image(), stone.tags.relief(),crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(device,filtering)),
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: frame.as_entire_binding(),

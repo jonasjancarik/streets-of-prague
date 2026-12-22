@@ -12,6 +12,8 @@ pub struct P {
     pub z: f64,
     pub light: f64,
     pub word: Option<f64>,
+    /// Detail x and w for the shaders, instead of the layer and depth.
+    pub code: Option<[f64; 2]>,
 }
 impl P {
     pub fn new(x: f64, y: f64, z: f64) -> Self {
@@ -21,6 +23,7 @@ impl P {
             z,
             light: 1.,
             word: None,
+            code: None,
         }
     }
     pub fn shifted(mut self, x: f64, y: f64) -> Self {
