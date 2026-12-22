@@ -41,10 +41,17 @@ def loop_surface(net):
     return f
 
 
+def across_middle(keys, n, columns):
+    """A row's keys along the half ring, carried over the centre plane so nothing creases there."""
+    keys = sorted(keys)
+    ends = [(-k, v) for k, v in keys[1:2]] + keys + [(2 * (n - 1) - k, v) for k, v in keys[-2:-1]]
+    return spline(ends, columns)
+
+
 def lower_skin(plan, rows):
     """From the turned-in underside to the foot of the glass. A row: height keys, inset keys."""
-    columns, out = np.arange(len(plan)), outward(plan)
-    net = np.stack([np.c_[plan - out * spline(gap, columns)[:, None], spline(high, columns)] for high, gap in rows])
+    n, columns, out = len(plan), np.arange(len(plan)), outward(plan)
+    net = np.stack([np.c_[plan - out * across_middle(gap, n, columns)[:, None], across_middle(high, n, columns)] for high, gap in rows])
     net[:, 0, 1] = net[:, -1, 1] = 0
     return loop_surface(loop_net(net))
 
@@ -194,7 +201,7 @@ class Shell:
     # ---- parts of the metal
     def panel(self, shop, mat, loop, holes=(), soft=None, skin=None, lift=0.0):
         skin = skin or self.L
-        shop.panel(mat, skin, trim(skin, loop, soft=soft), holes, lift)
+        shop.panel(mat, skin, trim(skin, loop, 0.0024, soft), holes, lift)
 
     def bands(self, shop, rows, mat="Paint"):
         shop.band(mat, [self.L.point(q) for q in rows], [self.L.normal(q) for q in rows], False)

@@ -36,24 +36,24 @@ SILL_REAR = line([("x", x, DOOR_FOOT + .008 + .022 * (POST - x) / .43) for x in 
 
 # Tail lamp: a tall block on the corner that runs in over the tailgate as a narrower arm.
 TAIL = L.find([
-    ("y", .400, .858, -1), ("y", .500, .846, -1), ("y", .585, .812, -1), ("y", .660, .768, -1), ("y", .735, .757, -1),
-    ("x", -1.700, .764), ("x", -1.610, .796), ("x", -1.530, .856),
-    ("x", -1.590, .905), ("x", -1.660, .926), ("x", -1.730, .934), ("y", .720, .937, -1), ("y", .650, .938, -1), ("y", .500, .936, -1), ("y", .405, .932, -1),
+    ("y", .385, .866, -1), ("y", .490, .852, -1), ("y", .575, .806, -1), ("y", .645, .744, -1), ("y", .725, .728, -1),
+    ("x", -1.700, .738), ("x", -1.605, .780), ("x", -1.520, .856),
+    ("x", -1.580, .912), ("x", -1.650, .939), ("y", .715, .950, -1), ("y", .650, .954, -1), ("y", .575, .953, -1), ("y", .490, .948, -1), ("y", .388, .940, -1),
 ])
 TAIL = join(flow(TAIL[:8], 2)[:-1], flow(TAIL[7:], 2))
-TAIL_LOW, TAIL_OUT, TAIL_TOP = 6, 11, 24  # where the tailgate and bumper meet it
+TAIL_LOW, TAIL_OUT, TAIL_TOP = 6, 11, 22  # where the tailgate and bumper meet it
 # Headlamp: tall and short, a slanted block that wraps over the corner of the wing.
 HEAD = L.find([
-    ("y", .455, .652, 1), ("y", .545, .632, 1), ("y", .640, .622, 1), ("y", .715, .624, 1), ("x", 1.735, .640),
-    ("x", 1.640, .676), ("x", 1.565, .720), ("x", 1.500, .776),
-    ("x", 1.580, .786), ("x", 1.660, .783), ("x", 1.745, .775), ("y", .700, .764, 1), ("y", .620, .754, 1), ("y", .540, .745, 1), ("y", .462, .738, 1),
+    ("y", .455, .652, 1), ("y", .545, .632, 1), ("y", .640, .622, 1), ("x", 1.715, .628), ("x", 1.640, .650),
+    ("x", 1.585, .687), ("x", 1.542, .730), ("x", 1.500, .778),
+    ("x", 1.580, .787), ("x", 1.650, .784), ("x", 1.710, .777), ("y", .630, .767, 1), ("y", .575, .757, 1), ("y", .520, .748, 1), ("y", .462, .738, 1),
 ])
 HEAD = join(flow(HEAD[:8], 2)[:-1], flow(HEAD[7:], 2))
-HEAD_OUT, HEAD_TOP = 10, 22
+HEAD_OUT, HEAD_TOP = 9, 22
 
 NOSE_CUT, TAIL_CUT = 36, 146  # degrees round the arch where the bumpers join
 RIM = S.rim
-BUMPER_FRONT = flow(join(HEAD[HEAD_OUT], L.find([("x", 1.590, .640), ("x", 1.525, .580), ring(AXLES[0], RIM, NOSE_CUT, NOSE_CUT + 1)[0]])), None, .035)
+BUMPER_FRONT = flow(join(HEAD[HEAD_OUT], L.find([("x", 1.600, .610), ("x", 1.535, .560), ring(AXLES[0], RIM, NOSE_CUT, NOSE_CUT + 1)[0]])), None, .035)
 BAND_WING = S.arch_band(AXLES[0], NOSE_CUT + .3, 180, (None, SILL + .002))
 BAND_BUMPER = S.arch_band(AXLES[0], 0, NOSE_CUT - .3, (.228, None))
 BUMPER_REAR = flow(join(TAIL[TAIL_OUT], L.find([("x", -1.640, .735), ("x", -1.630, .670), ("x", -1.628, .600), ring(AXLES[1], RIM, TAIL_CUT, TAIL_CUT + 1)[0]])), None, .035)
@@ -78,6 +78,8 @@ MOUTH = S.half(
 )
 # An upright duct at each corner of the bumper, with the fog lamp in its foot.
 DUCT = dense(rounded(L.find([("y", .668, .300, 1), ("y", .775, .312, 1), ("y", .800, .350, 1), ("y", .790, .500, 1), ("y", .770, .520, 1), ("y", .742, .400, 1), ("y", .672, .345, 1)]), [.01, .015, .02, .01, .01, .04, .012]), .05)
+# A gloss strip across the tailgate ties the lamps together.
+STRIP = S.half([("y", 0, .874, -1), ("y", .366, .876, -1), ("y", .368, .934, -1), ("y", 0, .928, -1)], (.006, .006), -1)
 PLATE_BOX = S.half([("y", 0, .674, -1), ("y", .290, .674, -1), ("y", .318, .808, -1), ("y", 0, .808, -1)], (.024, .024), -1)
 
 
@@ -103,9 +105,9 @@ def body_side(body, ends, doors, s):
         VALANCE[VALANCE[:, 0] < BAND_RUMP[-1][-1, 0]], BAND_RUMP[-1][::-1], BUMPER_REAR[::-1],
         TAIL[TAIL_OUT : TAIL_LOW - 1 : -1], GATE_LOW,
     )
-    gate = join(GATE_LOW[::-1], TAIL[TAIL_LOW::-1], TAIL[: TAIL_TOP - 1 : -1], GATE_HIGH, (0, LB), PLATE_BOX[::-1])
+    gate = join(GATE_LOW[::-1], TAIL[TAIL_LOW::-1], TAIL[: TAIL_TOP - 1 : -1], GATE_HIGH, (0, LB), STRIP[::-1], PLATE_BOX[::-1])
 
-    pulls = {front: S.cup(-.265, .838), rear: S.cup(-1.030, .858)}
+    pulls = {front: S.cup(-.275, .797), rear: S.cup(-1.020, .822)}
     # The skin bends round a finger cup as well, so give it a ring of its own points.
     L.extra = np.concatenate([*(c.mean(0) + (c - c.mean(0)) * k for c in pulls.values() for k in (1.10, 1.32))])
     S.panel(b, "Paint", wing, soft=BAND_WING[-1])
@@ -227,7 +229,7 @@ def face(m):
     # Corner ducts with an upright lamp.
     S.recess(m, DUCT, .036, "Trim", "LampHousing")
     m.moulding("Trim", L, DUCT, .010, .004, 0, True, True)
-    m.moulding("Optic", L, L.find([("y", y, .327, 1) for y in (.695, .735, .772)]), .020, .008, -.022, False, True)
+    S.projector(m, L.find([("y", .742, .338, 1)])[0], .022, .032, 14, soft=.8)
     m.moulding("DarkChrome", L, L.find([("y", y, z, 1) for y, z in ((.768, .372), (.774, .43), (.776, .49))]), .006, .008, -.014, False, True)
 
 
@@ -320,11 +322,13 @@ def fittings(body, ends):
         shop.panel("Paint", L, trim(L, PLATE_BOX, .003), lift=-.026)
         bar = L.find([("y", y, .822, -1) for y in np.linspace(0, .300, 6)])
         bar[0, 0] = 0
-        shop.moulding("BlackGloss", L, bar, .018, .010)
+        shop.moulding("Trim", L, bar, .018, .010)
         # Upright reflectors at the corners of the rear bumper.
         flat = dense(rounded(L.find([("y", y, z, -1) for y, z in ((.720, .430), (.748, .440), (.756, .545), (.732, .545))]), .006, 2), .04)
-        shop.panel("RedLens", L, flat, lift=.0012, every=2)
-        shop.seam(L, flat, .005, -.0006, closed=True)
+        shop.panel("BlackGloss", L, inset(flat, -.009), lift=.0008, every=2)
+        shop.panel("RedLens", L, flat, lift=.0030, every=2)
+        shop.panel("BlackGloss", L, trim(L, STRIP, .0016), lift=-.0006)
+        shop.seam(L, STRIP, .006, .004, "GlassSeal")
         S.sensor(shop, [("y", .270, .535, -1), ("y", .600, .530, -1), ("y", .640, .555, 1)])
         # A pressed skid in the middle of the diffuser.
         fin = L.find([("y", .190, z, -1) for z in (.285, .340, .405)])
@@ -335,10 +339,10 @@ def fittings(body, ends):
             Shop(body, s).tube("Trim", blade, .0062, 6)
             arm = U.point(np.c_[np.linspace(a[0], (a[0] + a[1]) / 2, 5), np.linspace(.015, .100, 5) * UB], .015)
             Shop(body, s).tube("Trim", arm, .0062, 6)
-        for k, z in ((1, .742), (-1, .872)):  # a blank satin disc-ended bar in place of a badge
+        for k, z in ((1, .742), (-1, .900)):  # a blank satin disc-ended bar in place of a badge
             bar = L.find([("y", y, z, k) for y in (0, .016, .030)])
             bar[0, 0] = LA if k > 0 else 0
-            shop.moulding("DarkChrome", L, bar, .020, .0055)
+            shop.moulding("DarkChrome", L, bar, .020, .0055, .002 if k < 0 else 0)
     wiper = U.point(np.c_[np.linspace(0, .34, 7), np.linspace(.135, .175, 7) * UB], .007) * (1, -1, 1)
     b.tube("Trim", wiper, .0065, 6)
     b.tube("Trim", U.point(np.c_[np.linspace(0, .18, 3), np.linspace(.075, .155, 3) * UB], .016) * (1, -1, 1), .008, 6)
