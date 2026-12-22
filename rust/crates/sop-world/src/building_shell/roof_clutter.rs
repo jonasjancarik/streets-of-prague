@@ -73,6 +73,7 @@ pub struct Stats {
 struct Out<'a> {
     ground:&'a dyn Fn(f64,f64)->f64,
     cancel:&'a dyn Fn()->bool,
+    grid: Grid,
     vertices: Vec<Vertex>,
     attrs: Vec<[f32; 4]>,
     fittings: Vec<Fitting>,
@@ -167,6 +168,7 @@ impl Out<'_> {
     }
 }
 struct Face {
+    id: usize,
     tris: Vec<usize>,
     n: V,
     e: V,
@@ -187,37 +189,58 @@ impl Face {
         )
     }
     fn on(&self, vertices: &[Vertex], s: f64, u: f64, work: &mut Out<'_>) -> Result<bool> {
-        for &t in &self.tris {
-            work.charge(1)?;
+        let p = self.at(s, u);
+        let key = square(p[0], p[2]);
+        work.charge(1 + work.grid.get(&key).map_or(0, Vec::len))?;
+        let here = work.grid.get(&key).into_iter().flatten();
+        Ok(here.filter(|(face, _)| *face == self.id).any(|&(_, t)| self.holds(vertices, t, s, u)))
+    }
+    fn holds(&self, vertices: &[Vertex], t: usize, s: f64, u: f64) -> bool {
+        let q: [V; 3] = std::array::from_fn(|k| vertices[t * 3 + k].position.map(f64::from));
+        let q = q.map(|p| [dot(p, self.e), dot(p, self.u)]);
+        let det =
+            (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
+        if det.abs() < 1e-9 {
+            return false;
+        }
+        let a = ((s - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (u - q[0][1])) / det;
+        let b = ((q[1][0] - q[0][0]) * (u - q[0][1]) - (s - q[0][0]) * (q[1][1] - q[0][1])) / det;
+        a >= 0. && b >= 0. && a + b <= 1.
+    }
+}
+/// The pitched faces' triangles by the 4 m squares they touch, as (face, triangle), with
+/// 0.4 m to spare because a face joins planes that lie a little apart.
+type Grid = HashMap<(i64, i64), Vec<(usize, usize)>>;
+fn square(x: f64, z: f64) -> (i64, i64) {
+    ((x / 4.).floor() as i64, (z / 4.).floor() as i64)
+}
+fn grid(list: &[Face], vertices: &[Vertex], out: &mut Out<'_>) -> Result<()> {
+    for f in list {
+        for &t in &f.tris {
             let q: [V; 3] = std::array::from_fn(|k| vertices[t * 3 + k].position.map(f64::from));
-            let q = q.map(|p| [dot(p, self.e), dot(p, self.u)]);
-            let det = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1])
-                - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
-            if det.abs() < 1e-9 {
-                continue;
-            }
-            let a =
-                ((s - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (u - q[0][1])) / det;
-            let b =
-                ((q[1][0] - q[0][0]) * (u - q[0][1]) - (s - q[0][0]) * (q[1][1] - q[0][1])) / det;
-            if a >= 0. && b >= 0. && a + b <= 1. {
-                return Ok(true);
+            let edge = |i: usize, sign: f64| {
+                q.iter().map(|p| p[i] * sign).fold(f64::NEG_INFINITY, f64::max) * sign + 0.4 * sign
+            };
+            let (a, b) = (square(edge(0, -1.), edge(2, -1.)), square(edge(0, 1.), edge(2, 1.)));
+            for x in a.0..=b.0 {
+                for z in a.1..=b.1 {
+                    out.charge(1)?;
+                    out.grid.entry((x, z)).or_default().push((f.id, t));
+                }
             }
         }
-        Ok(false)
     }
+    Ok(())
 }
 /// The pitched roof at a point: its height there and how it rises along `across`.
 fn roof_at(list: &[Face], vertices: &[Vertex], x: f64, z: f64, near: f64, across: V, out: &mut Out<'_>) -> Result<Option<[f64; 2]>> {
-    for f in list {
-        out.charge(1)?;
+    let key = square(x, z);
+    out.charge(1 + out.grid.get(&key).map_or(0, Vec::len))?;
+    for &(face, t) in out.grid.get(&key).into_iter().flatten() {
+        let f = &list[face];
         let y = (f.d - f.n[0] * x - f.n[2] * z) / f.n[1];
-        if (y - near).abs() > 3. {
-            continue;
-        }
         let p = [x, y, z];
-        let (s, u) = (dot(p, f.e), dot(p, f.u));
-        if s >= f.lo && s <= f.hi && u >= f.bottom && u <= f.top && f.on(vertices, s, u, out)? {
+        if (y - near).abs() <= 3. && f.holds(vertices, t, dot(p, f.e), dot(p, f.u)) {
             return Ok(Some([y, -dot(f.n, across) / f.n[1]]));
         }
     }
@@ -281,6 +304,7 @@ pub(super) fn prepare(
     let mut out = Out {
         ground,
         cancel,
+        grid: Grid::new(),
         vertices: Vec::new(),
         attrs: Vec::new(),
         fittings: Vec::new(),
@@ -337,6 +361,7 @@ pub(super) fn prepare(
             let e = [-normal[2] / h, 0., normal[0] / h];
             let u = cross(e, normal);
             list.push(Face {
+                id: list.len(),
                 tris: Vec::new(),
                 n: normal,
                 e,
@@ -363,6 +388,7 @@ pub(super) fn prepare(
             f.top_y = f.top_y.max(p[1]);
         }
     }
+    grid(&list, vertices, &mut out)?;
     let mut at = 0;
     while at + 1 < order.len() {
         // A roof window: (a, b, c) and (a, c, d), a and b its lower corners.
