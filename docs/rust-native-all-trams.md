@@ -153,5 +153,5 @@ After a change, run `node assets/trams/t3.mjs`; it also writes the new size and 
 the game's shader without starting the game:
 
 ```
-uv run --with wgpu --with numpy --with pillow python assets/trams/preview.py OUT.jpg front,side,roof,over [--old] [--night]
+uv run --with wgpu --with numpy --with pillow python assets/trams/preview.py OUT.jpg front,side,roof,over [--old] [--night] [--wet 1] [--snow 1]
 ```
