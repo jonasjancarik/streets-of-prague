@@ -92,7 +92,7 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>)->
  diffuse=roof_clutter_colour(diffuse,input.world,normalize(input.geometry_normal),input.facade);
  var n=normalize(input.geometry_normal);let bare=select(0.,1.-smoothstep(.01,.25,roof_weather.value.x),covered);var skin=Skin(vec3(1.),vec2(0.),.8,0.,vec4(0.));
  if(bare>0.){
-  skin=rk_skin(kind,input.color.rgb,vec2(input.world.x,-input.world.z),n);diffuse=mix(diffuse,mix(diffuse*skin.tint,skin.bare.rgb,skin.bare.a),bare);
+  skin=rk_skin(kind,input.color.rgb,vec2(input.world.x,-input.world.z),n,input.facade.xyz);diffuse=mix(diffuse,mix(diffuse*skin.tint,skin.bare.rgb,skin.bare.a),bare);
   let across=rk_across(n);n=normalize(n+(across*skin.tilt.x+cross(across,n)*skin.tilt.y)*bare);
  }
  let nv=normalize((transforms.view*vec4(transforms.relief_normal*n,0.)).xyz);

@@ -13,7 +13,8 @@ fn rk_base(c:vec3<f32>,kind:f32)->vec3<f32>{
  let l=dot(c,vec3(.299,.587,.114));let dull=l/(1.+max(l-.08,0.)*3.2);
  return mix(c,dull*vec3(.80,.97,1.16),rk_grey(c)*.9);
 }
-fn rk_skin(kind:f32,base:vec3<f32>,wp:vec2<f32>,n:vec3<f32>)->Skin{
+// edges: the distances to the ends of the roof, as rc_lines reads them.
+fn rk_skin(kind:f32,base:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,edges:vec3<f32>)->Skin{
  let down=lm_down(n);let s=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down)/max(n.y,.3));
  let dx=dpdxCoarse(s);let dy=dpdyCoarse(s);let pixel=length(abs(dx)+abs(dy));let up=vec2(1.,-1.);
  var k=Skin(vec3(1.),vec2(0.),.8,0.,vec4(0.));
@@ -66,7 +67,12 @@ fn rk_skin(kind:f32,base:vec3<f32>,wp:vec2<f32>,n:vec3<f32>)->Skin{
   // Brushed paint: chalky on top, chipped to the zinc along seams and joints.
   let edge=max(1.-smoothstep(.0,.085,abs(off)),(1.-smoothstep(.0,.13,lap))*gape);
   let flake=vnoise(s*vec2(61.,47.))*.45+vnoise(s*vec2(19.,13.)+vec2(4.))*.55;
-  let chip=smoothstep(.66,.70,flake*.62+edge*(.10+.16*old+.16*h.y*h.y))*fine;
+  // Most seams hold. One stretch in ten has gone, one sheet in twelve peels all over,
+  // and the lowest hand's breadths above the gutter are worst.
+  let seam=lm_hash12(vec2(floor(at+.5),sheet)+vec2(83.));let peel=smoothstep(.915,.96,h.y);
+  let ends=floor((edges+vec3(.01))/100.);let low=1.-smoothstep(.05,.55,rc_near(ends,max(edges-ends*100.,vec3(0.)),3.)+flake*.25);
+  let gone=edge*.42*smoothstep(.86,.95,seam)+peel*(.13+.22*edge)+low*(.10+.24*old);
+  let chip=smoothstep(.66,.70,flake*.62+gone)*fine;
   k.bare=vec4(vec3(.15,.16,.17)*g.tone,chip*paint);
  }
  k.rough=mix(select(mix(.56,.50,grey),.70,copper)+(h.y-.5)*.14,.78,clamp(bloom*.7+rust,0.,1.));
