@@ -314,8 +314,10 @@ class Shell:
         n, c = L.normal(cup), cup.mean(0)
         wide = np.ptp(cup[:, 0]) / 2
         rims = [cup, c + (cup - c) * 0.93, c + (cup - c) * 0.72, c + (cup - c) * 0.3]
-        shop.band("Paint", [L.point(r, -d) for r, d in zip(rims, (0, 0.006, 0.017, 0.021))], [n] * 4)
-        shop.panel("Paint", L, rims[-1], lift=-0.021)
+        dish = [L.point(r, -d) for r, d in zip(rims, (0, 0.006, 0.019, 0.024))]
+        shop.band("Paint", dish[:2], [n] * 2)
+        shop.band("Trim", dish[1:], [n] * 3)  # dark plastic behind the pull, so it reads on any paint
+        shop.panel("Trim", L, rims[-1], lift=-0.024)
         shop.edge("DoorSeam", L, cup, 0.003)
         t = np.sin(np.linspace(-1, 1, 17) * math.pi / 2)
         bar = c + np.c_[t * wide * 1.17, 0.004 + tilt * t]
@@ -463,11 +465,20 @@ class Shell:
         rows = [lip - (0, 0, 0.006), lip * 0.55 + glass * 0.45 - (0, 0, 0.022), glass - (0, 0, 0.004)]
         shop.band("Trim", rows, [np.broadcast_to(UP, lip.shape)] * 3, False)
 
+    def tread(self, shop, line, y, z, mat="DoorTrim"):
+        """The top of the sill, stepped over on the way in: from the outer edge up to the floor."""
+        p = self.L.point(line, -0.004)
+        inner, lip = p.copy(), p.copy()
+        inner[:, 1:] = y, z
+        lip[:, 1:] = y + 0.030, z
+        shop.band(mat, [p, lip, inner], [np.broadcast_to(unit(np.array([0, 0.5, 0.86])), p.shape), np.broadcast_to(unit(np.array([0, 0.25, 1.0])), p.shape), np.broadcast_to(UP, p.shape)], False)
+
     def waist(self, shop, x0, x1):
-        """Under the window line the two skins meet behind a seal."""
-        side = np.linspace(self.at(x0, 0)[0], self.at(x1, 0)[0], 26)
-        p = self.U.surface(np.c_[side, np.zeros(26)])
-        a = self.L.along(0, p[:, 0], np.full(26, self.LB))
+        """Under the window line the two skins meet behind a seal; one piece for each door."""
+        n = max(3, int(abs(x1 - x0) / 0.09) + 2)
+        side = np.linspace(self.at(x0, 0)[0], self.at(x1, 0)[0], n)
+        p = self.U.surface(np.c_[side, np.zeros(n)])
+        a = self.L.along(0, p[:, 0], np.full(n, self.LB))
         shop.band("GlassSeal", [self.L.point(a, -0.004), p - (0, 0.004, 0)], [np.broadcast_to((0, 0.6, 0.8), p.shape)] * 2, False)
 
     def underside(self, body, heights, dip=0.011):

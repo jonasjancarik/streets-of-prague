@@ -155,6 +155,7 @@ def body_side(body, ends, doors, s):
     for cut in (SKIRT, DOOR_FRONT, DOOR_POST, DOOR_REAR, SILL_FRONT, SILL_REAR, BUMPER_FRONT, BUMPER_REAR, GATE_LOW, GATE_HIGH,
                 CHIN, VALANCE, join(HEAD[HEAD_TOP], CORNER)):
         b.seam(L, cut)
+    S.tread(b, join(SILL_FRONT, SILL_REAR[1:]), .715, .366)
     skid_z = float(L.surface(VALANCE[-1:])[0, 2])
     S.lips(b, ((.226, CLAD(AXLES[0] - ARCH)), (CLAD(AXLES[1] + ARCH), skid_z)))
     for shop, cup in pulls.items():
@@ -307,7 +308,8 @@ def glasshouse(body, doors, s):
     b.panel("BlackGloss", U, trim(U, blade, .0015), lift=-.001)
     b.seam(U, column(back, 0, .875))
     S.cowl(b, HINGE, COWL_CORNER)
-    S.waist(b, -1.60, HINGE)
+    for shop, x0, x1 in ((b, -1.60, LATCH), (rear, LATCH + .003, POST - .003), (front, POST + .003, HINGE - .003)):
+        S.waist(shop, x0, x1)
     for path in (post, column(lead, 0, top), latch):
         b.tube("Trim", U.point(path, -.045)[::2], .030, 5)
 
@@ -400,7 +402,9 @@ def make():
     body.box("DoorTrim", (-1.40, 0, .860), (.48, 1.36, .030))
     for x in (.655, -1.625):
         body.box("Seat", (x, 0, .600), (.043, 1.40, .50))
-    return finish("hatch", body, ends, doors, [float(v) for v in mount], [(HINGE, .87311953), (POST, .87107545)])
+    root = finish("hatch", body, ends, doors, [float(v) for v in mount], [(HINGE, .87311953), (POST, .87107545)])
+    root["undertray"] = True  # it has a floor of its own, so the packer adds none
+    return root
 
 
 if __name__ == "__main__":

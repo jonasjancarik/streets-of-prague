@@ -66,8 +66,10 @@ def bonnet_crown(s, q):
     a = np.abs(q)
     hump = np.sin(np.pi * np.clip(s, 0, 1) ** 0.88)
     # A raised centre between two folds that run out from the lamps to the pillars.
-    fold = step(a, 0.70, 0.65)
-    return hump * (0.020 * (1 - a**2.8) + 0.024 * fold)
+    # Sharp along the crest, falling into a broad hollow beside the wing.
+    u = np.clip((0.80 - a) / 0.17, 0, None)
+    fold = np.where(u < 0.94, u**2, 1 - 0.1164 * np.exp(-np.maximum(u - 0.94, 0) / 0.0619))
+    return hump * (0.018 * (1 - a**2.8) + 0.030 * fold)
 
 
 def roof_crown(s, q):
@@ -76,4 +78,4 @@ def roof_crown(s, q):
 
 def shell():
     return Shell(PLAN, ROWS, FOOT, HEAD, AXLES, HUB, ARCH, (BONNET_CORNER, COWL_CORNER, 0.180, 0.026, bonnet_crown), (3.0, 10.9, roof_crown),
-                 root=[(0, .35), (1, .35), (2, .8), (3, 1), (6, 1), (8, .6), (9, .5)])
+                 root=[(0, .35), (1, .35), (2, .8), (3, 1), (4, 1), (5, .4), (6, 0), (9, 0)])
