@@ -547,7 +547,7 @@ pub(crate) fn prepare_limited(
             }
         }
         if cut == Cut::Full && style <= 2 {
-            front.extend(blocks::fixtures(&wall, &module_at));
+            front.extend(blocks::fixtures(&wall, &module_at, set.map_or(0.03, blocks::Set::proud)));
         }
     }
     let mut cells = BTreeMap::<(usize, usize), Option<Vec<kit::Face>>>::new();

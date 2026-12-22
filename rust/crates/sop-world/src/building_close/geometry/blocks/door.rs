@@ -122,7 +122,7 @@ pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -
     }
     for p in out.0[from..].iter_mut().flat_map(|f| &mut f.points) {
         // As the steps have it: no list, and far enough out to count as granite.
-        p.code = Some([1000., 0.05]);
+        p.code = Some([1000., p.z + 1.]);
     }
     let (l, r) = (l + 0.014, r - 0.014);
     let tall = t - b;

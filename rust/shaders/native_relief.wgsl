@@ -76,7 +76,8 @@ fn street_bounce(n:vec3<f32>,away:f32)->vec3<f32>{
 fn shade_grain(rough:vec3<f32>,flat_:vec3<f32>)->f32{
  let d=rough-flat_;return clamp(1.+d.y*.95+dot(d,vec3(flat_.z,0.,-flat_.x))*.40,.55,1.4);
 }
-// Lists and wall directions as geometry.rs packs them.
-fn relief_code(v:f32)->vec2<f32>{let a=floor(v/512.);return vec2(v-a*512.,a/1024.*6.283185307179586);}
+// Lists and wall directions as geometry.rs packs them. Interpolated, a whole number can come
+// out a hair low; without the quarter that hair would name the last list of the wall next to it.
+fn relief_code(v:f32)->vec2<f32>{let a=floor((v+.25)/512.);return vec2(max(v-a*512.,0.),a/1024.*6.283185307179586);}
 // Towards the sun, or the moon at night.
 fn sun_way()->vec3<f32>{return normalize(transforms.sun_position.xyz-transforms.sun_target.xyz);}

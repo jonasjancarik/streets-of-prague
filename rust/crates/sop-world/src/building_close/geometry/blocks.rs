@@ -17,6 +17,7 @@ mod door;
 mod fixtures;
 pub mod ground;
 mod krcska;
+mod flowers;
 mod krizikova;
 mod kupeckeho;
 mod moravska;
@@ -341,7 +342,7 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
     if row < 5 && c.layer != 62 && c.o[1] > 0.4 && pick(seed, at, 67.) < 0.10 {
         let [l, b, r, _] = c.o;
         let sill = if matches!(set, Set::Balbinova16(_)) { 0.02 } else { 0.035 };
-        out.0.extend(super::balcony::window_box(l, r, b, sill, pick(seed, at, 68.)));
+        flowers::boxes(&mut out, [l + 0.02, r - 0.02], b, sill, pick(seed, at, 68.), row <= 2);
         for x in [l + 0.01, r - 0.01] {
             out.bar([x, b + 0.10, -0.05], [x, b + 0.10, 0.155], 0.005, IRON);
         }
@@ -350,6 +351,10 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
     out.0
 }
 impl Set {
+    /// How far the ground floor stands out beside its doors.
+    pub fn proud(self) -> f64 {
+        if self == Set::Krizikova44 { 0.088 } else { 0.03 }
+    }
     fn index(self) -> u8 {
         match self {
             Set::Borivojova78 => 0,
@@ -643,6 +648,50 @@ fn rustic(f: &Front, module: &impl Fn(usize, usize) -> usize, [from, to]: V, cou
             }
         }
     }
+    margins(f, module, [from, to], depth + 0.010, out, finish);
+}
+/// A plain strip where the courses meet a shopfront, so that they end against an edge.
+fn margins(f: &Front, module: &impl Fn(usize, usize) -> usize, [from, to]: V, depth: f64, out: &mut Faces, finish: Finish) {
+    const WIDE: f64 = 0.17;
+    let shop = |j: usize| tables().shopfronts.contains(&module(j, 0));
+    for j in 0..f.bays {
+        let (lo, hi) = (j as f64 * f.bay, (j + 1) as f64 * f.bay);
+        let free = ground::between(f, module, j, [from, to], |_| [0.05, 0., 0.]);
+        let mut strips = Vec::new();
+        if j > 0 && shop(j - 1) && free.iter().any(|s| s[0] < lo + 0.001 && s[1] > lo + WIDE) {
+            strips.push([lo, lo + WIDE]);
+        }
+        if j + 1 < f.bays && shop(j + 1) && free.iter().any(|s| s[1] > hi - 0.001 && s[0] < hi - WIDE) {
+            strips.push([hi - WIDE, hi]);
+        }
+        for [a, c] in strips {
+            let start = out.0.len();
+            out.stone([a, from, c, to], depth, 0.006, PLASTER);
+            for p in out.0[start..].iter_mut().flat_map(|q| &mut q.points) {
+                *p = plaster(*p, finish, 0., 1.);
+            }
+        }
+    }
+}
+#[test]
+fn courses_end_against_a_strip_beside_a_shop() {
+    let t = tables();
+    let (bay, ground) = (t.f_bay[0], t.f_ground[0]);
+    let wall = sample([bay * 3., ground + 8.], 0.);
+    let f = Front::new(&wall, bay * 3., bay, 3, ground, t.f_storey[0], 37.);
+    let blank = 23;
+    let with = |shop: Option<usize>| {
+        let module = |j: usize, _: usize| if Some(j) == shop { t.shopfronts[0] } else { blank };
+        let mut out = Faces::default();
+        margins(&f, &module, [0.56, ground - 0.3], 0.04, &mut out, Finish::Smooth);
+        out.0
+    };
+    assert!(with(None).is_empty());
+    let strips = with(Some(1));
+    let x = |k: fn(f64, f64) -> f64, s: f64| strips.iter().flat_map(|q| &q.points).fold(s, |m, p| k(m, p.x));
+    assert!((x(f64::min, f64::INFINITY) - (bay - 0.17)).abs() < 1e-6 && (x(f64::max, 0.) - (bay * 2. + 0.17)).abs() < 1e-6);
+    // Never over the shop itself.
+    assert!(strips.iter().all(|q| q.points.iter().all(|p| p.x <= bay + 1e-6 || p.x >= bay * 2. - 1e-6)));
 }
 /// A row of small square teeth.
 fn dentils(out: &mut Faces, [a, b]: V, [low, high]: V, [back, front]: V, pitch: f64) {
@@ -731,7 +780,7 @@ fn draw_sets() {
         let f = Front::new(&wall, w, bay, bays, ground, storey, seed);
         let mut faces = front(set, &f, &module);
         relief::tag(&mut faces, 0);
-        faces.extend(fixtures(&f, &module));
+        faces.extend(fixtures(&f, &module, set.proud()));
         let aux = super::kit::wall(&wall, w, bay, bays, ground, storey, style, seed, &module).unwrap();
         faces.extend(damp(set, style, &f, &module, aux.pipe));
         faces.extend(aux.faces);

@@ -231,14 +231,14 @@ fn room_at(at:vec2<f32>,size:vec2<f32>,along:vec3<f32>,ray:vec3<f32>,n:vec3<f32>
 fn glass_part(c:vec3<f32>,wall:vec3<f32>,ground:bool)->f32{
  let dark=1.-smoothstep(.13,.22,luma(c)/max(luma(wall),.02));return select(dark*smoothstep(1.03,1.12,c.b/max(c.r,.01)),dark,ground);
 }
-// Behind the ground-floor glass of a wall picture: a dim room, and in every third bay
+// Behind the ground-floor glass of a wall picture: a dim room, and in half the bays
 // a roller blind or slats part of the way down.
 fn ground_room(f:vec4<f32>,b:f32,n:vec3<f32>,sight:vec3<f32>,pixel:f32)->vec3<f32>{
  let bay=f.z/b;let tall=storey(f).x;let cell=floor(f.x/bay);let p=hash_of(cell+3.7,seed_of(f)*31.+.17);let q=hash_of(floor(cell*.5)+9.1,seed_of(f)*57.);
- let room=room_at(vec2(fract(f.x/bay),f.y/tall),vec2(bay,tall),vec3(n.z,0.,-n.x),sight,n,.28+.72*p)*mix(.13,.04,smoothstep(.45,.75,-sight.y));if(q>.36){return room;}
+ let room=room_at(vec2(fract(f.x/bay),f.y/tall),vec2(bay,tall),vec3(n.z,0.,-n.x),sight,n,.28+.72*p)*mix(.26,.05,smoothstep(.50,.80,-sight.y));if(q>.54){return room;}
  let hem=mix(1.15,2.25,p);let soft=max(pixel,.004);let down=smoothstep(hem-soft,hem+soft,f.y);
- let slat=mix(1.,.55+.6*fract(f.y*20.),(1.-smoothstep(.008,.022,pixel))*step(.16,q));
- return mix(room,mix(vec3(.30,.28,.23),vec3(.25,.26,.26),step(.16,q))*slat,down);
+ let slat=mix(1.,.55+.6*fract(f.y*20.),(1.-smoothstep(.008,.022,pixel))*step(.24,q));
+ return mix(room,mix(vec3(.30,.28,.23),vec3(.25,.26,.26),step(.24,q))*slat,down);
 }
 // The same household behind an upstairs window as the close facade gives it, and
 // only the close facade knows which windows stand open.

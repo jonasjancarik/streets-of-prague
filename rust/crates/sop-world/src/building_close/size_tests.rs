@@ -104,8 +104,8 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
 fn a_very_long_wall_always_fits() {
     let index = Arc::new(crate::MapIndex::decode(include_bytes!("../../../../tests/fixtures/ujezd/index.json")).unwrap());
     // Old plain and rich tenements, and a panel block.
-    for (style, look, floors) in [(0, 0, 7), (0, 7, 5), (1, 1, 5), (2, 2, 7), (3, 0, 12)] {
-        let facade = style as f32 + ((512 * 5 + look) as f32 + 0.7) / 32768.;
+    for (style, look, floors, part) in [(0, 0, 7, 0.7), (0, 7, 5, 0.7), (0, 7, 7, 0.93), (1, 1, 5, 0.7), (2, 2, 7, 0.7), (3, 0, 12, 0.7), (3, 3, 12, 0.7), (3, 10, 12, 0.7)] {
+        let facade = style as f32 + ((512 * 5 + look) as f32 + part) / 32768.;
         let bay = tables().f_bay[style] as f32;
         for bays in [6., 34., 100.] {
             let (w, h) = (bay * bays, (tables().f_ground[style] + tables().f_storey[style] * floors as f64) as f32);
