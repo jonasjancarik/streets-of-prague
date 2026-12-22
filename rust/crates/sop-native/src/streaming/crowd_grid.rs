@@ -87,7 +87,7 @@ impl Ground for CrowdGround<'_> {
         }
         let markets = &self.stream.markets;
         self.pages.placement(x, y, |id| self.stream.landmark_base_cell_in(id, x, y),
-            |ticket, world| markets.active() && markets.occupied(ticket, world.base_index(x, y)))
+            |ticket, world| markets.occupied(ticket, || world.base_index(x, y)))
     }
 
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {

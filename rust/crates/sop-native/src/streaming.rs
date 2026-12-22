@@ -2723,7 +2723,7 @@ impl Streaming {
         Ok(())
     }
     fn market_cell(&self,id:TileId,world:&World,x:f64,y:f64)->bool{
-        self.markets.active() && self.cache.resident(id).is_some_and(|r|self.markets.occupied(r.ticket,world.base_index(x,y)))
+        self.markets.active() && self.cache.resident(id).is_some_and(|r|self.markets.occupied(r.ticket, || world.base_index(x,y)))
     }
     fn street_furniture(&self,id:TileId,world:&World,x:f64,y:f64)->u8{
         if self.market_cell(id,world,x,y){255}else{self.benches.crowd_cell(&self.cache,id,x,y)}

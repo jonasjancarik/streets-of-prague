@@ -225,9 +225,24 @@ impl Markets {
         self.cells.sort_unstable();
         self.cells.dedup();
     }
-    pub fn occupied(&self, ticket: Ticket, index: Option<usize>) -> bool {
-        !self.cells.is_empty()
-            && index.is_some_and(|i| self.cells.binary_search(&(ticket, i)).is_ok())
+    // Most crowd probes are on another tile. Reject those before converting
+    // coordinates or searching through thousands of market samples.
+    #[inline]
+    pub fn occupied(&self, ticket: Ticket, locate: impl FnOnce() -> Option<usize>) -> bool {
+        let (Some(&first), Some(&last)) = (self.cells.first(), self.cells.last()) else {
+            return false;
+        };
+        if ticket < first.0 || ticket > last.0
+            || self.winter_tickets.as_ref().is_some_and(|sites| !sites.contains(&Some(ticket))) {
+            return false;
+        }
+        let Some(i) = locate() else { return false };
+        if first.0 == last.0 {
+            return i >= first.1 && i <= last.1
+                && self.cells.binary_search_by_key(&i, |row| row.1).is_ok();
+        }
+        (ticket, i) >= first && (ticket, i) <= last
+            && self.cells.binary_search(&(ticket, i)).is_ok()
     }
     pub fn update(
         &mut self,
@@ -368,6 +383,30 @@ mod tests {
         assert!(!market.reuse_winter(true, false, |_| Some(old)));
         assert!(!market.reuse_winter(true, false, |_| None));
     }
+    #[test]
+    fn occupancy_skips_other_worlds_and_keeps_exact_cells() {
+        let mut m = Markets::default();
+        let tile = |x| Ticket { tile: sop_world::streaming::TileId(x, 63), generation: 1 };
+        assert!(!m.occupied(tile(59), || panic!("empty market")));
+        m.cells.extend([(tile(59), 4), (tile(59), 12)]);
+        assert!(!m.occupied(Ticket { generation: 2, ..tile(59) }, || panic!("old ticket")));
+        for i in 0..15 {
+            assert_eq!(m.occupied(tile(59), || Some(i)), i == 4 || i == 12);
+        }
+        m.cells.push((tile(61), 1));
+        m.winter_tickets = Some([None, Some(tile(61)), Some(tile(59)), None]);
+        assert!(!m.occupied(tile(60), || panic!("no site")));
+        assert!(m.occupied(tile(61), || Some(1)));
+        assert!(!m.occupied(tile(59), || None));
+        m.winter_tickets = None;
+        m.cells.insert(2, (tile(60), 7));
+        for x in 58..63 {
+            for i in 0..15 {
+                assert_eq!(m.occupied(tile(x), || Some(i)), m.cells.contains(&(tile(x), i)));
+            }
+        }
+    }
+
     #[test]
     fn saturday_market_boundaries() {
         assert!(!open(31., 5., 8., 30.));
