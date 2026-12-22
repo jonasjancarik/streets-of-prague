@@ -163,7 +163,7 @@ impl State {
             && !transient_load(cache, target, allow_lookahead)
         {
             for (_, _, i) in self.eviction_order(cache, player) {
-                tracing::debug!(target:"sop_native::residency", ticket=?self.reusable[i].as_ref().unwrap().ticket, target_bytes=target, limit=retention_target, headroom=cache.cpu_headroom(), "collision trim");
+                tracing::debug!(target:"sop_native::residency", ticket=?self.reusable[i].as_ref().unwrap().ticket, target_bytes=target, limit=retention_target, headroom=cache.cpu_headroom(), pending=cache.counts().pending_jobs, replacement_bytes, allow_lookahead, "collision trim");
                 self.reusable[i] = None;
                 if fits_after_return(cache, retention_target, 0, 0) {
                     break;

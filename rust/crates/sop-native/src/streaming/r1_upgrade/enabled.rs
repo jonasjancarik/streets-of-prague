@@ -329,13 +329,21 @@ impl State {
             && !p.cancel.load(Ordering::Acquire) && cache.replacement_current(&p.key.replacement))
             .then(|| p.key.replacement.old())
     }
-    /// Only the construction worker owns the entire original permit.
-    /// Once joined, the candidate can transfer bytes to the live Scene.
+    /// Keep counting a paid replacement through its private upload.
+    /// After join use the actual remaining loan only for a bounded tile
+    /// with no Scene handoff. A cooked shape can keep its own credit.
     #[cfg(feature="rapier-physics")]
     pub(crate) fn replacement_worker_bytes(&self, cache: &Cache<PreparedTile>) -> usize {
-        self.pending.as_ref().filter(|p| p.candidate.is_none()
-            && !p.cancel.load(Ordering::Acquire) && cache.replacement_current(&p.key.replacement))
-            .map_or(0, |p| p.budget.bytes())
+        let Some(p) = self.pending.as_ref().filter(|p| !p.cancel.load(Ordering::Acquire)
+            && cache.replacement_current(&p.key.replacement)) else { return 0; };
+        let Some(c) = p.candidate.as_ref() else { return p.budget.bytes(); };
+        if !p.key.scene && !p.scene_expected && c.cooked.is_none()
+            && c.shape_credit.is_none() && cache.owns_temporary_cpu(&c._permit)
+            && c.tile.cpu_budget_bytes <= sop_world::tile_job::physics_budget::RETAINED_BYTES
+        {
+            return c._permit.bytes().min(p.budget.bytes());
+        }
+        0
     }
     pub(crate) fn worker_running(&self) -> bool {
         self.pending.as_ref().is_some_and(|p|p.candidate.is_none())
