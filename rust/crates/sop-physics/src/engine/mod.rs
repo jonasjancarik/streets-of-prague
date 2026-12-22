@@ -1320,6 +1320,33 @@ mod tests {
         Scene::new(1, index, assets, Limits::default()).unwrap()
     }
     #[test]
+    fn shared_landmark_support_includes_sleeping_and_swept_colliders() {
+        use rapier3d_f64::prelude::{ColliderBuilder, RigidBodyBuilder, Vector};
+        let mut scene = scene();
+        let body = scene.backend.world.insert(
+            RigidBodyBuilder::dynamic().translation(Vector::new(10., 2., -10.)),
+            ColliderBuilder::ball(0.5).mass(1.),
+        ).0;
+        scene.backend.world.bodies[body].sleep();
+        let bounds = [10., 11.75, 8.5, 14.].map(|x| [[x, 1., -11.], [x + 0.1, 3., -9.]]);
+        let map = scene.map.clone();
+        let check = |scene: &Scene, expected: [bool; 4]| {
+            let mut rows = bounds.map(|b| (b, true));
+            scene.mark_landmark_support(1, &map, &mut rows).unwrap();
+            assert_eq!(rows.map(|(_, hit)| hit), expected);
+            for (bounds, (_, answer)) in bounds.into_iter().zip(rows) {
+                assert_eq!(answer, scene.landmark_supported(1, &map, bounds, None).unwrap());
+            }
+        };
+        check(&scene, [true, false, true, false]);
+        scene.backend.world.bodies[body].set_linvel(Vector::new(60., 0., 0.), true);
+        check(&scene, [true, true, true, false]);
+        let mut rows = bounds.map(|b| (b, false));
+        assert!(scene.mark_landmark_support(2, &map, &mut rows).is_err());
+        rows[0].0[1][0] = f64::NAN;
+        assert!(scene.mark_landmark_support(1, &map, &mut rows).is_err());
+    }
+    #[test]
     fn epochs_tickets_and_admitted_step_have_one_owner() {
         let mut scene = scene();
         let ticket = Ticket {

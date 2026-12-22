@@ -694,23 +694,6 @@ mod tests {
         let body = scene.r2_body().unwrap().body;
         scene.backend.world.bodies[body].sleep();
         assert!(!scene.can_retire_step(1, &f2[0], None).unwrap());
-        // Shared landmark checks include sleeping bodies and must agree
-        // with the independent per-flight check even across batch edges.
-        let around = |dx: f64| [
-            [point[0] + dx, -1000., -point[1] - 1.],
-            [point[0] + dx + 1., 1000., -point[1] + 1.],
-        ];
-        let original = [around(0.), around(400.), around(-1.), around(-400.)];
-        let mut rows = original.map(|b| (b, true));
-        let map = &tile.world.index;
-        scene.mark_landmark_support(1, map, &mut rows).unwrap();
-        assert_eq!(rows.map(|(_, hit)| hit), [true, false, true, false]);
-        for (bounds, (_, answer)) in original.into_iter().zip(rows) {
-            assert_eq!(answer, scene.landmark_supported(1, map, bounds, None).unwrap());
-        }
-        assert!(scene.mark_landmark_support(2, map, &mut rows).is_err());
-        rows[0].0[1][0] = f64::NAN;
-        assert!(scene.mark_landmark_support(1, map, &mut rows).is_err());
         assert!(matches!(
             scene.prepare_steps(1, &[], None),
             Err(Error::Pinned(_))
