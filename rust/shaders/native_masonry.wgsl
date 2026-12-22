@@ -34,7 +34,7 @@ fn ruled_joint(p:vec2<f32>,seed:f32)->vec3<f32>{
 }
 fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
  let code=input.detail.x-200.;let finish=floor(code*.5+.001);let rain=clamp(code-finish*2.,0.,1.);let plain=(u32(frame.parameters.z)&2u)!=0u;
- let house=u32(fract(f.w)*32768.);let seed=f32(house%997u);let worn=masonry_hash12(vec2(seed*1.37+3.,seed*.61+11.));
+ let house=u32(fract(f.w)*32768.);let seed=f32(house%997u);let worn=mix(.28,1.,masonry_hash12(vec2(seed*1.37+3.,seed*.61+11.)));
  var c=input.color.rgb*.79;var slope=vec2(0.);var grit=1.;
  // Each lift of scaffolding dried on another day; under that, clouds a few metres
  // across and smaller ones where the coat is thinner.
@@ -82,13 +82,17 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
    let d=open.y-cell.y;
    if(d>.01){
     for(var k=0;k<2;k++){
-     let who=which+vec2(f32(k)*5.,1.7);let much=masonry_hash12(who);if(much>.46){continue;}
-     let long=mix(.22,1.25,masonry_hash12(who+vec2(.7,3.)));let caught=select(0.,(masonry_hash12(vec2(joint.y,which.x+f32(k)))-.5)*.045,finish==1.);
+     let who=which+vec2(f32(k)*5.,1.7);let much=masonry_hash12(who);if(much>.62){continue;}
+     let long=mix(.30,1.75,masonry_hash12(who+vec2(.7,3.)));let caught=select(0.,(masonry_hash12(vec2(joint.y,which.x+f32(k)))-.5)*.045,finish==1.);
      let end=select(open.x-.10,open.z+.10,k==1);let wander=((vnoise(vec2(f.y*2.1,which.x+f32(k)*9.))-.5)*.20+(vnoise(vec2(f.y*8.,which.x+f32(k)))-.5)*.05)*min(d*1.6,1.);
-     let x=cell.x-end+wander+caught;let broad_=.007+d*mix(.03,.10,much*2.);let thread=vnoise(vec2((f.x+wander)*85.,f.y*1.1+who.x));
+     let x=cell.x-end+wander+caught;let broad_=.007+d*mix(.03,.10,much*1.5);let thread=vnoise(vec2((f.x+wander)*85.,f.y*1.1+who.x));
      let run=exp(-x*x/(broad_*broad_))*(1.-smoothstep(long*.15,long,d))*smoothstep(0.,.28,cell.y)*mix(.35,1.,thread)*select(1.,.6+.5*masonry_hash12(vec2(joint.y+3.,which.x)),finish==1.);
-     c=mix(c,c*vec3(.50,.46,.41),run*mix(.45,.95,worn)*fade(width,.05,.16));
+     c=mix(c,c*vec3(.50,.46,.41),run*mix(.62,1.,worn)*fade(width,.05,.16));
     }
+    // Dust washed off the whole ledge hangs under it in tongues of all lengths.
+    let under=smoothstep(open.x-.12,open.x-.02,cell.x)*(1.-smoothstep(open.z+.02,open.z+.12,cell.x));
+    let tongue=.05+.55*pow(vnoise(vec2(f.x*9.+which.x*3.,which.y))*.6+vnoise(vec2(f.x*31.,which.y+4.))*.4,2.2);
+    c=mix(c,c*vec3(.54,.50,.44),under*(1.-smoothstep(tongue*.2,tongue,d))*mix(.35,.85,worn)*fade(width,.05,.16));
    }
    // Settlement cracks leave the corners of openings at a slant and may fork.
    let fine=fade(width,.0045,.014);let r=masonry_hash12(which+vec2(9.1,4.));
@@ -103,23 +107,21 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
  }
  let close=fade(width,.0035,.012);
  if(close>0.){
-  // Sand in the float coat, and crazing where the coat has gone hollow.
-  let grain=vnoise(f.xy*260.)*.5+vnoise(f.xy*118.+vec2(seed))*.5-.5;c=c*(1.+grain*.24*close*grit);
-  let hollow=smoothstep(.60,.74,vnoise(f.xy*.62+vec2(seed*.7)))*step(.35,worn);
-  let web=abs(vnoise(f.xy*4.3+(vec2(vnoise(f.xy*9.),vnoise(f.xy*9.+vec2(31.)))-.5)*1.1)-.5);c=c*(1.-(1.-smoothstep(.003,.009+width*2.,web))*hollow*.40*close*(1.-patched));
+  // Sand in the float coat.
+  let grain=vnoise(f.xy*260.)*.5+vnoise(f.xy*118.+vec2(seed))*.5-.5;c=c*(1.+grain*.10*close*grit);
  }
  if(!plain){
   // Broad veils of soot that no edge starts or ends.
   let wx=f.x+(vnoise(vec2(f.y*.55,seed))-.5)*.13;let veil=smoothstep(.42,.95,vnoise(vec2(wx*2.1+seed,f.y*.16))*.62+vnoise(vec2(wx*6.3,f.y*.45+seed))*.38)*smoothstep(.25,.80,vnoise(vec2(f.x*.42+seed,f.y*.27+5.)));
-  c=mix(c,c*vec3(.70,.67,.62),veil*mix(.30,.75,worn)*fade(width,.10,.30));
+  c=mix(c,c*vec3(.70,.67,.62),veil*mix(.42,.90,worn)*fade(width,.10,.30));
   // Rain throws grit and road dirt up the foot of the wall.
-  let high=.26+vnoise(vec2(f.x*1.7,seed))*.42;
+  let high=.34+vnoise(vec2(f.x*1.7,seed))*.62;
   if(f.y<high){
    let wet=1.-smoothstep(high*.2,high,f.y);let foot=1.-f.y/high;
    let drops=smoothstep(.74-foot*.30,.86-foot*.22,vnoise(f.xy*vec2(131.,118.))*.55+vnoise(f.xy*vec2(290.,260.)+vec2(seed))*.25+vnoise(f.xy*vec2(9.,14.))*.20)*fade(width,.004,.016);
-   c=mix(c,vec3(luma(c))*vec3(.50,.45,.39)+vec3(.012,.010,.008),wet*(.26+.30*vnoise(f.xy*vec2(7.,11.)+vec2(seed))+.34*drops));
+   c=mix(c,vec3(luma(c))*vec3(.50,.45,.39)+vec3(.012,.010,.008),wet*(.34+.34*vnoise(f.xy*vec2(7.,11.)+vec2(seed))+.34*drops));
   }
-  c=c*mix(.72,1.,smoothstep(0.,1.1,f.y));
+  c=c*mix(.64,1.,smoothstep(0.,1.5,f.y));
  }
  if(finish==2.){
   // Ceramic tiles, 240 by 65 mm, in straight joints, each fired a little differently.
@@ -173,16 +175,39 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
   let marks=facade_mask(data.x,(fract(q.x)-.5)*bay/data.y+.5,1.-fract(q.y)).b;
   wall=sill_runs(wall,f,input.world,marks,bay,width);
  }
- if((u32(frame.parameters.z)&2u)==0u){if(info.x<199.5){wall=mix(wall,grime(wall,f,width),mix(.90,.40,smoothstep(.2,1.6,f.y)));}
+ if(info.x<199.5){if((u32(frame.parameters.z)&2u)==0u){wall=mix(wall,grime(wall,f,width),mix(.90,.40,smoothstep(.2,1.6,f.y)));}}
+ if((u32(frame.parameters.z)&2u)==0u){
   wall=wall_tags(wall,f,input.world,dx.xy,dy.xy,0.);
  }
- var at_wall=info;var relief=vec2(1.);if(info.x>=199.5){at_wall.w=0.;let code=relief_code(max(info.w,0.));let cell=relief_cell(f);let n0=normalize(input.geometry_normal);relief=relief_light(u32(code.x+.5),vec3(cell.xy,0.),cell.z,sun_way(),atan2(n0.x,n0.z),width);}
- var sample=scan(f,at_wall);if(info.x>=199.5){let k=fade(width,.002,.007);if(k>0.){let e=vec2(.0022,0.);let q=f.xy;sample=vec4(sample.r,sample.g+(vnoise((q+e.xy)*190.)-vnoise((q-e.xy)*190.))*.34*k*coat.grit,sample.b+(vnoise((q+e.yx)*190.)-vnoise((q-e.yx)*190.))*.34*k*coat.grit,sample.a);}sample=vec4(mix(.5,sample.r,mix(.45,1.,coat.grit)),mix(vec2(.5),sample.gb,mix(.35,1.,coat.grit)),sample.a);}wall=wall*((sample.r-.5)*.52+1.);wall=wall*(info.y*mix(1.,.84,frame.parameters.x));
+ var at_wall=info;var relief=vec2(1.);if(info.x>=199.5){at_wall.w=0.;let code=relief_code(max(info.w,0.));let cell=relief_cell(f);let n0=normalize(input.geometry_normal);relief=relief_light(u32(code.x+.5),vec3(cell.xy,(code.x-floor(code.x+.002))*.125),cell.z,sun_way(),atan2(n0.x,n0.z),width);}
+ var sample=vec4(.5);var rough=.95;
+ if(info.x>=199.5){
+  // The coat itself: lime upstairs, coarser render on the ground floor and where it was
+  // thrown, and a smooth skim over the repairs.
+  let finish=floor((info.x-200.)*.5+.001);let k=fade(width,.022,.07);let ground=f.y<storey(f).x;
+  if(k>0.&&finish!=2.&&finish!=4.){
+   let house=f32(u32(fract(f.w)*32768.)%997u);var s=Scan(1.,vec2(0.),.9);let skim=smoothstep(.45,.75,coat.grit);
+   if(skim>0.){if(finish==3.||ground){s=wall_scan_broad(RENDER,f.xy,dx.xy,dy.xy,house);if(finish!=3.){s.slope=s.slope*.62;s.tone=mix(1.,s.tone,.8);}}else{s=wall_scan_broad(LIME,f.xy,dx.xy,dy.xy,house);}}
+   if(skim<1.){let q=wall_scan(STUCCO,f.xy+vec2(house),dx.xy,dy.xy);s=Scan(mix(q.tone,s.tone,skim),mix(q.slope,s.slope,skim),mix(q.last,s.last,skim));}
+   coat.slope=coat.slope+s.slope*k;wall=wall*mix(1.,s.tone,k);rough=mix(rough,s.last,k);
+  }
+ }else{
+  sample=scan(f,at_wall);
+  // Houses without a set of their own: insulation render on panel blocks, coarse render on
+  // family houses and ground floors, lime above, all a little flatter than a modelled front.
+  let k=fade(width,.022,.07);let style=floor(f.w);
+  if(k>0.){
+   let house=f32(u32(fract(f.w)*32768.)%997u);let coarse=style>=3.||f.y<storey(f).x;
+   let s=wall_scan_broad(select(LIME,RENDER,coarse),f.xy,dx.xy,dy.xy,house);let deep=select(select(.7,.5,coarse),.32,style==3.);
+   coat.slope=coat.slope+s.slope*k*deep;wall=wall*mix(1.,s.tone,k*.75);rough=mix(rough,s.last,k);
+  }
+ }wall=wall*((sample.r-.5)*.52+1.);wall=wall*(info.y*mix(1.,.84,frame.parameters.x));
  let n=normalize(input.geometry_normal);let slope=(sample.gb-vec2(.5))*.41+coat.slope;let tangent=vec3(n.z,0.,-n.x);
  let perturbed=normalize((n+tangent*slope.x)+cross(tangent,n)*slope.y);let nv=normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
  let direct=vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*source_sun_visibility(input.world,nw)*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud)))*(wall*vec3(.3183098861837907));
- let indirect=(hemi*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);let rgba=max(vec4(direct*relief.x+indirect*relief.y+wall*source_lamp_light(input.world,nw,true),1.),vec4(0.));
+ let indirect=(hemi*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);var shine=vec3(1.);if(width<.05){shine=shine+dull_shine(nw,input.world,rough,wall)*fade(width,.02,.05);}
+ let rgba=max(vec4(direct*shine*relief.x+indirect*relief.y+wall*source_lamp_light(input.world,nw,true),1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }

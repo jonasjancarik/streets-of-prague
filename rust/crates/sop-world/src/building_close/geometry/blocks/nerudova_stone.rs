@@ -43,8 +43,7 @@ pub fn cell(c: &Cell, out: &mut Faces) {
         // A painted margin round the stone.
         112 => {
             for q in [[x0 - 0.1, y1, x1 + 0.1, y1 + 0.1], [x0 - 0.1, y0 - 0.1, x1 + 0.1, y0], [x0 - 0.1, y0, x0, y1], [x1, y0, x1 + 0.1, y1]] {
-                let p = [P::new(q[0], q[1], 0.006), P::new(q[2], q[1], 0.006), P::new(q[2], q[3], 0.006), P::new(q[0], q[3], 0.006)];
-                out.quad(p.map(|p| plaster(p, Finish::Smooth, 0., 0.7)), PLASTER, 1.);
+                out.stone(q, 0.018, 0.005, STUCCO);
             }
         }
         _ => {}

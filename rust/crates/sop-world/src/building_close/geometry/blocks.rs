@@ -398,6 +398,22 @@ impl Set {
             },
         }
     }
+    fn style(self) -> usize {
+        match self {
+            Set::Nerudova7 | Set::Nerudova9 => 1,
+            Set::Balbinova16(_) => 2,
+            _ => 0,
+        }
+    }
+    /// The render of the upper floors.
+    fn walls(self) -> Finish {
+        match self {
+            Set::Borivojova78 => Finish::Ruled,
+            Set::Belehradska83 => Finish::Rough,
+            Set::Zahrebska36(finish) | Set::Balbinova16(finish) => finish,
+            _ => Finish::Smooth,
+        }
+    }
     /// How far back the window stands.
     fn plane(self) -> f64 {
         match self {
@@ -409,6 +425,55 @@ impl Set {
             Set::Balbinova16(_) => -0.085,
         }
     }
+}
+/// The wall behind a downpipe, darkened where its joints have leaked. The faces
+/// carry the wall's own render, so only the dirt shows.
+pub fn damp(set: Set, style: usize, f: &Front, module: &impl Fn(usize, usize) -> usize, pipe: f64) -> Vec<Face> {
+    let mut out = Faces::default();
+    if pipe < 0. {
+        return out.0;
+    }
+    const PARTS: usize = 4;
+    let side = 0.24f64.min(pipe - 0.01).min(f.width - pipe - 0.01);
+    if side < 0.1 {
+        return out.0;
+    }
+    let across = [(-side, 0.), (-0.075, 1.), (0.075, 1.), (side, 0.)];
+    let wet = |i: usize| {
+        let leak = pick(f.seed, i as f64, 83.);
+        0.10 + 0.30 * leak * leak
+    };
+    let bay = ((pipe / f.bay) as usize).min(f.bays - 1);
+    for row in 0..12 {
+        if row == 0 && tables().shopfronts.contains(&module(bay, 0)) {
+            continue;
+        }
+        let (base, h) = if row == 0 { (0., f.ground) } else { (f.ground + (row - 1) as f64 * f.storey, f.storey) };
+        let finish = if row == 0 { set.ground().finish } else { set.walls() };
+        let from = out.0.len();
+        for part in 0..PARTS {
+            let y = [part, part + 1].map(|k| base + h * k as f64 / PARTS as f64);
+            if across.iter().any(|(x, _)| !super::on_wall(f.wall, pipe + x, y[1])) {
+                break;
+            }
+            let i = row * PARTS + part;
+            for k in across.windows(2) {
+                let ((a, p), (c, q)) = (k[0], k[1]);
+                let at = |x: f64, y: f64, w: f64| plaster(P::new(pipe + x, y, 0.004), finish, 0., 1. - w);
+                out.quad(
+                    [at(a, y[0], p * wet(i)), at(c, y[0], q * wet(i)), at(c, y[1], q * wet(i + 1)), at(a, y[1], p * wet(i + 1))],
+                    PLASTER,
+                    1.,
+                );
+            }
+        }
+        if out.0.len() == from {
+            break;
+        }
+        // The same mouldings shade the stain as the wall round it.
+        relief::tag(&mut out.0[from..], relief::list(set, style, module(bay, row), row, h));
+    }
+    out.0
 }
 /// The measured wall a set dresses.
 pub struct Front<'a> {
@@ -480,7 +545,18 @@ pub const MAX_ROWS: usize = 7;
 /// Parts that run along the whole front: ledges, quoins, the cornice, and the
 /// stonework of a ground floor without shops. In wall metres.
 pub fn front(set: Set, f: &Front, module: &impl Fn(usize, usize) -> usize) -> Vec<Face> {
-    whole(set, f, module).0
+    let mut faces = whole(set, f, module).0;
+    // The courses of the ground floor lie in the shade and the run-off of the
+    // openings they pass, so they carry the list of their bay.
+    for q in &mut faces {
+        let (lo, hi) = q.points.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.x), b.max(p.x)));
+        let bay = ((lo + hi) * 0.5 / f.bay).floor().clamp(0., f.bays as f64 - 1.) as usize;
+        if q.kind == PLASTER && hi - lo <= f.bay + 0.01 && q.points.iter().all(|p| p.y < f.ground) {
+            let list = relief::list(set, set.style(), module(bay, 0), 0, f.ground);
+            relief::tag(std::slice::from_mut(q), list);
+        }
+    }
+    faces
 }
 fn whole(set: Set, f: &Front, module: &impl Fn(usize, usize) -> usize) -> Faces {
     let mut out = Faces::default();
@@ -568,7 +644,8 @@ fn sample([w, h]: V, shade: f32) -> Wall {
 fn draw_sets() {
     let Ok(path) = std::env::var("SOP_BLOCKS") else { return };
     let mut sets = Vec::new();
-    for (name, style, look, composition) in [
+    let house: usize = std::env::var("SOP_HOUSE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    for (i, (name, style, look, composition)) in [
         ("borivojova", 0, 0, 5),
         ("moravska", 0, 0, 7),
         ("belehradska", 0, 7, 5),
@@ -578,7 +655,10 @@ fn draw_sets() {
         ("burgher", 1, 9, 5),
         ("balbinova", 2, 2, 3),
         ("interwar", 2, 13, 1),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let facade = style as f64 + ((512 * 5 + look) as f64 + (composition as f64 + 0.5) / 8.) / 32768.;
         let Some(set) = set_for(facade) else { continue };
         let t = tables();
@@ -588,13 +668,16 @@ fn draw_sets() {
         let (bays, rows) = (6usize, 4usize);
         let (w, h) = (bay * bays as f64, ground + storey * rows as f64 + 0.35);
         let wall = sample([w, h], 0.5);
-        let seed = 37.;
+        // In the game the building's own number gives this.
+        let seed = ((37 + 131 * i + 389 * house) % 997) as f64;
         let module = |j: usize, row: usize| super::super::module(facade, j, row, bays);
         let f = Front::new(&wall, w, bay, bays, ground, storey, seed);
         let mut faces = front(set, &f, &module);
         relief::tag(&mut faces, 0);
         faces.extend(fixtures(&f, &module));
-        faces.extend(super::kit::wall(&wall, w, bay, bays, ground, storey, style, seed, &module).unwrap().faces);
+        let aux = super::kit::wall(&wall, w, bay, bays, ground, storey, style, seed, &module).unwrap();
+        faces.extend(damp(set, style, &f, &module, aux.pipe));
+        faces.extend(aux.faces);
         let mut add = |list: Vec<Face>, x: f64, y: f64| {
             faces.extend(list.into_iter().map(|mut q| {
                 q.points = q.points.iter().map(|p| p.shifted(x, y)).collect();
@@ -617,8 +700,10 @@ fn draw_sets() {
                         add(part, x, 0.);
                     }
                 } else {
-                    add(door(layer, j, bay, ground, style, seed), x, 0.);
                     let shade = relief::list(set, style, layer, 0, ground);
+                    let mut leaves = door(layer, j, bay, ground, style, seed);
+                    relief::tag(&mut leaves, shade);
+                    add(leaves, x, 0.);
                     let old = cell::shape(layer, bay, ground, bay.min(t.f_street_width[layer]), false, style, false).unwrap();
                     let old = old.tris.iter().filter_map(|t| Some((t, keep(t.kind, t.flight.is_some(), t.p, shade)?))).map(|(t, p)| Face {
                         points: p.to_vec(),

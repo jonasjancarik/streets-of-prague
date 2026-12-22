@@ -99,6 +99,15 @@ impl Wall {
             + self.shops.capacity() * 12
             + self.plaques.capacity() * 4
     }
+    /// How far off this front may still be shown in detail. The authored blocks have
+    /// no middle level yet, so they stop where High does on every setting.
+    pub fn detail_reach(&self) -> f64 {
+        const AUTHORED: f64 = 42.;
+        match self.input.first() {
+            Some(v) if geometry::authored(f64::from(v.facade[3])) => AUTHORED,
+            _ => f64::INFINITY,
+        }
+    }
     pub fn distance(&self, eye: [f64; 3]) -> Option<f64> {
         let b = self.bounds;
         let facing = (eye[0] - (f64::from(b[0][0]) + f64::from(b[1][0])) * 0.5)

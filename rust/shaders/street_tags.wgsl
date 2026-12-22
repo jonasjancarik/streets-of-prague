@@ -1,6 +1,6 @@
-// buildings.ts wallTags. The red channel is coverage, in linear space.
-@group(1) @binding(14) var street_tags:texture_2d<f32>;
-@group(1) @binding(15) var street_tag_sampler:sampler;
+// buildings.ts wallTags. Coverage, in linear space, in the first two layers of the array.
+@group(1) @binding(14) var wall_scans:texture_2d_array<f32>;
+@group(1) @binding(15) var wall_scan_sampler:sampler;
 fn tag_hash(p:vec2<f32>)->f32{
  var v=fract(p.xyx*.1031);v+=vec3(dot(v,v.yzx+vec3(33.33)));return fract((v.x+v.y)*v.z);
 }
@@ -23,7 +23,12 @@ fn tag_position(cell:vec2<f32>,y:f32,span:f32,w:f32,middle:f32,slant:f32)->vec3<
  return vec3(q,step(abs(q.x),.5)*step(abs(q.y),.5));
 }
 fn tag_sample(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32{
- return textureSampleGrad(street_tags,street_tag_sampler,uv,dx,dy).r;
+ // The sheet of 2048 by 1536 lies in three rows, each cut in two halves laid one above the
+ // other in a square of 1024: the rows are layer 0 grey, layer 0 alpha and layer 1 grey.
+ let row=clamp(floor(uv.y*3.),0.,2.);let right=step(.5,uv.x);
+ let at=vec2(uv.x*2.-right,(right+uv.y*3.-row)*.5);let k=vec2(2.,1.5);
+ let ink=textureSampleGrad(wall_scans,wall_scan_sampler,at,i32(row*.5),dx*k,dy*k);
+ return select(ink.g,ink.a,row==1.);
 }
 fn wall_tags(base:vec3<f32>,f:vec4<f32>,world:vec3<f32>,dx:vec2<f32>,dy:vec2<f32>,more:f32)->vec3<f32>{
  let footprint=length(abs(dx)+abs(dy));

@@ -38,9 +38,11 @@ The parts below are shared by all sets.
 
 - Windows (`blocks/joinery.rs`): chamfered posts and leaves, putty, a drip bar and hinges
   on the ground, first and second floors; plainer bars above, where nobody can see them.
-- Street doors (`blocks/door.rs`): raised panels, kick plate, letter flap and handle, in dark
-  oak or a faded paint. The glass is clear, small-paned, behind a grille, or etched. The
-  steps stay those of the older door cell, because walking and physics use them.
+- Street doors (`blocks/door.rs`): seven makes, chosen by period: small panes, two panels
+  under a glazed one, one tall pane, four rows, panels only, planks on iron straps (Malá
+  Strana), or wide panes one above another (between the wars). Two in five are varnished, the rest
+  painted, mostly brown, then dark green and grey. Handles are bronze, iron or steel. The
+  glass is clear, small-paned, behind a grille, or etched. The steps stay those of the older door cell, because walking and physics use them.
 - Rooms (`rust/shaders/household.wgsl`): one household number per window chooses its
   curtains, blind, plant, lamp and furniture. `Window::pick` in Rust and `household_of` in
   the shader must agree; a test checks the Rust side of the formula.
@@ -50,6 +52,34 @@ The parts below are shared by all sets.
   of boxes standing for its mouldings. The shader follows the sun through them and fades
   the result out with distance. The table has room for 4,000 entries of 16 bytes and is
   the same for every house.
+
+## Materials
+
+Close up, every part takes its colour variation, relief and roughness from a scan of its own
+substance, at its real size. `rust/shaders/wall_materials.wgsl` holds the layer numbers
+and the sizes in metres, `assets/wall-materials/pack.py` makes the array, and
+`assets/SOURCES.md` lists the scans.
+
+| Part | Substance |
+| --- | --- |
+| Upper walls | lime plaster with trowel marks |
+| Ground floor, plinth, thrown render | coarse cement render |
+| Repairs, mouldings, surrounds, reveals | painted stucco |
+| Stone window frames (Nerudova) | chiselled sandstone, on some houses granite |
+| Steps | granite |
+| Window frames, painted doors | oil paint on wood, flaking first above the sill |
+| Varnished doors | oak, bleached where rain reaches it |
+| Sills and flashings | zinc or painted sheet |
+| Grilles, handles | painted iron with rust, browned bronze |
+
+Rails take the grain level, posts upright (`finish` in `blocks/solid.rs`). Broad walls read
+a second, turned sample where the first would repeat. The scans fade out between 22 and 70 mm
+of wall per pixel. The array is BC7 on cards that support it (19.6 MB with its mipmaps), and
+half the size uncompressed elsewhere. To try that form on any card, start the game with
+`SOP_PLAIN_TEXTURES=1`.
+
+The blocks have no middle distance level. They are used up to 42 m on every setting
+(`Wall::detail_reach`), and an ordinary near wall with no set follows the setting's own reach.
 
 ## The houses
 

@@ -393,6 +393,10 @@ const WALL_PAINT: [u32; 8] = [
 pub fn prepare(source: Arc<Source>, key: Key) -> Result<Prepared> {
     prepare_limited(source, key, PREPARATION_BYTES, &|| false,&[])
 }
+/// Whether a façade number stands for a house with its own set of blocks.
+pub(super) fn authored(facade: f64) -> bool {
+    blocks::set_for(facade).is_some()
+}
 pub(crate) fn prepare_limited(
     source: Arc<Source>,
     key: Key,
@@ -491,6 +495,7 @@ pub(crate) fn prepare_limited(
         if let Some(set) = set {
             front = blocks::front(set, &wall, &module_at);
             blocks::relief::tag(&mut front, 0);
+            front.extend(blocks::damp(set, style, &wall, &module_at, auxiliaries.pipe));
         }
         front.extend(blocks::fixtures(&wall, &module_at));
     }
@@ -782,7 +787,9 @@ pub(crate) fn prepare_limited(
                     out.flight_tag = None;
                 }
                 if row == 0 && set.is_some() {
-                    for face in blocks::door(layer, j, bay, h, style, seed) {
+                    let mut leaves = blocks::door(layer, j, bay, h, style, seed);
+                    blocks::relief::tag(&mut leaves, shade);
+                    for face in leaves {
                         out.meter.tick(1)?;
                         let p = face.points.iter().map(|p| p.shifted(j as f64 * bay, bottom)).collect::<Vec<_>>();
                         if kit::Face::spans(&p, [minx, miny, maxx, maxy]) {

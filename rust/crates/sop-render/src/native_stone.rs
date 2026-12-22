@@ -19,13 +19,22 @@ pub fn sun_shader()->String{
     let paint="let tx=dpdxCoarse(f.xy);let ty=-dpdyCoarse(f.xy);
         if frame.parameters.y>.5 && (kind==3. || kind==4.) {
             wall=wall_tags(wall,f,input.world,tx,ty,0.);
+        }
+        if(kind==3.&&input.detail.x>=999.5&&frame.parameters.y>.5){wall=mix(wall,wall*vec3(.50,.46,.40),ledge_dirt(input,f,width));}
+        if(blocks_near>0.){
+            // The scan stands in for the drawn fleck and sand of the shared shader.
+            if(kind==4.){wall=stone_warm*(.90+.20*vnoise(f.xy*1.9));}
+            wall=wall*mix(1.,stone_scan.tone,select(1.,.62,kind==4.&&stone_warm.x<.36)*blocks_near);
         }";
     // Blocks of the authored fronts shade each other finer than the sun map.
     let relief="var relief=vec2(1.);if(input.detail.x>=999.5){let code=relief_code(input.detail.x-1000.);let cell=relief_cell(f);
         relief=relief_light(u32(code.x+.5),vec3(cell.xy,input.detail.w),cell.z,sun_way(),code.y,width);}
-        let rgba=max(vec4(direct*relief.x+indirect*relief.y+";
+        var shine=vec3(1.);if(blocks_near>0.){shine=shine+dull_shine(nw,input.world,stone_scan.last,diffuse.rgb)*blocks_near;}
+        let rgba=max(vec4(direct*shine*relief.x+indirect*relief.y+";
     let b=b.replacen("let rgba=max(vec4(direct+indirect+",relief,1);
-    crate::sun_shadows::material_shader(&format!("{a}{paint}{b}\n{}",tags::SHADER))
+    let (b,rest)=b.split_once("let diffuse=color_at(input,f,width);let nv=relief_view(input,f);").expect("stone surface seam");
+    let b=format!("{b}read_stone(input,f,width);let diffuse=color_at(input,f,width);let nv=block_view(input,f);{rest}");
+    crate::sun_shadows::material_shader(&format!("{a}{paint}{b}\n{}\n{}",tags::SHADER,include_str!("../../../shaders/native_stone.wgsl")))
 }
 pub const UNIFORM_BYTES: u64 = 352;
 pub const FRAME_UPLOAD_BYTES: u64 = 192;
@@ -279,7 +288,7 @@ impl ReadyNativeStone {
             );
         }
         initial.check(initial.camera(), &initial.lighting)?;
-        let pixels=tags::Tags::decode(adapter)?;
+        let pixels=tags::Tags::decode(device.features())?;
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let tags=tags::Tags::upload(device,queue,pixels);
@@ -465,9 +474,9 @@ impl ReadyNativeStone {
             _samplers: samplers,
         })
     }
-    pub(crate) fn texture_bytes(&self)->u64{crate::texture_resolution::rgba_texture_bytes(self._plaster.texture()) + crate::texture_resolution::rgba_texture_bytes(&self.tags.texture)}
+    pub(crate) fn texture_bytes(&self)->u64{crate::texture_resolution::rgba_texture_bytes(self._plaster.texture()) + self.tags.bytes()}
     pub fn retained_bytes(&self) -> u64 {
-        crate::texture_resolution::rgba_texture_bytes(self._plaster.texture()) + crate::texture_resolution::rgba_texture_bytes(&self.tags.texture) + UNIFORM_BYTES
+        crate::texture_resolution::rgba_texture_bytes(self._plaster.texture()) + self.tags.bytes() + UNIFORM_BYTES
     }
     pub const fn sample_count(&self) -> u32 {
         self.samples

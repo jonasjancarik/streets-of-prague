@@ -13,6 +13,20 @@ pub const PAINT: i32 = 11;
 pub const IRON: i32 = 8;
 pub const GLASS: i32 = 16;
 
+/// What native_paint.wgsl reads in the finish of a joiner's work: varnish instead of
+/// paint, and grain that runs level, as in every rail.
+const VARNISH: f64 = 5.;
+const LEVEL: f64 = 0.25;
+/// The same place for painted or bare sheet metal.
+const SHEET: f64 = 9.;
+fn runs_level(points: &[P]) -> bool {
+    let span = |v: fn(&P) -> f64| {
+        let (lo, hi) = points.iter().map(v).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+        hi - lo
+    };
+    span(|p| p.x) > span(|p| p.y)
+}
+
 /// The faces, and the boxes they shade the wall from.
 #[derive(Default)]
 pub struct Faces(pub Vec<Face>, pub Vec<relief::Caster>);
@@ -39,7 +53,15 @@ impl Faces {
         for f in &mut self.0[from..] {
             if f.kind == PAINT {
                 f.paint = Some(paint);
-                f.finish = Some(0.);
+                f.finish = Some(if runs_level(&f.points) { LEVEL } else { 0. });
+            }
+        }
+    }
+    /// Turns the paint of the faces from `from` on into varnish.
+    pub fn varnished(&mut self, from: usize) {
+        for f in &mut self.0[from..] {
+            if f.kind == PAINT {
+                f.finish = f.finish.map(|v| v + VARNISH);
             }
         }
     }
@@ -189,7 +211,10 @@ impl Faces {
             let x = x0 + (x1 - x0) * i as f64 / n as f64;
             self.quad([P::new(x - 0.006, y - 0.019, d + 0.004), P::new(x + 0.006, y - 0.019, d + 0.004), P::new(x + 0.006, y + 0.010, d + 0.004), P::new(x - 0.006, y + 0.010, d + 0.004)], PAINT, 1.);
         }
-        self.painted(from, color(0x59564f));
+        self.painted(from, color(0x6e6a62));
+        for f in &mut self.0[from..] {
+            f.points.iter_mut().for_each(|p| p.code = Some([1000., SHEET]));
+        }
     }
     /// A moulding following a line of (x, y) points from left to right, as the
     /// raking cornices of a pediment do. The profile's y is measured upright.

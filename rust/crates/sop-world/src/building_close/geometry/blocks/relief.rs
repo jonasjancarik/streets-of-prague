@@ -97,14 +97,15 @@ pub fn list(set: Set, style: usize, layer: usize, row: usize, h: f64) -> usize {
     let key = Key { set: set.index(), layer: layer as u16, row: row_class(row), height };
     bank().lists.get(&key).map_or(0, |n| *n as usize)
 }
-/// Marks a cell's faces with their list; geometry.rs adds the wall's direction.
+/// Marks a cell's faces with their list, walls also with how far they stand out
+/// (eighths of a metre, below the whole number); geometry.rs adds the wall's direction.
 /// Parts that run along the front have none, but take the trim colour the same way.
 pub fn tag(faces: &mut [Face], list: usize) {
     for f in faces {
         let recessed = f.points.iter().all(|p| p.z < -0.03);
         for p in &mut f.points {
             match (f.kind, p.code) {
-                (PLASTER, Some(c)) if c[0] >= 200. => p.code = Some([c[0], list as f64]),
+                (PLASTER, Some(c)) if c[0] >= 200. && list > 0 => p.code = Some([c[0], list as f64 + p.z.clamp(0., 0.06) * 8.]),
                 (GLASS, Some(c)) if (300. ..302.).contains(&c[0]) => p.code = Some([c[0] + 2. * list as f64, c[1]]),
                 (STUCCO | REVEAL | STONE, None) => p.code = Some([1000. + list as f64, p.z]),
                 (PAINT, None) if recessed && list > 0 => p.code = Some([1000. + list as f64, f.finish.unwrap_or(0.)]),
