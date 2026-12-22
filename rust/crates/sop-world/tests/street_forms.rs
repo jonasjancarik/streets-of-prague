@@ -48,13 +48,10 @@ fn check_finishes(body: &Body) {
             finishes[code] = true;
         }
     }
-    // The estate, taxi, SUV and patrols have exposed rear cells.
+    // The taxi, SUV and patrols have exposed rear cells.
     let tail_cover = !matches!(
         body.class,
-        FourWheelClass::Estate
-            | FourWheelClass::Taxi
-            | FourWheelClass::Suv
-            | FourWheelClass::Police
+        FourWheelClass::Taxi | FourWheelClass::Suv | FourWheelClass::Police
     );
     assert_eq!(
         lenses,
