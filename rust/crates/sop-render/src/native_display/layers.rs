@@ -43,7 +43,7 @@ pub(super) fn create(d: &wgpu::Device, q: &wgpu::Queue) -> wgpu::Texture {
         let mut pixels = Vec::with_capacity(side * side * 4);
         for y in 0..side {
             let at = (row * side + y) * line + column * side * 4;
-            pixels.extend_from_slice(&sheet[at..at + side * 4]);
+            pixels.extend_from_slice(&sheet.as_raw()[at..at + side * 4]);
         }
         // The layers with relief have half of it in green and other things beside it.
         let weight = if matches!(layer, 1 | 3 | 5 | 7 | 11) { [0.35, 1., 0.35] } else { [1.; 3] };
