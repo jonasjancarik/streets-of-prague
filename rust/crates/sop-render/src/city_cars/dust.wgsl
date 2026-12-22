@@ -35,12 +35,12 @@ fn car_dust(c0:vec3<f32>,p:vec3<f32>,original:vec3<f32>,n:vec3<f32>,dirt:u32)->v
  let film=car_film(p,dirt)*select(1.,.5*(1.-.92*car_wiped(p)),glass);
  var c=mix(c0,vec3(.172,.162,.143),film);
  // Cars left under the lime trees collect pigeon droppings.
- if dirt>4u && n.y>.35 && p.y>.6 && pixel<.6 {
+ if dirt>4u && n.y>.75 && p.y>.6 && pixel<.6 {
   let seed=cell+vec2(f32(dirt)*17.,floor(p.x*.31)*3.);
   let h=source_car_wear_hash(seed);
   if h>.90 {
    let at=vec2(source_car_wear_hash(seed+vec2(3.1,7.7)),source_car_wear_hash(seed+vec2(9.2,1.3)))*.5+vec2(.25);
-   let d=length((spot-cell-at)*vec2(1.,1.+h))+.05*source_car_wear_noise(spot*9.);
+   let d=length((spot-cell-at)*vec2(1.,1.+h))+.12*(source_car_wear_noise(spot*7.)-.35);
    let size=.05+.9*(h-.90);
    c=mix(c,mix(vec3(.55,.55,.50),vec3(.10,.10,.08),1.-smoothstep(size*.2,size*.45,d)),(1.-smoothstep(size-.02,size+.02+pixel,d))*.85);
   }

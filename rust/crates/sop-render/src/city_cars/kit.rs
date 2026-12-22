@@ -119,7 +119,7 @@ pub(super) fn shader(s: &mut String, source: bool) -> anyhow::Result<()> {
     super::near::replace(
         s,
         "let color=source_car_wear(car_weather(in.color*plate_color,n),in.wear_local,in.world,in.wear_original,n,1.);",
-        "let color=car_dust(source_car_wear(car_weather(in.color*plate_color,n),in.wear_local,in.world,in.wear_original,n,car_worn(in.car_area/16u)),in.wear_local,in.wear_original,n,in.car_area/16u);",
+        "let color=car_dust(source_car_wear(car_weather(in.color*plate_color,n),in.wear_local,in.world,in.wear_original,n,car_worn(in.car_area/16u)),in.wear_local,in.wear_original,n,select(in.car_area/16u,0u,abs(in.street.w)<.5));", // a cabin has no finish code
     )?;
     super::near::replace(
         s,

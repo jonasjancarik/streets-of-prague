@@ -173,6 +173,7 @@ fn dirty_rows_follow_the_packed_marker_across_shrinks_and_reuse() {
     let original = Tagged {
         class: 0,
         visible: true,
+        old: false,
         packed: Packed {
             model: [[0.; 4]; 4],
             paint: [1.; 4],
@@ -318,7 +319,8 @@ fn far_surface(vertex:Output,front:bool)->vec3<f32>{{
  let diffuse=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud,1.);
  let highlight=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud);
  let lamps={lamp};
- let reflected=car_coat(c,n,v,lamps,f32(in.car_area%16u));
+ in.car_area=in.car_area%16u; // the dirt above it is spent in c
+ let reflected=car_coat(c,n,v,lamps,f32(in.car_area));
  return diffuse+highlight+c*{diffuse_lamp}+reflected+in.color*max(in.lamp,0.)*1.6;
 }}
 "#));
