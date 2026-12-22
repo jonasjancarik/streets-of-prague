@@ -106,6 +106,24 @@ pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -
         })
         .unwrap_or(COATS[0]);
     let z = back + 0.055;
+    // A granite threshold, hollowed a little by feet, over the plastered foot of the opening.
+    let from = out.0.len();
+    let steps = 6;
+    let hollow = |i: usize| {
+        let k = i as f64 / steps as f64 * 2. - 1.;
+        b + 0.026 - 0.008 * (1. - k * k)
+    };
+    for i in 0..steps {
+        let [x0, x1] = [i, i + 1].map(|i| l + (r - l) * i as f64 / steps as f64);
+        let (y0, y1) = (hollow(i), hollow(i + 1));
+        out.quad([P::new(x0, y0, 0.), P::new(x1, y1, 0.), P::new(x1, y1 + 0.004, back), P::new(x0, y0 + 0.004, back)], STONE, 0.62);
+        out.quad([P::new(x0, b - 0.03, 0.012), P::new(x1, b - 0.03, 0.012), P::new(x1, y1 - 0.008, 0.012), P::new(x0, y0 - 0.008, 0.012)], STONE, 0.9);
+        out.quad([P::new(x0, y0 - 0.008, 0.012), P::new(x1, y1 - 0.008, 0.012), P::new(x1, y1, 0.), P::new(x0, y0, 0.)], STONE, 0.95);
+    }
+    for p in out.0[from..].iter_mut().flat_map(|f| &mut f.points) {
+        // As the steps have it: no list, and far enough out to count as granite.
+        p.code = Some([1000., 0.05]);
+    }
     let (l, r) = (l + 0.014, r - 0.014);
     let tall = t - b;
     let spring = t - rise - if rise > 0. { 0. } else { (tall * 0.215).min(0.72) };
