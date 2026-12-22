@@ -188,7 +188,10 @@ impl State {
         }
     }
 
-    /// One resident recipe only, after unwinding the complete R2 preflight.
+    /// A swept footprint at a corner can reach three new neighbors.
+    /// Install only paid hits after unwinding the complete R2 preflight.
+    /// Waiting a frame between hits can evict a still wanted camera page
+    /// just to reserve a worker that none of the neighbors needs.
     /// No worker dispatch or time advance. The caller must recertify every
     /// source and rebuild all actor queries before admitting the step.
     pub fn reinstall_missing_support(&mut self, cache: &Cache<PreparedTile>) -> Result<bool> {
@@ -197,10 +200,14 @@ impl State {
         {
             return Ok(false);
         }
-        let prior = self.reused;
-        let work = self.plan_stream_cook(cache, false, None)?;
-        ensure!(work.is_none(), "retained support dispatched a worker");
-        Ok(self.reused != prior && self.sources_ready(cache))
+        for _ in 0..3 {
+            let prior = self.reused;
+            let work = self.plan_stream_cook(cache, false, None)?;
+            ensure!(work.is_none(), "retained support dispatched a worker");
+            if self.reused == prior { break; }
+            if self.sources_ready(cache) { return Ok(true); }
+        }
+        Ok(false)
     }
 
     pub fn has_recipe(&self, ticket: Ticket) -> bool {

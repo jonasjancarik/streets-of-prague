@@ -1296,6 +1296,48 @@ fn idle_recipes_can_finish_before_scene_configuration_without_borrowing_it() {
 }
 
 #[test]
+fn idle_recipes_recover_two_new_support_tickets_before_the_same_retry() {
+    let (mut state, mut cache, game, world) = setup();
+    let r1 = state.map_scope.as_ref().unwrap().clone();
+    state.reset();
+    state.enable_r2(true).unwrap();
+    cache.set_memory_limits(2 << 30, cache.gpu_capacity()).unwrap();
+    let source = cache.resident(HOME).unwrap().payload.as_ref().unwrap().source_context.clone();
+    let scope = MapScope::prepare_for_mode(
+        r1.index().clone(), r1.coverage().clone(), source, r1._catalogue.clone(), &cache, true,
+    ).unwrap();
+    prepare_native_neighbors(&mut cache, &r1);
+    let point = [game.car.x, game.car.y];
+    let mut tickets = Vec::new();
+    for _ in 0..2 {
+        let w = state.plan_initial_recipe(&cache, point, &scope, cache.cpu_limit()).unwrap();
+        tickets.push(w.key.ticket);
+        assert!(!state.complete(&cache, w.prepare()).unwrap());
+    }
+    state.reset_for_session(true);
+    state.configure(3, scope, Arc::new(PreparedBins::prepare().unwrap()),
+        &game.car, LegacyHatchRole::NullControl, &cache).unwrap();
+    let original = pose(&game, &world);
+    state.refresh_demands(original).unwrap();
+    let home = state.plan(&cache, 0).unwrap().unwrap();
+    assert!(state.complete(&cache, home.prepare()).unwrap());
+    assert!(state.ready());
+    for ticket in &tickets { state.add_demand(ticket.tile).unwrap(); }
+    state.before = Some(original);
+    state.support_unready = true;
+    state.ready = false;
+    assert!(state.reinstall_missing_support(&cache).unwrap());
+    assert_eq!(state.reused, 2);
+    assert_eq!(state.pending_jobs(), 0);
+    assert!(!state.ready(), "the original actor preflight is still required");
+    let scene = state.scene.as_ref().unwrap();
+    for ticket in tickets { assert!(scene.tickets().any(|t| t == ticket)); }
+    assert_eq!(scene.steps(), 0);
+    assert!(!state.reinstall_missing_support(&cache).unwrap());
+    assert_eq!(state.reused, 2);
+}
+
+#[test]
 fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let (mut probe, cache, _, _) = setup();
     // One far approach attempt, one on joining the physical population.
