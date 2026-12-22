@@ -790,6 +790,9 @@ pub(super) fn place_with_cancel(
         RoofWall{nx:w.nx,nz:w.nz,a:w.a,t,from:w.from,length:w.length,top:w.top_y,bays:if w.rows.is_empty(){bays(f64::from(attrs[w.tris[0]*3][3]),w.length)}else{w.rows.len()}}
     }).collect::<Vec<_>>();
     if osm.is_none(){
+        // Of two windows or chimneys in one place only the first stays.
+        hidden.extend(super::roof_clutter::spots::thin_out(&mut vertices,codes,&hidden));
+        hidden.sort_unstable();hidden.dedup();
         // Source computes roof attributes before openPassages cuts them. The
         // optional clutter keeps its existing separate cut-parent exclusions.
         super::roof_surface::prepare(&mut vertices,&mut attrs,codes,&flat_hidden,&roof_walls,stats)?;

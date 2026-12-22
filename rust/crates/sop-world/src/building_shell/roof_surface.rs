@@ -213,7 +213,9 @@ pub(super) fn prepare(
             if len <= 0. {
                 continue;
             }
-            let (mut inside, mut roof, mut above, mut below) = (false, 0, false, false);
+            // Tiles sweep over an eyebrow: no ridge or valley on its creases, and no sheet
+            // trim, which would cover its slivers whole.
+            let (mut inside, mut roof, mut above, mut below) = (soft[t], 0, false, false);
             for &(u, f) in &edges[&edge(t, e)] {
                 charge(&mut stats.work, 1)?;
                 if u == t {
@@ -222,11 +224,6 @@ pub(super) fn prepare(
                 let un = normals[u].map(f64::from);
                 let r = v[u * 3 + f].position.map(f64::from);
                 if un[1] >= 0.15 {
-                    if soft[t] {
-                        // Tiles sweep over an eyebrow without a ridge or a valley.
-                        inside = true;
-                        break;
-                    }
                     if dot(nrm, un) > 0.995 {
                         inside = true;
                         if flat && un[1] > 0.97 {
