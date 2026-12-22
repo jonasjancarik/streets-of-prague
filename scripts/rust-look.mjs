@@ -10,7 +10,8 @@
 //
 //   --views eye,third,overhead   which cameras (default all three)
 //   --hours 13        hour of day, may be 13.5; a comma list loads each. --spots a,b@22 gives b
-//                     its own hour, so that day and night fit into one run
+//                     its own hour, so that day and night fit into one run; b@17+trams adds
+//                     --life and --trams there
 //   --season 175      day of the year; 340 has the Christmas lights
 //   --weather clear   clear, cloudy, rain, snow, fog …
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
@@ -60,9 +61,9 @@ const named = JSON.parse(readFileSync(join(root, 'scripts/rust-look-spots.json')
 const places = o.at
   ? [{ name: o.name, at: o.at.split(',').map(Number) }]
   : (o.spots === 'all' ? Object.keys(named) : o.spots.split(',')).map((asked) => {
-      const [name, hour] = asked.split('@');
+      const [name, own = ''] = asked.split('@'), [hour, trams] = own.split('+');
       if (!named[name]) throw Error(`no place "${name}"; there are ${Object.keys(named).join(', ')}`);
-      return { name, ...named[name], hour };
+      return { name, ...named[name], hour, trams: trams === 'trams' };
     });
 const bank = join(main, '.codex-attachments/native-beta-1fc762a18d6a');
 const bin = resolve(o.bin ?? process.env.SOP_BINARY ?? (existsSync(join(root, '.night/sop-native.exe')) ? join(root, '.night/sop-native.exe') : join(main, 'rust/target/release/sop-native.exe')));
@@ -99,9 +100,9 @@ async function look(place, hour, slot, set, again = false) {
   }));
   const port = await freePort();
   const life = ['--traffic', '--crowd', '--cycles', '--police', '--buses', '--refuse', '--ambulances', '--fire-brigade', '--stop-waiting',
-    '--bus-model-cache', join(bank, 'bus-service-v1.bin'), ...(o.trams ? ['--trams', '--tram-model-cache', join(bank, 'tram-services-v2.bin')] : []),
+    '--bus-model-cache', join(bank, 'bus-service-v1.bin'), ...(o.trams || place.trams ? ['--trams', '--tram-model-cache', join(bank, 'tram-services-v2.bin')] : []),
     '--near-traffic-cache', join(bank, 'near-traffic-v1.bin'), '--departures', join(main, 'public/data/praha_now')];
-  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life ? life : []), ...(set.ao ? ['--ao', set.ao] : []),
+  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life || place.trams ? life : []), ...(set.ao ? ['--ao', set.ao] : []),
     '--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250',
     '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', join(bank, 'praha_now'), '--assets', set.assets,
     '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', 'dx12', '--present', 'immediate'];
