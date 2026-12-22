@@ -1,6 +1,6 @@
 //! Source ground.ts streetWear and joint gutter shading. All randomness
 //! is positional, independent of the gameplay generator and traffic state.
-use super::{Meter, Prepared, STREET_WEAR, World, shade};
+use super::{Meter, Prepared, STREET_WEAR, World, cellar, kerb_row, mends, shade};
 use crate::{
     ground_subdivision as g,
     roads::{self, Street},
@@ -11,7 +11,7 @@ use sop_core::network::offset_point;
 use std::collections::HashMap;
 type Point = [f64; 2];
 
-fn rnd(x: f64, y: f64, k: usize) -> f64 {
+pub(super) fn rnd(x: f64, y: f64, k: usize) -> f64 {
     let v = (x * 127.1 + y * 311.7 + k as f64 * 74.7).sin() * 43758.5453;
     v - v.floor()
 }
@@ -65,27 +65,37 @@ pub(super) fn prepare(w: &World, out: &mut Prepared, m: &mut Meter<'_>) -> Resul
     let t = &w.tiles[0].metadata;
     let mut mesh = empty();
     let mut base = 0;
-    for polygon in t
+    let asphalt = t.roads.get("road").map_or(0, Vec::len);
+    for (polygon_id, polygon) in t
         .roads
         .get("road")
         .into_iter()
         .chain(t.roads.get("sett"))
         .chain(t.areas.get("parking"))
         .flatten()
+        .enumerate()
     {
         for (k, ring) in polygon.iter().enumerate() {
             let n = ring.len();
-            if mesh.positions.len() + 2 * n > 4096 {
+            if mesh.positions.len() + 6 * n > 8192 {
                 flush(&mut mesh, w, out, m, 4096)?
             }
-            m.phase(out.heap_bytes() + 2 * mesh.retained_bytes() + n * 112 + 4096)?;
-            m.work(n as u64 * 12)?;
-            reserve(&mut mesh, n * 2, n * 6)?;
+            m.phase(out.heap_bytes() + 2 * mesh.retained_bytes() + n * 336 + 4096)?;
+            m.work(n as u64 * 24)?;
+            reserve(&mut mesh, n * 6, n * 12)?;
+            // First the stones, then the dirt that gathers over them.
+            if polygon_id < asphalt && n >= 3 {
+                kerb_row::lay(&mut mesh, ring, k == 0, |i| {
+                    let edge = base + i;
+                    Ok(w.gutter_edges.get(edge / 8).context("kerb row edges")? & (1 << (edge % 8)) != 0)
+                })?;
+            }
             shade::skirt(&mut mesh, ring, k == 0, Some((&w.gutter_edges, base)))?;
             base += n;
         }
     }
     flush(&mut mesh, w, out, m, 4096)?;
+    cellars(w, &mut mesh, out, m)?;
     let count = t
         .drive
         .iter()
@@ -118,8 +128,30 @@ pub(super) fn prepare(w: &World, out: &mut Prepared, m: &mut Meter<'_>) -> Resul
             flush(&mut mesh, w, out, m, scratch)?
         }
         street(e, &ways, t.r#box, &mut mesh, m, scratch + out.heap_bytes())?;
+        repairs(e, &t.utility, &mut mesh, m, scratch + out.heap_bytes())?;
     }
     flush(&mut mesh, w, out, m, scratch)
+}
+fn cellars(w: &World, mesh: &mut g::Geometry, out: &mut Prepared, m: &mut Meter<'_>) -> Result<()> {
+    let t = &w.tiles[0].metadata;
+    let mut pavements = Vec::new();
+    let sources = ["pavement", "pavement_asphalt"].map(|k| t.roads.get(k));
+    pavements.try_reserve_exact(sources.iter().flatten().map(|v| v.len()).sum())?;
+    pavements.extend(sources.into_iter().flatten().flatten());
+    let points = pavements.iter().flat_map(|p| p.iter()).map(Vec::len).sum::<usize>() as u64;
+    for house in t.buildings.iter().filter(|b| cellar::has(b)) {
+        if mesh.positions.len() > 4096 {
+            flush(mesh, w, out, m, 4096)?;
+        }
+        let ring = &house.rings[0];
+        // A light every three metres at the closest, tested in three places.
+        let most = ring.len() + ((0..ring.len()).map(|i| (ring[i], ring[(i + 1) % ring.len()])).map(|(a, b)| hypot2(b[0] - a[0], b[1] - a[1])).sum::<f64>() / 3.) as usize;
+        m.phase(out.heap_bytes() + 2 * mesh.retained_bytes() + most * (cellar::VERTICES * 32 + cellar::INDICES * 8) + pavements.capacity() * 8 + 4096)?;
+        m.work(most as u64 * (3 * points + 64))?;
+        reserve(mesh, most * cellar::VERTICES, most * cellar::INDICES)?;
+        cellar::lay(mesh, house, &pavements)?;
+    }
+    flush(mesh, w, out, m, 4096)
 }
 fn ends(e: &Street) -> Result<(&str, &str)> {
     Ok((
@@ -163,23 +195,7 @@ fn street(
         width.is_finite() && width > 0. && width <= 100. && lanes.is_finite() && lanes <= 64.,
         "wear source width/lanes"
     );
-    let mut offsets = [0.; 64];
-    let num = if r.oneway {
-        let n = lanes.max(1.);
-        let w = width / n;
-        for (i, d) in offsets.iter_mut().take(n.ceil() as usize).enumerate() {
-            *d = -width / 2. + (i as f64 + 0.5) * w
-        }
-        n.ceil() as usize
-    } else {
-        let n = (lanes.max(2.) / 2.).floor() as usize;
-        let w = width / (2 * n) as f64;
-        for (i, pair) in offsets.as_chunks_mut::<2>().0.iter_mut().take(n).enumerate() {
-            pair[0] = (i as f64 + 0.5) * w;
-            pair[1] = -pair[0];
-        }
-        n * 2
-    };
+    let (offsets, num) = crate::ground_relief::cues::lane_offsets(width, lanes, r.oneway);
     let offsets = &offsets[..num];
     let length = |p: &[Point]| hypot2(p[1][0] - p[0][0], p[1][1] - p[0][1]);
     let steps = |l: f64| round(l / 4.).max(1.) as usize;
@@ -195,11 +211,10 @@ fn street(
         return Ok(());
     }
     ensure!(count <= 65536 && total <= 1e5, "wear stroke bound");
-    let patches = 1 + (total / 18.4).ceil() as usize;
-    let points = count * num * 3 + patches * 16;
-    let indices = count * num * 12 + patches * 42;
+    let points = count * num * 3;
+    let indices = count * num * 12;
     m.phase(prior + 2 * mesh.retained_bytes() + count * 24 + points * 32 + indices * 8)?;
-    m.work((count * num * 24 + patches * 128) as u64)?;
+    m.work((count * num * 24) as u64)?;
     reserve(mesh, points, indices)?;
     let mut pts = Vec::new();
     let mut at = Vec::new();
@@ -262,86 +277,58 @@ fn street(
             ]);
         }
     }
-    let random = |k| rnd(round(e.pts[0][0] * 2.), round(e.pts[0][1] * 2.), k);
-    let mut s = 5. + random(2) * 46.;
-    let mut segment = 0;
-    for k in 0..patches {
-        if s >= total - 12. {
-            break;
-        }
-        let trench = random(40 + k) < 0.22;
-        let long = if trench {
-            10. + random(60 + k) * 16.
-        } else {
-            2. + random(60 + k) * 7.
-        };
-        let mut wide = if trench {
-            0.6 + random(80 + k) * 0.3
-        } else {
-            (width - 0.8).min(0.8 + random(80 + k) * 1.8)
-        };
-        let side = if num > 1 {
-            let lane = width / num as f64;
-            wide = wide.min(lane - 1.);
-            let centre = offsets[((random(100 + k) * num as f64).floor() as usize).min(num - 1)];
-            centre + (random(140 + k) - 0.5) * (lane - wide - 1.).max(0.)
-        } else {
-            (random(100 + k) - 0.5) * (width - wide - 0.6).max(0.)
-        };
-        if s + long <= total - 3. && wide >= 0.5 {
-            let val = 0.5 + random(120 + k) * (0.74 - 0.5);
-            let pieces = round(long / 4.).max(1.) as usize;
-            let base = mesh.positions.len();
-            // The next trench can begin before this one ends.
-            while segment > 0 && at[segment] >= s {
-                segment -= 1
-            }
-            for j in 0..=pieces {
-                let pos = s + long * j as f64 / pieces as f64;
-                while segment < at.len() - 2 && at[segment + 1] < pos {
-                    segment += 1
-                }
-                let f = (pos - at[segment]) / (at[segment + 1] - at[segment]).max(1e-6);
-                let a = pts[segment];
-                let b = pts[segment + 1];
-                let l = length(&pts[segment..=segment + 1]);
-                let denom = if l == 0. { 1. } else { l };
-                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-                for o in [side + wide / 2., side - wide / 2.] {
-                    mesh.positions.push([
-                        a[0] + dx * f - dy / denom * o,
-                        0.,
-                        -(a[1] + dy * f + dx / denom * o),
-                    ]);
-                    alpha.push(val);
-                }
-            }
-            for j in 0..pieces {
-                let a = base + j * 2;
-                mesh.indices.extend([a, a + 1, a + 3, a, a + 3, a + 2]);
-            }
-        }
-        s += 46. * (0.4 + random(3 + k + 1) * 1.2);
-    }
     Ok(())
+}
+/// Dug up and closed again. Setts are mended too, only less often.
+fn repairs(e: &Edge<'_>, covers: &[crate::utility_covers::Mark], mesh: &mut g::Geometry, m: &mut Meter<'_>, prior: usize) -> Result<()> {
+    let r = e.road;
+    if r.bridge || r.tunnel || matches!(r.hw.as_str(), "service" | "pedestrian" | "track" | "footway" | "path" | "cycleway" | "steps") {
+        return Ok(());
+    }
+    let (u, v) = ends(r)?;
+    if !r.oneway && u > v {
+        return Ok(());
+    }
+    let (width, lanes) = (r.width.context("mended street width")?, r.lanes.unwrap_or(0.));
+    ensure!(width.is_finite() && width > 0. && width <= 100. && lanes.is_finite() && lanes <= 64., "mended street width/lanes");
+    let total = e.pts.windows(2).map(|p| hypot2(p[1][0] - p[0][0], p[1][1] - p[0][1])).sum::<f64>();
+    if width < 3. || total < 16. {
+        return Ok(());
+    }
+    let (offsets, num) = crate::ground_relief::cues::lane_offsets(width, lanes, r.oneway);
+    // A mend dug later has taken the old line with it.
+    if !r.oneway && lanes >= 2. && matches!(r.hw.as_str(), "primary" | "secondary" | "tertiary") && !crate::road_markings::paint::cobbled(r) {
+        mends::ghosts(mesh, &e.pts, total, m, prior)?;
+    }
+    for mend in mends::choose(r, e.pts[0], total, width, &offsets[..num], crate::road_markings::paint::cobbled(r)) {
+        mends::lay(mesh, &e.pts, mend, m, prior)?;
+    }
+    m.work((covers.len() * e.pts.len()) as u64)?;
+    for &[x, y, _] in covers.iter().filter(|c| c[2] == 0.) {
+        if let Some(mend) = mends::round_cover([x, y], &e.pts, total, width, crate::road_markings::paint::cobbled(r)) {
+            mends::lay(mesh, &e.pts, mend, m, prior)?;
+        }
+    }
+    mends::spray(mesh, &e.pts, total, width, m, prior)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn source_oil_wait_bend_and_patches() -> Result<()> {
+    fn source_oil_wait_and_bend() -> Result<()> {
         let mut ways = Ways::new();
         for b in ["22", "33", "44"] {
             way(&mut ways, "11", b)
         }
         // FNV over Float32 positions and alpha then Uint32 indices from
-        // ground.ts streetWear, with one interior three-way junction.
+        // ground.ts streetWear, with one interior three-way junction. Without its
+        // patches, which `mends` replaced; the oil matched to the bit.
         for (lanes, oneway, count, digest) in [
-            (0, false, 1662, 3574438873),
-            (3, true, 2466, 899484105),
-            (4, false, 3270, 2246246165),
-            (1, true, 858, 2227361293),
+            (0, false, 1608, 1550220126u32),
+            (3, true, 2412, 2055869672),
+            (4, false, 3216, 1825502876),
+            (1, true, 804, 3708696924),
         ] {
             let r: Street = serde_json::from_value(
                 serde_json::json!({"u":"11","v":"22","hw":"primary","width":10,"lanes":lanes,"oneway":oneway,"pts":[[-40.25,-20],[80,11],[120,60],[200,60]]}),
@@ -359,7 +346,6 @@ mod tests {
                 cancel: &|| false,
             };
             street(&e, &ways, [-210., -210., 210., 210.], &mut mesh, &mut m, 0)?;
-            assert_eq!(mesh.indices.len(), count);
             let mut h = 2166136261u32;
             for v in mesh
                 .positions
@@ -373,7 +359,7 @@ mod tests {
                     h = (h ^ u32::from(b)).wrapping_mul(16777619)
                 }
             }
-            assert_eq!(h, digest, "{lanes}");
+            assert_eq!((mesh.indices.len(), h), (count, digest), "{lanes}");
             m.limit = 1;
             assert!(
                 street(
