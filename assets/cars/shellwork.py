@@ -532,8 +532,8 @@ class Shell:
             y, z = soft(np.cos(t)) * k, soft(np.sin(t)) * k
             thin = 1 - 0.20 * (y + 1) / 2  # tapers towards its tip
             rows.append(c + np.c_[deep * x - sweep * wide * y, wide * y, high * z * thin + 0.05 * wide * y])
-            blunt = 1.6 if mat == "Paint" else 6.0  # plastic shows the pole of the shell more than paint does
-            sides.append(unit(np.c_[np.full(25, 0.15 + max(0, x) ** 2 * blunt), np.cos(t), np.sin(t)]))
+            ahead = max(0, x) ** 2 * 1.6 if mat == "Paint" else max(0, x) ** 8 * 24  # plastic shows the pole of the shell more than paint does
+            sides.append(unit(np.c_[np.full(25, 0.15 + ahead), np.cos(t), np.sin(t)]))
         shop = Shop(door, s)
         cut = 13
         for coat, part in ((mat, slice(0, cut)), ("Trim", slice(cut - 1, 25))):
