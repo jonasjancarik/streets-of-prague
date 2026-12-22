@@ -556,6 +556,13 @@ From Poly Haven: [plywood](https://polyhaven.com/a/plywood), [rust](https://poly
   References include the [DPP training manual, page 15](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_t3.pdf#page=15)
   and the photos of [car 7174 in red and cream](https://www.tram-bus.cz/mhd-praha/tramvaje/linky-tramvaji/denni/linka-6)
   and [car 8281 at Masarykovo nádraží](https://www.bahnbilder.de/bild/tschechien~stadtverkehr~prag-praha-strasenbahn/760725/t3rp-8281-in-der-haltestelle-masarykovo.html).
+- The native game's T3R.P (`trams/t3.mjs`) is original geometry too, with surfaces made in
+  the shader. Photographs on Wikimedia Commons guided the nose, doors, dark roof and diamond
+  pantograph (looked at only): [8561 with 8224](https://commons.wikimedia.org/wiki/File:Tatra_T3R.P.png),
+  [8486](https://commons.wikimedia.org/wiki/File:Praha_-_Tatra_T3R.P.JPG) and
+  [two roofs from above at K Barrandovu](https://commons.wikimedia.org/wiki/File:Zast%C3%A1vka_K_Barrandovu,_st%C5%99echy_tramvaj%C3%AD.jpg).
+  Bogie parts, roof cables, the resistor and the underfloor boxes are simplified from general
+  knowledge of the type, not measured.
 - The Schade 140 L (`cars/classic.py`) is an original rear-engined saloon inspired by
   the [Škoda 130 L after the 1983 facelift](https://www.skoda-storyboard.com/en/03-skoda-130-l/).
 - The full-size city bus takes its wraparound glazing, lamp bays and black
