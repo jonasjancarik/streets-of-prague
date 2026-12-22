@@ -178,6 +178,15 @@ impl Governor {
     pub(super) fn pressure(&self) -> bool {
         self.pressure
     }
+    // The collision pass may already have returned the missing bytes.
+    // Keep speculation paused through the usual hysteresis without
+    // evicting whole worlds merely to pay the same shortage twice.
+    pub(super) fn needs_world_room<T>(&self, cache: &Cache<T>, carve: usize) -> bool {
+        self.release_pressure() && (self.pending.is_some()
+            || !self.below_targets(cache.counts(), carve)
+            || cache.cpu_headroom() < sop_world::tile_job::physics_budget::WORKER_BYTES
+            || cache.residents().any(|r| r.cpu_rejection.is_some()))
+    }
     pub(super) fn release_pressure(&self) -> bool {
         self.pressure && !self.checking_cpu
     }
@@ -248,14 +257,12 @@ impl Governor {
         // A queue callback or worker can change the ledger between OS
         // samples. Check local charges independently, including retirement
         // while a smaller pair of ceilings is pending.
-        if !due && self.demand == Some(demand)
-            && self.measured.is_some_and(|then| {
-                now.saturating_duration_since(then) < Duration::from_millis(250)
-            })
-        {
-            return;
-        }
-        self.measured = Some(now);
+        let early = self.demand == Some(demand) && self.measured.is_some_and(|then| {
+            now.saturating_duration_since(then) < Duration::from_millis(250)
+        });
+        if !due && early { return; }
+        let previous = self.targets;
+        let limits = (cache.cpu_limit(), cache.gpu_capacity());
         let carve = plan
             .gpu
             .checked_sub(cache.gpu_capacity())
@@ -283,6 +290,18 @@ impl Governor {
         // and collision recipes, give one active load a single local sample
         // (250 ms) to return its scratch. Never delay a resize, a GPU shortfall,
         // a real admission failure or a second high sample.
+        // Pressure shortens the OS probe interval. A probe due on the
+        // next redraw must still apply a resize or a GPU shortfall now,
+        // but is not a second local sample of the same paid tile load.
+        if early && self.checking_cpu && self.pending.is_none()
+            && cache.cpu_limit() >= limits.0 && cache.gpu_capacity() >= limits.1
+            && self.targets[0] >= previous[0] && self.targets[1] >= previous[1]
+            && held[0] >= self.targets[0] && held[1] < self.targets[1]
+            && transient_load(cache, self.targets[0], true)
+        {
+            return;
+        }
+        self.measured = Some(now);
         let margin = if self.release_pressure() { 128 << 20 } else { 0 };
         self.checking_cpu = !self.pressure && !changed && self.pending.is_none()
             && held[0] >= self.targets[0] && held[1] < self.targets[1]
@@ -384,7 +403,44 @@ mod tests {
         assert!(g.pressure() && !g.release_pressure());
         g.update_with(&mut profile, &mut cache, d, at(1000), |_| plan);
         assert!(g.release_pressure());
-        drop((base, again));
+        assert!(g.needs_world_room(&cache, 0));
+        drop(again);
+        // The soft shortage can be repaid during the same frame.
+        // Keep the 128 MiB hysteresis for new work only.
+        assert!(!g.needs_world_room(&cache, 0));
+        g.update_with(&mut profile, &mut cache, d, at(1250), no_probe);
+        assert!(g.release_pressure() && !g.needs_world_room(&cache, 0));
+        drop(base);
+        g.update_with(&mut profile, &mut cache, d, at(1500), no_probe);
+        assert!(!g.pressure());
+
+        // On the eastbound drive, a new OS probe followed the first
+        // pressure measurement after just 11 ms. It may not pay the
+        // same 41 MiB excess with a four-recipe trim AND 17 worlds.
+        let small = cache.reserve_temporary_cpu(g.targets[0] + 41 * mib).unwrap();
+        g.update_with(&mut profile, &mut cache, d, at(2300), no_probe);
+        assert!(g.pressure() && !g.release_pressure());
+        let mut probed = false;
+        g.update_with(&mut profile, &mut cache, d, at(2311), |_| { probed = true; plan });
+        assert!(probed && g.pressure() && !g.release_pressure());
+        g.update_with(&mut profile, &mut cache, d, at(2549), no_probe);
+        assert!(g.pressure() && !g.release_pressure());
+        g.update_with(&mut profile, &mut cache, d, at(2550), no_probe);
+        assert!(g.needs_world_room(&cache, 0));
+        drop(small);
+        g.update_with(&mut profile, &mut cache, d, at(2800), no_probe);
+        assert!(!g.pressure());
+
+        // A smaller CPU limit on the next OS probe takes effect at once.
+        let small = cache.reserve_temporary_cpu(g.targets[0] + 41 * mib).unwrap();
+        g.update_with(&mut profile, &mut cache, d, at(3600), no_probe);
+        assert!(g.pressure() && !g.release_pressure());
+        let mut smaller = plan;
+        smaller.cpu -= 100 * mib;
+        g.update_with(&mut profile, &mut cache, d, at(3611), |_| smaller);
+        assert_eq!(cache.cpu_limit(), smaller.cpu);
+        assert!(g.needs_world_room(&cache, 0));
+        drop(small);
         assert!(cache.finish(ticket, Ok(((), 1))));
     }
 

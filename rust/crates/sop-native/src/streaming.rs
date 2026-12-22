@@ -2071,7 +2071,9 @@ impl Streaming {
             let parking = self.parking_wire_priority();
             let parking_pressure = parking.is_some_and(|ticket|
                 self.parking_recipe_blocked || self.parking_wire_receipt(ticket).is_none());
-            let cpu_blocked = self.memory.release_pressure() || (parking.is_some() && self.parking_recipe_blocked)
+            let cpu_blocked = self.memory.needs_world_room(
+                &self.cache, self.gpu_profile.bytes().saturating_sub(self.cache.gpu_capacity()),
+            ) || (parking.is_some() && self.parking_recipe_blocked)
                 || self.required_source_cpu_wait() || self.benches.preparation_cpu_bytes().is_some()
                 || self.poles_cpu_wait();
             let needs_room=cpu_blocked||self.actor_gpu_waiting()||parking_pressure||!density_ready;
