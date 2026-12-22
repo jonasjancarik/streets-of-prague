@@ -107,7 +107,7 @@ async function look(place, hour, slot, set, again = false) {
     RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
   let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
-  const until = Date.now() + 260_000;
+  const until = Date.now() + 420_000;
   const running = () => {
     if (Date.now() > until) throw Error('timed out');
     if (child.exitCode !== null) throw Error(`the game ended with ${child.exitCode}`);
