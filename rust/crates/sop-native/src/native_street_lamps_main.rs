@@ -791,6 +791,7 @@ impl App {
             }
         }
         gpu.renderer.append_tram_lights(&source.models,&lights.pools,&lights.glows)?;
+        gpu.renderer.append_prop_lights(&source.models)?;
         gpu.renderer.append_police_searchlight(&source.models,self.police.air_spot)
     }
 }

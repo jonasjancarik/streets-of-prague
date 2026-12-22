@@ -4,11 +4,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-type Rim = 'steel' | 'truck' | 'classic' | 'city' | 'alloy' | 'split' | 'blade' | 'touring' | 'cab' | 'family' | 'vane';
+type Rim = 'steel' | 'truck' | 'classic' | 'city' | 'alloy' | 'split' | 'blade' | 'touring' | 'cab' | 'family' | 'vane' | 'swirl';
 const templates = new Map<Rim | 'coupe', THREE.BufferGeometry>();
 const rimByModel: Partial<Record<string, Rim>> = {
   van: 'steel', smallvan: 'steel', pickup: 'truck', classic: 'classic', mini: 'city',
-  hatch: 'alloy', estate: 'vane', suv: 'blade', police: 'split', 'sport-sedan': 'touring', coupe: 'touring',
+  hatch: 'swirl', estate: 'vane', suv: 'blade', police: 'split', 'sport-sedan': 'touring', coupe: 'touring',
   taxi: 'cab', mpv: 'family', police_city: 'steel',
 };
 
@@ -41,8 +41,8 @@ function wheel(rim: Rim) {
   const recess = rim === 'classic' ? .105 : 0;
   // Close rings keep the bright edge from running into the dark sides.
   // A single rolled rim, from the dark inside of the barrel to the turned face.
-  turn('#383c3d', [[.65, -.41], [.666, .395], [.6535, .447], [.651, .455, steel ? '#757d80' : '#c9ced0'],
-    [.618, .453, steel ? '#62696b' : '#a9afb2'], [.6165, .447, '#52585a'], [.598, .396 - recess, '#52585a'], [.593, -.36]]);
+  turn(rim === 'swirl' ? '#121314' : '#383c3d', [[.65, -.41], [.666, .395], [.6535, .447], [.651, .455, steel ? '#757d80' : '#c9ced0'],
+    [.618, .453, steel ? '#62696b' : '#a9afb2'], [.6165, .447, '#52585a'], [.598, .396 - recess, rim === 'swirl' ? '#25231f' : '#52585a'], [.593, -.36]]);
   const disc = (colour: string, radius: number, z: number, segments = 24) =>
     part(new THREE.CircleGeometry(radius, segments).translate(0, 0, z), colour);
   // A bright swept track and a darker hub, visible through the gaps in the casting.
@@ -119,6 +119,7 @@ function wheel(rim: Rim) {
     type Section = [number, number, number, number];
     const designs: Record<typeof rim, [number, Section[]]> = {
       vane: [5, [[.19, .036, .037, .312], [.31, .040, .036, .362], [.43, .078, .030, .398], [.52, .122, .030, .422], [.592, .165, .036, .437]]],
+      swirl: [7, [[.19, .000, .058, .312], [.30, .026, .058, .368], [.43, .076, .062, .408], [.53, .132, .072, .428], [.592, .172, .084, .437]]],
       split: [5, [[.198, .049, .052, .338], [.32, .056, .054, .391], [.47, .093, .045, .427], [.614, .15, .057, .446]]],
       blade: [5, [[.19, .053, .062, .312], [.30, .071, .068, .387], [.476, .123, .046, .436], [.594, .202, .06, .45]]],
       cab: [7, [[.191, 0, .066, .318], [.31, .024, .061, .375], [.515, .038, .038, .434], [.63, .029, .054, .44]]],
@@ -130,7 +131,7 @@ function wheel(rim: Rim) {
     const pos: number[] = [], rgb: number[] = [], indices: number[] = [];
     const bevel = rim === 'blade' ? -.16 : -.62;
     // The later family car has a turned face over deep, dark flanks.
-    const profile = rim === 'vane' ? [[-1.05, -.200, .010], [-1, -.030, .020], [-.92, -.004, .30], [-.80, 0, .74], [.80, 0, .80], [.92, -.004, .30], [1, -.030, .020], [1.05, -.200, .010]]
+    const profile = rim === 'vane' || rim === 'swirl' ? [[-1.05, -.200, .010], [-1, -.030, .020], [-.92, -.004, .30], [-.80, 0, .74], [.80, 0, .80], [.92, -.004, .30], [1, -.030, .020], [1.05, -.200, .010]]
       : [[-1, -.097, .042], [-1, -.023, .115], [bevel, 0, .68], [.71, 0, .76], [1, -.032, .22], [1, -.095, .044]];
     for (let i = 0; i < count; i++) for (const fork of rim === 'split' || rim === 'blade' || rim === 'vane' ? [-1, 1] : [1]) {
       const a = i * 2 * Math.PI / count, c = Math.cos(a), s = Math.sin(a);
@@ -138,7 +139,10 @@ function wheel(rim: Rim) {
       for (const [r, sweep, w, z] of rows) for (const [offset, depth, tone] of profile) {
         const y = fork * sweep + w * offset;
         pos.push(c * r - s * y, s * r + c * y, z + depth);
-        rgb.push(tone * .93, tone * .96, tone);
+        // Brake dust lies thickest near the hub and in the corners of the spokes.
+        const dust = rim === 'swirl' ? Math.min(1, .55 + .75 * Math.max(0, r - .2) / .4) * (Math.abs(offset) > .9 ? .6 : 1) : 1;
+        const warm = rim === 'swirl' ? (1 - dust) * .10 : 0;
+        rgb.push(tone * dust * (.93 + warm), tone * dust * .96, tone * dust * (1 - warm));
       }
       for (let row = 1; row < rows.length; row++) for (let col = 1; col < stride; col++) {
         const v = first + (row - 1) * stride + col - 1;
@@ -150,7 +154,7 @@ function wheel(rim: Rim) {
     casting.setAttribute('color', new THREE.Float32BufferAttribute(rgb, 3));
     casting.setIndex(indices); casting.computeVertexNormals(); parts.push(casting);
   }
-  if (rim === 'vane') {
+  if (rim === 'vane' || rim === 'swirl') {
     // Raised marks on the sidewall, where a tyre carries its name and size.
     const marks: number[] = [], faces: number[] = [];
     const runs: [number, number, string][] = [[.35, .070, '1101011011'], [2.45, .070, '110111011'], [4.35, .045, '101101110110']];
@@ -228,7 +232,7 @@ export function buildStreetWheels(type: string, mounts: readonly number[]) {
     original = wheel(rim);
     // Broader all-terrain shoulders, keeping the inboard edge clear of the liner.
     if (rim === 'truck') original.scale(1, 1, 1.12).translate(0, 0, .049);
-    const gain = key === 'coupe' ? .14 : rim === 'classic' ? -.119 : rim === 'vane' ? .165 : rim === 'split' ? .085 : rim === 'blade' ? .064 : rim === 'alloy' ? .036 : 0;
+    const gain = key === 'coupe' ? .14 : rim === 'classic' ? -.119 : rim === 'swirl' ? .105 : rim === 'vane' ? .165 : rim === 'split' ? .085 : rim === 'blade' ? .064 : rim === 'alloy' ? .036 : 0;
     if (gain) {
       // Change rim diameter without moving the contact patch or the hub.
       const pos = original.attributes.position;

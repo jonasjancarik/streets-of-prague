@@ -27,5 +27,5 @@ fn bus_swing(p:vec2<f32>,tag:f32,doors:vec4<f32>)->vec2<f32>{if tag<.5||tag>4.5{
  // Sample the strips before any per-surface branch; labels/driver remain Lambert.
  let illumination=vehicle_light(colour,n,i.world,true,true);let mirrored=car_coat(colour,n,v,illumination.lamps,f32(i.area));
  if i.surface>=4u{var tex:vec4<f32>;if i.surface==7u{tex=textureSampleGrad(bus_rears,bus_sampler,uv,i32(i.caption),label_dx,label_dy);}else if i.surface==6u{tex=textureSampleGrad(bus_roofs,bus_sampler,uv,i32(i.caption),label_dx,label_dy);}else{tex=textureSampleGrad(bus_labels,bus_sampler,uv,i32(i.caption*2u+select(0u,1u,i.surface==5u)),label_dx,label_dy);}return source_apply_fog(tex,i.depth);}
- var lit=illumination.diffuse;if i.surface!=3u{lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,illumination.direct)+mirrored;}lit+=i.c*max(i.lit,0.)*1.6;return source_apply_fog(vec4(lit,select(1.,impact_alpha(.7,hit.a),i.surface==2u)),i.depth);
+ var lit=illumination.diffuse;if i.surface!=3u{lit+=car_highlight(colour,n,v,1.,illumination.direct)+mirrored;}lit+=i.c*max(i.lit,0.)*1.6;return source_apply_fog(vec4(lit,select(1.,impact_alpha(.7,hit.a),i.surface==2u)),i.depth);
 }

@@ -132,6 +132,40 @@ paved square round it) gets a flat cast-iron grate round its foot (`treeGrates`)
 
 The traffic signs, including the one-way streets', are `docs/traffic-signs.md`.
 
+### Street props in the Rust game
+
+`sop-world/src/native_bins/street_props.rs` places citylights, advertising columns,
+roadworks, skips, shared scooters, household bins and scaffolding where the survey has
+none, and hangs painted adverts and hoardings on bare gables that the building shell
+reports. It walks the kerbs of a tile, measures the free pavement behind them, and lets
+each family pick one place in a cell of its own size; chances fall with the distance from
+the centre. Everything stays 9 m from the ends of a street, 5 m from crossings and clear of
+other furniture, lamps and trees. Larger pieces stand on the standing raster and in physics
+as `Kind::StreetProp`.
+
+`assets/street-props/build.py` builds the meshes in Blender: one indexed bank of 20-byte
+vertices, with a full, a middle and a plain level for each model (small ones have no middle).
+`assets/street-ads` builds the two poster sheets, and `materials.py` packs the CC0 scans
+(coated steel, zinc, brushed steel, plastic, rubber, timber, rust, sand, granite, concrete, cloth, card,
+chipboard) into two more: colour and roughness, relief and shade.
+`sop-render/src/furniture_bins/props.rs` draws the bank with one draw per model and level.
+A vertex carries a print's slot or a material; `props.wgsl` lays that material's scan over
+the piece from three sides at its true size, then adds dust, sun and scuffs that differ from
+piece to piece. `eye_relative.wgsl` works out depth from the eye, because a plain matrix
+loses centimetres 5 km from the middle of the map and thin parts would show through.
+
+`compress.py` then packs these sheets and three older furniture finishes into
+`rust/assets/furniture-sheets.bc`, a quarter of the memory; run it after `materials.py` or
+`street-ads/build.py`. Cards that can't read blocks, and the web, get the pictures at half
+size (`furniture_bins/sheets.rs`).
+
+Lit posters add their light to the lamp bank after the trams'. Anything new that lights the
+street needs a name in `PoolFamily`, so that the lamplight shadows walk its list as well.
+
+To look at a model without the game, run `uv run --with wgpu --with numpy --with pillow
+python assets/street-props/preview.py out.png Skip --night`. It uses the game's own shader.
+`build.py --draft DIR` writes the bank to a folder that `preview.py --draft DIR` reads.
+
 Run `node scripts/check-furniture.mjs` for deterministic placement, seams, clearance,
 slopes and density. With Vite running, `node scripts/check-furniture-browser.mjs
 http://localhost:5203/` exercises real raster exclusions, land-worker transfer,

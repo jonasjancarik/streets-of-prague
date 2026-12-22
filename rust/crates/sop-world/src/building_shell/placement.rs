@@ -196,6 +196,51 @@ fn parties(walls: &[Wall], input: &Inputs, work: &mut u64,footprints:bool) -> Re
     }
     Ok(party)
 }
+/// The bare rectangle in the middle of a party wall, between the neighbour's roof and the
+/// wall's own eaves.
+fn gable(world: &World, input: &Inputs, v: &[Vertex], w: &Wall, work: &mut u64) -> Option<Gable> {
+    let width = (w.length - 1.6).min(11.);
+    if width < 4.5 || w.top < 9. {
+        return None;
+    }
+    let (tx, tz) = ((w.b[0] - w.a[0]) / w.length, (w.b[1] - w.a[1]) / w.length);
+    let (mut low, mut high) = (f64::NEG_INFINITY, f64::INFINITY);
+    for k in 0..7 {
+        let s = w.length / 2. + width * (f64::from(k) / 6. - 0.5);
+        let (x, z) = (w.a[0] + tx * s, w.a[1] + tz * s);
+        // How far the wall itself reaches along this upright.
+        let mut reach = [f64::INFINITY, f64::NEG_INFINITY];
+        for &t in &w.tris {
+            let p: [[f64; 2]; 3] = std::array::from_fn(|i| {
+                let [x, y, z] = v[t * 3 + i].position.map(f64::from);
+                [(x - w.a[0]) * tx + (z - w.a[1]) * tz - s, y]
+            });
+            for (a, b) in [(p[0], p[1]), (p[1], p[2]), (p[2], p[0])] {
+                if (a[0] > 0.) != (b[0] > 0.) {
+                    let y = a[1] + (b[1] - a[1]) * a[0] / (a[0] - b[0]);
+                    reach = [reach[0].min(y), reach[1].max(y)];
+                }
+            }
+        }
+        let own = hits(input, [x - w.nx * 1.5, -(z - w.nz * 1.5)], work).ok()?;
+        for d in [1., 4.] {
+            let (u, r) = (x + w.nx * d, z + w.nz * d);
+            for j in hits(input, [u, -r], work).ok()?.into_iter().filter(|j| !own.contains(j)) {
+                low = low.max(ground(world, u, -r).ok()? + input.shapes[j].h);
+            }
+        }
+        low = low.max(reach[0]);
+        high = high.min(reach[1]);
+    }
+    let (low, high) = (low + 0.9, high - 0.5);
+    (high - low > 3.1).then(|| Gable {
+        at: [(w.a[0] + w.b[0]) / 2., -(w.a[1] + w.b[1]) / 2.],
+        normal: [w.nx, -w.nz],
+        width,
+        low,
+        high,
+    })
+}
 fn ground(world: &World, x: f64, y: f64) -> Result<f64> {
     let h = world.mapped_fence_height(x, y);
     ensure!(h.is_finite(), "shell actual Source terrain sampler");
@@ -376,6 +421,16 @@ fn coords(
     }
     stats.groups = walls.len();
     stats.party_groups = party.len();
+    if footprints {
+        let mut found: Vec<_> = party.iter().filter_map(|&i| gable(world, input, v, &walls[i], &mut stats.work)).collect();
+        found.sort_by(|a, b| {
+            let size = |g: &Gable| g.width * (g.high - g.low);
+            size(b).total_cmp(&size(a)).then(a.at[0].total_cmp(&b.at[0])).then(a.at[1].total_cmp(&b.at[1]))
+        });
+        for (slot, g) in stats.gables.iter_mut().zip(found) {
+            *slot = Some(g);
+        }
+    }
     Ok((attrs, walls))
 }
 fn pitched(v: &[Vertex], a: &[[f32; 4]], walls: &[Wall], owner: &[usize]) -> HashSet<usize> {

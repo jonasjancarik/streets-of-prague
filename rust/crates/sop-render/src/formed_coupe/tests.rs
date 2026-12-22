@@ -41,8 +41,17 @@ fn source_phong_glass_shader_and_shared_pose_layout_validate_without_device() {
             [0, 64, 80, 96, 112, 128]
         );
         assert_eq!(m.entry_points.len(), 3);
-        assert!(code.contains("let spec=select(.22*i.coat,.22,glass)"));
-        assert!(code.contains("let shine=45."));
+        // The lacquer's own sun: full on glass, by the paint's coat elsewhere, once, and as
+        // small, sharp and shadowed as car_environment says.
+        assert_eq!(code.matches("car_highlight(c,n,v,select(i.coat,1.,glass),cloud)").count(), 1);
+        assert_eq!(code.matches("fn car_highlight(").count(), 1);
+        use crate::car_environment::frame::constants::{SUN, SUN_SHARP};
+        assert!(SUN[0] < SUN[1] && SUN[1] < 0.045 && SUN_SHARP > 45.);
+        assert!(code.contains(&format!(
+            "vec3(mix({:?},{:?},car_environment.control.y)*coat),{:?},sun)",
+            SUN[0], SUN[1], SUN_SHARP
+        )));
+        assert!(!code.contains("vec3(spec)"));
         assert!(code.contains("alpha=.7"));
         assert!(!code.contains("street_glazing("));
         assert!(!code.contains("alpha=.085+grazing*.26"));

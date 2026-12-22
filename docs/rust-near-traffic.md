@@ -77,6 +77,31 @@ node assets/cars/far_bodies.mjs
 at the top of the file. `old` picks the older bodies, `far` the cut-down body and `kit=1+4`
 shows parts.
 
+Each far body comes in two sizes. The smaller one (about 1,400 to 1,700 triangles, with real wheels,
+mirrors and lamps) takes over when the car is about 75 pixels long at 1080p. `SMALL` in
+`sop-render/src/city_cars.rs` sets that from distance and lens together, so binoculars and
+the overhead camera switch at the same size on screen. The packet keeps both, and the older
+two bodies, as runs of one index buffer; a size costs a draw only when some car needs it.
+
+## What the car's surfaces are made of
+
+`city_cars/near/materials.wgsl` gives each finish code its own roughness, relief and wear,
+at real scale in metres on the unmoved body. It binds no textures.
+
+| Code | Substance | Treatment |
+| --- | --- | --- |
+| 1 | Lacquer | Mirror with faint orange peel; flakes only in silvers, greys and blues |
+| 2 | Brightwork, black gloss | Mirror; the dark mouldings a little softer |
+| 3 | Seat cloth | No mirror, 3 mm weave, heathered yarn, fuzzy rim |
+| 4 | Plastic or rubber | Leather grain and uneven sun fading; seals are plain, dull rubber |
+| −1 | Wheels | Satin alloy under brake dust, worn tread, dull sidewall with dried road water |
+
+Rough surfaces drop the lacquer's mirror (`coat`) for a broad lobe, `street_sheen`. Seals
+share code 4 with plastic: they are authored a cooler black, and the blue to red ratio
+tells them apart because baked shading scales both alike. Cabins get codes from
+`src/cabinGeometry.ts`. Black parts take less of the brown road film, which used to turn
+them to mud. All relief fades out before a grain gets smaller than a pixel.
+
 ## Building another modern car
 
 The estate (`assets/cars/estate.py`, `estate_form.py`) is the pattern for the next ones.
@@ -102,6 +127,30 @@ Panels are cut out of four smooth skins, so shut lines, lamps and arches always 
 - Heights for `kit.py` (roof bars, box) and `FULLER` in `far_bodies.mjs`.
 
 Stay under 47,000 triangles close up. Check a form in `preview_street.py` first.
+
+## Room left in the close-up bank, and a smaller vertex
+
+`near_traffic/kit.rs` holds the close-up bodies to 30 MiB (31,457,280 bytes) in memory. With
+the new estate and hatch they take 31,274,556: ten fitted bodies 22.10 million, the sedan's and coupe's
+base pages 2.27, the kit 3.73 and the two older shells 3.18. A new body costs 52 bytes a
+vertex and 4 an index. At about 45,000 triangles each, the next SUV and van just fit.
+If they don't, thin the kit first: that changes assets only.
+
+Follow-up, not started: `NearTrafficVertex` is 13 floats, 52 bytes. Positions and hinges in 16
+bits, an octahedral normal, an 8-bit colour and one tag word would fit in 24. For the bank's
+418,000 vertices that saves about 11.7 million bytes. It touches:
+
+- the loaders `near_traffic.rs`, `near_traffic/kit.rs`, `near_traffic/street.rs`, `hatch.rs`,
+  `formed_sedan.rs` and `formed_coupe.rs` in `sop-world/src/models`;
+- every pipeline built on `city_cars::near::vertex_layout`: the near bank with its patrol
+  cars, the formed sedan and the formed coupe, each with its sun shadow pass, and the vertex
+  inputs of their shaders;
+- the contact shading in `street-occlusion-v1.bin`, whose example reads 52-byte rows and
+  whose records are keyed by each packet's SHA-256.
+
+Colours are linear, so store them as square roots, as the far bodies do. The older shells are
+matched to the newer cars' wheels and cabins by exact position, so round both alike.
+16-bit indices would save another 3.6 million; no body has more than 65,536 vertices.
 
 ## Original close-up models
 

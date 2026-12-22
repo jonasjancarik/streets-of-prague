@@ -3,7 +3,7 @@ use sop_world::furniture_placement::models::{BOUNDS, BYTES, RANGES};
 use wgpu::util::DeviceExt;
 
 pub(super) const BUFFER: u64 = (BYTES + 6 * 44 + rubbish::BYTES + fittings::BYTES) as u64;
-pub(super) const TEXTURES: u64 = 5_592_404 + 2 * 1_398_100 + 11_184_812 + 5_592_404 + 2 * 1_398_100;
+pub(super) const TEXTURES: u64 = sheets::FINISHES + 11_184_812 + 5_592_404 + 2 * 1_398_100;
 pub(super) struct Bank {
     vertices: wgpu::Buffer,
     materials: Vec<(wgpu::Texture, wgpu::BindGroup)>,
@@ -12,8 +12,11 @@ pub(super) struct Bank {
 }
 impl Bank {
     pub(super) fn bind(&self,renderer:&Renderer,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,tex:&wgpu::Texture)->wgpu::BindGroup {
+        self.bind_sheets(renderer,layout,sampler,[tex,&self.detail[0],&self.detail[1],&self.detail[2]])
+    }
+    pub(super) fn bind_sheets(&self,renderer:&Renderer,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,sheets:[&wgpu::Texture;4])->wgpu::BindGroup {
         let repeat=renderer.device.create_sampler(&crate::formed_sedan::textures::sampler(false));
-        let views=[tex,&self.detail[0],&self.detail[1],&self.detail[2]].map(|t|t.create_view(&Default::default()));
+        let views=sheets.map(|t|t.create_view(&Default::default()));
         let [atlas,normal,steel,plastic]=[(0,0),(2,1),(3,2),(4,3)].map(|(binding,index)|wgpu::BindGroupEntry{
             binding,resource:wgpu::BindingResource::TextureView(&views[index]),
         });
@@ -65,17 +68,7 @@ impl Bank {
                 contents: &bytes,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             });
-        let upload=|src:&[u8],size:u32| -> Result<wgpu::Texture> {
-            let mut pixels=image::load_from_memory_with_format(src,image::ImageFormat::WebP)?.into_rgba8();
-            ensure!(pixels.dimensions()==(size,size),"furniture finish dimensions");
-            image::imageops::flip_vertical_in_place(&mut pixels);
-            Ok(renderer.picture(pixels.as_raw(),[size,size],true)?.prepare_mips(wgpu::TextureFormat::Rgba8Unorm))
-        };
-        let detail=[
-            upload(include_bytes!("../../../../../public/furniture-normal.webp"),1024)?,
-            upload(include_bytes!("../../../../../public/painted-steel.webp"),512)?,
-            upload(include_bytes!("../../../../../public/plastic-scuffs.webp"),512)?,
-        ];
+        let detail=[sheets::upload(renderer,4)?,sheets::upload(renderer,5)?,sheets::upload(renderer,6)?];
         let mut bank=Self{vertices,materials:Vec::with_capacity(4),minute:None,detail};
         for (size, source, light) in [
             (
@@ -121,7 +114,7 @@ impl Bank {
         self.materials
             .iter()
             .map(|(tex,_)|tex).chain(&self.detail)
-            .map(crate::texture_resolution::rgba_texture_bytes)
+            .map(sheets::bytes)
             .sum()
     }
     // streetClockHands.ts rewrites just the two final quads on each dial.
@@ -192,22 +185,15 @@ fn seed(m: &[f32; 16], scale: f64) -> u32 {
 }
 impl Frame {
     pub(super) fn prepare_street(&mut self, clip: glam::Mat4, status: &mut Status) -> Result<()> {
-        for (slot, [kind, edition, ..]) in RANGES.into_iter().enumerate() {
+        for (slot, [kind, ..]) in RANGES.into_iter().enumerate() {
+            if matches!(kind, 20 | 21 | 24 | 25) { continue; } // props.rs
             let bounds = BOUNDS[kind as usize - 20].map(|p| p.map(|v| v as f32));
             for pin in &self.next_pins {
-                let mut items = pin
+                let items = pin
                     .receipt
                     .mapped()
                     .iter()
-                    .filter(|p| p.kind as u32 == kind)
-                    .peekable();
-                if matches!(kind, 20 | 21 | 24 | 25)
-                    && items
-                        .peek()
-                        .is_none_or(|p| seed(&p.matrix, 1.) % 6 != edition)
-                {
-                    continue;
-                }
+                    .filter(|p| p.kind as u32 == kind);
                 for p in items {
                     let mut m = p.matrix;
                     let transform = crate::city_cycles::affine(bytemuck::cast(m))?;
@@ -225,52 +211,6 @@ impl Frame {
                     }
                     self.paving.push(m);
                     status.street_rows[slot / 22][slot % 22] += 1;
-                    status.street_visible += 1;
-                }
-            }
-        }
-        for pin in &self.next_pins {
-            let Some(shelters) = pin.receipt.world().shelters.as_ref() else {
-                continue;
-            };
-            for [x, y, base, c, s, w, d] in shelters.lightboxes() {
-                let width = w - 0.09;
-                let height = (width * 1.5).min(1.95);
-                for sign in [-1f32, 1.] {
-                    let offset = sign * (d * 0.5 + 0.004);
-                    let mut m = [
-                        -s * width * sign,
-                        0.,
-                        -c * width * sign,
-                        0.,
-                        0.,
-                        height,
-                        0.,
-                        0.,
-                        c * sign,
-                        0.,
-                        -s * sign,
-                        0.,
-                        x + c * offset,
-                        base + 1.4,
-                        -y - s * offset,
-                        1.,
-                    ];
-                    let bounds = [[-0.5, -0.5, 0.], [0.5, 0.5, 0.]];
-                    if !crate::city_cars::visible(bounds, clip * glam::Mat4::from_cols_array(&m)) {
-                        continue;
-                    }
-                    ensure!(
-                        self.paving.len() < paving::CAPACITY,
-                        "shelter print pose capacity"
-                    );
-                    let mut anchor = m;
-                    anchor[12] = x;
-                    anchor[14] = -y;
-                    m[3] = 43.;
-                    m[7] = ((seed(&anchor, 1.) % 6 + u32::from(sign < 0.)) % 6) as f32;
-                    self.paving.push(m);
-                    status.shelter_prints += 1;
                     status.street_visible += 1;
                 }
             }
@@ -326,16 +266,6 @@ impl ReadyBins {
             stats.furniture_bin_instances += u64::from(instances);
             stats.triangles += u64::from(count / 3) * u64::from(instances);
         }
-        if !shadow && s.shelter_prints > 0 {
-            let first = (BYTES / 44) as u32;
-            p.set_bind_group(2, self.street_bank.prints(), &[]);
-            p.draw(first..first + 6, base..base + s.shelter_prints);
-            stats.actor_draws += 1;
-            stats.furniture_bin_draws += 1;
-            stats.furniture_bin_instances += u64::from(s.shelter_prints);
-            stats.triangles += u64::from(s.shelter_prints) * 2;
-        }
-        base += s.shelter_prints;
         for ((start, count), instances) in rubbish::ranges().zip(s.rubbish_visible) {
             if instances == 0 { continue; }
             p.set_bind_group(2, &self.material_bind, &[]);

@@ -11,5 +11,8 @@ struct DomeVertex {@builtin(position) clip:vec4<f32>,@location(0) ndc:vec2<f32>}
  let a=source_atmosphere;
  let view=a.inverse_projection[0]*in.ndc.x+a.inverse_projection[1]*in.ndc.y+a.inverse_projection[2]*0.5+a.inverse_projection[3];
  let direction=normalize(a.rotation[0].xyz*view.x+a.rotation[1].xyz*view.y+a.rotation[2].xyz*view.z);
- return source_sky_at(direction,camera.eye.xz);
+ let sky=source_sky_at(direction,camera.eye.xz);
+ // Paving, lawns and walls do not always meet. Seen steeply, the gap between
+ // them is shaded soil and not the sky behind the world.
+ return vec4(mix(sky.rgb,a.horizon.rgb*vec3(.055,.048,.04),smoothstep(.04,.12,-direction.y)),sky.a);
 }

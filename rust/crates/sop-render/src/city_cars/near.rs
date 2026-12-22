@@ -643,7 +643,18 @@ pub(crate) fn street_finish(mut s: String) -> Result<String> {
     replace(&mut s, glazing, &format!("{glazing}let glass=street_glazing(in);"))?;
     replace(&mut s, "in,front,vec3(1.),1.", "in,front,glass.rgb,1.")?;
     replace(&mut s, "select(.7,1.,in.lit< -1.5)", "glass.a")?;
-    s.push_str(include_str!("near/finish.wgsl"));
+    let finish = include_str!("near/finish.wgsl");
+    if !s.contains("wear_local=position;") {
+        s.push_str(finish);
+        return Ok(s);
+    }
+    // Lit profiles know the unmoved local position, so each substance can have its
+    // own grain, wear and roughness. `along` turns local relief into the world.
+    crate::car_environment::output_field(&mut s, "@location(9) @interpolate(flat) along:vec2<f32>")?;
+    replace(&mut s, "out.wear_original=color;", "out.wear_original=color;out.along=normalize(car.model[0].xz);")?;
+    replace(&mut s, "+coat*car_coat(", "+street_sheen(n,v,cloud)+coat*car_coat(")?;
+    s.push_str(&finish.replace("fn street_opaque(", "fn street_shape("));
+    s.push_str(include_str!("near/materials.wgsl"));
     Ok(s)
 }
 /// The formed coupe has a separate fragment shader and its own material codes.
@@ -1117,8 +1128,8 @@ impl Renderer {
         if let Some(far) = &mut self.city_cars {
             far.frame.scratch.clear();
             far.frame.packed.clear();
-            far.frame.ranges = std::array::from_fn(|_| [0..0, 0..0]);
-            far.frame.shadow_ranges = std::array::from_fn(|_| [0..0, 0..0]);
+            far.frame.ranges = std::array::from_fn(|_| std::array::from_fn(|_| 0..0));
+            far.frame.shadow_ranges = std::array::from_fn(|_| std::array::from_fn(|_| 0..0));
             far.frame.camera = None;
             far.frame.status = super::Status::default();
         }
@@ -1760,7 +1771,7 @@ mod tests {
         assert_eq!(status.candidates,count-2);
         assert_eq!(status.culled,count-2);
         assert_eq!(far.packed.len(),count-2);
-        assert_eq!(far.shadow_ranges.iter().map(|r|r.len()).sum::<usize>(),count-2);
+        assert_eq!(far.shadow_ranges.iter().flatten().map(|r|r.len()).sum::<usize>(),count-2);
 
         for row in &mut input {
             row.position=[1.,0.];
@@ -1847,7 +1858,16 @@ mod tests {
         let street=NearView{street:true,reach:30.,cockpit:None};
         commit(&mut f,&rows,street);
         assert_eq!(f.impacts,[(0,2)]);
-        assert_eq!(f.dents[1],picture.dents);
+        // The older bodies of a class come last, so find the bent car by its identity.
+        let row=|f:&Frame,id|f.tagged.iter().position(|t|t.id==id).unwrap();
+        let bent=row(&f,leases[1].id());
+        assert_ne!(bent,1,"this case must really reorder the rows");
+        assert_eq!(f.packed[bent].model,rows[1].model);
+        assert_eq!(f.dents[bent],picture.dents);
+        assert_eq!(f.dents[row(&f,leases[0].id())],dents::Dents::default());
+        // The burnt-out car always wears the far body, so `impacts` carries its dents.
+        assert_eq!((f.tagged.len(),f.far.len()),(2,1));
+        assert_eq!(f.far[0].model,rows[2].model);
         commit(&mut f,&rows,NearView{street:false,..street});
         assert_eq!(f.impacts,[(1,1),(2,2)]);
         assert_eq!(f.far.iter().map(|i|i.paint[3]).collect::<Vec<_>>(),[2112.,2865.,2240.]);
@@ -1856,7 +1876,7 @@ mod tests {
         assert_eq!(f.impacts,[(0,0),(2,2)]);
         commit(&mut f,&rows,street);
         assert_eq!(f.impacts,[(0,2)]);
-        assert_eq!(f.dents[0],picture.dents);
+        assert_eq!(f.dents[row(&f,leases[1].id())],picture.dents);
     }
     #[test]
     fn formed_coupe_and_sedan_readiness_are_independent_without_pose_copies_or_holes() {
@@ -2087,7 +2107,7 @@ mod tests {
         assert!(actual.packed[0].roll[3] < 0.);
         assert_eq!(actual.packed[0].roll[2], expected.roll[2]);
         assert_eq!(actual.packed[0].level, expected.level);
-        assert_eq!(actual.packed[0].shift, expected.shift);
+        assert_eq!(actual.packed[0].shift[..3], expected.shift[..3]);
         let previous = bytemuck::bytes_of(&actual.packed[0]).to_vec();
         let mut bad = picture;
         bad.travel[0] = f64::INFINITY;
@@ -2112,7 +2132,7 @@ mod tests {
         car.wheel_picture=Some(WheelPicture{dents:Default::default(),external:Some(external),steering:0.1,travel:[0.01,0.02,0.03,0.04],doors:[0.2,0.,0.,0.],physical:false});
         let view=NearView{cockpit:None,street:true,reach:30.};let mut frame=Frame::new();commit(&mut frame,&[car],view);
         let actual=frame.external[0];let registration=frame.packed[0].roll[3];
-        assert_eq!(frame.packed[0].level,[0.,0.,0.,1.]);assert_eq!(frame.packed[0].shift,[0.;4]);
+        assert_eq!(frame.packed[0].level,[0.,0.,0.,1.]);assert_eq!(frame.packed[0].shift[..3],[0.;3]);
         assert_eq!(actual.values[0],[0.,0.01,0.1,1.]);assert_ne!(actual.values[0][0],actual.values[1][0]);
         car.position[0]+=2.;car.model[3][0]+=2.;commit(&mut frame,&[car],view);
         assert_eq!(frame.external[0],actual,"no second distance-integrated external wheel clock");
@@ -2139,7 +2159,10 @@ mod tests {
         let p = f.packed[0];
         assert!(p.roll[3] >= 100000. && p.roll[3] <= 999999.);
         assert_eq!(p.level, [0., 0., 0., 1.]);
-        assert_eq!(p.shift, [0.; 4]);
+        assert_eq!(p.shift[..3], [0.; 3]);
+        // The kit is settled where the car was first seen, less what only a parked one shows.
+        let kit = super::super::kit::driven(super::super::kit::choose(CLASSES[0], crate::hatch::registration_number([29., -8.]), car.paint));
+        assert_eq!(p.shift[3], kit as f32);
         assert_eq!(p.doors, [0.; 4]);
         assert!(p.roll[2] > 0.);
         car.position[0] = 35.;

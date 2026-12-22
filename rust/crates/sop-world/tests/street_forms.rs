@@ -48,13 +48,10 @@ fn check_finishes(body: &Body) {
             finishes[code] = true;
         }
     }
-    // The estate, taxi, SUV and patrols have exposed rear cells.
+    // The taxi, SUV and patrols have exposed rear cells.
     let tail_cover = !matches!(
         body.class,
-        FourWheelClass::Estate
-            | FourWheelClass::Taxi
-            | FourWheelClass::Suv
-            | FourWheelClass::Police
+        FourWheelClass::Taxi | FourWheelClass::Suv | FourWheelClass::Police
     );
     assert_eq!(
         lenses,
@@ -78,10 +75,10 @@ fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<(
     let road = base.with_street_forms(&cars)?;
     assert!(!road.owns(&id));
     let counts = [
-        28708, 0, 33422, 31086, 0, 31879, 31736, 33410, 27194, 32208, 30027, 28833,
+        34913, 0, 33686, 31350, 0, 35287, 32000, 33674, 27458, 32472, 30291, 29097,
     ];
     assert_eq!(counts.len(), CLASSES.len());
-    assert_eq!(road.bytes(), 23_672_200);
+    assert_eq!(road.bytes(), 24_364_844);
     assert!(road.retained_bytes() <= 24 * 1024 * 1024);
     // Taking control of a parked hatch switches renderers, so the two
     // loaders must agree about every baked colour and material marker.
@@ -141,7 +138,7 @@ fn actual_source_forms_preserve_chassis_and_replace_optics() -> anyhow::Result<(
     // Both patrol liveries use the same front wings and optics. The source
     // GLBs export the same headlamp position, including on the ram variants.
     let patrol_mount = Mount::fitted([2.261007308959961, 0.7037944793701172, 0.6851680278778076])?;
-    for (i, n) in [35265, 35481, 35193, 35409].into_iter().enumerate() {
+    for (i, n) in [35529, 35745, 35457, 35673].into_iter().enumerate() {
         assert_eq!(police.bodies()[i].vertices.len(), n);
         assert_eq!(police.fitted(i), Some(patrol_mount));
         check_finishes(&police.bodies()[i]);

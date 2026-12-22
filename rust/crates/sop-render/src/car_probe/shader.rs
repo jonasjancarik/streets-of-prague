@@ -45,7 +45,7 @@ pub(crate) fn installed<'a>(source: Cow<'a, str>) -> Result<Cow<'a, str>> {
         calls += 1;
         let end = call_end(&source, at + "car_coat".len())?;
         let call = &source[at..=end];
-        let world = if call.ends_with("f32(in.car_area))") {
+        let world = if call.ends_with("f32(in.car_area))") || call.ends_with("f32(in.car_area%16u))") {
             ",in.world"
         } else if call.ends_with("f32(i.car_area))") || call.ends_with("f32(i.area))") {
             ",i.world"

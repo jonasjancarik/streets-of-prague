@@ -4,12 +4,14 @@ use super::{
     *,
 };
 use crate::building_stone::{
-    self, FacadeInput, FacadeVertex, Limits, PreparedFacade, SourceIdentity,
+    self, FacadeVertex, Limits, PreparedFacade, SourceIdentity,
 };
 use glam::DVec3;
 mod kit;
 mod balcony;
 mod displays;
+mod shopfront;
+pub(super) mod blocks;
 
 /// Authored flight: render X/Z are map X/-Y; Y is absolute elevation.
 #[derive(Clone, Copy, Debug)]
@@ -61,7 +63,34 @@ fn andel_doorstep_uses_source_sidecar_at_the_pavement_edge() {
     assert!(step.contains(-4475.286517902917 + 0.3, 1274.5195668755948));
     assert!(!Step { authored: [0.; 8] }.contains(0., 0.));
 }
+/// What a front leaves out so that a very long or very rich wall still fits its
+/// memory: each step also leaves out what the ones before it do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Cut {
+    Full,
+    /// Without the stains of downpipes and the small things fixed to the wall.
+    Bare,
+    /// The older, lighter cells above the ground floor.
+    Light,
+    /// The upper floors only drawn, as from far off.
+    Drawn,
+}
+impl Cut {
+    pub fn next(self) -> Option<Self> {
+        match self {
+            Cut::Full => Some(Cut::Bare),
+            Cut::Bare => Some(Cut::Light),
+            Cut::Light => Some(Cut::Drawn),
+            Cut::Drawn => None,
+        }
+    }
+    /// The lighter form to try after this error, if the wall's size can be to blame.
+    pub fn after(self, error: &anyhow::Error) -> Option<Self> {
+        if error.is::<SourceNone>() { None } else { self.next() }
+    }
+}
 pub struct Prepared {
+    pub cut: Cut,
     pub shop_mounts:Vec<displays::ShopMount>,
     pub key: Key,
     pub source: Arc<Source>,
@@ -193,7 +222,8 @@ impl Output {
                 self.fields[0].extend(world.to_array().map(|n| n as f32));
                 self.fields[1].extend(normal.to_array().map(|n| n as f32));
                 self.fields[2].extend(
-                    paint
+                    p.uv.map(|[u, v]| [u, v, 0.])
+                        .or(paint)
                         .unwrap_or_else(|| {
                             std::array::from_fn(|k| {
                                 let a = f64::from(src[0].vertex.color[k]);
@@ -217,11 +247,12 @@ impl Output {
                         as f32,
                 );
                 let fascia = kind == 13;
-                let value = if fascia {
+                let value = if fascia && p.uv.is_none() {
                     finish.unwrap_or(0.) + 0.04 + 0.92 * p.light
                 } else {
                     finish.unwrap_or(p.z)
                 };
+                let (layer, value) = p.code.map_or((f64::from(layer), value), |c| blocks::relief::turn(kind, c, n).into());
                 self.fields[5].extend([
                     layer as f32,
                     if fascia || kind == 11 {
@@ -303,6 +334,8 @@ fn clip(poly: &[P], a: V, b: V, sign: f64) -> Vec<P> {
                 z: last.z + (p.z - last.z) * t,
                 light: last.light + (p.light - last.light) * t,
                 word: last.word.zip(p.word).map(|(a, b)| a + (b - a) * t),
+                uv: last.uv.zip(p.uv).map(|(a, b)| [0, 1].map(|k| a[k] + (b[k] - a[k]) * t)),
+                code: last.code.zip(p.code).map(|(a, b)| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]),
             });
         }
         if d >= 0. {
@@ -388,14 +421,29 @@ const WALL_PAINT: [u32; 8] = [
 ];
 
 pub fn prepare(source: Arc<Source>, key: Key) -> Result<Prepared> {
-    prepare_limited(source, key, PREPARATION_BYTES, &|| false,&[])
+    prepare_fitting(source, key, PREPARATION_BYTES, &|| false)
+}
+/// The richest form of a front that fits into `limit`.
+pub(crate) fn prepare_fitting(source: Arc<Source>, key: Key, limit: usize, cancelled: &impl Fn() -> bool) -> Result<Prepared> {
+    let mut cut = Cut::Full;
+    loop {
+        match prepare_limited(source.clone(), key.clone(), limit, cancelled, &[], cut) {
+            Err(e) if !cancelled() => cut = cut.after(&e).ok_or(e)?,
+            done => return done,
+        }
+    }
+}
+/// Whether a façade number stands for a house with its own set of blocks.
+pub(super) fn authored(facade: f64) -> bool {
+    blocks::set_for(facade).is_some()
 }
 pub(crate) fn prepare_limited(
     source: Arc<Source>,
     key: Key,
     limit: usize,
     cancelled: &impl Fn() -> bool,
-    prints:&[signs::Print],
+    prints: &[signs::Print],
+    cut: Cut,
 ) -> Result<Prepared> {
     ensure!(
         limit.saturating_sub(source.bytes) <= PREPARATION_BYTES
@@ -427,15 +475,15 @@ pub(crate) fn prepare_limited(
         tables().f_bay[style]
     };
     let bays = (width / pitch + 0.5).floor() as usize;
-    ensure!(bays > 0 && bays <= 35, "Source bays");
+    ensure!(bays > 0 && bays <= 320, "Source bays");
     let bay = width / bays as f64;
     let seed = ((f[3] - style as f64) * 32768.).floor() % 997.;
     let ground = tables().f_ground[style];
     let storey = tables().f_storey[style]
         * (0.8 + (((f[3] - style as f64) * 1024.).floor() % 32.) * 0.45 / 31.);
     let mut stalls=Vec::new();
-    let mut slots=[0i32;35];
     let mut displays = BTreeMap::<usize, (i32, i32)>::new();
+    let mut named = BTreeMap::<usize, shopfront::Mapped>::new();
     if bay >= 1.8 {
         for &[u, stock, word] in &w.shops {
             let j = (f64::from(u) / bay).floor() as i32;
@@ -456,10 +504,11 @@ pub(crate) fn prepare_limited(
                 if tables().f_door.contains(&layer) && !tables().shopfronts.contains(&layer) {
                     continue;
                 }
-                let (trade,slot)=signs::resolve(prints,word as i32);
-                slots[k as usize]=slot;
-                if matches!(trade,2|32){stalls.push((k as usize,trade));}
+                let (trade,shop,name)=signs::resolve(prints,word as i32);
+                // Two corner shops in five put their fruit outside like a greengrocer.
+                if matches!(trade,2|32)||trade==16&&shop%5<2{stalls.push((k as usize,trade));}
                 displays.insert(k as usize, (stock as i32, trade));
+                named.insert(k as usize, shopfront::Mapped { stock: stock as i32, word: trade, shop, name });
                 break;
             }
         }
@@ -481,7 +530,25 @@ pub(crate) fn prepare_limited(
     let mut modeled = false;
     // Utility doors, mounted labels, and downpipes share the same Source masks.
     let auxiliaries = kit::wall(w, width, bay, bays, ground, storey, style, seed, &module_at)?;
-    let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&module_at,&mut out.meter)?;
+    let row = shopfront::Row { wall: w, width, bay, bays, ground, style, interwar, seed, busy: &auxiliaries.busy };
+    let fronts = shopfront::plan(&row, &named, &module_at, &mut out.meter)?;
+    let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&fronts.doors,&module_at,&mut out.meter)?;
+    let set = blocks::set_for(f[3]);
+    let mut front = Vec::new();
+    if style <= 2 && cut < Cut::Drawn {
+        let wall = blocks::Front::new(w, width, bay, bays, ground, storey, seed);
+        if let Some(set) = set {
+            front = blocks::front(set, &wall, &module_at);
+            blocks::relief::tag(&mut front, 0);
+            if cut == Cut::Full {
+                front.extend(blocks::damp(set, style, &wall, &module_at, auxiliaries.pipe));
+            }
+        }
+        if cut == Cut::Full {
+            front.extend(blocks::fixtures(&wall, &module_at));
+        }
+    }
+    let mut cells = BTreeMap::<(usize, usize), Option<Vec<kit::Face>>>::new();
     for src in w.input.as_chunks::<3>().0 {
         ensure!(!cancelled(), "close Source triangle preparation cancelled");
         let minx = src
@@ -500,7 +567,7 @@ pub(crate) fn prepare_limited(
             .iter()
             .map(|v| f64::from(v.facade[1]))
             .fold(f64::NEG_INFINITY, f64::max);
-        for face in &auxiliaries.faces {
+        for face in auxiliaries.faces.iter().chain(&fronts.faces) {
             out.emit(
                 src,
                 &face.points,
@@ -511,6 +578,20 @@ pub(crate) fn prepare_limited(
                 face.finish,
                 bay,
             )?;
+        }
+        for board in &fronts.boards {
+            out.board_tag = Some(board.bay as u32);
+            for face in shopfront::chalkboard(board) {
+                out.emit(src, &face.points, 0, face.ao, face.kind, face.paint, face.finish, bay)?;
+            }
+            out.board_tag = None;
+        }
+        for face in &front {
+            out.meter.tick(1)?;
+            if !face.reaches([minx, miny, maxx, maxy]) {
+                continue;
+            }
+            out.emit(src, &face.points, face.layer, face.ao, face.kind, face.paint, face.finish, bay)?;
         }
         let band = |out: &mut Output, lo: f64, hi: f64| -> Result<()> {
             if hi > lo {
@@ -550,6 +631,8 @@ pub(crate) fn prepare_limited(
             12
         } else if interwar {
             8
+        } else if set.is_some() {
+            blocks::MAX_ROWS
         } else {
             3
         };
@@ -571,19 +654,60 @@ pub(crate) fn prepare_limited(
             for j in ((minx / bay).floor().max(0.) as usize)
                 ..bays.min((maxx / bay).ceil().max(0.) as usize)
             {
+                if row == 0 && fronts.covers(j) {
+                    modeled = true;
+                    continue;
+                }
                 let layer = module_at(j, row);
                 let fits = *eligibility
                     .entry((j, row))
                     .or_insert_with(|| fits(w, layer, j, bottom, h, bay));
-                if !fits || (row > 3 && layer != 113 && !cell::is_loggia(layer)) {
+                if let Some(set) = set.filter(|_| fits && if row > 0 { cut < Cut::Light } else { blocks::ground::takes(layer, h) }) {
+                    let faces = cells
+                        .entry((layer, row))
+                        .or_insert_with(|| {
+                            let mut faces = if row > 0 {
+                                blocks::cell(set, layer, row, bay, h)?
+                            } else {
+                                blocks::ground::faces(&set.ground(), layer, bay, h).0
+                            };
+                            blocks::relief::tag(&mut faces, blocks::relief::list(set, style, layer, row, h));
+                            Some(faces)
+                        });
+                    if let Some(faces) = faces {
+                        let mut windows = if row > 0 {
+                            blocks::window(set, layer, row, j, bay, h, seed)
+                        } else {
+                            blocks::ground::window(&set.ground(), layer, j, bay, h, seed)
+                        };
+                        blocks::relief::tag(&mut windows, blocks::relief::list(set, style, layer, row, h));
+                        let extras = kit::bay(
+                            // The sets have flower boxes of their own.
+                            layer, j, row, bay, h, if row == 1 { 2 } else { style }, seed, false,
+                            false, None, -1, &[color(0); 2],
+                        )?;
+                        let x = j as f64 * bay;
+                        for (face, x) in faces
+                            .iter()
+                            .chain(&windows)
+                            .map(|f| (f, x))
+                            .chain(extras.iter().map(|f| (f, 0.)))
+                        {
+                            out.meter.tick(1)?;
+                            let p = face.points.iter().map(|p| p.shifted(x, bottom)).collect::<Vec<_>>();
+                            if !kit::Face::spans(&p, [minx, miny, maxx, maxy]) {
+                                continue;
+                            }
+                            out.emit(src, &p, layer as i32, face.ao, face.kind, face.paint, face.finish, bay)?;
+                        }
+                        modeled = true;
+                        continue;
+                    }
+                }
+                if !fits || (row > 0 && cut == Cut::Drawn) || (row > 3 && layer != 113 && !cell::is_loggia(layer)) {
                     // Source keeps high loggias, but plain windows above row3
                     // and clipped cells use masonry/infill in the new families.
-                    // Retain the already-published older/house contract.
-                    let infill = if style == 2 || style == 3 {
-                        if fits { 0 } else { 10 }
-                    } else {
-                        16
-                    };
+                    let infill = if fits { 0 } else { 10 };
                     let lo = j as f64 * bay;
                     let hi = lo + bay;
                     let top = bottom + h;
@@ -635,7 +759,7 @@ pub(crate) fn prepare_limited(
                                 && (j.is_multiple_of(2)
                                     || !tables().shopfronts.contains(&module_at(j - 1, 0)))
                         },
-                        |m| m.1 >= 0 || slots[j]>0,
+                        |m| m.1 >= 0,
                     );
                 let room=mapped.or_else(||if shop{displays.get(&other).copied()}else{None});
                 let any=(pick(seed,group as f64,9.)*20.).floor() as usize;
@@ -645,9 +769,6 @@ pub(crate) fn prepare_limited(
                     _=>any,
                 };
                 let trade=mapped.map_or_else(||tables().stock_signs[stock],|m|m.1);
-                let own=if mapped.is_some(){slots[j]}else{0};
-                let lettering=if own>0{own*64+if trade<0{63}else{trade}}else{trade};
-                let room_slot=if mapped.is_some(){own}else if room.is_some(){slots.get(other).copied().unwrap_or_default()}else{0};
                 let furnishing = pick(seed, j as f64, 20. + row as f64);
                 let shape_key = layer * 4 + usize::from(row > 0) * 2 + usize::from(awning);
                 if let std::collections::btree_map::Entry::Vacant(e) = shapes.entry(shape_key) {
@@ -675,9 +796,16 @@ pub(crate) fn prepare_limited(
                     );
                     e.insert(shape);
                 }
+                let shade = set.filter(|_| !shop && row == 0).map_or(0, |set| blocks::relief::list(set, style, layer, row, h));
                 for tri in &shapes[&shape_key].tris {
                     out.meter.tick(1)?;
-                    let p = tri.p.map(|p| p.shifted(j as f64 * bay, bottom));
+                    let mut p = tri.p.map(|p| p.shifted(j as f64 * bay, bottom));
+                    if set.is_some() && !shop && row == 0 {
+                        let Some(kept) = blocks::keep(tri.kind, tri.flight.is_some(), p, shade) else { continue };
+                        p = kept;
+                    } else if set.is_some() && !shop && tri.kind == 0 && p.iter().all(|p| p.z > -0.02) {
+                        p = p.map(blocks::render);
+                    }
                     if p.iter().all(|p| p.x > maxx)
                         || p.iter().all(|p| p.x < minx)
                         || p.iter().all(|p| p.y > maxy)
@@ -688,6 +816,8 @@ pub(crate) fn prepare_limited(
                     let pane = tri.kind == -1;
                     let kind = if pane {
                         1
+                    } else if set.is_some() && tri.flight.is_some() {
+                        4 // Granite.
                     } else if (tri.kind == 13 && !sign) || matches!(tri.kind, -4..=-2) {
                         11
                     } else {
@@ -704,15 +834,26 @@ pub(crate) fn prepare_limited(
                     let value = if pane {
                         Some(furnishing)
                     } else if kind == 13 {
-                        Some(f64::from(lettering))
+                        Some(f64::from(trade))
                     } else if kind == 9 {
-                        Some((stock+1) as f64 + f64::from(room_slot*64))
+                        Some((stock+1) as f64)
                     } else {
                         None
                     };
                     out.flight_tag = tri.flight.map(|i| ((j as u32) << 16) | i as u32);
                     out.emit(src, &p, if layer==113{41}else{layer as i32}, tri.ao, kind, paint, value, bay)?;
                     out.flight_tag = None;
+                }
+                if row == 0 && set.is_some() {
+                    let mut leaves = blocks::door(layer, j, bay, h, style, seed);
+                    blocks::relief::tag(&mut leaves, shade);
+                    for face in leaves {
+                        out.meter.tick(1)?;
+                        let p = face.points.iter().map(|p| p.shifted(j as f64 * bay, bottom)).collect::<Vec<_>>();
+                        if kit::Face::spans(&p, [minx, miny, maxx, maxy]) {
+                            out.emit(src, &p, layer as i32, face.ao, face.kind, face.paint, face.finish, bay)?;
+                        }
+                    }
                 }
                 if (1..=4).contains(&row)&&(cell::is_loggia(layer)||layer==113){
                     // The local seed is a pure function of row and bay, so a
@@ -737,7 +878,7 @@ pub(crate) fn prepare_limited(
                         face.ao,
                         face.kind,
                         face.paint,
-                        if face.kind==13{Some(f64::from(lettering))}else{face.finish},
+                        if face.kind==13{Some(f64::from(trade))}else{face.finish},
                         bay,
                     )?;
                     out.flight_tag = None;
@@ -793,7 +934,7 @@ pub(crate) fn prepare_limited(
                 }
             }
         }
-        kit::foot(&mut out, w, src, bay, bays, ground, style, &module_at)?;
+        kit::foot(&mut out, w, src, bay, bays, ground, style, &module_at, &fronts)?;
     }
     if !modeled || out.fields[0].is_empty() {
         ensure!(!cancelled(), "close Source None cancelled");
@@ -809,36 +950,24 @@ pub(crate) fn prepare_limited(
     ] {
         out.sidecar(field, &words)?;
     }
-    let [
-        position,
-        normal,
-        color,
-        facade,
-        sky,
-        detail,
-        foot_shade,
-        steps,
-        plate_mounts,
-        plaque_mounts,
-        door_plates,
-        boards,
-    ] = &out.fields;
-    let input = FacadeInput {
-        position,
-        normal,
-        color,
-        facade,
-        sky,
-        detail,
-        foot_shade,
-        steps,
-        plate_mounts,
-        plaque_mounts,
-        door_plates,
-        boards,
-    };
-    let built = building_stone::prepare(
-        input,
+    let steps = out.fields[7]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|authored| Step {
+            authored: *authored,
+        })
+        .collect();
+    // Packed one at a time: the room the fields grew into already counts twice.
+    for field in &mut out.fields {
+        let mut exact = Vec::new();
+        exact.try_reserve_exact(field.len())?;
+        exact.extend_from_slice(field);
+        *field = exact;
+    }
+    let grown = out.meter.output_bytes * 2;
+    let built = building_stone::prepare_owned(
+        std::mem::replace(&mut out.fields, std::array::from_fn(|_| Vec::new())),
         SourceIdentity {
             key: (u64::from(key.ticket.tile.0 as u32) << 32) | u64::from(key.wall),
             generation: key.generation,
@@ -849,30 +978,18 @@ pub(crate) fn prepare_limited(
             ..Limits::default()
         },
     )?;
-    let steps = steps
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|authored| Step {
-            authored: *authored,
-        })
-        .collect();
     let extras = shop_mounts.capacity()*size_of::<displays::ShopMount>() + out.board_faces.capacity() * size_of::<BoardFace>()
         + out.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
         + out.flight_draws.capacity() * size_of::<([Vertex; 3], [FacadeVertex; 3])>()
-        + out.flight_feet.capacity() * size_of::<(u32, [f64; 8])>()
-        + out
-            .fields
-            .iter()
-            .map(|f| (f.capacity() - f.len()) * 4)
-            .sum::<usize>();
-    let peak_bytes = built.accounting().peak_bytes + out.meter.scratch + extras;
+        + out.flight_feet.capacity() * size_of::<(u32, [f64; 8])>();
+    let peak_bytes = built.accounting().peak_bytes.max(grown) + out.meter.scratch + extras;
     ensure!(
         peak_bytes <= limit,
         "close actual complete allocation overlap"
     );
     let work = out.meter.work + built.accounting().work;
     Ok(Prepared {
+        cut,
         key,
         source,
         facade: built,

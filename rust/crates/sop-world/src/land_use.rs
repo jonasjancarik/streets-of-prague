@@ -5,7 +5,7 @@ use crate::{
     streaming::TileId,
 };
 use anyhow::{Context, Result, ensure};
-mod depth;
+pub(crate) mod depth;
 /// Last in the upload stream, consumed by the overhead depth pass only.
 pub const TUNNEL_DEPTH:u16=u16::MAX;
 #[cfg(not(target_arch="wasm32"))]
@@ -14,6 +14,12 @@ mod shade;
 mod wood;
 #[cfg(not(target_arch="wasm32"))]
 mod wear;
+#[cfg(not(target_arch="wasm32"))]
+mod mends;
+#[cfg(not(target_arch="wasm32"))]
+mod kerb_row;
+#[cfg(not(target_arch="wasm32"))]
+mod cellar;
 use std::{
     collections::{BTreeMap, HashMap},
     mem::size_of,

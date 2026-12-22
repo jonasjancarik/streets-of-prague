@@ -204,6 +204,12 @@ pub(crate) fn adapt_source<'a>(
     source: Cow<'a, str>,
     device_limits: &wgpu::Limits,
 ) -> Result<Cow<'a, str>> {
+    // No storage buffers here: the ground goes without its dirt cues.
+    let source = if source.contains(crate::ground_relief::CUES) {
+        source.replace(crate::ground_relief::CUES, crate::ground_relief::PLAIN_CUES).into()
+    } else {
+        source
+    };
     if source.contains("source_sun_depth:texture_depth_2d")
         || source.contains("source_sun_raw_depth:texture_depth_2d")
     {
