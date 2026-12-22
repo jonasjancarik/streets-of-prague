@@ -6,28 +6,30 @@ struct Joinery {color:vec3<f32>,slope:vec2<f32>,rough:f32};
 fn joinery_at(base:vec3<f32>,input:Output,f:vec4<f32>)->Joinery{
  let code=relief_code(input.detail.x-1000.);let list=u32(code.x+.5);let cell=relief_cell(f);let n=normalize(input.geometry_normal);
  let varnished=input.detail.w>4.5;let level=fract(input.detail.w)>.12;
- let z=dot(input.world.xz,vec2(sin(code.y),cos(code.y)));var p=block_point(f.xy,z,n,code.y);if(level){p=vec2(p.y,-p.x);}
+ let z=dot(input.world.xz,vec2(sin(code.y),cos(code.y)));let q=block_point(f.xy,z,n,code.y);var p=q;if(level){p=vec2(p.y,-p.x);}
  let dx=dpdxCoarse(p);let dy=dpdyCoarse(p);let width=length(abs(dpdxCoarse(f).xy)+abs(dpdyCoarse(f).xy));
  let bay=f.z/bays(input.facade,f);let which=floor(f.x/bay)*7.+floor(f.y-cell.y)+fract(f.w)*97.;let age=hash_of(which,3.);
  let leaf=floor(f.x*2.6);p=p+vec2(hash_of(which,leaf),hash_of(leaf,which+5.))*3.;
  var low=1.-smoothstep(.0,.45,f.y);if(list>0u){let open=relief_opening(list,cell.z);low=max(low,1.-smoothstep(.03,.26,cell.y-open.y));}
- let close=fade(width,.008,.03);var c=base;var slope=vec2(0.);var rough=mix(.38,.68,age);
+ let sheet=input.detail.w>8.5;let oiled=!varnished;let grain=select(1.,1.7,oiled);
+ let close=fade(width,.008,.03);var s=Scan(1.,vec2(0.),.8);
+ if(close>0.&&input.detail.w<=12.5){s=wall_scan(select(select(PAINTED_WOOD,OAK,varnished),METAL,sheet),select(p,q,sheet),dx*grain,dy*grain);}
+ var c=base;var slope=vec2(0.);var rough=mix(.38,.68,age);
  if(input.detail.w>12.5){
   // Plastic keeps its colour: only a film of dirt, thicker low down, and a dull sheen.
   let film=vnoise(p*vec2(21.,3.))*.6+vnoise(p*vec2(5.,1.3))*.4;c=base*mix(1.02,.90,age);c=c*(1.-close*film*mix(.03,.16,low));rough=mix(.34,.55,film);
- }else if(input.detail.w>8.5){
+ }else if(sheet){
   // Zinc and painted sheet on the ledges: dull spangles, water stains, a little rust.
-  c=base;rough=.62;if(close>0.){let q=block_point(f.xy,z,n,code.y);let s=wall_scan(METAL,q,dx,dy);let run=vnoise(vec2(f.x*23.+which,z*9.+f.y*9.))*.6+vnoise(vec2(f.x*71.,z*17.))*.4;
+  c=base;rough=.62;if(close>0.){let run=vnoise(vec2(f.x*23.+which,z*9.+f.y*9.))*.6+vnoise(vec2(f.x*71.,z*17.))*.4;
    c=mix(c,c*mix(.62,1.25,run)*mix(1.,s.tone,.9),close);c=mix(c,vec3(.17,.075,.035)*s.tone,smoothstep(.80,1.,s.last)*.55*step(.5,age)*close);slope=s.slope*close;rough=mix(.45,.8,run);}
  }else if(varnished){
   // Varnish goes milky and pale where rain reaches it, and wears off the rails.
-  if(close>0.){let s=wall_scan(OAK,p,dx,dy);let g=mix(1.,s.tone,.86*close);c=c*vec3(pow(g,.85),g,pow(g,1.22));slope=s.slope*2.2;rough=mix(.34,.62,age)*mix(.8,1.25,s.last);}
+  if(close>0.){let g=mix(1.,s.tone,.86*close);c=c*vec3(pow(g,.85),g,pow(g,1.22));slope=s.slope*2.2;rough=mix(.34,.62,age)*mix(.8,1.25,s.last);}
   let dry=low*mix(.25,.85,age)*smoothstep(.35,.75,vnoise(p*vec2(9.,1.6))*.6+vnoise(p*vec2(41.,5.))*.4);
   c=mix(c,vec3(luma(c))*vec3(1.55,1.42,1.22)+vec3(.012),dry*.7);rough=mix(rough,.9,dry);
  }else{
   c=base*mix(1.04,.86,age);c=mix(c,vec3(luma(c))*vec3(1.02,1.,.94),age*.25);
   if(close>0.){
-   let s=wall_scan(PAINTED_WOOD,p,dx*1.7,dy*1.7);
    // How far the coat has gone: a hair here and there, most of it low on an old window.
    let brush_=vnoise(p*vec2(90.,16.));let worn=mix(1.12,.40,low*mix(.25,1.,age)+.18*age*age);let gone=smoothstep(worn,worn+.34,1.-s.last+(brush_-.5)*.12)*close;
    let brush=vnoise(p*vec2(310.,7.))*.6+vnoise(p*vec2(120.,3.))*.4-.5;
