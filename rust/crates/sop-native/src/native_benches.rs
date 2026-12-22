@@ -36,6 +36,7 @@ pub struct State {
     epoch: u64,
     kept: Vec<Kept>,
     published: Vec<Ticket>,
+    published_view: Option<(Camera, bool)>,
     _metadata: Option<TemporaryCpu>,
     pub error: Option<String>,
     transactions: u64,
@@ -64,10 +65,19 @@ impl State {
         self.fixing_revision = self.grid_revision;
         self.kept.clear();
         self.published.clear();
+        self.published_view = None;
         self.epoch = epoch;
         #[cfg(feature = "rapier-physics")]
         { self.detached_rows = None; }
         Ok(())
+    }
+
+    // The host restores the simulation camera at the end of an interpolated
+    // redraw. An intervening support transaction still shares the *drawn*
+    // bin matrices. The renderer rechecks camera, aspect, owner and wear.
+    #[cfg(feature = "rapier-physics")]
+    pub(super) fn published_view(&self, epoch: u64) -> Option<(Camera, bool)> {
+        self.published_view.filter(|_| self.epoch == epoch)
     }
 
     pub fn preparation_cpu_bytes(&self)->Option<usize>{self.preparation_cpu}
@@ -475,6 +485,7 @@ impl State {
         if !admitted {
             anyhow::bail!("bench actual Scene/body preparation wait");
         }
+        self.published_view = Some((camera, street));
         if !additions.is_empty() || self.kept.len() != wanted.len() {
             self.kept.retain(|k| wanted.iter().any(|b| Arc::ptr_eq(&k.source, b)));
             self.kept.extend(additions.drain(..));

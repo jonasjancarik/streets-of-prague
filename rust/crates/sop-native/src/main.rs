@@ -4301,6 +4301,8 @@ impl App {
                     Some(s) => self.physics.reinstall_missing_support(&s.cache)?,
                     None => false,
                 };
+                tracing::debug!(target:"sop_native::residency", restored,
+                    wait=?self.physics.consumer_wait_reason(true), "support retry");
                 if !restored || !self.begin_r1_fixed(dt)? || !self.prepare_r2_tick()? {
                     self.physics.discard_wall_debt();
                     return Ok(false);
@@ -8790,8 +8792,14 @@ impl App {
             && let Some(camera) = self.camera
             && self.gpu.as_ref().is_some_and(|g| g.renderer.furniture_bins_ready())
         {
-            return self.update_bench_frame(camera, self.render_models(), false).is_ok()
-                && self.physics.ready();
+            let (camera, street) = self.streaming.as_ref()
+                .and_then(|s| s.benches.published_view(u64::from(self.scene_epoch)))
+                .unwrap_or_else(|| (camera, self.render_models()));
+            let result = self.update_bench_frame(camera, street, false);
+            let ready = result.is_ok() && self.physics.ready();
+            tracing::debug!(target:"sop_native::residency", ready, prefix=self.r2_prefix.is_some(),
+                error=?result.as_ref().err(), "bench publication");
+            return ready;
         }
         false
     }
