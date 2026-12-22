@@ -747,11 +747,24 @@ impl World {
                 // IR collector. Keep the physical terrain, kerb and road queries
                 // but never allocate a throwaway display lattice or witness.
                 let support_only = render_parts.as_ref().is_some_and(|p| p.is_support_only());
+                let quality=|spacing|physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)};
                 let picture=if support_only && capture.is_none() {
                     physics::GroundPicture::None { bytes: remaining }
-                } else if let Some(spacing)=spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
+                } else if let Some(spacing)=spacing{quality(spacing)}else{physics::GroundPicture::Default{bytes:remaining}};
                 let physical=if spacing.is_some(){None}else{capture.as_deref_mut()};
-                let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,surfaces.render_ground_witness&&render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested(),placement_queries)?;
+                let witness=surfaces.render_ground_witness&&!support_only&&crate::physics_source::render_ground::requested();
+                let drawn=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,witness,placement_queries);
+                // The densest tiles (Mala Strana's 52_66) don't fit the display mesh at the finest
+                // spacing. Draw those a step coarser instead of leaving the tile out. This pass
+                // only makes the picture: contacts were captured above and stay as they are.
+                let mut ground=match (drawn,picture,spacing.and_then(|s|s.coarser())) {
+                    (Err(error),physics::GroundPicture::Quality{..},Some(coarser)) if !source_cancel.is_some_and(|f|f()) => {
+                        cut_index=None;
+                        world.source_ground_mode(None,k,&stair_coverage,&mut cut_index,source_cancel,quality(coarser),budget.ground_work,witness,placement_queries)
+                            .with_context(||format!("coarser ground after: {error:#}"))?
+                    }
+                    (drawn,..)=>drawn?,
+                };
                 world.wall_cuts=std::mem::take(&mut ground.wall_cuts);
                 world.wall_cuts.sort();
                 world.render_ground=ground.witness.take();

@@ -8,6 +8,7 @@
   "vaclavak": { "at": [50.08165, 14.42705, 315], "note": "Václavské náměstí, large signs and citylights" },
   "karlin": { "at": [50.0924, 14.4495, 70], "note": "Karlín, Křižíkova" },
   "malastrana": { "at": [50.0865, 14.4042, 200], "note": "Malá Strana, Baroque houses" },
+  "klarov": { "at": [50.0912, 14.4075, 200], "note": "Klarov below the Castle, map tile 52_66, the densest ground in the centre" },
   "nusle": { "at": [50.0634, 14.4349, 180], "note": "Nusle tenements, parked cars" },
   "pankrac": { "at": [50.0512, 14.4385, 200], "note": "Pankrác, offices and a wide road" },
   "haje": { "at": [50.0312, 14.5262, 90], "note": "Háje, panel housing estate" },

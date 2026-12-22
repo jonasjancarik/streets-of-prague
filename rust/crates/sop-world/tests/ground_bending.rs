@@ -268,3 +268,39 @@ fn caches_and_subdivision_share_one_work_byte_budget_and_release_failed_staging(
     .unwrap();
     assert_eq!(out.geometry.indices, c.idx);
 }
+
+/// A mesh has about three edges for each point, and every one of them is remembered.
+#[test]
+fn edge_answers_fit_a_mesh_that_fills_its_points() {
+    struct Level;
+    impl BendSource for Level {
+        type Error = ();
+        fn side(&mut self, _: f64, _: f64) -> Result<u8, ()> {
+            Ok(0)
+        }
+        fn heights(&mut self, _: f64, _: f64, _: Side) -> Result<[f64; 3], ()> {
+            Ok([0.; 3])
+        }
+    }
+    const N: usize = 16;
+    let mut g = Geometry::default();
+    for y in 0..=N {
+        for x in 0..=N {
+            g.positions.push([x as f64 * 3., 0., y as f64 * -3.]);
+        }
+    }
+    for y in 0..N {
+        for x in 0..N {
+            let a = y * (N + 1) + x;
+            let b = a + N + 1;
+            g.indices.extend([a, a + 1, b, a + 1, b + 1, b]);
+        }
+    }
+    let (positions, indices) = (g.positions.clone(), g.indices.clone());
+    // 289 points: a table sized for those has room for 512 answers, and there are 800 edges.
+    let limits = Limits { vertices: positions.len(), indices: indices.len(), ..Limits::default() };
+    let settings = BendSettings { fine: 2., flat: 8., road_boxes: None, has_sides: false };
+    let out = source::prepare_bent(g, settings, &mut Level, limits)
+        .unwrap_or_else(|_| panic!("the edge table was sized for points"));
+    assert_eq!((out.geometry.positions, out.geometry.indices), (positions, indices));
+}

@@ -393,6 +393,7 @@ fn mesh_bytes(m: &Mesh) -> usize {
 // Only surfaces requiring connected-component laying need whole-layer
 // topology. Other layers pack complete triangles as soon as a batch fills.
 const BATCH_CORNERS:usize=8*3*crate::chunks::MAX_CHUNK_TRIANGLES;
+const LAID_CORNERS:usize=262_144;
 fn append(out:&mut Mesh,t:[[f64;3];3],policy:crate::Visibility,meter:&mut Meter<'_>,live:usize)->Result<()> {
     let first=out.vertices.len();
     let extend=out.visibility.last().is_some_and(|r|r.policy==policy && r.vertices.end==first);
@@ -402,7 +403,7 @@ fn append(out:&mut Mesh,t:[[f64;3];3],policy:crate::Visibility,meter:&mut Meter<
         out.visibility.try_reserve_exact(n-out.visibility.len())?;
     }
     if out.vertices.capacity()<first+3 {
-        let n=(out.vertices.capacity().max(64)*2).min(BATCH_CORNERS.max(pavement_laying::Limits::default().corners));
+        let n=(out.vertices.capacity().max(64)*2).min(BATCH_CORNERS.max(LAID_CORNERS));
         ensure!(n>=first+3,"land connected laying topology exceeds corner budget");
         meter.phase(live+mesh_bytes(out)+n*size_of::<GeneralVertex>())?;
         out.vertices.try_reserve_exact(n-first)?;

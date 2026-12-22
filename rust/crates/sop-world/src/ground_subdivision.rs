@@ -162,7 +162,8 @@ impl Midpoints {
             at = (at + 1) & mask;
         }
     }
-    fn grow<E>(&mut self, b: &mut Budget) -> Result<(), Error<E>> {
+    /// `most` is how many keys the table may be asked to hold.
+    fn grow<E>(&mut self, most: usize, b: &mut Budget) -> Result<(), Error<E>> {
         let n = self
             .entries
             .len()
@@ -170,7 +171,7 @@ impl Midpoints {
             .checked_mul(2)
             .ok_or(Error::Limit)?;
         // At <=50% load, every lookup finds an empty slot. Each probe is metered.
-        if n > (b.limits.vertices.saturating_mul(2))
+        if n > (most.saturating_mul(2))
             .next_power_of_two()
             .max(16)
         {
@@ -219,7 +220,7 @@ impl Midpoints {
             return Err(Error::Limit);
         }
         if self.len * 2 >= self.entries.len() {
-            self.grow(b)?;
+            self.grow(b.limits.vertices, b)?;
         }
         b.reserve(&mut g.positions, index + 1, b.limits.vertices)?;
         if let Some(extra) = &mut g.extra {

@@ -322,21 +322,49 @@ fn beta_tram_castle_ground_and_land_use() {
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let id = TileId(52, 66);
-    let mut input = bytes(&files, &index, id)
-        .with_source_ground()
-        .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
-        .with_ground_relief_request(crate::ground_relief::Request::Requested)
-        .with_roof_clutter(false)
-        .with_ground_spacing(crate::ground_quality::Spacing { fine: 4., flat: 8. }).unwrap();
-    ready(input.fetch_ground_relief(&files, &index));
-    let packet = input.build_r1(index, Some(sources), None, || false).unwrap();
-    assert!(packet.physics.as_ref().unwrap().is_some());
-    let paved = packet.world.paved.as_ref().unwrap();
-    assert!(paved.error.is_none() && paved.source_absent, "{paved:?}");
-    assert!(paved.stats.source_triangles > 262144 / 3);
-    let land = packet.land_use.as_ref().unwrap().as_ref().unwrap();
-    eprintln!("52_66 clip {:?}, prior {}, land {}", paved.stats.parent_clip_work, land.stats.prior_work, land.stats.work);
-    assert!(land.stats.prior_work >= paved.stats.parent_clip_work.unwrap());
+    // The game's own spacing, which this tile is too dense for, then the explicit ones.
+    let default = crate::ground_quality::Spacing::default();
+    for spacing in [None, Some(default), default.coarser()] {
+        let mut input = bytes(&files, &index, id)
+            .with_source_ground()
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_ground_relief_request(crate::ground_relief::Request::Requested)
+            .with_roof_clutter(false);
+        if let Some(spacing) = spacing { input = input.with_ground_spacing(spacing).unwrap(); }
+        ready(input.fetch_ground_relief(&files, &index));
+        let packet = input.build_r1(index.clone(), Some(sources.clone()), None, || false).unwrap();
+        assert!(packet.physics.as_ref().unwrap().is_some());
+        // Without it the pavement is drawn as bare ground.
+        let laid = packet.world.pavement.as_ref().unwrap();
+        assert!(laid.error.is_none(), "{laid:?}");
+        assert!(laid.stats.as_ref().unwrap().corners > 262_144, "{laid:?}");
+        let paved = packet.world.paved.as_ref().unwrap();
+        assert!(paved.error.is_none() && paved.source_absent, "{paved:?}");
+        assert!(paved.stats.source_triangles > 262144 / 3);
+        let land = packet.land_use.as_ref().unwrap().as_ref().unwrap();
+        eprintln!("52_66 clip {:?}, prior {}, land {}", paved.stats.parent_clip_work, land.stats.prior_work, land.stats.work);
+        assert!(land.stats.prior_work >= paved.stats.parent_clip_work.unwrap());
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "requires SOP_TEST_PRAHA_DATA pointing to the production survey"]
+fn beta_dense_pavements_are_laid() {
+    let files = Disk(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").unwrap()));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    for id in [TileId(50, 68), TileId(54, 67)] {
+        let mut input = bytes(&files, &index, id)
+            .with_source_ground()
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_ground_relief_request(crate::ground_relief::Request::Requested);
+        ready(input.fetch_ground_relief(&files, &index));
+        let packet = input.build_r1(index.clone(), Some(sources.clone()), None, || false).unwrap();
+        let laid = packet.world.pavement.as_ref().unwrap();
+        eprintln!("{id:?} {laid:?}");
+        assert!(laid.error.is_none(), "{id:?} {laid:?}");
+    }
 }
 
 #[test]

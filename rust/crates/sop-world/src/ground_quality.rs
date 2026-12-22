@@ -50,6 +50,8 @@ impl Spacing {
     /// tileWorker.ts sends fine only with a real TIN; lattice height keeps the
     /// ground generator's8m default, independently of the Custom fine chip.
     pub const fn fine_for_tin(self,has_tin:bool)->f64{if has_tin{self.fine}else{8.}}
+    /// The spacing of the lower presets, for a tile too dense for its own.
+    pub fn coarser(self)->Option<Self> { (self.fine<4.).then_some(Self{fine:4.,flat:self.flat.max(4.)}) }
     pub fn validate(self)->Result<Self> { Controls{ground_fine:self.fine,ground_flat:self.flat,..Default::default()}.validate()?; Ok(self) }
 }
 impl Controls { pub const fn spacing(self)->Spacing { Spacing{fine:self.ground_fine,flat:self.ground_flat} } }
@@ -57,6 +59,12 @@ impl Controls { pub const fn spacing(self)->Spacing { Spacing{fine:self.ground_f
 mod tests {
     // The Source presets live only in sop_app::persistence::graphics (LEVELS);
     // sop_app::ground_controls maps every tier's cached Effective and tests it.
+    #[test]
+    fn a_dense_tile_has_one_coarser_step() {
+        let next = super::Spacing::default().coarser().unwrap();
+        assert_eq!(next, super::Spacing { fine: 4., flat: 8. });
+        assert!(next.validate().is_ok() && next.coarser().is_none());
+    }
     #[test]
     fn bounds_refuse_and_relief_reads_no_field() {
         let low = super::Controls { look: false, close_relief: false, street_detail: false, ground_fine: 4., ground_flat: 8. };

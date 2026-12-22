@@ -150,27 +150,27 @@ impl GroundPicture {
 
     pub(super) fn remaining(self,held:usize)->Result<Self>{match self{Self::Quality{spacing,bytes}=>Ok(Self::Quality{spacing,bytes:bytes.checked_sub(held).context("ground render actual phase overlap")?}),Self::Default{bytes}=>Ok(Self::Default{bytes:bytes.checked_sub(held).context("ground default actual phase overlap")?}),Self::None{bytes}=>Ok(Self::None{bytes:bytes.checked_sub(held).context("ground physical actual phase overlap")?})}}
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn surface(self,world:&World,p:[[f64;2];3],lift:f64,cut:&mut Option<crate::terrain_cut::Index>,_cancel:Option<&dyn Fn()->bool>,_work:&mut u64,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<()>{
+    pub(super) fn surface(self,world:&World,p:[[f64;2];3],lift:f64,cut:&mut Option<crate::terrain_cut::Index>,_cancel:Option<&dyn Fn()->bool>,_limit:u64,_work:&mut u64,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<()>{
         if let Self::Quality{bytes,..}=self{
-            let remaining=SOURCE_GROUND_WORK.checked_sub(*_work).context("ground coarse seed remaining work")?;
+            let remaining=_limit.checked_sub(*_work).context("ground coarse seed remaining work")?;
             let n=seed(world,p,bytes,remaining,_cancel,emit)?;*_work=_work.checked_add(n).context("ground coarse seed work")?;return Ok(());
         }
         world.surface_source(p,lift,cut,emit)
 
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],usize)->Result<()>)->Result<()>{
-        self.finish_attributed(world,input,cache,None,None,None,cancel,work,&mut|t,_,held|emit(t,held))
+    pub(super) fn finish(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,limit:u64,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],usize)->Result<()>)->Result<()>{
+        self.finish_attributed(world,input,cache,None,None,None,cancel,limit,work,&mut|t,_,held|emit(t,held))
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish_with_extra(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:&dyn Fn(usize,[f64;3])->Result<f64>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],[f64;3],usize)->Result<()>)->Result<()>{
-        self.finish_attributed(world,input,cache,Some(extra),None,None,cancel,work,&mut|t,uv,held|emit(t,uv.context("actual Source scalar absent")?,held))
+    pub(super) fn finish_with_extra(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:&dyn Fn(usize,[f64;3])->Result<f64>,cancel:Option<&dyn Fn()->bool>,limit:u64,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],[f64;3],usize)->Result<()>)->Result<()>{
+        self.finish_attributed(world,input,cache,Some(extra),None,None,cancel,limit,work,&mut|t,uv,held|emit(t,uv.context("actual Source scalar absent")?,held))
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish_attributed(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,base:Option<&mut crate::terrain_cut::BaseCuts>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut Emit<'_>)->Result<()>{
+    pub(super) fn finish_attributed(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,street:Option<(&mut Street,bool)>,base:Option<&mut crate::terrain_cut::BaseCuts>,cancel:Option<&dyn Fn()->bool>,limit:u64,work:&mut u64,emit:&mut Emit<'_>)->Result<()>{
         let Self::Quality{spacing,bytes}=self else{return Ok(());};
         if input.is_empty(){return Ok(());}
-        let remaining=SOURCE_GROUND_WORK.checked_sub(*work).context("ground render remaining work")?;
+        let remaining=limit.checked_sub(*work).context("ground render remaining work")?;
         let n=finish(world,input,spacing,bytes,remaining,cache,extra,street,base,cancel,emit)?;
         *work=work.checked_add(n).context("ground render work overflow")?;Ok(())
     }
