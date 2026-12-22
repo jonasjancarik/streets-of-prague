@@ -1,7 +1,11 @@
 // Source wear.ts / webgpu/wear.ts CAR_WEAR, shared by genuine car families.
+// Whether the surface is a window, from the mesh's own colour: no paint, dust or
+// snow has touched it yet. Glass is 0x1e2830 and its like in every vehicle.
+var<private> car_pane:bool=false;
 fn source_car_wear_hash(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q+=vec3(dot(q,q.yzx+vec3(33.33)));return fract((q.x+q.y)*q.z);}
 fn source_car_wear_noise(p:vec2<f32>)->f32{let i=floor(p);let t=p-i;let u=t*t*(t*(-2.)+vec2(3.));return mix(mix(source_car_wear_hash(i),source_car_wear_hash(i+vec2(1.,0.)),u.x),mix(source_car_wear_hash(i+vec2(0.,1.)),source_car_wear_hash(i+vec2(1.)),u.x),u.y);}
 fn source_car_wear(c0:vec3<f32>,p:vec3<f32>,world:vec3<f32>,original:vec3<f32>,fallback_normal:vec3<f32>,amount:f32)->vec3<f32>{
+ car_pane=dot(original,vec3(.3,.59,.11))<.06&&original.z>original.x*1.45&&original.y>original.z*.64;
  // Close fragments at large map coordinates can have identical f32 world
  // derivatives. Normalize only a genuine finite geometric normal; otherwise
  // use this material's existing shading normal, with the same camera side.

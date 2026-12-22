@@ -610,6 +610,10 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
   `facades/plaster.py` takes the 1K diffuse and OpenGL normal JPEGs. It preserves the
   fine grain while the building supplies the colour. The opening profiles and the
   local ornament masks come from the game's existing façade sheets (`facades/openings.py`).
+- **Close wall materials** (`rust/assets/wall-materials.bc7`, and `.webp` at half size for the web and older cards): made by `wall-materials/pack.py` from 1K scans, all CC0, turned to brightness, relief and roughness. The building supplies the colour.
+  - From Poly Haven: [Painted Plaster Wall](https://polyhaven.com/a/painted_plaster_wall) by Amal Kumar, [White Stucco 02](https://polyhaven.com/a/white_stucco_02) by Dimitrios Savva, [Sandstone Cracks](https://polyhaven.com/a/sandstone_cracks) by Rob Tuytel, [Wood Peeling Paint Weathered](https://polyhaven.com/a/wood_peeling_paint_weathered) by Rob Tuytel and Dimitrios Savva, and [Oak Veneer 01](https://polyhaven.com/a/oak_veneer_01) by Jenelle van Heerden.
+  - From ambientCG: [Plaster003](https://ambientcg.com/view?id=Plaster003), [Plaster005](https://ambientcg.com/view?id=Plaster005), [Granite002A](https://ambientcg.com/view?id=Granite002A), [Metal038](https://ambientcg.com/view?id=Metal038) and [PaintedMetal009](https://ambientcg.com/view?id=PaintedMetal009).
+  - The chisel strokes on the sandstone are drawn by the script. The first two layers hold the graffiti sheet.
 
 - **People close up in first person** (`public/rocketbox/`): 14 avatars from the
   [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) library (MIT,

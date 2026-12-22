@@ -12,7 +12,19 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
-pub const WGSL: &str = include_str!("../../../shaders/native_windows.wgsl");
+// native_windows.wgsl stays first: its opening directive and the lamp block that
+// material_shader swaps must lead. Other wall materials cut the source at fs_windows.
+pub const WGSL: &str = concat!(
+    include_str!("../../../shaders/native_windows.wgsl"),
+    "\n",
+    include_str!("../../../shaders/street_mirror.wgsl"),
+    "\n",
+    include_str!("../../../shaders/pane_mirror.wgsl"),
+    "\n",
+    include_str!("../../../shaders/household.wgsl"),
+    "\n",
+    include_str!("../../../shaders/native_windows_fragment.wgsl"),
+);
 pub fn sun_shader()->String{
     // Bit 1 disables look. Bit 2 selects the ordinary overhead atlas.
     // Room detail stays bit0, paint's actual bare season stays parameters.w.
@@ -231,7 +243,7 @@ impl ReadyNativeWindow {
             label: Some("source window prepared textures"),
             layout: &material_layout,
             entries: &[
-                stone.tags.image(),crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(device,filtering)),
+                stone.tags.image(), stone.tags.relief(),crate::native_stone::tags::binding(&crate::native_stone::tags::sampler(device,filtering)),
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: frame.as_entire_binding(),

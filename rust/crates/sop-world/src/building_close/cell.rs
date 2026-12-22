@@ -14,6 +14,8 @@ pub struct P {
     pub word: Option<f64>,
     /// A place on the shop art sheet, for lettering that isn't one of the trade words.
     pub uv: Option<V>,
+    /// Detail x and w for the shaders, instead of the layer and depth.
+    pub code: Option<[f64; 2]>,
 }
 impl P {
     pub fn new(x: f64, y: f64, z: f64) -> Self {
@@ -24,6 +26,7 @@ impl P {
             light: 1.,
             word: None,
             uv: None,
+            code: None,
         }
     }
     pub fn shifted(mut self, x: f64, y: f64) -> Self {

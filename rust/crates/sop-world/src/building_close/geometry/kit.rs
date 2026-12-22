@@ -8,6 +8,17 @@ pub(super) struct Face {
     pub paint: Option<[f64; 3]>,
     pub finish: Option<f64>,
 }
+impl Face {
+    pub fn spans(points: &[P], [l, b, r, t]: [f64; 4]) -> bool {
+        points.iter().any(|p| p.x >= l)
+            && points.iter().any(|p| p.x <= r)
+            && points.iter().any(|p| p.y >= b)
+            && points.iter().any(|p| p.y <= t)
+    }
+    pub fn reaches(&self, area: [f64; 4]) -> bool {
+        Self::spans(&self.points, area)
+    }
+}
 pub(super) struct WallKit {
     pub pipe:f64,
     pub faces: Vec<Face>,
