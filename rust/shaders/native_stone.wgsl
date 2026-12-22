@@ -10,7 +10,8 @@ fn read_stone(input:Output,f:vec4<f32>,width:f32){
  stone_turn=code.y;var what=STUCCO;
  // Window frames cut in stone are sandstone, on some houses granite like every step.
  if(kind==4.){let h=trim_hash(vec2(house,3.));let frame_=step(input.detail.w,.031);what=select(GRANITE,SANDSTONE,frame_*h>.25);stone_warm=mix(stone_warm,vec3(.46,.40,.315),frame_*(.35+.65*h));}
- stone_scan=wall_scan(what,p,dx,dy);stone_scan.slope=stone_scan.slope*blocks_near;
+ // The scanned sandstone was hewn; dressed frames show the same tooling at half the size.
+ let fine=select(1.,1.9,what==SANDSTONE);stone_scan=wall_scan(what,p*fine,dx*fine,dy*fine);stone_scan.slope=stone_scan.slope*blocks_near*select(1.,.62,what==SANDSTONE);
 }
 fn block_view(input:Output,f:vec4<f32>)->vec3<f32>{
  if(blocks_near<=0.){return relief_view(input,f);}
