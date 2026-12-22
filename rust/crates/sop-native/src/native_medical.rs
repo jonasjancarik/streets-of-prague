@@ -553,7 +553,8 @@ impl State {
                     let exit_candidates = if !wrecked && may_leave {
                         let Some(edges) = environment::departure_candidates(
                             f.routes, f.navigation, f.coverage,
-                            [r.vehicle.car.x, r.vehicle.car.y], *random,
+                            [r.vehicle.car.x, r.vehicle.car.y],
+                            (r.policy.phase == Phase::Work).then_some(r.vehicle.car.h), *random,
                             |at, radius| f.environment.navigation_scope(at, radius),
                         )? else {
                             return self.wait("medical_actual_departure_endpoint_support");
