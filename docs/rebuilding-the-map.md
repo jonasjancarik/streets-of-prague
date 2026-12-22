@@ -107,6 +107,19 @@ anything the tree sizes depend on has changed since they were made (`ground_cove
 sampling, say): the check refuses the old layer, and only a later step makes the new
 one. Seen on 18 October; the strict assemble after the tree sizes is the check.
 
+IPR's survey lists many trees two to five times. `ipr_trees.py` reads each once since
+22 December 2026; tiles built before that hold the copies (86,526 of `praha`'s 315,741
+trees, in 761 tiles). To take them out without building anything again:
+
+```bash
+uv run ipr_trees.py --tiles MAP --out THIN
+```
+
+It writes the tiles that change into `THIN/tiles`, with only their trees changed. In a map
+prepared for the native game, make the passages that depend on those tiles again
+(`scripts/rust-prepare-passages.mjs --tile I_J …`; each lists the files it was made from).
+Its `--out` should be a folder of its own when the map's files are hard links.
+
 | Step | Reads | Writes |
 |---|---|---|
 | `build_tiles.py` | `.cache/osm/` (country extract, the area's and chunks' cuts and `.parsed.pkl`), `.cache/dtm/`, `.cache/trees/`, `public/data/<area>_parking.json` | `.cache/layers/<area>/{buildings,ground,streets,parking}/`, `completed/`, `meta.json`, and the OSM cuts |
