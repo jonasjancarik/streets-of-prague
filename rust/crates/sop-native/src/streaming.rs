@@ -2264,8 +2264,19 @@ impl Streaming {
                 // Placement can finish before the next residency pass. Preserve
                 // the reason for bulk releases even after the scatter flag clears.
                 if tracing::enabled!(target: "sop_native::residency", tracing::Level::DEBUG) {
-                    let omitted = self.cache.residents().filter(|r| r.payload.is_some()
-                        && !demand.iter().any(|d| d.tile == r.ticket.tile)).count();
+                    let mut omitted = 0usize;
+                    for row in self.cache.residents().filter(|r| {
+                        (r.payload.is_some() || r.readiness == Readiness::Loading)
+                            && !demand.iter().any(|d| d.tile == r.ticket.tile)
+                    }) {
+                        omitted += usize::from(row.payload.is_some());
+                        tracing::debug!(target:"sop_native::residency",
+                            ticket=?row.ticket, state=?row.readiness, bytes=row.cpu_bytes,
+                            visual=row.gpu_requested(), needed=row.required(), cpu=row.cpu_required(),
+                            rows=demand.len(), needs_room, cpu_blocked, cold_support,
+                            pressure=self.memory.pressure(), worker_priority=self.worker_pool.priority(),
+                            donor_room=self.donor_room(), "outgoing street");
+                    }
                     if omitted > 0 {
                         let counts = self.cache.counts();
                         tracing::debug!(target:"sop_native::residency",
