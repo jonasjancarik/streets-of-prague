@@ -33,7 +33,7 @@ fn parts(face: &crate::building_stone::CompleteFacade, style: usize) -> String {
         let kind = d[2] as i32;
         floors[if f[1] < ground { 0 } else { (((f[1] - ground) / storey) as usize + 1).min(8) }] += 1;
         *kinds.entry(kind).or_default() += 1;
-        if f[1] < ground && f[1] > 0.5 && matches!(kind, 1 | 5 | 7 | 13 | 15 | 16) {
+        if f[1] < ground && f[1] > 0.5 && matches!(kind, 1 | 7 | 9 | 16) {
             *panes.entry((kind, d[3].floor() as i32)).or_default() += 1;
         }
     }
