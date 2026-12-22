@@ -49,6 +49,7 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
     let place = std::env::var("SOP_FRONTS").unwrap_or("50.0924,14.4495,70".into());
     let place = place.split(',').map(|v| v.parse::<f64>()).collect::<std::result::Result<Vec<_>, _>>()?;
     let [x, y] = index.projection()?.to_local(place[1], place[0])?;
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
     let mut rows = Vec::new();
     let tiles: std::collections::BTreeSet<_> = [-1., 0., 1.]
         .into_iter()
@@ -57,7 +58,7 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
         .collect();
     for [tx, ty] in tiles {
         let id = TileId(tx as _, ty as _);
-        let tile = ready(crate::tile_job::TileBytes::fetch(&files, &index, id))?.with_source_ground().build(index.clone())?;
+        let tile = ready(crate::tile_job::TileBytes::fetch(&files, &index, id))?.with_source_ground().build_with_sources(index.clone(), Some(sources.clone()))?;
         let input = ready(building_shell::Inputs::fetch(&files, &index, id))?;
         let raw = crate::unpack(&ready(files.read(&format!("tiles/{tx}_{ty}.ipr.bin.gz")))?)?;
         let shell = building_shell::prepare(&tile.world, &input, &raw, &[])?;
@@ -70,10 +71,11 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
             let key = Key { ticket: Ticket { tile: id, generation: 1 }, wall: wall.id, generation: 1, digest: source.digest };
             let f = wall.input[0].facade;
             let style = f[3].floor() as usize;
-            let head = format!("{tx}_{ty}/{} style {style} look {} width {:.0} set {}", wall.id, ((f[3].fract() * 32768.) as usize) % 16, f[2] % 1024., geometry::authored(f64::from(f[3])));
+            let away = wall.distance(eye).unwrap_or(0.);
+            let head = format!("{away:.0} m off, {tx}_{ty}/{} style {style} look {} width {:.0} set {}", wall.id, ((f[3].fract() * 32768.) as usize) % 16, f[2] % 1024., geometry::authored(f64::from(f[3])));
             match ready(prepare_complete(source.clone(), key.clone(), &tile.world, &files, &|| false)) {
                 Ok(c) => rows.push((c.peak_bytes, format!("{:.1} MB {:?} {head}: {}", c.peak_bytes as f64 / 1048576., c.primary.cut, parts(c.primary.facade.complete(), style)))),
-                Err(e) if e.downcast_ref::<SourceNone>().is_some() => {}
+                Err(e) if e.downcast_ref::<SourceNone>().is_some() => println!("NONE {head}"),
                 // The street artwork is generated on each machine and may not be here.
                 Err(e) if format!("{e:#}").contains("no file") => match prepare(source.clone(), key) {
                     Ok(p) => rows.push((p.peak_bytes, format!("{:.1} MB {:?} {head}, without its signs: {}", p.peak_bytes as f64 / 1048576., p.cut, parts(p.facade.complete(), style)))),
