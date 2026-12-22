@@ -187,3 +187,21 @@ The blocks have no middle distance level. They are used up to 42 m on every sett
 - Bořivojova, opposite no. 88 (50.08291, 14.44834, heading 160): half-columns, vermiculated base.
 - Americká 23 and 25 (50.07306, 14.43769, heading 62): diamond rustication, brick above, bay window.
 - Londýnská 43 (50.07378, 14.43410, heading 73): white front with solid balconies.
+
+## Size
+
+A front is prepared in at most 64 MB. Most of the fronts by Karlínské náměstí need 10 to 25 MB; the
+largest one near there, 45 m long and seven floors high, needs about 43 MB. A front that doesn't fit is built again with
+less on it (`Cut` in `geometry.rs`): first without stains and small fixtures, then with the older
+cells above the ground floor, and last with its upper floors only drawn. Mouldings further up
+lose the points that would move them by less than half a pixel for somebody on the pavement
+(`Faces::slack`).
+
+To see what fronts weigh at some place, by floor and by surface:
+
+```
+SOP_FRONTS=50.0924,14.4495,70 cargo test -p sop-world --release --lib -- size_tests::fronts --ignored --nocapture
+```
+
+Walls cut by a passage have no modelled front. They keep the wall picture, with a dim room or a
+blind behind the ground-floor glass.

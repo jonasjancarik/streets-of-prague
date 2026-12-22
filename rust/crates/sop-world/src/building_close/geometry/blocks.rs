@@ -619,7 +619,10 @@ fn dentils(out: &mut Faces, [a, b]: V, [low, high]: V, [back, front]: V, pitch: 
     for i in 0..n as usize {
         let x = a + (b - a) * (i as f64 + 0.5) / n;
         let half = (b - a) / n * 0.29;
+        let from = out.0.len();
         out.block([x - half, low, x + half, high], back, front, STUCCO);
+        // The ledge above sits on them.
+        out.0.remove(from + 3);
     }
 }
 /// Corner blocks, long and short in turn, up one edge of the front.
