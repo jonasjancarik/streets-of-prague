@@ -244,8 +244,12 @@ impl HatchPose {
                 && (self.roll[0] * self.roll[0] + self.roll[1] * self.roll[1] - 1.).abs() < 0.001,
             "invalid hatch wheel rotation"
         );
+        // The fourth holds what a car carries and how dirty it is (city_cars/kit.rs).
         ensure!(
-            self.shift[0] == 0. && self.shift[2] == 0. && self.shift[3] == 0.,
+            self.shift[0] == 0.
+                && self.shift[2] == 0.
+                && self.shift[3].fract() == 0.
+                && (0.0..(2u32 << crate::city_cars::kit::OLD) as f32).contains(&self.shift[3]),
             "unsupported hatch shift components"
         );
         ensure!(
@@ -956,3 +960,31 @@ impl Renderer {
 
 #[cfg(not(target_arch="wasm32"))]
 impl ReadyHatch{pub(crate) fn probe_registration_sampler(&self)->&wgpu::Sampler{&self._sampler}}
+
+#[cfg(test)]
+mod kit_tests {
+    use super::*;
+
+    #[test]
+    fn a_pose_carries_every_kit_and_nothing_else_in_its_shift() {
+        let mut pose = HatchPose {
+            model: [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]],
+            paint: [0.5, 0.5, 0.5, 0.],
+            doors: [0.; 4],
+            roll: [1., 0., 0., -123456.],
+            level: [0., 0., 0., 1.],
+            shift: [0.; 4],
+        };
+        pose.validate().unwrap();
+        for seed in 0..500 {
+            for class in sop_world::models::traffic::CLASSES {
+                pose.shift[3] = crate::city_cars::kit::choose(class, seed, [0.5, 0.5, 0.5, 1.]) as f32;
+                pose.validate().unwrap();
+            }
+        }
+        for wrong in [-1., 0.5, f32::NAN, (2u32 << crate::city_cars::kit::OLD) as f32] {
+            pose.shift[3] = wrong;
+            assert!(pose.validate().is_err(), "{wrong}");
+        }
+    }
+}
