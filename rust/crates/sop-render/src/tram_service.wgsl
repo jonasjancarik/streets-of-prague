@@ -21,7 +21,7 @@ fn transport_face(world:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
 }
 fn transport_glass(c:vec3<f32>)->bool{return dot(c,vec3(.3,.59,.11))<.04&&c.b>c.r*1.2;}
 
-@fragment fn fs_tram(i:TramOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{var n=normalize(tram_turn(i.forward,i.local_n));if !front{n=-n;}let v=normalize(camera.eye.xyz-i.world);var c=i.c;var alpha=1.;let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));let finish=select(0u,u32(round(i.uv.x)),i.surface<2u);let relief=tram_relief(finish,i.local,i.local_n);let bump=tram_bump(i.local,normalize(i.local_n),dpdx(i.local),dpdy(i.local),dpdx(relief),dpdy(relief));let frame_normal=transport_face(i.world,n);if finish>0u{return source_apply_fog(vec4(tram_finished(i,finish,normalize(tram_turn(i.forward,bump)),v,fine),1.),i.depth);}let worn=tram_wear(c,i.local,frame_normal,fine,select(.9,.6,i.surface==1u),select(.75,.55,i.surface==1u));if (i.surface==0u||i.surface==1u)&&!transport_glass(i.c){c=worn;}if i.surface==3u||i.surface==6u{let tex=tram_label(i.uv,i.caption,i.surface);return source_apply_fog(tex,i.depth);}if i.surface==4u{let tex=tram_label(i.uv,i.caption,i.surface);if tex.a<.33{discard;}c*=tex.rgb;}if i.surface==5u{c*=vec3(.7304607,.7083758,.6375969);}let illumination=vehicle_light(c,n,i.world,i.surface!=2u&&i.surface!=4u,i.surface<2u);var lit=illumination.diffuse;if i.surface==1u||i.surface==2u{let spec=select(vec3(.0295568,.0331048,.0295568),vec3(.462077,.5647115,.5840784),i.surface==2u);lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,spec,select(27.,110.,i.surface==2u),illumination.direct);}if i.surface==1u{lit+=i.c*(i.glow*lamp_frame.control.y+max(0.,i.glow-1.5)*.12);}if i.surface==0u&&dot(i.c,vec3(.3,.59,.11))<.03&&i.c.b>i.c.r{lit+=tram_mirror(n,v,.6,i.world)*mirror_fresnel(clamp(dot(n,v),0.,1.),.07);lit+=vec3(1.,.88,.7)*.5*lamp_frame.control.y;}if i.surface==2u{let graze=pow(clamp(1.-abs(dot(n,v)),0.,1.),2.);alpha=.23+.43*graze;lit+=car_street_soft(reflect(-v,n),1.,0.)*(.74+1.1*graze);}return source_apply_fog(vec4(lit,alpha),i.depth);}
+@fragment fn fs_tram(i:TramOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{var n=normalize(tram_turn(i.forward,i.local_n));if !front{n=-n;}let v=normalize(camera.eye.xyz-i.world);var c=i.c;var alpha=1.;let fine=1.-smoothstep(.04,.25,length(fwidth(i.local)));var finish=select(0u,u32(round(i.uv.x)),i.surface<2u);let own=finish>0u;if !own&&i.surface<2u&&!transport_glass(i.c){finish=tram_guess(i.c,i.local,i.local_n,i.glow);}let relief=tram_relief(finish,i.local,i.local_n);let bump=tram_bump(i.local,normalize(i.local_n),dpdx(i.local),dpdy(i.local),dpdx(relief),dpdy(relief));let frame_normal=transport_face(i.world,n);if finish>0u{return source_apply_fog(vec4(tram_finished(i,finish,own,normalize(tram_turn(i.forward,bump)),v,fine),1.),i.depth);}let worn=tram_wear(c,i.local,frame_normal,fine,select(.9,.6,i.surface==1u),select(.75,.55,i.surface==1u));if (i.surface==0u||i.surface==1u)&&!transport_glass(i.c){c=worn;}if i.surface==3u||i.surface==6u{let tex=tram_label(i.uv,i.caption,i.surface);return source_apply_fog(tex,i.depth);}if i.surface==4u{let tex=tram_label(i.uv,i.caption,i.surface);if tex.a<.33{discard;}c*=tex.rgb;}if i.surface==5u{c*=vec3(.7304607,.7083758,.6375969);}let illumination=vehicle_light(c,n,i.world,i.surface!=2u&&i.surface!=4u,i.surface<2u);var lit=illumination.diffuse;if i.surface==1u||i.surface==2u{let spec=select(vec3(.0295568,.0331048,.0295568),vec3(.462077,.5647115,.5840784),i.surface==2u);lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,spec,select(27.,110.,i.surface==2u),illumination.direct);}if i.surface==1u{lit+=i.c*(i.glow*lamp_frame.control.y+max(0.,i.glow-1.5)*.12);}if i.surface==0u&&dot(i.c,vec3(.3,.59,.11))<.03&&i.c.b>i.c.r{lit+=tram_mirror(n,v,.6,i.world)*mirror_fresnel(clamp(dot(n,v),0.,1.),.07);lit+=vec3(1.,.88,.7)*.5*lamp_frame.control.y;}if i.surface==2u{let graze=pow(clamp(1.-abs(dot(n,v)),0.,1.),2.);alpha=.23+.43*graze;lit+=car_street_soft(reflect(-v,n),1.,0.)*(.74+1.1*graze);}return source_apply_fog(vec4(lit,alpha),i.depth);}
 
 // A section turns about the vertical, then pitches; its forward axis gives the rest.
 fn tram_turn(x:vec3<f32>,n:vec3<f32>)->vec3<f32>{let z=normalize(vec3(-x.z,0.,x.x));return x*n.x+cross(z,x)*n.y+z*n.z;}
@@ -54,13 +54,23 @@ fn tram_bump(p:vec3<f32>,n:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hx:f32,hy:f32)->v
  let slope=(hx*a+hy*b)*sign(area)/max(abs(area),1e-12);
  let steep=length(slope);return normalize(n-slope*(min(steep,.35)/max(steep,1e-6))*mix(.25,1.,near));
 }
+// The older models name no substance: read it from the colour and the place.
+fn tram_guess(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,glow:f32)->u32{
+ let high=max(c.r,max(c.g,c.b));let chroma=(high-min(c.r,min(c.g,c.b)))/max(high,.001);
+ if glow>1.{return 10u;}if glow>0.{return 9u;}
+ if p.y<.62&&high<.2{return 5u;}
+ if chroma>.6&&c.g>c.b*4.&&p.y>3.1{return 7u;}
+ if n.y>.85&&p.y>2.9&&chroma<.2&&high<.5{return 2u;}
+ if high<.05{return select(6u,1u,p.y>1.&&p.y<3.1);}
+ return select(6u,1u,chroma>.3||high>.3);
+}
 struct TramSkin{c:vec3<f32>,f0:vec3<f32>,shine:f32,soft:f32,gloss:f32};
-fn tram_skin(kind:u32,c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,open:f32)->TramSkin{
+fn tram_skin(kind:u32,c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,open:f32,own:bool)->TramSkin{
  let q=tram_flat(p,n);let broad=tram_noise(q*1.3+4.1);let mid=tram_noise(q*5.1+9.7);let grain=mix(.5,tram_noise(q*47.),fine);
  var s=TramSkin(c0,vec3(.045),260.,1.6,1.);
  var soil=0.;var soil_colour=vec3(.150,.122,.088);
  // Where wheels and blocks throw rust: both bogies, strongest at the lip.
- let bogie=min(abs(p.x-3.4),abs(p.x+3.4));let thrown=exp(-bogie*bogie*.45)*(1.-smoothstep(.35,1.15,p.y+(broad-.5)*.5));
+ let bogie=min(abs(p.x-3.4),abs(p.x+3.4));let thrown=exp(-bogie*bogie*.45)*(1.-smoothstep(.35,1.15,p.y+(broad-.5)*.5))*select(0.,1.,own);
  let roof=smoothstep(.55,.9,n.y);
  switch kind{
   case 1u{
@@ -72,7 +82,7 @@ fn tram_skin(kind:u32,c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,open:f32)->T
    soil=(1.-smoothstep(.36,1.22,p.y-edge))*(.42+.38*mid)*(1.-roof);
    // Rain brings the roof's black down in runs from the gutter and under the sills.
    let run=tram_noise(vec2(q.x*17.,p.y*.55+q.x*.4));let thin=tram_noise(vec2(q.x*61.,p.y*.9));
-   let under=smoothstep(1.9,2.72,p.y)*(1.-smoothstep(2.72,2.75,p.y))*.75+smoothstep(1.02,1.60,p.y)*(1.-smoothstep(1.60,1.64,p.y))*.5;
+   let eave=select(3.02,2.72,own);let under=smoothstep(eave-.8,eave,p.y)*(1.-smoothstep(eave,eave+.03,p.y))*.75+smoothstep(1.02,1.60,p.y)*(1.-smoothstep(1.60,1.64,p.y))*select(0.,.5,own);
    let streak=under*smoothstep(.52,.88,run*.7+thin*.3)*(1.-roof);
    s.c=mix(s.c,s.c*vec3(.42,.40,.37),streak*.75);
    // Soot settled on the shoulders of the roof, washed clean in places.
@@ -87,7 +97,7 @@ fn tram_skin(kind:u32,c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,open:f32)->T
    let pool=mix(broad,mid,.35);let ring=1.-smoothstep(.0,.035,abs(pool-.56));
    s.c=mix(s.c,vec3(.23,.215,.19),.34*smoothstep(.5,.78,pool)+.16*ring);
    // Carbon and copper off the strips, blown back along the roof from the pantograph.
-   let back=p.x-3.15;let trail=select(exp(-back*back*2.2),exp(back*.52),back<0.)*exp(-p.z*p.z*4.5);
+   let back=p.x-3.15;let trail=select(exp(-back*back*2.2),exp(back*.52),back<0.)*exp(-p.z*p.z*4.5)*select(0.,1.,own);
    let blown=tram_noise(vec2(p.x*1.1,p.z*15.))*.6+tram_noise(vec2(p.x*3.7,p.z*41.))*.4;
    s.c=mix(s.c,vec3(.018,.0175,.0175),clamp(trail*(.35+.85*blown),0.,.85));s.gloss*=1.-.7*trail;
    // Boot-worn paint, down to grey primer in flecks.
@@ -117,9 +127,9 @@ fn tram_skin(kind:u32,c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,open:f32)->T
  soil=clamp(soil,0.,.9);s.c=mix(s.c,soil_colour*(.75+.5*grain),soil);s.gloss*=1.-.85*soil;s.shine=mix(s.shine,18.,soil);s.f0=mix(s.f0,vec3(.03),soil);
  return s;
 }
-fn tram_finished(i:TramOutput,kind:u32,n0:vec3<f32>,v:vec3<f32>,fine:f32)->vec3<f32>{
- let n=normalize(n0+v*max(0.,.02-dot(n0,v)));let open=clamp(i.uv.y,0.,1.);
- var s=tram_skin(kind,i.c,i.local,normalize(i.local_n),fine,open);
+fn tram_finished(i:TramOutput,kind:u32,own:bool,n0:vec3<f32>,v:vec3<f32>,fine:f32)->vec3<f32>{
+ let n=normalize(n0+v*max(0.,.02-dot(n0,v)));let open=select(1.,clamp(i.uv.y,0.,1.),own);
+ var s=tram_skin(kind,i.c,i.local,normalize(i.local_n),fine,open,own);
  if light.sun.w>.5{s=TramSkin(i.c,vec3(.04),60.,3.,.5);}
  let inside=kind==9u;
  if !inside{s.c=car_weather(s.c,n);}

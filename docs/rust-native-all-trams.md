@@ -125,3 +125,30 @@ The actual Source boarding rectangle, support, path and obstruction guards are
 unchanged. Door approaches begin after the required second-service encounter.
 
 The later immutable-7fe replay 1796218610262-26284 naturally boarded tram436/raw route12, bought the ticket, rode, recovered the paused device and alighted at halt15. It remained a failed observer receipt: the exact Source landing point and the Walker returned after the remaining ordinary batch differed by0.000143m. The observer now releases Shift and samples one real step within100m of the selected actual stop. It retains the exact landing tram/route/halt and the60m nearestWalkable proof, and bounds subsequent neutral movement using the measured world-step interval and actual endpoint velocities. It records that temporal witness; it does not clamp native movement or introduce a fixed spatial tolerance. Save/menu/fresh checks compare their own actual save instant. Fresh stock presence follows the genuine committed startup stock/omission outcome, rather than assuming every Source placement succeeds.
+
+## The T3R.P's own model
+
+The red and cream T3R.P no longer uses the TypeScript game's model. `assets/trams/t3.mjs`
+builds it (shape helpers in `t3_kit.mjs`) and writes `rust/assets/tram-t3-v1.bin.gz`;
+`sop-world/src/models/tram_service/t3.rs` puts it in the place of the old one when the shared
+bank is read. The bank file itself doesn't change, so older builds still take it. Both cars of
+a set share one copy of the vertices.
+
+- Near: 48,556 triangles a car, with glass 342 (before: 12,426 and 286). Far, which is also
+  what the overhead view shows: 1,984 (before: 2,674).
+- Taken over unchanged: doorways and their folding, the driver, boards, line labels, fleet
+  numbers, footprint and the points where it sits on the track. The numbers now stand on both
+  sides too. The pantograph moved from the middle to over the front bogie, where a T3 has it.
+- The vertex layout is the bank's. In `uv` each vertex carries its substance (`MAT` in the kit:
+  enamel, roof paint, rubber, steel, cast iron …) and how much sky it sees. `tram_skin` and
+  `tram_relief` in `tram_service.wgsl` give each substance its colour variation, relief, gloss
+  and dirt: road spray on the skirt, rust round the bogies, runs under the gutter, soot on the
+  roof's shoulders and carbon behind the pantograph. Substance 0 is every older model, drawn as before.
+
+After a change, run `node assets/trams/t3.mjs`; it also writes the new size and hash into
+`t3.rs`. `--preview DIR` writes GLB files for `scripts/render-model.mjs` instead. To see it with
+the game's shader without starting the game:
+
+```
+uv run --with wgpu --with numpy --with pillow python assets/trams/preview.py OUT.jpg front,side,roof,over [--old] [--night]
+```

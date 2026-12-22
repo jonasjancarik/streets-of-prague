@@ -374,7 +374,7 @@ function underneath(m) {
 // ---- Saloon and cab. ----
 function saloon(m, glass) {
   m.style('inside', FLOOR, .27);
-  const xs = [-6.55, -6, -3, 0, 3, 6, 6.5]; m.grid((i, j) => [xs[i], FLOOR_Y, (1 - j) * 1.62 - .81 - (j ? .25 : 0) * 1.0 + 0], 6, 1);
+  const xs = [-6.3, -6, -3, 0, 3, 6, 6.3]; m.grid((i, j) => [xs[i], FLOOR_Y, [.81, -1.19][j]], 6, 1);
   for (const [a, b] of [[-6.2, -5.9], [-4.6, -.65], [.65, 4.3], [5.6, 6.2]]) m.grid((i, j) => [[a, b][i], FLOOR_Y + .002, [1.20, .60][j]], 1, 1);
   const cap = (w, y, colour, glow, n) => { m.style('inside', colour, glow); m.grid((i, j) => [mix(-6.55, 6.55, i / 8), y + .05 * (1 - (j / n * 2 - 1) ** 2), mix(-w, w, j / n)], 8, n); };
   cap(1.10, 2.70, '#d6d1c0', .43, 6);
