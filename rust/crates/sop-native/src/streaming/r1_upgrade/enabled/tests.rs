@@ -625,6 +625,28 @@ fn retained_prague_pairs_publish_in_both_roles_without_a_draw_or_scene() -> Resu
 }
 
 #[test]
+fn measured_worker_retries_only_the_same_owner_under_the_normal_ceiling() {
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    let mut s = State::default();
+    let old = Ticket { tile: TileId(60, 62), generation: 1 };
+    let next = Ticket { generation: 2, ..old };
+    let full = WorkerBudget::Generated.bytes();
+    let paid = 187_112_409;
+    let required = 213 * 1024 * 1024;
+    assert!(!s.retry_worker(old, paid, paid));
+    assert!(!s.retry_worker(old, paid, full + 1));
+    assert!(s.worker_floors.is_empty());
+    assert!(s.retry_worker(old, paid, required));
+    assert!(s.failed.is_empty());
+    assert_eq!(s.worker_floors.as_slice(), &[(old, required)]);
+    assert!(!s.worker_floors.iter().any(|r| r.0 == next));
+    assert!(!s.retry_worker(old, paid, required + 1));
+    assert!(s.retry_worker(old, required, required + 1));
+    assert_eq!(s.worker_floors.as_slice(), &[(old, full)]);
+    assert!(!s.retry_worker(old, full, full + 1));
+}
+
+#[test]
 fn upgrade_failure_diagnostic_is_bounded_and_utf8_safe() {
     let mut s = State::default();
     s.fail(

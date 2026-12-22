@@ -1,7 +1,9 @@
 use super::super::*;
 mod physics;
 mod render_fallback;
+type WorkerFloors = arrayvec::ArrayVec<(Ticket, usize), CPU_WORLDS>;
 pub(crate) const UPGRADE_CPU_BYTES:usize=render_fallback::CPU_BYTES
+    +std::mem::size_of::<WorkerFloors>()
     +std::mem::size_of::<[Option<PublishedOpening>;8]>()+std::mem::size_of::<usize>();
 use physics::Cooked;
 use crate::native_physics_main::State as Physics;
@@ -170,6 +172,7 @@ pub(crate) struct State {
     retired: Vec<Ticket>,
     wait: Option<&'static str>,
     required_credit_wait: Option<Ticket>,
+    worker_floors: WorkerFloors,
 }
 // Capture retains collision IR for later use. Only scene tickets cook it
 // here. As at publication, recheck the live footprint after demand changes.
@@ -208,6 +211,32 @@ impl State {
             cache.resident(ticket.tile).is_some_and(|r|
                 r.ticket==ticket&&r.required()&&r.payload.is_some()))
     }
+    // The full worker still has its ordinary hard limit. Only a measured
+    // shortfall on an unaliased, metered Scene can request more headroom.
+    // If a later phase needs more space again, allow just the full recipe.
+    fn retry_worker(&mut self, old: Ticket, paid: usize, required: usize) -> bool {
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let full = WorkerBudget::Generated.bytes();
+        if required <= paid || required > full {
+            return false;
+        }
+        let floor = if let Some((_, floor)) = self.worker_floors.iter_mut().find(|r| r.0 == old) {
+            if paid < *floor {
+                return false;
+            }
+            *floor = full;
+            full
+        } else {
+            if self.worker_floors.try_push((old, required)).is_err() {
+                return false;
+            }
+            required
+        };
+        tracing::info!(target:"sop_native::r1", ?old, paid, floor, "metered Scene requires a larger worker");
+        self.wait = Some("measured_worker_retry");
+        true
+    }
+
     fn fail(&mut self, epoch: u64, old: Ticket, spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,mut error: String) -> Result<()> {
         // One refusal per current CPU owner. A visual failure must keep
         // the authoritative page alive even outside the old 3x3 core.
@@ -319,7 +348,7 @@ struct Work {
 type PreparedUpgrade = (PreparedTile, Option<Cooked>, Option<crate::native_water_jobs::Replacement>);
 pub(crate) struct Finished {
     key: Key,
-    result: Result<PreparedUpgrade, String>,
+    result: Result<PreparedUpgrade>,
     permit: Option<TemporaryCpu>,
     map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
@@ -327,7 +356,7 @@ impl Work {
     fn failed(self, error: String) -> Finished {
         Finished {
             key: self.key,
-            result: Err(error),
+            result: Err(anyhow::Error::msg(error)),
             permit: Some(self.permit),
             map_scope:self.map_scope,
         }
@@ -397,8 +426,7 @@ impl Work {
                 crate::native_water_jobs::Replacement::prepare(&tile, permit, &self.cancel)
             }).transpose()?;
             Ok((tile, cooked, water))
-        })()
-        .map_err(|e| format!("{e:#}"));
+        })();
         Finished {
             key: self.key,
             result,
@@ -541,6 +569,7 @@ impl Streaming {
             self.upgrades.opening_cursor=0;
             self.upgrades.required_credit_wait=None;
             self.upgrades.failed.clear();
+            self.upgrades.worker_floors.clear();
             self.upgrades.error = None;
         }
         // A joined cosmetic replacement may not retain the sole Source lane
@@ -1053,6 +1082,8 @@ impl Streaming {
         // A direct capture owns the same single cook lane until its actual
         // completion is published, including cancellation.
         if !self.physics_jobs.is_empty(){return Ok(());}
+        self.upgrades.worker_floors.retain(|(old, _)|
+            self.cache.resident(old.tile).is_some_and(|r| r.ticket == *old));
         self.upgrades
             .failed
             .retain(|(epoch, ticket, spacing,clutter)| *epoch == physics::epoch(physics,self.source_epoch)
@@ -1221,7 +1252,24 @@ impl Streaming {
         // Every replacement pays its later ACK record before reserving a new
         // worker. Otherwise a bounded fresh worker can consume that last byte.
         let mut retirement_cpu=self.cache.reserve_temporary_cpu(RETIRE_CPU);
-        if within_eligible {
+        let floor = if within_eligible && base_budget == WorkerBudget::Generated {
+            self.upgrades.worker_floors.iter().find(|r| r.0 == old).map_or(0, |r| r.1)
+        } else { 0 };
+        if floor > 0 {
+            // Pay at least the measured phase. A short idle permit is
+            // exclusively ours here, so it can be returned before reserving
+            // the new one. Do not spend retirement or resident credit.
+            if permit.as_ref().is_some_and(|p| p.bytes() < floor) {
+                drop(permit.take());
+            }
+            let bytes = permit.as_ref().map_or_else(
+                || self.cache.cpu_headroom().clamp(floor, base_budget.bytes()),
+                |p| p.bytes().min(base_budget.bytes()),
+            );
+            if bytes < base_budget.bytes() {
+                budget = WorkerBudget::generated_within(bytes)?;
+            }
+        } else if within_eligible {
             if let Some(actual)=permit.as_ref().and_then(|p|worker_pool::required_worker_budget(budget,p.bytes())){budget=actual;}
             else if permit.is_none()
                 &&let Some((fresh,actual))=worker_pool::reserve_available_worker(&self.cache,budget,&mut permit){
@@ -1235,7 +1283,7 @@ impl Streaming {
         if retirement_cpu.is_none()
             &&let Some(worker)=permit.as_mut()
             &&let Some(bytes)=worker.bytes().checked_sub(RETIRE_CPU)
-            &&(within_eligible||bytes>=base_budget.bytes())
+            &&bytes>=floor&&(within_eligible||bytes>=base_budget.bytes())
             &&let Some(actual)=worker_pool::required_worker_budget(base_budget,bytes){
             // This record escapes until the real Queue ACK. Transfer its
             // invoice from the same exclusive paid worker. Refined/cached/
@@ -1421,7 +1469,7 @@ impl Streaming {
                         Ok(done) => done,
                         Err(e) => Finished {
                             key,
-                            result: Err(format!("R1 upgrade worker: {e}")),
+                            result: Err(anyhow::anyhow!("R1 upgrade worker: {e}")),
                             permit: None,
                             map_scope,
                         },
@@ -1492,10 +1540,19 @@ impl Streaming {
             }
             Err(error) => {
                 self.cache.cancel_replacement(&done.key.replacement);
-                if let Some(mut pending)=self.upgrades.pending.take(){self.cancel_upgrade_scene(physics,&mut pending)?;}
-                self.upgrades
-                    .fail(done.key.epoch, done.key.replacement.old(),done.key.spacing,done.key.roof_clutter,error)?;
-                self.upgrades.pending = None;
+                let old = done.key.replacement.old();
+                if let Some(mut pending) = self.upgrades.pending.take() {
+                    self.cancel_upgrade_scene(physics, &mut pending)?;
+                    if done.key.scene && done.key.capture && done.key.neighbors.is_empty()
+                        && let sop_world::tile_job::physics_budget::WorkerBudget::GeneratedWithin { bytes } = pending.budget
+                        && let Some(short) = error.downcast_ref::<sop_world::tile_job::WorkerShortfall>()
+                        && self.upgrades.retry_worker(old, bytes, short.required)
+                    {
+                        return Ok(());
+                    }
+                }
+                self.upgrades.fail(done.key.epoch, old, done.key.spacing,
+                    done.key.roof_clutter, format!("{error:#}"))?;
             }
         }
         Ok(())

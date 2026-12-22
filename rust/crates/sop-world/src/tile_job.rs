@@ -10,6 +10,28 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 pub mod physics_budget;
+
+/// A measured preparation phase can outgrow a deliberately reduced native
+/// worker. Preserve its exact lower bound across the loader, independently
+/// of errors in the map data or in the cooked result.
+#[derive(Debug)]
+pub struct WorkerShortfall {
+    pub required: usize,
+    phase: &'static str,
+}
+
+impl std::fmt::Display for WorkerShortfall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} phase exceeds admitted worker ({} bytes required)", self.phase, self.required)
+    }
+}
+impl std::error::Error for WorkerShortfall {}
+
+fn check_worker_phase(phase: &'static str, required: usize, available: usize) -> Result<()> {
+    ensure!(required <= available, WorkerShortfall { phase, required });
+    Ok(())
+}
+
 mod r1_facades;
 mod courtyard;
 
@@ -1452,10 +1474,9 @@ impl TileBytes {
             crate::native_bins::MAX_PREP
         };
         let bin_catalogue = catalogue.clone();
-        ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,
+        check_worker_phase("bin", physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,
             capture.as_ref().ok().and_then(Option::as_ref).map_or(0, |c| c.observed_stats().retained_bytes),
-            bin_scratch])?<=worker_bytes,
-            "bin phase exceeds admitted worker");
+            bin_scratch])?, worker_bytes)?;
         let (bins,benches) = match catalogue {
             Some(c) => crate::native_bins::prepare(
                 Arc::clone(&world),
@@ -1485,9 +1506,8 @@ impl TileBytes {
         if let Ok(Some(c)) = &mut capture {
             match &bins {
                 Ok(Some(receipt)) => {
-                    ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES, cpu_budget_bytes,
-                        c.construction_limit_bytes()])? <= worker_bytes,
-                        "fixed furniture collision phase exceeds admitted worker");
+                    check_worker_phase("fixed furniture collision", physics_budget::phase_sum([physics_budget::INPUT_BYTES, cpu_budget_bytes,
+                        c.construction_limit_bytes()])?, worker_bytes)?;
                     if let Err(error) = c.fixed_furniture(receipt) {
                         capture = Err(format!("fixed furniture collision: {error}"));
                     }
