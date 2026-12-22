@@ -26,16 +26,18 @@ pub(super) const SOLIDS: usize = 64;
 pub(crate) const FRONTS: usize = 96;
 pub(super) const MAX_BYTES: usize =
     LIMIT * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * size_of::<Frontage>();
+/// Fast food and bistros: fewer tables, no beer and no board.
+const SNACKS: u8 = 8;
 /// Coffee and cakes: café, ice cream, confectioner's.
 fn coffee(word: u8) -> bool {
     matches!(word, 4 | 9 | 22)
 }
-/// Restaurant, bar, beer hall and bistro.
+/// Restaurant, bar and beer hall.
 fn beer(word: u8) -> bool {
-    matches!(word, 5..=8)
+    matches!(word, 5..=7)
 }
 pub(crate) fn serves(f: &Frontage) -> bool {
-    coffee(f.word) || beer(f.word)
+    coffee(f.word) || beer(f.word) || f.word == SNACKS
 }
 /// The Old Town Square, from which the districts are measured.
 const CENTRE: [f64; 2] = [-3220., 3080.];
@@ -453,11 +455,11 @@ impl Placer<'_> {
             }
             free += 0.125;
         };
-        let cafe = coffee(f.word);
+        let cafe = !beer(f.word);
         let mut random = Random::new(seed(x, y) ^ 0x7ab1e);
         let mut next = || random.next_unit();
         // Half of the shopfronts have a board of their own beside the door already.
-        let (tables, board, mut row) = (next() < 0.62, next() < 0.4, 1 + (next() * 3.2) as usize);
+        let (tables, board, mut row) = (next() < if f.word == SNACKS { 0.3 } else { 0.62 }, next() < 0.4 && f.word != SNACKS, 1 + (next() * 3.2) as usize);
         // Chairs reach 0.45 m to each side of the row and need the same from the kerb.
         let out = kerb.map_or(2.9, |k| k - 0.8);
         let across = u.atan2(-v) + if next() < 0.5 { TAU / 2. } else { 0. };
