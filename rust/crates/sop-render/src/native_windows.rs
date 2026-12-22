@@ -34,12 +34,21 @@ pub const FRAME_UPLOAD_BYTES: u64 = 48;
 pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32;
 pub const ROOF_CPU_ALLOWANCE_BYTES:usize=256*1024+std::mem::size_of::<crate::antialiasing::Pipeline>()+std::mem::size_of::<wgpu::BindGroup>()+std::mem::size_of::<wgpu::Buffer>()+16;
 pub(crate) const ROOF_TILES: &str = include_str!("../../../shaders/roof_tiles.wgsl");
+/// What roof coverings are made of: the façades' scanned materials, and how zinc, copper,
+/// slate and clay use them.
+const ROOF_SKIN: &str = concat!(
+    "@group(1) @binding(14) var wall_scans:texture_2d_array<f32>;\n",
+    "@group(1) @binding(15) var wall_scan_sampler:sampler;\n",
+    include_str!("../../../shaders/wall_materials.wgsl"),
+    "\n",
+    include_str!("../../../shaders/roof_skin.wgsl"),
+);
 pub fn roof_shader() -> Result<String> {
     let source = sun_shader();
     let tail = include_str!("../../../shaders/native_roof_clutter.wgsl");
-    ensure!(3 * (source.len() + ROOF_TILES.len() + tail.len() + 2) <= 256 * 1024,
+    ensure!(3 * (source.len() + ROOF_TILES.len() + ROOF_SKIN.len() + tail.len() + 3) <= 256 * 1024,
         "roof clutter material assembly allowance");
-    Ok(format!("{source}\n{ROOF_TILES}\n{tail}"))
+    Ok(format!("{source}\n{ROOF_TILES}\n{ROOF_SKIN}\n{tail}"))
 }
 #[derive(Clone, Copy, Debug)]
 pub struct NativeWindowFrame {
@@ -292,11 +301,15 @@ impl ReadyNativeWindow {
         });
         let roof_weather=device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Source roof snow16"),contents:bytemuck::cast_slice(&initial.roof_weather),usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST});
         let mut roof_entries=entries();roof_entries.push(wgpu::BindGroupLayoutEntry{binding:11,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(16)},count:None});
+        // The scans, without the façade blocks' relief table at 16.
+        let mut roof_entries=crate::native_stone::tags::layout(roof_entries);roof_entries.retain(|e|e.binding<16);
+        let roof_scan_sampler=crate::native_stone::tags::sampler(device,filtering);
         let roof_material_layout=device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Source roof existing materials plus snow"),entries:&roof_entries});
         let roof_material = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("source window prepared textures"),
             layout: &roof_material_layout,
             entries: &[
+                stone.tags.image(),crate::native_stone::tags::binding(&roof_scan_sampler),
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: frame.as_entire_binding(),

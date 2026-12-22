@@ -227,9 +227,25 @@ fn room_at(at:vec2<f32>,size:vec2<f32>,along:vec3<f32>,ray:vec3<f32>,n:vec3<f32>
  let surface=select(select(flat,side,tx<=travel+.001),back,tz<=travel+.001);let lit=surface*mix(1.1,.6,deep);
  let blind=step(p,.28)*step(mix(.45,.75,fract(p*17.3)),at.y);return mix(lit,vec3(.85,.8,.7),blind);
 }
+// How much of a wall picture's pixel is glass: dark beside the wall, blue upstairs.
+fn glass_part(c:vec3<f32>,wall:vec3<f32>,ground:bool)->f32{
+ let dark=1.-smoothstep(.13,.22,luma(c)/max(luma(wall),.02));return select(dark*smoothstep(1.03,1.12,c.b/max(c.r,.01)),dark,ground);
+}
+// The same household behind an upstairs window as the close facade gives it. Shops
+// below keep their own glass, and only the close facade knows which windows stand open.
+fn window_behind(input:Output,f:vec4<f32>,b:f32,wall:vec3<f32>,pixel:f32)->vec3<f32>{
+ let st=storey(f);let n=normalize(input.geometry_normal);
+ if(b<.5||f.y<st.x||n.y>.15||f.z<=.1){return wall;}
+ let glass=glass_part(wall,input.color.rgb,false);if(glass<=0.){return wall;}
+ let q=vec2(f.x/f.z*b,(f.y-st.x)/st.y);let cell=max(floor(q),vec2(0.));let size=vec2(1.15,2.05);
+ let at=clamp((fract(q)-.5)*vec2(f.z/b,st.y)/size+.5,vec2(0.),vec2(1.));let sight=normalize(input.world-camera.eye.xyz);
+ let way=vec3(dot(sight,vec3(n.z,0.,-n.x)),sight.y,max(-dot(sight,n),.02));
+ let house=household_of(u32(fract(f.w)*32768.),u32(cell.x),u32(cell.y)+1u);
+ return mix(wall,household_far(house,at,size,way,pixel).color,glass);
+}
 fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx:vec3<f32>,dwy:vec3<f32>,dfx:f32,dfy:f32)->vec3<f32>{
  var g=vec3(0.);let windows=light.control.w;let st=storey(f);let cell=vec2(floor(f.x/f.z*b),floor((f.y-st.x)/st.y));
- let dark=1.-smoothstep(.13,.22,luma(diffuse)/max(luma(input.color.rgb),.02));let glass=select(dark*smoothstep(1.03,1.12,diffuse.b/max(diffuse.r,.01)),dark,f.y<st.x);
+ let glass=glass_part(diffuse,input.color.rgb,f.y<st.x);
  if(windows>.005&&bn.y<.15&&f.z>.1&&b>.5){
   let wall0=vec3(bn.z,0.,-bn.x);let turned=dot(wall0,dwx)*dfx+dot(wall0,dwy)*dfy;let along=wall0*select(1.,-1.,turned<0.);let eye=normalize(input.world-camera.eye.xyz);
   let lit=step(hash_of(cell.x+seed_of(f)*97.,cell.y),windows*select(1.,1.6,f.y<st.x));
@@ -239,6 +255,9 @@ fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx
   g=lamp*lit*glass*.55*seen;
  }
  if(bn.y<.15&&f.z>.1&&b>.5){
-  g=g+pane_mirror(input.world,f.y,bn,vec2(cell.x+seed_of(f)*53.,cell.y),fract(f.x/f.z*b),length(dwx)+length(dwy))*glass*mix(.45,1.,input.sky);
+  // The glass is flat, without the plaster's grain that bn carries.
+  let pane=normalize(input.geometry_normal);let side=vec3(pane.z,0.,-pane.x);
+  let run=f.x*select(1.,-1.,dot(side,dwx)*dfx+dot(side,dwy)*dfy<0.)+seed_of(f)*1500.;
+  g=g+pane_mirror(input.world,f.y,pane,vec2(cell.x+seed_of(f)*53.,cell.y),fract(f.x/f.z*b),run,length(dwx)+length(dwy))*glass*mix(.45,1.,input.sky);
  }return g;
 }

@@ -12,5 +12,6 @@
   "haje": { "at": [50.0312, 14.5262, 90], "note": "Háje, panel housing estate" },
   "dejvice": { "at": [50.1003, 14.3957, 250], "note": "Dejvice, interwar blocks" },
   "milady": { "at": [50.09997, 14.42585, 50], "note": "Milady Horákové, a row of eleven mapped shops" },
-  "celetna": { "at": [50.08716, 14.42461, 45], "note": "Celetná, old town shops deep in stone" }
+  "celetna": { "at": [50.08716, 14.42461, 45], "note": "Celetná, old town shops deep in stone" },
+  "corner": { "at": [50.07618, 14.43472, 337], "note": "Vinohrady, a tenement with a rounded corner" }
 }

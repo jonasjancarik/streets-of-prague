@@ -27,16 +27,17 @@ pub const OTHERS: usize = 4;
 /// Source main.ts BLUR_NEAR (m) and the "under way" speed² (m²/s²).
 pub const BLUR_NEAR: f64 = 60.;
 pub const UNDER_WAY_SQ: f64 = 1.;
-/// Ambient shading strength exponent per level (Custom only, Source AO_POWER).
+/// Ambient shading strength exponent per level (Source AO_POWER).
 pub const AO_POWER: [f64; 4] = [0., 0.8, 2., 3.5];
 /// Source webgpu/post.ts GTAONode settings: half resolution, radius 1.5 m,
-/// scale (exponent) 1.6, thickness 1.5 m, 12 samples (3 directions x 4 steps).
+/// scale (exponent) 1.6, thickness 1.5 m. Eight samples (2 directions x 4 steps)
+/// instead of its 12: they turn in a 4x4 pattern that the filter cancels exactly.
 pub const AO_RESOLUTION_SCALE: f64 = 0.5;
 pub const AO_RADIUS: f64 = 1.5;
 pub const AO_EXPONENT: f64 = 1.6;
 pub const AO_THICKNESS: f64 = 1.5;
-pub const AO_SAMPLES: usize = 12;
-pub const AO_DIRECTIONS: usize = if AO_SAMPLES < 30 { 3 } else { 5 };
+pub const AO_SAMPLES: usize = 8;
+pub const AO_DIRECTIONS: usize = 2;
 pub const AO_STEPS: usize = AO_SAMPLES.div_ceil(AO_DIRECTIONS);
 /// Three DenoiseNode defaults: lumaPhi, depthPhi, normalPhi, radius; its
 /// sample kernel (16 samples on 2 rings, radius exponent 1) and noise size.
@@ -746,7 +747,7 @@ pub fn module_source(module: Module, samples: u32, grade: &str) -> Result<String
         // without unreachable depth reads (not supported by the GLES writer).
         let start=out.find("fn post_depth(").context("Source post depth section")?;
         let end=out[start..].find("// Three BloomNode luminosityHighPass").context("Source post high pass section")?+start;
-        out.replace_range(start..end,"fn post_colour(at: vec2<f32>, coord: vec2<f32>) -> vec4<f32> {\n    return textureSampleLevel(scene, linear_clamp, at, 0.);\n}\n\n");
+        out.replace_range(start..end,"fn post_colour(at: vec2<f32>, coord: vec2<f32>) -> vec4<f32> {\n    return textureSampleLevel(scene, linear_clamp, at, 0.);\n}\nfn post_picture(at: vec2<f32>, coord: vec2<f32>) -> vec4<f32> {\n    return post_colour(at, coord);\n}\n\n");
         let declaration="@group(0) @binding(1) var scene_depth: POST_DEPTH_TYPE;\n";
         ensure!(out.matches(declaration).count()==1,"Source glow depth declaration");
         out=out.replace(declaration,"");
