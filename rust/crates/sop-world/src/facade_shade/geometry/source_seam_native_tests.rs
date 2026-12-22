@@ -386,3 +386,80 @@ fn receipt_rail_bank(nerudova: bool) {
         "missing original lineage must refuse"
     );
 }
+
+/// Every street rail square of a real map, prepared as the game does it. Prints one line
+/// for each square and fails at the end. `SOP_RAIL_SQUARES` lists some as `30,66 33,55`.
+#[test]
+#[ignore = "needs a complete Prague map in SOP_ACTUAL_PRAHA"]
+fn every_square_keeps_its_street_rails() {
+    let files = Disk(PathBuf::from(std::env::var_os("SOP_ACTUAL_PRAHA").expect("actual Prague data")));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let bins = Arc::new(crate::native_bins::Catalogue::decode(
+        index.clone(),
+        &ready(files.read("street-furniture.json")).unwrap(),
+        &ready(files.read("lamps.bin.gz")).unwrap(),
+    ).unwrap());
+    let squares = std::env::var("SOP_RAIL_SQUARES").expect("squares to check");
+    let squares = squares.split_whitespace().map(|s| {
+        let (i, j) = s.split_once(',').expect("i,j");
+        TileId(i.parse().unwrap(), j.parse().unwrap())
+    }).collect::<Vec<_>>();
+    let build = |id: TileId| {
+        let mut input = ready(TileBytes::fetch(&files, &index, id)).unwrap()
+            .with_source_ground()
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_static_tram_request(crate::static_tram::Request::Requested)
+            .with_roof_clutter(true)
+            .with_standing_request(crate::standing_trees::Request::Requested)
+            .with_land_use_request(crate::land_use::Request::Requested)
+            .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+            .with_ground_relief_request(crate::ground_relief::Request::Requested);
+        ready(input.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+        ready(input.fetch_ground_relief(&files, &index));
+        ready(input.fetch_traffic_signs(&files, &index, &sources, Default::default(), &|| false)).unwrap();
+        input.with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::for_facade_cache(false))
+            .build_with_sources_and_coverage_and_bins(index.clone(), Some(sources.clone()), &[], Some(bins.clone()), || false)
+            .unwrap()
+    };
+    let check = |home: TileId| -> std::result::Result<String, String> {
+        let ticket = |tile| Ticket { tile, generation: 1 };
+        let first = build(home);
+        let Ok(Some(bank)) = first.static_tram.as_ref().map(|b| b.as_deref()) else {
+            return first.static_tram.as_ref().map(|_| "no trams".to_owned()).map_err(|e| format!("bank: {e}"));
+        };
+        let kind = crate::static_tram::Kind::Rail;
+        let faces = bank.parts.iter().filter(|p| p.level == 0 && p.kind == kind).map(|p| p.indices.len() / 3).sum::<usize>();
+        if faces == 0 { return Ok("no street rails".to_owned()); }
+        let source = Source::from_tram(ticket(home), &first, kind, Limits::default(), &|| false)
+            .map_err(|e| format!("{faces} faces: {e:?}"))?;
+        let mut tiles = vec![(home, first)];
+        for &id in source.needed_tiles() {
+            if id != home { tiles.push((id, build(id))); }
+        }
+        let owners = source.needed_tiles().iter().map(|id| {
+            let (_, tile) = tiles.iter().find(|(t, _)| t == id).unwrap();
+            Ground::from_tile_with_source_proof(ticket(*id), tile).map_err(|e| format!("ground {id:?}: {e:?}"))
+        }).collect::<std::result::Result<Vec<_>, _>>()?;
+        let limit = crate::facade_shade::PROJECTION_BYTES - 2 * std::mem::size_of::<usize>();
+        let rails = crate::facade_shade::prepare_tram_sliced(&source, &owners, limit, &|| false, &|_| {})
+            .map_err(|e| format!("{faces} faces: {e:?}"))?;
+        Ok(format!("{faces} faces, {} pieces, {} bytes, work {}", rails.pieces().len(), rails.retained_bytes(), rails.metrics().work))
+    };
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::atomic::AtomicUsize::new(0);
+    let lanes = std::env::var("SOP_RAIL_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+    std::thread::scope(|scope| for _ in 0..lanes {
+        scope.spawn(|| while let Some(&home) = squares.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let (word, text) = match check(home) {
+                Ok(text) => ("ok", text),
+                Err(text) => {
+                    failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    ("FAIL", text)
+                }
+            };
+            println!("RAILS {},{} {word} {text}", home.0, home.1);
+        });
+    });
+    assert_eq!(failed.into_inner(), 0, "squares without their street rails");
+}

@@ -388,6 +388,22 @@ impl Cell {
         }
         Ok(())
     }
+    /// Repeated cuts through one spot leave many copies of a corner, picometres apart.
+    /// Drops the corners whose own triangle is below the area the proof counts at all.
+    fn drop_repeated_corners(&mut self) {
+        while self.len > 3 {
+            let ear = |i: usize| {
+                let [a, b, c] = [i + self.len - 1, i, i + 1].map(|k| self.points[k % self.len]);
+                (cross([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]) * 0.5).abs()
+            };
+            let least = (0..self.len).min_by(|&a, &b| ear(a).total_cmp(&ear(b))).unwrap();
+            if !(ear(least) <= AREA_EPS) {
+                return;
+            }
+            self.points.copy_within(least + 1..self.len, least);
+            self.len -= 1;
+        }
+    }
     fn area(&self) -> f64 {
         if self.len < 3 {
             return 0.;
@@ -533,6 +549,12 @@ fn split(
         if c.len > 1 && c.points[0] == c.points[c.len - 1] {
             c.len -= 1
         }
+        // Copies of one corner lie on no line in particular, so the next cut would
+        // cross between them again and again.
+        if c.len > MAX_POINTS - 4 {
+            meter.tick((c.len * c.len) as u64)?;
+            c.drop_repeated_corners();
+        }
     }
     Ok((yes, no))
 }
@@ -548,17 +570,35 @@ fn push_fragment(out: &mut Vec<Cell>, c: Cell, meter: &mut Meter<'_>) -> Result<
     if c.area().abs() <= AREA_EPS {
         return Ok(());
     }
-    let mid = c.len / 2;
-    let mut left = c;
-    left.len = mid + 1;
-    let mut right = Cell::empty(c.winner);
-    right.points[0] = c.points[0];
-    right.len = 1 + c.len - mid;
-    right.points[1..right.len].copy_from_slice(&c.points[mid..c.len]);
-    // Never discard a small fan that was part of an admitted polygon.
-    if left.area().abs() <= AREA_EPS || right.area().abs() <= AREA_EPS {
-        return push(out, c);
+    let halves = |c: &Cell, mid: usize| {
+        let mut left = *c;
+        left.len = mid + 1;
+        let mut right = Cell::empty(c.winner);
+        right.points[0] = c.points[0];
+        right.len = 1 + c.len - mid;
+        right.points[1..right.len].copy_from_slice(&c.points[mid..c.len]);
+        // Never discard a small fan that was part of an admitted polygon.
+        (left.area().abs() > AREA_EPS && right.area().abs() > AREA_EPS).then_some((left, right))
+    };
+    let mut found = halves(&c, c.len / 2);
+    if found.is_none() {
+        // Corners crowded at one end leave a half without area. Drop the copies, or
+        // take another diagonal from the same corner, the nearest to the middle first.
+        let mut c = c;
+        meter.tick((c.len * c.len) as u64)?;
+        c.drop_repeated_corners();
+        if c.len <= MAX_POINTS - 4 {
+            return push(out, c);
+        }
+        let mid = c.len / 2;
+        for at in (0..mid).flat_map(|step| [mid - step, mid + step]) {
+            if found.is_none() && (2..=c.len - 2).contains(&at) {
+                meter.tick(4 * c.len as u64)?;
+                found = halves(&c, at);
+            }
+        }
     }
+    let Some((left, right)) = found else { return push(out, c) };
     if out.len() > MAX_CELLS - 2 {
         return Err(capacity_limit("overlay cells"));
     }
@@ -2457,6 +2497,29 @@ mod tests {
         out.resize(MAX_CELLS - 1, Cell::empty(None));
         assert!(push_fragment(&mut out, c, &mut meter).is_err());
         assert_eq!(out.len(), MAX_CELLS - 1);
+    }
+    #[test]
+    fn crowded_corners_leave_room_for_more_cuts() {
+        let fragment = |points: &[[f64; 2]]| {
+            let mut meter = Meter { limits: Limits::default(), work: 0, bytes: 0, cancelled: &|| false };
+            let mut c = Cell::empty(Some(7));
+            for p in points { c.push([p[0], p[1], 0.5]).unwrap(); }
+            let mut out = Vec::with_capacity(MAX_CELLS);
+            push_fragment(&mut out, c, &mut meter).unwrap();
+            let area = out.iter().map(|c| c.area().abs()).sum::<f64>();
+            assert!((area - c.area().abs()).abs() < 1e-12, "{area} {}", c.area());
+            assert!(out.iter().all(|v| v.winner == c.winner && v.len <= MAX_POINTS - 4));
+            out.len()
+        };
+        // Square 55_53, beside the tracks: one corner of a triangle fourteen times.
+        let mut copies = vec![[0.0697, 0.0495], [0.0783, 0.0532]];
+        copies.extend((0..14).map(|i| [i as f64 * 7e-13, i as f64 * 5e-13]));
+        assert_eq!(fragment(&copies), 1);
+        // The same copies as part of a larger outline.
+        let mut crowded = vec![[0., 0.]];
+        crowded.extend((0..12).map(|i| [1. + i as f64 * 1e-15, i as f64 * 1e-15]));
+        crowded.extend([[1., 1.], [0.5, 1.5], [0., 1.]]);
+        assert!(fragment(&crowded) >= 1);
     }
     fn compact_fixture(vertices: Vec<Vertex>, indices: Vec<u32>) -> Prepared {
         Prepared {

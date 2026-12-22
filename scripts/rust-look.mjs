@@ -161,6 +161,27 @@ async function look(place, hour, slot, set, again = false) {
     }
     return `${c.visible_walls} of ${wanted(c)} after ${Math.round((Date.now() - start) / 1000)} s`;
   };
+  // The steps above run faster than the clock, and the map loads by the clock. Go on once
+  // the ground and the street rails are there, or nothing has moved for 30 s, or after three minutes.
+  const arrived = async () => {
+    let last = '', since = Date.now(), calm = 0;
+    const start = since;
+    for (;;) {
+      const t = s.streaming, rails = s.static_tram?.projection?.rails?.tiles ?? [], now = Date.now();
+      const left = rails.filter((r) => !r.ready && !r.error).length;
+      // Tiles kept for collisions alone never become fine, so wait for the work and not the count.
+      calm = t?.pending_jobs || left ? 0 : calm + 1;
+      if (!t || calm > 3) return;
+      const seen = JSON.stringify([t.fine_ready, t.coarse_ready, left, s.passages?.neighbor_upgrade?.pending?.next]);
+      if (seen !== last) { last = seen; since = now; }
+      if (now - since > 30_000 || now - start > 180_000) {
+        console.error(`${label}: went on with ${t.fine_ready} of ${t.wanted} tiles and ${left} without rails after ${Math.round((now - start) / 1000)} s`);
+        return;
+      }
+      s = await step(6);
+      await delay(250);
+    }
+  };
   const shown = [];
   try {
     while (!confirmsPort(log, port)) { running(); await delay(60); }
@@ -176,6 +197,7 @@ async function look(place, hour, slot, set, again = false) {
       await delay(150);
     }
     s = await step(Number(o.settle));
+    await arrived();
     // From above last: the river arrives after the ground, and until then its bed is drawn.
     for (const view of o.views.split(',').sort((a, b) => (a === 'overhead') - (b === 'overhead'))) {
       await call({ op: 'view', view });

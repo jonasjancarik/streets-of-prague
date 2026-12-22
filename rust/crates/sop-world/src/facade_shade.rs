@@ -30,7 +30,8 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            source_triangles: 8192,
+            // The densest tram square has 11,815 rail faces.
+            source_triangles: 16384,
             local_candidates: 32,
             output_vertices: 131072,
             bytes: PROJECTION_BYTES,
