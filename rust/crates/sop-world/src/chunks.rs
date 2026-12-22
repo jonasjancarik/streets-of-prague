@@ -25,6 +25,7 @@ impl Chunk {
     }
     /// Conservative homogeneous clip-plane test using the actual camera matrix.
     /// Uncertain/nonfinite bounds stay visible.
+    #[inline]
     pub fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
         bounds_visible(self.bounds, glam::Mat4::from_cols_array_2d(&matrix))
     }
@@ -45,7 +46,8 @@ pub fn bounds_visible(bounds: [[f32; 3]; 2], matrix: glam::Mat4) -> bool {
     for z in [lo[2],hi[2]] {
         let project=|i:usize|base[i]+Vec4::splat(z*matrix.z_axis[i])+Vec4::splat(matrix.w_axis[i]);
         let (x,y,z,w)=(project(0),project(1),project(2),project(3));
-        if !(x.is_finite()&&y.is_finite()&&z.is_finite()&&w.is_finite()){return true;}
+        let finite = x.is_finite_mask() & y.is_finite_mask() & z.is_finite_mask() & w.is_finite_mask();
+        if !finite.all() { return true; }
         let tolerance=(Vec4::ONE+w.abs())*(-0.0001);
         let mut planes=0;
         for (i,d) in [x+w,w-x,y+w,w-y,z,w-z].into_iter().enumerate(){
