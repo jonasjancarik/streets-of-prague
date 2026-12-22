@@ -26,6 +26,7 @@ the type of hood follows that drawing, which keeps the change at 42 m quiet.
 | Nerudova 7 | Baroque style with the Baroque look |
 | Nerudova 9 | Baroque style with the burgher look |
 | Balbínova 16 | functionalist style with the functionalist and interwar-flats looks; tiled for compositions 0, 3 and 6, plain render for the rest |
+| U Krčské vodárny 40 | functionalist style with the postwar look; smooth for compositions 0 and 4, scraped render for the rest |
 
 What differs from window to window is drawn from the wall's seed: about one in eleven has a
 plain replacement frame, one in twenty stands open, and each has its own curtains,
@@ -168,6 +169,16 @@ The blocks have no middle distance level. They are used up to 42 m on every sett
   their ends; flat slab for a cornice.
 - Simplified: the strips between windows of the original are as wide as the wall
   drawing leaves them; the tile colour is the house's own.
+
+### U Krčské vodárny 40, Krč
+
+- 50.04166, 14.44997, heading 320. Street View of September 2025.
+- Flats of the 1950s.
+- Taken: plain render front; flush light windows, many replaced; folded sheet sills; round
+  vents beside the windows; dark red plinth; low eave.
+- Changed: the original has been smoothed over; the scraped render, the trowelled border
+  round the windows and the brown and grey plinths are the usual finish of such estates,
+  not measured there. Its small square windows are left out, as the wall drawing has none.
 
 ## Looked at, not yet modelled
 

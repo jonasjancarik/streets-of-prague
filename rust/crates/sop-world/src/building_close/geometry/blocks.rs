@@ -16,6 +16,7 @@ mod borivojova;
 mod door;
 mod fixtures;
 pub mod ground;
+mod krcska;
 mod moravska;
 mod nerudova;
 mod nerudova_stone;
@@ -62,6 +63,8 @@ pub enum Set {
     Nerudova9,
     /// With its tiles, or in plain render as its neighbours have it.
     Balbinova16(Finish),
+    /// In scraped render, or smoothed over since.
+    Krcska40(Finish),
 }
 fn composition(facade: f64) -> usize {
     ((facade * 32768.).fract() * 8.).floor() as usize
@@ -106,6 +109,11 @@ pub fn set_for(facade: f64) -> Option<Set> {
             Finish::Tiled
         } else {
             Finish::Smooth
+        })),
+        (2, 12) => Some(Set::Krcska40(if composition(facade) % 4 == 0 {
+            Finish::Smooth
+        } else {
+            Finish::Rough
         })),
         _ => None,
     }
@@ -289,6 +297,7 @@ fn faces(set: Set, c: &Cell) -> Faces {
         Set::Nerudova7 => nerudova::cell(c, &mut out),
         Set::Nerudova9 => nerudova_stone::cell(c, &mut out),
         Set::Balbinova16(finish) => balbinova::cell(c, finish, &mut out),
+        Set::Krcska40(finish) => krcska::cell(c, finish, &mut out),
     }
     out
 }
@@ -300,7 +309,8 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
     let sash = match set {
         Set::Borivojova78 if pick(seed, 1., 60.) < 0.5 => Sash::Casement,
         Set::Borivojova78 => Sash::Divided,
-        Set::Moravska43 | Set::Veletrzni41 | Set::Nerudova7 => Sash::Casement,
+        Set::Krcska40(_) if pick(seed, (j + row * 41) as f64, 61.) < 0.6 => Sash::Replaced,
+        Set::Moravska43 | Set::Veletrzni41 | Set::Nerudova7 | Set::Krcska40(_) => Sash::Casement,
         Set::Belehradska83 => Sash::Divided,
         Set::Zahrebska36(Finish::Ruled) => Sash::Divided,
         Set::Zahrebska36(_) => Sash::Casement,
@@ -334,6 +344,7 @@ impl Set {
             Set::Nerudova7 => 5,
             Set::Nerudova9 => 6,
             Set::Balbinova16(_) => 7,
+            Set::Krcska40(_) => 8,
         }
     }
     pub fn ground(self) -> ground::Ground {
@@ -396,12 +407,18 @@ impl Set {
                 barred: 0.25,
                 ..plain
             },
+            Set::Krcska40(finish) => ground::Ground {
+                finish,
+                plane: -0.12,
+                barred: 0.35,
+                ..plain
+            },
         }
     }
     fn style(self) -> usize {
         match self {
             Set::Nerudova7 | Set::Nerudova9 => 1,
-            Set::Balbinova16(_) => 2,
+            Set::Balbinova16(_) | Set::Krcska40(_) => 2,
             _ => 0,
         }
     }
@@ -410,7 +427,7 @@ impl Set {
         match self {
             Set::Borivojova78 => Finish::Ruled,
             Set::Belehradska83 => Finish::Rough,
-            Set::Zahrebska36(finish) | Set::Balbinova16(finish) => finish,
+            Set::Zahrebska36(finish) | Set::Balbinova16(finish) | Set::Krcska40(finish) => finish,
             _ => Finish::Smooth,
         }
     }
@@ -423,6 +440,7 @@ impl Set {
             Set::Nerudova7 => -0.11,
             Set::Nerudova9 => -0.09,
             Set::Balbinova16(_) => -0.085,
+            Set::Krcska40(_) => -0.12,
         }
     }
 }
@@ -569,6 +587,7 @@ fn whole(set: Set, f: &Front, module: &impl Fn(usize, usize) -> usize) -> Faces 
         Set::Nerudova7 => nerudova::front(f, module, &mut out),
         Set::Nerudova9 => nerudova_stone::front(f, module, &mut out),
         Set::Balbinova16(_) => balbinova::front(f, module, &mut out),
+        Set::Krcska40(_) => krcska::front(f, module, &mut out),
     }
     out
 }
@@ -655,6 +674,7 @@ fn draw_sets() {
         ("burgher", 1, 9, 5),
         ("balbinova", 2, 2, 3),
         ("interwar", 2, 13, 1),
+        ("krcska", 2, 12, 5),
     ]
     .into_iter()
     .enumerate()

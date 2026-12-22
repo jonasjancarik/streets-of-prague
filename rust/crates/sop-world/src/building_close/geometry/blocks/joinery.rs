@@ -57,7 +57,7 @@ impl Window {
             w if w < 0.96 => 4,
             _ => 5,
         };
-        let white = replaced && pick(seed, at, 63.) < 0.8;
+        let white = (replaced || house == Sash::Replaced) && pick(seed, at, 63.) < 0.8;
         Self {
             sash: if replaced { Sash::Replaced } else { house },
             paint: color(PAINTS[if white { 0 } else { house_paint }]),
