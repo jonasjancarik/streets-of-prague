@@ -2314,6 +2314,7 @@ impl Streaming {
                 Some(self.navigation.retained_graph_bytes()),
             );
         }
+        let mut plan_upgrade = false;
         if let Some(p)=physics.as_deref_mut() {
             let other=self.cache.counts().pending_jobs+self.optional_source_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs();
             #[cfg(feature="rapier-physics")]
@@ -2399,19 +2400,21 @@ impl Streaming {
             if blocked_posts && other == 0 {
                 self.start_wire_job(runtime, proxy, true)?;
             }
-            if self.worker_pool.optional_jobs()==0 && !(blocked_posts && self.wires.pending_jobs()!=0) {
-                self.plan_r1_upgrade(p,other,eye,renderer,runtime,proxy,continuation)?;
-            }
+            plan_upgrade = self.worker_pool.optional_jobs() == 0
+                && !(blocked_posts && self.wires.pending_jobs() != 0);
         }
         let mut external=self.optional_source_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
         // A selected wall can be waiting solely on its shade while the
-        // optional camera ring continually refills. Give only that home
-        // a turn before optional fetches, in the same paid job window.
+        // optional camera ring continually refills. A chain of private
+        // page replacements can claim every gap between publications.
+        // Give the selected home a turn at this boundary, after physical
+        // work and before the next replacement claims its slot.
         if external == 0 && continuation.is_none() && !self.memory.pressure()
             && self.required_gpu.complete && !self.actor_gpu_waiting()
             && self.parking_wire_priority().is_none() && !self.upgrades.active()
             && !self.worker_pool.priority()
             && let Some(ticket) = self.close.shade_waiting
+            && physics.as_deref().is_none_or(|p| !p.needs_cpu_preparation(&self.cache))
             && (self.physics_jobs.is_empty() || (
                 self.physics_jobs.len() == 1
                 && self.cache.counts().pending_jobs == 1
@@ -2427,6 +2430,10 @@ impl Streaming {
         {
             self.start_foot_shade(renderer, runtime, proxy, external, Some(ticket))?;
             external += self.shades.pending_jobs();
+        }
+        // Count a newly issued shade job against the same hard job ceiling.
+        if plan_upgrade && let Some(p) = physics.as_deref_mut() {
+            self.plan_r1_upgrade(p, external, eye, renderer, runtime, proxy, continuation)?;
         }
         // Project the occupied street before speculative view fetches refill
         // the queue. A valid bank alone cannot draw its ground-level rails.
