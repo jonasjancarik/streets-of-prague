@@ -1,6 +1,6 @@
 //! Native presentation only. Both endpoints must have completed a city step.
 //! A held frame, handoff, camera cut or missed step starts a new history.
-use crate::{App, presentation::BodyFrame};
+use crate::{App, presentation::{BodyFrame, Wheels}};
 use glam::{DMat3, DMat4, DQuat, DVec3};
 use sop_core::{
     Camera,
@@ -71,14 +71,6 @@ struct Endpoint {
     heading: f64,
     pose: Option<Transform>,
     wheels: Option<Wheels>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Wheels {
-    pub(crate) phase: [f64; 4],
-    pub(crate) steering: [f64; 4],
-    pub(crate) travel: [f64; 4],
-    pub(crate) steer: f64,
 }
 
 impl Endpoint {

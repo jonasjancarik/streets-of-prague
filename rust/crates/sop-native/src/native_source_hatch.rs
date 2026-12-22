@@ -76,7 +76,7 @@ impl State {
         (epoch, night): (u32, bool),
         model: &PreparedHatch,
         (game, player): (&Game, &NativePlayerVehicle),
-        picture: Option<(Transform, crate::native_presentation_motion::Wheels)>,
+        picture: Option<(Transform, presentation::Wheels)>,
         motion: &NativeMotion,
         ground: &impl Ground,
         (renderer, areas): (&mut Renderer, &mut crate::native_car_environment::CarAreas),
