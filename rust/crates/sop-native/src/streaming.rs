@@ -1317,12 +1317,14 @@ impl Streaming {
                     return false;
                 }
                 // Background ground and prefetch tickets can both request
-                // eventual GPU data. When driving in the live scene leave
-                // one worker for collision unless a render page needs it.
+                // eventual GPU data. Traffic still needs the spare worker
+                // when the player is on foot. Keep both slots available
+                // during startup and for genuinely required render pages.
                 // Keep the normal order for arrival, capture and paid retries.
-                if !cold && game.driving && destination.is_none() && !self.scatter_pending
+                if !cold && destination.is_none() && !self.scatter_pending
                     && !scatter_handoff && constructor_support.is_none()
-                    && physics.is_some_and(|p| p.has_scene())
+                    && physics.is_some_and(|p| p.has_scene() && (game.driving
+                        || (self.load_now_target.is_none() && p.scripted_sequence().unwrap_or(0) > 0)))
                     && [*prior, ticket].into_iter().all(|t| cache.resident(t.tile)
                         .is_some_and(|r| !r.required()) && !self.required_gpu.protected(t))
                 {
