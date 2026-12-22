@@ -342,6 +342,7 @@ pub(super) struct Mapped {
     pub stock: i32,
     pub word: i32,
     pub shop: u32,
+    pub noodles: bool,
     pub name: Option<Name>,
 }
 /// A mapped name as a piece of the sheet. A lightbox shows its whole board inside the rim,
@@ -618,7 +619,7 @@ fn modelled(unit: &Unit, name: &Art) -> Option<shop_front::Trade> {
     use shop_front::Trade;
     match unit.mapped {
         Some(m) if m.shop > 0 => {
-            if shop_front::vietnamese(m.shop) {
+            if m.noodles {
                 Some(Trade::Noodles)
             } else if word_is(unit.word, &["KNIHKUPECTVÍ"]) {
                 Some(Trade::Books)
@@ -1420,7 +1421,7 @@ mod tests {
         for make in [Make::Painted, Make::Lightbox, Make::Cut, Make::Neon] {
             for (slot, word) in [(6, word("RESTAURACE")), (41, word("POTRAVINY")), (63, -1)] {
                 let name = Name { slot, make, ink: [100., 20., 400., 44.], board: [20, 60, 40], letters: [240, 200, 90], closes: 22 };
-                let displays = BTreeMap::from([(0, Mapped { stock: 5, word, shop: 77, name: Some(name) })]);
+                let displays = BTreeMap::from([(0, Mapped { stock: 5, word, shop: 77, noodles: false, name: Some(name) })]);
                 let shopfront = *tables().shopfronts.iter().next().unwrap();
                 let mut meter = Meter { limit: usize::MAX, work: 0, output_bytes: 0, scratch: 0 };
                 let out = plan(&row, &displays, &|_, _| shopfront, &mut meter).unwrap();

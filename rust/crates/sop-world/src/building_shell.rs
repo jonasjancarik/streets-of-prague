@@ -256,7 +256,8 @@ impl Inputs {
                             ensure!(ordinal<262143,"shop print identity exceeds exact wall representation");
                             let closes=r.get(6).copied().unwrap_or(-1.);
                             let id=*keys.entry((label.as_str(),word,closes.to_bits())).or_insert(ordinal as i32+1);
-                            code=id*64+if word<0{63}else{word};
+                            let noodles=matches!(name.as_str(),"restaurant"|"fast_food") && crate::building_close::signs::vietnamese(label);
+                            code=id*64+if noodles{crate::building_close::signs::NOODLES}else if word<0{63}else{word};
                         }
                         rays.push([r[0], r[1], r[2], r[3], 10.,f64::from(stock),f64::from(code)]);
                     }

@@ -5,7 +5,7 @@
 A noodle bar's front is modelled whole rather than put together from boxes: rendered surround
 on granite feet, painted joinery, glazed tiles, an awning, a sign, a neon and a window full of
 goods, about 10,800 triangles near the camera. It goes to the mapped restaurants with a
-Vietnamese name (`assets/facades/shop-cuisine.mjs` picks them) and to invented Asian bistros.
+Vietnamese name (`signs::vietnamese`), which get no Czech lunch board, and to invented Asian bistros.
 Five colour schemes and three sets of guests are dealt out by the shop's key, and neighbours
 never get the same guests.
 

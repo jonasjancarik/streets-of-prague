@@ -252,12 +252,37 @@ impl Pool {
         Ok(prints)
     }
 }
+/// Marks a named restaurant that cooks Vietnamese food, in place of its trade's word.
+pub(crate) const NOODLES: i32 = 62;
+/// Whether a restaurant cooks Vietnamese food, going by its name: the map's kind of kitchen
+/// did not survive into the game's list. Names hold for every catalogue; shop numbers don't.
+pub(crate) fn vietnamese(label: &str) -> bool {
+    let plain = label.to_lowercase();
+    if ["sushi", "ramen", "korea", "korej", "thai"].iter().any(|w| plain.contains(w)) {
+        return false;
+    }
+    let words = plain.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect::<Vec<_>>();
+    words.iter().any(|w| {
+        matches!(*w, "pho" | "phở" | "phỏ" | "bun" | "bún" | "nem" | "hanoi" | "saigon" | "banhmi")
+            || w.starts_with("viet")
+            || w.ends_with("viet")
+            || w.starts_with("asijsk")
+    }) || words.windows(2).any(|p| {
+        matches!((p[0], p[1]), ("hà", "nội") | ("ha", "noi") | ("sai", "gon") | ("asia", "food"))
+            || matches!(p[0], "banh" | "bánh") && matches!(p[1], "mi" | "mì")
+    })
+}
+/// Whether a wall's shop is such a restaurant.
+pub(super) fn noodles(code: i32) -> bool {
+    code >= 64 && code % 64 == NOODLES
+}
 /// The trade word, the shop's number on the map (0 for none) and its lettered name.
 pub(super) fn resolve(prints: &[Print], code: i32) -> (i32, u32, Option<Name>) {
     if code < 64 {
         return (code, 0, None);
     }
-    let word = code % 64;
+    // Its sign is a restaurant's.
+    let word = if noodles(code) { 5 } else { code % 64 };
     (
         if word == 63 { -1 } else { word },
         code as u32 / 64,
@@ -267,6 +292,22 @@ pub(super) fn resolve(prints: &[Print], code: i32) -> (i32, u32, Option<Name>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn noodle_bars_are_known_by_name() {
+        for name in [
+            "Van's Pho", "Phở Bu", "PhoViet 68", "banh-mi-ba", "Mr. Bánh Mì", "Vietnamská restaurace moon",
+            "Hà Nội", "Sen Viet", "Asia Food", "Pho.cz", "Wanhao - Asijská Restaurace", "Bún Cá Hải Phòng",
+        ] {
+            assert!(vietnamese(name), "{name}");
+        }
+        for name in ["Sklizeno", "U Černého vola", "Photo bar", "Nemo", "Viet Thai Sushi", "Bunkr", "Hana"] {
+            assert!(!vietnamese(name), "{name}");
+        }
+        let words = &super::super::tables().words;
+        assert!(words[5] == "RESTAURACE" && words.len() <= NOODLES as usize);
+        assert!(matches!(resolve(&[], 7757 * 64 + NOODLES), (5, 7757, None)));
+        assert!(noodles(7757 * 64 + NOODLES) && !noodles(NOODLES) && !noodles(7757 * 64 + 5));
+    }
     #[test]
     fn slots_pin_names_and_reuse_only_idle() {
         let pool = Pool::default();

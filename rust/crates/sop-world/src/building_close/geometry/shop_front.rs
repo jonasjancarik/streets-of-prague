@@ -94,20 +94,6 @@ static PARTS: LazyLock<Parts> = LazyLock::new(|| {
         .collect();
     Parts { mats, parts }
 });
-/// Shops on the map that cook Vietnamese food, by print number (assets/facades/shop-cuisine.mjs).
-static VIETNAMESE: LazyLock<Vec<u32>> = LazyLock::new(|| {
-    #[derive(serde::Deserialize)]
-    struct List {
-        vietnamese: Vec<u32>,
-    }
-    serde_json::from_str::<List>(include_str!("../../../../../assets/shop-cuisine-v1.json"))
-        .expect("cuisine list")
-        .vietnamese
-});
-pub(super) fn vietnamese(shop: u32) -> bool {
-    VIETNAMESE.binary_search(&shop).is_ok()
-}
-
 /// The trades that have goods and a room of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Trade {

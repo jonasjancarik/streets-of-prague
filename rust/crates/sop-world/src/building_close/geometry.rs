@@ -510,7 +510,7 @@ pub(crate) fn prepare_limited(
                 // Two corner shops in five put their fruit outside like a greengrocer.
                 if matches!(trade,2|32)||trade==16&&shop%5<2{stalls.push((k as usize,trade));}
                 displays.insert(k as usize, (stock as i32, trade));
-                named.insert(k as usize, shopfront::Mapped { stock: stock as i32, word: trade, shop, name });
+                named.insert(k as usize, shopfront::Mapped { stock: stock as i32, word: trade, shop, name, noodles: signs::noodles(word as i32) });
                 break;
             }
         }
