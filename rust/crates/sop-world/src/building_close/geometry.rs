@@ -10,6 +10,7 @@ use glam::DVec3;
 mod kit;
 mod balcony;
 mod displays;
+mod shop_front;
 mod shopfront;
 
 /// Authored flight: render X/Z are map X/-Y; Y is absolute elevation.
@@ -488,6 +489,7 @@ pub(crate) fn prepare_limited(
     let row = shopfront::Row { wall: w, width, bay, bays, ground, style, interwar, seed, busy: &auxiliaries.busy };
     let fronts = shopfront::plan(&row, &named, &module_at, &mut out.meter)?;
     let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&fronts.doors,&module_at,&mut out.meter)?;
+    out.fronts(w, &fronts.whole)?;
     for src in w.input.as_chunks::<3>().0 {
         ensure!(!cancelled(), "close Source triangle preparation cancelled");
         let minx = src

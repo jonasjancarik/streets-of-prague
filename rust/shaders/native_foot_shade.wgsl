@@ -23,7 +23,7 @@ struct FootShadeOutput {
   let band=min(2.,floor((input.alpha-.5195)/.16));let near=clamp((input.alpha-.52-band*.16)/.14,0.,1.);
   let hour=select(light.sky_ref.w,light.sky_ref.w+24.,light.sky_ref.w<6.);
   let lit=step(hour,array(22.5,26.,31.)[u32(band)])*light.control.z;
-  return vec4(vec3(1.,.74,.44)*1.1,near*near*.30*lit);
+  return vec4(vec3(1.,.74,.44)*1.1,near*near*.44*lit);
  }
  return vec4(colour,input.alpha);
 }

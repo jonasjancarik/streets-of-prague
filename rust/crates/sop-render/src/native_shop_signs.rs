@@ -17,13 +17,14 @@ pub const PREPARATION_PAYLOAD_BYTES: u64 =
     shop_signs::GPU_BYTES + shop_signs::BASE_BYTES as u64 + 4;
 pub fn shader() -> String {
     let source = crate::native_windows::sun_shader();
+    let source = crate::native_display::layers::arrayed(&source);
     let at = source
         .find("@fragment fn fs_windows")
         .expect("source native windows fragment seam");
     format!(
         "{}\n{}",
         &source[..at],
-        concat!(include_str!("../../../shaders/facade_gloss.wgsl"),include_str!("../../../shaders/native_shop_signs.wgsl"),include_str!("../../../shaders/shop_prints.wgsl"))
+        concat!(include_str!("../../../shaders/facade_gloss.wgsl"),include_str!("../../../shaders/shop_light.wgsl"),include_str!("../../../shaders/shop_kit.wgsl"),include_str!("../../../shaders/native_shop_signs.wgsl"),include_str!("../../../shaders/shop_prints.wgsl"))
     )
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
@@ -50,6 +51,7 @@ pub fn mask_sampler() -> wgpu::SamplerDescriptor<'static> {
 }
 fn entries() -> Vec<wgpu::BindGroupLayoutEntry> {
     let mut e = crate::native_windows::entries();
+    crate::native_display::layers::entry(&mut e);
     let mut t = e[1];
     t.binding = 11;
     e.push(t);
@@ -104,7 +106,7 @@ impl ReadyNativeShopSigns {
             entries: &entries(),
         });
         let plaster = stone.plaster_view();
-        let [shop_view, strip_view] = display.views();
+        let [_, strip_view] = display.views();
         let atlas_view = windows.masonry_atlas();
         let atlas_sampler = device.create_sampler(&filtering.sampler(crate::native_windows::sampler()));
         let mask_sampler = device.create_sampler(&filtering.sampler(mask_sampler()));
@@ -137,7 +139,7 @@ impl ReadyNativeShopSigns {
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&shop_view),
+                    resource: wgpu::BindingResource::TextureView(&display.layer_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,

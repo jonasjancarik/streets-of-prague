@@ -26,7 +26,7 @@ struct PreparedFiltering {
     setts: Option<wgpu::BindGroup>,
     land: Option<Vec<wgpu::BindGroup>>,
     stone: Option<(wgpu::BindGroup, wgpu::Sampler)>,
-    display: Option<wgpu::BindGroup>,
+    display: Option<[wgpu::BindGroup; 2]>,
     windows: Option<[wgpu::BindGroup; 2]>,
     masonry: Option<wgpu::BindGroup>,
     shops: Option<wgpu::BindGroup>,

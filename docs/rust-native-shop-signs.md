@@ -1,5 +1,38 @@
 # Native Source shop-sign lettering
 
+## The modelled shopfront, 22 December 2026
+
+A noodle bar's front is modelled whole rather than put together from boxes: rendered surround
+on granite feet, painted joinery, glazed tiles, an awning, a sign, a neon and a window full of
+goods, about 10,800 triangles near the camera. It goes to the mapped restaurants with a
+Vietnamese name (`assets/facades/shop-cuisine.mjs` picks them) and to invented Asian bistros.
+Five colour schemes and three sets of guests are dealt out by the shop's key, and neighbours
+never get the same guests.
+
+| Step | File | Makes |
+| --- | --- | --- |
+| Shape | `assets/facades/shop_kit.py`, `shop_life.py` | the parts, by width, height and step |
+| Pictures of it, and the room | `shop-kit.py`, `shop-room-pack.py` | five rooms with their depth |
+| Export | `shop-kit-export.py` | `rust/assets/shop-kit-v1.bin` |
+| Surfaces, goods, rooms | `shop-layers.py` | `rust/assets/shop-layers-v1.webp` |
+| Check without the game | `shop-preview.py` | pictures through the game's own shaders |
+
+Each corner in `shop-kit-v1.bin` is stored as a sum over the front's six measures, so one model
+fits any opening. `building_close/geometry/shop_front.rs` works it out, lays the tiles, and
+emits the front whole, not cut to the wall's triangles.
+
+`shop_kit.wgsl` draws the solid parts in the shop-sign draw. detail.x is 2000 plus the material
+and detail.w the way the wall faces, plus 10, or plus 20 behind the glass. `shop_glass.wgsl`
+draws the room and the panes in a pass of its own after the opaque street, from the same
+buffers; the room is one flat rectangle, and the shader follows the line of sight through the
+baked picture and its depth. The first pass leaves a plain warm wall there, which is what
+mirrors see. After closing time the lamps and neon go off and the room without people shows.
+
+The surfaces, goods and rooms are 17 layers of one texture array, which took over the binding of
+the old stock drawings, so no family binds more pictures than before. They are packed as BC3 at
+1024 pixels when they load (`block_textures.rs`), or kept plain at 512 where the card has no
+block compression: 23.8 MB at most (`native_display::LAYER_BYTES`).
+
 ## Whole shopfronts and the shop art sheet, 21 December 2026
 
 `building_close/geometry/shopfront.rs` now builds the ground floor of every shop bay near
@@ -13,13 +46,15 @@ round a downpipe or a meter door, or the wall is too short, the older bay remain
 
 Fascias, hanging signs, posters, notices, window film and tiles come from one 2048 x 4608
 sheet, `rust/assets/shop-art-v1.webp` with its list in the `.json`. Regenerate it with
-`node assets/facades/shop-art.mjs`. All names and brands on it are invented; shops from the
-map keep their trade but no longer show their real name. Alpha is the cut-out up to one half
+`node assets/facades/shop-art.mjs`. All names and brands on it are invented. Shops from
+the map show their own name instead, from the prints of `scripts/rust-generate-shop-fronts.mjs`,
+made up as a lightbox, painted board, cut letters or neon to suit the front. Alpha is the cut-out up to one half
 and the glow after dark above it. Its middle holds eight more shop interiors (a pub, a
 restaurant, a tobacconist and so on), numbers 20 to 27 after the twenty of
 `shop-displays.webp`, and the foot eight rows of goods, cut out, that stand on a podium
 between the glass and the room. The sheet replaces the texture that held 58 streamed name
-prints and takes 28 MB more GPU memory (`native_display::FRONT_BYTES`, 50.3 MB), and it adds no draw: pictures and tiles are ordinary
+prints and takes up to 60.8 MB of GPU memory (`native_display::FRONT_BYTES`), or 15.2 MB where the card reads
+BC3 blocks. It adds no draw: pictures and tiles are ordinary
 kind 13 faces whose colour holds the texture place and whose detail.w is
 -(1 + closing hour + 32 x tile).
 

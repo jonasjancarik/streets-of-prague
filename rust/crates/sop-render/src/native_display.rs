@@ -1,7 +1,7 @@
 //! Complete source display9 branch, within the explicit Native atmosphere profile.
 //! Opaque Lambert + emissive interiors/reflection and shared mapped shadow0 lamps.
 //! Scene reflections and full Source shadow tiers remain separate.
-crate::antialiasing::visit::fields!(ReadyNativeDisplay; pipeline; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(ReadyNativeDisplay; pipeline, glass; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{
     CameraUniform,
@@ -100,10 +100,17 @@ pub(crate) fn entries() -> Vec<wgpu::BindGroupLayoutEntry> {
 }
 mod fronts;
 pub use fronts::GPU_BYTES as FRONT_BYTES;
+pub(crate) mod layers;
+pub use layers::GPU_BYTES as LAYER_BYTES;
+mod glass;
 pub(crate) struct ReadyNativeDisplay {
     fronts:wgpu::Texture,
     pub(crate) vinyl:wgpu::Texture,
     pub(crate) front_view:wgpu::TextureView,
+    pub(crate) layer_view:wgpu::TextureView,
+    /// Shopfront glass and the rooms behind it, laid over the finished street.
+    glass: crate::antialiasing::Pipeline,
+    glass_material: wgpu::BindGroup,
     pub(crate) token: Arc<()>,
     owner: Arc<()>,
     shared: Arc<()>,
@@ -161,12 +168,14 @@ impl ReadyNativeDisplay {
         let vinyl_view=vinyl.create_view(&Default::default());
         let fronts=fronts::create(device,queue);
         let front_view=fronts.create_view(&Default::default());
+        let layer_view=layers::view(&layers::create(device,queue));
         let mut layout_entries=entries();
         let mut art=layout_entries[1];art.binding=13;layout_entries.push(art);art.binding=11;layout_entries.push(art);
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("retained source display material"),
-            entries: &crate::native_stone::tags::layout(layout_entries),
+            entries: &crate::native_stone::tags::layout(layout_entries.clone()),
         });
+        let glass_layout = glass::layout(device, layout_entries);
         let plaster = stone.plaster_view();
         let shop_view = shops.create_view(&Default::default());
         let strip_view = strips.create_view(&Default::default());
@@ -282,6 +291,8 @@ impl ReadyNativeDisplay {
             multiview_mask: None,
             cache: None,
         });
+        let glass = glass::pipeline(device, [camera, &glass_layout, &stone.transform_layout, shared_layout], stone);
+        let glass_material = glass::material(device, &glass_layout, stone, filtering, [&vinyl_view, &front_view, &layer_view, &strip_view], frame.as_entire_binding());
         let submission = queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -302,7 +313,7 @@ impl ReadyNativeDisplay {
             frame,
             material,
             pipeline,
-            _textures: [shops, strips],fronts,front_view,vinyl,
+            _textures: [shops, strips],fronts,front_view,layer_view,glass,glass_material,vinyl,
             strips_shared: shared_strips.is_some(),
         })
     }
@@ -331,6 +342,13 @@ impl ReadyNativeDisplay {
     pub(crate) fn bind_for_pass<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone, pipeline:Option<&'a wgpu::RenderPipeline>) {
         pass.set_pipeline(pipeline.unwrap_or(&self.pipeline));
         pass.set_bind_group(1, &self.material, &[]);
+        stone.bind_transform(pass);
+    }
+    /// The pass after the opaque street. The same chunks are drawn again; all but the modelled
+    /// shopfronts' panes and rooms fall away in the vertex stage.
+    pub(crate) fn bind_glass<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone) {
+        pass.set_pipeline(&self.glass);
+        pass.set_bind_group(1, &self.glass_material, &[]);
         stone.bind_transform(pass);
     }
     pub(super) fn shop_texture(&self)->wgpu::Texture{self._textures[0].clone()}
@@ -408,7 +426,7 @@ impl crate::Renderer {
     pub fn retained_native_display_buffer_bytes(&self) -> u64 {
         if self.native_display.is_some() { 32 } else { 0 }
     }
-    pub fn retained_native_display_texture_bytes(&self)->u64{self.native_display.as_ref().map_or(0,|d|crate::texture_resolution::rgba_texture_bytes(&d.fronts)+d._textures.iter().take(if d.strips_shared{1}else{2}).map(crate::texture_resolution::rgba_texture_bytes).sum::<u64>())}
+    pub fn retained_native_display_texture_bytes(&self)->u64{self.native_display.as_ref().map_or(0,|d|crate::block_textures::bytes(&d.fronts)+LAYER_BYTES+d._textures.iter().take(if d.strips_shared{1}else{2}).map(crate::texture_resolution::rgba_texture_bytes).sum::<u64>())}
     pub fn retained_native_display_bytes(&self) -> u64 {
         self.retained_native_display_buffer_bytes() + self.retained_native_display_texture_bytes()
     }
