@@ -283,6 +283,7 @@ pub(crate) struct State {
     entrance:[f32;3],
     status: HudStatus,
     offer: Option<(usize, u32, u32)>,
+    corners: Option<touch::corners::Published>,
     dock: Option<OfferDock>,
     marks: offer::Marks,
     next_marks: offer::Marks,
@@ -309,6 +310,7 @@ impl State {
             entrance:[1.;3],
             status: HudStatus::default(),
             offer: None,
+            corners: None,
             dock: None,
             marks: Default::default(),
             next_marks: Default::default(),
@@ -348,6 +350,7 @@ impl State {
         self.trace_invalidation("explicit");
         self.valid = false;
         self.vertices.clear();
+        self.corners = None;
         self.offer = None;
         self.status.vertices = 0;
         self.status.rows = 0;
@@ -451,6 +454,7 @@ impl State {
         }
         let bars=if placement.is_none()&&plan.vertices+12<=MAX_VERTICES{self.cinema}else{0.};
         self.offer = None;
+        self.corners = None;
         let mut marks = self.marks;
         // Keep the inline presentation while another overlay needs the
         // lower screen. The same row positions still drive pointer controls.

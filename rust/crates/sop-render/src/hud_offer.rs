@@ -37,6 +37,7 @@ impl State {
         if next == self.offer {
             return None;
         }
+        self.corners = None;
         self.vertices.truncate(base);
         self.offer = next;
         self.status.vertices = base;

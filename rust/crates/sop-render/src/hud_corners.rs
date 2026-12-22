@@ -434,6 +434,25 @@ impl Paint<'_> {
     }
 }
 
+// Desktop corner vertices already live after the text in the HUD buffer.
+// The CPU scratch suffix is truncated after upload. Text rebuilds and
+// meter/touch writes invalidate this record before overwriting that range.
+#[derive(Clone, Copy)]
+pub(crate) struct Published {
+    request: Corners,
+    fitted: Corners,
+    start: usize,
+    end: u32,
+}
+
+impl Published {
+    fn current(s: &State, request: Corners, start: usize) -> Option<Self> {
+        let saved = s.corners?;
+        (s.valid && s.placement.is_none() && saved.start == start
+            && start == s.vertices.len() && saved.request == request).then_some(saved)
+    }
+}
+
 impl crate::Renderer {
     pub fn street_corners(
         &mut self,
@@ -448,6 +467,13 @@ impl crate::Renderer {
         if start < s.vertices.len() {
             return None;
         }
+        let desktop = touch.is_none() && !c.touch && s.placement.is_none();
+        if desktop && let Some(saved) = Published::current(s, c, start) {
+            hud.count = saved.end;
+            return Some(saved.fitted);
+        }
+        let request = c;
+        s.corners = None;
         let room = MAX_VERTICES.checked_sub(start)?;
         let c = c
             .fitted(s, touch, room)
@@ -498,12 +524,50 @@ impl crate::Renderer {
         }
         hud.count += ink.len() as u32;
         s.vertices.truncate(base);
+        if desktop && s.valid && start == base && c.fit != Fit::Dialogue {
+            s.corners = Some(Published { request, fitted: c, start, end: hud.count });
+        }
         Some(c)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_corners_require_the_same_button_state_and_untouched_suffix() {
+        let mut s = State::new();
+        let request = Corners { cs: false, touch: false, scale: 1., size: [1920,1080],
+            fullscreen: false, sound: true, fit: Fit::Label, attribution: Attribution::Hidden };
+        let draw = |s: &mut State, value: &str| s.update(&[value.into()], 1920, 1080).unwrap();
+        assert!(draw(&mut s, "A"));
+        let start = s.vertices.len();
+        let fitted = request.fitted(&s, None, MAX_VERTICES - start).unwrap()
+            .with_attribution(&s, None, MAX_VERTICES - start).unwrap();
+        let end = start as u32 + 120;
+        let saved = Published { request, fitted, start, end };
+        s.corners = Some(saved);
+        assert!(!draw(&mut s, "A"));
+        let hit = Published::current(&s, request, start).unwrap();
+        assert_eq!((hit.fitted, hit.end), (fitted, end));
+        assert!(Published::current(&s, request, start + 1).is_none());
+        for changed in [
+            Corners { cs: true, ..request }, Corners { sound: false, ..request },
+            Corners { fullscreen: true, ..request }, Corners { touch: true, ..request },
+            Corners { size: [1600, 900], ..request }, Corners { scale: 2., ..request },
+        ] {
+            assert!(Published::current(&s, changed, start).is_none());
+        }
+        assert!(s.offer(Some((0, 0.5))).is_some());
+        s.offer(None);
+        assert!(Published::current(&s, request, start).is_none());
+        s.corners = Some(saved);
+        assert!(draw(&mut s, "B"));
+        assert!(s.corners.is_none());
+        s.corners = Some(saved);
+        s.invalidate();
+        assert!(s.corners.is_none());
+    }
+
     #[test]
     fn credit_hit_uses_only_the_published_language_size_and_fit() {
         let mut hud = State::new();
