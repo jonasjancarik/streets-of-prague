@@ -69,6 +69,8 @@ impl ReadyNativeWindow {
                     binding: 11,
                     resource: self.roof_weather.as_entire_binding(),
                 },
+                stone.tags.image(),
+                crate::native_stone::tags::binding(&tag_sampler),
             ],
         });
         [material, roof]
