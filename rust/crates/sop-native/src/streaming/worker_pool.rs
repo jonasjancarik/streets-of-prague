@@ -377,6 +377,24 @@ impl SourceWorkerPool {
             self.idle = None;
         }
     }
+    // A close facade or parked recipe already owns its complete, separate
+    // charge and a job slot. A required Scene cook can use the second slot
+    // without borrowing from that job. Leave the loan and its cancellation
+    // lifetime alone. Unlike an in-flight city job it cannot require a
+    // replacement worker at publication.
+    #[cfg(feature = "rapier-physics")]
+    pub(super) fn required_beside_optional<T>(&self, cache: &Cache<T>, other: usize) -> usize {
+        if other != 1 || cache.job_limit() < 2 || cache.counts().pending_jobs != 0
+            || self.bootstrap || self.constructor || self.idle.is_some()
+            || !self.optional.upgrade().is_some_and(|p| cache.owns_temporary_cpu(&p))
+        {
+            return 0;
+        }
+        // The ordinary required path uses the current hard CPU limit.
+        // Each cook must still reserve its whole quote from this cache.
+        cache.cpu_headroom().min(PHYSICS_BYTES)
+    }
+
     pub(crate) fn optional_jobs(&self) -> usize {
         usize::from(self.optional.strong_count() > 0)
     }
@@ -1522,6 +1540,29 @@ mod tests {
         pool.set_phase(false, true, false);
         assert_eq!(pool.idle_bytes(), 0);
         assert_eq!(cache.counts().cpu_bytes, before - PHYSICS_BYTES);
+    }
+    #[test]
+    #[cfg(feature = "rapier-physics")]
+    fn required_cook_never_spends_an_optional_loan() {
+        let make = |jobs| Cache::<()>::new(Budget {
+            tiles: 2, jobs, cpu_bytes: 110 * MIB, gpu_bytes: 1,
+        }).unwrap();
+        let cache = make(2);
+        let mut pool = SourceWorkerPool::default();
+        let loan = pool.reserve_optional(&cache, 64 * MIB).unwrap();
+        assert_eq!(pool.required_beside_optional(&cache, 1), 46 * MIB);
+        assert_eq!(pool.required_beside_optional(&cache, 2), 0);
+        assert_eq!(pool.required_beside_optional(&make(2), 1), 0);
+        let cook = cache.reserve_temporary_cpu(32 * MIB).unwrap();
+        assert_eq!(pool.required_beside_optional(&cache, 1), 14 * MIB);
+        assert_eq!(pool.optional_bytes(), 64 * MIB);
+        assert!(pool.credit().is_none());
+        drop(loan);
+        assert_eq!(pool.required_beside_optional(&cache, 1), 0);
+        assert_eq!(cache.counts().cpu_bytes, cook.bytes());
+        let one = make(1);
+        let _loan = pool.reserve_optional(&one, 64 * MIB).unwrap();
+        assert_eq!(pool.required_beside_optional(&one, 1), 0);
     }
     #[test]
     fn detached_optional_inner_worker_keeps_credit_and_blocks_required_reuse() {

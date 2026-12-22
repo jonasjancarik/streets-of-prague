@@ -2329,7 +2329,15 @@ impl Streaming {
                     && self.constructor_source_bounds().is_none() && !self.scatter_pending
                     && !self.upgrades.active() && !self.r1_worker_lent()
                     && self.physics_jobs.len() == 1;
+                let beside_optional = game.driving && load_target.is_none()
+                    && self.physics_jobs.is_empty() && !self.upgrades.active()
+                    && !self.scatter_pending && self.constructor_source_bounds().is_none()
+                    && self.worker_pool.optional_jobs() == 1;
                 let companion = beside_visual.or_else(|| {
+                    if beside_optional {
+                        return Some(("collision_beside_optional",
+                            self.worker_pool.required_beside_optional(&self.cache, other)));
+                    }
                     if !beside_city { return None; }
                     let (ticket, cancel) = self.physics_jobs.iter().next()?;
                     if cancel.load(std::sync::atomic::Ordering::Acquire) { return None; }
@@ -2337,7 +2345,11 @@ impl Streaming {
                         &self.cache, *ticket, target, other)))
                 });
                 let planned = if let Some((span, cap)) = companion.filter(|&(_, cap)| cap != 0) {
-                    let refresh = || worker_pool::companion_cook(&self.cache, target, other);
+                    let refresh = || if beside_optional {
+                        self.worker_pool.required_beside_optional(&self.cache, other)
+                    } else {
+                        worker_pool::companion_cook(&self.cache, target, other)
+                    };
                     let work = p.plan_cook_with_cap(&self.cache, cap, None, Some((point, &refresh)))?;
                     if work.is_some(){self.source.trace.span(span,Instant::now(),None);}
                     work
@@ -2357,6 +2369,8 @@ impl Streaming {
                     if self.collision_wait != wait && let Some((why, _)) = wait {
                         tracing::debug!(target:"sop_native::residency", why, other,
                             pending=self.cache.counts().pending_jobs, city=self.physics_jobs.len(),
+                            close=self.close.pending_jobs(), optional=self.worker_pool.optional_jobs(),
+                            shades=self.shades.pending_jobs(), wires=self.wires.pending_jobs(),
                             cap=companion.map_or(0, |c| c.1), target_bytes=target,
                             headroom=self.cache.cpu_headroom(), pressure=self.memory.pressure(),
                             "collision wait");
