@@ -18,11 +18,13 @@ pub(crate) struct Finished {
     pub work: Profile,
 }
 
+type Staged = [Option<Box<Finished>>; MAX];
+
 pub(super) struct Donors {
     active: bool,
     handoff: Option<Instant>,
     wanted: [Option<TileId>; MAX],
-    staged: [Option<Box<Finished>>; MAX],
+    staged: Staged,
 }
 
 impl Default for Donors {
@@ -140,15 +142,27 @@ impl Donors {
     // The parking ring expands just after the first picture. Give already
     // paid results one bounded window for those normal live requests.
     // Never dispatch more speculative work or renew the window on a hit.
-    fn handoff(&mut self, now: Instant, room: bool, auto_expansion: bool) {
+    fn handoff(
+        &mut self,
+        now: Instant,
+        room: bool,
+        auto_expansion: bool,
+        retire: impl FnOnce(Staged),
+    ) {
         if !self.active {
             return;
         }
         self.wanted.fill(None);
         let start = *self.handoff.get_or_insert(now);
         let elapsed = now.saturating_duration_since(start).as_secs();
-        if !room || elapsed >= 45 || (elapsed >= 8 && !auto_expansion) {
+        // Memory pressure needs the credit now. Natural expiry only needs
+        // to make the sources unavailable before the next request.
+        if !room {
             self.clear();
+            return;
+        }
+        if elapsed >= 45 || (elapsed >= 8 && !auto_expansion) {
+            retire(std::mem::take(self).staged);
             return;
         }
         // Auto can finish measuring High well after the first parking pass.
@@ -156,14 +170,19 @@ impl Donors {
         // capacity, in the original shared-neighbour priority order.
         if elapsed >= 8 {
             let mut left = WORKER_BYTES;
-            for slot in &mut self.staged {
+            let mut excess = None;
+            for (index, slot) in self.staged.iter_mut().enumerate() {
                 if let Some(done) = slot {
                     if let Some(rest) = left.checked_sub(done.worker.bytes()) {
                         left = rest;
                     } else {
-                        *slot = None;
+                        let batch = excess.get_or_insert_with(|| [const { None }; MAX]);
+                        batch[index] = slot.take();
                     }
                 }
+            }
+            if let Some(batch) = excess {
+                retire(batch);
             }
         }
         if self.staged.iter().all(Option::is_none) {
@@ -240,7 +259,12 @@ impl Streaming {
             && !self.cache.residents().any(|r| r.cpu_rejection.is_some())
     }
 
-    pub(crate) fn handoff_donors(&mut self, now: Instant, game: &sop_core::play::Game) {
+    pub(crate) fn handoff_donors(
+        &mut self,
+        now: Instant,
+        game: &sop_core::play::Game,
+        runtime: &tokio::runtime::Runtime,
+    ) {
         if self.donors.active {
             self.trim_cold_support();
             let room = self.donor_room();
@@ -266,13 +290,37 @@ impl Streaming {
                     tracing::debug!(target:"sop_native::road",from=?a,to=?b,"driving startup cache trim");
                 }
             }
-            self.donors.handoff(now, room, auto);
+            self.donors.handoff(now, room, auto, |expired| {
+                let count = expired.iter().flatten().count();
+                if count == 0 { return; }
+                let bytes: usize = expired.iter().flatten().map(|t| t.worker.bytes()).sum();
+                // Each result owns its original CPU loan until its final drop.
+                // Share the single retirement slot with normal tile releases.
+                let busy = self.reclaim_job.as_ref().is_some_and(|job| !job.is_finished());
+                let charge = size_of::<Staged>() + 2048;
+                if !busy && let Some(meta) = self.cache.reserve_temporary_cpu(charge) {
+                    tracing::debug!(target:"sop_native::residency", count, bytes, "startup tiles retired");
+                    self.reclaim_job = Some(runtime.spawn_blocking(move || {
+                        let _release = crate::native_cpu_phase("release_startup");
+                        drop(expired);
+                        drop(meta);
+                    }));
+                } else {
+                    tracing::debug!(target:"sop_native::residency", count, bytes, "startup tiles retired inline");
+                    drop(expired);
+                }
+            });
         }
     }
 
-    pub(super) fn check_live_donors(&mut self, now: Instant, game: &sop_core::play::Game) {
+    pub(super) fn check_live_donors(
+        &mut self,
+        now: Instant,
+        game: &sop_core::play::Game,
+        runtime: &tokio::runtime::Runtime,
+    ) {
         if self.donors.handoff.is_some() {
-            self.handoff_donors(now, game);
+            self.handoff_donors(now, game, runtime);
         }
     }
 
@@ -562,12 +610,12 @@ mod tests {
                 assert_eq!(cache.counts().cpu_bytes, 0);
                 continue;
             }
-            donors.handoff(start, true, i >= 8);
+            donors.handoff(start, true, i >= 8, |_| panic!("early expiry"));
             assert!(!donors.more());
             assert!(cache.counts().cpu_bytes >= bytes);
-            donors.handoff(start + std::time::Duration::from_secs(7), true, i >= 8);
+            donors.handoff(start + std::time::Duration::from_secs(7), true, i >= 8, |_| panic!("early expiry"));
             if i >= 8 {
-                donors.handoff(start + std::time::Duration::from_secs(28), true, true);
+                donors.handoff(start + std::time::Duration::from_secs(28), true, true, drop);
                 assert!(donors.active);
                 assert_eq!(cache.counts().collision_ready, 0);
                 if i != 8 {
@@ -575,6 +623,7 @@ mod tests {
                         start + std::time::Duration::from_secs(if i == 9 { 45 } else { 29 }),
                         i != 10,
                         i != 11,
+                        drop,
                     );
                     assert!(!donors.active);
                     assert_eq!(cache.counts().cpu_bytes, 0);
@@ -583,11 +632,20 @@ mod tests {
             } else if i >= 5 {
                 // Both pressure and expiry refund the real tile loan. A
                 // repeated handoff at seven seconds must not extend it.
+                let mut retired = None;
                 donors.handoff(
                     start + std::time::Duration::from_secs(if i == 5 { 7 } else { 8 }),
                     i == 6,
                     false,
+                    |batch| retired = Some(batch),
                 );
+                assert_eq!(retired.is_some(), i == 6);
+                if let Some(batch) = retired {
+                    assert!(!donors.active && donors.staged.iter().all(Option::is_none));
+                    assert_eq!(batch.iter().flatten().count(), 1);
+                    assert!(cache.counts().cpu_bytes >= bytes);
+                    drop(batch);
+                }
                 assert!(!donors.active);
                 assert_eq!(cache.counts().cpu_bytes, 0);
                 assert_eq!(cache.counts().collision_ready, 0);
