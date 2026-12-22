@@ -68,7 +68,7 @@ Weeds are real tufts: `ground_relief/weeds.rs` lists places in the joint between
 
 Each mark fades out before it gets smaller than a pixel. From above only the broad tone, the mends and the wheel paths remain.
 
-Mends are geometry: `land_use/mends.rs` lays trenches, relaid lanes, pothole squares and a surveyor's spray marks in the street wear layer. Half of the trenches have an arm to a house, crossings are often cut askew and some squares are L-shaped. The one spare value of its vertices holds a tone and the distance to the sawn edge. About half of the mapped manholes on asphalt, fewer on setts, sit in the square cut when their frame was reset.
+Mends are geometry: `land_use/mends.rs` lays trenches, relaid lanes, pothole squares and a surveyor's spray marks in the street wear layer. Half of the trenches have an arm to a house, crossings are often cut askew and some squares are L-shaped. The one spare value of its vertices holds a tone and the distance to the sawn edge. About half of the mapped manholes on asphalt, fewer on setts, sit in the square cut when their frame was reset. On about a third of the busier two-way streets the dashes of an earlier middle line still show beside the present one, worn pale or blacked out.
 
 The close castings (`street_ironwork/ironwork.wgsl`) are polished where the pattern stands proud, with rust and soil in the hollows. Each cover has its own age from its position, and a gully shows a dark shaft under its bars.
 

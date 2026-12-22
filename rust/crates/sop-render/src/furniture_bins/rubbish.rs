@@ -548,12 +548,6 @@ mod tests {
     }
 
     #[test]
-    fn tmp_dump_litter() {
-        let mut bytes = Vec::new();
-        append(&mut bytes);
-        std::fs::write(std::env::var("SOP_TMP_DUMP").unwrap(), bytes).unwrap();
-    }
-    #[test]
     fn actual_ranges_normals_footprints_and_culling() {
         let mut bytes = Vec::new();
         append(&mut bytes);
