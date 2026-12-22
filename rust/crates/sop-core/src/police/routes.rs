@@ -743,8 +743,8 @@ impl Network {
         levels: Option<[i32; 2]>,
         near: &mut impl Nearby,
     ) -> Result<Option<Way>, NetworkError> {
-        let a = self.nearest(from, 40., foot, levels.map(|v| v[0]), near)?;
-        let b = self.nearest(to, 40., foot, levels.map(|v| v[1]), near)?;
+        let a = self.nearest(from, super::ROUTE_ENDPOINT_RADIUS, foot, levels.map(|v| v[0]), near)?;
+        let b = self.nearest(to, super::ROUTE_ENDPOINT_RADIUS, foot, levels.map(|v| v[1]), near)?;
         let (Some(a), Some(b)) = (a, b) else {
             return Ok(None);
         };

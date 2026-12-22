@@ -17,6 +17,8 @@ pub use shots::{GunDifficulty, Shot, ShotFrame, CarShotFrame, car_shot, shot, sh
 pub mod air;
 pub mod roadblock;
 pub use routes::{Look, Lookout, Nearby, Network, Search, Way};
+/// The street and foot searches at both ends of a police or emergency route.
+pub const ROUTE_ENDPOINT_RADIUS: f64 = 40.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Livery {

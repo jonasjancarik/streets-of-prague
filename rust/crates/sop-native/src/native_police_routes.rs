@@ -259,15 +259,39 @@ impl State {
     ) -> Result<bool, NetworkError> {
         if !scope(at, 350.)? { return Ok(false); }
         let edges = self.candidate_edges(nav, coverage, at, 350.)?;
+        // The entire 40 m endpoint query of a segment inside the inner
+        // circle was certified by the initial 350 m query. A straight
+        // segment stays within its endpoints' disk. Keep a small margin
+        // for interpolation and tile boundaries, including exact tangency.
+        let endpoint = sop_core::police::ROUTE_ENDPOINT_RADIUS + 0.0001;
+        let inside = |p: [f64; 2]| {
+            (p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2) < (350. - endpoint).powi(2)
+        };
+        // Scope stores a union of navigation tiles for this attempt. A
+        // repeated subset cannot add an interest or change readiness.
+        // On larger maps the small directory can fill, in which case
+        // unrecorded tiles simply continue through the ordinary checks.
+        let mut seen = [sop_world::streaming::TileId(0, 0); 128];
+        let mut count = 0;
         let mut ready = true;
         for edge in edges.iter().filter(|e| !e.raw().bridge && !e.raw().tunnel) {
             for pair in edge.path().pts().windows(2) {
                 let [a,b] = [pair[0],pair[1]];
-                // Every sampled point lies on one such segment. The extra80m
-                // retains the existing emergency endpoint allowance. This is
-                // metadata admission only, never a new candidate/distance cut.
+                if inside(a) && inside(b) { continue; }
                 let mid = [(a[0]+b[0])*0.5,(a[1]+b[1])*0.5];
-                ready &= scope(mid, (b[0]-a[0]).hypot(b[1]-a[1])*0.5+80.)?;
+                let radius = (b[0]-a[0]).hypot(b[1]-a[1])*0.5 + endpoint;
+                coverage.around(mid, radius, &mut self.nearby)
+                    .map_err(|_| NetworkError::Limit("departure endpoint coverage"))?;
+                let mut new_tile = false;
+                for &(_, tile) in self.nearby.entries() {
+                    if seen[..count].contains(&tile) { continue; }
+                    new_tile = true;
+                    if let Some(slot) = seen.get_mut(count) {
+                        *slot = tile;
+                        count += 1;
+                    }
+                }
+                if new_tile { ready &= scope(mid, radius)?; }
             }
         }
         Ok(ready)
@@ -365,6 +389,19 @@ mod departure_tests {
         }).unwrap());
         assert_eq!(nav.drive.budget().usage().bytes,before,"candidate payload credit returns on a hold");
         assert!(wanted.len()<=128,"existing service intent bound remains unchanged: {}",wanted.len());
+        // Every sampled point on eligible authored edges must retain all
+        // actual route endpoints, including those outside the old disk.
+        assert!(scopes <= wanted.len() + 1);
+        for edge in candidates.iter().filter(|e| !e.raw().bridge && !e.raw().tunnel) {
+            for pair in edge.path().pts().windows(2) {
+                let [a, b] = [pair[0], pair[1]];
+                for t in [0., 0.25, 0.5, 0.75, 1.] {
+                    let p = [a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t];
+                    coverage.around(p, sop_core::police::ROUTE_ENDPOINT_RADIUS, &mut tiles).unwrap();
+                    assert!(tiles.entries().iter().all(|(_, id)| wanted.contains(id)));
+                }
+            }
+        }
         let mut witness=None;
         for edge in candidates.iter().filter(|e|!e.raw().bridge&&!e.raw().tunnel) {
             for &point in edge.path().pts() {
