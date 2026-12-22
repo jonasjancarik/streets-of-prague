@@ -31,7 +31,7 @@ fn fit(y:f32,stem:f32,unit:f32)->f32{return .2-(.2-y)*(.2-crown_base(stem,unit))
    var y=root.y;if(stem>.3&&y<.2){y=.2-(.2-y)*max((.2-crown_base(stem,unit))/(.2+.56),1.);}
    let at=tree.matrix[3].xz;let gust=frame.sway.x*.9-dot(at,frame.sway.zw)*.11;let lean=(sin(gust+tuft.x)+sin(gust*2.3+tuft.x*2.)*.5+.4)*length(root.xz)*frame.sway.y*.02;
    p=vec3(root.x*wide+offset.x+frame.sway.z*lean,y+offset.y,root.z*wide+offset.z+frame.sway.w*lean);
-   if(size==0.){p=vec3(0.,-.2,0.);}
+   if(size==0.||b.size==0.){p=vec3(0.,-.2,0.);}
  } else if(kind<4u){let litter=tuft.z< -3.5;let fallen=clamp(frame.season.x*2.-.8,0.,1.)*changes;var shrink=1.;if(tuft.z<0.&&tuft.z> -1.5){shrink=1.-bare*.85;}p*=shrink;let scale=outline(position,tree.outline_a,tree.outline_b)*select(1.,step(.01,fallen),litter);p.x*=scale;p.z*=scale;if(litter){p.y=.02-stem;}else if(tuft.z< -2.5){p.y= -stem-.01;}else if(stem>.3&&p.y<.2){p.y=.2-(.2-p.y)*max((.2-crown_base(stem,unit))/(.2+.56),1.);}}
  else {leafy=step(bare,part.z*.96+.02);if(part.x==2.){p*=step(2.,year)*step(part.z,frame.season.y);}else if(part.y> -2.5&&part.y< -1.5){p*=leafy;}let is_tree=part.y> -1.5;let is_spray=is_tree&&part.x<.5;let root=select(p,anchor,is_spray);let wide=mix(1.,outline(root,tree.outline_a,tree.outline_b),smoothstep(.15,.5,length(root.xz)));let rise=select(1.,(.2-crown_base(stem,unit))/(.2+1.3),root.y<.2);let cy=select(root.y,fit(root.y,stem,unit),root.y<.2)+(p.y-root.y)*clamp(rise,.6,1.1);var y=select(p.y,cy,is_tree);if(part.y>=0.){y=mix(-stem-select(.01,.09,part.y==0.),fit(-1.3,stem,unit),part.y);}let at=tree.matrix[3].xz;let gust=frame.sway.x*.9-dot(at,frame.sway.zw)*.11;let swing=sin(gust)+sin(gust*2.3)*.5+.4;let reach=min(length(root.xz),6.)*select(.5,1.,is_tree);let lean=swing*reach*frame.sway.y*.035;let free=uv.y-select(0.,.08,is_spray);let flutter=sin(frame.sway.x*3.7+part.z*53.)*frame.sway.y*.025*(1.-part.x)*step(.3,reach)*free;let droop=select(0.,reach*reach*.23+select(0.,free*.46,is_spray),year==1.75&&is_tree);p=vec3(p.x*wide+frame.sway.z*lean,y+flutter-droop,p.z*wide+frame.sway.w*lean);}
  var o:Out;let w=tree.matrix*vec4(p,1.);o.world=w.xyz;o.clip=camera.view_projection*w;o.depth=o.clip.w;o.normal=normalize(tree.matrix[0].xyz*normal.x/max(dot(tree.matrix[0].xyz,tree.matrix[0].xyz),.000001)+tree.matrix[1].xyz*normal.y/max(dot(tree.matrix[1].xyz,tree.matrix[1].xyz),.000001)+tree.matrix[2].xyz*normal.z/max(dot(tree.matrix[2].xyz,tree.matrix[2].xyz),.000001));o.color=color*tree.color_year.rgb;o.tuft=select(tuft,vec3(f32(tree.kind.y),tuft.y,tuft.z),kind==4u||kind==5u||part.y< -3.5);o.uv=uv;o.part=part;o.kind=kind;o.crown=vec4(position.xz,length(tree.matrix[0].xyz),clamp(frame.season.x*1.7-clamp(own+(tuft.z-.5)*.3,0.,1.)*.7,0.,1.)*changes);o.state=vec4(bare,own,year,leafy);return o;
@@ -65,12 +65,12 @@ fn over_car(world:vec3<f32>)->bool{
      c=year_color(leaf_green(c,species,i.part.z,i.part.w),i.state.y,changes,turn,i.state.z,1.)*leaf.r*1.6*mix(.34,1.16,smoothstep(.12,1.,i.part.w));
      let tilt=leaf.gb*2.-1.;n=normalize(n+(normalize(i.leaf_across)*tilt.x+normalize(i.leaf_along)*tilt.y)*.85);
    }else{c=vec3(.20,.17,.14)*leaf.r*1.5*mix(.6,1.1,i.part.w);}
- }else if(i.kind<2u&&i.tuft.z> -3.4&&i.tuft.z< -1.5&&i.part.y> -3.5){c=vec3(.165,.142,.118);}else if(i.part.y< -4.5){
+ }else if(i.kind<2u&&i.tuft.z> -3.4&&i.tuft.z< -1.5&&i.part.y> -3.5){c=vec3(.215,.188,.158);}else if(i.part.y< -4.5){
    let grain=textureSample(bark,bark_sampler,i.uv);
    c=select(mix(vec3(.20,.165,.13),vec3(.40,.32,.225),smoothstep(.2,.6,grain.a))*mix(.62,1.,smoothstep(.02,.5,i.uv.y)),vec3(.030,.032,.030),i.part.z>.5);
    if(i.part.z<.5){n=bark_normal(n,i.world,i.uv,(grain.gb*2.-1.)*.35);}
  }
- else if(i.part.y< -3.5){c=vec3(.105,.090,.074)*mix(1.,.5,i.part.z);}
+ else if(i.part.y< -3.5){c=vec3(.17,.147,.122)*mix(1.,.7,i.part.z);}
  else if(i.kind<4u){if(i.tuft.z< -3.5){let fallen=clamp(frame.season.x*2.-.8,0.,1.)*changes;twig=bare_twig(i.tuft,fallen,i.crown.xy,1.,i.crown.z);}else{twig=bare_twig(i.tuft,i.state.x,i.crown.xy,step(.5,normalize(camera.eye.xyz-i.world).y),i.crown.z);}if(twig<0.){discard;}c=year_color(c,i.state.y,changes,i.crown.w,i.state.z,i.tuft.z);if(i.tuft.z>=0.&&frame.weather.w<.5){c*=mix(1.,.58,1.-smoothstep(0.,.6,i.state.x));}c=mix(c,vec3(.23,.2,.18),twig);if(i.tuft.z>=0.){let rim=smoothstep(.72,.94,length(i.tuft.xy));c*=mix(1.,.5,rim);}n=select(-n,n,front);}
  else {if(i.part.x==2.){c=mix(vec3(.94,.88,.70),vec3(.91,.72,.78),i.state.y)*i.part.w;}
  else if(i.part.x>.5){
