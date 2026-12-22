@@ -26,6 +26,11 @@ pub struct Input {
     pub interest:Interest,
     pub(crate) caster:crate::CameraUniform,
 }
+/// main.ts looks up the sun map this far along the surface (metres) and this much
+/// nearer the sun (in map depth, 0.56 m). On level ground both hide whatever casts
+/// from lower down, about 0.9 m at midday: see `avatar::sun_caster`.
+pub(crate) const LIFT:f32=0.4;
+pub(crate) const BIAS:f32=0.0004;
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) fn filter_mode(soft: bool) -> f32 {
     if soft { 3. } else { 2. }
@@ -91,7 +96,7 @@ impl Input {
         ensure!(matrix.into_iter().flatten().all(f32::is_finite),"sun shadow finite f32 matrix");
         let mut interest=Interest::receiver([centre[0],-centre[2]],height,fov,aspect,screen_up);
         let span=(high-low).max(0.);let reach=if sz.y>0.000001{span/sz.y}else{1e9};let shift=[sz.x*reach,-sz.z*reach];for a in 0..2{interest.bounds[0][a]=(interest.bounds[0][a]+shift[a].min(0.)).max(interest.centre[a]-400.);interest.bounds[1][a]=(interest.bounds[1][a]+shift[a].max(0.)).min(interest.centre[a]+400.);}
-        Ok(Self{people_simple:false,camera,milliseconds,owner_epoch,coverage_ready:false,interest,uniform:Uniform{matrix,control:[-0.0004,0.4,1./SIZE as f32,1.]},caster:crate::CameraUniform{view_projection:matrix,eye:[eye.x as f32,eye.y as f32,eye.z as f32,1.]}})
+        Ok(Self{people_simple:false,camera,milliseconds,owner_epoch,coverage_ready:false,interest,uniform:Uniform{matrix,control:[-BIAS,LIFT,1./SIZE as f32,1.]},caster:crate::CameraUniform{view_projection:matrix,eye:[eye.x as f32,eye.y as f32,eye.z as f32,1.]}})
     }
     pub(crate) fn check(&self,camera:&crate::CameraUniform)->Result<()> {ensure!(bytemuck::bytes_of(&self.camera)==bytemuck::bytes_of(camera),"sun shadow final camera/source frame mismatch");Ok(())}
 }
