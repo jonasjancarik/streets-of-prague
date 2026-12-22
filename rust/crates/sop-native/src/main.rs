@@ -5340,12 +5340,13 @@ impl App {
             self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Medical});
             // Refresh from this prefix's real queries on every retry.
             *stream.medical_pages.borrow_mut() = Some(Default::default());
-            let complete=medical.update(&mut frame,&mut random,&base_bodies)?;
+            let complete=medical.update(&mut frame,&mut self.random,&base_bodies)?;
             for (key,impacts) in medical.take_impacts(){let native_motion::Key::City(id)=key else{anyhow::bail!("medical actual impact identity");};self.audio_events.crashes(impacts,id.encoded(),listener,self.sound.as_mut()).map_err(anyhow::Error::msg)?;}
             if !complete{#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_medical_source_prefix"));return Ok(());}
             *stream.medical_pages.borrow_mut() = None;
             self.medical.credit=None;self.city_continuation=None;
         }
+        let mut random = || self.random.draw();
         if !tail_resume&&!cannon_resume&&initialized&&self.options.refuse {
             let stamp=motion.source_frame_stamp().context("Refuse actual Source stamp")?;
             let physical=self.physics.sealed_placement_stamp(u64::from(self.scene_epoch))?;

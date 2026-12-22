@@ -91,7 +91,59 @@ impl Rig {
             && env.navigation_scope(self.patient.point, 100. + margin)?)
     }
 }
+const EXIT_DRAWS: usize = 24;
+const EXIT_RADIUS: f64 = 350.;
+
+fn departure_point(
+    edges: &[Arc<sop_core::network::DriveEdge>],
+    at: Point,
+    random: &mut impl FnMut() -> f64,
+) -> Result<Option<Point>, NetworkError> {
+    if edges.is_empty() {
+        return Ok(None);
+    }
+    let edge = &edges[(sample(random)? * edges.len() as f64).floor() as usize];
+    if edge.raw().bridge || edge.raw().tunnel {
+        return Ok(None);
+    }
+    let q = edge.path().at(sample(random)? * edge.path().length());
+    let point = [q.x, q.y];
+    Ok((distance(point, at) >= 250.).then_some(point))
+}
+
+/// Source draws only these endpoints, in order, and can stop at any
+/// successful heading. Preview the longest possible prefix on a copy.
+/// No shared draw or policy change precedes a missing endpoint retry.
+/// Neither sight nor the optional patient replan consumes random draws.
+pub(super) fn departure_candidates(
+    routes: &mut native_police_routes::State,
+    navigation: &Navigation,
+    coverage: &Coverage,
+    at: Point,
+    mut preview: sop_core::random::SessionRandom,
+    mut scope: impl FnMut(Point, f64) -> Result<bool, NetworkError>,
+) -> Result<Option<native_police_routes::ReservedEdges>, NetworkError> {
+    if !scope(at, EXIT_RADIUS)? {
+        return Ok(None);
+    }
+    let edges = routes.candidate_edges(navigation, coverage, at, EXIT_RADIUS)?;
+    let endpoint = sop_core::police::ROUTE_ENDPOINT_RADIUS;
+    let mut ready = true;
+    let mut checked = 0;
+    for _ in 0..EXIT_DRAWS {
+        if let Some(point) = departure_point(&edges, at, &mut || preview.draw())?
+            && distance(point, at) >= EXIT_RADIUS - endpoint - 0.0001
+        {
+            ready &= scope(point, endpoint)?;
+            checked += 1;
+        }
+    }
+    tracing::debug!(target: "sop_native::residency", candidates = edges.len(), checked, ready, "ambulance exit support");
+    Ok(ready.then_some(edges))
+}
+
 pub(super) struct Roads<'a, E, R> {
+    pub exit_candidates: Option<native_police_routes::ReservedEdges>,
     pub environment: &'a E,
     pub routes: &'a mut native_police_routes::State,
     pub navigation: &'a Navigation,
@@ -138,28 +190,19 @@ impl<E: Environment, R: FnMut() -> f64> ambulance::Roads for Roads<'_, E, R> {
         &mut self,
         car: &sop_core::driving::Car,
     ) -> Result<Option<sop_core::police::Way>, NetworkError> {
-        let edges = self
-            .routes
-            .edges(self.navigation, self.coverage, [car.x, car.y], 350.)?;
+        let edges = self.exit_candidates.take()
+            .ok_or(NetworkError::Invalid("medical exit without candidate receipts"))?;
         let mut best = -2.;
         let mut result = None;
-        for _ in 0..24 {
-            if edges.is_empty() {
-                break;
-            }
-            let e = &edges[(sample(self.random)? * edges.len() as f64).floor() as usize];
-            if e.raw().bridge || e.raw().tunnel {
+        for _ in 0..EXIT_DRAWS {
+            let Some(point) = departure_point(&edges, [car.x, car.y], self.random)? else {
                 continue;
-            }
-            let q = e.path().at(sample(self.random)? * e.path().length());
-            if distance([q.x, q.y], [car.x, car.y]) < 250. {
-                continue;
-            }
+            };
             let Some(path) = self.routes.route_with_foot(
                 self.navigation,
                 self.coverage,
                 [car.x, car.y],
-                [q.x, q.y],
+                point,
                 true,
                 None,
             )?
@@ -188,4 +231,78 @@ pub(super) fn sample(random: &mut impl FnMut() -> f64) -> Result<f64, NetworkErr
     } else {
         Err(NetworkError::Invalid("medical shared Source random"))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn actual_ambulance_exits_keep_all_sampled_endpoints_without_distant_roads() {
+    use sop_core::random::SessionRandom;
+    use sop_world::{MapIndex, streaming::NearbyTiles};
+    use std::collections::BTreeSet;
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+    let index = Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+    let coverage = Coverage::new(&index);
+    let at = [-4373.63214408067, 2125.772635509082];
+    let mut tiles = NearbyTiles::new(49).unwrap();
+    coverage.around(at, 431., &mut tiles).unwrap();
+    let mut nav = Navigation::full_city(&index).unwrap();
+    for &(_, tile) in tiles.entries() {
+        crate::navigation::tests::load_fire_metadata(&mut nav, &root, &index, tile);
+    }
+    let mut routes = native_police_routes::State::new(&nav).unwrap();
+    let edges = routes.edges(&nav, &coverage, at, 350.).unwrap();
+    let mut full = BTreeSet::new();
+    assert!(!routes.way_out_ready(&nav, &coverage, at, |p, r| {
+        coverage.around(p, r, &mut tiles).unwrap();
+        full.extend(tiles.entries().iter().map(|(_, t)| *t));
+        Ok(nav.near(&tiles).is_ok())
+    }).unwrap());
+    let before = nav.drive.budget().usage().bytes;
+    let mut avoided = 0;
+    let mut required = 0;
+    let mut max_tiles = 0;
+    for seed in 1..=128 {
+        let start = SessionRandom::from_seed(seed * 10007).unwrap();
+        let mut wanted = BTreeSet::new();
+        let ready = departure_candidates(&mut routes, &nav, &coverage, at, start, |p, r| {
+            coverage.around(p, r, &mut tiles).unwrap();
+            wanted.extend(tiles.entries().iter().map(|(_, t)| *t));
+            Ok(nav.near(&tiles).is_ok())
+        }).unwrap();
+        assert_eq!(start.draws(), 0);
+        max_tiles = max_tiles.max(wanted.len());
+        assert!(wanted.is_subset(&full));
+        if let Some(selected) = &ready {
+            assert!(selected.iter().zip(&edges).all(|(a, b)| Arc::ptr_eq(a, b)));
+            assert_eq!(selected.len(), edges.len());
+            avoided += 1;
+        }
+        // Independently replay the original random order. A successful
+        // heading uses a prefix, so verify all possible early exits.
+        let mut old = start;
+        let mut actual = start;
+        let mut missing = false;
+        for _ in 0..24 {
+            let edge = &edges[(old.draw() * edges.len() as f64).floor() as usize];
+            let mut expected = None;
+            if !edge.raw().bridge && !edge.raw().tunnel {
+                let q = edge.path().at(old.draw() * edge.path().length());
+                if distance([q.x, q.y], at) >= 250. {
+                    expected = Some([q.x, q.y]);
+                    coverage.around([q.x, q.y], 40., &mut tiles).unwrap();
+                    assert!(tiles.entries().iter().all(|(_, t)| wanted.contains(t)));
+                    missing |= nav.near(&tiles).is_err();
+                }
+            }
+            assert_eq!(departure_point(&edges, at, &mut || actual.draw()).unwrap(), expected);
+            assert_eq!((actual.draws(), actual.state()), (old.draws(), old.state()));
+        }
+        assert_eq!(ready.is_none(), missing);
+        required += usize::from(missing);
+        drop(ready);
+        assert_eq!(nav.drive.budget().usage().bytes, before);
+    }
+    eprintln!("ambulance exit: {} edges, {} old tiles, {max_tiles} max sampled, {avoided} avoided holds, {required} retained", edges.len(), full.len());
+    assert!(avoided > 0 && required > 0);
 }

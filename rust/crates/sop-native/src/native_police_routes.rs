@@ -220,7 +220,7 @@ impl State {
         self.prepare(nav, coverage)?;
         self.candidate_edges(nav, coverage, at, radius)
     }
-    fn candidate_edges(
+    pub(crate) fn candidate_edges(
         &mut self, nav: &Navigation, coverage: &Coverage, at: [f64;2], radius: f64,
     ) -> Result<ReservedEdges, NetworkError> {
         if !nav.drive.owns_identity(&self.owner) {
