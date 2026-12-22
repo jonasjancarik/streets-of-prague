@@ -388,8 +388,8 @@ fn actual_mapped_stairs_and_surveyed_coverage()->Result<()>{
  Ok(())
 }
 
-/// Heights of the overhead depth sheet, and of the bare lattice it starts from, at a point.
-fn depth_sheet(tile:&crate::tile_job::PreparedTile,x:f64,y:f64)->[f64;2]{
+/// Heights of the overhead depth sheet, now and lowered at graded roads alone as it was before, at a point.
+fn depth_sheet(tile:&crate::tile_job::PreparedTile,old:&[f32],x:f64,y:f64)->[f64;2]{
     let bank=tile.land_use.as_ref().unwrap().as_ref().unwrap();
     let grid=&tile.world.tiles[0].grid;
     let corner=tile.world.tiles[0].metadata.r#box;
@@ -403,7 +403,7 @@ fn depth_sheet(tile:&crate::tile_job::PreparedTile,x:f64,y:f64)->[f64;2]{
             let at=|h:[f64;3]|h[0]+s*(h[1]-h[0])+t*(h[2]-h[0]);
             (s>=-1e-6&&t>=-1e-6&&s+t<=1.000001).then(||[
                 at([a[1],b[1],c[1]]),
-                at([a,b,c].map(|p|grid.sample(p[0]-corner[0],-p[2]-corner[1])-0.3)),
+                at([a,b,c].map(|p|{let [i,j]=[p[0]-corner[0],-p[2]-corner[1]].map(|v|(v/grid.step).round() as usize);f64::from(old[j*grid.n+i])-0.3})),
             ])
         })
     }).unwrap()
@@ -412,7 +412,8 @@ fn depth_sheet(tile:&crate::tile_job::PreparedTile,x:f64,y:f64)->[f64;2]{
 #[test]
 #[ignore="actual ground and tunnels under the overhead depth sheet"]
 fn the_overhead_depth_sheet_hides_tunnels_and_not_the_paving()->Result<()>{
-    let files=Files(PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").unwrap()));
+    let data=std::env::var_os("SOP_NATIVE_DATA").map_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"),PathBuf::from);
+    let files=Files(data);
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
     let catalogue=Arc::new(crate::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json"))?,&ready(files.read("lamps.bin.gz"))?)?);
@@ -422,15 +423,17 @@ fn the_overhead_depth_sheet_hides_tunnels_and_not_the_paving()->Result<()>{
         .build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false);
     // Andel. The first three were dark in the picture of 22 December, the other three were paved.
     let tile=build(51,57)?;
+    let old=crate::land_use::depth::graded_only(&tile.world)?;
     for [x,y] in [[-4381.74,1336.11],[-4380.5,1331.15],[-4390.42,1331.15],[-4384.53,1337.35],[-4394.64,1340.45],[-4391.66,1330.53]] {
-        let ([sheet,lattice],ground)=(depth_sheet(&tile,x,y),tile.world.ground(x,y));
-        eprintln!("{x} {y} ground {ground:.3}: sheet above it by {:.3}, on the bare lattice by {:.3}",sheet-ground,lattice-ground);
+        let ([sheet,before],ground)=(depth_sheet(&tile,&old,x,y),tile.world.ground(x,y));
+        eprintln!("{x} {y} ground {ground:.3}: sheet above it by {:.3}, before by {:.3}",sheet-ground,before-ground);
         assert!(sheet<ground,"the sheet hides the paving at {x} {y}");
     }
     // The north mouth of the Letna tunnel and the one through the Vysehrad rock.
     for (i,j) in [(56,69),(55,53)] {
         let tile=build(i,j)?;
         let world=&tile.world;
+        let old=crate::land_use::depth::graded_only(world)?;
         let [x0,y0,x1,y1]=world.tiles[0].metadata.r#box;
         let (mut hidden,mut open,mut shown,mut worst)=(0,0,0,0_f64);
         for (l,s) in world.levels.iter().zip(&world.tiles[0].metadata.structures).filter(|(_,s)|s.level<0) {
@@ -439,8 +442,8 @@ fn the_overhead_depth_sheet_hides_tunnels_and_not_the_paving()->Result<()>{
                 if x>=x1||y>=y1||!l.mask.at(x,y){continue;}
                 // The least height any bore has inside; a wider one is up to 1.65 m higher.
                 let crown=world.level_floor(l,s,x,y)+3.3;
-                let [sheet,lattice]=depth_sheet(&tile,x,y);
-                if lattice<=crown {open+=1;continue;}
+                let [sheet,before]=depth_sheet(&tile,&old,x,y);
+                if before<=crown {open+=1;continue;}
                 hidden+=1;
                 if sheet<=crown {shown+=1;worst=worst.max(crown-sheet);}
             }

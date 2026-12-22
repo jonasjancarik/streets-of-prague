@@ -91,6 +91,22 @@ fn lower(
     Ok(low)
 }
 
+/// The lattice under the sheet as it was before surveyed ground lowered it: only at graded roads.
+#[cfg(test)]
+pub(crate) fn graded_only(world: &World) -> Result<Vec<f32>> {
+    let mut meter = Meter {
+        work_limit: WORK,
+        limit: 64 * 1024 * 1024,
+        retained: 64 * 1024 * 1024,
+        stats: Stats::default(),
+        cancel: &|| false,
+    };
+    let t = &world.tiles[0];
+    let (boxes, _) = crate::bounded::physics::depth_boxes(world, 64 * 1024 * 1024)?;
+    let [x, y, _, _] = t.metadata.r#box;
+    lower(&t.grid, [x, y], &boxes, |x, y| world.ground(x, y), &mut meter)
+}
+
 pub(super) fn prepare(world: &World, out: &mut Prepared, meter: &mut Meter<'_>) -> Result<()> {
     let t = &world.tiles[0];
     if world.declared_level(0).is_none() || !t.metadata.structures.iter().any(|s| s.level < 0) {
