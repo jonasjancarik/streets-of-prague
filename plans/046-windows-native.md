@@ -382,6 +382,29 @@ down from 20 in liveLow34. A bus needed (62,62) at step 2370, rebuilding
 the street that had been prepared without collision input. On Lidická
 a required wire pole held step 73 for 299 ms before the measured walk.
 
+**B39 and B40** (through 83a698952 plus inherited changes). The drive
+uses the same 3 GiB city CPU limit as liveLow38. Both Lidická walks
+use Immediate, the same daylight clock and the same 28.6 m path.
+All four runs had focus. Exclude lidI40, which lost focus and stayed still.
+
+| Trace | FPS | p95 / p99 / worst ms | >16.67 / 33 ms | Pauses ≥50 ms | CPU / GPU ms | Peak RAM / GPU MiB |
+| --- | ---: | ---: | --- | --- | ---: | ---: |
+| liveLow39, 960 m | 181.5 | 9.15 / 11.50 / 20.50 | 7 / 0 | none | 5.33 / 2.53 | 3,818 / 2,161 |
+| liveLow40, 960 m | 185.2 | 8.77 / 11.56 / 29.85 | 9 / 0 | none | 5.21 / 2.54 | 3,849 / 2,161 |
+| lidI39 | 151.2 | 10.54 / 13.47 / 26.42 | 7 / 0 | none | 6.44 / 2.10 | 3,944 / 2,049 |
+| lidI40b | 152.5 | 10.71 / 13.08 / 21.61 | 4 / 0 | none | 6.38 / 2.09 | 3,965 / 2,067 |
+
+0e8945919 keeps collision input on fully funded opening streets. In both
+repeats the same bus found its paid recipe at step 2370, about 36 s after
+it was ready. The worst repeated step fell from 880 to 35 and 31 ms.
+2fc5c555c restores up to three paid neighbors together before retrying
+the same footprint. 83a698952 reuses unchanged desktop HUD controls.
+Mean frame uploads fell from 195 to 137 KiB driving and 320 to 265 KiB
+walking. Focus matters because inactive windows hide those controls.
+The walk produced 152.4 distinct camera positions/s with 352 active
+pedestrians at the end. Separate stationary overhead views in both
+runs had one 38 ms interval around step 475.
+
 A separate allocation trace of ticks 400–3840 includes Rust requests
 on the frame and renderer threads. Median requested bytes on repeated
 steps fell from 1.24 to 0.81 MB, on advancing frames from 1.78 to
@@ -435,6 +458,10 @@ measured optimization. Remaining coverage and tradeoffs are noted below.
    and obstacle work within its valid lifetime. Bridge masks, passenger
    retirement, driver holds and tile-grid tests passed. Moving blockers
    stay live. The full crowd step averaged 0.63 ms on the phaseB33 drive.
+   922478a47 skips noncrossing spans of long foot surface outlines.
+   On 3,294 real rings all 989,034 containment answers matched. Median
+   time across 11 interleaved runs fell from 78.8 to 45.1 ms for that
+   query set. This isolated result does not predict total frame cost.
 4. [x] Count tree casters and measure GPU shadow passes where supported. Cull
    conservatively for the sun view including offscreen and low-sun shadows.
    053e3af85 and dc60ec33c cut sun work and merge contiguous visible
