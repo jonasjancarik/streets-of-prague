@@ -31,8 +31,10 @@ struct Gather {
     /// Above zero for people and cars, below for leaves and soil.
     weight: f32,
 }
+/// Map corners carry rounding: some tiles are 250.00000000000023 m wide, and all
+/// must fill the same place in the renderer's atlas.
 pub fn side(box_: [f64; 4]) -> usize {
-    ((box_[2] - box_[0]) / STEP).ceil() as usize
+    ((box_[2] - box_[0]) / STEP - 1e-6).ceil() as usize
 }
 /// The texels plus the carriageway mask that signs them.
 pub(super) fn bytes(box_: [f64; 4]) -> usize {
@@ -348,6 +350,17 @@ impl Cues {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_tile_of_the_grid_has_the_same_side() {
+        for k in 0..160 {
+            let x = -17313.84 + 250. * f64::from(k);
+            assert_eq!(side([x, 0., x + 250., 250.]), 500, "{k}");
+        }
+        // Tile 61_50 as the map file has it.
+        assert_eq!(side([-2063.84, -569.33, -1813.84, -319.33]), 500);
+        assert!((-1813.84_f64 + 2063.84) > 250., "this tile is wider than the grid by rounding");
+        assert_eq!(side([0., 0., 249.6, 249.6]), 500);
+    }
     #[test]
     fn distances_fills_and_marks_land_on_texel_centres() -> Result<()> {
         let box_ = [100., -50., 110., -40.];
