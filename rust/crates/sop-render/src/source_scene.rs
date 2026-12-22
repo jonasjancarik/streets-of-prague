@@ -628,7 +628,7 @@ pub struct ReadySourceScene {
     pub(crate) chip_vertices:wgpu::Buffer,
     area_world:[crate::antialiasing::Pipeline;2],
     actor: crate::antialiasing::Pipeline,
-    shadow_canopy:wgpu::RenderPipeline,shadow_actor:wgpu::RenderPipeline,shadow_hatch:Option<wgpu::RenderPipeline>,shadow_avatar:Option<[wgpu::RenderPipeline;2]>,shadow_traffic:Option<wgpu::RenderPipeline>,
+    shadow_canopy:wgpu::RenderPipeline,shadow_actor:wgpu::RenderPipeline,shadow_hatch:Option<wgpu::RenderPipeline>,shadow_avatar:Option<[wgpu::RenderPipeline;2]>,shadow_avatar_sun:Option<[wgpu::RenderPipeline;2]>,shadow_traffic:Option<wgpu::RenderPipeline>,
     traffic: Option<crate::antialiasing::Pipeline>,
     canopy: [crate::antialiasing::Pipeline; 2],
     tunnel: [crate::antialiasing::Pipeline; 2],
@@ -1023,7 +1023,7 @@ impl Renderer {
                     source_shaders::shader(f)
                 }?;
                 let source=if matches!(f,Family::World){source_shaders::station_glass(source,atmosphere.is_some())}else{source};
-                if matches!(f,Family::World) && self.city_cars.is_some(){crate::city_cars::impacts::shader(source)}else if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source, true)}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
+                if matches!(f,Family::World) && self.city_cars.is_some(){crate::city_cars::impacts::shader(source)}else if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source, true)}else if matches!(f,Family::Avatar){let source=crate::avatar::sun_caster(source)?;Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
             })
             .collect::<Result<Vec<_>>>()?;
         let chip_shader=crate::shelter_chips::shader(atmosphere.is_some())?;
@@ -1091,7 +1091,7 @@ impl Renderer {
         let shadow_canopy=shadow(2,&canopy.layout,&empty_layout,"vs_main",&[Some(mesh_buffer())],None,None);
         let shadow_actor=shadow(1,actor_layout,&empty_layout,"vs_main",&[Some(Actor::layout())],Some(wgpu::Face::Back),None);
         let shadow_hatch=hatch.map(|hatch|shadow(4,&hatch.layout,&empty_layout,"vs_main",&crate::hatch::vertex_layouts().map(Some),None,None));
-        let shadow_avatar=avatar.map(|avatar|[false,true].map(|phone|shadow(5,&avatar.pose_layout,&avatar.material_layout,if phone{"vs_phone"}else{"vs_body"},&crate::avatar::vertex_layouts().map(Some),phone.then_some(wgpu::Face::Back),if phone{None}else{Some("fs_shadow")})));
+        let [shadow_avatar,shadow_avatar_sun]=["vs_body","vs_body_sun"].map(|body|avatar.map(|avatar|[false,true].map(|phone|shadow(5,&avatar.pose_layout,&avatar.material_layout,if phone{"vs_phone"}else{body},&crate::avatar::vertex_layouts().map(Some),phone.then_some(wgpu::Face::Back),if phone{None}else{Some("fs_shadow")}))));
         let shadow_traffic=self.city_cars.as_ref().map(|cars|shadow(0,&cars.impacts.layout,&empty_layout,"vs_traffic",&crate::city_cars::vertex_layouts().map(Some),None,None));
         let triangles = wgpu::PrimitiveTopology::TriangleList;
         let le = wgpu::CompareFunction::LessEqual;
@@ -1366,7 +1366,7 @@ impl Renderer {
             station_glass,
             area_world,
             chip_pipeline,chip_vertices,
-            actor,shadow_canopy,shadow_actor,shadow_hatch,shadow_avatar,shadow_traffic,
+            actor,shadow_canopy,shadow_actor,shadow_hatch,shadow_avatar,shadow_avatar_sun,shadow_traffic,
             traffic,
             canopy: canopy_p,
             tunnel: tunnel_p,
@@ -3294,7 +3294,7 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if self.avatar_visible&&!self.detailed_avatar_visible{let a=&self.actors[0];pass.set_pipeline(&source.shadow_actor);pass.set_bind_group(1,&a.bind,&[]);pass.set_vertex_buffer(0,a.vertices.slice(..));pass.set_index_buffer(a.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..a.count,0,0..1);d.actor_draws+=1;d.triangles+=u64::from(a.count)/3;}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if self.detailed_avatar_visible{self.detailed_avatar.as_ref().context("Source detailed avatar caster absent")?.draw_with(&mut pass,&mut d,source.shadow_avatar.as_ref().context("Source detailed avatar shadow pipeline absent")?);}
+  if self.detailed_avatar_visible{self.detailed_avatar.as_ref().context("Source detailed avatar caster absent")?.draw_with(&mut pass,&mut d,source.shadow_avatar_sun.as_ref().context("Source detailed avatar shadow pipeline absent")?);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if source.actors==SourceActors::NativeDetailed&& let Some(h)=&self.hatch{for glass in [false,true]{h.draw_secondary_with(&mut pass,glass,&mut d,source.shadow_hatch.as_ref().context("Source formed Hatch shadow pipeline absent")?);}}
   if self.original_hatch_visible{if source.actors==SourceActors::PortableCanonical{let a=&self.actors[1];pass.set_pipeline(&source.shadow_actor);pass.set_bind_group(1,&a.bind,&[]);pass.set_vertex_buffer(0,a.vertices.slice(..));pass.set_index_buffer(a.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..a.count,0,0..1);d.actor_draws+=1;d.triangles+=u64::from(a.count)/3;}else{let h=self.hatch.as_ref().context("Source formed Hatch caster absent")?;for glass in [false,true]{h.draw_with(&mut pass,glass,&mut d,source.shadow_hatch.as_ref().context("Source formed Hatch shadow pipeline absent")?);}}}
