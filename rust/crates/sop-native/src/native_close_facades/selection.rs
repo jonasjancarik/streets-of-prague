@@ -69,7 +69,8 @@ pub(crate) fn collect<'a>(
                 continue;
             };
             let old = visible(view.ticket, w.id);
-            if distance <= if old { keep } else { reach } {
+            let far = w.detail_reach();
+            if distance <= if old { keep.min(far + keep - reach) } else { reach.min(far) } {
                 total += 1;
                 let candidate = (
                     distance - if old { 3. } else { 0. },

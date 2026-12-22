@@ -18,7 +18,9 @@ mod detail;
 mod fittings;
 mod gpu;
 mod paving;
+mod props;
 mod rubbish;
+mod sheets;
 mod street;
 pub(crate) mod bench_materials;
 #[cfg(test)]
@@ -28,7 +30,7 @@ pub use textures::CanonicalBinAtlas;
 pub const MAX_INSTANCES: usize = 1024;
 pub const MAX_TILES: usize = 64;
 const MAX_CANDIDATES: usize = 65536;
-pub const OWNED_GPU_BYTES: u64 = street::BUFFER+street::TEXTURES+161232 + textures::GPU_BYTES + paving::POSE_BYTES + paving::GPU_BYTES + 16;
+pub const OWNED_GPU_BYTES: u64 = street::BUFFER+street::TEXTURES+props::BUFFER+props::TEXTURES+161232 + textures::GPU_BYTES + paving::POSE_BYTES + paving::GPU_BYTES + 16;
 #[derive(Clone, Copy)]
 pub struct TileView<'a> {
     pub ticket: Ticket,
@@ -45,7 +47,7 @@ pub struct Status {
     pub paving_candidates:[usize;2],
     pub paving_visible:[usize;2],
     pub street_visible:usize,
-    pub shelter_prints:u32,
+    pub props_visible: u32,
     pub rubbish_visible: [u32; sop_world::native_bins::rubbish::Item::COUNT],
     pub fittings_visible: [u32; 2],
     street_rows:[[u32;22];2],
@@ -64,6 +66,7 @@ struct Frame {
     ids: Vec<u32>,
     next: Vec<[[f32; 4]; 4]>,
     paving:Vec<[f32;16]>,
+    props: props::Visible,
     catalogue: Option<Arc<Catalogue>>,
     next_catalogue: Option<Arc<Catalogue>>,
     status: Status,
@@ -78,6 +81,7 @@ impl Frame {
             ids: Vec::with_capacity(MAX_CANDIDATES),
             next: Vec::with_capacity(MAX_INSTANCES),
             paving:Vec::with_capacity(paving::CAPACITY),
+            props: props::Visible::new(),
             catalogue: None,
             next_catalogue: None,
             status: Status::default(),
@@ -100,6 +104,7 @@ impl Frame {
             + (self.pins.capacity() + self.next_pins.capacity()) * size_of::<Pin>()
             + self.ids.capacity() * 4
             + (self.next.capacity()+self.paving.capacity()) * 64
+            + self.props.bytes()
     }
     fn push(
         &mut self,
@@ -315,13 +320,14 @@ pub struct ReadyBins {
     samples: u32,
     vertices: [wgpu::Buffer; 2],
     street_bank:street::Bank,
+    props_bank: props::Bank,
     paving: [wgpu::Buffer;4],
     poses: wgpu::Buffer,
     options: wgpu::Buffer,
     pose_bind: wgpu::BindGroup,
     pub(crate) material_bind: wgpu::BindGroup,
     _texture: wgpu::Texture,
-    pipelines: [crate::sun_shadows::Pipeline; 2],
+    pipelines: [crate::sun_shadows::Pipeline; 3],
     bounds: [[[f32; 3]; 2]; 2],
     frame: Frame,
 }
@@ -345,10 +351,10 @@ impl ReadyBins {
         self.frame.status
     }
     pub fn retained_gpu_bytes(&self) -> u64 {
-        self.buffer_bytes() + self.street_bank.texture_bytes() + crate::texture_resolution::rgba_texture_bytes(&self._texture)
+        self.buffer_bytes() + self.street_bank.texture_bytes() + self.props_bank.texture_bytes() + crate::texture_resolution::rgba_texture_bytes(&self._texture)
     }
     fn buffer_bytes(&self) -> u64 {
-        street::BUFFER+self.vertices.iter().chain(&self.paving).map(wgpu::Buffer::size).sum::<u64>()
+        street::BUFFER+props::BUFFER+self.vertices.iter().chain(&self.paving).map(wgpu::Buffer::size).sum::<u64>()
             + self.poses.size()
             + self.options.size()
     }
@@ -388,6 +394,7 @@ impl ReadyBins {
         }
         let index = usize::from(!self.frame.status.street);
         self.draw_street(p,stats,index,false);
+        self.draw_props(p, stats, false);
         p.set_pipeline(&self.pipelines[index]);
         p.set_bind_group(1, &self.pose_bind, &[]);
         p.set_bind_group(2, &self.material_bind, &[]);
@@ -407,6 +414,7 @@ impl ReadyBins {
         }
         let index = usize::from(!self.frame.status.street);
         self.draw_street(p,stats,index,true);
+        self.draw_props(p, stats, true);
         p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&self.pipelines[index]));
         p.set_bind_group(1, &self.pose_bind, &[]);
         p.set_bind_group(2, &self.material_bind, &[]);
@@ -476,7 +484,7 @@ impl Renderer {
     pub fn retained_furniture_bin_texture_bytes(&self) -> u64 {
         self.furniture_bins
             .as_ref()
-            .map_or(0, |r|r.street_bank.texture_bytes()+crate::texture_resolution::rgba_texture_bytes(&r._texture))
+            .map_or(0, |r|r.street_bank.texture_bytes()+r.props_bank.texture_bytes()+crate::texture_resolution::rgba_texture_bytes(&r._texture))
     }
     pub fn retained_furniture_bin_cpu_bytes(&self) -> usize {
         self.furniture_bins
@@ -527,6 +535,7 @@ impl Renderer {
             bank.frame.prepare_rubbish(&camera, &mut status);
         }
         bank.frame.prepare_fittings(&camera, &mut status);
+        bank.frame.prepare_props(&camera, [seconds, dark], &mut status);
         options[2]=dark as f32;
         let clock_upload=if street && status.street_visible!=0{bank.street_bank.tick(&self.queue,((seconds/60.).floor().rem_euclid(720.)) as u32)}else{(0,0)};
         if !bank.frame.next.is_empty() {
@@ -578,10 +587,13 @@ pub fn shader(profile: SourceProfile) -> String {
         "fn bins_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}".into()
     };
     let sun=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::sun_shadows::WGSL}else{"fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}"};
+    let lamps=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::street_lamps::WGSL}else{"fn source_lamp_light(w:vec3<f32>,n:vec3<f32>,roofs:bool)->vec3<f32>{return vec3(0.);}"};
     format!(
-        "{sun}\n{}\n{}\n{}\n{fog}",
+        "{sun}\n{lamps}\n{}\n{}\n{}\n{}\n{}\n{fog}",
+        crate::eye_relative::WGSL,
         crate::material_closure::WGSL,
         crate::light_models::WGSL,
-        include_str!("bins.wgsl")
+        include_str!("bins.wgsl"),
+        include_str!("props.wgsl")
     )
 }

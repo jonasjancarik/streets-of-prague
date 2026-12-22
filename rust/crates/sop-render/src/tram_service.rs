@@ -353,7 +353,7 @@ pub fn shader() -> Result<String> {
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
-        crate::car_environment::frame::wgsl(),
+        crate::car_environment::frame::rail_wgsl(),
         include_str!("tram_service.wgsl")
     ))
 }

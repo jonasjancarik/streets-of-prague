@@ -16,6 +16,7 @@ mod inference;
 pub mod fountains;
 pub mod rubbish;
 pub mod sites;
+pub mod street_props;
 pub use rigid::{MAX_RIGID_BINS, RigidPose, RigidSource};
 const MAX_JSON: usize = 16 * 1024 * 1024;
 const MAX_ROWS: usize = 131072;
@@ -317,6 +318,7 @@ impl MappedInstance {
         match self.kind {
             WallPostBox => Some([0.8999999761581421, 1.39803147315979]),
             AdvertisingColumn => Some([0., 3.490000009536743]),
+            StreetProp => Some([0., 2.7]),
             DrinkingFountain => Some([0., 1.065000057220459]),
             k if k as usize>=20 && !k.flat()=>Some(furniture::models::BOUNDS[k as usize-20].map(|p|p[1])),
             _ => None,
@@ -335,6 +337,7 @@ pub struct Receipt {
     grates: Vec<[f32;16]>,
     drinking_bowls: Vec<[f32;16]>,
     rubbish: Vec<rubbish::Piece>,
+    props: Vec<street_props::Prop>,
     work: u64,
     staging_bytes: usize,
 }
@@ -366,6 +369,7 @@ impl Receipt {
     pub fn grates(&self)->&[[f32;16]] {&self.grates}
     pub fn drinking_bowls(&self) -> &[[f32; 16]] { &self.drinking_bowls }
     pub fn rubbish(&self) -> &[rubbish::Piece] { &self.rubbish }
+    pub fn props(&self) -> &[street_props::Prop] { &self.props }
     pub fn work(&self) -> u64 {
         self.work
     }
@@ -376,6 +380,7 @@ impl Receipt {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.instances.capacity() * size_of::<Instance>() + self.mapped.capacity()*size_of::<MappedInstance>()+self.grates.capacity()*64
             + self.rubbish.capacity() * size_of::<rubbish::Piece>()
+            + self.props.capacity() * size_of::<street_props::Prop>()
             + self.drinking_bowls.capacity() * size_of::<[f32; 16]>()
     }
     pub fn pinned_world_bytes(&self) -> Result<usize> {
@@ -396,6 +401,7 @@ pub(crate) fn prepare(
     sources: Option<&TileSources>,
     catalogue: Arc<Catalogue>,
     source_digest: [u8; 32],
+    gables: &[Option<crate::building_shell::Gable>],
     cancelled: impl Fn() -> bool,
 ) -> Result<(Receipt,crate::native_benches::Receipt)> {
     ensure!(!cancelled(), "bin preparation cancelled");
@@ -457,7 +463,7 @@ pub(crate) fn prepare(
     let count=candidates().count();
     let plans=&world.planned_furniture;
     let plan_reserve=plans.len()*(size_of::<MappedInstance>()+size_of::<furniture::Spot>()+64)+crate::native_benches::standing_reservation(plans.len())+crate::native_benches::extra_bytes(plans.iter().map(|p|crate::native_benches::standing_extra(p.kind,p.size)).sum());
-    let reserve=json.len()*16+solid_bytes+plan_reserve+rubbish::MAX_BYTES+fountains::MAX_BYTES
+    let reserve=json.len()*16+solid_bytes+plan_reserve+rubbish::MAX_BYTES+fountains::MAX_BYTES+street_props::MAX_BYTES
         + count*(size_of::<Row>()+16+size_of::<MappedInstance>()+size_of::<crate::native_benches::Instance>())
         +crate::native_benches::standing_reservation(count)
         +crate::native_benches::extra_bytes(candidates().map(|r|crate::native_benches::standing_extra(r.kind,r.size)).sum());
@@ -551,6 +557,16 @@ pub(crate) fn prepare(
             }
         }
     }
+    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps,gables};
+    let (props,solids)=street_props::prepare(&around,complete,&cancelled)?;
+    if !solids.is_empty(){
+        let matrices=furniture::furniture_matrices(&solids,Default::default())?;
+        out.spots.try_reserve_exact(solids.len())?;
+        out.spots.extend(solids);
+        for (dst,src) in out.matrices.iter_mut().zip(matrices){
+            if !src.is_empty(){dst.extend(src);}
+        }
+    }
     out.validate_native_data()?;
     use furniture::Kind;
     let bins=out.matrices[Kind::Bin as usize].len();
@@ -591,7 +607,7 @@ pub(crate) fn prepare(
     let drinking_bowls = fountains::prepare(&world, &out.spots, &out.matrices[Kind::DrinkingFountain as usize], &cancelled)?;
     let mut bins=Receipt {
         world,catalogue,inferred,tile,source_digest,metadata_hash:sha256(json),instances,mapped,
-        grates,work:out.work,staging_bytes,rubbish:Vec::new(),drinking_bowls,
+        grates,work:out.work,staging_bytes,rubbish:Vec::new(),props,drinking_bowls,
     };
     let seats=crate::native_benches::stamp(&bins,[x0,y0,x1,y1],benches,&out.spots)?;
     bins.rubbish=rubbish::prepare(&bins.world,&seats,&out.spots,&cancelled)?;
@@ -685,6 +701,45 @@ mod tests {
         }
         assert!(counts.iter().all(|n| *n>0), "pavement details by type {counts:?}");
         assert!(fountains > 0);
+    }
+    #[test]
+    #[ignore="requires the complete Prague map; prints what stands where"]
+    fn prague_street_props_stand_on_free_level_pavement() {
+        use street_props::{MESHES, Model};
+        let files=Files(std::env::var_os("SOP_ACTUAL_PRAHA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let c=Arc::new(Catalogue::from_map(index.clone(),ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+        let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+        let mut counts=[0;MESHES.len()];
+        for id in [TileId(51,57),TileId(51,58),TileId(52,57),TileId(57,62),TileId(57,63),TileId(54,66),TileId(60,61),TileId(61,61),TileId(62,64),TileId(61,64),TileId(53,60),TileId(59,58),TileId(51,69),TileId(52,69)]{
+            let build=||{let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+                    // As the native game does: the browser's smaller limit refuses dense tiles.
+                    .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49);
+                ready(bytes.fetch_shell(&files,&index,crate::building_shell::Request::Requested));bytes
+                .with_standing_request(crate::standing_trees::Request::Requested)
+                .build_with_sources_and_coverage_and_bins(index.clone(),Some(source.clone()),&[],Some(c.clone()),||false).unwrap()};
+            let tile=build();
+            let bins=tile.bins.as_ref().map_err(|e|format!("{id:?} {e}")).unwrap().as_ref().unwrap();
+            let again=build();
+            assert_eq!(bins.props(),again.bins.as_ref().unwrap().as_ref().unwrap().props(),"placement must not change between visits");
+            let w=&tile.world;
+            for p in bins.props(){
+                counts[p.model as usize]+=1;
+                let (x,z,y)=(f64::from(p.matrix[12]),f64::from(p.matrix[13]),-f64::from(p.matrix[14]));
+                assert!(p.matrix.iter().all(|v|v.is_finite()));
+                if matches!(p.model,Model::Print|Model::Billboard|Model::DoubleBillboard|Model::LitBillboard|Model::LitDoubleBillboard|Model::Scaffold|Model::ScaffoldBraced|Model::ScaffoldNet){continue;}
+                eprintln!("{:?} {:.6},{:.6} heading {:.0}",p.model,50.05965+y/111232.,14.4656+x/(111320.*50.05965f64.to_radians().cos()*1.0008),f64::from(p.matrix[2]).atan2(f64::from(-p.matrix[0])).to_degrees());
+                if matches!(p.model,Model::ScaffoldBase|Model::Banner|Model::Hoarding|Model::WallPainting|Model::LampPanel|Model::GlazedColumn|Model::PastedColumn|Model::PastedColumnOld){continue;}
+                assert_eq!(w.road_at(x,y),Some(false));
+                assert_eq!(w.placement_raw(x,y,0),0);
+                assert!((w.ground(x,y)-0.03-z).abs()<0.01);
+            }
+            for p in bins.mapped().iter().filter(|p|p.kind==furniture::Kind::StreetProp){
+                assert!(bins.props().iter().any(|q|(q.matrix[12]-p.matrix[12]).abs()<0.01&&(q.matrix[14]-p.matrix[14]).abs()<0.01),"a solid needs its model");
+            }
+            eprintln!("{id:?}: {} props",bins.props().len());
+        }
+        for (m,n) in Model::ALL.iter().zip(counts){eprintln!("{m:?} {n}");}
     }
     #[test]
     #[ignore="actual production sources and complete furniture worker"]
@@ -800,6 +855,7 @@ mod tests {
                 Some(&source),
                 Arc::clone(&c),
                 p.source_digest,
+                &[],
                 || true
             )
             .is_err()
@@ -811,6 +867,7 @@ mod tests {
                 None,
                 Arc::clone(&c),
                 p.source_digest,
+                &[],
                 || false
             )
             .is_err()
@@ -824,6 +881,7 @@ mod tests {
                 Some(&source),
                 foreign,
                 p.source_digest,
+                &[],
                 || false
             )
             .is_err()

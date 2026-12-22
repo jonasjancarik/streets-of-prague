@@ -18,5 +18,12 @@ struct FootShadeOutput {
  if(input.world.y>frame.cut.y&&distance(input.world.xz,frame.cut.xz)<frame.cut.w){discard;}
  var colour=vec3(0.);
  if(atmosphere.fog_control.z>.5){colour=mix(colour,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z));}
+ // Above one half the same stream is shop light: three bands by closing time.
+ if(input.alpha>.51){
+  let band=min(2.,floor((input.alpha-.5195)/.16));let near=clamp((input.alpha-.52-band*.16)/.14,0.,1.);
+  let hour=select(light.sky_ref.w,light.sky_ref.w+24.,light.sky_ref.w<6.);
+  let lit=step(hour,array(22.5,26.,31.)[u32(band)])*light.control.z;
+  return vec4(vec3(1.,.74,.44)*1.1,near*near*.30*lit);
+ }
  return vec4(colour,input.alpha);
 }

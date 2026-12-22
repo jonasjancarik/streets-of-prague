@@ -1,6 +1,6 @@
 //! Source status regions on the native window. UIA owns no game state.
 use crate::native_live_status::{Frame, Status};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use winit::window::Window;
 #[cfg(not(windows))]
 use crate::native_speech::{Link, notify};
@@ -10,7 +10,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
     },
-    time::Duration,
 };
 #[cfg(windows)]
 use windows::{

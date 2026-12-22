@@ -58,13 +58,13 @@ their original collision shapes and overhead models.
 
 `rust/shaders/street_grime.wgsl` turns the cues into marks, shared by asphalt, setts, mosaic, slabs and road paint:
 
-- asphalt has darker, smoother wheel paths, cracks (some filled with bitumen), crazing, and oil under parked cars
+- asphalt has darker, smoother wheel paths, a few single cracks (some filled with bitumen), rare patches of hairline net cracking under the wheels, and oil under parked cars
 - grit, leaves and moss gather at the kerb; damp and moss follow the foot of a wall; gum and spills lie where people wait
 - puddles prefer the gutter and the wheel paths
 - paint wears off where wheels cross it
 - pieces of mosaic are relaid in another tone, or filled with asphalt.
 
-Weeds are real tufts: `ground_relief/weeds.rs` lists places in the joint between kerb and gutter and at the foot of house walls, and the grass near the player plants them.
+Weeds are real tufts: `ground_relief/weeds.rs` lists places in the joint between kerb and gutter and at the foot of house walls, and the grass near the player plants them, low and dusty, with two added to their tone so that the shader can tell them from lawn.
 
 Each mark fades out before it gets smaller than a pixel. From above only the broad tone, the mends and the wheel paths remain.
 

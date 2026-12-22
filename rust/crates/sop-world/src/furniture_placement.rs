@@ -10,7 +10,7 @@ pub use placement::{
 pub(crate) use zones::prepare_complete_indexed;
 pub use zones::{CompleteInput, PreparedZones, ZoneError, prepare_complete_enabled, prepare_zones};
 pub mod models;
-pub const KINDS: usize = 43;
+pub const KINDS: usize = 44;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Kind {
@@ -57,6 +57,8 @@ pub enum Kind {
     Slide,
     Sandpit,
     BoatRider,
+    /// A solid from native_bins::street_props, drawn from its own mesh bank.
+    StreetProp,
 }
 impl TryFrom<u8> for Kind {
     type Error = Error;
@@ -105,6 +107,7 @@ impl TryFrom<u8> for Kind {
             40 => Self::Slide,
             41 => Self::Sandpit,
             42 => Self::BoatRider,
+            43 => Self::StreetProp,
             _ => return Err(Error::Invalid),
         })
     }
@@ -134,7 +137,7 @@ pub const SIZE: [[f64; 2]; KINDS] = [
     [0.46,0.40],[0.46,0.40],[0.17,0.10],[0.47,0.44],[0.46,0.40],[0.46,0.40],
     [0.15,0.15],[0.15,0.15],[0.15,0.15],[0.32,0.23],[0.34,0.25],[1.60,1.02],
     [1.50,0.34],[1.84,0.39],[0.57,0.55],[0.31,0.31],[0.23,0.26],[0.26,0.43],
-    [1.47,0.92],[0.65,0.22],[1.65,0.38],[1.475,1.205],[0.70,0.26],
+    [1.47,0.92],[0.65,0.22],[1.65,0.38],[1.475,1.205],[0.70,0.26],[0.69,0.11],
 ];
 impl Kind {
     pub fn size(self) -> [f64; 2] {

@@ -97,7 +97,71 @@ fn box_times(face:vec2<f32>,size:vec2<f32>,depth:f32,ray:vec3<f32>)->vec4<f32>{
  let ty=select(face.y,size.y-face.y,ray.y>0.)/max(.001,abs(ray.y));let tz=depth/ray.z;
  return vec4(tx,ty,tz,max(0.,min(tz,min(tx,ty))));
 }
+fn lining_at(v:f32,tx:f32,ty:f32,up:f32,deep:f32)->vec3<f32>{
+ let trim=mix(vec3(.155,.115,.078),vec3(.30,.265,.213),smoothstep(.12,.16,v));
+ let flat=select(vec3(.125,.081,.055),vec3(.39,.35,.28),up>0.);
+ return select(flat,trim,tx<ty)*mix(1.,.62,deep);
+}
+// The room behind a modelled front: a photographed back wall that carries on round the
+// sides, a lowered ceiling with light panels, a hard floor and goods close to the glass.
+fn shop_room(f:vec4<f32>,b:f32,frontage:f32,eye:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{
+ let width=f.z/b*2.;let column=floor(f.x/width);let seed=floor(fract(f.w)*32768.);
+ let design=modulo(frontage,64.)-1.;let code=floor(frontage/64.)-1.;
+ let height=3.05;let depth=1.5+.9*pick(seed,column,46.);
+ let face=vec2(width*(1.-fract(f.x/width)),min(f.y,height-.01));
+ let ray=vec3(dot(eye,vec3(n.z,0.,-n.x)),eye.y,max(.001,-dot(eye,n)));
+ let t=box_times(face,vec2(width,height),depth,ray);let hit=vec3(face,0.)+ray*t.w;
+ let rear=t.z<=min(t.x,t.y);let level=!rear&&t.y<t.x;
+ let along=select(select(-hit.z,width+hit.z,ray.x>0.),hit.x,rear||level);
+ let sx=(along-width*.25)/2.7+.5;
+ let section=clamp(vec2(1.-abs(modulo(sx,2.)-1.),hit.y/2.7),vec2(.012),vec2(.985));
+ let lod=clamp(log2(max(distance(camera.eye.xyz,world)/4.,1.)),0.,5.);
+ let extra=design-20.;var room=vec3(0.);
+ if(extra>-.5){
+  room=textureSampleLevel(shop_art,shop_sampler,(vec2(modulo(extra,4.),4.+floor(extra/4.))+vec2(section.x,1.-section.y))/vec2(4.,10.875),lod).rgb;
+ }else{
+  room=textureSampleLevel(shops,shop_sampler,(vec2(modulo(design,2.),9.-floor(design*.5))+section)/vec2(2.,10.),lod).rgb;
+ }
+ // Which light the trade keeps: warm where people sit, cold where goods are sold.
+ let warm=design==4.||design==5.||design==20.||design==21.||design==0.;
+ let cold=design==11.||design==22.||design==24.||design==8.||design==13.||design==17.;
+ let tint=select(select(vec3(1.,.93,.83),vec3(.92,.98,1.05),cold),vec3(1.05,.80,.55),warm);
+ let night=smoothstep(.01,.09,light.control.w);let open=shop_open(code);
+ let lamps=mix(1.,open,night);
+ var shown=room;
+ if(level&&ray.y>0.){
+  let at=vec2(fract(hit.x/1.25),hit.z/depth);
+  let panel=smoothstep(.12,.15,at.x)*(1.-smoothstep(.55,.58,at.x))*smoothstep(.25,.3,at.y)*(1.-smoothstep(.62,.67,at.y));
+  shown=vec3(.52,.51,.48)*(.55+.45*lamps)+tint*panel*select(2.6,.7,warm)*lamps;
+ }else if(level){
+  let tile=abs(fract(vec2(hit.x,hit.z)/.45)-.5);let joint=smoothstep(.485,.495,max(tile.x,tile.y));
+  let stone=mix(vec3(.30,.27,.23),vec3(.42,.40,.37),pick(seed,column,47.));
+  shown=stone*(1.-joint*.35)*mix(1.,.6,hit.z/depth);
+ }else if(!rear){shown=room*mix(.78,.62,hit.z/depth);}
+ // Corners gather shade; daylight reaches in from the window and fades towards the back.
+ let edge=min(min(hit.x,width-hit.x)+select(1.,0.,rear||level),min(min(hit.y,height-hit.y)+select(0.,1.,level),depth-hit.z+select(0.,1.,rear)));
+ shown*=mix(.62,1.,smoothstep(0.,.32,edge));
+ let day=mix(.30,.44,1.-hit.z/depth);
+ var gain=mix(vec3(day)+tint*.13,tint*mix(.035,.62,open),night);
+ let podium=modulo(floor(code/512.),16.);
+ if(podium>.5&&t.w*ray.z>.3){
+  let near=face+ray.xy*(.3/ray.z);let base=podium*.1;
+  let rows=array<f32,28>(3.,1.,2.,7.,5.,5.,0.,5.,4.,5.,5.,6.,5.,4.,4.,5.,0.,6.,7.,4.,5.,5.,4.,5.,6.,0.,4.,3.);
+  let row=rows[u32(clamp(design,0.,27.))];
+  let across=fract(near.x/2.2+pick(seed,column,44.));let up=(near.y-base)/1.1;
+  if(up>0.&&up<1.){
+   let place=vec2(modulo(row,4.)*512.,4096.+floor(row/4.)*256.);
+   let goods=textureSampleLevel(shop_art,shop_sampler,(place+clamp(vec2(across,1.-up)*vec2(512.,256.),vec2(2.),vec2(510.,254.)))/vec2(2048.,5568.),min(lod,3.));
+   if(goods.a>.25){shown=goods.rgb*mix(.72,1.,smoothstep(0.,.12,up));gain=mix(vec3(.62),tint*mix(.04,.78,open),night);}
+  }else if(up<=0.){
+   shown=mix(vec3(.40,.35,.28),vec3(.62,.60,.56),step(.5,pick(seed,column,45.)))*mix(.5,.95,smoothstep(-.35,0.,up));
+   gain=mix(vec3(.5),tint*mix(.03,.5,open),night);
+  }
+ }
+ return shown*gain;
+}
 fn interior(f:vec4<f32>,b:f32,frontage:f32,eye:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{
+ if(frontage>63.5){return shop_room(f,b,frontage,eye,n,world);}
  let width=f.z/b*2.;let height=storey(f).x;let column=floor(f.x/width);let seed=floor(fract(f.w)*32768.);
  let design=modulo(floor(frontage),64.)-1.;
  let depth=1.05;let face=vec2(width*(1.-fract(f.x/width)),f.y);
@@ -110,58 +174,38 @@ fn interior(f:vec4<f32>,b:f32,frontage:f32,eye:vec3<f32>,n:vec3<f32>,world:vec3<
  let uv=(vec2(modulo(design,2.),9.-floor(design*.5))+section)/vec2(2.,10.);
  let lod=clamp(log2(max(distance(camera.eye.xyz,world)/4.,1.)),0.,5.);
  let stock=textureSampleLevel(shops,shop_sampler,uv,lod).rgb;
- let trim=mix(vec3(.155,.115,.078),vec3(.30,.265,.213),smoothstep(.12,.16,v));
- let flat=select(vec3(.125,.081,.055),vec3(.39,.35,.28),ray.y>0.);
- let lining=select(flat,trim,tx<ty)*mix(1.,.62,hit.z/depth);let rear=step(tz,min(tx,ty)+.0001);
- let slot=floor(frontage/64.);let open=select(step(.33,pick(seed,column,10.)),print_open(slot),slot>.5);let night=smoothstep(.01,.09,light.control.w);
- return mix(lining,stock,rear)*mix(.68,mix(.07,.6,open),night);
+ let back=mix(lining_at(v,tx,ty,ray.y,hit.z/depth),stock,step(tz,min(tx,ty)+.0001));
+ let open=step(.33,pick(seed,column,10.));let night=smoothstep(.01,.09,light.control.w);
+ return back*mix(.68,mix(.07,.6,open),night);
 }
 @group(1) @binding(11) var vinyl:texture_2d<f32>;
 struct Film {colour:vec3<f32>,cover:f32,frost:f32};
-struct Pane {at:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>,aa:f32};
 fn film_box(at:vec2<f32>,a:vec2<f32>,b:vec2<f32>,aa:f32)->f32{
  let edges=smoothstep(a-aa,a+aa,at)*(vec2(1.)-smoothstep(b-aa,b+aa,at));
  return edges.x*edges.y;
 }
-fn poster(p:Pane,slot:f32,w:f32,y:f32)->vec4<f32>{
- let uv=vec2(p.at.x,(p.at.y-y)*8.)/w+vec2(.5);
- let level=print_level(p.dx/w,p.dy/(w/8.),0.);
- return vec4(print_sample(slot,uv,0.,level),film_box(uv,vec2(0.),vec2(1.),p.aa/w));
-}
 fn window_film(f:vec4<f32>,bay:f32,frontage:f32)->Film{
  let seed=floor(fract(f.w)*32768.);let index=floor(f.x/bay);let slot=floor(frontage/64.);
  let at=vec2((.5-fract(f.x/bay))*bay,f.y);let dx=dpdx(at);let dy=dpdy(at);
- let aa=max(.002,max(length(dx),length(dy)));let p=Pane(at,dx,dy,aa);
+ let aa=max(.002,max(length(dx),length(dy)));
  let choice=pick(seed,index,31.);
  var cover=0.;var colour=vec3(0.);var frost=0.;
+ // A modelled front carries its own paper; only frosted film is drawn here.
+ if(slot>.5){
+  let film=modulo(floor((slot-1.)/32.),4.);
+  if(film>1.5){frost=1.-smoothstep(1.55-aa,1.55+aa,at.y);}
+  else if(film>.5){frost=film_box(at,vec2(-bay,.95),vec2(bay,1.5),aa);}
+  return Film(vec3(.84,.86,.88),frost*.95,frost);
+ }
  if(choice>.12&&choice<.37){
   frost=film_box(at,vec2(-bay*.5,.9),vec2(bay*.5,1.5),aa);
   cover=frost*.93;colour=vec3(.84,.86,.88);
-  if(slot>.5){
-   let logo=poster(p,slot,min(bay*.85,2.2),1.2);
-   colour=mix(colour,logo.rgb,logo.a);cover=max(cover,logo.a);
-  }else{
    let lines=step(.42,fract((at.y-.95)*24.))*film_box(at,vec2(-bay*.5,1.08),vec2(bay*.5,1.32),aa);
    cover*=1.-lines*.7;
-  }
  }else if(choice<.5){
   frost=1.-smoothstep(1.4-aa,1.4+aa,at.y);cover=frost*.95;colour=vec3(.84,.86,.88);
- }else if(choice<.7){
-  let which=floor(pick(seed,index,32.)*4.);let w=min(bay*.92,2.4);
-  let banner=poster(p,1.+which,w,1.75);let second=poster(p,1.+modulo(which+1.,4.),w,1.35);
-  let both=step(.5,pick(seed,index,34.))*second.a;
-  cover=max(banner.a,both);colour=mix(mix(colour,second.rgb,both),banner.rgb,banner.a);
- }else if(choice<.84){
-  let s=select(1.+floor(pick(seed,index,35.)*4.),slot,slot>.5);
-  let w=min(bay*.62,1.3);
-  cover=film_box(at,vec2(-w*.5,.7),vec2(w*.5,1.95),aa);
-  let field=print_sample(s,vec2(.05+4./512.,.5),0.,3.);let head=poster(p,s,w,1.7);
-  colour=mix(mix(field,vec3(.96),(1.-smoothstep(1.43,1.45,at.y))*smoothstep(.83,.85,at.y)*.85),head.rgb,head.a);
- }else if(choice>.92&&slot<.5){
-  let banner=poster(p,5.,min(bay*.6,1.4),1.45);
-  cover=.97;colour=mix(vec3(.43,.33,.22),banner.rgb,banner.a);
  }
- if(pick(seed,index,36.)<.5&&slot<.5){
+ if(pick(seed,index,36.)<.5){
   let words=array<u32,20>(0u,1u,2u,3u,4u,24u,14u,10u,34u,35u,19u,16u,20u,30u,36u,25u,15u,17u,21u,37u);
   let word=f32(words[u32(clamp(modulo(floor(frontage),64.)-1.,0.,19.))]);
   let wide=min(bay*.8,1.9);let tall=wide/8.;
@@ -181,12 +225,18 @@ fn window_film(f:vec4<f32>,bay:f32,frontage:f32)->Film{
  }
  return Film(colour,cover,frost);
 }
-fn closed_shop(f:vec4<f32>,b:f32,slot:f32)->f32{
+fn closed_shop(f:vec4<f32>,b:f32,slot:f32,width:f32)->f32{
  if(slot<.5){return shutter(f,b);}
- let column=floor(f.x/(f.z/b*2.));let seed=floor(fract(f.w)*32768.);
- return smoothstep(.01,.09,light.control.w)*(1.-print_open(slot))*step(pick(seed,column,24.),.75);
+ let guard=modulo(floor((slot-1.)/128.),4.);
+ let down=smoothstep(.01,.09,light.control.w)*(1.-shop_open(slot-1.));
+ if(guard<1.5){return down*guard;}
+ // A roller grille: rods every ten centimetres with staggered links between them.
+ let rod=abs(fract(f.y*10.)-.5)*.1;let row=floor(f.y*10.);
+ let link=abs(fract(f.x*5.+.5*modulo(row,2.))-.5)*.2;
+ let wire=max(1.-smoothstep(.005,.005+max(width,.001),rod),1.-smoothstep(.004,.004+max(width,.001),link));
+ return down*mix(.17,wire,1.-smoothstep(.02,.06,width));
 }
-fn emission(input:Output,f:vec4<f32>,b:f32,n:vec3<f32>,film:Film,closed:f32)->vec3<f32>{
+fn emission(input:Output,f:vec4<f32>,b:f32,frontage:f32,n:vec3<f32>,film:Film,closed:f32)->vec3<f32>{
  let view=normalize(camera.eye.xyz-input.world);let ray=reflect(-view,n);let style=floor(f.w);
  let zone=select(select(select(1.,3.,style==4.),2.,style==3.),0.,style==1.);
  let height=.806*(1.-ray.y/max(length(ray.xz),.001)/.7);
@@ -194,13 +244,15 @@ fn emission(input:Output,f:vec4<f32>,b:f32,n:vec3<f32>,film:Film,closed:f32)->ve
  let fresnel=pow(1.-abs(dot(view,n)),4.)*.48+.10;
  let reflection=street.rgb*street.a*fresnel*(1.-smoothstep(.42,.77,ray.y))*(1.-light.control.w*.80);
  let sky=mix(atmosphere.horizon.rgb,atmosphere.zenith.rgb,smoothstep(0.,1.,ray.y))*smoothstep(.01,.40,ray.y)*fresnel*input.sky;
- let stock=interior(f,b,input.detail.w,-view,n,input.world);
+ let stock=interior(f,b,frontage,-view,n,input.world);
  let behind=stock*(1.-film.cover)+vec3(dot(stock,vec3(.3,.59,.11)))*film.frost*.55*smoothstep(.01,.09,light.control.w);
  return (behind*(1.-fresnel)+reflection+sky)*(1.-closed);
 }
 @fragment fn fs_display(input:Output)->@location(0) vec4<f32>{
- cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let closed=closed_shop(f,b,floor(input.detail.w/64.));
- let film=window_film(f,f.z/b,input.detail.w);
+ cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);
+ // Whole numbers only survive interpolation once rounded.
+ let frontage=floor(input.detail.w+.5);let closed=closed_shop(f,b,floor(frontage/64.),width_at(f));
+ let film=window_film(f,f.z/b,frontage);
  let dx=dpdxCoarse(f.xy);let dy=-dpdyCoarse(f.xy);
  var surface=display_color(f.y,1.,0.,closed)+(film.colour-vec3(.010,.014,.016))*film.cover*(1.-closed);
  if closed>.5 && (u32(frame.parameters.z)&2u)==0u {
@@ -215,7 +267,7 @@ fn emission(input:Output,f:vec4<f32>,b:f32,n:vec3<f32>,film:Film,closed:f32)->ve
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
  let direct=(vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud))))*(diffuse*vec3(.3183098861837907));
  let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);
- let rgba=max(vec4(direct+indirect+emission(input,f,b,n,film,closed)+diffuse*source_lamp_light(input.world,nw,true),1.),vec4(0.));
+ let rgba=max(vec4(direct+indirect+emission(input,f,b,frontage,n,film,closed)+diffuse*source_lamp_light(input.world,nw,true),1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}
  return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }

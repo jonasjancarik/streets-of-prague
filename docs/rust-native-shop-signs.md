@@ -1,5 +1,34 @@
 # Native Source shop-sign lettering
 
+## Whole shopfronts and the shop art sheet, 21 December 2026
+
+`building_close/geometry/shopfront.rs` now builds the ground floor of every shop bay near
+the camera as one front with its own door: painted timber with pilasters, 1960s to 1980s
+aluminium over tiles or ribbed sheet, a flat modern panel, plastic frames in plaster, or
+timber deep in a stone surround. A shop takes one bay or a pair. The sign is picked first
+from its trade, and how the sign is made (lightbox, painted board, cut letters, neon, printed
+banner) picks the kind of front; the historic centre and panel estates weight that choice
+differently. The same mapped shop always gets the same front. Where a front doesn't fit
+round a downpipe or a meter door, or the wall is too short, the older bay remains.
+
+Fascias, hanging signs, posters, notices, window film and tiles come from one 2048 x 4608
+sheet, `rust/assets/shop-art-v1.webp` with its list in the `.json`. Regenerate it with
+`node assets/facades/shop-art.mjs`. All names and brands on it are invented. Shops the map
+names show that name instead, written into one of 58 slots below the drawn part of the
+sheet. Alpha is the cut-out up to one half
+and the glow after dark above it. Its middle holds eight more shop interiors (a pub, a
+restaurant, a tobacconist and so on), numbers 20 to 27 after the twenty of
+`shop-displays.webp`, and the foot eight rows of goods, cut out, that stand on a podium
+between the glass and the room. The sheet replaces the texture that held 58 streamed name
+prints and takes 28 MB more GPU memory (`native_display::FRONT_BYTES`, 50.3 MB), and it adds no draw: pictures and tiles are ordinary
+kind 13 faces whose colour holds the texture place and whose detail.w is
+-(1 + closing hour + 32 x tile).
+
+After dark each trade closes at its own hour. Pubs and corner shops stay lit late, some
+windows stay lit all night, and others go dark or drop a shutter. Lit windows also shine on
+the pavement through the contact-shade stream (alpha above one half, in three bands by
+closing time).
+
 ## Connected native qualification, 1 December
 
 Frozen `9f1f6fc8` (source `87c3a548`) passes the default ordinary route at

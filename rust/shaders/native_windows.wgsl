@@ -227,9 +227,25 @@ fn room_at(at:vec2<f32>,size:vec2<f32>,along:vec3<f32>,ray:vec3<f32>,n:vec3<f32>
  let surface=select(select(flat,side,tx<=travel+.001),back,tz<=travel+.001);let lit=surface*mix(1.1,.6,deep);
  let blind=step(p,.28)*step(mix(.45,.75,fract(p*17.3)),at.y);return mix(lit,vec3(.85,.8,.7),blind);
 }
+// How much of a wall picture's pixel is glass: dark beside the wall, blue upstairs.
+fn glass_part(c:vec3<f32>,wall:vec3<f32>,ground:bool)->f32{
+ let dark=1.-smoothstep(.13,.22,luma(c)/max(luma(wall),.02));return select(dark*smoothstep(1.03,1.12,c.b/max(c.r,.01)),dark,ground);
+}
+// The same household behind an upstairs window as the close facade gives it. Shops
+// below keep their own glass, and only the close facade knows which windows stand open.
+fn window_behind(input:Output,f:vec4<f32>,b:f32,wall:vec3<f32>,pixel:f32)->vec3<f32>{
+ let st=storey(f);let n=normalize(input.geometry_normal);
+ if(b<.5||f.y<st.x||n.y>.15||f.z<=.1){return wall;}
+ let glass=glass_part(wall,input.color.rgb,false);if(glass<=0.){return wall;}
+ let q=vec2(f.x/f.z*b,(f.y-st.x)/st.y);let cell=max(floor(q),vec2(0.));let size=vec2(1.15,2.05);
+ let at=clamp((fract(q)-.5)*vec2(f.z/b,st.y)/size+.5,vec2(0.),vec2(1.));let sight=normalize(input.world-camera.eye.xyz);
+ let way=vec3(dot(sight,vec3(n.z,0.,-n.x)),sight.y,max(-dot(sight,n),.02));
+ let house=household_of(u32(fract(f.w)*32768.),u32(cell.x),u32(cell.y)+1u);
+ return mix(wall,household_far(house,at,size,way,pixel).color,glass);
+}
 fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx:vec3<f32>,dwy:vec3<f32>,dfx:f32,dfy:f32)->vec3<f32>{
  var g=vec3(0.);let windows=light.control.w;let st=storey(f);let cell=vec2(floor(f.x/f.z*b),floor((f.y-st.x)/st.y));
- let dark=1.-smoothstep(.13,.22,luma(diffuse)/max(luma(input.color.rgb),.02));let glass=select(dark*smoothstep(1.03,1.12,diffuse.b/max(diffuse.r,.01)),dark,f.y<st.x);
+ let glass=glass_part(diffuse,input.color.rgb,f.y<st.x);
  if(windows>.005&&bn.y<.15&&f.z>.1&&b>.5){
   let wall0=vec3(bn.z,0.,-bn.x);let turned=dot(wall0,dwx)*dfx+dot(wall0,dwy)*dfy;let along=wall0*select(1.,-1.,turned<0.);let eye=normalize(input.world-camera.eye.xyz);
   let lit=step(hash_of(cell.x+seed_of(f)*97.,cell.y),windows*select(1.,1.6,f.y<st.x));
@@ -239,27 +255,9 @@ fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx
   g=lamp*lit*glass*.55*seen;
  }
  if(bn.y<.15&&f.z>.1&&b>.5){
-  let view=normalize(camera.eye.xyz-input.world);let facing=max(dot(view,bn),0.);let up=reflect(-view,bn).y+(hash_of(cell.x+seed_of(f)*53.,cell.y)-.5)*.22;
-  let fresnel=pow(1.-facing,4.)*.85+.045;let sky=mix(atmosphere.horizon.rgb,atmosphere.zenith.rgb,smoothstep(0.,1.2,up));
-  g=g+sky*fresnel*smoothstep(-.04,.2,up)*glass*mix(.3,1.,input.sky);
+  // The glass is flat, without the plaster's grain that bn carries.
+  let pane=normalize(input.geometry_normal);let side=vec3(pane.z,0.,-pane.x);
+  let run=f.x*select(1.,-1.,dot(side,dwx)*dfx+dot(side,dwy)*dfy<0.)+seed_of(f)*1500.;
+  g=g+pane_mirror(input.world,f.y,pane,vec2(cell.x+seed_of(f)*53.,cell.y),fract(f.x/f.z*b),run,length(dwx)+length(dwy))*glass*mix(.45,1.,input.sky);
  }return g;
-}
-@fragment fn fs_windows(input:Output)->@location(0) vec4<f32>{
- cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let kind=floor(input.detail.z+.5);
- let dx=dpdxCoarse(f);let dy=-dpdyCoarse(f);let dwx=dpdxCoarse(input.world);let dwy=-dpdyCoarse(input.world);
- var diffuse=module_at(input,f,b,dx,dy,true);if(kind==1.){diffuse=cloth_at(diffuse,input,f,b);}
- diffuse=diffuse*(input.detail.y*mix(1.,.84,frame.parameters.x));
- let n=normalize(input.geometry_normal);let slope=(scan(f,input.detail).gb-vec2(.5))*(frame.parameters.y*.16);let tangent=vec3(n.z,0.,-n.x);
- let perturbed=normalize((n+tangent*slope.x)+cross(tangent,n)*slope.y);let nv=normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
- var glow=vec3(0.);if(kind==1.){
-  let view=normalize(camera.eye.xyz-input.world);let ray=reflect(-view,n);let style=floor(f.w);let zone=select(select(select(1.,3.,style==4.),2.,style==3.),0.,style==1.);
-  let height=.806*(1.-ray.y/max(length(ray.xz),.001)/.7);var street=vec4(0.);if((u32(frame.parameters.z)&2u)==0u){street=textureSampleLevel(strips,strip_sampler,vec2(atan2(ray.z,ray.x)/6.283185307179586+.5,1.-(zone+clamp(height,.01,.99))/7.),1.5);}
-  let fresnel=pow(1.-abs(dot(view,n)),4.)*.48+.10;let reflection=street.rgb*street.a*fresnel*(1.-smoothstep(.42,.77,ray.y))*(1.-light.control.w*.8);
-  glow=window_glow(input,f,b,diffuse,nw,dwx,dwy,dx.x,dy.x)*.72+reflection;
- }
- let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
- let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
- let direct=(vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud))))*(diffuse*vec3(.3183098861837907));
- let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);let rgba=max(vec4(direct+indirect+glow+diffuse*source_lamp_light(input.world,nw,true),1.),vec4(0.));
- if(atmosphere.fog_control.z<.5){return rgba;}return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }

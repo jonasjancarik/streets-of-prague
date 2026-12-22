@@ -61,7 +61,8 @@ fn bare_wall(base:vec3<f32>,f:vec4<f32>,width:f32,grain:f32)->vec3<f32>{
  diffuse=grime(diffuse,f,width)*mix(1.,.84,frame.parameters.x);
  let nv=normalize((transforms.view*vec4(transforms.relief_normal*n,0.)).xyz);
  let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
- var glow=vec3(0.);if(modules){glow=window_glow(input,f,b,diffuse,nw,dwx,dwy,dx.x,dy.x);}
+ let wall=diffuse;if(modules){diffuse=window_behind(input,f,b,wall,width);}
+ var glow=vec3(0.);if(modules){glow=window_glow(input,f,b,wall,nw,dwx,dwy,dx.x,dy.x);}
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);
  let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);

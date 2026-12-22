@@ -95,7 +95,7 @@ fn both_source_profiles_validate_unchanged_shared_camera_and_material_bindings()
             models.binding.as_ref().map(|b| (b.group, b.binding)),
             Some((1, 0))
         );
-        assert_eq!(module.entry_points.len(), 3);
+        assert_eq!(module.entry_points.len(), 5);
         assert!(code.contains("o.depth=o.clip.w"));
         assert!(code.contains("bins_fog(vec4(color+glow,1.),i.depth)"));
         assert!(code.contains("select(.86,.58,plastic)"));
@@ -103,7 +103,8 @@ fn both_source_profiles_validate_unchanged_shared_camera_and_material_bindings()
     }
     assert_eq!(size_of::<CameraUniform>(), 80);
     assert_eq!(size_of::<[[f32; 4]; 4]>(), 64);
-    assert_eq!(OWNED_GPU_BYTES, 37_636_644);
+    // The street props add their mesh bank and two poster sheets with mips.
+    assert_eq!(OWNED_GPU_BYTES, 37_636_644 + 4 * 5_592_432 + sop_world::native_bins::street_props::BYTES as u64);
     gpu::validate_limits(&wgpu::Limits::default()).unwrap();
     let low = wgpu::Limits {
         max_storage_buffer_binding_size: 65535,

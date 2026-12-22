@@ -1329,6 +1329,7 @@ impl TileBytes {
         // Prepare its only placement pass before sealing the indexed geometry.
         world.traffic_signs_requested=self.signs.is_some();
         let world = Arc::new(world);
+        let gables=shell.as_ref().ok().and_then(|s|s.as_deref()).map_or([None;4],|s|s.stats.gables);
         let bin_catalogue = catalogue.clone();
         ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,
             capture.as_ref().ok().and_then(Option::as_ref).map_or(0, |c| c.observed_stats().retained_bytes),
@@ -1341,6 +1342,7 @@ impl TileBytes {
                 sources.as_deref(),
                 c,
                 source_digest,
+                &gables,
                 &cancelled,
             )
             .map(|(bins,seats)| (Ok(Some(Arc::new(bins))),Ok(Some(Arc::new(seats)))))
