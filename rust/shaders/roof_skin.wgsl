@@ -7,10 +7,26 @@ struct Skin {tint:vec3<f32>,tilt:vec2<f32>,rough:f32,metal:f32,bare:vec4<f32>};
 fn rk_across(n:vec3<f32>)->vec3<f32>{let d=lm_down(n);return vec3(-d.y,0.,-d.x);}
 // How far a sheet's colour is plain grey, so bare zinc and not paint.
 fn rk_grey(c:vec3<f32>)->f32{let hi=max(c.r,max(c.g,c.b));return 1.-smoothstep(.15,.42,(hi-min(c.r,min(c.g,c.b)))/max(hi,.001));}
+// Photographs taken in low sun turn old clay yellow and orange. Fired tiles are red brown,
+// and go dusty rose or plain brown with age: the yellower the picture, the older the roof.
+fn rk_clay(c:vec3<f32>,l:f32)->vec3<f32>{
+ let warm=c.r-c.b;if(warm<.03){return c;}
+ let yellow=clamp((c.g-c.b)/warm,0.,1.);let h=lm_hash12(floor(c.xy*255.)+vec2(3.));
+ let old=mix(vec3(1.62,.80,.60),vec3(1.40,.88,.72),h);let brown=mix(vec3(1.40,.90,.62),vec3(1.50,.84,.68),h);
+ let aged=mix(mix(vec3(2.05,.62,.40),old,smoothstep(.06,.26,yellow)),brown,smoothstep(.30,.58,yellow));
+ let dull=l/(1.+max(l-.09,0.)*mix(2.2,3.8,smoothstep(.2,.6,yellow)));
+ return mix(c*.94,aged*dull,mix(.50,.92,smoothstep(.08,.26,yellow))*smoothstep(.03,.08,warm));
+}
 // The photographs show zinc in the colour of the sun; weathered, it is a dull blue grey.
 fn rk_base(c:vec3<f32>,kind:f32)->vec3<f32>{
- if(kind<2.5||kind>3.5){return c;}
- let l=dot(c,vec3(.299,.587,.114));let dull=l/(1.+max(l-.08,0.)*3.2);
+ let l=dot(c,vec3(.299,.587,.114));
+ if(kind<1.5){return rk_clay(c,l);}if(kind<2.5){return c;}
+ if(kind>3.5){
+  // Verdigris is a dull grey green, never mint; each roof keeps some of its own lean.
+  let h=lm_hash12(floor(c.xy*255.)+vec2(19.));let dark=l/(1.+max(l-.07,0.)*3.6);
+  return dark*mix(mix(vec3(.80,1.06,.93),vec3(.90,1.03,.90),h),c/max(l,.01),.18);
+ }
+ let dull=l/(1.+max(l-.08,0.)*3.2);
  return mix(c,dull*vec3(.80,.97,1.16),rk_grey(c)*.9);
 }
 // edges: the distances to the ends of the roof, as rc_lines reads them.

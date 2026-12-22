@@ -3,6 +3,13 @@ struct RoofWeather{value:vec4<f32>};
 @group(1)@binding(11)var<uniform>roof_weather:RoofWeather;
 fn rc_detail(p:vec2<f32>,size:f32)->f32{return 1.-smoothstep(size*.2,size*.7,lm_width(p));}
 fn rc_thin(dist:f32,width:f32,w:f32,period:f32)->f32{let ww=max(w*.75,width);return(1.-smoothstep(ww*.35,ww,dist))*width/ww*(1.-smoothstep(period*.3,period*.6,w));}
+// Copper keeps brown where rain runs hard, and pales where it spreads. a counts the pans.
+fn rc_copper(c:vec3<f32>,a:f32,fall:f32,copper:f32)->vec3<f32>{
+ if(copper<.5){return c;}
+ let run=lm_noise(vec2(a*1.9,fall*.16))*.6+lm_noise(vec2(a*5.3+7.,fall*.30))*.4;
+ let pale=mix(c,c*vec3(1.20,1.22,1.20)+vec3(.008,.012,.010),smoothstep(.52,.78,1.-run));
+ return mix(pale,vec3(.082,.062,.044),smoothstep(.56,.80,run)*.62);
+}
 fn rc_sheet(c:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,copper:f32,w:f32)->vec3<f32>{
  let down=lm_down(n);
  let across=vec2(-down.y,down.x);
@@ -17,12 +24,12 @@ fn rc_sheet(c:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,copper:f32,w:f32)->vec3<f32>{
  let rib=dot(light.sun.xyz,vec3(across.x,0.,-across.y));
  var t=tone*(1.+.07*(1.-smoothstep(0.,.035,seam))-.06*smoothstep(.94,1.,seam));
  t*=lm_seam(seam,rib);
- t=mix(t,t*vec3(.82,1.1,1.02)+vec3(.02,.06,.05),copper*smoothstep(.45,.8,lm_fbm(wp*.25))*.7);
- let lines=mix(c,tone,1.-smoothstep(.12,.42,w))*(1.-.25*rc_thin(min(seam,1.-seam)*.6,.03,w,.6));
+ t=rc_copper(t,a,dot(wp,down),copper);
+ let lines=mix(rc_copper(c,a,dot(wp,down),copper),tone,1.-smoothstep(.12,.42,w))*(1.-.25*rc_thin(min(seam,1.-seam)*.6,.03,w,.6));
  return mix(lines,t,1.-smoothstep(.06,.21,w))*(.95+.1*lm_fbm(wp*.04));
 }
 fn rc_seed(c:vec3<f32>)->f32{let k=floor(c*255.+vec3(.5));return lm_hash12(k.xy+k.z*vec2(.37,1.71));}
-fn rc_weather(c0:vec3<f32>,base:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,more:f32)->vec3<f32>{let seed=rc_seed(base);let age=.25+.75*smoothstep(.2,.9,fract(seed*7.3+vnoise(wp*.02)*.35));let flat=smoothstep(.85,.97,n.y);let down=normalize(vec2(n.x,-n.z)+vec2(0.,.0000001));let s=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down));let north=.5+.5*down.y;let d=rc_detail(wp,.3);let clump=fbm2(wp*.35+vec2(seed*40.));let moss=smoothstep(.5-.13*more,.72,clump+(north-.5)*(.18+.12*more))*mix(age,1.,.4*more)*mix(.9,.2,flat)*d;var c=mix(c0,c0*vec3(.62,.82,.42)+vec3(.01,.03,0.),moss*(.75+.13*more));let streak=smoothstep(.5,.85,vnoise(vec2(s.x*2.2+seed*50.,s.y*.1)));c*=1.-streak*.22*age*(1.-flat)*d;return c*(1.-.1*flat*age*smoothstep(.5,.8,fbm2(wp*.12+vec2(seed*9.))));}
+fn rc_weather(c0:vec3<f32>,base:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,more:f32)->vec3<f32>{let seed=rc_seed(base);let age=.25+.75*smoothstep(.2,.9,fract(seed*7.3+vnoise(wp*.02)*.35));let flat=smoothstep(.85,.97,n.y);let down=normalize(vec2(n.x,-n.z)+vec2(0.,.0000001));let s=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down));let north=.5+.5*down.y;let d=rc_detail(wp,.3);let clump=fbm2(wp*.35+vec2(seed*40.));let moss=smoothstep(.5-.13*more,.72,clump+(north-.5)*(.18+.12*more))*mix(age,1.,.4*more)*mix(.9,.2,flat)*d;var c=mix(c0,c0*vec3(.60,.72,.52)+vec3(.004,.011,.002),moss*(.75+.13*more));let streak=smoothstep(.5,.85,vnoise(vec2(s.x*2.2+seed*50.,s.y*.1)));c*=1.-streak*.22*age*(1.-flat)*d;return c*(1.-.1*flat*age*smoothstep(.5,.8,fbm2(wp*.12+vec2(seed*9.))));}
 // Source shading.ts roof finishes. Same facade.w material/grain encoding as
 // tileWorker.roofs/roofDetails, shared by IPR and genuine OSM bodies.
 fn rc_axes(wp:vec2<f32>,w:f32)->vec2<f32>{let a=fract(w)*3.4906585;let g=vec2(cos(a),sin(a));return vec2(dot(wp,g),dot(wp,vec2(-g.y,g.x)));}
