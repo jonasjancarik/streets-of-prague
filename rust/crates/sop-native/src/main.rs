@@ -7475,7 +7475,7 @@ impl App {
                         if prepare_asphalt {
                             if let Some(task)=wood_cold {standing_wood=Some(task.await.context("Source treeWood worker")??);}
                             let wood=standing_wood.as_ref().context("Source treeWood cold CPU credit")?;
-                            native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,wood,&mut streets,&material_assets,render_samples).await.context("required standing tree picture bank")?;
+                            native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,wood,&mut streets,render_samples).await.context("required standing tree picture bank")?;
                         }
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {

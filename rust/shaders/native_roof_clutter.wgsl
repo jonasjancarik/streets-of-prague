@@ -3,6 +3,13 @@ struct RoofWeather{value:vec4<f32>};
 @group(1)@binding(11)var<uniform>roof_weather:RoofWeather;
 fn rc_detail(p:vec2<f32>,size:f32)->f32{return 1.-smoothstep(size*.2,size*.7,lm_width(p));}
 fn rc_thin(dist:f32,width:f32,w:f32,period:f32)->f32{let ww=max(w*.75,width);return(1.-smoothstep(ww*.35,ww,dist))*width/ww*(1.-smoothstep(period*.3,period*.6,w));}
+// Copper keeps brown where rain runs hard, and pales where it spreads. a counts the pans.
+fn rc_copper(c:vec3<f32>,a:f32,fall:f32,copper:f32)->vec3<f32>{
+ if(copper<.5){return c;}
+ let run=lm_noise(vec2(a*1.9,fall*.16))*.6+lm_noise(vec2(a*5.3+7.,fall*.30))*.4;
+ let pale=mix(c,c*vec3(1.20,1.22,1.20)+vec3(.008,.012,.010),smoothstep(.52,.78,1.-run));
+ return mix(pale,vec3(.082,.062,.044),smoothstep(.56,.80,run)*.62);
+}
 fn rc_sheet(c:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,copper:f32,w:f32)->vec3<f32>{
  let down=lm_down(n);
  let across=vec2(-down.y,down.x);
@@ -17,12 +24,18 @@ fn rc_sheet(c:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,copper:f32,w:f32)->vec3<f32>{
  let rib=dot(light.sun.xyz,vec3(across.x,0.,-across.y));
  var t=tone*(1.+.07*(1.-smoothstep(0.,.035,seam))-.06*smoothstep(.94,1.,seam));
  t*=lm_seam(seam,rib);
- t=mix(t,t*vec3(.82,1.1,1.02)+vec3(.02,.06,.05),copper*smoothstep(.45,.8,lm_fbm(wp*.25))*.7);
- let lines=mix(c,tone,1.-smoothstep(.12,.42,w))*(1.-.25*rc_thin(min(seam,1.-seam)*.6,.03,w,.6));
+ t=rc_copper(t,a,dot(wp,down),copper);
+ let lines=mix(rc_copper(c,a,dot(wp,down),copper),tone,1.-smoothstep(.12,.42,w))*(1.-.25*rc_thin(min(seam,1.-seam)*.6,.03,w,.6));
  return mix(lines,t,1.-smoothstep(.06,.21,w))*(.95+.1*lm_fbm(wp*.04));
 }
 fn rc_seed(c:vec3<f32>)->f32{let k=floor(c*255.+vec3(.5));return lm_hash12(k.xy+k.z*vec2(.37,1.71));}
-fn rc_weather(c0:vec3<f32>,base:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,more:f32)->vec3<f32>{let seed=rc_seed(base);let age=.25+.75*smoothstep(.2,.9,fract(seed*7.3+vnoise(wp*.02)*.35));let flat=smoothstep(.85,.97,n.y);let down=normalize(vec2(n.x,-n.z)+vec2(0.,.0000001));let s=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down));let north=.5+.5*down.y;let d=rc_detail(wp,.3);let clump=fbm2(wp*.35+vec2(seed*40.));let moss=smoothstep(.5-.13*more,.72,clump+(north-.5)*(.18+.12*more))*mix(age,1.,.4*more)*mix(.9,.2,flat)*d;var c=mix(c0,c0*vec3(.62,.82,.42)+vec3(.01,.03,0.),moss*(.75+.13*more));let streak=smoothstep(.5,.85,vnoise(vec2(s.x*2.2+seed*50.,s.y*.1)));c*=1.-streak*.22*age*(1.-flat)*d;return c*(1.-.1*flat*age*smoothstep(.5,.8,fbm2(wp*.12+vec2(seed*9.))));}
+fn rc_weather(c0:vec3<f32>,base:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,more:f32)->vec3<f32>{let seed=rc_seed(base);let age=.25+.75*smoothstep(.2,.9,fract(seed*7.3+vnoise(wp*.02)*.35));let flat=smoothstep(.85,.97,n.y);let down=normalize(vec2(n.x,-n.z)+vec2(0.,.0000001));let s=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down));let north=.5+.5*down.y;let d=rc_detail(wp,.3);
+ // Moss: dark cushions, ragged and longer down the slope, hardly any where the sun gets to them.
+ let crumb=mix(.5,vnoise(wp*13.+vec2(seed*23.)),rc_detail(wp,.12));let tuft=mix(.5,vnoise(s*vec2(5.3,3.1)+vec2(seed*31.)),d);
+ let clump=fbm2(s*vec2(.55,.30)+vec2(seed*40.))*.50+vnoise(s*vec2(1.7,.9)+vec2(seed*17.))*.20+tuft*.17+crumb*.13;
+ let limit=mix(.71,.56,smoothstep(.15,.85,north))-.05*more+.05*(1.-age)+.10*step(base.r,base.g);let moss=smoothstep(limit,limit+.075,clump)*mix(1.,.25,flat);
+ let cushion=mix(vec3(.022,.030,.018),vec3(.056,.070,.043),crumb*.7+tuft*.3);var c=mix(c0*mix(vec3(1.),vec3(.80,.84,.80),smoothstep(limit-.10,limit+.02,clump)*(1.-flat)),cushion,moss*.80);
+ let streak=smoothstep(.5,.85,vnoise(vec2(s.x*2.2+seed*50.,s.y*.1)));c*=1.-streak*.22*age*(1.-flat)*d;return c*(1.-.1*flat*age*smoothstep(.5,.8,fbm2(wp*.12+vec2(seed*9.))));}
 // Source shading.ts roof finishes. Same facade.w material/grain encoding as
 // tileWorker.roofs/roofDetails, shared by IPR and genuine OSM bodies.
 fn rc_axes(wp:vec2<f32>,w:f32)->vec2<f32>{let a=fract(w)*3.4906585;let g=vec2(cos(a),sin(a));return vec2(dot(wp,g),dot(wp,vec2(-g.y,g.x)));}
@@ -41,7 +54,22 @@ fn rc_planted(c:vec3<f32>,wp:vec2<f32>)->vec3<f32>{
  let d1=rc_detail(wp,.3);let d2=rc_detail(wp,.1);let grow=smoothstep(.35,.7,fbm2(wp*.12+vec2(3.)));var t=mix(c*vec3(1.1,.88,.7),c*vec3(.95,1.25,.72),grow);t*=.82+.3*fbm2(wp*.7+vec2(9.));t*=.85+.3*mix(.5,vnoise(wp*2.6),d1);t*=1.+(vnoise(wp*9.+vec2(3.1))-.5)*.25*d2;let cq=wp*4.;let id=floor(cq);let h=lm_hash12(id+vec2(17.));let rr=(.045+.03*fract(h*13.))*4.;let o=fract(cq)-vec2(.5)-(vec2(fract(h*7.),fract(h*31.))-vec2(.5))*.4;let plant=(1.-smoothstep(rr*.7,rr,length(o)))*step(.45,h)*rc_detail(wp,.12);var tint=c*vec3(1.7,1.6,1.3)+vec3(.02);if h<.65{tint=c*vec3(1.25,1.45,.75);}else if h<.85{tint=c*vec3(1.4,.95,.72);}t=mix(t,tint,plant*.5);return mix(t,c*vec3(1.15,1.3,.8),smoothstep(.72,.85,fbm2(wp*1.1+vec2(19.)))*.35*d1);
 }
 fn rc_glass(c:vec3<f32>,wp:vec2<f32>,q:vec2<f32>)->vec3<f32>{let cs=vec2(1.5,3.);let cq=q/cs;let f=fract(cq);let e=min(f,vec2(1.)-f)*cs;let pane=c*(.85+.3*lm_hash12(floor(cq)))+vec3(.02,.03,.04)*f.y;let bar=1.-smoothstep(.015,.035,min(e.x,e.y));return mix(c,mix(pane,mix(c,vec3(.3,.32,.34),.7),bar*.7),rc_detail(wp,.5));}
-fn rc_fan(c:vec3<f32>,f:vec4<f32>,wp:vec2<f32>)->vec3<f32>{let p=vec2(fract(f.x/f.z)-.5,f.y/f.z-.5)*f.z;let r=length(p);let radius=f.z*.4;let d=rc_detail(wp,.15);let grille=vec3(.05,.055,.06)*(1.+.8*(.5+.5*sin(r*70.))*d);var t=mix(c,c*1.08,1.-smoothstep(radius,radius+.06,r));t=mix(t,grille,1.-smoothstep(radius-.02,radius,r));return mix(t,vec3(.2,.21,.22),1.-smoothstep(.08,.1,r));}
+// Ventilation units seen from above: fans under a wire guard, no two at the same angle,
+// some units blind and louvred, streaked where the rain runs off.
+fn rc_fan(c:vec3<f32>,f:vec4<f32>,wp:vec2<f32>)->vec3<f32>{
+ let unit=floor(f.x/f.z);let h=vec3(lm_hash12(floor(c.xy*255.)+vec2(unit*3.7,1.)),lm_hash12(floor(c.yz*255.)+vec2(unit*5.3,9.)),lm_hash12(floor(c.zx*255.)+vec2(unit*7.1,4.)));
+ let p=vec2(fract(f.x/f.z)-.5,f.y/f.z-.5)*f.z;let r=length(p);let radius=f.z*(.36+.05*h.y);let d=rc_detail(wp,.15);let fine=rc_detail(wp,.03);
+ let dirt=vnoise(p*3.1+h.xy*31.)*.6+vnoise(p*11.+h.yz*17.)*.4;var body=c*(.80+.28*h.z)*(.84+.28*dirt);
+ let e=f.z*.5-max(abs(p.x),abs(p.y));body*=mix(1.,.72+.28*smoothstep(.012,.03,e),d);body=mix(body,vec3(.20,.10,.055),smoothstep(.70,.86,dirt)*(1.-smoothstep(.02,.16,e))*.7);
+ if(h.x<.2){let slat=fract(p.y/.09);let open=step(abs(p.x),f.z*.40)*step(abs(p.y),f.z*.40);return mix(body,body*mix(.62,mix(.28,1.12,smoothstep(.15,.75,slat)),d),open);}
+ let angle=atan2(p.y,p.x)+h.y*6.28+r*1.6;let blade=smoothstep(-.15,.25,sin(angle*(4.+floor(h.z*2.))));
+ // The rim throws its shadow into the well.
+ let lit=light.sun.xz*vec2(1.,-1.);let shade=smoothstep(-.1,.12,radius-length(p+lit*.16));
+ var well=mix(vec3(.018,.019,.021),vec3(.11,.115,.12)*(.7+.5*h.x),blade*mix(.5,1.,shade));well=mix(mix(vec3(.05,.053,.056),vec3(.065,.068,.07),h.x),well,d);
+ let wire=max(1.-smoothstep(.0025,.006,abs(fract(r/.045)-.5)*.045),1.-smoothstep(.003,.007,abs(fract(atan2(p.y,p.x)*1.2732+.5)-.5)*r*.785));well=mix(well,vec3(.30,.31,.32),wire*.75*fine);
+ well=mix(well,vec3(.16,.165,.17),1.-smoothstep(.075,.09,r));
+ let rim=(1.-smoothstep(.0,.035,abs(r-radius-.02)));body=mix(body,c*1.18,rim*d*.8);return mix(well,body,smoothstep(radius-.012,radius,r));
+}
 fn rc_solar(f:vec4<f32>,wp:vec2<f32>)->vec3<f32>{let m=vec2(f.x,f.y/1.68);let id=floor(m);let g=fract(m);var c=vec3(.022,.03,.052)*(.9+.2*lm_hash12(id+vec2(3.)))+vec3(.012,.016,.024)*g.y;let cell=fract(g*vec2(6.,10.));let ce=min(cell,vec2(1.)-cell)/vec2(6.,10.);c=mix(c,vec3(.06,.075,.1),(1.-smoothstep(.004,.01,min(ce.x,ce.y*1.68)))*rc_detail(wp,.08)*.7);let edge=min(min(g.x,1.-g.x),min(g.y,1.-g.y)*1.68);return mix(c,vec3(.33,.34,.35),(1.-smoothstep(.02,.035,edge))*rc_detail(wp,.2));}
 fn rc_paving(c:vec3<f32>,wp:vec2<f32>)->vec3<f32>{let b=lm_blocks(wp,vec2(.5));var t=c*(.93+.12*b.y);t=mix(t*.72,t,smoothstep(0.,.02,b.x));return mix(c,t,rc_detail(wp,.5))*(.93+.12*lm_fbm(wp*.2));}
 fn rc_roof_window(f:vec4<f32>)->vec3<f32>{let glass=step(.1,min(min(f.x,1.-f.x),min(f.y,1.-f.y)));return mix(vec3(.42,.4,.38),mix(vec3(.12,.15,.19),vec3(.3,.36,.43),f.y),glass);}

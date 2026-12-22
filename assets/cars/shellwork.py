@@ -159,6 +159,7 @@ def superellipse(n, power=0.62):
 class Shell:
     # The flared band pressed round each wheel is lofted in rings of its own.
     FLARE = (0, 0.012, 0.0235, 0.030, 0.0365, 0.044, 0.056)
+    PRESS = (0.024, 0.040)  # the band stands proud up to the first, and is gone at the second
     LAPS = (0.44, 0.57)  # how far in the wheel wells reach, front and rear
 
     def __init__(self, plan, rows, foot, head, axles, hub, arch, bonnet, roof, lip=0.005, root=None):
@@ -180,7 +181,7 @@ class Shell:
         out = np.zeros(len(q))
         for axle in self.axles:
             d = np.hypot(q[:, 0] - axle, np.maximum(q[:, 2] - self.hub, 0) + np.minimum(q[:, 2] - self.hub, 0) * 0.35)
-            out += self.lip * (1 - step(d, self.arch + 0.024, self.arch + 0.040)) * step(np.abs(q[:, 1]), 0.80 * self.width, 0.92 * self.width)
+            out += self.lip * (1 - step(d, self.arch + self.PRESS[0], self.arch + self.PRESS[1])) * step(np.abs(q[:, 1]), 0.80 * self.width, 0.92 * self.width)
         return out
 
     width = 0.87  # half the body, over the arches
@@ -279,10 +280,13 @@ class Shell:
             path = join(self.leg(axle, 1, False), self.line(self.ring(axle, self.arch, 0, 180)), self.leg(axle, -1))
             q = L.point(path)
             high = q[:, 2] > np.where(q[:, 0] > axle, ahead, behind) + 0.0015
-            first, last = np.flatnonzero(high)[[0, -1]]
-            self.fold(shop, path[first : last + 1])
-            self.fold(shop, path[: first + 1], "Trim")
-            self.fold(shop, path[last:], "Trim")
+            if high.any():
+                first, last = np.flatnonzero(high)[[0, -1]]
+                self.fold(shop, path[first : last + 1])
+                self.fold(shop, path[: first + 1], "Trim")
+                self.fold(shop, path[last:], "Trim")
+            else:  # plastic all the way round
+                self.fold(shop, path, "Trim")
             p = L.point(path, -0.014)
             out = unit(np.c_[p[:, 0] - axle, np.zeros(len(p)), np.maximum(p[:, 2] - self.hub, 0)])
             wall = p + out * 0.010
@@ -308,7 +312,7 @@ class Shell:
         shape = lambda k, e: np.sign(k) * np.abs(k) ** e
         return c + np.c_[size[0] * shape(np.cos(t), 0.8), size[1] * shape(np.sin(t), 0.9)]
 
-    def pull(self, shop, cup, tilt=0.0, bar_mat="Paint"):
+    def pull(self, shop, cup, tilt=0.0, bar_mat="Paint", stations=17, round_=8):
         """A dished cup with a bar across it and a keyless button at its front."""
         L = self.L
         n, c = L.normal(cup), cup.mean(0)
@@ -319,14 +323,14 @@ class Shell:
         shop.band("Trim", dish[1:], [n] * 3)  # dark plastic behind the pull, so it reads on any paint
         shop.panel("Trim", L, rims[-1], lift=-0.024)
         shop.edge("DoorSeam", L, cup, 0.003)
-        t = np.sin(np.linspace(-1, 1, 17) * math.pi / 2)
+        t = np.sin(np.linspace(-1, 1, stations) * math.pi / 2)
         bar = c + np.c_[t * wide * 1.17, 0.004 + tilt * t]
-        swell = np.maximum(np.cos(np.linspace(-1, 1, 17) * math.pi / 2), 1e-4)
+        swell = np.maximum(np.cos(np.linspace(-1, 1, stations) * math.pi / 2), 1e-4)
         lift = 0.0165 * swell**0.5 - 0.003  # both ends sink into the door
         p, n = L.point(bar), L.normal(bar)
         w = np.maximum(0.25, swell**0.3)[:, None]
         rows, sides = [], []
-        for a in np.linspace(0, math.tau, 9):
+        for a in np.linspace(0, math.tau, round_ + 1):
             rows.append(p + n * lift[:, None] + (n * 0.0055 * math.cos(a) + UP * 0.0125 * math.sin(a)) * w)
             sides.append(unit(n * math.cos(a) * 1.4 + UP * math.sin(a)))
         shop.band(bar_mat, rows, sides, False)
@@ -494,7 +498,7 @@ class Shell:
         xs, zs = zip(*heights)
         Shop(body).sheet("Trim", loop, lambda q: np.c_[q, np.interp(q[:, 0], xs, zs)], (0, 0, -1), step=0.4)
 
-    def mirror(self, door, s, at, size=(0.092, 0.118, 0.066), foot=(0.075, -0.115, -0.070), sweep=0.20, power=0.72):
+    def mirror(self, door, s, at, size=(0.092, 0.118, 0.066), foot=(0.075, -0.115, -0.070), sweep=0.20, power=0.72, mat="Paint"):
         """A door mirror: painted shell over a black base, on a foot at the corner of the window.
 
         `at` is the middle of the shell, `size` its half depth, half width and half height,
@@ -513,8 +517,8 @@ class Shell:
             sides.append(unit(np.c_[np.full(25, 0.15 + max(0, x) ** 2 * 1.6), np.cos(t), np.sin(t)]))
         shop = Shop(door, s)
         cut = 13
-        for mat, part in (("Paint", slice(0, cut)), ("Trim", slice(cut - 1, 25))):
-            shop.band(mat, [r[part] for r in rows], [n[part] for n in sides], False)
+        for coat, part in ((mat, slice(0, cut)), ("Trim", slice(cut - 1, 25))):
+            shop.band(coat, [r[part] for r in rows], [n[part] for n in sides], False)
         rim = rows[-1]
         middle = rim.mean(0)
         inner = middle + (rim - middle) * 0.93 + (0.004, 0, 0)

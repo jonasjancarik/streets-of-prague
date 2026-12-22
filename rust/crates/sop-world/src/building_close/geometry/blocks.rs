@@ -17,6 +17,9 @@ mod door;
 mod fixtures;
 pub mod ground;
 mod krcska;
+mod flowers;
+mod krizikova;
+mod kupeckeho;
 mod moravska;
 mod nerudova;
 mod nerudova_stone;
@@ -40,6 +43,10 @@ pub enum Finish {
     Rough = 3,
     /// A panel of stone chippings.
     Chipped = 4,
+    /// A concrete panel faced with washed gravel.
+    Cast = 5,
+    /// The even coat over insulation.
+    Coat = 6,
 }
 impl Finish {
     fn code(self, run: f64) -> f64 {
@@ -56,6 +63,7 @@ pub enum Set {
     Borivojova78,
     Moravska43,
     Belehradska83,
+    Krizikova44,
     Veletrzni41,
     /// With its ruled bands, or in smooth render.
     Zahrebska36(Finish),
@@ -65,21 +73,24 @@ pub enum Set {
     Balbinova16(Finish),
     /// In scraped render, or smoothed over since.
     Krcska40(Finish),
+    /// As built, or insulated since.
+    Kupeckeho6(Finish),
 }
 fn composition(facade: f64) -> usize {
     ((facade * 32768.).fract() * 8.).floor() as usize
 }
 /// The wall of a cell the blocks leave alone, in the set's own render. Drawn
 /// relief and joinery behind the face stay as they are.
-pub fn render(p: P) -> P {
-    if p.z > -0.02 { plaster(p, Finish::Smooth, 0., p.light) } else { p }
+pub fn render(set: Set, p: P) -> P {
+    let finish = if set == Set::Kupeckeho6(Finish::Cast) { Finish::Cast } else if set == Set::Kupeckeho6(Finish::Coat) { Finish::Coat } else { Finish::Smooth };
+    if p.z > -0.02 { plaster(p, finish, 0., p.light) } else { p }
 }
 /// What a set keeps of an older door cell, whose steps the physics uses: the wall
 /// gets the set's render, the steps turn to granite, and the old plinth goes,
 /// as every set has its own.
-pub fn keep(kind: i32, flight: bool, p: [P; 3], list: usize) -> Option<[P; 3]> {
+pub fn keep(set: Set, kind: i32, flight: bool, p: [P; 3], list: usize) -> Option<[P; 3]> {
     match kind {
-        PLASTER if p.iter().all(|p| p.z > -0.02) => Some(p.map(|p| relief::shaded(render(p), list))),
+        PLASTER if p.iter().all(|p| p.z > -0.02) => Some(p.map(|p| relief::shaded(render(set, p), list))),
         _ if flight => Some(p.map(|mut q| {
             q.code = Some([1000., q.z]);
             q
@@ -102,7 +113,8 @@ pub fn set_for(facade: f64) -> Option<Set> {
         } else {
             Finish::Smooth
         })),
-        (0, 7) => Some(Set::Belehradska83),
+        (0, 7) if composition(facade) / 2 % 2 == 0 => Some(Set::Belehradska83),
+        (0, 7) => Some(Set::Krizikova44),
         (1, 1) => Some(Set::Nerudova7),
         (1, 9) => Some(Set::Nerudova9),
         (2, 2 | 13) => Some(Set::Balbinova16(if composition(facade) % 3 == 0 {
@@ -110,6 +122,8 @@ pub fn set_for(facade: f64) -> Option<Set> {
         } else {
             Finish::Smooth
         })),
+        (3, 3) => Some(Set::Kupeckeho6(Finish::Cast)),
+        (3, 10) => Some(Set::Kupeckeho6(Finish::Coat)),
         (2, 12) => Some(Set::Krcska40(if composition(facade) % 4 == 0 {
             Finish::Smooth
         } else {
@@ -292,12 +306,14 @@ fn faces(set: Set, c: &Cell) -> Faces {
         Set::Borivojova78 => borivojova::cell(c, &mut out),
         Set::Moravska43 => moravska::cell(c, &mut out),
         Set::Belehradska83 => belehradska::cell(c, &mut out),
+        Set::Krizikova44 => krizikova::cell(c, &mut out),
         Set::Zahrebska36(finish) => zahrebska::cell(c, finish, &mut out),
         Set::Veletrzni41 => veletrzni::cell(c, &mut out),
         Set::Nerudova7 => nerudova::cell(c, &mut out),
         Set::Nerudova9 => nerudova_stone::cell(c, &mut out),
         Set::Balbinova16(finish) => balbinova::cell(c, finish, &mut out),
         Set::Krcska40(finish) => krcska::cell(c, finish, &mut out),
+        Set::Kupeckeho6(finish) => kupeckeho::cell(c, finish, &mut out),
     }
     out
 }
@@ -311,13 +327,14 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
         Set::Borivojova78 => Sash::Divided,
         Set::Krcska40(_) if pick(seed, (j + row * 41) as f64, 61.) < 0.6 => Sash::Replaced,
         Set::Moravska43 | Set::Veletrzni41 | Set::Nerudova7 | Set::Krcska40(_) => Sash::Casement,
-        Set::Belehradska83 => Sash::Divided,
+        Set::Belehradska83 | Set::Krizikova44 => Sash::Divided,
         Set::Zahrebska36(Finish::Ruled) => Sash::Divided,
         Set::Zahrebska36(_) => Sash::Casement,
         Set::Nerudova9 => Sash::Barred,
         Set::Balbinova16(_) => Sash::Broad,
+        Set::Kupeckeho6(_) => Sash::wide(layer),
     };
-    let sash = if c.o[2] - c.o[0] > 1.6 { Sash::Broad } else { sash };
+    let sash = sash.fit(c.o[2] - c.o[0]);
     let mut out = Faces::from_row(row, h);
     Window::pick(sash, seed, j, row).build(&mut out, c.o, set.plane());
     // Some households grow geraniums, behind a rail that keeps the box in.
@@ -325,7 +342,7 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
     if row < 5 && c.layer != 62 && c.o[1] > 0.4 && pick(seed, at, 67.) < 0.10 {
         let [l, b, r, _] = c.o;
         let sill = if matches!(set, Set::Balbinova16(_)) { 0.02 } else { 0.035 };
-        out.0.extend(super::balcony::window_box(l, r, b, sill, pick(seed, at, 68.)));
+        flowers::boxes(&mut out, [l + 0.02, r - 0.02], b, sill, pick(seed, at, 68.), row <= 2);
         for x in [l + 0.01, r - 0.01] {
             out.bar([x, b + 0.10, -0.05], [x, b + 0.10, 0.155], 0.005, IRON);
         }
@@ -334,6 +351,10 @@ pub fn window(set: Set, layer: usize, row: usize, j: usize, bay: f64, h: f64, se
     out.0
 }
 impl Set {
+    /// How far the ground floor stands out beside its doors.
+    pub fn proud(self) -> f64 {
+        if self == Set::Krizikova44 { 0.088 } else { 0.03 }
+    }
     fn index(self) -> u8 {
         match self {
             Set::Borivojova78 => 0,
@@ -345,6 +366,9 @@ impl Set {
             Set::Nerudova9 => 6,
             Set::Balbinova16(_) => 7,
             Set::Krcska40(_) => 8,
+            Set::Kupeckeho6(Finish::Cast) => 9,
+            Set::Kupeckeho6(_) => 10,
+            Set::Krizikova44 => 11,
         }
     }
     pub fn ground(self) -> ground::Ground {
@@ -365,7 +389,7 @@ impl Set {
                 barred: 0.3,
                 ..plain
             },
-            Set::Belehradska83 => ground::Ground {
+            Set::Belehradska83 | Set::Krizikova44 => ground::Ground {
                 finish: Finish::Rough,
                 sash: Sash::Divided,
                 plane: -0.15,
@@ -407,6 +431,13 @@ impl Set {
                 barred: 0.25,
                 ..plain
             },
+            Set::Kupeckeho6(finish) => ground::Ground {
+                finish: if finish == Finish::Cast { Finish::Rough } else { finish },
+                sash: Sash::Wide(0.5, false),
+                plane: if finish == Finish::Cast { -0.10 } else { -0.17 },
+                barred: 0.2,
+                ..plain
+            },
             Set::Krcska40(finish) => ground::Ground {
                 finish,
                 plane: -0.12,
@@ -419,6 +450,7 @@ impl Set {
         match self {
             Set::Nerudova7 | Set::Nerudova9 => 1,
             Set::Balbinova16(_) | Set::Krcska40(_) => 2,
+            Set::Kupeckeho6(_) => 3,
             _ => 0,
         }
     }
@@ -426,8 +458,8 @@ impl Set {
     fn walls(self) -> Finish {
         match self {
             Set::Borivojova78 => Finish::Ruled,
-            Set::Belehradska83 => Finish::Rough,
-            Set::Zahrebska36(finish) | Set::Balbinova16(finish) | Set::Krcska40(finish) => finish,
+            Set::Belehradska83 | Set::Krizikova44 => Finish::Rough,
+            Set::Zahrebska36(finish) | Set::Balbinova16(finish) | Set::Krcska40(finish) | Set::Kupeckeho6(finish) => finish,
             _ => Finish::Smooth,
         }
     }
@@ -435,12 +467,14 @@ impl Set {
     fn plane(self) -> f64 {
         match self {
             Set::Borivojova78 | Set::Moravska43 => -0.17,
-            Set::Belehradska83 | Set::Veletrzni41 | Set::Zahrebska36(_) => -0.15,
+            Set::Belehradska83 | Set::Krizikova44 | Set::Veletrzni41 | Set::Zahrebska36(_) => -0.15,
             // Malá Strana windows sit near the face of the wall.
             Set::Nerudova7 => -0.11,
             Set::Nerudova9 => -0.09,
             Set::Balbinova16(_) => -0.085,
             Set::Krcska40(_) => -0.12,
+            Set::Kupeckeho6(Finish::Cast) => -0.10,
+            Set::Kupeckeho6(_) => -0.17,
         }
     }
 }
@@ -582,12 +616,14 @@ fn whole(set: Set, f: &Front, module: &impl Fn(usize, usize) -> usize) -> Faces 
         Set::Borivojova78 => borivojova::front(f, module, &mut out),
         Set::Moravska43 => moravska::front(f, module, &mut out),
         Set::Belehradska83 => belehradska::front(f, module, &mut out),
+        Set::Krizikova44 => krizikova::front(f, module, &mut out),
         Set::Zahrebska36(finish) => zahrebska::front(f, module, finish, &mut out),
         Set::Veletrzni41 => veletrzni::front(f, module, &mut out),
         Set::Nerudova7 => nerudova::front(f, module, &mut out),
         Set::Nerudova9 => nerudova_stone::front(f, module, &mut out),
         Set::Balbinova16(_) => balbinova::front(f, module, &mut out),
         Set::Krcska40(_) => krcska::front(f, module, &mut out),
+        Set::Kupeckeho6(finish) => kupeckeho::front(f, module, finish, &mut out),
     }
     out
 }
@@ -612,6 +648,50 @@ fn rustic(f: &Front, module: &impl Fn(usize, usize) -> usize, [from, to]: V, cou
             }
         }
     }
+    margins(f, module, [from, to], depth + 0.010, out, finish);
+}
+/// A plain strip where the courses meet a shopfront, so that they end against an edge.
+fn margins(f: &Front, module: &impl Fn(usize, usize) -> usize, [from, to]: V, depth: f64, out: &mut Faces, finish: Finish) {
+    const WIDE: f64 = 0.17;
+    let shop = |j: usize| tables().shopfronts.contains(&module(j, 0));
+    for j in 0..f.bays {
+        let (lo, hi) = (j as f64 * f.bay, (j + 1) as f64 * f.bay);
+        let free = ground::between(f, module, j, [from, to], |_| [0.05, 0., 0.]);
+        let mut strips = Vec::new();
+        if j > 0 && shop(j - 1) && free.iter().any(|s| s[0] < lo + 0.001 && s[1] > lo + WIDE) {
+            strips.push([lo, lo + WIDE]);
+        }
+        if j + 1 < f.bays && shop(j + 1) && free.iter().any(|s| s[1] > hi - 0.001 && s[0] < hi - WIDE) {
+            strips.push([hi - WIDE, hi]);
+        }
+        for [a, c] in strips {
+            let start = out.0.len();
+            out.stone([a, from, c, to], depth, 0.006, PLASTER);
+            for p in out.0[start..].iter_mut().flat_map(|q| &mut q.points) {
+                *p = plaster(*p, finish, 0., 1.);
+            }
+        }
+    }
+}
+#[test]
+fn courses_end_against_a_strip_beside_a_shop() {
+    let t = tables();
+    let (bay, ground) = (t.f_bay[0], t.f_ground[0]);
+    let wall = sample([bay * 3., ground + 8.], 0.);
+    let f = Front::new(&wall, bay * 3., bay, 3, ground, t.f_storey[0], 37.);
+    let blank = 23;
+    let with = |shop: Option<usize>| {
+        let module = |j: usize, _: usize| if Some(j) == shop { t.shopfronts[0] } else { blank };
+        let mut out = Faces::default();
+        margins(&f, &module, [0.56, ground - 0.3], 0.04, &mut out, Finish::Smooth);
+        out.0
+    };
+    assert!(with(None).is_empty());
+    let strips = with(Some(1));
+    let x = |k: fn(f64, f64) -> f64, s: f64| strips.iter().flat_map(|q| &q.points).fold(s, |m, p| k(m, p.x));
+    assert!((x(f64::min, f64::INFINITY) - (bay - 0.17)).abs() < 1e-6 && (x(f64::max, 0.) - (bay * 2. + 0.17)).abs() < 1e-6);
+    // Never over the shop itself.
+    assert!(strips.iter().all(|q| q.points.iter().all(|p| p.x <= bay + 1e-6 || p.x >= bay * 2. - 1e-6)));
 }
 /// A row of small square teeth.
 fn dentils(out: &mut Faces, [a, b]: V, [low, high]: V, [back, front]: V, pitch: f64) {
@@ -678,6 +758,9 @@ fn draw_sets() {
         ("balbinova", 2, 2, 3),
         ("interwar", 2, 13, 1),
         ("krcska", 2, 12, 5),
+        ("panel", 3, 3, 5),
+        ("insulated", 3, 10, 5),
+        ("krizikova", 0, 7, 7),
     ]
     .into_iter()
     .enumerate()
@@ -697,7 +780,7 @@ fn draw_sets() {
         let f = Front::new(&wall, w, bay, bays, ground, storey, seed);
         let mut faces = front(set, &f, &module);
         relief::tag(&mut faces, 0);
-        faces.extend(fixtures(&f, &module));
+        faces.extend(fixtures(&f, &module, set.proud()));
         let aux = super::kit::wall(&wall, w, bay, bays, ground, storey, style, seed, &module).unwrap();
         faces.extend(damp(set, style, &f, &module, aux.pipe));
         faces.extend(aux.faces);
@@ -713,6 +796,18 @@ fn draw_sets() {
                 let x = j as f64 * bay;
                 if row > 0 {
                     let y = ground + (row - 1) as f64 * storey;
+                    if Cell::new(layer, row, bay, storey).is_none() {
+                        let old = cell::shape(layer, bay, storey, bay.min(t.f_street_width[layer]), true, style, false).unwrap();
+                        let old = old.tris.iter().map(|t| Face {
+                            points: t.p.iter().map(|p| if t.kind == PLASTER { render(set, *p) } else { *p }).collect(),
+                            layer: 0,
+                            kind: t.kind,
+                            ao: t.ao,
+                            paint: None,
+                            finish: None,
+                        });
+                        add(old.collect(), x, y);
+                    }
                     for mut part in [cell(set, layer, row, bay, storey).unwrap_or_default(), window(set, layer, row, j, bay, storey, seed)] {
                         relief::tag(&mut part, relief::list(set, style, layer, row, storey));
                         add(part, x, y);
@@ -724,11 +819,11 @@ fn draw_sets() {
                     }
                 } else {
                     let shade = relief::list(set, style, layer, 0, ground);
-                    let mut leaves = door(layer, j, bay, ground, style, seed);
+                    let mut leaves = if style == 3 { Vec::new() } else { door(layer, j, bay, ground, style, seed) };
                     relief::tag(&mut leaves, shade);
                     add(leaves, x, 0.);
                     let old = cell::shape(layer, bay, ground, bay.min(t.f_street_width[layer]), false, style, false).unwrap();
-                    let old = old.tris.iter().filter_map(|t| Some((t, keep(t.kind, t.flight.is_some(), t.p, shade)?))).map(|(t, p)| Face {
+                    let old = old.tris.iter().filter_map(|t| Some((t, keep(set, t.kind, t.flight.is_some(), t.p, shade)?))).map(|(t, p)| Face {
                         points: p.to_vec(),
                         layer: 0,
                         kind: if t.flight.is_some() { STONE } else { t.kind },

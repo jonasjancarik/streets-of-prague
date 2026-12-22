@@ -1,4 +1,6 @@
-//! Validated actual GLB + Source tramFittings bank. No actor, camera or floor.
+//! Validated actual GLB + Source tramFittings bank, with the T3 the native game models itself.
+//! No actor, camera or floor.
+mod t3;
 use super::ModelIdentity;
 use crate::asset_hash::sha256;
 use anyhow::{Context, Result, ensure};
@@ -364,6 +366,7 @@ impl PreparedTrams {
             offset = end;
         }
         ensure!(offset == payload.len(), "tram omitted texture payload");
+        let vertices = t3::install(vertices, &mut metadata)?;
         Ok(Self {
             vertices,
             images,

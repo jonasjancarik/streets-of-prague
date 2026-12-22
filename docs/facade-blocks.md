@@ -20,13 +20,15 @@ the type of hood follows that drawing, which keeps the change at 42 m quiet.
 | --- | --- |
 | Bořivojova 78 | tenements with the neo-Renaissance look, compositions 0, 1, 4 and 5 |
 | Moravská 43 and 45 | tenements with the neo-Renaissance look, compositions 2, 3, 6 and 7 |
-| Bělehradská, beside 83 | tenements with the early 20th-century look |
+| Bělehradská, beside 83 | tenements with the early 20th-century look, compositions 0, 1, 4 and 5 |
+| Křižíkova 44 | tenements with the early 20th-century look, compositions 2, 3, 6 and 7 |
 | Veletržní 41 | tenements with the Art Nouveau look |
 | Záhřebská 36 | tenements with the plain look; ruled bands for odd compositions, smooth render and a few hoods for even |
 | Nerudova 7 | Baroque style with the Baroque look |
 | Nerudova 9 | Baroque style with the burgher look |
 | Balbínova 16 | functionalist style with the functionalist and interwar-flats looks; tiled for compositions 0, 3 and 6, plain render for the rest |
 | U Krčské vodárny 40 | functionalist style with the postwar look; smooth for compositions 0 and 4, scraped render for the rest |
+| Kupeckého 6 | panel blocks; gravel panels with open joints for the panel look, insulated and painted for the renovated look |
 
 What differs from window to window is drawn from the wall's seed: about one in eleven has a
 plain replacement frame, one in twenty stands open, and each has its own curtains,
@@ -65,9 +67,12 @@ and the sizes in metres, `assets/wall-materials/pack.py` makes the array, and
 | --- | --- |
 | Upper walls | lime plaster with trowel marks |
 | Ground floor, plinth, thrown render | coarse cement render |
+| Panels | washed gravel, each pebble drawn, on the relief of the render |
+| Coat over insulation | the same render, finer and even |
 | Repairs, mouldings, surrounds, reveals | painted stucco |
 | Stone window frames (Nerudova) | chiselled sandstone, on some houses granite |
 | Steps | granite |
+| Replaced windows | white plastic, neither grain nor flakes |
 | Window frames, painted doors | oil paint on wood, flaking first above the sill |
 | Varnished doors | oak, bleached where rain reaches it |
 | Sills and flashings | zinc or painted sheet |
@@ -180,9 +185,31 @@ The blocks have no middle distance level. They are used up to 42 m on every sett
   round the windows and the brown and grey plinths are the usual finish of such estates,
   not measured there. Its small square windows are left out, as the wall drawing has none.
 
+### Křižíkova 44, Karlín
+
+- 50.09290, 14.45295, heading 340. Street View of April 2026.
+- Tenement of about 1910, never repainted.
+- Taken: scraped grey render with windows cut plainly into it, a smooth border round each;
+  thin ledges at the sills, water marks far below their ends; deep frieze over the ground
+  floor; piers with a disc between two waisted panels under a cushioned cap; a wedge under
+  each ground-floor window; ledges stepping out at the eave.
+- Left out: the brick top floor, the leaded top lights and the green wire anchors.
+- Changed: the wall keeps the house's own colour.
+
+### Kupeckého 6, Háje
+
+- 50.03132, 14.52620, heading 40, and from the other side 50.03200, 14.52700, heading 230.
+  Street View of September 2025 and June 2024.
+- Block of flats of the 1970s, put together from concrete panels, insulated since.
+- Taken: insulated front with deep plain reveals, wide plastic windows of one big and one
+  small leaf, sills with end caps, pale grey strips between the windows of a floor.
+- Changed: the bands under the windows take the house's own colour, not the yellow to
+  orange run of the original. The form as built (washed gravel panels, open joints with
+  mastic) is the usual finish of such estates, not seen on this house.
+- Simplified: doors and the windows of the staircase stay the older cells.
+
 ## Looked at, not yet modelled
 
-- Křižíkova 44, Karlín (50.09290, 14.45295, heading 340): dark render, relief panels.
 - Křižíkova 30 (50.09216, 14.44958, heading 340): low plain house, arched ground floor.
 - Bořivojova, opposite no. 88 (50.08291, 14.44834, heading 160): half-columns, vermiculated base.
 - Americká 23 and 25 (50.07306, 14.43769, heading 62): diamond rustication, brick above, bay window.

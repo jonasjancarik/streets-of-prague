@@ -32,6 +32,23 @@ pub enum Sash {
     Broad,
     /// A plain modern unit.
     Replaced,
+    /// The room-wide window of a panel block: how much of it the big leaf takes,
+    /// and whether the small one has a vent light over it.
+    Wide(f64, bool),
+}
+impl Sash {
+    /// The division the wall drawing gives a panel block's window.
+    pub fn wide(layer: usize) -> Self {
+        match layer {
+            120 | 128 => Sash::Wide(0.77, true),
+            121 | 131 => Sash::Wide(0.5, false),
+            _ => Sash::Wide(0.65, false),
+        }
+    }
+    /// Old windows broader than a pair of leaves are built in units.
+    pub fn fit(self, width: f64) -> Self {
+        if width > 1.6 && !matches!(self, Sash::Wide(..)) { Sash::Broad } else { self }
+    }
 }
 /// Frame paints seen in the streets the blocks come from.
 const PAINTS: [u32; 6] = [0xe9e6dc, 0xe2dac4, 0x64432d, 0x7b5134, 0x5d6a61, 0x45494a];
@@ -57,9 +74,9 @@ impl Window {
             w if w < 0.96 => 4,
             _ => 5,
         };
-        let white = (replaced || house == Sash::Replaced) && pick(seed, at, 63.) < 0.8;
+        let white = (replaced || matches!(house, Sash::Replaced | Sash::Wide(..))) && pick(seed, at, 63.) < 0.8;
         Self {
-            sash: if replaced { Sash::Replaced } else { house },
+            sash: if replaced && !matches!(house, Sash::Wide(..)) { Sash::Replaced } else { house },
             paint: color(PAINTS[if white { 0 } else { house_paint }]),
             household: 1. + (pick(seed, at, 64.) * (HOUSEHOLDS - 2.)).floor(),
             open: !replaced && pick(seed, at, 65.) < 0.045,
@@ -85,6 +102,19 @@ impl Window {
                 out.post([m - 0.055, y0, m + 0.055, y1], leaf - 0.03, plane - 0.006, 0.008);
                 lights.push([x0, y0, m - 0.055, y1]);
                 lights.push([m + 0.055, y0, x1, y1]);
+            }
+            Sash::Wide(share, vent) => {
+                let c = x0 + (x1 - x0) * share;
+                out.post([c - 0.055, y0, c + 0.055, y1], leaf - 0.03, plane - 0.006, 0.008);
+                lights.push([x0, y0, c - 0.055, y1]);
+                if vent {
+                    let bar = b + h * 0.70;
+                    out.post([c + 0.055, bar - 0.05, x1, bar + 0.05], leaf - 0.03, plane - 0.006, 0.008);
+                    lights.push([c + 0.055, y0, x1, bar - 0.05]);
+                    lights.push([c + 0.055, bar + 0.05, x1, y1]);
+                } else {
+                    lights.push([c + 0.055, y0, x1, y1]);
+                }
             }
             Sash::Broad => {
                 let units = (w / 2.0).round().max(1.);
@@ -142,10 +172,14 @@ impl Window {
             }
         }
         out.painted(from, self.paint);
+        if self.paint == color(PAINTS[0]) && matches!(self.sash, Sash::Replaced | Sash::Wide(..)) {
+            out.plastic(from);
+        }
     }
     /// One leaf: its rail, its panes and any glazing bars.
     fn light(&self, out: &mut Faces, at: [f64; 4], opening: [f64; 4], plane: f64) {
-        let rail = if self.sash == Sash::Replaced { 0.062 } else { 0.042 };
+        let modern = matches!(self.sash, Sash::Replaced | Sash::Wide(..));
+        let rail = if modern { 0.062 } else { 0.042 };
         if !self.fine {
             let [l, b, r, t] = at;
             let [x, y, u, v] = [l + rail, b + rail * 1.25, r - rail, t - rail];
@@ -177,7 +211,7 @@ impl Window {
             GLASS,
             0.95,
         );
-        if self.sash != Sash::Replaced && t - b > 0.7 {
+        if !modern && t - b > 0.7 {
             // The drip bar on the bottom rail, and the hinges on the hung side.
             out.moulding(
                 &[[b + 0.004, plane], [b + 0.004, plane + 0.017], [b + 0.010, plane + 0.021], [b + 0.022, plane + 0.017], [b + 0.036, plane]],

@@ -338,6 +338,7 @@ pub struct Receipt {
     drinking_bowls: Vec<[f32;16]>,
     rubbish: Vec<rubbish::Piece>,
     props: Vec<street_props::Prop>,
+    shop_lights: Vec<street_props::ShopLight>,
     work: u64,
     staging_bytes: usize,
 }
@@ -370,6 +371,8 @@ impl Receipt {
     pub fn drinking_bowls(&self) -> &[[f32; 16]] { &self.drinking_bowls }
     pub fn rubbish(&self) -> &[rubbish::Piece] { &self.rubbish }
     pub fn props(&self) -> &[street_props::Prop] { &self.props }
+    /// Lit shop windows, for the light they throw outside.
+    pub fn shop_lights(&self) -> &[street_props::ShopLight] { &self.shop_lights }
     pub fn work(&self) -> u64 {
         self.work
     }
@@ -381,6 +384,7 @@ impl Receipt {
         size_of::<Self>() + self.instances.capacity() * size_of::<Instance>() + self.mapped.capacity()*size_of::<MappedInstance>()+self.grates.capacity()*64
             + self.rubbish.capacity() * size_of::<rubbish::Piece>()
             + self.props.capacity() * size_of::<street_props::Prop>()
+            + self.shop_lights.capacity() * size_of::<street_props::ShopLight>()
             + self.drinking_bowls.capacity() * size_of::<[f32; 16]>()
     }
     pub fn pinned_world_bytes(&self) -> Result<usize> {
@@ -402,6 +406,7 @@ pub(crate) fn prepare(
     catalogue: Arc<Catalogue>,
     source_digest: [u8; 32],
     gables: &[Option<crate::building_shell::Gable>],
+    fronts: &[crate::building_close::Frontage],
     cancelled: impl Fn() -> bool,
 ) -> Result<(Receipt,crate::native_benches::Receipt)> {
     ensure!(!cancelled(), "bin preparation cancelled");
@@ -557,7 +562,8 @@ pub(crate) fn prepare(
             }
         }
     }
-    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps,gables};
+    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps,gables,fronts};
+    let shop_lights=street_props::shop_lights(&around)?;
     let (props,solids)=street_props::prepare(&around,complete,&cancelled)?;
     if !solids.is_empty(){
         let matrices=furniture::furniture_matrices(&solids,Default::default())?;
@@ -607,7 +613,7 @@ pub(crate) fn prepare(
     let drinking_bowls = fountains::prepare(&world, &out.spots, &out.matrices[Kind::DrinkingFountain as usize], &cancelled)?;
     let mut bins=Receipt {
         world,catalogue,inferred,tile,source_digest,metadata_hash:sha256(json),instances,mapped,
-        grates,work:out.work,staging_bytes,rubbish:Vec::new(),props,drinking_bowls,
+        grates,work:out.work,staging_bytes,rubbish:Vec::new(),props,shop_lights,drinking_bowls,
     };
     let seats=crate::native_benches::stamp(&bins,[x0,y0,x1,y1],benches,&out.spots)?;
     bins.rubbish=rubbish::prepare(&bins.world,&seats,&out.spots,&cancelled)?;
@@ -737,7 +743,13 @@ mod tests {
             for p in bins.mapped().iter().filter(|p|p.kind==furniture::Kind::StreetProp){
                 assert!(bins.props().iter().any(|q|(q.matrix[12]-p.matrix[12]).abs()<0.01&&(q.matrix[14]-p.matrix[14]).abs()<0.01),"a solid needs its model");
             }
-            eprintln!("{id:?}: {} props",bins.props().len());
+            for (i,s) in bins.shop_lights().iter().enumerate(){
+                assert!(s.at.iter().chain(&s.colour).all(|v|v.is_finite())&&(s.out[0].hypot(s.out[1])-1.).abs()<1e-3);
+                assert_eq!(w.placement_raw(s.at[0].into(),-f64::from(s.at[1]),0),0,"a shop's light starts outside its wall");
+                assert!((18..=31).contains(&s.closes));
+                assert!(bins.shop_lights()[..i].iter().all(|o|(o.at[0]-s.at[0]).hypot(o.at[1]-s.at[1])>=2.6));
+            }
+            eprintln!("{id:?}: {} props, {} shop windows",bins.props().len(),bins.shop_lights().len());
         }
         for (m,n) in Model::ALL.iter().zip(counts){eprintln!("{m:?} {n}");}
     }
@@ -856,6 +868,7 @@ mod tests {
                 Arc::clone(&c),
                 p.source_digest,
                 &[],
+                &[],
                 || true
             )
             .is_err()
@@ -867,6 +880,7 @@ mod tests {
                 None,
                 Arc::clone(&c),
                 p.source_digest,
+                &[],
                 &[],
                 || false
             )
@@ -881,6 +895,7 @@ mod tests {
                 Some(&source),
                 foreign,
                 p.source_digest,
+                &[],
                 &[],
                 || false
             )

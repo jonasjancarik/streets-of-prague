@@ -143,6 +143,11 @@ the centre. Everything stays 9 m from the ends of a street, 5 m from crossings a
 other furniture, lamps and trees. Larger pieces stand on the standing raster and in physics
 as `Kind::StreetProp`.
 
+Mapped cafés and pubs put out tables for two and a chalked menu (`Placer::terrace`). Their
+places come from the close walls (`Wall::frontages`). The row stands along the kerb, so the
+door and at least a metre and a half of pavement stay free; where that doesn't fit, there is
+none. These pieces are only drawn. Empty kegs wait at the kerb in front of houses that sell beer.
+
 `assets/street-props/build.py` builds the meshes in Blender: one indexed bank of 20-byte
 vertices, with a full, a middle and a plain level for each model (small ones have no middle).
 `assets/street-ads` builds the two poster sheets, and `materials.py` packs the CC0 scans
@@ -159,7 +164,9 @@ loses centimetres 5 km from the middle of the map and thin parts would show thro
 `street-ads/build.py`. Cards that can't read blocks, and the web, get the pictures at half
 size (`furniture_bins/sheets.rs`).
 
-Lit posters add their light to the lamp bank after the trams'. Anything new that lights the
+Lit posters add their light to the lamp bank after the trams'. So do the windows of the
+mapped shops (`ShopLight`), each in its trade's colour until its shopfront goes dark: the
+nearest 160 within 150 m light the pavement, the walls, cars and people. Anything new that lights the
 street needs a name in `PoolFamily`, so that the lamplight shadows walk its list as well.
 
 To look at a model without the game, run `uv run --with wgpu --with numpy --with pillow

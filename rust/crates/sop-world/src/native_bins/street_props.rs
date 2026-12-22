@@ -4,6 +4,7 @@
 //! more are inferred from the kerb, the free pavement and the kind of street.
 use crate::{
     bounded::World,
+    building_close::Frontage,
     furniture_placement::{Kind, Spot},
     tree_instances::{Random, lattice_seed},
 };
@@ -21,7 +22,23 @@ pub struct Prop {
 }
 const LIMIT: usize = 512;
 pub(super) const SOLIDS: usize = 64;
-pub(super) const MAX_BYTES: usize = LIMIT * size_of::<Prop>() + SOLIDS * size_of::<Spot>();
+/// Mapped shops looked at on one tile.
+pub(crate) const FRONTS: usize = 384;
+pub(super) const MAX_BYTES: usize =
+    LIMIT * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
+/// Fast food and bistros: fewer tables, no beer and no board.
+const SNACKS: u8 = 8;
+/// Coffee and cakes: café, ice cream, confectioner's.
+fn coffee(word: u8) -> bool {
+    matches!(word, 4 | 9 | 22)
+}
+/// Restaurant, bar and beer hall.
+fn beer(word: u8) -> bool {
+    matches!(word, 5..=7)
+}
+fn serves(f: &Frontage) -> bool {
+    coffee(f.word) || beer(f.word) || f.word == SNACKS
+}
 /// The Old Town Square, from which the districts are measured.
 const CENTRE: [f64; 2] = [-3220., 3080.];
 
@@ -39,6 +56,54 @@ fn design(x: f64, y: f64) -> u16 {
     (seed(x, y).wrapping_mul(0x9e37_79b1) >> 20) as u16
 }
 
+/// Light from a shop's window on the pavement, the walls beside it and whoever passes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShopLight {
+    /// The middle of the pool on the ground: map x, minus map y, height.
+    pub at: [f32; 3],
+    /// Away from the wall, on the same axes.
+    pub out: [f32; 2],
+    /// Linear colour with its strength in it.
+    pub colour: [f32; 3],
+    /// The hour it goes out; past midnight counts on from 24.
+    pub closes: u8,
+}
+impl ShopLight {
+    /// Half the depth of the pool and half its width along the wall, metres.
+    pub const REACH: [f32; 2] = [2.7, 2.3];
+    pub fn lit(&self, hour: f64) -> bool {
+        (if hour < 6. { hour + 24. } else { hour }) < f64::from(self.closes)
+    }
+}
+/// One light for each mapped shop, in its trade's colour. Doors a step apart share one.
+pub(super) fn shop_lights(a: &Around) -> Result<Vec<ShopLight>> {
+    let mut out: Vec<ShopLight> = Vec::new();
+    out.try_reserve_exact(a.fronts.len())?;
+    for f in a.fronts {
+        let [x, y] = [f.at[0] + f.normal[0] * 1.1, f.at[1] + f.normal[1] * 1.1];
+        let (px, pz) = (x as f32, -y as f32);
+        if a.world.placement_raw(x, y, 0) != 0 || out.iter().any(|s| (s.at[0] - px).hypot(s.at[1] - pz) < 2.6) {
+            continue;
+        }
+        // Tungsten and candles, cold tubes, or the usual warm white.
+        let tint: [f32; 3] = match f.word {
+            6 | 7 => [1., 0.58, 0.28],
+            1 | 4 | 5 | 9 | 22 | 24 => [1., 0.72, 0.42],
+            8 | 10 | 11 | 16 | 30 | 34 => [0.86, 0.96, 1.],
+            _ => [1., 0.86, 0.66],
+        };
+        let strength = 0.20 + 0.14 * unit(x, y, 0x5b09) as f32;
+        out.push(ShopLight {
+            at: [px, pz, a.world.ground(x, y) as f32],
+            out: [f.normal[0] as f32, -f.normal[1] as f32],
+            colour: tint.map(|c| c * strength),
+            closes: f.closes,
+        });
+    }
+    out.shrink_to_fit();
+    Ok(out)
+}
+
 /// Everything already standing, for spacing.
 pub(super) struct Around<'a> {
     pub world: &'a World,
@@ -46,6 +111,8 @@ pub(super) struct Around<'a> {
     pub trees: &'a [Vec<f64>],
     pub lamps: &'a [[f32; 2]],
     pub gables: &'a [Option<crate::building_shell::Gable>],
+    /// The mapped cafés and pubs, at their walls.
+    pub fronts: &'a [Frontage],
 }
 impl Around<'_> {
     fn clear(&self, x: f64, y: f64) -> bool {
@@ -217,7 +284,7 @@ impl Family {
             Self::Cleaning if s.main => 0.,
             Self::Cleaning => if inner { 0.3 } else { 0.12 },
             Self::Charger => if inner { 0.3 } else { 0.12 },
-            Self::Kegs => if centre { 0.35 } else if inner { 0.14 } else { 0. },
+            Self::Kegs => if centre { 0.6 } else if inner { 0.4 } else { 0.2 },
             Self::Household if s.main => 0.,
             Self::Household if centre => 0.12,
             Self::Household => 0.30,
@@ -378,6 +445,10 @@ impl Placer<'_> {
         let stations = stations(self.around, cancelled)?;
         let [x0, y0, x1, _] = self.around.world.tiles[0].metadata.r#box;
         self.lamp_panels(&stations);
+        for f in self.around.fronts.iter().filter(|f| serves(f)) {
+            ensure!(!cancelled(), "street props cancelled");
+            self.terrace(f);
+        }
         for family in [Family::Scaffold, Family::Works, Family::Skip, Family::Advertising, Family::Charger, Family::Scooters, Family::Kegs, Family::Cleaning, Family::Household] {
             ensure!(!cancelled(), "street props cancelled");
             let size = family.cell();
@@ -385,6 +456,14 @@ impl Placer<'_> {
             let mut order: Vec<_> = stations
                 .iter()
                 .filter(|s| s.room >= family.room())
+                // Empties wait outside the houses that sell beer.
+                .filter(|s| {
+                    family != Family::Kegs
+                        || self.around.fronts.iter().any(|f| {
+                            let [dx, dy] = [f.at[0] - s.p[0], f.at[1] - s.p[1]];
+                            beer(f.word) && dx.hypot(dy) < 16. && dx * s.n[0] + dy * s.n[1] > 1.
+                        })
+                })
                 .filter_map(|s| {
                     let cell = |v: f64, lo: f64| (((v - lo) / size).max(0.) as usize).min(across - 1);
                     let (i, j) = (cell(s.p[0], x0), cell(s.p[1], y0));
@@ -401,6 +480,75 @@ impl Placer<'_> {
             }
         }
         Ok(())
+    }
+}
+impl Placer<'_> {
+    /// Tables and the menu board that a café or a pub puts out. They stand along the kerb,
+    /// or a little way out on a square, and always leave the door and a way past.
+    fn terrace(&mut self, f: &Frontage) {
+        let ([x, y], [u, v]) = (f.at, f.normal);
+        let at = |out: f64, along: f64| [x + u * out - v * along, y + v * out + u * along];
+        // The first half metre may still be the wall's own plinth or step.
+        let mut free = 0.75;
+        let kerb = loop {
+            let [px, py] = at(free, 0.);
+            if self.around.world.road_at(px, py) == Some(true) {
+                break Some(free);
+            }
+            if free > 7. {
+                break None;
+            }
+            if !self.around.clear(px, py) {
+                return;
+            }
+            free += 0.125;
+        };
+        let cafe = !beer(f.word);
+        let mut random = Random::new(seed(x, y) ^ 0x7ab1e);
+        let mut next = || random.next_unit();
+        // Half of the shopfronts have a board of their own beside the door already.
+        let (tables, board, mut row) = (next() < if f.word == SNACKS { 0.3 } else { 0.62 }, next() < 0.4 && f.word != SNACKS, 1 + (next() * 3.2) as usize);
+        // Chairs reach 0.45 m to each side of the row and need the same from the kerb.
+        let out = kerb.map_or(2.9, |k| k - 0.8);
+        let across = u.atan2(-v) + if next() < 0.5 { TAU / 2. } else { 0. };
+        let mut ends = [-0.6_f64, 0.6];
+        if tables && out - 0.45 > 1.5 {
+            // Kerb and wall are rarely quite parallel, so each table is tried by itself.
+            row = row.max(if kerb.is_none() { 2 } else { 1 });
+            let mut placed = 0;
+            for k in 0..row {
+                let along = (k as f64 - (row - 1) as f64 / 2.) * 2.15 + next() * 0.16 - 0.08;
+                let spot = at(out + next() * 0.1 - 0.05, along);
+                let clear = [-0.55, 0., 0.55].into_iter().all(|d| self.fits([spot[0] - v * d, spot[1] + u * d], 0.4));
+                if clear {
+                    let model = if cafe { Model::CafeTable } else { Model::PubTable };
+                    self.put(model, spot, across + next() * 0.24 - 0.12, 0.42, None);
+                    ends = [ends[0].min(along - 1.6), ends[1].max(along + 1.6)];
+                    placed += 1;
+                }
+            }
+            if placed == 0 {
+                ends = [-0.6, 0.6];
+            }
+        }
+        let out = kerb.map_or(2.4, |k| k - 0.5);
+        if !board || out - 0.3 < 1.2 {
+            return;
+        }
+        let first = usize::from(next() < 0.5);
+        for end in [ends[first], ends[1 - first]] {
+            let spot = at(out, end);
+            if self.fits(spot, 0.36) {
+                let before = self.props.len();
+                // Across the pavement, so that those who walk by can read it.
+                self.put(Model::ABoard, spot, across + TAU / 4. + next() * 0.3 - 0.15, 0.4, None);
+                if let Some(p) = self.props.get_mut(before) {
+                    // Even for the kitchen's menu, odd for coffee.
+                    p.design = p.design & !1 | u16::from(cafe);
+                }
+                return;
+            }
+        }
     }
 }
 /// Scaffolding on one street front of the tile, in bays of 2.5 m and lifts of 2 m over a
@@ -657,4 +805,11 @@ fn vary(props: &mut [Prop]) {
         });
         props[i].design = first + best.unwrap_or(0);
     }
+}
+#[test]
+fn shop_windows_keep_their_hours_past_midnight() {
+    let shop = |closes| ShopLight { at: [0.; 3], out: [1., 0.], colour: [1.; 3], closes };
+    assert!(shop(19).lit(18.9) && !shop(19).lit(19.) && !shop(19).lit(2.));
+    assert!(shop(26).lit(23.5) && shop(26).lit(1.9) && !shop(26).lit(2.));
+    assert!(shop(31).lit(5.9), "a window that stays lit until morning");
 }

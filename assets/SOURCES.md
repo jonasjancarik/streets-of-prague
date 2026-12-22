@@ -507,7 +507,8 @@ The Rust game's advertising (`rust/assets/street-ads-a.webp` and `-b.webp`) is i
 no firm, event or place on it is real. Most pictures were generated for the game with the
 Codex CLI from the prompts in `street-ads/prompts.py`; `street-ads/sheets.py` sets the two
 posters, the notices and the stickers in type, and `street-ads/build.py` packs both sheets.
-The citylights, columns, billboards, scooters, household bins, roadworks, skips and
+The two chalked menus (`street-props/art/`) were drawn the same way; dishes and prices are
+invented. The citylights, columns, billboards, scooters, household bins, roadworks, skips and
 scaffolding are original models in `street-props/`, drawn from ordinary Prague streets.
 Rebuild them with `blender -b --factory-startup -P assets/street-props/build.py`.
 Their surfaces (`rust/assets/street-materials-a.webp` and `-b.webp`) are packed by
@@ -555,6 +556,13 @@ From Poly Haven: [plywood](https://polyhaven.com/a/plywood), [rust](https://poly
   References include the [DPP training manual, page 15](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_t3.pdf#page=15)
   and the photos of [car 7174 in red and cream](https://www.tram-bus.cz/mhd-praha/tramvaje/linky-tramvaji/denni/linka-6)
   and [car 8281 at Masarykovo nádraží](https://www.bahnbilder.de/bild/tschechien~stadtverkehr~prag-praha-strasenbahn/760725/t3rp-8281-in-der-haltestelle-masarykovo.html).
+- The native game's T3R.P (`trams/t3.mjs`) is original geometry too, with surfaces made in
+  the shader. Photographs on Wikimedia Commons guided the nose, doors, dark roof and diamond
+  pantograph (looked at only): [8561 with 8224](https://commons.wikimedia.org/wiki/File:Tatra_T3R.P.png),
+  [8486](https://commons.wikimedia.org/wiki/File:Praha_-_Tatra_T3R.P.JPG) and
+  [two roofs from above at K Barrandovu](https://commons.wikimedia.org/wiki/File:Zast%C3%A1vka_K_Barrandovu,_st%C5%99echy_tramvaj%C3%AD.jpg).
+  Bogie parts, roof cables, the resistor and the underfloor boxes are simplified from general
+  knowledge of the type, not measured.
 - The Schade 140 L (`cars/classic.py`) is an original rear-engined saloon inspired by
   the [Škoda 130 L after the 1983 facelift](https://www.skoda-storyboard.com/en/03-skoda-130-l/).
 - The full-size city bus takes its wraparound glazing, lamp bays and black
@@ -703,6 +711,12 @@ up and packed by the scripts beside them. The prompts are kept with the sources.
   spruce bough, and a trunk's bark, generated with Codex from the briefs in `trees/*.txt`;
   `trees/build.py` packs them. Every tree and shrub seen in first person is put together
   from these, and on Ultra the crowns seen from above carry the sprays too.
+- **Native trees** (`trees/leaves.py` → `rust/assets/tree-leaves.webp`, `tree-bark.webp`): the
+  lime, maple, chestnut and small-leaved branches are drawn by the script from leaf outlines
+  and veins; bare twigs and spruce reuse the two pictures above. The bark is from Poly Haven,
+  CC0: [Tree Bark 03](https://polyhaven.com/a/tree_bark_03) by Rob Tuytel (furrowed) and
+  [Bark Platanus](https://polyhaven.com/a/bark_platanus) by Dimitrios Savva (smooth and
+  flaking), 1k colour, and the first one's normal map.
 - **Christmas market stalls** (`market/planks.webp`, `market/shingles.webp`,
   `market/wares.webp` → `public/market-*.webp`): stained boards, wooden shingles and four
   stocked back walls, generated with Codex from the briefs in `market/*.txt`;
@@ -783,3 +797,9 @@ an original illustration inspired by the subject of the sgraffito.
 The step heights follow the game's terrain. The pulpit, bell and rear
 walls are approximations. Rebuild with
 `uv run --project pipeline python assets/city-landmarks/petrin_calvary.py`.
+
+## Modelled shopfronts
+
+The surfaces in `rust/assets/shop-layers-v1.webp` come from [ambientCG](https://ambientcg.com) (CC0): oil paint on wood from PaintedWood009A and PaintedWood009B, brushed steel from Metal009, awning cloth from Fabric066, coated metal from PaintedMetal012, and finger marks, scrapes, rain and dirt from Fingerprints007 and SurfaceImperfections011, 013 and 014. `assets/facades/shop-layers.py` keeps their variation, relief and roughness and leaves the colour to each shop.
+
+The guests, cooks, drinks fridge, menu boards and kitchen behind the glass are pictures of nobody in particular, generated with OpenAI's image model through the Codex CLI; the prompts are in `assets/facades/shop-room-prompts.json`. The crackle in the glaze is drawn by the script. Bowls, steamers, bottles and the plant are from `public/shop-goods`.

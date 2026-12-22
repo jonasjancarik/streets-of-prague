@@ -347,12 +347,14 @@ pub fn shader() -> Result<String> {
     let at = s
         .find("@vertex fn vs_main")
         .context("tram Source vertex seam")?;
+    // Numbers, boards and gaskets lie millimetres off the body.
     Ok(format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
+        crate::eye_relative::WGSL,
         crate::car_environment::frame::rail_wgsl(),
         include_str!("tram_service.wgsl")
     ))

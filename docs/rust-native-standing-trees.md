@@ -1,5 +1,24 @@
 # Native standing trees
 
+## Crowns, leaves and bark (22 December 2026)
+
+The native game no longer draws the TypeScript game's ball of tufts. A small crown has 14
+boughs and a large one 26, each with twelve to fifteen leaf cards, and every tree reaches,
+lifts, sizes or drops its boughs by its own place, so that one shared mesh gives crowns that
+differ (`own_bough` in `rust/crates/sop-render/src/standing_trees/crowns.wgsl`). The mean
+reach is that of the old crowns. Trees with a radius under 2.7 m stand between three stakes.
+
+- `assets/trees/leaves.py` draws the leaf atlas and packs the bark scans.
+- `assets/trees/crowns.py` builds `rust/assets/standing-trees-v3` and
+  `standing-tree-wood-v3`. Trunks, branches, shrubs and conifers are copied from v2, because
+  cars hit the wood; a test compares it. New sizes and hashes go into
+  `rust/crates/sop-world/src/models/standing_trees.rs` and `wood.rs`.
+- `assets/trees/preview.py` pictures a street with the real shader, without the game.
+- Species (lime, maple, plane, horse chestnut, small-leaved) are inferred, one kind to a
+  neighbourhood of about 110 m with one tree in ten replaced (`standing_trees/species.rs`).
+  The map tells only birches, conifers and flowering trees apart.
+- From above, map tiles outside the picture are skipped, then single trees.
+
 ## Dense contact-reader repair, 3 December
 
 The later R27 funicular route exposes a standing-contact work refusal. Native
@@ -113,7 +132,7 @@ normalized Source/generator hashes and bounds. The bounded decoder authenticates
 the complete raw bank and refuses inconsistent counts/ranges/nonfinite data.
 Existing game/Three notices apply; no new third-party code is downloaded.
 
-Original `street-trees.webp` (1536x512,370,190B) and `bark.webp` (512x512,113,642B)
+(Until 22 December 2026.) Original `street-trees.webp` (1536x512,370,190B) and `bark.webp` (512x512,113,642B)
 are authenticated before decode. Their Source sRGB interpretation, TextureLoader
 flipY, bark mirrored repeat, linear mip filtering and anisotropy4 are preserved.
 Unique RGBA pixels total4,194,304B; GPU mips5,592,404B. App caches the immutable

@@ -141,13 +141,8 @@ pub async fn fences(a: &Assets, loan: Loan) -> Result<Arc<mapped_fences::assets:
     })
     .await
 }
-pub async fn pixels(a: &Assets, loan: Loan) -> Result<Arc<standing_trees::assets::Prepared>> {
-    let leaves = a.read_bounded("street-trees.webp", 370190).await?;
-    let bark = a.read_bounded("bark.webp", 113642).await?;
-    decode(loan, move || {
-        standing_trees::assets::Prepared::decode(&leaves, &bark)
-    })
-    .await
+pub async fn pixels(loan: Loan) -> Result<Arc<standing_trees::assets::Prepared>> {
+    decode(loan, standing_trees::assets::Prepared::decode).await
 }
 
 impl Batch {
@@ -180,7 +175,7 @@ impl Batch {
             let result = Streets {
                 fences: Some(fences(&a, loan.clone()).await),
                 trees: Some(decode(loan.clone(), PreparedTrees::prepare).await),
-                pixels: Some(pixels(&a, loan.clone()).await),
+                pixels: Some(pixels(loan.clone()).await),
                 _loan: loan,
             };
             trace.span("cpu_street_banks", start, None);

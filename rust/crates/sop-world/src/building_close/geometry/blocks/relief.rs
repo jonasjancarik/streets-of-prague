@@ -204,10 +204,12 @@ pub fn bank() -> &'static Bank {
         let mut unique = BTreeMap::<Vec<[u32; 4]>, u16>::new();
         let mut order = Vec::<Vec<[u32; 4]>>::new();
         let mut lists = BTreeMap::new();
-        for style in 0..3 {
+        for style in 0..4 {
             for look in 0..14 {
-                for composition in 0..8 {
-                    let facade = style as f64 + (look as f64 + (composition as f64 + 0.5) / 8.) / 32768.;
+                // The upper half of the numbers gives panel blocks other windows.
+                for composition in 0..if style == 3 { 16 } else { 8 } {
+                    let half = (composition / 8) as f64 * 16384.;
+                    let facade = style as f64 + (half + look as f64 + ((composition % 8) as f64 + 0.5) / 8.) / 32768.;
                     let Some(set) = set_for(facade) else { continue };
                     let mut layers: Vec<(usize, usize)> = (0..9)
                         .flat_map(|j| (0..=6).map(move |row| (j, row)))

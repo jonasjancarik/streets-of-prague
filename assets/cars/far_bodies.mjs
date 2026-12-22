@@ -19,7 +19,7 @@ const CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pic
 const INPUTS = ['street-road', 'street-extra', 'formed-sedan', 'formed-coupe', 'street-old'];
 const WHEEL = 120, BODY = 1750; // triangles for one wheel and for all the rest
 // Rebuilt bodies (estate.py) keep their wheels, lamps, grille and mirrors out here as well.
-const FULLER = { estate: [420, 6400], hatch: [420, 6400] };
+const FULLER = { estate: [420, 6400], hatch: [420, 6400], suv: [420, 6400, 1330] }; // wheel, body and, where the lamps and black parts need the room, a leaner small body
 // Every class again, for cars about seventy pixels long and less.
 const SMALL = 1000, SMALL_FULLER = 1400;
 const WINDOW = [0.0129, 0.0212, 0.0296]; // #1e2830, linear
@@ -285,7 +285,7 @@ for (const kind of CLASSES) {
     const r = flat[t], hue = cover && r[9] !== 1 && r[6] !== WINDOW[0] && (r[0] > 1.6 || r[0] < -1.7) && r[1] > .25;
     (hue ? face : skin).push(...flat.slice(t, t + 3));
   }
-  const least = [coarse(skin, cover ? SMALL_FULLER : SMALL), ...solids, ...(face.length ? [simplify(face, 200, .03, false, .5)] : []), ...wheels.map(disc)];
+  const least = [coarse(skin, cover ? FULLER[kind][2] ?? SMALL_FULLER : SMALL), ...solids, ...(face.length ? [simplify(face, 200, .03, false, .5)] : []), ...wheels.map(disc)];
   report[kind] = { full: write(packed, [...full, lights, ...kits.get(kind)]), small: write(small, [...least, cover ? thin(lights) : lights, ...kits.get(kind).map(thin)]),
     seen: (shell.length + wheels.flat().length) / 3, parts: [full, least].map((all) => all.map((p) => p.index.length / 3)), error: +full[0].reached.toFixed(4) };
   console.log(kind, JSON.stringify(report[kind]));

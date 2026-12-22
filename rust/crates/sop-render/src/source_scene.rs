@@ -2154,9 +2154,9 @@ impl Renderer {
                 stats.background_draws += 1;
             }
             let world_start = self.profiling.then(Instant::now);
-            let mut station_panes=Vec::new();
+            let mut station_panes=Vec::new();let mut shop_glass=Vec::new();
             for _ in 0..self.diagnostic_repeat {
-                station_panes.clear();
+                station_panes.clear();shop_glass.clear();
                 // customLandmark.FRONT_FIRST precedes the coarse ground cover.
                 // The tube and its overhead-only cap stay in the normal pass.
                 if let Some(kit)=landmark_kit {
@@ -2401,7 +2401,24 @@ impl Renderer {
                             stats.omitted_street_part(u64::from(chunk.count)/3);
                             continue;
                         }
+                        // One shared shape with an instance for each place: its own buffers and count.
+                        if let sop_world::facade_route::FacadeFamily::RoofFitting(kind) = chunk.family {
+                            let Some((kit, _, stone)) = windows else { continue };
+                            let Some(range) = crate::roof_fittings::level(kind, camera.eye, chunk.bounds) else { continue };
+                            let state = (sop_world::facade_route::FacadeFamily::RoofFitting(0), true);
+                            if facade_state != Some(state) {
+                                kit.bind_fittings(&mut pass, stone);
+                                facade_state = Some(state);
+                            }
+                            let triangles = crate::roof_fittings::draw(&mut pass, chunk, range);
+                            stats.world_draws += 1;
+                            stats.roof_clutter_draws += 1;
+                            stats.roof_clutter_triangles += triangles;
+                            stats.triangles += triangles;
+                            continue;
+                        }
                         let typed = match chunk.family {
+                            sop_world::facade_route::FacadeFamily::RoofFitting(_) => false,
                             sop_world::facade_route::FacadeFamily::Stone => stone.is_some(),
                             sop_world::facade_route::FacadeFamily::Display => display.is_some(),
                             sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter|sop_world::facade_route::FacadeFamily::RoofSurface|sop_world::facade_route::FacadeFamily::RoofClutter|sop_world::facade_route::FacadeFamily::OsmBuilding|sop_world::facade_route::FacadeFamily::FlatEquipment=> windows.is_some(),
@@ -2455,6 +2472,7 @@ impl Renderer {
                             }
                             facade_state = Some(state);
                         }
+                        if typed && chunk.family == sop_world::facade_route::FacadeFamily::Display {shop_glass.push(chunk);}
                         chunk.draw(&mut pass, typed);
                         stats.world_draws += 1;
                         if is_board {stats.frontage_board_draws+=1;}
@@ -2687,6 +2705,18 @@ impl Renderer {
             }
             // Source transparent renderOrder -20/-19/-18: after opaque, before glazing.
             if let Some(castle)=&self.castle_horizon{pass.set_bind_group(0,&self.bind,&[]);castle.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);}
+            if let (false,Some((kit,_,stone)))=(shop_glass.is_empty(),display){
+                pass.set_bind_group(0,&self.bind,&[]);
+                pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);
+                kit.bind_glass(&mut pass,stone);
+                for chunk in shop_glass{
+                    chunk.draw(&mut pass,true);
+                    stats.world_draws+=1;
+                    stats.triangles+=u64::from(chunk.count)/3;
+                }
+                pass.set_bind_group(1,&source.empty,&[]);
+                pass.set_bind_group(2,&source.empty,&[]);
+            }
             if !station_panes.is_empty(){
                 pass.set_pipeline(&source.station_glass);
                 pass.set_bind_group(0,&self.bind,&[]);
@@ -3111,9 +3141,11 @@ impl Renderer {
    if !chunk.visibility.visible(self.world_view.0,self.world_view.1){continue;}
    if !chunk.visible(vp){culled+=1;continue;}
    use sop_world::facade_route::FacadeFamily as F;
+   // Reflections show the city model's own chimneys.
+   if matches!(chunk.family,F::RoofFitting(_)){continue;}
    // A typed kit projects through its group-2 StoneTransforms: only with the
    // reflected copy bound, else the plain world material (group 0) draws it.
-   let typed=facade_bind.is_some()&&match chunk.family{F::Stone=>stone.is_some(),F::Display=>display.is_some(),F::Atlas|F::Shell|F::Shelter|F::RoofSurface|F::RoofClutter|F::OsmBuilding|F::FlatEquipment=>windows.is_some(),F::Masonry=>masonry.is_some(),F::Metal=>metals.is_some(),F::Finish=>finish.is_some(),F::Paint=>paint.is_some(),F::ShopSign=>shop_signs.is_some()};
+   let typed=facade_bind.is_some()&&match chunk.family{F::RoofFitting(_)=>false,F::Stone=>stone.is_some(),F::Display=>display.is_some(),F::Atlas|F::Shell|F::Shelter|F::RoofSurface|F::RoofClutter|F::OsmBuilding|F::FlatEquipment=>windows.is_some(),F::Masonry=>masonry.is_some(),F::Metal=>metals.is_some(),F::Finish=>finish.is_some(),F::Paint=>paint.is_some(),F::ShopSign=>shop_signs.is_some()};
    let state=(chunk.family,typed);
    if facade_state!=Some(state){
     // wgpu validates set_pipeline immediately: never bind the scene4x
@@ -3123,7 +3155,7 @@ impl Renderer {
     #[cfg(not(target_arch="wasm32"))]
     let pipeline:Option<&wgpu::RenderPipeline>=secondary.probe.map(|probe|{
      let p=&probe.pipelines;if !typed{&p.world.one}else{match chunk.family{
-      F::Stone=>&p.stone.as_ref().unwrap()[0].one,F::Display=>&p.display.as_ref().unwrap()[0].one,
+      F::RoofFitting(_)=>&p.world.one,F::Stone=>&p.stone.as_ref().unwrap()[0].one,F::Display=>&p.display.as_ref().unwrap()[0].one,
       F::Shell|F::Shelter=>&p.windows.as_ref().unwrap()[1].one,F::RoofSurface|F::RoofClutter|F::OsmBuilding|F::FlatEquipment=>&p.windows.as_ref().unwrap()[2].one,F::Atlas=>&p.windows.as_ref().unwrap()[0].one,
       F::Masonry=>&p.masonry.as_ref().unwrap()[0].one,F::Metal=>&p.metals.as_ref().unwrap()[0].one,F::Finish=>&p.finish.as_ref().unwrap()[0].one,F::Paint=>&p.paint.as_ref().unwrap()[0].one,F::ShopSign=>&p.shops.as_ref().unwrap()[0].one}}
     });

@@ -339,13 +339,13 @@ impl Model {
         use std::io::Read;
         ensure!(sha256(base) == digest(b"5d39b730f7bb7c61008d1d69f02ad2c9d9c32a43e915c1891e43a8827a8f9461"),
             "pinned hatch requires matching chassis");
-        const START: usize = 5827;
+        const START: usize = 5829;
         const INDEX: usize = START + 1815476;
         const END: usize = INDEX + 134994 * 4;
         let mut bytes = vec![0; END];
         flate2::read::GzDecoder::new(&include_bytes!("../../../../assets/street-road-v1.bin.gz")[..])
             .read_exact(&mut bytes)?;
-        ensure!(sha256(&bytes) == digest(b"5a6b581c20611f50ad4014305a8b96e4f9875a24962dc7f9ac2ae61e571a192e"),
+        ensure!(sha256(&bytes) == digest(b"f4f5a3a838837c843fd18cb1e0e717c2087b40c977e0f533b3c387ec5db4b8e0"),
             "formed hatch Source bank identity");
         let base_json = json_root(base)?;
         let chassis = extras(&base_json, "hatch")?;

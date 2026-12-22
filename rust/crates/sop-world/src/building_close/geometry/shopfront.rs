@@ -36,7 +36,7 @@ static ART: LazyLock<Vec<Art>> = LazyLock::new(|| {
 });
 /// The drawn sheet, and the slots for names from the map below it.
 const DRAWN: f64 = 4608.;
-const SHEET: V = [2048., DRAWN + 960.];
+pub(super) const SHEET: V = [2048., DRAWN + 960.];
 /// Closing hour for lights that stay on until morning.
 const ALWAYS: u32 = 31;
 
@@ -310,6 +310,8 @@ pub(super) struct Fronts {
     pub boards: Vec<BoardAt>,
     /// Lit windows and how late: 0 until ten or so, 1 past midnight, 2 till morning.
     pub lights: Vec<([f64; 2], u8)>,
+    /// Shops modelled whole (shop_front.rs).
+    pub whole: Vec<shop_front::Front>,
 }
 impl Fronts {
     pub fn covers(&self, bay: usize) -> bool {
@@ -318,6 +320,7 @@ impl Fronts {
     pub fn bytes(&self) -> usize {
         self.faces.capacity() * size_of::<Face>()
             + self.faces.iter().map(|f| f.points.capacity() * size_of::<P>()).sum::<usize>()
+            + self.whole.iter().map(shop_front::Front::bytes).sum::<usize>()
     }
 }
 
@@ -366,11 +369,15 @@ fn lettered(name: &Name, word: i32) -> Art {
     }
 }
 /// A steady number in 0..1 for one choice about one shop.
-fn chance(key: u32, salt: u32) -> f64 {
+pub(super) fn chance(key: u32, salt: u32) -> f64 {
     let mut h = key.wrapping_mul(0x9e37_79b1) ^ salt.wrapping_mul(0x85eb_ca6b);
     h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
     h = (h ^ (h >> 12)).wrapping_mul(0x297a_2d39);
     f64::from(h ^ (h >> 15)) / 4_294_967_296.
+}
+/// Where a named picture lies on the art sheet.
+pub(super) fn picture(name: &str) -> Option<[f64; 4]> {
+    ART.iter().find(|a| a.name == name && a.set != "fascia").map(|a| a.rect)
 }
 fn choose<T: Copy>(from: &[T], key: u32, salt: u32) -> T {
     from[(chance(key, salt) * from.len() as f64) as usize]
@@ -412,7 +419,7 @@ fn stock_of(word: i32) -> i32 {
     }
 }
 /// The hour each trade puts its lights out; past midnight counts on from 24.
-fn closing(word: i32, key: u32) -> u32 {
+pub(in crate::building_close) fn closing(word: i32, key: u32) -> u32 {
     let r = chance(key, 40);
     if word_is(word, &["PIVNICE", "BAR"]) {
         if r < 0.2 { ALWAYS } else { 26 }
@@ -578,6 +585,73 @@ fn kick_brass(kind: Kind) -> bool {
     matches!(kind, Kind::Timber | Kind::Stone)
 }
 
+/// The wall round an opening with its plinth and cornice. Nothing of the plinth is left
+/// within `band` of the opening.
+fn round_wall(b: &mut Build, row: &Row, [x0, x1]: [f64; 2], [l, _, r, top]: R, band: f64) {
+    let panel = row.style == 3;
+    let around = if row.style < 2 { RULED } else { PLASTER };
+    b.front([x0, 0., l, row.ground], 0., around, 1.);
+    b.front([r, 0., x1, row.ground], 0., around, 1.);
+    b.front([l, top, r, row.ground], 0., around, 1.);
+    let plinth: &[V] = if panel {
+        &[[0.01, 0.002], [0.025, 0.035], [0.33, 0.035], [0.35, 0.002]]
+    } else {
+        &[[0.01, 0.002], [0.04, 0.057], [0.47, 0.057], [0.50, 0.071], [0.54, 0.071], [0.57, 0.003]]
+    };
+    for side in [[x0, l - band], [r + band, x1]] {
+        b.course(side, plinth, 4, None);
+    }
+    let e = row.ground - 0.025;
+    if !panel {
+        let heavy: &[V] = &[
+            [e - 0.25, 0.003], [e - 0.23, 0.045], [e - 0.15, 0.050], [e - 0.12, 0.10],
+            [e - 0.074, 0.12], [e - 0.052, 0.16], [e - 0.019, 0.16], [e, 0.003],
+        ];
+        let light: &[V] = &[[e - 0.105, 0.003], [e - 0.096, 0.054], [e - 0.018, 0.054], [e, 0.003]];
+        b.course([x0, x1], if row.style < 2 { heavy } else { light }, 3, None);
+    }
+}
+/// Whether this is a shop for the noodle bar: the map's own by its name, or an invented one
+/// by what its sign promises.
+fn vietnamese(unit: &Unit, name: &Art) -> bool {
+    match unit.mapped {
+        Some(m) if m.shop > 0 => shop_front::vietnamese(m.shop),
+        _ => name.name.contains("ASIJSKÉ"),
+    }
+}
+/// A shop modelled whole, with the wall that is left around it.
+fn whole(row: &Row, unit: &Unit, name: &Art, mapped: Option<Name>, span: V, ceiling: f64, out: &mut Fronts) -> Option<shop_front::Front> {
+    let until = mapped.map_or_else(|| closing(unit.word, unit.key), |n| n.closes);
+    let letters = mapped.filter(|n| n.make != Make::Lightbox);
+    let mut sign = name.rect;
+    if let Some(n) = &letters {
+        // The whole slot, so that the letters keep their proportions on the board.
+        sign = [sign[0] - n.ink[0], sign[1] - n.ink[1], 512., 64.];
+    }
+    let front = shop_front::build(&shop_front::Order {
+        key: unit.key,
+        span,
+        ceiling,
+        until,
+        sign,
+        board: letters.map(|n| n.board),
+        last: out.whole.last().map(|f| f.guests),
+    })?;
+    let [l, b, r, t] = front.hole;
+    if ![l - 0.1, (l + r) * 0.5, r + 0.1].iter().all(|&x| [b + 0.06, 1.2, t, ceiling].iter().all(|&y| on_wall(row.wall, x, y))) {
+        return None;
+    }
+    let mut build = Build::default();
+    let ends = [unit.from as f64 * row.bay, (unit.from + unit.count) as f64 * row.bay];
+    round_wall(&mut build, row, ends, front.hole, shop_front::SURROUND);
+    out.faces.append(&mut build.faces);
+    if until > 20 {
+        out.lights.push(([l + 0.05, r - 0.05], if until == ALWAYS { 2 } else { u8::from(until > 23) }));
+    }
+    out.doors.push([front.door[0] - 0.12, front.door[1] + 0.12]);
+    Some(front)
+}
+
 #[allow(clippy::too_many_lines, reason = "one front from pavement to cornice, in building order")]
 fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
     let key = unit.key;
@@ -633,18 +707,26 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         Kind::Plaster => 0.30,
         Kind::Stone => 0.42,
     };
-    let (mut l, mut r) = (x0 + margin, x1 - margin);
-    for &[a, b] in row.busy {
-        if b + 0.05 < l || a - 0.05 > r {
-            continue;
+    let clear = |margin: f64| {
+        let (mut l, mut r) = (x0 + margin, x1 - margin);
+        for &[a, b] in row.busy {
+            if b + 0.05 < l || a - 0.05 > r {
+                continue;
+            }
+            if (a + b) * 0.5 < (l + r) * 0.5 { l = l.max(b + 0.12) } else { r = r.min(a - 0.12) }
         }
-        if (a + b) * 0.5 < (l + r) * 0.5 { l = l.max(b + 0.12) } else { r = r.min(a - 0.12) }
-    }
+        [l, r]
+    };
+    let [l, r] = clear(margin);
     if r - l < 2. {
         return None;
     }
     let cornice = if row.style < 2 { 0.275 } else { 0.13 };
     let ceiling = row.ground - cornice - 0.03;
+    if unit.open && vietnamese(unit, name) && let Some(front) = whole(row, unit, name, mapped, clear(0.03), ceiling, out) {
+        out.whole.push(front);
+        return Some(index as i32);
+    }
     let sign_h = ((r - l) / 8.4).clamp(0.30, if row.style < 2 { 0.56 } else { 0.42 });
     let top = (ceiling - sign_h - 0.1).min(match kind {
         Kind::Timber => 3.05,
@@ -738,28 +820,8 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
 
     // The wall that is left around the opening.
     let hole = [l, 0., r, top];
-    let around = if row.style < 2 { RULED } else { PLASTER };
-    b.front([x0, 0., l, row.ground], 0., around, 1.);
-    b.front([r, 0., x1, row.ground], 0., around, 1.);
-    b.front([l, top, r, row.ground], 0., around, 1.);
-    let plinth: &[V] = if panel {
-        &[[0.01, 0.002], [0.025, 0.035], [0.33, 0.035], [0.35, 0.002]]
-    } else {
-        &[[0.01, 0.002], [0.04, 0.057], [0.47, 0.057], [0.50, 0.071], [0.54, 0.071], [0.57, 0.003]]
-    };
     let band = if matches!(kind, Kind::Stone) { 0.2 } else { 0.0 };
-    for side in [[x0, l - band], [r + band, x1]] {
-        b.course(side, plinth, 4, None);
-    }
-    let e = row.ground - 0.025;
-    if !panel {
-        let heavy: &[V] = &[
-            [e - 0.25, 0.003], [e - 0.23, 0.045], [e - 0.15, 0.050], [e - 0.12, 0.10],
-            [e - 0.074, 0.12], [e - 0.052, 0.16], [e - 0.019, 0.16], [e, 0.003],
-        ];
-        let light: &[V] = &[[e - 0.105, 0.003], [e - 0.096, 0.054], [e - 0.018, 0.054], [e, 0.003]];
-        b.course([x0, x1], if row.style < 2 { heavy } else { light }, 3, None);
-    }
+    round_wall(&mut b, row, [x0, x1], hole, band);
     b.reveal(hole, [g, 0.], match kind {
         Kind::Timber | Kind::Modern => frame,
         Kind::Stone => STONE,
