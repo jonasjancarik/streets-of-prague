@@ -2219,8 +2219,8 @@ impl Renderer {
                             kit.bind_street_depth(&mut pass,page);
                             #[cfg(not(target_arch="wasm32"))]
                             let mut depth_batch = crate::pages::PrimaryBatch::default();
-                            for (id,c) in page.chunks.iter().enumerate() {
-                                if c.role!=sop_world::render_roles::Role::GroundBase || !c.visibility.visible(self.world_view.0,self.world_view.1){continue;}
+                            for (id,c) in page.role_chunks(sop_world::render_roles::Role::GroundBase) {
+                                if !c.visibility.visible(self.world_view.0,self.world_view.1){continue;}
                                 let mut bounds=c.bounds;
                                 for p in &mut bounds{p[1]-=0.3;}
                                 if !c.visible_at(bounds,camera.view_projection){continue;}
@@ -2250,7 +2250,7 @@ impl Renderer {
                 let mut base_state = None;
                     for (ticket,page) in self.pages.iter().filter(|(_,p)| p.renderable() && p.land_source) {
                         let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
-                        for (chunk_id,chunk) in page.chunks.iter().enumerate().filter(|(_,c)| c.role == sop_world::render_roles::Role::GroundBase) {
+                        for (chunk_id,chunk) in page.role_chunks(sop_world::render_roles::Role::GroundBase) {
                             stats.world_chunks += 1;
                         if matches!(chunk.material,sop_world::MaterialFamily::Passage(_))&&!self.world_view.0{stats.world_hidden+=1;continue;}
                             if !chunk.visibility.visible(self.world_view.0, self.world_view.1) {

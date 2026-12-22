@@ -228,8 +228,8 @@ impl Ready {
         #[cfg(not(target_arch="wasm32"))]
         let mut batch = crate::pages::PrimaryBatch::default();
         for page in pages.values().filter(|p|p.renderable()&&p.land_source){
-            for c in &page.chunks {
-                if c.role!=role || !c.visibility.visible(view.0,view.1){continue;}
+            for (_, c) in page.role_chunks(role) {
+                if !c.visibility.visible(view.0,view.1){continue;}
                 let mut bounds=c.bounds;
                 let behind=u32::from(depth&&page.land.last().is_none_or(|p|p.layer!=sop_world::land_use::TUNNEL_DEPTH));
                 if behind!=0 {
@@ -349,9 +349,8 @@ impl Ready {
             // ground.ts places court lines above pitch and below the squares.
             if let Stage::Early(kit)=stage && SPECS[layer].name=="square" {
                 for page in pages.values().filter(|page|page.renderable()&&page.land_source) {
-                    for c in &page.chunks {
-                        if c.role!=sop_world::render_roles::Role::GroundCourtPaint ||
-                            !c.visibility.visible(view.0,view.1) || !c.visible(*main.matrix) || main.hidden(c.bounds){continue;}
+                    for (_, c) in page.role_chunks(sop_world::render_roles::Role::GroundCourtPaint) {
+                        if !c.visibility.visible(view.0,view.1) || !c.visible(*main.matrix) || main.hidden(c.bounds){continue;}
                         let first=kit.bind_for(p,c.double_sided,c.material);
                         p.set_vertex_buffer(0,c.vertices());
                         p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);

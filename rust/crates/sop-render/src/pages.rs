@@ -55,6 +55,8 @@ pub(super) struct Page {
     // One-based links leave the physical upload order and every external
     // chunk ordinal intact. Zero terminates a phase (including empty pages).
     pub(super) primary_heads:[usize;4],
+    #[cfg(windows)]
+    land_heads: [usize; 4],
     #[cfg(not(target_arch="wasm32"))]
     pub(super) primary_bounds: Option<[[f32; 3]; 2]>,
     pub chunks: Vec<GpuChunk>,
@@ -86,6 +88,8 @@ pub struct RetiredTile {
 
 pub(super) struct GpuChunk {
     primary_next:usize,
+    #[cfg(windows)]
+    land_next: usize,
     storage: Storage,
     pub count: u32,
     pub double_sided: bool,
@@ -113,13 +117,52 @@ impl GpuChunk {
     }
 }
 impl Page {
+    #[cfg(windows)]
+    fn land_slot(role: sop_world::render_roles::Role) -> Option<usize> {
+        use sop_world::render_roles::Role;
+        match role {
+            Role::GroundBase => Some(0),
+            Role::StepWall => Some(1),
+            Role::StonePanel => Some(2),
+            Role::GroundCourtPaint => Some(3),
+            _ => None,
+        }
+    }
+
+    /// Keep the original indices for water clipping and draw merging.
+    /// Each pass still tests its own shifted bounds and current camera.
+    pub(super) fn role_chunks(&self, role: sop_world::render_roles::Role)
+        -> impl Iterator<Item = (usize, &GpuChunk)>
+    {
+        #[cfg(windows)]
+        let mut next = Self::land_slot(role).map(|i| self.land_heads[i]);
+        let mut all = self.chunks.iter().enumerate();
+        std::iter::from_fn(move || {
+            #[cfg(windows)]
+            if let Some(head) = &mut next {
+                let i = head.checked_sub(1)?;
+                let chunk = &self.chunks[i];
+                *head = chunk.land_next;
+                return Some((i, chunk));
+            }
+            all.find(|(_, c)| c.role == role)
+        })
+    }
+
     /// Build stable Source draw chains once, after all prefixes have landed.
     /// No sorting, allocations or duplicated draw scans on the frame path.
     pub(super) fn publish(&mut self){
         use sop_world::{MaterialFamily as M,render_roles::Role as R};
+        #[cfg(windows)]
+        self.land_heads.fill(0);
         let mut heads=[0usize;10];
         let mut tails=[0usize;10];
         for (i,c) in self.chunks.iter_mut().enumerate().rev(){
+            #[cfg(windows)]
+            if let Some(k) = Self::land_slot(c.role) {
+                c.land_next = self.land_heads[k];
+                self.land_heads[k] = i + 1;
+            }
             let slot=match (c.material,c.role){
                 (M::TramBallast,_)=>1,
                 (_,R::RoadParkingPaint)=>2,
@@ -534,7 +577,7 @@ impl Renderer {
         let indices = crate::buffer_upload::create(&self.device,"spatial world indices",bytemuck::cast_slice(&chunk.indices),wgpu::BufferUsages::INDEX)?;
         if poll { self.poll_device_loss()?; } else { self.device_loss.check_owner(&self.lighting_owner)?; }
         let page = self.pages.entry(ticket).or_default();
-        page.chunks.push(GpuChunk {primary_next:0,
+        page.chunks.push(GpuChunk {#[cfg(windows)] land_next:0,primary_next:0,
             storage: Storage::Separate(vertices,indices),
             count: chunk.indices.len() as u32,
             bounds: chunk.bounds,
@@ -574,7 +617,7 @@ impl Renderer {
         let sizes=streams.map(|s|s.len());let n=prefix::count(&sizes,offset,limit)?;
         if offset==0{
             let page=self.pages.entry(ticket).or_default();anyhow::ensure!(page.chunks.len()==ordinal,"normal prefix Source ordinal");
-            page.chunks.push(GpuChunk {primary_next:0,storage:Storage::Separate(crate::buffer_upload::empty(&self.device,"spatial world vertices",sizes[0],wgpu::BufferUsages::VERTEX)?,crate::buffer_upload::empty(&self.device,"spatial world indices",sizes[1],wgpu::BufferUsages::INDEX)?),count:chunk.indices.len() as u32,bounds:chunk.bounds,double_sided:chunk.double_sided,visibility:chunk.visibility,material:chunk.material,role:chunk.role,written:0});
+            page.chunks.push(GpuChunk {#[cfg(windows)] land_next:0,primary_next:0,storage:Storage::Separate(crate::buffer_upload::empty(&self.device,"spatial world vertices",sizes[0],wgpu::BufferUsages::VERTEX)?,crate::buffer_upload::empty(&self.device,"spatial world indices",sizes[1],wgpu::BufferUsages::INDEX)?),count:chunk.indices.len() as u32,bounds:chunk.bounds,double_sided:chunk.double_sided,visibility:chunk.visibility,material:chunk.material,role:chunk.role,written:0});
         }
         let c=self.pages.get_mut(&ticket).and_then(|p|p.chunks.get_mut(ordinal)).context("normal prefix exact page/chunk")?;
         anyhow::ensure!(c.written==offset&&c.sizes()==sizes&&c.material==chunk.material&&c.role==chunk.role&&c.count==chunk.indices.len() as u32&&c.bounds==chunk.bounds&&c.double_sided==chunk.double_sided&&c.visibility==chunk.visibility,"normal prefix immutable source mismatch");

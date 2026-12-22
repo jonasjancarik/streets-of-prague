@@ -231,4 +231,24 @@ fn dx12_shared_chunk_streams_match_local_slices() {
     r.commit_tile(ticket);
     assert!(frame(&r, 0) == packed);
     assert!(sun_depth(&r, false) == shared_depth);
+
+    use sop_world::render_roles::Role::*;
+    let page = r.pages.get_mut(&ticket).unwrap();
+    // Publishing a replacement must also forget roles that disappeared.
+    for roles in [
+        [GroundBase, StepWall, GroundBase, StonePanel, GroundCourtPaint, StepWall],
+        [Opaque, GroundCourtPaint, StepWall, GroundCourtPaint, GroundCourtPaint, Opaque],
+    ] {
+        for (c, role) in page.chunks.iter_mut().zip(roles) {
+            c.role = role;
+        }
+        page.publish();
+        for role in [GroundBase, StepWall, StonePanel, GroundCourtPaint, Opaque] {
+            let expected = roles.iter().enumerate().filter(|(_, r)| **r == role).map(|(i, _)| i);
+            assert!(page.role_chunks(role).map(|(i, c)| {
+                assert!(std::ptr::eq(c, &page.chunks[i]));
+                i
+            }).eq(expected));
+        }
+    }
 }
