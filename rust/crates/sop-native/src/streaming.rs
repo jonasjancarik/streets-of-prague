@@ -1210,12 +1210,25 @@ impl Streaming {
     }
 
     pub(super) fn pump_cold_view(&mut self,game:&sop_core::play::Game,
-        physics:&crate::native_physics_main::State,runtime:&tokio::runtime::Runtime,
+        physics:&mut crate::native_physics_main::State,runtime:&tokio::runtime::Runtime,
         proxy:&EventLoopProxy<Event>)->Result<()> {
         if self.memory.collision_lookahead().is_none() || !self.physics_jobs.is_empty()
-            || self.cache.counts().pending_jobs!=0 || !(self.donors.more()||self.cache.residents().any(|r|r.readiness==Readiness::Queued))
+            || self.cache.counts().pending_jobs!=0
             || physics.pending_jobs()!=0 || self.optional_source_jobs()!=0 {return Ok(());}
         if !self.memory.below_targets(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()){return Ok(());}
+        // World arrivals have priority. Only reuse the otherwise empty
+        // job window after the full cold ring has stopped asking for tiles.
+        if !self.donors.more() && !self.cache.residents().any(|r| r.readiness == Readiness::Queued) {
+            #[cfg(feature="rapier-physics")]
+            if !self.r1_worker_lent() && !self.upgrades.active()
+                && let Some(scope) = &self.map_scope
+                && let Some(work) = physics.plan_initial_recipe(&self.cache,
+                    crate::native_traffic::population_point(game, None), scope, self.memory.collision_cpu_target())
+            {
+                crate::native_physics_io::start_cook(work, runtime, proxy);
+            }
+            return Ok(());
+        }
         self.worker_pool.set_phase(false,true,false);
         self.restore_r1_worker();
         self.dispatch_world_tiles(game,crate::native_traffic::population_point(game,None),None,None,Some(physics),runtime,proxy,0,true,false,None)

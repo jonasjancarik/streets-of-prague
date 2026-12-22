@@ -1231,6 +1231,65 @@ fn gpu_page_hold_keeps_initial_and_admitted_cpu_scene_until_actual_resume() {
     assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
     assert_eq!(game.elapsed, 0.);
 }
+fn prepare_native_neighbors(cache: &mut Cache<PreparedTile>, r1: &MapScope) {
+    let index = r1.index().clone();
+    let source = cache.resident(HOME).unwrap().payload.as_ref().unwrap().source_context.clone();
+    let files = Files::ujezd();
+    cache.reconcile([HOME, TileId(2, 2), TileId(2, 0)].map(|tile| Demand {
+        tile, priority: 0, cpu_required: false, required: tile == HOME, gpu_requested: true,
+    })).unwrap();
+    for ticket in cache.requests() {
+        let tile = ready(TileBytes::fetch(&files, &index, ticket.tile)).unwrap()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .build_r1(index.clone(), source.clone(), Some(r1._catalogue.clone()), || false).unwrap();
+        let bytes = tile.cpu_budget_bytes;
+        assert!(cache.finish(ticket, Ok((tile, bytes))));
+    }
+}
+
+#[test]
+fn idle_recipes_can_finish_before_scene_configuration_without_borrowing_it() {
+    let (mut state, mut cache, game, _) = setup();
+    let r1 = state.map_scope.as_ref().unwrap().clone();
+    state.reset();
+    state.enable_r2(true).unwrap();
+    cache.set_memory_limits(2 << 30, cache.gpu_capacity()).unwrap();
+    let source = cache.resident(HOME).unwrap().payload.as_ref().unwrap().source_context.clone();
+    let scope = MapScope::prepare_for_mode(
+        r1.index().clone(), r1.coverage().clone(), source, r1._catalogue.clone(), &cache, true,
+    ).unwrap();
+    prepare_native_neighbors(&mut cache, &r1);
+    let point = [game.car.x, game.car.y];
+    let limit = cache.cpu_limit();
+    let before = cache.counts().cpu_bytes;
+    assert!(state.plan_initial_recipe(&cache, point, &scope, before).is_none());
+    let first = state.plan_initial_recipe(&cache, point, &scope, limit).unwrap();
+    let ticket = first.key.ticket;
+    assert!(first._scene_charge.is_none());
+    assert!(state.plan_initial_recipe(&cache, point, &scope, limit).is_none());
+    assert!(!state.complete(&cache, first.prepare()).unwrap());
+    assert!(state.scene.is_none() && !state.ready() && state.warmed == 1);
+    assert!(cache.counts().cpu_bytes > before);
+    let last = state.plan_initial_recipe(&cache, point, &scope, limit).unwrap();
+    assert_ne!(last.key.ticket, ticket);
+
+    // Finishing GPU setup is never conditional on the optional worker.
+    let credit = Arc::as_ptr(&scope.scene_credit(&cache).unwrap().unwrap());
+    state.configure(3, scope.clone(), Arc::new(PreparedBins::prepare().unwrap()),
+        &game.car, LegacyHatchRole::NullControl, &cache).unwrap();
+    assert_eq!(credit, Arc::as_ptr(state._charge.as_ref().unwrap()));
+    assert!(last.cancel.load(Ordering::Acquire));
+    assert!(!state.complete(&cache, last.prepare()).unwrap());
+    assert!(state.plan_initial_recipe(&cache, point, &scope, limit).is_none());
+    assert_eq!(state.warmed, 1);
+    let retained = state.reusable.iter().flatten().next().unwrap();
+    assert_eq!(retained.ticket, ticket);
+    assert!(cache.owns_temporary_cpu(&retained.loan));
+    state.reset();
+    assert!(state.reusable.iter().all(Option::is_none));
+    assert_eq!(cache.counts().cpu_bytes, before);
+}
+
 #[test]
 fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let (mut probe, cache, _, _) = setup();
@@ -1269,17 +1328,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let work = state.plan(&cache, 0).unwrap().unwrap();
     assert!(state.complete(&cache, work.prepare()).unwrap());
     assert!(state.ready());
-    let files = Files::ujezd();
-    cache.reconcile([HOME, TileId(2, 2), TileId(2, 0)].map(|tile| Demand {
-        tile, priority: 0, cpu_required: false, required: tile == HOME, gpu_requested: true,
-    })).unwrap();
-    for ticket in cache.requests() {
-        let tile = ready(TileBytes::fetch(&files, &index, ticket.tile)).unwrap()
-            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
-            .build_r1(index.clone(), source.clone(), Some(r1._catalogue.clone()), || false).unwrap();
-        let bytes = tile.cpu_budget_bytes;
-        assert!(cache.finish(ticket, Ok((tile, bytes))));
-    }
+    prepare_native_neighbors(&mut cache, &r1);
     let before = cache.counts().cpu_bytes;
     let player = [game.car.x, game.car.y];
     state.trim_recipes(&cache, before, player, None, true, 0);

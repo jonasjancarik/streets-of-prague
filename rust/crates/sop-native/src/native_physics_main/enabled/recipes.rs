@@ -337,6 +337,25 @@ impl State {
         Some((self.warm_attempts.iter().position(|g| *g == 0)?, near))
     }
 
+    /// With every cold street delivered, use one idle worker while the
+    /// adapter is still building the first picture. There is no live
+    /// Scene or active simulation yet. Never wait for this on startup.
+    pub fn plan_initial_recipe(
+        &mut self, cache: &Cache<PreparedTile>, player: [f64; 2],
+        scope: &Arc<MapScope>, target: usize,
+    ) -> Option<Work> {
+        if self.scene.is_some() || self.epoch != 0 || !self.native_full_city_cache49_selected()
+            || self.pending.is_some() || self.error.is_some() || cache.counts().pending_jobs != 0
+            || !scope.uses_cache(cache) || self.map_scope.as_ref().is_some_and(|s| !Arc::ptr_eq(s, scope))
+            || self.reusable.iter().all(Option::is_some) || !fits(cache, target, 0)
+        {
+            return None;
+        }
+        self.map_scope.get_or_insert_with(|| scope.clone());
+        self.recipe_target = target;
+        self.next_recipe(cache, player, None, None)
+    }
+
     pub fn plan_lookahead(
         &mut self, cache: &Cache<PreparedTile>, player: [f64; 2], ahead: Option<[f64; 2]>,
         peer: Option<&sop_world::streaming::Replacement>,
@@ -346,6 +365,13 @@ impl State {
         {
             return None;
         }
+        self.next_recipe(cache, player, ahead, peer)
+    }
+
+    fn next_recipe(
+        &mut self, cache: &Cache<PreparedTile>, player: [f64; 2], ahead: Option<[f64; 2]>,
+        peer: Option<&sop_world::streaming::Replacement>,
+    ) -> Option<Work> {
         // The replacement already paid its full permit. Stay below the
         // soft goal and keep a complete worker under the hard ceiling.
         // Never cook its old street or make room by evicting data.
@@ -366,7 +392,7 @@ impl State {
             fits(cache, self.recipe_target, bytes)
         };
         if !room(0) { return None; }
-        let scene = self.scene.as_ref()?;
+        let scene = self.scene.as_ref();
         let full = self.reusable.iter().all(Option::is_some);
         let (_, ticket, tile, source, slot, near) = cache
             .residents()
@@ -380,7 +406,7 @@ impl State {
                 let tile = r.payload.as_ref()?;
                 let src = tile.physics.as_ref().ok()?.as_ref()?;
                 let distance = distance_squared(player, tile.world.bounds);
-                if full && distance > LIFE_RADIUS * LIFE_RADIUS {
+                if (full || scene.is_none()) && distance > LIFE_RADIUS * LIFE_RADIUS {
                     return None;
                 }
                 // A service car can reach the forward edge before the player
@@ -389,7 +415,7 @@ impl State {
                 let closest = ahead.map_or(distance, |p| distance.min(distance_squared(p, tile.world.bounds)));
                 let (slot, near) = self.approach_slot(r.ticket.generation, distance, tile.world.index.tile, closest)?;
                 (src.capture_profile() == Profile::NativeFullCityCache49
-                    && !scene.matches_source(r.ticket, src))
+                    && !scene.is_some_and(|s| s.matches_source(r.ticket, src)))
                 .then_some((closest, r.ticket, tile, src, slot, near))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.generation.cmp(&b.1.generation)))?;
@@ -401,7 +427,10 @@ impl State {
             return None;
         }
         let pin = cache.reserve_temporary_cpu(bytes)?;
-        let charge = self._charge.clone()?;
+        // Cold work pins its actual map and source but has no Scene
+        // memory to retain. The prepaid Scene remains available for
+        // configuration even if the last worker has yet to return.
+        let charge = if scene.is_some() { Some(self._charge.clone()?) } else { None };
         let scope = self.map_scope.clone()?;
         let cancel = Arc::new(AtomicBool::new(false));
         self.sequence = self.sequence.checked_add(1)?;
@@ -410,7 +439,7 @@ impl State {
             sequence: self.sequence,
             ticket,
         };
-        tracing::debug!(target:"sop_native::residency", ?ticket, bytes, ?player, ?beside, headroom=cache.cpu_headroom(), "collision lookahead");
+        tracing::debug!(target:"sop_native::residency", ?ticket, bytes, ?player, ?beside, cold=scene.is_none(), headroom=cache.cpu_headroom(), "collision lookahead");
         self.warm_attempts[slot] = ticket.generation;
         if near {
             self.warm_near |= 1 << slot;
@@ -423,7 +452,7 @@ impl State {
             source_bytes,
             conversion_bytes,
             construction_bytes: limits.reservation_bytes,
-            scene_reservation_bytes: charge.bytes(),
+            scene_reservation_bytes: charge.as_ref().map_or(0, |p| p.bytes()),
         });
         Some(Work {
             key,

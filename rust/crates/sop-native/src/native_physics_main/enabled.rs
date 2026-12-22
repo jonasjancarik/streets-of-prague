@@ -189,7 +189,7 @@ pub struct Work {
     conversion_bytes: usize,
     cancel: Arc<AtomicBool>,
     _pin: CookPin,
-    _scene_charge: Arc<TemporaryCpu>,
+    _scene_charge: Option<Arc<TemporaryCpu>>,
     _map_scope: Arc<MapScope>,
 }
 pub struct Finished {
@@ -197,7 +197,7 @@ pub struct Finished {
     source: Arc<sop_world::physics_source::Prepared>,
     result: Result<Cooked, String>,
     _pin: CookPin,
-    _scene_charge: Arc<TemporaryCpu>,
+    _scene_charge: Option<Arc<TemporaryCpu>>,
     _map_scope: Arc<MapScope>,
 }
 impl Work {
@@ -1392,10 +1392,17 @@ impl State {
             p.cancel.store(true, Ordering::Release);
         }
         if self.pending.as_ref().is_some_and(|p|p.finished.is_some()){self.pending=None;}
-        self.reusable.fill_with(|| None);
+        // Only the very first Scene on this exact pre-paid map can
+        // inherit pre-cooked geometry. Each hit still checks the current
+        // resident generation, the immutable Source and its cache loan.
+        let first = self.scene.is_none() && self.map_scope.as_ref()
+            .is_some_and(|s| Arc::ptr_eq(s, &scope));
+        if !first {
+            self.reusable.fill_with(|| None);
+            self.warmed = 0;
+        }
         self.warm_attempts.fill(0);
         self.warm_near = 0;
-        self.warmed = 0;
         self.coverage = Some(scope.coverage().clone());
         self.map_scope = Some(scope);
         self.home = Some(home);
@@ -1731,7 +1738,7 @@ impl State {
                     key, source: source.clone(),
                     result: Ok(ready.cooked.restore(source).context("R1 resident recipe source changed")?),
                     _pin: pin,
-                    _scene_charge: self._charge.as_ref().unwrap().clone(),
+                    _scene_charge: Some(self._charge.as_ref().unwrap().clone()),
                     _map_scope: self.map_scope.as_ref().unwrap().clone(),
                 };
                 // The exact resident and source were checked above. A hit
@@ -1763,7 +1770,7 @@ impl State {
                 conversion_bytes,
                 cancel,
                 _pin: pin.expect("cold dispatch holds a worker pin"),
-                _scene_charge: self._charge.as_ref().unwrap().clone(),
+                _scene_charge: Some(self._charge.as_ref().unwrap().clone()),
                 _map_scope: self.map_scope.as_ref().unwrap().clone(),
             }));
         }

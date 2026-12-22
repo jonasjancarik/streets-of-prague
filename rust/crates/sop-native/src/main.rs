@@ -14955,7 +14955,7 @@ impl ApplicationHandler<Event> for App {
         if self.generation==0 && self.initializing && self.gpu.is_none() && !self.exit_requested
             && !self.suspended && !self.menu_loading && self.startup_pending()
             && let Some(stream)=&mut self.streaming
-            && let Err(e)=stream.pump_cold_view(&self.game,&self.physics,&self.runtime,&self.proxy){
+            && let Err(e)=stream.pump_cold_view(&self.game,&mut self.physics,&self.runtime,&self.proxy){
             self.fail(event_loop,format!("cold World preparation: {e:#}"));return;
         }
         if self.options.lifecycle_smoke
