@@ -507,7 +507,8 @@ The Rust game's advertising (`rust/assets/street-ads-a.webp` and `-b.webp`) is i
 no firm, event or place on it is real. Most pictures were generated for the game with the
 Codex CLI from the prompts in `street-ads/prompts.py`; `street-ads/sheets.py` sets the two
 posters, the notices and the stickers in type, and `street-ads/build.py` packs both sheets.
-The citylights, columns, billboards, scooters, household bins, roadworks, skips and
+The two chalked menus (`street-props/art/`) were drawn the same way; dishes and prices are
+invented. The citylights, columns, billboards, scooters, household bins, roadworks, skips and
 scaffolding are original models in `street-props/`, drawn from ordinary Prague streets.
 Rebuild them with `blender -b --factory-startup -P assets/street-props/build.py`.
 Their surfaces (`rust/assets/street-materials-a.webp` and `-b.webp`) are packed by

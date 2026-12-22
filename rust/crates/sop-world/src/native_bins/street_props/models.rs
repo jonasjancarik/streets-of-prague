@@ -32,9 +32,12 @@ pub enum Model {
     Charger,
     TemporarySign,
     WaterBarrier,
+    PubTable,
+    CafeTable,
+    ABoard,
 }
 impl Model {
-    pub const ALL: [Self; 30] = [Self::Citylight, Self::LampPanel, Self::DigitalCitylight, Self::GlazedColumn, Self::PastedColumn, Self::PastedColumnOld, Self::Billboard, Self::DoubleBillboard, Self::LitBillboard, Self::LitDoubleBillboard, Self::Hoarding, Self::Print, Self::Scooter, Self::FallenScooter, Self::WheelieBin, Self::PavingWorks, Self::Cone, Self::Skip, Self::ScaffoldBase, Self::Scaffold, Self::ScaffoldBraced, Self::ScaffoldNet, Self::Banner, Self::WallPainting, Self::Toilet, Self::DumpedFurniture, Self::Kegs, Self::Charger, Self::TemporarySign, Self::WaterBarrier];
+    pub const ALL: [Self; 33] = [Self::Citylight, Self::LampPanel, Self::DigitalCitylight, Self::GlazedColumn, Self::PastedColumn, Self::PastedColumnOld, Self::Billboard, Self::DoubleBillboard, Self::LitBillboard, Self::LitDoubleBillboard, Self::Hoarding, Self::Print, Self::Scooter, Self::FallenScooter, Self::WheelieBin, Self::PavingWorks, Self::Cone, Self::Skip, Self::ScaffoldBase, Self::Scaffold, Self::ScaffoldBraced, Self::ScaffoldNet, Self::Banner, Self::WallPainting, Self::Toilet, Self::DumpedFurniture, Self::Kegs, Self::Charger, Self::TemporarySign, Self::WaterBarrier, Self::PubTable, Self::CafeTable, Self::ABoard];
 }
 pub struct Mesh {
     /// Full, middle (none for small pieces) and plain.
@@ -44,10 +47,10 @@ pub struct Mesh {
     pub middle: f32,
     pub reach: f32,
 }
-pub const BYTES: usize = 6975756;
+pub const BYTES: usize = 7434068;
 /// Vertices of 20 bytes; the u32 indices follow them.
-pub const VERTICES: usize = 226239;
-pub const MESHES: [Mesh; 30] = [
+pub const VERTICES: usize = 241141;
+pub const MESHES: [Mesh; 33] = [
     Mesh { ranges: [[0, 5178], [5178, 0], [5178, 120]], bounds: [[-0.751, -0.010, -0.150], [0.751, 2.742, 0.150]], near: 45.0, middle: 45.0, reach: 420.0 },
     Mesh { ranges: [[5298, 2664], [7962, 0], [7962, 120]], bounds: [[-0.140, 2.210, -0.112], [1.530, 4.090, 0.112]], near: 45.0, middle: 45.0, reach: 420.0 },
     Mesh { ranges: [[8082, 264], [8346, 0], [8346, 48]], bounds: [[-0.650, -0.010, -0.098], [0.650, 2.730, 0.098]], near: 45.0, middle: 45.0, reach: 420.0 },
@@ -78,4 +81,7 @@ pub const MESHES: [Mesh; 30] = [
     Mesh { ranges: [[571356, 11274], [582630, 4872], [587502, 72]], bounds: [[-0.250, -0.010, -0.180], [0.298, 1.543, 0.415]], near: 18.0, middle: 47.0, reach: 160.0 },
     Mesh { ranges: [[587574, 2352], [589926, 0], [589926, 192]], bounds: [[-0.430, -0.010, -0.210], [0.430, 2.730, 0.210]], near: 30.0, middle: 30.0, reach: 200.0 },
     Mesh { ranges: [[590118, 16074], [606192, 6318], [612510, 234]], bounds: [[-1.555, -0.010, -0.333], [1.553, 0.818, 0.271]], near: 20.0, middle: 52.0, reach: 240.0 },
+    Mesh { ranges: [[612744, 13524], [626268, 5760], [632028, 402]], bounds: [[-0.828, -0.016, -0.314], [0.892, 0.887, 0.314]], near: 12.0, middle: 31.0, reach: 110.0 },
+    Mesh { ranges: [[632430, 12276], [644706, 5448], [650154, 402]], bounds: [[-0.828, -0.016, -0.314], [0.892, 0.833, 0.314]], near: 12.0, middle: 31.0, reach: 110.0 },
+    Mesh { ranges: [[650556, 1992], [652548, 0], [652548, 264]], bounds: [[-0.300, -0.011, -0.268], [0.300, 1.018, 0.268]], near: 22.0, middle: 22.0, reach: 140.0 },
 ];

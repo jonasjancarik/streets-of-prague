@@ -660,7 +660,8 @@ def barrier(m, x, z, turn, width=1.45, lamp=True, far=False, colour=0xB02A1C):
         for s in (-1, 1):
             lens = [(0.090, 0.030), (0.086, 0.037), (0.064, 0.043), (0.060, 0.041), (0.034, 0.048), (0.0, 0.050)]
             m.at = (base @ rot("x", s * math.pi / 2), base @ np.array((q, 1.235, 0)) + off)
-            m.lathe(lens, 0xE8820F, 20, LAMP, 0.7, sharp=0.9)
+            # Brightest where the bulb shines straight through, dark in the grooves.
+            m.lathe(lens, [0x9A4A06, 0xDE7A10, 0x7A3804, 0xEE9420, 0xFFC45A], 20, LAMP, 0.55, sharp=0.9)
     m.move()
 
 
@@ -1501,6 +1502,141 @@ def water_barrier(m, far=False):
     m.move()
 
 
+def folding_chair(m, paint, wood, seed, far=False):
+    """The folding steel chair of every beer garden: round bar, oiled slats. Its front is +z.
+    After assets/shop-goods/pavement.py."""
+    r = random.Random(seed)
+    bar = lambda path, q, sides=8, caps=True: m.tube([(x, y, z) for x, z, y in path], q, paint, sides, PAINT, 0.42, caps=caps)
+    for x in (-1, 1):
+        bar([(x * 0.192, 0.215, 0.0), (x * 0.192, 0.020, 0.34), (x * 0.192, -0.095, 0.545), (x * 0.192, -0.155, 0.68), (x * 0.192, -0.200, 0.82)][:: 4 if far else 1], 0.0088, 3 if far else 8, not far)
+        bar([(x * 0.170, -0.225, 0.0), (x * 0.170, 0.165, 0.440)], 0.0088, 3 if far else 8, not far)
+        if far:
+            continue
+        bar([(x * 0.181, 0.190, 0.438), (x * 0.181, -0.045, 0.438)], 0.0085, 6)
+        m.tube([(x * 0.158, 0.255, 0.0002), (x * 0.205, 0.255, 0.0002)], 0.0062, 0x8E9090, 7, METAL, 0.4)
+    if far:
+        m.box((-0.194, 0.447, -0.075), (0.194, 0.462, 0.195), wood, WOOD, 0.8)
+        m.poly([(-0.188, 0.64, -0.137), (0.188, 0.64, -0.137), (0.188, 0.81, -0.196), (-0.188, 0.81, -0.196)], wood, WOOD, 0.8)
+        m.poly([(-0.188, 0.81, -0.201), (0.188, 0.81, -0.201), (0.188, 0.64, -0.142), (-0.188, 0.64, -0.142)], wood, WOOD, 0.8)
+        return
+    for z, y in ((0.180, 0.060), (-0.172, 0.060)):
+        bar([(-0.19, z, y), (0.19, z, y)], 0.0062, 6, False)
+
+    def age():
+        k, grey = r.uniform(0.80, 1.14), r.uniform(0.0, 0.22)
+        c = srgb(wood)
+        return tuple(k * ((1 - grey) * v + grey * 0.8 * sum(c) / 3) for v in c)
+
+    for i in range(6):
+        y, x = 0.4545 + r.uniform(-0.0008, 0.0008), r.uniform(-0.002, 0.002)
+        m.box((x - 0.194, y - 0.0075, 0.155 - 0.046 * i), (x + 0.194, y + 0.0075, 0.195 - 0.046 * i), age(), WOOD, 0.8, bevel=0.003)
+    base, off = m.at
+    for z, y, tilt in ((-0.143, 0.675, 20), (-0.181, 0.775, 18)):  # two curved back slats
+        m.at = (base @ rot("x", -math.radians(tilt)), off + base @ np.array((0, y, z)))
+        curve = lambda u: -(0.020 * (1 - (2 * u - 1) ** 2) - 0.006)
+        n = 8 if kit.detail == 1 else 4
+        loops = [[(0.376 * (k / n - 0.5), h, curve(k / n) + d) for h, d in ((-0.036, -0.004), (-0.033, -0.006), (0.033, -0.006), (0.036, -0.004), (0.036, 0.004), (0.033, 0.006), (-0.033, 0.006), (-0.036, 0.004))] for k in range(n + 1)]
+        m.loft(loops, age(), WOOD, 0.9, 0.9)
+    m.at = (base, off)
+
+
+def pavement_table(m, cafe, far=False):
+    """A round folding table with two chairs drawn up along the kerb, as pubs and cafés put
+    out: an ashtray and two beers on one, two cups on the other."""
+    paint, wood, top = (0x26292B, 0x9C7A50, 0x2C2F31) if cafe else (0x17382A, 0x7E5F3E, 0x1B4231)
+    T = 0.73
+    if far:
+        m.lathe([(0.295, T - 0.03), (0.303, T - 0.01), (0.0, T)], [paint, top], 10, PAINT, 0.4)
+    else:
+        m.lathe([(0.0, T - 0.016), (0.292, T - 0.0161)], paint, 24, PAINT, 0.6)
+        m.lathe([(0.286, T - 0.016), (0.292, T - 0.030), (0.3005, T - 0.026), (0.3035, T - 0.012), (0.3005, T - 0.003), (0.294, T), (0.15, T), (0.0, T)], [paint] * 3 + [top] * 4, 40, PAINT, 0.36, sharp=0.9)
+    for z, half in ((0.225, 0.200), (-0.225, 0.182)):
+        for x in (-half, half):
+            m.tube([(x, 0.0, z), (x, T - 0.020, -z * 0.72)], 0.0095, paint, 3 if far else 8, PAINT, 0.42, caps=not far)
+        if not far:
+            m.tube([(-half, 0.060, z * 0.86), (half, 0.060, z * 0.86)], 0.0075, paint, 6, PAINT, 0.42, caps=False)
+            for x in (-half, half):
+                m.box((x - 0.011, 0, z - 0.011), (x + 0.011, 0.020, z + 0.011), 0x1A1A1A, PLASTIC, 0.8)
+    for k, (x, z, turn) in enumerate(((0.62, 0.03, -78), (-0.57, -0.02, 96))):
+        m.move((x, 0, z), rot("y", math.radians(turn)))
+        folding_chair(m, paint, wood, 5 + k + 2 * cafe, far)
+    if far:
+        return m.move()
+    if cafe:
+        for x, z, turn, left in ((0.13, 0.06, 0.5, 0.030), (-0.14, -0.05, 2.7, 0.012)):
+            m.move((x, T, z), rot("y", turn))
+            china, inside = 0xE9E6DE, 0x24130A
+            m.lathe([(0.030, 0.0), (0.040, 0.003), (0.071, 0.013), (0.072, 0.015), (0.040, 0.007), (0.0, 0.006)], china, 24, CERAMIC, 0.2)
+            m.lathe([(0.020, 0.007), (0.024, 0.010), (0.036, 0.026), (0.041, 0.050), (0.0415, 0.064), (0.0385, 0.064), (0.036, 0.010 + left), (0.0, 0.010 + left)], [china] * 6 + [inside], 22, CERAMIC, 0.2, sharp=1.1)
+            m.tube(smooth([(0.038, 0.054, 0), (0.058, 0.055, 0), (0.060, 0.036, 0), (0.036, 0.024, 0)], 4), 0.0038, china, 6, CERAMIC, 0.2)
+            m.move((x, T, z), rot("y", turn + 0.9))
+            m.tube([(-0.010, 0.0125, 0.052), (0.050, 0.0155, 0.052)], 0.0022, 0xB4B6B6, 4, METAL, 0.25)  # spoon
+            m.loft([ring((0.060 + q, 0.0155, 0.052), (0, 0, 1), (0, 1, 0), 0.020 * k, 0.004, 8, 2) for q, k in ((-0.012, 0.3), (-0.004, 0.9), (0.006, 1.0), (0.015, 0.5))], 0xB4B6B6, METAL, 0.25)
+        m.move((0.01, T, 0.17), rot("y", 0.3))
+        m.lathe([(0.030, 0.0), (0.033, 0.060), (0.030, 0.060), (0.028, 0.030), (0.0, 0.030)], [0xD9D5CA] * 3 + [0x8F6A44], 16, CERAMIC, 0.3)  # sugar
+        for k in range(6):
+            m.box((-0.018 + 0.006 * k, 0.03, -0.010 + 0.004 * (k % 3)), (-0.0135 + 0.006 * k, 0.092 - 0.004 * (k % 2), 0.012 + 0.004 * (k % 3)), (0xEFE9DC, 0x9A6A3A, 0xEFE9DC)[k % 3], CARD, 0.8)
+        return m.move()
+    m.move((0.05, T, -0.08), rot("y", 0.4))
+    m.lathe([(0.040, 0.0), (0.049, 0.004), (0.054, 0.025), (0.056, 0.026), (0.052, 0.0255), (0.045, 0.008), (0.0, 0.009)], [0x8F9190] * 5 + [0x4A4744], 24, METAL, 0.45)
+    r = random.Random(3)
+    for k in range(5):  # stubs
+        a, d = r.uniform(0, 6), r.uniform(0.0, 0.026)
+        x, z, q = d * math.cos(a), d * math.sin(a), r.uniform(0, 3)
+        u = np.array((math.cos(q), 0.04, math.sin(q)))
+        o = np.array((x, 0.0125 + 0.002 * (k % 2), z))
+        m.tube([o - u * 0.010, o + u * 0.008], 0.0038, 0xB87434, 6, PAPER, 0.9)
+        m.tube([o + u * 0.008, o + u * 0.018], 0.0038, 0xDAD6CC, 6, PAPER, 0.9)
+    for x, z, turn, left in ((0.15, 0.07, 0.4, 0.118), (-0.13, -0.02, 2.4, 0.062)):
+        m.move((x, T, z), rot("y", turn))
+        m.box((-0.047, 0, -0.047), (0.047, 0.0016, 0.047), 0xD9CDB4, CARD, 0.9)
+        # A half-litre mug. The glass itself is only seen where nothing is behind it.
+        m.lathe([(0.038, 0.002), (0.041, 0.008), (0.039, 0.016), (0.040, left)], [0xB9C2BE, 0xB9C2BE, 0xAE6410], 20, GLASS, 0.1, sharp=1.2)
+        m.lathe([(0.040, left), (0.0402, left + 0.020), (0.036, left + 0.026), (0.020, left + 0.029), (0.0, left + 0.027)], 0xF1E7CE, 20, SAND, 0.9, sharp=1.2)
+        if left < 0.1:  # the empty part: rim and four ribs catch the light
+            for a in range(8):
+                t = math.tau * a / 8
+                m.tube([(0.0402 * math.cos(t), left + 0.02, 0.0402 * math.sin(t)), (0.041 * math.cos(t), 0.143, 0.041 * math.sin(t))], 0.0013, 0xAEB9B4, 4, GLASS, 0.1, caps=False)
+        m.tube(ring((0, 0.143, 0), (0, 0, 1), (1, 0, 0), 0.082, 0.082, 20, 2), 0.0022, 0xC4CDC8, 5, GLASS, 0.1, closed=True)
+        m.tube(smooth([(0.039, 0.122, 0), (0.064, 0.124, 0), (0.074, 0.105, 0), (0.072, 0.055, 0), (0.060, 0.036, 0), (0.039, 0.036, 0)], 4), [0.0065] * 100, 0xB3BDB8, 7, GLASS, 0.1)
+    m.move()
+
+
+def a_board(m, far=False):
+    """The folding pavement board with today's menu chalked on both sides."""
+    W, H, lean, pine = 0.58, 1.00, math.radians(13), 0x9A7348
+    long = H / math.cos(lean)
+    r = random.Random(12)
+    for back in (0, 1):
+        side = rot("y", math.pi * back)
+        m.at = (side @ rot("x", -lean), side @ np.array((0, H, 0.004)))
+        def age():
+            k = r.uniform(0.85, 1.12)
+            return tuple(c * k for c in srgb(pine))
+
+        for x in (-1, 1):
+            q = x * (W - 0.045) / 2
+            m.box((q - 0.0225, -long, 0.001), (q + 0.0225, 0, 0.023), age(), WOOD, 0.5, bevel=0 if far else 0.003)
+            if not far:
+                m.box((q - 0.0227, -long - 0.001, 0.0008), (q + 0.0227, -long + 0.030, 0.0232), 0x5A4835, WOOD, 0.5)  # wet feet
+        for y in (-0.030, -0.835):
+            m.box((-W / 2 + 0.045, y - 0.025, 0.002), (W / 2 - 0.045, y + 0.025, 0.022), age(), WOOD, 0.8, bevel=0 if far else 0.003, skip="-x+x")
+        w, y0, y1, z = W / 2 - 0.045, -0.810, -0.055, 0.015
+        m.sheet(71, (-w, y0, z), (w, y0, z), (w, y1, z), (-w, y1, z))
+        m.poly([(w, y0, 0.004), (-w, y0, 0.004), (-w, y1, 0.004), (w, y1, 0.004)], 0x4A3A2A, BOARD, 0.8)
+        if not far:
+            for x in (-1, 1):  # corner screws
+                for y in (-0.030, -0.835):
+                    screw(m, x * (W / 2 - 0.022), y, 0.0232)
+    m.move()
+    if far:
+        return
+    for x in (-1, 1):
+        m.box((x * 0.18 - 0.030, H - 0.002, -0.020), (x * 0.18 + 0.030, H + 0.0035, 0.020), 0x7C7E7C, RUSTY, 0.6, bevel=0.001)
+        m.tube([(x * 0.18 - 0.03, H + 0.004, 0), (x * 0.18 + 0.03, H + 0.004, 0)], 0.0045, 0x7C7E7C, 6, METAL, 0.5)
+        m.tube([(x * 0.262, 0.52 - 0.055 * (1 - t * t), 0.112 * t) for t in (-1, -0.6, -0.2, 0.2, 0.6, 1)], 0.0024, 0x8A8C8A, 4, METAL, 0.5, caps=False)  # the chain that stops it
+
+
 # name, builder, how far away the full model is drawn, how far the plain one, occlusion
 REGISTRY = [
     ("Citylight", citylight, 45, 420, True),
@@ -1533,4 +1669,7 @@ REGISTRY = [
     ("Charger", charger, 18, 160, True),
     ("TemporarySign", temporary_sign, 30, 200, True),
     ("WaterBarrier", water_barrier, 20, 240, True),
+    ("PubTable", lambda m, far=False: pavement_table(m, False, far), 12, 110, True),
+    ("CafeTable", lambda m, far=False: pavement_table(m, True, far), 12, 110, True),
+    ("ABoard", a_board, 22, 140, True),
 ]

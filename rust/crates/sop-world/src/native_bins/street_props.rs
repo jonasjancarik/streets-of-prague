@@ -4,6 +4,7 @@
 //! more are inferred from the kerb, the free pavement and the kind of street.
 use crate::{
     bounded::World,
+    building_close::Frontage,
     furniture_placement::{Kind, Spot},
     tree_instances::{Random, lattice_seed},
 };
@@ -21,7 +22,21 @@ pub struct Prop {
 }
 const LIMIT: usize = 512;
 pub(super) const SOLIDS: usize = 64;
-pub(super) const MAX_BYTES: usize = LIMIT * size_of::<Prop>() + SOLIDS * size_of::<Spot>();
+/// Cafés and pubs looked at on one tile.
+pub(crate) const FRONTS: usize = 96;
+pub(super) const MAX_BYTES: usize =
+    LIMIT * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * size_of::<Frontage>();
+/// Coffee and cakes: café, ice cream, confectioner's.
+fn coffee(word: u8) -> bool {
+    matches!(word, 4 | 9 | 22)
+}
+/// Restaurant, bar, beer hall and bistro.
+fn beer(word: u8) -> bool {
+    matches!(word, 5..=8)
+}
+pub(crate) fn serves(f: &Frontage) -> bool {
+    coffee(f.word) || beer(f.word)
+}
 /// The Old Town Square, from which the districts are measured.
 const CENTRE: [f64; 2] = [-3220., 3080.];
 
@@ -46,6 +61,8 @@ pub(super) struct Around<'a> {
     pub trees: &'a [Vec<f64>],
     pub lamps: &'a [[f32; 2]],
     pub gables: &'a [Option<crate::building_shell::Gable>],
+    /// The mapped cafés and pubs, at their walls.
+    pub fronts: &'a [Frontage],
 }
 impl Around<'_> {
     fn clear(&self, x: f64, y: f64) -> bool {
@@ -217,7 +234,7 @@ impl Family {
             Self::Cleaning if s.main => 0.,
             Self::Cleaning => if inner { 0.3 } else { 0.12 },
             Self::Charger => if inner { 0.3 } else { 0.12 },
-            Self::Kegs => if centre { 0.35 } else if inner { 0.14 } else { 0. },
+            Self::Kegs => if centre { 0.6 } else if inner { 0.4 } else { 0.2 },
             Self::Household if s.main => 0.,
             Self::Household if centre => 0.12,
             Self::Household => 0.30,
@@ -378,6 +395,10 @@ impl Placer<'_> {
         let stations = stations(self.around, cancelled)?;
         let [x0, y0, x1, _] = self.around.world.tiles[0].metadata.r#box;
         self.lamp_panels(&stations);
+        for f in self.around.fronts {
+            ensure!(!cancelled(), "street props cancelled");
+            self.terrace(f);
+        }
         for family in [Family::Scaffold, Family::Works, Family::Skip, Family::Advertising, Family::Charger, Family::Scooters, Family::Kegs, Family::Cleaning, Family::Household] {
             ensure!(!cancelled(), "street props cancelled");
             let size = family.cell();
@@ -385,6 +406,14 @@ impl Placer<'_> {
             let mut order: Vec<_> = stations
                 .iter()
                 .filter(|s| s.room >= family.room())
+                // Empties wait outside the houses that sell beer.
+                .filter(|s| {
+                    family != Family::Kegs
+                        || self.around.fronts.iter().any(|f| {
+                            let [dx, dy] = [f.at[0] - s.p[0], f.at[1] - s.p[1]];
+                            beer(f.word) && dx.hypot(dy) < 16. && dx * s.n[0] + dy * s.n[1] > 1.
+                        })
+                })
                 .filter_map(|s| {
                     let cell = |v: f64, lo: f64| (((v - lo) / size).max(0.) as usize).min(across - 1);
                     let (i, j) = (cell(s.p[0], x0), cell(s.p[1], y0));
@@ -401,6 +430,75 @@ impl Placer<'_> {
             }
         }
         Ok(())
+    }
+}
+impl Placer<'_> {
+    /// Tables and the menu board that a café or a pub puts out. They stand along the kerb,
+    /// or a little way out on a square, and always leave the door and a way past.
+    fn terrace(&mut self, f: &Frontage) {
+        let ([x, y], [u, v]) = (f.at, f.normal);
+        let at = |out: f64, along: f64| [x + u * out - v * along, y + v * out + u * along];
+        // The first half metre may still be the wall's own plinth or step.
+        let mut free = 0.75;
+        let kerb = loop {
+            let [px, py] = at(free, 0.);
+            if self.around.world.road_at(px, py) == Some(true) {
+                break Some(free);
+            }
+            if free > 7. {
+                break None;
+            }
+            if !self.around.clear(px, py) {
+                return;
+            }
+            free += 0.125;
+        };
+        let cafe = coffee(f.word);
+        let mut random = Random::new(seed(x, y) ^ 0x7ab1e);
+        let mut next = || random.next_unit();
+        // Half of the shopfronts have a board of their own beside the door already.
+        let (tables, board, mut row) = (next() < 0.62, next() < 0.4, 1 + (next() * 3.2) as usize);
+        // Chairs reach 0.45 m to each side of the row and need the same from the kerb.
+        let out = kerb.map_or(2.9, |k| k - 0.8);
+        let across = u.atan2(-v) + if next() < 0.5 { TAU / 2. } else { 0. };
+        let mut ends = [-0.6_f64, 0.6];
+        if tables && out - 0.45 > 1.5 {
+            // Kerb and wall are rarely quite parallel, so each table is tried by itself.
+            row = row.max(if kerb.is_none() { 2 } else { 1 });
+            let mut placed = 0;
+            for k in 0..row {
+                let along = (k as f64 - (row - 1) as f64 / 2.) * 2.15 + next() * 0.16 - 0.08;
+                let spot = at(out + next() * 0.1 - 0.05, along);
+                let clear = [-0.55, 0., 0.55].into_iter().all(|d| self.fits([spot[0] - v * d, spot[1] + u * d], 0.4));
+                if clear {
+                    let model = if cafe { Model::CafeTable } else { Model::PubTable };
+                    self.put(model, spot, across + next() * 0.24 - 0.12, 0.42, None);
+                    ends = [ends[0].min(along - 1.6), ends[1].max(along + 1.6)];
+                    placed += 1;
+                }
+            }
+            if placed == 0 {
+                ends = [-0.6, 0.6];
+            }
+        }
+        let out = kerb.map_or(2.4, |k| k - 0.5);
+        if !board || out - 0.3 < 1.2 {
+            return;
+        }
+        let first = usize::from(next() < 0.5);
+        for end in [ends[first], ends[1 - first]] {
+            let spot = at(out, end);
+            if self.fits(spot, 0.36) {
+                let before = self.props.len();
+                // Across the pavement, so that those who walk by can read it.
+                self.put(Model::ABoard, spot, across + TAU / 4. + next() * 0.3 - 0.15, 0.4, None);
+                if let Some(p) = self.props.get_mut(before) {
+                    // Even for the kitchen's menu, odd for coffee.
+                    p.design = p.design & !1 | u16::from(cafe);
+                }
+                return;
+            }
+        }
     }
 }
 /// Scaffolding on one street front of the tile, in bays of 2.5 m and lifts of 2 m over a

@@ -57,15 +57,19 @@ pub(super) struct Visible {
 /// At most this many lit units light their surroundings at once.
 const LIGHTS: usize = 96;
 /// Half the length across the poster and half the width along it, metres, and the strength.
-fn spill(model: usize) -> Option<[f32; 3]> {
+fn spill(model: usize) -> Option<([f32; 3], [f32; 3])> {
     use Model::*;
-    Some(match Model::ALL[model] {
+    const TUBES: [f32; 3] = [1., 0.97, 0.9];
+    let pool = match Model::ALL[model] {
+        // The battery lamps on the barriers.
+        PavingWorks => return Some(([2.0, 1.7, 0.07], [1., 0.5, 0.1])),
         Citylight | DigitalCitylight | Print => [3.4, 1.9, 0.34],
         LampPanel => [3.6, 2.2, 0.16],
         GlazedColumn => [3.6, 3.6, 0.36],
         LitBillboard | LitDoubleBillboard => [6.5, 4.5, 0.22],
         _ => return None,
-    })
+    };
+    Some((pool, TUBES))
 }
 impl Visible {
     pub(super) fn new() -> Self {
@@ -92,13 +96,13 @@ impl Frame {
                 if dark > 0.02
                     && away < 260.
                     && self.props.lights.len() < LIGHTS
-                    && let Some([across, along, strength]) = spill(p.model as usize)
+                    && let Some(([across, along, strength], tint)) = spill(p.model as usize)
                 {
                     let glow = strength * dark.min(1.) as f32;
                     self.props.lights.push(crate::street_lamps::Pool {
                         at: [p.matrix[12], p.matrix[14], p.matrix[13], 0.],
                         shape: [p.matrix[8], p.matrix[10], across, along],
-                        colour: [glow, glow * 0.97, glow * 0.9, 0.],
+                        colour: [glow * tint[0], glow * tint[1], glow * tint[2], 0.],
                     });
                 }
                 if (status.street && away > mesh.reach)
