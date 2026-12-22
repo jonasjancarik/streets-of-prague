@@ -365,6 +365,23 @@ drive attempt stopped before boarding and is excluded. On ticks 400–3840
 the mean encoding time went from 0.894 to 0.828 ms. The driving p99
 rose by 0.59 ms. Recheck both tails before attributing a gain.
 
+**B38 trial**, same High preset. No promotion after the 3 GiB drive.
+In Old Town at a fixed dusk start with 1,200 people (fixed120 / fixed38),
+both walks covered 28.55 m. Live particle counts varied.
+
+| Trace | FPS | p95 / p99 / worst ms | >16.67 / 33 ms | Pauses ≥50 ms | CPU / GPU ms | Peak RAM / GPU MiB |
+| --- | ---: | ---: | --- | --- | ---: | ---: |
+| fixed120 | 109.4 | 13.74 / 14.99 / 32.28 | 3 / 0 | none | 8.94 / 2.02 | 4,119 / 2,294 |
+| fixed38 | 118.8 | 13.11 / 14.06 / 35.01 | 2 / 1 | none | 8.24 / 1.98 | 4,094 / 2,295 |
+| liveB38, 960 m | 184.8 | 8.70 / 10.62 / 27.22 | 9 / 0 | none | 5.24 / 2.53 | 4,064 / 2,161 |
+| liveLow38, 962 m | 185.5 | 8.89 / 11.09 / 57.29 | 9 / 2 | 880 and 74 ms | 5.22 / 2.50 | 3,874 / 2,161 |
+
+f57237913 used earlier local collision work. The initial Old Town repeat
+fell from 110 to 51 ms. In liveLow38 only 14 distant streets fit early,
+down from 20 in liveLow34. A bus needed (62,62) at step 2370, rebuilding
+the street that had been prepared without collision input. On Lidická
+a required wire pole held step 73 for 299 ms before the measured walk.
+
 A separate allocation trace of ticks 400–3840 includes Rust requests
 on the frame and renderer threads. Median requested bytes on repeated
 steps fell from 1.24 to 0.81 MB, on advancing frames from 1.78 to
@@ -430,25 +447,31 @@ measured optimization. Remaining coverage and tradeoffs are noted below.
    ranges, rosters and scratch. Reordering, unchanged uploads and invalid
    packets passed in b046-renderer17b. Advancing-frame allocation count
    p95 fell from 2,359 to 905 across the combined changes.
-6. [ ] Refresh costly service resources on real input or readiness changes.
+6. [x] Refresh costly service resources on real input or readiness changes.
    Include quality changes, worker results, new scenes and device recovery.
-   **Measured, with further work on lighting.** 47c43109a caches service
-   assets and transport charges. 81ebc5f77, b35e5d349 and cf92d500c key
-   market, furniture and tree light work to real changes. In matched
+   47c43109a caches service assets and transport charges. 81ebc5f77,
+   b35e5d349 and cf92d500c update markets, furniture and tree lighting
+   when their inputs change. In matched
    phaseB33 / phaseB35 driving, 9533f9b18 reduced bridge stone demand
    checks from 37.9 to 0.6 µs per redraw. Readiness still drives actual
-   uploads. Responders and transport averaged 16 and 7 µs. Vehicle
-   lighting averaged 373 µs and vegetation 188 µs including new work.
-7. [ ] Amortize repeated visibility tests conservatively. Reconsider hidden
+   uploads. 328b8f752 checks shared texture ownership on sign retirement.
+   18a369d09 updates damage bounds on pole events. Keep live responders
+   and transport current (16 and 7 µs). Over ticks 400–2140 in phaseB35 / phaseB38,
+   vehicle lighting fell from 373 to 332 µs, vegetation from 188 to 170 µs
+   including new work. New tile arrivals can still cause spikes.
+7. [x] Amortize repeated visibility tests conservatively. Reconsider hidden
    geometry promptly. Check turns, jumps, elevation and replacement.
-   **Measured, pending full scene comparisons.** dc60ec33c, ed898f83f and
-   b94fa4058 share contiguous ranges, SIMD clip checks and a land index.
+   dc60ec33c, ed898f83f and b94fa4058 share contiguous ranges, SIMD
+   clip checks and a land index.
    Other clip variants lost in the bounds benchmark. 7cd5b7b9a indexes
    ordered ground draws by role. ec9eddd25 reuses crown bounds in the
    camera and sun passes within 1 MiB. Direct vs cached range and DX12
-   role-order checks passed. B35 Vinohradská pixels differed only in
-   focus-dependent controls. Both versions stopped at (52,66) on the
-   alternate map. Check the packaged R8/R11 banks independently.
+   role-order checks passed. 18a369d09 skips empty lamp cells in sorted
+   order and rejects distant car shadows before body lookup. Shadow
+   selection fell from 67 to 37 µs. On R8/R11, steady37 / steady38
+   Vinohradská matched pixel for pixel in overhead and eye views.
+   (52,66) failed on R119. With d9cde6947 both Charles Bridge views
+   reached the full authored detail without reducing ground resolution.
 8. [x] Separate probe and pose uploads, command recording, encoder finish
    and queue time. Sample the optimized DX12 build against locked wgpu 30.0.2.
    Compare serial and parallel passes in one ordered submission, including
