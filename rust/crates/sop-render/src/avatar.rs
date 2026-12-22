@@ -933,8 +933,8 @@ mod sun_tests {
             let plain=if atmosphere{crate::source_shaders::atmosphere_shader(family)}else{crate::source_shaders::shader(family)}.unwrap();
             let both=sun_caster(plain.clone()).unwrap();
             assert!(both.starts_with(&plain),"the visible figure and the lamps' caster are as before");
-            let module=naga::front::wgsl::parse_str(&both).unwrap();
-            naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all()).validate(&module).unwrap();
+            let module=wgpu::naga::front::wgsl::parse_str(&both).unwrap();
+            wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::all()).validate(&module).unwrap();
             assert!(module.entry_points.iter().any(|e|e.name=="vs_body_sun"));
         }
     }
