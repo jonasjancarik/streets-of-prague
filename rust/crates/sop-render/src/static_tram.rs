@@ -125,7 +125,7 @@ pub fn shader(pavement: bool) -> Result<String> {
         let end = start + s[start..].find("};").context("tram output end")?;
         s.insert_str(end, "@location(6) lay:f32,");
     }
-    let fragment = include_str!("../../../shaders/static_tram.wgsl").replace("let paved=id==20u||id>=22u;","let paved=id==18u||id==20u||id>=22u;").replace("var lit=source_ground_lit(c,n,i.world,shine);","let geometry=tram_normal(i.world,front);let rough=surface_roughness(id,p,i.lay,geometry);let geometry_rough=surface_geometry_roughness(geometry);var lit:vec3<f32>;if(id==18u||id==20u){lit=surface_standard(c,n,i.world,rough,geometry_rough,shine);}else{lit=source_ground_lit(c,n,i.world,shine);}").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");
+    let fragment = include_str!("../../../shaders/static_tram.wgsl").replace("let paved=id==20u||id>=22u;","let paved=id==18u||id==20u||id>=22u;").replace("var lit=source_ground_lit(c,n,i.world,shine);","let geometry=tram_normal(i.world,front);var rough=surface_roughness(id,p,i.lay,geometry);if(id==20u){rough=mix(1.,mix(surface_kerb_rough(p,i.lay,tram_kerb_at(i.world)),.18,wet*.8),asphalt_frame.control.y*asphalt_frame.control.w);}let geometry_rough=surface_geometry_roughness(geometry);var lit:vec3<f32>;if(id==18u||id==20u){lit=surface_standard(c,n,i.world,rough,geometry_rough,shine);}else{lit=source_ground_lit(c,n,i.world,shine);}").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");
     s.push_str(if pavement {
         &fragment[..fragment
             .find("fn tram_profile")
