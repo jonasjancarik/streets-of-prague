@@ -107,6 +107,22 @@ fn actual_paving_follows_ticket_and_shear_in_both_views() {
             assert_eq!(repeated.paving_visible, s.paving_visible);
             assert_eq!(repeated.fixed_visible, s.fixed_visible);
             assert!(frame.next.is_empty() && frame.paving.is_empty());
+            // A changed view uses the published map proof but redoes culling.
+            // Compare against a separately admitted copy of the same view.
+            let mut moved = c;
+            moved.eye[0] += 0.3;
+            let mut fresh = Frame::new();
+            let (_, a, _) = frame.prepare(moved, 1.5, street, 1., BOUNDS, [tile], |_| true).unwrap();
+            let (_, b, _) = fresh.prepare(moved, 1.5, street, 1., BOUNDS, [tile], |_| true).unwrap();
+            assert_eq!(a.paving_visible, b.paving_visible);
+            assert_eq!(a.fixed_visible, b.fixed_visible);
+            assert_eq!(a.street_rows, b.street_rows);
+            assert_eq!(a.rows, b.rows);
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&frame.next), bytemuck::cast_slice::<_, u8>(&fresh.next));
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&frame.paving), bytemuck::cast_slice::<_, u8>(&fresh.paving));
+            for kind in 0..sop_world::furniture_placement::KINDS as u32 {
+                assert_eq!(frame.pins[0].has(kind), receipt.mapped().iter().any(|row| row.kind as u32 == kind));
+            }
             let replacement = TileView {
                 ticket: Ticket { generation: 2, ..tile.ticket },
                 ..tile

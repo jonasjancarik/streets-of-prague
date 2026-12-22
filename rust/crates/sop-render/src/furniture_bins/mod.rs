@@ -51,6 +51,33 @@ pub struct Status {
 struct Pin {
     ticket: Ticket,
     receipt: Arc<Receipt>,
+    kinds: u64,
+}
+impl Pin {
+    // Mapped rows are in Source order, including across billboard editions.
+    // Most kinds are absent on most tiles. Skip their scans entirely.
+    fn new(tile: TileView<'_>, previous: Option<&Self>) -> Self {
+        const _: () = assert!(sop_world::furniture_placement::KINDS <= 64);
+        let kinds = match previous {
+            Some(pin) if Arc::ptr_eq(tile.receipt, &pin.receipt) => pin.kinds,
+            _ => tile.receipt.mapped().iter().fold(0u64, |set, row| set | (1 << row.kind as u32)),
+        };
+        Self { ticket: tile.ticket, receipt: Arc::clone(tile.receipt), kinds }
+    }
+
+    fn has(&self, kind: u32) -> bool {
+        self.kinds & (1u64 << kind) != 0
+    }
+}
+
+// These transforms were checked on the accepted immutable receipt. Camera
+// movement still requires projecting and clipping their full sheared bounds.
+fn fixed_transform(matrix: [f32; 16], accepted: bool) -> Result<glam::Mat4> {
+    if accepted {
+        Ok(glam::Mat4::from_cols_array(&matrix))
+    } else {
+        crate::city_cycles::affine(bytemuck::cast(matrix))
+    }
 }
 struct Frame {
     pins: Vec<Pin>,
@@ -252,23 +279,21 @@ impl Frame {
                 ensure!(Arc::ptr_eq(old, c), "bin foreign map/catalogue owner");
             }
             receipts[status.tiles] = Some(t.receipt);
-            self.next_pins.push(Pin {
-                ticket: t.ticket,
-                receipt: Arc::clone(t.receipt),
-            });
+            self.next_pins.push(Pin::new(t, self.pins.get(status.tiles)));
             status.tiles += 1;
         }
         let options = [wear, f32::from(street), 0., 0.];
-        // Only committed, immutable rows can reuse the previous draw ranges.
-        // The current light, material and clock updates still run in the caller.
-        if rigid.is_empty()
-            && self.status.rigid_candidates == 0
-            && self.status.street == street
-            && self.camera.as_ref().is_some_and(|c| bytemuck::bytes_of(c) == bytemuck::bytes_of(&camera))
+        // Only published receipts can certify immutable rows. A different
+        // rigid override set still requires the complete bin ID and pose checks.
+        let same_tiles = self.camera.is_some()
             && self.pins.len() == self.next_pins.len()
             && self.pins.iter().zip(&self.next_pins).all(|(a, b)| {
                 a.ticket == b.ticket && Arc::ptr_eq(&a.receipt, &b.receipt)
-            })
+            });
+        let static_bins = same_tiles && rigid.is_empty() && self.status.rigid_candidates == 0;
+        if static_bins
+            && self.status.street == street
+            && self.camera.as_ref().is_some_and(|c| bytemuck::bytes_of(c) == bytemuck::bytes_of(&camera))
         {
             self.paving.clear();
             return Ok((camera, self.status, options));
@@ -283,17 +308,25 @@ impl Frame {
                     );
                     continue;
                 }
-                self.push(i.row, bytemuck::cast(i.matrix), bounds, clip, &mut status)?;
+                let model = bytemuck::cast(i.matrix);
+                if static_bins {
+                    let transform = glam::Mat4::from_cols_array(&i.matrix);
+                    self.push_visible(i.row, model, transform, bounds, clip, &mut status)?;
+                } else {
+                    self.push(i.row, model, bounds, clip, &mut status)?;
+                }
             }
         }
         for &p in rigid {
             self.push_rigid(p, bounds, clip, &mut status)?;
         }
-        self.ids.sort_unstable();
-        ensure!(
-            self.ids.windows(2).all(|p| p[0] != p[1]),
-            "duplicate source bin row"
-        );
+        if !static_bins {
+            self.ids.sort_unstable();
+            ensure!(
+                self.ids.windows(2).all(|p| p[0] != p[1]),
+                "duplicate source bin row"
+            );
+        }
         if self.catalogue.is_none() {
             self.next_catalogue = self
                 .next_pins
@@ -302,8 +335,8 @@ impl Frame {
                 .or_else(|| rigid.first().map(|p| p.source().catalogue()))
                 .cloned();
         }
-        self.prepare_paving(clip,&mut status)?;
-        self.prepare_street(clip,&mut status)?;
+        self.prepare_paving(clip, &mut status, same_tiles)?;
+        self.prepare_street(clip, &mut status, same_tiles)?;
         Ok((camera, status, options))
     }
     fn publish(&mut self, camera: CameraUniform, status: Status, options: [f32; 4]) {
