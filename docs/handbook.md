@@ -1378,6 +1378,9 @@ The metro ride uses its overhead cutaway camera.
   attachment; their free ends flutter independently. Bark grain follows each bough
   around its bends. Thick trunks broaden at the roots, and the younger branches taper into
   smoother twigs.
+  The native game has its own crowns, leaves and bark, with a species for each
+  neighbourhood and stakes beside young trees: see
+  [Native standing trees](rust-native-standing-trees.md).
   The tree pool divides each page by distance to the camera and reuses both instance
   buffers as you walk. A tree keeps its model for another six metres at the changeover
   so standing near it does not make it switch back and forth (`TreePool.street`).

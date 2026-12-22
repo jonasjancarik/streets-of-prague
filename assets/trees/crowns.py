@@ -79,8 +79,8 @@ def width(rows):
 
 
 def bough_crown(seed, layout, spread=1.):
-    """The crown seen from above and from afar. Returns its meshes: wood and the first
-    leaves, further leaves, and the single-leaf sprays that dress it from above."""
+    """The crown seen from above and from afar. Returns its meshes: wood, the leaves
+    that are enough for a shadow, more, those left out in the distance, and the single-leaf sprays that dress it from above."""
     r = np.random.default_rng(seed)
     boughs = []
     for count, out, high, size in layout:
@@ -89,7 +89,7 @@ def bough_crown(seed, layout, spread=1.):
             a = turn + (k + r.uniform(-.28, .28)) / count * 2 * np.pi
             d = out * r.uniform(.84, 1.14) * spread
             boughs.append((np.array([np.cos(a) * d, high + r.uniform(-.08, .08), np.sin(a) * d]), size * r.uniform(.82, 1.18) * spread))
-    wood, first, more, fine = Mesh(), Mesh(), Mesh(), Mesh()
+    wood, dense, first, more, fine = Mesh(), Mesh(), Mesh(), Mesh(), Mesh()
     for b, (at, size) in enumerate(boughs):
         out = np.array([at[0], 0, at[2]])
         axis = unit(UP + 1.1 * out + r.normal(0, .12, 3))  # the way this bough faces
@@ -126,7 +126,7 @@ def bough_crown(seed, layout, spread=1.):
                 ph = t0 + (k + r.uniform(-.25, .25)) / n * 2 * np.pi
                 th_, half = th + r.uniform(-.16, .16), r.uniform(.36, .52)
                 a, c = on(th_ - half, ph, .74), on(th_ + half, ph + r.uniform(-.5, .5), r.uniform(1.06, 1.26))
-                lay(first, a, c, unit(on(th_, ph) - at), .45)
+                lay(dense, a, c, unit(on(th_, ph) - at), .45)
         # The others grow out of its middle every way, so that from the side their leafy ends
         # make the outline and the sky shows between them. All but the last three are also
         # there in the distance.
@@ -134,7 +134,7 @@ def bough_crown(seed, layout, spread=1.):
             th_, ph = np.arccos(np.clip(.86 - 1.42 * (k * 3 % 10 + r.uniform(.2, .8)) / 10, -1, 1)), k * 2.4 + r.uniform(-.4, .4)
             c = on(th_, ph, r.uniform(.98, 1.24))
             a = at + (c - at) * r.uniform(.10, .28) + r.normal(0, .10, 3) * size
-            lay(first if k < 7 else more, a, c, unit(UP + .5 * unit(c - at) + r.normal(0, .25, 3)), .85)
+            lay(dense if k < 2 else first if k < 7 else more, a, c, unit(UP + .5 * unit(c - at) + r.normal(0, .25, 3)), .85)
         # Single-leaf sprays that break the outline and catch the light, for the overhead view.
         for k in range(5):
             th_, ph = r.uniform(.5, 1.5), r.uniform(0, 7)
@@ -151,7 +151,7 @@ def bough_crown(seed, layout, spread=1.):
         for end, w, z in ((base, .015, 0), (at + (base - at) * .22, .005, 1)):
             for j, n in enumerate(rim): rows.append([*(end + n * w), *n, 1, 1, 1, b, 0, -2, *side, *unit(at - base), j / 3, z * 2., 1, -4, z, .4, *at])
         wood.add(rows, [t for j in range(3) for t in ((j, (j + 1) % 3, j + 3), ((j + 1) % 3, (j + 1) % 3 + 3, j + 3))])
-    return wood, first, more, fine
+    return wood, dense, first, more, fine
 
 
 def stakes(mesh):
@@ -203,6 +203,57 @@ def stakes(mesh):
             mesh.add(rows, ((0, 1, 2), (1, 3, 2), (2, 3, 4), (3, 5, 4)))
 
 
+def tubes(v, tris):
+    """The limbs of an old tree, thickest part first: each a list of rings (middle, radius)."""
+    ids, back = np.unique(tris, return_inverse=True)
+    group = np.arange(len(ids))
+    back = back.reshape(-1, 3)
+    while True:
+        low = group[back].min(1)
+        new = group.copy()
+        for k in range(3): np.minimum.at(new, back[:, k], low)
+        if (new == group).all(): break
+        group = new
+    out = []
+    for g in np.unique(group):
+        q = v[ids[group == g]].astype("f8")
+        if (q[:, 21] != -1).any(): continue
+        turns = [q[q[:, 19] == t, :3] for t in np.unique(q[:, 19])]
+        rings = [(t.mean(0) if len(t) < 3 else t[:-1].mean(0), np.linalg.norm(t - t[:-1].mean(0), axis=1).mean()) for t in turns if len(t) > 3]
+        if len(rings) > 1: out.append(rings)
+    return out
+
+
+def collars(mesh, v, tris):
+    """Where a main limb leaves the trunk the wood swells into it. part.x is .48: bark to the
+    shader, but not wood that a car can hit."""
+    limbs = tubes(v, tris)
+    trunk = v[np.unique(tris[(v[tris, 21] == -1).all(1) & (np.hypot(v[tris[:, 0], 0], v[tris[:, 0], 2]) < .2)])]
+    for rings in limbs:
+        (a, r0), (b, r1) = rings[:2]
+        if r0 < .019: continue
+        d = unit(b - a)
+        # How thick the trunk is there says where the limb comes out of it.
+        near = trunk[np.abs(trunk[:, 1] - a[1]) < .12, :3]
+        middle = np.array([near[:, 0].mean(), a[1], near[:, 2].mean()]) if len(near) > 5 else a
+        wide = np.median(np.hypot(near[:, 0] - middle[0], near[:, 2] - middle[2])) if len(near) > 5 else r0
+        wide = min(max(wide, r0), r0 * 2.6)
+        slant = max(np.hypot(d[0], d[2]), .45)
+        out = wide / slant
+        e = unit(np.cross(d, UP + [.01, 0, .02])); f = np.cross(e, d)  # f is the limb's upper side
+        length = np.linalg.norm(b - a)
+        rows, n = [], 7
+        for s, k in ((-4.5 * r0, .22), (-.4 * r0, 1.10), (max(out, r0) + r0 * .3, 1.30), (min(max(out, r0) + r0 * 3.6, length * .95), .97)):
+            radius = (r0 + (r1 - r0) * np.clip(s / length, 0, 1)) * k
+            # It starts as a rib that rises out of the trunk, so the limb's own cut end is covered.
+            at = a + d * s if s > -r0 else a + unit(d + 1.6 * UP) * s
+            for j in range(n + 1):
+                t = j / n * 2 * np.pi
+                m = e * np.cos(t) + f * np.sin(t)
+                rows.append([*(at + m * radius), *unit(m + d * .2 * (s > 0) - d * .3 * (s < 0)), 1, 1, 1, 0, 0, 0, *e, *d, j / n, 2 + s * 8, .48, -1, 0, .7, 0, 0, 0])
+        mesh.add(rows, [t for i in range(3) for j in range(n) for t in ((i * 8 + j, i * 8 + j + 1, i * 8 + j + 9), (i * 8 + j, i * 8 + j + 9, i * 8 + j + 8))])
+
+
 def street_leaves(old, mesh, v, tris, seed, sprays):
     """The tree you stand under: a whole branch of small leaves in place of every old spray,
     and single-leaf sprays among them, so that no leaf is larger than life."""
@@ -210,6 +261,7 @@ def street_leaves(old, mesh, v, tris, seed, sprays):
     wood = tris[v[tris[:, 0], 20] > .5]
     mesh.keep(v, wood)
     if old["kind"] == 4: stakes(mesh)
+    if sprays: collars(mesh, v, wood)
     cards = tris[v[tris[:, 0], 20] < .5].reshape(-1, 6)
     for k, c in enumerate(cards):
         q = v[[c[0], c[1], c[2], c[5]]].astype("f8")
@@ -221,6 +273,17 @@ def street_leaves(old, mesh, v, tris, seed, sprays):
         normal = lambda p: unit(np.array([p[0], (p[1] + .35) * .55, p[2]])) * .9 + .35 * unit(p - root) + .15 * UP
         reach = lambda p: float(np.clip(deep * (.62 + .42 * np.linalg.norm(p - root) / size), .15, 1.05))
         tone = r.uniform(.88, 1.12)
+        far = np.hypot(q[:, 0], q[:, 2]).max() * .90
+
+        def hold():
+            """The crown keeps its surveyed radius: a card reaches no further than the old spray."""
+            rows = mesh.v[-4:]
+            over = max(np.hypot(w[0], w[2]) for w in rows) - far
+            if over <= 0: return
+            in_ = np.mean([[w[0], w[2]] for w in rows], 0)
+            in_ = in_ / max(np.hypot(*in_), 1e-6) * over
+            for w in rows: w[0] -= in_[0]; w[2] -= in_[1]
+
         # Two or three lesser branches fork from where the old spray hung, each facing its own way.
         whole = 3 if sprays else 1
         for j in range(whole):
@@ -229,23 +292,25 @@ def street_leaves(old, mesh, v, tris, seed, sprays):
             s = size * (r.uniform(.60, .82) if whole > 1 else 1.06)
             at = root + grown * size * (0, .28, .16)[j] + across * size * (0, .16, -.16)[j]
             mesh.card(at, way, wide, s, s * r.uniform(.95, 1.15), 1, reach, normal, r.random() if j else q[0, 22], -1, root, -1, tone * r.uniform(.94, 1.06), .04, r.random() < .5, r.uniform(-.25, .25))
+            hold()
         for _ in range(sprays if deep > .4 else 0):
             at = root + grown * size * r.uniform(.45, .95) + across * size * r.uniform(-.38, .38)
             way = unit(grown * .7 + unit(at) * .8 + r.normal(0, .35, 3) - UP * .25)
             wide = unit(np.cross(way, r.normal(0, 1, 3)))
             s = r.uniform(.15, .22)
             mesh.card(at, way, wide, s, s, 0, lambda p: min(deep * 1.05, 1.05), normal, r.random(), -1, root, -1, tone * r.uniform(.94, 1.06), .05, r.random() < .5, r.uniform(-.2, .2))
+            hold()
 
 
 def write(name, magic, meta, meshes):
     vb, ib, parts, nv, ni = [], [], [], 0, 0
-    for keys, mesh, simple in meshes:
+    for keys, mesh, simple, shadow in meshes:
         v, i = np.asarray(mesh.v, "<f4"), np.asarray(mesh.i, "<u4").ravel()
         own = v[v[:, 21] > -4.5, :3]  # the stakes are in metres
         lo, hi = own.min(0), own.max(0)
         if keys["kind"] in (0, 1, 6, 7):
             lo, hi = lo * ROOM[0] - ROOM[1], hi * ROOM[0] + ROOM[1]
-        parts.append(dict(**keys, first=ni, count=len(i), vertices=len(v), simple=None if simple is None else [ni, simple * 3], bounds=[lo.tolist(), hi.tolist()]))
+        parts.append(dict(**keys, first=ni, count=len(i), vertices=len(v), simple=None if simple is None else [ni, simple * 3], shadow=None if shadow is None else [ni, shadow * 3], bounds=[lo.tolist(), hi.tolist()]))
         vb.append(v.tobytes()); ib.append((i + nv).astype("<u4").tobytes())
         nv += len(v); ni += len(i)
     assert np.isfinite(np.frombuffer(b"".join(vb), "<f4")).all()
@@ -283,29 +348,31 @@ def main():
         crowns.append(made)
     meshes = []
     for p, tris in parts:
-        kind, mesh, simple = p["kind"], Mesh(), None
+        kind, mesh, simple, shadow = p["kind"], Mesh(), None, None
         if kind < 2:
             trunk = tris[v[tris[:, 0], 11] < -1.5]
-            wood, first, more, _ = crowns[kind]
+            wood, dense, first, more, _ = crowns[kind]
             mesh.keep(v, trunk)
-            for m in (wood, first): mesh.add(m.v, m.i)
+            for m in (wood, dense): mesh.add(m.v, m.i)
+            shadow = len(mesh.i)
+            mesh.add(first.v, first.i)
             simple = len(mesh.i)
             mesh.add(more.v, more.i)
         elif kind in (4, 5): street_leaves(p, mesh, v, tris, 90 + kind, 1)
         elif kind in (6, 7):
-            fine = crowns[kind - 6][3]
+            fine = crowns[kind - 6][4]
             mesh.add(fine.v, fine.i)
         else:
             mesh.keep(v, tris)
             simple = p["simple"] and p["simple"][1] // 3
-        meshes.append((dict(kind=kind), mesh, simple))
+        meshes.append((dict(kind=kind), mesh, simple, shadow))
     write("standing-trees-v3", magic, meta, meshes)
     magic, meta, v, parts = load("standing-tree-wood-v2.bin.gz")
     meshes = []
     for p, tris in parts:
         mesh = Mesh()
         street_leaves(p, mesh, v, tris, 90 + p["kind"], int(p["detail"] > .6))
-        meshes.append((dict(detail=p["detail"], kind=p["kind"]), mesh, None))
+        meshes.append((dict(detail=p["detail"], kind=p["kind"]), mesh, None, None))
     write("standing-tree-wood-v3", magic, meta, meshes)
 
 

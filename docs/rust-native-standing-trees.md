@@ -7,6 +7,9 @@ boughs and a large one 26, each with twelve to fifteen leaf cards, and every tre
 lifts, sizes or drops its boughs by its own place, so that one shared mesh gives crowns that
 differ (`own_bough` in `rust/crates/sop-render/src/standing_trees/crowns.wgsl`). The mean
 reach is that of the old crowns. Trees with a radius under 2.7 m stand between three stakes.
+`own_bough` and `vs_tree` hold far boughs back, because walls and lamps stand just outside
+the surveyed radius; `preview.py --reach` measures it. Shadows use fewer leaves: the `shadow`
+part of a distant crown, and the coarsest wood bank for a near tree.
 
 - `assets/trees/leaves.py` draws the leaf atlas and packs the bark scans.
 - `assets/trees/crowns.py` builds `rust/assets/standing-trees-v3` and

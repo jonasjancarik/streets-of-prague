@@ -76,10 +76,12 @@ def bank(name):
 
 v = "v2" if o.before else "v3"
 parts, vb, ib = bank(f"standing-trees-{v}.bin.gz")
-if o.street and o.wood < 1:
+shades = {}
+if o.street:
     ww, wvb, wib = bank(f"standing-tree-wood-{v}.bin.gz")
     shift, first = len(vb) // 108, len(ib) // 4
     for p in ww:
+        if p["detail"] == .5 and not o.before: shades[p["kind"]] = [p["first"] + first, p["count"]]
         if p["detail"] == o.wood: parts[p["kind"]] = dict(p, first=p["first"] + first)
     vb, ib = vb + wvb, ib + (np.frombuffer(wib, "<u4") + shift).tobytes()
 
@@ -111,13 +113,15 @@ if o.forest or o.reach:
         v[:16] = [math.cos(t) * size, 0, -math.sin(t) * size, 0, 0, size * 1.1, 0, 0, math.sin(t) * size, 0, math.cos(t) * size, 0, BASE[0] + (k % across - (across - 1) / 2) * gap, 9., BASE[2] + (k // across - (12 if o.forest else 6) / 2 + .5) * gap, 1]
         if o.reach: v[20:] = [1.] * 8
         rows.append((q[0], v, q[2]))
-packs, draws, triangles = [], [], 0
+packs, draws, shadows, triangles = [], [], [], 0
 for kind in ((4, 5) if o.street and not o.far else (0, 1) if o.street else (0, 1, 6, 7)):
     mine = [q for q in rows if q[0] == kind % 2]
     if not mine: continue
     p = parts[kind]
     f, c = p["simple"] if o.street and p.get("simple") else (p["first"], p["count"])
     draws.append((c, len(mine), f, len(packs)))
+    sf, sc = shades.get(kind) or p.get("shadow") or (f, c)
+    if len(shadows) < 2: shadows.append((sc, len(mine), sf, len(packs)))
     triangles += c // 3 * len(mine)
     packs += [np.array(q[1], "<f4").tobytes() + struct.pack("<4I", kind, q[2], 0, 0) for q in mine]
 
@@ -204,7 +208,7 @@ def render(q=None):
     p = e.begin_render_pass(color_attachments=[], depth_stencil_attachment={"view": sm.create_view(), "depth_clear_value": 1, "depth_load_op": "clear", "depth_store_op": "store"}, **stamp)
     p.set_pipeline(caster); p.set_bind_group(0, suns); p.set_bind_group(1, bound[1]); p.set_bind_group(2, empty); p.set_bind_group(3, bound[3])
     p.set_vertex_buffer(0, vertices); p.set_index_buffer(indices, "uint32")
-    for c, n, f, s in draws[:2]: p.draw_indexed(c, n, f, 0, s)
+    for c, n, f, s in shadows: p.draw_indexed(c, n, f, 0, s)
     p.end()
     if q is not None: stamp["timestamp_writes"] = dict(stamp["timestamp_writes"], beginning_of_pass_write_index=2, end_of_pass_write_index=3)
     p = e.begin_render_pass(color_attachments=[{"view": colour.create_view(), "resolve_target": flat.create_view(), "clear_value": [.42, .58, .85, 1], "load_op": "clear", "store_op": "store"}],

@@ -135,13 +135,16 @@ impl Ready {
             }
             // Same accepted instance ranges and wind attributes in every pass.
             // Only kind4/5 tube tessellation changes; High uses the original bank.
-            let variant=self.wood.part(self.frame.status.wood_detail,part.kind);
+            // A shadow needs neither the finest wood nor every leaf.
+            let variant=self.wood.part(if shadow{0.5}else{self.frame.status.wood_detail},part.kind);
             let part=variant.as_ref().unwrap_or(part);
             if using_wood!=variant.is_some(){using_wood=variant.is_some();
                 pass.set_vertex_buffer(0,if using_wood{self.wood_vertices.slice(..)}else{self.vertices.slice(..)});
                 pass.set_index_buffer(if using_wood{self.wood_indices.slice(..)}else{self.indices.slice(..)},wgpu::IndexFormat::Uint32);
             }
-            let (first, count) = if self.frame.status.detail && part.kind < 2 {
+            let (first, count) = if let (true, Some(p)) = (shadow, part.shadow) {
+                (p[0], p[1])
+            } else if self.frame.status.detail && part.kind < 2 {
                 part.simple
                     .map_or((part.first, part.count), |p| (p[0], p[1]))
             } else {

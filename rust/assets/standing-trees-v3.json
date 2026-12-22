@@ -9,8 +9,8 @@
   },
   "generator": "assets/trees/crowns.py",
   "vertex_stride": 108,
-  "vertices": 13481,
-  "indices": 26751,
+  "vertices": 13929,
+  "indices": 28515,
   "parts": [
     {
       "kind": 0,
@@ -20,6 +20,10 @@
       "simple": [
         0,
         1410
+      ],
+      "shadow": [
+        0,
+        990
       ],
       "bounds": [
         [
@@ -43,6 +47,10 @@
         1662,
         2526
       ],
+      "shadow": [
+        1662,
+        1746
+      ],
       "bounds": [
         [
           -1.654999852180481,
@@ -62,6 +70,7 @@
       "count": 276,
       "vertices": 141,
       "simple": null,
+      "shadow": null,
       "bounds": [
         [
           -0.842422604560852,
@@ -81,6 +90,7 @@
       "count": 540,
       "vertices": 192,
       "simple": null,
+      "shadow": null,
       "bounds": [
         [
           -0.7441140413284302,
@@ -97,47 +107,50 @@
     {
       "kind": 4,
       "first": 5472,
-      "count": 6720,
-      "vertices": 3055,
+      "count": 7476,
+      "vertices": 3247,
       "simple": null,
+      "shadow": null,
       "bounds": [
         [
-          -1.3078421354293823,
+          -1.2252568006515503,
           -2.303985357284546,
-          -1.1447722911834717
+          -1.010379433631897
         ],
         [
-          1.1485681533813477,
+          1.0250903367996216,
           1.0712302923202515,
-          1.318098545074463
+          1.1453169584274292
         ]
       ]
     },
     {
       "kind": 5,
-      "first": 12192,
-      "count": 8571,
-      "vertices": 3990,
+      "first": 12948,
+      "count": 9579,
+      "vertices": 4246,
       "simple": null,
+      "shadow": null,
       "bounds": [
         [
-          -1.2381466627120972,
+          -1.1294344663619995,
           -2.306422710418701,
-          -1.25541353225708
+          -1.1397515535354614
         ],
         [
-          1.3523443937301636,
+          1.191160798072815,
           1.032557487487793,
-          1.1401363611221313
+          0.9988487958908081
         ]
       ]
     },
     {
       "kind": 6,
-      "first": 20763,
+      "first": 22527,
       "count": 420,
       "vertices": 280,
       "simple": null,
+      "shadow": null,
       "bounds": [
         [
           -1.527637004852295,
@@ -153,10 +166,11 @@
     },
     {
       "kind": 7,
-      "first": 21183,
+      "first": 22947,
       "count": 780,
       "vertices": 520,
       "simple": null,
+      "shadow": null,
       "bounds": [
         [
           -1.7047948837280273,
@@ -172,10 +186,11 @@
     },
     {
       "kind": 8,
-      "first": 21963,
+      "first": 23727,
       "count": 3810,
       "vertices": 2030,
       "simple": null,
+      "shadow": null,
       "bounds": [
         [
           -0.9917813539505005,
@@ -191,10 +206,11 @@
     },
     {
       "kind": 9,
-      "first": 25773,
+      "first": 27537,
       "count": 978,
       "vertices": 519,
       "simple": null,
+      "shadow": null,
       "bounds": [
         [
           -1.3302812576293945,
@@ -209,7 +225,7 @@
       ]
     }
   ],
-  "raw_bytes": 1565503,
-  "raw_sha256": "356b4b6ecb23f8a3dc3755ddd94122d831c49b6a21227eb91713d382bdfd2b55",
-  "encoded_bytes": 486192
+  "raw_bytes": 1621094,
+  "raw_sha256": "6720fed729d342a75ff529d3386e55954c40d03e8e6561cbf409ab45d0c4ab97",
+  "encoded_bytes": 497799
 }
