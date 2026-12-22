@@ -51,7 +51,8 @@ fn surface_kerb_colour(base:vec3<f32>,p:vec2<f32>,lay:f32,k:f32)->vec3<f32>{
   }
  }
  let wide=surface_kerb_joint_wide(s);
- let joint=(1.-smoothstep(wide-aa,wide+aa,s.edge))*min(1.,2.*wide/aa)*seen;
+ let along=max(.0012,fwidth(lay)*.62);
+ let joint=(1.-smoothstep(wide-along,wide+along,s.edge))*min(1.,2.*wide/along)*(1.-smoothstep(.06,.25,along));
  let soil=vec3(.105,.09,.07)*(.65+.7*road_noise(p*47.));
  if(asphalt_frame.control.w<=.5){return mix(stone,soil,joint*.7);}
  let reach=surface_kerb_spall(s);let inside=abs(k)-reach;let ka=max(aa,.0012);
@@ -87,17 +88,18 @@ fn surface_kerb_height(p:vec2<f32>,lay:f32,k:f32,away:f32)->f32{
  let wide=surface_kerb_joint_wide(s);
  // Ends are rounded over, and no two stones stand quite level.
  let end=1.-smoothstep(wide*.5,wide+max(.012,aa*4.),s.edge);
- let lean=(s.own.z-.5)*.02*(s.at.x-s.own.x*40.)+(s.own.y-.5)*.07*k;
+ let lean=(s.own.z-.5)*.014*(s.at.x-s.own.x*40.-.5)+(s.own.y-.5)*.07*k;
  // Tops are bush-hammered, faces only split: coarser and deeper.
  let face=step(k,-1e-6);
  let hewn=(road_noise(s.at*mix(26.,13.,face))-.5)*mix(mix(.0011,.0045,face),.0004,s.poured)+(road_noise(s.at*110.)-.5)*.0007*near;
  let reach=surface_kerb_spall(s);
  // The slope is read across neighbouring pixels: nothing may jump at a joint or the arris.
- let whole=smoothstep(wide*.4,wide+max(.01,aa*3.),s.edge)*smoothstep(0.,max(.008,aa*3.),away);
+ // Lean runs on over the arris by itself; only the hewn skin has to end there.
+ let whole=smoothstep(wide*.4,wide+max(.01,aa*3.),s.edge);let skin=smoothstep(0.,max(.008,aa*3.),away);
  // The arris is worn round, then broken back where something heavy climbed it.
  let round_=max(0.,1.-away/.024);
  let bite=(1.-smoothstep(.0014,.0042,aa))*max(0.,reach-away)*smoothstep(.007,.013,reach)*smoothstep(wide*.4,wide+aa*2.,s.edge);
- return (-end*end*.0055*(1.-smoothstep(.0012,.0042,aa))+(lean+hewn+(surface_kerb_scan(s,lay,k)-.5)*.0011)*whole-round_*round_*.0055-bite*.42)*fade*asphalt_frame.control.y*asphalt_frame.control.w;
+ return (-end*end*.0055*(1.-smoothstep(.0012,.0042,aa))+(lean+(hewn+(surface_kerb_scan(s,lay,k)-.5)*.0011)*skin)*whole-round_*round_*.0055-bite*.42)*fade*asphalt_frame.control.y*asphalt_frame.control.w;
 }
 fn surface_kerb_rough(p:vec2<f32>,lay:f32,k:f32)->f32{
  let aa=surface_kerb_far(lay,k);let s=surface_kerb_stone(p,lay,k);
