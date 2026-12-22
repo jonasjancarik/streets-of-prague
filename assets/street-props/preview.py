@@ -15,7 +15,7 @@ from PIL import Image
 root = Path(__file__).resolve().parents[2]
 a = argparse.ArgumentParser()
 a.add_argument("out"), a.add_argument("models", help="Name@x or Name@x:y:z, comma separated")
-a.add_argument("--night", action="store_true"), a.add_argument("--far", action="store_true")
+a.add_argument("--night", action="store_true"), a.add_argument("--far", action="store_true"), a.add_argument("--middle", action="store_true")
 a.add_argument("--from", dest="eye", default="1.6,1.65,4.2"), a.add_argument("--at", default="")
 a.add_argument("--fov", type=float, default=45), a.add_argument("--turn", type=float, default=0), a.add_argument("--design", type=int, default=3)
 a.add_argument("--origin", default="-4150,0,-2500", help="where in the city, for the precision of its coordinates")
@@ -38,27 +38,33 @@ while busy():
     time.sleep(1)
 
 src = root / "rust/crates/sop-render/src"
+def asset(name, folder=root / "rust/assets"):
+    """The draft's own copy, if it has one."""
+    return Path(o.draft, name) if o.draft and Path(o.draft, name).exists() else folder / name
+
+
 read = lambda p: p.read_text(encoding="utf8")
 # In place of the lamp map: a street lamp's warm pool, and what the lit units throw.
 lamp = """fn source_lamp_light(w:vec3<f32>,n:vec3<f32>,roofs:bool)->vec3<f32>{
  let d=length((w.xz-vec2(%f,%f))/vec2(2.6,3.4));let own=max(1.-d*d,0.);
  return %f*(vec3(.16,.115,.07)+vec3(.34,.33,.31)*own*own);}""" % (*[float(v) for v in o.origin.split(",")][::2], float(o.night))
 code = "\n".join([lamp, "fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}", read(root / "rust/shaders/eye_relative.wgsl"), read(root / "rust/shaders/material_closure.wgsl"), read(root / "rust/shaders/light_models.wgsl"),
-                  read(src / "furniture_bins/bins.wgsl"), read(src / "furniture_bins/props.wgsl"), "fn bins_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}"])
+                  read(src / "furniture_bins/bins.wgsl"), read(asset("props.wgsl", src / "furniture_bins")), "fn bins_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}"])
 device = wgpu.gpu.request_adapter_sync(power_preference="high-performance").request_device_sync()
 module = device.create_shader_module(code=code)
 
 rs = read(Path(o.draft or root / "rust/crates/sop-world/src/native_bins/street_props") / "models.rs")
 names = re.search(r"ALL: \[Self; \d+\] = \[(.*?)\]", rs).group(1).replace("Self::", "").split(", ")
-ranges = [[[int(v) for v in m[:2]], [int(v) for v in m[2:]]] for m in re.findall(r"ranges: \[\[(\d+), (\d+)\], \[(\d+), (\d+)\]\]", rs)]
+ranges = [[[int(v) for v in m[k:k + 2]] for k in (0, 2, 4)] for m in re.findall(r"ranges: \[\[(\d+), (\d+)\], \[(\d+), (\d+)\], \[(\d+), (\d+)\]\]", rs)]
 bank = (Path(o.draft or root / "rust/assets") / "street-props.bin").read_bytes()
-split = 44 * int(re.search(r"VERTICES: usize = (\d+)", rs).group(1))
-bank = np.frombuffer(bank[:split], "<f4").reshape(-1, 11)[np.frombuffer(bank[split:], "<u4")].tobytes()
+split = 20 * int(re.search(r"VERTICES: usize = (\d+)", rs).group(1))
+corner = np.dtype([("at", "<i2", 4), ("up", "i1", 4), ("paint", "u1", 4), ("t", "<i2", 2)])
+bank = np.frombuffer(bank[:split], corner)[np.frombuffer(bank[split:], "<u4")]
 
-ground = []
-for p in ((-30, -0.0, 12), (30, -0.0, 12), (30, -0.0, -30), (-30, -0.0, 12), (30, -0.0, -30), (-30, -0.0, -30)):
-    ground += [*p, 0, 1, 0, 0.24, 0.225, 0.2, -4, 0.9]
-data = np.concatenate([np.frombuffer(bank, "<f4"), np.array(ground, "<f4")])
+ground = np.zeros(6, corner)  # 30 m of dry earth
+for v, (x, z) in zip(ground, ((-30, 12), (30, 12), (30, -30), (-30, 12), (30, -30), (-30, -30))):
+    v["at"], v["up"], v["paint"], v["t"] = (round(x / 30 * 32767), 0, round(z / 30 * 32767), round(30 / 32 * 32767)), (0, 127, 0, 0), (125, 121, 114, 128 + 4), (0, 29490)
+data = np.concatenate([bank, ground])
 vertices = device.create_buffer_with_data(data=data.tobytes(), usage="VERTEX")
 
 base = np.array([float(v) for v in o.origin.split(",")])
@@ -73,12 +79,13 @@ def pose(offset, turn, edition):
 
 for i, entry in enumerate(o.models.split(",")):
     name, _, at = entry.partition("@")
-    start, count = ranges[names.index(name)][int(o.far)]
+    level = ranges[names.index(name)]
+    start, count = level[2] if o.far else level[1] if o.middle and level[1][1] else level[0]
     x, y, z = ([float(v) for v in at.split(":")] + [0, 0])[:3] if at else (2.0 * i, 0, 0)
     pose((x, y, z), o.turn, o.design + 5 * i)
     draws.append((start, count))
 pose((0, 0, 0), 0, 0)
-draws.append((len(bank) // 44, 6))
+draws.append((len(bank), 6))
 poses = np.array(poses)
 
 W, H = 1600, 1000
@@ -105,7 +112,7 @@ buf = lambda d, usage: device.create_buffer_with_data(data=d.tobytes(), usage=us
 
 def texture(pixels, fmt, mips=True):
     levels = [pixels]
-    while mips and min(levels[-1].shape[:2]) > 1:
+    while mips and not any(v % 2 for v in levels[-1].shape[:2]):
         p = levels[-1].astype("f4")
         if fmt.endswith("srgb"):
             p = np.where(p / 255 <= 0.04045, p / 255 / 12.92, ((p / 255 + 0.055) / 1.055) ** 2.4)
@@ -131,16 +138,16 @@ dfg = texture((np.clip(dfg, 0, 1) * 255).astype("u1"), "rgba8unorm", False)
 white = texture(np.zeros((4, 4, 4), "u1"), "rgba8unorm", False)
 smooth = device.create_sampler(mag_filter="linear", min_filter="linear", mipmap_filter="linear", address_mode_u="repeat", address_mode_v="repeat", max_anisotropy=8)
 pipeline = device.create_render_pipeline(layout="auto", multisample={"count": 4},
-    vertex={"module": module, "entry_point": "vs_prop", "buffers": [{"array_stride": 44, "attributes": [
-        {"format": "float32x3", "offset": 0, "shader_location": 0}, {"format": "float32x3", "offset": 12, "shader_location": 1},
-        {"format": "float32x3", "offset": 24, "shader_location": 2}, {"format": "float32x2", "offset": 36, "shader_location": 3}]}]},
+    vertex={"module": module, "entry_point": "vs_prop", "buffers": [{"array_stride": 20, "attributes": [
+        {"format": "snorm16x4", "offset": 0, "shader_location": 0}, {"format": "snorm8x4", "offset": 8, "shader_location": 1},
+        {"format": "unorm8x4", "offset": 12, "shader_location": 2}, {"format": "snorm16x2", "offset": 16, "shader_location": 3}]}]},
     primitive={"topology": "triangle-list", "cull_mode": "back"}, depth_stencil={"format": "depth32float", "depth_write_enabled": True, "depth_compare": "less-equal"},
     fragment={"module": module, "entry_point": "fs_prop", "targets": [{"format": "rgba16float"}]})
 views = [
     {0: {"buffer": buf(camera, "UNIFORM")}},
     {0: {"buffer": buf(poses, "STORAGE")}, 1: {"buffer": buf(options, "UNIFORM")}},
     {0: picture(root / "rust/assets/street-ads-a.webp"), 1: smooth, 2: picture(root / "rust/assets/street-ads-b.webp"),
-     3: picture(root / "public/painted-steel.webp", "rgba8unorm-srgb"), 4: picture(root / "public/plastic-scuffs.webp", "rgba8unorm-srgb"), 5: smooth},
+     3: picture(asset("street-materials-a.webp"), "rgba8unorm"), 4: picture(asset("street-materials-b.webp"), "rgba8unorm"), 5: smooth},
     {0: {"buffer": buf(light, "UNIFORM")}, 1: dfg, 2: smooth, 3: white, 4: smooth},
 ]
 colour = device.create_texture(size=(W, H, 1), format="rgba16float", sample_count=4, usage="RENDER_ATTACHMENT")

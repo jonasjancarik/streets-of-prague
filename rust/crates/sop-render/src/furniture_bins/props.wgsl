@@ -1,15 +1,19 @@
-// Street props (furniture_bins/props.rs). A vertex uv.x of 0 or more is print: twice the
-// slot plus the place across it, uv.y from the top. Below 0 it is minus a material, and
-// uv.y that material's roughness or other number. See assets/street-props.
-struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) local:vec3<f32>,@location(5) depth:f32,@location(6) @interpolate(flat) edition:vec2<f32>};
-@vertex fn vs_prop(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) uv:vec2<f32>,@builtin(instance_index) index:u32)->PropOut{
+// Street props (furniture_bins/props.rs), 20 bytes a vertex: its place as a share of the
+// piece's reach (w, in 32nds of a metre), normal, square root of colour, and in alpha a print's
+// slot or 128 and a material. They unpack to uv: at 0 or more, x is twice the slot plus the
+// place across it and y is from the top; below 0, x is minus the material and y its number.
+// Here powder_coat and scuffs hold the scans of assets/street-props/materials.py.
+struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) local:vec3<f32>,@location(5) depth:f32,@location(6) @interpolate(flat) edition:vec2<f32>,@location(7) near:vec3<f32>};
+@vertex fn vs_prop(@location(0) at:vec4<f32>,@location(1) up:vec4<f32>,@location(2) paint:vec4<f32>,@location(3) t:vec2<f32>,@builtin(instance_index) index:u32)->PropOut{
+ let p=at.xyz*at.w*32.;let n=up.xyz;let c=paint.xyz*paint.xyz;let id=round(paint.w*255.);
+ let uv=vec2(select(2.*id+t.x,128.-id,id>127.5),t.y);
  var o:PropOut;let m=models[index];let w=vec4((m*vec4(p,1.)).xyz,1.);
  o.edition=vec2(m[0].w,m[1].w);o.world=w.xyz;
  var near=eye_offset(m,p,camera.eye.xyz);
  // Slots 9 and 70 lie on walls and shelters drawn elsewhere, whose own depth is off by about
  // a thousandth of the distance. Pulling them along the view line moves nothing on screen.
  if((uv.x>17.5&&uv.x<19.5)||uv.x>139.5){near*=.996;}
- o.clip=eye_clip(camera.view_projection,near,camera.eye.xyz);o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
+ o.near=near;o.clip=eye_clip(camera.view_projection,near,camera.eye.xyz);o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
 }
 /// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers.
 fn print_cell(slot:i32,design:i32)->vec4<f32>{
@@ -63,8 +67,33 @@ fn prop_fbm(p:vec2<f32>)->f32{
 fn uv_rust(v:f32)->f32{return clamp(abs(v)*2.-1.,0.,1.);}
 /// Grime for props. The shared wear climbs half a metre, which buries small things.
 fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f32>{return worn(c,vec3(p.x,p.y*2.1,p.z),n,fine,plastic);}
+/// One scanned substance: colour against its mean, roughness, slope of the relief in the
+/// piece's own axes, and shade in the pores.
+struct Scan{tone:vec3<f32>,rough:f32,slope:vec3<f32>,pit:f32};
+struct ScanSide{a:vec4<f32>,b:vec4<f32>};
+fn scan_side(tile:i32,q:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->ScanSide{
+ let sheet=vec2(2048.,1536.);let at=(vec2(f32(tile%4),f32(tile/4))*512.+32.+fract(q)*448.)/sheet;
+ // No wider than the border round each tile.
+ let k=448./sheet*min(1.,.055/max(1e-6,max(length(dx),length(dy))));
+ var o:ScanSide;o.a=textureSampleGrad(powder_coat,finish_sampler,at,dx*k,dy*k);o.b=textureSampleGrad(scuffs,finish_sampler,at,dx*k,dy*k);return o;
+}
+/// From three sides, `size` metres to the tile, upright on walls.
+fn scan(tile:i32,p0:vec3<f32>,lx0:vec3<f32>,ly0:vec3<f32>,size:f32)->Scan{
+ let p=p0/size;let lx=lx0/size;let ly=ly0/size;
+ let a=abs(normalize(cross(lx,ly)));var w=a*a*a*a;w=max(w-.02,vec3(0.));w=w/max(1e-6,w.x+w.y+w.z);
+ var tone=vec4(0.);var slope=vec3(0.);var pit=0.;let up=vec2(1.,-1.);
+ if(w.x>0.){let s=scan_side(tile,p.zy*up,lx.zy*up,ly.zy*up);let g=1.-2.*s.b.xy;tone+=w.x*s.a;slope+=w.x*vec3(0.,g.y,g.x);pit+=w.x*s.b.z;}
+ if(w.y>0.){let s=scan_side(tile,p.xz*up,lx.xz*up,ly.xz*up);let g=1.-2.*s.b.xy;tone+=w.y*s.a;slope+=w.y*vec3(g.x,0.,g.y);pit+=w.y*s.b.z;}
+ if(w.z>0.){let s=scan_side(tile,p.xy*up,lx.xy*up,ly.xy*up);let g=1.-2.*s.b.xy;tone+=w.z*s.a;slope+=w.z*vec3(g.x,g.y,0.);pit+=w.z*s.b.z;}
+ return Scan(tone.rgb*2.,tone.a,slope,pit);
+}
+/// The normal over relief whose slope is given in the piece's own axes.
+fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32>,wy:vec3<f32>)->vec3<f32>{
+ let r1=cross(wy,n);let r2=cross(n,wx);let det=dot(wx,r1);
+ return normalize(abs(det)*n-sign(det)*(dot(slope,lx)*r1+dot(slope,ly)*r2)+n*1e-12);
+}
 @fragment fn fs_prop(i:PropOut)->@location(0) vec4<f32>{
- var n=normalize(i.normal);let v=normalize(camera.eye.xyz-i.world);
+ var n=normalize(i.normal);let v=normalize(-i.near);let wx=dpdx(i.near);let wy=dpdy(i.near);var slope=vec3(0.);
  let gn=normalize(view_normal(n));let derivatives=max(abs(dpdx(gn)),abs(dpdy(gn)));let gr=max(max(derivatives.x,derivatives.y),derivatives.z);
  let lx=dpdx(i.local);let ly=dpdy(i.local);let ux=dpdx(i.uv);let uy=dpdy(i.uv);
  let fine=1.-smoothstep(.04,.25,length(abs(lx)+abs(ly)));
@@ -126,10 +155,18 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
     }
  }else{
     let material=i32(round(-i.uv.x));let p=i.local;rough=abs(i.uv.y);
+    // Broad change over a metre or two, different for each piece.
+    let broad_q=vec2(p.x+p.z*1.3,p.y)+i.world.xz*.17;
     if(material==1||material==2){
        metal=f32(material-1);
-       c*=mix(vec3(1.),furniture_detail(powder_coat,p/.8,lx/.8,ly/.8),.8);
-       c=mix(c,prop_worn(c,p,n,fine,false),.7*options.x);
+       let s=scan(material-1,p,lx,ly,select(.8,.42,material==2));
+       c*=mix(vec3(1.),s.tone,select(.75,1.,material==2));slope=s.slope*select(.8,1.6,material==2);
+       rough=clamp(rough+(s.rough-.45)*select(.5,1.3,material==2),.2,.95);
+       if(material==2){
+          // Zinc dulls to a white bloom where water stands, and keeps its shine where hands go.
+          let bloom=smoothstep(.45,.8,prop_fbm(broad_q*3.1))*options.x;c=mix(c,vec3(.36,.37,.37),.45*bloom);rough=mix(rough,.8,.7*bloom);metal=1.-.6*bloom;
+       }
+       c=mix(c,prop_worn(c,p,n,fine,false),.6*options.x);
     }else if(material==12){
        // Old outdoor paint: chalked, streaked by rain, rusting from its edges and joints.
        // A level face takes the pattern across it; rain only runs down upright ones.
@@ -153,23 +190,54 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
        let front=gone*1.05+(broad-.5)*1.15+(crisp-.5)*.55;
        let rust=smoothstep(.62,.68,front)*options.x;let halo=smoothstep(.40,.64,front)*options.x;
        c=mix(c,c*vec3(.62,.42,.30),.65*halo);
-       let flake=prop_fbm(q*47.);
-       c=mix(c,mix(vec3(.125,.052,.024),vec3(.042,.023,.016),smoothstep(.3,.7,flake)),rust);
-       rough=.50+.18*chalk+.32*rust;
+       let coat=scan(0,p,lx,ly,.8);c*=mix(vec3(1.),coat.tone,.55);slope=coat.slope;
+       rough=clamp(abs(i.uv.y)*.2+.36+.18*chalk+.4*(coat.rough-.45),.25,.95);
+       if(rust>0.){
+          let s=scan(5,p,lx,ly,.45);let deep=smoothstep(.45,.75,prop_fbm(q*13.+3.));
+          c=mix(c,mix(vec3(.135,.058,.026),vec3(.050,.027,.018),deep)*s.tone,rust);rough=mix(rough,s.rough,rust);
+          // Rust swells, so the sound paint stands off round it.
+          slope=mix(slope,s.slope*3.+(s.tone-1.)*.12,rust);
+       }
        if(tint){
           // Splashes of mortar and plaster dust from the last site.
           let splash=smoothstep(.70,.73,prop_fbm(q*7.3+53.))*smoothstep(.35,.75,wear_noise(q*1.1+2.));
           c=mix(c,vec3(.40,.385,.35),.85*splash);rough=mix(rough,.95,splash);
        }
     }else if(material==3){glass=1.;
-    }else if(material==4){
-       let level=abs(n.y)>.7;let q=select(vec2(p.x+p.z*1.3,p.y),p.xz,level);
-       let grain=prop_fbm(q*31.);let patches=prop_fbm(q*2.7);let grit=wear_noise(q*173.);
-       c*=.74+.32*patches+(.42*(grain-.5)+.22*(grit-.5))*fine;c=mix(c,worn(c,p,n,fine,false),options.x);
-    }else if(material==5){
-       // Dirt shows on pale mouldings long before they look worn, so they take less of it.
-       let kept=1.-.62*smoothstep(.18,.55,c.g);
-       c*=mix(vec3(1.),furniture_detail(scuffs,p/.9,lx/.9,ly/.9),.9*kept);c=mix(c,prop_worn(c,p,n,fine,true),.65*kept*options.x);
+    }else if(material==4||(material>=14&&material<=18)){
+       // Cement, sand, granite, brick, corrugated card and chipboard.
+       let kinds=array<vec4<f32>,19>(vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(8.,.80,1.5,.95),vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(0.),vec4(0.),
+          vec4(6.,.50,.9,1.15),vec4(7.,.20,2.6,.80),vec4(8.,.23,3.0,1.1),vec4(10.,.30,1.4,1.),vec4(11.,.34,2.,1.));
+       let kind=kinds[material];let s=scan(i32(kind.x),p,lx,ly,kind.y);
+       c*=mix(vec3(1.),s.tone,kind.w)*mix(1.,s.pit,.8);slope=s.slope*kind.z;rough=s.rough;
+       c*=.80+.40*prop_fbm(broad_q*2.7);
+       if(material==17){
+          // Card drinks from the pavement: a dark foot with a crisp tide mark.
+          let tide=p.y-.05-.10*prop_fbm(vec2((p.x+p.z)*5.,2.7));let wet=1.-smoothstep(-.02,.006,tide);
+          c*=mix(vec3(1.),vec3(.52,.45,.38),wet);c=mix(c,c*.7,1.-smoothstep(0.,.008,abs(tide-.002)));
+       }else if(material!=14){c=mix(c,worn(c,p,n,fine,false),options.x*select(1.,.6,material==15));}
+    }else if(material==19){
+       // Feet pressed from shredded tyres: crumbs of colour, dust in every pore.
+       let s=scan(3,p,lx,ly,.26);c*=s.tone;slope=s.slope*1.8;rough=s.rough;
+       let dust=options.x*clamp(.25+.5*prop_fbm(broad_q*4.+n.xz)+.35*n.y,0.,1.);c=mix(c,vec3(.12,.112,.10),.26*dust);
+       c=mix(c,prop_worn(c,p,n,fine,true),.22*options.x);
+    }else if(material==5||material==11){
+       if(material==11){
+          // Household bins: mixed waste, paper, plastics or kitchen waste.
+          let bins=array<vec3<f32>,6>(vec3(.022,.024,.026),vec3(.03,.032,.034),vec3(.022,.024,.026),vec3(.018,.075,.27),vec3(.70,.42,.02),vec3(.11,.055,.028));
+          c*=bins[u32(i.edition.x)%6u];
+       }
+       // Moulded plastic: a fine grain from the mould, streaks, and pale scars where it was knocked.
+       let s=scan(2,p+i.world.xzx*.01,lx,ly,.95);let grain=scan(6,p,lx,ly,.055);
+       let grey=dot(c,vec3(.3,.55,.15));
+       c*=mix(vec3(1.),s.tone,1.5);
+       c=mix(c,vec3(grey)*1.3+c*.6+.03,.34*smoothstep(1.12,1.36,s.tone.g)*options.x);
+       // The sun takes the colour from the top down, unevenly.
+       let sun=options.x*clamp(.55*smoothstep(.35,.75,prop_fbm(broad_q*1.9))+.45*smoothstep(-.1,.9,n.y),0.,1.);
+       c=mix(c,c*.72+vec3(grey)*.42+.018,.6*sun);
+       slope=s.slope*2.+grain.slope*.16;rough=clamp(s.rough+(abs(i.uv.y)-.5)*.6+.14*sun,.18,.98);
+       let kept=1.-.5*smoothstep(.18,.55,c.g);
+       c=mix(c,prop_worn(c,p,n,fine,true),.7*kept*options.x);
     }else if(material==6){glow=c*i.uv.y*dark;rough=.4;
     }else if(material==7){
        // Timber. The number gives the way of the grain: .8 along x, .5 upright, .2 along z.
@@ -179,23 +247,28 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
        let wave=across+.012*wear_noise(vec2(along*2.1,across*9.+board*40.));
        let rings=wear_noise(vec2(wave*46.,along*.7+board*30.));let fibre=wear_noise(vec2(across*230.,along*5.));
        let knot=smoothstep(.86,.97,wear_noise(vec2(across*13.+board*17.,along*3.1)));
-       c*=(.74+.30*board)*(.80+.34*rings+.20*(fibre-.5)*fine);
+       // The scan runs along the board, each board from another place in it.
+       let axis=select(select(vec3(0.,0.,1.),vec3(0.,1.,0.),i.uv.y>.35),vec3(1.,0.,0.),i.uv.y>.65);
+       let side=select(select(vec3(1.,1.7,0.),vec3(1.,0.,1.7),i.uv.y>.35),vec3(0.,1.7,1.),i.uv.y>.65);
+       let lay=vec2(1./.9,1./.42);let s=scan_side(4,vec2(along,across)*lay+board*vec2(3.7,5.3),vec2(dot(axis,lx),dot(side,lx))*lay,vec2(dot(axis,ly),dot(side,ly))*lay);
+       slope=2.6*((1.-2.*s.b.x)*axis-(1.-2.*s.b.y)*side)+axis*0.;
+       c*=(.74+.34*board)*(.90+.16*rings+.06*(fibre-.5)*fine)*pow(s.a.rgb*2.,vec3(1.6));
        c=mix(c,c*vec3(.42,.33,.26),knot*fine);
        // Rained on for a season or two: silver, with grey-green in the damp.
        let old=options.x*(.25+.45*wear_noise(vec2(along*.8,across*3.)+board*9.));
-       c=mix(c,vec3(dot(c,vec3(.33,.45,.22)))*vec3(1.02,1.,.95),old);rough=.85;
+       c=mix(c,vec3(dot(c,vec3(.33,.45,.22)))*vec3(1.02,1.,.95),old);rough=s.a.a+.05*old;
     }else if(material==13){
        // Upholstery: a plain weave with slubs, rubbed pale where people sat, and a tide mark
        // where it has soaked up rain from the pavement.
        let a=abs(n);let q=select(select(p.xy,p.zy,a.x>a.z),p.xz,a.y>.6);
-       let thread=.5+.5*sin(q.x*2300.)*sin(q.y*2300.);let weave=1.-smoothstep(.0006,.0025,length(abs(lx)+abs(ly)));
+       let s=scan(9,p,lx,ly,.20);slope=s.slope*.55;
        let slub=prop_fbm(vec2(q.x*160.,q.y*24.))+prop_fbm(vec2(q.x*24.,q.y*160.))-1.;
-       c*=1.+.34*(thread-.5)*weave+.30*slub*fine;
+       c*=s.tone*(1.+.18*slub*fine);
        c=mix(c,vec3(dot(c,vec3(.33)))*1.35,.35*smoothstep(.45,.8,prop_fbm(q*3.1+i.world.xz*.1))*smoothstep(.2,.9,n.y));
        let tide=p.y-.16-.13*prop_fbm(vec2((p.x+p.z)*3.7,1.3));
        c*=mix(vec3(.50,.46,.42),vec3(1.),smoothstep(-.03,.012,tide));
        c=mix(c,c*vec3(.70,.64,.55),(1.-smoothstep(.0,.035,abs(tide-.008)))*.7);
-       c*=.86+.28*prop_fbm(q*6.+4.);rough=.93;
+       c*=.86+.28*prop_fbm(q*6.+4.);rough=s.rough;
     }else if(material==8){
        let q=vec2(p.x+p.z*1.7,p.y);c*=.80+.30*wear_noise(q*9.)+.18*(wear_noise(q*45.)-.5)*fine;
     }else if(material==9){
@@ -206,7 +279,12 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
        let edge=min(1.25-abs(p.x),min(p.y,2.-p.y));let hem=edge<.042;
        let along=select(p.x,p.y,1.25-abs(p.x)<min(p.y,2.-p.y));
        let eyelet=length(vec2((fract(along*4.)-.5)*.25,edge-.021));
-       if(!hem&&fine>.6&&max(weave.x,weave.y)<.27){discard;}
+       // Once a hole is smaller than a pixel, leave out the same share of pixels in a steady
+       // pattern: it reads as a veil, where the true mesh would beat against the screen.
+       let cell=vec2<u32>(i.clip.xy)&vec2(3u);let order=array<f32,16>(0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
+       let turn=(order[cell.y*4u+cell.x]+.5)/16.;let blur=smoothstep(.0028,.0062,length(abs(lx)+abs(ly)));
+       let open=select(max(weave.x,weave.y)<.27,turn<.30,fract(turn*7.+.03)<blur);
+       if(!hem&&open){discard;}
        let tubes=min(min(abs(p.y-.5),abs(p.y-1.)),min(abs(p.y-1.95),abs(abs(p.x)-1.25)));
        c*=nets[u32(i.edition.x)%4u]*(.72+.28*smoothstep(.015,.06,tubes))*(.86+.28*wear_noise(vec2(p.x*1.7,p.y*1.1)+i.world.xz*.31));
        c=mix(c,vec3(.25,.23,.19),.35*wear_noise(i.world.xy*.9+i.world.z));
@@ -214,11 +292,13 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
     }else if(material==10){
        // Retroreflective board: alternate red and white fields.
        let red=step(.5,fract((p.x+p.z)*2.+.25));
-       c*=mix(vec3(.78),vec3(.62,.025,.02),red);c=mix(c,worn(c,p,n,fine,true),.8*options.x);
-    }else if(material==11){
-       // Household bins: mixed waste, paper, plastics or kitchen waste.
-       let bins=array<vec3<f32>,6>(vec3(.022,.024,.026),vec3(.03,.032,.034),vec3(.022,.024,.026),vec3(.018,.075,.27),vec3(.70,.42,.02),vec3(.11,.055,.028));
-       c*=bins[u32(i.edition.x)%6u]*mix(vec3(1.),furniture_detail(scuffs,p/.9,lx/.9,ly/.9),.9);
+       c*=mix(vec3(.78),vec3(.62,.025,.02),red);
+       // The foil is a honeycomb of sealed cells, scuffed and lifting where barriers are stacked.
+       let h=vec2(p.x+p.z,p.y)*230.;let r0=vec2(1.,1.7320508);let h1=(fract(h/r0)-.5)*r0;let h2=(fract(h/r0+.5)-.5)*r0;
+       let hx=abs(select(h1,h2,dot(h1,h1)>dot(h2,h2)));let wall=smoothstep(.40,.48,max(hx.x,dot(hx,vec2(.5,.8660254))));
+       let near_foil=1.-smoothstep(.0008,.0026,length(abs(lx)+abs(ly)));
+       let s=scan(2,p,lx,ly,.5);c*=mix(vec3(1.),s.tone,1.3)*(1.-.22*wall*near_foil);slope=s.slope*2.;
+       c=mix(c,vec3(.34,.33,.31),.6*smoothstep(1.12,1.3,s.tone.g)*options.x);rough=clamp(s.rough-.16,.2,.8);
        c=mix(c,worn(c,p,n,fine,true),.8*options.x);
     }
  }
@@ -227,6 +307,8 @@ fn prop_worn(c:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f3
     let film=options.x*(.05+.13*wear_noise(vec2(i.local.x*9.+i.local.z*7.,i.local.y*.8))*wear_noise(i.local.xy*1.7+i.world.xz*.1)+.20*smoothstep(.80,1.02,fract(i.uv.y)));
     c=mix(c,vec3(.33,.31,.27),film);glow*=1.-.6*film;
  }
+ // Relief that is smaller than a pixel turns into roughness.
+ if(dot(slope,slope)>0.){let flat_n=n;n=scan_normal(n,slope,lx,ly,wx,wy);if(dot(n,v)<=.02){n=normalize(mix(n,flat_n,.7));}}
  rough=min(max(rough,.045)+gr,1.);
  let nv=clamp(dot(n,v),0.,1.);let fab=textureSampleLevel(dfg,dfg_sampler,vec2(rough,nv),0.).rg;
  let cloud=base_cloud_lit(textureSampleLevel(clouds,cloud_sampler,base_cloud_uv(i.world.xz,light.cloud.xy,light.cloud.w),0.).r,light.cloud.z);

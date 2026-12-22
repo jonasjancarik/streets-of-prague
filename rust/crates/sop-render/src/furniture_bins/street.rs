@@ -12,11 +12,11 @@ pub(super) struct Bank {
 }
 impl Bank {
     pub(super) fn bind(&self,renderer:&Renderer,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,tex:&wgpu::Texture)->wgpu::BindGroup {
-        self.bind_sheets(renderer,layout,sampler,tex,&self.detail[0])
+        self.bind_sheets(renderer,layout,sampler,[tex,&self.detail[0],&self.detail[1],&self.detail[2]])
     }
-    pub(super) fn bind_sheets(&self,renderer:&Renderer,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,tex:&wgpu::Texture,second:&wgpu::Texture)->wgpu::BindGroup {
+    pub(super) fn bind_sheets(&self,renderer:&Renderer,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,sheets:[&wgpu::Texture;4])->wgpu::BindGroup {
         let repeat=renderer.device.create_sampler(&crate::formed_sedan::textures::sampler(false));
-        let views=[tex,second,&self.detail[1],&self.detail[2]].map(|t|t.create_view(&Default::default()));
+        let views=sheets.map(|t|t.create_view(&Default::default()));
         let [atlas,normal,steel,plastic]=[(0,0),(2,1),(3,2),(4,3)].map(|(binding,index)|wgpu::BindGroupEntry{
             binding,resource:wgpu::BindingResource::TextureView(&views[index]),
         });

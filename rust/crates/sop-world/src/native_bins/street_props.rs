@@ -10,7 +10,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use std::f64::consts::TAU;
 mod models;
-pub use models::{BYTES, MESHES, Mesh, Model};
+pub use models::{BYTES, MESHES, Mesh, Model, VERTICES};
 
 /// One drawn piece. `design` picks its prints. The matrix is affine and may be scaled.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -1,13 +1,21 @@
 """A small mesh kit for the native street props. Metres, y up, +z is the front.
 
-Every vertex is position, normal, linear colour and uv (44 bytes). A uv.x of 0 or more
-is print: 2 * slot + u, with v from the top. Below 0 it is -material, and uv.y is that
-material's own number (see props.wgsl).
+Every vertex is position, normal, linear colour and uv; build.py packs it in 20 bytes. A
+uv.x of 0 or more is print: 2 * slot + u, with v from the top. Below 0 it is -material, and
+uv.y is that material's own number (see props.wgsl).
+
+`detail` is 1 for the full model. For the middle one it is less, and round things get fewer
+sides, edges lose their bevels and lettering goes.
 """
 import math, random
 import numpy as np
 
-PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT, RUSTY, CLOTH = range(1, 14)
+PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT, RUSTY, CLOTH, SAND, GRANITE, CERAMIC, CARD, BOARD, RUBBER = range(1, 20)
+detail = 1.0
+
+
+def sides_of(n, least=6):
+    return n if detail == 1 or n <= least else max(least, 2 * round(n * detail / 2))
 
 
 def srgb(h):
@@ -25,6 +33,7 @@ def rot(axis, a):
 def ring(centre, right, up, w, h, n=16, square=3.0):
     """A closed loop round `centre`: an ellipse at square 2, a rounded box above it."""
     centre, right, up = (np.asarray(v, float) for v in (centre, right, up))
+    n = sides_of(n, 8 if square > 3 else 6)
     out = []
     for k in range(n):
         c, s = math.cos(math.tau * (k + 0.5) / n), math.sin(math.tau * (k + 0.5) / n)
@@ -39,6 +48,7 @@ def ring(centre, right, up, w, h, n=16, square=3.0):
 
 def smooth(points, steps=4):
     """The points joined by a flowing curve that passes through each."""
+    steps = max(1, round(steps * detail))
     P = [np.asarray(p, float) for p in points]
     P = [2 * P[0] - P[1]] + P + [2 * P[-1] - P[-2]]
     out = []
@@ -63,7 +73,7 @@ class Mesh:
         r, o = self.at
         for i in range(3):
             q, m = r @ np.asarray(p[i], float) + o, r @ np.asarray(n[i], float)
-            self.v.append([*q, *(m / max(1e-9, np.linalg.norm(m))), *colour, *uv[i]])
+            self.v.append([*q, *(m / max(1e-9, np.linalg.norm(m))), *(colour[i] if isinstance(colour, list) else colour), *uv[i]])
 
     def poly(self, pts, colour, mat=PAINT, param=0.5, normals=None, uv=None):
         pts = [np.asarray(p, float) for p in pts]
@@ -74,11 +84,11 @@ class Mesh:
             return
         normals = normals or [n] * len(pts)
         uv = uv or [(-mat, param)] * len(pts)
-        c = srgb(colour)
+        c = [srgb(k) for k in colour] if isinstance(colour, list) else srgb(colour)
         for i in range(1, len(pts) - 1):
             ids = (0, i, i + 1)
             if np.linalg.norm(np.cross(pts[i] - pts[0], pts[i + 1] - pts[0])) > 1e-10:
-                self.tri([pts[k] for k in ids], [normals[k] for k in ids], c, [uv[k] for k in ids])
+                self.tri([pts[k] for k in ids], [normals[k] for k in ids], [c[k] for k in ids] if isinstance(c, list) else c, [uv[k] for k in ids])
 
     def sheet(self, slot, a, b, c, d, colour=0xFFFFFF, crop=(0, 0, 1, 1)):
         """Print on a quad: bottom left, bottom right, top right, top left."""
@@ -87,7 +97,7 @@ class Mesh:
 
     def box(self, lo, hi, colour, mat=PAINT, param=0.5, bevel=0.0, skip=""):
         lo, hi = np.minimum(lo, hi).astype(float), np.maximum(lo, hi).astype(float)
-        b = min(bevel, *((hi - lo) / 2.01)) if bevel else 0
+        b = min(bevel, *((hi - lo) / 2.01)) if bevel and detail == 1 else 0
         for axis in range(3):
             for side in (0, 1):
                 if ("-", "+")[side] + "xyz"[axis] in skip:
@@ -130,7 +140,7 @@ class Mesh:
 
     def lathe(self, profile, colour, sides=24, mat=PAINT, param=0.5, sharp=0.5, arc=(0, math.tau)):
         """Turn (radius, y) round the y axis, bottom to top. Bends over `sharp` radians stay hard."""
-        n = len(profile)
+        n, sides = len(profile), sides_of(sides)
         cols = colour if isinstance(colour, list) else [colour] * (n - 1)
         seg = [math.atan2(profile[i][0] - profile[i + 1][0], profile[i + 1][1] - profile[i][1]) for i in range(n - 1)]
         for i in range(n - 1):
@@ -144,7 +154,7 @@ class Mesh:
                 self.poly([P(r0, a, y0), P(r0, b, y0), P(r1, b, y1), P(r1, a, y1)], cols[i], mat, param, [N(lo, a), N(lo, b), N(hi, b), N(hi, a)])
 
     def tube(self, path, radius, colour, sides=8, mat=METAL, param=0.4, closed=False, caps=True):
-        path = [np.asarray(p, float) for p in path]
+        path, sides = [np.asarray(p, float) for p in path], sides_of(sides, 4)
         rings, last = [], None
         for i, p in enumerate(path):
             a = path[i - 1] if i or closed else p
@@ -187,7 +197,7 @@ class Mesh:
     def grid(self, rows, colour, mat=PAINT, param=0.5, wrap=False, sharp=0.7, back=False):
         """A smooth surface through rows of points; bends over `sharp` radians stay hard.
         It faces cross(along a row, from row to row). colour may be f(row, column) of a cell,
-        param of a point."""
+        or a list of rows of a colour for every point; param may be f(row, column) of a point."""
         P = np.asarray(rows, float)
         a, b = P.shape[0] - 1, P.shape[1] - (0 if wrap else 1)
         at = lambda i, j: P[i, j % P.shape[1]]
@@ -209,13 +219,13 @@ class Mesh:
 
         for i in range(a):
             for j in range(b):
-                c = colour(i, j) if callable(colour) else colour
                 ids = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)]
+                c = colour(i, j) if callable(colour) else [colour[x][y % P.shape[1]] for x, y in ids] if isinstance(colour, list) else colour
                 uv = [(-mat, param(x, y) if callable(param) else param) for x, y in ids]
                 pts, ns = [at(x, y) for x, y in ids], [normal(i, j, x, y) for x, y in ids]
                 self.poly(pts, c, normals=ns, uv=uv)
                 if back:
-                    self.poly(pts[::-1], c, normals=[-n for n in ns[::-1]], uv=uv[::-1])
+                    self.poly(pts[::-1], c[::-1] if isinstance(c, list) else c, normals=[-n for n in ns[::-1]], uv=uv[::-1])
 
     def loft(self, rings, colour, mat=PAINT, param=0.5, sharp=0.7, caps=True):
         """Skin over closed loops of equal length, each seen anticlockwise from the next."""
@@ -256,6 +266,8 @@ class Mesh:
 
     def text(self, words, size, origin, colour=0x15161A, font="bahnschrift.ttf", align="CENTER", mat=PAPER, param=0.7):
         """Flat lettering that faces +z, for the few words that have no place on a sheet."""
+        if detail < 1:
+            return
         import bpy
         c = bpy.data.curves.new("t", "FONT")
         c.body, c.size, c.align_x, c.resolution_u, c.fill_mode = words, size, align, 1, "FRONT"

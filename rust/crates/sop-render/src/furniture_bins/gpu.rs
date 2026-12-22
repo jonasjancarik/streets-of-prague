@@ -232,6 +232,8 @@ impl Renderer {
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
             const OVERVIEW: [wgpu::VertexAttribute; 3] =
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
+            const PROP: [wgpu::VertexAttribute; 4] =
+                wgpu::vertex_attr_array![0=>Snorm16x4,1=>Snorm8x4,2=>Unorm8x4,3=>Snorm16x2];
             crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("retained source bin LOD"),
                     layout: Some(&layout),
@@ -240,9 +242,9 @@ impl Renderer {
                         entry_point: Some(["vs_street", "vs_overview", "vs_prop"][i]),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: if i == 1 { 36 } else { 44 },
+                            array_stride: [44, 36, props::STRIDE][i],
                             step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: if i == 1 { &OVERVIEW } else { &STREET },
+                            attributes: [&STREET[..], &OVERVIEW, &PROP][i],
                         })],
                     },
                     fragment: Some(wgpu::FragmentState {

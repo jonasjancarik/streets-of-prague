@@ -11,8 +11,9 @@ use wgpu::util::DeviceExt;
 
 /// Vertices, then the indices that the ranges in `MESHES` count.
 const SOURCE: &[u8; BYTES] = include_bytes!("../../../../assets/street-props.bin");
-/// Two 2048 px sheets, with their mips.
-pub(super) const TEXTURES: u64 = 2 * 22_369_620;
+pub(super) const STRIDE: u64 = 20;
+/// Two sheets of print and two of scanned surfaces, with their mips.
+pub(super) const TEXTURES: u64 = 2 * 22_369_620 + 2 * 16_777_212;
 pub(super) const BUFFER: u64 = BYTES as u64;
 /// Surveyed kinds that these models replace.
 pub(super) fn replaces(kind: Kind) -> bool {
@@ -21,7 +22,7 @@ pub(super) fn replaces(kind: Kind) -> bool {
 }
 pub(super) struct Bank {
     mesh: wgpu::Buffer,
-    sheets: [wgpu::Texture; 2],
+    sheets: [wgpu::Texture; 4],
     bind: wgpu::BindGroup,
 }
 impl Bank {
@@ -31,18 +32,20 @@ impl Bank {
         sampler: &wgpu::Sampler,
         street: &street::Bank,
     ) -> Result<Self> {
-        let upload = |src: &[u8]| -> Result<wgpu::Texture> {
+        let upload = |src: &[u8], high: u32, srgb: bool| -> Result<wgpu::Texture> {
             let pixels = image::load_from_memory_with_format(src, image::ImageFormat::WebP)?.into_rgba8();
-            ensure!(pixels.dimensions() == (2048, 2048), "street advertisement sheet");
+            ensure!(pixels.dimensions() == (2048, high), "street prop sheet");
             Ok(renderer
-                .picture(pixels.as_raw(), [2048, 2048], true)?
-                .prepare_mips(wgpu::TextureFormat::Rgba8UnormSrgb))
+                .picture(pixels.as_raw(), [2048, high], srgb)?
+                .prepare_mips(if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm }))
         };
         let sheets = [
-            upload(include_bytes!("../../../../assets/street-ads-a.webp"))?,
-            upload(include_bytes!("../../../../assets/street-ads-b.webp"))?,
+            upload(include_bytes!("../../../../assets/street-ads-a.webp"), 2048, true)?,
+            upload(include_bytes!("../../../../assets/street-ads-b.webp"), 2048, true)?,
+            upload(include_bytes!("../../../../assets/street-materials-a.webp"), 1536, false)?,
+            upload(include_bytes!("../../../../assets/street-materials-b.webp"), 1536, false)?,
         ];
-        let bind = street.bind_sheets(renderer, layout, sampler, &sheets[0], &sheets[1]);
+        let bind = street.bind_sheets(renderer, layout, sampler, [&sheets[0], &sheets[1], &sheets[2], &sheets[3]]);
         let mesh = renderer.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("street props"),
             contents: SOURCE,
@@ -58,7 +61,7 @@ impl Bank {
 #[derive(Default)]
 pub(super) struct Visible {
     first: u32,
-    counts: [[u32; 2]; MESHES.len()],
+    counts: [[u32; 3]; MESHES.len()],
     sorted: Vec<(u8, [f32; 16])>,
     /// What the lit units throw on the pavement, the walls and whoever passes.
     pub(super) lights: Vec<crate::street_lamps::Pool>,
@@ -116,13 +119,13 @@ impl Frame {
                 {
                     continue;
                 }
-                let plain = usize::from(!status.street || away > mesh.near);
+                let level = if !status.street || away > mesh.middle { 2 } else { usize::from(away > mesh.near) };
                 let mut m = p.matrix;
                 // The unused affine row carries the design and the screens' clock.
                 m[3] = f32::from(p.design);
                 m[7] = seconds.rem_euclid(9. * 13.) as f32;
-                self.props.counts[p.model as usize][plain] += 1;
-                self.props.sorted.push((p.model as u8 * 2 + plain as u8, m));
+                self.props.counts[p.model as usize][level] += 1;
+                self.props.sorted.push((p.model as u8 * 3 + level as u8, m));
             }
         }
         self.props.sorted.sort_unstable_by_key(|p| p.0);
@@ -146,7 +149,7 @@ impl ReadyBins {
         }
         p.set_bind_group(1, &self.pose_bind, &[]);
         p.set_bind_group(2, &self.props_bank.bind, &[]);
-        let split = VERTICES as u64 * 44;
+        let split = VERTICES as u64 * STRIDE;
         p.set_vertex_buffer(0, self.props_bank.mesh.slice(..split));
         p.set_index_buffer(self.props_bank.mesh.slice(split..), wgpu::IndexFormat::Uint32);
         let mut base = self.frame.props.first;
@@ -171,24 +174,26 @@ mod tests {
     use super::*;
     #[test]
     fn every_model_is_finite_within_its_bounds_and_names_a_print_or_a_material() {
-        let (corners, order) = SOURCE.split_at(VERTICES * 44);
+        let (corners, order) = SOURCE.split_at(VERTICES * STRIDE as usize);
         let order: Vec<usize> = order.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).collect();
         let mut at = 0;
         for mesh in &MESHES {
-            assert!(mesh.near <= mesh.reach);
-            for [start, count] in mesh.ranges {
+            assert!(mesh.near <= mesh.middle && mesh.middle <= mesh.reach);
+            for (level, [start, count]) in mesh.ranges.into_iter().enumerate() {
                 assert_eq!(start, at);
-                assert!(count > 0 && count % 3 == 0);
+                assert!(count % 3 == 0);
+                // Only the middle level may be missing, and then nothing is drawn with it.
+                assert!(count > 0 || (level == 1 && mesh.middle == mesh.near));
                 at += count;
                 for &i in &order[start as usize..(start + count) as usize] {
-                    let v = &corners[i * 44..(i + 1) * 44];
-                    let f: Vec<f32> = v.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
-                    assert!(f.iter().all(|v| v.is_finite()));
-                    assert!((0..3).all(|k| (mesh.bounds[0][k]..=mesh.bounds[1][k]).contains(&f[k])));
-                    assert!((f[3] * f[3] + f[4] * f[4] + f[5] * f[5] - 1.).abs() < 0.01);
-                    // Below zero, old paint takes the hirer's colour.
-                    let least = if f[9] == -12. { -1.01 } else { 0. };
-                    assert!((-13. ..142.).contains(&f[9]) && (least..=1.01).contains(&f[10]));
+                    let v = &corners[i * STRIDE as usize..][..STRIDE as usize];
+                    let short = |k: usize| f32::from(i16::from_le_bytes([v[k], v[k + 1]])) / 32767.;
+                    assert!((0..3).all(|k| (mesh.bounds[0][k]..=mesh.bounds[1][k]).contains(&(short(2 * k) * short(6) * 32.))));
+                    let up = |k: usize| f32::from(v[8 + k] as i8) / 127.;
+                    assert!((up(0) * up(0) + up(1) * up(1) + up(2) * up(2) - 1.).abs() < 0.03);
+                    // A print's slot, or a material. Below zero, old paint takes the hirer's colour.
+                    assert!(v[15] <= 70 || (129..=128 + 19).contains(&v[15]));
+                    assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || v[15] == 128 + 12));
                 }
             }
         }
