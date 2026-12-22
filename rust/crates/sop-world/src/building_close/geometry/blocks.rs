@@ -96,6 +96,8 @@ pub fn keep(set: Set, kind: i32, flight: bool, p: [P; 3], list: usize) -> Option
             q
         })),
         STONE if p.iter().all(|q| q.z >= 0. && q.y < 0.6) => None,
+        // The frieze takes the place of the ledge over the older door.
+        STUCCO if set == Set::Krizikova44 && p.iter().all(|q| q.z > 0. && q.y > tables().f_ground[0] - 0.56) => None,
         _ => Some(p),
     }
 }
