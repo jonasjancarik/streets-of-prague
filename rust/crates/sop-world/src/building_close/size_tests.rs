@@ -23,6 +23,22 @@ fn ready<F: std::future::Future>(f: F) -> F::Output {
         std::task::Poll::Pending => panic!("files are read at once"),
     }
 }
+/// Vertices by floor and by surface, and the panes of the ground floor by surface and code.
+fn parts(face: &crate::building_stone::CompleteFacade, style: usize) -> String {
+    let [ground, storey] = [tables().f_ground[style] as f32, tables().f_storey[style] as f32];
+    let mut floors = [0; 9];
+    let mut kinds = BTreeMap::<i32, usize>::new();
+    let mut panes = BTreeMap::<(i32, i32), usize>::new();
+    for (f, d) in face.facades().iter().zip(face.details()) {
+        let kind = d[2] as i32;
+        floors[if f[1] < ground { 0 } else { (((f[1] - ground) / storey) as usize + 1).min(8) }] += 1;
+        *kinds.entry(kind).or_default() += 1;
+        if f[1] < ground && f[1] > 0.5 && matches!(kind, 1 | 5 | 7 | 13 | 15 | 16) {
+            *panes.entry((kind, d[3].floor() as i32)).or_default() += 1;
+        }
+    }
+    format!("{} vertices, floors {floors:?}, kinds {kinds:?}, panes {panes:?}", face.positions().len())
+}
 /// `SOP_FRONTS=lat,lon,metres` measures another place.
 #[test]
 #[ignore = "needs the map of Prague"]
@@ -56,28 +72,11 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
             let style = f[3].floor() as usize;
             let head = format!("{tx}_{ty}/{} style {style} look {} width {:.0} set {}", wall.id, ((f[3].fract() * 32768.) as usize) % 16, f[2] % 1024., geometry::authored(f64::from(f[3])));
             match ready(prepare_complete(source.clone(), key.clone(), &tile.world, &files, &|| false)) {
-                Ok(c) => {
-                    let face = c.primary.facade.complete();
-                    let ground = tables().f_ground[style] as f32;
-                    let storey = tables().f_storey[style] as f32;
-                    let mut floors = [0; 9];
-                    let mut kinds = BTreeMap::<i32, usize>::new();
-                    for (f, d) in face.facades().iter().zip(face.details()) {
-                        floors[if f[1] < ground { 0 } else { (((f[1] - ground) / storey) as usize + 1).min(8) }] += 1;
-                        *kinds.entry(d[2] as i32).or_default() += 1;
-                    }
-                    let mut glass = std::collections::BTreeSet::new();
-                    for (f, d) in face.facades().iter().zip(face.details()) {
-                        if f[1] < ground && f[1] > 0.5 && matches!(d[2] as i32, 1 | 5 | 7 | 13 | 15 | 16) {
-                            glass.insert((d[2] as i32, (d[3] * 10.) as i32));
-                        }
-                    }
-                    rows.push((c.peak_bytes, format!("{:.1} MB {:?} {head}: {} vertices, floors {floors:?}, kinds {kinds:?} ground glass {glass:?}", c.peak_bytes as f64 / 1048576., c.primary.cut, face.positions().len())));
-                }
+                Ok(c) => rows.push((c.peak_bytes, format!("{:.1} MB {:?} {head}: {}", c.peak_bytes as f64 / 1048576., c.primary.cut, parts(c.primary.facade.complete(), style)))),
                 Err(e) if e.downcast_ref::<SourceNone>().is_some() => {}
                 // The street artwork is generated on each machine and may not be here.
                 Err(e) if format!("{e:#}").contains("no file") => match prepare(source.clone(), key) {
-                    Ok(p) => rows.push((p.peak_bytes, format!("{:.1} MB {:?} {head}, without its signs ({e:#}): {} vertices", p.peak_bytes as f64 / 1048576., p.cut, p.facade.complete().positions().len()))),
+                    Ok(p) => rows.push((p.peak_bytes, format!("{:.1} MB {:?} {head}, without its signs: {}", p.peak_bytes as f64 / 1048576., p.cut, parts(p.facade.complete(), style)))),
                     Err(e) => rows.push((usize::MAX, format!("FAILED {head}: {e:#}"))),
                 },
                 Err(e) => rows.push((usize::MAX, format!("FAILED {head}: {e:#}"))),

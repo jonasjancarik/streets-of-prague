@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use crate::building_stone::{
-    self, FacadeInput, FacadeVertex, Limits, PreparedFacade, SourceIdentity,
+    self, FacadeVertex, Limits, PreparedFacade, SourceIdentity,
 };
 use glam::DVec3;
 mod kit;
