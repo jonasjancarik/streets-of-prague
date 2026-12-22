@@ -1233,7 +1233,7 @@ fn gpu_page_hold_keeps_initial_and_admitted_cpu_scene_until_actual_resume() {
 }
 #[test]
 fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
-    let (mut probe, _, _, _) = setup();
+    let (mut probe, cache, _, _) = setup();
     // One far approach attempt, one on joining the physical population.
     assert_eq!(probe.approach_slot(1, 456_f64.powi(2), 250., 456_f64.powi(2)), None);
     assert_eq!(probe.approach_slot(1, 455_f64.powi(2), 250., 455_f64.powi(2)), Some((0, false)));
@@ -1247,6 +1247,12 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     probe.warm_near |= 1;
     assert_eq!(probe.approach_slot(1, 0., 250., 0.), None);
     assert_eq!(probe.approach_slot(2, 0., 250., 0.), Some((1, true)));
+    let old = Ticket { tile: HOME, generation: 1 };
+    let next = Ticket { tile: HOME, generation: 2 };
+    probe.refresh_recipe(&cache, old, next, None);
+    assert_eq!(probe.warm_near, 0);
+    assert_eq!(probe.approach_slot(2, 0., 250., 0.), Some((0, true)));
+    drop(cache);
     drop(probe);
     let (mut state, mut cache, game, world) = setup();
     let r1 = state.map_scope.as_ref().unwrap().clone();

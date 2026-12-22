@@ -1017,9 +1017,7 @@ impl Streaming {
                 }
             } else { cache.publish(candidate.tile); }
             #[cfg(feature = "rapier-physics")]
-            if let Some(checked) = candidate.checked {
-                physics.refresh_recipe(&self.cache, old, next, checked);
-            }
+            physics.refresh_recipe(&self.cache, old, next, candidate.checked);
             for ticket in &mut self.constructor_tickets {
                 if *ticket == Some(old) { *ticket = Some(next); }
             }

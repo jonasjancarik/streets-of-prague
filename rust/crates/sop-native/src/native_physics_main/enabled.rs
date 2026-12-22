@@ -1825,11 +1825,14 @@ impl State {
             self.clock.discard();
         }
     }
-    pub fn retire(&mut self, ticket: Ticket) -> Result<()> {
+    fn clear_approach(&mut self, ticket: Ticket) {
         if let Some(i) = self.warm_attempts.iter().position(|g| *g == ticket.generation) {
             self.warm_attempts[i] = 0;
             self.warm_near &= !(1 << i);
         }
+    }
+    pub fn retire(&mut self, ticket: Ticket) -> Result<()> {
+        self.clear_approach(ticket);
         for entry in &mut self.reusable {
             if entry.as_ref().is_some_and(|c| c.ticket == ticket) {
                 *entry = None;

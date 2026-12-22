@@ -213,9 +213,13 @@ impl State {
         cache: &Cache<PreparedTile>,
         old: Ticket,
         next: Ticket,
-        checked: crate::native_physics::UnchangedCook,
+        checked: Option<crate::native_physics::UnchangedCook>,
     ) {
-        if old.tile == next.tile && old != next
+        // A replacement bypasses ordinary retirement. Release the old
+        // attempt bit even when the new page has different collision data.
+        if old.tile != next.tile || old == next { return; }
+        self.clear_approach(old);
+        if let Some(checked) = checked
             && let Some(src) = cache.resident(next.tile)
                 .filter(|r| r.ticket == next)
                 .and_then(|r| r.payload.as_ref()?.physics.as_ref().ok()?.as_ref())
