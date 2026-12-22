@@ -127,6 +127,8 @@ struct History {
     class: FourWheelClass,
     near: bool,
     motion: Option<HatchMotion>,
+    /// Extras and dirt (`kit.rs`), settled where the car was first seen.
+    kit: Option<u32>,
 }
 /// Only the published logical rows survive a device replacement. Pending
 /// poses, staging, model handles and frame sequence belong to the old device.
@@ -150,6 +152,11 @@ struct Tagged {
     dents:dents::Dents,
     occupied: bool,
     forward_speed: f64,
+}
+impl Tagged {
+    fn old(&self) -> bool {
+        self.pose.shift[3] as u32 >> super::kit::OLD & 1 == 1
+    }
 }
 struct Frame {
     sequence: u64,
@@ -355,7 +362,12 @@ impl Frame {
                 class: i.class,
                 near: false,
                 motion: None,
+                kit: None,
             });
+            let own = *h.kit.get_or_insert_with(|| {
+                super::kit::choose(i.class, crate::hatch::registration_number(i.position), i.paint)
+            });
+            let kit = if i.occupied || i.forward_speed.abs() > 0.25 { super::kit::driven(own) } else { own };
             let driven = player.filter(|p| p.id() == i.id);
             let reach = f64::from(if driven.is_some() {
                 view.reach.max(24.)
@@ -374,7 +386,11 @@ impl Frame {
                     self.tagged.push(Tagged {
                         id: i.id,
                         class,
-                        pose: p.pose.context("controlled close pose missing")?,
+                        pose: {
+                            let mut pose = p.pose.context("controlled close pose missing")?;
+                            pose.shift[3] = kit as f32;
+                            pose
+                        },
                         external:p.external,
                         dents:p.input.dents,
                         occupied: i.occupied,
@@ -422,7 +438,10 @@ impl Frame {
                             } else {
                                 [0., 0., 0., 1.]
                             },
-                            shift: if physical { wheels.shift } else { [0.; 4] },
+                            shift: {
+                                let [x, y, z, _] = if physical { wheels.shift } else { [0.; 4] };
+                                [x, y, z, kit as f32]
+                            },
                         },
                         external,
                         dents: i.wheel_picture.as_ref().map_or_default(|p|p.dents),
@@ -441,10 +460,11 @@ impl Frame {
                         self.impacts.push((self.far.len() as u16,ordinal as u16));
                     }
                 }
+                let [r, g, b] = super::kit::far_paint(i.paint, kit);
                 self.far.push(super::Instance {
                     class: i.class,
                     model: i.model,
-                    paint: [i.paint[0],i.paint[1],i.paint[2],(2048+i.lamps+u32::from(i.paint[3]==2. && i.lamps&128==0)*128) as f32],
+                    paint: [r,g,b,(2048+i.lamps+u32::from(i.paint[3]==2. && i.lamps&128==0)*128) as f32],
                 });
                 status.far += 1;
             }
@@ -468,7 +488,8 @@ impl Frame {
         }
         // All insertions above preserve the sorted history invariant.
         debug_assert!(self.next_history.windows(2).all(|p| p[0].id.slot() < p[1].id.slot()));
-        self.tagged.sort_unstable_by_key(|i| i.class);
+        // Within a class the older bodies come last, so that each body is one run of rows.
+        self.tagged.sort_unstable_by_key(|i| (i.class, i.old()));
         self.packed.clear();
         self.external.clear();
         self.dents.clear();
@@ -580,7 +601,7 @@ fn actual_wheels(motion:&mut HatchMotion,external:Option<sop_core::driving::Exte
         Ok((wheels,actual))
     }else{Ok((motion.update(position,heading,steering,travel)?,Default::default()))}
 }
-fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
+pub(super) fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
     ensure!(
         s.matches(old).count() == 1,
         "near car shader contract moved: {old}"
@@ -589,7 +610,9 @@ fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
     Ok(())
 }
 pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
-    street_finish(chassis_shader(profile)?)
+    let mut s = street_finish(chassis_shader(profile)?)?;
+    super::kit::shader(&mut s, profile.is_some())?;
+    Ok(s)
 }
 /// Apply the same material pass to the dedicated player hatch and traffic.
 pub(crate) fn street_finish(mut s: String) -> Result<String> {
@@ -620,7 +643,18 @@ pub(crate) fn street_finish(mut s: String) -> Result<String> {
     replace(&mut s, glazing, &format!("{glazing}let glass=street_glazing(in);"))?;
     replace(&mut s, "in,front,vec3(1.),1.", "in,front,glass.rgb,1.")?;
     replace(&mut s, "select(.7,1.,in.lit< -1.5)", "glass.a")?;
-    s.push_str(include_str!("near/finish.wgsl"));
+    let finish = include_str!("near/finish.wgsl");
+    if !s.contains("wear_local=position;") {
+        s.push_str(finish);
+        return Ok(s);
+    }
+    // Lit profiles know the unmoved local position, so each substance can have its
+    // own grain, wear and roughness. `along` turns local relief into the world.
+    crate::car_environment::output_field(&mut s, "@location(9) @interpolate(flat) along:vec2<f32>")?;
+    replace(&mut s, "out.wear_original=color;", "out.wear_original=color;out.along=normalize(car.model[0].xz);")?;
+    replace(&mut s, "+coat*car_coat(", "+street_sheen(n,v,cloud)+coat*car_coat(")?;
+    s.push_str(&finish.replace("fn street_opaque(", "fn street_shape("));
+    s.push_str(include_str!("near/materials.wgsl"));
     Ok(s)
 }
 /// The formed coupe has a separate fragment shader and its own material codes.
@@ -741,6 +775,20 @@ struct Body {
     indices: wgpu::Buffer,
     opaque: Range<u32>,
     glazing: Range<u32>,
+    /// The end of `opaque`: all that a car with its own formed body takes from here.
+    kit: Range<u32>,
+    /// Metal and glass of the older body some cars of the class wear.
+    old: Option<[Range<u32>; 2]>,
+}
+impl Body {
+    fn range(&self, glazing: bool, replaced: bool) -> Range<u32> {
+        match (glazing, replaced) {
+            (false, false) => self.opaque.clone(),
+            (false, true) => self.kit.clone(),
+            (true, false) => self.glazing.clone(),
+            (true, true) => 0..0,
+        }
+    }
 }
 struct Scene {
     token: Arc<()>,
@@ -876,6 +924,20 @@ impl ReadyNearCityCars {
         );
         Ok(())
     }
+    /// Each body with its indices and the rows that wear it.
+    fn runs(&self, source: bool, glazing: bool) -> impl Iterator<Item = (&Body, Range<u32>, Range<u32>)> {
+        self.bodies.iter().zip(&self.frame.ranges).enumerate().flat_map(move |(class, (b, rows))| {
+            let main = b.range(glazing, self.frame.replaces_body(class, source));
+            let old = b.old.as_ref().map_or(0..0, |o| o[usize::from(glazing)].clone());
+            // Rows follow `tagged`, which is sorted by class and then by age.
+            let turn = if old.is_empty() {
+                rows.end
+            } else {
+                (self.frame.tagged.partition_point(|t| (t.class, t.old()) < (class, true)) as u32).clamp(rows.start, rows.end)
+            };
+            [(b, main, rows.start..turn), (b, old, turn..rows.end)]
+        }).filter(|(_, range, rows)| !range.is_empty() && !rows.is_empty())
+    }
     pub(crate) fn draw<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
@@ -894,18 +956,8 @@ impl ReadyNearCityCars {
         p.set_pipeline(pipeline);
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, &self.material, &[]);
-        for (class, (b, instances)) in self.bodies.iter().zip(&self.frame.ranges).enumerate() {
-            if self.frame.replaces_body(class, source) {
-                continue;
-            }
-            if instances.is_empty() {
-                continue;
-            }
-            let range = if glazing {
-                b.glazing.clone()
-            } else {
-                b.opaque.clone()
-            };
+        for (b, range, instances) in self.runs(source, glazing) {
+            let instances = &instances;
             p.set_vertex_buffer(0, b.vertices.slice(..));
             p.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
             // Hide only the actual occupied ordinary body glazing in Eye; retain the
@@ -939,18 +991,8 @@ impl ReadyNearCityCars {
         p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(pipeline));
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, &self.material, &[]);
-        for (class, (b, instances)) in self.bodies.iter().zip(&self.frame.ranges).enumerate() {
-            if self.frame.replaces_body(class, source) {
-                continue;
-            }
-            if instances.is_empty() {
-                continue;
-            }
-            let range = if glazing {
-                b.glazing.clone()
-            } else {
-                b.opaque.clone()
-            };
+        for (b, range, instances) in self.runs(source, glazing) {
+            let instances = &instances;
             p.set_vertex_buffer(0, b.vertices.slice(..));
             p.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
             // Hide only the actual occupied ordinary body glazing in Eye; retain the
@@ -1086,8 +1128,8 @@ impl Renderer {
         if let Some(far) = &mut self.city_cars {
             far.frame.scratch.clear();
             far.frame.packed.clear();
-            far.frame.ranges = std::array::from_fn(|_| 0..0);
-            far.frame.shadow_ranges = std::array::from_fn(|_| 0..0);
+            far.frame.ranges = std::array::from_fn(|_| std::array::from_fn(|_| 0..0));
+            far.frame.shadow_ranges = std::array::from_fn(|_| std::array::from_fn(|_| 0..0));
             far.frame.camera = None;
             far.frame.status = super::Status::default();
         }
@@ -1253,6 +1295,8 @@ impl Renderer {
                     .unwrap()
                     .indices
                     .clone(),
+                kit: b.kit.clone(),
+                old: b.old.clone(),
             })
             .collect();
         let (legacy, source, body_workers) = fleet(
@@ -1727,7 +1771,7 @@ mod tests {
         assert_eq!(status.candidates,count-2);
         assert_eq!(status.culled,count-2);
         assert_eq!(far.packed.len(),count-2);
-        assert_eq!(far.shadow_ranges.iter().map(|r|r.len()).sum::<usize>(),count-2);
+        assert_eq!(far.shadow_ranges.iter().flatten().map(|r|r.len()).sum::<usize>(),count-2);
 
         for row in &mut input {
             row.position=[1.,0.];
@@ -1814,7 +1858,16 @@ mod tests {
         let street=NearView{street:true,reach:30.,cockpit:None};
         commit(&mut f,&rows,street);
         assert_eq!(f.impacts,[(0,2)]);
-        assert_eq!(f.dents[1],picture.dents);
+        // The older bodies of a class come last, so find the bent car by its identity.
+        let row=|f:&Frame,id|f.tagged.iter().position(|t|t.id==id).unwrap();
+        let bent=row(&f,leases[1].id());
+        assert_ne!(bent,1,"this case must really reorder the rows");
+        assert_eq!(f.packed[bent].model,rows[1].model);
+        assert_eq!(f.dents[bent],picture.dents);
+        assert_eq!(f.dents[row(&f,leases[0].id())],dents::Dents::default());
+        // The burnt-out car always wears the far body, so `impacts` carries its dents.
+        assert_eq!((f.tagged.len(),f.far.len()),(2,1));
+        assert_eq!(f.far[0].model,rows[2].model);
         commit(&mut f,&rows,NearView{street:false,..street});
         assert_eq!(f.impacts,[(1,1),(2,2)]);
         assert_eq!(f.far.iter().map(|i|i.paint[3]).collect::<Vec<_>>(),[2112.,2865.,2240.]);
@@ -1823,7 +1876,7 @@ mod tests {
         assert_eq!(f.impacts,[(0,0),(2,2)]);
         commit(&mut f,&rows,street);
         assert_eq!(f.impacts,[(0,2)]);
-        assert_eq!(f.dents[0],picture.dents);
+        assert_eq!(f.dents[row(&f,leases[1].id())],picture.dents);
     }
     #[test]
     fn formed_coupe_and_sedan_readiness_are_independent_without_pose_copies_or_holes() {
@@ -2054,7 +2107,7 @@ mod tests {
         assert!(actual.packed[0].roll[3] < 0.);
         assert_eq!(actual.packed[0].roll[2], expected.roll[2]);
         assert_eq!(actual.packed[0].level, expected.level);
-        assert_eq!(actual.packed[0].shift, expected.shift);
+        assert_eq!(actual.packed[0].shift[..3], expected.shift[..3]);
         let previous = bytemuck::bytes_of(&actual.packed[0]).to_vec();
         let mut bad = picture;
         bad.travel[0] = f64::INFINITY;
@@ -2079,7 +2132,7 @@ mod tests {
         car.wheel_picture=Some(WheelPicture{dents:Default::default(),external:Some(external),steering:0.1,travel:[0.01,0.02,0.03,0.04],doors:[0.2,0.,0.,0.],physical:false});
         let view=NearView{cockpit:None,street:true,reach:30.};let mut frame=Frame::new();commit(&mut frame,&[car],view);
         let actual=frame.external[0];let registration=frame.packed[0].roll[3];
-        assert_eq!(frame.packed[0].level,[0.,0.,0.,1.]);assert_eq!(frame.packed[0].shift,[0.;4]);
+        assert_eq!(frame.packed[0].level,[0.,0.,0.,1.]);assert_eq!(frame.packed[0].shift[..3],[0.;3]);
         assert_eq!(actual.values[0],[0.,0.01,0.1,1.]);assert_ne!(actual.values[0][0],actual.values[1][0]);
         car.position[0]+=2.;car.model[3][0]+=2.;commit(&mut frame,&[car],view);
         assert_eq!(frame.external[0],actual,"no second distance-integrated external wheel clock");
@@ -2106,7 +2159,10 @@ mod tests {
         let p = f.packed[0];
         assert!(p.roll[3] >= 100000. && p.roll[3] <= 999999.);
         assert_eq!(p.level, [0., 0., 0., 1.]);
-        assert_eq!(p.shift, [0.; 4]);
+        assert_eq!(p.shift[..3], [0.; 3]);
+        // The kit is settled where the car was first seen, less what only a parked one shows.
+        let kit = super::super::kit::driven(super::super::kit::choose(CLASSES[0], crate::hatch::registration_number([29., -8.]), car.paint));
+        assert_eq!(p.shift[3], kit as f32);
         assert_eq!(p.doors, [0.; 4]);
         assert!(p.roll[2] > 0.);
         car.position[0] = 35.;

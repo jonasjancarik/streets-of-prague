@@ -231,11 +231,21 @@ fn room_at(at:vec2<f32>,size:vec2<f32>,along:vec3<f32>,ray:vec3<f32>,n:vec3<f32>
 fn glass_part(c:vec3<f32>,wall:vec3<f32>,ground:bool)->f32{
  let dark=1.-smoothstep(.13,.22,luma(c)/max(luma(wall),.02));return select(dark*smoothstep(1.03,1.12,c.b/max(c.r,.01)),dark,ground);
 }
-// The same household behind an upstairs window as the close facade gives it. Shops
-// below keep their own glass, and only the close facade knows which windows stand open.
+// Behind the ground-floor glass of a wall picture: a dim room, and in every third bay
+// a roller blind or slats part of the way down.
+fn ground_room(f:vec4<f32>,b:f32,n:vec3<f32>,sight:vec3<f32>,pixel:f32)->vec3<f32>{
+ let bay=f.z/b;let tall=storey(f).x;let cell=floor(f.x/bay);let p=hash_of(cell+3.7,seed_of(f)*31.+.17);let q=hash_of(floor(cell*.5)+9.1,seed_of(f)*57.);
+ let room=room_at(vec2(fract(f.x/bay),f.y/tall),vec2(bay,tall),vec3(n.z,0.,-n.x),sight,n,.28+.72*p)*mix(.13,.04,smoothstep(.45,.75,-sight.y));if(q>.36){return room;}
+ let hem=mix(1.15,2.25,p);let soft=max(pixel,.004);let down=smoothstep(hem-soft,hem+soft,f.y);
+ let slat=mix(1.,.55+.6*fract(f.y*20.),(1.-smoothstep(.008,.022,pixel))*step(.16,q));
+ return mix(room,mix(vec3(.30,.28,.23),vec3(.25,.26,.26),step(.16,q))*slat,down);
+}
+// The same household behind an upstairs window as the close facade gives it, and
+// only the close facade knows which windows stand open.
 fn window_behind(input:Output,f:vec4<f32>,b:f32,wall:vec3<f32>,pixel:f32)->vec3<f32>{
  let st=storey(f);let n=normalize(input.geometry_normal);
- if(b<.5||f.y<st.x||n.y>.15||f.z<=.1){return wall;}
+ if(b<.5||n.y>.15||f.z<=.1){return wall;}
+ if(f.y<st.x){return mix(wall,ground_room(f,b,n,normalize(input.world-camera.eye.xyz),pixel),glass_part(wall,input.color.rgb,true));}
  let glass=glass_part(wall,input.color.rgb,false);if(glass<=0.){return wall;}
  let q=vec2(f.x/f.z*b,(f.y-st.x)/st.y);let cell=max(floor(q),vec2(0.));let size=vec2(1.15,2.05);
  let at=clamp((fract(q)-.5)*vec2(f.z/b,st.y)/size+.5,vec2(0.),vec2(1.));let sight=normalize(input.world-camera.eye.xyz);
@@ -244,10 +254,13 @@ fn window_behind(input:Output,f:vec4<f32>,b:f32,wall:vec3<f32>,pixel:f32)->vec3<
  return mix(wall,household_far(house,at,size,way,pixel).color,glass);
 }
 fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx:vec3<f32>,dwy:vec3<f32>,dfx:f32,dfy:f32)->vec3<f32>{
+ // Steps from pixel to pixel come from the position seen from the eye: 3 km from the map's
+ // origin the world position moves in quarter millimetres, and up close a step rounds to none.
+ let ex=(vec4(dpdxCoarse(input.view_position),0.)*transforms.view).xyz;let ey=(vec4(-dpdyCoarse(input.view_position),0.)*transforms.view).xyz;
  var g=vec3(0.);let windows=light.control.w;let st=storey(f);let cell=vec2(floor(f.x/f.z*b),floor((f.y-st.x)/st.y));
  let glass=glass_part(diffuse,input.color.rgb,f.y<st.x);
  if(windows>.005&&bn.y<.15&&f.z>.1&&b>.5){
-  let wall0=vec3(bn.z,0.,-bn.x);let turned=dot(wall0,dwx)*dfx+dot(wall0,dwy)*dfy;let along=wall0*select(1.,-1.,turned<0.);let eye=normalize(input.world-camera.eye.xyz);
+  let wall0=vec3(bn.z,0.,-bn.x);let turned=dot(wall0,ex)*dfx+dot(wall0,ey)*dfy;let along=wall0*select(1.,-1.,turned<0.);let eye=normalize(input.world-camera.eye.xyz);
   let lit=step(hash_of(cell.x+seed_of(f)*97.,cell.y),windows*select(1.,1.6,f.y<st.x));
   let lamp=mix(vec3(1.,.62,.3),vec3(1.,.8,.55),hash_of(cell.y,cell.x));
   let in_bay=vec2(fract(f.x/f.z*b),select(fract((f.y-st.x)/st.y),clamp(f.y/st.x,0.,1.),f.y<st.x));
@@ -257,7 +270,10 @@ fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx
  if(bn.y<.15&&f.z>.1&&b>.5){
   // The glass is flat, without the plaster's grain that bn carries.
   let pane=normalize(input.geometry_normal);let side=vec3(pane.z,0.,-pane.x);
-  let run=f.x*select(1.,-1.,dot(side,dwx)*dfx+dot(side,dwy)*dfy<0.)+seed_of(f)*1500.;
-  g=g+pane_mirror(input.world,f.y,pane,vec2(cell.x+seed_of(f)*53.,cell.y),fract(f.x/f.z*b),run,length(dwx)+length(dwy))*glass*mix(.45,1.,input.sky);
+  let run=f.x*select(1.,-1.,dot(side,ex)*dfx+dot(side,ey)*dfy<0.)+seed_of(f)*1500.;
+  let view=normalize((vec4(-input.view_position,0.)*transforms.view).xyz);
+  // Upstairs every casement hangs a little its own way; a shop's glass is one sheet.
+  let upstairs=step(st.x,f.y);
+  g=g+pane_mirror(view,f.y,pane,vec2(cell.x*upstairs+seed_of(f)*53.,cell.y),fract(f.x/f.z*b)*upstairs,run,length(ex)+length(ey))*glass*mix(.45,1.,input.sky);
  }return g;
 }

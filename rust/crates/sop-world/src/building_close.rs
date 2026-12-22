@@ -370,7 +370,7 @@ impl Meter {
     }
 }
 pub(crate) use geometry::prepare_limited;
-pub use geometry::{Prepared, Step, prepare};
+pub use geometry::{Cut, Prepared, Step, prepare};
 pub use geometry::blocks::relief::ENTRIES as RELIEF_ENTRIES;
 /// The boxes native_relief.wgsl follows sunlight through.
 pub fn relief_table() -> &'static [[u32; 4]] {
@@ -656,3 +656,5 @@ pub(crate) fn gather_funded(
 
 #[cfg(test)]
 mod context_tests;
+#[cfg(test)]
+mod size_tests;
