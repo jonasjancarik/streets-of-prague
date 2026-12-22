@@ -149,12 +149,17 @@ pub(super) fn prepaid_capture<T>(
 /// bound. Never let the second job cross the active preset's target.
 #[cfg(feature="rapier-physics")]
 pub(super) fn companion_cook<T>(cache: &Cache<T>, target: usize, other: usize) -> usize {
+    companion_budget(cache, target, other, PHYSICS_BYTES)
+}
+
+#[cfg(feature="rapier-physics")]
+fn companion_budget<T>(cache: &Cache<T>, target: usize, other: usize, reserve: usize) -> usize {
     if other != 1 || cache.job_limit() < 2 || cache.counts().pending_jobs != 1 {
         return 0;
     }
     let headroom = cache.cpu_headroom();
     let used = cache.cpu_limit().saturating_sub(headroom);
-    headroom.saturating_sub(PHYSICS_BYTES)
+    headroom.saturating_sub(reserve)
         .min(target.saturating_sub(used))
         .min(PHYSICS_BYTES)
 }
@@ -172,7 +177,11 @@ pub(super) fn city_companion<T>(
         r.ticket == ticket && r.readiness == sop_world::streaming::Readiness::Loading
             && r.cpu_rejection.is_none()
     }) {
-        companion_cook(cache, target, other)
+        // The current city job already owns its worker. Once joined it
+        // transfers its result directly or uses an existing retry permit.
+        // Leave the entire ordinary publication allowance for fallback,
+        // without reserving a third worker while both slots are occupied.
+        companion_budget(cache, target, other, sop_world::tile_job::physics_budget::RETAINED_BYTES)
     } else {
         0
     }
@@ -625,14 +634,30 @@ mod tests {
             assert_eq!(city_companion(&cache, old, cap, 2), 0);
             assert_eq!(city_companion(&cache, old, 0, 1), 0);
             let extra = cache.reserve_temporary_cpu(1).unwrap();
-            assert_eq!(city_companion(&cache, old, cap, 1), if jobs == 2 { PHYSICS_BYTES - 1 } else { 0 });
+            assert_eq!(companion_cook(&cache, cap, 1), if jobs == 2 { PHYSICS_BYTES - 1 } else { 0 });
+            assert_eq!(city_companion(&cache, old, cap, 1), if jobs == 2 { PHYSICS_BYTES } else { 0 });
             drop(extra);
-            // 653 MiB remained beside the Wilsonova job. A 269 MiB
-            // preflight fits without touching the publication reserve.
+            // A private upgrade still protects a complete worker.
             let busy = cache.reserve_temporary_cpu(115 * MIB).unwrap();
-            assert_eq!(city_companion(&cache, old, cap, 1),
-                if jobs == 2 { 269 * MIB } else { 0 });
+            assert_eq!(companion_cook(&cache, cap, 1), if jobs == 2 { 269 * MIB } else { 0 });
             drop(busy);
+            // Wilsonova at step 1554. Even with the city build active,
+            // a 57 MiB cook can own its quote and leave the full 96 MiB.
+            let available = 445_534_459;
+            let load = cache.reserve_temporary_cpu(cache.cpu_headroom() - available).unwrap();
+            let retained = sop_world::tile_job::physics_budget::RETAINED_BYTES;
+            let quote = 59_672_442;
+            assert!(companion_cook(&cache, cap, 1) < quote);
+            assert_eq!(city_companion(&cache, old, cap, 1),
+                if jobs == 2 { available - retained } else { 0 });
+            let limit = cap - available + quote;
+            assert_eq!(city_companion(&cache, old, limit - 1, 1),
+                if jobs == 2 { quote - 1 } else { 0 });
+            let cook = cache.reserve_temporary_cpu(available - retained).unwrap();
+            assert_eq!(city_companion(&cache, old, cap, 1), 0);
+            let result = cache.reserve_temporary_cpu(retained).unwrap();
+            assert_eq!(cache.cpu_headroom(), 0);
+            drop((result, cook, load));
             assert!(cache.finish(old, Ok(((), 32))));
             drop(city);
             assert_eq!(city_companion(&cache, old, cap, 1), 0);

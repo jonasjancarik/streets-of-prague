@@ -2333,20 +2333,24 @@ impl Streaming {
                     && self.physics_jobs.is_empty() && !self.upgrades.active()
                     && !self.scatter_pending && self.constructor_source_bounds().is_none()
                     && self.worker_pool.optional_jobs() == 1;
+                let city_credit = || {
+                    let (ticket, cancel) = self.physics_jobs.iter().next()?;
+                    if cancel.load(std::sync::atomic::Ordering::Acquire) { return None; }
+                    Some(worker_pool::city_companion(&self.cache, *ticket, target, other))
+                };
                 let companion = beside_visual.or_else(|| {
                     if beside_optional {
                         return Some(("collision_beside_optional",
                             self.worker_pool.required_beside_optional(&self.cache, other)));
                     }
                     if !beside_city { return None; }
-                    let (ticket, cancel) = self.physics_jobs.iter().next()?;
-                    if cancel.load(std::sync::atomic::Ordering::Acquire) { return None; }
-                    Some(("collision_beside_city", worker_pool::city_companion(
-                        &self.cache, *ticket, target, other)))
+                    city_credit().map(|cap| ("collision_beside_city", cap))
                 });
                 let planned = if let Some((span, cap)) = companion.filter(|&(_, cap)| cap != 0) {
                     let refresh = || if beside_optional {
                         self.worker_pool.required_beside_optional(&self.cache, other)
+                    } else if beside_city {
+                        city_credit().unwrap_or(0)
                     } else {
                         worker_pool::companion_cook(&self.cache, target, other)
                     };
