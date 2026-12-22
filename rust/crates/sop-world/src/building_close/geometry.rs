@@ -63,7 +63,34 @@ fn andel_doorstep_uses_source_sidecar_at_the_pavement_edge() {
     assert!(step.contains(-4475.286517902917 + 0.3, 1274.5195668755948));
     assert!(!Step { authored: [0.; 8] }.contains(0., 0.));
 }
+/// What a front leaves out so that a very long or very rich wall still fits its
+/// memory: each step also leaves out what the ones before it do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Cut {
+    Full,
+    /// Without the stains of downpipes and the small things fixed to the wall.
+    Bare,
+    /// The older, lighter cells above the ground floor.
+    Light,
+    /// The upper floors only drawn, as from far off.
+    Drawn,
+}
+impl Cut {
+    pub fn next(self) -> Option<Self> {
+        match self {
+            Cut::Full => Some(Cut::Bare),
+            Cut::Bare => Some(Cut::Light),
+            Cut::Light => Some(Cut::Drawn),
+            Cut::Drawn => None,
+        }
+    }
+    /// The lighter form to try after this error, if the wall's size can be to blame.
+    pub fn after(self, error: &anyhow::Error) -> Option<Self> {
+        if error.is::<SourceNone>() { None } else { self.next() }
+    }
+}
 pub struct Prepared {
+    pub cut: Cut,
     pub shop_mounts:Vec<displays::ShopMount>,
     pub key: Key,
     pub source: Arc<Source>,
@@ -394,7 +421,13 @@ const WALL_PAINT: [u32; 8] = [
 ];
 
 pub fn prepare(source: Arc<Source>, key: Key) -> Result<Prepared> {
-    prepare_limited(source, key, PREPARATION_BYTES, &|| false, &[])
+    let mut cut = Cut::Full;
+    loop {
+        match prepare_limited(source.clone(), key.clone(), PREPARATION_BYTES, &|| false, &[], cut) {
+            Err(e) => cut = cut.after(&e).ok_or(e)?,
+            done => return done,
+        }
+    }
 }
 /// Whether a façade number stands for a house with its own set of blocks.
 pub(super) fn authored(facade: f64) -> bool {
@@ -406,6 +439,7 @@ pub(crate) fn prepare_limited(
     limit: usize,
     cancelled: &impl Fn() -> bool,
     prints: &[signs::Print],
+    cut: Cut,
 ) -> Result<Prepared> {
     ensure!(
         limit.saturating_sub(source.bytes) <= PREPARATION_BYTES
@@ -497,14 +531,18 @@ pub(crate) fn prepare_limited(
     let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&fronts.doors,&module_at,&mut out.meter)?;
     let set = blocks::set_for(f[3]);
     let mut front = Vec::new();
-    if style <= 2 {
+    if style <= 2 && cut < Cut::Drawn {
         let wall = blocks::Front::new(w, width, bay, bays, ground, storey, seed);
         if let Some(set) = set {
             front = blocks::front(set, &wall, &module_at);
             blocks::relief::tag(&mut front, 0);
-            front.extend(blocks::damp(set, style, &wall, &module_at, auxiliaries.pipe));
+            if cut == Cut::Full {
+                front.extend(blocks::damp(set, style, &wall, &module_at, auxiliaries.pipe));
+            }
         }
-        front.extend(blocks::fixtures(&wall, &module_at));
+        if cut == Cut::Full {
+            front.extend(blocks::fixtures(&wall, &module_at));
+        }
     }
     let mut cells = BTreeMap::<(usize, usize), Option<Vec<kit::Face>>>::new();
     for src in w.input.as_chunks::<3>().0 {
@@ -620,7 +658,7 @@ pub(crate) fn prepare_limited(
                 let fits = *eligibility
                     .entry((j, row))
                     .or_insert_with(|| fits(w, layer, j, bottom, h, bay));
-                if let Some(set) = set.filter(|_| fits && (row > 0 || blocks::ground::takes(layer, h))) {
+                if let Some(set) = set.filter(|_| fits && if row > 0 { cut < Cut::Light } else { blocks::ground::takes(layer, h) }) {
                     let faces = cells
                         .entry((layer, row))
                         .or_insert_with(|| {
@@ -662,7 +700,7 @@ pub(crate) fn prepare_limited(
                         continue;
                     }
                 }
-                if !fits || (row > 3 && layer != 113 && !cell::is_loggia(layer)) {
+                if !fits || (row > 0 && cut == Cut::Drawn) || (row > 3 && layer != 113 && !cell::is_loggia(layer)) {
                     // Source keeps high loggias, but plain windows above row3
                     // and clipped cells use masonry/infill in the new families.
                     let infill = if fits { 0 } else { 10 };
@@ -972,6 +1010,7 @@ pub(crate) fn prepare_limited(
     );
     let work = out.meter.work + built.accounting().work;
     Ok(Prepared {
+        cut,
         key,
         source,
         facade: built,

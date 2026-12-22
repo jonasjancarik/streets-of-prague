@@ -364,7 +364,7 @@ pub fn prepare(
         })
         .and_then(|s| s.checked_add(metadata))
         .ok_or_else(|| anyhow::anyhow!("facade size overflow"))?;
-    ensure!(peak <= limits.peak_bytes, "facade preparation peak budget");
+    ensure!(peak <= limits.peak_bytes, "facade preparation peak budget: {peak} of {} bytes for {n} vertices, {stone_n} of them stone", limits.peak_bytes);
     let mut keys = reserved::<Key>(stone_n)?;
     for i in 0..n {
         work.add(1)?;

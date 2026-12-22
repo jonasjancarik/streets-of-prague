@@ -53,6 +53,17 @@ pub async fn prepare_complete_reserved(
 }
 #[allow(clippy::too_many_arguments)]
 pub async fn prepare_signed(source:Arc<Source>,key:Key,world:&Arc<World>,assets:&impl AssetSource,cancelled:&impl Fn()->bool,input_pin_bytes:usize,reserved:usize,pool:Option<&signs::Pool>)->Result<Complete>{
+    // A wall too big for its memory is built again with less on it, never refused.
+    let mut cut = Cut::Full;
+    loop {
+        match prepare_with(source.clone(),key.clone(),world,assets,cancelled,input_pin_bytes,reserved,pool,cut).await {
+            Err(e) if !cancelled() => cut = cut.after(&e).ok_or(e)?,
+            done => return done,
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+async fn prepare_with(source:Arc<Source>,key:Key,world:&Arc<World>,assets:&impl AssetSource,cancelled:&impl Fn()->bool,input_pin_bytes:usize,reserved:usize,pool:Option<&signs::Pool>,cut:Cut)->Result<Complete>{
     ensure!(reserved <= crate::tile_job::physics_budget::WORKER_BYTES, "close worker ceiling");
     let limit = reserved
         .checked_sub(input_pin_bytes)
@@ -67,7 +78,7 @@ pub async fn prepare_signed(source:Arc<Source>,key:Key,world:&Arc<World>,assets:
     } else {Vec::new()};
     let art=signs.capacity()*size_of::<signs::Print>()+signs.iter().map(|p|p.pixels().len()).sum::<usize>();
     let limit=limit.checked_sub(art).context("shop print loan")?;
-    let mut primary = super::prepare_limited(source, key, limit, cancelled,&signs)?;
+    let mut primary = super::prepare_limited(source, key, limit, cancelled,&signs,cut)?;
     ensure!(
         primary.facade.accounting().retained_bytes
             + primary.retained_aux_bytes()
