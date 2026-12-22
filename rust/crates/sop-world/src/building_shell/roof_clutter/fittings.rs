@@ -1,4 +1,4 @@
-//! Chimneys, roof windows, dormers, dishes, sweeps' walkways and snow guards as one
+//! Chimneys, roof windows, dormers, dishes, sweeps' walkways, snow guards, gutters and aerials as one
 //! 80-byte instance each. The shapes are shared by the whole city (sop-render's
 //! roof_fittings, made by assets/roof-fittings/build.py); native_roof_fittings.wgsl reads
 //! the instance. The plain blocks of the city model stay underneath and cast the shadows.
@@ -9,6 +9,8 @@ pub(super) const DORMER: usize = 2;
 pub(super) const DISH: usize = 3;
 pub(super) const WALKWAY: usize = 4;
 pub(super) const GUARD: usize = 5;
+pub(super) const GUTTER: usize = 6;
+pub(super) const AERIAL: usize = 7;
 /// Metres a side of the ground one draw covers.
 const CELL: f64 = 128.;
 /// Far enough for the ridge of a single slope to lie beyond everything on it.
@@ -72,8 +74,9 @@ pub(super) fn stack_parts(half: f64, height: f64, old: bool, r: &dyn Fn(f64) -> 
                 topped += 1;
             }
         }
-    } else if pick < 0.90 {
-        parts |= 1 << 15;
+    } else if pick < 0.96 {
+        // A sheet hood, or a slab on short legs.
+        parts |= 1 << if pick < 0.84 { 15 } else { 19 };
     }
     if height > 1.05 && r(24.) < 0.45 {
         parts |= 1 << 16;

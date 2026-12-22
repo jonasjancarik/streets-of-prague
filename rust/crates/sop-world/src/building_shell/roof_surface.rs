@@ -403,8 +403,9 @@ fn eyebrows(
                 *m += f64::from(x) * area;
             }
         }
+        // A steep little turret goes all the way round, and keeps its edges.
         let l = length(mean);
-        if l <= 0. {
+        if l < 0.65 * area {
             continue;
         }
         for &i in fan {

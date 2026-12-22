@@ -60,6 +60,7 @@ pub struct Stats {
     pub walkways: usize,
     pub dishes: usize,
     pub guards: usize,
+    pub gutters: usize,
     /// Instances of the shared shapes, in the last `fitting_chunks` chunks.
     pub fittings: usize,
     pub fitting_chunks: usize,
@@ -162,66 +163,6 @@ impl Out<'_> {
                 0.,
             )?;
         }
-        Ok(())
-    }
-    fn bar(&mut self, p: V, q: V, half: f64, col: V) -> Result<()> {
-        let dx = q[0] - p[0];
-        let dz = q[2] - p[2];
-        let l = dx.hypot(dz);
-        let l = if l == 0. { 1. } else { l };
-        let sx = -dz / l * half;
-        let sz = dx / l * half;
-        let ring = |v: V| {
-            [
-                [v[0], v[1] + half, v[2]],
-                [v[0] + sx, v[1], v[2] + sz],
-                [v[0], v[1] - half, v[2]],
-                [v[0] - sx, v[1], v[2] - sz],
-            ]
-        };
-        let a = ring(p);
-        let b = ring(q);
-        for i in 0..4 {
-            let j = (i + 1) % 4;
-            self.quad(
-                a[i],
-                b[i],
-                b[j],
-                a[j],
-                sub(add(a[i], a[j]), scale(p, 2.)),
-                col,
-                3.,
-            )?;
-        }
-        Ok(())
-    }
-    fn aerial_keyed(&mut self, x: f64, y: f64, z: f64, key_x: f64, key_z: f64) -> Result<()> {
-        let r = |k| hash(key_x, key_z, k);
-        let mast = 1.3 + r(1.) * 1.1;
-        let heading = 1.25 + (r(2.) - 0.5) * 0.5;
-        let (dx, dz) = (heading.cos(), -heading.sin());
-        let metal = rgb(0x77787a);
-        self.block(x, z, dx, dz, 0.025, 0.025, y - 0.3, y + mast, metal, None)?;
-        let l = 0.9 + r(3.) * 0.5;
-        let top = y + mast - 0.08;
-        self.bar(
-            [x - dx * l * 0.35, top, z - dz * l * 0.35],
-            [x + dx * l * 0.65, top, z + dz * l * 0.65],
-            0.022,
-            metal,
-        )?;
-        for i in 0..5 {
-            let s = -0.3 + i as f64 * 0.22;
-            let half = (0.4 - i as f64 * 0.045) * (0.9 + r(3.) * 0.2);
-            let (cx, cz) = (x + dx * l * s, z + dz * l * s);
-            self.bar(
-                [cx + dz * half, top, cz - dx * half],
-                [cx - dz * half, top, cz + dx * half],
-                0.016,
-                metal,
-            )?;
-        }
-        self.stats.aerials += 1;
         Ok(())
     }
 }
@@ -498,7 +439,10 @@ pub(super) fn prepare(
             let red = own[0] > own[1] * 1.8;
             let bare = red || r(20.) < 0.24;
             let height = -(roof[0] - roof[3] * (half[1] - roof[1]).abs());
-            let (parts, topped) = fittings::stack_parts(half[0], height, bare, &r);
+            let (mut parts, topped) = fittings::stack_parts(half[0], height, bare, &r);
+            if height > 0.7 && r(37.) < 0.4 {
+                parts |= 1 << 18;
+            }
             out.fittings.push(Fitting { kind: fittings::CHIMNEY, at: [x, top, z], axis: [ax, 0., az], tint: if bare { fittings::brick(r(27.)) } else { own }, half, roof, seed: r(28.), parts, wear: r(21.).powf(1.6) });
             out.stats.pots += topped;
             if let (Some(_), Some(_)) = (side[0], side[1]) && r(26.) < 0.34 {
@@ -528,13 +472,49 @@ pub(super) fn prepare(
                 out.stats.dishes += 1;
             }
             if r(0.) < 0.38 {
-                // Aerial randomness is keyed to the chimney, not its offset mast.
-                let before = out.stats.aerials;
-                let mx = x + ax * (len / 2. + 0.075);
-                let mz = z + az * (len / 2. + 0.075);
-                // Preserve the Source chimney hash by passing it separately below.
-                out.aerial_keyed(mx, y - 0.2, mz, x, z)?;
-                ensure!(out.stats.aerials == before + 1, "roof aerial complete");
+                // Aerials look east to the Žižkov tower; half the masts still carry the old VHF one.
+                let heading = 1.25 + (r(2.) - 0.5) * 0.5;
+                let at = [x + ax * (len / 2. + 0.075), y - 0.2 - 0.5 * r(1.), z + az * (len / 2. + 0.075)];
+                out.fittings.push(Fitting { kind: fittings::AERIAL, at, axis: [heading.cos(), 0., -heading.sin()], tint: own, half: [0.45 + r(3.) * 0.25, 0.1], roof: [0.; 4], seed: r(38.), parts: if r(39.) < 0.5 { 2 } else { 6 }, wear: 0. });
+                out.stats.aerials += 1;
+            }
+        }
+    }
+    for f in &list {
+        // Gutters under the eaves, but not where another roof goes on below. One house has
+        // one sheet, picked by the colour of its roof.
+        if f.hi - f.lo < 2.5 || f.top - f.bottom < 1.5 || out.work > 12_000_000 {
+            continue;
+        }
+        let h = f.n[0].hypot(f.n[2]);
+        let house = vertices[f.first * 3].color.map(f64::from);
+        let steps = ((f.hi - f.lo - 0.1).floor() as usize).min(400);
+        let mut from = None;
+        for i in 0..=steps + 1 {
+            let s = f.lo + 0.05 + i as f64;
+            let eave = i <= steps && f.on(vertices, s, f.bottom + 0.05, &mut out)?;
+            match (eave, from) {
+                (true, None) => from = Some(s),
+                (false, Some(a)) => {
+                    from = None;
+                    let b = if i > steps { f.hi } else { s - 1. };
+                    let count = ((b - a) / 6.).ceil();
+                    if b - a < 1.9 {
+                        continue;
+                    }
+                    let half = (b - a) / count * 0.5;
+                    for k in 0..count as usize {
+                        let at = f.at(a + (k as f64 * 2. + 1.) * half, f.bottom);
+                        let (x, z) = (at[0] + f.n[0] / h * 0.3, at[2] + f.n[2] / h * 0.3);
+                        if roof_at(&list, vertices, x, z, at[1], f.n, &mut out)?.is_some() {
+                            continue;
+                        }
+                        let axis = [f.n[2] / h, 0., -f.n[0] / h];
+                        out.fittings.push(Fitting { kind: fittings::GUTTER, at, axis, tint: rgb(0x6d6f70), half: [half, 0.1], roof: fittings::slope(0., h / f.n[1]), seed: hash(house[0] * 97., house[1] * 89., 72.), parts: u32::from(k == 0) << 1 | u32::from(k + 1 == count as usize) << 2, wear: 0. });
+                        out.stats.gutters += 1;
+                    }
+                }
+                _ => {}
             }
         }
     }

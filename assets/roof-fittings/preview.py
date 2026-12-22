@@ -71,8 +71,9 @@ BRICK, OCHRE, GREY = srgb("8b4a36"), srgb("d2ccbe"), srgb("bab8b3")
 def stack(x, z, half, top, tint, seed, parts, wear=0.35):
     at = base + (x, RIDGE + top, z)
     sites[0].append([*at, 1, 0, 0, *tint, *half, -top, -z, SLOPE, SLOPE, seed, sum(1 << p for p in parts), 0, wear, 1])
-stack(-5.2, 0.1, (0.62, 0.38), 1.35, BRICK, .31, (1, 4, 7, 9, 16))
+stack(-5.2, 0.1, (0.62, 0.38), 1.35, BRICK, .31, (1, 4, 7, 9, 16, 18))
 stack(-1.6, -0.2, (0.42, 0.33), 1.15, OCHRE, .62, (2, 3, 10, 16), .55)
+stack(11.2, 0.0, (0.5, 0.33), 1.3, OCHRE, .22, (2, 3, 18, 19), .1)
 stack(1.7, 0.25, (0.60, 0.40), 1.5, OCHRE, .13, (1, 4, 17), .95)
 stack(5.0, 0.0, (0.35, 0.30), 1.0, GREY, .87, (2, 3, 15), .2)
 stack(8.2, 1.7, (0.33, 0.3), 1.0, BRICK, .47, (1, 3, 5, 6), .2)
@@ -86,6 +87,11 @@ sites[3].append([*(base + (2.9, RIDGE + .2, 0.15)), .8, 0, -.6, .5, .5, .48, .3,
 sites[4].append([*(base + (-3.2, RIDGE, 0)), 1, 0, 0, .2, .2, .2, 1.1, .17, 0, 0, SLOPE, SLOPE, .4, 0, 4, 0, 1])
 for x in (-7, 0, 7):
     sites[5].append([*on(x, 8.6), 1, 0, 0, .1, .1, .1, 3.4, .1, 0, 0, SLOPE, SLOPE, .4, 0, 5, 0, 1])
+
+for x in (-9.3, -3.1, 3.1, 9.3):
+    sites[6].append([*(base + (x, RIDGE - SLOPE * DEEP, DEEP)), 1, 0, 0, .1, .1, .1, 3.1, .1, 0, 0, SLOPE, SLOPE, .4, 2 * (x < -9) + 4 * (x > 9), 6, 0, 1])
+sites[7].append([*(base + (2.4, RIDGE + 1.2, -.1)), .8, 0, -.6, .5, .5, .5, .55, .1, 0, 0, 0, 0, .3, 2, 7, 0, 1])
+sites[7].append([*(base + (-4.45, RIDGE + 1.1, .1)), .9, 0, .436, .5, .5, .5, .62, .1, 0, 0, 0, 0, .7, 6, 7, 0, 1])
 
 W, H = map(int, o.size.split("x"))
 bc = (root / "rust/assets/wall-materials.bc7").read_bytes()
@@ -171,6 +177,8 @@ views = {
     "head": ((0.4, R + 2.8, 2.6), (1.7, R + 1.2, .2), 42), "window": ((-1.6, R - 1.2, 5.4), (-2.6, R - 2.2, 2.4), 45),
     "dormer": ((-5.4, R - 2.6, 9.4), (-7.1, R - 3.7, 4.4), 45), "street": ((1, 1.7, 30), (0, R - 2, 0), 30),
     "over": ((0, 96, .01), (0, 6, 0), 11, (0, 0, -1)), "game": ((0, 96, .01), (0, 6, 0), 38, (0, 0, -1)),
+    "eaves": ((-1.2, R - SLOPE * DEEP + .7, DEEP + 1.9), (0.4, R - SLOPE * DEEP, DEEP), 45), "joint": ((-.5, R - SLOPE * DEEP + .45, DEEP + .7), (0.1, R - SLOPE * DEEP, DEEP), 45), "under": ((-1.5, R - SLOPE * DEEP - 3, DEEP + 3), (0.4, R - SLOPE * DEEP, DEEP), 30),
+    "aerial": ((-2.2, R + 1.9, 4.2), (-4.4, R + 2.2, 0), 42),
     "end": ((9.5, R + 1.2, 4.6), (7.2, R - .3, 1.2), 45),
 }
 if o.sheet:
