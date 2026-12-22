@@ -21,8 +21,11 @@ const KIT: f32 = 2000.;
 const PANE: f32 = 2030.;
 const GLASSWARE: f32 = 2040.;
 const ROOM: f32 = 3000.;
-/// Layers of shop-layers-v1 that hold a room with its guests.
+/// Layers of shop-layers-v1 that hold a room with its guests: the bistro's three, then one
+/// for each other trade.
 const ROOMS: [u32; 3] = [12, 13, 14];
+const BOOKS_ROOM: u32 = 19;
+const PHARMACY_ROOM: u32 = 23;
 
 struct Corner {
     by: [[f32; FIELDS]; 3],
@@ -105,8 +108,16 @@ pub(super) fn vietnamese(shop: u32) -> bool {
     VIETNAMESE.binary_search(&shop).is_ok()
 }
 
+/// The trades that have goods and a room of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Trade {
+    Noodles,
+    Books,
+    Pharmacy,
+}
+
 /// Paint and glazed tiles that go together, the tiles in four shades and one odd batch, and
-/// the two stripes of the awning.
+/// the two stripes of the awning. Without tiles the base is panelled timber.
 struct Scheme {
     paint: u32,
     tiles: [u32; 5],
@@ -120,8 +131,18 @@ const SCHEMES: [Scheme; 5] = [
     Scheme { paint: 0x5a3a20, tiles: [0x7a4f22, 0x855829, 0x6e451d, 0x8d6233, 0x94784a], cloth: [0x9a5a26, 0xdccfae] },
 ];
 
+const BOOKS: [Scheme; 2] = [
+    Scheme { paint: 0x4a1a1c, tiles: [0; 5], cloth: [0x5a2022, 0x5a2022] },
+    Scheme { paint: 0x573a20, tiles: [0; 5], cloth: [0x33443a, 0x33443a] },
+];
+const PHARMACY: [Scheme; 2] = [
+    Scheme { paint: 0x7f8f7e, tiles: [0; 5], cloth: [0; 2] },
+    Scheme { paint: 0xcfc7ae, tiles: [0; 5], cloth: [0; 2] },
+];
+
 /// What a front has to know of its shop.
 pub(super) struct Order {
+    pub trade: Trade,
     pub key: u32,
     /// The free stretch of wall, in wall metres, and the underside of the cornice.
     pub span: [f64; 2],
@@ -221,6 +242,10 @@ impl Set {
     }
     /// One part. `picture` is the place on the art sheet of whatever it shows.
     fn part(&mut self, name: &str, picture: Option<[f64; 4]>, board: Option<[u8; 3]>) {
+        self.part_at(name, picture, board, 0.);
+    }
+    /// The same, `aside` metres further from the door.
+    fn part_at(&mut self, name: &str, picture: Option<[f64; 4]>, board: Option<[u8; 3]>, aside: f32) {
         let kit = &*PARTS;
         let Some(pieces) = kit.parts.get(name) else { return };
         // Letters and goods move to the other side as they are; everything else turns over.
@@ -234,9 +259,9 @@ impl Set {
                 let x = place(c)[0];
                 (l.min(x), h.max(x))
             });
-            self.width() as f32 - lo - hi
+            self.width() as f32 - lo - hi - aside
         } else {
-            0.
+            aside
         };
         let hour = self.hour();
         // Five bits a channel for the board behind loose letters, less than nothing without one.
@@ -291,7 +316,7 @@ impl Set {
                     let v = v + 0.6 + f64::from(1. - c.uv[1]) * (h - 1.2);
                     p.colour = [(u / shopfront::SHEET[0]) as f32, (v / shopfront::SHEET[1]) as f32, code];
                 }
-            } else if id == 19 {
+            } else if matches!(id, 19 | 21 | 22) {
                 points.iter_mut().for_each(|p| p.ao = 1.);
             } else {
                 let c = channels(match mat.name.as_str() {
@@ -318,13 +343,11 @@ impl Set {
         let look = [KIT + f32::from(id) + self.hour(), 13., 10.];
         self.flat(corners, channels(hex), ao, look);
     }
-    /// `stallriser` of shop_kit.py: glazed tiles in real joints over a granite skirting. How
-    /// many there are depends on the width, so it can't be a part.
-    fn stallriser(&mut self) {
+    /// The base below the window: a post by the door and a granite skirting, and over that
+    /// glazed tiles or timber panels.
+    fn base(&mut self) {
         let (l, r, b, t) = (DOOR + 0.030, self.width(), 0.115, self.size[3] - 0.050);
         let z = GF + 0.022;
-        let back = z - 0.0075;
-        self.tile([[l, b, back], [r, b, back], [r, t, back], [l, t, back]], 3, 0x8b877b, 0.5);
         let (x0, x1, face) = (l - 0.014, l + 0.002, z + 0.004);
         let paint = self.scheme.paint;
         self.tile([[x0, 0., face], [x1, 0., face], [x1, t, face], [x0, t, face]], 20, paint, 0.9);
@@ -340,6 +363,45 @@ impl Set {
         ] {
             self.flat(corners, [0.; 3], 0.9, [0., 3., 0.]);
         }
+        if self.scheme.tiles == [0; 5] {
+            self.panels([l, b, r, t], z);
+        } else {
+            self.stallriser([l, b, r, t], z);
+        }
+    }
+    /// Framed panels with a raised field each, as `panels` of shop-preview.py has them.
+    fn panels(&mut self, [l, b, r, t]: [f64; 4], z: f64) {
+        let paint = self.scheme.paint;
+        let quad = |x0: f64, y0: f64, x1: f64, y1: f64, z: f64| [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
+        let (foot, head, stile) = (b + 0.075, t - 0.055, 0.060);
+        self.tile(quad(l, b, r, foot, z), 1, paint, 0.9);
+        self.tile(quad(l, head, r, t, z), 1, paint, 0.8);
+        let count = ((r - l) / 0.62).round().max(1.);
+        let step = (r - l - stile) / count;
+        for i in 0..=count as usize {
+            let x = l + i as f64 * step;
+            self.tile(quad(x, foot, x + stile, head, z), 20, paint, 0.9);
+        }
+        for i in 0..count as usize {
+            let x = l + i as f64 * step + stile;
+            let ring = |by: f64, z: f64| quad(x + by, foot + by, x + step - stile - by, head - by, z);
+            // A moulding into the ground of the panel, and a slope up to its field.
+            let rings = [ring(0., z), ring(0.012, z - 0.016), ring(0.030, z - 0.016), ring(0.055, z - 0.004)];
+            for (k, two) in rings.windows(2).enumerate() {
+                for s in 0..4 {
+                    let e = (s + 1) % 4;
+                    let id = if s % 2 == 0 { 1 } else { 20 };
+                    self.tile([two[0][s], two[0][e], two[1][e], two[1][s]], id, paint, [0.6, 0.65, 0.85][k]);
+                }
+            }
+            self.tile(rings[3], 1, paint, 0.95);
+        }
+    }
+    /// `stallriser` of shop_kit.py: glazed tiles in real joints. How many there are depends on
+    /// the width, so it can't be a part.
+    fn stallriser(&mut self, [l, b, r, t]: [f64; 4], z: f64) {
+        let back = z - 0.0075;
+        self.tile([[l, b, back], [r, b, back], [r, t, back], [l, t, back]], 3, 0x8b877b, 0.5);
         let ([wide, tall], joint) = ([0.150, 0.075], 0.003);
         let rows = ((t - b) / (tall + joint)).round().max(1.);
         let high = (t - b) / rows;
@@ -383,7 +445,9 @@ pub(super) fn build(order: &Order) -> Option<Front> {
     if free < 2.45 {
         return None;
     }
-    let mut wide = free.min(5.2);
+    let trade = order.trade;
+    // The pharmacy's goods would look lost in a wider window.
+    let mut wide = free.min(if trade == Trade::Pharmacy { 3.4 } else { 5.2 });
     // Too wide for one pane, too narrow for two.
     if wide > 4. && wide < 4.3 {
         wide = 4.;
@@ -401,12 +465,24 @@ pub(super) fn build(order: &Order) -> Option<Front> {
         size: [1., wide, top, 0.62 + 0.06 * chance(60), floor, sign, 0.95 + 0.25 * chance(61)],
         flip: chance(62) < 0.5,
         until: order.until,
-        scheme: &SCHEMES[(chance(63) * SCHEMES.len() as f64) as usize],
+        scheme: {
+            let choice: &'static [Scheme] = match trade {
+                Trade::Noodles => &SCHEMES,
+                Trade::Books => &BOOKS,
+                Trade::Pharmacy => &PHARMACY,
+            };
+            &choice[(chance(63) * choice.len() as f64) as usize]
+        },
         tris: Vec::with_capacity(12_000),
     };
-    let mut guests = (chance(64) * ROOMS.len() as f64) as u32;
+    let mut guests = ROOMS[(chance(64) * ROOMS.len() as f64) as usize];
     if Some(guests) == order.last {
-        guests = (guests + 1) % ROOMS.len() as u32;
+        guests = ROOMS[0] + (guests - ROOMS[0] + 1) % ROOMS.len() as u32;
+    }
+    match trade {
+        Trade::Noodles => {}
+        Trade::Books => guests = BOOKS_ROOM,
+        Trade::Pharmacy => guests = PHARMACY_ROOM,
     }
     let (w, lo, hi) = (wide as f32, floor as f32 - 0.05, top as f32 - 0.04);
     let start = (ROOM_MIDDLE - wide * 0.5) as f32;
@@ -416,7 +492,7 @@ pub(super) fn build(order: &Order) -> Option<Front> {
         colour: [x + start, y, 0.],
         ao: 1.,
     });
-    let layer = ROOM + ROOMS[guests as usize] as f32 + s.hour();
+    let layer = ROOM + guests as f32 + s.hour();
     s.put(&room, [layer, 9., 20.], false);
     let joinery = if wide > 4. { "joinery2" } else { "joinery" };
     let awning = match wide {
@@ -424,29 +500,55 @@ pub(super) fn build(order: &Order) -> Option<Front> {
         ..=4. => "awning",
         _ => "awning-wide",
     };
-    for part in ["opening", joinery, "door", "step", "display", awning, "beads", "shutter"] {
+    for part in ["opening", joinery, "door", "step", "display", "shutter"] {
         s.part(part, None, None);
     }
-    s.stallriser();
-    s.part("sign", Some(order.sign), order.board);
-    if wide > 3.3 {
-        s.part("neon", None, None);
+    if trade != Trade::Pharmacy {
+        s.part(awning, None, None);
     }
-    s.part("goods:noodles", None, None);
-    s.part("goods-glass:noodles", None, None);
-    let hours = match order.until {
-        24.. => "hours-late",
-        22.. => "hours-pub",
+    s.base();
+    s.part("sign", Some(order.sign), order.board);
+    let noodles = trade == Trade::Noodles;
+    if noodles {
+        s.part("beads", None, None);
+        if wide > 3.3 {
+            s.part("neon", None, None);
+        }
+    }
+    let goods: &[(&str, f32)] = match trade {
+        Trade::Noodles => &[("noodles", 0.)],
+        Trade::Books if wide > 4. => &[("books-wide", -0.54), ("books-stationery", 0.97)],
+        Trade::Books if wide > 3.1 => &[("books-wide", 0.)],
+        Trade::Books => &[("books-new", 0.)],
+        Trade::Pharmacy => &[("pharmacy-remedies", 0.)],
+    };
+    for (name, aside) in goods {
+        s.part_at(&format!("goods:{name}"), None, None, *aside);
+        s.part_at(&format!("goods-glass:{name}"), None, None, *aside);
+    }
+    let hours = match (noodles, order.until) {
+        (true, 24..) => "hours-late",
+        (true, 22..) => "hours-pub",
+        // Each says what the lamps do; a shop lit all night only leaves them on.
+        (false, 21..=23) => "hours-late",
+        (false, 19..=20) => "hours-cafe",
         _ => "hours-shop",
     };
+    if let Some(notice) = match trade {
+        Trade::Books => Some("poster-divadlo"),
+        Trade::Pharmacy => Some("poster-lekarna"),
+        Trade::Noodles => None,
+    } {
+        s.part("print:poster", shopfront::picture(notice), None);
+    }
     for (part, art, there) in [
         ("print:hours", hours, true),
         ("print:stickers-cards", "stickers-cards", true),
-        ("print:wifi", "wifi", chance(65) < 0.7),
+        ("print:wifi", "wifi", noodles && chance(65) < 0.7),
         ("print:dog", "dog", chance(66) < 0.5),
         ("print:no-icecream", "no-icecream", chance(67) < 0.4),
         ("print:pull", "pull", chance(68) < 0.6),
-        ("print:job", "Nabídka práce", wide > 3. && chance(70) < 0.35),
+        ("print:job", "Nabídka práce", noodles && wide > 3. && chance(70) < 0.35),
     ] {
         if there {
             s.part(part, shopfront::picture(art), None);
@@ -539,6 +641,7 @@ mod tests {
     use super::*;
     fn order(span: f64, ceiling: f64, key: u32) -> Order {
         Order {
+            trade: Trade::Noodles,
             key,
             span: [0., span],
             ceiling,
@@ -585,6 +688,30 @@ mod tests {
             let first = build(&o).unwrap().guests;
             o.last = Some(first);
             assert_ne!(build(&o).unwrap().guests, first);
+        }
+    }
+    #[test]
+    fn books_and_pharmacies_have_their_own_things() {
+        for (trade, room, ware) in [(Trade::Books, BOOKS_ROOM, 21.), (Trade::Pharmacy, PHARMACY_ROOM, 22.)] {
+            for (span, ceiling) in [(2.9, 3.45), (3.8, 3.8), (4.6, 3.7), (5.6, 4.1)] {
+                for key in 0..12 {
+                    let f = build(&Order { trade, until: 18, ..order(span, ceiling, key) }).unwrap();
+                    assert!((3_500..13_000).contains(&f.tris.len()), "{} triangles", f.tris.len());
+                    let id = |t: &Tri| t.layer.floor();
+                    let has = |n: f32| f.tris.iter().any(|t| id(t) == n);
+                    assert!(has(KIT + ware) && has(ROOM + room as f32) && !has(KIT + 19.));
+                    // No glazed tiles, neon or string of bulbs from the bistro.
+                    assert!(!has(KIT + 2.) && !has(KIT + 15.) && !has(KIT + 16.));
+                    // The goods stand inside their window, clear of the door.
+                    let [door, other] = f.door;
+                    for t in f.tris.iter().filter(|t| [KIT + ware, GLASSWARE].contains(&id(t))) {
+                        for p in t.points {
+                            let x = f64::from(p.at[0]);
+                            assert!(x > f.hole[0] && x < f.hole[2] && !(door + 0.02..other - 0.02).contains(&x), "{x}");
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -611,16 +611,25 @@ fn round_wall(b: &mut Build, row: &Row, [x0, x1]: [f64; 2], [l, _, r, top]: R, b
         b.course([x0, x1], if row.style < 2 { heavy } else { light }, 3, None);
     }
 }
-/// Whether this is a shop for the noodle bar: the map's own by its name, or an invented one
-/// by what its sign promises.
-fn vietnamese(unit: &Unit, name: &Art) -> bool {
+/// Which modelled front a shop gets: a noodle bar on the map by its name, an invented one by
+/// what its sign promises; bookshops and pharmacies only where the map has them.
+fn modelled(unit: &Unit, name: &Art) -> Option<shop_front::Trade> {
+    use shop_front::Trade;
     match unit.mapped {
-        Some(m) if m.shop > 0 => shop_front::vietnamese(m.shop),
-        _ => name.name.contains("ASIJSKÉ"),
+        Some(m) if m.shop > 0 => {
+            if shop_front::vietnamese(m.shop) {
+                Some(Trade::Noodles)
+            } else if word_is(unit.word, &["KNIHKUPECTVÍ"]) {
+                Some(Trade::Books)
+            } else {
+                word_is(unit.word, &["LÉKÁRNA"]).then_some(Trade::Pharmacy)
+            }
+        }
+        _ => name.name.contains("ASIJSKÉ").then_some(Trade::Noodles),
     }
 }
 /// A shop modelled whole, with the wall that is left around it.
-fn whole(row: &Row, unit: &Unit, name: &Art, mapped: Option<Name>, span: V, ceiling: f64, out: &mut Fronts) -> Option<shop_front::Front> {
+fn whole(row: &Row, unit: &Unit, trade: shop_front::Trade, name: &Art, mapped: Option<Name>, span: V, ceiling: f64, out: &mut Fronts) -> Option<shop_front::Front> {
     let until = mapped.map_or_else(|| closing(unit.word, unit.key), |n| n.closes);
     let letters = mapped.filter(|n| n.make != Make::Lightbox);
     let mut sign = name.rect;
@@ -629,6 +638,7 @@ fn whole(row: &Row, unit: &Unit, name: &Art, mapped: Option<Name>, span: V, ceil
         sign = [sign[0] - n.ink[0], sign[1] - n.ink[1], 512., 64.];
     }
     let front = shop_front::build(&shop_front::Order {
+        trade,
         key: unit.key,
         span,
         ceiling,
@@ -723,7 +733,7 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
     }
     let cornice = if row.style < 2 { 0.275 } else { 0.13 };
     let ceiling = row.ground - cornice - 0.03;
-    if unit.open && vietnamese(unit, name) && let Some(front) = whole(row, unit, name, mapped, clear(0.03), ceiling, out) {
+    if unit.open && let Some(trade) = modelled(unit, name) && let Some(front) = whole(row, unit, trade, name, mapped, clear(0.03), ceiling, out) {
         out.whole.push(front);
         return Some(index as i32);
     }

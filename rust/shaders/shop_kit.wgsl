@@ -74,7 +74,7 @@ fn kit_material(id:i32,paint:vec3<f32>,p:Kin,y:f32,ao:f32,wide:f32)->Kit{
 }
 fn shop_kit(input:Output,f:vec4<f32>)->vec4<f32>{
  let id=i32(floor(input.detail.x+.002))-2000;let shop=floor(fract(input.detail.x+.002)*100.);
- let n0=normalize(input.geometry_normal);let wide=width_at(f);
+ let goods=id==19||id==21||id==22;let n0=normalize(input.geometry_normal);let wide=width_at(f);
  let inside=input.detail.w>15.;let turn=input.detail.w-select(10.,20.,inside);let out=vec3(sin(turn),0.,cos(turn));let open=shop_open(shop);
  let dx=dpdx(input.world);let dy=dpdy(input.world);
  // Metres across the face: along the wall and up it, or into it where the face turns away.
@@ -102,8 +102,9 @@ fn shop_kit(input:Output,f:vec4<f32>)->vec4<f32>{
  }else if(id==14){glow=input.color.rgb*(mix(1.6,9.,light.control.z)*open);
  }else if(id==15){glow=input.color.rgb*(mix(1.3,1.9,light.control.z)*open);k.colour=vec3(.45,.40,.40);
  }else if(id==16){glow=input.color.rgb*(mix(1.2,3.2,light.control.z)*open);k.colour=vec3(.35,.30,.2);
- }else if(id==19){
-  let model=textureSampleGrad(shops,shop_sampler,input.color.xy,10,ux,uy);let more=textureSampleGrad(shops,shop_sampler,input.color.xy,11,ux,uy);
+ }else if(goods){ // Each trade has a pair of layers: the bistro, books, the pharmacy.
+  let own=select(select(17,21,id==22),10,id==19);
+  let model=textureSampleGrad(shops,shop_sampler,input.color.xy,own,ux,uy);let more=textureSampleGrad(shops,shop_sampler,input.color.xy,own+1,ux,uy);
   k.colour=model.rgb*input.color.z;k.rough=max(model.a,.08);k.metal=more.r;k.tilt=kit_slope(more,false)*vec2(1.,-1.);
   p=Kin(input.color.xy,ux,uy);
  }
@@ -143,7 +144,7 @@ fn shop_kit(input:Output,f:vec4<f32>)->vec4<f32>{
   let grey=dot(g.light,vec3(.3,.59,.11));shine=mix(g.light,vec3(1.03,1.,.95)*grey,k.metal*.7);
  }
  var rgb=albedo*lit*keep+shine+glow;
- if(id==19){rgb=goods_lit(k.colour,k.rough,k.metal,ao,n,GoodsAt(input.world,n0,out,f.x,open));}
+ if(goods){rgb=goods_lit(k.colour,k.rough,k.metal,ao,n,GoodsAt(input.world,n0,out,f.x,open));}
  let rgba=max(vec4(rgb,1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}
  return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
