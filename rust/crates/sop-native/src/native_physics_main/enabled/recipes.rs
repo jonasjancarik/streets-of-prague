@@ -288,8 +288,8 @@ impl State {
     // One speculative try in the half-tile approach band. If evicted or
     // cancelled, it gets one more try on entering the simulated area.
     // Holding still or leaving and re-entering never repeats a near cook.
-    pub(super) fn approach_slot(&self, generation: u64, distance2: f64, tile: f64) -> Option<(usize, bool)> {
-        if distance2 > (LIFE_RADIUS + tile * 0.5).powi(2) {
+    pub(super) fn approach_slot(&self, generation: u64, distance2: f64, tile: f64, closest2: f64) -> Option<(usize, bool)> {
+        if closest2 > (LIFE_RADIUS + tile * 0.5).powi(2) {
             return None;
         }
         let near = distance2 <= LIFE_RADIUS * LIFE_RADIUS;
@@ -299,7 +299,9 @@ impl State {
         Some((self.warm_attempts.iter().position(|g| *g == 0)?, near))
     }
 
-    pub fn plan_lookahead(&mut self, cache: &Cache<PreparedTile>, player: [f64; 2]) -> Option<Work> {
+    pub fn plan_lookahead(
+        &mut self, cache: &Cache<PreparedTile>, player: [f64; 2], ahead: Option<[f64; 2]>,
+    ) -> Option<Work> {
         if !self.native_full_city_cache49_selected()
             || !self.ready()
             || self.pending.is_some()
@@ -322,10 +324,14 @@ impl State {
                 let tile = r.payload.as_ref()?;
                 let src = tile.physics.as_ref().ok()?.as_ref()?;
                 let distance = distance_squared(player, tile.world.bounds);
-                let (slot, near) = self.approach_slot(r.ticket.generation, distance, tile.world.index.tile)?;
+                // A service car can reach the forward edge before the player
+                // reaches the half-tile band. Only the actual player position
+                // can spend the second, near attempt.
+                let closest = ahead.map_or(distance, |p| distance.min(distance_squared(p, tile.world.bounds)));
+                let (slot, near) = self.approach_slot(r.ticket.generation, distance, tile.world.index.tile, closest)?;
                 (src.capture_profile() == Profile::NativeFullCityCache49
                     && !scene.matches_source(r.ticket, src))
-                .then_some((distance, r.ticket, tile, src, slot, near))
+                .then_some((closest, r.ticket, tile, src, slot, near))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.generation.cmp(&b.1.generation)))?;
         let CookQuote { source_bytes, conversion_bytes, limits, bytes } = self.cook_worker_quote(tile, source).ok()?;

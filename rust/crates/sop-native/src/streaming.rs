@@ -2523,8 +2523,11 @@ impl Streaming {
             && self.wires.pending_jobs() + self.shades.pending_jobs() + self.tram_rails.pending_jobs()
                 + self.tram_bed.pending_jobs() + self.water.pending_jobs() == 0
             && let Some(p) = physics.as_deref_mut()
-            && self.memory.collision_lookahead().is_some()
-            && let Some(work) = p.plan_lookahead(&self.cache, point)
+            && let Some(radius) = self.memory.collision_lookahead()
+            && let Some(work) = p.plan_lookahead(&self.cache, point,
+                worker_pool::journey_point(point, self.index.tile, radius,
+                    (game.driving && !options.car_absent && options.player_air.is_none()
+                        && load_target.is_none()).then_some([game.car.vx, game.car.vy])))
         {
             crate::native_physics_io::start_cook(work,runtime,proxy);
         }

@@ -1235,14 +1235,18 @@ fn gpu_page_hold_keeps_initial_and_admitted_cpu_scene_until_actual_resume() {
 fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let (mut probe, _, _, _) = setup();
     // One far approach attempt, one on joining the physical population.
-    assert_eq!(probe.approach_slot(1, 456_f64.powi(2), 250.), None);
-    assert_eq!(probe.approach_slot(1, 455_f64.powi(2), 250.), Some((0, false)));
+    assert_eq!(probe.approach_slot(1, 456_f64.powi(2), 250., 456_f64.powi(2)), None);
+    assert_eq!(probe.approach_slot(1, 455_f64.powi(2), 250., 455_f64.powi(2)), Some((0, false)));
+    // Wilsonova to 61_67, 488 m from the car but only 288 m from the
+    // projected position. This is still the first, speculative attempt.
+    assert_eq!(probe.approach_slot(1, 488_f64.powi(2), 250., 288_f64.powi(2)), Some((0, false)));
     probe.warm_attempts[0] = 1;
-    assert_eq!(probe.approach_slot(1, 331_f64.powi(2), 250.), None);
-    assert_eq!(probe.approach_slot(1, 330_f64.powi(2), 250.), Some((0, true)));
+    assert_eq!(probe.approach_slot(1, 488_f64.powi(2), 250., 288_f64.powi(2)), None);
+    assert_eq!(probe.approach_slot(1, 331_f64.powi(2), 250., 331_f64.powi(2)), None);
+    assert_eq!(probe.approach_slot(1, 330_f64.powi(2), 250., 330_f64.powi(2)), Some((0, true)));
     probe.warm_near |= 1;
-    assert_eq!(probe.approach_slot(1, 0., 250.), None);
-    assert_eq!(probe.approach_slot(2, 0., 250.), Some((1, true)));
+    assert_eq!(probe.approach_slot(1, 0., 250., 0.), None);
+    assert_eq!(probe.approach_slot(2, 0., 250., 0.), Some((1, true)));
     drop(probe);
     let (mut state, mut cache, game, world) = setup();
     let r1 = state.map_scope.as_ref().unwrap().clone();
@@ -1273,7 +1277,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let before = cache.counts().cpu_bytes;
     let player = [game.car.x, game.car.y];
     state.trim_recipes(&cache, before, player, None, true);
-    assert!(state.plan_lookahead(&cache, player).is_none());
+    assert!(state.plan_lookahead(&cache, player, None).is_none());
     // Test an actual upgrade from the historical 768 MiB budget. The
     // worker must fit *beside* the full mandatory lane and R2 reservation.
     for r in cache.residents().filter(|r| r.ticket.tile != HOME) {
@@ -1303,11 +1307,11 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
         gpu_requested: show || tile != older.tile,
     });
     assert!(cache.reconcile(interest(false)).unwrap().is_empty());
-    let idle = state.plan_lookahead(&cache, player).expect("spare worker and complete native source");
+    let idle = state.plan_lookahead(&cache, player, None).expect("spare worker and complete native source");
     assert!(idle.key.ticket.generation > older.generation);
     assert!(cache.counts().cpu_bytes > before);
     assert!(!state.needs_cpu_preparation(&cache));
-    assert!(state.plan_lookahead(&cache, player).is_none());
+    assert!(state.plan_lookahead(&cache, player, None).is_none());
     let cancelled = idle.key.ticket;
     state.trim_recipes(&cache, cache.cpu_limit(), player, None, false);
     assert!(idle.cancel.load(Ordering::Acquire));
@@ -1316,7 +1320,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert_eq!(state.warmed, 0);
     assert!(cache.reconcile(interest(true)).unwrap().is_empty());
     state.trim_recipes(&cache, cache.cpu_limit(), player, None, true);
-    let idle = state.plan_lookahead(&cache, player).unwrap();
+    let idle = state.plan_lookahead(&cache, player, None).unwrap();
     let ticket = idle.key.ticket;
     assert_ne!(ticket, cancelled);
     assert_eq!(ticket, older);
@@ -1326,7 +1330,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(cache.counts().cpu_bytes < charged && cache.counts().cpu_bytes > before);
     assert!(!state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
     assert!(!state.demands().iter().any(|d| d.tile == ticket.tile));
-    assert!(state.plan_lookahead(&cache, player).is_none());
+    assert!(state.plan_lookahead(&cache, player, None).is_none());
     // A held Source worker has its own ledger entry even between the
     // request and dispatch, when pending_jobs is zero. Count its actual
     // partial loan once in the target. New work still needs a fresh allowance.
@@ -1337,7 +1341,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     state.trim_recipes(&cache, steady + full, player, None, false);
     assert_eq!(cache.counts().cpu_bytes, steady + full / 2);
     assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
-    assert!(state.plan_lookahead(&cache, player).is_none());
+    assert!(state.plan_lookahead(&cache, player, None).is_none());
     drop(shared);
     // Two city jobs have consumed both slots, leaving the charged
     // recipe below target but no spare soft allowance for a third.
@@ -1349,7 +1353,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(state.reusable.iter().flatten().any(|r| r.ticket == ticket));
     assert!(!state.release_optional_recipes(&cache, player, paid + 1));
     assert_eq!(cache.counts().cpu_bytes, paid);
-    assert!(state.plan_lookahead(&cache, player).is_none());
+    assert!(state.plan_lookahead(&cache, player, None).is_none());
     assert!(cache.finish_preparation(&a));
     state.trim_recipes(&cache, paid + 1, player, None, false);
     assert_eq!(cache.counts().cpu_bytes, paid);
@@ -1397,7 +1401,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     // then acknowledge its cancellation and recheck all support.
     state.retire_unused().unwrap();
     state.synchronize(&cache).unwrap();
-    let other_job = state.plan_lookahead(&cache, player).unwrap();
+    let other_job = state.plan_lookahead(&cache, player, None).unwrap();
     assert_eq!(other_job.key.ticket, cancelled);
     state.add_demand(ticket.tile).unwrap();
     state.support_unready = true;

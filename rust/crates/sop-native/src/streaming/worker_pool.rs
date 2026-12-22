@@ -77,16 +77,22 @@ pub(crate) fn journey_source(
     if near_source(player, centre, side, ring) {
         return true;
     }
-    let Some([vx, vy]) = velocity else { return false };
+    journey_point(player, side, radius, velocity)
+        .is_some_and(|ahead| near_source(ahead, centre, side, ring))
+}
+
+/// Use the same short projection for capturing geometry and preparing
+/// collision shapes. Neither pass requests a new page for this point.
+pub(crate) fn journey_point(
+    player: [f64; 2], side: f64, radius: f64, velocity: Option<[f64; 2]>,
+) -> Option<[f64; 2]> {
+    let [vx, vy] = velocity?;
     let speed = vx.hypot(vy);
     if !speed.is_finite() || speed <= 0. {
-        return false;
+        return None;
     }
-    // A bend can place the next visible street diagonally ahead. Include
-    // already scheduled neighbours, bounded by one tile and 12 s of travel.
     let dt = (side.min(0.5 * radius) / speed).min(12.);
-    let ahead = [player[0] + vx * dt, player[1] + vy * dt];
-    near_source(ahead, centre, side, ring)
+    Some([player[0] + vx * dt, player[1] + vy * dt])
 }
 
 /// Private parking neighbours can become live pages long before the player
