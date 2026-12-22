@@ -1,6 +1,6 @@
 //! Source atlas glass1 and joinery5, within the explicit Native atmosphere profile.
 //! Opaque Lambert + emissive interiors/reflection. No scene/local-lamp claim.
-crate::antialiasing::visit::fields!(ReadyNativeWindow; pipeline, shell_pipeline, roof_pipeline; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(ReadyNativeWindow; pipeline, shell_pipeline, roof_pipeline, fitting_pipeline; owner,samples=>{owner.samples=samples;});
 mod filtering;
 use crate::{
     CameraUniform,
@@ -31,8 +31,8 @@ pub fn sun_shader()->String{
     crate::sun_shadows::material_shader(WGSL)
 }
 pub const FRAME_UPLOAD_BYTES: u64 = 48;
-pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32;
-pub const ROOF_CPU_ALLOWANCE_BYTES:usize=256*1024+std::mem::size_of::<crate::antialiasing::Pipeline>()+std::mem::size_of::<wgpu::BindGroup>()+std::mem::size_of::<wgpu::Buffer>()+16;
+pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32+crate::roof_fittings::BYTES;
+pub const ROOF_CPU_ALLOWANCE_BYTES:usize=320*1024+std::mem::size_of::<crate::roof_fittings::Shapes>()+2*std::mem::size_of::<crate::antialiasing::Pipeline>()+std::mem::size_of::<wgpu::BindGroup>()+std::mem::size_of::<wgpu::Buffer>()+16;
 pub(crate) const ROOF_TILES: &str = include_str!("../../../shaders/roof_tiles.wgsl");
 /// What roof coverings are made of: the façades' scanned materials, and how zinc, copper,
 /// slate and clay use them.
@@ -46,9 +46,10 @@ const ROOF_SKIN: &str = concat!(
 pub fn roof_shader() -> Result<String> {
     let source = sun_shader();
     let tail = include_str!("../../../shaders/native_roof_clutter.wgsl");
-    ensure!(3 * (source.len() + ROOF_TILES.len() + ROOF_SKIN.len() + tail.len() + 3) <= 256 * 1024,
+    let fittings = include_str!("../../../shaders/native_roof_fittings.wgsl");
+    ensure!(3 * (source.len() + ROOF_TILES.len() + ROOF_SKIN.len() + tail.len() + fittings.len() + 4) <= 320 * 1024,
         "roof clutter material assembly allowance");
-    Ok(format!("{source}\n{ROOF_TILES}\n{ROOF_SKIN}\n{tail}"))
+    Ok(format!("{source}\n{ROOF_TILES}\n{ROOF_SKIN}\n{tail}\n{fittings}"))
 }
 #[derive(Clone, Copy, Debug)]
 pub struct NativeWindowFrame {
@@ -186,6 +187,8 @@ pub(crate) struct ReadyNativeWindow {
     pipeline: crate::antialiasing::Pipeline,
     shell_pipeline:crate::antialiasing::Pipeline,
     roof_pipeline:crate::antialiasing::Pipeline,
+    fitting_pipeline:crate::antialiasing::Pipeline,
+    shapes:crate::roof_fittings::Shapes,
     roof_material:wgpu::BindGroup,
     pub(crate) roof_weather:wgpu::Buffer,
     _texture: wgpu::Texture,
@@ -378,7 +381,7 @@ impl ReadyNativeWindow {
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
         use crate::antialiasing::street_variants;
-        let ([pipeline,shell_pipeline,roof_pipeline],workers)=street_variants::prepare_on(adapter,device,|slot|match slot{
+        let ([pipeline,shell_pipeline,roof_pipeline,fitting_pipeline],workers)=street_variants::prepare_on(adapter,device,|slot|match slot{
             0=>crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
             label: Some("native source window HDR/depth32"),
             layout: Some(&layout),
@@ -526,8 +529,48 @@ impl ReadyNativeWindow {
             multiview_mask: None,
             cache: None,
         }),
+            // Chimneys, roof windows and the rest: one shape, an instance for each place.
+            3=>crate::antialiasing::create(device,&wgpu::RenderPipelineDescriptor {
+            label: Some("roof fittings HDR/depth32"),
+            layout: Some(&roof_layout),
+            vertex: wgpu::VertexState {
+                module: &roof_shader,
+                entry_point: Some("vs_fitting"),
+                compilation_options: Default::default(),
+                buffers: &crate::roof_fittings::layouts(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &roof_shader,
+                entry_point: Some("fs_roof_fitting"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: stone.sample_count(),
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        }),
             _=>unreachable!(),
         },street_variants::pop);
+        let shapes=crate::roof_fittings::Shapes::new(device);
         let submission = queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -550,7 +593,7 @@ impl ReadyNativeWindow {
             frame,
             material,
             material_layout,
-            pipeline,shell_pipeline,roof_pipeline,roof_material,roof_weather,
+            pipeline,shell_pipeline,roof_pipeline,fitting_pipeline,shapes,roof_material,roof_weather,
             _texture: atlas,
             _tables: tables,
         })
@@ -604,6 +647,10 @@ impl ReadyNativeWindow {
     }
     /// Select the pass-compatible pipeline before issuing any bind command.
     pub(crate) fn bind_roof_for_pass<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone, pipeline:Option<&'a wgpu::RenderPipeline>){pass.set_pipeline(pipeline.unwrap_or(&self.roof_pipeline));pass.set_bind_group(1,&self.roof_material,&[]);stone.bind_transform(pass);}
+    /// The shared roof shapes, with the roof's own materials and scans.
+    pub(crate) fn bind_fittings<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone){
+        pass.set_pipeline(&self.fitting_pipeline);pass.set_bind_group(1,&self.roof_material,&[]);stone.bind_transform(pass);self.shapes.bind(pass);
+    }
     pub(crate) fn bind_shell<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone){
         self.bind_shell_for_pass(pass,stone,None);
     }
@@ -825,7 +872,7 @@ impl crate::Renderer {
     }
     pub fn retained_native_window_buffer_bytes(&self) -> u64 {
         if self.native_windows.is_some() {
-            48 + crate::facade_tables::TABLE_BYTES
+            48 + crate::facade_tables::TABLE_BYTES + crate::roof_fittings::BYTES
         } else {
             0
         }

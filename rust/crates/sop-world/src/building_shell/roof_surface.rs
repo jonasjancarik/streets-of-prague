@@ -81,6 +81,7 @@ pub(super) fn prepare(
             }
         }
     }
+    let soft = eyebrows(v, a, codes, &normals, &active, &mut stats.work)?;
     // crownRoofs uses centimetre corner identity and insertion order.
     let mut top = BTreeMap::<[i64; 3], (f64, f64, f64)>::new();
     let mut level_ids = BTreeMap::new();
@@ -221,6 +222,11 @@ pub(super) fn prepare(
                 let un = normals[u].map(f64::from);
                 let r = v[u * 3 + f].position.map(f64::from);
                 if un[1] >= 0.15 {
+                    if soft[t] {
+                        // Tiles sweep over an eyebrow without a ridge or a valley.
+                        inside = true;
+                        break;
+                    }
                     if dot(nrm, un) > 0.995 {
                         inside = true;
                         if flat && un[1] > 0.97 {
@@ -324,6 +330,134 @@ pub(super) fn prepare(
         }
     }
     Ok(())
+}
+/// Eyebrow dormers (volské oko) come as fans of a dozen slivers, the flattest of them
+/// marked as flat roof. They take the covering of the roof they swell from, and normals
+/// halfway to the whole fan's, so that they read as one curved thing. True for their
+/// triangles.
+fn eyebrows(
+    v: &mut [Vertex],
+    a: &mut [[f32; 4]],
+    codes: &[u8],
+    normals: &[[f32; 3]],
+    active: &impl Fn(usize) -> bool,
+    work: &mut u64,
+) -> Result<Vec<bool>> {
+    const SLIVER: f64 = 1.2;
+    let n = codes.len();
+    let mut soft = vec![false; n];
+    let mut small = Vec::<(usize, f64)>::new();
+    for t in 0..n {
+        charge(work, 1)?;
+        if !active(t) || !matches!(codes[t] & 15, 1..=7) || normals[t][1] <= 0.2 {
+            continue;
+        }
+        let [p, q, r] = [0, 1, 2].map(|k| v[t * 3 + k].position.map(f64::from));
+        let area = length(cross(sub(q, p), sub(r, p))) / 2.;
+        if area > 0. && area < SLIVER {
+            small.push((t, area));
+        }
+    }
+    let mut parent = (0..small.len()).collect::<Vec<_>>();
+    let mut sides = BTreeMap::<([i64; 3], [i64; 3]), Vec<usize>>::new();
+    for (i, &(t, _)) in small.iter().enumerate() {
+        for e in 0..3 {
+            let (p, q) = (key(v[t * 3 + e]), key(v[t * 3 + (e + 1) % 3]));
+            let side = sides.entry((p.min(q), p.max(q))).or_default();
+            for &j in side.iter() {
+                charge(work, 1)?;
+                if dot(normals[t].map(f64::from), normals[small[j].0].map(f64::from)) > 0.55 {
+                    let (x, y) = (root(&mut parent, i), root(&mut parent, j));
+                    parent[x] = y;
+                }
+            }
+            side.push(i);
+        }
+    }
+    drop(sides);
+    let mut fans = BTreeMap::<usize, Vec<usize>>::new();
+    for i in 0..small.len() {
+        let r = root(&mut parent, i);
+        fans.entry(r).or_default().push(i);
+    }
+    for fan in fans.values() {
+        charge(work, fan.len() as u64)?;
+        let covered = |i: &&usize| matches!(codes[small[**i].0] & 15, 1..=4);
+        let area = fan.iter().map(|&i| small[i].1).sum::<f64>();
+        if fan.iter().filter(covered).count() < 6 || area > 14. {
+            continue;
+        }
+        let Some(&lead) = fan
+            .iter()
+            .filter(covered)
+            .max_by(|x, y| small[**x].1.total_cmp(&small[**y].1))
+        else {
+            continue;
+        };
+        let lead = small[lead].0;
+        let (colour, cover) = (v[lead * 3].color, f32::from(codes[lead] & 15));
+        let mut mean = [0f64; 3];
+        for &i in fan {
+            let (t, area) = small[i];
+            for (m, x) in mean.iter_mut().zip(normals[t]) {
+                *m += f64::from(x) * area;
+            }
+        }
+        let l = length(mean);
+        if l <= 0. {
+            continue;
+        }
+        for &i in fan {
+            let t = small[i].0;
+            soft[t] = true;
+            let half: P = std::array::from_fn(|k| f64::from(normals[t][k]) * 0.55 + mean[k] / l * 0.45);
+            let l = length(half);
+            for k in t * 3..t * 3 + 3 {
+                v[k].normal = half.map(|x| (x / l) as f32);
+                v[k].color = colour;
+                a[k][3] = cover;
+            }
+        }
+    }
+    Ok(soft)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_eyebrow_takes_its_roof_and_loses_its_creases() {
+        // Eight slivers from one apex, two of them marked flat, beside a big slope.
+        let at = |x: f64, y: f64, z: f64| Vertex { position: [x as f32, y as f32, z as f32], color: [0.5, 0.2, 0.1], ..Vertex::default() };
+        let rim = |i: usize| {
+            let x = -1. + 0.25 * i as f64;
+            at(x, 10. - x * x * 0.6, 2.2)
+        };
+        let (mut v, mut codes) = (Vec::new(), Vec::new());
+        for i in 0..8 {
+            v.extend([at(0., 10.05, 0.), rim(i), rim(i + 1)]);
+            codes.push(if i == 3 || i == 4 { 7 } else { 1 });
+        }
+        for w in &mut v[9..15] {
+            w.color = [0.2; 3];
+        }
+        v.extend([at(-20., 10., 0.), at(-20., 5., 8.), at(-10., 5., 8.)]);
+        codes.push(1);
+        let normals: Vec<[f32; 3]> = v
+            .chunks(3)
+            .map(|t| {
+                let [p, q, r] = [0, 1, 2].map(|k| t[k].position.map(f64::from));
+                let c = cross(sub(q, p), sub(r, p));
+                c.map(|x| (x / length(c)) as f32)
+            })
+            .collect();
+        assert!(normals.iter().all(|n| n[1] > 0.2));
+        let mut a = codes.iter().flat_map(|c| [[0., 0., 0., f32::from(*c)]; 3]).collect::<Vec<_>>();
+        let mut work = 0;
+        let soft = eyebrows(&mut v, &mut a, &codes, &normals, &|_| true, &mut work).unwrap();
+        assert_eq!(soft, [vec![true; 8], vec![false]].concat());
+        assert!(a.iter().all(|f| f[3] == 1.));
+        assert!(v.iter().all(|w| w.color == [0.5, 0.2, 0.1]));
+    }
 }
 fn mansards(
     v: &[Vertex],
