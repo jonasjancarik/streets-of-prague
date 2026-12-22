@@ -5,7 +5,7 @@ use serde::Deserialize;
 use std::{io::Read, mem::size_of};
 
 const ENCODED: &[u8] = include_bytes!("../../../../../assets/standing-tree-wood-v3.bin.gz");
-pub const RAW_BYTES: usize = 1062561;
+pub const RAW_BYTES: usize = 1062618;
 pub const GPU_BYTES: usize = 1061232;
 pub const ENCODED_BYTES: usize = ENCODED.len();
 // Pinned flate2 1.1.5/miniz_oxide 0.8.9 has one boxed InflateState (32 KiB
@@ -49,7 +49,7 @@ pub struct PreparedWood {
 impl PreparedWood {
     pub fn prepare() -> Result<Self> {
         ensure!(
-            ENCODED_BYTES == 337396 && ENCODED[..4] == [31, 139, 8, 0],
+            ENCODED_BYTES == 337466 && ENCODED[..4] == [31, 139, 8, 0],
             "Source wood gzip origin/header"
         );
         let mut raw = Vec::new();
@@ -61,13 +61,13 @@ impl PreparedWood {
             raw.len() == RAW_BYTES
                 && crate::asset_hash::sha256(&raw)
                     == [
-                        0x18,0xf4,0x22,0xfe,0x6a,0x0a,0xe1,0xb0,0x53,0xb4,0xbc,0xde,0x9a,0x46,0x47,0xa5,0xd1,0x4b,0x3f,0x7c,0x1c,0x37,0xa5,0xfd,0xe8,0x86,0x7d,0x09,0xbf,0xac,0x3c,0x34],
+                        0xec,0x2e,0x19,0x46,0xfc,0x3c,0xa9,0xad,0x2d,0x12,0x22,0xfe,0xc9,0x8a,0x0e,0x65,0x4f,0x5c,0xb6,0x39,0x50,0x82,0x30,0x1e,0xfd,0xa7,0x6b,0xdc,0x72,0x0b,0x39,0xc0],
             "Source wood complete SHA/size"
         );
         ensure!(&raw[..8] == b"SOPTWD01", "Source wood format");
         let n = |at| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
         ensure!(
-            n(8) == 1 && n(12) == 1265 && n(16) == 9124 && n(20) == 18960,
+            n(8) == 1 && n(12) == 1322 && n(16) == 9124 && n(20) == 18960,
             "Source wood counts"
         );
         let head = 64 + n(12);
@@ -151,6 +151,7 @@ impl PreparedWood {
             count: p.count,
             vertices: p.vertices,
             simple: p.simple,
+            shadow: None,
             bounds: p.bounds,
         })
     }

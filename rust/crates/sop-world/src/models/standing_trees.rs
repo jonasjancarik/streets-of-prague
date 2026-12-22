@@ -5,10 +5,10 @@ use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
 const ENCODED: &[u8] = include_bytes!("../../../../assets/standing-trees-v3.bin.gz");
-pub const RAW_BYTES: usize = 1565503;
+pub const RAW_BYTES: usize = 1565654;
 /// Vertices and indices, as uploaded.
 pub const GPU_BYTES: usize = 1562952;
-const HASH: &str = "356b4b6ecb23f8a3dc3755ddd94122d831c49b6a21227eb91713d382bdfd2b55";
+const HASH: &str = "af7a4e44ff27cd62e08f25e308afda85c2c3022bf9ebe199b690c76b7bf6c37a";
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -30,6 +30,8 @@ pub struct Part {
     pub count: u32,
     pub vertices: usize,
     pub simple: Option<[u32; 2]>,
+    /// The first leaves only: enough for a shadow.
+    pub shadow: Option<[u32; 2]>,
     pub bounds: [[f32; 3]; 2],
 }
 #[derive(Deserialize)]
@@ -105,8 +107,10 @@ impl PreparedTrees {
         }
         for (i, p) in meta.parts.iter().enumerate() {
             ensure!(
-                p.simple
-                    .is_none_or(|r| r[0] as usize + r[1] as usize <= indices.len() && r[1] % 3 == 0)
+                [p.simple, p.shadow]
+                    .into_iter()
+                    .flatten()
+                    .all(|r| r[0] as usize + r[1] as usize <= indices.len() && r[1] % 3 == 0)
                     && p.kind == i
                     && p.first as usize + p.count as usize <= indices.len()
                     && p.count % 3 == 0
