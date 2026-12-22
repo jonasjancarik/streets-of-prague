@@ -202,7 +202,7 @@ fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_pa
         world.upgrade().is_none(),
         "detached draw must not keep retired home World/IR alive"
     );
-    // Six kinds of litter have 589 triangles, and two more rings of the 58-sided sack 232.
+    // Six kinds of litter have 589 triangles, and the sack went from 16 sides of 17 to 24 of 21.
     // The street props add their mesh bank and two poster sheets with mips.
-    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + (589 + 58 * 4) * 132 + 4 * 5_592_432 + sop_world::native_bins::street_props::BYTES as u64);
+    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + (589 + 24 * 21 - 16 * 17) * 132 + 4 * 5_592_432 + sop_world::native_bins::street_props::BYTES as u64);
 }

@@ -103,9 +103,9 @@ fn both_source_profiles_validate_unchanged_shared_camera_and_material_bindings()
     }
     assert_eq!(size_of::<CameraUniform>(), 80);
     assert_eq!(size_of::<[[f32; 4]; 4]>(), 64);
-    // Six kinds of litter have 589 triangles, and two more rings of the 58-sided sack 232.
+    // Six kinds of litter have 589 triangles, and the sack went from 16 sides of 17 to 24 of 21.
     // The street props add their mesh bank and two poster sheets with mips.
-    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + (589 + 58 * 4) * 132 + 4 * 5_592_432 + sop_world::native_bins::street_props::BYTES as u64);
+    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + (589 + 24 * 21 - 16 * 17) * 132 + 4 * 5_592_432 + sop_world::native_bins::street_props::BYTES as u64);
     gpu::validate_limits(&wgpu::Limits::default()).unwrap();
     let low = wgpu::Limits {
         max_storage_buffer_binding_size: 65535,
