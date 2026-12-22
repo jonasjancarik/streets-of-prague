@@ -62,44 +62,57 @@ fn crown(tree: &Packed, shape: Bounds) -> Option<Bounds> {
 // One cache per accepted picture, independent of camera, clock and weather.
 const ROWS: usize = 32;
 const MAX_BLOCKS: usize = super::frame::MAX_PACKED.div_ceil(ROWS);
+// Usually about 10k rows. Retain the exact already-computed answers
+// in at most 1 MiB. Longer ranges still use the same direct calculation.
+const CACHE_ROWS: usize = if cfg!(windows) { (1 << 20) / size_of::<Option<Bounds>>() } else { 0 };
 pub(super) const CPU_BYTES: usize =
-    size_of::<Blocks>() + MAX_BLOCKS * size_of::<Option<Bounds>>();
+    size_of::<Blocks>() + (MAX_BLOCKS + CACHE_ROWS) * size_of::<Option<Bounds>>();
 
 pub(super) struct Blocks(Vec<Option<Bounds>>);
 impl Blocks {
     pub(super) fn new() -> anyhow::Result<Self> {
         let mut blocks = Vec::new();
-        blocks.try_reserve_exact(MAX_BLOCKS)?;
+        blocks.try_reserve_exact(MAX_BLOCKS + CACHE_ROWS)?;
         Ok(Self(blocks))
     }
 
     pub(super) fn rebuild(&mut self, packed: &[Packed], source: &super::PreparedTrees) {
+        let groups = packed.len().div_ceil(ROWS);
         self.0.clear();
-        self.0.extend(packed.chunks(ROWS).map(|rows| {
+        self.0.resize(groups, None);
+        for (i, rows) in packed.chunks(ROWS).enumerate() {
             let mut lo = glam::Vec3::splat(f32::INFINITY);
             let mut hi = -lo;
+            let mut known = true;
             for tree in rows {
-                let part = source.parts().get(tree.kind[0] as usize)?;
-                let [a, b] = crown(tree, part.bounds)?;
+                let bounds = source.parts().get(tree.kind[0] as usize)
+                    .and_then(|part| crown(tree, part.bounds));
+                if self.0.len() < groups + CACHE_ROWS {
+                    self.0.push(bounds);
+                }
+                let Some([a, b]) = bounds else {
+                    known = false;
+                    if self.0.len() >= groups + CACHE_ROWS { break; }
+                    continue;
+                };
                 lo = lo.min(glam::Vec3::from_array(a));
                 hi = hi.max(glam::Vec3::from_array(b));
             }
-            Some([lo.to_array(), hi.to_array()])
-        }));
+            if known {
+                self.0[i] = Some([lo.to_array(), hi.to_array()]);
+            }
+        }
     }
 }
 
 // Avoid introducing a draw for every gap between neighbours. Short gaps
 // are painted normally. Even an alternating pathological layout can split
 // a part at most 24 times. Extra work always falls back to the full tail.
-fn runs(range: Range<u32>, mut shown: impl FnMut(u32) -> bool, mut emit: impl FnMut(Range<u32>)) {
+fn runs(range: Range<u32>, visible: impl Iterator<Item = u32>, mut emit: impl FnMut(Range<u32>)) {
     let mut first = None;
     let mut end = range.start;
     let mut splits = 0;
-    for i in range.clone() {
-        if !shown(i) {
-            continue;
-        }
+    for i in visible {
         if i - end >= 8
             && let Some(start) = first.take()
         {
@@ -128,27 +141,24 @@ pub(super) fn draw_ranges(
     emit: impl FnMut(Range<u32>),
 ) {
     let matrix = glam::Mat4::from_cols_array_2d(projection);
-    let mut previous = usize::MAX;
-    let mut outside = false;
-    runs(
-        range,
-        |i| {
-            let block = i as usize / ROWS;
-            if block != previous {
-                previous = block;
-                outside = blocks.0[block]
-                    .is_some_and(|b| !sop_world::chunks::bounds_visible(b, matrix));
-            }
-            if outside {
-                return false;
-            }
-            let Some(bounds) = crown(&packed[i as usize], shape) else {
+    let (groups, cached) = blocks.0.split_at(packed.len().div_ceil(ROWS));
+    let stride = ROWS as u32;
+    let visible = (range.start / stride..range.end.div_ceil(stride))
+        .flat_map(|i| {
+            let end = range.end.min((i + 1) * stride);
+            let outside = groups[i as usize]
+                .is_some_and(|b| !sop_world::chunks::bounds_visible(b, matrix));
+            let start = if outside { end } else { range.start.max(i * stride) };
+            start..end
+        })
+        .filter(|&i| {
+            let i = i as usize;
+            let Some(bounds) = cached.get(i).copied().unwrap_or_else(|| crown(&packed[i], shape)) else {
                 return true;
             };
             sop_world::chunks::bounds_visible(bounds, matrix) && !hidden(bounds)
-        },
-        emit,
-    );
+        });
+    runs(range.clone(), visible, emit);
 }
 
 #[cfg(test)]
@@ -163,13 +173,13 @@ mod tests {
         let mut spans = Vec::new();
         runs(
             7..70,
-            |i| matches!(i, 10 | 12 | 20 | 29 | 31),
+            (7..70).filter(|&i| matches!(i, 10 | 12 | 20 | 29 | 31)),
             |r| spans.push(r),
         );
         assert_eq!(spans, [10..21, 29..32]);
-        runs(11..17, |_| false, |_| panic!("hidden"));
+        runs(11..17, std::iter::empty(), |_| panic!("hidden"));
         spans.clear();
-        runs(7..501, |i| i % 10 == 0, |r| spans.push(r));
+        runs(7..501, (7..501).filter(|i| i % 10 == 0), |r| spans.push(r));
         assert_eq!(spans.len(), 25);
         assert!(spans.windows(2).all(|p| p[0].end <= p[1].start));
         assert!(
@@ -300,6 +310,54 @@ mod tests {
         assert!(shown(&blocks, &trees, main).is_empty());
         let i = ROWS as u32;
         assert_eq!(shown(&blocks, &trees, sun), [i..i + 1, 2 * i..2 * i + 1]);
+        Ok(())
+    }
+
+    #[test]
+    fn cached_and_direct_crowns_emit_identical_ranges() -> anyhow::Result<()> {
+        let source = PreparedTrees::prepare()?;
+        for (i, part) in source.parts().iter().enumerate() {
+            assert_eq!(i, part.kind as usize);
+        }
+        let total = CACHE_ROWS.max(ROWS * 4) + ROWS + 3;
+        let mut trees = vec![Packed::zeroed(); total];
+        for (i, tree) in trees.iter_mut().enumerate() {
+            tree.kind[0] = 8;
+            let x = if i / ROWS % 3 == 0 { 500. } else { (i % 43) as f32 - 20. };
+            tree.matrix = Mat4::from_translation(Vec3::new(x, 4., 80.)).to_cols_array();
+        }
+        trees[ROWS - 1].matrix[0] = f32::NAN;
+        let mut blocks = Blocks::new()?;
+        blocks.rebuild(&trees, &source);
+        let groups = total.div_ceil(ROWS);
+        assert_eq!(blocks.0.len(), groups + CACHE_ROWS);
+        let direct = Blocks(vec![None; groups]);
+        let shape = source.parts()[8].bounds;
+        for (row, cached) in trees.iter().zip(&blocks.0[groups..]) {
+            assert_eq!(*cached, crown(row, shape));
+        }
+        let eye = Mat4::perspective_rh(1., 1., 0.1, 200.) * Mat4::from_rotation_y(3.);
+        let sun = Mat4::orthographic_rh(-10., 10., -10., 10., 0.5, 1400.)
+            * Mat4::look_at_rh(Vec3::new(0., 25., 500.), Vec3::ZERO, Vec3::Y);
+        for projection in [eye, sun] {
+            for range in [
+                0..total,
+                7..7,
+                ROWS - 1..ROWS * 3 + 1,
+                CACHE_ROWS.saturating_sub(36)..total,
+            ] {
+                let shown = |b: &Blocks| {
+                    let mut spans = Vec::new();
+                    draw_ranges(
+                        b, &trees, range.start as u32..range.end as u32, shape,
+                        &projection.to_cols_array_2d(), |b| b[1][0] < -7.,
+                        |r| spans.push(r),
+                    );
+                    spans
+                };
+                assert_eq!(shown(&blocks), shown(&direct));
+            }
+        }
         Ok(())
     }
 
