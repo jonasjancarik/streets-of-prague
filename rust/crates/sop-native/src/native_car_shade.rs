@@ -49,7 +49,9 @@ impl App{
   }
   if let(Some(traffic),Some((motion,bridge)))=(&self.city_traffic,&self.city_motion){
    for p in bridge.merged_poses(traffic){
-    if owned==Some(p.id){continue;}
+    // The accepted pose supplies the same strict footprint as the
+    // body. Reject it before searching both car owners and the renderer.
+    if owned==Some(p.id) || !out.shade_in_view(Key::City(p.id), [p.x,p.y]) {continue;}
     let v=motion.vehicle(p.id).or_else(||traffic.vehicle(p.id)).context("actual accepted shade city owner")?;
     if !pictured(r,p.id,&v.car)?{continue;}
     ensure!([v.car.x,v.car.y,v.car.h]==[p.x,p.y,p.h],"actual accepted shade city pose changed");
@@ -72,16 +74,28 @@ impl App{
    // The lamp view below is exactly the same strict box as the shade
    // view. A rejected peer contributes to neither bank. Keep the driven
    // exception and the separate cutaway check in accepted_ground.
-   if !out.shade_in_view(Key::City(id),[car.x,car.y]) || !pictured(r,id,car)? { return Ok(()); }
-   accepted_ground(out,Key::City(id),car,ground,body.origin[2])?;
-   if crate::native_vehicle_lights::in_view(shade_view, [car.x,car.y]) {
-    let class=car.four_wheel().context("actual logical parked light class")?.class;
-    let picture=if r.near_city_cars_ready(){r.city_light_picture(id,class)?}
-     else{r.city_cars_ready().then_some((false,None))};
+   if !out.shade_in_view(Key::City(id),[car.x,car.y]) { return Ok(()); }
+   let class = car.four_wheel().context("actual logical parked light class")?.class;
+   // For an ordinary parked car one published body lookup proves both
+   // the shade and its optics. Keep the independent service/Hatch checks
+   // and the controlled shade exception outside the lamp box.
+   let ordinary = class.ordinary() && r.source_hatch_id() != Some(id);
+   if !ordinary && !pictured(r,id,car)? { return Ok(()); }
+   let near = crate::native_vehicle_lights::in_view(shade_view, [car.x,car.y]);
+   let picture = if !ordinary && !near {
+    None
+   } else if r.near_city_cars_ready() {
+    r.city_light_picture(id,class)?
+   } else {
+    r.city_cars_ready().then_some((false,None))
+   };
+   if ordinary && picture.is_none() { return Ok(()); }
+   accepted_ground(out,Key::City(id),car,*ground,body.origin[2])?;
+   if near {
     if let Some((fitted,overridden))=picture {
      let models=mvp.traffic_bodies.as_ref().context("actual parked light source metadata")?;
      out.push(crate::native_vehicle_lights::Body::from_car(Key::City(id),car,
-      crate::native_vehicle_lights::Mode::Loose,floor,below,body,
+      crate::native_vehicle_lights::Mode::Loose,floor,below,*body,
       overridden.or_else(||models.headlamp_body(car.body_key())),fitted)?)?;
     }else{out.pending();}
    }

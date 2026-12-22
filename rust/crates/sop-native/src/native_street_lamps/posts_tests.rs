@@ -239,7 +239,11 @@ fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
         assert_eq!(banner.design, design);
     }
     let mut down = [None; 32];
-    down[0] = Some(lamp.key().origin);
+    down[31] = Some(lamp.key().origin);
+    state.set_post_down(down);
+    assert_eq!(state.post_down_end, 32);
+    state.set_post_down([None; 32]);
+    assert_eq!(state.post_down_end, 0);
     state.set_post_down(down);
     state
         .prepare(&loaded, &env, view, 1, owners, 0., true, 1., 79200.)
