@@ -126,20 +126,33 @@ async function look(place, hour, slot, set, again = false) {
     return call({ op: 'status' });
   };
   // Detailed house fronts are prepared after the ground, a few at a time, and until then
-  // the flat far wall is drawn. Wait for all of them, or until none has come for 15 s.
-  const fronts = async () => {
+  // the flat far wall is drawn. They also wait for their contact shade, which only gets a
+  // turn once no map tile is loading. Wait for all of them, until neither the fronts nor
+  // the map have moved for 20 s, or two minutes in all.
+  const fronts = async (label) => {
     let last = '', since = Date.now();
+    const start = since, steps = [];
+    const wanted = (c) => Math.min(c.high_walls ?? 0, c.considered_interest);
     for (;;) {
-      const c = s.close_facades;
-      if (!c || (!c.pending_jobs && c.visible_walls >= Math.min(c.high_walls ?? 0, c.considered_interest))) break;
-      const now = JSON.stringify([c.visible_walls, c.rows?.filter((r) => r.cpu || r.visible).length]);
-      if (now !== last) { last = now; since = Date.now(); }
-      if (Date.now() - since > 15_000) break;
+      const c = s.close_facades, t = s.streaming, now = Date.now();
+      if (!c || (!c.pending_jobs && c.visible_walls >= wanted(c))) break;
+      const seen = JSON.stringify([c.visible_walls, c.rows?.filter((r) => r.cpu || r.visible).length, t?.fine_ready, t?.coarse_ready, t?.collision_ready]);
+      if (seen !== last) {
+        last = seen; since = now;
+        steps.push(`${Math.round((now - start) / 1000)} s: ${c.visible_walls} fronts, ${t?.fine_ready} of ${t?.wanted} tiles`);
+      }
+      if (now - since > 20_000 || now - start > 120_000) break;
       s = await step(6);
       await delay(100);
     }
     const c = s.close_facades;
-    return c ? `${c.visible_walls} of ${Math.min(c.high_walls ?? 0, c.considered_interest)}` : 'none';
+    if (!c) return 'none';
+    if (c.visible_walls < wanted(c)) {
+      incomplete = true;
+      console.error(`${label}: INCOMPLETE, flat walls where detailed fronts belong; do not judge or compare this picture.`
+        + ` Waiting for: ${c.backpressure ?? 'nothing named'}. ${steps.slice(-12).join('; ')}`);
+    }
+    return `${c.visible_walls} of ${wanted(c)} after ${Math.round((Date.now() - start) / 1000)} s`;
   };
   const shown = [];
   try {
@@ -164,7 +177,7 @@ async function look(place, hour, slot, set, again = false) {
         const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
         await call({ op: 'orbit', yaw, pitch: Number(o.pitch ?? place.pitch ?? -0.06) });
         s = await step(24);
-        shown.push(`${view} ${await fronts()}`);
+        shown.push(`${view} ${await fronts(`${label}-${view}`)}`);
       }
       await call({ op: 'capture', path: join(out, `${label}-${view}.png`) });
     }
@@ -194,6 +207,27 @@ async function look(place, hour, slot, set, again = false) {
   }
 }
 
+let incomplete = false;
+// The game keeps an eighth of the machine's memory free and gives up as it starts when what
+// is left can't hold the map, which happens while several builds run. Wait for enough before
+// a load, with no turn taken, so that nobody queues behind it.
+const NEEDED = Number(process.env.SOP_LOOK_MEMORY_GB || 9);
+async function enoughMemory() {
+  if (process.platform !== 'win32') return;
+  const start = Date.now();
+  for (let good = 0, said = false; good < 3;) {
+    // The smaller of free memory and what Windows can still promise, as the game reads it.
+    const text = spawnSync('powershell', ['-NoProfile', '-Command',
+      '$o=Get-CimInstance Win32_OperatingSystem; [math]::Min($o.FreePhysicalMemory,$o.FreeVirtualMemory)'], { encoding: 'utf8' }).stdout;
+    const free = Number(text) / 1024 ** 2;
+    if (!(free > 0)) return;
+    good = free >= NEEDED ? good + 1 : 0;
+    if (!good && !said) { said = true; console.error(`${free.toFixed(1)} GB of memory free, waiting for ${NEEDED}…`); }
+    if (Date.now() - start > 45 * 60_000) { console.error(`still only ${free.toFixed(1)} GB free after 45 minutes; trying anyway`); return; }
+    if (good < 3) await delay(good ? 3000 : 10_000);
+  }
+}
+
 const loads = places.length * o.hours.split(',').length * sets.length;
 if (loads > 4) throw Error(`${loads} loads in one run; at most 4`);
 const where = /[\\/]worktrees[\\/]/.test(root) ? basename(root) : 'the main checkout';
@@ -203,5 +237,6 @@ const pause = existsSync(last) ? statSync(last).mtimeMs + 600_000 - Date.now() :
 if (pause > 0) { console.error(`last run was recent; waiting ${Math.ceil(pause / 1000)} s`); await delay(pause); }
 process.on('exit', () => writeFileSync(last, ''));
 const slot = await checkIn('game', `rust-look.mjs ${o.spots ?? o.name}`);
-for (const place of places) for (const hour of o.hours.split(',').map(Number)) for (const set of sets) await look(place, hour, slot, set);
-process.exit(process.exitCode ?? 0);
+for (const place of places) for (const hour of o.hours.split(',').map(Number)) for (const set of sets) { await enoughMemory(); await look(place, hour, slot, set); }
+// 3: every picture was taken, but at least one lacks its detailed house fronts.
+process.exit(process.exitCode ?? (incomplete ? 3 : 0));
