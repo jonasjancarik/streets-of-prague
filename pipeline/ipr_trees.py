@@ -1,7 +1,16 @@
 """Trees from IPR Praha's open data (Hosted/OPK_CUR_OPK_SMZ_VP_B, kod_vp 71): about
-171,000 trees on city-managed land, surveyed as points. OSM has a tenth as many.
+193,000 trees on city-managed land, surveyed as points. OSM has a tenth as many.
 
     uv run ipr_trees.py --refresh   # replaces the cached citywide inventory on success
+    uv run ipr_trees.py --tiles ../public/data/praha_now --out DIR   # tiles already built
+
+The service lists many trees more than once: in November 2026 its 279,395 points stood in
+194,771 places, 17,056 of them listed five times, and some 1,900 more pairs were the same
+tree surveyed again a hand's breadth away. The download is kept as it came; what is read
+from it (distinct below) has one tree in each place. --tiles takes the copies out of tiles
+built before that, and writes the tiles that change, with nothing but their trees changed,
+into --out/tiles. (A tile's *.passages.json.gz is bound to the tile's bytes: prepare those
+again afterwards, scripts/rust-prepare-passages.mjs.)
 
 build_tiles.py merges them with OSM's trees (merge below): where both have a tree
 within DUPLICATE metres, IPR's stands (its position is surveyed), and OSM's is left
@@ -15,6 +24,7 @@ import argparse
 from collections import Counter
 import json
 import time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -27,6 +37,9 @@ import ipr_open
 URL = "https://mp.iprpraha.cz/arcgis/rest/services/Hosted/OPK_CUR_OPK_SMZ_VP_B/FeatureServer/0/query"
 CACHE = Path(__file__).parent / ".cache" / "trees" / "trees.json"
 DUPLICATE = 2.5
+# Two surveyed trunks this near (m) are one tree. Nearly all pairs up to here are far apart in
+# the list, as two surveys of one tree are; from about 0.5 m on they are neighbours in it.
+SAME = 0.3
 # kod_drevin → kind (1 jehličnatý = conifer, 3 ovocný = fruit; listnatý, smíšený and vřesovištní are plain).
 KINDS = {1: 1, 3: 2}
 
@@ -62,13 +75,43 @@ def download(*, refresh=False):
     return out
 
 
+def stands_for(xy):
+    """For each point (metres), the index of the point that stands for it: the first one
+    listed within SAME that is kept itself, or its own."""
+    first = np.arange(len(xy))
+    if len(xy) < 2:
+        return first
+    points = shapely.points(xy)
+    later, earlier = shapely.STRtree(points).query(points, predicate="dwithin", distance=SAME + 1e-6)
+    before = earlier < later
+    later, earlier = later[before], earlier[before]
+    for k in np.lexsort((earlier, later)).tolist():
+        i, j = later[k], earlier[k]
+        if first[i] == i and first[j] == j:
+            first[i] = j
+    return first
+
+
+def distinct(rows):
+    """The survey's rows (lon, lat, kind) with one for each tree. A tree keeps the first known
+    kind among its copies."""
+    middle = np.radians(rows[:, 1].mean()) if len(rows) else 0
+    first = stands_for(rows[:, :2] * [111320 * np.cos(middle), 111200])
+    rows = rows.copy()
+    copies = np.flatnonzero(first != np.arange(len(rows)))
+    for i in copies.tolist():
+        if rows[first[i], 2] == 0:
+            rows[first[i], 2] = rows[i, 2]
+    return np.delete(rows, copies, axis=0)
+
+
 _table = None
 
 
 def _all():
     global _table
     if _table is None:
-        _table = np.array(download(), dtype=float).reshape(-1, 3)
+        _table = distinct(np.array(download(), dtype=float).reshape(-1, 3))
     return _table
 
 
@@ -141,7 +184,106 @@ def merge(osm, bbox, tf, *, road=None, survey=None, parking=None, stats=None):
     return kept + [[round(x, 1), round(y, 1), int(k)] if k else [round(x, 1), round(y, 1)] for x, y, k in zip(xs, ys, kinds)]
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Cache the IPR tree inventory.")
+TERRAIN = ',"nativeTerrain":'
+
+
+def tree_list(text):
+    """Where a tile's list of trees starts and ends in its JSON text, and the trees."""
+    own = text.split(TERRAIN)[0]  # (the native game's survey keeps a list of that name too)
+    if own.count('"trees":[') != 1:
+        raise ValueError("not one list of trees in the tile")
+    start = own.index('"trees":[') + len('"trees":')
+    trees, end = json.JSONDecoder().raw_decode(text, start)
+    return start, end, trees
+
+
+def moved_list(text):
+    """The same for the trees the native game's survey moved out of the way, [number of the
+    tree in the tile, x, y] (rust-survey-lanes.mjs); None in a tile without that survey."""
+    if TERRAIN not in text:
+        return None
+    if text.count(TERRAIN) != 1:
+        raise ValueError("not one native terrain in the tile")
+    at = text.index(TERRAIN)
+    terrain, stop = json.JSONDecoder().raw_decode(text, at + len(TERRAIN))
+    if text.count('"trees":[', at, stop) != 1:
+        raise ValueError("not one list of moved trees in the tile")
+    start = text.index('"trees":[', at) + len('"trees":')
+    moved, end = json.JSONDecoder().raw_decode(text, start)
+    if moved != terrain["trees"]:
+        raise ValueError("the list of moved trees isn't the native terrain's own")
+    return start, end, moved
+
+
+def read_trees(path):
+    try:
+        return path.name, tree_list(path.read_text(encoding="utf-8"))[2]
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from e
+
+
+def thin(text, gone, kinds):
+    """The tile's text without the trees numbered in `gone`, and with `kinds` ({number: kind})
+    on trees that had none. The moved trees get their new numbers; every other byte stays."""
+    start, end, trees = tree_list(text)
+    kept, numbers = [], {}
+    for i, tree in enumerate(trees):
+        if i in gone:
+            continue
+        if i in kinds:
+            tree = [*tree[:2], kinds[i], *tree[3:]]
+        numbers[i] = len(kept)
+        kept.append(tree)
+    if moved := moved_list(text):
+        first, last, rows = moved
+        if first < end:
+            raise ValueError("the native terrain comes before the trees in the tile")
+        rows = [[numbers[i], *to] for i, *to in rows if i in numbers]
+        text = text[:first] + json.dumps(rows, separators=(",", ":")) + text[last:]
+    return text[:start] + json.dumps(kept, separators=(",", ":")) + text[end:]
+
+
+def thin_tiles(source, out, jobs=4):
+    """Write the tiles of `source` that hold copies of a tree into out/tiles, without them."""
+    paths = sorted((source / "tiles").glob("*_*.json"))
+    with ProcessPoolExecutor(jobs) as pool:
+        tiles = list(pool.map(read_trees, paths, chunksize=100))
+    # All tiles at once: the two surveys of a tree can lie on either side of a tile's edge.
+    rows = [(name, i, tree) for name, trees in tiles for i, tree in enumerate(trees)]
+    first = stands_for(np.array([tree[:2] for _, _, tree in rows], dtype=float).reshape(-1, 2))
+    gone, kinds = {}, {}
+    for k in np.flatnonzero(first != np.arange(len(rows))).tolist():
+        name, i, tree = rows[k]
+        gone.setdefault(name, set()).add(i)
+        name, i, kept = rows[first[k]]
+        kind = tree[2] if len(tree) > 2 else 0
+        if kind and not (kept[2] if len(kept) > 2 else 0):
+            kinds.setdefault(name, {}).setdefault(i, kind)
+    changed = sorted(gone.keys() | kinds.keys())
+    for name in changed:
+        text = (source / "tiles" / name).read_text(encoding="utf-8")
+        build_cache.atomic(out / "tiles" / name, thin(text, gone.get(name, set()), kinds.get(name, {})).encode())
+    return {"tiles": len(paths), "trees": len(rows), "copies": sum(map(len, gone.values())),
+            "kinds": sum(map(len, kinds.values())), "changed": changed}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Cache the IPR tree inventory, or take repeated trees out of built tiles.")
     parser.add_argument("--refresh", action="store_true", help="fetch a fresh inventory even if cached")
-    print(len(download(refresh=parser.parse_args().refresh)), "trees")
+    parser.add_argument("--tiles", type=Path, metavar="MAP", help="a built map (…/praha_now) to take repeated trees out of")
+    parser.add_argument("--out", type=Path, help="with --tiles: where the changed tiles go")
+    parser.add_argument("--jobs", type=int, default=4)
+    args = parser.parse_args()
+    if args.tiles:
+        if not args.out or args.out.resolve() == args.tiles.resolve():
+            parser.error("--tiles needs --out, a folder other than the map's")
+        done = thin_tiles(args.tiles, args.out, args.jobs)
+        print(f"{done['copies']} of {done['trees']} trees were copies; {len(done['changed'])} of {done['tiles']} tiles "
+              f"written to {args.out / 'tiles'}, {done['kinds']} trees took their copy's kind")
+        return
+    rows = download(refresh=args.refresh)
+    print(len(rows), "rows,", len(distinct(np.array(rows, dtype=float).reshape(-1, 3))), "trees")
+
+
+if __name__ == "__main__":
+    main()
