@@ -1,7 +1,7 @@
 """Picture a tram with the game's own tram shader and models, without the game.
 
   uv run --with wgpu --with numpy --with pillow python assets/trams/preview.py OUT.png front,side,roof \
-      [--kind T3] [--old] [--far] [--night] [--open 0.6] [--bank .codex-attachments/cache/tram-services-v2.bin]
+      [--kind T3] [--old] [--far] [--night] [--wet 1] [--snow 1] [--open 0.6] [--bank .codex-attachments/native-beta-1fc762a18d6a/tram-services-v2.bin]
 
 Views are named below, or --from=x,y,z --at=x,y,z --fov 45 in the tram's own metres
 (x forward, y up, z to the door side). --old shows the model in the shared bank, which is
@@ -22,11 +22,11 @@ VIEWS = {  # eye, target, field of view
     "third": ((-24, 5.2, 7), (-4, 2.0, 0), 45), "over": ((-7.5, 62, 0.01), (-7.5, 0, 0), 32), "half": ((5.0, 24, 16), (-3, 1.5, 0), 38), "roof1": ((3.6, 5.4, 3.4), (1.2, 3.1, 0), 50)}
 a = argparse.ArgumentParser()
 a.add_argument("out"), a.add_argument("views", nargs="?", default="front")
-a.add_argument("--kind", default="T3"), a.add_argument("--open", type=float, default=0)
+a.add_argument("--kind", default="T3"), a.add_argument("--open", type=float, default=0), a.add_argument("--wet", type=float, default=0), a.add_argument("--snow", type=float, default=0)
 for flag in ("old", "far", "night"):
     a.add_argument("--" + flag, action="store_true")
 a.add_argument("--from", dest="eye"), a.add_argument("--at"), a.add_argument("--fov", type=float, default=45)
-a.add_argument("--bank", default=str(root.parents[2] / ".codex-attachments/cache/tram-services-v2.bin"))
+a.add_argument("--bank", default=str(root.parents[2] / ".codex-attachments/native-beta-1fc762a18d6a/tram-services-v2.bin"))
 a.add_argument("--origin", default="-4150,0,-2500", help="where in the city, for the precision of its coordinates")
 o = a.parse_args()
 while any(json.loads(p.read_text()).get("kind") == "bench" and json.loads(p.read_text()).get("status") == "running" for p in (Path.home() / ".cache/streets-of-prague/running").glob("*.json")):
@@ -187,7 +187,7 @@ for name in ["own"] if o.eye else o.views.split(","):
     bind = lambda g, e: device.create_bind_group(layout=groups[g], entries=[{"binding": k, "resource": v} for k, v in e.items()])
     whole = lambda b: {"buffer": b}
     own = bind(1, {0: whole(pose_buffer), 1: labels, 2: clamp})
-    env = bind(2, {8: whole(buf([1, float(name not in ("over", "half")), 0, 0], "UNIFORM")), 9: strips, 10: wrap})
+    env = bind(2, {8: whole(buf([1, float(name not in ("over", "half")), o.wet, o.snow], "UNIFORM")), 9: strips, 10: wrap})
     lit = bind(3, {0: whole(buf(light, "UNIFORM")), 1: none, 2: wrap, 3: sun_map.create_view(), 4: compare, 5: whole(buf([0, glow, 0, 0], "UNIFORM"))})
     encoder = device.create_command_encoder()
     p = encoder.begin_render_pass(color_attachments=[], depth_stencil_attachment={"view": sun_map.create_view(), "depth_clear_value": 1, "depth_load_op": "clear", "depth_store_op": "store"})
