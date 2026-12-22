@@ -113,7 +113,14 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
     }else{
        paint=print_sample(slot,print_cell(slot,design),uv,ux,uy);
     }
-    if(led){
+    if(slot==71){
+       // Today's menu, in chalk that a sleeve has dragged and the rain has spotted.
+       let foot=min(max(abs(ux),abs(uy))*.75+.002,vec2(.5));
+       let at=vec2(.5+.25*f32(design%2)+.25*(8./512.+clamp(uv.x,foot.x,1.-foot.x)*496./512.),.75+.25*(8./512.+clamp(uv.y,foot.y,1.-foot.y)*496./512.));
+       let chalk=textureSampleGrad(powder_coat,finish_sampler,at,ux*vec2(.242),uy*vec2(.242)).rgb;
+       let place=i.world.xz*.37;let wiped=smoothstep(.50,.92,wear_noise(uv*vec2(3.1,2.3)+place));let spots=smoothstep(.80,.88,wear_noise(uv*vec2(58.,80.)+place))*smoothstep(.35,1.,uv.y);
+       c=chalk*chalk*mix(1.,.55,.6*wiped)+vec3(.012)*wiped;c*=1.-.5*spots;c=mix(c,vec3(.085,.075,.062),.5*smoothstep(.86,1.02,uv.y+.06*wear_noise(uv.xx*vec2(19.,3.)+place)));rough=.9;
+    }else if(led){
        c=vec3(.012);glow=paint*mix(.62,.55,dark);rough=.12;glass=1.;
     }else if(slot<10){
        // Tubes behind the paper: a little brighter by the lamps than in the corners.
@@ -251,9 +258,9 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
        c=mix(c,prop_worn(c,p,n,fine,true),.7*kept*options.x);
     }else if(material==6){glow=c*i.uv.y*dark;rough=.4;
     }else if(material==7){
-       // Timber. The number gives the way of the grain: .8 along x, .5 upright, .2 along z.
+       // Timber. The number gives the way of the grain: .8 along x (.9 where it bends), .5 upright, .2 along z.
        let along=select(select(p.z,p.y,i.uv.y>.35),p.x,i.uv.y>.65);
-       let across=select(select(p.x+p.y*1.7,p.x+p.z*1.7,i.uv.y>.35),p.z+p.y*1.7,i.uv.y>.65);
+       let across=select(select(p.x+p.y*1.7,p.x+p.z*1.7,i.uv.y>.35),select(p.z,0.,i.uv.y>.85)+p.y*1.7,i.uv.y>.65);
        let board=wear_noise(vec2(floor(across*4.4)*7.3,1.7)+i.world.xz*.013);
        let wave=across+.012*wear_noise(vec2(along*2.1,across*9.+board*40.));
        let rings=wear_noise(vec2(wave*46.,along*.7+board*30.));let fibre=wear_noise(vec2(across*230.,along*5.));

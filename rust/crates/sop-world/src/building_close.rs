@@ -80,6 +80,13 @@ pub struct GroupSpec {
     pub parents: Vec<u32>,
     pub normal: [f32; 3],
 }
+/// A mapped shop at its wall; see `Wall::frontages`.
+#[derive(Clone, Copy, Debug)]
+pub struct Frontage {
+    pub at: [f64; 2],
+    pub normal: [f64; 2],
+    pub word: u8,
+}
 pub struct Wall {
     pub id: u32,
     pub parents: Vec<u32>,
@@ -91,6 +98,27 @@ pub struct Wall {
     pub plaques: Vec<f32>,
 }
 impl Wall {
+    /// Where the mapped shops of this front are: the place on the wall in map axes, the way
+    /// out and the trade's word, as `Tables::words` numbers them.
+    pub fn frontages(&self) -> impl Iterator<Item = Frontage> + '_ {
+        let place = |v: &InputVertex| [f64::from(v.vertex.position[0]), -f64::from(v.vertex.position[2])];
+        let first = self.input.first().map(|v| (place(v), f64::from(v.facade[0])));
+        // Metres on the map for a metre along the wall.
+        let run = first.and_then(|(a, u)| {
+            self.input.iter().find_map(|v| {
+                let (b, du) = (place(v), f64::from(v.facade[0]) - u);
+                (du.abs() > 0.5).then(|| [(b[0] - a[0]) / du, (b[1] - a[1]) / du])
+            })
+        });
+        let length = f64::from(self.normal[0]).hypot(f64::from(self.normal[2])).max(1e-6);
+        let normal = [f64::from(self.normal[0]) / length, -f64::from(self.normal[2]) / length];
+        self.shops.iter().filter_map(move |&[u, _, code]| {
+            let ((a, from), run) = (first?, run?);
+            let (code, along) = (code as i32, f64::from(u) - from);
+            let word = if code < 64 { code } else { code % 64 };
+            (0..63).contains(&word).then(|| Frontage { at: [a[0] + run[0] * along, a[1] + run[1] * along], normal, word: word as u8 })
+        })
+    }
     pub fn bytes(&self) -> usize {
         size_of::<Self>()
             + self.parents.capacity() * 4

@@ -402,6 +402,7 @@ pub(crate) fn prepare(
     catalogue: Arc<Catalogue>,
     source_digest: [u8; 32],
     gables: &[Option<crate::building_shell::Gable>],
+    fronts: &[crate::building_close::Frontage],
     cancelled: impl Fn() -> bool,
 ) -> Result<(Receipt,crate::native_benches::Receipt)> {
     ensure!(!cancelled(), "bin preparation cancelled");
@@ -557,7 +558,7 @@ pub(crate) fn prepare(
             }
         }
     }
-    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps,gables};
+    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps,gables,fronts};
     let (props,solids)=street_props::prepare(&around,complete,&cancelled)?;
     if !solids.is_empty(){
         let matrices=furniture::furniture_matrices(&solids,Default::default())?;
@@ -856,6 +857,7 @@ mod tests {
                 Arc::clone(&c),
                 p.source_digest,
                 &[],
+                &[],
                 || true
             )
             .is_err()
@@ -867,6 +869,7 @@ mod tests {
                 None,
                 Arc::clone(&c),
                 p.source_digest,
+                &[],
                 &[],
                 || false
             )
@@ -881,6 +884,7 @@ mod tests {
                 Some(&source),
                 foreign,
                 p.source_digest,
+                &[],
                 &[],
                 || false
             )
