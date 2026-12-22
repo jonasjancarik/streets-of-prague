@@ -1703,7 +1703,7 @@ impl State {
                 // The exact resident and source were checked above. A hit
                 // needs no job or cancellation flag. Leave any unrelated
                 // speculative cook in its own slot until its completion.
-                if self.install_checked_cook(cache, done, None)? {
+                if self.install_checked_cook(cache, done, None, credit.map(Arc::as_ref))? {
                     self.synchronize(cache)?;
                 }
                 return Ok(None);
@@ -1763,7 +1763,7 @@ impl State {
             drop(done);self.reclaim_scene_credit()?;return Ok(false);
         }
         let worker = self.pending.take();
-        self.install_checked_cook(cache, done, worker)
+        self.install_checked_cook(cache, done, worker, None)
     }
 
     fn install_checked_cook(
@@ -1771,6 +1771,7 @@ impl State {
         cache: &Cache<PreparedTile>,
         mut done: Finished,
         worker: Option<Pending>,
+        idle: Option<&TemporaryCpu>,
     ) -> Result<bool> {
         let result=done.result.as_ref().map_err(|e|anyhow::anyhow!("{e}"))
             .and_then(|c|self.scene.as_deref().unwrap().resident_shape_supplement(self.epoch,done.key.ticket,c,cache,self._charge.as_deref().unwrap())
@@ -1794,7 +1795,7 @@ impl State {
             }
             Err(e)=>{ensure!(self.failed.len()<64,"R1 failed receipt cap");self.failed.push(done.key.ticket);self.error=Some(format!("{e:#}"));self.ready=false;return Err(e);}
         };
-        self.keep_recipe(cache, &done);
+        self.keep_recipe(cache, &done, idle);
         self.scene.as_deref_mut().unwrap().prepare_install_resident_funded(self.epoch,done.key.ticket,done.result.unwrap(),cache,self._charge.as_deref().unwrap(),credit)
             .map_err(|e|anyhow::anyhow!("R1 paid resident install {:?}: {e:?}",done.key.ticket))?.publish();
         if matches!(done._pin, CookPin::Retained { .. }) {

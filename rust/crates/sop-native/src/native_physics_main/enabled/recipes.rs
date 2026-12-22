@@ -45,13 +45,21 @@ fn fits_after_return(cache: &Cache<PreparedTile>, target: usize, additional: usi
 // Keep a full worker under the hard cap. A single paid city build instead
 // needs room for its retained result as it hands off the pin. New warmup
 // work always reserves the full soft margin in fits() above.
-fn retention_limit(cache: &Cache<PreparedTile>, target: usize) -> usize {
+fn retention_limit(cache: &Cache<PreparedTile>, target: usize, shared: Option<&TemporaryCpu>) -> usize {
     let hard = cache.cpu_limit();
     let steady = hard.saturating_sub(WORKER_BYTES);
     if target <= steady {
         return target;
     }
-    if cache.counts().pending_jobs == 1 && cache.residents().any(|r| {
+    let pending = cache.counts().pending_jobs;
+    if pending == 0 && let Some(lane) = shared.filter(|p| cache.owns_temporary_cpu(p)) {
+        // The direct worker already occupies part of the hard reserve.
+        // Leave its full retained output untouched. Only the remainder
+        // offsets the spare worker, never the soft target or an actual loan.
+        let reusable = lane.bytes().min(WORKER_BYTES).saturating_sub(sop_world::tile_job::physics_budget::RETAINED_BYTES);
+        return target.min(hard.saturating_sub(WORKER_BYTES - reusable));
+    }
+    if pending == 1 && cache.residents().any(|r| {
         r.readiness == sop_world::streaming::Readiness::Loading && r.cpu_rejection.is_none()
     }) {
         let reserve = sop_world::tile_job::physics_budget::RETAINED_BYTES;
@@ -116,6 +124,7 @@ impl State {
         cache: &Cache<PreparedTile>,
         target: usize,
         player: [f64; 2],
+        shared: Option<&TemporaryCpu>,
         allow_lookahead: bool,
     ) {
         self.recipe_target = target;
@@ -130,7 +139,7 @@ impl State {
                 *entry = None;
             }
         }
-        let retention_target = retention_limit(cache, target);
+        let retention_target = retention_limit(cache, target, shared);
         // A far street can have the newest ticket. Under pressure release
         // distant recipes first, keeping required and near support longest.
         // Only rank when another consumer actually needs space.
@@ -187,7 +196,8 @@ impl State {
         self.reusable[0] = Some(Box::new(recipe));
     }
 
-    pub(super) fn keep_recipe(&mut self, cache: &Cache<PreparedTile>, done: &Finished) {
+    pub(super) fn keep_recipe(&mut self, cache: &Cache<PreparedTile>, done: &Finished,
+        idle: Option<&TemporaryCpu>) {
         if !self.r2_requested || done.source.capture_profile() != Profile::NativeFullCityCache49 {
             return;
         }
@@ -204,10 +214,14 @@ impl State {
                 if cache.owns_temporary_cpu(p) => p.bytes(),
             _ => 0,
         };
-        let limit = retention_limit(cache, self.recipe_target);
+        let shared = match &done._pin {
+            CookPin::SharedWorker { _permit } => Some(_permit.as_ref()),
+            _ => idle,
+        };
+        let limit = retention_limit(cache, self.recipe_target, shared);
         if !fits_after_return(cache, limit, bytes, refund) {
             tracing::debug!(target:"sop_native::residency", ticket=?done.key.ticket,
-                bytes, refund, limit, cap=cache.cpu_limit(), headroom=cache.cpu_headroom(),
+                bytes, refund, limit, lane=shared.map_or(0, |p| p.bytes()), cap=cache.cpu_limit(), headroom=cache.cpu_headroom(),
                 reason="retention", "collision discarded");
             return;
         }
@@ -346,7 +360,7 @@ impl State {
         if !cache.owns_temporary_cpu(&loan) || loan.shrink_to(bytes).is_err() {
             return;
         }
-        if !fits_after_return(cache, retention_limit(cache, self.recipe_target), 0, 0) {
+        if !fits_after_return(cache, retention_limit(cache, self.recipe_target, None), 0, 0) {
             return;
         }
         let Some(cooked) = cooked.into_cached(&done.source) else { return };
@@ -379,17 +393,17 @@ fn collision_cook_already_paid_city_build_protects_publication_without_trimming_
     // this loading ticket occupied one of the two job slots.
     let used = cap - 204 * MIB;
     let load = cache.reserve_temporary_cpu(used).unwrap();
-    let room = retention_limit(&cache, cap);
+    let room = retention_limit(&cache, cap, None);
     assert_eq!(room, cap - RETAINED_BYTES);
     assert!(fits_after_return(&cache, room, 0, 0));
     assert!(!fits(&cache, cap, 1));
-    assert!(!fits_after_return(&cache, retention_limit(&cache, used - 1), 0, 0));
-    assert_eq!(retention_limit(&cache, 0), 0);
+    assert!(!fits_after_return(&cache, retention_limit(&cache, used - 1, None), 0, 0));
+    assert_eq!(retention_limit(&cache, 0, None), 0);
     let extra = cache.reserve_temporary_cpu(room - used + 1).unwrap();
     assert!(!fits_after_return(&cache, room, 0, 0));
     drop(extra);
     assert!(cache.finish(ticket, Err(anyhow::anyhow!("cancelled load"))));
-    assert_eq!(retention_limit(&cache, cap), cap - WORKER_BYTES);
+    assert_eq!(retention_limit(&cache, cap, None), cap - WORKER_BYTES);
     drop(load);
     assert_eq!(cache.cpu_headroom(), cap);
 
@@ -398,10 +412,27 @@ fn collision_cook_already_paid_city_build_protects_publication_without_trimming_
     let target = cap - WORKER_BYTES - MIB;
     let used = target - 40 * MIB;
     let paid = cache.reserve_temporary_cpu(used).unwrap();
-    assert!(fits_after_return(&cache, retention_limit(&cache, target), 0, 0));
+    assert!(fits_after_return(&cache, retention_limit(&cache, target, None), 0, 0));
     assert!(!fits(&cache, target, 1));
-    assert!(!fits_after_return(&cache, retention_limit(&cache, used - 1), 0, 0));
+    assert!(!fits_after_return(&cache, retention_limit(&cache, used - 1, None), 0, 0));
     assert!(cache.cpu_headroom() >= WORKER_BYTES);
     drop(paid);
+    assert_eq!(cache.cpu_headroom(), cap);
+
+    // A hit on (59,63) was discarded with 197 MiB free, then requested
+    // again within 0.4 s while an already charged lane held 300 MiB.
+    let lane = cache.reserve_temporary_cpu(300 * MIB).unwrap();
+    let scene = cache.reserve_temporary_cpu(cap - lane.bytes() - 197 * MIB).unwrap();
+    let limit = retention_limit(&cache, cap, Some(&lane));
+    assert_eq!(cap - limit + lane.bytes(), WORKER_BYTES + RETAINED_BYTES);
+    assert!(fits_after_return(&cache, limit, 19 * MIB, 19 * MIB));
+    assert!(!fits_after_return(&cache, retention_limit(&cache, cap, None), 19 * MIB, 19 * MIB));
+    assert!(!fits(&cache, cap, 1));
+    assert_eq!(retention_limit(&cache, 0, Some(&lane)), 0);
+    let other = Cache::<PreparedTile>::new(Budget {
+        tiles: 2, jobs: 2, cpu_bytes: cap, gpu_bytes: 1,
+    }).unwrap();
+    assert_eq!(retention_limit(&other, cap, Some(&lane)), cap - WORKER_BYTES);
+    drop((lane, scene));
     assert_eq!(cache.cpu_headroom(), cap);
 }
