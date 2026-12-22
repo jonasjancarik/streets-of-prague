@@ -108,8 +108,8 @@ sampling, say): the check refuses the old layer, and only a later step makes the
 one. Seen on 18 October; the strict assemble after the tree sizes is the check.
 
 IPR's survey lists many trees two to five times. `ipr_trees.py` reads each once since
-22 December 2026; tiles built before that hold the copies (86,526 of `praha`'s 315,741
-trees, in 761 tiles). To take them out without building anything again:
+22 December 2026; tiles built before that hold the copies (87,735 of `praha`'s 315,741
+trees, in 903 tiles). To take them out without building anything again:
 
 ```bash
 uv run ipr_trees.py --tiles MAP --out THIN

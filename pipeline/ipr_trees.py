@@ -1,12 +1,12 @@
 """Trees from IPR Praha's open data (Hosted/OPK_CUR_OPK_SMZ_VP_B, kod_vp 71): about
-193,000 trees on city-managed land, surveyed as points. OSM has a tenth as many.
+192,000 trees on city-managed land, surveyed as points. OSM has a tenth as many.
 
     uv run ipr_trees.py --refresh   # replaces the cached citywide inventory on success
     uv run ipr_trees.py --tiles ../public/data/praha_now --out DIR   # tiles already built
 
 The service lists many trees more than once: in November 2026 its 279,395 points stood in
-194,771 places, 17,056 of them listed five times, and some 1,900 more pairs were the same
-tree surveyed again a hand's breadth away. The download is kept as it came; what is read
+194,771 places, 17,056 of them listed five times (the monthly updates stay beside each other), and some
+3,000 more were the same tree surveyed again up to half a metre away. The download is kept as it came; what is read
 from it (distinct below) has one tree in each place. --tiles takes the copies out of tiles
 built before that, and writes the tiles that change, with nothing but their trees changed,
 into --out/tiles. (A tile's *.passages.json.gz is bound to the tile's bytes: prepare those
@@ -37,9 +37,10 @@ import ipr_open
 URL = "https://mp.iprpraha.cz/arcgis/rest/services/Hosted/OPK_CUR_OPK_SMZ_VP_B/FeatureServer/0/query"
 CACHE = Path(__file__).parent / ".cache" / "trees" / "trees.json"
 DUPLICATE = 2.5
-# Two surveyed trunks this near (m) are one tree. Nearly all pairs up to here are far apart in
-# the list, as two surveys of one tree are; from about 0.5 m on they are neighbours in it.
-SAME = 0.3
+# Two surveyed trunks this near (m) are one tree: no two whole trees grow so close. Copies
+# within 0.3 m are mostly one office's; a district and the road authority can both list a
+# tree up to 0.5 m apart, as on Nádražní, where one calls it a broadleaf and one a conifer.
+SAME = 0.6
 # kod_drevin → kind (1 jehličnatý = conifer, 3 ovocný = fruit; listnatý, smíšený and vřesovištní are plain).
 KINDS = {1: 1, 3: 2}
 

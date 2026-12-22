@@ -27,11 +27,11 @@ class TreeCopiesTest(unittest.TestCase):
 
     def test_a_tree_surveyed_again_close_by_goes_and_a_neighbour_stays(self):
         a = [14.4, 50.08, 0]
-        again, neighbour = [14.4, 50.08 + 0.2 * METRE, 0], [14.4, 50.08 + 0.6 * METRE, 0]
+        again, neighbour = [14.4, 50.08 + 0.5 * METRE, 0], [14.4, 50.08 + 0.9 * METRE, 0]
         self.assertEqual(self.distinct([a, again, neighbour]), [a, neighbour])
 
     def test_a_chain_of_near_trees_is_not_swallowed_by_its_first(self):
-        chain = [[14.4, 50.08 + k * 0.25 * METRE, 0] for k in range(3)]
+        chain = [[14.4, 50.08 + k * 0.45 * METRE, 0] for k in range(3)]
         self.assertEqual(self.distinct(chain), [chain[0], chain[2]])
 
     def test_a_known_kind_survives_from_any_copy(self):
