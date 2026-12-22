@@ -459,6 +459,12 @@ fn collision_cook_tolerates_only_transient_soft_pressure_from_a_live_load() {
     assert!(!transient_load(&cache, target, false));
     assert!(!transient_load(&cache, 0, true));
     assert!(!transient_load(&cache, target - WORKER_BYTES, true));
+    // The generated tile at (59,69) charged 325 MiB above High while
+    // carrying its full loan. The old 288 MiB threshold retired 13 cooks.
+    let extra = cache.reserve_temporary_cpu(246 * MIB).unwrap();
+    assert!(transient_load(&cache, target, true));
+    assert!(!fits(&cache, target, 0));
+    drop(extra);
     let other = cache.reserve_temporary_cpu(cache.cpu_headroom() - WORKER_BYTES + 1).unwrap();
     assert!(!transient_load(&cache, cap - WORKER_BYTES, true));
     drop(other);

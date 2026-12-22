@@ -110,12 +110,14 @@ impl Demand {
 pub(crate) fn transient_load<T>(cache: &Cache<T>, target: usize, unpressured: bool) -> bool {
     use sop_world::tile_job::physics_budget::WORKER_BYTES;
     let free = cache.cpu_headroom();
-    let scratch = WORKER_BYTES - sop_world::tile_job::physics_budget::RETAINED_BYTES;
+    // The full temporary loan counts until publication, even for an
+    // in-place replacement whose old image is still Ready. Pause new
+    // speculation, then check the actual retained size on join. This
+    // never grants credit or removes the spare worker under the hard cap.
     unpressured && target != 0 && free >= WORKER_BYTES
-        && cache.cpu_limit().saturating_sub(free).saturating_sub(target) <= scratch
-        && cache.residents().any(|r| {
-            r.readiness == sop_world::streaming::Readiness::Loading && r.cpu_rejection.is_none()
-        })
+        && cache.cpu_limit().saturating_sub(free).saturating_sub(target) <= WORKER_BYTES
+        && cache.counts().pending_jobs != 0
+        && !cache.residents().any(|r| r.cpu_rejection.is_some())
 }
 
 #[derive(Default, serde::Serialize)]
@@ -284,8 +286,7 @@ impl Governor {
         let margin = if self.release_pressure() { 128 << 20 } else { 0 };
         self.checking_cpu = !self.pressure && !changed && self.pending.is_none()
             && held[0] >= self.targets[0] && held[1] < self.targets[1]
-            && transient_load(cache, self.targets[0], true)
-            && !cache.residents().any(|r| r.cpu_rejection.is_some());
+            && transient_load(cache, self.targets[0], true);
         if self.checking_cpu {
             tracing::debug!(target:"sop_native::residency", held=held[0], target=self.targets[0],
                 "checking tile scratch before eviction");
