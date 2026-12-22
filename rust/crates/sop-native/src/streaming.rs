@@ -1503,7 +1503,7 @@ impl Streaming {
                     || destination.is_some_and(|(point, limit)|
                         worker_pool::near_source(point,centre,index.tile,radius.min(limit))))
                 && prepared.as_mut().is_some_and(|(_,permit,budget)| {
-                    if worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget()) {
+                    if worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget(),opening_support) {
                         return true;
                     }
                     // A separately paid projection cannot consume this tile's
