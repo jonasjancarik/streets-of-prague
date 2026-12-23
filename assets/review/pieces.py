@@ -13,6 +13,10 @@ here, out, pictures = Path(__file__).resolve().parent, Path(sys.argv[1]), Path(s
 levels = {m["id"]: m["levels"] for m in json.loads((out / "models.json").read_text())}
 OWN = "Own model. Lettering and pictures drawn for this game; no real brands."
 STREET, ROOF, YARD, FENCE, GARDEN = ("street", "Street"), ("roof", "Roofs"), ("yard", "Yards and lawns"), ("fence", "Street fences"), ("garden", "Family gardens")
+FRONT = ("front", "Front gardens")
+PLANTS = "Shares one new sheet of plant pictures; it adds 5.6 MB of video memory for all front-garden plants together."
+DRAWN = "Own model. The plant pictures were drawn with an image generator for this game."
+SEASONS = "The leaves and flowers turn with the game's season and sway in the wind."
 SHEET = "Shares the street props' picture sheets. The new half of that sheet adds 5.6 MB of video memory for all street and yard pieces together."
 PLAIN = "No pictures of its own: brick, rubble and flaking paint are drawn by the shader over scans that are already loaded."
 BEFORE = "Nothing, or a hedge right on the pavement; the hedge now stands behind the fence"
@@ -88,6 +92,25 @@ PIECES = [
     P("fence-block", FENCE, "Split blocks and planks",
       ["The builders' merchant's fence since the nineties: split concrete blocks, each with its own rough face, a cast cap on every post and five stained planks bolted to steel uprights."],
       [("Replaces", BEFORE), ("Where", "Streets of family houses outside the villa quarters, and a few villas"), ("Textures", PLAIN), ("Based on", "The type in general; not checked against a particular photograph"), ("Source", OWN)], eye=[-.28, .14, .95]),
+    P("borders", FRONT, "Flower borders",
+      ["Four kinds: roses with lavender, a summer border of phlox, coneflowers, daylilies and grasses, a shady one of hydrangea, rhododendron, hostas and ferns, and an evergreen one of box, juniper and a small cypress. Each has dug earth, bark and an edge of tilted bricks or stones.",
+       "They run along the inside of the street fence. Flower colours differ from garden to garden in the game; this 3D view shows one. " + SEASONS],
+      [("Replaces", "Bare lawn"), ("Where", "Behind the street fences of family houses; about two in three gardens have some. Made up: the map does not say what grows there"), ("Textures", PLANTS), ("Source", DRAWN)], eye=[.2, .3, 1.3]),
+    P("climbers", FRONT, "Ivy and climbing roses",
+      ["Ivy hanging over the fence, and roses tied along it. Both stretch to the height and length of the fence they grow on."],
+      [("Replaces", "New"), ("Where", "A few bays of about one fence in five; made up"), ("Textures", PLANTS), ("Source", DRAWN)], eye=[.3, .3, 1.7]),
+    P("conifers", FRONT, "Row of arborvitae",
+      ["The thuja screen planted inside many fences. No two stand quite alike, and here and there one is missing. " + SEASONS],
+      [("Replaces", "New"), ("Where", "Behind one fence in ten, more often in the later suburbs; made up"), ("Textures", PLANTS), ("Source", DRAWN)], eye=[.4, .3, 1.7]),
+    P("rockery", FRONT, "Rockery",
+      ["A low mound of quarried stones with cushions of flowers, a dwarf conifer, juniper and daylilies."],
+      [("Replaces", "New"), ("Where", "On some front lawns; made up"), ("Textures", PLANTS), ("Source", DRAWN)], eye=[.4, .6, 1.8]),
+    P("rhododendron", FRONT, "Large rhododendron",
+      ["An old bush, head high, with dark leaves, flower heads and bare wood under its skirt. " + SEASONS],
+      [("Replaces", "New"), ("Where", "On about one front lawn in five; made up"), ("Textures", PLANTS), ("Source", DRAWN)], eye=[.5, .3, 1.8]),
+    P("letterbox", FENCE, "Letter box and bell",
+      ["A letter box with a worn lid and a bell push, hung on the fence beside the gate."],
+      [("Replaces", "New"), ("Where", "Next to the gate or wicket of fenced family houses"), ("Textures", PLAIN), ("Source", OWN)], eye=[.4, .3, 1.5]),
     P("sheds", GARDEN, "Garden sheds",
       ["Three sheds, stretched to each surveyed one: brown upright boards, green weatherboard with white trim, and a grey one with a corrugated roof. Tools lean on the wall, there are pots, boots and a water butt."],
       [("Replaces", "Plain coloured boxes"), ("Where", "About 31,000 mapped sheds across the city"), ("Textures", SHEET), ("Source", OWN)], eye=[.25, .35, 1.6]),

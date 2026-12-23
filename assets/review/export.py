@@ -18,10 +18,10 @@ read = lambda p: (root / p).read_text(encoding="utf-8")
 
 # --- prints: both poster sheets at half size side by side, the detail cells below at full size.
 a, b = (Image.open(root / f"rust/assets/street-ads-{k}.webp").convert("RGBA") for k in "ab")
-sheet = Image.new("RGBA", (2048, 3072))
+sheet = Image.new("RGBA", (2048, 5120))
 sheet.paste(a.resize((1024, 1024), Image.LANCZOS), (0, 0))
 sheet.paste(b.crop((0, 0, 2048, 2048)).resize((1024, 1024), Image.LANCZOS), (1024, 0))
-sheet.paste(b.crop((0, 2048, 2048, 4096)), (0, 1024))
+sheet.paste(b.crop((0, 2048, 2048, 6144)), (0, 1024))
 sheet.save(out / "prints.webp", quality=84, alpha_quality=90, method=6, exact=True)
 scans = Image.open(root / "rust/assets/street-materials-a.webp").convert("RGBA")
 scans.convert("RGB").resize((1024, 1024), Image.LANCZOS).save(out / "scans.webp", quality=88, method=6)
@@ -30,7 +30,7 @@ scans.convert("RGB").resize((1024, 1024), Image.LANCZOS).save(out / "scans.webp"
 def cell(slot, design):
     """print_cell of props.wgsl, on the sheet above."""
     if slot >= 72:
-        i = (slot - 72) % 16
+        i = (slot - 72) % 16 + 16 * (slot >= 104)
         return 512 * (i % 4) + 2, 1024 + 512 * (i // 4) + 2, 508, 508
     if slot < 10 or slot >= 50:
         i = 13 + design % 2 if slot == 70 else (design + 5 * (slot % 10)) % 13
@@ -90,13 +90,15 @@ def prop(name, level, design=3):
     for slot in np.unique(ident[ident < 128]):
         s = ident == slot
         x, y, w, h = cell(int(slot), design)
-        uv[s] = np.column_stack([(x + np.clip(t[s, 0], 0, 1) * w) / 2048, (y + np.clip(t[s, 1], 0, 1) * h) / 3072])
-        kind[s] = 3 if slot == 87 else 7 if slot == 103 else 5 if slot == 83 or slot < 10 or 50 <= slot < 60 else 2 if slot >= 88 else 1 if slot >= 72 else 4
+        uv[s] = np.column_stack([(x + np.clip(t[s, 0], 0, 1) * w) / 2048, (y + np.clip(t[s, 1], 0, 1) * h) / 5120])
+        kind[s] = 8 if slot >= 104 else 3 if slot == 87 else 7 if slot == 103 else 5 if slot == 83 or slot < 10 or 50 <= slot < 60 else 2 if slot >= 88 else 1 if slot >= 72 else 4
     if name in ("ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves", "GreenhouseGlass", "PoolWater"):
         kind[(mat == 21)] = 6
     m = packed(p, v["up"][:, :3] / 127, colour, uv, kind, mat, index.ravel())
     if "Glass" in name or name in ("ShelterRoofLeaves", "PoolWater"):
         m["glass"] = 1
+    elif names.index(name) >= names.index("BedRoses"):
+        m["glass"] = 2
     return m
 
 
@@ -163,6 +165,12 @@ PIECES = {
     "fence-mesh": front("Mesh", "Tube", "Iron", 0),
     "fence-frame": front("Frame", "Frame", "Frame", 3),
     "fence-block": front("Block", "Block", "Planks", 2),
+    "borders": [("BedRoses", -4.05, 0, 0, 180), ("BedSummer", -1.35, 0, 0, 180), ("BedShade", 1.35, 0, 0, 180), ("BedEvergreen", 4.05, 0, 0, 180)],
+    "climbers": [(n, x - 2.6, 0, 0, 0, 3) for n, x in (("PostSlim", 0), ("FenceSlim", 0), ("Ivy", 0), ("PostSlim", 2.6), ("FenceSlim", 2.6), ("ClimbingRose", 2.6), ("PostSlim", 5.2))],
+    "conifers": [("Thuja", x, 0, 0, a) for x, a in ((-1.9, 0), (-.95, 70), (0, 200), (.95, 140), (1.9, 290))],
+    "rockery": [("Rockery", 0, 0, 0, 0)],
+    "rhododendron": [("Rhododendron", 0, 0, 0, 0)],
+    "letterbox": [("PostSlim", -1.3, 0, 0, 0), ("FenceSlim", -1.3, 0, 0, 0, 3), ("LetterBox", -1.3, 0, 0, 0), ("PostSlim", 1.3, 0, 0, 0)],
     "sheds": [("Shed", -4, 0, 0, 0), ("ShedGreen", 0, 0, 0, 0), ("ShedGrey", 4, 0, 0, 0)],
     "greenhouse": [("Greenhouse", 0, 0, 0, 0), ("GreenhouseGlass", 0, 0, 0, 0)],
     "trampoline": [("Trampoline", 0, 0, 0, 0)],

@@ -32,3 +32,16 @@ greenhouse | r-greenhouse | Close up | Drawn with the game's own shader, outside
 trampoline | r-trampoline | Close up | Drawn with the game's own shader, outside the game.
 pool | r-pool | Close up | Drawn with the game's own shader, outside the game.
 growing | r-growing | Close up | Drawn with the game's own shader, outside the game.
+borders | r-front-street | Along a fence | A test scene, not the game: a planted front garden from the pavement.
+borders | r-front-inside | Garden side | The same test scene from the lawn.
+borders | r-front-over | Scene from above | The same test scene as the overhead view sees it.
+borders | r-borders | Close up | Roses with lavender, and the summer border.
+borders | r-borders-shade | Shade and evergreens | The shady and the evergreen border.
+borders | r-borders-near | At arm's length | Hostas and rhododendron from a metre and a half.
+borders | r-roses-near | Roses | A garden with white roses; the colour differs from one to the next.
+borders | r-planting-over | From above | The planting set as the overhead view sees it.
+climbers | r-climbers | Close up | Drawn with the game's own shader, outside the game.
+conifers | r-conifers | Close up | Drawn with the game's own shader, outside the game.
+rockery | r-rockery | Close up | Drawn with the game's own shader, outside the game.
+rhododendron | r-rhododendron | Close up | Drawn with the game's own shader, outside the game.
+letterbox | r-letterbox | Close up | Drawn with the game's own shader, outside the game.
