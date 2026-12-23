@@ -73,3 +73,15 @@ graves-jewish | r-graves-jewish | Close up | Drawn with the game's own shader, o
 graves-jewish | r-cemetery-jewish | Old Jewish Cemetery | The real place on the map with stand-in materials for the houses: not the game.
 tombs | r-tombs | Close up | Drawn with the game's own shader, outside the game.
 water-point | r-water-point | Close up | Drawn with the game's own shader, outside the game.
+play-tower | r-play-tower | Close up | Drawn with the game's own shader, outside the game.
+play-tower | r-play-tower-back | From behind | Drawn with the game's own shader, outside the game. In another of the five sets of colours.
+play-tower | r-playground-real | On the map | A real playground with stand-in materials for the houses and the ground: not the game.
+play-tower | r-playground-above | From above | The same shader and the plain versions that the overhead view shows, over a real playground in Letňany. Not the game.
+play-house | r-play-house | Close up | Drawn with the game's own shader, outside the game.
+play-swings | r-play-swings | Close up | Drawn with the game's own shader, outside the game.
+play-riders | r-play-riders | Close up | Drawn with the game's own shader, outside the game.
+play-round | r-play-round | Close up | Drawn with the game's own shader, outside the game.
+play-climb | r-play-climb | Close up | Drawn with the game's own shader, outside the game.
+play-climb | r-playground-pyramid | On the map | A real playground with stand-in materials for the houses and the ground: not the game.
+play-fence | r-play-fence | Close up | Drawn with the game's own shader, outside the game.
+gym | r-gym | Close up | Drawn with the game's own shader, outside the game.

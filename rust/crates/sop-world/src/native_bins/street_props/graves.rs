@@ -84,7 +84,7 @@ fn age(g: &Ground, p: P2) -> usize {
 impl Placer<'_> {
     /// A piece over sloping ground: its foot follows the slope and what stands in it stays
     /// upright. None where the ground is no plane or falls too steeply.
-    fn sloped(&self, [x, y]: P2, facing: P2, half: P2) -> Option<[f32; 16]> {
+    pub(super) fn sloped(&self, [x, y]: P2, facing: P2, half: P2) -> Option<[f32; 16]> {
         let row = [-facing[1], facing[0]];
         let h = |a: f64, b: f64| self.around.world.ground(x + row[0] * a + facing[0] * b, y + row[1] * a + facing[1] * b);
         let (l, r, f, b, mid) = (h(-half[0], 0.), h(half[0], 0.), h(0., half[1]), h(0., -half[1]), h(0., 0.));

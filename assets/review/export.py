@@ -21,7 +21,7 @@ read = lambda p: (root / p).read_text(encoding="utf-8")
 # --- prints: both poster sheets at half size side by side, the detail cells below at full size.
 a, b = (Image.open(root / f"rust/assets/street-ads-{k}.webp").convert("RGBA") for k in "ab")
 # The shops' own sheet lies at half size under them.
-TALL, SHOPS = 5120 + 2304, 4608
+TALL, SHOPS = 5120 + 2560, 4608
 sheet = Image.new("RGBA", (2048, TALL))
 shops = Image.open(root / "rust/assets/shop-art-v1.webp").convert("RGBA")
 sheet.paste(shops.resize((1024, SHOPS // 2), Image.LANCZOS), (0, 5120))
@@ -31,6 +31,8 @@ sheet.paste(b.crop((0, 2048, 2048, 6144)), (0, 1024))
 # The graves' lettering and flowers fill the corner beside the shops.
 for i in range(8):
     sheet.paste(b.crop((512 * (i % 4), 6144 + 512 * (i // 4), 512 * (i % 4) + 512, 6656 + 512 * (i // 4))), (1024 + 512 * (i % 2), 5120 + 512 * (i // 2)))
+# Under them the two rule boards.
+sheet.paste(b.crop((0, 7168, 1024, 7680)), (1024, 7168))
 sheet.save(out / "prints.webp", quality=84, alpha_quality=90, method=6, exact=True)
 scans = Image.open(root / "rust/assets/street-materials-a.webp").convert("RGBA")
 scans.convert("RGB").resize((1024, 1024), Image.LANCZOS).save(out / "scans.webp", quality=88, method=6)
@@ -122,6 +124,9 @@ def prop(name, level, design=3):
         s = ident == slot
         x, y, w, h = cell(int(slot), design)
         at = t[s]
+        board = slot >= 124 and at[:, 1].min() < 0
+        if board:
+            x, y, at = 1026 + 512 * (int(slot) - 124), 7170, at + [0, 1]
         if 120 <= slot < 124:  # as fs_prop picks the plate
             down = at[:, 1] % 1
             part = (at[:, 0] > .5) + 2 * (down > .5)
@@ -132,7 +137,7 @@ def prop(name, level, design=3):
             way = np.where(slot == 123, np.where(part < 2, 3, 0), slot - 120)
             mat[s] = np.where(slot == 122, 3, np.where((way == 1) & (colour[s] @ [.3, .55, .15] > .13), 2, way))
         uv[s] = np.column_stack([(x + np.clip(at[:, 0], 0, 1) * w) / 2048, (y + np.clip(at[:, 1], 0, 1) * h) / TALL])
-        kind[s] = 9 if 120 <= slot < 124 else 8 if slot >= 104 else 3 if slot == 87 else 7 if slot == 103 else 5 if slot == 83 or slot < 10 or 50 <= slot < 60 else 2 if slot >= 88 else 1 if slot >= 72 else 4
+        kind[s] = 9 if 120 <= slot < 124 else 1 if board else 8 if slot >= 104 else 3 if slot == 87 else 7 if slot == 103 else 5 if slot == 83 or slot < 10 or 50 <= slot < 60 else 2 if slot >= 88 else 1 if slot >= 72 else 4
     if name in ("ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves", "GreenhouseGlass", "PoolWater"):
         kind[(mat == 21)] = 6
     m = packed(p, v["up"][:, :3] / 127, colour, uv, kind, mat, index.ravel())
@@ -233,6 +238,14 @@ PIECES = {
     "graves-jewish": [("GravesJewish", -2.9, 0, 0, 0), ("GravesOldJewish", 3.1, 0, 0, 0, 6)],
     "tombs": [("TombPortal", -4.3, 0, 0, 0), ("TombChapel", 0, 0, 0, 0), ("TombWall", 4.4, 0, 0, 0)],
     "water-point": [("WaterPoint", -1.4, 0, 0, 0), ("GraveWaste", 2.1, 0, 0, 0)],
+    "play-tower": [("PlayTower", -.5, 0, -1, 0)],
+    "play-house": [("PlayHouse", 0, 0, -.6, 0)],
+    "play-swings": [("PlaySwing", -2.3, 0, 0, 0, 1), ("PlayNest", 2.3, 0, 0, 0, 3)],
+    "play-riders": [("PlayHorse", -.65, 0, 0, 20, 1), ("PlayCar", .7, 0, 0, -15, 2)],
+    "play-round": [("PlaySeesaw", 0, 0, -2.4, 0, 1), ("PlayRoundabout", -1.7, 0, .8, 0, 0), ("PlaySpinner", 1.8, 0, .4, 0, 1)],
+    "play-climb": [("PlayLogs", -3.6, 0, 0, 0, 1), ("PlayPyramid", 3.3, 0, 0, 20, 1)],
+    "play-fence": [("PlayFence", x, 0, 0, 0, 1) for x in (-2.6, 1.6, 3.6)] + [("PlayGate", -.5 - .5, 0, 0, 0, 1), ("PlayPost", 4.6, 0, 0, 0, 1), ("PlayRules", 1.5, 0, -.5, 0, 1)],
+    "gym": [("GymBars", -1.6, 0, 0, 0, 0), ("GymWalker", 3.2, 0, .9, 20, 0), ("GymPress", 3.4, 0, -1.5, 50, 0), ("GymRules", 2.6, 0, 2.6, 0, 0)],
     "growing": [("GardenBeds", -1.6, 0, 0, 0), ("Woodpile", 1.9, 0, 0, 0)],
 }
 # Of each surface of a façade: the nearest material of the props, its roughness and a fixed colour.

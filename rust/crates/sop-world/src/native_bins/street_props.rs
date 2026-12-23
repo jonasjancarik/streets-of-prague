@@ -15,6 +15,7 @@ mod garden;
 mod graves;
 mod models;
 mod planting;
+mod play;
 mod shelter;
 mod sports;
 mod yards;
@@ -29,11 +30,11 @@ pub struct Prop {
 }
 /// Besides the villa quarters' fences, which the tile's plan bounds.
 const LIMIT: usize = 640;
-pub(super) const SOLIDS: usize = 64;
+pub(super) const SOLIDS: usize = 160;
 /// Mapped shops looked at on one tile.
 pub(crate) const FRONTS: usize = 384;
 pub(super) const MAX_BYTES: usize =
-    (LIMIT + 2 * crate::villa_fences::MAX_PIECES + planting::PLANTS + sports::PIECES + graves::PIECES + 3 * crate::building_shell::yards::LIMIT) * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
+    (LIMIT + 2 * crate::villa_fences::MAX_PIECES + planting::PLANTS + sports::PIECES + graves::PIECES + play::PIECES + 3 * crate::building_shell::yards::LIMIT) * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
 /// Fast food and bistros: fewer tables, no beer and no board.
 const SNACKS: u8 = 8;
 /// Coffee and cakes: café, ice cream, confectioner's.
@@ -773,6 +774,7 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
     out.sheds();
     out.keep_doors_clear();
     out.keep_courts_clear();
+    out.keep_playgrounds_clear()?;
     if infer {
         for g in a.gables.iter().flatten() {
             out.gable(g);
@@ -786,6 +788,8 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
     out.yards();
     out.sports();
     out.graves(cancelled)?;
+    out.mapped_play();
+    out.play(cancelled)?;
     out.villas();
     if infer {
         out.planting(cancelled)?;
@@ -800,6 +804,7 @@ pub(crate) fn doors_of(world: &World, yards: &[crate::building_shell::yards::Fro
     out.yards();
     out.sports();
     out.graves(&|| false).expect("graves");
+    out.play(&|| false).expect("playgrounds");
     out.props
 }
 /// The posters on a piece, as `print_cell` in props.wgsl picks them: portraits from bit 0,

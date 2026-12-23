@@ -520,6 +520,12 @@ invented names and dates, and packs four pictures drawn with Codex from
 [Graves in Prague](https://commons.wikimedia.org/wiki/Category:Graves_in_Prague) were only looked
 at. The cemeteries' outlines (`rust/assets/cemeteries-v1.json`) are taken from OpenStreetMap by
 `street-props/cemeteries.py`, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL.
+The two boards below the graves, with the rules of a playground and of an outdoor gym, are drawn by
+`street-ads/boards.py`; the wording is the game's own. The playgrounds (`street-props/play.py`) are
+original models, made after looking at photographs in
+[Playgrounds in Prague](https://commons.wikimedia.org/wiki/Category:Playgrounds_in_Prague). Their places and
+the mapped pieces (`rust/assets/playgrounds-v1.json`) come from OpenStreetMap by
+`street-props/playgrounds.py`, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL.
 The two chalked menus (`street-props/art/`) were drawn the same way; dishes and prices are
 invented. The citylights, columns, billboards, scooters, household bins, roadworks, skips and
 scaffolding are original models in `street-props/`, drawn from ordinary Prague streets.

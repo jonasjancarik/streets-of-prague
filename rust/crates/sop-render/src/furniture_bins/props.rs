@@ -18,7 +18,7 @@ pub(super) const BUFFER: u64 = BYTES as u64;
 /// Surveyed kinds that these models replace.
 pub(super) fn replaces(kind: Kind) -> bool {
     use Kind::*;
-    matches!(kind, WallPostBox | AdvertisingColumn | Billboard | DoubleBillboard | LitBillboard | LitDoubleBillboard | StreetProp)
+    matches!(kind, WallPostBox | AdvertisingColumn | Billboard | DoubleBillboard | LitBillboard | LitDoubleBillboard | StreetProp | Swing | SpringRider | Slide | Sandpit | BoatRider)
 }
 pub(super) struct Bank {
     mesh: wgpu::Buffer,
@@ -268,7 +268,7 @@ mod tests {
                     // netting is the round one of a trampoline, a garage door is new and an
                     // inscription is worn.
                     assert!(v[15] <= 127 || (129..=128 + 27).contains(&v[15]));
-                    assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || [120, 121, 122, 123, 128 + 9, 128 + 12, 128 + 25].contains(&v[15])));
+                    assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || [120, 121, 122, 123, 124, 125, 128 + 9, 128 + 12, 128 + 25].contains(&v[15])));
                 }
             }
         }

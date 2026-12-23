@@ -6,13 +6,14 @@ Cells of 512 px from y = 6144 of rust/assets/street-ads-b.webp. The first four h
 inscriptions, four to a cell and drawn 1.25 to 1: alpha is the distance to the letter's edge,
 half being the edge, so that the shader cuts them sharp however near one stands. All names are
 invented. The next four are the pictures of graves-prompts.json, drawn on flat blue and keyed
-out as in plants.py. The rest is free. Run assets/street-props/compress.py afterwards.
+out as in plants.py. Then come the rule boards of boards.py; six cells are free. Run assets/street-props/compress.py afterwards.
 """
 import argparse, json
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import distance_transform_edt
+import boards
 
 here = Path(__file__).resolve().parent
 p = argparse.ArgumentParser()
@@ -107,6 +108,10 @@ for i, name in enumerate(json.loads((here / "graves-prompts.json").read_text(enc
         fill, seen = fill + k * blur(rgb), seen + k * blur(w)
     c[..., :3] = np.where(w > 0.98, c[..., :3], fill / np.maximum(seen, 1e-4))
     low[CELL:2 * CELL, i * CELL:(i + 1) * CELL] = c
+for i, draw in enumerate(boards.BOARDS):
+    c = np.asarray(draw().resize((508, 508), Image.LANCZOS), "f4") / 255
+    low[2 * CELL:3 * CELL, i * CELL:(i + 1) * CELL, :3] = np.pad(c, ((2, 2), (2, 2), (0, 0)), "edge")
+    low[2 * CELL:3 * CELL, i * CELL:(i + 1) * CELL, 3] = 1
 low = Image.fromarray((low.clip(0, 1) * 255).round().astype("u1"), "RGBA")
 path = here.parents[1] / "rust/assets/street-ads-b.webp"
 whole = Image.new("RGBA", (2048, 8192))
@@ -118,5 +123,5 @@ new.replace(path)
 if o.preview:
     back = Image.new("RGBA", low.size, (70, 74, 78, 255))
     back.alpha_composite(low)
-    back.convert("RGB").crop((0, 0, 2048, 1024)).save(o.preview, quality=88)
+    back.convert("RGB").crop((0, 0, 2048, 1536)).save(o.preview, quality=88)
 print(path.stat().st_size, "bytes")

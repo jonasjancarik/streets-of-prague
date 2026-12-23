@@ -24,6 +24,8 @@ struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@l
 /// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers,
 /// and under them the cells of street-ads/details.py, plants.py and graves.py.
 fn print_cell(slot:i32,design:i32)->vec4<f32>{
+ // 124 and 125 with 128 added are the rule boards, two rows further down.
+ if(slot>=252){return vec4(f32(512*(slot-252))+2.,7170.,508.,508.);}
  if(slot>=120){let i=slot-120;return vec4(f32(512*(i%4))+2.,f32(6144+512*(i/4))+2.,508.,508.);}
  if(slot>=104){let i=slot-104;return vec4(f32(512*(i%4))+2.,f32(4096+512*(i/4))+2.,508.,508.);}
  if(slot>=72){let i=(slot-72)%16;return vec4(f32(512*(i%4))+2.,f32(2048+512*(i/4))+2.,508.,508.);}
@@ -159,7 +161,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
  // Nets are too fine to throw a shadow worth keeping.
  if(i.uv.x<-25.5){discard;}
  let ux=dpdx(i.uv);let uy=dpdy(i.uv);if(i.uv.x<143.5){return;}
- let slot=i32(floor((i.uv.x+.5)*.5));if((slot<104&&slot!=87&&slot!=80&&slot!=82)||(slot>=120&&slot<124)){return;}
+ let slot=i32(floor((i.uv.x+.5)*.5));if((slot<104&&slot!=87&&slot!=80&&slot!=82)||(slot>=120&&slot<124)||(slot>=124&&i.uv.y<0.)){return;}
  if(detail_sample(slot,vec2(i.uv.x-2.*f32(slot),i.uv.y),ux,uy).a<select(.45,leaf_edge(ux,uy),slot>=104)){discard;}
 }
 @fragment fn fs_prop(i:PropOut)->@location(0) vec4<f32>{
@@ -170,8 +172,9 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
  let dark=options.z;
  var c=i.color;var glow=vec3(0.);var leaf=0.;var rough=.8;var glass=0.;var metal=0.;
  if(i.uv.x>-.5){
-    let slot=i32(floor((i.uv.x+.5)*.5));
+    var slot=i32(floor((i.uv.x+.5)*.5));
     var uv=vec2(i.uv.x-2.*f32(slot),i.uv.y);
+    if(slot>=124&&uv.y<0.){slot+=128;uv.y+=1.;}
     let design=i32(i.edition.x);
     let led=slot>=50&&slot<60;
     var paint:vec3<f32>;
@@ -204,7 +207,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        if(way==0){c=mix(c,vec3(.60,.38,.095),ink);rough=mix(rough,.34,ink);metal=.75*ink;}
        else if(way==1){c=mix(c,mix(vec3(.60,.60,.57),vec3(.018),dark),ink);rough=mix(rough,.6,ink);}
        else{c*=1.-.80*ink;rough=mix(rough,.9,ink);}
-    }else if(slot>=104){
+    }else if(slot>=104&&slot<252){
        // Leaves and flowers. Both sides carry the normal of the whole plant, which rounds it.
        // A card seen along its edge would be a bright line, so it thins out first.
        let across=abs(dot(normalize(cross(wx,wy)),v));
@@ -245,7 +248,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        // Spray keeps its colour; the sun takes some of it, and grime goes over all.
        let q=vec2(p.x+p.z*1.3,p.y)+i.world.xz*.17;let sun=.35*smoothstep(.35,.75,prop_fbm(q*1.9));
        let print=mix(d.rgb,vec3(dot(d.rgb,vec3(.3,.55,.15)))*.9+.05,sun)*(.86+.2*prop_fbm(q*7.));
-       let covers=select(d.a,1.,slot==80||slot==82);c=mix(c,print,covers);
+       let covers=select(d.a,1.,slot==80||slot==82||slot>=252);c=mix(c,print,covers);
        rough=mix(clamp(s.rough,.3,.9),select(.42,.7,slot==80||slot==82),covers);
        if(slot==83){c=vec3(.010);glow=d.rgb*mix(.75,.60,dark);rough=.12;glass=1.;slope=vec3(0.);}
        else if(slot<74){glass=1.;rough=.1;slope=vec3(0.);}

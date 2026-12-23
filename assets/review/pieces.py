@@ -30,6 +30,11 @@ GARAGE, SPORT = ("garage", "Garages and sheds"), ("sport", "Pitches and courts")
 GRAVE = ("grave", "Cemeteries")
 CUT = "The inscriptions, wreath, chrysanthemums, fir and leaves take half of a new quarter of the shared picture sheet, which adds 5.6 MB of video memory; the granite is drawn by the shader"
 NAMES = "Own models. The flowers were drawn with an image generator for this game; every name and date is invented."
+PLAY = ("play", "Playgrounds")
+BOARDS = "The two rule boards use free cells of the sheet that the cemeteries added; the rest has no pictures"
+TOYS = "Own model. Czech playgrounds were only looked at in photographs on Wikimedia Commons; the wording of the boards is written for this game and names nobody."
+PARK = "A bare patch of ground. The map knows most playgrounds only as an outline"
+MAPPED = "1,942 playgrounds from OpenStreetMap. What is mapped there keeps its place; where little is, the rest is made up to suit the size of the ground, in one set of colours"
 LAWN = "An empty lawn with paths: the map knows a cemetery only as a park"
 CORDS = "None of its own: the cords and wire are drawn by the shader, open close to and a thin veil from afar"
 LINES = "The lines the map already paints on pitches say which game it is and which way it runs. About 2,000 courts and pitches, estimated from a sample of the map"
@@ -198,6 +203,31 @@ PIECES = [
     P("water-point", GRAVE, "Water point and flower cage",
       ["A concrete trough under a tap, watering cans on chains with one missing and one left on the ground, and the wire cage for faded flowers and spent candles."],
       [("Replaces", LAWN), ("Where", "Beside the cemetery paths, about every fifty metres"), ("Textures", CUT), ("Source", NAMES)], eye=[.3, .4, 1.3]),
+    P("play-tower", PLAY, "Play tower with a bridge",
+      ["Two larch towers on zinc feet, joined by a rope bridge that sags. One has a painted roof, plywood sides and a red plastic slide, the other a climbing wall with coloured holds and a rope, a net and a fireman's pole.",
+       "It stands in gravel behind a timber edging, trodden hollow where children land."],
+      [("Replaces", PARK), ("Where", MAPPED + ". This one on grounds of more than about 200 square metres"), ("Textures", "None of its own"), ("Source", TOYS)], eye=[.35, .25, 1.4]),
+    P("play-house", PLAY, "Small house with a slide",
+      ["A platform under a pitched roof with a steel slide, steep steps with handrails, an abacus on one side and a bench underneath, on rubber tiles that have faded unevenly."],
+      [("Replaces", "The simple slide, and bare ground"), ("Where", MAPPED + ". This one on small and middling grounds and wherever a slide is mapped"), ("Textures", "None of its own"), ("Source", TOYS)], eye=[.5, .3, 1.4]),
+    P("play-swings", PLAY, "Swings and nest swing",
+      ["A larch frame with a zinc beam and real chain links, one flat seat and one for toddlers; and a steel frame with a large nest of ropes. The seats don't move yet."],
+      [("Replaces", "The simple swing"), ("Where", MAPPED), ("Textures", "None of its own"), ("Unfinished", "Nobody uses them and they hang still"), ("Source", TOYS)], eye=[.4, .25, 1.4]),
+    P("play-riders", PLAY, "Spring horse and spring car",
+      ["Two boards of coloured plastic cut to shape round a seat, on a steel spring bolted to a slab. The colours are scratched where shoes rub."],
+      [("Replaces", "The simple spring riders"), ("Where", MAPPED), ("Textures", "None of its own"), ("Source", TOYS)], eye=[.3, .35, 1.5]),
+    P("play-round", PLAY, "Seesaw, roundabout and spinner",
+      ["A seesaw on two springs over halves of car tyres, a roundabout with four seats on a chequered steel deck, and a pole to spin on, standing in a dish."],
+      [("Replaces", PARK), ("Where", MAPPED), ("Textures", "None of its own"), ("Source", TOYS)], eye=[.3, .4, 1.4]),
+    P("play-climb", PLAY, "Rope pyramid and robinia climber",
+      ["A net of red and blue ropes with cast knots round a steel mast, anchored in the ground; and crooked robinia trunks with a hemp net on one side, rungs on the other and stumps to jump between."],
+      [("Replaces", PARK), ("Where", MAPPED + ". One playground in four is built of robinia"), ("Textures", "None of its own"), ("Source", TOYS)], eye=[.25, .25, 1.3]),
+    P("play-fence", PLAY, "Picket fence, gate and rules",
+      ["Low pickets with worn paint in six colours, the gate left ajar on black hinges, and the visitors' rules on two posts, readable from a metre away."],
+      [("Replaces", PARK), ("Where", "Round about half of the playgrounds, but not where the map has its own fence. The gate faces the nearest path"), ("Textures", BOARDS), ("Unfinished", "People and cars can go through the fence"), ("Source", TOYS)], eye=[.3, .25, 1.3]),
+    P("gym", PLAY, "Outdoor gym",
+      ["A frame of grey posts and coloured clamps with bars at several heights, a ladder overhead, parallel bars and a bench for sit-ups; a walker and a leg press for two; and a board that shows how to use them."],
+      [("Replaces", PARK), ("Where", "300 outdoor gyms from OpenStreetMap"), ("Textures", BOARDS), ("Source", TOYS)], eye=[.3, .3, 1.3]),
     P("print", STREET, "Small print, tags and cloth",
       ["One sheet of pictures behind all of the above: timetables, a made-up tram map, warning plates, throw-ups and tags, torn notices, old stickers, leaves, departure boards, a rug and the washing."],
       [("Where", "On the shelters, cabinets, machines, post boxes and washing"), ("Cost", "5.6 MB of video memory, half of one sheet"), ("Source", "Drawn with an image generator for this game; type set by script. All names, numbers and texts are invented.")]),

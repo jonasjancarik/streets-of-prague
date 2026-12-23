@@ -633,7 +633,9 @@ hoops, nets and fences from the lines painted on them
 (`rust/crates/sop-world/src/native_bins/street_props/sports.rs`). Cemeteries get rows of graves
 along the direction of their paths, tombs along the walls and water points; the map's tiles
 know them only as parks, so their outlines are a file of their own
-(`assets/street-props/cemeteries.py`, `street_props/graves.rs`). The models are Blender scripts
+(`assets/street-props/cemeteries.py`, `street_props/graves.rs`). Playgrounds and outdoor gyms work
+the same way (`playgrounds.py`, `play.rs`): mapped pieces keep their places, and where few are
+mapped the rest is chosen by the size of the ground. The models are Blender scripts
 in `assets/street-props/`, and `preview.py --scene` there draws a real place without the game.
 Arched timber portals sit further back, with a meeting stile, a stone landing
 and enough steps to reach the threshold from the pavement.
