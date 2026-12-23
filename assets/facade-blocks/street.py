@@ -96,6 +96,8 @@ scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
 scene.cycles.samples = 20
 scene.cycles.use_denoising = True
+# Cut-out letters stand in up to ten layers.
+scene.cycles.transparent_max_bounces = 40
 scene.render.threads_mode = "FIXED"
 scene.render.threads = int(os.environ.get("THREADS", "2"))
 scene.view_settings.view_transform = "AgX"
