@@ -55,7 +55,7 @@ fn land_blossoms(c:vec3<f32>, p:vec2<f32>, clump:f32, width:f32)->vec3<f32>{
     }
     return out;
 }
-fn land_grass(c0:vec3<f32>,p:vec2<f32>,season:vec4<f32>)->vec3<f32>{var c=c0*season.rgb;c*=.82+.32*road_fbm(p*.18);let dry=clamp(smoothstep(.55,.75,road_fbm(p*.04+vec2(7.)))*season.w,0.,1.);c=mix(c,c*vec3(1.12,1.05,.78),dry);c=mix(c,c*vec3(1.05,.9,.7),smoothstep(.6,.8,road_fbm2(p*.15+vec2(3.)))*.6);let clump=road_noise(p*.85+vec2(41.));let seen=land_detail(p,1.2);c=mix(c,c*vec3(.84,.92,.96),smoothstep(.55,.8,clump)*seen*.7);c=mix(c,c*vec3(1.1,1.04,.86),(1.-smoothstep(.2,.45,clump))*seen*.45);c*=1.+(road_noise(p*2.3+vec2(17.))-.5)*.2*land_detail(p,.45);
+fn land_grass(c0:vec3<f32>,p:vec2<f32>,season:vec4<f32>)->vec3<f32>{var c=c0*season.rgb;let patchy=road_fbm(p*.18);c*=mix(vec3(.72,.68,.70),vec3(1.20,1.14,1.02),smoothstep(.22,.78,patchy));let dry=clamp(smoothstep(.55,.75,road_fbm(p*.04+vec2(7.)))*season.w,0.,1.);c=mix(c,c*vec3(1.12,1.05,.78),dry);c=mix(c,c*vec3(1.05,.9,.7),smoothstep(.6,.8,road_fbm2(p*.15+vec2(3.)))*.6);let clump=road_noise(p*.85+vec2(41.));let seen=land_detail(p,1.2);c=mix(c,c*vec3(.84,.92,.96),smoothstep(.55,.8,clump)*seen*.7);c=mix(c,c*vec3(1.1,1.04,.86),(1.-smoothstep(.2,.45,clump))*seen*.45);c*=1.+(road_noise(p*2.3+vec2(17.))-.5)*.2*land_detail(p,.45);
     let d = land_detail(p,.2);
     let near = land_detail(p,.035);
     let width = length(fwidth(p));

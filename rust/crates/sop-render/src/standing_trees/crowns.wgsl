@@ -43,7 +43,13 @@ fn leaf_green(tree:vec3<f32>,species:u32,own:f32,shade:f32)->vec3<f32>{
  let grey=dot(tree,vec3(.3,.59,.11));let c=mix(vec3(grey),tree,.80)*species_green(species)*.66;
  // Young shoots at the surface are yellower, old leaves inside bluer and duller.
  let hue=clamp(own*.8+(shade-.6)*.5,0.,1.);
- return c*mix(vec3(.80,.90,1.08),vec3(1.10,1.06,.86),hue);
+ return c*mix(vec3(.85,.91,.98),vec3(1.10,1.05,.88),hue);
+}
+/// A leaf in full sun mirrors the sky: it gets paler as it gets brighter, not greener.
+/// Bark and autumn colours are left as they are.
+fn sky_on_leaves(lit:vec3<f32>)->vec3<f32>{
+ let lum=dot(lit,vec3(.3,.59,.11));
+ return mix(lit,lum*vec3(1.03,1.,.91),.36*smoothstep(.05,.34,lum)*smoothstep(1.,1.15,lit.g/max(lit.r,.0001)));
 }
 /// The wood's own frame, from how the picture runs over it.
 fn bark_normal(n:vec3<f32>,world:vec3<f32>,uv:vec2<f32>,tilt:vec2<f32>)->vec3<f32>{

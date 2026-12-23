@@ -36,13 +36,15 @@ pub(crate) fn grass(season: sop_core::season::Season, straw: f64) -> [[f32; 4]; 
     let drying = ((season.dry - summer_dry) / (1. - summer_dry)).max(0.);
     let early = straw * ramp(day, 160., 196.) * (1. - ramp(day, 245., 275.));
     let total = early + (1. - early) * drying;
+    // The map's greens are paint swatches. A mown lawn in the sun is about a quarter darker.
+    const TURF: [f64; 3] = [0.76, 0.70, 0.74];
     let mut values = [[0.; 4]; 5];
     for (i, weight) in [0.5, 0.8, 1., 0.25, 0.].into_iter().enumerate() {
         let dry = total * weight;
         values[i] = [
-            ((1. + 0.15 * season.fresh) * (1. + 0.08 * dry) * (1. + 0.13 * season.cold)) as f32,
-            ((1. + 0.12 * season.fresh) * (1. - 0.04 * dry) * (1. - 0.12 * season.cold)) as f32,
-            ((1. - 0.1 * season.fresh) * (1. - 0.2 * dry) * (1. - 0.33 * season.cold)) as f32,
+            (TURF[0] * (1. + 0.15 * season.fresh) * (1. + 0.08 * dry) * (1. + 0.13 * season.cold)) as f32,
+            (TURF[1] * (1. + 0.12 * season.fresh) * (1. - 0.04 * dry) * (1. - 0.12 * season.cold)) as f32,
+            (TURF[2] * (1. - 0.1 * season.fresh) * (1. - 0.2 * dry) * (1. - 0.33 * season.cold)) as f32,
             (1. - 0.65 * season.fresh + 0.5 * dry - 0.2 * season.cold) as f32,
         ];
     }

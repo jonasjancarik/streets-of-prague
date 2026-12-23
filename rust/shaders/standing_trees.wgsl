@@ -49,6 +49,20 @@ fn year_color(c:vec3<f32>,own:f32,changes:f32,turn:f32,year:f32,tuft:f32)->vec3<
 fn car_polygon(x:f32,y:f32)->bool{
  return abs(x)<=.5 && y<=.5 && .14*(y-.5)+.23*(x-.36)<=0. && .07*(y-.5)-.10*(x+.43)<=0.;
 }
+/// A conifer's plain skirts are made to be seen from above. From the street, and close by,
+/// they are the dark twigs behind its boughs, with gaps between them.
+fn inner_boughs(i:Out)->vec4<f32>{
+ let to=camera.eye.xyz-i.world;let away=length(to);
+ let near=(1.-smoothstep(70.,130.,away))*(1.-smoothstep(.50,.72,to.y/away));
+ if(near<=0.){return vec4(1.);}
+ let p=i.crown.xy;let r=max(length(p),.01);let dx=dpdx(p);let dy=dpdy(p);
+ let down=.62;let turn=9./TAU;
+ let at=vec2(atan2(p.y,p.x)*turn+floor(i.world.y*down)*.37,i.world.y*down);
+ let ux=vec2((p.x*dx.y-p.y*dx.x)/(r*r)*turn,dpdx(i.world.y)*down);let uy=vec2((p.x*dy.y-p.y*dy.x)/(r*r)*turn,dpdy(i.world.y)*down);
+ let q=clamp(fract(at),vec2(.02),vec2(.98));let scale=vec2(.25,.5);
+ let seen=textureSampleGrad(sprays,leaf_sampler,(vec2(3.,1.)+q)*scale,ux*scale,uy*scale);
+ return vec4(vec3(mix(1.,seen.r*.62,near)),mix(1.,seen.a+.12,near));
+}
 fn over_car(world:vec3<f32>)->bool{
  if frame.car_eye.w==0. || any(camera.eye.xyz!=frame.car_eye.xyz) {return false;}
  let ray=world-camera.eye.xyz;
@@ -66,7 +80,7 @@ fn over_car(world:vec3<f32>)->bool{
    if(select(leaf.a,leaf_cover(leaf.a,i.uv),leafy)*card_facing(i)<.40||(!leafy&&fract(i.part.z*7.13)<.62)){discard;}
    if(leafy){
      let turn=clamp(frame.season.x*1.7-clamp(i.state.y+(i.part.z-.5)*.3,0.,1.)*.7,0.,1.)*changes;
-     c=year_color(leaf_green(c,species,i.part.z,i.part.w),i.state.y,changes,turn,i.state.z,1.)*leaf.r*1.6*mix(.34,1.16,smoothstep(.12,1.,i.part.w));
+     c=year_color(leaf_green(c,species,i.part.z,i.part.w),i.state.y,changes,turn,i.state.z,1.)*leaf.r*1.6*mix(.22,1.15,smoothstep(.12,1.,i.part.w));
      let tilt=leaf.gb*2.-1.;n=normalize(n+(normalize(i.leaf_across)*tilt.x+normalize(i.leaf_along)*tilt.y)*.85);
    }else{c=vec3(.20,.17,.14)*leaf.r*1.5*mix(.6,1.1,i.part.w);}
  }else if(i.kind<2u&&i.tuft.z> -3.4&&i.tuft.z< -1.5&&i.part.y> -3.5){c=vec3(.215,.188,.158);}else if(i.part.y< -4.5){
@@ -75,7 +89,9 @@ fn over_car(world:vec3<f32>)->bool{
    if(i.part.z<.5){n=bark_normal(n,i.world,i.uv,(grain.gb*2.-1.)*.35);}
  }
  else if(i.part.y< -3.5){c=vec3(.17,.147,.122)*mix(1.,.7,i.part.z);}
- else if(i.kind<4u){if(i.tuft.z< -3.5){let fallen=clamp(frame.season.x*2.-.8,0.,1.)*changes;twig=bare_twig(i.tuft,fallen,i.crown.xy,1.,i.crown.z);}else{twig=bare_twig(i.tuft,i.state.x,i.crown.xy,step(.5,normalize(camera.eye.xyz-i.world).y),i.crown.z);}if(twig<0.){discard;}c=year_color(c,i.state.y,changes,i.crown.w,i.state.z,i.tuft.z);if(i.tuft.z>=0.&&frame.weather.w<.5){c*=mix(1.,.58,1.-smoothstep(0.,.6,i.state.x));}c=mix(c,vec3(.23,.2,.18),twig);if(i.tuft.z>=0.){let rim=smoothstep(.72,.94,length(i.tuft.xy));c*=mix(1.,.5,rim);}n=select(-n,n,front);}
+ else if(i.kind<4u){if(i.tuft.z< -3.5){let fallen=clamp(frame.season.x*2.-.8,0.,1.)*changes;twig=bare_twig(i.tuft,fallen,i.crown.xy,1.,i.crown.z);}else{twig=bare_twig(i.tuft,i.state.x,i.crown.xy,step(.5,normalize(camera.eye.xyz-i.world).y),i.crown.z);}if(twig<0.){discard;}c=year_color(c,i.state.y,changes,i.crown.w,i.state.z,i.tuft.z);if(i.tuft.z>=0.&&frame.weather.w<.5){c*=mix(1.,.58,1.-smoothstep(0.,.6,i.state.x));}c=mix(c,vec3(.23,.2,.18),twig);if(i.tuft.z>=0.){let rim=smoothstep(.72,.94,length(i.tuft.xy));c*=mix(1.,.5,rim);}n=select(-n,n,front);
+   if(i.kind==3u&&twig<.5){let inner=inner_boughs(i);if(inner.w<.4){discard;}c*=inner.rgb;}
+ }
  else {if(i.part.x==2.){c=mix(vec3(.94,.88,.70),vec3(.91,.72,.78),i.state.y)*i.part.w;}
  else if(i.part.x>.45){
    let birch=i.state.z==1.75;
@@ -88,7 +104,7 @@ fn over_car(world:vec3<f32>)->bool{
      c=mix(c,silver,smoothstep(.21,.85,i.part.w));
    }
  }else{let thin=1.-i.state.w;let column=select(thin,2.,i.part.y<= -2.5);let seen=leaf_picture(select(select(3u,6u,column>.5),7u,column>1.5),vec2(i.uv.x*.96+.02,i.uv.y));let p=vec4(select(vec3(seen.r*.77),vec3(.20,.17,.14)*seen.r*2.,thin>.5),leaf_cover(seen.a,i.uv));if(p.a<mix(.35,.55,thin)||(thin>.5&&(fract(i.part.z*7.13)<.5||i.part.y< -1.5))){discard;}let own=i.state.y;let pick=fract(own*7.31+.13);let shade=min(dot(c,vec3(.3,.59,.11))/.15,1.6);let autumn=mix(mix(vec3(.58,.39,.03),vec3(.32,.1,.02),smoothstep(.25,.85,pick)),vec3(.27,.03,.014),step(.9,pick));let turn=clamp(frame.season.x*1.7-clamp(own+(i.part.z-.5)*.3,0.,1.)*.7,0.,1.)*changes;let vary=fract(i.part.z*13.7+own*3.1);let tone=mix(vec3(.78,.84,.86),vec3(1.08,1.06,.94),vary);let leaf=mix(c*mix(vec3(1.),vec3(1.3,1.25,.7),frame.season.z*changes)*mix(vec3(1.),tone,1.3),autumn*shade*.7,turn)*p.rgb*1.5*mix(.5,1.12,smoothstep(.35,1.,i.part.w));let bare_twig=mix(p.rgb,vec3(dot(p.rgb,vec3(.3,.59,.11)))*vec3(1.04,.98,.9),.5)*mix(.8,1.3,smoothstep(.35,1.,i.part.w));c=mix(bare_twig,leaf,i.state.w);}}
- c*=1.-frame.weather.y*.18;if(frame.weather.z>.01){let up=smoothstep(select(.3,.35,i.kind<4u),.8,n.y);c=mix(c,vec3(.78,.8,.84),up*smoothstep(.2,.8,frame.weather.z)*select(mix(.7,.35,i.part.x),.75-twig*.45,i.kind<4u&&!card));}var lit=source_lambert(c,n,i.world);if(card){let toward=max(dot(normalize(i.world-camera.eye.xyz),light.sun.xyz),0.);let away=max(-dot(n,light.sun.xyz),0.);lit+=c*vec3(.95,1.05,.60)*light.radiance.rgb*(.045+(pow(toward,5.)*.28+away*.15)*smoothstep(.45,1.,i.part.w))*i.state.w*(1.-frame.weather.y*.5);}else if(i.kind<4u&&i.part.y> -3.5){let lum=dot(lit,vec3(.3,.59,.11));lit*=mix(vec3(.84,.96,1.04),vec3(.94,.9,.7),smoothstep(.04,.34,lum));}else if(i.part.x<.45){let toward=max(dot(normalize(i.world-camera.eye.xyz),light.sun.xyz),0.);let away=max(-dot(n,light.sun.xyz),0.);let outer=smoothstep(.45,1.,i.part.w)*i.state.w;lit+=c*vec3(1.,1.04,.82)*light.radiance.rgb*(pow(toward,6.)*.3+away*.08)*outer*(1.-frame.weather.y*.5);}let shaded=source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.depth);
+ c*=1.-frame.weather.y*.18;if(frame.weather.z>.01){let up=smoothstep(select(.3,.35,i.kind<4u),.8,n.y);c=mix(c,vec3(.78,.8,.84),up*smoothstep(.2,.8,frame.weather.z)*select(mix(.7,.35,i.part.x),.75-twig*.45,i.kind<4u&&!card));}var lit=source_lambert(c,n,i.world);if(card){let toward=max(dot(normalize(i.world-camera.eye.xyz),light.sun.xyz),0.);let away=max(-dot(n,light.sun.xyz),0.);lit+=c*vec3(.95,1.05,.60)*light.radiance.rgb*(.045+(pow(toward,5.)*.28+away*.15)*smoothstep(.45,1.,i.part.w))*i.state.w*(1.-frame.weather.y*.5);}else if(i.kind<4u&&i.part.y> -3.5){let lum=dot(lit,vec3(.3,.59,.11));lit*=mix(vec3(.84,.96,1.04),vec3(.94,.9,.7),smoothstep(.04,.34,lum));}else if(i.part.x<.45){let toward=max(dot(normalize(i.world-camera.eye.xyz),light.sun.xyz),0.);let away=max(-dot(n,light.sun.xyz),0.);let outer=smoothstep(.45,1.,i.part.w)*i.state.w;lit+=c*vec3(1.,1.04,.82)*light.radiance.rgb*(pow(toward,6.)*.3+away*.08)*outer*(1.-frame.weather.y*.5);}if(i.state.w>.05){lit=sky_on_leaves(lit);}let shaded=source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.depth);
  if over_car(i.world){return vec4(mix(shaded.rgb,vec3(1.,.7454042,.2541521),.85),shaded.a);}
  return shaded;
 }
