@@ -14,6 +14,7 @@ levels = {m["id"]: m["levels"] for m in json.loads((out / "models.json").read_te
 OWN = "Own model. Lettering and pictures drawn for this game; no real brands."
 STREET, ROOF, YARD, FENCE, GARDEN = ("street", "Street"), ("roof", "Roofs"), ("yard", "Yards and lawns"), ("fence", "Street fences"), ("garden", "Family gardens")
 FRONT = ("front", "Front gardens")
+HOUSE = ("house", "Shops and house fronts")
 PLANTS = "Shares one new sheet of plant pictures; it adds 5.6 MB of video memory for all front-garden plants together."
 DRAWN = "Own model. The plant pictures were drawn with an image generator for this game."
 SEASONS = "The leaves and flowers turn with the game's season and sway in the wind."
@@ -22,10 +23,22 @@ PLAIN = "No pictures of its own: brick, rubble and flaking paint are drawn by th
 BEFORE = "Nothing, or a hedge right on the pavement; the hedge now stands behind the fence"
 ROOFTEX = "None of its own: it uses the wall and roof scans already loaded."
 SHADER = "Drawn with the game's own shader, outside the game."
+MEASURED = "In eleven neighbourhoods: windows touching or under the ground, 795 before and 7 now; shops cut by the pavement, 832 before and 8 now"
 TESTING = "Not photographed in the game yet."
 
 P = lambda *a, **k: dict(zip(("id", "kind", "name", "text", "facts"), a), **k)
 PIECES = [
+    P("shops", HOUSE, "Shop fronts from one to five windows wide",
+      ["A shop used to be one or two windows wide, always as a single square opening. It can now take one to five, about 3 to 15 m, by trade: a tobacconist stays narrow, a grocer or a pub spreads out.",
+       "A wide shop either opens the wall in one go between slim piers or keeps several openings, some of them arched, under one long sign. A shop that is on the map keeps its place, name and trade.",
+       "Shops now stand where people walk past: whole rows on main streets, some on side streets and most of those at corners, none on courtyard and back walls."],
+      [("Replaces", "Shop fronts of one or two windows"), ("Where", "Street walls across the city. Which unmapped wall gets a shop is made up; mapped shops are not"), ("Textures", "None new: the shops' own picture sheet and the wall scans"), ("Based on", "Photographs of shops in Prague on Wikimedia Commons, looked at only"), ("Source", OWN),
+       ("Unfinished", "From far away the wall is drawn flat, without the extra width of mapped shops, so they change as you come closer")], eye=[.3, .12, 1.9], variants=True),
+    P("slope", HOUSE, "Houses that stand properly on a slope",
+      ["Windows and shops no longer sink into a rising pavement. Every house takes its floor from the highest pavement along its street, so its rows of windows stay level, and the plinth grows taller downhill.",
+       "Where there is room under the floor there are cellar windows and vents. Doors move to where the pavement is nearest and reach down to it, with steps where they need them. Shops step down the hill one by one."],
+      [("Replaces", "Rows of windows that followed no level and ran into the ground"), ("Where", "Every surveyed house on sloping ground, most of all in Žižkov, Nusle, Smíchov and Malá Strana"), ("Measured", MEASURED), ("Textures", "None new"), ("Based on", "Photographs of Bořivojova, Husitská and Italská on Wikimedia Commons, looked at only"), ("Source", OWN),
+       ("Unfinished", "From far away lowered doors and cellar windows are missing. Walls with more than a storey of fall, mostly in Malá Strana, keep a high plain base")], eye=[.2, .1, 1.1]),
     P("shelter", STREET, "Glazed stop shelter",
       ["A frame of bronze anodised aluminium with real glass, built in bays of 1.5 m so that every shelter keeps its surveyed length. It has a timetable and tram map, a perforated steel bench with a forgotten coffee, a departure board and a lit poster at the end.",
        "The glass carries dried rain, key scratches, tags and torn notices. Leaves lie on the roof where trees stand near. The strip under the eaves lights up at night, and the glass still breaks when a car hits it."],

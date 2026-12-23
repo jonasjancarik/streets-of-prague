@@ -207,7 +207,7 @@ async function show(p,c,k){
     if(!p.model){const a=await fetch(`models/${p.id}.json`),n=a.body.getReader(),parts=[];let got=0;for(;;){const{done,value}=await n.read();if(done)break;parts.push(value);got+=value.length;wait.textContent=`Loading the model… ${Math.round(got/1024)} KB`}p.model=JSON.parse(await new Blob(parts).text());p.shown=p.model.levels.map(build)}
     if(c.view!=='3d')return;
     if(V.g)V.s.remove(V.g);V.g=p.shown[k];V.s.add(V.g);c.stage.prepend(V.r.domElement);V.at=c.stage;V.w=0;
-    if(V.id!==p.id){V.id=p.id;const box=new THREE.Box3().setFromObject(p.shown[0]),m=box.getCenter(new THREE.Vector3()),r=box.getSize(new THREE.Vector3()).length()/2;V.o.target.copy(m);V.c.position.set(m.x+r*(p.eye?.[0]??1.1),m.y+r*(p.eye?.[1]??.55),m.z+r*(p.eye?.[2]??2.2));V.o.update();
+    const key=p.variants?p.id+k:p.id;if(V.id!==key){V.id=key;const box=new THREE.Box3().setFromObject(p.shown[p.variants?k:0]),m=box.getCenter(new THREE.Vector3()),r=box.getSize(new THREE.Vector3()).length()/2;V.o.target.copy(m);V.c.position.set(m.x+r*(p.eye?.[0]??1.1),m.y+r*(p.eye?.[1]??.55),m.z+r*(p.eye?.[2]??2.2));V.o.update();
       V.sun.target.position.copy(m);V.sun.position.set(m.x+r*2.2,m.y+r*3.2,m.z+r*2.4);const q=V.sun.shadow.camera;q.left=q.bottom=-r*1.3;q.right=q.top=r*1.3;q.near=.1;q.far=r*9;q.updateProjectionMatrix()}
     V.dirty=1;wait.remove();
   }catch(e){wait.textContent='The 3D view did not work here: '+e.message}
@@ -217,7 +217,7 @@ async function show(p,c,k){
 function card(p){
   const c=cards[p.id]={view:''},stage=c.stage=make('div',{className:'stage'}),bar=make('div',{className:'bar'}),cap=make('p',{className:'cap'});
   const views=[...p.pics.map(q=>({name:q.name,go(){const i=make('img',{src:q.src,alt:q.cap,loading:'lazy'});i.onclick=()=>enlarge(q.src,q.cap);stage.replaceChildren(i);cap.textContent=q.cap}}))];
-  if(p.levels)p.levels.forEach(([name,tris],k)=>views.push({name:p.levels.length>1?`3D ${name.toLowerCase()}`:'3D',d3:1,go(){show(p,c,k);cap.textContent=`${tris.toLocaleString('en')} triangles. Drag to turn it. To zoom, pinch, or click it and use the wheel.${k?' This is what the game draws from further off.':''}`}}));
+  if(p.levels)p.levels.forEach(([name,tris],k)=>views.push({name:p.levels.length>1?`3D ${name.toLowerCase()}`:'3D',d3:1,go(){show(p,c,k);cap.textContent=`${tris.toLocaleString('en')} triangles. Drag to turn it. To zoom, pinch, or click it and use the wheel.${k&&!p.variants?' This is what the game draws from further off.':''}`}}));
   views.forEach((v,i)=>{const b=make('button',{textContent:v.name,type:'button'});b.onclick=()=>{if(V.at===stage&&!v.d3)V.at=null;c.view=v.d3?'3d':v.name;for(const o of bar.children)o.setAttribute('aria-pressed',String(o===b));v.go()};bar.append(b)});
   const dl=make('dl');for(const[k,v]of p.facts)dl.append(make('dt',{textContent:k}),make('dd',{textContent:v}));
   const pick=c.pick=make('div',{className:'pick'});for(const m in WORDS){const b=make('button',{type:'button',textContent:WORDS[m]});b.dataset.m=m;b.onclick=()=>change(p.id,{mark:marks[p.id]?.mark===m?'':m},0);pick.append(b)}

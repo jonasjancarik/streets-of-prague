@@ -45,3 +45,6 @@ conifers | r-conifers | Close up | Drawn with the game's own shader, outside the
 rockery | r-rockery | Close up | Drawn with the game's own shader, outside the game.
 rhododendron | r-rhododendron | Close up | Drawn with the game's own shader, outside the game.
 letterbox | r-letterbox | Close up | Drawn with the game's own shader, outside the game.
+shops | r-shops | Street | A real street in Vinohrady, drawn in Blender with stand-in materials: not the game.
+slope | r-slope | Street | A real street in Žižkov, drawn in Blender with stand-in materials: not the game.
+slope | r-slope-hill | Up the hill | Malá Strana, drawn in Blender with stand-in materials: not the game.

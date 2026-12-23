@@ -1,10 +1,12 @@
 """The models of the review catalogue: what the game's own mesh banks hold, for a browser.
 
-  uv run --with numpy --with pillow python assets/review/export.py OUT
+  uv run --with numpy --with pillow python assets/review/export.py OUT [SAMPLES]
 
 Reads rust/assets/street-props.bin and roof-fittings.bin with their tables, and writes one
 OUT/models/<piece>.json per entry of PIECES (meshes in base64 and where each stands), the
 prints as OUT/prints.webp and the scanned surfaces as OUT/scans.webp. index.html draws them.
+SAMPLES is the folder that the test `write_samples` of sop-world filled with whole fronts; without
+it their models stay as they are.
 """
 import base64, json, math, re, sys
 from pathlib import Path
@@ -18,7 +20,11 @@ read = lambda p: (root / p).read_text(encoding="utf-8")
 
 # --- prints: both poster sheets at half size side by side, the detail cells below at full size.
 a, b = (Image.open(root / f"rust/assets/street-ads-{k}.webp").convert("RGBA") for k in "ab")
-sheet = Image.new("RGBA", (2048, 5120))
+# The shops' own sheet lies at half size under them.
+TALL, SHOPS = 5120 + 2304, 4608
+sheet = Image.new("RGBA", (2048, TALL))
+shops = Image.open(root / "rust/assets/shop-art-v1.webp").convert("RGBA")
+sheet.paste(shops.resize((1024, SHOPS // 2), Image.LANCZOS), (0, 5120))
 sheet.paste(a.resize((1024, 1024), Image.LANCZOS), (0, 0))
 sheet.paste(b.crop((0, 0, 2048, 2048)).resize((1024, 1024), Image.LANCZOS), (1024, 0))
 sheet.paste(b.crop((0, 2048, 2048, 6144)), (0, 1024))
@@ -90,7 +96,7 @@ def prop(name, level, design=3):
     for slot in np.unique(ident[ident < 128]):
         s = ident == slot
         x, y, w, h = cell(int(slot), design)
-        uv[s] = np.column_stack([(x + np.clip(t[s, 0], 0, 1) * w) / 2048, (y + np.clip(t[s, 1], 0, 1) * h) / 5120])
+        uv[s] = np.column_stack([(x + np.clip(t[s, 0], 0, 1) * w) / 2048, (y + np.clip(t[s, 1], 0, 1) * h) / TALL])
         kind[s] = 8 if slot >= 104 else 3 if slot == 87 else 7 if slot == 103 else 5 if slot == 83 or slot < 10 or 50 <= slot < 60 else 2 if slot >= 88 else 1 if slot >= 72 else 4
     if name in ("ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves", "GreenhouseGlass", "PoolWater"):
         kind[(mat == 21)] = 6
@@ -177,6 +183,44 @@ PIECES = {
     "pool": [("Pool", 0, 0, 0, 0), ("PoolWater", 0, 0, 0, 0)],
     "growing": [("GardenBeds", -1.6, 0, 0, 0), ("Woodpile", 1.9, 0, 0, 0)],
 }
+# Of each surface of a façade: the nearest material of the props, its roughness and a fixed colour.
+WALL = {0: (15, .92, None), 1: (15, .92, None), 2: (15, .9, None), 10: (15, .92, None), 3: (4, .85, (.50, .46, .38)), 4: (4, .85, (.30, .29, .28)), 11: (1, .45, None), 12: (1, .9, None), 13: (1, .5, None),
+        5: (1, .5, (.16, .08, .05)), 6: (2, .3, (.55, .38, .12)), 8: (5, .5, (.03, .03, .032)), 15: (2, .45, (.42, .43, .44))}
+
+
+def whole(v):
+    """A whole front as the game builds it."""
+    t = v[:, :3].reshape(-1, 3, 3)
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    n = np.repeat(n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9), 3, 0)
+    surface = np.rint(v[:, 8]).astype(int)
+    paper = (surface == 13) & (v[:, 9] < 0)
+    mat, rough, colour = np.full(len(v), 3), np.full(len(v), .08), np.full((len(v), 3), .02)
+    for k, (m, r, c) in WALL.items():
+        s = surface == k
+        mat[s], rough[s], colour[s] = m, r, v[s, 3:6] if c is None else c
+    colour *= np.clip(v[:, 7:8], .35, 1)
+    uv = np.column_stack([np.zeros(len(v)), rough])
+    uv[paper] = np.column_stack([v[paper, 3] / 2, (5120 + v[paper, 4] * (SHOPS + 960) / 2) / TALL])
+    colour[paper] = .02
+    p = v[:, :3] - [(t[..., 0].min() + t[..., 0].max()) / 2, 0, 0]
+    rows, index = np.unique(np.round(np.column_stack([p, n, colour, uv, paper, mat]), 4), axis=0, return_inverse=True)
+    m = packed(*(rows[:, a:b] for a, b in ((0, 3), (3, 6), (6, 9), (9, 11))), rows[:, 11].astype(int), rows[:, 12].astype(int), index.ravel())
+    return {"meshes": [m], "at": [[0, 0, 0, 0, 0]], "tris": m["tris"]}
+
+
+def samples(piece, path):
+    v = np.fromfile(path, "<f4").reshape(-1, 12).astype(float)
+    if piece == "slope":
+        return {"levels": [{"name": "Close", **whole(v)}]}
+    # Shops of one to five windows, each with its own place in the row and drawn from behind.
+    v = v.reshape(-1, 3, 12)[:, ::-1]
+    row = -v[:, 0, 0] - v[:, 0, 10]
+    start = np.sort(row)
+    row = np.searchsorted(start[1:][np.diff(start) > 1], row, "right")
+    return {"levels": [{"name": n, **whole(v[row == k].reshape(-1, 12))} for n, k in zip(("One window", "Two", "Three", "Four", "Five"), np.unique(row))]}
+
+
 info = {}
 for piece, placed in PIECES.items():
     levels = []
@@ -203,4 +247,11 @@ for piece, placed in PIECES.items():
     (out / "models" / f"{piece}.json").write_text(text)
     info[piece] = {"levels": [[l["name"], l["tris"]] for l in levels], "kb": len(text) // 1024}
     print(piece, info[piece])
+for piece, name in (("shops", "shops"), ("slope", "slope")):
+    file = out / "models" / f"{piece}.json"
+    if len(sys.argv) > 2:
+        file.write_text(json.dumps(samples(piece, Path(sys.argv[2]) / f"{name}.bin"), separators=(",", ":")))
+    if file.exists():
+        info[piece] = {"levels": [[l["name"], l["tris"]] for l in json.loads(file.read_text())["levels"]], "kb": file.stat().st_size // 1024}
+        print(piece, info[piece])
 (out / "models.json").write_text(json.dumps([{"id": k, **v} for k, v in info.items()]))
