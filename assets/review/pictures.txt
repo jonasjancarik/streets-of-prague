@@ -17,13 +17,15 @@ play | r-yard-over | From above | The yard set as the overhead view sees it.
 print | r-cells | The sheet | Grey shows where the pictures are transparent.
 fence-brick | r-fence-brick | Close up | Freshly painted, with the letter box, bell and open gates.
 fence-brick | fence-night | At night | Lit by a street lamp.
-fence-brick | r-fence-over | From above | All seven kinds as the overhead view sees them, this one nearest.
+fence-brick | r-fence-over | From above | All nine kinds as the overhead view sees them, this one nearest.
 fence-clinker | r-fence-clinker | Close up | Drawn with the game's own shader, outside the game.
 fence-slim | r-fence-slim | Close up | Drawn with the game's own shader, outside the game.
 fence-bars | r-fence-bars | Close up | Drawn with the game's own shader, outside the game.
 fence-iron | r-fence-iron | Close up | Drawn with the game's own shader, outside the game.
 fence-stone | r-fence-stone | Close up | Drawn with the game's own shader, outside the game.
 fence-mesh | r-fence-mesh | Close up | Drawn with the game's own shader, outside the game.
+fence-frame | r-fence-frame | Close up | Drawn with the game's own shader, outside the game.
+fence-block | r-fence-block | Close up | Drawn with the game's own shader, outside the game.
 sheds | r-sheds | Close up | The three makes at one size; in the game each stretches to its surveyed shed.
 sheds | r-garden-over | From above | The garden set as the overhead view sees it.
 greenhouse | r-greenhouse | Close up | Drawn with the game's own shader, outside the game.

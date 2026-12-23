@@ -12,7 +12,7 @@ from PIL import Image
 here, out, pictures = Path(__file__).resolve().parent, Path(sys.argv[1]), Path(sys.argv[2])
 levels = {m["id"]: m["levels"] for m in json.loads((out / "models.json").read_text())}
 OWN = "Own model. Lettering and pictures drawn for this game; no real brands."
-STREET, ROOF, YARD, FENCE, GARDEN = ("street", "Street"), ("roof", "Roofs"), ("yard", "Yards and lawns"), ("fence", "Villa fences"), ("garden", "Family gardens")
+STREET, ROOF, YARD, FENCE, GARDEN = ("street", "Street"), ("roof", "Roofs"), ("yard", "Yards and lawns"), ("fence", "Street fences"), ("garden", "Family gardens")
 SHEET = "Shares the street props' picture sheets. The new half of that sheet adds 5.6 MB of video memory for all street and yard pieces together."
 PLAIN = "No pictures of its own: brick, rubble and flaking paint are drawn by the shader over scans that are already loaded."
 BEFORE = "Nothing, or a hedge right on the pavement; the hedge now stands behind the fence"
@@ -81,7 +81,13 @@ PIECES = [
       [("Replaces", BEFORE), ("Where", "A few houses in every villa quarter"), ("Textures", PLAIN), ("Based on", "Photographs of Dělostřelecká Street, looked at only"), ("Source", OWN)], eye=[-.28, .14, .95]),
     P("fence-mesh", FENCE, "Steel tube and woven wire",
       ["The light fence of the modern houses: wire in angle-iron frames between steel tubes, over a low concrete kerb. The wire is modelled, not a picture."],
-      [("Replaces", BEFORE), ("Where", "Mostly Baba and Barrandov"), ("Textures", PLAIN), ("Source", OWN)], eye=[-.28, .14, .95]),
+      [("Replaces", BEFORE), ("Where", "Mostly Baba and Barrandov, and many later suburbs"), ("Textures", PLAIN), ("Source", OWN)], eye=[-.28, .14, .95]),
+    P("fence-frame", FENCE, "Welded steel panels",
+      ["What the sixties to eighties put up: panels welded from square tube and flat bar, with a lozenge and a boss in every field, on a rendered wall with a concrete coping. Green, grey or now and then blue."],
+      [("Replaces", BEFORE), ("Where", "Streets of family houses outside the villa quarters, and a few villas that lost their old fence"), ("Textures", PLAIN), ("Based on", "The type in general; not checked against a particular photograph"), ("Source", OWN)], eye=[-.28, .14, .95]),
+    P("fence-block", FENCE, "Split blocks and planks",
+      ["The builders' merchant's fence since the nineties: split concrete blocks, each with its own rough face, a cast cap on every post and five stained planks bolted to steel uprights."],
+      [("Replaces", BEFORE), ("Where", "Streets of family houses outside the villa quarters, and a few villas"), ("Textures", PLAIN), ("Based on", "The type in general; not checked against a particular photograph"), ("Source", OWN)], eye=[-.28, .14, .95]),
     P("sheds", GARDEN, "Garden sheds",
       ["Three sheds, stretched to each surveyed one: brown upright boards, green weatherboard with white trim, and a grey one with a corrugated roof. Tools lean on the wall, there are pots, boots and a water butt."],
       [("Replaces", "Plain coloured boxes"), ("Where", "About 31,000 mapped sheds across the city"), ("Textures", SHEET), ("Source", OWN)], eye=[.25, .35, 1.6]),

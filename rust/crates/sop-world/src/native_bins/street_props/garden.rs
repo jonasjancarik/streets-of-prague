@@ -1,6 +1,6 @@
 //! The gardens of family houses. The sheds stand where the map has them; a greenhouse, a
 //! trampoline, a pool, firewood, beds and washing are made up, a few to a street, on the grass
-//! behind the house. The villa quarters' fences are planned in villa_fences.rs.
+//! behind the house. The street fences are planned in villa_fences.rs.
 use super::*;
 use crate::villa_fences::{Part, Plot, Style};
 
@@ -62,13 +62,21 @@ impl Placer<'_> {
                 Style::Iron => (Model::FenceIron, Model::PostPlaster),
                 Style::Stone => (Model::FenceStone, Model::PostStone),
                 Style::Mesh => (Model::FenceMesh, Model::PostTube),
+                Style::Frame => (Model::FenceFrame, Model::PostFrame),
+                Style::Block => (Model::FenceBlock, Model::PostBlock),
+            };
+            let [gate, wicket] = match (p.style, p.iron) {
+                (Style::Frame, _) => [Model::GateFrame, Model::WicketFrame],
+                (Style::Block, _) => [Model::GatePlanks, Model::WicketPlanks],
+                (_, true) => [Model::GateIron, Model::WicketIron],
+                (_, false) => [Model::GateLaths, Model::WicketLaths],
             };
             let centre = [(p.a[0] + p.b[0]) / 2., (p.a[1] + p.b[1]) / 2.];
             let (model, [x, y], along) = match p.part {
                 Part::Bay => (bay, p.a, length / BAY),
                 Part::End => (post, p.a, 1.),
-                Part::Gate => (if p.iron { Model::GateIron } else { Model::GateLaths }, centre, 1.),
-                Part::Wicket => (if p.iron { Model::WicketIron } else { Model::WicketLaths }, centre, 1.),
+                Part::Gate => (gate, centre, 1.),
+                Part::Wicket => (wicket, centre, 1.),
             };
             self.props.push(Prop { model, design: p.design, matrix: stretched(x, y, level, angle, [along, 1., 1.]) });
         }

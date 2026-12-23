@@ -269,5 +269,5 @@ fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_pa
     );
     // Six kinds of litter have 589 triangles, and the sack went from 16 sides of 17 to 24 of 21.
     // The street props add their mesh bank and two poster sheets with mips.
-    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + (589 + 24 * 21 - 16 * 17) * 132 + 5 * 5_592_432 - 32 + sop_world::native_bins::street_props::BYTES as u64);
+    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + (589 + 24 * 21 - 16 * 17) * 132 + 5 * 5_592_432 - 32 + 4_096 * 64 + sop_world::native_bins::street_props::BYTES as u64);
 }

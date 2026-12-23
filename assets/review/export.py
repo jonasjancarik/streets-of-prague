@@ -69,6 +69,10 @@ def packed(p, n, colour, uv, kind, mat, index):
 PAINTS = np.array([(.70, .69, .63), (.030, .105, .058), (.115, .050, .024), (.030, .021, .016), (.56, .48, .32), (.20, .27, .24)])
 
 
+# And of steel, wherever its wear is below zero.
+FIRMS = np.array([(.60, .17, .015), (.62, .36, .02), (.035, .13, .30), (.05, .19, .09), (.30, .31, .30)])
+
+
 def prop(name, level, design=3):
     start, count = ranges[names.index(name)][level]
     if not count:
@@ -81,6 +85,7 @@ def prop(name, level, design=3):
     kind, mat = np.zeros(len(v), int), np.where(ident > 127, ident - 128, 0)
     colour = (v["paint"][:, :3] / 255) ** 2
     colour[mat == 22] *= PAINTS[int(design) % 6]
+    colour[(mat == 12) & (t[:, 1] < 0)] *= FIRMS[int(design) % 5]
     uv = np.column_stack([np.zeros(len(v)), np.abs(t[:, 1])])
     for slot in np.unique(ident[ident < 128]):
         s = ident == slot
@@ -156,6 +161,8 @@ PIECES = {
     "fence-iron": front("Iron", "Plaster", "Iron", 0),
     "fence-stone": front("Stone", "Stone", "Laths", 0),
     "fence-mesh": front("Mesh", "Tube", "Iron", 0),
+    "fence-frame": front("Frame", "Frame", "Frame", 3),
+    "fence-block": front("Block", "Block", "Planks", 2),
     "sheds": [("Shed", -4, 0, 0, 0), ("ShedGreen", 0, 0, 0, 0), ("ShedGrey", 4, 0, 0, 0)],
     "greenhouse": [("Greenhouse", 0, 0, 0, 0), ("GreenhouseGlass", 0, 0, 0, 0)],
     "trampoline": [("Trampoline", 0, 0, 0, 0)],

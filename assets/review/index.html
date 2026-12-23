@@ -163,7 +163,7 @@ float fbm(vec2 p){return (noise2(p)*4.+noise2(p*2.1+7.)*2.+noise2(p*4.3+3.))/7.;
 // Painted timber, brickwork and rubble, as in props.wgsl but simpler.
 vec3 built(int m,vec3 c,float k,vec3 l,inout float ro){vec3 a=abs(vM),s=scan(l);bool flat_=a.y>.7;
  vec2 q=flat_?vP.xz:vec2(a.x>a.z?vP.z:vP.x,vP.y);
- if(m==22){bool up=k<.65;vec2 g=up?vec2(vP.x+vP.z,vP.y):vec2(vP.y+vP.z,vP.x);float f=fbm(g*vec2(9.,2.6))*.62+noise2(g*vec2(150.,7.))*.24+.1*(1.-smoothstep(.42,.95,vP.y))+.10;
+ if(m==22){bool up=k<.65;vec2 g=up?vec2(vP.x+vP.z,vP.y):vec2(vP.y+vP.z,vP.x);float f=fbm(g*vec2(9.,2.6))*.62+noise2(g*vec2(150.,7.))*.24+.1*(1.-smoothstep(.42,.95,vP.y))+.02;
   float gone=smoothstep(.62,.66,f);ro=mix(.45,.9,gone);return mix(c*(.9+.15*noise2(g*vec2(9.,.3)))*mix(vec3(1.),s,.3),vec3(.255,.235,.205)*s,gone);}
  if(m==23){bool post=fract(k/.4+.01)<.25;float u=q.x+(post?.18:0.),row=floor(q.y/.075),f=fract(q.y/.075)*.075,sh=mod(row,2.)>.5?(post?.12:.18):0.;
   float t=fract((u-sh)/.36)*.36;bool h=t>.24;float b=h?t-.24:t,L=h?.12:.24,e=min(min(b,L-b),min(f,.075-f));

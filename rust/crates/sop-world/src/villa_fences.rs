@@ -3,7 +3,9 @@
 //! place of its gate. In the quarters below, that edge gets a wall of knee height with posts,
 //! laths, bars or wire on it (assets/street-props/fence.py), a gate where the map has one, and
 //! the garden's hedge moves back behind it. The kind of fence and its paint are made up; they
-//! follow what stands in Ořechovka, Hanspaulka, Baba and Bubeneč.
+//! follow what stands in Ořechovka, Hanspaulka, Baba and Bubeneč. Family houses elsewhere have
+//! what later suburbs put up, panels welded from steel and walls of split blocks among them, or
+//! keep the hedge or fence that the map gives them.
 //!
 //! The bays stand level and climb a slope in steps. What is built of stone is drawn plainly
 //! with the tile and is solid; the mesh bank's models enclose it.
@@ -32,8 +34,13 @@ pub enum Style {
     Iron,
     Stone,
     Mesh,
+    /// Welded steel panels, from the sixties to the eighties.
+    Frame,
+    /// Split concrete blocks and level planks, since the nineties.
+    Block,
 }
-const STYLES: [Style; 7] = [Style::Brick, Style::Clinker, Style::Slim, Style::Bars, Style::Iron, Style::Stone, Style::Mesh];
+const STYLES: [Style; 9] =
+    [Style::Brick, Style::Clinker, Style::Slim, Style::Bars, Style::Iron, Style::Stone, Style::Mesh, Style::Frame, Style::Block];
 /// Half the thickness and the top of the wall, half the post and its top, the panel's top, and
 /// the colours of the two, a little within the models.
 struct Built {
@@ -53,6 +60,8 @@ impl Style {
             Style::Iron => ([0.15, 0.48], [0.21, 1.74], 1.6, [[0.50, 0.46, 0.37]; 2]),
             Style::Stone => ([0.15, 0.48], [0.20, 1.30], 1.2, [[0.42, 0.38, 0.30]; 2]),
             Style::Mesh => ([0.045, 0.26], [0.02, 1.38], 1.34, [CEMENT, [0.12, 0.13, 0.13]]),
+            Style::Frame => ([0.09, 0.44], [0.025, 1.46], 1.42, [[0.31, 0.28, 0.22], [0.10, 0.12, 0.11]]),
+            Style::Block => ([0.075, 0.38], [0.17, 1.56], 1.45, [[0.42, 0.35, 0.24]; 2]),
         };
         Built { wall, post, top, colours }
     }
@@ -107,6 +116,8 @@ enum Quarter {
     Grand,
     /// The Baba estate and its like.
     Modern,
+    /// Family houses anywhere else.
+    Suburb,
 }
 /// Longitude, latitude and radius (m).
 const QUARTERS: [(f64, f64, f64, Quarter); 18] = [
@@ -134,10 +145,11 @@ fn unit([x, y]: Point, salt: u32) -> f64 {
     Random::new(lattice_seed((x * 10.).round() as i32, (y * 10.).round() as i32, 0x51a7) ^ salt).next_unit()
 }
 fn choose(quarter: Quarter, u: f64) -> Style {
-    let shares: [f64; 7] = match quarter {
-        Quarter::Garden => [0.33, 0.20, 0.20, 0.07, 0.0, 0.13, 0.07],
-        Quarter::Grand => [0.10, 0.12, 0.04, 0.12, 0.42, 0.20, 0.0],
-        Quarter::Modern => [0.10, 0.04, 0.18, 0.24, 0.0, 0.08, 0.36],
+    let shares: [f64; 9] = match quarter {
+        Quarter::Garden => [0.33, 0.20, 0.20, 0.07, 0.0, 0.13, 0.07, 0.0, 0.0],
+        Quarter::Grand => [0.10, 0.12, 0.04, 0.12, 0.42, 0.20, 0.0, 0.0, 0.0],
+        Quarter::Modern => [0.10, 0.04, 0.18, 0.24, 0.0, 0.08, 0.36, 0.0, 0.0],
+        Quarter::Suburb => [0.07, 0.02, 0.11, 0.04, 0.0, 0.02, 0.22, 0.29, 0.23],
     };
     let mut left = u;
     for (style, share) in STYLES.into_iter().zip(shares) {
@@ -150,9 +162,14 @@ fn choose(quarter: Quarter, u: f64) -> Style {
 }
 /// White, green, brown, near black, cream and grey-green, and an age from 0 to 4.
 fn paint(style: Style, u: f64, age: f64) -> u16 {
+    if style == Style::Frame {
+        // Steel takes other paints: the remainder by five is green, grey or now and then blue.
+        return [3, 8, 13, 3, 4, 9, 14, 2][(u * 8.) as usize];
+    }
     let kind = match style {
         Style::Brick | Style::Stone => [0, 0, 0, 0, 0, 4, 1, 2][(u * 8.) as usize],
         Style::Slim => [3, 3, 2, 2, 1, 5, 3, 0][(u * 8.) as usize],
+        Style::Block => [2, 2, 4, 4, 2, 3, 5, 2][(u * 8.) as usize],
         _ => [1, 1, 2, 2, 0, 0, 5, 3][(u * 8.) as usize],
     };
     kind + 6 * [0, 0, 1, 1, 1, 2, 2, 2, 3, 4][(age * 10.) as usize]
@@ -296,7 +313,9 @@ impl<'a> Survey<'a> {
                 && !indoors(&houses, m, 0.45)
                 && !indoors(&houses, step(1.2), 0.)
                 && !indoors(&houses, step(2.6), 0.)
+                // Where a road runs on this side as well, the plot's edge is out of date.
                 && !indoors(&roads, m, 0.)
+                && !indoors(&roads, step(-0.5), 0.)
                 && !others.iter().any(|r| in_polygon(r, step(0.5)[0], step(0.5)[1]))
                 && !ways.iter().any(|w| {
                     let (_, d, dir) = nearest(m, w[0], w[1]);
@@ -357,7 +376,16 @@ impl Plan {
         // Builders fenced a whole street at once, and some owners have done it over since.
         let cell = [(own[0] / 110.).floor() * 110., (own[1] / 110.).floor() * 110.];
         let same = unit(own, 0xf1) < 0.62;
-        let style = choose(quarter, unit(if same { cell } else { own }, 0xf2));
+        // In the suburbs some streets, and some owners, have only what the map gives them.
+        if quarter == Quarter::Suburb && unit(if same { cell } else { own }, 0xf9) < 0.28 {
+            return;
+        }
+        let style = match unit(own, 0xf8) {
+            // A few old villas have lost their fence to a later one.
+            u if quarter != Quarter::Suburb && !same && u < 0.11 => Style::Frame,
+            u if quarter != Quarter::Suburb && !same && u < 0.2 => Style::Block,
+            _ => choose(quarter, unit(if same { cell } else { own }, 0xf2)),
+        };
         let colour = if same && unit(cell, 0xf3) < 0.6 { cell } else { own };
         let design = paint(style, unit(colour, 0xf4), unit(own, 0xf5));
         let iron = match style {
@@ -538,20 +566,16 @@ pub(crate) fn plan(index: &MapIndex, t: &mut TileMetadata, cancel: &dyn Fn() -> 
             quarters.push((c, r, q));
         }
     }
-    if quarters.is_empty() {
-        return Ok(Vec::new());
-    }
     let mut plan = Plan { pieces: Vec::new(), rows: Vec::new(), wickets: Vec::new(), fronts: Vec::new() };
     let survey = Survey::new(t, &plots);
     for (n, plot) in plots.iter().enumerate() {
         ensure!(!cancel(), "villa fences cancelled");
         ensure!(plot.ring.iter().flatten().all(|v| v.is_finite()), "villa plot coordinates");
         let Some(p) = plot.ring.first() else { continue };
-        if let Some((_, _, q)) = quarters.iter().find(|(c, r, _)| len(sub(*p, *c)) < *r)
-            && plan.pieces.len() + 64 < MAX_PIECES
-        {
-            plan.plot(&survey, n, *q);
+        if plan.pieces.len() + 64 >= MAX_PIECES {
+            break;
         }
+        plan.plot(&survey, n, quarters.iter().find(|(c, r, _)| len(sub(*p, *c)) < *r).map_or(Quarter::Suburb, |q| q.2));
     }
     plan.pieces.truncate(MAX_PIECES);
     if plan.pieces.is_empty() {

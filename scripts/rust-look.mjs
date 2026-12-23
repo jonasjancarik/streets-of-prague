@@ -15,6 +15,9 @@
 //   --season 175      day of the year; 340 has the Christmas lights
 //   --weather clear   clear, cloudy, rain, snow, fog …
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
+//   --tour FILE       more places in the same load, in place of the one asked for: a line each of
+//                     `name latitude,longitude,heading [pitch] [eye,third,overhead]`. The player's
+//                     car stands about 5 m north of every one
 //   --life            with traffic, buses, people and the services; --trams adds trams
 //                     (scripted runs stop at some places on a tram shade limit)
 //   --ao 1            ambient shading for this run: off, 1, 2 or 3 (default as set)
@@ -53,7 +56,7 @@ const { values: o } = parseArgs({ options: {
   season: { type: 'string', default: '175' }, weather: { type: 'string', default: 'clear' },
   pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
-  settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' },
+  settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' }, tour: { type: 'string' },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
 
@@ -70,6 +73,12 @@ const bin = resolve(o.bin ?? process.env.SOP_BINARY ?? (existsSync(join(root, '.
 const assets = resolve(o.assets ?? join(root, 'public'));
 const [width, height] = o.size.split('x');
 if (!existsSync(bin)) throw Error(`no game at ${bin}`);
+
+const tour = o.tour && readFileSync(o.tour, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => {
+  const [name, at, ...more] = l.split(/\s+/);
+  return { name, at: at.split(',').map(Number), pitch: more.find((w) => /^-?[\d.]+$/.test(w)), views: more.find((w) => /[a-z]/.test(w)) ?? o.views };
+});
+if (tour?.length > 12) throw Error(`${tour.length} stops in one load; at most 12`);
 
 const hoursAt = (place) => (place.hour ?? o.hours).split(',').map(Number);
 const freePort = () => new Promise((done) => {
@@ -111,7 +120,7 @@ async function look(place, hour, slot, set, again = false) {
     RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
   let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
-  const until = Date.now() + 420_000;
+  const until = Date.now() + 420_000 + (tour?.length ?? 0) * 60_000;
   const running = () => {
     if (Date.now() > until) throw Error('timed out');
     if (child.exitCode !== null) throw Error(`the game ended with ${child.exitCode}`);
@@ -198,18 +207,41 @@ async function look(place, hour, slot, set, again = false) {
     }
     s = await step(Number(o.settle));
     await arrived();
+    for (const stop of tour ?? [undefined]) {
+    let [name, facing, pitch] = [label, heading, o.pitch ?? place.pitch];
+    if (stop) {
+      const [la, lo, he = 0] = stop.at;
+      // The map's own metres, from its middle.
+      const [x, y] = [(lo - 14.4656) * 111320 * Math.cos(50.05965 * Math.PI / 180) * 1.0008, (la - 50.05965) * 111232];
+      [name, facing, pitch] = [`${stop.name}${set.name && `-${set.name}`}`, he, stop.pitch ?? o.pitch];
+      await call({ op: 'view', view: 'eye' });
+      const sent = await call({ op: 'travel', x, y, h: (90 - he) * Math.PI / 180 });
+      if (sent.error) throw Error(`${name}: ${sent.error}`);
+      const start = Date.now();
+      for (let steady = 0; steady < 4;) {
+        s = await step(6);
+        const near = Math.hypot(s.game.walker.x - x, s.game.walker.y - y) < 6;
+        steady = near && s.ready && s.ground_ready && !s.streaming?.required_missing && s.streaming?.fine_ready >= 9 ? steady + 1 : 0;
+        if (s.failure) throw Error(JSON.stringify(s.failure));
+        if (Date.now() - start > 90_000) { console.error(`${name}: went on before the ground was ready`); break; }
+        await delay(150);
+      }
+      s = await step(60);
+      await arrived();
+    }
     // From above last: the river arrives after the ground, and until then its bed is drawn.
-    for (const view of o.views.split(',').sort((a, b) => (a === 'overhead') - (b === 'overhead'))) {
+    for (const view of (stop?.views ?? o.views).split(',').sort((a, b) => (a === 'overhead') - (b === 'overhead'))) {
       await call({ op: 'view', view });
       s = await step(view === 'overhead' ? 90 : 12);
       if (view !== 'overhead') {
-        const turn = (90 - heading - Number(o.yaw)) * Math.PI / 180 - s.game.walker.h;
+        const turn = (90 - facing - Number(o.yaw)) * Math.PI / 180 - s.game.walker.h;
         const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
-        await call({ op: 'orbit', yaw, pitch: Number(o.pitch ?? place.pitch ?? -0.06) });
+        await call({ op: 'orbit', yaw, pitch: Number(pitch ?? -0.06) });
         s = await step(24);
-        shown.push(`${view} ${await fronts(`${label}-${view}`)}`);
+        shown.push(`${stop ? `${name} ` : ''}${view} ${await fronts(`${name}-${view}`)}`);
       }
-      await call({ op: 'capture', path: join(out, `${label}-${view}.png`) });
+      await call({ op: 'capture', path: join(out, `${name}-${view}.png`) });
+    }
     }
     const w = s.game.walker;
     if (s.tile_errors?.length) console.log(`${label}: tile errors ${JSON.stringify(s.tile_errors).slice(0, 400)}`);

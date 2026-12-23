@@ -196,10 +196,12 @@ To look at a model without the game, run `uv run --with wgpu --with numpy --with
 python assets/street-props/preview.py out.png Skip --night`. It uses the game's own shader.
 `build.py --draft DIR` writes the bank to a folder that `preview.py --draft DIR` reads.
 
-The villa quarters built between the wars have street fences (`villa_fences.rs`). The survey
+Family houses have street fences (`villa_fences.rs`). The survey
 has almost none of them, so they are planned from the plots of family houses: the part of a
 plot's edge that faces a street with no house, path or other plot in between, with a gate where
-the map has one. `QUARTERS` lists the areas and what each one leans to. Laths on brick, clinker,
+the map has one. `QUARTERS` lists the villa quarters built between the wars and what each one
+leans to; everywhere else there are welded steel panels, wire, split concrete blocks with planks
+and some of the older kinds, and about a quarter of the streets keep only what the map has. Laths on brick, clinker,
 concrete or marlstone suit the garden colonies, wrought iron between rendered posts suits
 Bubeneč, Troja and Hřebenka, and bars or woven wire suit Baba and Barrandov. Kind, paint and age
 are made up; most neighbours within about 110 m share a kind. Bays are 2.6 m, stretched to fit, stand level and climb a

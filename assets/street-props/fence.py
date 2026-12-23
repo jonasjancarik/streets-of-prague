@@ -398,6 +398,192 @@ def bay_mesh(m, far=False):
     foot(m, 17, far, 0.06)
 
 
+# --- The later suburbs: what stood in place of these from the 1960s on.
+ENAMEL = -0.34  # steel in one of the fence paints, by the design (material 12 in props.wgsl)
+GRIT, SPLIT = 0x9C9484, 0xB3A48A
+
+
+def tube(m, a, b, half, far=False, skip=""):
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    e = np.array([0 if abs(b[k] - a[k]) > 1e-6 else half for k in range(3)])
+    m.box(a - e, b + e, 0xFFFFFF, RUSTY, ENAMEL, 0 if far else min(0.004, half * 0.3), skip)
+
+
+def post_frame(m, far=False):
+    """A square steel post with a welded lid."""
+    tube(m, (0, DOWN, 0), (0, 1.50, 0), 0.035, far)
+    if not far:
+        m.box((-0.04, 1.50, -0.04), (0.04, 1.508, 0.04), 0xFFFFFF, RUSTY, ENAMEL)
+
+
+def bar(m, a, b, wide, thick, z=0.0, far=False):
+    """A flat bar at any slant in the panel's plane."""
+    a, b = np.array((*a, z)), np.array((*b, z))
+    u = (b - a) / np.linalg.norm(b - a)
+    side, n = np.array((-u[1], u[0], 0)) * wide / 2, np.array((0, 0, thick / 2))
+    P = [a - side, b - side, b + side, a + side]
+    if np.cross(P[1] - P[0], P[2] - P[0])[2] < 0:
+        P = P[::-1]
+    m.poly([q + n for q in P], 0xFFFFFF, RUSTY, ENAMEL), m.poly([q - n for q in P[::-1]], 0xFFFFFF, RUSTY, ENAMEL)
+    if not far:
+        for i in (0, 1, 2, 3):
+            q, r = P[i], P[(i + 1) % 4]
+            m.poly([q - n, r - n, r + n, q + n], 0xFFFFFF, RUSTY, ENAMEL)
+
+
+def bay_frame(m, far=False):
+    """Welded at home or in a co-operative's workshop: a tube frame in three fields, upright flats
+    and a lozenge in every field, over a wall in gritty render."""
+    post_frame(m, far)
+    wall(m, 0.0, BAY, DOWN, 0.46, 0.11, GRIT, STONE, 0.9)
+    wall(m, 0.0, BAY, 0.46, 0.505, 0.14, CEMENT, STONE, bevel=0.01, skip="")
+    x0, x1, y0, y1 = 0.075, BAY - 0.075, 0.585, 1.44
+    for y in (y0, y1):
+        tube(m, (x0, y, 0), (x1, y, 0), 0.0175, far, "-x+x")
+    fields = [x0 + (x1 - x0) * k / 3 for k in range(4)]
+    for x in fields:
+        tube(m, (x, y0, 0), (x, y1, 0), 0.0175, far, "-y+y")
+    ym = (y0 + y1) / 2
+    for a, b in zip(fields, fields[1:]):
+        c, w, h = (a + b) / 2, (b - a) / 2 - 0.02, (y1 - y0) / 2 - 0.02
+        corners = [(c - w, ym), (c, ym + h), (c + w, ym), (c, ym - h)]
+        for i in range(4):
+            bar(m, corners[i], corners[(i + 1) % 4], 0.022, 0.006, 0.010, far)
+        inner = [(c - w * 0.5, ym), (c, ym + h * 0.5), (c + w * 0.5, ym), (c, ym - h * 0.5)]
+        for i in range(4):
+            bar(m, inner[i], inner[(i + 1) % 4], 0.022, 0.006, 0.010, far)
+        n = 7
+        for k in range(1, n):
+            x = a + (b - a) * k / n
+            bar(m, (x, y0 + 0.017), (x, y1 - 0.017), 0.020, 0.005, 0.0, far)
+        if not far:
+            m.move((c, ym, 0.014), rot("x", math.pi / 2)).lathe([(0.045, 0), (0.045, 0.004), (0.012, 0.016), (0, 0.018)], 0xFFFFFF, 14, RUSTY, ENAMEL)
+            m.move()
+    if not far:
+        for y in (0.72, 1.30):  # welded to the posts by short flats
+            for x, s in ((x0, -1), (x1, 1)):
+                m.box((x + s * 0.017, y - 0.015, -0.004), (x + s * 0.045, y + 0.015, 0.004), 0xFFFFFF, RUSTY, ENAMEL)
+        r = random.Random(5)  # knocks at the slab's edge, where the grit has come off
+        for _ in range(3):
+            x = 0.3 + 2.0 * r.random()
+            m.box((x, 0.30, 0.108), (x + 0.10 + 0.1 * r.random(), 0.34 + 0.05 * r.random(), 0.1115), 0x7C766B, STONE, 0.95)
+    foot(m, 23, far, 0.11)
+
+
+def split_face(m, x0, x1, y0, y1, z, face, tone, seed):
+    """One face of a block split off by a blade: rough, with a chipped edge."""
+    r, n, k = random.Random(seed), 5 if kit.detail == 1 else 2, 4 if kit.detail == 1 else 2
+    rows = []
+    for j in range(k + 1):
+        row = []
+        for i in range(n + 1):
+            edge = i in (0, n) or j in (0, k)
+            d = -0.007 if edge else 0.016 * r.random() - 0.001
+            u = x0 + (x1 - x0) * i / n + (0 if i in (0, n) else (r.random() - 0.5) * 0.02)
+            v = y0 + (y1 - y0) * j / k + (0 if j in (0, k) else (r.random() - 0.5) * 0.014)
+            row.append(face(u, v, z + d))
+        rows.append(row)
+    m.grid(rows, tone, STONE, 0.92, sharp=0.35)
+
+
+def split_blocks(m, x0, x1, y0, y1, half, seed, ends, far):
+    """A wall or a post of split blocks, 39 by 19 cm, their joints a finger wide and set back."""
+    if far:
+        return m.box((x0, y0, -half), (x1, y1, half), SPLIT, STONE, 0.9, skip="-y" if ends else "-x+x-y")
+    j = half - 0.012
+    m.box((x0 + (0.012 if ends else 0), y0, -j), (x1 - (0.012 if ends else 0), y1, j), 0x8E8474, STONE, 0.95, skip="-y" if ends else "-x+x-y")
+    r = random.Random(seed)
+    courses = round((y1 - max(y0, -0.2)) / 0.2)
+    for c in range(courses):
+        top = y1 - 0.2 * c
+        shift = 0.195 if c % 2 and not ends else 0
+        n = max(1, round((x1 - x0) / 0.4))
+        w = (x1 - x0) / n
+        cuts = [x0 + w * k + shift * w / 0.4 for k in range(-1, n + 2)]
+        for a, b in zip(cuts, cuts[1:]):
+            a, b = max(a, x0) + 0.005, min(b, x1) - 0.005
+            if b - a < 0.03:
+                continue
+            tone = shade(SPLIT, 0.80 + 0.36 * r.random())
+            for s in (1, -1):
+                split_face(m, a, b, top - 0.195, top - 0.005, half, (lambda u, v, d: (u, v, d)) if s > 0 else (lambda u, v, d, m_=a + b: (m_ - u, v, -d)), tone, r.random())
+        if ends:
+            for s in (1, -1):
+                split_face(m, -half + 0.005, half - 0.005, top - 0.195, top - 0.005, half, lambda u, v, d, s=s: (s * d, v, -s * u), shade(SPLIT, 0.80 + 0.36 * r.random()), r.random())
+
+
+def post_block(m, far=False):
+    """Split concrete blocks under a cast cap, as the builders' merchants have sold them since the
+    nineties."""
+    if far:
+        m.box((-0.195, DOWN, -0.195), (0.195, 1.60, 0.195), SPLIT, STONE, 0.9, skip="-y")
+        return pyramid(m, 0.195, 1.60, 0.07, SLAB, over=0.03, lip=0.05)
+    m.box((-0.18, DOWN, -0.18), (0.18, -0.2, 0.18), 0x8E8474, STONE, 0.95, skip="-y")
+    split_blocks(m, -0.195, 0.195, -0.2, 1.60, 0.195, 31, True, far)
+    pyramid(m, 0.195, 1.60, 0.07, SLAB, over=0.035, lip=0.05)
+
+
+def bay_block(m, far=False):
+    """Two courses of split blocks and five stained planks, level, with rounded edges."""
+    post_block(m, far)
+    a, b = 0.18, BAY - 0.18
+    split_blocks(m, a, b, -0.2 if not far else DOWN, 0.40, 0.095, 37, False, far)
+    if not far:
+        m.box((a, DOWN, -0.085), (b, -0.2, 0.085), 0x8E8474, STONE, 0.95, skip="-x+x-y")
+    wall(m, a, b, 0.40, 0.445, 0.125, SLAB, STONE, bevel=0.01, skip="-x+x")
+    r = random.Random(8)
+    for k in range(5):
+        y = 0.505 + 0.202 * k
+        lift = (r.random() - 0.5) * 0.008
+        m.box((a + 0.012, y + lift, 0.012), (b - 0.012, y + 0.165 + lift, 0.036), 0xFFFFFF, PAINTED, 0.8, 0 if far else 0.007, "" if not far else "-x+x")
+        if not far:
+            for x in (0.42, BAY / 2, BAY - 0.42):  # coach bolts to the uprights behind
+                for dy in (0.045, 0.12):
+                    m.move((x, y + dy + lift, 0.036), rot("x", math.pi / 2)).lathe([(0.0085, 0), (0.007, 0.004), (0, 0.0055)], 0x8D918F, 9, METAL, 0.45)
+            m.move()
+    for x in (0.42, BAY / 2, BAY - 0.42):
+        m.box((x - 0.02, 0.445, -0.028), (x + 0.02, 1.47, 0.012), 0x6C7170, RUSTY, 0.6, skip="-y")
+    foot(m, 24, far, 0.095)
+
+
+def leaf_of_planks(m, w, y0, y1, way, far):
+    """A steel frame with level planks, for the block posts."""
+    lo, hi = sorted((0.0, w * way))
+    for x in (lo + 0.02, hi - 0.02):
+        m.box((x - 0.02, y0, -0.028), (x + 0.02, y1, 0.012), 0x6C7170, RUSTY, 0.6)
+    n = round((y1 - y0) / 0.2)
+    for k in range(n):
+        y = y0 + (y1 - y0) * k / n + 0.015
+        m.box((lo, y, 0.012), (hi, y + 0.165, 0.036), 0xFFFFFF, PAINTED, 0.8, 0 if far else 0.007)
+    if not far:
+        for y in (y0 + 0.2, y1 - 0.2):
+            m.move((-way * 0.03, y - 0.04, 0)).lathe([(0.014, 0), (0.014, 0.09), (0, 0.095)], IRON, 8, RUSTY, 0.7)
+            m.move()
+
+
+def leaf_of_frame(m, w, y0, y1, way, far):
+    """To match the welded panels: a pressed sheet below, flats and a lozenge above."""
+    lo, hi = sorted((0.0, w * way))
+    for x in (lo, hi):
+        tube(m, (x, y0, 0), (x, y1, 0), 0.0175, far)
+    mid = y0 + (y1 - y0) * 0.4
+    for y in (y0 + 0.018, mid, y1 - 0.018):
+        tube(m, (lo, y, 0), (hi, y, 0), 0.0175, far, "-x+x")
+    m.box((lo + 0.017, y0 + 0.03, -0.003), (hi - 0.017, mid - 0.015, 0.003), 0xFFFFFF, RUSTY, ENAMEL)
+    n = max(3, round(w / 0.13))
+    for k in range(1, n):
+        x = lo + (hi - lo) * k / n
+        bar(m, (x, mid + 0.017), (x, y1 - 0.03), 0.020, 0.005, 0.0, far)
+    c, ym, h, half = (lo + hi) / 2, (mid + y1) / 2, (y1 - mid) / 2 - 0.02, (hi - lo) / 2 - 0.02
+    p = [(c - half, ym), (c, ym + h), (c + half, ym), (c, ym - h)]
+    for i in range(4):
+        bar(m, p[i], p[(i + 1) % 4], 0.022, 0.006, 0.010, far)
+    if not far:
+        for y in (y0 + 0.2, y1 - 0.2):
+            m.move((-way * 0.03, y - 0.04, 0)).lathe([(0.014, 0), (0.014, 0.09), (0, 0.095)], IRON, 8, RUSTY, 0.8)
+            m.move()
+
+
 # --- Gates. The opening's middle is at 0; the leaves stand open into the garden.
 def leaf_of_laths(m, w, y0, y1, way, far, seed):
     """From its hinges at x = 0 towards `way`, framed and braced."""
@@ -482,15 +668,19 @@ def by_the_gate(m, x, far):
 GATE, WICKET = 3.2, 1.35  # between the middles of the posts
 
 
-def gate(m, iron, wide, far=False):
+def gate(m, kind, wide, far=False):
     """A pair of leaves for the car, or one for people."""
     half, inset = wide / 2, 0.24
     two = wide > 2
     w = half - inset - 0.01 if two else wide - 2 * inset - 0.02
     for way, angle in ((1, 1.50), (-1, 1.43)) if two else ((1, 1.12),):
         m.move()
-        if iron:
+        if kind == "iron":
             piece = lambda: leaf_of_iron(m, w, 0.07, 1.38, way, far)
+        elif kind == "frame":
+            piece = lambda: leaf_of_frame(m, w, 0.07, 1.44, way, far)
+        elif kind == "planks":
+            piece = lambda: leaf_of_planks(m, w, 0.07, 1.47, way, far)
         else:
             piece = lambda: leaf_of_laths(m, w, 0.08, 1.24, way, far, 21 + way)
         before = len(m.v)
