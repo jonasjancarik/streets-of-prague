@@ -271,12 +271,12 @@ impl App {
         ) else {
             return Ok(());
         };
-        if !state.accepted {
+        // After a jump to another place the lights are still the old scene's for a frame.
+        if !state.accepted || state.epoch != self.scene_epoch {
             return Ok(());
         }
         ensure!(
             stream.cache.owns_temporary_cpu(&state.memory)
-                && state.epoch == self.scene_epoch
                 && state.map.ptr_eq(&Arc::downgrade(stream.index())),
             "Source LightFx retained paid owner"
         );
