@@ -1,4 +1,102 @@
 # piece | file | button | caption
+shops | g-zizkov-a-eye | Eye height | In the game: Bořivojova in Žižkov, a shop with three windows.
+shops | g-vinohrady-a-eye | Eye height, Vinohrady | In the game: a street of shops in Vinohrady.
+shops | g-vinohrady-a-overhead | Game from above | In the game, from the normal overhead view.
+slope | g-zizkov-c-eye | Eye height | In the game: houses on a falling street in Žižkov.
+slope | g-mala-strana-eye | Eye height, Malá Strana | In the game: a steep street in Malá Strana.
+doors | g-zizkov-a-eye | Eye height, after | In the game now: Bořivojova in Žižkov.
+doors | g-old-zizkov-a-eye | Eye height, before | The same place before: steps in front of every house door.
+greens | g-orechovka-eye | Eye height, after | In the game now: Ořechovka.
+greens | g-old-orechovka-eye | Eye height, before | The same place with the earlier colours.
+greens | g-play-letnany-overhead | From above, after | In the game now: a playground in Letňany.
+greens | g-old-play-letnany-overhead | From above, before | The same place with the earlier colours.
+greens | g-klanovice-eye | Eye height 2, after | In the game now: Klánovice.
+greens | g-old-klanovice-eye | Eye height 2, before | The same place with the earlier colours.
+kerbs | g-old-orechovka-eye | Eye height, before | The same street before; the two kerbs run along the left.
+shelter | g-shelter-eye | Eye height | In the game.
+shelter | g-shelter-overhead | Game from above | In the game, from the normal overhead view.
+cabinets | g-cabinet-eye | Eye height | In the game.
+cabinets | g-cabinet-b-eye | Eye height 2 | In the game.
+cabinets | g-cabinet-overhead | Game from above | In the game, from the normal overhead view.
+post | g-post-eye | Eye height | In the game.
+carpet | g-carpetframe-eye | Eye height | In the game: an estate lawn.
+washing | g-laundry-eye | Eye height | In the game: an estate lawn.
+table | g-concretetable-eye | Eye height | In the game: an estate lawn.
+play | g-sandpit-eye | Eye height | In the game: the sandpit.
+play | g-climbingdome-eye | Eye height, dome | In the game: the climbing dome.
+play | g-sandpit-overhead | Game from above | In the game, from the normal overhead view.
+fence-brick | g-hanspaulka-eye | Eye height | In the game: Hanspaulka.
+fence-brick | g-bubenec-eye | Eye height, Bubeneč | In the game: Bubeneč.
+fence-clinker | g-fence-clinker-eye | Eye height | In the game.
+fence-slim | g-fence-slim-eye | Eye height | In the game.
+fence-bars | g-fence-bars-eye | Eye height | In the game.
+fence-bars | g-fence-bars-overhead | Game from above | In the game, from the normal overhead view.
+fence-iron | g-fence-iron-eye | Eye height | In the game: Bubeneč.
+fence-iron | g-fence-iron-overhead | Game from above | In the game, from the normal overhead view.
+fence-stone | g-fence-stone-eye | Eye height | In the game.
+fence-mesh | g-fence-mesh-eye | Eye height | In the game.
+fence-frame | g-fence-frame-eye | Eye height | In the game: Klánovice.
+fence-block | g-klanovice-eye | Along a street, in the game | In the game: a street in Klánovice.
+borders | g-beds-eye | Eye height | In the game: a front garden in Ořechovka.
+borders | g-roses-eye | Eye height, roses | In the game: roses with lavender.
+borders | g-summer-eye | Eye height, summer | In the game: the summer border.
+borders | g-shade-eye | Eye height, shade | In the game: the shady border.
+borders | g-evergreen-eye | Eye height, evergreens | In the game: the evergreen border.
+borders | g-roses-overhead | Game from above | In the game, from the normal overhead view.
+climbers | g-climbing-rose-eye | Eye height | In the game: a climbing rose.
+conifers | g-thuja-eye | Eye height | In the game.
+rockery | g-rockery-eye | Eye height | In the game.
+rockery | g-rockery-overhead | Game from above | In the game, from the normal overhead view.
+rhododendron | g-rhododendron-eye | Eye height | In the game.
+letterbox | g-letterbox-eye | Eye height | In the game.
+sheds | g-shed-eye | Eye height | In the game.
+greenhouse | g-greenhouse-eye | Eye height | In the game: Klánovice.
+pool | g-pool-eye | Eye height | In the game.
+pool | g-pool-overhead | Game from above | In the game, from the normal overhead view.
+growing | g-woodpile-eye | Eye height | In the game.
+garages | g-garage-row-eye | Eye height 2 | In the game.
+goal | g-football-eye | Eye height | In the game.
+goal | g-football-overhead | Game from above | In the game, from the normal overhead view.
+catch | g-football-eye | Eye height | In the game: the net behind the goal.
+goals | g-football-small-eye | Eye height | In the game.
+hoops | g-basket-eye | Eye height | In the game.
+hoops | g-basket-overhead | Game from above | In the game, from the normal overhead view.
+hoops | g-basket-park-eye | Eye height, park | In the game: a hoop in a park.
+hoops | g-hall-eye | Eye height 3 | In the game.
+tennis | g-tennis-eye | Eye height | In the game.
+tennis | g-tennis-net-eye | Eye height, net | In the game.
+tennis | g-umpire-eye | Eye height, chair | In the game: the umpire's chair.
+tennis | g-tennis-overhead | Game from above | In the game, from the normal overhead view.
+dugout | g-dugout-eye | Eye height | In the game.
+graves-new | g-town-cemetery-eye | Eye height | In the game: a town cemetery.
+graves-new | g-town-cemetery-overhead | Game from above | In the game, from the normal overhead view.
+graves-old | g-olsany-eye | Eye height | In the game: Olšany.
+graves-old | g-malostransky-eye | Eye height 2 | In the game: the Malá Strana cemetery.
+graves-old | g-olsany-overhead | Game from above | In the game, from the normal overhead view.
+graves-jewish | g-old-jewish-eye | Eye height | In the game: the Old Jewish Cemetery.
+graves-jewish | g-new-jewish-eye | Eye height, new | In the game: the New Jewish Cemetery.
+graves-jewish | g-old-jewish-overhead | Game from above | In the game, from the normal overhead view.
+tombs | g-tomb-eye | Eye height | In the game.
+water-point | g-water-point-eye | Eye height | In the game.
+play-tower | g-play-tower-eye | Eye height | In the game.
+play-tower | g-play-tower-overhead | Game from above | In the game, from the normal overhead view.
+play-tower | g-play-letnany-eye | Eye height, Letňany | In the game: a playground in Letňany.
+play-house | g-play-houses-eye | Eye height | In the game.
+play-house | g-play-houses-overhead | Game from above | In the game, from the normal overhead view.
+play-swings | g-play-swing-eye | Eye height | In the game.
+play-swings | g-play-nest-eye | Eye height, nest | In the game: the nest swing and the picket fence.
+play-swings | g-play-swing-overhead | Game from above | In the game, from the normal overhead view.
+play-riders | g-play-horse-eye | Eye height | In the game.
+play-round | g-play-seesaw-eye | Eye height | In the game: seesaw and roundabout.
+play-round | g-play-roundabout-eye | Eye height 2 | In the game.
+play-climb | g-play-pyramid-eye | Eye height | In the game.
+play-climb | g-play-logs-eye | Eye height, climber | In the game: the robinia climber.
+play-climb | g-play-pyramid-overhead | Game from above | In the game, from the normal overhead view.
+play-fence | g-play-nest-eye | Eye height | In the game: the picket fence.
+play-fence | g-play-rules-eye | Eye height, rules | In the game: the board with the rules.
+gym | g-gym-walker-eye | Eye height | In the game.
+greens | g-bubenec-eye | Spruce from below, after | In the game now: a spruce in Bubeneč.
+greens | g-old-bubenec-eye | Spruce from below, before | The same spruce before.
 shelter | r-shelter | Close up | Drawn with the game's own shader, outside the game.
 shelter | r-shelter-night | At night | The tube under the eaves, the departure board and the poster are lit.
 cabinets | r-cabinets | Close up | The four makes side by side, drawn with the game's own shader.
