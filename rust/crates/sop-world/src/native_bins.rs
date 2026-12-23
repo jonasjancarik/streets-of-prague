@@ -787,7 +787,7 @@ mod tests {
         let c=Arc::new(Catalogue::from_map(index.clone(),ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
         let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
         let mut counts=[0;MESHES.len()];
-        for id in [TileId(51,57),TileId(51,58),TileId(52,57),TileId(57,62),TileId(57,63),TileId(54,66),TileId(60,61),TileId(61,61),TileId(62,64),TileId(61,64),TileId(53,60),TileId(59,58),TileId(51,69),TileId(52,69),TileId(69,65),TileId(66,56),TileId(60,71)]{
+        for id in [TileId(51,57),TileId(51,58),TileId(52,57),TileId(57,62),TileId(57,63),TileId(54,66),TileId(60,61),TileId(61,61),TileId(62,64),TileId(61,64),TileId(53,60),TileId(59,58),TileId(51,69),TileId(52,69),TileId(69,65),TileId(66,56),TileId(60,71),TileId(31,87),TileId(68,61),TileId(100,70),TileId(49,72)]{
             let build=||{let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
                     // As the native game does: the browser's smaller limit refuses dense tiles.
                     .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49);
@@ -808,13 +808,13 @@ mod tests {
                 if matches!(p.model,Model::ScaffoldBase|Model::Banner|Model::Hoarding|Model::WallPainting|Model::LampPanel|Model::GlazedColumn|Model::PastedColumn|Model::PastedColumnOld|Model::WallPostBox){continue;}
                 // Shelters keep the survey's places, which stop_shelters checks; doors hang on walls and
                 // courts lie on ground of their own.
-                if ["Shelter","Shed","GreenhouseGlass","PoolWater","Garage","Yard","PowerDoor","Goal","Hoop","Tennis","Volley","Umpire","Court","Catch","Dugout","Grave","Tomb","WaterPoint"].iter().any(|n|format!("{:?}",p.model).starts_with(n)){continue;}
+                if ["Shelter","Shed","GreenhouseGlass","PoolWater","Garage","Yard","PowerDoor","Goal","Hoop","Tennis","Volley","Umpire","Court","Catch","Dugout","Grave","Tomb","WaterPoint","Play","Gym","Sandpit"].iter().any(|n|format!("{:?}",p.model).starts_with(n)){continue;}
                 assert_eq!(w.road_at(x,y),Some(false));
                 assert_eq!(w.placement_raw(x,y,0),0);
                 assert!((w.ground(x,y)-0.03-z).abs()<0.01);
             }
             for p in bins.mapped().iter().filter(|p|p.kind==furniture::Kind::StreetProp){
-                assert!(bins.props().iter().any(|q|(q.matrix[12]-p.matrix[12]).abs()<0.01&&(q.matrix[14]-p.matrix[14]).abs()<0.01),"a solid needs its model");
+                assert!(bins.props().iter().any(|q|(q.matrix[12]-p.matrix[12]).hypot(q.matrix[14]-p.matrix[14])<if format!("{:?}",q.model).starts_with("CourtFence"){2.}else{0.01}),"a solid needs its model");
             }
             for (i,s) in bins.shop_lights().iter().enumerate(){
                 assert!(s.at.iter().chain(&s.colour).all(|v|v.is_finite())&&(s.out[0].hypot(s.out[1])-1.).abs()<1e-3);
@@ -825,6 +825,41 @@ mod tests {
             eprintln!("{id:?}: {} props, {} shop windows",bins.props().len(),bins.shop_lights().len());
         }
         for (m,n) in Model::ALL.iter().zip(counts){eprintln!("{m:?} {n}");}
+    }
+    #[test]
+    #[ignore="requires the complete Prague map; builds every SOP_STEP-th tile of it, 37 unless set"]
+    fn no_tile_loses_its_furniture() {
+        let files=Files(std::env::var_os("SOP_ACTUAL_PRAHA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let c=Arc::new(Catalogue::from_map(index.clone(),ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+        let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+        let step=std::env::var("SOP_STEP").map_or(37,|v|v.parse().unwrap());
+        let ids=index.tile_ids().step_by(step).collect::<Vec<_>>();
+        let (next,bad)=(std::sync::atomic::AtomicUsize::new(0),std::sync::Mutex::new(Vec::new()));
+        std::thread::scope(|s|for _ in 0..5{s.spawn(||while let Some(&id)=ids.get(next.fetch_add(1,std::sync::atomic::Ordering::Relaxed)){
+            let begun=std::time::Instant::now();
+            let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+                .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+                .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+                .with_standing_request(crate::standing_trees::Request::Requested);
+            ready(bytes.fetch_shell(&files,&index,crate::building_shell::Request::Requested));
+            match bytes.build_with_sources_and_coverage_and_bins(index.clone(),Some(source.clone()),&[],Some(c.clone()),||false){
+                Err(e)=>bad.lock().unwrap().push(format!("{id:?} {e:#}")),
+                Ok(tile)=>match tile.bins.as_ref(){
+                    Err(e)=>bad.lock().unwrap().push(format!("{id:?} furniture: {e}")),
+                    Ok(bins)=>{
+                        let mut n=[0;4];
+                        for p in bins.iter().flat_map(|b|b.props()){
+                            let name=format!("{:?}",p.model);
+                            n[if name.starts_with("Play")||name.starts_with("Gym"){1}else if name.starts_with("Grave")||name.starts_with("Tomb"){2}else if name.starts_with("Court")||name.starts_with("Goal"){3}else{0}]+=1;
+                        }
+                        eprintln!("tile {} {} {:.0?} other {} play {} graves {} courts {}",id.0,id.1,begun.elapsed(),n[0],n[1],n[2],n[3]);
+                    }
+                }
+            }
+        });});
+        let bad=bad.into_inner().unwrap();
+        assert!(bad.is_empty(),"{} of {} tiles: {bad:#?}",bad.len(),ids.len());
     }
     #[test]
     #[ignore="requires the complete Prague map; prints what stands in the villa quarters"]

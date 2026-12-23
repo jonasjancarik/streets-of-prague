@@ -24,13 +24,13 @@ enum Game {
     Volleyball,
 }
 #[derive(Clone, Copy, Debug)]
-struct Court {
+pub(super) struct Court {
     game: Game,
-    middle: P2,
+    pub(super) middle: P2,
     /// Along the long side.
-    along: P2,
-    long: f64,
-    short: f64,
+    pub(super) along: P2,
+    pub(super) long: f64,
+    pub(super) short: f64,
 }
 impl Court {
     fn at(&self, u: f64, v: f64) -> P2 {
@@ -103,7 +103,7 @@ pub(super) fn inside(p: P2, rings: &[Vec<P2>]) -> bool {
         })
     })
 }
-fn courts(t: &crate::TileMetadata) -> Vec<Court> {
+pub(super) fn courts(t: &crate::TileMetadata) -> Vec<Court> {
     let mut out = Vec::<Court>::new();
     for line in &t.marks {
         let Some((middle, along, long, short)) = rectangle(line) else { continue };
@@ -286,10 +286,11 @@ impl Placer<'_> {
                     }
                 }
                 self.stand(Model::CourtPost, place(stop as f64 * wide), angle, [1.; 3], from);
-                // One solid over an odd number of bays has its middle in the middle of a bay.
-                let odd = if (stop - i) % 2 == 0 { stop - i - 1 } else { stop - i };
-                for (first, count) in [(i, odd), (i + odd, stop - i - odd)] {
-                    if count > 0 && self.solids.len() < SOLIDS {
+                // One solid to two bays: `native_benches::stamp` takes nothing longer than nine
+                // metres, and refuses all of a tile's furniture with it.
+                for first in (i..stop).step_by(2) {
+                    let count = (stop - first).min(2);
+                    if self.solids.len() < SOLIDS {
                         let [x, y] = place((first as f64 + count as f64 / 2.) * wide);
                         let size = Some([count as f64 * wide / 2., 0.05]);
                         self.solids.push(Spot { kind: Kind::StreetProp, x, y, z: self.around.world.ground(x, y), angle, size, slope: None });
