@@ -817,14 +817,15 @@ mod tests {
     #[ignore="requires the complete Prague map; prints what stands in the villa quarters"]
     fn prague_villa_quarters_have_street_fences_and_gardens() {
         use crate::villa_fences::Part;
+        use street_props::Model;
         let files=Files(std::env::var_os("SOP_ACTUAL_PRAHA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
         let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
         let c=Arc::new(Catalogue::from_map(index.clone(),ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
         let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
         // Ořechovka, Hanspaulka and its neighbour, Baba, Bubeneč, Spořilov, and gardens elsewhere.
-        std::thread::scope(|s|{for ids in [[(43,67),(44,73)],[(43,73),(47,77)],[(73,46),(52,72)],[(131,71),(68,30)]]{
+        std::thread::scope(|s|{for ids in [&[(43,67),(44,73)][..],&[(43,73),(47,77)],&[(73,46),(51,72),(69,58)],&[(131,71),(68,30)]]{
             let (files,index,c,source)=(&files,&index,&c,&source);
-            s.spawn(move||for id in ids.map(|(i,j)|TileId(i,j)){
+            s.spawn(move||for id in ids.iter().map(|&(i,j)|TileId(i,j)){
                 let begun=std::time::Instant::now();
                 let bytes=ready(TileBytes::fetch(files,index,id)).unwrap().with_source_ground()
                     .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
@@ -853,10 +854,40 @@ mod tests {
                     let garden=[m[0]-(p.b[1]-p.a[1])/l*0.4,m[1]+(p.b[0]-p.a[0])/l*0.4];
                     if p.part==Part::Bay&&w.road_at(garden[0],garden[1])==Some(true){across+=1;eprintln!("{id:?} in the road {:.1},{:.1} {:?}",m[0],m[1],p.style);}
                 }
-                let gate=w.villa_fences.iter().find(|p|p.part==Part::Gate&&p.a[0]>x0+60.&&p.a[0]<x1-60.&&p.a[1]>y0+60.&&p.a[1]<y1-60.);
-                if let Some(p)=gate {
-                    let (x,y)=(p.a[0],p.a[1]);
-                    eprintln!("{id:?} gate {:?} at {:.6},{:.6} along {:.0} degrees",p.style,50.05965+y/111232.,14.4656+x/(111320.*50.05965f64.to_radians().cos()*1.0008),(p.b[0]-p.a[0]).atan2(p.b[1]-p.a[1]).to_degrees());
+                // Where to stand for a picture: latitude, longitude and compass heading.
+                let view=|name:String,x:f64,y:f64,to:[f64;2]|eprintln!("{id:?} look {name} {:.6},{:.6},{:.0}",50.05965+y/111232.,14.4656+x/(111320.*50.05965f64.to_radians().cos()*1.0008),(to[0]-x).atan2(to[1]-y).to_degrees().rem_euclid(360.));
+                // Every gate lets people through, and the wall beside it does not.
+                let (mut shut,mut open)=([0,0],[0,0]);
+                for p in &w.villa_fences {
+                    let (dx,dy)=(p.b[0]-p.a[0],p.b[1]-p.a[1]);
+                    let l=dx.hypot(dy);
+                    let m=[(p.a[0]+p.b[0])/2.,(p.a[1]+p.b[1])/2.];
+                    let cell=|s:f64|{let (x,y)=(m[0]-dy/l*s,m[1]+dx/l*s);w.cell_at(x,y,0,w.ground(x,y))};
+                    if !(x0+1.<m[0]&&m[0]<x1-1.&&y0+1.<m[1]&&m[1]<y1-1.){continue;}
+                    match p.part {
+                        Part::Gate|Part::Wicket=>{shut[1]+=1;shut[0]+=usize::from([-0.5,-0.25,0.,0.25,0.5].into_iter().any(|s|cell(s)!=0));}
+                        Part::Bay=>{open[1]+=1;open[0]+=usize::from([-0.15,0.,0.15].into_iter().all(|s|cell(s)==0));}
+                        Part::End=>{}
+                    }
+                }
+                eprintln!("{id:?} gates shut {shut:?}, bays open {open:?}");
+                let inner=|p:[f64;2]|p[0]>x0+40.&&p[0]<x1-40.&&p[1]>y0+40.&&p[1]<y1-40.;
+                let mut seen=Vec::new();
+                for p in w.villa_fences.iter().filter(|p|matches!(p.part,Part::Gate|Part::Wicket)&&inner(p.a)) {
+                    if seen.contains(&p.style){continue;}
+                    seen.push(p.style);
+                    let l=(p.b[0]-p.a[0]).hypot(p.b[1]-p.a[1]);
+                    let (u,v)=((p.b[0]-p.a[0])/l,(p.b[1]-p.a[1])/l);
+                    view(format!("{:?} gate",p.style),p.a[0]-u*5.+v*4.5,p.a[1]-v*5.-u*4.5,p.b);
+                }
+                let mut seen=Vec::new();
+                for p in bins.props().iter().filter(|p|(Model::Shed as usize..=Model::GardenBeds as usize).contains(&(p.model as usize))) {
+                    let (x,y)=(f64::from(p.matrix[12]),-f64::from(p.matrix[14]));
+                    if seen.contains(&p.model)||!inner([x,y]){continue;}
+                    seen.push(p.model);
+                    let (u,v)=(f64::from(p.matrix[8]),-f64::from(p.matrix[10]));
+                    let l=u.hypot(v);
+                    view(format!("{:?}",p.model),x+u/l*5.,y+v/l*5.,[x,y]);
                 }
                 eprintln!("{id:?}: {took:.1?}, {} pieces, {outside} outside, {steep} steep, {across} in the road, {} props, fences {:?}, physics {:?}",w.villa_fences.len(),bins.props().len(),
                     tile.mapped_fences.as_ref().map(|f|f.as_ref().map(|f|f.stats.sections)),tile.physics.as_ref().map(|_|()).map_err(|e|e.to_string()));

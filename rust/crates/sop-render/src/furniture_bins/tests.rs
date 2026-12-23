@@ -116,7 +116,7 @@ fn both_source_profiles_validate_unchanged_shared_camera_and_material_bindings()
             models.binding.as_ref().map(|b| (b.group, b.binding)),
             Some((1, 0))
         );
-        assert_eq!(module.entry_points.len(), 5);
+        assert_eq!(module.entry_points.len(), 6); // the last draws panes of glass
         assert!(code.contains("o.depth=o.clip.w"));
         assert!(code.contains("bins_fog(vec4(color+glow,1.),i.depth)"));
         assert!(code.contains("select(.86,.58,plastic)"));
