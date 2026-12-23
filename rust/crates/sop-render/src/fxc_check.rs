@@ -189,7 +189,11 @@ fn fxc_compiles_the_assembled_shaders() {
         if !name.contains(only.as_str()) {
             continue;
         }
-        let source = source.unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        let mut source = source.unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        // The props' part is long: SOP_FXC_PROPS=FILE times another version of it as it is written.
+        if let (true, Some(file)) = (name == "street props", std::env::var_os("SOP_FXC_PROPS")) {
+            source = source.replace(include_str!("furniture_bins/props.wgsl"), &std::fs::read_to_string(file).unwrap());
+        }
         let started = std::time::Instant::now();
         let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
         let code = crate::portable_depth::create(
