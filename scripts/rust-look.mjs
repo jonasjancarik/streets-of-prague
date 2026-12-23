@@ -315,15 +315,23 @@ async function quietOver() {
 // The game keeps an eighth of the machine's memory free and gives up as it starts when what
 // is left can't hold the map, which happens while several builds run. Wait for enough before
 // a load, with no turn taken, so that nobody queues behind it.
-const NEEDED = Number(process.env.SOP_LOOK_MEMORY_GB || 9);
+const NEEDED = Number(process.env.SOP_LOOK_MEMORY_GB || (process.platform === 'darwin' ? 5.5 : 9));
 async function enoughMemory() {
-  if (process.platform !== 'win32') return;
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return;
   const start = Date.now();
   for (let good = 0, said = false; good < 3;) {
-    // The smaller of free memory and what Windows can still promise, as the game reads it.
-    const text = spawnSync('powershell', ['-NoProfile', '-Command',
-      '$o=Get-CimInstance Win32_OperatingSystem; [math]::Min($o.FreePhysicalMemory,$o.FreeVirtualMemory)'], { encoding: 'utf8' }).stdout;
-    const free = Number(text) / 1024 ** 2;
+    // As the game reads it: on Windows the smaller of free memory and what can still be
+    // promised, on a Mac the free pages and the files' cache that can be dropped.
+    let free;
+    if (process.platform === 'darwin') {
+      const text = spawnSync('vm_stat', { encoding: 'utf8' }).stdout ?? '';
+      const [size, idle, inactive, files] = ['page size of', 'Pages free:', 'Pages inactive:', 'File-backed pages:'].map((k) => Number(text.match(new RegExp(`${k}\\s+(\\d+)`))?.[1]));
+      free = (idle + Math.min(inactive, files)) * size / 1024 ** 3;
+    } else {
+      const text = spawnSync('powershell', ['-NoProfile', '-Command',
+        '$o=Get-CimInstance Win32_OperatingSystem; [math]::Min($o.FreePhysicalMemory,$o.FreeVirtualMemory)'], { encoding: 'utf8' }).stdout;
+      free = Number(text) / 1024 ** 2;
+    }
     if (!(free > 0)) return;
     good = free >= NEEDED ? good + 1 : 0;
     if (!good && !said) { said = true; console.error(`${free.toFixed(1)} GB of memory free, waiting for ${NEEDED}…`); }

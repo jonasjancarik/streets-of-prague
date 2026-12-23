@@ -754,7 +754,7 @@ pub(super) fn place_with_cancel(
     let (plain, yards) = super::yards::prepare(world, input, &vertices, &attrs, &walls, &mut stats.work)?;
     for t in plain.iter().flat_map(|&i| &walls[i].tris) {
         for a in &mut attrs[t * 3..t * 3 + 3] {
-            a[3] = a[3] % 5. + BARE;
+            a[3] = a[3] % 5. + if osm.is_none() { BARE } else { 5. };
         }
     }
     let flats = pitched(&vertices, &attrs, &walls, &owners);

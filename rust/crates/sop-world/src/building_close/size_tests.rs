@@ -57,6 +57,16 @@ fn tile_near(place: [f64; 3]) -> Result<(crate::tile_job::PreparedTile, [f64; 2]
         .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
         .with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::Generated)
         .build_r1(index.clone(), Some(sources), None, || false)?;
+    // The renderer ends the game over a wall style it doesn't know (sop-render, pages.rs).
+    use crate::facade_route::FacadeFamily::{FlatEquipment, OsmBuilding, Shell};
+    for c in tile.facade_chunks.iter() {
+        let known: fn(f32) -> bool = match c.family {
+            Shell => building_shell::drawn,
+            OsmBuilding | FlatEquipment => |w| (0. ..14.).contains(&w),
+            _ => continue,
+        };
+        assert!(c.geometry.attributes.iter().all(|a| known(a.facade[3])), "{:?} has an unknown wall style", c.family);
+    }
     Ok((tile, [x, y]))
 }
 fn source_near(place: [f64; 3], mut each: impl FnMut(&crate::bounded::World, &Arc<Source>, &Wall, [f64; 2])) -> Result<()> {
