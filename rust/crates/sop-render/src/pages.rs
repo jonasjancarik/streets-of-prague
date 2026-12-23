@@ -836,7 +836,7 @@ fn check_facade_style(chunk:&sop_world::facade_route::StoneChunk,family:sop_worl
             );
         }
         if family==sop_world::facade_route::FacadeFamily::Shell {
-            anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail[0]==-1.&&a.detail[1]==1.&&a.detail[2]==1.&&matches!(a.detail[3],-1.|0.)&&a.facade[2]>0.&&(0.0..5.0).contains(&a.facade[3])&&a.sky.is_finite()),"shell Source attributes/exclusions");
+            anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail[0]==-1.&&a.detail[1]==1.&&a.detail[2]==1.&&matches!(a.detail[3],-1.|0.)&&a.facade[2]>0.&&sop_world::building_shell::drawn(a.facade[3])&&a.sky.is_finite()),"shell Source attributes/exclusions");
         }
         if matches!(family,sop_world::facade_route::FacadeFamily::OsmBuilding|sop_world::facade_route::FacadeFamily::FlatEquipment){anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail[0]==-1.&&a.detail[1]==1.&&a.detail[2]==1.&&matches!(a.detail[3],-1.|0.)&&a.facade[2]>=0.&&(0.0..14.0).contains(&a.facade[3])&&a.sky.is_finite()),"OSM actual Source wall/roof/equipment attributes");}
         if family==sop_world::facade_route::FacadeFamily::RoofSurface{anyhow::ensure!(chunk.vertices.iter().all(|v|v.normal[1]>0.15)&&chunk.attributes.iter().all(|a|a.detail==[-1.,1.,1.,0.]&&a.facade.iter().all(|v|v.is_finite())&&(0.0..11.0).contains(&a.facade[3])&&a.sky.is_finite()),"IPR exact-parent Source roof attributes");}

@@ -558,6 +558,11 @@ pub(crate) fn prepare_limited_with_sky_cancelled(
         placement::place_with_cancel(world, input, raw, mesh.vertices, &mut stats,None,sky,support_only,cancel)?;
     finish_parts(world,input,(faces,attrs,parents,mapped,specs,roof_chunks,roof_stats,yards),stats,crate::asset_hash::sha256(raw),excluded,sky,false)
 }
+/// The wall styles that native_shell.wgsl draws: five with windows, and the same five bare.
+/// Any other wall is hidden by the house next door.
+pub fn drawn(style: f32) -> bool {
+    (0. ..5.).contains(&style) || (placement::BARE..placement::BARE + 5.).contains(&style)
+}
 #[allow(clippy::too_many_arguments,reason="One Source placement packet and its actual same-worker finishing context")]
 fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:Stats,source_hash:[u8;32],excluded:&[u32],sky:Option<&crate::sky_view::Field>,all_views:bool)->Result<Prepared>{
     let (faces,attrs,parents,mapped,specs,roof_chunks,roof_stats,yards)=placed;
@@ -580,7 +585,7 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
         let p = parents[t];
         let a = attrs[t * 3];
         let roof=!all_views&&faces[t*3].normal[1]>0.15;
-        if !all_views&&!roof&&(a[2] <= 0. || (5. ..placement::BARE).contains(&a[3]) || a[3] < 0.) {
+        if !all_views&&!roof&&(a[2] <= 0. || !drawn(a[3])) {
             continue;
         }
         if excluded.binary_search(&p).is_ok() {
