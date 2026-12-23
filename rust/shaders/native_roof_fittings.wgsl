@@ -5,6 +5,8 @@
 // chimney (ridge above the origin, ridge along z, fall towards -z and +z), or a window's normal.
 const RF_BRICK=0.;const RF_SLAB=1.;const RF_CLAY=2.;const RF_STEEL=3.;const RF_SOOT=4.;const RF_FLASHING=5.;const RF_TIMBER=6.;
 const RF_IRON=7.;const RF_GLASS=8.;const RF_FRAME=9.;const RF_PAINT=10.;const RF_RUBBER=11.;const RF_SHEET=12.;const RF_WALL=13.;
+// From assets/roof-fittings/flat.py: opal sheet, solar cells, a fan's wire guard, louvres, a cooler's fins, pale plastic, warning yellow.
+const RF_OPAL=14.;const RF_CELL=15.;const RF_FAN=16.;const RF_LOUVRE=17.;const RF_COIL=18.;const RF_PLASTIC=19.;const RF_YELLOW=20.;
 @vertex fn vs_fitting(@location(0) origin:vec3<f32>,@location(4) axis:vec3<f32>,@location(3) tint:vec3<f32>,@location(6) size:vec2<f32>,
  @location(1) roof:vec4<f32>,@location(2) spec:vec4<f32>,@location(5) sky:f32,
  @location(7) anchor:vec4<f32>,@location(8) offset:vec4<f32>,@location(9) shape:vec4<f32>,@location(10) kind:vec4<u32>)->Output{
@@ -20,7 +22,9 @@ const RF_IRON=7.;const RF_GLASS=8.;const RF_FRAME=9.;const RF_PAINT=10.;const RF
  }
  let at=vec3(anchor.x*size.x+offset.x,y,z);n=normalize(n);
  let world=origin+axis*at.x+up*at.y+front*at.z;let turned=normalize(axis*n.x+up*n.y+front*n.z);
- out.world=(transforms.model*vec4(world,1.)).xyz;out.facade=vec4(at,f32(kind.x));out.color=vec4(tint,spec.x);
+ out.world=(transforms.model*vec4(world,1.)).xyz;
+ // The guard's rings are counted from the middle of its own fan.
+ out.facade=vec4(select(at,offset.xyz,kind.x==16u),f32(kind.x));out.color=vec4(tint,spec.x);
  // Glass wants to know where it is seen from; everything else which way it faces.
  let eye=camera.eye.xyz-out.world;let glass=f32(kind.x)==RF_GLASS;
  out.detail=select(vec4(offset.w,n.x,n.z,spec.w),vec4(dot(eye,axis),dot(eye,up),dot(eye,front),size.x+floor(size.y*64.)*4.),glass);
@@ -82,6 +86,56 @@ fn rf_metal(p:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>,pixel:f32,base:vec3<f32>,seed:
  var c=base*mix(1.,g.tone,.6)*(.86+.28*run);c=mix(c,mix(vec3(.115,.042,.018),vec3(.21,.088,.034),g.tone*.5),eaten);
  c=mix(c,vec3(.36,.36,.34),smoothstep(.62,.88,run)*(1.-eaten)*.22*step(.3,metal));
  return Finish(c,(g.slope*.5+(vec2(vnoise(p*6.+seed*9.),vnoise(p*6.+vec2(5.,seed*3.)))-.5)*.10)*near,mix(.44+.2*run,.9,eaten),metal*(1.-eaten),1.);
+}
+// What stands on flat roofs; `p` in metres on the piece, `s` on the surface.
+fn rf_flat(kind:f32,p:vec3<f32>,s:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>,pixel:f32,tint:vec3<f32>,seed:f32)->Finish{
+ let grime=vnoise(s*2.3+vec2(seed*41.))*.65+vnoise(s*9.1+vec2(seed*17.))*.35;let fine=1.-smoothstep(.004,.02,pixel);
+ if(kind<14.5){
+  // Twin-wall sheet: faint ribs along the vault, yellowed by the sun, dirt washed to the foot.
+  let rib=.5+.5*cos(p.x*6.2832/.032);let aged=mix(vec3(.60,.62,.60),vec3(.56,.52,.39),smoothstep(.35,.95,fract(seed*7.3)));
+  let foot=smoothstep(.62,.36,p.y+(grime-.5)*.14);
+  return Finish(aged*mix(1.,.94+.10*rib,fine)*(.80+.30*grime)*mix(1.,.55,foot),vec2((rib-.5)*.05*fine,0.),.34,0.,1.);
+ }
+ if(kind<15.5){
+  // Six cells across, each cut twice by its pale busbars; the backing shows between them.
+  let cell=abs(fract(vec2(s.x,s.y)/.158+vec2(.5))-.5)*.158;let bar=abs(fract(s.x/.0527+.5)-.5)*.0527;
+  let near=1.-smoothstep(.01,.05,pixel);let gap=1.-smoothstep(.0012,.0022+pixel,min(cell.x,cell.y));let wire=(1.-smoothstep(.0005,.0012+pixel,bar))*fine;
+  let one=floor(s/.158+vec2(.5));let own=.86+.28*rf_hash(one,seed);
+  var c=mix(vec3(.006,.010,.026),tint*.35,.35)*own;c=mix(c,vec3(.16,.17,.19),gap*.55*near+.035*(1.-near));c=mix(c,vec3(.22,.23,.25),wire*.5);
+  // Dust that the rain leaves along the lower frame, and what the pigeons add.
+  let spot=floor(s/.46);let place=(spot+vec2(.25)+.5*vec2(rf_hash(spot,seed+.3),rf_hash(spot,seed+.7)))*.46;
+  let ragged=length(s-place)*(1.25-.5*vnoise(s*83.));let size=.006+.012*rf_hash(spot,seed+.1);
+  let drop=(1.-smoothstep(size*.7,size,ragged))*step(rf_hash(spot,seed),.22);
+  c=mix(c,vec3(.19,.17,.14),.03+.10*grime*smoothstep(.10,.75,p.z));c=mix(c,vec3(.42,.41,.37),drop*.7*near);
+  return Finish(c,vec2(0.),mix(.10,.55,drop*near),0.,1.);
+ }
+ if(kind<16.5){
+  // Concentric wires on six spokes. Far off they and the blades below merge into one grey.
+  let r=length(p.xz);let ring=abs(fract(r/.034)-.5)*.034;let a=atan2(p.z,p.x);let spoke=abs(fract(a/1.0472)-.5)*1.0472*r;
+  let wire=min(ring,spoke);let far=smoothstep(.012,.030,pixel);
+  if(far<.99&&wire>.0021+pixel*.5&&r>.05){if(far<fract(seed*7.+rf_hash(floor(p.xz*900.),seed))){discard;}}
+  let blade=smoothstep(.15,.75,.5+.5*sin(a*5.+r*5.+seed*6.));let hub=1.-smoothstep(.08,.095,r);
+  return Finish(mix(vec3(.30,.31,.31),mix(mix(vec3(.020),vec3(.075,.077,.08),blade),vec3(.34),hub),far),vec2(0.),.5,.2*(1.-far),1.);
+ }
+ if(kind<17.5){
+  // Slats 55 mm apart: lit on the lip, dark in the throat.
+  let f=fract(p.y/.055);let near=1.-smoothstep(.015,.05,pixel);let lip=smoothstep(.52,.62,f)*(1.-smoothstep(.93,1.,f));
+  let c=mix(tint*.42,mix(vec3(.016),tint*(.62+.45*f),lip),near)*(.78+.35*grime);
+  return Finish(c,vec2(0.,-.55*lip*near),.55,.1,mix(1.,mix(.35,1.,lip),near));
+ }
+ if(kind<18.5){
+  // Aluminium fins two millimetres apart behind a grid of wire, combed flat here and there.
+  let grid=min(abs(fract(s.x/.05)-.5),abs(fract(s.y/.05)-.5))*.05;let near=1.-smoothstep(.006,.02,pixel);
+  let dent=smoothstep(.62,.72,vnoise(s*vec2(9.,13.)+vec2(seed*29.)));let lint=smoothstep(.35,.9,grime);
+  var c=mix(vec3(.055,.058,.060),vec3(.13,.135,.14),dent*.7);c=mix(c,vec3(.105,.095,.080),lint*.45);
+  c=mix(c,vec3(.27,.27,.26),(1.-smoothstep(.0012,.0022+pixel*.6,grid))*near);
+  return Finish(c,vec2((vnoise(vec2(s.x*420.,s.y*3.))-.5)*.5*near,0.),.55,.35,1.);
+ }
+ if(kind<19.5){
+  let g=wall_scan(METAL,s+vec2(seed*3.),dx,dy);let streak=smoothstep(.45,.85,vnoise(vec2(s.x*23.+seed*31.,s.y*1.3)));
+  return Finish(mix(vec3(.52,.52,.49),vec3(.47,.43,.33),fract(seed*5.7)*.7)*(.80+.26*grime)*mix(1.,g.tone,.35)*(1.-.28*streak),g.slope*.25*fine,.5,0.,1.);
+ }
+ return Finish(vec3(.55,.36,.02)*(.7+.4*grime),vec2(0.),.5,0.,1.);
 }
 // The room under a roof window: a lined shaft, then a dim room, or a blind.
 fn rf_glass(p:vec3<f32>,eye:vec3<f32>,half_:vec2<f32>,upright:bool,seed:f32,night:f32)->vec4<f32>{
@@ -151,6 +205,11 @@ fn rf_glass(p:vec3<f32>,eye:vec3<f32>,half_:vec2<f32>,upright:bool,seed:f32,nigh
   let g=wall_scan(PAINTED_WOOD,s.yx,dx.yx,dy.yx);let white=mix(vec3(.52,.50,.45),vec3(.135,.072,.040),step(.62,fract(seed*6.7)));
   o=Finish(mix(vec3(.16,.13,.10),white*mix(1.,g.tone,.5),smoothstep(.12,.32,g.last)),g.slope.yx*.7,.5,0.,1.);
  }else if(kind<11.5){o=Finish(vec3(.018,.019,.020),vec2(0.),.75,0.,1.);}
+ else if(kind>13.5){
+  o=rf_flat(kind,p,s,dx,dy,pixel,tint,seed);
+  // Some landings are lit below their roof light.
+  if(kind<14.5){glow=vec3(1.,.80,.52)*step(1.-night*.35,fract(seed*17.3))*step(.01,night)*.55*(.8+.4*vnoise(s*.7));}
+ }
  else{
   // Painted or bare sheet: brick red, dark brown, or left to go grey.
   let pick=fract(seed*8.9);let paint=select(select(vec3(.18,.192,.205),vec3(.155,.050,.033),pick>.45),vec3(.085,.055,.042),pick>.80);

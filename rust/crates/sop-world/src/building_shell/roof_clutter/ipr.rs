@@ -21,7 +21,7 @@ fn block(mask:&mut[u8],w:usize,h:usize,x:f64,y:f64,x0:f64,y0:f64,out:&mut Out<'_
     for dy in -1..=1{for dx in -1..=1{out.charge(1)?;let x=gx+dx;let y=gy+dy;if x>=0&&y>=0&&(x as usize)<w&&(y as usize)<h{mask[y as usize*w+x as usize]=0;}}}
     Ok(())
 }
-pub(super) fn append(out:&mut Out<'_>,vertices:&[Vertex],codes:&[u8],hidden:&[u32],size:[f64;2],origin:[f64;2])->Result<()>{
+pub(super) fn append(out:&mut Out<'_>,vertices:&[Vertex],codes:&[u8],hidden:&[u32],size:[f64;2],origin:[f64;2],fitted:bool)->Result<()>{
     let n=codes.len();
     // The existing2048B/input+2MiB roof category pays all roots/corner/group/
     // Float32 triangle boxes plus one360² mask and edge table at a time.
@@ -97,7 +97,10 @@ pub(super) fn append(out:&mut Out<'_>,vertices:&[Vertex],codes:&[u8],hidden:&[u3
         let ground=out.ground;let height=z_sum/area-ground(mx,my);ensure!(height.is_finite(),"IPR roof actual Source ground");
         let live=out.base+out.vertices.capacity()*44+out.attrs.capacity()*16;
         let available=out.limit.checked_sub(live).context("IPR flat parts same roof allowance")?;
-        let parts=crate::osm_buildings::flat_details(crate::osm_buildings::FlatDetailSite{id:&id,z,height,area,bounds:[x0,y0,x1,y1],axis,contains:&contains},ground,size,origin,available,20_000_000-out.work,out.cancel)?;
+        let mut pieces=Vec::new();
+        let parts=crate::osm_buildings::flat_details(crate::osm_buildings::FlatDetailSite{id:&id,z,height,area,bounds:[x0,y0,x1,y1],axis,contains:&contains},ground,size,origin,available,20_000_000-out.work,out.cancel,&mut |p|if fitted{pieces.push(p)})?;
+        let roof=fittings::Flat{foot:z,height,middle:[mx,my],own:hash(mx,my,80.)};
+        for p in &pieces{fittings::on_flat(p,&roof,&mut |f|out.fittings.push(f));}
         out.stats.preparation_bytes=out.stats.preparation_bytes.max(live+parts.peak);
         out.charge(usize::try_from(parts.work)?)?;
         let next=out.vertices.len().checked_add(parts.vertices.len()).context("IPR flat output count")?;

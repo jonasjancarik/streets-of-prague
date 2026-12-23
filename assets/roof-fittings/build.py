@@ -1,5 +1,5 @@
 """The shared shapes that stand on Prague's roofs: chimneys, roof windows, dormers, dishes,
-sweeps' walkways, snow guards, gutters. One mesh each, near and far, that the shader fits to every size.
+sweeps' walkways, snow guards, gutters, and from flat.py what stands on flat roofs. One mesh each, near and far, that the shader fits to every size.
 
   uv run --with numpy python assets/roof-fittings/build.py
 
@@ -13,6 +13,7 @@ off the roof) and z points at the street (for windows, down the slope).
 import math
 from pathlib import Path
 import numpy as np
+import flat
 
 root = Path(__file__).resolve().parents[2]
 MASONRY, SLAB, CLAY, STEEL, SOOT, FLASHING, TIMBER, IRON, GLASS, FRAME, PAINT, RUBBER, SHEET, WALL = range(14)
@@ -20,13 +21,13 @@ MASONRY, SLAB, CLAY, STEEL, SOOT, FLASHING, TIMBER, IRON, GLASS, FRAME, PAINT, R
 
 class Mesh:
     def __init__(s, half=(0.45, 0.35), slope=0.9):
-        s.v, s.i, s.half, s.slope, s.part, s.ao = [], [], half, slope, 0, 1.0
+        s.v, s.i, s.half, s.slope, s.part, s.ao, s.high = [], [], half, slope, 0, 1.0, 0.0
 
     def at(s, p):
         """Where a corner lands on a typical size, for windings and flat normals."""
         (ax, ox), (ay, oy), (az, oz) = p
         z = oz + (0 if az == 2 else az * s.half[1])
-        y = oy - (s.slope * abs(z) if ay == 1 else 0)
+        y = oy + (s.high - s.slope * abs(z) if ay == 1 else 0)
         if ay == 2:
             z = oz - oy / s.slope
         return np.array([ax * s.half[0] + ox, y, z])
@@ -519,7 +520,8 @@ def rail(m, y, h):
 
 
 def build():
-    kinds = (("CHIMNEY", chimney), ("WINDOW", window), ("DORMER", dormer), ("DISH", dish), ("WALKWAY", walkway), ("GUARD", guard), ("GUTTER", gutter), ("AERIAL", aerial))
+    kinds = (("CHIMNEY", chimney), ("WINDOW", window), ("DORMER", dormer), ("DISH", dish), ("WALKWAY", walkway), ("GUARD", guard), ("GUTTER", gutter), ("AERIAL", aerial),
+             *((name, lambda near, make=make: make(near, Mesh)) for name, make in flat.KINDS))
     v, i, table = [], [], []
     for name, make in kinds:
         row = []

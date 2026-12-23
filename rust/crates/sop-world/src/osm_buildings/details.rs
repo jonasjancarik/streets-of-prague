@@ -15,8 +15,33 @@ enum Shape {
     Panel,
     Slab,
 }
+/// A part of the plan that has a shared shape of its own (building_shell's fittings).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Use {
+    Lift,
+    Hatch,
+    /// With its number of fans.
+    Unit(u8),
+    Duct,
+    Skylight,
+    Solar,
+    Plant,
+    Vent,
+    Path,
+}
+/// One such part: its middle, its ridge's direction, whole sizes and colours.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Piece {
+    pub what: Use,
+    pub at: [f64; 2],
+    pub axis: [f64; 2],
+    pub size: [f64; 3],
+    pub top: Rgb,
+    pub side: Rgb,
+}
 #[derive(Clone, Copy)]
 struct Part {
+    what: Use,
     shape: Shape,
     x: f64,
     y: f64,
@@ -188,6 +213,7 @@ fn plan<'a>(site: &'a Site<'a>, contains:Option<&'a dyn Fn(f64,f64)->bool>, work
             let a = 2.8 + p.r() * 1.6;
             let b = 3. + p.r() * 2.;
             let part = Part {
+                what: Use::Lift,
                 shape: Shape::Box,
                 x,
                 y,
@@ -210,6 +236,7 @@ fn plan<'a>(site: &'a Site<'a>, contains:Option<&'a dyn Fn(f64,f64)->bool>, work
         for _ in 0..12 {
             let [x, y] = near(p.r(), p.r(), 0.7);
             let part = Part {
+                what: Use::Hatch,
                 shape: Shape::Box,
                 x,
                 y,
@@ -241,6 +268,7 @@ fn plan<'a>(site: &'a Site<'a>, contains:Option<&'a dyn Fn(f64,f64)->bool>, work
                 let [x, y] = near(p.r(), p.r(), 0.9);
                 let [u0, v0] = to_u(x, y);
                 let whole = Part {
+                    what: Use::Unit(fans as u8),
                     shape: Shape::Box,
                     x,
                     y,
@@ -265,6 +293,7 @@ fn plan<'a>(site: &'a Site<'a>, contains:Option<&'a dyn Fn(f64,f64)->bool>, work
                     let [ux, uy] = from_u(u0 - run / 2. + a / 2. + k as f64 * (a + 0.25), v0);
                     p.add(
                         Part {
+                            what: Use::Unit(fans as u8),
                             shape: Shape::Box,
                             x: ux,
                             y: uy,
@@ -302,6 +331,7 @@ fn plan<'a>(site: &'a Site<'a>, contains:Option<&'a dyn Fn(f64,f64)->bool>, work
                 };
                 p.add(
                     Part {
+                        what: Use::Duct,
                         shape: Shape::Box,
                         x: dx,
                         y: dy,
@@ -339,6 +369,7 @@ fn plan<'a>(site: &'a Site<'a>, contains:Option<&'a dyn Fn(f64,f64)->bool>, work
                 let y = my + s * u + c * v;
                 if p.add(
                     Part {
+                        what: Use::Skylight,
                         shape: Shape::Skylight,
                         x,
                         y,
@@ -375,6 +406,7 @@ fn plan<'a>(site: &'a Site<'a>, contains:Option<&'a dyn Fn(f64,f64)->bool>, work
         let depth = 1.6;
         let rgb = pick(rules::DETAIL_PANEL, p.r());
         let cell = |x, y, a| Part {
+            what: Use::Solar,
             shape: Shape::Panel,
             x,
             y,
@@ -450,6 +482,7 @@ fn plan<'a>(site: &'a Site<'a>, contains:Option<&'a dyn Fn(f64,f64)->bool>, work
                 };
                 let b = if big { 1.5 + p.r() } else { 0.5 + p.r() * 1.3 };
                 let part = Part {
+                    what: Use::Plant,
                     shape: Shape::Box,
                     x,
                     y,
@@ -478,6 +511,7 @@ fn plan<'a>(site: &'a Site<'a>, contains:Option<&'a dyn Fn(f64,f64)->bool>, work
             let [x, y] = near(p.r(), p.r(), 0.95);
             let d = 0.2 + p.r() * 0.15;
             let part = Part {
+                what: Use::Vent,
                 shape: Shape::Box,
                 x,
                 y,
@@ -514,6 +548,7 @@ fn plan<'a>(site: &'a Site<'a>, contains:Option<&'a dyn Fn(f64,f64)->bool>, work
                     }
                     p.add(
                         Part {
+                            what: Use::Path,
                             shape: Shape::Slab,
                             x,
                             y,
@@ -613,15 +648,18 @@ pub(super) fn build(
     ground: &dyn Fn(f64, f64) -> f64,
     work: &mut Work<'_>,
 ) -> Result<usize> {
-    build_with_contains(out,site,size,origin,ground,None,work)
+    build_with_contains(out,site,size,origin,ground,None,&mut |_|{},work)
 }
 #[allow(clippy::too_many_arguments,reason="Same Source planner with an exact immutable IPR roof coverage callback")]
 pub(super) fn build_with_contains(
-    out:&mut Output,site:&Site<'_>,size:[f64;2],origin:[f64;2],ground:&dyn Fn(f64,f64)->f64,contains:Option<&dyn Fn(f64,f64)->bool>,work:&mut Work<'_>,
+    out:&mut Output,site:&Site<'_>,size:[f64;2],origin:[f64;2],ground:&dyn Fn(f64,f64)->f64,contains:Option<&dyn Fn(f64,f64)->bool>,piece:&mut dyn FnMut(Piece),work:&mut Work<'_>,
 )->Result<usize>{
     let parts = plan(site,contains,work)?;
     let count = parts.len();
     for p in &parts {
+        if p.what != Use::Path {
+            piece(Piece { what: p.what, at: [p.x, p.y], axis: [p.c, p.s], size: [p.a, p.b, p.h], top: p.rgb, side: p.side });
+        }
         let z0 = site.z;
         let at =
             |u: f64, v: f64, h: f64| [p.x + p.c * u - p.s * v, p.y + p.s * u + p.c * v, z0 + h];

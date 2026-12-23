@@ -1,6 +1,7 @@
 //! Authentic Source OSM building geometry over the existing immutable World.
 //! Local roof decisions use Source's id hashes; no gameplay/session RNG is read.
 mod details;
+pub(crate) use details::{Piece, Use};
 mod geometry;
 pub(crate) mod passages;
 mod rules;
@@ -58,14 +59,14 @@ pub(crate) struct FlatDetailSite<'a>{
 pub(crate) struct FlatDetailParts{
     pub vertices:Vec<Vertex>,pub attrs:Vec<[f32;4]>,pub count:usize,pub work:u64,pub peak:usize,
 }
-pub(crate) fn flat_details(site:FlatDetailSite<'_>,ground:&dyn Fn(f64,f64)->f64,size:[f64;2],origin:[f64;2],available:usize,max_work:u64,cancel:&dyn Fn()->bool)->Result<FlatDetailParts>{
+pub(crate) fn flat_details(site:FlatDetailSite<'_>,ground:&dyn Fn(f64,f64)->f64,size:[f64;2],origin:[f64;2],available:usize,max_work:u64,cancel:&dyn Fn()->bool,piece:&mut dyn FnMut(Piece))->Result<FlatDetailParts>{
     let rings=Vec::new();
     let inner=geometry::Site{id:site.id,kind:"",rings:&rings,z:site.z,height:site.height,area:site.area,bounds:site.bounds,axis:site.axis};
     let mut work=Work{sections:&[],available,held:0,peak:0,work:0,max_work,cancel};
     let mut out=geometry::Output::new(0,&mut work)?;
     let headers=size_of::<FlatDetailSite<'_>>()+size_of::<FlatDetailParts>()+size_of::<Work<'_>>();
     work.phase(headers)?;work.held+=headers;
-    let count=details::build_with_contains(&mut out,&inner,size,origin,ground,Some(site.contains),&mut work)?;
+    let count=details::build_with_contains(&mut out,&inner,size,origin,ground,Some(site.contains),piece,&mut work)?;
     // This emitter's private f64 construction stream never becomes an IPR
     // physics receipt. Only the original canonical IPR owns that authority.
     drop(out.physical);

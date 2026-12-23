@@ -15,9 +15,11 @@ const _: () = assert!(BANK.len() == (VERTICES * STRIDE + INDICES * 2).next_multi
 
 /// Metres to where the plain shape takes over, and to where nothing is drawn over the
 /// city model's own block, for chimneys, windows, dormers, dishes, walkways and guards,
-/// gutters and aerials. The overhead view, some 60 m above the roofs, has the plain shapes.
+/// gutters and aerials, then for flat roofs' coolers, air handlers, shafts, vents, hatches,
+/// roof lights, solar modules, ducts and lift houses. The overhead view, some 60 m above the roofs, has the plain shapes.
 const REACH: [[f32; 2]; RANGES.len()] =
-    [[50., 600.], [50., 400.], [50., 600.], [45., 250.], [50., 300.], [45., 220.], [40., 260.], [40., 350.]];
+    [[50., 600.], [50., 400.], [50., 600.], [45., 250.], [50., 300.], [45., 220.], [40., 260.], [40., 350.],
+     [60., 500.], [60., 700.], [50., 400.], [45., 280.], [45., 350.], [50., 600.], [40., 600.], [50., 450.], [70., 900.]];
 
 pub struct Shapes {
     vertices: wgpu::Buffer,
@@ -101,7 +103,7 @@ pub(crate) fn check(kind: u8, chunk: &StoneChunk) -> Result<()> {
         ensure!(
             (axis - 1.).abs() < 1e-3
                 && v.position.iter().chain(&v.color).chain(&a.facade).all(|n| n.is_finite())
-                && v.uv.iter().all(|n| (0.05..4.).contains(n))
+                && v.uv.iter().all(|n| (0.05..6.5).contains(n))
                 && (0. ..=1.).contains(&a.detail[0])
                 && (0. ..16_777_216.).contains(&a.detail[1])
                 && a.detail[2] == f32::from(kind)

@@ -315,7 +315,7 @@ pub(super) fn prepare(
         work: 0,
         stats: Stats::default(),
     };
-    ipr::append(&mut out,vertices,codes,flat_hidden,size,origin)?;
+    ipr::append(&mut out,vertices,codes,flat_hidden,size,origin,pitched)?;
     let flat_end=out.vertices.len();
     if pitched {
     let kept = |t: usize| hidden.binary_search(&(t as u32)).is_err();

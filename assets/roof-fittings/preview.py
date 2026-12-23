@@ -63,6 +63,16 @@ if o.view == "colours":  # roofs as the photographs colour them, side by side
         for s in (-1, 1):
             q = [(-15 + 3 * k, RIDGE, 0), (-12.1 + 3 * k, RIDGE, 0), (-12.1 + 3 * k, RIDGE - SLOPE * DEEP, s * DEEP), (-15 + 3 * k, RIDGE - SLOPE * DEEP, s * DEEP)]
             tris += [(base + q[j], (0, n[1], s * n[2]), (*srgb(c), kind)) for j in ((0, 2, 1, 0, 3, 2) if s > 0 else (0, 1, 2, 0, 2, 3))]
+FLAT = o.view.startswith("flat")
+if FLAT:  # a flat roof of 26 by 16 m under gravel and felt, 14 m up
+    tris = []
+    top = [(-13, RIDGE, -8), (13, RIDGE, -8), (13, RIDGE, 8), (-13, RIDGE, 8)]
+    tris += [(base + top[k], (0, 1, 0), (0.17, 0.165, 0.155, 0)) for k in (0, 2, 1, 0, 3, 2)]
+    for (x0, z0), (x1, z1), m in (((-13, 8), (13, 8), (0, 0, 1)), ((13, 8), (13, -8), (1, 0, 0)), ((13, -8), (-13, -8), (0, 0, -1)), ((-13, -8), (-13, 8), (-1, 0, 0))):
+        q = [(x0, 0, z0), (x1, 0, z1), (x1, RIDGE, z1), (x0, RIDGE, z0)]
+        tris += [(base + q[k], m, (0.5, 0.47, 0.4, 5)) for k in (0, 1, 2, 0, 2, 3)]
+    g = [(-60, 0, -60), (60, 0, -60), (60, 0, 60), (-60, 0, 60)]
+    tris += [(base + g[k], (0, 1, 0), (0.12, 0.115, 0.11, 0)) for k in (0, 2, 1, 0, 3, 2)]
 tiles = np.array([[*p, *m, *c] for p, m, c in tris], "<f4")
 
 # origin, axis, tint, size, roof, spec, sky
@@ -92,6 +102,33 @@ for x in (-9.3, -3.1, 3.1, 9.3):
     sites[6].append([*(base + (x, RIDGE - SLOPE * DEEP, DEEP)), 1, 0, 0, .1, .1, .1, 3.1, .1, 0, 0, SLOPE, SLOPE, .4, 2 * (x < -9) + 4 * (x > 9), 6, 0, 1])
 sites[7].append([*(base + (2.4, RIDGE + 1.2, -.1)), .8, 0, -.6, .5, .5, .5, .55, .1, 0, 0, 0, 0, .3, 2, 7, 0, 1])
 sites[7].append([*(base + (-4.45, RIDGE + 1.1, .1)), .9, 0, .436, .5, .5, .5, .62, .1, 0, 0, 0, 0, .7, 6, 7, 0, 1])
+
+if FLAT:
+    sites = [[] for _ in ranges]
+    METAL, WHITE, LIFT, NAVY = srgb("9b9fa1"), srgb("c9cbc8"), srgb("cdc6b8"), srgb("22304a")
+    def stand(kind, x, z, a, b, h, tint, seed, parts=(), turn=0.0):
+        ax = (math.cos(turn), 0, -math.sin(turn))
+        q = [(sx * a / 2, y, sz * b / 2) for y in (0, h) for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        sites[kind].append([*(base + (x, RIDGE, z)), *ax, *tint, a / 2, b / 2, h, 0, 0, 0, seed, sum(1 << p for p in parts), kind, 0.3, 1])
+    stand(16, -5.5, -3.2, 3.8, 4.2, 2.7, LIFT, .31, (1, 3))
+    stand(16, 7.5, -4.2, 3.2, 3.6, 2.5, srgb("b3afa6"), .77, (2, 5))
+    for k in range(3):
+        stand(8, -0.6 + 2.35 * k, -4.6, 2.1, 1.05, 1.25, WHITE, .2 + .23 * k, (2,))
+    for k in range(2):
+        stand(8, -10.6 + 1.5 * k, 2.6, 1.1, 1.05, 1.15, WHITE, .4 + .33 * k, (1,))
+    stand(9, 2.2, -1.2, 3.2, 2.1, 1.6, METAL, .55, (1, 2))
+    stand(9, -1.8, 1.0, 2.4, 1.8, 1.3, srgb("a4a7a2"), .15, (3,))
+    stand(15, 7.3, -0.6, 6.0, 0.5, 0.5, METAL, .6)
+    for x, z, a, b, h, s in ((-8.6, 0.9, .9, 1.2, .8, .2), (4.8, 1.9, .7, .7, .6, .5), (11.6, 1.0, 1.1, 1.4, .95, .8)):
+        stand(10, x, z, a, b, h, METAL, s)
+    for k, (x, z, d, h) in enumerate(((-3.6, 3.6, .3, .45), (-2.4, 4.4, .25, .5), (-.9, 3.4, .28, .35), (.4, 4.2, .33, .6), (-11.6, -1.0, .3, .5), (11.4, 3.2, .3, .4))):
+        stand(11, x, z, d, d, h, srgb("6e7174"), .13 + .17 * k, (1 + k % 4,))
+    stand(12, -7.6, 4.6, 1.1, 1.2, .55, METAL, .4, (1,))
+    stand(13, -4.6, 6.4, 4.5, 1.2, .32, srgb("8d9091"), .35)
+    stand(13, 1.2, 6.4, 4.5, 1.2, .32, srgb("8d9091"), .9)
+    for r, z in ((8, 3.0), (6, 6.0)):
+        for k in range(r):
+            stand(14, 5.0 + k, z, 1, 1.6, .52, NAVY, .1 + .11 * k)
 
 W, H = map(int, o.size.split("x"))
 bc = (root / "rust/assets/wall-materials.bc7").read_bytes()
@@ -178,12 +215,15 @@ views = {
     "dormer": ((-5.4, R - 2.6, 9.4), (-7.1, R - 3.7, 4.4), 45), "street": ((1, 1.7, 30), (0, R - 2, 0), 30),
     "over": ((0, 96, .01), (0, 6, 0), 11, (0, 0, -1)), "game": ((0, 96, .01), (0, 6, 0), 38, (0, 0, -1)),
     "eaves": ((-1.2, R - SLOPE * DEEP + .7, DEEP + 1.9), (0.4, R - SLOPE * DEEP, DEEP), 45), "joint": ((-.5, R - SLOPE * DEEP + .45, DEEP + .7), (0.1, R - SLOPE * DEEP, DEEP), 45), "under": ((-1.5, R - SLOPE * DEEP - 3, DEEP + 3), (0.4, R - SLOPE * DEEP, DEEP), 30),
+    "flat": ((-3, R + 4.6, 15.5), (0, R + .3, 0), 55), "flat-close": ((-9.0, R + 1.7, 6.4), (-3.4, R + .7, 0.6), 60), "flat-solar": ((4.2, R + 1.75, 8.6), (7.2, R + .5, 3.0), 60),
+    "flat-units": ((-1.8, R + 1.9, -7.9), (1.6, R + .8, -3.4), 60), "flat-lift": ((-8.4, R + 1.7, 2.6), (-5.6, R + 2.2, -3.0), 65), "flat-over": ((0, 96, .01), (0, 6, 0), 13, (0, 0, -1)),
+    "flat-mast": ((11.5, R + 2.0, 2.6), (7.4, R + 2.9, -4.2), 55), "flat-vents": ((-1.6, R + 1.2, 6.0), (-1.3, R + .5, 3.6), 60),
     "aerial": ((-2.2, R + 1.9, 4.2), (-4.4, R + 2.2, 0), 42),
     "end": ((9.5, R + 1.2, 4.6), (7.2, R - .3, 1.2), 45),
 }
 if o.sheet:
     W, H = 800, 520
-    names = ["close", "head", "window", "dormer", "roof", "end", "over", "street"]
+    names = ["flat", "flat-close", "flat-units", "flat-solar", "flat-lift", "flat-mast", "flat-vents", "flat-over"] if FLAT else ["close", "head", "window", "dormer", "roof", "end", "over", "street"]
     sheet = Image.new("RGB", (1600, 520 * 4))
     for k, name in enumerate(names):
         sheet.paste(picture(*views[name]), (k % 2 * 800, k // 2 * 520))

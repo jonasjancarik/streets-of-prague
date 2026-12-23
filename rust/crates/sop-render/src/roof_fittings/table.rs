@@ -1,7 +1,7 @@
 // Written by assets/roof-fittings/build.py. Per kind: first index and count, near then far.
-pub const VERTICES: usize = 11546;
-pub const INDICES: usize = 16914;
-pub const RANGES: [[[u32; 2]; 2]; 8] = [
+pub const VERTICES: usize = 23062;
+pub const INDICES: usize = 34134;
+pub const RANGES: [[[u32; 2]; 2]; 17] = [
     [[0, 9378], [9378, 1650]], // CHIMNEY
     [[11028, 684], [11712, 282]], // WINDOW
     [[11994, 519], [12513, 159]], // DORMER
@@ -10,4 +10,13 @@ pub const RANGES: [[[u32; 2]; 2]; 8] = [
     [[14370, 558], [14928, 120]], // GUARD
     [[15048, 546], [15594, 54]], // GUTTER
     [[15648, 1002], [16650, 264]], // AERIAL
+    [[16914, 3204], [20118, 612]], // UNIT
+    [[20730, 2154], [22884, 762]], // HANDLER
+    [[23646, 276], [23922, 180]], // KERB
+    [[24102, 2286], [26388, 912]], // VENT
+    [[27300, 654], [27954, 330]], // HATCH
+    [[28284, 522], [28806, 282]], // SKYLIGHT
+    [[29088, 168], [29256, 12]], // SOLAR
+    [[29268, 414], [29682, 174]], // DUCT
+    [[29856, 3108], [32964, 1170]], // LIFT
 ];

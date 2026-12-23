@@ -11,6 +11,16 @@ pub(super) const WALKWAY: usize = 4;
 pub(super) const GUARD: usize = 5;
 pub(super) const GUTTER: usize = 6;
 pub(super) const AERIAL: usize = 7;
+// What stands on flat roofs (assets/roof-fittings/flat.py), over the plan's plain blocks.
+pub(super) const UNIT: usize = 8;
+pub(super) const HANDLER: usize = 9;
+pub(super) const KERB: usize = 10;
+pub(super) const VENT: usize = 11;
+pub(super) const HATCH: usize = 12;
+pub(super) const SKYLIGHT: usize = 13;
+pub(super) const SOLAR: usize = 14;
+pub(super) const DUCT: usize = 15;
+pub(super) const LIFT: usize = 16;
 /// Metres a side of the ground one draw covers.
 const CELL: f64 = 128.;
 /// Far enough for the ridge of a single slope to lie beyond everything on it.
@@ -91,6 +101,84 @@ pub(super) fn brick(u: f64) -> V {
     rgb([0x8b4a36, 0x7c4433, 0x94553d, 0x6f4236][(u * 4.).floor().min(3.) as usize])
 }
 
+/// The flat roof under a piece of its plan: foot, height over the ground, middle, and a
+/// number of its own.
+pub(super) struct Flat {
+    pub foot: f64,
+    pub height: f64,
+    pub middle: [f64; 2],
+    pub own: f64,
+}
+/// Shapes for one block of a flat roof's plan. Its place decides what it carries, and most
+/// vents of a house are of one make.
+pub(super) fn on_flat(p: &crate::osm_buildings::Piece, roof: &Flat, put: &mut dyn FnMut(Fitting)) {
+    use crate::osm_buildings::Use;
+    let [x, y] = p.at;
+    let r = |k: f64| hash(x, y, k);
+    // Doors, handles and grilles look towards the middle of the roof.
+    let toward = p.axis[1] * (roof.middle[0] - x) - p.axis[0] * (roof.middle[1] - y);
+    let sign = if toward < 0. { -1. } else { 1. };
+    let one = |kind, tint, parts| Fitting {
+        kind,
+        at: [x, roof.foot, -y],
+        axis: [p.axis[0] * sign, 0., -p.axis[1] * sign],
+        tint,
+        half: [p.size[0] * 0.5, p.size[1] * 0.5],
+        roof: [p.size[2], 0., 0., 0.],
+        seed: r(81.),
+        parts,
+        wear: 0.3,
+    };
+    match p.what {
+        Use::Lift => {
+            let phone = roof.height > 16. && r(82.) < 0.16;
+            let mast = !phone && roof.height > 13. && r(83.) < 0.5;
+            let parts = u32::from(r(84.) < 0.55) << 1 | u32::from(mast) << 2 | u32::from(phone) << 3 | u32::from(r(85.) < 0.6) << 5;
+            put(one(LIFT, p.side, parts));
+        }
+        Use::Hatch => put(one(HATCH, p.top, u32::from(r(82.) < 0.4) << 1)),
+        Use::Unit(fans) => put(one(UNIT, p.top, 1 << fans.clamp(1, 2))),
+        Use::Duct => {
+            let long = p.size[0] >= p.size[1];
+            let mut f = one(DUCT, p.side, 0);
+            if !long {
+                f.axis = [-p.axis[1], 0., -p.axis[0]];
+                f.half.swap(0, 1);
+            }
+            put(f);
+        }
+        Use::Skylight => put(one(SKYLIGHT, p.top, 0)),
+        Use::Solar => {
+            // The plan's row is a wedge as long as its modules, each a metre.
+            let count = p.size[0].round().max(1.) as usize;
+            for k in 0..count {
+                let mut f = one(SOLAR, p.top, 0);
+                f.at[0] = x + (k as f64 + 0.5) / count as f64 * p.size[0] - p.size[0] * 0.5;
+                f.axis = [1., 0., 0.];
+                f.half[0] = p.size[0] * 0.5 / count as f64;
+                f.seed = hash(f.at[0], y, 81.);
+                put(f);
+            }
+        }
+        Use::Plant if p.size[0].min(p.size[1]) >= 1.5 => {
+            let parts = match r(82.) {
+                v if v < 0.35 => 1 << 1 | 1 << 2,
+                v if v < 0.55 => 1 << 1,
+                v if v < 0.75 => 1 << 3,
+                _ => 1 << 2,
+            };
+            put(one(HANDLER, p.top, parts));
+        }
+        Use::Plant => put(one(KERB, p.side, 0)),
+        Use::Vent => {
+            let pick = if r(82.) < 0.65 { roof.own } else { r(86.) };
+            let head = if pick < 0.3 { 1 } else if pick < 0.62 { 2 } else if pick < 0.85 { 3 } else { 4 };
+            put(one(VENT, p.side, 1 << head));
+        }
+        Use::Path => {}
+    }
+}
+
 /// One chunk per kind and cell. An instance fills the two vertex records of a facade
 /// chunk; its three indices are all nought, so that a pass which doesn't know the kind
 /// draws nothing.
@@ -104,7 +192,8 @@ pub(super) fn chunks(list: &[Fitting]) -> Vec<StoneChunk> {
     for row in cells.values().flat_map(|row| row.chunks(8192)) {
         let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
         for f in row {
-            let reach = f.half[0].max(f.half[1]) + 1.9;
+            // Masts stand up to 3.8 m over a lift house.
+            let reach = f.half[0].hypot(f.half[1]) + if f.kind >= UNIT { f.roof[0] + 4. } else { 1.9 };
             for i in 0..3 {
                 bounds[0][i] = bounds[0][i].min((f.at[i] - reach) as f32);
                 bounds[1][i] = bounds[1][i].max((f.at[i] + reach) as f32);
@@ -170,6 +259,39 @@ mod tests {
             assert_eq!(parts & other, 0);
             assert_eq!((parts >> 5 & 0x3ff).count_ones() as usize, topped);
         }
+    }
+    #[test]
+    fn a_flat_roof_gets_one_shape_for_each_block_and_one_module_a_metre() {
+        use crate::osm_buildings::{Piece, Use};
+        let roof = Flat { foot: 20., height: 24., middle: [0., 0.], own: 0.5 };
+        let piece = |what, size| Piece { what, at: [3., 7.], axis: [0.6, 0.8], size, top: [0.5; 3], side: [0.4; 3] };
+        let made = |p: Piece| {
+            let mut out = Vec::new();
+            on_flat(&p, &roof, &mut |f| out.push(f));
+            out
+        };
+        let row = made(Piece { axis: [1., 0.], ..piece(Use::Solar, [7., 1.6, 0.52]) });
+        assert_eq!(row.len(), 7);
+        assert!(row[0].at[0].abs() < 1e-9 && (row[6].at[0] - 6.).abs() < 1e-9 && row.iter().all(|f| f.half == [0.5, 0.8]));
+        for (what, size, kind) in [
+            (Use::Lift, [3., 4., 2.6], LIFT),
+            (Use::Unit(2), [2.2, 1.1, 1.2], UNIT),
+            (Use::Plant, [2.4, 1.8, 1.4], HANDLER),
+            (Use::Plant, [0.7, 1.4, 0.6], KERB),
+            (Use::Vent, [0.3, 0.3, 0.5], VENT),
+            (Use::Duct, [0.5, 6., 0.5], DUCT),
+        ] {
+            let made = made(piece(what, size));
+            assert_eq!(made.len(), 1);
+            let f = &made[0];
+            assert_eq!((f.kind, f.at, f.roof[0]), (kind, [3., 20., -7.], size[2]));
+            assert!((len(f.axis) - 1.).abs() < 1e-9);
+            // The front, axis x up, looks to the middle of the roof (a duct has none).
+            let front = cross(f.axis, [0., 1., 0.]);
+            assert!(kind == DUCT || front[0] * -3. + front[2] * 7. >= 0.);
+            assert!(kind != DUCT || f.half[0] == 3.);
+        }
+        assert!(made(piece(Use::Path, [0.5, 0.5, 0.05])).is_empty());
     }
     #[test]
     fn a_pass_that_does_not_know_the_kind_draws_nothing() {
