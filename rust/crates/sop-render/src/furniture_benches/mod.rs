@@ -3,7 +3,7 @@ crate::antialiasing::visit::fields!(ReadyBenches; shared);
 use crate::{
     CameraUniform, Renderer,
     diagnostics::DrawStats,
-    furniture_bins::{MAX_INSTANCES, MAX_TILES, bench_materials::BenchMaterials, bollard},
+    furniture_bins::{MAX_INSTANCES, MAX_TILES, bench_materials::BenchMaterials, bollard, solids},
 };
 use anyhow::{Context as _, Result, ensure};
 use sop_core::Camera;
@@ -34,6 +34,9 @@ pub struct Status {
     pub rigid: usize,
     pub first_instance: usize,
     pub rows: [u32; 8],
+    /// What the street props' bank draws of these families, by model and level.
+    #[serde(skip)]
+    pub(crate) solids: solids::Counts,
 }
 struct Pin {
     ticket: Ticket,
@@ -170,6 +173,7 @@ impl ReadyBenches {
         let mut start=s.first_instance as u32;
         for (family,count) in ALL.into_iter().zip(s.families) {
             if count==0 { continue; }
+            if solids::models(family).is_some() { start+=count; continue; }
             let vertices=&self.vertices[usize::from(!s.street)][family as usize];
             if shadow {
                 self.shared.draw_sun_shadow(pass, s.street, vertices, start, count);
@@ -465,6 +469,7 @@ impl Renderer {
                 published: false,
             });
         }
+        let eye = glam::Vec3::from_slice(&camera.eye);
         for receipt in receipts[..status.tiles].iter().flatten().copied() {
             let edition = receipt.poster_edition();
             for i in receipt.instances() {
@@ -481,11 +486,12 @@ impl Renderer {
                     i.row,
                     i.family,
                     bytemuck::cast(i.matrix),
-                    model.bounds(i.family,street),
+                    solids::bounds(i.family).unwrap_or_else(||model.bounds(i.family,street)),
                     clip,
                     &mut status,
                 )?;
-                if street && let Some(m)=frame.next.get_mut(before){
+                if let Some(m)=frame.next.get_mut(before) && solids::mark(m,i.family,i.row,eye,street) {
+                } else if street && let Some(m)=frame.next.get_mut(before){
                     m[0][3]=i.family.kind() as u8 as f32;
                     if i.family==Family::PosterCase {m[1][3]=edition as f32;}
                 }
@@ -498,11 +504,12 @@ impl Renderer {
                 p.source().row(),
                 p.source().family(),
                 m,
-                model.bounds(p.source().family(),street),
+                solids::bounds(p.source().family()).unwrap_or_else(||model.bounds(p.source().family(),street)),
                 clip,
                 &mut status,
             )?;
-            if street && let Some(m)=frame.next.get_mut(before){
+            if let Some(m)=frame.next.get_mut(before) && solids::mark(m,p.source().family(),p.source().row(),eye,street) {
+            } else if street && let Some(m)=frame.next.get_mut(before){
                 let family=p.source().family();
                 m[0][3]=family.kind() as u8 as f32;
                 if family==Family::PosterCase {m[1][3]=p.source().poster_edition as f32;}
@@ -510,6 +517,7 @@ impl Renderer {
             status.rigid += 1;
         }
         group_poses(status.families, &mut frame.groups, &mut frame.next);
+        status.solids = solids::sort(status.families, &mut frame.next);
         frame.ids.sort_unstable();
         ensure!(
             frame.ids.windows(2).all(|p| p[0] != p[1]),

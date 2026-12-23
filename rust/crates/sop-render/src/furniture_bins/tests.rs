@@ -127,7 +127,7 @@ fn both_source_profiles_validate_unchanged_shared_camera_and_material_bindings()
     // Six kinds of litter have 589 triangles, and the sack went from 16 sides of 17 to 24 of 21.
     // The street props add their mesh bank and two poster sheets with mips. The tree grate
     // went from 1,122 vertices to 4,314.
-    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + (4_314 - 1_122) * 44 + (589 + 24 * 21 - 16 * 17) * 132 + 4 * 5_592_432 + sop_world::native_bins::street_props::BYTES as u64);
+    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + (4_314 - 1_122) * 44 + (589 + 24 * 21 - 16 * 17) * 132 + 5 * 5_592_432 - 32 + sop_world::native_bins::street_props::BYTES as u64);
     gpu::validate_limits(&wgpu::Limits::default()).unwrap();
     let low = wgpu::Limits {
         max_storage_buffer_binding_size: 65535,

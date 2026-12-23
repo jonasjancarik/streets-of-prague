@@ -2672,7 +2672,7 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
-            if let Some(benches) = &self.furniture_benches {benches.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(benches) = &self.furniture_benches {benches.draw(&mut pass,&mut stats);if let Some(bins)=&self.furniture_bins{bins.draw_solids(&mut pass,&benches.status(),&mut stats,false);}pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(bins) = &self.furniture_bins {
                 bins.draw(&mut pass, &mut stats);
                 pass.set_bind_group(1, &source.empty, &[]);
@@ -3443,7 +3443,7 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.ground_bags{p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.furniture_bins{p.draw_sun_shadow(&mut pass,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.refuse_bins{p.draw(&mut pass,&mut d,true);}
-  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.furniture_benches{p.draw_sun_shadow(&mut pass,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.furniture_benches{p.draw_sun_shadow(&mut pass,&mut d);if let Some(bins)=&self.furniture_bins{bins.draw_solids(&mut pass,&p.status(),&mut d,true);}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.native_wires{p.draw_sun_shadow(&mut pass,true,input.uniform.matrix,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.street_lamps{p.draw_banner_sun_shadow(&mut pass,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.stop_signs{p.draw_sun_shadow(&mut pass,&mut d,true,false);}

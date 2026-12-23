@@ -21,6 +21,7 @@ mod paving;
 mod props;
 mod rubbish;
 mod sheets;
+pub(crate) mod solids;
 mod street;
 pub(crate) mod bench_materials;
 #[cfg(test)]

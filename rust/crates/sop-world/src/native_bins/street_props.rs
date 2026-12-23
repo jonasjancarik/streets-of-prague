@@ -10,7 +10,9 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use std::f64::consts::TAU;
+mod estate;
 mod models;
+mod shelter;
 pub use models::{BYTES, MESHES, Mesh, Model, VERTICES};
 
 /// One drawn piece. `design` picks its prints. The matrix is affine and may be scaled.
@@ -20,7 +22,7 @@ pub struct Prop {
     pub design: u16,
     pub matrix: [f32; 16],
 }
-const LIMIT: usize = 512;
+const LIMIT: usize = 640;
 pub(super) const SOLIDS: usize = 64;
 /// Mapped shops looked at on one tile.
 pub(crate) const FRONTS: usize = 384;
@@ -310,7 +312,10 @@ struct Placer<'a> {
     taken: Vec<[f64; 3]>,
     props: Vec<Prop>,
     solids: Vec<Spot>,
+    glass: Vec<Glass>,
 }
+/// Whether the glass of a shelter still stands; none where nothing can break it.
+pub(super) type Glass = Option<crate::stop_shelters::Glass>;
 impl Placer<'_> {
     /// Level pavement, clear of the road, walls, water, crossings and other pieces.
     fn fits(&self, [x, y]: [f64; 2], r: f64) -> bool {
@@ -724,38 +729,34 @@ fn column(x: f64, y: f64) -> Model {
 
 /// The surveyed pieces, and with `infer` the ones the survey is missing. Only those bring
 /// solids of their own.
-pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) -> Result<(Vec<Prop>, Vec<Spot>)> {
-    let mut out = Placer { around: a, taken: Vec::new(), props: Vec::new(), solids: Vec::new() };
+pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) -> Result<(Vec<Prop>, Vec<Spot>, Vec<Glass>)> {
+    let mut out = Placer { around: a, taken: Vec::new(), props: Vec::new(), solids: Vec::new(), glass: Vec::new() };
     out.props.try_reserve_exact(LIMIT)?;
     out.solids.try_reserve_exact(SOLIDS)?;
+    let props = &mut out.props;
     let mut add = |model, design, matrix: [f32; 16]| {
-        if out.props.len() < LIMIT {
-            out.props.push(Prop { model, design, matrix });
+        if props.len() < LIMIT {
+            props.push(Prop { model, design, matrix });
         }
     };
     for p in a.spots {
         let model = match p.kind {
             Kind::AdvertisingColumn => column(p.x, p.y),
+            Kind::WallPostBox => Model::WallPostBox,
             Kind::Billboard => Model::Billboard,
             Kind::DoubleBillboard => Model::DoubleBillboard,
             Kind::LitBillboard => Model::LitBillboard,
             Kind::LitDoubleBillboard => Model::LitDoubleBillboard,
             _ => continue,
         };
-        add(model, design(p.x, p.y), matrix(p.x, p.y, p.z - 0.02, p.angle));
+        add(model, design(p.x, p.y), matrix(p.x, p.y, p.z - if p.kind == Kind::WallPostBox { 0. } else { 0.02 }, p.angle));
     }
     if let Some(shelters) = &a.world.shelters {
-        for [x, y, base, c, s, w, d] in shelters.lightboxes().map(|b| b.map(f64::from)) {
-            let width = w - 0.09;
-            let height = (width * 1.5).min(1.95);
-            for sign in [-1., 1.] {
-                let offset = sign * (d * 0.5 + 0.004);
-                let m = [
-                    -s * width * sign, 0., -c * width * sign, 0., 0., height, 0., 0., c * sign, 0., -s * sign, 0.,
-                    x + c * offset, base + 1.4, -y - s * offset, 1.,
-                ];
-                add(Model::Print, design(x, y) + u16::from(sign < 0.) * 4, m.map(|v| v as f32));
-            }
+        for s in shelters.standing() {
+            let trees = a.trees.iter().any(|t| t.len() >= 2 && (t[0] - s.shape.x).hypot(t[1] - s.shape.y) < s.shape.length / 2. + 5.);
+            let glass = out.glass.len() as u16;
+            out.glass.push(s.glass.clone());
+            shelter::dress(&s, glass, trees, |p| add(p.model, p.design, p.matrix));
         }
     }
     if infer {
@@ -764,15 +765,16 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
         }
         out.dumped();
         out.infer(cancelled)?;
+        out.estate(cancelled)?;
     }
     vary(&mut out.props);
-    Ok((out.props, out.solids))
+    Ok((out.props, out.solids, out.glass))
 }
 /// The posters on a piece, as `print_cell` in props.wgsl picks them: portraits from bit 0,
 /// landscapes from bit 16. Screens change by themselves.
 fn shown(p: &Prop, design: u16) -> u32 {
     let (portraits, wide) = match p.model {
-        Model::Citylight | Model::LampPanel => (2, None),
+        Model::Citylight | Model::LampPanel | Model::ShelterCase => (2, None),
         Model::GlazedColumn => (6, None),
         Model::PastedColumn | Model::PastedColumnOld => (6, None),
         Model::Print => (1, None),

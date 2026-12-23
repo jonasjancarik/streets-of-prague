@@ -79,7 +79,7 @@ for name, flip, srgb, kind in SHEETS:
             off = np.sqrt(((c[..., :n] - b[..., :n].astype("f4")) ** 2).mean((0, 1)))
             print(f"{name:40} {kind} {b.shape[0]} px, off by {off.round(1)} of a spread of {b[..., :n].std((0, 1)).round(1)}")
             first = False
-        if level.shape[0] == 1:
+        if level.shape[1] == 1:  # sheet b is two squares high and ends one across
             break
         if srgb:  # light adds up, not its code
             rgb = level[..., :3]
@@ -89,5 +89,7 @@ for name, flip, srgb, kind in SHEETS:
             rgb = level[..., :3]
             level = np.dstack([np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.maximum(rgb, 1e-9) ** (1 / 2.4) - 0.055), level[..., 3:]])
 to = (draft or root / "rust/assets") / "furniture-sheets.bc"
-to.write_bytes(out)
+new = to.with_suffix(".new")
+new.write_bytes(out)
+new.replace(to)  # never in place: checkouts may share the file
 print(to, len(out), "bytes")

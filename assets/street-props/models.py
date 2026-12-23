@@ -1674,12 +1674,12 @@ REGISTRY = [
     ("ABoard", a_board, 22, 140, True),
 ]
 
-import city  # noqa: E402  (city.py borrows the helpers above)
+import city, estate  # noqa: E402,E401  (they borrow the helpers above)
 
 REGISTRY += [
-    ("ShelterBay", city.shelter_bay, 22, 420, True),
-    ("ShelterBayWorn", lambda m, far=False: city.shelter_bay(m, far, True), 22, 420, True),
-    ("ShelterEnd", city.shelter_end, 22, 420, True),
+    ("ShelterBay", city.shelter_bay, 22, 700, True),
+    ("ShelterBayWorn", lambda m, far=False: city.shelter_bay(m, far, True), 22, 700, True),
+    ("ShelterEnd", city.shelter_end, 22, 700, True),
     ("ShelterGlass", city.shelter_glass, 22, 420, False),
     ("ShelterGlassTagged", lambda m, far=False: city.shelter_glass(m, far, True), 22, 420, False),
     ("ShelterRoofGlass", city.shelter_roof_glass, 22, 420, False),
@@ -1687,7 +1687,7 @@ REGISTRY += [
     ("ShelterBench", city.shelter_bench, 14, 260, True),
     ("ShelterTimes", city.shelter_times, 16, 200, True),
     ("ShelterBoard", city.shelter_board, 22, 260, False),
-    ("ShelterCase", city.shelter_case, 30, 420, True),
+    ("ShelterCase", city.shelter_case, 30, 700, True),
     ("Cabinet", lambda m, far=False: city.cabinet(m, 0, far), 16, 260, True),
     ("CabinetSilver", lambda m, far=False: city.cabinet(m, 1, far), 16, 260, True),
     ("CabinetTelecom", lambda m, far=False: city.cabinet(m, 2, far), 16, 260, True),
@@ -1695,4 +1695,11 @@ REGISTRY += [
     ("ParkingMachine", city.parking_machine, 14, 260, True),
     ("PostBox", lambda m, far=False: city.post_box(m, False, far), 14, 200, True),
     ("WallPostBox", lambda m, far=False: city.post_box(m, True, far), 14, 200, True),
+    ("CarpetFrame", estate.carpet_frame, 18, 260, True),
+    ("CarpetFrameRug", lambda m, far=False: estate.carpet_frame(m, True, far), 18, 260, True),
+    ("WashingLines", estate.washing_line, 18, 240, True),
+    ("Laundry", lambda m, far=False: estate.washing_line(m, True, far), 20, 260, True),
+    ("ConcreteTable", estate.ping_pong, 18, 260, True),
+    ("Sandpit", estate.sandpit, 20, 300, True),
+    ("ClimbingDome", estate.climber, 22, 300, True),
 ]

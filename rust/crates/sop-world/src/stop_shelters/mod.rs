@@ -214,17 +214,20 @@ impl Inputs {
         available: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<Prepared> {
-        self.prepare_with_field(world,(sky,None),picture,runtime,available,cancelled)
+        self.prepare_with_field(world,(sky,None),picture,false,runtime,available,cancelled)
     }
     pub(crate) fn prepare_with_field(
         self,
         world: &World,
         (sky,shared): (Option<&crate::building_shell::Inputs>,Option<&crate::sky_view::Field>),
         picture: bool,
+        // The street props dress the shelters, so that their plain parts aren't drawn.
+        dressed: bool,
         runtime:&Arc<Runtime>,
         available: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<Prepared> {
+        let picture = picture && !dressed;
         ensure!(
             available <= PREPARATION_BYTES && self.bytes < available && !cancelled(),
             "shelter current preparation envelope"
@@ -386,7 +389,10 @@ impl Inputs {
                 .map(|p| world.capture_height(p[0], p[1]))
                 .fold(f64::INFINITY, f64::min);
             let parts=shape.parts();
+            let tram = self.raw.rails.iter().filter(|r| r.kind == "tram").flat_map(|r| &r.pts).any(|p| (p[0] - shape.x).hypot(p[1] - shape.y) < 16.);
             roofs.push(Roof {
+                shape,
+                tram,
                 row,
                 part: parts[0],
                 panel:parts[1],
@@ -512,14 +518,43 @@ pub struct Prepared {
     roofs: Vec<Roof>,
     pub work: u64,
 }
+/// The state of one shelter's glass, which every copy of the shelter shares.
+#[derive(Clone)]
+pub struct Glass {
+    runtime: Arc<Runtime>,
+    slot: u16,
+}
+impl Glass {
+    pub fn broken(&self) -> bool {
+        self.runtime.broken(self.slot)
+    }
+}
+/// A shelter that is drawn, for the furniture that dresses it.
+pub struct Standing {
+    pub shape: Shape,
+    pub base: f64,
+    /// Trams stop here: it has a departure board more often than not.
+    pub tram: bool,
+    pub glass: Option<Glass>,
+}
 #[derive(Clone,Copy)]
 struct Roof {
+    shape: Shape,
+    tram: bool,
     panel:Part,
     row: u32,
     part: Part,
     base: f64,
 }
 impl Prepared {
+    pub fn standing(&self) -> impl Iterator<Item = Standing> + '_ {
+        self.roofs.iter().map(|r| Standing {
+            shape: r.shape,
+            base: r.base,
+            tram: r.tram,
+            glass: self.panes.iter().find(|p| p.row == r.row && p.breakable()).map(|p| Glass { runtime: p.runtime.clone(), slot: p.slot }),
+        })
+    }
     pub fn lightboxes(&self)->impl Iterator<Item=[f32;7]>+'_{
         self.roofs.iter().map(|r|{
             let p=&r.panel;

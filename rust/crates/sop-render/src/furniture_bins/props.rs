@@ -5,7 +5,7 @@
 use super::*;
 use sop_world::{
     furniture_placement::Kind,
-    native_bins::street_props::{BYTES, MESHES, Model, VERTICES},
+    native_bins::street_props::{BYTES, MESHES, Model},
 };
 use wgpu::util::DeviceExt;
 
@@ -18,12 +18,12 @@ pub(super) const BUFFER: u64 = BYTES as u64;
 /// Surveyed kinds that these models replace.
 pub(super) fn replaces(kind: Kind) -> bool {
     use Kind::*;
-    matches!(kind, AdvertisingColumn | Billboard | DoubleBillboard | LitBillboard | LitDoubleBillboard | StreetProp)
+    matches!(kind, WallPostBox | AdvertisingColumn | Billboard | DoubleBillboard | LitBillboard | LitDoubleBillboard | StreetProp)
 }
 pub(super) struct Bank {
     mesh: wgpu::Buffer,
     sheets: [wgpu::Texture; 4],
-    bind: wgpu::BindGroup,
+    pub(super) bind: wgpu::BindGroup,
 }
 impl Bank {
     pub(super) fn upload(
@@ -40,6 +40,9 @@ impl Bank {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
         });
         Ok(Self { mesh, sheets, bind })
+    }
+    pub(super) fn mesh(&self) -> &wgpu::Buffer {
+        &self.mesh
     }
     pub(super) fn texture_bytes(&self) -> u64 {
         self.sheets.iter().map(sheets::bytes).sum()
@@ -69,7 +72,7 @@ fn spill(model: usize) -> Option<([f32; 3], [f32; 3])> {
     let pool = match Model::ALL[model] {
         // The battery lamps on the barriers.
         PavingWorks => return Some(([2.0, 1.7, 0.07], [1., 0.5, 0.1])),
-        Citylight | DigitalCitylight | Print => [3.4, 1.9, 0.34],
+        Citylight | DigitalCitylight | Print | ShelterCase => [3.4, 1.9, 0.34],
         LampPanel => [3.6, 2.2, 0.16],
         GlazedColumn => [3.6, 3.6, 0.36],
         LitBillboard | LitDoubleBillboard => [6.5, 4.5, 0.22],
@@ -107,6 +110,9 @@ impl Frame {
         let room = paving::CAPACITY - before;
         for pin in &self.next_pins {
             for p in pin.receipt.props() {
+                if pin.receipt.shattered(p) {
+                    continue;
+                }
                 let mesh = &MESHES[p.model as usize];
                 let away = eye.distance(glam::Vec3::from_slice(&p.matrix[12..15]));
                 // Before the view test: a unit behind the camera still lights the ground ahead.
@@ -196,17 +202,7 @@ impl ReadyBins {
         if counts().all(|(i, (_, n))| pane(i) != panes || n == [0; 3]) {
             return;
         }
-        let pipeline = &self.pipelines[if panes { 3 } else { 2 }];
-        if shadow {
-            p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(pipeline));
-        } else {
-            p.set_pipeline(pipeline);
-        }
-        p.set_bind_group(1, &self.pose_bind, &[]);
-        p.set_bind_group(2, &self.props_bank.bind, &[]);
-        let split = VERTICES as u64 * STRIDE;
-        p.set_vertex_buffer(0, self.props_bank.mesh.slice(..split));
-        p.set_index_buffer(self.props_bank.mesh.slice(split..), wgpu::IndexFormat::Uint32);
+        self.bind_props(p, shadow, panes);
         let mut base = self.frame.props.first;
         for (i, (mesh, counts)) in counts() {
             for ([start, count], instances) in mesh.ranges.into_iter().zip(counts) {
@@ -230,7 +226,7 @@ mod tests {
     use super::*;
     #[test]
     fn every_model_is_finite_within_its_bounds_and_names_a_print_or_a_material() {
-        let (corners, order) = SOURCE.split_at(VERTICES * STRIDE as usize);
+        let (corners, order) = SOURCE.split_at(sop_world::native_bins::street_props::VERTICES * STRIDE as usize);
         let order: Vec<usize> = order.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).collect();
         let mut at = 0;
         for mesh in &MESHES {

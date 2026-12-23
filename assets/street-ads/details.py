@@ -186,6 +186,18 @@ for i, name, blue in ((4, "throw-chrome", False), (5, "throw-blue", False), (6, 
     cell(sheet, i, keyed(name, blue))
 cell(sheet, 13, scratches())
 cell(sheet, 14, runs())
+# Cloth: a quarter of a rug, mirrored by its uv, bed linen, and garments hung to dry.
+cloth = Image.new("RGBA", (512, 512))
+rug = Image.open(Path(o.pictures) / "rug.png").convert("RGBA")
+rug = rug.crop((0, 0, rug.width // 2, rug.height // 2))
+cloth.paste(rug.resize((168, 252), Image.LANCZOS), (2, 2))
+linen = Image.open(Path(o.pictures) / "linen.png").convert("RGBA")
+cloth.paste(linen.crop((0, 0, linen.width * 2 // 3, linen.height)).resize((168, 252), Image.LANCZOS), (2, 258))
+for name, box in (("tee", (176, 2, 332, 252)), ("jeans", (176, 258, 150, 252)), ("shirt", (332, 258, 178, 252))):
+    k = keyed(name, False)
+    k = k.crop(k.getchannel("A").point(lambda v: 255 * (v > 40)).getbbox())
+    cloth.paste(k.resize(box[2:], Image.LANCZOS), box[:2])
+sheet.paste(cloth, (3 * CELL, 3 * CELL))
 # Colour runs out under the clear parts, or the small levels would mix in black.
 a = np.asarray(sheet).astype("f4") / 255
 for i in range(16):

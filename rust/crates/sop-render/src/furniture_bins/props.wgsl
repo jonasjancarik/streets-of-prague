@@ -121,7 +121,11 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
     }else{
        paint=print_sample(slot,print_cell(slot,design),uv,ux,uy);
     }
-    if(slot>=72){
+    if(slot==87||slot==103){
+       // Washing and rugs: drawn pale where they are to take a colour, cut out along the seams.
+       let d=detail_sample(slot,uv,ux,uy);if(slot==87&&d.a<.5){discard;}
+       let s=scan(9,i.local,lx,ly,.20);c*=d.rgb*s.tone;slope=s.slope*.35;rough=.92;
+    }else if(slot>=72){
        // From 88 on, the same cells cover a whole face; below, they are pasted on one.
        // Paint, plates and paper over the surface whose colour the vertex carries. Leaves and
        // torn paper have an outline of their own instead.

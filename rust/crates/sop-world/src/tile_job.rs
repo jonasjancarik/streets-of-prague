@@ -1334,7 +1334,7 @@ impl TileBytes {
             let budget=worker_bytes.checked_sub(live).context("shelter same actual worker envelope")?.min(crate::stop_shelters::PREPARATION_BYTES);
             let sky=self.shell.as_ref().ok().and_then(Option::as_ref);
             let runtime=sources.as_ref().context("Source shelter map runtime context")?.shelter_runtime();
-            let mut prepared=shelter_inputs.prepare_with_field(&world,(sky,relief_field.as_ref()),self.shell_requested,runtime,budget,&cancelled)?;
+            let mut prepared=shelter_inputs.prepare_with_field(&world,(sky,relief_field.as_ref()),self.shell_requested,catalogue.is_some(),runtime,budget,&cancelled)?;
             facade_chunks.try_reserve_exact(prepared.chunks.len())?;
             facade_chunks.extend(std::mem::take(&mut prepared.chunks).into_iter().map(|geometry|crate::facade_route::FacadeChunk{family:crate::facade_route::FacadeFamily::Shelter,geometry}));
             world.shelters=Some(Box::new(prepared));

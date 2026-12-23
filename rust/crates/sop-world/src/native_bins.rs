@@ -339,6 +339,7 @@ pub struct Receipt {
     rubbish: Vec<rubbish::Piece>,
     props: Vec<street_props::Prop>,
     shop_lights: Vec<street_props::ShopLight>,
+    shelter_glass: Vec<street_props::Glass>,
     work: u64,
     staging_bytes: usize,
 }
@@ -380,6 +381,12 @@ impl Receipt {
     pub fn drinking_bowls(&self) -> &[[f32; 16]] { &self.drinking_bowls }
     pub fn rubbish(&self) -> &[rubbish::Piece] { &self.rubbish }
     pub fn props(&self) -> &[street_props::Prop] { &self.props }
+    /// Whether this is the back pane of a shelter that has been driven into.
+    pub fn shattered(&self, p: &street_props::Prop) -> bool {
+        use street_props::Model::*;
+        matches!(p.model, ShelterGlass | ShelterGlassTagged)
+            && self.shelter_glass.get(usize::from(p.design)).is_some_and(|g| g.as_ref().is_some_and(crate::stop_shelters::Glass::broken))
+    }
     /// Lit shop windows, for the light they throw outside.
     pub fn shop_lights(&self) -> &[street_props::ShopLight] { &self.shop_lights }
     pub fn work(&self) -> u64 {
@@ -394,6 +401,7 @@ impl Receipt {
             + self.rubbish.capacity() * size_of::<rubbish::Piece>()
             + self.props.capacity() * size_of::<street_props::Prop>()
             + self.shop_lights.capacity() * size_of::<street_props::ShopLight>()
+            + self.shelter_glass.capacity() * size_of::<street_props::Glass>()
             + self.drinking_bowls.capacity() * size_of::<[f32; 16]>()
     }
     pub fn pinned_world_bytes(&self) -> Result<usize> {
@@ -574,7 +582,7 @@ pub(crate) fn prepare(
     }
     let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps,gables,fronts};
     let shop_lights=street_props::shop_lights(&around)?;
-    let (props,solids)=street_props::prepare(&around,complete,&cancelled)?;
+    let (props,solids,shelter_glass)=street_props::prepare(&around,complete,&cancelled)?;
     if !solids.is_empty(){
         let matrices=furniture::furniture_matrices(&solids,Default::default())?;
         out.spots.try_reserve_exact(solids.len())?;
@@ -623,7 +631,7 @@ pub(crate) fn prepare(
     let drinking_bowls = fountains::prepare(&world, &out.spots, &out.matrices[Kind::DrinkingFountain as usize], &cancelled)?;
     let mut bins=Receipt {
         world,catalogue,inferred,tile,source_digest,metadata_hash:sha256(json),instances,mapped,
-        grates,work:out.work,staging_bytes,rubbish:Vec::new(),props,shop_lights,drinking_bowls,
+        grates,work:out.work,staging_bytes,rubbish:Vec::new(),props,shop_lights,shelter_glass,drinking_bowls,
     };
     let seats=crate::native_benches::stamp(&bins,[x0,y0,x1,y1],benches,&out.spots)?;
     bins.rubbish=rubbish::prepare(&bins.world,&seats,&out.spots,&cancelled)?;
@@ -765,7 +773,7 @@ mod tests {
         let c=Arc::new(Catalogue::from_map(index.clone(),ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
         let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
         let mut counts=[0;MESHES.len()];
-        for id in [TileId(51,57),TileId(51,58),TileId(52,57),TileId(57,62),TileId(57,63),TileId(54,66),TileId(60,61),TileId(61,61),TileId(62,64),TileId(61,64),TileId(53,60),TileId(59,58),TileId(51,69),TileId(52,69)]{
+        for id in [TileId(51,57),TileId(51,58),TileId(52,57),TileId(57,62),TileId(57,63),TileId(54,66),TileId(60,61),TileId(61,61),TileId(62,64),TileId(61,64),TileId(53,60),TileId(59,58),TileId(51,69),TileId(52,69),TileId(69,65),TileId(66,56),TileId(60,71)]{
             let build=||{let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
                     // As the native game does: the browser's smaller limit refuses dense tiles.
                     .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49);
@@ -783,7 +791,9 @@ mod tests {
                 assert!(p.matrix.iter().all(|v|v.is_finite()));
                 if matches!(p.model,Model::Print|Model::Billboard|Model::DoubleBillboard|Model::LitBillboard|Model::LitDoubleBillboard|Model::Scaffold|Model::ScaffoldBraced|Model::ScaffoldNet){continue;}
                 eprintln!("{:?} {:.6},{:.6} heading {:.0}",p.model,50.05965+y/111232.,14.4656+x/(111320.*50.05965f64.to_radians().cos()*1.0008),f64::from(p.matrix[2]).atan2(f64::from(-p.matrix[0])).to_degrees());
-                if matches!(p.model,Model::ScaffoldBase|Model::Banner|Model::Hoarding|Model::WallPainting|Model::LampPanel|Model::GlazedColumn|Model::PastedColumn|Model::PastedColumnOld){continue;}
+                if matches!(p.model,Model::ScaffoldBase|Model::Banner|Model::Hoarding|Model::WallPainting|Model::LampPanel|Model::GlazedColumn|Model::PastedColumn|Model::PastedColumnOld|Model::WallPostBox){continue;}
+                // Shelters keep the survey's places, which stop_shelters checks.
+                if format!("{:?}",p.model).starts_with("Shelter"){continue;}
                 assert_eq!(w.road_at(x,y),Some(false));
                 assert_eq!(w.placement_raw(x,y,0),0);
                 assert!((w.ground(x,y)-0.03-z).abs()<0.01);
