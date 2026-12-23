@@ -515,6 +515,11 @@ The two chalked menus (`street-props/art/`) were drawn the same way; dishes and 
 invented. The citylights, columns, billboards, scooters, household bins, roadworks, skips and
 scaffolding are original models in `street-props/`, drawn from ordinary Prague streets.
 Rebuild them with `blender -b --factory-startup -P assets/street-props/build.py`.
+The villa quarters' fences (`street-props/fence.py`) and the garden pieces
+(`street-props/garden.py`) are original models too. The fences follow descriptions of
+Ořechovka's prescribed fences and photographs on Wikimedia Commons of Lomená, Cukrovarnická,
+Dělostřelecká, Pelléova and Na Zátorce streets, which were only looked at; nothing was copied
+or traced from them.
 Their surfaces (`rust/assets/street-materials-a.webp` and `-b.webp`) are packed by
 `street-props/materials.py` from CC0 scans. From ambientCG: [Metal038](https://ambientcg.com/a/Metal038),
 [Plastic018B](https://ambientcg.com/a/Plastic018B), [Rubber001](https://ambientcg.com/a/Rubber001),

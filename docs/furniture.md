@@ -196,6 +196,23 @@ To look at a model without the game, run `uv run --with wgpu --with numpy --with
 python assets/street-props/preview.py out.png Skip --night`. It uses the game's own shader.
 `build.py --draft DIR` writes the bank to a folder that `preview.py --draft DIR` reads.
 
+The villa quarters built between the wars have street fences (`villa_fences.rs`). The survey
+has almost none of them, so they are planned from the plots of family houses: the part of a
+plot's edge that faces a street with no house, path or other plot in between, with a gate where
+the map has one. `QUARTERS` lists the areas and what each one leans to. Laths on brick, clinker,
+concrete or marlstone suit the garden colonies, wrought iron between rendered posts suits
+Bubeneč, Troja and Hřebenka, and bars or woven wire suit Baba and Barrandov. Kind, paint and age
+are made up; most neighbours within about 110 m share a kind. Bays are 2.6 m, stretched to fit, stand level and climb a
+slope in steps. A hedge that the map has on the plot's edge moves 0.6 m into the garden, and a
+mapped fence there is left out. The models (`assets/street-props/fence.py`) stand over plain
+walls and posts that belong to the tile, which are what stops people and cars and what shows
+further off. Their gates stay open and they don't break.
+
+`street_props/garden.rs` puts a modelled shed over every surveyed one, stretched to its size,
+and a greenhouse, trampoline, pool, firewood, beds or washing on the grass of some family
+gardens, at least 9 m from a street. Those are made up. `assets/street-props/garden.py` has the
+models. Painted timber, brickwork and rubble are materials 22 to 24 of `props.wgsl`.
+
 `assets/review` makes a catalogue of the newest pieces that opens in a browser: `export.py`
 takes the models out of the game's banks, `pieces.py` adds texts and pictures.
 
