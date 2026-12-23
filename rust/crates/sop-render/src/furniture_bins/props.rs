@@ -120,7 +120,7 @@ impl Frame {
         self.props.first = (MAX_INSTANCES + before) as u32;
         let room = paving::CAPACITY - before;
         for pin in &self.next_pins {
-            for p in pin.receipt.props() {
+            for (p, ground) in pin.receipt.props().iter().zip(pin.receipt.sunk()) {
                 if pin.receipt.shattered(p) {
                     continue;
                 }
@@ -152,6 +152,7 @@ impl Frame {
                 // The unused affine row carries the design and the screens' clock.
                 m[3] = f32::from(p.design);
                 m[7] = seconds.rem_euclid(9. * 13.) as f32;
+                [m[11], m[15]] = *ground;
                 self.props.counts[p.model as usize][level] += 1;
                 self.props.sorted.push((p.model as u16 * 3 + level as u16, m));
             }

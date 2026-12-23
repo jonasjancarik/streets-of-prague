@@ -340,6 +340,7 @@ pub struct Receipt {
     drinking_bowls: Vec<[f32;16]>,
     rubbish: Vec<rubbish::Piece>,
     props: Vec<street_props::Prop>,
+    sunk: Vec<[f32; 2]>,
     bare: Vec<street_props::Bare>,
     shop_lights: Vec<street_props::ShopLight>,
     shelter_glass: Vec<street_props::Glass>,
@@ -387,6 +388,8 @@ impl Receipt {
     pub fn drinking_bowls(&self) -> &[[f32; 16]] { &self.drinking_bowls }
     pub fn rubbish(&self) -> &[rubbish::Piece] { &self.rubbish }
     pub fn props(&self) -> &[street_props::Prop] { &self.props }
+    /// The ground under each prop as props.wgsl reads it, in the same order.
+    pub fn sunk(&self) -> &[[f32; 2]] { &self.sunk }
     /// Whether this is the back pane of a shelter that has been driven into.
     pub fn shattered(&self, p: &street_props::Prop) -> bool {
         use street_props::Model::*;
@@ -406,6 +409,7 @@ impl Receipt {
         size_of::<Self>() + self.instances.capacity() * size_of::<Instance>() + self.mapped.capacity()*size_of::<MappedInstance>()+self.grates.capacity()*64
             + self.rubbish.capacity() * size_of::<rubbish::Piece>()
             + self.props.capacity() * size_of::<street_props::Prop>()
+            + self.sunk.capacity() * size_of::<[f32; 2]>()
             + self.bare.capacity() * size_of::<street_props::Bare>()
             + self.shop_lights.capacity() * size_of::<street_props::ShopLight>()
             + self.shelter_glass.capacity() * size_of::<street_props::Glass>()
@@ -639,9 +643,10 @@ pub(crate) fn prepare(
         counts
     });
     let drinking_bowls = fountains::prepare(&world, &out.spots, &out.matrices[Kind::DrinkingFountain as usize], &cancelled)?;
+    let sunk=street_props::sunk(&world,&props);
     let mut bins=Receipt {
         world,catalogue,inferred,tile,source_digest,metadata_hash:sha256(json),instances,mapped,
-        grates,work:out.work,staging_bytes,rubbish:Vec::new(),bare:street_props::bare(&props),props,shop_lights,shelter_glass,drinking_bowls,
+        grates,work:out.work,staging_bytes,rubbish:Vec::new(),bare:street_props::bare(&props),sunk,props,shop_lights,shelter_glass,drinking_bowls,
     };
     let seats=crate::native_benches::stamp(&bins,[x0,y0,x1,y1],benches,&out.spots)?;
     bins.rubbish=rubbish::prepare(&bins.world,&seats,&out.spots,&cancelled)?;
@@ -877,6 +882,26 @@ mod tests {
                     Ok(bins)=>{
                         if let (Some(dir),Some(b))=(std::env::var_os("SOP_VIEWS"),bins) {
                             std::fs::write(std::path::Path::new(&dir).join(format!("{}_{}.txt",id.0,id.1)),views(b)).unwrap();
+                            // How far each prop's foot is above the ground that is drawn, and above the one asked for.
+                            let mut low=String::new();
+                            for p in b.props() {
+                                let [x,y,z]=[12,13,14].map(|k|f64::from(p.matrix[k]));
+                                let mut top=f64::NEG_INFINITY;
+                                for c in tile.chunks.iter().filter(|c|format!("{:?}",c.role).starts_with("Ground")&&f64::from(c.bounds[0][0])<=x&&f64::from(c.bounds[1][0])>=x&&f64::from(c.bounds[0][2])<=z&&f64::from(c.bounds[1][2])>=z) {
+                                    for t in c.indices.chunks_exact(3) {
+                                        let q=[0,1,2].map(|k|c.vertices[t[k] as usize].position.map(f64::from));
+                                        let side=|a:[f64;3],b:[f64;3]|(b[0]-a[0])*(z-a[2])-(b[2]-a[2])*(x-a[0]);
+                                        let s=[side(q[1],q[2]),side(q[2],q[0]),side(q[0],q[1])];
+                                        if s.iter().all(|v|*v>=0.)||s.iter().all(|v|*v<=0.) {
+                                            let n=s.iter().sum::<f64>();
+                                            if n.abs()>1e-9 { top=top.max((0..3).map(|k|s[k]*q[k][1]).sum::<f64>()/n); }
+                                        }
+                                    }
+                                }
+                                use std::fmt::Write;
+                                writeln!(low,"{:?} {x:.2} {:.2} {:.3} {:.3}",p.model,-z,y-top,y-b.world().ground(x,-z)).unwrap();
+                            }
+                            std::fs::write(std::path::Path::new(&dir).join(format!("{}_{}.low",id.0,id.1)),low).unwrap();
                         }
                         let mut n=[0;4];
                         for p in bins.iter().flat_map(|b|b.props()){

@@ -3,7 +3,7 @@
 // slot or 128 and a material. They unpack to uv: at 0 or more, x is twice the slot plus the
 // place across it and y is from the top; below 0, x is minus the material and y its number.
 // Here powder_coat and scuffs hold the scans of assets/street-props/materials.py.
-struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) local:vec3<f32>,@location(5) depth:f32,@location(6) @interpolate(flat) edition:vec2<f32>,@location(7) near:vec3<f32>};
+struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec4<f32>,@location(3) uv:vec2<f32>,@location(4) local:vec3<f32>,@location(5) depth:f32,@location(6) @interpolate(flat) edition:vec2<f32>,@location(7) near:vec3<f32>};
 @vertex fn vs_prop(@location(0) at:vec4<f32>,@location(1) up:vec4<f32>,@location(2) paint:vec4<f32>,@location(3) t:vec2<f32>,@builtin(instance_index) index:u32)->PropOut{
  let p=at.xyz*at.w*32.;let n=up.xyz;let c=paint.xyz*paint.xyz;let id=round(paint.w*255.);
  let uv=vec2(select(2.*id+t.x,128.-id,id>127.5),t.y);
@@ -19,7 +19,10 @@ struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@l
  // Slots 9 and 70 lie on walls and shelters drawn elsewhere, whose own depth is off by about
  // a thousandth of the distance. Pulling them along the view line moves nothing on screen.
  if((uv.x>17.5&&uv.x<19.5)||(uv.x>139.5&&uv.x<143.5)){near*=.996;}
- o.near=near;o.clip=eye_clip(camera.view_projection,near,camera.eye.xyz);o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
+ o.near=near;o.clip=eye_clip(camera.view_projection,near,camera.eye.xyz);o.normal=(m*vec4(n,0.)).xyz;o.uv=uv;o.local=p;o.depth=o.clip.w;
+ // How high this is over the ground (street_props.rs, sunk).
+ var over=1.;if(m[2].w>0.){over=p.y-(floor(m[2].w)/250.-2.+(fract(m[2].w)-.5)*p.x+m[3].w*p.z);}
+ o.color=vec4(c,over);return o;
 }
 /// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers,
 /// and under them the cells of street-ads/details.py, plants.py and graves.py.
@@ -193,7 +196,8 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
  let lx=dpdx(i.local);let ly=dpdy(i.local);let ux=dpdx(i.uv);let uy=dpdy(i.uv);
  let fine=1.-smoothstep(.04,.25,length(abs(lx)+abs(ly)));
  let dark=options.z;
- var c=i.color;var glow=vec3(0.);var leaf=0.;var rough=.8;var glass=0.;var metal=0.;
+ if(i.color.w<-.012){discard;}
+ var c=i.color.rgb;var glow=vec3(0.);var leaf=0.;var rough=.8;var glass=0.;var metal=0.;
  let printed=i.uv.x>-.5;let p=i.local;let material=select(i32(round(-i.uv.x)),0,printed);
  var slot=select(-1,i32(floor((i.uv.x+.5)*.5)),printed);
  var uv=vec2(i.uv.x-2.*f32(slot),i.uv.y);
@@ -309,7 +313,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        n=normalize(n+jitter*select(1.1,0.,slot==112||slot==119)*(1.-smoothstep(4.,14.,max(length(ux),length(uy))*508.)));
        // Frost takes the flowers and turns what dies back to straw; evergreens go duller.
        let evergreen=slot<108||slot==117||slot==124||slot==126;let cold=options.w;
-       let straw=dot(d.rgb,vec3(.3,.55,.15))*vec3(1.05,.80,.50)*i.color;
+       let straw=dot(d.rgb,vec3(.3,.55,.15))*vec3(1.05,.80,.50)*i.color.rgb;
        c=mix(c,select(straw,c*vec3(.95,.86,.80),evergreen),cold*select(1.,.6,evergreen));
        rough=select(.80,.62,slot==104||slot==107||slot==108||slot==117);leaf=.55*mix(.6,1.,green)*(1.-.6*cold);
     }else if(slot==87||slot==103){
@@ -344,7 +348,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
     }else if(slot<10){
        // Tubes behind the paper: a little brighter by the lamps than in the corners.
        let tubes=.86+.14*cos((uv.y-.5)*18.85)*(1.-2.*abs(uv.x-.5));
-       c*=paint*.93;glow=paint*i.color*(.55*dark*tubes);rough=.1;glass=1.;
+       c*=paint*.93;glow=paint*i.color.rgb*(.55*dark*tubes);rough=.1;glass=1.;
        // The frame stands proud of the paper and shades its edges.
        let rim=min(min(uv.x,1.-uv.x)*1.2,min(uv.y*.7,(1.-uv.y)*1.75));c*=.55+.45*smoothstep(0.,.05,rim);
     }else if(slot<20){
@@ -673,7 +677,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
  let dark=options.z;let p=i.local;let q=vec2(p.x+p.z*.7,p.y+p.z)+i.world.xz*.31;
  var film=vec4(0.);var pane=1.;
  if(i.uv.x>-.5){
-    let slot=i32(floor((i.uv.x+.5)*.5));film=detail_sample(slot,vec2(i.uv.x-2.*f32(slot),i.uv.y),ux,uy);film=vec4(film.rgb*i.color,film.a);pane=0.;
+    let slot=i32(floor((i.uv.x+.5)*.5));film=detail_sample(slot,vec2(i.uv.x-2.*f32(slot),i.uv.y),ux,uy);film=vec4(film.rgb*i.color.rgb,film.a);pane=0.;
     if(slot<85){film.a*=.96;}
  }else{
     // Dust everywhere, a grey bloom that rain has combed, more of it along the frame's foot.
@@ -688,7 +692,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
  let through=select(1.,.55,dot(n,light.sun.xyz)<0.);
  let ambient=base_hemi(n,light.sky.xyz,light.ground.xyz);
  let lit=(sun*through+ambient)*.318+source_lamp_light(i.world,n,false);
- let body=i.color*pane;let tint=.30*pane*max(max(body.r,body.g),body.b)/.35;
+ let body=i.color.rgb*pane;let tint=.30*pane*max(max(body.r,body.g),body.b)/.35;
  let edge=1./max(nv,.25);let own=clamp(tint*(.6+.4*edge),0.,.7);
  var color=body*lit*own*1.4;var cover=own;
  color=mix(color,film.rgb*lit,film.a);cover=film.a+cover*(1.-film.a);

@@ -35,7 +35,7 @@ pub(super) const SOLIDS: usize = 160;
 /// Mapped shops looked at on one tile.
 pub(crate) const FRONTS: usize = 384;
 pub(super) const MAX_BYTES: usize =
-    (LIMIT + 2 * crate::villa_fences::MAX_PIECES + planting::PLANTS + sports::PIECES + graves::PIECES + play::PIECES + 3 * crate::building_shell::yards::LIMIT) * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
+    (LIMIT + 2 * crate::villa_fences::MAX_PIECES + planting::PLANTS + sports::PIECES + graves::PIECES + play::PIECES + 3 * crate::building_shell::yards::LIMIT) * (size_of::<Prop>() + size_of::<[f32; 2]>()) + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
 /// Fast food and bistros: fewer tables, no beer and no board.
 const SNACKS: u8 = 8;
 /// Coffee and cakes: café, ice cream, confectioner's.
@@ -114,6 +114,35 @@ pub(super) fn shop_lights(a: &Around) -> Result<Vec<ShopLight>> {
     Ok(out)
 }
 
+/// How the ground lies under each prop, for props.wgsl to leave out what is below it: foundations
+/// and edgings go deep enough for a slope, and the game lays the depth of its ground 0.3 m low.
+/// The first number holds the height under the prop's middle (its whole part / 250 - 2) and the
+/// rise along the prop's x (the rest - 0.5), the second the rise along its z. Nought: no ground.
+pub(super) fn sunk(world: &World, props: &[Prop]) -> Vec<[f32; 2]> {
+    props.iter().map(|p| {
+        let b = MESHES[p.model as usize].bounds.map(|b| b.map(f64::from));
+        if b[0][1] > -0.045 {
+            return [0.; 2];
+        }
+        let m = p.matrix.map(f64::from);
+        let half = [0, 2].map(|k| ((b[1][k] - b[0][k]) * 0.5).max(0.05));
+        let middle = [0, 2].map(|k| (b[1][k] + b[0][k]) * 0.5);
+        let mut at = [[0.; 3]; 9];
+        for (i, a) in at.iter_mut().enumerate() {
+            let [x, z] = [middle[0] + half[0] * ((i % 3) as f64 - 1.), middle[1] + half[1] * ((i / 3) as f64 - 1.)];
+            let on = |k: usize| m[k] * x + m[k + 8] * z + m[k + 12];
+            *a = [x, z, (world.ground(on(0), -on(2)) - on(1)) / m[5].max(0.1)];
+        }
+        if at.iter().any(|a| !(a[2].abs() < 1.2)) {
+            return [0.; 2];
+        }
+        let rise = |k: usize| at.iter().map(|a| (a[k] - middle[k]) * a[2]).sum::<f64>() / (6. * half[k] * half[k]);
+        let [u, v] = [rise(0), rise(1)].map(|r| r.clamp(-0.45, 0.45));
+        // Never over the ground, or a gap would show under an edging.
+        let low = at.iter().map(|a| a[2] - u * a[0] - v * a[1]).fold(f64::INFINITY, f64::min);
+        [(((low.clamp(-1.6, 1.6) + 2.) * 250.).floor() + u + 0.5) as f32, v as f32]
+    }).collect()
+}
 /// Everything already standing, for spacing.
 pub(super) struct Around<'a> {
     pub world: &'a World,
