@@ -410,7 +410,8 @@ impl crate::Renderer {
         s.dirty = false;
         Ok((counts, bytes, calls))
     }
-    pub(crate) fn clear_light_fx_scene(&self) {
+    /// No beams or glints until the next ones are staged.
+    pub fn clear_light_fx_scene(&self) {
         if let Some(r) = &self.light_fx {
             let mut s = r.stage.lock().unwrap();
             s.current.beams.clear();

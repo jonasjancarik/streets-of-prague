@@ -272,7 +272,11 @@ impl App {
             return Ok(());
         };
         // After a jump to another place the lights are still the old scene's for a frame.
-        if !state.accepted || state.epoch != self.scene_epoch {
+        if state.epoch != self.scene_epoch {
+            gpu.renderer.clear_light_fx_scene();
+            return Ok(());
+        }
+        if !state.accepted {
             return Ok(());
         }
         ensure!(

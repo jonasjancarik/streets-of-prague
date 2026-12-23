@@ -56,6 +56,8 @@ fn inner_boughs(i:Out)->vec4<f32>{
  let near=(1.-smoothstep(70.,130.,away))*(1.-smoothstep(.50,.72,to.y/away));
  if(near<=0.){return vec4(1.);}
  let p=i.crown.xy;let r=max(length(p),.01);let dx=dpdx(p);let dy=dpdy(p);
+ // The plain trunk stands inside the one with bark.
+ if(r<.8&&abs(i.normal.y)<.12){return vec4(vec3(1.),1.-near);}
  let down=.62;let turn=9./TAU;
  let at=vec2(atan2(p.y,p.x)*turn+floor(i.world.y*down)*.37,i.world.y*down);
  let ux=vec2((p.x*dx.y-p.y*dx.x)/(r*r)*turn,dpdx(i.world.y)*down);let uy=vec2((p.x*dy.y-p.y*dy.x)/(r*r)*turn,dpdy(i.world.y)*down);
