@@ -34,7 +34,7 @@ fn rank(hw: &str) -> u8 {
     }
 }
 /// Where a ray from `a` to `b` meets `c`–`d`, as a part of its length.
-fn meet(a: P2, b: P2, c: P2, d: P2) -> Option<f64> {
+pub(super) fn meet(a: P2, b: P2, c: P2, d: P2) -> Option<f64> {
     let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
     let det = r[0] * s[1] - r[1] * s[0];
     if det.abs() < 1e-9 {

@@ -15,6 +15,8 @@ mod garden;
 mod models;
 mod planting;
 mod shelter;
+mod sports;
+mod yards;
 pub use models::{BYTES, MESHES, Mesh, Model, VERTICES};
 
 /// One drawn piece. `design` picks its prints. The matrix is affine and may be scaled.
@@ -30,7 +32,7 @@ pub(super) const SOLIDS: usize = 64;
 /// Mapped shops looked at on one tile.
 pub(crate) const FRONTS: usize = 384;
 pub(super) const MAX_BYTES: usize =
-    (LIMIT + 2 * crate::villa_fences::MAX_PIECES + planting::PLANTS) * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
+    (LIMIT + 2 * crate::villa_fences::MAX_PIECES + planting::PLANTS + sports::PIECES + 3 * crate::building_shell::yards::LIMIT) * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
 /// Fast food and bistros: fewer tables, no beer and no board.
 const SNACKS: u8 = 8;
 /// Coffee and cakes: café, ice cream, confectioner's.
@@ -120,6 +122,8 @@ pub(super) struct Around<'a> {
     pub gables: &'a [Option<crate::building_shell::Gable>],
     /// The mapped cafés and pubs, at their walls.
     pub fronts: &'a [Frontage],
+    /// The doors of garages, sheds and transformer houses.
+    pub yards: &'a [crate::building_shell::yards::Front],
 }
 impl Around<'_> {
     fn clear(&self, x: f64, y: f64) -> bool {
@@ -736,7 +740,7 @@ fn column(x: f64, y: f64) -> Model {
 /// solids of their own.
 pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) -> Result<(Vec<Prop>, Vec<Spot>, Vec<Glass>)> {
     let mut out = Placer { around: a, taken: Vec::new(), props: Vec::new(), solids: Vec::new(), glass: Vec::new() };
-    out.props.try_reserve_exact(LIMIT + a.world.villa_fences.len())?;
+    out.props.try_reserve_exact(LIMIT + a.world.villa_fences.len() + sports::PIECES + 3 * a.yards.len())?;
     out.solids.try_reserve_exact(SOLIDS)?;
     let props = &mut out.props;
     let mut add = |model, design, matrix: [f32; 16]| {
@@ -766,6 +770,8 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
         }
     }
     out.sheds();
+    out.keep_doors_clear();
+    out.keep_courts_clear();
     if infer {
         for g in a.gables.iter().flatten() {
             out.gable(g);
@@ -776,11 +782,22 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
         out.gardens(cancelled)?;
     }
     vary(&mut out.props);
+    out.yards();
+    out.sports();
     out.villas();
     if infer {
         out.planting(cancelled)?;
     }
     Ok((out.props, out.solids, out.glass))
+}
+/// Only the doors of garages and sheds, for the pictures made without the game.
+#[cfg(test)]
+pub(crate) fn doors_of(world: &World, yards: &[crate::building_shell::yards::Front]) -> Vec<Prop> {
+    let around = Around { world, spots: &[], trees: &[], plots: &[], lamps: &[], gables: &[], fronts: &[], yards };
+    let mut out = Placer { around: &around, taken: Vec::new(), props: Vec::new(), solids: Vec::new(), glass: Vec::new() };
+    out.yards();
+    out.sports();
+    out.props
 }
 /// The posters on a piece, as `print_cell` in props.wgsl picks them: portraits from bit 0,
 /// landscapes from bit 16. Screens change by themselves.

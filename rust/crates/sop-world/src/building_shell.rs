@@ -8,6 +8,7 @@ mod roof_clutter;
 mod passage_roofs;
 mod roof_surface;
 mod sky;
+pub mod yards;
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -36,6 +37,8 @@ pub struct Shape {
     pub minh: f64,
     #[serde(default)]
     pub part: bool,
+    #[serde(default)]
+    kind: yards::Use,
     /// Source map/stationStairwells.ts isStationStairwell: the four glazed
     /// main-station stairwells are drawn as glazing, never sky-view shadowers.
     #[serde(default, rename = "id", deserialize_with = "station_stairwell")]
@@ -330,6 +333,7 @@ pub struct Stats {
     preparation_limit: usize,
 }
 pub struct Prepared {
+    pub yards:Vec<yards::Front>,
     pub roof_chunks:Vec<StoneChunk>,
     pub surface_chunks:Vec<StoneChunk>,
     pub surface_parents:Vec<u32>,
@@ -406,6 +410,7 @@ impl Prepared {
         mesh.visibility.sort_unstable_by_key(|r| r.vertices.start);
         Ok((
             Receipt {
+                yards:self.yards,
                 close:self.close,
                 passage_roof_parents:self.passage_roof_parents,passage_artifact:self.passage_artifact,
                 stats: self.stats,
@@ -417,6 +422,7 @@ impl Prepared {
     }
 }
 pub struct Receipt {
+    pub yards:Vec<yards::Front>,
     passage_roof_parents:Vec<u32>,
     passage_artifact:Option<[u8;32]>,
     pub close:Result<Arc<crate::building_close::Source>,String>,
@@ -457,6 +463,7 @@ impl Receipt {
             },(Err(a),Err(b))=>Err(format!("IPR: {a}; OSM: {b}")),(Err(e),_)|(_,Err(e))=>Err(e),
         };
         if self.stats.gables[0].is_none(){self.stats.gables=other.stats.gables;}
+        self.yards.extend(other.yards);self.yards.truncate(yards::LIMIT);
         self.stats.raw_triangles+=other.stats.raw_triangles;self.stats.groups+=other.stats.groups;self.stats.party_groups+=other.stats.party_groups;self.stats.mapped_groups+=other.stats.mapped_groups;self.stats.eligible_triangles+=other.stats.eligible_triangles;self.stats.output_triangles+=other.stats.output_triangles;self.stats.excluded_parents+=other.stats.excluded_parents;self.stats.unprepared_roof_parents+=other.stats.unprepared_roof_parents;self.stats.passage_roof_parents+=other.stats.passage_roof_parents;self.stats.passage_roof_triangles+=other.stats.passage_roof_triangles;self.stats.bytes+=other.stats.bytes;self.stats.context_bytes+=other.stats.context_bytes;self.stats.work=self.stats.work.checked_add(other.stats.work).context("whole building Shell work")?;self.stats.preparation_bound=self.stats.preparation_bound.max(other.stats.preparation_bound);self.stats.worker_phase_bound=self.stats.worker_phase_bound.max(other.stats.worker_phase_bound);charge(&mut self.stats.work,inventory_work as u64)?;
         self.stats.bytes=self.stats.bytes.checked_sub(old_close_bytes).and_then(|b|b.checked_add(self.close.as_ref().map_or(0,|s|s.bytes))).context("final joined close invoice")?;
         self.source_digest=digest;Ok(self)
@@ -547,13 +554,13 @@ pub(crate) fn prepare_limited_with_sky_cancelled(
         preparation_limit: limit,
         ..Default::default()
     };
-    let (faces, attrs, parents, mapped,specs,roof_chunks,roof_stats) =
+    let (faces, attrs, parents, mapped,specs,roof_chunks,roof_stats,yards) =
         placement::place_with_cancel(world, input, raw, mesh.vertices, &mut stats,None,sky,support_only,cancel)?;
-    finish_parts(world,input,(faces,attrs,parents,mapped,specs,roof_chunks,roof_stats),stats,crate::asset_hash::sha256(raw),excluded,sky,false)
+    finish_parts(world,input,(faces,attrs,parents,mapped,specs,roof_chunks,roof_stats,yards),stats,crate::asset_hash::sha256(raw),excluded,sky,false)
 }
 #[allow(clippy::too_many_arguments,reason="One Source placement packet and its actual same-worker finishing context")]
 fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:Stats,source_hash:[u8;32],excluded:&[u32],sky:Option<&crate::sky_view::Field>,all_views:bool)->Result<Prepared>{
-    let (faces,attrs,parents,mapped,specs,roof_chunks,roof_stats)=placed;
+    let (faces,attrs,parents,mapped,specs,roof_chunks,roof_stats,yards)=placed;
     stats.roof_clutter=roof_stats;
     stats.work=stats.work.checked_add(roof_stats.work).context("roof clutter shell work")?;
     let cut=passage_roofs::Cuts::prepare(world,&faces,&attrs,&parents,excluded,&mut stats)?;
@@ -646,7 +653,7 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
     if close.as_ref().is_ok_and(|source|source.bytes>8*1024*1024){close=Err("shell linked close context exceeds 8MiB".into());}
     stats.output_triangles = chunks.iter().chain(&surface_chunks).map(|c| c.indices.len() / 3).sum();
     stats.eligible_triangles = selected.len()+surface_parents.len()+cut.owners.len();
-    stats.bytes = roof_stats.retained_bytes+size_of::<Prepared>()
+    stats.bytes = roof_stats.retained_bytes+size_of::<Prepared>()+2*yards::LIMIT*size_of::<yards::Front>()
         + (selected.capacity()+surface_parents.capacity()+cut.owners.capacity()) * 4
         +surface_chunks.capacity()*size_of::<StoneChunk>()+surface_chunks.iter().map(StoneChunk::retained_bytes).sum::<usize>()
         + chunks.capacity() * size_of::<StoneChunk>()
@@ -656,6 +663,7 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
         "shell existing facade retained envelope"
     );
     Ok(Prepared {
+        yards,
         roof_chunks,
         surface_chunks,surface_parents,
         passage_roof_parents:cut.owners,passage_artifact:cut.artifact,
@@ -676,7 +684,7 @@ pub(crate) fn prepare_osm(world:&World,input:&Inputs,source:&crate::osm_building
     if source.vertices.is_empty(){
         let bytes=size_of::<Prepared>()+size_of::<crate::building_close::Source>()+2*size_of::<usize>();ensure!(bytes<=available,"genuine empty OSM Shell prepayment");
         let close=crate::building_close::Source::new(&world.index,input.tile,source.metadata_digest(),Vec::new())?;
-        return Ok(Prepared{roof_chunks:Vec::new(),surface_chunks:Vec::new(),surface_parents:Vec::new(),passage_roof_parents:Vec::new(),passage_artifact:None,close:Ok(Arc::new(close)),chunks:Vec::new(),parents:Vec::new(),stats:Stats{bytes,preparation_bound:bytes,preparation_limit:available,..Default::default()},source_digest:source.metadata_digest(),owner:Arc::downgrade(&world.index),all_views:true});
+        return Ok(Prepared{yards:Vec::new(),roof_chunks:Vec::new(),surface_chunks:Vec::new(),surface_parents:Vec::new(),passage_roof_parents:Vec::new(),passage_artifact:None,close:Ok(Arc::new(close)),chunks:Vec::new(),parents:Vec::new(),stats:Stats{bytes,preparation_bound:bytes,preparation_limit:available,..Default::default()},source_digest:source.metadata_digest(),owner:Arc::downgrade(&world.index),all_views:true});
     }
     let n=source.vertices.len()/3;let bound=input.bytes.checked_add(n*4096).and_then(|b|b.checked_add(2*1024*1024+crate::building_close::SOURCE_BYTES)).context("OSM facade preparation bound")?;let bound=bound.checked_add(crate::building_close::context_ray_scratch_bytes(input.rays.len())?).context("OSM complete context scratch prepayment")?;
     let bound=if sky.is_none(){
@@ -686,8 +694,8 @@ pub(crate) fn prepare_osm(world:&World,input:&Inputs,source:&crate::osm_building
     ensure!(bound<=available&&bound<=crate::facade_route::MAX_PREPARATION_BYTES,"OSM same facade preparation envelope before copies");
     let mut vertices=Vec::new();vertices.try_reserve_exact(source.body_vertices)?;vertices.extend_from_slice(&source.vertices[..source.body_vertices]);
     let mut stats=Stats{raw_triangles:n,context_bytes:input.bytes,preparation_bound:bound,preparation_limit:available,..Default::default()};
-    let(mut faces,mut attrs,mut parents,mapped,specs,roof,roof_stats)=placement::place(world,input,&[],vertices,&mut stats,Some(source))?;
+    let(mut faces,mut attrs,mut parents,mapped,specs,roof,roof_stats,yards)=placement::place(world,input,&[],vertices,&mut stats,Some(source))?;
     let details=&source.vertices[source.body_vertices..];faces.try_reserve_exact(details.len())?;attrs.try_reserve_exact(details.len())?;parents.try_reserve_exact(details.len()/3)?;
     faces.extend_from_slice(details);attrs.extend_from_slice(&source.attrs[source.body_vertices..]);parents.extend((source.body_vertices/3..source.vertices.len()/3).map(|n|n as u32));
-    finish_parts(world,input,(faces,attrs,parents,mapped,specs,roof,roof_stats),stats,source.metadata_digest(),&[],sky,true)
+    finish_parts(world,input,(faces,attrs,parents,mapped,specs,roof,roof_stats,yards),stats,source.metadata_digest(),&[],sky,true)
 }

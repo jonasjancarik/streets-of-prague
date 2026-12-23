@@ -134,6 +134,8 @@ fn leaf_edge(ux:vec2<f32>,uy:vec2<f32>)->f32{return mix(.46,.20,smoothstep(1.,7.
 fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz*cloud*source_sun_visibility(at,light.sun.xyz);}
 /// Only what is cut out needs to look at its picture to cast a shadow.
 @fragment fn fs_prop_shadow(i:PropOut){
+ // Nets are too fine to throw a shadow worth keeping.
+ if(i.uv.x<-25.5){discard;}
  let ux=dpdx(i.uv);let uy=dpdy(i.uv);if(i.uv.x<143.5){return;}
  let slot=i32(floor((i.uv.x+.5)*.5));if(slot<104&&slot!=87&&slot!=80&&slot!=82){return;}
  if(detail_sample(slot,vec2(i.uv.x-2.*f32(slot),i.uv.y),ux,uy).a<select(.45,leaf_edge(ux,uy),slot>=104)){discard;}
@@ -274,20 +276,26 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        // Dried beer and cellar dirt in the hollows and at the foot.
        let stain=options.x*(.55*smoothstep(.52,.80,prop_fbm(vec2(broad_q.x*11.,broad_q.y*3.)))+.35*(1.-smoothstep(0.,.10,p.y)));
        c=mix(c,vec3(.10,.088,.070),.6*stain);rough=mix(rough,.85,.7*stain);metal=1.-.75*stain;
-    }else if(material==12){
+    }else if(material==12||material==25){
        // Old outdoor paint: chalked, streaked by rain, rusting from its edges and joints.
        // A level face takes the pattern across it; rain only runs down upright ones.
        let level=abs(n.y)>.7;
        let firms=array<vec3<f32>,5>(vec3(.60,.17,.015),vec3(.62,.36,.02),vec3(.035,.13,.30),vec3(.05,.19,.09),vec3(.30,.31,.30));
-       if(i.uv.y<0.){c*=firms[u32(i.edition.x)%5u];}
+       // 25 is a garage door: old oil paint, or below 0 the finish of a new sectional one.
+       let garage=material==25;
+       if(garage){
+          let old=array<vec3<f32>,7>(vec3(.27,.25,.20),vec3(.085,.040,.024),vec3(.050,.105,.065),vec3(.20,.22,.22),vec3(.17,.042,.026),vec3(.085,.13,.17),vec3(.42,.37,.25));
+          let fresh=array<vec3<f32>,5>(vec3(.66,.66,.63),vec3(.040,.044,.049),vec3(.075,.040,.024),vec3(.36,.37,.37),vec3(.20,.105,.045));
+          let which=u32(i.edition.x);c*=select(old[which%7u],fresh[which%5u],i.uv.y<0.);
+       }else if(i.uv.y<0.){c*=firms[u32(i.edition.x)%5u];}
        let q=select(vec2(p.x+p.z*1.3+i.world.x*.17,p.y),p.xz+i.world.xz*.17,level);let run=q.x;
-       let gone=uv_rust(i.uv.y);let tint=i.uv.y<0.;
+       let gone=uv_rust(i.uv.y);let tint=i.uv.y<0.&&!garage;let fresh_=garage&&i.uv.y<0.;
        let broad=prop_fbm(q*4.1+i.world.xz*.07);let crisp=prop_fbm(q*19.+7.);
        let streak=select(prop_fbm(vec2(run*17.,q.y*.8))*wear_noise(vec2(run*5.,q.y*.35)+3.1),.3*wear_noise(q*4.),level);
        // Sun and rain: the colour chalks and runs.
-       let chalk=.18+.30*wear_noise(q*1.3+11.);
+       let chalk=select(.18+.30*wear_noise(q*1.3+11.),.05,fresh_);
        c=mix(c,vec3(dot(c,vec3(.33)))*1.15+.02,chalk);
-       c*=.88+.24*(broad-.5)-.34*smoothstep(.25,.6,streak);
+       c*=mix(1.,.88+.24*(broad-.5)-.34*smoothstep(.25,.6,streak),select(1.,.3,fresh_));
        // Scratches down to primer and steel, longer where things are dragged and tipped.
        let slant=vec2(q.x*.94+q.y*.34,q.y*.94-q.x*.34);let steep=vec2(q.x*.5+q.y*.87,q.y*.5-q.x*.87);
        let s1=abs(wear_noise(vec2(slant.x*1.6,slant.y*58.))-.5);let s2=abs(wear_noise(vec2(steep.x*2.1,steep.y*71.)+5.)-.5);
@@ -295,7 +303,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        c=mix(c,vec3(.33,.31,.29),.75*scored*options.x);
        // Rust starts at edges, seams and the floor line; its rim is crisp, with a stain around it.
        let front=gone*1.05+(broad-.5)*1.15+(crisp-.5)*.55;
-       let rust=smoothstep(.62,.68,front)*options.x;let halo=smoothstep(.40,.64,front)*options.x;
+       let rust=select(smoothstep(.62,.68,front)*options.x,0.,fresh_);let halo=select(smoothstep(.40,.64,front)*options.x,0.,fresh_);
        c=mix(c,c*vec3(.62,.42,.30),.65*halo);
        let coat=scan(0,p,lx,ly,.8);c*=mix(vec3(1.),coat.tone,.55);slope=coat.slope;
        rough=clamp(abs(i.uv.y)*.2+.36+.18*chalk+.4*(coat.rough-.45),.25,.95);
@@ -475,6 +483,23 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        c*=select(nets[u32(i.edition.x)%4u]*(.72+.28*smoothstep(.015,.06,tubes)),vec3(1.),round)*(.86+.28*wear_noise(vec2(p.x*1.7,p.y*1.1)+i.world.xz*.31));
        c=mix(c,vec3(.25,.23,.19),.35*wear_noise(i.world.xy*.9+i.world.z));
        if(hem){c*=.80+.3*smoothstep(.0,.004,abs(edge-.036));c=mix(vec3(.05),c,smoothstep(.0065,.0085,eyelet));c=mix(c,vec3(.42,.43,.42),smoothstep(.0085,.0095,eyelet)*(1.-smoothstep(.0135,.0150,eyelet))*fine);}
+    }else if(material==26){
+       // Cord nets and wire netting: goals, nets against stray balls, tennis nets, court fences.
+       let side=abs(cross(lx,ly));let flat_=side.y>max(side.x,side.z);
+       var q=select(select(p.xy,p.zy,side.x>side.z),p.xz,flat_);
+       let kind=u32(clamp(i.uv.y*5.,0.,3.));
+       let sizes=array<vec2<f32>,4>(vec2(.105,.0050),vec2(.120,.0036),vec2(.045,.0030),vec2(.050,.0027));
+       let size=sizes[kind];if(kind==0u||kind==3u){q=vec2(q.x+q.y,q.x-q.y)*.7071;}
+       let gap=(.5-abs(fract(q/size.x)-.5))*size.x;let off=min(gap.x,gap.y);
+       // A cord thinner than a pixel is drawn a pixel wide and paler. As the cells shrink to a
+       // few pixels ever more of it is left out, until they are an even veil.
+       let step_=max(length(vec2(length(lx),length(ly)))*.75,1e-6);let wide=max(size.y,step_);
+       let turn=fract(52.9829189*fract(dot(floor(i.clip.xy),vec2(.06711056,.00583715))));
+       let share=mix(1.,size.y/wide*1.25,smoothstep(.10,.26,wide/size.x));
+       let cord=(off<wide*.5)&&(turn<share);let veil=(turn<size.y/size.x*2.);if(!select(cord,veil,(wide>size.x*.40))){discard;}
+       c=mix(c,vec3(.24,.25,.25),.45*(1.-size.y/wide));
+       c*=.80+.35*wear_noise(q*5.+i.world.xz*.3);c*=.72+.28*smoothstep(0.,.35,p.y);
+       rough=.85;if(kind==3u){rough=.5;}
     }else if(material==10){
        // Retroreflective board: alternate red and white fields.
        let red=step(.5,fract((p.x+p.z)*2.+.25));

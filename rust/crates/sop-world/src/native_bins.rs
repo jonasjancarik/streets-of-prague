@@ -437,6 +437,7 @@ pub(crate) fn prepare(
     source_digest: [u8; 32],
     gables: &[Option<crate::building_shell::Gable>],
     fronts: &[crate::building_close::Frontage],
+    yards: &[crate::building_shell::yards::Front],
     cancelled: impl Fn() -> bool,
 ) -> Result<(Receipt,crate::native_benches::Receipt)> {
     ensure!(!cancelled(), "bin preparation cancelled");
@@ -593,7 +594,7 @@ pub(crate) fn prepare(
             }
         }
     }
-    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,plots:&raw.plots,lamps,gables,fronts};
+    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,plots:&raw.plots,lamps,gables,fronts,yards};
     let shop_lights=street_props::shop_lights(&around)?;
     let (props,solids,shelter_glass)=street_props::prepare(&around,complete,&cancelled)?;
     if !solids.is_empty(){
@@ -805,8 +806,9 @@ mod tests {
                 if matches!(p.model,Model::Print|Model::Billboard|Model::DoubleBillboard|Model::LitBillboard|Model::LitDoubleBillboard|Model::Scaffold|Model::ScaffoldBraced|Model::ScaffoldNet){continue;}
                 eprintln!("{:?} {:.6},{:.6} heading {:.0}",p.model,50.05965+y/111232.,14.4656+x/(111320.*50.05965f64.to_radians().cos()*1.0008),f64::from(p.matrix[2]).atan2(f64::from(-p.matrix[0])).to_degrees());
                 if matches!(p.model,Model::ScaffoldBase|Model::Banner|Model::Hoarding|Model::WallPainting|Model::LampPanel|Model::GlazedColumn|Model::PastedColumn|Model::PastedColumnOld|Model::WallPostBox){continue;}
-                // Shelters keep the survey's places, which stop_shelters checks.
-                if ["Shelter","Shed","GreenhouseGlass","PoolWater"].iter().any(|n|format!("{:?}",p.model).starts_with(n)){continue;}
+                // Shelters keep the survey's places, which stop_shelters checks; doors hang on walls and
+                // courts lie on ground of their own.
+                if ["Shelter","Shed","GreenhouseGlass","PoolWater","Garage","Yard","PowerDoor","Goal","Hoop","Tennis","Volley","Umpire","Court","Catch","Dugout"].iter().any(|n|format!("{:?}",p.model).starts_with(n)){continue;}
                 assert_eq!(w.road_at(x,y),Some(false));
                 assert_eq!(w.placement_raw(x,y,0),0);
                 assert!((w.ground(x,y)-0.03-z).abs()<0.01);
@@ -1042,6 +1044,7 @@ mod tests {
                 p.source_digest,
                 &[],
                 &[],
+                &[],
                 || true
             )
             .is_err()
@@ -1053,6 +1056,7 @@ mod tests {
                 None,
                 Arc::clone(&c),
                 p.source_digest,
+                &[],
                 &[],
                 &[],
                 || false
@@ -1068,6 +1072,7 @@ mod tests {
                 Some(&source),
                 foreign,
                 p.source_digest,
+                &[],
                 &[],
                 &[],
                 || false

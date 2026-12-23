@@ -1472,6 +1472,7 @@ impl TileBytes {
             fronts.try_reserve_exact(crate::native_bins::street_props::FRONTS)?;
             fronts.extend(s.walls.iter().flat_map(|w|w.frontages()).take(crate::native_bins::street_props::FRONTS));
         }
+        let yards=shell.as_ref().ok().and_then(|s|s.as_deref()).map_or(&[][..],|s|&s.yards);
         // Catalogue-free support never enters native_bins::prepare.
         // Keep the entire input and retained allowance even in that case.
         let bin_scratch = if self.support_world_only && catalogue.is_none() {
@@ -1492,6 +1493,7 @@ impl TileBytes {
                 source_digest,
                 &gables,
                 &fronts,
+                yards,
                 &cancelled,
             )
             .map(|(bins,seats)| (Ok(Some(Arc::new(bins))),Ok(Some(Arc::new(seats)))))

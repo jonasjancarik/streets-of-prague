@@ -107,7 +107,7 @@ fn actual_praha_passage_roofs_publish_cut_geometry_with_both_quality_values(){
     let mut stats=Stats{preparation_bound:preparation_bound(&inputs,&raw).unwrap(),preparation_limit:crate::facade_route::MAX_PREPARATION_BYTES,..Default::default()};
     // Independent existing Source cut consumer receives actual IPR roof
     // attributes BEFORE cutting, matching tileWorker's ipr -> openPassages.
-    let (faces,attrs,parents,_,_,_,_)=placement::place(&off.world,&inputs,&raw,baseline.vertices.clone(),&mut stats,None).unwrap();
+    let (faces,attrs,parents,_,_,_,_,_)=placement::place(&off.world,&inputs,&raw,baseline.vertices.clone(),&mut stats,None).unwrap();
     for &p in owners{let t=parents.partition_point(|v|*v<p);assert_eq!(parents[t],p);baseline.vertices[p as usize*3..p as usize*3+3].copy_from_slice(&faces[t*3..t*3+3]);}
     let first=baseline.vertices.len();passages.apply_render(&mut baseline,0,None).unwrap();
     let mut cursor=first;let mut expected=Vec::new();
@@ -469,6 +469,7 @@ fn source_empty_join_funds_all_new_bytes_and_resets_source_identity() -> Result<
         };
         Ok((
             Receipt {
+                yards: Vec::new(),
                 passage_roof_parents: Vec::new(),
                 passage_artifact: None,
                 source_digest: source.digest,

@@ -19,6 +19,7 @@ a.add_argument("--night", action="store_true"), a.add_argument("--far", action="
 a.add_argument("--from", dest="eye", default="1.6,1.65,4.2"), a.add_argument("--at", default="")
 a.add_argument("--fov", type=float, default=45), a.add_argument("--turn", type=float, default=0), a.add_argument("--design", type=int, default=3)
 a.add_argument("--origin", default="-4150,0,-2500", help="where in the city, for the precision of its coordinates")
+a.add_argument("--scene", help="a real place written by the test write_yards of sop-world, round the origin; it goes with '' for the models")
 a.add_argument("--draft", help="a folder written by build.py --draft, in place of the game's bank")
 o = a.parse_args()
 
@@ -64,7 +65,16 @@ bank = np.frombuffer(bank[:split], corner)[np.frombuffer(bank[split:], "<u4")]
 ground = np.zeros(6, corner)  # 30 m of dry earth
 for v, (x, z) in zip(ground, ((-30, 12), (30, 12), (30, -30), (-30, 12), (30, -30), (-30, -30))):
     v["at"], v["up"], v["paint"], v["t"] = (round(x / 30 * 32767), 0, round(z / 30 * 32767), round(30 / 32 * 32767)), (0, 127, 0, 0), (125, 121, 114, 128 + 4), (0, 29490)
-data = np.concatenate([bank, ground])
+scene = np.zeros(0, corner)
+if o.scene:
+    raw = np.fromfile(o.scene, "<f4")
+    n, reach = int(raw[0]), 96
+    v, placed = raw[1:1 + 9 * n].reshape(-1, 9), raw[1 + 9 * n:].reshape(-1, 18)
+    scene = np.zeros(n, corner)
+    scene["at"][:, :3], scene["at"][:, 3] = np.round(v[:, :3] / reach * 32767), 32767
+    scene["up"][:, :3], scene["paint"][:, :3] = np.round(v[:, 3:6] * 127), np.round(np.sqrt(np.clip(v[:, 6:9], 0, 1)) * 255)
+    scene["paint"][:, 3], scene["t"][:, 1] = 128 + 4, 29490
+data = np.concatenate([bank, ground, scene])
 vertices = device.create_buffer_with_data(data=data.tobytes(), usage="VERTEX")
 
 base = np.array([float(v) for v in o.origin.split(",")])
@@ -77,7 +87,7 @@ def pose(offset, turn, edition):
     poses.append(m)
 
 
-for i, entry in enumerate(o.models.split(",")):
+for i, entry in enumerate(o.models.split(",") if o.models else []):
     name, _, at = entry.partition("@")
     level = ranges[names.index(name)]
     start, count = level[2] if o.far else level[1] if o.middle and level[1][1] else level[0]
@@ -85,8 +95,19 @@ for i, entry in enumerate(o.models.split(",")):
     x, y, z, turn, design = at + [0, 0, 0, o.design + 5 * i][len(at) - 1:]
     pose((x, y, z), o.turn + turn, design)
     draws.append((start, count))
-pose((0, 0, 0), 0, 0)
-draws.append((len(bank), 6))
+if o.scene:
+    for p in placed:
+        m = p[2:].reshape(4, 4).copy()
+        m[0, 3], m[3, :3] = p[1], m[3, :3] + base
+        poses.append(m)
+        level = ranges[int(p[0])]
+        draws.append(level[2 if np.linalg.norm(p[14:17] - [float(q) for q in o.eye.split(",")]) > 20 else 0])
+    pose((0, 0, 0), 0, 0)
+    poses[-1][:3, :3] *= 3  # a piece reaches 32 m at most, this one 96
+    draws.append((len(bank) + 6, len(scene)))
+else:
+    pose((0, 0, 0), 0, 0)
+    draws.append((len(bank), 6))
 poses = np.array(poses)
 
 W, H = 1600, 1000
@@ -161,7 +182,7 @@ p = encoder.begin_render_pass(color_attachments=[{"view": colour.create_view(), 
     depth_stencil_attachment={"view": depth.create_view(), "depth_clear_value": 1, "depth_load_op": "clear", "depth_store_op": "store"})
 p.set_vertex_buffer(0, vertices)
 GLASS = {"ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves", "GreenhouseGlass", "PoolWater"}  # as `pane` in props.rs
-kinds = [entry.partition("@")[0] in GLASS for entry in o.models.split(",")] + [False]
+kinds = [entry.partition("@")[0] in GLASS for entry in (o.models.split(",") if o.models else [])] + [False] * len(poses)
 # What the glass doesn't read is not in its automatic layout.
 UNUSED = {(1, 2, 0), (1, 2, 3), (1, 2, 4), (1, 2, 5), (1, 3, 1), (1, 3, 2)}
 for k, pipeline in enumerate(pipelines):

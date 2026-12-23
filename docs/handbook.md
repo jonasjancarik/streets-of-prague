@@ -625,6 +625,13 @@ along its street, so its windows stay level and clear of the ground. Downhill th
 with cellar windows where there is room; doors reach down to the pavement and shops step down
 one by one. The distant view of a wall doesn't have the lowered doors and cellar windows.
 `assets/facade-blocks/street.py` draws a real street's fronts in Blender without the game.
+
+Garages, sheds and transformer houses are not dressed as houses: their walls stay plain and
+their doors go on the side a car can reach, agreed along a whole row
+(`rust/crates/sop-world/src/building_shell/yards.rs`). Pitches and courts get their goals,
+hoops, nets and fences from the lines painted on them
+(`rust/crates/sop-world/src/native_bins/street_props/sports.rs`). The models are Blender scripts
+in `assets/street-props/`, and `preview.py --scene` there draws a real place without the game.
 Arched timber portals sit further back, with a meeting stile, a stone landing
 and enough steps to reach the threshold from the pavement.
 

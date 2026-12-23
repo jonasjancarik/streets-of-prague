@@ -1,5 +1,5 @@
 use super::*;
-pub(super) type Placed = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>, Vec<u32>,Vec<crate::building_close::GroupSpec>,Vec<StoneChunk>,super::roof_clutter::Stats);
+pub(super) type Placed = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>, Vec<u32>,Vec<crate::building_close::GroupSpec>,Vec<StoneChunk>,super::roof_clutter::Stats,Vec<super::yards::Front>);
 type Split = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>);
 use std::{
     collections::{HashMap, HashSet},
@@ -79,16 +79,16 @@ fn owner(
 }
 use super::roof_clutter::RoofWall;
 pub(super) struct Wall {
-    tris: Vec<usize>,
+    pub(super) tris: Vec<usize>,
     pub(super) nx: f64,
     pub(super) nz: f64,
     pub(super) a: [f64; 2],
     pub(super) b: [f64; 2],
     pub(super) length: f64,
-    from:f64,
-    to: f64,
+    pub(super) from:f64,
+    pub(super) to: f64,
     /// The height that this wall's façade measures from, and of the pavement along it.
-    base: f64,
+    pub(super) base: f64,
     foot: Vec<f64>,
     top: f64,
     top_y: f64,
@@ -509,7 +509,7 @@ fn bays(w: f64, length: f64) -> usize {
     };
     (length / pitch + 0.5).floor() as usize
 }
-fn top_at(a: &[[f32; 4]], wall: &Wall, x: f64) -> f64 {
+pub(super) fn top_at(a: &[[f32; 4]], wall: &Wall, x: f64) -> f64 {
     let mut top = f64::NEG_INFINITY;
     for &t in &wall.tris {
         for i in 0..3 {
@@ -734,6 +734,12 @@ pub(super) fn place_with_cancel(
     }
     let owners = owner(&vertices, &attrs, base, |_| false);
     let mut shops = stand(world, input, &mut vertices, &mut attrs, &mut walls, &owners, stats)?;
+    let (plain, yards) = super::yards::prepare(world, input, &vertices, &attrs, &walls, &mut stats.work)?;
+    for t in plain.iter().flat_map(|&i| &walls[i].tris) {
+        for a in &mut attrs[t * 3..t * 3 + 3] {
+            a[3] += 5.;
+        }
+    }
     let flats = pitched(&vertices, &attrs, &walls, &owners);
     let mut picks = HashMap::new();
     // Source look selection, storey fitting and row masks share building seeds.
@@ -947,7 +953,7 @@ pub(super) fn place_with_cancel(
     let (roof,roof_stats)=if support_only || osm.is_some(){(Vec::new(),super::roof_clutter::Stats::default())}else{super::roof_clutter::prepare(&|x,y|world.mapped_fence_height(x,y),&mut |v,a,w|input.detail_sky(world,v,a,w,field),&vertices,codes,&roof_walls,&hidden,&flat_hidden,roof_room,world.index.size,world.index.origin,world.render_roof_clutter,cancel)?};
     stats.preparation_bound=stats.preparation_bound.checked_add(roof_stats.preparation_bytes).context("roof clutter full shell peak")?;
     let (v, a, p) = split(vertices, attrs, walls, stats)?;
-    Ok((v, a, p, mapped,specs,roof,roof_stats))
+    Ok((v, a, p, mapped,specs,roof,roof_stats,yards))
 }
 fn split(v: Vec<Vertex>, a: Vec<[f32; 4]>, walls: Vec<Wall>, stats: &mut Stats) -> Result<Split> {
     let mut pieces = HashMap::<usize, Vec<(Vec<[f64; 3]>, i32)>>::new();
@@ -1053,7 +1059,7 @@ fn split(v: Vec<Vertex>, a: Vec<[f32; 4]>, walls: Vec<Wall>, stats: &mut Stats) 
     }
     Ok((vertices, attrs, parents))
 }
-fn mapped_wall(v: &[Vertex], wall: &Wall, input: &Inputs) -> bool {
+pub(super) fn mapped_wall(v: &[Vertex], wall: &Wall, input: &Inputs) -> bool {
     let mut low = [f64::INFINITY; 2];
     let mut high = [f64::NEG_INFINITY; 2];
     for &t in &wall.tris {

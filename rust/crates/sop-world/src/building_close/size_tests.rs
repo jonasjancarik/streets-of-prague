@@ -44,7 +44,7 @@ fn parts(face: &crate::building_stone::CompleteFacade, style: usize) -> String {
 fn walls_near(place: [f64; 3], mut each: impl FnMut(&crate::bounded::World, &Wall)) -> Result<()> {
     source_near(place, |world, _, wall, _| each(world, wall))
 }
-fn source_near(place: [f64; 3], mut each: impl FnMut(&crate::bounded::World, &Arc<Source>, &Wall, [f64; 2])) -> Result<()> {
+fn tile_near(place: [f64; 3]) -> Result<(crate::tile_job::PreparedTile, [f64; 2])> {
     let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
     let files = Files { data: public.join("data/praha_now"), public };
     let index = Arc::new(crate::MapIndex::decode(&ready(files.read("index.json"))?)?);
@@ -57,6 +57,10 @@ fn source_near(place: [f64; 3], mut each: impl FnMut(&crate::bounded::World, &Ar
         .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
         .with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::Generated)
         .build_r1(index.clone(), Some(sources), None, || false)?;
+    Ok((tile, [x, y]))
+}
+fn source_near(place: [f64; 3], mut each: impl FnMut(&crate::bounded::World, &Arc<Source>, &Wall, [f64; 2])) -> Result<()> {
+    let (tile, [x, y]) = tile_near(place)?;
     let shell = tile.shell.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().context("no building shell")?;
     let source = shell.close.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
     for wall in &source.walls {
@@ -205,6 +209,51 @@ fn write_street() -> Result<()> {
         }
     }
     println!("{} fronts, {} left out, {} vertices", list.iter().flatten().count(), list.iter().filter(|p| p.is_err()).count(), words.len() / 12);
+    std::fs::write(path, words.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>())?;
+    Ok(())
+}
+/// Writes all that stands round a place, with the doors of its garages and sheds, for
+/// assets/street-props/preview.py --scene: `SOP_YARDS=out.bin SOP_FRONTS=lat,lon,metres`.
+#[test]
+#[ignore = "needs the map of Prague and writes a file"]
+fn write_yards() -> Result<()> {
+    let Ok(path) = std::env::var("SOP_YARDS") else { return Ok(()) };
+    let place = std::env::var("SOP_FRONTS").unwrap_or("50.013810,14.441310,38".into());
+    let place = place.split(',').map(|v| v.parse::<f64>()).collect::<std::result::Result<Vec<_>, _>>()?;
+    let (tile, [x, y]) = tile_near([place[0], place[1], place[2]])?;
+    let origin = [x, tile.world.mapped_fence_height(x, y), -y];
+    let mut words = Vec::<f32>::new();
+    let mut put = |vertices: &[Vertex], indices: &[u32]| {
+        for t in indices.chunks_exact(3) {
+            let p = t.iter().map(|&i| vertices[i as usize]).collect::<Vec<_>>();
+            if p.iter().any(|v| (f64::from(v.position[0]) - origin[0]).hypot(f64::from(v.position[2]) - origin[2]) > place[2]) {
+                continue;
+            }
+            for v in p {
+                words.extend((0..3).map(|k| (f64::from(v.position[k]) - origin[k]) as f32));
+                words.extend(v.normal);
+                words.extend(v.color);
+            }
+        }
+    };
+    for c in tile.chunks.iter().filter(|c| !c.visibility.above_only) {
+        put(&c.vertices, &c.indices);
+    }
+    for c in tile.facade_chunks.iter().filter(|c| !matches!(c.family, crate::facade_route::FacadeFamily::RoofFitting(_))) {
+        put(&c.geometry.vertices, &c.geometry.indices);
+    }
+    let shell = tile.shell.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().context("no building shell")?;
+    let props = crate::native_bins::street_props::doors_of(&tile.world, &shell.yards);
+    println!("{} vertices, {} doors for garages and sheds on the tile, {} of them for cars, {} pieces", words.len() / 9, shell.yards.len(), shell.yards.iter().filter(|f| f.drive_in()).count(), props.len());
+    words.insert(0, (words.len() / 9) as f32);
+    for p in &props {
+        let mut m = p.matrix;
+        for k in 0..3 {
+            m[12 + k] = (f64::from(m[12 + k]) - origin[k]) as f32;
+        }
+        words.extend([p.model as u8 as f32, f32::from(p.design)]);
+        words.extend(m);
+    }
     std::fs::write(path, words.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>())?;
     Ok(())
 }
