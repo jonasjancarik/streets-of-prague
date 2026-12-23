@@ -812,7 +812,7 @@ mod tests {
                 if ["Shelter","Shed","GreenhouseGlass","PoolWater","Garage","Yard","PowerDoor","Goal","Hoop","Tennis","Volley","Umpire","Court","Catch","Dugout","Grave","Tomb","WaterPoint","Play","Gym","Sandpit"].iter().any(|n|format!("{:?}",p.model).starts_with(n)){continue;}
                 assert_eq!(w.road_at(x,y),Some(false));
                 assert_eq!(w.placement_raw(x,y,0),0);
-                assert!((w.ground(x,y)-0.03-z).abs()<0.01);
+                assert!((w.ground(x,y)-0.03-z).abs()<0.01,"{:?} at {z:.2}, ground {:.2}",p.model,w.ground(x,y));
             }
             for p in bins.mapped().iter().filter(|p|p.kind==furniture::Kind::StreetProp){
                 assert!(bins.props().iter().any(|q|(q.matrix[12]-p.matrix[12]).hypot(q.matrix[14]-p.matrix[14])<if format!("{:?}",q.model).starts_with("CourtFence"){2.}else{0.01}),"a solid needs its model");

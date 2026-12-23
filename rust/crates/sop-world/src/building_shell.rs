@@ -580,7 +580,7 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
         let p = parents[t];
         let a = attrs[t * 3];
         let roof=!all_views&&faces[t*3].normal[1]>0.15;
-        if !all_views&&!roof&&(a[2] <= 0. || a[3].floor() >= 5. || a[3] < 0.) {
+        if !all_views&&!roof&&(a[2] <= 0. || (5. ..placement::BARE).contains(&a[3]) || a[3] < 0.) {
             continue;
         }
         if excluded.binary_search(&p).is_ok() {

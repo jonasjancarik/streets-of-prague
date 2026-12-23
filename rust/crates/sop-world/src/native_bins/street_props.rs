@@ -138,8 +138,10 @@ pub(super) fn sunk(world: &World, props: &[Prop]) -> Vec<[f32; 2]> {
         }
         let rise = |k: usize| at.iter().map(|a| (a[k] - middle[k]) * a[2]).sum::<f64>() / (6. * half[k] * half[k]);
         let [u, v] = [rise(0), rise(1)].map(|r| r.clamp(-0.45, 0.45));
-        // Never over the ground, or a gap would show under an edging.
-        let low = at.iter().map(|a| a[2] - u * a[0] - v * a[1]).fold(f64::INFINITY, f64::min);
+        // Never over the ground, or a gap would show under an edging. A bay of net stands on its
+        // posts alone, whatever the ground does between them.
+        let posts = matches!(p.model, Model::CourtFence | Model::CourtFenceSheet | Model::CatchNet | Model::CatchNetLamp);
+        let low = at.iter().enumerate().filter(|(i, _)| !posts || i % 3 != 1).map(|(_, a)| a).map(|a| a[2] - u * a[0] - v * a[1]).fold(f64::INFINITY, f64::min);
         [(((low.clamp(-1.6, 1.6) + 2.) * 250.).floor() + u + 0.5) as f32, v as f32]
     }).collect()
 }
@@ -807,7 +809,8 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
                     f.normal[0] * sin - f.normal[1] * cos > 0.9 && (dx * sin - dy * cos).abs() < 1. && (dx * cos + dy * sin).abs() < 6.
                 });
                 if shop {
-                    add(Model::PostBox, design(p.x, p.y), matrix(p.x + sin * 0.2, p.y - cos * 0.2, p.z, p.angle + std::f64::consts::PI));
+                    let (x, y) = (p.x + sin * 0.2, p.y - cos * 0.2);
+                    add(Model::PostBox, design(p.x, p.y), matrix(x, y, a.world.ground(x, y) - 0.03, p.angle + std::f64::consts::PI));
                     continue;
                 }
                 Model::WallPostBox

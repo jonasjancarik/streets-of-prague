@@ -202,6 +202,22 @@ fn parties(walls: &[Wall], input: &Inputs, work: &mut u64,footprints:bool) -> Re
 }
 /// The bare rectangle in the middle of a party wall, between the neighbour's roof and the
 /// wall's own eaves.
+/// Styles from here on have no windows but can be seen, so they get the plaster and dirt of a
+/// bare wall. Between 5 and this a wall is hidden by the house next door.
+pub(super) const BARE: f32 = 10.;
+/// Whether a wall between two houses stands clear of the one next door somewhere.
+fn shows(world: &World, input: &Inputs, w: &Wall, work: &mut u64) -> Result<bool> {
+    for f in [0.1, 0.3, 0.5, 0.7, 0.9] {
+        let (x, z) = (w.a[0] + (w.b[0] - w.a[0]) * f, w.a[1] + (w.b[1] - w.a[1]) * f);
+        let own = hits(input, [x - w.nx * 1.5, -(z - w.nz * 1.5)], work)?;
+        let out = [x + w.nx, -(z + w.nz)];
+        let next = hits(input, out, work)?.into_iter().filter(|j| !own.contains(j)).map(|j| input.shapes[j].h).fold(f64::NEG_INFINITY, f64::max);
+        if next == f64::NEG_INFINITY || w.top_y > ground(world, out[0], out[1])? + next + 0.4 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 fn gable(world: &World, input: &Inputs, v: &[Vertex], w: &Wall, work: &mut u64) -> Option<Gable> {
     let width = (w.length - 1.6).min(11.);
     if width < 4.5 || w.top < 9. {
@@ -423,9 +439,10 @@ fn coords(
     }
     let party = parties(&walls, input, &mut stats.work,footprints)?;
     for &i in &party {
+        let by = if footprints && shows(world, input, &walls[i], &mut stats.work)? { BARE } else { 5. };
         for &t in &walls[i].tris {
             for a in &mut attrs[t * 3..t * 3 + 3] {
-                a[3] += 5.;
+                a[3] += by;
             }
         }
     }
@@ -727,7 +744,7 @@ pub(super) fn place_with_cancel(
             for a in &mut attrs[t * 3..t * 3 + 3] {
                 let w = f64::from(a[3]);
                 a[3] = (style().codes[code].0 as f64
-                    + if w.floor() >= 5. { 5. } else { 0. }
+                    + (w / 5.).floor() * 5.
                     + w.fract()) as f32;
             }
         }
@@ -737,7 +754,7 @@ pub(super) fn place_with_cancel(
     let (plain, yards) = super::yards::prepare(world, input, &vertices, &attrs, &walls, &mut stats.work)?;
     for t in plain.iter().flat_map(|&i| &walls[i].tris) {
         for a in &mut attrs[t * 3..t * 3 + 3] {
-            a[3] += 5.;
+            a[3] = a[3] % 5. + BARE;
         }
     }
     let flats = pitched(&vertices, &attrs, &walls, &owners);
