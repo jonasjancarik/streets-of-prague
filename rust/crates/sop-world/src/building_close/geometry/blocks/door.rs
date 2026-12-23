@@ -91,10 +91,12 @@ fn hung(layer: usize, bay: f64, h: f64, style: usize) -> Option<([f64; 4], f64, 
     let deep = if r[4] > 0. && style <= 1 { 0.39 } else { 0.255 };
     Some((o, r[4] / 512. * h, -deep))
 }
-pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -> Vec<Face> {
+/// `drop`: how far its sill lies from where the layer has it.
+pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64, drop: f64) -> Vec<Face> {
     let Some(([l, b, r, t], rise, back)) = hung(layer, bay, h, style) else {
         return Vec::new();
     };
+    let b = b + drop;
     let mut out = Faces::default();
     let mut share = (pick(seed, 8., 81.) * 20.) as u32;
     let (coat, varnished, _) = COATS
@@ -126,7 +128,7 @@ pub fn door(layer: usize, j: usize, bay: f64, h: f64, style: usize, seed: f64) -
     }
     let (l, r) = (l + 0.014, r - 0.014);
     let tall = t - b;
-    let spring = t - rise - if rise > 0. { 0. } else { (tall * 0.215).min(0.72) };
+    let spring = t - rise - if rise > 0. { 0. } else { (tall * 0.215).min(0.72).max(tall - 2.75) };
     let (mid, half) = ((l + r) * 0.5, (r - l) * 0.5);
     let wide = r - l > 2.1;
     let make = Make::pick(style, wide, pick(seed, 7., 81.));

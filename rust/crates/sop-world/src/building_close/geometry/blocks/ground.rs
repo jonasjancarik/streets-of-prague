@@ -249,7 +249,10 @@ pub fn between(f: &Front, module: &impl Fn(usize, usize) -> usize, j: usize, [b,
     let x = j as f64 * f.bay;
     let mut spans = vec![[x, x + f.bay]];
     for o in holes(layer, f.bay, f.ground) {
-        let [side, below, above] = pads(is_door(o[1] / f.ground, o[3] / f.ground));
+        let door = is_door(o[1] / f.ground, o[3] / f.ground);
+        let [side, below, above] = pads(door);
+        // A street door reaches down to the pavement (slope.rs), below where its layer has it.
+        let below = if door { 12. } else { below };
         if o[1] - below >= t || o[3] + above <= b {
             continue;
         }
@@ -280,7 +283,7 @@ pub fn plinth(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Face
         // unbroken under the vents.
         for [a, c] in between(f, module, j, [-12., 0.], |door| if door { [0.10, 12., 0.] } else { [0.; 3] }) {
             let from = out.0.len();
-            let slope = slope::Slope { doors: BTreeMap::new(), cuts: Vec::new(), cellars: f.cellars.iter().map(|o| (0, *o)).collect() };
+            let slope = slope::Slope { doors: BTreeMap::new(), level: Default::default(), cuts: Vec::new(), cellars: f.cellars.iter().map(|o| (0, *o)).collect() };
             for r in slope.base([a, c], -12.) {
                 out.flat(r, depth, kind, 1.);
             }

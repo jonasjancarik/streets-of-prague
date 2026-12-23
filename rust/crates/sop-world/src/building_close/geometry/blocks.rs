@@ -825,7 +825,7 @@ fn draw_sets() {
                     }
                 } else {
                     let shade = relief::list(set, style, layer, 0, ground);
-                    let mut leaves = if style == 3 { Vec::new() } else { door(layer, j, bay, ground, style, seed) };
+                    let mut leaves = if style == 3 { Vec::new() } else { door(layer, j, bay, ground, style, seed, 0.) };
                     relief::tag(&mut leaves, shade);
                     add(leaves, x, 0.);
                     let old = cell::shape(layer, bay, ground, bay.min(t.f_street_width[layer]), false, style, false).unwrap();

@@ -256,7 +256,8 @@ impl Output {
                 let mut height = bend.down(p.y);
                 // Bare wall and stone weather by their height over the pavement.
                 if height < slope::FOOT && (layer < 0 || layer >= 200 || matches!(kind, 3 | 4)) {
-                    height = slope::weathered(height, height_along(&self.foot.0, p.x, self.foot.1) - bend.drop());
+                    let (y, drop) = if matches!(bend, slope::Bend::Door { .. }) { (p.y, 0.) } else { (height, bend.drop()) };
+                    height = slope::weathered(y, height_along(&self.foot.0, p.x, self.foot.1) - drop);
                 }
                 self.fields[3].extend([along as f32, height as f32, a[2], a[3]]);
                 self.fields[4].push(
@@ -567,7 +568,7 @@ pub(crate) fn prepare_limited(
     let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&fronts.doors,&module_at,&mut out.meter)?;
     out.fronts(w, &fronts.whole)?;
     let set = blocks::set_for(f[3]);
-    let slope = slope::Slope::new(w, width, bay, bays, ground, seed, &fronts, &auxiliaries.busy, &module_at);
+    let slope = slope::Slope::new(w, width, bay, bays, ground, seed, &fronts, slope::stoop(style, f[2], seed), &auxiliaries.busy, &module_at);
     let mut front = Vec::new();
     if (style <= 2 || set.is_some()) && cut < Cut::Drawn {
         let mut wall = blocks::Front::new(w, width, bay, bays, ground, storey, seed);
@@ -857,8 +858,19 @@ pub(crate) fn prepare_limited(
                     e.insert(shape);
                 }
                 let shade = set.filter(|_| !shop && row == 0).map_or(0, |set| blocks::relief::list(set, style, layer, row, h));
+                let level = row == 0 && slope.level.contains(&j);
+                let plate = slope::portal(layer, bay, h).filter(|_| row == 0 && cell::house_door(layer) && bend != slope::Bend::None);
                 for tri in &shapes[&shape_key].tris {
                     out.meter.tick(1)?;
+                    if level && tri.flight.is_some() {
+                        continue;
+                    }
+                    // The bells beside the door hang at the height of a hand from the pavement.
+                    let bend = match plate {
+                        Some([.., r, _]) if tri.kind == 15 && tri.p.iter().all(|p| p.x > r && p.y > 1.1 && p.y < 1.6) => slope::Bend::Floor(w.pavement(j as f64 * bay + r, width)),
+                        _ => bend,
+                    };
+                    out.bend = bend;
                     let mut p = tri.p.map(|p| p.shifted(j as f64 * bay, bottom));
                     if let Some(set) = set.filter(|_| !shop && row == 0) {
                         let Some(kept) = blocks::keep(set, tri.kind, tri.flight.is_some(), p, shade) else { continue };
@@ -904,14 +916,16 @@ pub(crate) fn prepare_limited(
                     out.emit(src, &p, if layer==113{41}else{layer as i32}, tri.ao, kind, paint, value, bay)?;
                     out.flight_tag = None;
                 }
+                out.bend = bend;
                 // Panel blocks keep the glazed metal doors of their older cells.
                 if row == 0 && set.is_some() && style != 3 {
-                    let mut leaves = blocks::door(layer, j, bay, h, style, seed);
+                    let mut leaves = blocks::door(layer, j, bay, h, style, seed, bend.drop());
+                    out.bend = slope::Bend::None;
                     blocks::relief::tag(&mut leaves, shade);
                     for face in leaves {
                         out.meter.tick(1)?;
                         let p = face.points.iter().map(|p| p.shifted(j as f64 * bay, bottom)).collect::<Vec<_>>();
-                        if kit::Face::spans(&p, [minx, bend.down(miny), maxx, bend.down(maxy)]) {
+                        if kit::Face::spans(&p, [minx, miny, maxx, maxy]) {
                             out.emit(src, &p, layer as i32, face.ao, face.kind, face.paint, face.finish, bay)?;
                         }
                     }

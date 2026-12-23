@@ -56,11 +56,21 @@ pub(super) fn weathered(y: f64, foot: f64) -> f64 {
 }
 /// The deepest and the highest a street door may stand from the floor of its house.
 const DOOR: [f64; 2] = [-1.9, 0.7];
+/// A door's stone sill over the pavement. The pictures the doors come from have them some
+/// 0.4 to 0.7 m up, with steps in front; in Prague the steps are inside the house.
+const SILL: f64 = 0.03;
+/// Whether a house has steps before its doors after all: some low houses and panel blocks.
+pub(super) fn stoop(style: usize, size: f64, seed: f64) -> bool {
+    // The wall's length, with 1024 for each storey and one more.
+    (style == 3 || (1024. ..4096.).contains(&size)) && pick(seed, 0., 91.) < 0.25
+}
 
 /// What the ground does to one wall.
 pub(super) struct Slope {
     /// Street doors by bay.
     pub doors: BTreeMap<usize, Bend>,
+    /// Those of them on the pavement itself, with no steps.
+    pub level: std::collections::BTreeSet<usize>,
     /// Openings of the cellar, in wall metres, with the bay they stand in.
     pub cellars: Vec<(usize, [f64; 4])>,
     /// Stretches where the wall below something begins at another height than nought.
@@ -77,8 +87,8 @@ pub(super) fn portal(layer: usize, bay: f64, ground: f64) -> Option<[f64; 4]> {
 }
 impl Slope {
     #[allow(clippy::too_many_arguments, reason = "the measured wall and what already stands on it")]
-    pub fn new(w: &Wall, width: f64, bay: f64, bays: usize, ground: f64, seed: f64, fronts: &shopfront::Fronts, busy: &[[f64; 2]], module: &impl Fn(usize, usize) -> usize) -> Self {
-        let mut out = Self { doors: BTreeMap::new(), cellars: Vec::new(), cuts: fronts.floors.clone() };
+    pub fn new(w: &Wall, width: f64, bay: f64, bays: usize, ground: f64, seed: f64, fronts: &shopfront::Fronts, stoop: bool, busy: &[[f64; 2]], module: &impl Fn(usize, usize) -> usize) -> Self {
+        let mut out = Self { doors: BTreeMap::new(), level: Default::default(), cellars: Vec::new(), cuts: fronts.floors.clone() };
         if w.foot.len() < 2 {
             return out;
         }
@@ -89,10 +99,18 @@ impl Slope {
                 continue;
             }
             if let Some([l, b, r, t]) = portal(layer, bay, ground) {
-                let drop = w.pavement(start + (l + r) * 0.5, width).clamp(DOOR[0], DOOR[1]);
                 let middle = start + (l + r) * 0.5;
+                let drop = if stoop {
+                    w.pavement(middle, width).clamp(DOOR[0], DOOR[1])
+                } else {
+                    let high = [start + l, middle, start + r].map(|x| w.pavement(x, width)).into_iter().fold(f64::NEG_INFINITY, f64::max);
+                    high.clamp(DOOR[0], DOOR[1]) + SILL - b
+                };
                 if drop.abs() > 0.03 && (drop > 0. || on_wall(w, middle, b + drop + 0.05)) {
                     out.doors.insert(j, Bend::Door { threshold: b, knee: (t - 0.75).max(b + drop.max(0.) + 0.6), drop });
+                    if !stoop {
+                        out.level.insert(j);
+                    }
                     out.cuts.push(([start, start + bay], drop));
                 }
                 continue;
@@ -205,9 +223,42 @@ fn a_door_keeps_its_head_and_its_steps() {
     }
 }
 #[test]
+fn doors_stand_on_the_pavement() {
+    let foot = |fall: f64| (0..=20).map(|i| (-fall * f64::from(i) / 20.) as f32).collect::<Vec<_>>();
+    let (bay, bays, ground, seed) = (3., 8, tables().f_ground[0], 5.);
+    let layer = tables().f_door[0];
+    let corner = |x: f32, y: f32| InputVertex { vertex: Vertex { position: [x, y, 0.], normal: [0., 0., 1.], color: [0.5; 3], uv: [0.; 2] }, facade: [x, y, 24., 0.], sky: 1. };
+    for fall in [0., 1.2] {
+        let wall = Wall {
+            id: 1, parents: vec![0, 1], links: Vec::new(), bounds: [[0., -3., 0.], [24., 9., 0.]], normal: [0., 0., 1.], shops: Vec::new(), plaques: Vec::new(), foot: foot(fall),
+            input: [[0., -3.], [24., 9.], [0., 9.], [0., -3.], [24., -3.], [24., 9.]].map(|p| corner(p[0], p[1])).to_vec(),
+        };
+        let [l, b, r, t] = portal(layer, bay, ground).unwrap();
+        for stoop in [false, true] {
+            let s = Slope::new(&wall, 24., bay, bays, ground, seed, &Default::default(), stoop, &[], &|_, _| layer);
+            assert_eq!(s.level.len(), if stoop { 0 } else { bays });
+            for j in 0..bays {
+                let bend = s.doors.get(&j).copied().unwrap_or_default();
+                let sill = bend.up(b);
+                let pave = [l, (l + r) * 0.5, r].map(|x| wall.pavement(j as f64 * bay + x, 24.));
+                if stoop {
+                    assert!((sill - b - pave[1]).abs() < 0.031);
+                } else {
+                    assert!(pave.iter().all(|p| (0.029..0.15).contains(&(sill - p))), "{sill} {pave:?}");
+                }
+                assert_eq!(bend.up(t), t);
+            }
+        }
+    }
+    let kept = |style, size| (0..997).filter(|&s| super::slope::stoop(style, size, f64::from(s))).count();
+    assert_eq!(kept(0, 5. * 1024. + 20.), 0);
+    assert!((100..400).contains(&kept(0, 3. * 1024. + 20.)));
+}
+#[test]
 fn the_wall_under_a_front_leaves_room_for_what_stands_in_it() {
     let slope = Slope {
         doors: BTreeMap::new(),
+        level: Default::default(),
         cellars: vec![(1, [3.5, -1.2, 4.5, -0.3])],
         cuts: vec![([0., 3.], -0.8), ([6., 9.], 0.2)],
     };

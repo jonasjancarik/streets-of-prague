@@ -920,7 +920,7 @@ pub(super) fn foot(
     }
     for j in ((lo / bay).floor().max(0.) as usize)..bays.min((hi / bay).ceil().max(0.) as usize) {
         let layer = module(j, 0);
-        if fronts.covers(j) || !fits(w, layer, j, 0., ground, bay) {
+        if fronts.covers(j) || slope.level.contains(&j) || !fits(w, layer, j, 0., ground, bay) {
             continue;
         }
         let mw = bay.min(tables().f_street_width[layer]);
