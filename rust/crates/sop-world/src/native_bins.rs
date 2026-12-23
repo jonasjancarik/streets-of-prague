@@ -340,6 +340,7 @@ pub struct Receipt {
     drinking_bowls: Vec<[f32;16]>,
     rubbish: Vec<rubbish::Piece>,
     props: Vec<street_props::Prop>,
+    bare: Vec<street_props::Bare>,
     shop_lights: Vec<street_props::ShopLight>,
     shelter_glass: Vec<street_props::Glass>,
     work: u64,
@@ -380,17 +381,9 @@ impl Receipt {
             side(m[0],m[2])<0.62&&side(m[8],m[10])<0.62
         })
     }
-    /// Whether this is the dug earth of a planted bed, where the lawn's grass doesn't stand.
-    pub fn bed_at(&self,x:f64,y:f64)->bool {
-        // The plants are the last of the props.
-        self.props.iter().rev().take_while(|p|p.model.planted()).any(|p|{
-            let Some([half,deep])=p.model.soil() else {return false};
-            let m=&p.matrix;let [dx,dz]=[x as f32-m[12],-y as f32-m[14]];
-            if dx.abs()+dz.abs()>3. {return false;}
-            let along=|a:f32,b:f32|(dx*a+dz*b).abs()/(a*a+b*b);
-            along(m[0],m[2])<half&&along(m[8],m[10])<deep
-        })
-    }
+    /// Whether this is a planted bed, sand, a playground's soft ground or a grave, where the
+    /// lawn's grass doesn't stand.
+    pub fn bed_at(&self,x:f64,y:f64)->bool { street_props::bare_at(&self.bare,x,y) }
     pub fn drinking_bowls(&self) -> &[[f32; 16]] { &self.drinking_bowls }
     pub fn rubbish(&self) -> &[rubbish::Piece] { &self.rubbish }
     pub fn props(&self) -> &[street_props::Prop] { &self.props }
@@ -413,6 +406,7 @@ impl Receipt {
         size_of::<Self>() + self.instances.capacity() * size_of::<Instance>() + self.mapped.capacity()*size_of::<MappedInstance>()+self.grates.capacity()*64
             + self.rubbish.capacity() * size_of::<rubbish::Piece>()
             + self.props.capacity() * size_of::<street_props::Prop>()
+            + self.bare.capacity() * size_of::<street_props::Bare>()
             + self.shop_lights.capacity() * size_of::<street_props::ShopLight>()
             + self.shelter_glass.capacity() * size_of::<street_props::Glass>()
             + self.drinking_bowls.capacity() * size_of::<[f32; 16]>()
@@ -594,7 +588,9 @@ pub(crate) fn prepare(
             }
         }
     }
-    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,plots:&raw.plots,lamps,gables,fronts,yards};
+    let mut trunks=world.standing.as_ref().map_or_else(Vec::new,|s|s.instances.matrices.iter().map(|m|[m[12],-m[14]]).collect::<Vec<_>>());
+    trunks.sort_unstable_by(|a,b|a[0].total_cmp(&b[0]));
+    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,trunks:&trunks,plots:&raw.plots,lamps,gables,fronts,yards};
     let shop_lights=street_props::shop_lights(&around)?;
     let (props,solids,shelter_glass)=street_props::prepare(&around,complete,&cancelled)?;
     if !solids.is_empty(){
@@ -645,7 +641,7 @@ pub(crate) fn prepare(
     let drinking_bowls = fountains::prepare(&world, &out.spots, &out.matrices[Kind::DrinkingFountain as usize], &cancelled)?;
     let mut bins=Receipt {
         world,catalogue,inferred,tile,source_digest,metadata_hash:sha256(json),instances,mapped,
-        grates,work:out.work,staging_bytes,rubbish:Vec::new(),props,shop_lights,shelter_glass,drinking_bowls,
+        grates,work:out.work,staging_bytes,rubbish:Vec::new(),bare:street_props::bare(&props),props,shop_lights,shelter_glass,drinking_bowls,
     };
     let seats=crate::native_benches::stamp(&bins,[x0,y0,x1,y1],benches,&out.spots)?;
     bins.rubbish=rubbish::prepare(&bins.world,&seats,&out.spots,&cancelled)?;

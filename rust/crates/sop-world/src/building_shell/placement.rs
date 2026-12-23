@@ -901,6 +901,9 @@ pub(super) fn place_with_cancel(
         }
     }
     }
+    if osm.is_none() {
+        super::yards::tar(input, &mut vertices, codes, &mut stats.work)?;
+    }
     // Survey roof windows/chimneys and party walls never acquire facade modules.
     for t in 0..n {
         if [10, 11].contains(&(codes[t] & 15)) {

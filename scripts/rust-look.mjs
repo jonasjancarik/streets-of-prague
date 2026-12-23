@@ -210,6 +210,7 @@ async function look(place, hour, slot, set, tour, again = false) {
     s = await step(Number(o.settle));
     await arrived();
     for (const stop of tour ?? [undefined]) {
+    try {
     let [name, facing, pitch] = [label, heading, o.pitch ?? place.pitch];
     if (stop) {
       const [la, lo, he = 0] = stop.at;
@@ -250,6 +251,13 @@ async function look(place, hour, slot, set, tour, again = false) {
         shown.push(`${stop ? `${name} ` : ''}${view} ${await fronts(`${name}-${view}`)}`);
       }
       await call({ op: 'capture', path: join(out, `${name}-${view}.png`) });
+    }
+    } catch (e) {
+      // One place of a tour that can't be photographed doesn't cost the others.
+      if (!stop || child.exitCode !== null || s?.failure || Date.now() > until) throw e;
+      console.error(`${stop.name}: left out, ${e.message}`);
+      process.exitCode = 1;
+      s = await step(6);
     }
     }
     const w = s.game.walker;

@@ -95,6 +95,8 @@ pub(super) fn append(out:&mut Out<'_>,vertices:&[Vertex],codes:&[u8],hidden:&[u3
         let id=format!("i{}_{}",rounded(mx*2.),rounded(my*2.));
         let contains=|x,y|{let gx=cell(x,x0);let gy=cell(y,y0);gx>=0&&gy>=0&&(gx as usize)<w&&(gy as usize)<h&&mask[gy as usize*w+gx as usize]==1};
         let ground=out.ground;let height=z_sum/area-ground(mx,my);ensure!(height.is_finite(),"IPR roof actual Source ground");
+        // Nobody puts air conditioning, hatches or railings on garages.
+        if height<3.6{continue;}
         let live=out.base+out.vertices.capacity()*44+out.attrs.capacity()*16;
         let available=out.limit.checked_sub(live).context("IPR flat parts same roof allowance")?;
         let mut pieces=Vec::new();

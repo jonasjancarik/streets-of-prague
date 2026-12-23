@@ -14,9 +14,6 @@ pub(super) const PLANTS: usize = 700;
 const BEHIND: [f64; 2] = [0.80, 1.55];
 
 impl Model {
-    pub(crate) fn planted(self) -> bool {
-        self as usize >= Model::BedRoses as usize
-    }
     /// Half the length and depth of the earth that a planted piece brings.
     pub(crate) fn soil(self) -> Option<[f32; 2]> {
         match self {
@@ -27,6 +24,51 @@ impl Model {
             _ => None,
         }
     }
+    /// Where the lawn's grass doesn't stand, as `cover` in play.rs has it: beds, sand, rubber
+    /// and what covers graves. The old Jewish cemetery is grown over.
+    fn bare(self) -> Option<[f32; 4]> {
+        use Model::*;
+        if let Some([half, deep]) = self.soil() {
+            return Some([-half, half, -deep, deep]);
+        }
+        Some(match self {
+            Sandpit => [-1.76, 1.76, -1.76, 1.76],
+            PlayTower | PlayHouse | PlaySwing | PlayNest | PlaySeesaw | PlayRoundabout | PlaySpinner | PlayPyramid | PlayLogs | GymBars => super::play::cover(self).map(|v| v as f32),
+            GravesModern | GravesModernSecond | GravesMixed | GravesMixedSecond | GravesOld | GravesOldSecond | GravesJewish | GravesJewishSecond => [-2.3, 2.3, -1., 1.],
+            GraveModern | GraveModernSecond | GravePillar | GraveObelisk | GraveCross | GraveTablet => [-0.5, 0.5, -1., 1.],
+            TombPortal | TombChapel => [-1.5, 1.5, -1.7, 1.7],
+            _ => return None,
+        })
+    }
+}
+/// A bare rectangle in the lawn, in the map's axes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bare {
+    at: [f32; 2],
+    row: [f32; 2],
+    way: [f32; 2],
+    rect: [f32; 4],
+}
+/// Further than any piece covers from its middle.
+const REACH: f32 = 9.;
+/// All of them on a tile, by x.
+pub(crate) fn bare(props: &[super::Prop]) -> Vec<Bare> {
+    let mut all: Vec<_> = props.iter().filter_map(|p| {
+        let m = &p.matrix;
+        let own = |a: f32, b: f32| { let s = a * a + b * b; [a / s, -b / s] };
+        Some(Bare { at: [m[12], -m[14]], row: own(m[0], m[2]), way: own(m[8], m[10]), rect: p.model.bare()? })
+    }).collect();
+    all.sort_by(|a, b| a.at[0].total_cmp(&b.at[0]));
+    all.shrink_to_fit();
+    all
+}
+pub(crate) fn bare_at(all: &[Bare], x: f64, y: f64) -> bool {
+    let (x, y) = (x as f32, y as f32);
+    all[all.partition_point(|b| b.at[0] < x - REACH)..].iter().take_while(|b| b.at[0] < x + REACH).any(|b| {
+        let (dx, dy) = (x - b.at[0], y - b.at[1]);
+        let (u, v) = (dx * b.row[0] + dy * b.row[1], dx * b.way[0] + dy * b.way[1]);
+        u > b.rect[0] && u < b.rect[1] && v > b.rect[2] && v < b.rect[3]
+    })
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Garden {

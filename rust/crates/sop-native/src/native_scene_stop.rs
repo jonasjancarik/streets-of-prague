@@ -409,6 +409,10 @@ impl App {
             _ => anyhow::bail!("stopped mission owner/projection mismatch"),
         }
         let Some(mut p) = self.scene_stop.prepared.take() else {
+            // Without city cars only the shade under the player's own remains, of the old scene.
+            if let Some(gpu) = &self.gpu {
+                gpu.renderer.clear_car_shade();
+            }
             return Ok(());
         };
         anyhow::ensure!(

@@ -19,6 +19,7 @@ mod play;
 mod shelter;
 mod sports;
 mod yards;
+pub(crate) use planting::{Bare, bare, bare_at};
 pub use models::{BYTES, MESHES, Mesh, Model, VERTICES};
 
 /// One drawn piece. `design` picks its prints. The matrix is affine and may be scaled.
@@ -118,6 +119,8 @@ pub(super) struct Around<'a> {
     pub world: &'a World,
     pub spots: &'a [Spot],
     pub trees: &'a [Vec<f64>],
+    /// Every tree and bush that stands here, also those the aerial pictures added, by x.
+    pub trunks: &'a [[f32; 2]],
     /// The family houses' plots.
     pub plots: &'a [crate::villa_fences::Plot],
     pub lamps: &'a [[f32; 2]],
@@ -142,6 +145,10 @@ impl Around<'_> {
             near(p.x, p.y, if p.kind.flat() { 0. } else { u.hypot(v) + 0.5 })
         }) && !self.lamps.iter().any(|p| near(p[0].into(), p[1].into(), 0.45))
             && !self.trees.iter().any(|p| p.len() >= 2 && near(p[0], p[1], 0.7))
+            && !self.trunks[self.trunks.partition_point(|p| f64::from(p[0]) < x - r - 0.5)..]
+                .iter()
+                .take_while(|p| f64::from(p[0]) < x + r + 0.5)
+                .any(|p| near(p[0].into(), p[1].into(), 0.5))
             && !self.world.shelters.as_ref().is_some_and(|s| {
                 s.lightboxes().any(|b| near(b[0].into(), b[1].into(), 5.))
             })
@@ -799,7 +806,7 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
 /// Only the doors of garages and sheds, for the pictures made without the game.
 #[cfg(test)]
 pub(crate) fn doors_of(world: &World, yards: &[crate::building_shell::yards::Front]) -> Vec<Prop> {
-    let around = Around { world, spots: &[], trees: &[], plots: &[], lamps: &[], gables: &[], fronts: &[], yards };
+    let around = Around { world, spots: &[], trees: &[], trunks: &[], plots: &[], lamps: &[], gables: &[], fronts: &[], yards };
     let mut out = Placer { around: &around, taken: Vec::new(), props: Vec::new(), solids: Vec::new(), glass: Vec::new() };
     out.yards();
     out.sports();

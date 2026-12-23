@@ -70,6 +70,45 @@ fn yard(s: &Shape) -> Option<(Yard, f64)> {
     };
     Some((kind, size))
 }
+/// Garages are roofed with tar paper, whatever colour the map gives their roofs: grey, here
+/// and there with a trace of the old paint, and no two neighbours quite alike.
+pub(super) fn tar(input: &Inputs, vertices: &mut [Vertex], codes: &[u8], work: &mut u64) -> Result<()> {
+    const CELL: f64 = 16.;
+    let mut cells = std::collections::HashMap::<(i64, i64), Vec<usize>>::new();
+    for (i, s) in input.shapes.iter().enumerate() {
+        if yard(s).is_some_and(|(kind, _)| kind != Yard::Store) {
+            let [x0, y0, x1, y1] = s.bounds.map(|v| (v / CELL).floor() as i64);
+            charge(work, ((x1 - x0 + 1) * (y1 - y0 + 1)) as u64)?;
+            for x in x0..=x1 {
+                for y in y0..=y1 {
+                    cells.entry((x, y)).or_default().push(i);
+                }
+            }
+        }
+    }
+    if cells.is_empty() {
+        return Ok(());
+    }
+    charge(work, codes.len() as u64)?;
+    for (t, _) in codes.iter().enumerate().filter(|(_, c)| matches!(**c & 15, 5..=7)) {
+        let p = &vertices[t * 3..t * 3 + 3];
+        let middle = |i: usize| p.iter().map(|v| f64::from(v.position[i])).sum::<f64>() / 3.;
+        let at = [middle(0), -middle(2)];
+        let Some(near) = cells.get(&((at[0] / CELL).floor() as i64, (at[1] / CELL).floor() as i64)) else { continue };
+        charge(work, near.iter().map(|&i| input.shapes[i].rings.iter().map(Vec::len).sum::<usize>() as u64).sum())?;
+        let Some(&i) = near.iter().find(|&&i| inside(at, &input.shapes[i].rings)) else { continue };
+        let b = input.shapes[i].bounds;
+        let own = ((b[0] * 1.37 + b[1] * 0.71).sin() * 43758.5453).rem_euclid(1.);
+        for v in &mut vertices[t * 3..t * 3 + 3] {
+            let grey = v.color[0] * 0.3 + v.color[1] * 0.59 + v.color[2] * 0.11;
+            let tar = (0.075 + 0.085 * own) as f32;
+            for (c, tone) in v.color.iter_mut().zip([1.02f32, 1., 0.95]) {
+                *c = tar * tone * 0.8 + *c * (0.13 / grey.max(0.13)) * 0.2;
+            }
+        }
+    }
+    Ok(())
+}
 /// Part of one wall in front of one building.
 struct Run {
     shape: usize,

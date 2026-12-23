@@ -39,7 +39,7 @@ fn places() -> &'static [Place] {
     ALL.get_or_init(|| serde_json::from_slice(include_bytes!("../../../../../assets/playgrounds-v1.json")).expect("the playgrounds are part of the program"))
 }
 /// What a piece covers with its soft ground: from and to along its width, then its depth.
-fn cover(model: Model) -> [f64; 4] {
+pub(super) fn cover(model: Model) -> [f64; 4] {
     use Model::*;
     match model {
         PlayTower => [-3.0, 4.1, -2.3, 4.9],
