@@ -21,6 +21,8 @@ pub const KIND: &str = "villa_fence";
 const BAY: f64 = 2.6;
 const GATE: f64 = 3.2;
 const WICKET: f64 = 1.35;
+/// Room that a car needs between the gate and the house (pipeline/plots.py, DRIVE_ROOM).
+const DRIVE_ROOM: f64 = 6.2;
 /// Of one tile; a terraced quarter has about 1,100 bays.
 pub const MAX_PIECES: usize = 2048;
 
@@ -50,6 +52,10 @@ struct Built {
     colours: [[f32; 3]; 2],
 }
 impl Style {
+    /// The panel's top.
+    pub fn top(self) -> f64 {
+        self.built().top
+    }
     fn built(self) -> Built {
         const CEMENT: [f32; 3] = [0.36, 0.34, 0.29];
         let (wall, post, top, colours) = match self {
@@ -84,6 +90,8 @@ pub struct Piece {
     pub iron: bool,
     pub a: Point,
     pub b: Point,
+    /// Which of the tile's plots it belongs to.
+    pub plot: u32,
 }
 impl Piece {
     /// The level that a bay stands on: the ground at its higher end.
@@ -103,7 +111,8 @@ pub struct Plot {
     pub strip: Option<serde_json::Value>,
 }
 impl Plot {
-    fn drive(&self) -> bool {
+    /// Whether anything paved leads in from the gate: a drive, or a path where the house is near.
+    fn paved(&self) -> bool {
         self.strip.as_ref().is_some_and(|v| !matches!(v, serde_json::Value::Null | serde_json::Value::Bool(false)))
     }
 }
@@ -249,6 +258,8 @@ struct Survey<'a> {
     ways: Vec<[Point; 2]>,
     houses: Vec<&'a Polygon>,
     carriageways: Vec<&'a Polygon>,
+    /// Garden walls that the survey has already.
+    walls: Vec<[Point; 2]>,
     /// The tile's: it knows no ground beyond.
     within: [f64; 4],
     plots: &'a [Plot],
@@ -265,9 +276,19 @@ impl<'a> Survey<'a> {
             ways: t.drive.iter().filter(|s| !street(s)).chain(&t.walk).flat_map(pairs).collect(),
             houses: t.buildings.iter().map(|b| &b.rings).chain(&t.solid).collect(),
             carriageways: ["road", "sett", "dirt"].iter().filter_map(|k| t.roads.get(*k)).chain(t.areas.get("parking")).flatten().collect(),
+            walls: t.walls.iter().flat_map(|w| w.pts.windows(2)).map(|w| [w[0], w[1]]).collect(),
             within: t.r#box,
             plots,
         }
+    }
+    /// Whether a car has room between plot `n`'s gate and the first house behind it.
+    fn drive(&self, n: usize) -> bool {
+        let plot = &self.plots[n];
+        let Some([x, y, heading]) = plot.gate.filter(|_| plot.paved()) else { return false };
+        let reach = [[x, y], [x + heading.cos() * DRIVE_ROOM, y + heading.sin() * DRIVE_ROOM]];
+        let near = Box2::round(&reach, 1.);
+        let houses: Vec<_> = self.houses.iter().copied().filter(|h| h.first().is_some_and(|r| near.meets(r))).collect();
+        !(1..=24).any(|k| indoors(&houses, lerp(reach[0], reach[1], f64::from(k) / 24. * 0.98), 0.))
     }
     /// Runs of plot `n`'s edge that face a street with nothing in between.
     fn runs(&self, n: usize) -> Vec<Run> {
@@ -280,6 +301,7 @@ impl<'a> Survey<'a> {
         let ways: Vec<_> = self.ways.iter().filter(|w| around.meets(&w[..])).collect();
         let houses: Vec<_> = self.houses.iter().copied().filter(|h| h.first().is_some_and(|r| around.meets(r))).collect();
         let roads: Vec<_> = self.carriageways.iter().copied().filter(|h| h.first().is_some_and(|r| around.meets(r))).collect();
+        let walls: Vec<_> = self.walls.iter().filter(|w| around.meets(&w[..])).collect();
         let [x0, y0, x1, y1] = self.within;
         let others: Vec<_> = self.plots.iter().enumerate().filter(|(i, p)| *i != n && around.meets(&p.ring)).map(|(_, p)| vec![p.ring.clone()]).collect();
         // Walk round with the garden on the left, so that the street is on the right.
@@ -320,6 +342,10 @@ impl<'a> Survey<'a> {
                 && !ways.iter().any(|w| {
                     let (_, d, dir) = nearest(m, w[0], w[1]);
                     d < 1.2 && (way[0] * dir[0] + way[1] * dir[1]).abs() < 0.7
+                })
+                && !walls.iter().any(|w| {
+                    let (_, d, dir) = nearest(m, w[0], w[1]);
+                    d < 0.8 && (way[0] * dir[0] + way[1] * dir[1]).abs() > 0.8
                 })
         };
         let mut runs: Vec<Run> = Vec::new();
@@ -364,13 +390,14 @@ impl<'a> Survey<'a> {
 struct Plan {
     pieces: Vec<Piece>,
     rows: Vec<Barrier>,
-    /// Openings beyond the map's own, for the hedges behind.
-    wickets: Vec<[Point; 2]>,
+    /// Openings where the map has none, for the hedges behind.
+    openings: Vec<[Point; 2]>,
     fronts: Vec<[Point; 2]>,
 }
 impl Plan {
     fn plot(&mut self, survey: &Survey, n: usize, quarter: Quarter) {
         let plot = &survey.plots[n];
+        let drive = survey.drive(n);
         let runs = survey.runs(n);
         let own = plot.gate.map_or(plot.ring[0], |g| [g[0], g[1]]);
         // Builders fenced a whole street at once, and some owners have done it over since.
@@ -409,7 +436,7 @@ impl Plan {
                 && k == i
             {
                 let mut cut = |a: f64, b: f64, part: Part| {
-                    self.pieces.push(Piece { part, style, design, iron, a: run.at(a), b: run.at(b) });
+                    self.pieces.push(Piece { part, style, design, iron, a: run.at(a), b: run.at(b), plot: n as u32 });
                     let (before, after) = (spans[0], *spans.last().unwrap());
                     if part == Part::Gate {
                         spans = vec![(before.0, a), (b, after.1)];
@@ -417,9 +444,8 @@ impl Plan {
                         let s = &mut spans[0];
                         let rest = (b, s.1);
                         s.1 = a;
-                        if rest.1 - rest.0 > 0.01 {
-                            spans.insert(1, rest);
-                        }
+                        // Even with nothing left of the run a post stands there.
+                        spans.insert(1, rest);
                     } else {
                         let s = spans.last_mut().unwrap();
                         let rest = (b, s.1);
@@ -427,19 +453,25 @@ impl Plan {
                         spans.push(rest);
                     }
                 };
-                if plot.drive() && hi - lo >= GATE {
+                if drive && hi - lo >= GATE {
                     let a = (s - GATE / 2.).clamp(lo, hi - GATE);
                     cut(a, a + GATE, Part::Gate);
+                    if (a + GATE / 2. - s).abs() > 0.3 {
+                        self.openings.push([run.at(a), run.at(a + GATE)]);
+                    }
                     // Most have a gate for people beside the one for the car.
                     let (left, right) = (a - lo, hi - a - GATE);
                     if left.max(right) > WICKET + BAY && unit(own, 0xf7) < 0.7 {
                         let w = if right >= left { a + GATE } else { a - WICKET };
                         cut(w, w + WICKET, Part::Wicket);
-                        self.wickets.push([run.at(w), run.at(w + WICKET)]);
+                        self.openings.push([run.at(w), run.at(w + WICKET)]);
                     }
                 } else if hi - lo >= WICKET {
                     let a = (s - WICKET / 2.).clamp(lo, hi - WICKET);
                     cut(a, a + WICKET, Part::Wicket);
+                    if (a + WICKET / 2. - s).abs() > 0.3 {
+                        self.openings.push([run.at(a), run.at(a + WICKET)]);
+                    }
                 }
             }
             for (from, to) in spans {
@@ -447,7 +479,7 @@ impl Plan {
                 if l < -0.01 {
                     continue;
                 }
-                let end = |s: f64| Piece { part: Part::End, style, design, iron, a: run.at(s), b: run.at((s + 0.5).min(full + 0.5)) };
+                let end = |s: f64| Piece { part: Part::End, style, design, iron, a: run.at(s), b: run.at((s + 0.5).min(full + 0.5)), plot: n as u32 };
                 if l < 0.6 {
                     // No room for a panel: only the gate's post, or the two.
                     self.pieces.push(Piece { b: run.at(from + 0.3), ..end(from) });
@@ -460,7 +492,7 @@ impl Plan {
                 let mut pts = vec![run.at(from)];
                 for k in 0..bays {
                     let q = run.at(from + l * (k + 1) as f64 / bays as f64);
-                    self.pieces.push(Piece { part: Part::Bay, style, design, iron, a: pts[k], b: q });
+                    self.pieces.push(Piece { part: Part::Bay, style, design, iron, a: pts[k], b: q, plot: n as u32 });
                     pts.push(q);
                 }
                 // The first post keeps its breadth where a short bay is squeezed.
@@ -497,6 +529,7 @@ impl Plan {
                 continue;
             }
             let mut part: Vec<Point> = Vec::new();
+            let mut turned: Option<Point> = None; // the last front's direction
             let mut flush = |part: &mut Vec<Point>| {
                 let pts = std::mem::take(part);
                 if pts.len() > 1 {
@@ -504,6 +537,7 @@ impl Plan {
                 }
             };
             for (w, front) in row.pts.windows(2).zip(&all) {
+                let before = turned.take();
                 let Some((_, _, dir)) = front else {
                     if part.is_empty() {
                         part.push(w[0]);
@@ -517,12 +551,21 @@ impl Plan {
                 }
                 // The garden is on the left of the front's direction.
                 let inward = [-dir[1] * 0.62, dir[0] * 0.62];
-                let line = w.iter().map(|p| [p[0] + inward[0], p[1] + inward[1]]).collect::<Vec<Point>>();
+                let mut line = w.iter().map(|p| [p[0] + inward[0], p[1] + inward[1]]).collect::<Vec<Point>>();
+                turned = Some(*dir);
+                if let Some(d) = before.filter(|_| !part.is_empty()) {
+                    // Round a corner both rows end where their new lines cross.
+                    let turn = d[0] * dir[0] + d[1] * dir[1];
+                    if turn > -0.5 {
+                        let k = 1. / (1. + turn);
+                        line[0] = [w[0][0] + (inward[0] - d[1] * 0.62) * k, w[0][1] + (inward[1] + d[0] * 0.62) * k];
+                    }
+                }
                 let l = len(sub(line[1], line[0]));
-                let mut cuts: Vec<(f64, f64)> = self.wickets.iter().filter_map(|c| {
-                    let m = lerp(c[0], c[1], 0.5);
+                let mut cuts: Vec<(f64, f64)> = self.openings.iter().filter_map(|c| {
+                    let (m, half) = (lerp(c[0], c[1], 0.5), len(sub(c[1], c[0])) / 2. + 0.17);
                     let (at, off, _) = nearest(m, line[0], line[1]);
-                    (off < 1.2).then(|| len(sub(at, line[0]))).map(|s| (s - 0.85, s + 0.85))
+                    (off < 1.2).then(|| len(sub(at, line[0]))).map(|s| (s - half, s + half))
                 }).collect();
                 cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let mut from = 0.;
@@ -533,8 +576,8 @@ impl Plan {
                 }
                 for (a, b) in cuts {
                     if a > from + 0.3 {
-                        part.push(lerp(line[0], line[1], a / l));
-                    } else {
+                        part.push(lerp(line[0], line[1], (a / l).min(1.)));
+                    } else if part.len() == 1 {
                         part.pop();
                     }
                     flush(&mut part);
@@ -566,7 +609,7 @@ pub(crate) fn plan(index: &MapIndex, t: &mut TileMetadata, cancel: &dyn Fn() -> 
             quarters.push((c, r, q));
         }
     }
-    let mut plan = Plan { pieces: Vec::new(), rows: Vec::new(), wickets: Vec::new(), fronts: Vec::new() };
+    let mut plan = Plan { pieces: Vec::new(), rows: Vec::new(), openings: Vec::new(), fronts: Vec::new() };
     let survey = Survey::new(t, &plots);
     for (n, plot) in plots.iter().enumerate() {
         ensure!(!cancel(), "villa fences cancelled");
@@ -682,7 +725,7 @@ mod tests {
             {"ring": [[10., 16.], [10., 40.], [40., 40.], [40., 16.]], "gate": [25., 16., 1.57], "strip": 1},
             {"ring": [[40., 16.], [40., 40.], [60., 40.], [60., 16.]], "gate": [50., 16., 1.57]}])).unwrap();
         let mut t = tile();
-        let mut plan = Plan { pieces: vec![], rows: vec![], wickets: vec![], fronts: vec![] };
+        let mut plan = Plan { pieces: vec![], rows: vec![], openings: vec![], fronts: vec![] };
         let survey = Survey::new(&t, &plots);
         for n in 0..2 {
             plan.plot(&survey, n, style);
@@ -719,7 +762,7 @@ mod tests {
             assert_eq!(fences.len(), 1);
             assert_eq!(fences[0].pts, [[10., 16.], [10., 40.]]);
             // A wicket opens the hedge too.
-            for w in &plan.wickets {
+            for w in &plan.openings {
                 let m = lerp(w[0], w[1], 0.5);
                 assert!(hedges.iter().flat_map(|r| r.pts.windows(2)).all(|s| nearest(m, s[0], s[1]).1 > 0.8 ));
             }
