@@ -156,6 +156,11 @@ uniform sampler2D prints;uniform sampler2D scans;uniform vec3 look[25];
 varying vec3 vTone;varying vec2 vKind;varying vec2 vPlace;varying vec3 vP;varying vec3 vM;
 vec3 side(float tile,vec2 q){vec2 at=(vec2(mod(tile,4.),floor(tile/4.))*512.+32.+fract(q)*448.)/2048.;return textureGrad(scans,at,dFdx(q)*.21875,dFdy(q)*.21875).rgb*2.;}
 vec3 scan(vec3 l){vec3 w=pow(abs(normalize(vM)),vec3(4.));w/=w.x+w.y+w.z;vec3 p=vP/l.y;return w.x*side(l.x,p.zy)+w.y*side(l.x,p.xz)+w.z*side(l.x,p.xy);}
+// Cord and wire nets, as in props.wgsl but simpler.
+bool net(float k){vec3 a=abs(vM);vec2 q=a.y>max(a.x,a.z)?vP.xz:a.x>a.z?vP.zy:vP.xy;int n=int(clamp(k*5.,0.,3.));
+ vec2 z=n==0?vec2(.105,.005):n==1?vec2(.12,.0036):n==2?vec2(.045,.003):vec2(.05,.0027);if(n==0||n==3)q=vec2(q.x+q.y,q.x-q.y)*.7071;
+ vec2 g=(.5-abs(fract(q/z.x)-.5))*z.x;float w=max(z.y,length(fwidth(vP))*.7);float t=fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));
+ return w>z.x*.4?t<z.y/z.x*2.:min(g.x,g.y)<w*.5&&t<mix(1.,z.y/w*1.25,smoothstep(.1,.26,w/z.x));}
 float rnd(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 vec2 centre(vec2 i){return vec2(.5*mod(i.y,2.)-.13+.76*rnd(i+3.),.2+.6*rnd(i+17.));}
 float noise2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(rnd(i),rnd(i+vec2(1,0)),f.x),mix(rnd(i+vec2(0,1)),rnd(i+1.),f.x),f.y);}
@@ -176,7 +181,8 @@ vec3 built(int m,vec3 c,float k,vec3 l,inout float ro){vec3 a=abs(vM),s=scan(l);
  vec3 v=c*(.72+.62*own)*mix(vec3(.9,.95,1.02),vec3(1.12,.98,.78),rnd(id+71.))*s*(.86+.28*noise2(q*vec2(5.,46.)))*(.8+.2*smoothstep(bed,bed+.016,e));return mix(v,vec3(.40,.375,.32)*s,j);}`)
       .replace('#include <color_fragment>',`
 int kind=int(vKind.x+.5);int m=int(vKind.y+.5);vec3 c=vTone;float ro=.6,me=0.;vec3 lit=vec3(0.);
-if(kind==0){vec3 l=look[clamp(m,0,24)];ro=clamp(vPlace.y,.12,1.);if(m>21)c=built(m,c,vPlace.y,l,ro);else if(l.x>-.5)c*=mix(vec3(1.),scan(l),l.z);if(m==2||m==20)me=.75;if(m==3||m==21){ro=.06;}if(m==6)lit=c*.6;}
+if(kind==0&&m==26){if(!net(vPlace.y))discard;ro=.85;}
+else if(kind==0){vec3 l=look[clamp(m,0,24)];ro=clamp(vPlace.y,.12,1.);if(m>21)c=built(m,c,vPlace.y,l,ro);else if(l.x>-.5)c*=mix(vec3(1.),scan(l),l.z);if(m==12){vec2 q=vec2(vP.x+vP.z*1.3,vP.y);float g=clamp(vPlace.y*2.-1.,0.,1.),f=.55*fbm(q*4.1)+.45*fbm(q*19.+7.)+.10*g*(1.-smoothstep(0.,.8,vP.y));float o=smoothstep(.02,.05,f-mix(.86,.52,g));c=mix(c,mix(vec3(.20,.075,.028),vec3(.075,.030,.016),noise2(q*60.)),o);ro=mix(.6,.95,o);}if(m==2||m==20)me=.75;if(m==3||m==21){ro=.06;}if(m==6)lit=c*.6;}
 else if(kind==6){diffuseColor.a=.16;c=vec3(.32,.42,.40);ro=.05;}
 else{vec4 d=texture2D(prints,vPlace);d.rgb=pow(d.rgb,vec3(2.2));ro=.55;
  if(kind==8){if(d.a<.42)discard;c*=d.rgb*1.25;lit=c*.16;ro=.8;}
@@ -188,6 +194,10 @@ else{vec4 d=texture2D(prints,vPlace);d.rgb=pow(d.rgb,vec3(2.2));ro=.55;
 diffuseColor.rgb=c;`).replace('#include <normal_fragment_begin>',leaf?THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing','true'):'#include <normal_fragment_begin>').replace('#include <roughnessmap_fragment>','float roughnessFactor=ro;').replace('#include <metalnessmap_fragment>','float metalnessFactor=me;').replace('#include <emissivemap_fragment>','totalEmissiveRadiance+=lit;')};
     m.customProgramCacheKey=()=>'piece'+glass+leaf;return m};
   V.m=[mat(false),mat(true),mat(false,true)];
+  // Nets throw no shadow worth keeping, as in the game.
+  V.shade=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});V.shade.onBeforeCompile=p=>{
+    p.vertexShader='attribute vec2 kind;varying float vCord;\n'+p.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCord=kind.x<.5&&kind.y>25.5?1.:0.;');
+    p.fragmentShader='varying float vCord;\n'+p.fragmentShader.replace('void main() {','void main() {\nif(vCord>.5)discard;')};
   const loop=()=>{requestAnimationFrame(loop);if(!V.at||document.hidden)return;V.o.update();const b=V.at.getBoundingClientRect();if(b.bottom<0||b.top>innerHeight)return;
     const w=V.at.clientWidth,h=V.at.clientHeight;if(w!==V.w||h!==V.h){V.w=w;V.h=h;r.setSize(w,h,false);V.c.aspect=w/h;V.c.updateProjectionMatrix();V.dirty=1}
     if(V.dirty){V.dirty=0;r.render(s,V.c)}};loop();
@@ -196,7 +206,7 @@ function build(level){
   const g=new THREE.Group(),shapes=level.meshes.map(m=>{const b=new THREE.BufferGeometry(),q=new Int16Array(wide(m.p)),p=new Float32Array(q.length);for(let i=0;i<q.length;i++)p[i]=q[i]/32767*m.r;
     b.setAttribute('position',new THREE.BufferAttribute(p,3));b.setAttribute('normal',new THREE.BufferAttribute(new Int8Array(wide(m.n)),3,true));b.setAttribute('tone',new THREE.BufferAttribute(new Uint8Array(wide(m.c)),3,true));
     b.setAttribute('place',new THREE.BufferAttribute(new Uint16Array(wide(m.t)),2,true));b.setAttribute('kind',new THREE.BufferAttribute(new Uint8Array(wide(m.k)),2));b.setIndex(new THREE.BufferAttribute(new Uint32Array(wide(m.i)),1));return[b,m.glass||0]});
-  for(const[k,x,y,z,turn]of level.at){const[b,glass]=shapes[k],o=new THREE.Mesh(b,V.m[glass]);o.position.set(x,y,z);o.rotation.y=turn*Math.PI/180;o.castShadow=glass!==1;o.receiveShadow=!glass;g.add(o)}
+  for(const[k,x,y,z,turn]of level.at){const[b,glass]=shapes[k],o=new THREE.Mesh(b,V.m[glass]);o.position.set(x,y,z);o.rotation.y=turn*Math.PI/180;o.castShadow=glass!==1;if(!glass)o.customDepthMaterial=V.shade;o.receiveShadow=!glass;g.add(o)}
   return g;
 }
 async function show(p,c,k){

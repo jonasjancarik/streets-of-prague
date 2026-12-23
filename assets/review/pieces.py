@@ -26,6 +26,9 @@ SHADER = "Drawn with the game's own shader, outside the game."
 MEASURED = "In eleven neighbourhoods: windows touching or under the ground, 795 before and 7 now; shops cut by the pavement, 832 before and 8 now"
 TESTING = "Not photographed in the game yet."
 
+GARAGE, SPORT = ("garage", "Garages and sheds"), ("sport", "Pitches and courts")
+CORDS = "None of its own: the cords and wire are drawn by the shader, open close to and a thin veil from afar"
+LINES = "The lines the map already paints on pitches say which game it is and which way it runs. About 2,000 courts and pitches, estimated from a sample of the map"
 P = lambda *a, **k: dict(zip(("id", "kind", "name", "text", "facts"), a), **k)
 PIECES = [
     P("shops", HOUSE, "Shop fronts from one to five windows wide",
@@ -139,6 +142,41 @@ PIECES = [
     P("growing", GARDEN, "Vegetable beds and firewood",
       ["Two raised beds with lettuces, onions and beans on hazel poles, and split logs stacked under a corrugated sheet held down by bricks, with the chopping block and axe."],
       [("Replaces", "New"), ("Where", "About one garden in four; made up"), ("Textures", SHEET), ("Source", OWN)], eye=[.4, .6, 1.7]),
+    P("garages", GARAGE, "Old garage doors",
+      ["Boarded leaves with peeling paint, sheet steel leaves rusting from the foot, and ribbed zinc doors that tip up. Each has its hinges, padlock, handle, vents and a cracked sill with weeds in it.",
+       "Garages of one row share a paint more often than not, the way they were built, and the odd owner has replaced theirs. A sheet gutter runs along flat roofs with a pipe at every second bay.",
+       "The game used to draw garages as small houses, with a front door, steps, a bell and windows. Now the walls are plain, and the doors are on the side a car can reach."],
+      [("Replaces", "House fronts on garages"), ("Where", "About 30,000 mapped garages, many in long rows by the estates"), ("Textures", PLAIN), ("Based on", "Photographs of garages in Podolí, Spořilov and Pankrác on Wikimedia Commons, for looking only"), ("Source", OWN)], eye=[.35, .2, 1.2]),
+    P("garage-tags", GARAGE, "Sprayed garage doors",
+      ["Three zinc doors with throw-ups and tags, from the lettering already made for cabinets. In a row, never the same picture twice running."],
+      [("Replaces", "House fronts on garages"), ("Where", "Under half of the zinc doors in garage rows"), ("Textures", SHEET), ("Source", OWN)], eye=[.3, .2, 1.3]),
+    P("garage-new", GARAGE, "Newer garage doors",
+      ["Sectional doors in white, anthracite, brown, silver or timber print, and painted ribbed doors, for garages beside family houses."],
+      [("Replaces", "House fronts on garages"), ("Where", "Garages that stand alone, and a few in rows"), ("Textures", PLAIN), ("Source", OWN)], eye=[.3, .2, 1.3]),
+    P("yard-doors", GARAGE, "Shed and transformer doors",
+      ["A narrow plank door with a small barred window for sheds and huts, and the double steel door of a transformer house with louvres and warning plates."],
+      [("Replaces", "House fronts on sheds and transformer houses"), ("Where", "Small sheds and huts, and about 2,100 transformer and pumping houses"), ("Textures", PLAIN), ("Source", OWN)], eye=[.3, .2, 1.3]),
+    P("goal", SPORT, "Football goal",
+      ["White tube, the net on bent arms with a sag in it, held down by a bar and pegs. Somebody left a bottle behind it."],
+      [("Replaces", "Nothing: pitches had only their lines"), ("Where", LINES), ("Textures", CORDS), ("Based on", "Photographs of the TJ Točná pitch in Prague on Wikimedia Commons, for looking only"), ("Source", OWN)], eye=[.6, .15, 1.3]),
+    P("catch", SPORT, "Net behind the goal",
+      ["Five metres of net hung from a wire between steel posts, with floodlights on the outer post."],
+      [("Replaces", "New"), ("Where", "Behind the goals of marked football pitches, where the ground is free and level"), ("Textures", CORDS), ("Based on", "The same photographs of TJ Točná"), ("Source", OWN), ("Unfinished", "The floodlights do not shine at night")], eye=[.5, .12, 1.2]),
+    P("goals", SPORT, "Small goals",
+      ["The red and white goal three metres wide, with a whole net, with one torn off its hooks, and with only shreds left."],
+      [("Replaces", "New"), ("Where", "Handball courts and small pitches. Whole or torn is made up"), ("Textures", CORDS), ("Source", OWN)], eye=[.4, .2, 1.4]),
+    P("hoops", SPORT, "Basketball hoops",
+      ["A goal with a hoop over it, as estates have; a full board on a bent steel pole; and a small one with a chain net on a rusty green pole."],
+      [("Replaces", "New"), ("Where", "Basketball courts, and asphalt or plastic pitches without markings of their own"), ("Textures", CORDS), ("Based on", "Dimensions from a maker's data sheets"), ("Source", OWN)], eye=[.5, .15, 1.4]),
+    P("tennis", SPORT, "Tennis court",
+      ["A net with its white band, strap and winch, the umpire's high chair, and a wire fence three metres high. Clubs hang green sheets on it, bleached at the top and splashed with clay at the foot."],
+      [("Replaces", "New"), ("Where", "Every court with tennis lines. Fences also stand round many small courts; they are left out where the map has its own fence"), ("Textures", CORDS), ("Source", OWN)], eye=[-.4, .2, 1.3]),
+    P("volley", SPORT, "Volleyball net",
+      ["Steel posts, a net with taped edges and the red and white rods."],
+      [("Replaces", "New"), ("Where", "Volleyball courts and sand courts of that size"), ("Textures", CORDS), ("Source", OWN)], eye=[.4, .15, 1.3]),
+    P("dugout", SPORT, "Players' bench",
+      ["A bent roof of clouded plastic on a blue frame, with shell seats, one of them replaced, bottles and a kit bag."],
+      [("Replaces", "New"), ("Where", "Two beside each full football pitch, where there is room"), ("Textures", PLAIN), ("Source", OWN)], eye=[.5, .2, 1.4]),
     P("print", STREET, "Small print, tags and cloth",
       ["One sheet of pictures behind all of the above: timetables, a made-up tram map, warning plates, throw-ups and tags, torn notices, old stickers, leaves, departure boards, a rug and the washing."],
       [("Where", "On the shelters, cabinets, machines, post boxes and washing"), ("Cost", "5.6 MB of video memory, half of one sheet"), ("Source", "Drawn with an image generator for this game; type set by script. All names, numbers and texts are invented.")]),

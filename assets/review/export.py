@@ -78,6 +78,20 @@ PAINTS = np.array([(.70, .69, .63), (.030, .105, .058), (.115, .050, .024), (.03
 # And of steel, wherever its wear is below zero.
 FIRMS = np.array([(.60, .17, .015), (.62, .36, .02), (.035, .13, .30), (.05, .19, .09), (.30, .31, .30)])
 
+# And of garage doors: old oil paint, and the finish of new ones.
+DOORS = np.array([(.27, .25, .20), (.085, .040, .024), (.050, .105, .065), (.20, .22, .22), (.17, .042, .026), (.085, .13, .17), (.42, .37, .25)])
+FRESH = np.array([(.66, .66, .63), (.040, .044, .049), (.075, .040, .024), (.36, .37, .37), (.20, .105, .045)])
+
+
+def wall(w, h, d):
+    """A stretch of plain wall for doors to hang on."""
+    corners = [((-w, 0, 0), (w, 0, 0), (w, h, 0), (-w, h, 0)), ((-w, h, 0), (w, h, 0), (w, h, -d), (-w, h, -d)), ((w, 0, 0), (w, 0, -d), (w, h, -d), (w, h, 0)), ((-w, 0, -d), (-w, 0, 0), (-w, h, 0), (-w, h, -d)), ((w, 0, -d), (-w, 0, -d), (-w, h, -d), (w, h, -d))]
+    p = np.array(corners, float).reshape(-1, 3)
+    n = np.repeat([(0, 0, 1), (0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, -1)], 4, 0).astype(float)
+    index = np.concatenate([np.array([0, 1, 2, 0, 2, 3]) + 4 * k for k in range(5)])
+    k = len(p)
+    return packed(p, n, np.tile([.52, .46, .34], (k, 1)), np.tile([0, .92], (k, 1)), np.zeros(k, int), np.full(k, 15), index)
+
 
 def prop(name, level, design=3):
     start, count = ranges[names.index(name)][level]
@@ -92,6 +106,10 @@ def prop(name, level, design=3):
     colour = (v["paint"][:, :3] / 255) ** 2
     colour[mat == 22] *= PAINTS[int(design) % 6]
     colour[(mat == 12) & (t[:, 1] < 0)] *= FIRMS[int(design) % 5]
+    old, fresh = (mat == 25) & (t[:, 1] >= 0), (mat == 25) & (t[:, 1] < 0)
+    colour[old] *= DOORS[int(design) % 7]
+    colour[fresh] *= FRESH[int(design) % 5]
+    mat[old], mat[fresh] = 12, 1
     uv = np.column_stack([np.zeros(len(v)), np.abs(t[:, 1])])
     for slot in np.unique(ident[ident < 128]):
         s = ident == slot
@@ -103,7 +121,7 @@ def prop(name, level, design=3):
     m = packed(p, v["up"][:, :3] / 127, colour, uv, kind, mat, index.ravel())
     if "Glass" in name or name in ("ShelterRoofLeaves", "PoolWater"):
         m["glass"] = 1
-    elif names.index(name) >= names.index("BedRoses"):
+    elif names.index("BedRoses") <= names.index(name) < names.index("GarageBoards"):
         m["glass"] = 2
     return m
 
@@ -181,6 +199,18 @@ PIECES = {
     "greenhouse": [("Greenhouse", 0, 0, 0, 0), ("GreenhouseGlass", 0, 0, 0, 0)],
     "trampoline": [("Trampoline", 0, 0, 0, 0)],
     "pool": [("Pool", 0, 0, 0, 0), ("PoolWater", 0, 0, 0, 0)],
+    "garages": [(("WALL", (5.9, 2.5, .6)), 0, 0, 0, 0)] + [(n, 2.95 * k - 4.42, 0, .01, 0, d) for k, (n, d) in enumerate((("GarageBoards", 1), ("GarageSheet", 2), ("GarageZinc", 3), ("GarageBoards", 6)))]
+    + [("GarageEaves", 2.95 * k - 4.42, 2.5, .01, 0, 1) for k in range(4)] + [("GarageSpout", x, 0, .01, 0, 1) for x in (-5.85, .03)],
+    "garage-tags": [(("WALL", (4.4, 2.5, .6)), 0, 0, 0, 0)] + [(n, 2.95 * k - 2.95, 0, .01, 0, 3) for k, n in enumerate(("GarageZincFirst", "GarageZincTags", "GarageZincSecond"))] + [("GarageEaves", 2.95 * k - 2.95, 2.5, .01, 0, 4) for k in range(3)],
+    "garage-new": [(("WALL", (4.4, 2.6, .6)), 0, 0, 0, 0), ("GarageSections", -2.9, 0, .01, 0, 0), ("GarageSections", 0, 0, .01, 0, 4), ("GarageRibbed", 2.9, 0, .01, 0, 2)],
+    "yard-doors": [(("WALL", (3.6, 2.7, .6)), 0, 0, 0, 0), ("YardDoor", -2.7, 0, .01, 0, 2), ("YardWindow", -1.3, 1.12, .01, 0, 2), ("PowerDoor", 1.6, 0, .01, 0, 5)],
+    "goal": [("GoalFull", 0, 0, 0, 0)],
+    "catch": [("CatchNetLamp", -8, 0, 0, 0), ("CatchNet", 0, 0, 0, 0), ("CatchNet", 8, 0, 0, 0), ("CatchPost", 12, 0, 0, 0), ("GoalFull", 0, 0, 4.5, 0)],
+    "goals": [("GoalBanded", -4, 0, 0, 0), ("GoalTorn", 0, 0, 0, 0), ("GoalBare", 4, 0, 0, 0)],
+    "hoops": [("GoalHoop", -3.2, 0, 0, 0), ("HoopPost", .4, 0, 0, 0), ("HoopChain", 3.2, 0, 0, 0)],
+    "tennis": [("TennisNet", 0, 0, 0, 0), ("UmpireChair", 7.3, 0, 0, -90)] + [("CourtFenceSheet" if abs(k) > 0 else "CourtFence", 3 * k, 0, -3.5, 0) for k in (-2, -1, 0, 1, 2)] + [("CourtPost", 7.5, 0, -3.5, 0)],
+    "volley": [("VolleyNet", 0, 0, 0, 0)],
+    "dugout": [("Dugout", 0, 0, 0, 0)],
     "growing": [("GardenBeds", -1.6, 0, 0, 0), ("Woodpile", 1.9, 0, 0, 0)],
 }
 # Of each surface of a façade: the nearest material of the props, its roughness and a fixed colour.
@@ -230,7 +260,7 @@ for piece, placed in PIECES.items():
             design = paint[0] if paint else 3 + 5 * i if what != "ShelterCase" else 3
             key = (what, design if paint or isinstance(what, str) and what in ("ShelterCase", "Cabinet", "CabinetSilver") else 0)
             if key not in seen:
-                m = prop(what, level, design) if isinstance(what, str) else (fitting(what[0], min(level, 1), what[1], what[2], what[3]) if level != 1 else None)
+                m = prop(what, level, design) if isinstance(what, str) else wall(*what[1]) if what[0] == "WALL" else (fitting(what[0], min(level, 1), what[1], what[2], what[3]) if level != 1 else None)
                 if m is None:
                     # No middle one: the full model serves there.
                     m = prop(what, 0, design) if isinstance(what, str) else None

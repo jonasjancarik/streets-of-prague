@@ -48,3 +48,19 @@ letterbox | r-letterbox | Close up | Drawn with the game's own shader, outside t
 shops | r-shops | Street | A real street in Vinohrady, drawn in Blender with stand-in materials: not the game. Names that come from the map are missing on the signs here.
 slope | r-slope | Street | A real street in Žižkov, drawn in Blender with stand-in materials: not the game.
 slope | r-slope-hill | Up the hill | Malá Strana, drawn in Blender with stand-in materials: not the game.
+garages | r-garages | In place | A real place on the map, drawn with the game's own shader for the new pieces and stand-in materials for the rest: not the game.
+garages | r-garages-above | From above | A real place on the map, drawn with the game's own shader for the new pieces and stand-in materials for the rest: not the game.
+garages | r-garage-row | Long row | A real place on the map, drawn with the game's own shader for the new pieces and stand-in materials for the rest: not the game.
+garage-tags | r-garage-tags | Close up | Drawn with the game's own shader, outside the game.
+garage-new | r-garage-new | Close up | Drawn with the game's own shader, outside the game.
+yard-doors | r-yard-doors | Close up | Drawn with the game's own shader, outside the game.
+goal | r-goal | Close up | Drawn with the game's own shader, outside the game.
+goal | r-court-football | On a pitch | A real place on the map, drawn with the game's own shader for the new pieces and stand-in materials for the rest: not the game.
+catch | r-catch | Whole | Drawn with the game's own shader, outside the game.
+goals | r-goals | Close up | Drawn with the game's own shader, outside the game.
+hoops | r-hoops | Close up | Drawn with the game's own shader, outside the game.
+hoops | r-court-estate | On an estate pitch | A real place on the map, drawn with the game's own shader for the new pieces and stand-in materials for the rest: not the game.
+tennis | r-court-tennis | On a court | A real place on the map, drawn with the game's own shader for the new pieces and stand-in materials for the rest: not the game.
+tennis | r-tennis | Close up | Drawn with the game's own shader, outside the game.
+volley | r-volley | Close up | Drawn with the game's own shader, outside the game.
+dugout | r-dugout | Close up | Drawn with the game's own shader, outside the game.
