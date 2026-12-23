@@ -40,5 +40,7 @@
   "books-sun": { "at": [50.070842, 14.434005, 314], "note": "Fantasya, a mapped bookshop facing south, closes 18" },
   "books-2": { "at": [50.082159, 14.41481, 327], "note": "Kavka, a mapped bookshop facing south, closes 18" },
   "pharmacy-sun": { "at": [50.077047, 14.443147, 329], "note": "U Zlatého lva, a mapped pharmacy facing south, closes 18" },
-  "pharmacy-2": { "at": [50.0772, 14.448799, 325], "note": "U krále Jiřího, a mapped pharmacy facing south, closes 18.30" }
+  "pharmacy-2": { "at": [50.0772, 14.448799, 325], "note": "U krále Jiřího, a mapped pharmacy facing south, closes 18.30" },
+  "sychrovem": { "at": [50.059468, 14.465491, 65], "note": "Pod Sychrovem II, map tile 69_52, the street edge beside the retaining wall" },
+  "charles-river": { "at": [50.08655, 14.41330, 250], "note": "Old Town end of Charles Bridge, boats and ferries on the river" }
 }

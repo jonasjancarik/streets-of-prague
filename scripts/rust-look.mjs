@@ -17,11 +17,14 @@
 //   --pitch -0.08     camera pitch in radians; --yaw 30 turns right of the heading (degrees)
 //   --life            with traffic, buses, people and the services; --trams adds trams
 //                     (scripted runs stop at some places on a tram shade limit)
+//   --river           with boats, ferries, the funicular and helicopters
 //   --ao 1            ambient shading for this run: off, 1, 2 or 3 (default as set)
 //   --sets before=PATH,after,shade=@1   the same views from several games in one run: a name,
 //                     the game's path (default --bin) and @ its ambient shading; each is a load.
 //                     A folder `public` beside a game is used for that game alone, so an older
 //                     build can keep the models it was built for; so is a map folder `praha_now`
+//   --map PATH        a prepared map edition: the folder that holds its praha_now and its banks.
+//                     In --sets a name may end in %PATH: old,new=%../native-dec23 compares two maps
 //   --bin PATH        the game to run (default .night/ from rust-worktree.mjs, else the main checkout's)
 //   --assets PATH     the public folder (default this checkout's)
 //   --size 1600x1000
@@ -53,7 +56,7 @@ const { values: o } = parseArgs({ options: {
   season: { type: 'string', default: '175' }, weather: { type: 'string', default: 'clear' },
   pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
-  settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' },
+  settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' }, map: { type: 'string' }, river: { type: 'boolean', default: false },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
 
@@ -65,7 +68,7 @@ const places = o.at
       if (!named[name]) throw Error(`no place "${name}"; there are ${Object.keys(named).join(', ')}`);
       return { name, ...named[name], hour: hour || undefined, trams: trams === 'trams' };
     });
-const bank = join(main, '.codex-attachments/native-beta-1fc762a18d6a');
+const usualBank = resolve(o.map ?? join(main, '.codex-attachments/native-beta-1fc762a18d6a'));
 const bin = resolve(o.bin ?? process.env.SOP_BINARY ?? (existsSync(join(root, '.night/sop-native.exe')) ? join(root, '.night/sop-native.exe') : join(main, 'rust/target/release/sop-native.exe')));
 const assets = resolve(o.assets ?? join(root, 'public'));
 const [width, height] = o.size.split('x');
@@ -78,12 +81,15 @@ const freePort = () => new Promise((done) => {
 
 // Each set is one game to load: its name in the file names, its program and its shading.
 const sets = (o.sets ?? '').split(',').map((set) => {
-  const [name, how = ''] = set.split('=');
+  const [spec, map] = set.split('%');
+  const [name, how = ''] = spec.split('=');
+  const bank = map ? resolve(map) : usualBank;
+  if (!existsSync(join(bank, 'praha_now', 'index.json'))) throw Error(`no map at ${bank}`);
   const [path, ao = o.ao] = how.split('@');
   const game = path ? resolve(path) : bin;
   if (!existsSync(game)) throw Error(`no game at ${game}`);
   const beside = (folder, usual) => path && existsSync(join(dirname(game), folder)) ? join(dirname(game), folder) : usual;
-  return { name, game, ao, assets: beside('public', assets), data: beside('praha_now', join(bank, 'praha_now')) };
+  return { name, game, ao, bank, assets: beside('public', assets), data: beside('praha_now', join(bank, 'praha_now')) };
 });
 
 async function look(place, hour, slot, set, again = false) {
@@ -99,10 +105,15 @@ async function look(place, hour, slot, set, again = false) {
     weather: { fixed: true, kind: o.weather }, jobs: { done: {}, failed: 0, earned: 0 }, rep: {},
   }));
   const port = await freePort();
+  // An edition with timetables of its own also has its own stop signs beside it.
+  const { bank } = set, timetable = join(bank, 'praha_now'), stops = join(bank, 'stop-bank-v2');
   const life = ['--traffic', '--crowd', '--cycles', '--police', '--buses', '--refuse', '--ambulances', '--fire-brigade', '--stop-waiting',
     '--bus-model-cache', join(bank, 'bus-service-v1.bin'), ...(o.trams || place.trams ? ['--trams', '--tram-model-cache', join(bank, 'tram-services-v2.bin')] : []),
-    '--near-traffic-cache', join(bank, 'near-traffic-v1.bin'), '--departures', join(main, 'public/data/praha_now')];
-  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life || place.trams ? life : []), ...(set.ao ? ['--ao', set.ao] : []),
+    '--near-traffic-cache', join(bank, 'near-traffic-v1.bin'), '--departures', existsSync(join(timetable, 'bus-timetable-0.json')) ? timetable : join(main, 'public/data/praha_now'),
+    ...(existsSync(stops) ? ['--stop-bank-cache', stops] : [])];
+  const river = ['--boats', '--boat-model-cache', join(bank, 'river-boats-v1.bin'), '--ferries', '--ferry-model-cache', join(bank, 'ferry-service-v1.bin'),
+    '--funiculars', '--funicular-model-cache', join(bank, 'funicular-v1.bin'), '--player-helicopters'];
+  const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life || place.trams ? life : []), ...(o.river ? river : []), ...(set.ao ? ['--ao', set.ao] : []),
     '--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250',
     '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', set.data, '--assets', set.assets,
     '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', 'dx12', '--present', 'immediate'];
