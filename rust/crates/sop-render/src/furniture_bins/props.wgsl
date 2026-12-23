@@ -324,7 +324,13 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        // From 88 on, the same cells cover a whole face; below, they are pasted on one.
        // Paint, plates and paper over the surface whose colour the vertex carries. Leaves and
        // torn paper have an outline of their own instead.
-       let d=detail_sample(slot,uv,ux,uy);
+       // Six scribbles share a cell. Each piece carries its own one, and two in five carry none.
+       let sprayed=(slot%16)==14||(slot%16)==15;var at=uv;
+       if(sprayed){
+          let place=clamp(floor(uv*vec2(2.,3.)),vec2(0.),vec2(1.,2.));let mark=(i32(place.x)+2*i32(place.y)+design*5+design/7+slot)%6;
+          at+=(vec2(f32(mark%2),f32(mark/2))-place)*vec2(.5,.336);
+       }
+       var d=detail_sample(slot,at,ux,uy);if(sprayed&&(design*13+slot/16)%5<2){d.a=0.;}
        if((slot==80||slot==82)&&d.a<.45){discard;}
        if(slot<88&&d.a<.03){discard;}
        let s=s1;c*=mix(vec3(1.),s.tone,1.2);slope=s.slope*1.4;
