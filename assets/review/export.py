@@ -28,6 +28,9 @@ sheet.paste(shops.resize((1024, SHOPS // 2), Image.LANCZOS), (0, 5120))
 sheet.paste(a.resize((1024, 1024), Image.LANCZOS), (0, 0))
 sheet.paste(b.crop((0, 0, 2048, 2048)).resize((1024, 1024), Image.LANCZOS), (1024, 0))
 sheet.paste(b.crop((0, 2048, 2048, 6144)), (0, 1024))
+# The graves' lettering and flowers fill the corner beside the shops.
+for i in range(8):
+    sheet.paste(b.crop((512 * (i % 4), 6144 + 512 * (i // 4), 512 * (i % 4) + 512, 6656 + 512 * (i // 4))), (1024 + 512 * (i % 2), 5120 + 512 * (i // 2)))
 sheet.save(out / "prints.webp", quality=84, alpha_quality=90, method=6, exact=True)
 scans = Image.open(root / "rust/assets/street-materials-a.webp").convert("RGBA")
 scans.convert("RGB").resize((1024, 1024), Image.LANCZOS).save(out / "scans.webp", quality=88, method=6)
@@ -35,6 +38,9 @@ scans.convert("RGB").resize((1024, 1024), Image.LANCZOS).save(out / "scans.webp"
 
 def cell(slot, design):
     """print_cell of props.wgsl, on the sheet above."""
+    if slot >= 120:
+        i = slot - 120
+        return 1026 + 512 * (i % 2), 5122 + 512 * (i // 2), 508, 508
     if slot >= 72:
         i = (slot - 72) % 16 + 16 * (slot >= 104)
         return 512 * (i % 4) + 2, 1024 + 512 * (i // 4) + 2, 508, 508
@@ -64,7 +70,8 @@ b64 = lambda v: base64.b64encode(np.ascontiguousarray(v).tobytes()).decode()
 
 def packed(p, n, colour, uv, kind, mat, index):
     """kind 0 a material (uv.y its number), 1 a pasted print, 2 one over a whole face, 3 cloth
-    cut along its seams, 4 a print, 5 one that is lit, 6 clear glass, 7 whole cloth"""
+    cut along its seams, 4 a print, 5 one that is lit, 6 clear glass, 7 whole cloth, 8 leaves,
+    9 an inscription (uv.y gilt, white, dark or cut in)"""
     r = float(np.abs(p).max()) or 1
     return {"r": r, "p": b64(np.round(p / r * 32767).astype("<i2")), "n": b64(np.round(n * 127).clip(-127, 127).astype("i1")),
             "c": b64(np.round(np.sqrt(np.clip(colour, 0, 1)) * 255).astype("u1")), "t": b64(np.round(np.clip(uv, 0, 1) * 65535).astype("<u2")),
@@ -114,8 +121,18 @@ def prop(name, level, design=3):
     for slot in np.unique(ident[ident < 128]):
         s = ident == slot
         x, y, w, h = cell(int(slot), design)
-        uv[s] = np.column_stack([(x + np.clip(t[s, 0], 0, 1) * w) / 2048, (y + np.clip(t[s, 1], 0, 1) * h) / TALL])
-        kind[s] = 8 if slot >= 104 else 3 if slot == 87 else 7 if slot == 103 else 5 if slot == 83 or slot < 10 or 50 <= slot < 60 else 2 if slot >= 88 else 1 if slot >= 72 else 4
+        at = t[s]
+        if 120 <= slot < 124:  # as fs_prop picks the plate
+            down = at[:, 1] % 1
+            part = (at[:, 0] > .5) + 2 * (down > .5)
+            plate = np.where(slot == 123, 12 + part, (part * 5 + design + slot) % 12)
+            plate = np.where((slot < 122) & (at[:, 1] >= 0) & ((plate == 8) | (plate == 9)), plate - 6, plate)
+            x, y = 1024 + 512 * (plate // 4 % 2) + 2 + 254 * (plate % 2), 5120 + 512 * (plate // 8) + 2 + 254 * (plate % 4 // 2)
+            at, w, h = np.column_stack([at[:, 0] * 2 % 1, down * 2 % 1]), 254, 254
+            way = np.where(slot == 123, np.where(part < 2, 3, 0), slot - 120)
+            mat[s] = np.where(slot == 122, 3, np.where((way == 1) & (colour[s] @ [.3, .55, .15] > .13), 2, way))
+        uv[s] = np.column_stack([(x + np.clip(at[:, 0], 0, 1) * w) / 2048, (y + np.clip(at[:, 1], 0, 1) * h) / TALL])
+        kind[s] = 9 if 120 <= slot < 124 else 8 if slot >= 104 else 3 if slot == 87 else 7 if slot == 103 else 5 if slot == 83 or slot < 10 or 50 <= slot < 60 else 2 if slot >= 88 else 1 if slot >= 72 else 4
     if name in ("ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves", "GreenhouseGlass", "PoolWater"):
         kind[(mat == 21)] = 6
     m = packed(p, v["up"][:, :3] / 127, colour, uv, kind, mat, index.ravel())
@@ -211,6 +228,11 @@ PIECES = {
     "tennis": [("TennisNet", 0, 0, 0, 0), ("UmpireChair", 7.3, 0, 0, -90)] + [("CourtFenceSheet" if abs(k) > 0 else "CourtFence", 3 * k, 0, -3.5, 0) for k in (-2, -1, 0, 1, 2)] + [("CourtPost", 7.5, 0, -3.5, 0)],
     "volley": [("VolleyNet", 0, 0, 0, 0)],
     "dugout": [("Dugout", 0, 0, 0, 0)],
+    "graves-new": [("GravesModern", -2.9, 0, 0, 0), ("GravesModernSecond", 2.9, 0, 0, 0, 7)],
+    "graves-old": [("GravesMixed", -2.9, 0, 0, 0), ("GravesOld", 2.9, 0, 0, 0, 5)],
+    "graves-jewish": [("GravesJewish", -2.9, 0, 0, 0), ("GravesOldJewish", 3.1, 0, 0, 0, 6)],
+    "tombs": [("TombPortal", -4.3, 0, 0, 0), ("TombChapel", 0, 0, 0, 0), ("TombWall", 4.4, 0, 0, 0)],
+    "water-point": [("WaterPoint", -1.4, 0, 0, 0), ("GraveWaste", 2.1, 0, 0, 0)],
     "growing": [("GardenBeds", -1.6, 0, 0, 0), ("Woodpile", 1.9, 0, 0, 0)],
 }
 # Of each surface of a façade: the nearest material of the props, its roughness and a fixed colour.

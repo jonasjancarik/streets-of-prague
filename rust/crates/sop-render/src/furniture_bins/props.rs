@@ -90,6 +90,11 @@ const FENCES_ABOVE: f32 = 260.;
 fn fence(model: usize) -> bool {
     (Model::FenceBrick as usize..=Model::LetterBox as usize).contains(&model)
 }
+/// Graves are a pixel or two beyond this, and a large cemetery has twenty thousand of them.
+const GRAVES_ABOVE: f32 = 600.;
+fn grave(model: usize) -> bool {
+    (Model::GravesModern as usize..=Model::GraveForgotten as usize).contains(&model)
+}
 impl Visible {
     pub(super) fn new() -> Self {
         Self {
@@ -136,6 +141,7 @@ impl Frame {
                 }
                 if (status.street && away > mesh.reach)
                     || (!status.street && away > FENCES_ABOVE && fence(p.model as usize))
+                    || (!status.street && away > GRAVES_ABOVE && grave(p.model as usize))
                     || self.props.sorted.len() >= room
                     || !crate::city_cars::visible(mesh.bounds, clip * glam::Mat4::from_cols_array(&p.matrix))
                 {
@@ -259,9 +265,10 @@ mod tests {
                     let up = |k: usize| f32::from(v[8 + k] as i8) / 127.;
                     assert!((up(0) * up(0) + up(1) * up(1) + up(2) * up(2) - 1.).abs() < 0.03);
                     // A print's slot, or a material. Below zero, old paint takes the hirer's colour,
-                    // netting is the round one of a trampoline, and a garage door is new.
-                    assert!(v[15] <= 119 || (129..=128 + 26).contains(&v[15]));
-                    assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || [128 + 9, 128 + 12, 128 + 25].contains(&v[15])));
+                    // netting is the round one of a trampoline, a garage door is new and an
+                    // inscription is worn.
+                    assert!(v[15] <= 127 || (129..=128 + 27).contains(&v[15]));
+                    assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || [120, 121, 122, 123, 128 + 9, 128 + 12, 128 + 25].contains(&v[15])));
                 }
             }
         }

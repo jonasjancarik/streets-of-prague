@@ -143,16 +143,16 @@ function start(){
   r.domElement.addEventListener('pointerdown',()=>V.o.enableZoom=true,true);r.domElement.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')V.o.enableZoom=false});
   V.o.addEventListener('change',()=>V.dirty=1);
   const t=new THREE.TextureLoader(),load=(f)=>{const x=t.load(f,()=>V.dirty=1);x.flipY=false;x.anisotropy=8;x.premultiplyAlpha=false;return x};
-  const u={prints:{value:load('prints.webp')},scans:{value:load('scans.webp')},look:{value:new Float32Array(75)}};
+  const u={prints:{value:load('prints.webp')},scans:{value:load('scans.webp')},look:{value:new Float32Array(84)}};
   u.scans.value.wrapS=u.scans.value.wrapT=THREE.ClampToEdgeWrapping;
   // tile of the scan, metres to a tile, how much of its colour
-  const look={1:[0,.8,.75],2:[1,.42,1],4:[8,.8,.95],5:[2,.95,1],7:[4,.9,1],11:[2,.95,1],12:[5,.5,1],13:[9,.2,1],14:[6,.5,1.1],15:[7,.2,.8],16:[8,.23,1.1],17:[10,.3,1.4],18:[11,.34,1],19:[3,.26,1],20:[12,.3,.9],22:[4,.9,.5],23:[8,.42,.9],24:[8,.55,1.1]};
-  for(let i=0;i<25;i++)u.look.value.set(look[i]||[-1,1,0],i*3);
+  const look={1:[0,.8,.75],2:[1,.42,1],4:[8,.8,.95],5:[2,.95,1],7:[4,.9,1],11:[2,.95,1],12:[5,.5,1],13:[9,.2,1],14:[6,.5,1.1],15:[7,.2,.8],16:[8,.23,1.1],17:[10,.3,1.4],18:[11,.34,1],19:[3,.26,1],20:[12,.3,.9],22:[4,.9,.5],23:[8,.42,.9],24:[8,.55,1.1],27:[8,.16,.55]};
+  for(let i=0;i<28;i++)u.look.value.set(look[i]||[-1,1,0],i*3);
   const mat=(glass,leaf)=>{const m=new THREE.MeshStandardMaterial({transparent:glass,depthWrite:!glass,side:glass||leaf?THREE.DoubleSide:THREE.FrontSide,roughness:1,metalness:1});
     m.onBeforeCompile=p=>{Object.assign(p.uniforms,u);
       p.vertexShader=p.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 tone;attribute vec2 kind;attribute vec2 place;varying vec3 vTone;varying vec2 vKind;varying vec2 vPlace;varying vec3 vP;varying vec3 vM;').replace('#include <begin_vertex>','#include <begin_vertex>\nvTone=tone*tone;vKind=kind;vPlace=place;vP=position;vM=normal;');
       p.fragmentShader=p.fragmentShader.replace('#include <common>',`#include <common>
-uniform sampler2D prints;uniform sampler2D scans;uniform vec3 look[25];
+uniform sampler2D prints;uniform sampler2D scans;uniform vec3 look[28];
 varying vec3 vTone;varying vec2 vKind;varying vec2 vPlace;varying vec3 vP;varying vec3 vM;
 vec3 side(float tile,vec2 q){vec2 at=(vec2(mod(tile,4.),floor(tile/4.))*512.+32.+fract(q)*448.)/2048.;return textureGrad(scans,at,dFdx(q)*.21875,dFdy(q)*.21875).rgb*2.;}
 vec3 scan(vec3 l){vec3 w=pow(abs(normalize(vM)),vec3(4.));w/=w.x+w.y+w.z;vec3 p=vP/l.y;return w.x*side(l.x,p.zy)+w.y*side(l.x,p.xz)+w.z*side(l.x,p.xy);}
@@ -182,10 +182,11 @@ vec3 built(int m,vec3 c,float k,vec3 l,inout float ro){vec3 a=abs(vM),s=scan(l);
       .replace('#include <color_fragment>',`
 int kind=int(vKind.x+.5);int m=int(vKind.y+.5);vec3 c=vTone;float ro=.6,me=0.;vec3 lit=vec3(0.);
 if(kind==0&&m==26){if(!net(vPlace.y))discard;ro=.85;}
-else if(kind==0){vec3 l=look[clamp(m,0,24)];ro=clamp(vPlace.y,.12,1.);if(m>21)c=built(m,c,vPlace.y,l,ro);else if(l.x>-.5)c*=mix(vec3(1.),scan(l),l.z);if(m==12){vec2 q=vec2(vP.x+vP.z*1.3,vP.y);float g=clamp(vPlace.y*2.-1.,0.,1.),f=.55*fbm(q*4.1)+.45*fbm(q*19.+7.)+.10*g*(1.-smoothstep(0.,.8,vP.y));float o=smoothstep(.02,.05,f-mix(.86,.52,g));c=mix(c,mix(vec3(.20,.075,.028),vec3(.075,.030,.016),noise2(q*60.)),o);ro=mix(.6,.95,o);}if(m==2||m==20)me=.75;if(m==3||m==21){ro=.06;}if(m==6)lit=c*.6;}
+else if(kind==0){vec3 l=look[clamp(m,0,27)];ro=clamp(vPlace.y,.12,1.);if(m>21&&m<25)c=built(m,c,vPlace.y,l,ro);else if(l.x>-.5)c*=mix(vec3(1.),scan(l),l.z);if(m==12){vec2 q=vec2(vP.x+vP.z*1.3,vP.y);float g=clamp(vPlace.y*2.-1.,0.,1.),f=.55*fbm(q*4.1)+.45*fbm(q*19.+7.)+.10*g*(1.-smoothstep(0.,.8,vP.y));float o=smoothstep(.02,.05,f-mix(.86,.52,g));c=mix(c,mix(vec3(.20,.075,.028),vec3(.075,.030,.016),noise2(q*60.)),o);ro=mix(.6,.95,o);}if(m==2||m==20)me=.75;if(m==3||m==21){ro=.06;}if(m==6)lit=c*.6;}
 else if(kind==6){diffuseColor.a=.16;c=vec3(.32,.42,.40);ro=.05;}
 else{vec4 d=texture2D(prints,vPlace);d.rgb=pow(d.rgb,vec3(2.2));ro=.55;
  if(kind==8){if(d.a<.42)discard;c*=d.rgb*1.25;lit=c*.16;ro=.8;}
+ else if(kind==9){float e=clamp(fwidth(d.a),.02,.4),k=smoothstep(.5-e,.5+e,d.a);c*=mix(vec3(1.),scan(look[27]),.55);c=mix(c,m==0?vec3(.60,.38,.095):m==1?vec3(.6):m==2?vec3(.018):c*.25,k);ro=.35;}
  else if(kind==3||kind==7){if(kind==3&&d.a<.5)discard;c*=d.rgb;ro=.92;}
  else if(kind==1){if(d.a<.04)discard;${glass?'c=d.rgb;diffuseColor.a=d.a;':'c=mix(c,d.rgb,d.a);'}}
  else if(kind==2)c=mix(c*scan(vec3(2.,.95,1.)),d.rgb,d.a);

@@ -12,6 +12,7 @@ use anyhow::{Result, ensure};
 use std::f64::consts::TAU;
 mod estate;
 mod garden;
+mod graves;
 mod models;
 mod planting;
 mod shelter;
@@ -32,7 +33,7 @@ pub(super) const SOLIDS: usize = 64;
 /// Mapped shops looked at on one tile.
 pub(crate) const FRONTS: usize = 384;
 pub(super) const MAX_BYTES: usize =
-    (LIMIT + 2 * crate::villa_fences::MAX_PIECES + planting::PLANTS + sports::PIECES + 3 * crate::building_shell::yards::LIMIT) * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
+    (LIMIT + 2 * crate::villa_fences::MAX_PIECES + planting::PLANTS + sports::PIECES + graves::PIECES + 3 * crate::building_shell::yards::LIMIT) * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
 /// Fast food and bistros: fewer tables, no beer and no board.
 const SNACKS: u8 = 8;
 /// Coffee and cakes: café, ice cream, confectioner's.
@@ -784,6 +785,7 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
     vary(&mut out.props);
     out.yards();
     out.sports();
+    out.graves(cancelled)?;
     out.villas();
     if infer {
         out.planting(cancelled)?;
@@ -797,6 +799,7 @@ pub(crate) fn doors_of(world: &World, yards: &[crate::building_shell::yards::Fro
     let mut out = Placer { around: &around, taken: Vec::new(), props: Vec::new(), solids: Vec::new(), glass: Vec::new() };
     out.yards();
     out.sports();
+    out.graves(&|| false).expect("graves");
     out.props
 }
 /// The posters on a piece, as `print_cell` in props.wgsl picks them: portraits from bit 0,

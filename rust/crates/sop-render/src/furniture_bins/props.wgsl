@@ -22,8 +22,9 @@ struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@l
  o.near=near;o.clip=eye_clip(camera.view_projection,near,camera.eye.xyz);o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
 }
 /// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers,
-/// and under them the sixteen cells of street-ads/details.py and those of plants.py.
+/// and under them the cells of street-ads/details.py, plants.py and graves.py.
 fn print_cell(slot:i32,design:i32)->vec4<f32>{
+ if(slot>=120){let i=slot-120;return vec4(f32(512*(i%4))+2.,f32(6144+512*(i/4))+2.,508.,508.);}
  if(slot>=104){let i=slot-104;return vec4(f32(512*(i%4))+2.,f32(4096+512*(i/4))+2.,508.,508.);}
  if(slot>=72){let i=(slot-72)%16;return vec4(f32(512*(i%4))+2.,f32(2048+512*(i/4))+2.,508.,508.);}
  if(slot<10||slot>=50){
@@ -42,7 +43,7 @@ fn print_cell(slot:i32,design:i32)->vec4<f32>{
 fn print_sample(slot:i32,cell:vec4<f32>,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->vec3<f32>{
  // Hold the filter footprint inside the print, or a distant poster takes in its neighbour.
  let foot=min(max(abs(dx),abs(dy))*.75+.5/cell.zw,vec2(.5));
- let b=(slot>=10&&slot<20)||(slot>=40&&slot<50);let sheet=vec2(2048.,select(2048.,6144.,b));
+ let b=(slot>=10&&slot<20)||(slot>=40&&slot<50);let sheet=vec2(2048.,select(2048.,8192.,b));
  let at=(cell.xy+clamp(uv,foot,1.-foot)*cell.zw)/sheet;
  let gx=dx*cell.zw/sheet;let gy=dy*cell.zw/sheet;
  if(b){return textureSampleGrad(relief,atlas_sampler,at,gx,gy).rgb;}
@@ -51,7 +52,7 @@ fn print_sample(slot:i32,cell:vec4<f32>,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)-
 /// The small print of the street, with what it covers in alpha.
 fn detail_sample(slot:i32,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->vec4<f32>{
  let cell=print_cell(slot,0);let foot=min(max(abs(dx),abs(dy))*.75+.5/cell.zw,vec2(.5));
- let sheet=vec2(2048.,6144.);return textureSampleGrad(relief,atlas_sampler,(cell.xy+clamp(uv,foot,1.-foot)*cell.zw)/sheet,dx*cell.zw/sheet,dy*cell.zw/sheet);
+ let sheet=vec2(2048.,8192.);return textureSampleGrad(relief,atlas_sampler,(cell.xy+clamp(uv,foot,1.-foot)*cell.zw)/sheet,dx*cell.zw/sheet,dy*cell.zw/sheet);
 }
 /// What a pane shows of the other side of the street: sky over a stepped roof line, house
 /// fronts with their windows, and the ground.
@@ -129,6 +130,27 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
  let r1=cross(wy,n);let r2=cross(n,wx);let det=dot(wx,r1);
  return normalize(abs(det)*n-sign(det)*(dot(slope,lx)*r1+dot(slope,ly)*r2)+n*1e-12);
 }
+/// Granite of gravestones: crystals of a few millimetres in the stone's own colour, black ones
+/// quieter than grey. They melt into the mean before they are smaller than a pixel. Rain leaves
+/// dust on level faces, and the foot is splashed. Old stones (0 polished to 1 weathered) grow dull.
+fn gravestone(base:vec3<f32>,p:vec3<f32>,n:vec3<f32>,wide:f32,old:f32,at:vec2<f32>)->vec4<f32>{
+ let a=abs(n);let q=select(select(p.xy,p.zy,a.x>a.z),p.xz,a.y>.7)+at*.31;
+ let near_=1.-smoothstep(.0012,.0050,wide);let mid=1.-smoothstep(.004,.016,wide);let dim=dot(base,vec3(.3,.55,.15));
+ let grain=wear_noise(q*340.);let spar=wear_noise(q*vec2(170.,205.)+31.);let mica=smoothstep(.70,.76,wear_noise(q*290.+77.));
+ let strong=mix(.35,1.,smoothstep(.02,.13,dim))*(1.-.45*smoothstep(.7,.95,old));
+ var c=base*(1.+strong*(.70*(grain-.5)*near_+.85*(spar-.5)*mid));c=mix(c,base*.22+.004,mica*near_*strong*.85);
+ c+=vec3(.030,.034,.040)*smoothstep(.80,.88,wear_noise(q*260.+9.))*near_*(1.-strong);
+ c*=.90+.20*prop_fbm(q*1.9);
+ let level=smoothstep(.6,.95,n.y);let damp=prop_fbm(vec2(q.x*7.,q.y*1.6)+3.);
+ let dust=options.x*(level*(.10+.35*old)+(1.-smoothstep(.0,.16,p.y))*.45+old*.35*smoothstep(.45,.75,damp));
+ c=mix(c,vec3(.155,.145,.120),clamp(dust*(.6+.8*prop_fbm(q*9.)),0.,.85));
+ // Lichen on the old ones only: pale crusts of a few centimetres, here and there an ochre one.
+ let crust=prop_fbm(q*21.+at)+.35*(prop_fbm(q*2.6+7.)-.5);let spot=smoothstep(.60,.74,crust)*(.55+.45*grain)*old*old*options.x;
+ c=mix(c,mix(vec3(.235,.24,.195),vec3(.26,.17,.055),smoothstep(.60,.70,wear_noise(q*2.3+5.))),.5*spot);
+ // Soot and algae run down from the top and stay in the pores.
+ c*=1.-.42*old*options.x*smoothstep(.42,.75,prop_fbm(vec2(q.x*5.,q.y*.55)+11.));
+ return vec4(c,clamp(mix(.13,.80,old)+.9*dust+.3*spot,.1,.95));
+}
 /// How much cover makes a leaf: less where the picture is small, or far plants would thin out.
 fn leaf_edge(ux:vec2<f32>,uy:vec2<f32>)->f32{return mix(.46,.20,smoothstep(1.,7.,max(length(ux),length(uy))*508.));}
 fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz*cloud*source_sun_visibility(at,light.sun.xyz);}
@@ -137,7 +159,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
  // Nets are too fine to throw a shadow worth keeping.
  if(i.uv.x<-25.5){discard;}
  let ux=dpdx(i.uv);let uy=dpdy(i.uv);if(i.uv.x<143.5){return;}
- let slot=i32(floor((i.uv.x+.5)*.5));if(slot<104&&slot!=87&&slot!=80&&slot!=82){return;}
+ let slot=i32(floor((i.uv.x+.5)*.5));if((slot<104&&slot!=87&&slot!=80&&slot!=82)||(slot>=120&&slot<124)){return;}
  if(detail_sample(slot,vec2(i.uv.x-2.*f32(slot),i.uv.y),ux,uy).a<select(.45,leaf_edge(ux,uy),slot>=104)){discard;}
 }
 @fragment fn fs_prop(i:PropOut)->@location(0) vec4<f32>{
@@ -161,11 +183,32 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
     }else{
        paint=print_sample(slot,print_cell(slot,design),uv,ux,uy);
     }
-    if(slot>=104){
+    if(slot>=120&&slot<124){
+       // An inscription in the stone it stands on: gilt, painted white or only cut in, and
+       // from slot 123 the Jewish ones. A quarter of a cell is one plate; which of the twelve it
+       // shows depends on the piece, so that one row differs from the next. On weathered stone
+       // it is stored a whole cell further down.
+       let worn_=uv.y<0.;let part=i32(step(.5,uv.x))+2*i32(step(.5,fract(uv.y)));let jewish=slot==123;
+       var plate=select((part*5+design+slot)%12,12+part,jewish);
+       // The two that end before 1931 aren't for polished stones.
+       if(slot<122&&!worn_&&(plate==8||plate==9)){plate-=6;}
+       let origin=vec2(f32(512*(plate/4)+2+254*(plate%2)),f32(6146+254*((plate%4)/2)));
+       let foot=min(max(abs(ux),abs(uy))*1.5+.5/254.,vec2(.5));let place=clamp(fract(uv*2.),foot,1.-foot);let k=vec2(508.,508.)/vec2(2048.,8192.);
+       let away=textureSampleGrad(relief,atlas_sampler,(origin+place*254.)/vec2(2048.,8192.),ux*k,uy*k).a;
+       let texel=max(length(ux),length(uy))*508.;let soft=clamp(texel*.075,.015,.42);
+       let way=select(slot-120,select(0,2,part<2),jewish);let old=select(select(.05,.40,way==2),select(.40,.95,way==2),worn_);let dark=smoothstep(.10,.16,dot(c,vec3(.3,.55,.15)));
+       let wide=length(abs(lx)+abs(ly));let s=gravestone(c,i.local,n,wide,old,i.world.xz);c=s.rgb;rough=s.a;
+       // Letters lose their gilt and weather away from below.
+       let q=i.local.xy*1.+i.world.xz*.7;let lost=smoothstep(.55,.80,prop_fbm(q*vec2(11.,17.))+select(.0,.10,way==2)+select(0.,.05,jewish&&part<2));
+       let ink=smoothstep(.5-soft,.5+soft,away)*(1.-select(.55,.70,way==2)*lost*options.x);
+       if(way==0){c=mix(c,vec3(.60,.38,.095),ink);rough=mix(rough,.34,ink);metal=.75*ink;}
+       else if(way==1){c=mix(c,mix(vec3(.60,.60,.57),vec3(.018),dark),ink);rough=mix(rough,.6,ink);}
+       else{c*=1.-.80*ink;rough=mix(rough,.9,ink);}
+    }else if(slot>=104){
        // Leaves and flowers. Both sides carry the normal of the whole plant, which rounds it.
        // A card seen along its edge would be a bright line, so it thins out first.
        let across=abs(dot(normalize(cross(wx,wy)),v));
-       var d=detail_sample(slot,uv,ux,uy);if(d.a<leaf_edge(ux,uy)+.8*(1.-smoothstep(.30,.62,across))){discard;}
+       var d=detail_sample(slot,uv,ux,uy);if(slot==127){let q=fract(uv*2.)-.5;d.a*=1.-smoothstep(.30,.50,length(q)+.16*(wear_noise(uv*23.)-.5));}if(d.a<leaf_edge(ux,uy)+select(.8*(1.-smoothstep(.30,.62,across)),0.,slot==124||slot>125)){discard;}
        let green=smoothstep(-.02,.05,d.g-max(d.r,d.b)*.97);let own=wear_noise(i.world.xz*1.7+i.local.y);
        // Each garden has its own roses, rhododendrons and hydrangeas.
        let petal=select(smoothstep(.06,.22,d.r-d.g),smoothstep(.25,.55,(d.r-d.g)/(d.r+.01)),slot==110);let kind=u32(i.edition.x/3.)%5u;
@@ -182,7 +225,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        let jitter=vec3(wear_noise(uv*vec2(41.,37.)),wear_noise(uv*vec2(33.,45.)+7.),wear_noise(uv*vec2(39.,31.)+13.))-.5;
        n=normalize(n+jitter*select(1.1,0.,slot==112||slot==119)*(1.-smoothstep(4.,14.,max(length(ux),length(uy))*508.)));
        // Frost takes the flowers and turns what dies back to straw; evergreens go duller.
-       let evergreen=slot<108||slot==117;let cold=options.w;
+       let evergreen=slot<108||slot==117||slot==124||slot==126;let cold=options.w;
        let straw=dot(d.rgb,vec3(.3,.55,.15))*vec3(1.05,.80,.50)*i.color;
        c=mix(c,select(straw,c*vec3(.95,.86,.80),evergreen),cold*select(1.,.6,evergreen));
        rough=select(.80,.62,slot==104||slot==107||slot==108||slot==117);leaf=.55*mix(.6,1.,green)*(1.-.6*cold);
@@ -500,6 +543,8 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        c=mix(c,vec3(.24,.25,.25),.45*(1.-size.y/wide));
        c*=.80+.35*wear_noise(q*5.+i.world.xz*.3);c*=.72+.28*smoothstep(0.,.35,p.y);
        rough=.85;if(kind==3u){rough=.5;}
+    }else if(material==27){
+       let s=gravestone(c,p,n,length(abs(lx)+abs(ly)),rough,i.world.xz);c=s.rgb;rough=s.a;
     }else if(material==10){
        // Retroreflective board: alternate red and white fields.
        let red=step(.5,fract((p.x+p.z)*2.+.25));

@@ -65,8 +65,7 @@ for i in range(16):
     c[..., :3] = np.where(w > 0.98, c[..., :3], fill / np.maximum(seen, 1e-4))
 low = Image.fromarray((a.clip(0, 1) * 255).round().astype("u1"), "RGBA")
 path = here.parents[1] / "rust/assets/street-ads-b.webp"
-whole = Image.new("RGBA", (2048, 6144))
-whole.paste(Image.open(path).convert("RGBA").crop((0, 0, 2048, 4096)), (0, 0))
+whole = Image.open(path).convert("RGBA").crop((0, 0, 2048, 8192))  # graves.py's cells are the last
 whole.paste(low, (0, 4096))
 new = path.with_suffix(".new")
 whole.save(new, "WEBP", quality=90, alpha_quality=95, method=6, exact=True)

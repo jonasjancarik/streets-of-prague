@@ -27,6 +27,10 @@ MEASURED = "In eleven neighbourhoods: windows touching or under the ground, 795 
 TESTING = "Not photographed in the game yet."
 
 GARAGE, SPORT = ("garage", "Garages and sheds"), ("sport", "Pitches and courts")
+GRAVE = ("grave", "Cemeteries")
+CUT = "The inscriptions, wreath, chrysanthemums, fir and leaves take half of a new quarter of the shared picture sheet, which adds 5.6 MB of video memory; the granite is drawn by the shader"
+NAMES = "Own models. The flowers were drawn with an image generator for this game; every name and date is invented."
+LAWN = "An empty lawn with paths: the map knows a cemetery only as a park"
 CORDS = "None of its own: the cords and wire are drawn by the shader, open close to and a thin veil from afar"
 LINES = "The lines the map already paints on pitches say which game it is and which way it runs. About 2,000 courts and pitches, estimated from a sample of the map"
 P = lambda *a, **k: dict(zip(("id", "kind", "name", "text", "facts"), a), **k)
@@ -177,6 +181,23 @@ PIECES = [
     P("dugout", SPORT, "Players' bench",
       ["A bent roof of clouded plastic on a blue frame, with shell seats, one of them replaced, bottles and a kit bag."],
       [("Replaces", "New"), ("Where", "Two beside each full football pitch, where there is room"), ("Textures", PLAIN), ("Source", OWN)], eye=[.5, .2, 1.4]),
+    P("graves-new", GRAVE, "Graves of the last decades",
+      ["Polished granite in six colours, with a full cover, a bed laid with fir branches for the winter or gravel. Candles in red, yellow and white, metal lanterns, potted chrysanthemums and wreaths lie differently on each.",
+       "The letters are cut sharp however near you stand, and twelve invented inscriptions take turns, so one model gives many graves. The candles glow after dark."],
+      [("Replaces", LAWN), ("Where", "160 cemeteries with their mapped outlines, 175 hectares in all; the rows follow the paths and keep off them, trees and walls"), ("Textures", CUT), ("Source", NAMES)], eye=[.25, .35, 1.2]),
+    P("graves-old", GRAVE, "Graves of a century",
+      ["Granite obelisks on a stepped foot, tall tablets with a black plate and gilt letters, cast crosses on rough blocks, and forgotten stones that lean over a hummock of ivy.",
+       "The large cemeteries such as Olšany mix new, old and very old quarters; the small ones are mostly recent."],
+      [("Replaces", LAWN), ("Where", "Quarters of about forty metres in every cemetery, most in the large ones and in the closed old ones"), ("Textures", CUT), ("Source", NAMES)], eye=[.25, .35, 1.2]),
+    P("graves-jewish", GRAVE, "Jewish graves",
+      ["In the New Jewish Cemetery tall dark stones over beds of ivy. In the old ones sandstone and marble stones lean shoulder to shoulder in fallen leaves, their Hebrew worn by the rain."],
+      [("Replaces", LAWN), ("Where", "The ten Jewish cemeteries on the map"), ("Textures", CUT), ("Unsure", "The Hebrew uses set phrases and invented names; someone who reads it should look it over"), ("Source", NAMES)], eye=[.25, .35, 1.2]),
+    P("tombs", GRAVE, "Family tombs",
+      ["A granite portal on two fluted columns with a raised lid and a railing, a small Gothic chapel with an iron door, and a wall tomb with a marble cross between two black plates."],
+      [("Replaces", LAWN), ("Where", "The portal and the chapel among older graves; the wall tomb in stretches along the walls of the larger cemeteries"), ("Textures", CUT), ("Source", NAMES)], eye=[.3, .3, 1.3]),
+    P("water-point", GRAVE, "Water point and flower cage",
+      ["A concrete trough under a tap, watering cans on chains with one missing and one left on the ground, and the wire cage for faded flowers and spent candles."],
+      [("Replaces", LAWN), ("Where", "Beside the cemetery paths, about every fifty metres"), ("Textures", CUT), ("Source", NAMES)], eye=[.3, .4, 1.3]),
     P("print", STREET, "Small print, tags and cloth",
       ["One sheet of pictures behind all of the above: timetables, a made-up tram map, warning plates, throw-ups and tags, torn notices, old stickers, leaves, departure boards, a rug and the washing."],
       [("Where", "On the shelters, cabinets, machines, post boxes and washing"), ("Cost", "5.6 MB of video memory, half of one sheet"), ("Source", "Drawn with an image generator for this game; type set by script. All names, numbers and texts are invented.")]),

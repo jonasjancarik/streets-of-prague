@@ -64,3 +64,12 @@ tennis | r-court-tennis | On a court | A real place on the map, drawn with the g
 tennis | r-tennis | Close up | Drawn with the game's own shader, outside the game.
 volley | r-volley | Close up | Drawn with the game's own shader, outside the game.
 dugout | r-dugout | Close up | Drawn with the game's own shader, outside the game.
+graves-new | r-graves-new | Close up | Drawn with the game's own shader, outside the game.
+graves-new | r-graves-night | At night | Drawn with the game's own shader, outside the game. The candles and lanterns glow.
+graves-old | r-cemetery-olsany | At Olšany | The real place on the map, drawn with the game's own shader for the graves and stand-in materials for the rest, without the trees: not the game.
+graves-old | r-cemetery-above | Olšany from above | The same place from above: the plain versions that the overhead view shows. Not the game.
+graves-old | r-graves-old | Close up | Drawn with the game's own shader, outside the game.
+graves-jewish | r-graves-jewish | Close up | Drawn with the game's own shader, outside the game. New stones on the left, old ones on the right.
+graves-jewish | r-cemetery-jewish | Old Jewish Cemetery | The real place on the map with stand-in materials for the houses: not the game.
+tombs | r-tombs | Close up | Drawn with the game's own shader, outside the game.
+water-point | r-water-point | Close up | Drawn with the game's own shader, outside the game.

@@ -808,7 +808,7 @@ mod tests {
                 if matches!(p.model,Model::ScaffoldBase|Model::Banner|Model::Hoarding|Model::WallPainting|Model::LampPanel|Model::GlazedColumn|Model::PastedColumn|Model::PastedColumnOld|Model::WallPostBox){continue;}
                 // Shelters keep the survey's places, which stop_shelters checks; doors hang on walls and
                 // courts lie on ground of their own.
-                if ["Shelter","Shed","GreenhouseGlass","PoolWater","Garage","Yard","PowerDoor","Goal","Hoop","Tennis","Volley","Umpire","Court","Catch","Dugout"].iter().any(|n|format!("{:?}",p.model).starts_with(n)){continue;}
+                if ["Shelter","Shed","GreenhouseGlass","PoolWater","Garage","Yard","PowerDoor","Goal","Hoop","Tennis","Volley","Umpire","Court","Catch","Dugout","Grave","Tomb","WaterPoint"].iter().any(|n|format!("{:?}",p.model).starts_with(n)){continue;}
                 assert_eq!(w.road_at(x,y),Some(false));
                 assert_eq!(w.placement_raw(x,y,0),0);
                 assert!((w.ground(x,y)-0.03-z).abs()<0.01);

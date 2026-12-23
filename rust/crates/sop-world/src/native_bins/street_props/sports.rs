@@ -95,7 +95,7 @@ fn game(long: f64, short: f64, within: &[&Vec<P2>], ground: &str) -> Option<Game
         ((22. ..80.).contains(&long) && (12. ..50.).contains(&short)).then_some(Game::Kickabout)
     }
 }
-fn inside(p: P2, rings: &[Vec<P2>]) -> bool {
+pub(super) fn inside(p: P2, rings: &[Vec<P2>]) -> bool {
     rings.iter().fold(false, |odd, r| {
         (0..r.len()).fold(odd, |odd, i| {
             let (a, b) = (r[i], r[(i + 1) % r.len()]);
@@ -124,7 +124,7 @@ fn courts(t: &crate::TileMetadata) -> Vec<Court> {
 
 impl Placer<'_> {
     /// Free ground here: no road, wall, tree or lamp, and not over the tile's edge.
-    fn field(&self, [x, y]: P2, r: f64) -> bool {
+    pub(super) fn field(&self, [x, y]: P2, r: f64) -> bool {
         let (w, b) = (self.around.world, self.around.world.tiles[0].metadata.r#box);
         x > b[0] + 0.5 && y > b[1] + 0.5 && x < b[2] - 0.5 && y < b[3] - 0.5
             && w.road_at(x, y) == Some(false)

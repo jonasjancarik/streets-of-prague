@@ -213,7 +213,7 @@ for i in range(16):
     c[..., :3] = np.where(w > 0.98, c[..., :3], fill / np.maximum(seen, 1e-4))
 low = Image.fromarray((a.clip(0, 1) * 255).round().astype("u1"), "RGBA")
 path = root / "rust/assets/street-ads-b.webp"
-whole = Image.open(path).convert("RGBA").crop((0, 0, 2048, 6144))  # plants.py's cells are the last
+whole = Image.open(path).convert("RGBA").crop((0, 0, 2048, 8192))  # plants.py's and graves.py's are the last
 top = whole.crop((0, 0, 2048, 2048))
 top.putalpha(255)
 whole.paste(top, (0, 0))

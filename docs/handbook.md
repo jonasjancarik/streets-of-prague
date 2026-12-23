@@ -630,7 +630,10 @@ Garages, sheds and transformer houses are not dressed as houses: their walls sta
 their doors go on the side a car can reach, agreed along a whole row
 (`rust/crates/sop-world/src/building_shell/yards.rs`). Pitches and courts get their goals,
 hoops, nets and fences from the lines painted on them
-(`rust/crates/sop-world/src/native_bins/street_props/sports.rs`). The models are Blender scripts
+(`rust/crates/sop-world/src/native_bins/street_props/sports.rs`). Cemeteries get rows of graves
+along the direction of their paths, tombs along the walls and water points; the map's tiles
+know them only as parks, so their outlines are a file of their own
+(`assets/street-props/cemeteries.py`, `street_props/graves.rs`). The models are Blender scripts
 in `assets/street-props/`, and `preview.py --scene` there draws a real place without the game.
 Arched timber portals sit further back, with a meeting stile, a stone landing
 and enough steps to reach the threshold from the pavement.

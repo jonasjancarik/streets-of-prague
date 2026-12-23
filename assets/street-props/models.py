@@ -1674,7 +1674,7 @@ REGISTRY = [
     ("ABoard", a_board, 22, 140, True),
 ]
 
-import city, estate, fence, garage, garden, planting, sports  # noqa: E402,E401  (they borrow the helpers above)
+import city, estate, fence, garage, garden, graves, planting, sports  # noqa: E402,E401  (they borrow the helpers above)
 
 REGISTRY += [
     ("ShelterBay", city.shelter_bay, 22, 700, True),
@@ -1748,6 +1748,6 @@ REGISTRY += [
     ("Rhododendron", planting.rhododendron, 20, 420, True),
     ("Ivy", planting.ivy, 16, 260, False),
     ("ClimbingRose", planting.climbing_rose, 16, 260, False),
-] + garage.REGISTRY + sports.REGISTRY
+] + garage.REGISTRY + sports.REGISTRY + graves.REGISTRY
 # Cards of leaves thin out by steps, however few they are.
 PLANTED = {"BedRoses", "BedSummer", "BedShade", "BedEvergreen", "Rockery", "Thuja", "Rhododendron", "Ivy", "ClimbingRose"}
