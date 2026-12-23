@@ -364,32 +364,44 @@ def loop(ref, A, B, ab, ba, xy, ways, curves):
     (_, ta, a, sa), (_, tb, b, sb) = A, B
     seq = a + ab[0][1:] + b[1:] + ba[0][1:-1]
     starts = [0, len(a) - 1, len(a) + len(ab[0]) - 2, len(a) + len(ab[0]) + len(b) - 3]  # a, ab, b, ba
-    pts = [xy[seq[0]]]
+    # (Measured along the points as they are written: the game adds up those.)
+    exact = lambda p: (round(p[0], 2), round(p[1], 2))  # noqa: E731
+    pts = [exact(xy[seq[0]])]
     indices, cum = [0], [0.]
     for u, v in zip(seq, seq[1:] + seq[:1]):
-        pts.extend(curves.get((u, v), ()))
-        pts.append(xy[v])
+        pts.extend(exact(p) for p in curves.get((u, v), ()))
+        pts.append(exact(xy[v]))
         cum.append(cum[-1] + sum(math.dist(pts[i - 1], pts[i]) for i in range(indices[-1] + 1, len(pts))))
         indices.append(len(pts) - 1)
     ls = LineString(pts)
     at = lambda i: round(cum[i], 1)  # noqa: E731
+    # Where a tram skips to the other track, the point it leaves from is rounded down and
+    # the one it goes on from up: a centimetre into the skip a stop faces across the tracks.
+    before, after = (lambda i: math.floor(cum[i] * 10) / 10), (lambda i: math.ceil(cum[i] * 10) / 10)
     # Stops: each direction's stop positions measured along that direction only, so a
     # stop isn't put on the opposite track a few metres away.
     stops = {cum[starts[0]] + LineString(pts[:indices[starts[1]] + 1]).project(Point(p)): (name, letter) for p, name, letter in sa}
     stops |= {cum[starts[2]] + LineString(pts[indices[starts[2]]:indices[starts[3]] + 1]).project(Point(p)): (name, letter) for p, name, letter in sb}
-    turns = []
+    # Where a stop stands exactly: the lines' ends (the headsign changes there), and both
+    # sides of a skip.
+    turns, fixed = [], {cum[i]: at(i) for i in (starts[1], starts[3])}
     for j, (nodes, turn), where in ((1, ab, ta.get("to")), (3, ba, ta.get("from"))):
         if turn:
             kind, k = turn
-            s = at(starts[j] + k)
-            turns.append({"at": s, "to": s if kind == "flip" else at(starts[j] + k + 1), "where": where})
+            i = starts[j] + k
+            if kind == "jump":
+                fixed |= {cum[i]: before(i), cum[i + 1]: after(i + 1)}
+                turns.append({"at": before(i), "to": after(i + 1), "where": where})
+            else:
+                turns.append({"at": at(i), "to": at(i), "where": where})
+    station = lambda v: next((w for c, w in fixed.items() if abs(v - c) < 0.05), round(v, 1))  # noqa: E731
     return {
         "ref": ref, "colour": ta.get("colour") or tb.get("colour"), "night": len(ref) == 2 and ref.startswith("9"),
         "from": ta.get("from"), "to": ta.get("to"),
         "pts": [[round(x, 2), round(y, 2)] for x, y in ls.coords],
         "length": round(ls.length, 1),
-        "stops": [[round(v, 1), name, *([letter] if letter else [])] for v, (name, letter) in sorted(stops.items())],
-        "ends": [at(starts[1]), at(starts[3])],
+        "stops": [[station(v), name, *([letter] if letter else [])] for v, (name, letter) in sorted(stops.items())],
+        "ends": [fixed[cum[starts[1]]], fixed[cum[starts[3]]]],
         "turns": turns,
         "speed": speed_profile(ls, seq, ways, cum),
     }
