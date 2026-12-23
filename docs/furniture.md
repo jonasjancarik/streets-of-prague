@@ -155,6 +155,22 @@ places come from the close walls (`Wall::frontages`). The row stands along the k
 door and at least a metre and a half of pavement stay free; where that doesn't fit, there is
 none. These pieces are only drawn. Empty kegs wait at the kerb in front of houses that sell beer.
 
+Drawn stop shelters are dressed from the same bank (`street_props/shelter.rs`): frames, glass
+and roof in bays of about 1.5 m, stretched to the surveyed length, with a bench, timetable,
+departure board and a lit poster where the old lightbox stood. `stop_shelters` still owns the
+place, the collider and the breaking glass; `Receipt::shattered` hides the panes of a shelter
+that was hit. Its own plain parts are drawn only where no furniture is prepared.
+
+Cabinets, parking machines and free-standing post boxes can be knocked over, so
+`furniture_benches` keeps their poses. `furniture_bins/solids.rs` picks a make and a level for
+each and draws them from the props' bank.
+
+`street_props/estate.rs` puts carpet-beating frames and washing lines on mapped lawns and
+yards beside houses that people live in, and concrete tables, sandpits and climbing domes
+between blocks of six floors and more. They stay 9 m from streets and off the paths. The
+washing, the frame's rug and all small print (timetables, plates, tags, torn notices) are the
+cells of `assets/street-ads/details.py`, the lower half of the second poster sheet.
+
 `assets/street-props/build.py` builds the meshes in Blender: one indexed bank of 20-byte
 vertices, with a full, a middle and a plain level for each model (small ones have no middle).
 `assets/street-ads` builds the two poster sheets, and `materials.py` packs the CC0 scans
@@ -179,6 +195,9 @@ street needs a name in `PoolFamily`, so that the lamplight shadows walk its list
 To look at a model without the game, run `uv run --with wgpu --with numpy --with pillow
 python assets/street-props/preview.py out.png Skip --night`. It uses the game's own shader.
 `build.py --draft DIR` writes the bank to a folder that `preview.py --draft DIR` reads.
+
+`assets/review` makes a catalogue of the newest pieces that opens in a browser: `export.py`
+takes the models out of the game's banks, `pieces.py` adds texts and pictures.
 
 Run `node scripts/check-furniture.mjs` for deterministic placement, seams, clearance,
 slopes and density. With Vite running, `node scripts/check-furniture-browser.mjs

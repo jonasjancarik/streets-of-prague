@@ -12,6 +12,8 @@ The city model gives each chimney as a plain box, each roof window as a flat rec
 - Drawing: a `FacadeFamily::RoofFitting(kind)` chunk is a list of 80-byte instances, one per piece, in cells of 128 m. The main view draws them with `native_roof_fittings.wgsl`; `REACH` in `sop-render/src/roof_fittings.rs` says where the plain shape takes over and where only the box is left. Reflections and the sun's shadow leave them out.
 - Look without the game: `uv run --with wgpu --with numpy --with pillow python assets/roof-fittings/preview.py out.png --sheet` (or `--view`, `--night`, `--snow 0.8`, `--far`). It has the game's shaders but no cast shadows.
 
+Flat roofs use the same shapes (`assets/roof-fittings/flat.py`): lift houses with ladders and masts, cooling units, air handlers, ducts, louvred shafts, vents, hatches, skylights and solar modules. `osm_buildings/details.rs` reports each box that it used to bake as a `Piece`, and `on_flat` in `fittings.rs` turns it into instances of the same size and place; solar tables become modules of about a metre.
+
 Nothing on a roof stands within 0.4 m of another thing (`roof_clutter/spots.rs`): chimneys come first, then roof windows, then our own slope chimneys and dormers. A window or chimney of the city model that is too near an earlier one is sunk 5 m into the attic, so the shell keeps its triangle count.
 
 The table further down is the older, fully baked version. With the shared shapes tile 2_1 retains 297,812 bytes for its roofs (784 places in 43 chunks, 785 baked triangles); the shapes themselves are 310,932 bytes once.
