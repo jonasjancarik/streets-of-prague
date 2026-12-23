@@ -1,4 +1,4 @@
-// Pod Sychrovem II, Prague survey of 19 December 2026.
+// Pod Sychrovem II, Prague survey of 19 December 2026 and the map rebuilt on 23 December.
 // Usage: node scripts/repair-sychrovem-tin.mjs <original 69_52.tin.bin.gz> <new file>
 // Install the result in tiles/ in a separate map copy. Both clients read TIN1.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -7,12 +7,14 @@ import { createHash } from 'node:crypto';
 
 const [input, output] = process.argv.slice(2);
 const raw = readFileSync(input);
-// The side labels, origin and TIN1 offsets below apply only to this survey.
+// The side labels, origin and TIN1 offsets below apply only to these meshes, each with
+// the number of heights the repair changes in it.
 // A future map must be inspected again before applying a correction.
-if (createHash('sha256').update(raw).digest('hex') !==
-    '1374ac2f18bd0e98590637a26689cec8ddfd291169f8584446f337d048d33b15') {
-  throw Error('Expected the original December 19 Prague tile 69_52');
-}
+const expected = {
+  '1374ac2f18bd0e98590637a26689cec8ddfd291169f8584446f337d048d33b15': 110,
+  'c5420948ac9cb7f4fba3505863671cc9c3110a4eae3b95576011caf9fffa56db': 120,
+}[createHash('sha256').update(raw).digest('hex')];
+if (expected === undefined) throw Error('Expected an original December Prague tile 69_52');
 
 const b = gunzipSync(raw);
 const n = b.readUInt32LE(28), m = b.readUInt32LE(32), base = b.readFloatLE(24);
@@ -49,5 +51,5 @@ for (let i = 0; i < n; i++) {
     fix(b[44 + 8 * n + 2 * m + k], 44 + 8 * n + 2 * k);
   }
 }
-if (k !== m || changed !== 110) throw Error('Unexpected wall sample count');
+if (k !== m || changed !== expected) throw Error('Unexpected wall sample count ' + changed);
 writeFileSync(output, gzipSync(b), { flag: 'wx' });

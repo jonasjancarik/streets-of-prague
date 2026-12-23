@@ -128,8 +128,9 @@ impl Prepared {
         let bank=sha256(bytes);
         let december=bank==crate::asset_hash::digest(b"213c6e9f68e188a19bc83448445135d6597dcd1e12215e5dc1fe4d95f197e2f5");
         let beta=bank==crate::asset_hash::digest(b"09fa6f8ab96bc581f8a6ced270e28969456d8b0677795e1290bd7a60b69f3593");
+        let rebuilt=bank==crate::asset_hash::digest(b"531e518b50d14407b16b17668165d8375be03ef4b399b6d22b4a844f5ec64c04");
         ensure!(
-            (december || beta || bank == descriptor::BANK_SHA)
+            (december || rebuilt || beta || bank == descriptor::BANK_SHA)
                 && bytes.get(..8) == Some(b"SOPBOAT1"),
             "canonical actual Source boat bank"
         );
@@ -158,7 +159,7 @@ impl Prepared {
                 && metadata.models.len() == count
                 && metadata.river_sha256 == hex(if december {super::DEC19_RIVER} else {descriptor::RIVER_SHA})
                 && metadata.river_sha256 == river.metadata.river_sha256
-                && metadata.index_sha256 == hex(if december {super::DEC19_INDEX} else if beta { super::BETA_INDEX } else { descriptor::INDEX_SHA }),
+                && metadata.index_sha256 == hex(if december {super::DEC19_INDEX} else if rebuilt {super::DEC23_INDEX} else if beta { super::BETA_INDEX } else { descriptor::INDEX_SHA }),
             "same actual boat/river/map provenance"
         );
         let m = &metadata.map;

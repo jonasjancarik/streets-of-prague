@@ -12,7 +12,9 @@ function guard(dir) {
   const {bavail,bsize} = statfsSync(dir);
   if (bavail*bsize < 26*2**30) throw Error('Survey stopped before the 25 GiB reserve');
 }
-export async function stage(dir, target, survey) {
+// part [n, of]: only that share of the tiles, for several processes side by side. The
+// run without it then checks every tile, makes any that are left and publishes the map.
+export async function stage(dir, target, survey, part) {
   const root=resolve(dir), out=resolve(target);
   if (inside(root,out)||inside(out,root)) throw Error('Select a separate map directory');
   const indexBytes=readFileSync(join(root,'index.json')), index=JSON.parse(indexBytes);
@@ -31,7 +33,9 @@ export async function stage(dir, target, survey) {
   guard(out);
   const passages=[];
   let count=0, fitted=0, lanes=0, lots=0;
-  for(const key of [...keys].sort()){
+  let order=[...keys].sort();
+  if(part)order=order.slice(Math.floor(order.length*(part[0]-1)/part[1]),Math.floor(order.length*part[0]/part[1]));
+  for(const key of order){
     if(!/^-?\d+_-?\d+$/.test(key)) throw Error('Invalid map key');
     if(count%64===0)guard(out);
     const name=join('tiles',key+'.json'), path=join(out,name);
@@ -69,6 +73,7 @@ export async function stage(dir, target, survey) {
     lanes+=result.drive?.filter(e=>e.sourceLane).length??0;
     if(++count%500===0)console.log({count,fitted,lanes,lots});
   }
+  if(part){console.log({part,count,fitted,lanes,lots});return;}
   // Preserve all companions byte for byte except passage banks, whose
   // dependencies include raw JSON. Rebuild those from the finished map.
   let copied=0;

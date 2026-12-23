@@ -19,9 +19,11 @@ const code = select('trams.ts', ['DWELL', 'Loop', 'headsignAt', 'prepare']) + '\
   + '\nexport {prepare};';
 const { outputText } = ts.transpileModule(code, {compilerOptions: {target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.ESNext}});
 const { prepare, TramStops } = await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
-const raw = readFileSync(resolve(root, 'public/data/praha_now/lines.json'));
-const december19 = hex(raw) === 'a7c1c569654baad9d119376e04a91651e0a08d99347a21369aba08b9d0ce5dbd';
-if (!december19) assert.equal(hex(raw), '7a03cd482a0f20f4373db204cb29714cb092d74a4d1f1d34fab548b4e87227f4');
+const raw = readFileSync(resolve(process.argv[3] ?? resolve(root, 'public/data/praha_now'), 'lines.json'));
+// (December 19, and the map rebuilt on December 23.)
+const december = ['a7c1c569654baad9d119376e04a91651e0a08d99347a21369aba08b9d0ce5dbd',
+  'f218a54cf65a007f43b06e34848130d14bc0b9fd40747d8afa0fe926285d2864'].includes(hex(raw));
+if (!december) assert.equal(hex(raw), '7a03cd482a0f20f4373db204cb29714cb092d74a4d1f1d34fab548b4e87227f4');
 const lines = JSON.parse(raw).lines.map(prepare);
 assert.equal(lines.length, 37);
 assert.equal(lines.reduce((sum, l) => sum + l.halts.length, 0), 2552);

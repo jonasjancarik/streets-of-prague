@@ -7,29 +7,32 @@ use std::{
     sync::LazyLock,
 };
 
-const BUILT: &str = "2026-12-19T13:53:33Z";
-fn matches(w: &World) -> bool {
-    w.index.area == "praha"
-        && w.index.built == BUILT
+const BUILT: [&str; 2] = ["2026-12-19T13:53:33Z", "2026-12-23T14:47:00Z"];
+/// The map edition whose grades and fixtures fit this world, if any does.
+fn edition(w: &World) -> Option<usize> {
+    let e = BUILT.iter().position(|b| w.index.built == *b)?;
+    (w.index.area == "praha"
         && w.index.tile == 250.
         && w.index.origin == [17313.84, 13069.33]
-        && w.index.reference() == 180.
+        && w.index.reference() == 180.)
+        .then_some(e)
 }
 
 #[derive(serde::Deserialize)]
 struct Grades {
     tiles: std::collections::BTreeMap<String, Vec<(i32, Vec<[f64; 3]>)>>,
 }
-static GRADES: LazyLock<Grades> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../src/map/railGrades.json"))
-        .expect("embedded rail grade data")
-});
+static GRADES: [LazyLock<Grades>; 2] = [
+    LazyLock::new(|| read_grades(include_str!("../../../../src/map/railGrades.json"))),
+    LazyLock::new(|| read_grades(include_str!("../../../assets/rail-grades-dec23.json"))),
+];
+fn read_grades(text: &str) -> Grades {
+    serde_json::from_str(text).expect("embedded rail grade data")
+}
 
 pub(crate) fn grade(w: &World) -> impl Fn(f64, f64) -> f64 + '_ {
     let t = &w.tiles[0].metadata;
-    let runs = matches(w)
-        .then(|| GRADES.tiles.get(&format!("{}_{}", t.i, t.j)))
-        .flatten();
+    let runs = edition(w).and_then(|e| GRADES[e].tiles.get(&format!("{}_{}", t.i, t.j)));
     move |x, y| {
         let mut h = w.deck_terrain(x, y);
         let mut best = 0.1 * 0.1;
@@ -61,12 +64,19 @@ pub(crate) fn grade(w: &World) -> impl Fn(f64, f64) -> f64 + '_ {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-static INDEX: LazyLock<Vec<[usize; 7]>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../assets/stations-dec19.json"))
-        .expect("station packet index")
-});
+static INDEX: [LazyLock<Vec<[usize; 7]>>; 2] = [
+    LazyLock::new(|| read_index(include_str!("../../../assets/stations-dec19.json"))),
+    LazyLock::new(|| read_index(include_str!("../../../assets/stations-dec23.json"))),
+];
 #[cfg(not(target_arch = "wasm32"))]
-const DATA: &[u8] = include_bytes!("../../../assets/stations-dec19.bin");
+fn read_index(text: &str) -> Vec<[usize; 7]> {
+    serde_json::from_str(text).expect("station packet index")
+}
+#[cfg(not(target_arch = "wasm32"))]
+const DATA: [&[u8]; 2] = [
+    include_bytes!("../../../assets/stations-dec19.bin"),
+    include_bytes!("../../../assets/stations-dec23.bin"),
+];
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn prepare(
@@ -74,11 +84,11 @@ pub(crate) fn prepare(
     available: usize,
     cancel: Option<&dyn Fn() -> bool>,
 ) -> Result<Option<Mesh>> {
-    if !matches(w) {
+    let Some(edition) = edition(w) else {
         return Ok(None);
-    }
+    };
     let tile = &w.tiles[0].metadata;
-    let Some(&[_, _, offset, len, floor, solid, glass]) = INDEX
+    let Some(&[_, _, offset, len, floor, solid, glass]) = INDEX[edition]
         .iter()
         .find(|r| r[0] as i32 == tile.i && r[1] as i32 == tile.j)
     else {
@@ -89,7 +99,7 @@ pub(crate) fn prepare(
         n <= 300_000 && n % 3 == 0 && n * size_of::<Vertex>() + 256 * 1024 <= available,
         "station mesh budget"
     );
-    let mut input = BufReader::new(flate2::read::GzDecoder::new(&DATA[offset..offset + len]));
+    let mut input = BufReader::new(flate2::read::GzDecoder::new(&DATA[edition][offset..offset + len]));
     let mut mesh = Mesh::default();
     mesh.vertices.try_reserve_exact(n)?;
     for i in 0..n {
@@ -120,18 +130,20 @@ pub(crate) fn prepare(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
 fn station_packets_match_the_map_and_worker_limit() {
-    let mut end = 0;
-    for &[_, _, offset, len, a, b, c] in INDEX.iter() {
-        assert_eq!(offset, end);
-        assert!(a + b + c <= 300_000);
-        assert_eq!(a % 3 + b % 3 + c % 3, 0);
-        end = offset + len;
-        let mut reader = flate2::read::GzDecoder::new(&DATA[offset..end]);
-        assert_eq!(
-            std::io::copy(&mut reader, &mut std::io::sink()).unwrap() as usize,
-            (a + b + c) * 36
-        );
+    for (e, grades) in [(0, 101), (1, 99)] {
+        let mut end = 0;
+        for &[_, _, offset, len, a, b, c] in INDEX[e].iter() {
+            assert_eq!(offset, end);
+            assert!(a + b + c <= 300_000);
+            assert_eq!(a % 3 + b % 3 + c % 3, 0);
+            end = offset + len;
+            let mut reader = flate2::read::GzDecoder::new(&DATA[e][offset..end]);
+            assert_eq!(
+                std::io::copy(&mut reader, &mut std::io::sink()).unwrap() as usize,
+                (a + b + c) * 36
+            );
+        }
+        assert_eq!(end, DATA[e].len());
+        assert_eq!(GRADES[e].tiles.len(), grades);
     }
-    assert_eq!(end, DATA.len());
-    assert_eq!(GRADES.tiles.len(), 101);
 }

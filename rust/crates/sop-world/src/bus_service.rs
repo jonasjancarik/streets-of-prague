@@ -9,6 +9,9 @@ use sop_core::{
 use std::{mem::size_of, sync::Arc};
 pub const READ_LIMIT: usize = 2 * 1024 * 1024;
 pub const DEC19_SHA: &str = "7f464d4e4e5759b05939b164c61cbe36de03661f4d64032a21629e5924e6392d";
+/// The map rebuilt on December 23: the December 19 timetable on resurveyed
+/// streets, so only stop distances (by up to 0.2 m) and their shards differ.
+pub const DEC23_SHA: &str = "4761cd59d48445aa7ad56e2d6401994809c7eb5f2f9ca1cfe0978732ad8b2886";
 pub const PID_SHA: &str = "bbe39c8eb813340cff831931e6bec3de3b76f88f9f1d6408133640680f9ea8c4";
 pub const SOURCE_SHA: &str = "9ee9e288a6cfdfa9f3c326fc1c8177a21c48646af1f34b23179684ed70f422a9";
 /// Catalogue plus the SHA-256 of all 64 shard digests, in numeric order.
@@ -18,6 +21,11 @@ pub fn verify_pilot_book(catalogue: [u8; 32], shards: &[[u8; 32]; 64]) -> Result
     if hex(catalogue) == DEC19_SHA {
         ensure!(hex(sha256(shards.as_flattened())) == "2d0fa156698b960d6a6d58e5a35737ff295492b9e4b35d423e9899137220e1a0",
             "December 19 timetable shard edition mismatch");
+        return Ok(());
+    }
+    if hex(catalogue) == DEC23_SHA {
+        ensure!(hex(sha256(shards.as_flattened())) == "3d351e5e743f4141867a6bf3e4e7f5c30ce50fc688ccb0fe2d6efad7231adb42",
+            "December 23 timetable shard edition mismatch");
         return Ok(());
     }
     ensure!(hex(catalogue) == PID_SHA
@@ -103,7 +111,7 @@ impl Prepared {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         ensure!(
-            matches!(source.as_str(), SOURCE_SHA | PID_SHA | DEC19_SHA) && index.area == "praha",
+            matches!(source.as_str(), SOURCE_SHA | PID_SHA | DEC19_SHA | DEC23_SHA) && index.area == "praha",
             "The live bus profile requires its qualified actual Praha route feed"
         );
         Ok(source_sha256)
@@ -112,7 +120,7 @@ impl Prepared {
         let routes = Arc::new(Routes::decode(bytes)?);
         let count = if let Some(pilot) = &routes.pilot {
             ensure!(
-                routes.lines.len() == (if source_sha256==crate::asset_hash::digest(b"7f464d4e4e5759b05939b164c61cbe36de03661f4d64032a21629e5924e6392d"){597}else{598}) && routes.shards.iter().all(|v| *v)
+                routes.lines.len() == (if [crate::asset_hash::digest(b"7f464d4e4e5759b05939b164c61cbe36de03661f4d64032a21629e5924e6392d"),crate::asset_hash::digest(b"4761cd59d48445aa7ad56e2d6401994809c7eb5f2f9ca1cfe0978732ad8b2886")].contains(&source_sha256){597}else{598}) && routes.shards.iter().all(|v| *v)
                     && pilot.trips().len() == 101,
                 "PID bus route feed/declared timetable profile"
             );

@@ -73,6 +73,8 @@ impl Prepared {
     pub fn decode(bytes: &[u8], index_sha: [u8; 32]) -> Result<Arc<Self>> {
         let expected = if index_sha == super::DEC19_INDEX {
             crate::asset_hash::digest(b"be734c4be9c13237c723e99fbf5e4c95449e7b1e3d081266f5970d94d44c9c73")
+        } else if index_sha == super::DEC23_INDEX {
+            crate::asset_hash::digest(b"f07062b206e521d009f5ae0c3a195f5a7f9848fb0d3241ba298f71905e4157c1")
         } else if index_sha == super::BETA_INDEX {
             crate::asset_hash::digest(b"5ddd87ef682502cbb7219c4c2cdac344bbf10ae16be29ef26a07921ebb93cdcc")
         } else {

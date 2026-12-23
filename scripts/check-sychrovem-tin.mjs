@@ -23,7 +23,7 @@ for (let i = 0; i < a.h.length; i++) {
     changes++;
   }
 }
-assert.equal(changes, 110);
+assert.ok(changes === 110 || changes === 120, 'changes ' + changes); // (19 and 23 December)
 function profile(file) {
   const { sample } = tinSampler(buildTin(file), 0, () => NaN);
   // Four lines along the road and verge, 121 reads each at 10 cm intervals.
@@ -40,6 +40,6 @@ function profile(file) {
   });
 }
 const before = profile(a), after = profile(b);
-assert.ok(Math.max(...before) > 0.8, 'expected the original defect');
+assert.ok(Math.max(...before) > 0.7, 'expected the original defect');
 assert.ok(Math.max(...after) < 0.06, 'road edge still has a discontinuity');
 console.log({ changes, before, after });
