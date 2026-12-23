@@ -268,7 +268,8 @@ pub const PREPARATION_BYTES: usize = (if cfg!(target_arch="wasm32"){64}else{192}
 // and land operation still billed. Actual complete55_54 needs220,719,776
 // after its125,994,280 prior Source operations. This is not a frame-time
 // qualification; packet/phase/cancellation bounds are unchanged.
-pub const WORK: u64 = 250_000_000;
+// 55_41 passed 250M by a little on two maps and lost its grass and soil.
+pub const WORK: u64 = 400_000_000;
 const MAX_PARTS: usize = 2048;
 #[derive(Clone, Copy)]
 pub struct Budget {
