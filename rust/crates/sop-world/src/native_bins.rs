@@ -822,6 +822,36 @@ mod tests {
         }
         for (m,n) in Model::ALL.iter().zip(counts){eprintln!("{m:?} {n}");}
     }
+    /// Where to stand to see each prop: its model, place and angle, then for 2, 3, 4.5, 7 and
+    /// 11 m the sides with a clear view, a bit for each sixteenth of a turn from its front.
+    fn views(bins:&Receipt)->String {
+        use std::fmt::Write;
+        let w=bins.world();
+        let trunks=w.standing.as_ref().map_or_else(Vec::new,|s|s.instances.matrices.iter().map(|m|[f64::from(m[12]),-f64::from(m[14])]).collect::<Vec<_>>());
+        let place=|p:&street_props::Prop|{let m=p.matrix.map(f64::from);([m[12],-m[14]],[m[0],-m[2]],[m[8],-m[10]])};
+        let mut out=String::new();
+        for (i,p) in bins.props().iter().enumerate() {
+            let ([x,y],row,way)=place(p);
+            write!(out,"{:?} {x:.2} {y:.2} {:.2} {:.3}",p.model,p.matrix[13],way[0].atan2(way[1]).to_degrees()).unwrap();
+            let near=trunks.iter().filter(|t|(t[0]-x).hypot(t[1]-y)<13.).collect::<Vec<_>>();
+            let others=bins.props().iter().enumerate().filter(|(j,_)|*j!=i).map(|(_,o)|(format!("{:?}",o.model).starts_with("Fence"),place(o))).filter(|(_,o)|(o.0[0]-x).hypot(o.0[1]-y)<14.).collect::<Vec<_>>();
+            for reach in [2.,3.,4.5,7.,11.] {
+                let mut mask=0u32;
+                for k in 0..16 {
+                    let (s,c)=(f64::from(k)*std::f64::consts::TAU/16.).sin_cos();
+                    let to=[row[0]*s+way[0]*c,row[1]*s+way[1]*c];let n=to[0].hypot(to[1]);
+                    let at=|d:f64|[x+to[0]/n*d,y+to[1]/n*d];
+                    let clear=|q:[f64;2],r:f64|w.placement_raw(q[0],q[1],0)==0&&near.iter().all(|t|(t[0]-q[0]).hypot(t[1]-q[1])>r)
+                        &&others.iter().all(|(fence,o)|{let u=if *fence{((q[0]-o.0[0])*o.1[0]+(q[1]-o.0[1])*o.1[1]).clamp(-1.4,1.4)}else{0.};(o.0[0]+o.1[0]*u-q[0]).hypot(o.0[1]+o.1[1]*u-q[1])>r});
+                    if clear(at(reach),0.9)&&(1..).map(|j|1.+0.35*f64::from(j)).take_while(|d|*d<reach-0.3).all(|d|clear(at(d),0.45)){mask|=1<<k;}
+                }
+                write!(out," {mask:x}").unwrap();
+            }
+            out.push('\n');
+        }
+        out
+    }
+    /// With SOP_VIEWS=DIR it also writes where to stand to see the props of each tile.
     #[test]
     #[ignore="requires the complete Prague map; builds every SOP_STEP-th tile of it, 37 unless set, or SOP_TILES=\"49,19 66,64\""]
     fn no_tile_loses_its_furniture() {
@@ -845,6 +875,9 @@ mod tests {
                 Ok(tile)=>match tile.bins.as_ref(){
                     Err(e)=>bad.lock().unwrap().push(format!("{id:?} furniture: {e}")),
                     Ok(bins)=>{
+                        if let (Some(dir),Some(b))=(std::env::var_os("SOP_VIEWS"),bins) {
+                            std::fs::write(std::path::Path::new(&dir).join(format!("{}_{}.txt",id.0,id.1)),views(b)).unwrap();
+                        }
                         let mut n=[0;4];
                         for p in bins.iter().flat_map(|b|b.props()){
                             let name=format!("{:?}",p.model);

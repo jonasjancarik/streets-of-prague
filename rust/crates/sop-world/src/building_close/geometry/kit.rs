@@ -881,7 +881,8 @@ pub(super) fn foot(
     // The pavement along the wall, which may fall.
     let at = |x: f64| on(x, if w.foot.is_empty() { level } else { w.pavement(x, width) });
     let o = outward * 0.7;
-    for x in super::slope::paces(ends[0].min(ends[1]), ends[0].max(ends[1])) {
+    let foot = |x: f64| if w.foot.is_empty() { level } else { w.pavement(x, width) };
+    for x in super::slope::even(ends[0].min(ends[1]), ends[0].max(ends[1]), foot) {
         let [p0, p1] = if ends[0] < ends[1] { x } else { [x[1], x[0]] }.map(at);
         for (p, alpha) in [
             (p0, 0.5),
@@ -908,7 +909,7 @@ pub(super) fn foot(
         let along = (z - a).normalize() * 0.7;
         let (c, d) = (z + outward * 2.4, a + outward * 2.4);
         let mut lit = vec![(a, 0.14), (d, 0.), (d - along, 0.), (z, 0.14), (c + along, 0.), (c, 0.)];
-        for [l, r] in super::slope::paces(l, r) {
+        for [l, r] in super::slope::even(l, r, foot) {
             let (a, z) = (at(l), at(r));
             let (c, d) = (z + outward * 2.4, a + outward * 2.4);
             lit.extend([(a, 0.14), (z, 0.14), (c, 0.), (a, 0.14), (c, 0.), (d, 0.)]);

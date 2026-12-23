@@ -760,7 +760,19 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
     for p in a.spots {
         let model = match p.kind {
             Kind::AdvertisingColumn => column(p.x, p.y),
-            Kind::WallPostBox => Model::WallPostBox,
+            Kind::WallPostBox => {
+                let (sin, cos) = p.angle.sin_cos();
+                // Nobody hangs one on a shop window: there it stands on a post before the wall.
+                let shop = a.fronts.iter().any(|f| {
+                    let [dx, dy] = [p.x - f.at[0], p.y - f.at[1]];
+                    f.normal[0] * sin - f.normal[1] * cos > 0.9 && (dx * sin - dy * cos).abs() < 1. && (dx * cos + dy * sin).abs() < 6.
+                });
+                if shop {
+                    add(Model::PostBox, design(p.x, p.y), matrix(p.x + sin * 0.2, p.y - cos * 0.2, p.z, p.angle + std::f64::consts::PI));
+                    continue;
+                }
+                Model::WallPostBox
+            }
             Kind::Billboard => Model::Billboard,
             Kind::DoubleBillboard => Model::DoubleBillboard,
             Kind::LitBillboard => Model::LitBillboard,

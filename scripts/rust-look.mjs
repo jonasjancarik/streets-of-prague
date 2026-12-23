@@ -22,6 +22,9 @@
 //   --life            with traffic, buses, people and the services; --trams adds trams
 //                     (scripted runs stop at some places on a tram shade limit)
 //   --ao 1            ambient shading for this run: off, 1, 2 or 3 (default as set)
+//   --quality ultra   the graphics setting: auto, lowest, low, medium, high or ultra. Usually auto, as in
+//                     the game; but a scripted run counts as a slow one and is turned down after
+//                     some minutes, so a tour has ultra
 //   --sets before=PATH,after,shade=@1   the same views from several games in one run: a name,
 //                     the game's path (default --bin) and @ its ambient shading; each is a load.
 //                     A folder `public` beside a game is used for that game alone, so an older
@@ -57,7 +60,7 @@ const { values: o } = parseArgs({ options: {
   season: { type: 'string', default: '175' }, weather: { type: 'string', default: 'clear' },
   pitch: { type: 'string' }, yaw: { type: 'string', default: '0' }, life: { type: 'boolean', default: false }, trams: { type: 'boolean', default: false },
   bin: { type: 'string' }, assets: { type: 'string' }, size: { type: 'string', default: '1600x1000' },
-  settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' }, tour: { type: 'string' },
+  settle: { type: 'string', default: '330' }, ao: { type: 'string' }, sets: { type: 'string' }, tour: { type: 'string' }, quality: { type: 'string' },
 } });
 if (!o.out || !(o.spots || o.at)) { console.error('needs --out DIR and --spots a,b or --at lat,lon,heading'); process.exit(2); }
 
@@ -109,6 +112,8 @@ async function look(place, hour, slot, set, tour, again = false) {
     clock: 86400 + hour * 3600, season: Number(o.season), street: null, car: null, ticket: null,
     weather: { fixed: true, kind: o.weather }, jobs: { done: {}, failed: 0, earned: 0 }, rep: {},
   }));
+  const quality = o.quality ?? (tour ? 'ultra' : 'auto');
+  if (quality !== 'auto') writeFileSync(join(save, `kv-${Buffer.from('graphics').toString('hex')}.json`), quality);
   const port = await freePort();
   const life = ['--traffic', '--crowd', '--cycles', '--police', '--buses', '--refuse', '--ambulances', '--fire-brigade', '--stop-waiting',
     '--bus-model-cache', join(bank, 'bus-service-v1.bin'), ...(o.trams || place.trams ? ['--trams', '--tram-model-cache', join(bank, 'tram-services-v2.bin')] : []),
@@ -119,10 +124,10 @@ async function look(place, hour, slot, set, tour, again = false) {
     '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', 'dx12', '--present', 'immediate'];
   await slot.take();
   const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
-    RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
+    RUST_LOG: process.env.RUST_LOG ?? 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
   let log = '', s, seen = '', quiet = Date.now();
   for (const io of [child.stdout, child.stderr]) io.on('data', (d) => { log += d; });
-  const until = Date.now() + 420_000 + (tour?.length ?? 0) * 60_000;
+  const until = Date.now() + 420_000 + (tour?.length ?? 0) * 100_000;
   const running = () => {
     if (Date.now() > until) throw Error('timed out');
     if (child.exitCode !== null) throw Error(`the game ended with ${child.exitCode}`);
@@ -175,7 +180,7 @@ async function look(place, hour, slot, set, tour, again = false) {
   // The steps above run faster than the clock, and the map loads by the clock. Go on once
   // the ground and the street rails are there, or nothing has moved for 30 s, or after three minutes.
   const arrived = async () => {
-    let last = '', since = Date.now(), calm = 0;
+    let last = '', since = Date.now(), calm = 0, idle = since;
     const start = since;
     for (;;) {
       const t = s.streaming, rails = s.static_tram?.projection?.rails?.tiles ?? [], now = Date.now();
@@ -183,6 +188,9 @@ async function look(place, hour, slot, set, tour, again = false) {
       // Tiles kept for collisions alone never become fine, so wait for the work and not the count.
       calm = t?.pending_jobs || left ? 0 : calm + 1;
       if (!t || calm > 3) return;
+      // After a move the last rails may never come; the ground alone is worth the long wait.
+      if (t.pending_jobs) idle = now;
+      if (tour && now - idle > 25_000) return;
       const seen = JSON.stringify([t.fine_ready, t.coarse_ready, left, s.passages?.neighbor_upgrade?.pending?.next]);
       if (seen !== last) { last = seen; since = now; }
       if (now - since > 30_000 || now - start > 180_000) {
@@ -250,7 +258,12 @@ async function look(place, hour, slot, set, tour, again = false) {
         s = await step(24);
         shown.push(`${stop ? `${name} ` : ''}${view} ${await fronts(`${name}-${view}`)}`);
       }
-      await call({ op: 'capture', path: join(out, `${name}-${view}.png`) });
+      for (const begun = Date.now(); ; s = await step(6)) {
+        try { await call({ op: 'capture', path: join(out, `${name}-${view}.png`) }); break; } catch (e) {
+          if (!/preparing/.test(e.message) || Date.now() - begun > 40_000) throw e;
+        }
+        await delay(250);
+      }
     }
     } catch (e) {
       // One place of a tour that can't be photographed doesn't cost the others.

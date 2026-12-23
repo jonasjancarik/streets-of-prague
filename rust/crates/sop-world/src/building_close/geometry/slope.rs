@@ -157,6 +157,33 @@ impl Slope {
         out
     }
 }
+/// Pieces between `lo` and `hi` that a pavement of this height leaves by no more than two
+/// centimetres: one on level ground or an even slope.
+pub(super) fn even(lo: f64, hi: f64, foot: impl Fn(f64) -> f64) -> Vec<V> {
+    let ends = paces(lo, hi).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while from < ends.len() {
+        let a = ends[from][0];
+        let fits = |to: usize| {
+            let b = ends[to][1];
+            let (p, q) = (foot(a), foot(b));
+            ends[from..to].iter().all(|e| (foot(e[1]) - p - (q - p) * (e[1] - a) / (b - a)).abs() < 0.02)
+        };
+        let to = (from..ends.len()).take_while(|&to| fits(to)).last().unwrap_or(from);
+        out.push([a, ends[to][1]]);
+        from = to + 1;
+    }
+    out
+}
+#[test]
+fn a_pavement_is_cut_only_where_it_bends() {
+    assert_eq!(even(0., 24., |_| 1.), [[0., 24.]]);
+    assert_eq!(even(2., 23.4, |x| x * 0.1).len(), 1);
+    let bent = even(0., 20., |x| (x - 10.).max(0.) * 0.1);
+    assert!((2..5).contains(&bent.len()) && bent[0][0] == 0. && bent[bent.len() - 1][1] == 20.);
+    assert!(bent.windows(2).all(|p| p[0][1] == p[1][0]));
+}
 /// Pieces of at most a metre between `lo` and `hi`.
 pub(super) fn paces(lo: f64, hi: f64) -> impl Iterator<Item = V> {
     let n = (hi - lo).ceil().max(1.) as usize;
