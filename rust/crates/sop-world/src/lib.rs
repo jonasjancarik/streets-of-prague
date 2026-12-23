@@ -9,6 +9,7 @@ pub mod street_ironwork;
 pub mod castle_horizon;
 pub mod sports_ground;
 pub mod sheds;
+pub mod villa_fences;
 pub mod traffic_signs;
 pub mod road_markings;
 pub mod ambience_spatial;
@@ -399,6 +400,9 @@ pub struct TileMetadata {
     pub sections:Vec<crate::parking_inputs::Section>,
     #[serde(default)]
     pub sheds:Vec<Vec<f64>>,
+    /// Taken out once the villa quarters' fences are planned.
+    #[serde(default)]
+    pub plots:Vec<villa_fences::Plot>,
     #[serde(default)]
     pub crossings:Vec<Vec<[f64;2]>>,
     #[serde(skip)]

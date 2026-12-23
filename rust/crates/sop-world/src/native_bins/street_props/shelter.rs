@@ -8,8 +8,9 @@ const BAY: f64 = 1.5;
 /// The depth the modules are drawn for.
 const DEPTH: f64 = 1.8;
 
-/// The pieces of one shelter. `glass` numbers its back panes, which go when it is hit.
-pub(super) fn dress(s: &Standing, glass: u16, trees: bool, mut put: impl FnMut(Prop)) {
+/// The pieces of one shelter. `glass` numbers its back panes, which go when it is hit. The
+/// survey's own benches keep their place under the roof.
+pub(super) fn dress(s: &Standing, glass: u16, trees: bool, seated: bool, mut put: impl FnMut(Prop)) {
     let shape = s.shape;
     // The local x runs along the shelter and z out to the kerb.
     let angle = (shape.back * shape.s).atan2(shape.back * shape.c);
@@ -47,7 +48,7 @@ pub(super) fn dress(s: &Standing, glass: u16, trees: bool, mut put: impl FnMut(P
     let room = shape.length - 1.4;
     let benches = (shape.length / 4.5).floor().max(1.);
     let wide = (room / 2.4).min(1.);
-    if wide > 0.4 {
+    if wide > 0.4 && !seated {
         for k in 0..benches as usize {
             let along = -0.2 * shape.back + (k as f64 - (benches - 1.) / 2.) * 3.6;
             add(Model::ShelterBench, own, along, 0.5 - depth / 2., 0., wide, 1.);
@@ -70,7 +71,7 @@ mod tests {
             for back in [-1., 1.] {
                 let shape = Shape { x: -4379.799, y: 1316.203, c: 1.2_f64.cos(), s: 1.2_f64.sin(), back, length, depth };
                 let mut props = Vec::new();
-                dress(&Standing { shape, base: 200., tram: true, glass: None }, 7, false, |p| props.push(p));
+                dress(&Standing { shape, base: 200., tram: true, glass: None }, 7, false, false, |p| props.push(p));
                 let local = |p: &Prop| {
                     let (dx, dy) = (f64::from(p.matrix[12]) - shape.x, -f64::from(p.matrix[14]) - shape.y);
                     [dx * shape.c + dy * shape.s, -dx * shape.s + dy * shape.c]

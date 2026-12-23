@@ -1674,7 +1674,7 @@ REGISTRY = [
     ("ABoard", a_board, 22, 140, True),
 ]
 
-import city, estate  # noqa: E402,E401  (they borrow the helpers above)
+import city, estate, fence, garden  # noqa: E402,E401  (they borrow the helpers above)
 
 REGISTRY += [
     ("ShelterBay", city.shelter_bay, 22, 700, True),
@@ -1702,4 +1702,32 @@ REGISTRY += [
     ("ConcreteTable", estate.ping_pong, 18, 260, True),
     ("Sandpit", estate.sandpit, 20, 300, True),
     ("ClimbingDome", estate.climber, 22, 300, True),
+    ("Shed", lambda m, far=False: garden.shed(m, 0, far), 24, 1200, True),
+    ("ShedGreen", lambda m, far=False: garden.shed(m, 1, far), 24, 1200, True),
+    ("ShedGrey", lambda m, far=False: garden.shed(m, 2, far), 24, 1200, True),
+    ("Greenhouse", garden.greenhouse, 22, 420, True),
+    ("GreenhouseGlass", garden.greenhouse_glass, 22, 420, False),
+    ("Trampoline", garden.trampoline, 22, 420, True),
+    ("Pool", garden.pool, 22, 420, True),
+    ("PoolWater", garden.pool_water, 22, 420, False),
+    ("Woodpile", garden.woodpile, 20, 300, True),
+    ("GardenBeds", garden.beds, 20, 300, True),
+    ("FenceBrick", fence.bay_brick, 13, 170, True),
+    ("FenceClinker", fence.bay_clinker, 13, 170, True),
+    ("FenceSlim", fence.bay_slim, 13, 170, True),
+    ("FenceBars", fence.bay_bars, 13, 170, True),
+    ("FenceIron", fence.bay_iron, 13, 170, True),
+    ("FenceStone", fence.bay_stone, 13, 170, True),
+    ("FenceMesh", fence.bay_mesh, 13, 170, True),
+    ("PostBrick", fence.post_brick, 13, 170, True),
+    ("PostClinker", fence.post_clinker, 13, 170, True),
+    ("PostSlim", fence.post_slim, 13, 170, True),
+    ("PostBars", fence.post_bars, 13, 170, True),
+    ("PostPlaster", fence.post_plaster, 13, 170, True),
+    ("PostStone", fence.post_stone, 13, 170, True),
+    ("PostTube", fence.post_tube, 13, 170, True),
+    ("GateLaths", lambda m, far=False: fence.gate(m, False, fence.GATE, far), 13, 170, True),
+    ("GateIron", lambda m, far=False: fence.gate(m, True, fence.GATE, far), 13, 170, True),
+    ("WicketLaths", lambda m, far=False: fence.gate(m, False, fence.WICKET, far), 13, 170, True),
+    ("WicketIron", lambda m, far=False: fence.gate(m, True, fence.WICKET, far), 13, 170, True),
 ]

@@ -278,6 +278,8 @@ struct RawTile {
     passages: Vec<furniture::Passage>,
     #[serde(default)]
     trees: Vec<Vec<f64>>,
+    #[serde(default)]
+    plots: Vec<crate::villa_fences::Plot>,
 }
 #[derive(Deserialize)]
 struct Building {
@@ -580,7 +582,7 @@ pub(crate) fn prepare(
             }
         }
     }
-    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,lamps,gables,fronts};
+    let around=street_props::Around{world:&world,spots:&out.spots,trees:&raw.trees,plots:&raw.plots,lamps,gables,fronts};
     let shop_lights=street_props::shop_lights(&around)?;
     let (props,solids,shelter_glass)=street_props::prepare(&around,complete,&cancelled)?;
     if !solids.is_empty(){
@@ -793,7 +795,7 @@ mod tests {
                 eprintln!("{:?} {:.6},{:.6} heading {:.0}",p.model,50.05965+y/111232.,14.4656+x/(111320.*50.05965f64.to_radians().cos()*1.0008),f64::from(p.matrix[2]).atan2(f64::from(-p.matrix[0])).to_degrees());
                 if matches!(p.model,Model::ScaffoldBase|Model::Banner|Model::Hoarding|Model::WallPainting|Model::LampPanel|Model::GlazedColumn|Model::PastedColumn|Model::PastedColumnOld|Model::WallPostBox){continue;}
                 // Shelters keep the survey's places, which stop_shelters checks.
-                if format!("{:?}",p.model).starts_with("Shelter"){continue;}
+                if ["Shelter","Shed","GreenhouseGlass","PoolWater"].iter().any(|n|format!("{:?}",p.model).starts_with(n)){continue;}
                 assert_eq!(w.road_at(x,y),Some(false));
                 assert_eq!(w.placement_raw(x,y,0),0);
                 assert!((w.ground(x,y)-0.03-z).abs()<0.01);
@@ -810,6 +812,59 @@ mod tests {
             eprintln!("{id:?}: {} props, {} shop windows",bins.props().len(),bins.shop_lights().len());
         }
         for (m,n) in Model::ALL.iter().zip(counts){eprintln!("{m:?} {n}");}
+    }
+    #[test]
+    #[ignore="requires the complete Prague map; prints what stands in the villa quarters"]
+    fn prague_villa_quarters_have_street_fences_and_gardens() {
+        use crate::villa_fences::Part;
+        let files=Files(std::env::var_os("SOP_ACTUAL_PRAHA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let c=Arc::new(Catalogue::from_map(index.clone(),ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+        let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+        // Ořechovka, Hanspaulka and its neighbour, Baba, Bubeneč, Spořilov, and gardens elsewhere.
+        std::thread::scope(|s|{for ids in [[(43,67),(44,73)],[(43,73),(47,77)],[(73,46),(52,72)],[(131,71),(68,30)]]{
+            let (files,index,c,source)=(&files,&index,&c,&source);
+            s.spawn(move||for id in ids.map(|(i,j)|TileId(i,j)){
+                let begun=std::time::Instant::now();
+                let bytes=ready(TileBytes::fetch(files,index,id)).unwrap().with_source_ground()
+                    .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+                    .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+                    .with_standing_request(crate::standing_trees::Request::Requested);
+                let tile=bytes.build_with_sources_and_coverage_and_bins(index.clone(),Some(source.clone()),&[],Some(c.clone()),||false).unwrap();
+                let took=begun.elapsed();
+                let bins=tile.bins.as_ref().map_err(|e|format!("{id:?} {e}")).unwrap().as_ref().unwrap();
+                let w=&tile.world;
+                assert!(w.tiles[0].metadata.plots.is_empty());
+                let mut counts=std::collections::BTreeMap::<String,usize>::new();
+                for p in bins.props(){
+                    assert!(p.matrix.iter().all(|v|v.is_finite()));
+                    *counts.entry(format!("{:?}",p.model)).or_default()+=1;
+                }
+                let [x0,y0,x1,y1]=w.tiles[0].metadata.r#box;
+                let (mut outside,mut steep,mut across)=(0,0,0);
+                for p in &w.villa_fences {
+                    let m=[(p.a[0]+p.b[0])/2.,(p.a[1]+p.b[1])/2.];
+                    if p.part!=Part::End&&(m[0]<x0-2.||m[0]>x1+2.||m[1]<y0-2.||m[1]>y1+2.){outside+=1;}
+                    let z=[p.a,p.b].map(|q|w.ground(q[0],q[1]));
+                    assert!(z.iter().all(|z|z.is_finite()),"{p:?}");
+                    if (z[0]-z[1]).abs()>0.8{steep+=1;}
+                    // Nothing stands in the road; the mask is coarse at a kerb that a plot touches.
+                    let l=(p.b[0]-p.a[0]).hypot(p.b[1]-p.a[1]);
+                    let garden=[m[0]-(p.b[1]-p.a[1])/l*0.4,m[1]+(p.b[0]-p.a[0])/l*0.4];
+                    if p.part==Part::Bay&&w.road_at(garden[0],garden[1])==Some(true){across+=1;eprintln!("{id:?} in the road {:.1},{:.1} {:?}",m[0],m[1],p.style);}
+                }
+                let gate=w.villa_fences.iter().find(|p|p.part==Part::Gate&&p.a[0]>x0+60.&&p.a[0]<x1-60.&&p.a[1]>y0+60.&&p.a[1]<y1-60.);
+                if let Some(p)=gate {
+                    let (x,y)=(p.a[0],p.a[1]);
+                    eprintln!("{id:?} gate {:?} at {:.6},{:.6} along {:.0} degrees",p.style,50.05965+y/111232.,14.4656+x/(111320.*50.05965f64.to_radians().cos()*1.0008),(p.b[0]-p.a[0]).atan2(p.b[1]-p.a[1]).to_degrees());
+                }
+                eprintln!("{id:?}: {took:.1?}, {} pieces, {outside} outside, {steep} steep, {across} in the road, {} props, fences {:?}, physics {:?}",w.villa_fences.len(),bins.props().len(),
+                    tile.mapped_fences.as_ref().map(|f|f.as_ref().map(|f|f.stats.sections)),tile.physics.as_ref().map(|_|()).map_err(|e|e.to_string()));
+                eprintln!("  {}",counts.iter().filter(|(n,_)|["Fence","Post","Gate","Wicket","Shed","Green","Tramp","Pool","Wood","Garden","Laundry"].iter().any(|k|n.starts_with(k))).map(|(n,c)|format!("{n} {c}")).collect::<Vec<_>>().join(", "));
+                assert_eq!(outside,0);
+                assert_eq!(across,0);
+            });
+        }});
     }
     #[test]
     #[ignore="actual production sources and complete furniture worker"]

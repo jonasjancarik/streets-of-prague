@@ -462,6 +462,9 @@ pub(crate) fn garden_walls_with_source(
 ) -> Result<Mesh> {
     let mut mesh = Mesh::default();
     for w in walls {
+        if w.kind == crate::villa_fences::KIND {
+            continue;
+        }
         let big = matches!(w.kind.as_str(), "city_wall" | "castle_wall");
         let hw = if big {
             1.4

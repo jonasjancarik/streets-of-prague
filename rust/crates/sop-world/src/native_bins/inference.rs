@@ -85,7 +85,7 @@ impl Inputs<'_> {
         let lines = |lines: &[crate::bounded::Barrier]| {
             lines
                 .iter()
-                .map(|b| Line { pts: b.pts.clone() })
+                .map(|b| Line { pts: crate::villa_fences::outline(b) })
                 .collect::<Vec<_>>()
         };
         let source = Source {

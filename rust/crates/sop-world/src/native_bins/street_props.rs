@@ -11,6 +11,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use std::f64::consts::TAU;
 mod estate;
+mod garden;
 mod models;
 mod shelter;
 pub use models::{BYTES, MESHES, Mesh, Model, VERTICES};
@@ -22,12 +23,13 @@ pub struct Prop {
     pub design: u16,
     pub matrix: [f32; 16],
 }
+/// Besides the villa quarters' fences, which the tile's plan bounds.
 const LIMIT: usize = 640;
 pub(super) const SOLIDS: usize = 64;
 /// Mapped shops looked at on one tile.
 pub(crate) const FRONTS: usize = 384;
 pub(super) const MAX_BYTES: usize =
-    LIMIT * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
+    (LIMIT + crate::villa_fences::MAX_PIECES) * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
 /// Fast food and bistros: fewer tables, no beer and no board.
 const SNACKS: u8 = 8;
 /// Coffee and cakes: café, ice cream, confectioner's.
@@ -111,6 +113,8 @@ pub(super) struct Around<'a> {
     pub world: &'a World,
     pub spots: &'a [Spot],
     pub trees: &'a [Vec<f64>],
+    /// The family houses' plots.
+    pub plots: &'a [crate::villa_fences::Plot],
     pub lamps: &'a [[f32; 2]],
     pub gables: &'a [Option<crate::building_shell::Gable>],
     /// The mapped cafés and pubs, at their walls.
@@ -731,7 +735,7 @@ fn column(x: f64, y: f64) -> Model {
 /// solids of their own.
 pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) -> Result<(Vec<Prop>, Vec<Spot>, Vec<Glass>)> {
     let mut out = Placer { around: a, taken: Vec::new(), props: Vec::new(), solids: Vec::new(), glass: Vec::new() };
-    out.props.try_reserve_exact(LIMIT)?;
+    out.props.try_reserve_exact(LIMIT + a.world.villa_fences.len())?;
     out.solids.try_reserve_exact(SOLIDS)?;
     let props = &mut out.props;
     let mut add = |model, design, matrix: [f32; 16]| {
@@ -754,11 +758,13 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
     if let Some(shelters) = &a.world.shelters {
         for s in shelters.standing() {
             let trees = a.trees.iter().any(|t| t.len() >= 2 && (t[0] - s.shape.x).hypot(t[1] - s.shape.y) < s.shape.length / 2. + 5.);
+            let seated = a.spots.iter().any(|p| p.kind == Kind::Bench && (p.x - s.shape.x).hypot(p.y - s.shape.y) < s.shape.length / 2. + 0.8);
             let glass = out.glass.len() as u16;
             out.glass.push(s.glass.clone());
-            shelter::dress(&s, glass, trees, |p| add(p.model, p.design, p.matrix));
+            shelter::dress(&s, glass, trees, seated, |p| add(p.model, p.design, p.matrix));
         }
     }
+    out.sheds();
     if infer {
         for g in a.gables.iter().flatten() {
             out.gable(g);
@@ -766,8 +772,10 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
         out.dumped();
         out.infer(cancelled)?;
         out.estate(cancelled)?;
+        out.gardens(cancelled)?;
     }
     vary(&mut out.props);
+    out.villas();
     Ok((out.props, out.solids, out.glass))
 }
 /// The posters on a piece, as `print_cell` in props.wgsl picks them: portraits from bit 0,

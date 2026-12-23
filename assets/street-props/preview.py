@@ -14,7 +14,7 @@ from PIL import Image
 
 root = Path(__file__).resolve().parents[2]
 a = argparse.ArgumentParser()
-a.add_argument("out"), a.add_argument("models", help="Name@x, Name@x:y:z or Name@x:y:z:turn, comma separated")
+a.add_argument("out"), a.add_argument("models", help="Name@x, Name@x:y:z, Name@x:y:z:turn or Name@x:y:z:turn:design, comma separated")
 a.add_argument("--night", action="store_true"), a.add_argument("--far", action="store_true"), a.add_argument("--middle", action="store_true")
 a.add_argument("--from", dest="eye", default="1.6,1.65,4.2"), a.add_argument("--at", default="")
 a.add_argument("--fov", type=float, default=45), a.add_argument("--turn", type=float, default=0), a.add_argument("--design", type=int, default=3)
@@ -81,8 +81,9 @@ for i, entry in enumerate(o.models.split(",")):
     name, _, at = entry.partition("@")
     level = ranges[names.index(name)]
     start, count = level[2] if o.far else level[1] if o.middle and level[1][1] else level[0]
-    x, y, z, turn = ([float(v) for v in at.split(":")] + [0, 0, 0])[:4] if at else (2.0 * i, 0, 0, 0)
-    pose((x, y, z), o.turn + turn, o.design + 5 * i)
+    at = [float(v) for v in at.split(":")] if at else [2.0 * i]
+    x, y, z, turn, design = at + [0, 0, 0, o.design + 5 * i][len(at) - 1:]
+    pose((x, y, z), o.turn + turn, design)
     draws.append((start, count))
 pose((0, 0, 0), 0, 0)
 draws.append((len(bank), 6))
@@ -159,7 +160,7 @@ back = [0.02, 0.022, 0.035, 1] if o.night else [0.55, 0.53, 0.48, 1]
 p = encoder.begin_render_pass(color_attachments=[{"view": colour.create_view(), "resolve_target": flat.create_view(), "clear_value": back, "load_op": "clear", "store_op": "store"}],
     depth_stencil_attachment={"view": depth.create_view(), "depth_clear_value": 1, "depth_load_op": "clear", "depth_store_op": "store"})
 p.set_vertex_buffer(0, vertices)
-GLASS = {"ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves"}  # as `pane` in props.rs
+GLASS = {"ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves", "GreenhouseGlass", "PoolWater"}  # as `pane` in props.rs
 kinds = [entry.partition("@")[0] in GLASS for entry in o.models.split(",")] + [False]
 # What the glass doesn't read is not in its automatic layout.
 UNUSED = {(1, 2, 0), (1, 2, 3), (1, 2, 4), (1, 2, 5), (1, 3, 1), (1, 3, 2)}

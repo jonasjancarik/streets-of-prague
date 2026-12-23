@@ -192,6 +192,9 @@ pub(crate) fn prepare(
                     t,
                 )?;
             }
+            let row = rows[(mesh.vertices.len() / 42).min(rows.len() - 1)].as_slice();
+            // Drawn a hand's breadth smaller: the mesh bank's shed encloses it.
+            let t = t.map(|p| [row[0] + (p[0] - row[0]) * 0.93, row[1] + (p[1] - row[1]) * 0.93, p[2] - 0.09]);
             let normal = [normal[0] as f32, normal[2] as f32, -(normal[1] as f32)];
             let color = color.map(|v| v as f32);
             for p in t {

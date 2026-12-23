@@ -123,6 +123,7 @@ pub struct World {
     pub render_spacing:Option<crate::ground_quality::Spacing>,
     pub render_roof_clutter:bool,
     pub sheds:crate::sheds::Stats,
+    pub villa_fences:Vec<crate::villa_fences::Piece>,
     pub utility:crate::utility_covers::Stats,
     pub sports:crate::sports_ground::Stats,
     pub road_markings:crate::road_markings::Stats,
@@ -508,6 +509,7 @@ impl World {
             render_spacing:surfaces.ground_spacing.map(crate::ground_quality::Spacing::validate).transpose()?,
             render_roof_clutter:surfaces.roof_clutter.unwrap_or(true),
             sheds:Default::default(),
+            villa_fences:Vec::new(),
             utility:Default::default(),
             sports:Default::default(),
             road_markings:Default::default(),
@@ -831,6 +833,10 @@ impl World {
             }
         }
         let stroke_walls = source_ground && !perimeter && pavement_budget.is_some();
+        if stroke_walls && world.tiles.len()==1 && surfaces.section_fences {
+            world.villa_fences=crate::villa_fences::plan(&world.index,&mut world.tiles[0].metadata,
+                &||source_cancel.is_some_and(|f|f()))?;
+        }
         if stroke_walls && world.tiles.len()==1 && !world.tiles[0].metadata.walls.is_empty(){
             let scope=stage_scope!([
                 crate::pavement_laying::mesh_bytes(&paved_areas),
@@ -1179,6 +1185,23 @@ impl World {
                     },
                 )?;
                 physics::append(buildings.as_mut().unwrap(), walls, captured,render_profile)?;
+                let mut fences=Mesh::default();
+                for row in tile.metadata.walls.iter().filter(|w|w.kind==crate::villa_fences::KIND) {
+                    crate::villa_fences::masonry(&mut fences,row,
+                        &|x,y|if captured_kerbs {world.capture_height(x,y)} else {world.ground(x,y)},
+                        &mut |t| {
+                            if let Some(c)=capture.as_deref_mut() {
+                                c.triangle(crate::physics_source::Kind::Barrier,crate::physics_source::Provenance::Barrier,0,
+                                    crate::physics_source::Role::Solid,t).context("villa fence source")?;
+                            }
+                            Ok(())
+                        })?;
+                }
+                if !fences.vertices.is_empty() {
+                    fences.double_sided.push(0..fences.vertices.len());
+                    crate::render_roles::mark(&mut fences,crate::render_roles::Role::GardenShed)?;
+                    physics::append(buildings.as_mut().unwrap(), fences, captured,render_profile)?;
+                }
             }
         }
         if let Some(c) = capture.as_deref_mut() {
@@ -2464,7 +2487,7 @@ impl World {
             self.mesh.visibility.capacity() * std::mem::size_of::<crate::VisibilityRange>(),
             self.mesh.materials.capacity() * std::mem::size_of::<crate::MaterialRange>(),
             self.mesh.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>(),
-            self.wall_and_rail_bytes, self.cells.capacity(),self.placement.capacity()*size_of::<u64>(),self.isolated.bytes(),self.fence_only.capacity()*size_of::<u64>(),
+            self.wall_and_rail_bytes, self.villa_fences.capacity()*size_of::<crate::villa_fences::Piece>(), self.cells.capacity(),self.placement.capacity()*size_of::<u64>(),self.isolated.bytes(),self.fence_only.capacity()*size_of::<u64>(),
             self.passages.retained_bytes(),
             self.standing.as_ref().map_or(0,crate::standing_trees::Prepared::heap_bytes),
             self.standing_error.as_ref().map_or(0,String::capacity),

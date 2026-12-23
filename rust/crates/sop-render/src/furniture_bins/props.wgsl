@@ -303,6 +303,81 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
        // Rained on for a season or two: silver, with grey-green in the damp.
        let old=options.x*(.25+.45*wear_noise(vec2(along*.8,across*3.)+board*9.));
        c=mix(c,vec3(dot(c,vec3(.33,.45,.22)))*vec3(1.02,1.,.95),old);rough=s.a.a+.05*old;
+    }else if(material==22){
+       // Painted timber of fences: the design gives the paint and its age. It chalks in the sun,
+       // cracks along the grain, and flakes to grey wood from the ends and the lower edges up.
+       let paints=array<vec3<f32>,6>(vec3(.70,.69,.63),vec3(.030,.105,.058),vec3(.115,.050,.024),vec3(.030,.021,.016),vec3(.56,.48,.32),vec3(.20,.27,.24));
+       let kind=u32(i.edition.x);let paint=paints[kind%6u];let age=f32((kind/6u)%5u)*.25;
+       let upright=i.uv.y<.65;let along=select(p.x,p.y,upright);let across=select(p.y+p.z,p.x+p.z,upright);
+       let board=wear_noise(vec2(floor(across*select(8.,10.,upright))*7.3,1.7)+i.world.xz*.71);
+       let axis=select(vec3(1.,0.,0.),vec3(0.,1.,0.),upright);let side=select(vec3(0.,1.,1.),vec3(1.,0.,1.),upright);
+       let lay=vec2(1./.9,1./.30);let s=scan_side(4,vec2(along,across)*lay+board*vec2(3.7,5.3),vec2(dot(axis,lx),dot(side,lx))*lay,vec2(dot(axis,ly),dot(side,ly))*lay);
+       let grain=dot(s.a.rgb,vec3(.66));let wood=vec3(.255,.235,.205)*pow(s.a.rgb*2.,vec3(1.8))*(.75+.5*board);
+       let q=vec2(across,along)+i.world.xz*.31;
+       let foot_=1.-smoothstep(.42,.95,p.y);let level=smoothstep(.5,.9,n.y);
+       let crack=wear_noise(vec2(q.x*150.,q.y*7.));let patches=prop_fbm(q*vec2(9.,2.6));
+       let gone=options.x*smoothstep(.70,.735,patches*.62+crack*.24+age*.33+foot_*.10+level*.10-.05);
+       let lip=options.x*smoothstep(.655,.70,patches*.62+crack*.24+age*.33+foot_*.10+level*.10-.05)*(1.-gone);
+       let sun=options.x*age*(.25+.5*prop_fbm(q*1.7+5.));
+       var coat=paint*(.93+.14*board)*(.90+.20*grain);coat=mix(coat,vec3(dot(coat,vec3(.3,.55,.15)))*1.1+.03,sun);coat*=1.-.28*lip;
+       c*=mix(coat,wood,gone);slope=1.6*mix(.55,1.5,gone)*((1.-2.*s.b.x)*axis-(1.-2.*s.b.y)*side);
+       // Green in the damp at the foot and on level tops, and what the rain brings down.
+       let damp=options.x*(.55*foot_+.35*level)*smoothstep(.38,.72,prop_fbm(q*vec2(14.,5.)+3.));
+       c=mix(c,vec3(.085,.095,.050),.6*damp);
+       c*=1.-options.x*.22*smoothstep(.45,.8,prop_fbm(vec2(q.x*38.,q.y*2.1)));
+       rough=clamp(mix(.38+.35*age,s.a.a+.1,gone)+.2*damp,.2,.95);
+    }else if(material==23){
+       // Brickwork in courses of 75 mm: stretcher and header by turns. The number is .2 along a
+       // wall and .4 round a post, and .4 more where the bricks are glazed or burnt to clinker.
+       let hard=i.uv.y>.5;let post=fract(i.uv.y/.4+.01)<.25;let a=abs(n);let flat=a.y>.7;
+       let u=select(select(p.x,p.z,a.x>a.z),p.x,flat)+select(0.,.18,post);let h=select(p.y,p.z,flat);
+       let course=floor(h/.075);let odd=fract(course*.5)>.25;let f=fract(h/.075)*.075;
+       let shift=select(0.,select(.18,.12,post),odd);let t=fract((u-shift)/.36)*.36;let header=t>.24;
+       let length_=select(.24,.12,header);let b=select(t,t-.24,header);
+       let brick=vec2(floor((u-shift)/.36)*2.+select(0.,1.,header),course);
+       let e1=min(b,length_-b);let e2=min(f,.075-f);let e=min(e1,e2);
+       let far_=smoothstep(.0015,.012,length(abs(lx)+abs(ly)));
+       let ragged=select(.0022,.0008,hard)*(wear_noise(vec2(u,h)*190.)-.5);
+       let joint=mix(1.-smoothstep(.0042,.0068,e+ragged),.13,far_);
+       let own=wear_noise(brick*vec2(3.17,5.71)+i.world.xz*.37);let burnt=step(.80,wear_noise(brick*vec2(7.3,2.9)+i.world.xz*.19+4.));
+       let s=scan(8,p+vec3(own,own*1.7,own*.6),lx,ly,.42);
+       var face=c*(.74+.52*own)*(1.-.32*burnt)*mix(vec3(1.),s.tone,select(1.1,.6,hard));
+       face=mix(face,face*vec3(1.10,.97,.86),wear_noise(brick*3.3+9.));
+       let mortar=vec3(.30,.285,.25)*s.tone*(.8+.4*prop_fbm(vec2(u,h)*6.));
+       c=mix(face,mortar,joint);rough=mix(clamp(s.rough-select(0.,.34,hard),.22,.95),.95,joint);
+       // The joints lie back; the arrises catch the light.
+       let dip=(1.-far_)*(smoothstep(.0025,.005,e)-smoothstep(.0068,.0095,e));
+       let toward=select(vec2(0.,select(-1.,1.,f<.0375)),vec2(select(-1.,1.,b<length_*.5),0.),e1<e2);
+       let du=select(select(vec3(1.,0.,0.),vec3(0.,0.,1.),a.x>a.z),vec3(1.,0.,0.),flat);let dv=select(vec3(0.,1.,0.),vec3(0.,0.,1.),flat);
+       slope=s.slope*select(2.2,.7,hard)-(du*toward.x+dv*toward.y)*dip*select(.9,.55,hard);
+       // Lime weeps out under the cap, the foot is splashed and green.
+       let q=vec2(u+p.z*.7,h)+i.world.xz*.23;let salt=smoothstep(.60,.82,prop_fbm(q*vec2(5.,2.2)))*options.x;
+       c=mix(c,vec3(.42,.40,.35),.30*salt*select(1.,.5,hard));
+       let low=1.-smoothstep(.02,.42,p.y+.18*prop_fbm(q*vec2(7.,1.)));c=mix(c,c*vec3(.55,.54,.47),.65*low*options.x);
+       c=mix(c,vec3(.085,.095,.050),.35*options.x*low*smoothstep(.45,.75,prop_fbm(q*11.)));
+       c=mix(c,worn(c,p,n,fine,false),.55*options.x);
+    }else if(material==24){
+       // Marlstone rubble, roughly coursed: courses of uneven height, stones of uneven length.
+       let a=abs(n);let flat=a.y>.7;let u0=select(select(p.x,p.z+.37,a.x>a.z),p.x,flat);let h0=select(p.y,p.z,flat);
+       let u=u0+.050*(wear_noise(vec2(u0*5.,h0*11.))-.5);let h=h0+.050*(wear_noise(vec2(u0*5.3,h0*4.)+7.)-.5);
+       let pair_=floor(h/.26);let cut=.105+.055*wear_noise(vec2(pair_*3.7,1.3)+i.world.xz*.11);let hh=h-pair_*.26;let upper=hh>cut;
+       let course=pair_*2.+select(0.,1.,upper);let f=select(hh,hh-cut,upper);let tall=select(cut,.26-cut,upper);
+       let long_=.17+.22*wear_noise(vec2(course*5.3,8.1)+i.world.xz*.13);let k=u/long_+course*.37;let cell=floor(k);
+       let l0=.22*(wear_noise(vec2(cell*4.7,course*2.9))-.5);let l1=.22*(wear_noise(vec2((cell+1.)*4.7,course*2.9))-.5);
+       let b=(fract(k)-l0)*long_;let rest=(1.+l1-fract(k))*long_;let e1=min(b,rest);let e2=min(f,tall-f);
+       let id=vec2(cell+select(0.,select(-1.,0.,b>0.),b<0.)+select(0.,1.,rest<0.),course);
+       let e=min(abs(e1),e2);let far_=smoothstep(.003,.025,length(abs(lx)+abs(ly)));
+       let joint=mix(1.-smoothstep(.002,.010,e+.009*(wear_noise(vec2(u0,h0)*70.)-.5)),.14,far_);
+       let own=wear_noise(id*vec2(3.1,5.3)+i.world.xz*.29);let s=scan(8,p+vec3(own*2.,own,own*1.3),lx,ly,.55);
+       let tint=mix(vec3(.86,.90,.95),vec3(1.12,1.0,.82),wear_noise(id*vec2(6.1,3.7)+2.));
+       c=mix(c*(.68+.60*own)*tint*mix(vec3(1.),s.tone,1.25)*(.85+.3*prop_fbm(vec2(u0,h0*2.6)*11.+own*9.)),mix(c,vec3(.30,.28,.24),.7)*s.tone*.8,joint);
+       let dip=(1.-far_)*(1.-smoothstep(.010,.034,e))*(1.-joint);
+       let toward=select(vec2(0.,select(-1.,1.,f<tall*.5)),vec2(select(-1.,1.,b<rest),0.),abs(e1)<e2);
+       let du=select(select(vec3(1.,0.,0.),vec3(0.,0.,1.),a.x>a.z),vec3(1.,0.,0.),flat);let dv=select(vec3(0.,1.,0.),vec3(0.,0.,1.),flat);
+       slope=s.slope*3.4-(du*toward.x+dv*toward.y)*dip*.75;rough=clamp(s.rough+.05,.4,.97);
+       let q=vec2(u0,h0)+i.world.xz*.23;let low=1.-smoothstep(.02,.45,p.y+.18*prop_fbm(q*vec2(7.,1.)));
+       c=mix(c,c*vec3(.55,.54,.46),.6*low*options.x);c=mix(c,vec3(.095,.105,.055),.40*options.x*smoothstep(.52,.78,prop_fbm(q*6.))*(.35+low));
+       c=mix(c,worn(c,p,n,fine,false),.5*options.x);
     }else if(material==13){
        // Upholstery: a plain weave with slubs, rubbed pale where people sat, and a tide mark
        // where it has soaked up rain from the pavement.
@@ -320,19 +395,21 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
     }else if(material==9){
        // Debris netting: the tubes show through, and close to, the weave is open.
        let nets=array<vec3<f32>,4>(vec3(.09,.26,.17),vec3(.62,.64,.62),vec3(.08,.17,.34),vec3(.11,.30,.20));
-       let weave=abs(fract(p.xy*70.)-.5);
+       // A negative number is the black net round a trampoline, which has neither hem nor tubes.
+       let round=i.uv.y<0.;let mesh=select(p.xy,vec2(atan2(p.x,p.z)*1.45,p.y),round);
+       let weave=abs(fract(mesh*70.)-.5);
        // A sewn hem runs round the sheet, with an eyelet every quarter metre.
-       let edge=min(1.25-abs(p.x),min(p.y,2.-p.y));let hem=edge<.042;
+       let edge=select(min(1.25-abs(p.x),min(p.y,2.-p.y)),1.,round);let hem=edge<.042;
        let along=select(p.x,p.y,1.25-abs(p.x)<min(p.y,2.-p.y));
        let eyelet=length(vec2((fract(along*4.)-.5)*.25,edge-.021));
        // Once a hole is smaller than a pixel, leave out the same share of pixels in a steady
        // pattern: it reads as a veil, where the true mesh would beat against the screen.
        let cell=vec2<u32>(i.clip.xy)&vec2(3u);let order=array<f32,16>(0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
        let turn=(order[cell.y*4u+cell.x]+.5)/16.;let blur=smoothstep(.0028,.0062,length(abs(lx)+abs(ly)));
-       let open=select(max(weave.x,weave.y)<.27,turn<.30,fract(turn*7.+.03)<blur);
+       let open=select(max(weave.x,weave.y)<select(.27,.40,round),turn<select(.30,.62,round),fract(turn*7.+.03)<blur);
        if(!hem&&open){discard;}
        let tubes=min(min(abs(p.y-.5),abs(p.y-1.)),min(abs(p.y-1.95),abs(abs(p.x)-1.25)));
-       c*=nets[u32(i.edition.x)%4u]*(.72+.28*smoothstep(.015,.06,tubes))*(.86+.28*wear_noise(vec2(p.x*1.7,p.y*1.1)+i.world.xz*.31));
+       c*=select(nets[u32(i.edition.x)%4u]*(.72+.28*smoothstep(.015,.06,tubes)),vec3(1.),round)*(.86+.28*wear_noise(vec2(p.x*1.7,p.y*1.1)+i.world.xz*.31));
        c=mix(c,vec3(.25,.23,.19),.35*wear_noise(i.world.xy*.9+i.world.z));
        if(hem){c*=.80+.3*smoothstep(.0,.004,abs(edge-.036));c=mix(vec3(.05),c,smoothstep(.0065,.0085,eyelet));c=mix(c,vec3(.42,.43,.42),smoothstep(.0085,.0095,eyelet)*(1.-smoothstep(.0135,.0150,eyelet))*fine);}
     }else if(material==10){

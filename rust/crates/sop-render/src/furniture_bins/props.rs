@@ -52,7 +52,7 @@ impl Bank {
 pub(super) struct Visible {
     pub(super) first: u32,
     counts: [[u32; 3]; MESHES.len()],
-    sorted: Vec<(u8, [f32; 16])>,
+    sorted: Vec<(u16, [f32; 16])>,
     /// What the lit units throw on the pavement, the walls and whoever passes.
     pub(super) lights: Vec<crate::street_lamps::Pool>,
     /// Lit shop windows in reach: how far, which tile and which of its shops.
@@ -82,7 +82,13 @@ fn spill(model: usize) -> Option<([f32; 3], [f32; 3])> {
 }
 /// Models of glass alone, which cast no shadow and are drawn last.
 fn pane(model: usize) -> bool {
-    matches!(Model::ALL[model], Model::ShelterGlass | Model::ShelterGlassTagged | Model::ShelterRoofGlass | Model::ShelterRoofLeaves)
+    matches!(Model::ALL[model], Model::ShelterGlass | Model::ShelterGlassTagged | Model::ShelterRoofGlass | Model::ShelterRoofLeaves | Model::GreenhouseGlass | Model::PoolWater)
+}
+/// Beyond this (m) the overhead view shows only the villa fences' own walls and posts, which
+/// belong to the tile. A villa quarter has thousands of bays and they must leave room.
+const FENCES_ABOVE: f32 = 260.;
+fn fence(model: usize) -> bool {
+    (Model::FenceBrick as usize..=Model::WicketIron as usize).contains(&model)
 }
 impl Visible {
     pub(super) fn new() -> Self {
@@ -95,7 +101,7 @@ impl Visible {
         }
     }
     pub(super) fn bytes(&self) -> usize {
-        self.sorted.capacity() * size_of::<(u8, [f32; 16])>() + self.lights.capacity() * 48 + self.shops.capacity() * size_of::<(f32, u16, u16)>()
+        self.sorted.capacity() * size_of::<(u16, [f32; 16])>() + self.lights.capacity() * 48 + self.shops.capacity() * size_of::<(f32, u16, u16)>()
     }
 }
 impl Frame {
@@ -129,6 +135,7 @@ impl Frame {
                     });
                 }
                 if (status.street && away > mesh.reach)
+                    || (!status.street && away > FENCES_ABOVE && fence(p.model as usize))
                     || self.props.sorted.len() >= room
                     || !crate::city_cars::visible(mesh.bounds, clip * glam::Mat4::from_cols_array(&p.matrix))
                 {
@@ -140,7 +147,7 @@ impl Frame {
                 m[3] = f32::from(p.design);
                 m[7] = seconds.rem_euclid(9. * 13.) as f32;
                 self.props.counts[p.model as usize][level] += 1;
-                self.props.sorted.push((p.model as u8 * 3 + level as u8, m));
+                self.props.sorted.push((p.model as u16 * 3 + level as u16, m));
             }
         }
         self.shop_windows(eye, [seconds / 3600., dark]);
@@ -244,7 +251,7 @@ mod tests {
                     let up = |k: usize| f32::from(v[8 + k] as i8) / 127.;
                     assert!((up(0) * up(0) + up(1) * up(1) + up(2) * up(2) - 1.).abs() < 0.03);
                     // A print's slot, or a material. Below zero, old paint takes the hirer's colour.
-                    assert!(v[15] <= 103 || (129..=128 + 21).contains(&v[15]));
+                    assert!(v[15] <= 103 || (129..=128 + 24).contains(&v[15]));
                     assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || v[15] == 128 + 12));
                 }
             }

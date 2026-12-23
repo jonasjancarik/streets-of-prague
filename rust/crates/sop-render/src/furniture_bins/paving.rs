@@ -29,7 +29,7 @@ impl Status {
     }
 }
 const STREET: usize = (72 + 4314) * 44;
-pub(super) const CAPACITY: usize = 4096;
+pub(super) const CAPACITY: usize = 8192;
 /// Tree grates are drawn as far as they can be made out, from above and on foot (m), and
 /// leave half the room to the rest of the street.
 const GRATE_REACH: [f32; 2] = [300., 110.];
