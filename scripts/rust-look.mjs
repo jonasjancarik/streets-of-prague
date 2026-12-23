@@ -73,7 +73,8 @@ const places = o.at
       return { name, ...named[name], hour: hour || undefined, trams: trams === 'trams' };
     });
 const bank = join(main, '.codex-attachments/native-beta-1fc762a18d6a');
-const bin = resolve(o.bin ?? process.env.SOP_BINARY ?? (existsSync(join(root, '.night/sop-native.exe')) ? join(root, '.night/sop-native.exe') : join(main, 'rust/target/release/sop-native.exe')));
+const game = `sop-native${process.platform === 'win32' ? '.exe' : ''}`;
+const bin = resolve(o.bin ?? process.env.SOP_BINARY ?? (existsSync(join(root, '.night', game)) ? join(root, '.night', game) : join(main, 'rust/target/release', game)));
 const assets = resolve(o.assets ?? join(root, 'public'));
 const [width, height] = o.size.split('x');
 if (!existsSync(bin)) throw Error(`no game at ${bin}`);
@@ -121,7 +122,7 @@ async function look(place, hour, slot, set, tour, again = false) {
   const args = ['--stream', '--source-atmosphere', '--rapier-r1', '--rapier-r2', ...(o.life || place.trams ? life : []), ...(set.ao ? ['--ao', set.ao] : []),
     '--scripted', '--mute', '--test-initial-time-ms', '1781604000000', '--test-render-hz', '20', '--test-step-budget-ms', '250',
     '--diagnostics', 'basic', '--resume', 'auto', '--start-screen', 'off', '--data', set.data, '--assets', set.assets,
-    '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', 'dx12', '--present', 'immediate'];
+    '--save-dir', save, '--test-port', String(port), '--width', width, '--height', height, '--gpu-backend', process.platform === 'darwin' ? 'auto' : 'dx12', '--present', 'immediate'];
   await slot.take();
   const child = spawn(set.game, args, { windowsHide: true, env: { ...process.env, NO_COLOR: '1',
     RUST_LOG: process.env.RUST_LOG ?? 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn' } });
