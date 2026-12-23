@@ -540,6 +540,8 @@ pub struct Front<'a> {
     pub seed: f64,
     /// The highest level stretches of the wall's top: from, to, height.
     pub tops: Vec<[f64; 3]>,
+    /// Windows of the cellar, where the wall stands high over the pavement.
+    pub cellars: Vec<[f64; 4]>,
 }
 impl<'a> Front<'a> {
     pub fn new(wall: &'a Wall, width: f64, bay: f64, bays: usize, ground: f64, storey: f64, seed: f64) -> Self {
@@ -580,6 +582,7 @@ impl<'a> Front<'a> {
             storey,
             seed,
             tops,
+            cellars: Vec::new(),
         }
     }
     /// Floors with windows, by the lowest sill of the row's modules.
@@ -739,6 +742,7 @@ fn sample([w, h]: V, shade: f32) -> Wall {
         normal: [0., 0., 1.],
         shops: Vec::new(),
         plaques: Vec::new(),
+        foot: Vec::new(),
     }
 }
 /// Writes a sample front of every set as JSON, for `assets/facade-blocks/draw.py`

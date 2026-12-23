@@ -162,6 +162,8 @@ pub(super) struct Front {
     pub hole: [f64; 4],
     pub door: [f64; 2],
     pub guests: u32,
+    /// Its floor on the wall.
+    pub floor: f64,
 }
 impl Front {
     pub fn bytes(&self) -> usize {
@@ -558,7 +560,7 @@ pub(super) fn build(order: &Order) -> Option<Front> {
     // The sign's cable ends where the cornice begins.
     tris.retain(|t| t.points.iter().all(|p| f64::from(p.at[1]) < order.ceiling + 0.02));
     tris.shrink_to_fit();
-    Some(Front { tris, hole: [l, 0., r, top], door: [r - far, r - near], guests })
+    Some(Front { tris, hole: [l, 0., r, top], door: [r - far, r - near], guests, floor: 0. })
 }
 
 impl Output {
@@ -566,7 +568,7 @@ impl Output {
     pub(super) fn fronts(&mut self, wall: &Wall, fronts: &[Front]) -> Result<()> {
         for front in fronts {
             let [l, _, r, t] = front.hole;
-            let (x, y) = (l + (r - l) * 0.4871, t * 0.5133);
+            let (x, y) = (l + (r - l) * 0.4871, t * 0.5133 + front.floor);
             self.meter.tick(wall.input.len() + front.tris.len() * 6)?;
             let src = wall.input.as_chunks::<3>().0.iter().find(|s| {
                 let p = s.map(|v| [f64::from(v.facade[0]), f64::from(v.facade[1])]);
@@ -600,7 +602,7 @@ impl Output {
             for p in front.tris.iter().flat_map(|t| t.points.map(|p| (t, p))) {
                 let (t, p) = p;
                 let at = p.at.map(f64::from);
-                let d = [at[0] - a[0], at[1] - a[1]];
+                let d = [at[0] - a[0], at[1] + front.floor - a[1]];
                 let [s, w] = share(d);
                 let world = o + across * d[0] + up * d[1] + out * at[2];
                 let n = p.normal.map(f64::from);

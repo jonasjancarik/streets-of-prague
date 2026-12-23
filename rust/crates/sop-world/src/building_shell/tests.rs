@@ -189,7 +189,8 @@ fn actual_source_shell_keeps_complete_parent_area_and_fine_exclusion_transaction
         })
         .sum::<f64>();
     assert!(
-        (actual - expected).abs() < expected * 0.0001,
+        // Walls that end over the pavement go on down to it.
+        actual > expected * 0.9999 && actual < expected * 1.01,
         "bay split lost/duplicated source parent area: {actual}/{expected}"
     );
     let excluded = made.parents[0];
@@ -444,6 +445,7 @@ fn source_empty_join_funds_all_new_bytes_and_resets_source_identity() -> Result<
             normal: [0., 0., 1.],
             shops: Vec::new(),
             plaques: Vec::new(),
+            foot: Vec::new(),
         };
         let source = Arc::new(c::Source::new(&index, TileId(1, 1), [2; 32], vec![wall])?);
         let key = c::Key {

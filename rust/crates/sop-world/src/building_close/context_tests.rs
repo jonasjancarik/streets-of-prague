@@ -14,11 +14,13 @@ fn specs() -> Vec<GroupSpec> {
             id: 99,
             parents: vec![1, 3],
             normal: [0., 0., 1.],
+            foot: Vec::new(),
         },
         GroupSpec {
             id: 55,
             parents: vec![0],
             normal: [0., 0., 1.],
+            foot: Vec::new(),
         },
     ]
 }
@@ -233,6 +235,7 @@ fn packed_source_empty_inventory_is_funded_bound_to_ordinal_and_source_lifetime(
                 normal: [0., 0., 1.],
                 shops: Vec::new(),
                 plaques: Vec::new(),
+                foot: Vec::new(),
             })
             .collect::<Vec<_>>()
     };

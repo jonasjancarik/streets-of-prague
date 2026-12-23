@@ -79,6 +79,7 @@ pub struct GroupSpec {
     pub id: u32,
     pub parents: Vec<u32>,
     pub normal: [f32; 3],
+    pub foot: Vec<f32>,
 }
 /// A mapped shop at its wall; see `Wall::frontages`.
 #[derive(Clone, Copy, Debug)]
@@ -98,8 +99,23 @@ pub struct Wall {
     pub normal: [f32; 3],
     pub shops: Vec<[f32; 3]>,
     pub plaques: Vec<f32>,
+    /// How high the pavement lies along the wall, at even steps from its start to its end.
+    pub foot: Vec<f32>,
+}
+fn height_along(foot: &[f32], u: f64, width: f64) -> f64 {
+    if foot.len() < 2 || width <= 0. {
+        return 0.;
+    }
+    let k = (u / width).clamp(0., 1.) * (foot.len() - 1) as f64;
+    let i = (k as usize).min(foot.len() - 2);
+    let [a, b] = [i, i + 1].map(|i| f64::from(foot[i]));
+    a + (b - a) * (k - i as f64)
 }
 impl Wall {
+    /// The pavement's height at `u` metres along a wall `width` long, in façade metres.
+    pub fn pavement(&self, u: f64, width: f64) -> f64 {
+        height_along(&self.foot, u, width)
+    }
     /// Where the mapped shops of this front are: the place on the wall in map axes, the way
     /// out and the trade's word, as `Tables::words` numbers them.
     pub fn frontages(&self) -> impl Iterator<Item = Frontage> + '_ {
@@ -128,6 +144,7 @@ impl Wall {
             + self.links.capacity() * size_of::<Link>()
             + self.shops.capacity() * 12
             + self.plaques.capacity() * 4
+            + self.foot.capacity() * 4
     }
     /// How far off this front may still be shown in detail. The authored blocks have
     /// no middle level yet, so they stop where High does on every setting.
@@ -301,6 +318,10 @@ pub fn pick(seed: f64, column: f64, salt: f64) -> f64 {
     let n = (seed * 97. + column * 53. + salt * 181.) % 997.;
     ((n * (n + 71.) + 241.) % 997.) / 997.
 }
+/// Whether a bay of the ground floor is a shop.
+pub fn shop(w: f64, bay: usize, bays: usize) -> bool {
+    tables().shopfronts.contains(&module(w, bay, 0, bays))
+}
 pub fn module(w: f64, bay: usize, floor: usize, bays: usize) -> usize {
     let t = tables();
     let packed = ((w - w.floor()) * 32768.).floor();
@@ -331,7 +352,7 @@ pub fn module(w: f64, bay: usize, floor: usize, bays: usize) -> usize {
     if floor == 0 {
         let run = bays.min(8);
         let entrance = (pick(seed, 0., 1.) * run as f64).floor() as usize;
-        let residential = w.floor() < 2. && c >= 5;
+        let residential = w.floor() < 3. && c >= 5;
         if bay % run == entrance {
             if residential {
                 return t.f_door[look * 3];
@@ -347,7 +368,9 @@ pub fn module(w: f64, bay: usize, floor: usize, bays: usize) -> usize {
                     8
                 }];
         }
-        return t.f_wall[look * 4 + (pick(seed, (bay / 3) as f64, 3.) * 4.).floor() as usize];
+        // Three layouts keep to one kind of bay all along, the others change every three.
+        let group = bay / if c < 3 { 8 } else { 3 };
+        return t.f_wall[look * 4 + (pick(seed, group as f64, 3.) * 4.).floor() as usize];
     }
     if look == 13 {
         return if bays >= 4 && (bay == 0 || bay == bays - 1) {
@@ -673,6 +696,7 @@ pub(crate) fn gather_funded(
                 normal: spec.normal,
                 shops,
                 plaques,
+                foot: spec.foot,
             });
         }
         drop(ray_ordinals); // transient query indices never pin a published Source

@@ -65,11 +65,11 @@ pub(super) fn shop_mounts(
                 meter.tick(w.input.len() * 7)?;
                 if ![left, u, right]
                     .iter()
-                    .all(|&x| on_wall(w, x, 0.12) && on_wall(w, x, 0.8))
+                    .all(|&x| on_wall(w, x, w.pavement(x, width) + 0.12) && on_wall(w, x, 0.8))
                 {
                     continue;
                 }
-                if let Some(at) = world_at(w, u, 0.12) {
+                if let Some(at) = world_at(w, u, w.pavement(u, width) + 0.12) {
                     let wall = [at.x as f32, (at.y - 0.12) as f32, at.z as f32].map(f64::from);
                     let variant =
                         ((wall[0] * 13. + wall[2] * 7. + 0.5).floor().abs() % 2.) as usize;

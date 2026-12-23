@@ -614,7 +614,17 @@ steel over the window (`shutter` in `src/streetFacadeGL.ts`, `shopShutter` in
 chalkboard with their word out on the pavement (`chalkboard`), and a third of the shops
 have a red alarm box high on the wall (`alarmBox`). The native game instead builds whole
 shopfronts near the camera, each with a door and an invented name
-(`rust/crates/sop-world/src/building_close/geometry/shopfront.rs`).
+(`rust/crates/sop-world/src/building_close/geometry/shopfront.rs`). A shop there takes one
+to five bays by its trade, with one wide opening or several under one sign.
+
+The native game also decides which wall may have shops and doors, and how a house stands on
+a slope (`rust/crates/sop-world/src/building_shell/frontage.rs`). Rays from each wall find the
+street or pavement in front of it: main streets get rows of shops, side streets a few, mostly
+at corners, and walls on a courtyard none. A house takes its floor from the highest pavement
+along its street, so its windows stay level and clear of the ground. Downhill the plinth grows,
+with cellar windows where there is room; doors reach down to the pavement and shops step down
+one by one. The distant view of a wall doesn't have the lowered doors and cellar windows.
+`assets/facade-blocks/street.py` draws a real street's fronts in Blender without the game.
 Arched timber portals sit further back, with a meeting stile, a stone landing
 and enough steps to reach the threshold from the pavement.
 

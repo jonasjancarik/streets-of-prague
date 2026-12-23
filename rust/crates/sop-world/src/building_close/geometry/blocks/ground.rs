@@ -19,7 +19,7 @@ pub struct Ground {
     /// The grille is a lattice of flat bars.
     pub lattice: bool,
 }
-fn holes(layer: usize, bay: f64, h: f64) -> Vec<[f64; 4]> {
+pub fn holes(layer: usize, bay: f64, h: f64) -> Vec<[f64; 4]> {
     let t = tables();
     let mw = bay.min(t.f_street_width[layer]);
     let x = |v: f64| (bay - mw) * 0.5 + mw * v / 256.;
@@ -152,6 +152,24 @@ pub fn window(g: &Ground, layer: usize, j: usize, bay: f64, h: f64, seed: f64) -
     }
     out.0
 }
+/// An opening of the cellar: a barred window where there is height for one, or else a vent.
+pub fn cellar(g: Option<Ground>, o: [f64; 4], j: usize, seed: f64) -> Vec<Face> {
+    let mut out = Faces::default();
+    let plane = g.as_ref().map_or(-0.15, |g| g.plane.min(-0.12));
+    if o[3] - o[1] < 0.75 {
+        vent(&mut out, o);
+    } else {
+        out.reveal(&[[o[0], o[1]], [o[2], o[1]], [o[2], o[3]], [o[0], o[3]]], 0., plane);
+        let from = out.0.len();
+        out.moulding(&[[o[1] - 0.035, 0.002], [o[1] - 0.034, 0.05], [o[1] - 0.004, 0.052], [o[1] + 0.004, 0.002]], o[0] - 0.03, o[2] + 0.03, true, PAINT);
+        out.sheet(from, color(0x7c7f7c));
+        Window::pick(Sash::Casement.fit(o[2] - o[0]), seed, j, 0).shut().build(&mut out, o, plane);
+        if pick(seed, 5., 71.) < 0.8 {
+            grille(&mut out, o, false);
+        }
+    }
+    out.0
+}
 /// Slanting bars crossing in lozenges, painted white.
 fn lattice(out: &mut Faces, [l, b, r, t]: [f64; 4]) {
     let from = out.0.len();
@@ -249,7 +267,26 @@ pub fn plinth(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Face
         for [a, c] in between(f, module, j, [0., top], |door| if door { [0.10, 0., 0.] } else { [0.03, 0.03, 0.03] }) {
             // Vents stand in the plinth: it runs on below and above them.
             let from = out.0.len();
-            out.moulding(&[[-0.8, depth], [top - 0.02, depth], [top, depth - 0.02], [top + 0.012, 0.002]], a, c, false, kind);
+            out.moulding(&[[0., depth], [top - 0.02, depth], [top, depth - 0.02], [top + 0.012, 0.002]], a, c, false, kind);
+            if kind == PLASTER {
+                for q in &mut out.0[from..] {
+                    for p in &mut q.points {
+                        *p = plaster(*p, Finish::Smooth, 0., 0.94);
+                    }
+                }
+            }
+        }
+        // Down the slope it goes on as far as the pavement, round the cellar's windows and
+        // unbroken under the vents.
+        for [a, c] in between(f, module, j, [-12., 0.], |door| if door { [0.10, 12., 0.] } else { [0.; 3] }) {
+            let from = out.0.len();
+            let slope = slope::Slope { doors: BTreeMap::new(), cuts: Vec::new(), cellars: f.cellars.iter().map(|o| (0, *o)).collect() };
+            for r in slope.base([a, c], -12.) {
+                out.flat(r, depth, kind, 1.);
+            }
+            for o in f.cellars.iter().filter(|o| o[0] >= a && o[2] <= c) {
+                out.reveal(&[[o[0], o[1]], [o[2], o[1]], [o[2], o[3]], [o[0], o[3]]], depth, 0.);
+            }
             if kind == PLASTER {
                 for q in &mut out.0[from..] {
                     for p in &mut q.points {

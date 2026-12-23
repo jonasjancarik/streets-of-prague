@@ -40,6 +40,230 @@ fn parts(face: &crate::building_stone::CompleteFacade, style: usize) -> String {
     }
     format!("{} vertices, floors {floors:?}, kinds {kinds:?}, panes {panes:?}", face.positions().len())
 }
+/// Every wall near a place, with its tile.
+fn walls_near(place: [f64; 3], mut each: impl FnMut(&crate::bounded::World, &Wall)) -> Result<()> {
+    source_near(place, |world, _, wall, _| each(world, wall))
+}
+fn source_near(place: [f64; 3], mut each: impl FnMut(&crate::bounded::World, &Arc<Source>, &Wall, [f64; 2])) -> Result<()> {
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files { data: public.join("data/praha_now"), public };
+    let index = Arc::new(crate::MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let [x, y] = index.projection()?.to_local(place[1], place[0])?;
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let id = TileId(((x + index.origin[0]) / index.tile).floor() as _, ((y + index.origin[1]) / index.tile).floor() as _);
+    let mut bytes = ready(crate::tile_job::TileBytes::fetch(&files, &index, id))?;
+    ready(bytes.fetch_shell(&files, &index, building_shell::Request::Requested));
+    let tile = bytes
+        .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+        .with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::Generated)
+        .build_r1(index.clone(), Some(sources), None, || false)?;
+    let shell = tile.shell.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().context("no building shell")?;
+    let source = shell.close.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
+    for wall in &source.walls {
+        if (f64::from(wall.bounds[0][0]) - x).hypot(f64::from(wall.bounds[0][2]) + y) < place[2] {
+            each(&tile.world, &source, wall, [x, y]);
+        }
+    }
+    Ok(())
+}
+/// How doors, windows and shops of the ground floor meet the pavement outside them.
+#[test]
+#[ignore = "needs the map of Prague"]
+fn openings_and_the_ground_outside() -> Result<()> {
+    let places = [
+        ("Karlin, flat", 50.0924, 14.4495), ("Nusle", 50.0627, 14.4405), ("Zizkov", 50.0845, 14.4530), ("Vinohrady", 50.0755, 14.4420),
+        ("Mala Strana", 50.0885, 14.3985), ("Smichov", 50.0700, 14.4000), ("Vrsovice", 50.0690, 14.4560), ("Letna", 50.0990, 14.4250),
+        ("Brevnov", 50.0850, 14.3600), ("Haje", 50.0320, 14.5270), ("Hanspaulka", 50.1060, 14.3800), ("Old Town", 50.0870, 14.4210),
+    ];
+    // A third of them at a time: SOP_PART=0..2.
+    let part = std::env::var("SOP_PART").ok().and_then(|v| v.parse::<usize>().ok());
+    for (_, (name, lat, lon)) in places.into_iter().enumerate().filter(|(i, _)| part.is_none_or(|p| i % 3 == p)) {
+        let mut drops = Vec::new();
+        let (mut walls, mut uneven) = (0, 0);
+        let mut n = [0usize; 14];
+        let mut lifted = Vec::new();
+        walls_near([lat, lon, 350.], |world, w| {
+            let a = w.input[0].facade;
+            let (style, width) = (a[3].floor() as usize, f64::from(a[2] % 1024.));
+            if style > 4 || width < 3. {
+                return;
+            }
+            let base = |v: &InputVertex| v.vertex.position[1] - v.facade[1];
+            let datum = base(&w.input[0]);
+            if w.input.iter().any(|v| (base(v) - datum).abs() > 0.05) {
+                uneven += 1;
+            }
+            let low = w.input.iter().map(|v| v.facade[1]).fold(f32::INFINITY, f32::min);
+            // Walls that end over the pavement: a hole, or an oriel and the like.
+            let mid = [0, 2].map(|k| f64::from(w.bounds[0][k] + w.bounds[1][k]) * 0.5 + f64::from(w.normal[k]) * 0.5);
+            let gap = f64::from(low + datum) - world.mapped_fence_height(mid[0], -mid[1]);
+            if gap > 0.1 {
+                lifted.push(gap);
+            }
+            if low > 1. {
+                return;
+            }
+            walls += 1;
+            let look = (((f64::from(a[3]) - style as f64) * 32768.).floor() as usize) % 16;
+            let pitch = if look == 13 { tables().f_mod[13] } else { tables().f_bay[style] };
+            let bays = (width / pitch + 0.5).floor() as usize;
+            if bays == 0 {
+                return;
+            }
+            let bay = width / bays as f64;
+            let ground = tables().f_ground[style];
+            // Along the wall on the map, half a metre outside it.
+            let (p, q) = w.input.iter().fold((&w.input[0], &w.input[0]), |(p, q), v| (if v.facade[0] < p.facade[0] { v } else { p }, if v.facade[0] > q.facade[0] { v } else { q }));
+            let at = |u: f64| {
+                let k = (u - f64::from(p.facade[0])) / f64::from(q.facade[0] - p.facade[0]).max(0.01);
+                let f = |i: usize| f64::from(p.vertex.position[i]) + (f64::from(q.vertex.position[i]) - f64::from(p.vertex.position[i])) * k + f64::from(w.normal[i]) * 0.5;
+                world.mapped_fence_height(f(0), -f(2)) - f64::from(datum)
+            };
+            let line = (0..=bays * 2).map(|i| at(i as f64 * bay / 2.)).collect::<Vec<_>>();
+            let (lo, hi) = line.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
+            drops.push(hi - lo);
+            for j in 0..bays {
+                let layer = module(f64::from(a[3]), j, 0, bays);
+                let (left, right) = (line[j * 2], line[j * 2 + 2]);
+                let mid = line[j * 2 + 1];
+                let door = tables().f_door.contains(&layer);
+                let shop = tables().shopfronts.contains(&layer);
+                let sill = tables().openings[layer].iter().map(|r| (1. - r[3] / 512.) * ground).fold(f64::INFINITY, f64::min);
+                let above = left.max(right).max(mid);
+                n[10] += usize::from(door && mid < -0.6);
+                n[11] += usize::from(mid < -1.);
+                n[12] += usize::from(mid < -ground);
+                n[13] += 1;
+                if door || shop {
+                    n[if door { 0 } else { 3 }] += 1;
+                    n[if door { 1 } else { 4 }] += usize::from(above > 0.25);
+                    n[if door { 2 } else { 5 }] += usize::from(left.min(right).min(mid) < -0.25);
+                } else if sill.is_finite() {
+                    n[6] += 1;
+                    n[7] += usize::from(above > sill + 0.02);
+                    n[8] += usize::from(above > sill + 0.6);
+                }
+                n[9] += usize::from(above > ground);
+            }
+        })?;
+        lifted.sort_by(f64::total_cmp);
+        println!("LIFTED {name}: {} walls; under 0.5 m {}, under 1.5 m {}, under 2.5 m {}", lifted.len(), lifted.iter().filter(|g| **g < 0.5).count(), lifted.iter().filter(|g| **g < 1.5).count(), lifted.iter().filter(|g| **g < 2.5).count());
+        drops.sort_by(f64::total_cmp);
+        let part = |k: f64| drops.get((drops.len() as f64 * k) as usize).copied().unwrap_or_default();
+        println!("{name}: {walls} walls, {uneven} with a broken level; the pavement falls {:.2} m (median), {:.2} (75%), {:.2} (90%), {:.2} (98%)", part(0.5), part(0.75), part(0.9), part(0.98));
+        println!("   doors {}: {} sunk, {} floating; shops {}: {} sunk, {} floating; windows {}: {} touch the ground, {} mostly under; {} bays wholly under\n   of {} bays {} stand over 1 m up and {} over a storey; {} doors over 0.6 m up", n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], n[9], n[13], n[11], n[12], n[10]);
+    }
+    Ok(())
+}
+/// Writes the detailed fronts round a place, with the ground, for assets/facade-blocks/street.py
+/// to draw without the game: `SOP_STREET=out.bin SOP_FRONTS=lat,lon,metres`.
+#[test]
+#[ignore = "needs the map of Prague and writes a file"]
+fn write_street() -> Result<()> {
+    let Ok(path) = std::env::var("SOP_STREET") else { return Ok(()) };
+    let place = std::env::var("SOP_FRONTS").unwrap_or("50.0924,14.4495,45".into());
+    let place = place.split(',').map(|v| v.parse::<f64>()).collect::<std::result::Result<Vec<_>, _>>()?;
+    let place = [place[0], place[1], place[2]];
+    let mut list = Vec::new();
+    let mut ground = Vec::<f32>::new();
+    let mut origin = [0f64; 3];
+    const N: usize = 160;
+    source_near(place, |world, source, wall, [x, y]| {
+        if ground.is_empty() {
+            origin = [x, world.mapped_fence_height(x, y), -y];
+            let step = place[2] * 2.4 / N as f64;
+            for i in 0..=N {
+                for j in 0..=N {
+                    let [dx, dz] = [i, j].map(|k| k as f64 * step - place[2] * 1.2);
+                    ground.extend([dx as f32, (world.mapped_fence_height(x + dx, y - dz) - origin[1]) as f32, dz as f32]);
+                }
+            }
+        }
+        let key = Key { ticket: Ticket { tile: source.tile, generation: 1 }, wall: wall.id, generation: 1, digest: source.digest };
+        list.push(prepare(source.clone(), key));
+    })?;
+    for mapped in [true, false] {
+        let count = |n: usize| geometry::WIDTHS.with_borrow(|w| w.iter().filter(|w| **w == (n, mapped)).count());
+        println!("shops {} the map by bays, one to five: {:?}", if mapped { "on" } else { "not on" }, [1, 2, 3, 4, 5].map(count));
+    }
+    for e in list.iter().filter_map(|p| p.as_ref().err()).filter(|e| e.downcast_ref::<SourceNone>().is_none()) {
+        println!("left out: {e:#}");
+    }
+    if path.is_empty() {
+        return Ok(());
+    }
+    let mut words = vec![N as f32 + 1.];
+    words.extend(&ground);
+    for p in list.iter().flatten() {
+        let c = p.facade.complete();
+        for i in 0..c.positions().len() {
+            let at = c.positions()[i];
+            words.extend((0..3).map(|k| (f64::from(at[k]) - origin[k]) as f32));
+            words.extend(c.colors()[i]);
+            words.extend(c.details()[i]);
+            words.extend(&c.facades()[i][..2]);
+        }
+    }
+    println!("{} fronts, {} left out, {} vertices", list.iter().flatten().count(), list.iter().filter(|p| p.is_err()).count(), words.len() / 12);
+    std::fs::write(path, words.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>())?;
+    Ok(())
+}
+/// Writes the shops and the house on a slope that assets/review/export.py puts in the review
+/// catalogue: `SOP_SAMPLES=folder`.
+#[test]
+#[ignore = "writes files for the review catalogue"]
+fn write_samples() -> Result<()> {
+    let Ok(folder) = std::env::var("SOP_SAMPLES") else { return Ok(()) };
+    let bytes = |words: Vec<f32>| words.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>();
+    std::fs::write(format!("{folder}/shops.bin"), bytes(geometry::samples()))?;
+    let index = Arc::new(crate::MapIndex::decode(include_bytes!("../../../../tests/fixtures/ujezd/index.json"))?);
+    // A corner of Vinohrady: seven bays, the pavement falling by 2.4 metres.
+    let (style, look, bays, floors) = (0usize, 7usize, 7., 2.);
+    let bay = tables().f_bay[style] as f32;
+    let (w, h) = (bay * bays, (tables().f_ground[style] + tables().f_storey[style] * floors) as f32 + 0.6);
+    let fall = 2.4f32;
+    let best = (0..32u32)
+        .flat_map(|pick| (0..5u32).map(move |comp| (pick, comp)))
+        .filter_map(|(pick, comp)| {
+            let facade = f64::from(pick * 1024 + 14 * 32 + look as u32) / 32768. + (f64::from(comp) + 0.5) / 8. / 32768. + style as f64;
+            let door = (0..7).find(|&j| cell::house_door(module(facade, j, 0, 7)))?;
+            let shops = (0..7).filter(|&j| tables().shopfronts.contains(&module(facade, j, 0, 7))).count();
+            (door < 3 && (2..5).contains(&shops)).then_some(facade as f32)
+        })
+        .next()
+        .context("no such house")?;
+    let corner = |x: f32, y: f32| InputVertex {
+        vertex: Vertex { position: [-x, y, 0.], normal: [0., 0., 1.], color: [0.60, 0.50, 0.33], uv: [0.; 2] },
+        facade: [x, y, w + floors as f32 * 1024., best],
+        sky: 1.,
+    };
+    let input = [[0., -3.], [w, h], [w, -3.], [0., -3.], [0., h], [w, h]].map(|p| corner(p[0], p[1])).to_vec();
+    let wall = Wall {
+        id: 7,
+        parents: vec![0, 1],
+        input,
+        links: Vec::new(),
+        bounds: [[-w, -3., 0.], [0., h, 0.]],
+        normal: [0., 0., 1.],
+        shops: Vec::new(),
+        plaques: Vec::new(),
+        foot: (0..=20).map(|i| -fall * i as f32 / 20.).collect(),
+    };
+    let tile = TileId(0, 0);
+    let source = Arc::new(Source::new(&index, tile, [7; 32], vec![wall])?);
+    let made = prepare(source, Key { ticket: Ticket { tile, generation: 1 }, wall: 7, generation: 1, digest: [7; 32] })?;
+    let c = made.facade.complete();
+    let mut words = Vec::new();
+    for i in 0..c.positions().len() {
+        words.extend(c.positions()[i]);
+        words.extend(c.colors()[i]);
+        words.extend(c.details()[i]);
+        words.extend(&c.facades()[i][..2]);
+    }
+    std::fs::write(format!("{folder}/slope.bin"), bytes(words))?;
+    println!("a house {w:.1} by {h:.1} m, facade {best}");
+    Ok(())
+}
 /// `SOP_FRONTS=lat,lon,metres` measures another place.
 #[test]
 #[ignore = "needs the map of Prague"]
@@ -124,6 +348,7 @@ fn a_very_long_wall_always_fits() {
                 normal: [0., 0., 1.],
                 shops: Vec::new(),
                 plaques: Vec::new(),
+                foot: Vec::new(),
             };
             let tile = TileId(0, 0);
             let source = Arc::new(Source::new(&index, tile, [7; 32], vec![wall]).unwrap());

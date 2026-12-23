@@ -1,7 +1,7 @@
-//! Whole shopfronts: one shop to a unit of one or two bays, each with its own door,
+//! Whole shopfronts: one shop to a unit of one to five bays, each with its own floor, door,
 //! windows, fascia and paper. The art is rust/assets/shop-art-v1 (assets/facades/shop-art.mjs).
 //! Everything is in wall metres: x along the wall (right to left as seen from the street),
-//! y up from the pavement, z out.
+//! y up from the shop's floor, which lies at the pavement by its door, z out.
 use super::{
     kit::{self, Face},
     *,
@@ -232,6 +232,30 @@ impl Build {
         self.minus(r, [b, t], z, m, 0.78);
         self.below([l, r], t, z, m, 0.6);
     }
+    /// Fills the corners of a square opening down to a flat arch, with its stones if `ring`.
+    fn arch(&mut self, [l, r]: [f64; 2], top: f64, rise: f64, [z0, z1]: [f64; 2], m: Mat, ring: bool) {
+        let half = (r - l) * 0.5;
+        let radius = (half * half + rise * rise) / (2. * rise);
+        let (cx, cy) = ((l + r) * 0.5, top - radius);
+        let wide = (half / radius).clamp(-1., 1.).asin();
+        const N: usize = 12;
+        let at = |i: usize, out: f64| {
+            let a = wide * (i as f64 / N as f64 * 2. - 1.);
+            [cx + a.sin() * (radius + out), cy + a.cos() * (radius + out)]
+        };
+        for i in 0..N {
+            let ([x, y], [u, v]) = (at(i, 0.), at(i + 1, 0.));
+            self.quad([[x, y, z1], [u, v, z1], [u, top, z1], [x, top, z1]], m, 1.);
+            self.quad([[x, y, z0], [u, v, z0], [u, v, z1], [x, y, z1]], m, 0.62);
+            if ring {
+                let front = z1 + 0.05;
+                let ([p, q], [s, t]) = (at(i, 0.21), at(i + 1, 0.21));
+                self.quad([[x, y, front], [u, v, front], [s, t, front], [p, q, front]], m, if i % 2 == 0 { 1. } else { 0.95 });
+                self.quad([[x, y, z1], [u, v, z1], [u, v, front], [x, y, front]], m, 0.62);
+                self.quad([[p, q, front], [s, t, front], [s, t, z1], [p, q, z1]], m, 0.97);
+            }
+        }
+    }
     fn art(&mut self, [l, b, r, t]: R, z: f64, a: &Art, until: u32) {
         let [u, v, w, h] = a.rect;
         // Half a texel in, so neighbours on the sheet stay out of the filter.
@@ -295,6 +319,44 @@ impl Build {
     }
 }
 
+/// How many bays a shop takes, by trade: a tobacconist one, a grocer up to five.
+fn size(word: i32, key: u32) -> usize {
+    let shares: [f64; 5] = if word_is(word, &["POTRAVINY", "BANKA", "DROGERIE", "NÁBYTEK", "ELEKTRO", "SPORT"]) {
+        [0.04, 0.24, 0.36, 0.22, 0.14]
+    } else if word_is(word, &["RESTAURACE", "PIVNICE", "MÓDA", "KNIHKUPECTVÍ", "KAVÁRNA", "GALERIE", "LÉKÁRNA", "OBUV"]) {
+        [0.12, 0.40, 0.32, 0.12, 0.04]
+    } else if word_is(word, &["TRAFIKA", "SMĚNÁRNA", "ŠPERKY", "MOBILY", "ZMRZLINA", "MASÁŽE", "KVĚTINY", "HODINY", "ZÁMEČNICTVÍ"]) {
+        [0.72, 0.25, 0.03, 0., 0.]
+    } else {
+        [0.26, 0.46, 0.22, 0.06, 0.]
+    };
+    let mut at = chance(key, 60);
+    1 + shares.iter().position(|s| { at -= s; at < 0. }).unwrap_or(1)
+}
+/// The bays taken by shops on the map: each spreads from its own over the plain ones beside it.
+pub(super) fn claims(shops: &BTreeMap<usize, Mapped>, bays: usize, free: impl Fn(usize) -> bool) -> std::collections::BTreeSet<usize> {
+    let mut out = shops.keys().copied().collect::<std::collections::BTreeSet<_>>();
+    for (&j, m) in shops {
+        let (mut lo, mut hi) = (j, j);
+        let want = size(m.word, m.shop);
+        // Never up to the door of another shop's bay, so that both keep their own.
+        let open = |k: usize, out: &std::collections::BTreeSet<usize>| k < bays && !out.contains(&k) && free(k);
+        while hi - lo + 1 < want {
+            let up = open(hi + 1, &out);
+            let down = lo > 0 && open(lo - 1, &out);
+            if up && (!down || (hi - j) <= (j - lo)) {
+                hi += 1;
+                out.insert(hi);
+            } else if down {
+                lo -= 1;
+                out.insert(lo);
+            } else {
+                break;
+            }
+        }
+    }
+    out
+}
 pub(super) struct BoardAt {
     pub bay: usize,
     pub x: f64,
@@ -304,6 +366,10 @@ pub(super) struct BoardAt {
 #[derive(Default)]
 pub(super) struct Fronts {
     pub faces: Vec<Face>,
+    /// The faces of each shop and the height of its floor on the wall.
+    pub parts: Vec<(std::ops::Range<usize>, f64)>,
+    /// The stretch of wall each shop takes, and its floor.
+    pub floors: Vec<([f64; 2], f64)>,
     pub covered: Vec<bool>,
     /// Stretches of pavement edge that must stay clear for customers.
     pub doors: Vec<[f64; 2]>,
@@ -319,6 +385,8 @@ impl Fronts {
     }
     pub fn bytes(&self) -> usize {
         self.faces.capacity() * size_of::<Face>()
+            + self.parts.capacity() * size_of::<(std::ops::Range<usize>, f64)>()
+            + self.floors.capacity() * size_of::<([f64; 2], f64)>()
             + self.faces.iter().map(|f| f.points.capacity() * size_of::<P>()).sum::<usize>()
             + self.whole.iter().map(shop_front::Front::bytes).sum::<usize>()
     }
@@ -330,6 +398,8 @@ pub(super) struct Row<'a> {
     pub bay: f64,
     pub bays: usize,
     pub ground: f64,
+    /// Where nought lies on the wall.
+    pub floor: f64,
     pub style: usize,
     pub interwar: bool,
     pub seed: f64,
@@ -462,6 +532,11 @@ struct Unit {
     free: [bool; 2],
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Bays of every shop built, and whether the map names it.
+    pub(in crate::building_close) static WIDTHS: std::cell::RefCell<Vec<(usize, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 /// `displays` are mapped shops by bay.
 pub(super) fn plan(
     row: &Row,
@@ -481,13 +556,35 @@ pub(super) fn plan(
             j += 1;
             continue;
         }
-        let pair = j + 1 < row.bays
-            && shop(j + 1)
-            && j.is_multiple_of(2)
-            && !(displays.contains_key(&j) && displays.contains_key(&(j + 1)));
-        let count = 1 + usize::from(pair);
-        let mapped = displays.get(&j).or_else(|| displays.get(&(j + 1)).filter(|_| pair));
-        let own = (row.seed as u32) * 64 + j as u32 / 2 + (row.width * 8.) as u32 * 65536;
+        let own = (row.seed as u32) * 64 + j as u32 + (row.width * 8.) as u32 * 65536;
+        let mut n = (chance(own, 1) * f64::from(COMMON.iter().map(|c| c.1).sum::<u32>())) as u32;
+        let trade = word(
+            COMMON
+                .iter()
+                .find(|c| {
+                    let hit = n < c.1;
+                    n = n.wrapping_sub(c.1);
+                    hit
+                })
+                .map_or("MÓDA", |c| c.0),
+        );
+        // The shops of the map come first; the bays left between them are let to others.
+        let end = (j..row.bays).find(|&k| !shop(k)).unwrap_or(row.bays);
+        let mut anchors = displays.range(j..end);
+        let anchor = anchors.next();
+        let next = anchors.next().map_or(end, |n| n.0 - (n.0 - anchor.map_or(j, |a| *a.0) - 1) / 2);
+        let (count, mapped) = match anchor {
+            Some((&k, m)) => {
+                let want = size(m.word, m.shop);
+                if k - j < want {
+                    (want.max(k - j + 1).min(next - j), Some(m))
+                } else {
+                    (size(trade, own).min(k - (want - 1) / 2 - j), None)
+                }
+            }
+            None => (size(trade, own).min(end - j), None),
+        };
+        let count = count.min((15. / row.bay) as usize).max(1);
         let free = [j == 0 || !shop(j - 1), j + count >= row.bays || !shop(j + count)];
         let unit = match mapped {
             Some(&m) => Unit {
@@ -499,26 +596,14 @@ pub(super) fn plan(
                 mapped: Some(m),
                 free,
             },
-            None => {
-                let mut n = (chance(own, 1) * f64::from(COMMON.iter().map(|c| c.1).sum::<u32>())) as u32;
-                let name = COMMON
-                    .iter()
-                    .find(|c| {
-                        let hit = n < c.1;
-                        n = n.wrapping_sub(c.1);
-                        hit
-                    })
-                    .map_or("MÓDA", |c| c.0);
-                Unit { from: j, count, key: own, word: word(name), open: chance(own, 2) > 0.11, mapped: None, free }
-            }
+            None => Unit { from: j, count, key: own, word: trade, open: chance(own, 2) > 0.11, mapped: None, free },
         };
         meter.tick(64 + row.wall.input.len() * 24)?;
         if let Some(sign) = build(row, &unit, last, &mut out) {
             last = sign;
-            out.covered[j] = true;
-            if pair {
-                out.covered[j + 1] = true;
-            }
+            out.covered[j..j + count].fill(true);
+            #[cfg(test)]
+            WIDTHS.with_borrow_mut(|w| w.push((count, mapped.is_some())));
         }
         j += count;
     }
@@ -587,20 +672,27 @@ fn kick_brass(kind: Kind) -> bool {
     matches!(kind, Kind::Timber | Kind::Stone)
 }
 
-/// The wall round an opening with its plinth and cornice. Nothing of the plinth is left
-/// within `band` of the opening.
-fn round_wall(b: &mut Build, row: &Row, [x0, x1]: [f64; 2], [l, _, r, top]: R, band: f64) {
+/// The wall round a shop's openings with its plinth and cornice. Nothing of the plinth is
+/// left within `band` of them.
+fn round_wall(b: &mut Build, row: &Row, [x0, x1]: [f64; 2], openings: &[[f64; 2]], top: f64, band: f64) {
     let panel = row.style == 3;
     let around = if row.style < 2 { RULED } else { PLASTER };
-    b.front([x0, 0., l, row.ground], 0., around, 1.);
-    b.front([r, 0., x1, row.ground], 0., around, 1.);
-    b.front([l, top, r, row.ground], 0., around, 1.);
+    let mut from = x0;
+    let mut piers = Vec::new();
+    for (i, &[l, r]) in openings.iter().enumerate() {
+        b.front([from, 0., l, row.ground], 0., around, 1.);
+        b.front([l, top, r, row.ground], 0., around, 1.);
+        piers.push([if i == 0 { x0 } else { from + band }, l - band]);
+        from = r;
+    }
+    b.front([from, 0., x1, row.ground], 0., around, 1.);
+    piers.push([from + band, x1]);
     let plinth: &[V] = if panel {
         &[[0.01, 0.002], [0.025, 0.035], [0.33, 0.035], [0.35, 0.002]]
     } else {
         &[[0.01, 0.002], [0.04, 0.057], [0.47, 0.057], [0.50, 0.071], [0.54, 0.071], [0.57, 0.003]]
     };
-    for side in [[x0, l - band], [r + band, x1]] {
+    for side in piers {
         b.course(side, plinth, 4, None);
     }
     let e = row.ground - 0.025;
@@ -611,6 +703,31 @@ fn round_wall(b: &mut Build, row: &Row, [x0, x1]: [f64; 2], [l, _, r, top]: R, b
         ];
         let light: &[V] = &[[e - 0.105, 0.003], [e - 0.096, 0.054], [e - 0.018, 0.054], [e, 0.003]];
         b.course([x0, x1], if row.style < 2 { heavy } else { light }, 3, None);
+    }
+}
+/// Down the slope from the door the shop stands on a course of granite that reaches the
+/// pavement.
+fn step_down(b: &mut Build, row: &Row, [x0, x1]: [f64; 2], [dl, dr]: [f64; 2]) {
+    for [a, c] in [[x0, dl], [dr, x1]] {
+        let low = [a, c].map(|x| row.wall.pavement(x, row.width) - row.floor).into_iter().fold(0., f64::min);
+        if low > -0.05 || c - a < 0.05 {
+            continue;
+        }
+        let y = low - 0.12;
+        b.front([a, y, c, -0.012], 0.128, STONE, 0.95);
+        b.quad([[a, -0.012, 0.128], [c, -0.012, 0.128], [c, 0., 0.116], [a, 0., 0.116]], STONE, 1.);
+        b.above([a, c], 0., [-0.3, 0.116], STONE, 0.9);
+        b.plus(c, [y, 0.], [0., 0.128], STONE, 0.84);
+        b.minus(a, [y, 0.], [0., 0.128], STONE, 0.84);
+    }
+}
+impl Fronts {
+    /// Puts a shop on the wall, at the height of its floor.
+    fn stand(&mut self, mut b: Build, row: &Row, ends: [f64; 2]) {
+        let from = self.faces.len();
+        self.faces.append(&mut b.faces);
+        self.parts.push((from..self.faces.len(), row.floor));
+        self.floors.push((ends, row.floor));
     }
 }
 /// Which modelled front a shop gets: a noodle bar on the map by its name, an invented one by
@@ -632,6 +749,10 @@ fn modelled(unit: &Unit, name: &Art) -> Option<shop_front::Trade> {
 }
 /// A shop modelled whole, with the wall that is left around it.
 fn whole(row: &Row, unit: &Unit, trade: shop_front::Trade, name: &Art, mapped: Option<Name>, span: V, ceiling: f64, out: &mut Fronts) -> Option<shop_front::Front> {
+    // It takes two bays; a wider shop is built below.
+    if unit.count > 2 {
+        return None;
+    }
     let until = mapped.map_or_else(|| closing(unit.word, unit.key), |n| n.closes);
     let letters = mapped.filter(|n| n.make != Make::Lightbox);
     let mut sign = name.rect;
@@ -639,7 +760,7 @@ fn whole(row: &Row, unit: &Unit, trade: shop_front::Trade, name: &Art, mapped: O
         // The whole slot, so that the letters keep their proportions on the board.
         sign = [sign[0] - n.ink[0], sign[1] - n.ink[1], 512., 64.];
     }
-    let front = shop_front::build(&shop_front::Order {
+    let mut front = shop_front::build(&shop_front::Order {
         trade,
         key: unit.key,
         span,
@@ -650,13 +771,15 @@ fn whole(row: &Row, unit: &Unit, trade: shop_front::Trade, name: &Art, mapped: O
         last: out.whole.last().map(|f| f.guests),
     })?;
     let [l, b, r, t] = front.hole;
-    if ![l - 0.1, (l + r) * 0.5, r + 0.1].iter().all(|&x| [b + 0.06, 1.2, t, ceiling].iter().all(|&y| on_wall(row.wall, x, y))) {
+    if ![l - 0.1, (l + r) * 0.5, r + 0.1].iter().all(|&x| [b + 0.06, 1.2, t, ceiling].iter().all(|&y| on_wall(row.wall, x, y + row.floor))) {
         return None;
     }
     let mut build = Build::default();
     let ends = [unit.from as f64 * row.bay, (unit.from + unit.count) as f64 * row.bay];
-    round_wall(&mut build, row, ends, front.hole, shop_front::SURROUND);
-    out.faces.append(&mut build.faces);
+    round_wall(&mut build, row, ends, &[[l, r]], t, shop_front::SURROUND);
+    step_down(&mut build, row, ends, front.door);
+    front.floor = row.floor;
+    out.stand(build, row, ends);
     if until > 20 {
         out.lights.push(([l + 0.05, r - 0.05], if until == ALWAYS { 2 } else { u8::from(until > 23) }));
     }
@@ -712,6 +835,7 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         _ => if mix < 0.62 { Kind::Plaster } else if mix < 0.85 { Kind::Aluminium } else { Kind::Modern },
     };
     let (x0, x1) = (unit.from as f64 * row.bay, (unit.from + unit.count) as f64 * row.bay);
+    let pavement = |x: f64| row.wall.pavement(x, row.width);
     // Stand clear of whatever else hangs on this wall.
     let margin = match kind {
         Kind::Timber => 0.17,
@@ -719,8 +843,8 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         Kind::Plaster => 0.30,
         Kind::Stone => 0.42,
     };
-    let clear = |margin: f64| {
-        let (mut l, mut r) = (x0 + margin, x1 - margin);
+    let clear = |[l, r]: [f64; 2]| {
+        let (mut l, mut r) = (l, r);
         for &[a, b] in row.busy {
             if b + 0.05 < l || a - 0.05 > r {
                 continue;
@@ -729,13 +853,63 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         }
         [l, r]
     };
-    let [l, r] = clear(margin);
-    if r - l < 2. {
+    // One wide opening, or several with piers of the house's own wall between them.
+    let spread = match kind {
+        Kind::Aluminium | Kind::Modern => [0.80, 0.55, 0.25],
+        _ => [0.60, 0.22, 0.],
+    };
+    let whole_width = unit.count == 1 || unit.count < 5 && chance(key, 61) < spread[unit.count - 2];
+    let mut openings = Vec::<[f64; 2]>::new();
+    if whole_width {
+        openings.push(clear([x0 + margin, x1 - margin]));
+    } else {
+        let pier = margin + 0.14;
+        let mut k = 0;
+        while k < unit.count {
+            let rest = unit.count - k;
+            let n = if unit.count > 2 && rest > 1 && chance(key, 62 + k as u32) < 0.42 { 2 } else { 1 };
+            let (a, c) = (x0 + k as f64 * row.bay, x0 + (k + n) as f64 * row.bay);
+            openings.push(clear([a + if k == 0 { margin } else { pier }, c - if rest == n { margin } else { pier }]));
+            k += n;
+        }
+        openings.retain(|o| o[1] - o[0] > 1.35);
+    }
+    if openings.iter().all(|o| o[1] - o[0] < 2.) {
         return None;
     }
+    let (l, r) = (openings[0][0], openings[openings.len() - 1][1]);
+    // The door: anywhere on the level, at the upper end where the street climbs.
+    let fall = {
+        let y = openings.iter().flatten().map(|&x| pavement(x));
+        y.clone().fold(f64::NEG_INFINITY, f64::max) - y.fold(f64::INFINITY, f64::min)
+    };
+    let double = r - l > 4.6 && chance(key, 11) < if unit.count > 2 { 0.6 } else { 0.35 };
+    let mut places = Vec::new();
+    for (i, &[a, c]) in openings.iter().enumerate() {
+        let dw = if double && c - a > 2.3 { 1.5 } else { 0.98 };
+        if c - a < dw + 0.1 {
+            continue;
+        }
+        for place in [0, 1, 2] {
+            if place == 1 && c - a < 4. && (c - a - dw > 0.5) {
+                continue;
+            }
+            places.push((i, dw, [a + 0.04, (a + c - dw) * 0.5, c - dw - 0.04][place]));
+        }
+    }
+    let door = if fall > 0.3 {
+        places.iter().copied().max_by(|a, b| pavement(a.2 + a.1 * 0.5).total_cmp(&pavement(b.2 + b.1 * 0.5)))?
+    } else {
+        *places.get((chance(key, 12) * places.len() as f64) as usize)?
+    };
+    let (entrance, dw, dl) = door;
+    let dr = dl + dw;
+    // The shop's floor lies at the pavement by its door.
+    let floor = pavement((dl + dr) * 0.5).clamp(-2.6, 0.8);
+    let row = &Row { ground: row.ground - floor, floor, ..*row };
     let cornice = if row.style < 2 { 0.275 } else { 0.13 };
     let ceiling = row.ground - cornice - 0.03;
-    if unit.open && let Some(trade) = modelled(unit, name) && let Some(front) = whole(row, unit, trade, name, mapped, clear(0.03), ceiling, out) {
+    if unit.open && fall < 0.25 && let Some(trade) = modelled(unit, name) && let Some(front) = whole(row, unit, trade, name, mapped, clear([x0 + 0.03, x1 - 0.03]), ceiling, out) {
         out.whole.push(front);
         return Some(index as i32);
     }
@@ -744,14 +918,14 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         Kind::Timber => 3.05,
         Kind::Stone => 2.95,
         _ => 2.85,
-    });
+    } + (-floor).clamp(0., 1.2) * 0.55);
     if top < 2.15 {
         return None;
     }
     let wide = r - l;
-    if ![l - 0.05, l + wide * 0.25, (l + r) * 0.5, l + wide * 0.75, r + 0.05]
-        .iter()
-        .all(|&x| [0.06, 1.2, top, ceiling].iter().all(|&y| on_wall(row.wall, x, y)))
+    if !(0..=unit.count * 2)
+        .map(|i| l - 0.05 + (wide + 0.1) * i as f64 / (unit.count * 2) as f64)
+        .all(|x| [0.06, 1.2, top, ceiling].iter().all(|&y| on_wall(row.wall, x, y + floor)))
     {
         return None;
     }
@@ -831,26 +1005,27 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
     let fz = [g - 0.01, g + 0.045];
 
     // The wall that is left around the opening.
-    let hole = [l, 0., r, top];
     let band = if matches!(kind, Kind::Stone) { 0.2 } else { 0.0 };
-    round_wall(&mut b, row, [x0, x1], hole, band);
-    b.reveal(hole, [g, 0.], match kind {
-        Kind::Timber | Kind::Modern => frame,
-        Kind::Stone => STONE,
-        Kind::Aluminium => foot,
-        Kind::Plaster => PLASTER,
-    });
+    round_wall(&mut b, row, [x0, x1], &openings, top, band);
+    // Old houses keep the arches of their vaulted ground floors.
+    let arched = matches!(kind, Kind::Stone | Kind::Plaster)
+        && row.style < 2
+        && openings.iter().all(|o| o[1] - o[0] < 3.4)
+        && chance(key, 63) < if old { 0.6 } else { 0.22 };
+    for &[a, c] in &openings {
+        b.reveal([a, 0., c, top], [g, 0.], match kind {
+            Kind::Timber | Kind::Modern => frame,
+            Kind::Stone => STONE,
+            Kind::Aluminium => foot,
+            Kind::Plaster => PLASTER,
+        });
+        if arched {
+            b.arch([a, c], top, ((c - a) * 0.24).min(0.62), [g + 0.06, 0.], if kind == Kind::Stone { STONE } else if row.style < 2 { RULED } else { PLASTER }, kind == Kind::Stone);
+        }
+    }
 
-    // ---- Openings: a door and one to four windows ----
-    let double = wide > 4.6 && chance(key, 11) < 0.35;
-    let dw = if double { 1.5 } else { 0.98 };
-    let place = if wide > 4. { (chance(key, 12) * 3.) as usize } else { usize::from(chance(key, 12) < 0.5) * 2 };
-    let dl = match place {
-        0 => l + 0.04,
-        1 => (l + r - dw) * 0.5,
-        _ => r - dw - 0.04,
-    };
-    let dr = dl + dw;
+    // ---- Openings: a door and its windows ----
+    let double = dw > 1.2;
     let lobby = match kind {
         Kind::Timber | Kind::Aluminium if wide > 3.2 && chance(key, 13) < 0.6 => 0.62,
         Kind::Timber => 0.2,
@@ -871,13 +1046,18 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
     };
     let cash = is(&["BANKA"]);
     let mut windows = Vec::<R>::new();
-    for [a, c] in [[l, dl], [dr, r]] {
+    let glazed = openings.iter().enumerate().flat_map(|(i, &[a, c])| if i == entrance { vec![[a, dl], [dr, c]] } else { vec![[a, c]] });
+    let sills = sill;
+    for [a, c] in glazed {
+        // Uphill of the door the window keeps clear of the pavement.
+        let sill = sills.max(pavement(a).max(pavement((a + c) * 0.5)).max(pavement(c)) - floor + 0.16).min(top - 0.9);
         if c - a < 0.35 {
             // A sliver beside the door is closed with the frame's own material.
             b.front([a, 0., c, top], g + 0.03, if kind == Kind::Plaster { PLASTER } else { frame }, 0.95);
             continue;
         }
-        let n = ((c - a) / step).ceil().max(1.);
+        // Broad panes in a broad window, so that a long front does not look like a fence.
+        let n = ((c - a) / if c - a > step * 3. { step * 1.35 } else { step }).ceil().max(1.);
         let w = (c - a) / n;
         // Base below the glass, with raised panels on timber.
         b.front([a, 0., c, sill], g + 0.05, foot, 0.96);
@@ -937,7 +1117,7 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
                     f.finish = Some(v);
                 }
             };
-            if (if low { dl - l } else { r - dr }) > 0.35 {
+            if (if low { dl - openings[entrance][0] } else { openings[entrance][1] - dr }) > 0.35 {
                 cheek([step_y, sill], foot, 0.72, None);
                 cheek([sill, top], plain(9), 0.8, Some(pane_value));
             } else {
@@ -945,6 +1125,7 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
             }
         }
     } else {
+        b.below([dl, dr], top, [dz - 0.01, g + 0.02], frame, 0.6);
         b.plus(dl, [step_y, top], [dz, g + 0.04], frame, 0.8);
         b.minus(dr, [step_y, top], [dz, g + 0.04], frame, 0.8);
     }
@@ -1105,6 +1286,7 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
     }
 
     // ---- Around the opening ----
+    for &[l, r] in &openings {
     match kind {
         Kind::Timber => {
             for (a, c) in [(l - 0.15, l + 0.03), (r - 0.03, r + 0.15)] {
@@ -1157,11 +1339,19 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
                 b.post([a, 0., c, top], [0., 0.06], STONE);
                 b.block([a - 0.02, 0., c + 0.02, 0.5], [0., 0.085], STONE);
             }
-            b.block([l - 0.22, top, r + 0.22, top + 0.2], [0., 0.075], STONE);
+            if !arched {
+                b.block([l - 0.22, top, r + 0.22, top + 0.2], [0., 0.075], STONE);
+            }
         }
     }
+    }
+    step_down(&mut b, row, [x0, x1], [dl, dr]);
 
     // ---- The sign ----
+    // A long front has it all along, or over its entrance alone.
+    let all = [l, r];
+    let [l, r] = if openings.len() > 1 && chance(key, 64) < 0.4 && openings[entrance][1] - openings[entrance][0] > 2. { openings[entrance] } else { all };
+    let wide = r - l;
     let lift = if kind == Kind::Stone { 0.24 } else if kind == Kind::Plaster && blind { 0.23 } else { 0.03 };
     let low = top + lift;
     let sign_h = sign_h.min(ceiling - low - 0.03);
@@ -1270,6 +1460,7 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
             b.shade([x, y - 0.03, 0.40], [0.024, 0.085], 0.085, frame);
         }
     }
+    let [l, r] = all;
     // ---- Awning ----
     let airy = is(&["KAVÁRNA", "CUKRÁRNA", "ŘEZNICTVÍ", "POTRAVINY", "KVĚTINY", "OVOCE A ZELENINA", "RESTAURACE", "PEKAŘSTVÍ", "VINOTÉKA"]);
     if unit.open && top > 2.72 && !blind && chance(key, 35) < if airy { 0.42 } else { 0.14 } {
@@ -1277,6 +1468,7 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
             [0x2f5a3c, 0xe9e2cc], [0x8e2323, 0xe9e2cc], [0x2b456b, 0xe6e6e0], [0xb98a2f, 0xeee5cd],
             [0x5b5148, 0x5b5148], [0x1f3b2c, 0x1f3b2c], [0x7c1f24, 0x7c1f24], [0xc9bfa5, 0xc9bfa5],
         ][(chance(key, 36) * 8.) as usize];
+        for &[l, r] in &openings {
         let (a, c, y, reach) = (l - 0.08, r + 0.08, top - 0.02, 0.95 + 0.35 * chance(key, 37));
         let n = if cloth[0] == cloth[1] { 1 } else { ((c - a) / 0.3).round() as usize };
         let fall = 0.42;
@@ -1295,6 +1487,7 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         for x in [a + 0.06, c - 0.08] {
             b.quad([[x, edge - 0.03, reach - 0.03], [x + 0.02, edge - 0.03, reach - 0.03], [x + 0.02, edge - 0.32, 0.02], [x, edge - 0.32, 0.02]], IRON, 0.8);
             b.quad([[x, edge - 0.3, 0.02], [x + 0.02, edge - 0.3, 0.02], [x + 0.02, edge - 0.01, reach - 0.03], [x, edge - 0.01, reach - 0.03]], IRON, 0.8);
+        }
         }
     }
     // ---- Hanging sign ----
@@ -1370,7 +1563,7 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         && is(&["KAVÁRNA", "PEKAŘSTVÍ", "CUKRÁRNA", "RESTAURACE", "PIVNICE", "BISTRO", "ZMRZLINA"])
         && chance(key, 42) < 0.5
     {
-        let x = if (dl + dr) * 0.5 > mid { l + 0.45 } else { r - 0.45 };
+        let x = if (dl + dr) * 0.5 > (l + r) * 0.5 { l + 0.45 } else { r - 0.45 };
         if x + 0.35 < dl || x - 0.35 > dr {
             out.boards.push(BoardAt {
                 bay: unit.from.max((x / row.bay) as usize).min(row.bays - 1),
@@ -1381,17 +1574,19 @@ fn build(row: &Row, unit: &Unit, last: i32, out: &mut Fronts) -> Option<i32> {
         }
     }
     if until > 20 {
-        out.lights.push(([l + 0.1, r - 0.1], if until == ALWAYS { 2 } else { u8::from(until > 23) }));
+        for &[l, r] in &openings {
+            out.lights.push(([l + 0.1, r - 0.1], if until == ALWAYS { 2 } else { u8::from(until > 23) }));
+        }
     }
     out.doors.push([dl - 0.12, dr + 0.12]);
-    out.faces.append(&mut b.faces);
+    out.stand(b, row, [x0, x1]);
     Some(index as i32)
 }
 pub(super) fn chalkboard(b: &BoardAt) -> Vec<Face> {
     kit::chalkboard(b.x, 0.95, b.paint, b.word)
 }
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     /// A plain wall `width` by `height`, facing the street.
     fn wall(width: f32, height: f32) -> Wall {
@@ -1410,6 +1605,7 @@ mod tests {
             normal: [0., 0., 1.],
             shops: Vec::new(),
             plaques: Vec::new(),
+            foot: Vec::new(),
         }
     }
     #[test]
@@ -1417,7 +1613,7 @@ mod tests {
         let style = 0;
         let (ground, bay) = (tables().f_ground[style], tables().f_bay[style]);
         let wall = wall(bay as f32 * 2., 12.);
-        let row = Row { wall: &wall, width: bay * 2., bay, bays: 2, ground, style, interwar: false, seed: 5., busy: &[] };
+        let row = Row { wall: &wall, width: bay * 2., bay, bays: 2, ground, floor: 0., style, interwar: false, seed: 5., busy: &[] };
         for make in [Make::Painted, Make::Lightbox, Make::Cut, Make::Neon] {
             for (slot, word) in [(6, word("RESTAURACE")), (41, word("POTRAVINY")), (63, -1)] {
                 let name = Name { slot, make, ink: [100., 20., 400., 44.], board: [20, 60, 40], letters: [240, 200, 90], closes: 22 };
@@ -1450,12 +1646,12 @@ mod tests {
         for style in 0..5 {
             let ground = tables().f_ground[style];
             let bay = tables().f_bay[style];
-            for bays in 1..=2 {
+            for bays in 1..=5 {
                 let width = bay * bays as f64;
                 let wall = wall(width as f32, 12.);
                 for word in -1..38 {
                     for n in 0..12u32 {
-                        let row = Row { wall: &wall, width, bay, bays, ground, style, interwar: false, seed: 5., busy: &[] };
+                        let row = Row { wall: &wall, width, bay, bays, ground, floor: 0., style, interwar: false, seed: 5., busy: &[] };
                         let unit = Unit { from: 0, count: bays, key: n * 7919 + 3, word, open: n != 5, mapped: None, free: [true, n % 2 == 0] };
                         let mut out = Fronts::default();
                         if build(&row, &unit, -1, &mut out).is_none() {
@@ -1475,7 +1671,45 @@ mod tests {
             }
         }
         println!("{built} fronts, at most {most} faces");
-        assert!(built > 3000 && most < 1400, "{built} {most}");
+        assert!(built > 8000 && most < 2200, "{built} {most}");
+    }
+    /// Five shops of one to five bays side by side for the review catalogue, as triangles of
+    /// position, colour, surface and façade.
+    pub(in crate::building_close) fn samples() -> Vec<f32> {
+        let style = 0;
+        let (ground, bay) = (tables().f_ground[style], tables().f_bay[style]);
+        let mut words = Vec::new();
+        let mut from = 0.;
+        for (bays, trade, key) in [(1, "TRAFIKA", 5), (2, "KVĚTINY", 12), (3, "KAVÁRNA", 21), (4, "KNIHKUPECTVÍ", 8), (5, "POTRAVINY", 33)] {
+            let width = bay * bays as f64;
+            let mut wall = wall(width as f32, 12.);
+            wall.foot = (0..=bays).map(|i| -0.09 * i as f32).collect();
+            let row = Row { wall: &wall, width, bay, bays, ground, floor: 0., style, interwar: false, seed: 5., busy: &[] };
+            let mut out = Fronts::default();
+            let unit = (0..40)
+                .map(|n| Unit { from: 0, count: bays, key: key + n * 7919, word: word(trade), open: true, mapped: None, free: [true, true] })
+                .find(|unit| {
+                    out = Fronts::default();
+                    // Some of each layout.
+                    build(&row, unit, -1, &mut out).is_some() && out.whole.is_empty() && (bays < 3 || out.lights.len() == [0, 0, 0, 2, 3, 3][bays])
+                });
+            if unit.is_none() {
+                continue;
+            }
+            let (faces, floor) = (&out.faces, out.floors[0].1);
+            for f in faces {
+                for i in 1..f.points.len() - 1 {
+                    for p in [f.points[0], f.points[i], f.points[i + 1]] {
+                        let paint = p.uv.map(|[u, v]| [u, v, 0.]).or(f.paint).unwrap_or([0.55, 0.47, 0.33]);
+                        words.extend([-(from + p.x), p.y + floor, p.z].map(|v| v as f32));
+                        words.extend(paint.map(|v| v as f32));
+                        words.extend([f.layer as f32, (f.ao * p.light) as f32, f.kind as f32, f.finish.unwrap_or(p.z) as f32, p.x as f32, p.y as f32]);
+                    }
+                }
+            }
+            from += width + 0.6;
+        }
+        words
     }
     /// Writes a street of fronts for assets/facades/shop-fronts-preview.py to render, so that
     /// they can be judged without the game: SHOP_FRONTS=out.json cargo test … -- --ignored
@@ -1500,7 +1734,7 @@ mod tests {
                 if street == "old town" {
                     wall.bounds = [[-3170., 0., -3099.], [-3170., 12., -3099.]];
                 }
-                let row = Row { wall: &wall, width, bay, bays: 2, ground, style, interwar: false, seed: 5., busy: &[] };
+                let row = Row { wall: &wall, width, bay, bays: 2, ground, floor: 0., style, interwar: false, seed: 5., busy: &[] };
                 let unit = Unit { from: 0, count: 2, key: n as u32 * 7919 + 11, word, open: n != 6 || style != 2, mapped: None, free: [true, true] };
                 let mut out = Fronts::default();
                 last = build(&row, &unit, last, &mut out).unwrap_or(-1);

@@ -341,18 +341,19 @@ pub(super) fn wall(
             {
                 continue;
             }
+            let foot = w.pavement(u, width);
             pipe = u;out.pipe=u;out.busy.push([u - 0.1, u + 0.1]);
             tube(
                 &mut out.faces,
                 u,
                 &[
-                    [0.12, 0.236, 0.061],
-                    [0.21, 0.183, 0.061],
-                    [0.33, 0.139, 0.058],
-                    [0.92, 0.139, 0.058],
-                    [0.94, 0.139, 0.069],
-                    [1.015, 0.139, 0.069],
-                    [1.027, 0.139, 0.060],
+                    [foot + 0.12, 0.236, 0.061],
+                    [foot + 0.21, 0.183, 0.061],
+                    [foot + 0.33, 0.139, 0.058],
+                    [foot + 0.92, 0.139, 0.058],
+                    [foot + 0.94, 0.139, 0.069],
+                    [foot + 1.015, 0.139, 0.069],
+                    [foot + 1.027, 0.139, 0.060],
                 ],
                 color(0x474845),
                 false,
@@ -362,7 +363,7 @@ pub(super) fn wall(
                 &mut out.faces,
                 u,
                 &[
-                    [1.015, 0.139, 0.053],
+                    [foot + 1.015, 0.139, 0.053],
                     [ground - 0.29, 0.139, 0.053],
                     [ground - 0.10, 0.205, 0.053],
                     [ground + 0.18, 0.205, 0.053],
@@ -378,7 +379,7 @@ pub(super) fn wall(
                 false,
                 false,
             );
-            let mut y = 1.65;
+            let mut y = foot + 1.65;
             while y < top - 0.65 {
                 tube(
                     &mut out.faces,
@@ -831,12 +832,14 @@ pub(super) fn foot(
     out: &mut Output,
     w: &Wall,
     src: &[InputVertex; 3],
+    width: f64,
     bay: f64,
     bays: usize,
     ground: f64,
     style: usize,
     module: &impl Fn(usize, usize) -> usize,
     fronts: &super::shopfront::Fronts,
+    slope: &super::slope::Slope,
 ) -> Result<()> {
     let p = src.map(|v| [f64::from(v.facade[0]), f64::from(v.facade[1])]);
     let low = p.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
@@ -870,23 +873,26 @@ pub(super) fn foot(
         [p[2][0] - p[0][0], p[2][1] - p[0][1]],
     );
     ensure!(det.abs() >= 1e-6, "foot source determinant");
-    let at = |x: f64| {
-        let d = [x - p[0][0], level - p[0][1]];
+    let on = |x: f64, y: f64| {
+        let d = [x - p[0][0], y - p[0][1]];
         a + u * (cell::cross(d, [p[2][0] - p[0][0], p[2][1] - p[0][1]]) / det)
             + v * (cell::cross([p[1][0] - p[0][0], p[1][1] - p[0][1]], d) / det)
     };
-    let q: [f64; 2] = [ends[0], ends[1]];
-    let [p0, p1] = q.map(at);
+    // The pavement along the wall, which may fall.
+    let at = |x: f64| on(x, if w.foot.is_empty() { level } else { w.pavement(x, width) });
     let o = outward * 0.7;
-    for (p, alpha) in [
-        (p0, 0.5),
-        (p1, 0.5),
-        (p1 + o, 0.),
-        (p0, 0.5),
-        (p1 + o, 0.),
-        (p0 + o, 0.),
-    ] {
-        out.sidecar(6, &[p.x as f32, (p.y + 0.03) as f32, p.z as f32, alpha])?;
+    for x in super::slope::paces(ends[0].min(ends[1]), ends[0].max(ends[1])) {
+        let [p0, p1] = if ends[0] < ends[1] { x } else { [x[1], x[0]] }.map(at);
+        for (p, alpha) in [
+            (p0, 0.5),
+            (p1, 0.5),
+            (p1 + o, 0.),
+            (p0, 0.5),
+            (p1 + o, 0.),
+            (p0 + o, 0.),
+        ] {
+            out.sidecar(6, &[p.x as f32, (p.y + 0.03) as f32, p.z as f32, alpha])?;
+        }
     }
     let lo = ends[0].min(ends[1]);
     let hi = ends[0].max(ends[1]);
@@ -901,10 +907,13 @@ pub(super) fn foot(
         let (a, z) = (at(l), at(r));
         let along = (z - a).normalize() * 0.7;
         let (c, d) = (z + outward * 2.4, a + outward * 2.4);
-        for (p, glow) in [
-            (a, 0.14), (z, 0.14), (c, 0.), (a, 0.14), (c, 0.), (d, 0.),
-            (a, 0.14), (d, 0.), (d - along, 0.), (z, 0.14), (c + along, 0.), (c, 0.),
-        ] {
+        let mut lit = vec![(a, 0.14), (d, 0.), (d - along, 0.), (z, 0.14), (c + along, 0.), (c, 0.)];
+        for [l, r] in super::slope::paces(l, r) {
+            let (a, z) = (at(l), at(r));
+            let (c, d) = (z + outward * 2.4, a + outward * 2.4);
+            lit.extend([(a, 0.14), (z, 0.14), (c, 0.), (a, 0.14), (c, 0.), (d, 0.)]);
+        }
+        for (p, glow) in lit {
             out.sidecar(6, &[p.x as f32, (p.y + 0.03) as f32, p.z as f32, dark + glow])?;
         }
     }
@@ -936,8 +945,9 @@ pub(super) fn foot(
                 continue;
             }
             let front = 0.15 + ((b / 0.182).ceil() - 1.) * 0.215;
-            let a = at(l);
-            let z = at(r);
+            let drop = slope.doors.get(&j).map_or(0., |b| b.drop()) + if w.foot.is_empty() { level } else { 0. };
+            let a = on(l, drop);
+            let z = on(r, drop);
             let authored = [
                 a.x,
                 a.z,

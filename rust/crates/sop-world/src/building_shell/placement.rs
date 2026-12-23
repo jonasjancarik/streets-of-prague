@@ -78,20 +78,24 @@ fn owner(
     p
 }
 use super::roof_clutter::RoofWall;
-struct Wall {
+pub(super) struct Wall {
     tris: Vec<usize>,
-    nx: f64,
-    nz: f64,
-    a: [f64; 2],
-    b: [f64; 2],
-    length: f64,
+    pub(super) nx: f64,
+    pub(super) nz: f64,
+    pub(super) a: [f64; 2],
+    pub(super) b: [f64; 2],
+    pub(super) length: f64,
     from:f64,
+    to: f64,
+    /// The height that this wall's façade measures from, and of the pavement along it.
+    base: f64,
+    foot: Vec<f64>,
     top: f64,
     top_y: f64,
     rows: Vec<i32>,
     bay: f64,
 }
-fn inside(p: [f64; 2], rings: &Polygon) -> bool {
+pub(super) fn inside(p: [f64; 2], rings: &Polygon) -> bool {
     let mut at = false;
     for r in rings {
         if r.is_empty() {
@@ -241,7 +245,7 @@ fn gable(world: &World, input: &Inputs, v: &[Vertex], w: &Wall, work: &mut u64) 
         high,
     })
 }
-fn ground(world: &World, x: f64, y: f64) -> Result<f64> {
+pub(super) fn ground(world: &World, x: f64, y: f64) -> Result<f64> {
     let h = world.mapped_fence_height(x, y);
     ensure!(h.is_finite(), "shell actual Source terrain sampler");
     Ok(h)
@@ -347,12 +351,15 @@ fn coords(
             f64::NEG_INFINITY,
             f64::INFINITY,
         );
+        // One level for the whole wall, or its windows would not line up.
+        let mut g = f64::INFINITY;
         for &t in &tris {
-            let mut g = f64::INFINITY;
             for vertex in &v[t * 3..t * 3 + 3] {
                 let p = vertex.position;
                 g = g.min(ground(world, f64::from(p[0]), -f64::from(p[2]))?);
             }
+        }
+        for &t in &tris {
             for i in t * 3..t * 3 + 3 {
                 let p = v[i].position.map(f64::from);
                 let s = (p[0] - pa[0]) * tx + (p[2] - pa[2]) * tz;
@@ -405,6 +412,9 @@ fn coords(
             b: [pb[0], pb[2]],
             length,
             from,
+            to,
+            base: g,
+            foot: Vec::new(),
             top,
             top_y,
             rows: Vec::new(),
@@ -565,6 +575,116 @@ fn rows(a: &mut [[f32; 4]], wall: &mut Wall, s: usize, fit: f64) {
         }
     }
 }
+/// The most a wall may end over its pavement and still be taken down to it.
+const GAP: f64 = 2.2;
+fn lowest(w: &Wall, vertices: &[Vertex]) -> f64 {
+    w.tris.iter().flat_map(|t| &vertices[t * 3..t * 3 + 3]).map(|v| f64::from(v.position[1])).fold(f64::INFINITY, f64::min)
+}
+/// The surveyed houses stand on one flat base, which on a slope can end in the air: such
+/// walls go on down into the pavement.
+fn ground_walls(house: &[usize], walls: &[Wall], vertices: &mut [Vertex], attrs: &mut [[f32; 4]], stats: &mut Stats) -> Result<()> {
+    for &i in house {
+        let w = &walls[i];
+        let low = lowest(w, vertices);
+        let foot = w.foot.iter().copied().fold(f64::INFINITY, f64::min);
+        if !(0.03..GAP).contains(&(low - foot)) {
+            continue;
+        }
+        charge(&mut stats.work, house.len() as u64)?;
+        let along = [(w.b[0] - w.a[0]) / w.length, (w.b[1] - w.a[1]) / w.length];
+        let below = house.iter().filter(|&&k| k != i).any(|&k| {
+            let o = &walls[k];
+            let from = |p: [f64; 2]| [p[0] - w.a[0], p[1] - w.a[1]];
+            let at = |p: [f64; 2]| from(p)[0] * along[0] + from(p)[1] * along[1];
+            let (p, q) = (at(o.a).min(at(o.b)), at(o.a).max(at(o.b)));
+            o.nx * w.nx + o.nz * w.nz > 0.9 && (from(o.a)[0] * w.nx + from(o.a)[1] * w.nz).abs() < 0.6
+                && q.min(w.length) - p.max(0.) > 0.3 && lowest(o, vertices) < low - 0.03
+        });
+        if below {
+            continue;
+        }
+        let by = low - foot + 0.12;
+        for v in w.tris.iter().flat_map(|t| t * 3..t * 3 + 3) {
+            if f64::from(vertices[v].position[1]) < low + 0.02 {
+                vertices[v].position[1] -= by as f32;
+                attrs[v][1] -= by as f32;
+            }
+        }
+    }
+    Ok(())
+}
+/// Puts every house on one level (frontage.rs) and says which of its walls have shops.
+#[allow(clippy::too_many_arguments)]
+fn stand(world: &World, input: &Inputs, vertices: &mut [Vertex], attrs: &mut [[f32; 4]], walls: &mut [Wall], owners: &[usize], stats: &mut Stats) -> Result<HashMap<usize, (super::frontage::Side, bool)>> {
+    use super::frontage::{self, Side, Standing};
+    let streets = frontage::Streets::new(world);
+    let mut houses = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+    let mut standing = Vec::with_capacity(walls.len());
+    for (i, w) in walls.iter_mut().enumerate() {
+        let t = w.tris[0];
+        let party = attrs[t * 3][3] >= 5.;
+        houses.entry(if owners[t] == usize::MAX { t } else { owners[t] }).or_default().push(i);
+        w.foot = frontage::foot(world, w, [w.from, w.to])?;
+        charge(&mut stats.work, w.foot.len() as u64 * 8)?;
+        let low = lowest(w, vertices);
+        let side = if party || w.to - w.from < 1.5 { Side::Back } else { streets.side(w, input, &mut stats.work)? };
+        standing.push(Standing { side, high: frontage::highest(&w.foot), grounded: !party && w.to - w.from > 1.5 && low < frontage::highest(&w.foot) + GAP });
+    }
+    for list in houses.values() {
+        ground_walls(list, walls, vertices, attrs, stats)?;
+    }
+    let mut out = HashMap::new();
+    for list in houses.values() {
+        let group = list.iter().map(|&i| Standing { ..standing[i] }).collect::<Vec<_>>();
+        // A corner shop looks out on both its streets.
+        let best = group.iter().map(|s| s.side).max().unwrap_or(Side::Unknown);
+        let corner = list.iter().zip(&group).any(|(&i, s)| {
+            matches!(s.side, Side::Street(_))
+                && list.iter().zip(&group).any(|(&k, o)| matches!(o.side, Side::Street(_)) && (walls[i].nx * walls[k].nx + walls[i].nz * walls[k].nz).abs() < 0.8)
+        });
+        for ((&i, level), s) in list.iter().zip(frontage::levels(&group)).zip(&group) {
+            let w = &mut walls[i];
+            let by = level - w.base;
+            for &t in &w.tris {
+                for a in &mut attrs[t * 3..t * 3 + 3] {
+                    a[1] = (f64::from(a[1]) - by) as f32;
+                }
+            }
+            w.top -= by;
+            w.base = level;
+            out.insert(w.tris[0], (if s.side == Side::Back { Side::Back } else { best }, corner));
+        }
+    }
+    Ok(out)
+}
+/// The variant of a wall that puts its front doors where the pavement comes nearest the
+/// floor, and has a shop if its layout is one with shops. The rest are the storey height,
+/// trim, look and layout packed with it.
+fn entrance(wall: &Wall, style: f64, pick: f64, [fit, two, look, comp]: [f64; 4], bays: usize) -> f64 {
+    if bays == 0 || wall.foot.len() < 2 {
+        return pick;
+    }
+    let bay = (wall.to - wall.from) / bays as f64;
+    let pavement = |x: f64| {
+        let k = (x / (wall.to - wall.from)).clamp(0., 1.) * (wall.foot.len() - 1) as f64;
+        let i = (k as usize).min(wall.foot.len() - 2);
+        wall.foot[i] + (wall.foot[i + 1] - wall.foot[i]) * (k - i as f64)
+    };
+    let cost = |pick: f64| {
+        let seed = (pick * 1024. + fit * 32. + two * 16. + look) % 997.;
+        let run = bays.min(8);
+        let door = (crate::building_close::pick(seed, 0., 1.) * run as f64).floor() as usize;
+        (door..bays).step_by(run).map(|j| (wall.base - pavement((j as f64 + 0.5) * bay)).abs()).fold(0., f64::max)
+    };
+    let packed = |pick: f64| f64::from((style + (pick * 1024. + fit * 32. + two * 16. + look + (comp + 0.5) / 8.) / 32768.) as f32);
+    let sells = |pick: f64| (0..bays.min(16)).any(|j| crate::building_close::shop(packed(pick), j, bays));
+    let mut all = (0..32).map(|k| (pick + f64::from(k)) % 32.).map(|p| (p, cost(p))).collect::<Vec<_>>();
+    if comp < 5. && all.iter().any(|p| sells(p.0)) {
+        all.retain(|p| sells(p.0));
+    }
+    let least = all.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    all.into_iter().find(|p| p.1 <= least + 0.06).map_or(pick, |p| p.0)
+}
 pub(super) fn place(
     world: &World,
     input: &Inputs,
@@ -613,6 +733,7 @@ pub(super) fn place_with_cancel(
         }
     }
     let owners = owner(&vertices, &attrs, base, |_| false);
+    let mut shops = stand(world, input, &mut vertices, &mut attrs, &mut walls, &owners, stats)?;
     let flats = pitched(&vertices, &attrs, &walls, &owners);
     let mut picks = HashMap::new();
     // Source look selection, storey fitting and row masks share building seeds.
@@ -664,7 +785,27 @@ pub(super) fn place_with_cancel(
         if look == 2 && flats.contains(&b) {
             look = 13;
         }
-        let comp = (hash(r * 13., 5.3) * 8.).floor();
+        // Five of the eight layouts have shops on the ground floor, the rest only a door
+        // and windows (building_close::module). The one with shops is chosen by the street.
+        let trade = hash(r * 13., 5.3);
+        // A main street has them in whole rows, a quiet one here and there, most at its corners.
+        use super::frontage::Side;
+        let (side, corner) = shops.remove(&t).unwrap_or((Side::Unknown, false));
+        let (odds, whole_rows) = match side {
+            Side::Back => (0., 0.),
+            Side::Unknown => (0.3, 0.3),
+            Side::Street(1) => (if corner { 0.42 } else { 0.18 }, 0.15),
+            Side::Street(2) => (if corner { 0.6 } else { 0.4 }, 0.4),
+            Side::Street(_) => (0.85, 0.75),
+        };
+        let trading = hash(r * 29.3, 7.7) < odds;
+        let comp = if !trading {
+            5. + (trade * 3.).floor()
+        } else if hash(r * 53.9, 2.9) < whole_rows {
+            (trade * 3.).floor()
+        } else {
+            3. + (trade * 2.).floor()
+        };
         let two = if hash(r * 91.7, 3.1) < 0.45 { 1. } else { 0. };
         let mut pick = (w.fract() * 32.).floor();
         if s == 3 {
@@ -678,6 +819,8 @@ pub(super) fn place_with_cancel(
                 } else {
                     0.
                 };
+        } else if whole < 5. {
+            pick = entrance(wall, s as f64, pick, [fit, if [0, 1, 5, 6, 7, 9, 11].contains(&look) { two } else { 0. }, look as f64, comp], bays(s as f64 + if look == 13 { 13.5 / 32768. } else { 0. }, wall.to - wall.from));
         }
         let fraction = (pick * 1024.
             + fit * 32.
@@ -778,7 +921,7 @@ pub(super) fn place_with_cancel(
         let a=attrs[wall.tris[0]*3];let width=a[2]%1024.;
         if !(2.0..=100.0).contains(&width)||a[3].floor()>=5.||!wall.tris.iter().all(|t|attrs[t*3][2]%1024.==width&&attrs[t*3][3]==a[3]){return None;}
         let mut parents=wall.tris.iter().map(|t|*t as u32).collect::<Vec<_>>();parents.sort_unstable();
-        Some(crate::building_close::GroupSpec{id:parents[0],parents,normal:[wall.nx as f32,0.,wall.nz as f32]})
+        Some(crate::building_close::GroupSpec{id:parents[0],parents,normal:[wall.nx as f32,0.,wall.nz as f32],foot:wall.foot.iter().map(|h|(h-wall.base) as f32).collect()})
     }).collect();
     // Source hides custom-model IPR before reordering original/extras. Close
     // facade replacements do not hide roof-clutter input or its wall bays.

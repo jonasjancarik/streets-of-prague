@@ -180,7 +180,7 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
   let st=storey(f);let ground=f.y<st.x;let v=1.-fract(select((f.y-st.x)/st.y,clamp(f.y/st.x,0.,.999),ground));
   let mask=facade_mask(layer,raw_u,v);let local=mask.r*(1.-smoothstep(.47,.506,abs(raw_u-.5)));
   let seed=modulo(floor(fract(f.w)*32768.),997.);let look=look_of(f);let comp=composition(f);
-  let residential=f.w<2.&&comp>=5.;let datum=select(f_wall(u32(look*4.+floor(pick(seed,0.,3.)*4.))),f_elevation(u32(look*10.+8.)),residential);
+  let residential=f.w<3.&&comp>=5.;let datum=select(f_wall(u32(look*4.+floor(pick(seed,0.,3.)*4.))),f_elevation(u32(look*10.+8.)),residential);
   let row=facade_mask(select(layer,datum,ground),.5,v).g*1.25+.25;var pier=stone*row;
   if(look==8.&&comp<6.){
    let size=select(vec2(.92,.44),vec2(.25,.075),modulo(comp,2.)==0.);let block=masonry_blocks(f.xy,size);

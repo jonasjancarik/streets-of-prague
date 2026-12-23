@@ -12,7 +12,10 @@ mod balcony;
 mod displays;
 mod shop_front;
 mod shopfront;
+mod slope;
 pub(super) use shopfront::closing;
+#[cfg(test)]
+pub(super) use shopfront::{WIDTHS, tests::samples};
 pub(super) mod blocks;
 
 /// Authored flight: render X/Z are map X/-Y; Y is absolute elevation.
@@ -120,6 +123,10 @@ struct Output {
     flight_tag: Option<u32>,
     board_tag: Option<u32>,
     board_faces: Vec<BoardFace>,
+    /// Where the heights of what is being written land on the wall.
+    bend: slope::Bend,
+    /// The pavement along the wall and the wall's width.
+    foot: (Vec<f32>, f64),
 }
 impl Output {
     fn new(scratch: usize, limit: usize) -> Self {
@@ -131,6 +138,8 @@ impl Output {
             flight_tag: None,
             board_tag: None,
             board_faces: Vec::new(),
+            bend: slope::Bend::None,
+            foot: (Vec::new(), 0.),
             meter: Meter {
                 limit,
                 work: 0,
@@ -169,7 +178,10 @@ impl Output {
         ];
         let det = cell::cross(uv, vv);
         ensure!(det.abs() >= 1e-6, "close singular source triangle");
-        let mut points = poly.to_vec();
+        let bend = self.bend;
+        // The foot of a flight of steps goes on into a pavement that falls away in front of it.
+        let sunk = if self.flight_tag.is_some() && !self.foot.0.is_empty() { 0.14 } else { 0. };
+        let mut points = poly.iter().map(|p| P { y: bend.up(p.y) - if p.y < 0.005 { sunk } else { 0. }, ..*p }).collect::<Vec<_>>();
         let bounds = [
             av,
             [f64::from(b[0]), f64::from(b[1])],
@@ -241,7 +253,12 @@ impl Output {
                 let along = p.word.map_or(p.x, |word| {
                     (p.x / bay).floor() * bay + bay * (0.5 - (word - 0.5) / 1.55)
                 });
-                self.fields[3].extend([along as f32, p.y as f32, a[2], a[3]]);
+                let mut height = bend.down(p.y);
+                // Bare wall and stone weather by their height over the pavement.
+                if height < slope::FOOT && (layer < 0 || layer >= 200 || matches!(kind, 3 | 4)) {
+                    height = slope::weathered(height, height_along(&self.foot.0, p.x, self.foot.1) - bend.drop());
+                }
+                self.fields[3].extend([along as f32, height as f32, a[2], a[3]]);
                 self.fields[4].push(
                     (f64::from(src[0].sky)
                         + u * (f64::from(src[1].sky) - f64::from(src[0].sky))
@@ -515,31 +532,46 @@ pub(crate) fn prepare_limited(
             }
         }
     }
+    let claimed = shopfront::claims(&named, bays, |j| {
+        let layer = module(f[3], j, 0, bays);
+        !cell::house_door(layer) && !(tables().f_door.contains(&layer) && !tables().shopfronts.contains(&layer))
+            && fits(w, layer, j, 0., ground, bay)
+    });
     let module_at = |j: usize, row: usize| {
-        if row == 0 && displays.contains_key(&j) {
+        if row == 0 && claimed.contains(&j) {
             if pick(seed, j as f64, 19.) < 0.5 {
                 58
             } else {
                 66
             }
         } else {
-            module(f[3], j, row, bays)
+            let layer = module(f[3], j, row, bays);
+            let look = look.min(13);
+            // Nobody opens a shop a storey above the street.
+            if row == 0 && style < 3 && look != 4 && tables().shopfronts.contains(&layer) && w.pavement((j as f64 + 0.5) * bay, width) < -1.7 {
+                tables().f_elevation[look * 10 + 8]
+            } else {
+                layer
+            }
         }
     };
     let mut out = Output::new(source.bytes + size_of::<Output>() + 64 * 1024, limit);
+    out.foot = (w.foot.clone(), width);
     let mut shapes = BTreeMap::<usize, Shape>::new();
     let mut eligibility = BTreeMap::new();
     let mut modeled = false;
     // Utility doors, mounted labels, and downpipes share the same Source masks.
     let auxiliaries = kit::wall(w, width, bay, bays, ground, storey, style, seed, &module_at)?;
-    let row = shopfront::Row { wall: w, width, bay, bays, ground, style, interwar, seed, busy: &auxiliaries.busy };
+    let row = shopfront::Row { wall: w, width, bay, bays, ground, floor: 0., style, interwar, seed, busy: &auxiliaries.busy };
     let fronts = shopfront::plan(&row, &named, &module_at, &mut out.meter)?;
     let shop_mounts=displays::shop_mounts(w,bay,bays,width,ground,seed,auxiliaries.pipe,&stalls,&fronts.doors,&module_at,&mut out.meter)?;
     out.fronts(w, &fronts.whole)?;
     let set = blocks::set_for(f[3]);
+    let slope = slope::Slope::new(w, width, bay, bays, ground, seed, &fronts, &auxiliaries.busy, &module_at);
     let mut front = Vec::new();
     if (style <= 2 || set.is_some()) && cut < Cut::Drawn {
-        let wall = blocks::Front::new(w, width, bay, bays, ground, storey, seed);
+        let mut wall = blocks::Front::new(w, width, bay, bays, ground, storey, seed);
+        wall.cellars.extend(slope.cellars.iter().map(|c| c.1));
         if let Some(set) = set {
             front = blocks::front(set, &wall, &module_at);
             blocks::relief::tag(&mut front, 0);
@@ -570,7 +602,9 @@ pub(crate) fn prepare_limited(
             .iter()
             .map(|v| f64::from(v.facade[1]))
             .fold(f64::NEG_INFINITY, f64::max);
-        for face in auxiliaries.faces.iter().chain(&fronts.faces) {
+        let floors = fronts.parts.iter().flat_map(|(part, floor)| fronts.faces[part.clone()].iter().map(move |f| (f, slope::Bend::Floor(*floor))));
+        for (face, bend) in auxiliaries.faces.iter().map(|f| (f, slope::Bend::None)).chain(floors) {
+            out.bend = bend;
             out.emit(
                 src,
                 &face.points,
@@ -583,20 +617,36 @@ pub(crate) fn prepare_limited(
             )?;
         }
         for board in &fronts.boards {
+            out.bend = slope::Bend::Floor(w.pavement(board.x, width));
             out.board_tag = Some(board.bay as u32);
             for face in shopfront::chalkboard(board) {
                 out.emit(src, &face.points, 0, face.ao, face.kind, face.paint, face.finish, bay)?;
             }
             out.board_tag = None;
         }
+        out.bend = slope::Bend::None;
+        for (j, o) in &slope.cellars {
+            let mut faces = blocks::ground::cellar(set.map(blocks::Set::ground), *o, *j, seed);
+            blocks::relief::tag(&mut faces, 0);
+            for face in faces.iter().filter(|f| f.reaches([minx, miny, maxx, maxy])) {
+                out.emit(src, &face.points, face.layer, face.ao, face.kind, face.paint, face.finish, bay)?;
+            }
+        }
         for face in &front {
             out.meter.tick(1)?;
+            // A portal goes down with its door.
+            out.bend = slope.bend_of(&face.points, bay, ground, &module_at);
+            if out.bend != slope::Bend::None {
+                out.emit(src, &face.points, face.layer, face.ao, face.kind, face.paint, face.finish, bay)?;
+                continue;
+            }
             if !face.reaches([minx, miny, maxx, maxy]) {
                 continue;
             }
             out.emit(src, &face.points, face.layer, face.ao, face.kind, face.paint, face.finish, bay)?;
         }
-        let band = |out: &mut Output, lo: f64, hi: f64| -> Result<()> {
+        out.bend = slope::Bend::None;
+        let band = |out: &mut Output, [minx, maxx]: V, lo: f64, hi: f64| -> Result<()> {
             if hi > lo {
                 out.emit(
                     src,
@@ -629,7 +679,11 @@ pub(crate) fn prepare_limited(
             }
             Ok(())
         };
-        band(&mut out, miny, 0f64.min(maxy))?;
+        for [l, b, r, t] in slope.base([minx, maxx], miny) {
+            for x in slope::paces(l, r) {
+                band(&mut out, x, b, t.min(maxy))?;
+            }
+        }
         let upper_rows = if style == 3 {
             12
         } else if interwar {
@@ -641,6 +695,7 @@ pub(crate) fn prepare_limited(
         };
         band(
             &mut out,
+            [minx, maxx],
             (ground + upper_rows as f64 * storey).max(miny),
             maxy,
         )?;
@@ -651,7 +706,7 @@ pub(crate) fn prepare_limited(
                 0.
             };
             let h = if row > 0 { storey } else { ground };
-            if bottom >= maxy || bottom + h <= miny {
+            if bottom + if row == 0 { slope.lowest() } else { 0. } >= maxy || bottom + h <= miny {
                 continue;
             }
             for j in ((minx / bay).floor().max(0.) as usize)
@@ -661,6 +716,8 @@ pub(crate) fn prepare_limited(
                     modeled = true;
                     continue;
                 }
+                out.bend = slope.doors.get(&j).copied().filter(|_| row == 0).unwrap_or_default();
+                let bend = out.bend;
                 let layer = module_at(j, row);
                 let fits = *eligibility
                     .entry((j, row))
@@ -811,8 +868,8 @@ pub(crate) fn prepare_limited(
                     }
                     if p.iter().all(|p| p.x > maxx)
                         || p.iter().all(|p| p.x < minx)
-                        || p.iter().all(|p| p.y > maxy)
-                        || p.iter().all(|p| p.y < miny)
+                        || p.iter().all(|p| bend.up(p.y) > maxy)
+                        || p.iter().all(|p| bend.up(p.y) < miny)
                     {
                         continue;
                     }
@@ -854,7 +911,7 @@ pub(crate) fn prepare_limited(
                     for face in leaves {
                         out.meter.tick(1)?;
                         let p = face.points.iter().map(|p| p.shifted(j as f64 * bay, bottom)).collect::<Vec<_>>();
-                        if kit::Face::spans(&p, [minx, miny, maxx, maxy]) {
+                        if kit::Face::spans(&p, [minx, bend.down(miny), maxx, bend.down(maxy)]) {
                             out.emit(src, &p, layer as i32, face.ao, face.kind, face.paint, face.finish, bay)?;
                         }
                     }
@@ -938,7 +995,8 @@ pub(crate) fn prepare_limited(
                 }
             }
         }
-        kit::foot(&mut out, w, src, bay, bays, ground, style, &module_at, &fronts)?;
+        out.bend = slope::Bend::None;
+        kit::foot(&mut out, w, src, width, bay, bays, ground, style, &module_at, &fronts, &slope)?;
     }
     if !modeled || out.fields[0].is_empty() {
         ensure!(!cancelled(), "close Source None cancelled");

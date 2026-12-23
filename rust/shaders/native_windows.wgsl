@@ -159,10 +159,10 @@ fn street_layer(f:vec4<f32>,b:f32,cell:vec2<f32>)->f32{
   if((layer==122.||layer==123.)&&pick(seed,cell.x+(cell.y+1.)*23.,11.)<.38){layer=125.;}return layer;
  }
  if(ground){
-  let run=min(b,8.);let door=floor(pick(seed,0.,1.)*run);let residential=floor(f.w)<2.&&comp>=5.;
+  let run=min(b,8.);let door=floor(pick(seed,0.,1.)*run);let residential=floor(f.w)<3.&&comp>=5.;
   if(modulo(cell.x,run)==door){let portal=f_door(u32(look*3.+floor(pick(seed,floor(cell.x/run),2.)*3.)));return select(select(portal,18.,portal==19.),f_door(u32(look*3.)),residential);}
   if(residential){let plain=modulo(cell.x,run)==modulo(door+1.,run);return f_elevation(u32(look*10.)+select(8u,9u,plain));}
-  return f_wall(u32(look*4.+floor(pick(seed,floor(cell.x/3.),3.)*4.)));
+  return f_wall(u32(look*4.+floor(pick(seed,floor(cell.x/select(3.,8.,comp<3.)),3.)*4.)));
  }
  if(look==13.){return select(77.,113.,b>=4.&&(cell.x==0.||cell.x==b-1.));}
  if(look==4.){return f_up(u32(look*6.+floor(pick(seed,cell.y+1.,4.)*6.)));}

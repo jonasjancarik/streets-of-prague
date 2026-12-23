@@ -1,6 +1,7 @@
 //! Cold Source facade placement over genuine IPR triangles. No gameplay RNG,
 //! replacement terrain or guessed rectangular buildings enter this producer.
 mod placement;
+mod frontage;
 mod reuse;
 pub use reuse::Reuse;
 mod roof_clutter;

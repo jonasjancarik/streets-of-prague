@@ -969,6 +969,7 @@ fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Resul
                 normal: w.normal,
                 shops: w.shops.clone(),
                 plaques: w.plaques.clone(),
+                foot: w.foot.clone(),
             })
             .collect(),
     )?);
