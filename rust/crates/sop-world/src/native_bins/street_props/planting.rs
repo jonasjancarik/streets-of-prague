@@ -125,7 +125,7 @@ impl Placer<'_> {
                 }
                 self.border(plot, bay, &gates, &hedges, about, k);
             }
-            self.on_the_lawn(plot, pieces, if about == Garden::Lawn { 0.5 } else { 1. });
+            self.on_the_lawn(plot, pieces, &hedges, if about == Garden::Lawn { 0.5 } else { 1. });
         }
         Ok(())
     }
@@ -143,7 +143,9 @@ impl Placer<'_> {
         for (_, p) in bays.skip(from).take(count) {
             let level = p.level(|x, y| a.world.ground(x, y));
             let (dx, dy) = (p.b[0] - p.a[0], p.b[1] - p.a[1]);
-            if level.is_finite() {
+            // Not over the letter box.
+            let boxed = self.props.iter().any(|b| b.model == Model::LetterBox && away(&[p.a, p.b], b.matrix[12].into(), (-b.matrix[14]).into()) < 0.4);
+            if level.is_finite() && !boxed {
                 let high = p.style.top() / 1.04;
                 self.props.push(Prop { model, design: design(own[0], own[1]), matrix: stretched(p.a[0], p.a[1], level, dy.atan2(dx), [dx.hypot(dy) / 2.6, high, 1.]) });
             }
@@ -170,7 +172,7 @@ impl Placer<'_> {
                 && self.around.clear(p[0], p[1])
                 && self.around.free_of_pieces(p[0], p[1], 0.35)
                 && !self.taken.iter().any(|t| (t[0] - p[0]).hypot(t[1] - p[1]) < t[2] + 0.45)
-                && !hedges.iter().any(|h| away(h, p[0], p[1]) < 0.5)
+                && !hedges.iter().any(|h| away(h, p[0], p[1]) < if about == Garden::Screen { 0.9 } else { 0.5 })
                 // The way in, as wide as the gate and three metres deep.
                 && !gates.iter().any(|g| {
                     let (gx, gy) = (g.b[0] - g.a[0], g.b[1] - g.a[1]);
@@ -222,7 +224,7 @@ impl Placer<'_> {
         }
     }
     /// A rockery or a rhododendron between the street and the house.
-    fn on_the_lawn(&mut self, plot: &crate::villa_fences::Plot, pieces: &[Piece], often: f64) {
+    fn on_the_lawn(&mut self, plot: &crate::villa_fences::Plot, pieces: &[Piece], hedges: &[&[[f64; 2]]], often: f64) {
         let own = plot.ring[0];
         let u = unit(own[0], own[1], 0x6b10) / often;
         let (model, r) = match u {
@@ -250,7 +252,7 @@ impl Placer<'_> {
                 let w = gx.hypot(gy).max(1e-6);
                 (((x - (g.a[0] + g.b[0]) / 2.) * gx + (y - (g.a[1] + g.b[1]) / 2.) * gy) / w).abs() < w / 2. + r
             });
-            if edge < r + 0.3 || gated || !in_polygon(&ring, x, y) || !self.grass(x, y, r) || !self.fits([x, y], r) {
+            if edge < r + 0.3 || gated || hedges.iter().any(|h| away(h, x, y) < r + 0.6) || self.around.under_boughs(x, y, r) || !in_polygon(&ring, x, y) || !self.grass(x, y, r) || !self.fits([x, y], r) {
                 continue;
             }
             let z = self.around.world.ground(x, y);

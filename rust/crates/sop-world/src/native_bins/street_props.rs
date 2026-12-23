@@ -167,6 +167,16 @@ impl Around<'_> {
             && self.world.positive_deck_at(x, y) == Some(false)
             && !self.world.pavement_fences_blocked(x, y, 0.2)
     }
+    /// Within the lowest boughs of a conifer, which hang to the ground.
+    fn under_boughs(&self, x: f64, y: f64, r: f64) -> bool {
+        self.world.standing.as_ref().is_some_and(|s| {
+            let s = &s.instances;
+            s.matrices[s.matrices.len().saturating_sub(s.conifers)..].iter().any(|m| {
+                let wide = f64::from(m[0]).hypot(m[2].into());
+                (f64::from(m[12]) - x).hypot(-f64::from(m[14]) - y) < wide * 0.8 + r
+            })
+        })
+    }
     fn free_of_pieces(&self, x: f64, y: f64, r: f64) -> bool {
         let near = |u: f64, v: f64, pad: f64| (u - x).hypot(v - y) < r + pad;
         !self.spots.iter().any(|p| {
