@@ -220,8 +220,9 @@ async function look(place, hour, slot, set, tour, again = false) {
       // While the last view's tiles are still being set up the game puts a move off.
       let sent;
       for (const begun = Date.now(); ; s = await step(6)) {
-        sent = await call({ op: 'travel', x, y, h: (90 - he) * Math.PI / 180 });
-        if (!/deferred/.test(sent.error ?? '') || Date.now() - begun > 60_000) break;
+        try { sent = await call({ op: 'travel', x, y, h: (90 - he) * Math.PI / 180 }); break; } catch (e) {
+          if (!/deferred/.test(e.message) || Date.now() - begun > 60_000) throw e;
+        }
         await delay(250);
       }
       if (sent.error) throw Error(`${name}: ${sent.error}`);

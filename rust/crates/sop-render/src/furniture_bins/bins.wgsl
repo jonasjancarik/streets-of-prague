@@ -35,7 +35,9 @@ fn vertex(p:vec3<f32>,n:vec3<f32>,c:vec3<f32>,uv:vec2<f32>,index:u32)->Out{var o
  o.local=p;o.depth=o.clip.w;return o;}
 @vertex fn vs_street(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) uv:vec2<f32>,@builtin(instance_index) index:u32)->Out{return vertex(p,n,c,uv,index);}
 @vertex fn vs_overview(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@builtin(instance_index) index:u32)->Out{return vertex(p,n,c,vec2(0.),index);}
-fn wear_hash(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+// Whole numbers only: cells far from the map's middle have to agree on the corners they share,
+// and fractions of large numbers come out differently on either side of an edge.
+fn wear_hash(p:vec2<f32>)->f32{let i=vec2<u32>(vec2<i32>(p));var h=(i.x*1597334677u)^(i.y*3812015801u);h=(h^(h>>15u))*2246822519u;h=(h^(h>>13u))*3266489917u;return f32((h^(h>>16u))>>8u)/16777216.;}
 fn wear_noise(p:vec2<f32>)->f32{let i=floor(p);let t=fract(p);let u=t*t*(3.-2.*t);return mix(mix(wear_hash(i),wear_hash(i+vec2(1.,0.)),u.x),mix(wear_hash(i+vec2(0.,1.)),wear_hash(i+1.),u.x),u.y);}
 fn worn(c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,plastic:bool)->vec3<f32>{
  let foot=select(.45,.55,plastic);
