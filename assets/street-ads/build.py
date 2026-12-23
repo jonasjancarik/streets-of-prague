@@ -58,8 +58,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                 im.paste(fit(Image.open(source).convert("RGB"), w, h), (x, y))
             elif old:
                 im.paste(old.crop((x, y, x + w, y + h)), (x, y))
-        if name == "b" and sheet.exists() and Image.open(sheet).height == 4096:
-            whole = Image.open(sheet).convert("RGBA")  # details.py's cells lie below
+        if name == "b" and sheet.exists() and Image.open(sheet).height > 2048:
+            whole = Image.open(sheet).convert("RGBA")  # details.py's and plants.py's cells lie below
             whole.paste(im.convert("RGBA"), (0, 0))
             whole.save(sheet, quality=90, alpha_quality=95, method=6, exact=True)
         else:

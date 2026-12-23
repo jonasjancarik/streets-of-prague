@@ -7,17 +7,24 @@ struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@l
 @vertex fn vs_prop(@location(0) at:vec4<f32>,@location(1) up:vec4<f32>,@location(2) paint:vec4<f32>,@location(3) t:vec2<f32>,@builtin(instance_index) index:u32)->PropOut{
  let p=at.xyz*at.w*32.;let n=up.xyz;let c=paint.xyz*paint.xyz;let id=round(paint.w*255.);
  let uv=vec2(select(2.*id+t.x,128.-id,id>127.5),t.y);
- var o:PropOut;let m=models[index];let w=vec4((m*vec4(p,1.)).xyz,1.);
- o.edition=vec2(m[0].w+.05+.9*fract(dot(floor(m[3].xz*4.),vec2(.0713,.1137))),m[1].w);o.world=w.xyz;
- var near=eye_offset(m,p,camera.eye.xyz);
+ var o:PropOut;let m=models[index];var w=vec4((m*vec4(p,1.)).xyz,1.);let still=w.xyz;
+ o.edition=vec2(m[0].w+.05+.9*fract(dot(floor(m[3].xz*4.),vec2(.0713,.1137))),m[1].w);
+ if(id>103.5&&id<120.){
+    // Plants stir more the higher they reach. The clock starts again after 117 s, on a full swing.
+    let t=m[1].w*.0537025;let gust=m[3].x*.7+m[3].z*.5+p.x*1.3;let h=clamp(p.y,0.,1.6);
+    w=vec4(w.xyz+vec3(sin(t*29.+gust)+.5*sin(t*61.+gust*2.3+p.z*3.),0.,.7*sin(t*37.+gust*1.4+p.x*2.))*.009*h*h,1.);
+ }
+ var near=eye_offset(m,p,camera.eye.xyz)+(w.xyz-still);
+ o.world=w.xyz;
  // Slots 9 and 70 lie on walls and shelters drawn elsewhere, whose own depth is off by about
  // a thousandth of the distance. Pulling them along the view line moves nothing on screen.
  if((uv.x>17.5&&uv.x<19.5)||(uv.x>139.5&&uv.x<143.5)){near*=.996;}
  o.near=near;o.clip=eye_clip(camera.view_projection,near,camera.eye.xyz);o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
 }
 /// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers,
-/// and under them the sixteen cells of street-ads/details.py.
+/// and under them the sixteen cells of street-ads/details.py and those of plants.py.
 fn print_cell(slot:i32,design:i32)->vec4<f32>{
+ if(slot>=104){let i=slot-104;return vec4(f32(512*(i%4))+2.,f32(4096+512*(i/4))+2.,508.,508.);}
  if(slot>=72){let i=(slot-72)%16;return vec4(f32(512*(i%4))+2.,f32(2048+512*(i/4))+2.,508.,508.);}
  if(slot<10||slot>=50){
     // Thirteen posters, then two old wall paintings.
@@ -35,7 +42,7 @@ fn print_cell(slot:i32,design:i32)->vec4<f32>{
 fn print_sample(slot:i32,cell:vec4<f32>,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->vec3<f32>{
  // Hold the filter footprint inside the print, or a distant poster takes in its neighbour.
  let foot=min(max(abs(dx),abs(dy))*.75+.5/cell.zw,vec2(.5));
- let b=(slot>=10&&slot<20)||(slot>=40&&slot<50);let sheet=vec2(2048.,select(2048.,4096.,b));
+ let b=(slot>=10&&slot<20)||(slot>=40&&slot<50);let sheet=vec2(2048.,select(2048.,6144.,b));
  let at=(cell.xy+clamp(uv,foot,1.-foot)*cell.zw)/sheet;
  let gx=dx*cell.zw/sheet;let gy=dy*cell.zw/sheet;
  if(b){return textureSampleGrad(relief,atlas_sampler,at,gx,gy).rgb;}
@@ -44,7 +51,7 @@ fn print_sample(slot:i32,cell:vec4<f32>,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)-
 /// The small print of the street, with what it covers in alpha.
 fn detail_sample(slot:i32,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->vec4<f32>{
  let cell=print_cell(slot,0);let foot=min(max(abs(dx),abs(dy))*.75+.5/cell.zw,vec2(.5));
- let sheet=vec2(2048.,4096.);return textureSampleGrad(relief,atlas_sampler,(cell.xy+clamp(uv,foot,1.-foot)*cell.zw)/sheet,dx*cell.zw/sheet,dy*cell.zw/sheet);
+ let sheet=vec2(2048.,6144.);return textureSampleGrad(relief,atlas_sampler,(cell.xy+clamp(uv,foot,1.-foot)*cell.zw)/sheet,dx*cell.zw/sheet,dy*cell.zw/sheet);
 }
 /// What a pane shows of the other side of the street: sky over a stepped roof line, house
 /// fronts with their windows, and the ground.
@@ -122,13 +129,22 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
  let r1=cross(wy,n);let r2=cross(n,wx);let det=dot(wx,r1);
  return normalize(abs(det)*n-sign(det)*(dot(slope,lx)*r1+dot(slope,ly)*r2)+n*1e-12);
 }
+/// How much cover makes a leaf: less where the picture is small, or far plants would thin out.
+fn leaf_edge(ux:vec2<f32>,uy:vec2<f32>)->f32{return mix(.46,.20,smoothstep(1.,7.,max(length(ux),length(uy))*508.));}
+fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz*cloud*source_sun_visibility(at,light.sun.xyz);}
+/// Only what is cut out needs to look at its picture to cast a shadow.
+@fragment fn fs_prop_shadow(i:PropOut){
+ let ux=dpdx(i.uv);let uy=dpdy(i.uv);if(i.uv.x<143.5){return;}
+ let slot=i32(floor((i.uv.x+.5)*.5));if(slot<104&&slot!=87&&slot!=80&&slot!=82){return;}
+ if(detail_sample(slot,vec2(i.uv.x-2.*f32(slot),i.uv.y),ux,uy).a<select(.45,leaf_edge(ux,uy),slot>=104)){discard;}
+}
 @fragment fn fs_prop(i:PropOut)->@location(0) vec4<f32>{
  var n=normalize(i.normal);let v=normalize(-i.near);let wx=dpdx(i.near);let wy=dpdy(i.near);var slope=vec3(0.);
  let gn=normalize(view_normal(n));let derivatives=max(abs(dpdx(gn)),abs(dpdy(gn)));let gr=max(max(derivatives.x,derivatives.y),derivatives.z);
  let lx=dpdx(i.local);let ly=dpdy(i.local);let ux=dpdx(i.uv);let uy=dpdy(i.uv);
  let fine=1.-smoothstep(.04,.25,length(abs(lx)+abs(ly)));
  let dark=options.z;
- var c=i.color;var glow=vec3(0.);var rough=.8;var glass=0.;var metal=0.;
+ var c=i.color;var glow=vec3(0.);var leaf=0.;var rough=.8;var glass=0.;var metal=0.;
  if(i.uv.x>-.5){
     let slot=i32(floor((i.uv.x+.5)*.5));
     var uv=vec2(i.uv.x-2.*f32(slot),i.uv.y);
@@ -143,7 +159,32 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
     }else{
        paint=print_sample(slot,print_cell(slot,design),uv,ux,uy);
     }
-    if(slot==87||slot==103){
+    if(slot>=104){
+       // Leaves and flowers. Both sides carry the normal of the whole plant, which rounds it.
+       // A card seen along its edge would be a bright line, so it thins out first.
+       let across=abs(dot(normalize(cross(wx,wy)),v));
+       var d=detail_sample(slot,uv,ux,uy);if(d.a<leaf_edge(ux,uy)+.8*(1.-smoothstep(.30,.62,across))){discard;}
+       let green=smoothstep(-.02,.05,d.g-max(d.r,d.b)*.97);let own=wear_noise(i.world.xz*1.7+i.local.y);
+       // Each garden has its own roses, rhododendrons and hydrangeas.
+       let petal=select(smoothstep(.06,.22,d.r-d.g),smoothstep(.25,.55,(d.r-d.g)/(d.r+.01)),slot==110);let kind=u32(i.edition.x/3.)%5u;
+       if(petal>0.&&(slot==108||slot==109||(slot==110&&kind!=0u))){
+          let roses=array<vec3<f32>,5>(vec3(.62,.03,.04),vec3(.90,.36,.42),vec3(.95,.80,.55),vec3(.93,.92,.86),vec3(.95,.45,.20));
+          let bells=array<vec3<f32>,5>(vec3(.88,.20,.38),vec3(.50,.22,.62),vec3(.92,.86,.88),vec3(.80,.10,.16),vec3(.70,.32,.62));
+          let heads=array<vec3<f32>,5>(vec3(.90,.55,.62),vec3(.42,.48,.85),vec3(.92,.92,.84),vec3(.62,.42,.78),vec3(.85,.30,.45));
+          let tone=select(select(heads[kind],bells[kind],slot==108),roses[kind],slot==110);
+          let light_=select(min(d.r*1.9+.06,1.05),dot(d.rgb,vec3(.4,.3,.3))*1.95,slot!=110);
+          d=vec4(mix(d.rgb,tone*light_,petal*.94),d.a);
+       }
+       c*=d.rgb*(.86+.28*own);
+       // Leaves face every way, so no one highlight lies on the bush.
+       let jitter=vec3(wear_noise(uv*vec2(41.,37.)),wear_noise(uv*vec2(33.,45.)+7.),wear_noise(uv*vec2(39.,31.)+13.))-.5;
+       n=normalize(n+jitter*select(1.1,0.,slot==112||slot==119)*(1.-smoothstep(4.,14.,max(length(ux),length(uy))*508.)));
+       // Frost takes the flowers and turns what dies back to straw; evergreens go duller.
+       let evergreen=slot<108||slot==117;let cold=options.w;
+       let straw=dot(d.rgb,vec3(.3,.55,.15))*vec3(1.05,.80,.50)*i.color;
+       c=mix(c,select(straw,c*vec3(.95,.86,.80),evergreen),cold*select(1.,.6,evergreen));
+       rough=select(.80,.62,slot==104||slot==107||slot==108||slot==117);leaf=.55*mix(.6,1.,green)*(1.-.6*cold);
+    }else if(slot==87||slot==103){
        // Washing and rugs: drawn pale where they are to take a colour, cut out along the seams.
        let d=detail_sample(slot,uv,ux,uy);if(slot==87&&d.a<.5){discard;}
        let s=scan(9,i.local,lx,ly,.20);c*=d.rgb*s.tone;slope=s.slope*.35;rough=.92;
@@ -461,6 +502,11 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
  let f0=vec3(.04);
  var color=source_direct_diffuse(n,v,light.sun.xyz,radiance,c,f0,1.)+source_direct_specular(n,light.sun.xyz,radiance,ggx(rough,n,v,light.sun.xyz),source_direct_compensation(fab,f0))+source_indirect_diffuse(base_hemi(n,light.sky.xyz,light.ground.xyz),c,source_single_scatter(fab,f0,1.),source_multi_scatter(fab,f0,1.));
  color+=c*source_lamp_light(i.world,n,false);
+ if(leaf>0.){
+    // Sun through the leaf, yellower than off it, strongest against the light.
+    let through=clamp(.35-.65*dot(n,light.sun.xyz),0.,1.)*(.55+.9*pow(clamp(dot(-v,light.sun.xyz),0.,1.),3.));
+    color+=radiance_through(i.world,cloud)*c*vec3(1.15,1.05,.45)*leaf*through*.318;
+ }
  // Paint and metal mirror the street too, blurred: sky above, the dim road below.
  if(glass==0.&&rough<.7){
     let r=reflect(-v,n);let around=mix(light.ground.xyz*.4,light.sky.xyz,smoothstep(-.25-rough*.5,.35+rough*.6,r.y))*.318;

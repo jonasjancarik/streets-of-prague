@@ -22,8 +22,8 @@ const fn sheet(side: u32, flip: bool, plain: wgpu::TextureFormat, blocks: wgpu::
 /// In the order of the file. The first four are the street props', the rest the older furniture's.
 const SHEETS: [Sheet; 7] = [
     sheet(2048, false, Rgba8UnormSrgb, Bc7RgbaUnormSrgb, include_bytes!("../../../../assets/street-ads-a.webp")),
-    // The lower square holds the cells of assets/street-ads/details.py.
-    Sheet { squares: 2, ..sheet(2048, false, Rgba8UnormSrgb, Bc7RgbaUnormSrgb, include_bytes!("../../../../assets/street-ads-b.webp")) },
+    // The lower squares hold the cells of assets/street-ads/details.py and plants.py.
+    Sheet { squares: 3, ..sheet(2048, false, Rgba8UnormSrgb, Bc7RgbaUnormSrgb, include_bytes!("../../../../assets/street-ads-b.webp")) },
     sheet(2048, false, Rgba8Unorm, Bc7RgbaUnorm, include_bytes!("../../../../assets/street-materials-a.webp")),
     sheet(2048, false, Rgba8Unorm, Bc5RgUnorm, include_bytes!("../../../../assets/street-materials-b.webp")),
     sheet(1024, true, Rgba8Unorm, Bc7RgbaUnorm, include_bytes!("../../../../../public/furniture-normal.webp")),
@@ -115,7 +115,8 @@ mod tests {
     fn every_sheet_has_its_blocks_and_a_picture_of_the_same_size() {
         assert_eq!(chain(8, 1), 4 * 16 + 16 + 16 + 16);
         assert_eq!(chain(8, 2), 8 * 16 + 2 * 16 + 16 + 16);
-        assert_eq!(PROPS, 3 * chain(2048, 1) + chain(2048, 2));
+        assert_eq!(chain(8, 3), 12 * 16 + 3 * 16 + 2 * 16 + 16);
+        assert_eq!(PROPS, 3 * chain(2048, 1) + chain(2048, 3));
         assert!(PROPS >= 4 * 5_592_404 && FINISHES >= chains(4, 7));
         for sheet in &SHEETS {
             let size = image::ImageReader::with_format(std::io::Cursor::new(sheet.picture), image::ImageFormat::WebP).into_dimensions().unwrap();

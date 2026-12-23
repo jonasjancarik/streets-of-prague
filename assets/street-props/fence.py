@@ -647,9 +647,9 @@ def latch(m, x, y, way):
         m.tube([(x, y + 0.02, z), (x, y + 0.02, z + s * 0.035), (x - way * 0.10, y + 0.02, z + s * 0.035)], 0.007, 0x9A8D6A, 6, METAL, 0.35)
 
 
-def by_the_gate(m, x, far):
-    """A letter box and the bell on the bay left of the gate, where the postman stands."""
-    c = 0x37423C
+def letter_box(m, far=False):
+    """A letter box and the bell, for the bay beside a gate, where the postman stands."""
+    c, x = 0x37423C, 0.0
     if far:
         return m.box((x - 0.15, 0.72, 0.045), (x + 0.15, 1.10, 0.15), c, PAINT, skip="-z")
     m.box((x - 0.15, 0.72, 0.045), (x + 0.15, 1.06, 0.15), c, RUSTY, 0.6, 0.006)
@@ -693,5 +693,3 @@ def gate(m, kind, wide, far=False):
     m.move()
     # The sill the leaves close on.
     m.box((-half + 0.1, DOWN, -0.09), (half - 0.1, 0.012, 0.09), 0x8D877A, STONE, bevel=0.006, skip="-y")
-    if not two:
-        by_the_gate(m, -half - 0.62, far)

@@ -8761,6 +8761,7 @@ impl App {
             });
         // Same standing catalogue rows are replaced once by the CPU rigid owner.
         let bin_phase = native_cpu_phase("extract_furniture_bins");
+        gpu.renderer.set_planting_season(self.progress.season_day);
         let bin_picture=self.physics.with_render_poses(u64::from(self.scene_epoch), |rigid| gpu.renderer.update_furniture_bins_with_rigid(
             camera,
             gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,

@@ -1674,7 +1674,7 @@ REGISTRY = [
     ("ABoard", a_board, 22, 140, True),
 ]
 
-import city, estate, fence, garden  # noqa: E402,E401  (they borrow the helpers above)
+import city, estate, fence, garden, planting  # noqa: E402,E401  (they borrow the helpers above)
 
 REGISTRY += [
     ("ShelterBay", city.shelter_bay, 22, 700, True),
@@ -1738,4 +1738,16 @@ REGISTRY += [
     ("GatePlanks", lambda m, far=False: fence.gate(m, "planks", fence.GATE, far), 13, 170, True),
     ("WicketFrame", lambda m, far=False: fence.gate(m, "frame", fence.WICKET, far), 13, 170, True),
     ("WicketPlanks", lambda m, far=False: fence.gate(m, "planks", fence.WICKET, far), 13, 170, True),
+    ("LetterBox", fence.letter_box, 13, 120, True),
+    ("BedRoses", planting.bed_roses, 17, 260, True),
+    ("BedSummer", planting.bed_summer, 17, 260, True),
+    ("BedShade", planting.bed_shade, 17, 260, True),
+    ("BedEvergreen", planting.bed_evergreen, 17, 260, True),
+    ("Rockery", planting.rockery, 18, 260, True),
+    ("Thuja", planting.thuja, 20, 420, True),
+    ("Rhododendron", planting.rhododendron, 20, 420, True),
+    ("Ivy", planting.ivy, 16, 260, False),
+    ("ClimbingRose", planting.climbing_rose, 16, 260, False),
 ]
+# Cards of leaves thin out by steps, however few they are.
+PLANTED = {"BedRoses", "BedSummer", "BedShade", "BedEvergreen", "Rockery", "Thuja", "Rhododendron", "Ivy", "ClimbingRose"}

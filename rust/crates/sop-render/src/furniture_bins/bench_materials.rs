@@ -44,7 +44,7 @@ impl BenchMaterials {
                 .camera
                 .as_ref()
                 .is_some_and(|c| bytemuck::bytes_of(c) == bytemuck::bytes_of(camera))
-                && b.frame.options.is_some_and(|[w,view,dark,reserved]|w==wear && view==f32::from(street) && dark.is_finite() && reserved==0.),
+                && b.frame.options.is_some_and(|[w,view,dark,cold]|w==wear && view==f32::from(street) && dark.is_finite() && cold.is_finite()),
             "bench/bin camera/view/wear frame mismatch"
         );
         Ok(b.frame.status.visible)

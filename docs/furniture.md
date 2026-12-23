@@ -208,7 +208,16 @@ are made up; most neighbours within about 110 m share a kind. Bays are 2.6 m, st
 slope in steps. A hedge that the map has on the plot's edge moves 0.6 m into the garden, and a
 mapped fence there is left out. The models (`assets/street-props/fence.py`) stand over plain
 walls and posts that belong to the tile, which are what stops people and cars and what shows
-further off. Their gates stay open and they don't break.
+further off. Their gates stay open and they don't break. A letter box hangs beside the gate.
+
+`street_props/planting.rs` plants the front gardens behind those fences: borders in four kinds
+along the inside, rows of arborvitae, ivy or roses over some bays, and a rockery or a large
+rhododendron on some lawns. About a quarter of the gardens keep a bare lawn. Older fences come
+with roses and perennials, later ones with conifers. All of it is made up. The models
+(`assets/street-props/planting.py`) are cards cut out of the plant pictures in the last third of
+`street-ads-b.webp` (slots 104 to 119), which `assets/street-ads/plants.py` packs. Flower colours
+come from the piece's design number, the season from the calendar. The lawn's own grass stays off
+the dug earth (`bed_at`).
 
 `street_props/garden.rs` puts a modelled shed over every surveyed one, stretched to its size,
 and a greenhouse, trampoline, pool, firewood, beds or washing on the grass of some family

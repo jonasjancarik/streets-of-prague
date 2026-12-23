@@ -234,7 +234,7 @@ impl Renderer {
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
             const PROP: [wgpu::VertexAttribute; 4] =
                 wgpu::vertex_attr_array![0=>Snorm16x4,1=>Snorm8x4,2=>Unorm8x4,3=>Snorm16x2];
-            crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
+            crate::sun_shadows::Pipeline::with_alpha(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("retained source bin LOD"),
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {
@@ -275,7 +275,7 @@ impl Renderer {
                     },
                     multiview_mask: None,
                     cache: None,
-                })
+                }, (i == 2).then_some("fs_prop_shadow"))
         }, street_variants::pop);
         let paving=paving::upload(&self.device);
         let vertices = [
@@ -325,6 +325,7 @@ impl Renderer {
             props_bank,
             poses,
             options,
+            season: 0.,
             pose_bind,
             material_bind,
             _texture: texture,

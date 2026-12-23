@@ -27,7 +27,7 @@ const SHED: [f64; 3] = [3.1, 2.3, 2.4];
 const BAY: f64 = 2.6;
 
 /// `matrix` with the model stretched along its own axes.
-fn stretched(x: f64, y: f64, z: f64, angle: f64, by: [f64; 3]) -> [f32; 16] {
+pub(super) fn stretched(x: f64, y: f64, z: f64, angle: f64, by: [f64; 3]) -> [f32; 16] {
     let mut m = matrix(x, y, z, angle);
     for (axis, k) in by.into_iter().enumerate() {
         for v in &mut m[axis * 4..axis * 4 + 3] {
@@ -79,6 +79,23 @@ impl Placer<'_> {
                 Part::Wicket => (wicket, centre, 1.),
             };
             self.props.push(Prop { model, design: p.design, matrix: stretched(x, y, level, angle, [along, 1., 1.]) });
+            // The letter box hangs on the panel beside the gate that has one, on the left if
+            // there is a choice; the pieces of a gate and its neighbours touch.
+            if !matches!(p.part, Part::Gate | Part::Wicket) || p.part == Part::Gate && a.world.villa_fences.iter().any(|q| q.part == Part::Wicket && q.plot == p.plot) {
+                continue;
+            }
+            let touch = |u: [f64; 2], v: [f64; 2]| (u[0] - v[0]).hypot(u[1] - v[1]) < 0.05;
+            let bays = || a.world.villa_fences.iter().filter(|q| q.part == Part::Bay && q.plot == p.plot);
+            let beside = bays().find(|q| touch(q.b, p.a)).map(|q| (q, true)).or_else(|| bays().find(|q| touch(q.a, p.b)).map(|q| (q, false)));
+            if let Some((q, left)) = beside {
+                let (u, v) = (q.b[0] - q.a[0], q.b[1] - q.a[1]);
+                let l = u.hypot(v);
+                let s = if left { l - 0.62 } else { 0.45 } / l;
+                let level = q.level(|x, y| a.world.ground(x, y));
+                if l > 1.2 && level.is_finite() {
+                    self.props.push(Prop { model: Model::LetterBox, design: p.design, matrix: matrix(q.a[0] + u * s, q.a[1] + v * s, level, v.atan2(u)) });
+                }
+            }
         }
     }
     /// The surveyed sheds as real ones, their doors towards the middle of the garden.
@@ -133,7 +150,11 @@ impl Placer<'_> {
         let high = plot.ring.iter().fold([f64::NEG_INFINITY; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
         let ring = vec![plot.ring.clone()];
         let mut random = Random::new(seed(low[0], low[1]) ^ salt);
-        let solid = thing.solid.filter(|_| self.solids.len() < SOLIDS);
+        // What one could bump into needs a place among the tile's solids.
+        if thing.solid.is_some() && self.solids.len() >= SOLIDS {
+            return false;
+        }
+        let solid = thing.solid;
         for _ in 0..14 {
             let x = low[0] + (high[0] - low[0]) * random.next_unit();
             let y = low[1] + (high[1] - low[1]) * random.next_unit();
@@ -170,7 +191,7 @@ impl Placer<'_> {
         }
         false
     }
-    fn grass(&self, x: f64, y: f64, r: f64) -> bool {
+    pub(super) fn grass(&self, x: f64, y: f64, r: f64) -> bool {
         const HARD: [&str; 13] = ["parking", "wood", "young_wood", "ipr_bed", "ipr_shrubs", "ipr_grove", "bed", "pool", "water", "field", "square", "cover_asphalt", "dtm_pitch"];
         let areas = &self.around.world.tiles[0].metadata.areas;
         let within = |names: &[&str], x, y| names.iter().filter_map(|n| areas.get(*n)).flatten().any(|p| crate::bounded::in_polygon(p, x, y));

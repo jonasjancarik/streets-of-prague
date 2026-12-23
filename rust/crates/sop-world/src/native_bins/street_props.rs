@@ -13,6 +13,7 @@ use std::f64::consts::TAU;
 mod estate;
 mod garden;
 mod models;
+mod planting;
 mod shelter;
 pub use models::{BYTES, MESHES, Mesh, Model, VERTICES};
 
@@ -29,7 +30,7 @@ pub(super) const SOLIDS: usize = 64;
 /// Mapped shops looked at on one tile.
 pub(crate) const FRONTS: usize = 384;
 pub(super) const MAX_BYTES: usize =
-    (LIMIT + crate::villa_fences::MAX_PIECES) * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
+    (LIMIT + 2 * crate::villa_fences::MAX_PIECES + planting::PLANTS) * size_of::<Prop>() + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
 /// Fast food and bistros: fewer tables, no beer and no board.
 const SNACKS: u8 = 8;
 /// Coffee and cakes: café, ice cream, confectioner's.
@@ -776,6 +777,9 @@ pub(super) fn prepare(a: &Around, infer: bool, cancelled: &impl Fn() -> bool) ->
     }
     vary(&mut out.props);
     out.villas();
+    if infer {
+        out.planting(cancelled)?;
+    }
     Ok((out.props, out.solids, out.glass))
 }
 /// The posters on a piece, as `print_cell` in props.wgsl picks them: portraits from bit 0,

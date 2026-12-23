@@ -88,7 +88,7 @@ fn pane(model: usize) -> bool {
 /// belong to the tile. A villa quarter has thousands of bays and they must leave room.
 const FENCES_ABOVE: f32 = 260.;
 fn fence(model: usize) -> bool {
-    (Model::FenceBrick as usize..=Model::WicketIron as usize).contains(&model)
+    (Model::FenceBrick as usize..=Model::LetterBox as usize).contains(&model)
 }
 impl Visible {
     pub(super) fn new() -> Self {
@@ -232,6 +232,14 @@ impl ReadyBins {
 mod tests {
     use super::*;
     #[test]
+    fn every_piece_of_a_fence_leaves_the_far_overhead_view() {
+        for (i, model) in Model::ALL.iter().enumerate() {
+            let name = format!("{model:?}");
+            let named = ["Fence", "Post", "Gate", "Wicket", "LetterBox"].iter().any(|k| name.starts_with(k)) && *model != Model::PostBox;
+            assert_eq!(fence(i), named, "{name}");
+        }
+    }
+    #[test]
     fn every_model_is_finite_within_its_bounds_and_names_a_print_or_a_material() {
         let (corners, order) = SOURCE.split_at(sop_world::native_bins::street_props::VERTICES * STRIDE as usize);
         let order: Vec<usize> = order.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).collect();
@@ -252,7 +260,7 @@ mod tests {
                     assert!((up(0) * up(0) + up(1) * up(1) + up(2) * up(2) - 1.).abs() < 0.03);
                     // A print's slot, or a material. Below zero, old paint takes the hirer's colour
                     // and netting is the round one of a trampoline.
-                    assert!(v[15] <= 103 || (129..=128 + 24).contains(&v[15]));
+                    assert!(v[15] <= 119 || (129..=128 + 24).contains(&v[15]));
                     assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || [128 + 9, 128 + 12].contains(&v[15])));
                 }
             }

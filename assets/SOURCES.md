@@ -507,10 +507,12 @@ The Rust game's advertising (`rust/assets/street-ads-a.webp` and `-b.webp`) is i
 no firm, event or place on it is real. Most pictures were generated for the game with the
 Codex CLI from the prompts in `street-ads/prompts.py`; `street-ads/sheets.py` sets the two
 posters, the notices and the stickers in type, and `street-ads/build.py` packs both sheets.
-The lower half of the second sheet is `street-ads/details.py`: timetables, plates and displays
+The middle third of the second sheet is `street-ads/details.py`: timetables, plates and displays
 in type, and pictures drawn with Codex from `street-ads/details-prompts.json` (tram map,
 graffiti, stickers, torn paper, leaves, rug, bed linen and clothes). All names, numbers and
-texts on them are made up.
+texts on them are made up. The last third holds sixteen plants, drawn with Codex from
+`street-ads/plants-prompts.json` and cut out and packed by `street-ads/plants.py`; no photograph
+was used. The planting that shows them (`street-props/planting.py`) is an original model.
 The two chalked menus (`street-props/art/`) were drawn the same way; dishes and prices are
 invented. The citylights, columns, billboards, scooters, household bins, roadworks, skips and
 scaffolding are original models in `street-props/`, drawn from ordinary Prague streets.

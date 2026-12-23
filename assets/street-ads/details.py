@@ -2,7 +2,7 @@
 
   uv run --with pillow --with numpy python assets/street-ads/details.py --pictures DIR [--preview FILE]
 
-Sixteen cells of 512 px with transparency, the lower half of rust/assets/street-ads-b.webp
+Sixteen cells of 512 px with transparency, the middle third of rust/assets/street-ads-b.webp
 (slots 72 to 87 of the street props). DIR holds the pictures drawn from details-prompts.json
 on flat green or blue, which is keyed out here; Chrome sets the rest in type. Everything on
 them is made up. Run assets/street-props/compress.py afterwards.
@@ -213,9 +213,9 @@ for i in range(16):
     c[..., :3] = np.where(w > 0.98, c[..., :3], fill / np.maximum(seen, 1e-4))
 low = Image.fromarray((a.clip(0, 1) * 255).round().astype("u1"), "RGBA")
 path = root / "rust/assets/street-ads-b.webp"
-top = Image.open(path).convert("RGBA").crop((0, 0, 2048, 2048))
+whole = Image.open(path).convert("RGBA").crop((0, 0, 2048, 6144))  # plants.py's cells are the last
+top = whole.crop((0, 0, 2048, 2048))
 top.putalpha(255)
-whole = Image.new("RGBA", (2048, 4096))
 whole.paste(top, (0, 0))
 whole.paste(low, (0, 2048))
 new = path.with_suffix(".new")

@@ -116,7 +116,7 @@ fn both_source_profiles_validate_unchanged_shared_camera_and_material_bindings()
             models.binding.as_ref().map(|b| (b.group, b.binding)),
             Some((1, 0))
         );
-        assert_eq!(module.entry_points.len(), 6); // the last draws panes of glass
+        assert_eq!(module.entry_points.len(), 7); // the last two: panes of glass, and the shadow of leaves
         assert!(code.contains("o.depth=o.clip.w"));
         assert!(code.contains("bins_fog(vec4(color+glow,1.),i.depth)"));
         assert!(code.contains("select(.86,.58,plastic)"));
@@ -125,9 +125,9 @@ fn both_source_profiles_validate_unchanged_shared_camera_and_material_bindings()
     assert_eq!(size_of::<CameraUniform>(), 80);
     assert_eq!(size_of::<[[f32; 4]; 4]>(), 64);
     // Six kinds of litter have 589 triangles, and the sack went from 16 sides of 17 to 24 of 21.
-    // The street props add their mesh bank and two poster sheets with mips. The tree grate
+    // The street props add their mesh bank and two sheets of posters and plants with mips. The tree grate
     // went from 1,122 vertices to 4,314.
-    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + (4_314 - 1_122) * 44 + (589 + 24 * 21 - 16 * 17) * 132 + 5 * 5_592_432 - 32 + 4_096 * 64 + sop_world::native_bins::street_props::BYTES as u64);
+    assert_eq!(OWNED_GPU_BYTES, 37_558_896 + (4_314 - 1_122) * 44 + (589 + 24 * 21 - 16 * 17) * 132 + 6 * 5_592_432 - 48 + 4_096 * 64 + sop_world::native_bins::street_props::BYTES as u64);
     gpu::validate_limits(&wgpu::Limits::default()).unwrap();
     let low = wgpu::Limits {
         max_storage_buffer_binding_size: 65535,

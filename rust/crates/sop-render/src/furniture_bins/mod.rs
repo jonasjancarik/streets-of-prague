@@ -400,6 +400,7 @@ pub struct ReadyBins {
     paving: [wgpu::Buffer;4],
     poses: wgpu::Buffer,
     options: wgpu::Buffer,
+    season: f32,
     pose_bind: wgpu::BindGroup,
     pub(crate) material_bind: wgpu::BindGroup,
     _texture: wgpu::Texture,
@@ -535,6 +536,12 @@ impl Renderer {
         self.furniture_bins = Some(ready);
         Ok(())
     }
+    /// How cold the season is, 0 to 1: the planted beds die back.
+    pub fn set_planting_season(&mut self, day: f64) {
+        if let (Some(bank), Some(season)) = (&mut self.furniture_bins, sop_core::season::Season::at(day)) {
+            bank.season = season.cold as f32;
+        }
+    }
     pub fn furniture_bins_ready(&self) -> bool {
         self.furniture_bins
             .as_ref()
@@ -614,6 +621,7 @@ impl Renderer {
         ensure!(seconds.is_finite() && dark.is_finite(),"street furniture lighting and time");
         bank.frame.prepare_extras(&camera, [seconds, dark], pavement_detail, &mut status);
         options[2]=dark as f32;
+        options[3]=bank.season;
         let clock_upload=if street && status.street_visible!=0{bank.street_bank.tick(&self.queue,((seconds/60.).floor().rem_euclid(720.)) as u32)}else{(0,0)};
         if !bank.frame.next.is_empty() {
             if let Some(benches) = &mut self.furniture_benches {

@@ -380,6 +380,17 @@ impl Receipt {
             side(m[0],m[2])<0.62&&side(m[8],m[10])<0.62
         })
     }
+    /// Whether this is the dug earth of a planted bed, where the lawn's grass doesn't stand.
+    pub fn bed_at(&self,x:f64,y:f64)->bool {
+        // The plants are the last of the props.
+        self.props.iter().rev().take_while(|p|p.model.planted()).any(|p|{
+            let Some([half,deep])=p.model.soil() else {return false};
+            let m=&p.matrix;let [dx,dz]=[x as f32-m[12],-y as f32-m[14]];
+            if dx.abs()+dz.abs()>3. {return false;}
+            let along=|a:f32,b:f32|(dx*a+dz*b).abs()/(a*a+b*b);
+            along(m[0],m[2])<half&&along(m[8],m[10])<deep
+        })
+    }
     pub fn drinking_bowls(&self) -> &[[f32; 16]] { &self.drinking_bowls }
     pub fn rubbish(&self) -> &[rubbish::Piece] { &self.rubbish }
     pub fn props(&self) -> &[street_props::Prop] { &self.props }
@@ -881,8 +892,21 @@ mod tests {
                     let (u,v)=((p.b[0]-p.a[0])/l,(p.b[1]-p.a[1])/l);
                     view(format!("{:?} gate",p.style),p.a[0]-u*5.+v*4.5,p.a[1]-v*5.-u*4.5,p.b);
                 }
+                // Plants stand on the ground, in a garden, and leave every gate open.
+                let planted=|p:&&street_props::Prop|p.model.soil().is_some();
+                for p in bins.props().iter().filter(planted) {
+                    let (x,y,z)=(f64::from(p.matrix[12]),-f64::from(p.matrix[14]),f64::from(p.matrix[13]));
+                    assert_eq!(w.road_at(x,y),Some(false),"{:?}",p.model);
+                    assert_eq!(w.placement_raw(x,y,0),0,"{:?}",p.model);
+                    assert!(bins.bed_at(x,y),"{:?}",p.model);
+                    assert!((w.ground(x,y)-z).abs()<0.25,"{:?} {}",p.model,w.ground(x,y)-z);
+                    for g in w.villa_fences.iter().filter(|g|matches!(g.part,Part::Gate|Part::Wicket)) {
+                        let m=[(g.a[0]+g.b[0])/2.,(g.a[1]+g.b[1])/2.];
+                        assert!((m[0]-x).hypot(m[1]-y)>0.95,"{:?} in a gate",p.model);
+                    }
+                }
                 let mut seen=Vec::new();
-                for p in bins.props().iter().filter(|p|(Model::CarpetFrame as usize..=Model::GardenBeds as usize).contains(&(p.model as usize))) {
+                for p in bins.props().iter().filter(|p|(Model::CarpetFrame as usize..=Model::GardenBeds as usize).contains(&(p.model as usize))||p.model as usize>=Model::LetterBox as usize) {
                     let (x,y)=(f64::from(p.matrix[12]),-f64::from(p.matrix[14]));
                     if seen.contains(&p.model)||!inner([x,y]){continue;}
                     seen.push(p.model);
@@ -892,7 +916,7 @@ mod tests {
                 }
                 eprintln!("{id:?}: {took:.1?}, {} pieces, {outside} outside, {steep} steep, {across} in the road, {} props, fences {:?}, physics {:?}",w.villa_fences.len(),bins.props().len(),
                     tile.mapped_fences.as_ref().map(|f|f.as_ref().map(|f|f.stats.sections)),tile.physics.as_ref().map(|_|()).map_err(|e|e.to_string()));
-                eprintln!("  {}",counts.iter().filter(|(n,_)|["Fence","Post","Gate","Wicket","Shed","Green","Tramp","Pool","Wood","Garden","Laundry","Washing","Carpet","Concrete","Sand","Climb"].iter().any(|k|n.starts_with(k))).map(|(n,c)|format!("{n} {c}")).collect::<Vec<_>>().join(", "));
+                eprintln!("  {}",counts.iter().filter(|(n,_)|["Fence","Post","Gate","Wicket","Shed","Green","Tramp","Pool","Wood","Garden","Laundry","Washing","Carpet","Concrete","Sand","Climb","Letter","Bed","Rock","Thuja","Rhodo","Ivy"].iter().any(|k|n.starts_with(k))).map(|(n,c)|format!("{n} {c}")).collect::<Vec<_>>().join(", "));
                 assert_eq!(outside,0);
                 assert_eq!(across,0);
                 if [(34,64),(78,78),(101,73)].contains(&(id.0,id.1)) {

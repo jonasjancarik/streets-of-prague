@@ -96,9 +96,19 @@ pub enum Model {
     GatePlanks,
     WicketFrame,
     WicketPlanks,
+    LetterBox,
+    BedRoses,
+    BedSummer,
+    BedShade,
+    BedEvergreen,
+    Rockery,
+    Thuja,
+    Rhododendron,
+    Ivy,
+    ClimbingRose,
 }
 impl Model {
-    pub const ALL: [Self; 94] = [Self::Citylight, Self::LampPanel, Self::DigitalCitylight, Self::GlazedColumn, Self::PastedColumn, Self::PastedColumnOld, Self::Billboard, Self::DoubleBillboard, Self::LitBillboard, Self::LitDoubleBillboard, Self::Hoarding, Self::Print, Self::Scooter, Self::FallenScooter, Self::WheelieBin, Self::PavingWorks, Self::Cone, Self::Skip, Self::ScaffoldBase, Self::Scaffold, Self::ScaffoldBraced, Self::ScaffoldNet, Self::Banner, Self::WallPainting, Self::Toilet, Self::DumpedFurniture, Self::Kegs, Self::Charger, Self::TemporarySign, Self::WaterBarrier, Self::PubTable, Self::CafeTable, Self::ABoard, Self::ShelterBay, Self::ShelterBayWorn, Self::ShelterEnd, Self::ShelterGlass, Self::ShelterGlassTagged, Self::ShelterRoofGlass, Self::ShelterRoofLeaves, Self::ShelterBench, Self::ShelterTimes, Self::ShelterBoard, Self::ShelterCase, Self::Cabinet, Self::CabinetSilver, Self::CabinetTelecom, Self::CabinetBlue, Self::ParkingMachine, Self::PostBox, Self::WallPostBox, Self::CarpetFrame, Self::CarpetFrameRug, Self::WashingLines, Self::Laundry, Self::ConcreteTable, Self::Sandpit, Self::ClimbingDome, Self::Shed, Self::ShedGreen, Self::ShedGrey, Self::Greenhouse, Self::GreenhouseGlass, Self::Trampoline, Self::Pool, Self::PoolWater, Self::Woodpile, Self::GardenBeds, Self::FenceBrick, Self::FenceClinker, Self::FenceSlim, Self::FenceBars, Self::FenceIron, Self::FenceStone, Self::FenceMesh, Self::PostBrick, Self::PostClinker, Self::PostSlim, Self::PostBars, Self::PostPlaster, Self::PostStone, Self::PostTube, Self::GateLaths, Self::GateIron, Self::WicketLaths, Self::WicketIron, Self::FenceFrame, Self::FenceBlock, Self::PostFrame, Self::PostBlock, Self::GateFrame, Self::GatePlanks, Self::WicketFrame, Self::WicketPlanks];
+    pub const ALL: [Self; 104] = [Self::Citylight, Self::LampPanel, Self::DigitalCitylight, Self::GlazedColumn, Self::PastedColumn, Self::PastedColumnOld, Self::Billboard, Self::DoubleBillboard, Self::LitBillboard, Self::LitDoubleBillboard, Self::Hoarding, Self::Print, Self::Scooter, Self::FallenScooter, Self::WheelieBin, Self::PavingWorks, Self::Cone, Self::Skip, Self::ScaffoldBase, Self::Scaffold, Self::ScaffoldBraced, Self::ScaffoldNet, Self::Banner, Self::WallPainting, Self::Toilet, Self::DumpedFurniture, Self::Kegs, Self::Charger, Self::TemporarySign, Self::WaterBarrier, Self::PubTable, Self::CafeTable, Self::ABoard, Self::ShelterBay, Self::ShelterBayWorn, Self::ShelterEnd, Self::ShelterGlass, Self::ShelterGlassTagged, Self::ShelterRoofGlass, Self::ShelterRoofLeaves, Self::ShelterBench, Self::ShelterTimes, Self::ShelterBoard, Self::ShelterCase, Self::Cabinet, Self::CabinetSilver, Self::CabinetTelecom, Self::CabinetBlue, Self::ParkingMachine, Self::PostBox, Self::WallPostBox, Self::CarpetFrame, Self::CarpetFrameRug, Self::WashingLines, Self::Laundry, Self::ConcreteTable, Self::Sandpit, Self::ClimbingDome, Self::Shed, Self::ShedGreen, Self::ShedGrey, Self::Greenhouse, Self::GreenhouseGlass, Self::Trampoline, Self::Pool, Self::PoolWater, Self::Woodpile, Self::GardenBeds, Self::FenceBrick, Self::FenceClinker, Self::FenceSlim, Self::FenceBars, Self::FenceIron, Self::FenceStone, Self::FenceMesh, Self::PostBrick, Self::PostClinker, Self::PostSlim, Self::PostBars, Self::PostPlaster, Self::PostStone, Self::PostTube, Self::GateLaths, Self::GateIron, Self::WicketLaths, Self::WicketIron, Self::FenceFrame, Self::FenceBlock, Self::PostFrame, Self::PostBlock, Self::GateFrame, Self::GatePlanks, Self::WicketFrame, Self::WicketPlanks, Self::LetterBox, Self::BedRoses, Self::BedSummer, Self::BedShade, Self::BedEvergreen, Self::Rockery, Self::Thuja, Self::Rhododendron, Self::Ivy, Self::ClimbingRose];
 }
 pub struct Mesh {
     /// Full, middle (none for small pieces) and plain.
@@ -108,10 +118,10 @@ pub struct Mesh {
     pub middle: f32,
     pub reach: f32,
 }
-pub const BYTES: usize = 18828628;
+pub const BYTES: usize = 20113524;
 /// Vertices of 20 bytes; the u32 indices follow them.
-pub const VERTICES: usize = 622628;
-pub const MESHES: [Mesh; 94] = [
+pub const VERTICES: usize = 661716;
+pub const MESHES: [Mesh; 104] = [
     Mesh { ranges: [[0, 5178], [5178, 0], [5178, 120]], bounds: [[-0.751, -0.010, -0.150], [0.751, 2.742, 0.150]], near: 45.0, middle: 45.0, reach: 420.0 },
     Mesh { ranges: [[5298, 2664], [7962, 0], [7962, 120]], bounds: [[-0.140, 2.210, -0.112], [1.530, 4.090, 0.112]], near: 45.0, middle: 45.0, reach: 420.0 },
     Mesh { ranges: [[8082, 264], [8346, 0], [8346, 48]], bounds: [[-0.650, -0.010, -0.098], [0.650, 2.730, 0.098]], near: 45.0, middle: 45.0, reach: 420.0 },
@@ -196,14 +206,24 @@ pub const MESHES: [Mesh; 94] = [
     Mesh { ranges: [[1508889, 378], [1509267, 0], [1509267, 30]], bounds: [[-0.043, -1.010, -0.044], [0.043, 1.460, 0.044]], near: 13.0, middle: 13.0, reach: 170.0 },
     Mesh { ranges: [[1509297, 5742], [1515039, 0], [1515039, 942]], bounds: [[-1.510, -1.010, -1.379], [1.510, 1.253, 0.100]], near: 13.0, middle: 13.0, reach: 170.0 },
     Mesh { ranges: [[1515981, 18246], [1534227, 9270], [1543497, 822]], bounds: [[-1.510, -1.010, -1.395], [1.510, 1.494, 0.100]], near: 13.0, middle: 34.0, reach: 170.0 },
-    Mesh { ranges: [[1544319, 2880], [1547199, 0], [1547199, 504]], bounds: [[-1.470, -1.010, -0.807], [0.585, 1.253, 0.185]], near: 13.0, middle: 13.0, reach: 170.0 },
-    Mesh { ranges: [[1547703, 6552], [1554255, 0], [1554255, 432]], bounds: [[-1.470, -1.010, -0.818], [0.585, 1.494, 0.185]], near: 13.0, middle: 13.0, reach: 170.0 },
-    Mesh { ranges: [[1554687, 3846], [1558533, 0], [1558533, 834]], bounds: [[-0.050, -1.010, -0.150], [2.610, 1.518, 0.213]], near: 13.0, middle: 13.0, reach: 170.0 },
-    Mesh { ranges: [[1559367, 12834], [1572201, 3828], [1576029, 522]], bounds: [[-0.240, -1.010, -0.240], [2.430, 1.730, 0.240]], near: 13.0, middle: 34.0, reach: 170.0 },
-    Mesh { ranges: [[1576551, 168], [1576719, 0], [1576719, 36]], bounds: [[-0.050, -1.010, -0.050], [0.050, 1.518, 0.050]], near: 13.0, middle: 13.0, reach: 170.0 },
-    Mesh { ranges: [[1576755, 4524], [1581279, 0], [1581279, 174]], bounds: [[-0.240, -1.010, -0.240], [0.240, 1.730, 0.240]], near: 13.0, middle: 13.0, reach: 170.0 },
-    Mesh { ranges: [[1581453, 2994], [1584447, 0], [1584447, 798]], bounds: [[-1.510, -1.010, -1.395], [1.510, 1.450, 0.100]], near: 13.0, middle: 13.0, reach: 170.0 },
-    Mesh { ranges: [[1585245, 2730], [1587975, 0], [1587975, 774]], bounds: [[-1.510, -1.010, -1.379], [1.510, 1.480, 0.100]], near: 13.0, middle: 13.0, reach: 170.0 },
-    Mesh { ranges: [[1588749, 2178], [1590927, 0], [1590927, 456]], bounds: [[-1.470, -1.010, -0.818], [0.585, 1.450, 0.185]], near: 13.0, middle: 13.0, reach: 170.0 },
-    Mesh { ranges: [[1591383, 2154], [1593537, 0], [1593537, 480]], bounds: [[-1.470, -1.010, -0.807], [0.585, 1.480, 0.185]], near: 13.0, middle: 13.0, reach: 170.0 },
+    Mesh { ranges: [[1544319, 2316], [1546635, 0], [1546635, 474]], bounds: [[-0.585, -1.010, -0.807], [0.585, 1.253, 0.100]], near: 13.0, middle: 13.0, reach: 170.0 },
+    Mesh { ranges: [[1547109, 5988], [1553097, 0], [1553097, 402]], bounds: [[-0.585, -1.010, -0.818], [0.585, 1.494, 0.100]], near: 13.0, middle: 13.0, reach: 170.0 },
+    Mesh { ranges: [[1553499, 3846], [1557345, 0], [1557345, 834]], bounds: [[-0.050, -1.010, -0.150], [2.610, 1.518, 0.213]], near: 13.0, middle: 13.0, reach: 170.0 },
+    Mesh { ranges: [[1558179, 12834], [1571013, 3828], [1574841, 522]], bounds: [[-0.240, -1.010, -0.240], [2.430, 1.730, 0.240]], near: 13.0, middle: 34.0, reach: 170.0 },
+    Mesh { ranges: [[1575363, 168], [1575531, 0], [1575531, 36]], bounds: [[-0.050, -1.010, -0.050], [0.050, 1.518, 0.050]], near: 13.0, middle: 13.0, reach: 170.0 },
+    Mesh { ranges: [[1575567, 4524], [1580091, 0], [1580091, 174]], bounds: [[-0.240, -1.010, -0.240], [0.240, 1.730, 0.240]], near: 13.0, middle: 13.0, reach: 170.0 },
+    Mesh { ranges: [[1580265, 2994], [1583259, 0], [1583259, 798]], bounds: [[-1.510, -1.010, -1.395], [1.510, 1.450, 0.100]], near: 13.0, middle: 13.0, reach: 170.0 },
+    Mesh { ranges: [[1584057, 2730], [1586787, 0], [1586787, 774]], bounds: [[-1.510, -1.010, -1.379], [1.510, 1.480, 0.100]], near: 13.0, middle: 13.0, reach: 170.0 },
+    Mesh { ranges: [[1587561, 1614], [1589175, 0], [1589175, 426]], bounds: [[-0.585, -1.010, -0.818], [0.585, 1.450, 0.100]], near: 13.0, middle: 13.0, reach: 170.0 },
+    Mesh { ranges: [[1589601, 1590], [1591191, 0], [1591191, 450]], bounds: [[-0.585, -1.010, -0.807], [0.585, 1.480, 0.100]], near: 13.0, middle: 13.0, reach: 170.0 },
+    Mesh { ranges: [[1591641, 564], [1592205, 0], [1592205, 30]], bounds: [[-0.175, 0.710, 0.030], [0.290, 1.110, 0.185]], near: 13.0, middle: 13.0, reach: 120.0 },
+    Mesh { ranges: [[1592235, 7992], [1600227, 2088], [1602315, 888]], bounds: [[-1.572, -0.151, -0.799], [1.700, 1.331, 0.869]], near: 17.0, middle: 44.0, reach: 260.0 },
+    Mesh { ranges: [[1603203, 5928], [1609131, 2232], [1611363, 690]], bounds: [[-1.682, -0.060, -0.863], [1.808, 1.186, 1.036]], near: 17.0, middle: 44.0, reach: 260.0 },
+    Mesh { ranges: [[1612053, 14424], [1626477, 5424], [1631901, 1458]], bounds: [[-1.710, -0.510, -0.710], [1.641, 1.437, 0.986]], near: 17.0, middle: 44.0, reach: 260.0 },
+    Mesh { ranges: [[1633359, 13728], [1647087, 3972], [1651059, 1596]], bounds: [[-1.527, -0.487, -0.773], [1.634, 1.413, 0.802]], near: 17.0, middle: 44.0, reach: 260.0 },
+    Mesh { ranges: [[1652655, 33144], [1685799, 8532], [1694331, 3600]], bounds: [[-1.416, -0.107, -1.040], [1.427, 1.278, 0.940]], near: 18.0, middle: 47.0, reach: 260.0 },
+    Mesh { ranges: [[1697931, 5916], [1703847, 1824], [1705671, 792]], bounds: [[-0.689, -0.150, -0.712], [0.734, 2.953, 0.839]], near: 20.0, middle: 52.0, reach: 420.0 },
+    Mesh { ranges: [[1706463, 4428], [1710891, 1260], [1712151, 438]], bounds: [[-1.727, -0.575, -1.562], [1.631, 2.240, 1.389]], near: 20.0, middle: 52.0, reach: 420.0 },
+    Mesh { ranges: [[1712589, 1800], [1714389, 0], [1714389, 360]], bounds: [[-0.689, -0.300, -0.632], [3.105, 1.558, 0.613]], near: 16.0, middle: 16.0, reach: 260.0 },
+    Mesh { ranges: [[1714749, 3480], [1718229, 1212], [1719441, 360]], bounds: [[-0.398, -0.065, -0.497], [2.885, 1.336, 0.467]], near: 16.0, middle: 42.0, reach: 260.0 },
 ];

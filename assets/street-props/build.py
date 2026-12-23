@@ -49,7 +49,7 @@ for name, make, near, reach, shade in models.REGISTRY:
     pair = []
     for detail, far in ((1.0, False), (0.38, False), (1.0, True)):
         # Small pieces need no middle.
-        if detail < 1 and len(pair[0]) < 3 * 2600:
+        if detail < 1 and len(pair[0]) < 3 * (700 if name in models.PLANTED else 2600):
             pair.append(pair[0][:0])
             continue
         kit.detail = detail
@@ -159,7 +159,7 @@ if "--preview" in opt or "--glb" in opt:
                 if v[9] >= 0:
                     slot = int(min(arr[i // 3 * 3 + j][9] for j in range(3)) // 2)
                     k, (x, y, w, h) = rect(slot, 3 if "--preview" in opt else [r[0] for r in models.REGISTRY].index(name))
-                    uv.data[i].uv = ((x + (v[9] - 2 * slot) * w) / 2048, 1 - (y + v[10] * h) / (4096 if k == 2 else 2048))
+                    uv.data[i].uv = ((x + (v[9] - 2 * slot) * w) / 2048, 1 - (y + v[10] * h) / (6144 if k == 2 else 2048))
                     lit = slot < 10 or 50 <= slot < 60 or 15 <= slot < 20 or slot == 83
                     me.polygons[i // 3].material_index = k + 2 if lit and "--glb" in opt else k
             me.color_attributes.active_color = col
