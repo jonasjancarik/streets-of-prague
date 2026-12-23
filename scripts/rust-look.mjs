@@ -18,6 +18,7 @@
 //   --tour FILE       more places in the same load, in place of the one asked for: a line each of
 //                     `name latitude,longitude,heading [pitch] [eye,third,overhead]`. The player's
 //                     car stands about 5 m north of every one
+//                     A comma list of files is a load for each
 //   --life            with traffic, buses, people and the services; --trams adds trams
 //                     (scripted runs stop at some places on a tram shade limit)
 //   --ao 1            ambient shading for this run: off, 1, 2 or 3 (default as set)
@@ -74,11 +75,11 @@ const assets = resolve(o.assets ?? join(root, 'public'));
 const [width, height] = o.size.split('x');
 if (!existsSync(bin)) throw Error(`no game at ${bin}`);
 
-const tour = o.tour && readFileSync(o.tour, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => {
+const tours = o.tour ? o.tour.split(',').map((file) => readFileSync(file, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => {
   const [name, at, ...more] = l.split(/\s+/);
   return { name, at: at.split(',').map(Number), pitch: more.find((w) => /^-?[\d.]+$/.test(w)), views: more.find((w) => /[a-z]/.test(w)) ?? o.views };
-});
-if (tour?.length > 12) throw Error(`${tour.length} stops in one load; at most 12`);
+})) : [undefined];
+for (const tour of tours) if (tour?.length > 12) throw Error(`${tour.length} stops in one load; at most 12`);
 
 const hoursAt = (place) => (place.hour ?? o.hours).split(',').map(Number);
 const freePort = () => new Promise((done) => {
@@ -95,9 +96,10 @@ const sets = (o.sets ?? '').split(',').map((set) => {
   return { name, game, ao, assets: beside('public', assets), data: beside('praha_now', join(bank, 'praha_now')) };
 });
 
-async function look(place, hour, slot, set, again = false) {
+async function look(place, hour, slot, set, tour, again = false) {
   let retry = false;
-  const label = (place.hour || o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name) + (set.name && `-${set.name}`);
+  const label = (place.hour || o.hours.includes(',') ? `${place.name}-${String(hour).replace('.', '_')}h` : place.name)
+    + (tours.length > 1 ? `-${tours.indexOf(tour) + 1}` : '') + (set.name && `-${set.name}`);
   const out = resolve(o.out), save = join(out, `.save-${process.pid}-${label}`);
   mkdirSync(save, { recursive: true });
   const [lat, lon, heading = 0] = place.at;
@@ -215,7 +217,13 @@ async function look(place, hour, slot, set, again = false) {
       const [x, y] = [(lo - 14.4656) * 111320 * Math.cos(50.05965 * Math.PI / 180) * 1.0008, (la - 50.05965) * 111232];
       [name, facing, pitch] = [`${stop.name}${set.name && `-${set.name}`}`, he, stop.pitch ?? o.pitch];
       await call({ op: 'view', view: 'eye' });
-      const sent = await call({ op: 'travel', x, y, h: (90 - he) * Math.PI / 180 });
+      // While the last view's tiles are still being set up the game puts a move off.
+      let sent;
+      for (const begun = Date.now(); ; s = await step(6)) {
+        sent = await call({ op: 'travel', x, y, h: (90 - he) * Math.PI / 180 });
+        if (!/deferred/.test(sent.error ?? '') || Date.now() - begun > 60_000) break;
+        await delay(250);
+      }
       if (sent.error) throw Error(`${name}: ${sent.error}`);
       const start = Date.now();
       for (let steady = 0; steady < 4;) {
@@ -265,7 +273,7 @@ async function look(place, hour, slot, set, again = false) {
     if (child.exitCode === null) await Promise.race([new Promise((r) => child.once('exit', r)), delay(5000)]);
     if (!process.exitCode) try { rmSync(save, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
     slot.rest?.();
-    if (retry) { await delay(20_000); await look(place, hour, slot, set, true); }
+    if (retry) { await delay(20_000); await look(place, hour, slot, set, tour, true); }
   }
 }
 
@@ -301,7 +309,7 @@ async function enoughMemory() {
   }
 }
 
-const loads = places.reduce((n, place) => n + hoursAt(place).length, 0) * sets.length;
+const loads = places.reduce((n, place) => n + hoursAt(place).length, 0) * sets.length * tours.length;
 if (loads > 4) throw Error(`${loads} loads in one run; at most 4`);
 const where = /[\\/]worktrees[\\/]/.test(root) ? basename(root) : 'the main checkout';
 if (entries().some((e) => e.where === where && e.what?.startsWith('rust-look'))) throw Error(`${where} already has a run queued; add the places to that one or wait`);
@@ -310,6 +318,6 @@ const pause = existsSync(last) ? statSync(last).mtimeMs + 600_000 - Date.now() :
 if (pause > 0) { console.error(`last run was recent; waiting ${Math.ceil(pause / 1000)} s`); await delay(pause); }
 process.on('exit', () => writeFileSync(last, ''));
 const slot = await checkIn('game', `rust-look.mjs ${o.spots ?? o.name}`);
-for (const place of places) for (const hour of hoursAt(place)) for (const set of sets) { await enoughMemory(); await quietOver(); await look(place, hour, slot, set); }
+for (const place of places) for (const hour of hoursAt(place)) for (const tour of tours) for (const set of sets) { await enoughMemory(); await quietOver(); await look(place, hour, slot, set, tour); }
 // 3: every picture was taken, but at least one lacks its detailed house fronts.
 process.exit(process.exitCode ?? (incomplete ? 3 : 0));

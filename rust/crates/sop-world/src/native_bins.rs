@@ -827,14 +827,15 @@ mod tests {
         for (m,n) in Model::ALL.iter().zip(counts){eprintln!("{m:?} {n}");}
     }
     #[test]
-    #[ignore="requires the complete Prague map; builds every SOP_STEP-th tile of it, 37 unless set"]
+    #[ignore="requires the complete Prague map; builds every SOP_STEP-th tile of it, 37 unless set, or SOP_TILES=\"49,19 66,64\""]
     fn no_tile_loses_its_furniture() {
         let files=Files(std::env::var_os("SOP_ACTUAL_PRAHA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
         let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
         let c=Arc::new(Catalogue::from_map(index.clone(),ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
         let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
         let step=std::env::var("SOP_STEP").map_or(37,|v|v.parse().unwrap());
-        let ids=index.tile_ids().step_by(step).collect::<Vec<_>>();
+        let only=std::env::var("SOP_TILES").ok();
+        let ids=index.tile_ids().enumerate().filter(|(i,id)|only.as_ref().map_or(i%step==0,|t|t.split(' ').any(|t|t==format!("{},{}",id.0,id.1)))).map(|(_,id)|id).collect::<Vec<_>>();
         let (next,bad)=(std::sync::atomic::AtomicUsize::new(0),std::sync::Mutex::new(Vec::new()));
         std::thread::scope(|s|for _ in 0..5{s.spawn(||while let Some(&id)=ids.get(next.fetch_add(1,std::sync::atomic::Ordering::Relaxed)){
             let begun=std::time::Instant::now();
