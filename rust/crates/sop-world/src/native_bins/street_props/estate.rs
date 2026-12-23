@@ -22,11 +22,11 @@ struct Kit {
     lawn: bool,
 }
 const KITS: [Kit; 5] = [
-    Kit { model: Model::CarpetFrame, other: Model::CarpetFrameRug, swap: 0.4, chance: 0.75, radius: 1.25, solid: Some([1.05, 0.05]), lawn: false },
-    Kit { model: Model::WashingLines, other: Model::Laundry, swap: 0.5, chance: 0.5, radius: 2.7, solid: None, lawn: false },
-    Kit { model: Model::Sandpit, other: Model::Sandpit, swap: 0., chance: 0.45, radius: 2.35, solid: None, lawn: true },
-    Kit { model: Model::ConcreteTable, other: Model::ConcreteTable, swap: 0., chance: 0.4, radius: 1.8, solid: Some([1.37, 0.76]), lawn: true },
-    Kit { model: Model::ClimbingDome, other: Model::ClimbingDome, swap: 0., chance: 0.42, radius: 1.75, solid: Some([1.1, 1.1]), lawn: true },
+    Kit { model: Model::CarpetFrame, other: Model::CarpetFrameRug, swap: 0.4, chance: 0.6, radius: 1.25, solid: Some([1.05, 0.05]), lawn: false },
+    Kit { model: Model::WashingLines, other: Model::Laundry, swap: 0.5, chance: 0.4, radius: 2.7, solid: None, lawn: false },
+    Kit { model: Model::Sandpit, other: Model::Sandpit, swap: 0., chance: 0.34, radius: 2.35, solid: None, lawn: true },
+    Kit { model: Model::ConcreteTable, other: Model::ConcreteTable, swap: 0., chance: 0.26, radius: 1.8, solid: Some([1.37, 0.76]), lawn: true },
+    Kit { model: Model::ClimbingDome, other: Model::ClimbingDome, swap: 0., chance: 0.3, radius: 1.75, solid: Some([1.1, 1.1]), lawn: true },
 ];
 
 /// A place beside a long wall: the point, the way out from the wall and the house's height.
@@ -42,7 +42,7 @@ fn places(a: &Around) -> Vec<Place> {
     let mut all = Vec::new();
     for b in &t.buildings {
         let height = b.h.unwrap_or(0.);
-        if b.part || b.own || b.church || b.shelter.is_some() || height < 11. || !matches!(b.kind.as_str(), "apartments" | "residential") {
+        if b.part || b.church || b.shelter.is_some() || height < 11. || !matches!(b.kind.as_str(), "apartments" | "residential") {
             continue;
         }
         let Some(ring) = b.rings.first() else { continue };

@@ -822,8 +822,9 @@ mod tests {
         let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
         let c=Arc::new(Catalogue::from_map(index.clone(),ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
         let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
-        // Ořechovka, Hanspaulka and its neighbour, Baba, Bubeneč, Spořilov, and gardens elsewhere.
-        std::thread::scope(|s|{for ids in [&[(43,67),(44,73)][..],&[(43,73),(47,77)],&[(73,46),(51,72),(69,58)],&[(131,71),(68,30)]]{
+        // Ořechovka, Hanspaulka and its neighbour, Baba, Spořilov, Bubeneč, Vinohrady, gardens
+        // elsewhere, and the estates of Řepy, Petřiny, Prosek, Černý Most and Háje.
+        std::thread::scope(|s|{for ids in [&[(43,67),(44,73)][..],&[(43,73),(47,77)],&[(73,46),(51,72),(69,58)],&[(131,71),(68,30)],&[(22,56),(34,64),(78,78)],&[(101,73),(86,39)]]{
             let (files,index,c,source)=(&files,&index,&c,&source);
             s.spawn(move||for id in ids.iter().map(|&(i,j)|TileId(i,j)){
                 let begun=std::time::Instant::now();
@@ -881,7 +882,7 @@ mod tests {
                     view(format!("{:?} gate",p.style),p.a[0]-u*5.+v*4.5,p.a[1]-v*5.-u*4.5,p.b);
                 }
                 let mut seen=Vec::new();
-                for p in bins.props().iter().filter(|p|(Model::Shed as usize..=Model::GardenBeds as usize).contains(&(p.model as usize))) {
+                for p in bins.props().iter().filter(|p|(Model::CarpetFrame as usize..=Model::GardenBeds as usize).contains(&(p.model as usize))) {
                     let (x,y)=(f64::from(p.matrix[12]),-f64::from(p.matrix[14]));
                     if seen.contains(&p.model)||!inner([x,y]){continue;}
                     seen.push(p.model);
@@ -891,9 +892,13 @@ mod tests {
                 }
                 eprintln!("{id:?}: {took:.1?}, {} pieces, {outside} outside, {steep} steep, {across} in the road, {} props, fences {:?}, physics {:?}",w.villa_fences.len(),bins.props().len(),
                     tile.mapped_fences.as_ref().map(|f|f.as_ref().map(|f|f.stats.sections)),tile.physics.as_ref().map(|_|()).map_err(|e|e.to_string()));
-                eprintln!("  {}",counts.iter().filter(|(n,_)|["Fence","Post","Gate","Wicket","Shed","Green","Tramp","Pool","Wood","Garden","Laundry"].iter().any(|k|n.starts_with(k))).map(|(n,c)|format!("{n} {c}")).collect::<Vec<_>>().join(", "));
+                eprintln!("  {}",counts.iter().filter(|(n,_)|["Fence","Post","Gate","Wicket","Shed","Green","Tramp","Pool","Wood","Garden","Laundry","Washing","Carpet","Concrete","Sand","Climb"].iter().any(|k|n.starts_with(k))).map(|(n,c)|format!("{n} {c}")).collect::<Vec<_>>().join(", "));
                 assert_eq!(outside,0);
                 assert_eq!(across,0);
+                if [(34,64),(78,78),(101,73)].contains(&(id.0,id.1)) {
+                    let lawn=bins.props().iter().filter(|p|(Model::CarpetFrame as usize..=Model::ClimbingDome as usize).contains(&(p.model as usize))).count();
+                    assert!(lawn>4,"{id:?}: {lawn} pieces between the blocks");
+                }
             });
         }});
     }
