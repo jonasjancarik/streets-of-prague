@@ -70,6 +70,84 @@ fn source_near(place: [f64; 3], mut each: impl FnMut(&crate::bounded::World, &Ar
     }
     Ok(())
 }
+/// The shade along the walls round a place, laid over the ground as the game does it. A tile
+/// whose shade doesn't fit keeps all its fronts flat. `SOP_FRONTS=lat,lon,metres`.
+#[test]
+#[ignore = "needs the map of Prague"]
+fn wall_shade_fits() -> Result<()> {
+    use crate::facade_shade::{Ground, Limits, Source as Shade, prepare_shade_sliced};
+    let place = std::env::var("SOP_FRONTS").unwrap_or("50.071798,14.409302,60".into());
+    let place = place.split(',').map(|v| v.parse::<f64>()).collect::<std::result::Result<Vec<_>, _>>()?;
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files { data: std::env::var_os("SOP_ACTUAL_PRAHA").map_or_else(|| public.join("data/praha_now"), PathBuf::from), public };
+    let index = Arc::new(crate::MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let [x, y] = index.projection()?.to_local(place[1], place[0])?;
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let id = TileId(((x + index.origin[0]) / index.tile).floor() as _, ((y + index.origin[1]) / index.tile).floor() as _);
+    let mut bytes = ready(crate::tile_job::TileBytes::fetch(&files, &index, id))?;
+    ready(bytes.fetch_shell(&files, &index, building_shell::Request::Requested));
+    bytes = bytes.with_ground_relief_request(crate::ground_relief::Request::Requested);
+    ready(bytes.fetch_ground_relief(&files, &index));
+    let mut tile = bytes.with_source_ground().with_standing_request(crate::standing_trees::Request::Requested).with_land_use_request(crate::land_use::Request::Requested).with_mapped_fences_request(crate::mapped_fences::Request::Requested).with_static_tram_request(crate::static_tram::Request::Requested).with_ground_work(crate::ground_work::Profile::NativeFullCityCache49).build_r1(index.clone(), Some(sources), None, || false)?;
+    let shell = tile.shell.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().context("no building shell")?;
+    let source = shell.close.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
+    let ticket = Ticket { tile: id, generation: 1 };
+    let mut close = Vec::new();
+    for wall in &source.walls {
+        if (f64::from(wall.bounds[0][0]) - x).hypot(f64::from(wall.bounds[0][2]) + y) < place[2] {
+            let key = Key { ticket, wall: wall.id, generation: 1, digest: source.digest };
+            if let Ok(done) = ready(prepare_complete(source.clone(), key, &tile.world, &files, &|| false)) {
+                close.push(Arc::new(done));
+            }
+        }
+    }
+
+    let far = |c: &Arc<Complete>| source.walls.iter().find(|w| w.id == c.primary.key.wall).map_or(f64::INFINITY, |w| (f64::from(w.bounds[0][0]) - x).hypot(f64::from(w.bounds[0][2]) + y));
+    close.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    let all = close.clone();
+    let mut laid = Vec::new();
+    let grounds = tile.chunks.clone();
+    let mut run = |walls: Vec<Arc<Complete>>| -> Result<_> {
+        tile.close = Arc::new(walls);
+        let shade = Shade::from_tile(ticket, &tile, Limits::default(), &|| false)?;
+        let ground = Ground::from_tile_with_source_proof(ticket, &tile)?;
+        Ok(prepare_shade_sliced(&shade, &[ground], &|| false, &|_| {})?)
+    };
+    let one = std::env::var("SOP_WALL").ok().and_then(|v| v.parse::<u32>().ok());
+    for c in all.iter().filter(|c| one == Some(c.primary.key.wall as u32)) {
+        for t in c.primary.facade.complete().foot_shades() {
+            let near = |k: usize| t.iter().fold([f32::INFINITY, f32::NEG_INFINITY], |b, p| [b[0].min(p[k]), b[1].max(p[k])]);
+            let (bx, bz) = (near(0), near(2));
+            let mut n = BTreeMap::<String, (usize, f32)>::new();
+            for g in grounds.iter() {
+                for i in g.indices.chunks_exact(3) {
+                    let p = i.iter().map(|&i| g.vertices[i as usize].position).collect::<Vec<_>>();
+                    let hit = |k: usize, b: [f32; 2]| p.iter().any(|p| p[k] >= b[0]) && p.iter().any(|p| p[k] <= b[1]);
+                    if hit(0, bx) && hit(2, bz) {
+                        let e = n.entry(format!("{:?} two {} normal {:.1}", g.role, g.double_sided, g.vertices[i[0] as usize].normal[1])).or_default();
+                        e.0 += 1;
+                        e.1 += ((p[1][0] - p[0][0]) * (p[2][2] - p[0][2]) - (p[1][2] - p[0][2]) * (p[2][0] - p[0][0])).abs() * 0.5;
+                    }
+                }
+            }
+            println!("  {t:?}\n    {n:?}");
+        }
+    }
+    for c in &all {
+        let faces = c.primary.facade.complete().foot_shades();
+        let size = |t: &[[f32; 4]; 3]| { let [a, b, c] = t.map(|p| [p[0], p[2]]); ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5 };
+        let area = faces.iter().map(size).sum::<f32>();
+        match run(vec![c.clone()]) {
+            Ok(p) => { laid.push(c.clone()); println!("wall {}: {} faces of {area:.0} m2, {} vertices {} indices", c.primary.key.wall, faces.len(), p.vertices().len(), p.indices().len()) }
+            Err(e) => println!("wall {}: {} faces of {area:.0} m2, {e}", c.primary.key.wall, faces.len()),
+        }
+    }
+    // As many as the game ever shows in detail.
+    laid.truncate(MAX_SOURCE_WALLS);
+    let n = laid.len();
+    println!("{n} walls: {} vertices", run(laid)?.vertices().len());
+    Ok(())
+}
 /// How doors, windows and shops of the ground floor meet the pavement outside them.
 #[test]
 #[ignore = "needs the map of Prague"]

@@ -1264,7 +1264,7 @@ fn charge_refinish(current: &[Cell], meter: &mut Meter<'_>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Default, Debug, PartialEq)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 struct Slivers {
     seam_cells: usize,
     seam_area: f64,
@@ -2022,13 +2022,18 @@ fn project_streamed(
 pub fn prepare(
     source: &Source, owners: &[Ground], limits: Limits, cancelled: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
-    let (prepared, _) = prepare_internal(source, owners, limits, &cancelled, false)?;
+    let (prepared, _) = prepare_internal(source, owners, limits, &cancelled, false, None)?;
     if source.tram.is_none() {
         prepared.fit_retained(limits, source.retained_bytes(), &cancelled)
     } else {
         Ok(prepared)
     }
 }
+/// The most corners that one piece of shade at a wall may come to. Where the map has a pavement
+/// of hundreds of slivers, a few square metres of shade would otherwise fill the whole tile's
+/// allowance, and the game would show every front of the tile flat for want of its shade.
+const FACE_VERTICES: usize = 4096;
+/// A piece of shade that can't be laid on the ground is left out by itself.
 /// Keep the same index and clipping cursor across yields. The final compact
 /// copy shares the meter and is optional when it would exceed the work cap.
 pub fn prepare_shade_sliced(
@@ -2039,7 +2044,7 @@ pub fn prepare_shade_sliced(
     let slices=Slices::new(cancelled,suspend);
     let limits=Limits::default();
     slices.charge(source.work,source.work,limits.work)?;
-    let (prepared,_)=prepare_internal(source,owners,limits,&slices,false)?;
+    let (prepared,_)=prepare_internal(source,owners,limits,&slices,false,Some(FACE_VERTICES))?;
     let output=prepared.fit_retained(
         Limits{work:SLICE_WORK*MAX_SLICES,..limits},source.retained_bytes(),&slices
     )?;
@@ -2072,7 +2077,7 @@ fn raster_with_control(
 )->Result<super::raster::RasterProjection>{
     if source.tram.is_none() || retained_limit > limits.bytes { return Err(Error::Invalid); }
     if owners.iter().any(|o| !o.has_source_producer()) { return Err(Error::Foreign); }
-    let (patches, builder) = prepare_internal(source, owners, limits, cancelled, true)?;
+    let (patches, builder) = prepare_internal(source, owners, limits, cancelled, true, None)?;
     builder.ok_or(Error::Invalid)?.finish(patches, limits, source.retained_bytes(), retained_limit, cancelled)
 }
 fn prepare_internal(
@@ -2081,6 +2086,7 @@ fn prepare_internal(
     limits: Limits,
     cancelled: &dyn super::slices::Control,
     raster_requested: bool,
+    per_face: Option<usize>,
 ) -> Result<(Prepared, Option<super::raster::Builder>)> {
     #[cfg(test)]
     work_probe::reset();
@@ -2267,6 +2273,10 @@ fn prepare_internal(
         {
             return Err(Error::Invalid);
         }
+        let before = (vertices.len(), indices.len(), bounds, stats.covered_area, stats.skipped, source_area);
+        if let Some(most) = per_face {
+            meter.limits.output_vertices = limits.output_vertices.min(before.0 + most);
+        }
         let flat = t.map(|p| [f64::from(p[0]), f64::from(p[2])]);
         source_area += super::area(&flat).abs();
         let triangle = t.map(|p| p.map(f64::from));
@@ -2403,7 +2413,19 @@ fn prepare_internal(
                 if failures.0 >= 16 { return Err(failures.1.unwrap()); }
                 continue;
             }
-            projected?;
+            match projected {
+                Err(
+                    Error::ProjectionLimit { stage: "output vertices" | "output indices", .. }
+                    | Error::AmbiguousDetail { .. }
+                    | Error::Ambiguous
+                    | Error::Uncovered { .. },
+                ) if per_face.is_some() => {
+                    vertices.truncate(before.0);
+                    indices.truncate(before.1);
+                    (bounds, stats.covered_area, stats.skipped, source_area) = (before.2, before.3, before.4, before.5);
+                }
+                other => other?,
+            }
         }
         if edge {
             stats.raster = saved_raster;
@@ -2427,7 +2449,7 @@ fn prepare_internal(
             ],
         });
     }
-    if stats.skipped.area > source_area * 1e-5 {
+    if per_face.is_none() && stats.skipped.area > source_area * 1e-5 {
         return Err(Error::AmbiguousDetail {
             stage: "quantized area fraction",
             face: count,

@@ -10,7 +10,7 @@ pub fn masked_indices(
     base: &[FacadeChunk],
     walls: &[u32],
 ) -> Result<Vec<Mask>> {
-    ensure!(walls.len() <= 24, "Source high-interest wall cap");
+    ensure!(walls.len() <= MAX_SOURCE_WALLS, "Source high-interest wall cap");
     let shell = base
         .iter()
         .filter(|c| matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding))
