@@ -402,7 +402,8 @@ pub struct ReadyBins {
     pose_bind: wgpu::BindGroup,
     pub(crate) material_bind: wgpu::BindGroup,
     _texture: wgpu::Texture,
-    pipelines: [crate::sun_shadows::Pipeline; 3],
+    /// Street furniture near and far, props, and their panes.
+    pipelines: [crate::sun_shadows::Pipeline; 4],
     bounds: [[[f32; 3]; 2]; 2],
     frame: Frame,
 }

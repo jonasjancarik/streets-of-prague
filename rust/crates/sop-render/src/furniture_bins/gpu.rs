@@ -239,31 +239,32 @@ impl Renderer {
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {
                         module: &module,
-                        entry_point: Some(["vs_street", "vs_overview", "vs_prop"][i]),
+                        entry_point: Some(["vs_street", "vs_overview", "vs_prop", "vs_prop"][i]),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: [44, 36, props::STRIDE][i],
+                            array_stride: [44, 36, props::STRIDE, props::STRIDE][i],
                             step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: [&STREET[..], &OVERVIEW, &PROP][i],
+                            attributes: [&STREET[..], &OVERVIEW, &PROP, &PROP][i],
                         })],
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
-                        entry_point: Some(if i == 2 { "fs_prop" } else { "fs_bin" }),
+                        entry_point: Some(["fs_bin", "fs_bin", "fs_prop", "fs_pane"][i]),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: SCENE_FORMAT,
-                            blend: None,
+                            // Panes go over what is already there.
+                            blend: (i == 3).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                             write_mask: wgpu::ColorWrites::ALL,
                         })],
                     }),
                     primitive: wgpu::PrimitiveState {
-                        cull_mode: Some(wgpu::Face::Back),
+                        cull_mode: (i != 3).then_some(wgpu::Face::Back),
                         ..Default::default()
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(true),
+                        depth_write_enabled: Some(i != 3),
                         depth_compare: Some(wgpu::CompareFunction::LessEqual),
                         stencil: Default::default(),
                         bias: Default::default(),

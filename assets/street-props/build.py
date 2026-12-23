@@ -99,7 +99,7 @@ if "--preview" in opt or "--glb" in opt:
     s = bpy.context.scene
     s.render.engine = "CYCLES"
     s.cycles.device, s.cycles.samples, s.cycles.use_denoising = "CPU", 24, True
-    s.render.threads_mode, s.render.threads = "FIXED", 4
+    s.render.threads_mode, s.render.threads = "FIXED", 2
     s.view_settings.view_transform = "Standard"
     s.world = bpy.data.worlds.new("w")
     s.world.use_nodes = True
@@ -132,6 +132,8 @@ if "--preview" in opt or "--glb" in opt:
 
     def rect(slot, base=3):
         """The same slot rules as props.wgsl: which sheet, and x, y, w, h on it."""
+        if slot >= 72:
+            return 2, (512 * ((slot - 72) % 4) + 2, 2048 + 512 * ((slot - 72) % 16 // 4) + 2, 508, 508)
         if slot < 10 or slot >= 50:
             i = 13 + base % 2 if slot == 70 else (base + 5 * (slot % 10)) % 13
             return 1, (409 * (i % 5) + 1, 604 * (i // 5) + 1, 408, 603)
@@ -142,7 +144,7 @@ if "--preview" in opt or "--glb" in opt:
             return 1, (4 + 170 * ((base + slot) % 12), 1815, 160, 226)
         return 2, (4 + 170 * ((base + slot) % 12), 1938, 160, 104)
 
-    for name, (full, simple) in meshes.items():
+    for name, (full, _, simple) in meshes.items():
         for o in list(bpy.data.objects):
             bpy.data.objects.remove(o)
         shift = max(np.ptp(full[:, 0]) * 1.35, 0.4)
@@ -157,8 +159,8 @@ if "--preview" in opt or "--glb" in opt:
                 if v[9] >= 0:
                     slot = int(min(arr[i // 3 * 3 + j][9] for j in range(3)) // 2)
                     k, (x, y, w, h) = rect(slot, 3 if "--preview" in opt else [r[0] for r in models.REGISTRY].index(name))
-                    uv.data[i].uv = ((x + (v[9] - 2 * slot) * w) / 2048, 1 - (y + v[10] * h) / 2048)
-                    lit = slot < 10 or 50 <= slot < 60 or 15 <= slot < 20
+                    uv.data[i].uv = ((x + (v[9] - 2 * slot) * w) / 2048, 1 - (y + v[10] * h) / (4096 if k == 2 else 2048))
+                    lit = slot < 10 or 50 <= slot < 60 or 15 <= slot < 20 or slot == 83
                     me.polygons[i // 3].material_index = k + 2 if lit and "--glb" in opt else k
             me.color_attributes.active_color = col
             me.normals_split_custom_set([(v[3], -v[5], v[4]) for v in arr])

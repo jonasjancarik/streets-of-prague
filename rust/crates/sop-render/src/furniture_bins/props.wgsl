@@ -12,11 +12,13 @@ struct PropOut{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@l
  var near=eye_offset(m,p,camera.eye.xyz);
  // Slots 9 and 70 lie on walls and shelters drawn elsewhere, whose own depth is off by about
  // a thousandth of the distance. Pulling them along the view line moves nothing on screen.
- if((uv.x>17.5&&uv.x<19.5)||uv.x>139.5){near*=.996;}
+ if((uv.x>17.5&&uv.x<19.5)||(uv.x>139.5&&uv.x<143.5)){near*=.996;}
  o.near=near;o.clip=eye_clip(camera.view_projection,near,camera.eye.xyz);o.normal=(m*vec4(n,0.)).xyz;o.color=c;o.uv=uv;o.local=p;o.depth=o.clip.w;return o;
 }
-/// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers.
+/// Pixel rectangle of a print: sheet A holds portraits and notices, B landscapes and stickers,
+/// and under them the sixteen cells of street-ads/details.py.
 fn print_cell(slot:i32,design:i32)->vec4<f32>{
+ if(slot>=72){let i=(slot-72)%16;return vec4(f32(512*(i%4))+2.,f32(2048+512*(i/4))+2.,508.,508.);}
  if(slot<10||slot>=50){
     // Thirteen posters, then two old wall paintings.
     let i=select((design+5*(slot%10))%13,13+design%2,slot==70);
@@ -33,10 +35,16 @@ fn print_cell(slot:i32,design:i32)->vec4<f32>{
 fn print_sample(slot:i32,cell:vec4<f32>,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->vec3<f32>{
  // Hold the filter footprint inside the print, or a distant poster takes in its neighbour.
  let foot=min(max(abs(dx),abs(dy))*.75+.5/cell.zw,vec2(.5));
- let at=(cell.xy+clamp(uv,foot,1.-foot)*cell.zw)/2048.;
- let gx=dx*cell.zw/2048.;let gy=dy*cell.zw/2048.;
- if((slot>=10&&slot<20)||(slot>=40&&slot<50)){return textureSampleGrad(relief,atlas_sampler,at,gx,gy).rgb;}
+ let b=(slot>=10&&slot<20)||(slot>=40&&slot<50);let sheet=vec2(2048.,select(2048.,4096.,b));
+ let at=(cell.xy+clamp(uv,foot,1.-foot)*cell.zw)/sheet;
+ let gx=dx*cell.zw/sheet;let gy=dy*cell.zw/sheet;
+ if(b){return textureSampleGrad(relief,atlas_sampler,at,gx,gy).rgb;}
  return textureSampleGrad(atlas,atlas_sampler,at,gx,gy).rgb;
+}
+/// The small print of the street, with what it covers in alpha.
+fn detail_sample(slot:i32,uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->vec4<f32>{
+ let cell=print_cell(slot,0);let foot=min(max(abs(dx),abs(dy))*.75+.5/cell.zw,vec2(.5));
+ let sheet=vec2(2048.,4096.);return textureSampleGrad(relief,atlas_sampler,(cell.xy+clamp(uv,foot,1.-foot)*cell.zw)/sheet,dx*cell.zw/sheet,dy*cell.zw/sheet);
 }
 /// What a pane shows of the other side of the street: sky over a stepped roof line, house
 /// fronts with their windows, and the ground.
@@ -113,7 +121,23 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
     }else{
        paint=print_sample(slot,print_cell(slot,design),uv,ux,uy);
     }
-    if(slot==71){
+    if(slot>=72){
+       // From 88 on, the same cells cover a whole face; below, they are pasted on one.
+       // Paint, plates and paper over the surface whose colour the vertex carries. Leaves and
+       // torn paper have an outline of their own instead.
+       let d=detail_sample(slot,uv,ux,uy);let p=i.local;
+       if((slot==80||slot==82)&&d.a<.45){discard;}
+       if(slot<88&&d.a<.03){discard;}
+       let s=scan(2,p+i.world.xzx*.01,lx,ly,.95);c*=mix(vec3(1.),s.tone,1.2);slope=s.slope*1.4;
+       c=mix(c,prop_worn(c,p,n,fine,true),.6*options.x);
+       // Spray keeps its colour; the sun takes some of it, and grime goes over all.
+       let q=vec2(p.x+p.z*1.3,p.y)+i.world.xz*.17;let sun=.35*smoothstep(.35,.75,prop_fbm(q*1.9));
+       let print=mix(d.rgb,vec3(dot(d.rgb,vec3(.3,.55,.15)))*.9+.05,sun)*(.86+.2*prop_fbm(q*7.));
+       let covers=select(d.a,1.,slot==80||slot==82);c=mix(c,print,covers);
+       rough=mix(clamp(s.rough,.3,.9),select(.42,.7,slot==80||slot==82),covers);
+       if(slot==83){c=vec3(.010);glow=d.rgb*mix(.75,.60,dark);rough=.12;glass=1.;slope=vec3(0.);}
+       else if(slot<74){glass=1.;rough=.1;slope=vec3(0.);}
+    }else if(slot==71){
        // Today's menu, in chalk that a sleeve has dragged and the rain has spotted.
        let foot=min(max(abs(ux),abs(uy))*.75+.002,vec2(.5));
        let at=vec2(.5+.25*f32(design%2)+.25*(8./512.+clamp(uv.x,foot.x,1.-foot.x)*496./512.),.75+.25*(8./512.+clamp(uv.y,foot.y,1.-foot.y)*496./512.));
@@ -347,4 +371,43 @@ fn scan_normal(n:vec3<f32>,slope:vec3<f32>,lx:vec3<f32>,ly:vec3<f32>,wx:vec3<f32
     color+=street_mirror(r,i.world,dark)*.318*(.075+.925*pow(1.-nv,5.));
  }
  return bins_fog(vec4(color+glow,1.),i.depth);
+}
+/// Clear and tinted panes, drawn after everything solid (blended, colour already times cover).
+/// Material 21: the vertex carries the glass's own colour, y how dirty the pane is. The runs
+/// and scratches of details.py lie on it as prints.
+@fragment fn fs_pane(i:PropOut)->@location(0) vec4<f32>{
+ let v=normalize(-i.near);let lx=dpdx(i.local);let ly=dpdy(i.local);let ux=dpdx(i.uv);let uy=dpdy(i.uv);
+ var n=normalize(i.normal);let up=n.y;if(dot(n,v)<0.){n=-n;}
+ let dark=options.z;let p=i.local;let q=vec2(p.x+p.z*.7,p.y+p.z)+i.world.xz*.31;
+ var film=vec4(0.);var pane=1.;
+ if(i.uv.x>-.5){
+    let slot=i32(floor((i.uv.x+.5)*.5));film=detail_sample(slot,vec2(i.uv.x-2.*f32(slot),i.uv.y),ux,uy);film=vec4(film.rgb*i.color,film.a);pane=0.;
+    if(slot<85){film.a*=.96;}
+ }else{
+    // Dust everywhere, a grey bloom that rain has combed, more of it along the frame's foot.
+    let dirt=options.x*i.uv.y;let comb=prop_fbm(vec2(q.x*13.,q.y*1.1));let cloud=prop_fbm(q*1.7+9.);
+    film=vec4(.36,.34,.28,clamp(dirt*(.10+.85*comb*cloud+.35*smoothstep(.55,.85,cloud)),0.,.85));
+ }
+ let nv=clamp(dot(n,v),.02,1.);
+ let cloud=base_cloud_lit(textureSampleLevel(clouds,cloud_sampler,base_cloud_uv(i.world.xz,light.cloud.xy,light.cloud.w),0.).r,light.cloud.z);
+ let toward=select(n,-n,dot(n,light.sun.xyz)<0.);
+ let sun=light.radiance.xyz*cloud*source_sun_visibility(i.world,toward)*abs(dot(n,light.sun.xyz));
+ // Dirt glows a little when the sun is behind it.
+ let through=select(1.,.55,dot(n,light.sun.xyz)<0.);
+ let ambient=base_hemi(n,light.sky.xyz,light.ground.xyz);
+ let lit=(sun*through+ambient)*.318+source_lamp_light(i.world,n,false);
+ let body=i.color*pane;let tint=.30*pane*max(max(body.r,body.g),body.b)/.35;
+ let edge=1./max(nv,.25);let own=clamp(tint*(.6+.4*edge),0.,.7);
+ var color=body*lit*own*1.4;var cover=own;
+ color=mix(color,film.rgb*lit,film.a);cover=film.a+cover*(1.-film.a);
+ if(pane>0.){
+    let ripple=(vec2(wear_noise(q*2.3),wear_noise(q*2.1+9.4))-.5)*.018;
+    let r=reflect(-v,normalize(n+vec3(ripple.x,ripple.y,-ripple.x)));let fresnel=.075+.925*pow(1.-nv,5.);
+    color=color*(1.-fresnel)+street_mirror(r,i.world,dark)*.318*fresnel*(1.-.7*film.a);
+    let h=normalize(v+light.sun.xyz);
+    color+=light.radiance.xyz*cloud*source_sun_visibility(i.world,toward)*.9*pow(max(abs(dot(n,h)),0.),900.)*(1.-film.a);
+    cover=cover+fresnel*(1.-cover);
+ }
+ let fogged=bins_fog(vec4(color/max(cover,.02),1.),i.depth);
+ return vec4(fogged.rgb*cover,cover);
 }

@@ -3,7 +3,7 @@ import math, random
 import kit
 from kit import *
 
-# Slots: 0-9 portrait posters lit from behind, 10-14 landscape, 15-19 landscape lit by its
+# Slots: 72-87 are the small print of city.py. 0-9 portrait posters lit from behind, 10-14 landscape, 15-19 landscape lit by its
 # lamps, 20-39 small notices, 40-49 stickers, 50-59 a digital screen, 60-69 pasted portraits.
 CASE, DARK, STEEL, ZINC, CONCRETE = 0x4A504E, 0x2A2D2D, 0x8D9292, 0x9DA3A3, 0x8B877E
 
@@ -1672,4 +1672,27 @@ REGISTRY = [
     ("PubTable", lambda m, far=False: pavement_table(m, False, far), 12, 110, True),
     ("CafeTable", lambda m, far=False: pavement_table(m, True, far), 12, 110, True),
     ("ABoard", a_board, 22, 140, True),
+]
+
+import city  # noqa: E402  (city.py borrows the helpers above)
+
+REGISTRY += [
+    ("ShelterBay", city.shelter_bay, 22, 420, True),
+    ("ShelterBayWorn", lambda m, far=False: city.shelter_bay(m, far, True), 22, 420, True),
+    ("ShelterEnd", city.shelter_end, 22, 420, True),
+    ("ShelterGlass", city.shelter_glass, 22, 420, False),
+    ("ShelterGlassTagged", lambda m, far=False: city.shelter_glass(m, far, True), 22, 420, False),
+    ("ShelterRoofGlass", city.shelter_roof_glass, 22, 420, False),
+    ("ShelterRoofLeaves", lambda m, far=False: city.shelter_roof_glass(m, far, True), 22, 420, False),
+    ("ShelterBench", city.shelter_bench, 14, 260, True),
+    ("ShelterTimes", city.shelter_times, 16, 200, True),
+    ("ShelterBoard", city.shelter_board, 22, 260, False),
+    ("ShelterCase", city.shelter_case, 30, 420, True),
+    ("Cabinet", lambda m, far=False: city.cabinet(m, 0, far), 16, 260, True),
+    ("CabinetSilver", lambda m, far=False: city.cabinet(m, 1, far), 16, 260, True),
+    ("CabinetTelecom", lambda m, far=False: city.cabinet(m, 2, far), 16, 260, True),
+    ("CabinetBlue", lambda m, far=False: city.cabinet(m, 3, far), 16, 260, True),
+    ("ParkingMachine", city.parking_machine, 14, 260, True),
+    ("PostBox", lambda m, far=False: city.post_box(m, False, far), 14, 200, True),
+    ("WallPostBox", lambda m, far=False: city.post_box(m, True, far), 14, 200, True),
 ]

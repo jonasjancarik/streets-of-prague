@@ -10,7 +10,7 @@ sides, edges lose their bevels and lettering goes.
 import math, random
 import numpy as np
 
-PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT, RUSTY, CLOTH, SAND, GRANITE, CERAMIC, CARD, BOARD, RUBBER, BRUSHED = range(1, 21)
+PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT, RUSTY, CLOTH, SAND, GRANITE, CERAMIC, CARD, BOARD, RUBBER, BRUSHED, PANE = range(1, 22)
 detail = 1.0
 
 
@@ -353,7 +353,7 @@ def occlusion(arrays, rays=48, reach=0.7, floor=True, strength=0.85):
     tree = BVHTree.FromPolygons(pts, faces)
     seen = {}
     for i, row in enumerate(arrays):
-        if 0 <= row[9] < 40 or 100 <= row[9] < 120:
+        if 0 <= row[9] < 40 or 100 <= row[9] < 120 or row[9] >= 144 or row[9] == -PANE:
             continue
         key = tuple(np.round(row[:6], 4))
         if key not in seen:

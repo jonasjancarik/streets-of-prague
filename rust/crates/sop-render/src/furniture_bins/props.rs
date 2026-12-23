@@ -77,6 +77,10 @@ fn spill(model: usize) -> Option<([f32; 3], [f32; 3])> {
     };
     Some((pool, TUBES))
 }
+/// Models of glass alone, which cast no shadow and are drawn last.
+fn pane(model: usize) -> bool {
+    matches!(Model::ALL[model], Model::ShelterGlass | Model::ShelterGlassTagged | Model::ShelterRoofGlass | Model::ShelterRoofLeaves)
+}
 impl Visible {
     pub(super) fn new() -> Self {
         Self {
@@ -181,10 +185,18 @@ impl ReadyBins {
         &self.frame.props.lights
     }
     pub(super) fn draw_props<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats, shadow: bool) {
-        if self.frame.status.props_visible == 0 {
+        self.draw_bank(p, stats, shadow, false);
+    }
+    /// The glass, over the finished solid scene. The caller has set the camera's group.
+    pub(crate) fn draw_panes<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
+        self.draw_bank(p, stats, false, true);
+    }
+    fn draw_bank<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats, shadow: bool, panes: bool) {
+        let counts = || MESHES.iter().zip(self.frame.props.counts).enumerate();
+        if counts().all(|(i, (_, n))| pane(i) != panes || n == [0; 3]) {
             return;
         }
-        let pipeline = &self.pipelines[2];
+        let pipeline = &self.pipelines[if panes { 3 } else { 2 }];
         if shadow {
             p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(pipeline));
         } else {
@@ -196,9 +208,10 @@ impl ReadyBins {
         p.set_vertex_buffer(0, self.props_bank.mesh.slice(..split));
         p.set_index_buffer(self.props_bank.mesh.slice(split..), wgpu::IndexFormat::Uint32);
         let mut base = self.frame.props.first;
-        for (mesh, counts) in MESHES.iter().zip(self.frame.props.counts) {
+        for (i, (mesh, counts)) in counts() {
             for ([start, count], instances) in mesh.ranges.into_iter().zip(counts) {
-                if instances == 0 {
+                if instances == 0 || pane(i) != panes {
+                    base += instances;
                     continue;
                 }
                 p.draw_indexed(start..start + count, 0, base..base + instances);
@@ -235,7 +248,7 @@ mod tests {
                     let up = |k: usize| f32::from(v[8 + k] as i8) / 127.;
                     assert!((up(0) * up(0) + up(1) * up(1) + up(2) * up(2) - 1.).abs() < 0.03);
                     // A print's slot, or a material. Below zero, old paint takes the hirer's colour.
-                    assert!(v[15] <= 71 || (129..=128 + 20).contains(&v[15]));
+                    assert!(v[15] <= 103 || (129..=128 + 21).contains(&v[15]));
                     assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || v[15] == 128 + 12));
                 }
             }
