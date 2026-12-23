@@ -19,6 +19,62 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+/// An edge with the street on one side only.
+struct Edge {
+    a: [f64; 2],
+    b: [f64; 2],
+    /// Away from the street, one metre long.
+    out: [f64; 2],
+    ring: u32,
+}
+/// The map draws a road and the parking beside it as two shapes, and their edges along the
+/// pavement often run a few centimetres apart. Only the outer of them has a kerb.
+struct Edges {
+    all: Vec<Edge>,
+    cells: Vec<Vec<u32>>,
+    corner: [f64; 2],
+}
+impl Edges {
+    const CELL: f64 = 10.;
+    const SIDE: usize = 28;
+    /// How far (m) apart two such edges are at most: `carriage` looks this far to each side.
+    const APART: f64 = 0.6;
+    fn cell(&self, p: [f64; 2]) -> [usize; 2] {
+        [0, 1].map(|k| ((p[k] - self.corner[k]) / Self::CELL + 1.).clamp(0., Self::SIDE as f64 - 1.) as usize)
+    }
+    fn new(all: Vec<Edge>, corner: [f64; 2]) -> Result<Self, Error> {
+        let mut out = Self { all, cells: Vec::new(), corner };
+        out.cells.resize_with(Self::SIDE * Self::SIDE, Vec::new);
+        for i in 0..out.all.len() {
+            let (a, b) = (out.all[i].a, out.all[i].b);
+            let from = out.cell([a[0].min(b[0]) - Self::APART, a[1].min(b[1]) - Self::APART]);
+            let to = out.cell([a[0].max(b[0]) + Self::APART, a[1].max(b[1]) + Self::APART]);
+            for y in from[1]..=to[1] {
+                for x in from[0]..=to[0] {
+                    let cell = &mut out.cells[y * Self::SIDE + x];
+                    cell.try_reserve(1).map_err(|_| Error::Limit)?;
+                    cell.push(i as u32);
+                }
+            }
+        }
+        Ok(out)
+    }
+    /// Whether another shape's edge runs along this one here, farther out from the street.
+    fn doubled(&self, i: usize, p: [f64; 2]) -> bool {
+        let own = &self.all[i];
+        let [x, y] = self.cell(p);
+        self.cells[y * Self::SIDE + x].iter().any(|&j| {
+            let e = &self.all[j as usize];
+            if e.ring == own.ring || e.out[0] * own.out[0] + e.out[1] * own.out[1] < 0.97 {
+                return false;
+            }
+            let past = (e.a[0] - p[0]) * e.out[0] + (e.a[1] - p[1]) * e.out[1];
+            let (dx, dy) = (e.b[0] - e.a[0], e.b[1] - e.a[1]);
+            let along = ((p[0] - e.a[0]) * dx + (p[1] - e.a[1]) * dy) / (dx * dx + dy * dy);
+            (0. ..=1.).contains(&along) && (past > 0.02 && past < Self::APART || past.abs() <= 0.02 && (j as usize) < i)
+        })
+    }
+}
 pub struct Line {
     pub points: Vec<[f64; 2]>,
     pub right: bool,
@@ -28,6 +84,9 @@ pub struct Prepared {
     pub lines: Vec<Line>,
     pub mask_work: u64,
     pub raster_work: u64,
+    /// Metres of edges between street and pavement, those beside another edge included.
+    #[cfg(test)]
+    outlined: f64,
 }
 impl Prepared {
     /// Source tiles.ts recipe. Required roads/areas presence and effective data
@@ -116,6 +175,30 @@ impl Prepared {
             bits.try_reserve_exact(n.div_ceil(8)).map_err(|_|Error::Limit)?;
             bits.resize(n.div_ceil(8),0);
         }
+        let mut edges = Vec::new();
+        let mut rings = 0u32;
+        for ring in r("road").iter().chain(r("sett")).chain(a("parking")).chain(r("trambed")).flatten() {
+            if cancelled() {
+                return Err(Error::Cancelled);
+            }
+            rings += 1;
+            for i in 0..ring.len() {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                if plain(a, b) {
+                    continue;
+                }
+                if edges.len() == MAX_POINTS {
+                    return Err(Error::Limit);
+                }
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let len = dx.hypot(dy);
+                let left = carriage((a[0] + b[0]) / 2. - dy / len * 0.6, (a[1] + b[1]) / 2. + dx / len * 0.6);
+                edges.try_reserve(1).map_err(|_| Error::Limit)?;
+                edges.push(Edge { a, b, out: if left { [dy / len, -dx / len] } else { [-dy / len, dx / len] }, ring: rings });
+            }
+        }
+        let edges = Edges::new(edges, [x0, y0])?;
+        let mut edge = 0usize;
         let mut ordinal=0usize;
         let mut lines = Vec::new();
         let mut points = 0usize;
@@ -158,24 +241,47 @@ impl Prepared {
                     let a = ring[i];
                     let b = ring[(i + 1) % ring.len()];
                     let skip=plain(a,b);
+                    // In pieces of up to two metres, as two edges may cross.
+                    let pieces = if skip { 0 } else { ((b[0] - a[0]).hypot(b[1] - a[1]) / 2.).ceil().max(1.) as usize };
+                    let at = |k: usize| {
+                        if k == pieces { b } else { [0, 1].map(|c| a[c] + (b[c] - a[c]) * k as f64 / pieces as f64) }
+                    };
+                    let shown = |k: usize| {
+                        let (p, q) = (at(k), at(k + 1));
+                        !edges.doubled(edge, [(p[0] + q[0]) / 2., (p[1] + q[1]) / 2.])
+                    };
+                    let any = (0..pieces).any(shown);
                     if let Some(bits)=gutter.as_deref_mut(){
-                        bits[ordinal/8]|=u8::from(!skip)<<(ordinal%8);
+                        bits[ordinal/8]|=u8::from(any)<<(ordinal%8);
                         ordinal+=1;
                     }
                     if skip {
                         keep(&mut cur)?;
                         continue;
                     }
-                    let added = if cur.is_empty() { 2 } else { 1 };
-                    points = points.checked_add(added).ok_or(Error::Limit)?;
-                    if points > MAX_POINTS {
-                        return Err(Error::Limit);
+                    let mut k = 0;
+                    while k < pieces {
+                        if !shown(k) {
+                            keep(&mut cur)?;
+                            k += 1;
+                            continue;
+                        }
+                        let from = k;
+                        while k < pieces && shown(k) {
+                            k += 1;
+                        }
+                        let added = if cur.is_empty() { 2 } else { 1 };
+                        points = points.checked_add(added).ok_or(Error::Limit)?;
+                        if points > MAX_POINTS {
+                            return Err(Error::Limit);
+                        }
+                        cur.try_reserve_exact(added).map_err(|_| Error::Limit)?;
+                        if cur.is_empty() {
+                            cur.push(at(from));
+                        }
+                        cur.push(at(k));
                     }
-                    cur.try_reserve_exact(added).map_err(|_| Error::Limit)?;
-                    if cur.is_empty() {
-                        cur.push(a);
-                    }
-                    cur.push(b);
+                    edge += 1;
                 }
                 keep(&mut cur)?;
             }
@@ -185,6 +291,8 @@ impl Prepared {
             lines,
             mask_work: mask.work,
             raster_work,
+            #[cfg(test)]
+            outlined: edges.all.iter().map(|e| (e.b[0] - e.a[0]).hypot(e.b[1] - e.a[1])).sum(),
         })
     }
     pub fn owned_bytes(&self) -> usize {
@@ -417,5 +525,48 @@ mod tests {
         // The actual first top triangle uses Source's seeded cumulative distance.
         let line=prepared.lines.iter().find(|l|l.right).or_else(||prepared.lines.first()).unwrap();let a=line.points[0];let b=line.points[1];let d=[b[0]-a[0],b[1]-a[1]];let length=d[0].hypot(d[1]);let start=(a[0]*d[0]+a[1]*d[1])/if length==0.{1.}else{length};
         let mut first=None;prepared.top_with_coordinates(|_,uv|{if first.is_none(){first=Some(uv);}Ok(())}).unwrap();assert_eq!(first.unwrap().map(f64::to_bits),[start,start,start+length].map(f64::to_bits));
+    }
+    #[test]
+    fn of_two_edges_side_by_side_only_the_outer_has_a_kerb() {
+        let edge = |a: [f64; 2], b: [f64; 2], side: [f64; 2], ring| {
+            let l = (b[0] - a[0]).hypot(b[1] - a[1]) * side[1];
+            Edge { a, b, out: [(a[1] - b[1]) / l, (b[0] - a[0]) / l], ring }
+        };
+        let n = [0., 1.];
+        // A road, the parking 0.1 m past it at one end and short of it at the other, another
+        // edge right on the road's, and the far side of a narrow island.
+        let edges = Edges::new(vec![
+            edge([0., 0.], [40., 0.], n, 1),
+            edge([0., 0.1], [40., -0.1], n, 2),
+            edge([60., 0.], [90., 0.], n, 3),
+            edge([60., 0.01], [90., 0.01], n, 4),
+            edge([60., 0.3], [90., 0.3], [0., -1.], 5),
+        ], [-20., -20.]).unwrap();
+        let at = |x: f64| [edges.doubled(0, [x, 0.]), edges.doubled(1, [x, 0.1 - x / 200.])];
+        assert_eq!([at(5.), at(35.)], [[true, false], [false, true]]);
+        assert!((0..40).all(|x| { let [a, b] = at(f64::from(x) + 0.5); a != b }));
+        assert_eq!([(2, 0.), (3, 0.01), (4, 0.3)].map(|(i, y)| edges.doubled(i, [75., y])), [false, true, false]);
+    }
+    /// SOP_TILES="43_67 …": how many metres of kerb run along another.
+    #[test]
+    #[ignore = "reads the played map"]
+    fn doubled_kerbs() {
+        let data = std::path::PathBuf::from(std::env::var("SOP_ACTUAL_PRAHA").unwrap());
+        let (mut all, mut twice) = (0., 0.);
+        for name in std::env::var("SOP_TILES").unwrap().split_whitespace() {
+            let raw = std::fs::read(data.join(format!("tiles/{name}.json.gz"))).or_else(|_| std::fs::read(data.join(format!("tiles/{name}.json"))));
+            let Ok(raw) = raw else { continue };
+            let raw = crate::unpack(&raw).unwrap();
+            let tile: TileMetadata = serde_json::from_slice(&raw).unwrap();
+            let ran = std::time::Instant::now();
+            let done = Prepared::prepare(&tile, || false).unwrap();
+            let ran = ran.elapsed();
+            let kept: f64 = done.lines.iter().flat_map(|l| l.points.windows(2)).map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])).sum();
+            let before = done.outlined;
+            eprintln!("{name}: {before:.0} m, {:.0} m twice, {ran:.0?}", before - kept);
+            all += before;
+            twice += before - kept;
+        }
+        eprintln!("all {all:.0} m, twice {twice:.0} m");
     }
 }
