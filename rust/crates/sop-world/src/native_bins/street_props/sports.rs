@@ -140,6 +140,20 @@ impl Placer<'_> {
         self.props.push(Prop { model, design: design(x, y), matrix: stretched(x, y, z - 0.01, angle, by) });
         true
     }
+    /// A bay of fence `wide` metres long: its foot follows the ground from one post to the next.
+    fn bay(&mut self, model: Model, [x, y]: P2, angle: f64, [wide, own]: P2, from: usize) -> bool {
+        if !self.stand(model, [x, y], angle, [wide / own, 1., 1.], from) {
+            return false;
+        }
+        let half = [angle.cos() * wide / 2., angle.sin() * wide / 2.];
+        let ground = |k: f64| self.around.world.ground(x + half[0] * k, y + half[1] * k);
+        let (l, r) = (ground(-1.), ground(1.));
+        if let (Some(p), true) = (self.props.last_mut(), (r - l).is_finite()) {
+            p.matrix[1] = ((r - l) / own) as f32;
+            p.matrix[13] = ((l + r) / 2. - 0.01) as f32;
+        }
+        true
+    }
     /// The gardens' things and the planting keep off the pitches.
     pub(super) fn keep_courts_clear(&mut self) {
         let courts = courts(&self.around.world.tiles[0].metadata);
@@ -238,7 +252,7 @@ impl Placer<'_> {
         let [x, y] = c.at(out, 0.);
         for k in 0..3 {
             let s = (f64::from(k) - 1.) * CATCH;
-            self.stand(if k == 0 { Model::CatchNetLamp } else { Model::CatchNet }, [x + dx * s, y + dy * s], angle, [1.; 3], from);
+            self.bay(if k == 0 { Model::CatchNetLamp } else { Model::CatchNet }, [x + dx * s, y + dy * s], angle, [CATCH; 2], from);
         }
         self.stand(Model::CatchPost, [x + dx * half, y + dy * half], angle, [1.; 3], from);
     }
@@ -281,7 +295,7 @@ impl Placer<'_> {
                 for bay in i..stop {
                     // Sheets hang at the ends of a court, behind the players.
                     let model = if sheets && k % 2 == 1 { Model::CourtFenceSheet } else { Model::CourtFence };
-                    if !self.stand(model, place((bay as f64 + 0.5) * wide), angle, [wide / FENCE, 1., 1.], from) {
+                    if !self.bay(model, place((bay as f64 + 0.5) * wide), angle, [wide, FENCE], from) {
                         return;
                     }
                 }
