@@ -27,6 +27,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach } from '../src/terrain.ts';
 import { onPolygons } from '../src/map/geo.ts';
 import { railContinuations, alignRailDecks, railDeckJoints, splitByLevel, splitTrams, tramApproaches, carriedRails, underCover, endsOn, staysOn } from '../src/ground.ts';
@@ -40,7 +41,7 @@ for (let i = 0; i < rest.length; i++) {
   if (rest[i].startsWith('--')) args[rest[i].slice(2)] = rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true;
   else pos.push(rest[i]);
 }
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const area = pos[0] || 'praha', dir = join(args.data || join(root, 'public/data'), `${area}_now`);
 const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8'));
 const withMesh = meshGround(dir, index, args);
