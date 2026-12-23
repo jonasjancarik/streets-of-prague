@@ -17,7 +17,8 @@ hasn't, the fairway ends there and the next stretch begins on the far side.
 each line's landings in order (`stops`: the name, where the boat lies (`berth`) and
 the nearest spot on the bank (`gate`)), the way across between them (`legs`), the
 minutes each leg takes, how often it sails and between which hours on a weekday.
-Only two of them sail all year (`allYear`); the others from April to October.
+Only two of them sail all year (`allYear`); the others from April to October. The winter
+timetable leaves those out, so the lines it lacks come from seasonal_ferries.json.
 """
 
 import json
@@ -54,6 +55,7 @@ BERTH = 8.0  # where it lies at a landing: room for its length, bow or stern to 
 WEIR = 5.0  # no boat within this of a weir's line (as waterAt in src/tiles.ts)
 SLUICE = 40  # a gap this narrow between two weirs is a sluice, not a way through (m)
 MIN_REACH = 400  # a stretch of fairway shorter than this isn't worth sailing (m)
+SEASONAL = Path(__file__).with_name("seasonal_ferries.json")
 ALL_YEAR = {"P1", "P2"}  # the others are seasonal (PID: from late March to the end of October)
 VERSION = 1
 
@@ -289,6 +291,15 @@ def fairway(water: Water, river: LineString):
     return out
 
 
+def with_seasonal(lines):
+    """The timetable's lines, and the seasonal ones it leaves out in winter, in order."""
+    running = {line["ref"] for line in lines}
+    kept = [line for line in json.loads(SEASONAL.read_text(encoding="utf-8"))["lines"] if line["ref"] not in running]
+    for line in kept:
+        print(f"  {line['ref']}: not in this timetable, kept from {SEASONAL.name}")
+    return sorted(lines + kept, key=lambda line: line["ref"])
+
+
 def ferries(water: Water, tf, inside):
     z = zipfile.ZipFile(feed())
     routes = {r["route_id"]: r for r in rows(z, "routes.txt") if r["route_type"] == "4"}
@@ -300,7 +311,7 @@ def ferries(water: Water, tf, inside):
         if r["trip_id"] in trips:
             calls[r["trip_id"]].append((int(r["stop_sequence"]), r["stop_id"], seconds(r["arrival_time"]), seconds(r["departure_time"])))
     stops = {r["stop_id"]: r for r in rows(z, "stops.txt")}
-    out = []
+    lines = []
     for rid, route in sorted(routes.items(), key=lambda kv: kv[1]["route_short_name"]):
         ref = route["route_short_name"]
         mine = [sorted(calls[k]) for k, t in trips.items() if t["route_id"] == rid and t["direction_id"] == "0" and len(calls[k]) > 1]
@@ -313,10 +324,14 @@ def ferries(water: Water, tf, inside):
         deps = sorted(t[0][3] for t in runs)
         gaps = [b - a for a, b in zip(deps, deps[1:]) if b > a]
         mins = [max(1, round(statistics.median(t[k + 1][2] - t[k][3] for t in runs) / 60)) for k in range(len(usual) - 1)]
-        landings = []
-        for sid in usual:
-            s = stops[sid]
-            x, y = tf.transform(float(s["stop_lon"]), float(s["stop_lat"]))
+        lines.append({"ref": ref, "name": route["route_long_name"], "colour": "#" + route["route_color"],
+                      "stops": [[stops[k]["stop_name"], float(stops[k]["stop_lon"]), float(stops[k]["stop_lat"])] for k in usual], "mins": mins,
+                      "every": round(statistics.median(gaps) / 60) if gaps else 30, "hours": [round(deps[0] / 3600, 2), round((deps[-1] + 60 * sum(mins)) / 3600, 2)]})
+    out = []
+    for line in with_seasonal(lines):
+        ref, usual, landings = line["ref"], line["stops"], []
+        for name, lon, lat in usual:
+            x, y = tf.transform(lon, lat)
             cell = water.nearest(x, y, BERTH) if inside(x, y) else None
             if not cell:
                 break
@@ -324,7 +339,7 @@ def ferries(water: Water, tf, inside):
             gate = water.dry(bx, by)
             if not gate:
                 break
-            landings.append({"name": s["stop_name"], "berth": [round(bx, 1), round(by, 1)], "gate": [round(gate[0], 1), round(gate[1], 1)], "cell": cell})
+            landings.append({"name": name, "berth": [round(bx, 1), round(by, 1)], "gate": [round(gate[0], 1), round(gate[1], 1)], "cell": cell})
         if len(landings) < len(usual):
             print(f"  {ref}: a landing is outside the area or has no water by it")
             continue
@@ -339,10 +354,9 @@ def ferries(water: Water, tf, inside):
             continue
         for s in landings:
             del s["cell"]
-        out.append({"ref": ref, "name": route["route_long_name"], "colour": "#" + route["route_color"], "stops": landings, "legs": legs, "mins": mins,
-                    "every": round(statistics.median(gaps) / 60) if gaps else 30, "hours": [round(deps[0] / 3600, 2), round((deps[-1] + 60 * sum(mins)) / 3600, 2)],
-                    "allYear": ref in ALL_YEAR})
-        print(f"  {ref} {route['route_long_name']}: {len(landings)} landings, {sum(LineString(leg).length for leg in legs):.0f} m, every {out[-1]['every']} min, {out[-1]['hours']}")
+        out.append({"ref": ref, "name": line["name"], "colour": line["colour"], "stops": landings, "legs": legs, "mins": line["mins"],
+                    "every": line["every"], "hours": line["hours"], "allYear": ref in ALL_YEAR})
+        print(f"  {ref} {line['name']}: {len(landings)} landings, {sum(LineString(leg).length for leg in legs):.0f} m, every {line['every']} min, {line['hours']}")
     return out
 
 

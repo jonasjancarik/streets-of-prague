@@ -1,0 +1,8 @@
+{
+  "note": "PID's ferries that sail from late March to the end of October, as in the timetable the map of 17 December 2026 was built from. Each stop is its name and where the boat lies (longitude, latitude).",
+  "lines": [
+    {"ref": "P4", "name": "Dostihová - Belárie", "colour": "#00B3CB", "stops": [["Dostihová", 14.39678, 50.012373], ["Belárie", 14.397421, 50.013111]], "mins": [2], "every": 20, "hours": [7.0, 19.03]},
+    {"ref": "P5", "name": "Císařská louka - Výtoň", "colour": "#00B3CB", "stops": [["Císařská louka", 14.41313, 50.064598], ["Kotevní", 14.412682, 50.065641], ["Výtoň", 14.414468, 50.067404]], "mins": [1, 2], "every": 20, "hours": [8.0, 19.05]},
+    {"ref": "P6", "name": "Lahovičky - Nádraží Modřany", "colour": "#00B3CB", "stops": [["Lahovičky", 14.401454, 50.002253], ["Nádraží Modřany", 14.402737, 50.002343]], "mins": [2], "every": 20, "hours": [7.0, 19.03]}
+  ]
+}
