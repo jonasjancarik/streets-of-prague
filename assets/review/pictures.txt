@@ -1,0 +1,17 @@
+# piece | file | button | caption
+shelter | r-shelter | Close up | Drawn with the game's own shader, outside the game.
+shelter | r-shelter-night | At night | The tube under the eaves, the departure board and the poster are lit.
+cabinets | r-cabinets | Close up | The four makes side by side, drawn with the game's own shader.
+parking | r-parking | Close up | Drawn with the game's own shader, outside the game.
+post | r-post | Close up | The box on its post and the one for walls.
+lift | r-lift | Close up | A phone mast on the taller one, an aerial on the other.
+machines | r-machines | Close up | Drawn with the game's own shader, outside the game.
+openings | r-openings | Close up | Hatch, skylights and vents.
+solar | r-solar | Close up | Drawn with the game's own shader, outside the game.
+solar | r-over | From above | The whole flat-roof set as the overhead view sees it.
+carpet | r-carpet | Close up | The rug is a woven pattern with a real fringe.
+washing | r-washing | Close up | Seams, buttons and folds are drawn; the cloth itself hangs in waves.
+table | r-table | Close up | Drawn with the game's own shader, outside the game.
+play | r-play | Close up | Drawn with the game's own shader, outside the game.
+play | r-yard-over | From above | The yard set as the overhead view sees it.
+print | r-cells | The sheet | Grey shows where the pictures are transparent.

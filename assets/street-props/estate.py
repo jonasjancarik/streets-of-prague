@@ -316,7 +316,7 @@ def ping_pong(m, far=False):
 def sandpit(m, far=False):
     A, B, H = 1.62, 1.44, 0.24
     if far:
-        m.box((-A + 0.1, 0, -A + 0.1), (A - 0.1, 0.10, A - 0.1), 0xA3937A, SAND, 0.9, skip="-y")
+        m.box((-A + 0.1, 0, -A + 0.1), (A - 0.1, 0.16, A - 0.1), 0xD9C8A6, SAND, 0.9, skip="-y")
         for s in (-1, 1):
             m.box((-A, 0, s * A - (0.16 if s > 0 else 0)), (A, H, s * A + (0.16 if s < 0 else 0)), CONCRETE, STONE, 0.9, skip="-y")
             m.box((s * A - (0.16 if s > 0 else 0), 0, -A), (s * A + (0.16 if s < 0 else 0), H, A), 0x8C6A48, WOOD, 0.8, skip="-y")

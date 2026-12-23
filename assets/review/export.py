@@ -1,0 +1,165 @@
+"""The models of the review catalogue: what the game's own mesh banks hold, for a browser.
+
+  uv run --with numpy --with pillow python assets/review/export.py OUT
+
+Reads rust/assets/street-props.bin and roof-fittings.bin with their tables, and writes one
+OUT/models/<piece>.json per entry of PIECES (meshes in base64 and where each stands), the
+prints as OUT/prints.webp and the scanned surfaces as OUT/scans.webp. index.html draws them.
+"""
+import base64, json, math, re, sys
+from pathlib import Path
+import numpy as np
+from PIL import Image
+
+root = Path(__file__).resolve().parents[2]
+out = Path(sys.argv[1])
+(out / "models").mkdir(parents=True, exist_ok=True)
+read = lambda p: (root / p).read_text(encoding="utf-8")
+
+# --- prints: both poster sheets at half size side by side, the detail cells below at full size.
+a, b = (Image.open(root / f"rust/assets/street-ads-{k}.webp").convert("RGBA") for k in "ab")
+sheet = Image.new("RGBA", (2048, 3072))
+sheet.paste(a.resize((1024, 1024), Image.LANCZOS), (0, 0))
+sheet.paste(b.crop((0, 0, 2048, 2048)).resize((1024, 1024), Image.LANCZOS), (1024, 0))
+sheet.paste(b.crop((0, 2048, 2048, 4096)), (0, 1024))
+sheet.save(out / "prints.webp", quality=84, alpha_quality=90, method=6, exact=True)
+scans = Image.open(root / "rust/assets/street-materials-a.webp").convert("RGBA")
+scans.convert("RGB").resize((1024, 1024), Image.LANCZOS).save(out / "scans.webp", quality=88, method=6)
+
+
+def cell(slot, design):
+    """print_cell of props.wgsl, on the sheet above."""
+    if slot >= 72:
+        i = (slot - 72) % 16
+        return 512 * (i % 4) + 2, 1024 + 512 * (i // 4) + 2, 508, 508
+    if slot < 10 or slot >= 50:
+        i = 13 + design % 2 if slot == 70 else (design + 5 * (slot % 10)) % 13
+        x, y, w, h = 409 * (i % 5) + 2, 604 * (i // 5) + 2, 405, 600
+    elif slot < 20:
+        i = (design + slot) % 8
+        x, y, w, h = 1024 * (i % 2) + 2, 483 * (i // 2) + 2, 1020, 479
+    else:
+        i = (design + slot) % 12
+        x, y, w, h = 4 + 170 * i, (1815 if slot < 40 else 1938), 160, (226 if slot < 40 else 104)
+    right = 1024 if 10 <= slot < 20 or 40 <= slot < 50 else 0
+    return x / 2 + right, y / 2, w / 2, h / 2
+
+
+# --- street props
+rs = read("rust/crates/sop-world/src/native_bins/street_props/models.rs")
+names = re.search(r"ALL: \[Self; \d+\] = \[(.*?)\]", rs).group(1).replace("Self::", "").split(", ")
+ranges = [[[int(v) for v in m[k:k + 2]] for k in (0, 2, 4)] for m in re.findall(r"ranges: \[\[(\d+), (\d+)\], \[(\d+), (\d+)\], \[(\d+), (\d+)\]\]", rs)]
+bank = (root / "rust/assets/street-props.bin").read_bytes()
+split = 20 * int(re.search(r"VERTICES: usize = (\d+)", rs).group(1))
+corner = np.dtype([("at", "<i2", 4), ("up", "i1", 4), ("paint", "u1", 4), ("t", "<i2", 2)])
+corners, order = np.frombuffer(bank[:split], corner), np.frombuffer(bank[split:], "<u4")
+b64 = lambda v: base64.b64encode(np.ascontiguousarray(v).tobytes()).decode()
+
+
+def packed(p, n, colour, uv, kind, mat, index):
+    """kind 0 a material (uv.y its number), 1 a pasted print, 2 one over a whole face, 3 cloth
+    cut along its seams, 4 a print, 5 one that is lit, 6 clear glass, 7 whole cloth"""
+    r = float(np.abs(p).max()) or 1
+    return {"r": r, "p": b64(np.round(p / r * 32767).astype("<i2")), "n": b64(np.round(n * 127).clip(-127, 127).astype("i1")),
+            "c": b64(np.round(np.sqrt(np.clip(colour, 0, 1)) * 255).astype("u1")), "t": b64(np.round(np.clip(uv, 0, 1) * 65535).astype("<u2")),
+            "k": b64(np.stack([kind, mat], 1).astype("u1")), "i": b64(index.astype("<u4")), "tris": len(index) // 3}
+
+
+def prop(name, level, design=3):
+    start, count = ranges[names.index(name)][level]
+    if not count:
+        return None
+    ids, index = np.unique(order[start:start + count], return_inverse=True)
+    v = corners[ids]
+    p = v["at"][:, :3] / 32767 * (v["at"][:, 3:] / 32767) * 32
+    ident = v["paint"][:, 3].astype(int)
+    t = v["t"] / 32767
+    kind, mat = np.zeros(len(v), int), np.where(ident > 127, ident - 128, 0)
+    uv = np.column_stack([np.zeros(len(v)), np.abs(t[:, 1])])
+    for slot in np.unique(ident[ident < 128]):
+        s = ident == slot
+        x, y, w, h = cell(int(slot), design)
+        uv[s] = np.column_stack([(x + np.clip(t[s, 0], 0, 1) * w) / 2048, (y + np.clip(t[s, 1], 0, 1) * h) / 3072])
+        kind[s] = 3 if slot == 87 else 7 if slot == 103 else 5 if slot == 83 or slot < 10 or 50 <= slot < 60 else 2 if slot >= 88 else 1 if slot >= 72 else 4
+    if name in ("ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves"):
+        kind[(mat == 21)] = 6
+    m = packed(p, v["up"][:, :3] / 127, (v["paint"][:, :3] / 255) ** 2, uv, kind, mat, index.ravel())
+    if "Glass" in name or name == "ShelterRoofLeaves":
+        m["glass"] = 1
+    return m
+
+
+# --- roof fittings
+tb = read("rust/crates/sop-render/src/roof_fittings/table.rs")
+nv = int(re.search(r"VERTICES: usize = (\d+)", tb).group(1))
+kinds = {m[4]: [[int(m[0]), int(m[1])], [int(m[2]), int(m[3])]] for m in re.findall(r"\[\[(\d+), (\d+)\], \[(\d+), (\d+)\]\], // (\w+)", tb)}
+raw = (root / "rust/assets/roof-fittings.bin").read_bytes()
+fit = np.dtype([("anchor", "<f2", 4), ("offset", "<f2", 4), ("n", "i1", 4), ("mat", "u1", 4)])
+fv, fi = np.frombuffer(raw[:nv * 24], fit), np.frombuffer(raw[nv * 24:], "<u2")
+lin = lambda h: tuple(((v / 255 + 0.055) / 1.055) ** 2.4 if v > 10 else v / 255 / 12.92 for v in (h >> 16, h >> 8 & 255, h & 255))
+# Of each roof material: the nearest one of the props with its number, and a colour (None: the tint's).
+LIKE = {0: (15, .9, None), 1: (4, .9, 0x8C877C), 2: (15, .8, 0x9A5A40), 3: (2, .45, 0x9A9D9C), 4: (4, .9, 0x1C1A18), 5: (2, .5, 0x8A8D8E), 6: (7, .8, 0x7C6A52), 7: (12, .8, 0x6A4A38), 8: (3, .1, 0x1C2428), 9: (1, .5, None),
+        10: (1, .5, None), 11: (19, .9, 0x26262A), 12: (1, .55, None), 13: (4, .9, None), 14: (5, .35, 0xC9C6B8), 15: (3, .1, 0x141D33), 16: (5, .5, 0x2A2C2C), 17: (1, .5, None), 18: (2, .5, 0x6E7273), 19: (5, .5, 0xBAB7A8), 20: (4, .5, 0xD9B32A)}
+
+
+def fitting(kind, level, size, tint, parts):
+    start, count = kinds[kind][level]
+    ids, index = np.unique(fi[start:start + count], return_inverse=True)
+    v = fv[ids]
+    anchor, offset, h = v["anchor"].astype(float), v["offset"].astype(float), size[2]
+    p = np.column_stack([anchor[:, 0] * size[0] / 2 + offset[:, 0], offset[:, 1] + np.where((anchor[:, 1] > .5) & (anchor[:, 1] < 1.5), h, 0), anchor[:, 2] * size[1] / 2 + offset[:, 2]])
+    part = np.round(anchor[:, 3]).astype(int)
+    keep = np.isin(part, [0, *parts])
+    tri = index.reshape(-1, 3)
+    tri = tri[keep[tri].all(1)]
+    m = v["mat"][:, 0].astype(int)
+    colour = np.array([lin(LIKE[k][2] if LIKE[k][2] is not None else tint) for k in m]) * (0.55 + 0.45 * np.clip(offset[:, 3:], 0, 1))
+    uv = np.column_stack([np.zeros(len(v)), [LIKE[k][1] for k in m]])
+    return packed(p, v["n"][:, :3] / 127, colour, uv, np.zeros(len(v), int), np.array([LIKE[k][0] for k in m]), tri.ravel())
+
+
+shelter = [(n, x, 0, 0, 0) for x, frame, glass, roof in ((-2.25, "ShelterBay", "ShelterGlass", "ShelterRoofGlass"), (-.75, "ShelterBayWorn", "ShelterGlassTagged", "ShelterRoofLeaves"), (.75, "ShelterBay", "ShelterGlass", "ShelterRoofGlass"), (2.25, "ShelterBayWorn", "ShelterGlass", "ShelterRoofLeaves")) for n in (frame, glass, roof)]
+shelter += [("ShelterEnd", 3, 0, 0, 0), ("ShelterBench", .4, 0, -.4, 0), ("ShelterTimes", -2.25, 0, 0, 0), ("ShelterBoard", -1.4, 0, .45, 90), ("ShelterCase", 2.85, 0, .1, 90)]
+W, G, L, N = 0xC9CBC8, 0x9B9FA1, 0xCDC6B8, 0x22304A
+PIECES = {
+    "shelter": shelter,
+    "cabinets": [("Cabinet", -1.65, 0, 0, 0), ("CabinetSilver", -.55, 0, 0, 0), ("CabinetTelecom", .55, 0, 0, 0), ("CabinetBlue", 1.65, 0, 0, 0)],
+    "parking": [("ParkingMachine", 0, 0, 0, 180)],
+    "post": [("PostBox", -.45, 0, 0, 180), ("WallPostBox", .45, 0, 0, 0)],
+    "lift": [(("LIFT", (3.8, 4.2, 2.7), L, (1, 3)), -2.6, 0, 0, 0), (("LIFT", (3.2, 3.6, 2.5), 0xB3AFA6, (2, 5)), 2.6, 0, 0, 0)],
+    "machines": [(("UNIT", (2.1, 1.05, 1.25), W, (2,)), -2.6, 0, .9, 0), (("UNIT", (1.1, 1.05, 1.15), W, (1,)), -.8, 0, .9, 0), (("HANDLER", (3.2, 2.1, 1.6), G, (1, 2)), 1.8, 0, .2, 0), (("DUCT", (4, .5, .5), G, ()), -1.5, 0, -1.2, 0)],
+    "openings": [(("SKYLIGHT", (4.5, 1.2, .32), 0x8D9091, ()), 0, 0, 1.3, 0), (("HATCH", (1.1, 1.2, .55), G, (1,)), -1.6, 0, -.7, 0), (("KERB", (.9, 1.2, .8), G, ()), .2, 0, -.7, 0)]
+    + [(("VENT", (.3, .3, .5), 0x6E7174, (k,)), 1.0 + .5 * k, 0, -.7, 0) for k in (1, 2, 3, 4)],
+    "solar": [(("SOLAR", (1, 1.6, .52), N, ()), k - 2.5, 0, z, 0) for z in (1.2, -1.2) for k in range(6)],
+    "carpet": [("CarpetFrameRug", 0, 0, 0, 0), ("CarpetFrame", 0, 0, -2, 0)],
+    "washing": [("Laundry", 0, 0, 0, 0), ("WashingLines", 0, 0, -3, 0)],
+    "table": [("ConcreteTable", 0, 0, 0, 0)],
+    "play": [("Sandpit", -2.1, 0, 0, 0), ("ClimbingDome", 2.1, 0, 0, 0)],
+}
+info = {}
+for piece, placed in PIECES.items():
+    levels = []
+    for level in range(3):
+        meshes, seen, where = [], {}, []
+        for i, (what, x, y, z, turn) in enumerate(placed):
+            design = 3 + 5 * i if what != "ShelterCase" else 3
+            key = (what, design if isinstance(what, str) and what in ("ShelterCase", "Cabinet", "CabinetSilver") else 0)
+            if key not in seen:
+                m = prop(what, level, design) if isinstance(what, str) else (fitting(what[0], min(level, 1), what[1], what[2], what[3]) if level != 1 else None)
+                if m is None:
+                    # No middle one: the full model serves there.
+                    m = prop(what, 0, design) if isinstance(what, str) else None
+                seen[key] = None if m is None else len(meshes)
+                if m is not None:
+                    meshes.append(m)
+            if seen[key] is not None:
+                where.append([seen[key], x, y, z, turn])
+        if meshes:
+            levels.append({"name": ("Close", "Middle", "Far")[level], "meshes": meshes, "at": where, "tris": sum(meshes[k]["tris"] for k, *_ in where)})
+    if len(levels) == 3 and levels[1]["tris"] == levels[0]["tris"]:
+        levels.pop(1)
+    text = json.dumps({"levels": levels}, separators=(",", ":"))
+    (out / "models" / f"{piece}.json").write_text(text)
+    info[piece] = {"levels": [[l["name"], l["tris"]] for l in levels], "kb": len(text) // 1024}
+    print(piece, info[piece])
+(out / "models.json").write_text(json.dumps([{"id": k, **v} for k, v in info.items()]))
