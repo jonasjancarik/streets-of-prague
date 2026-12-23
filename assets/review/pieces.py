@@ -12,8 +12,10 @@ from PIL import Image
 here, out, pictures = Path(__file__).resolve().parent, Path(sys.argv[1]), Path(sys.argv[2])
 levels = {m["id"]: m["levels"] for m in json.loads((out / "models.json").read_text())}
 OWN = "Own model. Lettering and pictures drawn for this game; no real brands."
-STREET, ROOF, YARD = ("street", "Street"), ("roof", "Roofs"), ("yard", "Yards and lawns")
+STREET, ROOF, YARD, FENCE, GARDEN = ("street", "Street"), ("roof", "Roofs"), ("yard", "Yards and lawns"), ("fence", "Villa fences"), ("garden", "Family gardens")
 SHEET = "Shares the street props' picture sheets. The new half of that sheet adds 5.6 MB of video memory for all street and yard pieces together."
+PLAIN = "No pictures of its own: brick, rubble and flaking paint are drawn by the shader over scans that are already loaded."
+BEFORE = "Nothing, or a hedge right on the pavement; the hedge now stands behind the fence"
 ROOFTEX = "None of its own: it uses the wall and roof scans already loaded."
 SHADER = "Drawn with the game's own shader, outside the game."
 TESTING = "Not photographed in the game yet."
@@ -58,6 +60,43 @@ PIECES = [
     P("play", YARD, "Sandpit and climbing dome",
       ["A concrete sandpit with timber seats, dug-over sand and forgotten toys, and a climbing dome of faded tubes whose rungs are worn bright."],
       [("Replaces", "New"), ("Where", "Lawns between blocks of six floors and more"), ("Textures", SHEET), ("Source", OWN)], eye=[.3, .5, 1.9]),
+    P("fence-brick", FENCE, "Laths between brick posts",
+      ["White laths on two rails between posts of pale sand-lime brick with cast pyramid caps. The low wall has a sloping course of clay tiles. This is the common fence of Ořechovka, where a low wall with see-through laths or iron was prescribed for everyone.",
+       "Paint, colour and age change from house to house: fresh white, chalky, or flaked to grey wood. Nail heads rust, grass grows along the foot. The gates stand open, so gardens stay as easy to enter as before."],
+      [("Replaces", BEFORE), ("Where", "Garden quarters such as Ořechovka, Hanspaulka, Spořilov and Břevnov"), ("Textures", PLAIN), ("Based on", "Photographs of Lomená Street in Ořechovka, looked at only"), ("Source", OWN)], eye=[-.35, .25, 1.6]),
+    P("fence-clinker", FENCE, "Framed laths, brown clinker",
+      ["A framed field of narrow laths, often dark green, between posts of hard-burnt brown clinker. Post caps and the wall's coping are bricks laid on edge."],
+      [("Replaces", BEFORE), ("Where", "The same garden quarters, and a few streets of Bubeneč"), ("Textures", PLAIN), ("Based on", "Photographs of Cukrovarnická Street in Střešovice, looked at only"), ("Source", OWN)], eye=[-.35, .25, 1.6]),
+    P("fence-slim", FENCE, "Dark laths, concrete posts",
+      ["The cheap fence of the same years: close-set dark laths between slim cast posts with weathered tops, over a narrow concrete kerb."],
+      [("Replaces", BEFORE), ("Where", "Garden quarters and Baba"), ("Textures", PLAIN), ("Based on", "Photographs of Pod Vyhlídkou Street, looked at only"), ("Source", OWN)], eye=[-.35, .25, 1.6]),
+    P("fence-bars", FENCE, "Square bars on yellow brick",
+      ["The plain fence of the thirties: square steel bars in a flat frame, held by lugs, over a high wall of smooth yellow brick with a thin slab on top."],
+      [("Replaces", BEFORE), ("Where", "Baba and Barrandov, some streets elsewhere"), ("Textures", PLAIN), ("Based on", "Photographs of Lomená Street, looked at only"), ("Source", OWN)], eye=[-.35, .25, 1.6]),
+    P("fence-iron", FENCE, "Wrought iron, rendered posts",
+      ["For the grander villas: bars with leaf points, every other one taller, collars and a band of scrolls, between rendered posts with sunk panels, a moulded head and a stone bun."],
+      [("Replaces", BEFORE), ("Where", "Bubeneč, Troja, Hřebenka and the villas of Vinohrady"), ("Textures", PLAIN), ("Based on", "Photographs of Pelléova and Na Zátorce, looked at only"), ("Source", OWN)], eye=[-.35, .25, 1.6]),
+    P("fence-stone", FENCE, "Marlstone and pale laths",
+      ["Wall and posts of the yellowish Prague marlstone in rough courses, with broad laths whose tops sag between the posts."],
+      [("Replaces", BEFORE), ("Where", "A few houses in every villa quarter"), ("Textures", PLAIN), ("Based on", "Photographs of Dělostřelecká Street, looked at only"), ("Source", OWN)], eye=[-.35, .25, 1.6]),
+    P("fence-mesh", FENCE, "Steel tube and woven wire",
+      ["The light fence of the modern houses: wire in angle-iron frames between steel tubes, over a low concrete kerb. The wire is modelled, not a picture."],
+      [("Replaces", BEFORE), ("Where", "Mostly Baba and Barrandov"), ("Textures", PLAIN), ("Source", OWN)], eye=[-.35, .25, 1.6]),
+    P("sheds", GARDEN, "Garden sheds",
+      ["Three sheds, stretched to each surveyed one: brown upright boards, green weatherboard with white trim, and a grey one with a corrugated roof. Tools lean on the wall, there are pots, boots and a water butt."],
+      [("Replaces", "Plain coloured boxes"), ("Where", "About 31,000 mapped sheds across the city"), ("Textures", SHEET), ("Source", OWN)], eye=[.25, .35, 1.6]),
+    P("greenhouse", GARDEN, "Greenhouse",
+      ["An aluminium greenhouse with real glass, one roof light open, tomatoes on canes inside, a bench with pots and seedlings, and a watering can."],
+      [("Replaces", "New"), ("Where", "About one larger garden in seven; made up"), ("Textures", SHEET), ("Source", OWN)], eye=[.6, .4, 1.7]),
+    P("trampoline", GARDEN, "Trampoline",
+      ["The round trampoline with its black net, padded green edge, ladder, a ball inside and shoes left in the grass."],
+      [("Replaces", "New"), ("Where", "About one larger garden in eight; made up"), ("Textures", SHEET), ("Source", OWN)], eye=[.6, .4, 1.8]),
+    P("pool", GARDEN, "Garden pool",
+      ["A round frame pool with water, a ladder, a swimming ring, a floating dispenser and a few leaves."],
+      [("Replaces", "New, beside the mapped pools in the ground"), ("Where", "About one larger garden in eight; made up"), ("Textures", SHEET), ("Source", OWN)], eye=[.5, .7, 1.7]),
+    P("growing", GARDEN, "Vegetable beds and firewood",
+      ["Two raised beds with lettuces, onions and beans on hazel poles, and split logs stacked under a corrugated sheet held down by bricks, with the chopping block and axe."],
+      [("Replaces", "New"), ("Where", "About one garden in four; made up"), ("Textures", SHEET), ("Source", OWN)], eye=[.4, .6, 1.7]),
     P("print", STREET, "Small print, tags and cloth",
       ["One sheet of pictures behind all of the above: timetables, a made-up tram map, warning plates, throw-ups and tags, torn notices, old stickers, leaves, departure boards, a rug and the washing."],
       [("Where", "On the shelters, cabinets, machines, post boxes and washing"), ("Cost", "5.6 MB of video memory, half of one sheet"), ("Source", "Drawn with an image generator for this game; type set by script. All names, numbers and texts are invented.")]),

@@ -143,22 +143,38 @@ function start(){
   r.domElement.addEventListener('pointerdown',()=>V.o.enableZoom=true,true);r.domElement.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')V.o.enableZoom=false});
   V.o.addEventListener('change',()=>V.dirty=1);
   const t=new THREE.TextureLoader(),load=(f)=>{const x=t.load(f,()=>V.dirty=1);x.flipY=false;x.anisotropy=8;x.premultiplyAlpha=false;return x};
-  const u={prints:{value:load('prints.webp')},scans:{value:load('scans.webp')},look:{value:new Float32Array(66)}};
+  const u={prints:{value:load('prints.webp')},scans:{value:load('scans.webp')},look:{value:new Float32Array(75)}};
   u.scans.value.wrapS=u.scans.value.wrapT=THREE.ClampToEdgeWrapping;
   // tile of the scan, metres to a tile, how much of its colour
-  const look={1:[0,.8,.75],2:[1,.42,1],4:[8,.8,.95],5:[2,.95,1],7:[4,.9,1],11:[2,.95,1],12:[5,.5,1],13:[9,.2,1],14:[6,.5,1.1],15:[7,.2,.8],16:[8,.23,1.1],17:[10,.3,1.4],18:[11,.34,1],19:[3,.26,1],20:[12,.3,.9]};
-  for(let i=0;i<22;i++)u.look.value.set(look[i]||[-1,1,0],i*3);
+  const look={1:[0,.8,.75],2:[1,.42,1],4:[8,.8,.95],5:[2,.95,1],7:[4,.9,1],11:[2,.95,1],12:[5,.5,1],13:[9,.2,1],14:[6,.5,1.1],15:[7,.2,.8],16:[8,.23,1.1],17:[10,.3,1.4],18:[11,.34,1],19:[3,.26,1],20:[12,.3,.9],22:[4,.9,.5],23:[8,.42,.9],24:[8,.55,1.1]};
+  for(let i=0;i<25;i++)u.look.value.set(look[i]||[-1,1,0],i*3);
   const mat=glass=>{const m=new THREE.MeshStandardMaterial({transparent:glass,depthWrite:!glass,side:glass?THREE.DoubleSide:THREE.FrontSide,roughness:1,metalness:1});
     m.onBeforeCompile=p=>{Object.assign(p.uniforms,u);
       p.vertexShader=p.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 tone;attribute vec2 kind;attribute vec2 place;varying vec3 vTone;varying vec2 vKind;varying vec2 vPlace;varying vec3 vP;varying vec3 vM;').replace('#include <begin_vertex>','#include <begin_vertex>\nvTone=tone*tone;vKind=kind;vPlace=place;vP=position;vM=normal;');
       p.fragmentShader=p.fragmentShader.replace('#include <common>',`#include <common>
-uniform sampler2D prints;uniform sampler2D scans;uniform vec3 look[22];
+uniform sampler2D prints;uniform sampler2D scans;uniform vec3 look[25];
 varying vec3 vTone;varying vec2 vKind;varying vec2 vPlace;varying vec3 vP;varying vec3 vM;
 vec3 side(float tile,vec2 q){vec2 at=(vec2(mod(tile,4.),floor(tile/4.))*512.+32.+fract(q)*448.)/2048.;return textureGrad(scans,at,dFdx(q)*.21875,dFdy(q)*.21875).rgb*2.;}
-vec3 scan(vec3 l){vec3 w=pow(abs(normalize(vM)),vec3(4.));w/=w.x+w.y+w.z;vec3 p=vP/l.y;return w.x*side(l.x,p.zy)+w.y*side(l.x,p.xz)+w.z*side(l.x,p.xy);}`)
+vec3 scan(vec3 l){vec3 w=pow(abs(normalize(vM)),vec3(4.));w/=w.x+w.y+w.z;vec3 p=vP/l.y;return w.x*side(l.x,p.zy)+w.y*side(l.x,p.xz)+w.z*side(l.x,p.xy);}
+float rnd(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float noise2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(rnd(i),rnd(i+vec2(1,0)),f.x),mix(rnd(i+vec2(0,1)),rnd(i+1.),f.x),f.y);}
+float fbm(vec2 p){return (noise2(p)*4.+noise2(p*2.1+7.)*2.+noise2(p*4.3+3.))/7.;}
+// Painted timber, brickwork and rubble, as in props.wgsl but simpler.
+vec3 built(int m,vec3 c,float k,vec3 l,inout float ro){vec3 a=abs(vM),s=scan(l);bool flat_=a.y>.7;
+ vec2 q=flat_?vP.xz:vec2(a.x>a.z?vP.z:vP.x,vP.y);
+ if(m==22){bool up=k<.65;vec2 g=up?vec2(vP.x+vP.z,vP.y):vec2(vP.y+vP.z,vP.x);float f=fbm(g*vec2(9.,2.6))*.62+noise2(g*vec2(150.,7.))*.24+.1*(1.-smoothstep(.42,.95,vP.y))+.10;
+  float gone=smoothstep(.62,.66,f);ro=mix(.45,.9,gone);return mix(c*(.9+.15*noise2(g*vec2(9.,.3)))*mix(vec3(1.),s,.3),vec3(.255,.235,.205)*s,gone);}
+ if(m==23){bool post=fract(k/.4+.01)<.25;float u=q.x+(post?.18:0.),row=floor(q.y/.075),f=fract(q.y/.075)*.075,sh=mod(row,2.)>.5?(post?.12:.18):0.;
+  float t=fract((u-sh)/.36)*.36;bool h=t>.24;float b=h?t-.24:t,L=h?.12:.24,e=min(min(b,L-b),min(f,.075-f));
+  float far_=smoothstep(.0015,.012,length(fwidth(q)));float j=mix(1.-smoothstep(.0042,.0068,e),.13,far_);vec2 id=vec2(floor((u-sh)/.36)*2.+(h?1.:0.),row);
+  ro=mix(k>.5?.35:.85,.95,j);vec3 v=c*(.74+.52*rnd(id))*(1.-.3*step(.8,rnd(id+9.)))*mix(vec3(1.),s,.9);v=mix(v,vec3(.30,.285,.25)*s,j);return v*mix(vec3(.62,.61,.55),vec3(1.),smoothstep(.02,.4,vP.y));}
+ float u=q.x+.05*(noise2(q*vec2(5.,11.))-.5),h=q.y+.05*(noise2(q*vec2(5.3,4.)+7.)-.5),pr=floor(h/.26),cut=.105+.055*rnd(vec2(pr,1.)),hh=h-pr*.26;bool up=hh>cut;
+ float row=pr*2.+(up?1.:0.),f=up?hh-cut:hh,T=up?.26-cut:cut,L=.17+.22*rnd(vec2(row,8.)),x=u/L+row*.37,b=fract(x)*L;vec2 id=vec2(floor(x),row);
+ float e=min(min(b,L-b),min(f,T-f));float j=1.-smoothstep(.002,.012,e+.009*(noise2(q*70.)-.5));ro=.9;
+ vec3 v=c*(.68+.6*rnd(id))*mix(vec3(.86,.9,.95),vec3(1.12,1.,.82),rnd(id+5.))*s*(.72+.28*smoothstep(0.,.03,e));return mix(v,mix(v,vec3(.3,.28,.24),.7)*.8,j);}`)
       .replace('#include <color_fragment>',`
 int kind=int(vKind.x+.5);int m=int(vKind.y+.5);vec3 c=vTone;float ro=.6,me=0.;vec3 lit=vec3(0.);
-if(kind==0){vec3 l=look[clamp(m,0,21)];ro=clamp(vPlace.y,.12,1.);if(l.x>-.5)c*=mix(vec3(1.),scan(l),l.z);if(m==2||m==20)me=.75;if(m==3||m==21){ro=.06;}if(m==6)lit=c*.6;}
+if(kind==0){vec3 l=look[clamp(m,0,24)];ro=clamp(vPlace.y,.12,1.);if(m>21)c=built(m,c,vPlace.y,l,ro);else if(l.x>-.5)c*=mix(vec3(1.),scan(l),l.z);if(m==2||m==20)me=.75;if(m==3||m==21){ro=.06;}if(m==6)lit=c*.6;}
 else if(kind==6){diffuseColor.a=.16;c=vec3(.32,.42,.40);ro=.05;}
 else{vec4 d=texture2D(prints,vPlace);d.rgb=pow(d.rgb,vec3(2.2));ro=.55;
  if(kind==3||kind==7){if(kind==3&&d.a<.5)discard;c*=d.rgb;ro=.92;}

@@ -65,6 +65,10 @@ def packed(p, n, colour, uv, kind, mat, index):
             "k": b64(np.stack([kind, mat], 1).astype("u1")), "i": b64(index.astype("<u4")), "tris": len(index) // 3}
 
 
+# The paints of fences, as in props.wgsl.
+PAINTS = np.array([(.70, .69, .63), (.030, .105, .058), (.115, .050, .024), (.030, .021, .016), (.56, .48, .32), (.20, .27, .24)])
+
+
 def prop(name, level, design=3):
     start, count = ranges[names.index(name)][level]
     if not count:
@@ -75,16 +79,18 @@ def prop(name, level, design=3):
     ident = v["paint"][:, 3].astype(int)
     t = v["t"] / 32767
     kind, mat = np.zeros(len(v), int), np.where(ident > 127, ident - 128, 0)
+    colour = (v["paint"][:, :3] / 255) ** 2
+    colour[mat == 22] *= PAINTS[int(design) % 6]
     uv = np.column_stack([np.zeros(len(v)), np.abs(t[:, 1])])
     for slot in np.unique(ident[ident < 128]):
         s = ident == slot
         x, y, w, h = cell(int(slot), design)
         uv[s] = np.column_stack([(x + np.clip(t[s, 0], 0, 1) * w) / 2048, (y + np.clip(t[s, 1], 0, 1) * h) / 3072])
         kind[s] = 3 if slot == 87 else 7 if slot == 103 else 5 if slot == 83 or slot < 10 or 50 <= slot < 60 else 2 if slot >= 88 else 1 if slot >= 72 else 4
-    if name in ("ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves"):
+    if name in ("ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves", "GreenhouseGlass", "PoolWater"):
         kind[(mat == 21)] = 6
-    m = packed(p, v["up"][:, :3] / 127, (v["paint"][:, :3] / 255) ** 2, uv, kind, mat, index.ravel())
-    if "Glass" in name or name == "ShelterRoofLeaves":
+    m = packed(p, v["up"][:, :3] / 127, colour, uv, kind, mat, index.ravel())
+    if "Glass" in name or name in ("ShelterRoofLeaves", "PoolWater"):
         m["glass"] = 1
     return m
 
@@ -120,6 +126,14 @@ def fitting(kind, level, size, tint, parts):
 
 shelter = [(n, x, 0, 0, 0) for x, frame, glass, roof in ((-2.25, "ShelterBay", "ShelterGlass", "ShelterRoofGlass"), (-.75, "ShelterBayWorn", "ShelterGlassTagged", "ShelterRoofLeaves"), (.75, "ShelterBay", "ShelterGlass", "ShelterRoofGlass"), (2.25, "ShelterBayWorn", "ShelterGlass", "ShelterRoofLeaves")) for n in (frame, glass, roof)]
 shelter += [("ShelterEnd", 3, 0, 0, 0), ("ShelterBench", .4, 0, -.4, 0), ("ShelterTimes", -2.25, 0, 0, 0), ("ShelterBoard", -1.4, 0, .45, 90), ("ShelterCase", 2.85, 0, .1, 90)]
+
+
+def front(bay, post, gate, paint):
+    """A bay, a wicket, a bay, the gate for the car and one more bay."""
+    at = [("Fence" + bay, -5.475), ("Post" + post, -2.875), ("Wicket" + gate, -2.2), ("Fence" + bay, -1.525), ("Post" + post, 1.075), ("Gate" + gate, 2.675), ("Fence" + bay, 4.275), ("Post" + post, 6.875)]
+    return [(n, x - .7, 0, 0, 0, paint) for n, x in at]
+
+
 W, G, L, N = 0xC9CBC8, 0x9B9FA1, 0xCDC6B8, 0x22304A
 PIECES = {
     "shelter": shelter,
@@ -135,15 +149,27 @@ PIECES = {
     "washing": [("Laundry", 0, 0, 0, 0), ("WashingLines", 0, 0, -3, 0)],
     "table": [("ConcreteTable", 0, 0, 0, 0)],
     "play": [("Sandpit", -2.1, 0, 0, 0), ("ClimbingDome", 2.1, 0, 0, 0)],
+    "fence-brick": front("Brick", "Brick", "Laths", 0),
+    "fence-clinker": front("Clinker", "Clinker", "Laths", 1),
+    "fence-slim": front("Slim", "Slim", "Laths", 3),
+    "fence-bars": front("Bars", "Bars", "Iron", 0),
+    "fence-iron": front("Iron", "Plaster", "Iron", 0),
+    "fence-stone": front("Stone", "Stone", "Laths", 0),
+    "fence-mesh": front("Mesh", "Tube", "Iron", 0),
+    "sheds": [("Shed", -4, 0, 0, 0), ("ShedGreen", 0, 0, 0, 0), ("ShedGrey", 4, 0, 0, 0)],
+    "greenhouse": [("Greenhouse", 0, 0, 0, 0), ("GreenhouseGlass", 0, 0, 0, 0)],
+    "trampoline": [("Trampoline", 0, 0, 0, 0)],
+    "pool": [("Pool", 0, 0, 0, 0), ("PoolWater", 0, 0, 0, 0)],
+    "growing": [("GardenBeds", -1.6, 0, 0, 0), ("Woodpile", 1.9, 0, 0, 0)],
 }
 info = {}
 for piece, placed in PIECES.items():
     levels = []
     for level in range(3):
         meshes, seen, where = [], {}, []
-        for i, (what, x, y, z, turn) in enumerate(placed):
-            design = 3 + 5 * i if what != "ShelterCase" else 3
-            key = (what, design if isinstance(what, str) and what in ("ShelterCase", "Cabinet", "CabinetSilver") else 0)
+        for i, (what, x, y, z, turn, *paint) in enumerate(placed):
+            design = paint[0] if paint else 3 + 5 * i if what != "ShelterCase" else 3
+            key = (what, design if paint or isinstance(what, str) and what in ("ShelterCase", "Cabinet", "CabinetSilver") else 0)
             if key not in seen:
                 m = prop(what, level, design) if isinstance(what, str) else (fitting(what[0], min(level, 1), what[1], what[2], what[3]) if level != 1 else None)
                 if m is None:

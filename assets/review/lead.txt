@@ -1,1 +1,1 @@
-New street, roof and courtyard pieces for the Rust version of the game. Turn each one in 3D, look at its pictures, and mark it keep, change or drop. Nothing here is merged yet.
+New street, roof, courtyard, fence and garden pieces for the Rust version of the game. Turn each one in 3D, look at its pictures, and mark it keep, change or drop. Nothing here is merged yet.
