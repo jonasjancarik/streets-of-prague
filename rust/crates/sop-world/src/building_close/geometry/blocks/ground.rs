@@ -284,6 +284,11 @@ pub fn plinth(f: &Front, module: &impl Fn(usize, usize) -> usize, out: &mut Face
             for r in slope.base([a, c], -12.) {
                 out.flat(r, depth, kind, 1.);
             }
+            // Its ends run back to the wall, or a corner of the house would stand open.
+            let end = |x: f64| [P::new(x, -12., 0.), P::new(x, -12., depth), P::new(x, 0., depth), P::new(x, 0., 0.)];
+            out.quad(end(a), kind, 0.9);
+            let [p, q, r, s] = end(c);
+            out.quad([s, r, q, p], kind, 0.9);
             for o in f.cellars.iter().filter(|o| o[0] >= a && o[2] <= c) {
                 out.reveal(&[[o[0], o[1]], [o[2], o[1]], [o[2], o[3]], [o[0], o[3]]], depth, 0.);
             }
