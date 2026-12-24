@@ -143,6 +143,21 @@ play-swings | g-play-swing-eye | Eye height | In the game: a playground in Letň
 tennis | g-umpire-eye | Eye height, umpire | In the game.
 graves-old | g-malostransky-eye | Eye height | In the game: a cemetery in Malá Strana.
 machines | g-parking-eye | Eye height | In the game.
+sky | g-sky-vystaviste-eye | Eye height | In the game: Výstaviště at one in the afternoon.
+sky | g-sky-river-eye | Eye height, river | In the game: the same clouds in the river.
+sky | g-sky-vitezne-eye | Eye height, square | In the game: Vítězné náměstí.
+plaster | g-wall-damage-eye | Eye height | In the game: a neglected house in Smíchov.
+tactile | g-crossing-eye | Eye height | In the game: a crossing in Žižkov.
+streetplate | g-sky-vitezne-eye | Eye height, square | In the game: a corner of Vítězné náměstí.
+houseplate | g-sign-ziz2-eye | Eye height, door | In the game: a door in Bořivojova.
+treecrowns | g-tree-lime-eye | Eye height, limes | In the game: a row of limes.
+treecrowns | g-tree-plane-eye | Eye height, plane | In the game.
+treecrowns | g-tree-robinia-eye | Eye height, false acacia | In the game: Londýnská.
+treecrowns | g-orechovka-overhead | Game from above, Ořechovka | In the game.
+fuel-pump | g-fuel-lipa-eye | Eye height | In the game: a station in Kolbenova.
+fuel-roof | g-fuel-ziz-eye | Eye height | In the game: a station in Žižkov.
+fuel-roof | g-fuel-station-eye | Eye height, across the street | In the game: Záběhlice.
+fuel-roof | g-fuel-top-overhead | Game from above | In the game: the same station.
 shelter | r-shelter | Close up | Drawn with the game's own shader, outside the game.
 shelter | r-shelter-night | At night | The tube under the eaves, the departure board and the poster are lit.
 cabinets | r-cabinets | Close up | The four makes side by side, drawn with the game's own shader.

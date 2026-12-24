@@ -270,6 +270,7 @@ async function look(place, hour, slot, set, tour, again = false) {
       // One place of a tour that can't be photographed doesn't cost the others.
       if (!stop || child.exitCode !== null || s?.failure || Date.now() > until) throw e;
       console.error(`${stop.name}: left out, ${e.message}`);
+      writeFileSync(join(out, `${stop.name}-left-out.json`), JSON.stringify(s, null, 1));
       process.exitCode = 1;
       s = await step(6);
     }
