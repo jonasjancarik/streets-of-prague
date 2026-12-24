@@ -38,7 +38,7 @@ fn own_number(index:u32)->f32{let t=trees[index];return hash12(t.outline_a.xy*91
    p=vec3(root.x*wide+frame.sway.z*lean,root.y+flutter,root.z*wide+frame.sway.w*lean)+select((p-anchor)*size,vec3(0.),wood);
  } else if(part.y< -4.5){
    // Stakes stand on the ground beside a young tree, at their true size, and leave with it.
-   let young=unit<2.7&&tree.matrix[1].y>unit*.97&&year<2.;let wide=vec3(length(tree.matrix[0].xyz),unit,length(tree.matrix[2].xyz));
+   let young=unit<1.75&&tree.matrix[1].y>unit*.97&&year<2.&&own<.8;let wide=vec3(length(tree.matrix[0].xyz),unit,length(tree.matrix[2].xyz));
    p=select(vec3(0.,-stem,0.),vec3(position.x,max(position.y,-BURIED),position.z)/wide-vec3(0.,stem,0.),young);
  } else if(part.y< -3.5){
    // A bough crown: every card hangs on its bough, which each tree places for itself.
