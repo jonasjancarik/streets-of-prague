@@ -881,10 +881,11 @@ impl Renderer{
 }
 
 /// A walker's shadow began a quarter of a metre from the feet: a ground lookup skips
-/// everything lower than about 0.9 m. The sun map therefore draws the legs raised and
-/// brought nearer the sun by what the lookup skips. A seventh is left out so that the
-/// shoes don't shade themselves, and nothing changes from 1.1 m above the feet.
-pub(crate) const LEGS:&str="fn sun_legs(clip:vec4<f32>,height:f32)->vec4<f32>{let k=.85*(1.-smoothstep(.1,1.1,height));return clip+camera.view_projection*vec4(0.,LIFT*k,0.,0.)-vec4(0.,0.,BIAS*k,0.);}";
+/// everything lower than its lift. The sun map therefore draws the legs raised and
+/// brought nearer the sun by what the lookup skips (`sun_shadows::Uniform::set_filter`).
+/// A seventh is left out so that the shoes don't shade themselves, and nothing changes
+/// from 1.1 m above the feet.
+pub(crate) const LEGS:&str="fn sun_legs(clip:vec4<f32>,height:f32)->vec4<f32>{let k=.85*(1.-smoothstep(.1,1.1,height));let skip=SKIP;return clip+camera.view_projection*vec4(0.,skip.y*k,0.,0.)+vec4(0.,0.,skip.x*k,0.);}";
 /// The lamps' maps have perspective cameras and biases of their own: they keep `vs_body`.
 pub(crate) fn sun_caster(source:String)->Result<String>{
     let at=source.find("@vertex fn vs_body(").context("avatar body vertex stage")?;
@@ -894,37 +895,41 @@ pub(crate) fn sun_caster(source:String)->Result<String>{
     let plain="camera.view_projection*world";
     ensure!(body.matches(plain).count()==1,"avatar body clip position");
     let body=body.replace(plain,"sun_legs(camera.view_projection*world,world.y-pose.body.model[3].y)");
-    let legs=LEGS.replace("LIFT",&format!("{:?}",crate::sun_shadows::LIFT)).replace("BIAS",&format!("{:?}",crate::sun_shadows::BIAS));
+    // Without an atmosphere there is no sun map and nothing to make up for.
+    let legs=LEGS.replace("SKIP",if source.contains("var<uniform> source_sun_shadow:"){"source_sun_shadow.control.xy"}else{"vec2(0.)"});
     Ok(format!("{source}\n{legs}\n{body}"))
 }
 
 #[cfg(test)]
 mod sun_tests {
     use super::*;
-    /// The ground point's own lookup, against a caster on the way to the sun.
-    fn shaded(sun:glam::DVec3,height:f64,raised:bool)->bool{
-        let feet=glam::DVec3::new(-3707.67,10.707,-2264.82);
+    fn input(sun:glam::DVec3)->crate::sun_shadows::Input{
         let camera=crate::CameraUniform{eye:[0.,0.,0.,1.],view_projection:glam::Mat4::IDENTITY.to_cols_array_2d()};
-        let input=crate::sun_shadows::Input::from_source(camera,feet.to_array(),40.,55.,1.6,[0.,-1.],(sun*600.).to_array(),[feet.y;9],0.,1).unwrap();
+        crate::sun_shadows::Input::from_source(camera,FEET.to_array(),90.,55.,1.6,[0.,-1.],(sun*600.).to_array(),[FEET.y;9],0.,1).unwrap()
+    }
+    const FEET:glam::DVec3=glam::DVec3::new(-3707.67,10.707,-2264.82);
+    /// A lookup from `from` metres above the feet, on the ray through a caster at `height`.
+    fn shaded(sun:glam::DVec3,from:f64,height:f64,raised:bool)->bool{
+        let input=input(sun);
         let map=glam::Mat4::from_cols_array_2d(&input.uniform.matrix).as_dmat4();
         let [bias,lift]=[input.uniform.control[0],input.uniform.control[1]].map(f64::from);
-        let caster=feet+glam::DVec3::Y*height;
+        let caster=FEET+glam::DVec3::Y*height;
         let k=if raised{let t=((height-0.1)/1.).clamp(0.,1.);0.85*(1.-t*t*(3.-2.*t))}else{0.};
         let caster=map.project_point3(caster+glam::DVec3::Y*(lift*k))+glam::DVec3::Z*(bias*k);
-        // Where on the ground this part of the figure lands in the map.
-        let reach=(height+lift*k-lift)/sun.y;
-        let ground=feet-glam::DVec3::new(sun.x,0.,sun.z)*reach;
-        let seen=map.project_point3(ground+glam::DVec3::Y*lift);
+        // Where at that height this part of the figure lands in the map.
+        let reach=(height+lift*k-lift-from)/sun.y;
+        let point=FEET+glam::DVec3::Y*from-glam::DVec3::new(sun.x,0.,sun.z)*reach;
+        let seen=map.project_point3(point+glam::DVec3::Y*lift);
         assert!((seen-caster).truncate().length()<2e-5,"the same texel");
         seen.z+bias>caster.z
     }
     #[test]
     fn a_walkers_shadow_starts_at_the_shoes(){
         for sun in [glam::DVec3::new(0.008641636889414411,0.8936454069790243,0.4486905489278391),glam::DVec3::new(0.6,0.35,-0.5),glam::DVec3::new(-0.3,0.6,0.7)].map(glam::DVec3::normalize){
-            assert!(!shaded(sun,0.4,false),"what was wrong: shins cast nothing");
-            for height in [0.2,0.3,0.5,0.7,0.9,1.2,1.7]{assert!(shaded(sun,height,true),"{height} m at {sun}");}
+            assert!(!shaded(sun,0.,0.15,false),"unraised, shoes cast nothing");
+            for height in [0.05,0.1,0.2,0.3,0.5,0.7,0.9,1.2,1.7]{assert!(shaded(sun,0.,height,true),"{height} m at {sun}");}
             // Shoe tops still lie in front of their own caster.
-            assert!(!shaded(sun,0.05,true));
+            for height in [0.02,0.05,0.1]{assert!(!shaded(sun,height,height,true));}
         }
     }
     #[test]

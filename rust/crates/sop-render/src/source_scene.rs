@@ -3373,7 +3373,7 @@ impl Renderer {
  fn encode_sun_shadows(&self,encoder:&mut wgpu::CommandEncoder,packet:&SourceFramePacket,stats:&mut DrawStats)->Result<()> {
   let Some(shared)=&self.shared_atmosphere else{return Ok(());};let maps=&shared.sun_shadows;
   let Some(mut input)=packet.sun_shadows else{maps.coverage.store(false,std::sync::atomic::Ordering::Relaxed);*maps.last.lock().unwrap()=None;encoder.clear_buffer(&maps.uniform,0,None);return Ok(());};
-  input.uniform.control[2]=maps.blur/maps.size as f32;
+  input.uniform.set_filter(maps.blur,maps.size);
   // Zero is still the cleared fallback. Publish the filter with the same
   // matrix, bias and texel radius for main, mirror and car probe receivers.
   #[cfg(not(target_arch="wasm32"))]

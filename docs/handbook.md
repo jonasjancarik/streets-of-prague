@@ -1731,7 +1731,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   trail a wake (`src/webgpu/wake.ts`). On Ultra the sun's shadows go through a filter of our
   own (`src/webgpu/shadows.ts`): it reads how far above a pixel its caster stands and widens
   the edge by 3.6 cm a metre, so a shadow is sharp at the foot of a wall and soft across the
-  street (`?softshadows=on|off`). On Low and Lowest a person's shadow is that of a plain
+  street (`?softshadows=on|off`). The native game asks the map from just above a surface, as
+  far as one pixel of the map and its filter reach (`set_filter` in `sun_shadows.rs`): about
+  15 cm on Ultra while walking. Less makes lit walls speckle, more pulls shadows away from
+  the foot of what casts them. On Low and Lowest a person's shadow is that of a plain
   six-cornered shape as tall as they are, whatever they are doing, because a person's 506
   vertices drawn again for the shadow map cost a phone about a millisecond a frame on a full
   square (`PEOPLE_SHADOWS` in `src/figures.ts`; from the street people always cast their own

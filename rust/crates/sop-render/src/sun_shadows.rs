@@ -26,11 +26,24 @@ pub struct Input {
     pub interest:Interest,
     pub(crate) caster:crate::CameraUniform,
 }
-/// main.ts looks up the sun map this far along the surface (metres) and this much
-/// nearer the sun (in map depth, 0.56 m). On level ground both hide whatever casts
-/// from lower down, about 0.9 m at midday: see `avatar::sun_caster`.
-pub(crate) const LIFT:f32=0.4;
-pub(crate) const BIAS:f32=0.0004;
+/// The light camera's depth range, metres.
+const RANGE:f32=1399.5;
+impl Uniform {
+    /// Where a surface asks the sun map, with the map's own texel for a measure. A filter
+    /// of `blur` texels compares texels up to 1+blur away, and lifting a plane's lookup by
+    /// that much clears the plane at every angle to the sun. Half a texel nearer the sun
+    /// is for rounding and for shading normals that lean from their triangle. On level
+    /// ground both hide whatever casts from lower down: 0.15 m walking at Ultra, 0.21 m at
+    /// High. main.ts used 0.4 m and 0.56 m at every size, and shadows began 0.9 m away.
+    pub(crate) fn set_filter(&mut self,blur:f32,size:u32){
+        let m=&self.matrix;
+        let row=|r:usize|(m[0][r]*m[0][r]+m[1][r]*m[1][r]+m[2][r]*m[2][r]).sqrt();
+        let texel=2./(row(0).min(row(1))*size as f32);
+        self.control[0]=-(texel*0.5).clamp(0.01,0.2)/RANGE;
+        self.control[1]=(texel*(1.+blur)).clamp(0.05,0.4);
+        self.control[2]=blur/size as f32;
+    }
+}
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) fn filter_mode(soft: bool) -> f32 {
     if soft { 3. } else { 2. }
@@ -42,7 +55,8 @@ pub(crate) fn filter_mode(soft: bool) -> f32 {
 pub(crate) fn retain_map(previous: &Input, next: &Input, every_frame: bool) -> bool {
     !every_frame
         && previous.owner_epoch == next.owner_epoch
-        && previous.uniform.control == next.uniform.control
+        // Bias and lift belong to the matrix: the kept map keeps its own.
+        && previous.uniform.control[2..] == next.uniform.control[2..]
         && previous.people_simple == next.people_simple
         && previous.coverage_ready == next.coverage_ready
         && (0. ..24.).contains(&(next.milliseconds - previous.milliseconds))
@@ -71,6 +85,27 @@ fn source_shadow_refresh_keeps_the_accepted_matrix_until_due() {
     next.camera.eye[1] = 0.1;
     assert!(!retain_map(&old, &next, false));
 }
+#[test]
+fn the_lookup_clears_its_own_filter_and_no_more() {
+    let camera = crate::CameraUniform { eye: [0., 0., 0., 1.], view_projection: glam::Mat4::IDENTITY.to_cols_array_2d() };
+    // Walking (camera height 90 m) and far overhead, sun at 15, 30 and 63 degrees.
+    for (height, most) in [(90., 0.24), (400., 0.6)] {
+        for sun in [15_f64, 30., 63.].map(f64::to_radians) {
+            let mut input = Input::from_source(camera, [0.;3], height, 55., 1.6, [0., -1.], [120. * sun.cos(), 300. * sun.sin(), 275. * sun.cos()], [0.;9], 0., 1).unwrap();
+            for (blur, size) in [(2., 4096), (1., 2048)] {
+                input.uniform.set_filter(blur, size);
+                let [bias, lift, radius, _] = input.uniform.control;
+                let hidden = f64::from(lift) + f64::from(-bias * RANGE) * sun.sin();
+                assert!(hidden < most, "{hidden} m hidden from {height} m at {size}");
+                // The widest texel is the one that has to be cleared.
+                let m = input.uniform.matrix;
+                let texel = (0..2).map(|r| 2. / (glam::Vec3::new(m[0][r], m[1][r], m[2][r]).length() * size as f32)).fold(0., f32::max);
+                assert!(lift >= texel * (1. + blur) * 0.999 || lift == 0.4);
+                assert_eq!(radius, blur / size as f32);
+            }
+        }
+    }
+}
 impl Input {
     /// Actual Source fitShadow rectangle. Ground and its nine terrain samples
     /// are authenticated host inputs; no missing terrain becomes a made-up zero.
@@ -96,7 +131,8 @@ impl Input {
         ensure!(matrix.into_iter().flatten().all(f32::is_finite),"sun shadow finite f32 matrix");
         let mut interest=Interest::receiver([centre[0],-centre[2]],height,fov,aspect,screen_up);
         let span=(high-low).max(0.);let reach=if sz.y>0.000001{span/sz.y}else{1e9};let shift=[sz.x*reach,-sz.z*reach];for a in 0..2{interest.bounds[0][a]=(interest.bounds[0][a]+shift[a].min(0.)).max(interest.centre[a]-400.);interest.bounds[1][a]=(interest.bounds[1][a]+shift[a].max(0.)).min(interest.centre[a]+400.);}
-        Ok(Self{people_simple:false,camera,milliseconds,owner_epoch,coverage_ready:false,interest,uniform:Uniform{matrix,control:[-BIAS,LIFT,1./SIZE as f32,1.]},caster:crate::CameraUniform{view_projection:matrix,eye:[eye.x as f32,eye.y as f32,eye.z as f32,1.]}})
+        let mut uniform=Uniform{matrix,control:[0.,0.,0.,1.]};uniform.set_filter(1.,SIZE);
+        Ok(Self{people_simple:false,camera,milliseconds,owner_epoch,coverage_ready:false,interest,uniform,caster:crate::CameraUniform{view_projection:matrix,eye:[eye.x as f32,eye.y as f32,eye.z as f32,1.]}})
     }
     pub(crate) fn check(&self,camera:&crate::CameraUniform)->Result<()> {ensure!(bytemuck::bytes_of(&self.camera)==bytemuck::bytes_of(camera),"sun shadow final camera/source frame mismatch");Ok(())}
 }
