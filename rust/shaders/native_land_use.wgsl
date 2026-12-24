@@ -100,7 +100,9 @@ fn land_surface(i:Output,front:bool,id:u32)->vec4<f32>{let p=vec2(i.world.x,-i.w
 fn land_finish(i:Output,c0:vec3<f32>,normal:vec3<f32>,p:vec2<f32>,id:u32)->vec4<f32>{
  var c=c0;let laid=id==4u||id==9u;let open=laid&&asphalt_frame.control.z>.5;
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(open){c*=(1.-grit.x*.22)*(1.-grit.y*.12*land_detail(p,.6));}if(open){c=worn_pavement(c,p,street_at(p),land_joint,length(fwidth(p)));}
- return land_weathered(i,c,normal,p,id<=4u||id==9u||id>=22u,id==1u||id==2u,open,f32(laid),1.);
+ // One garden differs from the next in drifts, not as a tinted polygon.
+ var solid=1.;if(id==30u){solid=1.5*smoothstep(.3,.75,road_fbm2(p*.16+vec2(41.))*.85+road_noise(p*1.3)*.15);}
+ return land_weathered(i,c,normal,p,id<=4u||id==9u||(id>=22u&&id!=30u),id==1u||id==2u,open,f32(laid),solid);
 }
 // Rain, snow and light. `open` ground has a gloss of its own (land_rough) and `fine`
 // is how much of the wet follows it; `solid` is the share of a layer that is there.

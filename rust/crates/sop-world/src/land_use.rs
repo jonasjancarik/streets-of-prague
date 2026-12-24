@@ -105,8 +105,8 @@ pub const SPECS: &[Spec] = &[
     spec!("ipr_meadow", 13, [110, 138, 78], 2),
     spec!("ipr_shrubs", 15, [93, 107, 60], 3),
     spec!("ipr_bed", 25, [111, 91, 67], 0),
-    Spec{name:"plot_dry",pattern:0,rgb:[184,168,104],alpha:0.2,season:0},
-    Spec{name:"plot_lush",pattern:0,rgb:[58,92,42],alpha:0.22,season:0},
+    Spec{name:"plot_dry",pattern:30,rgb:[184,168,104],alpha:0.1,season:0},
+    Spec{name:"plot_lush",pattern:30,rgb:[58,92,42],alpha:0.11,season:0},
     Spec {
         name: "worn_edge",
         pattern: 8,
