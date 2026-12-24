@@ -178,6 +178,30 @@ conifers | g-trees-stromovka-overhead | From above, Stromovka | In the game.
 bushes | g-trees-riegrovy-eye | Eye height | In the game: Riegrovy sady.
 shelter | g-andel-17h-eye | Eye height, rush hour | In the game: Anděl at five in the afternoon.
 sky | g-vaclavak-11h-eye | Eye height, people | In the game: Václavské náměstí at eleven.
+rain | g-rain-setts-down-eye | Eye height, setts | In the game: Václavské náměstí in the rain.
+rain | g-rain-vitezne-eye | Eye height | In the game: Vítězné náměstí in the rain.
+rain | g-rain-lime-eye | Eye height, villas | In the game: Ořechovka in the rain.
+rain | g-rain-street-overhead | From above | In the game: Bořivojova in the rain.
+rain | g-rainnight-vitezne-eye | Night | In the game: Vítězné náměstí on a rainy night.
+rain | g-rainnight-street-eye | Night, street | In the game: Bořivojova on a rainy night.
+nets | g-lawn-hall-eye | Eye height | In the game: courts in Severní Město.
+nets | g-umpire-eye | Eye height, tennis | In the game: a tennis court.
+bark | g-trees-letna-eye | Eye height | In the game: the slope of Letná.
+lawn | g-trees-stromovka-eye | Eye height, wood | In the game: Stromovka.
+lawn | g-lawn-mala-eye | Eye height, lawn | In the game: a park in Malá Strana.
+lawn | g-lawn-mala-overhead | From above | In the game: a park in Malá Strana.
+stonewalls | g-quay-top-eye | Eye height, embankment | In the game: Masarykovo nábřeží.
+stonewalls | g-wall-concrete-eye | Eye height, concrete | In the game: a railway cutting in Libeň.
+stonewalls | g-wall-rubble-eye | Eye height, garden wall | In the game: Hanspaulka.
+stonewalls | g-quay-top-overhead | From above | In the game: Masarykovo nábřeží.
+extensions | g-ext-garages-eye | Eye height | In the game: a garage in Karasovská.
+extensions | g-ext-door-eye | Eye height, side door | In the game: Ořechovka.
+extensions | g-ext-orechovka-eye | Eye height, street | In the game: Ořechovka.
+extensions | g-ext-orechovka-overhead | From above | In the game: Ořechovka.
+lawn | g-snow-ore-eye | In snow | In the game: the same grass under snow.
+rain | g-rainnight-andel-eye | Night, tram stop | In the game: Anděl on a rainy night.
+rain | g-rainnight-setts-eye | Night, setts | In the game: Václavské náměstí on a rainy night.
+rain | g-rainnight-fuel-eye | Night, petrol station | In the game: Kolbenova on a rainy night.
 shelter | r-shelter | Close up | Drawn with the game's own shader, outside the game.
 shelter | r-shelter-night | At night | The tube under the eaves, the departure board and the poster are lit.
 cabinets | r-cabinets | Close up | The four makes side by side, drawn with the game's own shader.
@@ -264,3 +288,6 @@ play-climb | r-play-climb | Close up | Drawn with the game's own shader, outside
 play-climb | r-playground-pyramid | On the map | A real playground with stand-in materials for the houses and the ground: not the game.
 play-fence | r-play-fence | Close up | Drawn with the game's own shader, outside the game.
 gym | r-gym | Close up | Drawn with the game's own shader, outside the game.
+stonewalls | r-quay-ba | Embankment, before and after | Drawn with the game's own shader, outside the game; before on the left.
+stonewalls | r-walls-ba | Other walls, before and after | Drawn with the game's own shader, outside the game; before on the left.
+extensions | r-extensions-ba | Before and after | Drawn outside the game; before on the left.
