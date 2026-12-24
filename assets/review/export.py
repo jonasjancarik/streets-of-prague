@@ -172,7 +172,7 @@ def prop(name, level, design=3):
             mat[s] = np.where(slot == 122, 3, np.where((way == 1) & (colour[s] @ [.3, .55, .15] > .13), 2, way))
         uv[s] = np.column_stack([(x + np.clip(at[:, 0], 0, 1) * w) / 2048, (y + np.clip(at[:, 1], 0, 1) * h) / TALL])
         kind[s] = 9 if 120 <= slot < 124 else 1 if board else 8 if slot >= 104 else 3 if slot == 87 else 7 if slot == 103 else 5 if slot == 83 or slot < 10 or 50 <= slot < 60 else 2 if slot >= 88 else 1 if slot >= 72 else 4
-    if name in ("ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves", "GreenhouseGlass", "PoolWater"):
+    if name in ("ShelterGlass", "ShelterGlassTagged", "ShelterGlassMarked", "ShelterGlassPapered", "ShelterRoofGlass", "ShelterRoofLeaves", "GreenhouseGlass", "PoolWater"):
         kind[(mat == 21)] = 6
     m = packed(p, v["up"][:, :3] / 127, colour, uv, kind, mat, index.ravel())
     if "Glass" in name or name in ("ShelterRoofLeaves", "PoolWater"):
