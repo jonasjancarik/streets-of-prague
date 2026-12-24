@@ -393,7 +393,7 @@ impl Receipt {
     /// Whether this is the back pane of a shelter that has been driven into.
     pub fn shattered(&self, p: &street_props::Prop) -> bool {
         use street_props::Model::*;
-        matches!(p.model, ShelterGlass | ShelterGlassTagged)
+        matches!(p.model, ShelterGlass | ShelterGlassTagged | ShelterGlassMarked | ShelterGlassPapered)
             && self.shelter_glass.get(usize::from(p.design)).is_some_and(|g| g.as_ref().is_some_and(crate::stop_shelters::Glass::broken))
     }
     /// Lit shop windows, for the light they throw outside.

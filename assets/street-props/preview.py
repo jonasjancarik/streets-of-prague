@@ -181,7 +181,7 @@ back = [0.02, 0.022, 0.035, 1] if o.night else [0.55, 0.53, 0.48, 1]
 p = encoder.begin_render_pass(color_attachments=[{"view": colour.create_view(), "resolve_target": flat.create_view(), "clear_value": back, "load_op": "clear", "store_op": "store"}],
     depth_stencil_attachment={"view": depth.create_view(), "depth_clear_value": 1, "depth_load_op": "clear", "depth_store_op": "store"})
 p.set_vertex_buffer(0, vertices)
-GLASS = {"ShelterGlass", "ShelterGlassTagged", "ShelterRoofGlass", "ShelterRoofLeaves", "GreenhouseGlass", "PoolWater"}  # as `pane` in props.rs
+GLASS = {"ShelterGlass", "ShelterGlassTagged", "ShelterGlassMarked", "ShelterGlassPapered", "ShelterRoofGlass", "ShelterRoofLeaves", "GreenhouseGlass", "PoolWater"}  # as `pane` in props.rs
 kinds = [entry.partition("@")[0] in GLASS for entry in (o.models.split(",") if o.models else [])] + [False] * len(poses)
 # What the glass doesn't read is not in its automatic layout.
 UNUSED = {(1, 2, 0), (1, 2, 3), (1, 2, 4), (1, 2, 5), (1, 3, 1), (1, 3, 2)}

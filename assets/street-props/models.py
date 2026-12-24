@@ -1681,7 +1681,7 @@ REGISTRY += [
     ("ShelterBayWorn", lambda m, far=False: city.shelter_bay(m, far, True), 22, 700, True),
     ("ShelterEnd", city.shelter_end, 22, 700, True),
     ("ShelterGlass", city.shelter_glass, 22, 420, False),
-    ("ShelterGlassTagged", lambda m, far=False: city.shelter_glass(m, far, True), 22, 420, False),
+    ("ShelterGlassTagged", lambda m, far=False: city.shelter_glass(m, far, 1), 22, 420, False),
     ("ShelterRoofGlass", city.shelter_roof_glass, 22, 420, False),
     ("ShelterRoofLeaves", lambda m, far=False: city.shelter_roof_glass(m, far, True), 22, 420, False),
     ("ShelterBench", city.shelter_bench, 14, 260, True),
@@ -1748,6 +1748,10 @@ REGISTRY += [
     ("Rhododendron", planting.rhododendron, 20, 420, True),
     ("Ivy", planting.ivy, 16, 260, False),
     ("ClimbingRose", planting.climbing_rose, 16, 260, False),
-] + garage.REGISTRY + sports.REGISTRY + graves.REGISTRY + play.REGISTRY + fuel.REGISTRY
+] + garage.REGISTRY + sports.REGISTRY + graves.REGISTRY + play.REGISTRY + fuel.REGISTRY + [
+    # Other dirt for the panes of a shelter, so no tag hangs twice at one stop.
+    ("ShelterGlassMarked", lambda m, far=False: city.shelter_glass(m, far, 2), 22, 420, False),
+    ("ShelterGlassPapered", lambda m, far=False: city.shelter_glass(m, far, 3), 22, 420, False),
+]
 # Cards of leaves thin out by steps, however few they are.
 PLANTED = {"BedRoses", "BedSummer", "BedShade", "BedEvergreen", "Rockery", "Thuja", "Rhododendron", "Ivy", "ClimbingRose"}

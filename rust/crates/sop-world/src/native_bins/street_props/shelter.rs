@@ -31,12 +31,14 @@ pub(super) fn dress(s: &Standing, glass: u16, trees: bool, seated: bool, mut put
     };
     let bays = (shape.length / BAY).round().max(1.);
     let width = shape.length / bays;
+    // Each of these once at most: nobody writes the same tag on every pane.
+    let mut dirty = vec![Model::ShelterGlassTagged, Model::ShelterGlassMarked, Model::ShelterGlassPapered];
     for i in 0..bays as usize {
         let at = (i as f64 + 0.5) * width - shape.length / 2.;
         let r = |k: f64| draw(3. * i as f64 + k);
         let mut bay = |model, design| add(model, design, at, 0., 0., width / BAY, deep);
         bay(if r(0.) < 0.4 { Model::ShelterBayWorn } else { Model::ShelterBay }, own);
-        bay(if r(1.) < 0.35 { Model::ShelterGlassTagged } else { Model::ShelterGlass }, glass);
+        bay(if r(1.) < 0.45 && !dirty.is_empty() { dirty.remove((r(1.) / 0.45 * dirty.len() as f64) as usize) } else { Model::ShelterGlass }, glass);
         bay(if r(2.) < if trees { 0.75 } else { 0.35 } { Model::ShelterRoofLeaves } else { Model::ShelterRoofGlass }, own);
     }
     add(Model::ShelterEnd, own, shape.length / 2., 0., 0., 1., deep);
@@ -78,9 +80,10 @@ mod tests {
                 };
                 let of = |m: &[Model]| props.iter().filter(|p| m.contains(&p.model)).collect::<Vec<_>>();
                 let frames = of(&[Model::ShelterBay, Model::ShelterBayWorn]);
-                let panes = of(&[Model::ShelterGlass, Model::ShelterGlassTagged]);
+                let panes = of(&[Model::ShelterGlass, Model::ShelterGlassTagged, Model::ShelterGlassMarked, Model::ShelterGlassPapered]);
                 assert_eq!(frames.len(), (length / 1.5).round().max(1.) as usize);
                 assert_eq!(frames.len(), panes.len());
+                assert!((1..4).all(|k| panes.iter().filter(|p| p.model == [Model::ShelterGlass, Model::ShelterGlassTagged, Model::ShelterGlassMarked, Model::ShelterGlassPapered][k]).count() < 2));
                 assert!(panes.iter().all(|p| p.design == 7));
                 let wide = frames[0].matrix[0].hypot(frames[0].matrix[2]);
                 assert!((f64::from(wide) * 1.5 * frames.len() as f64 - length).abs() < 1e-3);

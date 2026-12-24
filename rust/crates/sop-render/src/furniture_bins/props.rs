@@ -86,7 +86,7 @@ fn spill(model: usize) -> Option<([f32; 3], [f32; 3])> {
 }
 /// Models of glass alone, which cast no shadow and are drawn last.
 fn pane(model: usize) -> bool {
-    matches!(Model::ALL[model], Model::ShelterGlass | Model::ShelterGlassTagged | Model::ShelterRoofGlass | Model::ShelterRoofLeaves | Model::GreenhouseGlass | Model::PoolWater)
+    matches!(Model::ALL[model], Model::ShelterGlass | Model::ShelterGlassTagged | Model::ShelterGlassMarked | Model::ShelterGlassPapered | Model::ShelterRoofGlass | Model::ShelterRoofLeaves | Model::GreenhouseGlass | Model::PoolWater)
 }
 /// Beyond this (m) the overhead view shows only the villa fences' own walls and posts, which
 /// belong to the tile. A villa quarter has thousands of bays and they must leave room.
