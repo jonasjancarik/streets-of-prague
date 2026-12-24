@@ -15,7 +15,8 @@ const BETA: &[u8] = include_bytes!("../../../../assets/memorial-lawn-beta-1fc762
 // Same TypeScript polygon producer, run against the December 19 native
 // survey. Identity, tile, raw bytes and manifest are still checked below.
 const DEC19: &[u8] = include_bytes!("../../../../assets/memorial-lawn-dec19-2026.json");
-const _: () = assert!(DEC19.len() <= MAX_BANK);
+const DEC23: &[u8] = include_bytes!("../../../../assets/memorial-lawn-dec23-2026.json");
+const _: () = assert!(DEC19.len() <= MAX_BANK && DEC23.len() <= MAX_BANK);
 const MAX_BANK: usize = if BANK.len() > BETA.len() { BANK.len() } else { BETA.len() };
 const DECODE_BYTES: usize = MAX_BANK * 16;
 const AREA_KEYS: [&str; 4] = ["park", "no_trees", "ipr_lawn", "ipr_bed"];
@@ -75,6 +76,7 @@ pub(crate) fn apply(center:Option<[f64;2]>, manifest_digest:[u8;32], sound: &mut
     index: &MapIndex, raw: &[u8], available: usize) -> Result<Applied> {
     if !affected(center, sound) { return Ok(Applied::default()); }
     let bytes = match (index.area.as_str(), index.built.as_str()) {
+        ("praha", "2026-12-23T14:47:00Z") => DEC23,
         ("praha", "2026-12-19T13:53:33Z") => DEC19,
         ("praha", "2026-12-17T18:51:02Z") => BETA,
         _ => BANK,

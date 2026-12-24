@@ -164,7 +164,7 @@ def openings(x):
         parts = []
         if len(roads):
             r = REACH + OPEN + 0.5
-            streets = shapely.union_all(shapely.clip_by_rect(roads, x0 - r, y0 - r, x1 + r, y1 + r))
+            streets = shapely.union_all(_clip(roads, x0 - r, y0 - r, x1 + r, y1 + r))
             if along is None:
                 parts.append(streets.buffer(OPEN))
             else:
@@ -183,6 +183,16 @@ def openings(x):
     return at
 
 
+def _clip(shapes, x0, y0, x1, y1):
+    """`shapes` (one or an array) cut to a rectangle. GEOS's fast cut now and then makes a
+    ring of three points of a sliver at the rectangle's edge and gives up; the plain
+    overlay cuts those."""
+    try:
+        return shapely.clip_by_rect(shapes, x0, y0, x1, y1)
+    except shapely.errors.GEOSException:
+        return shapely.intersection(shapely.make_valid(shapes), shapely.box(x0, y0, x1, y1))
+
+
 def _widened_near(shape, bounds, lines, width=OPEN, cell=None):
     """`shape` widened by `width` within `bounds`, but only in the squares of `cell` metres
     that `lines` pass through, each square's piece cut to it. Where the lines are it's the
@@ -197,7 +207,7 @@ def _widened_near(shape, bounds, lines, width=OPEN, cell=None):
     shapely.prepare(lines)
     squares = squares[shapely.intersects(lines, squares)]
     m = width + 0.5
-    pieces = [shapely.clip_by_rect(shape, *(np.array(sq.bounds) + (-m, -m, m, m))) for sq in squares]
+    pieces = [_clip(shape, *(np.array(sq.bounds) + (-m, -m, m, m))) for sq in squares]
     keep = [k for k, p in enumerate(pieces) if not p.is_empty]
     if not keep:
         return []

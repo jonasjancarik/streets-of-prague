@@ -2077,6 +2077,42 @@ promotion and end-to-end stall measurements remain open.
   The Windows packager checks the new bank hashes, counts and sign catalogue.
   Keep the original RGBA street-setts.webp for the joint mask.
 
+### A map edition from start to finish, 23 December
+
+The game knows each edition by its checksums, so a rebuilt map needs its own
+files and entries. ORIGINAL is the pipeline's output, HOME a new folder that
+will hold `praha_now` (STAGE below) and its banks. Order matters:
+
+1. The pipeline ends with the ground meshes and then `road_grades.py`. The
+   mesh for 69_52 needs `repair-sychrovem-tin.mjs` first; it accepts only
+   meshes it knows, so inspect a new one and add its checksum and count.
+   The meshes can be made on another machine if every mesh input matches.
+2. `check-rails.mjs praha --data DIR --rail-only --write-grades FILE`. The rail
+   heights read the road grades, so never run the two at once. Then run it
+   again with `--heads --strict`.
+3. `rust-generate-stations.mjs ORIGINAL`, after adding the edition to its table.
+4. `rust-survey-lanes.mjs ORIGINAL --stage STAGE --part 1/6`, the other parts a
+   few seconds later side by side, and once more without `--part`.
+5. `rust-december-crossings.mjs STAGE`, once. Copy the `*.json` sign pictures
+   from the previous edition's `native-frontage-art`. Then
+   `rust-prepare-passages.mjs --all --data STAGE --out STAGE` (685 squares) and
+   `rust-thin-passages.mjs --data STAGE --tile 76_39 --out STAGE`.
+6. From STAGE: river boats, funicular (`--bank-only`, or it rewrites a source
+   file), memorial lawn, Charles Bridge lamps. Bus and tram banks come from the
+   new `buses.json` and `lines.json`; `rust-restamp-stop-bank.mjs` carries the
+   stop signs over when their pictures have not changed.
+7. Enter the new checksums: `models.rs`, `models/{boats,funicular,bus_service,
+   stop_bank,road_signs}.rs`, `bus_service.rs`, `stations.rs`, `passages.rs`,
+   `street_lamps/rails.rs`, `tile_sources/memorial.rs`.
+8. Compare the extras (ferries, lines, shops, stops) with the edition people play,
+   not only with the one it was built from: a winter timetable once dropped three
+   ferries. New curves and lines can also pass a size limit in the game; watch the
+   log for `exceeds` and `no job places`.
+9. Check: the ignored tests `every_square_builds` and
+   `every_square_keeps_its_street_rails` with SOP_TEST_PRAHA_DATA and
+   SOP_ACTUAL_PRAHA set to STAGE, then
+   `rust-look.mjs --sets old,new%HOME` for pictures of both maps.
+
 ## R43 native geometry admission, 20 December
 
 The police restore fixture calls build_r1 with the default Shared profile.

@@ -54,6 +54,8 @@ struct Source {
 pub fn tram_catalog(bus: [u8;32]) -> [u8;32] {
     if bus == crate::asset_hash::digest(b"7f464d4e4e5759b05939b164c61cbe36de03661f4d64032a21629e5924e6392d") {
         crate::asset_hash::digest(b"a7c1c569654baad9d119376e04a91651e0a08d99347a21369aba08b9d0ce5dbd")
+    } else if bus == crate::asset_hash::digest(b"4761cd59d48445aa7ad56e2d6401994809c7eb5f2f9ca1cfe0978732ad8b2886") {
+        crate::asset_hash::digest(b"f218a54cf65a007f43b06e34848130d14bc0b9fd40747d8afa0fe926285d2864")
     } else { TRAM_CATALOG }
 }
 pub const TRAM_SIGNS: usize = 620;
@@ -139,7 +141,7 @@ impl Bank {
         let current = m.generator_sha256 == "16d06cbd4b7d1a10641e0985d865826ec467e1989ca4caa8e7f0a4556a480b00" || m.generator_sha256 == "9bcca9d1f49982930acf70636f50646a9cf864700c73c0a9efc63e51b5a5b0b0";
         let count = match m.catalog_sha256.as_str() {
             crate::bus_service::SOURCE_SHA if current || m.generator_sha256 == hex(descriptor::GENERATOR_HASH) => 3102,
-            crate::bus_service::DEC19_SHA if m.generator_sha256 == "0cfbb986265f5cd82e3d47d92e93916c312efc771f1ed9a97c827f125dba1c44" => 3127,
+            crate::bus_service::DEC19_SHA | crate::bus_service::DEC23_SHA if m.generator_sha256 == "0cfbb986265f5cd82e3d47d92e93916c312efc771f1ed9a97c827f125dba1c44" => 3127,
             crate::bus_service::PID_SHA if current => 3099,
             _ => anyhow::bail!("unrecognized stop bank feed/exporter pair"),
         };
@@ -150,7 +152,10 @@ impl Bank {
         );
         let names = ["src/stopSign.ts", "src/wear.ts", "src/webgpu/wear.ts"];
         let mut hashes = PreparedStopSigns::source_hashes();
-        let december = m.catalog_sha256 == crate::bus_service::DEC19_SHA;
+        // The December 23 bank holds the same pictures, stamped for its own lines
+        // by scripts/rust-restamp-stop-bank.mjs.
+        let rebuilt = m.catalog_sha256 == crate::bus_service::DEC23_SHA;
+        let december = rebuilt || m.catalog_sha256 == crate::bus_service::DEC19_SHA;
         if december {
             hashes[1] = crate::asset_hash::digest(b"97750cd8dc2ea7afd25940066af2089af3b373dc5e7d4f28b7ff4e5a1bf03b6d");
         }
@@ -165,7 +170,9 @@ impl Bank {
         // The extra suffix comes from the real TS TramStops constructor
         // (including directional route lists), never a synthetic bus route.
         if let Some(t) = &m.tram {
-            let manifest = if december {
+            let manifest = if rebuilt {
+                "718cbbdef5eeedcdb36e818d5890d8fc125c5a750a8bf79a0afb9487c44208f5"
+            } else if december {
                 "662561d2a1ac1e42aeb9c65ca81161108e9c03c78eb287808d75f506ac0917dc"
             } else {
                 "951a8143fc29bd86eeae1f22366843b1cbc7e5f3766ec0578be433334c578888"

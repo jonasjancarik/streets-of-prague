@@ -11,7 +11,7 @@ import {terrainPrinter} from './rust-terrain-fit.mjs';
 const root=resolve(process.argv[2]);
 const marker=JSON.parse(readFileSync(root+'.native-survey-input'));
 const index=JSON.parse(readFileSync(join(root,'index.json')));
-if(index.built!=='2026-12-19T13:53:33Z'||root===resolve(marker.root)) throw Error('Expected separate staged 19 December map');
+if(!['2026-12-19T13:53:33Z','2026-12-23T14:47:00Z'].includes(index.built)||root===resolve(marker.root)) throw Error('Expected separate staged December map');
 const {n,step,unit}=index.terrain,ref=index.iprRef;
 const terrain=terrainPrinter(root,index);
 let lifts=0,portals=0,opened=0;

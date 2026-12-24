@@ -495,3 +495,63 @@ fn beta_retaining_walls_keep_physical_stations_across_detail_changes() {
         }
     }
 }
+
+/// Builds every square of the map in SOP_TEST_PRAHA_DATA as the game does and prints a line
+/// for each that fails or is drawn without one of its layers. SOP_SQUARES_PART=2/8 takes a
+/// share of them, SOP_SQUARES="52_66 56_64" only those; SOP_SQUARES_THREADS defaults to 3.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "builds a complete Prague map from SOP_TEST_PRAHA_DATA"]
+fn every_square_builds() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let files = Disk(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").unwrap()));
+    let raw = ready(files.read("index.json")).unwrap();
+    let index = Arc::new(MapIndex::decode(&raw).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let json: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let mut squares: Vec<TileId> = json["tiles"].as_array().unwrap().iter()
+        .map(|t| TileId(t[0].as_i64().unwrap().try_into().unwrap(), t[1].as_i64().unwrap().try_into().unwrap()))
+        .collect();
+    if let Ok(some) = std::env::var("SOP_SQUARES") {
+        let some: Vec<_> = some.split_whitespace().map(str::to_owned).collect();
+        squares.retain(|t| some.contains(&format!("{}_{}", t.0, t.1)));
+        assert_eq!(squares.len(), some.len(), "squares that the map has");
+    }
+    if let Ok(part) = std::env::var("SOP_SQUARES_PART") {
+        let (n, of) = part.split_once('/').expect("part/of");
+        let (n, of): (usize, usize) = (n.parse().unwrap(), of.parse().unwrap());
+        squares = squares.into_iter().skip(n - 1).step_by(of).collect();
+    }
+    let threads = std::env::var("SOP_SQUARES_THREADS").map_or(3, |n| n.parse().unwrap());
+    let build = |id: TileId| -> std::result::Result<Vec<String>, String> {
+        let mut input = bytes(&files, &index, id)
+            .with_source_ground()
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_ground_relief_request(crate::ground_relief::Request::Requested);
+        ready(input.fetch_ground_relief(&files, &index));
+        let packet = input.build_r1(index.clone(), Some(sources.clone()), None, || false).map_err(|e| format!("{e:#}"))?;
+        let mut left_out = Vec::new();
+        match &packet.physics { Ok(Some(_)) => {} Ok(None) => left_out.push("physics".to_owned()), Err(e) => left_out.push(format!("physics {e}")) }
+        if let Some(e) = packet.world.pavement.as_ref().and_then(|l| l.error.as_ref()) { left_out.push(format!("pavement {e:?}")); }
+        if let Some(e) = packet.world.paved.as_ref().and_then(|l| l.error.as_ref()) { left_out.push(format!("paved {e:?}")); }
+        if let Err(e) = packet.land_use.as_ref() { left_out.push(format!("land use {e:?}")); }
+        if let Err(e) = packet.static_tram.as_ref() { left_out.push(format!("trams {e:?}")); }
+        Ok(left_out)
+    };
+    let (next, failed) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| while let Some(&id) = squares.get(next.fetch_add(1, Relaxed)) {
+                let text = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(id))) {
+                    Ok(Ok(left_out)) if left_out.is_empty() => continue,
+                    Ok(Ok(left_out)) => format!("without {}", left_out.join(", ")),
+                    Ok(Err(e)) => { failed.fetch_add(1, Relaxed); format!("FAIL {e}") }
+                    Err(_) => { failed.fetch_add(1, Relaxed); "FAIL panic".to_owned() }
+                };
+                println!("SQUARE {}_{} {}", id.0, id.1, text.replace('\n', " "));
+            });
+        }
+    });
+    println!("SQUARES {} built, {} failed", squares.len(), failed.load(Relaxed));
+    assert_eq!(failed.into_inner(), 0, "squares that do not build");
+}

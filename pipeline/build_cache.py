@@ -19,6 +19,9 @@ from concurrent.futures import ProcessPoolExecutor
 from itertools import islice
 from pathlib import Path
 
+import geos_fallback  # noqa: F401  (every step imports this file, and so gets its overlays)
+import shared_files  # noqa: F401  (and its Path.replace)
+
 if os.name == "nt":
     import ctypes
     from ctypes import wintypes

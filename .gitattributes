@@ -12,6 +12,10 @@ rust/assets/ground-grit-v1.bin binary
 rust/assets/pavement-stones-v1.bin binary
 # Canonical Source-derived memorial polygons keep their authenticated LF bank bytes.
 rust/assets/memorial-lawn-v1.json text eol=lf
+rust/assets/memorial-lawn-dec23-2026.json text eol=lf
+rust/assets/rail-grades-dec23.json text eol=lf
+rust/assets/stations-dec23.json text eol=lf
+rust/assets/stations-dec23.bin binary
 rust/assets/countryside-source-v1.json text eol=lf
 
 # Preserve original pinned upstream notice bytes and their recorded hashes.
@@ -49,6 +53,7 @@ rust/crates/sop-world/src/models/street_lamps_descriptor.rs text eol=lf
 # Original Source clipDecks production topology; canonical generator --check.
 rust/assets/charles-lamp-boundaries-v1.json text eol=lf
 rust/assets/charles-lamp-boundaries-dec19-2026.json text eol=lf
+rust/assets/charles-lamp-boundaries-dec23-2026.json text eol=lf
 rust/assets/charles-lamp-boundaries-beta-1fc762a18d6a.json text eol=lf
 
 # Pinned browser meshoptimizer1.1.1 bytes and recorded codec/license provenance.

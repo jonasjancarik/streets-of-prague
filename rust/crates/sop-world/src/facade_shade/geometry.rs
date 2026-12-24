@@ -7,6 +7,9 @@ const STACK_ALLOWANCE: usize = 64 * 1024;
 const MAX_POINTS: usize = 16;
 const AREA_EPS: f64 = 1e-14;
 const HEIGHT_EPS: f64 = 1e-8;
+/// The widest gap in the ground that street rails may lose after every repair failed.
+/// It can't be seen, and refusing it left a whole square without rails.
+const RAIL_HAIRLINE: f64 = 5e-4;
 mod source_seam;
 #[cfg(test)]
 mod work_probe {
@@ -1170,10 +1173,23 @@ fn overlay_footprint(
     work_probe::add(1, work_start, meter.work);
     Ok(crossings)
 }
+fn footprint_area(t: [[f64; 4]; 3]) -> f64 {
+    super::area(&t.map(|p| [p[0], p[2]])).abs()
+}
 fn finish_cells(
     current: &mut Vec<Cell>,
     input_ulp: f64,
     close_quantization: bool,
+    crossings: usize,
+    source_area: f64,
+) -> Result<Slivers> {
+    let widest = if close_quantization { 2. * input_ulp } else { (2. * input_ulp).min(1e-4) };
+    finish_cells_within(current, input_ulp, widest, crossings, source_area)
+}
+fn finish_cells_within(
+    current: &mut Vec<Cell>,
+    input_ulp: f64,
+    widest: f64,
     crossings: usize,
     source_area: f64,
 ) -> Result<Slivers> {
@@ -1222,12 +1238,7 @@ fn finish_cells(
             && width.is_finite()
             && input_ulp.is_finite()
             && input_ulp > 0.
-            && width
-                <= if close_quantization {
-                    2. * input_ulp
-                } else {
-                    (2. * input_ulp).min(1e-4)
-                }
+            && width <= widest
         {
             skipped.cells += 1;
             skipped.area += area;
@@ -1293,6 +1304,7 @@ struct Stats {
     max_candidates: usize,
     covered_area: f64,
     skipped: Slivers,
+    rails: bool,
     streamed_faces: usize,
     streamed_candidates: usize,
     max_streamed_candidates: usize,
@@ -1722,6 +1734,15 @@ fn project_piece(
             stats,
         );
     }
+    let projected = match projected {
+        // A failed attempt leaves its whole partition behind. The lost area still
+        // counts against the limit for all the rails of the square.
+        Err(Error::Uncovered { .. }) if stats.rails => {
+            charge_refinish(current, meter)?;
+            finish_cells_within(current, input_ulp, RAIL_HAIRLINE, 0, footprint_area(t))
+        }
+        other => other,
+    };
     let skipped = projected.inspect_err(|_e| {
         #[cfg(test)]
         diagnose(index, t, current, *_e);
@@ -2211,7 +2232,7 @@ fn prepare_internal(
     meter.merge(index.work())?;
     let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
     let mut count = 0;
-    let mut stats = Stats::default();
+    let mut stats = Stats { rails: source.tram == Some(crate::static_tram::Kind::Rail), ..Default::default() };
     if source.tram.is_some() {
         // The rail consumer requires compact retained output. Share exact final
         // words during emission so temporary duplicate corners cannot exhaust
@@ -2519,6 +2540,18 @@ mod tests {
         out.resize(MAX_CELLS - 1, Cell::empty(None));
         assert!(push_fragment(&mut out, c, &mut meter).is_err());
         assert_eq!(out.len(), MAX_CELLS - 1);
+    }
+    #[test]
+    fn rails_lose_only_a_hairline() {
+        // A gap ten centimetres long: 0.4 mm wide passes for rails alone, 0.6 mm never.
+        for (width, passes) in [(4e-4, true), (6e-4, false)] {
+            let mut gap = Cell::empty(None);
+            for p in [[0., 0.], [0.1, 0.], [0.05, width]] { gap.push([p[0], p[1], 0.5]).unwrap(); }
+            let area = gap.area().abs();
+            assert!(matches!(finish_cells(&mut vec![gap], 1e-3, false, 0, area), Err(Error::Uncovered { .. })));
+            let last = finish_cells_within(&mut vec![gap], 1e-3, RAIL_HAIRLINE, 0, area);
+            assert_eq!(last.is_ok_and(|s| s.cells == 1 && s.area == area), passes);
+        }
     }
     #[test]
     fn crowded_corners_leave_room_for_more_cuts() {

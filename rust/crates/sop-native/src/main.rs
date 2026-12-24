@@ -13290,7 +13290,10 @@ impl ApplicationHandler<Event> for App {
             Event::MissionPlacesReady(result) => {
                 match result {
                     Ok(places) => self.mission_places = Some(places),
-                    Err(error) => self.mission_places_error = Some(error),
+                    Err(error) => {
+                        tracing::warn!(%error, "no job places, so no taxi jobs");
+                        self.mission_places_error = Some(error);
+                    }
                 }
             }
             Event::BusServicePrepared(done)=>{self.bus_service.complete(*done,self.streaming.as_ref().map(|s|s.index()),self.scene_epoch);}

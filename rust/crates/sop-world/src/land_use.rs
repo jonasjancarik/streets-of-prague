@@ -276,9 +276,9 @@ pub const PREPARATION_BYTES: usize = (if cfg!(target_arch="wasm32"){64}else{192}
 // and land operation still billed. Actual complete55_54 needs220,719,776
 // after its125,994,280 prior Source operations. This is not a frame-time
 // qualification; packet/phase/cancellation bounds are unchanged. Raised from
-// 250 million for the castle side of Mala Strana (52_66), whose lawns, walls
-// and wear need a little over 500 million with the detail work it carries.
-pub const WORK: u64 = 340_000_000;
+// 250 million: 55_41 passed that by a little on two maps and lost its grass and
+// soil, and so did the castle side of Mala Strana (52_66) with its detail work.
+pub const WORK: u64 = 400_000_000;
 const MAX_PARTS: usize = 2048;
 #[derive(Clone, Copy)]
 pub struct Budget {

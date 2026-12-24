@@ -2,6 +2,7 @@
 replace() reads, each tile's piece is the same as the chunk's openings made whole."""
 
 import unittest
+from unittest import mock
 
 import numpy as np
 import shapely
@@ -82,6 +83,18 @@ class OpeningsTest(unittest.TestCase):
     def test_empty(self):
         at = dtm_walls.openings({"roads": {"d": Polygon()}})
         self.assertIsNone(at(shapely.box(0, 0, 250, 250)))
+
+
+class ClipFallback(unittest.TestCase):
+    def test_a_failed_fast_cut_is_made_by_the_overlay(self):
+        shapes = np.array([LineString([(0, 0), (20, 7)]).buffer(3), shapely.box(4, 4, 30, 6)], dtype=object)
+        fast = dtm_walls._clip(shapes, 2, 1, 12, 9)
+        fails = mock.Mock(side_effect=shapely.errors.GEOSException("Invalid number of points in LinearRing"))
+        with mock.patch.object(shapely, "clip_by_rect", fails):
+            for one, want in zip(shapes, fast):
+                self.assertLess(dtm_walls._clip(one, 2, 1, 12, 9).symmetric_difference(want).area, 1e-9)
+            slow = dtm_walls._clip(shapes, 2, 1, 12, 9)
+        self.assertLess(shapely.area(shapely.symmetric_difference(slow, fast)).max(), 1e-9)
 
 
 if __name__ == "__main__":

@@ -180,6 +180,7 @@ impl PreparedBuses {
         let (feed, records, routes, raw_bytes) = match hex(sha256(&cache)).as_str() {
             CANONICAL => (crate::bus_service::SOURCE_SHA, 1844, 602, 214_085_632),
             "93f6852c9413e2e707d4100f8edf1d68424ac7bb07c76e41d954869229ca3c76" => (crate::bus_service::DEC19_SHA, 1834, 698, 212_946_944),
+            "52bcc2ff45a4b2692d58f91697a5de7c3e6bacf83d683c04dcb8b5b0d4d1d795" => (crate::bus_service::DEC23_SHA, 1834, 698, 212_946_944),
             PID_BANK => (crate::bus_service::PID_SHA, 1836, 699, 213_209_088),
             _ => anyhow::bail!("unrecognized bus/caption bank"),
         };

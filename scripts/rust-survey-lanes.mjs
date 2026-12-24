@@ -79,7 +79,10 @@ const {closeDeckMasks}=await import('./rust-deck-paint.mjs');
 try{
 if(process.argv[3]==='--stage'){
   const {stage}=await import('./rust-stage-city-survey.mjs');
-  await stage(dir,process.argv[4],lanes);
+  // MAP --stage OUT [--part N/OF], N from 1
+  const part=process.argv[5]==='--part'?process.argv[6].split('/').map(Number):undefined;
+  if(part&&!(part[0]>=1&&part[0]<=part[1]))throw Error('--part N/OF');
+  await stage(dir,process.argv[4],lanes,part);
 }else for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})) {
   const {i,j,drive}=JSON.parse(line);
   process.stdout.write(JSON.stringify(await lanes(i,j,drive))+'\n');

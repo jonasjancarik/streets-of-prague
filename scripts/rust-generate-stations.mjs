@@ -8,7 +8,6 @@ import {gzipSync, gunzipSync} from 'node:zlib';
 import {Color} from 'three';
 import {stationAt, stationSheds, depotTurntables, bufferStops} from '../src/map/stationSheds.ts';
 import {platformGrade} from '../src/map/railway.ts';
-import {railData} from '../src/map/railGrades.ts';
 import {decodeHeights, heightSampler, pointLabels, terraceAt, flatTerraces, stepLineIndex, lineReach} from '../src/terrain.ts';
 import {decodeTin, buildTin, tinSampler} from '../src/tin.ts';
 registerHooks({load(url,ctx,next) {
@@ -25,14 +24,20 @@ registerHooks({load(url,ctx,next) {
     {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText};
 }});
 const {platformsForNative}=await import('../src/ground.ts?platforms');
+// node scripts/rust-generate-stations.mjs MAP. Each edition has its own rail grades
+// (scripts/check-rails.mjs --write-grades) and its own packets.
+const EDITIONS={'2026-12-19T13:53:33Z':['dec19','../src/map/railGrades.json'],'2026-12-23T14:47:00Z':['dec23','../rust/assets/rail-grades-dec23.json']};
 const folder=process.argv[2], index=JSON.parse(read(join(folder,'index.json')));
-if(index.built!=='2026-12-19T13:53:33Z'||index.area!=='praha') throw Error('Expected 19 December Prague');
+const edition=EDITIONS[index.built];
+if(!edition||index.area!=='praha') throw Error('Unknown Prague edition '+index.built);
+const rails=JSON.parse(read(new URL(edition[1],import.meta.url)));
+if(rails.built!==index.built||rails.tile!==index.tile||rails.origin.some((v,i)=>v!==index.origin[i])) throw Error('Rail grades of another map');
 const tin=new Set(index.tin.tiles), ref=index.iprRef, {n,step,unit}=index.terrain;
 const packets=[], entries=[];
 let total=0, maximum=0;
 for(const [i,j] of index.tiles) {
   const key=i+'_'+j, {platforms,turntables,stops}=stationAt(index.area,index.origin,index.tile,key);
-  const terminals=railData(index,key).stops;
+  const terminals=rails.stops[key];
   if(!platforms&&!turntables?.length&&!stops?.length&&!terminals?.length) continue;
   const path=join(folder,'tiles',key);
   const t=JSON.parse(read(path+'.json'));
@@ -68,7 +73,7 @@ for(const [i,j] of index.tiles) {
   maximum=Math.max(maximum,raw.length);
   entries.push([i,j,total,gz.length,...sizes]); packets.push(gz); total+=gz.length;
 }
-const file=new URL('../rust/assets/stations-dec19',import.meta.url);
+const file=new URL('../rust/assets/stations-'+edition[0],import.meta.url);
 writeFileSync(new URL(file.href+'.bin'),Buffer.concat(packets));
 writeFileSync(new URL(file.href+'.json'),JSON.stringify(entries)+'\n');
 console.log({tiles:entries.length,total,maximum});

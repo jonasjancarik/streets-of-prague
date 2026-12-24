@@ -25,7 +25,7 @@ impl ServiceWork{
   let edition = service.source_sha256.iter().map(|b| format!("{b:02x}")).collect::<String>();
   let expected = match edition.as_str() {
       sop_world::bus_service::SOURCE_SHA => 3102,
-      sop_world::bus_service::DEC19_SHA => 3127,
+      sop_world::bus_service::DEC19_SHA | sop_world::bus_service::DEC23_SHA => 3127,
       sop_world::bus_service::PID_SHA => 3099,
       _ => anyhow::bail!("unrecognized bus edition"),
   };

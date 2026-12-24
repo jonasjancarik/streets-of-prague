@@ -58,7 +58,7 @@ impl Plan {
         let pieces = geometry.pieces();
         let references = geometry.references();
         ensure!(
-            sources.len() <= 16384
+            sources.len() <= 24576
                 && pieces.len() <= 32768
                 && references.len() <= crate::projection_pages::MAX_VERTICES,
             "native tram input counts"

@@ -6,6 +6,8 @@ use serde_json::Value;
 use sop_core::taxi_mission::{MAX_PLACES, Place, Places};
 use std::sync::Arc;
 
+/// All tram lines together: 172,000 points with the surveyed curves of 23 December.
+const MAX_POINTS: usize = 524_288;
 const NAMED: [(&str, f64, f64); 10] = [
     ("Old Town Square", 14.4196, 50.0880),
     ("Wenceslas Square", 14.4282, 50.0802),
@@ -75,7 +77,7 @@ pub fn prepare(index: &MapIndex, document: &TramDocument) -> Result<Arc<Places>>
         let raw = line["pts"].as_array().context("mission line path")?;
         points = points.checked_add(raw.len()).context("mission path size")?;
         ensure!(
-            points <= 131_072 && raw.len() >= 2,
+            points <= MAX_POINTS && raw.len() >= 2,
             "mission path point budget"
         );
         let mut path = Vec::with_capacity(raw.len());

@@ -257,7 +257,7 @@ impl Bank {
             .context("actual traffic-sign source has no production art bank")?;
         let m = &self.data.maps[ordinal];
         ensure!(
-            (hash(&m.index)? == index || (source == survey::SURVEY && [super::BETA_INDEX,super::DEC19_INDEX].contains(&index)))
+            (hash(&m.index)? == index || (source == survey::SURVEY && [super::BETA_INDEX,super::DEC19_INDEX,super::DEC23_INDEX].contains(&index)))
                 && m.original_names == catalogue.names().len()
                 && m.names[..m.original_names] == *catalogue.names()
                 && m.cols == catalogue.cols(),

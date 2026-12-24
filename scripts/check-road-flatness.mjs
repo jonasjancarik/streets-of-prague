@@ -41,6 +41,7 @@ import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join, basename, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach, sampling } from '../src/terrain.ts';
 import { readRoadProfile, withRoadProfile } from '../src/roadProfiles.ts';
 import { readRoadSurfaces, withRoadSurfaces } from '../src/roadSurfaces.ts';
@@ -60,7 +61,7 @@ for (let i = 0; i < rest.length; i++) {
   else pos.push(rest[i]);
 }
 if (args.lines === 'off') sampling.lines = false; // the steps' lattice ramps, without the tile's step lines
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const area = pos[0] || 'praha', dir = join(args.data || join(root, 'public/data'), `${area}_now`);
 const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8'));
 // The two build passes are private to pipeline/road_grades.py.
