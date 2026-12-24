@@ -51,6 +51,19 @@ fn setts_bed(base:vec3<f32>,g:Laid,p:vec2<f32>,trodden:f32,foot:mat2x2<f32>)->Be
  let rough=mix(mix(.74,.5,trodden)+.2*shoulder+.12*far+(grain-.5)*.2*near,.97,joint);
  return Bed(c,slope*seen,mix(.82,rough,seen),joint*seen,mix(.5,mix(.55+.3*own.x-.3*shoulder,.05,joint),seen),1.-seen*level);
 }
+// How the courses read from above, where single stones no longer do: every batch of
+// stone has its tone and the arcs meet in darker lines. Fades by its own 1.4 metres.
+fn setts_far(q:vec2<f32>,lay:f32,pixel:f32)->f32{
+ let seen=smoothstep(.02,.07,pixel)*(1.-smoothstep(.3,.7,pixel));if(seen<=0.){return 1.;}
+ if(lay>3.141){
+  let strip=floor(q.x/1.4);let x=q.x-(strip+.5)*1.4;
+  let up=q.y-sqrt(max(SETT_ARC*SETT_ARC-x*x,0.));
+  let batch=road_noise(vec2(strip*7.3+.5,up/.62));
+  return 1.+((batch-.5)*.3+.03-.13*smoothstep(.45,.7,abs(x)))*seen;
+ }
+ let batch=road_noise(vec2(q.x*.3,q.y/.7))*.6+road_noise(vec2(q.x*.55+9.,q.y/.29))*.4;
+ return 1.+(batch-.5)*.42*seen;
+}
 fn setts_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  let p=vec2(input.world.x,-input.world.z);
  let axes=vec2(cos(input.lay),-sin(input.lay));let q=vec2(p.x*axes.x-p.y*axes.y,p.x*axes.y+p.y*axes.x);
@@ -60,7 +73,7 @@ fn setts_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  let foot=mat2x2<f32>(dpdx(p),dpdy(p));let one=length(foot[0]);let two=length(foot[1]);
  if(max(one,two)<.42&&min(one,two)<.085){bed=setts_bed(c,setts_laid(q,input.lay),p,trodden,foot);c=bed.colour;}else{c*=.76;}
  // Sun on the tops outshines the joints from afar; the paving keeps the tone it always had from above.
- c*=mix(1.,1.36,smoothstep(.012,.03,min(one,two)));
+ c*=mix(1.,1.36,smoothstep(.012,.03,min(one,two)))*setts_far(q,input.lay,max(one,two));
  return setts_lit(input,n0,dig,p,axes,c,bed,street,trodden);
 }
 // Dirt, weather and light on a bed of setts, wherever it lies.
@@ -70,7 +83,8 @@ fn setts_lit(input:Output,n0:vec3<f32>,dig:bool,p:vec2<f32>,axes:vec2<f32>,c0:ve
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(asphalt_frame.control.z>.5){c*=(1.-grit.x*.22)*(1.-grit.y*.12*dg);}
  let joint=bed.joint;let high=bed.high;
  let kerbside=1.-smoothstep(.1,.9,street.kerb);
- c=mix(c,c*vec3(.86,.85,.83),trodden*.6);
+ // Tyres polish the tops: darker close up among the stones, paler seen from above.
+ c=mix(c,c*mix(vec3(.86,.85,.83),vec3(1.14,1.13,1.12),smoothstep(.02,.07,pixel)),trodden*.6);
  // Soil fills the joints and greens where wheels do not reach it.
  c=mix(c,c*vec3(.55,.5,.42),joint*dr*(1.-trodden)*.6);
  grime_close=1.-smoothstep(.002,.007,pixel);c=grime_moss(c,joint*dr*(1.-trodden)*smoothstep(.5,.75,road_noise(p*.13+vec2(77.))*.75+road_noise(p*1.9)*.25+kerbside*.2)*.6,p);

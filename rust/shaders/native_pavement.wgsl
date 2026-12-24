@@ -54,7 +54,10 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
   let stone=dot(factor,vec3(.25,.55,.2));
   factor=vec3(.88+.27*(stone-.8))*mix(.69,1.-.56*band,dg);
  }
- var c=vec3(.64,.572,.465)*factor*(road_fbm(q*.25)*.1+.95);
+ // Pale marble, and blue-grey stones where the pattern is dark.
+ let dark=1.-smoothstep(.62,.9,dot(factor,vec3(.25,.55,.2)));
+ let stones=mix(vec3(.625,.58,.505)*factor,mix(vec3(.2,.21,.23),vec3(.625,.58,.505)*factor,.45),dark*(1.-step(.5,mend.x)));
+ var c=stones*(road_fbm(q*.25)*.1+.95);
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(asphalt_frame.control.z>.5){c*=(1.-grit.x*.22)*(1.-grit.y*.12*dg);}
  let street=street_at(p);
  // Every cube is cut from another piece of marble and set by hand.
