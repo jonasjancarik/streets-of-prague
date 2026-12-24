@@ -25,6 +25,7 @@ a.add_argument("--fov", type=float, default=45), a.add_argument("--street", acti
 a.add_argument("--species", type=int, default=-1), a.add_argument("--bare", type=float, default=0), a.add_argument("--turn", type=float, default=0)
 a.add_argument("--forest", action="store_true"), a.add_argument("--reach", action="store_true"), a.add_argument("--before"), a.add_argument("--time", action="store_true"), a.add_argument("--wood", type=float, default=1), a.add_argument("--size", default="1600x1000"), a.add_argument("--shade", action="store_true"), a.add_argument("--colours"), a.add_argument("--fresh", type=float, default=0)
 a.add_argument("--green", choices=["near", "far", "above"]), a.add_argument("--snow", type=float, default=0)
+a.add_argument("--slope", type=float, default=0, help="how much the ground rises a metre, away from the eye")
 o = a.parse_args()
 src = root / "rust/crates/sop-render/src"
 read = lambda p: Path(p).read_text(encoding="utf8").replace("\r\n", "\n")
@@ -57,13 +58,13 @@ fn source_apply_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}
 fn canvas(p:vec3<f32>)->vec3<f32>{return vec3(0.);}""", tree, alpha + "}", """
 struct G{@builtin(position) clip:vec4<f32>,@location(0) w:vec3<f32>,@location(1) n:vec3<f32>};
 @vertex fn vs_ground(@builtin(vertex_index) k:u32)->G{var q=array<vec2<f32>,6>(vec2(-1.,-1.),vec2(1.,-1.),vec2(1.,1.),vec2(-1.,-1.),vec2(1.,1.),vec2(-1.,1.));let c=q[k%6u];var w=vec3(c.x*200.,0.,c.y*200.);var n=vec3(0.,1.,0.);
- if(k>=6u){w=vec3(c.x*200.,c.y*9.+9.,-12.);n=vec3(0.,0.,1.);}w+=vec3(BASEX,0.,BASEZ);return G(camera.view_projection*vec4(w,1.),w,n);}
+ if(k>=6u){w=vec3(c.x*200.,c.y*9.+9.,-12.);n=vec3(0.,0.,1.);}w+=vec3(BASEX,0.,BASEZ);w.y+=SLOPE*(w.z-(BASEZ));return G(camera.view_projection*vec4(w,1.),w,n);}
 @fragment fn fs_ground(i:G)->@location(0) vec4<f32>{let p=i.w-vec3(BASEX,0.,BASEZ);var c=vec3(.085,.083,.085);let e=abs(p.z);
  if(e>4.2){let t=floor(p.xz*vec2(3.,3.));c=mix(vec3(.30,.27,.22),vec3(.38,.35,.30),hash12(t));let j=fract(p.xz*3.);if(min(j.x,j.y)<.06){c*=.7;}}
  if(i.n.z>.5){c=vec3(.52,.46,.34);let g=fract(p.xy*vec2(.33,.28));if(g.x>.33&&g.x<.67&&g.y>.25&&g.y<.8){c=vec3(.05,.06,.07);}}
  return vec4(source_lambert(c,i.n,i.w),1.);}"""])
 BASE = np.array([-4096., 0, -2504.])
-code = code.replace("BASEX", str(BASE[0])).replace("BASEZ", str(BASE[2]))
+code = code.replace("SLOPE", str(o.slope)).replace("BASEX", str(BASE[0])).replace("BASEZ", str(BASE[2]))
 if o.green: code = code.replace("if(i.n.z>.5){", "if(p.z>2.){c=mix(vec3(.045,.085,.018),vec3(.085,.13,.035),hash12(floor(p.xz*22.)));}if(i.n.z>.5){")
 device = wgpu.gpu.request_adapter_sync(power_preference="high-performance").request_device_sync()
 module = device.create_shader_module(code=code)
@@ -106,7 +107,7 @@ for side in (-1, 1):
             h = 3.1 * radius - .75 * deep * radius
         t = r.uniform(0, np.pi)
         sx, sy, sz = radius * r.uniform(.9, 1.1), radius * deep, radius * r.uniform(.9, 1.1)
-        m = [math.cos(t) * sx, 0, -math.sin(t) * sx, 0, 0, sy, 0, 0, math.sin(t) * sz, 0, math.cos(t) * sz, 0, *(BASE + [x, h, z]), 1]
+        m = [math.cos(t) * sx, 0, -math.sin(t) * sx, 0, 0, sy, 0, 0, math.sin(t) * sz, 0, math.cos(t) * sz, 0, *(BASE + [x, h + o.slope * z, z]), 1]
         colour = np.array(lin([0x6f9440, 0x7f9c45, 0x5f8638][r.integers(3)])) + r.uniform(-.02, .02)
         year = r.random() * .98 + 4 * round(h / (radius * deep) * 128)
         if o.colours: colour = np.load(o.colours)[len(rows) % len(np.load(o.colours))][:3]
@@ -139,9 +140,9 @@ if o.green:
         year = 1. if species in (7, 8, 10, 11) else 2. + r.random() * .98
         if not bush and not old: year += 4 * round(h / up * 128)
         kinds = {"near": [8] if old else [species + 3], "far": [8], "above": [2, 8]}[o.green] if bush else [3, 9] if old else [{7: (3, 9), 8: (11, 10)}[species][o.green == "near"]]
-        m = [math.cos(t) * wide, 0, -math.sin(t) * wide, 0, 0, up, 0, 0, math.sin(t) * wide, 0, math.cos(t) * wide, 0, *(BASE + [x, h, z]), 1]
+        m = [math.cos(t) * wide, 0, -math.sin(t) * wide, 0, 0, up, 0, 0, math.sin(t) * wide, 0, math.cos(t) * wide, 0, *(BASE + [x, h + o.slope * z, z]), 1]
         row = np.array([*m, *colour, year, *r.uniform(.9, 1.1, 8)], "<f4").tobytes()
-        for kind in kinds: todo.setdefault(kind, []).append(row + struct.pack("<4I", kind, species, 0, 0))
+        for kind in kinds: todo.setdefault(kind, []).append(row + struct.pack("<4I", kind, species, int(o.slope * 32767) << 16, 0))
     for kind, mine in sorted(todo.items()):
         p = parts[kind]
         draws.append((p["count"], len(mine), p["first"], len(packs)))
@@ -160,7 +161,7 @@ for kind in () if o.green else ((4, 5) if o.street and not o.far else (0, 1) if 
     sf, sc = shades.get(kind) or p.get("shadow") or (f, c)
     if len(shadows) < 2: shadows.append((sc, len(mine), sf, len(packs)))
     triangles += c // 3 * len(mine)
-    packs += [np.array(q[1], "<f4").tobytes() + struct.pack("<4I", kind, q[2], 0, 0) for q in mine]
+    packs += [np.array(q[1], "<f4").tobytes() + struct.pack("<4I", kind, q[2], int(o.slope * 32767) << 16, 0) for q in mine]
 
 W, H = (1600, 960) if o.reach else map(int, o.size.split("x"))
 vec = lambda s: np.array([float(k) for k in s.split(",")])
@@ -205,10 +206,10 @@ picture = lambda p: texture(np.asarray(Image.open(p).convert("RGBA"))[::-1])
 files = ("public/street-trees.webp", "public/bark.webp") if o.before else ("rust/assets/tree-leaves.webp", "rust/assets/tree-bark.webp")
 smooth = dict(mag_filter="linear", min_filter="linear", mipmap_filter="linear", max_anisotropy=4)
 sampler = device.create_sampler(**smooth)
-mirror = device.create_sampler(address_mode_u="mirror-repeat", address_mode_v="mirror-repeat", **smooth)
+around = device.create_sampler(address_mode_u="repeat", address_mode_v="repeat", **smooth)
 blank = texture(np.zeros((1, 1, 4), "u1"), False)
 sm = device.create_texture(size=(4096, 4096, 1), format="depth32float", usage="RENDER_ATTACHMENT|TEXTURE_BINDING")
-groups = {1: {0: {"buffer": buf(frame, "UNIFORM")}, 1: {"buffer": buf(b"".join(packs), "STORAGE")}, 2: picture(root / files[0]), 3: picture(root / files[1]), 4: sampler, 5: mirror},
+groups = {1: {0: {"buffer": buf(frame, "UNIFORM")}, 1: {"buffer": buf(b"".join(packs), "STORAGE")}, 2: picture(root / files[0]), 3: picture(root / files[1]), 4: sampler, 5: around},
           2: {0: {"buffer": buf(np.array(sunview.T.ravel(), "<f4"), "UNIFORM")}, 1: sm.create_view(), 2: device.create_sampler(compare="less", mag_filter="linear", min_filter="linear")},
           3: {0: {"buffer": buf(light, "UNIFORM")}, 1: blank, 2: sampler, 3: blank, 4: sampler}}
 B, F = wgpu.ShaderStage.VERTEX | wgpu.ShaderStage.FRAGMENT, {"sample_type": "float", "view_dimension": "2d"}

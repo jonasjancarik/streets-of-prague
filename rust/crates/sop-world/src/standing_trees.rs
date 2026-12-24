@@ -129,12 +129,22 @@ fn contact_cell(m: &[f32; 16], outline: Option<&[f32; 8]>) -> Option<u16> {
     Some(((band * 128 + (z as u16 & 127)) << 6) | (x as u16 & 63))
 }
 
+fn slope(world: &World, x: f64, y: f64) -> u32 {
+    let rise = |a: [f64; 2], b: [f64; 2]| {
+        let d = world.ground(a[0], a[1]) - world.ground(b[0], b[1]);
+        // More than that is a wall or a step beside the tree.
+        if d.is_finite() && d.abs() < 1. { (d * 32767.) as i16 } else { 0 }
+    };
+    let [along, across] = [rise([x + 0.5, y], [x - 0.5, y]), rise([x, y - 0.5], [x, y + 0.5])];
+    u32::from(along as u16) | u32::from(across as u16) << 16
+}
 struct Fall {
     next_contact: u16,
     direction: AtomicU64,
     angle: AtomicU64,
     ground: AtomicU64,
     base_height: AtomicU32,
+    slope: u32,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Breakable {
@@ -260,6 +270,11 @@ impl Prepared {
         self.falls
             .get(i)
             .is_some_and(|f| f64::from_bits(f.direction.load(Ordering::Acquire)).is_finite())
+    }
+    /// How the ground lies at the foot, for `unpack2x16snorm`: its rise a metre along the
+    /// drawn x and z, 0 for a felled tree.
+    pub fn slope(&self, i: usize) -> u32 {
+        if self.down(i) { 0 } else { self.falls.get(i).map_or(0, |f| f.slope) }
     }
     pub fn ground(&self, i: usize) -> Option<f64> {
         self.falls
@@ -728,6 +743,7 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
             angle: AtomicU64::new(0f64.to_bits()),
             ground: AtomicU64::new(ground.to_bits()),
             base_height: AtomicU32::new(m[13].to_bits()),
+            slope: slope(world, f64::from(m[12]), -f64::from(m[14])),
         });
     }
     let mut contact_rows = Vec::new();

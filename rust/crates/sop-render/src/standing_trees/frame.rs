@@ -441,7 +441,7 @@ impl Frame {
                             s.outlines[i][..4].try_into().unwrap(),
                             s.outlines[i][4..].try_into().unwrap(),
                         ],
-                        kind: [part as u32, species, 0, 0],
+                        kind: [part as u32, species, data.slope(i), 0],
                     });
                     if matches!(part, 0..=3 | 8 | 11) {
                         status.far += 1;

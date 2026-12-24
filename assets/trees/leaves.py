@@ -16,7 +16,7 @@ stored so that sRGB sampling gives them back linear; alpha is the leaf. Red unde
 twig, which the shader paints brown. The game gives the colour. Nothing here is a photograph:
 every leaf is drawn from its outline and veins. Bare twigs reuse twig.webp.
 
-rust/assets/tree-bark.webp, 512 × 512: furrowed bark in the same packing, and a plane tree's
+assets/trees/bark-scan.webp, 512 × 512, which bark.py makes the game's sheet from: furrowed bark in the same packing, and a plane tree's
 smooth flaking bark (light only) in alpha. Written if a folder with the two CC0 scans named
 in assets/SOURCES.md (tree_bark_03 and bark_platanus, 1k diff and nor_gl) is passed.
 """
@@ -440,13 +440,13 @@ def main():
             broad = ndimage.gaussian_filter(light, 60, mode="reflect")
             return np.clip(light / broad * .42, 0, 1)
 
-        clean = (.27, .0, .92, .65)  # the furrowed part, clear of moss (the game mirrors it)
+        clean = (.27, .0, .92, .65)  # the furrowed part, clear of moss 
         furrow, plane = even(load("tree_bark_03", "diff", clean)), even(load("bark_platanus", "diff", (.0, .0, .7, .7)))
         normal = load("tree_bark_03", "nor_gl", clean)
         rgb = np.dstack([furrow, normal[..., 0], normal[..., 1]])
         rgb = np.where(rgb <= .0031308, rgb * 12.92, 1.055 * rgb ** (1 / 2.4) - .055)
-        Image.fromarray((np.dstack([rgb, plane]) * 255 + .5).astype("u1"), "RGBA").save(OUT / "tree-bark.webp", lossless=True, quality=100, method=6, exact=True)
-        print("bark", (OUT / "tree-bark.webp").stat().st_size, "bytes")
+        Image.fromarray((np.dstack([rgb, plane]) * 255 + .5).astype("u1"), "RGBA").save(HERE / "bark-scan.webp", lossless=True, quality=100, method=6, exact=True)
+        print("bark", (HERE / "bark-scan.webp").stat().st_size, "bytes")
 
 
 if __name__ == "__main__":

@@ -35,6 +35,14 @@ the surveyed radius; `preview.py --reach` measures it. Shadows use fewer leaves:
 part of a distant crown, and the coarsest wood bank for a near tree.
 
 - `assets/trees/leaves.py` draws the leaf atlas and packs the bark scans.
+- `assets/trees/bark.py` makes the bark sheet from the packed scans. It tiles, so a trunk has
+  no mirror line and no seam, and its furrows are dark, so the relief also reads in the shade.
+  The sheet goes round a trunk a whole number of times and stays about 60 cm wide
+  (`bark_place`); two places of it take turns up the trunk (`bark_seen`). `bark_colour` holds
+  what the species differ in, the algae on the north side of the foot and the earth on it.
+- On a slope the foot of a broadleaf trunk follows the ground, so it neither hangs over the
+  lower side nor sinks into the upper one. `Prepared::slope` measures the ground half a metre
+  either way once, when the tile is prepared; a drop of over a metre counts as a wall.
 - `assets/trees/crowns.py` builds `rust/assets/standing-trees-v3` and
   `standing-tree-wood-v3`. Trunks, branches and the far shrubs are copied from v2, because
   cars hit the wood; a test compares it. New sizes and hashes go into
