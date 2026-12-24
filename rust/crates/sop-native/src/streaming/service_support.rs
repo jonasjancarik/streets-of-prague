@@ -1,6 +1,5 @@
-//! A held service tick can try several dispatch sites before it commits.
-//! The navigation union belongs to the tick. Its first missing playable tile
-//! belongs only to the current wait and can change within the same tick.
+//! Fire and ambulance dispatch need ground, including the first missing
+//! tile on a retry. Interactions that require a picture wait separately.
 use super::Streaming;
 use sop_world::streaming::TileId;
 
@@ -16,41 +15,65 @@ fn choose(
     (needed.is_none(), pending.or(needed))
 }
 
-// An active response can keep using streets after the camera leaves
-// the patient. Preserve existing CPU footprints inside the 300 m dispatch
-// radius. This never requests a missing world or a render page.
-pub(super) fn near_patient(bounds: [f64;4], rigs: &[crate::native_medical::Rig]) -> bool {
-    let [x0, y0, x1, y1] = bounds;
-    rigs.iter().any(|r| {
-        let [x, y] = r.patient.point;
-        r.patient.hurt && !r.policy.wrecked &&
-            (x0 - x).max(x - x1).max(0.).hypot((y0 - y).max(y - y1).max(0.)) <= 300.
-    })
+pub(crate) struct ServiceWaits {
+    nearby: sop_world::streaming::NearbyTiles,
+    pub target: Option<[f64; 2]>,
+    pub nav: Vec<TileId>,
+}
+impl Default for ServiceWaits {
+    fn default() -> Self {
+        Self {
+            nearby: sop_world::streaming::NearbyTiles::new(128).expect("bounded service region"),
+            target: None,
+            nav: Vec::with_capacity(128),
+        }
+    }
+}
+impl ServiceWaits {
+    pub fn reset(&mut self) {
+        self.target = None;
+        self.nav.clear();
+    }
+    pub fn navigation_scope(&mut self, stream: &Streaming, at: [f64; 2], radius: f64)
+        -> Result<bool, NetworkError>
+    {
+        stream.coverage.around(at, radius, &mut self.nearby)
+            .map_err(|_| NetworkError::Limit("service navigation coverage"))?;
+        for &(_, tile) in self.nearby.entries() {
+            if !self.nav.contains(&tile) {
+                if self.nav.len() == self.nav.capacity() {
+                    return Err(NetworkError::Limit("service navigation tile union"));
+                }
+                self.nav.push(tile);
+            }
+        }
+        Ok(stream.navigation.near(&self.nearby).is_ok())
+    }
 }
 
-/// Tiles that have already passed the service's check in this pass.
-/// Rebuilt from live rig and crew scopes, never from their navigation radius.
+/// Each service records the footprint it actually read, including the first
+/// missing tile. A different service cannot erase a retained request. No
+/// service needs to know the cache's GPU budget or render eviction policy.
 #[derive(Default)]
-pub(crate) struct ServicePages(super::required_gpu::Tiles, bool);
+pub(crate) struct ServiceGround {
+    pub brigade: std::cell::RefCell<ServicePages>,
+    pub medical: std::cell::RefCell<ServicePages>,
+    pub refuse: std::cell::RefCell<ServicePages>,
+}
+
+#[derive(Default)]
+pub(crate) struct ServicePages(super::required_gpu::Tiles);
 
 impl ServicePages {
-    pub(crate) fn slice(&self) -> &[TileId] { self.0.slice() }
-
-    // After precredit, keep only images that still exist. They may yield to
-    // real demand and cannot trigger a new load or claim a protected slot.
-    pub(crate) fn release_claim(&mut self) { self.1 = true; }
-    pub(crate) fn held(&self) -> &[TileId] { if self.1 { &[] } else { self.slice() } }
-    pub(crate) fn warm(&self) -> &[TileId] { if self.1 { self.slice() } else { &[] } }
-
+    pub(super) fn held(&self) -> &[TileId] { self.0.slice() }
     // The dispatch candidate is offscreen. The engine needs real CPU
     // terrain and landmark overlays, even where no image has been drawn.
-    pub(crate) fn brigade_scope(&mut self, stream: &Streaming, bounds: [[f64;2];2])
+    pub(crate) fn ground_scope(&mut self, stream: &Streaming, bounds: [[f64;2];2])
         -> Result<bool, NetworkError> {
         let tiles = stream.coverage.indexed_support(bounds, 128)
-            .map_err(|_| NetworkError::Limit("fire source envelope"))?;
+            .map_err(|_| NetworkError::Limit("service ground envelope"))?;
         self.ground_tiles(tiles, |tile| {
-            stream.cache.resident(tile).is_some_and(|r| r.payload.is_some())
-                && stream.landmark_tile_ready(tile)
+            ground_ready(&stream.cache, tile, |id| stream.landmark_tile_ready(id))
         })
     }
 
@@ -65,54 +88,22 @@ impl ServicePages {
         Ok(true)
     }
 
-    pub(super) fn retain_paid(
-        &self, demand: &mut Vec<sop_world::streaming::Demand>, playable: impl Fn(TileId) -> bool,
-    ) {
-        use sop_world::streaming::Demand;
-        for &tile in self.warm() {
-            if !playable(tile) { continue; }
-            if let Some(i) = demand.iter().position(|r| r.tile == tile) {
-                if demand[i].cpu_required && !demand[i].gpu_requested && !demand[i].required
-                    && demand.iter().filter(|d| d.required || d.gpu_requested || !d.cpu_required).count() >= 49
-                { continue; }
-                demand[i].gpu_requested = true;
-            } else if demand.len() < demand.capacity() && Demand::donor_fits(demand, 49, true) {
-                demand.push(Demand {
-                    tile, required: false, cpu_required: false, gpu_requested: true, priority: 1750,
-                });
-            }
-        }
-    }
+}
 
-    fn check(
-        &mut self,
-        prior: Option<TileId>,
-        tiles: impl Iterator<Item = TileId>,
-        playable: impl Fn(TileId) -> bool,
-    ) -> Result<(bool, Option<TileId>), NetworkError> {
-        let mut missing = None;
-        for tile in tiles {
-            if !playable(tile) {
-                missing = Some(tile);
-                break;
-            }
-            self.0.add(tile).map_err(|_| NetworkError::Limit("service precredit render union"))?;
-        }
-        Ok((missing.is_none(), prior.filter(|&tile| !playable(tile)).or(missing)))
+pub(super) fn request_ground(demand: &mut Vec<sop_world::streaming::Demand>, pages: &[TileId]) {
+    for &tile in pages {
+        super::ground_interest(demand, tile, 0, true);
     }
 }
 
-pub(super) fn request_pages(demand: &mut Vec<sop_world::streaming::Demand>, pages: &[TileId]) {
-    for &tile in pages {
-        let request = sop_world::streaming::Demand {
-            tile, required: true, cpu_required: false, gpu_requested: true, priority: 0,
-        };
-        if let Some(old) = demand.iter_mut().find(|r| r.tile == tile) {
-            super::merge_demand_role(old, request);
-        } else {
-            demand.push(request);
-        }
-    }
+// Physical support and authored neighbour patches are queried on the CPU.
+// The camera, vehicle Scene and visible service models have their own gates.
+fn ground_ready<T>(
+    cache: &sop_world::streaming::Cache<T>,
+    tile: TileId,
+    landmarks_ready: impl FnOnce(TileId) -> bool,
+) -> bool {
+    cache.resident(tile).is_some_and(|r| r.payload.is_some()) && landmarks_ready(tile)
 }
 
 impl Streaming {
@@ -122,24 +113,10 @@ impl Streaming {
         limit: i64,
         target: &mut Option<[f64; 2]>,
     ) -> Result<bool, NetworkError> {
-        self.service_scope_with_pages(bounds, limit, target, None)
-    }
-
-    pub(crate) fn service_scope_with_pages(
-        &self,
-        bounds: [[f64; 2]; 2],
-        limit: i64,
-        target: &mut Option<[f64; 2]>,
-        pages: Option<&mut ServicePages>,
-    ) -> Result<bool, NetworkError> {
         let tiles = self.coverage.indexed_support(bounds, limit)
             .map_err(|_| NetworkError::Limit("service source envelope"))?;
         let prior = target.and_then(|p| self.coverage.at(p));
-        let playable = |tile| self.cache.playable(tile);
-        let (ready, pending) = match pages {
-            Some(pages) => pages.check(prior, tiles, playable)?,
-            None => choose(prior, tiles, playable),
-        };
+        let (ready, pending) = choose(prior, tiles, |tile| self.cache.playable(tile));
         if prior != pending {
             *target = pending.map(|tile| {
                 self.index().tile_interior(tile)
@@ -149,10 +126,26 @@ impl Streaming {
         }
         Ok(ready)
     }
+
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use sop_world::streaming::Demand;
+
+    // Independent camera or interaction demand, separate from dispatch.
+    fn request_pages(demand: &mut Vec<Demand>, pages: &[TileId]) {
+        for &tile in pages {
+            let image = Demand { tile, required: true, cpu_required: false, gpu_requested: true, priority: 0 };
+            if let Some(row) = demand.iter_mut().find(|r| r.tile == tile) {
+                super::super::merge_demand_role(row, image);
+            } else {
+                demand.push(image);
+            }
+        }
+    }
+
     #[test]
     fn brigade_retries_the_missing_ground_without_requesting_an_image() {
         let [rig, missing, next] = [TileId(61, 64), TileId(61, 63), TileId(61, 62)];
@@ -161,22 +154,79 @@ mod tests {
         assert_eq!(pages.held(), &[rig, missing]);
         let mut demand = Vec::new();
         request_pages(&mut demand, &[rig]);
-        for &tile in pages.held() {
-            super::super::ground_interest(&mut demand, tile, 0, true);
-        }
+        request_ground(&mut demand, pages.held());
         assert_eq!(demand.len(), 2);
         assert!(demand[0].required && demand[0].cpu_required && demand[0].gpu_requested);
         assert!(demand[1].cpu_required && !demand[1].gpu_requested && !demand[1].required);
         assert!(pages.ground_tiles([rig, missing, next].into_iter(), |_| true).unwrap());
         assert_eq!(pages.held(), &[rig, missing, next]);
-        pages.release_claim();
+        pages = ServicePages::default();
         assert!(pages.held().is_empty());
     }
 
-    use super::*;
     #[test]
-    fn paid_sites_after_precredit_are_optional_and_never_resurrected() {
-        use sop_world::streaming::{Budget, Cache, Demand};
+    fn wilsonova_medical_precredit_survives_render_retirement_with_real_ground() {
+        use sop_world::streaming::{Budget, Cache};
+        // Ambulance and patient on opposite sides of the 60_61 / 60_62 seam.
+        let [rig, patient] = [TileId(60, 61), TileId(60, 62)];
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 2, jobs: 2, cpu_bytes: 256, gpu_bytes: 32,
+        }).unwrap();
+        let mut demand = Vec::new();
+        request_pages(&mut demand, &[rig]);
+        request_ground(&mut demand, &[rig, patient]);
+        assert!(demand[0].required && demand[0].gpu_requested && demand[0].cpu_required);
+        assert!(!demand[1].required && !demand[1].gpu_requested && demand[1].cpu_required);
+        cache.reconcile(demand).unwrap();
+        let tickets = cache.requests();
+        let car = *tickets.iter().find(|t| t.tile == rig).unwrap();
+        let person = *tickets.iter().find(|t| t.tile == patient).unwrap();
+        assert!(cache.finish(car, Ok(((), 1))));
+        assert!(cache.reserve_upload(car, 4));
+        assert!(cache.coarse_ready(car, 4));
+        let mut pages = ServicePages::default();
+        assert!(!pages.ground_tiles([rig, patient].into_iter(),
+            |t| ground_ready(&cache, t, |_| true)).unwrap());
+        assert_eq!(pages.held(), &[rig, patient]);
+        assert!(cache.finish(person, Ok(((), 1))));
+        let mut next = Vec::new();
+        request_ground(&mut next, pages.held());
+        let retired = cache.reconcile_fenced(next, &[], 8).unwrap();
+        // Both CPU generations remain live. The host retires just the image
+        // after reconciliation and keeps the queued bytes fenced.
+        assert!(retired.tickets.is_empty() && retired.fence.is_none());
+        assert_eq!(cache.resident(rig).unwrap().ticket, car);
+        assert_eq!(cache.resident(patient).unwrap().ticket, person);
+        assert!(cache.playable(rig));
+        let fence = cache.retire_render(car).unwrap();
+        assert_eq!(fence.bytes(), 4);
+        assert_eq!(cache.counts().external_gpu_bytes, 4);
+        assert!(!cache.playable(rig) && !cache.playable(patient));
+        assert!(!ground_ready(&cache, rig, |_| false), "unresolved landmark grid");
+        let mut retry = ServicePages::default();
+        assert!(retry.ground_tiles([rig, patient].into_iter(),
+            |t| ground_ready(&cache, t, |_| true)).unwrap());
+        assert_eq!(retry.held(), &[rig, patient]);
+
+        // Successful admission must keep the wider rig/patient footprint on
+        // subsequent camera reconciliations, even when only the rig is near.
+        let live = Some(retry);
+        for _ in 0..3 {
+            let mut demand = Vec::new();
+            request_ground(&mut demand, &[rig]);
+            request_ground(&mut demand, live.as_ref().unwrap().held());
+            cache.reconcile(demand).unwrap();
+            assert_eq!(cache.resident(patient).unwrap().ticket, person);
+            assert!(!cache.playable(patient) && cache.requests().is_empty());
+        }
+        let mut demand = Vec::new();
+        request_ground(&mut demand, &[rig]);
+        cache.reconcile(demand).unwrap();
+        assert!(cache.resident(patient).is_none());
+    }
+    #[test]
+    fn service_ground_never_reactivates_render_pages_or_other_services() {
+        use sop_world::streaming::{Budget, Cache};
         let sites = [TileId(51,63), TileId(52,63)];
         let mut cache = Cache::<()>::new(Budget {
             tiles: 2, jobs: 2, cpu_bytes: 256, gpu_bytes: 32,
@@ -189,29 +239,21 @@ mod tests {
             assert!(cache.finish(ticket, Ok(((), 1))));
             assert!(cache.coarse_ready(ticket, 4));
         }
-        let mut pages = ServicePages::default();
-        assert!(pages.check(None, sites.into_iter(), |id| cache.playable(id)).unwrap().0);
-        pages.release_claim();
-        assert!(pages.held().is_empty());
-        let cpu = Demand { tile: sites[0], required: false, cpu_required: true,
-            gpu_requested: false, priority: 0 };
-        let mut next = Vec::with_capacity(2);
-        next.push(cpu);
-        pages.retain_paid(&mut next, |id| cache.playable(id));
-        assert_eq!(next.len(), 2);
-        assert!(next.iter().all(|d| !d.required && d.gpu_requested));
-        assert!(next[0].cpu_required);
-        assert!(cache.reconcile_fenced(next, &[], 8).unwrap().tickets.is_empty());
-        for &ticket in &tickets {
-            let r = cache.resident(ticket.tile).unwrap();
-            assert!(r.gpu_requested() && r.ticket == ticket);
+        let mut services = ServiceGround::default();
+        for (page, id) in [services.brigade.get_mut(), services.medical.get_mut()].into_iter().zip(sites) {
+            assert!(page.ground_tiles([id].into_iter(), |id| ground_ready(&cache, id, |_| true)).unwrap());
         }
-        let retired = cache.reconcile_fenced(vec![cpu], &[], 8).unwrap();
+        services.brigade.take();
+        let mut next = Vec::with_capacity(2);
+        request_ground(&mut next, services.brigade.get_mut().held());
+        request_ground(&mut next, services.medical.get_mut().held());
+        assert_eq!(next.len(), 1);
+        assert!(next[0].cpu_required && !next[0].gpu_requested && next[0].tile == sites[1]);
+        let retired = cache.reconcile_fenced(next, &[], 8).unwrap();
         assert_eq!(retired.tickets.len(), 1);
-        let fence = cache.retire_render(cache.resident(sites[0]).unwrap().ticket).unwrap();
-        let mut next = vec![cpu];
-        pages.retain_paid(&mut next, |id| cache.playable(id));
-        assert!(!next[0].gpu_requested);
+        let fence = cache.retire_render(cache.resident(sites[1]).unwrap().ticket).unwrap();
+        assert!(ground_ready(&cache, sites[1], |_| true));
+        assert!(!cache.playable(sites[1]));
         drop(fence);
     }
 
@@ -237,8 +279,10 @@ mod tests {
                 let mut missing = None;
                 for bounds in scopes {
                     let tiles = coverage.indexed_support(bounds, 128).unwrap();
-                    let (_, wait) = pins.check(None, tiles, |tile| active.contains(&tile)).unwrap();
-                    if wait.is_some() { missing = wait; break; }
+                    if !pins.ground_tiles(tiles, |tile| active.contains(&tile)).unwrap() {
+                        missing = pins.held().last().copied();
+                        break;
+                    }
                 }
                 let Some(next) = missing else {
                     assert!(pins.held().contains(&patient));
@@ -246,9 +290,9 @@ mod tests {
                     break;
                 };
                 let mut demand = Vec::with_capacity(49);
-                if retain { request_pages(&mut demand, pins.held()); }
-                request_pages(&mut demand, &[next]);
-                active = demand.iter().filter(|d| d.required).map(|d| d.tile).collect();
+                request_ground(&mut demand, if retain { pins.held() } else { std::slice::from_ref(&next) });
+                assert!(demand.iter().all(|d| d.cpu_required && !d.gpu_requested && !d.required));
+                active = demand.iter().map(|d| d.tile).collect();
             }
             assert_eq!(reached, retain);
         }
@@ -271,10 +315,12 @@ mod tests {
             for &ticket in &tickets { assert!(cache.finish(ticket, Ok(((), 1)))); }
             for pass in 0..3 {
                 let mut demand = cpu();
-                let mut pins = ServicePages::default();
-                let (ready, missing) = pins.check(None, sites.into_iter(), |tile| cache.playable(tile)).unwrap();
+                let (ready, missing) = choose(None, sites.into_iter(), |tile| cache.playable(tile));
                 assert_eq!(ready, keep && pass == 2);
-                if keep { request_pages(&mut demand, pins.slice()); }
+                if keep {
+                    let checked = sites.iter().take_while(|&&id| cache.playable(id)).count();
+                    request_pages(&mut demand, &sites[..checked]);
+                }
                 if let Some(tile) = missing {
                     assert_eq!(tile, sites[pass % 2]);
                     request_pages(&mut demand, &[tile]);

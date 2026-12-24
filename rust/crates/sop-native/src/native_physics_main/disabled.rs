@@ -29,7 +29,6 @@ impl State {
     pub fn sealed_placement_stamp(&self,_epoch:u64)->Result<(u64,u64)>{anyhow::bail!("sealed placement requires compiled Rapier R2")}
     pub fn sealed_car_placement_region_ready(&self,_stamp:(u64,u64),_bounds:[[f64;2];2])->Result<bool>{anyhow::bail!("sealed placement requires compiled Rapier R2")}
     pub fn sealed_car_placement_clear(&self,_stamp:(u64,u64),_car:&Car,_matrix:[[f64;4];4])->Result<bool>{anyhow::bail!("sealed placement requires compiled Rapier R2")}
-    pub fn prepare_sealed_car_placement(&mut self,_stamp:(u64,u64),_bounds:[[f64;2];2])->Result<bool>{anyhow::bail!("sealed placement requires compiled Rapier R2")}
 
     pub fn retire_player_air(&mut self,_key:sop_core::helicopter::Key)->Result<bool>{Ok(true)}
     pub fn prepare_player_air_body(&mut self,_cache:&Cache<PreparedTile>,_source:&sop_world::models::police_air::PreparedPoliceAir,_body:&sop_world::models::police_air::BodySource)->Result<bool>{Ok(false)}
@@ -104,7 +103,8 @@ impl State {
     pub fn demands(&self) -> &[Demand] {
         &[]
     }
-    pub fn cooking_ahead(&self) -> bool { false }
+    pub(crate) fn eviction_distance(&self, _: [f64; 2], _: [f64; 4]) -> f64 { 0. }
+    pub fn cooking_ahead(&self) -> Option<Ticket> { None }
     pub fn pending_jobs(&self) -> usize {
         0
     }
@@ -169,6 +169,7 @@ impl State {
     }
     pub fn discard_wall_debt(&mut self) {}
     pub fn hold_support(&mut self) {}
+    pub fn wait_for_data(&mut self, _elapsed: f64) -> Result<()> { Ok(()) }
     pub fn discard_planned(&mut self, _n: usize) {}
     pub fn ready(&self) -> bool {
         !self.requested

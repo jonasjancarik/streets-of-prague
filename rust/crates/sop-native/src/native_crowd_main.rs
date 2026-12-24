@@ -381,11 +381,11 @@ fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::N
         return Ok(false);
     }
     let mut support_error=None;
-    let done=street_cycles::advance(crowd,traffic,motion,stream,&world,
-        [(!game.driving).then_some(&game.car),None],parking,None,at,centre,radius,cycle_ready,
-        &mut||random.draw(),&mut|bounds| accepted_region(stream,&world,&mut pins,&mut support_error,bounds))?;
+    street_cycles::advance(crowd,traffic,motion,stream,&world,
+        [(!game.driving).then_some(&game.car),None],parking,at,centre,radius,cycle_ready,
+        &mut||random.draw(),Some(&mut|bounds| accepted_region(stream,&world,&mut pins,&mut support_error,bounds)))?;
     if let Some(error)=support_error{return Err(error);}
-    Ok(done)
+    Ok(crowd.street_cycles.initial_done)
 }
 
 struct Fresh {

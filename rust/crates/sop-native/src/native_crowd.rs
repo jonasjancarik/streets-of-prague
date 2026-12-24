@@ -1510,13 +1510,10 @@ pub(crate) use bus_driver::{Driver,DriverExit,DriverPlacement};
 #[derive(Default)]
 pub(crate) struct StreetCycles {
     pub initial_done: bool,
-    pub pass: Option<StreetPass>,
+    pub initial: Option<StreetPass>,
 }
 pub(crate) struct StreetPass {
-    pub life: Option<u64>,
     pub at: [f64;2],
-    pub centre: [f64;2],
-    pub radius: f64,
     pub count: usize,
     pub attempts: usize,
     pub pending: Option<sop_core::traffic::street_cycles::Choice>,

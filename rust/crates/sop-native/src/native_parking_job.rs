@@ -917,7 +917,25 @@ mod worker_invoice_tests{
                 .collect::<Vec<_>>();
             let before = positions(&cohort);
             let car = *before.first().expect("real generated parking space");
+            // Withhold only the far corner of this actual car's support.
+            // No contact, or a now-loaded floor, must clear the request.
+            struct Street(Option<[f64; 2]>);
+            impl sop_core::play::Ground for Street {
+                fn ready(&self, x: f64, y: f64) -> bool { self.0 != Some([x, y]) }
+                fn height(&self, _: f64, _: f64) -> f64 { 0. }
+                fn solid(&self, _: f64, _: f64) -> bool { false }
+            }
+            let p = cohort.recipes().flat_map(|r| &r.output.cars.cars).next().unwrap();
+            let bounds = sop_core::play::native_car::readiness_region(&p.car, 0.05).unwrap();
+            let gap = Street(Some(bounds[1]));
+            let h = p.ground;
+            let prop = |c: &sop_core::driving::Car, z| Ok([c.x, c.y] == car && z == h);
+            assert_eq!(cohort.contact_ground(&gap, |_, _| Ok(false)).unwrap(), None);
+            assert_eq!(cohort.contact_ground(&gap, prop).unwrap(), Some(bounds));
+            assert_eq!(cohort.contact_ground(&Street(None), prop).unwrap(), None);
+            assert_eq!(before, positions(&cohort));
             cohort.skip_occupied(|near| near(car));
+            assert_eq!(cohort.contact_ground(&gap, prop).unwrap(), None);
             let after = positions(&cohort);
             assert!(!after.contains(&car));
             assert!(!after.is_empty() && after.len() < before.len());

@@ -21,32 +21,10 @@ pub(crate) fn start_catalogue<T>(
     })
 }
 
-/// Compare only eligible replacements within a single scheduling phase.
-/// A missing Scene collision input blocks the next step. A nearer refresh
-/// can already have a valid installed collider. Preserve the passage and
-/// distance tie breaks, including resident order at equal distances.
-pub(crate) fn prefer_upgrade(candidate: (bool, bool, f64), current: (bool, bool, f64)) -> bool {
-    let (missing, passage, distance) = candidate;
-    let (old_missing, old_passage, old_distance) = current;
-    if missing != old_missing { return missing; }
+/// Preserve passage priority and keep resident order at equal distances.
+pub(crate) fn prefer_upgrade((passage, distance): (bool, f64), (old_passage, old_distance): (bool, f64)) -> bool {
     if passage != old_passage { return passage; }
     distance < old_distance
-}
-
-pub(crate) fn parking_retry_current(
-    retry: &mut Option<sop_world::streaming::Ticket>,
-    home: Option<sop_world::streaming::Ticket>,
-) -> bool {
-    if *retry != home { *retry = None; }
-    retry.is_some()
-}
-
-/// Leave the lane to actual scene or parking demand while a visual-only replacement
-/// would rebuild a collider already owned by the current Rapier scene.
-pub(crate) fn defer_installed_quality(
-    gap: bool, quality: bool, prerequisite: bool, current: impl FnOnce() -> bool,
-) -> bool {
-    gap && quality && !prerequisite && current()
 }
 
 pub(crate) fn prepare_source(cpu_needed: bool, scene: bool, capture: bool) -> bool {
@@ -146,45 +124,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parking_retry_spans_planning_passes_and_is_generation_bound() {
-        use sop_world::streaming::{Ticket, TileId};
-        let ticket = Ticket { tile: TileId(60, 63), generation: 285 };
-        let mut retry = Some(ticket);
-        assert!(parking_retry_current(&mut retry, Some(ticket)));
-        // A second planning pass can precede the next parking poll.
-        assert!(parking_retry_current(&mut retry, Some(ticket)));
-        retry = None; // Grant or any refusal other than a busy lane.
-        assert!(!parking_retry_current(&mut retry, Some(ticket)));
-        for stale in [None, Some(Ticket { generation: 306, ..ticket })] {
-            retry = Some(ticket);
-            assert!(!parking_retry_current(&mut retry, stale));
-            assert!(retry.is_none());
-        }
-    }
-
-    #[test]
-    fn installed_quality_yields_only_during_a_real_gap() {
-        assert!(defer_installed_quality(true, true, false, || true));
-        // Missing or stale ticket, including cached IR awaiting installation.
-        assert!(!defer_installed_quality(true, true, false, || false));
-        // The same installed page is eligible again as soon as the gap closes.
-        assert!(!defer_installed_quality(false, true, false, || panic!()));
-        assert!(!defer_installed_quality(true, false, false, || panic!()));
-        assert!(!defer_installed_quality(true, true, true, || panic!()));
-    }
-
-    #[test]
-    fn missing_scene_input_precedes_nearby_refresh_in_both_orders() {
-        let missing = (true, false, 120_000.);
-        let refresh = (false, false, 800.);
-        let passage = (false, true, 250_000.);
-        assert!(prefer_upgrade(missing, refresh));
-        assert!(!prefer_upgrade(refresh, missing));
+    fn passage_then_distance_with_stable_ties() {
+        let refresh = (false, 800.);
+        let passage = (true, 250_000.);
         assert!(prefer_upgrade(passage, refresh));
         assert!(!prefer_upgrade(refresh, passage));
-        assert!(prefer_upgrade((true, false, 90_000.), missing));
-        assert!(!prefer_upgrade(missing, missing));
-        assert!(!prefer_upgrade((false, true, 300_000.), passage));
+        assert!(prefer_upgrade((false, 500.), refresh));
+        assert!(!prefer_upgrade(refresh, refresh));
+        assert!(!prefer_upgrade((true, 300_000.), passage));
     }
 
     #[test]

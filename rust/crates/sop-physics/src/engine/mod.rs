@@ -62,10 +62,6 @@ pub const OWNER_RECORD_BYTES:usize=2*1024*1024;
 pub const R2_OWNER_RECORD_BYTES:usize=21*1024*1024;
 pub const R2_SHAPE_BYTES:usize=125*1024*1024;
 pub const NATIVE_R2_SHAPE_BYTES:usize=192*1024*1024;
-/// Exact supplementary Native ownership may repartition the existing single
-/// Generated worker phase envelope; the host must still debit the same2GiB
-/// Cache before admission. This is not startup capacity or Shared credit.
-pub const NATIVE_R2_FUNDED_SHAPE_BYTES:usize=NATIVE_R2_SHAPE_BYTES+sop_world::tile_job::physics_budget::WorkerBudget::Generated.bytes();
 /// Same finite Native page-owner ceiling; item room does not grant shape bytes.
 pub const NATIVE_R2_SOURCE_CHUNKS:usize=49;
 /// Original bin/board/bench bank and the three already admitted32-post families.
@@ -155,6 +151,15 @@ pub struct CachedCook {
     shape_bytes: usize,
     stats: CookStats,
 }
+/// Detached copies own their full mesh invoice. The private copy in a
+/// live Chunk shares only its immutable meshes, and cannot escape until
+/// the same ledger takes over all of that storage.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct CookRecipe {
+    pub ticket: Ticket,
+    pub cooked: CachedCook,
+    pub loan: sop_world::streaming::TemporaryCpu,
+}
 /// Exclusive checked publication. No simulation or other Scene mutation can
 /// invalidate map/ticket/shape preflight before this token is published.
 pub struct PreparedInstall<'a> {
@@ -166,15 +171,20 @@ pub struct PreparedInstall<'a> {
     _backing: Option<sop_world::streaming::ReplacementBacking<'a, sop_world::tile_job::PreparedTile>>,
     _resident_cache:Option<&'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>,
 }
-impl PreparedInstall<'_> {
-    pub fn publish(mut self) {
+impl<'a> PreparedInstall<'a> {
+    pub fn publish(self) { self.commit(); }
+    fn commit(mut self) -> &'a mut Chunk {
+        let index = self.old.unwrap_or(self.scene.chunks.len());
         self.scene.retain_shape_credit(self.shape_credit.take());
         self.scene
             .commit_install(self.ticket, self.cooked, self.old);
         self.scene.trim_shape_credit();
+        &mut self.scene.chunks[index]
     }
 }
 struct Chunk {
+    #[cfg(not(target_arch = "wasm32"))]
+    recipe: Option<Box<CookRecipe>>,
     fence_handle:Option<rapier3d_f64::prelude::ColliderHandle>,
     panes:Vec<shelters::Record>,
     ticket: Ticket,
@@ -601,48 +611,41 @@ impl Scene {
             _resident_cache:None,
         })
     }
-    /// An already published resident uses the ordinary install boundary, with
-    /// old/candidate overlap intact. Only real same-Cache credit can fund it.
-    pub fn resident_shape_supplement(&self,epoch:u64,ticket:Ticket,cooked:&Cooked,
-        cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,scope:&sop_world::streaming::TemporaryCpu)->Result<usize,Error>{
+    // A worker pays for construction. The scene may hold several workers'
+    // results, but only by owning the exact balance in the same city cache.
+    fn resident_quote(&self,epoch:u64,ticket:Ticket,cooked:&Cooked,
+        cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,scope:&sop_world::streaming::TemporaryCpu)->Result<(Option<usize>,usize),Error>{
         self.check_shape_scope(cache,scope)?;
         let source=cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).ok_or(Error::StaleTicket)?;
         if !Arc::ptr_eq(&source.world,&cooked.world)||source.source_digest!=cooked.digest{return Err(Error::ForeignSource);}
-        let limit=if self.memory_profile==SceneMemoryProfile::NativeFullCityCache49{NATIVE_R2_FUNDED_SHAPE_BYTES}else{self.limits.shape_bytes};
-        self.check_install_with_limit(epoch,ticket,cooked,None,limit)?;
-        self.status().shape_reservation_bytes.checked_add(cooked.shape_bytes).map(|peak|peak.saturating_sub(self.limits.shape_bytes)).ok_or(Error::Limit)
+        self.install_quote(epoch,ticket,cooked,None)
+    }
+    pub fn resident_shape_supplement(&self,epoch:u64,ticket:Ticket,cooked:&Cooked,
+        cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,scope:&sop_world::streaming::TemporaryCpu)->Result<usize,Error>{
+        self.resident_quote(epoch,ticket,cooked,cache,scope).map(|(_,need)|need)
     }
     pub fn prepare_install_resident_funded<'a>(&'a mut self,epoch:u64,ticket:Ticket,cooked:Cooked,
         cache:&'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,scope:&sop_world::streaming::TemporaryCpu,
         credit:Option<sop_world::streaming::TemporaryCpu>)->Result<PreparedInstall<'a>,Error>{
-        let need=self.resident_shape_supplement(epoch,ticket,&cooked,cache,scope)?;
+        let (old,need)=self.resident_quote(epoch,ticket,&cooked,cache,scope)?;
         if credit.as_ref().is_some_and(|c|!cache.owns_temporary_cpu(c)||!c.same_cache_as(scope)){return Err(Error::ForeignSource);}
         let extra=credit.as_ref().map_or(0,|c|c.bytes());
         if extra<need{return Err(Error::Funding);}
-        let limit=self.limits.shape_bytes.checked_add(extra).filter(|b|*b<=if self.memory_profile==SceneMemoryProfile::NativeFullCityCache49{NATIVE_R2_FUNDED_SHAPE_BYTES}else{self.limits.shape_bytes}).ok_or(Error::Limit)?;
-        let old=self.check_install_with_limit(epoch,ticket,&cooked,None,limit)?;
+        if extra>need{return Err(Error::Limit);}
         let cooked=self.fence_history.restore(cooked)?;
         Ok(PreparedInstall{scene:self,ticket,cooked,old,shape_credit:credit,_backing:None,_resident_cache:Some(cache)})
     }
-    /// Full original admission preflight with only an explicitly paid Native
-    /// final-shape allowance. Foreign map/ticket/staging/body guards are shared.
     pub fn staged_shape_supplement(&self,epoch:u64,ticket:Ticket,cooked:&Cooked,
         backing:&sop_world::streaming::ReplacementBacking<'_,sop_world::tile_job::PreparedTile>)->Result<usize,Error>{
-        if self.memory_profile!=SceneMemoryProfile::NativeFullCityCache49{return self.can_install_staged(epoch,ticket,cooked,backing).map(|_|0);}
-        let old=self.check_install_with_limit(epoch,ticket,cooked,Some(backing),NATIVE_R2_FUNDED_SHAPE_BYTES)?;
-        let removed=old.map_or(0,|i|self.chunks[i].bytes);
-        self.status().shape_reservation_bytes.checked_sub(removed).and_then(|b|b.checked_add(cooked.shape_bytes))
-            .map(|b|b.saturating_sub(self.limits.shape_bytes)).ok_or(Error::Limit)
+        self.install_quote(epoch,ticket,cooked,Some(backing)).map(|(_,need)|need)
     }
     pub fn can_install_staged_funded(&self,epoch:u64,ticket:Ticket,cooked:&Cooked,
         backing:&sop_world::streaming::ReplacementBacking<'_,sop_world::tile_job::PreparedTile>,credit:Option<&sop_world::streaming::TemporaryCpu>)->Result<(),Error>{
-        if self.shape_credit.as_ref().is_some_and(|p|!backing.same_cache_as(p)){return Err(Error::ForeignSource);}
-        let extra=credit.map_or(0,|c|c.bytes());
-        if credit.is_some()&&(self.memory_profile!=SceneMemoryProfile::NativeFullCityCache49
-            ||!backing.same_cache_as(credit.unwrap())
-            ||self.shape_credit.as_ref().is_some_and(|old|!old.same_cache_as(credit.unwrap()))){return Err(Error::ForeignSource);}
-        let limit=self.limits.shape_bytes.checked_add(extra).filter(|b|*b<=NATIVE_R2_FUNDED_SHAPE_BYTES).ok_or(Error::Limit)?;
-        self.check_install_with_limit(epoch,ticket,cooked,Some(backing),limit).map(|_|())
+        if self.shape_credit.as_ref().is_some_and(|p|!backing.same_cache_as(p))
+            ||credit.is_some_and(|c|self.memory_profile!=SceneMemoryProfile::NativeFullCityCache49||!backing.same_cache_as(c)){return Err(Error::ForeignSource);}
+        let need=self.staged_shape_supplement(epoch,ticket,cooked,backing)?;
+        if credit.map_or(0,|c|c.bytes())!=need{return Err(Error::Limit);}
+        Ok(())
     }
     pub fn prepare_install_staged_funded<'a>(&'a mut self,epoch:u64,ticket:Ticket,cooked:Cooked,
         backing:sop_world::streaming::ReplacementBacking<'a,sop_world::tile_job::PreparedTile>,credit:Option<sop_world::streaming::TemporaryCpu>)->Result<PreparedInstall<'a>,Error>{
@@ -657,11 +660,17 @@ impl Scene {
         if !cache.owns_temporary_cpu(scope)||self.shape_credit.as_ref().is_some_and(|p|!cache.owns_temporary_cpu(p)||!p.same_cache_as(scope)){return Err(Error::ForeignSource);}
         if scope.bytes().checked_add(self.supplementary_shape_bytes()).is_none_or(|b|b<self.limits.shape_bytes+self.record_limit()){return Err(Error::Limit);}Ok(())
     }
+    fn shape_supplement(&self,target:usize)->Result<usize,Error>{
+        let need=target.saturating_sub(self.limits.shape_bytes);
+        if need!=0 && (self.memory_profile!=SceneMemoryProfile::NativeFullCityCache49
+            || self.limits.shape_bytes!=NATIVE_R2_SHAPE_BYTES+self.supplementary_shape_bytes()){return Err(Error::Limit);}
+        Ok(need)
+    }
     fn pending_shape_credit(&self,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,scope:&sop_world::streaming::TemporaryCpu,target:usize)->Result<Option<sop_world::streaming::TemporaryCpu>,Error>{
         self.check_shape_scope(cache,scope)?;
-        if target<=self.limits.shape_bytes{return Ok(None);}
-        if self.memory_profile!=SceneMemoryProfile::NativeFullCityCache49||self.limits.shape_bytes!=NATIVE_R2_SHAPE_BYTES+self.supplementary_shape_bytes()||target>NATIVE_R2_FUNDED_SHAPE_BYTES{return Err(Error::Limit);}
-        cache.reserve_temporary_cpu(target-self.limits.shape_bytes).map(Some).ok_or(Error::Funding)
+        let need=self.shape_supplement(target)?;
+        if need==0{return Ok(None);}
+        cache.reserve_temporary_cpu(need).map(Some).ok_or(Error::Funding)
     }
     fn retain_shape_credit(&mut self,credit:Option<sop_world::streaming::TemporaryCpu>){
         if let Some(mut credit)=credit{
@@ -672,9 +681,12 @@ impl Scene {
     fn reserved_r2_shapes(&self)->usize{
         if self.r2.is_some()||self.memory_profile==SceneMemoryProfile::NativeFullCityCache49&&self.r2_budget{r2::SHAPE_CAPACITY_BYTES}else{0}
     }
+    fn required_shape_credit(&self) -> usize {
+        self.shape_usage().expect("checked scene shape invoice").saturating_sub(NATIVE_R2_SHAPE_BYTES)
+    }
     fn trim_shape_credit(&mut self){
         if self.shape_credit.is_none(){return;}
-        let need=self.status().shape_reservation_bytes.saturating_sub(NATIVE_R2_SHAPE_BYTES);
+        let need=self.required_shape_credit();
         let credit=self.shape_credit.as_mut().unwrap();
         debug_assert!(need<=credit.bytes());
         credit.shrink_to(need).expect("only genuinely retired Scene shape bytes refunded");
@@ -690,9 +702,11 @@ impl Scene {
             &sop_world::streaming::ReplacementBacking<'_, sop_world::tile_job::PreparedTile>,
         >,
     ) -> Result<Option<usize>, Error> {
-        self.check_install_with_limit(epoch,ticket,cooked,backing,self.limits.shape_bytes)
+        let (old,need)=self.install_quote(epoch,ticket,cooked,backing)?;
+        if need!=0{return Err(Error::Limit);}
+        Ok(old)
     }
-    fn check_install_with_limit(
+    fn install_quote(
         &self,
         epoch: u64,
         ticket: Ticket,
@@ -700,8 +714,7 @@ impl Scene {
         backing: Option<
             &sop_world::streaming::ReplacementBacking<'_, sop_world::tile_job::PreparedTile>,
         >,
-        shape_limit:usize,
-    ) -> Result<Option<usize>, Error> {
+    ) -> Result<(Option<usize>,usize), Error> {
         self.check_epoch(epoch)?;
         // A cold required Source upgrade has no Scene ticket yet: its old
         // cache page has no IR, and publication deliberately defers expect(next).
@@ -789,30 +802,21 @@ impl Scene {
         } else {
             0
         };
-        // Unbacked installs retain old/new overlap. A checked staging token
-        // covers the candidate through synchronous old-collider destruction;
-        // the final published Scene invoice remains inside the SAME cap.
-        let shape=self
-            .chunks
-            .iter()
-            .map(|c| c.bytes)
-            .sum::<usize>()
-            .checked_add(self.trunks.as_ref().map_or(0, |t| t.bytes())+self.benches.as_ref().map_or(0,|b|b.bytes()))
-            .and_then(|b| b.checked_add(self.doorsteps.as_ref().map_or(0, |s| s.bytes())))
-            .ok_or(Error::Limit)?
-            .checked_sub(staged_old)
-            .and_then(|b| b.checked_add(cooked.shape_bytes))
-            .and_then(|b| b.checked_add(base_shape_capacity_bytes(self.limits)))
-            .and_then(|b| b.checked_add(self.wire_pole_future_shape_bytes()))
-            .and_then(|b| b.checked_add(self.player_air_hull.as_ref().map_or(0,|h|h.bytes())))
-            .and_then(|b| {
-                b.checked_add(self.reserved_r2_shapes())
-            });
-        if shape.is_none_or(|b| b > shape_limit) {
-            tracing::error!(target:"sop_physics::install",?ticket,?shape,shape_limit,staged_old,candidate=cooked.shape_bytes,"Source install shape capacity refused");
-            return Err(Error::Limit);
-        }
-        Ok(old)
+        // Only a checked replacement can exclude its old collider bytes.
+        // Ordinary resident installs pay for the complete overlap.
+        let target=self.shape_usage().and_then(|b|b.checked_sub(staged_old))
+            .and_then(|b|b.checked_add(cooked.shape_bytes)).ok_or(Error::Limit)?;
+        Ok((old,self.shape_supplement(target)?))
+    }
+    fn shape_usage(&self) -> Option<usize> {
+        self.chunks.iter().try_fold(0usize, |b,c| b.checked_add(c.bytes))?
+            .checked_add(self.trunks.as_ref().map_or(0,|t|t.bytes()))?
+            .checked_add(self.benches.as_ref().map_or(0,|b|b.bytes()))?
+            .checked_add(self.doorsteps.as_ref().map_or(0,|s|s.bytes()))?
+            .checked_add(base_shape_capacity_bytes(self.limits))?
+            .checked_add(self.wire_pole_future_shape_bytes())?
+            .checked_add(self.player_air_hull.as_ref().map_or(0,|h|h.bytes()))?
+            .checked_add(self.reserved_r2_shapes())
     }
     fn commit_install(&mut self, ticket: Ticket, mut cooked: Cooked, old: Option<usize>) {
         // Even an empty static recipe can refine the real Ground owner.
@@ -846,6 +850,8 @@ impl Scene {
             colliders.push(handle);
         }
         let next = Chunk {
+            #[cfg(not(target_arch = "wasm32"))]
+            recipe: None,
             fence_handle:colliders.iter().copied().find(|&h|self.backend.world.colliders[h].user_data==fences::TAG),
             panes,
             ticket,
@@ -1115,23 +1121,29 @@ impl Scene {
         self.pins.demands().chain(self.doorsteps.iter().flat_map(|s|s.demands()))
     }
     pub fn retire(&mut self, epoch: u64, ticket: Ticket) -> Result<(), Error> {
+        drop(self.remove_source(epoch, ticket)?);
+        self.trim_shape_credit();
+        Ok(())
+    }
+
+    // The caller refunds or transfers shape credit only after every
+    // collider has left the backend. Both retirement paths use these pins.
+    fn remove_source(&mut self, epoch: u64, ticket: Ticket) -> Result<Option<Chunk>, Error> {
         self.check_epoch(epoch)?;
         if self.pins.requires(ticket.tile)||self.doorsteps.as_ref().is_some_and(|s|s.requires(ticket.tile)) {
             return Err(Error::Pinned(ticket.tile));
         }
-        if let Some(i) = self.chunks.iter().position(|c| c.ticket == ticket) {
+        let removed = self.chunks.iter().position(|c| c.ticket == ticket).map(|i| {
             self.backend.source_changed();
             let c = self.chunks.swap_remove(i);
-            for h in c.colliders {
-                self.backend.remove_static(h);
-            }
-        }
+            for &h in &c.colliders { self.backend.remove_static(h); }
+            c
+        });
         self.markets.retain(|p|{if p.ticket!=ticket{return true} for h in p.handles.into_iter().flatten(){self.backend.remove_static(h);}false});
         if let Some(b)=self.benches.as_mut(){b.retire(ticket,&mut self.backend);}
         if let Some(t)=self.trunks.as_mut(){t.retire_prepared(ticket);}
         self.expected.retain(|t| *t != ticket);
-        self.trim_shape_credit();
-        Ok(())
+        Ok(removed)
     }
     /// Tile worker row identities only. Read the current fixing directly,
     /// including foot kicks since the last presentation snapshot.
@@ -1226,13 +1238,7 @@ impl Scene {
                 .count(),
             fault: self.fault,
             owned_bytes,
-            shape_reservation_bytes: self.wire_pole_future_shape_bytes() + self.chunks.iter().map(|c| c.bytes).sum::<usize>()
-                + self.player_air_hull.as_ref().map_or(0,|h|h.bytes())
-                + base_shape_capacity_bytes(self.limits)
-                + self.trunks.as_ref().map_or(0,|t|t.bytes())
-                + self.doorsteps.as_ref().map_or(0,|s|s.bytes())
-                + self.benches.as_ref().map_or(0,|b|b.bytes())
-                + self.reserved_r2_shapes(),
+            shape_reservation_bytes: self.shape_usage().expect("checked scene shape invoice"),
             backend_heap_bytes: None,
         }
     }

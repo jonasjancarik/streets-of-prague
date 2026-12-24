@@ -32,8 +32,8 @@ export function claimAuthoredTree(trees,tree,claimed){
  assert(!claimed.has(i),'same authored standing tree obstructed again after its completed maneuver');
  claimed.add(i);return i;
 }
-export function alternatives(from,previous,next,{reach=4}={}){
-  assert(reach===4||reach===9,'fixed local tree/doorstep rejoin envelopes');
+export function alternatives(from,previous,next,{reach=4,row=false}={}){
+  assert(row?reach>9&&reach<=18:reach===4||reach===9,'fixed local tree/doorstep rejoin envelopes');
   const d=distance(from,next),length=distance(previous,next);
   assert(d>.5&&length>0,'actual current WalkingWay segment required');
   const along=next.map((v,a)=>(v-previous[a])/length),normal=[-along[1],along[0]],
@@ -50,9 +50,28 @@ export function alternatives(from,previous,next,{reach=4}={}){
       a=back.map((v,i)=>v+normal[i]*offset*side),
       b=a.map((v,i)=>v+along[i]*(advance+retreat)),points=retreat?[back,a,b,rejoin]:[a,b,rejoin];
     const joined=[from,...points],length=points.reduce((n,p,i)=>n+distance(joined[i],p),0);
-    if(length<=14)out.push({side:side===1?'left':'right',offset,retreat,points,length,rejoin:{previous,next,fraction:at/distance(previous,next),point:rejoin}});
+    if(length<=(row?20:14))out.push({side:side===1?'left':'right',offset,retreat,points,length,rejoin:{previous,next,fraction:at/distance(previous,next),point:rejoin}});
   }
   return out;
+}
+// Several entrances on one facade can cover the old rejoin. Project the
+// actual same-ticket row onto this segment, then try returning to the
+// path past the last step. The entire walk still needs five clear probes
+// every 20 cm. A wall's bounds alone never establish safe footing.
+function doorstepPaths(from,previous,next,flight,active){
+  const paths=alternatives(from,previous,next,{reach:9});
+  const len=distance(previous,next),dx=(next[0]-previous[0])/len,dy=(next[1]-previous[1])/len;
+  let end=0;
+  for(const other of active){
+    if(!other.descriptor_alive||other.source?.wall!==flight.source.wall||
+      other.ticket?.generation!==flight.ticket.generation||
+      !flight.source.tile.every((n,i)=>other.ticket.tile[i]===n&&other.source.tile[i]===n))continue;
+    for(const [x,,z] of other.bounds){
+      const along=(x-from[0])*dx+(-z-from[1])*dy,across=(x-from[0])*dy-(-z-from[1])*dx;
+      if(Math.abs(across)<2&&along>0&&along<len&&along<17)end=Math.max(end,along);
+    }
+  }
+  return end>8?[...alternatives(from,previous,next,{reach:Math.min(18,end+1.6),row:true}),...paths]:paths;
 }
 export function doorstepDetours(){return treeDetours({doorsteps:true});}
 export function treeDetours({doorsteps=false,authoredTrees=null}={}){
@@ -88,7 +107,8 @@ export function treeDetours({doorsteps=false,authoredTrees=null}={}){
     surface_queries:0,steps:0,controls:[],finish:null};
   receipts.push(receipt);const until=Date.now()+30000;
   try{
-  for(const candidate of alternatives(from,previous,next,{reach:flight?9:4})){
+  const paths=flight?doorstepPaths(from,previous,next,flight,s.physics.doorsteps.active):alternatives(from,previous,next);
+  for(const candidate of paths){
     let a=from,refusal=null,lastHeight=null;
     for(const b of candidate.points){const n=Math.max(1,Math.ceil(distance(a,b)/.2));
       for(let i=0;i<=n&&!refusal;i++){
@@ -155,6 +175,15 @@ export async function selfTest(){
    flight={descriptor_alive:true,source:{tile:[52,61],wall:1024,ordinal:0},ticket:{generation:1,tile:[52,61]},bounds:[[-4215.316910233805,13.35195654644987,-2393.8695295787834],[-4213.038538732124,13.850394067541588,-2392.938849211524]]},
    stepState={game:{walker:{x:stepFrom[0],y:stepFrom[1],h:3.189318333830694,z:0,perch:0,down:0,flight:null},walker_support:{level:0,gz:13.414742350312736}},physics:{doorsteps:{active:[flight]}}};
  const paths=alternatives(stepFrom,stepPrevious,stepNext,{reach:9});assert(paths.length===18&&paths.every(c=>c.length<=14&&c.rejoin.fraction>0&&c.rejoin.fraction<=1));
+ // 52_61, wall 871. A route refresh can start right beside the first
+ // step. Retreat is unavailable and the old endpoint is on another step.
+ const rowStart=[-4234.725888513442,2392.4746521362727],rowPrev=[-4234.7287798370735,2392.528069010302];
+ const last={...flight,bounds:[[-4248.96,13.09,-2392.39],[-4246.46,13.63,-2391.45]]};
+ const row=doorstepPaths(rowStart,rowPrev,stepNext,flight,[last]);
+ assert(row.every(c=>c.length<=20&&c.retreat===0&&c.rejoin.fraction>0&&c.rejoin.fraction<=1));
+ assert(row.some(c=>c.side==='right'&&c.rejoin.point[0]<-4250));
+ last.ticket={...flight.ticket,generation:2};
+ assert.deepEqual(doorstepPaths(rowStart,rowPrev,stepNext,flight,[last]),alternatives(rowStart,rowPrev,stepNext,{reach:9}));
  let probes=0;const stepContext={status:()=>stepState,check:()=>{},way:{points:[stepPrevious,stepNext],revision:25},index:1,mark:()=>{},
    call:async c=>{assert.equal(c.op,'surface');probes++;return{ready:true,level:0,cell:0,height:13.4};},advance:()=>assert.fail('unblocked/dead source step cannot move walker')};
  assert.equal(await doorstepDetours().onObstruction(stepContext),false);assert.equal(probes,5);

@@ -7,8 +7,6 @@ mod photo;
 pub(crate) use passenger_ahead::PassengerAhead;
 mod ground_spacing;
 mod gpu_profile;
-#[cfg(feature = "rapier-physics")]
-pub(crate) use gpu_profile::transient_load;
 pub(crate) mod view_distance;
 mod required_gpu;
 mod overlay_ground;
@@ -42,21 +40,14 @@ mod local_mist;
 mod lamp_shadows;
 mod landmarks;
 mod worker_pool;
+#[cfg(feature = "rapier-physics")]
+pub(crate) use worker_pool::{WorkerRoom, retained_limit};
+#[cfg(all(test, feature = "rapier-physics"))]
+pub(crate) use worker_pool::project as projected_worker_limit;
 mod support_residency;
-const RESTORE_FLOOR_STEPS: u64 = 12 * 60;
-#[cfg(feature="rapier-physics")]
-fn step_handoff_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("SOP_STEP_HANDOFF").as_deref()
-        == Some(std::ffi::OsStr::new("1")))
-}
 mod service_support;
-pub(crate) use service_support::ServicePages;
+pub(crate) use service_support::{ServicePages, ServiceWaits};
 mod cold_donors;
-mod drive_retention;
-mod parking_window;
-mod returned_donors;
-mod scatter_handoff;
 pub(crate) mod placement;
 
 // Initial resume also uses the menu writer. Its population and auto write
@@ -101,10 +92,9 @@ pub(crate) const GROUND_RELIEF_CAPACITY:u32=51;
 const CITY_SUPPORT_HALF: f64 = 8.;
 pub(crate) const CPU_WORLDS:usize=sop_world::streaming::NATIVE_CPU_WORLDS;
 const _: () = assert!(CPU_WORLDS == crate::native_physics_main::SOURCE_CHUNKS + 2 * 16);
-const PARKING_SOURCE_CLAIM_BYTES:usize=std::mem::size_of::<parking_window::Window>()+2*std::mem::size_of::<Option<Ticket>>() + std::mem::size_of::<[Option<Ticket>;49]>();
-type FloorJoin = Option<(Ticket, tokio::task::JoinHandle<()>)>;
-type MedicalPages = std::cell::RefCell<Option<ServicePages>>;
-const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<MedicalPages>()+std::mem::size_of::<FloorJoin>()+std::mem::size_of::<placement::Trial>()+std::mem::size_of::<returned_donors::Returns>()+std::mem::size_of::<crate::native_touch_timetable::State>()+std::mem::size_of::<cold_donors::Donors>()+std::mem::size_of::<crate::native_overhead_zoom::State>()+crate::native_foot_shade::PROOF_BYTES+std::mem::size_of::<gpu_profile::Profile>()+std::mem::size_of::<gpu_profile::Governor>()+sop_render::hero_sky::CPU_BYTES+r1_upgrade::UPGRADE_CPU_BYTES+PARKING_SOURCE_CLAIM_BYTES+sop_render::HUD_PLACEMENT_CPU_BYTES+sop_render::mission_portraits::SLOT_CPU_BYTES+std::mem::size_of::<crate::native_mission_portraits::State>()+std::mem::size_of::<Option<u64>>() /* same-wait scoped cancellation revision */+crate::native_cutaway::CPU_BYTES+2*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>() /* current/candidate SELF credit headers */+8*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>() /* Medical/Fire/Refuse/Tram current+candidate */+std::mem::size_of::<Option<crate::native_avatar_donors::GpuCredit>>()+std::mem::size_of::<Option<Box<crate::native_avatar_donors::Warm>>>()+crate::native_population_quality::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryCpu>>() /* R1 retirement loan header */+required_gpu::CPU_BYTES+overlay_ground::CPU_BYTES+crate::native_standing_trees::NATIVE_HEADERS+probe_interest::CPU_BYTES+crate::native_car_probe::CPU_BYTES+crate::native_view_distance::CPU_BYTES+view_distance::CPU_BYTES+sop_render::SOURCE_VIEW_PAGE_CPU_BYTES+sop_render::signal_heads::CUE_CPU_BYTES+sop_render::source_mirror::DRIVER_HEADER_CPU_BYTES+sop_render::car_probe::SHADER_CPU_BYTES+sop_render::car_probe::OFF_CPU_BYTES+sop_render::simple_people::SHADOW_CPU_BYTES+crate::native_parking_picture::HANDOFF_CPU_BYTES+crate::native_antialiasing::CPU_BYTES+sop_render::antialiasing::COLD_RECIPE_CPU_BYTES+crate::native_castle_horizon::NATIVE_HEADERS+std::mem::size_of::<Option<usize>>() /* exact required actor GPU wait */+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* independent required sign quote and unused loan */+std::mem::size_of::<usize>() /* recurring selected-cohort GPU overlap */+std::mem::size_of::<u64>() /* Source retirement readiness header/alignment */+crate::native_street_ironwork::NATIVE_HEADERS+std::mem::size_of::<Option<crate::native_police_gpu::Credit>>()+2*std::mem::size_of::<Option<crate::native_police_gpu::AirCredit>>()+sop_render::texture_resolution::POLICY_CPU_BYTES+std::mem::size_of::<String>()+4*sop_app::settings::WIDTH+4*std::mem::size_of::<u64>() /* aligned bounded Settings snapshot delta */+crate::native_render_targets::CPU_BYTES+sop_render::texture_filtering::RETAINED_CPU_BYTES+sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::WALL_CPU_BYTES+sop_render::land_use::DEPTH_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_render::land_use::LATE_LAYERS_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::skids::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+sop_render::umbrellas::birds::CPU_BYTES+sop_core::birds::CPU_BYTES+crate::native_markets::CPU+sop_render::umbrellas::festive::CPU+sop_world::terraces::CPU_BYTES+sop_render::umbrellas::terraces::CPU_BYTES+std::mem::size_of::<crowd_fences::Field>()+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+CPU_WORLDS*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+CPU_WORLDS*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
+const PARKING_SOURCE_CLAIM_BYTES:usize=std::mem::size_of::<Option<Ticket>>() + std::mem::size_of::<[Option<Ticket>;49]>();
+// Prepay the per-job observers, including unused map node slots.
+const CPU_ADMISSION_BYTES:usize=CPU_WORLDS*size_of::<worker_pool::Building>()+std::mem::size_of::<service_support::ServiceGround>()+std::mem::size_of::<placement::Trial>()+std::mem::size_of::<crate::native_touch_timetable::State>()+std::mem::size_of::<cold_donors::Donors>()+std::mem::size_of::<crate::native_overhead_zoom::State>()+crate::native_foot_shade::PROOF_BYTES+std::mem::size_of::<gpu_profile::Profile>()+std::mem::size_of::<gpu_profile::Governor>()+sop_render::hero_sky::CPU_BYTES+r1_upgrade::UPGRADE_CPU_BYTES+PARKING_SOURCE_CLAIM_BYTES+sop_render::HUD_PLACEMENT_CPU_BYTES+sop_render::mission_portraits::SLOT_CPU_BYTES+std::mem::size_of::<crate::native_mission_portraits::State>()+std::mem::size_of::<Option<u64>>() /* same-wait scoped cancellation revision */+crate::native_cutaway::CPU_BYTES+2*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>() /* current/candidate SELF credit headers */+8*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>() /* Medical/Fire/Refuse/Tram current+candidate */+std::mem::size_of::<Option<crate::native_avatar_donors::GpuCredit>>()+std::mem::size_of::<Option<Box<crate::native_avatar_donors::Warm>>>()+crate::native_population_quality::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryCpu>>() /* R1 retirement loan header */+required_gpu::CPU_BYTES+overlay_ground::CPU_BYTES+crate::native_standing_trees::NATIVE_HEADERS+probe_interest::CPU_BYTES+crate::native_car_probe::CPU_BYTES+crate::native_view_distance::CPU_BYTES+view_distance::CPU_BYTES+sop_render::SOURCE_VIEW_PAGE_CPU_BYTES+sop_render::signal_heads::CUE_CPU_BYTES+sop_render::source_mirror::DRIVER_HEADER_CPU_BYTES+sop_render::car_probe::SHADER_CPU_BYTES+sop_render::car_probe::OFF_CPU_BYTES+sop_render::simple_people::SHADOW_CPU_BYTES+crate::native_parking_picture::HANDOFF_CPU_BYTES+crate::native_antialiasing::CPU_BYTES+sop_render::antialiasing::COLD_RECIPE_CPU_BYTES+crate::native_castle_horizon::NATIVE_HEADERS+std::mem::size_of::<Option<usize>>() /* exact required actor GPU wait */+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* independent required sign quote and unused loan */+std::mem::size_of::<usize>() /* recurring selected-cohort GPU overlap */+std::mem::size_of::<u64>() /* Source retirement readiness header/alignment */+crate::native_street_ironwork::NATIVE_HEADERS+std::mem::size_of::<Option<crate::native_police_gpu::Credit>>()+2*std::mem::size_of::<Option<crate::native_police_gpu::AirCredit>>()+sop_render::texture_resolution::POLICY_CPU_BYTES+std::mem::size_of::<String>()+4*sop_app::settings::WIDTH+4*std::mem::size_of::<u64>() /* aligned bounded Settings snapshot delta */+crate::native_render_targets::CPU_BYTES+sop_render::texture_filtering::RETAINED_CPU_BYTES+sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::WALL_CPU_BYTES+sop_render::land_use::DEPTH_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_render::land_use::LATE_LAYERS_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::skids::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+sop_render::umbrellas::birds::CPU_BYTES+sop_core::birds::CPU_BYTES+crate::native_markets::CPU+sop_render::umbrellas::festive::CPU+sop_world::terraces::CPU_BYTES+sop_render::umbrellas::terraces::CPU_BYTES+std::mem::size_of::<crowd_fences::Field>()+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+CPU_WORLDS*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+CPU_WORLDS*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
     +std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* prepaid waiting actor buffer */
     +std::mem::size_of::<Option<(&'static str, usize)>>() /* last collision wait */
     +std::mem::size_of::<reclaim::Task>()
@@ -118,9 +108,7 @@ const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<MedicalPages>()+std::mem::si
     +std::mem::size_of::<worker_pool::SourceWorkerPool>()+std::mem::size_of::<Option<Ticket>>() /* required Source-credit hold */+std::mem::size_of::<Option<Ticket>>() /* mandatory parking wire home */+std::mem::size_of::<Vec<sop_world::streaming::Demand>>()+crate::native_stream_wires::MAX_HOMES*std::mem::size_of::<sop_world::streaming::Demand>()+4*std::mem::size_of::<usize>() /* reused-phase mandatory donor demand scratch */
     +std::mem::size_of::<Option<Arc<TrackedAssets>>>()+std::mem::size_of::<TrackedAssets>()+2*std::mem::size_of::<usize>()+4096
     +51*(std::mem::size_of::<Vec<usize>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<std::sync::Weak<World>>>());
-pub struct StreamView<'a> {
-    pub(crate) precredit_pages: Option<&'a ServicePages>,
-    pub(crate) ambulances: &'a [crate::native_medical::Rig],
+pub struct StreamView {
     pub eye: [f64; 2],
     pub precipitation_origin: Option<[f64; 2]>,
     /// Actual accepted overhead camera's Source load radius. None preserves
@@ -173,11 +161,8 @@ pub struct Streaming {
     platform_missing:Option<TileId>,
     rider_support:Option<SupportRegion>,
     constructor_tickets:[Option<Ticket>;CPU_WORLDS],
-    constructor_required:bool,
     placement:placement::Trial,
     scatter_pending:bool,
-    scatter_window: Option<scatter_handoff::Handoff>,
-    restore_handoff:Option<Instant>,
     load_now_target:Option<[f64;2]>,
     constructor_replacement: Option<sop_world::streaming::Replacement>,
     pub(super) close:crate::native_close_facades::State,
@@ -254,18 +239,13 @@ pub struct Streaming {
     shade_revision:u64,
     downloads: download_retry::Pending,
     wire_backpressure: Option<&'static str>,
-    parking_gap:parking_window::Window,
-    parking_share:Option<Ticket>,
-    parking_retry:Option<Ticket>,
     parking_wire_home:Option<Ticket>,
-    parking_recipe_blocked:bool,
+    parking_recipe_bytes:usize,
     parking_source_homes:[Option<Ticket>;49],
     donors:cold_donors::Donors,
-    returned:returned_donors::Returns,
-    pub(crate) medical_pages: MedicalPages,
-    floor_join: FloorJoin,
+    pub(crate) services: service_support::ServiceGround,
     reclaim_job: reclaim::Task,
-    physics_jobs: BTreeMap<Ticket, crate::native_physics_io::Cancel>,
+    physics_jobs: BTreeMap<Ticket, (crate::native_physics_io::Cancel, worker_pool::Building)>,
     upgrades: r1_upgrade::State,
     source_epoch:u64,
     // Acquire conservative source-worker credit after restore placement. Live
@@ -282,7 +262,7 @@ impl Drop for Streaming {
         self.wires.cancel_all();
         self.upgrades.cancel_worker();
         self.water.cancel_all();self.shades.cancel_all();self.tram_rails.cancel_all();self.tram_bed.cancel_all();
-        for cancel in self.physics_jobs.values(){cancel.store(true,std::sync::atomic::Ordering::Release);}
+        for (cancel, _) in self.physics_jobs.values(){cancel.store(true,std::sync::atomic::Ordering::Release);}
     }
 }
 impl Streaming {
@@ -358,14 +338,7 @@ impl Streaming {
         let snapshot = trace.then(|| (self.worker_pool.parking_snapshot(), self.cache.cpu_headroom()));
         let mut quote = None;
         let result = self.parking_decision(ticket, bytes, live, physics_jobs, &mut quote);
-        // Only a live refusal on the shared lane requests a retry. The normal
-        // parking path must still revalidate all inputs and pay for its worker.
-        self.parking_retry = (live && matches!(&result, Err("pool_busy"))
-            && self.parking_wire_priority() == Some(ticket)).then_some(ticket);
-        if live && result.is_ok() && parking_window::gap_enabled() {
-            self.parking_gap.granted(Instant::now(),[ticket.tile.0,ticket.tile.1]);
-        }
-        if let Some(((busy, required, constructor, bootstrap, lent_bytes, optional), headroom_before)) = snapshot {
+        if let Some(((busy, required, constructor, bootstrap, optional), headroom_before)) = snapshot {
             type Key = (u32, Ticket, &'static str, Option<Ticket>, Option<Ticket>);
             thread_local! {
                 static LAST: std::cell::Cell<(Option<Key>, u16)> = const { std::cell::Cell::new((None, 0)) };
@@ -386,7 +359,7 @@ impl Streaming {
                     worker_limit=sop_world::tile_job::physics_budget::WORKER_BYTES,
                     job_limit=self.cache.job_limit(), pending=self.cache.counts().pending_jobs,
                     world_jobs=self.physics_jobs.len(), physics_jobs,
-                    busy, required, constructor, bootstrap, lent_bytes, optional,
+                    busy, required, constructor, bootstrap, optional,
                     upgrade_running=self.upgrades.worker_running(),
                     headroom_before, headroom_after=self.cache.cpu_headroom(), "parking_credit_transition");
                 LAST.set((result.is_err().then_some(key), count + 1));
@@ -405,23 +378,14 @@ impl Streaming {
         let full = sop_world::tile_job::physics_budget::WORKER_BYTES;
         let pressure = self.memory.pressure();
         let spare = !pressure && self.cache.cpu_headroom() >= 2 * full;
-        // A full parking loan is an optimization. After a transfer it can
-        // push already paid pedestrian worlds over the Auto target for one
-        // frame. Keep the requested minimum and let Work quote later phases.
-        let guard = live && spare && self.memory.auto_expansion()
-            && std::env::var_os("SOP_PARKING_TARGET").as_deref() == Some(std::ffi::OsStr::new("1"));
-        let quote = if spare && (!guard || self.memory.companion_fits(self.cache.counts(), full)) {
-            bytes.max(full)
-        } else {
-            bytes
-        };
+        let quote = if spare { bytes.max(full) } else { bytes };
         *quoted = Some(quote);
-        let permit = if let Some((&donor, cancel)) = self.physics_jobs.iter().next() {
+        if physics_jobs != 0 { return Err("physics_jobs"); }
+        let permit = if let Some((&donor, (cancel, _))) = self.physics_jobs.iter().next() {
             if !live { return Err("not_live"); }
             if !spare { return Err(if pressure { "pressure" } else { "headroom" }); }
             if self.physics_jobs.len() != 1 { return Err("donor_count"); }
             if cancel.load(std::sync::atomic::Ordering::Acquire) { return Err("donor_cancelled"); }
-            if physics_jobs != 0 { return Err("physics_jobs"); }
             if self.upgrades.active() { return Err("upgrade"); }
             if self.optional_source_jobs() != 0 { return Err("optional_source"); }
             if self.wires.pending_jobs() != 0 { return Err("wire_jobs"); }
@@ -430,28 +394,7 @@ impl Streaming {
             if self.tram_bed.pending_jobs() != 0 { return Err("bed_jobs"); }
             if self.water.pending_jobs() != 0 { return Err("water_jobs"); }
             if self.navigation.pending_metadata_jobs() != 0 { return Err("navigation_jobs"); }
-            let optional = self.parking_share==Some(donor) && !self.required_gpu.protected(donor)
-                && self.memory.companion_fits(self.cache.counts(),quote);
-            let result=self.worker_pool.reserve_parking_beside_donor(&self.cache, donor, quote, optional);
-            if optional && result.is_ok() {
-                tracing::debug!(target:"sop_native::road",?donor,?ticket,"parking used free slot");
-            }
-            result
-        } else if live && spare && physics_jobs == 0 && self.upgrades.worker_running()
-            && std::env::var_os("SOP_PARKING_DECODE").as_deref()==Some(std::ffi::OsStr::new("1"))
-            && let Some(other) = self.upgrades.optional_decode(&self.cache)
-            && ticket.tile != other.tile && self.source.inner.dynamic_country().is_none()
-            && self.optional_source_jobs() == 0 && self.wires.pending_jobs() == 0
-            && self.shades.pending_jobs() == 0 && self.tram_rails.pending_jobs() == 0
-            && self.tram_bed.pending_jobs() == 0 && self.water.pending_jobs() == 0
-            && self.navigation.pending_metadata_jobs() == 0 && !self.parking_should_yield()
-            && self.memory.companion_fits(self.cache.counts(), quote)
-        {
-            let result=self.worker_pool.reserve_parking_beside_decode(&self.cache,quote);
-            if result.is_ok() {
-                tracing::debug!(target:"sop_native::scatter",?ticket,?other,quote,"parking beside decode");
-            }
-            result
+            self.worker_pool.reserve_parking_beside_donor(&self.cache, donor, quote)
         } else {
             self.worker_pool.reserve_parking(&self.cache, quote)
         };
@@ -459,21 +402,23 @@ impl Streaming {
         // longer describes the actual home, post snapshot and recipe worker.
         // Mark only a joined, uncharged optional upload for ordinary stale
         // retirement. The caller retries after its buffers really drop.
-        if permit.is_err() {
+        // A busy lane owns its own temporary bytes. Only an actual
+        // unfunded invoice can evict other streets.
+        if matches!(&permit, Err("reserve_cpu")) {
             self.parking_credit_refused(ticket, bytes);
-        } else {
+        } else if permit.is_ok() {
             if live && spare && bytes < full {
-                tracing::debug!(target:"sop_native::scatter", ?ticket, bytes, quote, guard,
+                tracing::debug!(target:"sop_native::scatter", ?ticket, bytes, quote,
                     charged=self.cache.counts().cpu_bytes, "parking loan");
             }
-            self.parking_recipe_blocked = false;
+            self.parking_recipe_bytes = 0;
         }
         permit
     }
     pub(crate) fn parking_credit_refused(&mut self, ticket: Ticket, bytes: usize) {
         if self.parking_wire_priority() == Some(ticket) && self.parking_wire_receipt(ticket).is_some() {
-            if bytes > self.cache.cpu_headroom() && !self.parking_recipe_blocked {
-                self.parking_recipe_blocked = true;
+            if bytes > self.cache.cpu_headroom() && self.parking_recipe_bytes != bytes {
+                self.parking_recipe_bytes = bytes;
                 self.last_demand = None;
             }
             self.upgrades.yield_for_parking_recipe(bytes, self.cache.cpu_headroom());
@@ -481,7 +426,7 @@ impl Streaming {
     }
     pub(crate) fn set_parking_wire_home(&mut self,home:Option<Ticket>)->Result<()>{
         anyhow::ensure!(home.is_none_or(|t|self.cache.resident(t.tile).is_some_and(|r|r.ticket==t&&r.payload.is_some())),"parking wire actual accepted home");
-        if self.parking_wire_home!=home{self.parking_wire_home=home;self.parking_retry=None;self.parking_recipe_blocked=false;self.last_demand=None;}Ok(())
+        if self.parking_wire_home!=home{self.parking_wire_home=home;self.parking_recipe_bytes=0;self.last_demand=None;}Ok(())
     }
     pub(crate) fn set_parking_source_homes(&mut self,tickets:&[Ticket])->Result<()>{
         if claim_parking_sources(&self.cache,&self.index,&mut self.parking_source_homes,tickets)?{self.last_demand=None;}Ok(())
@@ -491,8 +436,7 @@ impl Streaming {
     }
     pub(crate) fn clear_parking_source_claims(&mut self){
         let changed=self.parking_wire_home.take().is_some()||self.parking_source_homes.iter().any(Option::is_some);
-        self.parking_recipe_blocked=false;
-        self.parking_retry=None;
+        self.parking_recipe_bytes=0;
         self.parking_source_homes.fill(None);if changed{self.last_demand=None;}
     }
     fn parking_wire_priority(&self)->Option<Ticket>{self.parking_wire_home.filter(|t|self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&r.payload.is_some()))}
@@ -511,28 +455,24 @@ impl Streaming {
     pub(crate) fn parking_wire_receipt(&self,ticket:Ticket)->Option<&Arc<sop_world::native_wires::Receipt>>{
         self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))
     }
-    pub(crate) fn cancel_city_source(&mut self){*self.medical_pages.get_mut()=None;self.prune_private(true);self.set_private_target(None);self.parking_share=None;self.parking_gap=Default::default();self.navigation.cancel_city();self.passenger_ahead=PassengerAhead::default();self.platform_tiles=None;self.platform_origin=None;self.platform_missing=None;self.rider_support=None;self.clear_parking_source_claims();}
-    pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool,scatter:bool,load_now_target:Option<[f64;2]>)->Result<()> {
+    pub(crate) fn cancel_city_source(&mut self){self.services=Default::default();self.prune_private(true);self.set_private_target(None);self.navigation.cancel_city();self.passenger_ahead=PassengerAhead::default();self.platform_tiles=None;self.platform_origin=None;self.platform_missing=None;self.rider_support=None;self.clear_parking_source_claims();}
+    pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],scatter:bool,load_now_target:Option<[f64;2]>)->Result<()> {
         anyhow::ensure!(tickets.len()<=CPU_WORLDS,"Source constructor support ticket envelope");
         let mut next=[None;CPU_WORLDS];for (n,ticket) in tickets.iter().enumerate(){
             anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor support owner retired");next[n]=Some(*ticket);
         }
         if self.scatter_pending != scatter {
             self.scatter_pending = scatter;
-            if let Some(window) = &mut self.scatter_window {
-                *window = Default::default();
-            }
             self.last_demand = None;
         }
         if self.load_now_target!=load_now_target {
-            // Several live placement passes follow the private save roster.
-            // Bridge that gap using only already paid floors. A new restore
-            // supersedes the handoff, even if the old pass never started.
-            self.restore_handoff=load_now_target.is_none().then(Instant::now);
             self.load_now_target=load_now_target;
             self.last_demand=None;
         }
-        if next!=self.constructor_tickets||required!=self.constructor_required{self.constructor_tickets=next;self.constructor_required=required;self.last_demand=None;}
+        if next != self.constructor_tickets {
+            self.constructor_tickets = next;
+            self.last_demand = None;
+        }
         // sync_support has consumed the opaque transfer, or the real cold
         // lifetime has ended. A subsequent publication may now hand off again.
         self.constructor_replacement = None;
@@ -975,12 +915,8 @@ impl Streaming {
             platform_missing:None,
             rider_support:None,
             constructor_tickets:[None;CPU_WORLDS],
-            constructor_required:true,
             placement:Default::default(),
             scatter_pending:false,
-            scatter_window: (std::env::var_os("SOP_SCATTER_WINDOW").as_deref()
-                == Some(std::ffi::OsStr::new("1"))).then(scatter_handoff::Handoff::default),
-            restore_handoff:None,
             load_now_target:None,
             constructor_replacement:None,
             ground_spacing:None,
@@ -1050,12 +986,9 @@ impl Streaming {
             shade_revision:u64::MAX,
             downloads: Default::default(),
             wire_backpressure: None,
-            parking_gap:Default::default(),parking_share:None,
-            parking_retry:None,parking_wire_home:None,parking_recipe_blocked:false,parking_source_homes:[None;49],
+            parking_wire_home:None,parking_recipe_bytes:0,parking_source_homes:[None;49],
             donors:Default::default(),
-            returned:Default::default(),
-            medical_pages: Default::default(),
-            floor_join: None,
+            services: Default::default(),
             reclaim_job: None,
             physics_jobs: BTreeMap::new(),
             upgrades: Default::default(),
@@ -1070,13 +1003,12 @@ impl Streaming {
     }
     pub(crate) fn street_detail_admission_ready(&self,bytes:usize)->bool{
         if self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some_and(|region|match region{SupportRegion::Rider(b)=>!self.ready_region(b),SupportRegion::Boat(b)|SupportRegion::SourceCrowd(b)|SupportRegion::SourceConsumer(b)=>!self.source_crowd_region_ready(b)}){return false;}
-        let worker=self.r1_worker_budget().bytes().saturating_sub(self.worker_pool.idle_bytes()+self.worker_pool.lent_bytes());
+        let worker=self.r1_worker_budget().bytes().saturating_sub(self.worker_pool.idle_bytes());
         bytes.checked_add(worker).is_some_and(|need|need<=self.cache.cpu_limit().saturating_sub(self.cache.counts().cpu_bytes))
     }
     pub(crate) fn reserve_street_detail_cpu(&self,bytes:usize)->Option<sop_world::streaming::TemporaryCpu>{if self.street_detail_admission_ready(bytes){self.cache.reserve_temporary_cpu(bytes)}else{None}}
     pub fn physics_map_scope(&self)->Option<&Arc<crate::native_physics_main::MapScope>>{self.map_scope.as_ref()}
     pub fn physics_tile_complete(&mut self,ticket:Ticket) {
-        if self.floor_join.as_ref().is_some_and(|(t,_)| *t==ticket) { self.floor_join=None; }
         self.physics_jobs.remove(&ticket);
         self.restore_r1_worker();
     }
@@ -1084,7 +1016,7 @@ impl Streaming {
         sop_world::tile_job::physics_budget::WorkerBudget::for_facade_cache(self.facades.is_some())
     }
     fn constructor_source_bounds(&self)->Option<[[f64;2];2]> {
-        match self.rider_support {Some(SupportRegion::SourceCrowd(b)) if self.constructor_required=>Some(b),_=>None}
+        match self.rider_support {Some(SupportRegion::SourceCrowd(b))=>Some(b),_=>None}
     }
     fn constructor_source_pending(&self)->bool {
         (self.signs_requested||self.source.inner.dynamic_country().is_some())&&self.constructor_source_bounds().is_some_and(|b|self.coverage.source_support(b)
@@ -1097,12 +1029,31 @@ impl Streaming {
             ||self.signs_requested&&self.sources.as_ref().is_some_and(|s|s.traffic_sign_source().is_some());
         worker_pool::source_budget(source_ground,false,false,self.facades.is_some(),self.source.inner.dynamic_country().is_some())
     }
+    fn retained_cpu_limits(&self) -> (usize, usize) {
+        let city = self.physics_jobs.values().map(|(_, p)| p.bytes()).max().unwrap_or_default();
+        #[cfg(feature="rapier-physics")]
+        let city = city.max(self.upgrades.replacement_worker_bytes(&self.cache));
+        // The parking/close worker can add typed scratch after its first
+        // reservation. A private replacement can also retain its whole
+        // construction loan until publication. Neither is steady residency.
+        let settling = self.worker_pool.optional_jobs() != 0
+            || self.upgrades.awaiting_publication(&self.cache);
+        let building = city.max(self.worker_pool.optional_bytes());
+        let keep = self.memory.retained_cpu_limit(
+            &self.cache, self.worker_pool.idle.as_ref(), building, settling,
+        );
+        let paid = building.max(self.worker_pool.idle_bytes());
+        (keep, worker_pool::idle_limit(self.cache.cpu_limit(), keep, paid))
+    }
+    fn building_street(&self) -> bool {
+        !self.physics_jobs.is_empty() || self.upgrades.worker_running()
+    }
     pub(crate) fn restore_r1_worker(&mut self) {
         if self.map_scope.is_some() {
             let budget=if self.worker_pool.constructor_only(){self.constructor_worker_budget()}else{self.r1_worker_budget()};
             self.worker_pool.restore_with_budget(
                 &self.cache,
-                !self.physics_jobs.is_empty() || self.upgrades.worker_running(),
+                self.building_street(),
                 budget,
             );
         }
@@ -1131,12 +1082,6 @@ impl Streaming {
             .pending_jobs()
             .max(self.worker_pool.optional_jobs())+self.country_places.pending()
     }
-    fn r1_worker_lent(&self) -> bool {
-        self.worker_pool.lent()
-    }
-    fn take_r1_worker(&mut self) -> Option<sop_world::streaming::TemporaryCpu> {
-        self.worker_pool.take()
-    }
     pub fn cpu_admission_status(&self)->serde_json::Value{
         let rows:Vec<_>=self.cache.residents().filter_map(|r|r.cpu_rejection.map(|rejection|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"rejection":rejection}))).collect();
         // Failure status only: distinguish an actual required loading ticket
@@ -1151,39 +1096,18 @@ impl Streaming {
             "facade_max_upload_bytes":tile.facade_chunks.iter().map(|c|c.bytes()).max().unwrap_or(0),
             "land_use_max_upload_bytes":tile.land_use.as_ref().ok().and_then(Option::as_ref).and_then(|p|p.parts.iter().map(|p|p.gpu_bytes()).max()).unwrap_or(0)
         }))).collect();
-        serde_json::json!({"attempts":self.cpu_admission_attempts,"cpu_world_limit":self.cache.tile_limit(),"render_world_limit":crate::native_physics_main::SOURCE_CHUNKS,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"receiver_only":self.overlay_ground.status(&self.cache),"pending_tiles":pending,"memory_plan":self.gpu_profile.evidence(),"memory_policy":self.memory,"charged_now":gpu_profile::Governor::charged(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()),"source_gpu_profile":self.gpu_profile.tag(),"source_gpu_profile_bytes":self.gpu_profile.bytes(),"gpu_limit_bytes":self.cache.gpu_limit(),"required_actor_gpu_wait_bytes":self.required_actor_gpu_wait,"required_sign_gpu_wait_bytes":self.required_sign_gpu_wait,"coarse_pending":coarse,"required_render_gpu":self.required_gpu_status(),"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_required":self.constructor_required,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
+        serde_json::json!({"attempts":self.cpu_admission_attempts,"cpu_world_limit":self.cache.tile_limit(),"render_world_limit":crate::native_physics_main::SOURCE_CHUNKS,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"receiver_only":self.overlay_ground.status(&self.cache),"pending_tiles":pending,"memory_plan":self.gpu_profile.evidence(),"memory_policy":self.memory,"charged_now":gpu_profile::Governor::charged(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()),"source_gpu_profile":self.gpu_profile.tag(),"source_gpu_profile_bytes":self.gpu_profile.bytes(),"gpu_limit_bytes":self.cache.gpu_limit(),"required_actor_gpu_wait_bytes":self.required_actor_gpu_wait,"required_sign_gpu_wait_bytes":self.required_sign_gpu_wait,"coarse_pending":coarse,"required_render_gpu":self.required_gpu_status(),"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_required":true,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),"constructor_source_pending":self.constructor_source_pending(),"scatter_pending":self.scatter_pending,"source_retirement_ready":self.source_retirement_ready,
             "idle_cook_reservation_bytes":self.worker_pool.idle_bytes(),
-            "direct_cook_worker_reservation_bytes":self.worker_pool.lent_bytes(),
             "optional_source_worker_reservation_bytes":self.worker_pool.optional_bytes(),
             "shared_map_scope":self.map_scope.as_ref().map(|s|s.status()),
-            "captured_worker_reservation_bytes":self.physics_jobs.len()*self.r1_worker_budget().bytes(),
+            "captured_worker_reservation_bytes":self.physics_jobs.values().map(|(_, p)| p.bytes()).sum::<usize>(),
             "cache_cpu_bytes_including_temporary":self.cache.counts().cpu_bytes,
-            "cancelled_jobs":self.physics_jobs.values().filter(|c|c.load(std::sync::atomic::Ordering::Acquire)).count(),"upgrade":self.r1_upgrade_status(),"cpu_admission":self.cpu_admission_status()})
-    }
-    /// Exact actor quote retains priority until its same-cache admission succeeds.
-    /// No actor allocation or page credit is waived while the Queue still owns it.
-    pub(crate) fn require_actor_gpu(&mut self, bytes: Option<usize>) {
-        advance_actor_revision(&mut self.actor_gpu_revision);
-        if self.reserved_actor_gpu.as_ref().is_some_and(|p|Some(p.bytes())!=bytes){
-            // This is an unused reservation: no GPU object has been allocated.
-            self.reserved_actor_gpu=None;
-        }
-        if self.required_actor_gpu_wait != bytes {
-            self.required_actor_gpu_wait = bytes;
-            self.last_demand = None;
-        }
+            "cancelled_jobs":self.physics_jobs.values().filter(|(c, _)|c.load(std::sync::atomic::Ordering::Acquire)).count(),"upgrade":self.r1_upgrade_status(),"cpu_admission":self.cpu_admission_status()})
     }
     pub(crate) fn actor_funding(&mut self)->ActorFunding<'_>{ActorFunding{cache:&self.cache,scope:&self._cpu_admission_charge,revision:&mut self.actor_gpu_revision,wait:&mut self.required_actor_gpu_wait,reserved:&mut self.reserved_actor_gpu,last:&mut self.last_demand}}
-    pub(crate) fn reserve_actor_gpu(&mut self, bytes:usize)->Option<sop_world::streaming::TemporaryGpu>{
-        advance_actor_revision(&mut self.actor_gpu_revision);
-        let before=self.required_actor_gpu_wait;
-        let credit=reserve_actor_gpu_for(&self.cache,&mut self.required_actor_gpu_wait,&mut self.reserved_actor_gpu,bytes);
-        if before!=self.required_actor_gpu_wait{self.last_demand=None;}
-        credit
-    }
     fn actor_gpu_waiting(&self)->bool{self.required_actor_gpu_wait.is_some()||self.required_sign_gpu_wait.is_some()}
     pub(crate) fn set_source_retirement_ready(&mut self,ready:bool){self.source_retirement_ready=ready;}
     pub fn invalidate(&mut self) {
@@ -1222,7 +1146,7 @@ impl Streaming {
         // still fill idle time once the local sources are ready.
         if !self.cache.residents().any(|r| r.readiness == Readiness::Queued) {
             #[cfg(feature="rapier-physics")]
-            if !self.r1_worker_lent() && !self.upgrades.active()
+            if !self.upgrades.active()
                 && let Some(scope) = &self.map_scope
                 && let Some(work) = physics.plan_initial_recipe(&self.cache,
                     crate::native_traffic::population_point(game, None), scope, self.memory.collision_cpu_target())
@@ -1246,7 +1170,7 @@ impl Streaming {
         self.downloads.poll(&mut self.cache, Instant::now());
         // Retained-capacity failures have their own requeue policy.
         // Their measured-size permit must exist before requests marks Loading.
-        self.check_live_donors(Instant::now(), game, runtime);
+        if self.donors.live() { self.handoff_donors(Instant::now(), runtime); }
         self.cache.requeue_cpu_capacity();
         let mut retry_permits:[Option<sop_world::streaming::RetainedPermit>;2]=[None,None];let mut retry_reserved=0;let mut retry_rows=[None;2];
         let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu,sop_world::tile_job::physics_budget::WorkerBudget)>;2]=[None,None];
@@ -1255,8 +1179,7 @@ impl Streaming {
         let constructor_budget=self.constructor_worker_budget();
         let constructor_support=self.constructor_source_bounds();
 
-        let mut idle_worker=self.take_r1_worker();
-        let worker_lent=self.r1_worker_lent();
+        let mut idle_worker=self.worker_pool.idle.take();
         let optional_worker=self.worker_pool.optional_jobs()!=0;
         let coverage=&self.coverage;
         // Two independent ordinary tiles may share the existing job window.
@@ -1268,25 +1191,12 @@ impl Streaming {
         let driving = !cold && game.driving && destination.is_none() && !self.scatter_pending
             && !scatter_handoff && constructor_support.is_none() && self.rider_support.is_none()
             && !self.worker_pool.priority() && !self.required_source_cpu_wait() && pairable;
-        static PAIR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let floor_trial = !cold && game.driving && destination.is_none() && self.scatter_pending
-            && constructor_support.is_some() && self.placement.target.is_none() && pairable
-            && constructor_budget == sop_world::tile_job::physics_budget::WorkerBudget::SourceGround
-            && *PAIR.get_or_init(|| std::env::var_os("SOP_LATE_FLOOR_PAIR").as_deref()==Some(std::ffi::OsStr::new("1")));
-        let late = self.floor_join.as_ref().filter(|(first,job)| floor_trial && external==0
-            && self.physics_jobs.len()==1 && !job.is_finished()
-            && self.physics_jobs.get(first).is_some_and(|c| !c.load(std::sync::atomic::Ordering::Acquire))
-            && !physics.is_some_and(|p| p.capture_required(first.tile))
-            && constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut ids|ids.any(|t|t==first.tile))))
-            .map(|(first,_)| *first);
-        let mut joined_late=false;
-        let allow_gap = driving && parking_window::gap_enabled();
         let optional_turn=self.view_distance.yield_optional(now);
         let mut tickets=self.cache.requests_along_road(external,road,|cache,ticket| {
             let pause_candidate=self.view_distance.yield_candidate(ticket.tile, now);
             let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
             // The simulation consumes a completed scatter choice on the next
-            // redraw. Keep its slot free for one turn (or the bounded trial) so an unrelated build
+            // redraw. Keep its slot free for one turn so an unrelated build
             // cannot occupy both source workers before the next choice.
             if scatter_handoff && !constructor
                 && !physics.is_some_and(|p|p.capture_required(ticket.tile))
@@ -1312,18 +1222,8 @@ impl Streaming {
                 retry_rows[retry_reserved]=Some(CpuAttempt{ticket,rejection,headroom_before});
                 retry_permits[retry_reserved]=Some(permit);retry_reserved+=1;return true;
             }
-            if worker_lent || optional_worker || self.upgrades.active(){return false;}
-            if !self.physics_jobs.is_empty() {
-                let Some(first)=late else {return false;};
-                if !constructor || reserved!=0 || physics.is_some_and(|p|p.capture_required(ticket.tile))
-                    || self.source.inner.needs_country_worker(ticket.tile)
-                    || !self.memory.companion_fits(cache.counts(),worker_budget.bytes()) {return false;}
-                let Some(loan)=worker_pool::late_floor_pair(cache,first,ticket) else {return false;};
-                permits[0]=Some((ticket,loan,worker_budget));
-                reserved=1;
-                joined_late=true;
-                return true;
-            }
+            if optional_worker || self.upgrades.active(){return false;}
+            if !self.physics_jobs.is_empty() { return false; }
             pairable &= !physics.is_some_and(|p|p.capture_required(ticket.tile))
                 && !self.source.inner.needs_country_worker(ticket.tile)
                 && cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none());
@@ -1335,16 +1235,6 @@ impl Streaming {
                 if driving && [*prior,ticket].into_iter().all(|t|
                     !self.required_gpu.protected(t) && cache.resident(t.tile)
                         .is_some_and(|r|!r.cpu_required() && !r.required())) {
-                    return false;
-                }
-                if allow_gap && [*prior,ticket].into_iter().all(|t|
-                    !self.required_gpu.protected(t) && cache.resident(t.tile)
-                        .is_some_and(|r|r.cpu_required() && !r.gpu_requested()))
-                    && self.parking_gap.take(now,[prior.tile.0,prior.tile.1],[ticket.tile.0,ticket.tile.1])
-                {
-                    // Start the first job now. No later job may jump the companion.
-                    pairable=false;
-                    tracing::debug!(target:"sop_native::road",?prior,?ticket,"parking reserved companion slot");
                     return false;
                 }
                 // Background ground and prefetch tickets can both request
@@ -1402,7 +1292,7 @@ impl Streaming {
             }
         }
         let mut private=[None,None];
-        if cold && pairable && tickets.is_empty() && !worker_lent && !optional_worker
+        if cold && pairable && tickets.is_empty() && !optional_worker
             && !self.upgrades.active() && self.cache.residents().all(|r|r.payload.is_some())
             && self.cache.cpu_headroom()>=3*sop_world::tile_job::physics_budget::WORKER_BYTES {
             while reserved<2 && self.donors.more(){
@@ -1422,9 +1312,7 @@ impl Streaming {
         }
         if let Some(permit)=idle_worker {self.worker_pool.give_back(permit);}
         for row in retry_rows.into_iter().flatten(){self.cpu_admission_recent[(self.cpu_admission_attempts%8)as usize]=Some(row);self.cpu_admission_attempts=self.cpu_admission_attempts.saturating_add(1); }
-        let mut previous=if joined_late {
-            self.floor_join.take().map(|(_,job)|job)
-        } else {None};
+        let mut previous = None;
         for (slot,ticket) in tickets.into_iter().enumerate() {
             let donor=private.get_mut(slot).and_then(Option::take);
             if !cold && donor.is_none() && self.placement.target.is_some()
@@ -1463,69 +1351,63 @@ impl Streaming {
             // consume it instead of launching a second identical producer.
             let captured_donor = !cold && donor.is_none() && retry_reserved == 0
                 && landmark_home != Some(ticket.tile) && self.donors.captured(ticket.tile);
-            // Some streets start life as CPU ground for a visible neighbour.
-            // Preserve their collision input during that same build. Use the
-            // existing startup and driving radii, with no new demand or upload.
-            // The first scatter also visits the immediate neighbours of
-            // the visible ring. If this normal constructor owns a full,
-            // upgradeable loan, seal the exact input here. Do not retry
-            // a smaller recipe, add a job, or fund a speculative permit.
-            let opening_support = constructor && !cold && donor.is_none()
-                && external == 0 && reserved == 1 && retry_reserved == 0
-                && (self.load_now_target.is_some()
-                    || physics.is_some_and(|p| p.scripted_sequence().unwrap_or(0) == 0));
-            let local = !cold && !constructor && destination.is_none();
-            let startup = local && (self.load_now_target.is_some()
-                || physics.is_some_and(|p| p.scripted_sequence().unwrap_or(0) == 0));
-            let local_page = self.cache.resident(ticket.tile).is_some_and(|r|
-                r.gpu_requested() || (r.cpu_required() && local
-                    && (startup || (game.driving && !self.scatter_pending))));
-            let mut prepaid_capture = false;
+            // The city has already chosen the live pages. Retain the collision
+            // input in that same job, whether traffic needs the street before
+            // the player or after. Only the later shape cook predicts motion.
+            // Private startup donors and placements still have their own bounds.
+            let opening = self.load_now_target.is_some()
+                || physics.is_some_and(|p| p.scripted_sequence().unwrap_or(0) == 0);
+            let opening_support = opening && constructor && !cold && donor.is_none()
+                && external == 0 && reserved == 1 && retry_reserved == 0;
+            let local = !cold && destination.is_none();
+            let startup = local && opening && !constructor;
+            // The producer has a real ticket and a paid construction loan.
+            // A CPU prediction may have no image or current actor yet.
+            let live_page = local && !opening && !self.scatter_pending;
+            // The city is building this full page anyway. Keeping its funded
+            // input does not start a second worker or widen the view.
+            let capture_view = if live_page {
+                self.memory.accepted_view()
+            } else {
+                self.memory.collision_lookahead()
+            };
+
             let warm=(donor.is_none() || cold_neighbor) && !capture && signs_requested && shell_request==sop_world::building_shell::Request::Requested
                 && !captured_donor
                 && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
                 && physics.is_some_and(|p|p.requested())
                 && source.inner.dynamic_country().is_none()
                 && (cold_neighbor || self.cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none()))
-                && self.memory.collision_lookahead().is_some_and(|radius|
-                    worker_pool::journey_source(player, centre, index.tile, radius,
-                            cold_neighbor || opening_support || (startup && local_page),
-                        (local && game.driving).then_some([game.car.vx, game.car.vy]))
-                    // Opening support can become an actor's road much later,
-                    // just like parking donors. Use the same narrow departure
-                    // projection only on an already scheduled constructor.
-                    || (cold_neighbor || opening_support) && worker_pool::departure_source(
-                        player, centre, index.tile, radius,
-                        if game.driving { game.car.h } else { game.walker.h })
+                && capture_view.is_some_and(|radius|
+                    // Startup already bounded these pages by the accepted ring,
+                    // donor slots and actual jobs. A second heading prediction
+                    // loses the input for traffic arriving from behind.
+                    live_page || cold_neighbor || startup || opening_support
+                    || worker_pool::near_source(player, centre, index.tile, radius)
                     // Placement requests precede the wider startup cohort.
                     // Keep the live view and cap speculative collision work
                     // at the smaller of the placement and accepted view radii.
                     || destination.is_some_and(|(point, limit)|
                         worker_pool::near_source(point,centre,index.tile,radius.min(limit))))
                 && prepared.as_mut().is_some_and(|(_,permit,budget)| {
-                    if worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget(),opening_support) {
-                        return true;
-                    }
-                    // A separately paid projection cannot consume this tile's
-                    // capture allowance. Retain the single world, job-window
-                    // and follow-up worker guarantees under the small budget.
-                    let projection_only = external == 1
-                        && self.tram_rails.pending_jobs() + self.tram_bed.pending_jobs()
-                            + self.shades.pending_jobs() + self.water.pending_jobs() == 1;
-                    // A running collision lookahead owns its entire quote.
-                    // A single funded city job beside it can still retain
-                    // its own collision input on join, exactly as with shade.
-                    let paid_shape = external == 1 && physics.is_some_and(|p| p.cooking_ahead());
-                    prepaid_capture = donor.is_none() && !constructor
-                        && (external == 0 || projection_only || paid_shape)
+                    // A separately charged projection or speculative cook
+                    // does not overlap this worker's permit. Capture the
+                    // ground for a real contact in this same job as well.
+                    let independent = external == 1 && (physics.and_then(|p| p.cooking_ahead()).is_some()
+                        || self.tram_rails.pending_jobs() + self.tram_bed.pending_jobs()
+                            + self.shades.pending_jobs() + self.water.pending_jobs() == 1);
+                    let after_join = if opening_support {
+                        Some(2)
+                    } else if donor.is_none() && (external == 0 || independent)
                         && reserved == 1 && retry_reserved == 0 && self.physics_jobs.is_empty()
-                        && local_page
-                        && worker_pool::prepaid_capture(&self.cache, permit, *budget);
-                    prepaid_capture
+                        && (live_page || !constructor && (startup || cold)) {
+                        Some(1)
+                    } else { None };
+                    worker_pool::fund_lookahead(&self.cache, permit, budget, self.r1_worker_budget(), after_join)
                 });
             tracing::debug!(target:"sop_native::residency", ?ticket, capture, warm, cold, startup,
-                local_page, constructor, opening_support, prepaid_capture, captured_donor, external, reserved, retry_reserved,
-                live_drive=driving, active=game.driving, protected=self.required_gpu.protected(ticket),
+                constructor, opening_support, captured_donor, external, reserved, retry_reserved,
+                live_drive=driving, active=game.driving, live_page, protected=self.required_gpu.protected(ticket),
                 visual=self.cache.resident(ticket.tile).is_some_and(|r| r.gpu_requested()),
                 needed=self.cache.resident(ticket.tile).is_some_and(|r| r.required()),
                 cpu=self.cache.resident(ticket.tile).is_some_and(|r| r.cpu_required()),
@@ -1537,7 +1419,9 @@ impl Streaming {
             let retry_permit=retry_permits.iter_mut().find(|p|p.as_ref().is_some_and(|p|p.ticket()==ticket)).and_then(Option::take).map(Arc::new);
             let retry_scope=retry_permit.as_ref().map(|_|self._cpu_admission_charge.clone());
             let cancel=source_worker.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
-            if let Some(cancel)=&cancel {self.physics_jobs.insert(ticket,cancel.clone());}
+            if let (Some(cancel), Some(pin)) = (&cancel, &permit) {
+                self.physics_jobs.insert(ticket, (cancel.clone(), worker_pool::Building::new(&self.cache, pin)));
+            }
             // The destination can otherwise require a complete second World
             // just to install a placed model. Only use the funded warm job
             // when all offers use independent placement, never donor grids.
@@ -1553,50 +1437,8 @@ impl Streaming {
                         }))
             }).cloned();
             let staged=if !cold && !capture && !warm && retry_permit.is_none(){
-                permit.as_ref().and_then(|loan|{
-                    let staged=self.donors.take(ticket.tile,ground_work,&index,loan);
-                    if !returned_donors::enabled() || self.source.inner.dynamic_country().is_some(){return staged}
-                    if returned_donors::people() {
-                        // Only CPU-only placement jobs seed this cache. A later
-                        // ordinary request may consume the same complete preparation.
-                        // Captures, lookahead and retry permits were excluded above.
-                        if staged.is_none() && donor.is_none() && signs_requested
-                            && !self.memory.pressure() && physics.is_some_and(|p| p.requested())
-                            && self.cache.resident(ticket.tile).is_some_and(|r| r.cpu_rejection.is_none())
-                        {
-                            let seed = self.scatter_pending && constructor
-                                && self.cache.resident(ticket.tile).is_some_and(|r|
-                                    r.cpu_required() && !r.gpu_requested());
-                            if seed {
-                                self.returned.mark(ticket,ground_work,&self.cache);
-                            }
-                            let reuse = self.returned.take(ticket,ground_work,&index,loan)
-                                .filter(|p| p.world.render_roof_clutter == roof_clutter);
-                            if reuse.is_some() && !seed {
-                                tracing::debug!(target:"sop_native::scatter", ?ticket, constructor,
-                                    "ordinary tile reuse");
-                            }
-                            return reuse;
-                        }
-                        return staged;
-                    }
-                    if staged.is_some() {
-                        self.returned.mark(ticket,ground_work,&self.cache);
-                        return staged;
-                    }
-                    if self.scatter_pending && constructor && !self.memory.pressure() {
-                        return self.returned.take(ticket,ground_work,&index,loan);
-                    }
-                    None
-                })
+                permit.as_ref().and_then(|loan| self.donors.take(ticket.tile, ground_work, &index, loan))
             }else{None};
-            if driving && parking_window::share_enabled() && !capture && !warm && !constructor
-                && donor.is_none() && retry_permit.is_none() && staged.is_none()
-                && !self.required_gpu.protected(ticket)
-                && self.cache.resident(ticket.tile).is_some_and(|r|!r.cpu_required()&&!r.required())
-            {
-                self.parking_share=Some(ticket);
-            }
             let scratch = if source_worker && staged.is_none() {
                 source.inner.country_scratch(&self.cache, ticket.tile)
             } else { None };
@@ -1628,10 +1470,6 @@ impl Streaming {
                 && self.parking_wire_priority().is_none()
                 && self.cache.resident(ticket.tile).is_some_and(|r| r.cpu_required() && !r.gpu_requested())
                 && std::env::var_os("SOP_LAND_BANK").is_some();
-            let save_join=floor_trial && reserved==1 && !joined_late && constructor && !capture && !warm
-                && staged.is_none() && retry_permit.is_none() && donor.is_none()
-                && worker_budget==constructor_budget && self.cache.resident(ticket.tile)
-                    .is_some_and(|r|r.cpu_required() && !r.gpu_requested());
             let prior=previous.take();
             let scatter_trace = self.scatter_pending
                 && tracing::enabled!(target: "sop_native::scatter", tracing::Level::DEBUG);
@@ -1645,7 +1483,7 @@ impl Streaming {
             }
             if scatter_trace {
                 tracing::debug!(target:"sop_native::scatter", ?ticket, constructor, capture, warm, defer_land,
-                    paired=prior.is_some(), joined_late, external, pairable, worker_bytes=worker_budget.bytes(),
+                    paired=prior.is_some(), external, pairable, worker_bytes=worker_budget.bytes(),
                     bounds=?constructor_support, "dispatch");
             }
             let job=runtime.spawn(async move {
@@ -1743,7 +1581,7 @@ impl Streaming {
                 };
                 let _=proxy.send_event(event);
             });
-            if reserved==2 {previous=Some(job);} else if save_join {self.floor_join=Some((ticket,job));}
+            if reserved==2 {previous=Some(job);}
         }
         Ok(())
     }
@@ -1836,7 +1674,6 @@ impl Streaming {
             load_target,
             activity_target,
             support_target,
-            precredit_pages, ambulances,
         } = view;
         let mut bytes_left = sop_world::models::landmarks::upload_budget::FRAME_BYTES;
         let landmark_walker=(!game.driving&&game.boarding.play.is_none()&&game.walker_support.level.unwrap_or(0)==0&&game.walker.flight.is_none()&&!options.external_walker_motion&&self.rider_support.is_none()).then_some([game.walker.x,game.walker.y]);
@@ -1849,12 +1686,8 @@ impl Streaming {
             || physics.as_deref().is_some_and(|p| p.awaiting_configuration()));
         let pending=self.constructor_source_pending();
         let constructor_changed=self.worker_pool.set_constructor(pending);
-        let eligible_handoff=!pending && self.scatter_pending
+        let scatter_handoff = constructor_changed && !pending && self.scatter_pending
             && self.constructor_source_bounds().is_some() && !cpu_needed;
-        let scatter_handoff = match &mut self.scatter_window {
-            Some(window) => window.hold(Instant::now(), constructor_changed, eligible_handoff),
-            None => constructor_changed && eligible_handoff,
-        };
         if self.worker_pool.set_phase(cpu_needed, bootstrap, busy)||constructor_changed {
             self.last_demand = None;
         }
@@ -1864,13 +1697,9 @@ impl Streaming {
         // away several other streets and start recooking them on this frame.
         #[cfg(feature="rapier-physics")]
         if let Some(p) = physics.as_deref_mut() {
-            if let Some(worker) = p.deferred_worker() {
-                self.worker_pool.yield_to_finished(worker);
-            }
             let target = if self.required_source_cpu_wait() { 0 } else { self.memory.collision_cpu_target() };
-            p.trim_recipes(&self.cache, target, point, self.worker_pool.credit().map(|p| p.as_ref()),
-                self.memory.collision_lookahead().is_some() || self.memory.checking_cpu(),
-                self.upgrades.replacement_worker_bytes(&self.cache));
+            p.trim_recipes(&self.cache, target, point, self.retained_cpu_limits().0,
+                self.memory.collision_lookahead().is_some());
         }
         self.restore_r1_worker();
         // Establish the mandatory claim before an optional R1 candidate can
@@ -1886,7 +1715,7 @@ impl Streaming {
         let before_upgrade=self.joined;
         if let Some(p)=physics.as_deref_mut() {
             #[cfg(feature="rapier-physics")]
-            if continuation.is_none(){p.retire_unused()?;}
+            if continuation.is_none(){p.retire_unused(&self.cache)?;}
             if self.source_retirement_ready||continuation.is_some() {self.update_r1_upgrade(p,renderer,&mut bytes_left,eye,continuation)?;}
             else {self.upgrades.hold_source_retirement();}
         }
@@ -1911,20 +1740,6 @@ impl Streaming {
         if self.worker_pool.set_phase(cpu_needed,bootstrap,busy)||constructor_changed{self.last_demand=None;}
         self.restore_r1_worker();
         drop(upgrade_phase);
-        // A wall timer can expire in the middle of a blocked placement
-        // even though the simulation has not moved. On a fresh R2 scene
-        // test a fixed step horizon for the already paid restore floors.
-        #[cfg(feature="rapier-physics")]
-        let restore_step = if self.restore_handoff.is_some() && step_handoff_enabled() {
-            physics.as_deref().and_then(|p| p.scripted_sequence())
-        } else { None };
-        #[cfg(not(feature="rapier-physics"))]
-        let restore_step: Option<u64> = None;
-        if restore_step.is_some_and(|step| step >= RESTORE_FLOOR_STEPS) {
-            self.restore_handoff = None;
-            self.last_demand = None;
-            tracing::debug!(target:"sop_native::scatter", ?restore_step, "restore floor horizon");
-        }
         let demand_phase = phase("world_demand");
         if self
             .last_demand
@@ -1947,7 +1762,6 @@ impl Streaming {
                     load_target,
                     activity_target,
                     support_target,
-                    precredit_pages, ambulances,
                 },
                 city,
                 options,
@@ -1957,8 +1771,9 @@ impl Streaming {
                 // must keep the same support ticket until reupload completes.
                 |tile| (!density_ready||self.rider_support.is_some()||self.navigation.city_is_held()) && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
             )?;
-            if let Some(pages) = self.medical_pages.get_mut() {
-                service_support::request_pages(&mut demand, pages.held());
+            for pages in [&mut self.services.brigade, &mut self.services.medical, &mut self.services.refuse] {
+                let pages = pages.get_mut();
+                service_support::request_ground(&mut demand, pages.held());
             }
             #[cfg(feature="rapier-physics")]
             if self.bridge_rims.is_some() && game.driving && game.car_support.level.is_some_and(|l|l>0) {
@@ -2006,7 +1821,7 @@ impl Streaming {
                     if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.cpu_required=true;}else{demand.push(sop_world::streaming::Demand{ cpu_required: true, gpu_requested: false,tile,priority:1,required:false});}
                 }}
             }
-            for ticket in self.constructor_tickets.iter().flatten().filter(|_|self.constructor_required){
+            for ticket in self.constructor_tickets.iter().flatten(){
                 anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor held World ticket changed");
                 if let Some(row)=demand.iter_mut().find(|row|row.tile==ticket.tile){row.cpu_required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{ cpu_required: true, gpu_requested: false,tile:ticket.tile,priority:0,required:false});}
             }
@@ -2097,29 +1912,30 @@ impl Streaming {
                     }
                 }
             }
-            // A live parking home stays pinned through the complete recipe.
-            // Once its wires exist, the home alone is not a request for more
-            // memory. Evicting its neighbors here destroys their identities
-            // and sends the next parking pass back through the same tiles.
+            // The wire lane may be busy even when its entire invoice fits.
+            // Keep the home and its missing donors pinned. Reclaim other paid
+            // streets only for an actual shortfall, using the same worker quote
+            // as the upgrade lane or the recipe that was refused after wiring.
             let parking = self.parking_wire_priority();
-            let parking_pressure = parking.is_some_and(|ticket|
-                self.parking_recipe_blocked || self.parking_wire_receipt(ticket).is_none());
-            let cpu_blocked = self.memory.needs_world_room(
+            let parking_pressure = parking.is_some() && self.parking_wire_cpu_need()?
+                .map_or(self.parking_recipe_bytes, |(bytes, _)| bytes) > self.cache.cpu_headroom();
+            let (retention_limit, spare) = self.retained_cpu_limits();
+            // A refused producer needs immediate room. Crossing the soft
+            // target alone still permits already paid CPU pages up to
+            // the projected limit. GPU and worker credit stay separate.
+            let blocked = self.required_source_cpu_wait() || self.benches.preparation_cpu_bytes().is_some()
+                || self.poles_cpu_wait() || self.actor_gpu_waiting() || parking_pressure || !density_ready;
+            let needs_room = blocked || self.memory.needs_world_room(
                 &self.cache, self.gpu_profile.bytes().saturating_sub(self.cache.gpu_capacity()),
-            ) || (parking.is_some() && self.parking_recipe_blocked)
-                || self.required_source_cpu_wait() || self.benches.preparation_cpu_bytes().is_some()
-                || self.poles_cpu_wait();
-            let needs_room=cpu_blocked||self.actor_gpu_waiting()||parking_pressure||!density_ready;
-            let mandatory_residency=needs_room||parking.is_some()||self.worker_pool.priority()||self.rider_support.is_some();
-            if !needs_room && let Some(pages) = precredit_pages {
-                pages.retain_paid(&mut demand, |id| self.cache.playable(id));
-            }
+                retention_limit,
+            );
+            let mandatory_residency = needs_room || self.memory.pressure() || parking.is_some()
+                || self.worker_pool.priority() || self.rider_support.is_some();
             if mandatory_residency {
                 let pinned=self.upgrades.render_pin().map(|t|t.tile);
                 let parking_only = parking.is_some() && !self.worker_pool.priority()
                     && self.rider_support.is_none() && self.worker_pool.optional_jobs() != 0;
-                let funded = self.worker_pool.funded_source(&self.cache, self.r1_worker_budget());
-                support_residency::retain(&self.cache, &mut demand, pinned, needs_room, parking_only || funded);
+                support_residency::retain(&self.cache, &mut demand, pinned, needs_room, parking_only, retention_limit);
                 if self.worker_pool.priority()||self.actor_gpu_waiting(){
                     // A CPU support pin may also occur in the ordinary optional
                     // camera ring. The same applies to a refused actual actor
@@ -2187,72 +2003,15 @@ impl Streaming {
                     self.view_distance.refusal_logged=true;
                 }
                 self.view_distance.error=Some("complete independent render/current owner union refused");None}}};
-            if render_union.is_some() && !cpu_blocked && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES {
-                if !cold_support && !needs_room {
+            if render_union.is_some() && !blocked {
+                if !cold_support && !needs_room && self.cache.counts().cpu_bytes <= retention_limit {
                     self.retain_openings(&mut demand);
                 }
-                // During Auto startup an accepted parking support world can
-                // lose its last pin just before the first wider view needs it.
-                // Keep only paid collision rows, with the same spare capacity
-                // required for private cold donors. No extra opening requests.
                 if matches!(self.gpu_profile, gpu_profile::Profile::FullCity(_)) {
-                    // A missing parking wire or actor image can suspend new
-                    // work without needing CPU bytes. Only retain paid CPU
-                    // rows after the whole mandatory union has been funded.
-                    let expansion = self.memory.auto_expansion() && self.donor_room();
-                    if !needs_room && (!cold_support || expansion) {
-                        // A save restore scatters the private roster before the
-                        // live crowd can report a pending pass. Reuse its paid
-                        // CPU floors across searches beyond the 49 image slots.
-                        // The save request has already moved into the candidate
-                        // at this point. Stock owns the target until commit.
-                        let restoring = expansion && (self.load_now_target.is_some()
-                            // Separate waves revisit tiles 6–8 s after the
-                            // scene appears. Keep the spare margin check on
-                            // every demand, including between placement holds.
-                            || self.restore_handoff.is_some_and(|t| restore_step.is_some()
-                                || t.elapsed() < Duration::from_secs(12)));
-                        support_residency::reuse_support(
-                            &self.cache, &mut demand, self.scatter_pending || restoring,
-                        );
-                    } else if !needs_room && self.scatter_pending && game.driving
-                        && load_target.is_none() && self.constructor_source_bounds().is_some()
-                        && std::env::var_os("SOP_DRIVE_FLOORS").as_deref()==Some(std::ffi::OsStr::new("1"))
-                        && self.donor_room()
-                    {
-                        // A driving scatter can displace paid parking floors even
-                        // below both memory targets. Retain only collision rows,
-                        // with no new work and no borrowing beyond the usual 49.
-                        let before=demand.len();
-                        support_residency::reuse_support(&self.cache,&mut demand,false);
-                        tracing::debug!(target:"sop_native::scatter",before,after=demand.len(),
-                            headroom=self.cache.cpu_headroom(),"driving floor reuse");
-                    } else if !needs_room && self.scatter_pending
-                        && let Some(release) = self.memory.scatter_release(
-                            self.cache.counts(), self.gpu_profile.bytes().saturating_sub(self.cache.gpu_capacity()),
-                        )
-                    {
-                        support_residency::trim_scatter(&self.cache, &mut demand, release);
-                    }
-                    if !ambulances.is_empty() && !expansion && !needs_room
-                        && !cold_support && self.donor_room()
-                    {
-                        let kept = support_residency::retain_matching(&self.cache, &mut demand, |p|
-                            service_support::near_patient(p.world.bounds, ambulances));
-                        if kept != 0 {
-                            tracing::debug!(target:"sop_native::residency", kept, "retained patient ground");
-                        }
-                    }
-                    // A fixed preset also narrows briefly while the opening
-                    // support set is assembled. Preserve paid worlds through
-                    // that handoff only with the same two-worker margin. The
-                    // 49-row cap and ordinary image retirement still apply.
-                    if expansion || (cold_support && !needs_room && !self.scatter_pending && self.donor_room()) {
-                        let kept=support_residency::retain_expansion(&self.cache,&mut demand);
-                        if kept!=0 {
-                            let name=if expansion { "auto_retained_expansion_cpu" } else { "cold_retained_expansion_cpu" };
-                            self.source.trace.span(name,Instant::now(),Some(kept));
-                        }
+                    let kept = support_residency::reuse_support(&self.cache, &mut demand, spare,
+                        |tile| physics.as_deref().map_or(0., |p| p.eviction_distance(point, tile.world.bounds)));
+                    if kept != 0 {
+                        self.source.trace.span("retained_cpu", Instant::now(), Some(kept));
                     }
                 }
             }
@@ -2273,7 +2032,8 @@ impl Streaming {
                         tracing::debug!(target:"sop_native::residency",
                             ticket=?row.ticket, state=?row.readiness, bytes=row.cpu_bytes,
                             visual=row.gpu_requested(), needed=row.required(), cpu=row.cpu_required(),
-                            rows=demand.len(), needs_room, cpu_blocked, cold_support,
+                            rows=demand.len(), needs_room, blocked, cold_support, retention_limit,
+                            mandatory_residency, parking=parking.is_some(), rider=self.rider_support.is_some(),
                             pressure=self.memory.pressure(), worker_priority=self.worker_pool.priority(),
                             donor_room=self.donor_room(), "outgoing street");
                     }
@@ -2284,7 +2044,7 @@ impl Streaming {
                             ready=counts.collision_ready, wanted=counts.wanted, omitted,
                             rows=demand.len(), capacity=demand.capacity(), slots=self.cache.tile_limit(),
                             cpu=counts.cpu_bytes, headroom=self.cache.cpu_headroom(),
-                            needs_room, cpu_blocked, parking_pressure, density_ready, cold_support,
+                            needs_room, blocked, parking_pressure, density_ready, cold_support,
                             pressure=self.memory.pressure(), actor_wait=self.actor_gpu_waiting(),
                             upgrade_wait=self.required_source_cpu_wait(), cpu_needed,
                             worker_priority=self.worker_pool.priority(), donor_room=self.donor_room(),
@@ -2297,21 +2057,14 @@ impl Streaming {
                             cpu=r.cpu_bytes, gpu=r.gpu_bytes, requested=r.gpu_requested(),
                             priority=r.priority(), required=r.cpu_required(), rows=demand.len(),
                             capacity=demand.capacity(), slots=self.cache.tile_limit(),
-                            headroom=self.cache.cpu_headroom(), needs_room, cpu_blocked, parking_pressure,
+                            headroom=self.cache.cpu_headroom(), needs_room, blocked, parking_pressure,
                             density_ready, cold_support, expansion=self.memory.auto_expansion(),
                             donor_room=self.donor_room(), bounds=?self.constructor_source_bounds(), "omitted");
                     }
                 }
                 let retire_cpu = phase("retire_world");
                 let mut reclaim = reclaim::Batch::new();
-                let retired=if returned_donors::enabled(){
-                    let now=Instant::now();
-                    let room=!cpu_blocked && !self.memory.pressure() && self.donor_room();
-                    let returned=&mut self.returned;
-                    returned.expire(now,room);
-                    self.cache.reconcile_fenced_with_retirement(demand,union.slice(),RENDER_RETIRE_CPU_BYTES,
-                        |cache,row|returned.retire(cache,row,room,now))?
-                } else if self.reclaim_job.as_ref().is_none_or(|job| job.is_finished()) {
+                let retired = if self.reclaim_job.as_ref().is_none_or(|job| job.is_finished()) {
                     self.cache.reconcile_fenced_with_retirement(demand, union.slice(), RENDER_RETIRE_CPU_BYTES,
                         |cache, row| reclaim.take(cache, row))?
                 } else {
@@ -2340,7 +2093,7 @@ impl Streaming {
                 for ticket in retired.tickets {
                     let retire_physics = phase("retire_physics");
                     if let Some(p)=physics.as_deref_mut(){p.retire(ticket)?;}
-                    if let Some(cancel)=self.physics_jobs.get(&ticket){cancel.store(true,std::sync::atomic::Ordering::Release);}
+                    if let Some((cancel, _))=self.physics_jobs.get(&ticket){cancel.store(true,std::sync::atomic::Ordering::Release);}
                     self.geometry_changed();
                     drop(retire_physics);
                     let _navigation = phase("retire_navigation");
@@ -2411,11 +2164,14 @@ impl Streaming {
             let other=self.cache.counts().pending_jobs+self.optional_source_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs();
             #[cfg(feature="rapier-physics")]
             let work = {
-                let available = other < self.cache.job_limit().min(2) && !self.r1_worker_lent()
+                let available = other < self.cache.job_limit().min(2)
                     && self.worker_pool.optional_jobs() == 0 && self.physics_jobs.is_empty();
-                let target = self.memory.collision_cpu_target();
+                // Only required shapes reach this path. Use the same hard limit
+                // as a standalone cook, with the companion's reserve intact.
+                // Speculation and retention still use the preset's target.
+                let limit = self.memory.accepted_view().map_or(0, |_| self.cache.cpu_limit());
                 let beside_visual = self.upgrades.companion_cook_span(p, &self.cache).filter(|_| available)
-                    .map(|span| (span, worker_pool::companion_cook(&self.cache, target, other)));
+                    .map(|span| (span, worker_pool::companion_cook(&self.cache, limit, other)));
                 // The in-flight build keeps its independent loan. Only lend
                 // the spare slot when the complete cook quote fits beside it.
                 // The same vehicle support can stop the city while the
@@ -2423,16 +2179,16 @@ impl Streaming {
                 // and the ordinary job ceiling in either camera mode.
                 let beside_city = load_target.is_none()
                     && self.constructor_source_bounds().is_none() && !self.scatter_pending
-                    && !self.upgrades.active() && !self.r1_worker_lent()
+                    && !self.upgrades.active()
                     && self.physics_jobs.len() == 1;
                 let beside_optional = load_target.is_none()
                     && self.physics_jobs.is_empty() && !self.upgrades.active()
                     && !self.scatter_pending && self.constructor_source_bounds().is_none()
                     && self.worker_pool.optional_jobs() == 1;
                 let city_credit = || {
-                    let (ticket, cancel) = self.physics_jobs.iter().next()?;
+                    let (ticket, (cancel, _)) = self.physics_jobs.iter().next()?;
                     if cancel.load(std::sync::atomic::Ordering::Acquire) { return None; }
-                    Some(worker_pool::city_companion(&self.cache, *ticket, target, other))
+                    Some(worker_pool::city_companion(&self.cache, *ticket, limit, other))
                 };
                 let companion = beside_visual.or_else(|| {
                     if beside_optional {
@@ -2448,18 +2204,17 @@ impl Streaming {
                     } else if beside_city {
                         city_credit().unwrap_or(0)
                     } else {
-                        worker_pool::companion_cook(&self.cache, target, other)
+                        worker_pool::companion_cook(&self.cache, limit, other)
                     };
-                    let work = p.plan_cook_with_cap(&self.cache, cap, None, Some((point, &refresh)))?;
+                    let work = p.plan_cook_with_cap(&self.cache, cap, &mut None, Some((point, &refresh)))?;
                     if work.is_some(){self.source.trace.span(span,Instant::now(),None);}
                     work
                 } else {
-                    p.plan_stream_cook(&self.cache,available && !self.upgrades.active(),self.worker_pool.credit())?
+                    p.plan_stream_cook(&self.cache, available && !self.upgrades.active(), &mut self.worker_pool.idle)?
                 };
                 if tracing::enabled!(target: "sop_native::residency", tracing::Level::DEBUG) {
                     let wait = (planned.is_none() && p.pending_jobs()==0 && p.missing_required_source(&self.cache)).then(|| {
                         let why = if let Some((span, _)) = companion { span }
-                            else if self.r1_worker_lent() { "lent" }
                             else if self.upgrades.active() { "replacement" }
                             else if !self.physics_jobs.is_empty() { "city" }
                             else if !available { "slots" }
@@ -2471,7 +2226,7 @@ impl Streaming {
                             pending=self.cache.counts().pending_jobs, city=self.physics_jobs.len(),
                             close=self.close.pending_jobs(), optional=self.worker_pool.optional_jobs(),
                             shades=self.shades.pending_jobs(), wires=self.wires.pending_jobs(),
-                            cap=companion.map_or(0, |c| c.1), target_bytes=target,
+                            cap=companion.map_or(0, |c| c.1), target_bytes=self.memory.collision_cpu_target(),
                             headroom=self.cache.cpu_headroom(), pressure=self.memory.pressure(),
                             "collision wait");
                     }
@@ -2513,7 +2268,7 @@ impl Streaming {
             && (self.physics_jobs.is_empty() || (
                 self.physics_jobs.len() == 1
                 && self.cache.counts().pending_jobs == 1
-                && self.physics_jobs.iter().all(|(loading, cancel)| {
+                && self.physics_jobs.iter().all(|(loading, (cancel, _))| {
                     !cancel.load(std::sync::atomic::Ordering::Acquire)
                         && self.cache.resident(loading.tile).is_some_and(|r|
                             r.ticket == *loading && r.ticket != ticket
@@ -2614,12 +2369,12 @@ impl Streaming {
         #[cfg(feature="rapier-physics")]
         let peer = self.upgrades.lookahead_peer().filter(|_| {
             external == 0 && load_target.is_none() && !self.scatter_pending
-                && self.constructor_source_bounds().is_none() && !self.r1_worker_lent()
+                && self.constructor_source_bounds().is_none()
                 && self.physics_jobs.is_empty() && self.navigation.pending_metadata_jobs() == 0
-                && !self.required_source_cpu_wait() && self.required_gpu.base_complete
+                && !self.required_source_cpu_wait()
         });
         #[cfg(feature="rapier-physics")]
-        if (idle && self.required_gpu.complete || peer.is_some()) && continuation.is_none()
+        if (idle || peer.is_some()) && continuation.is_none()
             && self.parking_wire_priority().is_none()
             && self.optional_source_jobs() == 0
             && self.wires.pending_jobs() + self.shades.pending_jobs() + self.tram_rails.pending_jobs()
@@ -2627,9 +2382,10 @@ impl Streaming {
             && let Some(p) = physics.as_deref_mut()
             && let Some(radius) = self.memory.collision_lookahead()
             && let Some(work) = p.plan_lookahead(&self.cache, point,
-                worker_pool::journey_point(point, self.index.tile, radius,
-                    (game.driving && !options.car_absent && options.player_air.is_none()
-                        && load_target.is_none()).then_some([game.car.vx, game.car.vy])), peer)
+                worker_pool::journey_point(point, self.index.tile, radius, self.constructor_source_bounds(),
+                    if options.player_air.is_none() && load_target.is_none() && !(game.driving && options.car_absent) {
+                        worker_pool::street_velocity(game)
+                    } else { None }), peer)
         {
             crate::native_physics_io::start_cook(work,runtime,proxy);
         }
@@ -2789,7 +2545,7 @@ impl Streaming {
         drop(projection_phase);
         // Reconciliation can retire a world or attach a navigation batch after
         // the opening density pass. Publish its receipts before deciding whether
-        // to advance. Missing real page credit still leaves tick_wait in force.
+        // to advance. Missing real page credit still prevents the new revision from running.
         if density_ready && !self.built_up_ready() {
             self.built_up.refresh(
                 &self.index, &self.cache, self.navigation.revision(),
@@ -2840,7 +2596,13 @@ impl Streaming {
         g: &sop_core::play::Game,
         options: sop_core::play::PlayOptions,
     ) -> bool {
-        self.current_view_ready() && self.built_up.ready(self.navigation.revision()) && actors_playable_with(&self.coverage, g, options,|id|self.cache.resident(id).is_some_and(|r|self.coarse_image_ready(r.ticket)))
+        // Loading, scripted captures, UI and scene replacement require a
+        // complete image. Real-time physical coverage is verified by GroundView
+        // and the swept Scene queries, independent of GPU upload progress.
+        self.built_up_ready() && self.current_view_ready()
+            && actors_playable_with(&self.coverage, g, options, |id| {
+                self.cache.resident(id).is_some_and(|r| self.coarse_image_ready(r.ticket))
+            })
     }
     pub fn retry(&mut self) {
         self.downloads = Default::default();
@@ -2897,21 +2659,19 @@ impl Streaming {
         self.tram_bed.retire_render(ticket, renderer);
         renderer.detach_tile(ticket)
     }
-    pub(super) fn release_donors(&mut self){self.donors.clear();self.returned=Default::default();}
+    pub(super) fn release_donors(&mut self){self.donors.clear();}
     pub(crate) fn refresh_memory(&mut self,adapter:&wgpu::Adapter,choice:sop_app::persistence::graphics::Choice,settings:&sop_app::persistence::graphics::Effective,half:bool,chip:u8,now:std::time::Instant) {
         let demand=gpu_profile::Demand::accepted(choice,settings,half,chip);
-        let before=self.memory.pressure();
-        self.memory.update(&mut self.gpu_profile,&mut self.cache,adapter,demand,now);
+        let before = self.memory.pressure();
+        self.memory.update(&mut self.gpu_profile, &mut self.cache, adapter, demand, now);
         if self.memory.collision_lookahead().is_none() {
             self.release_donors();
         } else {
             self.trim_cold_support();
         }
-        if returned_donors::enabled(){
-            let room=!self.memory.pressure() && self.donor_room();
-            self.returned.expire(now,room);
+        if before != self.memory.pressure() {
+            self.last_demand = None;
         }
-        if before!=self.memory.pressure(){self.last_demand=None;}
     }
     pub(crate) fn refresh_before_renderer(&mut self) {
         self.gpu_profile.before_renderer(&mut self.cache);
@@ -2988,12 +2748,12 @@ impl Streaming {
             None
         } else {
             if !posts_only || self.memory.pressure() || self.upgrades.active()
-                || self.r1_worker_lent() || self.physics_jobs.len() != 1
+                || self.physics_jobs.len() != 1
                 || self.source.inner.dynamic_country().is_some()
             {
                 return Ok(());
             }
-            let Some((ticket, cancel)) = self.physics_jobs.iter().next() else { return Ok(()); };
+            let Some((ticket, (cancel, _))) = self.physics_jobs.iter().next() else { return Ok(()); };
             if cancel.load(std::sync::atomic::Ordering::Acquire) { return Ok(()); }
             let cap = worker_pool::city_companion(&self.cache, *ticket,
                 self.memory.collision_cpu_target(), pending);
@@ -3299,7 +3059,6 @@ fn actor_demands_with_current_support(
         load_target,
         activity_target,
         support_target,
-        precredit_pages, ambulances: _,
     } = view;
     let (p, v) = if let Some((_,s))=options.player_air{(s.point,s.velocity)}else if game.driving {
         ([game.car.x, game.car.y], [game.car.vx, game.car.vy])
@@ -3356,9 +3115,6 @@ fn actor_demands_with_current_support(
                 required: false,
             });
         }
-    }
-    if let Some(pages) = precredit_pages {
-        for &tile in pages.held() { ground_interest(&mut demand, tile, 0, true); }
     }
     if let Some(target)=support_target {
         let tile=coverage.at(target).ok_or_else(||anyhow::anyhow!("police sight demand outside map"))?;
@@ -4026,7 +3782,7 @@ mod tests {
             ..Default::default()
         }
     }
-    fn view() -> StreamView<'static> {
+    fn view() -> StreamView {
         StreamView {
             eye: [50., 50.],
             overhead_load: None,
@@ -4035,7 +3791,6 @@ mod tests {
             load_target: None,
             activity_target: None,
             support_target: None,
-            precredit_pages: None, ambulances: &[],
         }
     }
 
@@ -4150,9 +3905,9 @@ mod tests {
         assert_eq!(interest.eye,[camera.eye[0],-camera.eye[2]]);
         let eye=coverage.at(interest.eye).unwrap();let target=coverage.at(interest.terrain).unwrap();
         assert_ne!(eye,target);
-        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,precipitation_origin:None,photo_target:None,load_target:None,activity_target:None,support_target:None,precredit_pages:None,ambulances:&[]},[],local()).unwrap();
+        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,precipitation_origin:None,photo_target:None,load_target:None,activity_target:None,support_target:None},[],local()).unwrap();
         assert!(!base.iter().any(|d|d.tile==target));
-        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,precipitation_origin:None,photo_target:Some((interest.terrain,300.)),load_target:None,activity_target:Some([850.,50.]),support_target:None,precredit_pages:None,ambulances:&[]},[],local()).unwrap();
+        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,precipitation_origin:None,photo_target:Some((interest.terrain,300.)),load_target:None,activity_target:Some([850.,50.]),support_target:None},[],local()).unwrap();
         assert!(actual.iter().any(|d|d.tile==eye&&!d.required));
         assert!(actual.iter().any(|d|d.tile==target&&!d.required&&d.priority==PHOTO_TARGET_PRIORITY));
         assert!(actual.iter().any(|d|d.tile==TileId(3,0)&&d.priority==1750),"mission interest must remain separate");
@@ -4580,7 +4335,11 @@ impl ActorFunding<'_>{
             advance_actor_revision(self.revision);
         }
         let revision=(*self.revision).context("actor GPU request revision exhausted")?;
-        let witness_cpu=if owned{None}else{Some(self.cache.reserve_temporary_cpu(2*std::mem::size_of::<usize>()).context("actor GPU request identity header")?)};
+        let witness_cpu = if owned { None } else {
+            let Some(header) = self.cache.reserve_temporary_cpu(2 * std::mem::size_of::<usize>())
+                else { return Ok(None); };
+            Some(header)
+        };
         let before=*self.wait;let credit=reserve_actor_gpu_for(self.cache,self.wait,self.reserved,bytes);
         if before!=*self.wait{*self.last=None;}
         if credit.is_some(){*pending=None;}else if !owned{*pending=Some(ActorGpuRequest{scope:Arc::downgrade(self.scope),revision,bytes,_header:witness_cpu.expect("new identity header prepaid")});}
@@ -4617,6 +4376,10 @@ mod donor_priority_tests{
         let(mut wait,mut reserved,mut last,mut revision)=(None,None,None,Some(0));
         let mut f=ActorFunding{cache:&cache,scope:&scope,revision:&mut revision,wait:&mut wait,reserved:&mut reserved,last:&mut last};
         let blocker=cache.reserve_temporary_gpu(120).unwrap();let mut pending=None;
+        let busy = cache.reserve_temporary_cpu(1024 - 16).unwrap();
+        assert!(f.reserve_scoped(64, &mut pending).unwrap().is_none());
+        assert!(pending.is_none() && f.wait.is_none() && f.reserved.is_none());
+        drop(busy);
         assert!(f.reserve_scoped(64,&mut pending).unwrap().is_none());assert_eq!(*f.wait,Some(64));
         f.cancel_scoped(&mut None);assert_eq!(*f.wait,Some(64));
         f.cancel_scoped(&mut pending);assert_eq!(*f.wait,None);assert!(pending.is_none());

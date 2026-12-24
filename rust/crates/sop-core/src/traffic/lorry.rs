@@ -22,7 +22,7 @@ pub(super) fn new_route(
     let cursor = RefCell::new(random);
     let mut draw = || (*cursor.borrow_mut())();
     let mut callback =
-        |_: &DriveEdge, opts: &[Arc<DriveEdge>]| pick(&mut **cursor.borrow_mut(), opts);
+        |_: &Arc<DriveEdge>, opts: &[Arc<DriveEdge>]| pick(&mut **cursor.borrow_mut(), opts);
     Route::new_with_checked_pick(
         g,
         edge,
@@ -48,7 +48,7 @@ pub(super) fn advance(
     let cursor = RefCell::new(random);
     let mut draw = || (*cursor.borrow_mut())();
     let mut callback =
-        |_: &DriveEdge, opts: &[Arc<DriveEdge>]| pick(&mut **cursor.borrow_mut(), opts);
+        |_: &Arc<DriveEdge>, opts: &[Arc<DriveEdge>]| pick(&mut **cursor.borrow_mut(), opts);
     route.advance_with_checked_pick(
         g,
         distance,

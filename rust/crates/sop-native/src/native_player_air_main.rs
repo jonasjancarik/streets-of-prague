@@ -179,8 +179,6 @@ impl State {
             .to_cols_array_2d()
         })
     }
-    #[cfg(feature = "rapier-physics")]
-    pub fn effects_ready(&self,renderer:&Renderer)->bool{renderer.source_particles_ready()}
     pub fn pending(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| o.pending())
             || self.flight_pending()

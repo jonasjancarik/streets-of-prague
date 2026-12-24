@@ -46,5 +46,18 @@ fn actual_source_body(){
     assert_eq!(owner.prepare_physics(clock.t,&Flat{ready:true},&near,&mut rejected,crate::native_physics::actors::PROXY_CAPACITY).unwrap(),Some("actual_tram_whole_group_capacity"));assert_eq!(rejected.len(),0);
     assert_eq!(owner.physics.status()["frozen"],sealed["frozen"]);assert_eq!(serde_json::to_value(owner.service.actors()).unwrap(),source);assert_eq!(draws,draw_count);
     println!("actual source bank37 routes, population{}, draws{}, selected{} parts, runtime{} bytes, physics{} bytes",owner.constructor_population,draws,count,owner.retained_bytes(),owner.physics.heap_bytes());
+    // The first service actor can be encountered on the return to
+    // Wilsonova. Its genuine zero identity must reach all three proxies.
+    let first = owner.service.actors().iter().find(|tram| tram.id.0 == 0).unwrap().parts[1];
+    let select = |x: f64, y: f64, _: f64| (x - first.x).hypot(y - first.y) < 32.;
+    input.clear();
+    assert_eq!(owner.prepare_physics(clock.t, &Flat { ready: true }, &select, &mut input, 0).unwrap(), None);
+    let mut keys = input.iter().filter_map(|row| match row.key {
+        crate::native_physics::actors::Key::Tram(key) if key.id().0 == 0 => Some((key.epoch(), key.part())),
+        _ => None,
+    });
+    assert!(keys.by_ref().eq([(7, 0), (7, 1), (7, 2)]));
+    assert_eq!(serde_json::to_value(owner.service.actors()).unwrap(), source);
+    assert_eq!(draws, draw_count);
     drop(owner);assert!(budget.usage().bytes<baseline,"whole Source owner/route/physics leases return on drop");
 }

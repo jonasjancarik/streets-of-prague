@@ -16,20 +16,7 @@ use sop_core::{
 };
 
 // Diagnostic only. One host thread, one previous observation, no ticket ownership.
-// (stage, ticket if applicable, work serial, last host wait, last cohort wait)
-type ParkingObservation = (&'static str, Option<sop_world::streaming::Ticket>, Option<u64>, Option<&'static str>, Option<&'static str>);
-
-fn rail_picture_required(before: usize, after: usize, riding: bool) -> bool {
-    riding || before != after
-}
-
-#[test]
-fn rail_picture_required_for_any_selected_body_or_passenger() {
-    assert!(!rail_picture_required(12, 12, false));
-    assert!(rail_picture_required(12, 9, false));
-    assert!(rail_picture_required(12, 12, true));
-    assert!(rail_picture_required(12, 9, true));
-}
+type ParkingObservation = (&'static str, Option<sop_world::streaming::Ticket>);
 
 fn parking_trace_enabled() -> bool {
     static ENABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -49,7 +36,7 @@ fn parking_transition(app: &App, now: Option<ParkingObservation>) {
         };
         if count >= 256 || prior == now { return; }
         last.set((app.scene_epoch, now, count + 1));
-        // None means both parking gates cleared. Later R2 gates can still hold.
+        // Retirement cleared. Later R2 gates can still hold.
         tracing::info!(epoch = app.scene_epoch, frame = app.frames,
             sequence = ?app.physics.scripted_sequence(), ordinal = count + 1,
             capped = (count == 255), before = ?prior, after = ?now,
@@ -230,28 +217,9 @@ impl App {
         }
         let trace = parking_trace_enabled();
         let mut reason = ("retire.refresh_sources", None);
-        if !self.retire_parking_observed(trace.then_some(&mut reason))? {
-            if trace { parking_transition(self, Some((reason.0, reason.1, None, None, None))); }
+        if !self.refresh_live_parking(true, trace.then_some(&mut reason))? {
+            if trace { parking_transition(self, Some(reason)); }
             let _held = crate::native_cpu_phase("parking_held_retire");
-            self.physics.r2_consumer_wait(Some("actual_source_tile_parking"));
-            return Ok(false);
-        }
-        let mut picture = false;
-        if !self.poll_live_parking(trace.then_some(&mut picture))? {
-            if trace {
-                let (stage, ticket, serial) = if picture {
-                    ("live.picture", None, None)
-                } else if let Some(c) = self.parking.cold.as_deref() {
-                    c.hold_observation()
-                } else {
-                    ("live.no_cohort", None, None)
-                };
-                let cohort_wait = if picture { None } else {
-                    self.parking.cold.as_deref().and_then(|c| c.wait)
-                };
-                parking_transition(self, Some((stage, ticket, serial, self.parking.wait, cohort_wait)));
-            }
-            let _held = crate::native_cpu_phase("parking_held_live");
             self.physics.r2_consumer_wait(Some("actual_source_tile_parking"));
             return Ok(false);
         }
@@ -314,13 +282,14 @@ impl App {
         // Park that exact, ready constructor before reserving ejections;
         // tick_city restores it and publishes birth at the original phase.
         // No ID, actor/contact or new constructor is published here.
-        if self.gpu.as_ref().is_some_and(|g|g.renderer.city_avatars_ready())
-            && let (Some(crowd),Some(view))=(&mut self.city_crowd,&self.crowd_visuals)
-        {
-            let extra=self.gpu.as_ref().is_some_and(|g|g.renderer.simple_people_ready()&&g.renderer.simple_people_owns(&mvp.avatar));
-            crowd.prepare_r2_pending(&world,&mut|p|view.ready_person(p)||extra&&(
-                self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))
-                ||self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))))?;
+        if let (Some(crowd), Some(view)) = (&mut self.city_crowd, &self.crowd_visuals) {
+            // Reserve the existing constructor against the CPU appearance
+            // owners. Picture submission still checks the current renderer.
+            crowd.prepare_r2_pending(&world, &mut |p| {
+                view.ready_person(p)
+                    || self.cycle_visuals.as_ref().is_some_and(|v| v.assets.supports(&mvp.avatar, p.appearance.look))
+                    || self.people_visuals.as_ref().is_some_and(|v| v.assets.supports(&mvp.avatar, p.appearance.look))
+            })?;
         }
         let source_at=self.player_vehicle.body(&self.game,Key::Foreground).map_or([self.game.walker.x,self.game.walker.y],|(c,_)|[c.x,c.y]);
         let source_owned=self.player_vehicle.city_id().and_then(|id|self.player_vehicle.body(&self.game,Key::City(id))).map_or(source_at,|(c,_)|[c.x,c.y]);
@@ -611,7 +580,7 @@ impl App {
             else{road_peers+=1;}
         }
         ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS&&police_peers<=police_limit&&medical_peers<=crate::native_physics::actors::contact_capacity::MEDICAL_CARS&&fire_peers<=crate::native_physics::actors::contact_capacity::FIRE_CARS,"R2 local road/police/medical/fire peer envelope: road={road_peers}, police={police_peers}, medical={medical_peers}, fire={fire_peers}");
-        if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),ridden_plan,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
+        if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,ridden_plan,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
         if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
         if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
         if let Some(refuse)=self.refuse.owner.as_deref_mut()&&let Some(reason)=refuse.append_r2(&mut input,&self.physics,epoch,&near,&world)?{hold!(reason);}
@@ -664,24 +633,12 @@ impl App {
             admitted.map_err(|e|anyhow::anyhow!("R2 walker capacity: {e:?}"))?;
         }
         if self.options.funiculars {
-            // The CPU roster determines proximity, including riders and both
-            // endpoints. Keep device recovery and every selected hazard strict.
-            let before = input.remaining();
             if let Some(reason)=self.funicular.prepare_physics(self.progress.clock.t,&world,&near,&mut input)?{hold!(reason);}
-            if self.gpu.as_ref().is_none_or(|g| self.funicular.prepared.as_ref().is_none_or(|p|
-                (rail_picture_required(before, input.remaining(), self.funicular.active())) && !g.renderer.funicular_ready(p))) {
-                hold!("actual_funicular_picture_owner");
-            }
         }
         if self.options.trams{
             let Some(trams)=self.tram_service.owner.as_mut()else{hold!("actual_tram_runtime_owner");};
-            let before = input.remaining();
             let rail_near=|x:f64,y:f64,v:f64|near(x,y,v)||self.physics.r2_prop_centres().any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
             if let Some(reason)=trams.prepare_physics(self.progress.clock.t,&world,&rail_near,&mut input,ridden_plan.len())?{hold!(reason);}
-            if self.gpu.as_ref().is_none_or(|g| (rail_picture_required(before, input.remaining(), trams.active()))
-                && g.renderer.trams_admission(&trams.models).is_err()) {
-                hold!("actual_tram_picture_owner");
-            }
         }
         drop(_r2_people);
         drop(subphase);
@@ -694,18 +651,8 @@ impl App {
         let dynamic=usize::from(original.is_some())+usize::from(owned.is_some())+ridden_plan.len();
         let possible_pairs=usize::from(cars>0||dynamic>1);
 
-        if let Some((id,car,_))=owned{
-            // A genuine restored Hatch has its own paid formed-model binding;
-            // it is deliberately excluded from the generic near-car bank.
-            // An incomplete/stale dedicated owner must not fall through to it.
-            let ready=self.gpu.as_ref().is_some_and(|g|if self.source_hatch.as_ref().is_some_and(|s|s.id()==id)||g.renderer.source_hatch_id()==Some(id){
-                self.source_hatch.as_ref().is_some_and(|s|s.owns(self.scene_epoch,id)
-                    &&mvp.formed_hatch.as_ref().is_some_and(|m|s.owns_model(m)&&m.supports_car(car)))
-                    &&g.renderer.source_hatch_ready()&&g.renderer.source_hatch_id()==Some(id)
-            }else if let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind(){self.cycle_visuals.as_ref().is_some_and(|s|s.assets.owns(&mvp.avatar)&&g.renderer.city_two_wheel_wheels_ready(&s.assets.bodies,kind))}else if sop_core::traffic::CityVehicle::supported_police_body(car){self.police.assets.as_ref().is_some_and(|a|g.renderer.police_cars_ready(&a.bodies))}else if sop_core::traffic::CityVehicle::supported_ambulance_body(car){self.medical.assets.as_ref().is_some_and(|a|g.renderer.ambulances_ready(&a.body))}else{self.near_traffic_source.as_ref().is_some_and(|s|g.renderer.check_near_city_source(s).is_ok())});
-            if !ready{hold!("actual_owned_vehicle_picture");}
-        }
-
+        // Restore and takeover validate the dedicated model and bind the
+        // vehicle ID. Physics uses the owned body, transform and support.
         if possible_pairs > 0 {
             let Some((motion, bridge)) = &self.city_motion else {
                 anyhow::bail!("R2 car contact owner absent");
@@ -722,10 +669,6 @@ impl App {
             if !traffic.initialized()
                 || !traffic.signal_status().ready
                 || self.traffic_signals.source().is_none()
-                || self
-                    .gpu
-                    .as_ref()
-                    .is_none_or(|g| !g.renderer.city_cars_ready())
                 || self.camera.is_none()
                 || self.window.is_none()
             {
@@ -739,16 +682,10 @@ impl App {
             }
             }
         }
-        if ridden_plan.ids().any(|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).is_some_and(|v|v.car.two_wheel().is_some()))&&self.cycle_visuals.as_ref().is_none_or(|v|self.gpu.as_ref().is_none_or(|g|!g.renderer.city_ridden_wheels_ready(&v.assets.bodies))){hold!("actual_ridden_wheel_picture");}
-        if let Some(source)=self.standing_source.as_ref()
-            && self.gpu.as_ref().is_none_or(|g|!g.renderer.standing_tree_owns(source)){
-            hold!("actual_trunk_model_picture_owner");
-        }
         let mut air_credit = None;
         if self.options.player_helicopters {
             if !self.player_air.hull_ready{hold!("actual_player_air_body_source");}
             if self.fire.fires.is_none()||self.fire.sources.is_none()||self.fire.particles.is_none(){hold!("actual_player_air_shared_effect_owners");}
-            if self.gpu.as_ref().is_none_or(|g|!self.player_air.effects_ready(&g.renderer)){hold!("actual_player_air_shared_effects");}
             let Some(owner)=self.player_air.owner.as_deref_mut()else{hold!("actual_player_air_source_owner");};
             let prefix=self.r2_prefix.context("aircraft retained fixed credit absent")?;
             let ctl=prefix.controls;
@@ -817,15 +754,8 @@ impl App {
         }
         if self.city_traffic.as_ref().is_some_and(|t|t.mounted_riders()>0)||self.city_motion.as_ref().is_some_and(|m|m.0.mounted_riders()>0) {
             let Some(stream)=self.streaming.as_ref()else{hold!("actual_rider_graph");};
-            let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_picture");};
+            let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_assets");};
             anyhow::ensure!(view.assets.owns(&mvp.avatar),"actual rider FigureKit owner");
-            let Some(gpu)=self.gpu.as_ref()else{hold!("actual_rider_picture");};
-            if !crate::native_cycle_view::Ready::from_renderer(&gpu.renderer).basic()
-                ||!gpu.renderer.simple_people_owns(&mvp.avatar)
-                ||!gpu.renderer.city_avatars_ready()
-                {
-                hold!("actual_rider_picture");
-            }
             let Some(crowd)=self.city_crowd.as_mut()else{hold!("actual_rider_people_owner");};
             crowd.sync_graph(&stream.navigation.walk,stream.navigation.revision())?;
             let Some(contacts)=self.cycle_contacts.as_mut()else{hold!("actual_rider_effect_owner");};
@@ -1134,43 +1064,43 @@ impl App {
         for b in funicular.iter().flat_map(|f|f.bodies.iter().flatten()) {
             sweeps.mark(b.point,b.length/2.+b.width/2.+2.5*b.velocity[0].hypot(b.velocity[1])/60.+0.05);
         }
-        let relevant=|id:sop_core::city_identity::CityActorId,probe:crate::native_physics::driver::ParkedProbe<'_>,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,props:&dyn Fn(crate::native_physics::driver::ParkedProbe<'_>)->Result<bool>,index:Option<&parked_contacts::Index<'_>>|->Result<bool>{
+        let relevant=|id:sop_core::city_identity::CityActorId,probe:crate::native_physics::driver::ParkedProbe<'_>,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,props:&dyn Fn(crate::native_physics::driver::ParkedProbe<'_>)->Result<bool>,index:Option<&parked_contacts::Index<'_>>|->Result<Option<&'static str>>{
             let height=probe.height();
             let car=probe.car();
             if !sweeps.may_reach(probe) {
                 if walker_query.as_ref().map(|query|query(probe)).transpose()
                     .map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false) {
-                    return Ok(true);
+                    return Ok(Some("walker"));
                 }
-                return props(probe);
+                return Ok(props(probe)?.then_some("prop"));
             }
             if arriving_bus.is_some_and(|[x, y]| (car.x-x).hypot(car.y-y) <= 16. + car.dimensions().length) {
-                return Ok(true);
+                return Ok(Some("bus"));
             }
             if original.into_iter().chain(owned).any(|(c,s)|crate::native_physics::driver::contact_query_reachable(c,s.height,car,height))
                 ||parked_contacts::reachable(index,traffic,motion,id,probe,support,&world)
                 ||self.police.owner.iter().flat_map(|p|p.cars()).any(|c|crate::native_physics::driver::contact_query_reachable(&c.vehicle.car,c.vehicle.support.height,car,height))
                 ||self.medical.owner.iter().flat_map(|m|m.rigs()).any(|r|crate::native_physics::driver::contact_query_reachable(&r.vehicle.car,r.vehicle.support.height,car,height))
-                ||self.fire.owner.iter().flat_map(|f|f.rigs()).any(|r|crate::native_physics::driver::contact_query_reachable(&r.vehicle.car,r.vehicle.support.height,car,height)){return Ok(true);}
+                ||self.fire.owner.iter().flat_map(|f|f.rigs()).any(|r|crate::native_physics::driver::contact_query_reachable(&r.vehicle.car,r.vehicle.support.height,car,height)){return Ok(Some("road traffic"));}
             // Same actual interaction catchment used by finite nearby ownership;
             // no nearest-N filter, and no removal while a door/approach is active.
-            if !self.game.driving&&!external_walker&&(car.x-me[0]).hypot(car.y-me[1])<=16.+car.dimensions().length{return Ok(true);}
-            if walker_query.as_ref().map(|query|query(probe)).transpose().map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false){return Ok(true);}
+            if !self.game.driving&&!external_walker&&(car.x-me[0]).hypot(car.y-me[1])<=16.+car.dimensions().length{return Ok(Some("on foot"));}
+            if walker_query.as_ref().map(|query|query(probe)).transpose().map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false){return Ok(Some("walker"));}
             if let Some(p) = first {
                 let reach = 8. + car.dimensions().length;
                 let near = |p: [f64; 2]| (car.x - p[0]).abs() <= reach && (car.y - p[1]).abs() <= reach;
-                if near(p) || centres.clone().any(near) { return Ok(true); }
+                if near(p) || centres.clone().any(near) { return Ok(Some("aircraft")); }
             }
             if let Some((a,delta,length_squared)) = camera_ray {
                 let c=glam::DVec3::new(car.x,height.unwrap_or(a.y),-car.y);let t=if length_squared>0.{((c-a).dot(delta)/length_squared).clamp(0.,1.)}else{0.};
-                if c.distance_squared(a+delta*t)<=probe.radius().powi(2){return Ok(true);}
+                if c.distance_squared(a+delta*t)<=probe.radius().powi(2){return Ok(Some("camera"));}
             }
-            if rail.as_ref().is_some_and(|test|test(car,height)){return Ok(true);}
+            if rail.as_ref().is_some_and(|test|test(car,height)){return Ok(Some("tram"));}
             if funicular.as_ref().is_some_and(|f|f.bodies.iter().flatten().any(|b|{
                 let radius=probe.radius()+b.length/2.+b.width/2.+2.5*b.velocity[0].hypot(b.velocity[1])/60.+0.05;
                 !sop_core::driving::body_contact::apart(height,Some(b.height))&&(car.x-b.point[0]).hypot(car.y-b.point[1])<=radius
-            })){return Ok(true);}
-            props(probe)
+            })){return Ok(Some("funicular"));}
+            Ok(props(probe)?.then_some("prop"))
         };
         // A taken car loses its Source tileCars association only at takeSeat;
         // an approach/cancellation retains it and the same reserved Motion owner.
@@ -1185,7 +1115,7 @@ impl App {
                 if !v.car.external_motion.is_some_and(|m|
                     m.sleeping && m.linear_velocity == [0.;3] && m.angular_velocity == [0.;3]
                 ){return Ok(false);}
-                Ok(!relevant(id,crate::native_physics::driver::ParkedProbe::new(&v.car,v.support.height),&v.support,motion,traffic,&props,index.as_ref())?)
+                Ok(relevant(id,crate::native_physics::driver::ParkedProbe::new(&v.car,v.support.height),&v.support,motion,traffic,&props,index.as_ref())?.is_none())
             })?
         };
         if any_handback {
@@ -1221,7 +1151,22 @@ impl App {
                 let scan = wake_queries.as_mut().context("actual parked wake issuer")?;
                 scan(p).map_err(|e| anyhow::anyhow!("actual sleeping parked contact preflight: {e:?}"))
             };
-            if self.fire.fires.as_ref().is_some_and(|f| f.keys().next().is_some()){registry.plan_promotions_with_provider(motion,&world,stream.navigation.drive.budget(),|p,provider|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.as_ref().is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])||fire_relevant(p.id(),p.car(),p.support(),motion,traffic,provider)?{Ok(true)}else{relevant(p.id(),crate::native_physics::driver::ParkedProbe::parked(p),p.support(),motion,traffic,&props,index.as_ref())})?}else{registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.as_ref().is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),crate::native_physics::driver::ParkedProbe::parked(p),p.support(),motion,traffic,&props,index.as_ref())})?}
+            let burning = self.fire.fires.as_ref().is_some_and(|f| f.keys().next().is_some());
+            registry.plan_promotions(motion, &world, stream.navigation.drive.budget(), |p, provider| {
+                if sleeping_overlap(p)? {
+                    return Ok(Some("sleeping contact"));
+                }
+                if p.car().requires_external_import() && p.car().external_motion.as_ref().is_some_and(|m|
+                    m.linear_velocity != [0.; 3] || m.angular_velocity != [0.; 3])
+                {
+                    return Ok(Some("moving body"));
+                }
+                if burning && fire_relevant(p.id(), p.car(), p.support(), motion, traffic, provider)? {
+                    return Ok(Some("fire"));
+                }
+                relevant(p.id(), crate::native_physics::driver::ParkedProbe::parked(p),
+                    p.support(), motion, traffic, &props, index.as_ref())
+            })?
         };
         if !planned{self.physics.r2_consumer_wait(registry.wait().or(Some("actual_parked_vehicle_support")));return Ok(false);}
         if !registry.publish_promotions(motion,bridge,&world)?{self.physics.r2_consumer_wait(Some("actual_parked_picture_capacity"));return Ok(false);}

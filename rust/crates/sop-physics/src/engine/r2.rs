@@ -318,6 +318,20 @@ impl Scene {
     pub fn r2_prop_centres(&self)->impl Iterator<Item=[f64;2]>+'_ {
         self.props.iter().map(|p|{let v=self.backend.world.bodies[p.body.body].translation();[v.x,-v.z]})
     }
+    /// Origins for ranking unused CPU data only. Sleeping objects can
+    /// start a contact far from the player. A fixed prop cannot wake a
+    /// parked vehicle. Neither this hint nor its absence grants a pin.
+    pub fn contact_centres(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
+        let props = self.props.iter().filter_map(|p| {
+            let b = &self.backend.world.bodies[p.body.body];
+            (!b.is_fixed()).then(|| [b.translation().x, -b.translation().z])
+        });
+        let vehicles = self.r2_ridden_footprints.iter().map_while(Option::as_ref).map(|(_, f)| {
+            let [x, y, u, v] = f.bounds;
+            [(x + u) * 0.5, (y + v) * 0.5]
+        });
+        props.chain(vehicles)
+    }
     pub fn r2_record_capacity_bytes(limits:Limits)->usize{records_capacity_bytes(limits)}
     /// Only actual unpublished cold stock may replace its inert Original.
     /// Zero elapsed/readback alone cannot certify that no body was adopted.
@@ -484,7 +498,8 @@ impl Scene {
         macro_rules! le{($field:literal,$actual:expr,$limit:expr)=>{{let(a,b)=($actual,$limit);if a>b{return Err(($field,a,b));}}}}
         eq!("scene.memory_profile",usize::from(self.memory_profile==SceneMemoryProfile::NativeFullCityCache49),1);
         let s=self.status();if s.fault{return Err(("scene.fault",1,0));}
-        let extra=self.supplementary_shape_bytes();le!("scene.supplementary_shapes",extra,368*1024*1024);
+        let extra=self.supplementary_shape_bytes();
+        eq!("scene.supplementary_shapes",extra,s.shape_reservation_bytes.saturating_sub(NATIVE_R2_SHAPE_BYTES));
         eq!("scene.shape_limit",s.shape_limit_bytes,NATIVE_R2_SHAPE_BYTES+extra);
         le!("scene.shape_credit",s.shape_reservation_bytes,s.shape_limit_bytes);
         eq!("scene.chunk_limit",s.chunk_limit,NATIVE_R2_SOURCE_CHUNKS);le!("scene.chunks",s.chunks,s.chunk_limit);

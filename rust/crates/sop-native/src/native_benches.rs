@@ -253,7 +253,7 @@ impl State {
     )]
     #[inline(never)]
     fn refresh_published_frame(
-        &self,
+        &mut self,
         epoch: u64,
         cache: &Cache<PreparedTile>,
         physics: &crate::native_physics_main::State,
@@ -308,6 +308,9 @@ impl State {
         renderer
             .prepare_bench_frame(model, camera, aspect, street, 1., views.iter().copied(), &rigid)?
             .publish();
+        // This redraw superseded the old camera even though no new
+        // bodies were admitted. A live retry must use this exact prefix.
+        self.published_view = Some((camera, street));
         Ok(())
     }
     #[allow(

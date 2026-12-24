@@ -32,11 +32,18 @@ impl TransitClock {
         Ok(sop_core::trams::WorldSteps{count,dt:if count>0{DT}else{0.},..source})
     }
 }
+#[derive(Default, PartialEq)]
+enum ClockState {
+    #[default]
+    Running,
+    Waiting,
+    Paused,
+}
 #[derive(Default)]
 pub struct FixedClock {
     left: f64,
     dropped: f64,
-    held: bool,
+    state: ClockState,
     pace_fifo: bool,
 }
 impl FixedClock {
@@ -53,7 +60,7 @@ impl FixedClock {
             self.discard();
             return Ok(0);
         }
-        if std::mem::take(&mut self.held) {
+        if std::mem::take(&mut self.state) == ClockState::Paused {
             self.dropped += elapsed;
             return Ok(0);
         }
@@ -88,16 +95,26 @@ impl FixedClock {
     pub fn discard(&mut self) {
         self.dropped += self.left;
         self.left = 0.;
-        self.held = true;
+        self.state = ClockState::Paused;
+    }
+    // Live data waits invalidate interpolation, but they do not change the
+    // time origin. Keep only the paid fraction. Never replay a whole tick.
+    pub fn wait_for_data(&mut self, elapsed: f64) -> Result<()> {
+        ensure!(elapsed.is_finite() && elapsed >= 0., "invalid live wait");
+        self.dropped += elapsed;
+        self.discard_planned(0);
+        Ok(())
     }
     pub fn discard_planned(&mut self, steps: usize) {
-        self.dropped += steps as f64 * DT;
-        self.discard();
+        let fraction = self.left % DT;
+        self.dropped += steps as f64 * DT + (self.left - fraction);
+        self.left = fraction;
+        self.state = ClockState::Waiting;
     }
     /// A hold invalidates the picture pair even when the fractional time
     /// happens to be zero. Do not infer this from a profiling sample.
     pub fn motion_remainder(&self) -> Option<f64> {
-        (!self.held).then_some(self.left)
+        (self.state == ClockState::Running).then_some(self.left)
     }
     pub fn remainder_s(&self) -> f64 {
         self.left
@@ -112,6 +129,34 @@ impl FixedClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_wait_keeps_phase_and_never_charges_the_first_healthy_frame() -> Result<()> {
+        let mut clock = FixedClock::default();
+        clock.pace_fifo(true);
+        assert_eq!(clock.realtime(DT + 0.003, false)?, 1);
+        clock.discard_planned(0); // that tick is retained, not dropped
+        for elapsed in [DT, 1., DT] {
+            clock.wait_for_data(elapsed)?;
+            assert_eq!(clock.motion_remainder(), None);
+        }
+        assert_eq!(clock.realtime(DT - 0.001, false)?, 1);
+        assert!((clock.remainder_s() - 0.002).abs() < 1e-10);
+        assert!((clock.dropped() - 1. - 2. * DT).abs() < 1e-10);
+        assert!(clock.wait_for_data(f64::NAN).is_err());
+        Ok(())
+    }
+    #[test]
+    fn denied_batch_never_replays_whole_deferred_ticks() -> Result<()> {
+        let mut c = FixedClock::default();
+        c.pace_fifo(true);
+        assert_eq!(c.realtime(DT - 0.001, false)?, 0);
+        assert_eq!(c.realtime(DT + 0.002, false)?, 1);
+        c.discard_planned(1);
+        assert_eq!(c.realtime(0., false)?, 0);
+        assert!((c.dropped() - 2. * DT).abs() < 1e-10);
+        assert_eq!(c.realtime(DT, false)?, 1);
+        Ok(())
+    }
     #[test]
     fn accepted_motion_excludes_waits_and_denied_steps() -> Result<()> {
         let mut clock = FixedClock::default();

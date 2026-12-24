@@ -29,7 +29,7 @@ impl State {
             return Err(NetworkError::Invalid("fire actual takeover owner"));
         }
         let p = [r.vehicle.car.x, r.vehicle.car.y];
-        if !f.environment.pictures_ready(
+        if !f.environment.models_ready(
             &self.assets,
             self.crew.len() + usize::from(r.policy.crew_aboard) * 3,
         )? || !f.environment.scope(p, p, 8.)?

@@ -33,22 +33,25 @@ struct Round {
     memo: Cart,
     transform: Option<sop_core::presentation::Transform>,
 }
-struct Birth {
-    actual: crate::native_traffic::RefuseStaged,
-    policy: refuse::Round,
-    members: [Member; refuse::CREW],
-    memo: Cart,
-    transform: Option<sop_core::presentation::Transform>,
+/// Before there is an actor, missing coverage rules out a site for this
+/// attempt. The caller still checks the final chassis and occupied space.
+pub(crate) fn site_ready(
+    world: &impl Ground,
+    queries: &impl crate::native_mission_fetch::PlacementQueries,
+    epoch: u32,
+    point: Point,
+) -> Result<bool, NetworkError> {
+    if !crate::native_traffic::traffic_footprint_ready_at(world, point) {
+        return Ok(false);
+    }
+    let bounds = [point.map(|v| v - 8.), point.map(|v| v + 8.)];
+    match queries.region(u64::from(epoch), bounds) {
+        Ok(ready) => Ok(ready),
+        Err(sop_core::taxi_mission::Error::Unready(_)) => Ok(false),
+        Err(_) => Err(NetworkError::Invalid("Refuse placement region")),
+    }
 }
-/// Readiness and physical refusal have different liveness contracts. Missing
-/// geometry holds this Source prefix; occupied solved geometry cancels only the
-/// unpublished send and lets peers/normal two-second scheduling continue.
-pub(crate) enum BirthOutcome {
-    WaitingGround([[f64; 2]; 2]),
-    WaitingScene([[f64; 2]; 2]),
-    Occupied,
-    Published,
-}
+
 #[derive(Clone, Copy)]
 struct Credit {
     epoch: u32,
@@ -57,7 +60,6 @@ struct Credit {
     me: Point,
 }
 enum Stage {
-    Send,
     Rounds(usize),
     Walk(usize, usize),
     Finish,
@@ -106,7 +108,7 @@ pub(crate) struct State {
     credit: Option<Credit>,
     stage: Stage,
     prepared: Option<Prepared>,
-    birth: Option<Birth>,
+    published: u64,
     completed: Option<u64>,
     hold: Option<&'static str>,
     pub r2_needed: Option<Point>,
@@ -164,9 +166,9 @@ impl State {
             next_crew: 0,
             next_bin: 0,
             credit: None,
-            stage: Stage::Send,
+            stage: Stage::Rounds(0),
             prepared: None,
-            birth: None,
+            published: 0,
             completed: None,
             hold: None,
             r2_needed: None,
@@ -189,157 +191,63 @@ impl State {
         }
         self.ids.reserve_capacity(refuse::CREW)
     }
-    pub fn stage_birth(
+    // The Traffic admission, placement query and publication share the
+    // current solve. Nothing staged here can outlive its collision receipt.
+    pub fn publish_round(
         &mut self,
-        traffic: &NativeTraffic,
+        traffic: &mut NativeTraffic,
         graph: &DriveGraph,
-        actual: crate::native_traffic::RefuseStaged,
+        mut actual: crate::native_traffic::RefuseStaged,
         mut capacity: ActorCapacity,
+        world: &impl Ground,
+        queries: &impl crate::native_mission_fetch::PlacementQueries,
         random: &mut impl FnMut() -> f64,
     ) -> Result<(), NetworkError> {
-        if self.credit.is_none()
-            || !matches!(self.stage, Stage::Send)
-            || self.birth.is_some()
-            || !graph.owns_identity(&self.owner)
+        let c = self.credit.ok_or(NetworkError::Invalid("Refuse send without frame"))?;
+        if !matches!(self.stage, Stage::Rounds(0)) || !graph.owns_identity(&self.owner)
             || !traffic.police_ids().same_pool(&self.ids)
             || !traffic.refuse_staged_current(graph, &actual)
-            || !self.ids.owns_capacity(&capacity)
-            || capacity.remaining() != refuse::CREW
+            || !self.ids.owns_capacity(&capacity) || capacity.remaining() != refuse::CREW
             || self.rounds.len() == self.rounds.capacity()
         {
-            return Err(NetworkError::Invalid(
-                "Refuse actual staged Source round owner",
-            ));
+            return Err(NetworkError::Invalid("Refuse round owner"));
         }
-        let next = self
-            .next_crew
-            .checked_add(2)
-            .ok_or(NetworkError::Limit("Refuse logical Source crew IDs"))?;
+        // A junction can move the route point away from the sampled edge.
         let cart = Cart::from_car(actual.vehicle().id(), &actual.vehicle().car)?;
-        // Source gap followed by the two actual animation phase draws. No draw
-        // is repeated by a ground/picture/collision readiness interruption.
+        let (car, support) = actual.support_mut();
+        if crate::native_traffic::birth_outside_map(world, car)?
+            || !site_ready(world, queries, c.epoch, [car.x, car.y])?
+        {
+            return Ok(());
+        }
+        support.track(world, car.x, car.y);
+        let transform = match sop_core::presentation::car_transform(car, support, world) {
+            Ok(t) => t,
+            Err(sop_core::presentation::ExtractError::Unready) => return Ok(()),
+            Err(_) => return Err(NetworkError::Invalid("Refuse birth transform")),
+        };
+        if !queries.clear(u64::from(c.epoch), car, transform.render_matrix_f64().to_cols_array_2d())
+            .map_err(|_| NetworkError::Invalid("Refuse sealed geometry"))?
+        {
+            return Ok(());
+        }
+        let next = self.next_crew.checked_add(2)
+            .ok_or(NetworkError::Limit("Refuse logical crew IDs"))?;
         let policy = refuse::Round::new(cart, self.next_crew, random)?;
         let members = [
             Member::adopt(&self.ids, &mut capacity)?,
             Member::adopt(&self.ids, &mut capacity)?,
         ];
+        let token = traffic.publish_refuse(graph, actual)?;
+        self.rounds.push(Round { token, policy, members, memo: cart, transform: Some(transform) });
         self.next_crew = next;
-        self.birth = Some(Birth {
-            actual,
-            policy,
-            members,
-            memo: cart,
-            transform: None,
-        });
+        self.published += 1;
         Ok(())
     }
-    pub fn finish_birth(
-        &mut self,
-        traffic: &mut NativeTraffic,
-        graph: &DriveGraph,
-        world: &impl Ground,
-        queries: &impl crate::native_mission_fetch::PlacementQueries,
-    ) -> Result<BirthOutcome, NetworkError> {
-        let credit = self
-            .credit
-            .ok_or(NetworkError::Invalid("Refuse staged Source credit absent"))?;
-        if !matches!(self.stage, Stage::Send) || !graph.owns_identity(&self.owner) {
-            return Err(NetworkError::Invalid(
-                "Refuse staged Source publication phase",
-            ));
-        }
-        let birth = self
-            .birth
-            .as_mut()
-            .ok_or(NetworkError::Invalid("Refuse original chosen birth absent"))?;
-        if !traffic.refuse_staged_current(graph, &birth.actual) {
-            return Err(NetworkError::Invalid("Refuse stale staged birth"));
-        }
-        let car = &birth.actual.vehicle().car;
-        let bounds = [[car.x - 8., car.y - 8.], [car.x + 8., car.y + 8.]];
-        if crate::native_traffic::birth_outside_map(world, car)? {
-            self.birth = None;
-            self.sent()?;
-            return Ok(BirthOutcome::Occupied);
-        }
-        if !crate::native_traffic::traffic_footprint_ready(world, car) {
-            self.hold = Some("actual_refuse_birth_ground");
-            return Ok(BirthOutcome::WaitingGround(bounds));
-        }
-        match queries.region(u64::from(credit.epoch), bounds) {
-            Ok(true) => (),
-            Ok(false) | Err(sop_core::taxi_mission::Error::Unready(_)) => {
-                self.hold = Some("actual_refuse_birth_scene");
-                return Ok(BirthOutcome::WaitingScene(bounds));
-            }
-            Err(_) => {
-                return Err(NetworkError::Invalid(
-                    "Refuse actual birth collision region",
-                ));
-            }
-        }
-        let (car, support) = birth.actual.support_mut();
-        support.track(world, car.x, car.y);
-        let transform = match sop_core::presentation::car_transform(car, support, world) {
-            Ok(transform) => transform,
-            Err(sop_core::presentation::ExtractError::Unready) => {
-                self.hold = Some("actual_refuse_birth_body_support");
-                return Ok(BirthOutcome::WaitingGround(bounds));
-            }
-            Err(_) => return Err(NetworkError::Invalid("Refuse actual birth body transform")),
-        };
-        let clear = queries
-            .clear(
-                u64::from(credit.epoch),
-                car,
-                transform.render_matrix_f64().to_cols_array_2d(),
-            )
-            .map_err(|_| NetworkError::Invalid("Refuse actual sealed birth geometry"))?;
-        if !clear {
-            // No published actor is removed. Drop precisely this unpublished
-            // Agent, two crew leases and their prepaid constructor/witness.
-            self.birth = None;
-            self.sent()?;
-            return Ok(BirthOutcome::Occupied);
-        }
-        birth.transform = Some(transform);
-        let Birth {
-            actual,
-            policy,
-            members,
-            memo,
-            transform,
-        } = self.birth.take().unwrap();
-        match traffic.publish_refuse(graph, actual) {
-            Ok(token) => {
-                self.rounds.push(Round {
-                    token,
-                    policy,
-                    members,
-                    memo,
-                    transform,
-                });
-                self.sent()?;
-                Ok(BirthOutcome::Published)
-            }
-            Err(error) => {
-                self.birth = Some(Birth {
-                    actual: error.staged,
-                    policy,
-                    members,
-                    memo,
-                    transform,
-                });
-                Err(error.error)
-            }
-        }
-    }
-    pub fn has_birth(&self)->bool{self.birth.is_some()}
     pub fn pending(&self) -> bool {
         self.credit.is_some()
     }
-    /// Only the first Source entry consumes this timer. Main completes the real
-    /// send intent (or empty result) before calling sent(), never on resume.
+    /// Only the first entry can dispatch. Retries resume the live rounds.
     pub fn begin(&mut self, graph: &DriveGraph, start: Start) -> Result<bool, NetworkError> {
         let Start {
             epoch,
@@ -360,7 +268,7 @@ impl State {
             if c.epoch != epoch || c.stamp != stamp || c.dt != dt || c.me != me {
                 return Err(NetworkError::Invalid("Refuse retained Source frame"));
             }
-            return Ok(matches!(self.stage, Stage::Send));
+            return Ok(false);
         }
         if self.completed.is_some_and(|s| s >= stamp) {
             return Err(NetworkError::Invalid(
@@ -387,15 +295,8 @@ impl State {
                 .filter(|r| !matches!(r.policy.phase, Phase::Taken | Phase::Gone))
                 .count()
                 < want;
-        self.stage = if send { Stage::Send } else { Stage::Rounds(0) };
-        Ok(send)
-    }
-    pub fn sent(&mut self) -> Result<(), NetworkError> {
-        if self.credit.is_none() || !matches!(self.stage, Stage::Send) || self.birth.is_some() {
-            return Err(NetworkError::Invalid("Refuse Source send phase"));
-        }
         self.stage = Stage::Rounds(0);
-        Ok(())
+        Ok(send)
     }
     fn wait(&mut self, reason: &'static str) -> Result<bool, NetworkError> {
         self.hold = Some(reason);
@@ -436,7 +337,6 @@ impl State {
         }
         loop {
             match self.stage {
-                Stage::Send => return self.wait("actual_refuse_send_intent"),
                 Stage::Rounds(index) => {
                     if index == self.rounds.len() {
                         self.stage = Stage::Walk(0, 0);
@@ -827,7 +727,7 @@ impl State {
         if !traffic.police_ids().same_pool(&self.ids) {
             return Err(NetworkError::Invalid("Refuse foreign scene takeover"));
         }
-        if self.pending() || self.birth.is_some() {
+        if self.pending() {
             return Err(NetworkError::Invalid(
                 "Refuse take during held Source phase",
             ));
@@ -870,7 +770,6 @@ impl State {
         motion: &mut NativeMotion,
         host: &mut impl HostBodies,
     ) -> Result<(), NetworkError> {
-        self.birth = None;
         self.prepared = None;
         let same_scene = traffic.police_ids().same_pool(&self.ids);
         for round in &mut self.rounds {
@@ -892,7 +791,7 @@ impl State {
         self.completed = None;
         self.hold = None;
         self.spawn_t = 0.;
-        self.stage = Stage::Send;
+        self.stage = Stage::Rounds(0);
         Ok(())
     }
     /// Source refuse.reset clears rounds but leaves the dispatch countdown
@@ -919,7 +818,6 @@ impl State {
     }
     pub fn restore_crew_counter(&mut self, counter: u64) -> Result<(), NetworkError> {
         if !self.rounds.is_empty()
-            || self.birth.is_some()
             || self.credit.is_some()
             || self.next_crew != 0
         {
@@ -934,7 +832,7 @@ impl State {
         self.bins.values()
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"scope":"actual_source_refuse_shared_primary_union","pending":self.credit.map(|c|[u64::from(c.epoch),c.stamp]),"hold":self.hold,"birth":self.birth.as_ref().map(|b|b.actual.vehicle().id()),"next_crew":self.next_crew,"spawn_t":self.spawn_t,"bytes":self.retained_bytes(),"draw_capacities":[refuse::FIGURES,refuse::BIN_DRAWS],"r2_needed":self.r2_needed,
+        serde_json::json!({"scope":"actual_source_refuse_shared_primary_union","pending":self.credit.map(|c|[u64::from(c.epoch),c.stamp]),"hold":self.hold,"published":self.published,"next_crew":self.next_crew,"spawn_t":self.spawn_t,"bytes":self.retained_bytes(),"draw_capacities":[refuse::FIGURES,refuse::BIN_DRAWS],"r2_needed":self.r2_needed,
             "rounds":self.rounds.iter().map(|r|serde_json::json!({"car":r.token.id(),"phase":format!("{:?}",r.policy.phase),"point":r.memo.point,"heading":r.memo.heading,"lit":r.policy.lit(),"crew":r.policy.crew.iter().zip(&r.members).map(|(p,m)|serde_json::json!({"id":m.id(),"logical":p.logical_id,"job":format!("{:?}",p.job),"point":p.point,"height":m.support.height,"down":p.down,"gone":p.gone,"bin":p.bin})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
             "bins":self.bins().iter().map(|b|serde_json::json!({"id":b.id,"point":b.point,"lift":b.lift,"tilt":b.tilt,"left":b.left})).collect::<Vec<_>>()})
     }
@@ -959,4 +857,38 @@ impl<E: Environment> refuse::Environment for Offscreen<'_, E> {
     fn offscreen(&self, p: Point) -> bool {
         self.0.offscreen(p)
     }
+}
+
+#[test]
+fn unpublished_site_requires_both_ground_and_current_collision() {
+    use crate::native_mission_fetch::PlacementQueries;
+    use sop_core::{driving::Car, taxi_mission::Error};
+    struct Street(bool);
+    impl Ground for Street {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+        fn ready(&self, x: f64, _: f64) -> bool { self.0 || x < 10. }
+    }
+    struct Collision(bool);
+    impl PlacementQueries for Collision {
+        fn region(&self, epoch: u64, bounds: [[f64; 2]; 2]) -> Result<bool, Error> {
+            assert_eq!(bounds, [[-6., -4.], [10., 12.]]);
+            match epoch {
+                1 => Err(Error::Invalid("stale epoch")),
+                2 => Err(Error::Unready("pending street")),
+                _ => Ok(self.0),
+            }
+        }
+        fn clear(&self, _: u64, _: &Car, _: [[f64; 4]; 4]) -> Result<bool, Error> {
+            panic!("clearance requires the constructed chassis")
+        }
+    }
+    let check = |ground, collision, epoch| {
+        site_ready(&Street(ground), &Collision(collision), epoch, [2., 4.])
+    };
+    assert!(!check(false, true, 3).unwrap());
+    assert!(!check(true, false, 3).unwrap());
+    assert!(!check(true, true, 2).unwrap());
+    assert!(check(true, true, 1).is_err());
+    assert!(check(true, true, 3).unwrap());
 }

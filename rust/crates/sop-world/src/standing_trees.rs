@@ -95,6 +95,20 @@ pub struct Stats {
 // Each band occupies 128 rows of 64 wrapping 16 x 8 m cells.
 // Leave one metre beyond the certified envelope for query padding.
 pub const CONTACT_RADII: [f64; 2] = [6., 16.];
+pub const CONTACT_GRID_ROWS: usize = 128;
+const ROWS: usize = CONTACT_RADII.len() * CONTACT_GRID_ROWS;
+pub type ContactWindows = [u64; ROWS];
+pub type ContactMask = [u64; MAX_TREES.div_ceil(64)];
+const END: u16 = u16::MAX;
+const _: () = assert!(MAX_TREES <= END as usize && ROWS * 64 < END as usize);
+
+// For each occupied row keep only its nonempty columns' list heads.
+// The final row is unconditional for trees with no certified envelope.
+struct ContactRow {
+    columns: u64,
+    key: u16,
+    base: u16,
+}
 
 fn contact_cell(m: &[f32; 16], outline: Option<&[f32; 8]>) -> Option<u16> {
     let outline = outline?;
@@ -116,7 +130,7 @@ fn contact_cell(m: &[f32; 16], outline: Option<&[f32; 8]>) -> Option<u16> {
 }
 
 struct Fall {
-    contact_cell: Option<u16>,
+    next_contact: u16,
     direction: AtomicU64,
     angle: AtomicU64,
     ground: AtomicU64,
@@ -135,6 +149,8 @@ pub struct Prepared {
     pub occupancy: NativeKnownTrunks,
     pub stats: Stats,
     falls: Vec<Fall>,
+    contact_rows: Vec<ContactRow>,
+    heads: Vec<u16>,
     revision: AtomicU64,
     occupancy_revision: AtomicU64,
     recipe: [u8; 32],
@@ -192,7 +208,53 @@ impl Prepared {
         })
     }
     pub fn unit_wood_contact_cell(&self, i: usize) -> Option<u16> {
-        self.falls.get(i)?.contact_cell
+        contact_cell(self.instances.matrices.get(i)?, self.instances.outlines.get(i))
+    }
+    /// Gather a conservative superset, then emit the original Source order.
+    /// The caller still checks current fall state and exact swept contacts.
+    pub fn contact_candidates<'a>(
+        &self, cover: Option<&ContactWindows>, scratch: &'a mut ContactMask,
+        work: &mut usize, limit: usize,
+    ) -> Option<impl Iterator<Item = usize> + use<'a>> {
+        let count = self.falls.len();
+        let words = &mut scratch[..count.div_ceil(64)];
+        *work += 2 * words.len();
+        if *work > limit { return None; }
+        if let Some(cover) = cover {
+            words.fill(0);
+            for row in &self.contact_rows {
+                *work += 2;
+                if *work > limit { return None; }
+                let mut hits = row.columns & cover.get(usize::from(row.key)).copied().unwrap_or(!0);
+                while hits != 0 {
+                    *work += 3;
+                    if *work > limit { return None; }
+                    let below = (1_u64 << hits.trailing_zeros()) - 1;
+                    let offset = (row.columns & below).count_ones() as usize;
+                    let mut at = self.heads[usize::from(row.base) + offset];
+                    while at != END {
+                        *work += 3;
+                        if *work > limit { return None; }
+                        let i = usize::from(at);
+                        words[i / 64] |= 1_u64 << (i % 64);
+                        at = self.falls[i].next_contact;
+                    }
+                    hits &= hits - 1;
+                }
+            }
+        } else {
+            words.fill(!0);
+            if count % 64 != 0 { words[count / 64] = (1_u64 << (count % 64)) - 1; }
+        }
+        Some(words.iter().enumerate().flat_map(|(word, &bits)| {
+            let mut bits = bits;
+            std::iter::from_fn(move || {
+                if bits == 0 { return None; }
+                let bit = bits.trailing_zeros();
+                bits &= bits - 1;
+                Some(64 * word + bit as usize)
+            })
+        }))
     }
     pub fn down(&self, i: usize) -> bool {
         self.falls
@@ -338,6 +400,8 @@ impl Prepared {
         self.instances.retained_bytes()
             + self.occupancy.retained_bytes()
             + self.falls.capacity() * size_of::<Fall>()
+            + self.contact_rows.capacity() * size_of::<ContactRow>()
+            + self.heads.capacity() * size_of::<u16>()
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.heap_bytes()
@@ -504,6 +568,9 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
             source_bytes
                 + MAX_CELLS * (size_of::<u32>() + size_of::<AtomicU16>())
                 + MAX_TREES * size_of::<Fall>()
+                + (ROWS + 1) * (size_of::<u64>() + size_of::<ContactRow>())
+                + (ROWS * 64 + 1 + MAX_TREES) * size_of::<u16>()
+                + size_of::<Vec<ContactRow>>() + size_of::<Vec<u16>>()
                 + size_of::<Vec<Fall>>()
                 + size_of::<Vec<AtomicU16>>()
                 + 2 * size_of::<AtomicU64>(),
@@ -643,20 +710,40 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
     );
     let mut falls = Vec::new();
     falls.try_reserve_exact(count)?;
+    let mut columns = [0_u64; ROWS + 1];
+    let mut first = [END; ROWS * 64 + 1];
+    let mut occupied = 0;
     let mut post_bounds = crate::parking_inputs::producer::PostBounds::empty();
     for (i, m) in instances.matrices.iter().enumerate() {
         post_bounds.include([m[12], -m[14]])?;
         let ground = world.ground(f64::from(m[12]), -f64::from(m[14]));
         ensure!(ground.is_finite(), "tree pivot support");
+        let cell = usize::from(contact_cell(m, instances.outlines.get(i)).unwrap_or((ROWS * 64) as u16));
+        columns[cell / 64] |= 1_u64 << (cell % 64);
+        let next_contact = std::mem::replace(&mut first[cell], i as u16);
+        occupied += usize::from(next_contact == END);
         falls.push(Fall {
-            contact_cell: contact_cell(m, instances.outlines.get(i)),
+            next_contact,
             direction: AtomicU64::new(f64::NAN.to_bits()),
             angle: AtomicU64::new(0f64.to_bits()),
             ground: AtomicU64::new(ground.to_bits()),
             base_height: AtomicU32::new(m[13].to_bits()),
         });
     }
-    let work = prior + instances.work + count as u64 * 32;
+    let mut contact_rows = Vec::new();
+    let mut heads = Vec::new();
+    contact_rows.try_reserve_exact(columns.iter().filter(|&&m| m != 0).count())?;
+    heads.try_reserve_exact(occupied)?;
+    for (key, &mask) in columns.iter().enumerate().filter(|&(_, &m)| m != 0) {
+        contact_rows.push(ContactRow { columns: mask, key: key as u16, base: heads.len() as u16 });
+        let mut bits = mask;
+        while bits != 0 {
+            heads.push(first[key * 64 + bits.trailing_zeros() as usize]);
+            bits &= bits - 1;
+        }
+    }
+    let work = prior + instances.work + count as u64 * 36
+        + (first.len() + 3 * columns.len() + 3 * occupied) as u64;
     ensure!(work <= MAX_WORK, "standing contact index work");
     let mut result = Prepared {
         post_bounds,
@@ -676,6 +763,8 @@ fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::soun
         instances,
         occupancy,
         falls,
+        contact_rows,
+        heads,
         revision: AtomicU64::new(0),
         occupancy_revision: AtomicU64::new(0),
         recipe: crate::asset_hash::sha256(raw),

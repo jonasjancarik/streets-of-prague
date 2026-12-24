@@ -281,7 +281,7 @@ impl Run {
     pub fn pick(
         &mut self,
         g: &DriveGraph,
-        e: &DriveEdge,
+        e: &Arc<DriveEdge>,
         options: &[Arc<DriveEdge>],
         work: &mut Detour,
     ) -> Result<Option<Arc<DriveEdge>>, NetworkError> {
@@ -290,7 +290,7 @@ impl Run {
     pub(crate) fn pick_ready(
         &mut self,
         g: &DriveGraph,
-        e: &DriveEdge,
+        e: &Arc<DriveEdge>,
         options: &[Arc<DriveEdge>],
         work: &mut Detour,
         ready: &mut dyn FnMut(&DriveEdge) -> Result<(), NetworkError>,

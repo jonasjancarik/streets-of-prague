@@ -903,6 +903,18 @@ fn actual_praha_horejsi_road_contact() {
 
 #[cfg(not(target_arch="wasm32"))]
 #[test]
+fn actual_wilsonova_road_supports_both_lanes_above_the_underpass() {
+    check_native_tile(TileId(61,67), false);
+}
+
+#[cfg(not(target_arch="wasm32"))]
+#[test]
+fn actual_nusle_deck_keeps_the_shore_drivable_and_ground_below_the_span() {
+    check_native_tile(TileId(59,53), false);
+}
+
+#[cfg(not(target_arch="wasm32"))]
+#[test]
 fn actual_wilsonova_glazing_cooks_and_retires() {
     check_native_tile(TileId(60,62), false);
 }
@@ -934,7 +946,7 @@ fn check_native_tile(tile_id: TileId, dense: bool) {
     let worker=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap();
     let mut bytes=ready(TileBytes::fetch(&files,&index,tile_id)).unwrap().with_ground_work(Profile::NativeFullCityCache49);
     ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
-    if tile_id==TileId(60,62) {
+    if matches!(tile_id, TileId(60,62) | TileId(61,67)) {
         bytes=bytes.with_ground_spacing(sop_world::ground_quality::Spacing{fine:2.,flat:8.}).unwrap();
     }
     let tile=bytes.build_r1(index.clone(),Some(context),None,||false).unwrap();
@@ -967,9 +979,67 @@ fn check_native_tile(tile_id: TileId, dense: bool) {
     let cooked=Cooked::prepare_with_conversion(&source,limits,conversion,||false).unwrap();
     eprintln!("{tile_id:?} cooked {:?}; conversion={conversion}",cooked.stats());
     assert_exact_source_groups(&source,&cooked);
+    if tile_id == TileId(59,53) {
+        use rapier3d_f64::prelude::{Ray, Vector};
+        // Actual southern joint on the exit to 5. kvetna. A 36 cm ridge
+        // above the deck stopped the bonnet before the wheels reached it.
+        for offset in [-2.15, -0.88, 0., 0.88] {
+            let mut last: Option<f64> = None;
+            for step in -12..=12 {
+                let d = step as f64 * 0.125;
+                let x = -2516.4 + offset - 0.030 * d;
+                let y = 371.38 + d;
+                let deck = tile.world.raw_level_height(x, y, 2);
+                let ground = tile.world.ground(x, y);
+                let ray = Ray::new(Vector::new(x, 61., -y), Vector::NEG_Y);
+                let hit = cooked.colliders.iter()
+                    .filter_map(|c| c.shape().cast_ray_and_get_normal(c.position(), &ray, 5., true))
+                    .min_by(|a, b| a.time_of_impact.total_cmp(&b.time_of_impact))
+                    .expect("missing bridge or approach");
+                let z = 61. - hit.time_of_impact;
+                assert!((z - deck.max(ground)).abs() < 0.05 && hit.normal.y > 0.95);
+                assert!(last.is_none_or(|h| (z-h).abs() < 0.05));
+                if step >= 1 { assert!((z-deck).abs() < 0.08 && deck > 59.); }
+                if step == 12 { assert!(ground < deck - 0.4); }
+                last = Some(z);
+            }
+        }
+    }
+    if tile_id == TileId(61,67) {
+        use rapier3d_f64::prelude::{Ray, Vector};
+        // Southbound Wilsonova. A long raw triangle extends past the
+        // surveyed strip here. Test the actual wheel paths after clipping
+        // and cooking, including the two previously impassable locations.
+        let points: [[f64; 2]; 4] = [
+            [-2038.87, 3756.89], [-2033.93, 3718.10],
+            [-2032.07, 3703.68], [-2029.75, 3688.26],
+        ];
+        for segment in points.windows(2) {
+            let [x, y] = segment[0];
+            let (dx, dy) = (segment[1][0] - x, segment[1][1] - y);
+            let d = dx.hypot(dy);
+            for i in 0..=d.ceil() as usize {
+                let t = (i as f64 / d).min(1.);
+                for offset in [-3., -1.5, 0., 1.5, 3.] {
+                    let x = x + dx * t + dy * offset / d;
+                    let y = y + dy * t - dx * offset / d;
+                    let h = tile.world.ground(x, y);
+                    let ray = Ray::new(Vector::new(x, h + 1., -y), Vector::NEG_Y);
+                    let hit = cooked.colliders.iter()
+                        .filter_map(|c| c.shape().cast_ray_and_get_normal(c.position(), &ray, 6., true))
+                        .min_by(|a, b| a.time_of_impact.total_cmp(&b.time_of_impact))
+                        .expect("missing carriageway");
+                    assert!((hit.time_of_impact - 1.).abs() < 0.15 && hit.normal.y > 0.95,
+                            "carriageway discontinuity at {x},{y} height {h}, hit {hit:?}");
+                }
+            }
+        }
+    }
     let peak = cooked.stats().construction_live_peak_bytes;
     assert!(peak <= limits.reservation_bytes);
-    if tile_id == TileId(50,68) {
+    // The station and the Nusle bridge joint also need the full native
+    // worker. Both fit the triangle cap but exceed the old byte quota.
+    if matches!(tile_id, TileId(50,68) | TileId(61,67) | TileId(59,53)) {
         assert!(peak > ordinary + road_bytes);
         assert!(matches!(Cooked::prepare_with_conversion(&source,
             CookLimits { reservation_bytes: ordinary + road_bytes, ..limits },
@@ -1183,7 +1253,7 @@ fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
             funded+=1;assert!(matches!(scene.can_install_staged(2,next,&cooked,&backing),Err(Error::Limit)));
             let short=view.reserve_temporary_cpu(need-1).unwrap();assert!(matches!(scene.can_install_staged_funded(2,next,&cooked,&backing,Some(&short)),Err(Error::Limit)));drop(short);
             let foreign=Cache::<()>::new(Budget{tiles:1,jobs:1,cpu_bytes:need,gpu_bytes:1}).unwrap();let wrong=foreign.reserve_temporary_cpu(need).unwrap();assert!(matches!(scene.can_install_staged_funded(2,next,&cooked,&backing,Some(&wrong)),Err(Error::ForeignSource)));drop(wrong);
-            let too_much=view.reserve_temporary_cpu(NATIVE_R2_FUNDED_SHAPE_BYTES-scene.limits.shape_bytes+1).unwrap();assert!(matches!(scene.can_install_staged_funded(2,next,&cooked,&backing,Some(&too_much)),Err(Error::Limit)));drop(too_much);
+            let too_much=view.reserve_temporary_cpu(need+1).unwrap();assert!(matches!(scene.can_install_staged_funded(2,next,&cooked,&backing,Some(&too_much)),Err(Error::Limit)));drop(too_much);
         }
         let credit=if need==0{None}else{Some(view.reserve_temporary_cpu(need).unwrap())};
         assert!(matches!(scene.can_install_staged_funded(3,next,&cooked,&backing,credit.as_ref()),Err(Error::Epoch)));

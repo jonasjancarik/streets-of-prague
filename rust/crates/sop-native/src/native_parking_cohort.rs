@@ -72,6 +72,16 @@ fn late_parking_rechecks_an_occupied_space_and_preserves_boundary() {
 }
 
 const HOMES: usize = crate::native_physics_main::SOURCE_CHUNKS;
+
+// Motion validates parked cars over this same maximum interval, including
+// stopped bodies that still retain their last velocity for handback.
+#[cfg(feature="rapier-physics")]
+const CONTACT_DT: f64 = 0.05;
+#[cfg(feature="rapier-physics")]
+pub(super) fn contact_region(car: &sop_core::driving::Car) -> Result<[[f64; 2]; 2]> {
+    sop_core::play::native_car::readiness_region(car, CONTACT_DT)
+        .map_err(|e| anyhow::anyhow!("parked support footprint: {e:?}"))
+}
 struct Pending {
     key: Key,
     cancel: Arc<AtomicBool>,
@@ -360,24 +370,6 @@ impl Cohort {
         }
         Ok(())
     }
-    #[cfg(feature="rapier-physics")]
-    pub(crate) fn hold_observation(&self) -> (&'static str, Option<Ticket>, Option<u64>) {
-        if let Some(p) = &self.pending {
-            // follow_published cancels pending work on same-tile replacement.
-            let home = self.homes.iter().copied().find(|t| t.tile == p.key.tile);
-            return ("live.worker", home, Some(p.key.serial));
-        }
-        match &self.waiting {
-            Some(Wait::Cpu { work, .. }) =>
-                ("live.cpu", Some(work.home.page().ticket()), Some(work.key.serial)),
-            Some(Wait::Graph { work, .. }) =>
-                ("live.graph", Some(work.home.page().ticket()), Some(work.key.serial)),
-            Some(Wait::Publish(done)) =>
-                ("live.publish", Some(done.home.page().ticket()), Some(done.key.serial)),
-            None => ("live.next_candidate", self.next(), None),
-        }
-    }
-
     pub fn pending_cpu_request(&self) -> Option<(Ticket, usize)> {
         match &self.waiting {
             Some(Wait::Cpu { work, bytes }) => {
@@ -494,6 +486,22 @@ impl Cohort {
         for recipe in self.recipes.iter_mut().flatten() {
             filter_late_cars(&mut recipe.output, &occupied);
         }
+    }
+    // A movable prop can wake even a distant car on its first step.
+    // Wait with the paid recipe, before allocating IDs. The live owner
+    // still checks the entire contact set and all support before motion.
+    #[cfg(feature="rapier-physics")]
+    pub fn contact_ground(
+        &self, world: &impl sop_core::play::Ground,
+        reaches: impl Fn(&sop_core::driving::Car, f64) -> Result<bool>,
+    ) -> Result<Option<[[f64; 2]; 2]>> {
+        use sop_core::play::native_car;
+        for p in self.recipes().flat_map(|r| &r.output.cars.cars) {
+            if reaches(&p.car, p.ground)? && !native_car::ready(&p.car, world, CONTACT_DT) {
+                return contact_region(&p.car).map(Some);
+            }
+        }
+        Ok(None)
     }
     pub fn census(&self, index: &Arc<MapIndex>, cache: &Cache<PreparedTile>) -> Result<Census> {
         ensure!(

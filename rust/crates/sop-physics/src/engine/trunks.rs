@@ -321,7 +321,7 @@ fn row_key(row:BodyRow,bodies:&[Bounds],work:&mut usize)->f64{
 // Conservative occupied-cell filter over the full swept rectangles. Both
 // axes wrap, so distant cells can only add false positives. A hit always
 // runs the original sorted, padded query. No body or tree is quantized.
-const GRID_ROWS: usize = 128;
+use sop_world::standing_trees::{CONTACT_GRID_ROWS as GRID_ROWS, CONTACT_RADII, ContactMask, ContactWindows};
 type Grid = [u64; GRID_ROWS];
 type Windows = [u64; GRID_ROWS / 4];
 #[cfg(test)]
@@ -341,8 +341,6 @@ fn grid_range(clip: [f64; 4], work: &mut usize) -> (u64, usize, usize) {
 // A coarse, closed cover of all swept bodies for certified standing
 // instances. Wrap aliases add candidates only. One extra metre beyond
 // the certified radius covers arithmetic padding at map coordinates.
-use sop_world::standing_trees::CONTACT_RADII;
-type ContactWindows = [u64; GRID_ROWS * CONTACT_RADII.len()];
 
 fn contact_windows(bodies: &[Bounds], work: &mut usize) -> Result<ContactWindows, Error> {
     let mut cover = [0; GRID_ROWS * CONTACT_RADII.len()];
@@ -1391,7 +1389,8 @@ impl Trunks {
         }))
     }
     pub(super) fn scratch_bytes()->usize {
-        std::mem::size_of::<Option<Windows>>()
+        std::mem::size_of::<Option<ContactWindows>>()
+        +std::mem::size_of::<ContactMask>() + 64 // word iterator and current bit
         +std::mem::size_of::<[Option<Candidate>;STORAGE_CAPACITY]>()
         +std::mem::size_of::<[Option<ColliderHandle>;STORAGE_CAPACITY]>()
         +std::mem::size_of::<[Option<Bounds>;BODY_CAPACITY]>() // actual body/index/cursor overlap proved above
@@ -1831,6 +1830,8 @@ impl Scene {
         }
         let mut hold = None;
         refusal.stage="Source query";
+        let mut mask = [0; sop_world::standing_trees::MAX_TREES.div_ceil(64)];
+        work += mask.len();
         'chunks: for (ci, chunk) in self.chunks.iter().enumerate() {
             if chunk.world.standing_request == sop_world::standing_trees::Request::Unrequested {
                 continue;
@@ -1841,18 +1842,19 @@ impl Scene {
                 .as_ref()
                 .ok_or(Error::Support(chunk.ticket.tile))?;
             let trees = &standing.instances;
-            for (i, &matrix) in trees.matrices.iter().enumerate() {
-                refusal.tile=Some(chunk.ticket.tile);refusal.ordinal=Some(i);
+            refusal.tile=Some(chunk.ticket.tile);
+            refusal.ordinal=None;
+            let candidates = standing.contact_candidates(cover.as_ref(), &mut mask, &mut work, 65536)
+                .ok_or_else(|| {
+                    tracing::error!(target:"sop_physics::standing",work,tile=?chunk.ticket.tile,
+                        query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,grid_work:body_query.grid_work,epoch:self.epoch,step:self.steps},
+                        "standing contact index refused");
+                    Error::Limit
+                })?;
+            for i in candidates {
+                refusal.ordinal=Some(i);
                 if standing.down(i){continue;}
-                if let Some(cover) = &cover {
-                    work += 2;
-                    if work > 65536 { return Err(Error::Limit); }
-                    if let Some(cell) = standing.unit_wood_contact_cell(i)
-                        && cover[usize::from(cell >> 6)] & (1_u64 << (cell & 63)) == 0
-                    {
-                        continue;
-                    }
-                }
+                let matrix = trees.matrices[i];
                 let root_policy=if i>=trees.count()-trees.shrubs-trees.conifers {standing.ground(i).map(|ground|RootPolicy{ground,reach:standing.breakable(i).map(|r|r.reach)})}else{None};
                 let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work,root_policy).inspect_err(|error|{
                     tracing::error!(target:"sop_physics::standing",?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),

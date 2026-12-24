@@ -191,7 +191,7 @@ impl TemporaryCpu{
     pub(crate) fn core_lease(&self)->&sop_core::cpu_lease::CpuLease{&self.sop}
     pub fn move_bytes_to(&mut self,target:&mut Self,bytes:usize)->Result<()>{Ok(self.sop.move_bytes_to(&mut target.sop,bytes)?)}
     pub fn shrink_to(&mut self,bytes:usize)->Result<()>{Ok(self.sop.shrink_to(bytes)?)}
-    pub(crate) fn split_owned(&mut self,bytes:usize)->Result<Self>{Ok(Self{sop:self.sop.split_owned(bytes)?})}
+    pub fn split_owned(&mut self,bytes:usize)->Result<Self>{Ok(Self{sop:self.sop.split_owned(bytes)?})}
     pub(crate) fn into_core(self)->sop_core::cpu_lease::CpuLease{self.sop}
 
 }

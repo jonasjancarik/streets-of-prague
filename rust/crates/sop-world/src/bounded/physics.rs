@@ -482,6 +482,18 @@ impl Ground{
  pub(super) fn kerb_and_parts_bytes(&self)->usize{crate::pavement_laying::mesh_bytes(&self.kerb)+self.road_parts_bytes()}
 }
 impl World {
+    // Level-zero road grade and the walk under the bridge belong to the
+    // CPU surface. Keep their order, side labels and datum identical for
+    // terrain, clipped roads and point queries, at every graphics setting.
+    pub(super) fn ground_profile(&self, point: [f64; 2], side: Option<u8>, raw: impl Fn() -> f64) -> f64 {
+        let reference = self.index.reference();
+        let parts = &self.tiles[0].metadata.magistrala;
+        let h = if parts.is_empty() { raw() } else {
+            self.grades.sample(parts, raw, point, 0, side, reference)
+        };
+        crate::bridge_walk::after_grade(self.underpass.as_deref(), point, side, reference, h)
+    }
+
     /// Source heightSampler clamps its genuine retained lattice at the tile
     /// edge, including authored wall/kerb offsets outside that edge. Never use
     /// raw_ground_on's legacy outside-world zero for a captured source face.
@@ -490,30 +502,22 @@ impl World {
     }
     fn capture_surface<const UPPER: bool>(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
         let tile = &self.tiles[0];
-        let h = self.grades.sample(
-            &tile.metadata.magistrala,
-            || self.surveyed(x, y, side, || {
-                if let Some(tin)=&self.tin
-                    && let Some(height)=tin.sample_surface::<UPPER>(x,y,side,self.index.reference()) {
-                    return height;
-                }
-                self.terrain_samplers.first().map_or(f64::NAN, |s| {
-                    s.sample(
-                        &tile.grid,
-                        tile.metadata.terraces.as_deref().unwrap_or_default(),
-                        [tile.metadata.r#box[0], tile.metadata.r#box[1]],
-                        x,
-                        y,
-                        side,
-                    )
-                })
-            }),
-            [x, y],
-            0,
-            side,
-            self.index.reference(),
-        );
-        let h=crate::bridge_walk::after_grade(self.underpass.as_deref(), [x,y], side, self.index.reference(), h);
+        let h = self.ground_profile([x, y], side, || self.surveyed(x, y, side, || {
+            if let Some(tin)=&self.tin
+                && let Some(height)=tin.sample_surface::<UPPER>(x,y,side,self.index.reference()) {
+                return height;
+            }
+            self.terrain_samplers.first().map_or(f64::NAN, |s| {
+                s.sample(
+                    &tile.grid,
+                    tile.metadata.terraces.as_deref().unwrap_or_default(),
+                    [tile.metadata.r#box[0], tile.metadata.r#box[1]],
+                    x,
+                    y,
+                    side,
+                )
+            })
+        }));
         self.landing_base(x,y,side,h)
     }
     pub(crate) fn capture_height(&self, x: f64, y: f64) -> f64 {
@@ -709,7 +713,8 @@ impl World {
             terrain_picture.surface(self,[[b[0],b[1]],[b[2],b[1]],[b[0],b[3]]],0.,cut,cancel,work_limit,&mut render_work,&mut terrain_source)?;
             terrain_picture.surface(self,[[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]],0.,cut,cancel,work_limit,&mut render_work,&mut terrain_source)?;
         } else if let Some(tin)=&self.tin {
-            tin.terrain_source(self.index.reference(),self.underpass.as_deref(),&mut terrain_source)?;
+            tin.terrain_source(self.index.reference(),
+                &|point, label, h| self.ground_profile(point, Some(label), || h), &mut terrain_source)?;
         } else {self.lattice_source(cut,&mut terrain_source)?;}
         let provenance=if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice};
         let mut out = Ground {

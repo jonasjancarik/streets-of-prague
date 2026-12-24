@@ -8,6 +8,31 @@ use std::collections::HashMap;
 const MAX_VERTICES: usize = 1_048_576;
 const MAX_INDICES: usize = 6_291_456;
 
+/// Split shared edges in the same order for indexed surfaces and
+/// double-precision collision faces. Each midpoint belongs to edge i..i+1.
+pub(crate) fn split_triangle<T: Copy>(
+    [a, b, c]: [T; 3],
+    mids: [Option<T>; 3],
+    mut emit: impl FnMut([T; 3]) -> Result<()>,
+) -> Result<()> {
+    let mut send = |points: &[T]| -> Result<()> {
+        for &face in points.as_chunks::<3>().0 {
+            emit(face)?;
+        }
+        Ok(())
+    };
+    match mids {
+        [Some(x), Some(y), Some(z)] => send(&[a, x, z, x, b, y, z, y, c, x, y, z]),
+        [Some(x), Some(y), None] => send(&[x, b, y, a, x, y, a, y, c]),
+        [None, Some(y), Some(z)] => send(&[y, c, z, a, b, y, a, y, z]),
+        [Some(x), None, Some(z)] => send(&[a, x, z, x, b, c, x, c, z]),
+        [Some(x), None, None] => send(&[a, x, c, x, b, c]),
+        [None, Some(y), None] => send(&[a, b, y, a, y, c]),
+        [None, None, Some(z)] => send(&[a, b, z, z, b, c]),
+        [None, None, None] => send(&[a, b, c]),
+    }
+}
+
 #[derive(Default)]
 pub struct Geometry {
     pub points: Vec<[f64; 2]>,
@@ -79,16 +104,10 @@ impl Geometry {
                         m[k] = Some(id);
                     }
                 }
-                match m {
-                    [Some(x), Some(y), Some(z)] => out.extend([a, x, z, x, b, y, z, y, c, x, y, z]),
-                    [Some(x), Some(y), None] => out.extend([x, b, y, a, x, y, a, y, c]),
-                    [None, Some(y), Some(z)] => out.extend([y, c, z, a, b, y, a, y, z]),
-                    [Some(x), None, Some(z)] => out.extend([a, x, z, x, b, c, x, c, z]),
-                    [Some(x), None, None] => out.extend([a, x, c, x, b, c]),
-                    [None, Some(y), None] => out.extend([a, b, y, a, y, c]),
-                    [None, None, Some(z)] => out.extend([a, b, z, z, b, c]),
-                    [None, None, None] => out.extend([a, b, c]),
-                }
+                split_triangle([a, b, c], m, |t| {
+                    out.extend(t);
+                    Ok(())
+                })?;
                 ensure!(
                     self.points.len() <= MAX_VERTICES && out.len() <= MAX_INDICES,
                     "drape subdivision exceeds preparation budget"

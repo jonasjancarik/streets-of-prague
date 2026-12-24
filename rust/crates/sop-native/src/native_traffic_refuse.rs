@@ -32,13 +32,8 @@ impl Staged {
 pub(crate) enum Construction {
     Ready(Staged),
     Blocked {
-        candidate: SpawnCandidate,
         gate: AdmissionGate,
     },
-}
-pub(crate) struct PublishError {
-    pub error: NetworkError,
-    pub staged: Staged,
 }
 impl NativeTraffic {
     pub(crate) fn stage_refuse(
@@ -76,52 +71,32 @@ impl NativeTraffic {
             traffic::RefuseConstruction::Ready(actual) => {
                 Ok(Construction::Ready(Staged { actual, birth }))
             }
-            traffic::RefuseConstruction::Blocked { candidate, gate } => {
-                Ok(Construction::Blocked { candidate, gate })
+            traffic::RefuseConstruction::Blocked { gate, .. } => {
+                Ok(Construction::Blocked { gate })
             }
         }
     }
     pub(crate) fn refuse_staged_current(&self, graph: &DriveGraph, staged: &Staged) -> bool {
         staged.actual.current(&self.traffic, graph)
     }
-    #[allow(
-        clippy::result_large_err,
-        reason = "Return the original actual Agent on a held publication without allocating another body"
-    )]
     pub(crate) fn publish_refuse(
         &mut self,
         graph: &DriveGraph,
         mut staged: Staged,
-    ) -> Result<traffic::RefuseCart, PublishError> {
+    ) -> Result<traffic::RefuseCart, NetworkError> {
         if let Some(birth) = &staged.birth {
             if self.refuse_birth.is_some()
                 || self.r2_movers.frame != Some((birth.epoch, birth.sequence))
                 || birth.step != self.steps
             {
-                return Err(PublishError {
-                    error: NetworkError::Invalid("Refuse current sole birth frame"),
-                    staged,
-                });
+                return Err(NetworkError::Invalid("Refuse current sole birth frame"));
             }
             staged.actual.defer_first_physical_step();
         }
         let Staged { actual, birth } = staged;
-        match self.traffic.publish_refuse(graph, actual) {
-            Ok(token) => {
-                self.refuse_birth = birth.map(|credit| Birth {
-                    id: token.id(),
-                    credit,
-                });
-                Ok(token)
-            }
-            Err(error) => Err(PublishError {
-                error: error.error,
-                staged: Staged {
-                    actual: error.staged,
-                    birth,
-                },
-            }),
-        }
+        let token = self.traffic.publish_refuse(graph, actual).map_err(|e| e.error)?;
+        self.refuse_birth = birth.map(|credit| Birth { id: token.id(), credit });
+        Ok(token)
     }
     fn cancel_refuse_birth(&mut self, id: CityActorId) {
         if self.current_refuse_birth(id) {

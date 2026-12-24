@@ -86,6 +86,7 @@ fn record_invoice(cols: usize, rows: usize, r2: bool) -> Option<(usize, usize)> 
     let host = cols.checked_mul(rows)?
         .checked_add(scene_inline_bytes())?
         .checked_add(128 * 1024)?
+        .checked_add(recipes::DIRECTORY_GROWTH)?
         .checked_add(POLICE_SOURCE_RECORD_BYTES)?
         .checked_add(source_chunk_record_delta(r2))?
         .checked_add(post_source_record_delta())?
@@ -131,23 +132,14 @@ pub struct Key {
     sequence: u64,
     ticket: Ticket,
 }
-// Support can leave and return many times within one resident generation.
-// Retain a small number of fully paid, pre-install recipes. No dormant
-// collider, shape handle or additional floor is published into Rapier.
-struct Reusable {
-    ticket: Ticket,
-    cooked: crate::native_physics::CachedCook,
-    loan: TemporaryCpu,
-}
+use crate::native_physics::CookRecipe as Reusable;
 
 #[path = "enabled/recipes.rs"]
 mod recipes;
 
 struct Pending {
     // Lookahead owns a worker and a pin, never a Scene expectation.
-    lookahead: Option<[f64; 2]>,
-    // One finished cook retains its existing pin while exact shape credit waits.
-    finished:Option<Finished>,
+    lookahead: bool,
     key: Key,
     cancel: Arc<AtomicBool>,
     source_bytes: usize,
@@ -155,40 +147,31 @@ struct Pending {
     construction_bytes: usize,
     scene_reservation_bytes:usize,
 }
-enum CookPin {
-    Retained { _permit:TemporaryCpu },
-    Fresh { _permit:TemporaryCpu },
-    SharedWorker { _permit:Arc<TemporaryCpu> },
-}
-impl CookPin {
-    // At join the immutable shape is already inside the construction
-    // reservation. Transfer its exact overlap to the scene and keep the
-    // source, conversion and remainder paid until publication returns.
-    fn shape_credit(&mut self, cache: &Cache<PreparedTile>, bytes: usize) -> Result<Option<TemporaryCpu>> {
-        let permit = match self {
-            Self::Fresh { _permit } | Self::Retained { _permit } => _permit,
-            Self::SharedWorker { _permit } => {
-                if !cache.owns_temporary_cpu(_permit) { anyhow::bail!("R1 foreign worker credit"); }
-                let Some(exclusive) = Arc::get_mut(_permit) else {
-                    // Preserve a reusable pool loan when the scene can
-                    // already afford its supplement independently.
-                    return Ok(cache.reserve_temporary_cpu(bytes));
-                };
-                exclusive
-            }
-        };
-        let mut credit = cache.reserve_temporary_cpu(0).context("R1 resident shape ledger")?;
-        permit.move_bytes_to(&mut credit, bytes)?;
-        Ok(Some(credit))
+/// A direct cook owns its full quote until its result is consumed or
+/// discarded. Take any matching idle reservation only after the remaining
+/// cost fits. A failed dispatch leaves that reservation available.
+fn reserve_cook(cache: &Cache<PreparedTile>, idle: &mut Option<TemporaryCpu>,
+    bytes: usize) -> Result<Option<TemporaryCpu>> {
+    let Some(loan) = idle.as_mut().filter(|p| cache.owns_temporary_cpu(p)) else {
+        return Ok(cache.reserve_temporary_cpu(bytes));
+    };
+    let gap = bytes.saturating_sub(loan.bytes());
+    if gap != 0 {
+        let Some(mut extra) = cache.reserve_temporary_cpu(gap) else { return Ok(None); };
+        extra.move_bytes_to(loan, gap)?;
+    } else {
+        loan.shrink_to(bytes)?;
     }
+    Ok(idle.take())
 }
+
 pub struct Work {
     key: Key,
     source: Arc<sop_world::physics_source::Prepared>,
     limits: CookLimits,
     conversion_bytes: usize,
     cancel: Arc<AtomicBool>,
-    _pin: CookPin,
+    pin: TemporaryCpu,
     _scene_charge: Option<Arc<TemporaryCpu>>,
     _map_scope: Arc<MapScope>,
 }
@@ -196,7 +179,7 @@ pub struct Finished {
     key: Key,
     source: Arc<sop_world::physics_source::Prepared>,
     result: Result<Cooked, String>,
-    _pin: CookPin,
+    pin: TemporaryCpu,
     _scene_charge: Option<Arc<TemporaryCpu>>,
     _map_scope: Arc<MapScope>,
 }
@@ -216,12 +199,29 @@ impl Work {
             key: self.key,
             source: self.source,
             result,
-            _pin: self._pin,
+            pin: self.pin,
             _scene_charge: self._scene_charge,
             _map_scope: self._map_scope,
         }
     }
 }
+// A diagnostic string cannot decide when a held step may be released.
+// Population has already used the old floors once contacts are acknowledged.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Wait {
+    Admission(&'static str),
+    Tail(&'static str),
+    Population,
+}
+impl Wait {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Admission(reason) | Self::Tail(reason) => reason,
+            Self::Population => "actual_source_crowd_place",
+        }
+    }
+}
+
 pub struct State {
     requested: bool,
     solve_timing: bool,
@@ -232,7 +232,7 @@ pub struct State {
     sign_wait:bool,
     r2_requested: bool,
     r2_hold: Option<(TileId,usize)>,
-    r2_consumer_wait:Option<&'static str>,
+    r2_consumer_wait: Option<Wait>,
     epoch: u64,
     clock: FixedClock,
     scene: Option<Box<Scene>>,
@@ -249,11 +249,12 @@ pub struct State {
     _charge: Option<Arc<TemporaryCpu>>,
     required: Vec<Demand>,
     nearby: Option<NearbyTiles>,
-    reusable: [Option<Box<Reusable>>; recipes::SLOTS],
+    reusable: recipes::Directory,
     recipe_target: usize,
-    recipe_unpressured: bool,
-    warm_attempts: [u64; recipes::ATTEMPTS],
-    warm_near: u64,
+    // Do not immediately relaunch a cancelled or refused speculative job.
+    // Success followed by eviction is not a failure. The street can be
+    // prepared again as soon as its current invoice fits.
+    deferred_recipe: Option<Ticket>,
     warmed: u64,
     reused: u64,
     pending: Option<Pending>,
@@ -519,17 +520,6 @@ impl State {
         let query=scene.sealed_placement(stamp).map_err(|e|anyhow::anyhow!("sealed placement receipt: {e:?}"))?;
         match query.mission_region(bounds){Ok(())=>Ok(true),Err(crate::native_physics::Error::Support(_))=>Ok(false),Err(e)=>Err(anyhow::anyhow!("sealed placement region: {e:?}"))}
     }
-    /// Separate demand publication after a read-only sealed query reported a
-    /// real missing indexed tile. Never changes the Scene/solve/receipt itself.
-    pub fn prepare_sealed_car_placement(&mut self,stamp:(u64,u64),bounds:[[f64;2];2])->Result<bool>{
-        let missing={
-            let scene=self.scene.as_deref().context("sealed placement Scene absent")?;
-            let query=scene.sealed_placement(stamp).map_err(|e|anyhow::anyhow!("sealed placement receipt: {e:?}"))?;
-            match query.region(bounds){Ok(())=>return Ok(true),Err(crate::native_physics::Error::Support(tile))=>tile,Err(e)=>anyhow::bail!("sealed placement actual region: {e:?}")}
-        };
-        self.add_demand(missing)?;
-        Ok(false)
-    }
     pub fn sealed_car_placement_clear(&self,stamp:(u64,u64),car:&Car,matrix:[[f64;4];4])->Result<bool>{
         let scene=self.scene.as_deref().context("sealed placement Scene absent")?;
         scene.sealed_placement(stamp).map_err(|e|anyhow::anyhow!("sealed placement receipt: {e:?}"))?.clear(car,matrix).map_err(|e|anyhow::anyhow!("sealed placement geometry: {e:?}"))
@@ -602,7 +592,7 @@ impl State {
         }
         let funding=if let Some(cache)=cache{Some((cache,self._charge.as_deref().context("actual retained Scene shape scope")?))}else{None};
         self.r2_hold=scene.prepare_r2_trunks_original_funded(epoch,trees,original,input,owned.map(|(_,c,m)|(c,m)),ridden,funding).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
-        if self.r2_hold.is_some(){self.discard_wall_debt();return Ok(false);}
+        if self.r2_hold.is_some(){self.before=None;return Ok(false);}
         scene.prepare_r2_original(epoch,original,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;
         if let Some((id,c,m))=owned{scene.prepare_r2_owned_original_with_previous(epoch,id,c,m,original,previous).map_err(|e|anyhow::anyhow!("R2 owned vehicle admission: {e:?}"))?;}
         if let Err(error)=scene.prepare_r2_ridden(epoch,ridden,retired){
@@ -650,7 +640,7 @@ impl State {
         let anchor = self.before.unwrap_or([[1.,0.,0.,0.],[0.,1.,0.,0.],
             [0.,0.,1.,0.],[point[0],0.,-point[1],1.]]);
         self.refresh_demands(anchor)?;
-        self.retire_unused()?;
+        self.retire_unused(cache)?;
         // Retirement cannot grant admission. It can preserve a prior check
         // only if all surviving pins still match the cache AND the Scene.
         // Recheck the bench transaction as well, since chunks may have left.
@@ -702,7 +692,7 @@ impl State {
     /// Attribution for the frame profiler only. Never feed an inferred wait
     /// into the fixed-step continuation or the real consumer readiness gate.
     pub fn consumer_wait_reason(&self, held: bool) -> Option<&'static str> {
-        if self.r2_consumer_wait.is_some() || !held { return self.r2_consumer_wait; }
+        if self.r2_consumer_wait.is_some() || !held { return self.r2_consumer_wait.map(Wait::reason); }
         if self.r2_hold.is_some() { return Some("r2_standing_source"); }
         if self.pending.is_some() && !self.ready { return Some("r1_pending_cook"); }
         if !self.ready { return Some("r1_source_or_bin"); }
@@ -713,13 +703,24 @@ impl State {
         if !self.ready() { return Some("r1_bench"); }
         None
     }
-    pub fn r2_consumer_wait(&mut self,reason:Option<&'static str>){self.r2_consumer_wait=reason;if reason.is_some(){self.discard_wall_debt();}}
+    pub fn r2_consumer_wait(&mut self, reason: Option<&'static str>) {
+        self.r2_consumer_wait = reason.map(Wait::Admission);
+        if reason.is_some() { self.before = None; }
+    }
+    pub fn tail_wait(&mut self, reason: &'static str) {
+        self.before = None;
+        self.r2_consumer_wait = Some(Wait::Tail(reason));
+    }
+    pub fn population_wait(&mut self) {
+        self.before = None;
+        self.r2_consumer_wait = Some(Wait::Population);
+    }
     /// Population resumes after its physical/contact work. Only the exact
     /// acknowledged frame may stop pinning far logical actors' old Cache
     /// surfaces; Scene pins, chosen Source support and pictures remain owned.
     pub(crate) fn population_world_support_consumed(&self,scope:(u64,u64))->Result<bool>{
         if !self.r2_requested || scope.0!=self.epoch || scope.1==0 || self.before.is_some()
-            || self.r2_consumer_wait!=Some("actual_source_crowd_place"){return Ok(false);}
+            || self.r2_consumer_wait != Some(Wait::Population){return Ok(false);}
         let scene=self.scene.as_deref().context("Population Source support Scene absent")?;
         if scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("Population Source support stamp: {e:?}"))?!=scope{return Ok(false);}
         scene.r2_acknowledged(scope.0).map_err(|e|anyhow::anyhow!("Population Source support ACK: {e:?}"))
@@ -727,7 +728,9 @@ impl State {
     /// Only these completed Source consumers may release their own wait. The
     /// physical/support readiness and all other consumer holds remain intact.
     pub fn finish_source_tail_wait(&mut self,scope:(u64,u64))->Result<()> {
-        if !matches!(self.r2_consumer_wait,Some("actual_source_crowd_place"|"actual_source_loose_original_retirement"|"actual_police_air_source_surface_or_picture"|"actual_police_patrol"|"actual_police_wanted"|"actual_police_enlist"|"actual_police_send"|"actual_police_spawn"|"actual_police_trim"|"actual_police_car_shot"|"actual_police_car"|"actual_police_officer_shot"|"actual_police_officer"|"actual_police_response"|"actual_police_air"|"actual_refuse_source_prefix"|"actual_medical_source_prefix"|"actual_fire_source_prefix")){return Ok(());}
+        if !matches!(self.r2_consumer_wait, Some(Wait::Tail(_) | Wait::Population)) {
+            return Ok(());
+        }
         ensure!(self.r2_requested&&scope.0==self.epoch&&scope.1>0&&self.before.is_none(),"completed Source consumer actual epoch/phase");
         let scene=self.scene.as_deref().context("completed Source consumer Scene absent")?;
         ensure!(scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("completed Source consumer stamp: {e:?}"))?==scope
@@ -793,9 +796,7 @@ impl State {
             nearby: None,
             reusable: Default::default(),
             recipe_target: 0,
-            recipe_unpressured: false,
-            warm_attempts: [0; recipes::ATTEMPTS],
-            warm_near: 0,
+            deferred_recipe: None,
             warmed: 0,
             reused: 0,
             pending: None,
@@ -1213,10 +1214,10 @@ impl State {
         }
         Ok(bytes)
     }
-    pub fn retire_unused(&mut self) -> Result<()> {
-        if self.r2_requested {self.retire_unused_bounded::<{crate::native_physics::NATIVE_R2_SOURCE_CHUNKS}>()}else{self.retire_unused_bounded::<9>()}
+    pub fn retire_unused(&mut self, cache: &Cache<PreparedTile>) -> Result<()> {
+        if self.r2_requested {self.retire_unused_bounded::<{crate::native_physics::NATIVE_R2_SOURCE_CHUNKS}>(cache)}else{self.retire_unused_bounded::<9>(cache)}
     }
-    fn retire_unused_bounded<const N:usize>(&mut self)->Result<()> {
+    fn retire_unused_bounded<const N:usize>(&mut self, cache: &Cache<PreparedTile>) -> Result<()> {
         let Some(scene) = self.scene.as_deref_mut() else {
             return Ok(());
         };
@@ -1229,10 +1230,13 @@ impl State {
                 count += 1;
             }
         }
-        for ticket in stale[..count].iter().flatten() {
-            scene
-                .retire(self.epoch, *ticket)
+        for &ticket in stale[..count].iter().flatten() {
+            let scene = self.scene.as_deref_mut().unwrap();
+            let copy = scene.retire_preserving(self.epoch, ticket, cache)
                 .map_err(|e| anyhow::anyhow!("R1 unneeded collider retirement: {e:?}"))?;
+            if let Some(copy) = copy {
+                self.retain_recipe(cache, copy);
+            }
         }
         Ok(())
     }
@@ -1248,7 +1252,7 @@ impl State {
         self.requested
             && self.scene.is_some()
             && self.error.is_none()
-            && (self.pending.as_ref().is_some_and(|p| p.lookahead.is_none()) || !self.sources_ready(cache))
+            && (self.pending.as_ref().is_some_and(|p| !p.lookahead) || !self.sources_present(cache, true))
     }
     pub fn reset(&mut self) {
         self.reset_for_session(false);
@@ -1256,11 +1260,10 @@ impl State {
     pub fn reset_for_session(&mut self, startup: bool) {
         // A cancelled worker still occupies a real shared job slot until its
         // completion is acknowledged, even across a logical scene reset.
-        let mut pending = self.pending.take();
+        let pending = self.pending.take();
         if let Some(p) = &pending {
             p.cancel.store(true, Ordering::Release);
         }
-        if pending.as_ref().is_some_and(|p|p.finished.is_some()){pending=None;}
         let mut next = Self::new(self.requested);
         next.r2_requested=self.r2_requested;
         next.pending = pending;
@@ -1406,18 +1409,16 @@ impl State {
         if let Some(p) = &self.pending {
             p.cancel.store(true, Ordering::Release);
         }
-        if self.pending.as_ref().is_some_and(|p|p.finished.is_some()){self.pending=None;}
         // Only the very first Scene on this exact pre-paid map can
         // inherit pre-cooked geometry. Each hit still checks the current
         // resident generation, the immutable Source and its cache loan.
         let first = self.scene.is_none() && self.map_scope.as_ref()
             .is_some_and(|s| Arc::ptr_eq(s, &scope));
         if !first {
-            self.reusable.fill_with(|| None);
+            self.reusable.clear();
             self.warmed = 0;
         }
-        self.warm_attempts.fill(0);
-        self.warm_near = 0;
+        self.deferred_recipe = None;
         self.coverage = Some(scope.coverage().clone());
         self.map_scope = Some(scope);
         self.home = Some(home);
@@ -1504,17 +1505,11 @@ impl State {
     pub fn demands(&self) -> &[Demand] {
         &self.required
     }
-    // The worker has joined. No new dispatch or unrelated request may
-    // reclaim this credit while publication waits for the same bytes.
-    pub(crate) fn deferred_worker(&self) -> Option<&Arc<TemporaryCpu>> {
-        let done = self.pending.as_ref()?.finished.as_ref()?;
-        match &done._pin {
-            CookPin::SharedWorker { _permit } => Some(_permit),
-            _ => None,
-        }
+    pub(crate) fn cooking_resident(&self, ticket: Ticket) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.key.ticket == ticket && !p.lookahead)
     }
-    pub fn cooking_ahead(&self) -> bool {
-        self.pending.as_ref().is_some_and(|p| p.lookahead.is_some())
+    pub fn cooking_ahead(&self) -> Option<Ticket> {
+        self.pending.as_ref().and_then(|p| p.lookahead.then_some(p.key.ticket))
     }
     pub fn pending_jobs(&self) -> usize {
         usize::from(self.pending.is_some())
@@ -1540,33 +1535,35 @@ impl State {
         self.r2_requested && self.scene.as_deref().is_some_and(|s| s.steps() > 0)
             && self.error.is_none() && !self.sources_ready(cache)
     }
+    fn paid_recipe(&self, cache: &Cache<PreparedTile>, ticket: Ticket,
+        source: &Arc<sop_world::physics_source::Prepared>) -> Option<usize> {
+        self.reusable.iter().position(|c|
+            c.ticket == ticket && c.cooked.matches(source) && cache.owns_temporary_cpu(&c.loan))
+    }
+
     fn sources_ready(&self, cache: &Cache<PreparedTile>) -> bool {
-        let Some(scene) = &self.scene else {
-            return false;
-        };
-        self.required.iter().all(|d| {
-            cache
-                .resident(d.tile)
-                .and_then(|r| r.payload.as_ref().map(|p| (r.ticket, p)))
-                .and_then(|(t, p)| {
-                    p.physics
-                        .as_ref()
-                        .ok()
-                        .and_then(Option::as_ref)
-                        .map(|p| (t, p))
-                })
-                .is_some_and(|(t, p)| scene.matches_source(t, p))
-        })
+        self.sources_present(cache, false)
+    }
+
+    // Only installed shapes authorize a step. An exact paid recipe can
+    // also satisfy worker planning: installing it needs no new worker.
+    fn sources_present(&self, cache: &Cache<PreparedTile>, include_paid: bool) -> bool {
+        self.scene.is_some() && self.required.iter().all(|d| self.source_present(cache, d.tile, include_paid))
+    }
+    fn source_present(&self, cache: &Cache<PreparedTile>, tile: TileId, include_paid: bool) -> bool {
+        let (Some(scene), Some(r)) = (&self.scene, cache.resident(tile)) else { return false; };
+        let Some(src) = r.payload.as_ref().and_then(|p| p.physics.as_ref().ok()?.as_ref())
+            else { return false; };
+        scene.matches_source(r.ticket, src)
+            || include_paid && self.paid_recipe(cache, r.ticket, src).is_some()
     }
     pub fn synchronize_anchor(&mut self, anchor: [[f64;4];4], cache: &Cache<PreparedTile>) -> Result<()> {
         self.refresh_demands(anchor)?;
-        // Synchronization can install a deferred cook or add bins with new
-        // pins. Only these transitions require a second pass over support.
-        let deferred = self.pending.as_ref().is_some_and(|p| p.finished.is_some());
+        // Only a new bin or a changed support pin needs a second pass.
         let bins = self.scene.as_deref().map(|s| s.poses().len());
         let previous_support = self.bin_support;
         self.synchronize(cache)?;
-        if self.r2_requested && self.ready() && (deferred || previous_support != self.bin_support
+        if self.r2_requested && self.ready() && (previous_support != self.bin_support
             || bins != self.scene.as_deref().map(|s| s.poses().len())) {
             self.refresh_demands(anchor)?;
             self.synchronize(cache)?;
@@ -1578,7 +1575,6 @@ impl State {
             return Ok(());
         }
         self.reclaim_scene_credit()?;
-        if let Some(done)=self.pending.as_mut().and_then(|p|p.finished.take()){self.finish_cook(cache,done)?;}
         if let Some(e) = &self.error {
             self.ready = false;
             anyhow::bail!("{e}");
@@ -1639,31 +1635,52 @@ impl State {
         self.ready = complete && self.sources_ready(cache);
         Ok(())
     }
+    fn cook_key(&mut self, ticket: Ticket) -> Result<Key> {
+        self.sequence = self.sequence.checked_add(1).context("R1 worker sequence exhausted")?;
+        Ok(Key { epoch: self.epoch, sequence: self.sequence, ticket })
+    }
+
+    /// The same job and charge lifetime applies to required and background
+    /// cooks. Only the required caller registers a Scene expectation.
+    fn start_cook(&mut self, key: Key, source: &Arc<sop_world::physics_source::Prepared>,
+        quote: CookQuote, pin: TemporaryCpu, lookahead: bool) -> Result<Work> {
+        ensure!(self.pending.is_none() && pin.bytes() == quote.bytes, "R1 worker state changed");
+        let scope = self.map_scope.clone().context("R1 cook scope absent")?;
+        let charge = if self.scene.is_some() {
+            Some(self._charge.clone().context("R1 live scene charge absent")?)
+        } else { None };
+        let CookQuote { source_bytes, conversion_bytes, limits, .. } = quote;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.pending = Some(Pending {
+            key, lookahead, cancel: cancel.clone(), source_bytes, conversion_bytes,
+            construction_bytes: limits.reservation_bytes,
+            scene_reservation_bytes: charge.as_ref().map_or(0, |p| p.bytes()),
+        });
+        Ok(Work { key, source: source.clone(), limits, conversion_bytes, cancel, pin,
+            _scene_charge: charge, _map_scope: scope })
+    }
+
     /// One actual cook at a time; caller shares its pending count with existing
     /// coarse/wire jobs. The source pin remains charged through stale completion.
     #[cfg(test)]
     pub fn plan(&mut self, cache: &Cache<PreparedTile>, other_jobs: usize) -> Result<Option<Work>> {
-        self.plan_with_worker_credit(cache,other_jobs,None)
+        self.plan_stream_cook(cache, other_jobs < 2, &mut None)
     }
-    #[cfg(test)]
-    pub fn plan_with_worker_credit(&mut self,cache:&Cache<PreparedTile>,other_jobs:usize,credit:Option<&Arc<TemporaryCpu>>)->Result<Option<Work>> {
-        self.plan_stream_cook(cache,other_jobs < 2,credit)
-    }
-    pub fn plan_stream_cook(&mut self,cache:&Cache<PreparedTile>,worker_available:bool,credit:Option<&Arc<TemporaryCpu>>)->Result<Option<Work>> {
+    pub fn plan_stream_cook(&mut self, cache: &Cache<PreparedTile>, worker_available: bool,
+        idle: &mut Option<TemporaryCpu>) -> Result<Option<Work>> {
         let cap = if worker_available { sop_world::tile_job::physics_budget::WORKER_BYTES } else { 0 };
-        self.plan_cook_with_cap(cache, cap, credit, None)
+        self.plan_cook_with_cap(cache, cap, idle, None)
     }
 
     pub fn plan_cook_with_cap(&mut self, cache: &Cache<PreparedTile>, mut cap: usize,
-        credit: Option<&Arc<TemporaryCpu>>, companion: Option<([f64; 2], &dyn Fn() -> usize)>,
+        idle: &mut Option<TemporaryCpu>, companion: Option<([f64; 2], &dyn Fn() -> usize)>,
     ) -> Result<Option<Work>> {
-        let can_dispatch = cap != 0 && self.pending.is_none()
-            && !credit.is_some_and(|c|cache.owns_temporary_cpu(c)&&Arc::strong_count(c)>1);
+        let can_dispatch = cap != 0 && self.pending.is_none();
         if !self.requested
             || self.scene.is_none()
-            || self.pending.as_ref().is_some_and(|p| p.lookahead.is_none())
+            || self.pending.as_ref().is_some_and(|p| !p.lookahead)
             || self.error.is_some()
-            || (!can_dispatch && self.reusable.iter().all(Option::is_none))
+            || (!can_dispatch && self.reusable.is_empty())
         {
             return Ok(None);
         }
@@ -1687,27 +1704,21 @@ impl State {
             let Some(source) = source else {
                 continue;
             };
-            if self
-                .scene
-                .as_ref()
-                .unwrap()
-                .matches_source(r.ticket, source)
-            {
+            if self.scene.as_ref().unwrap().matches_source(r.ticket, source) {
                 continue;
             }
             // A recipe owns only immutable shapes. Authenticate the exact
             // resident source and borrow it through synchronous publication.
-            let retained = self.reusable.iter().position(|row| row.as_ref().is_some_and(|c|
-                c.ticket == r.ticket && c.cooked.matches(source) && cache.owns_temporary_cpu(&c.loan)));
+            let retained = self.paid_recipe(cache, r.ticket, source);
             if retained.is_none() && !can_dispatch {
                 return Ok(None);
             }
-            let (source_bytes, conversion_bytes, pin_bytes, limits) = if let Some(i) = retained {
-                (0, 0, self.reusable[i].as_ref().unwrap().loan.bytes(), CookLimits::default())
+            let (source_bytes, conversion_bytes, pin_bytes, job) = if let Some(i) = retained {
+                (0, 0, self.reusable[i].loan.bytes(), None)
             } else {
                 let quote = self.cook_worker_quote(p, source)?;
                 if quote.bytes > cap && let Some((point, refresh)) = companion
-                    && self.release_optional_recipes(cache, point, quote.bytes - cap)
+                    && self.reclaim_recipes(cache, point, quote.bytes - cap, true)
                 {
                     cap = refresh();
                 }
@@ -1715,11 +1726,11 @@ impl State {
                     tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, cap, bytes=quote.bytes, headroom=cache.cpu_headroom(), "collision quote blocked");
                     return Ok(None);
                 }
-                (quote.source_bytes, quote.conversion_bytes, quote.bytes, quote.limits)
+                (quote.source_bytes, quote.conversion_bytes, quote.bytes, Some(quote))
             };
             tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, hit=retained.is_some(),
                 pin_bytes, source_bytes, conversion_bytes, tile_bytes=p.cpu_budget_bytes,
-                recipes=self.reusable.iter().flatten().count(), attempts=self.warm_attempts.iter().filter(|g| **g!=0).count(),
+                recipes=self.reusable.len(), deferred=?self.deferred_recipe,
                 requested=r.gpu_requested(), target_bytes=self.recipe_target,
                 home=self.home==Some(r.ticket.tile), lamp=self.lamp_required.contains(&Some(r.ticket.tile)),
                 step=self.step_required.contains(&Some(r.ticket.tile)), bin=self.bin_support==Some(r.ticket.tile),
@@ -1729,85 +1740,52 @@ impl State {
                 scene=self.scene.as_ref().is_some_and(|scene|scene.support_demands().any(|d|d.tile==r.ticket.tile)),
                 hatch=self.nearby.as_ref().is_some_and(|n|n.entries().iter().any(|(_,t)|*t==r.ticket.tile)),
                 city_jobs=cache.counts().pending_jobs, headroom=cache.cpu_headroom(), "collision required");
-            let pin=if retained.is_some() {
-                None
-            } else if let Some(credit)=credit.filter(|c|cache.owns_temporary_cpu(c)&&c.bytes()>=pin_bytes){
-                // Reuse the already charged cook lane, including an escaping
-                // Source/converted-input pin. Arc keeps it charged through
-                // cancellation, stale completion and event destruction.
-                Some(CookPin::SharedWorker{_permit:Arc::clone(credit)})
-            }else if let Some(permit)=cache.reserve_temporary_cpu(pin_bytes){
-                Some(CookPin::Fresh{_permit:permit})
-            }else{return Ok(None);};
-            self.sequence = self
-                .sequence
-                .checked_add(1)
-                .context("R1 worker sequence exhausted")?;
-            let key = Key {
-                epoch: self.epoch,
-                sequence: self.sequence,
-                ticket: r.ticket,
-            };
+            let dispatch = if let Some(quote) = job {
+                let Some(pin) = reserve_cook(cache, idle, quote.bytes)? else { return Ok(None) };
+                Some((quote, pin))
+            } else { None };
+            let key = self.cook_key(r.ticket)?;
             self.scene
                 .as_mut()
                 .unwrap()
                 .expect(self.epoch, r.ticket)
                 .map_err(|e| anyhow::anyhow!("R1 ticket: {e:?}"))?;
             if let Some(i) = retained {
-                let ready = *self.reusable[i].take().unwrap();
-                let pin = CookPin::Retained { _permit: ready.loan };
+                let ready = *self.reusable.remove(i);
                 let done = Finished {
                     key, source: source.clone(),
                     result: Ok(ready.cooked.restore(source).context("R1 resident recipe source changed")?),
-                    _pin: pin,
+                    pin: ready.loan,
                     _scene_charge: Some(self._charge.as_ref().unwrap().clone()),
                     _map_scope: self.map_scope.as_ref().unwrap().clone(),
                 };
                 // The exact resident and source were checked above. A hit
                 // needs no job or cancellation flag. Leave any unrelated
                 // speculative cook in its own slot until its completion.
-                if self.install_checked_cook(cache, done, None, credit.map(Arc::as_ref))? {
-                    self.synchronize(cache)?;
-                }
+                self.install_checked_cook(cache, done)?;
+                self.reused = self.reused.saturating_add(1);
+                self.synchronize(cache)?;
                 return Ok(None);
             }
-            let cancel = Arc::new(AtomicBool::new(false));
-            // Cold construction is backed by the worker pin above. Actual
-            // immutable retained capacities are checked at atomic Scene install;
-            // remaining retained room is not a construction-scratch limit.
-            self.pending = Some(Pending {
-                lookahead: None,
-                construction_bytes: pin_bytes - source_bytes - conversion_bytes,
-                finished:None,
-                key,
-                cancel: cancel.clone(),
-                source_bytes,
-                conversion_bytes,
-                scene_reservation_bytes:self._charge.as_ref().unwrap().bytes(),
-            });
-            return Ok(Some(Work {
-                key,
-                source: source.clone(),
-                limits,
-                conversion_bytes,
-                cancel,
-                _pin: pin.expect("cold dispatch holds a worker pin"),
-                _scene_charge: Some(self._charge.as_ref().unwrap().clone()),
-                _map_scope: self.map_scope.as_ref().unwrap().clone(),
-            }));
+            let (quote, pin) = dispatch.expect("cold dispatch holds a worker pin");
+            return self.start_cook(key, source, quote, pin, false).map(Some);
         }
         Ok(None)
     }
     pub fn complete(&mut self, cache: &Cache<PreparedTile>, done: Finished) -> Result<bool> {
-        let accepted=self.finish_cook(cache,done)?;
-        if accepted{self.synchronize(cache)?;}Ok(accepted)
-    }
-    fn finish_cook(&mut self,cache:&Cache<PreparedTile>,done:Finished)->Result<bool>{
         if self.pending.as_ref().is_none_or(|p|p.key!=done.key){drop(done);self.reclaim_scene_credit()?;return Ok(false);}
-        if let Some(player) = self.pending.as_ref().unwrap().lookahead {
+        if self.pending.as_ref().unwrap().lookahead {
             let pending = self.pending.take().unwrap();
-            if done.key.epoch == self.epoch && !pending.cancel.load(Ordering::Acquire) {
-                self.finish_lookahead(cache, done, player);
+            let ticket = done.key.ticket;
+            if done.key.epoch == self.epoch {
+                if !pending.cancel.load(Ordering::Acquire) {
+                    self.finish_lookahead(cache, done);
+                } else {
+                    drop(done);
+                }
+                if !self.has_recipe(ticket) {
+                    self.deferred_recipe = Some(ticket);
+                }
             } else {
                 drop(done);
             }
@@ -1825,46 +1803,33 @@ impl State {
             }
             drop(done);self.reclaim_scene_credit()?;return Ok(false);
         }
-        let worker = self.pending.take();
-        self.install_checked_cook(cache, done, worker, None)
+        self.pending = None;
+        self.install_checked_cook(cache, done)?;
+        self.synchronize(cache)?;
+        Ok(true)
     }
 
-    fn install_checked_cook(
-        &mut self,
-        cache: &Cache<PreparedTile>,
-        mut done: Finished,
-        worker: Option<Pending>,
-        idle: Option<&TemporaryCpu>,
-    ) -> Result<bool> {
+    fn install_checked_cook(&mut self, cache: &Cache<PreparedTile>, mut done: Finished) -> Result<()> {
         let result=done.result.as_ref().map_err(|e|anyhow::anyhow!("{e}"))
             .and_then(|c|self.scene.as_deref().unwrap().resident_shape_supplement(self.epoch,done.key.ticket,c,cache,self._charge.as_deref().unwrap())
                 .map_err(|e|anyhow::anyhow!("R1 resident install {:?}: {e:?}; live={:?}; candidate={:?}",done.key.ticket,self.scene.as_deref().unwrap().status(),c.stats())));
         let credit=match result{
             Ok(0)=>None,
-            Ok(bytes) => {
-                if let Some(credit) = done._pin.shape_credit(cache, bytes)? {
-                    Some(credit)
-                } else {
-                    tracing::debug!(target:"sop_native::residency", ticket=?done.key.ticket,
-                        bytes, headroom=cache.cpu_headroom(), "collision shape credit");
-                    // Only a shared worker pin can require asynchronous
-                    // handoff. A retained hit owns its permit exclusively.
-                    let mut worker = worker.context("R1 shared shape handoff without a worker")?;
-                    worker.finished = Some(done);
-                    self.pending = Some(worker);
-                    self.ready = false;
-                    return Ok(false);
-                }
-            }
+            // The immutable shape is already inside this construction
+            // quote. Move the overlap into the scene without a new claim.
+            Ok(bytes) => Some(done.pin.split_owned(bytes)?),
             Err(e)=>{ensure!(self.failed.len()<64,"R1 failed receipt cap");self.failed.push(done.key.ticket);self.error=Some(format!("{e:#}"));self.ready=false;return Err(e);}
         };
-        self.keep_recipe(cache, &done, idle);
-        self.scene.as_deref_mut().unwrap().prepare_install_resident_funded(self.epoch,done.key.ticket,done.result.unwrap(),cache,self._charge.as_deref().unwrap(),credit)
-            .map_err(|e|anyhow::anyhow!("R1 paid resident install {:?}: {e:?}",done.key.ticket))?.publish();
-        if matches!(done._pin, CookPin::Retained { .. }) {
-            self.reused = self.reused.saturating_add(1);
+        if self.deferred_recipe == Some(done.key.ticket) { self.deferred_recipe = None; }
+        let install = self.scene.as_deref_mut().unwrap().prepare_install_resident_funded(
+            self.epoch, done.key.ticket, done.result.unwrap(), cache, self._charge.as_deref().unwrap(), credit)
+            .map_err(|e|anyhow::anyhow!("R1 paid resident install {:?}: {e:?}",done.key.ticket))?;
+        if self.recipe_target != 0 && done.source.capture_profile() == sop_world::ground_work::Profile::NativeFullCityCache49 {
+            install.publish_preserving(cache, &done.source, Some(done.pin));
+        } else {
+            install.publish();
         }
-        Ok(true)
+        Ok(())
     }
     pub fn worker_failed(&mut self, key: Key, message: String) {
         if self.pending.as_ref().is_some_and(|p| p.key == key) {
@@ -1877,26 +1842,15 @@ impl State {
             self.clock.discard();
         }
     }
-    fn clear_approach(&mut self, ticket: Ticket) {
-        if let Some(i) = self.warm_attempts.iter().position(|g| *g == ticket.generation) {
-            self.warm_attempts[i] = 0;
-            self.warm_near &= !(1 << i);
-        }
-    }
     /// Move the existing box, including its loan, to the world disposal
     /// task. No live Scene object or handle crosses the thread boundary.
     pub(crate) fn detach_recipe(&mut self, ticket: Ticket) -> Option<Box<dyn Send>> {
-        let slot = self.reusable.iter_mut()
-            .find(|entry| entry.as_ref().is_some_and(|r| r.ticket == ticket))?;
-        Some(slot.take()?)
+        let slot = self.reusable.iter().position(|r| r.ticket == ticket)?;
+        Some(self.reusable.remove(slot))
     }
     pub fn retire(&mut self, ticket: Ticket) -> Result<()> {
-        self.clear_approach(ticket);
-        for entry in &mut self.reusable {
-            if entry.as_ref().is_some_and(|c| c.ticket == ticket) {
-                *entry = None;
-            }
-        }
+        if self.deferred_recipe == Some(ticket) { self.deferred_recipe = None; }
+        self.reusable.retain(|r| r.ticket != ticket);
         if let Some(p) = &self.pending
             && p.key.ticket == ticket
         {
@@ -1935,7 +1889,6 @@ impl State {
         self.refresh_demands(hatch)?;
         self.synchronize(cache)?;
         if !self.ready() {
-            self.clock.discard();
             return Ok(false);
         }
         let proxy = HatchProxy::from_legacy_car(epoch, car, role, hatch, hatch)
@@ -1958,7 +1911,7 @@ impl State {
         FixedClock::scripted(dt)?;
         ensure!(self.r2_requested&&epoch==self.epoch,"R2 support-anchor epoch");
         self.before=None;
-        if !self.ready(){self.clock.discard();return Ok(false);}
+        if !self.ready(){return Ok(false);}
         self.before=Some(anchor);Ok(true)
     }
     pub fn finish_fixed(
@@ -2049,7 +2002,10 @@ impl State {
     pub fn hold_support(&mut self) {
         self.support_unready = true;
         self.ready = false;
-        self.discard_wall_debt();
+        self.before = None;
+    }
+    pub fn wait_for_data(&mut self, elapsed: f64) -> Result<()> {
+        self.clock.wait_for_data(elapsed)
     }
     pub fn discard_planned(&mut self, n: usize) {
         self.clock.discard_planned(n);
@@ -2059,18 +2015,17 @@ impl State {
         !self.requested || (self.ready && !self.pole_wait && !self.lamp_wait && !self.sign_wait && !self.support_unready && (!self.benches_enabled||(!self.benches_wait&&self.scene.as_deref().is_some_and(Scene::benches_current))))
     }
     pub fn status(&self) -> serde_json::Value {
-        let mut status=serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_deref().map(Scene::r2_status),"trunks":self.scene.as_deref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_deref().map(Scene::step_status),"boards":self.scene.as_deref().map(Scene::board_status),"shelters":self.scene.as_deref().map(Scene::shelter_status),"benches":self.scene.as_deref().map(Scene::bench_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":self._charge.as_ref().map_or(0,|c|c.bytes())+self.scene.as_deref().map_or(0,Scene::supplementary_shape_bytes),"owner_record_reservation_bytes":record_budget(self.r2_requested),"aggregate_owner_record_reservation_bytes":self.map.as_ref().and_then(|m|record_invoice(m.cols as usize,m.rows as usize,self.r2_requested)).map(|(_,total)|total),"shape_reservation_limit_bytes":self.scene.as_deref().map_or(shape_budget(self.r2_requested),|s|s.status().shape_limit_bytes),"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|p|p.construction_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {p.scene_reservation_bytes}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_deref().map(Scene::status),"installed":self.scene.as_deref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_deref().map(Scene::poses)});
+        let mut status=serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait.map(Wait::reason),"r2":self.scene.as_deref().map(Scene::r2_status),"trunks":self.scene.as_deref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_deref().map(Scene::step_status),"boards":self.scene.as_deref().map(Scene::board_status),"shelters":self.scene.as_deref().map(Scene::shelter_status),"benches":self.scene.as_deref().map(Scene::bench_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":self._charge.as_ref().map_or(0,|c|c.bytes())+self.scene.as_deref().map_or(0,Scene::supplementary_shape_bytes),"owner_record_reservation_bytes":record_budget(self.r2_requested),"aggregate_owner_record_reservation_bytes":self.map.as_ref().and_then(|m|record_invoice(m.cols as usize,m.rows as usize,self.r2_requested)).map(|(_,total)|total),"shape_reservation_limit_bytes":self.scene.as_deref().map_or(shape_budget(self.r2_requested),|s|s.status().shape_limit_bytes),"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|p|p.construction_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {p.scene_reservation_bytes}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_deref().map(Scene::status),"installed":self.scene.as_deref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_deref().map(Scene::poses)});
         status["reused_cooks"]=self.reused.into();
         status["warmed_cooks"]=self.warmed.into();
-        status["retained_cooks"]=self.reusable.iter().flatten().count().into();
-        status["retained_cook_bytes"]=self.reusable.iter().flatten().map(|v|v.loan.bytes()).sum::<usize>().into();
+        status["retained_cooks"]=self.reusable.len().into();
+        status["retained_cook_bytes"]=self.reusable.iter().map(|v|v.loan.bytes()).sum::<usize>().into();
         status["memory_profile"]=serde_json::json!(if self.r2_requested{super::R2_MEMORY_PROFILE}else{"shared_r1"});
         status["wire_poles"]=self.scene.as_deref().map(Scene::wire_pole_status).into();
         status["traffic_sign_posts"]=self.scene.as_deref().map(Scene::sign_post_status).into();status["traffic_sign_posts_wait"]=self.sign_wait.into();status["lamp_posts"]=self.scene.as_deref().map(Scene::lamp_post_status).into();status["lamp_posts_wait"]=self.lamp_wait.into();
         status["wire_poles_wait"]=self.pole_wait.into();
         status["world_ready"]=self.ready.into();
         status["bench_wait"]=(self.benches_enabled && (self.benches_wait || !self.scene.as_deref().is_some_and(Scene::benches_current))).into();
-        status["resident_cook_shape_credit_wait"]=serde_json::json!(self.pending.as_ref().is_some_and(|p|p.finished.is_some()));
         status["supplementary_shape_credit_bytes"]=serde_json::json!(self.scene.as_deref().map_or(0,Scene::supplementary_shape_bytes));
         status["landmark_source_homes"] = serde_json::json!(self.landmark_required.as_slice());
         // Report overlapping owners rather than assigning a missing tile to

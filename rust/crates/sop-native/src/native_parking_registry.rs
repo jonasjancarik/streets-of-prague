@@ -166,7 +166,7 @@ mod observation;
 pub(crate) struct Registry {
     departures:Option<departures::State>,
     epoch:u32,map:Weak<MapIndex>,ids:CityIds,homes:Vec<Home>,accepted:Census,
-    max_radius:f64,wait:Option<&'static str>,promotions:Vec<Promotion>,demand:Option<(CityActorId,[[f64;2];2])>,
+    max_radius:f64,wait:Option<&'static str>,promotions:Vec<Promotion>,demand:Option<[[f64;2];2]>,
     // Drop actual cars/recipe buffers before returning their retained credits.
     _memory:Arc<TemporaryCpu>,
 }
@@ -464,7 +464,7 @@ impl Registry {
     pub fn count(&self)->usize{self.homes.iter().map(|h|h.cars.len()).sum()}
     #[cfg(feature="rapier-physics")]
     pub fn wait(&self)->Option<&'static str>{self.wait}
-    pub fn demand(&self)->Option<[[f64;2];2]>{self.demand.map(|(_,r)|r)}
+    pub fn demand(&self)->Option<[[f64;2];2]>{self.demand}
     pub fn omit_near(&mut self,point:[f64;2],radius:f64)->Result<()>{
         ensure!(point.into_iter().chain([radius]).all(f64::is_finite)&&radius>=0.,"parking actual Source overlap rule");
         for home in &mut self.homes{for entry in &mut home.cars{if entry.owner.as_ref().is_some_and(|p|(p.car().x-point[0]).hypot(p.car().y-point[1])<radius){let p=entry.owner.as_ref().unwrap();home.bank.as_ref().unwrap().invalidate(p.id())?;entry.owner=None;entry.pavement=None;}}}Ok(())
@@ -473,11 +473,9 @@ impl Registry {
     /// All selected resources/support are checked before moving any canonical Car.
     /// The caller supplies real swept/query relevance, never camera visibility.
     #[cfg(feature="rapier-physics")]
-    pub fn plan_promotions(&mut self,motion:&NativeMotion,world:&impl Ground,budget:&GraphBudget,mut relevant:impl FnMut(&ParkedCar)->Result<bool>)->Result<bool>{
-        self.plan_promotions_with_provider(motion,world,budget,|p,_|relevant(p))
-    }
-    #[cfg(feature="rapier-physics")]
-    pub fn plan_promotions_with_provider(&mut self,motion:&NativeMotion,world:&impl Ground,budget:&GraphBudget,mut relevant:impl FnMut(&ParkedCar,&Self)->Result<bool>)->Result<bool>{
+    pub fn plan_promotions(&mut self, motion: &NativeMotion, world: &impl Ground, budget: &GraphBudget,
+        mut relevant: impl FnMut(&ParkedCar, &Self) -> Result<Option<&'static str>>) -> Result<bool>
+    {
         self.promotions.clear();self.demand=None;self.wait=None;
         let result=(||{
             let seeds=crate::native_cpu_phase("parking_seeds");
@@ -485,8 +483,10 @@ impl Registry {
                 // Clear every row before contact expansion, in the same pass
                 // as the independent seed tests. Only successful stages set it.
                 self.homes[h].cars[r].selected = false;
-                let selected=if let Some(p)=self.homes[h].cars[r].owner.as_ref(){relevant(p,self)?}else{false};
-                if selected&&!self.stage(h,r,motion,world,budget)?{return Ok(false);}
+                let selected=if let Some(p)=self.homes[h].cars[r].owner.as_ref(){relevant(p,self)?}else{None};
+                if let Some(source) = selected && !self.stage(h, r, motion, world, budget, source)? {
+                    return Ok(false);
+                }
             }}
             drop(seeds);
             // Same complete contact closure, using the existing immutable Source
@@ -503,7 +503,7 @@ impl Registry {
                             let source=self.homes[h].cars[r].owner.as_ref().unwrap();
                             crate::native_physics::driver::parking::reachable(source.car(),source.support(),other.car(),other.support(),world)
                         }else{false};
-                        if connected{ready=self.stage(home,row,motion,world,budget)?;}Ok(())
+                        if connected{ready=self.stage(home, row, motion, world, budget, "parked contact")?;}Ok(())
                     })?;
                     if !ready{return Ok(false);}
                 }
@@ -519,13 +519,20 @@ impl Registry {
         result
     }
     #[cfg(feature="rapier-physics")]
-    fn stage(&mut self,home:usize,row:usize,motion:&NativeMotion,world:&impl Ground,budget:&GraphBudget)->Result<bool>{
+    fn stage(&mut self, home: usize, row: usize, motion: &NativeMotion, world: &impl Ground,
+        budget: &GraphBudget, source: &'static str) -> Result<bool>
+    {
         let e=&self.homes[home].cars[row];if e.selected{return Ok(true);}
         let Some(p)=&e.owner else{return Ok(true);};
         if self.promotions.len()>=motion.available_source_slots()||self.promotions.len()>=self.promotions.capacity(){self.wait=Some("actual_parked_vehicle_capacity");return Ok(false);}
         let readiness=motion.source_parked_ready(self.epoch,p,&self.ids,world);
         if !crate::native_traffic::traffic_footprint_ready(world,p.car())||readiness==Err(crate::native_motion::Error::Unready){
-            self.wait=Some("actual_parked_vehicle_support");self.demand=Some((p.id(),sop_core::play::native_car::readiness_region(p.car(),1./60.).map_err(|e|anyhow::anyhow!("parked support footprint: {e:?}"))?));return Ok(false);
+            tracing::debug!(target:"sop_native::residency", source, id=?p.id(), x=p.car().x,
+                ticket=?self.homes[home].recipe.stamp.ticket(), row,
+                y=p.car().y, "parked contact needs ground");
+            self.wait = Some("actual_parked_vehicle_support");
+            self.demand = Some(crate::native_parking_cohort::contact_region(p.car())?);
+            return Ok(false);
         }
         readiness.map_err(|e|anyhow::anyhow!("parked actual Motion admission: {e:?}"))?;
         let proof=match p.prepare_activation(budget){Ok(p)=>p,Err(sop_core::network::NetworkError::Limit(_))=>{self.wait=Some("actual_parked_vehicle_credit");return Ok(false);},Err(e)=>return Err(e.into())};

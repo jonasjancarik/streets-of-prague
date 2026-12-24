@@ -67,30 +67,10 @@ pub(super) fn append(
     input: &mut Inputs,
     near: &impl Fn(f64, f64, f64) -> bool,
     people: &PeoplePrimitives,
-    renderer: Option<&sop_render::Renderer>,
     finite: &crate::native_ridden_host::Plan,
     support:&mut Option<crate::native_physics::driver::AdmissionSupport>,
 ) -> Result<Option<&'static str>> {
     if let Some(owner) = police.owner.as_mut() {
-        if (owner
-            .cars()
-            .iter()
-            .any(|c| near(c.vehicle.car.x, c.vehicle.car.y, c.vehicle.car.speed()))
-            || owner.contact_officers().iter().any(|o| {
-                near(
-                    o.actor.point[0],
-                    o.actor.point[1],
-                    o.actor.velocity[0].hypot(o.actor.velocity[1]),
-                )
-            }))
-            && renderer.is_none_or(|r| {
-                !r.police_cars_ready(&owner.assets().bodies)
-                    || !owner.assets().roles().iter().all(|role|r.police_people_ready_for(&role.source))
-                    || !r.near_city_drivers_ready()
-            })
-        {
-            return Ok(Some("actual_police_model_picture_owner"));
-        }
         for chase in owner.cars() {
             let v = &chase.vehicle;
             if finite.contains(v.id()) || !near(v.car.x, v.car.y, v.car.speed()) {

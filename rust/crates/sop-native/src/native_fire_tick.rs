@@ -44,9 +44,9 @@ impl State {
         }
         if !f
             .environment
-            .pictures_ready(&self.assets, self.crew.len())?
+            .models_ready(&self.assets, self.crew.len())?
         {
-            return self.wait("fire_actual_body_roles_and_equipment");
+            return self.wait("fire_actual_model_owner");
         }
         if self.completed.is_some_and(|s| s >= f.stamp) {
             return Err(NetworkError::Invalid("fire Source prefix consumed"));

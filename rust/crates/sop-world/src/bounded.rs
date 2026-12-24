@@ -566,6 +566,9 @@ impl World {
             gutter_edges,
             kerbs: source_kerbs.as_ref().and_then(|k| k.raster.clone()),
         };
+        if !world.perimeter && let Some(tin) = &mut world.tin {
+            tin.trim_bridge_crests(&world.tiles[0].metadata, &world.levels, world.index.reference());
+        }
         if !world.perimeter && world.underpass.is_none() && !world.tiles[0].metadata.path_bridges.is_empty() {
             world.landings=crate::path_bridges::prepare(&world)?;
         }
@@ -1590,7 +1593,9 @@ impl World {
         emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         if let Some(tin)=&self.tin {
-            return tin.surface_source(p,lift,self.index.reference(),self.underpass.as_deref(),emit);
+            return tin.surface_source(p, lift, self.index.reference(),
+                !self.tiles[0].metadata.magistrala.is_empty(),
+                |point, label, h| self.ground_profile(point, Some(label), || h), emit);
         }
         if cross(p[0], p[1], p[2]) < 0. {
             p.swap(1, 2);
@@ -1802,24 +1807,23 @@ impl World {
         self.level_grids_ready().then(|| self.levels.iter().zip(&self.tiles[0].metadata.structures)
             .any(|(l, s)| s.level > 0 && l.mask.at(x, y)))
     }
-    /// Source lowestBridge: smallest positive level ID among actual masked
-    /// bridge samplers. A missing declared grid is pending, not NoDeck.
-    pub fn lamp_deck(&self, x:f64,y:f64)->Result<Option<f64>> {
-        ensure!(self.lamp_terrain(x,y).is_some(), "lamp terrain owner missing");
-        ensure!(self.levels.len()==self.tiles[0].metadata.structures.len(), "lamp declared bridge grids pending");
-        let mut best:Option<(i32,f64)>=None;
-        for (l,s) in self.levels.iter().zip(&self.tiles[0].metadata.structures) {
-            if s.kind!=crate::levels::Kind::Bridge || s.level<=0 || !l.mask.at(x,y) {continue;}
-            let h=self.unmasked_level_height(l,s,x,y);
-            ensure!(h.is_finite(), "lamp actual bridge sample pending");
-            if best.is_none_or(|(id,_)|s.level<id) {best=Some((s.level,h));}
-        }
-        // Reject the lowest deck if it belongs to a railway. Do not promote
-        // a higher road crossing into its place.
-        let tracks = self.tiles[0].metadata.bridge_tracks.as_deref().unwrap_or_default();
-        Ok(best.filter(|&(level,_)| !tracks.iter().any(|r| {
-            r.level == level && r.distance(x,y) <= 5.
-        })).map(|(_,h)|h))
+    /// Lamps use lowestBridge and levelAt, including its pre-kerb terrain
+    /// value at the fringe of a complete, sparse bridge lattice.
+    pub fn lamp_deck(&self, x: f64, y: f64) -> Result<Option<f64>> {
+        let terrain = self.lamp_terrain(x, y).context("lamp terrain owner missing")?;
+        let tile = &self.tiles[0].metadata;
+        ensure!(self.levels.len() == tile.structures.len(), "lamp declared bridge grids pending");
+        let lowest = self.levels.iter().zip(&tile.structures)
+            .filter(|(l, s)| s.kind == crate::levels::Kind::Bridge && s.level > 0 && l.mask.at(x, y))
+            .min_by_key(|(_, s)| s.level);
+        // Reject a railway before sampling. Never promote a higher crossing.
+        let tracks = tile.bridge_tracks.as_deref().unwrap_or_default();
+        Ok(lowest.filter(|(_, s)| !tracks.iter().any(|r| {
+            r.level == s.level && r.distance(x, y) <= 5.
+        })).map(|(l, s)| {
+            let h = self.unmasked_level_height(l, s, x, y);
+            if h.is_finite() { h } else { terrain }
+        }))
     }
     /// Source Tiles.statueFixtures nearest declared positive deck, in source order.
     /// A missing tile/grid is not a substitute floor for visual fixtures.

@@ -10,7 +10,7 @@ pub(crate) trait Environment {
     type World: Ground;
     fn world(&self) -> &Self::World;
     fn offscreen(&self, point: Point) -> bool;
-    fn pictures_ready(&self, assets: &Assets, people: usize) -> Result<bool, NetworkError>;
+    fn models_ready(&self, assets: &Assets, people: usize) -> Result<bool, NetworkError>;
     /// Certify/request the entire real Source collision region; false retains
     /// the phase. Sleeping support and parked actors remain separately pinned.
     fn scope(&self, from: Point, to: Point, padding: f64) -> Result<bool, NetworkError>;
@@ -73,7 +73,7 @@ impl Rig {
     }
 
     pub(crate) fn policy_ready(
-        &self, env: &impl Environment, advance: bool,
+        &self, env: &impl Environment,
     ) -> Result<bool, NetworkError> {
         let at = [self.vehicle.car.x, self.vehicle.car.y];
         if !env.scope(at, at, Self::SUPPORT)? {
@@ -84,11 +84,10 @@ impl Rig {
         if self.policy.wrecked || self.policy.phase != Phase::Go {
             return Ok(true);
         }
-        let margin = if advance { 1. } else { 0. };
         Ok((!self.policy.needs_patient_sight(at, self.patient.point)
                 || env.scope(at, self.patient.point, 1.)?)
-            && env.navigation_scope(at, 430. + margin)?
-            && env.navigation_scope(self.patient.point, 100. + margin)?)
+            && env.navigation_scope(at, 430.)?
+            && env.navigation_scope(self.patient.point, 100.)?)
     }
 }
 const EXIT_DRAWS: usize = 24;

@@ -307,6 +307,14 @@ impl Cooked {
         })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn recipe_bytes(&self) -> Option<usize> {
+        // Weak retains the allocation header after the source goes away.
+        // Include both boxes' bookkeeping and the overlapping Cooked header.
+        self.owned_bytes_without_world().ok()?
+            .checked_add(size_of::<Prepared>() + size_of::<super::CookRecipe>() + 4 * size_of::<usize>())
+    }
+
     /// Actual converted arrays, before their ownership is consumed by Parry.
     /// Sealed-source workers reserve this overlap beside the escaping tile pin.
     pub fn conversion_bytes(source: &Prepared) -> Result<usize, CookError> {
@@ -625,5 +633,86 @@ impl Cooked {
         self.shape_bytes.checked_add(std::mem::size_of::<Self>())
             .and_then(|n|n.checked_add(colliders)).and_then(|n|n.checked_add(panes))
             .ok_or(CookError::Limit)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod resident {
+    use super::*;
+    use super::super::{CookRecipe, Error, PreparedInstall, Scene, SceneMemoryProfile, fences, shelters};
+    use sop_world::{streaming::{Cache, TemporaryCpu, Ticket}, tile_job::{PreparedTile, physics_budget::WORKER_BYTES}};
+    use std::sync::Arc;
+
+    // Cloning a Collider shares its Parry shape. Only the immutable mesh
+    // buffers are already covered by the live chunk. Fences and panes can
+    // change during play, so retain their entire independent invoice.
+    fn shared(colliders: &[rapier3d_f64::prelude::Collider], panes: &[shelters::Cold]) -> Option<usize> {
+        let mut bytes = 0usize;
+        for (i, c) in colliders.iter().enumerate() {
+            if c.user_data == fences::TAG || panes.iter().any(|p| p.collider_index == Some(i)) {
+                continue;
+            }
+            // The BVH leaf tags are inside the same immutable allocation.
+            // Keep the entire per-layer overhead with the private copy.
+            let mesh = retained_mesh_bytes(c.shape().as_trimesh()?).ok()?;
+            bytes = bytes.checked_add(mesh.checked_sub(STATIC_LAYER_OVERHEAD)?)?;
+        }
+        Some(bytes)
+    }
+
+    impl PreparedInstall<'_> {
+        /// The copy is taken before Rapier assigns handles or applies broken
+        /// panes. Never cache a fence mesh that has already replayed history.
+        pub fn publish_preserving(self, cache: &Cache<PreparedTile>, source: &Arc<Prepared>, finished: Option<TemporaryCpu>) {
+            // The exclusive pin is consumed by this publication. It can cover
+            // the next worker's reserve, never the copy's actual allocation.
+            let paid = finished.as_ref().filter(|p| cache.owns_temporary_cpu(p)).map_or(0, TemporaryCpu::bytes);
+            let recipe = self.live_copy(cache, source, WORKER_BYTES.saturating_sub(paid));
+            self.commit().recipe = recipe;
+            drop(finished);
+        }
+
+        fn live_copy(&self, cache: &Cache<PreparedTile>, source: &Arc<Prepared>, reserve: usize) -> Option<Box<CookRecipe>> {
+            if self.scene.memory_profile != SceneMemoryProfile::NativeFullCityCache49
+                || self.scene.fence_history.changed(self.ticket.tile) { return None; }
+            let bytes = self.cooked.recipe_bytes()?.checked_sub(shared(&self.cooked.colliders, &self.cooked.panes)?)?;
+            // The optional copy cannot consume a paid follow-up worker's room.
+            let loan = cache.reserve_background_cpu(bytes, reserve)?;
+            if !self._resident_cache.is_some_and(|c| std::ptr::eq(c, cache))
+                && !self._backing.as_ref().is_some_and(|b| b.same_cache_as(&loan)) { return None; }
+            let cooked = self.cooked.copy_prepared()?.into_cached(source)?;
+            Some(Box::new(CookRecipe { ticket: self.ticket, cooked, loan }))
+        }
+    }
+
+    impl Scene {
+        pub fn release_cook_copies(&mut self) {
+            for chunk in &mut self.chunks { chunk.recipe = None; }
+        }
+
+        /// After removing the handles, transfer only the released portion of
+        /// this Scene's supplement. The baseline stays wholly with the Scene.
+        pub fn retire_preserving(&mut self, epoch: u64, ticket: Ticket, cache: &Cache<PreparedTile>)
+            -> Result<Option<Box<CookRecipe>>, Error>
+        {
+            let copy = self.remove_source(epoch, ticket)?.and_then(|c| c.recipe).and_then(|mut r| {
+                if !cache.owns_temporary_cpu(&r.loan) { return None; }
+                let bytes = shared(&r.cooked.colliders, &r.cooked.panes)?;
+                let returned = self.supplementary_shape_bytes().saturating_sub(self.required_shape_credit()).min(bytes);
+                let extra = bytes - returned;
+                if extra != 0 {
+                    // This is now evictable. Charge the real balance, then
+                    // let the streaming owner reclaim any idle recipes
+                    // before lending credit to its next worker.
+                    cache.reserve_temporary_cpu(extra)?.move_bytes_to(&mut r.loan, extra).ok()?;
+                }
+                if returned != 0 {
+                    self.shape_credit.as_mut()?.move_bytes_to(&mut r.loan, returned).ok()?;
+                }
+                Some(r)
+            });
+            self.trim_shape_credit();
+            Ok(copy)
+        }
     }
 }

@@ -296,7 +296,7 @@ impl Registry {
             }
             if !crate::native_traffic::traffic_chassis_ready(world, car)
             {
-                self.demand = Some((id, [[car.x - 8., car.y - 8.], [car.x + 8., car.y + 8.]]));
+                self.demand = Some([[car.x - 8., car.y - 8.], [car.x + 8., car.y + 8.]]);
                 self.wait = Some("actual_pavement_chassis_support");
                 return Ok(false);
             }
@@ -347,7 +347,7 @@ impl Registry {
                 let half = chosen.run.half_width();
                 match clear(p, n, half)? {
                     crate::native_parking_context::Clearance::Pending => {
-                        self.demand = Some((id, [[p[0] - 8., p[1] - 8.], [p[0] + 8., p[1] + 8.]]));
+                        self.demand = Some([[p[0] - 8., p[1] - 8.], [p[0] + 8., p[1] + 8.]]);
                         self.wait = Some("actual_pavement_clearance_support");
                         return Ok(false);
                     }

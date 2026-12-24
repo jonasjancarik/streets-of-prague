@@ -440,9 +440,9 @@ impl State {
         }
         if !f
             .environment
-            .pictures_ready(&self.assets, self.crew.len())?
+            .models_ready(&self.assets, self.crew.len())?
         {
-            return self.wait("medical_actual_body_and_role_renderer");
+            return self.wait("medical_actual_model_owner");
         }
         if self.completed.is_some_and(|s| s >= f.stamp) {
             return Err(NetworkError::Invalid("medical prefix already consumed"));
@@ -534,7 +534,7 @@ impl State {
                     if let Some(p) = f.crowd.medical_patient(self.rigs[i].patient.id) {
                         self.rigs[i].patient = p;
                     }
-                    if !self.rigs[i].policy_ready(f.environment, false)? {
+                    if !self.rigs[i].policy_ready(f.environment)? {
                         return self.wait("medical_policy_source");
                     }
                     let observation = self.observation(i)?;
@@ -768,6 +768,7 @@ impl State {
         }
     }
     fn wait(&mut self, reason: &'static str) -> Result<bool, NetworkError> {
+        tracing::debug!(target:"sop_native::residency", reason, "medical support wait");
         self.hold = Some(reason);
         Ok(false)
     }

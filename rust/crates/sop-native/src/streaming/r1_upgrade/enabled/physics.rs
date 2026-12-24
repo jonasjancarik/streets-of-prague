@@ -132,11 +132,14 @@ pub(super) struct Install<'a> {
     _borrow: std::marker::PhantomData<&'a ()>,
 }
 impl Install<'_> {
-    pub(super) fn publish(self) {
+    pub(super) fn publish(self, cache: &Cache<PreparedTile>, tile: &PreparedTile) {
         #[cfg(feature = "rapier-physics")]
-        self.0.publish();
+        match &tile.physics {
+            Ok(Some(source)) => self.0.publish_preserving(cache, source, None),
+            _ => self.0.publish(),
+        }
         #[cfg(not(feature = "rapier-physics"))]
-        match self.never {}
+        { let _ = (cache, tile); match self.never {} }
     }
 }
 pub(super) fn install<'a>(

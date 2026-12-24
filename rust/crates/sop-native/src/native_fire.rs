@@ -373,6 +373,7 @@ impl State {
         Ok(())
     }
     fn wait(&mut self, why: &'static str) -> Result<bool, NetworkError> {
+        tracing::debug!(target:"sop_native::residency", reason=why, "fire support wait");
         self.hold = Some(why);
         Ok(false)
     }

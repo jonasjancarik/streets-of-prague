@@ -3,7 +3,7 @@
 use crate::*;
 use anyhow::ensure;
 use sop_core::network::NetworkError;
-use sop_world::streaming::{NearbyTiles, TemporaryCpu, TileId};
+use sop_world::streaming::{TemporaryCpu, TileId};
 use std::{
     cell::RefCell,
     sync::{
@@ -42,20 +42,7 @@ pub(crate) struct Prefix {
     pub radius: f64,
     pub conditions: sop_core::vehicle::RoadConditions,
 }
-pub(crate) struct Waits {
-    nearby: NearbyTiles,
-    pub target: Option<[f64; 2]>,
-    nav: Vec<TileId>,
-}
-impl Default for Waits {
-    fn default() -> Self {
-        Self {
-            nearby: NearbyTiles::new(128).expect("bounded medical source regions"),
-            target: None,
-            nav: Vec::with_capacity(128),
-        }
-    }
-}
+use crate::streaming::ServiceWaits as Waits;
 #[derive(Default)]
 pub(crate) struct State {
     pub owner: Option<Box<native_medical::State>>,
@@ -162,9 +149,9 @@ impl Drop for State {
 }
 
 pub(crate) struct Environment<'a, 'b> {
+    pub ground: Option<&'a RefCell<crate::streaming::ServicePages>>,
     pub world: &'a GroundView<'b>,
     pub stream: &'a Streaming,
-    pub renderer: Option<&'a Renderer>,
     pub assets: &'a native_medical_assets::Assets,
     pub centre: [f64;2],
     pub radius: f64,
@@ -181,7 +168,7 @@ impl<'a, 'b> native_medical::Environment for Environment<'a, 'b> {
     fn offscreen(&self, p: [f64; 2]) -> bool {
         (p[0] - self.centre[0]).hypot(p[1] - self.centre[1]) > self.radius
     }
-    fn pictures_ready(
+    fn models_ready(
         &self,
         assets: &native_medical_assets::Assets,
         people: usize,
@@ -196,12 +183,7 @@ impl<'a, 'b> native_medical::Environment for Environment<'a, 'b> {
         {
             return Err(NetworkError::Invalid("medical real model/population owner"));
         }
-        Ok(self.renderer.is_some_and(|r| {
-            r.ambulances_ready(&assets.body)
-                && (0..2).all(|member| {
-                    r.medical_people_ready(member, &assets.medics[member].source, self.population)
-                })
-        }))
+        Ok(true)
     }
     fn scope(&self, a: [f64; 2], b: [f64; 2], padding: f64) -> Result<bool, NetworkError> {
         if !a.into_iter().chain(b).chain([padding]).all(f64::is_finite)
@@ -211,28 +193,13 @@ impl<'a, 'b> native_medical::Environment for Environment<'a, 'b> {
         }
         let lo = [a[0].min(b[0]) - padding, a[1].min(b[1]) - padding];
         let hi = [a[0].max(b[0]) + padding, a[1].max(b[1]) + padding];
-        self.stream.service_scope_with_pages([lo, hi], 128, &mut self.waits.borrow_mut().target,
-            self.stream.medical_pages.borrow_mut().as_mut())
+        if let Some(pages) = self.ground {
+            return pages.borrow_mut().ground_scope(self.stream, [lo, hi]);
+        }
+        self.stream.service_scope([lo, hi], 128, &mut self.waits.borrow_mut().target)
     }
     fn navigation_scope(&self, at: [f64; 2], radius: f64) -> Result<bool, NetworkError> {
-        let mut waits = self.waits.borrow_mut();
-        self.stream
-            .coverage
-            .around(at, radius, &mut waits.nearby)
-            .map_err(|_| NetworkError::Limit("medical actual navigation coverage"))?;
-        let ready = self.stream.navigation.near(&waits.nearby).is_ok();
-        for i in 0..waits.nearby.entries().len() {
-            let tile = waits.nearby.entries()[i].1;
-            if !waits.nav.contains(&tile) {
-                if waits.nav.len() == waits.nav.capacity() {
-                    return Err(NetworkError::Limit(
-                        "medical required navigation tile union",
-                    ));
-                }
-                waits.nav.push(tile);
-            }
-        }
-        Ok(ready)
+        self.waits.borrow_mut().navigation_scope(self.stream, at, radius)
     }
     fn signals_ready(&self)->bool{
         self.signals.is_some_and(native_signal_placement::State::gathering_ready)
@@ -338,67 +305,6 @@ impl App {
             &mut|id,at,lamps|self.car_areas.pack(id.encoded(),at,lamps,&world),
             &mvp.avatar,claims.as_ref(),&mvp.world.index,self.scene_epoch,
         )
-    }
-    pub(crate) fn medical_precredit_ready(&mut self) -> Result<bool> {
-        if !self.options.ambulances || self.medical.pending() {
-            return Ok(true);
-        }
-        let (
-            Some(owner),
-            Some(assets),
-            Some(stream),
-            Some(mvp),
-            Some(gpu),
-            Some(camera),
-            Some(window),
-        ) = (
-            &self.medical.owner,
-            &self.medical.assets,
-            &self.streaming,
-            &self.mvp,
-            &self.gpu,
-            self.camera,
-            &self.window,
-        )
-        else {
-            return Ok(false);
-        };
-        {
-            let mut waits = self.medical.waits.borrow_mut();
-            waits.target = None;
-            waits.nav.clear();
-        }
-        let world = GroundView::new(&mvp.world, Some(stream));
-        let size = window.inner_size();
-        let radius = self.overhead_zoom.offscreen_radius(
-            camera.fov,
-            f64::from(size.width.max(1)) / f64::from(size.height.max(1)),
-        )?;
-        let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
-        let env = Environment {
-            world: &world,
-            stream,
-            renderer: Some(&gpu.renderer),
-            assets,
-            centre,
-            radius,
-            signals: self.signal_head_placement.as_ref(),
-            clock: self.progress.clock.t,
-            waits: &self.medical.waits,
-            population: 1024,
-        };
-        use native_medical::Environment as _;
-        if !env.pictures_ready(assets, owner.crew().len())? {
-            return Ok(false);
-        }
-        let mut ready = true;
-        for r in owner.rigs() {
-            ready &= r.policy_ready(&env, true)?;
-        }
-        for m in owner.crew() {
-            ready &= env.scope(m.policy.point, m.policy.point, 36.)?;
-        }
-        Ok(ready)
     }
     pub(crate) fn prepare_medical(&mut self) -> Result<()> {
         let actual_claims=self.current_service_claims();
@@ -573,7 +479,6 @@ impl App {
             Some(assets),
             Some(stream),
             Some(mvp),
-            Some(gpu),
             Some(traffic),
             Some((motion, _)),
             Some(police),
@@ -585,7 +490,6 @@ impl App {
             &self.medical.assets,
             &self.streaming,
             &self.mvp,
-            &self.gpu,
             &self.city_traffic,
             &mut self.city_motion,
             &mut self.police.owner,
@@ -638,9 +542,9 @@ impl App {
         )?;
         let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
         let env = Environment {
+            ground: None,
             world: &world,
             stream,
-            renderer: Some(&gpu.renderer),
             assets,
             centre,
             radius,

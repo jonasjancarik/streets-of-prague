@@ -151,7 +151,14 @@ impl App {
             || self.menu_loading
             || self.mvp.is_none()
     }
-    pub(super) fn advance_r1_frame(&mut self, elapsed: f64) -> Result<()> {
+    fn step_wait(&self) -> &'static str {
+        #[cfg(feature = "rapier-physics")]
+        if let Some(reason) = self.physics.consumer_wait_reason(true) {
+            return reason;
+        }
+        self.tram_service.hold.unwrap_or("world_preparing")
+    }
+    pub(super) fn advance_r1_frame(&mut self, elapsed: f64, wait: &mut Option<&'static str>) -> Result<()> {
         let lifecycle_held = self.fixed_frame_held();
         if self.exit_after_source.is_some() && self.metro_trip.arrival.is_some() {
             // Arrival may still be waiting for its real street, crowd and
@@ -165,8 +172,14 @@ impl App {
         // readiness. Fresh-clock admission must not prevent that same phase
         // from observing its real resources and releasing its own wait.
         if self.retained_r2_frame() {
-            self.physics.realtime_steps(elapsed, true)?;
-            if !lifecycle_held { self.tick_game(native_physics_main::DT)?; }
+            if lifecycle_held {
+                self.physics.realtime_steps(elapsed, true)?;
+                return Ok(());
+            }
+            self.physics.wait_for_data(elapsed)?;
+            if !self.tick_game(native_physics_main::DT)? {
+                *wait = Some(self.step_wait());
+            }
             return Ok(());
         }
         // Metro.update consumes real frame time. Feeding the street clock
@@ -185,15 +198,31 @@ impl App {
             self.physics.realtime_steps(elapsed, true)?;
             return self.photo_weather(elapsed);
         }
-        let held = lifecycle_held || self.exit_after_source.is_some() || !self.physics.ready()
-            || self
-                .streaming
-                .as_ref()
-                .is_none_or(|s| !s.can_tick_with_options(&self.game, self.play_options()));
-        let count = self.physics.realtime_steps(elapsed, held)?;
+        // A denied fresh step has no retained prefix. Record the actual gate
+        // here, before extraction can change readiness. Never probe twice.
+        let paused = lifecycle_held || self.exit_after_source.is_some();
+        *wait = if paused {
+            None
+        } else if !self.physics.ready() {
+            Some(self.step_wait())
+        } else if let Some(stream) = &self.streaming {
+            if !stream.built_up_ready() {
+                Some("built_up_navigation")
+            } else if !self.options.rapier_r2 && !stream.can_tick_with_options(&self.game, self.play_options()) {
+                Some("r1_initial_picture")
+            } else { None }
+        } else {
+            Some("stream_preparing")
+        };
+        if wait.is_some() {
+            return self.physics.wait_for_data(elapsed);
+        }
+        let count = self.physics.realtime_steps(elapsed, paused)?;
         for i in 0..count {
             if !self.tick_game(native_physics_main::DT)? {
-                self.physics.discard_planned(count - i);
+                *wait = Some(self.step_wait());
+                let retained = usize::from(self.retained_r2_frame());
+                self.physics.discard_planned(count - i - retained);
                 break;
             }
         }
@@ -260,11 +289,9 @@ impl App {
         }
         native_physics_main::clock::FixedClock::scripted(dt)?;
         if self.game.paused || self.startup_pending() || self.menu_loading {
-            self.physics.discard_wall_debt();
             return Ok(false);
         }
         let Some(matrix) = self.synchronized_anchor()? else {
-            self.physics.discard_wall_debt();
             return Ok(false);
         };
         if !self.physics.ready() {
@@ -278,14 +305,18 @@ impl App {
                 self.physics.synchronize_anchor(matrix, &stream.cache)?;
             }
             if !self.physics.ready() {
-                self.physics.discard_wall_debt();
                 return Ok(false);
             }
+        }
+        // No pose, cache or Scene writer between the above synchronization
+        // and this point. R2 uses the same anchor with or without a Hatch.
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2 {
+            return self.physics.begin_synchronized_r2(u64::from(self.scene_epoch), dt, matrix);
         }
         let (Some(mvp), Some(stream), Some(assets), Some(gpu)) =
             (&self.mvp, &self.streaming, &self.bin_source, &self.gpu)
         else {
-            self.physics.discard_wall_debt();
             return Ok(false);
         };
         anyhow::ensure!(
@@ -293,19 +324,12 @@ impl App {
                 .furniture_bins_owns(&assets.model, &assets.atlas),
             "R1 actual bin renderer owner unavailable"
         );
-        // No pose, cache or Scene writer between the above synchronization
-        // and this point. R2 uses the same anchor with or without a Hatch.
-        #[cfg(feature="rapier-physics")]
-        if self.options.rapier_r2 {
-            return self.physics.begin_synchronized_r2(u64::from(self.scene_epoch), dt, matrix);
-        }
         let ground = GroundView::new(&mvp.world, Some(stream));
         let controlled = self.player_vehicle.controls(&self.game, Key::Foreground);
         // Source creates Physical on a genuine driven transition. A parked
         // null-control car is never repeatedly initialized after planting.
         if !self.options.rapier_r2 && controlled && self.game.car.physical.is_none() {
             if !sop_core::play::native_car::ready(&self.game.car, &ground, dt) {
-                self.physics.discard_wall_debt();
                 return Ok(false);
             }
             initialize_driven_original(&self.player_vehicle, &mut self.game, &ground)?;

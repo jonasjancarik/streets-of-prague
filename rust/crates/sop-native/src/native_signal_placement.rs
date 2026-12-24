@@ -13,6 +13,8 @@ use sop_world::traffic_signs::post::SignalPole;
 
 // signals.ts poleAt: the first pole survives removal of its own head
 // until the last car or pedestrian head in this cell has gone.
+// A car head can move along the perpendicular by at most 15.5 + 1 m.
+const ROAD_REACH: f64 = 17.;
 const POLE_BYTES: usize = 192; // BTree keys, values, links and allocator
 #[derive(Default)]
 struct Poles {
@@ -85,7 +87,6 @@ pub struct View {
     /// Actual Source view radius +10, not a new placement radius policy.
     pub radius: f64,
     pub now_ms: f64,
-    pub clock_t: f64,
 }
 #[derive(Clone, Copy, Default, Debug, serde::Serialize)]
 pub struct Status {
@@ -110,11 +111,6 @@ struct Head {
     phase: u8,
     road: bool,
 }
-#[derive(Clone, Copy)]
-struct Near {
-    head: usize,
-    root: Option<[[f64; 4]; 4]>,
-}
 pub struct State {
     poles: Poles,
     source: Arc<Source>,
@@ -122,8 +118,7 @@ pub struct State {
     heads: Vec<Head>,
     staging: Vec<Head>,
     staged_edges: Vec<Arc<DriveEdge>>,
-    near: Vec<Near>,
-    outputs: Vec<Placed>,
+    near: Vec<usize>,
     at: Option<View>,
     gathered_radius: f64,
     dirty: bool,
@@ -158,7 +153,7 @@ impl State {
             head_cap <= MAX_HEADS && edge_cap <= MAX_EDGES,
             "signal placement counts"
         );
-        let bytes=size_of::<Self>()+head_cap*(2*size_of::<Head>()+POLE_BYTES)+edge_cap*(size_of::<Arc<DriveEdge>>()+128)+MAX_DRAW*(size_of::<Near>()+size_of::<Placed>())+64;
+        let bytes=size_of::<Self>()+head_cap*(2*size_of::<Head>()+POLE_BYTES)+edge_cap*(size_of::<Arc<DriveEdge>>()+128)+MAX_DRAW*size_of::<usize>()+64;
         let memory=graph.budget().reserve_memory(bytes)?;
         let mut heads = Vec::new();
         heads.try_reserve_exact(head_cap)?;
@@ -168,8 +163,6 @@ impl State {
         staged_edges.try_reserve_exact(edge_cap)?;
         let mut near = Vec::new();
         near.try_reserve_exact(MAX_DRAW)?;
-        let mut outputs = Vec::new();
-        outputs.try_reserve_exact(MAX_DRAW)?;
         let state = Self {
             poles: Poles::default(),
             source,
@@ -178,7 +171,6 @@ impl State {
             staging,
             staged_edges,
             near,
-            outputs,
             at: None,
             gathered_radius: 0.,
             dirty: true,
@@ -221,7 +213,6 @@ impl State {
             keep
         });
         self.near.clear();
-        self.outputs.clear();
         self.dirty = true;
         self.register(graph, graph.edges())?;
         self.status.revision = Some(revision);
@@ -362,18 +353,17 @@ impl State {
             + self.staged_edges.capacity()*size_of::<Arc<DriveEdge>>()
             // Conservative BTreeMap node/control/allocator reservation, not the
             // already-charged graph edge allocations or shared Source table.
-            + self.edge_cap*128 + self.near.capacity()*size_of::<Near>()
-            + self.outputs.capacity()*size_of::<Placed>()
+            + self.edge_cap*128 + self.near.capacity()*size_of::<usize>()
     }
     /// Source Signals.against over the SAME retained gathered car heads.
     pub(crate) fn gathering_ready(&self)->bool{
-        self.at.is_some()&&!self.dirty&&self.status.pending_road==0
+        self.at.is_some() && !self.dirty
     }
     pub fn against(&self,point:[f64;2],heading:f64,far:f64,time:f64)->Result<bool>{
         ensure!(point.into_iter().chain([heading,far,time]).all(f64::is_finite)&&far>=0.,"signal against input");
         ensure!(self.gathering_ready(),"signal head gathering unavailable");
         let(fx,fy)=(heading.cos(),heading.sin());
-        for n in &self.near {let q=self.heads[n.head];if q.key.walk{continue;}
+        for &i in &self.near {let q=self.heads[i];if q.key.walk{continue;}
             let(dx,dy)=(q.point[0]-point[0],q.point[1]-point[1]);let ahead=dx*fx+dy*fy;
             if ahead > -2. && ahead<far && (dx*fy-dy*fx).abs()<8. && (q.heading-heading).cos()>0.7
                 && self.source.catalogue().light(q.junction,q.phase,time)?!=Light::Green {return Ok(true);}
@@ -437,25 +427,23 @@ impl State {
     pub(crate) fn source_ground_regions(&self)->impl Iterator<Item=[[f64;2];2]>+'_ {
         // The SAME unresolved Source perpendicular-road scan (at most16m),
         // followed by genuinely gathered head heights. No separate placement.
-        self.heads.iter().filter(|h|h.road).map(|h|[[h.point[0]-17.,h.point[1]-17.],[h.point[0]+17.,h.point[1]+17.]])
-            .chain(self.near.iter().map(|n|{let h=self.heads[n.head];[[h.point[0]-1.,h.point[1]-1.],[h.point[0]+1.,h.point[1]+1.]]}))
+        self.heads.iter().filter(|h|h.road).map(|h|[h.point.map(|x| x-ROAD_REACH), h.point.map(|x| x+ROAD_REACH)])
+            .chain(self.near.iter().map(|&i|{let h=self.heads[i];[[h.point[0]-1.,h.point[1]-1.],[h.point[0]+1.,h.point[1]+1.]]}))
     }
-    pub fn update(
+    pub fn gather(
         &mut self,
         graph: &DriveGraph,
         index: &Arc<MapIndex>,
         ground: &impl Ground,
         view: View,
-        emit: &mut dyn FnMut(&Placed),
-    ) -> Result<Status> {
+    ) -> Result<()> {
         self.check(graph, index)?;
         ensure!(
             view.eye.iter().all(|n| n.is_finite())
                 && view.radius.is_finite()
                 && view.radius >= 0.
                 && view.radius <= 1e6
-                && view.now_ms.is_finite()
-                && view.clock_t.is_finite(),
+                && view.now_ms.is_finite(),
             "signal view/time domain"
         );
         let [x, _, z] = view.eye;
@@ -466,94 +454,76 @@ impl State {
                 && view.radius > a.radius * 0.6
                 && view.now_ms - a.now_ms < 3000.
         });
-        self.status.pending_height = 0;
+        if keep && !self.dirty && self.status.pending_road == 0 { return Ok(()); }
+
+        self.dirty = true;
+        self.near.clear();
+        let mut blocked = false;
         let mut effort = 0;
-        if self.dirty || !keep || self.near.iter().any(|n| n.root.is_none()) {
-            self.status.pending_road = 0;
-            self.near.clear();
-            let r = view.radius * 1.25 + 40.;
-            // Source cars filter followed by walks filter, then slice(0,800).
-            for walk in [false, true] {
-                for (i, h) in self.heads.iter_mut().enumerate() {
-                    work(&mut effort, 1)?;
-                    if h.key.walk != walk {
-                        continue;
-                    }
-                    if !resolve_road(h,ground,&mut effort)?{self.status.pending_road+=1;continue;}
-                    self.poles.bind(h)?;
-                    if (h.point[0] - x).abs() >= r
-                        || (h.point[1] - y).abs() >= r
-                        || self.near.len() == MAX_DRAW
-                    {
-                        continue;
-                    }
-                    self.near.push(Near {
-                        head: i,
-                        root: None,
-                    });
-                }
-            }
-            self.at = Some(view);
-            self.gathered_radius = r;
-            self.dirty = self.status.pending_road > 0;
-            self.status.gathers = self.status.gathers.saturating_add(1);
-            for n in &mut self.near {
-                let h = self.heads[n.head];
-                if !ground.ready(h.point[0], h.point[1]) {
+        let r = view.radius * 1.25 + 40.;
+        self.status.pending_road = 0;
+        // Same order as Source. Resolve poles across the registry, but a
+        // missing road outside this candidate set cannot change against().
+        for walk in [false, true] {
+            for (i, h) in self.heads.iter_mut().enumerate() {
+                work(&mut effort, 1)?;
+                if h.key.walk != walk { continue; }
+                let inside = |p: [f64; 2], reach: f64| {
+                    (p[0] - x).abs() < reach && (p[1] - y).abs() < reach
+                };
+                if !resolve_road(h, ground, &mut effort)? {
+                    self.status.pending_road += 1;
+                    blocked |= self.near.len() < MAX_DRAW && inside(h.point, r + ROAD_REACH);
                     continue;
                 }
-                let height = sop_world::traffic_signs::post::signal_height(ground, h.point, h.bridge);
-                if !height.is_finite() {
-                    continue;
+                self.poles.bind(h)?;
+                if self.near.len() < MAX_DRAW && inside(h.point, r) {
+                    self.near.push(i);
                 }
-                let angle = (-h.heading.cos()).atan2(h.heading.sin());
-                n.root = Some(
-                    DMat4::from_rotation_translation(
-                        glam::DQuat::from_rotation_y(angle),
-                        DVec3::new(h.point[0], height, -h.point[1]),
-                    )
-                    .to_cols_array_2d(),
-                );
             }
         }
-        self.outputs.clear();
-        for n in &self.near {
-            let Some(root) = n.root else {
-                self.status.pending_height += 1;
-                continue;
-            };
-            let h = self.heads[n.head];
+        self.at = Some(view);
+        self.gathered_radius = r;
+        self.dirty = blocked;
+        self.status.gathers = self.status.gathers.saturating_add(1);
+        self.status.near = self.near.len();
+        Ok(())
+    }
+
+    /// Build the display packet from the current ground once. The service
+    /// query only uses the gathered heads, never a cached height or matrix.
+    pub fn draw(
+        &mut self, ground: &impl Ground, time: f64, mut emit: impl FnMut(Placed) -> Result<()>,
+    ) -> Result<()> {
+        ensure!(time.is_finite(), "signal phase time");
+        self.status.pending_height = 0;
+        self.status.drawn = 0;
+        for &i in &self.near {
+            let h = self.heads[i];
             if !ground.ready(h.point[0], h.point[1]) {
                 self.status.pending_height += 1;
-                self.dirty = true;
                 continue;
             }
-            let current_height = sop_world::traffic_signs::post::signal_height(ground, h.point, h.bridge);
-            // A changed/retired CPU surface invalidates the cached placement;
-            // never display a remembered finite matrix over unavailable data.
-            if !current_height.is_finite() || current_height != root[3][1] {
+            let height = sop_world::traffic_signs::post::signal_height(ground, h.point, h.bridge);
+            if !height.is_finite() {
                 self.status.pending_height += 1;
-                self.dirty = true;
                 continue;
             }
-            let phase = self
-                .source
-                .catalogue()
-                .light(h.junction, h.phase, view.clock_t)?;
-            self.outputs.push(Placed {
+            let angle = (-h.heading.cos()).atan2(h.heading.sin());
+            let root = DMat4::from_rotation_translation(
+                glam::DQuat::from_rotation_y(angle),
+                DVec3::new(h.point[0], height, -h.point[1]),
+            ).to_cols_array_2d();
+            emit(Placed {
                 pole: h.pole.context("signal head missing pole")?,
                 root,
-                phase,
+                phase: self.source.catalogue().light(h.junction, h.phase, time)?,
                 walk: h.key.walk,
                 key: h.key,
-            });
+            })?;
+            self.status.drawn += 1;
         }
-        self.status.near = self.near.len();
-        self.status.drawn = self.outputs.len();
-        for p in &self.outputs {
-            emit(p);
-        }
-        Ok(self.status())
+        Ok(())
     }
 }
 
@@ -570,6 +540,57 @@ fn resolve_road(h:&mut Head,ground:&impl Ground,effort:&mut usize)->Result<bool>
 #[cfg(test)]
 mod pole_tests {
     use super::*;
+    #[test]
+    fn signal_queries_are_independent_of_draw_heights_and_unrelated_road_receipts() -> Result<()> {
+        struct World(Option<f64>, bool);
+        impl Ground for World {
+            fn ready(&self, _: f64, _: f64) -> bool { self.0.is_some() }
+            fn height(&self, _: f64, _: f64) -> f64 { self.0.unwrap() }
+            fn solid(&self, _: f64, _: f64) -> bool { false }
+            fn road_at(&self, _: f64, _: f64) -> Option<bool> { self.1.then_some(true) }
+        }
+        let root = std::env::var_os("SOP_PRAGUE_DATA").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index = Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json"))?)?);
+        let graph = DriveGraph::default();
+        let source = Arc::new(Source::decode(index.clone(), &std::fs::read(root.join("signals.json"))?, graph.budget())?);
+        let time = (0..256).map(f64::from).find(|&t| source.catalogue().light(0, 0, t).unwrap() != Light::Green).unwrap();
+        let mut state = State::new(source, &index, &graph)?;
+        let view = View { eye: [0.; 3], radius: 40., now_ms: 10. };
+        let car = Head {
+            key: HeadKey { edge: 1, walk: false, ordinal: 0 },
+            point: [5., 0.], heading: 0., bridge: false, junction: 0, phase: 0, road: false, pole: None,
+        };
+        let walk = Head { key: HeadKey { edge: 2, walk: true, ordinal: 0 }, ..car };
+        let far = Head { key: HeadKey { edge: 3, ..car.key }, point: [108., 0.],
+            heading: -std::f64::consts::FRAC_PI_2, road: true, ..car };
+        state.heads.extend([walk, car, far]);
+        let missing = World(None, false);
+        state.gather(&graph, &index, &missing, view)?;
+        assert_eq!(state.near, [1, 0]);
+        assert_eq!(state.status.pending_road, 1);
+        assert!(state.against([0., 0.], 0., 9., time)?);
+        assert!(!state.against([0., 0.], 0., 4., time)?);
+        state.draw(&missing, time, |_| panic!("no ground for a picture"))?;
+        assert_eq!(state.status.pending_height, 2);
+        assert!(state.gathering_ready());
+        for y in [13., 15.] {
+            state.draw(&World(Some(y), false), time, |p| { assert_eq!(p.root[3][1], y); Ok(()) })?;
+            assert_eq!(state.status.drawn, 2);
+            assert!(state.against([0., 0.], 0., 9., time)?);
+        }
+        // The unresolved car pole can now slide into the 90 m square.
+        state.heads[2].point[0] = 91.;
+        state.gather(&graph, &index, &missing, view)?;
+        assert!(!state.gathering_ready());
+        assert!(state.against([0., 0.], 0., 9., time).is_err());
+        state.gather(&graph, &index, &World(None, true), view)?;
+        assert_eq!(state.near, [1, 2, 0]);
+        assert_eq!(state.heads[2].point[0], 74.5);
+        assert!(state.gathering_ready());
+        Ok(())
+    }
+
     #[test]
     fn first_support_survives_its_head_and_retires_only_after_last_reference() {
         let mut poles = Poles::default();

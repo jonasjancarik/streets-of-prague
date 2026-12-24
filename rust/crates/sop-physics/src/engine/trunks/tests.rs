@@ -7,6 +7,88 @@ use std::{
 struct Files(PathBuf);
 
 #[test]
+#[ignore = "uses the western route's installed Prague tiles and recorded body centres"]
+fn evropska_standing_contact_query_preserves_source_order() {
+    // This is a stress case, not an exact replay. The crash log preserves
+    // positions, but lacks the final sweeps and the previous fallen rows.
+    let input = std::fs::read(std::env::var_os("SOP_WEST_STANDING").unwrap()).unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&input).unwrap();
+    assert_eq!(data["step"], 60893);
+    let bodies = data["bodies"].as_array().unwrap().iter().map(|b| {
+        let centre = DVec3::from_array(serde_json::from_value(b["centre"].clone()).unwrap());
+        Some(Bounds::points([centre]).expand(b["radius"].as_f64().unwrap()))
+    });
+    let mut scratch = body_scratch(bodies);
+    let mut work = 0;
+    let query = body_query(&mut scratch, &mut work).unwrap();
+    assert_eq!(query.bodies.len(), 29);
+    let files = Files(PathBuf::from(std::env::var_os("SOP_PRAGUE_DATA").unwrap()));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let source = PreparedTrees::prepare().unwrap();
+    let templates = [Template::prepare(&source, 4).unwrap(), Template::prepare(&source, 5).unwrap()];
+    assert!(templates.iter().all(|t| t.wood_extent.iter().all(|&e| e <= 1.)));
+    let cover = contact_windows(query.bodies, &mut work).unwrap();
+    let mut mask = [0; sop_world::standing_trees::MAX_TREES.div_ceil(64)];
+    let mut legacy = work;
+    work += mask.len();
+    let mut total = 0;
+    let mut used = 0;
+    let mut rows = Vec::new();
+    for pair in data["cells"].as_array().unwrap() {
+        let [x, y] = serde_json::from_value(pair.clone()).unwrap();
+        let tile = ready(TileBytes::fetch(&files, &index, TileId(x, y))).unwrap()
+            .with_standing_request(sop_world::standing_trees::Request::Requested)
+            .with_source_ground()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .build_r1(index.clone(), Some(context.clone()), None, || false).unwrap();
+        let standing = tile.world.standing.as_ref().unwrap();
+        let trees = &standing.instances;
+        let start = work;
+        total += trees.count();
+        let policy = |i| if i >= trees.count() - trees.shrubs - trees.conifers {
+                standing.ground(i).map(|ground| RootPolicy {
+                    ground, reach: standing.breakable(i).map(|r| r.reach)
+                })
+            } else { None };
+        let mut expected = Vec::new();
+        let mut exact = Vec::new();
+        for i in 0..trees.count() {
+            let mut cost = 0;
+            let full = required_tree(&source, &templates, trees, i, &query, &mut cost, policy(i)).unwrap();
+            legacy += 2;
+            if let Some(cell) = standing.unit_wood_contact_cell(i)
+                && cover[usize::from(cell >> 6)] & (1_u64 << (cell & 63)) == 0
+            {
+                assert!(matches!(full, TreeNeed::Unused), "{pair}/{i}");
+                continue;
+            }
+            expected.push(i);
+            legacy += cost;
+            if full != TreeNeed::Unused { exact.push((i, full)); }
+        }
+        assert!(standing.contact_candidates(None, &mut mask, &mut 0, 65536).unwrap().eq(0..trees.count()));
+        assert!(standing.contact_candidates(Some(&cover), &mut mask, &mut 0, 1).is_none());
+        let selected: Vec<_> = standing.contact_candidates(Some(&cover), &mut mask, &mut work, 65536)
+            .unwrap().collect();
+        assert_eq!(selected, expected, "{pair} in Source order");
+        used += selected.len();
+        let mut hits = Vec::new();
+        for i in selected {
+            let hit = required_tree(&source, &templates, trees, i, &query, &mut work, policy(i)).unwrap();
+            if hit != TreeNeed::Unused { hits.push((i, hit)); }
+        }
+        assert_eq!(hits, exact, "{pair} full unfiltered result");
+        rows.extend(hits);
+        eprintln!("{x}.{y} trees={} tested={} work={} cumulative={work}", trees.count(), expected.len(), work-start);
+    }
+    eprintln!("West standing total={total} tested={used} legacy={legacy} work={work} contacts={}", rows.len());
+    assert_eq!((total, used, rows.len()), (26254, 869, 5));
+    assert!(legacy > 65536);
+    assert!(work <= 65536);
+}
+
+#[test]
 fn certified_contact_cover_keeps_closed_sweeps_across_signed_grid_seams() {
     for x in [-1024., -16., 0., 1024.] {
         for z in [-1024., -32., 0., 1024.] {
@@ -459,7 +541,7 @@ fn actual_52_61_two_tree_cold_cooks_clear_only_authored_wood_spans() {
     // a partial collider set or retaining another World owner.
     let source=Arc::new(source);
     let ticket=Ticket{tile:TileId(52,61),generation:1};
-    let chunks=[Chunk{fence_handle:None,panes:Vec::new(),ticket,world:tile.world.clone(),digest:tile.source_digest,colliders:Vec::new(),bytes:0}];
+    let chunks=[Chunk{#[cfg(not(target_arch="wasm32"))] recipe:None,fence_handle:None,panes:Vec::new(),ticket,world:tile.world.clone(),digest:tile.source_digest,colliders:Vec::new(),bytes:0}];
     let selected=[5,6].map(|ordinal|Some(Candidate{chunk:0,ticket,ordinal,matrix:trees.matrices[ordinal],year:trees.yearly[ordinal],kind:usize::from(ordinal>=broadleaf)}));
     let mut bank=Trunks::prepare(&source,CAPACITY).unwrap();
     let first=selected[0].unwrap();let second=selected[1].unwrap();

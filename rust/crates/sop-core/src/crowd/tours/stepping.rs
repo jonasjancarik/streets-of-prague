@@ -163,11 +163,13 @@ impl Tours {
             y = at[1];
             left -= d;
         }
-        let on_road = self.road(env, x, y)?;
+        let on_road = self.road(env, x, y)? == Some(true);
         for k in [1., 0.5, 0.] {
             let px = x + uy * side * k;
             let py = y - ux * side * k;
-            if k != 0. && (self.blocked(env, px, py)? || !on_road && self.road(env, px, py)?) {
+            if k != 0.
+                && (self.blocked(env, px, py)? || !on_road && self.road(env, px, py)? != Some(false))
+            {
                 continue;
             }
             hold.x = px;

@@ -34,7 +34,8 @@ impl RailKey {
 pub struct TramKey { epoch:u32, id:[u32;2], part:u8 }
 impl TramKey {
     pub fn for_prepared_actor(epoch:u32,id:sop_core::trams::TramId,part:usize)->Option<Self>{
-        (epoch>0&&id.0>0&&part<3).then_some(Self{epoch,id:[id.0 as u32,(id.0>>32)as u32],part:part as u8})
+        // The first service actor is TramId(0). Only map epochs start at one.
+        (epoch>0&&part<3).then_some(Self{epoch,id:[id.0 as u32,(id.0>>32)as u32],part:part as u8})
     }
     pub fn epoch(self)->u32{self.epoch}
     pub fn id(self)->sop_core::trams::TramId{sop_core::trams::TramId(u64::from(self.id[0])|(u64::from(self.id[1])<<32))}
@@ -1022,6 +1023,31 @@ mod tests {
         proxies.prepare(&mut b,&Inputs::default()).unwrap();
         assert_eq!(proxies.used_end,0);
         assert!(proxies.slots.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn first_service_tram_has_three_distinct_parts_in_its_map_epoch() {
+        use sop_core::trams::TramId;
+        assert!(TramKey::for_prepared_actor(0, TramId(0), 0).is_none());
+        assert!(TramKey::for_prepared_actor(1, TramId(0), 3).is_none());
+        let mut input = Inputs::default();
+        for (epoch, id) in [(1, TramId(0)), (1, TramId(1 << 32)), (2, TramId(0))] {
+            let group = std::array::from_fn(|part| {
+                let key = TramKey::for_prepared_actor(epoch, id, part).unwrap();
+                assert_eq!((key.epoch(), key.id(), key.part()), (epoch, id, part));
+                Snapshot {
+                    key: Key::Tram(key),
+                    primitive: Primitive::Box { half: [4., 1., 1.], offset: [0.; 3] },
+                    matrix: glam::DMat4::IDENTITY.to_cols_array_2d(),
+                    velocity: [0.; 3],
+                    angular_velocity: [0.; 3],
+                    mass: 0.,
+                }
+            });
+            input.push_tram_group(group).unwrap();
+            assert_eq!(input.push_tram_group(group), Err(Error::ForeignSource));
+        }
+        assert_eq!(input.len(), 9);
     }
 
     #[test]

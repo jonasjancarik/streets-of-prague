@@ -502,10 +502,15 @@ impl App {
         if let Some(e)=&self.ferries.error{anyhow::bail!("ferry service: {e}")}
         if let Some(e)=&self.funicular.error{anyhow::bail!("funicular service: {e}")}
         if self.bus_service.error.is_some(){anyhow::bail!("bus service: {:?}",self.bus_service.error);}
-        if self.gpu.as_ref().is_none_or(|g| {
-            !g.renderer.city_cars_ready() || self.options.boats&&!self.boats.ready(Some(&g.renderer)) || self.options.ferries&&!self.ferries.ready(Some(&g.renderer)) || self.options.funiculars&&self.funicular.prepared.as_ref().is_none_or(|p|!g.renderer.funicular_ready(p)) || self.options.trams&&self.tram_service.owner.as_ref().is_none_or(|o|g.renderer.trams_admission(&o.models).is_err()) || self.options.buses&&(!self.bus_service.ready()||self.bus_service.owner.as_ref().is_none_or(|o|!o.pictures_ready(&g.renderer)))
-        }) {
-            self.tram_service.hold = Some("renderer_preparing");
+        // The schedule needs the actual services. Their renderers validate
+        // the model banks on publication and again when drawing the picture.
+        if self.options.boats && self.boats.owner.is_none()
+            || self.options.ferries && self.ferries.owner.is_none()
+            || self.options.funiculars && self.funicular.prepared.is_none()
+            || self.options.trams && !self.tram_service.requested_ready()
+            || self.options.buses && !self.bus_service.ready()
+        {
+            self.tram_service.hold = Some("transit_owners");
             return Ok(false);
         }
         if !self.resume_surface_exit()? {

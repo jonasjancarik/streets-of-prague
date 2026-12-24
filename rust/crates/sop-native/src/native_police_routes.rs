@@ -359,6 +359,68 @@ impl State {
 #[cfg(test)]
 mod departure_tests {
     use super::*;
+    // Three genuine dispatches to one fire, including two uphill starts on
+    // Hybernská. The last, flatter departure is the control. Use the same
+    // road, ground and vehicle solver as an offscreen engine.
+    #[test]
+    fn fire_engine_can_leave_hybernska_for_the_wilsonova_viaduct() -> anyhow::Result<()> {
+        use sop_core::{driving::Car, play::native_car, police, support::Support, vehicle};
+        use sop_world::{AssetSource, MapIndex, streaming::TileId, tile_job::TileBytes, tile_sources::TileSources};
+        let root = std::env::var_os("SOP_PRAGUE_DATA").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let files = crate::assets::Assets::Local(root.clone());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let index = Arc::new(MapIndex::decode(&rt.block_on(files.read("index.json"))?)?);
+        let sources = Arc::new(rt.block_on(TileSources::fetch(&files))?);
+        let target = [-1979.330485963643, 3208.8327324000943];
+        let coverage = Coverage::new(&index);
+        let mut tiles = NearbyTiles::new(49)?;
+        coverage.around(target, 440., &mut tiles)?;
+        let mut nav = Navigation::full_city(&index)?;
+        for &(_, tile) in tiles.entries() {
+            crate::navigation::tests::load_fire_metadata(&mut nav, &root, &index, tile);
+        }
+        let mut routes = State::new(&nav)?;
+        let stop = routes.roadside_with_foot(&nav, &coverage, target, true, 2)?.unwrap();
+        let fire = vehicle::profile(vehicle::FourWheelClass::Fire, None).unwrap();
+        for (tile, x, y, h) in [
+            (TileId(61, 64), -2054.66584913602, 3000.1704207804273, -0.49572420908430237),
+            (TileId(60, 64), -2097.382740519963, 3037.7855904850235, -0.44660065970065266),
+            (TileId(60, 64), -2243.302417187526, 3068.1865007855868, 0.004374099604762476),
+        ] {
+            let world = rt.block_on(TileBytes::fetch(&files, &index, tile))?
+                .with_source_ground()
+                .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+                .build_with_sources(index.clone(), Some(sources.clone()))?.world;
+            let way = routes.route_with_foot(&nav, &coverage, [x, y], stop, true, Some([0, 2]))?.unwrap();
+            let dt = 1. / 60.;
+            let mut car = Car::from_profile(fire.clone(), x, y, h).unwrap();
+            let mut support = Support::default();
+            support.track(world.as_ref(), x, y);
+            let mut follower = police::Follower { replan: 2., ..Default::default() };
+            let mut distance = 0.;
+            for _ in 0..480 {
+                let driver = police::Driver {
+                    point: [car.x, car.y],
+                    heading: car.h,
+                    forward_speed: car.forward(),
+                };
+                let aim = police::along(driver, &mut follower, way.line(), way.foot(), 25., 14.)?;
+                let controls = police::pedals(driver, &mut follower, aim, dt)?;
+                assert_eq!(follower.reverse, 0., "reversed on a clear hill at {x}, {y}");
+                let step = native_car::advance_on(
+                    &mut car, &mut support, world.as_ref(), Some(controls), dt,
+                    Default::default(), Default::default(),
+                ).unwrap();
+                assert_eq!(step.collisions, 0);
+                distance = (car.x - x) * h.cos() + (car.y - y) * h.sin();
+                if distance > 4. { break; }
+            }
+            assert!(distance > 4., "no forward progress from {x}, {y} in eight seconds");
+        }
+        Ok(())
+    }
+
     #[test]
     fn actual_fire_departure_certifies_full_authored_candidates_before_policy() {
         use sop_world::MapIndex;

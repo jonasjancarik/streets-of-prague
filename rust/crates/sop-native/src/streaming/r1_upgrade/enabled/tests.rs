@@ -198,6 +198,59 @@ fn native_six_tile_tram_support_preserves_joined_capture_and_real_pressure() {
 }
 
 #[test]
+fn wilsonova_joined_shapes_keep_the_old_image_while_a_peer_is_queued() {
+    // At step 2845 the joined 62/64 worker blocked the camera's 62/66
+    // request. No spare image or Scene credit can be assumed here.
+    let files = Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now")));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),
+        &ready(files.read("street-furniture.json")).unwrap(), &ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let id = TileId(62,64);
+    let available = 225_309_434;
+    let build = |capture| joined_tile(&files, &index, &sources, &catalogue, id, available, capture);
+    let prior = build(false);
+    let candidate = build(true);
+    let source = candidate.physics.as_ref().unwrap().as_ref().unwrap();
+    let cooked = crate::native_physics::Cooked::prepare(source,
+        crate::native_physics::CookLimits::for_source(source), || false).unwrap();
+    let prior_bytes = prior.cpu_budget_bytes;
+    let mut cache = Cache::new(Budget {tiles: 2, jobs: 1, cpu_bytes: prior_bytes + available + 1360,
+        gpu_bytes: 64}).unwrap();
+    let row = |tile| Demand {tile, priority: 0, required: true, cpu_required: true, gpu_requested: true};
+    cache.reconcile([row(id)]).unwrap();
+    let old = cache.requests()[0];
+    assert!(cache.finish(old, Ok((prior,prior_bytes))));
+    assert!(cache.coarse_ready(old, 12));
+    let key = cache.begin_replacement(old, 0).unwrap();
+    let mut permit = cache.reserve_temporary_cpu(available).unwrap();
+    cache.reconcile([row(id),row(TileId(62,66))]).unwrap();
+    assert!(cache.requests().is_empty());
+    let charge = cache.counts().cpu_bytes;
+    let mut spare = {
+        let mut token = cache.prepare_reserved_replacement(&key,candidate.cpu_budget_bytes,0,&mut permit).unwrap();
+        let (_, backing) = token.staging();
+        physics::staging_spare(Some(&cooked), &backing).unwrap()
+    };
+    let bytes = cooked.stats().shape_reservation_bytes;
+    assert!(bytes > cache.cpu_headroom());
+    let credit = joined_credit(&cache, &mut permit, bytes, &mut spare).unwrap().unwrap();
+    assert_eq!(credit.bytes(), bytes);
+    assert_eq!(cache.counts().cpu_bytes, charge);
+    let mut token = cache.prepare_reserved_replacement(&key,candidate.cpu_budget_bytes,0,&mut permit).unwrap();
+    let (_, backing) = token.staging();
+    assert_eq!(physics::staging_spare(Some(&cooked), &backing).unwrap(), spare);
+    drop(cooked);
+    let (picture, cpu, gpu) = token.publish_collision_retaining_render(candidate);
+    assert_eq!((cpu.bytes(), gpu.bytes()), (prior_bytes, 12));
+    assert_eq!(picture.cpu_budget_bytes, prior_bytes);
+    drop(permit);
+    assert_eq!(cache.requests()[0].tile, TileId(62,66));
+    assert!(!cache.playable(id));
+}
+
+#[test]
 fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     use sop_world::tile_job::physics_budget::WorkerBudget;
     let files=Files(std::env::var_os("SOP_PRAGUE_DATA").map(PathBuf::from).unwrap_or_else(||

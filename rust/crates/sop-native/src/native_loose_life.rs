@@ -61,7 +61,7 @@ pub(crate) fn release_arrival(
         && fire.sources.as_deref().is_none_or(|s| s.pending_damage().next().is_none())
         && medical.credit.is_none() && refuse.credit.is_none()
         && refuse.navigation_scope.is_none() && refuse.driver.is_none()
-        && refuse.owner.as_deref().is_none_or(|r| !r.pending() && !r.has_birth()),
+        && refuse.owner.as_deref().is_none_or(|r| !r.pending()),
         "arrival during unfinished service prefix");
     if let Some(p) = police.as_deref() { p.preflight_arrival()?; }
     if let Some(f) = fire.owner.as_deref() { f.preflight_arrival()?; }
@@ -125,7 +125,6 @@ pub(crate) fn release_arrival(
         })?;
     }
     fire.waits = Default::default();
-    fire.precredit_pages = Default::default();
     medical.waits = Default::default();
     Ok(released)
 }

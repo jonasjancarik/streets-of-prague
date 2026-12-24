@@ -1,6 +1,6 @@
 use super::*;
 use std::collections::VecDeque;
-pub type CheckedPick<'a> = dyn FnMut(&DriveEdge, &[Arc<DriveEdge>]) -> Result<Option<Arc<DriveEdge>>,NetworkError> + 'a;
+pub type CheckedPick<'a> = dyn FnMut(&Arc<DriveEdge>, &[Arc<DriveEdge>]) -> Result<Option<Arc<DriveEdge>>,NetworkError> + 'a;
 type Pick<'a> = dyn FnMut(&DriveEdge, &[Arc<DriveEdge>]) -> Option<Arc<DriveEdge>> + 'a;
 pub struct RouteChoice<'a> {
     pub random: &'a mut dyn FnMut() -> f64,

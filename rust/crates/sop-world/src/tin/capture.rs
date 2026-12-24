@@ -133,27 +133,29 @@ impl Tin {
     pub(crate) fn terrain_source(
         &self,
         reference: f64,
-        underpass: Option<&crate::bridge_walk::Fit>,
+        grade: &dyn Fn([f64; 2], u8, f64) -> f64,
         emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         ensure!(reference.is_finite(), "invalid TIN source reference");
         for (tri, &label) in self.triangles.iter().zip(&self.labels) {
-            let mut points = tri.map(|v| self.ground_vertex(v,label,reference,underpass));
+            let mut points = tri.map(|v| {
+                let [x, y, h] = self.ground_vertex(v, label, reference);
+                [x, y, grade([x, y], label, h)]
+            });
             points.swap(1, 2);
             emit(points)?;
         }
         Ok(())
     }
-    // Clip the roadway against exactly the same corrected planes as R1
-    // terrain. Shared corners may have different heights on the water side.
-    pub(super) fn ground_vertex(&self, v:u32, label:u8, reference:f64,
-        underpass:Option<&crate::bridge_walk::Fit>) -> [f64;3] {
+    // Retain the original wall side and raw height until the profile
+    // is applied. Clipped roads can introduce new points along a grade.
+    pub(super) fn ground_vertex(&self, v: u32, label: u8, reference: f64) -> [f64; 3] {
         let p = self.file.xy[v as usize];
         let x = self.file.r#box[0] + p[0];
         let y = self.file.r#box[1] + p[1];
         let h = self.height(v,label,label)-reference;
         let h=self.fit.as_ref().map_or(h,|f|f.at(self,x,y,Some(label),reference,h));
-        [x,y,crate::bridge_walk::after_grade(underpass,[x,y],Some(label),reference,h)]
+        [x, y, h]
     }
 }
 

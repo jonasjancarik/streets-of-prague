@@ -674,6 +674,42 @@ fn selected_start_cancellation_releases_all_staging_without_actors_or_reused_key
 }
 
 #[test]
+fn a_trail_without_a_road_mask_keeps_its_line_until_the_pavement_returns() {
+    struct Missing;
+    impl Environment for Missing {
+        fn cell(&self, _: f64, _: f64) -> Result<u8, Error> { Ok(0) }
+        fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, Error> { Ok(false) }
+        fn road(&self, _: f64, _: f64) -> Result<Option<bool>, Error> { Ok(None) }
+        fn obstacles(&self, _: f64, _: f64, _: f64, _: &mut dyn FnMut(Obstruction)) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    let (graph, _batch, mut crowd, _ids, mut tours) = setup();
+    start(&graph, &mut crowd, &mut tours);
+    tours.groups[0].until = 0.;
+    let members = &mut tours.groups[0].members;
+    members[1].back = members[0].back;
+    members[0].side = -0.75;
+    members[1].side = 0.75;
+    let mut advance = |step, env: &dyn Environment| {
+        let result = tours.update(
+            &mut crowd, &graph, env, input(step),
+            &mut || 0.4, &mut |_, _| false, &mut |p| Ok(Some(p.person().support.clone())),
+        ).unwrap();
+        assert_eq!(result, Progress::Ready);
+        let group = &tours.groups[0];
+        assert_eq!(group.phase, Phase::Walk);
+        let a = group.members[0].hold;
+        let b = group.members[1].hold;
+        distance(a.x - b.x, a.y - b.y)
+    };
+    assert!((advance(2, &Clear) - 1.5).abs() < 1e-8);
+    assert_eq!(advance(3, &Missing), 0.);
+    assert!((advance(4, &Clear) - 1.5).abs() < 1e-8);
+}
+
+#[test]
 fn source_guide_actually_walks_to_sight_and_group_gathers_for_authored_dwell() {
     let (graph, _batch, mut crowd, _ids, mut tours) = setup();
     start(&graph, &mut crowd, &mut tours);

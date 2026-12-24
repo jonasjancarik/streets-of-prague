@@ -440,7 +440,70 @@ impl File {
         })
     }
 }
+// A long clipped edge can still span a shoulder. Share the decision
+// across both incident faces using only the two endpoints and the profile
+// on that side. The tolerance is 2 cm at the midpoint. Stop below
+// 75 cm or after four passes even at a discontinuity on the shoulder.
+fn drape_profile(
+    face: [[f64; 3]; 3], passes: u8,
+    at: &dyn Fn([f64; 2]) -> [f64; 3],
+    emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+) -> Result<()> {
+    if passes == 0 { return emit(face); }
+    let mids = std::array::from_fn(|i| {
+        let a = face[i];
+        let b = face[(i + 1) % 3];
+        if (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) < 0.75 * 0.75 {
+            return None;
+        }
+        let m = at([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]);
+        ((m[2] - (a[2] + b[2]) * 0.5).abs() > 0.02).then_some(m)
+    });
+    if mids.iter().all(Option::is_none) { return emit(face); }
+    crate::drape::split_triangle(face, mids, |part| drape_profile(part, passes - 1, at, emit))
+}
+
 impl Tin {
+    // A bare-earth ridge at a road/bridge join can pierce the slab and
+    // catch a bumper. Require a rise at the actual shared node, a sound
+    // approach, and ground dropping under the span. Correct just the first
+    // half metre of unlabelled interior points before any surface is built.
+    pub(crate) fn trim_bridge_crests(&mut self, tile: &crate::TileMetadata,
+        levels: &[crate::levels::Level], reference: f64) {
+        if self.fit.is_none() || levels.is_empty() || !tile.magistrala.is_empty() { return; }
+        let [x0, y0, x1, y1] = self.file.r#box;
+        // Banked slip roads need their own crossfall at the tie-in.
+        for road in tile.drive.iter().filter(|r| r.bridge && !r.hw.ends_with("_link")
+            && r.pts.len() >= 2 && r.levels.is_none()) {
+            let (Some(level), Some(width)) = (road.level, road.width) else { continue };
+            let Some((_, deck)) = tile.structures.iter().zip(levels)
+                .find(|(s, _)| level > 0 && s.level == level && s.ramps.is_empty()) else { continue };
+            let end = road.pts.len() - 1;
+            for (node, i, j) in [(&road.u, 0, 1), (&road.v, end, end - 1)] {
+                let [x, y] = road.pts[i];
+                let margin = (x-x0).min(y-y0).min(x1-x).min(y1-y);
+                if width <= 0. || margin < width * 0.5 + 1. || node.is_none() { continue; }
+                let [a, b] = road.pts[j];
+                let length = (a-x).hypot(b-y);
+                if length < 1.25 { continue; }
+                let (u, v) = ((a-x) / length, (b-y) / length);
+                let at = |s| self.raw_sample(x+u*s, y+v*s, None, reference).unwrap_or(f64::NAN);
+                let (back, lip, below) = (at(-0.25), at(0.25), at(1.25));
+                let z = deck.grid.sample(x+u*0.25, y+v*0.25);
+                if !(lip > back + 0.12 && lip > z && (back-z).abs() < 0.15 && below < z - 0.4)
+                    || !tile.drive.iter().any(|r| !r.bridge && !r.tunnel && r.level.unwrap_or(0) == 0
+                        && (&r.u == node || &r.v == node)) { continue; }
+                for (&[a, b], h) in self.file.xy.iter().zip(&mut self.file.h) {
+                    let [(0, height)] = h.as_mut_slice() else { continue };
+                    let (dx, dy) = (a + x0 - x, b + y0 - y);
+                    if !(0.0..=0.5).contains(&(u*dx + v*dy))
+                        || (u*dy - v*dx).abs() > 0.4*width || !deck.mask.at(a+x0,b+y0) { continue; }
+                    let top = deck.grid.sample(a+x0,b+y0) + reference;
+                    if *height > top && *height - top < 0.5 { *height = top; }
+                }
+            }
+        }
+    }
     pub fn retained_bytes(&self) -> usize {
         self.fit.as_ref().map_or(0,|f|f.retained_bytes()) + self.file.xy.capacity() * 16
             + self.file.h.capacity() * std::mem::size_of::<Vec<(u8, f64)>>()
@@ -468,7 +531,7 @@ impl Tin {
         lift: f64,
         reference: f64,
     ) -> Result<()> {
-        self.surface_source(subject, lift, reference, None, &mut |triangle| {
+        self.surface_source(subject, lift, reference, false, |_, _, h| h, &mut |triangle| {
             ensure!(
                 mesh.vertices.len() + 3
                     <= MAX_ASSET_BYTES * 4 / std::mem::size_of::<crate::Vertex>(),
@@ -487,7 +550,8 @@ impl Tin {
         subject: [[f64; 2]; 3],
         lift: f64,
         reference: f64,
-        underpass: Option<&crate::bridge_walk::Fit>,
+        curved: bool,
+        grade: impl Fn([f64; 2], u8, f64) -> f64,
         emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         use crate::bounded::{clip, cross};
@@ -563,12 +627,21 @@ impl Tin {
                 continue;
             }
             let label = self.labels[t];
-            let hs = tri.map(|v| self.ground_vertex(v, label, reference, underpass)[2]);
+            // An ungraded tile retains its original planes, including
+            // any bridge walk correction at the original wall vertices.
+            let hs = tri.map(|v| {
+                let [x, y, h] = self.ground_vertex(v, label, reference);
+                if curved { h } else { grade([x, y], label, h) }
+            });
             let at = |q: [f64; 2]| {
                 let h = (cross(q, p[1], p[2]) * hs[0]
                     + cross(p[0], q, p[2]) * hs[1]
                     + cross(p[0], p[1], q) * hs[2])
                     / area;
+                // The raw triangle can extend beyond the road shoulder.
+                // Apply the profile at the new road corner, otherwise the
+                // low ground outside the grade tilts the entire carriageway.
+                let h = if curved { grade(q, label, h) } else { h };
                 [q[0], q[1], h + lift]
             };
             if (1..polygon.len() - 1)
@@ -580,7 +653,12 @@ impl Tin {
             }
             for n in 1..polygon.len() - 1 {
                 if cross(polygon[0], polygon[n], polygon[n + 1]) > 1e-9 {
-                    emit([at(polygon[0]), at(polygon[n]), at(polygon[n + 1])])?;
+                    let face = [at(polygon[0]), at(polygon[n]), at(polygon[n + 1])];
+                    if curved {
+                        drape_profile(face, 4, &at, emit)?;
+                    } else {
+                        emit(face)?;
+                    }
                 }
             }
         }
@@ -735,7 +813,7 @@ impl Tin {
     }
     pub fn mesh(&self, reference: f64) -> Mesh {
         let mut mesh = Mesh::default();
-        self.terrain_source(reference, None, &mut |points| {
+        self.terrain_source(reference, &|_, _, h| h, &mut |points| {
             mesh.triangle(
                 points.map(|p| sop_core::render_position(p[0], p[1], p[2])),
                 [crate::linear(145), crate::linear(158), crate::linear(122)],
@@ -752,4 +830,37 @@ impl Tin {
             .map(|s| (s[0].min(s[1]), s[0].max(s[1])))
             .collect()
     }
+}
+
+#[test]
+fn shared_road_edge_matches_across_opposite_faces_and_keeps_wall_sides() -> Result<()> {
+    let edge = |points: [[f64; 2]; 3], offset: f64| -> Result<Vec<[f64; 3]>> {
+        let at = |[x, y]: [f64; 2]| [x, y, offset + (1. - (x - 4.).abs() * 0.5).max(0.)];
+        let mut seam = Vec::new();
+        let mut area = 0.;
+        drape_profile(points.map(at), 4, &at, &mut |face| {
+            let [a, b, c] = face.map(|[x, y, _]| [x, y]);
+            let twice = crate::bounded::cross(a, b, c);
+            assert!(twice > 0.);
+            area += twice;
+            seam.extend(face.into_iter().filter(|p| p[1] == 0.));
+            Ok(())
+        })?;
+        assert_eq!(area, 32.);
+        seam.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        seam.dedup();
+        Ok(seam)
+    };
+    let top = [[0., 0.], [8., 0.], [1., 4.]];
+    let bottom = [[8., 0.], [0., 0.], [6., -4.]];
+    let row = edge(top, 0.)?;
+    assert_eq!(row, edge(bottom, 0.)?);
+    assert_eq!(row.iter().map(|p| p[2]).collect::<Vec<_>>(), [0., 0., 1., 0., 0.]);
+    let other = edge(bottom, -3.)?;
+    assert_eq!(row.len(), other.len());
+    for (p, q) in row.iter().zip(other) {
+        assert_eq!(p[..2], q[..2]);
+        assert_eq!(p[2] - q[2], 3.);
+    }
+    Ok(())
 }

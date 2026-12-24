@@ -10,7 +10,7 @@ impl Tours {
                 for offset in [-0.5, 0., 0.5] {
                     let x = at[0] + (angle + offset).cos() * d;
                     let y = at[1] + (angle + offset).sin() * d;
-                    if !self.blocked(env, x, y)? && !self.road(env, x, y)? {
+                    if !self.blocked(env, x, y)? && self.road(env, x, y)? == Some(false) {
                         room += 1;
                     }
                 }
@@ -61,7 +61,7 @@ impl Tours {
                         guide.y + angle.sin() * radius,
                     ];
                     if !self.blocked(env, point[0], point[1])?
-                        && !self.road(env, point[0], point[1])?
+                        && self.road(env, point[0], point[1])? == Some(false)
                         && !spots[..len]
                             .iter()
                             .any(|s| distance(s[0] - point[0], s[1] - point[1]) < 0.6)
@@ -73,7 +73,7 @@ impl Tours {
                 }
             }
         }
-        let roadside = self.road(env, guide.x, guide.y)?;
+        let roadside = self.road(env, guide.x, guide.y)? == Some(true);
         for k in 0..24 {
             if len == n {
                 break;
@@ -84,7 +84,7 @@ impl Tours {
             let side = if k & 2 != 0 { -0.45 } else { 0.45 };
             let point = [q.x + q.ang.sin() * side, q.y - q.ang.cos() * side];
             if !self.blocked(env, point[0], point[1])?
-                && (roadside || !self.road(env, point[0], point[1])?)
+                && (roadside || self.road(env, point[0], point[1])? == Some(false))
                 && !spots[..len]
                     .iter()
                     .any(|p| distance(p[0] - point[0], p[1] - point[1]) < 0.5)

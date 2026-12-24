@@ -2,12 +2,43 @@
 //! No report serialization or blocking GPU readback occurs in the measured frame.
 use serde::Serialize;
 use serde_json::{Value, json};
+use sop_core::driving::{Aim, Controls};
 use sop_render::diagnostics::{DrawStats, GpuSample, SourceGpuSample};
 use std::{
+    io::{BufWriter, Write},
     path::Path,
     sync::{Arc, Mutex},
     time::Instant,
 };
+
+// Hold only continuous controls between live feedback requests. A transition
+// between pedestrian and driver must never transfer the previous controls.
+#[derive(Clone, Copy)]
+pub enum Axes {
+    Drive(f64, f64, bool),
+    Walk(Aim),
+}
+impl Axes {
+    pub fn from_input(input: Controls, driving: bool) -> Option<Self> {
+        if driving {
+            Some(Self::Drive(input.throttle, input.steer, input.handbrake))
+        } else {
+            input.aim.map(Self::Walk)
+        }
+    }
+    pub fn apply(self, input: &mut Controls, driving: bool) -> bool {
+        match (self, driving) {
+            (Self::Drive(throttle, steer, brake), true) => {
+                input.throttle = throttle;
+                input.steer = steer;
+                input.handbrake = brake;
+            }
+            (Self::Walk(aim), false) => input.aim = Some(aim),
+            _ => return false,
+        }
+        true
+    }
+}
 
 #[derive(Serialize)]
 pub struct Span {
@@ -101,6 +132,10 @@ pub struct Frame {
     pub fixed_step_held: bool,
     #[serde(skip_serializing_if="Option::is_none")]
     pub consumer_wait: Option<&'static str>,
+    /// Actual real-time refusal, including before fixed credit is issued.
+    /// Keep the narrower prefix fields above comparable with older traces.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub simulation_wait: Option<&'static str>,
     pub pose_uploads_after_present: u32,
     pub latest_queue_ack: Option<(u64, f64)>,
     pub required_tiles_missing: usize,
@@ -190,18 +225,53 @@ impl Drop for Redraw {
     }
 }
 
+// A single long drive can hold hundreds of MiB of diagnostic rows. Growing
+// one contiguous Vec copied the whole history on redraw 16,384 and 32,768.
+// Only the small directory can move. Keep the report a flat JSON array.
+struct Rows<T>(Vec<Vec<T>>);
+
+impl<T> Rows<T> {
+    const PAGE: usize = 512;
+
+    fn len(&self) -> usize {
+        self.0.last().map_or(0, |p| (self.0.len() - 1) * Self::PAGE + p.len())
+    }
+
+    fn capacity(&self) -> usize {
+        self.0.iter().map(Vec::capacity).sum()
+    }
+
+    fn push(&mut self, value: T) {
+        if self.0.last().is_none_or(|p| p.len() == Self::PAGE) {
+            self.0.push(Vec::with_capacity(Self::PAGE));
+        }
+        self.0.last_mut().unwrap().push(value);
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.0.iter().flatten()
+    }
+}
+
+impl<T: Serialize> Serialize for Rows<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+
 pub struct Profiler {
     deferred: Arc<Mutex<Deferred>>,
     pub trace: Arc<Trace>,
     pub detailed: bool,
-    pub frames: Vec<Frame>,
-    pub gpu: Vec<GpuSample>,
-    pub source_gpu: Vec<SourceGpuSample>,
+    frames: Rows<Frame>,
+    gpu: Rows<GpuSample>,
+    source_gpu: Rows<SourceGpuSample>,
     pub completions: Arc<Mutex<Vec<Completion>>>,
     pub events: Vec<Value>,
     placement: Option<(u32, &'static str, [[f64; 2]; 2])>,
     placement_events: usize,
     pub memories: Vec<Value>,
+    next_memory_ms: f64,
     pub inputs: Vec<Input>,
     pending: Vec<(u64, String, Instant)>,
     sequence: u64,
@@ -215,14 +285,15 @@ impl Profiler {
             trace,
             detailed,
             deferred: Default::default(),
-            frames: Vec::new(),
-            gpu: Vec::new(),
-            source_gpu: Vec::new(),
+            frames: Rows(Vec::new()),
+            gpu: Rows(Vec::new()),
+            source_gpu: Rows(Vec::new()),
             completions: Arc::new(Mutex::new(Vec::new())),
             events: Vec::new(),
             placement: None,
             placement_events: 0,
             memories: Vec::new(),
+            next_memory_ms: 0.,
             inputs: Vec::new(),
             pending: Vec::new(),
             sequence: 0,
@@ -258,13 +329,13 @@ impl Profiler {
     pub fn collect_gpu(&mut self, samples: Vec<GpuSample>) {
         let room = 216_000 - self.gpu.len() - self.source_gpu.len();
         self.dropped_gpu_samples += samples.len().saturating_sub(room) as u64;
-        self.gpu.extend(samples.into_iter().take(room));
+        for sample in samples.into_iter().take(room) { self.gpu.push(sample); }
     }
     pub fn collect_source_gpu(&mut self, samples: Vec<SourceGpuSample>) {
         // The two labelled streams share the original total diagnostic cap.
         let room = 216_000 - self.gpu.len() - self.source_gpu.len();
         self.dropped_gpu_samples += samples.len().saturating_sub(room) as u64;
-        self.source_gpu.extend(samples.into_iter().take(room));
+        for sample in samples.into_iter().take(room) { self.source_gpu.push(sample); }
     }
     // At most 512 changes in the existing bounded event stream. No JSON,
     // graph scans or tile enumeration during ordinary play or repeated holds.
@@ -324,24 +395,72 @@ impl Profiler {
             self.dropped_frames += 1;
         }
     }
+    pub fn play_sample_due(&self) -> bool {
+        // Reserve room for the final measurement.
+        self.trace.enabled && self.memories.len() < 255 && self.trace.ms() >= self.next_memory_ms
+    }
     pub fn memory(
         &mut self,
         label: &str,
         renderer: &sop_render::Renderer,
         host_hdr_texture_bytes: u64,
+        city: Option<sop_world::streaming::Counts>,
     ) {
         if !self.trace.enabled || self.memories.len() >= 256 {
             return;
         }
+        self.next_memory_ms = self.trace.ms() + 10_000.;
         let allocator = renderer.device.generate_allocator_report();
+        let trace_capacity_bytes = self.frames.capacity() * std::mem::size_of::<Frame>()
+            + self.gpu.capacity() * std::mem::size_of::<GpuSample>()
+            + self.source_gpu.capacity() * std::mem::size_of::<SourceGpuSample>();
         // Renderer totals include its source Grade48 and shared lighting, but
         // not the host-owned HDR color/depth target or native surface buffers.
         self.marker("host_hdr_texture_memory", json!({"phase":label,"host_hdr_texture_bytes":host_hdr_texture_bytes,"renderer_and_hdr_texture_bytes":renderer.retained_texture_bytes()+host_hdr_texture_bytes}));
-        self.memories.push(json!({"phase":label,"at_ms":self.trace.ms(),"process":process_memory(),"retained_buffer_bytes":renderer.retained_buffer_bytes(),"retained_texture_bytes":renderer.retained_texture_bytes(),"lighting_buffer_bytes":renderer.retained_lighting_buffer_bytes(),"lighting_texture_bytes":renderer.retained_lighting_texture_bytes(),"atmosphere_buffer_bytes":renderer.retained_atmosphere_buffer_bytes(),"atmosphere_texture_bytes":renderer.retained_atmosphere_texture_bytes(),"actor_texture_gpu_bytes":renderer.retained_actor_texture_bytes(),"hatch_texture_gpu_bytes":renderer.retained_hatch_texture_bytes(),"tunnel_texture_gpu_bytes":renderer.retained_tunnel_texture_bytes(),"gpu_allocator":allocator.map(|a|json!({"allocated_bytes":a.total_allocated_bytes,"reserved_bytes":a.total_reserved_bytes,"allocation_count":a.allocations.len(),"blocks":a.blocks.len()}))}));
+        self.memories.push(json!({
+            "phase": label, "at_ms": self.trace.ms(), "process": process_memory(), "city": city,
+            "trace_capacity_bytes": trace_capacity_bytes,
+            "retained_buffer_bytes": renderer.retained_buffer_bytes(),
+            "retained_texture_bytes": renderer.retained_texture_bytes(),
+            "lighting_buffer_bytes": renderer.retained_lighting_buffer_bytes(),
+            "lighting_texture_bytes": renderer.retained_lighting_texture_bytes(),
+            "atmosphere_buffer_bytes": renderer.retained_atmosphere_buffer_bytes(),
+            "atmosphere_texture_bytes": renderer.retained_atmosphere_texture_bytes(),
+            "actor_texture_gpu_bytes": renderer.retained_actor_texture_bytes(),
+            "hatch_texture_gpu_bytes": renderer.retained_hatch_texture_bytes(),
+            "tunnel_texture_gpu_bytes": renderer.retained_tunnel_texture_bytes(),
+            "gpu_allocator": allocator.map(|a|json!({"allocated_bytes":a.total_allocated_bytes,
+                "reserved_bytes":a.total_reserved_bytes,"allocation_count":a.allocations.len(),"blocks":a.blocks.len()}))
+        }));
     }
     pub fn write(&self, path: &Path, metadata: Value) -> anyhow::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
+        }
+        let mut writer = BufWriter::with_capacity(256 * 1024, std::fs::File::create(path)?);
+        self.write_to(&mut writer, metadata)?;
+        writer.flush()?;
+        Ok(())
+    }
+    fn write_to(&self, writer: impl Write, metadata: Value) -> serde_json::Result<()> {
+        // Long journeys can contain hundreds of MB of frame data. Serialize
+        // borrowed slices once without a JSON tree or a second output buffer.
+        #[derive(Serialize)]
+        struct Report<'a> {
+            schema: u32,
+            metadata: Value,
+            startup: &'a Mutex<Vec<Span>>,
+            events: &'a [Value],
+            memory: &'a [Value],
+            inputs: &'a [Input],
+            gpu_completions: &'a Mutex<Vec<Completion>>,
+            frames: &'a Rows<Frame>,
+            gpu_samples: &'a Rows<GpuSample>,
+            source_gpu_samples: &'a Rows<SourceGpuSample>,
+            dropped_frames: u64,
+            dropped_gpu_samples: u64,
+            dropped_inputs: u64,
+            summary: Value,
         }
         let values = |get: fn(&Frame) -> f64| {
             if !self.detailed {
@@ -350,27 +469,39 @@ impl Profiler {
                 summary(&self.frames.iter().map(get).collect::<Vec<_>>())
             }
         };
-        let report = json!({"schema":1,"metadata":metadata,"startup":self.trace.spans.lock().unwrap().as_slice(),"events":self.events,"memory":self.memories,"inputs":self.inputs,"gpu_completions":self.completions.lock().unwrap().as_slice(),"frames":self.frames,"gpu_samples":self.gpu,"dropped_frames":self.dropped_frames,"dropped_gpu_samples":self.dropped_gpu_samples,"dropped_inputs":self.dropped_inputs,
-            "summary":{"interval_ms":summary(&self.frames.iter().filter(|f|f.interval_valid).map(|f|f.interval_ms).collect::<Vec<_>>()),"driver_ms":values(|f|f.driver_ms),"stream_install_ms":values(|f|f.stream_install_ms),"simulation_ms":values(|f|f.simulation_ms),"extraction_ms":values(|f|f.extraction_ms),"audio_ms":values(|f|f.audio_ms),"acquire_ms":values(|f|f.acquire_ms),"encoding_ms":values(|f|f.draw.encode_ms),"submit_ms":values(|f|f.draw.submit_ms),"present_ms":values(|f|f.present_ms),"cpu_work_ms":values(|f|f.cpu_work_ms),"gpu_scene_ms":summary(&self.gpu.iter().map(|s|s.scene_ms).collect::<Vec<_>>()),"gpu_hud_ms":summary(&self.gpu.iter().filter_map(|s|s.hud_ms).collect::<Vec<_>>())}});
-        let mut report = report;
-        report["source_gpu_samples"] = serde_json::to_value(&self.source_gpu)?;
-        // Source passes have different boundaries from legacy scene/HUD samples.
-        report["summary"]["source_hdr_scene_ms"] = summary(
-            &self
-                .source_gpu
-                .iter()
-                .map(|s| s.hdr_scene_ms)
-                .collect::<Vec<_>>(),
-        );
-        report["summary"]["source_output_hud_ms"] = summary(
-            &self
-                .source_gpu
-                .iter()
-                .map(|s| s.output_hud_ms)
-                .collect::<Vec<_>>(),
-        );
-        std::fs::write(path, serde_json::to_vec(&report)?)?;
-        Ok(())
+        let report = Report {
+            schema: 1,
+            metadata,
+            startup: &self.trace.spans,
+            events: &self.events,
+            memory: &self.memories,
+            inputs: &self.inputs,
+            gpu_completions: &self.completions,
+            frames: &self.frames,
+            gpu_samples: &self.gpu,
+            source_gpu_samples: &self.source_gpu,
+            dropped_frames: self.dropped_frames,
+            dropped_gpu_samples: self.dropped_gpu_samples,
+            dropped_inputs: self.dropped_inputs,
+            summary: json!({
+                "interval_ms": summary(&self.frames.iter().filter(|f| f.interval_valid).map(|f| f.interval_ms).collect::<Vec<_>>()),
+                "driver_ms": values(|f| f.driver_ms),
+                "stream_install_ms": values(|f| f.stream_install_ms),
+                "simulation_ms": values(|f| f.simulation_ms),
+                "extraction_ms": values(|f| f.extraction_ms),
+                "audio_ms": values(|f| f.audio_ms),
+                "acquire_ms": values(|f| f.acquire_ms),
+                "encoding_ms": values(|f| f.draw.encode_ms),
+                "submit_ms": values(|f| f.draw.submit_ms),
+                "present_ms": values(|f| f.present_ms),
+                "cpu_work_ms": values(|f| f.cpu_work_ms),
+                "gpu_scene_ms": summary(&self.gpu.iter().map(|s| s.scene_ms).collect::<Vec<_>>()),
+                "gpu_hud_ms": summary(&self.gpu.iter().filter_map(|s| s.hud_ms).collect::<Vec<_>>()),
+                "source_hdr_scene_ms": summary(&self.source_gpu.iter().map(|s| s.hdr_scene_ms).collect::<Vec<_>>()),
+                "source_output_hud_ms": summary(&self.source_gpu.iter().map(|s| s.output_hud_ms).collect::<Vec<_>>()),
+            }),
+        };
+        serde_json::to_writer(writer, &report)
     }
 }
 pub fn elapsed(clock: Option<Instant>) -> f64 {
@@ -469,6 +600,77 @@ fn process_memory() -> Value {
 mod tests {
     use super::*;
     #[test]
+    fn long_trace_keeps_previous_rows_in_place_and_serializes_in_order() {
+        let mut rows = Rows(Vec::new());
+        assert_eq!(rows.len(), 0);
+        assert_eq!(json!(rows), json!([]));
+        rows.push(0usize);
+        let first = rows.iter().next().unwrap() as *const usize;
+        let n = 2 * Rows::<usize>::PAGE + 1;
+        for i in 1..n { rows.push(i); }
+        assert_eq!(rows.len(), n);
+        assert_eq!(rows.iter().next().unwrap() as *const usize, first);
+        assert_eq!(json!(rows), json!((0..n).collect::<Vec<_>>()));
+    }
+
+    #[test]
+    fn held_controls_do_not_repeat_edges_or_transfer_between_modes() {
+        let input = Controls {
+            aim: Some(Aim { h: 1.2, mag: 0.8 }),
+            throttle: 0.5,
+            steer: -0.75,
+            handbrake: true,
+            jump: true,
+            ..Default::default()
+        };
+        let walk = Axes::from_input(input, false).unwrap();
+        let drive = Axes::from_input(input, true).unwrap();
+        let mut out = Controls::default();
+        assert!(!walk.apply(&mut out, true));
+        assert!(!drive.apply(&mut out, false));
+        assert!(out.aim.is_none() && !out.handbrake && !out.jump);
+        assert!(walk.apply(&mut out, false));
+        assert_eq!(out.aim.unwrap().h, 1.2);
+        assert_eq!(out.throttle, 0.);
+        assert!(!out.jump && !out.handbrake);
+        let mut out = Controls::default();
+        assert!(drive.apply(&mut out, true));
+        assert_eq!((out.throttle, out.steer), (0.5, -0.75));
+        assert!(out.aim.is_none() && out.handbrake && !out.jump);
+        assert!(Axes::from_input(Controls::default(), false).is_none());
+    }
+
+    #[test]
+    fn borrowed_report_preserves_the_trace_and_separate_gpu_streams() {
+        let mut p = Profiler::new(Arc::new(Trace::new(true)), true);
+        p.trace.span("startup", Instant::now(), Some(9));
+        p.marker("visit", json!(5));
+        p.memories.push(json!({"phase":"play"}));
+        p.frames.push(Frame { frame: 17, interval_valid: true, interval_ms: 12.5,
+            physics_step: Some(84), simulation_wait: Some("city"), ..Default::default() });
+        p.gpu.push(GpuSample { frame: 17, scene_ms: 1., hud_ms: None, readback_latency_ms: 0. });
+        p.source_gpu.push(SourceGpuSample {
+            frame: 17, profile: sop_render::source_scene::SourceProfile::BaseLightingAtmosphereNoPost,
+            hdr_scene_ms: 2., output_hud_ms: 0.1, timeline: None, readback_latency_ms: 1.,
+        });
+        let mut bytes = vec![];
+        p.write_to(&mut bytes, json!({"journey":true})).unwrap();
+        let r: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(r["schema"], 1);
+        assert_eq!(r["metadata"]["journey"], true);
+        assert_eq!(r["startup"][0]["bytes"], 9);
+        assert_eq!(r["events"][0]["value"], 5);
+        assert_eq!(r["memory"], json!(p.memories));
+        assert_eq!(r["frames"], json!(p.frames));
+        assert_eq!(r["gpu_samples"], json!(p.gpu));
+        assert_eq!(r["source_gpu_samples"], json!(p.source_gpu));
+        assert_eq!(r["summary"]["interval_ms"]["p95"], 12.5);
+        assert_eq!(r["summary"]["gpu_scene_ms"]["mean"], 1.);
+        assert_eq!(r["summary"]["source_hdr_scene_ms"]["mean"], 2.);
+        assert!(r["summary"]["gpu_hud_ms"].is_null());
+        assert!(p.write_to(&mut [0u8; 8][..], Value::Null).is_err());
+    }
+    #[test]
     fn percentiles_keep_stalls_and_empty_is_missing() {
         assert!(summary(&[]).is_null());
         let s = summary(&[1., 2., 3., 100., 120., f64::NAN]);
@@ -511,7 +713,7 @@ mod tests {
             hud_ms: None,
             readback_latency_ms: 0.,
         };
-        p.gpu = vec![sample.clone(); 215_999];
+        p.collect_gpu(vec![sample.clone(); 215_999]);
         p.collect_gpu(vec![sample; 3]);
         assert_eq!(p.gpu.len(), 216_000);
         assert_eq!(p.dropped_gpu_samples, 2);
@@ -524,12 +726,12 @@ mod tests {
             readback_latency_ms: 1.,
         };
         p.collect_source_gpu(vec![source.clone()]);
-        assert!(p.source_gpu.is_empty());
+        assert_eq!(p.source_gpu.len(), 0);
         assert_eq!(p.dropped_gpu_samples, 3);
-        p.gpu.pop();
+        p.gpu.0.last_mut().unwrap().pop();
         p.collect_source_gpu(vec![source; 2]);
         assert_eq!(p.source_gpu.len(), 1);
-        assert_eq!(p.source_gpu[0].frame, 7);
+        assert_eq!(p.source_gpu.iter().next().unwrap().frame, 7);
         assert_eq!(p.gpu.len() + p.source_gpu.len(), 216_000);
         assert_eq!(p.dropped_gpu_samples, 4);
     }

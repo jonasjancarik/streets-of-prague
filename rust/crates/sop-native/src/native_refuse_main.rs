@@ -3,9 +3,8 @@
 use crate::*;
 use anyhow::ensure;
 use sop_core::{
-    city_identity::ActorCapacity,
     network::NetworkError,
-    traffic::{SpawnCandidate, SpawnSampler},
+    traffic::SpawnSampler,
 };
 use sop_world::streaming::{NearbyTiles, TemporaryCpu};
 use std::{
@@ -50,14 +49,6 @@ pub(crate) struct Prefix {
 #[derive(Default)]
 pub(crate) struct Waits {
     pub target: Option<[f64; 2]>,
-    pub scene: Option<[[f64; 2]; 2]>,
-}
-struct Send {
-    capacity: Option<ActorCapacity>,
-    candidate: Option<SpawnCandidate>,
-    sampler: SpawnSampler,
-    cursor: sop_core::traffic::SpawnCursor,
-    _memory: sop_core::network::GraphMemory,
 }
 #[derive(Default)]
 pub(crate) struct State {
@@ -79,7 +70,6 @@ pub(crate) struct State {
     pub gpu_error: Option<String>,
     pub credit: Option<Prefix>,
     pub navigation_scope: Option<(u64, u64)>,
-    send: Option<Send>,
     pub waits: RefCell<Waits>,
     next_crew: u64,
     pub driver: Option<(sop_core::traffic::RefuseDriver, native_crowd::Driver)>,
@@ -99,7 +89,6 @@ pub(crate) const REFUSE_WRAPPER_ACTUAL:usize = {
 };
 const _:()=assert!(REFUSE_WRAPPER_ACTUAL<=native_motion::REFUSE_WRAPPER_BYTES);
 impl State {
-    pub(crate) const fn send_record_bytes()->usize {std::mem::size_of::<Send>()}
     pub fn pending(&self) -> bool {
         self.credit.is_some()
     }
@@ -107,12 +96,6 @@ impl State {
         self.waits
             .borrow()
             .target
-            .or_else(|| {
-                self.waits
-                    .borrow()
-                    .scene
-                    .map(|b| [(b[0][0] + b[1][0]) / 2., (b[0][1] + b[1][1]) / 2.])
-            })
             .or_else(|| {
                 self.view.as_ref().and_then(|v| {
                     v.needed
@@ -151,7 +134,6 @@ impl State {
         self.record_credit = None;
         self.view = None;
         self.credit = None;
-        self.send = None;
         self.navigation_scope = None;
         self.driver = None;
         self.waits = Default::default();
@@ -181,6 +163,7 @@ impl Drop for State {
     }
 }
 pub(crate) struct Environment<'a, 'b> {
+    pub ground: Option<&'a RefCell<crate::streaming::ServicePages>>,
     pub retired: &'a [sop_core::traffic::CityVehicle],
     pub world: &'a GroundView<'b>,
     pub stream: &'a Streaming,
@@ -203,6 +186,9 @@ impl<'a, 'b> native_refuse::Environment for Environment<'a, 'b> {
             return Err(NetworkError::Invalid("actual Refuse Source region"));
         }
         let bounds = [p.map(|v| v - padding), p.map(|v| v + padding)];
+        if let Some(pages) = self.ground {
+            return pages.borrow_mut().ground_scope(self.stream, bounds);
+        }
         self.stream.service_scope(bounds, 16, &mut self.waits.borrow_mut().target)
     }
     fn tram_near(&self, p: [f64; 2], radius: f64) -> Result<bool, NetworkError> {
@@ -425,8 +411,8 @@ impl App {
 }
 
 impl State {
-    /// Existing positive Source credit and navigation topology remain linear;
-    /// only a genuinely unknown selected query suspends this ordinary phase.
+    /// Unpublished collection rounds use the same bounded search and two
+    /// second retry as an empty street. Only an existing round can hold a tick.
     #[allow(
         clippy::too_many_arguments,
         reason = "Refuse borrows the existing shared Source owners rather than creating a second mover or clock"
@@ -464,134 +450,55 @@ impl State {
             },
         )?;
         if send {
-            if self.send.is_none() && !owner.has_birth() {
-                // Count and reserve the actual loaded neighborhood BEFORE its
-                // escaping edge vector/selection cursor allocation or RNG.
-                let near = navigation
-                    .near(nearby)
-                    .map_err(|_| anyhow::anyhow!("actual Refuse route receipts unavailable"))?;
-                let eligible = |e: &&Arc<sop_core::network::DriveEdge>| {
-                    sop_core::refuse::street(&e.raw().hw, e.raw().bridge, e.raw().tunnel)
-                        && e.path().length() > 30.
-                };
-                let count = near.drive_shared().filter(eligible).count();
-                ensure!(
-                    count <= graph.budget().limits().candidates,
-                    "Refuse actual candidate bound"
-                );
-                let capacity = match owner.reserve_crew() {
-                    Ok(c) => Some(c),
-                    Err(NetworkError::Limit(_)) => None,
-                    Err(e) => return Err(e.into()),
-                };
-                if count == 0 || capacity.is_none() {
-                    owner.sent()?;
-                } else {
-                    let memory = graph.budget().reserve_memory(State::send_record_bytes())?;
-                    let overlap = graph.budget().reserve_memory(
-                        count
-                            .checked_mul(std::mem::size_of::<Arc<sop_core::network::DriveEdge>>())
-                            .context("Refuse selected edge bytes")?,
-                    )?;
-                    let mut edges = Vec::new();
-                    edges.try_reserve_exact(count)?;
-                    edges.extend(near.drive_shared().filter(eligible).cloned());
-                    let sampler = SpawnSampler::new(
-                        graph,
-                        edges,
-                        sop_core::traffic::SpawnKind::Explicit("garbage".into()),
-                    )?;
-                    drop(overlap);
-                    let cursor = sop_core::traffic::SpawnCursor::new(graph, &sampler);
-                    self.send = Some(Send {
-                        capacity,
-                        candidate: None,
-                        sampler,
-                        cursor,
-                        _memory: memory,
-                    });
-                }
-            }
-            if let Some(send) = &mut self.send {
-                if !owner.has_birth() && send.candidate.is_none() {
-                    match traffic.advance_refuse_candidate(
-                        graph,
-                        &send.sampler,
-                        &mut send.cursor,
-                        random,
-                        &mut |point, _, _| {
-                            let d = (point[0] - prefix.me[0]).hypot(point[1] - prefix.me[1]);
-                            if !env.offscreen(point) || d <= 40. || d >= 330. {
-                                return Ok(Some(false));
-                            }
-                            if !env.scope(point, 0.)? {
-                                return Ok(None);
-                            }
-                            Ok(Some(env.world.grid_at(point[0], point[1]) != 255))
-                        },
-                    )? {
-                        sop_core::traffic::SpawnProgress::Waiting(_) => return Ok(false),
-                        sop_core::traffic::SpawnProgress::Empty => {
-                            self.send = None;
-                            owner.sent()?;
-                        }
-                        sop_core::traffic::SpawnProgress::Ready(candidate) => {
-                            send.candidate = Some(candidate)
-                        }
-                    }
-                }
-                if let Some(send) = &mut self.send
-                    && let Some(candidate) = send.candidate.take()
-                {
-                    match traffic.stage_refuse(
-                        graph,
-                        candidate,
-                        Some(prefix.scope),
-                        ready,
-                        random,
-                    )? {
-                        native_traffic::RefuseConstruction::Blocked { candidate, gate } => {
-                            match gate {
-                                sop_core::traffic::AdmissionGate::BodyNotReady => {
-                                    send.candidate = Some(candidate);
-                                    return Ok(false);
-                                }
-                                sop_core::traffic::AdmissionGate::ActorCapacity
-                                | sop_core::traffic::AdmissionGate::AgentCapacity => {
-                                    drop(candidate);
-                                    self.send = None;
-                                    owner.sent()?;
-                                }
-                                _ => anyhow::bail!(
-                                    "actual canonical Refuse constructor refused: {gate:?}"
-                                ),
-                            }
-                        }
-                        native_traffic::RefuseConstruction::Ready(actual) => owner.stage_birth(
-                            traffic,
-                            graph,
-                            actual,
-                            send.capacity
-                                .take()
-                                .context("actual reserved two-person Refuse crew")?,
-                            random,
+            let near = navigation.near(nearby)
+                .map_err(|_| anyhow::anyhow!("Refuse route receipts unavailable"))?;
+            let eligible = |e: &&Arc<sop_core::network::DriveEdge>| {
+                sop_core::refuse::street(&e.raw().hw, e.raw().bridge, e.raw().tunnel)
+                    && e.path().length() > 30.
+            };
+            let count = near.drive_shared().filter(eligible).count();
+            ensure!(count <= graph.budget().limits().candidates, "Refuse candidate bound");
+            let capacity = match owner.reserve_crew() {
+                Ok(c) => Some(c),
+                Err(NetworkError::Limit(_)) => None,
+                Err(e) => return Err(e.into()),
+            };
+            if count > 0 && let Some(capacity) = capacity
+                && ready(sop_core::vehicle::FourWheelClass::Garbage)
+            {
+                let overlap = graph.budget().reserve_memory(
+                    count.checked_mul(std::mem::size_of::<Arc<sop_core::network::DriveEdge>>())
+                        .context("Refuse selected edge bytes")?,
+                )?;
+                let mut edges = Vec::new();
+                edges.try_reserve_exact(count)?;
+                edges.extend(near.drive_shared().filter(eligible).cloned());
+                let sampler = SpawnSampler::new(
+                    graph, edges, sop_core::traffic::SpawnKind::Explicit("garbage".into()),
+                )?;
+                drop(overlap);
+                let mut cursor = sop_core::traffic::SpawnCursor::new(graph, &sampler);
+                let progress = traffic.advance_refuse_candidate(
+                    graph, &sampler, &mut cursor, random, &mut |point, _, _| {
+                        let d = (point[0] - prefix.me[0]).hypot(point[1] - prefix.me[1]);
+                        Ok(Some(d > 40. && d < 330. && env.offscreen(point)
+                            && native_refuse::site_ready(env.world, queries, prefix.epoch, point)?
+                            && env.world.grid_at(point[0], point[1]) != 255))
+                    },
+                )?;
+                if let sop_core::traffic::SpawnProgress::Ready(candidate) = progress {
+                    use sop_core::traffic::AdmissionGate;
+                    match traffic.stage_refuse(graph, candidate, Some(prefix.scope), ready, random)? {
+                        native_traffic::RefuseConstruction::Ready(actual) => owner.publish_round(
+                            traffic, graph, actual, capacity, env.world, queries, random,
                         )?,
+                        native_traffic::RefuseConstruction::Blocked {
+                            gate: AdmissionGate::ActorCapacity | AdmissionGate::AgentCapacity
+                                | AdmissionGate::BodyNotReady, ..
+                        } => {}
+                        native_traffic::RefuseConstruction::Blocked { gate, .. } =>
+                            anyhow::bail!("Refuse constructor refused: {gate:?}"),
                     }
-                }
-            }
-            if owner.has_birth() {
-                match owner.finish_birth(traffic, graph, env.world, queries)? {
-                    native_refuse::BirthOutcome::WaitingGround(b) => {
-                        env.waits.borrow_mut().target =
-                            Some([(b[0][0] + b[1][0]) / 2., (b[0][1] + b[1][1]) / 2.]);
-                        return Ok(false);
-                    }
-                    native_refuse::BirthOutcome::WaitingScene(b) => {
-                        env.waits.borrow_mut().scene = Some(b);
-                        return Ok(false);
-                    }
-                    native_refuse::BirthOutcome::Occupied
-                    | native_refuse::BirthOutcome::Published => self.send = None,
                 }
             }
         }
@@ -611,21 +518,6 @@ impl State {
 }
 
 impl App {
-    /// The unpublished birth already owns its Source choice, crew credit and
-    /// exact solved prefix. Re-publish its missing collider query AFTER normal
-    /// actor-demand refresh, before Streaming plans required Source work.
-    #[cfg(feature="rapier-physics")]
-    pub(crate) fn prepare_refuse_birth_source(&mut self,continuation:Option<(u64,u64)>)->Result<()> {
-        if !self.options.rapier_r2{return Ok(());}
-        let Some(held)=self.city_continuation.filter(|c|c.phase==crate::native_city_continuation::Phase::Refuse)else{return Ok(());};
-        let Some(bounds)=self.refuse.waits.borrow().scene else{return Ok(());};
-        let prefix=self.refuse.credit.context("Refuse retained birth Source prefix absent")?;
-        ensure!(held.epoch==self.scene_epoch&&prefix.epoch==held.epoch&&prefix.dt==held.dt
-            &&continuation==Some(prefix.scope)&&self.refuse.navigation_scope==Some(prefix.scope)
-            &&self.refuse.owner.as_ref().is_some_and(|o|o.has_birth()),"Refuse actual held birth/query owner");
-        self.physics.prepare_sealed_car_placement(prefix.scope,bounds)?;
-        Ok(())
-    }
     pub(crate) fn refresh_refuse_view(&mut self) -> Result<bool> {
         if !self.options.refuse{return Ok(true);}
         if self.held_start_preview() && self.refuse.owner.is_none() {
@@ -790,6 +682,7 @@ impl App {
         )?;
         let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
         let env = Environment {
+            ground: None,
             retired:self.fire.sources.as_deref().map_or(&[],|s|s.retired()),
             world: &world,
             stream,
@@ -838,7 +731,6 @@ impl State {
         motion: &mut native_motion::NativeMotion,
         host: &mut impl native_motion::HostBodies,
     ) -> Result<()> {
-        self.send = None;
         self.credit = None;
         self.waits = Default::default();
         if let Some(owner) = self.owner.as_deref_mut() {

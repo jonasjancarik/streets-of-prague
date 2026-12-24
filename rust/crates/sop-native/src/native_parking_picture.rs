@@ -164,7 +164,7 @@ impl App {
             return Ok(false);
         }
         if gpu.renderer.city_car_logical_capacity() >= count {
-            stream.require_actor_gpu(None);
+            stream.actor_funding().cancel_scoped(&mut self.parking.picture_request);
             return self.parking_picture_selection_ready();
         }
         if self
@@ -199,8 +199,15 @@ impl App {
             self.parking.wait = Some("actual parking renderer CPU credit");
             return Ok(false);
         };
-        let Some(gpu_credit) = stream.reserve_actor_gpu(quote.gpu_bytes) else {
-            stream.require_actor_gpu(Some(quote.gpu_bytes));
+        // A live addition can wait for its own quote. It must not clear
+        // another actor's request when the current cars already fit.
+        let mut funding = stream.actor_funding();
+        let credit = if self.parking.live_mode {
+            funding.reserve_scoped(quote.gpu_bytes, &mut self.parking.picture_request)?
+        } else {
+            funding.reserve(quote.gpu_bytes)
+        };
+        let Some(gpu_credit) = credit else {
             self.parking.wait = Some("actual parking renderer GPU credit");
             return Ok(false);
         };
@@ -209,7 +216,6 @@ impl App {
             return Ok(false);
         };
         let request = gpu.renderer.city_car_capacity_request(quote)?;
-        stream.require_actor_gpu(None);
         let owner = gpu.renderer.owner_stamp();
         self.parking.picture_serial = self
             .parking

@@ -97,12 +97,11 @@ impl Environment for Env<'_> {
         anyhow::bail!("actual Source owner pending")
     }
 }
-fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
-    let files = Files(std::env::var_os("SOP_TEST_UJEZD_DATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
+fn post_tile(
+    files: &Files, id: TileId, work: sop_world::ground_work::Profile,
+) -> (Cache<sop_world::tile_job::PreparedTile>, Arc<Loaded>) {
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
-    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(files)).unwrap());
     let mut cache = Cache::new(Budget {
         cpu_bytes: 768 * 1024 * 1024,
         ..Default::default()
@@ -110,15 +109,16 @@ fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
     .unwrap();
     cache
         .reconcile([Demand { cpu_required: false, gpu_requested: true,
-            tile: TileId(2, 1),
+            tile: id,
             priority: 0,
             required: true,
         }])
         .unwrap();
     let ticket = cache.requests()[0];
-    let tile = ready(TileBytes::fetch(&files, &index, ticket.tile))
+    let tile = ready(TileBytes::fetch(files, &index, ticket.tile))
         .unwrap()
         .with_source_ground()
+        .with_ground_work(work)
         .build_r1(index.clone(), Some(context), None, || false)
         .unwrap();
     let bytes = tile.cpu_budget_bytes;
@@ -133,14 +133,56 @@ fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
             index,
         ))
         .unwrap();
+    (cache, loaded)
+}
+
+#[test]
+#[ignore = "requires full Prague lamp and level inputs in SOP_PRAGUE_DATA"]
+fn evropska_lamp_mask_without_a_finite_sample_is_not_a_pending_street() {
+    let files = Files(PathBuf::from(std::env::var_os("SOP_PRAGUE_DATA").unwrap()));
+    let (cache, loaded) = post_tile(
+        &files, TileId(34, 68), sop_world::ground_work::Profile::NativeFullCityCache49,
+    );
+    let env = Env { cache: &cache };
+    let row = *loaded.survey.rows().iter().find(|r| r.id == 84841).unwrap();
+    let [x, y] = row.point;
+    let (_, world, _) = env.post_owner(row.point).unwrap();
+
+    // A clipped edge of the mask reaches the lamp. The adjacent bridge
+    // ramp covers the traffic lane, but ends before the lamp itself.
+    assert!(world.level_grids_ready());
+    assert!(world.raw_level_height(x, y, 1).is_nan());
+    let terrain = world.lamp_terrain(x, y).unwrap();
+    let lane = [-8714.194219946792, 3958.5345920678633];
+    let deck = world.raw_level_height(lane[0], lane[1], 1);
+    assert!(deck.is_finite());
+    assert_eq!(env.deck(lane).unwrap(), Some(deck));
+    assert!(env.deck([x + 250., y]).is_err());
+    assert_eq!(env.deck(row.point).unwrap(), Some(terrain));
+
     let mut state = State::new().unwrap();
-    let world = &cache
-        .resident(ticket.tile)
-        .unwrap()
-        .payload
-        .as_ref()
-        .unwrap()
-        .world;
+    let actor = Actor { point: row.point, velocity: [0.; 2], height: terrain, lead: 0.3 };
+    let view = state.view(1, actor, 1., None, true, std::f64::consts::FRAC_PI_3, 1.5, 0.).unwrap();
+    let owners = state.sync_owners(Some(std::iter::once(&world))).unwrap();
+    state.prepare(&loaded, &env, view, 1, owners, 0., true, 1., 79200.).unwrap();
+    let placed = state.placed.iter().find(|p| p.row.id == row.id).unwrap();
+    let offers = state.post_offers(
+        &loaded, &env, 32, |visit| visit([x - 0.2, y - 0.2, x + 0.2, y + 0.2], deck), &[]
+    ).unwrap();
+    assert_eq!(offers.len(), 1);
+    assert_eq!(offers[0].ground(), terrain);
+    assert_eq!(offers[0].rest(), matrix(*placed).matrix);
+    assert_eq!(world.raw_level_height(lane[0], lane[1], 1), deck);
+    eprintln!("Evropska row {} at {x},{y} terrain {terrain} deck {deck}", row.id);
+}
+
+fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
+    let files = Files(std::env::var_os("SOP_TEST_UJEZD_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
+    let (cache, loaded) = post_tile(&files, TileId(2, 1), Default::default());
+    let mut state = State::new().unwrap();
+    let world = &cache.residents().find_map(|r| r.payload.as_ref()).unwrap().world;
     let env = Env { cache: &cache };
     let row = *loaded
         .survey

@@ -14,30 +14,6 @@ pub(crate) async fn in_ticket_order<T>(packet: T, prior: Option<tokio::task::Joi
     packet
 }
 
-/// A projection task can occupy the second slot on the first frame of a
-/// scatter. Recheck both tickets before attaching a later job. No old loan
-/// is transferred. The original task owns it through ordered publication.
-pub(super) fn late_floor_pair<T>(
-    cache: &Cache<T>,
-    first: sop_world::streaming::Ticket,
-    second: sop_world::streaming::Ticket,
-) -> Option<TemporaryCpu> {
-    use sop_world::streaming::Readiness;
-    use sop_world::tile_job::physics_budget::WorkerBudget::SourceGround;
-    if cache.job_limit() < 2 || cache.counts().pending_jobs != 1 {
-        return None;
-    }
-    for (ticket, state) in [(first, Readiness::Loading), (second, Readiness::Queued)] {
-        let row = cache.resident(ticket.tile)?;
-        if row.ticket != ticket || row.readiness != state || !row.cpu_required()
-            || row.gpu_requested() || row.cpu_rejection.is_some() || row.payload.is_some()
-        {
-            return None;
-        }
-    }
-    cache.reserve_background_cpu(SourceGround.bytes(), 2 * PHYSICS_BYTES)
-}
-
 /// Capture the immutable collision source during the original, already
 /// scheduled city build. Use the accepted view radius to the closest point
 /// on the tile, never its centre or a body or Scene membership rule.
@@ -47,45 +23,23 @@ pub(crate) fn near_source(player: [f64; 2], centre: [f64; 2], side: f64, radius:
         && edge(0).hypot(edge(1)) <= radius
 }
 
-/// A moving view already queues streets outside its render radius. Keep
-/// their collision input during that same build, at most one tile farther
-/// out. This selects no new tickets and cannot enlarge the required set.
-pub(crate) fn driving_source_radius(radius: f64, side: f64, driving: bool) -> f64 {
-    if driving && radius.is_finite() && radius > 0. && side.is_finite() && side > 0. {
-        radius + side.min(radius)
-    } else {
-        radius
+/// Use the actual traveller to prioritise the more expensive shape cook.
+pub(super) fn street_velocity(game: &sop_core::play::Game) -> Option<[f64; 2]> {
+    if game.driving {
+        return Some([game.car.vx, game.car.vy]);
     }
+    let w = &game.walker;
+    (w.flight.is_none() && w.vx.hypot(w.vy) > 0.).then_some([w.vx, w.vy])
 }
 
-/// Startup neighbours may sit diagonally across the next tile. In motion,
-/// extend the funded ring along the car's path by up to half a view radius.
-/// This hint never changes physics readiness or the queue.
-pub(crate) fn journey_source(
-    player: [f64; 2],
-    centre: [f64; 2],
-    side: f64,
-    radius: f64,
-    startup: bool,
-    velocity: Option<[f64; 2]>,
-) -> bool {
-    if startup {
-        let diagonal = side * std::f64::consts::SQRT_2;
-        return near_source(player, centre, side, driving_source_radius(radius, diagonal, true));
-    }
-    let ring = driving_source_radius(radius, side, velocity.is_some());
-    if near_source(player, centre, side, ring) {
-        return true;
-    }
-    journey_point(player, side, radius, velocity)
-        .is_some_and(|ahead| near_source(ahead, centre, side, ring))
-}
-
-/// Use the same short projection for capturing geometry and preparing
-/// collision shapes. Neither pass requests a new page for this point.
+/// Prefer an actual placement footprint to a predicted journey. The
+/// worker still considers the player and only already funded sources.
 pub(crate) fn journey_point(
-    player: [f64; 2], side: f64, radius: f64, velocity: Option<[f64; 2]>,
+    player: [f64; 2], side: f64, radius: f64, placement: Option<[[f64; 2]; 2]>, velocity: Option<[f64; 2]>,
 ) -> Option<[f64; 2]> {
+    if let Some([lo, hi]) = placement {
+        return Some([lo[0].midpoint(hi[0]), lo[1].midpoint(hi[1])]);
+    }
     let [vx, vy] = velocity?;
     let speed = vx.hypot(vy);
     if !speed.is_finite() || speed <= 0. {
@@ -95,51 +49,30 @@ pub(crate) fn journey_point(
     Some([player[0] + vx * dt, player[1] + vy * dt])
 }
 
-/// Private parking neighbours can become live pages long before the player
-/// needs their colliders. Extend the existing ring only in the departure
-/// direction, without requesting another page or increasing the worker loan.
-pub(super) fn departure_source(
-    player: [f64; 2], centre: [f64; 2], side: f64, radius: f64, heading: f64,
-) -> bool {
-    let (sin, cos) = heading.sin_cos();
-    let lead = side.min(radius);
-    let next = [player[0] + cos * lead, player[1] + sin * lead];
-    journey_source(next, centre, side, radius, true, None)
-}
-
-/// Upgrade only full loans after normal one/two-job admission. Leave the
-/// publication and required-job reserves intact even with both jobs live.
-/// A short funded retry must keep its own measured recipe.
-pub(crate) fn fund_lookahead<T>(
-    cache: &Cache<T>,
-    permit: &mut TemporaryCpu,
+/// A full city job can keep the collision input from its own decode.
+/// An isolated worker returns everything except the bounded page on join.
+/// Other jobs and private donors must keep both worker slots free now.
+/// Measured retries retain their exact producer and invoice.
+pub(super) fn fund_lookahead<T>(
+    cache: &Cache<T>, permit: &mut TemporaryCpu,
     recipe: &mut sop_world::tile_job::physics_budget::WorkerBudget,
     full: sop_world::tile_job::physics_budget::WorkerBudget,
-    opening_support: bool,
+    after_join: Option<usize>,
 ) -> bool {
-    use sop_world::tile_job::physics_budget::WorkerBudget;
+    use sop_world::tile_job::physics_budget::{RETAINED_BYTES, WorkerBudget};
     if !matches!(full, WorkerBudget::Maximum | WorkerBudget::Generated)
         || !(*recipe == full || *recipe == WorkerBudget::SourceGround)
         || !cache.owns_temporary_cpu(permit) || permit.bytes() < recipe.bytes()
     {
         return false;
     }
+    let reserve = match after_join {
+        Some(jobs @ 1..=2) if full == WorkerBudget::Generated && permit.bytes() == recipe.bytes()
+            && cache.counts().pending_jobs == 1 => jobs * PHYSICS_BYTES + RETAINED_BYTES - full.bytes(),
+        _ => 2 * PHYSICS_BYTES,
+    };
     let gap = full.bytes().saturating_sub(permit.bytes());
-    if cache.cpu_headroom() < 2 * PHYSICS_BYTES + gap {
-        // A single, full-size constructor can retain the collision input
-        // inside its own upgraded loan. Leave a whole second worker free
-        // during the build and two full workers after maximum publication.
-        // Partial retries and donors still require the usual reservation.
-        use sop_world::tile_job::physics_budget::RETAINED_BYTES;
-        if !opening_support || *recipe != WorkerBudget::SourceGround
-            || full != WorkerBudget::Generated || permit.bytes() != recipe.bytes()
-            || cache.counts().pending_jobs != 1
-            || cache.cpu_headroom() < PHYSICS_BYTES + gap
-            || cache.cpu_headroom() + permit.bytes() < 2 * PHYSICS_BYTES + RETAINED_BYTES
-        {
-            return false;
-        }
-    }
+    if cache.cpu_headroom() < reserve + gap { return false; }
     if gap != 0 {
         let Some(mut loan) = cache.reserve_temporary_cpu(gap) else { return false; };
         if loan.move_bytes_to(permit, gap).is_err() { return false; }
@@ -148,26 +81,76 @@ pub(crate) fn fund_lookahead<T>(
     true
 }
 
-/// One full generated worker can seal both render data and collision input.
-/// On a small cache, pay the retained output from that same loan after join.
-/// Keep room for a maximum-sized follow-up worker even with a 96 MiB page.
-/// Never add a job or turn a smaller constructor/retry into a capture.
-pub(super) fn prepaid_capture<T>(
-    cache: &Cache<T>,
-    permit: &TemporaryCpu,
-    budget: sop_world::tile_job::physics_budget::WorkerBudget,
-) -> bool {
-    use sop_world::tile_job::physics_budget::{RETAINED_BYTES, WorkerBudget};
-    budget == WorkerBudget::Generated
-        && permit.bytes() == budget.bytes()
-        && cache.owns_temporary_cpu(permit)
-        && cache.counts().pending_jobs == 1
-        && cache.cpu_headroom() >= PHYSICS_BYTES + RETAINED_BYTES - budget.bytes()
+// A snapshot grants new work only from unspent bytes. For existing work
+// we can also project the return of a worker's scratch space. Neither a
+// projection nor a temporary overrun can grant another reservation.
+#[cfg(feature = "rapier-physics")]
+pub(crate) struct WorkerRoom {
+    free: usize,
+    under_target: usize,
+}
+
+#[cfg(feature = "rapier-physics")]
+impl WorkerRoom {
+    pub(crate) fn new<T>(cache: &Cache<T>, target: usize) -> Self {
+        let free = cache.cpu_headroom();
+        let used = cache.cpu_limit().saturating_sub(free);
+        Self { free, under_target: target.saturating_sub(used).min(free) }
+    }
+    fn with_reserve(&self, reserve: usize) -> usize {
+        self.under_target.min(self.free.saturating_sub(reserve))
+    }
+    pub(crate) fn live(&self) -> usize { self.with_reserve(PHYSICS_BYTES) }
+    pub(crate) fn background(&self) -> usize { self.under_target.saturating_sub(PHYSICS_BYTES) }
+}
+
+// The worker alone owns the pin. Observe its lifetime without upgrading
+// the Weak: completion needs exclusive ownership to shrink it in place.
+#[derive(Default)]
+pub(super) struct Building {
+    owner: Weak<TemporaryCpu>,
+    bytes: usize,
+}
+
+impl Building {
+    pub(super) fn new<T>(cache: &Cache<T>, loan: &Arc<TemporaryCpu>) -> Self {
+        assert!(cache.owns_temporary_cpu(loan));
+        Self { owner: Arc::downgrade(loan), bytes: loan.bytes() }
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        if self.owner.strong_count() == 0 { 0 } else { self.bytes }
+    }
+}
+
+// One worker allowance, shared by collision and world eviction. Never
+// add two charges for the same worker or spend a future refund on a job.
+pub(crate) fn retained_limit<T>(
+    cache: &Cache<T>, target: usize, loan: Option<&TemporaryCpu>, building: usize,
+) -> usize {
+    let paid = loan.filter(|p| cache.owns_temporary_cpu(p)).map_or(0, TemporaryCpu::bytes);
+    project(cache.cpu_limit(), target, paid.max(building))
+}
+
+pub(crate) fn project(hard: usize, target: usize, paid: usize) -> usize {
+    if target == 0 { return 0; }
+    // One paid worker already occupies this much of the reserve.
+    // On join, its charge becomes the real retained size. Recheck that
+    // charge before admitting any new work or shrinking the cache.
+    let paid = paid.min(PHYSICS_BYTES);
+    target.saturating_add(paid).min(hard.saturating_sub(PHYSICS_BYTES - paid))
+}
+
+// Idle worlds yield space for both workers under the hard cap. The
+// working target already covers the playable set. Charging it a second
+// time would discard live neighbours even with gigabytes still free.
+pub(super) fn idle_limit(hard: usize, keep: usize, paid: usize) -> usize {
+    keep.min(project(hard.saturating_sub(PHYSICS_BYTES), hard, paid))
 }
 
 /// An in-flight job owns its independent loan. Preserve a whole worker
 /// for publication even when the direct cook has a much smaller exact
-/// bound. Never let the second job cross the active preset's target.
+/// bound. The caller supplies the limit for required or optional work.
 #[cfg(feature="rapier-physics")]
 pub(super) fn companion_cook<T>(cache: &Cache<T>, target: usize, other: usize) -> usize {
     companion_budget(cache, target, other, PHYSICS_BYTES)
@@ -178,11 +161,7 @@ fn companion_budget<T>(cache: &Cache<T>, target: usize, other: usize, reserve: u
     if other != 1 || cache.job_limit() < 2 || cache.counts().pending_jobs != 1 {
         return 0;
     }
-    let headroom = cache.cpu_headroom();
-    let used = cache.cpu_limit().saturating_sub(headroom);
-    headroom.saturating_sub(reserve)
-        .min(target.saturating_sub(used))
-        .min(PHYSICS_BYTES)
+    WorkerRoom::new(cache, target).with_reserve(reserve).min(PHYSICS_BYTES)
 }
 
 /// A city build must still own its current Loading ticket. No reuse of
@@ -361,8 +340,8 @@ pub(crate) fn source_budget(source_ground:bool,capture:bool,refined:bool,facade_
 
 #[derive(Default)]
 pub(crate) struct SourceWorkerPool {
-    idle: Option<Arc<TemporaryCpu>>,
-    optional: Weak<TemporaryCpu>,
+    pub(super) idle: Option<TemporaryCpu>,
+    optional: Building,
     required: bool,
     bootstrap: bool,
     busy: bool,
@@ -371,7 +350,7 @@ pub(crate) struct SourceWorkerPool {
 impl SourceWorkerPool {
     pub(crate) fn set_constructor(&mut self,required:bool)->bool {
         let changed=self.constructor!=required;self.constructor=required;
-        if !self.priority(){self.release_idle();}changed
+        if !self.priority(){self.idle = None;}changed
     }
     pub(crate) fn constructor_only(&self)->bool {self.constructor&&!self.required}
     pub(crate) fn set_phase(&mut self, required: bool, bootstrap: bool, busy: bool) -> bool {
@@ -380,32 +359,12 @@ impl SourceWorkerPool {
         self.bootstrap = bootstrap;
         self.busy = busy;
         if !self.priority() {
-            self.release_idle();
+            self.idle = None;
         }
         changed
     }
     pub(crate) fn priority(&self) -> bool {
         self.required && !self.bootstrap || self.constructor
-    }
-    /// A completely funded direct worker already occupies the lane that
-    /// residency protects. Count only its exclusive, current permit. Keep
-    /// room for a maximum recipe and the full retained output after join.
-    pub(crate) fn funded_source<T>(&self, cache: &Cache<T>,
-        budget: sop_world::tile_job::physics_budget::WorkerBudget) -> bool {
-        use sop_world::tile_job::physics_budget::RETAINED_BYTES;
-        self.required && !self.bootstrap && !self.lent()
-            && self.idle.as_ref().is_some_and(|p| {
-                cache.owns_temporary_cpu(p) && p.bytes() >= budget.bytes()
-                    && cache.cpu_headroom() >= RETAINED_BYTES + PHYSICS_BYTES.saturating_sub(p.bytes())
-            })
-    }
-    pub(crate) fn lent(&self) -> bool {
-        self.idle.as_ref().is_some_and(|p| Arc::strong_count(p) > 1)
-    }
-    fn release_idle(&mut self) {
-        if !self.lent() {
-            self.idle = None;
-        }
     }
     // A close facade or parked recipe already owns its complete, separate
     // charge and a job slot. A required Scene cook can use the second slot
@@ -416,7 +375,7 @@ impl SourceWorkerPool {
     pub(super) fn required_beside_optional<T>(&self, cache: &Cache<T>, other: usize) -> usize {
         if other != 1 || cache.job_limit() < 2 || cache.counts().pending_jobs != 0
             || self.bootstrap || self.constructor || self.idle.is_some()
-            || !self.optional.upgrade().is_some_and(|p| cache.owns_temporary_cpu(&p))
+            || !self.optional.owner.upgrade().is_some_and(|p| cache.owns_temporary_cpu(&p))
         {
             return 0;
         }
@@ -426,7 +385,7 @@ impl SourceWorkerPool {
     }
 
     pub(crate) fn optional_jobs(&self) -> usize {
-        usize::from(self.optional.strong_count() > 0)
+        usize::from(self.optional.owner.strong_count() > 0)
     }
     #[cfg(test)]
     pub(crate) fn restore<T>(&mut self, cache: &Cache<T>, other_busy: bool) {
@@ -448,11 +407,9 @@ impl SourceWorkerPool {
         // recipe would recreate the first-tick admission deadlock.
         let reusable=self.required&&!self.bootstrap&&matches!(budget,sop_world::tile_job::physics_budget::WorkerBudget::Generated)&&self.idle.as_ref().is_some_and(|p|
             cache.owns_temporary_cpu(p)&&p.bytes()<=budget.bytes()&&required_worker_budget(budget,p.bytes()).is_some());
-        // A constructor can leave a smaller SourceGround loan with a live
-        // reader. Once exclusive, top it up only if the entire Generated
-        // invoice fits. Otherwise retain the paid bounded worker unchanged.
+        // Top up a smaller constructor loan only if the whole gap fits.
         if reusable && !self.busy && !other_busy && self.optional_jobs() == 0
-            && let Some(worker) = self.idle.as_mut().and_then(Arc::get_mut)
+            && let Some(worker) = self.idle.as_mut()
             && let Some(gap) = budget.bytes().checked_sub(worker.bytes()).filter(|n| *n > 0)
             && let Some(mut extra) = cache.reserve_temporary_cpu(gap)
         {
@@ -462,55 +419,28 @@ impl SourceWorkerPool {
             .idle
             .as_ref()
             .is_some_and(|p| p.bytes() != budget.bytes())
-            && !self.lent()
         {
             self.idle = None;
         }
         if !self.priority() {
-            self.release_idle();
+            self.idle = None;
             return;
         }
         if self.idle.is_none() && !self.busy && !other_busy && self.optional_jobs() == 0 {
-            self.idle = cache.reserve_temporary_cpu(budget.bytes()).map(Arc::new);
-        }
-    }
-    #[cfg(any(feature = "rapier-physics", test))]
-    pub(crate) fn credit(&self) -> Option<&Arc<TemporaryCpu>> {
-        self.idle.as_ref()
-    }
-    /// A completed cook can need its own reservation to publish. Drop
-    /// only the pool's handle, never the joining owner's paid credit.
-    #[cfg(feature = "rapier-physics")]
-    pub(super) fn yield_to_finished(&mut self, loan: &Arc<TemporaryCpu>) {
-        if self.idle.as_ref().is_some_and(|p| Arc::ptr_eq(p, loan))
-            && Arc::strong_count(loan) == 2 && Arc::weak_count(loan) == 0
-        {
-            self.idle = None;
-        }
-    }
-    pub(crate) fn take(&mut self) -> Option<TemporaryCpu> {
-        match Arc::try_unwrap(self.idle.take()?) {
-            Ok(permit) => Some(permit),
-            Err(lent) => {
-                self.idle = Some(lent);
-                None
-            }
+            self.idle = cache.reserve_temporary_cpu(budget.bytes());
         }
     }
     /// An already joined replacement owns its own worker permit. If an idle
     /// next-worker reservation was restored meanwhile, release that exact
-    /// unshared owner before testing whether the next worker can be funded.
+    /// reservation before checking the next worker against the limit.
     pub(crate) fn replacement_room<T>(&mut self, cache: &Cache<T>, key: &Replacement, bytes: usize, permit: &TemporaryCpu, room: usize) -> bool {
         if cache.replacement_leaves_temporary_room(key, bytes, permit, room) { return true; }
-        drop(self.take());
+        self.idle = None;
         cache.replacement_leaves_temporary_room(key, bytes, permit, room)
     }
     pub(crate) fn give_back(&mut self, permit: TemporaryCpu) {
         debug_assert!(self.idle.is_none());
-        self.idle = Some(Arc::new(permit));
-        if !self.priority() {
-            self.release_idle();
-        }
+        self.idle = self.priority().then_some(permit);
     }
     /// Ask only after required planning and actual close row/material preflight.
     /// Arc must enter the inner worker AND its completion; Weak retains the
@@ -520,55 +450,28 @@ impl SourceWorkerPool {
         cache: &Cache<T>,
         bytes: usize,
     ) -> Option<Arc<TemporaryCpu>> {
-        if self.required
-            || self.constructor
-            || self.bootstrap
-            || self.busy
-            || self.lent()
-            || self.optional_jobs() != 0
-            || bytes > PHYSICS_BYTES
-        {
-            return None;
-        }
-        self.release_idle();
-        let permit = Arc::new(cache.reserve_temporary_cpu(bytes)?);
-        self.optional = Arc::downgrade(&permit);
-        Some(permit)
+        if self.bootstrap { return None; }
+        self.reserve_parking(cache, bytes).ok()
     }
     /// One live recipe can share the two-job cache with an already funded
-    /// CPU donor or a verified optional driving job. Never borrow the donor's permit or start a second world.
+    /// CPU donor. Never borrow the donor's permit or start a second world.
     /// A retired ticket still consumes its slot until the worker joins.
     pub(crate) fn reserve_parking_beside_donor<T>(
         &mut self,
         cache: &Cache<T>,
         donor: sop_world::streaming::Ticket,
         bytes: usize,
-        optional: bool,
     ) -> std::result::Result<Arc<TemporaryCpu>, &'static str> {
         let row = cache.resident(donor.tile).ok_or("donor_absent")?;
         if row.ticket != donor { return Err("donor_replaced"); }
         if row.readiness != sop_world::streaming::Readiness::Loading { return Err("donor_not_loading"); }
-        let optional=optional && !row.cpu_required() && row.cpu_rejection.is_none();
-        if !optional && !row.cpu_required() { return Err("donor_not_cpu"); }
+        if !row.cpu_required() { return Err("donor_not_cpu"); }
         if row.required() { return Err("donor_required"); }
-        if !optional && row.gpu_requested() { return Err("donor_gpu"); }
+        if row.gpu_requested() { return Err("donor_gpu"); }
         if cache.job_limit() < 2 { return Err("job_limit"); }
         if cache.counts().pending_jobs != 1 { return Err("pending_jobs"); }
         if cache.cpu_headroom() < 2 * PHYSICS_BYTES { return Err("donor_headroom"); }
         if self.bootstrap { return Err("bootstrap"); }
-        self.fund_parking(cache, bytes)
-    }
-
-    /// Caller verifies the one in-flight ticket is an unrelated optional
-    /// decoder. Keep both reservations independent through cancellation.
-    pub(crate) fn reserve_parking_beside_decode<T>(
-        &mut self, cache: &Cache<T>, bytes: usize,
-    ) -> std::result::Result<Arc<TemporaryCpu>, &'static str> {
-        if self.bootstrap || !self.busy { return Err("decode_phase"); }
-        if cache.job_limit() < 2 || cache.counts().pending_jobs != 1 {
-            return Err("decode_slots");
-        }
-        if cache.cpu_headroom() < 2 * PHYSICS_BYTES { return Err("decode_headroom"); }
         self.fund_parking(cache, bytes)
     }
 
@@ -582,33 +485,21 @@ impl SourceWorkerPool {
     fn fund_parking<T>(&mut self, cache: &Cache<T>, bytes: usize) -> std::result::Result<Arc<TemporaryCpu>, &'static str> {
         if self.required { return Err("required"); }
         if self.constructor { return Err("constructor"); }
-        if self.lent() { return Err("lent"); }
         if self.optional_jobs() != 0 { return Err("optional"); }
         if bytes > PHYSICS_BYTES { return Err("quote_limit"); }
-        self.release_idle();
+        self.idle = None;
         let permit = Arc::new(cache.reserve_temporary_cpu(bytes).ok_or("reserve_cpu")?);
-        self.optional = Arc::downgrade(&permit);
+        self.optional = Building::new(cache, &permit);
         Ok(permit)
     }
-    pub(super) fn parking_snapshot(&self) -> (bool, bool, bool, bool, usize, usize) {
-        (self.busy, self.required, self.constructor, self.bootstrap, self.lent_bytes(), self.optional_jobs())
+    pub(super) fn parking_snapshot(&self) -> (bool, bool, bool, bool, usize) {
+        (self.busy, self.required, self.constructor, self.bootstrap, self.optional_jobs())
     }
     pub(crate) fn idle_bytes(&self) -> usize {
-        if self.lent() {
-            0
-        } else {
-            self.idle.as_ref().map_or(0, |p| p.bytes())
-        }
-    }
-    pub(crate) fn lent_bytes(&self) -> usize {
-        if self.lent() {
-            self.idle.as_ref().map_or(0, |p| p.bytes())
-        } else {
-            0
-        }
+        self.idle.as_ref().map_or(0, |p| p.bytes())
     }
     pub(crate) fn optional_bytes(&self) -> usize {
-        self.optional.upgrade().map_or(0, |p| p.bytes())
+        self.optional.bytes()
     }
 }
 
@@ -617,24 +508,54 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[cfg(feature = "rapier-physics")]
+    #[test]
+    fn worker_room_counts_each_loan_once_and_preserves_the_hard_reserve() {
+        // Eastbound 63_67, before requesting the parked vehicles' collision data.
+        let cap = 8069 * MIB;
+        let target = 3392 * MIB;
+        let cache = Cache::<()>::new(Budget { tiles: 2, jobs: 2, cpu_bytes: cap, gpu_bytes: 1 }).unwrap();
+        let quote = 76_124_770;
+        let used = cap - 4_984_371_211;
+        let city = cache.reserve_temporary_cpu(used).unwrap();
+        let room = WorkerRoom::new(&cache, target);
+        assert_eq!(room.live(), quote + 4_056_489);
+        assert_eq!(room.background(), 0);
+        assert_eq!(WorkerRoom::new(&cache, used + quote).live(), quote);
+        assert_eq!(WorkerRoom::new(&cache, used + quote - 1).live(), quote - 1);
+        assert_eq!(WorkerRoom::new(&cache, 0).live(), 0);
+
+        // With exactly enough space for speculation, the admission decision
+        // must still describe the original snapshot after acquiring the loan.
+        let exact = used + PHYSICS_BYTES + quote;
+        let before = WorkerRoom::new(&cache, exact);
+        assert_eq!(before.background(), quote);
+        let pin = cache.reserve_temporary_cpu(quote).unwrap();
+        assert_eq!(WorkerRoom::new(&cache, exact).background(), 0);
+        assert_eq!(before.background(), quote);
+        drop((pin, city));
+
+        let busy = cache.reserve_temporary_cpu(cap - PHYSICS_BYTES - quote).unwrap();
+        assert_eq!(WorkerRoom::new(&cache, cap).live(), quote);
+        let byte = cache.reserve_temporary_cpu(1).unwrap();
+        assert_eq!(WorkerRoom::new(&cache, cap).live(), quote - 1);
+        drop((byte, busy));
+        assert_eq!(cache.cpu_headroom(), cap);
+    }
+
     #[cfg(feature="rapier-physics")]
     #[test]
-    fn only_a_joined_worker_can_take_over_its_pool_loan() {
+    fn dispatched_worker_exclusively_owns_its_pool_loan() {
         let cache = Cache::<()>::new(Budget { tiles: 2, jobs: 2, cpu_bytes: 4096, gpu_bytes: 1 }).unwrap();
         let mut pool = SourceWorkerPool::default();
         pool.set_phase(true, false, false);
         pool.give_back(cache.reserve_temporary_cpu(4096).unwrap());
-        let other = Arc::new(cache.reserve_temporary_cpu(0).unwrap());
-        let mut joined = pool.credit().unwrap().clone();
-        pool.yield_to_finished(&other);
-        assert!(pool.lent());
-        let busy = joined.clone();
-        pool.yield_to_finished(&joined);
-        assert!(pool.lent());
-        drop(busy);
-        pool.yield_to_finished(&joined);
-        assert!(pool.credit().is_none());
-        assert_eq!(Arc::get_mut(&mut joined).unwrap().bytes(), 4096);
+        let joined = pool.idle.take().unwrap();
+        assert!(pool.idle.take().is_none());
+        assert_eq!(joined.bytes(), 4096);
+        pool.set_phase(false, false, true);
+        assert!(pool.reserve_parking(&cache, 1).is_err());
+        assert!(pool.idle.is_none());
         assert_eq!(cache.cpu_headroom(), 0);
         drop(joined);
         assert_eq!(cache.cpu_headroom(), 4096);
@@ -725,27 +646,30 @@ mod tests {
     }
     #[test]
     fn resident_support_counts_only_a_fully_paid_exclusive_worker() {
-        use sop_world::tile_job::physics_budget::{WorkerBudget, RETAINED_BYTES};
+        use sop_world::tile_job::physics_budget::WorkerBudget;
         let budget = Budget { tiles: 2, jobs: 2,
-            cpu_bytes: PHYSICS_BYTES + RETAINED_BYTES, gpu_bytes: 1 };
+            cpu_bytes: PHYSICS_BYTES, gpu_bytes: 1 };
         let cache = Cache::<()>::new(budget).unwrap();
         let other = Cache::<()>::new(budget).unwrap();
         let mut pool = SourceWorkerPool::default();
         let recipe = WorkerBudget::Generated;
         pool.set_phase(true, false, false);
         pool.restore_with_budget(&cache, false, recipe);
-        assert!(pool.funded_source(&cache, recipe));
-        assert!(!pool.funded_source(&other, recipe));
-        assert!(!pool.funded_source(&cache, WorkerBudget::Maximum));
-        let loan = pool.credit().unwrap().clone();
-        assert!(!pool.funded_source(&cache, recipe));
-        drop(loan);
+        let available = |pool: &SourceWorkerPool| {
+            retained_limit(&cache, cache.cpu_limit(), pool.idle.as_ref(), 0)
+        };
+        assert_eq!(available(&pool), cache.counts().cpu_bytes);
+        assert!(retained_limit(&other, other.cpu_limit(), pool.idle.as_ref(), 0) < recipe.bytes());
+        assert!(available(&pool) < WorkerBudget::Maximum.bytes());
+        let loan = pool.idle.take().unwrap();
+        assert!(available(&pool) < cache.counts().cpu_bytes);
+        pool.give_back(loan);
         let excess = cache.reserve_temporary_cpu(1).unwrap();
-        assert!(!pool.funded_source(&cache, recipe));
+        assert!(available(&pool) < cache.counts().cpu_bytes);
         drop(excess);
-        assert!(pool.funded_source(&cache, recipe));
+        assert_eq!(available(&pool), cache.counts().cpu_bytes);
         pool.set_phase(false, false, false);
-        assert!(!pool.funded_source(&cache, recipe));
+        assert_eq!(available(&pool), 0);
         assert_eq!(cache.counts().cpu_bytes, 0);
     }
     #[test]
@@ -768,31 +692,6 @@ mod tests {
         drop(second);
         assert_eq!(cache.cpu_headroom(), budget.cpu_bytes);
     }
-    #[test]
-    fn late_pair_requires_current_cpu_only_tickets_and_preserves_two_workers() {
-        use sop_world::tile_job::physics_budget::WorkerBudget::SourceGround;
-        let mut cache = Cache::<()>::new(Budget {
-            tiles: 2, jobs: 2, cpu_bytes: 2 * (PHYSICS_BYTES + SourceGround.bytes()), gpu_bytes: 1,
-        }).unwrap();
-        let first = Demand { tile: TileId(60, 61), priority: 0, required: false, cpu_required: true, gpu_requested: false };
-        let second = Demand { tile: TileId(61, 61), priority: 1, ..first };
-        cache.reconcile([first, second]).unwrap();
-        let a = cache.reserve_temporary_cpu(SourceGround.bytes()).unwrap();
-        let one = cache.requests_admitted(1, |_, _| true)[0];
-        let two = cache.resident(second.tile).unwrap().ticket;
-        let byte = cache.reserve_temporary_cpu(1).unwrap();
-        assert!(late_floor_pair(&cache, one, two).is_none());
-        drop(byte);
-        let b = late_floor_pair(&cache, one, two).unwrap();
-        assert_eq!(cache.cpu_headroom(), 2 * PHYSICS_BYTES);
-        drop(b);
-        cache.reconcile([first, Demand { gpu_requested:true, ..second }]).unwrap();
-        assert!(late_floor_pair(&cache, one, two).is_none());
-        cache.reconcile([second]).unwrap();
-        assert!(late_floor_pair(&cache, one, two).is_none());
-        drop(a);
-    }
-
     #[tokio::test]
     async fn faster_second_tile_cannot_pass_a_retired_first_or_release_its_loan() {
         use sop_world::tile_job::physics_budget::WorkerBudget::Maximum;
@@ -840,62 +739,6 @@ mod tests {
         assert_eq!(cache.cpu_headroom(), 4 * PHYSICS_BYTES - 1);
     }
     #[test]
-    fn optional_driving_job_requires_current_ticket_and_independent_credit() {
-        let tile = TileId(69, 51);
-        let mut pool = SourceWorkerPool::default();
-        pool.set_phase(false,false,true);
-        let mut cache = Cache::<()>::new(Budget {
-            tiles: 2, jobs: 2, cpu_bytes: 3 * PHYSICS_BYTES, gpu_bytes: 1,
-        }).unwrap();
-        let row = Demand { tile, priority: 2, required: false, cpu_required: false, gpu_requested: true };
-        cache.reconcile([row]).unwrap();
-        let original = cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
-        let ticket = cache.requests()[0];
-        assert_eq!(pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,false).err(),Some("donor_not_cpu"));
-        cache.reconcile([Demand { required:true, ..row }]).unwrap();
-        assert_eq!(pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,true).err(),Some("donor_required"));
-        cache.reconcile([row]).unwrap();
-        let recipe = pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,true).unwrap();
-        assert_eq!(cache.cpu_headroom(),PHYSICS_BYTES);
-        cache.reconcile([row,Demand {tile:TileId(70,51),..row}]).unwrap();
-        assert!(cache.requests_with_external_jobs(pool.optional_jobs()).is_empty());
-        drop(recipe);
-        assert_eq!(original.bytes(),PHYSICS_BYTES);
-        assert_eq!(cache.requests().len(),1);
-        assert_eq!(pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,true).err(),Some("pending_jobs"));
-        cache.reconcile([]).unwrap();
-        assert!(pool.reserve_parking_beside_donor(&cache,ticket,PHYSICS_BYTES,true).is_err());
-    }
-    #[test]
-    fn parking_beside_decode_respects_pressure_priority_and_cancellation() {
-        let mut pool = SourceWorkerPool::default();
-        pool.set_phase(false, false, true);
-        let mut cache = Cache::<()>::new(Budget {
-            tiles: 2, jobs: 2, cpu_bytes: 3 * PHYSICS_BYTES + 1, gpu_bytes: 1,
-        }).unwrap();
-        let tile = TileId(55, 59);
-        cache.reconcile([Demand { tile, priority: 0, required: false, cpu_required: true, gpu_requested: false }]).unwrap();
-        let ticket = cache.requests()[0];
-        assert!(cache.finish(ticket, Ok(((), 1))));
-        let decoder = cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
-        assert!(pool.reserve_parking_beside_decode(&cache, 1).is_err());
-        let job = cache.begin_replacement(ticket, 0).unwrap();
-        let pressure = cache.reserve_temporary_cpu(1).unwrap();
-        assert_eq!(pool.reserve_parking_beside_decode(&cache, 1).err(), Some("decode_headroom"));
-        drop(pressure);
-        pool.set_phase(true, false, true);
-        assert!(pool.reserve_parking_beside_decode(&cache, 1).is_err());
-        pool.set_phase(false, false, true);
-        let parking = pool.reserve_parking_beside_decode(&cache, PHYSICS_BYTES).unwrap();
-        assert!(pool.reserve_parking_beside_decode(&cache, 1).is_err());
-        assert!(cache.cancel_replacement(&job));
-        drop(decoder);
-        assert_eq!(cache.cpu_headroom(), 2 * PHYSICS_BYTES);
-        drop(parking);
-        assert_eq!(cache.cpu_headroom(), 3 * PHYSICS_BYTES);
-        assert_eq!(pool.optional_jobs(), 0);
-    }
-    #[test]
     fn live_parking_and_cpu_donor_remain_independently_funded_until_both_join() {
         let tile = TileId(55, 59);
         let mut pool = SourceWorkerPool::default();
@@ -908,7 +751,7 @@ mod tests {
         let donor = cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
         let ticket = cache.requests_admitted(0, |_, _| true)[0];
         let denied = |pool: &mut SourceWorkerPool, cache: &Cache<()>, reason: &str| {
-            assert_eq!(pool.reserve_parking_beside_donor(cache, ticket, PHYSICS_BYTES, false).err(), Some(reason));
+            assert_eq!(pool.reserve_parking_beside_donor(cache, ticket, PHYSICS_BYTES).err(), Some(reason));
         };
         assert_eq!(pool.reserve_parking(&cache, 1).err(), Some("pool_busy"));
         let pressure = cache.reserve_temporary_cpu(1).unwrap();
@@ -927,7 +770,7 @@ mod tests {
         pool.set_constructor(true);
         denied(&mut pool, &cache, "constructor");
         pool.set_constructor(false);
-        let parking = pool.reserve_parking_beside_donor(&cache, ticket, PHYSICS_BYTES, false).unwrap();
+        let parking = pool.reserve_parking_beside_donor(&cache, ticket, PHYSICS_BYTES).unwrap();
         assert_eq!(cache.cpu_headroom(), PHYSICS_BYTES);
         let joined = parking.clone();
         drop(parking);
@@ -939,7 +782,7 @@ mod tests {
         assert_eq!(donor.bytes(), PHYSICS_BYTES);
         cache.reconcile([]).unwrap();
         cache.reconcile([row]).unwrap();
-        assert!(pool.reserve_parking_beside_donor(&cache, ticket, PHYSICS_BYTES, false).is_err());
+        assert!(pool.reserve_parking_beside_donor(&cache, ticket, PHYSICS_BYTES).is_err());
         assert!(!cache.finish(ticket, Ok(((), 1))));
         drop(donor);
         assert_eq!(cache.counts().cpu_bytes, 0);
@@ -1110,7 +953,7 @@ mod tests {
         pool.set_phase(true, false, false);
         pool.give_back(worker);
         pool.restore_with_budget(&cache, false, base);
-        let next = pool.take().unwrap();
+        let next = pool.idle.take().unwrap();
         assert_eq!(next.bytes(), GENERATED_MIN_BYTES);
         assert!(cache.owns_temporary_cpu(&next));
         drop((next, held));
@@ -1141,9 +984,9 @@ mod tests {
         let mut pool=SourceWorkerPool::default();pool.set_phase(true,false,false);pool.give_back(worker);
         pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
         assert_eq!(pool.idle_bytes(),remainder);assert_eq!(cache.counts().cpu_bytes,used);
-        let active=pool.credit().unwrap().clone();assert_eq!(pool.lent_bytes(),remainder);
-        assert!(pool.take().is_none());assert_eq!(cache.counts().cpu_bytes,used);
-        drop(active);let mut worker=pool.take().unwrap();
+        let active=pool.idle.take().unwrap();assert_eq!(active.bytes(),remainder);
+        assert!(pool.idle.take().is_none());assert_eq!(cache.counts().cpu_bytes,used);
+        pool.give_back(active);let mut worker=pool.idle.take().unwrap();
         assert!(cache.owns_temporary_cpu(&worker));assert_eq!(worker.bytes(),remainder);
         assert_eq!(required_worker_budget(WorkerBudget::Generated,worker.bytes()),Some(actual));
         assert_eq!(scene.bytes(),221_249_536);assert_eq!(live_scene.bytes(),221_249_536);assert_eq!(Arc::strong_count(&scene),2);
@@ -1190,7 +1033,7 @@ mod tests {
         for (i,(home,bytes)) in homes.into_iter().zip([29_293_248,21_147_934,20_131_600]).enumerate(){
             let budget=if i==0{WorkerBudget::SourceGround}else{WorkerBudget::Generated};
             pool.restore_with_budget(&cache,false,WorkerBudget::SourceGround);
-            let mut idle=pool.take();
+            let mut idle=pool.idle.take();
             if i!=0 {
                 assert!(idle.is_none(),"full304MiB is genuinely unavailable, not a fictional refill");
                 let mut first_worker=None;
@@ -1225,8 +1068,8 @@ mod tests {
         drop(constructor); // accepted constructor completion retires its search owners
         pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
         assert_eq!(pool.idle_bytes(),WorkerBudget::Generated.bytes());
-        let active=pool.credit().unwrap().clone();pool.set_phase(false,false,false);
-        assert_eq!(pool.lent_bytes(),WorkerBudget::Generated.bytes(),"never refund an active R1 loan");
+        let active=pool.idle.take().unwrap();pool.set_phase(false,false,false);
+        assert_eq!(active.bytes(),WorkerBudget::Generated.bytes(),"never refund an active R1 loan");
         drop(active);pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
         cache.reconcile([]).unwrap();drop(scene);drop(other);assert_eq!(cache.counts().cpu_bytes,0);
     }
@@ -1309,11 +1152,11 @@ mod tests {
         let cache=cache();let held=cache.reserve_temporary_cpu(100*MIB).unwrap();
         let mut pool=SourceWorkerPool::default();pool.set_phase(false,true,false);pool.set_constructor(true);
         pool.restore_with_budget(&cache,false,WorkerBudget::SourceGround);
-        let old_worker=pool.credit().unwrap().clone();let before=cache.counts().cpu_bytes;
-        pool.set_constructor(false);pool.set_phase(true,false,false);
+        let old_worker=pool.idle.take().unwrap();let before=cache.counts().cpu_bytes;
+        pool.set_constructor(false);pool.set_phase(true,false,true);
         pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
-        assert!(pool.take().is_none());assert_eq!(cache.counts().cpu_bytes,before);
-        drop(old_worker);pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
+        assert!(pool.idle.take().is_none());assert_eq!(cache.counts().cpu_bytes,before);
+        drop(old_worker);pool.set_phase(true,false,false);pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
         assert_eq!(pool.idle_bytes(),WorkerBudget::Generated.bytes());
         assert_eq!(cache.counts().cpu_bytes,100*MIB+WorkerBudget::Generated.bytes());
         pool.set_phase(false,false,false);assert_eq!(pool.idle_bytes(),0);
@@ -1337,15 +1180,16 @@ mod tests {
         assert_eq!(pool.idle_bytes(),318_767_104);
         assert!(pool.reserve_optional(&cache,1).is_none());
         assert_eq!(pool.reserve_parking(&cache, 1).err(), Some("constructor"));
-        let detached=pool.credit().unwrap().clone();
+        let detached=pool.idle.take().unwrap();
         pool.set_constructor(false);pool.restore_with_budget(&cache,false,recipe);
-        assert_eq!(pool.lent_bytes(),recipe.bytes(),"cancelled constructor cannot refund a live worker");
+        assert_eq!(detached.bytes(),recipe.bytes());
+        assert_eq!(cache.cpu_headroom(),378_050_335-recipe.bytes(),"cancelled constructor cannot refund a live worker");
         drop(detached);pool.restore_with_budget(&cache,false,recipe);
         assert_eq!(cache.cpu_headroom(),378_050_335);
         pool.set_constructor(true);
         for bytes in [16_728_261,18_206_494] {
             pool.restore_with_budget(&cache,false,recipe);
-            let permit=pool.take().expect("actual Source donor worker funded");
+            let permit=pool.idle.take().expect("actual Source donor worker funded");
             let ticket=cache.requests_admitted(0,|_,_|true)[0];
             // Same conservative publication order: full worker remains paid
             // while Cache admits the complete measured retained payload.
@@ -1363,49 +1207,52 @@ mod tests {
         eprintln!("Continue actual Cache boundary: full={} ordinary={} missing_retained=[16728261,18206494] pool_metadata={}B",WorkerBudget::Generated.bytes(),recipe.bytes(),std::mem::size_of::<SourceWorkerPool>());
     }
     #[test]
-    fn wilsonova_captures_funded_neighbours_and_bounds_prediction() {
-        let centre = |i: f64, j: f64| [(i + 0.5) * 250. - 17313.84, (j + 0.5) * 250. - 13069.33];
-        let start = |tile, cold| journey_source([-2255.53, 2457.85], tile, 250., 400., cold, None);
-        assert!(start(centre(59., 65.), true));
-        assert!(!start(centre(59., 65.), false));
-        assert!(!start(centre(59., 66.), true));
-        // A reused parking donor needed a 1 s replacement at step 3540.
-        let ahead = |tile, heading| departure_source([-2253.31, 2457.33], tile, 250., 400., heading);
-        assert!(!start(centre(63., 64.), true));
-        assert!(ahead(centre(63., 64.), 1.36612));
-        assert!(!ahead(centre(63., 64.), 1.36612 + std::f64::consts::PI));
-        // A constructor retained (59,66) as ground first. An active
-        // motorcycle reached its edge after the player left the station.
-        assert!(ahead(centre(59., 66.), 1.36612));
-        assert!(!ahead(centre(59., 66.), 1.36612 + std::f64::consts::PI));
-        assert!(!ahead(centre(58., 66.), 1.36612));
-        assert!(!ahead(centre(64., 64.), 1.36612));
-        assert!(!ahead(centre(63., 64.), f64::NAN));
-        let moving = |v| journey_source([-2161.76, 2694.69], centre(60., 66.), 250., 400., false, Some(v));
-        assert!(moving([7.07, 15.375]));
-        // Eastbound Wilsonova bend. A half-tile prediction omitted a
-        // queued page, forcing a fresh city build when support reached it.
-        let bend = |v| journey_source([-2015.74, 2986.07], centre(63., 67.), 250., 400., false, Some(v));
-        assert!(bend([5.69, 16.]));
-        assert!(!bend([-5.69, -16.]));
-        assert!(!bend([0., 1.]));
-        for v in [[0., 0.], [0., 1.], [0., -20.], [20., 0.], [f64::NAN, 1.]] {
-            assert!(!moving(v));
+    fn walking_and_driving_both_prioritise_the_road_ahead() {
+        let mut game = sop_core::play::Game::default();
+        game.driving = false;
+        game.walker.vx = 0.;
+        game.walker.vy = 0.;
+        let player = [-3318., 2974.];
+        assert_eq!(street_velocity(&game), None);
+        game.walker.vx = -7.5;
+        let parked = [[-3057., 3417.], [-3041., 3433.]];
+        for v in [None, street_velocity(&game)] {
+            assert_eq!(journey_point(player, 250., 400., Some(parked), v), Some([-3049., 3425.]));
         }
-        assert!(!journey_source([0., 0.], [0., 1000.], 250., 400., false, Some([0., 500.])));
+        assert_eq!(journey_point(player, 250., 400., None, street_velocity(&game)), Some([-3408., 2974.]));
+        game.driving = true;
+        game.car.vx = 0.;
+        game.car.vy = 18.;
+        assert_eq!(street_velocity(&game), Some([0., 18.]));
+    }
+    #[test]
+    fn wilsonova_prioritises_cooks_with_a_bounded_prediction() {
+        let bend = [-2015.74, 2986.07];
+        let ahead = |v| journey_point(bend, 250., 400., None, Some(v));
+        let p = ahead([5.69, 16.]).unwrap();
+        assert!(((p[0] - bend[0]).hypot(p[1] - bend[1]) - 200.).abs() < 1e-8);
+        assert!(p[0] > bend[0] && p[1] > bend[1]);
+        assert!(ahead([-5.69, -16.]).unwrap()[1] < bend[1]);
+        assert_eq!(ahead([0., 1.]), Some([bend[0], bend[1] + 12.]));
+        assert_eq!(ahead([0., 0.]), None);
+        assert_eq!(ahead([f64::NAN, 1.]), None);
+        assert_eq!(ahead([0., 500.]), Some([bend[0], bend[1] + 200.]));
     }
 
     #[test]
-    fn driving_capture_covers_the_first_queued_ring_only() {
-        let centre = [0., 0.];
-        let radius = driving_source_radius(400., 250., true);
-        assert!(near_source([617., 0.], centre, 250., radius));
-        assert!(near_source([775., 0.], centre, 250., radius));
-        assert!(!near_source([776., 0.], centre, 250., radius));
-        assert_eq!(driving_source_radius(400., 250., false), 400.);
-        assert_eq!(driving_source_radius(125., 250., true), 250.);
-        assert_eq!(driving_source_radius(0., 250., true), 0.);
+    fn idle_worlds_protect_two_worker_slots_under_the_hard_cap_only() {
+        let mib = 1024 * 1024;
+        for paid in [0, 64*mib, 368*mib, PHYSICS_BYTES] {
+            let city = 8069*mib;
+            let keep = project(city, 3776*mib, paid);
+            assert_eq!(idle_limit(city, keep, paid), keep);
+            let low = 3072*mib;
+            let keep = project(low, low, paid);
+            assert_eq!(idle_limit(low, keep, paid), low-2*PHYSICS_BYTES+paid);
+            assert_eq!(idle_limit(low, 0, paid), 0);
+        }
     }
+
     #[test]
     fn prepaid_capture_transfers_only_a_fully_funded_single_worker() {
         use sop_world::tile_job::physics_budget::{RETAINED_BYTES, WorkerBudget};
@@ -1416,22 +1263,46 @@ mod tests {
         }).unwrap();
         let mut cache = make();
         let other = make();
-        let permit = cache.reserve_temporary_cpu(budget.bytes()).unwrap();
-        let foreign = other.reserve_temporary_cpu(budget.bytes()).unwrap();
+        let mut permit = cache.reserve_temporary_cpu(budget.bytes()).unwrap();
+        let mut foreign = other.reserve_temporary_cpu(budget.bytes()).unwrap();
+        let prepaid_capture = |cache: &Cache<()>, permit: &mut TemporaryCpu, mut recipe|
+            fund_lookahead(cache, permit, &mut recipe, budget, Some(1));
         let row = |x| Demand { tile: TileId(x,63), priority: 0, required: false,
             cpu_required: false, gpu_requested: true };
         cache.reconcile([row(61), row(62)]).unwrap();
-        assert!(!prepaid_capture(&cache, &permit, budget));
+        assert!(!prepaid_capture(&cache, &mut permit, budget));
         let ticket = cache.requests_along_road(1, None, |_, _| true)[0];
-        assert!(!prepaid_capture(&cache, &foreign, budget));
-        assert!(!prepaid_capture(&cache, &permit, WorkerBudget::SourceGround));
-        assert!(!prepaid_capture(&cache, &permit, WorkerBudget::generated_within(budget.bytes()).unwrap()));
-        assert!(prepaid_capture(&cache, &permit, budget));
+        assert!(!prepaid_capture(&cache, &mut foreign, budget));
+        assert!(!prepaid_capture(&cache, &mut permit, WorkerBudget::SourceGround));
+        assert!(!prepaid_capture(&cache, &mut permit, WorkerBudget::generated_within(budget.bytes()).unwrap()));
+        assert!(prepaid_capture(&cache, &mut permit, budget));
         let held = cache.reserve_temporary_cpu(1).unwrap();
-        assert!(!prepaid_capture(&cache, &permit, budget));
+        assert!(!prepaid_capture(&cache, &mut permit, budget));
         drop(held);
         assert_eq!(cache.requests().len(), 1);
-        assert!(!prepaid_capture(&cache, &permit, budget));
+        assert!(!prepaid_capture(&cache, &mut permit, budget));
+        assert!(cache.finish_prepared(ticket, Ok(((), RETAINED_BYTES)), permit));
+        assert_eq!(cache.cpu_headroom(), PHYSICS_BYTES);
+    }
+
+    #[test]
+    fn live_ground_can_capture_in_one_paid_job_with_a_complete_followup() {
+        use sop_world::tile_job::physics_budget::{RETAINED_BYTES, WorkerBudget};
+        let full = WorkerBudget::Generated;
+        let mut recipe = WorkerBudget::SourceGround;
+        let cap = PHYSICS_BYTES + RETAINED_BYTES;
+        let mut cache = Cache::<()>::new(Budget { tiles: 2, jobs: 2, cpu_bytes: cap, gpu_bytes: 1 }).unwrap();
+        let mut permit = cache.reserve_temporary_cpu(recipe.bytes()).unwrap();
+        cache.reconcile([Demand { tile: TileId(1,2), priority: 0, required: false,
+            cpu_required: true, gpu_requested: false }]).unwrap();
+        let ticket = cache.requests()[0];
+        let held = cache.reserve_temporary_cpu(1).unwrap();
+        assert!(!fund_lookahead(&cache, &mut permit, &mut recipe, full, Some(1)));
+        assert_eq!(permit.bytes(), WorkerBudget::SourceGround.bytes());
+        drop(held);
+        assert!(fund_lookahead(&cache, &mut permit, &mut recipe, full, Some(1)));
+        assert_eq!(permit.bytes(), full.bytes());
+        assert_eq!(recipe, full);
         assert!(cache.finish_prepared(ticket, Ok(((), RETAINED_BYTES)), permit));
         assert_eq!(cache.cpu_headroom(), PHYSICS_BYTES);
     }
@@ -1447,16 +1318,16 @@ mod tests {
         let row = |x| Demand { tile: TileId(x,62), priority: 0, required: false,
             cpu_required: true, gpu_requested: false };
         cache.reconcile([row(62), row(63)]).unwrap();
-        assert!(!fund_lookahead(&cache, &mut permit, &mut recipe, full, true));
+        assert!(!fund_lookahead(&cache, &mut permit, &mut recipe, full, Some(2)));
         let ticket = cache.requests_along_road(1, None, |_, _| true)[0];
         let held = cache.reserve_temporary_cpu(1).unwrap();
-        assert!(!fund_lookahead(&cache, &mut permit, &mut recipe, full, true));
+        assert!(!fund_lookahead(&cache, &mut permit, &mut recipe, full, Some(2)));
         assert_eq!(permit.bytes(), recipe.bytes());
         drop(held);
-        assert!(!fund_lookahead(&cache, &mut permit, &mut recipe, full, false));
+        assert!(!fund_lookahead(&cache, &mut permit, &mut recipe, full, None));
         let mut retry = WorkerBudget::source_ground_within(recipe.bytes() - 1).unwrap();
-        assert!(!fund_lookahead(&cache, &mut permit, &mut retry, full, true));
-        assert!(fund_lookahead(&cache, &mut permit, &mut recipe, full, true));
+        assert!(!fund_lookahead(&cache, &mut permit, &mut retry, full, Some(2)));
+        assert!(fund_lookahead(&cache, &mut permit, &mut recipe, full, Some(2)));
         assert_eq!(recipe, full);
         assert_eq!(permit.bytes(), full.bytes());
         assert!(cache.cpu_headroom() >= PHYSICS_BYTES);
@@ -1481,12 +1352,12 @@ mod tests {
         let cache = Cache::<()>::new(Budget { tiles: 2, jobs: 2, cpu_bytes: limit, gpu_bytes: 1 }).unwrap();
         let mut loan = cache.reserve_temporary_cpu(recipe.bytes()).unwrap();
         let held = cache.reserve_temporary_cpu(1).unwrap();
-        assert!(!fund_lookahead(&cache, &mut loan, &mut recipe, full, false));
+        assert!(!fund_lookahead(&cache, &mut loan, &mut recipe, full, None));
         assert_eq!(loan.bytes(), WorkerBudget::SourceGround.bytes());
         drop(held);
         let mut retry = WorkerBudget::source_ground_within(recipe.bytes() - 1).unwrap();
-        assert!(!fund_lookahead(&cache, &mut loan, &mut retry, full, false));
-        assert!(fund_lookahead(&cache, &mut loan, &mut recipe, full, false));
+        assert!(!fund_lookahead(&cache, &mut loan, &mut retry, full, None));
+        assert!(fund_lookahead(&cache, &mut loan, &mut recipe, full, None));
         assert_eq!(recipe, full);
         assert_eq!(loan.bytes(), full.bytes());
         assert_eq!(cache.cpu_headroom(), 2 * PHYSICS_BYTES);
@@ -1516,10 +1387,10 @@ mod tests {
         let mut pool = SourceWorkerPool::default();
         pool.set_phase(true, false, false);
         pool.restore_with_budget(&cache, false, WorkerBudget::Generated);
-        let loan = pool.credit().unwrap().clone();
+        let loan = pool.idle.take().unwrap();
         assert!(!pool.replacement_room(&cache, &key, 48, &candidate, worker + 32));
-        assert_eq!(pool.lent_bytes(), worker, "a live owner cannot be refunded");
-        drop(loan);
+        assert_eq!(cache.cpu_headroom(), 32, "a live owner cannot be refunded");
+        pool.give_back(loan);
         assert!(pool.replacement_room(&cache, &key, 48, &candidate, worker + 32));
         assert_eq!(pool.idle_bytes(), 0);
         assert!(cache.replacement_leaves_temporary_room(&key, 48, &candidate, worker + 32), "includes retained old picture");
@@ -1533,10 +1404,10 @@ mod tests {
         pool.set_phase(true, false, false);
         pool.restore_with_budget(&cache, false, WorkerBudget::Generated);
         assert_eq!(pool.idle_bytes(), WorkerBudget::Generated.bytes());
-        let loan = pool.credit().unwrap().clone();
+        let loan = pool.idle.take().unwrap();
         let held = cache.counts().cpu_bytes;
         pool.restore_with_budget(&cache, false, WorkerBudget::Maximum);
-        assert!(pool.take().is_none());
+        assert!(pool.idle.take().is_none());
         assert_eq!(cache.counts().cpu_bytes, held);
         drop(loan);
         pool.restore_with_budget(&cache, false, WorkerBudget::Maximum);
@@ -1593,7 +1464,7 @@ mod tests {
         pool.set_phase(true, false, false);
         pool.restore(&cache, false);
         assert!(
-            pool.credit().is_none(),
+            pool.idle.is_none(),
             "required cook waits before real optional retirement"
         );
         let retired = cache
@@ -1608,11 +1479,11 @@ mod tests {
         assert!(cache.resident(TileId(0, 0)).unwrap().payload.is_some());
         pool.restore(&cache, false);
         assert_eq!(pool.idle_bytes(), PHYSICS_BYTES);
-        let escaped = pool.credit().unwrap().clone();
+        let escaped = pool.idle.take().unwrap();
         let before = cache.counts().cpu_bytes;
         pool.set_phase(false, true, true);
-        assert_eq!(pool.lent_bytes(), PHYSICS_BYTES);
-        assert!(pool.take().is_none());
+        assert_eq!(escaped.bytes(), PHYSICS_BYTES);
+        assert!(pool.idle.take().is_none());
         assert_eq!(cache.counts().cpu_bytes, before);
         drop(escaped);
         pool.set_phase(false, true, false);
@@ -1634,7 +1505,7 @@ mod tests {
         let cook = cache.reserve_temporary_cpu(32 * MIB).unwrap();
         assert_eq!(pool.required_beside_optional(&cache, 1), 14 * MIB);
         assert_eq!(pool.optional_bytes(), 64 * MIB);
-        assert!(pool.credit().is_none());
+        assert!(pool.idle.is_none());
         drop(loan);
         assert_eq!(pool.required_beside_optional(&cache, 1), 0);
         assert_eq!(cache.counts().cpu_bytes, cook.bytes());
@@ -1655,7 +1526,7 @@ mod tests {
         pool.set_phase(true, false, false);
         pool.restore(&cache, false);
         assert!(
-            pool.credit().is_none(),
+            pool.idle.is_none(),
             "unacknowledged inner work owns the shared lane"
         );
         assert_eq!(cache.counts().cpu_bytes, 64 * MIB);
@@ -1663,7 +1534,7 @@ mod tests {
         pool.restore(&cache, false);
         assert_eq!(pool.optional_jobs(), 0);
         assert_eq!(pool.idle_bytes(), PHYSICS_BYTES);
-        let permit = pool.take().unwrap();
+        let permit = pool.idle.take().unwrap();
         assert_eq!(permit.bytes(), PHYSICS_BYTES);
         pool.give_back(permit);
         pool.set_phase(false, false, false);
@@ -1826,7 +1697,7 @@ mod tests {
         pool.restore(&cache, false);
         assert_eq!(pool.idle_bytes(), PHYSICS_BYTES);
         let work = state
-            .plan_with_worker_credit(&cache, 0, pool.credit())
+            .plan_stream_cook(&cache, true, &mut pool.idle)
             .unwrap()
             .unwrap();
         assert!(state.complete(&cache, work.prepare()).unwrap());

@@ -562,8 +562,13 @@ pub fn pedals(c: Driver, p: &mut Follower, aim: Aim, dt: f64) -> Result<Controls
     } else {
         0.
     };
-    if throttle > 0. && c.forward_speed.abs() < 1.2 {
-        p.stuck += dt;
+    // Count the fraction of a slow step lost to lack of forward progress.
+    // A heavy engine can spend more than 1.2 s accelerating uphill. A
+    // stationary vehicle still backs out on the original timer, and the
+    // time spent backing out cannot trigger another immediate reversal.
+    const CRAWL_SPEED: f64 = 1.2;
+    if p.reverse <= 0. && throttle > 0. && c.forward_speed.abs() < CRAWL_SPEED {
+        p.stuck += dt * (1. - c.forward_speed.max(0.) / CRAWL_SPEED);
     } else {
         p.stuck = (p.stuck - dt).max(0.);
     }
@@ -778,6 +783,30 @@ mod tests {
         drop(p);
         assert_eq!(budget.usage().bytes, base);
     }
+    #[test]
+    fn slow_departure_and_a_blocked_vehicle_get_different_pedals() {
+        let dt = 1. / 60.;
+        let aim = Aim { point: [25., 0.], speed: 10. };
+        let mut c = Driver { point: [0., 0.], heading: 0., forward_speed: 0. };
+        let mut p = Follower::default();
+        for n in 0..180 {
+            c.forward_speed = 0.85 * f64::from(n) * dt;
+            c.point[0] += c.forward_speed * dt;
+            assert_eq!(pedals(c, &mut p, aim, dt).unwrap().throttle, 1.);
+        }
+        assert_eq!(p.stuck, 0.);
+        c.forward_speed = 0.;
+        for _ in 0..71 {
+            assert_eq!(pedals(c, &mut p, aim, dt).unwrap().throttle, 1.);
+        }
+        assert_eq!(pedals(c, &mut p, aim, dt).unwrap().throttle, -1.);
+        while p.reverse > 0. {
+            assert_eq!(pedals(c, &mut p, aim, dt).unwrap().throttle, -1.);
+            assert_eq!(p.stuck, 0.);
+        }
+        assert_eq!(pedals(c, &mut p, aim, dt).unwrap().throttle, 1.);
+    }
+
     #[test]
     fn ordinary_policy_controls_do_not_move_or_invent_people() {
         let c = Driver {

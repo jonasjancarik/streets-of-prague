@@ -87,9 +87,9 @@ impl Streaming {
         physics::expect(physics,pending.key.epoch,next,true)?;pending.scene_expected=true;
         let mut candidate=pending.candidate.take().unwrap();
         let mut commit=self.cache.prepare_reserved_replacement(&pending.key.replacement,candidate.tile.cpu_budget_bytes,0,&mut candidate._permit)?;
-        let (_,backing)=commit.staging();
+        let (view,backing)=commit.staging();
         let scene=physics::install(physics,pending.key.epoch,next,candidate.cooked.take(),backing,continuation,candidate.shape_credit.take())?;
-        if let Some(scene)=scene{scene.publish();}
+        if let Some(scene)=scene{scene.publish(view, &candidate.tile);}
         let (tile,cpu,gpu)=commit.publish_collision_retaining_render(candidate.tile);
         retained.tile=Some(tile);retained.cpu=Some(cpu);retained.gpu=Some(gpu);
         page.publish(retained);

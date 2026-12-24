@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import {adaptiveProfile,furnitureProfile,contactProfile,hasFurniture,scenePropCounts,isAdaptive,adaptiveMemory,cache49Profile,checkLocalR2} from './rust-rapier-r2-local.mjs';
+import {adaptiveProfile,furnitureProfile,contactProfile,hasFurniture,scenePropCounts,isAdaptive,adaptiveMemory,cache49Profile,shapeCredit,checkLocalR2} from './rust-rapier-r2-local.mjs';
 // Immutable historical partitions and the measured full scheduled-rail R2
 // partition stay explicit. No arbitrary or uncharged Scene is accepted.
 export function sceneBudget(p){
-  const cache49=cache49Profile(p.memory_profile),supplementary=p.supplementary_shape_credit_bytes??0;
-  assert(Number.isSafeInteger(supplementary)&&supplementary>=0&&supplementary<=(cache49?368*1024*1024:0),'invalid actual supplementary Scene funding');
+  const cache49=cache49Profile(p.memory_profile),supplementary=shapeCredit(p);
   const base=p.reservation_bytes-supplementary;
   const current=hasFurniture(p.memory_profile),contacts=p.memory_profile===contactProfile;
   const host=contacts?22:current?20:19;
@@ -70,6 +69,18 @@ export function selfTest(){
       contacts.boards.capacity=64;
       contacts.boards.same_prop_pool=160;
       assert.equal(sceneBudget(contacts),192*M);checkLocalR2({physics:contacts});
+      const dense=structuredClone(contacts),more=602453728-192*M;
+      dense.supplementary_shape_credit_bytes=more;
+      dense.reservation_bytes+=more;dense.shape_reservation_limit_bytes+=more;
+      dense.scene.shape_limit_bytes+=more;dense.scene.shape_reservation_bytes+=more;
+      dense.io.cpu_admission.charged_now=[dense.io.cache_cpu_bytes_including_temporary,0];
+      assert.equal(sceneBudget(dense),602453728);checkLocalR2({physics:dense});
+      for(const mutate of [s=>s.scene.shape_reservation_bytes--,s=>delete s.io.cpu_admission.charged_now,
+        s=>s.io.cpu_admission.charged_now[0]=s.reservation_bytes-1,s=>s.io.cache_cpu_bytes_including_temporary=s.reservation_bytes-1,
+        s=>s.io.cpu_admission.charged_now[0]=s.io.cpu_admission.limit_bytes+1]){
+        const bad=structuredClone(dense);mutate(bad);
+        assert.throws(()=>sceneBudget(bad));assert.throws(()=>checkLocalR2({physics:bad}));
+      }
       for(const mutate of [s=>s.scene.owned_bytes++,s=>s.memory_profile=furnitureProfile,s=>s.aggregate_owner_record_reservation_bytes++]){
         const bad=structuredClone(contacts);mutate(bad);
         assert.throws(()=>sceneBudget(bad));assert.throws(()=>checkLocalR2({physics:bad}));

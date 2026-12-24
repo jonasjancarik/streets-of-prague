@@ -225,7 +225,6 @@ impl Streaming {
             .expect("funded placement");
         assert!(self.placement.queue(id));
         let cancel = Arc::new(AtomicBool::new(false));
-        self.physics_jobs.insert(ticket, cancel.clone());
         let index = self.index.clone();
         let source = self.source.clone();
         let proxy = proxy.clone();
@@ -233,6 +232,7 @@ impl Streaming {
         let trees = self.standing_request;
         let roof = self.roof_clutter;
         let permit = Arc::new(loan);
+        self.physics_jobs.insert(ticket, (cancel.clone(), super::worker_pool::Building::new(&self.cache, &permit)));
         tracing::debug!(target:"sop_native::scatter",?ticket,?bounds,"private dispatch");
         runtime.spawn(async move {
             let begin = Instant::now();
@@ -306,7 +306,7 @@ impl Streaming {
         let cancelled = self
             .physics_jobs
             .remove(&ticket)
-            .is_none_or(|c| c.load(Ordering::Acquire));
+            .is_none_or(|(c, _)| c.load(Ordering::Acquire));
         let id = ticket.tile;
         // Only a failed, unpublished build is local to this tile. The
         // existing whole-trial fallback still covers stale ownership,

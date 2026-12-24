@@ -29,7 +29,7 @@ impl State {
         {
             return Err(NetworkError::Invalid("medical takeover Source owner"));
         }
-        if !f.environment.pictures_ready(
+        if !f.environment.models_ready(
             &self.assets,
             self.crew.len() + usize::from(rig.policy.crew_aboard) * 2,
         )? || !f.environment.scope(

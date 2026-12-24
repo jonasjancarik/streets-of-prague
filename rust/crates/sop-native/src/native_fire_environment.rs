@@ -9,7 +9,7 @@ pub(crate) trait Environment {
     type World: Ground;
     fn world(&self) -> &Self::World;
     fn offscreen(&self, p: Point) -> bool;
-    fn pictures_ready(&self, assets: &Assets, people: usize) -> Result<bool, NetworkError>;
+    fn models_ready(&self, assets: &Assets, people: usize) -> Result<bool, NetworkError>;
     fn scope(&self, from: Point, to: Point, pad: f64) -> Result<bool, NetworkError>;
     fn navigation_scope(&self, at: Point, radius: f64) -> Result<bool, NetworkError>;
     fn signals_ready(&self) -> bool;

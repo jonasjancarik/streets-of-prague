@@ -433,10 +433,12 @@ impl Tours {
         self.charge()?;
         Ok(env.cell(x, y)? != 0 || env.fence(x, y, 0.15, 0.)?)
     }
-    fn road(&mut self, env: &dyn Environment, x: f64, y: f64) -> Result<bool, Error> {
+    // A guide's stored trail can outlive a streamed road mask. Only a
+    // known road permits a roadside formation, and only known pavement
+    // qualifies for a new off-road spot. Provider errors still propagate.
+    fn road(&mut self, env: &dyn Environment, x: f64, y: f64) -> Result<Option<bool>, Error> {
         self.charge()?;
-        env.road(x, y)?
-            .ok_or(Error::Invalid("Source tour actual road provider absent"))
+        env.road(x, y)
     }
     fn nearest(
         &mut self,

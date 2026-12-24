@@ -108,7 +108,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let _refuse_main=budget.reserve_memory(std::mem::size_of::<crate::native_refuse_main::State>()+2*std::mem::size_of::<usize>()).unwrap();
     let refuse=crate::native_refuse::State::new(&nav.drive,traffic.police_ids().clone(),refuse_assets).unwrap();
     let _refuse_view=crate::native_refuse_view::View::new_owned(&budget).unwrap();
-    let _send=budget.reserve_memory(crate::native_refuse_main::State::send_record_bytes()).unwrap();
+    // The bounded search cursor now lives on the stack. The graph still owns each sampled edge.
     let chosen=nav.drive.edges().iter().find(|e|sop_core::refuse::street(&e.raw().hw,e.raw().bridge,e.raw().tunnel)&&e.path().length()>30.).unwrap().clone();
     let sampler=sop_core::traffic::SpawnSampler::new(&nav.drive,vec![chosen],sop_core::traffic::SpawnKind::Explicit("garbage".into())).unwrap();
     let mut cursor=sop_core::traffic::SpawnCursor::new(&nav.drive,&sampler);

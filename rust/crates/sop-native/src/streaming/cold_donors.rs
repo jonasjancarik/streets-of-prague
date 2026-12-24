@@ -18,24 +18,14 @@ pub(crate) struct Finished {
     pub work: Profile,
 }
 
-type Staged = [Option<Box<Finished>>; MAX];
+type Staged = arrayvec::ArrayVec<Box<Finished>, MAX>;
 
+#[derive(Default)]
 pub(super) struct Donors {
     active: bool,
     handoff: Option<Instant>,
-    wanted: [Option<TileId>; MAX],
+    wanted: arrayvec::ArrayVec<TileId, MAX>,
     staged: Staged,
-}
-
-impl Default for Donors {
-    fn default() -> Self {
-        Self {
-            active: false,
-            handoff: None,
-            wanted: [None; MAX],
-            staged: [const { None }; MAX],
-        }
-    }
 }
 
 impl Donors {
@@ -54,90 +44,57 @@ impl Donors {
             return;
         }
         self.active = true;
-        let mut rows = [(TileId(0, 0), 0u8); MAX];
-        let mut len = 0;
-        for home in ring {
-            for dx in -1..=1 {
-                for dy in -1..=1 {
-                    let (Some(i), Some(j)) =
-                        (home.tile.0.checked_add(dx), home.tile.1.checked_add(dy))
-                    else {
-                        continue;
-                    };
-                    let tile = TileId(i, j);
-                    if !coverage.contains_tile(tile) || ring.iter().any(|r| r.tile == tile) {
-                        continue;
-                    }
-                    if let Some((_, count)) = rows[..len].iter_mut().find(|r| r.0 == tile) {
-                        *count += 1;
-                    } else if len < rows.len() {
-                        rows[len] = (tile, 1);
-                        len += 1;
+        self.wanted.clear();
+        let spare = limit.saturating_sub(ring.len());
+        let mut rows = arrayvec::ArrayVec::<(TileId, u8), MAX>::new();
+        // Both passes use the same checked grid and the same map boundary.
+        // Keep the original iteration order when the fixed directory fills.
+        let neighbors = |home: TileId| {
+            (-1..=1).flat_map(move |dx| (-1..=1).filter_map(move |dy| {
+                let t = TileId(home.0.checked_add(dx)?, home.1.checked_add(dy)?);
+                (coverage.contains_tile(t) && !ring.iter().any(|r| r.tile == t)).then_some(t)
+            }))
+        };
+        for tile in ring.iter().flat_map(|r| neighbors(r.tile)) {
+            if let Some((_, count)) = rows.iter_mut().find(|r| r.0 == tile) {
+                *count += 1;
+            } else {
+                let _ = rows.try_push((tile, 1));
+            }
+        }
+        let order = |a: &(TileId, u8), b: &(TileId, u8)| {
+            b.1.cmp(&a.1).then_with(|| index.source_tile_order(point, a.0, b.0))
+        };
+        rows.sort_unstable_by(order);
+        // Keep the first border intact. Only spare CPU slots may look
+        // another tile out for an approaching actor's support.
+        let first = rows.len();
+        if limit > 49 && first < spare && radius.is_finite() && radius > 0. {
+            for i in 0..first {
+                for tile in neighbors(rows[i].0) {
+                    if rows.is_full() || rows.iter().any(|r| r.0 == tile) { continue; }
+                    let centre = [
+                        (f64::from(tile.0) + 0.5) * index.tile - index.origin[0],
+                        (f64::from(tile.1) + 0.5) * index.tile - index.origin[1],
+                    ];
+                    if worker_pool::near_source(point, centre, index.tile + 2. * CITY_SUPPORT_HALF,
+                        radius + 2. * index.tile) {
+                        rows.push((tile, 0));
                     }
                 }
             }
+            rows[first..].sort_unstable_by(order);
         }
-        rows[..len].sort_unstable_by(|a, b| {
-            b.1.cmp(&a.1)
-                .then_with(|| index.source_tile_order(point, a.0, b.0))
-        });
-        // An actor just beyond a visible tile can need that tile's
-        // neighbour as well. Use only the extra CPU-world capacity. The
-        // original support list stays first and is unchanged for every
-        // cache size. These are private loans, never new actor interests.
-        let first = len;
-        if limit > 49
-            && first < limit.saturating_sub(ring.len())
-            && radius.is_finite()
-            && radius > 0.
-        {
-            for n in 0..first {
-                let home = rows[n].0;
-                for dx in -1..=1 {
-                    for dy in -1..=1 {
-                        let (Some(i), Some(j)) = (home.0.checked_add(dx), home.1.checked_add(dy))
-                        else {
-                            continue;
-                        };
-                        let tile = TileId(i, j);
-                        let centre = [
-                            (f64::from(i) + 0.5) * index.tile - index.origin[0],
-                            (f64::from(j) + 0.5) * index.tile - index.origin[1],
-                        ];
-                        if len == rows.len()
-                            || !coverage.contains_tile(tile)
-                            || ring.iter().any(|r| r.tile == tile)
-                            || rows[..len].iter().any(|r| r.0 == tile)
-                            || !worker_pool::near_source(
-                                point,
-                                centre,
-                                // Match the footprint of a current or predicted city actor.
-                                index.tile + 2. * CITY_SUPPORT_HALF,
-                                radius + 2. * index.tile,
-                            )
-                        {
-                            continue;
-                        }
-                        rows[len] = (tile, 0);
-                        len += 1;
-                    }
-                }
-            }
-            rows[first..len].sort_unstable_by(|a, b| index.source_tile_order(point, a.0, b.0));
-        }
-        for (slot, row) in self
-            .wanted
-            .iter_mut()
-            .zip(rows[..len].iter().take(limit.saturating_sub(ring.len())))
-        {
-            *slot = Some(row.0);
-        }
+        self.wanted.extend(rows.iter().take(spare).rev().map(|r| r.0));
+    }
+    pub(super) fn live(&self) -> bool {
+        self.handoff.is_some()
     }
     pub(super) fn more(&self) -> bool {
-        self.wanted.iter().any(Option::is_some)
+        !self.wanted.is_empty()
     }
     pub(super) fn next(&mut self) -> Option<TileId> {
-        self.wanted.iter_mut().find_map(Option::take)
+        self.wanted.pop()
     }
     // The parking ring expands just after the first picture. Give already
     // paid results one bounded window for those normal live requests.
@@ -152,16 +109,13 @@ impl Donors {
         if !self.active {
             return;
         }
-        self.wanted.fill(None);
+        self.wanted.clear();
         let start = *self.handoff.get_or_insert(now);
         let elapsed = now.saturating_duration_since(start).as_secs();
-        // Memory pressure needs the credit now. Natural expiry only needs
-        // to make the sources unavailable before the next request.
-        if !room {
-            self.clear();
-            return;
-        }
-        if elapsed >= 45 || (elapsed >= 8 && !auto_expansion) {
+        // trim_cold_support already made room for required workers. On
+        // soft pressure retire the remaining sources just like expired
+        // ones. Their loans stay charged through the actual drop.
+        if !room || elapsed >= 45 || (elapsed >= 8 && !auto_expansion) {
             retire(std::mem::take(self).staged);
             return;
         }
@@ -170,37 +124,30 @@ impl Donors {
         // capacity, in the original shared-neighbour priority order.
         if elapsed >= 8 {
             let mut left = WORKER_BYTES;
-            let mut excess = None;
-            for (index, slot) in self.staged.iter_mut().enumerate() {
-                if let Some(done) = slot {
-                    if let Some(rest) = left.checked_sub(done.worker.bytes()) {
-                        left = rest;
-                    } else {
-                        let batch = excess.get_or_insert_with(|| [const { None }; MAX]);
-                        batch[index] = slot.take();
-                    }
+            let mut excess = Staged::new();
+            for row in std::mem::take(&mut self.staged) {
+                if let Some(rest) = left.checked_sub(row.worker.bytes()) {
+                    left = rest;
+                    self.staged.push(row);
+                } else {
+                    excess.push(row);
                 }
             }
-            if let Some(batch) = excess {
-                retire(batch);
-            }
+            if !excess.is_empty() { retire(excess); }
         }
-        if self.staged.iter().all(Option::is_none) {
-            self.clear();
-        }
+        if self.staged.is_empty() { self.clear(); }
     }
     // The first shared neighbours have the highest reuse probability.
     // Return only as many completed loans as the shortfall needs. A
     // transient reserve must not discard every already-captured street.
     fn trim_for_workers<T>(&mut self, cache: &Cache<T>) -> usize {
         let start = cache.cpu_headroom();
-        for row in self.staged.iter_mut().rev() {
-            if cache.cpu_headroom() >= 2 * WORKER_BYTES { break; }
-            *row = None;
+        while cache.cpu_headroom() < 2 * WORKER_BYTES && !self.staged.is_empty() {
+            self.staged.pop();
         }
         // Do not refill the just-released slots in this startup.
-        self.wanted.fill(None);
-        if self.staged.iter().all(Option::is_none) { self.clear(); }
+        self.wanted.clear();
+        if self.staged.is_empty() { self.clear(); }
         cache.cpu_headroom().saturating_sub(start)
     }
 
@@ -210,7 +157,7 @@ impl Donors {
         }
     }
     pub(super) fn captured(&self, id: TileId) -> bool {
-        self.active && self.staged.iter().flatten().any(|row| {
+        self.staged.iter().any(|row| {
             row.job.ticket().tile == id && row.result.as_ref()
                 .is_ok_and(|tile| tile.physics.as_ref().is_ok_and(Option::is_some))
         })
@@ -222,11 +169,8 @@ impl Donors {
         index: &Arc<MapIndex>,
         loan: &TemporaryCpu,
     ) -> Option<PreparedTile> {
-        let row = self
-            .staged
-            .iter_mut()
-            .find(|s| s.as_ref().is_some_and(|s| s.job.ticket().tile == id))?
-            .take()?;
+        let slot = self.staged.iter().position(|row| row.job.ticket().tile == id)?;
+        let row = self.staged.remove(slot);
         let p = row.result.ok()?;
         if row.work != profile
             || !loan.same_cache_as(&row.worker)
@@ -259,41 +203,15 @@ impl Streaming {
             && !self.cache.residents().any(|r| r.cpu_rejection.is_some())
     }
 
-    pub(crate) fn handoff_donors(
-        &mut self,
-        now: Instant,
-        game: &sop_core::play::Game,
-        runtime: &tokio::runtime::Runtime,
-    ) {
+    pub(crate) fn handoff_donors(&mut self, now: Instant, runtime: &tokio::runtime::Runtime) {
         if self.donors.active {
             self.trim_cold_support();
             let room = self.donor_room();
             let auto = self.memory.auto_expansion();
-            // The first trim brings the sum below WORKER_BYTES. Live handoff
-            // never appends more entries, so the trial runs at most once.
-            static DRIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            if room && auto && game.driving && !self.scatter_pending && self.load_now_target.is_none()
-                && *DRIVE.get_or_init(|| std::env::var_os("SOP_DRIVE_DONORS").as_deref() == Some(std::ffi::OsStr::new("1")))
-                && self.donors.handoff.is_some_and(|start|
-                    (8..45).contains(&now.saturating_duration_since(start).as_secs()))
-                && self.donors.staged.iter().flatten().map(|r| r.worker.bytes()).sum::<usize>() > WORKER_BYTES
-            {
-                let p = [game.car.x, game.car.y];
-                if let Some(q) = drive_retention::project(p, [game.car.vx, game.car.vy], self.index.tile)
-                    && let (Some(a), Some(b)) = (self.coverage.at(p), self.coverage.at(q))
-                    && a != b
-                {
-                    drive_retention::prefer(&mut self.donors.staged, [a.0,a.1], [b.0,b.1], |row| {
-                        let id = row.as_ref()?.job.ticket().tile;
-                        Some([id.0,id.1])
-                    });
-                    tracing::debug!(target:"sop_native::road",from=?a,to=?b,"driving startup cache trim");
-                }
-            }
             self.donors.handoff(now, room, auto, |expired| {
-                let count = expired.iter().flatten().count();
+                let count = expired.len();
                 if count == 0 { return; }
-                let bytes: usize = expired.iter().flatten().map(|t| t.worker.bytes()).sum();
+                let bytes: usize = expired.iter().map(|t| t.worker.bytes()).sum();
                 // Each result owns its original CPU loan until its final drop.
                 // Share the single retirement slot with normal tile releases.
                 let busy = self.reclaim_job.as_ref().is_some_and(|job| !job.is_finished());
@@ -313,17 +231,6 @@ impl Streaming {
         }
     }
 
-    pub(super) fn check_live_donors(
-        &mut self,
-        now: Instant,
-        game: &sop_core::play::Game,
-        runtime: &tokio::runtime::Runtime,
-    ) {
-        if self.donors.handoff.is_some() {
-            self.handoff_donors(now, game, runtime);
-        }
-    }
-
     pub(crate) fn complete_donor(&mut self, mut row: Box<Finished>, pending: bool) {
         let t = row.job.ticket();
         if !self.cache.owns_temporary_cpu(&row.worker) || !self.cache.finish_preparation(&row.job) {
@@ -333,7 +240,6 @@ impl Streaming {
         if pending
             && self.donors.active
             && self.donors.handoff.is_none()
-            && self.memory.collision_lookahead().is_some()
             && self.cache.resident(t.tile).is_none()
             && let Some(map) = &row.map
             && self.map_scope.as_ref().is_some_and(|s| Arc::ptr_eq(s, map))
@@ -346,14 +252,9 @@ impl Streaming {
             && let Some(bytes) = p.cpu_budget_bytes.checked_add(size_of::<Finished>())
             && bytes <= row.worker.bytes()
             && row.worker.shrink_to(bytes).is_ok()
-            && self.cache.cpu_headroom() >= 2 * WORKER_BYTES
-            && self.memory.below_targets(
-                self.cache.counts(),
-                self.gpu_profile.bytes() - self.cache.gpu_capacity(),
-            )
-            && let Some(slot) = self.donors.staged.iter_mut().find(|s| s.is_none())
+            && self.donor_room() && !self.donors.staged.is_full()
         {
-            *slot = Some(row);
+            self.donors.staged.push(row);
         } else {
             drop(row);
         }
@@ -449,7 +350,26 @@ mod tests {
             assert!(ids.len() + ring.len() <= limit);
             ids
         };
+        // A rider and a parked-car contact reached these already paid
+        // neighbours after turns in opposite directions from the station.
+        for (start, ids) in [
+            ([-2209.72, 2627.06], &[TileId(58, 59), TileId(59, 66)][..]),
+            ([-2253.31, 2457.33], &[TileId(59, 65), TileId(63, 64)][..]),
+        ] {
+            let at = coverage.at(start).unwrap();
+            let selected = plan(start, at, 400., CPU_WORLDS);
+            let small = plan(start, at, 125., CPU_WORLDS);
+            for &id in ids {
+                assert!(selected.contains(&id), "{id:?}");
+                assert!(!small.contains(&id), "{id:?}");
+            }
+        }
         let point = [-4066.2217986356804, 1435.133178680797];
+        // At the second start (59,66) is still outside this donor plan.
+        // Its first producer is the live constructor, which funds separately.
+        let station = [-2253.31, 2457.33];
+        assert!(!plan(station, coverage.at(station).unwrap(), 400., CPU_WORLDS)
+            .contains(&TileId(59, 66)));
         let small = plan(point, seed, 400., 49);
         let large = plan(point, seed, 400., CPU_WORLDS);
         assert!(large.starts_with(&small));
@@ -496,7 +416,7 @@ mod tests {
         assert!(cache.finish_preparation(&job));
         let worker = cache.reserve_temporary_cpu(bytes + size_of::<Finished>()).unwrap();
         let mut donors = Donors::default();
-        donors.staged[0] = Some(Box::new(Finished { job, result: Ok(tile), worker, map: None, work }));
+        donors.staged.push(Box::new(Finished { job, result: Ok(tile), worker, map: None, work }));
         donors.active = true;
         assert!(donors.captured(id));
         assert!(!donors.captured(TileId(id.0 + 1, id.1)));
@@ -585,7 +505,7 @@ mod tests {
             let worker = cache
                 .reserve_temporary_cpu(bytes + size_of::<Finished>())
                 .unwrap();
-            donors.staged[0] = Some(Box::new(Finished {
+            donors.staged.push(Box::new(Finished {
                 job,
                 result: Ok(tile),
                 worker,
@@ -593,14 +513,14 @@ mod tests {
                 work: Profile::Shared,
             }));
             assert_eq!(cache.counts().collision_ready, 0);
-            donors.wanted[0] = Some(TileId(53, 55));
+            donors.wanted.push(TileId(53, 55));
             // Exercise the same staged loan through initial resume, the
             // auto write, publication and (separately) a manual reload.
             for (loading, startup) in [(false, true), (true, true), (false, false)] {
                 if super::super::replacing_live_scene(loading, startup) {
                     donors.clear();
                 }
-                assert!(donors.staged[0].is_some());
+                assert_eq!(donors.staged.len(), 1);
             }
             if i == 7 {
                 if super::super::replacing_live_scene(true, false) {
@@ -630,8 +550,8 @@ mod tests {
                     continue;
                 }
             } else if i >= 5 {
-                // Both pressure and expiry refund the real tile loan. A
-                // repeated handoff at seven seconds must not extend it.
+                // A pressure handoff at seven seconds and normal expiry
+                // at eight both remove the tiles without an early refund.
                 let mut retired = None;
                 donors.handoff(
                     start + std::time::Duration::from_secs(if i == 5 { 7 } else { 8 }),
@@ -639,14 +559,11 @@ mod tests {
                     false,
                     |batch| retired = Some(batch),
                 );
-                assert_eq!(retired.is_some(), i == 6);
-                if let Some(batch) = retired {
-                    assert!(!donors.active && donors.staged.iter().all(Option::is_none));
-                    assert_eq!(batch.iter().flatten().count(), 1);
-                    assert!(cache.counts().cpu_bytes >= bytes);
-                    drop(batch);
-                }
-                assert!(!donors.active);
+                let batch = retired.expect("pressure and expiry share retirement");
+                assert!(!donors.active && donors.staged.is_empty());
+                assert_eq!(batch.len(), 1);
+                assert!(cache.counts().cpu_bytes >= bytes);
+                drop(batch);
                 assert_eq!(cache.counts().cpu_bytes, 0);
                 assert_eq!(cache.counts().collision_ready, 0);
                 continue;

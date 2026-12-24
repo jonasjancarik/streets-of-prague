@@ -87,6 +87,10 @@ fn remaining(
     Ok(Some(next))
 }
 impl History {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn changed(&self, id: TileId) -> bool {
+        self.0.binary_search_by_key(&id, |k| k.0).is_ok()
+    }
     pub(super) fn restore(&self, mut cooked: Cooked) -> Result<Cooked, Error> {
         let id = cooked.tile;
         let begin = self.0.partition_point(|k| k.0 < id);

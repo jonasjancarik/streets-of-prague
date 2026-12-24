@@ -6,6 +6,22 @@ export const hasFurniture=p=>p===furnitureProfile||p===contactProfile;
 export const isAdaptive=p=>p===adaptiveProfile||hasFurniture(p);
 export const cache49Profile=p=>isAdaptive(p)||p==='native_full_city_192_19_cache2048_tiles49';
 
+// Older recordings used one construction worker as a second ceiling.
+// A larger scene needs the actual charge in both current cache readings.
+export function shapeCredit(p){
+  const extra=p.supplementary_shape_credit_bytes??0,M=1024**2;
+  assert(Number.isSafeInteger(extra)&&extra>=0&&(!extra||cache49Profile(p.memory_profile)),'invalid actual supplementary Scene funding');
+  if(extra>368*M){
+    assert.equal(p.memory_profile,contactProfile);
+    assert.equal(p.scene?.shape_reservation_bytes,192*M+extra);
+    assert.equal(p.reservation_bytes,214*M+extra);
+    const a=p.io?.cpu_admission;
+    for(const n of [a?.charged_now?.[0],p.io?.cache_cpu_bytes_including_temporary])
+      assert(Number.isSafeInteger(n)&&p.reservation_bytes<=n&&n<=a.limit_bytes,'Scene must fit its inclusive CPU charge');
+  }
+  return extra;
+}
+
 // Recompute from the adapter snapshot. Never trust a larger declared ceiling
 // or infer a dedicated pool from shared system memory.
 export function adaptiveMemory(a){
@@ -78,7 +94,7 @@ export function checkLocalR2(s,{ready=false}={}){
   const engineLimit=(full?(contacts?21:19):2)*1024*1024;
   const cache49=cache49Profile(p.memory_profile);
   const native=cache49||p.memory_profile==='native_full_city_192_19_cache2048';
-  const supplementary=p.supplementary_shape_credit_bytes??0;assert(Number.isSafeInteger(supplementary)&&supplementary>=0&&supplementary<=(cache49?368*1024*1024:0),'invalid actual Native supplementary shape credit');
+  const supplementary=shapeCredit(p);
   if(native){assert(full,'Native full-city records partition');if(p.scene){assert.equal(p.scene.memory_profile,cache49?'native_full_city_cache49':'native_full_city');if(cache49||p.scene.chunk_limit!==undefined)assert.equal(p.scene.chunk_limit,cache49?49:9);assert.equal(p.scene.shape_limit_bytes,192*1024*1024+supplementary);assert.equal(p.scene.static_collider_limit,hasFurniture(p.memory_profile)?457:128);
     if(hasFurniture(p.memory_profile)){
       assert(Number.isSafeInteger(p.scene.owned_bytes)&&p.scene.owned_bytes>=0&&p.scene.owned_bytes<=engineLimit,'engine record ceiling');

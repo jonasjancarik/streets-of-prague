@@ -121,7 +121,7 @@ impl Detour {
     pub(super) fn find(
         &mut self,
         g: &DriveGraph,
-        e: &DriveEdge,
+        e: &Arc<DriveEdge>,
         path: &Polyline,
         ahead: f64,
         plan: &mut VecDeque<Arc<DriveEdge>>,
@@ -138,7 +138,7 @@ impl Detour {
     fn search(
         &mut self,
         g: &DriveGraph,
-        e: &DriveEdge,
+        e: &Arc<DriveEdge>,
         path: &Polyline,
         ahead: f64,
         plan: &mut VecDeque<Arc<DriveEdge>>,
@@ -148,12 +148,10 @@ impl Detour {
         if !g.owns_identity(&self.owner) || !g.owns_edge(e) {
             return Err(NetworkError::Invalid("bus detour graph owner"));
         }
-        let start = g
-            .get(&e.raw().id)
-            .filter(|edge| std::ptr::eq(edge.as_ref(), e))
-            .ok_or(NetworkError::Invalid("bus detour actual start edge"))?;
+        // The route owns its arrival even after the street leaves the index.
+        // Only the onward choices come from the current junction.
         self.nodes.push(Node {
-            edge: start.clone(),
+            edge: e.clone(),
             cost: 0.,
             via: None,
         });
@@ -239,4 +237,74 @@ impl Detour {
         }
         Ok(None)
     }
+}
+
+#[test]
+fn bus_detour_uses_the_retained_arrival_and_live_exits_after_streaming() {
+    use crate::{buses::{Halt, Line, Run}, network::RawStreetEdge};
+    let road = |id: &str, a: &str, b: &str, pts: [[f64; 2]; 2]| -> RawStreetEdge {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "u": a, "v": b, "pts": pts, "width": 7.,
+            "hw": "residential", "oneway": true
+        })).unwrap()
+    };
+    let mut g = DriveGraph::default();
+    let approach = || road("approach", "a", "b", [[0., 0.], [50., 0.]]);
+    let first = g.add_batch(vec![approach()]).unwrap();
+    let active = first.edges()[0].clone();
+    let _next = g.add_batch(vec![
+        road("turn", "b", "c", [[50., 0.], [50., 40.]]),
+        road("bend", "c", "d", [[50., 40.], [100., 0.]]),
+        road("resume", "d", "e", [[100., 0.], [180., 0.]]),
+    ]).unwrap();
+    let line = Line::prepare(
+        "6".into(), "End".into(), Polyline::new(vec![[0., 0.], [300., 0.]]).unwrap(),
+        vec![Halt { along: 240., name: "End".into(), platform: None }], g.budget()
+    ).unwrap();
+    let mut work = Detour::new(&g).unwrap();
+    let route = |g: &DriveGraph, work: &mut Detour| {
+        let mut bus = Run::new(line.clone(), 20., g.budget()).unwrap();
+        let mut visited = Vec::new();
+        let out = bus.pick_ready(g, &active, g.outgoing("b"), work, &mut |e| {
+            visited.push(e.serial());
+            Ok(())
+        }).unwrap().unwrap();
+        assert!(Arc::ptr_eq(&out, g.get("turn").unwrap()));
+        assert!(visited.iter().any(|id| *id == active.serial()));
+        assert!(visited.iter().all(|id| *id == active.serial() || *id == out.serial()
+            || *id == g.get("bend").unwrap().serial()));
+        assert_eq!(bus.plan.len(), 2);
+        assert!(Arc::ptr_eq(&bus.plan[0], g.get("bend").unwrap()));
+        assert!(Arc::ptr_eq(&bus.plan[1], g.get("resume").unwrap()));
+        assert!(work.nodes.is_empty() && work.way.is_empty() && work.open.is_empty());
+        (visited, bus.back, bus.stop, bus.along, bus.lost)
+    };
+    let reference = route(&g, &mut work);
+    assert_eq!((reference.1, reference.2, reference.3, reference.4), (180., 0, 20., false));
+    drop(g.release(first).ok().unwrap());
+    assert!(g.get("approach").is_none());
+    assert_eq!(route(&g, &mut work), reference);
+
+    let new = g.add_batch(vec![approach()]).unwrap();
+    assert_ne!(new.edges()[0].serial(), active.serial());
+    let charged = g.budget().usage().bytes;
+    let refs = Arc::strong_count(&active);
+    assert_eq!(route(&g, &mut work), reference);
+
+    // Missing junction data still interrupts the probe. A different graph,
+    // even one charged to this same budget, cannot supply the arrival edge.
+    let mut bus = Run::new(line.clone(), 20., g.budget()).unwrap();
+    let missing = NetworkError::Invalid("bus road receipts preparing");
+    let result = bus.pick_ready(&g, &active, g.outgoing("b"), &mut work, &mut |e| {
+        if e.raw().id == "bend" { Err(missing) } else { Ok(()) }
+    });
+    assert_eq!(result.unwrap_err(), missing);
+    assert!(bus.plan.is_empty() && work.nodes.is_empty() && !bus.lost);
+    let mut other = DriveGraph::with_budget(g.budget().clone());
+    let foreign = other.add_batch(vec![approach()]).unwrap();
+    assert_eq!(bus.pick(&g, &foreign.edges()[0], g.outgoing("b"), &mut work).unwrap_err(),
+        NetworkError::Invalid("bus owned junction"));
+    drop((bus, foreign, other));
+    assert_eq!(g.budget().usage().bytes, charged);
+    assert_eq!(Arc::strong_count(&active), refs);
 }
