@@ -55,6 +55,14 @@ pub(crate) fn grass(season: sop_core::season::Season, straw: f64) -> [[f32; 4]; 
 mod tests {
     use super::*;
     #[test]
+    fn the_whole_ground_shader_fits_its_adapter() {
+        let code = shader().unwrap();
+        eprintln!("land shader: {} bytes", code.len());
+        for soft in [false, true] {
+            crate::shadow_quality::adapt(code.as_str().into(), soft).unwrap();
+        }
+    }
+    #[test]
     fn july_override_only_scales_the_early_grass_contribution() {
         let at = |day, straw| Input::with_straw(day, None, straw).unwrap().values;
         let july = at(196., 1.);
@@ -142,7 +150,30 @@ pub fn shader() -> Result<String> {
     s.push_str(include_str!("../../../shaders/open_ground.wgsl"));
     s.push_str(include_str!("../../../shaders/grass_edge.wgsl"));
     s.push_str(include_str!("../../../shaders/retaining_walls.wgsl"));
-    Ok(s)
+    // The adapter caps a shader's length, and all the ground materials come close to it. It also
+    // compares the sun's shadow code with its own copy, so that part keeps its notes.
+    let bare = |text: &str, code: &mut String| {
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")) {
+            code.push_str(line);
+            code.push('\n');
+        }
+    };
+    let mut code = String::with_capacity(s.len());
+    match s.split_once(crate::sun_shadows::WGSL) {
+        Some((before, after)) => {
+            bare(before, &mut code);
+            code.push_str(crate::sun_shadows::WGSL);
+            code.push('\n');
+            bare(after, &mut code);
+        }
+        None => bare(&s, &mut code),
+    }
+    ensure!(
+        code.len() <= crate::shadow_quality::MAX_SOURCE_BYTES,
+        "land shader of {} bytes is longer than the adapter takes",
+        code.len()
+    );
+    Ok(code)
 }
 pub(crate) struct Ready {
     owner: Arc<()>,
