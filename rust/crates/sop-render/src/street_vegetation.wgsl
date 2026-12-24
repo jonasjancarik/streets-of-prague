@@ -10,7 +10,9 @@ struct Out{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@locat
 fn output(p:vec3<f32>,n:vec3<f32>,uv:vec2<f32>,tint:vec3<f32>,data:vec4<f32>)->Out{var o:Out;o.clip=camera.view_projection*vec4(p,1.);o.world=p;o.centre=p;o.normal=n;o.uv=uv;o.tint=tint;o.data=data;o.depth=o.clip.w;return o;}
 fn vegetation_noise(p:vec2<f32>)->f32{let i=floor(p);let f=fract(p);return textureSampleLevel(source_noise,noise_sampler,((i-256.*floor(i/256.))+f*f*(vec2(3.)-2.*f)+vec2(.5))/256.,0.).r;}
 @vertex fn vs_grass(@location(0) centre:vec3<f32>,@location(1) corner:vec3<f32>,@location(2) uv:vec2<f32>,@location(3) blade:vec3<f32>,@location(4) lie:vec2<f32>)->Out{
- let far=distance(camera.eye.xyz,centre);let lasts=mix(5.,24.,smoothstep(.85,.15,blade.y));let kept=(1.-smoothstep(lasts*.75,lasts,far))*(1.-smoothstep(.25,.6,frame.weather.y));let wider=mix(1.,select(1.9,1.4,blade.x>1.5),smoothstep(5.,17.,far));let gust=sin(frame.sway.x*1.7-dot(centre.xz,frame.sway.zw)*.35)+sin(frame.sway.x*4.1+blade.x*40.)*.4+.5;let bend=vec3(frame.sway.z,0.,frame.sway.w)*gust*uv.y*blade.z*frame.sway.y*.55;
+ let far=distance(camera.eye.xyz,centre);let lasts=mix(5.,24.,smoothstep(.85,.15,blade.y));// Snow buries most tufts early and a few late; a buried one is gone, not laid flat on top.
+ let under=.05+.4*pow(fract(blade.x*9.7+blade.y*5.3),6.);let clear=1.-smoothstep(under,under+.12,frame.weather.y);
+ let kept=(1.-smoothstep(lasts*.75,lasts,far))*clear;let wider=mix(1.,select(1.9,1.4,blade.x>1.5),smoothstep(5.,17.,far))*step(.01,clear);let gust=sin(frame.sway.x*1.7-dot(centre.xz,frame.sway.zw)*.35)+sin(frame.sway.x*4.1+blade.x*40.)*.4+.5;let bend=vec3(frame.sway.z,0.,frame.sway.w)*gust*uv.y*blade.z*frame.sway.y*.55;
  var out=output(centre+vec3(corner.x*wider,corner.y*kept,corner.z*wider)+bend,normalize(vec3(-lie.x,1.,lie.y)),uv,vec3(1.),vec4(blade,far));out.centre=centre;return out;
 }
 @vertex fn vs_litter(@location(0) centre:vec3<f32>,@location(1) corner:vec3<f32>,@location(2) normal:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) tint:vec3<f32>,@location(5) leaf:vec2<f32>)->Out{
@@ -35,6 +37,8 @@ fn road_fbm(p:vec2<f32>)->f32{var s=0.;var a=.5;var q=p;for(var i=0;i<4;i++){s+=
   let grey=vec3(dot(shown,vec3(.3,.59,.11)));shown=mix(grey*vec3(1.08,1.02,.8),shown,.42)*.8;
   shown=mix(shown,grey*vec3(1.2,1.,.66)*.85,smoothstep(.62,.95,i.data.x-2.)*.8);
  }
+ // What still stands out of snow is frozen straw.
+ shown=mix(shown,dot(shown,vec3(.3,.59,.11))*vec3(1.75,1.42,.86),smoothstep(.02,.15,frame.weather.y)*.8);
  shown*=(road_fbm(q*.004)*.14+.93)*(1.-frame.weather.x*.2);
  return source_apply_fog(vec4(max(source_lambert(shown,normalize(i.normal),i.world),vec3(0.)),1.),i.depth);
 }
