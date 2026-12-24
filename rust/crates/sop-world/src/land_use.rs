@@ -26,7 +26,7 @@ mod kerb_row;
 #[cfg(not(target_arch="wasm32"))]
 mod cellar;
 #[cfg(not(target_arch="wasm32"))]
-mod grass_edge;
+pub(crate) mod grass_edge;
 use std::{
     collections::{BTreeMap, HashMap},
     mem::size_of,

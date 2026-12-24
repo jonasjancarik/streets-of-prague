@@ -57,6 +57,10 @@ fn of(spec: &super::Spec) -> Option<Top> {
     })
 }
 
+/// The mapped covers in the order they are laid, and which of them are grass.
+pub(crate) fn lawns() -> impl Iterator<Item = (&'static str, bool)> {
+    source_layers().filter_map(|(_, spec)| of(spec).map(|top| (spec.name, matches!(top, Top::Grass(_)))))
+}
 struct Layer<'a> {
     top: Top,
     polygons: Vec<&'a Polygon>,

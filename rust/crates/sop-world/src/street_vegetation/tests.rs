@@ -133,3 +133,45 @@ fn authentic_litter_fans_retry_unknown_floor_without_changing_leaf_identity() {
     assert_eq!(litter::VERTEX_BYTES, 4147200);
     assert_eq!(litter::INDEX_BYTES, 367200);
 }
+
+/// A lawn north of the line y = 0 and paving south of it, with one joint, fence and trunk.
+struct Yard {
+    stands: Vec<crate::ground_relief::weeds::Weed>,
+}
+impl Ground for Yard {
+    fn grass(&mut self, p: [f64; 2]) -> anyhow::Result<bool> {
+        Ok(p[1] > 0.)
+    }
+    fn open(&mut self, _: [f64; 2]) -> anyhow::Result<bool> {
+        Ok(true)
+    }
+    fn height(&mut self, _: [f64; 2]) -> anyhow::Result<Option<f64>> {
+        Ok(Some(1.))
+    }
+    fn weeds(&mut self, _: grass::Cell, out: &mut Vec<crate::ground_relief::weeds::Weed>) -> anyhow::Result<()> {
+        out.extend(&self.stands);
+        Ok(())
+    }
+}
+#[test]
+fn a_mower_leaves_long_grass_at_fences_and_trunks_in_a_lawn_only() {
+    let tufts = |at: [f32; 2], away: [f32; 2], size: f32| {
+        let mut b = grass::Builder::new(grass::Cell(0, 0)).unwrap();
+        let mut yard = Yard { stands: vec![crate::ground_relief::weeds::Weed { at, away, size }] };
+        while !b.step(&mut yard, 32).unwrap() {}
+        let cards = b.finish().unwrap().cards;
+        // Only these are rooted this deep, and in a lawn they have its colour.
+        cards.into_iter().filter(|c| c.root == 0.08).collect::<Vec<_>>()
+    };
+    let tall = |cards: &[grass::Card]| cards.iter().map(|c| c.blade[2]).fold(0., f32::max);
+    // A joint in the paving far from the lawn: small weeds, as ever.
+    let joint = tufts([2., -2.], [0., -1.], 0.8);
+    assert!(!joint.is_empty() && tall(&joint) < 0.13 && joint.iter().all(|c| c.blade[0] >= 2.));
+    let fence = tufts([2., 2.], [0., 1.], 4.8);
+    assert!(tall(&fence) > 0.14 && fence.iter().all(|c| c.blade[0] < 2.));
+    // An edge has its lawn behind it.
+    assert!(!tufts([2., 0.3], [0., -1.], 2.8).is_empty() && tufts([2., -0.3], [0., 1.], 2.8).is_empty());
+    assert!(tufts([2., -2.], [0., 1.], 4.8).is_empty());
+    let trunk = tufts([3., 3.], [0.; 2], 6.25);
+    assert!(trunk.len() > 15 && trunk.iter().all(|c| ((c.centre[0] - 3.).hypot(-c.centre[2] - 3.) - 0.25).abs() < 1e-3));
+}

@@ -202,7 +202,18 @@ pub(super) fn prepare(world: &World, work: &mut Work<'_>) -> Result<Option<Cues>
     for (texel, inside) in f.texels.as_chunks_mut::<4>().0.iter_mut().zip(&carriageway) {
         texel[0] = if *inside { 128 + texel[0] } else { 127 - texel[0] };
     }
-    drop(carriageway);
+    // From here on: where a lawn lies on top.
+    let mut green = carriageway;
+    green.fill(false);
+    for (name, grass) in crate::land_use::grass_edge::lawns() {
+        for p in area(name) {
+            f.fill(p, &mut crossings, |at, _| green[at] = grass)?;
+        }
+    }
+    let ways = || road("dirt").chain(road("path")).chain(road("pavement")).chain(road("pavement_asphalt")).chain(area("square_asphalt"));
+    for p in ways().chain(road("road")).chain(road("sett")).chain(area("parking")).chain(road("trambed")) {
+        f.fill(p, &mut crossings, |at, _| green[at] = false)?;
+    }
     for house in t.buildings.iter().filter(|b| b.minh < 3.) {
         for ring in &house.rings {
             for i in 0..ring.len() {
@@ -248,6 +259,26 @@ pub(super) fn prepare(world: &World, work: &mut Work<'_>) -> Result<Option<Cues>
             super::weeds::along(&mut weeds, ring[i], ring[(i + 1) % ring.len()], true, |p| look(p).map(|t| t[1] > 0))?;
         }
     }
+    let lawn = |[x, y]: Point| {
+        let [i, j] = [((x - b[0]) / STEP).floor(), ((y - b[1]) / STEP).floor()];
+        (i >= 0. && j >= 0. && i < n as f64 && j < n as f64).then(|| green[j as usize * n + i as usize])
+    };
+    // Behind the kerb's stone; the edge of a path gets less of it.
+    kerbs(&mut |a, b| super::weeds::edge(&mut weeds, a, b, 0.33, 0.8, lawn))?;
+    // Not where a pavement ends under the kerb: a metre off, for the raster is coarse.
+    let inland = |p: Point| lawn(p).filter(|_| look(p).is_some_and(|t| t[0].abs_diff(127) > 40));
+    for ring in ways().flatten() {
+        for i in 0..ring.len() {
+            super::weeds::edge(&mut weeds, ring[i], ring[(i + 1) % ring.len()], 0.03, 0.4, inland)?;
+        }
+    }
+    let half = |w: &crate::bounded::Barrier| crate::steps::wall_half(w);
+    for (row, half) in t.walls.iter().map(|w| (w, Some(half(w)))).chain(t.fences.iter().filter(|w| w.kind != "hedge").map(|w| (w, None))).filter(|(w, _)| w.level.unwrap_or(0) == 0) {
+        for pair in row.pts.windows(2) {
+            super::weeds::fence(&mut weeds, pair[0], pair[1], half)?;
+        }
+    }
+    drop(green);
     weeds.shrink_to_fit();
     let parked = t.sections.iter().flat_map(|s| s.bays.as_ref().unwrap_or(&s.polys)).chain(area("parking"));
     for p in parked {
@@ -311,7 +342,14 @@ impl super::Prepared {
             rows.push(g);
             Ok(())
         })?;
-        cues.gather(world.tiles[0].metadata.r#box, rows.into_iter(), cancelled)
+        cues.gather(world.tiles[0].metadata.r#box, rows.into_iter(), cancelled)?;
+        let Some(trees) = &world.standing else { return Ok(()) };
+        cues.trunks(trees.instances.matrices.iter().enumerate().filter_map(|(i, m)| {
+            // Neither shrubs nor conifers, whose boughs hide the foot.
+            let at = [f64::from(m[12]), -f64::from(m[14])];
+            let tree = matches!(trees.source_kind(i), Some(0 | 3)).then(|| crate::street_vegetation::litter::Tree::from_source(*m, 0., at))??;
+            Some((at, tree.radius))
+        }))
     }
 }
 impl Cues {

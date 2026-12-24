@@ -2933,7 +2933,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   photographed lawn grass (`assets/grass/`, generated), cut into single blades, in the
   lawn's colour and the season's, bending with the wind and gone under snow. They are
   made a 6 m cell at a time and thinned with distance. Where the grass is comes from
-  the map; the blades' places and lengths are made up.
+  the map; the blades' places and lengths are made up. In the native game longer grass
+  stands where a mower doesn't reach, along kerbs and paths, at fences and walls and round
+  tree trunks (`ground_relief/weeds.rs`), and none grows inside a garden wall.
 
 - **Walls from the street**: near walls get the shade and dirt that make a house stand on
   its pavement. Under every window sill and under the ground floor's cornice the plaster

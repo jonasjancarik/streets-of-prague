@@ -1,13 +1,13 @@
 //! Authentic Source6m grass cells, private per-cell cosmetic stream.
 use super::Ground;
-use crate::ground_relief::weeds::Weed;
+use crate::ground_relief::weeds::{Stand, Weed};
 use anyhow::{Result, ensure};
 pub const CELL: f64 = 6.;
 pub const REACH: f64 = 24.;
 pub const FORGET: f64 = 40.;
 pub const CARDS: usize = 36 * 34;
-/// Weeds in the paving, on top of the lawn's own cards while a cell is built.
-const WEEDS: usize = 192;
+/// Weeds in the paving and long grass, on top of the lawn's own cards while a cell is built.
+const WEEDS: usize = 320;
 pub const VERTICES: usize = CARDS * 4;
 pub const INDICES: usize = CARDS * 6;
 // A retained cell centre lies in the80m forget square: at most15 by15 centres.
@@ -195,43 +195,35 @@ impl Builder {
             self.weeds.try_reserve_exact(WEEDS)?;
         }
         for w in spots {
-            let ([x, y], [ax, ay], size) = (w.at.map(f64::from), w.away.map(f64::from), f64::from(w.size));
-            // A little out from the joint, clear of the kerb's own height.
-            let Some(h) = g.height([x + ax * 0.12, y + ay * 0.12])? else { continue };
-            let random = |k: f64| hash((x * 50.).round(), (y * 50.).round(), 20. + k);
-            let cards = 3 + (random(0.) * 2. + size * 1.4) as usize;
-            if self.weeds.len() + cards > WEEDS {
-                break;
-            }
-            let tone = random(1.);
-            for i in 0..cards {
-                let random = |k: usize| random((2 + i * 9 + k) as f64);
-                let (sin, cos) = ((i as f64 + random(0)) / cards as f64 * std::f64::consts::PI).sin_cos();
-                let wide = (0.05 + 0.08 * size) * (0.75 + 0.5 * random(1));
-                let tall = (0.018 + 0.085 * size) * (0.6 + 0.7 * random(2));
-                let (dx, dy) = (cos * wide / 2., sin * wide / 2.);
-                let lean = (0.3 + 0.9 * random(3)) * tall;
-                let stray = (random(4) - 0.5) * 0.7 * tall;
-                let (tx, ty) = (ax * lean - ay * stray, ay * lean + ax * stray);
-                let u = random(5) as f32;
-                self.weeds.push(Card {
-                    centre: [x as f32, h as f32, -y as f32],
-                    corners: std::array::from_fn(|k| {
-                        let side = if k == 1 || k == 2 { 1. } else { -1. };
-                        let up = if k > 1 { 1. } else { 0. };
-                        let spread = side * (1. + up * 0.25);
-                        [
-                            (spread * dx + up * tx) as f32,
-                            (up * tall - 0.008) as f32,
-                            (-(spread * dy + up * ty)) as f32,
-                        ]
-                    }),
-                    us: [u, u + (wide / 0.55) as f32],
-                    // Two more than any lawn's tone: street_vegetation.wgsl colours weeds by it.
-                    blade: [(2. + tone * 0.7 + 0.3 * random(6)) as f32, (0.12 + 0.45 * random(7)) as f32, tall as f32],
-                    lie: [0.; 2],
-                    root: 0.08,
-                });
+            let ([x, y], [ax, ay]) = (w.at.map(f64::from), w.away.map(f64::from));
+            // Joints and fences look ahead for the lawn, an edge has it behind.
+            let ahead = |s: f64| [x + ax * s, y + ay * s];
+            match w.stand() {
+                Stand::Joint(size) => {
+                    let long = g.grass(ahead(0.4))?;
+                    self.tuft(g, [x, y], [ax, ay], f64::from(size), long)?;
+                }
+                Stand::Edge(size) => {
+                    if g.grass(ahead(-0.25))? {
+                        self.tuft(g, [x, y], [ax, ay], f64::from(size) * 0.7, true)?;
+                    }
+                }
+                Stand::Fence(size) => {
+                    if g.grass(ahead(0.3))? {
+                        self.tuft(g, [x, y], [ax, ay], f64::from(size), true)?;
+                    }
+                }
+                Stand::Trunk(r) => {
+                    let r = f64::from(r);
+                    let count = 4 + (r * 16.) as usize;
+                    for k in 0..count {
+                        let own = hash(x * 7. + k as f64, y * 7., 31.);
+                        let (sin, cos) = ((k as f64 + 0.8 * own) / count as f64 * std::f64::consts::TAU).sin_cos();
+                        if own > 0.2 && g.grass([x + cos * (r + 0.4), y + sin * (r + 0.4)])? {
+                            self.tuft(g, [x + cos * r, y + sin * r], [cos, sin], own * 0.8, true)?;
+                        }
+                    }
+                }
             }
         }
         // A plot's lawn is mapped up to the middle of its wall.
@@ -246,6 +238,50 @@ impl Builder {
         }
         self.planted = true;
         Ok(true)
+    }
+    /// One tuft: a weed in the paving, or long grass of the lawn.
+    fn tuft(&mut self, g: &mut impl Ground, [x, y]: [f64; 2], [ax, ay]: [f64; 2], size: f64, long: bool) -> Result<()> {
+        // A little out from the joint, clear of the kerb's own height.
+        let out = if long { 0. } else { 0.12 };
+        let Some(h) = g.height([x + ax * out, y + ay * out])? else { return Ok(()) };
+        let random = |k: f64| hash((x * 50.).round(), (y * 50.).round(), 20. + k);
+        let cards = 3 + (random(0.) * 2. + size * 1.4) as usize;
+        if self.weeds.len() + cards > WEEDS {
+            return Ok(());
+        }
+        let tone = random(1.);
+        let (wide, tall) = if long { (0.11 + 0.1 * size, 0.14 + 0.2 * size) } else { (0.05 + 0.08 * size, 0.018 + 0.085 * size) };
+        for i in 0..cards {
+            let random = |k: usize| random((2 + i * 9 + k) as f64);
+            let (sin, cos) = ((i as f64 + random(0)) / cards as f64 * std::f64::consts::PI).sin_cos();
+            let wide = wide * (0.75 + 0.5 * random(1));
+            let tall = tall * (0.6 + 0.7 * random(2));
+            let (dx, dy) = (cos * wide / 2., sin * wide / 2.);
+            let lean = (0.3 + 0.9 * random(3)) * tall * if long { 0.6 } else { 1. };
+            let stray = (random(4) - 0.5) * 0.7 * tall;
+            let (tx, ty) = (ax * lean - ay * stray, ay * lean + ax * stray);
+            let u = random(5) as f32;
+            // Two more than any lawn's tone: street_vegetation.wgsl colours weeds by it.
+            let shade = tone * 0.7 + 0.3 * random(6) + if long { 0. } else { 2. };
+            self.weeds.push(Card {
+                centre: [x as f32, h as f32, -y as f32],
+                corners: std::array::from_fn(|k| {
+                    let side = if k == 1 || k == 2 { 1. } else { -1. };
+                    let up = if k > 1 { 1. } else { 0. };
+                    let spread = side * (1. + up * 0.25);
+                    [
+                        (spread * dx + up * tx) as f32,
+                        (up * tall - 0.008) as f32,
+                        (-(spread * dy + up * ty)) as f32,
+                    ]
+                }),
+                us: [u, u + (wide / 0.55) as f32],
+                blade: [shade as f32, (0.12 + 0.45 * random(7)) as f32, tall as f32],
+                lie: [0.; 2],
+                root: 0.08,
+            });
+        }
+        Ok(())
     }
     fn slope(&self, x: f64, y: f64, delta: usize) -> f32 {
         let [cx, cy] = self.out.cell.centre();

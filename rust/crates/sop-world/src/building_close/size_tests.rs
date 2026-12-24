@@ -1,4 +1,5 @@
 //! What the detailed fronts of a real street weigh, and that none is too big.
+use crate::street_vegetation::grass;
 use super::*;
 use crate::{AssetSource, building_shell, streaming::{Ticket, TileId}};
 use std::path::PathBuf;
@@ -437,6 +438,133 @@ fn petrol_stations_on_the_map() -> Result<()> {
     }
     println!("{} tiles", seen.len());
     assert_eq!(bare, 0, "roofs without a column");
+    Ok(())
+}
+struct Yard<'a>(&'a crate::tile_job::PreparedTile);
+impl crate::street_vegetation::Ground for Yard<'_> {
+    fn grass(&mut self, p: [f64; 2]) -> Result<bool> {
+        let t = &self.0.world.tiles[0].metadata;
+        let sound = self.0.sound.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let near = |w: &crate::bounded::Barrier| w.pts.windows(2).any(|w| grass::Wall { a: w[0], b: w[1], half: 0. }.distance(p) < 0.1);
+        Ok(self.open(p)? && sound.foot_surface(p[0], p[1], 0, true)? == crate::sound_surface::Footing::Grass && !t.fences.iter().any(near))
+    }
+    fn open(&mut self, [x, y]: [f64; 2]) -> Result<bool> {
+        let [a, b, c, d] = self.0.world.tiles[0].metadata.r#box;
+        Ok(x > a && y > b && x < c && y < d && !self.0.world.blocked(x, y))
+    }
+    fn height(&mut self, [x, y]: [f64; 2]) -> Result<Option<f64>> {
+        Ok(Some(self.0.world.ground(x, y)).filter(|h| h.is_finite()))
+    }
+    fn weeds(&mut self, cell: grass::Cell, out: &mut Vec<crate::ground_relief::weeds::Weed>) -> Result<()> {
+        let cues = self.0.ground_relief.as_ref().ok().and_then(|r| r.as_ref()?.cues.as_ref());
+        for w in cues.into_iter().flat_map(|c| &c.weeds) {
+            if grass::Cell::at(w.at.map(f64::from))? == cell {
+                out.push(*w);
+            }
+        }
+        Ok(())
+    }
+    fn walls(&mut self, cell: grass::Cell, out: &mut Vec<grass::Wall>) -> Result<()> {
+        for row in &self.0.world.tiles[0].metadata.walls {
+            let half = crate::steps::wall_half(row);
+            out.extend(row.pts.windows(2).map(|w| grass::Wall { a: w[0], b: w[1], half }).filter(|w| w.distance(cell.centre()) < grass::CELL + half));
+        }
+        Ok(())
+    }
+}
+/// Writes the ground round a place as the renderer gets it, with where weeds stand, for a
+/// drawing without the game: `SOP_GROUND=out.bin SOP_FRONTS=lat,lon,metres`. A line of JSON
+/// names the groups, then come their triangles as f32: position, normal, colour and uv for
+/// the meshes, position and lay for the land, position, coordinate and hold for the borders.
+#[test]
+#[ignore = "needs the map of Prague and writes a file"]
+fn write_ground() -> Result<()> {
+    let Ok(path) = std::env::var("SOP_GROUND") else { return Ok(()) };
+    let place = std::env::var("SOP_FRONTS").unwrap_or("50.071884,14.393058,60".into());
+    let place = place.split(',').map(|v| v.parse::<f64>()).collect::<std::result::Result<Vec<_>, _>>()?;
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files { data: public.join("data/praha_now"), public };
+    let index = Arc::new(crate::MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let [x, y] = index.projection()?.to_local(place[1], place[0])?;
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let id = TileId(((x + index.origin[0]) / index.tile).floor() as _, ((y + index.origin[1]) / index.tile).floor() as _);
+    let mut bytes = ready(crate::tile_job::TileBytes::fetch(&files, &index, id))?;
+    ready(bytes.fetch_shell(&files, &index, building_shell::Request::Requested));
+    bytes = bytes.with_ground_relief_request(crate::ground_relief::Request::Requested);
+    ready(bytes.fetch_ground_relief(&files, &index));
+    let tile = bytes.with_source_ground().with_standing_request(crate::standing_trees::Request::Requested).with_land_use_request(crate::land_use::Request::Requested).with_mapped_fences_request(crate::mapped_fences::Request::Requested).with_static_tram_request(crate::static_tram::Request::Requested).with_ground_work(crate::ground_work::Profile::NativeFullCityCache49).build_r1(index.clone(), Some(sources), None, || false)?;
+    let land = tile.land_use.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().context("no land")?;
+    println!("{id:?} land {:?}", land.stats);
+    let mut layers = BTreeMap::<u16, [usize; 3]>::new();
+    for p in &land.parts {
+        let n = layers.entry(p.layer).or_default();
+        n[0] += 1;
+        n[1] += p.indices.len() / 3;
+        n[2] += p.gpu_bytes();
+    }
+    for (layer, [parts, triangles, bytes]) in &layers {
+        println!("  {}: {parts} parts, {triangles} triangles, {bytes} bytes", crate::land_use::SPECS.get(usize::from(*layer)).map_or("tunnel depth", |s| s.name));
+    }
+    let near = |p: &[[f32; 3]]| p.iter().any(|p| (f64::from(p[0]) - x).hypot(f64::from(p[2]) + y) < place[2]);
+    let mut groups = Vec::new();
+    let mut words = Vec::<f32>::new();
+    let mut put = |kind: &str, name: String, more: serde_json::Value, body: Vec<f32>| {
+        if !body.is_empty() {
+            groups.push(serde_json::json!({"kind": kind, "name": name, "more": more, "at": words.len(), "words": body.len()}));
+            words.extend(body);
+        }
+    };
+    for p in &land.parts {
+        let body = p.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| p.vertices[i as usize])).filter(|t| near(&t.map(|v| v.position))).flatten().flat_map(|v| [v.position[0], v.position[1], v.position[2], v.lay]).collect();
+        put("land", crate::land_use::SPECS.get(usize::from(p.layer)).map_or("tunnel", |s| s.name).into(), p.layer.into(), body);
+    }
+    for c in tile.chunks.iter().filter(|c| !c.visibility.above_only) {
+        let body = c.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| c.vertices[i as usize])).filter(|t| near(&t.map(|v| v.position))).flatten().flat_map(|v| {
+            let (p, n, c, uv) = (v.position, v.normal, v.color, v.uv);
+            [p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], uv[0], uv[1]]
+        }).collect();
+        put("mesh", format!("{:?}", c.material), format!("{:?}", c.role).into(), body);
+    }
+    if let Ok(Some(tram)) = &tile.static_tram {
+        for p in &tram.parts {
+            let Some(hold) = &p.hold else { continue };
+            let body = p.indices.as_chunks::<3>().0.iter().map(|t| t.map(usize::from)).filter(|t| near(&t.map(|i| p.vertices[i].position))).flatten().flat_map(|i| {
+                let (v, h) = (p.vertices[i], hold[i]);
+                [v.position[0], v.position[1], v.position[2], v.coordinate, h[0], h[1], h[2]]
+            }).collect();
+            put("border", format!("{:?}", p.kind), p.order.into(), body);
+        }
+    }
+    // The blades within 15 m as the game plants them: colour holds tone, u and v.
+    let mut yard = Yard(&tile);
+    let mut body = Vec::new();
+    let [i, j] = [x, y].map(|v| (v / grass::CELL).floor() as i32);
+    for (u, v) in (-3..=3).flat_map(|u| (-3..=3).map(move |v| (u, v))) {
+        let mut builder = grass::Builder::new(grass::Cell(i + u, j + v))?;
+        while !builder.step(&mut yard, 64)? {}
+        for v in builder.finish()?.cards.iter().flat_map(|c| [0, 1, 2, 0, 2, 3].map(|k| c.vertices()[k])) {
+            body.extend([0, 1, 2].map(|k| v.centre[k] + v.corner[k]));
+            body.extend([0., 1., 0., v.blade[0], v.uv[0], v.uv[1], 0., 0.]);
+        }
+    }
+    println!("{} blade triangles near by", body.len() / 33);
+    put("cards", "cards".into(), serde_json::Value::Null, body);
+    let relief = tile.ground_relief.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+    if let Some(cues) = relief.as_ref().and_then(|r| r.cues.as_ref()) {
+        let mut stands = [0; 4];
+        cues.weeds.iter().for_each(|w| stands[(w.size / 2.) as usize] += 1);
+        if std::env::var_os("SOP_WEEDS").is_some() {
+            for w in cues.weeds.iter().filter(|w| (f64::from(w.at[0]) - x).hypot(f64::from(w.at[1]) - y) < 8.) {
+                println!("stand {:.2} {:.2} {:?} {:?}", f64::from(w.at[0]) - x, f64::from(w.at[1]) - y, w.away, w.stand());
+            }
+        }
+        println!("weeds {}, long grass at edges {}, at fences {}, at trunks {}", stands[0], stands[1], stands[2], stands[3]);
+    }
+    let head = serde_json::json!({"at": [x, tile.world.ground(x, y), -y], "tile": [id.0, id.1], "groups": groups});
+    let mut out = serde_json::to_vec(&head)?;
+    out.push(b'\n');
+    out.extend(words.iter().flat_map(|v| v.to_le_bytes()));
+    std::fs::write(path, out)?;
     Ok(())
 }
 /// Writes the shops and the house on a slope that assets/review/export.py puts in the review
