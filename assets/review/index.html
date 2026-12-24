@@ -235,7 +235,7 @@ function card(p){
   const note=c.note=make('textarea',{id:'note-'+p.id,rows:2,value:marks[p.id]?.note||''});note.oninput=()=>change(p.id,{note:note.value},900);
   const box=make('fieldset',{},make('legend',{textContent:'Your mark'}),pick,make('label',{htmlFor:note.id,textContent:'Note'}),note);
   c.el=make('article',{id:p.id},make('div',{className:'top'},make('h2',{textContent:p.name}),make('span',{className:'sign',textContent:p.kindName})),make('div',{className:'cols'},make('div',{},stage,bar,cap),make('div',{className:'facts'},...p.text.map(t=>make('p',{textContent:t})),dl,box)));
-  bar.firstChild.click();return c.el;
+  bar.firstChild?.click();return c.el;
 }
 (async()=>{
   const list=$('#list');

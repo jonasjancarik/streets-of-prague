@@ -92,6 +92,31 @@ DOORS = np.array([(.27, .25, .20), (.085, .040, .024), (.050, .105, .065), (.20,
 FRESH = np.array([(.66, .66, .63), (.040, .044, .049), (.075, .040, .024), (.36, .37, .37), (.20, .105, .045)])
 
 
+# And of petrol stations: main colour, pale, accent, ceiling (livery and segment of props.wgsl).
+LIVERY = np.array([[(.50, .012, .016), (.80, .80, .77), (.98, .60, .02), (.76, .77, .76)], [(.010, .066, .300), (.80, .80, .77), (.055, .46, .80), (.76, .77, .76)],
+                   [(.012, .165, .060), (.80, .80, .77), (.52, .66, .06), (.76, .77, .76)], [(.020, .021, .024), (.80, .80, .77), (.92, .27, .012), (.76, .77, .76)]])
+
+
+def segment(code, edition):
+    place, level = code // 7, edition // 4 % 7 * 20
+    prices = (3490 + level, 3410 + level, 3870 + level, 1690 + level // 2)
+    litres = 3285
+    v, at = prices[min(place // 4, 3)], 3 - place % 4
+    if place >= 30:
+        v, at = edition // 28 * 2 + (place - 30) // 2 + 1, 1 - (place - 30) % 2
+        if at == 1 and v < 10:
+            return False
+    elif place >= 26:
+        v, at = prices[0], 29 - place
+    elif place >= 22:
+        v, at = litres, 25 - place
+    elif place >= 16:
+        v, at = (litres * (prices[0] // 10) + 5) // 10, 21 - place
+    if at > 2 and v < 10 ** at:
+        return False
+    return (63, 6, 91, 79, 102, 109, 125, 7, 127, 111)[v // 10 ** at % 10] >> code % 7 & 1 == 1
+
+
 def wall(w, h, d):
     """A stretch of plain wall for doors to hang on."""
     corners = [((-w, 0, 0), (w, 0, 0), (w, h, 0), (-w, h, 0)), ((-w, h, 0), (w, h, 0), (w, h, -d), (-w, h, -d)), ((w, 0, 0), (w, 0, -d), (w, h, -d), (w, h, 0)), ((-w, 0, -d), (-w, 0, 0), (-w, h, 0), (-w, h, -d)), ((w, 0, -d), (-w, 0, -d), (-w, h, -d), (w, h, -d))]
@@ -119,7 +144,16 @@ def prop(name, level, design=3):
     colour[old] *= DOORS[int(design) % 7]
     colour[fresh] *= FRESH[int(design) % 5]
     mat[old], mat[fresh] = 12, 1
-    uv = np.column_stack([np.zeros(len(v)), np.abs(t[:, 1])])
+    paint, bars = mat == 28, mat == 29
+    colour[paint] *= LIVERY[int(design) % 4][(np.abs(t[paint, 1]) * 4).astype(int).clip(0, 3)]
+    if bars.any():
+        on = np.array([not b or segment(int(np.floor(abs(y) * 256)), int(design)) for b, y in zip(bars, t[:, 1])])
+        index = index.ravel().reshape(-1, 3)
+        index = index[on[index].all(1)]
+    rough = np.where(paint, .42, np.abs(t[:, 1]))
+    mat[mat == 30] = 4
+    mat[paint | bars] = 1
+    uv = np.column_stack([np.zeros(len(v)), rough])
     for slot in np.unique(ident[ident < 128]):
         s = ident == slot
         x, y, w, h = cell(int(slot), design)
@@ -246,6 +280,11 @@ PIECES = {
     "play-climb": [("PlayLogs", -3.6, 0, 0, 0, 1), ("PlayPyramid", 3.3, 0, 0, 20, 1)],
     "play-fence": [("PlayFence", x, 0, 0, 0, 1) for x in (-2.6, 1.6, 3.6)] + [("PlayGate", -.5 - .5, 0, 0, 0, 1), ("PlayPost", 4.6, 0, 0, 0, 1), ("PlayRules", 1.5, 0, -.5, 0, 1)],
     "gym": [("GymBars", -1.6, 0, 0, 0, 0), ("GymWalker", 3.2, 0, .9, 20, 0), ("GymPress", 3.4, 0, -1.5, 50, 0), ("GymRules", 2.6, 0, 2.6, 0, 0)],
+    "fuel-pump": [("FuelIsland", 0, 0, 0, 0, 0), ("FuelColumn", 0, 0, 0, 0, 0), ("FuelPump", -1.75, 0, 0, 0, 0), ("FuelPump", 1.75, 0, 0, 0, 28), ("FuelBin", .74, 0, 0, 0, 0),
+                  ("FuelGuard", -2.93, .15, 0, 0, 0), ("FuelGuard", 2.93, .15, 0, 0, 0)] + [("FuelSlab", 4 * i, -.01, 4 * j, 0, 3 + i + 2 * j) for i in (-.5, .5) for j in (-.5, .5)],
+    "fuel-roof": [("FuelTotem", 4.6, 0, 1.2, 0, 1), ("FuelVents", -4.4, 0, -1.6, 0, 1), ("FuelAir", -4.2, 0, 1.2, 0, 1), ("FuelFillers", 5.2, 0, -1.8, 0, 1), ("FuelColumn", 0, 0, 0, 0, 1), ("FuelShaft", 0, 3, 0, 0, 1), ("FuelSignSever", .8, 4.45, 2.5, 0, 1)]
+    + [("FuelSoffit", .96 * i, 4, .96 * j, 0, 1) for i in range(-2, 3) for j in range(-2, 3)] + [("FuelLamp", 1.3 * i, 4, 1.3 * j, 0, 1) for i in (-1, 1) for j in (-1, 1)]
+    + [("FuelFascia", x + 1.2 * k * c, 4.9, z + 1.2 * k * d, turn, 1) for x, z, c, d, turn in ((0, 2.4, 1, 0, 0), (2.4, 0, 0, 1, 90), (0, -2.4, 1, 0, 180), (-2.4, 0, 0, 1, -90)) for k in (-1, 1)],
     "growing": [("GardenBeds", -1.6, 0, 0, 0), ("Woodpile", 1.9, 0, 0, 0)],
 }
 # Of each surface of a façade: the nearest material of the props, its roughness and a fixed colour.
