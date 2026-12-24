@@ -286,18 +286,57 @@ fn distance(x: f64, y: f64) -> f64 {
 fn valid_point(x: f64, y: f64) -> bool {
     x.is_finite() && y.is_finite() && x.abs() <= 1e9 && y.abs() <= 1e9
 }
-fn in_ring(x: f64, y: f64, ring: &[[f64; 2]]) -> bool {
-    let mut inside = false;
-    if ring.is_empty() {
-        return false;
+// The last point in the previous block is the first edge's other end.
+// Crossing is possible only for min_y <= y < max_y, even on a vertex.
+const EDGE_BLOCK: usize = 16;
+const LONG_RING: usize = 64;
+fn y_ranges(ring: &[[f64; 2]], ranges: &mut Vec<[f64; 2]>) -> Result<()> {
+    if ring.len() < LONG_RING {
+        return Ok(());
     }
-    let mut j = ring.len() - 1;
-    for (i, &[xi, yi]) in ring.iter().enumerate() {
-        let [xj, yj] = ring[j];
+    ranges.try_reserve(ring.len().div_ceil(EDGE_BLOCK)).map_err(|_| Error::Limit)?;
+    let mut last = ring[ring.len() - 1][1];
+    for points in ring.chunks(EDGE_BLOCK) {
+        let (mut lo, mut hi) = (last, last);
+        for &[_, y] in points {
+            lo = lo.min(y);
+            hi = hi.max(y);
+            last = y;
+        }
+        ranges.push([lo, hi]);
+    }
+    Ok(())
+}
+
+#[inline]
+fn crossings(x: f64, y: f64, mut last: [f64; 2], points: &[[f64; 2]]) -> bool {
+    let mut inside = false;
+    for &[xi, yi] in points {
+        let [xj, yj] = last;
         if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
             inside = !inside;
         }
-        j = i;
+        last = [xi, yi];
+    }
+    inside
+}
+
+fn in_ring(x: f64, y: f64, ring: &[[f64; 2]]) -> bool {
+    ring.last().is_some_and(|&last| crossings(x, y, last, ring))
+}
+
+fn in_outer(x: f64, y: f64, ring: &[[f64; 2]], ranges: &[[f64; 2]]) -> bool {
+    if ranges.is_empty() {
+        return in_ring(x, y, ring);
+    }
+    debug_assert_eq!(ranges.len(), ring.len().div_ceil(EDGE_BLOCK));
+    let mut inside = false;
+    let mut last = ring[ring.len() - 1];
+    for (points, &[lo, hi]) in ring.chunks(EDGE_BLOCK).zip(ranges) {
+        if y >= lo && y < hi {
+            inside ^= crossings(x, y, last, points);
+        }
+        last = points[points.len() - 1];
     }
     inside
 }
@@ -310,8 +349,14 @@ fn spend(work: &mut usize, n: usize) -> Result<()> {
     }
 }
 fn on_polygon(x: f64, y: f64, p: &Polygon, work: &mut usize) -> Result<bool> {
+    on_indexed_polygon(x, y, p, &[], work)
+}
+fn on_indexed_polygon(
+    x: f64, y: f64, p: &Polygon, ranges: &[[f64; 2]], work: &mut usize,
+) -> Result<bool> {
+    // Preserve the same input guard and original hole order.
     spend(work, p[0].len())?;
-    if !in_ring(x, y, &p[0]) {
+    if !in_outer(x, y, &p[0], ranges) {
         return Ok(false);
     }
     for r in &p[1..] {
@@ -379,6 +424,7 @@ impl Bins {
     }
 }
 struct Region {
+    y_start: u32,
     polygon: Polygon,
     bounds: [f64; 4],
     sound: Footing,
@@ -386,13 +432,17 @@ struct Region {
 #[derive(Default)]
 struct Regions {
     regions: Vec<Region>,
+    ranges: Vec<[f64; 2]>,
     bins: Bins,
 }
 impl Regions {
     fn add(&mut self, polygon: Polygon, sound: Footing) -> Result<()> {
         let bounds = box_of(polygon[0].iter().copied());
         self.bins.add(bounds, self.regions.len())?;
+        let y_start = u32::try_from(self.ranges.len()).map_err(|_| Error::Limit)?;
+        y_ranges(&polygon[0], &mut self.ranges)?;
         self.regions.push(Region {
+            y_start,
             polygon,
             bounds,
             sound,
@@ -408,15 +458,24 @@ impl Regions {
                 && x <= b[2]
                 && y >= b[1]
                 && y <= b[3]
-                && on_polygon(x, y, &r.polygon, work)?
             {
-                return Ok(Some(r.sound));
+                let n = r.polygon[0].len();
+                let ranges = if n < LONG_RING {
+                    &[][..]
+                } else {
+                    let start = r.y_start as usize;
+                    &self.ranges[start..start + n.div_ceil(EDGE_BLOCK)]
+                };
+                if on_indexed_polygon(x, y, &r.polygon, ranges, work)? {
+                    return Ok(Some(r.sound));
+                }
             }
         }
         Ok(None)
     }
     fn retained_bytes(&self) -> usize {
         self.regions.capacity() * std::mem::size_of::<Region>()
+            + self.ranges.capacity() * std::mem::size_of::<[f64; 2]>()
             + self.bins.retained_bytes()
             + self
                 .regions
@@ -563,6 +622,32 @@ impl PreparedTile {
         self.check(x, y)?;
         self.passage(x, y, &mut 0)
     }
+    /// A grass card must start in a grass region. Paths, hard surfaces
+    /// and caps can only remove candidates. Inspect at most four bins,
+    /// keeping the full sampler at tile edges or for an uncertain query.
+    pub fn may_have_grass(&self, [x, y]: [f64; 2], half_width: f64) -> bool {
+        let [x0, y0, x1, y1] = [x - half_width, y - half_width, x + half_width, y + half_width];
+        if !(0.0..=CELL * 0.5).contains(&half_width)
+            || self.check(x0, y0).is_err() || self.check(x1, y1).is_err()
+        {
+            return true;
+        }
+        for i in cell(x0)..=cell(x1) {
+            for j in cell(y0)..=cell(y1) {
+                if let Some(bin) = self.foot.bins.bins.get(&(i, j)) {
+                    for &index in bin {
+                        let r = &self.foot.regions[index];
+                        let [a, b, c, d] = r.bounds;
+                        if r.sound == Footing::Grass && a <= x1 && b <= y1 && c >= x0 && d >= y0 {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// Caller owns actual layer/support admission; this does not select a level.
     pub fn foot_surface(&self, x: f64, y: f64, level: i32, support_ready: bool) -> Result<Footing> {
         self.check(x, y)?;
@@ -789,6 +874,47 @@ impl PassageCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grass_patch_rejection_preserves_edges_and_ambiguous_tiles() {
+        let raw = br#"{"box":[-48,-48,48,48],"areas":{"lawn":[[[[-17,-17],[-16,-17],[-16,-16],[-17,-16]]]]},"roads":{},"buildings":[]}"#;
+        let tile = PreparedTile::prepare(SoundTile::decode(raw).unwrap(), EffectiveSource {
+            bridge_preview: Override::CheckedNotAffected,
+            hus_memorial: Override::CheckedNotAffected,
+        }).unwrap();
+        assert_eq!(tile.foot_surface(-16.5, -16.5, 0, true).unwrap(), Footing::Grass);
+        // Straddles both 16 m grid boundaries. Inclusive contact must
+        // still run the sampler even if there is no interior overlap.
+        assert!(tile.may_have_grass([-14., -14.], 3.));
+        assert!(tile.may_have_grass([-13., -13.], 3.));
+        assert!(!tile.may_have_grass([-12.9, -13.], 3.));
+        assert!(!tile.may_have_grass([6., 6.], 3.));
+        assert!(tile.may_have_grass([45., 6.], 3.));
+        assert!(tile.may_have_grass([f64::NAN, 6.], 3.));
+        assert!(tile.may_have_grass([6., 6.], CELL));
+    }
+    #[test]
+    fn large_footing_keeps_closing_edges_vertices_holes_and_query_budget() {
+        let mut layer = Regions::default();
+        for n in [63, 64, 65, 143] {
+            let outer = (0..n).map(|i| {
+                let t = (i as f64) * std::f64::consts::TAU / (n as f64);
+                [10. * t.sin(), (10. * t.cos()).round()]
+            }).collect::<Vec<_>>();
+            let hole = vec![[-2., -2.], [2., -2.], [0., 2.]];
+            let offset = f64::from(n) * 32.;
+            let mut poly = vec![outer, hole];
+            for v in poly.iter_mut().flatten() { v[0] += offset; }
+            layer.add(poly.clone(), Footing::Grass).unwrap();
+            for [x, y] in poly.iter().flatten().copied().chain(
+                (-22..=22).flat_map(|x| (-22..=22).map(move |y| [offset + x as f64 * 0.5, y as f64 * 0.5])),
+            ) {
+                let want = on_polygon(x, y, &poly, &mut 0).unwrap();
+                assert_eq!(layer.at(x, y, &mut 0).unwrap(), want.then_some(Footing::Grass));
+            }
+            assert_eq!(layer.at(offset, 0., &mut (QUERY_WORK - n as usize)), Err(Error::Limit));
+        }
+    }
+
     #[test]
     fn actual_source_generated_patio_vertices_are_exact() {
         let f: serde_json::Value =

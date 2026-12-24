@@ -3136,7 +3136,7 @@ impl App {
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();self.street_touch.reset_vehicle();self.steer_guide=Default::default();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);if self.ticket_notice.arrival.is_some(){self.ticket_notice=Default::default();}}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
-        self.physics.reset();
+        self.physics.reset_for_session(startup);
         if held.is_some() && let Some(stream)=&mut self.streaming {
             stream.retire_held_prop_owners(u64::from(epoch),&self.physics)?;
         }
@@ -5340,12 +5340,13 @@ impl App {
             self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Medical});
             // Refresh from this prefix's real queries on every retry.
             *stream.medical_pages.borrow_mut() = Some(Default::default());
-            let complete=medical.update(&mut frame,&mut random,&base_bodies)?;
+            let complete=medical.update(&mut frame,&mut self.random,&base_bodies)?;
             for (key,impacts) in medical.take_impacts(){let native_motion::Key::City(id)=key else{anyhow::bail!("medical actual impact identity");};self.audio_events.crashes(impacts,id.encoded(),listener,self.sound.as_mut()).map_err(anyhow::Error::msg)?;}
             if !complete{#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_medical_source_prefix"));return Ok(());}
             *stream.medical_pages.borrow_mut() = None;
             self.medical.credit=None;self.city_continuation=None;
         }
+        let mut random = || self.random.draw();
         if !tail_resume&&!cannon_resume&&initialized&&self.options.refuse {
             let stamp=motion.source_frame_stamp().context("Refuse actual Source stamp")?;
             let physical=self.physics.sealed_placement_stamp(u64::from(self.scene_epoch))?;
@@ -14950,7 +14951,7 @@ impl ApplicationHandler<Event> for App {
                 || streaming::replacing_live_scene(self.menu_loading, startup_pending) {
                 stream.release_donors();
             } else if !startup_pending {
-                stream.handoff_donors(Instant::now(), &self.game);
+                stream.handoff_donors(Instant::now(), &self.game, &self.runtime);
             }
         }
         // No regular redraw is requested until gpu.is_some(). Adapter and
@@ -14959,7 +14960,7 @@ impl ApplicationHandler<Event> for App {
         if self.generation==0 && self.initializing && self.gpu.is_none() && !self.exit_requested
             && !self.suspended && !self.menu_loading && self.startup_pending()
             && let Some(stream)=&mut self.streaming
-            && let Err(e)=stream.pump_cold_view(&self.game,&self.physics,&self.runtime,&self.proxy){
+            && let Err(e)=stream.pump_cold_view(&self.game,&mut self.physics,&self.runtime,&self.proxy){
             self.fail(event_loop,format!("cold World preparation: {e:#}"));return;
         }
         if self.options.lifecycle_smoke

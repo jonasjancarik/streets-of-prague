@@ -80,6 +80,20 @@ fn dense_ground_kernel_pays_live_mesh_and_witness_before_emission() {
 
 #[cfg(all(test,not(target_arch="wasm32")))]
 #[test]
+fn refined_components_share_the_prepaid_worker_tail() {
+    use crate::ground_work::Profile::{NativeFullCityCache49 as Native, Shared};
+    let mib = 1024 * 1024;
+    let phase = GroundPicture::Quality { spacing: Spacing::default(), bytes: 96 * mib };
+    let charged = phase.remaining(44 * mib).unwrap();
+    assert_eq!(charged.component(Native, 44 * mib).unwrap().bytes(), 52 * mib);
+    assert_eq!(phase.component(Native, 0).unwrap().bytes(), RENDER_APPEND_BYTES);
+    assert_eq!(phase.component(Shared, 0).unwrap().bytes(), 96 * mib);
+    let joined = GroundPicture::Default { bytes: charged.bytes() };
+    assert_eq!(joined.component(Native, 44 * mib).unwrap().bytes(), 20 * mib);
+    assert!(charged.remaining(52 * mib + 1).is_err());
+}
+#[cfg(all(test,not(target_arch="wasm32")))]
+#[test]
 fn native_growth_uses_remaining_bytes_without_weakening_shared() {
     use crate::ground_work::Profile::{NativeFullCityCache49 as Native,Shared};
     let triangle=[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]];
@@ -126,11 +140,11 @@ impl GroundPicture {
         // growth. The witness checks both old and new storage during its resize.
         let minimum=if shared || preferred==0 {preferred} else {needed};
         let output=crate::streaming::checked_bytes([held,minimum*stride])?;
-        ensure!(output<=self.bytes(),"ground render old+growth phase limit");
+        ensure!(output<=self.bytes(),"ground render old+growth phase limit {kind:?}: need={needed} held={held} output={output} limit={} phase={phase} kernel={kernel}", self.bytes());
         let raw=crate::streaming::checked_bytes([kernel,output])?;
         let available=phase.checked_sub(raw).context("render ground witness actual callback overlap")?;
         witness.triangle(kind,t,available,cancel)?;
-        ensure!(witness.bytes()<=available,"render ground witness callback phase");
+        ensure!(witness.bytes()<=available,"render ground witness callback phase {kind:?}: need={needed} witness={} available={available} phase={phase} kernel={kernel} output={output}", witness.bytes());
         let next=if preferred==minimum {preferred} else {
             let free=(phase-kernel-witness.bytes()).min(self.bytes())-held;
             preferred.min(free/stride)
@@ -145,6 +159,21 @@ impl GroundPicture {
         mesh.triangle(t.map(|p|point([p[0],p[1]],p[2])),color);
         if up{for v in mesh.vertices.iter_mut().rev().take(3){v.normal=[0.,1.,0.];}}
         Ok(())
+    }
+    // The caller has already deducted every complete sibling from the
+    // worker phase. Native refined layers are moved to separate owners.
+    // Charge old + new storage of the current component against both the
+    // remaining phase and its append limit. The legacy mesh stays together.
+    pub(super) fn component(self, profile: crate::ground_work::Profile, siblings: usize) -> Result<Self> {
+        if profile == crate::ground_work::Profile::Shared {
+            return Ok(self);
+        }
+        let limit = if matches!(self, Self::Quality { .. }) {
+            RENDER_APPEND_BYTES
+        } else {
+            RENDER_APPEND_BYTES.checked_sub(siblings).context("ground display siblings")?
+        };
+        Ok(self.capped(limit))
     }
     pub(super) fn capped(self,cap:usize)->Self{match self{Self::None{bytes}=>Self::None{bytes:bytes.min(cap)},Self::Default{bytes}=>Self::Default{bytes:bytes.min(cap)},Self::Quality{spacing,bytes}=>Self::Quality{spacing,bytes:bytes.min(cap)}}}
 

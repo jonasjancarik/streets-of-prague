@@ -468,7 +468,10 @@ impl Ground{
                 ensure!(self.road_parts.len()<9,"Source road family part count");
                 let grow=(self.road_parts.len()+1).checked_mul(std::mem::size_of::<Mesh>()).context("Source road family header growth")?;
                 let held=crate::streaming::checked_bytes([self.road_parts_bytes(),crate::pavement_laying::mesh_bytes(&self.road),crate::pavement_laying::mesh_bytes(&self.terrain),crate::pavement_laying::mesh_bytes(&self.kerb),grow])?;
-                ensure!(held<=RENDER_APPEND_BYTES,"Source road family raw64MiB growth");let _=picture.remaining(fixed.checked_add(held).and_then(|n|n.checked_add(extra)).context("Source road family whole growth")?)?;
+                if !matches!(picture, GroundPicture::Quality { .. }) {
+                    ensure!(held <= RENDER_APPEND_BYTES, "Source road family raw64MiB growth");
+                }
+                let _ = picture.remaining(fixed.checked_add(held).and_then(|n|n.checked_add(extra)).context("Source road family whole growth")?)?;
                 self.road_parts.try_reserve_exact(1)?;
                 self.road_parts.push(std::mem::take(&mut self.road));
     }
@@ -752,8 +755,7 @@ impl World {
             let others=crate::streaming::checked_bytes([fixed,raw,street.bytes()])?;
             let _=picture.remaining(others.checked_add(witness.bytes()).context("road witness actual phase")?)?;
             let road_phase=picture.remaining(others)?;
-            let road_picture=road_phase;
-            let road_picture=if native{road_picture.capped(RENDER_APPEND_BYTES.checked_sub(raw).context("Source road family raw64MiB siblings")?)}else{road_picture};
+            let road_picture = road_phase.component(profile, raw)?;
             let raw_road=crate::pavement_laying::mesh_bytes(&out.road);
             let surface_picture=road_picture.remaining(raw_road)?.capped(road_phase.bytes().checked_sub(raw_road.checked_add(witness.bytes()).context("road witness seed siblings")?).context("road witness seed phase")?);
             let mut input = Vec::new();
@@ -830,7 +832,7 @@ impl World {
                 drop(seeds);
                 let mut family=None;
                 let mut phase=picture.remaining(fixed+raw+street.bytes())?;
-                let mut display=if native{phase.capped(RENDER_APPEND_BYTES-raw)}else{phase};
+                let mut display = phase.component(profile, raw)?;
                 let free=phase.bytes().checked_sub(witness.bytes()+crate::pavement_laying::mesh_bytes(&out.road)).context("street seam workspace")?;
                 street.finish(free,work_limit,&mut render_work,cancel,|sett,mut t,scratch|{
                     if family!=Some(sett){
@@ -838,7 +840,7 @@ impl World {
                             out.split_road(picture,fixed,witness.bytes()+street.bytes()+scratch)?;
                             let raw=crate::pavement_laying::mesh_bytes(&out.terrain)+crate::pavement_laying::mesh_bytes(&out.kerb)+out.road_parts_bytes();
                             phase=picture.remaining(fixed+raw+street.bytes())?;
-                            display=phase.capped(RENDER_APPEND_BYTES.checked_sub(raw).context("street display siblings")?);
+                            display = phase.component(profile, raw)?;
                         }
                         family=Some(sett);
                         let first=out.road.vertices.len();
@@ -867,8 +869,7 @@ impl World {
         if let Some(c)=c.as_deref_mut(){c.complete(Kind::Road)?;}
         let kerb_raw=crate::streaming::checked_bytes([crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.road),out.road_parts_bytes()])?;
         let kerb_phase=picture.remaining(crate::streaming::checked_bytes([fixed,kerb_raw])?)?;
-        let kerb_picture=kerb_phase;
-        let kerb_picture=if profile!=crate::ground_work::Profile::Shared{kerb_picture.capped(RENDER_APPEND_BYTES.checked_sub(kerb_raw).context("Source kerb raw64MiB siblings")?)}else{kerb_picture};
+        let kerb_picture = kerb_phase.component(profile, kerb_raw)?;
         let raw_kerb=crate::pavement_laying::mesh_bytes(&out.kerb);
         let surface_picture=kerb_picture.remaining(raw_kerb)?.capped(kerb_phase.bytes().checked_sub(raw_kerb.checked_add(witness.bytes()).context("kerb witness seed siblings")?).context("kerb witness seed phase")?);
         let (mut stair_mask, scans) = coverage_prepared(std::iter::empty(),stairs,None,cancel,work_limit-work,None,profile)?;
@@ -946,6 +947,9 @@ impl World {
         )?;
         }
         if let Some(c)=c{c.complete(Kind::Kerb)?;}
+        if work_diagnostics && quality {
+            eprintln!("Source ground display raw={kerb_raw} kerb={} road_parts={} available={}", crate::pavement_laying::mesh_bytes(&out.kerb),out.road_parts.len(),picture.bytes()-fixed);
+        }
         out.mask_work=work;out.refine_work=render_work;
         if !out.kerb.vertices.is_empty(){out.kerb.materials.try_reserve_exact(1)?;out.kerb.materials.push(crate::MaterialRange{vertices:0..out.kerb.vertices.len(),family:crate::MaterialFamily::KerbStone});}
         let mut witness_work=witness.work();

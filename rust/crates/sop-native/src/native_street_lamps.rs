@@ -187,6 +187,8 @@ pub struct State {
     parking_memory:Option<sop_world::streaming::TemporaryCpu>,
     #[cfg(feature="rapier-physics")]
     post_down:[Option<crate::native_lamp_post_source::Origin>;32],
+    #[cfg(feature="rapier-physics")]
+    post_down_end: usize,
 }
 fn reserve<T>(n: usize) -> Result<Vec<T>> {
     let mut v = Vec::new();
@@ -347,7 +349,8 @@ impl State {
             status: Status::default(),
             error: None,
             parking_memory:None,
-            #[cfg(feature="rapier-physics")] post_down:[None;32],
+            #[cfg(feature="rapier-physics")] post_down: [None; 32],
+            #[cfg(feature="rapier-physics")] post_down_end: 0,
         })
     }
     pub fn new() -> Result<Self> {
@@ -388,7 +391,8 @@ impl State {
             status: Status::default(),
             error: None,
             parking_memory:None,
-            #[cfg(feature="rapier-physics")] post_down:[None;32],
+            #[cfg(feature="rapier-physics")] post_down: [None; 32],
+            #[cfg(feature="rapier-physics")] post_down_end: 0,
         };
         s.status.cpu_bytes = sop_world::streaming::NATIVE_CPU_WORLDS
             * (size_of::<Weak<sop_world::bounded::World>>()
@@ -466,7 +470,7 @@ impl State {
         let Some(world)=current[0]else{return Ok(false);};
         if !self.placement_map.ptr_eq(&Arc::downgrade(&world.index)){
             self.generated.clear();
-            #[cfg(feature="rapier-physics")] self.post_down.fill(None);
+            #[cfg(feature="rapier-physics")] self.set_post_down([None; 32]);
             self.placement_epoch=None;self.placement_map=Arc::downgrade(&world.index);
         }
         if !self.generated.allocated(){
@@ -602,7 +606,7 @@ impl State {
             // Camera relocation does not replace the acknowledged map's
             // generated parking recipes or genuine knocked-post masks.
             if self.placement_epoch!=Some(epoch)||self.placement_map.upgrade().is_none(){
-                #[cfg(feature="rapier-physics")] self.post_down.fill(None);
+                #[cfg(feature="rapier-physics")] self.set_post_down([None; 32]);
                 self.generated.clear();
             }
             self.cable_state.clear();

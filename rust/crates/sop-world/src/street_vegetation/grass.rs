@@ -307,13 +307,17 @@ impl Builder {
         let y = (f64::from(self.out.cell.1)
             + ((slot / 36) as f64 + 0.08 + 0.84 * self.rand()) / 34.)
             * CELL;
-        let (sin, cos) = (self.rand() * std::f64::consts::PI).sin_cos();
-        let wide = 0.181 + 0.143 * self.rand();
-        let rank = (self.at as f64 + self.rand()) / CARDS as f64;
-        let (mut dx, mut dy) = (cos * wide / 2., sin * wide / 2.);
+        // Keep the exact random stream even when the centre is paved.
+        let angle = self.rand();
+        let width = self.rand();
+        let weight = self.rand();
         if !g.grass([x, y])? {
             return Ok(());
         }
+        let (sin, cos) = (angle * std::f64::consts::PI).sin_cos();
+        let wide = 0.181 + 0.143 * width;
+        let rank = (self.at as f64 + weight) / CARDS as f64;
+        let (mut dx, mut dy) = (cos * wide / 2., sin * wide / 2.);
         let mut verge = 1.;
         if !g.grass([x + dx, y + dy])? || !g.grass([x - dx, y - dy])? {
             if self.rand() > 0.47 {

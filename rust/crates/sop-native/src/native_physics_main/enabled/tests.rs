@@ -23,6 +23,87 @@ impl Files {
 fn actual_andel_bin_neighbor_support_holds_cooked_home_and_rows() {check_andel_neighbor(false);}
 #[test]
 fn actual_andel_bin_neighbor_source_completes_same_rows_after_real_cook() {check_andel_neighbor(true);}
+#[test]
+fn actual_andel_upgrade_rebuilds_the_same_poles_and_rejects_stale_ground() {
+    use sop_world::tile_job::{WireInputs, physics_budget::{WorkerBudget, WORKER_BYTES}};
+    let public = std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let files = Files(public.join("data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(Catalogue::decode(index.clone(),
+        &ready(files.read("street-furniture.json")).unwrap(), &ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let home = TileId(51, 57);
+    let neighbor = TileId(51, 58);
+    let prepare = |id, ground| {
+        let mut bytes = ready(TileBytes::fetch(&files, &index, id)).unwrap();
+        ready(bytes.fetch_shell(&files, &index, sop_world::building_shell::Request::Requested));
+        bytes.with_worker_budget(WorkerBudget::Generated).with_wire_ground(ground)
+            .build_r1(index.clone(), Some(sources.clone()), Some(catalogue.clone()), || false).unwrap()
+    };
+    let mut cache = Cache::new(Budget { tiles: 2, jobs: 2, cpu_bytes: 3 * WORKER_BYTES, gpu_bytes: 4096 }).unwrap();
+    let demand = |tile| Demand { tile, priority: 1, cpu_required: true, required: false, gpu_requested: false };
+    cache.reconcile([demand(home), demand(neighbor)]).unwrap();
+    for ticket in cache.requests() {
+        let p = prepare(ticket.tile, None);
+        let bytes = p.cpu_budget_bytes;
+        assert!(cache.finish(ticket, Ok((p, bytes))));
+    }
+    let old = cache.resident(home).unwrap().ticket;
+    let mut state = crate::native_stream_wires::State::new().unwrap();
+    state.reconcile(&cache).unwrap();
+    let plan = state.plan_for_posts(&cache, &[Some(old)]).unwrap().unwrap();
+    let permit = cache.reserve_temporary_cpu(plan.temporary_bytes()).unwrap();
+    let work = state.start(&cache, plan, permit).unwrap();
+    let inputs = ready(WireInputs::fetch(&files, work.home())).unwrap();
+    let mut result = state.complete(&cache, work.prepare(inputs));
+    result.release_reservation();
+    assert!(cache.add_fine_cpu_bytes(old, result.bytes()));
+    state.publish(&cache, result).unwrap();
+
+    let free = cache.cpu_headroom();
+    assert!(state.upgrade_ground(&cache, old, 0).is_none());
+    let room = WORKER_BYTES - WorkerBudget::Generated.bytes();
+    let size = cache.resident(neighbor).unwrap().payload.as_ref().unwrap().ground_world_pin_bytes();
+    let strong = |cache: &Cache<sop_world::tile_job::PreparedTile>| {
+        Arc::strong_count(&cache.resident(neighbor).unwrap().payload.as_ref().unwrap().world)
+    };
+    let initial = strong(&cache);
+    let (ground, witness) = state.upgrade_ground(&cache, old, room)
+        .unwrap_or_else(|| panic!("wire ground {size} bytes, spare {room}"));
+    let descriptor = free - cache.cpu_headroom();
+    assert!(descriptor > 0 && descriptor < size);
+    assert_eq!(strong(&cache), initial);
+    assert!(state.upgrade_ground(&cache, old, descriptor - 1).is_none());
+    let mut tile = prepare(home, Some(ground));
+    assert_eq!(cache.cpu_headroom(), free);
+    witness.check(&cache, &mut tile);
+    let previous = state.receipt(&cache, old).unwrap();
+    let next = tile.wires.as_ref().unwrap();
+    assert!(next.owns_world(&tile.world));
+    assert_eq!(next.neighbors(), previous.neighbors());
+    assert!(!next.geometry.standing.is_empty());
+    assert_eq!(next.geometry.standing, previous.geometry.standing);
+    assert_eq!(next.geometry.poles, previous.geometry.poles);
+    assert_eq!(next.geometry.wires, previous.geometry.wires);
+    assert_eq!(next.geometry.garlands, previous.geometry.garlands);
+    let without = tile.cpu_budget_bytes - next.retained_bytes();
+
+    assert_eq!(strong(&cache), initial);
+    let (late, _) = state.upgrade_ground(&cache, old, descriptor).unwrap();
+    // A donor retirement after the join only invalidates the wire packet.
+    cache.reconcile([demand(home)]).unwrap();
+    witness.check(&cache, &mut tile);
+    assert_eq!(tile.cpu_budget_bytes, without);
+    assert_eq!(tile.wires.as_ref().err(), cache.resident(home).unwrap().payload.as_ref().unwrap().wires.as_ref().err());
+    assert!(tile.physics.as_ref().unwrap().is_some());
+    assert!(state.upgrade_ground(&cache, old, room).is_none());
+    // If retirement precedes the wire phase, no stale pin can escape.
+    let expired = prepare(home, Some(late));
+    assert!(matches!(expired.wires, Err(sop_world::native_wires::Error::UnreadyCoverage(_))));
+    assert!(expired.physics.as_ref().unwrap().is_some());
+}
+
 fn check_andel_neighbor(finish:bool) {
     let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
     let files=Files(public.join("data/praha_now"));
@@ -1231,6 +1312,112 @@ fn gpu_page_hold_keeps_initial_and_admitted_cpu_scene_until_actual_resume() {
     assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
     assert_eq!(game.elapsed, 0.);
 }
+fn prepare_native_neighbors(cache: &mut Cache<PreparedTile>, r1: &MapScope) {
+    let index = r1.index().clone();
+    let source = cache.resident(HOME).unwrap().payload.as_ref().unwrap().source_context.clone();
+    let files = Files::ujezd();
+    cache.reconcile([HOME, TileId(2, 2), TileId(2, 0)].map(|tile| Demand {
+        tile, priority: 0, cpu_required: false, required: tile == HOME, gpu_requested: true,
+    })).unwrap();
+    for ticket in cache.requests() {
+        let tile = ready(TileBytes::fetch(&files, &index, ticket.tile)).unwrap()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .build_r1(index.clone(), source.clone(), Some(r1._catalogue.clone()), || false).unwrap();
+        let bytes = tile.cpu_budget_bytes;
+        assert!(cache.finish(ticket, Ok((tile, bytes))));
+    }
+}
+
+#[test]
+fn idle_recipes_can_finish_before_scene_configuration_without_borrowing_it() {
+    let (mut state, mut cache, game, _) = setup();
+    let r1 = state.map_scope.as_ref().unwrap().clone();
+    state.reset();
+    state.enable_r2(true).unwrap();
+    cache.set_memory_limits(2 << 30, cache.gpu_capacity()).unwrap();
+    let source = cache.resident(HOME).unwrap().payload.as_ref().unwrap().source_context.clone();
+    let scope = MapScope::prepare_for_mode(
+        r1.index().clone(), r1.coverage().clone(), source, r1._catalogue.clone(), &cache, true,
+    ).unwrap();
+    prepare_native_neighbors(&mut cache, &r1);
+    let point = [game.car.x, game.car.y];
+    let limit = cache.cpu_limit();
+    let before = cache.counts().cpu_bytes;
+    assert!(state.plan_initial_recipe(&cache, point, &scope, before).is_none());
+    let first = state.plan_initial_recipe(&cache, point, &scope, limit).unwrap();
+    let ticket = first.key.ticket;
+    assert!(first._scene_charge.is_none());
+    assert!(state.plan_initial_recipe(&cache, point, &scope, limit).is_none());
+    assert!(!state.complete(&cache, first.prepare()).unwrap());
+    assert!(state.scene.is_none() && !state.ready() && state.warmed == 1);
+    assert!(cache.counts().cpu_bytes > before);
+    let last = state.plan_initial_recipe(&cache, point, &scope, limit).unwrap();
+    assert_ne!(last.key.ticket, ticket);
+
+    // The host commits its startup save before configuring the Scene.
+    // That reset used to throw out all the finished geometry.
+    state.reset_for_session(true);
+    assert_eq!(state.warmed, 1);
+    assert!(last.cancel.load(Ordering::Acquire));
+    // Finishing GPU setup is never conditional on the optional worker.
+    let credit = Arc::as_ptr(&scope.scene_credit(&cache).unwrap().unwrap());
+    state.configure(3, scope.clone(), Arc::new(PreparedBins::prepare().unwrap()),
+        &game.car, LegacyHatchRole::NullControl, &cache).unwrap();
+    assert_eq!(credit, Arc::as_ptr(state._charge.as_ref().unwrap()));
+    assert!(last.cancel.load(Ordering::Acquire));
+    assert!(!state.complete(&cache, last.prepare()).unwrap());
+    assert!(state.plan_initial_recipe(&cache, point, &scope, limit).is_none());
+    assert_eq!(state.warmed, 1);
+    let retained = state.reusable.iter().flatten().next().unwrap();
+    assert_eq!(retained.ticket, ticket);
+    assert!(cache.owns_temporary_cpu(&retained.loan));
+    state.reset_for_session(true); // A live Scene always loses its recipes.
+    assert!(state.reusable.iter().all(Option::is_none));
+    assert_eq!(cache.counts().cpu_bytes, before);
+}
+
+#[test]
+fn idle_recipes_recover_two_new_support_tickets_before_the_same_retry() {
+    let (mut state, mut cache, game, world) = setup();
+    let r1 = state.map_scope.as_ref().unwrap().clone();
+    state.reset();
+    state.enable_r2(true).unwrap();
+    cache.set_memory_limits(2 << 30, cache.gpu_capacity()).unwrap();
+    let source = cache.resident(HOME).unwrap().payload.as_ref().unwrap().source_context.clone();
+    let scope = MapScope::prepare_for_mode(
+        r1.index().clone(), r1.coverage().clone(), source, r1._catalogue.clone(), &cache, true,
+    ).unwrap();
+    prepare_native_neighbors(&mut cache, &r1);
+    let point = [game.car.x, game.car.y];
+    let mut tickets = Vec::new();
+    for _ in 0..2 {
+        let w = state.plan_initial_recipe(&cache, point, &scope, cache.cpu_limit()).unwrap();
+        tickets.push(w.key.ticket);
+        assert!(!state.complete(&cache, w.prepare()).unwrap());
+    }
+    state.reset_for_session(true);
+    state.configure(3, scope, Arc::new(PreparedBins::prepare().unwrap()),
+        &game.car, LegacyHatchRole::NullControl, &cache).unwrap();
+    let original = pose(&game, &world);
+    state.refresh_demands(original).unwrap();
+    let home = state.plan(&cache, 0).unwrap().unwrap();
+    assert!(state.complete(&cache, home.prepare()).unwrap());
+    assert!(state.ready());
+    for ticket in &tickets { state.add_demand(ticket.tile).unwrap(); }
+    state.before = Some(original);
+    state.support_unready = true;
+    state.ready = false;
+    assert!(state.reinstall_missing_support(&cache).unwrap());
+    assert_eq!(state.reused, 2);
+    assert_eq!(state.pending_jobs(), 0);
+    assert!(!state.ready(), "the original actor preflight is still required");
+    let scene = state.scene.as_ref().unwrap();
+    for ticket in tickets { assert!(scene.tickets().any(|t| t == ticket)); }
+    assert_eq!(scene.steps(), 0);
+    assert!(!state.reinstall_missing_support(&cache).unwrap());
+    assert_eq!(state.reused, 2);
+}
+
 #[test]
 fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let (mut probe, cache, _, _) = setup();
@@ -1269,17 +1456,7 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     let work = state.plan(&cache, 0).unwrap().unwrap();
     assert!(state.complete(&cache, work.prepare()).unwrap());
     assert!(state.ready());
-    let files = Files::ujezd();
-    cache.reconcile([HOME, TileId(2, 2), TileId(2, 0)].map(|tile| Demand {
-        tile, priority: 0, cpu_required: false, required: tile == HOME, gpu_requested: true,
-    })).unwrap();
-    for ticket in cache.requests() {
-        let tile = ready(TileBytes::fetch(&files, &index, ticket.tile)).unwrap()
-            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
-            .build_r1(index.clone(), source.clone(), Some(r1._catalogue.clone()), || false).unwrap();
-        let bytes = tile.cpu_budget_bytes;
-        assert!(cache.finish(ticket, Ok((tile, bytes))));
-    }
+    prepare_native_neighbors(&mut cache, &r1);
     let before = cache.counts().cpu_bytes;
     let player = [game.car.x, game.car.y];
     state.trim_recipes(&cache, before, player, None, true, 0);
@@ -1344,7 +1521,22 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert_eq!(state.warmed, 0);
     assert!(cache.reconcile(interest(true)).unwrap().is_empty());
     state.trim_recipes(&cache, cache.cpu_limit(), player, None, true, 0);
-    let idle = state.plan_lookahead(&cache, player, None, None).unwrap();
+    // The full quote fits under the soft target and a whole worker still
+    // fits under the hard cap. Only a genuinely near page may use that
+    // difference, even with an exact projected approach to the same point.
+    let near = cache.resident(older.tile).unwrap().payload.as_ref().unwrap();
+    let [x, y, _, _] = near.world.bounds;
+    let quote = state.cook_worker_quote(near, near.physics.as_ref().unwrap().as_ref().unwrap()).unwrap();
+    let initial = cache.counts().cpu_bytes;
+    state.recipe_target = initial + quote.bytes;
+    assert!(state.plan_lookahead(&cache, [100_000.,100_000.], Some([x,y]), None).is_none());
+    state.recipe_target -= 1;
+    assert!(state.plan_lookahead(&cache, [x, y], None, None).is_none());
+    state.recipe_target += 1;
+    let idle = state.plan_lookahead(&cache, [x, y], None, None).unwrap();
+    assert_eq!(cache.counts().cpu_bytes, state.recipe_target);
+    assert!(cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES);
+    state.recipe_target = cache.cpu_limit();
     let ticket = idle.key.ticket;
     assert_ne!(ticket, cancelled);
     assert_eq!(ticket, older);

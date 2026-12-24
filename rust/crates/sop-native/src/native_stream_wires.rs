@@ -355,6 +355,29 @@ pub struct Status {
     pub needed_neighbors: usize,
     pub metadata_bytes: usize,
 }
+/// A replacement borrows one exact, already resident pole-height source.
+/// A missing input only defers poles, preserving the required street and cook.
+pub(crate) struct UpgradeGround {
+    source: Seen,
+    missing: [f64; 2],
+}
+impl UpgradeGround {
+    pub(crate) fn check(&self, cache: &Cache<PreparedTile>, tile: &mut PreparedTile) {
+        let Ok(w) = &tile.wires else { return };
+        if w.neighbors().is_empty() { return; }
+        if w.neighbors() == [self.source.value] && self.source.current(cache)
+            && w.owns_world(&tile.world) && w.source_digest == tile.source_digest
+        {
+            return;
+        }
+        // Only the optional wire receipt charged these bytes. Missing
+        // coverage re-enters the normal mandatory pole readiness check.
+        tile.cpu_budget_bytes = tile.cpu_budget_bytes.checked_sub(w.retained_bytes())
+            .expect("retained wire bytes charged with the prepared street");
+        tile.wires = Err(WireError::UnreadyCoverage(self.missing));
+    }
+}
+
 pub struct State {
     scope: Arc<()>,
     scope_id: u64,
@@ -877,6 +900,25 @@ impl State {
         row.error = None;
         row.uploaded = false;
         Ok(())
+    }
+    #[cfg(feature = "rapier-physics")]
+    pub(crate) fn upgrade_ground(
+        &self, cache: &Cache<PreparedTile>, ticket: Ticket, available: usize,
+    ) -> Option<(Box<sop_world::tile_job::WireGround>, UpgradeGround)> {
+        let home = cache.resident(ticket.tile).filter(|r| r.ticket == ticket)?.payload.as_ref()?;
+        let &WireError::UnreadyCoverage(missing) = home.wires.as_ref().err()? else { return None };
+        let id = mapped_neighbor(home, missing)?;
+        let row = cache.resident(id)?;
+        let tile = row.payload.as_ref()?;
+        if !Arc::ptr_eq(&tile.world.index, &home.world.index) { return None; }
+        // A neighbor may itself have been rebuilt. Borrow the current
+        // generation, never a cached height or an old pole geometry.
+        if let Some(previous) = self.receipt(cache, ticket) {
+            let [prior] = previous.neighbors() else { return None };
+            if prior.ticket.tile != id || prior.source_digest != tile.source_digest { return None; }
+        }
+        let ground = sop_world::tile_job::WireGround::borrow(cache, id, missing, available)?;
+        Some((ground, UpgradeGround { source: Seen::new(row.ticket, tile), missing }))
     }
     pub fn receipt<'a>(
         &'a self,

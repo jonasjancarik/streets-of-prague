@@ -98,8 +98,11 @@ fn named_source_original_capture_and_baseline_hatch_lease_restore_keep_both_actu
         .enable_all()
         .build()
         .unwrap();
-    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
-    let data = Files(public.join("data/ujezd_now"));
+    let public = std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    // Select the whole survey just as the native collision tests do.
+    let data = Files(std::env::var_os("SOP_TEST_UJEZD_DATA").map(PathBuf::from)
+        .unwrap_or_else(|| public.join("data/ujezd_now")));
     let (mvp, _) = rt
         .block_on(sop_app::mvp::load_streamed(
             &data,

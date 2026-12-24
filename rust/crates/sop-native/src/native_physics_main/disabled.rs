@@ -86,6 +86,7 @@ impl State {
         false
     }
     pub fn reset(&mut self) {}
+    pub fn reset_for_session(&mut self, _startup: bool) {}
     pub fn configure(
         &mut self,
         _epoch: u64,

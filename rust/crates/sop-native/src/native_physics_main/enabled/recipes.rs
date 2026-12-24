@@ -26,11 +26,19 @@ pub(super) fn retained_bytes(cooked: &Cooked) -> Option<usize> {
         .checked_add(size_of::<Reusable>() + SCENE_BOX_BYTES)
 }
 
-// Even on a large machine, allow a full worker to enter without chasing
-// speculative loans. The active preset may be smaller than the hard limit.
+// Keep a worker under both limits for distant and cold speculation.
 fn fits(cache: &Cache<PreparedTile>, target: usize, additional: usize) -> bool {
     target.min(cache.cpu_limit()).checked_sub(WORKER_BYTES)
         .is_some_and(|limit| fits_after_return(cache, limit, additional, 0))
+}
+
+// Near a live car or walker, the complete quote still fits the accepted
+// CPU target. The separate hard ceiling keeps a full worker free. On the
+// east drive 63_67 had room for the entire quote and over 4 GiB free
+// under the hard ceiling, yet the extra soft reserve barred its cook.
+fn fits_live(cache: &Cache<PreparedTile>, target: usize, bytes: usize) -> bool {
+    let limit = target.min(cache.cpu_limit().saturating_sub(WORKER_BYTES));
+    fits_after_return(cache, limit, bytes, 0)
 }
 
 fn fits_after_return(cache: &Cache<PreparedTile>, target: usize, additional: usize, refund: usize) -> bool {
@@ -72,6 +80,16 @@ fn retention_limit(cache: &Cache<PreparedTile>, target: usize, shared: Option<&T
 }
 
 use crate::streaming::transient_load;
+
+// A hit temporarily leaves the directory for installation. Treat the
+// return like an existing entry in trim_recipes. The simultaneous copy
+// must fit above the hard worker margin and cannot grow the steady loan.
+fn return_paid_hit(
+    cache: &Cache<PreparedTile>, target: usize, unpressured: bool, bytes: usize, refund: usize,
+) -> bool {
+    bytes <= refund && cache.cpu_headroom().saturating_sub(bytes) >= WORKER_BYTES
+        && transient_load(cache, target, unpressured)
+}
 
 // Rank the actual closest edge, even for a partial tile. The player's
 // position only orders optional work. Required support is always authoritative.
@@ -134,6 +152,7 @@ impl State {
         replacement_bytes: usize,
     ) {
         self.recipe_target = target;
+        self.recipe_unpressured = allow_lookahead;
         for entry in &mut self.reusable {
             if let Some(old) = entry
                 && (target == 0
@@ -188,7 +207,10 @@ impl State {
         }
     }
 
-    /// One resident recipe only, after unwinding the complete R2 preflight.
+    /// A swept footprint at a corner can reach three new neighbors.
+    /// Install only paid hits after unwinding the complete R2 preflight.
+    /// Waiting a frame between hits can evict a still wanted camera page
+    /// just to reserve a worker that none of the neighbors needs.
     /// No worker dispatch or time advance. The caller must recertify every
     /// source and rebuild all actor queries before admitting the step.
     pub fn reinstall_missing_support(&mut self, cache: &Cache<PreparedTile>) -> Result<bool> {
@@ -197,10 +219,14 @@ impl State {
         {
             return Ok(false);
         }
-        let prior = self.reused;
-        let work = self.plan_stream_cook(cache, false, None)?;
-        ensure!(work.is_none(), "retained support dispatched a worker");
-        Ok(self.reused != prior && self.sources_ready(cache))
+        for _ in 0..3 {
+            let prior = self.reused;
+            let work = self.plan_stream_cook(cache, false, None)?;
+            ensure!(work.is_none(), "retained support dispatched a worker");
+            if self.reused == prior { break; }
+            if self.sources_ready(cache) { return Ok(true); }
+        }
+        Ok(false)
     }
 
     pub fn has_recipe(&self, ticket: Ticket) -> bool {
@@ -300,7 +326,10 @@ impl State {
             _ => idle,
         };
         let limit = retention_limit(cache, self.recipe_target, shared);
-        if !fits_after_return(cache, limit, bytes, refund) {
+        let fits = fits_after_return(cache, limit, bytes, refund);
+        let returning = !fits && matches!(done._pin, CookPin::Retained { .. })
+            && return_paid_hit(cache, self.recipe_target, self.recipe_unpressured, bytes, refund);
+        if !fits && !returning {
             tracing::debug!(target:"sop_native::residency", ticket=?done.key.ticket,
                 bytes, refund, limit, lane=shared.map_or(0, |p| p.bytes()), cap=cache.cpu_limit(), headroom=cache.cpu_headroom(),
                 reason="retention", "collision discarded");
@@ -315,6 +344,10 @@ impl State {
         let Some(recipe) = cooked.copy_prepared().and_then(|c| c.into_cached(&done.source)) else {
             return;
         };
+        if returning {
+            tracing::debug!(target:"sop_native::residency", ticket=?done.key.ticket,
+                bytes, refund, limit, "collision hit returned during temporary load");
+        }
         self.retain_recipe(Reusable {
             ticket: done.key.ticket,
             cooked: recipe,
@@ -337,6 +370,25 @@ impl State {
         Some((self.warm_attempts.iter().position(|g| *g == 0)?, near))
     }
 
+    /// With every cold street delivered, use one idle worker while the
+    /// adapter is still building the first picture. There is no live
+    /// Scene or active simulation yet. Never wait for this on startup.
+    pub fn plan_initial_recipe(
+        &mut self, cache: &Cache<PreparedTile>, player: [f64; 2],
+        scope: &Arc<MapScope>, target: usize,
+    ) -> Option<Work> {
+        if self.scene.is_some() || self.epoch != 0 || !self.native_full_city_cache49_selected()
+            || self.pending.is_some() || self.error.is_some() || cache.counts().pending_jobs != 0
+            || !scope.uses_cache(cache) || self.map_scope.as_ref().is_some_and(|s| !Arc::ptr_eq(s, scope))
+            || self.reusable.iter().all(Option::is_some) || !fits(cache, target, 0)
+        {
+            return None;
+        }
+        self.map_scope.get_or_insert_with(|| scope.clone());
+        self.recipe_target = target;
+        self.next_recipe(cache, player, None, None)
+    }
+
     pub fn plan_lookahead(
         &mut self, cache: &Cache<PreparedTile>, player: [f64; 2], ahead: Option<[f64; 2]>,
         peer: Option<&sop_world::streaming::Replacement>,
@@ -346,6 +398,13 @@ impl State {
         {
             return None;
         }
+        self.next_recipe(cache, player, ahead, peer)
+    }
+
+    fn next_recipe(
+        &mut self, cache: &Cache<PreparedTile>, player: [f64; 2], ahead: Option<[f64; 2]>,
+        peer: Option<&sop_world::streaming::Replacement>,
+    ) -> Option<Work> {
         // The replacement already paid its full permit. Stay below the
         // soft goal and keep a complete worker under the hard ceiling.
         // Never cook its old street or make room by evicting data.
@@ -359,14 +418,16 @@ impl State {
         } else {
             None
         };
-        let room = |bytes| if beside.is_some() {
-            let limit = self.recipe_target.min(cache.cpu_limit().saturating_sub(WORKER_BYTES));
-            fits_after_return(cache, limit, bytes, 0)
+        let scene = self.scene.as_ref();
+        let near_credit = scene.is_some() && self.recipe_unpressured
+            && cache.counts().pending_jobs == 0;
+        let room = |bytes, near| if beside.is_some() || (near && near_credit) {
+            fits_live(cache, self.recipe_target, bytes)
         } else {
             fits(cache, self.recipe_target, bytes)
         };
-        if !room(0) { return None; }
-        let scene = self.scene.as_ref()?;
+        let near_only = !room(0, false);
+        if near_only && !room(0, true) { return None; }
         let full = self.reusable.iter().all(Option::is_some);
         let (_, ticket, tile, source, slot, near) = cache
             .residents()
@@ -380,7 +441,7 @@ impl State {
                 let tile = r.payload.as_ref()?;
                 let src = tile.physics.as_ref().ok()?.as_ref()?;
                 let distance = distance_squared(player, tile.world.bounds);
-                if full && distance > LIFE_RADIUS * LIFE_RADIUS {
+                if (full || near_only || scene.is_none()) && distance > LIFE_RADIUS * LIFE_RADIUS {
                     return None;
                 }
                 // A service car can reach the forward edge before the player
@@ -389,7 +450,7 @@ impl State {
                 let closest = ahead.map_or(distance, |p| distance.min(distance_squared(p, tile.world.bounds)));
                 let (slot, near) = self.approach_slot(r.ticket.generation, distance, tile.world.index.tile, closest)?;
                 (src.capture_profile() == Profile::NativeFullCityCache49
-                    && !scene.matches_source(r.ticket, src))
+                    && !scene.is_some_and(|s| s.matches_source(r.ticket, src)))
                 .then_some((closest, r.ticket, tile, src, slot, near))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.generation.cmp(&b.1.generation)))?;
@@ -397,11 +458,14 @@ impl State {
             self.distant_spare(cache, player, tile.world.index.tile)?;
         }
         let CookQuote { source_bytes, conversion_bytes, limits, bytes } = self.cook_worker_quote(tile, source).ok()?;
-        if !room(bytes) {
+        if !room(bytes, near) {
             return None;
         }
         let pin = cache.reserve_temporary_cpu(bytes)?;
-        let charge = self._charge.clone()?;
+        // Cold work pins its actual map and source but has no Scene
+        // memory to retain. The prepaid Scene remains available for
+        // configuration even if the last worker has yet to return.
+        let charge = if scene.is_some() { Some(self._charge.clone()?) } else { None };
         let scope = self.map_scope.clone()?;
         let cancel = Arc::new(AtomicBool::new(false));
         self.sequence = self.sequence.checked_add(1)?;
@@ -410,7 +474,9 @@ impl State {
             sequence: self.sequence,
             ticket,
         };
-        tracing::debug!(target:"sop_native::residency", ?ticket, bytes, ?player, ?beside, headroom=cache.cpu_headroom(), "collision lookahead");
+        tracing::debug!(target:"sop_native::residency", ?ticket, bytes, ?player, ?beside, near, target_bytes=self.recipe_target,
+            hard_reserve_only=beside.is_none() && !fits(cache, self.recipe_target, bytes),
+            cold=scene.is_none(), headroom=cache.cpu_headroom(), "collision lookahead");
         self.warm_attempts[slot] = ticket.generation;
         if near {
             self.warm_near |= 1 << slot;
@@ -423,7 +489,7 @@ impl State {
             source_bytes,
             conversion_bytes,
             construction_bytes: limits.reservation_bytes,
-            scene_reservation_bytes: charge.bytes(),
+            scene_reservation_bytes: charge.as_ref().map_or(0, |p| p.bytes()),
         });
         Some(Work {
             key,
@@ -516,7 +582,11 @@ fn collision_cook_tolerates_only_transient_soft_pressure_from_a_live_load() {
     }]).unwrap();
     let load = cache.reserve_temporary_cpu(cap - 4598 * MIB).unwrap();
     assert!(!transient_load(&cache, target, true));
+    assert!(!return_paid_hit(&cache, target, true, 28 * MIB, 28 * MIB));
     let ticket = cache.requests()[0];
+    assert!(return_paid_hit(&cache, target, true, 28 * MIB, 28 * MIB));
+    assert!(!return_paid_hit(&cache, target, true, 28 * MIB + 1, 28 * MIB));
+    assert!(!return_paid_hit(&cache, target, false, 28 * MIB, 28 * MIB));
     assert!(transient_load(&cache, target, true));
     assert!(!fits(&cache, target, 0));
     assert!(!fits_after_return(&cache, retention_limit(&cache, target, None), 1, 0));
@@ -529,6 +599,10 @@ fn collision_cook_tolerates_only_transient_soft_pressure_from_a_live_load() {
     assert!(transient_load(&cache, target, true));
     assert!(!fits(&cache, target, 0));
     drop(extra);
+    let overlap = cache.reserve_temporary_cpu(cache.cpu_headroom() - WORKER_BYTES).unwrap();
+    assert!(transient_load(&cache, cap - WORKER_BYTES, true));
+    assert!(!return_paid_hit(&cache, cap - WORKER_BYTES, true, 1, 1));
+    drop(overlap);
     let other = cache.reserve_temporary_cpu(cache.cpu_headroom() - WORKER_BYTES + 1).unwrap();
     assert!(!transient_load(&cache, cap - WORKER_BYTES, true));
     drop(other);

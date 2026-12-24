@@ -406,7 +406,7 @@ impl State {
     pub fn update<E: Environment>(
         &mut self,
         frame: &mut Frame<'_, E>,
-        random: &mut impl FnMut() -> f64,
+        random: &mut sop_core::random::SessionRandom,
         bodies: &impl HostBodies,
     ) -> Result<bool, NetworkError> {
         if let Some(error) = self.fault {
@@ -426,7 +426,7 @@ impl State {
     fn advance<E: Environment>(
         &mut self,
         f: &mut Frame<'_, E>,
-        random: &mut impl FnMut() -> f64,
+        random: &mut sop_core::random::SessionRandom,
         bodies: &impl HostBodies,
     ) -> Result<bool, NetworkError> {
         if !f.navigation.drive.owns_identity(&self.owner)
@@ -512,7 +512,7 @@ impl State {
                                 .count()
                                 < ambulance::ACTIVE_RIGS
                         {
-                            let dispatched=match self.dispatch_call(f, random){
+                            let dispatched=match self.dispatch_call(f, &mut || random.draw()){
                                 Err(NetworkError::Limit("retained graph budget"))=>return self.wait("medical_dispatch_graph_credit"),
                                 result=>result?,
                             };
@@ -550,12 +550,19 @@ impl State {
                             && (!observation.outside || r.policy.done + f.dt > 20.),
                         Phase::Leave => false,
                     };
-                    if !wrecked && may_leave && !f.routes.way_out_ready(
-                        f.navigation, f.coverage, [r.vehicle.car.x,r.vehicle.car.y],
-                        |at,radius| f.environment.navigation_scope(at,radius),
-                    )? {
-                        return self.wait("medical_actual_departure_endpoint_support");
-                    }
+                    let exit_candidates = if !wrecked && may_leave {
+                        let Some(edges) = environment::departure_candidates(
+                            f.routes, f.navigation, f.coverage,
+                            [r.vehicle.car.x, r.vehicle.car.y],
+                            (r.policy.phase == Phase::Work).then_some(r.vehicle.car.h), *random,
+                            |at, radius| f.environment.navigation_scope(at, radius),
+                        )? else {
+                            return self.wait("medical_actual_departure_endpoint_support");
+                        };
+                        Some(edges)
+                    } else {
+                        None
+                    };
                     let r = &mut self.rigs[i];
                     r.policy.wrecked = wrecked;
                     let step = if r.policy.wrecked {
@@ -566,7 +573,8 @@ impl State {
                             routes: f.routes,
                             navigation: f.navigation,
                             coverage: f.coverage,
-                            random,
+                            exit_candidates,
+                            random: &mut || random.draw(),
                         };
                         Some(r.policy.drive(
                             &r.vehicle.car,
@@ -733,7 +741,7 @@ impl State {
                         f.navigation.drive.budget(),
                         &mut feet,
                         f.environment.world(),
-                        random,
+                        &mut || random.draw(),
                     )?;
                     if self.crew[i].policy.gone {
                         let id = self.crew[i].id();

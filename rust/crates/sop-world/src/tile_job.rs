@@ -56,7 +56,36 @@ impl From<TileBytes> for WireInputs {
     fn from(bytes: TileBytes) -> Self { Self(bytes) }
 }
 
+/// One optional height input for a street whose poles already needed
+/// a neighboring ground. Terrain and Rapier source capture use only
+/// their independently validated inputs.
+pub struct WireGround {
+    source: crate::native_wires::DeferredGround,
+    missing: [f64; 2],
+    _credit: crate::streaming::TemporaryCpu,
+}
+impl WireGround {
+    pub fn borrow(
+        cache: &crate::streaming::Cache<PreparedTile>,
+        id: TileId,
+        missing: [f64; 2],
+        available: usize,
+    ) -> Option<Box<Self>> {
+        let row = cache.resident(id)?;
+        let tile = row.payload.as_ref().filter(|p| p.world.source_ground)?;
+        // Until pole construction only the descriptor and a Weak are
+        // live. Account for the Arc allocation even if its owner retires.
+        let bytes = size_of::<Self>() + size_of::<World>() + 2 * size_of::<usize>();
+        if bytes > available { return None; }
+        let credit = cache.reserve_temporary_cpu(bytes)?;
+        let source = crate::native_wires::Coverage::from_prepared_ground(row.ticket, tile)
+            .ok()?.defer();
+        Some(Box::new(Self { source, missing, _credit: credit }))
+    }
+}
+
 pub struct TileBytes {
+    wire_ground: Option<Box<WireGround>>,
     trial_digest: Option<[u8;32]>,
     preview_digest: Option<[u8;32]>,
     signs:Option<Result<crate::traffic_signs::inputs::Inputs,String>>,
@@ -299,6 +328,11 @@ impl TileBytes {
         let shapes=!self.shell.as_ref().is_ok_and(Option::is_some);
         self.relief_inputs=Some(crate::ground_relief::Inputs::fetch(source,index,self.id,shapes).await.map_err(|e|format!("{e:#}")));
     }
+    /// Loan a resident neighbor exclusively to pole and wire sampling.
+    pub fn with_wire_ground(mut self, donor: Option<Box<WireGround>>) -> Self {
+        self.wire_ground = donor;
+        self
+    }
     /// Actual Source ground/render producer without an IR Collector. Required
     /// neighboring support uses the same producer; never a readiness flag alone.
     pub fn with_source_ground(mut self)->Self{self.source_ground_requested=true;self}
@@ -438,6 +472,7 @@ impl TileBytes {
             crate::passages::State::from_fetch(crate::passages::fetch(source,index,id,&metadata).await,declared)
         };
         Ok(Self {
+            wire_ground: None,
             signs:None,signs_flags:Default::default(),
             ground_spacing:Default::default(),roof_clutter:true,
             landmarks:None,
@@ -1603,20 +1638,24 @@ impl TileBytes {
         // Encoded/metadata inputs remain in the independently enforced48MiB
         // category. Bins follow it, with their own preallocation64MiB ceiling.
         let wire_limit=worker_bytes.checked_sub(physics_budget::INPUT_BYTES).context("wire phase remaining actual worker")?;
+        let donor = self.wire_ground.take()
+            .filter(|_| coverage.is_empty() && capture_physics && !self.support_world_only);
+        let prepare_wires = |pins: &[crate::native_wires::Coverage], live| {
+            crate::native_wires::prepare_with_limit(
+                Arc::clone(&world), &decoded_metadata, sources.as_deref(), live,
+                pins, source_digest, &cancelled, wire_limit,
+            )
+        };
         let wires = if self.support_world_only {
             // No empty success receipt. Only the World and its furniture
             // escape this path, and promotion fetches fresh wire coverage.
             Err(crate::native_wires::Error::Invalid("placement has no wire packet"))
-        } else { crate::native_wires::prepare_with_limit(
-            Arc::clone(&world),
-            &decoded_metadata,
-            sources.as_deref(),
-            checked_bytes([cpu_budget_bytes, reverse_pin_bytes])?,
-            coverage,
-            source_digest,
-            &cancelled,
-            wire_limit,
-        ) };
+        } else if let Some(d) = &donor {
+            // Preserve the original retry until the other owners have been paid.
+            Err(crate::native_wires::Error::UnreadyCoverage(d.missing))
+        } else {
+            prepare_wires(coverage, checked_bytes([cpu_budget_bytes, reverse_pin_bytes])?)
+        };
         if matches!(wires, Err(crate::native_wires::Error::Cancelled)) {
             anyhow::bail!("tile preparation cancelled");
         }
@@ -1725,6 +1764,25 @@ impl TileBytes {
             ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES, cpu_budget_bytes])? <= worker_bytes,
                 "support final inputs and packet exceed admitted worker");
         }
+        // A borrowed pole source must never displace land, fences, tram
+        // tracks or collision. Build once, in the space actually left.
+        let (wires, cpu_budget_bytes) = if let Some(d) = donor {
+            let live = checked_bytes([cpu_budget_bytes, reverse_pin_bytes])?;
+            // The complete ground owner is charged only here, before
+            // upgrading its Weak. prepare_with_limit includes that pin
+            // alongside every allocation. Drop it before cooking the IR.
+            let prepared = d.source.pin(wire_limit.saturating_sub(live))
+                .ok_or(crate::native_wires::Error::UnreadyCoverage(d.missing))
+                .and_then(|pin| prepare_wires(std::slice::from_ref(&pin), live));
+            match prepared {
+                Ok(w) if w.retained_bytes() <= wire_limit.saturating_sub(cpu_budget_bytes) => {
+                    let bytes = cpu_budget_bytes + w.retained_bytes();
+                    (Ok(Arc::new(w)), bytes)
+                }
+                Err(crate::native_wires::Error::Cancelled) => anyhow::bail!("tile preparation cancelled"),
+                _ => (wires, cpu_budget_bytes),
+            }
+        } else { (wires, cpu_budget_bytes) };
         // Coverage Arcs belong to the still-charged outer worker, never this payload.
         // Keep their overlap in every phase above; drop only the false retained charge.
         let cpu_budget_bytes=cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor retained accounting")?;

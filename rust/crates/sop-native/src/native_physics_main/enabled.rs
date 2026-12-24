@@ -189,7 +189,7 @@ pub struct Work {
     conversion_bytes: usize,
     cancel: Arc<AtomicBool>,
     _pin: CookPin,
-    _scene_charge: Arc<TemporaryCpu>,
+    _scene_charge: Option<Arc<TemporaryCpu>>,
     _map_scope: Arc<MapScope>,
 }
 pub struct Finished {
@@ -197,7 +197,7 @@ pub struct Finished {
     source: Arc<sop_world::physics_source::Prepared>,
     result: Result<Cooked, String>,
     _pin: CookPin,
-    _scene_charge: Arc<TemporaryCpu>,
+    _scene_charge: Option<Arc<TemporaryCpu>>,
     _map_scope: Arc<MapScope>,
 }
 impl Work {
@@ -251,6 +251,7 @@ pub struct State {
     nearby: Option<NearbyTiles>,
     reusable: [Option<Box<Reusable>>; recipes::SLOTS],
     recipe_target: usize,
+    recipe_unpressured: bool,
     warm_attempts: [u64; recipes::ATTEMPTS],
     warm_near: u64,
     warmed: u64,
@@ -792,6 +793,7 @@ impl State {
             nearby: None,
             reusable: Default::default(),
             recipe_target: 0,
+            recipe_unpressured: false,
             warm_attempts: [0; recipes::ATTEMPTS],
             warm_near: 0,
             warmed: 0,
@@ -1249,6 +1251,9 @@ impl State {
             && (self.pending.as_ref().is_some_and(|p| p.lookahead.is_none()) || !self.sources_ready(cache))
     }
     pub fn reset(&mut self) {
+        self.reset_for_session(false);
+    }
+    pub fn reset_for_session(&mut self, startup: bool) {
         // A cancelled worker still occupies a real shared job slot until its
         // completion is acknowledged, even across a logical scene reset.
         let mut pending = self.pending.take();
@@ -1259,6 +1264,16 @@ impl State {
         let mut next = Self::new(self.requested);
         next.r2_requested=self.r2_requested;
         next.pending = pending;
+        // The initial save is installed after graphics setup. At that
+        // point only immutable collision geometry can exist, with no
+        // bodies, contacts or old Scene. configure_at still checks the
+        // exact map owner, and each use rechecks the ticket and Source.
+        if startup && self.epoch == 0 && self.scene.is_none() && self.map_scope.is_some() {
+            next.map_scope = self.map_scope.take();
+            std::mem::swap(&mut next.reusable, &mut self.reusable);
+            next.recipe_target = self.recipe_target;
+            next.warmed = self.warmed;
+        }
         *self = next;
     }
     pub fn configure(
@@ -1392,10 +1407,17 @@ impl State {
             p.cancel.store(true, Ordering::Release);
         }
         if self.pending.as_ref().is_some_and(|p|p.finished.is_some()){self.pending=None;}
-        self.reusable.fill_with(|| None);
+        // Only the very first Scene on this exact pre-paid map can
+        // inherit pre-cooked geometry. Each hit still checks the current
+        // resident generation, the immutable Source and its cache loan.
+        let first = self.scene.is_none() && self.map_scope.as_ref()
+            .is_some_and(|s| Arc::ptr_eq(s, &scope));
+        if !first {
+            self.reusable.fill_with(|| None);
+            self.warmed = 0;
+        }
         self.warm_attempts.fill(0);
         self.warm_near = 0;
-        self.warmed = 0;
         self.coverage = Some(scope.coverage().clone());
         self.map_scope = Some(scope);
         self.home = Some(home);
@@ -1698,8 +1720,15 @@ impl State {
             tracing::debug!(target:"sop_native::residency", ticket=?r.ticket, hit=retained.is_some(),
                 pin_bytes, source_bytes, conversion_bytes, tile_bytes=p.cpu_budget_bytes,
                 recipes=self.reusable.iter().flatten().count(), attempts=self.warm_attempts.iter().filter(|g| **g!=0).count(),
-                requested=r.gpu_requested(), target=self.recipe_target,
-                headroom=cache.cpu_headroom(), "collision required");
+                requested=r.gpu_requested(), target_bytes=self.recipe_target,
+                home=self.home==Some(r.ticket.tile), lamp=self.lamp_required.contains(&Some(r.ticket.tile)),
+                step=self.step_required.contains(&Some(r.ticket.tile)), bin=self.bin_support==Some(r.ticket.tile),
+                landmark=self.landmark_required.contains(&Some(r.ticket.tile)), police=self.police_required.contains(&Some(r.ticket.tile)),
+                air=self.air_required.contains(&Some(r.ticket.tile)),
+                actor=?self.scene.as_ref().and_then(|scene|scene.support_vehicles(r.ticket.tile).next()),
+                scene=self.scene.as_ref().is_some_and(|scene|scene.support_demands().any(|d|d.tile==r.ticket.tile)),
+                hatch=self.nearby.as_ref().is_some_and(|n|n.entries().iter().any(|(_,t)|*t==r.ticket.tile)),
+                city_jobs=cache.counts().pending_jobs, headroom=cache.cpu_headroom(), "collision required");
             let pin=if retained.is_some() {
                 None
             } else if let Some(credit)=credit.filter(|c|cache.owns_temporary_cpu(c)&&c.bytes()>=pin_bytes){
@@ -1731,7 +1760,7 @@ impl State {
                     key, source: source.clone(),
                     result: Ok(ready.cooked.restore(source).context("R1 resident recipe source changed")?),
                     _pin: pin,
-                    _scene_charge: self._charge.as_ref().unwrap().clone(),
+                    _scene_charge: Some(self._charge.as_ref().unwrap().clone()),
                     _map_scope: self.map_scope.as_ref().unwrap().clone(),
                 };
                 // The exact resident and source were checked above. A hit
@@ -1763,7 +1792,7 @@ impl State {
                 conversion_bytes,
                 cancel,
                 _pin: pin.expect("cold dispatch holds a worker pin"),
-                _scene_charge: self._charge.as_ref().unwrap().clone(),
+                _scene_charge: Some(self._charge.as_ref().unwrap().clone()),
                 _map_scope: self.map_scope.as_ref().unwrap().clone(),
             }));
         }

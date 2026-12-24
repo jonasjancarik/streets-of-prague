@@ -749,7 +749,18 @@ impl World {
                 // IR collector. Keep the physical terrain, kerb and road queries
                 // but never allocate a throwaway display lattice or witness.
                 let support_only = render_parts.as_ref().is_some_and(|p| p.is_support_only());
-                let quality=|spacing|physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)};
+                let quality=|spacing| {
+                    // The refinement kernel enforces its own byte limit in
+                    // seed() and finish(). Native also retains completed
+                    // display layers and a tram witness beside the kernel.
+                    // Pay those from the actual remainder of this worker.
+                    let bytes = if budget.ground_work == crate::ground_work::Profile::Shared {
+                        remaining.min(crate::ground_subdivision::Limits::default().bytes)
+                    } else {
+                        remaining
+                    };
+                    physics::GroundPicture::Quality { spacing, bytes }
+                };
                 let picture=if support_only && capture.is_none() {
                     physics::GroundPicture::None { bytes: remaining }
                 } else if let Some(spacing)=spacing{quality(spacing)}else{physics::GroundPicture::Default{bytes:remaining}};

@@ -91,6 +91,8 @@ impl Budget {
             self.check_cancel()?;
         }
         if self.work > self.limits.work {
+            #[cfg(test)]
+            eprintln!("ground work limit {}/{} on request of {n}", self.work, self.limits.work);
             return Err(Error::Limit);
         }
         Ok(())
@@ -99,6 +101,8 @@ impl Budget {
         self.check_cancel()?;
         self.bytes = self.bytes.checked_add(n).ok_or(Error::Limit)?;
         if self.bytes > self.limits.bytes {
+            #[cfg(test)]
+            eprintln!("ground bytes limit {}/{} on request of {n}", self.bytes, self.limits.bytes);
             return Err(Error::Limit);
         }
         self.peak = self.peak.max(self.bytes);

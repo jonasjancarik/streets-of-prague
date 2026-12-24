@@ -98,8 +98,9 @@ impl Environment for Env<'_> {
     }
 }
 fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
-    let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let files = Files(std::env::var_os("SOP_TEST_UJEZD_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let mut cache = Cache::new(Budget {
@@ -230,16 +231,32 @@ fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
         matrix(*placed).matrix,
         "same Source model/ground/facing before authority handoff"
     );
+    // The banner shader uses xyz of the four columns. Close electric
+    // lamps store their colour in the three unused affine components.
+    let rest = lamp.rest();
+    let same_post = |m: &Model| {
+        m.matrix.iter().zip(rest).all(|(column, pose)| column[..3] == pose[..3])
+    };
     if let Some(design) = design {
         let banner = state
             .banners
             .iter()
-            .find(|r| state.models[r.matrix as usize].matrix == lamp.rest())
-            .expect("actual banner uses same Source lamp matrix");
+            .find(|r| same_post(&state.models[r.matrix as usize]))
+            .expect("actual banner uses same Source lamp transform");
         assert_eq!(banner.design, design);
+        let mut expected = rest;
+        assert!(loaded.models.meshes()[banner.part as usize].info.close);
+        for (axis, value) in expected.iter_mut().zip(colour(&loaded.models, row)) {
+            axis[3] = value;
+        }
+        assert_eq!(state.models[banner.matrix as usize].matrix, expected);
     }
     let mut down = [None; 32];
-    down[0] = Some(lamp.key().origin);
+    down[31] = Some(lamp.key().origin);
+    state.set_post_down(down);
+    assert_eq!(state.post_down_end, 32);
+    state.set_post_down([None; 32]);
+    assert_eq!(state.post_down_end, 0);
     state.set_post_down(down);
     state
         .prepare(&loaded, &env, view, 1, owners, 0., true, 1., 79200.)
@@ -259,7 +276,7 @@ fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
             .unwrap()
             .down
     );
-    assert!(state.models.iter().all(|m| m.matrix != lamp.rest()));
+    assert!(!state.models.iter().any(same_post));
     assert_eq!(
         state.banners.len(),
         banner_before - usize::from(design.is_some())
@@ -268,7 +285,7 @@ fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
         state
             .banners
             .iter()
-            .all(|r| state.models[r.matrix as usize].matrix != lamp.rest())
+            .all(|r| !same_post(&state.models[r.matrix as usize]))
     );
     assert!(state.status.cpu_bytes <= 8 * 1024 * 1024);
     eprintln!(

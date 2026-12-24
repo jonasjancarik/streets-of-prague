@@ -115,6 +115,7 @@ pub(crate) fn fund_lookahead<T>(
     permit: &mut TemporaryCpu,
     recipe: &mut sop_world::tile_job::physics_budget::WorkerBudget,
     full: sop_world::tile_job::physics_budget::WorkerBudget,
+    opening_support: bool,
 ) -> bool {
     use sop_world::tile_job::physics_budget::WorkerBudget;
     if !matches!(full, WorkerBudget::Maximum | WorkerBudget::Generated)
@@ -124,7 +125,21 @@ pub(crate) fn fund_lookahead<T>(
         return false;
     }
     let gap = full.bytes().saturating_sub(permit.bytes());
-    if cache.cpu_headroom() < 2 * PHYSICS_BYTES + gap { return false; }
+    if cache.cpu_headroom() < 2 * PHYSICS_BYTES + gap {
+        // A single, full-size constructor can retain the collision input
+        // inside its own upgraded loan. Leave a whole second worker free
+        // during the build and two full workers after maximum publication.
+        // Partial retries and donors still require the usual reservation.
+        use sop_world::tile_job::physics_budget::RETAINED_BYTES;
+        if !opening_support || *recipe != WorkerBudget::SourceGround
+            || full != WorkerBudget::Generated || permit.bytes() != recipe.bytes()
+            || cache.counts().pending_jobs != 1
+            || cache.cpu_headroom() < PHYSICS_BYTES + gap
+            || cache.cpu_headroom() + permit.bytes() < 2 * PHYSICS_BYTES + RETAINED_BYTES
+        {
+            return false;
+        }
+    }
     if gap != 0 {
         let Some(mut loan) = cache.reserve_temporary_cpu(gap) else { return false; };
         if loan.move_bytes_to(permit, gap).is_err() { return false; }
@@ -1422,6 +1437,33 @@ mod tests {
     }
 
     #[test]
+    fn opening_capture_funds_two_workers_after_maximum_publication() {
+        use sop_world::tile_job::physics_budget::{RETAINED_BYTES, WorkerBudget};
+        let full = WorkerBudget::Generated;
+        let mut recipe = WorkerBudget::SourceGround;
+        let cap = 2 * PHYSICS_BYTES + RETAINED_BYTES;
+        let mut cache = Cache::<()>::new(Budget { tiles: 2, jobs: 2, cpu_bytes: cap, gpu_bytes: 1 }).unwrap();
+        let mut permit = cache.reserve_temporary_cpu(recipe.bytes()).unwrap();
+        let row = |x| Demand { tile: TileId(x,62), priority: 0, required: false,
+            cpu_required: true, gpu_requested: false };
+        cache.reconcile([row(62), row(63)]).unwrap();
+        assert!(!fund_lookahead(&cache, &mut permit, &mut recipe, full, true));
+        let ticket = cache.requests_along_road(1, None, |_, _| true)[0];
+        let held = cache.reserve_temporary_cpu(1).unwrap();
+        assert!(!fund_lookahead(&cache, &mut permit, &mut recipe, full, true));
+        assert_eq!(permit.bytes(), recipe.bytes());
+        drop(held);
+        assert!(!fund_lookahead(&cache, &mut permit, &mut recipe, full, false));
+        let mut retry = WorkerBudget::source_ground_within(recipe.bytes() - 1).unwrap();
+        assert!(!fund_lookahead(&cache, &mut permit, &mut retry, full, true));
+        assert!(fund_lookahead(&cache, &mut permit, &mut recipe, full, true));
+        assert_eq!(recipe, full);
+        assert_eq!(permit.bytes(), full.bytes());
+        assert!(cache.cpu_headroom() >= PHYSICS_BYTES);
+        assert!(cache.finish_prepared(ticket, Ok(((), RETAINED_BYTES)), permit));
+        assert_eq!(cache.cpu_headroom(), 2 * PHYSICS_BYTES);
+    }
+    #[test]
     fn lookahead_uses_actual_tile_bounds_and_pays_only_available_capture_gap() {
         use sop_world::tile_job::physics_budget::WorkerBudget;
         assert!(near_source([-150., 50.], [0., 0.], 100., 100.));
@@ -1439,12 +1481,12 @@ mod tests {
         let cache = Cache::<()>::new(Budget { tiles: 2, jobs: 2, cpu_bytes: limit, gpu_bytes: 1 }).unwrap();
         let mut loan = cache.reserve_temporary_cpu(recipe.bytes()).unwrap();
         let held = cache.reserve_temporary_cpu(1).unwrap();
-        assert!(!fund_lookahead(&cache, &mut loan, &mut recipe, full));
+        assert!(!fund_lookahead(&cache, &mut loan, &mut recipe, full, false));
         assert_eq!(loan.bytes(), WorkerBudget::SourceGround.bytes());
         drop(held);
         let mut retry = WorkerBudget::source_ground_within(recipe.bytes() - 1).unwrap();
-        assert!(!fund_lookahead(&cache, &mut loan, &mut retry, full));
-        assert!(fund_lookahead(&cache, &mut loan, &mut recipe, full));
+        assert!(!fund_lookahead(&cache, &mut loan, &mut retry, full, false));
+        assert!(fund_lookahead(&cache, &mut loan, &mut recipe, full, false));
         assert_eq!(recipe, full);
         assert_eq!(loan.bytes(), full.bytes());
         assert_eq!(cache.cpu_headroom(), 2 * PHYSICS_BYTES);

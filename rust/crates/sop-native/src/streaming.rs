@@ -1210,12 +1210,30 @@ impl Streaming {
     }
 
     pub(super) fn pump_cold_view(&mut self,game:&sop_core::play::Game,
-        physics:&crate::native_physics_main::State,runtime:&tokio::runtime::Runtime,
+        physics:&mut crate::native_physics_main::State,runtime:&tokio::runtime::Runtime,
         proxy:&EventLoopProxy<Event>)->Result<()> {
         if self.memory.collision_lookahead().is_none() || !self.physics_jobs.is_empty()
-            || self.cache.counts().pending_jobs!=0 || !(self.donors.more()||self.cache.residents().any(|r|r.readiness==Readiness::Queued))
+            || self.cache.counts().pending_jobs!=0
             || physics.pending_jobs()!=0 || self.optional_source_jobs()!=0 {return Ok(());}
         if !self.memory.below_targets(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()){return Ok(());}
+        // Finish the player's requested streets first. Cook their nearby
+        // collision sources before speculative support for more distant
+        // streets uses the remaining CPU target. The optional donors can
+        // still fill idle time once the local sources are ready.
+        if !self.cache.residents().any(|r| r.readiness == Readiness::Queued) {
+            #[cfg(feature="rapier-physics")]
+            if !self.r1_worker_lent() && !self.upgrades.active()
+                && let Some(scope) = &self.map_scope
+                && let Some(work) = physics.plan_initial_recipe(&self.cache,
+                    crate::native_traffic::population_point(game, None), scope, self.memory.collision_cpu_target())
+            {
+                crate::native_physics_io::start_cook(work, runtime, proxy);
+                return Ok(());
+            }
+            if !self.donors.more() {
+                return Ok(());
+            }
+        }
         self.worker_pool.set_phase(false,true,false);
         self.restore_r1_worker();
         self.dispatch_world_tiles(game,crate::native_traffic::population_point(game,None),None,None,Some(physics),runtime,proxy,0,true,false,None)
@@ -1228,7 +1246,7 @@ impl Streaming {
         self.downloads.poll(&mut self.cache, Instant::now());
         // Retained-capacity failures have their own requeue policy.
         // Their measured-size permit must exist before requests marks Loading.
-        self.check_live_donors(Instant::now(),game);
+        self.check_live_donors(Instant::now(), game, runtime);
         self.cache.requeue_cpu_capacity();
         let mut retry_permits:[Option<sop_world::streaming::RetainedPermit>;2]=[None,None];let mut retry_reserved=0;let mut retry_rows=[None;2];
         let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu,sop_world::tile_job::physics_budget::WorkerBudget)>;2]=[None,None];
@@ -1485,7 +1503,7 @@ impl Streaming {
                     || destination.is_some_and(|(point, limit)|
                         worker_pool::near_source(point,centre,index.tile,radius.min(limit))))
                 && prepared.as_mut().is_some_and(|(_,permit,budget)| {
-                    if worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget()) {
+                    if worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget(),opening_support) {
                         return true;
                     }
                     // A separately paid projection cannot consume this tile's
@@ -2246,8 +2264,19 @@ impl Streaming {
                 // Placement can finish before the next residency pass. Preserve
                 // the reason for bulk releases even after the scatter flag clears.
                 if tracing::enabled!(target: "sop_native::residency", tracing::Level::DEBUG) {
-                    let omitted = self.cache.residents().filter(|r| r.payload.is_some()
-                        && !demand.iter().any(|d| d.tile == r.ticket.tile)).count();
+                    let mut omitted = 0usize;
+                    for row in self.cache.residents().filter(|r| {
+                        (r.payload.is_some() || r.readiness == Readiness::Loading)
+                            && !demand.iter().any(|d| d.tile == r.ticket.tile)
+                    }) {
+                        omitted += usize::from(row.payload.is_some());
+                        tracing::debug!(target:"sop_native::residency",
+                            ticket=?row.ticket, state=?row.readiness, bytes=row.cpu_bytes,
+                            visual=row.gpu_requested(), needed=row.required(), cpu=row.cpu_required(),
+                            rows=demand.len(), needs_room, cpu_blocked, cold_support,
+                            pressure=self.memory.pressure(), worker_priority=self.worker_pool.priority(),
+                            donor_room=self.donor_room(), "outgoing street");
+                    }
                     if omitted > 0 {
                         let counts = self.cache.counts();
                         tracing::debug!(target:"sop_native::residency",
@@ -2946,11 +2975,33 @@ impl Streaming {
         proxy: &EventLoopProxy<Event>,
         posts_only: bool,
     ) -> Result<()> {
-        // Fine work starts after the existing coarse queue drains, sharing its
-        // two-worker limit. New coarse demand can still use the remaining slot.
-        if self.water.pending_jobs()!=0 || self.wires.pending_jobs() != 0 || self.cache.counts().pending_jobs != 0 {
+        if self.water.pending_jobs()!=0 || self.wires.pending_jobs() != 0 {
             return Ok(());
         }
+        let pending = self.cache.counts().pending_jobs;
+        // A missing physical post holds the entire next step. Its receipt
+        // pins only current residents, so a still Loading street cannot be
+        // an input. Use the same paid second slot as a required shape cook.
+        // Leave parking and optional wire work behind the coarse queue.
+        #[cfg(feature="rapier-physics")]
+        let peer = if pending == 0 {
+            None
+        } else {
+            if !posts_only || self.memory.pressure() || self.upgrades.active()
+                || self.r1_worker_lent() || self.physics_jobs.len() != 1
+                || self.source.inner.dynamic_country().is_some()
+            {
+                return Ok(());
+            }
+            let Some((ticket, cancel)) = self.physics_jobs.iter().next() else { return Ok(()); };
+            if cancel.load(std::sync::atomic::Ordering::Acquire) { return Ok(()); }
+            let cap = worker_pool::city_companion(&self.cache, *ticket,
+                self.memory.collision_cpu_target(), pending);
+            if cap == 0 { return Ok(()); }
+            Some((*ticket, cap))
+        };
+        #[cfg(not(feature="rapier-physics"))]
+        if pending != 0 { return Ok(()); }
         #[cfg(feature="rapier-physics")]
         let post = self.wires.plan_for_posts(&self.cache,self.wire_poles.source_wait())?;
         #[cfg(not(feature="rapier-physics"))]
@@ -2966,10 +3017,14 @@ impl Streaming {
             return Ok(());
         };
         #[cfg(feature="rapier-physics")]
-        let plan={let mut plan=plan;
-            if self.source.inner.dynamic_country().is_none()&&self.cache.cpu_headroom()<plan.temporary_bytes(){
-                plan.fit_required_post(&self.cache,self.wire_poles.source_wait(),self.cache.cpu_headroom())?;
-            }plan
+        let plan = {
+            let mut plan = plan;
+            let available = peer.map_or_else(|| self.cache.cpu_headroom(), |(_, cap)| cap);
+            if self.source.inner.dynamic_country().is_none() && available < plan.temporary_bytes() {
+                plan.fit_required_post(&self.cache,self.wire_poles.source_wait(),available)?;
+            }
+            if peer.is_some() && plan.temporary_bytes() > available { return Ok(()); }
+            plan
         };
         let plan=if self.source.inner.dynamic_country().is_some(){plan.with_country_working()?}else{plan};
         let Some(permit) = self.cache.reserve_temporary_cpu(plan.temporary_bytes()) else {
@@ -2977,6 +3032,11 @@ impl Streaming {
             self.wire_backpressure = Some("shared CPU budget");
             return Ok(());
         };
+        #[cfg(feature="rapier-physics")]
+        if posts_only {
+            tracing::debug!(target:"sop_native::residency", ticket=?plan.ticket(), ?peer,
+                bytes=plan.temporary_bytes(), "physical wire preparation");
+        }
         let work = self.wires.start(&self.cache, plan, permit)?;
         self.wire_backpressure = None;
         let key = work.completion_key();

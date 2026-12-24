@@ -34,6 +34,16 @@ const IDENTITY: BonePalette = [[
 #[path="presentation/carried_bag.rs"]
 mod carried_bag;
 pub use carried_bag::carried_bag_instance;
+
+/// Wheel values accompanying the body transform in a rendered picture.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Wheels {
+    pub(crate) phase: [f64; 4],
+    pub(crate) steering: [f64; 4],
+    pub(crate) travel: [f64; 4],
+    pub(crate) steer: f64,
+}
+
 pub struct ForegroundPoses {
     pub source_hatch:Option<(sop_core::city_identity::CityActorId,u32)>,
     avatar: PoseEvaluator,

@@ -7,6 +7,9 @@ impl State {
     }
     pub(crate) fn set_post_down(&mut self, down: [Option<Origin>; 32]) {
         if self.post_down != down {
+            // Damage is uncommon. Preserve holes and source identities,
+            // but skip the unused tail on every pole, light and shadow.
+            self.post_down_end = down.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
             self.post_down = down;
             self.last = None;
         }
@@ -22,7 +25,8 @@ impl State {
         }
     }
     pub(crate) fn post_is_down(&self, row: Row) -> bool {
-        self.post_down.contains(&Some(Self::post_origin(row)))
+        self.post_down_end != 0
+            && self.post_down[..self.post_down_end].contains(&Some(Self::post_origin(row)))
     }
     pub(crate) fn post_offers(
         &self,

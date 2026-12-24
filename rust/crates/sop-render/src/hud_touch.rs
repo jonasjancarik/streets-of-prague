@@ -448,6 +448,7 @@ impl crate::Renderer {
         if !hud.state.append_touch(p) {
             return false;
         }
+        hud.state.corners = None;
         let data = bytemuck::cast_slice(&hud.state.vertices[first..]);
         self.queue
             .write_buffer(&hud.vertices, (first * size_of::<Vertex>()) as u64, data);

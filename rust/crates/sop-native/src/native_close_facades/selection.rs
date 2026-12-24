@@ -37,6 +37,14 @@ pub(crate) fn retire_empty<T>(
     });
     Ok(before - rows.len())
 }
+// This is only a rejection test. Keep the exact distance, facing test and
+// hysteresis for all potential hits, including walls on the boundary.
+#[inline]
+fn outside(bounds: &[[f32; 3]; 2], eye: [f64; 3], radius: f64) -> bool {
+    [0, 2, 1].into_iter().any(|i| {
+        f64::from(bounds[0][i]) - eye[i] > radius || eye[i] - f64::from(bounds[1][i]) > radius
+    })
+}
 #[allow(
     clippy::too_many_arguments,
     reason = "same validated Native near selection inputs"
@@ -57,45 +65,76 @@ pub(crate) fn collect<'a>(
     let mut interests = Vec::new();
     interests.try_reserve_exact(sop_world::building_close::MAX_SOURCE_WALLS)?;
     let mut total = 0;
+    let far = reach.max(keep);
+    let radius = far.next_up().next_up();
     for view in views {
         if !active {
             break;
         }
         for (ordinal, w) in view.source.walls.iter().enumerate() {
-            if view.source.is_empty_ordinal(ordinal)? {
+            if outside(&w.bounds, eye, radius) || view.source.is_empty_ordinal(ordinal)? {
                 continue;
             }
             let Some(distance) = w.distance(eye) else {
                 continue;
             };
+            if distance > far {
+                continue;
+            }
             let old = visible(view.ticket, w.id);
             let far = w.detail_reach();
             if distance <= if old { keep.min(far + keep - reach) } else { reach.min(far) } {
                 total += 1;
-                let candidate = (
-                    distance - if old { 3. } else { 0. },
-                    view.ticket,
-                    w.id,
-                    view.source.clone(),
-                    view.world.clone(),
-                );
+                let score = distance - if old { 3. } else { 0. };
                 let at = interests
                     .binary_search_by(|a: &Interest| {
-                        a.0.total_cmp(&candidate.0)
-                            .then(a.1.cmp(&candidate.1))
-                            .then(a.2.cmp(&candidate.2))
+                        a.0.total_cmp(&score)
+                            .then(a.1.cmp(&view.ticket))
+                            .then(a.2.cmp(&w.id))
                     })
                     .unwrap_or_else(|i| i);
                 if at < limit {
                     if interests.len() == limit {
                         interests.pop();
                     }
-                    interests.insert(at, candidate);
+                    interests.insert(at, (
+                        score,
+                        view.ticket,
+                        w.id,
+                        Arc::clone(view.source),
+                        Arc::clone(view.world),
+                    ));
                 }
             }
         }
     }
-    interests.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-    interests.truncate(limit);
+    // Each insertion already preserves the final order and cap.
     Ok((interests, total))
+}
+
+#[test]
+fn wall_box_never_rejects_an_eligible_face() {
+    let wall = sop_world::building_close::Wall {
+        id: 1,
+        bounds: [[-37.25, 5., -129.], [-35., 7., -120.]],
+        normal: [1., 0., 0.],
+        input: Vec::new(), parents: Vec::new(), links: Vec::new(),
+        shops: Vec::new(), plaques: Vec::new(),
+    };
+    let mut rejected = 0;
+    for x in 0..55 {
+        for y in [-50., -45., 0., 5., 8., 57., 62.] {
+            for z in -64..65 {
+                let eye = [-35. + f64::from(x), y, -124. + f64::from(z)];
+                let d = wall.distance(eye).unwrap();
+                for reach in [42., 50., d] {
+                    if outside(&wall.bounds, eye, reach.next_up().next_up()) {
+                        assert!(d > reach);
+                        rejected += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(rejected > 10_000);
 }
