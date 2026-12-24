@@ -119,7 +119,7 @@ fn wall_box_never_rejects_an_eligible_face() {
         bounds: [[-37.25, 5., -129.], [-35., 7., -120.]],
         normal: [1., 0., 0.],
         input: Vec::new(), parents: Vec::new(), links: Vec::new(),
-        shops: Vec::new(), plaques: Vec::new(),
+        shops: Vec::new(), plaques: Vec::new(), foot: Vec::new(),
     };
     let mut rejected = 0;
     for x in 0..55 {

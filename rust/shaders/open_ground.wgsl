@@ -132,19 +132,27 @@ fn open_ground(i:Output,front:bool,id:u32)->vec4<f32>{
 // whole court, with a seam only where two rolls or two days' pours meet.
 fn court_skin(c0:vec3<f32>,p:vec2<f32>,q:vec2<f32>,pixel:f32)->vec3<f32>{
  var c=c0;let cloud=road_noise(q*.27+vec2(3.))*.6+road_noise(q*.71+vec2(19.))*.4;let patchy=road_noise(q*.13+vec2(53.));
- c*=.93+.14*cloud;
+ c=mix(c,vec3(dot(c,vec3(.3,.59,.11))),.10)*(.80+.32*cloud);
  // Sun and soles bleach it in some places, dust and rain darken it in others.
  let grey=dot(c,vec3(.3,.59,.11));let bleached=smoothstep(.45,.8,patchy*.6+cloud*.45);
- c=mix(c,mix(vec3(grey),c,.8)*1.16+vec3(.006),bleached*.5);
- let stain=smoothstep(.55,.8,road_noise(q*.38+vec2(87.))*.65+road_noise(q*1.9+vec2(23.))*.35);c*=mix(vec3(1.),vec3(.74,.73,.72),stain*.32);
+ c=mix(c,mix(vec3(grey),c,.8)*1.16+vec3(.006),bleached*.6);
+ // Rain stands in the shallows of a court and leaves its silt there, thickest along the shore.
+ let deep=road_noise(q*.33+vec2(87.))*.68+road_noise(q*1.3+vec2(23.))*.22+road_noise(q*6.1)*.10;
+ let silt=smoothstep(.56,.70,deep);let shore=silt*(1.-smoothstep(.60,.65,deep));
+ c=mix(c,vec3(.135,.142,.150),silt*(.16+.24*road_noise(q*2.7+vec2(61.)))+shore*.16);
+ // Old coats flake off the asphalt, by the handful and where most is played.
+ let old=road_hash(vec2(floor(q.y/9.6+.27)+.5,71.));let flake_edge=max(pixel*1.5,.004)*7.;
+ let flakes=road_noise(q*7.3+vec2(5.))*.55+road_noise(q*21.+vec2(41.))*.28+road_noise(q*.42+vec2(11.))*.45-.17*old;
+ let bare=smoothstep(1.0-flake_edge,1.0+flake_edge,flakes)*open_seen(pixel,.09);
+ c=mix(c,vec3(.078,.083,.090)*(.8+.4*road_noise(q*33.)),bare*.85);
  let across=max(fwidth(q.y),.001);let at=abs(fract(q.y/9.6+.27)-.5)*9.6;let seam=clamp((.003-at)/across+.5,0.,1.)*min(1.,.006/across);c*=1.-seam*.55;
  let step_=open_seen(pixel,.05);
  // Black marks of soles that turned or slid.
- let busy=smoothstep(.35,.7,road_noise(q*.16+vec2(7.)));let mark=open_print(q,.8,vec2(.42,.03),.1+.4*busy,29.);let scuff=max(0.,-mark.x)*smoothstep(.35,.6,road_noise(q*23.));
- c*=1.-scuff*.4*step_;
- let mottle=road_noise(q*9.7)*.5+road_noise(q*31.+vec2(9.))*.5;c*=1.+(mottle-.5)*.13*open_seen(pixel,.07);
- let grain=open_scan(q,1.13,vec2(.8,.6));c*=1.+grain.x*.5;open_slope+=grain.yz*.42;
- let near=1.-smoothstep(.0018,.0065,pixel);
+ let busy=smoothstep(.35,.7,road_noise(q*.16+vec2(7.)));let mark=open_print(q,.8,vec2(.42,.03),.16+.55*busy,29.);let scuff=max(0.,-mark.x)*smoothstep(.35,.6,road_noise(q*23.));
+ c*=1.-scuff*.5*step_;
+ let mottle=road_noise(q*9.7)*.5+road_noise(q*31.+vec2(9.))*.5;c*=1.+(mottle-.5)*.24*open_seen(pixel,.07);
+ let grain=open_scan(q,1.13,vec2(.8,.6));c*=1.+grain.x*.85;open_slope+=grain.yz*.5;
+ let near=1.-smoothstep(.0022,.0085,pixel);
  if(near>0.){
   // Granules of two shades and a few black ones, two or three millimetres across.
   let g=mat2x2<f32>(.81,.59,-.59,.81)*q*400.;let bent=g+(vec2(road_noise(g*.61),road_noise(g*.61+vec2(31.,7.)))-vec2(.5))*1.6;let one=grime_grain(bent);
