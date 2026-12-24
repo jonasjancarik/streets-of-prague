@@ -49,7 +49,7 @@ impl Spec {
         self.rgb.map(crate::linear)
     }
     pub fn laid(self) -> bool {
-        matches!(self.pattern, 3 | 4 | 9)
+        matches!(self.pattern, 4 | 9 | 27 | 28 | 29)
     }
 }
 macro_rules! spec {
@@ -65,8 +65,8 @@ macro_rules! spec {
 }
 /// General road meshes use these finishes without duplicating land geometry.
 pub const ROAD_FINISHES:[Spec;4]=[
-    spec!("dirt",8,[191,168,126],0),
-    spec!("path",3,[216,203,182],0),
+    spec!("dirt",8,[168,154,127],0),
+    spec!("path",28,[172,166,150],0),
     spec!("trambed",11,[108,98,88],0),
     spec!("bed_grass",14,[110,138,78],1),
 ];
@@ -84,7 +84,7 @@ pub const SPECS: &[Spec] = &[
     spec!("field", 12, [185, 178, 122], 0),
     spec!("yard", 9, [169, 166, 158], 0),
     spec!("ballast", 11, [153, 148, 138], 0),
-    spec!("bare", 8, [187, 168, 136], 0),
+    spec!("bare", 8, [172, 156, 130], 0),
     spec!("dtm_yard", 9, [133, 131, 126], 0),
     spec!("dtm_green", 14, [110, 138, 78], 1),
     spec!("dtm_garden", 15, [108, 140, 76], 3),
@@ -92,7 +92,7 @@ pub const SPECS: &[Spec] = &[
     spec!("dtm_pitch", 7, [98, 138, 80], 4),
     spec!("verge", 13, [110, 138, 78], 2),
     spec!("cover_grass", 5, [132, 160, 90], 0),
-    spec!("cover_dirt", 8, [179, 157, 120], 0),
+    spec!("cover_dirt", 8, [168, 149, 118], 0),
     spec!("cover_gravel", 11, [163, 157, 146], 0),
     spec!("cover_concrete", 9, [174, 170, 160], 0),
     spec!("cover_paving", 4, [183, 176, 163], 0),
@@ -128,14 +128,14 @@ pub const SPECS: &[Spec] = &[
     spec!("pool", 0, [98, 174, 194], 0),
     // Append-only indices: draw/prepare in Source order through source_layers().
     spec!("pitch_site", 5, [127, 161, 82], 0),
-    spec!("pitch_tartan", 9, [178, 80, 62], 0),
-    spec!("pitch_sand", 8, [216, 197, 143], 0),
-    spec!("pitch_play", 9, [168, 159, 140], 0),
-    spec!("pitch_clay", 8, [191, 106, 68], 0),
-    spec!("pitch_grey", 9, [141, 144, 141], 0),
-    spec!("pitch_blue", 9, [79, 119, 168], 0),
-    spec!("pitch_green", 9, [77, 138, 94], 0),
-    spec!("pitch_red", 9, [181, 88, 74], 0),
+    spec!("pitch_tartan", 29, [164, 78, 62], 0),
+    spec!("pitch_sand", 26, [204, 187, 148], 0),
+    spec!("pitch_play", 29, [156, 143, 121], 0),
+    spec!("pitch_clay", 27, [180, 98, 64], 0),
+    spec!("pitch_grey", 1, [126, 127, 125], 0),
+    spec!("pitch_blue", 29, [74, 111, 155], 0),
+    spec!("pitch_green", 29, [74, 126, 90], 0),
+    spec!("pitch_red", 29, [167, 83, 70], 0),
     spec!("pitch_turf", 7, [63, 138, 69], 4),
     spec!("cover_asphalt",1,[110,113,116],0),
     spec!("square",4,[215,211,203],0),

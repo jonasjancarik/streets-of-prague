@@ -1649,6 +1649,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   basketball, volleyball, handball and futsal halls, football pitches), and a track
   mapped as a centre line becomes a band of lanes with grass inside (`pipeline/sports.py`;
   the lines are the tile's `marks`). The looks and colours are in `src/map/pitches.ts`.
+  In the native game each surface has a look of its own (`rust/shaders/open_ground.wgsl`,
+  chosen by the pattern in `SPECS`, `rust/crates/sop-world/src/land_use.rs`): seamless rubber
+  or acrylic with granules and bleached patches, trodden sand, clay with the streaks of the
+  drag mat, gritty park paths. Grey courts are asphalt.
   OSM rarely maps the gardens and lawns in a suburb or a housing estate, so a street
   block of family houses, or of flats with plenty of room round them, gets grass
   between the buildings (`_gardens` in `pipeline/osm_area.py`); denser inner-city
