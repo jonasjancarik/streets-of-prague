@@ -925,6 +925,7 @@ mod sun_tests {
     }
     #[test]
     fn a_walkers_shadow_starts_at_the_shoes(){
+        assert!(crate::shared_atmosphere::layout_entries()[12].visibility.contains(wgpu::ShaderStages::VERTEX),"the raised legs read the lookup's own lift");
         for sun in [glam::DVec3::new(0.008641636889414411,0.8936454069790243,0.4486905489278391),glam::DVec3::new(0.6,0.35,-0.5),glam::DVec3::new(-0.3,0.6,0.7)].map(glam::DVec3::normalize){
             assert!(!shaded(sun,0.,0.15,false),"unraised, shoes cast nothing");
             for height in [0.05,0.1,0.2,0.3,0.5,0.7,0.9,1.2,1.7]{assert!(shaded(sun,0.,height,true),"{height} m at {sun}");}
