@@ -921,6 +921,13 @@ pub(super) fn place_with_cancel(
             }
         }
     }
+        for (t, code) in codes.iter().enumerate().take(n) {
+            if [11, 15].contains(&(code & 15)) && vertices[t * 3].normal[1].abs() < 0.3 {
+                for v in &mut vertices[t * 3..t * 3 + 3] {
+                    v.color = party_plaster(v.color);
+                }
+            }
+        }
     }
     if osm.is_none() {
         super::yards::tar(input, &mut vertices, codes, &mut stats.work)?;
@@ -978,6 +985,28 @@ pub(super) fn place_with_cancel(
     stats.preparation_bound=stats.preparation_bound.checked_add(roof_stats.preparation_bytes).context("roof clutter full shell peak")?;
     let (v, a, p) = split(vertices, attrs, walls, stats)?;
     Ok((v, a, p, mapped,specs,roof,roof_stats,yards))
+}
+/// A bare wall between houses keeps the tone it has in the aerial photographs, but there it
+/// often lies in deep shade, almost black or blue. Old cement plaster is never that dark.
+fn party_plaster(c: [f32; 3]) -> [f32; 3] {
+    let luma = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+    let l = luma(c).clamp(0.002, 1.);
+    let to = if l < 0.5 { 0.15 + l * 0.7 } else { l };
+    let grey = 0.3 + 0.5 * (1. - (l / 0.25).min(1.));
+    std::array::from_fn(|i| {
+        let warm = [1.08, 1., 0.86][i] * to;
+        let own = c[i] / l * to;
+        own + (warm - own) * grey
+    })
+}
+#[test]
+fn party_walls_are_plaster_and_not_shade() {
+    let luma = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+    let dark = party_plaster([0.012, 0.016, 0.014]);
+    assert!(luma(dark) > 0.14 && dark[0] > dark[2], "{dark:?}");
+    // Light walls keep their tone, and the order of light and dark stays.
+    assert!((luma(party_plaster([0.6, 0.55, 0.45])) - 0.55).abs() < 0.02);
+    assert!(luma(party_plaster([0.3; 3])) > luma(party_plaster([0.1; 3])));
 }
 fn split(v: Vec<Vertex>, a: Vec<[f32; 4]>, walls: Vec<Wall>, stats: &mut Stats) -> Result<Split> {
     let mut pieces = HashMap::<usize, Vec<(Vec<[f64; 3]>, i32)>>::new();
