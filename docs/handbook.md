@@ -1675,6 +1675,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   chosen by the pattern in `SPECS`, `rust/crates/sop-world/src/land_use.rs`): seamless rubber
   or acrylic with granules and bleached patches, trodden sand, clay with the streaks of the
   drag mat, gritty park paths. Grey courts are asphalt.
+  Where grass ends at a path, paving, a kerb, a court or sand, a strip laid over both
+  sides wears the edge (`land_use/grass_edge.rs`, `rust/shaders/grass_edge.wgsl`): bare
+  earth with dry blades in one place, turf grown over the edge in the next, a dark seam
+  and some moss against stone, and corners between two paths trodden bare. The strip
+  knows how far each point is from the edge, and everything else follows from the place
+  on the map, so it is the same on both sides of a tile's border.
   OSM rarely maps the gardens and lawns in a suburb or a housing estate, so a street
   block of family houses, or of flats with plenty of room round them, gets grass
   between the buildings (`_gardens` in `pipeline/osm_area.py`); denser inner-city

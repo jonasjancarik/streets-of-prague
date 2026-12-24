@@ -181,10 +181,20 @@ impl Meter<'_> {
         Ok(())
     }
 }
+/// What the ground of a strip takes from the kerbs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Depth {
+    /// The drop at a kerb, as the pavements have it.
+    Kerbs,
+    /// The street's own depth.
+    Street,
+    /// Nothing: level with the kerb's top.
+    Top,
+}
 struct Source<'a> {
     world: &'a World,
     sides: Option<crate::steps::Sides<'a>>,
-    street:bool,
+    depth: Depth,
     cancel: &'a dyn Fn() -> bool,
 }
 impl Source<'_> {
@@ -205,6 +215,9 @@ impl g::BendSource for Source<'_> {
         Ok(self.sides.as_ref().map_or(0, |s| s.at(x, y)))
     }
     fn heights(&mut self, x: f64, y: f64, s: Side) -> Result<[f64; 3]> {
+        if self.depth == Depth::Top {
+            return Ok([Source::height(self, x, y, s)?, 0., 0.]);
+        }
         Ok([
             Source::height(self, x, y, s)?,
             self.world.tram_depth(x, y, true),
@@ -229,7 +242,7 @@ impl g::DrapeSource for Source<'_> {
         Source::height(self, x, y, s)
     }
     fn depth(&mut self, x: f64, y: f64) -> Result<f64> {
-        Ok(self.world.tram_depth(x, y, self.street))
+        Ok(if self.depth == Depth::Top { 0. } else { self.world.tram_depth(x, y, self.depth == Depth::Street) })
     }
 }
 fn kernel<T, E: std::fmt::Debug>(r: std::result::Result<T, g::Error<E>>) -> Result<T> {
@@ -238,7 +251,7 @@ fn kernel<T, E: std::fmt::Debug>(r: std::result::Result<T, g::Error<E>>) -> Resu
 // ground.ts finish() is shared by ordinary strips on dry ground and the
 // mapped shore. Only actual water surfaces use the afloat branch.
 pub(crate) fn drape(
-    mut mesh:g::Geometry,world:&World,worker_recipe:bool,afloat:bool,street:bool,
+    mut mesh:g::Geometry,world:&World,worker_recipe:bool,afloat:bool,depth:Depth,
     limits:g::Limits,cancel:&dyn Fn()->bool,
 )->Result<g::Arrays>{
     // The parent worker may fund multiple meshes. A single subdivision
@@ -259,7 +272,7 @@ pub(crate) fn drape(
     }
     let d = &world.tiles[0].metadata;
     let mut source = Source {
-        world,street,
+        world,depth,
         sides: crate::steps::Sides::new(
             if worker_recipe {
                 world
@@ -328,7 +341,7 @@ pub(crate) fn drape_strips(
     world:&World,lines:&[&[[f64;2]]],width:f64,limits:g::Limits,cancel:&dyn Fn()->bool,
 )->Result<g::Arrays>{
     let mesh=geometry::strip_lines(lines.iter().copied(),width,true)?;
-    drape(mesh,world,true,false,false,limits,cancel)
+    drape(mesh,world,true,false,Depth::Kerbs,limits,cancel)
 }
 
 #[derive(Clone,Copy)]
@@ -363,7 +376,7 @@ fn finish(
             .context("water output overlap")?,
         work: m.work_limit - m.stats.work,
     };
-    let a=drape(mesh,world,worker_recipe,afloat,false,limits,m.cancel)?;
+    let a=drape(mesh,world,worker_recipe,afloat,Depth::Kerbs,limits,m.cancel)?;
     m.work(a.work)?;
     m.phase(prior + a.peak_bytes)?;
     let mut part = Part {

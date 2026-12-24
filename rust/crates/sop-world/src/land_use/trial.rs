@@ -76,7 +76,7 @@ impl Trial {
         // effective ground profile and ordered cooked inputs. Donors, mandatory capture
         // jobs, dynamic country and speculative upgrades are excluded upstream.
         let mut hash = Context::new(&SHA256);
-        hash.update(b"land-worker-2");
+        hash.update(b"land-worker-3");
         hash.update(&[u8::from(physics)]);
         hash.update(scope.as_bytes());
         hash.update(&digest);

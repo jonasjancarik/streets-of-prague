@@ -117,11 +117,5 @@ fn path_border_edge(p:vec2<f32>,lay:f32,k:f32)->f32{
  var stone=tram_linear(vec3(183.,175.,160.)/255.)*grain*block*(joint*.54+.46);
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;
  if asphalt_frame.control.z>.5 {stone*=(1.-grit.x*.22)*(1.-grit.y*.12*(1.-smoothstep(.12,.42,length(fwidth(p)))));}
- let flecks=road_noise(p*55.);
- let wear=max(.009,road_noise(p*2.8)*.085+flecks*.055-.045);
- let grass=smoothstep(.008,.11,-k)*.65;
- let soil=mix(vec3(.175,.128,.077),vec3(.14,.20,.057),grass)*grain*(flecks+.55)*(smoothstep(0.,.022,-k)*.49+.51);
- let c=tram_lit(i,select(stone,soil,k<0.),27u,front);
- if k < -wear {discard;}
- return c;
+ return tram_lit(i,stone,27u,front);
 }

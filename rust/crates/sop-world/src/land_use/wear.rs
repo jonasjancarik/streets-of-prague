@@ -59,6 +59,7 @@ fn flush(
         m,
         prior,
         STREET_WEAR,
+        crate::mapped_water::Depth::Street,
     )
 }
 pub(super) fn prepare(w: &World, out: &mut Prepared, m: &mut Meter<'_>) -> Result<()> {

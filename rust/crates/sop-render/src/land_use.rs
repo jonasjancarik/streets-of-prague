@@ -1,5 +1,5 @@
 //! Retained Source ordered land surfaces; immutable tile buffers live in Page.
-crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, road, reveal_base, picture_base, pipeline, asphalt, open, court, wear; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(Ready; base, street_depth, overhead_depth, walls, road, reveal_base, picture_base, pipeline, asphalt, open, court, wear, edge; owner,samples=>{owner.samples=samples;});
 mod filtering;
 mod walls;
 #[cfg(not(target_arch = "wasm32"))]
@@ -139,6 +139,7 @@ pub fn shader() -> Result<String> {
     s.push_str(&setts[..setts.find("@fragment").context("land sett stones")?]);
     s.push_str(include_str!("../../../shaders/native_land_use.wgsl"));
     s.push_str(include_str!("../../../shaders/open_ground.wgsl"));
+    s.push_str(include_str!("../../../shaders/grass_edge.wgsl"));
     Ok(s)
 }
 pub(crate) struct Ready {
@@ -161,6 +162,8 @@ pub(crate) struct Ready {
     court: crate::antialiasing::Pipeline,
     /// Pattern 255: soft shade, kerb rows and old paint, then mends and cellar lights.
     wear:[crate::antialiasing::Pipeline;2],
+    /// Pattern 254: worn earth and overhanging turf where grass ends.
+    edge: crate::antialiasing::Pipeline,
     binds: Vec<wgpu::BindGroup>,
     season: crate::frame_uniform::FrameUniform<144>,
     _layers: Vec<wgpu::Buffer>,
@@ -171,7 +174,7 @@ pub(crate) struct Ready {
 /// both tables reserve exact capacity before construction. Driver metadata is
 /// opaque backend memory, not represented by these literal handle sizes.
 pub const SPORTS_SHADER_CPU_BYTES:usize=3*include_str!("../../../shaders/court_paint.wgsl").len();
-pub const DEPTH_COORDINATOR_CPU_BYTES:usize=26*std::mem::size_of::<crate::antialiasing::Pipeline>();
+pub const DEPTH_COORDINATOR_CPU_BYTES:usize=28*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const SPORTS_COORDINATOR_CPU_BYTES:usize=SPORTS_SHADER_CPU_BYTES+2*(10*(std::mem::size_of::<wgpu::Buffer>()+std::mem::size_of::<wgpu::BindGroup>())+2*std::mem::size_of::<crate::antialiasing::Pipeline>());
 pub const ROAD_PAINT_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
 pub const CROSSING_COORDINATOR_CPU_BYTES:usize=2*6*std::mem::size_of::<crate::antialiasing::Pipeline>();
@@ -343,7 +346,7 @@ impl Ready {
                 #[cfg(not(target_arch="wasm32"))]
                 Phase::Station => STATION..SPECS.len(),
                 #[cfg(not(target_arch="wasm32"))]
-                Phase::Finish => sop_world::land_use::WALL_SHADE..STATION,
+                Phase::Finish => sop_world::land_use::GRASS_EDGE..STATION,
                 #[cfg(not(target_arch="wasm32"))]
                 Phase::Funicular => EARLY_LAYERS..sop_world::land_use::STREET_WEAR,
                 Phase::Wear => EARLY_LAYERS..STATION,
@@ -389,6 +392,7 @@ impl Ready {
             if !worn {p.set_pipeline(match SPECS[layer].pattern {
                 ASPHALT => &self.asphalt,
                 COURT => &self.court,
+                EDGE => &self.edge,
                 n if open(n) => &self.open[0],
                 _ => &self.pipeline,
             });}
@@ -437,6 +441,7 @@ impl Ready {
 }
 const ASPHALT:u32=1;
 const COURT:u32=29;
+const EDGE:u32=254;
 /// Ground with no joints (open_ground.wgsl).
 fn open(pattern:u32)->bool{matches!(pattern,8|26..=28)}
 const WORN:u32=255;
@@ -884,7 +889,7 @@ impl crate::Renderer {
         // Front, double, picture overlay, reveal and live overlay retain
         // their exact vertex layouts, depth bias and draw order.
         // The slowest to compile come first, so the last lane does not start on one.
-        let ([pipeline, wear, mend, road, front, double, picture_base, reveal_base, street_front, street_double, overhead_depth, behind, back, face, panel, asphalt, earth, earth_road, court], workers) =
+        let ([pipeline, wear, mend, road, front, double, picture_base, reveal_base, street_front, street_double, overhead_depth, behind, back, face, panel, asphalt, earth, earth_road, edge, court], workers) =
             street_variants::prepare(self, |slot| match slot {
                 0 => build(false,false, true, false, false, None, None),
                 1 => build(false,false, true, false, false, None, Some("fs_wear")),
@@ -904,6 +909,7 @@ impl crate::Renderer {
                 15 => build(false,false, true, false, false, None, Some("fs_base")),
                 16 => build(false,false, true, false, false, None, Some("fs_open")),
                 17 => build(true,false, true, false, false, None, Some("fs_open_cut")),
+                18 => build(false,false, true, false, false, None, Some("fs_grass_edge")),
                 _ => build(false,false, true, false, false, None, Some("fs_court_skin")),
             }, street_variants::pop);
         let base = [front, double];
@@ -933,6 +939,7 @@ impl crate::Renderer {
             open:[earth,earth_road],
             court,
             wear:[wear,mend],
+            edge,
             binds,
             season: season.into(),
             _layers: layers,

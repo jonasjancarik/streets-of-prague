@@ -446,6 +446,15 @@ pub(crate) fn parapets_with_source(
     crate::render_roles::mark(&mut mesh, crate::render_roles::Role::StonePanel)?;
     Ok(mesh)
 }
+/// Half of how thick a wall of the map is built.
+pub fn wall_half(w: &crate::bounded::Barrier) -> f64 {
+    match w.kind.as_str() {
+        crate::villa_fences::KIND => crate::villa_fences::half(w),
+        "city_wall" | "castle_wall" => 1.4,
+        _ if w.h.is_some_and(|h| h != 0.) => 0.22,
+        _ => 0.35,
+    }
+}
 /// map/buildings.ts wallArrays: surveyed/ordinary/city wall strips. Decode the
 /// source Float32 positions before sampling each face's own terrain side.
 pub fn garden_walls(
@@ -466,13 +475,7 @@ pub(crate) fn garden_walls_with_source(
             continue;
         }
         let big = matches!(w.kind.as_str(), "city_wall" | "castle_wall");
-        let hw = if big {
-            1.4
-        } else if w.h.is_some_and(|h| h != 0.) {
-            0.22
-        } else {
-            0.35
-        };
+        let hw = wall_half(w);
         let h = w.h.unwrap_or(if big { 5. } else { 2.6 });
         ensure!(h.is_finite(), "invalid garden wall height");
         let mut station = 0.;

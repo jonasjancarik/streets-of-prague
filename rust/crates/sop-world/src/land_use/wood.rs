@@ -119,7 +119,7 @@ fn polygon(
                 layers.keep(ring[i], ring[(i + 1) % n], outer, m)
             },
         )?;
-        shade::drape(world, mesh, out, m, prior, super::WOOD_EDGE)?;
+        shade::drape(world, mesh, out, m, prior, super::WOOD_EDGE, crate::mapped_water::Depth::Kerbs)?;
     }
     Ok(())
 }

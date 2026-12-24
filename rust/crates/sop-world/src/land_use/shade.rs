@@ -1,5 +1,6 @@
 //! Source ground.ts skirtParts. Keep the two vertices of each ring
 //! corner together. Courtyards fade into the hole, outer walls away from it.
+use crate::mapped_water::Depth;
 use super::{MAX_PARTS, Meter, Part, Prepared, Vertex, WALL_SHADE, World};
 use crate::{bounded::Polygon, ground_subdivision as g};
 use anyhow::{Context, Result, ensure};
@@ -118,7 +119,7 @@ fn batch(
             skirt(&mut mesh, ring, k == 0, None)?
         }
     }
-    drape(world, mesh, out, meter, prior, WALL_SHADE)
+    drape(world, mesh, out, meter, prior, WALL_SHADE, Depth::Kerbs)
 }
 pub(super) fn drape(
     world: &World,
@@ -127,6 +128,7 @@ pub(super) fn drape(
     meter: &mut Meter<'_>,
     prior: usize,
     layer: usize,
+    depth: Depth,
 ) -> Result<()> {
     if mesh.indices.is_empty() {
         return Ok(());
@@ -137,17 +139,21 @@ pub(super) fn drape(
         work: meter.left().min(100_000_000),
         ..Default::default()
     };
-    let a = crate::mapped_water::drape(
+    let mut a = crate::mapped_water::drape(
         mesh,
         world,
         true,
         false,
-        layer == super::STREET_WEAR,
+        depth,
         limits,
         meter.cancel,
     )?;
     meter.phase(prior + a.peak_bytes)?;
     meter.work(a.work)?;
+    if layer == super::GRASS_EDGE {
+        // Clear of the lawn's own faces, which bend a little otherwise.
+        a.positions.iter_mut().for_each(|p| p[1] += 0.006);
+    }
     publish(a, out, meter, layer, prior - out.heap_bytes())
 }
 

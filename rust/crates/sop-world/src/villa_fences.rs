@@ -630,6 +630,10 @@ pub(crate) fn plan(index: &MapIndex, t: &mut TileMetadata, cancel: &dyn Fn() -> 
     Ok(plan.pieces)
 }
 
+/// Half the thickness of a row's wall.
+pub(crate) fn half(row: &Barrier) -> f64 {
+    STYLES[(row.look.unwrap_or(0.) as usize).min(STYLES.len() - 1)].built().wall[0]
+}
 /// The row's line without the bays' joints, for masks that keep things off it.
 pub(crate) fn outline(row: &Barrier) -> Vec<Point> {
     if row.kind != KIND {

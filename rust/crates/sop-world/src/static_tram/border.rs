@@ -1,5 +1,5 @@
 //! ground.ts pathBorder. Test the surface beyond the path edge before laying
-//! stone on the path side and a worn strip on the grass side.
+//! stone on the path side. What wears and grows beside it is land_use/grass_edge.rs.
 use super::*;
 use crate::bounded::{Polygon, in_polygon};
 type Point = [f64; 2];
@@ -249,34 +249,32 @@ pub(super) fn append(world: &World, out: &mut Prepared, m: &mut Meter<'_>) -> Re
     m.external_bytes = prev + scratch;
     m.phase(out.retained_bytes())?;
     let refs = lines.iter().collect::<Vec<_>>();
-    for (band, sign) in [([-0.13, 0.], 1.), ([0., 0.16], -1.)] {
-        let mut start = 0;
-        while start < refs.len() {
-            let mut end = start;
-            let mut points = 0;
-            while end < refs.len() && points + refs[end].len() <= 4096 {
-                points += refs[end].len();
-                end += 1;
+    let mut start = 0;
+    while start < refs.len() {
+        let mut end = start;
+        let mut points = 0;
+        while end < refs.len() && points + refs[end].len() <= 4096 {
+            points += refs[end].len();
+            end += 1;
+        }
+        ensure!(end > start, "path border continuous line length");
+        let g = geometry::ribbons(&refs[start..end], &[[-0.13, 0.]], false, m)?;
+        start = end;
+        let first = out.parts.len();
+        finish::append(out, world, g, Kind::PathBorder, None, -932, m)?;
+        for i in first..out.parts.len() {
+            let n = out.parts[i].vertices.len();
+            m.phase(out.retained_bytes() + n * 12)?;
+            let mut values = Vec::new();
+            values.try_reserve_exact(n)?;
+            for v in &out.parts[i].vertices {
+                values.push([distance(&index, v.position, m)?, 0., 0.]);
             }
-            ensure!(end > start, "path border continuous line length");
-            let g = geometry::ribbons(&refs[start..end], &[band], false, m)?;
-            start = end;
-            let first = out.parts.len();
-            finish::append(out, world, g, Kind::PathBorder, None, -932, m)?;
-            for i in first..out.parts.len() {
-                let n = out.parts[i].vertices.len();
-                m.phase(out.retained_bytes() + n * 12)?;
-                let mut values = Vec::new();
-                values.try_reserve_exact(n)?;
-                for v in &out.parts[i].vertices {
-                    values.push([distance(&index, v.position, m)? * sign, 0., 0.]);
-                }
-                out.parts[i].hold = Some(values);
-                ensure!(
-                    out.retained_bytes() <= m.output_limit(),
-                    "path border retained budget"
-                );
-            }
+            out.parts[i].hold = Some(values);
+            ensure!(
+                out.retained_bytes() <= m.output_limit(),
+                "path border retained budget"
+            );
         }
     }
     m.external_bytes = prev;

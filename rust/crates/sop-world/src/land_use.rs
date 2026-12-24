@@ -25,6 +25,8 @@ mod mends;
 mod kerb_row;
 #[cfg(not(target_arch="wasm32"))]
 mod cellar;
+#[cfg(not(target_arch="wasm32"))]
+mod grass_edge;
 use std::{
     collections::{BTreeMap, HashMap},
     mem::size_of,
@@ -146,6 +148,9 @@ pub const SPECS: &[Spec] = &[
     spec!("funicular", 9, [110, 106, 98], 0),
     #[cfg(not(target_arch="wasm32"))]
     Spec{name:"street_wear",pattern:255,rgb:[0;3],alpha:0.42,season:0},
+    // Its own shader reads the colours from the strip (land_use/grass_edge.rs).
+    #[cfg(not(target_arch="wasm32"))]
+    Spec{name:"grass_edge",pattern:254,rgb:[110,138,78],alpha:1.,season:0},
     #[cfg(not(target_arch="wasm32"))]
     Spec{name:"wall_shade",pattern:255,rgb:[0;3],alpha:0.5,season:0},
     #[cfg(not(target_arch="wasm32"))]
@@ -160,7 +165,7 @@ pub const SPECS: &[Spec] = &[
     spec!("station_edge", 0, [209,199,178], 0),
 ];
 // The concrete bed and wall contact shade follow the grooved rails.
-pub const EARLY_LAYERS:usize=SPECS.len()-8*cfg!(not(target_arch="wasm32")) as usize;
+pub const EARLY_LAYERS:usize=SPECS.len()-9*cfg!(not(target_arch="wasm32")) as usize;
 #[cfg(not(target_arch="wasm32"))]
 pub const WOOD_EDGE:usize=EARLY_LAYERS-1;
 #[cfg(not(target_arch="wasm32"))]
@@ -168,8 +173,10 @@ pub const FUNICULAR:usize=EARLY_LAYERS;
 #[cfg(not(target_arch="wasm32"))]
 pub const STREET_WEAR:usize=FUNICULAR+1;
 #[cfg(not(target_arch="wasm32"))]
-pub const WALL_SHADE:usize=STREET_WEAR+1;
-pub const STATION:usize=EARLY_LAYERS+3*cfg!(not(target_arch="wasm32")) as usize;
+pub const GRASS_EDGE:usize=STREET_WEAR+1;
+#[cfg(not(target_arch="wasm32"))]
+pub const WALL_SHADE:usize=GRASS_EDGE+1;
+pub const STATION:usize=EARLY_LAYERS+4*cfg!(not(target_arch="wasm32")) as usize;
 /// Original layer IDs stay unchanged; the Source's ten court looks precede pitch.
 pub fn source_layers()->impl Iterator<Item=(usize,&'static Spec)>{
  let pitch=SPECS.iter().position(|s|s.name=="pitch").expect("Source pitch layer");
@@ -606,7 +613,7 @@ pub fn prepare(
                 let limits=crate::ground_subdivision::Limits{
                     vertices:131072,indices:786432,bytes:meter.limit-prior,work:meter.left().min(100_000_000),
                 };
-                let a=crate::mapped_water::drape(g,world,true,false,false,limits,cancel)?;
+                let a=crate::mapped_water::drape(g,world,true,false,crate::mapped_water::Depth::Kerbs,limits,cancel)?;
                 if let Some(mesh)=dry_ground_mesh(a,&mut meter,prior)?{
                     finish_layer(mesh,STATION+layer,tile.r#box,&mut prepared,&mut meter,fixed+live)?;
                 }
@@ -624,6 +631,7 @@ pub fn prepare(
         wood::prepare(world,&mut prepared,&mut meter)?;
         if world.source_ground{
             wear::prepare(world,&mut prepared,&mut meter)?;
+            grass_edge::prepare(world,&mut prepared,&mut meter)?;
         }
         shade::walls(world,&mut prepared,&mut meter)?;
     }
