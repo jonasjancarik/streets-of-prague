@@ -140,6 +140,7 @@ pub fn shader() -> Result<String> {
     s.push_str(include_str!("../../../shaders/native_land_use.wgsl"));
     s.push_str(include_str!("../../../shaders/open_ground.wgsl"));
     s.push_str(include_str!("../../../shaders/grass_edge.wgsl"));
+    s.push_str(include_str!("../../../shaders/retaining_walls.wgsl"));
     Ok(s)
 }
 pub(crate) struct Ready {
@@ -818,7 +819,7 @@ impl crate::Renderer {
             }};
             let fragment=match wall {
                 // The sheet has the wall's colour, for the cracks between its faces.
-                Some(Wall::Behind)=>"fs_step_wall",
+                Some(Wall::Behind)=>"fs_wall_behind",
                 Some(Wall::Back)=>"fs_wall_back",
                 Some(Wall::Panel)=>"fs_wall_panel",
                 Some(Wall::Face)=>"fs_step_wall",

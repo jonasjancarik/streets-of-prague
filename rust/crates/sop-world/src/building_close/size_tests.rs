@@ -45,30 +45,47 @@ fn parts(face: &crate::building_stone::CompleteFacade, style: usize) -> String {
 fn walls_near(place: [f64; 3], mut each: impl FnMut(&crate::bounded::World, &Wall)) -> Result<()> {
     source_near(place, |world, _, wall, _| each(world, wall))
 }
+/// The map, once for many tiles.
+struct City {
+    files: Files,
+    index: Arc<crate::MapIndex>,
+    sources: Arc<crate::tile_sources::TileSources>,
+}
 fn tile_near(place: [f64; 3]) -> Result<(crate::tile_job::PreparedTile, [f64; 2])> {
-    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
-    let files = Files { data: public.join("data/praha_now"), public };
-    let index = Arc::new(crate::MapIndex::decode(&ready(files.read("index.json"))?)?);
-    let [x, y] = index.projection()?.to_local(place[1], place[0])?;
-    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let city = City::open()?;
+    let [x, y] = city.index.projection()?.to_local(place[1], place[0])?;
+    let index = &city.index;
     let id = TileId(((x + index.origin[0]) / index.tile).floor() as _, ((y + index.origin[1]) / index.tile).floor() as _);
-    let mut bytes = ready(crate::tile_job::TileBytes::fetch(&files, &index, id))?;
-    ready(bytes.fetch_shell(&files, &index, building_shell::Request::Requested));
-    let tile = bytes
-        .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
-        .with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::Generated)
-        .build_r1(index.clone(), Some(sources), None, || false)?;
-    // The renderer ends the game over a wall style it doesn't know (sop-render, pages.rs).
-    use crate::facade_route::FacadeFamily::{FlatEquipment, OsmBuilding, Shell};
-    for c in tile.facade_chunks.iter() {
-        let known: fn(f32) -> bool = match c.family {
-            Shell => building_shell::drawn,
-            OsmBuilding | FlatEquipment => |w| (0. ..14.).contains(&w),
-            _ => continue,
-        };
-        assert!(c.geometry.attributes.iter().all(|a| known(a.facade[3])), "{:?} has an unknown wall style", c.family);
+    Ok((city.tile(id)?, [x, y]))
+}
+impl City {
+    fn open() -> Result<Self> {
+        let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+        let files = Files { data: public.join("data/praha_now"), public };
+        let index = Arc::new(crate::MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+        Ok(Self { files, index, sources })
     }
-    Ok((tile, [x, y]))
+    fn tile(&self, id: TileId) -> Result<crate::tile_job::PreparedTile> {
+        let Self { files, index, sources } = self;
+        let mut bytes = ready(crate::tile_job::TileBytes::fetch(files, index, id))?;
+        ready(bytes.fetch_shell(files, index, building_shell::Request::Requested));
+        let tile = bytes
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::Generated)
+            .build_r1(index.clone(), Some(sources.clone()), None, || false)?;
+        // The renderer ends the game over a wall style it doesn't know (sop-render, pages.rs).
+        use crate::facade_route::FacadeFamily::{FlatEquipment, OsmBuilding, Shell};
+        for c in tile.facade_chunks.iter() {
+            let known: fn(f32) -> bool = match c.family {
+                Shell => building_shell::drawn,
+                OsmBuilding | FlatEquipment => |w| (0. ..14.).contains(&w),
+                _ => continue,
+            };
+            assert!(c.geometry.attributes.iter().all(|a| known(a.facade[3])), "{:?} has an unknown wall style", c.family);
+        }
+        Ok(tile)
+    }
 }
 fn source_near(place: [f64; 3], mut each: impl FnMut(&crate::bounded::World, &Arc<Source>, &Wall, [f64; 2])) -> Result<()> {
     let (tile, [x, y]) = tile_near(place)?;
@@ -343,6 +360,7 @@ fn write_street() -> Result<()> {
 }
 /// Writes all that stands round a place, with the doors of its garages and sheds, for
 /// assets/street-props/preview.py --scene: `SOP_YARDS=out.bin SOP_FRONTS=lat,lon,metres`.
+/// `SOP_BARE=1` leaves out what hangs on the low walls of houses.
 #[test]
 #[ignore = "needs the map of Prague and writes a file"]
 fn write_yards() -> Result<()> {
@@ -372,7 +390,9 @@ fn write_yards() -> Result<()> {
         put(&c.geometry.vertices, &c.geometry.indices);
     }
     let shell = tile.shell.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().context("no building shell")?;
-    let props = crate::native_bins::street_props::doors_of(&tile.world, &shell.yards);
+    let bare = std::env::var_os("SOP_BARE").is_some();
+    let yards = shell.yards.iter().filter(|f| !bare || !matches!(f.kind, building_shell::yards::Yard::House(_))).cloned().collect::<Vec<_>>();
+    let props = crate::native_bins::street_props::doors_of(&tile.world, &yards);
     println!("{} vertices, {} doors for garages and sheds on the tile, {} of them for cars, {} pieces", words.len() / 9, shell.yards.len(), shell.yards.iter().filter(|f| f.drive_in()).count(), props.len());
     words.insert(0, (words.len() / 9) as f32);
     for p in &props {
@@ -936,4 +956,179 @@ fn a_very_long_wall_always_fits() {
             println!("LONG style {style} look {look}, {bays} bays, {floors} floors: {:.1} MB in full, {cuts:?}", full.peak_bytes as f64 / 1048576.);
         }
     }
+}
+/// What hangs on the low blank walls of houses: how much of it there is, and that every piece is
+/// on a wall that is drawn, stands clear of the ground and of the house next door, and never two
+/// in one place. `SOP_EXTENSIONS=40` takes every fortieth tile of the city, otherwise six quarters.
+#[test]
+#[ignore = "needs the map of Prague"]
+fn blank_walls_of_houses_on_the_map() -> Result<()> {
+    use building_shell::yards::{HOUSES, Part, Yard};
+    let city = City::open()?;
+    let index = &city.index;
+    let tiles = match std::env::var("SOP_EXTENSIONS").ok().and_then(|v| v.parse::<usize>().ok()) {
+        Some(step) => index.tiles.iter().step_by(step).map(|t| TileId(t[0] as i32, t[1] as i32)).collect::<Vec<_>>(),
+        // Ořechovka, Hanspaulka, Spořilov, Břevnov, Žižkov's yards and Nusle.
+        None => [[50.0937, 14.3764], [50.1060, 14.3765], [50.0475, 14.4830], [50.0850, 14.3560], [50.0860, 14.4510], [50.0630, 14.4400]].iter().map(|p| {
+            let [x, y] = index.projection().unwrap().to_local(p[1], p[0]).unwrap();
+            TileId(((x + index.origin[0]) / index.tile).floor() as _, ((y + index.origin[1]) / index.tile).floor() as _)
+        }).collect(),
+    };
+    let mut wrong = Vec::<String>::new();
+    let (mut sum, mut walls, mut most, mut worst) = ([0usize; 7], 0usize, 0, 0.);
+    for &id in &tiles {
+        let Ok(tile) = city.tile(id) else { continue };
+        let Ok(Some(shell)) = tile.shell.as_ref().map(|s| s.as_ref()) else { continue };
+        let all = shell.yards.iter().filter_map(|f| if let Yard::House(p) = f.kind { Some((p, f)) } else { None }).collect::<Vec<_>>();
+        most = most.max(all.len());
+        assert!(all.len() <= HOUSES);
+        walls += all.iter().map(|(_, f)| f.parent).collect::<std::collections::BTreeSet<_>>().len();
+        let mut drawn = std::collections::HashMap::<[i32; 2], Vec<[glam::DVec3; 3]>>::new();
+        for c in tile.facade_chunks.iter() {
+            for t in c.geometry.indices.as_chunks::<3>().0 {
+                let p = t.map(|i| glam::DVec3::from_array(c.geometry.vertices[i as usize].position.map(f64::from)));
+                let (lo, hi) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+                let cells = |lo: f64, hi: f64| ((lo - 0.1) / 8.).floor() as i32..=((hi + 0.1) / 8.).floor() as i32;
+                for i in cells(lo.x, hi.x) {
+                    for j in cells(lo.z, hi.z) {
+                        drawn.entry([i, j]).or_default().push(p);
+                    }
+                }
+            }
+        }
+        for (k, (part, f)) in all.iter().enumerate() {
+            sum[*part as usize] += 1;
+            let [lon, lat] = index.projection()?.to_lon_lat(f.at[0], f.at[1])?;
+            let place = format!("{part:?} {:.1} m at {lat:.6},{lon:.6}, {:.2} to {:.2}, tile {id:?}", f.width, f.level, f.top);
+            let hung = !matches!(part, Part::Edge | Part::Gutter);
+            // Its middle and, but for what follows the top of a wall, its corners.
+            for (u, v) in [(0., 0.5), (-0.45, 0.1), (0.45, 0.1), (-0.45, 0.9), (0.45, 0.9)].into_iter().take(if hung { 5 } else { 1 }) {
+                let p = glam::DVec3::new(f.at[0] - f.normal[1] * u * f.width, f.level + (f.top - f.level) * v, -(f.at[1] + f.normal[0] * u * f.width));
+                let on = drawn.get(&[(p.x / 8.).floor() as i32, (p.z / 8.).floor() as i32]).into_iter().flatten().any(|t| {
+                    let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
+                    let away = (p - t[0]).dot(n);
+                    let q = p - n * away;
+                    away.abs() < 0.05 && n.x * f.normal[0] - n.z * f.normal[1] > 0.99
+                        && (0..3).all(|i| (t[(i + 1) % 3] - t[i]).cross(q - t[i]).dot(n) > -0.02 * (t[(i + 1) % 3] - t[i]).length())
+                });
+                if !on {
+                    wrong.push(format!("not on a wall: {place}"));
+                    break;
+                }
+            }
+            let before = |d: f64| [f.at[0] + f.normal[0] * d, f.at[1] + f.normal[1] * d];
+            let [x, y] = before(0.35);
+            let clear = f.level - tile.world.mapped_fence_height(x, y);
+            worst = f64::min(worst, clear);
+            if clear < -0.03 {
+                wrong.push(format!("{clear:.2} m over the ground: {place}"));
+            }
+            if hung {
+                let out = glam::DVec3::new(f.normal[0], 0., -f.normal[1]);
+                let from = glam::DVec3::new(f.at[0], (f.level + f.top) / 2., -f.at[1]) + out * 0.06;
+                let stands = [from, from + out].iter().flat_map(|p| drawn.get(&[(p.x / 8.).floor() as i32, (p.z / 8.).floor() as i32])).flatten().any(|t| {
+                    let n = (t[1] - t[0]).cross(t[2] - t[0]);
+                    let far = (t[0] - from).dot(n) / out.dot(n);
+                    let q = from + out * far;
+                    (0. ..1.).contains(&far) && n.y.abs() < 0.3 * n.length() && (0..3).all(|i| (t[(i + 1) % 3] - t[i]).cross(q - t[i]).dot(n) > 0.)
+                });
+                if stands {
+                    wrong.push(format!("a building before it: {place}"));
+                }
+            }
+            if matches!(part, Part::Window | Part::Vent) {
+                if clear < 0.25 {
+                    wrong.push(format!("a window in the ground: {place}"));
+                }
+            }
+            for (_, o) in &all[..k] {
+                let [dx, dy] = [o.at[0] - f.at[0], o.at[1] - f.at[1]];
+                let beside = (dx * f.normal[1] - dy * f.normal[0]).abs();
+                let apart = beside > (o.width + f.width) / 2. - 0.02 || (dx * f.normal[0] + dy * f.normal[1]).abs() > 0.3 || o.normal[0] * f.normal[0] + o.normal[1] * f.normal[1] < 0.5 || o.level >= f.top - 0.001 || f.level >= o.top - 0.001;
+                if !apart {
+                    wrong.push(format!("two in one place: {place}"));
+                }
+            }
+            if std::env::var_os("SOP_LIST").is_some() {
+                println!("{place}, faces {:.0}", f.normal[0].atan2(f.normal[1]).to_degrees().rem_euclid(360.));
+            }
+        }
+    }
+    println!("{} tiles, {walls} walls: garage doors, side doors, windows, vents, pipes, gutters, edges {sum:?}; at most {most} on one tile, lowest {worst:.2} m", tiles.len());
+    assert!(wrong.is_empty(), "{} pieces hang wrong:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(sum.iter().all(|n| *n > 0));
+    Ok(())
+}
+/// What the quays, retaining walls and garden walls of the city are built of, and that every
+/// drawn face says so and knows how deep it lies under its top. `SOP_STONES=out.bin` writes what
+/// stands round `SOP_FRONTS=lat,lon,metres`, otherwise every `SOP_EVERY`th tile is counted.
+#[test]
+#[ignore = "needs the map of Prague"]
+fn stone_walls_on_the_map() -> Result<()> {
+    use crate::render_roles::Role;
+    let city = City::open()?;
+    let index = &city.index;
+    let local = |p: &[f64]| index.projection()?.to_local(p[1], p[0]);
+    let id = |[x, y]: [f64; 2]| TileId(((x + index.origin[0]) / index.tile).floor() as _, ((y + index.origin[1]) / index.tile).floor() as _);
+    let place = std::env::var("SOP_FRONTS").unwrap_or("50.08,14.4138,60".into());
+    let place = place.split(',').map(|v| v.parse::<f64>()).collect::<std::result::Result<Vec<_>, _>>()?;
+    let middle = local(&place)?;
+    let step = std::env::var("SOP_EVERY").ok().and_then(|v| v.parse::<usize>().ok());
+    let tiles = step.map_or(vec![id(middle)], |n| index.tiles.iter().step_by(n).map(|t| TileId(t[0] as i32, t[1] as i32)).collect());
+    let mut out = Vec::<f32>::new();
+    // By kind of wall and stone: square metres, triangles of the wall and of its cap stones.
+    let mut sum = std::collections::BTreeMap::<(&str, &str), [f64; 3]>::new();
+    let mut most = 0;
+    for &id in &tiles {
+        let Ok(tile) = city.tile(id) else { continue };
+        let mut here = 0;
+        for c in tile.chunks.iter() {
+            let role = match c.role {
+                Role::StonePanel => 1.,
+                Role::StepWall => 0.,
+                r if r.ground_level().is_some() => 2.,
+                _ => continue,
+            };
+            for t in c.indices.as_chunks::<3>().0 {
+                let v = t.map(|i| c.vertices[i as usize]);
+                let p = v.map(|v| glam::DVec3::from_array(v.position.map(f64::from)));
+                if step.is_none() {
+                    if (p[0].x - middle[0]).hypot(p[0].z + middle[1]) < place[2] {
+                        for (v, p) in v.iter().zip(p) {
+                            out.extend([p.x - middle[0], p.y, p.z + middle[1]].map(|v| v as f32));
+                            out.extend(v.normal.iter().chain(&v.color).chain(&v.uv));
+                            out.push(role);
+                        }
+                    }
+                }
+                if role > 1. { continue }
+                let stone = match v[0].color[0] {
+                    r if r < 0.23 => "ashlar",
+                    r if r < 0.30 => "rubble",
+                    r if r < 0.39 => "concrete",
+                    _ => "plaster",
+                };
+                let cap = v.iter().all(|v| v.uv[1] < -0.001 && v.uv[1] > -0.9);
+                let row = sum.entry((if role > 0.5 { "free" } else { "terrace" }, stone)).or_default();
+                let area = (p[1] - p[0]).cross(p[2] - p[0]).length() / 2.;
+                row[0] += area;
+                row[if cap { 2 } else { 1 }] += 1.;
+                here += usize::from(cap);
+                for v in &v {
+                    let over = (f64::from(v.color[2] / v.color[0]) - 0.70) * 40.;
+                    assert!([0.20, 0.26, 0.34, 0.44].iter().any(|r| (v.color[0] - r).abs() < 1e-4), "{v:?}");
+                    assert!((-0.05..30.1).contains(&over) && v.uv.iter().all(|u| u.is_finite()) && v.uv[1] < 60., "{v:?}");
+                }
+            }
+        }
+        most = most.max(here);
+    }
+    println!("{} tiles, at most {most} triangles of cap stones in one", tiles.len());
+    for (k, [area, wall, cap]) in sum {
+        println!("{k:?}: {area:.0} m2, {wall} triangles, {cap} of cap stones");
+    }
+    if let (None, Ok(path)) = (step, std::env::var("SOP_STONES")) {
+        std::fs::write(path, bytemuck::cast_slice(&out))?;
+    }
+    Ok(())
 }

@@ -573,6 +573,18 @@ rings are a hand wide at most and seen only from close by. At night the lamps, c
 shop windows leave streaks on the wet ground (`source_streaks`). Check wet ground from 0.5, 2
 and 10 m and from above, by day and at night.
 
+The low blank walls of houses, their extensions and built-on garages, get what such walls have:
+a garage door where a car can reach it, a side door on its step, small barred windows, a vent,
+a downpipe and a folded sheet edge along a flat top (`building_shell/extensions.rs`). They are
+inferred from the wall's size, the ground below it and what stands in front.
+
+Quays, retaining walls, parapets and garden walls are dressed stone, rubble, concrete or plaster
+(`sop-world/src/masonry.rs`). The map doesn't say which: by the river they are dressed stone,
+beside railways and motorways concrete, elsewhere it goes by the quarter. The same file gives
+each face its metres along and below the top and sets cap stones that stand proud, which only the
+renderer sees. `retaining_walls.wgsl` draws joints, stains, damp, moss and the odd tag from those
+metres.
+
 Beside a house door, at head height, hang the house's two numbers: the red conscription
 number (číslo popisné) above the blue street number (číslo orientační). They are the
 address's own, from RÚIAN through OpenStreetMap (`pipeline/build_addresses.py` →

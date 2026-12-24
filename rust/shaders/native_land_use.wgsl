@@ -263,23 +263,21 @@ fn sheet_clip(surface:vec3<f32>,offset:vec3<f32>)->vec4<f32>{
     o.world=position;
     o.normal=normal;
     o.color=colour;
-    o.wear_local=vec3(uv.x,1.-uv.y,0.);
+    o.wear_local=vec3(uv,0.);
     o.lay=0.;
     o.clip=camera.view_projection*vec4(position,1.);
     o.view_depth=o.clip.w;
     return o;
 }
 @fragment fn fs_wall_panel(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
-    let stone=textureSample(quay_map,quay_sampler,i.wear_local.xy).rgb;
-    let n=normalize(select(-i.normal,i.normal,front));
-    let lit=source_ground_lit(stone,n,i.world,0.);
+    let lit=wall_surface(i,normalize(select(-i.normal,i.normal,front)),true);
     return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
 @vertex fn vs_step_wall(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) colour:vec3<f32>,@location(3) uv:vec2<f32>,@builtin(instance_index) behind:u32)->Output{
     var o:Output;
     let bottom=uv.x<0.;
     let u=select(uv.x,-1.-uv.x,bottom);
-    o.wear_local=vec3(u,1.-uv.y,0.);
+    o.wear_local=vec3(u,uv.y,0.);
     var offset=normal*(-0.05*f32(behind));
     if bottom && behind!=0u {offset.y-=.35;}
     o.world=position+offset;
@@ -292,12 +290,7 @@ fn sheet_clip(surface:vec3<f32>,offset:vec3<f32>)->vec4<f32>{
 }
 @fragment fn fs_wall_back()->@location(0) vec4<f32>{return vec4(0.);}
 @fragment fn fs_step_wall(i:Output)->@location(0) vec4<f32>{
-    let stone=textureSample(quay_map,quay_sampler,i.wear_local.xy).rgb;
-    let concrete=textureSample(concrete_map,asphalt_sampler,i.wear_local.xy).rgb;
-    // The dry retaining colour is #9d988c and the quay is #7c776c.
-    let base=select(concrete,stone,i.color.r<.26);
-    let colour=source_dig_colour(base,i.world,true);
-    let lit=source_ground_lit(colour,normalize(i.normal),i.world,0.);
+    let lit=wall_surface(i,normalize(i.normal),false);
     let c=source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
     if(source_cut_hidden(i.world)){discard;}
     return c;

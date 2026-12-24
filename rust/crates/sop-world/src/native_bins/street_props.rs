@@ -36,7 +36,7 @@ pub(super) const SOLIDS: usize = 160;
 /// Mapped shops looked at on one tile.
 pub(crate) const FRONTS: usize = 384;
 pub(super) const MAX_BYTES: usize =
-    (LIMIT + 2 * crate::villa_fences::MAX_PIECES + planting::PLANTS + sports::PIECES + graves::PIECES + play::PIECES + fuel::PIECES + 3 * crate::building_shell::yards::LIMIT) * (size_of::<Prop>() + size_of::<[f32; 2]>()) + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
+    (LIMIT + 2 * crate::villa_fences::MAX_PIECES + planting::PLANTS + sports::PIECES + graves::PIECES + play::PIECES + fuel::PIECES + 3 * crate::building_shell::yards::DOORS + crate::building_shell::yards::HOUSES) * (size_of::<Prop>() + size_of::<[f32; 2]>()) + SOLIDS * size_of::<Spot>() + FRONTS * (size_of::<Frontage>() + size_of::<ShopLight>());
 /// Fast food and bistros: fewer tables, no beer and no board.
 const SNACKS: u8 = 8;
 /// Coffee and cakes: café, ice cream, confectioner's.

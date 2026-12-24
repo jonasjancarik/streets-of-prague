@@ -1175,7 +1175,7 @@ impl World {
         }
         if !perimeter {
             for tile in &world.tiles {
-                let walls = crate::steps::garden_walls_with_source(
+                let mut walls = crate::steps::garden_walls_with_source(
                     &tile.metadata.walls, Some(&world.landmarks),
                     |x, y| {
                         if captured_kerbs {
@@ -1198,6 +1198,7 @@ impl World {
                         Ok(())
                     },
                 )?;
+                crate::masonry::dress(&mut walls, crate::masonry::Wall::Garden, &crate::masonry::Place::new(&tile.metadata));
                 physics::append(buildings.as_mut().unwrap(), walls, captured,render_profile)?;
                 let mut fences=Mesh::default();
                 for row in tile.metadata.walls.iter().filter(|w|w.kind==crate::villa_fences::KIND) {
@@ -2044,7 +2045,7 @@ impl World {
                 }
             }
             if let Some(c)=capture.as_deref_mut(){c.cold_source_work(deck_work)?;}
-            let parapets = crate::steps::parapets_with_source(&edges, &mut |t| {
+            let mut parapets = crate::steps::parapets_with_source(&edges, &mut |t| {
                 if let Some(c)=capture.as_deref_mut(){
                     let mut work=0;
                     let covered=self.bridge_parapet_mask(t,&mut work);
@@ -2055,6 +2056,9 @@ impl World {
             })?;
             self.step_triangles += (walls.faces.vertices.len() + parapets.vertices.len()) / 3;
             record(&edges, &mut self.landing_rails, &mut self.cells, &mut self.placement)?;
+            let place = crate::masonry::Place::new(metadata);
+            crate::masonry::dress(&mut walls.faces, crate::masonry::Wall::Retaining, &place);
+            crate::masonry::dress(&mut parapets, crate::masonry::Wall::Parapet, &place);
             crate::render_roles::mark(&mut walls.faces,crate::render_roles::Role::StepWall)?;
             physics::append(&mut self.mesh, walls.faces, capture.is_some(),render_profile)?;
             physics::append(&mut self.mesh, parapets, capture.is_some(),render_profile)?;

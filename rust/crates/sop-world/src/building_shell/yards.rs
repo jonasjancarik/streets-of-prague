@@ -30,6 +30,20 @@ pub enum Yard {
     Store,
     /// A transformer or a pumping station.
     Service,
+    /// A piece on a low wall of a house (extensions.rs).
+    House(Part),
+}
+/// What hangs on the low blank walls of houses. `level` and `top` are its own lower and upper edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Garage,
+    Door,
+    Window,
+    Vent,
+    Pipe,
+    Gutter,
+    /// The sheet metal along the top of a wall under a flat roof.
+    Edge,
 }
 /// A stretch of wall that takes one door. `at` is on the wall's line, in map axes.
 #[derive(Clone, Copy, Debug)]
@@ -45,8 +59,14 @@ pub struct Front {
     pub flat: bool,
     /// A road or a lane leads past.
     pub lane: bool,
+    /// The same for all pieces of one house, and the triangle of the shell they hang on.
+    pub paint: u16,
+    pub parent: u32,
 }
-pub const LIMIT: usize = 192;
+/// Doors of yard buildings on one tile, then pieces on the walls of houses.
+pub const DOORS: usize = 192;
+pub const HOUSES: usize = 640;
+pub const LIMIT: usize = DOORS + HOUSES;
 /// How far a car comes to its garage, and the narrowest wall with a garage door or a small one.
 const LANE: f64 = 16.;
 const CAR: f64 = 2.2;
@@ -109,6 +129,67 @@ pub(super) fn tar(input: &Inputs, vertices: &mut [Vertex], codes: &[u8], work: &
     }
     Ok(())
 }
+/// The roads, lanes and paved yards of a tile, as far as a car or a person needs them.
+pub(super) struct Ways {
+    lanes: Vec<[P2; 2]>,
+    /// Each with its bounds and how well one drives on it.
+    paved: Vec<([f64; 4], Polygon, f64)>,
+}
+impl Ways {
+    pub(super) fn new(world: &World) -> Self {
+        let tile = world.tiles.first().map(|t| &t.metadata);
+        let lanes = tile
+            .into_iter()
+            .flat_map(|t| &t.drive)
+            .filter(|s| !s.tunnel && !s.bridge)
+            .flat_map(|s| s.pts.windows(2).map(|p| [[p[0][0], p[0][1]], [p[1][0], p[1][1]]]))
+            .collect::<Vec<_>>();
+        // Most yards between garages are in the map only as tarmac, without a line to drive along.
+        let paved = tile
+            .into_iter()
+            .flat_map(|t| {
+                let of = |map: &'_ std::collections::BTreeMap<String, Vec<Polygon>>, key: &str, worth: f64| map.get(key).into_iter().flatten().cloned().map(|p| (p, worth)).collect::<Vec<_>>();
+                [("road", 1.), ("sett", 1.), ("pavement_asphalt", 0.8), ("dirt", 0.8), ("pavement", 0.5), ("path", 0.2)]
+                    .into_iter()
+                    .flat_map(|(k, worth)| of(&t.roads, k, worth))
+                    .chain(of(&t.areas, "parking", 1.))
+                    .collect::<Vec<_>>()
+            })
+            .map(|(p, worth)| {
+                let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+                for q in p.iter().flatten() {
+                    b = [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])];
+                }
+                (b, p, worth)
+            })
+            .collect::<Vec<_>>();
+        Self { lanes, paved }
+    }
+    /// How far before a place on a wall the next lane is, unless something is in the way, and
+    /// how much of the ground between is paved. `at` gives the point so many metres before it.
+    pub(super) fn reach(&self, at: impl Fn(f64) -> P2, shut: impl Fn(P2, P2) -> bool, work: &mut u64) -> (Option<f64>, f64) {
+        *work += self.lanes.len() as u64;
+        let (a, b) = (at(0.3), at(LANE));
+        let hit = self.lanes.iter().filter_map(|l| meet(a, b, l[0], l[1])).fold(f64::INFINITY, f64::min);
+        let hit = (hit.is_finite() && !shut(a, [a[0] + (b[0] - a[0]) * hit, a[1] + (b[1] - a[1]) * hit])).then_some(hit * LANE);
+        let mut tarmac = 0.;
+        for out in [1.2, 2.8, 4.5] {
+            let p = at(out);
+            let mut best = 0f64;
+            for (b, rings, worth) in &self.paved {
+                *work += 1;
+                if p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] && *worth > best {
+                    *work += rings.iter().map(Vec::len).sum::<usize>() as u64;
+                    if inside(p, rings) {
+                        best = *worth;
+                    }
+                }
+            }
+            tarmac += best;
+        }
+        (hit, tarmac)
+    }
+}
 /// Part of one wall in front of one building.
 struct Run {
     shape: usize,
@@ -129,32 +210,7 @@ pub(super) fn prepare(world: &World, input: &Inputs, vertices: &[Vertex], attrs:
     if yards.is_empty() {
         return Ok((plain, Vec::new()));
     }
-    let tile = world.tiles.first().map(|t| &t.metadata);
-    let lanes = tile
-        .into_iter()
-        .flat_map(|t| &t.drive)
-        .filter(|s| !s.tunnel && !s.bridge)
-        .flat_map(|s| s.pts.windows(2).map(|p| [[p[0][0], p[0][1]], [p[1][0], p[1][1]]]))
-        .collect::<Vec<_>>();
-    // Most yards between garages are in the map only as tarmac, without a line to drive along.
-    let paved = tile
-        .into_iter()
-        .flat_map(|t| {
-            let of = |map: &'_ std::collections::BTreeMap<String, Vec<Polygon>>, key: &str, worth: f64| map.get(key).into_iter().flatten().cloned().map(|p| (p, worth)).collect::<Vec<_>>();
-            [("road", 1.), ("sett", 1.), ("pavement_asphalt", 0.8), ("dirt", 0.8), ("pavement", 0.5), ("path", 0.2)]
-                .into_iter()
-                .flat_map(|(k, worth)| of(&t.roads, k, worth))
-                .chain(of(&t.areas, "parking", 1.))
-                .collect::<Vec<_>>()
-        })
-        .map(|(p, worth)| {
-            let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-            for q in p.iter().flatten() {
-                b = [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])];
-            }
-            (b, p, worth)
-        })
-        .collect::<Vec<_>>();
+    let ways = Ways::new(world);
     for (n, w) in walls.iter().enumerate() {
         charge(work, yards.len() as u64)?;
         let along = [(w.b[0] - w.a[0]) / w.length, (w.b[1] - w.a[1]) / w.length];
@@ -200,33 +256,15 @@ pub(super) fn prepare(world: &World, input: &Inputs, vertices: &[Vertex], attrs:
             if free < 0.7 {
                 continue;
             }
-            charge(work, lanes.len() as u64)?;
-            let (a, b) = (at(middle, 0.3), at(middle, LANE));
-            let hit = lanes.iter().filter_map(|l| meet(a, b, l[0], l[1])).fold(f64::INFINITY, f64::min);
-            let lane = hit.is_finite() && !near.iter().any(|(i, s)| {
-                let end = [a[0] + (b[0] - a[0]) * hit, a[1] + (b[1] - a[1]) * hit];
-                *i != shape && s.rings.iter().any(|r| (0..r.len()).any(|i| meet(a, end, r[i], r[(i + 1) % r.len()]).is_some()))
-            });
-            let mut tarmac = 0.;
-            for out in [1.2, 2.8, 4.5] {
-                let p = at(middle, out);
-                let mut best = 0f64;
-                for (b, rings, worth) in &paved {
-                    charge(work, 1)?;
-                    if p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] && *worth > best {
-                        charge(work, rings.iter().map(Vec::len).sum::<usize>() as u64)?;
-                        if inside(p, rings) {
-                            best = *worth;
-                        }
-                    }
-                }
-                tarmac += best;
-            }
-            let lane = lane || tarmac >= 1.8;
+            let shut = |a: P2, end: P2| near.iter().any(|(i, s)| *i != shape && s.rings.iter().any(|r| (0..r.len()).any(|i| meet(a, end, r[i], r[(i + 1) % r.len()]).is_some())));
+            let mut looked = 0;
+            let (hit, tarmac) = ways.reach(|out| at(middle, out), shut, &mut looked);
+            charge(work, looked)?;
+            let lane = hit.is_some() || tarmac >= 1.8;
             // A single garage is entered at its narrow end.
             let size = yards.iter().find(|(i, _)| *i == shape).map_or(0., |y| y.1.1);
             let broad = size < 45. && (to - from).powi(2) > size * 1.25;
-            let score = if hit.is_finite() && lane { 14. - hit * 6. } else { 0. } + tarmac * 7. + free - if broad { 9. } else { 0. };
+            let score = hit.map_or(0., |m| 14. - m / LANE * 6.) + tarmac * 7. + free - if broad { 9. } else { 0. };
             runs.push(Run { shape, wall: n, at: at(middle, 0.), normal: [w.nx, -w.nz], from, to, score, lane });
         }
     }
@@ -257,7 +295,7 @@ pub(super) fn prepare(world: &World, input: &Inputs, vertices: &[Vertex], attrs:
         let bays = if kind == Yard::Garage && length > 5. { (length / 3.05).round().max(1.) } else { 1. };
         let width = length / bays;
         for k in 0..bays as usize {
-            if out.len() == LIMIT {
+            if out.len() == DOORS {
                 return Ok((plain, out));
             }
             let s = r.from + (k as f64 + 0.5) * width;
@@ -273,15 +311,26 @@ pub(super) fn prepare(world: &World, input: &Inputs, vertices: &[Vertex], attrs:
             if !low.is_finite() || low - level < 1.75 {
                 continue;
             }
-            out.push(Front { kind, at: at(s, 0.), normal: [w.nx, -w.nz], width, level, top: low, flat: high - low < 0.1, lane: r.lane });
+            out.push(Front { kind, at: at(s, 0.), normal: [w.nx, -w.nz], width, level, top: low, flat: high - low < 0.1, lane: r.lane, paint: 0, parent: w.tris[0] as u32 });
         }
     }
     Ok((plain, out))
 }
+/// The doors of the tile's OpenStreetMap buildings after those of the surveyed ones, where the
+/// two do not lie on each other.
+pub(super) fn join(mine: &mut Vec<Front>, other: Vec<Front>) {
+    let have = mine.len();
+    for f in other {
+        let twice = matches!(f.kind, Yard::House(_)) && mine[..have].iter().any(|o| (o.at[0] - f.at[0]).hypot(o.at[1] - f.at[1]) < (o.width + f.width) / 2. && o.level < f.top && f.level < o.top);
+        if !twice && mine.len() < LIMIT {
+            mine.push(f);
+        }
+    }
+}
 /// Whether a car fits through.
 impl Front {
     pub fn drive_in(&self) -> bool {
-        self.width >= CAR && self.top - self.level >= 1.95 && (self.kind == Yard::Garage || self.kind == Yard::Store && self.lane && self.width >= 2.5)
+        self.width >= CAR && self.top - self.level >= 1.95 && (matches!(self.kind, Yard::Garage | Yard::House(Part::Garage)) || self.kind == Yard::Store && self.lane && self.width >= 2.5)
     }
 }
 #[cfg(test)]

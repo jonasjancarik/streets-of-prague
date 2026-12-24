@@ -95,9 +95,10 @@ pub(super) struct Wall {
     pub(super) base: f64,
     foot: Vec<f64>,
     top: f64,
-    top_y: f64,
-    rows: Vec<i32>,
-    bay: f64,
+    pub(super) top_y: f64,
+    /// How many storeys have windows in each bay: 0 where the wall is too low for any.
+    pub(super) rows: Vec<i32>,
+    pub(super) bay: f64,
 }
 pub(super) fn inside(p: [f64; 2], rings: &Polygon) -> bool {
     let mut at = false;
@@ -601,7 +602,7 @@ fn rows(a: &mut [[f32; 4]], wall: &mut Wall, s: usize, fit: f64) {
 }
 /// The most a wall may end over its pavement and still be taken down to it.
 const GAP: f64 = 2.2;
-fn lowest(w: &Wall, vertices: &[Vertex]) -> f64 {
+pub(super) fn lowest(w: &Wall, vertices: &[Vertex]) -> f64 {
     w.tris.iter().flat_map(|t| &vertices[t * 3..t * 3 + 3]).map(|v| f64::from(v.position[1])).fold(f64::INFINITY, f64::min)
 }
 /// The surveyed houses stand on one flat base, which on a slope can end in the air: such
@@ -758,7 +759,7 @@ pub(super) fn place_with_cancel(
     }
     let owners = owner(&vertices, &attrs, base, |_| false);
     let mut shops = stand(world, input, &mut vertices, &mut attrs, &mut walls, &owners, stats)?;
-    let (plain, yards) = super::yards::prepare(world, input, &vertices, &attrs, &walls, &mut stats.work)?;
+    let (plain, mut yards) = super::yards::prepare(world, input, &vertices, &attrs, &walls, &mut stats.work)?;
     for t in plain.iter().flat_map(|&i| &walls[i].tris) {
         for a in &mut attrs[t * 3..t * 3 + 3] {
             a[3] = a[3] % 5. + if osm.is_none() { BARE } else { 5. };
@@ -974,6 +975,11 @@ pub(super) fn place_with_cancel(
             let at=[(p[0][0]+p[1][0]+p[2][0])/3.,-(p[0][2]+p[1][2]+p[2][2])/3.];
             canopies.iter().any(|c|c.holds(at))
         }).map(|t|t as u32));
+    }
+    hidden.sort_unstable();hidden.dedup();
+    if !support_only{
+        let found=super::extensions::prepare(world,input,&vertices,&attrs,&walls,&owners,&plain,&hidden,codes,&yards,&mut stats.work)?;
+        yards.extend(found);
     }
     // Nothing stands on a petrol station's roof: no chimneys, no roof windows.
     let bare_roofs=if canopies.is_empty(){None}else{

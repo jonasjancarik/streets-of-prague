@@ -53,6 +53,7 @@ pub mod landmark_roofs;
 pub mod landmarks;
 pub mod levels;
 mod map_index_owner;
+mod masonry;
 pub mod models;
 pub mod mission_places;
 pub mod mapped_fences;

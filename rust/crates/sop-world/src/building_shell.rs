@@ -9,6 +9,7 @@ mod passage_roofs;
 mod roof_coverings;
 mod roof_surface;
 mod sky;
+mod extensions;
 pub mod yards;
 #[cfg(test)]
 mod tests;
@@ -465,7 +466,7 @@ impl Receipt {
             },(Err(a),Err(b))=>Err(format!("IPR: {a}; OSM: {b}")),(Err(e),_)|(_,Err(e))=>Err(e),
         };
         if self.stats.gables[0].is_none(){self.stats.gables=other.stats.gables;}
-        self.yards.extend(other.yards);self.yards.truncate(yards::LIMIT);
+        yards::join(&mut self.yards,other.yards);
         self.stats.raw_triangles+=other.stats.raw_triangles;self.stats.groups+=other.stats.groups;self.stats.party_groups+=other.stats.party_groups;self.stats.mapped_groups+=other.stats.mapped_groups;self.stats.eligible_triangles+=other.stats.eligible_triangles;self.stats.output_triangles+=other.stats.output_triangles;self.stats.excluded_parents+=other.stats.excluded_parents;self.stats.unprepared_roof_parents+=other.stats.unprepared_roof_parents;self.stats.passage_roof_parents+=other.stats.passage_roof_parents;self.stats.passage_roof_triangles+=other.stats.passage_roof_triangles;self.stats.bytes+=other.stats.bytes;self.stats.context_bytes+=other.stats.context_bytes;self.stats.work=self.stats.work.checked_add(other.stats.work).context("whole building Shell work")?;self.stats.preparation_bound=self.stats.preparation_bound.max(other.stats.preparation_bound);self.stats.worker_phase_bound=self.stats.worker_phase_bound.max(other.stats.worker_phase_bound);charge(&mut self.stats.work,inventory_work as u64)?;
         self.stats.bytes=self.stats.bytes.checked_sub(old_close_bytes).and_then(|b|b.checked_add(self.close.as_ref().map_or(0,|s|s.bytes))).context("final joined close invoice")?;
         self.source_digest=digest;Ok(self)
@@ -567,7 +568,8 @@ pub fn drawn(style: f32) -> bool {
 }
 #[allow(clippy::too_many_arguments,reason="One Source placement packet and its actual same-worker finishing context")]
 fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:Stats,source_hash:[u8;32],excluded:&[u32],sky:Option<&crate::sky_view::Field>,all_views:bool)->Result<Prepared>{
-    let (faces,attrs,parents,mapped,specs,roof_chunks,roof_stats,yards)=placed;
+    let (faces,attrs,parents,mapped,specs,roof_chunks,roof_stats,mut yards)=placed;
+    extensions::keep_on_walls(&mut yards,&faces,&parents,|p|excluded.binary_search(&p).is_ok()||world.landmarks.excludes(p));
     stats.roof_clutter=roof_stats;
     stats.work=stats.work.checked_add(roof_stats.work).context("roof clutter shell work")?;
     let cut=passage_roofs::Cuts::prepare(world,&faces,&attrs,&parents,excluded,&mut stats)?;
