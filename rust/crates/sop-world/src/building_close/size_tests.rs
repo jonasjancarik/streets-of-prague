@@ -460,6 +460,40 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
     ensure!(failed == 0, "{failed} fronts do not fit");
     Ok(())
 }
+/// Trees stand in every map area named in `SOP_AREAS=i,j;i,j`. Where they fail, nothing else
+/// stands on the streets for areas around, and the game waits for them for good.
+#[test]
+#[ignore = "needs the map of Prague"]
+fn trees_stand_in_these_areas() -> Result<()> {
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files { data: public.join("data/praha_now"), public };
+    let index = Arc::new(crate::MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let mut failed = 0;
+    let list = std::env::var("SOP_AREAS").unwrap_or("66,64".into());
+    for area in list.split(';') {
+        let (i, j) = area.split_once(',').context("i,j")?;
+        let id = TileId(i.parse()?, j.parse()?);
+        let build = || {
+            ready(crate::tile_job::TileBytes::fetch(&files, &index, id))?
+                .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+                .with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::Generated)
+                .with_standing_request(crate::standing_trees::Request::Requested)
+                .build_r1(index.clone(), Some(sources.clone()), None, || false)
+        };
+        let error = match build() {
+            Ok(tile) => tile.world.standing_error.clone(),
+            Err(e) => Some(format!("no tile: {e:#}")),
+        };
+        if let Some(error) = error {
+            failed += 1;
+            println!("{area}: {error}");
+        }
+    }
+    println!("{failed} of {} areas failed", list.split(';').count());
+    ensure!(failed == 0);
+    Ok(())
+}
 /// Where the enamel plates hang round `SOP_FRONTS`, with a place to stand and look at each:
 /// latitude, longitude, compass heading and pitch as the picture script takes them.
 #[test]

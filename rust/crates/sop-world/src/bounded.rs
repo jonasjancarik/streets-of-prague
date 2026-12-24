@@ -2210,11 +2210,14 @@ impl World {
     }
     /// Source land worker samples EVERY declared bridge groundAt (unmasked),
     /// then takes only its positive height above actual terrain. No guessed room.
+    /// Under a deck whose height the map lacks there is no room for a tree: refusing the whole
+    /// tile over one left the streets around it without furniture, and the game waiting for it.
     pub fn standing_tree_room(&self,x:f64,y:f64)->Result<crate::tree_instances::Room,crate::tree_instances::Error>{
         use crate::tree_instances::{Room,Error};
         let ground=self.ground(x,y);if !ground.is_finite()||self.levels.len()!=self.tiles[0].metadata.structures.len(){return Err(Error::Room);}
+        const UNKNOWN_DECK: f64 = 0.01;
         let mut room=f64::INFINITY;
-        for (l,s) in self.levels.iter().zip(&self.tiles[0].metadata.structures){if s.kind!=crate::levels::Kind::Bridge{continue;}let h=self.unmasked_level_height(l,s,x,y);if !h.is_finite(){if !l.mask.at(x,y){continue;}return Err(Error::Room);}let d=h-ground;if d>0.{room=room.min(d);}}
+        for (l,s) in self.levels.iter().zip(&self.tiles[0].metadata.structures){if s.kind!=crate::levels::Kind::Bridge{continue;}let h=self.unmasked_level_height(l,s,x,y);if !h.is_finite(){if l.mask.at(x,y){room=UNKNOWN_DECK;}continue;}let d=h-ground;if d>0.{room=room.min(d);}}
         Ok(if room.is_finite(){Room::Clearance(room)}else{Room::NoDeck})
     }
     pub fn raw_level_height(&self, x: f64, y: f64, number: i32) -> f64 {
