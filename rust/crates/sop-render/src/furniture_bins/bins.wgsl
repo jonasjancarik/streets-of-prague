@@ -26,7 +26,7 @@ struct SharedLight{sun:vec4<f32>,radiance:vec4<f32>,sky:vec4<f32>,ground:vec4<f3
 @group(3) @binding(3) var clouds:texture_2d<f32>;
 @group(3) @binding(4) var cloud_sampler:sampler;
 struct Out{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) local:vec3<f32>,@location(5) depth:f32,@location(6) @interpolate(flat) kind:f32};
-fn vertex(p:vec3<f32>,n:vec3<f32>,c:vec3<f32>,uv:vec2<f32>,index:u32)->Out{var o:Out;let m=models[index];let w=vec4((m*vec4(p,1.)).xyz,1.);o.kind=m[0].w;o.world=w.xyz;o.clip=camera.view_projection*w;o.normal=(m*vec4(n,0.)).xyz;o.color=c;if(o.kind==39.){let paints=array<vec3<f32>,4>(vec3(0.66538730,0.23074005,0.16826940),vec3(0.74540421,0.46207700,0.15292615),vec3(0.24620133,0.42326767,0.37123768),vec3(0.28314874,0.46207700,0.55834039));o.color*=paints[u32(m[1].w)];}o.uv=uv;
+fn vertex(p:vec3<f32>,n:vec3<f32>,c:vec3<f32>,uv:vec2<f32>,index:u32)->Out{var o:Out;let m=models[index];let w=vec4((m*vec4(p,1.)).xyz,1.);o.kind=m[0].w;o.world=w.xyz;o.clip=eye_clip(camera.view_projection,eye_offset(m,p,camera.eye.xyz),camera.eye.xyz);o.normal=(m*vec4(n,0.)).xyz;o.color=c;if(o.kind==39.){let paints=array<vec3<f32>,4>(vec3(0.66538730,0.23074005,0.16826940),vec3(0.74540421,0.46207700,0.15292615),vec3(0.24620133,0.42326767,0.37123768),vec3(0.28314874,0.46207700,0.55834039));o.color*=paints[u32(m[1].w)];}o.uv=uv;
  if((o.kind==17.||o.kind==43.)&&uv.y>.75){
     let face=select(0u,3u,uv.x>.4);
     let edition=(u32(m[1].w)+face)%6u;

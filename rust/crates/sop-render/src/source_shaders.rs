@@ -434,7 +434,16 @@ mod tests {
             }
             Ok(())
         }
+        fn placed(source:&str)->Result<(),String>{
+            use wgpu::naga;
+            let source=crate::eye_relative::place(source.into());
+            if source.contains("struct Camera")&&source.contains("eye:vec4<f32>")&&source.contains("camera.view_projection*world"){return Err("a plain camera product is left".into());}
+            let module=naga::front::wgsl::parse_str(&source).map_err(|e|format!("by way of the eye: {}",e.emit_to_string(&source)))?;
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all()).validate(&module).map_err(|e|format!("by way of the eye: {e:?}"))?;
+            Ok(())
+        }
         fn validate(source:&str)->Result<(),String>{
+            placed(source)?;
             portable(source)?;
             #[cfg(not(target_arch="wasm32"))]
             let source=crate::car_probe::installed_shader(source.into()).map_err(|e|format!("Native probe creation adapter: {e:#}"))?;

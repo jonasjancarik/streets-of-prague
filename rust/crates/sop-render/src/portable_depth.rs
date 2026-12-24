@@ -67,6 +67,10 @@ pub(crate) fn create(
     mut desc: wgpu::ShaderModuleDescriptor<'_>,
 ) -> wgpu::ShaderModule {
     {desc.source=match desc.source{wgpu::ShaderSource::Wgsl(source)=>wgpu::ShaderSource::Wgsl(crate::shadow_quality::declare(source,false).unwrap_or_else(|error|Cow::Owned(format!("// Source filter declaration refused: {error:#}\nSOURCE_FILTER_DECLARATION_REFUSED")))),other=>other};}
+    desc.source = match desc.source {
+        wgpu::ShaderSource::Wgsl(source) => wgpu::ShaderSource::Wgsl(crate::eye_relative::place(source)),
+        other => other,
+    };
     if is_gl(device) {
         desc.source = match desc.source {
             wgpu::ShaderSource::Wgsl(source) => wgpu::ShaderSource::Wgsl(posed(source)),
