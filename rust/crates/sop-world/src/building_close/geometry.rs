@@ -683,8 +683,10 @@ pub(crate) fn prepare_limited(
         };
         for [l, b, r, t] in slope.base([minx, maxx], miny) {
             for x in slope::paces(l, r) {
-                // Rough render: a wall picture would stretch in waves along a falling pavement.
-                band(&mut out, x, b, t.min(maxy), 206, set.is_none().then(|| color(0xb0aa9e)))?;
+                // Rough render, or the coat of a modelled front: a wall picture would stretch
+                // in waves along a falling pavement.
+                let (layer, paint) = if set.is_some() { (200, None) } else { (206, Some(color(0xb0aa9e))) };
+                band(&mut out, x, b, t.min(maxy), layer, paint)?;
             }
         }
         let upper_rows = if style == 3 {

@@ -32,37 +32,49 @@ fn ruled_joint(p:vec2<f32>,seed:f32)->vec3<f32>{
  let nick=smoothstep(.66,.92,vnoise(vec2(p.x*4.3+seed,course*3.1))*.62+vnoise(vec2(p.x*23.,course*5.7+seed))*.38);
  return vec3(p.y-course*.37+sag,course,nick);
 }
-// Where the coat has come off: 0 to 1, in lobes with a ragged edge.
-fn plaster_loss(p:vec2<f32>,seed:f32)->f32{return vnoise(p*vec2(.9,1.25)+vec2(seed,seed*.31))*.68+vnoise(p*vec2(4.7,5.3)+vec2(seed*.7,3.))*.24+vnoise(p*vec2(17.,14.))*.08;}
+// Where the coat has come off: 0 to 1, in lobes with a ragged edge. The broadest
+// part alone tells where nothing is missing.
+fn plaster_lobe(p:vec2<f32>,seed:f32)->f32{return vnoise(p*vec2(.9,1.25)+vec2(seed,seed*.31))*.68;}
+fn plaster_edge(p:vec2<f32>,seed:f32)->f32{return vnoise(p*vec2(4.7,5.3)+vec2(seed*.7,3.))*.24;}
 // The foot of a neglected house: water drawn up from the ground darkens the coat to a wavy
 // line with salts along it, and by corners, doors and the pavement the coat has fallen off
 // down to its first layer or the bricks. arris is 1 at the edge of an opening.
 fn worn_foot(coat:Coat,f:vec4<f32>,seed:f32,worn:f32,arris:f32,width:f32)->Coat{
  var c=coat.color;var slope=coat.slope;let luck=masonry_hash12(vec2(seed*.83+19.,seed*.47+2.));
- let damp=step(.38,fract(luck*7.3))*smoothstep(.45,.75,worn);
- if(damp>0.){
-  let tide=mix(.30,1.15,luck)*(.7+.6*vnoise(vec2(f.x*.55+seed,9.)))+(vnoise(vec2(f.x*3.7,seed+4.))-.5)*.18;let d=f.y-tide;
+ let damp=step(.38,fract(luck*7.3))*smoothstep(.45,.75,worn);let reach=mix(.30,1.15,luck);
+ if(damp>0.&&f.y<reach*1.3+.35){
+  let tide=reach*(.7+.6*vnoise(vec2(f.x*.55+seed,9.)))+(vnoise(vec2(f.x*3.7,seed+4.))-.5)*.18;let d=f.y-tide;
   c=mix(c,c*vec3(.70,.675,.63),(1.-smoothstep(-.30,.03,d))*damp*.75*fade(width,.10,.30));
-  let salts=exp(-pow((d+.02)/.075,2.))*smoothstep(.42,.72,vnoise(f.xy*vec2(7.,11.)+vec2(seed))*.55+vnoise(f.xy*vec2(43.,37.))*.45);
-  c=mix(c,vec3(luma(c)*.5+.30),salts*damp*.55*fade(width,.02,.09));
+  if(abs(d+.02)<.18&&width<.09){
+   let salts=exp(-pow((d+.02)/.075,2.))*smoothstep(.42,.72,vnoise(f.xy*vec2(7.,11.)+vec2(seed))*.55+vnoise(f.xy*vec2(43.,37.))*.45);
+   c=mix(c,vec3(luma(c)*.5+.30),salts*damp*.55*fade(width,.02,.09));
+  }
  }
  var bared=0.;let bare=step(luck,.32)*smoothstep(.60,.85,worn)*fade(width,.035,.09);
  if(bare>0.){
   let corner=max(arris,1.-smoothstep(.0,.16,min(f.x,f.z-f.x)));
   let at=mix(.68,.86,smoothstep(.15,1.9,f.y))-corner*.17*(1.-smoothstep(1.2,2.1,f.y));let soft=.004+width*.9;
-  let loss=plaster_loss(f.xy,seed);let above=plaster_loss(f.xy+vec2(0.,.010+width*.5),seed);
-  let shown=smoothstep(at-soft,at+soft,loss);let lip=shown-smoothstep(at-soft,at+soft,above);
-  let brick=vec2(.29,.077);var q=f.xy/brick;q.x+=step(1.,modulo(floor(q.y),2.))*.5;let e=min(fract(q),vec2(1.)-fract(q))*brick;
-  let joint=1.-smoothstep(.004,.009+width*.6,min(e.x,e.y)+(vnoise(f.xy*61.)-.5)*.006);let own=masonry_hash12(floor(q)+vec2(seed));
-  let clay=mix(vec3(.185,.105,.075),vec3(.30,.185,.125),own)*(.70+.60*vnoise(f.xy*71.));let stock=mix(clay,vec3(.33,.31,.27)*(.8+.4*vnoise(f.xy*97.)),joint);
-  let first=vec3(.31,.285,.245)*(.78+.44*vnoise(f.xy*vec2(53.,47.)));
-  let under=mix(first,stock,smoothstep(at+.055,at+.063+width,loss+(vnoise(f.xy*9.)-.5)*.09));
-  // The coat is a finger thick: its upper edge throws a shadow, its lower one catches light and dust.
-  let soot=mix(.55,1.,smoothstep(0.,1.1,f.y))*(.80+.4*vnoise(f.xy*vec2(3.1,2.3)+vec2(seed)));
-  c=mix(c,under*soot*(1.-.45*clamp(-lip,0.,1.)),shown*bare);
-  bared=shown*bare;
-  let edge=smoothstep(at-.012-soft,at,loss)*(1.-shown);c=mix(c,vec3(luma(c))*vec3(1.12,1.08,1.)+vec3(.03),edge*.35*bare);
-  slope.y=slope.y+lip*.30*bare*fade(width,.006,.02);
+  let lobe=plaster_lobe(f.xy,seed);
+  if(lobe+.34>at-soft){
+   let ragged=vnoise(f.xy*vec2(17.,14.))*.08;let up=f.xy+vec2(0.,.010+width*.5);
+   let loss=lobe+plaster_edge(f.xy,seed)+ragged;
+   if(loss>at-soft-.02){
+    // The coat is a finger thick: its upper edge throws a shadow, its lower one catches light and dust.
+    let above=plaster_lobe(up,seed)+plaster_edge(up,seed)+ragged;
+    let shown=smoothstep(at-soft,at+soft,loss);let lip=shown-smoothstep(at-soft,at+soft,above);
+    var under=vec3(.31,.285,.245)*(.78+.44*vnoise(f.xy*vec2(53.,47.)));
+    let deep=smoothstep(at+.055,at+.063+width,loss+(vnoise(f.xy*9.)-.5)*.09);
+    if(deep>0.){
+     let brick=vec2(.29,.077);var q=f.xy/brick;q.x+=step(1.,modulo(floor(q.y),2.))*.5;let e=min(fract(q),vec2(1.)-fract(q))*brick;let speck=vnoise(f.xy*71.);
+     let joint=1.-smoothstep(.004,.009+width*.6,min(e.x,e.y)+(speck-.5)*.006);let own=masonry_hash12(floor(q)+vec2(seed));
+     let clay=mix(vec3(.185,.105,.075),vec3(.30,.185,.125),own)*(.70+.60*speck);under=mix(under,mix(clay,vec3(.33,.31,.27)*(.8+.4*speck),joint),deep);
+    }
+    let soot=mix(.55,1.,smoothstep(0.,1.1,f.y))*(.80+.4*vnoise(f.xy*vec2(3.1,2.3)+vec2(seed)));
+    c=mix(c,under*soot*(1.-.45*clamp(-lip,0.,1.)),shown*bare);bared=shown*bare;
+    let edge=smoothstep(at-.012-soft,at,loss)*(1.-shown);c=mix(c,vec3(luma(c))*vec3(1.12,1.08,1.)+vec3(.03),edge*.35*bare);
+    slope.y=slope.y+lip*.30*bare*fade(width,.006,.02);
+   }
+  }
  }
  return Coat(c,slope,mix(coat.grit,0.,bared));
 }
@@ -163,7 +175,7 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
    c=mix(c,vec3(luma(c))*vec3(.50,.45,.39)+vec3(.012,.010,.008),wet*(.34+.34*vnoise(f.xy*vec2(7.,11.)+vec2(seed))+.34*drops));
   }
   c=c*mix(.64,1.,smoothstep(0.,1.5,f.y));
-  if(f.y<2.3&&f.y>-.02&&worn>.45&&!modern){let foot=worn_foot(Coat(c,slope,grit),f,seed,worn,arris,width);c=foot.color;slope=foot.slope;grit=foot.grit;}
+  if(f.y<2.3&&finish!=3.&&worn>.45&&!modern){let foot=worn_foot(Coat(c,slope,grit),f,seed,worn,arris,width);c=foot.color;slope=foot.slope;grit=foot.grit;}
  }
  if(finish==2.){
   // Ceramic tiles, 240 by 65 mm, in straight joints, each fired a little differently.
