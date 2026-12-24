@@ -21,9 +21,9 @@ fn pitched_roofs_and_landmarks_use_the_same_source_sun() {
         assert!(family.contains(super::ROOF_TILES));
         assert_eq!(family.matches("fn lm_relief(").count(), 1);
     }
-    assert!(ordinary.contains("lm_seam(seam,rib)"));
-    assert!(ordinary.contains("lm_beaver(c,wp,n,w)"));
-    assert!(landmark.contains("lm_tiles(c,vec2(world.x,-world.z),n,w,slate)"));
+    assert!(ordinary.contains("lm_seam(seam,rib*.4)"));
+    assert!(ordinary.contains("lm_beaver(c,s,wp,n,w)"));
+    assert!(landmark.contains("lm_tiles(c,lm_slope(wp,n),wp,n,w,slate)"));
 }
 
 #[test]

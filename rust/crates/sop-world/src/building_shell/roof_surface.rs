@@ -1,5 +1,5 @@
 //! Source IPR roof attributes, kept separate from canonical physical roof data.
-use super::{Stats, charge};
+use super::{Stats, charge, roof_coverings::{Face, Frame, covering}};
 use crate::Vertex;
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
@@ -198,6 +198,8 @@ pub(super) fn prepare(
     }
     let mut parent = (0..n).collect::<Vec<_>>();
     let mut lines = vec![[0f64; 2]; n];
+    let mut panel = vec![false; n];
+    let mut joined = Vec::new();
     for t in 0..n {
         let nrm = normals[t].map(f64::from);
         if !original(t) || nrm[1] < 0.5 {
@@ -226,18 +228,22 @@ pub(super) fn prepare(
                 if un[1] >= 0.15 {
                     if dot(nrm, un) > 0.995 {
                         inside = true;
-                        if flat && un[1] > 0.97 {
+                        if flat == (un[1] > 0.97) {
                             let ru = root(&mut parent, u);
                             let rt = root(&mut parent, t);
                             parent[ru] = rt;
                         }
                         break;
                     }
+                    if flat && un[1] > 0.97 {
+                        joined.push((t, u));
+                    }
                     roof = if dot(nrm, sub(r, p)) < 0. { 1 } else { 2 };
                 } else if r[1] > p[1].max(q[1]) + 0.3 {
                     above = true;
                 } else {
                     below = true;
+                    panel[t] |= super::placement::panel(codes[u]);
                 }
             }
             if flat && !inside {
@@ -301,6 +307,7 @@ pub(super) fn prepare(
             f[3] = w + grain as f32;
         }
     }
+    places(v, a, &normals, &mut parent, &sum, &panel, &joined, |t| original(t) && normals[t][1] >= 0.15, &soft, &mut stats.work)?;
     // Paired IPR roof windows retain their original two-triangle order.
     let mut t = 0;
     while t + 1 < n {
@@ -324,6 +331,77 @@ pub(super) fn prepare(
             t += 2;
         } else {
             t += 1;
+        }
+    }
+    Ok(())
+}
+/// Gives every connected plane of a roof its covering, and its corners their places on it in
+/// metres (in `uv`), so that sheets, strips and courses begin at an edge and run with it.
+#[allow(clippy::too_many_arguments)]
+fn places(
+    v: &mut [Vertex],
+    a: &mut [[f32; 4]],
+    normals: &[[f32; 3]],
+    parent: &mut [usize],
+    walls: &[[f64; 2]],
+    panel: &[bool],
+    joined: &[(usize, usize)],
+    roof: impl Fn(usize) -> bool,
+    soft: &[bool],
+    work: &mut u64,
+) -> Result<()> {
+    let n = normals.len();
+    charge(work, n as u64 * 24)?;
+    // Level planes that meet share a covering: one roof, only laid to slightly different falls.
+    let mut whole = parent.to_vec();
+    for &(t, u) in joined {
+        let (t, u) = (root(&mut whole, t), root(&mut whole, u));
+        whole[u] = t;
+    }
+    let mut faces = BTreeMap::<usize, Face>::new();
+    let mut falls = BTreeMap::<usize, P>::new();
+    for t in (0..n).filter(|&t| roof(t) && !soft[t]) {
+        let [p, q, r] = [0, 1, 2].map(|k| v[t * 3 + k].position.map(f64::from));
+        let area = length(cross(sub(q, p), sub(r, p))) / 2.;
+        let normal = falls.entry(root(parent, t)).or_default();
+        let face = faces.entry(root(&mut whole, t)).or_default();
+        for k in 0..3 {
+            normal[k] += f64::from(v[t * 3].normal[k]) * area;
+        }
+        face.at = [0, 1].map(|k| face.at[k] + (p[k * 2] + q[k * 2] + r[k * 2]) / 3. * area);
+        face.area += area;
+        face.panel |= panel[t];
+    }
+    for face in faces.values_mut() {
+        face.at = face.at.map(|x| x / face.area.max(1e-9));
+    }
+    let mut frames = BTreeMap::new();
+    for (r, normal) in falls {
+        frames.insert(r, Frame::new(normal, walls[r][1].atan2(walls[r][0]) / 4.));
+    }
+    for t in (0..n).filter(|&t| roof(t) && !soft[t]) {
+        let r = root(parent, t);
+        let frame = frames.get_mut(&r).unwrap();
+        for w in &v[t * 3..t * 3 + 3] {
+            frame.include(w);
+        }
+    }
+    for t in (0..n).filter(|&t| roof(t) && !soft[t]) {
+        let r = root(parent, t);
+        let frame = &frames[&r];
+        let w = a[t * 3][3];
+        let flat = normals[t][1] > 0.97 && !matches!(w, 1. | 2. | 10.);
+        let (cover, colour) =
+            if flat { covering(w.floor(), v[t * 3].color, &faces[&root(&mut whole, t)]) } else { (w, v[t * 3].color) };
+        for i in t * 3..t * 3 + 3 {
+            v[i].uv = frame.place(&v[i]);
+            if flat {
+                v[i].color = colour;
+                a[i][3] = if cover == w.floor() { w } else { cover };
+                if matches!(cover, 3. | 4.) && v[i].normal[1] > 0.9999 {
+                    v[i].normal = frame.lean();
+                }
+            }
         }
     }
     Ok(())

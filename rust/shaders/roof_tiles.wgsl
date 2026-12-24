@@ -13,6 +13,15 @@ fn lm_down(n:vec3<f32>)->vec2<f32>{
     return normalize(d);
 }
 
+// Metres on the slope: x along the eave, y down the fall. For roofs without places of their own.
+fn lm_slope(wp:vec2<f32>,n:vec3<f32>)->vec2<f32>{
+    let down=lm_down(n);
+    return vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down)/max(n.y,.3));
+}
+// A line `half_` metres to either side of d=0, as much of it as a pixel of px metres holds:
+// it thins into the surface instead of breaking up or crawling.
+fn lm_line(d:f32,half_:f32,px:f32)->f32{return clamp((half_+px*.5-abs(d))/px,0.,1.)*min(1.,2.*half_/px);}
+
 // x is the resolved row, y is the average over the full row. Keep the
 // mean directional at normal overhead zoom after individual edges fade.
 fn lm_relief(n:vec3<f32>,down:vec2<f32>,along:f32,lip:f32,sun:vec3<f32>)->vec2<f32>{
@@ -27,6 +36,13 @@ fn lm_relief(n:vec3<f32>,down:vec2<f32>,along:f32,lip:f32,sun:vec3<f32>)->vec2<f
     return vec2(1.)-.42*shadow+.3*lit-.2*tucked;
 }
 
+// One course lying on the next, light from top to bottom by fade.xy over its first fade.z,
+// averaged over a pixel 2*p courses tall: its shadow is often narrower than that.
+fn lm_course(n:vec3<f32>,down:vec2<f32>,y:f32,p:f32,lip:f32,fade:vec3<f32>,sun:vec3<f32>)->f32{
+    let ys=fract(vec3(y-p*.667,y,y+p*.667)+vec3(1.));let l=fade.x+fade.y*smoothstep(vec3(0.),vec3(fade.z),ys);
+    return (l.x*lm_relief(n,down,ys.x,lip,sun).x+l.y*lm_relief(n,down,ys.y,lip,sun).x+l.z*lm_relief(n,down,ys.z,lip,sun).x)/3.;
+}
+
 fn lm_seam(seam:f32,rib:f32)->f32{
     let forward=max(rib,0.);
     let back=max(-rib,0.);
@@ -35,34 +51,36 @@ fn lm_seam(seam:f32,rib:f32)->f32{
     return a*b;
 }
 
-fn lm_tiles(c0:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,w:f32,slate:bool)->vec3<f32>{
+// q: metres on the slope, from lm_slope or the roof's own.
+fn lm_tiles(c0:vec3<f32>,q:vec2<f32>,wp:vec2<f32>,n:vec3<f32>,w:f32,slate:bool)->vec3<f32>{
     let down=lm_down(n);
     let size=select(vec2(.26,.32),vec2(.3,.22),slate);
-    let q=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down)/max(n.y,.3));
     let b=lm_blocks(q,size);
     let row=fract(q.y/size.y);
     let row_tone=.96+.08*lm_hash12(vec2(floor(q.y/size.y),4.7));
     let relief=lm_relief(n,down,row,.14,light.sun.xyz);
-    let overlap=.86+.16*smoothstep(0.,.4,row);
+    let row_map=max(n.y,.3)*size.y;
+    let overlap=lm_course(n,down,row,min(w*.35/row_map,.5),.14,vec3(.86,.16,.4),light.sun.xyz);
     var t=c0*(.9+.2*b.y);
     t*=mix(vec3(1.07,.95,.86),vec3(.95,1.,1.05),fract(b.y*7.3));
     t*=overlap;
-    t=mix(t*.76,t,smoothstep(0.,.012,b.x))*relief.x*row_tone;
+    t*=(1.-.24*lm_line(b.x,.008,w*.7))*row_tone;
     let mean=c0*vec3(1.,.965,.945)*.98;
-    let rows=mean*overlap*relief.x*row_tone;
+    let rows=mean*overlap*row_tone;
     let far=mean*.988*relief.y;
-    let row_map=max(n.y,.3)*size.y;
     let tiles_seen=1.-smoothstep(size.x*.25,size.x*.7,w);
     let rows_seen=1.-smoothstep(row_map*.3,row_map*.7,w);
-    var c=mix(far,mix(rows,t,tiles_seen),rows_seen)*lm_mottle(q,w,row_map);
-    c*=.92+.16*lm_fbm(wp*.22);
-    return mix(c,c*vec3(.86,.9,.8),smoothstep(.62,.75,lm_fbm(wp*.09+vec2(4.)))*.45);
+    let c=mix(far,mix(rows,t,tiles_seen),rows_seen)*lm_mottle(q,w,row_map);
+    return c*(.92+.16*lm_fbm(wp*.22));
 }
 
 fn lm_beaver_end(x:f32)->f32{let u=fract(x)*2.-1.;return 1.-.32*(1.-sqrt(max(0.,1.-u*u)));}
-fn lm_beaver(c0:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,w:f32)->vec3<f32>{
+// The shadow under a course's round ends, averaged across the course and summed from its top to
+// y: differences give what one pixel sees of a line much thinner than it.
+fn lm_ends_sum(y:f32)->f32{let a=clamp(1.-(1.-y)/.32,0.,1.);return .32*(a-.5*(a*sqrt(max(0.,1.-a*a))+asin(a)));}
+fn lm_beaver(c0:vec3<f32>,s:vec2<f32>,wp:vec2<f32>,n:vec3<f32>,w:f32)->vec3<f32>{
     let down=lm_down(n);
-    let q=vec2(dot(wp,vec2(-down.y,down.x)),dot(wp,down)/max(n.y,.3))/vec2(.18,.3);
+    let q=s/vec2(.18,.3);
     let row=floor(q.y);
     let fy=fract(q.y);
     let top=step(fy,lm_beaver_end(q.x));
@@ -71,25 +89,27 @@ fn lm_beaver(c0:vec3<f32>,wp:vec2<f32>,n:vec3<f32>,w:f32)->vec3<f32>{
     let col=floor(x);
     let fx=fract(x);
     let h=lm_hash12(vec2(col,row*2.+(1.-top)));
-    let weather_patch=lm_noise(vec2(col,row)*.23);
-    let row_tone=.96+.08*lm_hash12(vec2(row,4.7));
+    let batch=lm_noise(vec2(col,row)*vec2(.09,.13)+vec2(5.));
+    let row_tone=.97+.06*lm_hash12(vec2(row,4.7));
     let relief=lm_relief(n,down,fy,.16,light.sun.xyz);
-    let overlap=.92+.1*smoothstep(0.,.6,fy);
-    var t=c0*(.78+.36*h)*(1.05-.13*smoothstep(.55,.85,weather_patch));
-    t*=mix(vec3(1.06,.97,.9),vec3(.9,.94,1.),fract(h*7.3));
-    t*=overlap;
-    t*=mix(1.,mix(.45,.72,under),1.-top);
-    t*=mix(.7,1.,smoothstep(0.,.05,min(fx,1.-fx)));
-    t*=relief.x*row_tone;
-    let mean=c0*vec3(.95,.925,.92);
-    let a=1.-clamp((1.-fy)/.32,0.,1.);
-    let gap=1.-sqrt(max(0.,1.-a*a));
-    let rows=mean*overlap*(1.-.42*gap)*relief.x*row_tone;
-    let far=mean*(.99*.971)*relief.y;
     let row_map=max(n.y,.3)*.3;
-    let tiles_seen=1.-smoothstep(.045,.126,w);
-    let rows_seen=1.-smoothstep(row_map*.3,row_map*.7,w);
-    var c=mix(far,mix(rows,t,tiles_seen),rows_seen)*lm_mottle(q*vec2(.18,.3),w,row_map);
-    c*=.93+.14*lm_fbm(wp*.22);
-    return mix(c,c*vec3(.86,.9,.8),smoothstep(.62,.75,lm_fbm(wp*.09+vec2(4.)))*.45);
+    let p=clamp(w*.35/row_map,.01,.5);
+    let overlap=lm_course(n,down,fy,p,.16,vec3(.92,.1,.6),light.sun.xyz);
+    // Tiles come out of the kiln unalike; here and there a roofer has laid a few new ones.
+    var t=c0*(.80+.32*h);
+    t*=mix(vec3(1.06,.97,.9),vec3(.9,.94,1.),fract(h*7.3));
+    t*=mix(vec3(1.),vec3(1.20,1.06,.98),step(.80,batch+.10*h));
+    let shape=overlap*mix(1.,mix(.45,.72,under),1.-top)*mix(.7,1.,smoothstep(0.,.05,min(fx,1.-fx)));
+    let mean=c0*vec3(.95,.925,.92);
+    let gap=(lm_ends_sum(fy+p)-lm_ends_sum(fy-p)+lm_ends_sum(fy+1.+p)-lm_ends_sum(fy+1.-p))/(2.*p);
+    let course=overlap*(1.-.42*gap);
+    let far=mean*(.99*.971)*relief.y;
+    // The round ends are thinner than a pixel well before the tiles' own tones are: kept any
+    // longer they turn into dashes.
+    let ends_seen=1.-smoothstep(.030,.066,w);
+    let tiles_seen=1.-smoothstep(.050,.126,w);
+    let rows_seen=1.-smoothstep(row_map*.22,row_map*.6,w);
+    let near=mix(mean,t,tiles_seen)*mix(course,shape,ends_seen)*row_tone;
+    let c=mix(far*mix(vec3(1.),t/max(mean,vec3(.001)),tiles_seen*.8),near,rows_seen)*lm_mottle(s,w,row_map);
+    return c*(.93+.14*lm_fbm(wp*.22));
 }

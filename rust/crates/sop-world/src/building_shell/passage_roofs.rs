@@ -63,7 +63,7 @@ impl Cuts {
             let mut vertices=Vec::new();let mut attributes=Vec::new();let mut indices=Vec::new();
             vertices.try_reserve_exact(batch.len()*3)?;attributes.try_reserve_exact(batch.len()*3)?;indices.try_reserve_exact(batch.len()*3)?;
             let mut bounds=[[f32::INFINITY;3],[f32::NEG_INFINITY;3]];
-            for &t in batch{for i in t*3..t*3+3{charge(work,1)?;let v=self.vertices[i];for k in 0..3{bounds[0][k]=bounds[0][k].min(v.position[k]);bounds[1][k]=bounds[1][k].max(v.position[k]);}indices.push(vertices.len()as u32);vertices.push(v);attributes.push(FacadeVertex{facade:self.attrs[i],detail:[-1.,1.,1.,0.],sky:sky[i]});}}
+            for &t in batch{for i in t*3..t*3+3{charge(work,1)?;let v=self.vertices[i];for k in 0..3{bounds[0][k]=bounds[0][k].min(v.position[k]);bounds[1][k]=bounds[1][k].max(v.position[k]);}indices.push(vertices.len()as u32);vertices.push(v);attributes.push(FacadeVertex{facade:self.attrs[i],detail:super::roof_coverings::detail(&v),sky:sky[i]});}}
             out.push(StoneChunk{vertices,attributes,indices,bounds,visibility:Default::default()});
         }}Ok(out)
     }

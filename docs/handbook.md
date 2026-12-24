@@ -1667,6 +1667,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   paint, copper with verdigris, split slate, fired clay (`rust/shaders/roof_skin.wgsl`,
   used by `native_roof_clutter.wgsl`). Fine streaks fade out before they are narrower than
   a pixel, so roofs don't shimmer from above.
+  Sheets, strips and courses are measured in the roof's own metres, from its end and up from
+  its eave (`building_shell/roof_coverings.rs`). A flat roof nobody measured gets a covering
+  and colour by its size and kind of house: mostly felt, sometimes gravel, a membrane or sheet
+  metal; measured colours stay. Felt has its strips, laps, renewed bays and patches, membranes
+  their welds, planted roofs stonecrops, and flat roofs a metal capping along the edge.
   Where a roof's faces meet and end is marked too: lighter ridge and hip tiles, valleys
   lined with metal and darker either side, a gutter along the eaves, verge trims, flashing
   under a wall, and a kerb with a coping round a flat roof. The edges are those of IPR's

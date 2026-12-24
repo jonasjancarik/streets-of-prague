@@ -23,10 +23,14 @@ fn style() -> &'static Style {
         .expect("generated source style data")
     })
 }
+/// Whether a wall's material byte says it belongs to a prefabricated panel block.
+pub(super) fn panel(code: u8) -> bool {
+    style().codes.get(usize::from(code >> 4)).is_some_and(|c| code >> 4 > 0 && c.0 == 3)
+}
 fn rnd(x: f64) -> f64 {
     (x + 0.5).floor()
 }
-fn hash(x: f64, y: f64) -> f64 {
+pub(super) fn hash(x: f64, y: f64) -> f64 {
     let s = (x * 127.1 + y * 311.7).sin() * 43758.5453;
     s - s.floor()
 }

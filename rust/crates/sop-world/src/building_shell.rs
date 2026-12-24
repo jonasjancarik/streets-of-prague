@@ -6,6 +6,7 @@ mod reuse;
 pub use reuse::Reuse;
 mod roof_clutter;
 mod passage_roofs;
+mod roof_coverings;
 mod roof_surface;
 mod sky;
 pub mod yards;
@@ -625,16 +626,11 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
                     vertices.push(p);
                     attributes.push(FacadeVertex {
                         facade: attrs[v],
-                        detail: [
-                            -1.,
-                            1.,
-                            1.,
-                            if mapped.binary_search(&parents[t]).is_ok() {
-                                -1.
-                            } else {
-                                0.
-                            },
-                        ],
+                        detail: if roof {
+                            roof_coverings::detail(&p)
+                        } else {
+                            [-1., 1., 1., if mapped.binary_search(&parents[t]).is_ok() { -1. } else { 0. }]
+                        },
                         sky: sky[v],
                     });
                 }
