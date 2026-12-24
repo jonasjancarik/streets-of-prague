@@ -2,11 +2,44 @@
 
 ## Persistent goal
 
-Deliver a smooth, dependable Windows game at 1920 × 1080 High on the development
-PC. Aim for consistent 60 FPS with real Rapier, complete services and a busy,
-convincing city. Protect save compatibility, support under moving actors and
-the player's ability to finish journeys and missions. Judge work by real
-journeys, including the moment a player arrives and takes control again.
+**Review checkpoint, 22 December.** Incremental tuning stopped after the
+R129 startup replay. See the [architecture proposal](047-windows-simulation-readiness.md),
+[dependency inventory](047-windows-wait-inventory.md) and
+[local handover](../.codex-attachments/r2-check/HANDOVER-WINDOWS-ARCHITECTURE.md).
+The successor owns implementation and matched comparisons against R121 and R127.
+
+Make the Windows game sustain smooth 60 FPS play at 1920 × 1080 High across
+Prague with a simpler streaming system. Keep real Rapier physics, full city
+simulation, graphical quality, missions and saves intact. Start from R122
+and preserve R121 for comparisons on the development PC.
+
+Keep the engine simple enough to explain why a step is waiting. Separate
+support needed for the next physical step, likely upcoming work and optional
+scenery. Share the rules for each across services. Preserve real ground under
+actors, imminent contacts, passengers and active missions. Before adding a
+new exception, check whether a dependency can be removed or handled locally.
+
+### How to judge the result
+
+- On repeated uncapped 1080p High drives and dense walks, keep p95 below
+  16.67 ms and aim for p99 below 20 ms. Track worst frames and every
+  interactive gap of 50 ms or more. Check actual 60 Hz pacing separately.
+- Target zero simulation stalls of 50 ms or longer. Check world progress
+  independently of redraws, including arrival, camera changes and resuming
+  control. At 60 Hz check the distance the camera and player actually move
+  from frame to frame. Count isolated repeats, double strides and periods of
+  uneven travel even when the frame counter looks steady. Keep the 3 GiB
+  city budget drive as a pressure test.
+- Complete at least 15 minutes of continuous play with new streets and a
+  return through warmed areas. Verify bounded CPU and GPU use and no
+  continuing growth across comparable return visits. Distinguish process
+  memory from charged city data.
+- Verify ambulance treatment and fire response on repeatable incidents,
+  including the missed response in `dualB46`. Keep active contacts safe.
+  Remove redundant waits and duplicate rules at their source. Record what
+  became simpler alongside the measured effect and any regressions.
+- Leave a locally playable build with reproducible checks. Keep incomplete
+  runs and failed scenarios visible in the evidence.
 
 This is the single active Windows queue and dashboard from 21 December 2026.
 Keep [042](042-rust-engine-port.md) for the original parity and release gates,
@@ -22,10 +55,12 @@ other operating systems, external distribution and cutover are outside this phas
 | --- | --- |
 | Milestone | B · ordinary frame pacing and simulation stalls, before further qualification |
 | Recommended | [R108](../.codex-attachments/r2-check/Streets-of-Prague-eea9ee1-R108/play.cmd) · 409548c5f |
-| Development | [R121 High](../.codex-attachments/r2-check/Streets-of-Prague-eea9ee1-R121/Play-1080p-High.cmd) · 022e18da executable · five checksums verified |
+| Comparison | [R121 High](../.codex-attachments/r2-check/Streets-of-Prague-eea9ee1-R121/Play-1080p-High.cmd) · 022e18da · preserved |
+| Development | [R127 High](../.codex-attachments/r2-check/Streets-of-Prague-eea9ee1-R127/Play-1080p-High.cmd) · 28b8d558 · short freezes remain |
 | Latest matched drives | Wilsonova 960 m, High, DX12 Immediate with light input. R113 control 118.1 FPS, p95 11.94 ms. R121 188.5 FPS, p95 8.57 ms. |
-| Main problems | Longer trips still wait for collision geometry. Measure worker contention, desktop cadence and one unexplained Old Town startup failure. |
-| Next | Keep p95 below 16.67 ms and verify the tail on live drives and on foot. |
+| Main problems | The latest matched walk had 22 gaps of at least 50 ms between world advances despite 59.94 FPS. Check startup releases and simulation dependencies. |
+| Latest experiment | R129 · 6ef11549 · startup handoff measured 0.049 ms maximum in phaseB53 versus 62 ms in phaseB52. No long qualification run. |
+| Next | Review Plan 047 with the independent design before implementing and benchmarking the replacement. |
 
 ## Verified inheritance and limits
 
@@ -447,6 +482,201 @@ walk, step 1 took 56 ms. With tracing, phaseB42 shared 81.9% of 87.45
 MiB over 52 building updates. The slowest frame was 59.58 ms in that
 diagnostic drive. Grass and leaf uploads took 97 ms of 1,047 ms spent
 on vegetation over 5,321 frames. Check empty grass cells first.
+
+**R122, 22 December.** B45 handed off at a24f5d5c4 plus seven modified
+files. Local records in `.codex-attachments/r2-check/` include
+`HANDOVER-WINDOWS-SMOOTHNESS.md`, `handover-b45-preserved.patch` and the
+complete `r122-source-a24f5d5c.patch` relative to the same HEAD in r2-live.
+R122 shares the available CPU budget calculation across collision preparation,
+parallel city jobs and wire construction. One snapshot before dispatch also
+prevents counting the new job twice in the diagnostic. Fire and ambulance
+dispatch now share the same ground and landmark check. Direct interaction
+still checks the playable image. 188 focused release tests passed.
+
+| 1,324 m east, High Immediate | FPS | p95 / p99 / worst ms | >16.67 ms | Repeated steps ≥50 ms | Peak RAM / GPU MiB |
+| --- | ---: | --- | ---: | --- | ---: |
+| eastB45 | 183.85 | 8.80 / 10.39 / 25.31 | 8 | none | 4,221 / 2,157 |
+| eastB46 (R122) | 178.17 | 9.08 / 10.64 / 26.19 | 7 | none | 4,309 / 2,157 |
+
+Both runs had 52 collision lookaheads. The three flagged by B45 had
+409, 421 and 397 MiB left under the target after admission at the recorded
+ceiling. All exceed the 384 MiB margin. R122 recorded four jobs with
+330–354 MiB left and over 4 GiB under the hard cap. The parked vehicles
+used 63_67 about 12 s after preparation began. A separate 9.13 ms support
+wait occurred. One drive each cannot establish a frame time or memory trend.
+
+With the 3 GiB CPU city budget, `liveLow46` covered 960 m at 194.8 FPS,
+p95 / p99 / worst 8.19 / 9.99 / 18.68 ms. Six frames exceeded 16.67 ms,
+with zero held intervals. The simulation advanced 3,681 steps in 61.34 s.
+Peak process working set was 3,807 MiB and GPU allocation 2,161 MiB.
+All 31 required collision lookups hit. A separate map check reported CPU
+work during this run. Median host CPU after 51 s was 43.4% versus 37% on
+`liveLow42`. Treat this as a check under load. A speed comparison needs a quiet repeat.
+
+Both R122 ambulance runs revived the patient and returned the crew.
+In `dualB46` six fire engines were dispatched in succession. None came
+closer than about 181 m before the fire went out. `control45Rescue` and
+`dualB46b` passed. The incidents occurred at different positions and ticks.
+Check the route and the eight-second offscreen redispatch rule shared with
+`src/brigade.ts` before assigning a cause. Keep the failed run.
+
+**R123, 22 December.** Live input telemetry also supports walking. The
+recorder samples memory every ten seconds and writes the trace directly
+from borrowed rows on exit. The focused release suite passed 194 tests.
+The first attempt at `bridgeB47` used map directions in a camera-relative
+view. Keep that failed run. `bridgeB47b` used normal overhead controls,
+the Old Town save, fixed population time 1797934293000, clear weather,
+DX12 FIFO, High 1920 × 1080, audio and the full street simulation.
+
+Six alternating trips from Old Town Square via Karlova and Charles Bridge
+to Mostecká covered 7,029 m in 1,079 s. Other CPU work overlapped part
+of the first crossing only. All six crossings reproduced freezes.
+
+| Crossing | World gaps ≥50 ms | Longest continuous wait ms | Total waiting s | Process / city / GPU MiB at last sample |
+| --- | ---: | ---: | ---: | ---: |
+| 1 west | 19 | 1,618 | 9.77 | 4,460 / 3,066 / 2,475 |
+| 2 east | 16 | 1,400 | 6.14 | 4,120 / 2,703 / 2,297 |
+| 3 west | 12 | 1,517 | 6.64 | 4,616 / 3,406 / 2,418 |
+| 4 east | 17 | 1,400 | 3.40 | 4,416 / 2,967 / 2,298 |
+| 5 west | 18 | 1,167 | 6.22 | 4,649 / 3,320 / 2,385 |
+| 6 east | 17 | 1,485 | 5.49 | 4,499 / 2,977 / 2,297 |
+
+64,689 redraws at 59.95 FPS advanced 62,309 world steps, or 57.74/s.
+Frame intervals were 16.68 / 17.38 / 17.78 / 52.34 ms at median, p95,
+p99 and worst. One frame exceeded 50 ms. None exceeded 100 ms. There
+were 104 gaps between physics advances and 99 between world advances of
+at least 50 ms, worst 1,635 ms. At frames 53,031–53,091 the player
+remained still on tick 51,071. Of 233 repeated physics frames without an
+active wait label, 214 followed a wait within six redraws. None of the
+1,077 frame-counter updates coincided with a frame interval above 21 ms.
+This does not measure Windows compositor delivery.
+
+Across 76 continuous waits of 50 ms or more, 39 overlapped a full street
+rebuild for physics (33.66 of 37.09 s). Nine of these appeared under refuse
+collection. Three started with a parked car needing ground on 57_66.
+Peak working set 4,705 MiB, observed city CPU 3,456 MiB, GPU allocation
+2,482 MiB and reservation 2,944 MiB. Recorder capacity grew to 211 MiB.
+There were no dropped frames or GPU rows. The separate input-latency
+sample cap excluded 1,896 events. All commands are in `play.jsonl`.
+One camera sample failed its ground check. No invalid player ground.
+Reproduce locally with `journey047b.mjs`, `journey-stats049.mjs` and
+`waits049.mjs` under `.codex-attachments/r2-check`.
+
+The original walking driver also changed pace 690 times. At waypoints
+it reduced stick magnitude to 0.8, below the run threshold. In 316
+slowdowns with no held or doubled tick nearby the median speed went
+from 7.50 m/s to 3.65 m/s in 0.4 s. Compare the same buildings with
+`steady051.mjs` holding full stick magnitude. Use `plain051.mjs` without
+the frame recorder to separate process memory from profiling growth.
+
+The three Hybernská departures from `dualB46` now have a replay with
+the surveyed roads, engine profile, 60 Hz driver and offscreen solver.
+Two engines reversed at step 72 with no collision. Both were moving
+over 1 m/s on the incline. With the blockage timer suppressed for the
+comparison only, both passed four metres at steps 179 and 183. The
+flatter start reached four metres at step 160 in both cases. The new
+test failed as expected in `b046-winChecks48.log`. The 212 other checks
+passed. This isolates departure from the later routing and hose checks.
+
+The release fix credits forward motion toward the existing 1.2 m/s
+departure threshold and keeps the original response time when stationary.
+All four shared and 213 focused native tests passed in
+`b046-winChecks48b.log`. Repeat the live incidents separately.
+
+**R124, 22 December.** When a funded full street is already being built
+within the live demand, capture its collision input in the same pass.
+Keep the more expensive shape preparation ordered by approach. Parked
+contacts share one promotion decision. Record long performance traces
+in blocks of 512 rows to avoid copying the entire history during play.
+
+Hold the movement stick fully forward on both trips in `steady051.mjs`.
+The same walking course and start save produce small path differences
+from people and obstacles. Count a continuous hold by accumulating the
+duration of consecutive frames with a recorded simulation wait. Also
+check the time between actual advances independently of that label.
+
+| Run | Metres | FPS | Frame p99 / worst ms | Holds ≥50 ms | All held s | World gaps ≥50 ms / worst ms | Full rebuilds during holds | Peak WS / GPU MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| R123 `bridgeB48ref` | 2,353 | 59.95 | 17.71 / 34.30 | 24 | 15.03 | 29 / 1,801 | 16 | 4,537 / 2,481 |
+| R124 `bridgeB48` | 2,362 | 59.94 | 17.72 / 55.28 | 34 | 5.57 | 43 / 985 | 2 | 4,624 / 2,480 |
+
+Total time lost fell by 63%, but short stops grew more frequent. Of
+36 missed collision shapes on R124, 17 followed a trim and 17 followed a
+discarded result on the same street generation. During one wait a 75 MiB
+job was blocked by a 17 MiB allowance with over 4.5 GiB of CPU headroom.
+Two bridge streets repeatedly lost their in-flight loads to the very
+reservations paying for those loads. Preserve the existing hard budget
+and recheck which memory remains in use when a worker finishes.
+
+**R125, 22 December.** An identified street worker keeps its existing
+request through repeated pressure checks while its charge is temporary.
+Required shapes use available CPU credit and the same hard publication
+reserves. A pending memory reduction, a rejected loan or GPU pressure
+still takes priority. The return of a paid recipe accounts for the shared
+worker once. All four shared and 214 focused native checks passed.
+
+`bridgeB49` covered 2,350 m in 320.85 s at 59.94 FPS. Frame p99 was
+17.75 ms and the slowest was 65.31 ms. Working set peaked at 4,698 MiB
+and GPU at 2,481 MiB. All 49 street jobs captured their input. Cancelled
+loads fell from 19 to zero, full rebuilds from two to zero and blocked
+companion quotes from 76 to zero. There were 26 holds of at least 50 ms
+and 39 gaps between world advances, with a maximum gap of 784 ms. Time
+in all holds fell to 3.05 s. The cache trimmed 76 recipes, then missed
+21 previously trimmed generations. At frame 15,161 a prop query woke
+a parked hatchback 705 m from the player. Waiting for its neighbour
+57_66 took 700 ms and the following shape preparation extended the hold
+to 767 ms. Keep that real contact covered on the return trip.
+
+**R126, 22 December.** When estimating working memory, allow for one
+384 MiB worker alongside the streets and actors. The High estimate
+changed from 3,392 to 3,776 MiB. The machine's city ceiling stayed at
+8,069 MiB. The 3 GiB override, lower hardware limits and user-selected
+budgets still cap the estimate. Four shared and 215 native tests passed.
+
+The first run, `bridgeB50`, exited at step 5,424 with
+`Source tour actual road provider absent`. This remains a failed run.
+`bridgeB50b` passed that point and completed 2,357 m in 325.85 s at
+59.94 FPS. The ten holds ≥50 ms all coincided with collision cooks.
+There were 13 world gaps ≥50 ms, the longest 116.68 ms, and 0.85 s
+in all holds. Frame p99 was 17.68 ms and the slowest was 76.09 ms.
+Peaks reached 4,804 MiB working set and 2,480 MiB GPU allocation.
+Keep the tour error and the 42 trimmed recipes under investigation.
+
+The single longest redraw interval in each of `bridgeB48`, `bridgeB49`
+and `bridgeB50b` occurred at frame 298 or 299. Between the end of one
+redraw and the next was a gap of 39, 48 or 58 ms, before the next
+frame's processing. The once-per-second title update came afterwards.
+The recorder's old doubling spikes at 4,097, 8,193 and 16,385 are gone.
+
+**R127, 22 December.** When a crowd tour crosses an unloaded road mask,
+keep the line together until there is known pavement on either side.
+Real query errors still propagate. A regression covers losing and restoring
+the mask. Let the governor decide when to trim paid collision data on
+a temporary CPU excess. All 17 shared and 217 focused native tests passed.
+
+`bridgeB51` completed 2,367 m in 324.84 s at 59.94 FPS and 59.65 physics
+steps/s. It had 30 physics gaps, 22 world gaps and eight continuous holds
+≥50 ms. The longest world gap was 116.63 ms. Total time in holds was
+984 ms. Frame p99 was 17.70 ms and maximum 72.98 ms. Peak working set
+was 4,812 MiB and GPU allocation 2,481 MiB. No invalid ground or camera.
+Five of the six missed shapes had been trimmed or discarded. Nineteen
+interruptions during refuse collection coincided with preparing a collision
+region. Check whether the player needs to wait for an unpublished truck.
+
+`dualB51` completed ambulance treatment, but police arrested the player
+before the brigade arrived. `dualB51b` completed the full test. The patient
+revived, both ambulance workers returned and the rig retired. A single
+engine covered the first four metres in 2.35 s and reached the burning
+car in 27.35 s. All three firefighters deployed. This was a different
+dispatch from the six failed attempts in `dualB46`. The two slow uphill
+starts from that run remain direct physics regressions.
+
+**R128, timing only.** `phaseB51` measured 77.2 ms in the event loop.
+`phaseB52` split that work into parts. At frame 306, 62.0 ms of a 79.85 ms
+interval was in the live handoff of startup street data, 0.23 ms polling
+the queue and 0.01 ms in desktop input. The title update took at most
+0.24 ms. Regular expiry already releases large assets on the blocking
+pool. Loss of spare room still destroyed them on the main thread.
 
 A separate allocation trace of ticks 400–3840 includes Rust requests
 on the frame and renderer threads. Median requested bytes on repeated
