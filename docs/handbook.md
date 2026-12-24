@@ -564,6 +564,15 @@ colours belong to the house, and each leaf hangs a little its own way (`pane_mir
 from above they keep a simpler look. `assets/facades/wall-preview.py` draws real fronts with
 these shaders, without the game.
 
+Rain works from one value, the ground's wetness (`rust/shaders/wet_ground.wgsl`, shared by
+every paving). Wet stone is about half as bright as dry asphalt or concrete, two thirds for
+granite, and never paler. The shine comes on top, weak looking down and strong at a low angle,
+where it shows the sky between the houses. Water stands in the gutter, the ruts and other low
+places. As the ground dries, high patches and the tops of the stones go pale first. Drops'
+rings are a hand wide at most and seen only from close by. At night the lamps, cars and lit
+shop windows leave streaks on the wet ground (`source_streaks`). Check wet ground from 0.5, 2
+and 10 m and from above, by day and at night.
+
 Beside a house door, at head height, hang the house's two numbers: the red conscription
 number (číslo popisné) above the blue street number (číslo orientační). They are the
 address's own, from RÚIAN through OpenStreetMap (`pipeline/build_addresses.py` →
