@@ -385,6 +385,60 @@ fn write_yards() -> Result<()> {
     std::fs::write(path, words.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>())?;
     Ok(())
 }
+/// Builds the tiles of the petrol stations and looks at what the game put there: nothing in a
+/// street, everything on its own tile, the same twice, and never more than its share.
+/// `SOP_STATIONS=5` takes every fifth.
+#[test]
+#[ignore = "needs the map of Prague"]
+fn petrol_stations_on_the_map() -> Result<()> {
+    use crate::native_bins::street_props::Model;
+    let step = std::env::var("SOP_STATIONS").ok().and_then(|v| v.parse().ok()).unwrap_or(1usize);
+    let (mut seen, mut bare) = (std::collections::BTreeSet::new(), 0);
+    for s in crate::fuel_canopies::stations().iter().step_by(step) {
+        let (tile, _) = tile_near([s.at[1] / 1e7, s.at[0] / 1e7, 0.])?;
+        let t = &tile.world.tiles[0].metadata;
+        if !seen.insert((t.i, t.j)) {
+            continue;
+        }
+        let props = || crate::native_bins::street_props::doors_of(&tile.world, &[]).into_iter().filter(|p| format!("{:?}", p.model).starts_with("Fuel")).collect::<Vec<_>>();
+        let all = props();
+        assert_eq!(all, props());
+        assert!(all.len() <= 900);
+        let count = |m: &[Model]| all.iter().filter(|p| m.contains(&p.model)).count();
+        // Every roof of this tile stands on something.
+        for c in t.canopies.iter().filter(|c| {
+            let n = c.ring.len() as f64;
+            let [x, y] = c.ring.iter().fold([0., 0.], |m, p| [m[0] + p[0] / n, m[1] + p[1] / n]);
+            (t.r#box[0]..t.r#box[2]).contains(&x) && (t.r#box[1]..t.r#box[3]).contains(&y)
+        }) {
+            let posts = all.iter().filter(|p| p.model == Model::FuelColumn && c.holds([f64::from(p.matrix[12]), -f64::from(p.matrix[14])])).count();
+            if posts == 0 {
+                println!("BARE {} at {:.6},{:.6}, drawn here {}", c.way, s.at[1] / 1e7, s.at[0] / 1e7, t.buildings.iter().any(|b| b.own && b.id == c.way));
+                bare += 1;
+            }
+        }
+        println!("{:.6},{:.6} tile {}_{}: {} canopies, {} pieces, {} islands, {} pumps, {} columns, {} slabs, {} totem", s.at[1] / 1e7, s.at[0] / 1e7, t.i, t.j, t.canopies.len(), all.len(),
+            count(&[Model::FuelIsland, Model::FuelIslandShort]), count(&[Model::FuelPump, Model::FuelPumpTwo]), count(&[Model::FuelColumn]), count(&[Model::FuelSlab]), count(&[Model::FuelTotem]));
+        for p in all.iter().filter(|p| matches!(p.model, Model::FuelPump | Model::FuelPumpTwo | Model::FuelColumn | Model::FuelTotem | Model::FuelVents | Model::FuelAir | Model::FuelGuard)) {
+            let [x, y] = [f64::from(p.matrix[12]), -f64::from(p.matrix[14])];
+            for d in &t.drive {
+                let away = d.pts.windows(2).map(|w| {
+                    let v = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
+                    let k = (((x - w[0][0]) * v[0] + (y - w[0][1]) * v[1]) / (v[0] * v[0] + v[1] * v[1]).max(1e-9)).clamp(0., 1.);
+                    (x - w[0][0] - k * v[0]).hypot(y - w[0][1] - k * v[1])
+                }).fold(f64::INFINITY, f64::min);
+                assert!(away > d.width.unwrap_or(6.) / 2., "{:?} at {x:.1}, {y:.1} stands in {:?}", p.model, d.name);
+            }
+            // Whoever walks up to a pump finds open ground round it.
+            if p.model == Model::FuelPump {
+                assert_eq!(tile.world.placement_raw(x, y, 0), 0);
+            }
+        }
+    }
+    println!("{} tiles", seen.len());
+    assert_eq!(bare, 0, "roofs without a column");
+    Ok(())
+}
 /// Writes the shops and the house on a slope that assets/review/export.py puts in the review
 /// catalogue: `SOP_SAMPLES=folder`.
 #[test]

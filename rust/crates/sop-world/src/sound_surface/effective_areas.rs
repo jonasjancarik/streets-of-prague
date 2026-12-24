@@ -26,6 +26,8 @@ impl Receipt {
         let memorial=crate::tile_sources::memorial::apply(sources.memorial_center(TileId(tile.i,tile.j)),sources.manifest_digest(),sound,tile,index,raw,budget)?;
         // tiles.ts adds strips before withPatches. Keep the same square group
         // for drawn paving, walking sounds, and the vegetation exclusion.
+        // Steps sound on a petrol station's yard as on any asphalt (fuel_canopies.rs).
+        if !tile.canopies.is_empty()&&let Some(yards)=tile.areas.get("square_asphalt"){sound.areas.insert("square_asphalt".into(),yards.clone());}
         let solid_bytes=if tile.ipr.is_some(){group_bytes(&tile.solid)?}else{0};
         ensure!(memorial.peak+solid_bytes<=budget,"frontage solid preparation");
         if solid_bytes>0{sound.solid=tile.solid.clone();sound.validate()?;}

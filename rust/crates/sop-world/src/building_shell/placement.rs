@@ -412,7 +412,10 @@ fn coords(
             0
         };
         let w = style as f64 + 0.999 * hash(pa[0], pa[2]);
-        let rooftop = bottom > 6. && top - bottom < 5. && to - from <= 3.5;
+        // Nor does the edge of a petrol station's roof get windows, or a wall's dirt.
+        let [cx, cy] = [(pa[0] + pb[0]) / 2., -(pa[2] + pb[2]) / 2.];
+        let canopy = bottom > 2.5 && top - bottom < 1.6 && world.tiles[0].metadata.canopies.iter().any(|c| c.edge([cx, cy]) < 0.6);
+        let rooftop = canopy || bottom > 6. && top - bottom < 5. && to - from <= 3.5;
         for &t in &tris {
             for a in &mut attrs[t * 3..t * 3 + 3] {
                 a[0] = (f64::from(a[0]) - from) as f32;
@@ -964,6 +967,14 @@ pub(super) fn place_with_cancel(
     // facade replacements do not hide roof-clutter input or its wall bays.
     let mut hidden=world.landmarks.parents();
     if let Some(p)=&world.passages.prepared{hidden.extend(p.edits.iter().map(|e|e.parent));}
+    let canopies=&world.tiles[0].metadata.canopies;
+    if !canopies.is_empty(){
+        hidden.extend((0..n).filter(|t|{
+            let p=[0,1,2].map(|v|vertices[t*3+v].position.map(f64::from));
+            let at=[(p[0][0]+p[1][0]+p[2][0])/3.,-(p[0][2]+p[1][2]+p[2][2])/3.];
+            canopies.iter().any(|c|c.holds(at))
+        }).map(|t|t as u32));
+    }
     hidden.sort_unstable();hidden.dedup();
     let roof_walls=walls.iter().filter(|w|w.tris.iter().all(|t|hidden.binary_search(&(*t as u32)).is_err())).map(|w|{
         let t=[(w.b[0]-w.a[0])/w.length,(w.b[1]-w.a[1])/w.length];

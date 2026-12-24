@@ -74,6 +74,10 @@ fn spill(model: usize) -> Option<([f32; 3], [f32; 3])> {
         PavingWorks => return Some(([2.0, 1.7, 0.07], [1., 0.5, 0.1])),
         Citylight | DigitalCitylight | Print | ShelterCase => [3.4, 1.9, 0.34],
         LampPanel => [3.6, 2.2, 0.16],
+        // A station is the brightest place on its road.
+        FuelIsland => [6.2, 7.2, 0.62],
+        FuelIslandShort => [5., 5.6, 0.56],
+        FuelTotem => [4.5, 3., 0.20],
         GlazedColumn => [3.6, 3.6, 0.36],
         LitBillboard | LitDoubleBillboard => [6.5, 4.5, 0.22],
         _ => return None,
@@ -266,10 +270,10 @@ mod tests {
                     let up = |k: usize| f32::from(v[8 + k] as i8) / 127.;
                     assert!((up(0) * up(0) + up(1) * up(1) + up(2) * up(2) - 1.).abs() < 0.03);
                     // A print's slot, or a material. Below zero, old paint takes the hirer's colour,
-                    // netting is the round one of a trampoline, a garage door is new and an
-                    // inscription is worn.
-                    assert!(v[15] <= 127 || (129..=128 + 27).contains(&v[15]));
-                    assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || [120, 121, 122, 123, 124, 125, 128 + 9, 128 + 12, 128 + 25].contains(&v[15])));
+                    // netting is the round one of a trampoline, a garage door is new, an
+                    // inscription is worn, a brand's panel is lit and a figure is liquid crystal.
+                    assert!(v[15] <= 127 || (129..=128 + 30).contains(&v[15]));
+                    assert!((0. ..=1.).contains(&short(16)) && (short(18) >= 0. || [120, 121, 122, 123, 124, 125, 128 + 9, 128 + 12, 128 + 25, 128 + 28, 128 + 29].contains(&v[15])));
                 }
             }
         }

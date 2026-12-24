@@ -58,6 +58,15 @@ pub struct State {
     pub prepared:Option<Arc<Prepared>>,pending_ground:Option<Arc<Prepared>>,needed_ground:Vec<TileId>,required_ground:Vec<TileId>,pub error:Option<String>,pub declared:usize}
 impl State {
     pub fn from_fetch(result:Result<Option<Arc<Prepared>>>,declared:usize)->Self{match result{Ok(prepared)=>Self{fetched_artifact:prepared.as_ref().map(|p|p.artifact()),prepared,error:None,declared,..Default::default()},Err(e)=>Self{error:Some(format!("{e:#}")),declared,..Default::default()}}}
+    /// Gives up the ways through petrol stations' roofs, which stand open (fuel_canopies.rs):
+    /// the cuts in those triangles and the walls that lined them.
+    pub(crate) fn leave_out(&mut self,raised:&std::collections::BTreeSet<u32>,canopies:&[crate::fuel_canopies::Canopy]){
+        let Some(p)=self.prepared.as_mut().and_then(Arc::get_mut)else{return;};
+        let under=|x:f64,y:f64|canopies.iter().any(|c|c.holds([x,y])||c.edge([x,y])<0.4);
+        p.edits.retain(|e|!raised.contains(&e.parent));
+        p.sections.retain(|s|{let[x,y]=s.middle();!under(x,y)});
+        if let Some(l)=&mut p.lining{l.leave_out(&under);}
+    }
     pub fn pending_ground_neighbors(&self)->&[TileId]{&self.needed_ground}
     pub fn required_ground_neighbors(&self)->&[TileId]{&self.required_ground}
     pub fn retained_bytes(&self)->usize{self.prepared.as_ref().or(self.pending_ground.as_ref()).map_or(0,|p|p.retained_bytes()+2*size_of::<usize>())+(self.needed_ground.capacity()+self.required_ground.capacity())*size_of::<TileId>()+self.error.as_ref().map_or(0,String::capacity)}
@@ -68,6 +77,16 @@ impl State {
                 for e in &p.edits{let t=e.parent as usize;let points=std::array::from_fn(|v|{let at=8+t*18+v*6;let word=|i|f64::from(i16::from_le_bytes([raw[at+i],raw[at+i+1]]))/100.;[p.r#box[0]+word(0),p.r#box[1]+word(4),word(2)]});p.cut(e.parent,points,|_|Ok(()))?;}Ok(neighbors)})();
             match result{Ok((required,missing))=>{self.required_ground=required;if missing.is_empty(){self.prepared=Some(p);}else{self.needed_ground=missing;self.pending_ground=Some(p);self.error=Some("actual compatible neighboring ground coverage pending".into());}},Err(e)=>self.error=Some(format!("{e:#}"))}
         }
+    }
+}
+impl Lining {
+    fn leave_out(&mut self,under:&dyn Fn(f64,f64)->bool){
+        fn keep(all:&mut Vec<f64>,each:usize,wanted:&[bool]){let mut i=0;all.retain(|_|{i+=1;wanted[(i-1)/each]});}
+        let wanted=|position:&[f64]|position.as_chunks::<9>().0.iter().map(|t|!under((t[0]+t[3]+t[6])/3.,(t[1]+t[4]+t[7])/3.)).collect::<Vec<_>>();
+        let walls=wanted(&self.position);
+        for(all,each)in[(&mut self.position,9),(&mut self.color,9),(&mut self.uv,6),(&mut self.finish,3)]{keep(all,each,&walls);}
+        let portals=wanted(&self.portal_position);
+        for all in[&mut self.portal_position,&mut self.portal_color]{keep(all,9,&portals);}
     }
 }
 fn hex(bytes:&[u8])->String{sha256(bytes).iter().map(|b|format!("{b:02x}")).collect()}

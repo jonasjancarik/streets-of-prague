@@ -385,6 +385,7 @@ fn build_body<'a>(
     let cell = rules::neighborhood(origin, ring, b.street);
     work.take((water.iter().flatten().map(Vec::len).sum::<usize>() as u64).checked_mul(ring.len() as u64+1).context("OSM water-query work")?)?;
     let boat = afloat(ring, water);
+    let canopy = crate::fuel_canopies::opened(b.id);
     let is_wall = b.name.is_some_and(|s| s.to_lowercase().contains("zeď"));
     let small = ["kiosk", "roof"].contains(&b.kind)
         || ["garage", "shed", "service"].contains(&b.kind)
@@ -393,6 +394,8 @@ fn build_body<'a>(
         5.
     } else if boat {
         b.minh + 4.2f64.min(2.4f64.max(b.h - b.minh))
+    } else if canopy {
+        b.h
     } else {
         b.h.max(b.minh + 3.)
     };
@@ -499,6 +502,13 @@ fn build_body<'a>(
                 origin,
                 work,
             )?;
+        }
+    }
+    if canopy {
+        let (points, tris) = triangulate(&rings, work)?;
+        for t in tris.as_chunks::<3>().0 {
+            let [p, q, r] = t.map(|i| [points[i][0], points[i][1], base]);
+            out.tri(p, q, r, [wall; 3], [0., 0., -1.], b.base, size, origin, work)?;
         }
     }
     if shape == rules::Shape::Flat {

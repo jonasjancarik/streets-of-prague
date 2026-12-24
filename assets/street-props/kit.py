@@ -8,6 +8,7 @@ uv.y is that material's own number (see props.wgsl).
 sides, edges lose their bevels and lettering goes.
 """
 import math, random
+from pathlib import Path
 import numpy as np
 
 PAINT, METAL, GLASS, STONE, PLASTIC, LAMP, WOOD, PAPER, NET, STRIPE, TINT, RUSTY, CLOTH, SAND, GRANITE, CERAMIC, CARD, BOARD, RUBBER, BRUSHED, PANE = range(1, 22)
@@ -57,6 +58,15 @@ def smooth(points, steps=4):
             t = k / steps
             out.append(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3))
     return out + [P[-2]]
+
+
+def font_file(name):
+    """The bank's lettering was cut from Windows' fonts; a Mac has the Arials and a DIN."""
+    for folder in ("C:/Windows/Fonts/", "/System/Library/Fonts/Supplemental/"):
+        for n in (name, {"Arial.ttf": "arial.ttf", "Arial Bold.ttf": "arialbd.ttf", "Arial Black.ttf": "ariblk.ttf"}.get(name), "DIN Alternate Bold.ttf"):
+            if n and Path(folder + n).exists():
+                return folder + n
+    raise FileNotFoundError(name)
 
 
 class Mesh:
@@ -273,7 +283,7 @@ class Mesh:
         c = bpy.data.curves.new("t", "FONT")
         c.body, c.size, c.align_x, c.resolution_u, c.fill_mode = words, size, align, 1, "FRONT"
         c.extrude = raised / 2
-        path = "C:/Windows/Fonts/" + font
+        path = font_file(font)
         c.font = bpy.data.fonts.load(path, check_existing=True)
         o = bpy.data.objects.new("t", c)
         bpy.context.scene.collection.objects.link(o)

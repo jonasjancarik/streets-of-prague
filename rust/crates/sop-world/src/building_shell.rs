@@ -41,7 +41,8 @@ pub struct Shape {
     #[serde(default)]
     kind: yards::Use,
     /// Source map/stationStairwells.ts isStationStairwell: the four glazed
-    /// main-station stairwells are drawn as glazing, never sky-view shadowers.
+    /// main-station stairwells are drawn as glazing, never sky-view shadowers. Nor are the
+    /// petrol stations' roofs, which stand in the air.
     #[serde(default, rename = "id", deserialize_with = "station_stairwell")]
     pub stairwell: bool,
     #[serde(skip)]
@@ -80,7 +81,7 @@ fn station_stairwell<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Res
             f.write_str("a building id")
         }
         fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<bool, E> {
-            Ok(matches!(v, "way/839316634" | "way/839316635" | "way/839316636" | "way/839316637"))
+            Ok(matches!(v, "way/839316634" | "way/839316635" | "way/839316636" | "way/839316637") || crate::fuel_canopies::opened(v))
         }
         fn visit_u64<E: serde::de::Error>(self, _: u64) -> std::result::Result<bool, E> {
             Ok(false)

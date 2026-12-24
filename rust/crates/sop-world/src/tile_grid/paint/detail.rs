@@ -207,6 +207,9 @@ pub(crate) fn paint_detail(
             *cell = u8::from(value > 100);
         }
     }
+    if let Some(o) = outlines {
+        crate::fuel_canopies::clear(o.tile, geo, cells);
+    }
     Ok(stats)
 }
 

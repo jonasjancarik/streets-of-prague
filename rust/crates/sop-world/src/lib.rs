@@ -37,6 +37,7 @@ pub mod drape;
 pub mod edge_height;
 pub mod facade_route;
 pub mod facade_shade;
+pub mod fuel_canopies;
 pub mod furniture_placement;
 pub mod geo;
 pub mod ground_height;
@@ -407,6 +408,9 @@ pub struct TileMetadata {
     pub crossings:Vec<Vec<[f64;2]>>,
     #[serde(skip)]
     pub source_solid_present:bool,
+    /// Petrol station roofs that stand in the air (fuel_canopies.rs).
+    #[serde(skip)]
+    pub canopies:Vec<fuel_canopies::Canopy>,
     #[serde(default)]
     pub solid: Vec<bounded::Polygon>,
     #[serde(default)]
@@ -466,6 +470,7 @@ impl TileMetadata {
         }
         path_bridges::validate(&t.path_bridges)?;
         path_bridges::canopies(&mut t);
+        fuel_canopies::mark(&mut t, index);
         if let Some(p)=&t.native_paint {
             ensure!(p.lowered.len()<=4096 && p.lowered.iter().all(kerb_height::Lowered::valid)
                 && p.tactile.len()<=4096, "crossing end survey");

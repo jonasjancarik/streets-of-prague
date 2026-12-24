@@ -539,10 +539,17 @@ original models, made after looking at photographs in
 [Playgrounds in Prague](https://commons.wikimedia.org/wiki/Category:Playgrounds_in_Prague). Their places and
 the mapped pieces (`rust/assets/playgrounds-v1.json`) come from OpenStreetMap by
 `street-props/playgrounds.py`, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL.
+The petrol stations (`street-props/fuel.py`) are original models with invented brands and prices,
+made after looking at photographs in
+[Petrol stations in Prague](https://commons.wikimedia.org/wiki/Category:Petrol_stations_in_Prague). The
+canopies' outlines (`rust/assets/fuel-stations-v1.json`) come from OpenStreetMap, with roof heights
+from the game's own map, by `street-props/fuel_stations.py`,
+© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL.
 The two chalked menus (`street-props/art/`) were drawn the same way; dishes and prices are
 invented. The citylights, columns, billboards, scooters, household bins, roadworks, skips and
 scaffolding are original models in `street-props/`, drawn from ordinary Prague streets.
-Rebuild them with `blender -b --factory-startup -P assets/street-props/build.py`.
+Rebuild them with `blender -b --factory-startup -P assets/street-props/build.py`. The petrol
+stations were added on a Mac with `-- --append FuelFascia`, which leaves the older meshes as they are.
 The villa quarters' fences (`street-props/fence.py`) and the garden pieces
 (`street-props/garden.py`) are original models too. The fences follow descriptions of
 Ořechovka's prescribed fences and photographs on Wikimedia Commons of Lomená, Cukrovarnická,

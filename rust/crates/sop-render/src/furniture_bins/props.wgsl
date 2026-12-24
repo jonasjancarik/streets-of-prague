@@ -183,6 +183,32 @@ fn bricks(p:vec3<f32>,n:vec3<f32>,number:f32)->Bricks{
 fn leaf_edge(ux:vec2<f32>,uy:vec2<f32>)->f32{return mix(.46,.20,smoothstep(1.,7.,max(length(ux),length(uy))*508.));}
 fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz*cloud*source_sun_visibility(at,light.sun.xyz);}
 /// Only what is cut out needs to look at its picture to cast a shadow.
+// A petrol station's paint (material 28): four invented brands, each a main colour, a pale one,
+// an accent and the white of its ceiling. y says which; below 0 it is lit from behind.
+fn livery(which:f32,edition:f32)->vec3<f32>{
+ let k=u32(edition)%4u;let part=u32(abs(which)*4.);
+ let main_=array<vec3<f32>,4>(vec3(.50,.012,.016),vec3(.010,.066,.300),vec3(.012,.165,.060),vec3(.020,.021,.024));
+ let bright=array<vec3<f32>,4>(vec3(.98,.60,.02),vec3(.055,.46,.80),vec3(.52,.66,.06),vec3(.92,.27,.012));
+ if(part==0u){return main_[k];}if(part==2u){return bright[k];}
+ return select(vec3(.80,.80,.77),vec3(.76,.77,.76),part==3u);
+}
+/// Whether a bar of a seven-segment figure is on (material 29). The bars are numbered from the
+/// top clockwise and end with the middle one. Places 0 to 15 are the four prices on the totem,
+/// 16 to 21 what the last customer paid, 22 to 25 the litres, 26 to 29 the price of a litre.
+fn segment(code:i32,edition:f32)->bool{
+ let place=code/7;let level=(i32(edition)/4)%7*20;
+ let prices=array<i32,4>(3490+level,3410+level,3870+level,1690+level/2);
+ let tens=array<i32,6>(1,10,100,1000,10000,100000);
+ let lit=array<i32,10>(63,6,91,79,102,109,125,7,127,111);
+ let litres=850+i32(fract(edition)*4870.);
+ var v=prices[clamp(place/4,0,3)];var at=3-place%4;
+ if(place>=26){v=prices[0];at=29-place;}else if(place>=22){v=litres;at=25-place;}
+ else if(place>=16){v=(litres*(prices[0]/10)+5)/10;at=21-place;}
+ // 30 to 33 number a pump's two sides: the design counts pumps in steps of 28.
+ if(place>=30){v=i32(edition)/28*2+(place-30)/2+1;at=1-(place-30)%2;if(at==1&&v<10){return false;}}
+ if(at>2&&v<tens[at]){return false;}
+ return ((lit[(v/tens[at])%10]>>u32(code%7))&1)==1;
+}
 @fragment fn fs_prop_shadow(i:PropOut){
  // Nets are too fine to throw a shadow worth keeping.
  if(i.uv.x<-25.5){discard;}
@@ -198,7 +224,10 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
  let dark=options.z;
  if(i.color.w<-.012){discard;}
  var c=i.color.rgb;var glow=vec3(0.);var leaf=0.;var rough=.8;var glass=0.;var metal=0.;
- let printed=i.uv.x>-.5;let p=i.local;let material=select(i32(round(-i.uv.x)),0,printed);
+ let printed=i.uv.x>-.5;let p=i.local;var material=select(i32(round(-i.uv.x)),0,printed);
+ var finish=abs(i.uv.y);let yard=material==30;let coated=material==28;let plain=c;
+ if(material==28){c*=livery(i.uv.y,i.edition.x);material=select(1,6,i.uv.y<0.);finish=select(.42,.95,i.uv.y<0.);}
+ else if(yard){material=4;}
  var slot=select(-1,i32(floor((i.uv.x+.5)*.5)),printed);
  var uv=vec2(i.uv.x-2.*f32(slot),i.uv.y);
  if(slot>=124&&uv.y<0.){slot+=128;uv.y+=1.;}
@@ -229,6 +258,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
  }else if(material==4||(material>=14&&material<=18)){
     let kind=mineral(material);tiles.x=i32(kind.x);scan_at[0]=vec4(p,kind.y);
     wants=select(1,2,material==17);at[0]=broad_q*2.7;at[1]=vec2((p.x+p.z)*5.,2.7);
+    if(yard){let q=p.xz+fract(i.edition.x)*vec2(41.,67.);wants=4;at[0]=q*.9;at[1]=q*2.3+9.;at[2]=q*vec2(5.,1.1)+3.;at[3]=q*11.+5.;}
  }else if(material==19){tiles.x=3;scan_at[0]=vec4(p,.26);wants=1;at[0]=broad_q*4.+n.xz;
  }else if(material==5||material==11){
     tiles=vec2(2,6);scan_at[0]=vec4(p+i.world.xzx*.01,.95);scan_at[1]=vec4(p,.055);wants=1;at[0]=broad_q*1.9;
@@ -390,7 +420,7 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        }
     }
  }else{
-    rough=abs(i.uv.y);
+    rough=finish;
     if(material==1||material==2){
        metal=f32(material-1);
        let s=s1;
@@ -401,6 +431,13 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
           let bloom=smoothstep(.45,.8,f[0])*options.x;c=mix(c,vec3(.36,.37,.37),.45*bloom);rough=mix(rough,.8,.7*bloom);metal=1.-.6*bloom;
        }
        grime=vec3(.6,2.1,0.);
+       if(coated){
+          // Lacquered sheet: smoother than painted steel, washed by rain that leaves faint runs.
+          c=mix(c,plain*livery(i.uv.y,i.edition.x),.70);slope*=.3;grime.x=.18;rough=mix(rough,.36,.5);
+          let run=wear_noise(vec2((p.x+p.z)*19.,p.y*.8)+i.world.xz*.13);c*=1.-.24*options.x*smoothstep(.52,.92,run)*(1.-abs(n.y));
+          // The ceiling takes its light from the concrete below, sunlit by day and lit by its own lamps at night.
+          if(i.uv.y>.75&&n.y<-.6){glow=c*(vec3(.96,1.,1.05)*light.radiance.y*.072+vec3(.23,.222,.20)*dark);}
+       }
     }else if(material==20){
        // Stainless sheet, brushed round the barrel, then scratched and dulled by handling.
        metal=1.;let brushed=s1;let marks=s2;
@@ -460,7 +497,15 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        let kind=mineral(material);let s=s1;
        c*=mix(vec3(1.),s.tone,kind.w);slope=s.slope*kind.z;rough=s.rough;
        c*=.80+.40*f[0];
-       if(material==17){
+       if(yard){
+          // A station's concrete: each field cast on its own day, polished by tyres, spotted with
+          // oil and diesel where cars stand.
+          let grey=mix(1.,.62+.62*fract(i.edition.x*7.3),.35);
+          let stood=smoothstep(.44,.66,f[0]);let oil=smoothstep(.58,.84,f[1]+.16*(f[3]-.5))*mix(.18,1.,stood);let tyres=smoothstep(.42,.72,f[2]);
+          let spots=smoothstep(.68,.74,f[3])*.6*stood;
+          c*=grey*(1.-.20*tyres)*(1.-.10*stood);c=mix(c,vec3(.050,.044,.036),options.x*clamp(.60*oil+.40*spots,0.,.8));
+          rough=mix(rough,.42,.6*oil);grime.x=.4;
+       }else if(material==17){
           // Card drinks from the pavement: a dark foot with a crisp tide mark.
           let tide=p.y-.05-.10*f[1];let wet=1.-smoothstep(-.02,.006,tide);
           c*=mix(vec3(1.),vec3(.52,.45,.38),wet);c=mix(c,c*.7,1.-smoothstep(0.,.008,abs(tide-.002)));
@@ -487,7 +532,11 @@ fn radiance_through(at:vec3<f32>,cloud:f32)->vec3<f32>{return light.radiance.xyz
        slope=s.slope*2.+grain.slope*.16;rough=clamp(s.rough+(abs(i.uv.y)-.5)*.6+.14*sun,.18,.98);
        let kept=1.-.5*smoothstep(.18,.55,c.g);
        grime=vec3(.7*kept,2.1,1.);
-    }else if(material==6){glow=c*i.uv.y*dark;rough=.4;
+    }else if(material==6){glow=c*finish*select(dark,mix(.34,1.,dark),coated&&i.uv.y<-.75);rough=.4;
+    }else if(material==29){
+       if(!segment(i32(floor(abs(i.uv.y)*256.)),i.edition.x)){discard;}
+       // Diodes shine by day as well; the pump's own figures are dark on a pale field.
+       if(i.uv.y>0.){glow=c*mix(1.5,.8,dark);}rough=.4;
     }else if(material==7){
        // Timber. The number gives the way of the grain: .8 along x (.9 where it bends), .5 upright, .2 along z.
        let along=select(select(p.z,p.y,i.uv.y>.35),p.x,i.uv.y>.65);

@@ -988,11 +988,17 @@ impl TileBytes {
         let mut original_ipr_digest=None;
         let mut landmarks=crate::landmarks::Outcome::default();
         if let Some(counts) = &tile.ipr {
-            let bytes = unpack(self.ipr.as_ref().context("missing required IPR bytes")?)?;
+            let mut bytes = unpack(self.ipr.as_ref().context("missing required IPR bytes")?)?;
             if let Some(input)=self.landmarks.take(){
                 let held=input.held_bytes();
                 let live=checked_bytes([captured_input,tin.as_ref().map_or(0,crate::tin::Tin::retained_bytes),levels.iter().map(crate::levels::Level::retained_bytes).sum()])?.checked_sub(held).context("landmark input phase ownership")?;
                 landmarks=input.prepare(&index,sources.as_ref().context("landmark actual manifest context")?,&tile,&bytes,&decoded_metadata,live,worker_bytes,coverage);
+            }
+            if !tile.canopies.is_empty() {
+                let mut kept = landmarks.parents();
+                kept.sort_unstable();
+                let raised = crate::fuel_canopies::raise(&mut bytes, [tile.r#box[0], tile.r#box[1]], &tile.canopies, &kept);
+                self.passages.leave_out(&raised, &tile.canopies);
             }
             original_ipr_digest=Some(crate::asset_hash::sha256(&bytes));
             let mut ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
@@ -1043,6 +1049,9 @@ impl TileBytes {
             mesh.append(ipr);
         } else if matches!(&self.facades, Ok(Some(_))) {
             facade_error = Some("facade cache supplied for a tile without IPR".into());
+        }
+        if tile.ipr.is_none() && !tile.canopies.is_empty() {
+            self.passages.leave_out(&Default::default(), &tile.canopies);
         }
         if let Some(input)=self.landmarks.take(){
             let live=checked_bytes([captured_input,tin.as_ref().map_or(0,crate::tin::Tin::retained_bytes),levels.iter().map(crate::levels::Level::retained_bytes).sum()])?.checked_sub(input.held_bytes()).context("landmark site input ownership")?;

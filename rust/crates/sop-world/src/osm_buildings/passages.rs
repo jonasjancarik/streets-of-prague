@@ -27,6 +27,10 @@ pub(crate) struct Section {
 type V = [f64; 5];
 type Polygon = Vec<V>;
 impl Section {
+    pub(crate) fn middle(&self) -> [f64; 2] {
+        let along = (self.start + self.end) / 2.;
+        [self.ax + self.dx * along, self.ay + self.dy * along]
+    }
     pub(crate) fn valid(&self) -> bool {
         let Self {
             ax,

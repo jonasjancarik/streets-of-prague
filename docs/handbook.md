@@ -653,7 +653,12 @@ along the direction of their paths, tombs along the walls and water points; the 
 know them only as parks, so their outlines are a file of their own
 (`assets/street-props/cemeteries.py`, `street_props/graves.rs`). Playgrounds and outdoor gyms work
 the same way (`playgrounds.py`, `play.rs`): mapped pieces keep their places, and where few are
-mapped the rest is chosen by the size of the ground. The models are Blender scripts
+mapped the rest is chosen by the size of the ground. The roofs over petrol stations were blocks
+down to the ground. Those that stand clear of the shop are now slabs in the air, for the eye and
+for collisions (`rust/crates/sop-world/src/fuel_canopies.rs`, outlines from `fuel_stations.py`);
+columns, pumps, ceiling and price board come from `street_props/fuel.rs`, and the ground
+under them is paved. A roof that the survey
+joins to its shop stays a block. The brands and prices are invented. The models are Blender scripts
 in `assets/street-props/`, and `preview.py --scene` there draws a real place without the game.
 Arched timber portals sit further back, with a meeting stile, a stone landing
 and enough steps to reach the threshold from the pavement.
