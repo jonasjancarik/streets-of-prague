@@ -31,6 +31,7 @@ GRAVE = ("grave", "Cemeteries")
 CUT = "The inscriptions, wreath, chrysanthemums, fir and leaves take half of a new quarter of the shared picture sheet, which adds 5.6 MB of video memory; the granite is drawn by the shader"
 NAMES = "Own models. The flowers were drawn with an image generator for this game; every name and date is invented."
 PLAY = ("play", "Playgrounds")
+GREEN, LIGHT = ("tree", "Trees"), ("light", "Light and shadow")
 BOARDS = "The two rule boards use free cells of the sheet that the cemeteries added; the rest has no pictures"
 TOYS = "Own model. Czech playgrounds were only looked at in photographs on Wikimedia Commons; the wording of the boards is written for this game and names nobody."
 PARK = "A bare patch of ground. The map knows most playgrounds only as an outline"
@@ -243,6 +244,37 @@ PIECES = [
       ["Walls without windows between two houses were painted in one even colour wherever they stood free. They now have the uneven plaster, streaks and splashed foot of every other wall. So do the walls of transformer houses and garages.",
        "Walls the house next door hides completely stay as they were, so they cost nothing."],
       [("Replaces", "One flat colour"), ("Where", "Every surveyed house, garage or shed with a free wall that has no windows"), ("Cost", "Up to about 1,350 more triangles through the wall shader in a dense map area"), ("Textures", "None new")]),
+    P("streetplate", STREET, "Street name plates",
+      ["Vaulted enamel sheets of 80 by 40 cm with raised white letters, the blue rim and four bolts, after the standard Prague plate. The letters are cut as shapes, so they stay sharp however near you stand. The area and district below the name come from the map.",
+       "No two are the same age: old ones have a wider hand-drawn letter, dull glaze, chips down to the rust around the bolts and streaks below them; new ones shine and mirror the street.",
+       "Corner houses with a shop on the ground floor used to have no plate at all. It now hangs above the shop, on the nearest wall that is really flat, up to about five metres high."],
+      [("Replaces", "A flat picture of a plate, at few corners"), ("Where", "House corners at street junctions: around Slezská 11 instead of 1, in Žižkov 20 instead of 9 within 160 m"), ("Textures", "None: letters are geometry, enamel is drawn by the shader"), ("Based on", "The city's rules for street plates, makers' sizes, and photographs on Wikimedia Commons, looked at only"), ("Source", "Letters from the open fonts Sofia Sans, Saira and Archivo Narrow (OFL 1.1)"),
+       ("Unfinished", "Only on houses drawn in detail; none on posts in housing estates")]),
+    P("houseplate", STREET, "House numbers",
+      ["The red plate with the house's registered number, its quarter and district, and the blue one with the number in the street below it, in their real sizes. Both are vaulted enamel like the street plates and age separately, so now and then only one of the two has been replaced."],
+      [("Replaces", "Two smaller flat pictures, the red one without its quarter"), ("Where", "Beside house doors whose address is on the map"), ("Numbers", "The real ones from the map"), ("Textures", "None"), ("Source", "Letters from open fonts (OFL 1.1)")]),
+    P("treecrowns", GREEN, "Trees you stand under",
+      ["Leaves now have their true size: 6 to 10 cm on a lime, 12 to 20 cm on a plane. They sit in small sprays on curved twigs, so a crown has a ragged edge, gaps, limbs you can see and a dark inside. Light shines through a leaf only where the sun reaches it.",
+       "Lime, maple, plane and chestnut are easier to tell apart, and there is a new tree, the false acacia."],
+      [("Replaces", "Crowns made of large flat bunches of leaves"), ("Where", "Street and park trees within about 58 m; trees seen from above and far away keep their models"), ("Cost", "Up to 1.6 times the triangles of a near tree, for example 3,193 to 5,096 for a large one; 1.7 MB more video memory"), ("Source", "Own model and own drawings of leaves"),
+       ("Unfinished", "Some trees change species, because the map rarely says what they are")]),
+    P("roofcover", ROOF, "What roofs are covered with",
+      ["From above, light sheet metal used to break into white blocks, and large flat roofs were salmon pink with orange planks, because the map gives roofs it never measured one of eight default pinks. They now have felt in strips, silver paint, gravel, plastic membrane or standing-seam sheet, chosen by size and kind of house.",
+       "Seams follow the slope, flat roofs have patches, drains and metal edges, and green roofs that were only grey felt in a greenish photograph are felt again."],
+      [("Replaces", "Pink flat roofs, false lawns and flickering sheet metal"), ("Where", "Every roof in Prague"), ("Measured", "Colours compared with the public aerial photographs of ČÚZK (CC BY 4.0), looked at only"), ("Textures", "None new")]),
+    P("courts", SPORT, "Seamless courts, trodden sand, clay and paths",
+      ["Rubber courts and playgrounds were drawn as concrete slabs with joints. They are now one seamless surface with granules, bleached patches and scuffs. Sand is trodden, clay shows the streaks of the drag mat, and park paths are grey grit with small stones."],
+      [("Replaces", "Concrete joints and smooth blurred ground"), ("Where", "Every court, playground, sandpit and unpaved park path"), ("Textures", "None new"), ("Unfinished", "Wear isn't yet placed at goals and baselines, and lawns still end in a sharp edge at paths")]),
+    P("roadwear", STREET, "Road mends, painted lines and paving patterns",
+      ["Mends in the asphalt are close in tone to the road, with worn seals and trenches along or square across the street, instead of dark panes. Wheel tracks fade out instead of ending square. The blue line of residents' parking is a duller, narrower paint, worn through where tyres cross, and painted edges are smooth.",
+       "From above, the black and white patterns of mosaic pavements can be read."],
+      [("Replaces", "Dark rectangles, neon blue lines, jagged edges and a plain tan pavement from above"), ("Where", "Every street"), ("Textures", "None new")]),
+    P("shadows", LIGHT, "Shadows that touch what casts them",
+      ["Shadows began half a metre to nearly a metre away from posts, walls and people, so things seemed to float and a sunny strip ran along shaded walls. They now start at the foot. Their edges run evenly across the paving instead of breaking up stone by stone."],
+      [("Replaces", "A gap of 25 to 54 cm along walls, now 1 to 5 cm"), ("Where", "Everywhere in sunshine"), ("Unfinished", "The time per frame on Windows isn't measured yet")]),
+    P("sun", LIGHT, "A noon sun that isn't orange",
+      ["At noon under a clear sky asphalt looked beige and paving like sand, because the high sun had the colour of a low one. It now has the colour that daylight has at that height. Morning and evening stay as they were."],
+      [("Replaces", "A sun of the same warm colour all day"), ("Where", "Clear and partly cloudy days, sun higher than 20 degrees"), ("Predicted", "Sunlit asphalt at noon 171/157/144 before, about 155/151/146 now (red/green/blue)"), ("Your choice", "This changes the look of the whole city. It is one line, so it is easy to undo or tune")]),
     P("print", STREET, "Small print, tags and cloth",
       ["One sheet of pictures behind all of the above: timetables, a made-up tram map, warning plates, throw-ups and tags, torn notices, old stickers, leaves, departure boards, a rug and the washing."],
       [("Where", "On the shelters, cabinets, machines, post boxes and washing"), ("Cost", "5.6 MB of video memory, half of one sheet"), ("Source", "Drawn with an image generator for this game; type set by script. All names, numbers and texts are invented.")]),
