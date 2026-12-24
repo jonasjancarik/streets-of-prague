@@ -749,7 +749,7 @@ up and packed by the scripts beside them. The prompts are kept with the sources.
   `trees/build.py` packs them. Every tree and shrub seen in first person is put together
   from these, and on Ultra the crowns seen from above carry the sprays too.
 - **Native trees** (`trees/leaves.py` → `rust/assets/tree-leaves.webp`, `tree-bark.webp`): the
-  lime, maple, chestnut and small-leaved branches are drawn by the script from leaf outlines
+  lime, maple, chestnut, false acacia and small-leaved branches are drawn by the script from leaf outlines
   and veins; bare twigs and spruce reuse the two pictures above. The bark is from Poly Haven,
   CC0: [Tree Bark 03](https://polyhaven.com/a/tree_bark_03) by Rob Tuytel (furrowed) and
   [Bark Platanus](https://polyhaven.com/a/bark_platanus) by Dimitrios Savva (smooth and

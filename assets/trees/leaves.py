@@ -4,12 +4,15 @@ usage: uv run --with numpy --with pillow --with scipy python assets/trees/leaves
 
 rust/assets/tree-leaves.webp, 2048 × 1024, eight 512 px pictures, each with its stem at the
 middle of the lower edge:
-  lower row  0 lime spray, 1 maple and plane spray, 2 horse chestnut spray, 3 small oval leaves
-  upper row  4 a two-metre branch of oval leaves, 5 one of lobed leaves, 6 bare twigs, 7 spruce
+  lower row  a metre of branch with its leaves life size: 0 lime, 1 maple and plane, 2 horse
+             chestnut, 3 small oval leaves (birch, hornbeam, cherry; shrubs too)
+  upper row  4 four 256 px pictures of a three-metre branch, for crowns seen from above and
+             from afar: lower half lime and lobed leaves, upper half chestnut and small ones;
+             5 a metre of false acacia, 6 bare twigs, 7 spruce
 Red is light and dark, green and blue the surface's tilt across and along the picture, all
-stored so that sRGB sampling gives them back linear; alpha is the leaf. The game gives
-the colour. Nothing here is a photograph: every leaf is drawn from its outline and veins.
-Twigs and spruce reuse twig.webp and needle.webp.
+stored so that sRGB sampling gives them back linear; alpha is the leaf. Red under .14 is a
+twig, which the shader paints brown. The game gives the colour. Nothing here is a photograph:
+every leaf is drawn from its outline and veins. Twigs and spruce reuse twig.webp and needle.webp.
 
 rust/assets/tree-bark.webp, 512 × 512: furrowed bark in the same packing, and a plane tree's
 smooth flaking bark (light only) in alpha. Written if a folder with the two CC0 scans named
@@ -24,7 +27,6 @@ from scipy import ndimage
 
 HERE = Path(__file__).parent
 OUT = HERE.parent.parent / "rust/assets"
-N = 1024  # drawn at twice the size kept
 
 
 def spike(phi, at, length, half):
@@ -61,14 +63,17 @@ def leaf(kind, s, t):
 
 
 class Card:
-    def __init__(self, seed):
+    def __init__(self, seed, kept=512):
         self.r = np.random.default_rng(seed)
+        self.n = N = kept * 2
+        self.wood = np.zeros((N, N), "f4")
         self.light = np.full((N, N), .2, "f4")
         self.tilt = np.zeros((N, N, 2), "f4")
         self.alpha = np.zeros((N, N), "f4")
 
     def box(self, x, y, reach):
         """Pixels within reach of a point; x runs -0.5..0.5, y 0 at the stem to 1."""
+        N = self.n
         i0, i1 = [int(np.clip((x + .5 + k * reach) * N, 0, N)) for k in (-1, 1)]
         j0, j1 = [int(np.clip((1 - y + k * reach) * N, 0, N)) for k in (-1, 1)]
         yy, xx = np.mgrid[j0:j1, i0:i1]
@@ -90,6 +95,7 @@ class Card:
         for c, v in ((0, -e[1]), (1, e[0])):
             self.tilt[at + (c,)] = np.where(on, k * v, self.tilt[at + (c,)])
         self.alpha[at] = np.where(on, 1, self.alpha[at])
+        self.wood[at] = np.where(on, 1, self.wood[at])
 
     def leaf(self, kind, x, y, turn, size, bright, lean=(0, 0)):
         r = self.r
@@ -112,6 +118,18 @@ class Card:
         for c, v in ((0, nx * ca - ny * sa + lean[0]), (1, nx * sa + ny * ca + lean[1])):
             self.tilt[at + (c,)] = np.where(on, v, self.tilt[at + (c,)])
         self.alpha[at] = np.where(on, 1, self.alpha[at])
+        self.wood[at] = np.where(on, 0, self.wood[at])
+
+    def pinnate(self, x, y, turn, size, bright):
+        """A false acacia's leaf: pairs of oval leaflets along a thin stalk, and one at its end."""
+        pairs, bend = self.r.integers(5, 8), self.r.uniform(-.5, .5)
+        for k in range(pairs + 1):
+            nx, ny = x + np.cos(turn) * size / pairs * .8, y + np.sin(turn) * size / pairs * .8
+            if k == pairs: self.leaf("oval", x, y, turn, size * .24, bright); break
+            if k:
+                for side in (-1, 1): self.leaf("oval", x, y, turn + side * self.r.uniform(1.0, 1.35), size * self.r.uniform(.21, .26), bright * self.r.uniform(.84, 1.16))
+            self.twig((x, y), (nx, ny), .0016, .0013)
+            x, y, turn = nx, ny, turn + bend / pairs
 
     def compound(self, x, y, turn, size, bright):
         for v, k in ((1.95, .50), (-1.95, .50), (1.25, .78), (-1.25, .78), (.62, .95), (-.62, .95), (0, 1)):
@@ -119,12 +137,15 @@ class Card:
             self.leaf("leaflet", x, y, turn + v, size * k, bright * self.r.uniform(.88, 1.12))
 
     def pack(self):
+        N = self.n
         k = lambda v: v.reshape(N // 2, 2, N // 2, 2, *v.shape[2:]).mean((1, 3))
         a = k(self.alpha)
         w = np.maximum(a, 1e-3)
         light = k(self.light * self.alpha) / w
         tilt = k(self.tilt * self.alpha[..., None]) / w[..., None]
-        light *= .62 / light[a > .5].mean()
+        wood = k(self.wood) / w
+        light *= .62 / light[(a > .5) & (wood < .5)].mean()
+        light = np.where(wood > .5, .07 + .06 * light, np.maximum(light, .25))
         return finish(light, tilt, a)
 
 
@@ -138,74 +159,49 @@ def finish(light, tilt, a):
     return np.dstack([np.clip(rgb, 0, 255), a * 255]).astype("u1")
 
 
-def spray(seed, kind, size, shoots, gap):
-    """A branch end about a metre long, its leaves single and whole."""
-    c = Card(seed)
+def frond(seed, kind, size, gap, every, width, cover, droop=0., kept=512, order=1, stout=1.):
+    """A branch as trees hold it out: side shoots to the left and right in one plane, shorter
+    towards the tip, their leaves in two rows, and sky between one shoot and the next. size is
+    a leaf's length, gap the distance between leaves on a shoot, every that between shoots;
+    maples and chestnuts have them in pairs. Leaves are added in a random order until they cover the wanted part of the picture."""
+    c = Card(seed, kept)
     r = c.r
     todo = []
 
-    def shoot(x, y, turn, length, width, depth):
-        steps = max(3, int(length / .05))
+    def shoot(x, y, turn, length, thick, depth):
+        steps = max(2, int(round(length / (every if depth == 2 else gap))))
+        side = r.choice((-1, 1))
+        curl = r.uniform(-.5, .5) * (.3 if depth == 2 else 1)
         for i in range(steps):
-            turn += r.uniform(-.10, .10) + (np.pi / 2 - turn) * .03
-            nx, ny = x + np.cos(turn) * length / steps, y + np.sin(turn) * length / steps
             k = i / steps
-            c.twig((x, y), (nx, ny), width * (1 - .7 * k), width * (1 - .7 * (i + 1) / steps))
-            x, y = nx, ny
-            if depth and i in shoots:
-                for sign in ((-1, 1) if r.random() < .75 else (r.choice((-1, 1)),)):
-                    shoot(x, y, turn + sign * r.uniform(.55, .95), length * r.uniform(.42, .62) * (1 - .35 * k), width * .55, depth - 1)
-            if (depth == 0 or k > .35) and i % gap == 0:
-                sign = 1 if i // gap % 2 else -1
-                todo.append((x, y, turn + sign * r.uniform(.45, 1.25), r.uniform(.7, 1.1)))
-        todo.append((x, y, turn + r.uniform(-.3, .3), 1.05))
-    shoot(0, .0, np.pi / 2, .80, .0085, 2)
-    order = r.permutation(len(todo))
-    for j in order:
+            turn += curl / steps + r.uniform(-.10, .10) - droop * np.cos(turn) / steps
+            nx, ny = x + np.cos(turn) * length / steps, y + np.sin(turn) * length / steps
+            if abs(nx) > .47 or ny > .97: break
+            c.twig((x, y), (nx, ny), thick * (1 - .75 * k), thick * (1 - .75 * (i + 1) / steps))
+            x, y, side = nx, ny, -side
+            if depth == 2 and k < .90:
+                # Longest a third of the way up, and no two alike.
+                for way in (side, -side)[:1 + (kind in ("lobed", "compound"))]:
+                    reach = width * np.sin(np.pi * min(1, .22 + k * .80)) ** .7 * r.uniform(.45, 1.20)
+                    if r.random() < .92: shoot(x, y, turn + way * (1.25 - .55 * k + r.uniform(-.2, .2)), reach, thick * .5, 1)
+            elif depth == 1 and order > 1 and k < .8 and r.random() < .7:
+                shoot(x, y, turn + side * r.uniform(.6, 1.0), length * (1 - k) * r.uniform(.35, .6), thick * .6, 0)
+            if depth < 2 or k > .45: todo.append((x, y, turn + side * r.uniform(.45, 1.15), r.uniform(.72, 1.10)))
+        todo.append((x, y, turn + r.uniform(-.25, .25), 1.))
+
+    shoot(0, 0, np.pi / 2 + r.uniform(-.06, .06), .82, .0065 * stout, 2)
+    for j in r.permutation(len(todo)):
         x, y, turn, k = todo[j]
-        stalk = size * .30
+        stalk = size * .28
         px, py = x + np.cos(turn) * stalk, y + np.sin(turn) * stalk
         reach = size * k
-        if abs(px + np.cos(turn) * reach) > .485 or py + np.sin(turn) * reach > .985 or py + np.sin(turn) * reach < .015: continue
-        c.twig((x, y), (px, py), .002, .0015)
-        bright = r.uniform(.62, 1.30) * (.78 + .30 * py)
+        tx, ty = px + np.cos(turn) * reach, py + np.sin(turn) * reach
+        if abs(tx) > .488 or not .012 < ty < .988 or c.alpha.mean() > cover: continue
+        c.twig((x, y), (px, py), .0018, .0014)
+        bright = r.uniform(.60, 1.32) * (.86 + .20 * py)
         if kind == "compound": c.compound(px, py, turn, reach, bright)
+        elif kind == "pinnate": c.pinnate(x, y, turn, reach, bright)
         else: c.leaf(kind, px, py, turn, reach, bright)
-    return c.pack()
-
-
-def branch(seed, kind, size, count):
-    """Two metres of branch: a dozen tufts of small leaves with holes between them."""
-    c = Card(seed)
-    r = c.r
-    tufts = []
-    for i in range(400):
-        if len(tufts) == 17: break
-        y = r.uniform(.10, .92)
-        half = .43 * np.sin(np.pi * np.clip(y * .86 + .10, 0, 1)) ** .7
-        x = r.uniform(-half, half)
-        k = r.uniform(.085, .15)
-        if all(np.hypot(x - a, y - b) > .80 * (k + q) for a, b, q in tufts) and abs(x) + k < .48 and y + k < .98: tufts.append((x, y, k))
-    c.twig((0, 0), (.01, .35), .013, .010); c.twig((.01, .35), (-.01, .75), .010, .004)
-    for x, y, k in tufts:
-        base = max(.03, y - .22 - .5 * abs(x))
-        bend = (x * .45, base + (y - base) * .55)
-        c.twig((0, base), bend, .006, .004); c.twig(bend, (x, y), .004, .002)
-    todo = []
-    total = sum(k * k for *_, k in tufts)
-    for x, y, k in tufts:
-        for _ in range(int(count * k * k / total)):
-            v, d = r.uniform(0, 2 * np.pi), np.sqrt(r.random()) * r.uniform(.7, 1.12)
-            todo.append((d + r.uniform(-.25, .25), x, y, k, v, d))
-    for _ in range(count // 9):  # stray leaves between the tufts
-        x, y, k = tufts[r.integers(len(tufts))]
-        todo.append((2, x, y, k, r.uniform(0, 2 * np.pi), r.uniform(1.1, 1.45)))
-    for _, x, y, k, v, d in sorted(todo, reverse=True):  # the middle of a tuft lies on top
-        px, py = x + np.cos(v) * d * k, y + np.sin(v) * d * k
-        turn = v + r.normal(0, .6)
-        s = size * r.uniform(.7, 1.15)
-        if abs(px + np.cos(turn) * s) > .495 or not .01 < py + np.sin(turn) * s < .99: continue
-        c.leaf(kind, px, py, turn, s, (1.16 - .42 * d * d + .10 * np.sin(v)) * r.uniform(.76, 1.22), (np.cos(v) * d * .45, np.sin(v) * d * .45))
     return c.pack()
 
 
@@ -229,10 +225,15 @@ def picture(name, thicken):
 
 
 def main():
-    cells = [spray(3, "heart", .125, (1, 3, 5, 7, 9, 12), 2), spray(5, "lobed", .150, (1, 3, 6, 9), 3), spray(8, "compound", .170, (1, 4, 7, 10), 5), spray(12, "oval", .085, (1, 3, 4, 6, 7, 9, 11, 13), 2),
-             branch(21, "heart", .052, 900), branch(24, "lobed", .064, 700), picture("twig", 1.6), picture("needle", 0)]
+    far = [frond(41, "heart", .048, .027, .040, .46, .57, 0, 256, 2, 1.25), frond(42, "lobed", .066, .040, .080, .46, .62, 0, 256, 2, 1.25),
+           frond(43, "compound", .072, .055, .085, .46, .58, 0, 256, 2, 1.0), frond(44, "oval", .040, .020, .036, .46, .52, 0, 256, 2, 1.25)]
+    cells = [frond(3, "heart", .098, .046, .042, .46, .52), frond(5, "lobed", .150, .070, .105, .42, .54), frond(8, "compound", .165, .12, .13, .40, .54),
+             frond(12, "oval", .078, .028, .044, .47, .38), np.vstack([np.hstack(far[2:]), np.hstack(far[:2])]), frond(15, "pinnate", .22, .075, .052, .42, .42),
+             picture("twig", 1.6), picture("needle", 0)]
     atlas = np.vstack([np.hstack(cells[4:]), np.hstack(cells[:4])])
-    Image.fromarray(atlas, "RGBA").save(OUT / "tree-leaves.webp", lossless=True, quality=100, method=6, exact=True)
+    # A new file each time: the old one may be shared with other checkouts.
+    Image.fromarray(atlas, "RGBA").save(OUT / "tree-leaves.new.webp", lossless=True, quality=100, method=6, exact=True)
+    (OUT / "tree-leaves.new.webp").replace(OUT / "tree-leaves.webp")
     print("cover", [round(float((c[..., 3] > 128).mean()), 2) for c in cells], (OUT / "tree-leaves.webp").stat().st_size, "bytes")
     if len(sys.argv) > 1:
         def load(name, key, box):

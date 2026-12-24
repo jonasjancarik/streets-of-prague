@@ -9,6 +9,8 @@ const PLANE: u32 = 2;
 const CHESTNUT: u32 = 3;
 const SMALL: u32 = 4;
 const GINKGO: u32 = 5;
+/// False acacia, common in Prague's parks and on its slopes.
+const ROBINIA: u32 = 6;
 
 fn hash(x: i32, y: i32, salt: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ salt;
@@ -46,9 +48,9 @@ pub(super) fn at([x, z]: [f32; 2], year: f32, big: bool) -> u32 {
     match pick {
         p if p < 0.42 => LIME,
         p if p < 0.64 => MAPLE,
-        p if p < 0.78 => PLANE,
-        p if p < 0.90 => CHESTNUT,
-        _ if big => LIME,
+        p if p < 0.77 => PLANE,
+        p if p < 0.87 => CHESTNUT,
+        p if p < 0.94 || big => ROBINIA,
         _ => SMALL,
     }
 }
@@ -57,7 +59,7 @@ pub(super) fn at([x, z]: [f32; 2], year: f32, big: bool) -> u32 {
 mod tests {
     #[test]
     fn rows_share_a_species_and_the_city_has_them_all() {
-        let mut seen = [0; 5];
+        let mut seen = [0; 7];
         let mut changes = 0;
         for row in 0..60 {
             let z = row as f32 * 73. - 2000.;
@@ -70,7 +72,7 @@ mod tests {
                 last = s;
             }
         }
-        assert!(seen.iter().all(|&n| n > 400), "{seen:?}");
+        assert!([0, 1, 2, 3, 4, 6].iter().all(|&s| seen[s] > 400), "{seen:?}");
         assert!(changes < 12_000 / 3, "{changes} changes along 12,000 trees");
         assert!((0..500).all(|k| super::at([k as f32 * 31., 5.], 1.75, true) == 4));
         assert!((0..500).all(|k| super::at([k as f32 * 31., 5.], 1.6875 + 4. * 77., k % 2 == 0) == 5));

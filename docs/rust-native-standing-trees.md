@@ -1,5 +1,22 @@
 # Native standing trees
 
+## Crowns to stand under (24 December 2026)
+
+The street trees within 58 m (150 m ahead) carry small sprays of leaves at true size: lime
+6 to 10 cm, plane 12 to 20, false acacia leaflets 3 to 5. `street_leaves` in
+`assets/trees/crowns.py` grows three or four curved twigs from every branch end and three or
+four sprays along each. Boughs, trunk and collisions are as they were.
+
+- `daylight` counts the leaves between a point and the sky, and `part.w` carries the result:
+  bright outside, dark inside. `LIGHT` is the mean, the same for all detail levels.
+- Light shines through a leaf only where the sun reaches it (`glow` in
+  `standing_trees.wgsl`), so crowns in a building's shadow glow far less than before.
+- The .5 part of the wood bank begins with larger sprays that only cast the shadow
+  (`shadow` in `wood.rs`). The shadow pass draws as many triangles as before.
+- Triangles near you, small and large crown: 3986 and 5096 (were 2492 and 3193), medium 3352
+  and 4309, low 1519 and 1831. Far and overhead crowns keep their meshes.
+- `preview.py --shade` puts the street in a building's shadow.
+
 ## Crowns, leaves and bark (22 December 2026)
 
 The native game no longer draws the TypeScript game's ball of tufts. A small crown has 14
@@ -17,7 +34,7 @@ part of a distant crown, and the coarsest wood bank for a near tree.
   cars hit the wood; a test compares it. New sizes and hashes go into
   `rust/crates/sop-world/src/models/standing_trees.rs` and `wood.rs`.
 - `assets/trees/preview.py` pictures a street with the real shader, without the game.
-- Species (lime, maple, plane, horse chestnut, small-leaved) are inferred, one kind to a
+- Species (lime, maple, plane, horse chestnut, false acacia, small-leaved) are inferred, one kind to a
   neighbourhood of about 110 m with one tree in ten replaced (`standing_trees/species.rs`).
   The map tells only birches, conifers and flowering trees apart. A mapped conifer in paving
   is a ginkgo: about 400 in the city, at least three times as tall as wide, with a crown that

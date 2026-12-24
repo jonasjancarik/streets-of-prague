@@ -6,7 +6,8 @@
 
 Real sun and sky of a June day at 13 h, with a sun shadow map; the street, the wall and the tonemap are
 approximations. --street uses the near models as on foot; without it, the overhead ones.
---time prints the pass's median GPU time and its triangles. --forest fills the picture
+--time prints how long a picture takes and its
+triangles. --shade puts the whole street in a building's shadow. --forest fills the picture
 with crowns. --reach measures, on 60 trees seen straight from above, how far the leaves come.
 """
 import argparse, gzip, json, math, re, struct
@@ -20,7 +21,7 @@ a = argparse.ArgumentParser()
 a.add_argument("out"), a.add_argument("--from", dest="eye", default="0,95,40"), a.add_argument("--at", default="0,3,0")
 a.add_argument("--fov", type=float, default=45), a.add_argument("--street", action="store_true"), a.add_argument("--far", action="store_true")
 a.add_argument("--species", type=int, default=-1), a.add_argument("--bare", type=float, default=0), a.add_argument("--turn", type=float, default=0)
-a.add_argument("--forest", action="store_true"), a.add_argument("--reach", action="store_true"), a.add_argument("--before"), a.add_argument("--time", action="store_true"), a.add_argument("--wood", type=float, default=1), a.add_argument("--size", default="1600x1000")
+a.add_argument("--forest", action="store_true"), a.add_argument("--reach", action="store_true"), a.add_argument("--before"), a.add_argument("--time", action="store_true"), a.add_argument("--wood", type=float, default=1), a.add_argument("--size", default="1600x1000"), a.add_argument("--shade", action="store_true")
 o = a.parse_args()
 src = root / "rust/crates/sop-render/src"
 read = lambda p: Path(p).read_text(encoding="utf8").replace("\r\n", "\n")
@@ -41,7 +42,7 @@ tree = change(tree, "if(i.tuft.z>=0.){let rim=smoothstep(.72,.94,length(i.tuft.x
 at = tree.index("@fragment fn fs_tree(")
 end = tree.index(" c*=1.-frame.weather.y", at)
 alpha = tree[at:end].replace("||i.part.y< -1.5", "").replace("*card_facing(i)", "").replace(head[:-1], "@fragment fn fs_tree_shadow(i:Out,@builtin(front_facing) front:bool)")
-bindings = re.search(r'const BINDINGS: &str = r#"(.*?)"#', read(src / "source_shaders.rs"), re.S).group(1).replace("source_cloud(world),1.)", "source_sun_visibility(world,n),1.)")
+bindings = re.search(r'const BINDINGS: &str = r#"(.*?)"#', read(src / "source_shaders.rs"), re.S).group(1).replace("source_cloud(world),1.)", "0.,1.)" if o.shade else "source_sun_visibility(world,n),1.)")
 code = "\n".join([read(root / "rust/shaders/material_closure.wgsl"), read(root / "rust/shaders/light_models.wgsl"), bindings, """
 struct SunMap{matrix:mat4x4<f32>};
 @group(2) @binding(0) var<uniform> sunmap:SunMap;
@@ -60,8 +61,7 @@ struct G{@builtin(position) clip:vec4<f32>,@location(0) w:vec3<f32>,@location(1)
  return vec4(source_lambert(c,i.n,i.w),1.);}"""])
 BASE = np.array([-4096., 0, -2504.])
 code = code.replace("BASEX", str(BASE[0])).replace("BASEZ", str(BASE[2]))
-want = ["timestamp-query"] if o.time else []
-device = wgpu.gpu.request_adapter_sync(power_preference="high-performance").request_device_sync(required_features=want)
+device = wgpu.gpu.request_adapter_sync(power_preference="high-performance").request_device_sync()
 module = device.create_shader_module(code=code)
 
 
@@ -81,7 +81,7 @@ if o.street:
     ww, wvb, wib = bank(f"standing-tree-wood-{v}.bin.gz")
     shift, first = len(vb) // 108, len(ib) // 4
     for p in ww:
-        if p["detail"] == .5 and not o.before: shades[p["kind"]] = [p["first"] + first, p["count"]]
+        if p["detail"] == .5 and not o.before: shades[p["kind"]] = [p["shadow"][0] + first, p["shadow"][1]]
         if p["detail"] == o.wood: parts[p["kind"]] = dict(p, first=p["first"] + first)
     vb, ib = vb + wvb, ib + (np.frombuffer(wib, "<u4") + shift).tobytes()
 
@@ -226,16 +226,15 @@ def render(q=None):
 
 
 if o.time:
-    q = device.create_query_set(type="timestamp", count=4)
-    got = device.create_buffer(size=32, usage="QUERY_RESOLVE|COPY_SRC")
-    ms = []
-    for _ in range(60):
-        e = render(q)
-        e.resolve_query_set(q, 0, 4, got, 0)
-        device.queue.submit([e.finish()])
-        t = np.frombuffer(device.queue.read_buffer(got), "<u8").astype("f8") / 1e6
-        ms.append((t[1] - t[0], t[3] - t[2]))
-    print("GPU ms, shadow map and picture: %.3f %.3f" % tuple(np.median(ms[10:], 0)), "| triangles", triangles, "trees", len(rows))
+    # Wall time of many pictures: a tile renderer's timestamps overlap from pass to pass.
+    import time
+    got, best = device.create_buffer(size=4, usage="COPY_SRC|COPY_DST"), []
+    for _ in range(9):
+        t = time.perf_counter()
+        for _ in range(30): device.queue.submit([render().finish()])
+        device.queue.read_buffer(got)
+        best.append((time.perf_counter() - t) / 30 * 1000)
+    print("ms per picture with its shadow map: best %.2f, median %.2f" % (min(best), np.median(best)), "| triangles", triangles, "trees", len(rows))
 device.queue.submit([render().finish()])
 raw = np.frombuffer(device.queue.read_texture({"texture": flat}, {"bytes_per_row": W * 8}, (W, H, 1)), "<f2").reshape(H, W, 4)[..., :3].astype("f4")
 print(int((~np.isfinite(raw).all(-1)).sum()), "invalid pixels")

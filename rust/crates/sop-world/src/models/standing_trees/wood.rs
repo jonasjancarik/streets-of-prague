@@ -5,8 +5,8 @@ use serde::Deserialize;
 use std::{io::Read, mem::size_of};
 
 const ENCODED: &[u8] = include_bytes!("../../../../../assets/standing-tree-wood-v3.bin.gz");
-pub const RAW_BYTES: usize = 1118058;
-pub const GPU_BYTES: usize = 1116672;
+pub const RAW_BYTES: usize = 2120846;
+pub const GPU_BYTES: usize = 2119440;
 pub const ENCODED_BYTES: usize = ENCODED.len();
 // Pinned flate2 1.1.5/miniz_oxide 0.8.9 has one boxed InflateState (32 KiB
 // dictionary plus bounded Huffman tables). No gzip optional header is present.
@@ -30,6 +30,9 @@ pub struct WoodPart {
     pub count: u32,
     pub vertices: usize,
     pub simple: Option<[u32; 2]>,
+    /// What the shadow is cast by: larger sprays that are drawn in no picture, and the wood.
+    /// Only the .5 parts have it. It begins before `first`.
+    pub shadow: Option<[u32; 2]>,
     pub bounds: [[f32; 3]; 2],
 }
 #[derive(Deserialize)]
@@ -49,7 +52,7 @@ pub struct PreparedWood {
 impl PreparedWood {
     pub fn prepare() -> Result<Self> {
         ensure!(
-            ENCODED_BYTES == 348972 && ENCODED[..4] == [31, 139, 8, 0],
+            ENCODED_BYTES == 701492 && ENCODED[..4] == [31, 139, 8, 0],
             "Source wood gzip origin/header"
         );
         let mut raw = Vec::new();
@@ -61,13 +64,13 @@ impl PreparedWood {
             raw.len() == RAW_BYTES
                 && crate::asset_hash::sha256(&raw)
                     == [
-                        0x95,0xc9,0xfa,0xf3,0x91,0xac,0x10,0x11,0x39,0x84,0x12,0x8d,0xcd,0xff,0x77,0x8e,0x84,0xc2,0x2a,0xe0,0xdd,0xcd,0xb6,0x7b,0xa4,0x01,0x53,0xc1,0x09,0x35,0xb7,0xb1],
+                        0xd8,0x97,0x8e,0xf9,0xb1,0x6e,0xf1,0xc7,0x6a,0xc1,0x3e,0x2d,0x6a,0x91,0xd2,0x9a,0xaa,0xae,0xb2,0x33,0xd9,0xba,0x34,0x0d,0x70,0x2e,0xec,0xfd,0xd3,0x2b,0x3f,0x48],
             "Source wood complete SHA/size"
         );
         ensure!(&raw[..8] == b"SOPTWD01", "Source wood format");
         let n = |at| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
         ensure!(
-            n(8) == 1 && n(12) == 1322 && n(16) == 9572 && n(20) == 20724,
+            n(8) == 1 && n(12) == 1342 && n(16) == 18331 && n(20) == 34923,
             "Source wood counts"
         );
         let head = 64 + n(12);
@@ -105,13 +108,17 @@ impl PreparedWood {
             ensure!(
                 p.detail == if i < 2 { 0.5 } else { 0.75 }
                     && p.kind == 4 + i % 2
-                    && p.first == first
+                    && p.shadow.is_some() == (i < 2)
+                    && p.shadow.map_or(first, |s| s[0]) == first
+                    && p.first >= first
+                    && p.shadow.is_none_or(|s| s[1] % 3 == 0 && s[0] + s[1] <= p.first + p.count)
                     && p.count % 3 == 0
                     && p.simple.is_none()
                     && p.bounds.iter().flatten().all(|v| v.is_finite()),
                 "Source wood ordered ranges"
             );
-            first = first
+            first = p
+                .first
                 .checked_add(p.count)
                 .ok_or_else(|| anyhow::anyhow!("Source wood range overflow"))?;
         }
@@ -151,7 +158,7 @@ impl PreparedWood {
             count: p.count,
             vertices: p.vertices,
             simple: p.simple,
-            shadow: None,
+            shadow: p.shadow,
             bounds: p.bounds,
         })
     }
@@ -171,13 +178,13 @@ mod tests {
         let wood = super::PreparedWood::prepare()?;
         assert_eq!(
             (old.vertices().len(), old.indices().len(), old.parts().len()),
-            (13929, 28515, 10)
+            (20118, 38706, 10)
         );
         assert_eq!(
             wood.vertices().len() * 108 + wood.indices().len() * 4,
             super::GPU_BYTES
         );
-        for (detail, counts) in [(0.5, [2856, 3441]), (0.75, [6291, 8136])] {
+        for (detail, counts) in [(0.5, [4557, 5493]), (0.75, [10056, 12927])] {
             for (kind, count) in (4..=5).zip(counts) {
                 assert_eq!(wood.part(detail, kind).unwrap().count, count);
             }

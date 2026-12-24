@@ -29,6 +29,9 @@ UP = np.array([0., 1, 0])
 unit = lambda v: v / max(np.linalg.norm(v), 1e-9)
 # How far the shader may move a bough or lean the crown: bounds are widened by it.
 ROOM = 1.30, .16
+# A street tree's leaves: part.w is .10 where a point sees no sky, and this on average, so that
+# a tree with fewer sprays is as bright as one with more.
+LIGHT = .66
 
 
 def load(name):
@@ -254,63 +257,160 @@ def collars(mesh, v, tris):
         mesh.add(rows, [t for i in range(3) for j in range(n) for t in ((i * 8 + j, i * 8 + j + 1, i * 8 + j + 9), (i * 8 + j, i * 8 + j + 9, i * 8 + j + 8))])
 
 
-def street_leaves(old, mesh, v, tris, seed, sprays):
-    """The tree you stand under: a whole branch of small leaves in place of every old spray,
-    and single-leaf sprays among them, so that no leaf is larger than life."""
+def daylight(cards, points):
+    """How much of the sky a point sees through the leaves: 0 deep inside the crown, 1 outside.
+    cards are (middle, leaf area)."""
+    n, wide = 44, 1.5
+    grid = np.zeros((n, n, n))
+    at, area = np.array([c for c, _ in cards]), np.array([a for _, a in cards])
+    cell = np.clip(((at + wide) / (2 * wide) * n).astype(int), 0, n - 1)
+    np.add.at(grid, tuple(cell.T), area / (2 * wide / n) ** 3)
+    for axis in range(3): grid = (np.roll(grid, 1, axis) + 2 * grid + np.roll(grid, -1, axis)) / 4
+    seen = total = 0
+    for up, count, weight in ((1., 1, 1.), (.75, 5, 1.), (.30, 7, .8), (-.15, 5, .35)):
+        for k in range(count):
+            q = (k + up) / count * 2 * np.pi
+            way = np.array([np.cos(q) * np.sqrt(1 - up * up), up, np.sin(q) * np.sqrt(1 - up * up)])
+            depth = 0
+            for step in range(1, 22):
+                p = ((points + way * step * .065 + wide) / (2 * wide) * n).astype(int)
+                depth = depth + np.where(((p >= 0) & (p < n)).all(1), grid[tuple(np.clip(p, 0, n - 1).T)], 0) * .065 * .5
+            seen, total = seen + weight * np.exp(-depth), total + weight
+    return seen / total
+
+
+def broad_leaves(mesh, v, tris, seed):
+    """One large spray for each old one: what a street tree's shadow is cast by."""
     r = np.random.default_rng(seed)
-    wood = tris[v[tris[:, 0], 20] > .5]
-    mesh.keep(v, wood)
-    if old["kind"] == 4: stakes(mesh)
-    if sprays: collars(mesh, v, wood)
-    cards = tris[v[tris[:, 0], 20] < .5].reshape(-1, 6)
-    for k, c in enumerate(cards):
+    for c in tris[v[tris[:, 0], 20] < .5].reshape(-1, 6):
         q = v[[c[0], c[1], c[2], c[5]]].astype("f8")
-        root = q[0, 24:27]
+        root, deep = q[0, 24:27], q[0, 23]
         low, high = q[:2, :3].mean(0), q[2:, :3].mean(0)
         grown, size = unit(high - low), np.linalg.norm(high - low)
         across = unit(q[1, :3] - q[0, :3])
-        deep = q[0, 23]
         normal = lambda p: unit(np.array([p[0], (p[1] + .35) * .55, p[2]])) * .9 + .35 * unit(p - root) + .15 * UP
-        reach = lambda p: float(np.clip(deep * (.62 + .42 * np.linalg.norm(p - root) / size), .15, 1.05))
-        tone = r.uniform(.88, 1.12)
-        far = np.hypot(q[:, 0], q[:, 2]).max() * .90
-
-        def hold():
-            """The crown keeps its surveyed radius: a card reaches no further than the old spray."""
-            rows = mesh.v[-4:]
-            over = max(np.hypot(w[0], w[2]) for w in rows) - far
-            if over <= 0: return
+        mesh.card(root, grown, across, size * 1.06, size * 1.06 * r.uniform(.95, 1.15), 1, lambda p: deep, normal, q[0, 22], -1, root, -1, 1., .04, r.random() < .5, r.uniform(-.25, .25))
+        rows = mesh.v[-4:]
+        over = max(np.hypot(w[0], w[2]) for w in rows) - np.hypot(q[:, 0], q[:, 2]).max() * .90
+        if over > 0:
             in_ = np.mean([[w[0], w[2]] for w in rows], 0)
             in_ = in_ / max(np.hypot(*in_), 1e-6) * over
             for w in rows: w[0] -= in_[0]; w[2] -= in_[1]
 
-        # Two or three lesser branches fork from where the old spray hung, each facing its own way.
-        whole = 3 if sprays else 1
-        for j in range(whole):
-            way = unit(grown + (.55 * r.normal(0, 1, 3) if j else 0))
-            wide = unit(np.cross(way, np.cross(across, way) + .55 * r.normal(0, 1, 3)))
-            s = size * (r.uniform(.60, .82) if whole > 1 else 1.06)
-            at = root + grown * size * (0, .28, .16)[j] + across * size * (0, .16, -.16)[j]
-            mesh.card(at, way, wide, s, s * r.uniform(.95, 1.15), 1, reach, normal, r.random() if j else q[0, 22], -1, root, -1, tone * r.uniform(.94, 1.06), .04, r.random() < .5, r.uniform(-.25, .25))
-            hold()
-        for _ in range(sprays if deep > .4 else 0):
-            at = root + grown * size * r.uniform(.45, .95) + across * size * r.uniform(-.38, .38)
-            way = unit(grown * .7 + unit(at) * .8 + r.normal(0, .35, 3) - UP * .25)
-            wide = unit(np.cross(way, r.normal(0, 1, 3)))
-            s = r.uniform(.15, .22)
-            mesh.card(at, way, wide, s, s, 0, lambda p: min(deep * 1.05, 1.05), normal, r.random(), -1, root, -1, tone * r.uniform(.94, 1.06), .05, r.random() < .5, r.uniform(-.2, .2))
-            hold()
+
+def street_leaves(old, mesh, v, tris, seed, detail, triangles):
+    """The tree you stand under. From each of its branch ends a few twigs fan out, and along
+    a twig hang metre-long sprays with leaves of their true size, to the left, to the right
+    and one at its tip, as the shoots of a real branch do. Sprays that no light reaches are
+    left out until the tree has at most the given number of triangles."""
+    r = np.random.default_rng(seed)
+    wood = tris[v[tris[:, 0], 20] > .5]
+    mesh.keep(v, wood)
+    if old["kind"] == 4: stakes(mesh)
+    if detail > .5: collars(mesh, v, wood)
+    cards = tris[v[tris[:, 0], 20] < .5].reshape(-1, 6)
+    # The old sprays, by the branch end they hang from.
+    ends = {}
+    for c in cards:
+        q = v[[c[0], c[1], c[2], c[5]]].astype("f8")
+        ends.setdefault(tuple(q[0, 24:27].round(4)), []).append(q)
+    low = detail < .6
+    span = ((.155, .225) if old["kind"] == 5 else (.19, .27)) if not low else ((.24, .33) if old["kind"] == 5 else (.29, .40))
+    sprays, twigs = [], []
+    limbs = [[p for p, _ in rings] for rings in tubes(v, wood)]
+
+    def back(root, way):
+        """A place that far down the limb whose end this is, so that twigs don't fork like a star."""
+        best = min(((np.linalg.norm(p - root), l, k) for l, line in enumerate(limbs) for k, p in enumerate(line)), key=lambda q: q[0])
+        line, k, p = limbs[best[1]], best[2], root
+        while k > 0 and way > 0:
+            step = np.linalg.norm(line[k - 1] - p)
+            if step >= way: return p + (line[k - 1] - p) * way / max(step, 1e-6)
+            way, p, k = way - step, line[k - 1], k - 1
+        return p
+
+    for root, olds in ends.items():
+        end = root = np.array(root)
+        far = max(np.hypot(q[:, 0], q[:, 2]).max() for q in olds) * .93
+        way = unit(sum(unit(q[2:, :3].mean(0) - q[:2, :3].mean(0)) for q in olds))
+        length = np.mean([np.linalg.norm(q[2:, :3].mean(0) - q[:2, :3].mean(0)) for q in olds])
+        out = unit(np.array([root[0], (root[1] + .35) * .55, root[2]]))
+        side = unit(np.cross(way, UP + [.01, 0, .02])); top = np.cross(side, way)
+        turn = r.uniform(0, 7)
+        for j in range(3 if low else 4):
+            a = turn + (j + r.uniform(-.25, .25)) * 2 * np.pi / (3 if low else 4)
+            t = unit(way + r.uniform(.55, 1.05) * (np.cos(a) * side + .8 * np.sin(a) * top) - .12 * UP)
+            reach = length * r.uniform(.55, .95)
+            root = back(end, j * r.uniform(.03, .06))
+            tip = root + t * reach - UP * reach * .10
+            sag = root + (tip - root) * .5 + (r.normal(0, .06, 3) + UP * .05) * reach
+            along = lambda f: root * (1 - f) ** 2 + (2 * sag - (root + tip) / 2) * 2 * f * (1 - f) + tip * f * f
+            twigs.append((low and j > 0, root, along(.45), along(.82), unit(np.cross(t, r.normal(0, 1, 3)))))
+            count = 3 if low else 4
+            for k in range(count):
+                s = r.uniform(*span)
+                f = (k + 1) / count
+                base = along(f if k < count - 1 else .80)
+                # Leaves face the light: up and out of the crown, each spray in its own way.
+                face = unit(UP * r.uniform(.15, 1.) + out * r.uniform(.25, 1.1) + r.normal(0, .38, 3))
+                beside = unit(np.cross(t, face)) * (1 if (k + j) % 2 else -1)
+                grown = t if k == count - 1 else unit(t * r.uniform(.45, .85) + beside * .85)
+                grown = unit(grown + r.normal(0, .16, 3) - UP * (.10 + .22 * max(0, -root[1])))
+                wide = s * r.uniform(.92, 1.12)
+                # The crown keeps its surveyed radius.
+                for _ in range(3):
+                    over, p = max((np.hypot(p[0], p[2]), k_, p) for k_, p in enumerate(base + grown * s * v_ + unit(np.cross(grown, face)) * wide * u_ for u_ in (-.45, .45) for v_ in (.35, 1.)))[::2]
+                    if over > far: base = base - p * [1, 0, 1] * (1 - far / over)
+                # Nobody has to stoop: the lowest leaves end where the old crown did.
+                if (base + grown * s)[1] < -1.12: grown = unit(grown + UP * ((-1.12 - (base + grown * s)[1]) / s + .15))
+                sprays.append([len(twigs) - 1, root, base, grown, unit(np.cross(grown, face)), s, wide, out, r.random(), r.uniform(.88, 1.12), r.random() < .5, r.uniform(-.22, .22)])
+    middle = lambda q: q[2] + q[3] * q[5] * .55
+    area = lambda q: q[5] * q[6] * .47
+    triangles -= len(mesh.i)
+    # A spray by itself above the crown would seem to float.
+    mids = np.array([middle(q) for q in sprays])
+    third = np.sort(np.linalg.norm(mids[:, None] - mids[None], axis=2), axis=1)[:, 3]
+    lone = third > np.median(third) * 1.9
+    sprays = [q for q, alone in zip(sprays, lone) if not alone]
+    while True:
+        light = daylight([(middle(q), area(q)) for q in sprays], np.array([middle(q) for q in sprays]))
+        kept = {q[0] for q in sprays if not twigs[q[0]][0]}
+        spare = len(sprays) - (triangles - 3 * len(kept)) // 2
+        if spare <= 0: break
+        gone = set(np.argsort(light)[:max(1, min(spare, len(sprays) // 12))])
+        sprays = [q for k, q in enumerate(sprays) if k not in gone]
+    ends_ = np.array([p for q in sprays for p in (q[2], q[2] + q[3] * q[5])])
+    light = daylight([(middle(q), area(q)) for q in sprays], ends_).reshape(-1, 2)
+    gain = 1.15
+    for _ in range(20): gain *= (LIGHT - .10) / (np.clip(.10 + gain * light ** .6, .10, 1.05).mean() - .10)
+    print(f"  {len(sprays)} sprays, {lone.sum()} lone, gain {gain:.2f}, leaf area {sum(map(area, sprays)) / np.pi:.1f} times the ground, light {np.percentile(light, [5, 25, 50, 75, 95]).round(2)}")
+    thick = .0050 if old["kind"] == 4 else .0038
+    for k in kept:
+        _, a, b, c, e = twigs[k]
+        t = unit(c - a)
+        # The ribbon turns a quarter on its way, so it is never seen edge-on all along.
+        g = np.cross(t, e)
+        row = lambda p, side, u, w, e=e: [*p, *unit(np.cross(t, e) + side * e), 1, 1, 1, 0, 0, 0, *e, *t, u, w, .48, -1, 0, .30, 0, 0, 0]
+        mesh.add([row(a - e * thick, -1, 0, 2), row(a + e * thick, 1, .2, 2), row(b - g * thick * .7, -1, 0, 3, g), row(b + g * thick * .7, 1, .2, 3, g), row(c, 0, .1, 4, g)], ((0, 1, 2), (1, 3, 2), (2, 3, 4)))
+    for (_, root, base, grown, across, s, wide, out, own, tone, flip, bend), (a, b) in zip(sprays, light):
+        face = unit(np.cross(across, grown))
+        if face @ (out + .4 * UP) < 0: face = -face
+        normal = lambda p: unit(np.array([p[0], (p[1] + .35) * .55, p[2]])) * .75 + .40 * unit(p - root) + .15 * UP + .35 * face
+        shade = lambda p: float(np.clip((.10 + gain * (a + (b - a) * np.clip((p - base) @ grown / s, 0, 1)) ** .6), .10, 1.05))
+        mesh.card(base, grown, across, s, wide, 0, shade, normal, own, -1, base, -1, tone, .01, flip, bend)
 
 
 def write(name, magic, meta, meshes):
     vb, ib, parts, nv, ni = [], [], [], 0, 0
     for keys, mesh, simple, shadow in meshes:
+        hidden = 0
+        if isinstance(shadow, tuple): hidden, shadow = shadow
         v, i = np.asarray(mesh.v, "<f4"), np.asarray(mesh.i, "<u4").ravel()
         own = v[v[:, 21] > -4.5, :3]  # the stakes are in metres
         lo, hi = own.min(0), own.max(0)
         if keys["kind"] in (0, 1, 6, 7):
             lo, hi = lo * ROOM[0] - ROOM[1], hi * ROOM[0] + ROOM[1]
-        parts.append(dict(**keys, first=ni, count=len(i), vertices=len(v), simple=None if simple is None else [ni, simple * 3], shadow=None if shadow is None else [ni, shadow * 3], bounds=[lo.tolist(), hi.tolist()]))
+        parts.append(dict(**keys, first=ni + hidden * 3, count=len(i) - hidden * 3, vertices=len(v), simple=None if simple is None else [ni, simple * 3], shadow=None if shadow is None else [ni, shadow * 3], bounds=[lo.tolist(), hi.tolist()]))
         vb.append(v.tobytes()); ib.append((i + nv).astype("<u4").tobytes())
         nv += len(v); ni += len(i)
     assert np.isfinite(np.frombuffer(b"".join(vb), "<f4")).all()
@@ -323,8 +423,10 @@ def write(name, magic, meta, meshes):
     head[32:] = hashlib.sha256(text + payload).digest()
     raw = bytes(head) + text + payload
     out = bytearray(gzip.compress(raw, 9, mtime=0))
-    (BANK / f"{name}.bin.gz").write_bytes(out)
-    (BANK / f"{name}.json").write_text(json.dumps(dict(meta, raw_bytes=len(raw), raw_sha256=hashlib.sha256(raw).hexdigest(), encoded_bytes=len(out)), indent=2) + "\n", newline="\n")
+    # New files, then renamed: other checkouts may share the old ones by hard link.
+    (BANK / f"{name}.bin.gz.new").write_bytes(out)
+    (BANK / f"{name}.json.new").write_text(json.dumps(dict(meta, raw_bytes=len(raw), raw_sha256=hashlib.sha256(raw).hexdigest(), encoded_bytes=len(out)), indent=2) + "\n", newline="\n")
+    for end in "bin.gz", "json": (BANK / f"{name}.{end}.new").replace(BANK / f"{name}.{end}")
     print(name, "raw", len(raw), "json", len(text), "encoded", len(out), "vertices", nv, "indices", ni, "gpu", len(payload), hashlib.sha256(raw).hexdigest())
     for p in parts: print("  kind", p["kind"], p.get("detail", ""), p["count"] // 3, "triangles", p["simple"] and p["simple"][1] // 3)
 
@@ -358,7 +460,7 @@ def main():
             mesh.add(first.v, first.i)
             simple = len(mesh.i)
             mesh.add(more.v, more.i)
-        elif kind in (4, 5): street_leaves(p, mesh, v, tris, 90 + kind, 1)
+        elif kind in (4, 5): street_leaves(p, mesh, v, tris, 90 + kind, 1., (3986, 5108)[kind - 4])
         elif kind in (6, 7):
             fine = crowns[kind - 6][4]
             mesh.add(fine.v, fine.i)
@@ -371,8 +473,15 @@ def main():
     meshes = []
     for p, tris in parts:
         mesh = Mesh()
-        street_leaves(p, mesh, v, tris, 90 + p["kind"], int(p["detail"] > .6))
-        meshes.append((dict(detail=p["detail"], kind=p["kind"]), mesh, None, None))
+        low, kind = p["detail"] < .6, p["kind"]
+        cast = None
+        if low:
+            # What casts the shadow comes first: fewer, larger sprays, and the wood.
+            broad_leaves(mesh, v, tris, 90 + kind)
+            hidden = len(mesh.i)
+        street_leaves(p, mesh, v, tris, 90 + kind, p["detail"], (1523, 1835)[kind - 4] + hidden if low else (3355, 4339)[kind - 4])
+        if low: cast = hidden, hidden + int((v[tris[:, 0], 20] > .5).sum()) + (111 if kind == 4 else 0)
+        meshes.append((dict(detail=p["detail"], kind=kind), mesh, None, cast))
     write("standing-tree-wood-v3", magic, meta, meshes)
 
 
