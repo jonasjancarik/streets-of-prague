@@ -573,6 +573,23 @@ struct Environment<'a> {
     stream: &'a Streaming,
 }
 impl Environment<'_> {
+    /// The tiles that a cell lies on; one can lie across a seam.
+    fn tiles(&self, cell: grass::Cell, mut each: impl FnMut(&PreparedTile) -> Result<()>) -> Result<()> {
+        let [x, y] = cell.centre();
+        let h = grass::CELL / 2. - 1e-6;
+        let mut seen = [None; 4];
+        for (k, p) in [[x - h, y - h], [x + h, y - h], [x - h, y + h], [x + h, y + h]].into_iter().enumerate() {
+            let Some(id) = self.stream.coverage.at(p) else { continue };
+            if seen.contains(&Some(id)) {
+                continue;
+            }
+            seen[k] = Some(id);
+            if let Some(tile) = self.tile(p)? {
+                each(tile)?;
+            }
+        }
+        Ok(())
+    }
     fn tile(&self, p: [f64; 2]) -> Result<Option<&PreparedTile>> {
         let Some(id) = self.stream.coverage.at(p) else {
             return Ok(None);
@@ -685,27 +702,31 @@ impl street_vegetation::Ground for Environment<'_> {
         Ok(Some(h))
     }
     fn weeds(&mut self, cell: grass::Cell, out: &mut Vec<sop_world::ground_relief::weeds::Weed>) -> Result<()> {
-        let [x, y] = cell.centre();
-        let h = grass::CELL / 2. - 1e-6;
-        // A cell can lie across a tile seam; each tile lists its own.
-        let mut seen = [None; 4];
-        for (k, p) in [[x - h, y - h], [x + h, y - h], [x - h, y + h], [x + h, y + h]].into_iter().enumerate() {
-            let Some(id) = self.stream.coverage.at(p) else { continue };
-            if seen.contains(&Some(id)) {
-                continue;
-            }
-            seen[k] = Some(id);
-            let Some(cues) = self.tile(p)?.and_then(|t| t.ground_relief.as_ref().ok()?.as_ref()?.cues.as_ref()) else {
-                continue;
-            };
-            for w in &cues.weeds {
+        self.tiles(cell, |t| {
+            let cues = t.ground_relief.as_ref().ok().and_then(|r| r.as_ref()?.cues.as_ref());
+            for w in cues.into_iter().flat_map(|c| &c.weeds) {
                 if grass::Cell::at(w.at.map(f64::from))? == cell {
                     out.try_reserve(1)?;
                     out.push(*w);
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })
+    }
+    fn walls(&mut self, cell: grass::Cell, out: &mut Vec<grass::Wall>) -> Result<()> {
+        self.tiles(cell, |t| {
+            for row in t.world.tiles.iter().flat_map(|t| &t.metadata.walls) {
+                let half = sop_world::steps::wall_half(row);
+                for pair in row.pts.windows(2) {
+                    let wall = grass::Wall { a: pair[0], b: pair[1], half };
+                    if wall.distance(cell.centre()) < grass::CELL + half {
+                        out.try_reserve(1)?;
+                        out.push(wall);
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 }
 pub async fn prepare(

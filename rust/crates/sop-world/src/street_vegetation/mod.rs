@@ -15,6 +15,10 @@ pub trait Ground {
     fn weeds(&mut self, _cell: grass::Cell, _out: &mut Vec<Weed>) -> Result<()> {
         Ok(())
     }
+    /// Walls that stand in or beside this cell.
+    fn walls(&mut self, _cell: grass::Cell, _out: &mut Vec<grass::Wall>) -> Result<()> {
+        Ok(())
+    }
 }
 #[derive(Debug)]
 pub struct Pending(pub &'static str);

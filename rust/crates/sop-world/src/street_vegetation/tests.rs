@@ -59,6 +59,38 @@ fn unknown_grass_attempt_retains_exact_cosmetic_stream_and_full_source_cards() {
     assert_eq!(a.first, b.first);
     assert_eq!(grass::GEOMETRY_BYTES, 269280);
 }
+/// A lawn with a wall through it.
+struct Walled(f64);
+impl Ground for Walled {
+    fn grass(&mut self, _: [f64; 2]) -> anyhow::Result<bool> {
+        Ok(true)
+    }
+    fn open(&mut self, _: [f64; 2]) -> anyhow::Result<bool> {
+        Ok(true)
+    }
+    fn height(&mut self, _: [f64; 2]) -> anyhow::Result<Option<f64>> {
+        Ok(Some(1.))
+    }
+    fn walls(&mut self, _: grass::Cell, out: &mut Vec<grass::Wall>) -> anyhow::Result<()> {
+        out.push(grass::Wall { a: [-9., 3.], b: [9., 3.], half: self.0 });
+        Ok(())
+    }
+}
+#[test]
+fn no_blade_sticks_out_of_a_wall() {
+    let cards = |half: f64| {
+        let mut b = grass::Builder::new(grass::Cell(0, 0)).unwrap();
+        while !b.step(&mut Walled(half), 32).unwrap() {}
+        b.finish().unwrap().cards
+    };
+    let north = |c: &grass::Card| c.corners.map(|k| -f64::from(c.centre[2] + k[2]) - 3.);
+    // One end on either side of the middle, or a tip out of the face.
+    let inside = |cards: &[grass::Card], half: f64| cards.iter().filter(|c| north(c).iter().any(|d| d.abs() < half)).count();
+    let (all, left) = (cards(-1.), cards(0.15));
+    assert!(inside(&all, 0.15) > 50 && inside(&left, 0.15) == 0);
+    assert_eq!(left.len(), all.len() - inside(&all, 0.16));
+    assert!(left.is_sorted_by(|a, b| a.blade[1] <= b.blade[1]));
+}
 #[test]
 fn authentic_litter_fans_retry_unknown_floor_without_changing_leaf_identity() {
     let tree = litter::Tree {

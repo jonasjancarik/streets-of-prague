@@ -89,6 +89,25 @@ impl Prepared {
         self.cards.len() * 6 * 2
     }
 }
+/// A straight stretch of a garden wall or of a fence's foot.
+#[derive(Clone, Copy, Debug)]
+pub struct Wall {
+    pub a: [f64; 2],
+    pub b: [f64; 2],
+    pub half: f64,
+}
+impl Wall {
+    pub fn distance(&self, p: [f64; 2]) -> f64 {
+        let d = [self.b[0] - self.a[0], self.b[1] - self.a[1]];
+        let q = [p[0] - self.a[0], p[1] - self.a[1]];
+        let t = ((q[0] * d[0] + q[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-12)).clamp(0., 1.);
+        (q[0] - d[0] * t).hypot(q[1] - d[1] * t)
+    }
+    /// Whether any part of a card would stick out of it.
+    fn holds(&self, c: &Card) -> bool {
+        c.corners.iter().any(|k| self.distance([f64::from(c.centre[0] + k[0]), -f64::from(c.centre[2] + k[2])]) < self.half + 0.01)
+    }
+}
 pub struct Builder {
     out: Prepared,
     seed: u32,
@@ -213,6 +232,16 @@ impl Builder {
                     lie: [0.; 2],
                     root: 0.08,
                 });
+            }
+        }
+        // A plot's lawn is mapped up to the middle of its wall.
+        let mut walls = Vec::new();
+        g.walls(self.out.cell, &mut walls)?;
+        if !walls.is_empty() {
+            self.out.cards.retain(|c| !walls.iter().any(|w| w.holds(c)));
+            #[cfg(test)]
+            {
+                self.baseline = self.out.cards.iter().flat_map(Card::vertices).collect();
             }
         }
         self.planted = true;
