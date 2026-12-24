@@ -274,6 +274,6 @@ fn window_glow(input:Output,f:vec4<f32>,b:f32,diffuse:vec3<f32>,bn:vec3<f32>,dwx
   let view=normalize((vec4(-input.view_position,0.)*transforms.view).xyz);
   // Upstairs every casement hangs a little its own way; a shop's glass is one sheet.
   let upstairs=step(st.x,f.y);
-  g=g+pane_mirror(view,f.y,pane,vec2(cell.x*upstairs+seed_of(f)*53.,cell.y),fract(f.x/f.z*b)*upstairs,run,length(ex)+length(ey))*glass*mix(.45,1.,input.sky);
+  g=g+pane_mirror(view,f.y,pane,vec2(cell.x*upstairs+seed_of(f)*53.,cell.y),fract(f.x/f.z*b)*upstairs,run,length(ex)+length(ey),seed_of(f))*glass*mix(.45,1.,input.sky);
  }return g;
 }

@@ -228,7 +228,7 @@ sheet[:4608] = np.asarray(Image.open(root / "rust/assets/shop-art-v1.webp").conv
 pic = lambda p: np.asarray(Image.open(p).convert("RGBA"))
 noise = np.frombuffer((root / "rust/crates/sop-render/assets/noise-r8.bin").read_bytes(), "u1").reshape(256, 256, 1).repeat(4, 2)
 cloud = np.frombuffer((root / "rust/crates/sop-render/assets/cloud-r8.bin").read_bytes(), "u1").reshape(256, 256, 1).repeat(4, 2)
-TEX = {"shops": texture(grid).create_view(dimension="2d-array"), "shop_art": texture([sheet]).create_view(), "strips": texture([pic(root / "public/reflections.webp")]).create_view(), "plaster": texture([pic(root / "public/street-plaster.webp")], "rgba8unorm").create_view(),
+TEX = {"shops": texture(grid).create_view(dimension="2d-array"), "shop_art": texture([sheet]).create_view(), "strips": texture([pic(root / "public/reflections.webp")[::-1]]).create_view(), "plaster": texture([pic(root / "public/street-plaster.webp")[::-1]], "rgba8unorm").create_view(),
        "source_noise": texture([noise], "rgba8unorm", False).create_view(), "clouds": texture([cloud], "rgba8unorm").create_view()}
 # How much a rough surface mirrors, by roughness across and facing down: Lazarov's fit.
 rough, facing = np.meshgrid((np.arange(64) + .5) / 64, (np.arange(64) + .5) / 64)

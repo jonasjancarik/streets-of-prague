@@ -118,6 +118,8 @@ fn household_above(p:Pane,way:vec3<f32>)->Pane{
  let glass=select(mix(.85,.55,clamp(p.cloth,0.,1.)),1.,p.open_air>.5);
  let dark=smoothstep(.45,.75,-way.y);return Pane(mix(p.color*glass,vec3(.022,.032,.040),dark),p.cloth*(1.-dark),p.open_air);
 }
+// How dusty the outer pane is: some are washed every spring, some never.
+fn household_dust(household:f32)->f32{let q=pane_hash(household,39.);return mix(.02,.26,q*q);}
 // The average of each kind: no pleats, lace, furniture or pots.
 fn household_far(household:f32,at:vec2<f32>,size:vec2<f32>,way:vec3<f32>,pixel:f32)->Pane{
  var c=vec3(.040,.035,.029)*(.8+.5*at.y);
@@ -131,7 +133,7 @@ fn household_far(household:f32,at:vec2<f32>,size:vec2<f32>,way:vec3<f32>,pixel:f
   let side=1.-smoothstep(-soft,soft,min(hang.x,1.-hang.x)-gap);c=mix(c,household_dye(tone)*.80,side*.97);cloth=max(cloth,side);
  }else if(kind<.74){cloth=smoothstep(-soft,soft,hang.y-mix(.30,.88,pane_hash(household,5.)));c=mix(c,mix(vec3(.56,.53,.45),vec3(.47,.41,.31),tone),cloth*.96);}
  else if(kind<.84){cloth=smoothstep(-soft,soft,at.y-select(0.,mix(.2,.7,tone),pane_hash(household,6.)<.6))*.72;c=mix(c,vec3(.45,.45,.43),cloth);}
- return household_above(Pane(c,cloth,0.),way);
+ return household_above(Pane(mix(c,vec3(.27,.26,.235),household_dust(household)*.8),cloth,0.),way);
 }
 fn household_near(household:f32,at_:vec2<f32>,size:vec2<f32>,sight:vec3<f32>,sun_side:f32,width:f32)->Pane{
  let u=at_.x;let v=at_.y;let pos=at_*size;let way=vec3(sight.xy,max(sight.z,.16));let shift=way.xy/way.z;
@@ -192,7 +194,9 @@ fn household_near(household:f32,at_:vec2<f32>,size:vec2<f32>,sight:vec3<f32>,sun
   let lit=mix(.10,.30,1.-smoothstep(.2,1.05,q.y))*(1.-.5*(1.-smoothstep(0.,.010,abs(abs(q.x-.5)-.026))));
   c=mix(c,vec3(1.,.97,.90)*lit,bars);
  }
- // Dust greys the foot and corners of the pane.
+ // Dust, washed down in runs by the rain, and thick at the foot and corners of the pane.
+ let runs=mix(.8,.45+.7*vnoise(vec2(pos.x*46.+household,pos.y*1.9))+.3*(vnoise(pos*vec2(13.,9.)+vec2(household))-.5),soft);
+ c=mix(c,vec3(.27,.26,.235),household_dust(household)*runs);
  let film=(1.-smoothstep(0.,.16,v))*.5+(1.-smoothstep(0.,.07,min(u,1.-u)))*.35;c=mix(c,vec3(.17,.165,.15),film*(.35+.65*vnoise(vec2(u*31.,v*19.)+vec2(household)))*.5);
  return household_above(Pane(c,cloth,0.),sight);
 }

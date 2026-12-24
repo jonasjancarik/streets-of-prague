@@ -134,7 +134,7 @@ fn shop_pane(input:Output,f:vec4<f32>)->Pane{
  let breath=(1.-smoothstep(.66,1.10,at.y+(blot-.4)*.6))*smoothstep(1.05,1.10,at.x)*mix(.10,.40,blot)*(1.-rain*.7);
  let low=1.-smoothstep(.1,1.4,at.y);
  let film=clamp(.012+corner*(.10+.30*blot)+hand*.34+hands.r*hands.r*.045+rain*(.05+.10*low)+breath,0.,.8);
- let mirror=pane_mirror(view,at.y,n,vec2(floor(f.w*31.),floor(input.color.z+.5)),.25,fract(f.w)*1500.-f.x,wide);
+ let mirror=pane_mirror(view,at.y,n,vec2(floor(f.w*31.),floor(input.color.z+.5)),.25,fract(f.w)*1500.-f.x,wide,fract(f.w));
  let share=clamp(mirror_fresnel(dot(view,n),.15),0.,1.);
  let grey=vec3(.42,.40,.37);
  let sun=light.radiance.rgb*(max(dot(n,normalize(transforms.sun_position.xyz-transforms.sun_target.xyz)),0.)*source_sun_visibility(input.world,n));
