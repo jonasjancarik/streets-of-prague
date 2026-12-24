@@ -178,7 +178,7 @@ mod tests {
         let wood = super::PreparedWood::prepare()?;
         assert_eq!(
             (old.vertices().len(), old.indices().len(), old.parts().len()),
-            (20118, 38706, 10)
+            (29024, 54378, 15)
         );
         assert_eq!(
             wood.vertices().len() * 108 + wood.indices().len() * 4,

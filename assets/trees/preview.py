@@ -9,7 +9,8 @@ approximations. --street uses the near models as on foot; without it, the overhe
 --time prints how long a picture takes and its
 triangles. --shade puts the whole street in a building's shadow.
 --colours FILE.npy gives the trees rows of linear colours, such as the real ones of a tile. --forest fills the picture
-with crowns. --reach measures, on 60 trees seen straight from above, how far the leaves come.
+with crowns. --green near|far|above plants conifers and bushes in a lawn instead: near by, as they are
+past the change at 58 m, or as the overhead view has them. --reach measures, on 60 trees seen straight from above, how far the leaves come.
 """
 import argparse, gzip, json, math, re, struct
 from pathlib import Path
@@ -23,6 +24,7 @@ a.add_argument("out"), a.add_argument("--from", dest="eye", default="0,95,40"), 
 a.add_argument("--fov", type=float, default=45), a.add_argument("--street", action="store_true"), a.add_argument("--far", action="store_true")
 a.add_argument("--species", type=int, default=-1), a.add_argument("--bare", type=float, default=0), a.add_argument("--turn", type=float, default=0)
 a.add_argument("--forest", action="store_true"), a.add_argument("--reach", action="store_true"), a.add_argument("--before"), a.add_argument("--time", action="store_true"), a.add_argument("--wood", type=float, default=1), a.add_argument("--size", default="1600x1000"), a.add_argument("--shade", action="store_true"), a.add_argument("--colours"), a.add_argument("--fresh", type=float, default=0)
+a.add_argument("--green", choices=["near", "far", "above"]), a.add_argument("--snow", type=float, default=0)
 o = a.parse_args()
 src = root / "rust/crates/sop-render/src"
 read = lambda p: Path(p).read_text(encoding="utf8").replace("\r\n", "\n")
@@ -62,6 +64,7 @@ struct G{@builtin(position) clip:vec4<f32>,@location(0) w:vec3<f32>,@location(1)
  return vec4(source_lambert(c,i.n,i.w),1.);}"""])
 BASE = np.array([-4096., 0, -2504.])
 code = code.replace("BASEX", str(BASE[0])).replace("BASEZ", str(BASE[2]))
+if o.green: code = code.replace("if(i.n.z>.5){", "if(p.z>2.){c=mix(vec3(.045,.085,.018),vec3(.085,.13,.035),hash12(floor(p.xz*22.)));}if(i.n.z>.5){")
 device = wgpu.gpu.request_adapter_sync(power_preference="high-performance").request_device_sync()
 module = device.create_shader_module(code=code)
 
@@ -120,7 +123,35 @@ if o.forest or o.reach:
         if o.reach: v[20:] = [1.] * 8
         rows.append((q[0], v, q[2]))
 packs, draws, shadows, triangles = [], [], [], 0
-for kind in ((4, 5) if o.street and not o.far else (0, 1) if o.street else (0, 1, 6, 7)):
+if o.green:
+    # (species, place, radius, height), as compose.rs makes them. 9 to 11 are bushes.
+    r, old = np.random.default_rng(5), len(parts) == 10
+    plants = [(7, -15, 5, 2.9, 10.5), (8, -7.5, 6, 3.3, 12.), (7, 0, 5, 2.6, 8.6), (7, 5.2, 7, 1.5, 4.6), (8, 11, 5, 2.9, 9.5), (7, 18, 6, 3.6, 14.)]
+    plants += [(9, -11, 11, 1.4, 1.7), (10, -7.2, 11.5, 1.2, 1.5), (11, -3.6, 11, 1.6, .85), (9, .2, 11.4, 1.2, 1.35), (10, 3.8, 11, 1., 1.25), (11, 7., 11.5, 1.3, .7), (9, 10.6, 11, 1.6, 1.6)]
+    if o.forest: plants = [((7, 7, 8)[(k * 7 + k // 14) % 3], (k % 14 - 6.5) * 6.2, (k // 14 - 4.5) * 6.2, r.uniform(2.2, 3.8), 0) for k in range(140)]
+    todo = {}
+    for species, x, z, wide, tall in plants:
+        bush, t = species > 8, r.uniform(0, np.pi)
+        tall = tall or wide * r.uniform(3.1, 3.9)
+        up = tall / 1.12 if bush else wide * r.uniform(.9, 1.1) * tall / wide / 3.3
+        h = .37 * up if bush else tall - 1.4 * up
+        colour = np.array(lin([0x3f5e3a, 0x34523a, 0x4a6842][r.integers(3)] if not bush else [0x5a7a38, 0x68883e, 0x4e6c3a][r.integers(3)])) + r.uniform(-.008, .008)
+        year = 1. if species in (7, 8, 10, 11) else 2. + r.random() * .98
+        if not bush and not old: year += 4 * round(h / up * 128)
+        kinds = {"near": [8] if old else [species + 3], "far": [8], "above": [2, 8]}[o.green] if bush else [3, 9] if old else [{7: (3, 9), 8: (11, 10)}[species][o.green == "near"]]
+        m = [math.cos(t) * wide, 0, -math.sin(t) * wide, 0, 0, up, 0, 0, math.sin(t) * wide, 0, math.cos(t) * wide, 0, *(BASE + [x, h, z]), 1]
+        row = np.array([*m, *colour, year, *r.uniform(.9, 1.1, 8)], "<f4").tobytes()
+        for kind in kinds: todo.setdefault(kind, []).append(row + struct.pack("<4I", kind, species, 0, 0))
+    for kind, mine in sorted(todo.items()):
+        p = parts[kind]
+        draws.append((p["count"], len(mine), p["first"], len(packs)))
+        # What the game lets cast a shadow.
+        f, c = p.get("shadow") or (p["first"], p["count"])
+        if not (old and kind == 9) and (kind != 8 or o.green != "above"): shadows.append((c, len(mine), f, len(packs)))
+        triangles += p["count"] // 3 * len(mine)
+        packs += mine
+    rows = []
+for kind in () if o.green else ((4, 5) if o.street and not o.far else (0, 1) if o.street else (0, 1, 6, 7)):
     mine = [q for q in rows if q[0] == kind % 2]
     if not mine: continue
     p = parts[kind]
@@ -150,7 +181,8 @@ suncam = np.array([*sunview.T.ravel(), *(BASE + sun * 100), 1], "<f4")
 light = np.array([*sun, 0, 3.9, 2.996, 2.056, 0, .677, .815, 1.193, 0, .311, .258, .162, 0, .677, .815, 1.193, 0, .311, .258, .162, 0, 0, 0, 0, 1, 0, 0, 0, 0], "<f4")
 frame = np.zeros(32, "<f4")
 frame[0], frame[2] = o.turn, o.fresh
-frame[4], frame[7], frame[8:12] = o.bare, float(not o.street), (3, .3, .93, .37)
+frame[6] = o.snow
+frame[4], frame[7], frame[8:12] = o.bare, float(not (o.street or o.green in ("near", "far"))), (3, .3, .93, .37)
 
 buf = lambda d, usage: device.create_buffer_with_data(data=d if isinstance(d, bytes) else d.tobytes(), usage=usage)
 def texture(pixels, srgb=True):
@@ -237,7 +269,7 @@ if o.time:
         for _ in range(30): device.queue.submit([render().finish()])
         device.queue.read_buffer(got)
         best.append((time.perf_counter() - t) / 30 * 1000)
-    print("ms per picture with its shadow map: best %.2f, median %.2f" % (min(best), np.median(best)), "| triangles", triangles, "trees", len(rows))
+    print("ms per picture with its shadow map: best %.2f, median %.2f" % (min(best), np.median(best)), "| triangles", triangles, "trees", len(rows) or len(packs))
 device.queue.submit([render().finish()])
 raw = np.frombuffer(device.queue.read_texture({"texture": flat}, {"bytes_per_row": W * 8}, (W, H, 1)), "<f2").reshape(H, W, 4)[..., :3].astype("f4")
 print(int((~np.isfinite(raw).all(-1)).sum()), "invalid pixels")

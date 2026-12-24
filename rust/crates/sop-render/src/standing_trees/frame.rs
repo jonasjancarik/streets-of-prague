@@ -1,4 +1,5 @@
 use super::*;
+use sop_world::models::standing_trees::PARTS;
 use std::sync::Weak;
 // Overhead draws a base and a canopy for each tree. The beta B line
 // already has 40,525 trees resident before the next view is published.
@@ -42,7 +43,7 @@ pub struct Status {
     pub near: usize,
     pub far: usize,
     pub kinds: [usize; 4],
-    pub parts: [usize; 10],
+    pub parts: [usize; PARTS],
     pub tiles: usize,
     pub unavailable: usize,
     pub detail: bool,
@@ -64,7 +65,7 @@ pub(super) type Chunk = (usize, std::ops::Range<u32>, Option<[[f32; 3]; 2]>);
 pub(super) struct Frame {
     tiles: Vec<Tile>,
     pub packed: Vec<Packed>,
-    pub ranges: [std::ops::Range<u32>; 10],
+    pub ranges: [std::ops::Range<u32>; PARTS],
     /// Each map tile's rows within a part, and the box round them once the model is known.
     pub chunks: Vec<Chunk>,
     pub status: Status,
@@ -85,7 +86,7 @@ impl Frame {
             tiles,
             packed,
             ranges: std::array::from_fn(|_| 0..0),
-            chunks: Vec::with_capacity(MAX_TILES * 10),
+            chunks: Vec::with_capacity(MAX_TILES * PARTS),
             status: Status::default(),
             last_direction: [0.; 2],
             last_detail: false,
@@ -257,8 +258,7 @@ impl Frame {
             let reuse=tile.selected[0].is_finite();
             if revised || reaim || (centre[0]-tile.selected[0]).powi(2)+(centre[1]-tile.selected[1]).powi(2)>=36. {
                 tile.selected=centre;
-                let deciduous=data.instances.count()-data.instances.shrubs-data.instances.conifers;
-                for (i, mask) in tile.mask[..deciduous].iter_mut().enumerate() {
+                for (i, mask) in tile.mask.iter_mut().enumerate() {
                     let m=data.matrix(i).expect("same admitted Source instance");
                     let x = f64::from(m[12]) - centre[0];
                     let z = f64::from(m[14]) - centre[1];
@@ -348,13 +348,12 @@ impl Frame {
             }
         });
         // Count the complete Source family before replacing the accepted rows.
-        // Overhead extras duplicate each base; street views replace shrub tufts
-        // and keep both the conifer base and its spray at every quality.
+        // From above broadleaf crowns and shrubs have a second row; conifers never do.
         let complete = packed_count(status.trees, status.kinds[3], input.detail, input.canopy)?;
         ensure!(complete <= MAX_PACKED, "standing complete visible instance capacity");
         self.packed.clear();
         self.chunks.clear();
-        for part in 0..10 {
+        for part in 0..PARTS {
             let start = self.packed.len();
             visit(&mut |world| {
                 if failure.is_some() {
@@ -372,7 +371,7 @@ impl Frame {
                 let s = &data.instances;
                 let broad = s.count() - s.big - s.shrubs - s.conifers;
                 let before = self.packed.len() as u32;
-                for (i, _m) in s.matrices.iter().enumerate() {
+                for (i, m) in s.matrices.iter().enumerate() {
                     let group = if i < broad {
                         0
                     } else if i < broad + s.big {
@@ -386,15 +385,42 @@ impl Frame {
                     let selected = match part {
                         0 | 1 => group == part && !near,
                         2 => group == 2 && !input.detail,
-                        3 => group == 3,
+                        3 | 11 => group == 3 && !near,
                         4 | 5 => group == part - 4 && near,
                         6 | 7 => group == part - 6 && !input.detail && input.canopy,
-                        8 => group == 2 && (input.canopy || input.detail),
-                        9 => group == 3 && (input.canopy || input.detail),
-                        _ => false,
+                        8 => group == 2 && !near && (input.canopy || input.detail),
+                        9 | 10 => group == 3 && near,
+                        _ => group == 2 && near,
                     };
                     if !selected {
                         continue;
+                    }
+                    let mut year = s.yearly[i];
+                    let species = if group < 2 {
+                        species::at([m[12], m[14]], year, group == 1)
+                    } else {
+                        let radius = m[0].hypot(m[2]).max(m[8].hypot(m[10]));
+                        if group == 3 {
+                            species::conifer([m[12], m[14]], radius)
+                        } else {
+                            species::bush([m[12], m[14]], year, radius, 1.12 * m[5])
+                        }
+                    };
+                    let shown = match part {
+                        3 | 9 => species == species::SPRUCE,
+                        10 | 11 => species == species::PINE,
+                        12..=14 => species == species::ARCHING + part as u32 - 12,
+                        _ => true,
+                    };
+                    if !shown {
+                        continue;
+                    }
+                    if group == 3 {
+                        // How far its foot is below its middle: the model reaches the ground.
+                        let rest = data.rest_matrix(i).expect("same admitted Source instance");
+                        let ground = data.ground(i).unwrap_or(f64::from(rest[13]));
+                        let stem = (f64::from(rest[13]) - ground) / f64::from(rest[5]).max(0.01);
+                        year += 4. * (stem * 128.).round().clamp(0., 4095.) as f32;
                     }
                     if self.packed.len() >= MAX_PACKED {
                         failure = Some(anyhow::anyhow!(
@@ -403,14 +429,13 @@ impl Frame {
                         return;
                     }
                     let matrix = data.matrix(i).expect("same admitted Source instance");
-                    let species = if group < 2 { species::at([matrix[12], matrix[14]], s.yearly[i], group == 1) } else { 0 };
                     self.packed.push(Packed {
                         matrix,
                         color_year: [
                             s.colours[i][0],
                             s.colours[i][1],
                             s.colours[i][2],
-                            s.yearly[i],
+                            year,
                         ],
                         outline: [
                             s.outlines[i][..4].try_into().unwrap(),
@@ -418,7 +443,7 @@ impl Frame {
                         ],
                         kind: [part as u32, species, 0, 0],
                     });
-                    if part < 4 {
+                    if matches!(part, 0..=3 | 8 | 11) {
                         status.far += 1;
                     } else {
                         status.near += 1;
@@ -454,8 +479,8 @@ fn in_street_cone([x,z]:[f64;2],[fx,fz]:[f64;2],sin:f64,cos:f64,margin:f64)->boo
 }
 
 fn packed_count(trees: usize, conifers: usize, detail: bool, canopy: bool) -> Result<usize> {
-    (if detail { trees.checked_add(conifers) } else { trees.checked_mul(if canopy { 2 } else { 1 }) })
-        .context("standing complete visible instance count")
+    let dressed = if canopy && !detail { trees.saturating_sub(conifers) } else { 0 };
+    trees.checked_add(dressed).context("standing complete visible instance count")
 }
 
 #[cfg(test)]
@@ -618,10 +643,9 @@ mod tests {
         input.directional=false;
         input.photo_focus=Some([4000.,4000.]);
         assert!(frame.prepare(input,&mut |v|v(&world))?);
-        // Shrubs and conifer sprays remain regardless of the deciduous
-        // selection. Compare the two real replacement ranges directly.
+        // Nothing is near: only the far models remain.
         assert_eq!(frame.status.parts[4..6],[0,0]);
-        assert_eq!(frame.status.near,frame.status.kinds[2]+frame.status.kinds[3]);
+        assert_eq!(frame.status.near,0);assert_eq!(frame.status.far,frame.status.trees);
         let remote=frame.status.rebuilds;
         input.photo_focus=Some([4010.,4000.]);
         assert!(!frame.prepare(input,&mut |v|v(&world))?);
@@ -650,18 +674,18 @@ mod tests {
         frame.check_canopy(false,input.detail,&mut |v|v(&world))?;
         input.canopy=false;assert!(frame.prepare(input,&mut |v|v(&world))?);
         assert_eq!(frame.status.trees,count);assert_eq!(frame.status.kinds,kinds);
-        assert_eq!(frame.status.packed,count);assert_eq!(frame.status.parts[6..],[0;4]);
+        assert_eq!(frame.status.packed,count);assert_eq!(frame.status.parts[6..11],[0;5]);assert_eq!(frame.status.parts[12..],[0;3]);assert_eq!(frame.status.parts[3]+frame.status.parts[11],kinds[3]);
         assert!(!frame.status.canopy_shown);assert_eq!(frame.uniform[7],0.);
-        assert_eq!(bytemuck::cast_slice::<Packed,u8>(&frame.packed),base);
+        assert_eq!(bytemuck::cast_slice::<Packed,u8>(&frame.packed[..frame.ranges[3].end as usize]),base);
         let accepted=frame.status.packed;assert!(frame.check_canopy(true,input.detail,&mut |_|{}).is_err());assert_eq!(frame.status.packed,accepted);
         input.canopy=true;frame.check_canopy(true,input.detail,&mut |v|v(&world))?;
-        assert!(frame.prepare(input,&mut |v|v(&world))?);assert_eq!(frame.status.packed,count*2);assert!(frame.status.canopy_shown);assert_eq!(frame.uniform[7],1.);
+        assert!(frame.prepare(input,&mut |v|v(&world))?);assert_eq!(frame.status.packed,count*2-kinds[3]);assert!(frame.status.canopy_shown);assert_eq!(frame.uniform[7],1.);
         input.detail=true;input.canopy=false;assert!(frame.prepare(input,&mut |v|v(&world))?);
-        let street=frame.status.parts;assert_eq!(street[8],kinds[2]);assert_eq!(street[9],kinds[3]);
+        let street=frame.status.parts;assert_eq!(street[8]+street[12..].iter().sum::<usize>(),kinds[2]);assert_eq!(street[3]+street[9..12].iter().sum::<usize>(),kinds[3]);
         input.canopy=true;assert!(frame.prepare(input,&mut |v|v(&world))?);assert_eq!(frame.status.parts,street);assert!(!frame.status.canopy_shown);
         assert!(packed_count(40_525, 0, false, true)? <= MAX_PACKED);
         assert!(packed_count(MAX_PACKED/2+1,0,false,true)?>MAX_PACKED);
-        for kind in 0..10{assert_eq!(super::super::casts_shadow(kind,false),kind<6);assert_eq!(super::super::casts_shadow(kind,true),kind<6||kind==8);}
+        for kind in 0..PARTS{assert_eq!(super::super::casts_shadow(kind,false),kind<6||kind>8);assert_eq!(super::super::casts_shadow(kind,true),kind<6||kind>7);}
         assert_eq!(Arc::strong_count(&world),owners,"quality keeps no World pins");
         // A whole-preset roof/ground replacement has a new authentic World Arc
         // even with the same Source trees. The scalar guard correctly waits;

@@ -4,8 +4,9 @@ the leaf pictures of leaves.py. Needs numpy only.
 usage: uv run --with numpy python assets/trees/crowns.py
 
 It reads the older banks (rust/assets/standing-trees-v2, standing-tree-wood-v2), keeps their
-trunks, branches, shrubs and conifers as they are (the wood is what cars hit), and writes
-standing-trees-v3 and standing-tree-wood-v3 with new leaves. All in the crown's own frame:
+trunks, branches and the shrubs seen from afar as they are (the wood is what cars hit), and
+writes standing-trees-v3 and standing-tree-wood-v3 with new leaves. Conifers and the bushes
+near by come from evergreens.py. All in the crown's own frame:
 its middle at the origin, its radius 1, y up.
 
 A leaf card is four vertices, 27 numbers each, as `Vertex` in
@@ -22,6 +23,8 @@ import gzip, hashlib, json, struct
 from pathlib import Path
 
 import numpy as np
+
+import evergreens
 
 HERE = Path(__file__).resolve().parent
 BANK = HERE.parent.parent / "rust/assets"
@@ -406,13 +409,19 @@ def write(name, magic, meta, meshes):
         hidden = 0
         if isinstance(shadow, tuple): hidden, shadow = shadow
         v, i = np.asarray(mesh.v, "<f4"), np.asarray(mesh.i, "<u4").ravel()
-        own = v[v[:, 21] > -4.5, :3]  # the stakes are in metres
+        own = v[v[:, 21] != -5, :3]  # the stakes are in metres
         lo, hi = own.min(0), own.max(0)
         if keys["kind"] in (0, 1, 6, 7):
             lo, hi = lo * ROOM[0] - ROOM[1], hi * ROOM[0] + ROOM[1]
+        elif v[0, 21] == -6:
+            # Cards grow by up to a third on small plants.
+            lo, hi = lo - .14, hi + .14
         parts.append(dict(**keys, first=ni + hidden * 3, count=len(i) - hidden * 3, vertices=len(v), simple=None if simple is None else [ni, simple * 3], shadow=None if shadow is None else [ni, shadow * 3], bounds=[lo.tolist(), hi.tolist()]))
         vb.append(v.tobytes()); ib.append((i + nv).astype("<u4").tobytes())
         nv += len(v); ni += len(i)
+    # The far spruce and pine have the same branches and cast the near ones' shadows.
+    for near, far in ((9, 3), (10, 11)):
+        if len(parts) == 15: parts[near]["shadow"] = [parts[far]["first"], parts[far]["count"]]
     assert np.isfinite(np.frombuffer(b"".join(vb), "<f4")).all()
     meta = dict(format=meta["format"], three=meta["three"], sources=meta["sources"], generator="assets/trees/crowns.py", vertex_stride=108, vertices=nv, indices=ni, parts=parts)
     text = json.dumps(meta, separators=(",", ":")).encode()
@@ -449,9 +458,22 @@ def main():
         print(f"kind {kind}: reach {old:.3f} before, {new:.3f} now, spread {spread:.3f}")
         crowns.append(made)
     meshes = []
-    for p, tris in parts:
+    # The old conifers' star-like arms reached 1.3 times the surveyed radius.
+    def fit(plant, wanted):
+        spread = 1.
+        for _ in range(5): spread *= wanted / width([q for q in plant(spread).v if q[20] < .5])
+        print(f"  {wanted:.3f} wide, spread {spread:.3f}")
+        return plant(spread)
+
+    green = evergreens
+    spruces = [fit(lambda s: green.spruce(Mesh, 31, near, s), 1.12) for near in (False, True)]
+    pines = [fit(lambda s: green.pine(Mesh, 8, near, s), 1.10) for near in (True, False)]
+    plants = [*pines, *(fit(lambda s: f(Mesh, seed, s), .95) for f, seed in ((green.arching, 41), (green.dense, 42), (green.juniper, 43)))]
+    for p, tris in parts + [(dict(kind=10 + k), None) for k in range(len(plants))]:
         kind, mesh, simple, shadow = p["kind"], Mesh(), None, None
-        if kind < 2:
+        if kind in (3, 9): mesh = spruces[kind == 9]
+        elif kind > 9: mesh = plants[kind - 10]
+        elif kind < 2:
             trunk = tris[v[tris[:, 0], 11] < -1.5]
             wood, dense, first, more, _ = crowns[kind]
             mesh.keep(v, trunk)

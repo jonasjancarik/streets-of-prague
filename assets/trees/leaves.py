@@ -8,11 +8,13 @@ middle of the lower edge:
              chestnut, 3 small oval leaves (birch, hornbeam, cherry; shrubs too)
   upper row  4 four 256 px pictures of a three-metre branch, for crowns seen from above and
              from afar: lower half lime and lobed leaves, upper half chestnut and small ones;
-             5 a metre of false acacia, 6 bare twigs, 7 spruce
+             5 a metre of false acacia, 6 bare twigs; 7 upper half a metre of spruce, its stem
+             to the left and half as wide as it is long, lower half half a metre of pine and
+             of creeping juniper
 Red is light and dark, green and blue the surface's tilt across and along the picture, all
 stored so that sRGB sampling gives them back linear; alpha is the leaf. Red under .14 is a
 twig, which the shader paints brown. The game gives the colour. Nothing here is a photograph:
-every leaf is drawn from its outline and veins. Twigs and spruce reuse twig.webp and needle.webp.
+every leaf is drawn from its outline and veins. Bare twigs reuse twig.webp.
 
 rust/assets/tree-bark.webp, 512 × 512: furrowed bark in the same packing, and a plane tree's
 smooth flaking bark (light only) in alpha. Written if a folder with the two CC0 scans named
@@ -259,6 +261,144 @@ def bunches(seed, kind, size, wide=.036, shoots=9, kept=256):
     return c.pack(.66)
 
 
+def needle(c, x, y, turn, length, wide, bright, lean=(0, 0)):
+    """One needle, a little darker at its foot, over what lies below it."""
+    a, d = np.array((x, y)), np.array((np.cos(turn), np.sin(turn)))
+    if not (abs(x + d[0] * length) < .496 and .004 < y + d[1] * length < .996): return
+    at, dx, dy = c.box(*(a + d * length / 2), length / 2 + wide)
+    if not dx.size: return
+    s = (dx * d[0] + dy * d[1]) / length + .5
+    q = (dy * d[0] - dx * d[1]) / wide
+    half = np.clip(1.15 - .75 * s ** 3, .25, 1)
+    on = (np.abs(q) < half) & (s > 0) & (s < 1)
+    under = (np.abs(q) < half * 2.6) & (s > 0) & (s < 1.05) & ~on
+    c.light[at] *= 1 - .20 * under
+    c.light[at] = np.where(on, bright * (.78 + .30 * s) * (1 - .12 * q), c.light[at])
+    for k, v in ((0, -d[1]), (1, d[0])): c.tilt[at + (k,)] = np.where(on, .45 * q * v + lean[k], c.tilt[at + (k,)])
+    c.alpha[at] = np.where(on, 1, c.alpha[at])
+    c.wood[at] = np.where(on, 0, c.wood[at])
+
+
+def needles(c, line, length, every, wide, spread, bright, young=0.):
+    """Needles along a twig given by its points, thickest where it is youngest. young is how
+    much of its end is this year's growth, which is paler."""
+    r = c.r
+    line = [np.array(p) for p in line]
+    total = sum(np.hypot(*(b - a)) for a, b in zip(line, line[1:]))
+    done = 0.
+    for a, b in zip(line, line[1:]):
+        way = b - a
+        L = np.hypot(*way)
+        turn = np.arctan2(way[1], way[0])
+        for k in range(max(1, int(round(L / every)))):
+            f = (k + r.random()) / max(1, int(round(L / every)))
+            left = total - done - f * L
+            fresh = 1.34 if left < young else 1.
+            for side in (-1, 1, r.uniform(-.55, .55)):
+                # The third needle stands up from the twig: short from above, and in the light.
+                needle(c, *(a + way * f), turn + side * spread * r.uniform(.72, 1.2) * (.75 if left < length else 1), length * r.uniform(.74, 1.08) * (.72 if abs(side) < 1 else 1),
+                       wide, bright * fresh * r.uniform(.72, 1.22) * (1.18 if abs(side) < 1 else 1), (side * .35 * -np.sin(turn), side * .35 * np.cos(turn)))
+        done += L
+
+
+def spruce_spray(seed):
+    """The last metre of a spruce branch, half as wide as it is long: side twigs in two rows
+    like a comb, some with twigs of their own, and pale new tips."""
+    c = Card(seed)
+    r = c.r
+    axis, x, turn = [np.array((0., .0))], 0., np.pi / 2
+    for k in range(24):
+        turn += r.uniform(-.05, .05) - (turn - np.pi / 2) * .25
+        axis.append(axis[-1] + np.array((np.cos(turn), np.sin(turn))) * .0400)
+    for k in range(24): c.twig(axis[k], axis[k + 1], .0065 * (1 - k / 28), .0065 * (1 - (k + 1) / 28))
+    twigs = []
+    for k in range(1, 24):
+        for side in (-1, 1):
+            if r.random() < .05: continue
+            f = k / 24
+            reach = (.265 * min(1, .55 + f * 1.6) * min(1, (1 - f) * 2.1 + .16)) * r.uniform(.72, 1.10)
+            p, t = axis[k] + r.uniform(-.012, .012) * np.array((0, 1)), np.pi / 2 - side * (1.02 - .30 * f + r.uniform(-.13, .13))
+            line = [p]
+            for j in range(5):
+                t += side * .055 + r.uniform(-.05, .05)
+                line.append(line[-1] + np.array((np.cos(t), np.sin(t))) * reach / 5)
+            line = [q for q in line if abs(q[0]) < .243 and q[1] < .985]
+            if len(line) < 2: continue
+            twigs.append((line, .5 if f < .3 else 1.))
+            if reach > .13 and r.random() < .8:
+                for j in (1, 2, 3)[:r.integers(1, 4)]:
+                    if j >= len(line): continue
+                    s2 = r.choice((-1, 1))
+                    e = line[j] + np.array((np.cos(t + s2 * .7), np.sin(t + s2 * .7))) * reach * r.uniform(.25, .42)
+                    if abs(e[0]) < .243: twigs.append(([line[j], e], 1.))
+    for k in r.permutation(len(twigs)):
+        line, _ = twigs[k]
+        for a, b in zip(line, line[1:]): c.twig(a, b, .0030, .0022)
+        needles(c, line, .0205, .0054, .0016, .92, r.uniform(.46, 1.30), .030)
+    needles(c, axis[10:], .021, .0052, .0015, .80, 1.05, .035)
+    a = c.pack()
+    return np.rot90(a[:, 128:384], -1)  # its stem to the left, across a cell
+
+
+def pine_brush(seed):
+    """The end of a pine branch, half a metre: a few shoots, each with its long needles in a
+    brush round its end, bare wood behind."""
+    c = Card(seed, 256)
+    r = c.r
+    c.twig((0, 0), (.02, .26), .013, .011)
+    shoots = []
+    for turn, at, reach in ((np.pi / 2, .25, .55), (.62, .06, .40), (2.42, .10, .42), (1.12, .20, .52), (2.02, .24, .50), (.30, .20, .36), (2.84, .03, .34), (.95, .02, .30)):
+        turn += r.uniform(-.14, .14)
+        p = np.array((.02 * at / .26, at))
+        line = [p]
+        for j in range(4):
+            turn += (np.pi / 2 - turn) * .12 + r.uniform(-.06, .06)
+            line.append(line[-1] + np.array((np.cos(turn), np.sin(turn))) * reach / 4)
+        shoots.append(line)
+    for line in shoots:
+        for a, b in zip(line, line[1:]): c.twig(a, b, .0085, .0070)
+    for k in r.permutation(len(shoots)):
+        line = shoots[k]
+        tint = r.uniform(.60, 1.25)
+        needles(c, line[2:], .185, .0062, .0030, .78, tint, 0)
+        end, way = line[-1], line[-1] - line[-2]
+        t = np.arctan2(way[1], way[0])
+        for _ in range(34): needle(c, *(end - way * r.uniform(0, .5)), t + r.normal(0, .42), .19 * r.uniform(.7, 1.05), .0030, tint * r.uniform(.8, 1.3))
+        c.twig(end, end + way * .16, .010, .005)  # the bud
+    return c.pack()
+
+
+def juniper_plume(seed):
+    """Half a metre of a creeping juniper: fine twigs that all sweep forward, clad in scales."""
+    c = Card(seed, 256)
+    r = c.r
+    lines = []
+
+    def grow(p, turn, length, depth):
+        line = [np.array(p)]
+        for j in range(8 if depth == 2 else 5):
+            turn += r.uniform(-.09, .09) + (np.pi / 2 - turn) * .05
+            line.append(line[-1] + np.array((np.cos(turn), np.sin(turn))) * length / (8 if depth == 2 else 5))
+            if depth:
+                for side in (-1, 1):
+                    if r.random() < .94: grow(line[-1], turn + side * r.uniform(.42, .74), length * (.54 * np.sin(np.pi * min(1, .28 + j * .10)) if depth == 2 else .5) * r.uniform(.65, 1.1), depth - 1)
+        lines.append((depth, line))
+
+    grow((0., 0.), np.pi / 2, .84, 2)
+    for depth, line in lines:
+        if depth:
+            for a, b in zip(line, line[1:]): c.twig(a, b, .003 + .003 * depth, .003 + .002 * depth)
+    for k in r.permutation(len(lines)):
+        depth, line = lines[k]
+        line = [q for q in line if abs(q[0]) < .47 and .02 < q[1] < .97]
+        if len(line) > 1 and depth < 2: needles(c, line, .024, .0088, .0036, .50, r.uniform(.52, 1.3), .05)
+    return c.pack()
+
+
+def evergreens():
+    return np.vstack([spruce_spray(61), np.hstack([pine_brush(62), juniper_plume(63)])])
+
+
 def picture(name, thicken):
     """The older twig and spruce pictures, squared up on their stems as build.py does."""
     im = Image.open(HERE / f"{name}.webp").convert("RGBA")
@@ -282,7 +422,7 @@ def main():
     far = [bunches(41, "heart", .029, .034), bunches(45, "lobed", .032, .031, 8), bunches(43, "compound", .033, .036, 8), bunches(44, "oval", .026, .032, 10)]
     cells = [frond(3, "heart", .098, .046, .042, .46, .52), frond(5, "lobed", .150, .070, .105, .42, .54), frond(8, "compound", .165, .12, .13, .40, .54),
              frond(12, "oval", .078, .028, .044, .47, .38), np.vstack([np.hstack(far[2:]), np.hstack(far[:2])]), frond(15, "pinnate", .22, .075, .052, .42, .42),
-             picture("twig", 1.6), picture("needle", 0)]
+             picture("twig", 1.6), evergreens()]
     atlas = np.vstack([np.hstack(cells[4:]), np.hstack(cells[:4])])
     # A new file each time: the old one may be shared with other checkouts.
     Image.fromarray(atlas, "RGBA").save(OUT / "tree-leaves.new.webp", lossless=True, quality=100, method=6, exact=True)

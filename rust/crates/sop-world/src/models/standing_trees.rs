@@ -1,14 +1,19 @@
-//! Tree meshes: the original trunks, branches, shrubs and conifers, and the native game's own
-//! crowns (assets/trees/crowns.py). No placements or GPU state.
+//! Tree meshes: the original trunks, branches and far shrubs, and the native game's own crowns,
+//! conifers and near bushes (assets/trees/crowns.py, evergreens.py). No placements or GPU state.
 pub mod wood;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
 const ENCODED: &[u8] = include_bytes!("../../../../assets/standing-trees-v3.bin.gz");
-pub const RAW_BYTES: usize = 2330274;
+pub const RAW_BYTES: usize = 3355892;
 /// Vertices and indices, as uploaded.
-pub const GPU_BYTES: usize = 2327568;
-const HASH: &str = "8c4621ca408d63a01397d8ef5b86ba4b8ea8120ddff27dd595529e7a93acd8ae";
+pub const GPU_BYTES: usize = 3352104;
+const HASH: &str = "5b0615e3875e9106dc97af4f43f8c2b10aaef0e288947bc8f5f1b8cdbc3602d0";
+/// The parts, in order: 0, 1 broadleaf crowns seen from above and from afar, small and big;
+/// 2 shrubs from above; 3 far spruce; 4, 5 broadleaf trees near by; 6, 7 the leaves that dress
+/// 0 and 1 from above; 8 far shrubs; 9 near spruce; 10 near and 11 far pine; near bushes:
+/// 12 arching, 13 dense, 14 creeping juniper.
+pub const PARTS: usize = 15;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
@@ -47,7 +52,7 @@ pub struct PreparedTrees {
     identity: super::ModelIdentity,
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
-    parts: [Part; 10],
+    parts: [Part; PARTS],
 }
 impl PreparedTrees {
     pub fn prepare() -> Result<Self> {
@@ -68,7 +73,7 @@ impl PreparedTrees {
         ensure!(&raw[..8] == b"SOPTREE1", "standing cache format");
         let n = |at| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
         ensure!(
-            n(8) == 1 && n(12) <= 65536 && n(16) == 20118 && n(20) == 38706,
+            n(8) == 1 && n(12) <= 65536 && n(16) == 29024 && n(20) == 54378,
             "standing cache counts"
         );
         let head = 64 + n(12);
@@ -79,7 +84,7 @@ impl PreparedTrees {
                 && meta.vertex_stride == 108
                 && meta.vertices == n(16)
                 && meta.indices == n(20)
-                && meta.parts.len() == 10,
+                && meta.parts.len() == PARTS,
             "standing descriptor"
         );
         ensure!(
@@ -134,7 +139,7 @@ impl PreparedTrees {
     pub fn indices(&self) -> &[u32] {
         &self.indices
     }
-    pub fn parts(&self) -> &[Part; 10] {
+    pub fn parts(&self) -> &[Part; PARTS] {
         &self.parts
     }
     pub fn identity(&self) -> super::ModelIdentity {

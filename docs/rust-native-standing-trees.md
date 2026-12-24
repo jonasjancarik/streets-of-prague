@@ -36,15 +36,22 @@ part of a distant crown, and the coarsest wood bank for a near tree.
 
 - `assets/trees/leaves.py` draws the leaf atlas and packs the bark scans.
 - `assets/trees/crowns.py` builds `rust/assets/standing-trees-v3` and
-  `standing-tree-wood-v3`. Trunks, branches, shrubs and conifers are copied from v2, because
+  `standing-tree-wood-v3`. Trunks, branches and the far shrubs are copied from v2, because
   cars hit the wood; a test compares it. New sizes and hashes go into
   `rust/crates/sop-world/src/models/standing_trees.rs` and `wood.rs`.
-- `assets/trees/preview.py` pictures a street with the real shader, without the game.
+- `assets/trees/evergreens.py` makes the conifers and the bushes near by: spruce and pine, each
+  with a near and a far model that share their branches, and an arching, a dense and a creeping
+  bush. A far shrub, and any shrub from above, is still the one from v2. Near follows the
+  rule of the broadleaf trees. The shader stretches a conifer between its foot and its top,
+  takes a few branches off each and keeps needles near their true size (`own_green`, `own_bark`).
+- `assets/trees/preview.py` pictures a street with the real shader, without the game; `--green`
+  pictures conifers and bushes.
 - Species (lime, maple, plane, horse chestnut, false acacia, small-leaved) are inferred, one kind to a
   neighbourhood of about 110 m with one tree in ten replaced (`standing_trees/species.rs`).
   The map tells only birches, conifers and flowering trees apart. A mapped conifer in paving
   is a ginkgo: about 400 in the city, at least three times as tall as wide, with a crown that
-  narrows upwards (`spire` in `crowns.wgsl`) and turns yellow in autumn.
+  narrows upwards (`spire` in `crowns.wgsl`) and turns yellow in autumn. Any other conifer over
+  1.9 m in radius may be a pine, mostly in groups; the rest are spruces. The map has no yews.
 - From above, map tiles outside the picture are skipped, then single trees.
 
 ## Dense contact-reader repair, 3 December

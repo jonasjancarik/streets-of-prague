@@ -19,8 +19,9 @@ pub const GPU_RETAINED_BYTES:u64=roots::BYTES as u64+assets::GPU_BYTES+sop_world
 /// 32B mip uniforms, is smaller than the bounded once-per-render pose upload.
 pub const GPU_QUEUE_BYTES:u64=roots::BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
 pub const GPU_ALLOWANCE_BYTES:u64=GPU_RETAINED_BYTES+GPU_QUEUE_BYTES;
-// 24 MiB until the leaf atlas grew from 4.2 to 11.2 MB and the leaves by 1.1 MB.
-const RETAINED_LIMIT: u64 = 34 * 1024 * 1024;
+// 24 MiB until the leaf atlas grew from 4.2 to 11.2 MB and the leaves by 1.1 MB; the conifers
+// and bushes near by added 1.0 MB.
+const RETAINED_LIMIT: u64 = 35 * 1024 * 1024;
 const _:()=assert!(GPU_RETAINED_BYTES<=RETAINED_LIMIT&&GPU_ALLOWANCE_BYTES<512*1024*1024);
 use anyhow::{Context, Result, ensure};
 pub use frame::{Input, Status};
@@ -41,7 +42,7 @@ pub fn shader() -> Result<String> {
         actual
     ))
 }
-fn casts_shadow(kind:usize,street:bool)->bool{!matches!(kind,6|7|9)&&(kind!=8||street)}
+fn casts_shadow(kind:usize,street:bool)->bool{!matches!(kind,6|7)&&(kind!=8||street)}
 pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
@@ -140,7 +141,7 @@ impl Ready {
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         let mut using_wood=false;
         for (part, instances) in self.source.parts().iter().zip(&self.frame.ranges) {
-            // Source streetMesh(..., false): only street shrub sprays cast.
+            // Far shrubs cast in street views only.
             if shadow && !casts_shadow(part.kind,self.frame.status.detail) { continue; }
             if instances.is_empty() {
                 continue;
@@ -181,7 +182,7 @@ impl Ready {
             {
                 // Street sweep results are valid only in the main view.
                 // In particular a tree behind the eye can cast into view.
-                let sweep = main.filter(|_| self.frame.status.detail && part.kind < 4);
+                let sweep = main.filter(|_| self.frame.status.detail && (part.kind < 4 || part.kind > 8));
                 visibility::draw_ranges(
                     &self.blocks, &self.frame.packed, instances.clone(), part.bounds, matrix,
                     |b| sweep.is_some_and(|view| view.hidden(b)), draw,

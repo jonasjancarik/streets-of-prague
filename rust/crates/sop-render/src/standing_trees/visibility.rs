@@ -10,7 +10,7 @@ type Bounds = [[f32; 3]; 2];
 /// wood and anchored sprays (4/5) in every view.
 fn crown(tree: &Packed, shape: Bounds) -> Option<Bounds> {
     let m = &tree.matrix;
-    if !matches!(tree.kind[0], 0..=3 | 6..=9)
+    if !matches!(tree.kind[0], 0..=3 | 6..=14)
         || !tree.color_year[3].is_finite()
         || !m.iter().all(|v| v.is_finite())
         || m[3] != 0.
@@ -38,7 +38,12 @@ fn crown(tree: &Packed, shape: Bounds) -> Option<Bounds> {
     // below -stem, bounding the maximum stretch below .2.
     let fitted = (0.2 - (0.2 - shape[0][1].min(0.)) * ((0.2 + stem) / 0.76).max(1.))
         .min(-stem - 0.01);
-    let (lo, hi, sway) = if tree.kind[0] < 4 {
+    let (lo, hi, sway) = if matches!(tree.kind[0], 3 | 9 | 10 | 11) {
+        // The shader fits a conifer between its foot, at -stem, and its top at 1.4. The bank's
+        // bounds have room for the larger needles of a small tree.
+        let k = ((1.4 + stem) / 3.4).max(1.);
+        (1.4 - (1.4 - shape[0][1]) * k - 0.03, shape[1][1] + 0.03, 0.21)
+    } else if tree.kind[0] < 4 {
         // No wind beyond the sway that bough crowns are already widened for.
         (fitted, shape[1][1].max(0.2), 0.)
     } else if tree.kind[0] < 8 {
@@ -209,7 +214,7 @@ mod tests {
     #[test]
     fn actual_full_and_simple_indices_fit_even_after_a_fall() -> anyhow::Result<()> {
         let source = PreparedTrees::prepare()?;
-        for part in &source.parts()[..4] {
+        for part in &source.parts()[..3] {
             for [first, count] in [[part.first, part.count]].into_iter().chain(part.simple) {
                 for angle in [0., 1.4] {
                     let rotation = Quat::from_rotation_z(angle) * Quat::from_rotation_y(1.13);
@@ -257,7 +262,7 @@ mod tests {
     #[test]
     fn canopy_and_shrub_bounds_cover_wind_bloom_and_fallen_poses() -> anyhow::Result<()> {
         let source = PreparedTrees::prepare()?;
-        for part in &source.parts()[6..] {
+        for part in &source.parts()[6..9] {
             let mut tree = Packed::zeroed();
             let matrix = Mat4::from_scale_rotation_translation(
                 Vec3::new(4.5, 6., 3.),
@@ -293,6 +298,45 @@ mod tests {
                                 let at = matrix.transform_point3(p + Vec3::new(x, y, z));
                                 assert!(at.cmpge(lo).all() && at.cmple(hi).all());
                             }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// As the shader places a conifer or bush: stretched to the ground, its needles larger on
+    /// a small one, and swaying.
+    #[test]
+    fn conifer_and_bush_bounds_cover_every_size_and_fall() -> anyhow::Result<()> {
+        let source = PreparedTrees::prepare()?;
+        for part in source.parts().iter().filter(|p| p.kind == 3 || p.kind > 8) {
+            let bush = part.kind > 11;
+            for (radius, stem, angle) in [(0.5, 0.9, 0.), (1.2, 1.8, 0.4), (3.5, 2.6, 1.4), (4., 7., 0.)] {
+                let matrix = Mat4::from_scale_rotation_translation(
+                    Vec3::new(radius, radius * 1.3, radius),
+                    Quat::from_rotation_z(angle) * Quat::from_rotation_y(0.7),
+                    Vec3::new(-4062., 20., -1436.),
+                );
+                let mut tree = Packed::zeroed();
+                tree.matrix = matrix.to_cols_array();
+                tree.kind[0] = part.kind as u32;
+                tree.outline = [[1.35; 4]; 2];
+                tree.color_year[3] = 1. + if bush { 0. } else { 4. * (stem * 128_f32).round() };
+                let [lo, hi] = crown(&tree, part.bounds).unwrap().map(Vec3::from_array);
+                let k = if bush { 1. } else { (1.4 + stem) / 3.4 };
+                let size = (radius / if bush { 1.2 } else { 2.8 }).powf(-0.6).clamp(0.8, 1.35);
+                for &index in &source.indices()[part.first as usize..(part.first + part.count) as usize] {
+                    let v = &source.vertices()[index as usize];
+                    assert!(v.part[1] == -6.);
+                    let at = Vec3::from_array(v.position);
+                    let held = if v.part[0] > 0.45 { at } else { Vec3::from_array(v.anchor) };
+                    let root = Vec3::new(held.x * 1.35, 1.4 - (1.4 - held.y) * k, held.z * 1.35);
+                    for size in if matches!(part.kind, 3 | 11) { [0., 1.] } else { [0., size] } {
+                        for sway in [-0.1995, 0.1995] {
+                            let at = matrix.transform_point3(root + (at - held) * size + Vec3::new(sway, sway * 0.1, sway));
+                            assert!(at.cmpge(lo).all() && at.cmple(hi).all(), "{} {at} {lo} {hi}", part.kind);
                         }
                     }
                 }
