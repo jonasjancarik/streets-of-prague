@@ -32,10 +32,46 @@ fn ruled_joint(p:vec2<f32>,seed:f32)->vec3<f32>{
  let nick=smoothstep(.66,.92,vnoise(vec2(p.x*4.3+seed,course*3.1))*.62+vnoise(vec2(p.x*23.,course*5.7+seed))*.38);
  return vec3(p.y-course*.37+sag,course,nick);
 }
+// Where the coat has come off: 0 to 1, in lobes with a ragged edge.
+fn plaster_loss(p:vec2<f32>,seed:f32)->f32{return vnoise(p*vec2(.9,1.25)+vec2(seed,seed*.31))*.68+vnoise(p*vec2(4.7,5.3)+vec2(seed*.7,3.))*.24+vnoise(p*vec2(17.,14.))*.08;}
+// The foot of a neglected house: water drawn up from the ground darkens the coat to a wavy
+// line with salts along it, and by corners, doors and the pavement the coat has fallen off
+// down to its first layer or the bricks. arris is 1 at the edge of an opening.
+fn worn_foot(coat:Coat,f:vec4<f32>,seed:f32,worn:f32,arris:f32,width:f32)->Coat{
+ var c=coat.color;var slope=coat.slope;let luck=masonry_hash12(vec2(seed*.83+19.,seed*.47+2.));
+ let damp=step(.38,fract(luck*7.3))*smoothstep(.45,.75,worn);
+ if(damp>0.){
+  let tide=mix(.30,1.15,luck)*(.7+.6*vnoise(vec2(f.x*.55+seed,9.)))+(vnoise(vec2(f.x*3.7,seed+4.))-.5)*.18;let d=f.y-tide;
+  c=mix(c,c*vec3(.70,.675,.63),(1.-smoothstep(-.30,.03,d))*damp*.75*fade(width,.10,.30));
+  let salts=exp(-pow((d+.02)/.075,2.))*smoothstep(.42,.72,vnoise(f.xy*vec2(7.,11.)+vec2(seed))*.55+vnoise(f.xy*vec2(43.,37.))*.45);
+  c=mix(c,vec3(luma(c)*.5+.30),salts*damp*.55*fade(width,.02,.09));
+ }
+ var bared=0.;let bare=step(luck,.32)*smoothstep(.60,.85,worn)*fade(width,.035,.09);
+ if(bare>0.){
+  let corner=max(arris,1.-smoothstep(.0,.16,min(f.x,f.z-f.x)));
+  let at=mix(.68,.86,smoothstep(.15,1.9,f.y))-corner*.17*(1.-smoothstep(1.2,2.1,f.y));let soft=.004+width*.9;
+  let loss=plaster_loss(f.xy,seed);let above=plaster_loss(f.xy+vec2(0.,.010+width*.5),seed);
+  let shown=smoothstep(at-soft,at+soft,loss);let lip=shown-smoothstep(at-soft,at+soft,above);
+  let brick=vec2(.29,.077);var q=f.xy/brick;q.x+=step(1.,modulo(floor(q.y),2.))*.5;let e=min(fract(q),vec2(1.)-fract(q))*brick;
+  let joint=1.-smoothstep(.004,.009+width*.6,min(e.x,e.y)+(vnoise(f.xy*61.)-.5)*.006);let own=masonry_hash12(floor(q)+vec2(seed));
+  let clay=mix(vec3(.185,.105,.075),vec3(.30,.185,.125),own)*(.70+.60*vnoise(f.xy*71.));let stock=mix(clay,vec3(.33,.31,.27)*(.8+.4*vnoise(f.xy*97.)),joint);
+  let first=vec3(.31,.285,.245)*(.78+.44*vnoise(f.xy*vec2(53.,47.)));
+  let under=mix(first,stock,smoothstep(at+.055,at+.063+width,loss+(vnoise(f.xy*9.)-.5)*.09));
+  // The coat is a finger thick: its upper edge throws a shadow, its lower one catches light and dust.
+  let soot=mix(.55,1.,smoothstep(0.,1.1,f.y))*(.80+.4*vnoise(f.xy*vec2(3.1,2.3)+vec2(seed)));
+  c=mix(c,under*soot*(1.-.45*clamp(-lip,0.,1.)),shown*bare);
+  bared=shown*bare;
+  let edge=smoothstep(at-.012-soft,at,loss)*(1.-shown);c=mix(c,vec3(luma(c))*vec3(1.12,1.08,1.)+vec3(.03),edge*.35*bare);
+  slope.y=slope.y+lip*.30*bare*fade(width,.006,.02);
+ }
+ return Coat(c,slope,mix(coat.grit,0.,bared));
+}
 fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
  let code=input.detail.x-200.;let finish=floor(code*.5+.001);let rain=clamp(code-finish*2.,0.,1.);let plain=(u32(frame.parameters.z)&2u)!=0u;
  let house=u32(fract(f.w)*32768.);let seed=f32(house%997u);// A coat over insulation comes ready coloured and even, and is seldom older than twenty years.
- let modern=finish==6.;let worn=mix(.28,1.,masonry_hash12(vec2(seed*1.37+3.,seed*.61+11.)))*select(1.,.45,modern);let uneven=select(1.,.16,modern);
+ let modern=finish==6.;let age=masonry_hash12(vec2(seed*1.37+3.,seed*.61+11.));
+ // One house in five was painted in the last few years.
+ let worn=select(mix(.28,1.,(age-.2)*1.25),.07,age<.2)*select(1.,.45,modern);var arris=0.;let uneven=select(1.,.16,modern);
  var c=input.color.rgb*.79;var slope=vec2(0.);var grit=1.;
  // Each lift of scaffolding dried on another day; under that, clouds a few metres
  // across and smaller ones where the coat is thinner.
@@ -80,6 +116,7 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
  if(list>0u&&!plain){
   let cell=relief_cell(f);let open=relief_opening(list,cell.z);
   if(open.z>open.x){
+   let off=max(max(open.x-cell.x,cell.x-open.z),max(open.y-cell.y,cell.y-open.w));arris=1.-smoothstep(.02,.13,off);
    let bay=f.z/bays(input.facade,f);let which=vec2(floor(f.x/bay)+seed,floor(f.y-cell.y+.5)+seed*.3);
    // Water leaves some sills at an end. It starts as a thread, wanders, spreads,
    // is caught and shifted by every joint, and dries out.
@@ -126,6 +163,7 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
    c=mix(c,vec3(luma(c))*vec3(.50,.45,.39)+vec3(.012,.010,.008),wet*(.34+.34*vnoise(f.xy*vec2(7.,11.)+vec2(seed))+.34*drops));
   }
   c=c*mix(.64,1.,smoothstep(0.,1.5,f.y));
+  if(f.y<2.3&&worn>.45&&!modern){let foot=worn_foot(Coat(c,slope,grit),f,seed,worn,arris,width);c=foot.color;slope=foot.slope;grit=foot.grit;}
  }
  if(finish==2.){
   // Ceramic tiles, 240 by 65 mm, in straight joints, each fired a little differently.
@@ -201,6 +239,9 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
  if((u32(frame.parameters.z)&2u)==0u){
   wall=wall_tags(wall,f,input.world,dx.xy,dy.xy,0.);
  }
+ // The sides of a plinth or a band run out of the wall, where the place along it stands still.
+ let packed_=relief_code(max(info.w,0.)).x;let out_=select(0.,(packed_-floor(packed_+.002))*.125,info.x>=199.5);
+ let skin=vec2(f.x+out_,f.y);let skin_x=vec2(dx.x+dpdxCoarse(out_),dx.y);let skin_y=vec2(dy.x-dpdyCoarse(out_),dy.y);
  var at_wall=info;var relief=vec2(1.);if(info.x>=199.5){at_wall.w=0.;let code=relief_code(max(info.w,0.));let cell=relief_cell(f);let n0=normalize(input.geometry_normal);relief=relief_light(u32(code.x+.5),vec3(cell.xy,(code.x-floor(code.x+.002))*.125),cell.z,sun_way(),atan2(n0.x,n0.z),width);}
  // The coat itself, read once for every kind of wall, so that the compiler unfolds it once.
  // Modelled fronts: lime upstairs, coarser render on the ground floor and where it was thrown,
@@ -212,9 +253,9 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
   let house=f32(u32(fract(f.w)*32768.)%997u);let style=floor(f.w);
   let coarse=f.y<storey(f).x||select(style>=3.,finish>=3.,modelled);
   let skim=select(1.,smoothstep(.45,.75,coat.grit),modelled);
-  let fine=select(1.,select(select(1.35,1.9,finish==3.),3.1,finish>=5.),modelled&&coarse);
+  let fine=select(1.,select(select(mix(1.8,2.7,fract(house*.137)),1.9,finish==3.),3.1,finish>=5.),modelled&&coarse);
   var s=Scan(1.,vec2(0.),.9);
-  if(skim>0.){s=wall_scan_broad(select(LIME,RENDER,coarse),f.xy*fine,dx.xy*fine,dy.xy*fine,house);}
+  if(skim>0.){s=wall_scan_broad(select(LIME,RENDER,coarse),skin*fine,skin_x*fine,skin_y*fine,house);}
   if(modelled){
    // Most town fronts were floated smooth; the trowel shows on old and neglected ones,
    // and everywhere in the Lesser Town.
@@ -222,8 +263,8 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
    if(!coarse){s.slope=s.slope*worn;}
    else if(finish==3.){s.slope=s.slope*.72;}
    else if(finish>=5.){s.slope=s.slope*.42;s.tone=mix(1.,s.tone,.6);}
-   else{s.slope=s.slope*.62*worn;s.tone=mix(1.,s.tone,.8);}
-   if(skim<1.){let q=wall_scan(STUCCO,f.xy+vec2(house),dx.xy,dy.xy);s=Scan(mix(q.tone,s.tone,skim),mix(q.slope,s.slope,skim),mix(q.last,s.last,skim));}
+   else{s.slope=s.slope*.62*worn;s.tone=mix(1.,s.tone,mix(.35,.8,worn));}
+   if(skim<1.){let q=wall_scan(STUCCO,skin+vec2(house),skin_x,skin_y);s=Scan(mix(q.tone,s.tone,skim),mix(q.slope,s.slope,skim),mix(q.last,s.last,skim));}
   }else{s.slope=s.slope*select(select(.7,.5,coarse),.32,style==3.);}
   coat.slope=coat.slope+s.slope*k;wall=wall*mix(1.,s.tone,k*select(.75,1.,modelled));rough=mix(rough,s.last,k);
  }

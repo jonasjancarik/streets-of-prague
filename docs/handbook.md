@@ -556,6 +556,14 @@ squared, wide-set letters, dull and brownish red, chipped and rusty at the edges
 paints the woven frame, wear and reflections from metres on the plate. Look at them without
 the game with `assets/plates/preview.py`.
 
+Up close the native game ages every plastered front by the house's own number. One house in
+five was painted recently and is nearly clean. Neglected ones show a damp foot with a line of
+salts, and some have lost plaster down to the bricks by doors, corners and the pavement
+(`worn_foot` in `native_masonry.wgsl`). Window panes reflect a street whose width, roofs and
+colours belong to the house, and each leaf hangs a little its own way (`pane_mirror.wgsl`);
+from above they keep a simpler look. `assets/facades/wall-preview.py` draws real fronts with
+these shaders, without the game.
+
 Beside a house door, at head height, hang the house's two numbers: the red conscription
 number (číslo popisné) above the blue street number (číslo orientační). They are the
 address's own, from RÚIAN through OpenStreetMap (`pipeline/build_addresses.py` →
