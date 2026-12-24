@@ -192,12 +192,17 @@ fn module_layout(f:vec4<f32>,b:f32,cell:vec2<f32>,specified:f32,street:bool,clos
  let width=select(f_mod(u32(look)),f_street_width(u32(layer)),street||look==13.);
  return vec3(layer,min(f.z/b,width),select(st.y,st.x,street&&f.y<st.x));
 }
+// Whether the wall picture is dark round this point, over a hand's breadth: 1 within a pane
+// even where a brush stroke of its painted reflections runs. Only near to.
+var<private> picture_dark:f32=0.;
 fn module_at(input:Output,f:vec4<f32>,b:f32,dx:vec4<f32>,dy:vec4<f32>,close_layer:bool)->vec3<f32>{
  let st=storey(f);let q=vec2(f.x/f.z*b,select((f.y-st.x)/st.y,clamp(f.y/st.x,0.,.999),f.y<st.x));let cell=floor(q);let uv=fract(q);let bay=f.z/b;
  let layout_data=module_layout(f,b,cell,floor(input.detail.x+.5),(u32(frame.parameters.z)&4u)==0u,close_layer);
  let layer=layout_data.x;let mw=layout_data.y;let edge=select(.016,.001,floor(f.w)==3.);
  let u=clamp((uv.x-.5)*bay/mw+.5,edge,1.-edge);let k=vec2(1./mw,1./layout_data.z);
  let tm=textureSampleGrad(facade_atlas,facade_sampler,vec2(u,1.-uv.y),i32(layer),dx.xy*k,dy.xy*k);let t=tm.rgb;let base=input.color.rgb;
+ let round_=luma(textureSampleLevel(facade_atlas,facade_sampler,vec2(u,1.-uv.y),i32(layer),2.6).rgb)/.55;
+ picture_dark=(1.-smoothstep(.20,.34,round_))*(1.-smoothstep(.02,.05,length(abs(dx.xy)+abs(dy.xy))));
  let two=modulo(floor(fract(f.w)*2048.),2.);let plaster=mix(base,mix(base,vec3(.85,.79,.67),.6),tm.a*two);
  let hi=max(t.r,max(t.g,t.b));let sat=(hi-min(t.r,min(t.g,t.b)))/max(hi,.001);var result=mix(t,t*plaster/.55,1.-smoothstep(.08,.2,sat));
  if(floor(f.w)==3.){
@@ -229,7 +234,9 @@ fn room_at(at:vec2<f32>,size:vec2<f32>,along:vec3<f32>,ray:vec3<f32>,n:vec3<f32>
 }
 // How much of a wall picture's pixel is glass: dark beside the wall, blue upstairs.
 fn glass_part(c:vec3<f32>,wall:vec3<f32>,ground:bool)->f32{
- let dark=1.-smoothstep(.13,.22,luma(c)/max(luma(wall),.02));return select(dark*smoothstep(1.03,1.12,c.b/max(c.r,.01)),dark,ground);
+ let part=luma(c)/max(luma(wall),.02);let dark=1.-smoothstep(.13,.22,part);
+ // Strokes painted on the glass are glass too; bars, much lighter, are not.
+ let painted=picture_dark*(1.-smoothstep(.42,.56,part));return max(painted,select(dark*smoothstep(1.03,1.12,c.b/max(c.r,.01)),dark,ground));
 }
 // Behind the ground-floor glass of a wall picture: a dim room, and in half the bays
 // a roller blind or slats part of the way down.

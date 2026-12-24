@@ -61,6 +61,10 @@ pub fn tables() -> &'static Tables {
                 .expect("generated Source facade tables");
         // Room for the plates Prague really hangs: 32 x 25 cm red over 25 x 20 cm blue.
         tables.door_plates = [0.32, 2.03, 2.495];
+        // Two cellar windows as they stand in their pictures; the first took in all the
+        // brickwork round it, which was then drawn as glass.
+        tables.openings[46] = vec![vec![78., 318., 179., 390., 0.]];
+        tables.openings[142][0][2] = 176.;
         tables
     })
 }
