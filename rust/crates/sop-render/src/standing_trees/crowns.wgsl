@@ -57,7 +57,7 @@ fn species_green(species:u32)->vec3<f32>{
 fn leaf_tint(tree:vec3<f32>,species:u32)->vec3<f32>{
  let grey=dot(tree,vec3(.3,.59,.11));var c=mix(vec3(grey),tree,.80);
  let g=max(c.g,.0001);let over=max(c.r/g-.62,0.);
- let purple=smoothstep(.95,1.2,c.r/g)*smoothstep(.36,.55,c.b/g);
+ let purple=smoothstep(.98,1.04,c.r/g)*smoothstep(.44,.48,c.b/g);
  let green=vec3(min(c.r,g*(.62+.12*over/(over+.12))),c.gb)*species_green(species);
  return mix(green,c*vec3(.52,.36,.84),purple)*.66;
 }
