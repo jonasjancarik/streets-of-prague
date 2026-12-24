@@ -203,6 +203,7 @@ impl Eval<'_> {
                         .zip(c.as_ref().unwrap(), f32::min),
                     M::Sqrt => a.map(f32::sqrt),
                     M::InverseSqrt => a.map(|v| 1. / v.sqrt()),
+                    M::Exp => a.map(f32::exp),
                     M::Exp2 => a.map(f32::exp2),
                     M::Pow => a.zip(b.as_ref().unwrap(), f32::powf),
                     M::SmoothStep => a

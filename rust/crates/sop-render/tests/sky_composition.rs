@@ -5,10 +5,7 @@ use shader_math::{Value as V, run};
 use sop_render::{
     atmosphere::{SourceAtmosphereInput, SourceSkyFrame, source_sky},
     lighting::{GradeTune, LightTune, LightingWeather, SourceLightingInput},
-    sky_composition::{
-        self, FairCloudBranch, SkyRay, SkySamplePlan, SkySamples, compose_sky,
-        compose_sky_with_star_seed,
-    },
+    sky_composition::{self, SkyRay, SkySeen, compose_sky, compose_sky_with_star_seed, see_sky},
 };
 fn fixture() -> Value {
     serde_json::from_slice(
@@ -60,14 +57,6 @@ fn ray(c: &Value) -> SkyRay {
         over: a(&c["over"]),
     }
 }
-fn samples(c: &Value) -> SkySamples {
-    SkySamples {
-        deck_noise: a(&c["deck_noise"]),
-        bank: std::array::from_fn(|i| a(&c["bank"][i])),
-        cloud: a(&c["cloud"]),
-        bank_ready: c["bank_ready"].as_bool().unwrap(),
-    }
-}
 fn near64(a: f64, b: f64) {
     assert!((a - b).abs() <= 1e-11 * (1. + b.abs()), "{a} != {b}");
 }
@@ -97,76 +86,197 @@ fn near32(a: V, b: &Value) {
         );
     }
 }
+fn bank() -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../public/e0af0444/cloud-bank.webp");
+    sop_render::sky_textures::PreparedSkyTextures::decode(&std::fs::read(path).unwrap(), 4096)
+        .unwrap()
+        .bank_rgba()
+        .to_vec()
+}
+fn weather(hour: f64, cloud: f64) -> SourceSkyFrame {
+    source_sky(
+        SourceAtmosphereInput {
+            lighting: SourceLightingInput {
+                sec_of_day: hour * 3600.,
+                day_of_year: 172.,
+                weather: LightingWeather {
+                    cloud,
+                    mist: 0.,
+                    cover: 0.,
+                    flash: 0.,
+                },
+                street: true,
+                real_seconds: 0.,
+                curve: true,
+            },
+            rain: 0.,
+            storm: 0.,
+            snow: 0.,
+            sky_height: 300.,
+            eye_reach: 400.,
+            mist_haze: 0.06,
+            show_dome: true,
+        },
+        LightTune::SOURCE,
+        GradeTune::SOURCE,
+    )
+    .unwrap()
+}
+fn direction(heading: f64, height: f64) -> [f64; 3] {
+    let (h, e) = (heading.to_radians(), height.to_radians());
+    [h.sin() * e.cos(), e.sin(), -h.cos() * e.cos()]
+}
 #[test]
-fn full_actual_source_sky_composition_and_sample_plan_match() {
+fn colours_follow_the_clouds_and_empty_sky_matches_the_source() {
     let f = fixture();
-    assert_eq!(f["three"], "187");
-    assert_eq!(f["cases"].as_array().unwrap().len(), 2400);
-    assert_eq!(f["stars"].as_array().unwrap().len(), 12);
-    let mut branches = [0; 3];
-    let mut visible_stars = 0;
-    let mut hdr = false;
+    let (mut skies, mut stars) = (0, 0);
     for c in f["cases"].as_array().unwrap() {
-        let frame = frame(&c["frame"]);
-        let ray = ray(&c["ray"]);
-        let samples = samples(&c["samples"]);
-        let plan = SkySamplePlan::new(&frame, ray, samples.bank_ready).unwrap();
-        let o = &c["output"];
-        hdr |= o["rgba"].as_array().unwrap()[..3]
-            .iter()
-            .any(|x| x.as_f64().unwrap() > 1.);
-        assert_eq!(o["noise_uv"].as_array().unwrap().len(), 4);
-        vec64(compose_sky(&frame, ray, samples).unwrap(), &o["rgba"]);
-        vec64(
-            compose_sky_with_star_seed(&frame, ray, samples, o["seed"].as_f64().unwrap()).unwrap(),
-            &o["rgba"],
-        );
-        near64(
-            sky_composition::source_hash12(plan.star_hash_input),
-            o["seed"].as_f64().unwrap(),
-        );
-        for (uv, b) in plan
-            .deck_noise_uv
-            .iter()
-            .zip(o["noise_uv"].as_array().unwrap())
-        {
-            vec64(*uv, b);
+        // The native game's own light has moved on from the fixture's, so take the colours there.
+        let mut frame = frame(&c["frame"]);
+        let source = &c["frame"]["output"]["dome"];
+        let dome = &mut frame.atmosphere.dome;
+        for (to, name) in [
+            (&mut dome.zenith, "zenith"),
+            (&mut dome.horizon, "horizon"),
+            (&mut dome.dusk, "dusk"),
+            (&mut dome.glow, "glow"),
+            (&mut dome.disc, "disc"),
+        ] {
+            *to = a(&source[name]);
         }
-        match plan.branch {
-            FairCloudBranch::Skipped => {
-                branches[0] += 1;
-                assert!(o["bank_uv"].as_array().unwrap().is_empty());
-                assert!(o["cloud_uv"].as_array().unwrap().is_empty());
-            }
-            FairCloudBranch::ReadyBank => {
-                assert_eq!(o["bank_uv"].as_array().unwrap().len(), 4);
-                assert_eq!(o["cloud_uv"].as_array().unwrap().len(), 2);
-                branches[1] += 1;
-                for (uv, b) in plan.bank_uv.iter().zip(o["bank_uv"].as_array().unwrap()) {
-                    vec64(*uv, b);
+        (dome.sun, dome.air) = (a(&source["sun"]), a(&source["air"]));
+        let (ray, seed) = (ray(&c["ray"]), c["output"]["seed"].as_f64().unwrap());
+        let d: [f64; 3] = a(&c["f32"]["locals"]["d"]);
+        if frame.atmosphere.dome.air[2] > 0. {
+            let seen = SkySeen::default();
+            assert_eq!(
+                compose_sky(&frame, ray, seen).unwrap(),
+                compose_sky_with_star_seed(&frame, ray, seen, seed).unwrap()
+            );
+        }
+        // Without clouds, above the haze on the horizon, nothing of the source's sky changed.
+        let stages = &c["f32"]["stages"];
+        if d[1] > 0.06 && frame.atmosphere.dome.air[2] == 0. {
+            let sky = compose_sky_with_star_seed(&frame, ray, SkySeen::default(), seed).unwrap();
+            let base: [f64; 3] = a(&stages[1]);
+            if frame.atmosphere.dome.disc.iter().all(|x| *x == 0.) {
+                for i in 0..3 {
+                    assert!(
+                        (sky[i] - base[i]).abs() < 1e-4 * (1. + base[i]),
+                        "{sky:?} {base:?}"
+                    );
                 }
-                for (uv, b) in plan.cloud_uv[..2]
-                    .iter()
-                    .zip(o["cloud_uv"].as_array().unwrap())
-                {
-                    vec64(*uv, b);
-                }
-                near64(plan.bank_weights.iter().sum(), 1.);
-            }
-            FairCloudBranch::LoadingFallback => {
-                assert_eq!(o["cloud_uv"].as_array().unwrap().len(), 1);
-                branches[2] += 1;
-                assert!(o["bank_uv"].as_array().unwrap().is_empty());
-                vec64(plan.cloud_uv[2], &o["cloud_uv"][0]);
+                skies += 1;
             }
         }
-        if o["locals"]["star"][0].as_f64().unwrap() > 0. {
-            visible_stars += 1;
+        stars += usize::from(c["f32"]["locals"]["star"][0].as_f64().unwrap() > 0.);
+    }
+    assert!(skies > 0 && stars > 0, "{skies} {stars}");
+}
+#[test]
+fn clouds_stand_over_their_shadows_and_the_clock_starts_again_unseen() {
+    let bank = bank();
+    let frame = weather(13., 0.);
+    let sun = frame.atmosphere.dome.shade;
+    let (mut shaded, mut lit) = ((0., 0), (0., 0));
+    for i in 0..900 {
+        let over = [
+            f64::from(i % 30) * 331. - 4900.,
+            f64::from(i / 30) * 277. - 4100.,
+        ];
+        let uv = [over[0] / 2400., over[1] / 2400.];
+        let rank = sop_render::sky_textures::sample_linear::<1>(
+            sop_render::shared_lighting::CLOUD_R8,
+            [256, 256],
+            uv,
+            true,
+        )
+        .unwrap()[0];
+        let ray = SkyRay {
+            direction: [sun[0], sun[1], sun[2]],
+            over,
+        };
+        let cover = see_sky(&frame, ray, &bank).unwrap().fair[0];
+        let sum = if rank > 0.66 {
+            &mut shaded
+        } else if rank < 0.56 {
+            &mut lit
+        } else {
+            continue;
+        };
+        sum.0 += cover;
+        sum.1 += 1;
+    }
+    let (shaded, lit) = (shaded.0 / f64::from(shaded.1), lit.0 / f64::from(lit.1));
+    assert!(
+        shaded > 0.75 && lit < 0.2,
+        "sun covered over shade {shaded}, over sunlit ground {lit}"
+    );
+    for cloud in [0., 0.35, 0.85] {
+        let (mut before, mut after) = (weather(13., cloud), weather(13., cloud));
+        before.lighting.cloud = [1. - 1e-9, 1. - 1e-9, before.lighting.cloud[2]];
+        after.lighting.cloud = [0., 0., after.lighting.cloud[2]];
+        for i in 0..200 {
+            let ray = SkyRay {
+                direction: direction(f64::from(i) * 7.3, 4. + f64::from(i % 80)),
+                over: [310., -820.],
+            };
+            let (x, y) = (
+                see_sky(&before, ray, &bank).unwrap(),
+                see_sky(&after, ray, &bank).unwrap(),
+            );
+            assert!(
+                (x.fair[0] - y.fair[0]).abs() < 1e-3
+                    && (x.deck[1] - y.deck[1]).abs() < 1e-3
+                    && (x.veil - y.veil).abs() < 1e-3,
+                "{x:?} {y:?}"
+            );
         }
     }
-    assert!(branches.into_iter().all(|n| n > 0));
-    assert!(visible_stars > 0);
-    assert!(hdr, "source HDR highlights must not be clamped/graded here");
+}
+#[test]
+fn each_weather_keeps_its_cover_and_far_clouds_sink_into_the_haze() {
+    let bank = bank();
+    let mean = |frame: &SourceSkyFrame, height: f64| {
+        let seen = (0..720).map(|i| {
+            let ray = SkyRay {
+                direction: direction(f64::from(i) * 0.5, height),
+                over: [f64::from(i) * 173., f64::from(i % 27) * 411.],
+            };
+            see_sky(frame, ray, &bank).unwrap()
+        });
+        seen.fold([0.; 3], |s, x| {
+            [
+                s[0] + x.fair[0].max(x.deck[0]) / 720.,
+                s[1] + x.fair[2] / 720.,
+                s[2] + x.veil / 720.,
+            ]
+        })
+    };
+    let clear = weather(13., 0.);
+    let overhead = mean(&clear, 80.);
+    assert!(
+        (0.22..0.40).contains(&overhead[0]),
+        "fair weather {overhead:?}"
+    );
+    assert!(overhead[2] < 0.06, "ice cloud stays a trace {overhead:?}");
+    let (near, far) = (mean(&clear, 30.), mean(&clear, 6.));
+    assert!(far[1] < near[1] * 0.75, "haze {near:?} {far:?}");
+    assert_eq!(
+        see_sky(
+            &clear,
+            SkyRay {
+                direction: direction(10., 1.),
+                over: [0.; 2]
+            },
+            &bank
+        )
+        .unwrap(),
+        SkySeen::default()
+    );
+    let closed = weather(13., 0.85);
+    assert!(mean(&closed, 80.)[0] > 0.98 && mean(&closed, 12.)[0] > 0.98);
 }
 #[test]
 fn continuous_helpers_and_separate_discrete_hash_match_actual_f32_source_operations() {
@@ -223,10 +333,6 @@ fn continuous_helpers_and_separate_discrete_hash_match_actual_f32_source_operati
             &s[1],
         );
         near32(
-            run(&module, "sky_deck_noise", &[v(&c["samples"]["deck_noise"])]),
-            &l["deckNoise"],
-        );
-        near32(
             run(
                 &module,
                 "sky_deck",
@@ -237,32 +343,10 @@ fn continuous_helpers_and_separate_discrete_hash_match_actual_f32_source_operati
         near32(
             run(
                 &module,
-                "sky_deck_shade",
-                &[scalar("deckNoise"), V::float(u["air"][1].as_f64().unwrap())],
-            ),
-            &l["deckShade"],
-        );
-        near32(
-            run(
-                &module,
                 "sky_deck_color",
                 &[rgb("cloudLit"), rgb("cloudBase"), scalar("deckShade")],
             ),
             &l["deckColor"],
-        );
-        near32(
-            run(
-                &module,
-                "sky_deck_blend",
-                &[
-                    v(&s[1]),
-                    rgb("horizon"),
-                    scalar("deckColor"),
-                    scalar("distanceHaze"),
-                    scalar("deck"),
-                ],
-            ),
-            &s[2],
         );
         near32(
             run(
@@ -280,20 +364,6 @@ fn continuous_helpers_and_separate_discrete_hash_match_actual_f32_source_operati
                 ],
             ),
             &l["cloud"],
-        );
-        near32(
-            run(
-                &module,
-                "sky_fair_blend",
-                &[
-                    v(&s[2]),
-                    rgb("horizon"),
-                    scalar("cloud"),
-                    scalar("distanceHaze"),
-                    scalar("fair"),
-                ],
-            ),
-            &s[3],
         );
         near32(
             run(
@@ -326,10 +396,6 @@ fn continuous_helpers_and_separate_discrete_hash_match_actual_f32_source_operati
                 ],
             ),
             &s[5],
-        );
-        near32(
-            run(&module, "sky_horizon", &[v(&s[5]), rgb("horizon"), d]),
-            &o["rgba"],
         );
     }
 }
@@ -398,7 +464,11 @@ fn invalid_degenerate_inputs_fail_and_show_dome_policy_is_independent() {
     let c = &f["cases"][0];
     let mut frame = frame(&c["frame"]);
     let mut ray = ray(&c["ray"]);
-    let mut s = samples(&c["samples"]);
+    let mut s = SkySeen {
+        fair: [0.4, 0.8, 0.7],
+        deck: [0.2, 0.5, 0.9],
+        veil: 0.1,
+    };
     let expected = compose_sky(&frame, ray, s).unwrap();
     frame.atmosphere.show_dome = !frame.atmosphere.show_dome;
     assert_eq!(expected, compose_sky(&frame, ray, s).unwrap());
@@ -407,9 +477,9 @@ fn invalid_degenerate_inputs_fail_and_show_dome_policy_is_independent() {
         assert!(compose_sky(&frame, ray, s).is_err());
     }
     ray = ray_from(c);
-    s.deck_noise[0] = 1.001;
+    s.fair[0] = 1.001;
     assert!(compose_sky(&frame, ray, s).is_err());
-    s = samples(&c["samples"]);
+    s = SkySeen::default();
     assert!(compose_sky_with_star_seed(&frame, ray, s, 1.).is_err());
     let camera = &f["cameras"][0];
     let m = |k: &str| {

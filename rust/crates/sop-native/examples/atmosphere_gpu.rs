@@ -13,9 +13,7 @@ use sop_core::Camera;
 use sop_render::{
     Renderer,
     capabilities::Profile,
-    shared_lighting::CLOUD_R8,
-    sky_composition::{SkyRay, SkySamplePlan, SkySamples, compose_sky},
-    sky_textures::{BANK_HEIGHT, BANK_WIDTH, NOISE_R8, sample_linear},
+    sky_composition::{SkyRay, compose_sky, see_sky},
     source_scene::{
         OutputAttachment, OutputFormat, ReadySourceTarget, SourceExtent, SourceFramePacket,
         SourceProfile,
@@ -26,28 +24,6 @@ use sop_world::{
     chunks::Chunk,
     streaming::{Ticket, TileId},
 };
-fn samples(a: &Assets, plan: &SkySamplePlan) -> Result<SkySamples> {
-    let mut result = SkySamples {
-        deck_noise: [0.; 4],
-        bank: [[0.; 4]; 4],
-        cloud: [0.; 3],
-        bank_ready: true,
-    };
-    for i in 0..4 {
-        result.deck_noise[i] =
-            sample_linear::<1>(NOISE_R8, [256, 256], plan.deck_noise_uv[i], true)?[0];
-        result.bank[i] = sample_linear(
-            a.sky.bank_rgba(),
-            [BANK_WIDTH, BANK_HEIGHT],
-            plan.bank_uv[i],
-            false,
-        )?;
-    }
-    for i in 0..3 {
-        result.cloud[i] = sample_linear::<1>(CLOUD_R8, [256, 256], plan.cloud_uv[i], true)?[0];
-    }
-    Ok(result)
-}
 fn plane(depth: f32, family: MaterialFamily) -> Chunk {
     let q = depth * 2.;
     let vertices = [
@@ -69,7 +45,7 @@ fn plane(depth: f32, family: MaterialFamily) -> Chunk {
         double_sided: true,
         visibility: Default::default(),
         material: family,
-            role: Default::default(),
+        role: Default::default(),
     }
 }
 #[allow(clippy::too_many_arguments)] // Independently vary attachment and packet contracts.
@@ -460,8 +436,7 @@ async fn run(instance: &wgpu::Instance, a: &Assets, cycle: u8, timing: bool) -> 
                     xy.map(|n| f64::from(n) + 0.5),
                     [64, 32],
                 )?;
-                let plan = SkySamplePlan::new(&f, ray, true)?;
-                let s = samples(a, &plan)?;
+                let s = see_sky(&f, ray, a.sky.bank_rgba())?;
                 let hdr = if dome {
                     compose_sky(&f, ray, s)?
                 } else {
@@ -470,7 +445,7 @@ async fn run(instance: &wgpu::Instance, a: &Assets, cycle: u8, timing: bool) -> 
                 };
                 records.push(json!({"kind":if dome{"dome"}else{"plain"},"format":format!("{format:?}"),"frame":oracle(&f),
                     "pixel":xy,"rgba":pixels[(xy[1]*64+xy[0])as usize],"hdr":hdr,"ray":{"direction":ray.direction,"over":ray.over},
-                    "samples":{"deck_noise":s.deck_noise,"bank":s.bank,"cloud":s.cloud,"bank_ready":true}}));
+                    "seen":{"fair":s.fair,"deck":s.deck,"veil":s.veil}}));
             }
         }
     }

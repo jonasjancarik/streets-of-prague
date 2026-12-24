@@ -13,10 +13,10 @@ pub struct CanonicalSkyVersion {
     rgba_sha256: [u8; 32],
 }
 static SOURCE_VERSION: CanonicalSkyVersion = CanonicalSkyVersion {
-    id: "three187-e0af0444-cloud-bank-v2",
-    encoded_bytes: 1_457_216,
-    original_sha256: digest(b"ca90c60929272f3d07e04244e7549f5febdba85f13fd6bdc9f9eb8cdd845635e"),
-    rgba_sha256: digest(b"a0f0efd22b46f60cafb196acb39f5cd448756d6d64c38f7c7fcfab42030ce3df"),
+    id: "native-cloud-volume-v1",
+    encoded_bytes: 926_636,
+    original_sha256: digest(b"e64297b381a33e07567b530f1d1b86a5a32a788961daa54e39f41a92e95aa4de"),
+    rgba_sha256: digest(b"2f2b18e21ae5f202d9c5593bbed43ebca83d04a49096269ba320edaa2ef73db8"),
 };
 impl CanonicalSkyVersion {
     pub fn id(&self) -> &'static str {

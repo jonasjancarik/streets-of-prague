@@ -1,5 +1,11 @@
-//! Pure source skyAt planning/composition. No resources, view policy or admission.
+//! The sky in numbers: camera rays, what a ray meets among the clouds, and the colours.
+//! The CPU copy of sky_samples.wgsl, source_sky_sampling.wgsl and sky_composition.wgsl,
+//! for checks; the game draws with those.
 use crate::atmosphere::SourceSkyFrame;
+use crate::{
+    shared_lighting::CLOUD_R8,
+    sky_textures::{BANK_HEIGHT, BANK_WIDTH, NOISE_R8, sample_linear},
+};
 use anyhow::{Result, ensure};
 pub const WGSL: &str = include_str!("../../../shaders/sky_composition.wgsl");
 #[derive(Clone, Copy, Debug)]
@@ -80,113 +86,209 @@ impl SkyRay {
         })
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FairCloudBranch {
-    Skipped,
-    ReadyBank,
-    LoadingFallback,
+/// What a ray saw, as SkySeen in sky_composition.wgsl. fair: cover of the fair-weather
+/// clouds, how sunlit they are, how much of them the air lets through; deck: the same of the
+/// closed layer; veil: cover of ice cloud.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SkySeen {
+    pub fair: [f64; 3],
+    pub deck: [f64; 3],
+    pub veil: f64,
 }
-#[derive(Clone, Copy, Debug)]
-pub struct SkySamplePlan {
-    pub direction: [f64; 3],
-    pub deck_noise_uv: [[f64; 2]; 4],
-    /// Left/lo, right/lo, left/hi, right/hi. Read only for ReadyBank.
-    pub bank_uv: [[f64; 2]; 4],
-    pub bank_weights: [f64; 4],
-    /// ReadyBank reads0,1; LoadingFallback reads2; Skipped reads none.
-    pub cloud_uv: [[f64; 2]; 3],
-    pub branch: FairCloudBranch,
-    pub star_hash_input: [f64; 2],
+const SPAN: f64 = 2400.;
+const BOTTOM: f64 = 930.;
+const DEPTH: f64 = 360.;
+const SHADOW: f64 = 1100.;
+const STEPS: usize = 10;
+fn noise(p: [f64; 2]) -> Result<f64> {
+    Ok(sample_linear::<1>(NOISE_R8, [256, 256], noise_uv(p), true)?[0])
 }
-#[derive(Clone, Copy, Debug)]
-pub struct SkySamples {
-    /// Four explicit NOISE texture samples; fbm2 pairs are [0,1] and [2,3].
-    pub deck_noise: [f64; 4],
-    pub bank: [[f64; 4]; 4],
-    /// Two cloud-detail samples, then source loading-fallback rank.
-    pub cloud: [f64; 3],
-    pub bank_ready: bool,
+fn clouds(p: [f64; 2]) -> Result<f64> {
+    Ok(sample_linear::<1>(CLOUD_R8, [256, 256], p, true)?[0])
 }
-impl SkySamplePlan {
-    pub fn new(frame: &SourceSkyFrame, ray: SkyRay, bank_ready: bool) -> Result<Self> {
-        validate(frame, ray)?;
-        let d = normalize(ray.direction)?;
-        // Source normalize(d.xz) is undefined at exact zenith/nadir. No guard is invented.
-        ensure!(
-            d[0] != 0. || d[2] != 0.,
-            "source skyAt horizontal direction is degenerate"
-        );
-        let dome = frame.atmosphere.dome;
-        let elevation = d[1].max(0.04);
-        let along = [d[0] / elevation / 2400., d[2] / elevation / 2400.];
-        let cloud = frame.lighting.cloud;
-        let origin = std::array::from_fn::<_, 2, _>(|i| {
-            (ray.over[i] - dome.shade[i * 2] * 1100. / dome.shade[1].max(0.20)) / 2400. + cloud[i]
-        });
-        let deck_at: [f64; 2] = std::array::from_fn(|i| {
-            ray.over[i] + d[i * 2] * (1800. / elevation) + cloud[i] * (2400. * 0.6)
-        });
-        let p = deck_at.map(|x| x / 1900.);
-        let q = deck_at.map(|x| x / 580.);
-        let deck_noise_uv = [
-            noise_uv(p),
-            noise_uv(p.map(|x| x * 2.03 + 11.7)),
-            noise_uv(q),
-            noise_uv(q.map(|x| x * 2.03 + 11.7)),
-        ];
-        let branch = if dome.air[0] > 0.005 && d[1] > 0.02 {
-            if bank_ready {
-                FairCloudBranch::ReadyBank
-            } else {
-                FairCloudBranch::LoadingFallback
-            }
-        } else {
-            FairCloudBranch::Skipped
-        };
-        let at_cloud: [f64; 2] = std::array::from_fn(|i| origin[i] + along[i] * 1100.);
-        let mut bank_uv = [[0.; 2]; 4];
-        let mut bank_weights = [0.; 4];
-        let mut cloud_uv = [[0.; 2]; 3];
-        if branch == FairCloudBranch::ReadyBank {
-            let point = at_cloud.map(|x| fract(x) * (224. / 230.) + 3. / 230.);
-            let az = fract(d[2].atan2(d[0]) / (2. * std::f64::consts::PI)) * 12.;
-            let el = ((d[1] - 0.10) / 0.15).clamp(0., 6.);
-            let left = az.floor();
-            let right = (left + 1.).rem_euclid(12.);
-            let lo = el.floor();
-            let hi = (lo + 1.).min(6.);
-            bank_uv = [[left, lo], [right, lo], [left, hi], [right, hi]]
-                .map(|v| [(point[0] + v[0]) / 12., (point[1] + v[1]) / 7.]);
-            let a = fract(az);
-            let e = fract(el);
-            bank_weights = [(1. - a) * (1. - e), a * (1. - e), (1. - a) * e, a * e];
-            cloud_uv[0] = [at_cloud[0] * 4.7 + 0.17, at_cloud[1] * 4.7 + 0.29];
-            cloud_uv[1] = at_cloud.map(|x| x * 13.2);
-        } else if branch == FairCloudBranch::LoadingFallback {
-            cloud_uv[2] = at_cloud;
-        }
-        let id = d.map(|x| (x * 190.).floor());
-        let result = Self {
-            direction: d,
-            deck_noise_uv,
-            bank_uv,
-            bank_weights,
-            cloud_uv,
-            branch,
-            star_hash_input: [id[0] + id[2] * 57.3, id[1] + id[2] * 13.7],
-        };
-        ensure!(
-            result
-                .deck_noise_uv
-                .into_iter()
-                .chain(result.bank_uv)
-                .chain(result.cloud_uv)
-                .flatten()
-                .all(f64::is_finite),
-            "source sky sample coordinates overflowed"
-        );
-        Ok(result)
+/// Metres from a point to the nearest cloud in the bank, negative inside. `at` is in repeats
+/// of the 2400 m square, `up` goes 0..1 through the layer.
+pub fn cloud_distance(bank: &[u8], at: [f64; 2], up: f64) -> Result<f64> {
+    let level = up.clamp(0., 1.) * 24.;
+    let tile = (level / 3.).floor().min(7.);
+    let uv = [
+        ((tile % 4.) * 690. + fract(at[0]) * 684. + 3.) / f64::from(BANK_WIDTH),
+        ((tile / 4.).floor() * 805. + fract(at[1]) * 799. + 3.) / f64::from(BANK_HEIGHT),
+    ];
+    let v = sample_linear::<4>(bank, [BANK_WIDTH, BANK_HEIGHT], uv, false)?;
+    let within = level - tile * 3.;
+    let mut packed = v[0];
+    for (i, next) in v[1..].iter().enumerate() {
+        packed = mix(packed, *next, (within - i as f64).clamp(0., 1.));
     }
+    let e = ((packed * 2. - 1.) * 2.4543).exp();
+    Ok(22.5 * (e - 1. / e))
+}
+fn see_fair(
+    bank: &[u8],
+    d: [f64; 3],
+    over: [f64; 2],
+    shade: [f64; 3],
+    cloud: [f64; 2],
+) -> Result<[f64; 3]> {
+    let rise = d[1].max(0.02);
+    let reach = [BOTTOM / rise, (BOTTOM + DEPTH) / rise];
+    let run = reach[1] - reach[0];
+    let flat = [d[0], d[2]];
+    let sun = [shade[0], shade[2]];
+    let distant = step(3000., 8000., reach[0]);
+    let mut origin: [f64; 2] =
+        std::array::from_fn(|i| (over[i] - sun[i] * SHADOW / shade[1].max(0.2)) / SPAN + cloud[i]);
+    let mut fewer = 0.;
+    if distant > 0. {
+        let middle: [f64; 2] = std::array::from_fn(|i| over[i] + flat[i] * (reach[0] + run * 0.4));
+        let bend = [
+            (noise(middle.map(|x| x / 3100.))? - 0.5) * distant,
+            (noise(middle.map(|x| x / 2700. + 37.3))? - 0.5) * distant,
+        ];
+        origin = std::array::from_fn(|i| origin[i] + bend[i] * 0.14);
+        fewer = (bend[0] + bend[1]) * 120. + distant * 20.;
+    }
+    let point = |s: f64| -> [f64; 2] { std::array::from_fn(|i| origin[i] + flat[i] * s / SPAN) };
+    let height = |s: f64| (s * d[1] - BOTTOM) / DEPTH;
+    let soft = 8. + reach[0] * 0.00035 / rise;
+    let least = (run / STEPS as f64 * 0.45).max(12.);
+    let (mut s, mut through, mut mean, mut was, mut stride, mut before) =
+        (reach[0], 1., 0., 0., 0., 1000.);
+    for _ in 0..STEPS {
+        let up = height(s);
+        if up >= 1. || through < 0.1 {
+            break;
+        }
+        let at = point(s);
+        let mut away = cloud_distance(bank, at, up)? + fewer;
+        if s < 4500. && away.abs() < 26. {
+            away += (clouds([at[0] * 9. + up * 1.7, at[1] * 9. + up * 1.1])? - 0.5)
+                * 20.
+                * (1. - s / 4500.);
+        }
+        let now = 1. - step(-soft, soft, away);
+        let low = f64::min(before, away);
+        let inside = ((soft - low) / (f64::max(before, away) - low).max(1.)).clamp(0., 1.);
+        let part = through * ((was + now) * stride * inside * 0.045).min(1.);
+        mean += part
+            * (s - stride
+                * if away < before {
+                    inside * 0.5
+                } else {
+                    1. - inside * 0.5
+                });
+        through -= part;
+        was = now;
+        before = away;
+        stride = (away.abs() * if away > 45. { 1.2 } else { 0.9 }).max(least);
+        s += stride;
+    }
+    let cover = ((1. - through) * 1.111).min(1.) * step(0.02, 0.055, d[1]);
+    if cover < 0.004 {
+        return Ok([0.; 3]);
+    }
+    mean /= 1. - through;
+    let (at, up) = (point(mean), height(mean));
+    let toward = |m: f64| {
+        cloud_distance(
+            bank,
+            std::array::from_fn(|i| at[i] + sun[i] * m / SPAN),
+            up + shade[1] * m / DEPTH,
+        )
+        .map(|x| x + fewer)
+    };
+    let reached = 26. + soft * 0.9;
+    let (a, b, c) = (toward(0.)?, toward(reached)?, toward(120.)?);
+    let facing = ((b - a) / reached).clamp(-1., 1.);
+    let deep = 2.75 - step(-reached * 1.6, reached * 0.6, b) * 1.25 - step(-60., 30., c) * 1.5;
+    let lit = ((-deep).exp() * (0.98 + 0.32 * facing) + 0.30 * up - 0.05).clamp(0., 1.3);
+    Ok([cover, lit, (-mean / 8500.).exp()])
+}
+fn drift(cloud: [f64; 2]) -> [f64; 2] {
+    cloud.map(|x| (x * 2. * std::f64::consts::PI).sin() * 230.)
+}
+pub fn deck_cover(field: f64, amount: f64) -> f64 {
+    let from = mix(1.06, -0.19, amount);
+    step(from, from + 0.39, field)
+}
+pub fn deck_shade(field: f64, amount: f64) -> f64 {
+    ((field - mix(1.06, -0.19, amount) - 0.13) / 0.64).clamp(0., 1.3)
+}
+fn see_deck(d: [f64; 3], over: [f64; 2], cloud: [f64; 2], amount: f64) -> Result<[f64; 3]> {
+    let away = 1800. / d[1].max(0.03);
+    let moved = drift(cloud);
+    let at = [
+        over[0] + d[0] * away + moved[0],
+        over[1] + d[2] * away + moved[1],
+    ];
+    let broad = [
+        noise(at.map(|x| x / 4300.))? - 0.5,
+        noise(at.map(|x| x / 2900. + 11.7))? - 0.5,
+    ];
+    let rolls = clouds([
+        (at[0] * 0.82 + at[1] * 0.57) / 5600. + broad[0] * 0.16,
+        (at[1] * 0.82 - at[0] * 0.57) / 3900. + broad[1] * 0.16,
+    ])? - 0.5;
+    let lumps = clouds([
+        at[0] / 1500. + broad[1] * 0.30 + 0.37,
+        at[1] / 1500. + broad[0] * 0.30 + 0.37,
+    ])? - 0.5;
+    let field = 0.53
+        + broad[0] * 0.26
+        + broad[1] * 0.16
+        + rolls * 0.30 * (1. - step(14000., 34000., away))
+        + lumps * 0.17 * (1. - step(4500., 14000., away));
+    Ok([
+        deck_cover(field, amount),
+        deck_shade(field, amount),
+        (-away / 16000.).exp(),
+    ])
+}
+fn see_veil(d: [f64; 3], over: [f64; 2], cloud: [f64; 2]) -> Result<f64> {
+    let moved = drift(cloud);
+    let away = 8500. / d[1].max(0.05);
+    let at = [
+        (over[0] + d[0] * away + moved[0] * 3.) / 1000.,
+        (over[1] + d[2] * away + moved[1] * 3.) / 1000.,
+    ];
+    let bend = [
+        noise(at.map(|x| x / 16.))? - 0.5,
+        noise(at.map(|x| x / 11. + 23.1))? - 0.5,
+    ];
+    let sheet = clouds([
+        at[0] / 74. + bend[0] * 0.07 + 0.13,
+        at[1] / 74. + bend[1] * 0.07 + 0.41,
+    ])?;
+    let hair = clouds([
+        (at[0] * 0.77 + at[1] * 0.64 + bend[0] * 3.) / 19.,
+        (at[1] * 0.77 - at[0] * 0.64 + bend[1] * 6.) / 6.1,
+    ])?;
+    let thick = step(0.42, 1., sheet);
+    Ok(thick * thick * (0.55 + 0.45 * hair) * 0.20 * step(0.08, 0.40, d[1]))
+}
+/// Follows a ray through the clouds, as source_sky_sampling.wgsl does. `bank` is the decoded
+/// cloud volume.
+pub fn see_sky(frame: &SourceSkyFrame, ray: SkyRay, bank: &[u8]) -> Result<SkySeen> {
+    validate(frame, ray)?;
+    let d = normalize(ray.direction)?;
+    let dome = frame.atmosphere.dome;
+    let cloud = [frame.lighting.cloud[0], frame.lighting.cloud[1]];
+    let mut seen = SkySeen::default();
+    if d[1] > 0.02 {
+        if dome.air[1] > 0.005 {
+            seen.deck = see_deck(d, ray.over, cloud, dome.air[1])?;
+        }
+        if dome.air[0] > 0.005 {
+            let shade = [dome.shade[0], dome.shade[1], dome.shade[2]];
+            let fair = see_fair(bank, d, ray.over, shade, cloud)?;
+            seen.fair = [fair[0] * dome.air[0], fair[1], fair[2]];
+            if fair[0] < 0.98 {
+                seen.veil = see_veil(d, ray.over, cloud)? * dome.air[0];
+            }
+        }
+    }
+    Ok(seen)
 }
 /// Full source mathematical hash in f64, matching numeric TSL reference only.
 /// GPU f32/contraction can change discrete cells; this is not GPU star identity.
@@ -196,39 +298,52 @@ pub fn source_hash12(p: [f64; 2]) -> f64 {
     q = q.map(|x| x + a);
     fract((q[0] + q[1]) * q[2])
 }
-pub fn compose_sky(frame: &SourceSkyFrame, ray: SkyRay, samples: SkySamples) -> Result<[f64; 4]> {
-    let plan = SkySamplePlan::new(frame, ray, samples.bank_ready)?;
-    compose_planned(frame, plan, samples, source_hash12(plan.star_hash_input))
+/// The colour in a direction, linear and before exposure.
+pub fn compose_sky(frame: &SourceSkyFrame, ray: SkyRay, seen: SkySeen) -> Result<[f64; 4]> {
+    let d = normalize(ray.direction)?;
+    let id = d.map(|x| (x * 190.).floor());
+    let seed = source_hash12([id[0] + id[2] * 57.3, id[1] + id[2] * 13.7]);
+    compose_sky_with_star_seed(
+        frame,
+        ray,
+        seen,
+        if frame.atmosphere.dome.air[2] > 0. {
+            seed
+        } else {
+            0.
+        },
+    )
 }
-/// Explicit seed isolates full color composition from discrete GPU hash precision.
-/// It is not a replacement star RNG or an engine-independent star catalogue.
+/// Explicit seed isolates the colours from the discrete GPU hash precision.
 pub fn compose_sky_with_star_seed(
     frame: &SourceSkyFrame,
     ray: SkyRay,
-    samples: SkySamples,
+    seen: SkySeen,
     seed: f64,
 ) -> Result<[f64; 4]> {
-    let plan = SkySamplePlan::new(frame, ray, samples.bank_ready)?;
-    compose_planned(frame, plan, samples, seed)
-}
-fn compose_planned(
-    frame: &SourceSkyFrame,
-    plan: SkySamplePlan,
-    samples: SkySamples,
-    seed: f64,
-) -> Result<[f64; 4]> {
+    validate(frame, ray)?;
+    let d = normalize(ray.direction)?;
+    // normalize(d.xz) is undefined straight up and down.
     ensure!(
-        samples
-            .deck_noise
-            .into_iter()
-            .chain(samples.bank.into_iter().flatten())
-            .chain(samples.cloud)
-            .all(|x| x.is_finite() && (0. ..=1.).contains(&x))
-            && seed.is_finite()
-            && (0. ..1.).contains(&seed),
-        "invalid explicit sky sample/seed"
+        d[0] != 0. || d[2] != 0.,
+        "sky horizontal direction is degenerate"
     );
-    let d = plan.direction;
+    ensure!(
+        [
+            seen.fair[0],
+            seen.fair[2],
+            seen.deck[0],
+            seen.deck[2],
+            seen.veil
+        ]
+        .into_iter()
+        .all(|x| (0. ..=1.).contains(&x))
+            && [seen.fair[1], seen.deck[1]]
+                .into_iter()
+                .all(|x| (0. ..=1.3).contains(&x))
+            && (0. ..1.).contains(&seed),
+        "invalid clouds or star seed"
+    );
     let u = frame.atmosphere.dome;
     let up = d[1].max(0.);
     let low = 1. - up;
@@ -251,45 +366,14 @@ fn compose_planned(
             (mu.powi(6) * 0.5 + mu.powi(48) * 1.2) * (1. - up * 0.5),
         ),
     );
-    let n = samples.deck_noise;
-    let deck_noise = (n[0] * 2. + n[1]) / 3. * 0.67 + (n[2] * 2. + n[3]) / 3. * 0.23 + 0.08;
-    let from = mix(1.06, -0.19, u.air[1]);
-    let deck = step(from, from + 0.39, deck_noise);
-    let deck_shade = step(from + 0.13, from + 0.77, deck_noise);
-    let deck_color = mix3(u.cloud_lit, u.cloud_base, deck_shade * 0.72 + 0.13);
-    let haze = step(0.025, 0.32, d[1]);
-    sky = mix3(
-        sky,
-        mix3(u.horizon, deck_color, haze * 0.60 + 0.40),
-        deck * haze,
+    let ice = add(
+        mix3(u.cloud_lit, scale(u.dusk, 1.1), sunward * u.air[3] * 0.5),
+        scale(u.glow, mu.powi(8) * 0.25),
     );
-    let (cover_fair, lit) = match plan.branch {
-        FairCloudBranch::Skipped => (0., 0.48),
-        FairCloudBranch::LoadingFallback => (step(0.62, 0.84, samples.cloud[2]), 0.45),
-        FairCloudBranch::ReadyBank => {
-            // Preserve nested source mix order rather than a weighted dot.
-            let d = plan.direction;
-            let az = fract(d[2].atan2(d[0]) / (2. * std::f64::consts::PI)) * 12.;
-            let el = ((d[1] - 0.10) / 0.15).clamp(0., 6.);
-            let a = samples.bank;
-            let sample = std::array::from_fn::<_, 4, _>(|i| {
-                mix(
-                    mix(a[0][i], a[1][i], fract(az)),
-                    mix(a[2][i], a[3][i], fract(az)),
-                    fract(el),
-                )
-            });
-            let details = (samples.cloud[0] - 0.5 + (samples.cloud[1] - 0.5) * 0.32) * haze;
-            let cover = (sample[0] + details * sample[0] * (1. - sample[0]) * 1.5).clamp(0., 1.);
-            let facing =
-                (sample[2] - 0.5) / 0.74 * u.shade[0] + (sample[3] - 0.5) / 0.74 * u.shade[2];
-            (
-                cover,
-                ((sample[1] + facing) / sample[0].max(0.012) + details * 0.09).clamp(0., 1.),
-            )
-        }
-    };
-    let fair = cover_fair * u.air[0];
+    let empty = sky;
+    sky = mix3(sky, ice, seen.veil);
+    let deck_color = mix3(u.cloud_lit, u.cloud_base, seen.deck[1] * 0.72 + 0.13);
+    sky = mix3(sky, mix3(empty, deck_color, seen.deck[2]), seen.deck[0]);
     let dusk_lit = mix3(u.cloud_lit, scale(u.dusk, 1.1), sunward * u.air[3] * 0.36);
     let dusk_base = mix3(
         u.cloud_base,
@@ -297,16 +381,17 @@ fn compose_planned(
         u.air[3] * 0.6,
     );
     let cloud = add(
-        mix3(dusk_base, dusk_lit, lit * 0.86 + 0.07),
+        mix3(dusk_base, dusk_lit, seen.fair[1] * 0.86 + 0.07),
         scale(u.glow, mu.powi(12) * 0.21),
     );
-    sky = mix3(sky, mix3(u.horizon, cloud, haze * 0.70 + 0.30), fair * haze);
-    let cover = fair.max(deck);
+    sky = mix3(sky, mix3(empty, cloud, seen.fair[2]), seen.fair[0]);
+    let cover = seen.fair[0].max(seen.deck[0]);
     sky = add(
         sky,
         scale(
             u.disc,
-            step(u.sun[3], u.sun[3] + (1. - u.sun[3]) * 0.25, dot(d, sun)) * (1. - cover),
+            step(u.sun[3], u.sun[3] + (1. - u.sun[3]) * 0.25, dot(d, sun))
+                * (1. - cover.max(seen.veil * 0.5)),
         ),
     );
     let in_cell = d.map(|x| fract(x * 190.) - 0.5);
@@ -321,7 +406,7 @@ fn compose_planned(
             star * u.air[2] * (1. - cover) * step(0.01, 0.3, d[1]),
         ),
     );
-    let rgb = mix3(u.horizon, sky, step(-0.02, 0.01, d[1]));
+    let rgb = mix3(u.horizon, sky, step(-0.03, 0.05, d[1]));
     ensure!(
         rgb.into_iter().all(f64::is_finite),
         "nonfinite source sky output"

@@ -728,6 +728,10 @@ up and packed by the scripts beside them. The prompts are kept with the sources.
 - **Fair-weather clouds** (`sky/clouds.py` → `public/cloud-bank.webp`): an original
   procedural volume built from the game's cloud-shadow field. The atlas records the
   light passing through it at twelve compass headings and seven elevations.
+- **Fair-weather clouds of the native game** (`sky/cloud_volume.py` →
+  `public/e0af0444/cloud-bank.webp`): original and procedural too. Round heaps on flat
+  bases stand over the same cloud-shadow field; the picture stores the distance to the
+  nearest cloud at 25 heights. No photograph or outside data goes into it.
 - **Street furniture surfaces** (`furniture/build.py` → `public/furniture-surfaces.webp`
   and `public/furniture-normal.webp`): a planed bench slat (`furniture/slat.webp`) and
   exposed-aggregate concrete (`furniture/aggregate.webp`), generated with Codex from the

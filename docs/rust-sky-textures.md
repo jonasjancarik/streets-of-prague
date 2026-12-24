@@ -1,5 +1,11 @@
 # Source sky textures and ray checkpoint
 
+**Since December 2026** the native game's `public/e0af0444/cloud-bank.webp` holds a cloud
+volume and no longer the source's twelve by seven views; see
+[sky composition](rust-sky-composition.md). The size, format, checks before decoding and
+samplers below still hold. The measured bytes, fingerprints and comparisons with Chrome
+describe the source's own `public/cloud-bank.webp`.
+
 This CPU checkpoint does not install fog/dome resources, mutate SourceScene or
 qualify the diagnostic solid background. BaseLightingNoPost remains unchanged.
 The later [canonical admission checkpoint](rust-sky-admission.md) qualifies the

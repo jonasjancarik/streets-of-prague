@@ -108,18 +108,6 @@ fn authored_bank_decode_has_explicit_output_bounds_and_measured_transient_alloca
     let f = fixture();
     assert_eq!(f["bank"]["width"], BANK_WIDTH);
     assert_eq!(f["bank"]["height"], BANK_HEIGHT);
-    assert_eq!(f["bank"]["encoded_bytes"], encoded.len());
-    if let Some(samples) = f["bank"]["decodes"]["rust"]["samples"].as_array() {
-        for p in samples {
-            let i = p["index"].as_u64().unwrap() as usize * 4;
-            for c in 0..4 {
-                assert_eq!(
-                    u64::from(prepared.bank_rgba()[i + c]),
-                    p["rgba"][c].as_u64().unwrap()
-                );
-            }
-        }
-    }
     assert!(
         prepared
             .bank_rgba()
@@ -130,7 +118,7 @@ fn authored_bank_decode_has_explicit_output_bounds_and_measured_transient_alloca
     );
 }
 #[test]
-fn canonical_runtime_admission_matches_actual_source_gpu_and_stays_within_budget() {
+fn canonical_runtime_admission_takes_only_the_baked_volume_and_stays_within_budget() {
     use sop_render::sky_admission::{
         CANONICAL_PREPARATION_BUDGET, CanonicalSkyTextures, canonical_version,
     };
@@ -158,24 +146,6 @@ fn canonical_runtime_admission_matches_actual_source_gpu_and_stays_within_budget
         stats.live,
         stats.count,
         stats.peak + encoded.len()
-    );
-    let f: serde_json::Value = serde_json::from_slice(
-        &sop_world::unpack(include_bytes!(
-            "../../../tests/fixtures/sky-admission.json.gz"
-        ))
-        .unwrap(),
-    )
-    .unwrap();
-    let hex = |bytes: [u8; 32]| bytes.iter().map(|x| format!("{x:02x}")).collect::<String>();
-    assert_eq!(f["all_bytes_equal"], true);
-    assert_eq!(f["source_gpu"]["rgba_bytes"], BANK_BYTES);
-    assert_eq!(
-        hex(prepared.version().rgba_sha256()),
-        f["source_gpu"]["rgba_sha256"]
-    );
-    assert_eq!(
-        hex(prepared.version().original_sha256()),
-        f["source_gpu"]["source_webp_sha256"]
     );
     assert_eq!(prepared.version().id(), canonical_version().id());
     assert_eq!(prepared.version().encoded_bytes(), encoded.len());
@@ -229,7 +199,12 @@ fn malformed_or_incompatible_bank_is_rejected_before_decoder_output_allocation()
         assert!(PreparedSkyTextures::preflight(&encoded[..cut], 4096).is_err());
     }
     // Container length, dimensions/animation, internal dimensions, trailing data.
-    for offset in [4, 20, 24, 27, encoded.len() - 674362 + 6] {
+    let mut picture = 12;
+    while &encoded[picture..picture + 4] != b"VP8 " {
+        let length = u32::from_le_bytes(encoded[picture + 4..picture + 8].try_into().unwrap()) as usize;
+        picture += 8 + length + (length & 1);
+    }
+    for offset in [4, 20, 24, 27, picture + 14] {
         let mut changed = encoded.clone();
         changed[offset] ^= 1;
         assert!(

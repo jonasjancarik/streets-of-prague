@@ -16,6 +16,7 @@ fn sources() -> Vec<(&'static str, Result<String>)> {
         ("street plants", crate::street_vegetation::shader()),
         ("mapped water", crate::mapped_water::shader()),
         ("foot shade", Ok(crate::foot_shade::shader())),
+        ("sky", crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::Dome)),
     ];
     let fronts = [
         ("windows", Ok(crate::native_windows::sun_shader())),

@@ -5,40 +5,30 @@ and [texture preparation](rust-sky-textures.md). It adds no bind group, target,
 pipeline, profile, Camera80 field, SourceScene generation or native producer.
 BaseLightingNoPost remains unchanged. No game/GPU scene or benchmark was run.
 
-## Explicit inputs and output
+## The clouds (December 2026)
 
-`sky_composition::SkySamplePlan::new(&SourceSkyFrame, SkyRay, bank_ready)` takes
-actual source Sky state, a finite world direction and actual camera.position.xz.
-The plan normalizes the direction and exposes the source texture requests:
+The source's sky looked up four of its 84 baked views and blended them. The views next to
+each other stand 30 degrees apart, and low in the sky a cloud lies up to 2.3 km further
+along in one than in the other, so unlike streaks crossed in a V. The native sky now
+follows each ray through the clouds instead:
 
-- Four repeat-linear NOISE UVs: two source fbm2 evaluations, each with two reads.
-- Four clamp-linear bank UVs in left/lo, right/lo, left/hi, right/hi order,
-  plus interpolation weights. Composition preserves the nested source mix order.
-- Cloud UV slots 0/1 for the ready-bank detail reads, or slot 2 for the actual
-  loading-fallback rank. `FairCloudBranch` explicitly reports skipped, ready-bank
-  or loading-fallback. Unused UV slots are zero and must not be read.
-- The actual star-cell hash input, separate from texture coordinates.
+- `sky_samples.wgsl`: where a point lies in the bank. The bank has eight tiles of 690 by
+  805 texels with 3 px borders; each holds four heights in RGBA, 25 heights in all from
+  930 to 1290 m, over the 2400 m square of the ground's cloud shadows. A texel is the
+  distance to the nearest cloud, up to 260 m, finest near zero.
+- `source_sky_sampling.wgsl`: `dome_fair` takes at most ten strides, each as long as the
+  way to the nearest cloud, and three looks towards the sun. Beyond 3 to 8 km it bends
+  the pattern and thins some groups, so that the square's repeats do not show. `dome_deck`
+  is the closed layer of cloudy weather, `dome_veil` the ice cloud. The two high layers
+  swing slowly (`dome_drift`) and do not jump when the cloud clock starts again.
+- `sky_composition.wgsl`: the colours, from `SkySeen` (cover, light and clear air).
 
-`SkySamples` supplies those sampled values: deck_noise[4], bank[4][4], cloud[3],
-bank_ready. Normalized texture channels must be finite in [0,1]. The plan and
-composition cannot attest that bank_ready corresponds to an uploaded resource;
-the future renderer must enforce complete resource readiness independently.
-The fallback branch is source loading math, not permission to admit an incomplete
-native atmosphere as ready.
+All texture reads name level 0; the loop has a fixed count. No binding was added.
 
-`compose_sky(&SourceSkyFrame, SkyRay, SkySamples)` returns raw linear HDR RGBA
-with alpha 1. It follows the full current skyAt order: zenith/horizon, dusk, glow,
-weather deck, fair bank or loading fallback, cloud coloring, disc, stars, then
-below-horizon haze. Dome colors already contain source Sky.update's inverse
-curve preparation. Do not expose, grade, encode or fog them again per material.
-Future background output goes into the same HDR scene before transparent blend
-and the one whole-scene output grade. Source Background is unlit, fog=false and
-depth-test/write=false; it is drawn behind the scene. BackgroundIntensity remains
-the source default 1 and is not silently folded into these state inputs.
-
-`show_dome` remains independent host policy: pure skyAt does not switch itself
-off for an overhead/street label. A hidden dome may still be evaluated for math
-tests without changing the frame's selection policy.
+`sky_composition.rs` holds the same steps in Rust for tests: `see_sky(frame, ray, bank)`
+gives `SkySeen`, and `compose_sky(frame, ray, seen)` raw linear HDR RGBA with alpha 1.
+Dome colors already contain source Sky.update's inverse curve preparation. Do not expose,
+grade, encode or fog them again per material.
 
 ## Hash precision and degeneracies
 
@@ -103,15 +93,10 @@ hashes, Three 187, Node 24.22.3 and V8 13.6.233.17-node.63. Trace instrumentatio
 observes the source's six sky mutations and final locals without changing their
 math. It is a CPU math oracle, not a texture-filtering or GPU simulator.
 
-2400 full cases cover 24 actual time/weather frames, both readiness paths,
-clear/overcast deck samples, horizon and branch boundaries, sun/moon-aligned
-rays and stars. Full f64 CPU output/sample plans agree within 1e-11
-relative-plus-one. Each parsed/validated straight-line WGSL stage agrees with
-the actual source's f32 intermediates within 4e-5; the complete struct/branch
-wrapper is validated, but not executed by the intentionally limited IR math
-test helper. That helper adds only length/step scalar-vector math, not a shader
-or resource emulator. 4096 first/repeated/reordered frame+plan+composition
-evaluations allocate zero heap blocks. None of these are frame-time gains.
+The 2400 cases still check what is unchanged from the source: the empty sky, the deck's
+cover, the cloud colours, disc and stars, each within 4e-5 in f32. Clouds have their own
+tests: they stand over their shadows, each weather keeps its cover, far ones pale, and
+nothing jumps when the cloud clock starts again.
 
 The later [canonical admission proof](rust-sky-admission.md) closes the exact
 authored asset's output identity and canonical payload boundary; arbitrary

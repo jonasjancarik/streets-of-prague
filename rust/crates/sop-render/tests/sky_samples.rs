@@ -23,7 +23,7 @@ fn near(actual: V, expected: &Value) {
     }
 }
 #[test]
-fn source_ready_bank_ray_interpolation_channels_and_noise_uv_match_pure_wgsl() {
+fn cloud_origin_and_noise_uv_match_the_source() {
     let fixture: Value = serde_json::from_slice(
         &sop_world::unpack(include_bytes!(
             "../../../tests/fixtures/sky-samples.json.gz"
@@ -43,10 +43,6 @@ fn source_ready_bank_ray_interpolation_channels_and_noise_uv_match_pure_wgsl() {
         let i = &c["input"];
         let o = &c["output"];
         near(
-            run(&module, "sky_along", &[v(&i["direction"])]),
-            &o["along"],
-        );
-        near(
             run(
                 &module,
                 "sky_origin",
@@ -54,54 +50,55 @@ fn source_ready_bank_ray_interpolation_channels_and_noise_uv_match_pure_wgsl() {
             ),
             &o["origin"],
         );
-        near(
-            run(&module, "sky_point", &[v(&o["origin"]), v(&o["along"])]),
-            &o["point"],
-        );
-        near(
-            run(&module, "sky_angles", &[v(&i["direction"])]),
-            &serde_json::json!([o["az"][0], o["el"][0]]),
-        );
-        near(
-            run(&module, "sky_views", &[v(&o["az"]), v(&o["el"])]),
-            &serde_json::json!([o["left"][0], o["right"][0], o["lo"][0], o["hi"][0]]),
-        );
-        for (view, uv) in [
-            [&o["left"][0], &o["lo"][0]],
-            [&o["right"][0], &o["lo"][0]],
-            [&o["left"][0], &o["hi"][0]],
-            [&o["right"][0], &o["hi"][0]],
-        ]
-        .iter()
-        .zip(o["uv"].as_array().unwrap())
-        {
-            near(
-                run(
-                    &module,
-                    "sky_bank_uv",
-                    &[v(&o["point"]), v(&serde_json::json!(view))],
-                ),
-                uv,
-            );
-        }
-        let samples = i["samples"].as_array().unwrap();
-        let mut args = samples.iter().map(v).collect::<Vec<_>>();
-        args.extend([v(&o["az"]), v(&o["el"])]);
-        near(run(&module, "sky_view_mix", &args), &o["sample"]);
-        near(
-            run(&module, "sky_cover", &[v(&o["sample"]), v(&o["details"])]),
-            &o["coverFair"],
-        );
-        near(
-            run(
-                &module,
-                "sky_lit",
-                &[v(&o["sample"]), v(&i["shade"]), v(&o["details"])],
-            ),
-            &o["lit"],
-        );
     }
     for c in fixture["noise_cases"].as_array().unwrap() {
         near(run(&module, "sky_noise_uv", &[v(&c["p"])]), &c["uv"]);
+    }
+}
+#[test]
+fn volume_heights_join_and_distances_unpack() {
+    let module = wgpu::naga::front::wgsl::parse_str(sop_render::sky_textures::WGSL).unwrap();
+    let uv = |x: f64, y: f64, up: f64| {
+        run(
+            &module,
+            "sky_volume_uv",
+            &[V::vector(&[x, y]), V::float(up)],
+        )
+        .components()
+    };
+    for level in 0..=24 {
+        for (x, y) in [(0., 0.), (0.999, 0.5), (-3.25, 7.75)] {
+            let p = uv(x, y, f64::from(level) / 24.);
+            // Half a texel of the tile's own border is always left for the filter.
+            let (u, v) = (p[0] * 2760. % 690., p[1] * 1610. % 805.);
+            assert!(
+                (2.9..=687.1).contains(&u) && (2.9..=802.1).contains(&v),
+                "{p:?}"
+            );
+            assert!((0. ..=3.).contains(&p[2]), "{p:?}");
+        }
+    }
+    let read = |t: [f64; 4], within: f64| {
+        run(
+            &module,
+            "sky_volume_distance",
+            &[V::vector(&t), V::float(within)],
+        )
+        .components()[0]
+    };
+    assert!(read([0.5; 4], 1.5).abs() < 1e-3);
+    assert!((read([1.; 4], 0.) - 260.).abs() < 1.);
+    assert!((read([0.; 4], 3.) + 260.).abs() < 1.);
+    // A whole height reads its own channel.
+    for (i, t) in [
+        [1., 0.5, 0.5, 0.5],
+        [0.5, 1., 0.5, 0.5],
+        [0.5, 0.5, 1., 0.5],
+        [0.5, 0.5, 0.5, 1.],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(read(t, i as f64) > 250.);
     }
 }

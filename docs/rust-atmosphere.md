@@ -86,6 +86,8 @@ It needs existing shared cloud R8 plus the separate source NOISE R8 and authored
 cloud-bank.webp. The bank has dimensions 2760x1610, twelve azimuths/seven elevations
 of 224px tiles plus 3px borders. Encoded bytes are 1368848, SHA256
 `8965791cf3e1b243e026abcfccf59cc3f7b95d2d0f3178865a7254ae70a196d7`.
+That is the browser game's bank. The native game has carried its own cloud volume of the
+same size since December 2026 ([sky composition](rust-sky-composition.md)).
 Decoded RGBA8 data is 17774400 bytes; alpha is directional lighting data, not
 material opacity. Preserve no color transfer/premultiplication, flipY=false,
 clamp-linear/no mips. Actual browser/Rust decode comparison is still needed.

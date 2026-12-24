@@ -1,5 +1,10 @@
 # Canonical source sky texture admission
 
+**Since December 2026** the admitted picture is the native cloud volume baked by
+`assets/sky/cloud_volume.py` (`native-cloud-volume-v1`). The checks are the same: exact
+length and fingerprint before decoding, and the fingerprint of the decoded pixels. The
+comparison with the source's GPU upload below was made with the source's earlier bank.
+
 The previously reported RGB discrepancy compared Rust with CPU Canvas/WebCodecs
 probes. **It is absent from the actual source rendering path.** The integration
 owner ran the guarded source-copy probe on the serialized device, and all

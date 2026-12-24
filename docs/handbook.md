@@ -1395,7 +1395,16 @@ The metro ride uses its overhead cutaway camera.
   ground. Seen from a bridge they have broad bases and sunlit sides. The sky and its
   water reflection read four neighbouring views from `cloud-bank.webp`, loaded the
   first time the camera sees the sky. `assets/sky/clouds.py` bakes these views through
-  a 230 m-deep volume. `Sky.update` works out the colours (`DOME` in `src/sky.ts`), and the
+  a 230 m-deep volume. The native game keeps the clouds themselves in its own
+  `public/e0af0444/cloud-bank.webp`: metres to the nearest cloud at 25 heights through a
+  layer 360 m deep, baked by `assets/sky/cloud_volume.py` from the same moving pattern.
+  Each ray of the sky steps through that volume at most ten times and then looks towards
+  the sun three times for the light (`rust/shaders/source_sky_sampling.wgsl`), so far
+  clouds shrink, flatten and pale without views blending into each other. Cloudy and
+  rainy weather gets a closed, lumpy layer from the noise tables, and clear weather a
+  little ice cloud. The river and the car paint use the same function. After a new bake,
+  put its length and fingerprints into `rust/crates/sop-render/src/sky_admission.rs` and
+  `scripts/rust-windows-full-runtime-assets.json`. `Sky.update` works out the colours (`DOME` in `src/sky.ts`), and the
   haze takes the horizon's colour, so the far end of a street fades into the sky. The
   Hradčany ridge and St Vitus remain visible beyond the nearby tiles in clear air.
   Eight photographs from the 3D survey carry depth, so the cathedral, palace and
