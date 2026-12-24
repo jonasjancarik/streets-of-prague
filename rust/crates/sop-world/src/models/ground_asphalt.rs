@@ -16,9 +16,10 @@ pub const SCAN_SHA256: [u8; 32] = [
 ];
 pub const SCAN_BYTES: usize = 1024 * 1024 * 4;
 pub const GRIT_BYTES: usize = 1024 * 1024 * 2;
-pub const GPU_BYTES: u64 = 8388606;
+/// Two sheets of four channels: the lawn (sop-render native_asphalt/assets.rs) shares them.
+pub const GPU_BYTES: u64 = 11184808;
 /// Initial explicit envelope; actual requested-allocation test authenticates this profile.
-pub const PREPARATION_BYTES: usize = 10 * 1024 * 1024;
+pub const PREPARATION_BYTES: usize = 14 * 1024 * 1024;
 pub struct Prepared {
     grit: Vec<u8>,
 }

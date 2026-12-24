@@ -11,6 +11,10 @@ pub trait Ground {
     fn grass(&mut self, point: [f64; 2]) -> Result<bool>;
     fn open(&mut self, point: [f64; 2]) -> Result<bool>;
     fn height(&mut self, point: [f64; 2]) -> Result<Option<f64>>;
+    /// Under close trees, where grass is thin.
+    fn wood(&mut self, _point: [f64; 2]) -> Result<bool> {
+        Ok(false)
+    }
     /// Weeds in the paving of this cell.
     fn weeds(&mut self, _cell: grass::Cell, _out: &mut Vec<Weed>) -> Result<()> {
         Ok(())

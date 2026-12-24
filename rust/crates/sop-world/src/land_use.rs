@@ -103,7 +103,7 @@ pub const SPECS: &[Spec] = &[
     spec!("park", 5, [110, 138, 78], 0),
     spec!("meadow", 13, [110, 138, 78], 2),
     spec!("ipr_lawn", 14, [110, 138, 78], 1),
-    spec!("ipr_grove", 14, [110, 138, 78], 1),
+    spec!("ipr_grove", 31, [110, 138, 78], 1),
     spec!("ipr_meadow", 13, [110, 138, 78], 2),
     spec!("ipr_shrubs", 15, [93, 107, 60], 3),
     spec!("ipr_bed", 25, [111, 91, 67], 0),
@@ -143,7 +143,8 @@ pub const SPECS: &[Spec] = &[
     spec!("square",4,[215,211,203],0),
     spec!("square_loose",11,[191,168,126],0),
     #[cfg(not(target_arch="wasm32"))]
-    Spec{name:"wood_edge",pattern:255,rgb:[0;3],alpha:0.5,season:0},
+    // Season 1 tells the shader that a wood lies behind this edge (wood_fringe).
+    Spec{name:"wood_edge",pattern:255,rgb:[0;3],alpha:0.5,season:1},
     #[cfg(not(target_arch="wasm32"))]
     spec!("funicular", 9, [110, 106, 98], 0),
     #[cfg(not(target_arch="wasm32"))]

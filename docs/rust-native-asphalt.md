@@ -40,7 +40,8 @@ metadata/deflate framing. Source's RG8 channels, flipY=false, linear mips,
 `93695114fab9d5aa2ffd5d877901ff68183bcdcbbf54d0ab1939d6105fb3730e`.
 Source/Three credits and licences still apply; this creates no release claim.
 
-Scan and GRIT use raw Rgba8Unorm and Rg8Unorm **through capability checks,
+Since 24 December 2026 both pictures are Rgba8Unorm: the lawn's sheet (`assets/ground/lawn.py`) lies in
+the scan's alpha and in two new channels of GRIT. Before that, scan and GRIT used raw Rgba8Unorm and Rg8Unorm **through capability checks,
 allocation and every mip destination**. The scan repeats with linear filtering,
 trilinear mips and anisotropy 4; GRIT retains anisotropy 1. Existing Source noise,
 light, clouds and atmosphere are shared rather than cloned.

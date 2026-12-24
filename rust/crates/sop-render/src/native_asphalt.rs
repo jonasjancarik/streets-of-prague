@@ -91,7 +91,7 @@ pub fn shader() -> Result<String> {
     ))
 }
 pub const GPU_BYTES: u64 = assets::GPU_BYTES + 48;
-pub const PREPARATION_BYTES: u64 = 16 * 1024 * 1024;
+pub const PREPARATION_BYTES: u64 = 20 * 1024 * 1024;
 // The native paint families share fragment, depth bias and vertex layout.
 // Select width with first_instance on the original single indexed draw.
 // Retain the browser's original zero-based draws and specialized entries.
@@ -192,15 +192,10 @@ impl crate::Renderer {
                 && limits.max_samplers_per_shader_stage >= 4,
             "asphalt resource limits"
         );
-        for format in [
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureFormat::Rg8Unorm,
-        ] {
-            crate::building_plaster_mips::validate_format(
-                self.adapter.get_texture_format_features(format),
-                self.adapter.get_downlevel_capabilities().flags,
-            )?;
-        }
+        crate::building_plaster_mips::validate_format(
+            self.adapter.get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm),
+            self.adapter.get_downlevel_capabilities().flags,
+        )?;
         ensure!(
             GPU_BYTES + assets::SCAN_BYTES as u64 + assets::GRIT_BYTES as u64 + 8
                 <= PREPARATION_BYTES,
@@ -217,8 +212,8 @@ impl crate::Renderer {
             source.grit(),
             assets::WIDTH,
             assets::WIDTH,
-            wgpu::TextureFormat::Rg8Unorm,
-            2,
+            wgpu::TextureFormat::Rgba8Unorm,
+            4,
         );
         let entries = [
             wgpu::BindGroupLayoutEntry {

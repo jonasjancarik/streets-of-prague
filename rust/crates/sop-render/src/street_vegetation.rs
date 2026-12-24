@@ -76,9 +76,10 @@ pub fn shader() -> Result<String> {
         .find("struct Camera")
         .context("vegetation shared light prefix")?;
     Ok(format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         &s[..at],
-        include_str!("street_vegetation.wgsl")
+        include_str!("street_vegetation.wgsl"),
+        include_str!("../../../shaders/lawn_tone.wgsl")
     ))
 }
 // Main street camera only. Envelope the actual card vertices once during
@@ -91,9 +92,9 @@ impl GrassBounds {
     fn include(&mut self, v: &grass::Vertex) {
         let c = glam::Vec3::from_array(v.centre);
         // street_vegetation.wgsl vs_grass: gust <= 1 + .4 + .5,
-        // strength and wind components <= 1, horizontal widening <= 2.6.
+        // strength and wind components <= 1, horizontal widening <= 1.9.
         let bend = (v.uv[1] * v.blade[2]).abs() * 1.05;
-        let r = glam::Vec3::from_array(v.corner).abs() * glam::Vec3::new(2.6,1.,2.6)
+        let r = glam::Vec3::from_array(v.corner).abs() * glam::Vec3::new(1.9,1.,1.9)
             + glam::Vec3::new(bend,0.,bend) + glam::Vec3::splat(0.25);
         self.lo = self.lo.min(c-r);
         self.hi = self.hi.max(c+r);
@@ -710,7 +711,7 @@ mod tests {
         for v in card.vertices() { b.include(&v); }
         for v in card.vertices() {
             for gust in [-0.9,1.9] {
-                for width in [1.,2.6] {
+                for width in [1.,1.9] {
                     for kept in [0.,1.] {
                         let p = glam::Vec3::from_array(v.centre)
                             + glam::Vec3::from_array(v.corner) * glam::Vec3::new(width,kept,width)

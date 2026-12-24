@@ -700,6 +700,11 @@ impl street_vegetation::Ground for Environment<'_> {
             .map_err(|e| anyhow::anyhow!("grass standing fence query: {e:?}"))?;
         Ok(!blocked)
     }
+    fn wood(&mut self, p: [f64; 2]) -> Result<bool> {
+        let Some(t) = self.tile(p)? else { return Ok(false) };
+        let sound = t.sound.as_ref().map_err(|e| anyhow::anyhow!("vegetation actual Source footing: {e}"))?;
+        Ok(sound.wood_at(p[0], p[1])?)
+    }
     fn open(&mut self, p: [f64; 2]) -> Result<bool> {
         let Some(t) = self.tile(p)? else {
             return Ok(false);

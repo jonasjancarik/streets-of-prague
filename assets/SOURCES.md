@@ -732,6 +732,9 @@ up and packed by the scripts beside them. The prompts are kept with the sources.
   Sergej Majboroda and processed by Jenelle van Heerden, CC0. The script takes
   `asphalt_04_diff_1k.jpg` and `asphalt_04_nor_gl_1k.jpg` from the 1K JPEG set.
   The four-metre scan supplies relative grain and normals; the game colours each road.
+- **Lawn from close up** (`ground/lawn.py` → `rust/assets/lawn-turf.webp`, `lawn-plants.webp`,
+  `lawn-cover.webp`): an original drawing, blade by blade, with clover, plantain, dandelion
+  rosettes and moss. No photograph is used.
 - **Fair-weather clouds** (`sky/clouds.py` → `public/cloud-bank.webp`): an original
   procedural volume built from the game's cloud-shadow field. The atlas records the
   light passing through it at twelve compass headings and seven elevations.
@@ -764,7 +767,8 @@ up and packed by the scripts beside them. The prompts are kept with the sources.
   and veins, and the spruce, pine and juniper sprays needle by needle; bare twigs reuse the picture above. The bark is from Poly Haven,
   CC0: [Tree Bark 03](https://polyhaven.com/a/tree_bark_03) by Rob Tuytel (furrowed) and
   [Bark Platanus](https://polyhaven.com/a/bark_platanus) by Dimitrios Savva (smooth and
-  flaking), 1k colour, and the first one's normal map.
+  flaking), 1k colour, and the first one's normal map. `trees/leaves.py` packs the two scans
+  into `trees/bark-scan.webp`; `trees/bark.py` makes the game's tiling sheet from that.
 - **Christmas market stalls** (`market/planks.webp`, `market/shingles.webp`,
   `market/wares.webp` → `public/market-*.webp`): stained boards, wooden shingles and four
   stocked back walls, generated with Codex from the briefs in `market/*.txt`;

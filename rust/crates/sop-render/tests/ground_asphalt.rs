@@ -106,7 +106,7 @@ fn canonical_decode_resource_envelope_and_distinct_source_channels() {
     let bytes = (0..a::LEVELS)
         .map(|l| u64::from((a::WIDTH >> l).max(1)) * u64::from((a::WIDTH >> l).max(1)) * 4)
         .sum::<u64>();
-    assert_eq!(bytes * 3 / 2, a::GPU_BYTES);
+    assert_eq!(bytes * 2, a::GPU_BYTES);
 }
 #[test]
 fn actual_asphalt_shader_and_source_frame_validate_without_device() {

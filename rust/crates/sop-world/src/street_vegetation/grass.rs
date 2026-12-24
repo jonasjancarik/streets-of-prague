@@ -314,8 +314,12 @@ impl Builder {
         if !g.grass([x, y])? {
             return Ok(());
         }
+        // In a wood it grows in loose patches, where some light comes down.
+        if g.wood([x, y])? && hash(x * 97., y * 97., 5.) > 0.06 + 0.9 * (patch(x, y, 2.7, 9.) - 0.45).max(0.) {
+            return Ok(());
+        }
         let (sin, cos) = (angle * std::f64::consts::PI).sin_cos();
-        let wide = 0.181 + 0.143 * width;
+        let wide = 0.05 + 0.07 * width;
         let rank = (self.at as f64 + weight) / CARDS as f64;
         let (mut dx, mut dy) = (cos * wide / 2., sin * wide / 2.);
         let mut verge = 1.;
@@ -346,17 +350,18 @@ impl Builder {
         let h = (a + b) / 2.;
         let growth = patch(x, y, 4.65, 3.);
         let clump = patch(x, y, 0.83, 6.);
-        let short = self.rand() < 0.31;
-        let tall = (0.112 + 0.099 * growth.powi(2) + 0.067 * clump.powi(2))
-            * (0.84 + 0.32 * self.rand())
-            * verge
-            * if short { 0.72 } else { 1. };
+        let short = self.rand() < 0.4;
+        let tall = (0.106 + 0.038 * growth.powi(2) + 0.026 * clump.powi(2))
+            * (0.75 + 0.5 * self.rand())
+            * verge;
         let tone = 0.65 * self.rand() + 0.35 * clump;
-        let lean = (self.rand() - 0.5) * (if short { 0.88 } else { 0.43 }) * tall;
-        let fan = (self.rand() - 0.5) * 0.417 * tall;
-        let spread = (if short { 1.05 } else { 0.72 }) + self.rand() * 0.36;
-        let skew = (self.rand() - 0.5) * 0.49;
+        let lean = (self.rand() - 0.5) * (if short { 2.2 } else { 1.2 }) * tall;
+        let fan = (self.rand() - 0.5) * 0.4 * tall;
+        // A tuft: narrow at the root, its blades lying every way.
+        let spread = (if short { 2.1 } else { 1.5 }) + self.rand() * 0.6;
+        let skew = (self.rand() - 0.5) * 0.6;
         let u0 = self.rand();
+        let across = 0.06 + 0.9 * wide / 0.55;
         let root = 0.061 + 0.118 * self.rand();
         let lie = [self.slope(x, y, 1), self.slope(x, y, 6)];
         let mut corners = [[0.; 3]; 4];
@@ -367,7 +372,7 @@ impl Builder {
             let up = k > 1;
             let span = if up { side * spread + skew } else { side };
             let tip = if up { lean + side * fan } else { 0. };
-            let height = if up { tall * (1. + side * skew) } else { 0. };
+            let height = if up { tall * (1. + side * skew * 0.5) } else { 0. };
             *corner = [
                 (span * dx - sin * tip) as f32,
                 ((if side < 0. { a } else { b }) - h - 0.012 + height) as f32,
@@ -378,7 +383,7 @@ impl Builder {
                 centre,
                 corner: *corner,
                 uv: [
-                    (u0 + if side > 0. { wide / 0.55 } else { 0. }) as f32,
+                    (u0 + if side > 0. { across } else { 0. }) as f32,
                     if up { 1. } else { root as f32 },
                 ],
                 blade,
@@ -388,7 +393,7 @@ impl Builder {
         self.out.cards.push(Card {
             centre,
             corners,
-            us: [u0 as f32, (u0 + wide / 0.55) as f32],
+            us: [u0 as f32, (u0 + across) as f32],
             blade,
             lie,
             root: root as f32,

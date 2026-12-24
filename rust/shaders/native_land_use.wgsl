@@ -55,27 +55,99 @@ fn land_blossoms(c:vec3<f32>, p:vec2<f32>, clump:f32, width:f32)->vec3<f32>{
     }
     return out;
 }
-fn land_grass(c0:vec3<f32>,p:vec2<f32>,season:vec4<f32>)->vec3<f32>{var c=c0*season.rgb;let patchy=road_fbm(p*.18);c*=mix(vec3(.72,.68,.70),vec3(1.20,1.14,1.02),smoothstep(.22,.78,patchy));let dry=clamp(smoothstep(.55,.75,road_fbm(p*.04+vec2(7.)))*season.w,0.,1.);c=mix(c,c*vec3(1.12,1.05,.78),dry);c=mix(c,c*vec3(1.05,.9,.7),smoothstep(.6,.8,road_fbm2(p*.15+vec2(3.)))*.6);let clump=road_noise(p*.85+vec2(41.));let seen=land_detail(p,1.2);c=mix(c,c*vec3(.84,.92,.96),smoothstep(.55,.8,clump)*seen*.7);c=mix(c,c*vec3(1.1,1.04,.86),(1.-smoothstep(.2,.45,clump))*seen*.45);c*=1.+(road_noise(p*2.3+vec2(17.))-.5)*.2*land_detail(p,.45);
-    let d = land_detail(p,.2);
-    let near = land_detail(p,.035);
-    let width = length(fwidth(p));
-    if(d>0.){
-        let lean = road_noise(p*.11+vec2(5.))*6.2832;
-        let q = vec2(dot(p,vec2(cos(lean),sin(lean))),dot(p,vec2(-sin(lean),cos(lean))));
-        c *= 1.+(road_noise(q*vec2(3.,13.))-.5)*.26*d;
-        c += vec3((road_noise(p*5.)-.5)*.05*d);
-        if(near>0.){
-            let blade = road_noise(q*vec2(21.,96.)+vec2(3.));
-            let fine = road_noise(q*vec2(55.,230.)+vec2(17.));
-            c *= 1.+((blade-.5)*.5+(fine-.5)*.34)*near;
-            c = mix(c,c*vec3(1.14,1.12,.82),smoothstep(.62,.9,blade)*near*.5);
-        }
-    }
-    return land_blossoms(c,p,clump,width);
+// A lawn as it is seen by whoever stands on it: blades in tufts, clover and rosettes among
+// them, thatch and bare spots. The sheet lies twice, turned and at another size, so that
+// neither its edges nor its rosettes repeat.
+fn land_turf(c:vec3<f32>,p:vec2<f32>,x:vec2<f32>,y:vec2<f32>,dry:f32,seen:f32,noise:vec3<f32>,trees:f32)->vec3<f32>{
+ let a=mat2x2<f32>(.6157,.4811,-.4811,.6157);let b=mat2x2<f32>(-.2350,.8421,-.8421,-.2350);
+ let one=textureSampleGrad(asphalt_scan,asphalt_sampler,a*p,a*x,a*y).a;
+ let two=textureSampleGrad(asphalt_scan,asphalt_sampler,b*p,b*x,b*y).a;
+ let low=textureSampleGrad(asphalt_grit,asphalt_sampler,b*p.yx,b*x.yx,b*y.yx).ba;
+ let patchy=road_noise(p*.41+vec2(67.));
+ let v=mix(one,two,smoothstep(.40,.60,noise.x+(two-one)*.35));
+ // Thin and dry in one place, thick in another; a hand of bare earth here and there. Under
+ // a tree it is thinner still, with moss and last year's leaves in it.
+ let under=max(street_at(p).tree,trees);let speck=noise.z;
+ let thin=smoothstep(.76,.95,noise.y*.5+(1.-patchy)*.3+speck*.28+under*.22);
+ let height=v*(1.-.30*thin);
+ var o=lawn_blade(c,height+.10*dry*smoothstep(.45,.7,v));
+ let grey=dot(c,vec3(.3,.59,.11));
+ o=mix(o,grey*vec3(1.16,1.02,.68)*(.22+v*2.3),thin*(1.-smoothstep(.20,.36,height))*.8);
+ o=mix(o,c*vec3(.62,.78,.42)*(.55+1.1*v),under*smoothstep(.45,.75,patchy+(speck-.5)*.5)*(1.-smoothstep(.45,.6,v))*.8);
+ // Clover and rosettes, more of them where the grass is thin, with blades over them.
+ let plant=smoothstep(0.,.10,low.y-mix(.78,.14,smoothstep(.35,.68,patchy)))*(1.-smoothstep(.54,.70,v)*.7);
+ o=mix(o,c*vec3(.76,.95,.90)*(.05+low.x*2.05),plant);
+ if(under>.05){o=grime_leaves(o,p,under*.16,length(x)+length(y));}
+ return mix(c,o*1.10,seen);
+}
+// Fallen leaves of all sizes and ages, thick in one place and thin in the next.
+fn wood_leaves(c:vec3<f32>,p:vec2<f32>,thick:f32,pixel:f32)->vec3<f32>{
+ let turned=vec2(p.x*.82-p.y*.57,p.x*.57+p.y*.82);
+ let under=grime_leaves(c,turned*1.31+vec2(road_noise(p*3.3),road_noise(p*3.3+vec2(40.)))*.21,.25+thick*.7,pixel*1.31);
+ let over=grime_leaves(under,p*.83+vec2(road_noise(p*2.1+vec2(7.)),road_noise(p*2.1+vec2(60.)))*.3,thick*.75,pixel*.83);
+ // Rotting ones are nearly as dark as the earth.
+ let old=road_noise(p*23.);
+ return mix(c,over*mix(vec3(.30,.33,.42),vec3(.72,.68,.75),old),step(.0005,abs(over.x-c.x)));
+}
+fn wood_earth(v:f32,speck:f32,clump:f32)->vec3<f32>{
+ return mix(vec3(.030,.024,.016),mix(vec3(.076,.060,.036),vec3(.128,.103,.066),speck),smoothstep(.12,.60,v))*(.72+.56*clump);
+}
+// How much of the floor of a wood shows, by how high the eye is and not by how far it looks:
+// walking, the floor stays the same to the last tree. From above the wood keeps its own green.
+fn wood_near(x:vec2<f32>,y:vec2<f32>)->f32{
+ let long=sqrt(dot(x,x)+dot(y,y));let area=x.x*y.y-x.y*y.x;
+ return 1.-smoothstep(.012,.032,2.83*area*area/max(long*long*long,1e-12));
+}
+// Earth and leaves that lie past the edge of a wood, in tongues over the first metre or two
+// of the lawn. `laid` runs from 1 at the edge to 0 six metres out.
+fn wood_fringe(i:Output,front:bool,laid:f32)->vec4<f32>{
+ let p=vec2(i.world.x,-i.world.z);let x=dpdx(p);let y=dpdy(p);let seen=wood_near(x,y);
+ // The other soft edges, along walls and streets, have no wood behind them.
+ if(land_layer.properties.y<.5||seen<=0.||laid<.6){return vec4(0.);}
+ let a=mat2x2<f32>(.5157,.4811,-.4811,.5157);let v=textureSampleGrad(asphalt_scan,asphalt_sampler,a*p,a*x,a*y).a;
+ let clump=road_noise(p*1.27+vec2(51.));let speck=road_noise(p*6.1+vec2(9.));
+ let out=laid*6.-5.+(clump-.5)*2.1+(speck-.5)*.8+(v-.5)*.7;
+ // Darker in the rain, as the wood's own floor is, and gone under snow.
+ let sky=asphalt_frame.weather;
+ let c=grime_leaves(wood_earth(v,speck,clump),p,.3,length(x)+length(y))*mix(1.,.78,clamp(sky.x,0.,1.));
+ return vec4(source_ground_lit(c,normalize(select(-i.normal,i.normal,front)),i.world,0.),smoothstep(-.10,.30,out)*seen*(1.-smoothstep(.01,.25,sky.y)));
+}
+// The floor of a wood: humus and rotting leaves with twigs in them, thin grass where light
+// gets in, ivy, and dead leaves on top. `far` is the colour it has from above.
+fn wood_floor(far:vec3<f32>,p:vec2<f32>)->vec3<f32>{
+ let x=dpdx(p);let y=dpdy(p);let pixel=length(x)+length(y);
+ let seen=wood_near(x,y);
+ if(seen<=0.){return far;}
+ let a=mat2x2<f32>(.5157,.4811,-.4811,.5157);let b=mat2x2<f32>(-.128,.349,-.349,-.128);
+ let v=textureSampleGrad(asphalt_scan,asphalt_sampler,a*p,a*x,a*y).a;
+ let low=textureSampleGrad(asphalt_grit,asphalt_sampler,b*p,b*x,b*y).ba;
+ let light=road_noise(p*.31+vec2(3.));let clump=road_noise(p*1.27+vec2(51.));
+ let speck=mix(.5,road_noise(p*6.1+vec2(9.)),1.-smoothstep(.05,.12,pixel));
+ var o=wood_earth(v,speck,clump);
+ if(pixel<.1){o=wood_leaves(o,p,clamp(clump*.9+speck*.5-.30,0.,1.),pixel);}
+ let grass=smoothstep(.56,.84,light*.5+clump*.3+speck*.2)*.85;
+ o=mix(o,lawn_blade(vec3(.074,.112,.040)*(.75+.5*speck),v),grass*smoothstep(.22,.42,v+(speck-.5)*.2));
+ let ivy=smoothstep(.56,.68,road_noise(p*.37+vec2(88.))+(clump-.5)*.3)*smoothstep(0.,.08,low.y-.10);
+ o=mix(o,vec3(.026,.050,.019)*(.25+2.*low.x),ivy);
+ return mix(far,o,seen);
+}
+fn land_grass(c0:vec3<f32>,p:vec2<f32>,season:vec4<f32>)->vec3<f32>{return land_green(14u,c0,p,season);}
+// Lawns and meadows, woods (6) and groves (31), whose grass is thin all over.
+fn land_green(id:u32,c0:vec3<f32>,p:vec2<f32>,season:vec4<f32>)->vec3<f32>{
+ var c=c0;let clump=lawn_clump(p);let hand=road_noise(p*2.3+vec2(17.));
+ if(id==6u){c=c0*land_season.wood.rgb*(.75+.45*road_fbm(p*.12))+vec3((road_noise(p*3.)-.5)*.05);}
+ else{c=lawn_tone(c0,p,season,clump,land_detail(p,1.2))*(1.+(hand-.5)*.2*land_detail(p,.45));}
+ if(id==6u){return wood_floor(c,p);}
+ let d=land_detail(p,.2);let speck=road_noise(p*13.);
+ if(d>0.){c*=1.+((road_noise(p*7.3+vec2(5.))-.5)*.30+(speck-.5)*.30*land_detail(p,.12))*d;}
+ // The narrow side of a pixel: a lawn seen along the ground still shows its blades across.
+ let x=dpdx(p);let y=dpdy(p);let narrow=min(length(x),length(y));let seen=1.-smoothstep(.010,.034,narrow);
+ if(seen>0.){c=land_turf(c,p,x,y,clamp(season.w-.4,0.,1.)*.6,seen,vec3(clump,hand,speck),select(0.,.65,id==31u));}
+ return land_blossoms(c,p,clump,length(fwidth(p)));
 }
 fn land_dirt(c0:vec3<f32>,p:vec2<f32>)->vec3<f32>{var c=c0*(.85+.25*road_fbm(p*.5));let d=land_detail(p,.08);if(d>0.){c+=vec3((road_noise(p*12.)-.5)*.08*d);}return c;}
 fn land_flower(c:vec3<f32>,p:vec2<f32>)->vec3<f32>{let soil=land_dirt(c,p);if(land_season.bed.x<=.01){return soil;}let pick=road_hash(floor(p/40.+vec2(road_noise(p*.2),road_noise(p*.2+vec2(9.)))*.5)+vec2(land_season.bed.z*17.));var bloom=vec3(.88,.72,.08);if(pick<.25){bloom=vec3(.62,.05,.05);}else if(pick<.42){bloom=vec3(.82,.3,.45);}else if(pick<.58){bloom=vec3(.86,.85,.8);}else if(pick<.72){bloom=vec3(.36,.12,.5);}else if(pick<.86){bloom=vec3(.88,.4,.04);}let cover=smoothstep(.3,.55,road_fbm(p*3.1)*.55+road_noise(p*9.)*.45);let d=land_detail(p,.15);let leaf=vec3(.09,.18,.055)*(.75+.5*road_noise(p*5.3+vec2(3.)));var fl=0.;if(d>0.){fl=smoothstep(.55,.72,road_noise(p*31.)*.7+road_noise(p*67.+vec2(4.))*.3)*cover*d;}let near=mix(soil,mix(leaf,bloom*(.8+.4*road_noise(p*13.)),fl*land_season.bed.y),cover);let far=mix(soil,mix(leaf*1.1,bloom,.45*land_season.bed.y),.85);return mix(soil,mix(far,near,d),land_season.bed.x);}
-fn land_pattern(id:u32,c0:vec3<f32>,p:vec2<f32>,q:vec2<f32>)->vec3<f32>{var c=c0;if(id==5u||id==13u||id==14u||id==15u||id==7u){c=land_grass(c,p,land_season.grass[u32(land_layer.properties.y)]);if(id==7u){c*=.94+.1*step(.5,fract(p.x/6.));}return c;}if(id==6u){return c*land_season.wood.rgb*(.75+.45*road_fbm(p*.12))+vec3((road_noise(p*3.)-.5)*.05);}if(id==25u){return land_flower(c,p);}if(id==11u){let d=land_detail(p,.05);var g=c;if(d>0.){let s=land_stones(p*22.);g=c*(.84+.3*s.y)*mix(.7,1.,smoothstep(.02,.1,s.x));g=mix(g,c*vec3(1.18,1.16,1.12),step(.94,road_hash(floor(p*7.)))*.5);}c=mix(c*(.93+.1*road_noise(p*4.)),g,d);return c*(.9+.16*road_fbm(p*.35))*mix(1.,.93,smoothstep(.6,.7,road_fbm(vec2(p.x*.05,p.y*.8)+vec2(5.))));}if(id==12u){c*=land_season.field.rgb;let cell=floor(p/90.);let a=road_hash(cell)*3.1416;let t=road_hash(cell+vec2(3.7));let row=fract(dot(p,vec2(cos(a),sin(a)))/1.6);c*=mix(vec3(.95,1.02,.9),vec3(1.07,1.,.88),t);c*=1.-.1*smoothstep(.35,.5,abs(row-.5))*land_detail(p,1.2);c*=.9+.2*road_fbm(p*.03);let fine=land_detail(p,.15);if(fine>0.){c+=vec3((road_noise(p*6.)-.5)*.04*fine);}return c;}if(id==9u){let b=land_blocks(q,vec2(3.,2.4));c*= (.9+.12*road_fbm(q*.4))*mix(.8,1.,smoothstep(.01,.04,b.x)*land_detail(q,1.)+1.-land_detail(q,1.));}if(id==4u){let d=land_detail(q,.4);var s=c*.95;if(d>0.){let b=land_blocks(q,vec2(.6,.4));s=mix(s,mix(c*.72,c*(.9+.15*b.y),smoothstep(.004,.015,b.x)),d);}c=s*(.93+.14*road_fbm(q*.15));}return c;}
+fn land_pattern(id:u32,c0:vec3<f32>,p:vec2<f32>,q:vec2<f32>)->vec3<f32>{var c=c0;if(id==5u||id==6u||id==7u||id==13u||id==14u||id==15u||id==31u){c=land_green(id,c,p,land_season.grass[u32(land_layer.properties.y)]);if(id==7u){c*=.94+.1*step(.5,fract(p.x/6.));}return c;}if(id==25u){return land_flower(c,p);}if(id==11u){let d=land_detail(p,.05);var g=c;if(d>0.){let s=land_stones(p*22.);g=c*(.84+.3*s.y)*mix(.7,1.,smoothstep(.02,.1,s.x));g=mix(g,c*vec3(1.18,1.16,1.12),step(.94,road_hash(floor(p*7.)))*.5);}c=mix(c*(.93+.1*road_noise(p*4.)),g,d);return c*(.9+.16*road_fbm(p*.35))*mix(1.,.93,smoothstep(.6,.7,road_fbm(vec2(p.x*.05,p.y*.8)+vec2(5.))));}if(id==12u){c*=land_season.field.rgb;let cell=floor(p/90.);let a=road_hash(cell)*3.1416;let t=road_hash(cell+vec2(3.7));let row=fract(dot(p,vec2(cos(a),sin(a)))/1.6);c*=mix(vec3(.95,1.02,.9),vec3(1.07,1.,.88),t);c*=1.-.1*smoothstep(.35,.5,abs(row-.5))*land_detail(p,1.2);c*=.9+.2*road_fbm(p*.03);let fine=land_detail(p,.15);if(fine>0.){c+=vec3((road_noise(p*6.)-.5)*.04*fine);}return c;}if(id==9u){let b=land_blocks(q,vec2(3.,2.4));c*= (.9+.12*road_fbm(q*.4))*mix(.8,1.,smoothstep(.01,.04,b.x)*land_detail(q,1.)+1.-land_detail(q,1.));}if(id==4u){let d=land_detail(q,.4);var s=c*.95;if(d>0.){let b=land_blocks(q,vec2(.6,.4));s=mix(s,mix(c*.72,c*(.9+.15*b.y),smoothstep(.004,.015,b.x)),d);}c=s*(.93+.14*road_fbm(q*.15));}return c;}
 // The entries below are compiled one by one. Direct3D's compiler takes far longer over
 // one entry with two of these surfaces than over two entries with one each, so an entry
 // holds only what its layers show; land_use.rs chooses between them.
@@ -102,7 +174,7 @@ fn land_finish(i:Output,c0:vec3<f32>,normal:vec3<f32>,p:vec2<f32>,id:u32)->vec4<
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(open){c*=(1.-grit.x*.22)*(1.-grit.y*.12*land_detail(p,.6));}if(open){c=worn_pavement(c,p,street_at(p),land_joint,length(fwidth(p)));}
  // One garden differs from the next in drifts, not as a tinted polygon.
  var solid=1.;if(id==30u){solid=1.5*smoothstep(.3,.75,road_fbm2(p*.16+vec2(41.))*.85+road_noise(p*1.3)*.15);}
- return land_weathered(i,c,normal,p,id<=4u||id==9u||(id>=22u&&id!=30u),id==1u||id==2u,open,f32(laid),solid);
+ return land_weathered(i,c,normal,p,id<=4u||id==9u||(id>=22u&&id<30u),id==1u||id==2u,open,f32(laid),solid);
 }
 // Rain, snow and light. `open` ground has a gloss of its own (land_rough) and `fine`
 // is how much of the wet follows it; `solid` is the share of a layer that is there.
@@ -216,7 +288,9 @@ fn wear_hidden(i:Output,front:bool)->bool{
     let colour=vec3(.0071944093,.0059810596,.0048963101)/max(abs(land_season.bed.w),.001);
     // A sliver seen edge-on reads its lay outside the triangle, in the hundreds.
     let laid=clamp(i.lay,0.,1.);
-    return vec4(colour,laid*laid*land_layer.colour_alpha.a);
+    let dark=laid*laid*land_layer.colour_alpha.a;let fringe=wood_fringe(i,front,laid);
+    let all=1.-(1.-dark)*(1.-fringe.a);
+    return vec4((fringe.rgb*fringe.a+colour*dark*(1.-fringe.a))/max(all,.0001),all);
 }
 @fragment fn fs_wear_mend(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
     if wear_hidden(i,front) {discard;}

@@ -475,6 +475,10 @@ impl crate::street_vegetation::Ground for Yard<'_> {
     fn height(&mut self, [x, y]: [f64; 2]) -> Result<Option<f64>> {
         Ok(Some(self.0.world.ground(x, y)).filter(|h| h.is_finite()))
     }
+    fn wood(&mut self, p: [f64; 2]) -> Result<bool> {
+        let sound = self.0.sound.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(sound.wood_at(p[0], p[1])?)
+    }
     fn weeds(&mut self, cell: grass::Cell, out: &mut Vec<crate::ground_relief::weeds::Weed>) -> Result<()> {
         let cues = self.0.ground_relief.as_ref().ok().and_then(|r| r.as_ref()?.cues.as_ref());
         for w in cues.into_iter().flat_map(|c| &c.weeds) {

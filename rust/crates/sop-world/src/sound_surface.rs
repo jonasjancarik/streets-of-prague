@@ -428,6 +428,8 @@ struct Region {
     polygon: Polygon,
     bounds: [f64; 4],
     sound: Footing,
+    /// Trees stand close: little grass grows under them.
+    wood: bool,
 }
 #[derive(Default)]
 struct Regions {
@@ -437,6 +439,9 @@ struct Regions {
 }
 impl Regions {
     fn add(&mut self, polygon: Polygon, sound: Footing) -> Result<()> {
+        self.add_wood(polygon, sound, false)
+    }
+    fn add_wood(&mut self, polygon: Polygon, sound: Footing, wood: bool) -> Result<()> {
         let bounds = box_of(polygon[0].iter().copied());
         self.bins.add(bounds, self.regions.len())?;
         let y_start = u32::try_from(self.ranges.len()).map_err(|_| Error::Limit)?;
@@ -446,10 +451,14 @@ impl Regions {
             polygon,
             bounds,
             sound,
+            wood,
         });
         Ok(())
     }
     fn at(&self, x: f64, y: f64, work: &mut usize) -> Result<Option<Footing>> {
+        Ok(self.region(x, y, work)?.map(|r| r.sound))
+    }
+    fn region(&self, x: f64, y: f64, work: &mut usize) -> Result<Option<&Region>> {
         for &i in self.bins.at(x, y) {
             spend(work, 1)?;
             let r = &self.regions[i];
@@ -467,7 +476,7 @@ impl Regions {
                     &self.ranges[start..start + n.div_ceil(EDGE_BLOCK)]
                 };
                 if on_indexed_polygon(x, y, &r.polygon, ranges, work)? {
-                    return Ok(Some(r.sound));
+                    return Ok(Some(r));
                 }
             }
         }
@@ -520,7 +529,7 @@ impl PreparedTile {
             for key in keys.split(' ') {
                 if let Some(polys) = map.remove(key) {
                     for p in polys {
-                        out.add(p, sound)?;
+                        out.add_wood(p, sound, matches!(key, "wood" | "dtm_wood" | "cover_wood"))?;
                     }
                 }
             }
@@ -663,6 +672,11 @@ impl PreparedTile {
             return Ok(Footing::Hard);
         }
         Ok(surface)
+    }
+    /// Whether this is mapped as a wood.
+    pub fn wood_at(&self, x: f64, y: f64) -> Result<bool> {
+        self.check(x, y)?;
+        Ok(self.foot.region(x, y, &mut 0)?.is_some_and(|r| r.wood))
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()

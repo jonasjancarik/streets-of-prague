@@ -137,6 +137,7 @@ pub fn shader() -> Result<String> {
     s.push_str(include_str!("../../../shaders/paving_finish.wgsl"));
     let setts = include_str!("../../../shaders/native_setts.wgsl");
     s.push_str(&setts[..setts.find("@fragment").context("land sett stones")?]);
+    s.push_str(include_str!("../../../shaders/lawn_tone.wgsl"));
     s.push_str(include_str!("../../../shaders/native_land_use.wgsl"));
     s.push_str(include_str!("../../../shaders/open_ground.wgsl"));
     s.push_str(include_str!("../../../shaders/grass_edge.wgsl"));

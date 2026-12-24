@@ -2957,7 +2957,17 @@ record the measurements, merge decisions and pending landmark asset activation.
   the map; the blades' places and lengths are made up. In the native game longer grass
   stands where a mower doesn't reach, along kerbs and paths, at fences and walls and round
   tree trunks (`ground_relief/weeds.rs`), and none grows inside a garden wall.
-
+  The native game draws the turf itself from close up: short blades lying every way, clover
+  and rosettes, thatch, and a hand of bare earth here and there (`land_turf` in
+  `rust/shaders/native_land_use.wgsl`, from the sheet `assets/ground/lawn.py` draws). It
+  fades out before a pixel is as wide as a few blades, so from above a lawn costs and looks
+  as before. `lawn_tone.wgsl` gives the ground and the standing blades one colour, metre by
+  metre, and the blades stand in small tufts that lean and turn at random. The sheet has no
+  texture of its own: it lies in the spare channels of the asphalt's two.
+  The floor of a wood (`wood_floor`) is earth with dead leaves, ivy and thin grass while the
+  eye is low, and the plain dark green of before from some 40 m up. It spills raggedly over
+  the first metre or two of a lawn beside it (`wood_fringe`), and few blades stand there
+  (`Ground::wood`). Groves in a park stay lawns, thinner and with leaves on them.
 - **Walls from the street**: near walls get the shade and dirt that make a house stand on
   its pavement. Under every window sill and under the ground floor's cornice the plaster
   is darker, fading out downwards (`SILL_SHADE`, `CORNICE_SHADE` in
