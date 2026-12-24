@@ -925,7 +925,7 @@ pub(super) fn place_with_cancel(
         }
     }
         for (t, code) in codes.iter().enumerate().take(n) {
-            if [11, 15].contains(&(code & 15)) && vertices[t * 3].normal[1].abs() < 0.3 {
+            if ([11, 15].contains(&(code & 15)) || attrs[t * 3][3] >= BARE) && vertices[t * 3].normal[1].abs() < 0.3 {
                 for v in &mut vertices[t * 3..t * 3 + 3] {
                     v.color = party_plaster(v.color);
                 }
@@ -975,6 +975,10 @@ pub(super) fn place_with_cancel(
             canopies.iter().any(|c|c.holds(at))
         }).map(|t|t as u32));
     }
+    // Nothing stands on a petrol station's roof: no chimneys, no roof windows.
+    let bare_roofs=if canopies.is_empty(){None}else{
+        let mut all=flat_hidden.clone();all.extend(&hidden);all.sort_unstable();all.dedup();Some(all)
+    };
     hidden.sort_unstable();hidden.dedup();
     let roof_walls=walls.iter().filter(|w|w.tris.iter().all(|t|hidden.binary_search(&(*t as u32)).is_err())).map(|w|{
         let t=[(w.b[0]-w.a[0])/w.length,(w.b[1]-w.a[1])/w.length];
@@ -992,7 +996,7 @@ pub(super) fn place_with_cancel(
     // The roof height lookup and shell surfaces are independent of these
     // decoration chunks. Only a full visual preparation can publish them.
     ensure!(!cancel(), "cancelled shell roof preparation");
-    let (roof,roof_stats)=if support_only || osm.is_some(){(Vec::new(),super::roof_clutter::Stats::default())}else{super::roof_clutter::prepare(&|x,y|world.mapped_fence_height(x,y),&mut |v,a,w|input.detail_sky(world,v,a,w,field),&vertices,codes,&roof_walls,&hidden,&flat_hidden,roof_room,world.index.size,world.index.origin,world.render_roof_clutter,cancel)?};
+    let (roof,roof_stats)=if support_only || osm.is_some(){(Vec::new(),super::roof_clutter::Stats::default())}else{super::roof_clutter::prepare(&|x,y|world.mapped_fence_height(x,y),&mut |v,a,w|input.detail_sky(world,v,a,w,field),&vertices,codes,&roof_walls,&hidden,bare_roofs.as_deref().unwrap_or(&flat_hidden),roof_room,world.index.size,world.index.origin,world.render_roof_clutter,cancel)?};
     stats.preparation_bound=stats.preparation_bound.checked_add(roof_stats.preparation_bytes).context("roof clutter full shell peak")?;
     let (v, a, p) = split(vertices, attrs, walls, stats)?;
     Ok((v, a, p, mapped,specs,roof,roof_stats,yards))
@@ -1002,7 +1006,7 @@ pub(super) fn place_with_cancel(
 fn party_plaster(c: [f32; 3]) -> [f32; 3] {
     let luma = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
     let l = luma(c).clamp(0.002, 1.);
-    let to = if l < 0.6 { 0.24 + l * 0.6 } else { l };
+    let to = if l < 0.6 { 0.27 + l * 0.55 } else { l };
     let grey = 0.3 + 0.5 * (1. - (l / 0.25).min(1.));
     std::array::from_fn(|i| {
         let warm = [1.08, 1., 0.86][i] * to;

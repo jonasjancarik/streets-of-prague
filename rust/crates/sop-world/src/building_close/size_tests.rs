@@ -627,8 +627,10 @@ fn pavement_drawn_at_the_foot_of_houses() -> Result<()> {
         }
     };
     let point = |v: &crate::Vertex| glam::DVec3::from_array(v.position.map(f64::from));
-    for t in world.mesh.vertices.as_chunks::<3>().0 {
-        add(t.each_ref().map(point));
+    for c in tile.chunks.iter() {
+        for t in c.indices.as_chunks::<3>().0 {
+            add(t.map(|i| point(&c.vertices[i as usize])));
+        }
     }
     let shell = tile.shell.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().context("no building shell")?;
     let source = shell.close.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
