@@ -212,7 +212,9 @@ fn wear_hidden(i:Output,front:bool)->bool{
     // webgpu/soft.ts. Linearized display colour (.08,.07,.06),
     // squared interpolated alpha, no weather lighting or fog.
     let colour=vec3(.0071944093,.0059810596,.0048963101)/max(abs(land_season.bed.w),.001);
-    return vec4(colour,i.lay*i.lay*land_layer.colour_alpha.a);
+    // A sliver seen edge-on reads its lay outside the triangle, in the hundreds.
+    let laid=clamp(i.lay,0.,1.);
+    return vec4(colour,laid*laid*land_layer.colour_alpha.a);
 }
 @fragment fn fs_wear_mend(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
     if wear_hidden(i,front) {discard;}

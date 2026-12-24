@@ -25,5 +25,5 @@ struct FootShadeOutput {
   let lit=step(hour,array(22.5,26.,31.)[u32(band)])*light.control.z;
   return vec4(vec3(1.,.74,.44)*1.1,near*near*.44*lit);
  }
- return vec4(colour,input.alpha);
+ return vec4(colour,max(input.alpha,0.));
 }
