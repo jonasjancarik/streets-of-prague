@@ -644,10 +644,12 @@ fn rustic(f: &Front, module: &impl Fn(usize, usize) -> usize, [from, to]: V, cou
             let pads = |door| if door { [0.27, 0.12, 1.] } else { [0.0, 0.06, 0.0] };
             for [a, c] in ground::between(f, module, j, [b, u], pads) {
                 let from = out.0.len();
-                out.moulding(&[[b, 0.002], [b + cut, depth], [u - cut, depth], [u, 0.002]], a, c, false, PLASTER);
+                // The floor of the joint below, which little daylight reaches.
+                let foot = if i == 0 { b } else { b - joint };
+                out.moulding(&[[foot, 0.002], [b, 0.002], [b + cut, depth], [u - cut, depth], [u, 0.002]][usize::from(i == 0)..], a, c, false, PLASTER);
                 for q in &mut out.0[from..] {
                     for p in &mut q.points {
-                        *p = plaster(*p, finish, 0., 1.);
+                        *p = plaster(*p, finish, 0., 0.36 + 0.64 * (p.z / depth).clamp(0., 1.));
                     }
                 }
             }

@@ -192,11 +192,12 @@ impl Placer<'_> {
         false
     }
     pub(super) fn grass(&self, x: f64, y: f64, r: f64) -> bool {
-        const HARD: [&str; 13] = ["parking", "wood", "young_wood", "ipr_bed", "ipr_shrubs", "ipr_grove", "bed", "pool", "water", "field", "square", "cover_asphalt", "dtm_pitch"];
+        const HARD: [&str; 12] = ["parking", "wood", "young_wood", "ipr_bed", "ipr_shrubs", "ipr_grove", "bed", "pool", "water", "field", "square", "cover_asphalt"];
+        const PITCH: [&str; 12] = ["pitch", "pitch_site", "pitch_tartan", "pitch_sand", "pitch_play", "pitch_clay", "pitch_grey", "pitch_blue", "pitch_green", "pitch_red", "pitch_turf", "dtm_pitch"];
         let areas = &self.around.world.tiles[0].metadata.areas;
         let within = |names: &[&str], x, y| names.iter().filter_map(|n| areas.get(*n)).flatten().any(|p| crate::bounded::in_polygon(p, x, y));
         [[0., 0.], [r, 0.], [-r, 0.], [0., r], [0., -r]].into_iter().all(|[u, v]| {
-            within(&["garden", "dtm_garden", "cover_grass", "dtm_green", "lawn", "ipr_lawn"], x + u, y + v) && !within(&HARD, x + u, y + v)
+            within(&["garden", "dtm_garden", "cover_grass", "dtm_green", "lawn", "ipr_lawn"], x + u, y + v) && !within(&HARD, x + u, y + v) && !within(&PITCH, x + u, y + v)
         })
     }
 }
