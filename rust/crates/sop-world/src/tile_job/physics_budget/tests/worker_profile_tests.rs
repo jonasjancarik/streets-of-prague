@@ -377,6 +377,48 @@ fn beta_dense_pavements_are_laid() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 #[ignore = "requires SOP_TEST_PRAHA_DATA pointing to the production survey"]
+fn beta_centre_keeps_its_land_and_paving() {
+    let files = Disk(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").unwrap()));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let every: u32 = std::env::var("SOP_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let tiles: Vec<_> = (44..64).flat_map(|x| (56..76).map(move |y| TileId(x, y))).step_by(every as usize).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let wrong = std::sync::Mutex::new(Vec::new());
+    let most = std::sync::Mutex::new((0, tiles[0]));
+    std::thread::scope(|s| for _ in 0..4 {
+        s.spawn(|| while let Some(&id) = tiles.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let mut input = bytes(&files, &index, id)
+                .with_source_ground()
+                .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+                .with_ground_relief_request(crate::ground_relief::Request::Requested);
+            ready(input.fetch_ground_relief(&files, &index));
+            let packet = match input.build_r1(index.clone(), Some(sources.clone()), None, || false) {
+                Ok(p) => p,
+                Err(e) => { wrong.lock().unwrap().push(format!("{id:?} tile: {e:#}")); continue; }
+            };
+            match packet.land_use.as_ref() {
+                Err(e) => wrong.lock().unwrap().push(format!("{id:?} land: {e:?}")),
+                Ok(Some(l)) => {
+                    let work = l.stats.prior_work + l.stats.work;
+                    let mut m = most.lock().unwrap();
+                    if work > m.0 { *m = (work, id); }
+                }
+                Ok(None) => {}
+            }
+            if let Some(e) = packet.world.pavement.as_ref().and_then(|p| p.error.as_ref()) {
+                wrong.lock().unwrap().push(format!("{id:?} pavement: {e:?}"));
+            }
+        });
+    });
+    eprintln!("{} tiles, most work {:?}", tiles.len(), most.lock().unwrap());
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "requires SOP_TEST_PRAHA_DATA pointing to the production survey"]
 fn beta_awkward_tiles_build() {
     let files = Disk(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").unwrap()));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
