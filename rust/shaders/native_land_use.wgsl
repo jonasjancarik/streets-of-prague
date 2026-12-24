@@ -107,7 +107,7 @@ fn land_finish(i:Output,c0:vec3<f32>,normal:vec3<f32>,p:vec2<f32>,id:u32)->vec4<
 // Rain, snow and light. `open` ground has a gloss of its own (land_rough) and `fine`
 // is how much of the wet follows it; `solid` is the share of a layer that is there.
 fn land_weathered(i:Output,c0:vec3<f32>,normal:vec3<f32>,p:vec2<f32>,paved:bool,road:bool,open:bool,fine:f32,solid:f32)->vec4<f32>{
- var c=c0*source_ground_relief(p);let w=asphalt_frame.weather;var wet=w.x;var shine=0.;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}let soaked=ground_soak(wet,1.4-land_rough,land_detail(p,.12)*fine);if(wet>.01){c*=mix(1.,select(.78,.6,paved),soaked);if(paved){let puddle=street_puddle(p,street_at(p),wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;let d=land_detail(p,.12)*puddle;if(w.w>.01&&d>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*d;}}}if(w.y>.01){let lie=select(select(1.,.15+.85*w.z,paved),w.z,road);let n=road_fbm2(p*.3+vec2(9.));let cover=smoothstep(n*.6,n*.6+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}c=source_dig_colour(c,i.world,true);var lit:vec3<f32>;if(open){lit=ground_finish(c,normalize(normal),i.world,mix(land_rough,mix(.42,.14,smoothstep(.1,.45,shine))+.3*land_joint,soaked),shine);}else{lit=source_ground_lit(c,normalize(normal),i.world,shine);}let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),land_layer.colour_alpha.a*solid),i.view_depth);}
+ var c=c0*source_ground_relief(p);let w=asphalt_frame.weather;var wet=w.x;var shine=0.;if(paved&&w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}let soaked=ground_soak(wet,1.4-land_rough,land_detail(p,.12)*fine);if(wet>.01){c*=mix(1.,select(.78,.6,paved),soaked);if(paved){let puddle=street_puddle(p,street_at(p),wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;let d=land_detail(p,.12)*puddle;if(w.w>.01&&d>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*d;}}}if(w.y>.01){let lie=select(select(1.,.15+.85*w.z,paved),w.z,road);let n=road_fbm2(p*.3+vec2(9.));let cover=smoothstep(n*.6,n*.6+.25,w.y*lie*1.15);var snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));if(paved){snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);}c=mix(c,snow,cover);shine*=1.-cover;}c=source_dig_colour(c,i.world,true);var lit:vec3<f32>;if(open){lit=ground_finish(c,normalize(normal),normalize(i.normal)*sign(dot(i.normal,normal)),i.world,mix(land_rough,mix(.42,.14,smoothstep(.1,.45,shine))+.3*land_joint,soaked),shine);}else{lit=source_ground_lit(c,normalize(normal),i.world,shine);}let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),land_layer.colour_alpha.a*solid),i.view_depth);}
 
 // A mend is asphalt of its own age (sop-world land_use/mends.rs): the lay holds
 // 8 x tone plus the metres to its sawn edge, known up to .12.
@@ -139,7 +139,7 @@ fn road_marked(i:Output)->vec4<f32>{
         // An old line: crumbs of paint left in the hollows, or the black that hid it.
         let black=tone>=69.;let crumbs=road_noise(p*61.)*.5+road_noise(p*17.)*.3+road_noise(p*2.1)*.4;
         let c=select(vec3(.3,.295,.28),vec3(.03,.03,.032),black)*source_ground_relief(p);
-        let lit=ground_finish(c,vec3(0.,1.,0.),i.world,select(.85,.55,black),0.);
+        let lit=ground_finish(c,vec3(0.,1.,0.),vec3(0.,1.,0.),i.world,select(.85,.55,black),0.);
         let left=mix(.42,smoothstep(select(.62,.42,black),select(.86,.7,black),crumbs),1.-smoothstep(.01,.05,pixel));
         return vec4(source_apply_fog(vec4(lit,1.),i.view_depth).rgb,left*select(.75,.85,black)*min(1.,.1/max(pixel,.05)));
     }
@@ -197,7 +197,7 @@ fn cellar_light(i:Output)->vec4<f32>{
     c*=sunny*mix(.62,1.,smoothstep(0.,.5,across));
     let wet=asphalt_frame.weather.x;c*=mix(1.,.7,wet);rough=mix(rough,min(rough,.25),wet*max(solid,frame)*.8);
     let tilt=dir*lean*lean*lean*select(.8,.12,kind>1.5)*near*(1.-frame)*solid*asphalt_frame.control.y;
-    let lit=ground_finish(c,normalize(vec3(tilt.x*-1.,1.,tilt.y)),i.world,rough,wet*.12*max(solid,frame));
+    let lit=ground_finish(c,normalize(vec3(tilt.x*-1.,1.,tilt.y)),vec3(0.,1.,0.),i.world,rough,wet*.12*max(solid,frame));
     return vec4(source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth).rgb,mix(1.,.8,smoothstep(.03,.1,pixel)));
 }
 fn wear_hidden(i:Output,front:bool)->bool{

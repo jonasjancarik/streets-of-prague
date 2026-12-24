@@ -155,10 +155,10 @@ fn decorated_ground(i:Output,c0:vec3<f32>,front:bool)->vec4<f32>{
  if(wet>.01){c*=mix(1.,.6,wet);let puddle=street_puddle(p,street_at(p),wet);shine=(.1+.4*puddle)*wet;c*=1.-.35*puddle;if(w.w>.01){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*(.15+.85*w.z)*1.15);let snow=vec3(.78,.8,.84)*(.94+.06*road_noise(p*4.));c=mix(c,mix(snow*vec3(.72,.7,.68),snow,w.z*w.z),cover);shine*=1.-cover;}
  let grain=(vec2(road_noise(p*83.),road_noise(p*83.+vec2(7.)))-vec2(.5))*.22*(1.-smoothstep(.003,.012,pixel))*asphalt_frame.control.y*(1.-.6*wet);
- var normal=normalize(select(-i.normal,i.normal,front));
+ let face=normalize(select(-i.normal,i.normal,front));var normal=face;
  // Paint on setts keeps the tilt of the stones under it.
  normal=ground_tilt(normal,paint_slope);
- normal=ground_tilt(normal,grain);c=source_dig_colour(c,i.world,true);var lit=ground_finish(c,normal,i.world,mix(.6,.26,wet),shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
+ normal=ground_tilt(normal,grain);c=source_dig_colour(c,i.world,true);var lit=ground_finish(c,normal,face,i.world,mix(.6,.26,wet),shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
 @fragment fn fs_court(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let coat=paint_colour(i);let lit=decorated_ground(i,coat.rgb,front);if(coat.a<.004){discard;}return vec4(lit.rgb,coat.a);}
 // Source laying angle is a genuine per-piece attribute. It has a dedicated

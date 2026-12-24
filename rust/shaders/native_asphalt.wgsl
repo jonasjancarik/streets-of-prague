@@ -91,7 +91,7 @@ fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool,dig:bool)->vec4<f32>{
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*w.z*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;}
  var n=n0;if(asphalt_frame.control.y>.5){let xy=(grain.gb-vec2(.5))*.95*(1.-asphalt_frame.weather.x*.5)*(1.-smoothed);n=ground_tilt(normalize(n+vec3(xy.x,0.,-xy.y)*abs(n.y)),worn.slope*(1.-smoothed*.6)+stones*(1.-smoothed));}
  c=source_dig_colour(c,input.world,dig);
- var lit=ground_finish(c,n,input.world,rough,shine)+road_lamp_glints(input.world,n,shine,.009);
+ var lit=ground_finish(c,n,n0,input.world,rough,shine)+road_lamp_glints(input.world,n,shine,.009);
  // Source mirrorOf: the sky, under the wet-street mirror where drawn (source_mirror).
  let slant=1.-max(normalize(asphalt_frame.eye.xyz-input.world).y,0.);let s2=slant*slant;
  lit+=source_wet_mirror(input.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);

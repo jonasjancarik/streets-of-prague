@@ -91,7 +91,7 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
   n=ground_tilt(n,vec2(v.x*axes.x+v.y*axes.y,v.y*axes.x-v.x*axes.y));
  }
  c=source_dig_colour(c,input.world,dig);
- var lit=ground_finish(c,n,input.world,rough,shine)+road_lamp_glints(input.world,n,shine,.018);
+ var lit=ground_finish(c,n,n0,input.world,rough,shine)+road_lamp_glints(input.world,n,shine,.018);
  // Source mirrorOf: the sky, under the wet-street mirror where drawn (source_mirror).
  let slant=1.-max(normalize(asphalt_frame.eye.xyz-input.world).y,0.);let s2=slant*slant;
  let reflected=input.world+vec3(n.x,0.,n.z)*(.19*dr*wet);

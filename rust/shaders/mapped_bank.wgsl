@@ -78,7 +78,7 @@ fn water_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.
     c=source_dig_colour(c,i.world,true);
     let s=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);
     let s2=s*s;
-    let lit=ground_finish(c,n,i.world,rough,shine)+source_wet_mirror(i.world,shine)*shine
+    let lit=ground_finish(c,n,vec3(0.,select(-1.,1.,front),0.),i.world,rough,shine)+source_wet_mirror(i.world,shine)*shine
         +source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);
     if(source_cut_hidden(i.world)){discard;}
     return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);

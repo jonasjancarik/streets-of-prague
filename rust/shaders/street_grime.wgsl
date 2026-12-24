@@ -99,12 +99,12 @@ fn ground_tilt(n:vec3<f32>,slope:vec2<f32>)->vec3<f32>{return normalize(n+vec3(-
 // Water darkens the hollows first and leaves the high grains last.
 fn ground_soak(wet:f32,high:f32,near:f32)->f32{return mix(wet,smoothstep(high*.6,high*.6+.4,wet*1.2),near);}
 // Sun with a real lobe, lamps, and the sky at a low angle. From above the
-// plain light is enough.
-fn ground_finish(c:vec3<f32>,n:vec3<f32>,world:vec3<f32>,rough:f32,shine:f32)->vec3<f32>{
+// plain light is enough. `face` is the ground without its stones, for the shadow.
+fn ground_finish(c:vec3<f32>,n:vec3<f32>,face:vec3<f32>,world:vec3<f32>,rough:f32,shine:f32)->vec3<f32>{
  if(asphalt_frame.control.y*asphalt_frame.control.w<.5){return source_ground_lit(c,n,world,shine);}
  let v=normalize(asphalt_frame.eye.xyz-world);let e=1.-clamp(dot(n,v),0.,1.);let e2=e*e;
  let sky=source_atmosphere.horizon.rgb*source_ground_sky(world)*.55;
- return surface_standard(c,n,world,rough,0.,shine)+sky*(.02+max(0.,.96-rough)*e2*e2*e);
+ return surface_standard(c,n,face,world,rough,0.,shine)+sky*(.02+max(0.,.96-rough)*e2*e2*e);
 }
 // Close up moss is a crowd of small cushions, not a green haze. How close is set by
 // the surface that asks.
