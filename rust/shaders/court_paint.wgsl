@@ -11,7 +11,7 @@ fn paint_vertex(position:vec3<f32>,normal:vec3<f32>,colour:vec3<f32>,offset:vec2
 // Direct indexed draws retain their order and original 44-byte vertices.
 @vertex fn vs_paint(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>,@builtin(instance_index) kind:u32)->Output{
  let family=kind%8u;
- let width=array<f32,8>(.12,.5,.13,.15,1.,.32,.30,.078)[family];
+ let width=array<f32,8>(.12,.5,.13,.12,1.,.32,.30,.078)[family];
  var o=paint_vertex(p,n,c,select(offset,vec2(0.),family==4u),width);
  // Surveyed paint carries 10 + angle along its up axis.
  if(n.y>2.){
@@ -23,14 +23,14 @@ fn paint_vertex(position:vec3<f32>,normal:vec3<f32>,colour:vec3<f32>,offset:vec2
 @vertex fn vs_court(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.12);}
 @vertex fn vs_zebra(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.5);}
 @vertex fn vs_lane_paint(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.13);}
-@vertex fn vs_parking_paint(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.15);}
+@vertex fn vs_parking_paint(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.12);}
 @vertex fn vs_arrow(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,vec2(0.),1.);}
 @vertex fn vs_hatch(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.32);}
 @vertex fn vs_taper(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.30);}
 @vertex fn vs_cycle(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) c:vec3<f32>,@location(3) offset:vec2<f32>)->Output{return paint_vertex(p,n,c,offset,.078);}
 var<private> paint_slope:vec2<f32>=vec2(0.);
 // Source pPaint uses the original metre offsets, even on strips widened for distance.
-// Defer edge discard until after all derivative-dependent lighting and texture reads.
+// The alpha is how much of the pixel is paint; it is blended, so edges are a pixel soft.
 fn paint_colour(i:Output)->vec4<f32>{
  let section=road_noise(vec2(i.world.x,-i.world.z)/140.);
  var age=.08+.22*smoothstep(.34,.40,section)+.33*smoothstep(.6,.66,section)+.37*smoothstep(.765,.825,section);
@@ -70,7 +70,8 @@ let foot=mat2x2<f32>(dpdx(p),dpdy(p));let pixel=length(fwidth(p));let near=1.-sm
     let keep=smoothstep(gone-.45,gone+.45,fract(stone.own.x*17.3+stone.own.z));
     let flakes=road_noise(stones_uv*17.)*.6+road_noise(stones_uv*48.+vec2(3.))*.3+road_noise(stones_uv*130.+vec2(9.))*.1;
     let shoulder=1.-smoothstep(.002,.021,stone.inside);
-    if(seen>.5){coverage=step(flakes,keep*1.25+shoulder*.2+.05)*step(.001,stone.inside);}
+    let fine=clamp(pixel*18.,.03,.3);let whole=clamp(stone.inside/max(pixel*.7,.0005)+.5,0.,1.);
+    coverage=mix(1.,smoothstep(-fine,fine,keep*1.25+shoulder*.2+.05-flakes)*whole,smoothstep(.3,.7,seen));
     c=mix(c,sheet*(.9+.16*stone.own.x)*mix(1.,.8,shoulder),smoothstep(0.,.5,seen));
     let level=1.-smoothstep(.03,.12,max(one,two));
     var slope=((vec2(stone.own.y,stone.own.z)-vec2(.5))*.13-stone.at*1.1)*level-stone.out*(shoulder*shoulder*.9+.05);
@@ -98,15 +99,30 @@ let foot=mat2x2<f32>(dpdx(p),dpdy(p));let pixel=length(fwidth(p));let near=1.-sm
    let smear=smoothstep(.62,.82,road_noise(q*vec2(.35,6.)+vec2(7.)))*smoothstep(.45,.75,film);
    c=mix(c,vec3(.06,.06,.065),smear*.55*mid*age);
    if(i.paint_hold.z>0.){
-     let edge=max(0.,i.paint_hold.z*.5-length(i.paint_hold.xy));
+     let off=length(i.paint_hold.xy);let edge=max(0.,i.paint_hold.z*.5-off);
+     // Metres across the line to a pixel, on strips widened for distance too.
+     let across=max(length(vec2(dpdx(off),dpdy(off))),.0004);
      let local_wear=smoothstep(.2,.7,road_noise(p*.13+vec2(57.)));
-     let chip=smoothstep(.58,.66,road_noise(p*16.+vec2(11.)));
-     let fleck=smoothstep(.55,.62,road_noise(p*47.+vec2(3.)));
-     let eaten=(local_wear*.008+chip*(local_wear*.045+.01)+fleck*.01)*mid*age;
-     coverage*=step(eaten,edge);
+     // Two turned noises, so the chips show no square cells.
+     let chip=smoothstep(.55,.68,road_noise(q*19.+vec2(11.))*.45+road_noise(p*37.)*.33+road_noise(q*83.+vec2(5.))*.22);
+     let fleck=smoothstep(.5,.75,road_noise(q*71.+vec2(3.)));
+     let eaten=min((local_wear*.008+chip*(local_wear*.045+.01)+fleck*.007)*mid*age,i.paint_hold.z*.2);
+     coverage*=clamp((edge-eaten)/across+mix(1.,.5,clamp(eaten/across*2.,0.,1.)),0.,1.);
+     // Laid two or three millimetres thick: the rim is rounded and holds the dirt.
+     let rim=edge-eaten;let shown=1.-smoothstep(.0012,.005,across);
+     paint_slope-=vec2(i.paint_hold.x,-i.paint_hold.y)/max(off,.001)*(1.-smoothstep(0.,.007,rim))*.45*shown;
+     c=mix(c,c*vec3(.7,.68,.65),(1.-smoothstep(.0,.012,rim))*shown*.7);
      let thin=(1.-smoothstep(eaten,eaten+.04,edge))*mid;
      c=mix(c,vec3(.33,.33,.32),thin*.6*age);
    }
+ }
+ // Cars pull in and out over the edge of a parking lane and grind the line away there.
+ let parked=smoothstep(.15,.6,street.busy)*street.road*(1.-laid);
+ if(parked>0.&&asphalt_frame.control.w>.5){
+   let tyre=smoothstep(.56,.74,road_noise(p*1.55+vec2(83.))*.8+road_noise(p*5.1+vec2(3.))*.2)*parked;
+   let r=vec2(dot(p,vec2(.8,.6)),dot(p,vec2(-.6,.8)));let crumbs=road_noise(r*29.+vec2(11.))*.38+road_noise(p*67.)*.32+road_noise(r*151.+vec2(3.))*.3;let soft=clamp(pixel*20.,.09,.5);
+   let left=mix(1.-smoothstep(.5-soft,.5+soft,tyre*.75+.72-crumbs-.4),1.-tyre*.55,smoothstep(.01,.03,pixel));
+   coverage*=left;c=mix(c,c*vec3(.8,.79,.78),parked*(.35+.4*tyre));
  }
  var scrubbed=0.;
  if(wheel>.02&&asphalt_frame.control.y*asphalt_frame.control.w>.5){
@@ -122,7 +138,7 @@ let foot=mat2x2<f32>(dpdx(p),dpdy(p));let pixel=length(fwidth(p));let near=1.-sm
    // Paint goes from the top of the stones first and stays in the hollows.
    let stone=asphalt_chip(p);let k=1.-smoothstep(.002,.006,pixel);
    let worn=max(age*(.08+.4*wear),scrubbed);
-   if(k>.4){coverage*=1.-step(stone.own.z,worn)*step(.12,stone.inside+.3*step(.6,scrubbed));}
+   coverage*=1.-smoothstep(-.04,.04,worn-stone.own.z)*smoothstep(-.04-pixel*20.,.04+pixel*20.,stone.inside+.3*step(.6,scrubbed)-.12)*smoothstep(.2,.6,k);
    c*=1.-(1.-smoothstep(0.,.3,stone.inside))*.1*k;
    c*=1.+(stone.own.x-.5)*.14*k;
  }
@@ -144,7 +160,7 @@ fn decorated_ground(i:Output,c0:vec3<f32>,front:bool)->vec4<f32>{
  normal=ground_tilt(normal,paint_slope);
  normal=ground_tilt(normal,grain);c=source_dig_colour(c,i.world,true);var lit=ground_finish(c,normal,i.world,mix(.6,.26,wet),shine);let slant=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }
-@fragment fn fs_court(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let coat=paint_colour(i);let lit=decorated_ground(i,coat.rgb,front);if(coat.a<.5){discard;}return lit;}
+@fragment fn fs_court(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let coat=paint_colour(i);let lit=decorated_ground(i,coat.rgb,front);if(coat.a<.004){discard;}return vec4(lit.rgb,coat.a);}
 // Source laying angle is a genuine per-piece attribute. It has a dedicated
 // varying, never a fake normal or another vertex/storage/bind layout.
 struct TactileOutput{@builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) colour:vec3<f32>,@location(2) lay:f32,@location(3) view_depth:f32};

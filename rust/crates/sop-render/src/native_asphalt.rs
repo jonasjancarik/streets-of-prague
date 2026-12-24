@@ -367,6 +367,7 @@ impl crate::Renderer {
             let kerb=(22..24).contains(&i);let tread=(20..24).contains(&i);let court=i>=6&&!tread;
             let area = i == 2 || i == 3 || court;
             let sheltered = i == 4 || i == 5;
+            let paint = court && !(10..14).contains(&i);
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("asphalt unchanged ground HDR/depth"),
                     layout: Some(&pl),
@@ -396,7 +397,8 @@ impl crate::Renderer {
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: crate::source_scene::SCENE_FORMAT,
-                            blend: None,
+                            // How much of a pixel is paint comes as its alpha.
+                            blend: paint.then_some(wgpu::BlendState::ALPHA_BLENDING),
                             write_mask: wgpu::ColorWrites::ALL,
                         })],
                     }),
