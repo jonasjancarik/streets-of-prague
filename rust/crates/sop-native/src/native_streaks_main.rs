@@ -3,7 +3,7 @@
 //! world.heightAt, viewRadius() + 10, time.value)` once a frame). Reads only
 //! what this frame already drew: the lamp bank's glows (lamp heads, then the
 //! cars' and the trams' lights, as appended), the signal heads placed for the
-//! view, the actual camera, weather, lamps' `on` and the ground. The renderer
+//! view, the lit shop windows, the actual camera, weather, lamps' `on` and the ground. The renderer
 //! owns the bank; nothing in the simulation is touched.
 use crate::{App, Ground};
 use anyhow::{Context, Result};
@@ -15,6 +15,7 @@ fn glow(g: &sop_render::street_lamps::Glow) -> Light {
         at: [f64::from(g.at[0]), f64::from(g.at[1]), f64::from(g.at[2])],
         size: f64::from(g.at[3]),
         colour: [g.colour[0], g.colour[1], g.colour[2]],
+        wide: 0.,
     }
 }
 /// signals.ts update(): the lowest lamp lit (0 red, 1 amber, 2 green); red
@@ -77,6 +78,9 @@ impl App {
             mvp.context("streaks need the actual World")?;
             for g in lamps.glows.iter().chain(&lamps.vehicles.glows).chain(&lamps.trams.glows) {
                 b.offer(glow(g), height);
+            }
+            for w in gpu.renderer.window_lights() {
+                b.offer(w, height);
             }
             for s in signals.iter().filter(|s| !s.walk) {
                 b.offer(source_streaks::signal_flare(s.root, lowest(s.phase))?, height);

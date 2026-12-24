@@ -239,6 +239,21 @@ impl Renderer {
         staged.camera = Some(CameraUniform::new(camera, extent[0] as f32 / extent[1] as f32));
         Ok(staged.builder.gather())
     }
+    /// The lit shop windows and street furniture whose light lies on this frame's streets.
+    pub fn window_lights(&self) -> impl Iterator<Item = Light> + '_ {
+        let shop = sop_world::native_bins::street_props::ShopLight::REACH;
+        self.furniture_bins.as_ref().map_or(&[][..], |b| b.prop_lights()).iter().map(move |p| {
+            // A shop's pool of light lies in front of its window, a poster's under it.
+            let window = p.shape[2..] == shop;
+            let [back, up, wide, gain] = if window { [1.1, 1.7, 1.1, 2.6] } else { [0., 1.3, 0.5, 1.6] };
+            Light {
+                at: [f64::from(p.at[0] - p.shape[0] * back), f64::from(p.at[2] + up), f64::from(p.at[1] - p.shape[1] * back)],
+                size: f64::from(p.colour[..3].iter().fold(0., |m: f32, c| m.max(*c)) > 0.01),
+                colour: [p.colour[0] * gain, p.colour[1] * gain, p.colour[2] * gain],
+                wide: f64::from(wide),
+            }
+        })
+    }
     /// Nothing staged (e.g. the frame chain failed or the profile went away).
     pub fn clear_source_streaks(&self) {
         if let Some(s) = &self.source_streaks {
