@@ -150,6 +150,24 @@ const LEVEL_SAMPLES: usize = 65_536;
 /// A dense page can use its own prepaid worker space until cache transfer.
 pub const RETAINED_BYTES: usize = 96 * 1024 * 1024;
 
+/// Room that a small optional job must leave free, or `None` when it has to
+/// wait. A named wall or stretch of track already has all its ground owners.
+/// While one map tile loads it may use the free job slot, and leaves a full
+/// Source worker and retained result available. Work that nobody is about to
+/// see waits until no tile loads.
+pub fn beside_tile_bytes<T>(
+    cache: &crate::streaming::Cache<T>, other_jobs: usize, named: bool,
+) -> Option<usize> {
+    if other_jobs != 0 {
+        return None;
+    }
+    match cache.counts().pending_jobs {
+        0 => Some(0),
+        1 if named && cache.job_limit() >= 2 => Some(WORKER_BYTES + RETAINED_BYTES),
+        _ => None,
+    }
+}
+
 /// At the publication tail, decoded/encoded inputs still own their full
 /// reservation. `live` includes the donor pins, but not separately charged
 /// model loans, which were already deducted by donor_loan.

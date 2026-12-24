@@ -7,7 +7,7 @@ use sop_world::{
     chunks::Chunk,
     facade_shade::{self, Ground, Limits, RasterProjection, Source},
     streaming::{Cache, Ticket, TileId},
-    tile_job::PreparedTile,
+    tile_job::{PreparedTile, physics_budget::beside_tile_bytes},
 };
 use std::sync::{
     Arc, Weak,
@@ -239,6 +239,20 @@ pub struct Finished<R> {
     result: Result<Arc<RasterProjection>, String>,
     permit: Option<R>,
 }
+const WAY_STEPS: u8 = 4;
+/// Distance on the ground from a point to the nearest part of these tracks.
+fn track_gap(bank: &sop_world::static_tram::Prepared, kind: Kind, point: [f64; 2]) -> Option<f64> {
+    bank.parts.iter()
+        .filter(|part| part.level == 0 && part.kind == kind && !part.indices.is_empty())
+        .map(|part| {
+            let [lo, hi] = part.bounds;
+            let gap = |v: f64, axis: usize| {
+                (f64::from(lo[axis]) - v).max(v - f64::from(hi[axis])).max(0.)
+            };
+            gap(point[0], 0).hypot(gap(-point[1], 2))
+        })
+        .min_by(f64::total_cmp)
+}
 pub struct State {
     kind: Kind,
     scope: Arc<()>,
@@ -452,6 +466,34 @@ impl State {
         }
         facade_shade::needed_tram_tiles(p,self.kind,Limits::default()).map(Cow::Owned).map_err(|_|Error::Limit)
     }
+    /// The waiting tracks that the player reaches first. `way` runs from the
+    /// player to where the current movement leads, so tracks ahead come before
+    /// equally distant ones behind. Only reads: the caller passes the tile on
+    /// to `next_work_for`. Tiles with a requested picture come first.
+    pub fn next_on_way(
+        &self,
+        cache: &Cache<PreparedTile>,
+        way: [[f64; 2]; 2],
+        reach: f64,
+    ) -> Option<((bool, f64), Ticket)> {
+        self.rows.iter().filter_map(|row| {
+            if row.attempted || !row.home.current(cache)
+                || !row.needed.iter().all(|id| cache.resident(*id).is_some_and(|r| r.payload.is_some()))
+            {
+                return None;
+            }
+            let page = cache.resident(row.home.ticket.tile)?;
+            let bank = page.payload.as_ref()?.static_tram.as_ref().ok()?.as_ref()?;
+            let [from, to] = way;
+            let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+            let gap = (0..=WAY_STEPS).filter_map(|i| {
+                let t = f64::from(i) / f64::from(WAY_STEPS);
+                let at = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
+                track_gap(bank, self.kind, at).map(|gap| gap + 0.5 * length * t)
+            }).min_by(f64::total_cmp)?;
+            (gap <= reach).then_some(((!page.gpu_requested(), gap), row.home.ticket))
+        }).min_by(|(a, x), (b, y)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(x.cmp(y)))
+    }
     #[cfg(test)]
     pub fn next_work(
         &mut self,
@@ -469,9 +511,15 @@ impl State {
         only: Option<Ticket>,
     ) -> Result<Option<Work<sop_world::streaming::TemporaryCpu>>, Error> {
         self.backpressure = None;
-        if self.pending.is_some() || other_jobs != 0 || cache.counts().pending_jobs != 0 {
+        if self.pending.is_some() {
             return Ok(None);
         }
+        // A drive keeps a map tile loading almost all the time, so tracks that
+        // waited for an idle queue appeared under the car. The named tracks may
+        // use the free slot beside one tile.
+        let Some(protected) = beside_tile_bytes(cache, other_jobs, only.is_some()) else {
+            return Ok(None);
+        };
         for row in &self.rows {
             if only.is_some_and(|ticket| row.home.ticket != ticket)
                 || row.attempted || !row.home.current(cache) {
@@ -505,7 +553,7 @@ impl State {
             let temporary = pin
                 .checked_add(Limits::default().bytes)
                 .ok_or(Error::Limit)?;
-            let Some(permit) = cache.reserve_temporary_cpu(temporary) else {
+            let Some(permit) = cache.reserve_background_cpu(temporary, protected) else {
                 self.backpressure = Some("shared CPU budget");
                 continue;
             };
@@ -699,16 +747,7 @@ impl State {
             let page = cache.resident(ticket.tile)?;
             if !page.gpu_requested() { return None; }
             let bank = page.payload.as_ref()?.static_tram.as_ref().ok()?.as_ref()?;
-            let distance = bank.parts.iter()
-                .filter(|part| part.level == 0 && part.kind == self.kind && !part.indices.is_empty())
-                .map(|part| {
-                    let [lo, hi] = part.bounds;
-                    let gap = |v: f64, axis: usize| {
-                        (f64::from(lo[axis]) - v).max(v - f64::from(hi[axis])).max(0.)
-                    };
-                    gap(point[0], 0).hypot(gap(-point[1], 2))
-                })
-                .min_by(f64::total_cmp)?;
+            let distance = track_gap(bank, self.kind, point)?;
             Some((distance, ticket))
         }).min_by(|a,b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
           .map(|(_,ticket)| ticket)

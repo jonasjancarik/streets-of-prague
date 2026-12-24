@@ -30,22 +30,34 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &winit::event_loop::EventLoopProxy<Event>,
         other_jobs: usize,
-        only: Option<sop_world::streaming::Ticket>,
+        way: [[f64; 2]; 2],
+        reach: f64,
     ) -> anyhow::Result<()> {
-        if !renderer.static_tram_ready() {
+        if !renderer.static_tram_ready()
+            || self.tram_rails.pending_jobs() + self.tram_bed.pending_jobs() != 0
+        {
             return Ok(());
         }
         let other = other_jobs + self.wires_pending() + self.shades.pending_jobs()+self.water.pending_jobs();
-        let work = if self.tram_bed.pending_jobs() == 0 {
-            self.tram_rails.next_work_for(&self.cache, other, only)?
-        } else {
-            None
+        if other != 0 || self.cache.counts().pending_jobs >= self.cache.job_limit() {
+            return Ok(());
+        }
+        // Rails and their bed share one turn, so compare them with each other.
+        let rails = self.tram_rails.next_on_way(&self.cache, way, reach);
+        let bed = self.tram_bed.next_on_way(&self.cache, way, reach);
+        let (bank, ticket) = match (rails, bed) {
+            (Some((r, _)), Some((b, ticket))) if (b.0, b.1) < (r.0, r.1) => (&mut self.tram_bed, ticket),
+            (Some((_, ticket)), _) => (&mut self.tram_rails, ticket),
+            (None, Some((_, ticket))) => (&mut self.tram_bed, ticket),
+            (None, None) => return Ok(()),
         };
-        let work = if work.is_none() && self.tram_rails.pending_jobs() == 0 {
-            self.tram_bed.next_work_for(&self.cache, other, only)?
-        } else {
-            work
-        };
+        let mut work = bank.next_work_for(&self.cache, other, Some(ticket))?;
+        // Memory may refuse these tracks and still have room for lighter ones.
+        if work.is_none() && self.cache.counts().pending_jobs == 0 {
+            for bank in [&mut self.tram_rails, &mut self.tram_bed] {
+                if work.is_none() { work = bank.next_work_for(&self.cache, other, None)?; }
+            }
+        }
         let Some(work) = work else { return Ok(()) };
         let key = work.key();
         let proxy = proxy.clone();

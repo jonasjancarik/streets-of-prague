@@ -482,22 +482,6 @@ impl State {
         }
         Ok(())
     }
-    // A selected wall already has all its ground owners. While an
-    // unrelated optional tile loads, let that wall use the free job slot
-    // and leave a full Source worker and retained result available. Never
-    // admit a general background projection here.
-    fn protected_bytes<T>(cache: &Cache<T>, other_jobs: usize, selected: bool) -> Option<usize> {
-        use sop_world::tile_job::physics_budget::{RETAINED_BYTES, WORKER_BYTES};
-        if other_jobs != 0 {
-            return None;
-        }
-        match cache.counts().pending_jobs {
-            0 => Some(0),
-            1 if selected && cache.job_limit() >= 2 => Some(WORKER_BYTES + RETAINED_BYTES),
-            _ => None,
-        }
-    }
-
     pub fn next_work(
         &mut self,
         cache: &Cache<PreparedTile>,
@@ -515,7 +499,7 @@ impl State {
         if self.pending.is_some() {
             return Ok(None);
         }
-        let Some(protected) = Self::protected_bytes(cache, other_jobs, only.is_some()) else {
+        let Some(protected) = sop_world::tile_job::physics_budget::beside_tile_bytes(cache, other_jobs, only.is_some()) else {
             return Ok(None);
         };
         for row in &self.rows {
@@ -781,15 +765,15 @@ fn selected_contact_shade_uses_only_spare_time_and_memory() {
         let mut cache = Cache::<()>::new(Budget {
             tiles: 2, jobs, cpu_bytes: spare + 1024, gpu_bytes: 1,
         }).unwrap();
-        assert_eq!(State::protected_bytes(&cache, 0, false), Some(0));
+        assert_eq!(sop_world::tile_job::physics_budget::beside_tile_bytes(&cache, 0, false), Some(0));
         cache.reconcile([Demand {
             tile: TileId(62, 60), priority: 1, required: false,
             gpu_requested: true, cpu_required: false,
         }]).unwrap();
         let tile = cache.requests()[0];
-        assert_eq!(State::protected_bytes(&cache, 0, false), None);
-        assert_eq!(State::protected_bytes(&cache, 1, true), None);
-        let budget = State::protected_bytes(&cache, 0, true);
+        assert_eq!(sop_world::tile_job::physics_budget::beside_tile_bytes(&cache, 0, false), None);
+        assert_eq!(sop_world::tile_job::physics_budget::beside_tile_bytes(&cache, 1, true), None);
+        let budget = sop_world::tile_job::physics_budget::beside_tile_bytes(&cache, 0, true);
         assert_eq!(budget, (jobs == 2).then_some(spare));
         if let Some(protected) = budget {
             assert!(cache.reserve_background_cpu(1025, protected).is_none());
@@ -798,7 +782,7 @@ fn selected_contact_shade_uses_only_spare_time_and_memory() {
             drop(permit);
         }
         assert!(cache.finish(tile, Ok(((), 1))));
-        assert_eq!(State::protected_bytes(&cache, 0, true), Some(0));
+        assert_eq!(sop_world::tile_job::physics_budget::beside_tile_bytes(&cache, 0, true), Some(0));
     }
 }
 

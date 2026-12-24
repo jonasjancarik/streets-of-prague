@@ -39,7 +39,9 @@ mod probe_interest;
 mod local_mist;
 mod lamp_shadows;
 mod landmarks;
+mod tram_turn;
 mod worker_pool;
+use tram_turn::{TRAM_REACH, tram_way};
 #[cfg(feature = "rapier-physics")]
 pub(crate) use worker_pool::{WorkerRoom, retained_limit};
 #[cfg(all(test, feature = "rapier-physics"))]
@@ -2285,20 +2287,14 @@ impl Streaming {
         if plan_upgrade && let Some(p) = physics.as_deref_mut() {
             self.plan_r1_upgrade(p, external, eye, renderer, runtime, proxy, continuation)?;
         }
-        // Project the occupied street before speculative view fetches refill
-        // the queue. A valid bank alone cannot draw its ground-level rails.
+        // Project the tracks on the player's way before speculative view
+        // fetches refill the queue. A valid bank alone cannot draw its
+        // ground-level rails.
         let home = self.coverage.at(point);
-        if external == 0 && continuation.is_none() && !self.memory.pressure()
-            && self.required_gpu.complete && !self.actor_gpu_waiting()
-            && self.parking_wire_priority().is_none() && !self.upgrades.active()
-            && self.physics_jobs.is_empty() && !self.worker_pool.priority()
-            && self.overlay_ground.current(&self.cache)
-            && let Some(page) = home.and_then(|tile| self.cache.resident(tile))
-            && page.gpu_requested() && self.cache.playable(page.ticket.tile)
-            && self.cache.residents().all(|r| !(r.required() || r.cpu_required()) || r.payload.is_some())
-        {
-            let ticket = page.ticket;
-            self.start_static_tram_jobs(renderer, runtime, proxy, external, Some(ticket))?;
+        let way = tram_way(point, if options.player_air.is_none() && load_target.is_none()
+            && !(game.driving && options.car_absent) { worker_pool::street_velocity(game) } else { None });
+        if external == 0 && continuation.is_none() && self.tram_turn(physics.as_deref()) {
+            self.start_static_tram_jobs(renderer, runtime, proxy, external, way, TRAM_REACH)?;
             external += self.tram_rails.pending_jobs() + self.tram_bed.pending_jobs();
         }
         let landmark_home = load_target
@@ -2348,7 +2344,11 @@ impl Streaming {
         }
         if external==0 {self.start_wire_job(runtime,proxy,false)?;}
         self.start_foot_shade(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs(),None)?;
-        if self.overlay_ground.current(&self.cache){self.start_static_tram_jobs(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),None)?;}
+        // Then the rest, once the tiles above have had their pick of the slots.
+        if self.overlay_ground.current(&self.cache)
+            && (self.cache.counts().pending_jobs==0 || self.tram_turn(physics.as_deref())) {
+            self.start_static_tram_jobs(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),way,f64::INFINITY)?;
+        }
         self.start_water_job(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),None)?;
         let idle = external == 0 && self.cache.counts().pending_jobs == 0
             && self.physics_jobs.is_empty() && !self.upgrades.active()

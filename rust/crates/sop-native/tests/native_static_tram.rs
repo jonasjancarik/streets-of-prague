@@ -37,11 +37,23 @@ fn rail_cache(tiles: &[TileId]) -> Result<(Cache<sop_world::tile_job::PreparedTi
 #[ignore = "actual Prague Malostranska occupied rail projection with adjoining receivers"]
 fn actual_malostranska_occupied_rail() -> Result<()> {
     use sop_world::static_tram::Kind;
-    let (mut cache, _) = rail_cache(&[TileId(53,65),TileId(53,67),TileId(54,66),TileId(53,66)])?;
+    let (mut cache, mut demands) = rail_cache(&[TileId(53,65),TileId(53,67),TileId(54,66),TileId(53,66)])?;
     let home = cache.resident(TileId(53,66)).unwrap().ticket;
     let mut rails = native_static_tram_jobs::State::new(Kind::Rail)?;
     rails.reconcile(&mut cache, None)?;
     assert!(rails.next_work_for(&cache, 1, Some(home))?.is_none());
+    // While the next tile loads, only the tracks on the player's way go ahead.
+    demands.push(Demand { tile: TileId(53,68), priority: 1, required: false, cpu_required: false, gpu_requested: true });
+    cache.reconcile(demands.iter().copied())?;
+    assert_eq!(cache.requests().len(), 1);
+    assert!(rails.next_work_for(&cache, 0, None)?.is_none());
+    let p = cache.resident(home.tile).unwrap().payload.as_ref().unwrap();
+    let [x0, y0, x1, y1] = p.world.tiles[0].metadata.r#box;
+    let here = [x0.midpoint(x1), y0.midpoint(y1)];
+    assert_eq!(rails.next_on_way(&cache, [here; 2], 150.).map(|r| r.1), Some(home));
+    let away = [here[0] + 5000., here[1]];
+    assert!(rails.next_on_way(&cache, [away; 2], 150.).is_none());
+    assert_eq!(rails.next_on_way(&cache, [away, here], 3000.).map(|r| r.1), Some(home));
     let work = rails.next_work_for(&cache, 0, Some(home))?
         .context("occupied Malostranska rail projection")?;
     let done = work.run();
