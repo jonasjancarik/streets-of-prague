@@ -2,6 +2,7 @@
 //! footprints and street order; every loop charges bounded worker work.
 use crate::bounded::{Polygon, in_polygon};
 use anyhow::{Result, ensure};
+use std::ops::Range;
 pub type Point = [f64; 2];
 pub struct Edge<'a> {
     pub pts: Vec<Point>,
@@ -10,6 +11,7 @@ pub struct Edge<'a> {
     pub bridge: bool,
     pub tunnel: bool,
 }
+#[derive(Clone)]
 pub struct End<'a> {
     pub at: Point,
     pub out: Point,
@@ -33,6 +35,7 @@ pub const SCRATCH: usize = 2 * 8192 * std::mem::size_of::<Hit<'static>>()
     + 2048 * std::mem::size_of::<Point>()
     + 4096 * (std::mem::size_of::<Vec<Point>>() + 2 * std::mem::size_of::<Point>())
     + 4096 * std::mem::size_of::<End<'static>>()
+    + 2 * 2048 * std::mem::size_of::<Zebra<'static>>()
     + 8192
         * (std::mem::size_of::<Polygon>()
             + std::mem::size_of::<Vec<Point>>()
@@ -42,7 +45,121 @@ pub const SCRATCH: usize = 2 * 8192 * std::mem::size_of::<Hit<'static>>()
     + 65536 * std::mem::size_of::<&Polygon>()
     + 4096;
 const BAR: f64 = 0.5;
+/// Half the length of a bar.
+const HALF_LONG: f64 = 1.5;
 const SQUARE: f64 = 0.8660254037844387;
+/// One painted crossing: bars along the street `road`, set side by side from
+/// `at + axis * lo` to `at + axis * hi`.
+#[derive(Clone)]
+struct Zebra<'a> {
+    way: usize,
+    at: Point,
+    road: Point,
+    axis: Point,
+    lo: f64,
+    hi: f64,
+    ends: [Option<End<'a>>; 2],
+}
+impl Zebra<'_> {
+    /// How squarely the way crosses the street.
+    fn square(&self) -> f64 {
+        self.axis[1] * self.road[0] - self.axis[0] * self.road[1]
+    }
+    fn point(&self, t: f64) -> Point {
+        [self.at[0] + self.axis[0] * t, self.at[1] + self.axis[1] * t]
+    }
+    fn width(&self) -> f64 {
+        (self.hi - self.lo) * self.square() - 0.6
+    }
+    fn corners(&self) -> [Point; 4] {
+        let [a, b] = [self.point(self.lo), self.point(self.hi)];
+        let [x, y] = [self.road[0] * HALF_LONG, self.road[1] * HALF_LONG];
+        [[a[0] - x, a[1] - y], [a[0] + x, a[1] + y], [b[0] + x, b[1] + y], [b[0] - x, b[1] - y]]
+    }
+    /// The bars' middles, along the crossing.
+    fn bars(&self) -> impl Iterator<Item = Point> + '_ {
+        let k = self.square();
+        let width = self.width();
+        let n = ((width - BAR) / 1.).floor() as usize + 1;
+        let first = self.lo * k + 0.3 + (width - (BAR + (n - 1) as f64)) / 2. + BAR / 2.;
+        (0..n).map(move |i| self.point((first + i as f64) / k))
+    }
+}
+fn bar_line([at, road]: [Point; 2]) -> [Point; 2] {
+    let [x, y] = [road[0] * HALF_LONG, road[1] * HALF_LONG];
+    [[at[0] - x, at[1] - y], [at[0] + x, at[1] + y]]
+}
+fn line_shape(line: &[Point]) -> [Point; 4] {
+    let (a, b) = (line[0], line[1]);
+    let u = unit(a, b);
+    let [x, y] = [-u[1] * BAR / 2., u[0] * BAR / 2.];
+    [[a[0] - x, a[1] - y], [b[0] - x, b[1] - y], [b[0] + x, b[1] + y], [a[0] + x, a[1] + y]]
+}
+fn bar_shape(bar: [Point; 2]) -> [Point; 4] {
+    line_shape(&bar_line(bar))
+}
+/// Whether two convex shapes share more than their edges.
+fn overlap(a: &[Point; 4], b: &[Point; 4]) -> bool {
+    [a, b].into_iter().all(|shape| {
+        (0..4).all(|i| {
+            let (p, q) = (shape[i], shape[(i + 1) % 4]);
+            let normal = [p[1] - q[1], q[0] - p[0]];
+            let along = |s: &[Point; 4]| {
+                s.iter().map(|c| c[0] * normal[0] + c[1] * normal[1])
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)))
+            };
+            let ((a0, a1), (b0, b1)) = (along(a), along(b));
+            let slack = 0.01 * normal[0].hypot(normal[1]);
+            a0 + slack < b1 && b0 + slack < a1
+        })
+    })
+}
+/// A way that meets several streets inside one junction, or both carriageways
+/// of one street, is a single crossing from kerb to kerb. Its hits lie too far
+/// apart to be the same place, and each would be painted across the other.
+fn join<'a>(a: &Zebra<'a>, b: &Zebra<'a>, road: &[&Polygon], m: &mut Meter<'_>) -> Result<Option<Zebra<'a>>> {
+    let turn = a.axis[0] * b.axis[0] + a.axis[1] * b.axis[1];
+    if turn.abs() < std::f64::consts::FRAC_1_SQRT_2 {
+        return Ok(None);
+    }
+    // The outer kerbs are the two ends that lie farthest apart.
+    let mut best = (0., 0, 0);
+    for i in 0..2 {
+        for j in 0..2 {
+            let p = a.point([a.lo, a.hi][i]);
+            let q = b.point([b.lo, b.hi][j]);
+            let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+            if d > best.0 {
+                best = (d, i, j);
+            }
+        }
+    }
+    let (length, i, j) = best;
+    let (mut from, mut to) = (a.point([a.lo, a.hi][i]), b.point([b.lo, b.hi][j]));
+    let mut ends = [a.ends[i].clone(), b.ends[j].clone()];
+    // One crossing never swallows a refuge or a corner of the pavement.
+    let steps = length.ceil().max(2.) as usize;
+    for step in 1..steps {
+        let t = step as f64 / steps as f64;
+        if !in_road(road, [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t], m)? {
+            return Ok(None);
+        }
+    }
+    let same = if a.road[0] * b.road[0] + a.road[1] * b.road[1] < 0. { -1. } else { 1. };
+    let mut street = unit([0., 0.], [a.road[0] + same * b.road[0], a.road[1] + same * b.road[1]]);
+    let mut axis = unit(from, to);
+    if axis[1] * street[0] - axis[0] * street[1] < 0. {
+        std::mem::swap(&mut from, &mut to);
+        ends.swap(0, 1);
+        axis = [-axis[0], -axis[1]];
+    }
+    // The kerbs decide where the crossing runs, so turn the bars and not the way.
+    if !(0.5..=SQUARE).contains(&(axis[1] * street[0] - axis[0] * street[1])) {
+        street = [axis[1], -axis[0]];
+    }
+    let out = Zebra { way: a.way, at: from, road: street, axis, lo: 0., hi: length, ends };
+    Ok((BAR..=40.).contains(&out.width()).then_some(out))
+}
 struct Meter<'a> {
     work: u64,
     limit: u64,
@@ -371,7 +488,9 @@ pub(crate) fn crossings<'a>(
         work: 0,
     };
     let mut done = Vec::<Point>::new();
-    for pts in crossings {
+    let mut zebras = Vec::<Zebra<'a>>::new();
+    for (way, pts) in crossings.iter().enumerate() {
+        let before = zebras.len();
         for hit in hits(pts, edges, &mut m)? {
             m.take(done.len())?;
             if done
@@ -415,7 +534,8 @@ pub(crate) fn crossings<'a>(
             if !(BAR..=40.).contains(&width) {
                 continue;
             }
-            for (t0, sx) in [(lo, -1.), (hi, 1.)] {
+            let mut ends = [None, None];
+            for (end, (t0, sx)) in ends.iter_mut().zip([(lo, -1.), (hi, 1.)]) {
                 let mut t = t0 * k;
                 while t * sx < t0 * k * sx + 4.
                     && in_road(road, [px + ax * t / k, py + ay * t / k], &mut m)?
@@ -423,35 +543,78 @@ pub(crate) fn crossings<'a>(
                     t += sx * 0.1;
                 }
                 if !off(t / k) && !in_road(road, [px + ax * t / k, py + ay * t / k], &mut m)? {
-                    push(
-                        &mut out.ends,
-                        End {
-                            at: [px + ax * t / k, py + ay * t / k],
-                            out: [sx * ax, sx * ay],
-                            along: [rx, ry],
-                            width: 3.,
-                            hw: hit.hw,
-                        },
-                        4096,
-                    )?;
+                    *end = Some(End {
+                        at: [px + ax * t / k, py + ay * t / k],
+                        out: [sx * ax, sx * ay],
+                        along: [rx, ry],
+                        width: 3.,
+                        hw: hit.hw,
+                    });
                 }
             }
-            let n = ((width - BAR) / 1.).floor() as usize + 1;
-            let first = lo * k + 0.3 + (width - (BAR + (n - 1) as f64)) / 2. + BAR / 2.;
-            for i in 0..n {
+            push(
+                &mut zebras,
+                Zebra { way, at: hit.at, road: hit.road, axis: [ax, ay], lo, hi, ends },
+                2048,
+            )?;
+        }
+        let mut i = before;
+        while i < zebras.len() {
+            let mut joined = None;
+            for j in i + 1..zebras.len() {
                 m.take(1)?;
-                let t = (first + i as f64) / k;
-                let cx = px + ax * t;
-                let cy = py + ay * t;
-                push(
-                    &mut out.bars,
-                    vec![
-                        [cx - rx * 1.5, cy - ry * 1.5],
-                        [cx + rx * 1.5, cy + ry * 1.5],
-                    ],
-                    4096,
-                )?;
+                if overlap(&zebras[i].corners(), &zebras[j].corners())
+                    && let Some(one) = join(&zebras[i], &zebras[j], road, &mut m)?
+                {
+                    joined = Some((j, one));
+                    break;
+                }
             }
+            if let Some((j, one)) = joined {
+                zebras[i] = one;
+                zebras.remove(j);
+                i = before;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    // Ways that still meet, at a corner or mapped twice, share the paint: the
+    // longer crossing keeps its bars and the other one stops at them.
+    let mut order = Vec::new();
+    order.try_reserve_exact(zebras.len())?;
+    order.extend(0..zebras.len());
+    order.sort_by(|&a, &b| zebras[b].width().total_cmp(&zebras[a].width()).then(a.cmp(&b)));
+    let mut painted = Vec::<Range<usize>>::new();
+    painted.try_reserve_exact(zebras.len())?;
+    for (rank, &z) in order.iter().enumerate() {
+        let zebra = &zebras[z];
+        let shape = zebra.corners();
+        let start = out.bars.len();
+        for at in zebra.bars() {
+            m.take(1)?;
+            let bar = [at, zebra.road];
+            let mut covered = false;
+            for (other, bars) in order[..rank].iter().zip(&painted) {
+                m.take(1)?;
+                if !overlap(&shape, &zebras[*other].corners()) {
+                    continue;
+                }
+                m.take(bars.len())?;
+                if out.bars[bars.clone()].iter().any(|b| overlap(&bar_shape(bar), &line_shape(b))) {
+                    covered = true;
+                    break;
+                }
+            }
+            if !covered {
+                push(&mut out.bars, bar_line(bar).to_vec(), 4096)?;
+            }
+        }
+        painted.push(start..out.bars.len());
+    }
+    for zebra in zebras {
+        for end in zebra.ends.into_iter().flatten() {
+            push(&mut out.ends, end, 4096)?;
         }
     }
     out.work = m.work;
@@ -491,6 +654,106 @@ mod tests {
             )
             .is_err()
         );
+        Ok(())
+    }
+    fn painted<'a>(crossings: &[Vec<Point>], edges: &[Edge<'a>], road: &Polygon) -> Result<Output<'a>> {
+        super::crossings(Input { crossings, edges, road: &[road], box_: [-500., -500., 500., 500.] },
+            100_000, &|| false)
+    }
+    fn street(pts: Vec<Point>, width: f64) -> Edge<'static> {
+        Edge { pts, width, hw: "secondary", bridge: false, tunnel: false }
+    }
+    fn doubled(out: &Output<'_>) -> usize {
+        let bars: Vec<_> = out.bars.iter().map(|b| line_shape(b)).collect();
+        (0..bars.len()).flat_map(|i| (0..i).map(move |j| (i, j)))
+            .filter(|&(i, j)| overlap(&bars[i], &bars[j])).count()
+    }
+    fn square(a: f64) -> Polygon {
+        vec![vec![[-a, -a], [a, -a], [a, a], [-a, a]]]
+    }
+    #[test]
+    fn one_street_keeps_its_plain_crossing() -> Result<()> {
+        let road = vec![vec![[-50., -4.], [50., -4.], [50., 4.], [-50., 4.]]];
+        let out = painted(&[vec![[0., -8.], [0., 8.]]], &[street(vec![[-50., 0.], [50., 0.]], 8.)], &road)?;
+        assert_eq!((out.bars.len(), out.ends.len(), doubled(&out)), (7, 2, 0));
+        assert!(out.bars.iter().all(|b| (b[0][1] - b[1][1]).abs() < 1e-9 && b[1][0] - b[0][0] == 3.));
+        Ok(())
+    }
+    /// Nadrazni and Na Belidle: the way meets the centre lines of two streets
+    /// 2.8 m apart, both inside one mouth of the junction.
+    #[test]
+    fn a_way_over_two_streets_of_a_junction_is_one_crossing() -> Result<()> {
+        let way = vec![[0., 8.8], [2.34, 2.98], [3.54, 0.4], [7.29, -9.51]];
+        let edges = [
+            street(vec![[-9.93, 6.63], [-7.39, 4.69], [-1.62, 2.94], [2.34, 2.98], [6.82, 4.11]], 8.),
+            street(vec![[1.1, -4.61], [2.1, -2.61], [3.54, 0.4], [4.72, 2.16], [6.82, 4.11]], 7.),
+        ];
+        let road = vec![vec![[-20., -5.2], [20., -5.2], [20., 7.4], [-20., 7.4]]];
+        let out = painted(&[way], &edges, &road)?;
+        assert_eq!(doubled(&out), 0);
+        assert_eq!(out.ends.len(), 2);
+        let middles: Vec<Point> = out.bars.iter()
+            .map(|b| [b[0][0].midpoint(b[1][0]), b[0][1].midpoint(b[1][1])]).collect();
+        for pair in middles.windows(3) {
+            let step = |a: Point, b: Point| [b[0] - a[0], b[1] - a[1]];
+            let (a, b) = (step(pair[0], pair[1]), step(pair[1], pair[2]));
+            assert!((a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9, "one straight row: {middles:?}");
+        }
+        Ok(())
+    }
+    #[test]
+    fn carriageways_share_a_crossing_and_a_refuge_splits_it() -> Result<()> {
+        let edges = || [street(vec![[-50., 3.5], [50., 3.5]], 7.), street(vec![[50., -3.5], [-50., -3.5]], 7.)];
+        let way = [vec![[0., -12.], [0., 12.]]];
+        let open = vec![vec![[-50., -7.], [50., -7.], [50., 7.], [-50., 7.]]];
+        let out = painted(&way, &edges(), &open)?;
+        assert_eq!((out.bars.len(), out.ends.len(), doubled(&out)), (13, 2, 0));
+        let mut split = open;
+        split.push(vec![[-5., -1.], [5., -1.], [5., 1.], [-5., 1.]]);
+        let out = painted(&way, &edges(), &split)?;
+        assert_eq!((out.ends.len(), doubled(&out)), (4, 0));
+        assert!(out.bars.iter().all(|b| b[0][1].abs() > 1.), "{:?}", out.bars);
+        Ok(())
+    }
+    #[test]
+    fn ways_that_meet_at_a_corner_or_repeat_do_not_paint_over_each_other() -> Result<()> {
+        let edges = || [street(vec![[-50., 0.], [50., 0.]], 8.), street(vec![[0., -50.], [0., 50.]], 8.)];
+        let corner = [vec![[3., -9.], [3., 9.]], vec![[-9., 3.], [9., 3.]]];
+        let out = painted(&corner, &edges(), &square(5.))?;
+        assert_eq!(doubled(&out), 0);
+        assert!(out.bars.len() > 8);
+        let twice = [vec![[20., -9.], [20., 9.]], vec![[22.6, -9.], [22.6, 9.]]];
+        let road = vec![vec![[-50., -4.], [50., -4.], [50., 4.], [-50., 4.]]];
+        assert_eq!(doubled(&painted(&twice, &edges(), &road)?), 0);
+        Ok(())
+    }
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    #[ignore = "requires SOP_TEST_PRAHA_DATA pointing to the production survey"]
+    fn beta_crossings_are_painted_once() -> Result<()> {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        let data = std::path::PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").unwrap());
+        let index = crate::MapIndex::decode(&std::fs::read(data.join("index.json"))?)?;
+        let tiles: Vec<_> = index.tiles.iter().map(|t| (t[0] as i32, t[1] as i32)).collect();
+        let (next, bars, wrong) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) {
+                scope.spawn(|| while let Some(&(i, j)) = tiles.get(next.fetch_add(1, Relaxed)) {
+                    let raw = std::fs::read(data.join(format!("tiles/{i}_{j}.json"))).unwrap();
+                    let t = crate::TileMetadata::decode(&raw, &index, i, j).unwrap();
+                    if t.crossings.is_empty() { continue; }
+                    let inputs = super::super::approaches(&t, true, 256 << 20, &|| false).unwrap();
+                    let out = super::crossings(Input { crossings: &t.crossings, edges: &inputs.edges,
+                        road: &inputs.road, box_: t.r#box }, 20_000_000, &|| false).unwrap();
+                    bars.fetch_add(out.bars.len(), Relaxed);
+                    let n = doubled(&out);
+                    if n != 0 { eprintln!("wrong {i}_{j}: {n}"); wrong.fetch_add(n, Relaxed); }
+                });
+            }
+        });
+        eprintln!("{} tiles, {bars:?} bars", tiles.len());
+        assert!(bars.load(Relaxed) > 0);
+        assert_eq!(wrong.load(Relaxed), 0);
         Ok(())
     }
 }
