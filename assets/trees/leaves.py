@@ -136,7 +136,7 @@ class Card:
             v += self.r.uniform(-.09, .09)
             self.leaf("leaflet", x, y, turn + v, size * k, bright * self.r.uniform(.88, 1.12))
 
-    def pack(self):
+    def pack(self, mean=.62):
         N = self.n
         k = lambda v: v.reshape(N // 2, 2, N // 2, 2, *v.shape[2:]).mean((1, 3))
         a = k(self.alpha)
@@ -144,7 +144,7 @@ class Card:
         light = k(self.light * self.alpha) / w
         tilt = k(self.tilt * self.alpha[..., None]) / w[..., None]
         wood = k(self.wood) / w
-        light *= .62 / light[(a > .5) & (wood < .5)].mean()
+        light *= mean / light[(a > .5) & (wood < .5)].mean()
         light = np.where(wood > .5, .07 + .06 * light, np.maximum(light, .25))
         return finish(light, tilt, a)
 
@@ -205,6 +205,60 @@ def frond(seed, kind, size, gap, every, width, cover, droop=0., kept=512, order=
     return c.pack()
 
 
+def bunches(seed, kind, size, wide=.036, shoots=9, kept=256):
+    """Three metres of branch from far away: many narrow side shoots, no two alike, with sky
+    between them, and along each a chain of bunches of leaves about a foot wide. Every bunch is
+    a small dome, bright on top and dark at its foot. Broad lobes would make the whole branch
+    look like one huge leaf."""
+    c = Card(seed, kept)
+    r = c.r
+    domes = []
+
+    def leaf(p, a, reach, bright, lean):
+        way = np.array([np.cos(a), np.sin(a)])
+        if abs(p[0] + way[0] * reach) > .49 or not .01 < p[1] + way[1] * reach < .99: return
+        if kind == "compound":
+            for v, q in ((1.3, .7), (-1.3, .7), (.62, .95), (-.62, .95), (0, 1)): c.leaf("leaflet", *p, a + v, reach * q, bright * r.uniform(.9, 1.1), lean)
+        else: c.leaf(kind, *p, a, reach, bright, lean)
+
+    def shoot(p, turn, length, thick, fork):
+        steps = max(1, int(round(length / (wide * 1.45))))
+        curl = r.uniform(-.5, .5)
+        for k in range(steps):
+            turn += curl / steps + r.uniform(-.16, .16)
+            q = p + np.array([np.cos(turn), np.sin(turn)]) * length / steps
+            if abs(q[0]) > .455 or q[1] > .955: break
+            c.twig(p, q, thick, thick * .8)
+            p, thick = q, thick * .8
+            domes.append((p + r.normal(0, wide * .25, 2), wide * r.uniform(.70, 1.30) * (1 - .25 * k / steps), r.uniform(.48, 1.28)))
+            if fork and k < steps - 1 and r.random() < .75: shoot(p, turn + r.choice((-1, 1)) * r.uniform(.6, 1.0), length * (1 - k / steps) * r.uniform(.25, .50), thick * .7, 0)
+
+    p, turn = np.zeros(2), np.pi / 2
+    for k in range(shoots):
+        turn += r.uniform(-.14, .14) - (turn - np.pi / 2) * .4
+        q = p + np.array([np.cos(turn), np.sin(turn)]) * .80 / shoots
+        c.twig(p, q, .0055 * (1 - k / shoots * .7), .0055 * (1 - (k + 1) / shoots * .7))
+        for side in (-1, 1):
+            at = p + (q - p) * r.uniform(0, 1)
+            reach = .52 * np.sin(np.pi * min(1, .20 + k / shoots * .82)) ** .6 * r.uniform(.45, 1.15)
+            shoot(at, turn + side * (1.15 - .50 * k / shoots + r.uniform(-.18, .18)), reach, .0030, 1)
+        p = q
+    shoot(p, turn, .17, .0025, 0)
+    for p, own, high in [domes[k] for k in r.permutation(len(domes))]:
+        long, turn = r.uniform(1., 1.5), r.uniform(0, 7)
+        count = int(round(1.9 * long * (own / size) ** 2)) + 4
+        for k in range(count):
+            # From the foot of the dome to its top.
+            up = (k + .5) / count
+            a = k * 2.4 + r.uniform(-.7, .7)
+            out = own * np.sqrt(1 - up) * r.uniform(.45, 1.05)
+            u, v = np.cos(a) * out * long, np.sin(a) * out
+            at = p + np.array([u * np.cos(turn) - v * np.sin(turn), u * np.sin(turn) + v * np.cos(turn)])
+            way = (at - p) / own
+            leaf(at, np.arctan2(way[1], way[0]) + r.uniform(-.8, .8), size * r.uniform(.70, 1.10), high * (.36 + 1.0 * up) * r.uniform(.84, 1.16), way * .95)
+    return c.pack(.66)
+
+
 def picture(name, thicken):
     """The older twig and spruce pictures, squared up on their stems as build.py does."""
     im = Image.open(HERE / f"{name}.webp").convert("RGBA")
@@ -225,8 +279,7 @@ def picture(name, thicken):
 
 
 def main():
-    far = [frond(41, "heart", .048, .027, .040, .46, .57, 0, 256, 2, 1.25), frond(42, "lobed", .066, .040, .080, .46, .62, 0, 256, 2, 1.25),
-           frond(43, "compound", .072, .055, .085, .46, .58, 0, 256, 2, 1.0), frond(44, "oval", .040, .020, .036, .46, .52, 0, 256, 2, 1.25)]
+    far = [bunches(41, "heart", .029, .034), bunches(45, "lobed", .032, .031, 8), bunches(43, "compound", .033, .036, 8), bunches(44, "oval", .026, .032, 10)]
     cells = [frond(3, "heart", .098, .046, .042, .46, .52), frond(5, "lobed", .150, .070, .105, .42, .54), frond(8, "compound", .165, .12, .13, .40, .54),
              frond(12, "oval", .078, .028, .044, .47, .38), np.vstack([np.hstack(far[2:]), np.hstack(far[:2])]), frond(15, "pinnate", .22, .075, .052, .42, .42),
              picture("twig", 1.6), picture("needle", 0)]

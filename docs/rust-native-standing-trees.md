@@ -15,6 +15,9 @@ four sprays along each. Boughs, trunk and collisions are as they were.
   (`shadow` in `wood.rs`). The shadow pass draws as many triangles as before.
 - Triangles near you, small and large crown: 3986 and 5096 (were 2492 and 3193), medium 3352
   and 4309, low 1519 and 1831. Far and overhead crowns keep their meshes.
+- Every card of a far or overhead crown is a three-metre branch (`bunches` in `leaves.py`): many
+  narrow shoots with bunches of leaves a foot wide. Broad lobes in that picture, or the near
+  sprays on such a large card, look like huge maple leaves from above.
 - `preview.py --shade` puts the street in a building's shadow.
 - A tree's green follows the aerial photograph, but its red stays under three quarters of its
   green (`leaf_tint` in `crowns.wgsl`): dry crowns and roofs read from the photograph made one

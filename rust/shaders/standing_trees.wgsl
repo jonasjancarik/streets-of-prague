@@ -81,8 +81,9 @@ fn over_car(world:vec3<f32>)->bool{
  let card=leaf_card(i);
  if(card){
    let species=u32(i.tuft.x+.5);let leafy=i.state.w>.5;
-   let leaf=leaf_picture(select(6u,species_cell(species,i.tuft.y>.5),leafy),i.uv);
-   if(select(leaf.a,leaf_cover(leaf.a,i.uv*select(1.,.5,i.tuft.y>.5)),leafy)*card_facing(i)<.40||(!leafy&&fract(i.part.z*7.13)<.62)){discard;}
+   // Every card of a distant crown is a whole branch.
+   let branch=i.tuft.y>.5||i.part.y< -3.5;let leaf=leaf_picture(select(6u,species_cell(species,branch),leafy),i.uv);
+   if(select(leaf.a,leaf_cover(leaf.a,i.uv*select(1.,.25,branch)),leafy)*card_facing(i)<.40||(!leafy&&fract(i.part.z*7.13)<.62)){discard;}
    if(leafy){
      let turn=clamp(frame.season.x*1.7-clamp(i.state.y+(i.part.z-.5)*.3,0.,1.)*.7,0.,1.)*changes;
      c=year_color(leaf_green(c,i.part.z,i.part.w),i.state.y,changes,turn,i.state.z,1.)*leaf.r*1.6;
