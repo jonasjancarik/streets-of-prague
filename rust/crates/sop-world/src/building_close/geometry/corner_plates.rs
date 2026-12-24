@@ -16,8 +16,8 @@ struct Relief {
     from: V,
 }
 impl Relief {
-    fn new(from: V) -> Self {
-        let size = REACH.map(|r| (r / CELL) as usize);
+    fn new(from: V, reach: V) -> Self {
+        let size = reach.map(|r| (r / CELL).ceil() as usize);
         Self { cells: vec![[f32::INFINITY, f32::NEG_INFINITY]; size[0] * size[1]], size, from }
     }
     fn span(&self, k: usize, lo: f64, hi: f64) -> std::ops::Range<usize> {
@@ -34,19 +34,22 @@ impl Relief {
             }
         }
     }
-    /// How far the wall stands out behind a plate there, or nothing if it isn't flat.
-    fn flat(&self, [u, h]: V) -> Option<f64> {
-        let mut depth = [f32::INFINITY, f32::NEG_INFINITY];
-        for y in self.span(1, h - HALF[1], h + HALF[1]) {
-            for x in self.span(0, u - HALF[0], u + HALF[0]) {
+    /// How far the wall stands out behind a plate there, or nothing if it has no hold: most
+    /// of it must lie in one plane, as on plaster or on banded stone with grooves between.
+    fn flat(&self, at: V, half: V) -> Option<f64> {
+        let mut seen = Vec::new();
+        for y in self.span(1, at[1] - half[1], at[1] + half[1]) {
+            for x in self.span(0, at[0] - half[0], at[0] + half[0]) {
                 let c = self.cells[y * self.size[0] + x];
                 if c[0] > c[1] {
                     return None;
                 }
-                depth = [depth[0].min(c[0]), depth[1].max(c[1])];
+                seen.push(c[1]);
             }
         }
-        (depth[1] - depth[0] < 0.016 && (-0.01..0.055).contains(&depth[1])).then_some(f64::from(depth[1]))
+        let top = seen.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let held = seen.iter().filter(|d| **d > top - 0.012).count();
+        (held * 9 >= seen.len() * 5 && seen.iter().all(|d| *d > top - 0.07) && (-0.01..0.12).contains(&top)).then_some(f64::from(top))
     }
 }
 
@@ -89,8 +92,10 @@ impl<M: Fn(usize, usize) -> usize> Front<'_, M> {
             })
         })
     }
-    /// Adds a mount near each end that has none yet. `positions` are the finished front's.
-    pub fn mounts(&self, positions: &[f32], mounts: &mut Vec<f32>) {
+    /// Adds a mount near each end that has none yet, and brings those the kit chose by the
+    /// wall's plan, and the `doors`' plates, out to the stone. `positions` are the finished
+    /// front's.
+    pub fn mounts(&self, positions: &[f32], mounts: &mut Vec<f32>, doors: &mut [f32]) {
         let input = &self.wall.input;
         let place = |v: &InputVertex| DVec3::from_array(v.vertex.position.map(f64::from));
         let Some(first) = input.first() else { return };
@@ -105,19 +110,33 @@ impl<M: Fn(usize, usize) -> usize> Front<'_, M> {
         let out = DVec3::from_array(self.wall.normal.map(f64::from)).normalize_or_zero();
         let up = f64::from(first.facade[1]) - origin.y;
         let local = |p: DVec3| [u0 + (p - origin).dot(run), p.y + up, (p - origin).dot(out)];
-        let there = mounts.as_chunks::<3>().0.iter().map(|m| local(DVec3::from_array(m.map(f64::from)))[0]).collect::<Vec<_>>();
-        for end in [false, true] {
-            if there.iter().any(|u| if end { self.width - u < REACH[0] } else { *u < REACH[0] }) {
-                continue;
-            }
-            let from = [if end { self.width - REACH[0] } else { 0. }, self.wall.pavement(if end { self.width } else { 0. }, self.width).max(-2.) + 2.];
-            let mut relief = Relief::new(from);
+        let wall = |relief: &mut Relief| {
             for t in positions.as_chunks::<9>().0 {
                 let t: [[f64; 3]; 3] = std::array::from_fn(|i| local(DVec3::new(f64::from(t[i * 3]), f64::from(t[i * 3 + 1]), f64::from(t[i * 3 + 2]))));
                 if t.iter().all(|p| p[2] > -0.4 && p[2] < 1.) {
                     relief.add(t);
                 }
             }
+        };
+        for (points, half) in [(&mut mounts[..], [0.40, 0.21]), (doors, [0.15, 0.24])] {
+            for m in points.as_chunks_mut::<3>().0 {
+                let at = DVec3::from_array(m.map(f64::from));
+                let [u, h, _] = local(at);
+                let mut relief = Relief::new([u - half[0], h - half[1]], half.map(|v| v * 2.));
+                wall(&mut relief);
+                if let Some(depth) = relief.flat([u, h], half).filter(|d| *d > 0.) {
+                    *m = (at + out * depth).to_array().map(|v| v as f32);
+                }
+            }
+        }
+        let there = mounts.as_chunks::<3>().0.iter().map(|m| local(DVec3::from_array(m.map(f64::from)))[0]).collect::<Vec<_>>();
+        for end in [false, true] {
+            if there.iter().any(|u| if end { self.width - u < REACH[0] } else { *u < REACH[0] }) {
+                continue;
+            }
+            let from = [if end { self.width - REACH[0] } else { 0. }, self.wall.pavement(if end { self.width } else { 0. }, self.width).max(-2.) + 2.];
+            let mut relief = Relief::new(from, REACH);
+            wall(&mut relief);
             let mut best = None::<(f64, V, f64)>;
             for i in 0..44 {
                 let inset = 0.50 + i as f64 * 0.14;
@@ -134,7 +153,7 @@ impl<M: Fn(usize, usize) -> usize> Front<'_, M> {
                     if best.is_some_and(|b| b.0 <= cost) || (above < 3. && self.busy.iter().any(|b| u + HALF[0] > b[0] && u - HALF[0] < b[1])) || self.opening([u, h]) {
                         continue;
                     }
-                    if let Some(depth) = relief.flat([u, h]) {
+                    if let Some(depth) = relief.flat([u, h], HALF) {
                         best = Some((cost, [u, h], depth));
                     }
                 }
@@ -147,17 +166,31 @@ impl<M: Fn(usize, usize) -> usize> Front<'_, M> {
 }
 #[test]
 fn a_plate_needs_flat_wall_behind_it() {
-    let mut r = Relief::new([0., 2.]);
+    let at = |r: &Relief, u: f64, h: f64| r.flat([u, h], HALF);
+    let mut r = Relief::new([0., 2.], REACH);
     let quad = |r: &mut Relief, [l, b, rt, t]: [f64; 4], z: f64| {
         r.add([[l, b, z], [rt, b, z], [rt, t, z]]);
         r.add([[l, b, z], [rt, t, z], [l, t, z]]);
     };
     quad(&mut r, [0., 0., 8., 9.], 0.);
-    assert_eq!(r.flat([1., 3.]), Some(0.));
-    // Beside a window, on a panel that stands out a little, and across its edge.
-    quad(&mut r, [2., 2.5, 3., 4.], -0.2);
-    assert!(r.flat([1.4, 3.]).is_some() && r.flat([1.7, 3.]).is_none());
-    let mut r = Relief::new([0., 2.]);
+    assert_eq!(at(&r, 1., 3.), Some(0.));
+    // Beside a window and in it.
+    quad(&mut r, [2.88, 2.48, 4., 4.], 0.2);
+    assert!(at(&r, 2.3, 3.).is_some() && at(&r, 2.7, 3.).is_none());
+    // On a panel that stands out a little, and where nothing is.
+    let mut r = Relief::new([0., 2.], REACH);
     quad(&mut r, [0., 0., 4., 9.], 0.03);
-    assert!((r.flat([1., 5.]).unwrap() - 0.03).abs() < 1e-6 && r.flat([4., 5.]).is_none());
+    assert!((at(&r, 1., 5.).unwrap() - 0.03).abs() < 1e-6 && at(&r, 4., 5.).is_none());
+    // Across the grooves of banded stone, but not on one moulding alone.
+    let mut r = Relief::new([0., 2.], REACH);
+    quad(&mut r, [0., 0., 8., 9.], 0.);
+    for k in 0..12 {
+        let b = 2. + 0.4 * k as f64;
+        quad(&mut r, [0., b + 0.04, 8., b + 0.36], 0.05);
+    }
+    assert!((at(&r, 2., 3.).unwrap() - 0.05).abs() < 1e-6);
+    let mut r = Relief::new([0., 2.], REACH);
+    quad(&mut r, [0., 0., 8., 9.], 0.);
+    quad(&mut r, [0., 3., 8., 3.1], 0.05);
+    assert!(at(&r, 2., 3.).is_none());
 }

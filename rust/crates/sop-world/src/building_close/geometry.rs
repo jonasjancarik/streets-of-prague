@@ -1020,12 +1020,12 @@ pub(crate) fn prepare_limited(
         ensure!(out.meter.output_bytes*2+out.meter.scratch+proof_bytes<=limit,"close actual Source None phase");
         return Err(SourceNone{source:Arc::downgrade(&source),key,ordinal,work:out.meter.work}.into());
     }
-    let mut plates = auxiliaries.plates;
-    corner_plates::Front { wall: w, width, bay, bays, ground, storey, busy: &auxiliaries.busy, module: &module_at }.mounts(&out.fields[0], &mut plates);
+    let [mut plates, mut doors] = [auxiliaries.plates, auxiliaries.doors];
+    corner_plates::Front { wall: w, width, bay, bays, ground, storey, busy: &auxiliaries.busy, module: &module_at }.mounts(&out.fields[0], &mut plates, &mut doors);
     for (field, words) in [
         (8, plates),
         (9, auxiliaries.plaques),
-        (10, auxiliaries.doors),
+        (10, doors),
     ] {
         out.sidecar(field, &words)?;
     }
