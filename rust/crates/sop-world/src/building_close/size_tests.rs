@@ -560,7 +560,28 @@ fn write_ground() -> Result<()> {
         }
         println!("weeds {}, long grass at edges {}, at fences {}, at trunks {}", stands[0], stands[1], stands[2], stands[3]);
     }
-    let head = serde_json::json!({"at": [x, tile.world.ground(x, y), -y], "tile": [id.0, id.1], "groups": groups});
+    // What wet ground shows again: the fronts (position, normal, colour, metres along and
+    // up, the wall's number), the lamps, and the maps that tell where walls and kerbs are.
+    if let Some(shell) = tile.shell.as_ref().map_err(|e| anyhow::anyhow!("{e}"))? {
+        let close = shell.close.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let body = close.walls.iter().flat_map(|w| w.input.iter().map(move |v| (w.id, v))).flat_map(|(id, v)| {
+            let (p, n, c) = (v.vertex.position, v.vertex.normal, v.vertex.color);
+            [p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], v.facade[0] + 1000. * (id % 997) as f32, v.facade[1]]
+        }).collect();
+        put("walls", "walls".into(), serde_json::Value::Null, body);
+    }
+    let lamps = crate::street_lamps::Source::decode(&index, &ready(files.read("lamps.bin.gz"))?, &sop_core::network::GraphBudget::new(Default::default()))?;
+    let mut body = Vec::new();
+    lamps.near([x, y], 150., 5600, |r| body.extend([r.point[0] as f32, tile.world.ground(r.point[0], r.point[1]) as f32, -r.point[1] as f32, f32::from(r.kind)]))?;
+    put("lamps", "lamps".into(), serde_json::Value::Null, body);
+    if let Some(relief) = relief {
+        let side = relief.sky.extent[0];
+        put("sky", "sky".into(), side.into(), relief.sky.texels.iter().map(|&v| f32::from(v)).collect());
+        if let Some(cues) = &relief.cues {
+            put("cues", "cues".into(), cues.side.into(), cues.texels.iter().map(|&v| f32::from(v)).collect());
+        }
+    }
+    let head = serde_json::json!({"at": [x, tile.world.ground(x, y), -y], "tile": [id.0, id.1], "box": tile.world.tiles[0].metadata.r#box, "groups": groups});
     let mut out = serde_json::to_vec(&head)?;
     out.push(b'\n');
     out.extend(words.iter().flat_map(|v| v.to_le_bytes()));
