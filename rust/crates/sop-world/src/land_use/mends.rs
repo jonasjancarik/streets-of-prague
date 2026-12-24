@@ -76,6 +76,12 @@ fn from_side(sides: &[Side], [s, o]: Point) -> f64 {
         near.min(ds.hypot(d_o))
     })
 }
+// Shares of the kinds of dig on asphalt, one above the other: along the street for a
+// pipe, across it, a whole lane relaid, a patch; the rest are potholes.
+const TRENCH: f64 = 0.34;
+const ACROSS: f64 = 0.62;
+const RELAID: f64 = 0.7;
+const PATCH: f64 = 0.86;
 /// The mends of one street stretch, in the order they lie along it.
 pub(super) fn choose(r: &Street, start: Point, total: f64, width: f64, lanes: &[f64], cobbled: bool) -> Vec<Mend> {
     let key = start.map(|v| (v * 2.).round());
@@ -104,13 +110,13 @@ pub(super) fn choose(r: &Street, start: Point, total: f64, width: f64, lanes: &[
         let (long, wide, side) = if cobbled {
             // A strip across, or a hollow filled in haste.
             if kind < 0.55 { (0.7 + at(3) * 0.4, width - 0.3, 0.) } else { (0.8 + at(3) * 1.6, 0.7 + at(4) * 0.8, room(1.5)) }
-        } else if kind < 0.26 {
+        } else if kind < TRENCH {
             (12. + at(3) * 26., 0.65 + at(4) * 0.35, room(1.))
-        } else if kind < 0.5 {
+        } else if kind < ACROSS {
             (0.75 + at(3) * 0.5, width - 0.2, 0.)
-        } else if kind < 0.64 && lane > 2.4 {
+        } else if kind < RELAID && lane > 2.4 {
             (12. + at(3) * 22., lane - 0.3, centre)
-        } else if kind < 0.86 {
+        } else if kind < PATCH {
             let wide = (1. + at(4) * 1.6).min(lane - 0.4);
             (2. + at(3) * 6., wide, centre + (at(2) - 0.5) * (lane - wide - 0.3).max(0.))
         } else {
@@ -119,16 +125,17 @@ pub(super) fn choose(r: &Street, start: Point, total: f64, width: f64, lanes: &[
         let long = long.min(total - 7. - s);
         if long >= 0.6 && wide >= 0.5 {
             let mut mend = Mend { from: s, long, side, wide, tone: 1. + (at(5) * 63.).floor(), skew: 0., arm: None };
-            let trench = !cobbled && kind < 0.26;
-            let across = !cobbled && (0.26..0.5).contains(&kind);
+            let trench = !cobbled && kind < TRENCH;
+            let across = !cobbled && (TRENCH..ACROSS).contains(&kind);
             if trench && at(8) < 0.5 && long > 6. {
                 // The pipe turns off to a house.
                 let a = 1.5 + at(9) * (long - 4.);
                 let b = a + 0.7 + at(4) * 0.3;
                 mend.arm = Some(if at(10) < 0.5 { [a, b, side, width / 2. - 0.05] } else { [a, b, 0.05 - width / 2., side] });
-            } else if across && at(8) < 0.6 {
-                mend.skew = (at(9) - 0.5) * 0.5;
-            } else if !cobbled && (0.64..0.86).contains(&kind) && long > 2.2 {
+            } else if across && at(8) < 0.3 {
+                // Sawn square across, or nearly so.
+                mend.skew = (at(9) - 0.5) * 0.2;
+            } else if !cobbled && (RELAID..PATCH).contains(&kind) && long > 2.2 {
                 if at(8) < 0.4 {
                     // Dug again beside it, so the two make an L.
                     let deep = (0.6 + at(9) * 0.9).min(width / 2. - 0.15 - side.abs() - wide / 2.);
@@ -140,7 +147,7 @@ pub(super) fn choose(r: &Street, start: Point, total: f64, width: f64, lanes: &[
                         mend.arm = Some([a, b, side.min(end), side.max(end)]);
                     }
                 } else if at(8) < 0.75 {
-                    mend.skew = (at(9) - 0.5) * 0.36;
+                    mend.skew = (at(9) - 0.5) * 0.12;
                 }
             }
             out.push(mend);

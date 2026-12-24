@@ -171,14 +171,16 @@ fn worn_asphalt(c0:vec3<f32>,p:vec2<f32>,s:Street,pixel:f32)->Worn{
   // Bitumen brushed along the saw cut, or a bare joint that opens up.
   let e=road_mend.x;let brushed=step(.4,road_mend.y);
   let reach=.022+.03*road_mend.y+bend.x*.012;
-  let band=(1.-smoothstep(reach-.004-pixel*.5,reach+pixel*.5,e))*brushed*min(1.,.05/max(pixel,.05));
-  c=mix(c,vec3(.022,.022,.024)*(.8+.5*road_noise(p*21.)),band*.92);flat_=max(flat_,band);shine=max(shine,band*.2);
+  // The brush ran unevenly and traffic has worn it since, so it fades out.
+  let kept=smoothstep(.25,.6,road_noise(p*2.7+vec2(19.))*.6+road_noise(p*23.)*.4);
+  let band=(1.-smoothstep(reach-.016-pixel*.5,reach+pixel*.5,e))*brushed*kept*min(1.,.05/max(pixel,.05));
+  c=mix(c,vec3(.034,.034,.036)*(.8+.5*road_noise(p*21.)),band*.7);flat_=max(flat_,band);shine=max(shine,band*.2);
   rough=mix(rough,.36+.2*road_noise(p*9.),band);
   // New fill stands a little high; old fill has sunk under the wheels.
   let level=select(-.5,.4,road_mend.z>1.5);
   let inward=road_mend_way*near;
   slope+=inward*(level*(1.-smoothstep(.004,.022,e))+brushed*.4*((1.-smoothstep(0.,.008,e))-smoothstep(reach*.6,reach,e)*band));
-  c*=1.-(1.-smoothstep(.005,.012+pixel,e))*(1.-brushed)*.6*min(1.,.02/max(pixel,.02));
+  c*=1.-(1.-smoothstep(.005,.014+pixel,e))*(1.-brushed)*.5*min(1.,.02/max(pixel,.02));
  }
  // Parked cars drip oil; the bay under them darkens with it.
  let parked=smoothstep(.55,.8,s.busy)*s.road;

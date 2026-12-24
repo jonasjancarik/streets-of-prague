@@ -119,15 +119,16 @@ fn road_mended(i:Output)->vec4<f32>{
     let pixel=length(fwidth(p));
     let edge=i.lay-tone*8.+(road_noise(p*9.)-.5)*.012;
     road_mend=vec3(edge,h.y,select(1.,2.,h.x<.55));
-    // Fresh asphalt is nearly black, then it bleaches past the road around it.
-    let shade=select(mix(.82,1.32,h.z),mix(.4,.66,h.z),h.x<.55);
+    // Fresh asphalt is a shade darker, then it bleaches past the road around it.
+    let shade=select(mix(.82,1.06,h.z),mix(.6,.8,h.z),h.x<.55);
     var o=i;
-    o.color=vec3(.1221,.1221,.1274)*shade*mix(vec3(1.),vec3(.96,.99,1.05),step(h.x,.55));
+    // Of the road's own colour (sop-world bounded.rs).
+    o.color=vec3(.195,.192,.19)*shade*mix(vec3(1.),vec3(.98,1.,1.015),step(h.x,.55));
     o.normal=vec3(0.,1.,0.);
     let c=road_surface(o,o.normal,false,true);
     // The kerb and the pavement behind it stay whole.
     let inside=smoothstep(-.04,.04,(ground_cue(p).r-.5)*6.4-.1);
-    return vec4(c.rgb,smoothstep(0.,max(pixel,.004),edge)*inside);
+    return vec4(c.rgb,smoothstep(0.,max(pixel*1.5,.012),edge)*inside);
 }
 // An old line or a utility's spray (tones from 64 up).
 fn road_marked(i:Output)->vec4<f32>{

@@ -159,6 +159,12 @@ fn ends(e: &Street) -> Result<(&str, &str)> {
         e.v.as_deref().context("wear street end")?,
     ))
 }
+/// Metres over which a wheel track fades at the end of its street.
+const SCATTER: f64 = 9.;
+fn shade_in(t: f64) -> f64 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
 fn street(
     e: &Edge<'_>,
     ways: &Ways<'_>,
@@ -238,6 +244,13 @@ fn street(
     };
     let first = junction(u, e.pts[0]);
     let last = junction(v, *e.pts.last().unwrap());
+    // Where the traffic turns off or stops, the tracks scatter over a few metres.
+    let ends_here = |id: &str, p: Point| {
+        ways.get(id).is_none_or(|a| a[1].is_none() || a[2].is_some())
+            && (0..4).all(|i| (p[i % 2] - bounds[i]).abs() >= 0.05)
+    };
+    let scatter = [ends_here(u, e.pts[0]), ends_here(v, *e.pts.last().unwrap())];
+    let kept = |on: bool, s: f64| if on { shade_in(s / SCATTER) } else { 1. };
     let busy = (0.55 + width / 16.).min(1.);
     let alpha = mesh.extra.as_mut().unwrap();
     for &d in offsets {
@@ -249,6 +262,7 @@ fn street(
                 .max(0.);
             let weight = (0.62 + (rnd(round(mid[0]), round(mid[1]), 1) - 0.5) * 2. * 0.26) * busy
                 + 0.34 * wait * wait;
+            let weight = weight * kept(scatter[0], s) * kept(scatter[1], total - s);
             for [x, y] in [
                 offset_point(&pts, i, d + 0.6),
                 mid,
@@ -323,12 +337,15 @@ mod tests {
         }
         // FNV over Float32 positions and alpha then Uint32 indices from
         // ground.ts streetWear, with one interior three-way junction. Without its
-        // patches, which `mends` replaced; the oil matched to the bit.
+        // patches, which `mends` replaced; the oil matched to the bit until the tracks
+        // were made to fade at both ends (`SCATTER`), which changed these digests.
+        let mut found = Vec::new();
+        let mut expected = Vec::new();
         for (lanes, oneway, count, digest) in [
-            (0, false, 1608, 1550220126u32),
-            (3, true, 2412, 2055869672),
-            (4, false, 3216, 1825502876),
-            (1, true, 804, 3708696924),
+            (0, false, 1608, 1571063621u32),
+            (3, true, 2412, 351287259),
+            (4, false, 3216, 2071583284),
+            (1, true, 804, 3883418837),
         ] {
             let r: Street = serde_json::from_value(
                 serde_json::json!({"u":"11","v":"22","hw":"primary","width":10,"lanes":lanes,"oneway":oneway,"pts":[[-40.25,-20],[80,11],[120,60],[200,60]]}),
@@ -359,7 +376,8 @@ mod tests {
                     h = (h ^ u32::from(b)).wrapping_mul(16777619)
                 }
             }
-            assert_eq!((mesh.indices.len(), h), (count, digest), "{lanes}");
+            found.push((mesh.indices.len(), h));
+            expected.push((count, digest));
             m.limit = 1;
             assert!(
                 street(
@@ -372,6 +390,31 @@ mod tests {
                 )
                 .is_err()
             );
+        }
+        assert_eq!(found, expected);
+        Ok(())
+    }
+    #[test]
+    fn tracks_fade_at_a_junction_but_run_on_into_the_next_tile() -> Result<()> {
+        let mut ways = Ways::new();
+        for b in ["22", "33", "44"] {
+            way(&mut ways, "11", b)
+        }
+        way(&mut ways, "22", "11");
+        let road: Street = serde_json::from_value(
+            serde_json::json!({"u":"11","v":"22","hw":"primary","width":7,"lanes":1,"oneway":true,"pts":[[0,0],[100,0]]}),
+        )?;
+        for (east, last_fades) in [(210., true), (100., false)] {
+            let e = Edge { road: &road, pts: road.pts.clone() };
+            let mut mesh = empty();
+            let mut m = Meter { work_limit: crate::land_use::WORK, limit: 1024 * 1024, retained: 0, stats: Default::default(), cancel: &|| false };
+            street(&e, &ways, [-210., -210., east, 210.], &mut mesh, &mut m, 0)?;
+            let extra = mesh.extra.unwrap();
+            // The middle of every three points across carries the weight.
+            let track: Vec<f64> = extra.iter().skip(1).step_by(3).copied().take(26).collect();
+            assert!(track[0] == 0. && track[1] < 0.5 && track[1] < track[2], "{track:?}");
+            assert_eq!(track[25] == 0., last_fades, "{track:?}");
+            assert!(track[4..22].iter().all(|w| *w > 0.2), "{track:?}");
         }
         Ok(())
     }
