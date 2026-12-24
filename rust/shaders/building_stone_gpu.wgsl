@@ -105,7 +105,8 @@ fn color_at(input:Output,f:vec4<f32>,width:f32)->vec4<f32>{
  }
  // NATIVE_STREET_TAGS
  wall=wall*((scan(f,input.detail).r-.5)*.52+1.);var contact=1.;if(kind==2.){contact=clamp(input.detail.w*1.25+1.,.60,1.);}
- wall=wall*(input.detail.y*contact*mix(1.,.84,frame.parameters.x));return vec4(wall,1.);
+ // Rain wets the whole wall, and what splashes up from the pavement soaks its foot.
+ wall=wall*(input.detail.y*contact*mix(1.,.84-.26*(1.-smoothstep(.08+.05*sin(f.x*2.3),.4+.07*sin(f.x*3.7)+.04*sin(f.x*9.1),f.y)),frame.parameters.x));return vec4(wall,1.);
 }
 fn relief_view(input:Output,f:vec4<f32>)->vec3<f32>{let n=normalize(input.geometry_normal);let tangent=vec3(n.z,0.,-n.x);let slope=(scan(f,input.detail).gb-vec2(.5))*.41;let perturbed=normalize((n+tangent*vec3(slope.x))+cross(tangent,n)*vec3(slope.y));return normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);}
 @fragment fn fs_hdr(input:Output)->@location(0) vec4<f32>{cut(input.world);let f=facade_at(input.facade);let width=width_at(f);let diffuse=color_at(input,f,width);let nv=relief_view(input,f);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);

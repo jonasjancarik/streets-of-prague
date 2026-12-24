@@ -60,7 +60,8 @@ fn bare_wall(base:vec3<f32>,f:vec4<f32>,width:f32,grain:f32)->vec3<f32>{
   }
   diffuse=bare_wall(diffuse,f,width,texel.r-.5);
  }
- diffuse=grime(diffuse,f,width)*mix(1.,.84,frame.parameters.x);
+ // Rain wets the whole wall, and what splashes up from the pavement soaks its foot.
+ diffuse=grime(diffuse,f,width)*mix(1.,.84-.26*(1.-smoothstep(.08+.05*sin(f.x*2.3),.4+.07*sin(f.x*3.7)+.04*sin(f.x*9.1),f.y)),frame.parameters.x);
  let nv=normalize((transforms.view*vec4(transforms.relief_normal*n,0.)).xyz);
  let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
  let wall=diffuse;if(modules){diffuse=window_behind(input,f,b,wall,width);}

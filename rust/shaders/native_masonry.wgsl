@@ -280,7 +280,8 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
   }else{s.slope=s.slope*select(select(.7,.5,coarse),.32,style==3.);}
   coat.slope=coat.slope+s.slope*k;wall=wall*mix(1.,s.tone,k*select(.75,1.,modelled));rough=mix(rough,s.last,k);
  }
- wall=wall*((sample.r-.5)*.52+1.);wall=wall*(info.y*mix(1.,.84,frame.parameters.x));
+ // Rain wets the whole wall, and what splashes up from the pavement soaks its foot.
+ wall=wall*((sample.r-.5)*.52+1.);wall=wall*(info.y*mix(1.,.84-.26*(1.-smoothstep(.08+.05*sin(f.x*2.3),.4+.07*sin(f.x*3.7)+.04*sin(f.x*9.1),f.y)),frame.parameters.x));
  let n=normalize(input.geometry_normal);let slope=(sample.gb-vec2(.5))*.41+coat.slope;let tangent=vec3(n.z,0.,-n.x);
  let perturbed=normalize((n+tangent*slope.x)+cross(tangent,n)*slope.y);let nv=normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
