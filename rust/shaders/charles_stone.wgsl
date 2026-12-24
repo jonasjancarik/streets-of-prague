@@ -9,7 +9,7 @@ fn stone_blocks(p:vec2<f32>)->f32{var q=p/vec2(3.,2.4);q.x+=step(1.,q.y-2.*floor
  let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;if(asphalt_frame.control.z>.5){c*=(1.-grit.x*.22)*(1.-grit.y*.12*dg);}
  c*=source_ground_relief(p);
  let w=asphalt_frame.weather;var wet=w.x;var shine=0.;if(w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}
- if(wet>.01){c*=mix(1.,.6,wet);let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);shine=(.1+.4*puddle)*wet;c*=1.-puddle*.35;if(w.w>.01&&dr*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
- if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*(.15+.85*w.z)*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;}
- let n=normalize(select(-i.normal,i.normal,front));var lit=source_ground_lit(c,n,i.world,shine);let slant=1.-max(normalize(camera.eye.xyz-i.world).y,0.);let s2=slant*slant;lit+=source_wet_mirror(i.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
+ if(wet>.01){c=wet_ground(c,p,street_at(p),wet,wet,.6,0.,pixel);shine=(.1+.4*wet_pool)*wet;}
+ if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*(.15+.85*w.z)*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;wet_covered(cover);}
+ let n=normalize(select(-i.normal,i.normal,front));var lit=source_ground_lit(c,n,i.world,shine);lit=wet_light(lit,n,i.world);return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }

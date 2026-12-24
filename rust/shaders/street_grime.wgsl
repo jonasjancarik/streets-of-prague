@@ -15,11 +15,6 @@ fn grime_hash(p0:vec2<f32>)->vec3<f32>{
 }
 // One of the noise tile's own values, unblended.
 fn grime_grain(p:vec2<f32>)->f32{let i=floor(p);return textureLoad(source_noise,vec2<i32>(i-256.*floor(i/256.)),0).r;}
-// Rainwater stays by the kerb and in the wheel paths rather than on the crown.
-fn street_puddle(p:vec2<f32>,s:Street,wet:f32)->f32{
- let low=s.road*(1.-smoothstep(.1,.9,s.kerb))*.13+(1.-smoothstep(.1,.45,abs(s.lane-.85)))*.045;
- return smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35+low)*smoothstep(.35,.9,wet);
-}
 // Spots, one at most in each cell. `share` of the cells have one; where the
 // share runs out they shrink away instead of being cut off.
 fn grime_spot(p:vec2<f32>,cell:f32,share:f32,small:f32,large:f32,pixel:f32)->f32{
@@ -103,7 +98,8 @@ fn ground_soak(wet:f32,high:f32,near:f32)->f32{return mix(wet,smoothstep(high*.6
 fn ground_finish(c:vec3<f32>,n:vec3<f32>,face:vec3<f32>,world:vec3<f32>,rough:f32,shine:f32)->vec3<f32>{
  if(asphalt_frame.control.y*asphalt_frame.control.w<.5){return source_ground_lit(c,n,world,shine);}
  let v=normalize(asphalt_frame.eye.xyz-world);let e=1.-clamp(dot(n,v),0.,1.);let e2=e*e;
- let sky=source_atmosphere.horizon.rgb*source_ground_sky(world)*.55;
+ // Wet ground has its own mirror (wet_light).
+ let sky=source_atmosphere.horizon.rgb*source_ground_sky(world)*(.55*(1.-min(wet_pool+wet_film,1.)));
  return surface_standard(c,n,face,world,rough,0.,shine)+sky*(.02+max(0.,.96-rough)*e2*e2*e);
 }
 // Close up moss is a crowd of small cushions, not a green haze. How close is set by

@@ -291,20 +291,21 @@ impl GroundMirrorUniform {
 
 /// The ground hook every Source ground shader carries (webgpu.ts keeps
 /// mirrorOf in every ground graph too). Default: the sky only.
-pub const GROUND_PLAIN: &str = "fn source_wet_mirror(w:vec3<f32>,shine:f32)->vec3<f32>{return light.sky_ref.rgb;}\n";
+pub const GROUND_PLAIN: &str = "fn source_wet_image(w:vec3<f32>,lean:vec2<f32>,film:f32)->vec4<f32>{return vec4(0.,0.,0.,-1.);}\n";
 /// mirrorOf: the sky under what the mirror drew, wavering with the ripples.
 /// Needs road_noise and asphalt_frame (time .control.x, rain .weather.w).
 pub const GROUND_MIRROR: &str = r#"struct GroundMirror{matrix:mat4x4<f32>,control:vec4<f32>,night:vec4<f32>};
 @group(2) @binding(0) var<uniform> ground_mirror:GroundMirror;
 @group(2) @binding(1) var ground_mirror_map:texture_2d<f32>;
 @group(2) @binding(2) var ground_mirror_sampler:sampler;
-fn source_wet_mirror(w:vec3<f32>,shine:f32)->vec3<f32>{
- if(ground_mirror.control.x<.5||shine<=.001){return light.sky_ref.rgb;}
+fn source_wet_image(w:vec3<f32>,lean:vec2<f32>,film:f32)->vec4<f32>{
+ if(ground_mirror.control.x<.5){return vec4(0.,0.,0.,-1.);}
  let p=vec2(w.x,-w.z);let time=asphalt_frame.control.x;
- let o=(vec2(road_noise(p*3.+vec2(time*.7)),road_noise(p*3.+vec2(17.)-vec2(time*.6)))-vec2(.5))*(asphalt_frame.weather.w*.3+.06);
- let q=ground_mirror.matrix*vec4(w.x+o.x,w.y,w.z-o.y,1.);
- let m=textureSampleLevel(ground_mirror_map,ground_mirror_sampler,q.xy/q.w,0.);
- return (light.sky_ref.rgb*(1.-m.a)+m.rgb*.06)*(ground_mirror.control.y/.06)+max(m.rgb-vec3(ground_mirror.control.z),vec3(0.))*ground_mirror.control.w*ground_mirror.night.x;
+ let o=(vec2(road_noise(p*3.+vec2(time*.7)),road_noise(p*3.+vec2(17.)-vec2(time*.6)))-vec2(.5))*(asphalt_frame.weather.w*.1+.02)+lean*.35;
+ // Over the bare film every grain mirrors a little nearer or further along the view.
+ let to=w.xz-asphalt_frame.eye.xz;let along=to/max(length(to),.01)*((road_noise(p*41.)+road_noise(p*97.)-1.)*1.7*film);
+ let q=ground_mirror.matrix*vec4(w.x+o.x+along.x,w.y,w.z-o.y+along.y,1.);
+ return clamp(textureSampleLevel(ground_mirror_map,ground_mirror_sampler,q.xy/q.w,0.),vec4(0.),vec4(24.,24.,24.,1.));
 }
 "#;
 /// shading.ts LAMP_MIRROR: where the lamps' light on wet ground is this

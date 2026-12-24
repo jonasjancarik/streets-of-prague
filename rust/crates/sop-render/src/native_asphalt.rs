@@ -76,7 +76,7 @@ pub fn shader() -> Result<String> {
     // (ground_relief: bindings 20..22), and the ground's own lighting with
     // Source's LAMP_MIRROR term and the sky view's ambient factor.
     Ok(format!(
-        "{}\n{}{}{}{}{}{}{}{}{}",
+        "{}\n{}{}{}{}{}{}{}{}{}{}",
         &s[..at],
         crate::source_mirror::GROUND_PLAIN,
         crate::ground_relief::WGSL,
@@ -84,6 +84,7 @@ pub fn shader() -> Result<String> {
         crate::source_mirror::ground_light(&s[..at])?,
         crate::surface_sheen::shader()?,
         include_str!("../../../shaders/street_grime.wgsl"),
+        include_str!("../../../shaders/wet_ground.wgsl"),
         include_str!("../../../shaders/setts_layout.wgsl"),
         include_str!("../../../shaders/native_asphalt.wgsl"),
         include_str!("../../../shaders/court_paint.wgsl")

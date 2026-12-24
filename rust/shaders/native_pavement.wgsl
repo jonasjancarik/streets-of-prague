@@ -77,13 +77,13 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
  c=worn_pavement(c,p,street,joint,pixel);
  c*=source_ground_relief(p);
  let w=asphalt_frame.weather;var wet=w.x;var shine=0.;if(w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}
- if(wet>.01){c*=mix(1.,.6,wet);let puddle=street_puddle(p,street,wet);
+ if(wet>.01){c=wet_ground(c,p,street,wet,ground_soak(wet,1.-joint,fine),.58,joint*.03-.03,pixel);
  // Sloping joints scatter light, polished faces carry the reflection.
  let face=1.-max(joint,cube.shoulder*.7);
  let polish=cube.own.z;
  let gloss=mix(1.,.32+face*(.52+1.12*polish),dr*asphalt_frame.control.y);
- shine=(puddle*.4+gloss*.1)*wet;c*=1.-puddle*.35;if(w.w>.01&&dr*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
- if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*(.15+.85*w.z)*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;}
+ shine=(wet_pool*.4+gloss*.1)*wet;wet_film*=gloss;}
+ if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*(.15+.85*w.z)*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;wet_covered(cover);}
  var rough=mix(.72,mix(.48+.2*cube.own.z+.25*cube.shoulder,.96,joint),fine);if(wet>.01){rough=mix(rough,.26+.3*joint,ground_soak(wet,1.-joint,fine));}
  var n=n0;if(asphalt_frame.control.y>.5&&mend.x<1.5){
   let bump=(vec2(road_noise(q*61.),road_noise(q*61.+vec2(9.)))-vec2(.5))*close;
@@ -91,11 +91,8 @@ fn pavement_surface(input:Output,n0:vec3<f32>,dig:bool)->vec4<f32>{
   n=ground_tilt(n,vec2(v.x*axes.x+v.y*axes.y,v.y*axes.x-v.x*axes.y));
  }
  c=source_dig_colour(c,input.world,dig);
- var lit=ground_finish(c,n,n0,input.world,rough,shine)+road_lamp_glints(input.world,n,shine,.018);
- // Source mirrorOf: the sky, under the wet-street mirror where drawn (source_mirror).
- let slant=1.-max(normalize(asphalt_frame.eye.xyz-input.world).y,0.);let s2=slant*slant;
- let reflected=input.world+vec3(n.x,0.,n.z)*(.19*dr*wet);
- lit+=source_wet_mirror(reflected,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);
+ var lit=ground_finish(c,n,n0,input.world,rough,shine)+road_lamp_glints(input.world,n,shine*(1.-wet_pool),.018);
+ lit=wet_light(lit,n,input.world);
  return source_apply_fog(vec4(max(lit,vec3(0.)),1.),input.view_depth);
 }
 @fragment fn fs_pavement(input:Output)->@location(0) vec4<f32>{return pavement_surface(input,normalize(input.normal),true);}

@@ -54,7 +54,7 @@ mod tests {
     fn solid_bank_uses_ground_mirror() {
         let bank = super::bank_shader().unwrap();
         assert!(bank.contains("textureSampleLevel(ground_mirror_map"));
-        assert!(bank.contains("source_wet_mirror(i.world,shine)*shine"));
+        assert!(bank.contains("lit=wet_light("));
         assert!(!bank.contains("var river_models"));
         let m = wgpu::naga::front::wgsl::parse_str(&bank)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&bank)));

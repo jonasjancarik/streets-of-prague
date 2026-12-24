@@ -25,7 +25,6 @@ fn water_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.
     let concrete=water_detail(q,1.);
     let grit=textureSample(asphalt_grit,asphalt_noise_sampler,p/512.).rg;
     let fine=water_detail(p,.6);
-    let ripple=water_detail(p,.12);
     var n=select(vec3(0.,-1.,0.),vec3(0.,1.,0.),front);
     if(asphalt_frame.control.y*asphalt_frame.control.w>.5){
         // Keep derivatives uniform across the foam and both solid strips.
@@ -57,14 +56,9 @@ fn water_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.
     var shine=0.;
     var rough=.86;
     if(wet>.01){
-        c*=mix(1., .6,wet);
-        let puddle=smoothstep(.66,.71,road_fbm2(p*.3+vec2(31.))*.75+road_fbm2(p*.04+vec2(7.))*.35)*smoothstep(.35,.9,wet);
-        shine=(.1+.4*puddle)*wet;
-        rough=mix(rough,mix(.45,.14,puddle),wet);
-        c*=1.-puddle*.35;
-        if(w.w>.01&&ripple*puddle>0.){
-            shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*ripple*puddle;
-        }
+        c=wet_ground(c,p,street_at(p),wet,wet,.57,0.,length(fwidth(p)));
+        shine=(.1+.4*wet_pool)*wet;
+        rough=mix(rough,mix(.45,.14,wet_pool),wet);
     }
     if(w.y>.01){
         let edge=road_fbm2(p*.3+vec2(9.))*.6;
@@ -74,12 +68,10 @@ fn water_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{var q=p/size;q.x+=step(1.
         snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);
         c=mix(c,snow,cover);
         shine*=1.-cover;
+        wet_covered(cover);
     }
     c=source_dig_colour(c,i.world,true);
-    let s=1.-max(normalize(asphalt_frame.eye.xyz-i.world).y,0.);
-    let s2=s*s;
-    let lit=ground_finish(c,n,vec3(0.,select(-1.,1.,front),0.),i.world,rough,shine)+source_wet_mirror(i.world,shine)*shine
-        +source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);
+    let lit=wet_light(ground_finish(c,n,vec3(0.,select(-1.,1.,front),0.),i.world,rough,shine),n,i.world);
     if(source_cut_hidden(i.world)){discard;}
     return source_apply_fog(vec4(max(lit,vec3(0.)),1.),i.view_depth);
 }

@@ -94,8 +94,8 @@ fn setts_lit(input:Output,n0:vec3<f32>,dig:bool,p:vec2<f32>,axes:vec2<f32>,c0:ve
  c=grime_leaves(c,p,gutter*(.02+.35*street.tree),pixel);
  c*=source_ground_relief(p);
  let w=asphalt_frame.weather;var wet=w.x;var shine=0.;if(w.y>.01){wet=max(wet,w.y*(1.-w.z)*.8);}
- var rough=bed.rough;var level=0.;if(wet>.01){c*=mix(1.,.58,ground_soak(wet,high,dr));let puddle=street_puddle(p,street,wet);var gloss=1.;if(asphalt_frame.control.y>.5){gloss=high*1.2+.45;}shine=(puddle*.4+gloss*.1)*wet;level=puddle;rough=mix(rough,mix(.42,.12,puddle),ground_soak(wet,high,dr));c*=1.-puddle*.35;if(w.w>.01&&dr*puddle>0.){shine+=road_ripples(p,asphalt_frame.control.x)*w.w*.8*dr*puddle;}}
- if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*w.z*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;}
+ var rough=bed.rough;var level=0.;if(wet>.01){c=wet_ground(c,p,street,wet,ground_soak(wet,high,dr),.62,(.5-high)*.06*dr,pixel);var gloss=1.;if(asphalt_frame.control.y>.5){gloss=high*1.2+.45;}shine=(wet_pool*.4+gloss*.1)*wet;level=wet_pool;wet_film*=gloss;rough=mix(rough,mix(.42,.12,wet_pool),ground_soak(wet,high,dr));}
+ if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*w.z*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;wet_covered(cover);}
 
  // Stones too small to see still face many ways: together they shine as a rough surface,
  // or wet setts glitter in a low sun.
@@ -106,9 +106,7 @@ fn setts_lit(input:Output,n0:vec3<f32>,dig:bool,p:vec2<f32>,axes:vec2<f32>,c0:ve
  }
  c=source_dig_colour(c,input.world,dig);
  var lit=ground_finish(c,n,n0,input.world,rough,shine);
- // Source mirrorOf: the sky, under the wet-street mirror where drawn (source_mirror).
- let slant=1.-max(normalize(asphalt_frame.eye.xyz-input.world).y,0.);let s2=slant*slant;
- lit+=source_wet_mirror(input.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);
+ lit=wet_light(lit,n,input.world);
  return source_apply_fog(vec4(max(lit,vec3(0.)),1.),input.view_depth);
 }
 
