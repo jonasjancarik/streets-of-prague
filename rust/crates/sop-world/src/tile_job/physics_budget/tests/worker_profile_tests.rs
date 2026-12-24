@@ -382,7 +382,7 @@ fn beta_centre_keeps_its_land_and_paving() {
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let every: u32 = std::env::var("SOP_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
-    let tiles: Vec<_> = (44..64).flat_map(|x| (56..76).map(move |y| TileId(x, y))).step_by(every as usize).collect();
+    let tiles: Vec<_> = (44..64).flat_map(|x| (44..76).map(move |y| TileId(x, y))).step_by(every as usize).collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let wrong = std::sync::Mutex::new(Vec::new());
     let most = std::sync::Mutex::new((0, tiles[0]));
@@ -408,6 +408,17 @@ fn beta_centre_keeps_its_land_and_paving() {
             }
             if let Some(e) = packet.world.pavement.as_ref().and_then(|p| p.error.as_ref()) {
                 wrong.lock().unwrap().push(format!("{id:?} pavement: {e:?}"));
+            }
+            let others = [
+                ("tracks", packet.static_tram.as_ref().err().cloned()),
+                ("fences", packet.mapped_fences.as_ref().err().cloned()),
+                ("shell", packet.shell.as_ref().err().cloned()),
+                ("relief", packet.ground_relief.as_ref().err().cloned()),
+                ("sound", packet.sound.as_ref().err().cloned()),
+                ("physics", packet.physics.as_ref().err().cloned()),
+            ];
+            for (what, e) in others {
+                if let Some(e) = e { wrong.lock().unwrap().push(format!("{id:?} {what}: {e}")); }
             }
         });
     });
