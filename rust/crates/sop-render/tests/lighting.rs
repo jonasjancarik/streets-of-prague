@@ -29,7 +29,10 @@ fn near(a: f64, b: f64, case: usize, key: &str) {
         "case {case} {key}: {a} != {b}"
     );
 }
-fn check(s: SourceLightingSnapshot, w: &Value, case: usize) {
+fn check(s: SourceLightingSnapshot, i: &Value, w: &Value, case: usize) {
+    // Above 20 degrees the clear sun is our own (lighting.rs MOODS), and so is its bounce
+    // in the sky light. Under full cloud both are still the source's.
+    let own_sun = s.elevation.to_degrees() > 20. && n(&i["weather"], "cloud") < 1.;
     for (key, value) in [
         ("elevation", s.elevation),
         ("azimuth", s.azimuth),
@@ -50,6 +53,9 @@ fn check(s: SourceLightingSnapshot, w: &Value, case: usize) {
         ("street_ref", s.street_ref),
         ("cloud", s.cloud),
     ] {
+        if own_sun && matches!(key, "sun_radiance" | "hemi_sky") {
+            continue;
+        }
         for (a, b) in v.into_iter().zip(w[key].as_array().unwrap()) {
             near(a, b.as_f64().unwrap(), case, key);
         }
@@ -93,6 +99,7 @@ fn source_sky_colors_hemisphere_refs_exposure_and_cloud_clocks_match() {
         };
         check(
             source_lighting(input(&c["input"]), light, grade).unwrap(),
+            &c["input"],
             &c["output"],
             i,
         );
@@ -119,6 +126,7 @@ fn source_sky_colors_hemisphere_refs_exposure_and_cloud_clocks_match() {
                 },
             )
             .unwrap(),
+            &c["input"],
             &c["output"],
             i,
         );
@@ -138,6 +146,18 @@ fn clear() -> SourceLightingInput {
         real_seconds: 0.,
         curve: true,
     }
+}
+#[test]
+fn a_clear_high_sun_leaves_grey_ground_grey_and_a_low_one_warms_it() {
+    let red_over_blue = |hour: f64| {
+        let s = source_lighting(SourceLightingInput { sec_of_day: hour * 3600., ..clear() }, LightTune::SOURCE, GradeTune::SOURCE).unwrap();
+        let [r, _, b] = std::array::from_fn(|i| s.sun_radiance[i] * s.sun_direction[1] + s.hemi_sky[i]);
+        (s.elevation.to_degrees(), r / b)
+    };
+    let (noon, midday) = red_over_blue(13.);
+    let (evening, low) = red_over_blue(20.);
+    assert!(noon > 60. && (1. ..1.25).contains(&midday), "{midday} at {noon}");
+    assert!((5. ..15.).contains(&evening) && low > 1.5, "{low} at {evening}");
 }
 #[test]
 fn source_order_clocks_and_invalid_inputs_are_explicit() {

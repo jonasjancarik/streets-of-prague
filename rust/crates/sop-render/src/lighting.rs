@@ -156,7 +156,10 @@ const MOODS: [Mood; 6] = [
         sky_i: 1.2,
         ground: 0x857a62,
         exposure: 1.62,
-        clear: Some((0xffe3c0, 3.9, 0x96b4e6, 1.02)),
+        // Clear sunlight from this height up is 4900 to 5100 K by calculation, seen by a camera
+        // balanced on daylight, and about four times the light of the blue sky. The
+        // source's 0xffe3c0 at 3.9 is the sun of 15 degrees and turned asphalt to sand.
+        clear: Some((0xfff3dc, 3.3, 0x96b4e6, 1.02)),
     },
 ];
 const LIT: [f64; 24] = [

@@ -281,7 +281,7 @@ PIECES = [
       [("Replaces", "A gap of 25 to 54 cm along walls, now 1 to 5 cm"), ("Where", "Everywhere in sunshine"), ("Unfinished", "The time per frame on Windows isn't measured yet")]),
     P("sun", LIGHT, "A noon sun that isn't orange",
       ["At noon under a clear sky asphalt looked beige and paving like sand, because the high sun had the colour of a low one. It now has the colour that daylight has at that height. Morning and evening stay as they were."],
-      [("Replaces", "A sun of the same warm colour all day"), ("Where", "Clear and partly cloudy days, sun higher than 20 degrees"), ("Predicted", "Sunlit asphalt at noon 171/157/144 before, about 155/151/146 now (red/green/blue)"), ("Your choice", "This changes the look of the whole city. It is one line, so it is easy to undo or tune")]),
+      [("Replaces", "A sun of the same warm colour all day"), ("Where", "Clear and partly cloudy days, sun higher than 20 degrees"), ("Your choice", "This changes the look of the whole city. It is one line, so it is easy to undo or tune")]),
     P("sky", LIGHT, "Clouds",
       ["The sky used to blend four painted views of the same clouds, which low down crossed in a fan of V shapes. Each ray now walks through a real layer of cumulus and takes light from the sun, so clouds have flat grey undersides, bright tops and gaps, and get smaller towards the horizon. Overcast days have a closed, lumpy layer.",
        "Rivers and cars mirror the same clouds, and the shadows on the ground belong to them."],

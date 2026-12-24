@@ -59,9 +59,11 @@ fn full_cpu_dome_and_fog_inputs_preserve_actual_chrome_source_order() {
     let cases = f["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 1718);
     for (case, c) in cases.iter().enumerate() {
-        let a = atmosphere::source_sky(input(&c["input"]), LightTune::SOURCE, GradeTune::SOURCE)
-            .unwrap()
-            .atmosphere;
+        let source = input(&c["input"]);
+        let sky = atmosphere::source_sky(source, LightTune::SOURCE, GradeTune::SOURCE).unwrap();
+        // The clear sun above 20 degrees is our own (lighting.rs MOODS): its disc and glow too.
+        let own_sun = sky.lighting.elevation.to_degrees() > 20. && source.lighting.weather.cloud < 1.;
+        let a = sky.atmosphere;
         let w = &c["output"];
         for (i, a) in a.fog.color.into_iter().enumerate() {
             let b = w["fog"]["color"][i].as_f64().unwrap();
@@ -84,7 +86,9 @@ fn full_cpu_dome_and_fog_inputs_preserve_actual_chrome_source_order() {
             ("glow", a.dome.glow),
             ("dusk", a.dome.dusk),
         ] {
-            vector(v, &w["dome"][key]);
+            if !(own_sun && matches!(key, "disc" | "glow")) {
+                vector(v, &w["dome"][key]);
+            }
         }
         for (key, v) in [
             ("sun", a.dome.sun),

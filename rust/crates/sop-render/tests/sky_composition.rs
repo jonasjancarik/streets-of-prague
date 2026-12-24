@@ -23,7 +23,7 @@ fn frame(c: &Value) -> SourceSkyFrame {
     let i = &c["input"];
     let w = &i["weather"];
     let n = |v: &Value, k: &str| v[k].as_f64().unwrap();
-    source_sky(
+    let mut frame = source_sky(
         SourceAtmosphereInput {
             lighting: SourceLightingInput {
                 sec_of_day: n(i, "sec_of_day"),
@@ -49,7 +49,13 @@ fn frame(c: &Value) -> SourceSkyFrame {
         LightTune::SOURCE,
         GradeTune::SOURCE,
     )
-    .unwrap()
+    .unwrap();
+    // The clear high sun has a colour of our own (tests/lighting.rs); the composition is
+    // still compared under the source's.
+    let dome = &c["output"]["dome"];
+    frame.atmosphere.dome.disc = a(&dome["disc"]);
+    frame.atmosphere.dome.glow = a(&dome["glow"]);
+    frame
 }
 fn ray(c: &Value) -> SkyRay {
     SkyRay {
