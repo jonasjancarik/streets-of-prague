@@ -546,6 +546,16 @@ wall, the plate can sit on the plaster between the first two bays. The curved fa
 border follow the examples in [IPR’s Pražský uličník](https://prazskyulicnik.az.iprpraha.cz/clanky/vyvoj-oznaceni-ulic-v-terenu).
 The map supplies the names, while individual sign positions are approximate.
 
+In the native game the plates are enamelled steel. The street plate is 80 × 40 cm with the
+name in 9 cm letters; a long name is narrowed first and takes a second line only when that
+isn't enough. The red house plate is 32 × 25 cm and names the quarter and district under the
+number; the blue one below it is 25 × 20 cm and carries its number alone. Each plate keeps an
+age of its own: newer ones have rounded letters and clean glass, about a third are older with
+squared, wide-set letters, dull and brownish red, chipped and rusty at the edges and bolts.
+`label_art/enamel.rs` builds the domed sheet, bolts and letters, and `native_enamel.wgsl`
+paints the woven frame, wear and reflections from metres on the plate. Look at them without
+the game with `assets/plates/preview.py`.
+
 Beside a house door, at head height, hang the house's two numbers: the red conscription
 number (číslo popisné) above the blue street number (číslo orientační). They are the
 address's own, from RÚIAN through OpenStreetMap (`pipeline/build_addresses.py` →

@@ -39,6 +39,8 @@ pub struct Inputs {
     pub digest: [u8; 32],
 }
 pub struct House {
+    /// The quarter, and the district as "Praha N", as the red plate names them.
+    pub quarter: Vec<String>,
     pub mount: usize,
     pub cp: String,
     pub co: String,
@@ -149,6 +151,7 @@ impl Inputs {
             if let Some((i, mount)) = best {
                 free.remove(i);
                 out.houses.push(House {
+                    quarter: Vec::new(),
                     mount,
                     cp: address.4.clone(),
                     co: address.5.clone(),
@@ -161,7 +164,8 @@ impl Inputs {
             if !above.is_finite() {
                 anyhow::bail!("actual street plate terrain unavailable");
             }
-            if !(2. ..=4.).contains(&above) {
+            // Above a shop it hangs as high as five metres.
+            if !(2. ..=5.4).contains(&above) {
                 continue;
             }
             if let Some((name, key, distance)) = self.corner(x, -z, nx, -nz, &mut out.junction_work)? {
@@ -217,7 +221,7 @@ impl Inputs {
                 let lateral = (dx * vy - dy * vx) / len;
                 let d = vx.hypot(vy);
                 let width = e.width.context("real street junction width absent")?;
-                if along < -1. || along > 12. || d > 20f64.min(12f64.max(width * 0.5 + 9.)) {
+                if along < -1. || along > 17. || d > 26f64.min(17f64.max(width * 0.5 + 13.)) {
                     continue;
                 }
                 let t = (along / len).clamp(0., 1.);

@@ -483,6 +483,19 @@ View pictures of Prague shopping streets were looked at for proportions and habi
 from the local OpenStreetMap extract, where they were imported from ČÚZK's RÚIAN
 register (`source:addr=cuzk:ruian`). The red and blue plates are painted in code after
 Prague's enamel plates (`src/houseNumbers.ts`); the bell panel is modelled in code.
+
+The native game's street and house plates are built in code (`label_art/enamel.rs`,
+`rust/shaders/native_enamel.wgsl`). Sizes, wording and colours follow the city's 1960 order
+and 2012 manual as Czech Wikipedia describes them ([street plates](https://cs.wikipedia.org/wiki/Ozna%C4%8Dov%C3%A1n%C3%AD_ulic_a_ve%C5%99ejn%C3%BDch_prostranstv%C3%AD),
+[house plates](https://cs.wikipedia.org/wiki/Ozna%C4%8Dov%C3%A1n%C3%AD_dom%C5%AF)). Photographs on Wikimedia
+Commons ([street signs](https://commons.wikimedia.org/wiki/Category:Street_signs_in_Prague),
+[house numbers](https://commons.wikimedia.org/wiki/Category:House_numbers_in_Prague)) were looked at
+for the frame, letters and wear only. Their letters (`rust/assets/plate-letters-v1.json`) are outlines
+taken by `assets/plates/letters.py` from three typefaces under the
+[SIL Open Font Licence 1.1](https://openfontlicense.org): Sofia Sans Extra Condensed
+(© The Sofia Sans Project Authors), Saira Extra Condensed (© The Saira Project Authors) and
+Archivo Narrow (© The Archivo Project Authors), from [Google Fonts](https://github.com/google/fonts/tree/main/ofl).
+The licence is in `rust/assets/fonts/plate-letters-OFL.txt`.
 [OpenStreetMap contributors, ODbL](https://www.openstreetmap.org/copyright).
 
 ## Street furniture

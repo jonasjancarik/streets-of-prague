@@ -100,7 +100,7 @@ async fn prepare_with(source:Arc<Source>,key:Key,world:&Arc<World>,assets:&impl 
     let (caption_bytes, caption_work) =
         super::captions::resolve(assets, &world.index, primary.facade.complete(), &mut labels)
             .await?;
-    let draw = label_art::prepare(assets, wall, primary.facade.complete(), &mut labels).await?;
+    let draw = label_art::prepare(wall, primary.facade.complete(), &mut labels)?;
     ensure!(!cancelled(), "close label artwork cancelled");
     let label_work = draw.work
         + caption_work
@@ -163,9 +163,9 @@ async fn prepare_with(source:Arc<Source>,key:Key,world:&Arc<World>,assets:&impl 
             output[0].extend(v.position);
             output[1].extend(v.normal);
             output[2].extend(v.color);
-            output[3].extend([0., 0., facade[2], facade[3]]);
+            output[3].extend([v.plate[0], v.plate[1], facade[2], facade[3]]);
             output[4].push(wall.input[0].sky);
-            output[5].extend([0., 1., 11., 0.]);
+            output[5].extend([v.plate[2], 1., 11., v.plate[3]]);
         }
         let built = building_stone::prepare_owned(
             output,

@@ -56,8 +56,12 @@ pub struct Tables {
 pub fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     T.get_or_init(|| {
-        serde_json::from_slice(include_bytes!("../../../assets/close-facade-data-v1.json"))
-            .expect("generated Source facade tables")
+        let mut tables: Tables =
+            serde_json::from_slice(include_bytes!("../../../assets/close-facade-data-v1.json"))
+                .expect("generated Source facade tables");
+        // Room for the plates Prague really hangs: 32 x 25 cm red over 25 x 20 cm blue.
+        tables.door_plates = [0.32, 2.03, 2.495];
+        tables
     })
 }
 pub const WORK: usize = 20_000_000;

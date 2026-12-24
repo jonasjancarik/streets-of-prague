@@ -58,15 +58,44 @@ fn validate(rows: &Vec<Row>) -> Result<usize> {
     );
     Ok(bytes)
 }
-/// A missing Source district file produces no street plates, matching Source.
-/// Positive offers retain their actual caption; unresolved offers are not labels.
+struct District {
+    raw: Vec<u8>,
+    rows: Vec<Row>,
+}
+/// The last district file, decoded: every wall with a door asks for the same one.
+fn districts(raw: Vec<u8>) -> Result<std::sync::Arc<District>> {
+    static LAST: std::sync::Mutex<Option<std::sync::Arc<District>>> = std::sync::Mutex::new(None);
+    if let Some(last) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && last.raw == raw
+    {
+        return Ok(last.clone());
+    }
+    #[derive(serde::Deserialize)]
+    struct File {
+        districts: Vec<Row>,
+    }
+    let file: File = serde_json::from_slice(&raw)?;
+    let made = std::sync::Arc::new(District { raw, rows: file.districts });
+    validate(&made.rows)?;
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(made.clone());
+    Ok(made)
+}
+fn boroughs() -> &'static Vec<Row> {
+    static ROWS: std::sync::OnceLock<Vec<Row>> = std::sync::OnceLock::new();
+    ROWS.get_or_init(|| {
+        serde_json::from_slice(include_bytes!("../../../../assets/frontage-boroughs-v1.json"))
+            .expect("Prague borough outlines")
+    })
+}
+/// A missing Source district file produces no street plates, matching Source, and house plates
+/// with the number alone. Unresolved offers are not labels.
 pub async fn resolve(
     source: &impl AssetSource,
     index: &MapIndex,
     geometry: &CompleteFacade,
     labels: &mut labels::Resolved,
 ) -> Result<(usize, usize)> {
-    if labels.streets.is_empty() {
+    if labels.streets.is_empty() && labels.houses.iter().all(|h| h.cp.is_empty()) {
         return Ok((0, 0));
     }
     let Some(raw) = source.read_optional("districts.json").await? else {
@@ -77,57 +106,45 @@ pub async fn resolve(
         raw.len() <= 1024 * 1024,
         "Source district encoded byte envelope"
     );
-    #[derive(serde::Deserialize)]
-    struct File {
-        districts: Vec<Row>,
-    }
-    let districts: File = serde_json::from_slice(&raw)?;
-    let mut bytes = validate(&districts.districts)? + raw.len();
-    let boroughs: Vec<Row> = serde_json::from_slice(include_bytes!(
-        "../../../../assets/frontage-boroughs-v1.json"
-    ))?;
-    bytes += validate(&boroughs)? + BOROUGH_BYTES;
+    let districts = districts(raw)?;
+    let boroughs = boroughs();
+    let bytes = validate(&districts.rows)? + districts.raw.len() + validate(boroughs)? + BOROUGH_BYTES;
+    let size = |rows: &[Row]| rows.iter().flat_map(|r| &r.rings).map(|r| r.len() / 2).sum::<usize>();
     ensure!(
-        labels.streets.len()
-            * (districts
-                .districts
-                .iter()
-                .chain(&boroughs)
-                .map(|r| r.rings.iter().map(|r| r.len() / 2).sum::<usize>())
-                .sum::<usize>())
-            <= WORK,
+        (labels.streets.len() + labels.houses.len()) * (size(&districts.rows) + size(boroughs)) <= WORK,
         "Source caption work admission"
     );
     let projection = index.projection()?;
     let mut work = 0;
-    labels.streets.retain_mut(|offer| {
-        let [x, _, z] = geometry.plate_mounts()[offer.mount].map(f64::from);
-        let district = districts.districts.iter().find(|row| {
-            work += row.rings.iter().map(|r| r.len() / 2).sum::<usize>();
-            inside(row, x, -z)
-        });
-        let Some(district) = district else {
-            return false;
-        };
-        if district.name.is_empty() {
-            return false;
-        }
-        let Ok([lon, lat]) = projection.to_lon_lat(x, -z) else {
-            return false;
-        };
-        let number = boroughs
-            .iter()
-            .position(|row| {
+    let mut place = |[x, _, z]: [f64; 3]| -> Option<(String, Option<usize>)> {
+        let mut find = |rows: &[Row], x: f64, y: f64| {
+            rows.iter().position(|row| {
                 work += row.rings.iter().map(|r| r.len() / 2).sum::<usize>();
-                inside(row, lon, lat)
+                inside(row, x, y)
             })
-            .map(|i| i + 1);
-        offer.caption = Some(number.map_or_else(
-            || district.name.clone(),
-            |n| format!("{} – Praha {n}", district.name),
-        ));
+        };
+        let district = &districts.rows[find(&districts.rows, x, -z)?];
+        if district.name.is_empty() {
+            return None;
+        }
+        let [lon, lat] = projection.to_lon_lat(x, -z).ok()?;
+        Some((district.name.clone(), find(boroughs, lon, lat).map(|i| i + 1)))
+    };
+    labels.streets.retain_mut(|offer| {
+        let Some((district, number)) = place(geometry.plate_mounts()[offer.mount].map(f64::from)) else {
+            return false;
+        };
+        offer.caption = Some(match number {
+            None => district,
+            Some(n) => format!("{district} – Praha {n}"),
+        });
         true
     });
+    for house in labels.houses.iter_mut().filter(|h| !h.cp.is_empty()) {
+        if let Some((district, number)) = place(geometry.door_plates()[house.mount].map(f64::from)) {
+            house.quarter = std::iter::once(district).chain(number.map(|n| format!("Praha {n}"))).collect();
+        }
+    }
     ensure!(
         work <= WORK && bytes <= 8 * 1024 * 1024,
         "Source whole caption budget"

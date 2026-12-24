@@ -460,6 +460,53 @@ fn fronts_of_a_real_street_fit() -> Result<()> {
     ensure!(failed == 0, "{failed} fronts do not fit");
     Ok(())
 }
+/// Where the enamel plates hang round `SOP_FRONTS`, with a place to stand and look at each:
+/// latitude, longitude, compass heading and pitch as the picture script takes them.
+#[test]
+#[ignore = "needs the map of Prague"]
+fn where_the_plates_hang() -> Result<()> {
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files { data: public.join("data/praha_now"), public };
+    let place = std::env::var("SOP_FRONTS").unwrap_or("50.0924,14.4495,70".into());
+    let place = place.split(',').map(|v| v.parse::<f64>()).collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut n = [0; 4];
+    let (tile, [x, y]) = tile_near([place[0], place[1], place[2]])?;
+    let world = &tile.world;
+    let id = TileId(((x + world.index.origin[0]) / world.index.tile).floor() as _, ((y + world.index.origin[1]) / world.index.tile).floor() as _);
+    let shell = tile.shell.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().context("no building shell")?;
+    let source = shell.close.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
+    for wall in source.walls.iter().filter(|w| (f64::from(w.bounds[0][0]) - x).hypot(f64::from(w.bounds[0][2]) + y) < place[2]) {
+        let key = Key { ticket: Ticket { tile: id, generation: 1 }, wall: wall.id, generation: 1, digest: source.digest };
+        let c = match ready(prepare_complete(source.clone(), key, world, &files, &|| false)) {
+            Ok(c) => c,
+            Err(e) => {
+                if e.downcast_ref::<SourceNone>().is_none() { println!("LEFT OUT {e:#}"); }
+                continue;
+            }
+        };
+        let face = c.primary.facade.complete();
+        n[0] += 1;
+        n[1] += face.door_plates().len();
+        n[2] += c.labels.houses.len();
+        n[3] += c.labels.streets.len();
+        let [nx, _, nz] = wall.normal.map(f64::from);
+        let stand = |at: [f32; 3], away: f64| {
+            let [x, y, z] = at.map(f64::from);
+            let (px, pz) = (x + nx * away, z + nz * away);
+            let eye = world.ground(px, -pz) + 1.68;
+            let [lon, lat] = world.index.projection().unwrap().to_lon_lat(px, -pz).unwrap();
+            format!("{lat:.6},{lon:.6},{:.0} {:.2}", (-nx).atan2(nz).to_degrees().rem_euclid(360.), ((y - eye) / away).atan())
+        };
+        for s in &c.labels.streets {
+            println!("street {} ({}) {}", stand(face.plate_mounts()[s.mount], 2.4), s.caption.as_deref().unwrap_or(""), s.name);
+        }
+        for h in &c.labels.houses {
+            println!("house {} {} / {} {:?}", stand(face.door_plates()[h.mount], 1.5), h.cp, h.co, h.quarter);
+        }
+    }
+    println!("{} fronts, {} doors with room for plates, {} with numbers, {} street plates", n[0], n[1], n[2], n[3]);
+    Ok(())
+}
 /// A front too rich for its memory gets lighter step by step, and is never refused.
 #[test]
 fn a_very_long_wall_always_fits() {

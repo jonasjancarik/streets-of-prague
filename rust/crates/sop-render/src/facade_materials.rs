@@ -33,7 +33,11 @@ pub(crate) fn shader(slots: &[usize]) -> String {
             FINISH => code.push_str(
                 include_str!("../../../shaders/native_finish.wgsl"),
             ),
-            PAINT => code.push_str(include_str!("../../../shaders/native_paint.wgsl")),
+            PAINT => {
+                code.push_str(include_str!("../../../shaders/native_enamel.wgsl"));
+                code.push('\n');
+                code.push_str(include_str!("../../../shaders/native_paint.wgsl"));
+            }
             _ => unreachable!(),
         }
     }
