@@ -4,7 +4,7 @@ use super::placement::hash;
 use crate::Vertex;
 
 /// Roof materials as the renderer reads them in facade.w.
-const METAL: f32 = 3.;
+pub(super) const METAL: f32 = 3.;
 const FELT: f32 = 5.;
 const MEMBRANE: f32 = 6.;
 const GRAVEL: f32 = 7.;

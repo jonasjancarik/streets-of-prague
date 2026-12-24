@@ -6,7 +6,7 @@ fn facade_hash(p:vec2<f32>)->f32{
 fn bare_wall(base:vec3<f32>,f:vec4<f32>,width:f32,grain:f32)->vec3<f32>{
  // A wall in one coat reflects as much as the fronts beside it: any darker, and it is black
  // on the shady side.
- var c=base*(.9+.08*vnoise(f.xy*vec2(.9,.6)));
+ var c=base*(1.03+.08*vnoise(f.xy*vec2(.9,.6)));
  if frame.parameters.y<=.5 || width>=.11{return c;}
  let near_weight=fade(width,.03,.105);
  let seed=fract(f.w)*97.;

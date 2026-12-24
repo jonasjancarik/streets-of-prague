@@ -991,6 +991,13 @@ pub(super) fn place_with_cancel(
         // Source computes roof attributes before openPassages cuts them. The
         // optional clutter keeps its existing separate cut-parent exclusions.
         super::roof_surface::prepare(&mut vertices,&mut attrs,codes,&flat_hidden,&roof_walls,stats)?;
+        // What slopes on a petrol station's roof is a rooflight's sheet metal, never tiles.
+        for &t in bare_roofs.iter().flatten(){
+            let at=t as usize*3;let p=vertices[at].position.map(f64::from);
+            if (0.3..0.97).contains(&vertices[at].normal[1])&&canopies.iter().any(|c|c.holds([p[0],-p[2]])||c.edge([p[0],-p[2]])<0.3){
+                for i in at..at+3{vertices[i].color=[0.34,0.35,0.36];attrs[i][3]=super::roof_coverings::METAL;}
+            }
+        }
     }
     let roof_room=stats.preparation_limit.checked_sub(stats.preparation_bound).context("roof clutter same shell remaining credit")?;
     // The roof height lookup and shell surfaces are independent of these
@@ -1006,7 +1013,7 @@ pub(super) fn place_with_cancel(
 fn party_plaster(c: [f32; 3]) -> [f32; 3] {
     let luma = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
     let l = luma(c).clamp(0.002, 1.);
-    let to = if l < 0.6 { 0.27 + l * 0.55 } else { l };
+    let to = if l < 0.6 { 0.3 + l * 0.5 } else { l };
     let grey = 0.3 + 0.5 * (1. - (l / 0.25).min(1.));
     std::array::from_fn(|i| {
         let warm = [1.08, 1., 0.86][i] * to;
