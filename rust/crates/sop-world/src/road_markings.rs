@@ -171,7 +171,7 @@ impl Finish<'_> {
         } else if stone {
             [169,164,154]
         } else {
-            [142, 74, 62]
+            [134, 72, 60]
         }
         .map(crate::linear);
         for v in &mut mesh.vertices {
