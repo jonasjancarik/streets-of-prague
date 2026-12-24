@@ -216,7 +216,21 @@ fn segment(code:i32,edition:f32)->bool{
  let slot=i32(floor((i.uv.x+.5)*.5));if((slot<104&&slot!=87&&slot!=80&&slot!=82)||(slot>=120&&slot<124)||(slot>=124&&i.uv.y<0.)){return;}
  if(detail_sample(slot,vec2(i.uv.x-2.*f32(slot),i.uv.y),ux,uy).a<select(.45,leaf_edge(ux,uy),slot>=104)){discard;}
 }
-@fragment fn fs_prop(i:PropOut)->@location(0) vec4<f32>{
+/// The samples of the pixel a net covers: all of them but where it is thin or far away.
+var<private> covered:u32=15u;
+/// Covers a share of the samples, a different set in each pixel, so that nets fade evenly.
+fn cover_samples(share:f32,at:vec2<f32>){
+ let turn=fract(52.9829189*fract(dot(floor(at),vec2(.06711056,.00583715))));
+ covered=dot(vec4<u32>(vec4(share)>fract(vec4(turn)+vec4(0.,.5,.25,.75))),vec4(1u,2u,4u,8u));
+}
+/// How much of a pixel `across` lies on strands `thick`, one every `apart`, seen `off` from the nearest.
+fn strand(off:f32,thick:f32,apart:f32,across:f32)->f32{
+ let near=clamp((min(off+across*.5,thick*.5)-max(off-across*.5,-thick*.5))/across,0.,1.);
+ return mix(near,thick/apart,smoothstep(.45,.95,across/apart));
+}
+struct PropPixel{@location(0) colour:vec4<f32>,@builtin(sample_mask) samples:u32};
+@fragment fn fs_prop(i:PropOut)->PropPixel{let colour=prop_colour(i);return PropPixel(colour,covered);}
+fn prop_colour(i:PropOut)->vec4<f32>{
  var n=normalize(i.normal);let v=normalize(-i.near);let wx=dpdx(i.near);let wy=dpdy(i.near);var slope=vec3(0.);
  let gn=normalize(view_normal(n));let derivatives=max(abs(dpdx(gn)),abs(dpdy(gn)));let gr=max(max(derivatives.x,derivatives.y),derivatives.z);
  let lx=dpdx(i.local);let ly=dpdy(i.local);let ux=dpdx(i.uv);let uy=dpdy(i.uv);
@@ -647,12 +661,12 @@ fn segment(code:i32,edition:f32)->bool{
        let edge=select(min(1.25-abs(p.x),min(p.y,2.-p.y)),1.,round);let hem=edge<.042;
        let along=select(p.x,p.y,1.25-abs(p.x)<min(p.y,2.-p.y));
        let eyelet=length(vec2((fract(along*4.)-.5)*.25,edge-.021));
-       // Once a hole is smaller than a pixel, leave out the same share of pixels in a steady
-       // pattern: it reads as a veil, where the true mesh would beat against the screen.
-       let cell=vec2<u32>(i.clip.xy)&vec2(3u);let order=array<f32,16>(0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
-       let turn=(order[cell.y*4u+cell.x]+.5)/16.;let blur=smoothstep(.0028,.0062,length(abs(lx)+abs(ly)));
-       let open=select(max(weave.x,weave.y)<select(.27,.40,round),turn<select(.30,.62,round),fract(turn*7.+.03)<blur);
-       if(!hem&&open){discard;}
+       // Once a hole is smaller than a pixel the netting is an even veil: the true mesh would
+       // beat against the screen.
+       let blur=smoothstep(.0028,.0062,length(abs(lx)+abs(ly)));
+       let thread=step(select(.27,.40,round),max(weave.x,weave.y));
+       let share=select(mix(thread,select(.70,.38,round),blur),1.,hem);if(share<=0.){discard;}
+       cover_samples(share,i.clip.xy);
        let tubes=min(min(abs(p.y-.5),abs(p.y-1.)),min(abs(p.y-1.95),abs(abs(p.x)-1.25)));
        c*=select(nets[u32(i.edition.x)%4u]*(.72+.28*smoothstep(.015,.06,tubes)),vec3(1.),round)*(.86+.28*wear_noise(vec2(p.x*1.7,p.y*1.1)+i.world.xz*.31));
        c=mix(c,vec3(.25,.23,.19),.35*wear_noise(i.world.xy*.9+i.world.z));
@@ -660,18 +674,18 @@ fn segment(code:i32,edition:f32)->bool{
     }else if(material==26){
        // Cord nets and wire netting: goals, nets against stray balls, tennis nets, court fences.
        let side=abs(cross(lx,ly));let flat_=side.y>max(side.x,side.z);
-       var q=select(select(p.xy,p.zy,side.x>side.z),p.xz,flat_);
+       let along_x=side.x>side.z;
+       var q=select(select(p.xy,p.zy,along_x),p.xz,flat_);
+       var qx=select(select(lx.xy,lx.zy,along_x),lx.xz,flat_);var qy=select(select(ly.xy,ly.zy,along_x),ly.xz,flat_);
        let kind=u32(clamp(i.uv.y*5.,0.,3.));
        let sizes=array<vec2<f32>,4>(vec2(.105,.0050),vec2(.120,.0036),vec2(.045,.0030),vec2(.050,.0027));
-       let size=sizes[kind];if(kind==0u||kind==3u){q=vec2(q.x+q.y,q.x-q.y)*.7071;}
-       let gap=(.5-abs(fract(q/size.x)-.5))*size.x;let off=min(gap.x,gap.y);
-       // A cord thinner than a pixel is drawn a pixel wide and paler. As the cells shrink to a
-       // few pixels ever more of it is left out, until they are an even veil.
-       let step_=max(length(vec2(length(lx),length(ly)))*.75,1e-6);let wide=max(size.y,step_);
-       let turn=fract(52.9829189*fract(dot(floor(i.clip.xy),vec2(.06711056,.00583715))));
-       let share=mix(1.,size.y/wide*1.25,smoothstep(.10,.26,wide/size.x));
-       let cord=(off<wide*.5)&&(turn<share);let veil=(turn<size.y/size.x*2.);if(!select(cord,veil,(wide>size.x*.40))){discard;}
-       c=mix(c,vec3(.24,.25,.25),.45*(1.-size.y/wide));
+       let size=sizes[kind];
+       if(kind==0u||kind==3u){q=vec2(q.x+q.y,q.x-q.y)*.7071;qx=vec2(qx.x+qx.y,qx.x-qx.y)*.7071;qy=vec2(qy.x+qy.y,qy.x-qy.y)*.7071;}
+       let gap=(.5-abs(fract(q/size.x)-.5))*size.x;let across=max(abs(qx)+abs(qy),vec2(1e-6));
+       // A cord thinner than a pixel covers a share of it, and far away the net is an even veil.
+       let share=1.-(1.-strand(gap.x,size.y,size.x,across.x))*(1.-strand(gap.y,size.y,size.x,across.y));
+       if(share<=.004){discard;}
+       cover_samples(share,i.clip.xy);
        c*=.80+.35*wear_noise(q*5.+i.world.xz*.3);c*=.72+.28*smoothstep(0.,.35,p.y);
        rough=.85;if(kind==3u){rough=.5;}
     }else if(material==27){

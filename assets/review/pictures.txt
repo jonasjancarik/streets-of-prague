@@ -158,6 +158,26 @@ fuel-pump | g-fuel-lipa-eye | Eye height | In the game: a station in Kolbenova.
 fuel-roof | g-fuel-ziz-eye | Eye height | In the game: a station in Žižkov.
 fuel-roof | g-fuel-station-eye | Eye height, across the street | In the game: Záběhlice.
 fuel-roof | g-fuel-top-overhead | Game from above | In the game: the same station.
+sun | g-sun-vitezne-after-eye | Eye height | In the game: Vítězné náměstí at one in the afternoon.
+sun | g-sun-vitezne-before-eye | Eye height, before | The same view with the old sun.
+sun | g-sun-street-after-overhead | Game from above | In the game: Bořivojova.
+sun | g-sun-street-before-overhead | Game from above, before | The same view with the old sun.
+tactile | g-sun-vitezne-after-eye | Eye height, corner | In the game: Vítězné náměstí.
+glass | g-sun-vitezne-after-eye | Eye height | In the game: panes of one house mirror its own square.
+fuel-roof | g-night-fuel2-eye | Eye height, night | In the game at ten in the evening.
+fuel-pump | g-night-fuel-eye | Eye height, night | In the game: the same station at ten in the evening.
+sky | g-dusk-vystaviste-eye | Eye height, evening | In the game: Výstaviště at eight in the evening.
+sky | g-dusk-river-eye | Eye height, evening river | In the game: Masarykovo nábřeží.
+streetplate | g-dusk-vitezne-eye | Eye height, evening | In the game.
+plaster | g-dusk-orech-eye | Eye height, evening | In the game: Ořechovka.
+lawnedge | g-lawn-hall-eye | Eye height | In the game: the strip between a path and a sports ground.
+lawnedge | g-lawn-play-eye | Eye height, sand | In the game: a playground.
+conifers | g-trees-prosek2-eye | Eye height | In the game: Prosek.
+conifers | g-trees-stromovka-eye | Eye height, Stromovka | In the game.
+conifers | g-trees-stromovka-overhead | From above, Stromovka | In the game.
+bushes | g-trees-riegrovy-eye | Eye height | In the game: Riegrovy sady.
+shelter | g-andel-17h-eye | Eye height, rush hour | In the game: Anděl at five in the afternoon.
+sky | g-vaclavak-11h-eye | Eye height, people | In the game: Václavské náměstí at eleven.
 shelter | r-shelter | Close up | Drawn with the game's own shader, outside the game.
 shelter | r-shelter-night | At night | The tube under the eaves, the departure board and the poster are lit.
 cabinets | r-cabinets | Close up | The four makes side by side, drawn with the game's own shader.
