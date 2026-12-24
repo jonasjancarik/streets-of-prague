@@ -109,7 +109,7 @@ impl Renderer {
                         has_dynamic_offset: false,
                         min_binding_size: wgpu::BufferSize::new(STREAK_BYTES),
                     },
-                    wgpu::ShaderStages::VERTEX,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ),
                 entry(
                     1,
