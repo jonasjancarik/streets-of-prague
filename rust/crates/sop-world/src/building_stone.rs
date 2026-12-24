@@ -115,6 +115,9 @@ impl CompleteFacade {
     pub fn facades(&self) -> &[[f32; 4]] {
         bytemuck::cast_slice(&self.fields[3])
     }
+    pub fn skies(&self) -> &[f32] {
+        &self.fields[4]
+    }
     pub fn details(&self) -> &[[f32; 4]] {
         bytemuck::cast_slice(&self.fields[5])
     }

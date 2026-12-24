@@ -158,12 +158,12 @@ fn block_plaster(input:Output,f:vec4<f32>,width:f32)->Coat{
   // Rain throws grit and road dirt up the foot of the wall.
   let high=.34+vnoise(vec2(f.x*1.7,seed))*.62;
   if(f.y<high){
-   let wet=1.-smoothstep(high*.2,high,f.y);let foot=1.-f.y/high;
+   let wet=1.-smoothstep(high*.2,high,f.y);let foot=clamp(1.-f.y/high,0.,1.);
    let drops=smoothstep(.74-foot*.30,.86-foot*.22,vnoise(f.xy*vec2(131.,118.))*.55+vnoise(f.xy*vec2(290.,260.)+vec2(seed))*.25+vnoise(f.xy*vec2(9.,14.))*.20)*fade(width,.004,.016);
    c=mix(c,vec3(luma(c))*vec3(.50,.45,.39)+vec3(.012,.010,.008),wet*(.34+.34*vnoise(f.xy*vec2(7.,11.)+vec2(seed))+.34*drops));
   }
   c=c*mix(.64,1.,smoothstep(0.,1.5,f.y));
-  if(f.y<2.3&&worn>.45&&!modern){let foot=worn_foot(Coat(c,slope,grit),f,seed,worn,arris,width);c=foot.color;slope=foot.slope;grit=foot.grit;}
+  if(f.y<2.3&&f.y>-.02&&worn>.45&&!modern){let foot=worn_foot(Coat(c,slope,grit),f,seed,worn,arris,width);c=foot.color;slope=foot.slope;grit=foot.grit;}
  }
  if(finish==2.){
   // Ceramic tiles, 240 by 65 mm, in straight joints, each fired a little differently.

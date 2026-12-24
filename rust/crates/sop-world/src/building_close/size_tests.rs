@@ -297,6 +297,46 @@ fn write_street() -> Result<()> {
         }
     }
     println!("{} fronts, {} left out, {} vertices", list.iter().flatten().count(), list.iter().filter(|p| p.is_err()).count(), words.len() / 12);
+    // Everything the shaders read, for assets/facades/wall-preview.py.
+    if let Ok(path) = std::env::var("SOP_WALLS") {
+        let mut words = vec![relief_table().len() as f32, 0.];
+        words.extend(relief_table().iter().flatten().map(|v| f32::from_bits(*v)));
+        words[1] = ground.len() as f32;
+        words.extend(&ground);
+        for c in list.iter().flatten().map(|p| p.facade.complete()) {
+            for i in 0..c.positions().len() {
+                words.extend((0..3).map(|k| (f64::from(c.positions()[i][k]) - origin[k]) as f32));
+                words.extend(c.normals()[i]);
+                words.extend(c.colors()[i]);
+                words.extend(c.facades()[i]);
+                words.extend(c.details()[i]);
+                words.push(c.skies()[i]);
+            }
+        }
+        // The coarse walls that stand where no detailed front does, as kinds 20 and 21.
+        let (tile, _) = tile_near(place)?;
+        for c in tile.facade_chunks.iter() {
+            use crate::facade_route::FacadeFamily::{OsmBuilding, Shell};
+            let kind = match c.family { Shell => 20., OsmBuilding => 21., _ => continue };
+            let g = &c.geometry;
+            for t in g.indices.chunks_exact(3) {
+                let at = |i: u32| g.vertices[i as usize].position.map(f64::from);
+                if t.iter().all(|i| (at(*i)[0] - origin[0]).hypot(at(*i)[2] - origin[2]) > place[2] * 1.5) {
+                    continue;
+                }
+                for i in t {
+                    let (v, a) = (g.vertices[*i as usize], g.attributes[*i as usize]);
+                    words.extend((0..3).map(|k| (at(*i)[k] - origin[k]) as f32));
+                    words.extend(v.normal);
+                    words.extend(v.color);
+                    words.extend(a.facade);
+                    words.extend([a.detail[0], a.detail[1], kind, a.detail[3], a.sky]);
+                }
+            }
+        }
+        println!("origin {origin:?}");
+        std::fs::write(path, words.iter().flat_map(|v| v.to_bits().to_le_bytes()).collect::<Vec<_>>())?;
+    }
     std::fs::write(path, words.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>())?;
     Ok(())
 }

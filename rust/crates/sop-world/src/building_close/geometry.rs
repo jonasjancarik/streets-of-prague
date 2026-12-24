@@ -648,7 +648,7 @@ pub(crate) fn prepare_limited(
             out.emit(src, &face.points, face.layer, face.ao, face.kind, face.paint, face.finish, bay)?;
         }
         out.bend = slope::Bend::None;
-        let band = |out: &mut Output, [minx, maxx]: V, lo: f64, hi: f64| -> Result<()> {
+        let band = |out: &mut Output, [minx, maxx]: V, lo: f64, hi: f64, layer: i32, paint: Option<[f64; 3]>| -> Result<()> {
             if hi > lo {
                 out.emit(
                     src,
@@ -657,10 +657,10 @@ pub(crate) fn prepare_limited(
                         P::new(maxx, lo, 0.),
                         P::new(maxx, hi, 0.),
                     ],
-                    -1,
+                    layer,
                     1.,
-                    if style == 3 { 0 } else { 1 },
-                    None,
+                    if style == 3 || layer >= 200 { 0 } else { 1 },
+                    paint,
                     None,
                     bay,
                 )?;
@@ -671,10 +671,10 @@ pub(crate) fn prepare_limited(
                         P::new(maxx, hi, 0.),
                         P::new(minx, hi, 0.),
                     ],
-                    -1,
+                    layer,
                     1.,
-                    if style == 3 { 0 } else { 1 },
-                    None,
+                    if style == 3 || layer >= 200 { 0 } else { 1 },
+                    paint,
                     None,
                     bay,
                 )?;
@@ -683,7 +683,8 @@ pub(crate) fn prepare_limited(
         };
         for [l, b, r, t] in slope.base([minx, maxx], miny) {
             for x in slope::paces(l, r) {
-                band(&mut out, x, b, t.min(maxy))?;
+                // Rough render: a wall picture would stretch in waves along a falling pavement.
+                band(&mut out, x, b, t.min(maxy), 206, set.is_none().then(|| color(0xb0aa9e)))?;
             }
         }
         let upper_rows = if style == 3 {
@@ -700,6 +701,8 @@ pub(crate) fn prepare_limited(
             [minx, maxx],
             (ground + upper_rows as f64 * storey).max(miny),
             maxy,
+            -1,
+            None,
         )?;
         for row in 0..=upper_rows {
             let bottom = if row > 0 {
@@ -769,7 +772,8 @@ pub(crate) fn prepare_limited(
                 if !fits || (row > 0 && cut == Cut::Drawn) || (row > 3 && layer != 113 && !cell::is_loggia(layer)) {
                     // Source keeps high loggias, but plain windows above row3
                     // and clipped cells use masonry/infill in the new families.
-                    let infill = if fits { 0 } else { 10 };
+                    // Where no picture fits, the wall is plain plaster, or the coat of a panel block.
+                    let cover = if fits { layer as i32 } else if style == 3 { 212 } else { 200 };
                     let lo = j as f64 * bay;
                     let hi = lo + bay;
                     let top = bottom + h;
@@ -780,9 +784,9 @@ pub(crate) fn prepare_limited(
                             P::new(hi, bottom, 0.),
                             P::new(hi, top, 0.),
                         ],
-                        layer as i32,
+                        cover,
                         1.,
-                        infill,
+                        0,
                         None,
                         None,
                         bay,
@@ -794,9 +798,9 @@ pub(crate) fn prepare_limited(
                             P::new(hi, top, 0.),
                             P::new(lo, top, 0.),
                         ],
-                        layer as i32,
+                        cover,
                         1.,
-                        infill,
+                        0,
                         None,
                         None,
                         bay,

@@ -650,7 +650,7 @@ pub(crate) fn outline(row: &Barrier) -> Vec<Point> {
 pub(crate) fn masonry(mesh: &mut Mesh, row: &Barrier, height: &dyn Fn(f64, f64) -> f64, solid: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>) -> Result<()> {
     let style = STYLES[(row.look.unwrap_or(0.) as usize).min(STYLES.len() - 1)];
     let b = style.built();
-    let mut block = |mesh: &mut Mesh, a: Point, c: Point, half: f64, low: f64, top: f64, colour: [f32; 3], ends: bool| -> Result<()> {
+    let mut block = |mesh: &mut Mesh, a: Point, c: Point, half: f64, low: [f64; 2], top: f64, colour: [f32; 3], ends: bool| -> Result<()> {
         let l = len(sub(c, a)).max(1e-9);
         let n = [(c[1] - a[1]) / l * half, -(c[0] - a[0]) / l * half];
         let corners = [[a[0] + n[0], a[1] + n[1]], [c[0] + n[0], c[1] + n[1]], [c[0] - n[0], c[1] - n[1]], [a[0] - n[0], a[1] - n[1]]];
@@ -671,11 +671,12 @@ pub(crate) fn masonry(mesh: &mut Mesh, row: &Barrier, height: &dyn Fn(f64, f64) 
             Ok(())
         };
         let (u, v) = ([(c[0] - a[0]) / l, (c[1] - a[1]) / l], [n[0] / half, n[1] / half]);
-        face([at(0, low), at(1, low), at(1, top), at(0, top)], [v[0], v[1], 0.])?;
-        face([at(2, low), at(3, low), at(3, top), at(2, top)], [-v[0], -v[1], 0.])?;
+        let foot = |k: usize| at(k, low[usize::from(k == 1 || k == 2)]);
+        face([foot(0), foot(1), at(1, top), at(0, top)], [v[0], v[1], 0.])?;
+        face([foot(2), foot(3), at(3, top), at(2, top)], [-v[0], -v[1], 0.])?;
         if ends {
-            face([at(1, low), at(2, low), at(2, top), at(1, top)], [u[0], u[1], 0.])?;
-            face([at(3, low), at(0, low), at(0, top), at(3, top)], [-u[0], -u[1], 0.])?;
+            face([foot(1), foot(2), at(2, top), at(1, top)], [u[0], u[1], 0.])?;
+            face([foot(3), foot(0), at(0, top), at(3, top)], [-u[0], -u[1], 0.])?;
         }
         face([at(0, top), at(1, top), at(2, top), at(3, top)], [0., 0., 1.])
     };
@@ -683,12 +684,14 @@ pub(crate) fn masonry(mesh: &mut Mesh, row: &Barrier, height: &dyn Fn(f64, f64) 
     for (k, w) in row.pts.windows(2).enumerate() {
         let z = [height(w[0][0], w[0][1]), height(w[1][0], w[1][1])];
         ensure!(z.iter().all(|z| z.is_finite()), "villa fence ground");
-        let (level, low) = (z[0].max(z[1]), z[0].min(z[1]) - 0.15);
+        let level = z[0].max(z[1]);
+        // Only just into the ground: its depth lies 0.3 m low, so what is buried would show in front of it.
+        let low = z.map(|z| z - 0.02);
         block(mesh, w[0], w[1], b.wall[0], low, level + b.wall[1], b.colours[0], false)?;
         let l = len(sub(w[1], w[0])).max(1e-9);
         let d = [(w[1][0] - w[0][0]) / l * b.post[0], (w[1][1] - w[0][1]) / l * b.post[0]];
         let mut post = |mesh: &mut Mesh, p: Point, ground: f64| {
-            block(mesh, [p[0] - d[0], p[1] - d[1]], [p[0] + d[0], p[1] + d[1]], b.post[0], ground - 0.15, level + b.post[1], b.colours[1], true)
+            block(mesh, [p[0] - d[0], p[1] - d[1]], [p[0] + d[0], p[1] + d[1]], b.post[0], [ground - 0.02; 2], level + b.post[1], b.colours[1], true)
         };
         post(mesh, w[0], z[0])?;
         if k + 2 == row.pts.len() {
@@ -780,7 +783,7 @@ mod tests {
             for t in &solid {
                 for p in t {
                     let up = p[2] - ground(p[0], p[1]);
-                    assert!((-0.6..2.3).contains(&up), "{up}");
+                    assert!((-0.06..2.3).contains(&up), "{up}");
                 }
             }
         }
